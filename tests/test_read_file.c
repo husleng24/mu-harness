@@ -1,0 +1,121 @@
+#define _POSIX_C_SOURCE 200809L
+#include "tools/read_file.h"
+#include "shared/json.h"
+#include "check.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/inotify.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static mu_bytes_t bytes(const char *s) { return (mu_bytes_t){(const unsigned char *)s, strlen(s)}; }
+static int cancel_now(void *context) { (void)context; return 1; }
+static mu_tool_output_t execute(mu_tool_adapter_t *tool, void *state, const char *arguments, int cancel)
+{
+    mu_request_t request = {0};
+    mu_cancel_t query = {cancel ? cancel_now : NULL, NULL};
+    mu_tool_output_t output;
+    request.kind = MU_ACTION_REQUEST; request.id = 42;
+    request.data.action.action = (mu_action_t){1, bytes("read_file"), bytes(arguments)};
+    CHECK(tool->validate(state, &request.data.action.action) == 0);
+    CHECK(tool->execute(state, &request, &query, &output) == 0);
+    CHECK(output.request_id == 42 && output.output.size <= tool->max_output_bytes);
+    return output;
+}
+static void save(const char *path, const void *data, size_t size)
+{
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    CHECK(fd >= 0 && write(fd, data, size) == (ssize_t)size && close(fd) == 0);
+}
+int main(void)
+{
+    char root[] = "/tmp/mu-read-test-XXXXXX", file[256], other[256], nested[256];
+    mu_tool_adapter_t tool;
+    void *state = NULL, *bad = (void *)1;
+    mu_tool_output_t out;
+    mu_json_t json = {0};
+    yyjson_val *value;
+    size_t i;
+    const char *invalid[] = {
+        "{}", "[]", "{\"path\":\"../outside\",\"offset\":0,\"length\":1}",
+        "{\"path\":\"/etc/passwd\",\"offset\":0,\"length\":1}",
+        "{\"path\":\"./f\",\"offset\":0,\"length\":1}",
+        "{\"path\":\"a//f\",\"offset\":0,\"length\":1}",
+        "{\"path\":\"f\",\"offset\":-1,\"length\":1}",
+        "{\"path\":\"f\",\"offset\":-0,\"length\":1}",
+        "{\"path\":\"f\",\"offset\":0.0,\"length\":1}",
+        "{\"path\":\"f\",\"offset\":1e0,\"length\":1}",
+        "{\"path\":\"f\",\"offset\":0,\"length\":0}",
+        "{\"path\":\"f\",\"offset\":0,\"length\":4097}",
+        "{\"path\":\"f\",\"offset\":18446744073709551615,\"length\":1}",
+        "{\"path\":\"f\",\"path\":\"f\",\"offset\":0,\"length\":1}",
+        "{\"path\":\"f\\u0000x\",\"offset\":0,\"length\":1}",
+        "{\"path\":\"f\",\"offset\":0,\"length\":1,\"extra\":true}",
+        "{\"path\":\"f\",\"offset\":0,\"length\":1} trailing"
+    };
+    CHECK(mkdtemp(root) != NULL);
+    CHECK(snprintf(file, sizeof(file), "%s/f", root) > 0);
+    save(file, "abcdef", 6);
+    tool = mu_read_file_tools(root);
+    CHECK(tool.open(tool.configuration, &state) == 0 && state != NULL);
+    for (i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+        mu_action_t action = {1, bytes("read_file"), bytes(invalid[i])};
+        CHECK(tool.validate(state, &action) != 0);
+    }
+    out = execute(&tool, state, "{\"path\":\"f\",\"offset\":1,\"length\":3}", 0);
+    CHECK(out.status == MU_ACTION_OK);
+    CHECK(mu_json_read(&json, out.output.data, out.output.size, MU_READ_OUTPUT_CAP));
+    value = yyjson_doc_get_root(json.doc);
+    CHECK(yyjson_equals_str(yyjson_obj_get(value, "content"), "bcd"));
+    CHECK(yyjson_get_uint(yyjson_obj_get(value, "offset")) == 1 && yyjson_is_true(yyjson_obj_get(value, "more")));
+    mu_json_close(&json);
+    out = execute(&tool, state, "{\"path\":\"f\",\"offset\":6,\"length\":3}", 0);
+    CHECK(out.status == MU_ACTION_OK);
+    CHECK(mu_json_read(&json, out.output.data, out.output.size, MU_READ_OUTPUT_CAP));
+    CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_doc_get_root(json.doc), "content"), ""));
+    CHECK(yyjson_is_false(yyjson_obj_get(yyjson_doc_get_root(json.doc), "more")));
+    mu_json_close(&json);
+    CHECK(execute(&tool, state, "{\"path\":\"f\",\"offset\":7,\"length\":3}", 0).status == MU_ACTION_ERROR);
+    CHECK(execute(&tool, state, "{\"path\":\"f\",\"offset\":0,\"length\":3}", 1).status == MU_ACTION_ERROR);
+    CHECK(snprintf(other, sizeof(other), "%s/link", root) > 0);
+    CHECK(symlink(file, other) == 0);
+    CHECK(execute(&tool, state, "{\"path\":\"link\",\"offset\":0,\"length\":3}", 0).status == MU_ACTION_ERROR);
+    CHECK(unlink(other) == 0 && link(file, other) == 0);
+    CHECK(execute(&tool, state, "{\"path\":\"f\",\"offset\":0,\"length\":3}", 0).status == MU_ACTION_ERROR);
+    CHECK(unlink(other) == 0 && mkfifo(other, 0600) == 0);
+    {
+        unsigned char events[256];
+        int watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+        CHECK(watch >= 0 && inotify_add_watch(watch, other, IN_OPEN) >= 0);
+        CHECK(execute(&tool, state, "{\"path\":\"link\",\"offset\":0,\"length\":3}", 0).status == MU_ACTION_ERROR);
+        /* Rejecting a FIFO must not briefly create a reader or emit IN_OPEN. */
+        errno = 0;
+        CHECK(read(watch, events, sizeof(events)) == -1 && errno == EAGAIN);
+        CHECK(close(watch) == 0);
+    }
+    CHECK(unlink(other) == 0 && symlink(root, other) == 0);
+    CHECK(execute(&tool, state, "{\"path\":\"link/f\",\"offset\":0,\"length\":3}", 0).status == MU_ACTION_ERROR);
+    CHECK(tool.open(other, &bad) != 0 && bad == NULL);
+    CHECK(unlink(other) == 0);
+    save(file, "a\0b", 3);
+    CHECK(execute(&tool, state, "{\"path\":\"f\",\"offset\":0,\"length\":3}", 0).status == MU_ACTION_ERROR);
+    save(file, "\xc3\xa9", 2);
+    CHECK(execute(&tool, state, "{\"path\":\"f\",\"offset\":0,\"length\":1}", 0).status == MU_ACTION_ERROR);
+    CHECK(execute(&tool, state, "{\"path\":\"f\",\"offset\":0,\"length\":2}", 0).status == MU_ACTION_OK);
+    CHECK(snprintf(nested, sizeof(nested), "%s/sub", root) > 0 && mkdir(nested, 0700) == 0);
+    CHECK(snprintf(other, sizeof(other), "%s/sub/quote", root) > 0);
+    save(other, "\"\\\n", 3);
+    CHECK(execute(&tool, state, "{\"path\":\"sub/quote\",\"offset\":0,\"length\":3}", 0).status == MU_ACTION_OK);
+    {
+        unsigned char controls[MU_READ_RANGE_CAP];
+        memset(controls, 1, sizeof(controls)); save(file, controls, sizeof(controls));
+        CHECK(execute(&tool, state, "{\"path\":\"f\",\"offset\":0,\"length\":4096}", 0).status == MU_ACTION_OK);
+    }
+    CHECK(tool.close(state) == 0);
+    CHECK(unlink(file) == 0 && unlink(other) == 0 && rmdir(nested) == 0 && rmdir(root) == 0);
+    puts("read_file: range, permission boundary, binary/UTF-8, capacity and cancellation passed");
+    return 0;
+}

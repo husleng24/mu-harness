@@ -1,0 +1,257 @@
+#include "models/protocols/chat_completions/chat.h"
+#include "models/gemini/gemini.h"
+#include "shared/json.h"
+#include "check.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define J_REPLY(reason, message) "{\"id\":\"r\",\"choices\":[{\"index\":0,\"finish_reason\":\"" reason "\",\"message\":" message "}]}"
+#define J_TEXT "{\"role\":\"assistant\",\"content\":\"done\"}"
+#define J_CALL "{\"id\":\"c\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{}\"}}"
+#define J_ACTIONS(calls) "{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[" calls "]}"
+#define G_REPLY(reason, parts) "{\"candidates\":[{\"finishReason\":\"" reason "\",\"content\":{\"role\":\"model\",\"parts\":[" parts "]}}]}"
+#define G_TEXT "{\"text\":\"done\"}"
+#define G_CALL "{\"functionCall\":{\"name\":\"read_file\",\"id\":\"c\",\"args\":{}}}"
+
+typedef struct {
+    const char *wire;
+    size_t posts;
+    int gemini, replay;
+    mu_chat_config_t chat;
+    mu_gemini_config_t google;
+} fixture_t;
+static mu_bytes_t bytes(const char *v) { return (mu_bytes_t){(const unsigned char *)v, strlen(v)}; }
+static mu_http_result_t post(void *context, const char *body, const mu_cancel_t *cancel,
+    char *response, size_t capacity, size_t *size, long *status)
+{
+    fixture_t *f = context;
+    (void)cancel;
+    if (f->replay) {
+        mu_json_t json = {0}; yyjson_val *messages, *parts; size_t i;
+        CHECK(mu_json_read(&json, body, strlen(body), MU_GEMINI_JSON_CAP));
+        messages = yyjson_obj_get(yyjson_doc_get_root(json.doc), "contents");
+        CHECK(yyjson_arr_size(messages) == 3);
+        parts = yyjson_obj_get(yyjson_arr_get(messages, 1), "parts");
+        CHECK(yyjson_arr_size(parts) == 2);
+        CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_arr_get(parts, 0), "thoughtSignature"), "signature-one"));
+        parts = yyjson_obj_get(yyjson_arr_get(messages, 2), "parts");
+        CHECK(yyjson_arr_size(parts) == 2);
+        for (i = 0; i < 2; ++i) {
+            yyjson_val *fn = yyjson_obj_get(yyjson_arr_get(parts, i), "functionResponse"), *result = yyjson_obj_get(fn, "response");
+            CHECK(yyjson_obj_get(fn, "id") == NULL && yyjson_equals_str(yyjson_obj_get(fn, "name"), "same"));
+            CHECK(yyjson_equals_str(yyjson_obj_get(result, "output"), i ? "two" : "one"));
+            CHECK(yyjson_equals_str(yyjson_obj_get(result, "status"), i ? "denied" : "error"));
+            CHECK(yyjson_equals_str(yyjson_obj_get(result, "error"), i ? "denied" : "error"));
+        }
+        mu_json_close(&json);
+    }
+    ++f->posts; *size = strlen(f->wire); CHECK(*size <= capacity);
+    memcpy(response, f->wire, *size); *status = 200; return MU_HTTP_OK;
+}
+static mu_model_adapter_t model(fixture_t *f)
+{
+#ifdef MU_WITH_GEMINI
+    if (f->gemini) { f->google = (mu_gemini_config_t){"policy", 4096, f, post}; return mu_gemini_model(&f->google); }
+#endif
+#ifdef MU_WITH_CHAT
+    f->chat = (mu_chat_config_t){"explicit-model", "policy", 4096, f, post, NULL}; return mu_chat_model(&f->chat);
+#else
+    CHECK(0); return (mu_model_adapter_t){0};
+#endif
+}
+static mu_model_output_t prepare(mu_model_adapter_t *adapter, void *state, const mu_context_t *context)
+{
+    mu_request_t request = {0}; mu_model_output_t out; mu_cancel_t cancel = {0};
+    request.kind = MU_MODEL_REQUEST; request.id = context->count == 1 ? 5u : 8u;
+    CHECK(adapter->prepare(state, context, NULL, 0, &request, &cancel, &out) == 0 && out.request_id == request.id);
+    return out;
+}
+static void expect(int gemini, const char *wire, mu_decision_kind_t expected)
+{
+    fixture_t f = {0}; mu_record_t record = {0}; mu_context_t context = {&record, 1};
+    mu_model_adapter_t adapter; mu_model_output_t out; void *state = NULL;
+    f.gemini = gemini; f.wire = wire; adapter = model(&f);
+    record.kind = MU_RECORD_USER; record.data.user = bytes("task");
+    CHECK(adapter.open(adapter.configuration, &state) == 0 && state != NULL);
+    out = prepare(&adapter, state, &context);
+    if (out.decision.kind != expected) fprintf(stderr, "protocol=%s fixture=%.180s\n", gemini ? "gemini" : "chat", wire);
+    CHECK(out.decision.kind == expected && f.posts == 1);
+    CHECK(out.text.size <= adapter.max_bytes);
+    if (expected == MU_DECISION_FAILURE || expected == MU_DECISION_REFUSE) CHECK(out.decision.count == 0 && out.decision.actions == NULL);
+    if (expected == MU_DECISION_ACTIONS) CHECK(out.decision.count > 0 && out.decision.count <= 8);
+    adapter.discard(state); CHECK(adapter.close(state) == 0);
+}
+#ifdef MU_WITH_CHAT
+static void chat_protocol(void)
+{
+    {
+        fixture_t f = {0}; mu_model_adapter_t adapter = model(&f); void *state = NULL;
+        const char *bad_effort[] = {"", "with space", "bad\nvalue", "\x80"}; size_t j; char oversized[129];
+        for (j = 0; j < sizeof(bad_effort) / sizeof(bad_effort[0]); ++j) {
+            f.chat.reasoning_effort = bad_effort[j];
+            CHECK(adapter.open(adapter.configuration, &state) != 0 && state == NULL && f.posts == 0);
+        }
+        memset(oversized, 'x', 127); oversized[127] = 0; f.chat.reasoning_effort = oversized;
+        CHECK(adapter.open(adapter.configuration, &state) == 0 && state != NULL && f.posts == 0);
+        CHECK(adapter.close(state) == 0); state = NULL;
+        oversized[127] = 'x'; oversized[128] = 0;
+        CHECK(adapter.open(adapter.configuration, &state) != 0 && state == NULL && f.posts == 0);
+    }
+    const char *bad[] = {
+        "", "{", "{}", "[]", J_REPLY("length", J_TEXT), J_REPLY("network_error", J_TEXT), J_REPLY("unknown", J_TEXT),
+        J_REPLY("stop", J_ACTIONS(J_CALL)), J_REPLY("tool_calls", J_TEXT),
+        J_REPLY("stop", "{\"role\":\"assistant\",\"content\":\" \\n\\t\"}"),
+        J_REPLY("stop", "{\"role\":\"assistant\",\"content\":null,\"reasoning_content\":\"private\"}"),
+        J_REPLY("stop", "{\"role\":\"user\",\"content\":\"done\"}"),
+        J_REPLY("stop", "{\"role\":\"assistant\",\"content\":[{\"text\":\"done\"}]}"),
+        J_REPLY("stop", "{\"role\":\"assistant\",\"content\":\"x\",\"audio\":{}}"),
+        J_REPLY("stop", "{\"role\":\"assistant\",\"content\":\"x\",\"function_call\":{}}"),
+        J_REPLY("stop", "{\"role\":\"assistant\",\"content\":\"x\\u0000y\"}"),
+        J_REPLY("stop", "{\"role\":\"assistant\",\"content\":\"x\",\"content\":\"y\"}"),
+        J_REPLY("stop", "{\"role\":\"assistant\",\"content\":\"x\",\"reasoning_content\":{}}"),
+        J_REPLY("stop", "{\"role\":\"assistant\",\"content\":\"x\",\"encrypted_content\":5}"),
+        J_REPLY("tool_calls", J_ACTIONS(J_CALL "," J_CALL)),
+        J_REPLY("tool_calls", J_ACTIONS("{\"id\":\"c\",\"type\":\"mcp\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{}\"}}")),
+        J_REPLY("tool_calls", J_ACTIONS("{\"id\":\"c\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"[]\"}}")),
+        J_REPLY("tool_calls", J_ACTIONS("{\"id\":\"c\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"x\\\":{\\\"a\\\":1,\\\"a\\\":2}}\"}}")),
+        J_REPLY("tool_calls", J_ACTIONS("{\"id\":\"c\",\"type\":\"function\",\"index\":1,\"function\":{\"name\":\"read_file\",\"arguments\":\"{}\"}}")),
+        J_REPLY("tool_calls", J_ACTIONS("{\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{}\"}}")),
+        J_REPLY("stop", J_TEXT) "{}",
+        "{\"id\":\"r\",\"choices\":[{\"index\":1,\"finish_reason\":\"stop\",\"message\":" J_TEXT "}]}",
+        "{\"id\":\"r\",\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"message\":" J_TEXT "},{}]}",
+        "{\"id\":\"r\",\"choices\":[],\"choices\":[]}",
+        "{\"id\":\"r\",\"object\":\"chat.completion.chunk\",\"choices\":[]}"
+    };
+    size_t i;
+    for (i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) expect(0, bad[i], MU_DECISION_FAILURE);
+    expect(0, J_REPLY("stop", J_TEXT), MU_DECISION_COMPLETE);
+    expect(0, J_REPLY("tool_calls", J_ACTIONS(J_CALL)), MU_DECISION_ACTIONS);
+    expect(0, J_REPLY("tool_calls", J_ACTIONS("{\"id\":\"c\",\"index\":0,\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{}\"}}")), MU_DECISION_ACTIONS);
+    expect(0, J_REPLY("content_filter", J_ACTIONS(J_CALL)), MU_DECISION_REFUSE);
+    expect(0, J_REPLY("sensitive", J_TEXT), MU_DECISION_REFUSE);
+    expect(0, J_REPLY("stop", "{\"role\":\"assistant\",\"content\":null,\"refusal\":\"declined\"}"), MU_DECISION_REFUSE);
+}
+#endif
+#ifdef MU_WITH_GEMINI
+static void gemini_protocol(void)
+{
+    const char *bad[] = {
+        "", "{", "{}", "[]", G_REPLY("MAX_TOKENS", G_CALL), G_REPLY("MALFORMED_FUNCTION_CALL", G_CALL),
+        G_REPLY("UNEXPECTED_TOOL_CALL", G_CALL), G_REPLY("CONTINUATION", G_TEXT), G_REPLY("OTHER", G_TEXT),
+        G_REPLY("STOP", ""), G_REPLY("STOP", "{\"text\":\" \\n\"}"),
+        G_REPLY("STOP", "{\"text\":\"private\",\"thought\":true}"),
+        G_REPLY("STOP", "{\"thoughtSignature\":\"opaque\"}"),
+        G_REPLY("STOP", "{\"text\":\"done\",\"thought\":\"false\"}"),
+        G_REPLY("STOP", "{\"text\":\"done\",\"thoughtSignature\":{}}"),
+        G_REPLY("STOP", "{\"text\":\"done\",\"text\":\"other\"}"),
+        G_REPLY("STOP", "{\"text\":\"x\\u0000y\"}"),
+        G_REPLY("STOP", "{\"inlineData\":{}}"), G_REPLY("STOP", "{\"executableCode\":{}}"),
+        G_REPLY("STOP", "{\"text\":\"done\",\"functionCall\":{\"name\":\"read_file\"}}"),
+        G_REPLY("STOP", "{\"thought\":true,\"functionCall\":{\"name\":\"read_file\"}}"),
+        G_REPLY("STOP", G_CALL "," G_CALL),
+        G_REPLY("STOP", "{\"functionCall\":{\"name\":\"read_file\",\"args\":[]}}"),
+        G_REPLY("STOP", "{\"functionCall\":{\"name\":\"read_file\",\"id\":null}}"),
+        G_REPLY("STOP", "{\"functionCall\":{\"name\":\"read_file\",\"args\":{\"x\":{\"a\":1,\"a\":2}}}}"),
+        G_REPLY("STOP", "{\"functionCall\":{\"name\":\"read_file\",\"new_execution\":{}}}"),
+        G_REPLY("STOP", G_TEXT) "{}", "{\"candidates\":[],\"candidates\":[]}",
+        "{\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"role\":\"user\",\"parts\":[" G_TEXT "]}}]}",
+        "{\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"role\":\"model\",\"parts\":[" G_TEXT "]}},{}]}",
+        "{\"promptFeedback\":{\"blockReason\":\"UNKNOWN\"}}",
+        "{\"promptFeedback\":{\"blockReason\":\"SAFETY\"},\"candidates\":[{}]}"
+    };
+    size_t i;
+    for (i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) expect(1, bad[i], MU_DECISION_FAILURE);
+    expect(1, G_REPLY("STOP", G_TEXT), MU_DECISION_COMPLETE);
+    expect(1, G_REPLY("STOP", G_CALL), MU_DECISION_ACTIONS);
+    expect(1, G_REPLY("SAFETY", G_CALL), MU_DECISION_REFUSE);
+    expect(1, "{\"promptFeedback\":{\"blockReason\":\"PROHIBITED_CONTENT\"}}", MU_DECISION_REFUSE);
+    expect(1, "{\"candidates\":[{\"finishReason\":\"RECITATION\"}]}", MU_DECISION_REFUSE);
+    {
+        fixture_t f = {0}; mu_model_adapter_t adapter; void *state = NULL;
+        mu_record_t records[6] = {{0}}; mu_context_t context = {records, 1}; mu_model_output_t out;
+        f.gemini = 1; f.wire = G_REPLY("STOP", "{\"functionCall\":{\"name\":\"same\"},\"thoughtSignature\":\"signature-one\"},{\"functionCall\":{\"name\":\"same\",\"args\":{}}}");
+        adapter = model(&f); records[0].kind = MU_RECORD_USER; records[0].data.user = bytes("task");
+        CHECK(adapter.open(adapter.configuration, &state) == 0);
+        out = prepare(&adapter, state, &context); CHECK(out.decision.kind == MU_DECISION_ACTIONS && out.decision.count == 2);
+        CHECK(out.decision.actions[0].arguments.size == 2 && memcmp(out.decision.actions[0].arguments.data, "{}", 2) == 0);
+        CHECK(adapter.commit(state) == 0 && f.posts == 1);
+        records[1].kind = MU_RECORD_DECISION; records[1].request_id = 5; records[1].data.decision.kind = MU_DECISION_ACTIONS;
+        records[2].kind = records[3].kind = MU_RECORD_ACTION; records[2].request_id = records[3].request_id = 5;
+        records[2].data.action = (mu_action_t){1, bytes("same"), bytes("{}")};
+        records[3].data.action = (mu_action_t){2, bytes("same"), bytes("{}")};
+        for (i = 0; i < 2; ++i) {
+            mu_record_t *r = &records[4 + i]; r->kind = MU_RECORD_OBSERVATION; r->request_id = 6 + i;
+            r->data.observation.model_request_id = 5; r->data.observation.action_id = 2 - i;
+            r->data.observation.status = i ? MU_ACTION_ERROR : MU_ACTION_DENIED;
+            r->data.observation.output = bytes(i ? "one" : "two");
+        }
+        context.count = 6; f.replay = 1; f.wire = G_REPLY("STOP", G_TEXT);
+        out = prepare(&adapter, state, &context); CHECK(out.decision.kind == MU_DECISION_COMPLETE && f.posts == 2);
+        adapter.discard(state); CHECK(adapter.close(state) == 0);
+    }
+}
+#endif
+static void capacities(int gemini)
+{
+    char *wire = malloc(MU_CHAT_JSON_CAP + 4096u);
+    const char *prefix = gemini ? "{\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"" :
+        "{\"id\":\"r\",\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"";
+    size_t i, offset = strlen(prefix);
+    CHECK(wire != NULL);
+    for (i = MU_CHAT_OUTPUT_CAP; i <= MU_CHAT_OUTPUT_CAP + 1u; ++i) {
+        memcpy(wire, prefix, offset); memset(wire + offset, 'x', i); strcpy(wire + offset + i, gemini ? "\"}]}}]}" : "\"}}]}");
+        expect(gemini, wire, i == MU_CHAT_OUTPUT_CAP ? MU_DECISION_COMPLETE : MU_DECISION_FAILURE);
+    }
+    prefix = gemini ? "{\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"done\",\"thoughtSignature\":\"" :
+        "{\"id\":\"r\",\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"done\",\"reasoning_content\":\"";
+    offset = strlen(prefix); memcpy(wire, prefix, offset); memset(wire + offset, 'x', MU_CHAT_JSON_CAP);
+    strcpy(wire + offset + MU_CHAT_JSON_CAP, gemini ? "\"}]}}]}" : "\"}}]}"); expect(gemini, wire, MU_DECISION_FAILURE);
+    for (i = 8; i <= 9; ++i) {
+        size_t j, used;
+        strcpy(wire, gemini ? "{\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"role\":\"model\",\"parts\":[" :
+            "{\"id\":\"r\",\"choices\":[{\"index\":0,\"finish_reason\":\"tool_calls\",\"message\":{\"role\":\"assistant\",\"tool_calls\":[");
+        used = strlen(wire);
+        for (j = 0; j < i; ++j) {
+            int n = gemini ? snprintf(wire + used, 512, "%s{\"functionCall\":{\"name\":\"tool\",\"id\":\"id_%zu\",\"args\":{}}}", j ? "," : "", j) :
+                snprintf(wire + used, 512, "%s{\"id\":\"id_%zu\",\"type\":\"function\",\"function\":{\"name\":\"tool\",\"arguments\":\"{}\"}}", j ? "," : "", j);
+            CHECK(n > 0 && n < 512); used += (size_t)n;
+        }
+        strcpy(wire + used, "]}}]}"); expect(gemini, wire, i == 8 ? MU_DECISION_ACTIONS : MU_DECISION_FAILURE);
+    }
+    free(wire);
+}
+static void json_boundaries(void)
+{
+    char nested[140]; size_t depth; mu_json_t json = {0};
+    for (depth = 63; depth <= 64; ++depth) {
+        memset(nested, '[', depth); nested[depth] = '0'; memset(nested + depth + 1, ']', depth); nested[depth * 2 + 1] = 0;
+        CHECK(mu_json_read(&json, nested, strlen(nested), sizeof(nested)));
+        CHECK(mu_json_tree(yyjson_doc_get_root(json.doc)) == (depth == 63)); mu_json_close(&json);
+    }
+    CHECK(mu_json_read(&json, "{\"x\":\"a\\u0000b\"}", 16, 32));
+    CHECK(!mu_json_tree(yyjson_doc_get_root(json.doc))); mu_json_close(&json);
+    {
+        char object[2048]; size_t count;
+        for (count = 64; count <= 65; ++count) {
+            size_t i, used = 1; object[0] = '{';
+            for (i = 0; i < count; ++i) {
+                int n = snprintf(object + used, sizeof(object) - used, "%s\"key%zu\":0", i ? "," : "", i);
+                CHECK(n > 0 && (size_t)n < sizeof(object) - used); used += (size_t)n;
+            }
+            object[used++] = '}'; object[used] = 0;
+            CHECK(mu_json_read(&json, object, used, sizeof(object)));
+            CHECK(mu_json_tree(yyjson_doc_get_root(json.doc)) == (count == 64)); mu_json_close(&json);
+        }
+    }
+}
+int main(void)
+{
+#ifdef MU_WITH_CHAT
+    chat_protocol(); capacities(0);
+#endif
+#ifdef MU_WITH_GEMINI
+    gemini_protocol(); capacities(1);
+#endif
+    json_boundaries(); puts("chat/gemini: native grammar, private replay and exact bounds; no network"); return 0;
+}

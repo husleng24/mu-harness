@@ -1,0 +1,228 @@
+#ifndef MU_ADAPTER_H
+#define MU_ADAPTER_H
+
+#include "mu.h"
+
+/** @file mu_adapter.h
+ * @brief Synchronous host/adapter boundary, not a kernel dependency.
+ *
+ * Callbacks are serialized per run. They must not drive the kernel, reenter the
+ * host, or mutate host records, kernel storage or adapter descriptors. They may
+ * own bounded private resources and perform the I/O allowed by each operation.
+ * The opaque state handle and retained open configuration live until close
+ * succeeds. Call-specific views (context, tools, requests, cancel and output
+ * destinations) are borrowed only until that callback returns. Copy any view
+ * data needed later into adapter-owned storage. No callback may leave background
+ * work still borrowing those views. Output-data ownership is specified separately.
+ */
+
+/** Cooperative cancellation, not a preemptive interrupt.
+ * Signals only set the caller's flag; they never drive the host or kernel.
+ */
+typedef struct {
+    /** Query cancellation; NULL disables it. Host and adapters may query multiple
+     * times per request. Once nonzero, the result must remain nonzero until the
+     * run ends. Querying must not reenter the host or mutate run configuration.
+     * @param[in,out] context Caller-owned query state; validity is defined by this callback.
+     * @return Zero to continue; nonzero to request cancellation.
+     */
+    int (*requested)(void *context);
+    void *context; /**< Passed unchanged to requested; keep valid throughout the run. */
+} mu_cancel_t;
+
+/** Provider-independent tool metadata. All spans live for the whole host run.
+ * parameters_schema describes the argument value, not a provider request wrapper.
+ */
+typedef struct {
+    mu_bytes_t name;              /**< Nonempty registered routing name, compared byte-for-byte. */
+    mu_bytes_t description;       /**< Capability description for the model; may be empty. */
+    mu_bytes_t parameters_schema; /**< Argument-value schema data; interpreted by the model adapter. */
+} mu_tool_spec_t;
+
+/** Normalized record variants; none contain provider-native identifiers. */
+typedef enum {
+    MU_RECORD_USER,       /**< Task input retained by the host. */
+    MU_RECORD_DECISION,   /**< A model decision and its accompanying text. */
+    MU_RECORD_ACTION,     /**< One model-proposed call, not proof of execution. */
+    MU_RECORD_OBSERVATION /**< A host rejection or a tool's execution result. */
+} mu_record_kind_t;
+
+/** Normalized record used in committed history or uncommitted diagnosis.
+ * The containing view establishes commitment. ACTION records are proposed calls,
+ * not evidence of authorization or execution. OBSERVATION can report host
+ * validation/permission rejection or a tool result.
+ */
+typedef struct {
+    mu_record_kind_t kind; /**< Selects the only meaningful union member. */
+    size_t request_id;     /**< Zero for USER; model request ID for DECISION/ACTION; action request ID for OBSERVATION. */
+    union {
+        mu_bytes_t user; /**< Task text for MU_RECORD_USER. */
+        struct {
+            mu_decision_kind_t kind; /**< Control outcome reported by the model. */
+            mu_bytes_t text;         /**< Answer, commentary or failure detail; may be empty. */
+        } decision; /**< Used by MU_RECORD_DECISION. */
+        mu_action_t action; /**< Proposed call for MU_RECORD_ACTION. */
+        struct {
+            size_t model_request_id;    /**< Originating model ID, paired with action_id. */
+            size_t action_id;           /**< Batch-local ID of the proposed action. */
+            mu_action_status_t status;  /**< Host validation/permission outcome or tool status. */
+            mu_bytes_t output;          /**< Opaque observation bytes, not necessarily terminated. */
+        } observation; /**< Used by MU_RECORD_OBSERVATION. */
+    } data; /**< Payload selected by kind; spans borrow the record producer's storage. */
+} mu_record_t;
+
+/** Read-only view of records and their borrowed payloads; it owns no storage.
+ * prepare receives committed history valid only for that callback. Host result
+ * views instead borrow caller storage; a pending view contains diagnostics, not
+ * resumable history. Copy records and payloads before retaining beyond the
+ * lifetime specified by the producer.
+ */
+typedef struct {
+    const mu_record_t *records; /**< Readable array of count entries; may be NULL when empty. */
+    size_t count;              /**< Number of visible entries, not the backing array capacity. */
+} mu_context_t;
+
+/** Prepared decision returned by value, with backing data borrowed from the adapter.
+ * All output spans/arrays remain valid until commit or discard. The host copies
+ * them before either call; they must not borrow temporary callback input buffers.
+ */
+typedef struct {
+    size_t request_id;       /**< Echo of the model request ID; Host does not repair a mismatch. */
+    mu_decision_t decision;  /**< Complete, validated control result, including model failures. */
+    mu_bytes_t text;         /**< Optional final answer, commentary, refusal or failure detail. */
+} mu_model_output_t;
+
+/** Model lifecycle and decision preparation; every callback is required.
+ * The descriptor stays unchanged during a run. Its declared output bounds let
+ * Host reserve before prepare, independently of the kernel's execution capacity.
+ * Exceeding either bound is a contract failure, not implicit truncation.
+ */
+typedef struct {
+    void *configuration; /**< Caller-owned adapter configuration, kept valid until close succeeds. */
+    size_t max_actions;  /**< Maximum actions returned by one prepare; zero is valid. */
+    size_t max_bytes;    /**< Maximum total text, action-name and argument bytes per output. */
+
+    /** Create one opaque task instance, without scheduling model or tool requests.
+     * @param[in] configuration Descriptor configuration; may be retained until close succeeds.
+     * @param[out] state Writable non-NULL slot for the new instance handle.
+     * @return Zero with *state non-NULL on success. On failure, return nonzero,
+     * release partial resources and set *state to NULL. Even a stateless adapter
+     * must supply a valid non-NULL handle; allocation is not required.
+     */
+    int (*open)(void *configuration, void **state);
+
+    /** Prepare a complete decision and private changes, without publishing them.
+     * Host calls this at most once for a retrieved model request, after reserving
+     * the declared output bounds. No previous preparation remains outstanding.
+     * Check cancellation cooperatively; Host checks it again before accepting
+     * the result. Any attempt may be followed by discard, including a failed one.
+     * @param[in,out] state Non-NULL instance returned by open.
+     * @param[in] context Non-NULL committed-history view; never retain its borrows.
+     * @param[in] tools Readable metadata array; may be NULL when tool_count is zero.
+     * @param[in] tool_count Number of available tool descriptions, not execution permission.
+     * @param[in] request Non-NULL MU_MODEL_REQUEST whose ID must be echoed in output.
+     * @param[in] cancel Non-NULL query descriptor; its requested callback may be NULL.
+     * @param[out] output Non-NULL destination; backing spans obey mu_model_output_t.
+     * @return Zero with a valid bounded result, including MU_DECISION_FAILURE for
+     * external model/protocol failures. Nonzero means no usable result could be
+     * formed; output is ignored and preparation must remain discardable.
+     */
+    int (*prepare)(void *state, const mu_context_t *context,
+                   const mu_tool_spec_t *tools, size_t tool_count,
+                   const mu_request_t *request, const mu_cancel_t *cancel,
+                   mu_model_output_t *output);
+
+    /** Publish a prepared private change after kernel acceptance, including an
+     * acceptance that terminates on a budget/capacity limit. No allocation, I/O
+     * or new fallible validation is allowed. This ends prepared output borrows.
+     * @param[in,out] state Non-NULL instance with a successful preparation.
+     * @return Zero is guaranteed for a valid preparation. Nonzero reports a
+     * detected contract violation: Host abandons the run and calls discard/close,
+     * not another prepare. It does not roll back the kernel.
+     */
+    int (*commit)(void *state);
+
+    /** Release uncommitted preparation without publishing it or freeing state.
+     * Must handle partial/failed prepare and a detected commit violation, leaving
+     * state safe to close. This is not rollback of an already failed commit or
+     * external I/O. It ends output borrows and must not fail.
+     * @param[in,out] state Non-NULL instance on which preparation was attempted.
+     */
+    void (*discard)(void *state);
+
+    /** Release the instance and all resources it still owns. Host first discards
+     * any outstanding preparation. Host attempts close once; a retained handle
+     * after failure is handed to the caller for explicit cleanup.
+     * @param[in,out] state Non-NULL live instance; never pass it again after success.
+     * @return Zero only after release is complete. Nonzero retains a valid handle
+     * for another close attempt; keep its configuration/resources alive and do
+     * not resume decision requests. Cancellation does not excuse cleanup failure.
+     */
+    int (*close)(void *state);
+} mu_model_adapter_t;
+
+/** Bounded tool result, with output borrowed until the next tool callback or close.
+ * Host copies the bytes before either; the result must not borrow the request's
+ * temporary inputs. A tool error is an observation, not automatically a host failure.
+ */
+typedef struct {
+    size_t request_id;          /**< Echo of the action request ID, not its batch-local action ID. */
+    mu_action_status_t status;  /**< Execute returns OK or ERROR; only Host generates DENIED. */
+    mu_bytes_t output;          /**< Result/failure evidence within max_output_bytes; may be empty. */
+} mu_tool_output_t;
+
+/** Tool lifecycle, validation and execution; every callback is required.
+ * The descriptor and caller-owned metadata stay unchanged throughout the run.
+ * Host reserves result space before validation/authorization, and never treats
+ * model output or registration as permission to execute an action.
+ */
+typedef struct {
+    void *configuration;         /**< Caller-owned configuration, kept valid until close succeeds. */
+    const mu_tool_spec_t *tools;  /**< Registered metadata array; may be NULL when tool_count is zero. */
+    size_t tool_count;           /**< Metadata entries available to Host and the model adapter. */
+    size_t max_output_bytes;     /**< Maximum execute output bytes; Host also reserves its own rejection text. */
+
+    /** Create a task-scoped tool instance; opening does not authorize any action.
+     * @param[in] configuration Descriptor configuration; may be retained until close succeeds.
+     * @param[out] state Writable non-NULL slot for the instance handle.
+     * @return Zero with a valid non-NULL handle on success, even for a stateless
+     * adapter. Nonzero on failure, after releasing partial resources and writing
+     * NULL to *state. The adapter may use caller-provided storage instead of allocating.
+     */
+    int (*open)(void *configuration, void **state);
+
+    /** Validate a registered action without executing it or causing action effects.
+     * Host performs authorization only after validation succeeds.
+     * @param[in,out] state Non-NULL live tool instance; private validation state may change.
+     * @param[in] action Non-NULL proposed call, borrowed only for this callback.
+     * @return Zero for valid arguments; nonzero makes Host record MU_ACTION_ERROR
+     * without calling execute. This return value does not itself authorize execution.
+     */
+    int (*validate)(void *state, const mu_action_t *action);
+
+    /** Execute one validated and explicitly authorized action, without replay.
+     * Check cancellation cooperatively and still form a bounded observation of
+     * any effects. Host keeps a cancelled request's observation as diagnosis only;
+     * cancellation is not rollback. Returning must end all request-input borrows.
+     * @param[in,out] state Non-NULL live tool instance.
+     * @param[in] request Non-NULL MU_ACTION_REQUEST; echo its kernel request ID.
+     * @param[in] cancel Non-NULL query descriptor; its requested callback may be NULL.
+     * @param[out] output Non-NULL destination, with borrows described by mu_tool_output_t.
+     * @return Zero with a valid bounded observation, including ordinary tool
+     * failures. Nonzero means no usable observation could be formed: effects may
+     * have occurred, so Host reports failure and never retries the action.
+     */
+    int (*execute)(void *state, const mu_request_t *request,
+                   const mu_cancel_t *cancel, mu_tool_output_t *output);
+
+    /** Release task-scoped resources after all synchronous operations have returned.
+     * Host attempts this once, whether the task completed, was cancelled or failed.
+     * @param[in,out] state Non-NULL live instance; never use it again after success.
+     * @return Zero after full release. Nonzero retains a valid handle and its
+     * resources for explicit caller cleanup via close, not further execution.
+     * Keep any borrowed configuration alive until that cleanup succeeds.
+     */
+    int (*close)(void *state);
+} mu_tool_adapter_t;
+
+#endif

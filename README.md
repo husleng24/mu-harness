@@ -1,0 +1,376 @@
+# mu-harness（μ）
+
+采用 `mukernel + adapters + host` 架构的 C99 Agent 框架。
+
+**M1 离线闭环与 M2 首个真实只读闭环已通过**：默认构建仍是有界内核、共用 Host、Fake 和离线测试，不依赖网络、密钥或第三方库。可选 Linux 构建提供独立 Codex 登录及 `mu run`：通过同一 Host 调用模型、读取授权工作区文件、反馈结果并完成回答。Anthropic、Kimi、GLM、DeepSeek、豆包和 Gemini 实现同一模型接口，已通过离线协议／契约测试；其中 DeepSeek 的 V4.1 Flash／max 现已通过一次真实只读闭环，其余五家仍仅有离线证据。写入、精确编辑、进程工具、逐次确认和根 `AGENTS.md` 加载均已实现；Fake 与 Codex＋假传输已通过同一真实 C 修复离线闭环。2026-12-11 已用 DeepSeek `deepseek-flash`＋max 通过真实 C 修复与 CLI 在途 HTTPS Ctrl-C 验收；Codex 的真实证据仍是只读，不能由此推及其他服务或任务。
+
+## 构建与运行
+
+需要兼容 C99 的编译器和 CMake ≥ 3.16。已验证环境为 Linux、GCC 11.4.0／Clang 14.0.0、CMake 3.22.1。
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+cmake --build build -j2
+ctest --test-dir build --output-on-failure
+./build/mu-minimal
+```
+
+离线示例输出：
+
+```text
+fixture=7 answer=8
+fixture=9 answer=10
+```
+
+这两次运行经过同一个 `mu_host_run`：模型请求 `lookup`，工具返回 fixture 的实际值，下一次决策读取已提交观察并计算答案；没有测试专用调度循环。
+
+## 验证入口
+
+ASan／UBSan（需要工具链支持）：
+
+```sh
+cmake -S . -B build-sanitize -DCMAKE_BUILD_TYPE=Debug -DMU_ENABLE_SANITIZERS=ON
+cmake --build build-sanitize -j2
+ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 \
+  ctest --test-dir build-sanitize --output-on-failure
+ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 ./build-sanitize/mu-minimal
+```
+
+优化构建中的断言同样生效：
+
+```sh
+cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
+cmake --build build-release -j2
+ctest --test-dir build-release --output-on-failure
+```
+
+仅构建内核和内核测试：
+
+```sh
+cmake -S . -B build-kernel -DMU_BUILD_HOST=OFF
+cmake --build build-kernel -j2
+ctest --test-dir build-kernel --output-on-failure
+```
+
+内核也可不经过 CMake，直接编译并测试：
+
+```sh
+mkdir -p build-direct
+cc -std=c99 -O2 -Wall -Wextra -Wpedantic -Werror -Iinclude \
+  mukernel/mu.c tests/test_mukernel.c -o build-direct/test_mukernel
+./build-direct/test_mukernel
+```
+
+第二编译器可使用相同入口，例如 `cmake -S . -B build-clang -DCMAKE_C_COMPILER=clang-14`，随后构建并运行 CTest。仅启用内核、工具或各服务时仍使用同一组选项。未提供 sanitizer 的工具链使用普通 Debug／Release 测试，不将其称为检查器验证。
+
+默认构建会为 GCC／Clang 启用严格警告并视为错误。构建选项：
+
+| 选项 | 默认 | 用途 |
+| --- | --- | --- |
+| `MU_BUILD_HOST` | `ON` | 共用 Host；关闭后不构建 Fake、Host 测试和示例 |
+| `MU_BUILD_TESTS` | `ON` | 离线确定性测试 |
+| `MU_BUILD_EXAMPLE` | `ON` | 启用 Host 时构建 `mu-minimal` |
+| `MU_ENABLE_SANITIZERS` | `OFF` | AddressSanitizer 与 UndefinedBehaviorSanitizer |
+| `MU_BUILD_AUTH` | `OFF` | Linux Codex 认证、`mu auth` 和认证测试；需 libcurl／OpenSSL Crypto |
+| `MU_BUILD_TOOLS` | `OFF` | Linux 四工具及离线测试；只用已有 yyjson，不需要 libcurl／OpenSSL 或模型 |
+| `MU_BUILD_CODEX` | `OFF` | 包含认证、Codex SSE、本地工具、`mu run`；要求 `MU_BUILD_HOST=ON` |
+| `MU_BUILD_ANTHROPIC` | `OFF` | Anthropic Messages、同一 CLI／工具；要求 Host，不包含 Codex 认证 |
+| `MU_BUILD_KIMI` | `OFF` | Moonshot 中国站 Chat Completions；要求 Host |
+| `MU_BUILD_GLM` | `OFF` | 智谱通用 API Chat Completions，非 Coding Plan；要求 Host |
+| `MU_BUILD_DEEPSEEK` | `OFF` | DeepSeek 官方 Chat Completions；要求 Host |
+| `MU_BUILD_DOUBAO` | `OFF` | 火山方舟北京区 Chat Completions；要求 Host |
+| `MU_BUILD_GEMINI` | `OFF` | Google Developer API 原生 generateContent，非 Vertex AI；要求 Host |
+
+目前没有 `MU_BUILD_OPENAI` 或 `MU_BUILD_CLI` 选项。配置、构建和测试不会下载依赖或触发模型调用。
+
+### 本地工具
+
+```sh
+cmake -S . -B build-tools -DCMAKE_BUILD_TYPE=Debug -DMU_BUILD_TOOLS=ON
+cmake --build build-tools -j2
+ctest --test-dir build-tools --output-on-failure
+```
+
+提供 `read_file / write_file / edit_file / run_process`，通过既有工具接口与同一个 Host 调度。文件语义用 C 实现，底层复用 Linux 文件接口；进程管理复用 POSIX/Linux，编译、测试、Git、搜索与 shell 使用现成程序。
+
+模型 CLI 默认仍只有读取；新增 `--allow-write`、`--allow-exec` 仅启用逐次终端确认，**不是自动授权**。每次显示完整参数并要求新输入 `yes`，非交互默认拒绝。进程超时可通过 `--command-timeout-ms` 指定（默认 120000，1..3600000 ms，须同时开启 `--allow-exec`）。
+
+修改结果区分目标未替换、已替换与结果不确定；不会因替换后的同步失败或未知结果自动重试。进程初始环境不继承 API key，双流输出和清理有界，但不是沙箱，也不限制任意子进程的内存、网络或文件访问。
+
+完整参数、结果、容量、平台条件与使用入口见 [Linux 本地工具](docs/tools.md)。离线修复测试以 Fake 和 Codex＋假传输分别装配同一个 Host：先观察真实 C 测试失败，再修改、复测，最后用工作区外固定 oracle 独立核验；不把它当作真实模型编码成功。
+
+### 工作区根规则
+
+`--allow-read` 也授权在任务开始时读取并发送工作区根 `AGENTS.md`，包括只读任务。只读一次，不发现父目录／嵌套规则，不展开文件引用，不自动加载其他源码或 `.env`。
+
+- 上限 **16384 字节**，完整 NUL-free UTF-8；空文件有效，文件缺失正常继续。
+- 链接、非普通文件、无权限、超限、非法文本或读取／清理失败均在推理前报错，不截断或静默忽略。
+- 初始 user 输入统一封装 `task` 和 `workspace_rules`；来源为 `workspace-root/AGENTS.md`，缺失时为 `null`。原始任务保存在 `task` 字符串值中，规则不进入 system/developer。
+- 规则不能扩大权限、替代逐次确认或授权读取密钥；日志仅记录存在性、来源和字节数。发送前请检查所选工作区规则中的敏感信息。
+
+契约与并发／非沙箱边界见[设计第 9.3 节](docs/design.md#93-根工作区规则与初始上下文)。直接使用内核、Host 或工具构造器不会隐式加载规则。
+
+### Codex 登录（M2 当前可用部分）
+
+需要 Linux、libcurl ≥ 7.61 和 OpenSSL Crypto ≥ 1.1.1 的开发文件；yyjson 0.12.0 已固定纳入仓库，见[依赖记录](third_party/yyjson/README.md)。认证不依赖 Pi、Node、Python 或 Codex CLI，不读取其他应用的凭证。
+
+```sh
+cmake -S . -B build-auth -DCMAKE_BUILD_TYPE=Debug -DMU_BUILD_AUTH=ON
+cmake --build build-auth -j2
+ctest --test-dir build-auth --output-on-failure
+./build-auth/mu --help
+```
+
+认证测试使用合成响应／时钟／随机输入、临时私有文件、伪终端和本机回环 socket，不访问外网或真实账号。Linux 故障注入测试需要支持 `--wrap` 的 GNU 兼容链接器，仅在测试程序中拦截 fsync／tcsetattr。以下命令才会显式启动真实登录：
+
+```sh
+./build-auth/mu auth login device
+# Alternatively: ./build-auth/mu auth login browser
+```
+
+- **device**：在浏览器打开显示的网址，输入一次性验证码并确认。账号可能需要先启用 device code 登录；这不是自动申请 API Key，也不保证任意订阅都有模型权限。
+- **browser**：打印授权链接，等待 `127.0.0.1:1455` 回调；也可粘贴完整回调 URL。手动输入同样严格验证 state，不接受裸 code；端口占用时明确提示手动粘贴，不切换认证方式。不自动启动外部浏览器进程。
+- 只授权你刚在 mu 中发起的登录；不要把 token、完整回调 URL 或凭证文件贴进聊天。公开客户端标识与 Codex／Pi 一致，授权页可能显示 Codex；mu 不是独立注册、经官方认证的客户端。
+- 凭证默认存放在 `$HOME/.mu/codex.json`。可通过 `MU_AUTH_DIR` 指定仓库外的绝对私有目录，父目录须已存在；拒绝符号链接、`.`／`..` 路径分量、过宽权限、非当前用户文件、多硬链接及 `.git` 工作区内的位置。不保护同一 UID 下的恶意程序。
+
+```sh
+./build-auth/mu auth status
+./build-auth/mu auth refresh
+./build-auth/mu auth logout
+```
+
+`status` 只检查本地缓存和有效期；`refresh` 只进行一次刷新并保存轮换结果；`logout` 只删除 mu 的本地凭证，不撤销服务端授权或影响其他客户端。认证期间持有独占文件锁，另一个进程会明确报告 busy。
+
+保存使用 0600 临时文件、fsync 和原子替换；持久化未确认时报告失败，不伪装成旧文件未变。若进程被强制杀死留下 `.codex.tmp`，后续保存会拒绝覆盖：确认没有运行中的认证进程后，方可手动清理该私有文件并重新登录。刷新失败可能已改变远端状态，不自动重试或回滚。
+
+| 认证边界 | 当前值／依据 |
+| --- | --- |
+| 登录总时限 | 15 分钟；对应参考 device 流程的窗口，browser 也使用同一有界等待 |
+| 刷新／单次 HTTP | 最多 30 秒；连接最多 10 秒，并受剩余总时限约束；本地防永久阻塞上限，不是服务 SLA |
+| 设备轮询 | 使用服务端 interval，最小 1 秒；slow_down 增加 5 秒，不重试 5xx／传输错误 |
+| 单个回环连接 | 最多 5 秒接收请求行，且不延长登录总时限 |
+| HTTP／缓存 JSON | 最多 64 KiB；这是本地资源界限，不是提供方最大响应承诺 |
+| access／refresh 字段 | 各 16 KiB 缓冲（含 NUL）；超限失败，不截断 |
+| JSON 内存 | 每个解析／写入池最多 852224 字节，不代表整个 TLS 进程内存上限 |
+
+可另外启用 sanitizer 验证认证路径：
+
+```sh
+cmake -S . -B build-auth-sanitize -DCMAKE_BUILD_TYPE=Debug \
+  -DMU_BUILD_AUTH=ON -DMU_ENABLE_SANITIZERS=ON
+cmake --build build-auth-sanitize -j2
+ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 \
+  ctest --test-dir build-auth-sanitize --output-on-failure
+```
+
+**登录成功不是 GPT 实际任务验证通过。** 仅启用 `MU_BUILD_AUTH` 的构建仍只有认证命令；任务运行需显式启用以下选项。
+
+### Codex 只读任务（M2）
+
+```sh
+cmake -S . -B build-codex -DCMAKE_BUILD_TYPE=Debug -DMU_BUILD_CODEX=ON
+cmake --build build-codex -j2
+ctest --test-dir build-codex --output-on-failure
+./build-codex/mu --help
+```
+
+运行文件工具需要 Linux `O_PATH` 与挂载的 `/proc/self/fd`；缺失时明确失败，不降级为存在类型检查竞态的路径重开。文件边界测试另用本机 inotify 检查拒绝 FIFO 不会产生 `IN_OPEN`。
+
+构建和 CTest 目标不访问模型服务。`codex` 测试使用合成 SSE 和真实临时文件，通过同一个 `mu_host_run` 验证观察会改变后续回答；没有测试专用 Agent 循环。
+
+下面的任务命令会实际向 Codex 服务发送任务、根 `AGENTS.md`（若存在）、工具 schema 和随后读取的文件内容。先确认模型权限、额度和工作区数据范围，再执行：
+
+```sh
+# Replace this path and model with explicitly authorized values.
+./build-codex/mu run --model "$MU_MODEL" --workspace /absolute/test-workspace \
+  --allow-read --requests 2 --steps 3 -- \
+  'Use read_file to read sample.txt with offset 0 and length 4096, then answer from its contents.'
+```
+
+- `--model`、绝对 `--workspace`、`--allow-read` 和 `-- TASK` 必须显式提供。当前工作区路径须为非 `/` 的目录，不能包含空／点分量或尾随斜杠。`--allow-read` 授权该工作区内的普通文件范围读取及上述根规则加载，不授权写入、进程或越界访问。
+- `--requests` 限制一次 CLI 运行的推理 HTTP 尝试数，默认 4；`--steps` 是内核领取的模型／动作请求总数，默认 8；两者取 1..128。默认值为小型只读任务预算，不是性能推荐。多次 CLI 调用的总额度由操作者另行控制。
+- `read_file` 的参数为 `path`、`offset`、`length`，后两项以字节计，采用无符号 JSON 整数字面量，不接受小数／指数写法；offset 不超过 INT64_MAX。结果报告 `bytes`、`more`、`content`；拒绝绝对／点路径、符号链接、多硬链接、非普通文件、NUL 和非法 UTF-8 范围，不把部分读取冒充全文。UTF-8 范围若切断字符会明确失败，不偷偷扩大范围。
+- 仅传输完整终止 SSE 响应产生的决策。非最终 commentary、空／纯 ASCII 空白答案、截断、重复 ID 或未知执行项不会触发工具／伪装成完成。
+- 凭证只从 mu 私有存储加载。过期时先由用户显式运行 `mu auth refresh`；不自动刷新、重试、换模型或切换服务。不会把 token 传给工具。
+- stdout 为最终回答或有界模型失败说明，转义 ASCII 控制字节但保留换行／TAB；stderr 日志为请求关联、HTTP 状态和结束元数据，不记录原生推理、完整观察或原始响应。启用写入／执行后，逐次确认会另外向交互终端显示动作参数；非交互拒绝不显示正文。退出码 0 只表示模型声明完成；内核取消终止为 130，参数语法错误为 2，服务／模型配置拒绝及拒绝／预算／运行失败为 1。
+
+| 只读参考应用边界 | 当前值／依据 |
+| --- | --- |
+| 单请求网络时间 | 120 秒总时限、最多 10 秒连接时间；本地等待预算，不是计费硬上限 |
+| HTTP 传输 | 独立 easy handle、固定 HTTPS 端点、HTTP/1.1、校验证书、不重定向；避免 HTTP/2 流错误内部重发绕过尝试计数 |
+| SSE 总量 | 1 MiB，包含增量事件及终止结果；完整接收后解析，不提前动作 |
+| 请求／私有历史／单事件 JSON | 各最多 256 KiB；超限失败，不裁剪历史 |
+| 解析／构造内存 | 读取按有界输入计算 yyjson pool；每次 prepare 的 writer 固定 8 MiB，无隐式增长 |
+| 单决策 | 最多 8 个动作；文本、名称、参数合计 64 KiB；原生 ID 最多 127 字节 |
+| 工作区与文件路径 | 1023 字节；逐组件打开且不跟随符号链接 |
+| 单次文件范围 | 最多 4096 字节；最多额外读 1 字节判断 more；观察容量 32 KiB，覆盖 JSON 最坏转义 |
+| 公共历史 | 128 条记录、512 KiB 字节池；原始任务与根规则各最多 16 KiB，JSON 封套占用同一历史预算；不足时在模型／动作工作前预留失败 |
+| JSON 对象 | 被解释的协议对象最多 64 个唯一键，以限制重复键检查成本；未知普通元数据不作为执行授权 |
+
+上述为首个有界实现的本地限制，不承诺接受提供方所有合法规模。文件描述符边界不是对同一 UID、目录移动、恶意文件系统或任意程序的沙箱；文件 I/O 取消是 syscall 之间的协作检查，不是抢占阻塞文件系统。
+
+可按相同入口验证优化和 sanitizer 构建：
+
+```sh
+cmake -S . -B build-codex-release -DCMAKE_BUILD_TYPE=Release -DMU_BUILD_CODEX=ON
+cmake --build build-codex-release -j2
+ctest --test-dir build-codex-release --output-on-failure
+cmake -S . -B build-codex-sanitize -DCMAKE_BUILD_TYPE=Debug \
+  -DMU_BUILD_CODEX=ON -DMU_ENABLE_SANITIZERS=ON
+cmake --build build-codex-sanitize -j2
+ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 \
+  ctest --test-dir build-codex-sanitize --output-on-failure
+```
+
+### 多提供方与 Anthropic
+
+只构建 Anthropic，不拉入 Codex 认证：
+
+```sh
+cmake -S . -B build-anthropic -DCMAKE_BUILD_TYPE=Debug -DMU_BUILD_ANTHROPIC=ON
+cmake --build build-anthropic -j2
+ctest --test-dir build-anthropic --output-on-failure
+./build-anthropic/mu --help
+```
+
+同时构建两种真实协议实现并运行共同契约测试：
+
+```sh
+cmake -S . -B build-providers -DCMAKE_BUILD_TYPE=Debug \
+  -DMU_BUILD_CODEX=ON -DMU_BUILD_ANTHROPIC=ON
+cmake --build build-providers -j2
+ctest --test-dir build-providers --output-on-failure
+cmake -S . -B build-providers-release -DCMAKE_BUILD_TYPE=Release \
+  -DMU_BUILD_CODEX=ON -DMU_BUILD_ANTHROPIC=ON
+cmake --build build-providers-release -j2
+ctest --test-dir build-providers-release --output-on-failure
+cmake -S . -B build-providers-sanitize -DCMAKE_BUILD_TYPE=Debug \
+  -DMU_BUILD_CODEX=ON -DMU_BUILD_ANTHROPIC=ON -DMU_ENABLE_SANITIZERS=ON
+cmake --build build-providers-sanitize -j2
+ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 \
+  ctest --test-dir build-providers-sanitize --output-on-failure
+```
+
+`--provider codex|anthropic|kimi|glm|deepseek|doubao|gemini` 只在任务开始时选择服务；省略时仍选择 Codex，未编译的服务明确失败，没有自动替换。所有实现都使用同一 `mu_model_adapter_t`、Host 和工具契约；默认只读行为不变，新写入／执行须另行逐次确认。
+
+Anthropic 采用固定 Messages 端点、API 版本 `2026-10-21` 和非流式完整 JSON。真实调用前，操作者须独立确认 Developer API key、模型、额度和数据范围，将 key 通过受控环境提供为 `MU_ANTHROPIC_API_KEY`；组织级 key 如需工作区，另设 `MU_ANTHROPIC_WORKSPACE_ID`。不接收命令行 key、不读取其他客户端缓存、不做 Anthropic OAuth。不要把 key 放入聊天、仓库、日志或 shell 历史；环境变量也不隔离同 UID 的进程。
+
+以下命令会实际发送数据，**不是离线测试，本轮未执行**：
+
+```sh
+# Supply the API key through a controlled environment before running this.
+./build-anthropic/mu run --provider anthropic --model "$MU_MODEL" \
+  --workspace /absolute/test-workspace --allow-read \
+  --requests 2 --steps 3 --max-tokens 4096 -- \
+  'Use read_file to read sample.txt with offset 0 and length 4096, then answer from its contents.'
+```
+
+`--max-tokens` 默认 4096，CLI 允许 1..65536；Anthropic／四家 Chat 服务发送 `max_tokens`，Gemini 发送 `generationConfig.maxOutputTokens`；Codex 拒绝该选项，不静默忽略。它不统一模型计量，也不保证服务接受该值：部分模型将思考计入该额度，部分豆包型号仅限制回答，不能作为总费用硬上限。各协议共享请求／历史、输出、时间和 Host 的本地容量政策；非流式模型的 1 MiB 限制完整 JSON，Codex 限制完整 SSE。
+
+当前已验证同一文件反馈、原生历史／签名回传、schema 保留、提交／丢弃、关联、拒绝、截断、容量与取消。HTTPS 测试在 libcurl 边界拦截；CLI 二进制测试运行本地拒绝路径，另用 Fake 装配验证真实 `mu_run_command` 的上下文与授权，不链接 HTTP 库。没有实际连接 Anthropic，也未追加 Codex 请求。具体支持范围、扩展调用方式及尚未实现项见 [模型提供方扩展](docs/providers.md)。
+
+### Kimi、GLM、DeepSeek、豆包、Gemini
+
+使用与认证组件相同的系统依赖，默认构建不受影响。五家均可独立启用；例如仅 Gemini：
+
+```sh
+cmake -S . -B build-gemini -DCMAKE_BUILD_TYPE=Debug -DMU_BUILD_GEMINI=ON
+cmake --build build-gemini -j2
+ctest --test-dir build-gemini --output-on-failure
+```
+
+全量构建及离线验证入口：
+
+```sh
+providers='-DMU_BUILD_CODEX=ON -DMU_BUILD_ANTHROPIC=ON -DMU_BUILD_KIMI=ON -DMU_BUILD_GLM=ON -DMU_BUILD_DEEPSEEK=ON -DMU_BUILD_DOUBAO=ON -DMU_BUILD_GEMINI=ON'
+cmake -S . -B build-all-providers -DCMAKE_BUILD_TYPE=Debug $providers
+cmake --build build-all-providers -j2
+ctest --test-dir build-all-providers --output-on-failure
+cmake -S . -B build-all-providers-release -DCMAKE_BUILD_TYPE=Release $providers
+cmake --build build-all-providers-release -j2
+ctest --test-dir build-all-providers-release --output-on-failure
+cmake -S . -B build-all-providers-sanitize -DCMAKE_BUILD_TYPE=Debug -DMU_ENABLE_SANITIZERS=ON $providers
+cmake --build build-all-providers-sanitize -j2
+ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 \
+  ctest --test-dir build-all-providers-sanitize --output-on-failure
+```
+
+当前全量 GCC Debug／Release／sanitizer 及 Clang Debug 各 **16/16**；五家单独构建各 **13/13**。工具含 Host 为 **9/9**，关闭 Host 为 **6/6**。故障注入测试使用 GNU 兼容链接器及本机 glibc 符号（如大文件 ABI 的 `fcntl64`）；尚未验证其他 libc。完整矩阵和证据分层见计划第 18 节。测试使用合成协议／key 和真实临时文件，不访问模型网络。Chat 四家共用一份协议实现；Gemini 单独处理原生 contents/parts 和签名，但仍走同一 Host／文件工具。
+
+| `--provider` | 只读取该 API key 环境变量 |
+| --- | --- |
+| `kimi` | `MU_KIMI_API_KEY` |
+| `glm` | `MU_GLM_API_KEY` |
+| `deepseek` | `MU_DEEPSEEK_API_KEY` |
+| `doubao` | `MU_DOUBAO_API_KEY` |
+| `gemini` | `MU_GEMINI_API_KEY` |
+
+key 由操作者通过受控环境提供，不放在命令行、聊天、仓库或日志；环境变量不隔离同 UID 进程。这里的 key 对应具体开发者服务，不是网页会员或其他产品的订阅凭证。端点固定，不接受任意 base URL；详细服务／区域和协议边界见 [提供方文档](docs/providers.md)。
+
+下面是**会发送真实请求的命令模板**。执行前须另行确认服务、模型、账号、工作区数据范围和请求预算；不能把模板当成各服务均已实测成功：
+
+```sh
+# Set MU_PROVIDER and MU_MODEL explicitly; inject only the selected service key.
+./build-all-providers/mu run --provider "$MU_PROVIDER" --model "$MU_MODEL" \
+  --workspace /absolute/test-workspace --allow-read \
+  --requests 2 --steps 3 --max-tokens 4096 -- \
+  'Use read_file to read sample.txt with offset 0 and length 4096, then answer from its contents.'
+```
+
+模型无隐藏默认值。豆包填写已开通的模型或接入点 ID；Gemini 填裸模型 ID，不带 `models/`、URL、查询或斜杠。未指定原生选项时，思考模式由所选服务／型号决定，返回的 reasoning／encrypted content／thought signatures 仅在适配器私有历史回传，不显示为答案。超限、截断、未知执行内容或缺失关联明确失败，不自动续写／重试。历史 Codex 四次额度已用完，不能复用于新服务实验。
+
+DeepSeek 可额外指定 `--reasoning-effort none|low|high|max`；其他服务明确拒绝该选项，省略时不发送字段。V4.1 Flash 当前官方 ID 为 `deepseek-flash`，例如在上述真实命令中使用 `--provider deepseek --model deepseek-flash --reasoning-effort max`。`max` 是推理强度，不是 `--max-tokens`；本地默认输出上限仍为 4096，达到限制而截断会失败，不自动放宽重试。实际验证范围记录于[实现计划](docs/implementation-plan.md)第 16 节。
+
+### 公共契约注释检查
+
+文档生成可选，不是 CMake 构建、测试或运行依赖。安装 Doxygen 后，在仓库根目录单独运行（本轮使用 1.9.1）：
+
+```sh
+doxygen docs/Doxyfile
+```
+
+配置扫描 `include/` 及认证、模型、文件工具和装配模块的契约头文件，检查未文档化对象、解析错误和参数文档，警告使命令失败；HTML／XML 输出到已忽略的 `build-docs/`。这能发现绑定／语法问题，但零警告不证明契约完整或符合实现。
+
+注释验收还须从调用者视角逐项核对前置条件、输入输出、失败是否改状态、所有权／有效期、并发和副作用，并对照实现及测试。当前复核范围与证据见[实现计划](docs/implementation-plan.md)第 10–17 节，不能用编译或 CTest 通过替代它。
+
+## 接口与调用方式
+
+适配器已按职责归类：各服务位于 `adapters/models/<服务>/`，四家 Chat 的共同协议位于 `adapters/models/protocols/chat_completions/`，通用本地工具位于 `adapters/tools/`，实际共享机制位于 `adapters/shared/`。具体归属和后续扩展规则见[设计文档第 11 节](docs/design.md#11-目录结构与扩展归属)。
+
+目录迁移未改变既有目标、CLI 含义和函数签名；后续扩展新增可选提供方目标／选项及 DeepSeek 原生推理强度配置。直接引用适配层头文件的调用方，使用 `adapters/` 作为搜索根，并更新为 `#include "models/codex/codex.h"`、`#include "models/anthropic/anthropic.h"`、`#include "tools/read_file.h"` 等限定路径；不提供旧路径转发头。`include/` 中的共同契约不变。
+
+- [`include/mu.h`](include/mu.h)：独立内核，不分配堆、不执行 I/O、不调用适配器。调用者提供字节 arena；无需额外对齐，大小通过 `mu_storage_size` 查询。
+- [`include/mu_adapter.h`](include/mu_adapter.h)：同步模型／工具契约。模型私有状态通过不透明句柄管理，提供方协议不进入 Host。
+- [`include/mu_host.h`](include/mu_host.h)：应用提供 kernel arena、记录数组和字节池，装配适配器与授权策略，然后调用 `mu_host_run`。完整示例见 [`examples/minimal.c`](examples/minimal.c)。
+
+配置没有隐藏默认预算。`max_steps` 是领取的模型／动作请求次数，`max_actions` 是单批动作数，`action_bytes` 是该批名称与参数的总字节数。Host 的记录容量以条目计、数据池以字节计；适配器声明每次输出的上界，Host 在外部执行前预留。示例的 3 步、1 个动作以及固定数组容量只服务于该离线 fixture，不是生产推荐值。
+
+### 必须注意
+
+- `MU_OK` 只代表调用被接受或返回了宿主运行结果；应继续检查 `mu_host_result_t.kind`、`error`、`has_finish` 和 `finish`。协议完成不证明用户目标实现。
+- 授权回调为空或拒绝时不执行工具；未知工具或参数校验失败也不执行。微内核不是沙箱。
+- 终止原因在生成 `FINISH` 时确定，领取通知不改变结果。取消不撤销已经发生的副作用。
+- 宿主失败停止调度，不伪造内核结束、不自动重试。`context` 是已提交记录，`pending` 只是未提交诊断；两者都借用调用者存储，不可据此恢复执行。
+- 适配器返回超限／无效观察时，`observation_missing` 明确标记无法保存完整观察；请求和执行事实仍保留。
+- 清理失败会交还 `unclosed_model`／`unclosed_tool`；调用者须通过原适配器的 `close` 显式处理，并保持其依赖的配置／资源有效。已经领取 `FINISH` 也不能掩盖清理失败。
+- 同一实例串行调用。取消查询须保持请求标志，适配器须协作检查；内核／Host 不安装信号处理器，也不提供抢占式中断或异步后台操作。Linux CLI 负责把 SIGINT／SIGTERM 转成该取消标志。
+
+## 当前证据与边界
+
+内核与 Host 测试覆盖直接完成、拒绝、多动作／多批次、工具与模型失败、授权、关联错配／重复／迟到、不可改写的终止结果、取消、步数／容量、存储分阶段检查、偏移 arena、输入复制、多实例、预留／提交违约及清理失败所有权。本轮另补充 `open` 返回成功但句柄为 NULL 的拒绝，以及同一请求内重复取消查询不导致重复执行的测试。
+
+公共头文件另行通过 Doxygen 解析／绑定检查和逐操作契约复核；这与运行测试是不同的证据。此前运行测试通过时，注释验收尚未完成，不能追溯宣称当时已完整验收。
+
+认证新增严格 JSON、PKCE/state、设备轮询、刷新、文件权限／原子替换、锁、同步失败、终端回显与恢复失败、满输出管道、手动回调及回环 HTTP 测试；它们与真实服务端授权是不同证据。真实授权进展见[实现计划](docs/implementation-plan.md)。
+
+经用户授权，已用请求模型 ID `gpt-6-astra` 完成两轮独立临时文件的真实闭环：每轮 2 次模型请求、1 次文件读取；数字加一结果及随机校验串均与工作区外的独立 oracle 完全匹配。合计记录 4 次应用层 HTTP 尝试，未发送仓库数据。第一轮使用 libcurl 默认版本协商，第二轮已固定 HTTP/1.1；未记录第一轮底层是否发生内部流重发，不把应用计数泛化为抓包证明。随后补充的 FIFO 无副作用拒绝等边界修复通过离线回归；请求额度已用完，最终加固版本未再次调用真实模型。详见[实现计划的 M2 记录](docs/implementation-plan.md)。
+
+DeepSeek 的 `deepseek-flash`＋`reasoning_effort:max` 在更新 key 并另获授权后，已通过一次真实文件闭环：2 次模型请求、1 次文件读取，530011→530012，随机 seal 与工具目录外的独立 oracle 精确匹配（仅忽略终止换行），CLI 退出 0。经同一个 Host 和生产适配器执行，没有新建 Agent 循环或发送仓库内容。此前 3 次任务 POST 均在 401 后停止；另有两次独立认证 GET（401→200）。截至该只读实验，DeepSeek 累计 5 次任务 POST 与 2 次认证 GET，未自动重试。原始响应／私有推理／key 未保存；成功只覆盖本次模型参数与临时任务，不证明其他型号、模式、长期配额或编码能力，详见计划第 16.8 节。
+
+四工具的历史实现证据见计划第 17 节；根规则、Fake／Codex＋假传输共同修复闭环、实际 CLI 装配和 GCC／Clang 回归见第 18 节。根规则缺失、容量／编码／权限／取消／关闭错误和来源 framing 均有离线测试；JSON 任务不能伪装成应用规则封套，规则中的预先批准不能绕过 Host／CLI 授权。
+
+2026-12-11，经新授权，DeepSeek `deepseek-flash`＋max、每次 `max_tokens=4096` 完成仓库外小型 C 项目修复：**6 次请求、8 次工具观察、4 次逐次确认**。实际 `make test` 从失败 5/8 到通过 8/8；仅修复源文件一行并创建报告，头文件、测试、构建脚本和根规则均未变。Agent 停止后，外部固定 oracle 由 GCC、Clang、ASan/UBSan 分别独立编译执行，各通过 **1007 个案例**。另一次 HTTPS 连接建立后的终端 Ctrl-C 验收仅用 1 次请求，CLI 退出 130，无工具动作和工作区修改。详见计划第 19 节。
+
+本轮 **7/7 次额度已用完**；DeepSeek 历史累计为 12 次任务 POST 尝试及 2 次认证 GET。M3 参考 CLI 与 M4 当前 Linux 验收已完成，但不表示发布、提交或跨平台／全服务认证。模型报告中的“未访问网络／未触及工作区外”不作为隔离证据：模型通信、编译器系统访问确实存在，Ctrl-C 也不证明服务端计算或计费被撤销。真实 Codex 编码、browser 登录／刷新、其他体系结构／libc、其他服务账号和真实网络故障仍未验证；后续真实请求须重新授权。
+
+架构与后续验收见 [设计文档](docs/design.md)、[实现计划](docs/implementation-plan.md)、[模型提供方扩展](docs/providers.md)、[OpenAI 参考应用](docs/openai-agent.md)。

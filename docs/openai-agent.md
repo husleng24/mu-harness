@@ -1,15 +1,15 @@
 # mu-harness 首版参考应用：OpenAI adapter + mu CLI
 
-- 状态：实施提案，尚未实现；模型、账号权限和真实接口行为仍需验证。
+- 状态：独立 Codex 认证、SSE 模型适配、受限 `read_file` 与 `mu run` 已实现；真实 device 登录和两轮只读闭环通过，M1 主线保持不变。browser／刷新仍仅离线验证。M3 四工具、逐次确认、根规则和 Fake／Codex＋假传输修复闭环已实现；同一 CLI 后以 DeepSeek 指定模式通过真实 C 修复和 HTTPS 在途 Ctrl-C（计划第 19 节）。这不是 Codex 真实编码或 Codex 在途取消的实测证据。
 - 架构基线：[design.md](design.md)。实施规则：[AGENTS.md](../AGENTS.md)。
 - 分阶段交付：[implementation-plan.md](implementation-plan.md)。
-- 官方文档核对日期：2026-12-08；核对文档不等于已完成模型调用测试。
+- 认证文档及参考实现核对日期：2026-12-09。用户已确认参考 Pi 的 browser／device 订阅登录路线；这替代此前的 API Key 唯一路线，不代表模型调用已验证。
 
 ## 1. 定位：用首个真实适配器验证通用框架
 
 mu-harness 的交付主体是 **`mukernel + adapters + host`** 的通用 Agent 框架，参考 CLI 命令为 `mu`。`mukernel` 是微内核模块名，由 mu（μ，微）与 kernel（内核）组成，其命名与职责以 [核心设计](design.md) 为准。
 
-**OpenAI 是首版真实接入与验收主线，不是架构中心；编码 CLI 是首个参考应用，不是 mu-harness 的用途限定。** 本文只定义这一具体组合，不替代模型与工具适配契约。
+**OpenAI 是首版真实接入与验收主线，不是架构中心；编码 CLI 是首个参考应用，不是 mu-harness 的用途限定。** 本文只定义这一具体组合，不替代模型与工具适配契约。后续 Anthropic 接入与共享装配见 [模型提供方扩展](providers.md)；`mu run --provider codex` 显式选择本页模式，省略 provider 时保留原 Codex 行为。
 
 首版参考应用基于 C：接收任务，读取工作区，通过模型适配契约请求 OpenAI 决策，执行经过授权的动作，并反馈结果，直到完成、取消或明确失败。Fake 模型适配器通过相同契约运行同一宿主流程，不另写一套只供测试使用的 Agent 循环。
 
@@ -36,21 +36,27 @@ mu-harness 的交付主体是 **`mukernel + adapters + host`** 的通用 Agent �
 
 | 方式 | 实际含义 | 首版决策 |
 | --- | --- | --- |
-| OpenAI Responses API | OpenAI adapter 转换上下文与决策，mu-harness 宿主调度工具 | 首个真实模型适配器 |
-| Codex CLI / 官方 Agent 集成接口 | 委托另一个已经具备工具与循环的 Agent 完成任务 | 暂不实现 |
-| 复用 Codex 私有端点或缓存登录凭证 | 依赖另一产品的内部认证和协议 | 不作为接入方案 |
+| Codex 服务 + 独立 OAuth 登录 | mu 自行完成 browser／device 登录，适配 Codex 协议，仍由共用 Host 调度工具 | 当前真实接入路线 |
+| 公共 Responses API + API Key | 使用独立 API 账号及其模型权限／计费 | 保留为后续单独决定的路线，不隐式切换 |
+| Codex CLI / Pi Agent 包装 | 委托另一个 Agent 完成工具与循环 | 不实现 |
+| 读取 Pi／Codex 已有凭证缓存 | 共享另一应用的秘密及刷新生命周期 | 不实现；mu 独立登录和存储 |
 
 Codex 是产品与模型能力相关的名称，不是一个保证存在的固定 API 模型 ID。模型的 API 可用性也不等同于它在 Codex 客户端中的可用性。
 
-首版模型 ID 由 `--model` 或 `MU_MODEL` 显式提供。实施时从官方模型目录和实际账号权限中选择支持 Responses API 与函数调用的编程模型，并在验证记录中保存实际模型 ID；不将“最新 Codex”或某个历史型号写死为内核假设。
+任务执行时，模型 ID 由 `mu run --model` 显式提供（可由 shell 展开 `$MU_MODEL`，程序不暗读 Pi 模型设置）。实施时核对 Codex 服务实际可用的模型、账号权限和函数调用支持，并记录实际模型 ID；不把 Pi 的本地模型配置视为 mu 已验证的权限，也不将某个型号写死为内核假设。
 
 ### 2.2 认证基线
 
-- 使用 `OPENAI_API_KEY` 调用公共 API，按 API 账号计费。
-- 不读取 `~/.codex/auth.json`，不把 ChatGPT/Codex 订阅登录凭证当成公共 API Key。
+- 使用账号明确授权的 Codex OAuth 凭证及订阅权限，不把 access token 冒充公共 API Key；账号权限与使用规则以提供方为准，不承诺任意订阅均可用。
+- `browser` 使用随机 state 和 PKCE S256，监听 `127.0.0.1:1455`；也接受完整回调 URL。手动输入同样必须校验 origin、path 和 state，不接受失去关联的裸 code。只打印授权链接，不启动外部浏览器进程。
+- `device` 显示验证网址与一次性验证码，遵守服务端轮询间隔、slow_down、取消和总时限。设备登录可能须在账号安全设置或工作区权限中启用；不可用时明确失败，不自动切换 browser。
+- 当前兼容 Pi 1.8.0／Codex 使用的公开客户端标识；它不是客户端秘密，授权页可能显示 Codex。mu 使用自己的 originator 与存储；此实现不等于 mu 获得官方独立客户端认证或稳定接口承诺。
+- 不读取 `~/.pi/agent/auth.json` 或 `~/.codex/auth.json`。mu 默认使用 `$HOME/.mu/codex.json`，也可显式设置绝对 `MU_AUTH_DIR`；目录 0700、文件 0600，仅限当前用户、普通单硬链接文件，拒绝路径符号链接及 `.git` 工作区内的存储位置。
+- 单个私有文件锁覆盖登录／刷新／保存／退出，防止多个进程覆盖轮换后的 refresh token。保存采用独占临时文件、fsync、原子替换及目录同步；同步失败明确区分“尚未替换”和“已替换但持久性未确认”。旧临时文件不静默覆盖。
+- 登录和刷新失败不破坏本地旧凭证，但远端 grant／refresh token 可能已发生变化，不能承诺回滚。`mu auth refresh` 只请求一次，成功后保存轮换结果；推理 CLI 仅加载本地未过期凭证，过期则要求显式刷新。当前不做自动刷新或失败重放。
+- `status` 仅检查本地文件与有效期，不请求服务端、不证明模型权限；`logout` 仅删除 mu 的凭证，不撤销服务端授权，也不影响 Pi／Codex 登录。
+- 密钥不写入日志、命令行参数、测试 fixture 或仓库。错误只报告分类及可得的 HTTP 状态，不回显响应正文、授权码或 token；私有缓冲区尽力清理，不承诺清除第三方库／操作系统的所有副本。
 - 账号权限不足、模型不可用或配额不足时明确失败，不偷偷更换模型、登录方式或服务端点。
-- 密钥不写入日志、命令行参数、测试 fixture 或仓库，也不传给工具子进程。
-- 如果目标是仅使用已有订阅而没有 API Key，应先重新确认接入路线，不能假装本方案已经满足该条件。
 
 ## 3. mukernel、adapters 与 host 的首版装配
 
@@ -79,7 +85,7 @@ CLI 装配入口：选择适配器、注入配置、连接终端交互
 | 工具 adapter | 参数校验、文件/进程操作、规范化结果 | 模型协议和自动规划 |
 | 传输 adapter | TLS、超时、响应大小限制、请求中止 | Agent 状态和动作重试 |
 
-模型与工具的共同输入输出、所有权及可替换性要求统一维护在 [核心设计第 3 节](design.md#3-架构与依赖方向)。OpenAI 和 Fake 遵循同一契约；CLI 的初始装配可以选择 OpenAI，测试入口选择 Fake，通用 Host 无须知道这种差异。
+模型与工具的共同输入输出、所有权及可替换性要求统一维护在 [核心设计第 3 节](design.md#3-架构与依赖方向)，具体 C 契约见 [mu_adapter.h](../include/mu_adapter.h) 和 [mu_host.h](../include/mu_host.h)。OpenAI 和 Fake 遵循同一契约；CLI 的初始装配可以选择 OpenAI，测试入口选择 Fake，通用 Host 无须知道这种差异。
 
 宿主和适配器可以使用有上限的动态内存；mukernel 仍由调用者提供内存，不隐式堆分配。首个参考宿主与本地工具以 Linux/POSIX 为目标；这种平台选择不进入 mukernel，也不代表整个 CLI 已经跨平台。
 
@@ -87,7 +93,8 @@ CLI 装配入口：选择适配器、注入配置、连接终端交互
 
 - mukernel：C99 可移植子集，零第三方依赖。
 - HTTPS：由可选的 libcurl 传输适配器实现，不手写 TLS，也不通过拼接 shell 命令调用 curl。
-- JSON：在适配层采用一个成熟的 C JSON 库，优先评估 cJSON；正式引入前核对版本、许可证、严格解析行为和资源限制。不得用字符串搜索或正则代替协议解析。
+- JSON：可选适配组件使用 yyjson 0.12.0（MIT），以严格解析和调用者内存池满足 UTF-8、长度与资源边界；版本、来源和哈希见 [依赖记录](../third_party/yyjson/README.md)。不得用字符串搜索或正则代替 JSON 解析。
+- 认证随机数、PKCE SHA-256 和 Base64 使用 OpenSSL Crypto，不自建密码算法；Codex 认证只在 `MU_BUILD_AUTH=ON` 或 `MU_BUILD_CODEX=ON` 时构建。共享推理 HTTPS 的缓冲清理也使用 Crypto；`MU_BUILD_ANTHROPIC=ON` 不因此引入 Codex 认证。
 - 不引入 OpenAI Agents SDK、Python/Node 运行时或通用插件框架作为运行依赖。
 - mukernel 与 Fake 驱动的宿主闭环可以独立构建测试，不要求编译或链接 OpenAI/libcurl。通用 Host 不通过 JSON 库解释提供方协议。
 - 更换模型只调整适配器与装配配置，不修改 mukernel、通用执行流程或工具实现；不要求首版支持运行中切换模型。
@@ -96,17 +103,18 @@ CLI 装配入口：选择适配器、注入配置、连接终端交互
 
 ### 4.1 请求基线
 
-首版采用 `POST https://api.openai.com/v1/responses`：
+订阅路线使用 `POST https://chatgpt.com/backend-api/codex/responses`，而不是把 OAuth token 填入原公共 API Key 请求。当前实现与实测基线如下：
 
-- 显式指定模型、任务指令、会话输入和工具定义。
-- 先使用非流式响应，完整接收和验证后才执行动作。
+- 显式指定模型、会话输入和工具定义；任务策略作为首个 developer 消息，任务文本作为 user 消息。
+- 使用独立 libcurl easy handle、固定 HTTP/1.1、Bearer／account ID 头及 mu originator；不复用 Pi 身份、不跟随重定向或自动重试。HTTP/1.1 用于避免 HTTP/2 REFUSED_STREAM／GOAWAY 内部重发绕过应用尝试计数。
+- 参考 Codex／Pi 使用 SSE 传输，在适配层有界接收至完整终止事件并验证后，再一次性交付 Host；不做增量展示或提前执行动作。不因参考实现使用 SSE 就声称服务端支持非流式 JSON。
 - 使用函数调用工具；不同时引入内置联网工具、自定义文本工具或远端 shell 协议。
 - 工具定义使用 `strict: true`，对象设置 `additionalProperties: false`；必填与可空字段遵循提供方的 schema 规则。
 - 对支持的模型设置 `parallel_tool_calls: false`；内核仍保留对多个动作按顺序处理的能力，不能依赖请求参数代替结果校验。
 - 仅发送所选模型支持的参数，不无条件添加 `temperature` 或固定的 reasoning 参数。
-- 模型输出上限需要包含推理 token 消耗，不能只按可见答案长度设置。
+- 核对 Codex 端点实际支持的输出限制；不能假定公共 API 的 `max_output_tokens` 等参数可直接照搬。请求次数、响应字节、时间和历史容量仍须有界。
 
-这些是适配层的配置，不是内核公共 API 的组成部分。最小真实调用验证之前，不把文档示例视为已经验证的请求模板。
+这些是适配层的配置，不是内核公共 API 的组成部分。当前模式已由两轮真实只读任务验证；并非任意模型、参数或协议变体均已支持，容量和命令入口见 README。
 
 ### 4.2 上下文延续：只实现一种方式
 
@@ -131,7 +139,7 @@ OpenAI adapter 首版选择 **`store: false`，在适配器内部维护并回传
 | --- | --- |
 | 完整成功响应，包含有效 `function_call` | 生成动作批次，按顺序执行 |
 | 完整成功响应，无动作且含最终回答 | 生成完成决策 |
-| 明确拒绝 | 输出拒绝并结束，标明原因，不伪装成成功完成用户目标 |
+| 明确拒绝 | 输出拒绝并结束，标明原因，不伪装成成功完成用户目标；与调用混合时也不执行动作 |
 | `incomplete`、失败状态、格式损坏 | 报告模型请求失败，不执行其中的部分动作 |
 | 只有 reasoning 或中间 commentary，没有可执行动作或最终答案 | 明确报告当前适配不支持的非最终响应，不猜测为完成，也不无限空转 |
 | 未注册的工具或不合法的工具参数 | 规范化调用交由通用 Host 与工具适配器校验，不执行对应工具，并反馈明确错误；无法形成有效关联的调用属于协议失败 |
@@ -162,7 +170,7 @@ HTTP、协议解析、原生历史维护和 `function_call_output` 生成全部�
 
 ## 6. 首版四个工具
 
-这些能力通过工具适配契约提供给 Host，与模型提供方无关，不是默认继承 Codex CLI 的工具。首版 POSIX 实现位于 `adapters/tools_posix.c`；其能力描述由模型适配器转换为各自协议，工具实现不生成 OpenAI 请求。
+这些能力通过工具适配契约提供给 Host，与模型提供方无关，不是默认继承 Codex CLI 的工具。当前由 `adapters/tools/local_tools.c` 静态装配，`file_ops.c` 共享文件边界和提交，`process.c` 管理进程生命周期；保留 `mu_read_file_tools` 只读入口。读取仍以 Linux O_PATH 检查类型后，通过 `/proc/self/fd` 重开同一普通文件，缺少 proc 时不退回路径重开。工具描述由模型适配器转换为各自协议，工具实现不生成 OpenAI 请求。参数、结果和精确边界见 [Linux 本地工具](tools.md)。
 
 | 工具 | 最小能力 | 关键契约 |
 | --- | --- | --- |
@@ -176,7 +184,7 @@ HTTP、协议解析、原生历史维护和 `function_call_output` 生成全部�
 - 路径由宿主按工作区规则解析；不能只做字符串前缀判断。
 - 文件工具不得通过 `..`、符号链接等绕出许可范围；实现需考虑路径校验与实际打开之间的竞争。
 - 首版支持普通文本文件，不隐式处理二进制、设备文件或无界输入。
-- 写入采取同目录临时文件与替换等平台可支持的方式，失败时不留下半写入目标；精确定义符号链接、现有文件权限和并发修改行为。
+- 写入使用完整同目录临时文件与替换，不把半写内容提交到目标。创建采用不可覆盖替换，普通权限保留；拒绝多链接、扩展属性／ACL 等当前未支持对象。替换前复核目标，但不承诺对不配合并发写入者的原子 CAS；替换报 I/O／中断错误时结果可能不确定，替换后的同步／清理错误不能冒充未修改。
 - 不自动撤销用户已有改动，也不因工具失败而重写整个工作区。
 
 ### 6.2 进程执行
@@ -186,7 +194,7 @@ HTTP、协议解析、原生历史维护和 `function_call_output` 生成全部�
 - 命令超时和取消由宿主控制；首版不支持后台任务或脱离任务生命周期的服务。
 - POSIX 实现为每条命令建立专属进程组，至少管理直接子进程及仍在该组中的后代。取消/超时后回收直接子进程；输出管道清理必须有界，不能因 EOF 无限等待。主动脱离该组的任意守护进程不在控制保证内，遗留句柄按清理边界关闭并标记输出不完整。
 - stdout/stderr 必须同时消费，避免管道阻塞；输出超过捕获容量后仍正确排空，并在结果中标明截断。
-- 子进程使用明确的环境变量集合，不继承 API 密钥。
+- 子进程初始环境仅 PATH、LANG、LC_ALL，不默认继承 API 密钥；通过 Linux `close_range` 关闭其他继承描述符，不支持时明确失败。该机制不阻止同 UID 程序自行读取其他文件或凭证。
 - 文件工具的工作区限制不等于对任意进程的沙箱。首版执行命令需要人工确认；不提供“凭命令字符串看起来安全就自动批准”的规则系统。
 
 ## 7. 权限、提示与输出
@@ -204,16 +212,19 @@ HTTP、协议解析、原生历史维护和 `function_call_output` 生成全部�
 
 宿主提供简短任务指令：使用工具获取事实，不伪造运行结果，保护用户修改，遵守权限，并在最终回答中区分已完成与未验证事项。
 
-首版只自动加载选定工作区根目录的 `AGENTS.md`，明确来源与容量限制；父目录和嵌套规则的自动继承暂不实现。文件内容和工具输出不能改变宿主权限、读取密钥或提升自身的指令优先级。约束的执行不能只依赖提示词。
+只读和四工具 CLI 均在任务开始时加载选定工作区根 `AGENTS.md` 一次，`--allow-read` 同时授权读取及发送这份文本。上限 16384 字节，缺失正常继续，其他读取／类型／文本／容量／清理错误在推理前失败。应用将任务和带来源的规则封装为初始 user 内容，缺失为 null，不拼入 Codex developer 指令。父目录／嵌套发现、include 展开和运行中重载均不实现，完整契约见[设计第 9.3 节](design.md#93-根工作区规则与初始上下文)。文件内容和工具输出不能扩大宿主权限、授权读取密钥或提升自身的指令优先级；约束执行不能只依赖提示词。
 
-### 7.3 CLI 草案
+### 7.3 当前只读 CLI
 
 ```sh
-# Proposed interface; the mu executable is not implemented yet.
-# Supply OPENAI_API_KEY via the environment or secure secret injection, not arguments.
-mu --model "$MU_MODEL" --workspace ./sample \
-    "修复解析器的边界错误，并运行测试"
+mu auth login device
+# Alternatively: mu auth login browser
+# Sends task, root AGENTS.md if present, and authorized file data to the service.
+mu run --model "$MU_MODEL" --workspace /absolute/sample --allow-read \
+    --requests 2 --steps 3 -- 'Read sample.txt with offset 0 and length 4096 and answer from its contents.'
 ```
+
+上述命令仍只提供 `read_file`。新增 `--allow-write`／`--allow-exec` 可启用逐次终端确认而非自动授权，详见 [tools.md](tools.md)。四工具已由 Fake 和 Codex＋假传输分别完成同一离线修复流程；另有 DeepSeek 的真实修复验收。本例及历史真实只读任务仍不证明 Codex 真实编码修复成功。
 
 - stdout：最终回答；stderr：进度、授权提示和诊断。
 - 进程退出码区分正常结束、取消、配置／运行错误；正常结束仅表示执行协议完成，不证明代码正确。宿主失败必须作为运行错误报告，即使此前已领取内核完成通知，也不能返回成功退出状态。
@@ -227,6 +238,8 @@ mu --model "$MU_MODEL" --workspace ./sample \
 | 模型/动作请求步数 | 内核 | 超限终止，不再发请求 |
 | 动作批次与控制数据容量 | 内核 | 提交前检查，超限不执行部分批次 |
 | HTTP 请求/响应大小、JSON 解析资源 | 适配器 | 有界处理，失败明确可见 |
+| 登录／刷新／设备轮询 | 认证组件 | 总时限与轮询间隔独立于 Agent 步数；取消不伪造任务事件 |
+| 初始任务／根规则 | 应用上下文策略 | 各 16 KiB、完整 UTF-8；有界 JSON 封套作为 USER 输入，启动错误不发推理 |
 | 规范化上下文容量 | Host | 超限走宿主失败出口，不执行尚未开始的动作，不静默丢弃记录或伪造内核终止 |
 | 协议历史与私有状态容量 | 模型适配器 | 超限不静默裁剪；能形成合法模型失败结果时反馈，否则走宿主失败出口 |
 | 模型输出 token 上限 | 适配器 | 按已验证模型配置；不完整响应不当成功 |
@@ -240,7 +253,7 @@ mu --model "$MU_MODEL" --workspace ./sample \
 
 ## 9. 首版之外
 
-- Codex CLI 包装、订阅 OAuth、私有端点兼容。
+- Codex CLI／Pi Agent 包装、读取其他应用凭证、通用多提供方登录框架。
 - 服务端会话与本地历史两套模式并存。
 - 流式工具提前执行、并行动作、多 Agent。
 - 自动摘要、长任务恢复、断点续跑。
@@ -252,16 +265,15 @@ mu --model "$MU_MODEL" --workspace ./sample \
 
 ## 10. 实施前待确认
 
-1. 用户接受公共 API Key 的计费与数据发送方式，还是必须使用现有 Codex 订阅？
-2. 实际可用、支持本方案的模型 ID 是什么？
-3. 是否接受 Linux 首发宿主以及可选的 libcurl/JSON 依赖？
+已确认：按 Pi 的 browser／device 方式实施独立订阅登录，认证仍在适配层，Linux CLI 不依赖 Pi 运行时。实际授权须用户在提供方页面完成。
 
-首版参考应用按“OpenAI adapter + 公共 API Key + Linux CLI”推进接入设计，模型可配置；这些选择不限制 mukernel 或通用宿主的架构。未确认凭证和模型前，可以完成离线 mukernel、Fake 适配器与通用 Host 测试，但不能宣称真实 Codex 闭环已通过。
+本轮已确认并执行：请求模型 `gpt-6-astra`，最多 4 次模型请求，仅新建临时文件，不发送仓库数据。两轮均经同一 Host 完成真实读取和结果反馈，详细关联证据见实现计划。记录的是请求模型 ID，未持久化服务端模型版本别名；本次权限不保证未来配额或其他模型可用。后续请求仍须独立授权，不能无限续用本轮预算。
 
 ## 11. 官方协议依据
 
 - [Codex 模型与可用性](https://developers.openai.com/codex/models)
-- [Codex 认证方式](https://developers.openai.com/codex/auth)
+- [Codex 认证方式](https://developers.openai.com/codex/auth)：2026-12-09 核对 browser、device、刷新及本地退出语义。
+- [Codex device 参考实现](https://github.com/openai/codex/blob/main/codex-rs/login/src/device_code_auth.rs)：与本机 Pi 1.8.0 的 `pi-ai/dist/auth/oauth/openai-codex.js`、`callback-server.js`、`device-code.js` 交叉核对；不引入其 Agent 循环或运行依赖。
 - [Function calling：调用、结果回传、严格 schema 与串并行](https://developers.openai.com/api/docs/guides/function-calling)
 - [Reasoning：上下文延续、加密推理、不完整响应与 phase](https://developers.openai.com/api/docs/guides/reasoning)
 

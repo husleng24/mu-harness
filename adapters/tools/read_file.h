@@ -1,0 +1,31 @@
+#ifndef MU_READ_FILE_H
+#define MU_READ_FILE_H
+#include "mu_adapter.h"
+/** @file read_file.h
+ * @brief Linux read-only text tool, independent of model protocols.
+ */
+/** Maximum content bytes returned by one range read. */
+#define MU_READ_RANGE_CAP 4096u
+/** Maximum encoded observation bytes; includes worst-case JSON escaping. */
+#define MU_READ_OUTPUT_CAP 32768u
+/** Construct read_file metadata and callbacks; no I/O until open/execute.
+ * @param[in] workspace Non-root absolute directory path without empty/dot
+ * components, borrowed until close succeeds. Linux /proc/self/fd must be mounted.
+ * @return Common tool descriptor. Host must still authorize every action.
+ * Arguments are exactly path (relative UTF-8 string), offset (0..INT64_MAX),
+ * and length (1..4096 bytes). Numeric arguments must be unsigned JSON integer
+ * literals, not signed, fractional or exponent forms; no floating conversion
+ * can silently round an offset. Workspace and relative paths are at most 1023
+ * bytes. Reject dot components, symlinks, hardlinks, nonregular files, NUL/binary
+ * or invalid UTF-8 ranges. The result reports path, offset, bytes, more and
+ * content; one extra byte may be read to determine more, but is not returned.
+ * Errors never masquerade as a successful partial read.
+ * Directory descriptors anchor traversal. O_PATH inspects the final inode
+ * without activating a FIFO/device; its proc descriptor link reopens only the
+ * inspected regular file. There is no pathname-based fallback if proc is absent.
+ * This is not a sandbox against the
+ * same UID, privileged writers, directory relocation or malicious filesystems.
+ * Cancellation is cooperative between syscalls, not preemption of blocked FS I/O.
+ */
+mu_tool_adapter_t mu_read_file_tools(const char *workspace);
+#endif

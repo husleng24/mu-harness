@@ -4,15 +4,17 @@
 >
 > 内核负责推进，宿主负责执行；机制保持稳定，策略留给外部。
 
-- 状态：初始设计基线，尚未实现。
+- 状态：M1 离线主线与 M2 首个真实只读闭环已通过；Anthropic、Kimi、GLM、DeepSeek、豆包和 Gemini 与 Codex 共用既有接口、Host 和只读工具，已完成离线验证；Codex 与 DeepSeek V4.1 Flash／max 已有真实只读闭环证据，其他五家仍仅离线验证。M3 的四工具、逐次授权和根 `AGENTS.md` 加载已实现；Fake 与 Codex＋假传输已通过同一真实 C 修复离线闭环。随后 DeepSeek `deepseek-flash`＋max 已通过真实 C 修复、外部 oracle 和 CLI 在途 HTTPS Ctrl-C 验收，M3／M4 当前 Linux 验收完成（计划第 19 节）；不宣称真实 Codex 编码、其他服务账号或跨平台均已通过。
 - 实现语言：C。
 - 目标版本：v0.1。
-- 文档中的 API 为接口草案，不构成已发布的 ABI 承诺。
+- 公共 C 类型和调用契约维护于 `include/` 头文件；当前不承诺稳定 ABI。
 
 配套文档：
 
 - [首版参考应用：OpenAI adapter + CLI](openai-agent.md)：用第一个真实模型适配器验证完整 Agent 闭环，不将框架绑定到 OpenAI。
 - [实现计划](implementation-plan.md)：从 mukernel 与适配契约到真实 Agent 闭环的阶段与验收标准。
+- [模型提供方扩展](providers.md)：现有统一接口、CLI 装配及各服务／原生协议的边界。
+- [Linux 本地工具](tools.md)：四工具的装配、授权、参数、结果与资源边界。
 
 ## 1. 定位与设计哲学
 
@@ -64,7 +66,7 @@ mu-harness 采用 **microkernel（微内核）架构**，执行内核命名为 *
 
 OpenAI 是首版真实模型接入与端到端验收的主线，不是架构中心。编码 CLI 是首个参考应用，用来验证读文件、执行动作和反馈决策的闭环，不把 mu-harness 的用途限定为编码 Agent。
 
-首版只实现一个真实提供方和必要的 Fake 测试适配器，但两者必须遵循同一适配契约，经过同一通用宿主执行流程。
+M2 先实现一个真实提供方和必要的 Fake 测试适配器，经同一契约与通用宿主完成闭环。随后按同一扩展点加入 Anthropic Messages、四家 Chat Completions 和 Gemini generateContent，不新增模型抽象层；不同提供方的真实接入证据分别验收。
 
 ## 2. Agent 的四个核心概念
 
@@ -133,7 +135,7 @@ Host：CLI / 服务 / 编辑器 / 嵌入式应用
     │   状态机、请求/事件、关联、生命周期、预算
     │
     └── adapters
-        ├── 模型：Fake / OpenAI（首版真实实现）
+        ├── 模型：Fake / Codex Responses / Anthropic Messages / Chat Completions / Gemini
         ├── 工具：读取、写入、编辑、执行
         └── 平台/传输：POSIX、libcurl 等具体实现
 ```
@@ -146,7 +148,7 @@ Host：CLI / 服务 / 编辑器 / 嵌入式应用
 
 ### 3.1 最小适配契约
 
-适配层从第一版起就是实际边界，而不只是预留目录。契约以以下输入、输出和状态所有权为基线，具体 C 结构与签名在实施前明确：
+适配层从第一版起就是实际边界，而不只是预留目录。契约以以下输入、输出和状态所有权为基线，具体 C 结构与签名见 [mu_adapter.h](../include/mu_adapter.h)：
 
 | 适配类别 | 输入 | 输出 | 自身拥有的状态 |
 | --- | --- | --- | --- |
@@ -156,7 +158,13 @@ Host：CLI / 服务 / 编辑器 / 嵌入式应用
 
 模型和工具适配契约至少明确：初始化与销毁、输入输出、请求关联、缓冲区所有权、错误表达和取消行为。工具描述表达能力与参数要求，不暴露提供方专属的外层请求结构；必要的标准 schema 可以作为数据使用，不另建 DSL。
 
-第一版使用普通 C 函数、静态链接，以及必要的小函数表即可。不同类别不强行共用一个万能接口；平台/传输只抽取实际需要的边界，不预建完整跨平台框架或插件注册系统。
+M1 使用普通 C 函数、静态链接和模型／工具各自的小函数表。模型通过 `open → prepare → commit/discard → close` 管理不透明状态；工具通过 `open → validate → execute → close` 管理本次任务资源。模型输出声明 `max_actions` 和 `max_bytes` 上界，工具声明 `max_output_bytes`；Host 据此预留公共记录空间，而不是在副作用发生后才尝试分配。普通外部失败返回规范化失败决策／观察；回调无法形成合法有界结果才报告宿主失败。
+
+参考 Host 采用同步调用。适配器可查询同一取消标志，但返回后不能留下继续借用调用输入的后台操作；取消查询一旦为真，直到任务结束保持为真。工具在取消时仍应形成有界观察，Host 只把它作为诊断交还。`close` 失败时不释放不透明实例，Host 把句柄交回调用者，由调用者在释放相关配置／资源前显式清理。这不承诺异步调度或进程取消已经实现。
+
+账号认证属于具体提供方／应用装配边界，不是内核事件或 Agent 动作。M2 的 Codex 登录在运行任务之前完成，凭证由 mu 独立持有；浏览器、设备轮询、刷新及文件存储不进入通用 Host。当前认证命令不调度模型或工具，不能作为闭环完成证据。
+
+不同类别不强行共用一个万能接口；平台/传输只抽取实际需要的边界，不预建完整跨平台框架或插件注册系统。
 
 ### 3.2 上下文与私有状态的所有权
 
@@ -178,10 +186,18 @@ Host：CLI / 服务 / 编辑器 / 嵌入式应用
 
 ### 3.3 可替换性验收
 
-- Fake 与 OpenAI 模型适配器经过同一条通用宿主执行路径，区别仅在装配、配置和适配器内部。
+- Fake、Codex、Anthropic、四家 Chat 服务和 Gemini 经过同一条通用宿主执行路径，区别仅在装配、配置和适配器内部。
 - 更换模型提供方不修改 mukernel、通用执行流程或工具实现；移植平台不要求修改 mukernel。
 - mukernel、离线宿主测试可在不编译 OpenAI/libcurl 的情况下独立运行。
-- 以上不承诺运行中切换模型、跨提供方迁移私有会话，或首版同时实现多个真实提供方。
+- 选择发生在任务开始前；不承诺运行中切换模型、跨提供方迁移私有会话或自动故障转移。新增服务的离线契约通过不代表真实账号／模型已验证。
+
+### 3.4 多提供方的最小充分实现
+
+`mu_model_adapter_t` 是唯一模型扩展接口，各实现自行定义配置类型。提供方／服务决定端点与身份，协议决定消息和完成语义，具体模型／模式决定参数和能力；不把名称或“兼容 OpenAI”当作可替换证据。
+
+CLI 的 `app/provider.c` 只拥有被选择服务的配置、凭证和传输诊断，返回现有 descriptor；原生参数也在此按服务校验，例如 `--reasoning-effort` 当前仅允许 DeepSeek 的 `none|low|high|max`，不是跨提供方能力承诺。`app/run.c` 配置应用预算、工具和授权，由 `app/context.c` 准备初始用户上下文后调用 Host。只有装配认识服务名称，通用循环不认识厂商。各协议的原生历史、签名、流事件与 ID 映射留在适配器，工具参数 schema 不携带厂商请求外壳。
+
+第二个协议暴露的实际共性是单次有界 HTTPS 执行及 CLI／认证输出，不是万能会话引擎：前者位于 `adapters/shared/http.c`，后者位于 `adapters/shared/posix_output.c`；端点与认证头仍由各服务绑定。没有为未来品牌建立空实现、插件注册或通用凭证结构。后续五家扩展在实际协议一致处共享 `models/protocols/chat_completions/`，服务目录保留固定端点／身份绑定；Gemini 的 generateContent 独立实现。共享 API-key 头构造只封装安全复制／清理，不选择服务或发现凭证。原生 reasoning／加密块／thought signatures 留在各协议私有历史，不进入公共上下文。具体支持模式、资源限制和共同契约测试见 [providers.md](providers.md)。
 
 ## 4. mukernel 职责
 
@@ -259,7 +275,7 @@ Host：CLI / 服务 / 编辑器 / 嵌入式应用
 
 ### 5.3 宿主最小调用样例
 
-以下是文档级调用草案，不是已有 C 实现。它使用第 3.2 节的提交协议，不另定义一套流程。假设容量足够，步数预算至少允许三次外部请求；Fake 工具从测试 fixture 返回值 `v`，Fake 模型先请求取值，再根据实际观察输出 `v + 1`。
+以下是 [app/host.c](../app/host.c) 的内部调用序列，已由 [离线示例](../examples/minimal.c) 和 [Host 测试](../tests/test_host.c) 落实。应用只需装配适配器、提供存储并调用 `mu_host_run`，不自行协调适配器私有步骤。本流程使用第 3.2 节的提交协议，不另定义一套规则。假设容量足够，步数预算至少允许三次外部请求；Fake 工具从测试 fixture 返回值 `v`，Fake 模型先请求取值，再根据实际观察输出 `v + 1`。
 
 | 步骤 | Host 调用与模块责任 | 可观察结果 |
 | --- | --- | --- |
@@ -274,7 +290,7 @@ Host：CLI / 服务 / 编辑器 / 嵌入式应用
 
 把 fixture 从 `v = 7` 换成 `v = 9`，预期最终回答从 8 变成 10；这些数值只是确定性测试数据，不是配置默认值。直接完成、普通工具失败和用户取消复用同一 Host，并由对应事件和第 5.2 节规则决定分支。
 
-若步骤 5 预留失败，不调用工具、不编造 `ACTION_RESULT`，直接返回宿主失败；若步骤 6 预期应被接受的结果事件遭拒，未提交观察只作为副作用诊断交还，不进入后续决策。具体 C 数据结构和适配器函数签名仍需在 M0 补齐，M1 才将此样例落实为可执行测试。评审重点是 Host 只编排公开操作，不重算内核状态、不读写适配器私有字段，也不依赖某家提供方。
+若步骤 5 预留失败，不调用工具、不编造 `ACTION_RESULT`，直接返回宿主失败；若步骤 6 预期应被接受的结果事件遭拒，未提交观察只作为副作用诊断交还，不进入后续决策。具体类型及调用契约见 [mu.h](../include/mu.h)、[mu_adapter.h](../include/mu_adapter.h) 和 [mu_host.h](../include/mu_host.h)。评审重点是 Host 只编排公开操作，不重算内核状态、不读写适配器私有字段，也不依赖某家提供方。
 
 ### 5.4 串行执行基线
 
@@ -284,67 +300,28 @@ v0.1 每个实例最多有一个外部请求在途。
 
 并行动作、运行中插入新用户输入、任务恢复和复杂调度暂不进入第一版。
 
-## 6. C API 草案
+## 6. C API
 
-公共 API 将调用错误与 Agent 运行状态分开，并把调用者内存视为 byte-storage arena：
+公共 API 将调用错误与 Agent 运行状态分开，并把调用者内存视为 byte-storage arena。
 
-```c
-#include <stddef.h>
+| 头文件 | 公开边界 |
+| --- | --- |
+| [mu.h](../include/mu.h) | `mu_storage_size`、`mu_init`、`mu_feed`、`mu_next`、`mu_get_status`；控制事件、请求和预算类型 |
+| [mu_adapter.h](../include/mu_adapter.h) | 模型／工具函数表、规范化历史、能力描述、取消查询 |
+| [mu_host.h](../include/mu_host.h) | `mu_host_run`；调用者存储、授权策略和独立宿主结果 |
 
-typedef struct mu_event   mu_event_t;
-typedef struct mu_request mu_request_t;
-typedef struct mu_config  mu_config_t;
+完整类型、参数约束、所有权和错误不变性维护于公共头文件的 Doxygen 契约，不在本文重复类型定义。当前不承诺稳定 ABI。每次调用显式接收存储指针及长度；`mu_storage_size` 按配置计算字节数并检查溢出。调用结果与运行状态分离，状态及终止通知语义统一见第 5.2 节。
 
-typedef enum {
-    MU_OK,
-    MU_INVALID_ARGUMENT,
-    MU_INVALID_STATE,
-    MU_REQUEST_MISMATCH,
-    MU_NO_REQUEST,
-    MU_STORAGE_TOO_SMALL,
-    MU_SIZE_OVERFLOW
-} mu_result_t;
+M1 的具体表达如下：
 
-typedef enum {
-    MU_READY,       /**< An external request or finish notification is ready. */
-    MU_WAITING,     /**< Waiting for initial input or an external result. */
-    MU_DONE,        /**< The finish notification was retrieved; inspect its reason. */
-    MU_ERROR        /**< The finish notification was retrieved for an unrecoverable failure. */
-} mu_status_t;
+- `mu_config_t` 指定 `max_steps`、`max_actions`、`action_bytes`，单位分别为外部请求次数、单批动作数、单批名称与参数的总字节数；零值合法，没有隐含默认预算。请求在 `mu_next` 领取时计步，待领取请求被取消不消耗步数；完整批次校验和容量判定先于下一动作的步数判定。
+- `mu_bytes_t` 使用指针加长度，非空数据要求有效指针。内核事件不携带任务文本、观察正文或最终回答；这些保存在 Host 的 `mu_record_t` 中。模型和动作结果事件只含控制决策／状态及请求关联信息。
+- `mu_action_t.id` 在同一批次内非零且唯一；整个任务使用 `(model_request_id, action.id)` 关联规范化动作。动作请求还拥有独立、任务内不复用的内核请求 ID。提供方原生标识不进入这些字段。
+- `mu_host_run` 自身也不分配堆内存：调用者提供独立的 kernel arena、正确对齐的记录数组和字节池。接受前仅写未提交区域；模型私有提交成功后，Host 才发布记录计数。调用者只读取结果视图，不维护内部提交计数。
+- 模型输出上界是记录预留契约，不是内核批次执行容量。即使实际输出较小，只要声明的最坏情况不能预留，本次外部请求就不执行；禁止在模型调用或动作副作用后才赌剩余空间足够。
+- `MU_RUNTIME_ERROR` 保留为内核不可继续错误原因；当前实现没有在合法调用路径上产生该原因的额外失败来源，不把宿主错误或任意损坏的 arena 冒充此分支。
 
-mu_result_t mu_storage_size(
-    const mu_config_t *config,
-    size_t *required_size
-);
-
-mu_result_t mu_init(
-    void *storage,
-    size_t storage_size,
-    const mu_config_t *config
-);
-
-mu_result_t mu_feed(
-    void *storage,
-    size_t storage_size,
-    const mu_event_t *event
-);
-
-mu_result_t mu_next(
-    void *storage,
-    size_t storage_size,
-    mu_request_t *request
-);
-
-mu_result_t mu_get_status(
-    const void *storage,
-    size_t storage_size,
-    mu_status_t *status
-);
-```
-
-这是待 M0 补齐具体类型与适配契约的接口草案，不代表已形成完整可实现规格或稳定 ABI。每次调用显式接收存储指针及长度；`mu_storage_size` 按配置计算字节数并检查溢出。调用结果与运行状态分离，状态及终止通知语义统一见第 5.2 节。
-
-当前草案选择 byte-arena：调用者提供生命周期内有效的 `unsigned char` 字节数组，而非任意已有对象的地址。mukernel 只通过字符访问和 `memcpy` 读写对象表示，不把 arena 转换为内部结构体指针；内部临时对象使用正常的自动存储期，arena 中只保存有界值与偏移，不保存指针。因此 arena 不要求额外对齐，也不依赖非标准 placement construction。不得用 VLA 或变长栈数组绕开容量预算。
+当前实现选择 byte-arena：调用者提供生命周期内有效的 `unsigned char` 字节数组，而非任意已有对象的地址。mukernel 只通过字符访问和 `memcpy` 读写对象表示，不把 arena 转换为内部结构体指针；内部临时对象使用正常的自动存储期，arena 中只保存有界值与偏移，不保存指针。因此 arena 不要求额外对齐，也不依赖非标准 placement construction。不得用 VLA 或变长栈数组绕开容量预算。
 
 这是一项设计选择，不是 C99 与零隐式堆分配的唯一推论。调用者持有具有正确类型和对齐的状态对象也能满足这些基础约束，但需要公开类型布局或另行约定对象存储接口。当前选择 byte-arena 是为了保持调用者持有存储、隐藏内部布局并支持字节子区域；代价是内部显式复制、偏移和长度管理，不宣称性能更优。M0 评审实际调用负担，M1 用完整内核及生命周期测试验证；单独的 `memcpy` 探针不能证明整个方案正确或更简单。若实现证据不支持该选择，应修订草案，而不是叠加兼容包装。
 
@@ -396,7 +373,7 @@ M1 必须分别验证初始化容量不足、后续调用长度短于头部、�
 3. **内核运行终止**：内核预算／容量耗尽生成对应 `FINISH`；`RUNTIME_ERROR` 只用于内核自身检测到且仍能安全生成通知的不可继续错误，不用于代称宿主失败。
 4. **宿主不可继续失败**：初始化失败、公共记录预留失败、无法形成合法可提交结果、提交保证被违反或清理失败等，由宿主报告，不伪造成 `CANCEL` 或普通工具结果。
 
-宿主向调用者返回的运行结果分为两类，具体 C 表达在 M0 补齐：
+宿主向调用者返回的运行结果分为两类，具体 C 表达见 [mu_host_result_t](../include/mu_host.h)：
 
 | 宿主结果 | 含义与证据 |
 | --- | --- |
@@ -405,7 +382,7 @@ M1 必须分别验证初始化容量不足、后续调用长度短于头部、�
 
 宿主失败时停止调度，不再对该实例调用 `mu_feed` 或 `mu_next`；丢弃未提交状态，按适配契约中止在途操作、处理迟到结果并清理资源。内核可以停留在最后一个有效状态，无须额外生成 `FINISH`，更不能直接改写 arena 来制造终止。该实例不再用于执行任务；清理失败时仍须报告，并明确尚未释放资源的所有权，不能声称清理成功。外部资源及借用结束前不得释放或复用其仍在使用的存储。
 
-最小失败结果必须能在普通上下文空间耗尽时返回，不依赖继续分配或写入已满的记录区。已经取得的副作用证据须在释放其存储前交还调用者；未提交结果可以作为诊断，但不作为下一轮决策的历史。选择独立宿主结果，是因为 Host 已拥有外部资源和运行生命周期；不为此给内核增加通用终止事件、回滚或恢复协议。
+最小失败结果必须能在普通上下文空间耗尽时返回，不依赖继续分配或写入已满的记录区。结果携带首个失败的阶段、错误类别、内核错误码、请求 ID 和是否已调用工具；清理失败另通过未释放句柄体现，不掩盖原错误。已经取得的合法有界副作用证据须在释放其存储前交还调用者；`context` 只含已提交历史，`pending` 是未提交诊断，二者均借用调用者存储，不能把诊断作为下一轮决策的历史。若工具违反有界输出契约或无法形成观察，Host 显式设置 `observation_missing`，保留请求与执行事实并停止，而不声称保存了无法容纳的载荷，也不静默截断为成功结果。选择独立宿主结果，是因为 Host 已拥有外部资源和运行生命周期；不为此给内核增加通用终止事件、回滚或恢复协议。
 
 网络重试、退避和限流不由内核实现；首版参考 Host 不自动重试。后续增加重试须由外层明确限制次数与时间，内核步数预算不能替代这些限制。
 
@@ -444,13 +421,45 @@ JSON 的编解码放在适配层。工具参数可以作为带长度的透明数
 | 多 Agent 协作 | 宿主组合多个实例 |
 | 终端 UI、流式展示、日志 | 前端或宿主 |
 
-首版参考应用采用非流式模型响应；不得因收到部分工具参数而提前执行动作。后续可在适配层增加流式展示，但只有完整、验证通过的决策才能提交给 mukernel 或触发动作。
+首版参考应用不做增量展示或流式动作执行。具体提供方可使用 SSE 等流式传输，但须由适配层在有界资源内接收完整结果并验证后一次性交付；不得因收到部分工具参数而提前执行动作。后续展示方式不改变这一提交边界。
 
 ### 9.1 安全边界
 
 微内核不是安全沙箱。与宿主同进程运行的工具，仍然拥有该进程的权限。
 
 宿主必须把模型产生的动作请求视为不可信输入，在执行前进行工具解析、参数校验和权限检查。真正的隔离依赖操作系统、独立进程、容器或其他运行时。
+
+### 9.2 本地工具集合
+
+`mu_tool_adapter_t` 已是工具集合的统一边界：一份描述数组与生命周期／校验／执行回调。Linux 实现静态装配 `read_file / write_file / edit_file / run_process`；名称表同时用于模型描述和执行路由，不新增工具继承框架、动态注册、提供方分支或 Agent 循环。只读构造器仍只暴露原工具。
+
+文件模块统一拥有工作区目录和文件提交语义，进程模块在获准动作中创建资源。集合初始化不依次打开任意子适配器，避免部分初始化失败时无法同时满足“open 失败释放资源”和“close 失败保留句柄”的问题。关闭失败保留集合所有权，不恢复执行。
+
+实现采用分层复用：精确读取／写入／编辑的语义由工具代码维护，文件系统和进程机制使用 Linux/POSIX；编译、测试、Git、搜索及 shell 使用现成程序。内核、Host 和模型协议不理解这些业务。
+
+写入不隐式覆盖，编辑仅唯一精确匹配；先完整校验和准备结果，再进行文件替换。提交前检查可发现的目标变化，但 rename 不是对不配合并发写入者的原子 CAS。结果区分未替换、确认替换和 I/O／中断后的不确定结果，后续同步／清理失败可见，不自动重试或回滚。工具预览不是整个任务的差异证明。
+
+进程使用 argv，无隐式 shell；宿主提供期限，输出同时有界捕获。通过进程组信号、保留未回收组长及有界管道／直接子进程回收管理生命周期。初始环境和描述符不默认继承凭证，但 cwd、环境过滤、人工确认均不构成沙箱，也不限制任意子进程树的全部资源。
+
+参考 CLI 写入／执行逐次确认，注册、配置开关和参数校验都不等于授权；非交互拒绝，确认 I/O 失败停止本轮。当前未增加自动批准策略、后台服务或递归规则发现。具体调用契约见头文件，操作入口与边界见 [tools.md](tools.md)。
+
+### 9.3 根工作区规则与初始上下文
+
+规则加载是编码 CLI 的任务开始策略，不是内核、通用 Host、模型适配器或工具集合的隐式行为。`--allow-read` 除授权工作区文件读取外，也明确同意读取并向所选服务发送根 `AGENTS.md`。应用在服务配置就绪后、第一次模型调用前读取一次；不扫描父目录或子目录，不解释 include、变量或其他文件引用，不在动作后自动重载。
+
+`app/context.c` 通过 [`mu_workspace_read_text`](../adapters/tools/workspace.h) 复用 `file_ops.c` 的逐组件目录检查和 inode 检查，完整读取普通单链接文件；拒绝符号链接、FIFO、目录等对象。只把有效工作区内的文件不存在视为正常缺失；工作区不存在、无权限、读取／关闭错误、可检测的读取期间变化、NUL、非法 UTF-8 或超限均在推理前失败，不静默忽略或截断。空文件有效且与缺失区分；Linux close 错误不重试已消耗的 fd，清理失败优先于取消／缺失。取消在系统调用间查询，不能抢占阻塞文件系统。
+
+规则与原始任务各最多 16384 字节（不含终止 NUL）。规则采用与现有任务同量级的小型文本预算，而非整个仓库或任意模型的最大上下文承诺；完整读取另外保留一个字节探测超限。编码使用固定 512 KiB 池，结果上限为两份输入各六倍 JSON 最坏转义加 256 字节结构余量；Host／模型既有容量不扩大，后续历史超限仍明确失败。这是启动输入准备，不占模型／动作步数，也不伪造工具观察。
+
+初始 `MU_RECORD_USER` 始终是应用生成的 JSON 封套：
+
+```json
+{"task":"原始用户任务","workspace_rules":{"source":"workspace-root/AGENTS.md","content":"完整规则文本"}}
+```
+
+文件缺失时 `workspace_rules` 为 `null`。`task` 字符串值完整保留原始任务，即使它本身是 JSON，也不会被误认成应用封套。规则仅作为 user 级项目指导，冲突时服从应用策略和显式任务；不拼入 system/developer，不修改工具注册、预算、Host 授权、确认结果或凭证范围。各模型适配器按已有 USER 投影原样传递，应用策略通过独立 instructions 提供。JSON 转义提供结构边界，不保证模型不受提示注入影响；权限必须由执行代码落实，不靠提示词保证秘密隔离。
+
+加载结果拥有一份只读输入，使用完毕后显式释放，失败不留资源。日志仅显示存在性、固定来源和字节数，不输出规则正文。快照不锁定文件或工作区目录，也不保证随后的工具打开与外部目录替换竞争时仍指向同一目录；调用者须协调外部写入及目录移动。这些边界均不是同 UID／恶意文件系统沙箱。库嵌入方可以不使用该 CLI 策略；直接构造工具或调用 Host 不会自动读取规则。
 
 ## 10. v0.1 范围
 
@@ -498,22 +507,54 @@ JSON 的编解码放在适配层。工具参数可以作为带长度的透明数
 - 提供方专属消息结构进入内核。
 - 持久化恢复与稳定的跨版本序列化格式。
 
-## 11. 建议目录结构
+## 11. 目录结构与扩展归属
 
 ```text
 mu-harness/
 ├── include/
 │   ├── mu.h                  # Public mukernel API
-│   └── mu_adapter.h          # Host/adapter contract; not a mukernel dependency
+│   ├── mu_adapter.h          # Host/adapter contract; not a mukernel dependency
+│   └── mu_host.h             # Caller storage, authorization and host outcomes
 ├── mukernel/
 │   └── mu.c                  # Microkernel state machine
 ├── adapters/
-│   ├── openai.c              # First real model adapter
-│   ├── tools_posix.c         # Local tools and required POSIX implementation
-│   └── http_curl.c           # Optional transport adapter
+│   ├── models/
+│   │   ├── codex/
+│   │   │   ├── codex.{c,h}           # Responses projection and native history
+│   │   │   ├── codex_http.{c,h}      # Codex endpoint and credential headers
+│   │   │   ├── auth.{c,h}            # Independent Codex authentication protocol
+│   │   │   └── auth_posix.{c,h}      # Codex authentication platform I/O
+│   │   ├── anthropic/
+│   │   │   ├── anthropic.{c,h}       # Messages projection and native history
+│   │   │   └── anthropic_http.{c,h}  # Anthropic endpoint and credential headers
+│   │   ├── protocols/chat_completions/
+│   │   │   └── chat.{c,h}            # Shared native Chat projection for four services
+│   │   ├── kimi/kimi_http.{c,h}      # Moonshot China endpoint and identity binding
+│   │   ├── glm/glm_http.{c,h}        # BigModel general API endpoint and identity
+│   │   ├── deepseek/deepseek_http.{c,h} # Official DeepSeek endpoint and identity
+│   │   ├── doubao/doubao_http.{c,h}  # Volcengine Ark Beijing endpoint and identity
+│   │   └── gemini/
+│   │       ├── gemini.{c,h}          # Native generateContent projection and signatures
+│   │       └── gemini_http.{c,h}     # Developer API key and validated model URL
+│   ├── tools/
+│   │   ├── read_file.h               # Preserved read-only constructor contract
+│   │   ├── workspace.h               # Bounded whole-text snapshots for applications
+│   │   ├── local_tools.{c,h}         # Static collection and common adapter construction
+│   │   ├── local_internal.h         # Private file/process ownership boundary
+│   │   ├── file_ops.c               # Shared directory, reads and file mutations
+│   │   └── process.c                # Bounded foreground process lifecycle
+│   └── shared/
+│       ├── http.{c,h}                # Bounded inference HTTPS execution
+│       ├── json.{c,h}                # Bounded JSON helpers
+│       └── posix_output.{c,h}        # Deadline-bounded CLI/authentication output
 ├── app/
 │   ├── host.c                # Provider-independent execution flow
-│   └── cli.c                 # Assembly, terminal interaction and configuration
+│   ├── cli.c                 # Command routing and process signal policy
+│   ├── provider.c            # CLI-only service configuration ownership
+│   ├── auth_store.{c,h}      # CLI-owned Codex credential storage
+│   ├── approval.{c,h}        # Per-action terminal authorization policy
+│   ├── context.{c,h}         # Root-rule snapshot and initial USER envelope
+│   └── run.c                 # Task assembly; calls the common Host
 ├── examples/
 │   └── minimal.c             # Minimal offline driver
 ├── tests/
@@ -523,10 +564,20 @@ mu-harness/
 └── docs/
     ├── design.md
     ├── openai-agent.md
+    ├── providers.md
+    ├── tools.md
     └── implementation-plan.md
 ```
 
-这是目标结构，不代表这些文件已经存在。不按概念数量提前拆分源文件；只有实际复杂度需要时才拆分。
+这是当前主要职责的目录概览，`{c,h}` 表示同名源码与头文件，省略部分装配头文件与专项测试。模型接入、工具和已验证的共享机制分别归类；目录不是新的接口或链接层级。Codex 认证虽与其模型实现同目录，仍由独立构建目标控制，`mu_auth` 目标不依赖推理或 Host，Anthropic-only 不引入 Codex 认证。
+
+- `models/` 按具体接入实现组织。增加同协议的模型型号通常只增加配置／必要参数校验，不按型号复制目录；不同原生协议建立自己的模块，直接实现 `mu_model_adapter_t`。
+- `tools/` 不依赖厂商实现；`shared/` 只放多个模块实际共用的机制，不放提供方选择、端点、凭证策略或 Agent 调度。本轮四家实际复用 Chat Completions 后才建立协议模块，不预建其他品牌／协议空目录。
+- `app/provider.c` 保持 CLI 装配入口，`app/auth_store.c` 保持 CLI 的 Codex 凭证存储；不把文件迁移变成万能凭证库或新的 Provider 函数表。
+- 模块头文件与实现相邻。同目录内部可使用短头文件名；跨目录引用使用相对 `adapters/` 搜索根的限定路径，例如 `models/codex/codex.h`、`shared/json.h`，不把每个叶目录都加入搜索路径来掩盖同名冲突。
+- `tests/test_models.c` 保持共同契约入口；厂商专项测试仍独立，不复制 Host 循环。目录分组本身不要求新子库或逐目录 CMake 文件；本轮新增目标只服务于实际提供方独立启用及协议复用，不引入插件注册。
+
+四工具已落在上述工具与 CLI 策略模块；`MU_BUILD_TOOLS` 可独立构建，不引入模型／认证／HTTPS 依赖。既有只读入口保留，完整集合复用同一公共运行契约；根规则由应用加载，真实编码验收已在 DeepSeek 指定模式及独立临时项目中通过；证据与边界见计划第 18、19 节。
 
 ## 12. 后续设计的判断标准
 

@@ -1,0 +1,32 @@
+#ifndef MU_RUN_H
+#define MU_RUN_H
+#include <signal.h>
+/** @file run.h
+ * @brief Linux CLI assembly; the execution loop remains mu_host_run.
+ */
+/** Run one explicitly configured task; read-only unless write/exec prompts are enabled.
+ * @param[in] argc Number of arguments after the run subcommand.
+ * @param[in] argv Readable vector, borrowed until return; referenced strings must
+ * remain valid until process exit because incomplete cleanup may retain configuration.
+ * @param[in] cancel Caller flag, valid until return; handlers only set it.
+ * @return 0 for protocol completion, 130 for cancellation, 2 for usage error,
+ * otherwise 1. Completion is not proof that the user's goal was met.
+ * Caller initializes curl and signal policy first. Codex credentials come from
+ * mu's private store; other services use their explicit MU_<SERVICE>_API_KEY
+ * environment, plus optional MU_ANTHROPIC_WORKSPACE_ID for Anthropic.
+ * --allow-write/--allow-exec enable per-action foreground terminal confirmation,
+ * not blanket authorization. Noninteractive actions are denied. Confirmation I/O
+ * failure stops the run and returns 1. Process deadlines are caller options, not
+ * model arguments; file and process execution are not a sandbox.
+ * No automatic refresh/retry or provider/model substitution occurs. This is a
+ * one-shot CLI entry, not a resumable session; failed adapter cleanup retains
+ * its configuration until process exit. Retained tool owners get one final close
+ * attempt without resuming actions. --allow-read includes reading/sending only
+ * workspace-root AGENTS.md once at startup (up to 16384 NUL-free UTF-8 bytes).
+ * Missing is normal; other file/encoding/cleanup failures stop before inference.
+ * app/context.h frames task and rules as USER input, never trusted policy or
+ * execution authority. No parent/nested discovery, include expansion or reload.
+ * Startup provenance logs contain presence/source/size, not rule contents.
+ */
+int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel);
+#endif
