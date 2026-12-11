@@ -10,7 +10,7 @@ typedef struct {
     const mu_chat_config_t *config;
     char history[2][MU_CHAT_JSON_CAP + 1u];
     unsigned current;
-    size_t index, next_index, model_id, next_model_id, calls, next_calls;
+    size_t index, next_index, model_id, next_model_id, calls, next_calls, run_id, next_run_id;
     char ids[MU_CHAT_ACTIONS][ID_CAP], next_ids[MU_CHAT_ACTIONS][ID_CAP];
     char request[MU_CHAT_JSON_CAP + 1u], wire[MU_CHAT_WIRE_CAP];
     unsigned char output[MU_CHAT_OUTPUT_CAP];
@@ -78,7 +78,13 @@ static int build_messages(chat_t *s, writer_t *w, const mu_context_t *context, y
     }
     if (!mu_json_read(&old, s->history[s->current], strlen(s->history[s->current]), MU_CHAT_JSON_CAP)) goto done;
     *messages = yyjson_val_mut_copy(d, yyjson_doc_get_root(old.doc));
-    if (*messages == NULL || !yyjson_mut_is_arr(*messages) || s->calls == 0) goto done;
+    if (*messages == NULL || !yyjson_mut_is_arr(*messages)) goto done;
+    if (s->calls == 0) {
+        ok = context->count - s->index == 1 && context->records[s->index].kind == MU_RECORD_USER &&
+            context->records[s->index].run_id > s->run_id &&
+            message(d, *messages, "user", span(d, context->records[s->index].data.user));
+        goto done;
+    }
     /* Only matching committed observations can extend native history. Tool
      * errors and permission denials remain facts, not fabricated success text.
      */
@@ -88,7 +94,7 @@ static int build_messages(chat_t *s, writer_t *w, const mu_context_t *context, y
         const char *status;
         char *encoded;
         size_t id;
-        if (r->kind != MU_RECORD_OBSERVATION) goto done;
+        if (r->kind != MU_RECORD_OBSERVATION || r->run_id != s->run_id) goto done;
         id = r->data.observation.action_id;
         if (r->data.observation.model_request_id != s->model_id || id == 0 || id > s->calls ||
             (seen & ((size_t)1 << (id - 1))) != 0) goto done;
@@ -264,7 +270,8 @@ static int prepare(void *state, const mu_context_t *context, const mu_tool_spec_
     if (size > sizeof(s->wire) || !mu_json_read(&response, s->wire, size, sizeof(s->wire)) ||
         !parse_output(s, &w, messages, yyjson_doc_get_root(response.doc), out) ||
         context->count > (size_t)-1 - 1 - out->decision.count) goto done;
-    s->next_index = context->count + 1 + out->decision.count; s->next_model_id = request->id; s->prepared = 1; error = NULL;
+    s->next_index = context->count + 1 + out->decision.count; s->next_model_id = request->id;
+    s->next_run_id = context->records[context->count - 1].run_id; s->prepared = 1; error = NULL;
 done:
     mu_json_close(&response); writer_close(&w); return error == NULL ? 0 : failure(s, out, error);
 }
@@ -273,6 +280,7 @@ static int commit(void *state)
     chat_t *s = state;
     if (s->prepared) {
         s->current = 1u - s->current; s->index = s->next_index; s->model_id = s->next_model_id; s->calls = s->next_calls;
+        s->run_id = s->next_run_id;
         memcpy(s->ids, s->next_ids, sizeof(s->ids)); s->prepared = 0;
     }
     return 0;

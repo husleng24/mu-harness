@@ -9,6 +9,7 @@
 - `open` 建立任务实例，不发送模型请求；`prepare` 接收已提交的上下文、工具描述、请求 ID 和取消查询，返回完整 ACTIONS／COMPLETE／REFUSE／FAILURE。
 - 输出上界由 descriptor 声明，Host 在外部工作前预留；输出借用持续到 commit/discard。回调不能保留调用级输入借用。
 - `commit` 在内核接受后发布预先准备好的私有状态，不做新分配或 I/O；`discard` 不发布状态；`close` 释放实例。完整契约以头文件为准。
+- 有界 Host 会话在正常完成后保留同一模型实例，后续 `prepare` 接收累积公共历史及一条新 USER。`run_id` 与请求／动作共同关联观察；没有待完成工具调用时才接受更大 Run 序号的 USER。四种协议延续全部原生投影、私有 reasoning／签名，不从公开回答重建。会话请求限额在 provider owner 内累计，追问不重置。取消／失败不隐式恢复，详见[设计第 9.5 节](design.md#95-有界会话与单-run-的分离)。
 - Host 保存执行事实；模型实现保存协议必需的内容块、原生调用 ID、签名或 encrypted reasoning。不允许私有历史独立改写任务或执行事实。
 - 工具 schema 描述参数值。适配器转换外壳，不把 Codex strict 强加给其他协议、不静默删除约束；工具本地校验和 Host 授权仍是执行前提。
 
@@ -124,7 +125,7 @@ CLI 和认证共享 `posix_output` 的单调时钟及有期限非阻塞输出，
 
 ## 5. 验收与尚未实现
 
-[`tests/test_models.c`](../tests/test_models.c) 对已编译的每个模型实现执行同一组契约检查：真实临时文件反馈、授权拒绝、关联、取消、预留不足、传输失败、独立实例、commit/discard 和借用生命周期；保留 Anthropic 专项，Chat／Gemini 也复用同一组文件反馈与生命周期检查。另由 [`tests/test_chat_gemini.c`](../tests/test_chat_gemini.c) 检查原生停止原因、未知执行内容、重复／缺失字段、递归参数、可选 ID、多调用观察顺序、签名和精确容量边界。测试通过假传输调用真实协议实现和同一个 Host，不实现另一套 Agent 循环。四工具扩展后另核对各原生协议完整保留四份名称／schema，并经同一 Host 运行文件反馈；完整的真实文件／进程修复闭环现由 Fake 与 Codex＋假传输分别驱动同一 Host、四工具和外部固定 oracle，并覆盖拒绝／取消／容量不足；这些仍是离线证据，不是实际服务上的模型编码验收。实际 DeepSeek 参考任务的独立证据见计划第 19 节：四工具经同一 Host 执行，测试先失败后通过，源文件差异和外部 oracle 独立核对；没有修改协议实现来制造成功。
+[`tests/test_models.c`](../tests/test_models.c) 对已编译的每个模型实现执行同一组契约检查：真实临时文件反馈、授权拒绝、关联、取消、预留不足、传输失败、独立实例、commit/discard 和借用生命周期；保留 Anthropic 专项，Chat／Gemini 也复用同一组文件反馈与生命周期检查。另由 [`tests/test_chat_gemini.c`](../tests/test_chat_gemini.c) 检查原生停止原因、未知执行内容、重复／缺失字段、递归参数、可选 ID、多调用观察顺序、签名和精确容量边界。测试通过假传输调用真实协议实现和同一个 Host，不实现另一套 Agent 循环。四工具扩展后另核对各原生协议完整保留四份名称／schema，并经同一 Host 运行文件反馈；完整的真实文件／进程修复闭环现由 Fake 与 Codex＋假传输分别驱动同一 Host、四工具和外部固定 oracle，并覆盖拒绝／取消／容量不足；这些仍是离线证据，不是实际服务上的模型编码验收。会话扩展另验证第二回合引用第一回合实际工具反馈、原生请求前缀逐项相等（包含私有状态）、不重放工具、跨 Run 观察错配和待处理动作期间插入 USER 的拒绝；第二回合回答随首回合事实生成，不预设成功。正式 Codex 修复→连续追问的独立验收见计划第 25 节。实际 DeepSeek 参考任务的独立证据见计划第 19 节：四工具经同一 Host 执行，测试先失败后通过，源文件差异和外部 oracle 独立核对；没有修改协议实现来制造成功。
 
 [`tests/test_http.c`](../tests/test_http.c) 在 libcurl 边界拦截调用，检查生产传输的固定服务头、TLS 配置、计数、取消、超时、精确容量、溢出和错误状态；新增五家还覆盖从 `mu_provider_open` 到真实 adapter.prepare／服务传输的装配路径，检查选定 key 的复制生命周期、模型／令牌参数及端点绑定。全部在 libcurl 边界截断，绝不访问外网。[`tests/cli.cmake`](../tests/cli.cmake) 使用合成凭证、缺失工作区与隔离的不存在缓存，仅验证无网络 CLI 路径。
 

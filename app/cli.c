@@ -7,8 +7,13 @@
 #ifdef MU_WITH_RUN
 #include "run.h"
 #endif
+#ifdef MU_WITH_TUI
+#include "tui/tui.h"
+#endif
+#ifdef MU_WITH_HTTPS
 #include <curl/curl.h>
 #include <openssl/crypto.h>
+#endif
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
@@ -53,7 +58,15 @@ static mu_posix_result_t usage(void)
 #ifdef MU_WITH_ANTHROPIC
                "Anthropic: MU_ANTHROPIC_API_KEY; optional MU_ANTHROPIC_WORKSPACE_ID. No OAuth/cache discovery.\n"
 #endif
-#ifndef MU_WITH_RUN
+#ifdef MU_WITH_TUI
+               "  mu [tui] [--demo] [-C DIRECTORY | --workspace DIRECTORY] [--provider NAME] [--model ID]\n"
+               "           [--allow-read] [--allow-write] [--allow-exec] [--command-timeout-ms N]\n"
+               "           [--requests N] [--steps N] [--max-tokens N] [--reasoning-effort LEVEL] [-- DRAFT]\n"
+               "With a foreground TTY, mu opens the workbench in the current directory. Non-TTY never implies model execution.\n"
+               "Use /model, /permissions, /login, /status and /settings save for setup. No task is submitted on startup.\n"
+               "User defaults: $MU_CONFIG_DIR/settings.json, otherwise $HOME/.mu/settings.json. No project settings or saved grants.\n"
+               "Completed runs accept follow-ups; /new clears session. --demo is offline and must be the first TUI option.\n"
+#elif !defined(MU_WITH_RUN)
                "This build implements authentication only, not model execution.\n"
 #endif
                );
@@ -68,7 +81,9 @@ static int initialize_runtime(void)
         sigaction(SIGTERM, &action, NULL) != 0) { (void)say(stderr, "Cannot install cancellation handler.\n"); return 0; }
     action.sa_handler = SIG_IGN;
     if (sigaction(SIGPIPE, &action, NULL) != 0) { (void)say(stderr, "Cannot handle closed output pipes.\n"); return 0; }
+#ifdef MU_WITH_HTTPS
     if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) { (void)say(stderr, "Cannot initialize HTTPS.\n"); return 0; }
+#endif
     return 1;
 }
 
@@ -161,10 +176,28 @@ int main(int argc, char **argv)
 {
     int result;
     if (argc == 2 && strcmp(argv[1], "--help") == 0) return usage() == MU_POSIX_OK ? 0 : 1;
+#ifdef MU_WITH_TUI
+    if (argc == 3 && strcmp(argv[1], "tui") == 0 && strcmp(argv[2], "--help") == 0)
+        return usage() == MU_POSIX_OK ? 0 : 1;
+#endif
     if (!initialize_runtime()) return 1;
 #ifdef MU_WITH_RUN
     if (argc > 1 && strcmp(argv[1], "run") == 0)
         result = mu_run_command(argc - 2, argv + 2, &stop_requested);
+    else
+#endif
+#ifdef MU_WITH_TUI
+    if (argc == 1 || strcmp(argv[1], "tui") == 0 || argv[1][0] == '-') {
+        int first = argc > 1 && strcmp(argv[1], "tui") == 0 ? 2 : 1;
+        struct sigaction action;
+        memset(&action, 0, sizeof(action)); action.sa_handler = stop;
+        /* This frontend has no suspend/resume protocol. A job-control stop
+         * requests orderly cancellation rather than stranding a raw terminal. */
+        if (sigemptyset(&action.sa_mask) != 0 || sigaction(SIGTSTP, &action, NULL) != 0 ||
+            sigaction(SIGHUP, &action, NULL) != 0) {
+            (void)say(stderr, "Cannot install TUI job-control handler.\n"); result = 1;
+        } else result = mu_tui_command(argc - first, argv + first, &stop_requested);
+    }
     else
 #endif
 #ifdef MU_WITH_AUTH
@@ -173,6 +206,8 @@ int main(int argc, char **argv)
     else
 #endif
     { (void)usage(); result = 2; }
+#ifdef MU_WITH_HTTPS
     curl_global_cleanup();
+#endif
     return result;
 }

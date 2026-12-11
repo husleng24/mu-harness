@@ -1,0 +1,80 @@
+#include "demo.h"
+#include "task.h"
+#include "shared/json.h"
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct { mu_action_t action; char *arguments; } demo_t;
+static mu_bytes_t span(const char *s) { return (mu_bytes_t){(const unsigned char *)s, strlen(s)}; }
+static int open_model(void *configuration, void **state)
+{
+    (void)configuration; *state = calloc(1, sizeof(demo_t)); return *state == NULL;
+}
+static int prepare(void *state, const mu_context_t *context, const mu_tool_spec_t *tools,
+    size_t tool_count, const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
+{
+    demo_t *d = state;
+    mu_json_t parsed = {0};
+    yyjson_mut_doc *doc = NULL;
+    yyjson_mut_val *root;
+    const char *task, *path, *space, *name = NULL;
+    size_t i, user = context->count, path_len;
+    int ok = 0;
+    (void)tools; (void)tool_count; (void)cancel;
+    free(d->arguments); d->arguments = NULL;
+    *out = (mu_model_output_t){0}; out->request_id = request->id;
+    out->decision.kind = MU_DECISION_COMPLETE;
+    for (i = context->count; i != 0; --i) if (context->records[i - 1].kind == MU_RECORD_USER) { user = i - 1; break; }
+    for (i = user; i < context->count; ++i) if (context->records[i].kind == MU_RECORD_OBSERVATION) {
+        const mu_record_t *r = &context->records[i];
+        out->text = r->data.observation.output;
+        if (r->data.observation.status == MU_ACTION_DENIED) out->decision.kind = MU_DECISION_REFUSE;
+        return 0;
+    }
+    out->text = span("Offline demo: read PATH | write PATH TEXT | wait. Commands operate on the current turn.");
+    if (user == context->count ||
+        !mu_json_read(&parsed, context->records[user].data.user.data, context->records[user].data.user.size, MU_TASK_BYTES)) goto done;
+    task = mu_json_string(yyjson_obj_get(yyjson_doc_get_root(parsed.doc), "task"));
+    if (task == NULL) goto done;
+    doc = yyjson_mut_doc_new(NULL);
+    if (doc == NULL) goto failed;
+    root = yyjson_mut_obj(doc);
+    if (root == NULL) goto failed;
+    yyjson_mut_doc_set_root(doc, root);
+    if (strncmp(task, "read ", 5) == 0 && task[5] != 0) {
+        name = "read_file";
+        ok = yyjson_mut_obj_add_str(doc, root, "path", task + 5) &&
+            yyjson_mut_obj_add_uint(doc, root, "offset", 0) && yyjson_mut_obj_add_uint(doc, root, "length", 4096);
+    } else if (strncmp(task, "write ", 6) == 0 && (space = strchr(task + 6, ' ')) != NULL) {
+        name = "write_file"; path = task + 6; path_len = (size_t)(space - path);
+        ok = path_len != 0 && yyjson_mut_obj_add_strn(doc, root, "path", path, path_len) &&
+            yyjson_mut_obj_add_str(doc, root, "content", space + 1) && yyjson_mut_obj_add_bool(doc, root, "overwrite", 0);
+    } else if (strcmp(task, "wait") == 0) {
+        yyjson_mut_val *args = yyjson_mut_arr(doc);
+        name = "run_process";
+        ok = args != NULL && yyjson_mut_arr_add_str(doc, args, "sleep") && yyjson_mut_arr_add_str(doc, args, "30") &&
+            yyjson_mut_obj_add_val(doc, root, "argv", args) && yyjson_mut_obj_add_str(doc, root, "cwd", ".");
+    } else goto done;
+    if (!ok || (d->arguments = yyjson_mut_write(doc, 0, NULL)) == NULL) goto failed;
+    if (strlen(d->arguments) > MU_TASK_ACTION_BYTES - strlen(name)) goto failed;
+    d->action = (mu_action_t){1, span(name), span(d->arguments)};
+    out->decision = (mu_decision_t){MU_DECISION_ACTIONS, &d->action, 1};
+    out->text = span("");
+    goto done;
+failed:
+    out->decision.kind = MU_DECISION_FAILURE;
+    out->text = span("Offline demo preparation failed or exceeded its byte budget");
+done:
+    if (doc != NULL) yyjson_mut_doc_free(doc);
+    mu_json_close(&parsed); return 0;
+}
+static int commit(void *state) { (void)state; return 0; }
+static void discard(void *state) { (void)state; }
+static int close_model(void *state)
+{
+    demo_t *d = state; free(d->arguments); free(d); return 0;
+}
+mu_model_adapter_t mu_tui_demo_model(void)
+{
+    return (mu_model_adapter_t){NULL, 1, MU_TASK_ACTION_BYTES, open_model, prepare, commit, discard, close_model};
+}

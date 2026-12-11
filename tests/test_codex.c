@@ -117,7 +117,10 @@ static void run(fixture_t *f, const char *workspace, size_t steps, size_t action
     mu_codex_config_t model_config = {"test-model", "Read facts before answering", f, post};
     mu_model_adapter_t model = mu_codex_model(&model_config);
     mu_tool_adapter_t tool = mu_read_file_tools(workspace);
-    mu_host_config_t config = {{steps, actions, MU_CODEX_OUTPUT_CAP}, {cancelled, f}, authorize, f};
+    mu_host_config_t config = {
+        .kernel = {steps, actions, MU_CODEX_OUTPUT_CAP}, .cancel = {cancelled, f},
+        .authorize = authorize, .authorization_context = f
+    };
     mu_host_storage_t storage = {r->kernel, sizeof(r->kernel), r->records, 128, r->bytes, sizeof(r->bytes)};
     CHECK(mu_host_run(&config, &model, &tool, &storage, bytes("Read f and add one"), &r->result) == MU_OK);
     CHECK(r->result.kind == MU_HOST_KERNEL_FINISH && r->result.has_finish);

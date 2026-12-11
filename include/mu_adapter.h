@@ -69,6 +69,7 @@ typedef struct {
             mu_bytes_t output;          /**< Opaque observation bytes, not necessarily terminated. */
         } observation; /**< Used by MU_RECORD_OBSERVATION. */
     } data; /**< Payload selected by kind; spans borrow the record producer's storage. */
+    size_t run_id; /**< Host-session Run ordinal; pair with request_id. Zero for the legacy one-shot host. */
 } mu_record_t;
 
 /** Read-only view of records and their borrowed payloads; it owns no storage.
@@ -102,7 +103,9 @@ typedef struct {
     size_t max_actions;  /**< Maximum actions returned by one prepare; zero is valid. */
     size_t max_bytes;    /**< Maximum total text, action-name and argument bytes per output. */
 
-    /** Create one opaque task instance, without scheduling model or tool requests.
+    /** Create one opaque model instance, without scheduling model or tool requests.
+     * A session host may retain it across successfully completed Runs; prepare
+     * then sees cumulative committed history with a new run_id on the next USER.
      * @param[in] configuration Descriptor configuration; may be retained until close succeeds.
      * @param[out] state Writable non-NULL slot for the new instance handle.
      * @return Zero with *state non-NULL on success. On failure, return nonzero,
@@ -118,6 +121,8 @@ typedef struct {
      * the result. Any attempt may be followed by discard, including a failed one.
      * @param[in,out] state Non-NULL instance returned by open.
      * @param[in] context Non-NULL committed-history view; never retain its borrows.
+     * In a host session it grows across Runs. A new USER follows a completed Run;
+     * observations must match run_id as well as the Run-local request/action IDs.
      * @param[in] tools Readable metadata array; may be NULL when tool_count is zero.
      * @param[in] tool_count Number of available tool descriptions, not execution permission.
      * @param[in] request Non-NULL MU_MODEL_REQUEST whose ID must be echoed in output.

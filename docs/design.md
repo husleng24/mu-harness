@@ -4,7 +4,7 @@
 >
 > 内核负责推进，宿主负责执行；机制保持稳定，策略留给外部。
 
-- 状态：M1 离线主线与 M2 首个真实只读闭环已通过；Anthropic、Kimi、GLM、DeepSeek、豆包和 Gemini 与 Codex 共用既有接口、Host 和只读工具，已完成离线验证；Codex 与 DeepSeek V4.1 Flash／max 已有真实只读闭环证据，其他五家仍仅离线验证。M3 的四工具、逐次授权和根 `AGENTS.md` 加载已实现；Fake 与 Codex＋假传输已通过同一真实 C 修复离线闭环。随后 DeepSeek `deepseek-flash`＋max 已通过真实 C 修复、外部 oracle 和 CLI 在途 HTTPS Ctrl-C 验收，M3／M4 当前 Linux 验收完成（计划第 19 节）；不宣称真实 Codex 编码、其他服务账号或跨平台均已通过。
+- 状态：M1 离线主线与 M2 首个真实只读闭环已通过；Anthropic、Kimi、GLM、DeepSeek、豆包和 Gemini 与 Codex 共用既有接口、Host 和只读工具，已完成离线验证；Codex 与 DeepSeek V4.1 Flash／max 已有真实只读闭环证据，其他五家仍仅离线验证。M3 的四工具、逐次授权和根 `AGENTS.md` 加载已实现；Fake 与 Codex＋假传输已通过同一真实 C 修复离线闭环。随后 DeepSeek `deepseek-flash`＋max 已通过真实 C 修复、外部 oracle 和 CLI 在途 HTTPS Ctrl-C 验收，M3／M4 当前 Linux 验收完成（计划第 19 节）；随后 Codex TUI 真实修复闭环也通过（计划第 23 节）；不宣称其他服务账号、跨平台或 TUI 整体生产验收均已通过。
 - 实现语言：C。
 - 目标版本：v0.1。
 - 公共 C 类型和调用契约维护于 `include/` 头文件；当前不承诺稳定 ABI。
@@ -15,6 +15,7 @@
 - [实现计划](implementation-plan.md)：从 mukernel 与适配契约到真实 Agent 闭环的阶段与验收标准。
 - [模型提供方扩展](providers.md)：现有统一接口、CLI 装配及各服务／原生协议的边界。
 - [Linux 本地工具](tools.md)：四工具的装配、授权、参数、结果与资源边界。
+- [TUI 会话工作台](tui.md)：有界多轮实现及后续蓝图、应用／终端边界、提交观察契约与阶段验收；蓝图不代表持久化等后续能力已经实现。
 
 ## 1. 定位与设计哲学
 
@@ -184,6 +185,8 @@ M1 使用普通 C 函数、静态链接和模型／工具各自的小函数表�
 
 这是一段局部提交协议，不是通用事务系统。普通模型或工具失败只要能形成、记录并提交合法结果，仍按模型／动作结果处理，不一概升级为宿主失败。
 
+公共记录的前端观察发生在上述提交完成之后，不插入接受与提交之间。可选同步观察回调只接收本次新增的已提交记录；其失败是独立的 Host 观察阶段失败，不能回滚提交、伪造取消或领取尚未取出的 FINISH。未提交诊断和清理结果仍由运行返回值交还，不作为正常历史通知。具体契约见 [TUI 第 3 节](tui.md#3-先建立的-host-观察契约t1) 和 `mu_host.h`；内核与模型协议不因此增加 UI 事件。
+
 ### 3.3 可替换性验收
 
 - Fake、Codex、Anthropic、四家 Chat 服务和 Gemini 经过同一条通用宿主执行路径，区别仅在装配、配置和适配器内部。
@@ -195,7 +198,7 @@ M1 使用普通 C 函数、静态链接和模型／工具各自的小函数表�
 
 `mu_model_adapter_t` 是唯一模型扩展接口，各实现自行定义配置类型。提供方／服务决定端点与身份，协议决定消息和完成语义，具体模型／模式决定参数和能力；不把名称或“兼容 OpenAI”当作可替换证据。
 
-CLI 的 `app/provider.c` 只拥有被选择服务的配置、凭证和传输诊断，返回现有 descriptor；原生参数也在此按服务校验，例如 `--reasoning-effort` 当前仅允许 DeepSeek 的 `none|low|high|max`，不是跨提供方能力承诺。`app/run.c` 配置应用预算、工具和授权，由 `app/context.c` 准备初始用户上下文后调用 Host。只有装配认识服务名称，通用循环不认识厂商。各协议的原生历史、签名、流事件与 ID 映射留在适配器，工具参数 schema 不携带厂商请求外壳。
+CLI 的 `app/provider.c` 只拥有被选择服务的配置、凭证和传输诊断，返回现有 descriptor；原生参数也在此按服务校验，例如 `--reasoning-effort` 当前仅允许 DeepSeek 的 `none|low|high|max`，不是跨提供方能力承诺。`app/run.c` 与 `app/tui/` 分别负责文本与交互入口；共享 `app/task.c` 配置应用预算、工具与存储，由 `app/context.c` 准备初始用户上下文后调用 Host。只有装配认识服务名称，通用循环不认识厂商。各协议的原生历史、签名、流事件与 ID 映射留在适配器，工具参数 schema 不携带厂商请求外壳。
 
 第二个协议暴露的实际共性是单次有界 HTTPS 执行及 CLI／认证输出，不是万能会话引擎：前者位于 `adapters/shared/http.c`，后者位于 `adapters/shared/posix_output.c`；端点与认证头仍由各服务绑定。没有为未来品牌建立空实现、插件注册或通用凭证结构。后续五家扩展在实际协议一致处共享 `models/protocols/chat_completions/`，服务目录保留固定端点／身份绑定；Gemini 的 generateContent 独立实现。共享 API-key 头构造只封装安全复制／清理，不选择服务或发现凭证。原生 reasoning／加密块／thought signatures 留在各协议私有历史，不进入公共上下文。具体支持模式、资源限制和共同契约测试见 [providers.md](providers.md)。
 
@@ -308,7 +311,7 @@ v0.1 每个实例最多有一个外部请求在途。
 | --- | --- |
 | [mu.h](../include/mu.h) | `mu_storage_size`、`mu_init`、`mu_feed`、`mu_next`、`mu_get_status`；控制事件、请求和预算类型 |
 | [mu_adapter.h](../include/mu_adapter.h) | 模型／工具函数表、规范化历史、能力描述、取消查询 |
-| [mu_host.h](../include/mu_host.h) | `mu_host_run`；调用者存储、授权策略和独立宿主结果 |
+| [mu_host.h](../include/mu_host.h) | `mu_host_run`、`mu_host_session_*`；调用者存储、会话生命周期、授权策略和独立宿主结果 |
 
 完整类型、参数约束、所有权和错误不变性维护于公共头文件的 Doxygen 契约，不在本文重复类型定义。当前不承诺稳定 ABI。每次调用显式接收存储指针及长度；`mu_storage_size` 按配置计算字节数并检查溢出。调用结果与运行状态分离，状态及终止通知语义统一见第 5.2 节。
 
@@ -316,7 +319,7 @@ M1 的具体表达如下：
 
 - `mu_config_t` 指定 `max_steps`、`max_actions`、`action_bytes`，单位分别为外部请求次数、单批动作数、单批名称与参数的总字节数；零值合法，没有隐含默认预算。请求在 `mu_next` 领取时计步，待领取请求被取消不消耗步数；完整批次校验和容量判定先于下一动作的步数判定。
 - `mu_bytes_t` 使用指针加长度，非空数据要求有效指针。内核事件不携带任务文本、观察正文或最终回答；这些保存在 Host 的 `mu_record_t` 中。模型和动作结果事件只含控制决策／状态及请求关联信息。
-- `mu_action_t.id` 在同一批次内非零且唯一；整个任务使用 `(model_request_id, action.id)` 关联规范化动作。动作请求还拥有独立、任务内不复用的内核请求 ID。提供方原生标识不进入这些字段。
+- `mu_action_t.id` 在同一批次内非零且唯一；整个任务使用 `(model_request_id, action.id)` 关联规范化动作。动作请求还拥有独立、任务内不复用的内核请求 ID。提供方原生标识不进入这些字段。会话公共记录增加 `run_id`：从 1 单调递增，旧单任务入口为 0；跨 Run 用 `(run_id, request_id)` 和 `(run_id, model_request_id, action.id)` 关联，内核不承担 Session 身份。
 - `mu_host_run` 自身也不分配堆内存：调用者提供独立的 kernel arena、正确对齐的记录数组和字节池。接受前仅写未提交区域；模型私有提交成功后，Host 才发布记录计数。调用者只读取结果视图，不维护内部提交计数。
 - 模型输出上界是记录预留契约，不是内核批次执行容量。即使实际输出较小，只要声明的最坏情况不能预留，本次外部请求就不执行；禁止在模型调用或动作副作用后才赌剩余空间足够。
 - `MU_RUNTIME_ERROR` 保留为内核不可继续错误原因；当前实现没有在合法调用路径上产生该原因的额外失败来源，不把宿主错误或任意损坏的 arena 冒充此分支。
@@ -371,7 +374,7 @@ M1 必须分别验证初始化容量不足、后续调用长度短于头部、�
 1. **接口使用错误**：错误状态、结果标识不匹配等。内核拒绝调用，不改变实例。Host 预期应被接受的正常结果事件遭拒时，报告宿主失败，不自动重试；但第 5.2 节明确定义的取消拒绝属于预期分支，不因此升级为宿主失败；若已有终止通知，仍领取原结果。
 2. **可表达的外部失败**：工具失败或权限拒绝作为 `ACTION_RESULT` 供后续决策使用；模型调用或协议失败作为 `MODEL_RESULT` 失败，由内核确定 `MODEL_FAILURE`。它们不是 API 拒绝，也不自动等于宿主失败。
 3. **内核运行终止**：内核预算／容量耗尽生成对应 `FINISH`；`RUNTIME_ERROR` 只用于内核自身检测到且仍能安全生成通知的不可继续错误，不用于代称宿主失败。
-4. **宿主不可继续失败**：初始化失败、公共记录预留失败、无法形成合法可提交结果、提交保证被违反或清理失败等，由宿主报告，不伪造成 `CANCEL` 或普通工具结果。
+4. **宿主不可继续失败**：初始化失败、公共记录预留失败、无法形成合法可提交结果、提交保证被违反、观察交付失败、授权通道故障或清理失败等，由宿主报告，不伪造成 `CANCEL` 或普通工具结果。
 
 宿主向调用者返回的运行结果分为两类，具体 C 表达见 [mu_host_result_t](../include/mu_host.h)：
 
@@ -421,7 +424,7 @@ JSON 的编解码放在适配层。工具参数可以作为带长度的透明数
 | 多 Agent 协作 | 宿主组合多个实例 |
 | 终端 UI、流式展示、日志 | 前端或宿主 |
 
-首版参考应用不做增量展示或流式动作执行。具体提供方可使用 SSE 等流式传输，但须由适配层在有界资源内接收完整结果并验证后一次性交付；不得因收到部分工具参数而提前执行动作。后续展示方式不改变这一提交边界。
+首版单任务 CLI 不做增量展示或流式动作执行；后续 TUI 按 [独立蓝图](tui.md) 分阶段开发，已提交记录观察与模型 token 增量不是同一能力。具体提供方可使用 SSE 等流式传输，但须由适配层在有界资源内接收完整结果并验证后一次性交付；不得因收到部分工具参数而提前执行动作。后续展示方式不改变这一提交边界。
 
 ### 9.1 安全边界
 
@@ -443,9 +446,11 @@ JSON 的编解码放在适配层。工具参数可以作为带长度的透明数
 
 参考 CLI 写入／执行逐次确认，注册、配置开关和参数校验都不等于授权；非交互拒绝，确认 I/O 失败停止本轮。当前未增加自动批准策略、后台服务或递归规则发现。具体调用契约见头文件，操作入口与边界见 [tools.md](tools.md)。
 
+可选 TUI 是有界会话工作台（VT 背压、真实修复及连续追问已验证，人工终端等整体生产验收仍待补，见实施计划第 22–25 节），沿用逐次授权策略，但不在非 canonical 模式下调用 `mu_cli_authorize`。Host 的可选 `authorize_request` 与旧 `authorize` 互斥，接收完整请求关联并区分允许、拒绝与授权故障；失败不执行工具、不伪造拒绝。UI 响应绑定应用 Run／内核请求 ID，Host 仍检查执行前取消。TUI 和文本 CLI 的任务装配共用 `app/task.c`，终端／线程依赖仅在 `MU_BUILD_TUI` 开启时链接。具体输入、恢复与会话限制见 [TUI 设计](tui.md)。
+
 ### 9.3 根工作区规则与初始上下文
 
-规则加载是编码 CLI 的任务开始策略，不是内核、通用 Host、模型适配器或工具集合的隐式行为。`--allow-read` 除授权工作区文件读取外，也明确同意读取并向所选服务发送根 `AGENTS.md`。应用在服务配置就绪后、第一次模型调用前读取一次；不扫描父目录或子目录，不解释 include、变量或其他文件引用，不在动作后自动重载。
+规则加载是编码应用的任务开始策略，不是内核、通用 Host、模型适配器或工具集合的隐式行为。文本 CLI 的 `--allow-read` 或 TUI 的 `/permissions read` 除授权工作区文件读取外，也明确同意读取并向所选服务发送根 `AGENTS.md`。应用在服务配置就绪后、第一次模型调用前读取一次；不扫描父目录或子目录，不解释 include、变量或其他文件引用，不在动作后自动重载。
 
 `app/context.c` 通过 [`mu_workspace_read_text`](../adapters/tools/workspace.h) 复用 `file_ops.c` 的逐组件目录检查和 inode 检查，完整读取普通单链接文件；拒绝符号链接、FIFO、目录等对象。只把有效工作区内的文件不存在视为正常缺失；工作区不存在、无权限、读取／关闭错误、可检测的读取期间变化、NUL、非法 UTF-8 或超限均在推理前失败，不静默忽略或截断。空文件有效且与缺失区分；Linux close 错误不重试已消耗的 fd，清理失败优先于取消／缺失。取消在系统调用间查询，不能抢占阻塞文件系统。
 
@@ -460,6 +465,24 @@ JSON 的编解码放在适配层。工具参数可以作为带长度的透明数
 文件缺失时 `workspace_rules` 为 `null`。`task` 字符串值完整保留原始任务，即使它本身是 JSON，也不会被误认成应用封套。规则仅作为 user 级项目指导，冲突时服从应用策略和显式任务；不拼入 system/developer，不修改工具注册、预算、Host 授权、确认结果或凭证范围。各模型适配器按已有 USER 投影原样传递，应用策略通过独立 instructions 提供。JSON 转义提供结构边界，不保证模型不受提示注入影响；权限必须由执行代码落实，不靠提示词保证秘密隔离。
 
 加载结果拥有一份只读输入，使用完毕后显式释放，失败不留资源。日志仅显示存在性、固定来源和字节数，不输出规则正文。快照不锁定文件或工作区目录，也不保证随后的工具打开与外部目录替换竞争时仍指向同一目录；调用者须协调外部写入及目录移动。这些边界均不是同 UID／恶意文件系统沙箱。库嵌入方可以不使用该 CLI 策略；直接构造工具或调用 Host 不会自动读取规则。
+
+### 9.4 交互入口与配置
+
+含 TUI 的应用构建默认由 `mu` 打开当前目录的工作台，`mu tui` 复用同一路径；`mu run` 保留独立、显式的单任务命令，不读取交互用户设置。共享任务选项解析允许 TUI 先进入未配置状态，各前端在执行前检查其所需条件；这不改变 Host、内核或适配契约。
+
+`app/settings.{c,h}` 只管理有界、用户所有的模型／请求步数默认值，不管理凭证或权限；`app/tui/setup.{c,h}` 负责当前目录、配置优先级、首次引导和本次读取许可。显式提交前不装配 provider、不加载根规则、不发推理；模型不可用不回退，非 TTY 不隐式转为执行。命令行覆盖不自动保存，项目配置不能给自己授权。配置变更必须在所有 worker／provider owner 清理后进行，防止改写其借用字符串；保留原逐动作确认和非沙箱边界。具体存储、命令及验收契约见 [TUI 第 10 节](tui.md#10-默认交互入口与用户设置)。多轮、记住项目许可、持久会话和内嵌登录未随入口优化实现。
+
+### 9.5 有界会话与单 Run 的分离
+
+`mu_host_session_t` 由调用者零初始化并提供既有三块存储。`init` 只绑定模型描述符和存储，不做 I/O；`run` 与 `mu_host_run` 共用同一内部执行函数，重置单任务内核，追加新 USER，并仅在首次 Run 打开模型。每回合工具独立打开／关闭，模型实例及原生历史直到 `session_close` 才释放。Host 是公共提交游标与 Run 序号的唯一权威；应用通过 `ready` 和 `context` 查询，不手动维护计数。描述符及模型配置持续有效、不可变，操作同步串行、不重入、不复制活 owner；观察回调只接收新增已提交记录。
+
+第一版只允许领取正常 `COMPLETED` 且清理成功后追问；其他结果冻结会话，保留公共事实与 pending 诊断，要求显式新会话。不补造未完成工具结果、不重放动作、不以重开模型伪装恢复。关闭失败保留 owner 和外部配置，只能显式清理。单任务 CLI 仍在本次调用完成后关闭模型；两种生命周期不混用，底层内核契约未改变。
+
+四种原生协议在无待完成工具调用时接受一条更大 `run_id` 的 USER，完整延续原生消息及私有 reasoning／签名，工具观察需同时匹配 Run 与请求／动作。会话并不支持从公共文本重建私有状态、失败恢复、服务切换或持久化。新增记录字段和会话类型要求调用者重编译、完整初始化，不承诺旧 ABI。
+
+`app/session.{c,h}` 负责既有有界存储与 task 生命周期。task 可借用会话存储；每次显式用户提交重新快照根规则，仍使用原工具与策略。worker 一次执行一个 Run，完成并 join 后才允许后续 worker；新镜像先复制静止的公共前缀，再接收新增观察，UI 不并发读取 Host 存储。UI 的进程内授权 Run 代号不在 `/new` 后复用；记录中的 `run_id` 是会话内序号，显示为 `turn`，不混用这两个作用域。
+
+默认应用公共历史／镜像各限 128 records、512 KiB，原生历史保留原协议上限。`--requests` 对 provider owner 累计，TUI owner 存活于整个会话，追问不重置；`--steps` 对每个 Run 生效。默认仍 4 请求／8 步，`/limits REQUESTS STEPS` 复用既有参数校验，只有无会话 owner 时可改。所有资源故障显式可见，没有静默压缩、截断、自动重试或实验专用分支。确定性协议／Host／worker／PTY 和单独授权真实验收见计划第 25 节。
 
 ## 10. v0.1 范围
 
@@ -554,7 +577,18 @@ mu-harness/
 │   ├── auth_store.{c,h}      # CLI-owned Codex credential storage
 │   ├── approval.{c,h}        # Per-action terminal authorization policy
 │   ├── context.{c,h}         # Root-rule snapshot and initial USER envelope
-│   └── run.c                 # Task assembly; calls the common Host
+│   ├── run.c                 # One-shot CLI policy and metadata output
+│   ├── task.{c,h}            # Shared options, task resources and Host invocation
+│   ├── session.{c,h}         # Bounded history and per-Run task lifecycle
+│   ├── settings.{c,h}        # Bounded user defaults; no credentials or grants
+│   └── tui/                  # Optional bounded-session interactive frontend
+│       ├── tui.{c,h}         # UI policy, commands and request-bound approval
+│       ├── setup.{c,h}       # Startup, model selection and per-process consent
+│       ├── terminal.{c,h}    # Private bounded VT render/restore backend
+│       ├── input.{c,h}       # Fixed-capacity VT/UTF-8 input decoder
+│       ├── worker.{c,h}      # One Host thread and bounded immutable snapshots
+│       ├── editor.{c,h}      # Bounded scalar editor and safe display text
+│       └── demo.{c,h}        # Explicit offline model using actual local tools
 ├── examples/
 │   └── minimal.c             # Minimal offline driver
 ├── tests/
@@ -578,6 +612,8 @@ mu-harness/
 - `tests/test_models.c` 保持共同契约入口；厂商专项测试仍独立，不复制 Host 循环。目录分组本身不要求新子库或逐目录 CMake 文件；本轮新增目标只服务于实际提供方独立启用及协议复用，不引入插件注册。
 
 四工具已落在上述工具与 CLI 策略模块；`MU_BUILD_TOOLS` 可独立构建，不引入模型／认证／HTTPS 依赖。既有只读入口保留，完整集合复用同一公共运行契约；根规则由应用加载，真实编码验收已在 DeepSeek 指定模式及独立临时项目中通过；证据与边界见计划第 18、19 节。
+
+TUI 的 `app/`／`adapters/terminal/` 判断标准见 [TUI 第 2 节](tui.md#2-架构与职责)。当前终端后端是前端私有模块；未实现的持久化存储、独立终端适配器和共享进程模块不预先加入目录。先提取实际共用职责，不仅靠移动文件制造隔离。
 
 ## 12. 后续设计的判断标准
 

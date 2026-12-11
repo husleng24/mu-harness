@@ -28,6 +28,36 @@
 #include <stdlib.h>
 #include <string.h>
 
+const mu_provider_choice_t *mu_provider_choices(size_t *count)
+{
+    static const mu_provider_choice_t choices[] = {
+#ifdef MU_WITH_CODEX
+        {"codex", "Exit with /quit; run mu auth login device (or browser), then restart mu. Use mu auth status / mu auth refresh explicitly; no automatic login or refresh."},
+#endif
+#ifdef MU_WITH_ANTHROPIC
+        {"anthropic", "Set MU_ANTHROPIC_API_KEY in your shell before starting mu; optional MU_ANTHROPIC_WORKSPACE_ID. Do not paste credentials into the editor."},
+#endif
+#ifdef MU_WITH_KIMI
+        {"kimi", "Set MU_KIMI_API_KEY in your shell before starting mu. Do not paste credentials into the editor."},
+#endif
+#ifdef MU_WITH_GLM
+        {"glm", "Set MU_GLM_API_KEY in your shell before starting mu. Do not paste credentials into the editor."},
+#endif
+#ifdef MU_WITH_DEEPSEEK
+        {"deepseek", "Set MU_DEEPSEEK_API_KEY in your shell before starting mu. Do not paste credentials into the editor."},
+#endif
+#ifdef MU_WITH_DOUBAO
+        {"doubao", "Set MU_DOUBAO_API_KEY in your shell before starting mu. Do not paste credentials into the editor."},
+#endif
+#ifdef MU_WITH_GEMINI
+        {"gemini", "Set MU_GEMINI_API_KEY in your shell before starting mu. Do not paste credentials into the editor."},
+#endif
+        {NULL, NULL}
+    };
+    *count = sizeof(choices) / sizeof(choices[0]) - 1u;
+    return choices;
+}
+
 struct mu_provider {
     mu_http_state_t *http;
 #if defined(MU_WITH_CHAT) || defined(MU_WITH_GEMINI)

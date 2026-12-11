@@ -2,7 +2,69 @@
 
 采用 `mukernel + adapters + host` 架构的 C99 Agent 框架。
 
-**M1 离线闭环与 M2 首个真实只读闭环已通过**：默认构建仍是有界内核、共用 Host、Fake 和离线测试，不依赖网络、密钥或第三方库。可选 Linux 构建提供独立 Codex 登录及 `mu run`：通过同一 Host 调用模型、读取授权工作区文件、反馈结果并完成回答。Anthropic、Kimi、GLM、DeepSeek、豆包和 Gemini 实现同一模型接口，已通过离线协议／契约测试；其中 DeepSeek 的 V4.1 Flash／max 现已通过一次真实只读闭环，其余五家仍仅有离线证据。写入、精确编辑、进程工具、逐次确认和根 `AGENTS.md` 加载均已实现；Fake 与 Codex＋假传输已通过同一真实 C 修复离线闭环。2026-12-11 已用 DeepSeek `deepseek-flash`＋max 通过真实 C 修复与 CLI 在途 HTTPS Ctrl-C 验收；Codex 的真实证据仍是只读，不能由此推及其他服务或任务。
+**M1 离线闭环与 M2 首个真实只读闭环已通过**：默认构建仍是有界内核、共用 Host、Fake 和离线测试，不依赖网络、密钥或第三方库。可选 Linux 构建提供独立 Codex 登录及 `mu run`：通过同一 Host 调用模型、读取授权工作区文件、反馈结果并完成回答。Anthropic、Kimi、GLM、DeepSeek、豆包和 Gemini 实现同一模型接口，已通过离线协议／契约测试；其中 DeepSeek 的 V4.1 Flash／max 现已通过一次真实只读闭环，其余五家仍仅有离线证据。写入、精确编辑、进程工具、逐次确认和根 `AGENTS.md` 加载均已实现；Fake 与 Codex＋假传输已通过同一真实 C 修复离线闭环。2026-12-11 已用 DeepSeek `deepseek-flash`＋max 通过真实 C 修复与 CLI 在途 HTTPS Ctrl-C 验收；Codex 的 TUI 只读、在途取消和新授权的真实编码修复闭环也已有证据；仍不能推及其他服务、平台或整个 TUI 的生产就绪。
+
+## TUI 开发状态
+
+**T2 单任务的真实修复验收已通过；整体生产验收仍有未完成项。** 有界 VT 后端通过原背压及取消／回收回归。新授权实验使用 8/10 次 Codex 请求，完成“原测试失败 → 修复 → 模型复测通过 → 准确总结”，独立 GCC／Clang／ASan+UBSan oracle 各通过 1007 用例。上一轮预算耗尽的失败记录保留。人工真实终端体验及可用环境下的 TSan 仍待验，不称整体 production-ready。详情见[实施计划第 23 节](docs/implementation-plan.md#23-重新授权的真实修复验收)。
+
+`feat/tui` worktree 已实现可选的 **默认 TUI 有界会话工作台**：裸 `mu` 在当前目录打开界面，缺少配置时进入引导；正常完成后可直接追问，保留公共历史和同一原生模型实例，`/new` 才清空会话。CLI 与 TUI 复用同一个 Host 执行函数，不另写 Agent 循环。支持中文／多行编辑、安全粘贴、滚动、逐请求授权、取消、命令 Tab 补全及界面内限额设置。当前版本已用 Codex `gpt-6-astra` 完成真实修复及连续追问：**8/12 次请求**，第二回合无工具调用地准确引用上一回合事实；独立三工具链 oracle 各 1007 通过。12 仅为该次实验外部参数，不是产品默认值。详细证据及限制见[实施计划第 25 节](docs/implementation-plan.md#25-有界多轮会话与交互验收)。`!`、排队／steering、持久化、文件补全、工具折叠、Markdown／Diff 和 token 增量仍未实现；不称整体 production-ready。
+
+需要 Linux、POSIX threads、UTF-8 locale、同一前台输入／输出 TTY；测试另需 Python 3。私有 VT 后端接受 `xterm`、`screen`、`tmux` 及其 `-256color` TERM，拒绝其他声明；不再依赖 ncurses／pkg-config，也不自动安装或降级。视口上限 256 行、512 列且不超过 32768 cells；超过明确失败。TERM 声明的 PTY 测试不等于实际终端／复用器的人工体验验收。
+
+### 日常入口
+
+安装包含 TUI 和所需提供方的应用后，只需：
+
+```sh
+cd /path/to/project
+mu
+```
+
+不安装也可从任意项目目录执行构建出的 `mu` 的绝对路径。第一次进入后：
+
+1. `/model` 查看本构建的提供方；用 `/model codex MODEL_ID` 选择实际模型（替换 `MODEL_ID`）。`/settings save` 保存模型与请求／步数限额，后续启动不必重复选择。
+2. `/login` 显示认证指引。Codex 尚未登录时，退出后执行既有 `mu auth login device` 或 `browser`，再运行 `mu`；其他服务通过各自环境变量提供密钥。当前不在 TUI 内执行登录、不自动刷新，也不读取 Pi／Codex CLI 的凭证。
+3. `/permissions` 查看实际工作区、提供方及数据发送范围；`/permissions read` 明确允许本次启动读取并发送任务相关内容，包括根 `AGENTS.md`。许可不持久化。
+4. 直接输入自然语言任务，成功完成后继续输入追问。需要修改／测试时，可先用 `/permissions write on`、`/permissions exec on` 启用能力；**每个动作仍须单独批准**。
+
+`/status` 查看有效模型、配置来源、权限和限额；`/permissions none` 撤销读取及变更能力。配置变更须先用 `/new` 清理旧任务，即使旧任务已经完成。`--workspace` 或 `-C` 可覆盖当前目录，支持相对目录；不会自动扩大到 Git 根目录。非 TTY 明确拒绝并提示 `mu run`，不自动消费管道输入。
+
+用户设置位于 `$MU_CONFIG_DIR/settings.json`，默认 `$HOME/.mu/settings.json`。仅显式保存才写盘；命令行覆盖不自动保存，demo 不读写生产设置。目录须为当前用户的 0700 目录，文件为 0600 单链接普通文件；拒绝符号链接、未知／重复字段、超限及损坏内容，不静默回退。仅保存版本、提供方、模型、请求／步数限额，不保存密钥、任务或授权，不加载项目设置。默认预算仍为每会话 4 次模型请求、每 Run 8 步，不保证足够完成复杂编码任务；可在空会话用 `/limits REQUESTS STEPS` 设置（各 1..128），或用 `--requests`／`--steps` 覆盖，显式 `/settings save` 记住。追问不重置请求额度，不自动增加额度或重跑；配置变更先 `/new`。
+
+从源码构建并安装到用户指定前缀（以 Codex 为例，需已安装的 libcurl／OpenSSL 开发依赖；不自动下载）：
+
+```sh
+cmake -S . -B build-tui -DCMAKE_BUILD_TYPE=Debug \
+  -DMU_BUILD_TUI=ON -DMU_BUILD_CODEX=ON
+cmake --build build-tui -j4
+ctest --test-dir build-tui --output-on-failure
+cmake --install build-tui --prefix "$HOME/.local"
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+### 零费用离线演示
+
+```sh
+cmake -S . -B build-tui-offline -DCMAKE_BUILD_TYPE=Debug -DMU_BUILD_TUI=ON
+cmake --build build-tui-offline -j4
+ctest --test-dir build-tui-offline --output-on-failure
+workspace=$(mktemp -d)
+printf '7\n' > "$workspace/value.txt"
+./build-tui-offline/mu --demo -C "$workspace" --allow-read
+```
+
+此构建不需要模型、认证、curl 或 OpenSSL。`--demo` 必须是第一个 TUI 选项；可输入 `read value.txt`、`write note.txt hello`、`wait`，通过真实本地工具运行，最终显示实际观察。这是 Fake 决策器的测试语法，不是生产模型的自然语言要求。写入只创建文件，`wait` 是受管理的 `sleep 30`；分别还需通过 `/permissions write on`／`exec on` 或原 CLI 开关启用，仍须逐次批准，不是预先授权。demo 也通过同一会话路径，每条命令读取本回合的实际观察。
+
+- Enter 提交；Ctrl-J 换行；Left/Right/Home/End 编辑；Ctrl-U 清空输入；PgUp/PgDn 滚动，空输入时 End 跟随最新。
+- bracketed paste 只插入文本，不能提交或批准。输入上限 16384 UTF-8 字节，超限／不支持字符的粘贴整次拒绝，不保留半截。编辑粒度为 Unicode 标量；组合字素、零宽连接及完整 emoji 编辑尚不支持。
+- 批准需输入屏幕上本次完整的 `yes RUN:REQUEST NONCE`；Enter 默认拒绝。参数完整保留、可滚动审阅；旧响应无效，终端故障不能变成批准。
+- Escape/Ctrl-C 取消当前任务；Ctrl-D 或 `/quit` 取消并回收后退出。外部 SIGINT/SIGTERM/SIGHUP/SIGTSTP 请求取消并退出；不支持挂起／恢复。绘制写入限时 500 ms，退出模式恢复限时 250 ms，失败仍尝试恢复 termios／fd flags。SIGKILL、背压或断连可能使屏幕模式无法恢复，不能保证撤销已写出的字节。
+- `/help` 显示帮助，Tab 补全 slash 命令但不提交，`/clear` 只清显示，`/new` 在回收后开始空会话。正常 `COMPLETED` 后可直接追问；拒绝、取消或任何运行失败后要求 `/new`，不重放副作用或伪造缺失观察。忙时只保留草稿，不自动排队；未知命令不送模型。
+- 会话公共历史限 128 records／512 KiB，原生历史另有协议上限；耗尽显式失败，不静默裁剪。每次提交重新快照根规则；不持久保存会话、不支持失败 Run 恢复或跨提供方迁移。
+- UI 正常退出 0 不等于任务成功；结束原因、Host 故障、未提交诊断分别展示。取消不撤销副作用，模型完成也不替代实际目标验证。所有工具边界和根 `AGENTS.md` 策略继续适用。
+
+生产服务需启用已有服务构建选项；原显式入口 `mu tui --provider codex --model MODEL_ID --workspace /directory --allow-read --requests N --steps N` 仍可用于固定参数的实验。配置／进入界面不自动提交任务；真实账号、额度和数据范围须明确授权。默认 CTest 永远不调用真实模型。真实实验范围、用量与证据见实施计划；未消费额度不会自动用于后续任务，也不复用历史授权。
 
 ## 构建与运行
 
@@ -73,6 +135,7 @@ cc -std=c99 -O2 -Wall -Wextra -Wpedantic -Werror -Iinclude \
 | `MU_ENABLE_SANITIZERS` | `OFF` | AddressSanitizer 与 UndefinedBehaviorSanitizer |
 | `MU_BUILD_AUTH` | `OFF` | Linux Codex 认证、`mu auth` 和认证测试；需 libcurl／OpenSSL Crypto |
 | `MU_BUILD_TOOLS` | `OFF` | Linux 四工具及离线测试；只用已有 yyjson，不需要 libcurl／OpenSSL 或模型 |
+| `MU_BUILD_TUI` | `OFF` | Linux 有界 VT 会话工作台；要求 Host，仅此选项引入 UI／POSIX threads；完整生产验收待补 |
 | `MU_BUILD_CODEX` | `OFF` | 包含认证、Codex SSE、本地工具、`mu run`；要求 `MU_BUILD_HOST=ON` |
 | `MU_BUILD_ANTHROPIC` | `OFF` | Anthropic Messages、同一 CLI／工具；要求 Host，不包含 Codex 认证 |
 | `MU_BUILD_KIMI` | `OFF` | Moonshot 中国站 Chat Completions；要求 Host |
@@ -93,7 +156,7 @@ ctest --test-dir build-tools --output-on-failure
 
 提供 `read_file / write_file / edit_file / run_process`，通过既有工具接口与同一个 Host 调度。文件语义用 C 实现，底层复用 Linux 文件接口；进程管理复用 POSIX/Linux，编译、测试、Git、搜索与 shell 使用现成程序。
 
-模型 CLI 默认仍只有读取；新增 `--allow-write`、`--allow-exec` 仅启用逐次终端确认，**不是自动授权**。每次显示完整参数并要求新输入 `yes`，非交互默认拒绝。进程超时可通过 `--command-timeout-ms` 指定（默认 120000，1..3600000 ms，须同时开启 `--allow-exec`）。
+文本 `mu run` 默认仍只有读取；新增 `--allow-write`、`--allow-exec` 仅启用逐次终端确认，**不是自动授权**。每次显示完整参数并要求新输入 `yes`，非交互默认拒绝。进程超时可通过 `--command-timeout-ms` 指定（默认 120000，1..3600000 ms，须同时开启 `--allow-exec`）。
 
 修改结果区分目标未替换、已替换与结果不确定；不会因替换后的同步失败或未知结果自动重试。进程初始环境不继承 API key，双流输出和清理有界，但不是沙箱，也不限制任意子进程的内存、网络或文件访问。
 
@@ -101,7 +164,7 @@ ctest --test-dir build-tools --output-on-failure
 
 ### 工作区根规则
 
-`--allow-read` 也授权在任务开始时读取并发送工作区根 `AGENTS.md`，包括只读任务。只读一次，不发现父目录／嵌套规则，不展开文件引用，不自动加载其他源码或 `.env`。
+文本 CLI 的 `--allow-read`，或 TUI 的 `/permissions read`，也授权在任务开始时读取并发送工作区根 `AGENTS.md`，包括只读任务。只读一次，不发现父目录／嵌套规则，不展开文件引用，不自动加载其他源码或 `.env`。
 
 - 上限 **16384 字节**，完整 NUL-free UTF-8；空文件有效，文件缺失正常继续。
 - 链接、非普通文件、无权限、超限、非法文本或读取／清理失败均在推理前报错，不截断或静默忽略。
