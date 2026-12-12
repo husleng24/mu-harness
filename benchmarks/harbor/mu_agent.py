@@ -2,6 +2,7 @@
 import asyncio
 import json
 import re
+import shlex
 from pathlib import Path
 
 from harbor.agents.base import BaseAgent
@@ -95,3 +96,31 @@ class MuFixture(BaseAgent):
             if process.returncode is None:
                 process.kill()
                 await process.wait()
+
+
+class MinimalFixture(BaseAgent):
+    @staticmethod
+    def name():
+        return 'minimal-fixture'
+
+    def version(self):
+        return '1'
+
+    async def setup(self, environment):
+        await environment.upload_file(Path(__file__).with_name('clients.mjs'), '/tmp/clients.mjs')
+
+    async def run(self, instruction, environment, context):
+        command = shlex.join(['node', '/tmp/clients.mjs', self.name().split('-')[0], instruction])
+        result = await environment.exec(command, timeout_sec=60)
+        if result.return_code:
+            raise RuntimeError(f'{self.name()} failed: {(result.stderr or result.stdout or "")[-512:]}')
+        context.metadata = json.loads(result.stdout)
+
+
+class PiFixture(MinimalFixture):
+    @staticmethod
+    def name():
+        return 'pi-fixture'
+
+    def version(self):
+        return '1.10.0'

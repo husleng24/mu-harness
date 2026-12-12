@@ -1,4 +1,4 @@
-name: Harbor mu integration (no inference)
+name: Harbor client integration (no inference)
 
 on:
   workflow_dispatch:
@@ -39,26 +39,34 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}/benchmarks/harbor
           LITELLM_LOCAL_MODEL_COST_MAP: 'True'
         run: |
-          harbor run -p benchmarks/harbor/tasks/feedback -a mu_agent:MuFixture -e docker \
-            -n 1 -k 1 --max-retries 0 --job-name feedback --delete --quiet
+          for client in nop mu_agent:MuFixture mu_agent:MinimalFixture mu_agent:PiFixture; do
+            harbor run -p benchmarks/harbor/tasks/feedback -a "$client" -e docker \
+              -n 1 -k 1 --max-retries 0 --job-name "${client##*:}" --delete --quiet
+          done
           python3 - <<'PY'
           import json
           from pathlib import Path
-          path, = Path('jobs/feedback').glob('*/result.json')
-          trial = json.loads(path.read_text())
-          if trial.get('exception_info'):
-              raise RuntimeError(trial['exception_info']['exception_type'])
-          print(trial['agent_info'], trial['agent_result']['metadata'], trial['verifier_result'])
-          if trial['verifier_result']['rewards']['reward'] != 1:
-              raise RuntimeError('Independent verification failed')
+          expected = {'nop': 0, 'mu-fixture': 1, 'minimal-fixture': 1, 'pi-fixture': 1}
+          checksums = set()
+          for path in Path('jobs').glob('*/*/result.json'):
+              trial = json.loads(path.read_text())
+              if trial.get('exception_info'):
+                  raise RuntimeError(trial['exception_info']['exception_message'])
+              name = trial['agent_info']['name']
+              checksums.add(trial['task_checksum'])
+              print(name, (trial.get('agent_result') or {}).get('metadata'), trial['verifier_result'])
+              if trial['verifier_result']['rewards']['reward'] != expected.pop(name):
+                  raise RuntimeError('Independent verification failed')
+          if expected or len(checksums) != 1:
+              raise RuntimeError('Missing trials or inconsistent tasks')
           PY
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mu-feedback-${{ github.run_attempt }}
           path: |
-            jobs/feedback/*/result.json
-            jobs/feedback/*/exception.txt
-            jobs/feedback/*/verifier/reward.txt
+            jobs/*/*/result.json
+            jobs/*/*/exception.txt
+            jobs/*/*/verifier/reward.txt
           retention-days: 14
           if-no-files-found: warn
