@@ -1,0 +1,64 @@
+name: Harbor mu integration (no inference)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [bench/cloud]
+    paths:
+      - .github/workflows/harbor-smoke.yml
+      - 'benchmarks/harbor/**'
+
+permissions:
+  contents: read
+
+jobs:
+  feedback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build separate static worker, without HTTP credentials or CLI changes
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMU_BUILD_TOOLS=ON -DMU_BUILD_TESTS=OFF
+          cmake --build build --target mu_task --parallel 3
+          cc -static -O3 -std=c99 -pedantic -Wall -Wextra -Wconversion -Wshadow -Wstrict-prototypes -Werror \
+            -Iinclude -Iadapters -Iapp -isystem third_party/yyjson \
+            benchmarks/harbor/worker.c adapters/models/protocols/chat_completions/chat.c \
+            -Lbuild -lmu_task -lmu_session -lmu_context -lmu_tools -lmu_host -lmukernel \
+            -lmu_projection -lmu_memory -lmu_posix_output -lmu_json -lmu_yyjson -lm -o build/mu-worker
+          sha256sum build/mu-worker
+      - name: Install Harbor on the hosted VM
+        run: |
+          python3 -m venv "$RUNNER_TEMP/harbor"
+          "$RUNNER_TEMP/harbor/bin/pip" install -q 'harbor==0.28.0'
+          echo "$RUNNER_TEMP/harbor/bin" >> "$GITHUB_PATH"
+      - name: Verify actual tool feedback and independent file checks
+        env:
+          PYTHONPATH: ${{ github.workspace }}/benchmarks/harbor
+          LITELLM_LOCAL_MODEL_COST_MAP: 'True'
+        run: |
+          harbor run -p benchmarks/harbor/tasks/feedback -a mu_agent:MuFixture -e docker \
+            -n 1 -k 1 --max-retries 0 --job-name feedback --delete --quiet
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          path, = Path('jobs/feedback').glob('*/result.json')
+          trial = json.loads(path.read_text())
+          if trial.get('exception_info'):
+              raise RuntimeError(trial['exception_info']['exception_type'])
+          print(trial['agent_info'], trial['agent_result']['metadata'], trial['verifier_result'])
+          if trial['verifier_result']['rewards']['reward'] != 1:
+              raise RuntimeError('Independent verification failed')
+          PY
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mu-feedback-${{ github.run_attempt }}
+          path: |
+            jobs/feedback/*/result.json
+            jobs/feedback/*/exception.txt
+            jobs/feedback/*/verifier/reward.txt
+          retention-days: 14
+          if-no-files-found: warn

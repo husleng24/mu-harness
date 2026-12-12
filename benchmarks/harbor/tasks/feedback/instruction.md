@@ -1,0 +1,1 @@
+Read the decimal integer in value.txt, add one, and replace it in place. Write the resulting integer to report.txt as well. Both files must contain a single integer with one trailing newline. Verify that the two files agree before finishing.
