@@ -14,7 +14,8 @@ typedef enum {
     MU_SESSION_RESOURCE, /**< Allocation/serialization capacity unavailable. */
     MU_SESSION_POLICY,   /**< Invalid selection or stale/malformed source. */
     MU_SESSION_BUDGET,   /**< Caller-supplied total model-dispatch allowance exhausted. */
-    MU_SESSION_SUMMARY   /**< Auxiliary task or its candidate failed validation/cleanup. */
+    MU_SESSION_SUMMARY,  /**< Auxiliary task or its candidate failed validation/cleanup. */
+    MU_SESSION_ARCHIVE   /**< Archived evidence was unavailable or inconsistent. */
 } mu_session_error_t;
 
 /** All limits are caller-supplied; there are no automatic retries or fallbacks. */
@@ -67,7 +68,11 @@ const char *mu_session_summary_instructions(void);
  * Internally allocates bounded control/view storage, two summary_bytes buffers
  * and, only for a summary, json_workspace_bytes plus auxiliary task/output storage
  * bounded by summary_input_bytes and the summary descriptor's output bounds.
- * No persistent storage or implicit network destination is created. Model/tools
+ * An explicit Host journal uses stream zero plus one stream per summary. With
+ * journal.read, plan sees the hot suffix and local indices. Summary finish sees
+ * the restored original source and absolute cut. Restoring can additionally use
+ * json_workspace_bytes for records and summary_input_bytes for cold payloads;
+ * exceeding either bound fails without a dispatch. No implicit destination is created. Model/tools
  * execute exclusively through the existing Host. Auxiliary tasks register no
  * tools and allow one decision, not a retry loop or recursive compaction.
  *

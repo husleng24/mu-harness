@@ -177,6 +177,7 @@ static mu_result_t validate_inputs(const mu_host_config_t *config,
     if (!span_valid(task) || storage->kernel == NULL ||
         (storage->record_capacity != 0 && storage->records == NULL) ||
         (storage->byte_capacity != 0 && storage->bytes == NULL) ||
+        (config->journal && !config->journal->write) ||
         model->open == NULL || model->prepare == NULL || model->commit == NULL ||
         model->discard == NULL || model->close == NULL || tools->open == NULL ||
         tools->validate == NULL || tools->execute == NULL || tools->close == NULL ||
@@ -208,6 +209,71 @@ static void configure_run(host_state_t *host, const mu_host_config_t *config,
     host->active_context.first_record = 1;
 }
 
+/* ATTEMPT can outlive a crash before the callback even starts. OBSERVED
+ * preserves associated results without claiming acceptance. A failed durable
+ * publication cannot roll back local acceptance or permit another dispatch. */
+static int journal(const host_state_t *host, mu_host_result_t *out, mu_journal_phase_t phase,
+                   const mu_request_t *request, size_t first, mu_context_t delta)
+{
+    const mu_host_journal_t *j = host->config->journal;
+    mu_journal_entry_t entry;
+    if (!j) return 1;
+    entry = (mu_journal_entry_t){phase, j->stream, out->archived_records + first,
+                                 out->context_generation, NULL, delta, 0, 0, {NULL, 0}};
+    if (phase == MU_JOURNAL_PUBLISHED && delta.records[0].kind == MU_RECORD_DECISION)
+        entry.summary = host->active_context.summary;
+    if (phase == MU_JOURNAL_ATTEMPT) {
+        int model = request->kind == MU_MODEL_REQUEST;
+        entry.request = request;
+        entry.max_records = model ? host->model->max_actions + 1 : 1;
+        entry.max_bytes = model ? host->model->max_bytes : host->tools->max_output_bytes;
+    }
+    if (j->write(j->context, &entry) == 0) return 1;
+    fail(out, MU_HOST_JOURNAL, MU_OK);
+    return 0;
+}
+
+static int publish_delta(const host_state_t *host, history_t *h, mu_host_result_t *out)
+{
+    size_t first = h->records;
+    mu_context_t delta = pending(h);
+    publish(h);
+    out->pending = pending(h);
+    return journal(host, out, MU_JOURNAL_PUBLISHED, NULL, first, delta);
+}
+
+/* Payloads were appended in record/field order. Moving left in the same order
+ * cannot overwrite an unread span. The USER remains fixed at offset zero. */
+static void move_span(history_t *h, mu_bytes_t *span)
+{
+    if (span->size) {
+        unsigned char *p = h->storage->bytes + h->bytes;
+        memmove(p, span->data, span->size);
+        span->data = p;
+        h->bytes += span->size;
+    }
+}
+
+static void archive_prefix(history_t *h, mu_host_result_t *out, mu_host_context_t *active)
+{
+    mu_record_t *r = h->storage->records;
+    size_t i, removed = active->first_record - 1;
+    if (!removed) return;
+    h->bytes = r[0].data.user.size;
+    for (i = 1 + removed; i < h->records; ++i) {
+        mu_record_t *dst = &r[i - removed];
+        *dst = r[i];
+        if (dst->kind == MU_RECORD_DECISION) move_span(h, &dst->data.decision.text);
+        else if (dst->kind == MU_RECORD_ACTION) {
+            move_span(h, &dst->data.action.name);
+            move_span(h, &dst->data.action.arguments);
+        } else move_span(h, &dst->data.observation.output);
+    }
+    out->archived_records += removed;
+    h->records -= removed;
+    active->first_record = 1;
+}
+
 static void initialize_run(host_state_t *host, mu_bytes_t task)
 {
     history_t *history = &host->history;
@@ -223,8 +289,7 @@ static void initialize_run(host_state_t *host, mu_bytes_t task)
     event.kind = MU_USER_INPUT;
     rc = mu_feed(storage->kernel, storage->kernel_size, &event);
     if (rc != MU_OK) { fail(out, MU_HOST_KERNEL_REJECTED, rc); return; }
-    publish(history);
-    out->pending = pending(history);
+    if (!publish_delta(host, history, out)) return;
     out->stage = MU_HOST_STAGE_MODEL;
     if (host->model->open(host->model->configuration, &host->model_state) != 0 || host->model_state == NULL) {
         fail(out, MU_HOST_INITIALIZATION, MU_OK); return;
@@ -322,6 +387,7 @@ static void drive_run(host_state_t *host, mu_host_event_t *progress)
                 progress->kind = MU_HOST_MODEL_BOUNDARY;
                 progress->data.model.request_id = request.id;
                 progress->data.model.context = (mu_context_t){ storage->records, history.records };
+                progress->data.model.archived_records = out.archived_records;
                 progress->data.model.generation = out.context_generation;
                 progress->data.model.first_record = host->active_context.first_record;
                 return;
@@ -334,7 +400,8 @@ static void drive_run(host_state_t *host, mu_host_event_t *progress)
             mu_model_input_t input = {0};
             const mu_host_context_t *selection = host->has_candidate ? &host->candidate_context : &host->active_context;
             out.stage = MU_HOST_STAGE_MODEL;
-            if (!reserve(&history, model->max_actions + 1, model->max_bytes)) {
+            if (!reserve(&history, model->max_actions + 1, model->max_bytes) ||
+                model->max_actions + 1 > (size_t)-1 - out.archived_records - history.records) {
                 fail(&out, MU_HOST_CAPACITY, MU_OK);
                 break;
             }
@@ -352,9 +419,11 @@ static void drive_run(host_state_t *host, mu_host_event_t *progress)
             }
             input.context = &context;
             input.generation = out.context_generation + (host->has_candidate ? 1u : 0u);
-            input.source_revision = history.records;
-            input.first_record = selection->first_record;
+            input.source_revision = out.archived_records + history.records;
+            input.first_record = out.archived_records + selection->first_record;
             input.summary = selection->summary;
+            if (!journal(host, &out, MU_JOURNAL_ATTEMPT, &request, history.records, pending(&history))) break;
+            if (config->journal && cancelled(&config->cancel)) continue;
             /* A failed prepare may still own partial private resources. Arm
              * discard before entering the callback, not only after its success.
              */
@@ -374,6 +443,13 @@ static void drive_run(host_state_t *host, mu_host_event_t *progress)
                 break;
             }
             out.pending = pending(&history);
+            if (output.request_id == request.id &&
+                !journal(host, &out, MU_JOURNAL_OBSERVED, &request, history.records, out.pending)) break;
+            if (config->journal && cancelled(&config->cancel)) {
+                model->discard(model_state);
+                model_prepared = 0;
+                continue;
+            }
             event.kind = MU_MODEL_RESULT;
             event.request_id = output.request_id;
             event.data.decision = output.decision;
@@ -396,13 +472,15 @@ static void drive_run(host_state_t *host, mu_host_event_t *progress)
                 ++out.context_generation;
             }
             host->has_candidate = 0;
-            publish(&history);
-            out.pending = pending(&history);
+            if (!publish_delta(host, &history, &out)) break;
+            if (config->journal && config->journal->read)
+                archive_prefix(&history, &out, &host->active_context);
         } else {
             mu_tool_output_t output = {0};
             const mu_action_t *action = &request.data.action.action;
             out.stage = MU_HOST_STAGE_TOOL;
-            if (!reserve(&history, 1, tool_reservation)) {
+            if (!reserve(&history, 1, tool_reservation) ||
+                history.records == (size_t)-1 - out.archived_records) {
                 fail(&out, MU_HOST_CAPACITY, MU_OK);
                 break;
             }
@@ -424,6 +502,8 @@ static void drive_run(host_state_t *host, mu_host_event_t *progress)
                     fail(&out, MU_HOST_KERNEL_REJECTED, rc);
                     break;
                 }
+                if (!journal(host, &out, MU_JOURNAL_ATTEMPT, &request, history.records, pending(&history))) break;
+                if (config->journal && cancelled(&config->cancel)) continue;
                 out.tool_executed = 1;
                 output.request_id = 0;
                 callback_rc = tools->execute(tool_state, &request, &config->cancel, &output);
@@ -440,6 +520,8 @@ static void drive_run(host_state_t *host, mu_host_event_t *progress)
              */
             stage_observation(&history, &request, &output);
             out.pending = pending(&history);
+            if (output.request_id == request.id && out.tool_executed &&
+                !journal(host, &out, MU_JOURNAL_OBSERVED, &request, history.records, out.pending)) break;
             if (cancelled(&config->cancel)) {
                 rc = cancel_kernel(storage);
                 if (rc == MU_OK) continue;
@@ -454,8 +536,7 @@ static void drive_run(host_state_t *host, mu_host_event_t *progress)
                 fail(&out, MU_HOST_KERNEL_REJECTED, rc);
                 break;
             }
-            publish(&history);
-            out.pending = pending(&history);
+            if (!publish_delta(host, &history, &out)) break;
         }
     }
 
@@ -535,6 +616,7 @@ mu_result_t mu_host_set_context(void *state, size_t state_size, const mu_host_co
     if (host.busy || host.stopped || !host.pending_model || host.has_candidate ||
         context->source.instance != state || context->source.request_id != host.request.id ||
         context->source.generation != host.result.context_generation ||
+        context->source.archived_records != host.result.archived_records ||
         context->source.first_record != host.active_context.first_record ||
         context->source.context.records != host.history.storage->records ||
         context->source.context.count != host.history.records) return MU_INVALID_STATE;

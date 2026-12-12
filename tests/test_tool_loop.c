@@ -300,7 +300,7 @@ static void run_case(int input, int deny_write, int deny_exec, int cancel_after_
     mu_local_tools_config_t local;
     mu_tool_adapter_t tools;
     mu_model_adapter_t model;
-    mu_host_config_t config = {{16, 2, 8192}, {cancelled, &f}, authorize, &f};
+    mu_host_config_t config = {{16, 2, 8192}, {cancelled, &f}, authorize, &f, NULL};
     mu_host_storage_t storage = {0};
     mu_host_result_t result;
     size_t kernel_size, i, observations = 0;

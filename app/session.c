@@ -109,6 +109,10 @@ static int summarize(const mu_session_config_t *c, const mu_model_adapter_t *mod
                      unsigned char *destination, size_t *size, mu_session_result_t *result)
 {
     mu_host_config_t host = {0};
+    mu_host_journal_t auxiliary;
+    mu_host_model_boundary_t source = *boundary;
+    mu_record_t *records = NULL;
+    unsigned char *bytes = NULL;
     mu_host_storage_t storage = {0};
     mu_host_result_t outcome = {0};
     mu_tool_adapter_t tools = { &host, NULL, 0, 0, empty_open, empty_validate, empty_execute, empty_close };
@@ -127,7 +131,26 @@ static int summarize(const mu_session_config_t *c, const mu_model_adapter_t *mod
     workspace = malloc(c->json_workspace_bytes);
     if (!workspace || !yyjson_alc_pool_init(&allocator, workspace, c->json_workspace_bytes) ||
         !(doc = yyjson_mut_doc_new(&allocator))) goto done;
-    text = summary_task(doc, &allocator, boundary, cut, &task_size);
+    /* Never recursively summarize the previous summary. Restore the cold prefix
+     * into bounded scratch and validate the join before spending a dispatch. */
+    if (boundary->archived_records) {
+        size_t n = boundary->archived_records, groups;
+        source.context.count += n;
+        cut += n;
+        if (source.context.count > c->json_workspace_bytes / sizeof(*records)) goto done;
+        records = calloc(source.context.count, sizeof(*records));
+        bytes = malloc(c->summary_input_bytes);
+        if (!records || !bytes) goto done;
+        records[0] = boundary->context.records[0];
+        memcpy(records + 1 + n, boundary->context.records + 1,
+               (boundary->context.count - 1) * sizeof(*records));
+        source.context.records = records;
+        if (c->host.journal->read(c->host.journal->context, 1, n, records + 1, bytes, c->summary_input_bytes) ||
+            mu_memory_check(&source.context, cut, &groups) != MU_OK) {
+            result->error = MU_SESSION_ARCHIVE; goto done;
+        }
+    }
+    text = summary_task(doc, &allocator, &source, cut, &task_size);
     if (!text || task_size > c->summary_input_bytes || model->max_bytes > (size_t)-1 - task_size ||
         model->max_actions > (size_t)-1 - 2 ||
         model->max_actions + 2 > (size_t)-1 / sizeof(mu_record_t)) goto done;
@@ -144,6 +167,12 @@ static int summarize(const mu_session_config_t *c, const mu_model_adapter_t *mod
     if (cancelled(c)) { result->error = MU_SESSION_SUMMARY; goto done; }
     if (!dispatch(c, result, 1)) goto done;
     result->error = MU_SESSION_SUMMARY;
+    if (c->host.journal) {
+        auxiliary = *c->host.journal;
+        auxiliary.stream = result->summary_dispatches;
+        auxiliary.read = NULL;
+        host.journal = &auxiliary;
+    }
     rc = mu_host_run(&host, model, &tools, &storage, task, &outcome);
     if (rc != MU_OK) goto done;
     result->summary_has_finish = outcome.has_finish;
@@ -158,7 +187,7 @@ static int summarize(const mu_session_config_t *c, const mu_model_adapter_t *mod
         mu_bytes_t accepted = {0};
         if (last->kind != MU_RECORD_DECISION || last->data.decision.kind != MU_DECISION_COMPLETE ||
             last->data.decision.text.size > c->summary_bytes ||
-            c->policy.finish(c->policy.configuration, &boundary->context, &plan, last->data.decision.text, &accepted) != MU_OK ||
+            c->policy.finish(c->policy.configuration, &source.context, &plan, last->data.decision.text, &accepted) != MU_OK ||
             !accepted.size || !accepted.data || accepted.size > c->summary_bytes || cancelled(c)) goto done;
         *size = accepted.size;
         memcpy(destination, accepted.data, *size);
@@ -166,6 +195,7 @@ static int summarize(const mu_session_config_t *c, const mu_model_adapter_t *mod
     result->error = MU_SESSION_OK;
     valid = 1;
 done:
+    free(bytes); free(records);
     free(storage.bytes); free(storage.records); free(storage.kernel);
     if (doc) yyjson_mut_doc_free(doc);
     free(workspace);
@@ -184,7 +214,8 @@ mu_result_t mu_session_run(const mu_session_config_t *c,
     void *state = NULL;
     unsigned slot = 0;
     mu_result_t rc = MU_OK;
-    if (!c || !model || !tools || !storage || !result || !c->policy.plan) return MU_INVALID_ARGUMENT;
+    if (!c || !model || !tools || !storage || !result || !c->policy.plan ||
+        (c->host.journal && c->host.journal->stream)) return MU_INVALID_ARGUMENT;
     if (storage->record_capacity > (size_t)-1 / sizeof(*view) || c->summary_bytes > (size_t)-1 / 2)
         return MU_SIZE_OVERFLOW;
     state = malloc(mu_host_state_size());

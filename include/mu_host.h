@@ -7,6 +7,53 @@
  * @brief Caller-funded execution with blocking and model-boundary drivers.
  */
 
+/** Stages outside the infallible local kernel/adapter/history commit segment. */
+typedef enum {
+    MU_JOURNAL_ATTEMPT,  /**< Before prepare or authorized execute; not proof of execution. */
+    MU_JOURNAL_OBSERVED, /**< Staged, associated external output; not yet accepted. */
+    MU_JOURNAL_PUBLISHED /**< Accepted records, including USER and local rejections. */
+} mu_journal_phase_t;
+
+/** A synchronous, call-scoped write. Never retain any pointer from this view. */
+typedef struct {
+    mu_journal_phase_t phase; /**< Determines which fields are available. */
+    size_t stream;            /**< Zero for main; separate nonzero auxiliary identities. */
+    size_t first;             /**< Absolute start in this stream, USER at zero. */
+    size_t generation;        /**< Committed generation at this stage. */
+    const mu_request_t *request; /**< Claimed request on ATTEMPT only; otherwise NULL. */
+    mu_context_t records;     /**< Delta only; empty on ATTEMPT. */
+    size_t max_records;       /**< ATTEMPT: maximum output record count. */
+    size_t max_bytes;         /**< ATTEMPT: maximum combined output payload bytes. */
+    mu_bytes_t summary;       /**< PUBLISHED decision: active derived text, never a mere candidate. */
+} mu_journal_entry_t;
+
+/** Optional caller-owned synchronous journal. Its callbacks may perform I/O,
+ * but cannot reenter a Host, modify inputs, or invoke external work on its behalf.
+ * Each successful write must be durable before returning. Serialize all access.
+ */
+typedef struct {
+    void *context; /**< Caller-owned state valid throughout the run. */
+    size_t stream; /**< Use zero for a session; auxiliaries get separate streams. */
+    /** @param[in,out] context Journal state.
+     * @param[in] entry Borrowed event. ATTEMPT precedes external work, OBSERVED
+     * may remain unaccepted, PUBLISHED follows local acceptance before new work.
+     * @return Zero on success. Any failure stops this Host without replay.
+     */
+    int (*write)(void *context, const mu_journal_entry_t *entry);
+    /** Non-NULL opts into reclaiming published prefixes on a successful rebuild.
+     * Read exactly the given contiguous, committed, non-USER main records.
+     * @param[in,out] context Journal state, bound to this run.
+     * @param[in] first First absolute record index (at least one).
+     * @param[in] count Number of records to return.
+     * @param[out] records Caller-owned array of count entries.
+     * @param[out] bytes Caller-owned backing for every returned payload.
+     * @param[in] capacity Available bytes, with no implicit extension.
+     * @return Zero for a complete copy. On failure discard both output buffers.
+     */
+    int (*read)(void *context, size_t first, size_t count, mu_record_t *records,
+                unsigned char *bytes, size_t capacity);
+} mu_host_journal_t;
+
 /** Per-run limits and policy, kept unchanged until Host termination and required
  * cleanup. Policy state and cancellation flags are caller-owned, not kernel state.
  */
@@ -24,6 +71,7 @@ typedef struct {
      */
     int (*authorize)(void *context, const mu_action_t *action);
     void *authorization_context; /**< Passed unchanged to authorize; keep valid during the run. */
+    const mu_host_journal_t *journal; /**< Optional borrowed descriptor; NULL preserves volatile semantics. */
 } mu_host_config_t;
 
 /** Separate, nonoverlapping caller-owned storage, valid until all result views
@@ -54,7 +102,8 @@ typedef enum {
     MU_HOST_KERNEL_REJECTED, /**< A scheduled host operation was unexpectedly rejected by the kernel. */
     MU_HOST_COMMIT,          /**< Model commit violated its guaranteed-success contract. */
     MU_HOST_CLEANUP,         /**< Cleanup failed without an earlier host error. */
-    MU_HOST_ABORTED          /**< Caller abandoned a live Host without cancelling the kernel. */
+    MU_HOST_ABORTED,         /**< Caller abandoned a live Host without cancelling the kernel. */
+    MU_HOST_JOURNAL          /**< Durable write failed; external effects may be unknown. */
 } mu_host_error_t;
 
 /** Location of the first host failure, not a second kernel state machine. */
@@ -85,7 +134,8 @@ typedef struct {
     size_t request_id;         /**< Last retrieved external request ID, or zero if there was none. */
     int tool_executed;         /**< Whether execute was called for request_id; not proof of its effects. */
     int observation_missing;   /**< Executed tool supplied no usable bounded observation; only metadata survives. */
-    mu_context_t context;     /**< Committed history only; a failed task can still have committed actions. */
+    mu_context_t context;     /**< Committed USER and hot suffix. Full history unless archival is enabled. */
+    size_t archived_records;  /**< Read missing records [1, archived_records+1) from this run's journal. */
     mu_context_t pending;     /**< Uncommitted diagnostic records, including late cancelled results. */
     void *unclosed_model;      /**< Retained model handle on close failure; otherwise NULL. */
     void *unclosed_tool;       /**< Retained tool handle on close failure; otherwise NULL. */
@@ -98,7 +148,8 @@ typedef struct {
  */
 typedef struct {
     size_t request_id;     /**< Already retrieved model request; its kernel step is consumed. */
-    mu_context_t context; /**< Full committed history, borrowed until the next advance/abort. */
+    mu_context_t context; /**< USER and committed hot suffix, borrowed until next advance/abort. */
+    size_t archived_records; /**< Already persisted and removed non-USER records; cuts use local indices. */
     const void *instance;  /**< Process-local identity, valid only for this start/stop lifecycle. */
     size_t generation;     /**< Currently committed projection generation. */
     size_t first_record;   /**< Current retained source suffix, initially one. */
@@ -211,7 +262,9 @@ mu_result_t mu_host_advance(void *state, size_t state_size, mu_host_event_t *eve
  * successful model acceptance/commit they stay valid until replaced or stopped.
  * Old buffers must also survive that advance. Failed/cancelled preparation never
  * publishes a new generation. Scratch contents may change during advance, even
- * on failure; full authoritative history and old active selection are retained.
+ * on failure; the old selection survives a rejected rebuild. With journal.read,
+ * a published replacement permits reclaiming the omitted prefix; new boundaries
+ * use local indices, while the adapter and journal always use absolute indices.
  * Caller must not modify either candidate or active data while borrowed.
  *
  * @param[in,out] state Initialized Host suspended at a model boundary.

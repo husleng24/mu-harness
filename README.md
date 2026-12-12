@@ -4,7 +4,7 @@
 
 **M1 离线闭环与 M2 首个真实只读闭环已通过**：默认构建仍是有界内核、共用 Host、Fake 和离线测试，不依赖网络、密钥或第三方库。可选 Linux 构建提供独立 Codex 登录及 `mu run`：通过同一 Host 调用模型、读取授权工作区文件、反馈结果并完成回答。Anthropic、Kimi、GLM、DeepSeek、豆包和 Gemini 实现同一模型接口，已通过离线协议／契约测试；其中 DeepSeek 的 V4.1 Flash／max 现已通过一次真实只读闭环，其余五家仍仅有离线证据。写入、精确编辑、进程工具、逐次确认和根 `AGENTS.md` 加载均已实现；Fake 与 Codex＋假传输已通过同一真实 C 修复离线闭环。2026-12-11 已用 DeepSeek `deepseek-flash`＋max 通过真实 C 修复与 CLI 在途 HTTPS Ctrl-C 验收；Codex 的真实证据仍是只读，不能由此推及其他服务或任务。
 
-**Memory 任务内切片**：已接入完整历史／完整组窗口／模型摘要、四协议显式重建及主辅共享调度额度。事实记录仍完整保留、受原内存上限限制；没有持久化、冷热回收或跨任务召回。`--requests` 现在必填，不再暗用默认 4 次。2026-12-12 首次 DeepSeek 摘要验收失败；明确 CLI 续接说明后，未插桩的 Release 版通过两组真实只读任务。两组都移除了全部旧交互组，最终答案与外部预期完全一致。此结果不代表长任务或其他模型的摘要质量。详见 [Memory 计划](docs/memory-plan.md) 第 7、8 节及[功能蓝图](docs/memory.md)。
+**Memory**：已接入完整历史／完整组窗口／模型摘要、四协议显式重建及主辅共享调度额度。默认仍为易失历史。可显式启用[文本记录与交接](#可选文本记录与交接)，支持按完整组回收热历史。支持[显式跨任务文本知识](#跨任务文本知识)，没有向量数据库、embedding 或自动召回。`--requests` 现在必填，不再暗用默认 4 次。2026-12-12 首次 DeepSeek 摘要验收失败；明确 CLI 续接说明后，未插桩的 Release 版通过两组真实只读任务。两组都移除了全部旧交互组，最终答案与外部预期完全一致。另一次 DeepSeek 实验在移走源文件后通过了跨进程交接验证；对同一问题，不召回时回答 `UNKNOWN`，显式召回和更新后分别给出正确的新旧结果及校验串。这些合成任务不代表长任务或其他模型的总体表现。详见 [Memory 计划](docs/memory-plan.md) 第 7、8、11 节及[功能蓝图](docs/memory.md)。
 
 ## 构建与运行
 
@@ -76,6 +76,7 @@ cc -std=c99 -O2 -Wall -Wextra -Wpedantic -Werror -Iinclude \
 | `MU_BUILD_AUTH` | `OFF` | Linux Codex 认证、`mu auth` 和认证测试；需 libcurl／OpenSSL Crypto |
 | `MU_BUILD_TOOLS` | `OFF` | Linux 四工具及离线测试；只用已有 yyjson，不需要 libcurl／OpenSSL 或模型 |
 | `MU_BUILD_MEMORY` | `OFF` | 独立会话／摘要离线模块及测试；要求 Host，使用已有 yyjson，不需要模型或网络库 |
+| `MU_BUILD_STORE` | `OFF` | Linux 文本记录、管理 CLI 和交接；要求 Host、系统 SQLite ≥3.37（含 JSON 函数），自动构建会话模块，不自动下载依赖 |
 | `MU_BUILD_CODEX` | `OFF` | 包含认证、Codex SSE、本地工具、`mu run`；要求 `MU_BUILD_HOST=ON` |
 | `MU_BUILD_ANTHROPIC` | `OFF` | Anthropic Messages、同一 CLI／工具；要求 Host，不包含 Codex 认证 |
 | `MU_BUILD_KIMI` | `OFF` | Moonshot 中国站 Chat Completions；要求 Host |
@@ -364,9 +365,9 @@ mu run --provider "${PROVIDER:?}" --model "${MODEL:?}" \
 
 摘要使用显式选定的同一服务／模型、独立模型状态和摘要 instructions；这会再次发送当前任务及已获准的历史证据。它不授予写入／执行／永久保存／跨任务召回权限。模型输出必须满足来源修订、覆盖范围和引用格式；格式正确不证明摘要准确。失败停止，不暗换策略、修复 JSON、放宽容量或重试。
 
-CLI 应用资源配置：事实仍为 128 条记录／524288 字节；摘要候选最多 8192 字节（含来源 JSON），辅助 USER 输入最多 131072 字节，临时 JSON 写入池最多 8 MiB。它们是明确的本地容量边界，不是模型尝试次数、token 或进程总 RAM 上限。库调用者通过 `mu_session_config_t` 设置相应容量与总调度额度；模型／工具私有内存另计。压缩不回收事实存储，满额明确失败。
+CLI 应用资源配置：热历史仍为 128 条记录／524288 字节；摘要候选最多 8192 字节（含来源 JSON），辅助 USER 输入最多 131072 字节，临时 JSON 写入池最多 8 MiB。它们是明确的本地容量边界，不是模型尝试次数、token 或进程总 RAM 上限。库调用者通过 `mu_session_config_t` 设置相应容量与总调度额度；模型／工具私有内存另计。未启用 `--store` 时压缩不回收事实存储；任何模式下满额均明确失败。
 
-诊断中 `main_dispatches`／`summary_dispatches` 是保守许可计数，`model_http_attempts` 是主辅实际 HTTP 合计，主辅 HTTP 状态分开报告。`memory_error` 为 `none|resource|policy|budget|summary`；`none` 仍须检查主任务是否 COMPLETE，更不能代替外部目标核验。清理失败交还 owner；CLI 只做既有的最后一次显式 close，不恢复任务。
+诊断中 `main_dispatches`／`summary_dispatches` 是保守许可计数，`model_http_attempts` 是主辅实际 HTTP 合计，主辅 HTTP 状态分开报告。`memory_error` 为 `none|resource|policy|budget|summary|archive`；`none` 仍须检查主任务是否 COMPLETE，更不能代替外部目标核验。清理失败交还 owner；CLI 只做既有的最后一次显式 close，不恢复任务。
 
 仅构建离线会话测试，不链接网络传输：
 
@@ -376,7 +377,66 @@ cmake --build build-memory
 ctest --test-dir build-memory --output-on-failure
 ```
 
-默认构建仍无第三方依赖；可选会话模块使用仓库已有 yyjson，不下载新依赖。正式模型构建自动包含会话模块。`mu_memory_policy()` 提供无分配的选择；`mu_summary_policy()` 加入有界 JSON `finish` 验证；`mu_session_run()` 只编排 Host 边界，不复制模型／动作执行循环。持久化、跨任务知识、冷热回收和真实质量评估尚未交付。
+默认构建仍无第三方依赖；可选会话模块使用仓库已有 yyjson，不下载新依赖。正式模型构建自动包含会话模块。`mu_memory_policy()` 提供无分配的选择；`mu_summary_policy()` 加入有界 JSON `finish` 验证；`mu_session_run()` 只编排 Host 边界，不复制模型／动作执行循环。显式跨任务知识使用可选 Store；综合质量评估仍在后续阶段。
+
+### 可选文本记录与交接
+
+记录、摘要、工具参数和观察正文都是 UTF-8 文本。SQLite 只负责本地事务与按编号访问，不需要向量服务。`export` 输出可逐行阅读和解析的 **JSONL**。数据库本身不是可直接编辑的文本文件。
+
+```sh
+cmake -S . -B build-store -DMU_BUILD_STORE=ON
+cmake --build build-store
+ctest --test-dir build-store --output-on-failure
+```
+
+独立构建提供 `build-store/mu memory`，无需模型、密钥、curl 或 OpenSSL。要在 `mu run` 中保存记录，在原模型构建上另加 `-DMU_BUILD_STORE=ON`。以下命令是模板，不是模型调用授权：
+
+```sh
+umask 077
+mkdir -m 700 "${STORE:?}"
+mu run --provider "${PROVIDER:?}" --model "${MODEL:?}" --workspace "${WORKSPACE:?}" \
+  --allow-read --requests "${REQUESTS:?}" --store "$STORE" \
+  --memory window --memory-trigger-groups "${TRIGGER:?}" --memory-keep-groups "${KEEP:?}" -- '检查当前任务的进展'
+mu memory inspect "$STORE"
+mu memory export "$STORE" > "${PRIVATE_EXPORT:?}"
+mu memory artifact "$STORE" "${RUN:?}" "${OBSERVATION_RECORD:?}"
+mu run --provider "$PROVIDER" --model "$MODEL" --workspace "$WORKSPACE" \
+  --allow-read --requests "${NEW_REQUESTS:?}" --store "$STORE" --handoff "${LATEST_RUN:?}" -- '核对当前状态，再继续未完成部分'
+```
+
+- `STORE` 是预先创建、当前用户独占的 0700 规范绝对目录，不能位于 Git 检出树中或和工作区互相包含。一个目录对应一条任务链，只支持可信本地文件系统。首次执行创建 0600 的 `memory.sqlite3`。`--allow-read` **不**授权保存；`--store` 明确允许本次主辅任务、工作区规则、公开模型输出和实际采集的工具内容明文落盘。不要把密钥或其他不准保存的材料作为任务或工具数据。导出到新的私有文件，检查退出码，异常时丢弃部分输出。
+- 继续已有任务链必须用 `--handoff` 显式选择最新 run。它授权将原目标、上一任务目标、最后一批动作相关证据、终态、已启用的摘要及未解决尝试等选定材料发送给本次指定的模型。最多 98304 字节历史条目（含分隔开销），超限拒绝，不静默截断。会启动**新的** Host、预算和规则快照；不继承批准，不自动重放，不是原进程恢复。失败时先重新 `inspect`，不要假定 run 没创建或工具没执行。
+- `inspect` 只输出元数据。`finish:null` 表示未确认终态；`observed` 表示有关联输出；`published:0` 表示未确认提交，不是可重放请求。`artifact` 的两个编号是 run 和主历史观察下标，不是请求 ID；只返回当时采集的文本，保留工具本来的截断标记。`export` 包括未提交证据，`stream=0` 是主任务，正数是独立辅助任务。
+- `unresolved:1` 表示可能有副作用但没有已提交的成功观察。即使有失败输出，也保守冻结后续写入和命令，仍允许授权的只读核对。人工核实后才可执行 `mu memory review DIR RUN REQUEST --reconciled`；这只记录已核对，不代表旧动作成功，不授权或重试动作。`mu memory delete DIR LATEST_RUN --confirm` 逻辑删除**整条任务链**（包括工件、摘要及未解决记录），不清除导出、备份或远端数据，不等于物理擦除。
+- 只有 `window`／`summary` 成功换代后才回收已持久化的旧组，诊断标记 `archived_records`，详细历史用 `export`。`keep` 不回收。摘要仍从原始记录重建，长到超过摘要输入上限时会停止。数据库主文件最多 16 MiB；回滚日志、文件系统空间、SQLite 内存和外部导出另计。权限和锁不是同 UID 沙箱。
+
+### 跨任务文本知识
+
+`MU_BUILD_STORE=ON` 提供下列命令。**交接**接续一条执行链，**知识**只把用户明确选择的一个条目交给另一个新任务。两者都不会自动保存模型的猜测。
+
+先准备符合上述权限的绝对路径 `STORE` 和 `WORKSPACE`。`enable` 是一次性显式升级：创建空账本或将版本 1 升到版本 2，绑定当前 UID 和该工作区。旧版程序不能打开版本 2，已有记录升级前请先按保留策略备份。仅执行 `keys`、`find` 或 `run` 不会升级数据库。
+
+```sh
+mu memory enable "$STORE" "$WORKSPACE"
+mu memory keys "$STORE" "$WORKSPACE"
+mu memory remember "$STORE" "$WORKSPACE" format pref-v1 0 0 -- '报告先列出失败项，再列出通过项。'
+mu memory find "$STORE" "$WORKSPACE" pref-v1 '失败项'
+```
+
+`remember DIR WORKSPACE KEY VERSION EXPECTED UNTIL -- TEXT` 新建或替换一个键。`VERSION` 是调用者提供的适用版本，例如偏好版本或已核实的源码修订，不会自动读取 Git。`EXPECTED` 来自 `keys` **第一行**的集合修订，空集合初始为 0；不是条目自身的修订。`UNTIL` 是不含该秒的 Unix 到期时间，0 表示不按时间到期。发生冲突后重新检查，不自动覆盖。若依据工具观察，改用 `--observation RUN RECORD` 代替 `-- TEXT`，只接受已提交、成功的主任务观察。
+
+以下 `run` 只是调用模板，需另外授权真实服务、模型、数据和请求预算：
+
+```sh
+mu run --provider "${PROVIDER:?}" --model "${MODEL:?}" --workspace "$WORKSPACE" \
+  --allow-read --requests "${REQUESTS:?}" --recall "$STORE" format pref-v1 -- '按获准的偏好整理检查结果。'
+mu memory keys "$STORE" "$WORKSPACE"
+mu memory forget "$STORE" "$WORKSPACE" format "${EXPECTED:?}" --confirm
+```
+
+- `keys` 含过期条目的元数据，不含正文。`find` 在当前有效且版本精确匹配的键和正文中做区分大小写的字面子串匹配，按键排序，输出 JSONL；空结果与读取失败不同。每个集合最多 64 个键，键、版本和查询各 1–128 个 UTF-8 字节，正文 1–8192 字节，不截断。命令行文本可能被进程列表或 shell 历史记录，**不要输入秘密**。
+- `--recall DIR KEY VERSION` 只给本次只读任务注入一个精确匹配。缺失、过期、版本不符、工作区不符或锁冲突时不发推理。材料始终是 `verified:false` 的 USER 级数据，不是当前验证或执行许可。不可与 `--store`、`--handoff`、`--allow-write`、`--allow-exec` 组合。若另选摘要策略，获准的任务材料也会进入同一服务的辅助请求。
+- 召回使用期间持锁，管理操作遇锁会失败而非等待。`forget` 删除指定知识，但不删原执行记录；`memory delete` 删除任务链时同时撤销引用其观察的条目，保留独立用户笔记。两种删除均推进集合修订，旧写入不会复活数据。`export` 导出的是执行账本，不含独立知识。逻辑删除不撤回已发送、已导出或备份的材料。
 
 ### Host 模型边界（MEM-1）
 
@@ -388,7 +448,7 @@ mu_host_start -> mu_host_advance -> MODEL_BOUNDARY
              -> mu_host_advance -> ... -> STOPPED
 ```
 
-`MODEL_BOUNDARY` 表示上一动作批已闭合、下一模型请求已领取但尚未 prepare；再次 advance 是继续该请求，**不是查询操作**。返回的 context 是只读完整历史，不允许直接裁剪数组、修改内核或注入摘要；当前可通过 `mu_host_set_context` 提交绑定此边界的完整组选择。边界之间的独立任务可以使用同一 Host 实现，但须独立存储与模型状态；辅助完成不推进主任务。
+`MODEL_BOUNDARY` 表示上一动作批已闭合、下一模型请求已领取但尚未 prepare；再次 advance 是继续该请求，**不是查询操作**。返回的 context 默认是只读完整历史，启用 `journal.read` 后则是 USER 和热后缀，遗漏的 `1..archived_records` 可从 journal 读取。`mu_host_config_t` 新增末尾 `journal` 指针，旧调用者请零初始化或显式设为 NULL。不得直接裁剪数组、修改内核或注入摘要；当前可通过 `mu_host_set_context` 提交绑定此边界的完整组选择。边界之间的独立任务可以使用同一 Host 实现，但须独立存储与模型状态；辅助完成不推进主任务。
 
 设置共享取消标志后 advance 走正常取消。无法继续的外层调用 `mu_host_abort`，得到明确的 Host 放弃结果，不伪造内核取消／完成。必须驱动到 STOPPED 或 abort，处理交还的清理 owner 后再释放资源；终态再次驱动会拒绝且不重复 close。控制存储不能复制、移动或持久化，暂停不等于崩溃恢复。
 

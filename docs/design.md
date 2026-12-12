@@ -466,7 +466,7 @@ JSON 的编解码放在适配层。工具参数可以作为带长度的透明数
 
 后续 Memory 实施保持 Store 管事实、Context Policy 管选择、Host 管时序、模型 adapter 管原生投影、mukernel 管推进。策略返回上下文候选或摘要计划，不直接调用模型、修改权限或驱动内核。模型辅助摘要在主 Host 交回控制后，用同一 Host 实现和独立实例运行；主内核等待原请求，辅助 COMPLETE 不作为主任务结果。
 
-功能、视图代际、存储、提交、保留与权限契约维护于 [Memory 蓝图](memory.md)；验收及已完成范围维护于 [Memory 计划](memory-plan.md)。这不改变 v0.1 历史验收，也不增加内核事件、内置数据库或工作流语言。当前 MEM-1 已实现 `mu_host_start/advance/abort` 的保留实例与模型前边界，`mu_host_run` 复用同一引擎自动通过边界；实际契约见 `mu_host.h`。后续任务内切片新增显式 `mu_model_input_t`、受约束的 `mu_host_set_context`、完整组选择及 `mu_session_run`：事实记录仍完整保留，模型视图可换代；摘要使用独立的无工具 Host。`prepare` 输入类型已演化，原回调实现需要迁移。CLI 的 `--requests` 改为必填、主辅合计的保守调度上限；无隐藏尝试次数、重试或换模型。持久记忆／冷热回收尚未实现；当前验证范围见 Memory 计划。
+功能、视图代际、存储、提交、保留与权限契约维护于 [Memory 蓝图](memory.md)；验收及已完成范围维护于 [Memory 计划](memory-plan.md)。这不改变 v0.1 历史验收，也不增加内核事件、内置数据库或工作流语言。当前 MEM-1 已实现 `mu_host_start/advance/abort` 的保留实例与模型前边界，`mu_host_run` 复用同一引擎自动通过边界；实际契约见 `mu_host.h`。后续任务内切片新增显式 `mu_model_input_t`、受约束的 `mu_host_set_context`、完整组选择及 `mu_session_run`：事实记录仍完整保留，模型视图可换代；摘要使用独立的无工具 Host。`prepare` 输入类型已演化，原回调实现需要迁移。CLI 的 `--requests` 改为必填、主辅合计的保守调度上限；无隐藏尝试次数、重试或换模型。MEM-4 进一步提供可选 `mu_host_config_t.journal`：Host 负责尝试、观察和本地提交后的持久发布时序，不执行 SQL。默认仍保留完整历史；选择 `journal.read` 后，显式报告回收数量及热后缀，可按绝对编号回查。可选 SQLite 仅用于有界文本记录和新任务交接，不引入向量数据库。MEM-5 在同一可选 Store 中增加由用户显式接纳、按作用域／版本／时间限制的文本知识。独立新任务只按明确授权召回，不把历史变为可信指令；不增加内核事件、模型写入工具或自动检索。范围及证据见 Memory 蓝图与计划第 9、10 节。
 
 ## 10. v0.1 范围
 

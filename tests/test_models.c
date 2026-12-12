@@ -266,7 +266,7 @@ static void run(fixture_t *f, const char *workspace, size_t steps, size_t action
     mu_model_adapter_t adapter = model(f);
     mu_local_tools_config_t local = {workspace, 2000};
     mu_tool_adapter_t tools = f->full_tools ? mu_local_tools(&local) : mu_read_file_tools(workspace);
-    mu_host_config_t config = { {steps, actions, 65536}, {cancelled, f}, authorize, f };
+    mu_host_config_t config = { {steps, actions, 65536}, {cancelled, f}, authorize, f, NULL };
     mu_host_storage_t storage = { r->kernel, sizeof(r->kernel), r->records, 128, r->bytes, byte_capacity };
     CHECK(mu_host_run(&config, &adapter, &tools, &storage, bytes(f->task != NULL ? f->task : "Read f and add one"), &r->result) == MU_OK);
     CHECK(r->result.unclosed_model == NULL && r->result.unclosed_tool == NULL);

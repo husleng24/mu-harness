@@ -1,0 +1,397 @@
+#define _POSIX_C_SOURCE 200809L
+#include "mu_store.h"
+#include "mu_knowledge.h"
+#include "fake_adapters.h"
+#include "shared/json.h"
+#include "check.h"
+#include <fcntl.h>
+#include <sqlite3.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+static char directory[] = "/tmp/mu-store-XXXXXX", workspace[] = "/tmp/mu-work-XXXXXX";
+static char database[256], counter[256];
+static mu_host_journal_t actual;
+static int stop_at, fail_at, cancel_at, calls, close_fault;
+static mu_fake_fixture_t f;
+static int (*execute_tool)(void *, const mu_request_t *, const mu_cancel_t *, mu_tool_output_t *);
+
+int __real_sqlite3_close_v2(sqlite3 *db);
+int __wrap_sqlite3_close_v2(sqlite3 *db)
+{
+    int result = __real_sqlite3_close_v2(db);
+    return close_fault ? SQLITE_IOERR_CLOSE : result;
+}
+
+/* Use SQLite's VFS boundary, not a mock success/failure returned to the Host.
+ * This process opens only one main database at a time. Keep rollback-journal
+ * operations intact so SQLite can repair a short main-file write. */
+static sqlite3_vfs *original;
+static const sqlite3_io_methods *methods;
+static sqlite3_io_methods fault_methods;
+static int inject, arm, fault, hits;
+
+static int fault_write(sqlite3_file *file, const void *data, int n, sqlite3_int64 offset)
+{
+    if (inject == 1 || inject == 2) {
+        int code = inject;
+        inject = 0; ++hits;
+        if (code == 2) return SQLITE_FULL;
+        CHECK(n > 1 && methods->xWrite(file, data, n/2, offset) == SQLITE_OK);
+        return SQLITE_IOERR_WRITE;
+    }
+    return methods->xWrite(file, data, n, offset);
+}
+
+static int fault_sync(sqlite3_file *file, int flags)
+{
+    if (inject == 3) { inject = 0; ++hits; return SQLITE_IOERR_FSYNC; }
+    return methods->xSync(file, flags);
+}
+
+static int fault_open(sqlite3_vfs *vfs, const char *name, sqlite3_file *file, int flags, int *out)
+{
+    int rc = original->xOpen(original, name, file, flags, out);
+    (void)vfs;
+    if (rc == SQLITE_OK && (flags & SQLITE_OPEN_MAIN_DB)) {
+        methods = file->pMethods;
+        fault_methods = *methods;
+        fault_methods.xWrite = fault_write;
+        fault_methods.xSync = fault_sync;
+        file->pMethods = &fault_methods;
+    }
+    return rc;
+}
+
+static int effect(void *state, const mu_request_t *r, const mu_cancel_t *cancel, mu_tool_output_t *out)
+{
+    int fd = open(counter, O_APPEND | O_WRONLY | O_CREAT, 0600);
+    CHECK(fd >= 0 && write(fd, "x", 1) == 1 && fsync(fd) == 0 && close(fd) == 0);
+    if (stop_at == 10) _exit(70);
+    return execute_tool(state, r, cancel, out);
+}
+
+static int capture(void *context, const mu_journal_entry_t *e)
+{
+    int rc;
+    (void)context;
+    ++calls;
+    if (calls == fail_at) return 1;
+    if (calls == arm) inject = fault;
+    if (stop_at == 11 && calls == 7) _exit(70);
+    rc = actual.write(actual.context, e);
+    if (!rc && calls == stop_at) _exit(70);
+    if (calls == cancel_at) f.cancel = 1;
+    return rc;
+}
+
+static mu_store_t *open_store(int manage)
+{
+    mu_store_t *s = NULL;
+    CHECK(!mu_store_open(directory, manage ? NULL : workspace, !manage, &s));
+    return s;
+}
+
+static mu_session_result_t run(mu_store_t *s, size_t parent, size_t *id, int deny)
+{
+    mu_session_config_t c = {0};
+    mu_memory_options_t options = {MU_MEMORY_KEEP, 0, 0};
+    mu_session_result_t result;
+    mu_model_adapter_t model = mu_fake_model(&f);
+    mu_tool_adapter_t tools = mu_fake_tools(&f);
+    unsigned char kernel[4096], bytes[1024];
+    mu_record_t records[32];
+    mu_host_storage_t storage = {kernel, sizeof(kernel), records, 32, bytes, sizeof(bytes)};
+    mu_host_journal_t probe = {NULL, 0, capture, NULL};
+    mu_bytes_t task = {(const unsigned char *)"v", 1};
+    CHECK(!mu_store_start(s, parent, "test \"goal\"\nnext", NULL, &actual, id));
+    calls = 0;
+    c.host.kernel = (mu_config_t){8, 3, 128};
+    c.host.cancel = (mu_cancel_t){mu_fake_cancelled, &f};
+    c.host.authorize = deny ? NULL : mu_fake_authorize;
+    c.host.journal = &probe;
+    c.policy = mu_memory_policy(&options);
+    c.model_requests = 2;
+    execute_tool = tools.execute;
+    tools.execute = effect;
+    CHECK(mu_session_run(&c, &model, NULL, &tools, &storage, task, &result) == MU_OK);
+    CHECK(result.has_main && f.model_stats.opened == (size_t)(fail_at != 1) && f.tool_stats.opened == f.model_stats.opened);
+    CHECK(f.model_stats.closed == f.model_stats.opened && f.tool_stats.closed == f.tool_stats.opened);
+    if (result.main.has_finish && result.main.finish == MU_COMPLETED && !deny && !f.tool_failure) {
+        mu_bytes_t answer = records[result.main.context.count-1].data.decision.text;
+        CHECK(answer.size == 1 && *answer.data == '8');
+    }
+    result.main.context = (mu_context_t){0};
+    result.main.pending = (mu_context_t){0};
+    return result;
+}
+
+typedef struct { int lines, unknown, effects, accepted, observed, denied, goal; } report_t;
+static int collect(void *context, const char *line)
+{
+    report_t *r = context;
+    mu_json_t json = {0};
+    yyjson_val *root;
+    CHECK(!strchr(line, '\n') && mu_json_read(&json, line, strlen(line), 4096));
+    root = yyjson_doc_get_root(json.doc);
+    CHECK(mu_json_tree(root));
+    ++r->lines;
+    if (yyjson_get_uint(yyjson_obj_get(root, "unresolved"))) ++r->unknown;
+    if (yyjson_equals_str(yyjson_obj_get(root, "operation"), "effect")) ++r->effects;
+    if (yyjson_equals_str(yyjson_obj_get(root, "goal"), "test \"goal\"\nnext")) ++r->goal;
+    if (yyjson_equals_str(yyjson_obj_get(root, "kind"), "observation")) {
+        ++r->observed;
+        if (yyjson_get_uint(yyjson_obj_get(root, "published"))) ++r->accepted;
+        if (yyjson_equals_str(yyjson_obj_get(root, "status"), "denied")) ++r->denied;
+    }
+    mu_json_close(&json);
+    return 0;
+}
+
+static int reject(void *context, const char *line) { (void)context; (void)line; return 1; }
+static off_t effects(void)
+{
+    struct stat st;
+    CHECK(!stat(counter, &st));
+    return st.st_size;
+}
+
+static void test_access(void)
+{
+    mu_store_t *s, *other = NULL;
+    char path[512], different[] = "/tmp/mu-other-XXXXXX";
+    size_t id;
+    mu_session_result_t result;
+    report_t report = {0};
+    CHECK(mu_store_open(directory, NULL, 0, &other) && !other && access(database, F_OK));
+    CHECK(mu_store_open(directory, directory, 1, &other) && access(database, F_OK));
+    CHECK(!chmod(directory, 0755) && mu_store_open(directory, workspace, 1, &other) && !chmod(directory, 0700));
+    CHECK(!symlink("missing", database) && mu_store_open(directory, workspace, 1, &other) && !unlink(database));
+    s = open_store(0);
+    CHECK(mu_store_open(directory, workspace, 1, &other) && !other);
+    mu_fake_init(&f, 7);
+    result = run(s, 0, &id, 0);
+    CHECK(result.main.error == MU_HOST_NO_ERROR && result.main.finish == MU_COMPLETED && id == 1 && calls == 10);
+    CHECK(!mu_store_finish(s, &result) && mu_store_finish(s, &result));
+    CHECK(!mu_store_close(s));
+    CHECK(mu_store_open(directory, "/tmp", 0, &other));
+    CHECK(mkdtemp(different) && mu_store_open(directory, different, 0, &other) && !rmdir(different));
+    CHECK(snprintf(path, sizeof(path), "%s/link", directory) > 0);
+    CHECK(!link(database, path) && mu_store_open(directory, NULL, 0, &other) && !unlink(path));
+    CHECK(!chmod(database, 0644) && mu_store_open(directory, NULL, 0, &other) && !chmod(database, 0600));
+    CHECK(snprintf(path, sizeof(path), "%s-journal", database) > 0);
+    CHECK(!symlink(counter, path) && mu_store_open(directory, NULL, 0, &other) && !unlink(path));
+    s = open_store(1);
+    CHECK(!mu_store_visit(s, MU_STORE_INSPECT, 0, 0, collect, &report));
+    CHECK(report.lines == 4 && !report.goal && !report.observed && !report.unknown && report.effects == 1);
+    report = (report_t){0};
+    CHECK(!mu_store_visit(s, MU_STORE_EXPORT, 0, 0, collect, &report));
+    CHECK(report.lines == 9 && report.accepted == 1 && report.goal == 1);
+    CHECK(mu_store_visit(s, MU_STORE_EXPORT, 0, 0, reject, NULL));
+    CHECK(!mu_store_visit(s, MU_STORE_ARTIFACT, id, 3, collect, &report) && report.accepted == 2);
+    CHECK(mu_store_visit(s, MU_STORE_ARTIFACT, id, 2, collect, &report));
+    CHECK(mu_store_visit(s, MU_STORE_HANDOFF, id, 0, collect, &report));
+    CHECK(mu_store_review(s, id, 2) && mu_store_delete(s, id+1));
+    CHECK(!mu_store_close(s));
+    s = open_store(0);
+    CHECK(!mu_store_visit(s, MU_STORE_HANDOFF, id, 0, collect, &report));
+    CHECK(report.goal == 2 && report.accepted == 3);
+    CHECK(mu_store_start(s, 0, "bad", NULL, &actual, &id) && !mu_store_close(s));
+    s = open_store(1);
+    CHECK(!mu_store_delete(s, id));
+    report = (report_t){0};
+    CHECK(!mu_store_visit(s, MU_STORE_EXPORT, 0, 0, collect, &report) && report.lines == 0);
+    close_fault = 1; CHECK(mu_store_close(s)); close_fault = 0;
+}
+
+static void test_crashes(void)
+{
+    /* Stop after durable attempt, after effect, after observation, after kernel
+     * acceptance but before durable publication, and after publication. */
+    const int points[] = {5, 10, 6, 11, 7};
+    size_t i, id = 1;
+    for (i = 0; i < sizeof(points)/sizeof(points[0]); ++i) {
+        mu_store_t *s;
+        int status;
+        report_t report = {0};
+        off_t before = effects();
+        pid_t pid = fork();
+        CHECK(pid >= 0);
+        if (!pid) {
+            stop_at = points[i]; mu_fake_init(&f, 7);
+            s = open_store(0); (void)run(s, 0, &id, 0); _exit(2);
+        }
+        CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 70);
+        ++id;
+        s = open_store(0);
+        CHECK(!mu_store_visit(s, MU_STORE_HANDOFF, id, 0, collect, &report));
+        CHECK(report.effects == 1 && report.observed == (i >= 2) && report.accepted == (i == 4));
+        CHECK(report.unknown == (i != 4) && effects() == before + (i != 0));
+        if (report.unknown) {
+            mu_session_result_t result;
+            size_t previous = id;
+            mu_fake_init(&f, 7);
+            result = run(s, previous, &id, 0);
+            CHECK(result.main.error == MU_HOST_JOURNAL && !f.tool_stats.executed && f.model_stats.prepared == 1);
+            CHECK(mu_store_finish(s, &result) && !mu_store_close(s));
+            s = open_store(1);
+            CHECK(mu_store_review(s, id, 2) && mu_store_review(s, previous, 1));
+            CHECK(!mu_store_review(s, previous, 2) && mu_store_review(s, previous, 2));
+            CHECK(effects() == before + (i != 0));
+        } else { CHECK(!mu_store_close(s)); s = open_store(1); }
+        CHECK(!mu_store_delete(s, id) && !mu_store_close(s));
+    }
+}
+
+static void test_failures(void)
+{
+    int i;
+    size_t id;
+    for (i = 1; i <= 14; ++i) {
+        mu_store_t *s = open_store(0);
+        mu_session_result_t result;
+        report_t report = {0};
+        mu_fake_init(&f, 7);
+        fail_at = i <= 10 ? i : 0;
+        f.cancel_execute = i == 11;
+        f.tool_failure = i == 12;
+        cancel_at = i == 14 ? 5 : 0;
+        result = run(s, 0, &id, i == 13);
+        if (i <= 10) {
+            CHECK(result.main.error == MU_HOST_JOURNAL && calls == i);
+            CHECK(f.tool_stats.executed == (size_t)(i > 5));
+            CHECK(f.model_stats.prepared == (size_t)((i > 2) + (i > 8)));
+        } else if (i == 11 || i == 14) {
+            CHECK(result.main.has_finish && result.main.finish == MU_CANCELLED && f.tool_stats.executed == (size_t)(i == 11));
+        }
+        CHECK(!mu_store_finish(s, &result) && !mu_store_close(s));
+        s = open_store(1);
+        CHECK(!mu_store_visit(s, MU_STORE_EXPORT, 0, 0, collect, &report));
+        CHECK(report.unknown == (i == 6 || i == 7 || i == 11 || i == 12 || i == 14));
+        if (i == 13) CHECK(report.denied == 1 && !report.effects);
+        if (i == 11) CHECK(report.observed == 1 && report.accepted == 0);
+        CHECK(!mu_store_delete(s, id) && !mu_store_close(s));
+    }
+}
+
+static void test_quota(void)
+{
+    /* Repeated real USER publications overfill a 16 MiB database. Quota is
+     * not a retry limit: every run has a fresh identity and caller allowance. */
+    const size_t length = 262144;
+    unsigned char *data = malloc(length), *pool = malloc(length+256);
+    unsigned char kernel[4096];
+    mu_record_t records[8];
+    mu_host_storage_t storage = {kernel, sizeof(kernel), records, 8, pool, length+256};
+    mu_host_config_t c = {{1, 3, 128}, {NULL, NULL}, NULL, NULL, &actual};
+    mu_model_adapter_t model = mu_fake_model(&f);
+    mu_tool_adapter_t tools = mu_fake_tools(&f);
+    mu_store_t *s;
+    struct stat st;
+    size_t i, id = 0;
+    CHECK(data && pool);
+    memset(data, 'a', length);
+    for (i = 0; i < 65; ++i) {
+        mu_session_result_t result = {0};
+        s = open_store(0);
+        mu_fake_init(&f, 7); f.direct = 1;
+        CHECK(!mu_store_start(s, id, "quota", NULL, &actual, &id));
+        CHECK(mu_host_run(&c, &model, &tools, &storage, (mu_bytes_t){data, length}, &result.main) == MU_OK);
+        result.has_main = 1;
+        if (result.main.error == MU_HOST_JOURNAL) {
+            CHECK(!f.model_stats.prepared && !f.tool_stats.executed);
+            CHECK(mu_store_finish(s, &result) && !mu_store_close(s));
+            break;
+        }
+        CHECK(result.main.has_finish && result.main.finish == MU_COMPLETED && !mu_store_finish(s, &result));
+        CHECK(!mu_store_close(s));
+    }
+    CHECK(i > 50 && i < 65 && !stat(database, &st) && st.st_size <= 16777216);
+    s = open_store(1);
+    CHECK(!mu_store_delete(s, id) && !mu_store_close(s));
+    free(data); free(pool);
+}
+
+static void knowledge_disk_failures(void)
+{
+    char dir[] = "/tmp/mu-notes-fault-XXXXXX", path[256];
+    mu_store_t *s;
+    mu_session_result_t result;
+    mu_knowledge_note_t note = {"value", "v", 0, NULL, 1, 3};
+    report_t report = {0};
+    size_t id;
+    CHECK(mkdtemp(dir) && !mu_store_open(dir, workspace, 1, &s));
+    hits = 0; inject = 1;
+    CHECK(mu_knowledge_enable(s) == MU_KNOWLEDGE_ERROR && hits == 1 && !mu_store_close(s));
+    CHECK(!mu_store_open(dir, workspace, 0, &s) && mu_knowledge_enable(s) == MU_KNOWLEDGE_OK);
+    mu_fake_init(&f, 7);
+    result = run(s, 0, &id, 0);
+    CHECK(id == 1 && !mu_store_finish(s, &result) && !mu_store_close(s));
+    CHECK(!mu_store_open(dir, workspace, 0, &s));
+    inject = 2;
+    CHECK(mu_knowledge_save(s, 0, 100, &note) == MU_KNOWLEDGE_ERROR && hits == 2 && !mu_store_close(s));
+    CHECK(!mu_store_open(dir, workspace, 0, &s));
+    CHECK(mu_knowledge_save(s, 0, 100, &note) == MU_KNOWLEDGE_OK && !mu_store_close(s));
+    /* Losing the sync of the shared deletion transaction must leave both
+     * the note and its source visible together, not an orphaned reference. */
+    CHECK(!mu_store_open(dir, NULL, 0, &s));
+    inject = 3;
+    CHECK(mu_store_delete(s, id) && hits == 3 && !mu_store_close(s));
+    CHECK(!mu_store_open(dir, workspace, 0, &s));
+    CHECK(!mu_store_visit(s, MU_STORE_ARTIFACT, id, 3, collect, &report) && report.accepted == 1);
+    CHECK(mu_knowledge_forget(s, 1, "value") == MU_KNOWLEDGE_OK && !mu_store_close(s));
+    CHECK(snprintf(path, sizeof(path), "%s/memory.sqlite3", dir) > 0);
+    CHECK(!unlink(path) && !rmdir(dir));
+}
+
+static void test_disk_failures(void)
+{
+    sqlite3_vfs vfs;
+    size_t id;
+    original = sqlite3_vfs_find(NULL); CHECK(original);
+    vfs = *original;
+    vfs.zName = "mu-test-fault"; vfs.xOpen = fault_open;
+    CHECK(sqlite3_vfs_register(&vfs, 1) == SQLITE_OK);
+    cancel_at = 0;
+    for (arm = 5; arm <= 7; ++arm) for (fault = 1; fault <= 3; ++fault) {
+        report_t report = {0};
+        mu_store_t *s = open_store(0);
+        mu_session_result_t result;
+        off_t before = effects();
+        hits = 0;
+        mu_fake_init(&f, 7);
+        result = run(s, 0, &id, 0);
+        CHECK(hits == 1 && result.main.error == MU_HOST_JOURNAL && f.model_stats.prepared == 1);
+        CHECK(mu_store_finish(s, &result) && !mu_store_close(s));
+        s = open_store(1);
+        CHECK(!mu_store_visit(s, MU_STORE_EXPORT, 0, 0, collect, &report));
+        CHECK(effects() == before+(arm != 5) && report.unknown == (arm != 5));
+        CHECK(report.observed == (arm == 7) && !report.accepted);
+        CHECK(!mu_store_delete(s, id) && !mu_store_close(s));
+    }
+    arm = 0;
+    knowledge_disk_failures();
+    CHECK(sqlite3_vfs_unregister(&vfs) == SQLITE_OK);
+}
+
+int main(void)
+{
+    mu_store_t *s = NULL;
+    sqlite3 *db = NULL;
+    int fd;
+    CHECK(mkdtemp(directory) && mkdtemp(workspace));
+    CHECK(snprintf(database, sizeof(database), "%s/memory.sqlite3", directory) > 0);
+    CHECK(snprintf(counter, sizeof(counter), "%s/counter", workspace) > 0);
+    test_access(); test_crashes(); test_failures(); test_disk_failures(); test_quota();
+    CHECK(sqlite3_open(database, &db) == SQLITE_OK);
+    CHECK(sqlite3_exec(db, "PRAGMA user_version=2", NULL, NULL, NULL) == SQLITE_OK && sqlite3_close(db) == SQLITE_OK);
+    CHECK(mu_store_open(directory, NULL, 0, &s));
+    fd = open(database, O_TRUNC | O_WRONLY);
+    CHECK(fd >= 0 && write(fd, "corrupt", 7) == 7 && !close(fd));
+    CHECK(mu_store_open(directory, workspace, 1, &s));
+    CHECK(!unlink(counter) && !unlink(database) && !rmdir(workspace) && !rmdir(directory));
+    puts("store: durable phases, interrupted effects, denial, cancellation, version and scope");
+    return 0;
+}

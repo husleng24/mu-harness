@@ -46,8 +46,8 @@ typedef struct {
      * until the runner copies it immediately after return. No mutation of source,
      * external I/O or Host reentry is permitted. Never grants execution authority.
      * @param[in,out] configuration Same policy state used by plan.
-     * @param[in] source Unchanged source snapshot supplied to plan.
-     * @param[in] plan The SUMMARY plan whose auxiliary task just completed.
+     * @param[in] source Original source, including restored cold records if enabled.
+     * @param[in] plan SUMMARY plan, with the cut translated to absolute indices.
      * @param[in] candidate Complete auxiliary public output, not a trusted fact.
      * @param[out] summary Bounded derived data to copy; unchanged on error.
      * @return MU_OK for an accepted candidate or a visible error. NULL rejects

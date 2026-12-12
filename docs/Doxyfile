@@ -1,7 +1,7 @@
 # Run from the repository root; this is an optional documentation check.
 PROJECT_NAME           = mu-harness
 OUTPUT_DIRECTORY       = build-docs
-INPUT                  = include app/auth_store.h app/run.h app/provider.h app/approval.h app/context.h \
+INPUT                  = include app/auth_store.h app/run.h app/provider.h app/approval.h app/context.h app/store_cli.h \
                          adapters/models/codex/auth.h adapters/models/codex/auth_posix.h \
                          adapters/models/codex/codex.h adapters/models/codex/codex_http.h \
                          adapters/models/anthropic/anthropic.h adapters/models/anthropic/anthropic_http.h \
