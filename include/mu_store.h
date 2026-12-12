@@ -1,0 +1,92 @@
+#ifndef MU_STORE_H
+#define MU_STORE_H
+
+#include "mu_session.h"
+
+/** @file mu_store.h
+ * @brief Opt-in Linux SQLite journal for one local, text-only task lineage.
+ * Single owner, serialized calls, no concurrent or reentrant use. Payloads are
+ * NUL-free UTF-8. No credentials or private protocol state belong in this API.
+ * Every operation returns zero on success, nonzero on failure. An I/O error
+ * never proves absence of effects; stop, close and inspect rather than retry.
+ */
+typedef struct mu_store mu_store_t; /**< Opaque owner, including the nonblocking directory lock. */
+
+/** @brief Lock and validate a private directory and its versioned database.
+ * @param[in] directory Existing canonical absolute 0700 directory outside checkouts.
+ * @param[in] workspace Absolute workspace for runs; NULL for local management only.
+ * @param[in] create Nonzero permits initial creation only with a workspace.
+ * @param[out] store Empty destination. On success close exactly once after use.
+ * @return Failure on unsafe paths, scope mismatch, lock, version, size or I/O errors.
+ * Opening may recover a hot journal, never executes an interrupted request.
+ * A v2 knowledge collection also checks its bound UID and workspace on open.
+ * Newly created journals use v1; only explicit mu_knowledge_enable upgrades them.
+ */
+int mu_store_open(const char *directory, const char *workspace, int create, mu_store_t **store);
+
+/** @brief Start a new run, never resume an old instance. One start per owner.
+ * @param[in,out] store Locked workspace owner; retain through journal use.
+ * @param[in] parent Zero for a new lineage or the latest explicitly selected run.
+ * @param[in] goal Current task description before adding any historical data.
+ * @param[in] read_only_tool Trusted registered read-only name, or NULL. All other
+ * actions are treated as potentially mutating and blocked on unresolved effects.
+ * @param[out] journal Main Host journal; writes end at finish. Its read callback
+ * remains usable until close. Keep read enabled for hot reclamation or set it
+ * to NULL before starting to retain all records.
+ * @param[out] run New persistent ID on success. Goal and tool name are copied.
+ * @return Failure leaves outputs unchanged. Never continue after a failed write.
+ */
+int mu_store_start(mu_store_t *store, size_t parent, const char *goal, const char *read_only_tool,
+                   mu_host_journal_t *journal, size_t *run);
+
+/** @brief Publish a terminal diagnostic after all Hosts have stopped.
+ * @param[in,out] store Active run owner. Ends journal writes even on failure.
+ * @param[in] result Outcome borrowed for this call; not proof of task success.
+ * @return Nonzero if not durably recorded. Close the owner in either case.
+ */
+int mu_store_finish(mu_store_t *store, const mu_session_result_t *result);
+
+/** Text views. Every delivered item is one JSON object without a trailing LF. */
+typedef enum {
+    MU_STORE_INSPECT,  /**< Run summaries and attempt states; no payloads. */
+    MU_STORE_EXPORT,   /**< All journal records including unaccepted evidence, not knowledge notes. */
+    MU_STORE_HANDOFF,  /**< Original/current goals, latest group, summary and open effects. */
+    MU_STORE_ARTIFACT  /**< One captured observation, addressed by main record index. */
+} mu_store_view_t;
+
+/** @brief Stream text without transferring ownership. No Host may be running.
+ * @param[in,out] store Locked owner. HANDOFF requires a matching workspace.
+ * @param[in] view Selects the data disclosed. No model calls or automatic recall.
+ * @param[in] run Latest parent for HANDOFF, source for ARTIFACT, otherwise zero.
+ * @param[in] record Observation index for ARTIFACT, otherwise zero.
+ * @param[in] emit Synchronous sink; receives context and borrowed NUL-terminated
+ * JSON. Return nonzero to stop with failure. Do not reenter the store.
+ * @param[in,out] context Caller state passed unchanged to emit.
+ * @return Nonzero on invalid selection, read or sink failure. Discard partial output.
+ */
+int mu_store_visit(mu_store_t *store, mu_store_view_t view, size_t run, size_t record,
+                   int (*emit)(void *context, const char *json), void *context);
+
+/** @brief Record an operator's explicit reconciliation, not a new approval.
+ * @param[in,out] store Management owner without an active run.
+ * @param[in] run Exact source run; must have an unresolved action.
+ * @param[in] request Exact unresolved tool request, not a model action ID.
+ * @return Failure if no exact match or the durable update failed.
+ */
+int mu_store_review(mu_store_t *store, size_t run, size_t request);
+
+/** @brief Logically remove the entire lineage, including derived copies.
+ * The transaction also revokes observation-backed notes and advances the v2
+ * collection revision. Independent user notes and scope metadata remain.
+ * @param[in,out] store Management owner. No secure media erasure guarantee.
+ * @param[in] latest Expected latest run; stale IDs cannot delete later runs.
+ * @return Failure if no match or transaction could not be confirmed.
+ */
+int mu_store_delete(mu_store_t *store, size_t latest);
+
+/** @brief Release the owner, without synthesizing a terminal outcome.
+ * @param[in,out] store Owner or NULL. Consumed even if close fails.
+ * @return Nonzero on cleanup error; do not use the prior handle again.
+ */
+int mu_store_close(mu_store_t *store);
+#endif

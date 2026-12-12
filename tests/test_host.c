@@ -510,7 +510,7 @@ static int counted_query(void *context)
     return 0;
 }
 
-static int prepare_with_repeated_queries(void *state, const mu_context_t *context,
+static int prepare_with_repeated_queries(void *state, const mu_model_input_t *context,
                                          const mu_tool_spec_t *tools, size_t tool_count,
                                          const mu_request_t *request, const mu_cancel_t *cancel,
                                          mu_model_output_t *output)
