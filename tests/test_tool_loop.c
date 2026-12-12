@@ -339,7 +339,7 @@ static void run_case(int input, int deny_write, int deny_exec, int cancel_after_
     model = (mu_model_adapter_t){&f, 2, 8192, model_open, prepare, commit, discard, model_close};
     if (native) {
 #ifdef MU_WITH_CODEX
-        codex = (mu_codex_config_t){"fixture-model", "policy", &f, native_post}; model = mu_codex_model(&codex);
+        codex = (mu_codex_config_t){"fixture-model", "policy", &f, native_post, NULL}; model = mu_codex_model(&codex);
 #else
         CHECK(0);
 #endif

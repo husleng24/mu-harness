@@ -198,7 +198,7 @@ M1 使用普通 C 函数、静态链接和模型／工具各自的小函数表�
 
 `mu_model_adapter_t` 是唯一模型扩展接口，各实现自行定义配置类型。提供方／服务决定端点与身份，协议决定消息和完成语义，具体模型／模式决定参数和能力；不把名称或“兼容 OpenAI”当作可替换证据。
 
-CLI 的 `app/provider.c` 只拥有被选择服务的配置、凭证和传输诊断，返回现有 descriptor；原生参数也在此按服务校验，例如 `--reasoning-effort` 当前仅允许 DeepSeek 的 `none|low|high|max`，不是跨提供方能力承诺。`app/run.c` 与 `app/tui/` 分别负责文本与交互入口；共享 `app/task.c` 配置应用预算、工具与存储，由 `app/context.c` 准备初始用户上下文后调用 Host。只有装配认识服务名称，通用循环不认识厂商。各协议的原生历史、签名、流事件与 ID 映射留在适配器，工具参数 schema 不携带厂商请求外壳。
+`app/provider.c` 只拥有被选择服务的配置、凭证和传输诊断，返回现有 descriptor；它在读取凭证前按服务和型号校验原生参数。`app/catalog.c` 提供本地型号建议和可覆盖的思考档位，供选择器、用户设置和装配共用。Codex 与 DeepSeek 的 `--reasoning-effort` 映射见[提供方文档](providers.md#2-当前装配)，不是跨提供方能力承诺。`app/run.c` 与 `app/tui/` 分别负责文本与交互入口；共享 `app/task.c` 配置应用预算、工具与存储，由 `app/context.c` 准备初始用户上下文后调用 Host。只有装配认识服务名称，通用循环不认识厂商。各协议的原生历史、签名、流事件与 ID 映射留在适配器，工具参数 schema 不携带厂商请求外壳。
 
 第二个协议暴露的实际共性是单次有界 HTTPS 执行及 CLI／认证输出，不是万能会话引擎：前者位于 `adapters/shared/http.c`，后者位于 `adapters/shared/posix_output.c`；端点与认证头仍由各服务绑定。没有为未来品牌建立空实现、插件注册或通用凭证结构。后续五家扩展在实际协议一致处共享 `models/protocols/chat_completions/`，服务目录保留固定端点／身份绑定；Gemini 的 generateContent 独立实现。共享 API-key 头构造只封装安全复制／清理，不选择服务或发现凭证。原生 reasoning／加密块／thought signatures 留在各协议私有历史，不进入公共上下文。具体支持模式、资源限制和共同契约测试见 [providers.md](providers.md)。
 
@@ -450,7 +450,7 @@ JSON 的编解码放在适配层。工具参数可以作为带长度的透明数
 
 ### 9.3 根工作区规则与初始上下文
 
-规则加载是编码应用的任务开始策略，不是内核、通用 Host、模型适配器或工具集合的隐式行为。文本 CLI 的 `--allow-read` 或 TUI 的 `/permissions read` 除授权工作区文件读取外，也明确同意读取并向所选服务发送根 `AGENTS.md`。应用在服务配置就绪后、第一次模型调用前读取一次；不扫描父目录或子目录，不解释 include、变量或其他文件引用，不在动作后自动重载。
+规则加载是编码应用的任务开始策略，不是内核、通用 Host、模型适配器或工具集合的隐式行为。文本 CLI 的 `--allow-read` 和 TUI 默认开启的读取／发送权限都涵盖工作区文件读取及向所选服务发送根 `AGENTS.md`。应用在服务配置就绪后、第一次模型调用前读取一次；不扫描父目录或子目录，不解释 include、变量或其他文件引用，不在动作后自动重载。
 
 `app/context.c` 通过 [`mu_workspace_read_text`](../adapters/tools/workspace.h) 复用 `file_ops.c` 的逐组件目录检查和 inode 检查，完整读取普通单链接文件；拒绝符号链接、FIFO、目录等对象。只把有效工作区内的文件不存在视为正常缺失；工作区不存在、无权限、读取／关闭错误、可检测的读取期间变化、NUL、非法 UTF-8 或超限均在推理前失败，不静默忽略或截断。空文件有效且与缺失区分；Linux close 错误不重试已消耗的 fd，清理失败优先于取消／缺失。取消在系统调用间查询，不能抢占阻塞文件系统。
 
@@ -470,7 +470,11 @@ JSON 的编解码放在适配层。工具参数可以作为带长度的透明数
 
 含 TUI 的应用构建默认由 `mu` 打开当前目录的工作台，`mu tui` 复用同一路径；`mu run` 保留独立、显式的单任务命令，不读取交互用户设置。共享任务选项解析允许 TUI 先进入未配置状态，各前端在执行前检查其所需条件；这不改变 Host、内核或适配契约。
 
-`app/settings.{c,h}` 只管理有界、用户所有的模型／请求步数默认值，不管理凭证或权限；`app/tui/setup.{c,h}` 负责当前目录、配置优先级、首次引导和本次读取许可。显式提交前不装配 provider、不加载根规则、不发推理；模型不可用不回退，非 TTY 不隐式转为执行。命令行覆盖不自动保存，项目配置不能给自己授权。配置变更必须在所有 worker／provider owner 清理后进行，防止改写其借用字符串；保留原逐动作确认和非沙箱边界。具体存储、命令及验收契约见 [TUI 第 10 节](tui.md#10-默认交互入口与用户设置)。多轮、记住项目许可、持久会话和内嵌登录未随入口优化实现。
+`app/settings.{c,h}` 只管理有界、用户所有的模型、可选思考档位和请求／步数默认值，不管理凭证或权限；`app/tui/setup.{c,h}` 负责当前目录、配置优先级、首次引导和本次读取许可。显式提交前不装配 provider、不加载根规则、不发推理；模型不可用不回退，非 TTY 不隐式转为执行。命令行覆盖不自动保存，项目配置不能给自己授权。配置变更必须在所有 worker／provider owner 清理后进行，防止改写其借用字符串；保留原逐动作确认和非沙箱边界。`app/tui/picker` 暂存候选，最终确认才由 setup 一次应用提供方、型号和思考档位；取消不变更选择或许可。具体契约见 [TUI 第 10 节](tui.md#10-默认交互入口与用户设置)和[第 17 节](tui.md#17-模型与思考档位选择)。记住项目许可和持久会话仍未实现。
+
+TUI 默认开启读取、发送、写入和执行。提交任务后才读取规则或发起推理；写入和执行仍须逐次确认。首次选型保留当前权限，不因初始服务标签不同而关闭读取，也不覆盖手动撤销。已有型号改用另一提供方时撤销读取／发送许可。`mu run` 不继承交互默认值，仍须显式 `--allow-read`，写入／执行还须各自的开关和逐次确认。
+
+`/login` 在选中 Codex 且无活会话时提供方式选择。确认后，前端暂时将同一终端切为不回显的行输入，应用入口执行与 `mu auth login` 共享的同步认证及私有凭证替换。认证结束即恢复编辑，不把回调地址、令牌或设备码写入对话，不授予任务权限。其他提供方保留各自的环境变量指引。见 [TUI 第 16 节](tui.md#16-工作台内的-codex-登录)。
 
 ### 9.5 有界会话与单 Run 的分离
 
@@ -483,6 +487,22 @@ JSON 的编解码放在适配层。工具参数可以作为带长度的透明数
 `app/session.{c,h}` 负责既有有界存储与 task 生命周期。task 可借用会话存储；每次显式用户提交重新快照根规则，仍使用原工具与策略。worker 一次执行一个 Run，完成并 join 后才允许后续 worker；新镜像先复制静止的公共前缀，再接收新增观察，UI 不并发读取 Host 存储。UI 的进程内授权 Run 代号不在 `/new` 后复用；记录中的 `run_id` 是会话内序号，显示为 `turn`，不混用这两个作用域。
 
 默认应用公共历史／镜像各限 128 records、512 KiB，原生历史保留原协议上限。`--requests` 对 provider owner 累计，TUI owner 存活于整个会话，追问不重置；`--steps` 对每个 Run 生效。默认仍 4 请求／8 步，`/limits REQUESTS STEPS` 复用既有参数校验，只有无会话 owner 时可改。所有资源故障显式可见，没有静默压缩、截断、自动重试或实验专用分支。确定性协议／Host／worker／PTY 和单独授权真实验收见计划第 25 节。
+
+### 9.6 前端编辑与展示的边界
+
+`app/tui/editor` 独占标量编辑和逻辑行／词导航；终端只布局绘制，不把上下方向键当会话翻页。`app/tui/recall` 持有最近 16 个已启动 worker 的输入副本及一次浏览前的草稿，既不是 Host 历史，也不是任务队列：回忆本身不提交，须显式 Enter 提交草稿或明确执行排队命令。独立存储使启动后在上下文装配阶段失败的输入也能回忆，无须从模型历史反推 UI 接受事实；最多 256 KiB UTF-8 输入数据，加固定索引、终止符和一份原草稿。不记录审批、命令或启动前被拒绝的输入，不写盘；`/new` 清空，滚动窗口不裁剪模型上下文。
+
+`app/tui/presentation` 只将不可变工具记录投影为 compact/full/raw 视图。完整保留元数据，已知文本字段可明确折叠；未知载荷／解析不可用时保留完整原文，错误与容量失败不伪造成功。格式化不重新读取文件、不调工具、不解释结果为授权或任务成功，进程 escaped-bytes 不再次解码。等待授权仍由 UI 独立显示完整原始参数和新鲜挑战，不使用折叠摘要代替审批依据。具体按键、容量与验收边界见 [TUI 第 12 节](tui.md#12-t4编辑输入回忆与工具视图)。不增加内核／Host／协议接口、线程或第二套执行循环。
+
+`app/tui/view` 将已发布快照、当前设置和待办投影为有界页面。正文与可信角色标记分开；标记只由记录类型和 UI 状态生成，不能由文本中的换行、符号或控制序列生成。`terminal` 按显示列布局，负责输入区高度、固定标记栏、窄屏提示、逐行样式与差异绘制；不解析模型或工具协议。UI 控制审批输入重置和挑战发布顺序；页脚提示和输入占位文字不进入编辑器。命令候选来自 UI 的静态表，与命令执行分离；只在普通编辑状态显示和选择，临时覆盖正文、不写历史。见 [TUI 第 14 节](tui.md#14-工作台视觉层次与验收标准)和[第 15 节](tui.md#15-斜杠命令选择)。
+
+模型适配器从完整响应提取可选 `mu_token_usage_t`，Host 将 `mu_model_output_t.usage` 按值随 `mu_record_t` 的 DECISION 提交。计数不是内核预算，不影响动作或状态推进；接口使用方须重编译并完整初始化。页面从已提交镜像计算最近上下文与会话累计量，不按每帧、每次观察或工具数量重复累加。窗口只用于估算剩余量，见 [TUI 第 18 节](tui.md#18-常驻用量与交互权限默认值)。
+
+### 9.7 待办与已提交历史的分离
+
+`app/tui/queue` 是 UI 线程持有的 4 项 FIFO。只有明确的 `/queue add TEXT` 可以安排自动追问；普通输入、回忆、粘贴和审批不能隐式排队。预先安排的文字还不是 USER 记录，不在 Host、提供方原生上下文或回忆里。UI 只在旧 Run 正常可继续、没有取消或故障且输入空闲时派发，沿用手动提交的装配和 worker 启动路径。旧线程先 join，新线程同步复制输入并成功启动才移除队首、记入回忆；不引入第二条 Agent 循环。根规则仍在实际运行时快照，授权及会话请求预算不变。
+
+`MU_KEY_IDLE` 表示一次没有待解码字节的安静轮询，不是对未来按键的保证；部分输入、中断、粘贴、过小窗口、草稿及浏览回忆均阻止自动推进。新出现的工具拒绝即使随后模型正常结束也暂停既有待办，但不改 Host 完成事实；Run 失败、取消、启动失败及 `/new` 也暂停。暂停保留未启动项，不隐式重试或跨会话转发。逐项恢复只还原草稿；清显示、清待办、清会话和退出各自独立。具体命令与验收见 [TUI 第 13 节](tui.md#13-t4有界-follow-up-队列)。
 
 ## 10. v0.1 范围
 
@@ -573,7 +593,8 @@ mu-harness/
 ├── app/
 │   ├── host.c                # Provider-independent execution flow
 │   ├── cli.c                 # Command routing and process signal policy
-│   ├── provider.c            # CLI-only service configuration ownership
+│   ├── provider.c            # Selected service configuration ownership
+│   ├── catalog.{c,h}         # Local model suggestions and native effort options
 │   ├── auth_store.{c,h}      # CLI-owned Codex credential storage
 │   ├── approval.{c,h}        # Per-action terminal authorization policy
 │   ├── context.{c,h}         # Root-rule snapshot and initial USER envelope
@@ -584,10 +605,15 @@ mu-harness/
 │   └── tui/                  # Optional bounded-session interactive frontend
 │       ├── tui.{c,h}         # UI policy, commands and request-bound approval
 │       ├── setup.{c,h}       # Startup, model selection and per-process consent
+│       ├── picker.{c,h}      # Pending model and reasoning-level choices
+│       ├── view.{c,h}        # Safe transcript, trusted roles and contextual hints
 │       ├── terminal.{c,h}    # Private bounded VT render/restore backend
 │       ├── input.{c,h}       # Fixed-capacity VT/UTF-8 input decoder
 │       ├── worker.{c,h}      # One Host thread and bounded immutable snapshots
 │       ├── editor.{c,h}      # Bounded scalar editor and safe display text
+│       ├── recall.{c,h}      # UI-only recent inputs and saved draft
+│       ├── queue.{c,h}       # Bounded pending follow-ups, not committed history
+│       ├── presentation.{c,h} # Read-only compact/full/raw tool projections
 │       └── demo.{c,h}        # Explicit offline model using actual local tools
 ├── examples/
 │   └── minimal.c             # Minimal offline driver

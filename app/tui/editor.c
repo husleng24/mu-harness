@@ -11,7 +11,7 @@ static size_t scalar_bytes(wchar_t ch)
     mbstate_t state = {0};
     if ((uint32_t)ch > 0x10ffffu || (ch >= 0xd800 && ch <= 0xdfff) ||
         (!iswprint((wint_t)ch) && ch != L'\n' && ch != L'\t') ||
-        (wcwidth(ch) == 0 && ch != L'\n' && ch != L'\t')) return (size_t)-1;
+        (wcwidth(ch) <= 0 && ch != L'\n' && ch != L'\t')) return (size_t)-1;
     return wcrtomb(encoded, ch, &state);
 }
 int mu_tui_editor_insert(mu_tui_editor_t *e, const wchar_t *text, size_t count)
@@ -27,16 +27,86 @@ int mu_tui_editor_insert(mu_tui_editor_t *e, const wchar_t *text, size_t count)
     if (bytes > MU_CONTEXT_TASK_CAP - e->bytes) return 0;
     memmove(e->text + e->cursor + count, e->text + e->cursor, (e->length - e->cursor + 1) * sizeof(wchar_t));
     memcpy(e->text + e->cursor, text, count * sizeof(wchar_t));
-    e->length += count; e->cursor += count; e->bytes += bytes; return 1;
+    e->length += count; e->cursor += count; e->bytes += bytes; e->vertical = 0; return 1;
+}
+static void erase(mu_tui_editor_t *e, size_t first, size_t last)
+{
+    size_t i;
+    if (first == last) return;
+    for (i = first; i < last; ++i) e->bytes -= scalar_bytes(e->text[i]);
+    memmove(e->text + first, e->text + last, (e->length - last + 1) * sizeof(wchar_t));
+    e->length -= last - first; e->cursor = first; e->vertical = 0;
 }
 void mu_tui_editor_delete(mu_tui_editor_t *e, int back)
 {
-    size_t at;
     if ((back && e->cursor == 0) || (!back && e->cursor == e->length)) return;
-    at = back ? e->cursor - 1 : e->cursor;
-    e->bytes -= scalar_bytes(e->text[at]);
-    memmove(e->text + at, e->text + at + 1, (e->length - at) * sizeof(wchar_t));
-    --e->length; if (back) --e->cursor;
+    erase(e, back ? e->cursor - 1 : e->cursor, back ? e->cursor : e->cursor + 1);
+}
+static size_t line_start(const mu_tui_editor_t *e, size_t at)
+{
+    while (at != 0 && e->text[at - 1] != L'\n') --at;
+    return at;
+}
+static size_t line_end(const mu_tui_editor_t *e, size_t at)
+{
+    while (at < e->length && e->text[at] != L'\n') ++at;
+    return at;
+}
+static size_t word_left(const mu_tui_editor_t *e)
+{
+    size_t at = e->cursor;
+    while (at != 0 && iswspace((wint_t)e->text[at - 1])) --at;
+    while (at != 0 && !iswspace((wint_t)e->text[at - 1])) --at;
+    return at;
+}
+static size_t cells(wchar_t ch) { return ch == L'\t' ? 1u : (size_t)wcwidth(ch); }
+static void vertical(mu_tui_editor_t *e, int up)
+{
+    size_t start = line_start(e, e->cursor), end = line_end(e, e->cursor), at, column = 0;
+    if ((up && start == 0) || (!up && end == e->length)) return;
+    if (!e->vertical) {
+        for (at = start; at < e->cursor; ++at) column += cells(e->text[at]);
+        e->preferred_column = column; e->vertical = 1;
+    }
+    if (up) { end = start - 1; start = line_start(e, end); }
+    else { start = end + 1; end = line_end(e, start); }
+    /* A short line or a target inside a wide scalar does not overwrite the
+     * desired column. Later lines can therefore recover the original position. */
+    column = 0;
+    for (at = start; at < end && cells(e->text[at]) <= e->preferred_column - column; ++at)
+        column += cells(e->text[at]);
+    e->cursor = at;
+}
+int mu_tui_editor_key(mu_tui_editor_t *e, mu_tui_input_t key)
+{
+    size_t end;
+    switch (key.kind) {
+    case MU_KEY_UP: vertical(e, 1); return 1;
+    case MU_KEY_DOWN: vertical(e, 0); return 1;
+    case MU_KEY_LEFT: if (e->cursor) --e->cursor; break;
+    case MU_KEY_RIGHT: if (e->cursor < e->length) ++e->cursor; break;
+    case MU_KEY_HOME: e->cursor = line_start(e, e->cursor); break;
+    case MU_KEY_END: e->cursor = line_end(e, e->cursor); break;
+    case MU_KEY_START: e->cursor = 0; break;
+    case MU_KEY_FINISH: e->cursor = e->length; break;
+    case MU_KEY_WORD_LEFT: e->cursor = word_left(e); break;
+    case MU_KEY_WORD_RIGHT:
+        while (e->cursor < e->length && !iswspace((wint_t)e->text[e->cursor])) ++e->cursor;
+        while (e->cursor < e->length && iswspace((wint_t)e->text[e->cursor])) ++e->cursor;
+        break;
+    case MU_KEY_BACKSPACE: mu_tui_editor_delete(e, 1); return 1;
+    case MU_KEY_DELETE: mu_tui_editor_delete(e, 0); return 1;
+    case MU_KEY_TEXT:
+        if (key.text == 21) *e = (mu_tui_editor_t){0};
+        else if (key.text == 23) erase(e, word_left(e), e->cursor);
+        else if (key.text == 11) {
+            end = line_end(e, e->cursor);
+            erase(e, e->cursor, end == e->cursor && end < e->length ? end + 1 : end);
+        } else return mu_tui_editor_insert(e, &key.text, 1);
+        return 1;
+    default: return 0;
+    }
+    e->vertical = 0; return 1;
 }
 int mu_tui_editor_set(mu_tui_editor_t *e, const char *text)
 {

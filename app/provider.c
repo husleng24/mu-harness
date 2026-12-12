@@ -1,4 +1,5 @@
 #include "provider.h"
+#include "catalog.h"
 #include "shared/http.h"
 #ifdef MU_WITH_CODEX
 #include "models/codex/codex_http.h"
@@ -32,7 +33,7 @@ const mu_provider_choice_t *mu_provider_choices(size_t *count)
 {
     static const mu_provider_choice_t choices[] = {
 #ifdef MU_WITH_CODEX
-        {"codex", "Exit with /quit; run mu auth login device (or browser), then restart mu. Use mu auth status / mu auth refresh explicitly; no automatic login or refresh."},
+        {"codex", "Use /login before starting a session, or mu auth login device|browser in your shell. Check with mu auth status; refresh explicitly with mu auth refresh."},
 #endif
 #ifdef MU_WITH_ANTHROPIC
         {"anthropic", "Set MU_ANTHROPIC_API_KEY in your shell before starting mu; optional MU_ANTHROPIC_WORKSPACE_ID. Do not paste credentials into the editor."},
@@ -137,11 +138,9 @@ mu_provider_t *mu_provider_open(const mu_provider_options_t *o, mu_model_adapter
     /* This option belongs to a documented service parameter, not a universal
      * model capability. Reject unsupported selections before loading identity.
      */
-    if (o->reasoning_effort != NULL) {
-        *error = "--reasoning-effort is DeepSeek only: none|low|high|max; no inference was sent";
-        if (strcmp(o->name, "deepseek") != 0 ||
-            (strcmp(o->reasoning_effort, "none") != 0 && strcmp(o->reasoning_effort, "low") != 0 &&
-             strcmp(o->reasoning_effort, "high") != 0 && strcmp(o->reasoning_effort, "max") != 0)) return NULL;
+    if (!mu_catalog_accepts(o->name, o->model, o->reasoning_effort)) {
+        *error = "Unsupported --reasoning-effort for this provider/model; no inference was sent";
+        return NULL;
     }
     p = calloc(1, sizeof(*p));
     if (p == NULL) { *error = "Provider configuration allocation failed"; return NULL; }
@@ -152,7 +151,7 @@ mu_provider_t *mu_provider_open(const mu_provider_options_t *o, mu_model_adapter
         *error = load_codex(p);
         if (*error != NULL) goto fail;
         p->codex_http = (mu_codex_http_t){ &p->credential, {o->requests, 0, 120000, 0} };
-        p->codex = (mu_codex_config_t){ o->model, o->instructions, &p->codex_http, mu_codex_post };
+        p->codex = (mu_codex_config_t){ o->model, o->instructions, &p->codex_http, mu_codex_post, o->reasoning_effort };
         p->http = &p->codex_http.http;
         *adapter = mu_codex_model(&p->codex);
         return p;

@@ -116,6 +116,6 @@ done:
     if (result == 1) (void)say(stderr, "Task not verified as completed. No automatic retry.\n");
     return result;
 usage:
-    (void)say(stderr, "Usage: mu run [--provider codex|anthropic|kimi|glm|deepseek|doubao|gemini] --model ID --workspace /absolute/directory --allow-read [--allow-write] [--allow-exec] [--command-timeout-ms N] [--requests N] [--steps N] [--max-tokens N (not Codex)] [--reasoning-effort none|low|high|max (DeepSeek only)] -- TASK\nWrite/exec flags enable per-action terminal prompts, not automatic approval. Noninteractive actions are denied. --allow-read also authorizes loading/sending workspace-root AGENTS.md (up to 16384 bytes) at task start.\n");
+    (void)say(stderr, "Usage: mu run [--provider codex|anthropic|kimi|glm|deepseek|doubao|gemini] --model ID --workspace /absolute/directory --allow-read [--allow-write] [--allow-exec] [--command-timeout-ms N] [--requests N] [--steps N] [--max-tokens N (not Codex)] [--reasoning-effort LEVEL (Codex or DeepSeek; see mu --help)] -- TASK\nWrite/exec flags enable per-action terminal prompts, not automatic approval. Noninteractive actions are denied. --allow-read also authorizes loading/sending workspace-root AGENTS.md (up to 16384 bytes) at task start.\n");
     return 2;
 }

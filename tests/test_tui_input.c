@@ -30,11 +30,14 @@ int main(void)
     unsigned int byte;
     CHECK(setlocale(LC_ALL, "C.UTF-8") != NULL);
     split("\033[200~", MU_KEY_PASTE_BEGIN, 0); split("\033[201~", MU_KEY_PASTE_END, 0);
-    split("\033[A", MU_KEY_PAGE_UP, 0); split("\033OB", MU_KEY_PAGE_DOWN, 0);
+    split("\033[A", MU_KEY_UP, 0); split("\033OB", MU_KEY_DOWN, 0);
+    split("\033OA", MU_KEY_UP, 0); split("\033[B", MU_KEY_DOWN, 0);
     split("\033[C", MU_KEY_RIGHT, 0); split("\033OD", MU_KEY_LEFT, 0);
     split("\033[H", MU_KEY_HOME, 0); split("\033OF", MU_KEY_END, 0);
     split("\033[3~", MU_KEY_DELETE, 0); split("\033[5~", MU_KEY_PAGE_UP, 0);
-    split("\033[6~", MU_KEY_PAGE_DOWN, 0); split("\033[1;5C", MU_KEY_TEXT, 0);
+    split("\033[6~", MU_KEY_PAGE_DOWN, 0); split("\033[99~", MU_KEY_TEXT, 0);
+    split("\033[1;5C", MU_KEY_WORD_RIGHT, 0); split("\033[1;5D", MU_KEY_WORD_LEFT, 0);
+    split("\033[1;5H", MU_KEY_START, 0); split("\033[1;5F", MU_KEY_FINISH, 0);
     split("\xe4\xbd\xa0", MU_KEY_TEXT, L'\x4f60');
     split("\xf0\x9f\x98\x80", MU_KEY_TEXT, L'\x1f600');
     split("\r", MU_KEY_ENTER, 0); split("\n", MU_KEY_TEXT, L'\n');

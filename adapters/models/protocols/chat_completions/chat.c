@@ -1,5 +1,6 @@
 #include "chat.h"
 #include "shared/json.h"
+#include "models/usage.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -249,6 +250,7 @@ static int prepare(void *state, const mu_context_t *context, const mu_tool_spec_
                    const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
 {
     chat_t *s = state;
+    yyjson_val *usage;
     writer_t w = {0}; mu_json_t response = {0}; yyjson_mut_val *messages = NULL;
     size_t size = 0; long status = 0; mu_http_result_t io;
     const char *error = "Chat request/history exceeds bounds or contains invalid context/schema";
@@ -270,6 +272,8 @@ static int prepare(void *state, const mu_context_t *context, const mu_tool_spec_
     if (size > sizeof(s->wire) || !mu_json_read(&response, s->wire, size, sizeof(s->wire)) ||
         !parse_output(s, &w, messages, yyjson_doc_get_root(response.doc), out) ||
         context->count > (size_t)-1 - 1 - out->decision.count) goto done;
+    usage = yyjson_obj_get(yyjson_doc_get_root(response.doc), "usage");
+    out->usage = mu_usage_checked(mu_usage_pair(usage, "prompt_tokens", "completion_tokens"), yyjson_obj_get(usage, "total_tokens"));
     s->next_index = context->count + 1 + out->decision.count; s->next_model_id = request->id;
     s->next_run_id = context->records[context->count - 1].run_id; s->prepared = 1; error = NULL;
 done:

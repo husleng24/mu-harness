@@ -19,7 +19,7 @@ BINARY = os.path.abspath(sys.argv[1])
 
 class Terminal:
     def __init__(self, workspace, extra=(), binary=BINARY, term="xterm-256color", ready=True,
-                 dimensions=(30, 100), paused=False, write_mode=None, arguments=None, home=None):
+                 dimensions=(30, 100), paused=False, write_mode=None, arguments=None, home=None, no_color=False):
         self.master, self.slave = os.openpty()
         os.set_blocking(self.master, False)
         self.resize(*dimensions)
@@ -45,6 +45,8 @@ class Terminal:
             for key in ("ASAN_OPTIONS", "UBSAN_OPTIONS"):
                 if key in os.environ:
                     env[key] = os.environ[key]
+            if no_color:
+                env['NO_COLOR'] = '1'
             if write_mode is not None:
                 env["MU_TEST_WRITE"] = write_mode
             args = arguments if arguments is not None else ["tui", "--demo", "--workspace", str(workspace), "--allow-read", *extra]
@@ -235,12 +237,18 @@ def cancellation(workspace):
         # Assert final cancellation semantics, not a rendering algorithm's
         # choice of byte ranges to redraw.
         terminal.wait(b"side effects may remain")
-        assert b'"cancelled":true' in terminal.data and b"UNCOMMITTED DIAGNOSTICS" in terminal.data
+        assert b"UNCOMMITTED DIAGNOSTICS" in terminal.data and b"signal 15" in terminal.data
+        mark = len(terminal.data)
+        terminal.send(b"/tools raw\r")
+        terminal.wait(b'Tools: raw', mark)
+        terminal.wait(b'"cancelled":true', mark)
+        terminal.send(b"/tools compact\r")
+        terminal.wait(b'Tools: compact', mark)
         terminal.send(b"/clear\r")
         terminal.wait(b"Display cleared")
         mark = len(terminal.data)
         terminal.resize(21, 70)
-        terminal.wait(b"mu | bounded conversation", mark)
+        terminal.wait(b"Tools: compact", mark)
         assert b"UNCOMMITTED DIAGNOSTICS" not in terminal.data[mark:]
         terminal.send(b"\x04")
         terminal.finish()

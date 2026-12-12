@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Offline sequential Runs through the real frontend, not another Agent loop."""
+import codecs
 import re
+import unicodedata
 import sys
 import tempfile
 from pathlib import Path
@@ -8,33 +10,48 @@ sys.dont_write_bytecode = True
 from tui_pty import Terminal
 
 
-def screen(raw):
-    cells = [[' '] * 100 for _ in range(50)]
+def screen(raw, rows=50, columns=100):
+    # A resize repaints from ED. A read can end inside a UTF-8 scalar or CSI.
+    cells = [[' '] * columns for _ in range(rows)]
     row = column = 0
-    text = raw.decode('utf-8')
-    while text:
-        if text.startswith('\x1b'):
-            match = re.match(r'\x1b\[([0-9;?]*)([@-~])', text)
-            assert match, repr(text[:64])
+    text = codecs.getincrementaldecoder('utf-8')().decode(raw.rsplit(b'\x1b[2J', 1)[-1])
+    csi = re.compile(r'\x1b\[([0-9;?]*)([@-~])')
+    pos = 0
+    while pos < len(text):
+        if text[pos] == '\x1b':
+            match = csi.match(text, pos)
+            if not match:
+                assert re.fullmatch(r'\x1b(?:\[[0-9;?]*)?', text[pos:]), repr(text[pos:pos + 64])
+                break
             args, kind = match.groups()
-            text = text[match.end():]
+            pos = match.end()
             if kind == 'H':
                 row, column = (int(n) - 1 for n in args.split(';'))
-            elif kind == 'J' and args == '2':
-                cells = [[' '] * 100 for _ in range(50)]
             elif kind == 'K':
-                cells[row][column:] = [' '] * (100 - column)
+                cells[row][column:] = [' '] * (columns - column)
         else:
-            char, text = text[0], text[1:]
+            char = text[pos]
+            pos += 1
             if char == '\r':
                 column = 0
             elif char == '\n':
-                row = min(row + 1, 49)
+                row = min(row + 1, rows - 1)
             else:
-                assert 0 <= row < 50 and 0 <= column < 100
+                width = 2 if unicodedata.east_asian_width(char) in ('W', 'F') else 1
+                assert 0 <= row < rows and 0 <= column <= columns - width
                 cells[row][column] = char
-                column += 1
+                if width == 2:
+                    cells[row][column + 1] = ''
+                column += width
     return '\n'.join(''.join(line).rstrip() for line in cells)
+
+
+def composer(text):
+    lines = text.splitlines()
+    top = next((i for i in range(len(lines) - 3, 0, -1) if '─' * 10 in lines[i]), None)
+    if top is None:
+        return '', []
+    return lines[top - 1].strip(), [line[3:] for line in lines[top + 1:-2]]
 
 
 def main():
@@ -45,15 +62,17 @@ def main():
         terminal = Terminal(workspace, extra=['--allow-write'], dimensions=(50, 100))
         try:
             terminal.send(b'read alpha\r')
-            terminal.wait(b'COMPLETED (protocol; verify goal)')
+            terminal.wait(b'COMPLETED   Run 1   Verify the result')
             mark = len(terminal.data)
             terminal.send(b'read beta\r')
             terminal.wait(b'SECOND_FACT', mark)
-            terminal.wait(b'COMPLETED (protocol; verify goal)', mark)
+            terminal.wait(b'COMPLETED   Run 2   Verify the result', mark)
             visible = screen(terminal.data)
-            assert visible.count('[user]\nread alpha\n') == 1
-            assert visible.count('[user]\nread beta\n') == 1
+            assert visible.count('› read alpha\n') == 1 and visible.count('› read beta\n') == 1
             assert 'FIRST_FACT' in visible and 'SECOND_FACT' in visible
+            terminal.send(b'/tools full\r')
+            terminal.wait(b'Tools: full')
+            visible = screen(terminal.data)
             assert '[observation turn=1 request=2 OK]' in visible
             assert '[observation turn=2 request=2 OK]' in visible
             mark = len(terminal.data)
@@ -83,13 +102,13 @@ def main():
             assert 'FIRST_FACT' not in screen(terminal.data)
             terminal.send(b'/lim\t17 29\r')
             terminal.wait(b'Limits changed for this process')
-            assert 'requests=17 per session; steps=29 per Run' in screen(terminal.data)
+            assert '17 requests per session   29 steps per Run' in screen(terminal.data)
             mark = len(terminal.data)
             terminal.send(b'write protected ALLOWED\r')
             current = terminal.approval(4, mark)
             assert current != challenge
             terminal.send(current + b'\r')
-            terminal.wait(b'COMPLETED (protocol; verify goal)', mark)
+            terminal.wait(b'COMPLETED   Run 4   Verify the result', mark)
             assert (workspace / 'protected').read_text() == 'ALLOWED'
             terminal.send(b'/quit\r')
             terminal.finish()

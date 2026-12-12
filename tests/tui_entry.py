@@ -11,6 +11,7 @@ import tempfile
 
 sys.dont_write_bytecode = True
 from tui_pty import BINARY, Terminal
+from tui_layout import frame
 
 
 def no_open(fd):
@@ -18,7 +19,7 @@ def no_open(fd):
         data = os.read(fd, 4096)
     except BlockingIOError:
         return
-    raise AssertionError(("workspace rules opened before consent/submission", data))
+    raise AssertionError(("workspace rules opened before an accepted submission", data))
 
 
 def startup_and_consent(workspace, home):
@@ -35,10 +36,12 @@ def startup_and_consent(workspace, home):
         try:
             terminal.wait(b"/model PROVIDER MODEL")
             terminal.wait(str(workspace).encode())
+            assert b'write: ask   exec: ask' in terminal.data, 'TUI must ask before writes and execution by default'
             assert b"RUNNING" not in terminal.data
             assert not (home / ".mu").exists(), "startup wrote user data"
             terminal.send(b"/status\r")
-            terminal.wait(b"Read/send: not allowed")
+            terminal.wait(b"Session settings")
+            assert b"Read/send: this process" in terminal.data
             no_open(monitor)
             terminal.send(b"/quit\r")
             terminal.finish()
@@ -46,30 +49,53 @@ def startup_and_consent(workspace, home):
             terminal.close()
         terminal = Terminal(workspace, arguments=["--demo"], home=home)
         try:
-            terminal.send(b"read value\r")
+            terminal.send(b"/permissions none\r/new\rread value\r")
             terminal.wait(b"Read/send not allowed")
             no_open(monitor)
             assert b"RUNNING" not in terminal.data and b"ENTRY_ACTUAL_FEEDBACK" not in terminal.data
             terminal.send(b"\x15/permissions read\r")
-            terminal.wait(b"Permissions updated")
+            terminal.wait(b"Read/send: this process   write: off   exec: off")
+            no_open(monitor)
+            terminal.send(b"read value\r")
+            terminal.wait(b"ENTRY_ACTUAL_FEEDBACK")
+            terminal.wait(b"COMPLETED")
+            assert os.read(monitor, 4096), "explicitly restored read access did not load rules"
+            terminal.send(b"/quit\r")
+            terminal.finish()
+        finally:
+            terminal.close()
+        terminal = Terminal(workspace, arguments=["--demo"], home=home)
+        try:
             no_open(monitor)
             terminal.send(b"read value\r")
             terminal.wait(b"ENTRY_ACTUAL_FEEDBACK")
             terminal.wait(b"COMPLETED")
             assert os.read(monitor, 4096), "task did not open root rules"
-            terminal.send(b"/permissions write on\r")
+            terminal.send(b"/permissions write off\r")
             terminal.wait(b"Use /new after cleanup")
             terminal.send(b"/new\r")
             terminal.wait(b"New empty session")
             mark = len(terminal.data)
-            terminal.send(b"/permissions write on\r")
-            terminal.wait(b"Permissions updated", mark)
             terminal.send(b"write must-not-exist denied\r")
             terminal.approval(2, mark)
             assert not (workspace / "must-not-exist").exists()
             terminal.send(b"\r")
             terminal.wait(b"REFUSED", mark)
             assert not (workspace / "must-not-exist").exists()
+            mark = len(terminal.data)
+            terminal.send(b'/new\rwait\r')
+            terminal.approval(3, mark)
+            terminal.send(b'\r'); terminal.wait(b'REFUSED', mark)
+            # With one capability off the tool is registered but denied. With
+            # both off the read-only adapter rejects the tool before policy.
+            for commands, expected in ((b'exec off\rwait', b'REFUSED'),
+                                       (b'exec on\r/permissions write off\rwrite must-not-exist disabled', b'REFUSED'),
+                                       (b'exec off\rwrite must-not-exist disabled', b'invalid tool or arguments')):
+                mark = len(terminal.data)
+                terminal.send(b'/new\r/permissions ' + commands + b'\r')
+                terminal.wait(expected, mark)
+                assert b'APPROVAL' not in terminal.data[mark:]
+                assert not (workspace / 'must-not-exist').exists()
             terminal.send(b"/quit\r")
             terminal.finish()
         finally:
@@ -82,11 +108,14 @@ def persistence(workspace, home):
     terminal = Terminal(workspace, arguments=["tui"], home=home)
     try:
         terminal.send(b"/model\r")
-        terminal.wait(b"Compiled providers:")
-        terminal.wait(b"Choose /model")
-        match = re.search(rb"Compiled providers: ([a-z]+)", terminal.data)
-        assert match
-        provider = match.group(1).decode()
+        page = frame(terminal, 30, 100, lambda s: ('▸ ' in s and '─ Model   ' in s) or 'Compiled providers: none' in s)
+        match = re.search(r"(?:─ Model   (?:[^\n]*\[)?|Compiled providers: )([a-z]+)", page)
+        assert match, page
+        provider = match.group(1)
+        if provider != 'none':
+            terminal.send(b'\x1b'); terminal.wait(b'Selection cancelled')
+        else:
+            terminal.wait(b'Choose /model')
         terminal.send(b"/quit\r")
         terminal.finish()
     finally:
@@ -96,14 +125,16 @@ def persistence(workspace, home):
         try:
             terminal.send(f"/model {provider} fixture-id\r".encode())
             terminal.wait(b"Model selected for this process")
+            assert f'{provider} / fixture-id'.encode() in terminal.data
+            assert b'Ready to start' in terminal.data and b'RUNNING' not in terminal.data
             terminal.send(b"/settings save\r")
             terminal.wait(b"Settings saved:")
             saved = home / ".mu" / "settings.json"
             value = json.loads(saved.read_text())
             assert value == {"version": 1, "provider": provider, "model": "fixture-id", "requests": 10, "steps": 32}
             assert saved.stat().st_mode & 0o777 == 0o600
-            terminal.send(b"/permissions read\r")
-            terminal.wait(b"Permissions updated")
+            terminal.send(b"/permissions none\r")
+            terminal.wait(b"Read/send: not allowed   write: off   exec: off")
             terminal.send(b"/quit\r")
             terminal.finish()
         finally:
@@ -112,8 +143,9 @@ def persistence(workspace, home):
             terminal = Terminal(workspace, arguments=args, home=home)
             try:
                 terminal.wait(model)
-                terminal.wait(b"Read/send: not allowed")
-                terminal.wait(b"requests=" + requests + b" per session; steps=32 per Run")
+                terminal.wait(b"Read/send: this process   write: ask   exec: ask")
+                terminal.wait(b"Ready to start")
+                terminal.wait(requests + b" requests per session   32 steps per Run")
                 terminal.send(b"/quit\r")
                 terminal.finish()
             finally:
@@ -171,6 +203,7 @@ def main():
         for args in (["--help"], ["tui", "--help"]):
             result = subprocess.run([BINARY, *args], capture_output=True, env=env, timeout=5)
             assert result.returncode == 0 and b"mu [tui]" in result.stderr
+            assert b"TUI defaults: read/send on" in result.stderr
         nested = workspace / "nested"
         nested.mkdir()
         (nested / "value").write_text("EXPLICIT_WORKSPACE_RESULT\n")
@@ -185,7 +218,7 @@ def main():
         finally:
             terminal.close()
         persistence(workspace, home)
-    print("tui_entry: onboarding, no pre-consent rule access, persistence/overrides, real tools and explicit authorization passed")
+    print("tui_entry: default access, no rule access before submission, revocation, settings and per-action approval passed")
 
 
 if __name__ == "__main__":

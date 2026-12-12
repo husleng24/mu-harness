@@ -1,5 +1,6 @@
 #include "anthropic.h"
 #include "shared/json.h"
+#include "models/usage.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -184,6 +185,16 @@ static int unique_id(yyjson_mut_val *messages, const char *id)
     }
     return 1;
 }
+static mu_token_usage_t message_usage(yyjson_val *object)
+{
+    /* Messages reports cache writes and hits separately from input_tokens. */
+    mu_token_usage_t usage = mu_usage_pair(object, "input_tokens", "output_tokens");
+    yyjson_val *created = yyjson_obj_get(object, "cache_creation_input_tokens");
+    yyjson_val *read = yyjson_obj_get(object, "cache_read_input_tokens");
+    if ((created && !yyjson_is_null(created) && !mu_usage_add(&usage.input, created)) ||
+        (read && !yyjson_is_null(read) && !mu_usage_add(&usage.input, read))) return (mu_token_usage_t){0};
+    return mu_usage_checked(usage, NULL);
+}
 static int parse_output(anthropic_t *s, writer_t *w, yyjson_mut_val *messages, yyjson_val *root, mu_model_output_t *out)
 {
     yyjson_val *content = yyjson_obj_get(root, "content"), *block;
@@ -299,6 +310,7 @@ static int prepare(void *state, const mu_context_t *context, const mu_tool_spec_
     if (size > sizeof(s->wire) || !mu_json_read(&response, s->wire, size, sizeof(s->wire)) ||
         !parse_output(s, &w, messages, yyjson_doc_get_root(response.doc), out) ||
         context->count > (size_t)-1 - 1 - out->decision.count) goto done;
+    out->usage = message_usage(yyjson_obj_get(yyjson_doc_get_root(response.doc), "usage"));
     s->next_index = context->count + 1 + out->decision.count;
     s->next_model_id = request->id;
     s->next_run_id = context->records[context->count - 1].run_id; s->prepared = 1;

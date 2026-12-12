@@ -1278,3 +1278,176 @@ TSan 本轮重新构建，但一次运行在输出前 exit 139；随后在保持
 本阶段相对入口版改动 29 个已有文件，新增 `app/session.c`、`app/session.h`、`tests/tui_session.py`；既有未提交改动保留。内核、工具适配器、传输、认证、第三方、默认值及原 `main` 的已跟踪文件未改。不提交、不推送。
 
 正常完成的有界多轮、默认入口、配置指引和逐请求授权已有确定性与此次主线正式模型证据。**不等于完整 production-ready**：人工真实终端／复用器体验和可运行环境的动态竞态检查仍未完成；失败／取消后的会话恢复、Shell、文件补全、steering／队列、持久化、Markdown／Diff、公开 token 增量和完整字素编辑仍待后续契约与实现。不将此次特定模型／Linux／临时工程的成功泛化到所有服务和部署环境。
+
+## 26. 日常编辑与可逆工具视图
+
+用户要求继续完成 TUI。本轮从已提交并推送的 `d950185`、干净 `feat/tui` 开始；120 个已跟踪文件及旧 ELF 保存于 `/tmp/mu-interaction-implementation/before/`、`before.json`、`mu-before`。实施前在 TUI 第 12 节明确最小交付：修正上下键不能编辑多行草稿的实际缺口，增加不自动执行的输入回忆，以及不丢元数据的工具阅读视图。保留同一 Host／worker 路径；本轮零真实模型请求，不延续 8/12 实验的剩余额度。
+
+### 26.1 实现与边界
+
+- 编辑器统一拥有光标规则。上下按逻辑行移动并保留期望显示列；中文宽字符不落入半个字符，短行不覆盖期望列。Home/End 为逻辑行首尾，Ctrl-Home/End 为全文首尾；Ctrl-Left/Right、Ctrl-W 使用空白分词，Ctrl-K 删除至行尾／下一 LF。PgUp/PgDn 专用于会话滚动。仍为 Unicode 标量编辑，不冒充软折行或完整字素导航。
+- `app/tui/recall.{c,h}` 只保存最近 16 个已启动 worker 的输入副本及浏览前草稿，16×16384 UTF-8 bytes 加终止符、索引和一份固定编辑器；不复制整个模型会话。Ctrl-P/N 不执行任务，返回原草稿时恢复光标；回忆项不可变，浏览离开会放弃对副本的修改。覆盖最旧回忆项是明确的最近窗口，不裁剪 Host 历史。命令、审批、启动前拒绝的输入不记录；审批与粘贴中的回忆键不能变成授权。`/new` 清回忆，`/clear` 不清，不持久化。
+- `app/tui/presentation.{c,h}` 只读公开 ACTION／OBSERVATION，支持 `/tools compact|full|raw`。默认将已知内容／输出／前后预览字符串限制到 480 显示标量、6 逻辑行并明确标记省略；full 展开已存文本，raw 保留原始安全转义载荷。元数据及未知字段完整显示，仅展开一层 change 对象，其他结构保持完整 JSON，不建立通用组件树或协议解释器。
+- 读取范围／more、进程 exit_code／signal／取消／期限／截断／不完整、文件 applied／持久化／清理等事实不被折叠，不从它们推断目标完成。解析不可用或载荷未知时保留完整原文，而不是折叠可能包含错误的诊断；其他格式化／容量故障明确停止前端。进程 escaped-bytes 不重复解码，所有控制／零宽字符仍安全转义。
+- 授权始终独立显示完整原始参数、新鲜 Run／request／nonce，不使用折叠摘要代替审阅。显示切换不改上下文、预算、权限、模型实例或提交事实。内核、Host、会话所有权、适配器、传输、认证、默认 4／8 预算和依赖均未改变。
+- 修正 TUI 文档开头遗留的“当前仍为单任务”描述；早期阶段证据保留为历史，不把旧 ELF 的真实模型结果算作新版本网络复验。
+
+### 26.2 确定性回归与故障证据
+
+新增 CTest `tui_interaction`、`tui_interaction_pty`。同一新 PTY 用例在旧 ELF 上先红：`one\nsecond` 后按 Up 插入 Y，实际仍在第二行插入，而非第一行；`arrows-red.log` 保留。更早 Ctrl-Home／词移动失败亦留在 `interaction-red.log`，没有替换或删除失败证据。
+
+- 单元验证逻辑行、空行、中文半宽目标、tab、短行恢复期望列、词删除和 LF 合并；10,000 个确定性按键序列逐步核对光标／标量／UTF-8 字节不变量及拒绝不变。最终边界复审另发现无内容可删时会丢失期望列；先以 `noop-red.log` 复现，再使空删除真正不改变编辑器，短行继续移动可恢复原列。
+- 回忆覆盖环满、最旧边界、16 KiB 输入、原草稿及光标恢复、回忆副本不改原项、结束浏览和空输入拒绝。原编辑测试改用新的语义入口移动光标，保留原断言。
+- 工具展示覆盖 ERROR 与 exit_code=0 同时保留、所有截断／清理标志、未知字段、坏 JSON／重复键、空 NULL span、控制字节及零宽字符、精确容量与越界哨兵；512 KiB 载荷验证展开上界，原始记录不变。malloc 故障分别验证解析不可用时完整原文仍在、格式化分配失败明确返回失败。
+- 真实 PTY 验证编辑、回忆不提交、原草稿光标、清显示／新会话、Tab 不执行视图命令、compact/full/raw 可逆、未知命令不送模型；长写入提议已折叠时，授权区仍显示尾部完整参数。回忆／含控制键的粘贴不能批准，拒绝后文件不存在，失败会话的后续拒绝输入不进入回忆。
+- 首次构建被严格 sign-conversion 警告拒绝，修正为先计算同一对象内的指针差，再转换长度，未关闭警告。首次旧取消 PTY 断言因新元数据使用 `=` 失败；显示保留原有 JSON `key:value` 语法后通过，原取消字段／未提交诊断断言及期限未改。Doxygen 首次指出逗号声明的私有字段缺注释，逐字段补齐契约。相应失败日志保留。
+
+实际入口仍为 `cmake --build build-vt-NAME -j4`、`ctest --test-dir build-vt-NAME --output-on-failure`；检查器使用 `ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1`，无 suppression。
+
+| 配置／检查 | 结果 |
+| --- | --- |
+| 全七服务＋TUI，GCC Debug／Release／ASan+UBSan／Clang 14 | 各 **25/25** |
+| TUI-only，GCC ASan+UBSan | **18/18** |
+| 全七服务，无 TUI | **16/16** |
+| 默认／仅内核／工具无 Host／Auth-only | **2/2、1/1、6/6、4/4** |
+| 最小 TUI，关闭测试／示例 | 构建及 help 通过，动态依赖仅 libc |
+| 临时前缀安装 | ELF 与 Debug 一致；入口／会话／新交互三组 PTY 通过 |
+| 17 个公共／模块头独立严格 C99 | GCC／Clang 通过 |
+| Doxygen／文档／范围 | 零警告、81 个本地链接／锚点、空白与保护范围通过 |
+
+最终矩阵日志为 `/tmp/mu-interaction-implementation/*-final-{build,test}.log`。安装、头文件、Doxygen、文档和范围检查见同目录 `audit.log`、`verification.json`；仅使用临时安装前缀，不改用户或系统安装。
+
+### 26.3 实际 tmux：交互证据与未通过关卡
+
+新增可独立运行的 `tests/tui_tmux.py`，只使用已安装 tmux，不成为默认 CTest 或生产依赖。独立 socket、临时 HOME／工作区、显式干净环境和 `/bin/sh`；实际通过 tmux 的 pane 输入、解析、绘制与 resize，不只是设置 TERM。测试始终要求完整退出状态及父进程回收，退出 0 仍不等于用户目标成功。
+
+本机 tmux 3.2a 已实际完成中文宽字符的上下移动、输入回忆、工具展开、16×60／50×100 重绘、完整逐次审批和真实文件写入。然而退出回收**偶发失败**：pane 已关闭，但 tmux 不发布子进程状态；`/proc` 显示退出码 0 的 zombie 仍由 tmux 持有。增加明确的退出状态观测后，等待同样 8 秒仍会失败，不能解释成仅仅采样太早。早期有 Debug 运行通过；最终固定 Debug／ASan+UBSan ELF 并记录 SHA-256 后，两次运行均在此失败。通过和失败均保留，不能挑选成功次数代表关卡通过。
+
+为区分产品与平台，仓库外建立不链接 mu 的最小程序：仅 `pthread_create`／`pthread_join` 两次、短暂等待并 return 0。tmux 在 zsh／sh 启动路径共 8 次中 **3 次**同样留下退出码 0 的 zombie、缺失状态；相同脚本运行普通 shell 程序 **8/8** 正常回收。证据为 `thread-probe.{c,py,log,json}`、`reap-probe.{py,log,json}`、`tmux-proc-second.json`、`tmux-current-{debug,sanitize}.{log,json}`、`tmux-verified-{debug,sanitize}.{log,json,exit}` 及 server 调试日志。探针证明该故障可脱离 mu 复现，不证明具体内核／libc／tmux 原因，也不能代替产品验证。
+
+没有延长期限、手动唤醒回收、把空退出状态当作 0 或加入产品恢复分支。**完整复用器关卡仍未通过**；实际人工终端体验也未完成。TSan 未在本轮重跑，之前进入 main 前的运行环境失败仍未解决。
+
+### 26.4 交付范围
+
+本轮相对基线修改 12 个已有文件、新增 7 个文件，只推进 T4 的编辑与工具审阅分片：不增加 Shell、队列／steering、失败恢复、持久化、文件补全、Markdown／Diff、公开 token 增量或完整字素编辑，不声称整体 production-ready。保留当前 feature worktree，未提交／推送；原 `main` 的已跟踪文件未改；两个 memory-research 工件未读取或修改。
+
+## 27. 有界追问队列
+
+### 27.1 边界与交付
+
+用户可以提前安排追问，但普通 Enter 不应在忙时意外消耗请求，也不能把还没执行的任务写进当前回合。实施前在 [TUI 第 13 节](tui.md#13-t4有界-follow-up-队列)明确所有权与验收，冻结第 26 节结束时的 127 个文件和 Debug ELF 到 `/tmp/mu-followup-implementation/`。本节相对该基线而非仅相对 HEAD，修改 12 个已有文件、新增 5 个。没有修改内核、Host、会话、task、worker、模型／工具适配器、公共头或默认预算；没有增加线程或依赖。
+
+- 只有 `/queue add TEXT` 明确安排自动发送，最多 4 项，满时保留旧任务与新草稿。`/queue` 列表标明未提交；`/queue pause`、`/queue take`、`/queue clear` 分别暂停、取回最旧项供审阅、丢弃待办。`/clear` 只隐藏；`/new` 清会话和回忆，但保留并暂停待办。没有隐式恢复、重试或运行中 Steering。
+- 先观察已完成且可继续的 Run，输入解码、窗口、粘贴和草稿均允许时才在安静轮询后走原提交路径。先 join 旧 worker，新 worker 成功接受副本才出队、记录回忆、递增审批 Run 号。工具拒绝只暂停既有待办，不篡改模型的完成结果。审批区不解释队列命令，排队不替代读许可或逐请求批准。
+
+### 27.2 回归与实测
+
+旧 ELF 在第五项应报告队列满处先失败。复审又分别复现并修正四个边界：首次线程创建失败后误允许排队；回忆副本删空后自动发送覆盖原草稿；工具拒绝后模型正常完成仍自动启动下一项；Esc 暂停时误清已有草稿。`queue-red-final.log`、`first_launch_failure-red.log`、`saved_draft-red.log`、`denied-red-2.log`、`escape-red.log` 保留这些失败。一次屏幕断言把滚出视口的 USER 当作缺失；改在 raw 视图检查三条 USER 的数量、顺序及实际观察，不放宽断言。
+
+`tui_queue` 验证 UTF-8、16 KiB 边界、拒绝不变、环绕 FIFO 与暂停取回。`tui_followup` 经真实 PTY 和本地工具连续写入、读回并读取另一文件；验证忙时输入、部分按键、粘贴、小窗口、取消实际进程、步数耗尽、坏根规则、跨会话取回与新鲜审批。额外测试可执行文件只在链接时注入第二次 `pthread_create` 失败及 demo 拒绝后正常完成；生产二进制不含注入分支。最终 Debug 的 `ctest --test-dir build-vt-debug -R '^tui_followup$' --repeat until-fail:5 --output-on-failure` 连续 5 次通过。
+
+沿用第 26 节构建和 CTest 命令、检查器选项及期限，结果如下：
+
+| 配置／检查 | 结果 |
+| --- | --- |
+| 全七服务＋TUI，GCC Debug／Release／ASan+UBSan／Clang 14 | 各 **27/27** |
+| TUI-only，GCC ASan+UBSan／全七服务无 TUI | **20/20、16/16** |
+| 默认／仅内核／工具无 Host／Auth-only | **2/2、1/1、6/6、4/4** |
+| 最小 TUI／离线示例 | help 通过，动态依赖仅 libc；7→8、9→10 |
+| 临时安装 | ELF 与 Debug 一致；入口、会话、编辑与队列四组 PTY 通过 |
+| 独立头文件／文档 | 18 个头 GCC 和 Clang 严格 C99；Doxygen 零警告，链接、围栏及范围审计通过 |
+
+构建、CTest、安装及审计记录见同目录 `*-final-{build,test}.log`、`installed-*.log`、`audit.log`、`verification.json`。**本轮零真实模型请求**，未登录、刷新或动用旧实验额度，之前的模型结果不适用于这版 ELF。
+
+### 27.3 未通过项
+
+- 真实 tmux 3.2a 中，Debug 和 ASan+UBSan 均看到草稿阻止派发，清空后第 3 回合读回刚写入的 `TMUX_WRITE`。两次退出均未在原 8 秒期限内获得子进程状态，`/proc` 显示 `Z`、退出码 0，仍判失败。证据含 ELF 哈希与实际画面，见 `tmux-{debug,sanitize}.{json,log,exit}`；第 26 节的独立复现也不能代替本轮退出验收。
+- TSan 重建后运行 `tui`、`tui_queue` 均报 `FATAL: ThreadSanitizer: unexpected memory mapping`，见 `tsan-final-test.log`。未换用 suppression 或更改 ASLR，不声称动态竞态检查通过。人工终端体验仍待执行，不宣称整体 production-ready。
+
+## 28. 真实模型修复与两次排队追问
+
+**本次验收通过。** 第 27 节的 Debug 二进制重新构建后与临时安装版一致，离线 `ctest --test-dir build-vt-debug --output-on-failure` 再次通过 27/27。固定 ELF 的 SHA-256 为 `81524dcdeb4da35f2d5098ab22a521bb46d31542b76a45a9328577d27c056ef0`。本次没有改产品代码、预算或默认测试。
+
+用户单独授权 Codex `gpt-6-astra`，只发送新临时 C99 工程、任务及相关观察，不发送本仓库。仅使用 mu 自有凭证，不登录、刷新、自动重试或替换模型。工作台从临时工程目录启动，使用独立设置目录和外部参数 `--requests 12 --steps 32 --command-timeout-ms 10000`。PTY supervisor 只采集公开界面并传递审阅后的键盘输入，不调模型、工具或自动批准。
+
+### 28.1 同一会话的三个回合
+
+首个任务提交后，立即用两条 `/queue add` 安排追问并保留 `REVIEW_DRAFT`。界面显示 `Q2/4 held-draft`，只有一条已提交 USER。首回合结束后切换 compact、full、raw 审阅观察，队列仍被草稿阻止。此后**只按 Ctrl-U** 清空草稿，未另按 Enter、未执行 `/new`，两个后续回合先后启动。
+
+| 回合 | 应用层模型请求 | 实际行为与核对结果 |
+| --- | ---: | --- |
+| 1：修复 | 7 | 读取源码、测试和 Makefile。`make check` 退出 2，`bridge`、`negative`、`suffix` 失败。仅将 `streak.c` 的 `values[i] > threshold` 改为 `values[i] >= threshold`。模型再次执行 `make check` 退出 0，准确总结 6 个用例通过。 |
+| 2：第一次自动追问 | 1 | 未调用工具。准确引用初测 `FAIL bridge: got=2 expected=3`、`WITNESS_1797046054_405` 和退出码 2，按要求返回随机标签 `QUEUE_d55693e9744c0b2c`。 |
+| 3：第二次自动追问 | 1 | 未调用工具。提示中不再提供该标签，模型仍完整复述，正确引用复测 `WITNESS_1797046078_843`、退出码 0 和 `PROJECT CHECK PASS (6 cases)`；说明等于阈值也计入连续段，追问没有运行新测试。 |
+
+初测、编辑、复测分别审阅完整参数并批准 `1:8`、`1:10`、`1:12`，三个挑战均不同。命令均为 `argv=["make","check"]`、`cwd="."`，无截断、超时、取消或不完整输出；编辑报告已应用、持久化确认、无清理待办。核对的是各回合 assistant 正文，不是输入回显或工具观察。六个不同的带动作决策加三次最终回答，合计 **9/12**；剩余 3 次不使用、不滚存。不是物理 HTTP 抓包或费用计量。
+
+### 28.2 独立核验和边界
+
+- 工作区外的固定 oracle 在原实现上先失败。对实际修复后的源码，枚举长度 0–8、元素与阈值均取 `-1, 0, 1` 的组合，采用独立区间枚举核对。GCC、Clang 14、ASan+UBSan 各 **29,523/29,523**。规则、测试、Makefile 哈希未变，唯一源码差异是增加 `=`，额外文件只有 `check_streak`。离线演练和对照实现不计入模型结果。
+- Ctrl-P 回忆第三条任务，Ctrl-N 恢复草稿，没有第四次提交。`/quit` 退出 0，termios、fd flags、粘贴和备用屏幕模式恢复，子进程已回收。结束于 2026-12-12 03:28:37 UTC，85.604 秒含审阅等待，不作为性能数据。
+- 外部核验脚本初次错误假设 full 视图能同时容纳所有观察和待办。实际展开后 142 行正文已用完。修正为核对该屏的六对提议／观察、末行、状态和草稿，另逐字核对前后 compact、raw 屏的两条待办。原日志保留，复核同一份记录，没有再次调用模型。
+- 本地工件根目录 `/tmp/mu-t4-live-g5w1c07_/`，含事前计划 `acceptance.md`、`supervisor.py`、`verify.py`。`evidence/` 下保留 `initial.json`、`prompts.json`、`conversation/{terminal.raw,screens.txt,commands.jsonl,turn-1.json,turn-2.json,turn-3.json,result.json}`、`oracle.c`、`oracle-*.log`、`verification.log`、`verification-2.log` 与 `verification.json`。未记录凭证或模型私有推理。
+
+本次仅验证指定模型、二进制和工程的真实闭环。普通 PTY 退出成功不能替代第 27 节未通过的 tmux 退出回收、动态竞态检查或人工终端体验。
+
+## 29. 工作台视觉改版
+
+目标和参考依据见 [TUI 第 14 节](tui.md#14-工作台视觉层次与验收标准)。以第 28 节结束时的 132 文件和固定 Debug 二进制为基线。比较 Pi Coding Agent 1.10.0 和 Codex rust-v0.177.3 的排版实现及窄屏、队列和审批快照后，保留现有有界 VT、应用与 Host，分离页面投影、角色样式和编辑输入。未改模型、授权策略、产品预算或 Agent 执行路径，没有增加运行依赖。
+
+### 29.1 画面对照与回归
+
+- 同一目录、同一 80×24 PTY 场景，启动时正文非空行 **15 → 9**，完整显示设置和下一步；读 `main.c` 后 **12 → 7**，原文、范围、结果及工具数据可检查。写入审阅时参数和挑战各从两份变为一份，上一轮读取仍可见。Enter 默认拒绝，未创建目标文件。采集的是离线 demo 和无配置入口，不是模型问答。
+- 旧版在 `tui_layout` 首屏断言先失败。改版初稿还暴露了窄屏长状态覆盖 `Q1/4 held-draft`、raw 模式审批重复输出完整参数；分别用独立状态留位及当前动作关联修复。测试重建实际 VT 网格，不把屏幕滚动、分片或 SGR 当作内容丢失。取消同时检查可读信号及 raw 中的 `cancelled` 字段；full/raw 继续核对跨回合关联。保留原背压、期限、恢复与副作用断言。
+- 新增投影测试用合成记录覆盖路径、模型或工具文本中的 ESC、伪造角色、非法输入与分配失败、非 demo 的相同回答不折叠、审批参数先于挑战。原始记录不被视图改写。
+
+### 29.2 验证与限制
+
+`cmake --build build-vt-NAME -j4`，`ctest --test-dir build-vt-NAME -j3 --output-on-failure`，检查器开启泄漏检查及 UBSan 遇错停止。全七服务＋TUI 的 GCC Debug、Release、ASan+UBSan 和 Clang 14 各 **28/28**；仅 TUI 检查器 **21/21**，全服务无 TUI **16/16**，默认、仅内核、工具、仅认证分别 **2/2、1/1、6/6、4/4**。最小 TUI 构建和 help 正常，动态库仅 libc；临时安装与 Debug ELF 一致，入口、会话、编辑、队列、布局五组 PTY 全部通过，布局测试连续 5 次通过。19 个头文件由 GCC 和 Clang 独立严格 C99 编译通过，Doxygen 未报告警告，90 个本地链接和锚点检查通过。
+
+- 新 Debug ELF SHA-256 `130aa8628b6e2272a586ceea49055e120e479d98c29848429f55d662e3794540`。本次 **0 次真实模型请求**，不把第 28 节的证据转记为改版后二进制的验收。
+- 可选 `tests/tui_tmux.py` 在 tmux 3.2a 的 Debug 和 ASan+UBSan 都完成编辑、读取、回忆、展开、审批、resize、写入及排队读回；两次均未在原 8 秒内得到子进程退出状态，`/proc` 显示 Z、退出码 0。退出回收仍未通过；未重跑 TSan，未做人工终端体验。
+- 本地证据 `/tmp/mu-redesign-wkrfvqs2/`：`before.json`、`research/`、`*-before.raw`、`*-after.raw`、`capture.log`、`layout-red.log`、`narrow-red.log`、`wide-red.log`、`*-final-{build,test}.log`、`repeat.log`、`installed-*.log`、`tmux-*.{json,log}`。审批原始记录不入库。
+
+## 30. 斜杠命令菜单
+
+第 29 节二进制输入 `/` 仅留下草稿，旧 Tab 没有可供选择的列表。按 [TUI 第 15 节](tui.md#15-斜杠命令选择) 将旧补全表改为带说明的静态候选表。UI 过滤 12 个一级命令和 14 个子命令，VT 在输入区上方显示带高亮和序号的窗口，不改正文滚动位置。Tab 及部分命令的 Enter 只填入，菜单打开时 Esc 先关菜单，Ctrl-C 保留直接取消路径。没有新增命令执行分支、模型请求或依赖。
+
+- `tests/tui_menu.py` 在旧版先复现缺失列表，初稿另复现 `/queue add ` 已完成仍保留候选，修复后连续 5 次通过。覆盖上下循环、前缀筛选、子命令、Tab 和 Enter 不隐式执行或授权、Esc 保留草稿、普通文本和多行、粘贴、审批隔离、运行中取消、无色 40×10 与 resize。
+- 沿用第 29 节构建和测试命令。全服务＋TUI 的 Debug、Release、ASan+UBSan、Clang 14 各 **29/29**，仅 TUI 检查器 **22/22**，全服务无 TUI **16/16**，默认、内核、工具、认证为 **2/2、1/1、6/6、4/4**。临时安装与 Debug 一致，六组 PTY 通过；19 个头文件独立严格 C99 GCC／Clang、Doxygen 通过。
+- 证据 `/tmp/mu-slash-qs7r_t6o/` 下 `before.json`、`menu-red.log`、`arguments-red.log`、`repeat.log`、`*-test.log`、`installed-*.log` 和 `slash.raw`、`model.raw`、`tools.raw`。本轮为离线界面验收，未重跑真实模型、人工终端、tmux 或 TSan。
+
+## 31. 工作台内的 Codex 登录
+
+按 [TUI 第 16 节](tui.md#16-工作台内的-codex-登录)，`/login` 不再要求退出工作台。方式选择与认证分开，选择器不接收草稿或粘贴；只有没有会话持有者时才可在同一备用屏幕确认 Device code 或 Browser。`app/cli.c` 复用原认证和凭证文件操作；`app/tui/terminal.c` 临时交出无回显的行输入，返回时清除残留并重绘。键盘 Ctrl-C 取消登录，显式进程信号仍终止应用。没有新增 OAuth 实现、Host 路径、依赖或请求预算。
+
+- 冻结第 30 节的 136 文件和旧 Debug ELF。`tests/tui_login.py` 在旧版只看到说明，缺少可选方式。初稿又复现 40×10 备用屏幕会滚掉浏览器 URL 开头：本机生成的链接长 427 个字符。POSIX 认证现按实际提示和窗口检查，不用固定 URL 长度；过小时不输出残缺链接，明确提示扩大窗口或选设备码。
+- 正式程序在隔离 HOME 的 PTY 验证选择、Esc、demo 和不可用服务；确认认证仅使用测试链接程序。`tests/tui_login_fixture.c` 替换认证及推理 HTTP，模拟回调端口占用，保留实际设备码轮询、浏览器手动回调与 state 校验、存储、终端及 Host。两种登录均保存合成凭证；同一进程明确选择模型、允许读取、提交任务后，假传输核对新凭证并返回回答。覆盖旧输入、粘贴、无回显、取消后原文件不变、文件权限异常、进程信号、会话锁定及终端模式切换故障。回环接收仍由 `auth_posix` 单独离线测试。
+- 沿用第 29 节构建和测试命令。全服务＋TUI 的 GCC Debug、Release、ASan+UBSan、Clang 14 各 **30/30**；TUI＋仅认证 **25/25**，仅 TUI 检查器 **22/22**，全服务无 TUI **16/16**；默认、仅内核、工具、仅认证分别 **2/2、1/1、6/6、4/4**。最小 TUI 仅依赖 libc。登录测试连续 5 次通过；临时安装与 Debug 一致，七组 PTY 通过。
+- 本次证据目录 `/tmp/mu-tui-login-wafdxwwz/`，含 `red.log`、`window-red.log`、`repeat.log`、`*-test.log` 和 `installed-*.log`。Debug SHA-256 `281e8882df896886f54cf82aa50795c71a834fa8398b1bb01940fed9113b2876`。未进行真实账号登录、刷新或模型调用，未复测人工终端、tmux 或 TSan。
+
+## 32. 模型与思考档位选择
+
+按 [TUI 第 17 节](tui.md#17-模型与思考档位选择)，用 `/model` 浏览已编译服务的本地型号建议，选择型号后再选其支持的原生档位；`/thinking` 单独调整。`app/tui/picker` 只保存候选，最终确认才由 setup 一次应用，已有会话仍须先 `/new`。`app/catalog` 是界面、设置和装配共用的档位校验依据。Codex 支持可选的 `reasoning.effort`，DeepSeek 沿用 `reasoning_effort`，默认都省略。未增加模型发现请求、依赖或预算。
+
+- 第 31 节的旧 Debug 只能显示提供方和手填说明。`tests/tui_models.py` 先复现缺少型号候选，后续补测多服务标签、127 字节自定义 ID 挤掉其他型号说明的问题。还验证了当前项和高亮、Esc 与 Ctrl-C、粘贴、40×10 无色布局、resize、切换服务撤销读取许可、显式保存与命令行覆盖。一次 PTY 读取只到新标题，旧正文尚未重绘；测试改为等待对应页脚再检查各档，没有延长期限。
+- `tui_login` 用合成凭证走真实选择器、明确许可与提交，假传输验证所选 `gpt-6.3-astra` 和嵌套的 `high`，完成后模型和档位均锁定。`codex` 检查默认省略、`xhigh` 跨工具反馈请求保持及参数边界，CLI 拒绝未支持的组合。离线结果不证明真实账号的模型权限或档位兼容性。
+- 沿用第 29 节构建和测试命令。全服务＋TUI 的 GCC Debug、Release、ASan+UBSan、Clang 14 各 **31/31**。TUI 分别只启用 Codex、DeepSeek、认证为 **30/30、27/27、25/25**；仅 TUI 检查器 **22/22**，全服务无 TUI **16/16**，默认、内核、工具、仅认证为 **2/2、1/1、6/6、4/4**。`tui_models`、`tui_entry`、`tui_login` 各连续 5 次通过；临时安装与最终 Debug 一致，八组 PTY 通过。24 个头文件独立严格 C99 GCC／Clang 通过。
+- `doxygen docs/Doxyfile` 在第 31 节备份和本轮均检出原有五个 Host 会话接口缺少参数文档。补齐配置借用和生命周期的 `@param`，不改声明或 Host 实现，并将目录接口纳入检查。仓库严格入口及 TUI 专项 Doxygen 均通过。
+- 本地证据 `/tmp/mu-tui-model-joavkuha/`，含 `picker-red.log`、`tabs-red.log`、`long-red.log`、`frame-debug.log`、`*-test.log`、`repeat-final.log`、`installed-*.log`、`models.raw`、`thinking.raw`。最终 Debug SHA-256 `ba6ec3e19d83f6888f28e73c0e48d93ec0b0f64bc73a0a4473f7e46640ecb7ea`。本阶段无真实账号操作或模型请求，未复测人工终端、tmux 或 TSan。
+
+## 33. 工作台默认审批与 token 用量
+
+按 [TUI 第 18 节](tui.md#18-常驻用量与交互权限默认值)，TUI 默认开启写入和执行的逐次询问，不预先授权。`mu run` 保持原默认值。顶栏优先保留模型和思考档位，输入框下边线显示最近上下文、预计剩余和会话累计输入／输出，不增加固定行。计数经四种模型协议、Host 决策提交、worker 镜像到达页面，不改内核或限额。
+
+- 第 32 节的 Debug 首先复现默认未启用和无计数。另复现 40 列时长型号挤掉档位，修正后 127 字节自定义 ID 也保留完整档位。逐项关闭时验证拒绝，两项都关闭时 Host 只注册读工具，demo 提议写入得到 `invalid tool or arguments`，不应期待权限拒绝；两条路径均无审批或写入。
+- `models` 验证四种协议、缓存与思考口径、缺失或无效用量。`tui_interaction` 覆盖 pending 排除、溢出、累计缺口和 36 列缩写上界。`tui_login` 合成两次输入／输出 1200／50、2500／80，实际 PTY 显示最近 2580、预计剩余 269420、累计 3700／130，验证 `/clear`、`/status`、`/new` 和 resize。
+- 沿用第 29 节命令。Clang 对测试中跨行拼接的 Gemini 字符串报错，明确括号后复测。全服务＋TUI 的 GCC Debug、Release、ASan+UBSan、Clang 14 各 **31/31**；仅 Codex、DeepSeek、认证加 TUI 各 **30/30、27/27、25/25**；TUI-only 检查器 **22/22**，全服务无 TUI **16/16**，默认、内核、工具、仅认证各 **2/2、1/1、6/6、4/4**。六项回归各连续 5 次、临时安装八组 PTY、25 个头独立 C99 和两组严格 Doxygen 通过。
+- 本地证据 `/tmp/mu-tui-usage-ddv17bmz/`，含 `defaults-red.log`、`tokens-red.log`、`narrow-red.log`、`permissions-review.log`、`matrix-1/`、`*-test.log` 和 `usage.raw`。Debug SHA-256 `c7ff67c9289bca66c496908746c386dff0faaeefa91c0bdb53aa5f7d71cad952`。无真实认证或模型请求，未复测人工终端、tmux 或 TSan。
+
+## 34. 交互模式默认允许读取和发送
+
+TUI 首次选型后即可提交，包括从默认标签切到其他服务首次选择。已有型号改用另一提供方仍撤销读取／发送，手动关闭的权限不因选型或 `/new` 恢复。写入和执行继续逐次审批，`mu run` 仍必须显式 `--allow-read`。见 [TUI 第 18 节](tui.md#18-常驻用量与交互权限默认值)。
+
+- 旧版合成登录后直接提交复现 `Read/send not allowed`。新版同一流程直接完成两轮；`tui_entry` 用 inotify 核对启动和撤销后均不读规则，提交才读，另测恢复只读、默认逐次审批与设置不保存权限。40 列选型后已能发送，测试改为等待实际 `Enter send` 页脚而不是旧引导提示。
+- 全服务＋TUI 的 GCC Debug、Release、ASan+UBSan、Clang 14 各 **31/31**；仅 DeepSeek＋TUI **27/27**、TUI-only 检查器 **22/22**、全服务无 TUI **16/16**。`tui_entry`、`tui_models`、`tui_login` 各连续 5 次通过，临时安装四组 PTY、25 个独立头与两组严格 Doxygen 通过。证据 `/tmp/mu-tui-access-wj1n8lss/`。无真实认证或模型请求。

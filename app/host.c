@@ -112,6 +112,7 @@ static int stage_model(history_t *history, const mu_model_adapter_t *adapter,
     record = new_record(history, MU_RECORD_DECISION, output->request_id);
     record->data.decision.kind = output->decision.kind;
     record->data.decision.text = copy_span(history, output->text);
+    record->data.decision.usage = output->usage;
     for (i = 0; i < count; ++i) {
         record = new_record(history, MU_RECORD_ACTION, output->request_id);
         record->data.action.id = output->decision.actions[i].id;

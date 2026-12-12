@@ -1,5 +1,6 @@
 #include "gemini.h"
 #include "shared/json.h"
+#include "models/usage.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -177,6 +178,16 @@ static int refused(gemini_t *s, writer_t *w, yyjson_mut_val *messages, mu_model_
     /* Do not expose content that the service has explicitly blocked. */
     return serialize(w, messages, s->history[1u - s->current]);
 }
+static mu_token_usage_t generation_usage(yyjson_val *object)
+{
+    /* Cached input is already part of promptTokenCount, tool prompts are not. */
+    mu_token_usage_t usage = mu_usage_pair(object, "promptTokenCount", "candidatesTokenCount");
+    yyjson_val *tools = yyjson_obj_get(object, "toolUsePromptTokenCount");
+    yyjson_val *thoughts = yyjson_obj_get(object, "thoughtsTokenCount");
+    if ((tools && !mu_usage_add(&usage.input, tools)) || (thoughts && !mu_usage_add(&usage.output, thoughts)))
+        return (mu_token_usage_t){0};
+    return mu_usage_checked(usage, yyjson_obj_get(object, "totalTokenCount"));
+}
 static int parse_output(gemini_t *s, writer_t *w, yyjson_mut_val *messages, yyjson_val *root, mu_model_output_t *out)
 {
     yyjson_val *candidates = yyjson_obj_get(root, "candidates"), *candidate, *native, *parts, *part;
@@ -289,6 +300,7 @@ static int prepare(void *state, const mu_context_t *context, const mu_tool_spec_
     error = "Gemini response incomplete, unsupported, ambiguous or beyond output/history capacity";
     if (size > sizeof(s->wire) || !mu_json_read(&response, s->wire, size, sizeof(s->wire)) ||
         !parse_output(s, &w, messages, yyjson_doc_get_root(response.doc), out) || context->count > (size_t)-1 - 1 - out->decision.count) goto done;
+    out->usage = generation_usage(yyjson_obj_get(yyjson_doc_get_root(response.doc), "usageMetadata"));
     s->next_index = context->count + 1 + out->decision.count; s->next_model_id = request->id;
     s->next_run_id = context->records[context->count - 1].run_id; s->prepared = 1; error = NULL;
 done:

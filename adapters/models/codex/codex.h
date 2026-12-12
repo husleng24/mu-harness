@@ -18,6 +18,7 @@ typedef struct {
     const char *instructions; /**< Task policy, sent as a developer message. */
     void *transport; /**< Caller-owned transport state, valid for the full run. */
     mu_http_post_fn post; /**< Required single-request transport; see mu_http_post_fn. */
+    const char *reasoning_effort; /**< Optional native reasoning.effort; NULL omits it. A borrowed lowercase word of 1..127 bytes; caller checks model support. */
 } mu_codex_config_t;
 /** Construct the common model descriptor; performs no allocation or I/O.
  * @param[in,out] configuration Non-NULL configuration, unchanged throughout a run.

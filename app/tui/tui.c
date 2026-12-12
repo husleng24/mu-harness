@@ -4,8 +4,12 @@
 #include "worker.h"
 #include "demo.h"
 #include "setup.h"
+#include "picker.h"
+#include "recall.h"
+#include "presentation.h"
+#include "queue.h"
 #include "shared/posix_output.h"
-#include "shared/json.h"
+#include "view.h"
 #ifdef MU_WITH_RUN
 #include "provider.h"
 #endif
@@ -18,138 +22,140 @@
 #include <sys/random.h>
 #include <unistd.h>
 
-/* Each input byte needs at most four display scalars; extra space covers record
- * labels and the duplicated approval preview. No transcript grows without bound. */
-#define VIEW_CAP (4u * (MU_TASK_BYTES + MU_TASK_ACTION_BYTES + MU_CONTEXT_TASK_CAP) + 65536u)
+/* A trailing space lets Tab continue directly into arguments. Enter on a
+ * partial name fills just the command, keeping its inspection form usable. */
+static const mu_tui_choice_t commands[] = {
+    {"/help", "Commands and keyboard shortcuts"},
+    {"/model", "Choose a provider, model and thinking level"},
+    {"/thinking", "Adjust reasoning for the current model"},
+    {"/permissions ", "Review workspace access"},
+    {"/status", "Show current settings and limits"},
+    {"/tools ", "Change tool output detail"},
+    {"/queue ", "List or manage pending follow-ups"},
+    {"/login", "Sign in or view provider instructions"},
+    {"/limits ", "Set session requests and steps per Run"},
+    {"/settings ", "Save model, thinking and limits"},
+    {"/clear", "Hide the transcript, keep history"},
+    {"/new", "Start an empty session"},
+    {"/quit", "Cancel work and exit"},
+    {"/permissions read", "Allow reading and sending this workspace"},
+    {"/permissions none", "Revoke access"},
+    {"/permissions write on", "Ask before each file change"},
+    {"/permissions write off", "Disable file changes"},
+    {"/permissions exec on", "Ask before each command"},
+    {"/permissions exec off", "Disable command execution"},
+    {"/tools compact", "Show summaries"},
+    {"/tools full", "Expand stored output"},
+    {"/tools raw", "Inspect original payloads"},
+    {"/queue add ", "Queue TEXT after this Run"},
+    {"/queue pause", "Stop automatic follow-ups"},
+    {"/queue take", "Restore oldest to the editor"},
+    {"/queue clear", "Discard pending follow-ups"},
+    {"/settings save", "Save model, thinking and limits"}
+};
+
+static const mu_tui_choice_t methods[] = {
+    {"Device code", "SSH or remote session"},
+    {"Browser", "Local browser link"}
+};
+
 typedef struct {
     mu_tui_setup_t setup;
-    char configuration[16384];
+    mu_tui_choice_t matches[sizeof(commands) / sizeof(*commands)];
+    mu_tui_menu_t menu;
+    mu_tui_picker_t picker;
+    mu_tui_page_t page;
     mu_tui_editor_t input, approval, paste;
+    mu_tui_recall_t recall;
+    mu_tui_queue_t queue;
+    int queue_panel;
+    mu_tui_tool_view_t tools;
     mu_tui_snapshot_t view;
-    wchar_t *body;
-    size_t used;
-    char prompt[MU_CONTEXT_TASK_CAP + 1u], encoded[MU_CONTEXT_TASK_CAP + 1u];
+    char encoded[MU_CONTEXT_TASK_CAP + 1u];
 } ui_t;
 static void notice(const char *text)
 {
     uint64_t now = mu_posix_now_ms();
     if (now < UINT64_MAX - 1000) (void)mu_posix_notice(stderr, text, now + 1000, NULL);
 }
-static int add(ui_t *ui, mu_bytes_t text) { return mu_tui_text(ui->body, VIEW_CAP, &ui->used, text); }
-static int literal(ui_t *ui, const char *text) { return add(ui, (mu_bytes_t){(const unsigned char *)text, strlen(text)}); }
-static const char *finish_name(mu_finish_reason_t reason)
+static void suggest(ui_t *ui, int tab)
 {
-    switch (reason) {
-    case MU_COMPLETED: return "COMPLETED (protocol; verify goal)";
-    case MU_REFUSED: return "REFUSED";
-    case MU_CANCELLED: return "CANCELLED (side effects may remain)";
-    case MU_MODEL_FAILURE: return "MODEL FAILURE";
-    case MU_BUDGET_EXHAUSTED: return "BUDGET EXHAUSTED";
-    case MU_CAPACITY_EXHAUSTED: return "CAPACITY EXHAUSTED";
-    case MU_RUNTIME_ERROR: return "KERNEL RUNTIME ERROR";
+    const mu_tui_editor_t *e = &ui->input;
+    size_t i;
+    int subcommand;
+    ui->menu = (mu_tui_menu_t){.items = ui->matches};
+    if (e->cursor != e->length || e->text[0] != L'/' || !mu_tui_editor_utf8(e, ui->encoded)) return;
+    subcommand = strchr(ui->encoded, ' ') != NULL;
+    for (i = 0; i < sizeof(commands) / sizeof(*commands); ++i) {
+        const char *name = commands[i].text, *space = strchr(name, ' ');
+        size_t length = strlen(name);
+        if (subcommand != (space != NULL && space[1] != 0) || strncmp(name, ui->encoded, e->bytes) != 0) continue;
+        /* Once a complete name is typed, Enter belongs to the ordinary
+         * command handler, including its missing-argument diagnostics. */
+        if (name[length - 1] == ' ') --length;
+        if (!tab && e->bytes >= length) continue;
+        ui->matches[ui->menu.count++] = commands[i];
     }
-    return "UNKNOWN OUTCOME";
 }
-static int record(ui_t *ui, const mu_record_t *r)
+static const char *complete(ui_t *ui, int tab)
 {
-    char label[160];
-    if (r->kind == MU_RECORD_USER) {
-        mu_json_t envelope = {0};
-        yyjson_val *task;
-        int ok;
-        if (!mu_json_read(&envelope, r->data.user.data, r->data.user.size, MU_TASK_BYTES)) return 0;
-        task = yyjson_obj_get(yyjson_doc_get_root(envelope.doc), "task");
-        ok = yyjson_is_str(task) && literal(ui, "\n[user]\n") &&
-            add(ui, (mu_bytes_t){(const unsigned char *)yyjson_get_str(task), yyjson_get_len(task)}) && literal(ui, "\n");
-        mu_json_close(&envelope); return ok;
-    }
-    if (r->kind == MU_RECORD_DECISION) {
-        if (r->data.decision.text.size == 0) return 1;
-        return literal(ui, "\n[assistant]\n") && add(ui, r->data.decision.text) && literal(ui, "\n");
-    }
-    if (r->kind == MU_RECORD_ACTION) {
-        (void)snprintf(label, sizeof(label), "\n[proposed turn=%zu model=%zu action=%zu] ", r->run_id, r->request_id, r->data.action.id);
-        return literal(ui, label) && add(ui, r->data.action.name) && literal(ui, "\n") && add(ui, r->data.action.arguments) && literal(ui, "\n");
-    }
-    (void)snprintf(label, sizeof(label), "\n[observation turn=%zu request=%zu %s]\n", r->run_id, r->request_id,
-        r->data.observation.status == MU_ACTION_OK ? "OK" : r->data.observation.status == MU_ACTION_DENIED ? "DENIED" : "ERROR");
-    return literal(ui, label) && add(ui, r->data.observation.output) && literal(ui, "\n");
+    const char *text;
+    if (ui->input.cursor != ui->input.length) return "Tab completion requires the cursor at the end";
+    if (ui->input.text[0] != L'/') return "Tab completes slash commands; /help lists commands";
+    if (!ui->menu.count) suggest(ui, tab);
+    if (!ui->menu.count) return "No matching command; nothing submitted";
+    text = ui->menu.items[ui->menu.selected].text;
+    if (!mu_tui_editor_set(&ui->input, text)) return "Cannot insert command completion";
+    if (!tab && text[strlen(text) - 1] == ' ') mu_tui_editor_delete(&ui->input, 1);
+    suggest(ui, 0);
+    return ui->menu.count ? NULL : "Command completed; Enter submits separately";
 }
-static int transcript(ui_t *ui, size_t from, size_t pending_from, int help, int demo)
+/* A provider can finish normally after reporting a denial. Only a *new*
+ * denial stops existing follow-ups; retained history must not block future
+ * explicit input. This cursor is independent of the /clear display offset. */
+static int new_denial(mu_context_t committed, size_t previous_count)
 {
     size_t i;
-    ui->used = 0; ui->body[0] = 0;
-    if (!literal(ui, demo ? "OFFLINE DEMO -- real local tools, no model/network\n" : "mu workbench -- continue the conversation after completion\n")) return 0;
-    if (!literal(ui, "Bounded session. Protocol completion is not goal verification.\n")) return 0;
-    if (help || ui->setup.panel) {
-        if (!mu_tui_setup_describe(&ui->setup, ui->configuration, sizeof(ui->configuration)) ||
-            !literal(ui, ui->configuration)) return 0;
+    for (i = previous_count; i < committed.count; ++i) {
+        const mu_record_t *r = &committed.records[i];
+        if (r->kind == MU_RECORD_OBSERVATION && r->data.observation.status == MU_ACTION_DENIED) return 1;
     }
-    if (help && !literal(ui,
-        "Enter submits; Ctrl-J inserts newline; Left/Right/Home/End edit; Ctrl-U clears input.\n"
-        "PgUp/PgDn scroll; End on empty input follows latest. Esc cancels; Ctrl-D exits.\n"
-        "/help | /status | /model | /permissions | /limits REQUESTS STEPS | /login | /settings save\n"
-        "Tab completes commands without submitting. /clear hides display; /new starts an empty session; /quit exits.\n"
-        "After successful completion, type a follow-up. Other outcomes require /new; no replay or input queue.\n"
-        "Bracketed paste inserts text only; it never submits or approves. No Shell or saved sessions.\n"
-        "Writes/exec require enabled capabilities AND fresh per-request approval. This is not a sandbox.\n")) return 0;
-    if (help && demo && !literal(ui, "Demo tasks: read PATH | write PATH TEXT (creates only) | wait (sleep 30).\n")) return 0;
-    for (i = from; i < ui->view.committed.count; ++i) if (!record(ui, &ui->view.committed.records[i])) return 0;
-    if (ui->view.pending.count > pending_from) {
-        if (!literal(ui, "\n[UNCOMMITTED DIAGNOSTICS -- not model history]\n")) return 0;
-        for (i = pending_from; i < ui->view.pending.count; ++i) if (!record(ui, &ui->view.pending.records[i])) return 0;
-    }
-    if (ui->view.error != NULL && (!literal(ui, "\n[notice] ") || !literal(ui, ui->view.error) || !literal(ui, "\n"))) return 0;
-    if (ui->view.waiting) {
-        const mu_action_t *action = &ui->view.approval.data.action.action;
-        if (!literal(ui, "\n[AUTHORIZATION -- review complete parameters; scroll if needed]\n") ||
-            !add(ui, action->name) || !literal(ui, "\n") || !add(ui, action->arguments) || !literal(ui, "\n")) return 0;
-    }
-    return 1;
+    return 0;
 }
-static void edit_key(mu_tui_editor_t *e, mu_tui_input_t key, const char **message)
+static int draft_active(const ui_t *ui)
 {
-    switch (key.kind) {
-    case MU_KEY_LEFT: if (e->cursor) --e->cursor; break;
-    case MU_KEY_RIGHT: if (e->cursor < e->length) ++e->cursor; break;
-    case MU_KEY_HOME: e->cursor = 0; break;
-    case MU_KEY_END: e->cursor = e->length; break;
-    case MU_KEY_BACKSPACE: mu_tui_editor_delete(e, 1); break;
-    case MU_KEY_DELETE: mu_tui_editor_delete(e, 0); break;
-    case MU_KEY_TEXT:
-        if (key.text == 21) *e = (mu_tui_editor_t){0};
-        else if (!mu_tui_editor_insert(e, &key.text, 1)) *message = "Input rejected: unsupported character or 16384-byte limit";
-        break;
-    default: break;
-    }
+    return ui->input.length != 0 || mu_tui_recall_browsing(&ui->recall);
 }
-static const char *complete(mu_tui_editor_t *editor, char *encoded)
+/* A rejection must leave the command itself in the editor. In particular, an
+ * invalid add must not turn an occupied editor into an idle dispatch boundary. */
+static const char *queue_command(ui_t *ui, int can_add)
 {
-    static const char *const choices[] = {
-        "/help", "/status", "/model ", "/permissions read", "/permissions none",
-        "/permissions write on", "/permissions write off", "/permissions exec on", "/permissions exec off",
-        "/limits ", "/login", "/settings save", "/clear", "/new", "/quit"
-    };
-    const char *match = NULL;
-    char text[64];
-    size_t i, common = 0, length, count = 0;
-    if (editor->cursor != editor->length || !mu_tui_editor_utf8(editor, encoded)) return "Tab completion requires the cursor at the end";
-    length = strlen(encoded);
-    if (length == 0 || encoded[0] != '/') return "Tab completes slash commands; /help lists commands";
-    for (i = 0; i < sizeof(choices) / sizeof(choices[0]); ++i) if (strncmp(choices[i], encoded, length) == 0) {
-        size_t j;
-        if (match == NULL) { match = choices[i]; common = strlen(match); }
-        else { for (j = 0; j < common && match[j] == choices[i][j]; ++j) {} common = j; }
-        ++count;
-    }
-    if (match == NULL) return "No matching command; nothing submitted";
-    if (common > length && common < sizeof(text)) {
-        memcpy(text, match, common); text[common] = 0;
-        if (!mu_tui_editor_set(editor, text)) return "Cannot insert command completion";
-    }
-    return count == 1 ? "Command completed; Enter submits separately" : "Multiple matches; type more or use /help. Permissions: read|none|write on|off|exec on|off";
+    const char *command = ui->encoded;
+    const char *message;
+    if (strncmp(command, "/queue add ", 11) == 0) {
+        if (!can_add) return "Queue requires an active/continuable session; input retained";
+        message = mu_tui_queue_add(&ui->queue, command + 11);
+        if (message != NULL) return message;
+        message = "Follow-up queued, not submitted; /queue lists pending tasks";
+    } else if (strcmp(command, "/queue take") == 0) {
+        if (!mu_tui_queue_take(&ui->queue, &ui->input)) return "Follow-up queue empty; input retained";
+        mu_tui_queue_pause(&ui->queue);
+        mu_tui_recall_end(&ui->recall);
+        return "Queued input restored; remaining tasks paused. Enter submits separately";
+    } else if (strcmp(command, "/queue pause") == 0) {
+        mu_tui_queue_pause(&ui->queue);
+        message = "Follow-ups paused; /queue take or /queue clear. Current Run unchanged";
+    } else if (strcmp(command, "/queue clear") == 0) {
+        mu_tui_queue_clear(&ui->queue);
+        message = "Pending follow-ups cleared; current Run unchanged";
+    } else if (strcmp(command, "/queue") == 0) {
+        message = "/queue add TEXT | pause | take | clear; queued text is not model history";
+    } else return "Usage: /queue add TEXT | pause | take | clear; input retained";
+    ui->input = (mu_tui_editor_t){0};
+    mu_tui_recall_end(&ui->recall);
+    return message;
 }
-int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
+int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, mu_tui_login_fn login)
 {
     mu_task_options_t options;
     mu_model_adapter_t model;
@@ -162,13 +168,14 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     mu_provider_options_t selection;
 #endif
     ui_t *ui = NULL;
+    static const char accepted[] = "Approval accepted for this request only";
     const char *error = NULL, *message = NULL;
-    char status[256], challenge[80], nonce[17] = {0};
+    char challenge[80], nonce[17] = {0};
     size_t run_id = 0, approval_id = 0, from = 0, pending_from = 0, scroll = 0, page = 1;
-    size_t previous_count = (size_t)-1, previous_pending = 0;
+    size_t previous_count = 0, previous_pending = 0;
     int previous_done = 0, previous_waiting = 0, previous_cancel = 0;
     int demo = 0, retained = 0;
-    int result = 0, follow = 0, help = 1, dirty = 1, small = 0, pasting = 0, bad_paste = 0, exit_requested = 0;
+    int result = 0, follow = 0, help = 0, dirty = 1, small = 0, pasting = 0, bad_paste = 0, exit_requested = 0;
     if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) {
         notice("TUI requires stdin/stdout on the same foreground TTY; use mu run explicitly for noninteractive work. No input was sent.\n");
         return 1;
@@ -178,11 +185,12 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     }
     if (*cancel) return 130;
     ui = calloc(1, sizeof(*ui));
-    if (ui == NULL || (ui->body = calloc(VIEW_CAP, sizeof(wchar_t))) == NULL) { error = "Cannot allocate bounded UI storage"; goto failed; }
+    if (ui == NULL) { error = "Cannot allocate bounded UI storage"; goto failed; }
     error = mu_tui_setup_init(&ui->setup, argc, argv);
     if (error != NULL) goto failed;
     options = ui->setup.options; demo = ui->setup.demo;
     if (options.text != NULL && !mu_tui_editor_set(&ui->input, options.text)) { error = "Initial draft is not supported UTF-8 text"; goto failed; }
+    suggest(ui, 0);
     terminal = mu_terminal_open(cancel, &error);
     if (terminal == NULL) {
         if (error == NULL) { result = 130; goto done; }
@@ -191,11 +199,20 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     while (!exit_requested) {
         mu_tui_input_t key;
         mu_tui_editor_t *editor;
-        int fresh = 0;
+        int fresh = 0, queued = 0, can_queue;
         if (*cancel) { result = 130; break; }
         if (worker != NULL) mu_tui_worker_snapshot(worker, &ui->view);
+        /* A session may exist before its first worker could be created. Only
+         * an actual Run or a published continuable result can anchor follow-ups. */
+        can_queue = !ui->view.cancelled && !ui->view.fault &&
+            (ui->view.done ? ui->view.continuable : worker != NULL);
+        if (ui->view.done && message == accepted) message = NULL;
+        if (mu_tui_queue_armed(&ui->queue) && (!can_queue || new_denial(ui->view.committed, previous_count))) {
+            mu_tui_queue_pause(&ui->queue); dirty = 1;
+            message = "Follow-ups paused; /queue take restores the oldest draft. No automatic retry";
+        }
         if (ui->view.waiting && approval_id != ui->view.approval.id) {
-            ui->approval = (mu_tui_editor_t){0}; follow = 1; dirty = 1;
+            ui->approval = (mu_tui_editor_t){0}; follow = 1; dirty = 1; message = NULL;
             if (pasting) bad_paste = 1;
             else {
                 static const char hex[] = "0123456789abcdef";
@@ -217,69 +234,115 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         previous_done = ui->view.done; previous_waiting = ui->view.waiting; previous_cancel = ui->view.cancelled;
         editor = ui->view.waiting ? &ui->approval : &ui->input;
         if (dirty) {
-            if (ui->view.waiting) {
-                (void)snprintf(challenge, sizeof(challenge), "yes %zu:%zu %s", run_id, ui->view.approval.id, nonce);
-                if (approval_id == ui->view.approval.id)
-                    (void)snprintf(status, sizeof(status), "APPROVAL: type %s | Enter otherwise denies", challenge);
-                else (void)snprintf(status, sizeof(status), "APPROVAL: finish paste before fresh input");
-            } else if (ui->view.done) {
-                if (ui->view.fault) (void)snprintf(status, sizeof(status), "FRONTEND FAILURE | /new or /quit");
-                else if (ui->view.result.error != MU_HOST_NO_ERROR)
-                    (void)snprintf(status, sizeof(status), "HOST FAILURE error=%d stage=%d | /new or /quit", (int)ui->view.result.error, (int)ui->view.result.stage);
-                else (void)snprintf(status, sizeof(status), "%s | run=%zu | %s", ui->view.result.has_finish ? finish_name(ui->view.result.finish) : "CANCELLED before execution", run_id,
-                    ui->view.continuable ? "Enter follow-up | /new resets" : "session stopped; /new");
-            } else if (worker != NULL) (void)snprintf(status, sizeof(status), "%s | run=%zu steps=%zu requests=%zu", ui->view.cancelled ? "CANCELLING" : "RUNNING", run_id, options.steps, options.requests);
-            else (void)snprintf(status, sizeof(status), "READY | %s | steps=%zu requests=%zu",
-                demo ? "offline demo" : mu_tui_setup_ready(&ui->setup) == NULL ? "configured; credentials checked on submit" : "setup required; /model /permissions", options.steps, options.requests);
-            if (!transcript(ui, from, pending_from, help, demo)) { error = "Transcript display capacity exhausted"; goto failed; }
+            mu_tui_view_t view = {
+                .setup = &ui->setup, .snapshot = &ui->view, .queue = &ui->queue,
+                .tools = ui->tools, .from = from, .pending_from = pending_from, .run = run_id,
+                .active = worker != NULL, .help = help, .queue_panel = ui->queue_panel,
+                .draft = draft_active(ui), .message = message,
+                .menu = pasting && ui->menu.kind == MU_MENU_COMMANDS ? (mu_tui_menu_t){0} : ui->menu
+            };
             if (fresh) {
-                drawn = mu_terminal_draw(terminal, ui->body, ui->used, editor, "Preparing fresh approval input...",
-                    "Review parameters; the approval challenge follows input reset", follow, &scroll, &page, &small);
+                if (!mu_tui_page_build(&ui->page, &view)) { error = "Authorization display capacity exhausted"; goto failed; }
+                drawn = mu_terminal_draw(terminal, &ui->page, editor, follow, &scroll, &page, &small);
                 if (drawn != MU_TERMINAL_OK) { error = "Cannot render authorization parameters"; goto render_failed; }
                 if (!mu_terminal_fresh_input(terminal)) { error = "Cannot establish fresh authorization input"; goto failed; }
             }
             /* Reveal the nonce only after flushing old input; fresh responses
-             * cannot be discarded by a flush performed after this frame. Put
-             * the complete challenge in the wrapped body as well: a narrow
-             * status line must not hide part of an authorization requirement. */
-            if (ui->view.waiting && approval_id == ui->view.approval.id &&
-                (!literal(ui, "\nApprove exactly (Enter otherwise denies):\n") ||
-                 !literal(ui, challenge) || !literal(ui, "\n"))) {
-                error = "Authorization display capacity exhausted"; goto failed;
+             * cannot be discarded by a flush performed after this frame. The
+             * challenge belongs only in the wrapped review, never the status. */
+            if (ui->view.waiting && approval_id == ui->view.approval.id) {
+                (void)snprintf(challenge, sizeof(challenge), "yes %zu:%zu %s", run_id, approval_id, nonce);
+                view.challenge = challenge;
             }
-            drawn = mu_terminal_draw(terminal, ui->body, ui->used, editor, status,
-                message != NULL ? message : "Enter submit | Ctrl-J newline | PgUp/PgDn scroll | /help | Ctrl-D exit", follow, &scroll, &page, &small);
+            if (!mu_tui_page_build(&ui->page, &view)) { error = "Transcript display capacity exhausted"; goto failed; }
+            drawn = mu_terminal_draw(terminal, &ui->page, editor, follow, &scroll, &page, &small);
             if (drawn != MU_TERMINAL_OK) { error = "Terminal rendering failed"; goto render_failed; }
             dirty = 0;
         }
         key = mu_terminal_read(terminal);
         if (key.kind == MU_KEY_ERROR) { error = "Terminal input disconnected or failed"; goto failed; }
         if (key.kind == MU_KEY_NONE) continue;
+        if (key.kind == MU_KEY_IDLE) {
+            /* Never synthesize Enter: only pending USER text is eligible here,
+             * not an editor command, a partial paste or an approval response. */
+            if (!can_queue || !ui->view.done || !mu_tui_queue_armed(&ui->queue) ||
+                pasting || small || draft_active(ui)) continue;
+            queued = 1; dirty = 1; goto submit;
+        }
         dirty = 1;
         if (key.kind == MU_KEY_RESIZE) continue;
         /* Paste is a separate atomic insertion, never a command/approval stream.
          * Even control bytes inside it cannot invoke quit, submit or cancel. */
         if (key.kind == MU_KEY_PASTE_BEGIN) {
             if (pasting) bad_paste = 1;
-            else { pasting = 1; bad_paste = ui->view.waiting || small; ui->paste = (mu_tui_editor_t){0}; }
+            else { pasting = 1; bad_paste = ui->view.waiting || ui->menu.kind != MU_MENU_COMMANDS || small; ui->paste = (mu_tui_editor_t){0}; }
             continue;
         }
         if (pasting) {
             if (key.kind == MU_KEY_PASTE_END) {
-                if (bad_paste || !mu_tui_editor_insert(editor, ui->paste.text, ui->paste.length)) message = "Paste rejected (approval, unsupported data or capacity); nothing inserted";
-                else message = "Pasted text only; press Enter separately to submit";
+                if (ui->menu.kind != MU_MENU_COMMANDS) message = "Paste rejected; select an option or press Esc";
+                else if (bad_paste || !mu_tui_editor_insert(editor, ui->paste.text, ui->paste.length)) message = "Paste rejected (approval, unsupported data or capacity); nothing inserted";
+                else {
+                    message = "Pasted text only; press Enter separately to submit";
+                    suggest(ui, 0);
+                }
                 pasting = 0;
-            } else {
+            } else if (!bad_paste) {
                 wchar_t ch = key.kind == MU_KEY_ENTER ? L'\n' : key.text;
                 if ((key.kind != MU_KEY_ENTER && key.kind != MU_KEY_TEXT) || !mu_tui_editor_insert(&ui->paste, &ch, 1)) bad_paste = 1;
             }
             continue;
         }
         if (key.kind == MU_KEY_PASTE_END) { message = "Unexpected paste terminator ignored"; continue; }
+        if (!small && !ui->view.waiting && ui->menu.count && (key.kind == MU_KEY_UP || key.kind == MU_KEY_DOWN)) {
+            size_t step = key.kind == MU_KEY_UP ? ui->menu.count - 1 : 1;
+            ui->menu.selected = (ui->menu.selected + step) % ui->menu.count;
+            message = NULL; continue;
+        }
+        /* Modal choices require no session owner, so a worker cannot ask for
+         * approval while setup holds the keyboard. */
+        if (ui->menu.kind != MU_MENU_COMMANDS) {
+            if (key.kind == MU_KEY_ESCAPE || (key.kind == MU_KEY_TEXT && (key.text == 3 || key.text == 4))) {
+                exit_requested = key.kind == MU_KEY_TEXT && key.text == 4;
+                message = ui->menu.kind == MU_MENU_LOGIN ? "Sign-in cancelled" : "Selection cancelled";
+                ui->menu = (mu_tui_menu_t){0}; ui->setup.panel = 0;
+                continue;
+            }
+            if (small) continue;
+            if (ui->menu.kind != MU_MENU_LOGIN) {
+                message = mu_tui_picker_key(&ui->picker, &ui->menu, &ui->setup, &ui->input, key);
+                options = ui->setup.options;
+            } else if (key.kind == MU_KEY_ENTER) {
+                mu_auth_method_t method = ui->menu.selected == 0 ? MU_AUTH_DEVICE : MU_AUTH_BROWSER;
+                ui->menu = (mu_tui_menu_t){0};
+                drawn = mu_terminal_begin_prompt(terminal);
+                if (drawn != MU_TERMINAL_OK) { error = "Cannot prepare sign-in terminal"; goto render_failed; }
+                ui->setup.login_error = login(method);
+                drawn = mu_terminal_end_prompt(terminal);
+                if (drawn != MU_TERMINAL_OK) { error = "Cannot restore terminal after sign-in"; goto render_failed; }
+                if (ui->setup.login_error) message = "Sign-in stopped; see details above";
+                else { ui->setup.panel = 0; message = "Signed in to Codex. Model access and quota not checked"; }
+            }
+            continue;
+        }
+        /* Only a visible menu can consume navigation or Enter. The approval
+         * editor, paste decoder and Ctrl-C cancellation path stay separate. */
+        if (!small && !ui->view.waiting && ui->menu.count) {
+            mu_tui_menu_t *menu = &ui->menu;
+            if (key.kind == MU_KEY_ESCAPE) { menu->count = 0; message = NULL; continue; }
+            if (key.kind == MU_KEY_ENTER) { message = complete(ui, 0); continue; }
+            if (key.kind == MU_KEY_PAGE_UP || key.kind == MU_KEY_PAGE_DOWN) menu->count = 0;
+        }
         if ((key.kind == MU_KEY_TEXT && (key.text == 3 || key.text == 4)) || key.kind == MU_KEY_ESCAPE) {
+            int armed = mu_tui_queue_armed(&ui->queue);
+            ui->menu.count = 0;
+            mu_tui_queue_pause(&ui->queue);
             if (worker != NULL && !ui->view.done) mu_tui_worker_cancel(worker, 0);
             if (key.kind == MU_KEY_TEXT && key.text == 4) exit_requested = 1;
-            else if (worker == NULL || ui->view.done) ui->input = (mu_tui_editor_t){0};
+            else if (armed) message = "Follow-ups paused; draft retained. /queue lists pending tasks";
+            else if (worker == NULL || ui->view.done) {
+                ui->input = (mu_tui_editor_t){0}; mu_tui_recall_end(&ui->recall);
+            }
             continue;
         }
         if (small) { message = "Resize before editing or authorizing"; continue; }
@@ -287,31 +350,67 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         if (key.kind == MU_KEY_PAGE_DOWN) { if (scroll <= (size_t)-1 - page) scroll += page; continue; }
         if (key.kind == MU_KEY_END && editor->length == 0) { follow = 1; continue; }
         if (key.kind == MU_KEY_TEXT && key.text == L'\t' && !ui->view.waiting) {
-            message = complete(editor, ui->encoded); continue;
+            message = complete(ui, 1); continue;
         }
-        if (key.kind != MU_KEY_ENTER) { edit_key(editor, key, &message); continue; }
+        if (key.kind == MU_KEY_TEXT && (key.text == 16 || key.text == 14)) {
+            if (ui->view.waiting) message = "Input recall disabled during approval";
+            else message = mu_tui_recall_move(&ui->recall, editor, key.text == 16) ?
+                "Recalled input only; Ctrl-N returns to saved draft. Moving away discards edits to recalled copies" :
+                "No further input recall; nothing submitted";
+            if (!ui->view.waiting) suggest(ui, 0);
+            continue;
+        }
+        if (key.kind != MU_KEY_ENTER) {
+            if (key.kind == MU_KEY_TEXT && key.text == 21 && !ui->view.waiting) mu_tui_recall_end(&ui->recall);
+            message = NULL;
+            if (!mu_tui_editor_key(editor, key)) message = "Input rejected: unsupported character/key or 16384-byte limit";
+            else if (!ui->view.waiting) suggest(ui, 0);
+            continue;
+        }
         if (!mu_tui_editor_utf8(editor, ui->encoded)) { error = "Editor encoding failed"; goto failed; }
         if (ui->view.waiting) {
-            int allow = strcmp(ui->encoded, challenge) == 0;
+            int allow = approval_id == ui->view.approval.id && strcmp(ui->encoded, challenge) == 0;
             message = mu_tui_worker_respond(worker, run_id, ui->view.approval.id, allow) ?
-                (allow ? "Approval accepted for this request only" : "Request denied") : "Stale approval response rejected";
+                (allow ? accepted : "Request denied") : "Stale approval response rejected";
             ui->approval = (mu_tui_editor_t){0}; continue;
         }
+        if (strncmp(ui->encoded, "/queue", 6) == 0 && (ui->encoded[6] == 0 || ui->encoded[6] == ' ')) {
+            message = queue_command(ui, can_queue);
+            ui->queue_panel = 1; help = 0; ui->setup.panel = 0; follow = 1;
+            continue;
+        }
         if (ui->encoded[0] == '/') {
-            int handled;
-            const char *setup_message = mu_tui_setup_command(&ui->setup, ui->encoded, session == NULL, &handled);
-            if (handled) {
+            mu_tui_setup_action_t action;
+            const char *setup_message = mu_tui_setup_command(&ui->setup, ui->encoded, session == NULL, &action);
+            mu_tui_recall_end(&ui->recall);
+            if (action != MU_SETUP_UNKNOWN) {
                 options = ui->setup.options; message = setup_message;
                 help = 0; follow = 0; scroll = 0;
+                if (action == MU_SETUP_LOGIN && login) {
+                    /* Typeahead that submitted /login cannot confirm it. */
+                    if (!mu_terminal_fresh_input(terminal)) { error = "Cannot prepare sign-in selection"; goto failed; }
+                    ui->menu = (mu_tui_menu_t){.items = methods, .count = sizeof(methods) / sizeof(*methods), .kind = MU_MENU_LOGIN};
+                    message = NULL;
+                } else if (action == MU_SETUP_MODELS || action == MU_SETUP_THINKING) {
+                    message = mu_tui_picker_open(&ui->picker, &ui->menu, &ui->setup, action);
+                }
                 ui->input = (mu_tui_editor_t){0}; continue;
             }
             if (strcmp(ui->encoded, "/quit") == 0) exit_requested = 1;
-            else if (strcmp(ui->encoded, "/help") == 0) { help = 1; follow = 0; scroll = 0; }
+            else if (strcmp(ui->encoded, "/help") == 0) { help = 1; follow = 0; scroll = 0; message = NULL; }
+            else if (strcmp(ui->encoded, "/tools") == 0) message = "Usage: /tools compact|full|raw (display only; approval is always complete)";
+            else if (strcmp(ui->encoded, "/tools compact") == 0 || strcmp(ui->encoded, "/tools full") == 0 || strcmp(ui->encoded, "/tools raw") == 0) {
+                ui->tools = strcmp(ui->encoded, "/tools full") == 0 ? MU_TUI_TOOLS_FULL :
+                    strcmp(ui->encoded, "/tools raw") == 0 ? MU_TUI_TOOLS_RAW : MU_TUI_TOOLS_COMPACT;
+                message = "Tool display changed; stored history and approval unchanged";
+                help = 0; ui->setup.panel = 0; follow = 0; scroll = 0;
+            }
             else if (strcmp(ui->encoded, "/clear") == 0) {
                 from = ui->view.committed.count; pending_from = ui->view.pending.count;
-                help = 0; ui->setup.panel = 0; scroll = 0; message = "Display cleared; task history unchanged";
+                help = 0; ui->setup.panel = 0; ui->queue_panel = 0; scroll = 0; message = "Display cleared; task history unchanged";
             }
             else if (strcmp(ui->encoded, "/new") == 0) {
+                mu_tui_queue_pause(&ui->queue);
                 if (worker != NULL && !ui->view.done) message = "Cancel and wait for cleanup before /new";
                 else {
                     if (mu_tui_worker_close(worker) != 0) { error = "Worker cleanup incomplete; owner retained until exit"; worker = NULL; retained = 1;
@@ -333,21 +432,28 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
                     mu_provider_close(provider); provider = NULL;
 #endif
                     ui->view = (mu_tui_snapshot_t){0}; approval_id = from = pending_from = scroll = 0; ui->setup.panel = 0;
-                    help = 1; follow = 0; message = "New empty session; no prior context is sent";
+                    memset(&ui->recall, 0, sizeof(ui->recall)); ui->queue_panel = 0;
+                    help = 0; follow = 0; message = "New empty session; no prior context is sent";
                 }
             } else message = "Unknown slash command; not sent to the model";
             ui->input = (mu_tui_editor_t){0}; continue;
         }
         if (ui->encoded[0] == '!') { message = "User Shell mode is not implemented; input not sent"; continue; }
-        if (worker != NULL && !ui->view.done) { message = "Run in progress; no input queue. Cancel or wait before submitting"; continue; }
+        if (ui->encoded[0] == 0) continue;
+        if (worker != NULL && !ui->view.done) { message = "Run in progress; use /queue add TEXT explicitly, or wait. Input retained"; continue; }
+        if (mu_tui_queue_armed(&ui->queue)) {
+            message = "Pending follow-ups have priority; /queue pause or /queue clear before manual submit"; continue;
+        }
+submit:
+        if (*cancel) { result = 130; break; }
         if (session != NULL && ((worker != NULL && !ui->view.continuable) || !mu_session_ready(session))) {
+            mu_tui_queue_pause(&ui->queue);
             message = "Session stopped; use /new. No task was replayed"; continue;
         }
-        if (ui->encoded[0] == 0) continue;
         message = mu_tui_setup_ready(&ui->setup);
-        if (message != NULL) continue;
+        if (message != NULL) { mu_tui_queue_pause(&ui->queue); continue; }
         if (run_id == (size_t)-1) { error = "Run identity exhausted"; goto failed; }
-        strcpy(ui->prompt, ui->encoded); options.text = ui->prompt;
+        options.text = queued ? mu_tui_queue_get(&ui->queue, 0) : ui->encoded;
         if (worker != NULL) {
             if (mu_tui_worker_close(worker) != 0) {
                 error = "Worker cleanup incomplete; owner retained until exit"; retained = 1; worker = NULL; goto failed;
@@ -360,13 +466,13 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
             ui->view.pending = ui->view.result.pending = (mu_context_t){NULL, 0};
         }
         if (session == NULL) {
-        if (demo) model = mu_tui_demo_model();
+            if (demo) model = mu_tui_demo_model();
 #ifdef MU_WITH_RUN
-        else {
-            selection = (mu_provider_options_t){options.provider, options.model, mu_task_policy(), options.requests, (uint32_t)options.max_tokens, options.effort};
-            provider = mu_provider_open(&selection, &model, &error);
-            if (provider == NULL) { message = error; error = NULL; continue; }
-        }
+            else {
+                selection = (mu_provider_options_t){options.provider, options.model, mu_task_policy(), options.requests, (uint32_t)options.max_tokens, options.effort};
+                provider = mu_provider_open(&selection, &model, &error);
+                if (provider == NULL) { message = error; error = NULL; continue; }
+            }
 #endif
             session = mu_session_open(&options, &model, &error);
             if (session == NULL) {
@@ -376,10 +482,17 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
                 message = error; error = NULL; continue;
             }
         }
-        worker = mu_tui_worker_start_session(&options, session, ++run_id, &error);
-        if (worker == NULL) { message = error; error = NULL; continue; }
+        if (*cancel) { result = 130; break; }
+        worker = mu_tui_worker_start_session(&options, session, run_id + 1, &error);
+        if (worker == NULL) { mu_tui_queue_pause(&ui->queue); message = error; error = NULL; continue; }
+        ++run_id;
+        /* start_session copied the exact task. Only now consume the queue head
+         * and record the accepted input, never the /queue command itself. */
+        options.text = NULL;
+        if (queued && !mu_tui_queue_take(&ui->queue, &ui->input)) { error = "Queued input acceptance mismatch"; goto failed; }
+        if (!mu_tui_recall_record(&ui->recall, &ui->input)) { error = "Cannot retain submitted input"; goto failed; }
         mu_tui_worker_snapshot(worker, &ui->view); approval_id = pending_from = 0;
-        ui->input = (mu_tui_editor_t){0}; ui->setup.panel = 0; help = 0; follow = 1; message = NULL;
+        ui->input = (mu_tui_editor_t){0}; ui->setup.panel = 0; ui->queue_panel = 0; help = 0; follow = 1; message = NULL;
     }
     goto done;
 render_failed:
@@ -410,6 +523,6 @@ done:
         }
     }
     /* Retained workers/providers may still borrow setup-owned model/path strings. */
-    if (ui != NULL && !retained) { free(ui->body); free(ui); }
+    if (!retained) free(ui);
     return result;
 }

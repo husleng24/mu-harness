@@ -1,5 +1,6 @@
 #include "codex.h"
 #include "shared/json.h"
+#include "models/usage.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -193,6 +194,11 @@ static int build_request(codex_t *s, writer_t *w, yyjson_mut_val *input,
         !yyjson_mut_obj_add_bool(doc, root, "parallel_tool_calls", false) ||
         !text(doc, root, "tool_choice", "auto") || !add(doc, root, "input", input) ||
         !yyjson_mut_arr_add_str(doc, include, "reasoning.encrypted_content") || !add(doc, root, "include", include)) return 0;
+    if (s->config->reasoning_effort) {
+        yyjson_mut_val *reasoning = yyjson_mut_obj(doc);
+        if (!reasoning || !text(doc, reasoning, "effort", s->config->reasoning_effort) ||
+            !add(doc, root, "reasoning", reasoning)) return 0;
+    }
     for (i = 0; i < count; ++i) {
         mu_json_t schema = {0};
         yyjson_mut_val *tool = yyjson_mut_obj(doc), *parameters = NULL;
@@ -383,6 +389,10 @@ static int open_model(void *configuration, void **state)
     *state = NULL;
     if (config == NULL || config->model == NULL || !*config->model || strlen(config->model) >= ID_CAP ||
         config->instructions == NULL || strlen(config->instructions) > 16384 || config->post == NULL) return 1;
+    if (config->reasoning_effort) {
+        size_t length = strspn(config->reasoning_effort, "abcdefghijklmnopqrstuvwxyz");
+        if (!length || length > 127 || config->reasoning_effort[length]) return 1;
+    }
     s = calloc(1, sizeof(*s));
     if (s == NULL) return 1;
     s->config = config;
@@ -396,6 +406,7 @@ static int prepare(void *state, const mu_context_t *context, const mu_tool_spec_
     codex_t *s = state;
     writer_t w = {0};
     mu_json_t terminal = {0};
+    yyjson_val *response, *usage;
     yyjson_mut_val *input = NULL;
     size_t size = 0;
     long status = 0;
@@ -420,8 +431,11 @@ static int prepare(void *state, const mu_context_t *context, const mu_tool_spec_
     error = "Codex SSE missing, invalid, mismatched or unsuccessful terminal response";
     if (size > sizeof(s->wire) || !sse(s, size, &terminal)) goto done;
     error = "Codex output incomplete, unsupported, ambiguous or beyond output/history capacity";
-    if (!parse_output(s, &w, input, yyjson_obj_get(yyjson_doc_get_root(terminal.doc), "response"), out)) goto done;
+    response = yyjson_obj_get(yyjson_doc_get_root(terminal.doc), "response");
+    if (!parse_output(s, &w, input, response, out)) goto done;
     if (context->count > (size_t)-1 - 1 - out->decision.count) goto done;
+    usage = yyjson_obj_get(response, "usage");
+    out->usage = mu_usage_checked(mu_usage_pair(usage, "input_tokens", "output_tokens"), yyjson_obj_get(usage, "total_tokens"));
     s->next_index = context->count + 1 + out->decision.count;
     s->next_model_id = request->id;
     s->next_run_id = context->records[context->count - 1].run_id;

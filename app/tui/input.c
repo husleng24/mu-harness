@@ -21,13 +21,15 @@ int mu_tui_input_feed(mu_tui_decoder_t *d, const unsigned char *bytes, size_t si
 int mu_tui_input_take(mu_tui_decoder_t *d, int force, mu_tui_input_t *event)
 {
     static const struct { const char *sequence; mu_tui_key_t kind; } keys[] = {
-        {"\033[A", MU_KEY_PAGE_UP}, {"\033OA", MU_KEY_PAGE_UP},
-        {"\033[B", MU_KEY_PAGE_DOWN}, {"\033OB", MU_KEY_PAGE_DOWN},
+        {"\033[A", MU_KEY_UP}, {"\033OA", MU_KEY_UP},
+        {"\033[B", MU_KEY_DOWN}, {"\033OB", MU_KEY_DOWN},
         {"\033[C", MU_KEY_RIGHT}, {"\033OC", MU_KEY_RIGHT},
         {"\033[D", MU_KEY_LEFT}, {"\033OD", MU_KEY_LEFT},
         {"\033[H", MU_KEY_HOME}, {"\033OH", MU_KEY_HOME}, {"\033[1~", MU_KEY_HOME},
         {"\033[F", MU_KEY_END}, {"\033OF", MU_KEY_END}, {"\033[4~", MU_KEY_END},
         {"\033[3~", MU_KEY_DELETE}, {"\033[5~", MU_KEY_PAGE_UP}, {"\033[6~", MU_KEY_PAGE_DOWN},
+        {"\033[1;5H", MU_KEY_START}, {"\033[1;5F", MU_KEY_FINISH},
+        {"\033[1;5D", MU_KEY_WORD_LEFT}, {"\033[1;5C", MU_KEY_WORD_RIGHT},
         {"\033[200~", MU_KEY_PASTE_BEGIN}, {"\033[201~", MU_KEY_PASTE_END}
     };
     size_t n = 1, i;

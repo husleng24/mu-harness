@@ -586,6 +586,7 @@ const char *mu_auth_message(mu_auth_result_t result)
     case MU_AUTH_UNSAFE: return "credential path, owner, type or permissions are unsafe";
     case MU_AUTH_BUSY: return "another mu authentication operation holds the credential lock";
     case MU_AUTH_DURABILITY: return "credential file changed, but directory sync failed; rollback is not guaranteed";
+    case MU_AUTH_WINDOW: return "Enlarge the terminal for the full link or choose Device code";
     default: return "unknown authentication error";
     }
 }

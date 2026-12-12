@@ -303,7 +303,7 @@ static mu_model_adapter_t model(fixture_t *f)
     }
 #endif
 #ifdef MU_WITH_CODEX
-    f->codex = (mu_codex_config_t){ "test-model", "policy", f, transport };
+    f->codex = (mu_codex_config_t){ "test-model", "policy", f, transport, NULL };
     return mu_codex_model(&f->codex);
 #else
     CHECK(0); return (mu_model_adapter_t){0};
@@ -414,6 +414,47 @@ static void session_contract(int protocol, const char *workspace, run_t *r)
     CHECK(memcmp(r->records[6].data.decision.text.data, "11", 2) == 0);
     CHECK(mu_host_session_close(&session) == 0); free(f.previous_body);
 }
+static void usage_contract(int protocol, const char *workspace, run_t *r)
+{
+    /* Four native reports for the same 120 input and 30 generated tokens.
+     * Missing and malformed optional metadata must not change the decision. */
+    static const char *const wire[] = {
+        "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"r\",\"status\":\"completed\",%s"
+        "\"output\":[{\"type\":\"message\",\"id\":\"m\",\"role\":\"assistant\",\"status\":\"completed\","
+        "\"content\":[{\"type\":\"output_text\",\"text\":\"ok\"}]}]}}\n\n",
+        "{\"type\":\"message\",\"role\":\"assistant\",\"id\":\"m\",\"stop_reason\":\"end_turn\",%s\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}",
+        "{\"id\":\"r\",%s\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"ok\"}}]}",
+        "{%s\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"ok\"}]}}]}"
+    };
+    static const char *const valid[] = {
+        "\"usage\":{\"input_tokens\":120,\"output_tokens\":30,\"total_tokens\":150,\"output_tokens_details\":{\"reasoning_tokens\":10}},",
+        "\"usage\":{\"input_tokens\":20,\"cache_creation_input_tokens\":30,\"cache_read_input_tokens\":70,\"output_tokens\":30},",
+        "\"usage\":{\"prompt_tokens\":120,\"completion_tokens\":30,\"total_tokens\":150},",
+        ("\"usageMetadata\":{\"promptTokenCount\":110,\"cachedContentTokenCount\":50,\"toolUsePromptTokenCount\":10,"
+         "\"candidatesTokenCount\":23,\"thoughtsTokenCount\":7,\"totalTokenCount\":150},")
+    };
+    static const char *const invalid[] = {
+        "\"usage\":{\"input_tokens\":22,\"input_tokens\":30,\"output_tokens\":1},",
+        "\"usage\":{\"input_tokens\":18446744073709551615,\"cache_read_input_tokens\":1,\"output_tokens\":0},",
+        "\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":-1},",
+        "\"usageMetadata\":{\"promptTokenCount\":19,\"candidatesTokenCount\":3,\"totalTokenCount\":20},"
+    };
+    const char *reports[] = {valid[protocol], invalid[protocol], ""};
+    size_t i;
+    for (i = 0; i < sizeof(reports) / sizeof(*reports); ++i) {
+        fixture_t f = fixture(protocol);
+        char reply[512];
+        mu_token_usage_t usage;
+        int n = snprintf(reply, sizeof(reply), wire[protocol], reports[i]);
+        CHECK(n > 0 && (size_t)n < sizeof(reply));
+        f.wire = reply;
+        run(&f, workspace, 1, 8, sizeof(r->bytes), r);
+        CHECK(r->result.finish == MU_COMPLETED && r->result.context.count == 2 && f.posts == 1);
+        usage = r->records[1].data.decision.usage;
+        if (i == 0) CHECK(usage.known && usage.input == 120 && usage.output == 30);
+        else CHECK(!usage.known && !usage.input && !usage.output);
+    }
+}
 static void common_contract(int protocol, const char *workspace, const char *path, run_t *r)
 {
     fixture_t f;
@@ -438,6 +479,7 @@ static void common_contract(int protocol, const char *workspace, const char *pat
     CHECK(r->result.stage == MU_HOST_STAGE_OBSERVER && !r->result.has_finish);
     CHECK(f.deliveries == 2 && f.posts == 1 && f.authorizations == 0 && f.outputs == 0);
     CHECK(r->result.context.count == 3 && r->result.pending.count == 0);
+    usage_contract(protocol, workspace, r);
     session_contract(protocol, workspace, r);
     context_projection(protocol, workspace, r);
     f = fixture(protocol); f.full_tools = 1;

@@ -39,6 +39,15 @@ typedef struct {
     mu_bytes_t parameters_schema; /**< Argument-value schema data; interpreted by the model adapter. */
 } mu_tool_spec_t;
 
+/** Optional provider accounting for one complete model response, not a
+ * budget, a billing record or a count of the next request. Zero-initialize
+ * when unavailable. Counts are never inferred from public text. */
+typedef struct {
+    size_t input; /**< Prompt tokens including reported cached input. */
+    size_t output; /**< Generated tokens including reported thinking. */
+    int known; /**< Nonzero only when both counts are available, even if zero. */
+} mu_token_usage_t;
+
 /** Normalized record variants; none contain provider-native identifiers. */
 typedef enum {
     MU_RECORD_USER,       /**< Task input retained by the host. */
@@ -60,6 +69,7 @@ typedef struct {
         struct {
             mu_decision_kind_t kind; /**< Control outcome reported by the model. */
             mu_bytes_t text;         /**< Answer, commentary or failure detail; may be empty. */
+            mu_token_usage_t usage;  /**< Per-response metadata; only committed decisions count toward a session. */
         } decision; /**< Used by MU_RECORD_DECISION. */
         mu_action_t action; /**< Proposed call for MU_RECORD_ACTION. */
         struct {
@@ -91,6 +101,7 @@ typedef struct {
     size_t request_id;       /**< Echo of the model request ID; Host does not repair a mismatch. */
     mu_decision_t decision;  /**< Complete, validated control result, including model failures. */
     mu_bytes_t text;         /**< Optional final answer, commentary, refusal or failure detail. */
+    mu_token_usage_t usage;  /**< Initialized per-response counts, copied by value; zero when unavailable. */
 } mu_model_output_t;
 
 /** Model lifecycle and decision preparation; every callback is required.

@@ -10,8 +10,9 @@
 typedef struct {
     char provider[32]; /**< Nonempty printable ASCII word, at most 31 bytes. */
     char model[128]; /**< Printable ASCII word; empty only before selection. */
-    size_t requests; /**< Positive per-run HTTP limit, at most 128. */
+    size_t requests; /**< Positive per-session HTTP limit, at most 128. */
     size_t steps; /**< Positive kernel request limit, at most 128. */
+    char effort[8]; /**< Native catalog level for this pair; empty means omit. */
 } mu_settings_t;
 /** Check an ID without accessing external state; empty strings are invalid.
  * @param text Non-NULL terminated text.
@@ -27,7 +28,8 @@ const char *mu_settings_directory(char path[MU_SETTINGS_PATH]);
  * The final directory must be owned by this UID with mode 0700; the file must be
  * a single-link, same-UID regular file with mode 0600. No directories or locks
  * are created. Missing path/file succeeds with present=0 and unchanged values.
- * Missing optional limits inherit the caller's initialized defaults. Other
+ * Missing optional limits inherit the caller's initialized defaults. Missing
+ * effort always means the provider default, never a previous selection. Other
  * errors leave settings unchanged, never silently substituting defaults.
  * @param directory Absolute path, no dot components, trailing slash or symlinks.
  * @param settings Non-NULL initialized defaults, replaced on successful load.

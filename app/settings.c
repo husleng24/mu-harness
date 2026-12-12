@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "settings.h"
+#include "catalog.h"
 #include "shared/json.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -98,7 +99,7 @@ static int decode(const char *text, size_t size, mu_settings_t *out)
     while ((key = yyjson_obj_iter_next(&iter)) != NULL) {
         const char *name = yyjson_get_str(key);
         if (strcmp(name, "version") && strcmp(name, "provider") && strcmp(name, "model") &&
-            strcmp(name, "requests") && strcmp(name, "steps")) goto done;
+            strcmp(name, "requests") && strcmp(name, "steps") && strcmp(name, "effort")) goto done;
     }
     value = yyjson_obj_get(root, "version");
     if (!yyjson_is_uint(value) || yyjson_get_uint(value) != 1) goto done;
@@ -107,6 +108,13 @@ static int decode(const char *text, size_t size, mu_settings_t *out)
     if (provider == NULL || model == NULL || !mu_settings_word(provider, sizeof(next.provider)) ||
         !mu_settings_word(model, sizeof(next.model))) goto done;
     strcpy(next.provider, provider); strcpy(next.model, model);
+    next.effort[0] = 0;
+    value = yyjson_obj_get(root, "effort");
+    if (value != NULL) {
+        const char *level = mu_json_string(value);
+        if (!level || !mu_settings_word(level, sizeof(next.effort)) || !mu_catalog_accepts(provider, model, level)) goto done;
+        strcpy(next.effort, level);
+    }
     value = yyjson_obj_get(root, "requests");
     if (value != NULL) {
         if (!yyjson_is_uint(value) || yyjson_get_uint(value) < 1 || yyjson_get_uint(value) > 128) goto done;
@@ -171,6 +179,7 @@ static int encode(const mu_settings_t *s, char text[MU_SETTINGS_BYTES], size_t *
     if (root == NULL || !yyjson_mut_obj_add_uint(doc, root, "version", 1) ||
         !yyjson_mut_obj_add_str(doc, root, "provider", s->provider) ||
         !yyjson_mut_obj_add_str(doc, root, "model", s->model) ||
+        (s->effort[0] && !yyjson_mut_obj_add_str(doc, root, "effort", s->effort)) ||
         !yyjson_mut_obj_add_uint(doc, root, "requests", s->requests) ||
         !yyjson_mut_obj_add_uint(doc, root, "steps", s->steps)) goto done;
     yyjson_mut_doc_set_root(doc, root);
@@ -189,6 +198,7 @@ const char *mu_settings_save(const char *path, const mu_settings_t *s)
     int directory, fd = -1, created = 0;
     struct stat st;
     if (!mu_settings_word(s->provider, sizeof(s->provider)) || !mu_settings_word(s->model, sizeof(s->model)) ||
+        (s->effort[0] && (!mu_settings_word(s->effort, sizeof(s->effort)) || !mu_catalog_accepts(s->provider, s->model, s->effort))) ||
         s->requests < 1 || s->requests > 128 || s->steps < 1 || s->steps > 128)
         return "Select a valid model and bounded limits before saving";
     if (!encode(s, text, &size)) return "Cannot encode bounded settings";

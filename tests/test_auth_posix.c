@@ -167,7 +167,7 @@ static void test_sync_failures(void)
 static void test_manual_and_cancel(void)
 {
     volatile sig_atomic_t flag = 0;
-    mu_auth_posix_t platform = { &flag, tmpfile(), tmpfile(), 0 };
+    mu_auth_posix_t platform = { &flag, tmpfile(), tmpfile(), 0, 0 };
     mu_auth_io_t io = mu_auth_posix_io(&platform);
     char output[256], response[8];
     size_t size;
@@ -198,7 +198,7 @@ static void test_terminal_echo(void)
     int master = posix_openpt(O_RDWR | O_NOCTTY), slave, status;
     struct termios before, during, after;
     volatile sig_atomic_t flag = 0;
-    mu_auth_posix_t platform = { &flag, NULL, tmpfile(), 0 };
+    mu_auth_posix_t platform = { &flag, NULL, tmpfile(), 0, 0 };
     mu_auth_io_t io = mu_auth_posix_io(&platform);
     const char line[] = "http://localhost:1455/auth/callback?code=synthetic&state=synthetic\n";
     char redirect[256];
@@ -248,7 +248,7 @@ static void test_blocked_notice(void)
     char bytes[4096] = {0};
     ssize_t count;
     volatile sig_atomic_t flag = 0;
-    mu_auth_posix_t platform = { &flag, NULL, NULL, 0 };
+    mu_auth_posix_t platform = { &flag, NULL, NULL, 0, 0 };
     mu_auth_io_t io = mu_auth_posix_io(&platform);
     CHECK(pipe(pipes) == 0);
     flags = fcntl(pipes[1], F_GETFL);
@@ -282,7 +282,7 @@ static void test_loopback(void)
     pid_t child;
     char redirect[256];
     volatile sig_atomic_t flag = 0;
-    mu_auth_posix_t platform = { &flag, fopen("/dev/null", "r"), tmpfile(), 0 };
+    mu_auth_posix_t platform = { &flag, fopen("/dev/null", "r"), tmpfile(), 0, 0 };
     mu_auth_io_t io = mu_auth_posix_io(&platform);
     CHECK(listener >= 0 && platform.input != NULL && platform.output != NULL);
     address.sin_family = AF_INET;

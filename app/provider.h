@@ -3,7 +3,7 @@
 #include "mu_adapter.h"
 #include <stdint.h>
 /** @file provider.h
- * @brief CLI-only assembly and credential ownership; not a second model interface.
+ * @brief CLI and TUI provider assembly and credential ownership; not a second model interface.
  */
 /** Build-time service metadata, independent of account/model availability. */
 typedef struct {
@@ -24,7 +24,7 @@ typedef struct {
     const char *instructions; /**< Application system policy, not authorization. */
     size_t requests; /**< Positive HTTP-attempt budget for this owner. */
     uint32_t max_tokens; /**< Zero selects 4096 for token-limited APIs; Gemini maps to maxOutputTokens. Codex requires zero. */
-    const char *reasoning_effort; /**< NULL preserves default; DeepSeek only: none, low, high or max. Borrowed until close; unsupported service/value fails before credentials or I/O. */
+    const char *reasoning_effort; /**< NULL preserves default. Borrowed until close; values outside mu_catalog_levels for the provider/model fail before credential access. */
 } mu_provider_options_t;
 /** Credential-free transport diagnostics; not task-success evidence. */
 typedef struct {

@@ -60,7 +60,7 @@ static void rejected(const char *directory, mu_settings_t *settings)
 int main(void)
 {
     char root[] = "/tmp/mu-settings-XXXXXX", directory[256], file[300], temporary[300], linkpath[300], resolved[MU_SETTINGS_PATH];
-    mu_settings_t settings = {"codex", "fixture", 10, 32}, loaded = {"codex", "", 4, 8};
+    mu_settings_t settings = {"codex", "fixture", 10, 32, ""}, loaded = {"codex", "", 4, 8, ""};
     int present, fd;
     size_t i;
     struct stat st;
@@ -73,7 +73,11 @@ int main(void)
         "{\"version\":1,\"provider\":\"codex\",\"model\":\"x\",\"steps\":129}",
         "{\"version\":1,\"provider\":\"codex\",\"model\":\"x\",\"steps\":1.5}",
         "{\"version\":1,\"provider\":\"codex\",\"model\":\"x\"} trailing",
-        "{\"version\":1,\"provider\":\"codex\",\"model\":\"two words\"}"
+        "{\"version\":1,\"provider\":\"codex\",\"model\":\"two words\"}",
+        "{\"version\":1,\"provider\":\"codex\",\"model\":\"gpt-5.5\",\"effort\":\"max\"}",
+        "{\"version\":1,\"provider\":\"codex\",\"model\":\"gpt-6-astra\",\"effort\":null}",
+        "{\"version\":1,\"provider\":\"deepseek\",\"model\":\"x\",\"effort\":\"high\",\"effort\":\"low\"}",
+        "{\"version\":1,\"provider\":\"deepseek\",\"model\":\"x\",\"effort\":\"\"}"
     };
     CHECK(mkdtemp(root) != NULL);
     CHECK(snprintf(directory, sizeof(directory), "%s/.mu", root) > 0);
@@ -91,10 +95,17 @@ int main(void)
     CHECK(stat(file, &st) == 0 && (st.st_mode & 0777) == 0600);
     CHECK(mu_settings_load(directory, &loaded, &present) == NULL && present);
     CHECK(strcmp(loaded.model, "fixture") == 0 && loaded.requests == 10 && loaded.steps == 32);
+    strcpy(settings.effort, "high");
+    CHECK(mu_settings_save(directory, &settings) != NULL);
+    strcpy(settings.model, "gpt-6-astra");
+    CHECK(mu_settings_save(directory, &settings) == NULL);
+    CHECK(mu_settings_load(directory, &loaded, &present) == NULL && !strcmp(loaded.effort, "high"));
+    settings.effort[0] = 0;
     short_io = 1;
     strcpy(settings.model, "a\"b\\c");
     CHECK(mu_settings_save(directory, &settings) == NULL);
     CHECK(mu_settings_load(directory, &loaded, &present) == NULL && strcmp(settings.model, loaded.model) == 0);
+    CHECK(!loaded.effort[0]);
     short_io = 0;
     for (i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
         put(file, invalid[i], strlen(invalid[i])); rejected(directory, &loaded);

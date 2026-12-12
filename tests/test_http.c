@@ -323,13 +323,13 @@ static void reasoning_selection(void)
     reset(); CHECK(unsetenv("MU_DEEPSEEK_API_KEY") == 0);
     for (i = 0; i < sizeof(others) / sizeof(others[0]); ++i) {
         options.name = others[i];
-        CHECK(mu_provider_open(&options, &adapter, &error) == NULL && strstr(error, "DeepSeek only") != NULL);
+        CHECK(mu_provider_open(&options, &adapter, &error) == NULL && strstr(error, "Unsupported --reasoning-effort") != NULL);
         CHECK(adapter.open == NULL && spy.performs == 0);
     }
     options.name = "deepseek";
     for (i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
         options.reasoning_effort = bad[i];
-        CHECK(mu_provider_open(&options, &adapter, &error) == NULL && strstr(error, "DeepSeek only") != NULL);
+        CHECK(mu_provider_open(&options, &adapter, &error) == NULL && strstr(error, "Unsupported --reasoning-effort") != NULL);
         CHECK(adapter.open == NULL && spy.performs == 0);
     }
 #ifdef MU_WITH_DEEPSEEK

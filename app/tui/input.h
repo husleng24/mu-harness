@@ -5,10 +5,12 @@
 /** @file input.h
  * @brief Bounded VT/UTF-8 decoder, with no I/O or application command policy.
  */
-/** Decoded event category; paste delimiters remain explicit events. */
+/** Event category; paste delimiters remain explicit. IDLE is emitted only by
+ * the terminal after a quiet poll with no pending bytes, never by the decoder. */
 typedef enum {
-    MU_KEY_NONE, MU_KEY_TEXT, MU_KEY_ENTER, MU_KEY_ESCAPE, MU_KEY_BACKSPACE,
-    MU_KEY_DELETE, MU_KEY_LEFT, MU_KEY_RIGHT, MU_KEY_HOME, MU_KEY_END,
+    MU_KEY_NONE, MU_KEY_IDLE, MU_KEY_TEXT, MU_KEY_ENTER, MU_KEY_ESCAPE, MU_KEY_BACKSPACE,
+    MU_KEY_DELETE, MU_KEY_LEFT, MU_KEY_RIGHT, MU_KEY_UP, MU_KEY_DOWN,
+    MU_KEY_HOME, MU_KEY_END, MU_KEY_START, MU_KEY_FINISH, MU_KEY_WORD_LEFT, MU_KEY_WORD_RIGHT,
     MU_KEY_PAGE_UP, MU_KEY_PAGE_DOWN, MU_KEY_RESIZE, MU_KEY_PASTE_BEGIN,
     MU_KEY_PASTE_END, MU_KEY_ERROR
 } mu_tui_key_t;

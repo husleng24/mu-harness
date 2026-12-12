@@ -201,7 +201,7 @@ static int capacity_prepare(void *state, const mu_context_t *context, const mu_t
         CHECK(contains(last->data.observation.output, "bounded"));
     }
     ++f->prepared;
-    *output = (mu_model_output_t){request->id, {MU_DECISION_ACTIONS, &f->action, 1}, {f->text, f->text_size}};
+    *output = (mu_model_output_t){request->id, {MU_DECISION_ACTIONS, &f->action, 1}, {f->text, f->text_size}, {0}};
     return 0;
 }
 static int capacity_close(void *state) { (void)state; return 0; }
@@ -303,7 +303,7 @@ static void test_native_worker(const char *workspace)
     for (i = 0; i < 2; ++i) {
         size_t posts = 0;
         const char *error;
-        mu_codex_config_t native = {"fixture", mu_task_policy(), &posts, native_post};
+        mu_codex_config_t native = {"fixture", mu_task_policy(), &posts, native_post, NULL};
         mu_model_adapter_t model = mu_codex_model(&native);
         mu_tui_worker_t *worker;
         int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
@@ -373,7 +373,9 @@ static void test_editor(void)
     CHECK(mu_tui_text(display, 1, &used, (mu_bytes_t){NULL, 0}) && used == 0 && display[0] == 0);
     CHECK(mu_tui_editor_set(e, "你好\nC"));
     CHECK(e->length == 4 && e->bytes == 8);
-    e->cursor = 1; mu_tui_editor_delete(e, 1);
+    CHECK(mu_tui_editor_key(e, (mu_tui_input_t){MU_KEY_START, 0}));
+    CHECK(mu_tui_editor_key(e, (mu_tui_input_t){MU_KEY_RIGHT, 0}));
+    mu_tui_editor_delete(e, 1);
     CHECK(mu_tui_editor_utf8(e, encoded) && strcmp(encoded, "好\nC") == 0);
     CHECK(!mu_tui_editor_insert(e, L"\033", 1));
     CHECK(!mu_tui_editor_set(e, "\xff") && e->bytes == 5);

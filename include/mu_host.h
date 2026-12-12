@@ -158,6 +158,9 @@ typedef struct {
  * Does not open adapters or write storage; descriptor/storage validity is checked
  * before each run, as for mu_host_run. Model configuration stays immutable/live
  * until close, even between Runs. Storage must not alias the owner or descriptors.
+ * @param[in,out] session Stationary, zero-initialized owner for the new session.
+ * @param[in] model Descriptor copied by value; its configuration is borrowed until successful close.
+ * @param[in] storage Descriptor copied by value; its backing areas remain caller-owned and exclusive.
  * @return MU_OK; MU_INVALID_ARGUMENT for NULL pointers; MU_INVALID_STATE if live.
  * Failure leaves owner and storage unchanged.
  */
@@ -175,16 +178,23 @@ mu_result_t mu_host_session_init(mu_host_session_t *session, const mu_model_adap
  * tool close still returns unclosed_tool, which the caller must explicitly close
  * before releasing its configuration or session storage. Result/view borrows
  * expire on the next admitted Run or session close. All other run rules apply.
+ * @param[in,out] session Ready owner with unchanged model configuration and backing storage.
+ * @param[in] config Limits and policy callbacks borrowed for this synchronous Run only.
+ * @param[in] tools Per-Run descriptor; keep its configuration alive through successful tool cleanup.
+ * @param[in] task Borrowed USER bytes, copied before dispatch; an empty span is valid.
+ * @param[out] result Non-NULL result destination, written only on MU_OK.
  * @return mu_host_run API outcomes; MU_INVALID_STATE for an uninitialized/frozen
  * owner or exhausted Run identities. MU_OK is not proof of task success.
  */
 mu_result_t mu_host_session_run(mu_host_session_t *session, const mu_host_config_t *config,
     const mu_tool_adapter_t *tools, mu_bytes_t task, mu_host_result_t *result);
 /** Query only between synchronous operations; no state inference is required.
+ * @param[in] session Owner to query, or NULL. Does not check provider access or remaining quota.
  * @return Nonzero if a new Run can be admitted; zero for NULL/closed/frozen owners.
  */
 int mu_host_session_ready(const mu_host_session_t *session);
 /** Borrow committed records only between Runs, never concurrently with run.
+ * @param[in] session Idle owner, including a frozen session, or NULL.
  * @return Empty for NULL/closed owners. Payloads borrow caller storage; view
  * expires on the next admitted Run or close. Pending diagnostics are excluded.
  */
@@ -192,6 +202,7 @@ mu_context_t mu_host_session_context(const mu_host_session_t *session);
 /** Close the model once; no execution is retried. NULL/closed owners succeed.
  * Nonzero retains the entire owner and configuration for explicit cleanup only;
  * no further Runs are allowed. Caller storage is never freed or cleared.
+ * @param[in,out] session Idle owner to release, or NULL. Success ends the configuration borrow.
  * @return Zero after release, nonzero on model cleanup failure.
  */
 int mu_host_session_close(mu_host_session_t *session);
