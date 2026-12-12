@@ -1,5 +1,6 @@
 #include "codex.h"
 #include "shared/json.h"
+#include "shared/projection.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +16,7 @@ typedef struct {
     char history[2][MU_CODEX_JSON_CAP + 1u];
     unsigned current;
     size_t index, next_index, model_id, next_model_id, calls, next_calls;
+    size_t generation, next_generation;
     char call_ids[MU_CODEX_ACTIONS][ID_CAP], next_ids[MU_CODEX_ACTIONS][ID_CAP];
     char wire[MU_CODEX_WIRE_CAP], request[MU_CODEX_JSON_CAP + 1u];
     unsigned char output[MU_CODEX_OUTPUT_CAP];
@@ -101,19 +103,28 @@ static int message(yyjson_mut_doc *doc, yyjson_mut_val *input, const char *role,
         add(doc, item, "content", yyjson_mut_strncpy(doc, span.size ? (const char *)span.data : "", span.size)) &&
         yyjson_mut_arr_append(input, item);
 }
-static int build_input(codex_t *s, writer_t *w, yyjson_mut_val **input, const mu_context_t *context)
+static int build_input(codex_t *s, writer_t *w, yyjson_mut_val **input, const mu_model_input_t *model_input)
 {
+    const mu_context_t *context = model_input->context;
+    int rebuild = mu_projection_transition(model_input, s->generation);
     mu_json_t old = {0};
     size_t i, seen = 0;
     int ok = 0;
     yyjson_mut_doc *doc = w->doc;
-    if (s->index > context->count) return 0;
-    if (s->index == 0) {
+    if (rebuild < 0 || (!rebuild && s->index > context->count)) return 0;
+    if (s->index == 0 || rebuild) {
         mu_bytes_t policy = { (const unsigned char *)s->config->instructions, strlen(s->config->instructions) };
         *input = yyjson_mut_arr(doc);
-        if (*input == NULL || context->count != 1 || context->records[0].kind != MU_RECORD_USER ||
+        if (*input == NULL || (!rebuild && context->count != 1) ||
             !message(doc, *input, "developer", policy) ||
             !message(doc, *input, "user", context->records[0].data.user)) return 0;
+        if (rebuild) {
+            char *evidence = mu_projection_text(doc, &w->allocator, model_input);
+            mu_bytes_t bytes;
+            if (!evidence) return 0;
+            bytes = (mu_bytes_t){ (const unsigned char *)evidence, strlen(evidence) };
+            if (!message(doc, *input, "user", bytes)) return 0;
+        }
         return 1;
     }
     if (!mu_json_read(&old, s->history[s->current], strlen(s->history[s->current]), MU_CODEX_JSON_CAP)) goto done;
@@ -381,11 +392,12 @@ static int open_model(void *configuration, void **state)
     *state = s;
     return 0;
 }
-static int prepare(void *state, const mu_context_t *context, const mu_tool_spec_t *tools,
+static int prepare(void *state, const mu_model_input_t *model_input, const mu_tool_spec_t *tools,
                    size_t tool_count, const mu_request_t *request, const mu_cancel_t *cancel,
                    mu_model_output_t *out)
 {
     codex_t *s = state;
+    const mu_context_t *context = model_input->context;
     writer_t w = {0};
     mu_json_t terminal = {0};
     yyjson_mut_val *input = NULL;
@@ -397,7 +409,7 @@ static int prepare(void *state, const mu_context_t *context, const mu_tool_spec_
     out->request_id = request->id;
     s->prepared = 0;
     if (stopped(cancel)) return failure(s, out, "Codex request cancelled before transmission");
-    if (!writer_open(&w) || !build_input(s, &w, &input, context) || !build_request(s, &w, input, tools, tool_count)) goto done;
+    if (!writer_open(&w) || !build_input(s, &w, &input, model_input) || !build_request(s, &w, input, tools, tool_count)) goto done;
     io = s->config->post(s->config->transport, s->request, cancel, s->wire, sizeof(s->wire), &size, &status);
     error = "Codex transport failed (no automatic retry)";
     if (io != MU_HTTP_OK) {
@@ -414,6 +426,7 @@ static int prepare(void *state, const mu_context_t *context, const mu_tool_spec_
     error = "Codex output incomplete, unsupported, ambiguous or beyond output/history capacity";
     if (!parse_output(s, &w, input, yyjson_obj_get(yyjson_doc_get_root(terminal.doc), "response"), out)) goto done;
     if (context->count > (size_t)-1 - 1 - out->decision.count) goto done;
+    s->next_generation = model_input->generation;
     s->next_index = context->count + 1 + out->decision.count;
     s->next_model_id = request->id;
     s->prepared = 1;
@@ -427,6 +440,7 @@ static int commit(void *state)
 {
     codex_t *s = state;
     if (s->prepared) {
+        s->generation = s->next_generation;
         s->current = 1u - s->current;
         s->index = s->next_index;
         s->model_id = s->next_model_id;

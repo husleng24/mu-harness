@@ -38,11 +38,13 @@ static mu_posix_result_t usage(void)
 #ifdef MU_WITH_RUN
                "  mu run [--provider codex|anthropic|kimi|glm|deepseek|doubao|gemini] --model ID --workspace /directory --allow-read\n"
                "         [--allow-write] [--allow-exec] [--command-timeout-ms N (default 120000)]\n"
-               "         [--requests N] [--steps N] [--max-tokens N (not Codex)]\n"
+               "         --requests N [--steps N] [--max-tokens N (not Codex)]\n"
+               "         [--memory keep|window|summary] [--memory-trigger-groups N --memory-keep-groups N]\n"
                "         [--reasoning-effort none|low|high|max (DeepSeek only)] -- TASK\n"
                "Write/exec flags enable per-action terminal confirmation, never automatic approval. Noninteractive actions are denied.\n"
                "--allow-read includes loading/sending workspace-root AGENTS.md at task start (up to 16384 bytes); no parent/nested discovery.\n"
                "Omitted --provider selects codex; unavailable providers fail without fallback.\n"
+               "--requests is required and shared by main/summary tasks; no retries. Memory is volatile; non-keep modes require trigger > keep >= 0.\n"
                "API keys: MU_KIMI_API_KEY, MU_GLM_API_KEY, MU_DEEPSEEK_API_KEY, MU_DOUBAO_API_KEY, MU_GEMINI_API_KEY.\n"
 #endif
 #ifdef MU_WITH_AUTH

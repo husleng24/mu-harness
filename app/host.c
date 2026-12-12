@@ -1,4 +1,5 @@
 #include "mu_host.h"
+#include "mu_memory.h"
 
 #include <string.h>
 
@@ -14,6 +15,27 @@ typedef struct {
     size_t staged_records;
     size_t staged_bytes;
 } history_t;
+
+/* Only the model boundary can escape the driver. Requests and ownership survive
+ * there, but no callback preparation or tool-input borrow remains outstanding.
+ * Public byte storage is accessed by memcpy, never by an aligned struct cast.
+ */
+typedef struct {
+    const mu_host_config_t *config;
+    const mu_model_adapter_t *model;
+    const mu_tool_adapter_t *tools;
+    history_t history;
+    mu_host_result_t result;
+    mu_request_t request;
+    void *model_state;
+    void *tool_state;
+    int pending_model;
+    mu_host_context_t active_context;
+    mu_host_context_t candidate_context;
+    int has_candidate;
+    int busy;
+    int stopped;
+} host_state_t;
 
 static int span_valid(mu_bytes_t span)
 {
@@ -147,10 +169,10 @@ static mu_result_t validate_inputs(const mu_host_config_t *config,
                                   const mu_model_adapter_t *model,
                                   const mu_tool_adapter_t *tools,
                                   const mu_host_storage_t *storage,
-                                  mu_bytes_t task, mu_host_result_t *result)
+                                  mu_bytes_t task)
 {
     size_t i;
-    if (config == NULL || model == NULL || tools == NULL || storage == NULL || result == NULL)
+    if (config == NULL || model == NULL || tools == NULL || storage == NULL)
         return MU_INVALID_ARGUMENT;
     if (!span_valid(task) || storage->kernel == NULL ||
         (storage->record_capacity != 0 && storage->records == NULL) ||
@@ -172,64 +194,94 @@ static mu_result_t validate_inputs(const mu_host_config_t *config,
     return MU_OK;
 }
 
-mu_result_t mu_host_run(const mu_host_config_t *config,
-                        const mu_model_adapter_t *model,
-                        const mu_tool_adapter_t *tools,
-                        const mu_host_storage_t *storage,
-                        mu_bytes_t task, mu_host_result_t *result)
+static void configure_run(host_state_t *host, const mu_host_config_t *config,
+                          const mu_model_adapter_t *model, const mu_tool_adapter_t *tools,
+                          const mu_host_storage_t *storage)
 {
-    history_t history = {0};
-    mu_host_result_t out = {0};
+    *host = (host_state_t){0};
+    host->config = config;
+    host->model = model;
+    host->tools = tools;
+    host->history.storage = storage;
+    host->result.kind = MU_HOST_FAILURE;
+    host->result.stage = MU_HOST_STAGE_KERNEL;
+    host->active_context.first_record = 1;
+}
+
+static void initialize_run(host_state_t *host, mu_bytes_t task)
+{
+    history_t *history = &host->history;
+    mu_host_result_t *out = &host->result;
+    const mu_host_storage_t *storage = history->storage;
+    mu_event_t event = {0};
+    mu_result_t rc = mu_init(storage->kernel, storage->kernel_size, &host->config->kernel);
+    if (rc != MU_OK) { fail(out, MU_HOST_INITIALIZATION, rc); return; }
+    out->stage = MU_HOST_STAGE_TASK;
+    if (!reserve(history, 1, task.size)) { fail(out, MU_HOST_CAPACITY, MU_OK); return; }
+    new_record(history, MU_RECORD_USER, 0)->data.user = copy_span(history, task);
+    out->pending = pending(history);
+    event.kind = MU_USER_INPUT;
+    rc = mu_feed(storage->kernel, storage->kernel_size, &event);
+    if (rc != MU_OK) { fail(out, MU_HOST_KERNEL_REJECTED, rc); return; }
+    publish(history);
+    out->pending = pending(history);
+    out->stage = MU_HOST_STAGE_MODEL;
+    if (host->model->open(host->model->configuration, &host->model_state) != 0 || host->model_state == NULL) {
+        fail(out, MU_HOST_INITIALIZATION, MU_OK); return;
+    }
+    out->stage = MU_HOST_STAGE_TOOL;
+    if (host->tools->open(host->tools->configuration, &host->tool_state) != 0 || host->tool_state == NULL)
+        fail(out, MU_HOST_INITIALIZATION, MU_OK);
+}
+
+static void finish_run(host_state_t *host, int model_prepared)
+{
+    mu_host_result_t *out = &host->result;
+    /* Cleanup never drives the kernel. Transfer failed owners once, retaining
+     * the primary error even when later close calls also fail.
+     */
+    if (out->error == MU_HOST_NO_ERROR) out->stage = MU_HOST_STAGE_CLEANUP;
+    if (model_prepared) host->model->discard(host->model_state);
+    if (host->tool_state != NULL && host->tools->close(host->tool_state) != 0) {
+        out->unclosed_tool = host->tool_state;
+        fail(out, MU_HOST_CLEANUP, MU_OK);
+    }
+    if (host->model_state != NULL && host->model->close(host->model_state) != 0) {
+        out->unclosed_model = host->model_state;
+        fail(out, MU_HOST_CLEANUP, MU_OK);
+    }
+    host->tool_state = NULL;
+    host->model_state = NULL;
+    out->context.records = host->history.storage->records;
+    out->context.count = host->history.records;
+    host->stopped = 1;
+    host->pending_model = 0;
+}
+
+static void drive_run(host_state_t *host, mu_host_event_t *progress)
+{
+    const mu_host_config_t *config = host->config;
+    const mu_model_adapter_t *model = host->model;
+    const mu_tool_adapter_t *tools = host->tools;
+    const mu_host_storage_t *storage = host->history.storage;
+    history_t history = host->history;
+    mu_host_result_t out = host->result;
     mu_context_t context;
-    mu_request_t request;
+    mu_request_t request = host->request;
     mu_event_t event = {0};
     mu_result_t rc;
-    void *model_state = NULL;
-    void *tool_state = NULL;
+    void *model_state = host->model_state;
+    void *tool_state = host->tool_state;
+    int resume_model = host->pending_model;
     int model_prepared = 0;
     int callback_rc;
     const unsigned char invalid[] = "invalid tool or arguments";
     const unsigned char denied[] = "permission denied";
     size_t tool_reservation;
 
-    rc = validate_inputs(config, model, tools, storage, task, result);
-    if (rc != MU_OK) return rc;
-    history.storage = storage;
-    out.kind = MU_HOST_FAILURE;
-    out.stage = MU_HOST_STAGE_KERNEL;
-    rc = mu_init(storage->kernel, storage->kernel_size, &config->kernel);
-    if (rc != MU_OK) {
-        fail(&out, MU_HOST_INITIALIZATION, rc);
-        goto cleanup;
-    }
-    out.stage = MU_HOST_STAGE_TASK;
-    if (!reserve(&history, 1, task.size)) {
-        fail(&out, MU_HOST_CAPACITY, MU_OK);
-        goto cleanup;
-    }
-    new_record(&history, MU_RECORD_USER, 0)->data.user = copy_span(&history, task);
-    out.pending = pending(&history);
-    event.kind = MU_USER_INPUT;
-    rc = mu_feed(storage->kernel, storage->kernel_size, &event);
-    if (rc != MU_OK) {
-        fail(&out, MU_HOST_KERNEL_REJECTED, rc);
-        goto cleanup;
-    }
-    publish(&history);
-    out.pending = pending(&history);
-    out.stage = MU_HOST_STAGE_MODEL;
-    if (model->open(model->configuration, &model_state) != 0 || model_state == NULL) {
-        fail(&out, MU_HOST_INITIALIZATION, MU_OK);
-        goto cleanup;
-    }
-    out.stage = MU_HOST_STAGE_TOOL;
-    if (tools->open(tools->configuration, &tool_state) != 0 || tool_state == NULL) {
-        fail(&out, MU_HOST_INITIALIZATION, MU_OK);
-        goto cleanup;
-    }
-    /* Built-in rejection text also needs reserved space, even for tools declaring
-     * zero output. This bound derives from the actual diagnostic literals.
-     */
+    host->pending_model = 0;
+    if (out.error != MU_HOST_NO_ERROR) goto cleanup;
+    /* Rejection observations also need space when a tool declares no output. */
     tool_reservation = tools->max_output_bytes;
     if (tool_reservation < sizeof(invalid) - 1) tool_reservation = sizeof(invalid) - 1;
     if (tool_reservation < sizeof(denied) - 1) tool_reservation = sizeof(denied) - 1;
@@ -242,23 +294,45 @@ mu_result_t mu_host_run(const mu_host_config_t *config,
                 fail(&out, MU_HOST_KERNEL_REJECTED, rc);
                 break;
             }
+            resume_model = 0;
         }
-        rc = mu_next(storage->kernel, storage->kernel_size, &request);
-        if (rc != MU_OK) {
-            fail(&out, MU_HOST_KERNEL_REJECTED, rc);
-            break;
+        if (!resume_model) {
+            rc = mu_next(storage->kernel, storage->kernel_size, &request);
+            if (rc != MU_OK) {
+                fail(&out, MU_HOST_KERNEL_REJECTED, rc);
+                break;
+            }
+            if (request.kind == MU_FINISH) {
+                out.has_finish = 1;
+                out.finish = request.data.finish;
+                out.kind = MU_HOST_KERNEL_FINISH;
+                break;
+            }
+            out.request_id = request.id;
+            out.tool_executed = 0;
+            if (request.kind == MU_MODEL_REQUEST) {
+                /* The kernel already owns this request's wait and step count.
+                 * Resume it directly, never retrieve it again. Nothing yields
+                 * inside an action batch or the acceptance/publication segment.
+                 */
+                host->request = request;
+                host->pending_model = 1;
+                host->history = history;
+                host->result = out;
+                progress->kind = MU_HOST_MODEL_BOUNDARY;
+                progress->data.model.request_id = request.id;
+                progress->data.model.context = (mu_context_t){ storage->records, history.records };
+                progress->data.model.generation = out.context_generation;
+                progress->data.model.first_record = host->active_context.first_record;
+                return;
+            }
         }
-        if (request.kind == MU_FINISH) {
-            out.has_finish = 1;
-            out.finish = request.data.finish;
-            out.kind = MU_HOST_KERNEL_FINISH;
-            break;
-        }
-        out.request_id = request.id;
-        out.tool_executed = 0;
+        resume_model = 0;
         event = (mu_event_t){0};
         if (request.kind == MU_MODEL_REQUEST) {
             mu_model_output_t output = {0};
+            mu_model_input_t input = {0};
+            const mu_host_context_t *selection = host->has_candidate ? &host->candidate_context : &host->active_context;
             out.stage = MU_HOST_STAGE_MODEL;
             if (!reserve(&history, model->max_actions + 1, model->max_bytes)) {
                 fail(&out, MU_HOST_CAPACITY, MU_OK);
@@ -266,11 +340,26 @@ mu_result_t mu_host_run(const mu_host_config_t *config,
             }
             context.records = storage->records;
             context.count = history.records;
+            if (selection->records != NULL) {
+                size_t count = 1 + history.records - selection->first_record;
+                if (count > selection->record_capacity) {
+                    fail(&out, MU_HOST_CAPACITY, MU_OK); break;
+                }
+                selection->records[0] = storage->records[0];
+                if (count > 1) memcpy(selection->records + 1, storage->records + selection->first_record,
+                                      (count - 1) * sizeof(*selection->records));
+                context = (mu_context_t){ selection->records, count };
+            }
+            input.context = &context;
+            input.generation = out.context_generation + (host->has_candidate ? 1u : 0u);
+            input.source_revision = history.records;
+            input.first_record = selection->first_record;
+            input.summary = selection->summary;
             /* A failed prepare may still own partial private resources. Arm
              * discard before entering the callback, not only after its success.
              */
             model_prepared = 1;
-            callback_rc = model->prepare(model_state, &context, tools->tools,
+            callback_rc = model->prepare(model_state, &input, tools->tools,
                                          tools->tool_count, &request, &config->cancel, &output);
             if (cancelled(&config->cancel)) {
                 model->discard(model_state);
@@ -302,6 +391,11 @@ mu_result_t mu_host_run(const mu_host_config_t *config,
                 break;
             }
             model_prepared = 0;
+            if (host->has_candidate && output.decision.kind != MU_DECISION_FAILURE) {
+                host->active_context = host->candidate_context;
+                ++out.context_generation;
+            }
+            host->has_candidate = 0;
             publish(&history);
             out.pending = pending(&history);
         } else {
@@ -366,21 +460,135 @@ mu_result_t mu_host_run(const mu_host_config_t *config,
     }
 
 cleanup:
-    /* Do not drive the kernel here. Keep the primary failure, and expose any
-     * later cleanup failure through retained handles instead of hiding either.
+    host->history = history;
+    host->result = out;
+    finish_run(host, model_prepared);
+    progress->kind = MU_HOST_STOPPED;
+    progress->data.result = host->result;
+}
+
+size_t mu_host_state_size(void)
+{
+    return sizeof(host_state_t);
+}
+
+mu_result_t mu_host_start(void *state, size_t state_size,
+                          const mu_host_config_t *config,
+                          const mu_model_adapter_t *model,
+                          const mu_tool_adapter_t *tools,
+                          const mu_host_storage_t *storage, mu_bytes_t task)
+{
+    host_state_t host;
+    mu_result_t rc;
+    if (state == NULL) return MU_INVALID_ARGUMENT;
+    if (state_size < sizeof(host)) return MU_STORAGE_TOO_SMALL;
+    rc = validate_inputs(config, model, tools, storage, task);
+    if (rc != MU_OK) return rc;
+    configure_run(&host, config, model, tools, storage);
+    /* Publish the busy marker before open callbacks. Callback reentry must not
+     * observe an apparently idle state and execute or release its resources.
      */
-    if (out.error == MU_HOST_NO_ERROR) out.stage = MU_HOST_STAGE_CLEANUP;
-    if (model_prepared) model->discard(model_state);
-    if (tool_state != NULL && tools->close(tool_state) != 0) {
-        out.unclosed_tool = tool_state;
-        fail(&out, MU_HOST_CLEANUP, MU_OK);
+    host.busy = 1;
+    memcpy(state, &host, sizeof(host));
+    initialize_run(&host, task);
+    host.busy = 0;
+    memcpy(state, &host, sizeof(host));
+    return MU_OK;
+}
+
+static mu_result_t enter_state(void *state, size_t state_size, host_state_t *host)
+{
+    if (state == NULL) return MU_INVALID_ARGUMENT;
+    if (state_size < sizeof(*host)) return MU_STORAGE_TOO_SMALL;
+    memcpy(host, state, sizeof(*host));
+    if (host->busy || host->stopped) return MU_INVALID_STATE;
+    host->busy = 1;
+    memcpy(state, host, sizeof(*host));
+    return MU_OK;
+}
+
+mu_result_t mu_host_advance(void *state, size_t state_size, mu_host_event_t *event)
+{
+    host_state_t host;
+    mu_host_event_t progress = {0};
+    mu_result_t rc;
+    if (event == NULL) return MU_INVALID_ARGUMENT;
+    rc = enter_state(state, state_size, &host);
+    if (rc != MU_OK) return rc;
+    drive_run(&host, &progress);
+    host.busy = 0;
+    memcpy(state, &host, sizeof(host));
+    if (progress.kind == MU_HOST_MODEL_BOUNDARY) progress.data.model.instance = state;
+    *event = progress;
+    return MU_OK;
+}
+
+mu_result_t mu_host_set_context(void *state, size_t state_size, const mu_host_context_t *context)
+{
+    host_state_t host;
+    mu_context_t source;
+    mu_result_t rc;
+    size_t groups;
+    if (!state || !context) return MU_INVALID_ARGUMENT;
+    if (state_size < sizeof(host)) return MU_STORAGE_TOO_SMALL;
+    memcpy(&host, state, sizeof(host));
+    if (host.busy || host.stopped || !host.pending_model || host.has_candidate ||
+        context->source.instance != state || context->source.request_id != host.request.id ||
+        context->source.generation != host.result.context_generation ||
+        context->source.first_record != host.active_context.first_record ||
+        context->source.context.records != host.history.storage->records ||
+        context->source.context.count != host.history.records) return MU_INVALID_STATE;
+    source = (mu_context_t){ host.history.storage->records, host.history.records };
+    rc = mu_memory_check(&source, context->first_record, &groups);
+    if (rc != MU_OK) return rc;
+    if (!span_valid(context->summary) || !context->records) return MU_INVALID_ARGUMENT;
+    if (host.result.context_generation == (size_t)-1 ||
+        context->record_capacity > (size_t)-1 / sizeof(*context->records)) return MU_SIZE_OVERFLOW;
+    if (context->record_capacity < 1 + host.history.records - context->first_record) return MU_STORAGE_TOO_SMALL;
+    host.candidate_context = *context;
+    host.has_candidate = 1;
+    memcpy(state, &host, sizeof(host));
+    return MU_OK;
+}
+
+mu_result_t mu_host_abort(void *state, size_t state_size, mu_host_result_t *result)
+{
+    host_state_t host;
+    mu_result_t rc;
+    if (result == NULL) return MU_INVALID_ARGUMENT;
+    rc = enter_state(state, state_size, &host);
+    if (rc != MU_OK) return rc;
+    if (host.result.error == MU_HOST_NO_ERROR) {
+        host.result.stage = MU_HOST_STAGE_CALLER;
+        fail(&host.result, MU_HOST_ABORTED, MU_OK);
     }
-    if (model_state != NULL && model->close(model_state) != 0) {
-        out.unclosed_model = model_state;
-        fail(&out, MU_HOST_CLEANUP, MU_OK);
-    }
-    out.context.records = storage->records;
-    out.context.count = history.records;
-    *result = out;
+    finish_run(&host, 0);
+    host.busy = 0;
+    memcpy(state, &host, sizeof(host));
+    *result = host.result;
+    return MU_OK;
+}
+
+mu_result_t mu_host_run(const mu_host_config_t *config,
+                        const mu_model_adapter_t *model,
+                        const mu_tool_adapter_t *tools,
+                        const mu_host_storage_t *storage,
+                        mu_bytes_t task, mu_host_result_t *result)
+{
+    host_state_t host;
+    mu_host_event_t progress = {0};
+    mu_result_t rc;
+    if (result == NULL) return MU_INVALID_ARGUMENT;
+    rc = validate_inputs(config, model, tools, storage, task);
+    if (rc != MU_OK) return rc;
+    configure_run(&host, config, model, tools, storage);
+    initialize_run(&host, task);
+    /* The convenience API automatically accepts identity boundaries. Model and
+     * tool execution, cancellation and cleanup stay in the same shared engine.
+     */
+    do {
+        drive_run(&host, &progress);
+    } while (progress.kind == MU_HOST_MODEL_BOUNDARY);
+    *result = progress.data.result;
     return MU_OK;
 }

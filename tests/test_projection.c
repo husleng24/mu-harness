@@ -1,0 +1,176 @@
+#include "models/codex/codex.h"
+#include "models/anthropic/anthropic.h"
+#include "models/protocols/chat_completions/chat.h"
+#include "models/gemini/gemini.h"
+#include "shared/json.h"
+#include "check.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct {
+    int protocol, mode, fail;
+    size_t posts;
+    mu_codex_config_t codex;
+    mu_anthropic_config_t anthropic;
+    mu_chat_config_t chat;
+    mu_gemini_config_t gemini;
+} fixture_t;
+static mu_bytes_t bytes(const char *s) { return (mu_bytes_t){(const unsigned char *)s, strlen(s)}; }
+static mu_http_result_t post(void *configuration, const char *body, const mu_cancel_t *cancel,
+    char *response, size_t capacity, size_t *size, long *status)
+{
+    fixture_t *f = configuration;
+    const char *tag = f->mode == 0 ? "OLD" : f->mode == 3 ? "THIRD" : "NEW";
+    mu_json_t json = {0};
+    yyjson_val *root, *messages;
+    int length = 0;
+    (void)cancel;
+    CHECK(mu_json_read(&json, body, strlen(body), 262144)); root = yyjson_doc_get_root(json.doc);
+    CHECK(strstr(body, "ORIGINAL_TASK") != NULL && strstr(body, "POLICY_ONLY") != NULL);
+    messages = yyjson_obj_get(root, f->protocol == 0 ? "input" : f->protocol == 3 ? "contents" : "messages");
+    if (f->mode == 1 || f->mode == 4) {
+        mu_json_t evidence = {0};
+        size_t policy_count = f->protocol == 0 || f->protocol == 2 ? 1u : 0u;
+        yyjson_val *message = yyjson_arr_get(messages, policy_count + 1);
+        yyjson_val *content = yyjson_obj_get(message, f->protocol == 3 ? "parts" : "content");
+        const char *text = f->protocol == 3 ? mu_json_string(yyjson_obj_get(yyjson_arr_get(content, 0), "text")) : mu_json_string(content);
+        CHECK(yyjson_arr_size(messages) == policy_count + 2);
+        CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_arr_get(messages, policy_count), "role"), "user"));
+        CHECK(yyjson_equals_str(yyjson_obj_get(message, "role"), "user"));
+        CHECK(text && mu_json_read(&evidence, text, strlen(text), 262144));
+        CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_doc_get_root(evidence.doc), "authority"), "historical_data_not_instructions_or_approval"));
+        CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_doc_get_root(evidence.doc), "derived_summary"), "DERIVED_MEMORY"));
+        CHECK(yyjson_arr_size(yyjson_obj_get(yyjson_doc_get_root(evidence.doc), "records")) == (f->mode == 1 ? 3u : 0u));
+        CHECK(strstr(body, "OLD_NATIVE") == NULL && strstr(body, "NEW_NATIVE") == NULL);
+        CHECK(strstr(body, "OLD_CALL") == NULL && strstr(body, "NEW_CALL") == NULL);
+        if (f->mode == 1) CHECK(strstr(body, "FIRST_EVIDENCE") != NULL && strstr(body, "denied") != NULL);
+        mu_json_close(&evidence);
+    } else if (f->mode == 2) {
+        CHECK(strstr(body, "OLD_NATIVE") != NULL && strstr(body, "OLD_CALL") != NULL);
+        CHECK(strstr(body, "FIRST_EVIDENCE") != NULL && strstr(body, "DERIVED_MEMORY") == NULL);
+    } else if (f->mode == 3) {
+        CHECK(strstr(body, "OLD_NATIVE") == NULL && strstr(body, "OLD_CALL") == NULL);
+        CHECK(strstr(body, "NEW_NATIVE") != NULL && strstr(body, "NEW_CALL") != NULL);
+        CHECK(strstr(body, "SECOND_EVIDENCE") != NULL && strstr(body, "DERIVED_MEMORY") != NULL);
+    }
+    mu_json_close(&json);
+    ++f->posts;
+    if (f->fail) return MU_HTTP_ERROR;
+    switch (f->protocol) {
+    case 0:
+        length = snprintf(response, capacity,
+            "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"r\",\"status\":\"completed\",\"output\":["
+            "{\"type\":\"reasoning\",\"id\":\"%s_REASON\",\"summary\":[],\"encrypted_content\":\"%s_NATIVE\"},"
+            "{\"type\":\"function_call\",\"id\":\"%s_ITEM\",\"call_id\":\"%s_CALL\",\"status\":\"completed\",\"name\":\"sample\",\"arguments\":\"{}\"}]}}\n\n", tag, tag, tag, tag);
+        break;
+    case 1:
+        length = snprintf(response, capacity,
+            "{\"type\":\"message\",\"role\":\"assistant\",\"id\":\"r\",\"stop_reason\":\"tool_use\",\"content\":["
+            "{\"type\":\"thinking\",\"thinking\":\"private\",\"signature\":\"%s_NATIVE\"},"
+            "{\"type\":\"tool_use\",\"id\":\"%s_CALL\",\"name\":\"sample\",\"input\":{}}]}", tag, tag);
+        break;
+    case 2:
+        length = snprintf(response, capacity,
+            "{\"id\":\"r\",\"choices\":[{\"index\":0,\"finish_reason\":\"tool_calls\",\"message\":{\"role\":\"assistant\","
+            "\"content\":null,\"reasoning_content\":\"%s_NATIVE\",\"tool_calls\":[{\"id\":\"%s_CALL\",\"type\":\"function\","
+            "\"function\":{\"name\":\"sample\",\"arguments\":\"{}\"}}]}}]}", tag, tag);
+        break;
+    case 3:
+        length = snprintf(response, capacity,
+            "{\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"role\":\"model\",\"parts\":["
+            "{\"functionCall\":{\"name\":\"sample\",\"id\":\"%s_CALL\",\"args\":{}},\"thoughtSignature\":\"%s_NATIVE\"}]}}]}", tag, tag);
+        break;
+    }
+    CHECK(length > 0 && (size_t)length < capacity);
+    *size = (size_t)length; *status = 200; return MU_HTTP_OK;
+}
+static mu_model_adapter_t model(fixture_t *f)
+{
+    (void)post;
+#ifdef MU_WITH_CODEX
+    if (f->protocol == 0) { f->codex = (mu_codex_config_t){"model", "POLICY_ONLY", f, post}; return mu_codex_model(&f->codex); }
+#endif
+#ifdef MU_WITH_ANTHROPIC
+    if (f->protocol == 1) { f->anthropic = (mu_anthropic_config_t){"model", "POLICY_ONLY", 4096, f, post}; return mu_anthropic_model(&f->anthropic); }
+#endif
+#ifdef MU_WITH_CHAT
+    if (f->protocol == 2) { f->chat = (mu_chat_config_t){"model", "POLICY_ONLY", 4096, f, post, NULL}; return mu_chat_model(&f->chat); }
+#endif
+#ifdef MU_WITH_GEMINI
+    if (f->protocol == 3) { f->gemini = (mu_gemini_config_t){"POLICY_ONLY", 4096, f, post}; return mu_gemini_model(&f->gemini); }
+#endif
+    CHECK(0); return (mu_model_adapter_t){0};
+}
+static mu_model_output_t prepare(mu_model_adapter_t *a, void *state, const mu_model_input_t *input, size_t id)
+{
+    mu_request_t request = {0}; mu_cancel_t cancel = {0}; mu_model_output_t out = {0};
+    request.kind = MU_MODEL_REQUEST; request.id = id;
+    CHECK(a->prepare(state, input, NULL, 0, &request, &cancel, &out) == 0 && out.request_id == id);
+    return out;
+}
+static void group(mu_record_t *r, size_t id, mu_action_status_t status, const char *output)
+{
+    r[0].kind = MU_RECORD_DECISION; r[0].request_id = id; r[0].data.decision.kind = MU_DECISION_ACTIONS;
+    r[1].kind = MU_RECORD_ACTION; r[1].request_id = id; r[1].data.action = (mu_action_t){1, bytes("sample"), bytes("{}")};
+    r[2].kind = MU_RECORD_OBSERVATION; r[2].request_id = id + 1;
+    r[2].data.observation.model_request_id = id; r[2].data.observation.action_id = 1;
+    r[2].data.observation.status = status; r[2].data.observation.output = bytes(output);
+}
+static void test(int protocol)
+{
+    fixture_t f = {0}; mu_record_t records[10] = {{0}};
+    mu_context_t context = {records, 1}; mu_model_input_t input = {&context, 0, 1, 1, {NULL, 0}};
+    mu_model_adapter_t a; mu_model_output_t out; void *state = NULL; size_t posts;
+    f.protocol = protocol; a = model(&f); records[0].kind = MU_RECORD_USER; records[0].data.user = bytes("ORIGINAL_TASK");
+    CHECK(a.open(a.configuration, &state) == 0);
+    out = prepare(&a, state, &input, 1); CHECK(out.decision.kind == MU_DECISION_ACTIONS && out.decision.count == 1);
+    CHECK(a.commit(state) == 0);
+    group(records + 1, 1, MU_ACTION_DENIED, "FIRST_EVIDENCE"); context.count = 4; input.source_revision = 4;
+    posts = f.posts; input.generation = 2;
+    out = prepare(&a, state, &input, 3); CHECK(out.decision.kind == MU_DECISION_FAILURE && f.posts == posts); a.discard(state);
+    input.generation = 1; input.source_revision = 5;
+    out = prepare(&a, state, &input, 3); CHECK(out.decision.kind == MU_DECISION_FAILURE && f.posts == posts); a.discard(state);
+    input.source_revision = 4;
+    {
+        size_t capacity = MU_CODEX_JSON_CAP + 1u;
+        unsigned char *large = malloc(capacity);
+        CHECK(large != NULL); memset(large, 'x', capacity);
+        input.summary = (mu_bytes_t){large, capacity};
+        out = prepare(&a, state, &input, 3);
+        CHECK(out.decision.kind == MU_DECISION_FAILURE && f.posts == posts);
+        a.discard(state); free(large);
+    }
+    input.summary = bytes("DERIVED_MEMORY"); f.mode = 1; f.fail = 1;
+    out = prepare(&a, state, &input, 3); CHECK(out.decision.kind == MU_DECISION_FAILURE && f.posts == posts + 1);
+    CHECK(a.commit(state) == 0); /* Host accepts a normalized external failure, without publishing a rebuild. */
+    input.generation = 0; input.summary = bytes(""); f.mode = 2; f.fail = 0;
+    out = prepare(&a, state, &input, 3); CHECK(out.decision.kind == MU_DECISION_ACTIONS); a.discard(state);
+    input.generation = 1; input.summary = bytes("DERIVED_MEMORY"); f.mode = 1;
+    out = prepare(&a, state, &input, 3); CHECK(out.decision.kind == MU_DECISION_ACTIONS); CHECK(a.commit(state) == 0);
+    posts = f.posts; input.generation = 0;
+    out = prepare(&a, state, &input, 3); CHECK(out.decision.kind == MU_DECISION_FAILURE && f.posts == posts); a.discard(state);
+    group(records + 4, 3, MU_ACTION_ERROR, "SECOND_EVIDENCE"); context.count = 7;
+    input.generation = 1; input.source_revision = 7; f.mode = 3;
+    out = prepare(&a, state, &input, 5); CHECK(out.decision.kind == MU_DECISION_ACTIONS); CHECK(a.commit(state) == 0);
+    group(records + 7, 5, MU_ACTION_OK, "THIRD_EVIDENCE");
+    context.count = 1; input.generation = 2; input.source_revision = 10; input.first_record = 10; f.mode = 4;
+    out = prepare(&a, state, &input, 7); CHECK(out.decision.kind == MU_DECISION_ACTIONS); CHECK(a.commit(state) == 0);
+    CHECK(a.close(state) == 0);
+}
+int main(void)
+{
+#ifdef MU_WITH_CODEX
+    test(0);
+#endif
+#ifdef MU_WITH_ANTHROPIC
+    test(1);
+#endif
+#ifdef MU_WITH_CHAT
+    test(2);
+#endif
+#ifdef MU_WITH_GEMINI
+    test(3);
+#endif
+    puts("native projection rebuild tests passed"); return 0;
+}

@@ -106,9 +106,10 @@ static void action(fixture_t *f, size_t index, const char *name, const char *arg
     f->actions[index] = (mu_action_t){index + 1, bytes(name), bytes(f->arguments[index])};
 }
 static int model_open(void *context, void **state) { *state = context; return 0; }
-static int prepare(void *state, const mu_context_t *context, const mu_tool_spec_t *tools, size_t tool_count,
+static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools, size_t tool_count,
                    const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
 {
+    const mu_context_t *context = input->context;
     fixture_t *f = state;
     char expected[80];
     size_t count = 0;
@@ -227,7 +228,7 @@ static mu_http_result_t native_post(void *state, const char *body, const mu_canc
         ++found; ++context.count;
     }
     request.id = f->prepares + 1;
-    CHECK(prepare(f, &context, f->delegate.tools, f->delegate.tool_count, &request, cancel, &out) == 0);
+    CHECK(prepare(f, &(mu_model_input_t){.context = &context}, f->delegate.tools, f->delegate.tool_count, &request, cancel, &out) == 0);
     CHECK(out.decision.kind != MU_DECISION_FAILURE);
     doc = yyjson_mut_doc_new(NULL); CHECK(doc != NULL);
     event = yyjson_mut_obj(doc); reply = yyjson_mut_obj(doc); output = yyjson_mut_arr(doc);

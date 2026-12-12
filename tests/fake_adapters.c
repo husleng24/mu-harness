@@ -52,11 +52,12 @@ static int model_open(void *configuration, void **state)
     return 0;
 }
 
-static int model_prepare(void *state, const mu_context_t *context,
+static int model_prepare(void *state, const mu_model_input_t *input,
                          const mu_tool_spec_t *tools, size_t tool_count,
                          const mu_request_t *request, const mu_cancel_t *cancel,
                          mu_model_output_t *output)
 {
+    const mu_context_t *context = input->context;
     fake_model_t *model = state;
     mu_fake_fixture_t *fixture = model->fixture;
     mu_fake_stats_t *stats = &fixture->model_stats;

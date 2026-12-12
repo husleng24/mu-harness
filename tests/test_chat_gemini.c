@@ -63,8 +63,9 @@ static mu_model_adapter_t model(fixture_t *f)
 static mu_model_output_t prepare(mu_model_adapter_t *adapter, void *state, const mu_context_t *context)
 {
     mu_request_t request = {0}; mu_model_output_t out; mu_cancel_t cancel = {0};
+    mu_model_input_t input = { .context = context };
     request.kind = MU_MODEL_REQUEST; request.id = context->count == 1 ? 5u : 8u;
-    CHECK(adapter->prepare(state, context, NULL, 0, &request, &cancel, &out) == 0 && out.request_id == request.id);
+    CHECK(adapter->prepare(state, &input, NULL, 0, &request, &cancel, &out) == 0 && out.request_id == request.id);
     return out;
 }
 static void expect(int gemini, const char *wire, mu_decision_kind_t expected)

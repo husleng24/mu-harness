@@ -21,7 +21,7 @@ static int model_open(void *configuration, void **state)
 {
     struct mu_provider *f = configuration; f->opened = 1; *state = f; return 0;
 }
-static int prepare(void *state, const mu_context_t *context, const mu_tool_spec_t *tools, size_t tool_count,
+static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools, size_t tool_count,
     const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
 {
     static const char write_args[] = "{\"path\":\"created\",\"content\":\"not approved\",\"overwrite\":false}";
@@ -30,6 +30,7 @@ static int prepare(void *state, const mu_context_t *context, const mu_tool_spec_
         {1, {(const unsigned char *)"write_file", 10}, {(const unsigned char *)write_args, sizeof(write_args) - 1}},
         {2, {(const unsigned char *)"run_process", 11}, {(const unsigned char *)process_args, sizeof(process_args) - 1}}
     };
+    const mu_context_t *context = input->context;
     struct mu_provider *f = state; size_t i, denied = 0;
     (void)tools; (void)cancel;
     CHECK(tool_count == (f->actions ? 4u : 1u));
