@@ -1,0 +1,209 @@
+"""One hosted VM per task. Only this stdlib parent may send paid requests."""
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+# From the paired, independently scored nop and oracle controls (48990832833).
+TASKS = {
+    'cancel-async-tasks': '1566331f6913b8a4f9af6779e90cabbb79edf1b15c126b6bc544912df3f14de5',
+    'fix-git': '020f98d84ec6fd1565f699cc3195250882da952f4e6566c4561a615ad120c9de',
+    'large-scale-text-editing': 'c02f82f532c630aeddd73cf9fd663ab77b07fb31517cbbca248450131e63ad71',
+    'polyglot-c-py': 'abc8d22035f9bc34cddcabfdf8f6e75f7f1f3c4cc5788ba29214f9fdbcd68d7c',
+    'regex-log': '8e6fca84d707d9c8736d83027308f7b9be7cbb2013df8fb40f4343c1c58bac1f',
+    'constraints-scheduling': 'c76b747a7c7f518b984ed175328fe02cd3f8217e7610519bc3574a74bc7a695d',
+    'financial-document-processor': '641c23e6004876314018a92b4c89217ea82614863c241e53e7c3957a29265852',
+    'log-summary-date-ranges': 'f661ef345f023ef5a2dcdd056c353a1a2bbce29a70b04765c615c25e91b6b662',
+    'multi-source-data-merger': '519d4eb971998ab2800b8a42457249550716cd158f7850d482a30fa60c2e7504',
+    'sqlite-db-truncate': '149c8061043d593a987eea4a61d9d24a772957a7ddee70414574b70dafbe4b30',
+}
+AGENTS = ('mu', 'pi', 'minimal')
+TOOLS = {'read_file', 'edit_file', 'write_file', 'run_process', 'bash', 'read', 'edit', 'write'}
+LIMIT = 1048576
+
+
+def schedule(task, stage):
+    index = list(TASKS).index(task)
+    for sample in range(1, 4):
+        if (index == 0 and sample == 1) == (stage == 'pilot'):
+            for offset in range(3):
+                yield sample, AGENTS[(index + sample - 1 + offset) % 3]
+
+
+def post(key, payload):
+    # No redirects, proxy discovery, endpoint selection or automatic retries.
+    connection = http.client.HTTPSConnection('api.deepseek.com', timeout=360)
+    try:
+        connection.request('POST', '/chat/completions', payload,
+                           {'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'})
+        response = connection.getresponse()
+        return response.status, response.read(LIMIT + 1) if response.status == 200 else b''
+    finally:
+        connection.close()
+
+
+def label(value):
+    return value if isinstance(value, str) and re.fullmatch(r'[a-zA-Z0-9_.:/-]{1,96}', value) else None
+
+
+class Meter:
+    def __init__(self, send):
+        self.send = send
+        self.events = []
+        self.stop = None
+        self.seen = set()
+
+    def request(self, packet):
+        if self.stop:
+            return None
+        if len(self.events) == 20:
+            self.stop = 'budget'
+            return None
+        messages, tools = packet.get('messages'), packet.get('tools')
+        if not (isinstance(messages, list) and messages and isinstance(tools, list) and tools
+                and all(t.get('type') == 'function' and t['function']['name'] in TOOLS for t in tools)):
+            self.stop = 'bad_request'
+            return None
+        payload = json.dumps(dict(model='deepseek-flash', reasoning_effort='max', stream=False, max_tokens=16384,
+                                  messages=messages, tools=tools, tool_choice='auto'), ensure_ascii=False).encode()
+        if len(payload) > LIMIT:
+            self.stop = 'capacity'
+            return None
+        event = dict(utc=int(time.time()), request_bytes=len(payload),
+                     observations=sum(m['role'] == 'tool' for m in messages),
+                     reasoning_replays=sum(bool(m.get('reasoning_content')) for m in messages))
+        self.events.append(event)
+        start = time.monotonic()
+        try:
+            status, body = self.send(payload)
+        except (OSError, http.client.HTTPException):
+            self.stop = 'transport'
+            return None
+        finally:
+            event['elapsed_ms'] = round((time.monotonic() - start) * 1000)
+        event['status'] = status
+        if status != 200:
+            self.stop = f'http_{status}'
+            return None
+        if len(body) > LIMIT:
+            self.stop = 'response_capacity'
+            return None
+        try:
+            reply = json.loads(body)
+            choice = reply['choices'][0]
+            usage = reply.get('usage') or {}
+            event.update(model=label(reply.get('model')), finish=label(choice.get('finish_reason')),
+                         tools=[], repeated=0)
+            for field, name in [('prompt_tokens', 'input'), ('completion_tokens', 'output'),
+                                ('prompt_cache_hit_tokens', 'hit'), ('prompt_cache_miss_tokens', 'miss')]:
+                value = usage.get(field)
+                if type(value) is int and value >= 0:
+                    event[name] = value
+            for call in choice['message'].get('tool_calls') or []:
+                function = call['function']
+                event['tools'].append(function['name'] if function['name'] in TOOLS else 'other')
+                digest = hashlib.sha256(json.dumps(function, sort_keys=True).encode()).digest()
+                event['repeated'] += digest in self.seen
+                self.seen.add(digest)
+            # No reasoning, arguments, output text or provider headers in logs or artifacts.
+            return json.dumps(reply, separators=(',', ':'), ensure_ascii=False).encode()
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+            self.stop = 'invalid_response'
+            return None
+
+
+def serve(server, child, meter):
+    server.settimeout(1)
+    while child.poll() is None:
+        try:
+            channel, _ = server.accept()
+            break
+        except TimeoutError:
+            continue
+    else:
+        return
+    with channel, channel.makefile('rb') as stream:
+        while line := stream.readline(LIMIT + 1):
+            if len(line) > LIMIT or not line.endswith(b'\n'):
+                meter.stop = 'capacity'
+                break
+            try:
+                response = meter.request(json.loads(line))
+            except (ValueError, KeyError, TypeError, AttributeError):
+                meter.stop = 'bad_request'
+                break
+            if not response:
+                break
+            try:
+                channel.sendall(response + b'\n')
+            except OSError:
+                meter.stop = 'client_closed'
+                break
+
+
+def run_trial(task, sample, client, send):
+    job = f'{client}-{sample}'
+    meter = Meter(send)
+    print('Starting', task, job, flush=True)
+    start = time.monotonic()
+    with tempfile.TemporaryDirectory() as private, socket.socket(socket.AF_UNIX) as server:
+        addr = private + '/model.sock'
+        server.bind(addr)
+        server.listen(1)
+        env = dict(HOME=private, PATH=os.environ['PATH'], LITELLM_LOCAL_MODEL_COST_MAP='True',
+                   PYTHONPATH=os.pathsep.join(str(Path('benchmarks', p).resolve()) for p in ('harbor', 'live')),
+                   BENCH_SOCKET=addr, BENCH_CLIENT=client, BENCH_CHECKSUM=TASKS[task])
+        command = ['harbor', 'run', '--path', f'tasks/{task}', '--agent', 'live_agent:Live',
+                   '-e', 'docker', '-n', '1', '-k', '1', '--max-retries', '0', '--no-force-build',
+                   '--job-name', job, '--delete', '--quiet']
+        # The subprocess inherits neither the API secret nor GitHub's runner environment.
+        with subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL) as child:
+            serve(server, child, meter)
+            exit_code = child.wait()
+    paths = list(Path('jobs', job).glob('*/result.json'))
+    trial = json.loads(paths[0].read_text()) if len(paths) == 1 else {}
+    error = label((trial.get('exception_info') or {}).get('exception_type'))
+    metadata = (trial.get('agent_result') or {}).get('metadata') or {}
+    reward = ((trial.get('verifier_result') or {}).get('rewards') or {}).get('reward')
+    checksum = label(trial.get('task_checksum'))
+    if not trial or checksum != TASKS[task] or (trial.get('agent_info') or {}).get('name') != client:
+        error = error or 'MissingOrMismatchedTrial'
+    if reward not in (0, 1) or (exit_code and not error):
+        error = error or 'VerifierOrHarborFailure'
+    row = dict(task=task, sample=sample, client=client, checksum=checksum, error=error,
+               reward=reward if reward in (0, 1) else None, stop=meter.stop or label(metadata.get('stop')),
+               seconds=round(time.monotonic() - start, 2), events=meter.events)
+    for name in ('dispatches', 'observations', 'host_error', 'session_error', 'finish', 'agent_ms', 'tool_errors', 'denied'):
+        if type(metadata.get(name)) is int:
+            row[name] = metadata[name]
+    return row
+
+
+def main():
+    stage, task = sys.argv[1:]
+    if stage not in ('pilot', 'cohort') or os.getenv('GITHUB_ACTIONS') != 'true' or os.getenv('GITHUB_RUN_ATTEMPT') != '1':
+        raise SystemExit('Only the first attempt of the authorized hosted run is supported.')
+    key = os.environ.pop('BENCH_MODEL_API_KEY', '').strip()
+    if not key or not key.isascii() or not key.isprintable():
+        raise SystemExit('Missing or invalid secret format.')
+    with open('trials.jsonl', 'x') as output:
+        for sample, client in schedule(task, stage):
+            row = run_trial(task, sample, client, lambda payload: post(key, payload))
+            print(json.dumps(row), file=output, flush=True)
+            print(task, sample, client, 'reward', row['reward'], 'stop', row['stop'], 'error', row['error'],
+                  'requests', len(row['events']), 'seconds', row['seconds'], flush=True)
+            if (row['error'] or not row['events'] or not row['stop'] or row['stop'].startswith('http_')
+                    or row['stop'] in ('bad_request', 'transport', 'invalid_response', 'client_closed', 'bridge')):
+                raise SystemExit('Paused on infrastructure, provider or integration error; no automatic retry.')
+
+
+if __name__ == '__main__':
+    main()

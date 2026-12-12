@@ -10,7 +10,7 @@ from harbor.constants import MAIN_SERVICE_NAME
 from harbor.environments.docker.docker import DockerEnvironment, _sanitize_docker_compose_project_name
 
 
-async def worker_command(env, instruction):
+async def docker_exec(env):
     # Harbor 0.28's exec() does not expose interactive stdin. Look up only the
     # current trial's main service, never a container ID supplied by the task.
     if not isinstance(env, DockerEnvironment):
@@ -28,7 +28,7 @@ async def worker_command(env, instruction):
         command += ['--user', str(env.default_user)]
     if env.task_env_config.workdir:
         command += ['--workdir', env.task_env_config.workdir]
-    return command + [container, '/tmp/mu-worker', '--isolated-harbor', 'fixture', instruction]
+    return command + [container]
 
 
 def feedback(request):
@@ -73,7 +73,7 @@ class MuFixture(BaseAgent):
             raise RuntimeError('failed to install worker')
 
     async def run(self, instruction, environment, context):
-        command = await worker_command(environment, instruction)
+        command = await docker_exec(environment) + ['/tmp/mu-worker', '--isolated-harbor', 'fixture', instruction]
         process = await asyncio.create_subprocess_exec(*command, stdin=asyncio.subprocess.PIPE,
                                                         stdout=asyncio.subprocess.PIPE, limit=262145)
         try:
@@ -85,7 +85,7 @@ class MuFixture(BaseAgent):
                 if 'dispatches' in packet:
                     context.metadata = packet
                     if turn != 4 or await process.wait() or packet != dict(
-                            dispatches=4, observations=4, session_error=0, host_error=0, finish=0):
+                            dispatches=4, observations=4, tool_errors=0, denied=0, session_error=0, host_error=0, finish=0):
                         raise RuntimeError('unexpected Host completion')
                     return
                 if turn == 4:

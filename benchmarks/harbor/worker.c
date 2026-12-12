@@ -49,7 +49,7 @@ int main(int argc, char **argv)
     mu_task_t *task = NULL;
     mu_chat_config_t chat;
     mu_model_adapter_t model;
-    size_t i, observations = 0;
+    size_t i, observations = 0, errors = 0, denied = 0;
     int completed;
     /* This guard prevents accidental use on the runner. Only the external
      * orchestrator can ensure a fresh sandbox with no keys or host mounts. */
@@ -62,7 +62,7 @@ int main(int argc, char **argv)
     config.host.authorize_request = sandbox_policy;
     config.policy = mu_summary_policy(&memory);
     config.model_requests = 20;
-    chat = (mu_chat_config_t){argv[2], mu_task_policy(&memory), 4096, NULL, exchange, NULL};
+    chat = (mu_chat_config_t){argv[2], mu_task_policy(&memory), 16384, "max", exchange, NULL};
     model = mu_chat_model(&chat);
     if (mu_task_open(&options, &config.host, &task, &error) != MU_CONTEXT_OK) {
         fprintf(stderr, "%s\n", error);
@@ -72,13 +72,19 @@ int main(int argc, char **argv)
         (void)mu_task_close(task);
         return 1;
     }
-    for (i = 0; i < result.main.context.count; ++i)
-        if (result.main.context.records[i].kind == MU_RECORD_OBSERVATION) ++observations;
+    for (i = 0; i < result.main.context.count; ++i) {
+        const mu_record_t *record = &result.main.context.records[i];
+        if (record->kind != MU_RECORD_OBSERVATION) continue;
+        ++observations;
+        if (record->data.observation.status == MU_ACTION_ERROR) ++errors;
+        if (record->data.observation.status == MU_ACTION_DENIED) ++denied;
+    }
     completed = result.error == MU_SESSION_OK && result.has_main && result.main.kind == MU_HOST_KERNEL_FINISH &&
                 result.main.has_finish && result.main.finish == MU_COMPLETED;
     if (mu_task_close(task)) return 1;
-    if (printf("{\"dispatches\":%zu,\"observations\":%zu,\"session_error\":%d,\"host_error\":%d,\"finish\":%d}\n",
-               result.main_dispatches, observations, (int)result.error, (int)result.main.error,
+    if (printf("{\"dispatches\":%zu,\"observations\":%zu,\"tool_errors\":%zu,\"denied\":%zu,"
+               "\"session_error\":%d,\"host_error\":%d,\"finish\":%d}\n",
+               result.main_dispatches, observations, errors, denied, (int)result.error, (int)result.main.error,
                result.main.has_finish ? (int)result.main.finish : -1) < 0 || fflush(stdout)) return 1;
     return completed ? 0 : 1;
 }
