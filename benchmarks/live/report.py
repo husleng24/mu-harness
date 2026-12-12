@@ -1,0 +1,93 @@
+"""Validate the complete, balanced experiment before reporting any ranking."""
+import csv
+import json
+from collections import Counter
+from datetime import datetime, timezone
+from pathlib import Path
+from statistics import median
+import sys
+
+from runner import AGENTS, TASKS, schedule
+
+
+def amount(event):
+    # Frozen Flash CNY list prices per million tokens (2026-12-12).
+    # Public holidays require manual review outside this weekend's experiment.
+    dt = datetime.fromtimestamp(event['utc'], tz=timezone.utc)
+    if dt.weekday() < 5 and (1 <= dt.hour < 4 or 6 <= dt.hour < 10):
+        raise ValueError('check rate period and holidays before pricing a weekday peak request')
+    if any(type(event.get(k)) is not int or event[k] < 0 for k in ('input', 'output', 'hit', 'miss')):
+        return None
+    if event['input'] != event['hit'] + event['miss']:
+        raise ValueError('cache counters disagree with total input')
+    return (event['hit'] * 2 + event['miss'] * 100 + event['output'] * 400) / 100000000
+
+
+def total(values):
+    items = list(values)
+    return None if None in items else sum(items)
+
+
+def trial(row):
+    events = row['events']
+    if (row['checksum'] != TASKS[row['task']] or row['error'] or row['reward'] not in (0, 1)
+            or not 1 <= len(events) <= 20 or not row['stop']
+            or any(e.get('status') != 200 for e in events)):
+        raise ValueError('incomplete or invalid trial; inspect the raw artifacts')
+    cost = total(amount(e) for e in events)
+    tools = Counter(name for e in events for name in e.get('tools', []))
+    return dict(task=row['task'], sample=row['sample'], client=row['client'], reward=int(row['reward']),
+                stop=row['stop'], requests=len(events), dispatches=row.get('dispatches'),
+                last_finish=events[-1].get('finish'), last_output=events[-1].get('output'),
+                peak_request_bytes=max(e.get('request_bytes', 0) for e in events) or None,
+                calls=sum(tools.values()), process_calls=tools['bash'] + tools['run_process'],
+                observations=row.get('observations'),
+                echoed_observations=events[-1].get('observations'),
+                repeated_calls=sum(e.get('repeated', 0) for e in events), tool_errors=row.get('tool_errors'),
+                denied=row.get('denied'), host_error=row.get('host_error'), session_error=row.get('session_error'),
+                kernel_finish=row.get('finish'), input=total(e.get('input') for e in events),
+                hit=total(e.get('hit') for e in events), output=total(e.get('output') for e in events),
+                cny=None if cost is None else round(cost, 8), agent_ms=row.get('agent_ms'), seconds=row['seconds'])
+
+
+def load(paths):
+    expected = {(task, sample, client) for task in TASKS for stage in ('pilot', 'cohort')
+                for sample, client in schedule(task, stage)}
+    rows, models = [], set()
+    for path in paths:
+        for line in path.read_text().splitlines():
+            row = json.loads(line)
+            key = (row['task'], row['sample'], row['client'])
+            if key not in expected:
+                raise ValueError(f'unexpected or repeated observation: {key}')
+            expected.remove(key)
+            rows.append(trial(row))
+            models.update(e.get('model') for e in row['events'])
+    if expected or len(models) != 1 or None in models:
+        raise ValueError(f'{len(expected)} missing trials; provider models: {models}')
+    print('Provider model field:', *models)
+    return sorted(rows, key=lambda r: (list(TASKS).index(r['task']), r['sample'], AGENTS.index(r['client'])))
+
+
+def main():
+    rows = load(Path(p) for p in sys.argv[1:])
+    with open('trials.csv', 'x', newline='') as file:
+        writer = csv.DictWriter(file, fieldnames=rows[0], lineterminator='\n')
+        writer.writeheader()
+        writer.writerows(rows)
+    for task in TASKS:
+        print(task, *[''.join(str(r['reward']) for r in rows if r['task'] == task and r['client'] == client)
+                      for client in AGENTS])
+    for client in AGENTS:
+        group = [r for r in rows if r['client'] == client]
+        sums = {k: total(r[k] for r in group) for k in ('reward', 'requests', 'calls', 'process_calls', 'repeated_calls',
+                'input', 'hit', 'output', 'cny', 'observations', 'tool_errors', 'denied')}
+        if sums['cny'] is not None and sums['reward']:
+            sums['cny_per_pass'] = sums['cny'] / sums['reward']
+        false_finish = sum(r['stop'] == 'complete' and not r['reward'] for r in group)
+        print(client, sums, Counter(r['stop'] for r in group), 'complete_but_failed', false_finish,
+              'median_seconds', median(r['seconds'] for r in group))
+
+
+if __name__ == '__main__':
+    main()

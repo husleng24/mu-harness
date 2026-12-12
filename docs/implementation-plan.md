@@ -1472,4 +1472,10 @@ TUI 首次选型后即可提交，包括从默认标签切到其他服务首次�
 - 七服务＋TUI＋Store：GCC Debug、Release、ASan＋UBSan（含泄漏检查）、Clang Debug 各 **46/46**。GCC Debug 关闭 Store **36/36**，关闭 TUI **31/31**。核对六份 JUnit 共 **251 次执行**，无跳过；并非 251 道 Agent 任务。
 - `approval`、`run` 区分拒绝、超时与 I/O 故障；故障返回 `MU_HOST_AUTHORIZATION`，无工具执行。`read_file`、`mutations`、`process`、`tool_loop` 覆盖 Linux 文件边界、真实编译与复验、进程组取消和回收。
 - `tui`、`tui_pty`、`tui_session` 覆盖 worker 信号掩码、创建线程恢复、授权等待、终端断开时取消及多轮清理。
-- Host 边界、日志回调取消、摘要诊断、存储与四协议投影测试均通过。Release 另跑了与 `6ba1253` 的[配对评测](../benchmarks/README.md)。未调用真实模型；实际 tmux 退出回收、人工终端体验及 TSan 仍单独跟踪。
+- Host 边界、日志回调取消、摘要诊断、存储与四协议投影测试均通过。Release 另跑了与 `6ba1253` 的[配对评测](../benchmarks/README.md)。本节未调用真实模型；实际 tmux 退出回收、人工终端体验及 TSan 仍单独跟踪。
+
+## 37. 云端 Harness 对照：Terminal-Bench 2.0 子集
+
+经另行授权，在 `bench/cloud` 的 `09759eb` 完成首轮真实对照。使用同一 DeepSeek Flash／max、独立新容器与固定请求上限。先做空操作和参考解对照，再验证三端接线，最后运行 90 次真实试次。评测专用授权策略未进入生产 CLI；生产代码仍为 `27c4ad7`。详见[实验条件、逐题结果和设计判断](../benchmarks/README.md#4-真实同模型实验)。
+
+此次测的是完整装配，不能把差异直接归因于内核或某项 Memory 策略。后续应优先隔离工具反馈和任务预算的影响，并为未分型的模型失败补充不含正文的诊断；未启动后续付费实验。

@@ -2,6 +2,7 @@
 import json
 import unittest
 
+import report
 import runner
 
 
@@ -60,6 +61,29 @@ class TestMeter(unittest.TestCase):
         for task in runner.TASKS:
             order = [agent for t, _, agent in trials if t == task]
             self.assertEqual(set(order[::3]), {'pi', 'minimal', 'mu'})
+
+
+class TestReport(unittest.TestCase):
+    def test_pricing_and_missing_usage(self):
+        event = dict(utc=1797091200, input=1000, hit=500, miss=500, output=2000)
+        self.assertAlmostEqual(report.amount(event), 0.00851)
+        self.assertIsNone(report.total([report.amount(event), report.amount({**event, 'output': None})]))
+        with self.assertRaises(ValueError):
+            report.amount({**event, 'hit': 200})
+
+    def test_independent_grade_and_failed_attempts(self):
+        task = next(iter(runner.TASKS))
+        event = dict(utc=1797091200, status=200, input=100, hit=0, miss=100, output=100)
+        row = dict(task=task, sample=1, client='mu', checksum=runner.TASKS[task], error=None,
+                   seconds=10, stop='budget', reward=1, events=[event] * 20)
+        self.assertEqual(report.trial(row)['reward'], 1)
+        failure = report.trial({**row, 'stop': 'complete', 'reward': 0})
+        self.assertEqual(failure['reward'], 0)
+        self.assertAlmostEqual(failure['cny'], .01)
+        for bad in ({'checksum': 'other'}, {'error': 'setup'}, {'events': [event] * 21},
+                    {'events': [{**event, 'status': 402}]}):
+            with self.assertRaises(ValueError):
+                report.trial({**row, **bad})
 
 
 if __name__ == '__main__':
