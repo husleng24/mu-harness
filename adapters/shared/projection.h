@@ -25,4 +25,15 @@ int mu_projection_transition(const mu_model_input_t *input, size_t generation);
  */
 char *mu_projection_text(yyjson_mut_doc *doc, const yyjson_alc *allocator, const mu_model_input_t *input);
 
+/** @brief Encode all public records before a retained suffix as untrusted progress.
+ * @param[in,out] doc Caller-owned bounded JSON document.
+ * @param[in] allocator Bounded allocator covering the document and returned text.
+ * @param[in] source Original USER and complete groups, including any restored prefix.
+ * @param[in] cut Absolute first retained index; both prefix and suffix must contain groups.
+ * @return Allocator-owned NUL-terminated JSON, or NULL for invalid data, encoding
+ * or capacity failure. The source is call-borrowed; no I/O or mutation of it occurs.
+ */
+char *mu_projection_progress(yyjson_mut_doc *doc, const yyjson_alc *allocator,
+                             const mu_context_t *source, size_t cut);
+
 #endif

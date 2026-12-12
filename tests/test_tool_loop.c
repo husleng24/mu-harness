@@ -1,6 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "tools/local_tools.h"
-#include "mu_host.h"
+#include "mu_session.h"
 #include "shared/json.h"
 #include "check.h"
 #include "context.h"
@@ -115,6 +115,12 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
     size_t count = 0;
     (void)cancel;
     CHECK(tool_count == 4 && name_is(tools[0].name, "read_file") && name_is(tools[3].name, "run_process"));
+    if (input->generation) {
+        /* The first retained batch includes both the compile and failed check. */
+        CHECK(input->generation == 1 && input->first_record == 4 && context->count >= 6);
+        CHECK(context->records[1].kind == MU_RECORD_DECISION && context->records[1].request_id == 3);
+        CHECK(context->records[5].kind == MU_RECORD_OBSERVATION && context->records[5].data.observation.status == MU_ACTION_ERROR);
+    }
     CHECK(!f->pending); ++f->prepares; f->pending = 1; f->next_phase = f->phase + 1; f->next_value = f->value;
     *out = (mu_model_output_t){0}; out->request_id = request->id;
     out->decision.kind = MU_DECISION_FAILURE; out->text = bytes("Observed results do not verify the requested repair");
@@ -287,7 +293,26 @@ static void trusted_run(char *const argv[])
     }
     CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
 }
-static void run_case(int input, int deny_write, int deny_exec, int cancel_after_edit, int tiny, int native, int rules_increment)
+/* An application policy can retain the failing batch and all later evidence
+ * without knowing the number of actions or changing the repair adapter. */
+static mu_result_t from_failure(void *state, const mu_context_t *source, size_t first, mu_memory_plan_t *plan)
+{
+    size_t i, batch = first;
+    (void)state;
+    *plan = (mu_memory_plan_t){MU_MEMORY_KEEP, first};
+    for (i = first; i < source->count; ++i) {
+        const mu_record_t *r = &source->records[i];
+        if (r->kind == MU_RECORD_DECISION) batch = i;
+        if (r->kind == MU_RECORD_OBSERVATION && r->data.observation.status == MU_ACTION_ERROR) {
+            if (batch > first) *plan = (mu_memory_plan_t){MU_MEMORY_WINDOW, batch};
+            break;
+        }
+    }
+    return MU_OK;
+}
+
+enum { DIRECT, NATIVE, FAILURE_CONTEXT };
+static void run_case(int input, int deny_write, int deny_exec, int cancel_after_edit, int tiny, int route, int rules_increment)
 {
     char root[] = "/tmp/mu-tool-loop-XXXXXX", workspace[256], source_path[300], oracle[300], binary[300], note[300], check[300];
     char source[128], oracle_text[1024], expected[128], agents[300], rules[256];
@@ -335,7 +360,7 @@ static void run_case(int input, int deny_write, int deny_exec, int cancel_after_
     local = (mu_local_tools_config_t){workspace, 5000}; f.delegate = mu_local_tools(&local);
     tools = f.delegate; tools.configuration = &f; tools.open = tool_open; tools.validate = tool_validate; tools.execute = tool_execute; tools.close = tool_close;
     model = (mu_model_adapter_t){&f, 2, 8192, model_open, prepare, commit, discard, model_close};
-    if (native) {
+    if (route == NATIVE) {
 #ifdef MU_WITH_CODEX
         codex = (mu_codex_config_t){"fixture-model", "policy", &f, native_post}; model = mu_codex_model(&codex);
 #else
@@ -347,9 +372,19 @@ static void run_case(int input, int deny_write, int deny_exec, int cancel_after_
     storage.bytes = malloc(524288); storage.byte_capacity = tiny ? 64 : 524288;
     storage.records = calloc(128, sizeof(*storage.records)); storage.record_capacity = 128;
     CHECK(storage.kernel != NULL && storage.bytes != NULL && storage.records != NULL);
-    CHECK(mu_host_run(&config, &model, &tools, &storage, task.input, &result) == MU_OK);
+    if (route == FAILURE_CONTEXT) {
+        mu_session_config_t session = {0};
+        mu_session_result_t outcome;
+        session.host = config;
+        session.policy.plan = from_failure;
+        session.model_requests = 5;
+        CHECK(mu_session_run(&session, &model, NULL, &tools, &storage, task.input, &outcome) == MU_OK);
+        CHECK(outcome.has_main && outcome.error == MU_SESSION_OK && !outcome.summary_dispatches);
+        result = outcome.main;
+        CHECK(result.context_generation == 1 && !result.archived_records);
+    } else CHECK(mu_host_run(&config, &model, &tools, &storage, task.input, &result) == MU_OK);
     CHECK(result.unclosed_model == NULL && result.unclosed_tool == NULL && f.delegate_state == NULL);
-    if (!native && !tiny) CHECK(f.closed);
+    if (route != NATIVE && !tiny) CHECK(f.closed);
     if (tiny) {
         CHECK(result.kind == MU_HOST_FAILURE && result.error == MU_HOST_CAPACITY && f.authorizations == 0 && f.processes == 0 && f.mutations == 0);
         equal_file(source_path, source); CHECK(access(note, F_OK) != 0 && access(check, F_OK) != 0);
@@ -391,7 +426,10 @@ int main(void)
 #else
     const int variants = 1;
 #endif
-    for (native = 0; native < variants; ++native) {
+    run_case(7, 0, 0, 0, 0, FAILURE_CONTEXT, 2);
+    run_case(9, 0, 0, 0, 0, FAILURE_CONTEXT, 3);
+    run_case(7, 1, 0, 0, 0, FAILURE_CONTEXT, 2);
+    for (native = DIRECT; native < variants; ++native) {
         run_case(7, 0, 0, 0, 0, native, 0); run_case(9, 0, 0, 0, 0, native, 0);
         run_case(7, 0, 0, 0, 0, native, 2); run_case(9, 0, 0, 0, 0, native, 3);
         run_case(7, 1, 0, 0, 0, native, 2); run_case(7, 0, 1, 0, 0, native, 2);

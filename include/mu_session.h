@@ -23,7 +23,7 @@ typedef struct {
     mu_host_config_t host;       /**< Main Host configuration, including shared cancellation. */
     mu_memory_policy_t policy;  /**< Plan once per model boundary, outside Host callbacks. */
     size_t model_requests;      /**< Total main + auxiliary dispatch allowance; zero forbids all. */
-    size_t summary_bytes;       /**< Maximum candidate JSON bytes; includes provenance. */
+    size_t summary_bytes;       /**< Progress or summary JSON limit in bytes, including provenance. */
     size_t summary_input_bytes; /**< Maximum serialized auxiliary USER input. */
     size_t json_workspace_bytes; /**< Explicit JSON serialization pool capacity. */
 } mu_session_config_t;
@@ -45,7 +45,7 @@ typedef struct {
 } mu_session_result_t;
 
 /** @brief Construct the built-in planner with bounded JSON evidence validation.
- * @param[in] options Caller-owned immutable options; normally SUMMARY mode.
+ * @param[in] options Caller-owned immutable options; supports SUMMARY and ADAPTIVE.
  * @return Policy borrowing options, with plan/finish callbacks. finish checks the
  * revision, coverage and nonempty increasing references to omitted source records;
  * schema validity does not prove semantic faithfulness. It allocates a temporary
@@ -65,9 +65,17 @@ const char *mu_session_summary_instructions(void);
  * summary is an independent model descriptor/state; it may share immutable
  * provider configuration/transport accounting, never native model state.
  *
- * Internally allocates bounded control/view storage, two summary_bytes buffers
- * and, only for a summary, json_workspace_bytes plus auxiliary task/output storage
- * bounded by summary_input_bytes and the summary descriptor's output bounds.
+ * SUMMARY and ADAPTIVE plans require a summary descriptor, finish callback
+ * and nonzero byte limits. ADAPTIVE retains at least one complete group and
+ * encodes the entire earlier public prefix as untrusted JSON in input.summary:
+ * kind=mu_progress, source_revision, through_record (exclusive absolute cut),
+ * authority and ordered records [1,cut). A fit in summary_bytes, including
+ * equality, uses no auxiliary dispatch. Only a successfully encoded larger
+ * prefix requests a summary; errors never trigger fallback or truncation.
+ *
+ * Internally allocates bounded control/view storage, two summary_bytes buffers,
+ * json_workspace_bytes for prefix encoding when needed, and for a model summary
+ * auxiliary storage bounded by summary_input_bytes and the model's output bounds.
  * An explicit Host journal uses stream zero plus one stream per summary. With
  * journal.read, plan sees the hot suffix and local indices. Summary finish sees
  * the restored original source and absolute cut. Restoring can additionally use
@@ -87,7 +95,7 @@ const char *mu_session_summary_instructions(void);
  *
  * @param[in] config Non-NULL limits/policy; callback plan is required.
  * @param[in] model Non-NULL main model descriptor.
- * @param[in] summary Auxiliary descriptor, or NULL if the policy never needs it.
+ * @param[in] summary Independent auxiliary descriptor; NULL for KEEP/WINDOW only.
  * @param[in] tools Non-NULL main tool descriptor; original authorization applies.
  * @param[in] storage Non-NULL caller-owned authoritative history/kernel storage.
  * @param[in] task Initial task, borrowed for this call.

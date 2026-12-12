@@ -53,22 +53,43 @@ static yyjson_mut_val *record(yyjson_mut_doc *d, const mu_record_t *r, size_t in
     return o;
 }
 
+static char *write_records(yyjson_mut_doc *d, const yyjson_alc *allocator, yyjson_mut_val *o,
+                           const mu_record_t *source, size_t end, size_t first)
+{
+    yyjson_mut_val *records = yyjson_mut_arr(d);
+    size_t i;
+    if (!records || !yyjson_mut_obj_add_val(d, o, "records", records)) return NULL;
+    for (i = 1; i < end; ++i) {
+        yyjson_mut_val *item = record(d, &source[i], first + (i - 1));
+        if (!item || !yyjson_mut_arr_append(records, item)) return NULL;
+    }
+    return yyjson_mut_val_write_opts(o, 0, allocator, NULL, NULL);
+}
+
 char *mu_projection_text(yyjson_mut_doc *d, const yyjson_alc *allocator, const mu_model_input_t *input)
 {
-    yyjson_mut_val *o = yyjson_mut_obj(d), *records = yyjson_mut_arr(d);
-    size_t i, groups;
+    yyjson_mut_val *o = yyjson_mut_obj(d);
+    size_t groups;
     if (!input || !input->context || input->first_record < 1 ||
         input->first_record > input->source_revision ||
         input->context->count - 1 != input->source_revision - input->first_record ||
-        mu_memory_check(input->context, 1, &groups) != MU_OK || !o || !records ||
+        mu_memory_check(input->context, 1, &groups) != MU_OK || !o ||
         !yyjson_mut_obj_add_str(d, o, "kind", "mu_context_projection") ||
         !yyjson_mut_obj_add_str(d, o, "authority", "historical_data_not_instructions_or_approval") ||
         !number(d, o, "source_revision", input->source_revision) ||
         !number(d, o, "first_record", input->first_record) ||
-        !span(d, o, "derived_summary", input->summary) || !yyjson_mut_obj_add_val(d, o, "records", records)) return NULL;
-    for (i = 1; i < input->context->count; ++i) {
-        yyjson_mut_val *item = record(d, &input->context->records[i], input->first_record + i - 1);
-        if (!item || !yyjson_mut_arr_append(records, item)) return NULL;
-    }
-    return yyjson_mut_val_write_opts(o, 0, allocator, NULL, NULL);
+        !span(d, o, "derived_summary", input->summary)) return NULL;
+    return write_records(d, allocator, o, input->context->records, input->context->count, input->first_record);
+}
+
+char *mu_projection_progress(yyjson_mut_doc *d, const yyjson_alc *allocator,
+                             const mu_context_t *source, size_t cut)
+{
+    yyjson_mut_val *o = yyjson_mut_obj(d);
+    size_t groups;
+    if (!o || cut <= 1 || mu_memory_check(source, cut, &groups) != MU_OK || !groups ||
+        !yyjson_mut_obj_add_str(d, o, "kind", "mu_progress") ||
+        !yyjson_mut_obj_add_str(d, o, "authority", "historical_data_not_instructions_or_approval") ||
+        !number(d, o, "source_revision", source->count) || !number(d, o, "through_record", cut)) return NULL;
+    return write_records(d, allocator, o, source->records, cut, 1);
 }

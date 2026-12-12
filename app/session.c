@@ -49,16 +49,12 @@ static int empty_execute(void *state, const mu_request_t *request, const mu_canc
 static int empty_close(void *state) { (void)state; return 0; }
 
 static char *summary_task(yyjson_mut_doc *d, const yyjson_alc *allocator,
-                          const mu_host_model_boundary_t *boundary, size_t cut, size_t *size)
+                          const mu_context_t *source, size_t cut, const char *evidence, size_t *size)
 {
-    mu_context_t prefix = { boundary->context.records, cut };
-    mu_model_input_t input = { &prefix, 0, cut, 1, {NULL, 0} };
-    mu_bytes_t task = prefix.records[0].data.user;
+    mu_bytes_t task = source->records[0].data.user;
     yyjson_mut_val *root = yyjson_mut_obj(d);
-    char *evidence = mu_projection_text(d, allocator, &input);
-    if (!root || !evidence || (size_t)(uint64_t)boundary->context.count != boundary->context.count ||
-        (size_t)(uint64_t)cut != cut ||
-        !yyjson_mut_obj_add_uint(d, root, "source_revision", (uint64_t)boundary->context.count) ||
+    if (!root || (size_t)(uint64_t)source->count != source->count || (size_t)(uint64_t)cut != cut ||
+        !yyjson_mut_obj_add_uint(d, root, "source_revision", (uint64_t)source->count) ||
         !yyjson_mut_obj_add_uint(d, root, "through_record", (uint64_t)cut) ||
         !yyjson_mut_obj_add_strncpy(d, root, "original_task", task.size ? (const char *)task.data : "", task.size) ||
         !yyjson_mut_obj_add_str(d, root, "historical_evidence", evidence)) return NULL;
@@ -104,61 +100,24 @@ mu_memory_policy_t mu_summary_policy(mu_memory_options_t *options)
     return policy;
 }
 
-static int summarize(const mu_session_config_t *c, const mu_model_adapter_t *model,
-                     const mu_host_model_boundary_t *boundary, size_t cut,
-                     unsigned char *destination, size_t *size, mu_session_result_t *result)
+static size_t summarize(const mu_session_config_t *c, const mu_model_adapter_t *model,
+                        const mu_context_t *source, size_t cut, mu_bytes_t task,
+                        unsigned char *destination, mu_session_result_t *result)
 {
     mu_host_config_t host = {0};
     mu_host_journal_t auxiliary;
-    mu_host_model_boundary_t source = *boundary;
-    mu_record_t *records = NULL;
-    unsigned char *bytes = NULL;
     mu_host_storage_t storage = {0};
     mu_host_result_t outcome = {0};
     mu_tool_adapter_t tools = { &host, NULL, 0, 0, empty_open, empty_validate, empty_execute, empty_close };
     mu_result_t rc;
-    void *workspace = NULL;
-    yyjson_alc allocator;
-    yyjson_mut_doc *doc = NULL;
-    mu_bytes_t task;
-    int valid = 0;
-    size_t task_size;
-    char *text;
-    result->summary_has_finish = 0;
-    result->summary_error = MU_HOST_NO_ERROR;
-    if (!model) { result->error = MU_SESSION_POLICY; return 0; }
-    result->error = MU_SESSION_RESOURCE;
-    workspace = malloc(c->json_workspace_bytes);
-    if (!workspace || !yyjson_alc_pool_init(&allocator, workspace, c->json_workspace_bytes) ||
-        !(doc = yyjson_mut_doc_new(&allocator))) goto done;
-    /* Never recursively summarize the previous summary. Restore the cold prefix
-     * into bounded scratch and validate the join before spending a dispatch. */
-    if (boundary->archived_records) {
-        size_t n = boundary->archived_records, groups;
-        source.context.count += n;
-        cut += n;
-        if (source.context.count > c->json_workspace_bytes / sizeof(*records)) goto done;
-        records = calloc(source.context.count, sizeof(*records));
-        bytes = malloc(c->summary_input_bytes);
-        if (!records || !bytes) goto done;
-        records[0] = boundary->context.records[0];
-        memcpy(records + 1 + n, boundary->context.records + 1,
-               (boundary->context.count - 1) * sizeof(*records));
-        source.context.records = records;
-        if (c->host.journal->read(c->host.journal->context, 1, n, records + 1, bytes, c->summary_input_bytes) ||
-            mu_memory_check(&source.context, cut, &groups) != MU_OK) {
-            result->error = MU_SESSION_ARCHIVE; goto done;
-        }
-    }
-    text = summary_task(doc, &allocator, &source, cut, &task_size);
-    if (!text || task_size > c->summary_input_bytes || model->max_bytes > (size_t)-1 - task_size ||
+    size_t size = 0;
+    if (task.size > c->summary_input_bytes || model->max_bytes > (size_t)-1 - task.size ||
         model->max_actions > (size_t)-1 - 2 ||
         model->max_actions + 2 > (size_t)-1 / sizeof(mu_record_t)) goto done;
-    task = (mu_bytes_t){ (const unsigned char *)text, task_size };
     host.kernel.max_steps = 1; /* One auxiliary decision; not a configurable retry count. */
     host.cancel = c->host.cancel;
     storage.record_capacity = model->max_actions + 2;
-    storage.byte_capacity = task_size + model->max_bytes;
+    storage.byte_capacity = task.size + model->max_bytes;
     if (mu_storage_size(&host.kernel, &storage.kernel_size) != MU_OK) goto done;
     storage.kernel = malloc(storage.kernel_size);
     storage.records = calloc(storage.record_capacity, sizeof(*storage.records));
@@ -187,19 +146,82 @@ static int summarize(const mu_session_config_t *c, const mu_model_adapter_t *mod
         mu_bytes_t accepted = {0};
         if (last->kind != MU_RECORD_DECISION || last->data.decision.kind != MU_DECISION_COMPLETE ||
             last->data.decision.text.size > c->summary_bytes ||
-            c->policy.finish(c->policy.configuration, &source.context, &plan, last->data.decision.text, &accepted) != MU_OK ||
+            c->policy.finish(c->policy.configuration, source, &plan, last->data.decision.text, &accepted) != MU_OK ||
             !accepted.size || !accepted.data || accepted.size > c->summary_bytes || cancelled(c)) goto done;
-        *size = accepted.size;
-        memcpy(destination, accepted.data, *size);
+        size = accepted.size;
+        memcpy(destination, accepted.data, size);
     }
-    result->error = MU_SESSION_OK;
-    valid = 1;
 done:
-    free(bytes); free(records);
     free(storage.bytes); free(storage.records); free(storage.kernel);
+    return size;
+}
+
+static int compact(const mu_session_config_t *c, const mu_model_adapter_t *model,
+                   mu_host_context_t *candidate, mu_memory_mode_t mode,
+                   unsigned char *destination, mu_session_result_t *result)
+{
+    const mu_host_model_boundary_t *boundary = &candidate->source;
+    mu_context_t source = boundary->context;
+    size_t cut = candidate->first_record, n = boundary->archived_records, size = 0, task_size;
+    mu_record_t *records = NULL;
+    unsigned char *bytes = NULL;
+    void *workspace = malloc(c->json_workspace_bytes);
+    yyjson_alc allocator;
+    yyjson_mut_doc *doc = NULL;
+    const char *evidence, *text;
+    result->summary_has_finish = 0;
+    result->summary_error = MU_HOST_NO_ERROR;
+    result->error = MU_SESSION_RESOURCE;
+    if (!workspace || !yyjson_alc_pool_init(&allocator, workspace, c->json_workspace_bytes) ||
+        !(doc = yyjson_mut_doc_new(&allocator))) goto done;
+    /* Both representations start from the same original records, never a
+     * previous summary. Validate the cold/hot join before using either path. */
+    if (n) {
+        size_t groups;
+        if (n > (size_t)-1 - source.count) goto done;
+        source.count += n;
+        cut += n;
+        if (source.count > c->json_workspace_bytes / sizeof(*records)) goto done;
+        records = calloc(source.count, sizeof(*records));
+        bytes = malloc(c->summary_input_bytes);
+        if (!records || !bytes) goto done;
+        records[0] = boundary->context.records[0];
+        memcpy(records + 1 + n, boundary->context.records + 1,
+               (boundary->context.count - 1) * sizeof(*records));
+        source.records = records;
+        if (c->host.journal->read(c->host.journal->context, 1, n, records + 1, bytes, c->summary_input_bytes) ||
+            mu_memory_check(&source, cut, &groups) != MU_OK) {
+            result->error = MU_SESSION_ARCHIVE; goto done;
+        }
+    }
+    if (mode == MU_MEMORY_ADAPTIVE) {
+        size_t length;
+        evidence = mu_projection_progress(doc, &allocator, &source, cut);
+        if (!evidence) goto done;
+        /* Only a measured excess authorizes the auxiliary path. An encoding
+         * failure is not a size estimate and never warrants a model call. */
+        length = strlen(evidence);
+        if (length <= c->summary_bytes) {
+            memcpy(destination, evidence, length);
+            size = length;
+            goto done;
+        }
+    } else {
+        mu_context_t prefix = { source.records, cut };
+        mu_model_input_t input = { &prefix, 0, cut, 1, {NULL, 0} };
+        evidence = mu_projection_text(doc, &allocator, &input);
+        if (!evidence) goto done;
+    }
+    text = summary_task(doc, &allocator, &source, cut, evidence, &task_size);
+    if (text) size = summarize(c, model, &source, cut, (mu_bytes_t){(const unsigned char *)text, task_size},
+                               destination, result);
+done:
     if (doc) yyjson_mut_doc_free(doc);
-    free(workspace);
-    return valid;
+    free(workspace); free(bytes); free(records);
+    if (!size) return 0;
+    candidate->summary = (mu_bytes_t){destination, size};
+    result->error = MU_SESSION_OK;
+    return 1;
 }
 
 mu_result_t mu_session_run(const mu_session_config_t *c,
@@ -232,21 +254,20 @@ mu_result_t mu_session_run(const mu_session_config_t *c,
         if (event.kind == MU_HOST_STOPPED) { out.main = event.data.result; out.has_main = 1; break; }
         if (cancelled(c)) continue;
         if (c->policy.plan(c->policy.configuration, &event.data.model.context, event.data.model.first_record, &plan) != MU_OK ||
-            (plan.mode != MU_MEMORY_KEEP && plan.mode != MU_MEMORY_WINDOW && plan.mode != MU_MEMORY_SUMMARY) ||
+            (plan.mode != MU_MEMORY_KEEP && plan.mode != MU_MEMORY_WINDOW &&
+             plan.mode != MU_MEMORY_SUMMARY && plan.mode != MU_MEMORY_ADAPTIVE) ||
             mu_memory_check(&event.data.model.context, plan.first_record, &groups) != MU_OK ||
+            (plan.mode == MU_MEMORY_ADAPTIVE && !groups) ||
             (plan.mode == MU_MEMORY_KEEP && plan.first_record != event.data.model.first_record)) {
             out.error = MU_SESSION_POLICY; goto stop;
         }
         if (plan.mode != MU_MEMORY_KEEP) {
             mu_host_context_t candidate = { event.data.model, plan.first_record, {NULL, 0}, view, storage->record_capacity };
             slot = 1u - slot;
-            if (plan.mode == MU_MEMORY_SUMMARY) {
-                size_t size;
+            if (plan.mode == MU_MEMORY_SUMMARY || plan.mode == MU_MEMORY_ADAPTIVE) {
                 if (plan.first_record <= 1 || !summary || !c->policy.finish || !c->summary_bytes ||
                     !c->summary_input_bytes || !c->json_workspace_bytes) { out.error = MU_SESSION_POLICY; goto stop; }
-                if (!summarize(c, summary, &event.data.model, plan.first_record,
-                               summaries + slot * c->summary_bytes, &size, &out)) goto stop;
-                candidate.summary = (mu_bytes_t){ summaries + slot * c->summary_bytes, size };
+                if (!compact(c, summary, &candidate, plan.mode, summaries + slot * c->summary_bytes, &out)) goto stop;
             }
             if (cancelled(c)) continue;
             if (mu_host_set_context(state, mu_host_state_size(), &candidate) != MU_OK) {

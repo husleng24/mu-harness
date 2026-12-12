@@ -65,8 +65,9 @@ static mu_result_t plan(void *configuration, const mu_context_t *source, size_t 
     size_t current, total, i = 1, last_id = 0;
     mu_result_t rc;
     if (!options || !out || (options->mode != MU_MEMORY_KEEP && options->mode != MU_MEMORY_WINDOW &&
-        options->mode != MU_MEMORY_SUMMARY) || (options->mode != MU_MEMORY_KEEP &&
-        options->trigger_groups <= options->keep_groups)) return MU_INVALID_ARGUMENT;
+        options->mode != MU_MEMORY_SUMMARY && options->mode != MU_MEMORY_ADAPTIVE) ||
+        (options->mode != MU_MEMORY_KEEP && options->trigger_groups <= options->keep_groups) ||
+        (options->mode == MU_MEMORY_ADAPTIVE && !options->keep_groups)) return MU_INVALID_ARGUMENT;
     rc = mu_memory_check(source, first_record, &current);
     if (rc != MU_OK) return rc;
     if (options->mode != MU_MEMORY_KEEP && current > options->trigger_groups) {

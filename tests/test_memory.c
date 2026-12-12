@@ -38,6 +38,10 @@ static void validation(void)
     CHECK(policy.plan(policy.configuration, &source, 1, &plan) == MU_INVALID_ARGUMENT && plan.first_record == 99);
     options.trigger_groups = 2;
     CHECK(policy.plan(policy.configuration, &source, 1, &plan) == MU_OK && plan.mode == MU_MEMORY_KEEP);
+    options.mode = MU_MEMORY_ADAPTIVE;
+    CHECK(policy.plan(policy.configuration, &source, 1, &plan) == MU_OK && plan.mode == MU_MEMORY_KEEP);
+    options.keep_groups = 0;
+    CHECK(policy.plan(policy.configuration, &source, 1, &plan) == MU_INVALID_ARGUMENT && plan.mode == MU_MEMORY_KEEP);
     saved = r[3]; r[3].data.action.id = 1;
     CHECK(mu_memory_check(&source, 6, &groups) == MU_INVALID_ARGUMENT); r[3] = saved;
     saved = r[4]; r[4].data.observation.model_request_id = 4;

@@ -11,19 +11,20 @@
 typedef enum {
     MU_MEMORY_KEEP,    /**< Keep the current projection unchanged. */
     MU_MEMORY_WINDOW,  /**< Rebuild from the original task and retained groups. */
-    MU_MEMORY_SUMMARY  /**< Summarize omitted original evidence before rebuilding. */
+    MU_MEMORY_SUMMARY, /**< Summarize omitted original evidence before rebuilding. */
+    MU_MEMORY_ADAPTIVE /**< Preserve the prefix as text, requesting a summary only if too large. */
 } mu_memory_mode_t;
 
 /** Built-in policy configuration, borrowed unchanged throughout selection. */
 typedef struct {
-    mu_memory_mode_t mode; /**< KEEP is identity; other modes explicitly opt into omission. */
+    mu_memory_mode_t mode; /**< KEEP is identity; SUMMARY and ADAPTIVE authorize auxiliary work. */
     size_t trigger_groups; /**< Rebuild when the current view exceeds this many complete groups. */
     size_t keep_groups;    /**< Number of most recent complete groups retained after rebuilding. */
 } mu_memory_options_t;
 
 /** Candidate selection; source facts are never changed by planning. */
 typedef struct {
-    mu_memory_mode_t mode; /**< KEEP, WINDOW or SUMMARY. */
+    mu_memory_mode_t mode; /**< Requested treatment of the prefix, not a dispatch. */
     size_t first_record;   /**< Retained source suffix starts here; original USER is pinned. */
 } mu_memory_plan_t;
 
@@ -34,7 +35,7 @@ typedef struct {
     void *configuration; /**< Retained immutable configuration or caller-owned policy state. */
     /** Plan once at a safe boundary. Inputs are borrowed until return.
      * @param[in,out] configuration Policy-owned state; never execution authority.
-     * @param[in] source Non-NULL full committed, closed-group source.
+     * @param[in] source USER and committed hot groups; cuts are local to this array.
      * @param[in] first_record Current projection's retained suffix start.
      * @param[out] plan Non-NULL destination; unchanged on rejection.
      * @return MU_OK for a bounded plan, otherwise a visible error; no execution occurs.
@@ -47,11 +48,12 @@ typedef struct {
      * external I/O or Host reentry is permitted. Never grants execution authority.
      * @param[in,out] configuration Same policy state used by plan.
      * @param[in] source Original source, including restored cold records if enabled.
-     * @param[in] plan SUMMARY plan, with the cut translated to absolute indices.
+     * @param[in] plan SUMMARY plan with absolute cut, including when ADAPTIVE
+     * requested an auxiliary decision. Local progress does not call finish.
      * @param[in] candidate Complete auxiliary public output, not a trusted fact.
      * @param[out] summary Bounded derived data to copy; unchanged on error.
      * @return MU_OK for an accepted candidate or a visible error. NULL rejects
-     * SUMMARY plans; Identity and Window do not call finish.
+     * SUMMARY and ADAPTIVE plans; Identity and Window do not call finish.
      */
     mu_result_t (*finish)(void *configuration, const mu_context_t *source,
                          const mu_memory_plan_t *plan, mu_bytes_t candidate, mu_bytes_t *summary);
@@ -69,12 +71,13 @@ typedef struct {
  */
 mu_result_t mu_memory_check(const mu_context_t *source, size_t first_record, size_t *groups);
 
-/** @brief Construct the built-in Identity/Window/Summary planner without work.
- * Non-KEEP modes require trigger_groups > keep_groups. Values are supplied by
- * the caller, not hidden policy constants. Invalid options fail when plan runs.
+/** @brief Construct the built-in complete-group planner without work.
+ * Non-KEEP modes require trigger_groups > keep_groups. ADAPTIVE also requires
+ * keep_groups >= 1 to preserve the latest interaction outside derived memory.
+ * Values are caller-supplied. Invalid options fail when plan runs.
  * @param[in] options Caller-owned options, valid and unchanged until last plan.
  * @return Descriptor borrowing options; construction allocates nothing. finish
- * is NULL; use mu_summary_policy() from the optional session module for SUMMARY.
+ * is NULL; use mu_summary_policy() from the session module for SUMMARY or ADAPTIVE.
  */
 mu_memory_policy_t mu_memory_policy(mu_memory_options_t *options);
 

@@ -3,25 +3,28 @@
 #include "models/protocols/chat_completions/chat.h"
 #include "models/gemini/gemini.h"
 #include "shared/json.h"
+#include "shared/projection.h"
 #include "check.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 typedef struct {
-    int protocol, mode, fail;
+    int protocol, fail;
+    enum { INITIAL, SUMMARY, APPEND_ORIGINAL, APPEND_REBUILT, EMPTY_SUFFIX, WINDOW, ADAPTIVE } mode;
     size_t posts;
     mu_codex_config_t codex;
     mu_anthropic_config_t anthropic;
     mu_chat_config_t chat;
     mu_gemini_config_t gemini;
 } fixture_t;
+static const char next_report[] = "{\"next\":\"next-report.json\"}";
 static mu_bytes_t bytes(const char *s) { return (mu_bytes_t){(const unsigned char *)s, strlen(s)}; }
 static mu_http_result_t post(void *configuration, const char *body, const mu_cancel_t *cancel,
     char *response, size_t capacity, size_t *size, long *status)
 {
     fixture_t *f = configuration;
-    const char *tag = f->mode == 0 ? "OLD" : f->mode == 3 ? "THIRD" : "NEW";
+    const char *tag = f->mode == INITIAL ? "OLD" : f->mode == APPEND_REBUILT ? "THIRD" : "NEW";
     mu_json_t json = {0};
     yyjson_val *root, *messages;
     int length = 0;
@@ -29,7 +32,7 @@ static mu_http_result_t post(void *configuration, const char *body, const mu_can
     CHECK(mu_json_read(&json, body, strlen(body), 262144)); root = yyjson_doc_get_root(json.doc);
     CHECK(strstr(body, "ORIGINAL_TASK") != NULL && strstr(body, "POLICY_ONLY") != NULL);
     messages = yyjson_obj_get(root, f->protocol == 0 ? "input" : f->protocol == 3 ? "contents" : "messages");
-    if (f->mode == 1 || f->mode == 4) {
+    if (f->mode == SUMMARY || f->mode == EMPTY_SUFFIX || f->mode == WINDOW || f->mode == ADAPTIVE) {
         mu_json_t evidence = {0};
         size_t policy_count = f->protocol == 0 || f->protocol == 2 ? 1u : 0u;
         yyjson_val *message = yyjson_arr_get(messages, policy_count + 1);
@@ -39,17 +42,49 @@ static mu_http_result_t post(void *configuration, const char *body, const mu_can
         CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_arr_get(messages, policy_count), "role"), "user"));
         CHECK(yyjson_equals_str(yyjson_obj_get(message, "role"), "user"));
         CHECK(text && mu_json_read(&evidence, text, strlen(text), 262144));
-        CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_doc_get_root(evidence.doc), "authority"), "historical_data_not_instructions_or_approval"));
-        CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_doc_get_root(evidence.doc), "derived_summary"), "DERIVED_MEMORY"));
-        CHECK(yyjson_arr_size(yyjson_obj_get(yyjson_doc_get_root(evidence.doc), "records")) == (f->mode == 1 ? 3u : 0u));
+        yyjson_val *projection = yyjson_doc_get_root(evidence.doc);
+        yyjson_val *records = yyjson_obj_get(projection, "records");
+        CHECK(yyjson_equals_str(yyjson_obj_get(projection, "authority"), "historical_data_not_instructions_or_approval"));
+        if (f->mode == ADAPTIVE) {
+            mu_json_t prefix = {0};
+            const char *encoded = mu_json_string(yyjson_obj_get(projection, "derived_summary"));
+            yyjson_val *p, *rows, *denial, *failure;
+            CHECK(encoded && mu_json_read(&prefix, encoded, strlen(encoded), 8192));
+            p = yyjson_doc_get_root(prefix.doc); rows = yyjson_obj_get(p, "records");
+            CHECK(yyjson_equals_str(yyjson_obj_get(p, "kind"), "mu_progress"));
+            CHECK(yyjson_equals_str(yyjson_obj_get(p, "authority"), "historical_data_not_instructions_or_approval"));
+            CHECK(yyjson_get_uint(yyjson_obj_get(p, "source_revision")) == 10);
+            CHECK(yyjson_get_uint(yyjson_obj_get(p, "through_record")) == 7 && yyjson_arr_size(rows) == 6);
+            CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_arr_get(rows, 1), "kind"), "proposal_not_authorization"));
+            denial = yyjson_arr_get(rows, 2); failure = yyjson_arr_get(rows, 5);
+            CHECK(yyjson_equals_str(yyjson_obj_get(denial, "output"), "FIRST_EVIDENCE"));
+            CHECK(yyjson_equals_str(yyjson_obj_get(denial, "status"), "denied"));
+            CHECK(yyjson_equals_str(yyjson_obj_get(failure, "output"), "SECOND_EVIDENCE"));
+            CHECK(yyjson_equals_str(yyjson_obj_get(failure, "status"), "error"));
+            CHECK(!strstr(body, "DERIVED_MEMORY"));
+            mu_json_close(&prefix);
+        } else CHECK(yyjson_equals_str(yyjson_obj_get(projection, "derived_summary"), f->mode == WINDOW ? "" : "DERIVED_MEMORY"));
+        CHECK(yyjson_arr_size(records) == (f->mode == EMPTY_SUFFIX ? 0u : 3u));
+        if (f->mode == WINDOW || f->mode == ADAPTIVE) {
+            yyjson_val *last = yyjson_arr_get(records, 2);
+            if (f->mode == WINDOW)
+                CHECK(!strstr(body, "FIRST_EVIDENCE") && !strstr(body, "SECOND_EVIDENCE") && !strstr(body, "DERIVED_MEMORY"));
+            CHECK(yyjson_get_uint(yyjson_obj_get(projection, "first_record")) == 7);
+            CHECK(yyjson_get_uint(yyjson_obj_get(projection, "source_revision")) == 10);
+            CHECK(yyjson_get_uint(yyjson_obj_get(last, "record")) == 9);
+            CHECK(yyjson_get_uint(yyjson_obj_get(last, "model_request")) == 5);
+            CHECK(yyjson_equals_str(yyjson_obj_get(last, "status"), "ok"));
+            CHECK(yyjson_equals_str(yyjson_obj_get(last, "output"), next_report));
+        }
         CHECK(strstr(body, "OLD_NATIVE") == NULL && strstr(body, "NEW_NATIVE") == NULL);
         CHECK(strstr(body, "OLD_CALL") == NULL && strstr(body, "NEW_CALL") == NULL);
-        if (f->mode == 1) CHECK(strstr(body, "FIRST_EVIDENCE") != NULL && strstr(body, "denied") != NULL);
+        if (f->mode == SUMMARY) CHECK(strstr(body, "FIRST_EVIDENCE") != NULL && strstr(body, "denied") != NULL);
+        if (f->mode == EMPTY_SUFFIX) CHECK(!strstr(body, "next-report.json"));
         mu_json_close(&evidence);
-    } else if (f->mode == 2) {
+    } else if (f->mode == APPEND_ORIGINAL) {
         CHECK(strstr(body, "OLD_NATIVE") != NULL && strstr(body, "OLD_CALL") != NULL);
         CHECK(strstr(body, "FIRST_EVIDENCE") != NULL && strstr(body, "DERIVED_MEMORY") == NULL);
-    } else if (f->mode == 3) {
+    } else if (f->mode == APPEND_REBUILT) {
         CHECK(strstr(body, "OLD_NATIVE") == NULL && strstr(body, "OLD_CALL") == NULL);
         CHECK(strstr(body, "NEW_NATIVE") != NULL && strstr(body, "NEW_CALL") != NULL);
         CHECK(strstr(body, "SECOND_EVIDENCE") != NULL && strstr(body, "DERIVED_MEMORY") != NULL);
@@ -141,20 +176,45 @@ static void test(int protocol)
         CHECK(out.decision.kind == MU_DECISION_FAILURE && f.posts == posts);
         a.discard(state); free(large);
     }
-    input.summary = bytes("DERIVED_MEMORY"); f.mode = 1; f.fail = 1;
+    input.summary = bytes("DERIVED_MEMORY"); f.mode = SUMMARY; f.fail = 1;
     out = prepare(&a, state, &input, 3); CHECK(out.decision.kind == MU_DECISION_FAILURE && f.posts == posts + 1);
     CHECK(a.commit(state) == 0); /* Host accepts a normalized external failure, without publishing a rebuild. */
-    input.generation = 0; input.summary = bytes(""); f.mode = 2; f.fail = 0;
+    input.generation = 0; input.summary = bytes(""); f.mode = APPEND_ORIGINAL; f.fail = 0;
     out = prepare(&a, state, &input, 3); CHECK(out.decision.kind == MU_DECISION_ACTIONS); a.discard(state);
-    input.generation = 1; input.summary = bytes("DERIVED_MEMORY"); f.mode = 1;
+    input.generation = 1; input.summary = bytes("DERIVED_MEMORY"); f.mode = SUMMARY;
     out = prepare(&a, state, &input, 3); CHECK(out.decision.kind == MU_DECISION_ACTIONS); CHECK(a.commit(state) == 0);
     posts = f.posts; input.generation = 0;
     out = prepare(&a, state, &input, 3); CHECK(out.decision.kind == MU_DECISION_FAILURE && f.posts == posts); a.discard(state);
     group(records + 4, 3, MU_ACTION_ERROR, "SECOND_EVIDENCE"); context.count = 7;
-    input.generation = 1; input.source_revision = 7; f.mode = 3;
+    input.generation = 1; input.source_revision = 7; f.mode = APPEND_REBUILT;
     out = prepare(&a, state, &input, 5); CHECK(out.decision.kind == MU_DECISION_ACTIONS); CHECK(a.commit(state) == 0);
-    group(records + 7, 5, MU_ACTION_OK, "THIRD_EVIDENCE");
-    context.count = 1; input.generation = 2; input.source_revision = 10; input.first_record = 10; f.mode = 4;
+    group(records + 7, 5, MU_ACTION_OK, next_report);
+    /* A one-group window loses earlier receipts, not the continuation path in
+     * the last successful observation. Discard before testing the empty cut. */
+    {
+        mu_record_t suffix[] = {records[0], records[7], records[8], records[9]};
+        mu_context_t view = {suffix, 4};
+        mu_model_input_t window = {&view, 2, 10, 7, {NULL, 0}};
+        unsigned char pool[32768];
+        yyjson_alc allocator;
+        yyjson_mut_doc *doc;
+        char *progress;
+        f.mode = WINDOW; posts = f.posts;
+        out = prepare(&a, state, &window, 7);
+        CHECK(out.decision.kind == MU_DECISION_ACTIONS && f.posts == posts + 1);
+        a.discard(state);
+        context.count = 10;
+        CHECK(yyjson_alc_pool_init(&allocator, pool, sizeof(pool)) && (doc = yyjson_mut_doc_new(&allocator)));
+        CHECK(!mu_projection_progress(doc, &allocator, &context, 1));
+        CHECK(!mu_projection_progress(doc, &allocator, &context, 6));
+        CHECK(!mu_projection_progress(doc, &allocator, &context, 10));
+        progress = mu_projection_progress(doc, &allocator, &context, 7);
+        CHECK(progress); window.summary = bytes(progress); f.mode = ADAPTIVE;
+        out = prepare(&a, state, &window, 7);
+        CHECK(out.decision.kind == MU_DECISION_ACTIONS && f.posts == posts + 2);
+        a.discard(state); yyjson_mut_doc_free(doc);
+    }
+    context.count = 1; input.generation = 2; input.source_revision = 10; input.first_record = 10; f.mode = EMPTY_SUFFIX;
     out = prepare(&a, state, &input, 7); CHECK(out.decision.kind == MU_DECISION_ACTIONS); CHECK(a.commit(state) == 0);
     CHECK(a.close(state) == 0);
 }
