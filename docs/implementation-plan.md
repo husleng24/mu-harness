@@ -1461,16 +1461,15 @@ TUI 首次选型后即可提交，包括从默认标签切到其他服务首次�
 - 在七服务、`MU_BUILD_TUI=ON`、`MU_BUILD_STORE=ON` 的组合下运行 `cmake --build` 和 `ctest --output-on-failure`，GCC Debug、Release、ASan+UBSan（含泄漏检查）、Clang 14 Debug 各 **46/46**。同一组合关闭 Store 为 **36/36**，关闭 TUI 为 **31/31**。TUI-only 检查器 **26/26**，认证＋TUI **29/29**，DeepSeek＋TUI **32/32**；默认、仅内核、工具、Memory、Store 分别 **4/4、1/1、13/13、5/5、15/15**。
 - 11 项重点回归各连续 5 次通过。临时安装与 Debug 字节一致，入口、选型、合成登录、队列四组 PTY 通过；34 个头由 GCC 和 Clang 14 独立按严格 C99 检查，两个 Doxygen 检查无警告。构建和测试记录位于上述目录的 `matrix.sh` 与 `*-matrix-*.log`。未使用真实模型或认证，未复测人工终端、实际 tmux 回收或 TSan。
 
-## 36. Host、任务存储与原生投影重构：Linux 验收待执行
+## 36. Host、任务存储与原生投影重构：Linux 离线验收
 
 **范围**：基于 `6ba1253` 的工作区改动。已修复 CLI 授权故障误报取消、后续压缩清空上次摘要结果、TUI worker 漏屏蔽 `SIGHUP`。Host 统一运行状态，单任务与会话明确存储所有权，四协议共用投影校验与提交。保留[共享额度规则](memory-plan.md)（C03）：摘要可以用完最后一次调度额度，主任务不得因此报告完成。
 
-**已有证据**：macOS arm64、Apple Clang 17 下，默认 Debug、仅内核 Release、Memory Debug＋ASan/UBSan 的 CTest 分别通过 **4/4、1/1、5/5**。四协议离线用例通过；CLI、审批、worker、SQLite 和 40 个 Memory 评估场景的补充验证使用了仓库外 Darwin 兼容代码，未覆盖真实进程执行。全量配置在 `CMakeLists.txt` 的 Store 平台检查处停止，未运行 Linux CTest。第 35 节的 **46/46** 是重构前基线，不计作本轮结果。
+**此前本地证据**：macOS arm64、Apple Clang 17 下，默认 Debug、仅内核 Release、Memory Debug＋ASan/UBSan 的 CTest 分别通过 **4/4、1/1、5/5**。四协议离线用例通过；CLI、审批、worker、SQLite 和 40 个 Memory 评估场景使用仓库外 Darwin 兼容代码补充验证，不代替下述 Linux 原生结果。第 35 节的 **46/46** 是重构前基线，不计作本轮结果。
 
-**Linux 离线验收清单**（不使用真实凭证或模型）：
+**Linux 原生结果**：重构提交 `27c4ad7`。首次 [Actions 运行](https://github.com/husleng24/mu-harness/actions/runs/48990370177) 在 CMake 配置阶段因缺少 libcurl 开发头失败，没有执行测试。补装开发包并更新 Actions 版本后，[`e42abf8` 六组完整 CTest](https://github.com/husleng24/mu-harness/actions/runs/48990567137) 全部通过。Ubuntu 22.04 x86_64，GCC 11.4、Clang 14、CMake 3.31.6、SQLite 3.37.2、libcurl 7.81、OpenSSL 3.0.2。未改生产代码或放宽断言。
 
-- [ ] 在 Linux／glibc 上按 [README 的七服务全量构建命令](../README.md#kimiglmdeepseek豆包gemini)，每条配置命令追加 `-DMU_BUILD_TUI=ON -DMU_BUILD_STORE=ON`。使用独立构建目录跑 GCC Debug、Release、ASan＋UBSan（含泄漏检查）和 Clang Debug 全量 CTest。另跑关闭 Store、关闭 TUI 两种 Debug 装配。
-- [ ] `approval`、`run`：真实 PTY 下区分拒绝、超时与 I/O 故障；故障返回 `MU_HOST_AUTHORIZATION`，无工具执行。`read_file`、`mutations`、`process`、`tool_loop`：覆盖 `O_PATH`、`/proc/self/fd`、实际子进程、进程组取消与回收。
-- [ ] `tui`、`tui_pty`、`tui_session`：核对 worker 信号掩码、创建线程恢复、授权等待、终端断开时取消及多轮清理。
-- [ ] `host`、`host_boundary`、`session`、`run_memory`、`store`、`eval_*`：核对日志回调取消、提交与待处理记录边界、摘要诊断和持久化。`models`、`projection`、`codex`、`chat_gemini`：核对完整观察批次、跨 Run 拒绝、重建及失败后游标不前移。
-- [ ] 回填被测版本、平台与工具链、各配置实际通过数、失败与复测日志。不得用筛选后的通过数替代全量结果。实际 tmux 退出回收、人工终端体验及 TSan 仍单独跟踪。
+- 七服务＋TUI＋Store：GCC Debug、Release、ASan＋UBSan（含泄漏检查）、Clang Debug 各 **46/46**。GCC Debug 关闭 Store **36/36**，关闭 TUI **31/31**。核对六份 JUnit 共 **251 次执行**，无跳过；并非 251 道 Agent 任务。
+- `approval`、`run` 区分拒绝、超时与 I/O 故障；故障返回 `MU_HOST_AUTHORIZATION`，无工具执行。`read_file`、`mutations`、`process`、`tool_loop` 覆盖 Linux 文件边界、真实编译与复验、进程组取消和回收。
+- `tui`、`tui_pty`、`tui_session` 覆盖 worker 信号掩码、创建线程恢复、授权等待、终端断开时取消及多轮清理。
+- Host 边界、日志回调取消、摘要诊断、存储与四协议投影测试均通过。Release 另跑了与 `6ba1253` 的[配对评测](../benchmarks/README.md)。未调用真实模型；实际 tmux 退出回收、人工终端体验及 TSan 仍单独跟踪。

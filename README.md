@@ -540,6 +540,8 @@ mu memory forget "$STORE" "$WORKSPACE" format "${EXPECTED:?}" --confirm
 
 ### 离线策略对照与资源测量
 
+不在本机下载任务或镜像时，可用[云端验收与评测](benchmarks/README.md)。Linux 全量回归、固定决策器的策略对照、Harbor 客户端接线与 Terminal-Bench 评分器校验分别记录，不把它们当作真实模型分数。
+
 Linux 下可用固定输入比较四种策略和两种存储装配。无需密钥、模型服务或额外下载：
 
 ```sh
