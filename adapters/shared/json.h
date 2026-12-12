@@ -5,6 +5,27 @@
 /** @file json.h
  * @brief Private bounded JSON helpers for protocol and file-tool data.
  */
+/** Owned mutable document and its fixed pool. Do not copy a live writer. */
+typedef struct {
+    void *memory; /**< Owned pool, or NULL. */
+    yyjson_alc allocator; /**< Bounds document creation and serialization. */
+    yyjson_mut_doc *doc; /**< Mutable document borrowing the pool. */
+} mu_json_writer_t;
+/** Open an empty writer with a fixed pool of the requested byte size. Close
+ * it even on failure. Values and encoded strings expire together at close.
+ * @return Nonzero on success, zero for capacity/allocation failure.
+ */
+int mu_json_writer_open(mu_json_writer_t *writer, size_t bytes);
+/** Free a complete or partially initialized writer and reset it to empty. */
+void mu_json_writer_close(mu_json_writer_t *writer);
+/** Serialize a value in the writer's pool and copy the complete string out.
+ * @param[in,out] writer Open writer providing bounded scratch space.
+ * @param[in] value Borrowed JSON value.
+ * @param[out] out Separate destination; unchanged on failure.
+ * @param[in] capacity Destination bytes including the NUL terminator.
+ * @return Nonzero on success, zero on encoding or capacity failure.
+ */
+int mu_json_write(mu_json_writer_t *writer, yyjson_mut_val *value, char *out, size_t capacity);
 /** Owned reader and its fixed pool; initialize to zero before use. */
 typedef struct {
     void *memory; /**< Owned pool, or NULL. */

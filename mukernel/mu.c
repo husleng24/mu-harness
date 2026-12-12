@@ -16,8 +16,7 @@ typedef struct {
     mu_config_t config;
     phase_t phase;
     mu_finish_reason_t finish;
-    size_t issued;
-    size_t current_id;
+    size_t issued; /* Also the only outstanding request ID in either WAIT phase. */
     size_t model_id;
     size_t count;
     size_t index;
@@ -158,7 +157,7 @@ static mu_result_t accept_actions(unsigned char *storage, header_t *header,
         used += action->arguments.size;
         memcpy(storage + sizeof(*header) + i * sizeof(saved), &saved, sizeof(saved));
     }
-    header->model_id = header->current_id;
+    header->model_id = header->issued;
     header->count = decision->count;
     header->index = 0;
     header->bytes_used = used;
@@ -190,7 +189,7 @@ mu_result_t mu_feed(void *storage, size_t storage_size, const mu_event_t *event)
         break;
     case MU_MODEL_RESULT:
         if (header.phase != PHASE_MODEL_WAIT) return MU_INVALID_STATE;
-        if (event->request_id != header.current_id) return MU_REQUEST_MISMATCH;
+        if (event->request_id != header.issued) return MU_REQUEST_MISMATCH;
         if (event->data.decision.kind == MU_DECISION_ACTIONS) {
             rc = accept_actions(storage, &header, &event->data.decision);
             if (rc != MU_OK) return rc;
@@ -207,7 +206,7 @@ mu_result_t mu_feed(void *storage, size_t storage_size, const mu_event_t *event)
         break;
     case MU_ACTION_RESULT:
         if (header.phase != PHASE_ACTION_WAIT) return MU_INVALID_STATE;
-        if (event->request_id != header.current_id) return MU_REQUEST_MISMATCH;
+        if (event->request_id != header.issued) return MU_REQUEST_MISMATCH;
         if (event->data.action_status != MU_ACTION_OK &&
             event->data.action_status != MU_ACTION_ERROR &&
             event->data.action_status != MU_ACTION_DENIED) return MU_INVALID_ARGUMENT;
@@ -276,11 +275,7 @@ mu_result_t mu_next(void *storage, size_t storage_size, mu_request_t *request)
     default:
         return MU_INVALID_STATE;
     }
-    if (next.kind != MU_FINISH) {
-        ++header.issued;
-        header.current_id = header.issued;
-        next.id = header.current_id;
-    }
+    if (next.kind != MU_FINISH) next.id = ++header.issued;
     memcpy(storage, &header, sizeof(header));
     *request = next;
     return MU_OK;

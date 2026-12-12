@@ -155,7 +155,17 @@ static void test_worker(const char *workspace)
     free(view); free(saved);
 }
 typedef struct { int fail_close, closes; } cleanup_t;
-static int cleanup_open(void *configuration, void **state) { *state = configuration; return 0; }
+static int cleanup_open(void *configuration, void **state)
+{
+    sigset_t mask;
+    /* Check the actual worker mask, not just the creator's restored mask. */
+    CHECK(pthread_sigmask(SIG_SETMASK, NULL, &mask) == 0);
+    CHECK(sigismember(&mask, SIGINT) == 1 && sigismember(&mask, SIGTERM) == 1);
+    CHECK(sigismember(&mask, SIGHUP) == 1 && sigismember(&mask, SIGTSTP) == 1);
+    CHECK(sigismember(&mask, SIGWINCH) == 1);
+    *state = configuration;
+    return 0;
+}
 static int cleanup_prepare(void *state, const mu_model_input_t *context, const mu_tool_spec_t *tools,
     size_t count, const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *output)
 {
@@ -170,13 +180,19 @@ static void test_retained_cleanup(const char *workspace)
 {
     cleanup_t fixture = {1, 0};
     mu_model_adapter_t model = {&fixture, 0, 0, cleanup_open, cleanup_prepare, cleanup_commit, cleanup_discard, cleanup_close};
+    sigset_t hup, before, after;
     mu_task_options_t options = {0};
     mu_tui_snapshot_t *view = calloc(1, sizeof(*view));
     mu_tui_worker_t *worker;
     const char *error;
     CHECK(view != NULL);
     options.workspace = workspace; options.text = "task"; options.steps = 3; options.command_timeout_ms = 1000;
+    /* Do not rely on the test runner's inherited SIGHUP mask. */
+    CHECK(sigemptyset(&hup) == 0 && sigaddset(&hup, SIGHUP) == 0);
+    CHECK(pthread_sigmask(SIG_UNBLOCK, &hup, &before) == 0);
     worker = mu_tui_worker_start(&options, &model, 1, &error); CHECK(worker != NULL);
+    CHECK(pthread_sigmask(SIG_SETMASK, NULL, &after) == 0 && sigismember(&after, SIGHUP) == 0);
+    CHECK(pthread_sigmask(SIG_SETMASK, &before, NULL) == 0);
     wait_state(worker, view, 0);
     /* A completed Run keeps its native model; cleanup is now session-scoped. */
     CHECK(view->done && !view->fault && view->result.error == MU_HOST_NO_ERROR && fixture.closes == 0);
@@ -257,6 +273,8 @@ static void test_start_failure(const char *workspace)
     CHECK(sigismember(&before, SIGINT) == sigismember(&after, SIGINT));
     CHECK(sigismember(&before, SIGTERM) == sigismember(&after, SIGTERM));
     CHECK(sigismember(&before, SIGWINCH) == sigismember(&after, SIGWINCH));
+    CHECK(sigismember(&before, SIGHUP) == sigismember(&after, SIGHUP));
+    CHECK(sigismember(&before, SIGTSTP) == sigismember(&after, SIGTSTP));
 }
 #ifdef MU_WITH_CODEX
 static mu_http_result_t native_post(void *context, const char *body, const mu_cancel_t *cancel,

@@ -57,6 +57,14 @@ int mu_task_options_parse(int argc, char **argv, mu_run_options_t *out);
 const char *mu_task_policy(const mu_memory_options_t *memory);
 /** @return Zero-initialized policy with existing application execution limits. */
 mu_host_config_t mu_task_host_config(size_t steps);
+/** Allocate the application profile once per one-shot task or conversation.
+ * @param[out] storage Zero-initialized owner, still empty on failure.
+ * @param[in] kernel Host kernel limits, borrowed for this call only.
+ * @return Nonzero on success; release with mu_task_storage_close after all borrows end.
+ */
+int mu_task_storage_init(mu_host_storage_t *storage, const mu_config_t *kernel);
+/** Release an exclusively owned application pool (possibly empty) and reset it. */
+void mu_task_storage_close(mu_host_storage_t *storage);
 /** Opaque, single-use task owner; calls on it must be serialized. */
 typedef struct mu_task mu_task_t;
 /** Load root rules, assemble tools and allocate bounded caller storage. No model
@@ -72,13 +80,12 @@ typedef struct mu_task mu_task_t;
  */
 mu_context_result_t mu_task_open(const mu_task_options_t *options,
     const mu_host_config_t *config, mu_task_t **task, const char **error);
-/** Assemble a task while borrowing caller-funded storage instead of allocating it.
- * Same construction contract as mu_task_open; storage and backing areas must
- * remain live through close and all returned views. Used by the session owner;
- * it must supply the same storage bound to its Host session. Never frees storage.
+/** Assemble a conversation turn for mu_task_run_session only. Same contract as
+ * mu_task_open except the Host session already owns its storage binding, so
+ * this task neither allocates nor borrows a history pool at open.
  */
-mu_context_result_t mu_task_open_with_storage(const mu_task_options_t *options,
-    const mu_host_config_t *config, const mu_host_storage_t *storage, mu_task_t **task, const char **error);
+mu_context_result_t mu_task_open_turn(const mu_task_options_t *options,
+    const mu_host_config_t *config, mu_task_t **task, const char **error);
 /** @return Borrowed context until close. Only explicit CLI handoff/recall may
  * replace the initial input, and only before running the task.
  */
@@ -87,18 +94,18 @@ mu_task_context_t *mu_task_context(mu_task_t *task);
  * at open (a journal may be attached before dispatch). Model configuration must
  * outlive cleanup. The task owns retained main model/tool cleanup; the caller
  * owns any unclosed_summary in the result. History borrows task storage.
- * @return mu_session_run status; repeated execution returns MU_INVALID_STATE.
+ * @return mu_session_run status; reuse or passing a conversation turn returns
+ * MU_INVALID_STATE without dispatch.
  */
 mu_result_t mu_task_run(mu_task_t *task, const mu_session_config_t *config,
     const mu_model_adapter_t *model, const mu_model_adapter_t *summary, mu_session_result_t *result);
-/** Execute once using the persistent Host model/history rather than opening a
- * one-shot model. Same result rules as mu_task_run; session owns model cleanup.
- * Callback state is borrowed only through this call. Storage was borrowed via
- * mu_task_open_with_storage; returned record views also require the session live.
+/** Execute a turn from mu_task_open_turn once. Callback state is borrowed only
+ * through this call. The task owns retained tool cleanup; the session owns the
+ * model and backs result record views until the next turn or session close.
+ * @return Host session status; result is set only on MU_OK. Reuse or passing
+ * a one-shot task returns MU_INVALID_STATE without dispatch.
  */
-mu_result_t mu_task_run_session(mu_task_t *task, mu_host_session_t *session);
-/** @return Borrowed result after a successful run API call, until close. */
-const mu_host_result_t *mu_task_result(const mu_task_t *task);
+mu_result_t mu_task_run_session(mu_task_t *task, mu_host_session_t *session, mu_host_result_t *result);
 /** Retry only retained cleanup handles, then release all task memory. Does not
  * replay work. NULL succeeds. Nonzero retains the entire task and all external
  * configuration borrows for a later explicit close; caller must not resume it.

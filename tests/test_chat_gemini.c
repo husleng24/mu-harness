@@ -187,7 +187,12 @@ static void gemini_protocol(void)
             r->data.observation.status = i ? MU_ACTION_ERROR : MU_ACTION_DENIED;
             r->data.observation.output = bytes(i ? "one" : "two");
         }
-        context.count = 6; f.replay = 1; f.wire = G_REPLY("STOP", G_TEXT);
+        context.count = 6; f.wire = G_REPLY("STOP", G_TEXT);
+        /* Two results for the same call do not complete a two-call batch. */
+        records[5].data.observation.action_id = 2;
+        out = prepare(&adapter, state, &context); CHECK(out.decision.kind == MU_DECISION_FAILURE && f.posts == 1);
+        adapter.discard(state);
+        records[5].data.observation.action_id = 1; f.replay = 1;
         out = prepare(&adapter, state, &context); CHECK(out.decision.kind == MU_DECISION_COMPLETE && f.posts == 2);
         adapter.discard(state); CHECK(adapter.close(state) == 0);
     }

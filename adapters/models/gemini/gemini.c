@@ -5,35 +5,21 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define WRITER_CAP (8u * 1024u * 1024u)
 #define ID_CAP 128u
 
 typedef struct {
     const mu_gemini_config_t *config;
     char history[2][MU_GEMINI_JSON_CAP + 1u];
-    unsigned current;
-    size_t index, next_index, model_id, next_model_id, calls, next_calls, run_id, next_run_id;
-    size_t generation, next_generation;
+    mu_projection_t projection;
+    size_t next_calls;
     char ids[MU_GEMINI_ACTIONS][ID_CAP], next_ids[MU_GEMINI_ACTIONS][ID_CAP];
     char names[MU_GEMINI_ACTIONS][ID_CAP], next_names[MU_GEMINI_ACTIONS][ID_CAP];
     char request[MU_GEMINI_JSON_CAP + 1u], wire[MU_GEMINI_WIRE_CAP];
     unsigned char output[MU_GEMINI_OUTPUT_CAP];
     mu_action_t actions[MU_GEMINI_ACTIONS];
     size_t used;
-    int prepared;
 } gemini_t;
-typedef struct { void *memory; yyjson_alc allocator; yyjson_mut_doc *doc; } writer_t;
-static int writer_open(writer_t *w)
-{
-    w->memory = malloc(WRITER_CAP);
-    if (w->memory == NULL || !yyjson_alc_pool_init(&w->allocator, w->memory, WRITER_CAP)) return 0;
-    w->doc = yyjson_mut_doc_new(&w->allocator); return w->doc != NULL;
-}
-static void writer_close(writer_t *w)
-{
-    if (w->doc != NULL) yyjson_mut_doc_free(w->doc);
-    free(w->memory);
-}
+
 static int add(yyjson_mut_doc *d, yyjson_mut_val *obj, const char *key, yyjson_mut_val *v)
 {
     yyjson_mut_val *k = yyjson_mut_str(d, key);
@@ -54,13 +40,6 @@ static int identifier(const char *v)
     for (i = 0; v[i]; ++i) if ((unsigned char)v[i] < 33 || (unsigned char)v[i] > 126) return 0;
     return 1;
 }
-static int serialize(writer_t *w, yyjson_mut_val *v, char *out)
-{
-    size_t size;
-    char *encoded = yyjson_mut_val_write_opts(v, 0, &w->allocator, &size, NULL);
-    if (encoded == NULL || size > MU_GEMINI_JSON_CAP) return 0;
-    memcpy(out, encoded, size + 1); return 1;
-}
 static yyjson_mut_val *text_parts(yyjson_mut_doc *d, yyjson_mut_val *value)
 {
     yyjson_mut_val *parts = yyjson_mut_arr(d), *part = yyjson_mut_obj(d);
@@ -71,64 +50,40 @@ static int content(yyjson_mut_doc *d, yyjson_mut_val *messages, const char *role
     yyjson_mut_val *m = yyjson_mut_obj(d);
     return m != NULL && text(d, m, "role", role) && add(d, m, "parts", parts) && yyjson_mut_arr_append(messages, m);
 }
-static int build_messages(gemini_t *s, writer_t *w, const mu_model_input_t *input, yyjson_mut_val **messages)
+static int build_messages(gemini_t *s, mu_json_writer_t *w, const mu_model_input_t *input, yyjson_mut_val **messages)
 {
-    const mu_context_t *context = input->context;
-    int rebuild = mu_projection_transition(input, s->generation);
-    mu_json_t old = {0}; yyjson_mut_doc *d = w->doc; yyjson_mut_val *parts;
+    mu_projection_delta_t delta;
+    yyjson_mut_doc *d = w->doc;
+    yyjson_mut_val *parts;
     const mu_record_t *observations[MU_GEMINI_ACTIONS] = {0};
     size_t i;
-    int ok = 0;
-    if (rebuild < 0 || (!rebuild && s->index > context->count)) return 0;
-    if (s->index == 0 || rebuild) {
-        char *evidence = rebuild ? mu_projection_text(d, &w->allocator, input) : NULL;
-        *messages = yyjson_mut_arr(d);
-        return *messages != NULL && (rebuild || context->count == 1) &&
-            content(d, *messages, "user", text_parts(d, span(d, context->records[0].data.user))) &&
-            (!rebuild || (evidence && content(d, *messages, "user", text_parts(d, yyjson_mut_strcpy(d, evidence)))));
+    if (!mu_projection_begin(w, &s->projection, input, s->history[s->projection.current],
+                             MU_GEMINI_JSON_CAP, &delta)) return 0;
+    *messages = delta.messages;
+    if (delta.user)
+        return content(d, *messages, "user", text_parts(d, span(d, delta.user->data.user))) &&
+            (!delta.evidence || content(d, *messages, "user", text_parts(d, yyjson_mut_strcpy(d, delta.evidence))));
+    /* The shared check proves a permutation of 1..calls. Restore native order
+     * because older Gemini responses have no IDs and rely on position. */
+    parts = yyjson_mut_arr(d);
+    if (!parts || delta.observations.count > MU_GEMINI_ACTIONS) return 0;
+    for (i = 0; i < delta.observations.count; ++i) {
+        const mu_record_t *r = &delta.observations.records[i];
+        observations[r->data.observation.action_id - 1] = r;
     }
-    if (!mu_json_read(&old, s->history[s->current], strlen(s->history[s->current]), MU_GEMINI_JSON_CAP)) goto done;
-    *messages = yyjson_val_mut_copy(d, yyjson_doc_get_root(old.doc)); parts = yyjson_mut_arr(d);
-    if (*messages == NULL || !yyjson_mut_is_arr(*messages) || parts == NULL) goto done;
-    if (s->calls == 0) {
-        ok = context->count - s->index == 1 && context->records[s->index].kind == MU_RECORD_USER &&
-            context->records[s->index].run_id > s->run_id &&
-            content(d, *messages, "user", text_parts(d, span(d, context->records[s->index].data.user)));
-        goto done;
-    }
-    /* Restore native result order even if a caller supplies observations out of
-     * order. In older Gemini responses, position is essential because IDs are absent.
-     */
-    for (i = s->index; i < context->count; ++i) {
-        const mu_record_t *r = &context->records[i];
-        size_t id;
-        if (r->kind != MU_RECORD_OBSERVATION || r->run_id != s->run_id) goto done;
-        id = r->data.observation.action_id;
-        if (r->data.observation.model_request_id != s->model_id || id == 0 || id > s->calls || observations[id - 1] != NULL) goto done;
-        observations[id - 1] = r;
-    }
-    for (i = 0; i < s->calls; ++i) {
+    for (i = 0; i < delta.observations.count; ++i) {
         const mu_record_t *r = observations[i];
-        yyjson_mut_val *part = yyjson_mut_obj(d), *fn = yyjson_mut_obj(d), *result = yyjson_mut_obj(d);
-        const char *status;
-        if (r == NULL) goto done;
-        switch (r->data.observation.status) {
-        case MU_ACTION_OK: status = "ok"; break;
-        case MU_ACTION_ERROR: status = "error"; break;
-        case MU_ACTION_DENIED: status = "denied"; break;
-        default: goto done;
-        }
-        if (part == NULL || fn == NULL || result == NULL || !text(d, result, "status", status) ||
-            !add(d, result, "output", span(d, r->data.observation.output)) ||
-            (r->data.observation.status != MU_ACTION_OK && !text(d, result, "error", status)) ||
+        yyjson_mut_val *part = yyjson_mut_obj(d), *fn = yyjson_mut_obj(d);
+        yyjson_mut_val *result = mu_projection_result(w, r);
+        if (!part || !fn || !result ||
+            (r->data.observation.status != MU_ACTION_OK &&
+             !text(d, result, "error", r->data.observation.status == MU_ACTION_ERROR ? "error" : "denied")) ||
             !text(d, fn, "name", s->names[i]) || (*s->ids[i] && !text(d, fn, "id", s->ids[i])) ||
-            !add(d, fn, "response", result) || !add(d, part, "functionResponse", fn) || !yyjson_mut_arr_append(parts, part)) goto done;
+            !add(d, fn, "response", result) || !add(d, part, "functionResponse", fn) || !yyjson_mut_arr_append(parts, part)) return 0;
     }
-    ok = content(d, *messages, "user", parts);
-done:
-    mu_json_close(&old); return ok;
+    return content(d, *messages, "user", parts);
 }
-static int build_request(gemini_t *s, writer_t *w, yyjson_mut_val *messages, const mu_tool_spec_t *tools, size_t count)
+static int build_request(gemini_t *s, mu_json_writer_t *w, yyjson_mut_val *messages, const mu_tool_spec_t *tools, size_t count)
 {
     yyjson_mut_doc *d = w->doc;
     yyjson_mut_val *root = yyjson_mut_obj(d), *system = yyjson_mut_obj(d), *generation = yyjson_mut_obj(d);
@@ -151,7 +106,7 @@ static int build_request(gemini_t *s, writer_t *w, yyjson_mut_val *messages, con
     }
     if (count && (!add(d, container, "functionDeclarations", definitions) || !yyjson_mut_arr_append(array, container) ||
         !add(d, root, "tools", array))) return 0;
-    return serialize(w, root, s->request);
+    return mu_json_write(w, root, s->request, sizeof(s->request));
 }
 static int copy_output(gemini_t *s, const char *v, mu_bytes_t *out)
 {
@@ -177,12 +132,11 @@ static int safety_reason(const char *reason)
     return reason != NULL && (strcmp(reason, "SAFETY") == 0 || strcmp(reason, "BLOCKLIST") == 0 ||
         strcmp(reason, "PROHIBITED_CONTENT") == 0 || strcmp(reason, "SPII") == 0 || strcmp(reason, "RECITATION") == 0);
 }
-static int refused(gemini_t *s, writer_t *w, yyjson_mut_val *messages, mu_model_output_t *out)
+static int refused(mu_model_output_t *out)
 {
-    s->next_calls = 0;
-    out->decision = (mu_decision_t){ MU_DECISION_REFUSE, NULL, 0 };
     /* Do not expose content that the service has explicitly blocked. */
-    return serialize(w, messages, s->history[1u - s->current]);
+    out->decision = (mu_decision_t){ MU_DECISION_REFUSE, NULL, 0 };
+    return 1;
 }
 static mu_token_usage_t generation_usage(yyjson_val *object)
 {
@@ -194,7 +148,7 @@ static mu_token_usage_t generation_usage(yyjson_val *object)
         return (mu_token_usage_t){0};
     return mu_usage_checked(usage, yyjson_obj_get(object, "totalTokenCount"));
 }
-static int parse_output(gemini_t *s, writer_t *w, yyjson_mut_val *messages, yyjson_val *root, mu_model_output_t *out)
+static int parse_output(gemini_t *s, mu_json_writer_t *w, yyjson_mut_val *messages, yyjson_val *root, mu_model_output_t *out)
 {
     yyjson_val *candidates = yyjson_obj_get(root, "candidates"), *candidate, *native, *parts, *part;
     yyjson_val *feedback = yyjson_obj_get(root, "promptFeedback");
@@ -207,14 +161,14 @@ static int parse_output(gemini_t *s, writer_t *w, yyjson_mut_val *messages, yyjs
         reason = string(feedback, "blockReason");
         if (yyjson_obj_get(feedback, "blockReason") != NULL) {
             if (!safety_reason(reason) || (candidates != NULL && (!yyjson_is_arr(candidates) || yyjson_arr_size(candidates) != 0))) return 0;
-            return refused(s, w, messages, out);
+            return refused(out);
         }
     }
     if (!yyjson_is_arr(candidates) || yyjson_arr_size(candidates) != 1) return 0;
     candidate = yyjson_arr_get(candidates, 0);
     if (!mu_json_object(candidate) || (yyjson_obj_get(candidate, "index") != NULL &&
         (!yyjson_is_uint(yyjson_obj_get(candidate, "index")) || yyjson_get_uint(yyjson_obj_get(candidate, "index")) != 0))) return 0;
-    if (safety_reason(string(candidate, "finishReason"))) return refused(s, w, messages, out);
+    if (safety_reason(string(candidate, "finishReason"))) return refused(out);
     if (!equal(candidate, "finishReason", "STOP")) return 0;
     native = yyjson_obj_get(candidate, "content"); parts = yyjson_obj_get(native, "parts");
     if (!mu_json_object(native) || yyjson_obj_size(native) != 2 || !equal(native, "role", "model") || !yyjson_is_arr(parts)) return 0;
@@ -267,12 +221,12 @@ static int parse_output(gemini_t *s, writer_t *w, yyjson_mut_val *messages, yyjs
     /* Parts are copied as an ordered whole, preserving opaque signatures on
      * text and calls. Reconstructing only visible text would break later turns.
      */
-    return yyjson_mut_arr_append(messages, yyjson_val_mut_copy(w->doc, native)) && serialize(w, messages, s->history[1u - s->current]);
+    return yyjson_mut_arr_append(messages, yyjson_val_mut_copy(w->doc, native));
 }
 static int failure(gemini_t *s, mu_model_output_t *out, const char *message_value)
 {
     size_t n = strlen(message_value);
-    s->prepared = 0; memcpy(s->output, message_value, n);
+    memcpy(s->output, message_value, n);
     out->decision = (mu_decision_t){ MU_DECISION_FAILURE, NULL, 0 }; out->text = (mu_bytes_t){ s->output, n }; return 0;
 }
 static int open_model(void *configuration, void **state)
@@ -286,13 +240,14 @@ static int open_model(void *configuration, void **state)
 static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools, size_t tool_count,
                    const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
 {
-    const mu_context_t *context = input->context;
-    gemini_t *s = state; writer_t w = {0}; mu_json_t response = {0}; yyjson_mut_val *messages = NULL;
+    gemini_t *s = state;
+    mu_json_writer_t w = {0}; mu_json_t response = {0}; yyjson_mut_val *messages = NULL;
     size_t size = 0; long status = 0; mu_http_result_t io;
     const char *error = "Gemini request/history exceeds bounds or contains invalid context/schema";
-    *out = (mu_model_output_t){0}; out->request_id = request->id; s->prepared = 0;
+    *out = (mu_model_output_t){0}; out->request_id = request->id; s->projection.prepared = 0;
     if (cancel->requested != NULL && cancel->requested(cancel->context)) return failure(s, out, "Gemini request cancelled before transmission");
-    if (!writer_open(&w) || !build_messages(s, &w, input, &messages) || !build_request(s, &w, messages, tools, tool_count)) goto done;
+    if (!mu_json_writer_open(&w, MU_PROJECTION_WORKSPACE) || !build_messages(s, &w, input, &messages) ||
+        !build_request(s, &w, messages, tools, tool_count)) goto done;
     io = s->config->post(s->config->transport, s->request, cancel, s->wire, sizeof(s->wire), &size, &status);
     error = "Gemini transport failed (no automatic retry)";
     if (io != MU_HTTP_OK) {
@@ -306,26 +261,24 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
     if (status != 200) goto done;
     error = "Gemini response incomplete, unsupported, ambiguous or beyond output/history capacity";
     if (size > sizeof(s->wire) || !mu_json_read(&response, s->wire, size, sizeof(s->wire)) ||
-        !parse_output(s, &w, messages, yyjson_doc_get_root(response.doc), out) || context->count > (size_t)-1 - 1 - out->decision.count) goto done;
-    s->next_generation = input->generation;
+        !parse_output(s, &w, messages, yyjson_doc_get_root(response.doc), out) ||
+        !mu_json_write(&w, messages, s->history[1u - s->projection.current], sizeof(s->history[0])) ||
+        !mu_projection_stage(&s->projection, input, out)) goto done;
     out->usage = generation_usage(yyjson_obj_get(yyjson_doc_get_root(response.doc), "usageMetadata"));
-    s->next_index = context->count + 1 + out->decision.count; s->next_model_id = request->id;
-    s->next_run_id = context->records[context->count - 1].run_id; s->prepared = 1; error = NULL;
+    error = NULL;
 done:
-    mu_json_close(&response); writer_close(&w); return error == NULL ? 0 : failure(s, out, error);
+    mu_json_close(&response); mu_json_writer_close(&w); return error == NULL ? 0 : failure(s, out, error);
 }
 static int commit(void *state)
 {
     gemini_t *s = state;
-    if (s->prepared) {
-        s->generation = s->next_generation;
-        s->current = 1u - s->current; s->index = s->next_index; s->model_id = s->next_model_id; s->calls = s->next_calls;
-        s->run_id = s->next_run_id;
-        memcpy(s->ids, s->next_ids, sizeof(s->ids)); memcpy(s->names, s->next_names, sizeof(s->names)); s->prepared = 0;
+    if (mu_projection_commit(&s->projection)) {
+        memcpy(s->ids, s->next_ids, sizeof(s->ids));
+        memcpy(s->names, s->next_names, sizeof(s->names));
     }
     return 0;
 }
-static void discard(void *state) { ((gemini_t *)state)->prepared = 0; }
+static void discard(void *state) { ((gemini_t *)state)->projection.prepared = 0; }
 static int close_model(void *state) { free(state); return 0; }
 mu_model_adapter_t mu_gemini_model(mu_gemini_config_t *configuration)
 {

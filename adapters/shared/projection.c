@@ -1,19 +1,100 @@
 #include "projection.h"
 #include "mu_memory.h"
+#include <limits.h>
+#include <string.h>
 
-int mu_projection_transition(const mu_model_input_t *input, size_t generation)
+static const char *status_name(mu_action_status_t status)
 {
+    switch (status) {
+    case MU_ACTION_OK: return "ok";
+    case MU_ACTION_ERROR: return "error";
+    case MU_ACTION_DENIED: return "denied";
+    default: return NULL;
+    }
+}
+
+/* Native calls are numbered 1..calls. Exact cardinality and uniqueness prove
+ * completeness without imposing wire order on protocols that use call IDs. */
+static int observations(const mu_projection_cursor_t *cursor, mu_context_t batch)
+{
+    size_t i, seen = 0;
+    if (batch.count != cursor->calls || batch.count > sizeof(seen) * CHAR_BIT) return 0;
+    for (i = 0; i < batch.count; ++i) {
+        const mu_record_t *r = &batch.records[i];
+        size_t id, bit;
+        if (r->kind != MU_RECORD_OBSERVATION || r->run_id != cursor->run_id ||
+            r->data.observation.model_request_id != cursor->model_id ||
+            !status_name(r->data.observation.status) ||
+            (r->data.observation.output.size && !r->data.observation.output.data)) return 0;
+        id = r->data.observation.action_id;
+        if (!id || id > batch.count) return 0;
+        bit = (size_t)1 << (id - 1);
+        if (seen & bit) return 0;
+        seen |= bit;
+    }
+    return 1;
+}
+
+int mu_projection_begin(mu_json_writer_t *writer, const mu_projection_t *projection,
+                        const mu_model_input_t *input, const char *history, size_t limit,
+                        mu_projection_delta_t *delta)
+{
+    const mu_projection_cursor_t *cursor = &projection->cursor[projection->current];
     const mu_context_t *context;
-    size_t groups;
-    if (!input || !input->context || (input->summary.size && !input->summary.data)) return -1;
+    mu_json_t old = {0};
+    int rebuild;
+    *delta = (mu_projection_delta_t){0};
+    if (!input || !input->context || (input->summary.size && !input->summary.data)) return 0;
     context = input->context;
     if (!context->count || !context->records || context->count > (size_t)-1 / sizeof(*context->records) ||
-        context->records[0].kind != MU_RECORD_USER) return -1;
-    if (input->generation == generation) return generation || !input->summary.size ? 0 : -1;
-    if (generation == (size_t)-1 || input->generation != generation + 1 || input->first_record < 1 ||
-        input->first_record > input->source_revision ||
-        context->count - 1 != input->source_revision - input->first_record ||
-        mu_memory_check(context, 1, &groups) != MU_OK) return -1;
+        context->records[0].kind != MU_RECORD_USER || (!input->generation && input->summary.size)) return 0;
+    rebuild = input->generation != cursor->generation;
+    if (!cursor->index || rebuild) {
+        if (rebuild) {
+            if (cursor->generation == (size_t)-1 || input->generation != cursor->generation + 1) return 0;
+            /* Encoding checks source indices and every retained group once. */
+            delta->evidence = mu_projection_text(writer->doc, &writer->allocator, input);
+            if (!delta->evidence) return 0;
+        } else if (context->count != 1) return 0;
+        delta->fresh = 1;
+        delta->user = context->records;
+        delta->messages = yyjson_mut_arr(writer->doc);
+    } else {
+        if (cursor->index >= context->count) return 0;
+        if (!cursor->calls) {
+            delta->user = context->records + cursor->index;
+            if (context->count - cursor->index != 1 || delta->user->kind != MU_RECORD_USER ||
+                delta->user->run_id <= cursor->run_id) return 0;
+        } else {
+            delta->observations = (mu_context_t){context->records + cursor->index, context->count - cursor->index};
+            if (!observations(cursor, delta->observations)) return 0;
+        }
+        if (mu_json_read(&old, history, strlen(history), limit))
+            delta->messages = yyjson_val_mut_copy(writer->doc, yyjson_doc_get_root(old.doc));
+        mu_json_close(&old);
+    }
+    if (delta->user && delta->user->data.user.size && !delta->user->data.user.data) return 0;
+    return yyjson_mut_is_arr(delta->messages);
+}
+
+int mu_projection_stage(mu_projection_t *projection, const mu_model_input_t *input, const mu_model_output_t *output)
+{
+    const mu_context_t *context = input->context;
+    size_t calls = output->decision.count;
+    if (calls >= (size_t)-1 - context->count) return 0;
+    projection->cursor[1u - projection->current] = (mu_projection_cursor_t){
+        input->generation, context->count + 1 + calls, context->records[context->count - 1].run_id,
+        output->request_id, calls
+    };
+    projection->prepared = 1;
+    return 1;
+}
+
+int mu_projection_commit(mu_projection_t *projection)
+{
+    if (!projection->prepared) return 0;
+    projection->current = 1u - projection->current;
+    projection->prepared = 0;
     return 1;
 }
 
@@ -26,6 +107,21 @@ static int span(yyjson_mut_doc *d, yyjson_mut_val *o, const char *key, mu_bytes_
     if (value.size && !value.data) return 0;
     return yyjson_mut_obj_add_strncpy(d, o, key, value.size ? (const char *)value.data : "", value.size);
 }
+yyjson_mut_val *mu_projection_result(mu_json_writer_t *writer, const mu_record_t *r)
+{
+    yyjson_mut_doc *doc = writer->doc;
+    yyjson_mut_val *o = yyjson_mut_obj(doc);
+    if (!o || !yyjson_mut_obj_add_str(doc, o, "status", status_name(r->data.observation.status)) ||
+        !span(doc, o, "output", r->data.observation.output)) return NULL;
+    return o;
+}
+
+const char *mu_projection_result_text(mu_json_writer_t *writer, const mu_record_t *r)
+{
+    yyjson_mut_val *o = mu_projection_result(writer, r);
+    return o ? yyjson_mut_val_write_opts(o, 0, &writer->allocator, NULL, NULL) : NULL;
+}
+
 static yyjson_mut_val *record(yyjson_mut_doc *d, const mu_record_t *r, size_t index)
 {
     yyjson_mut_val *o = yyjson_mut_obj(d);
@@ -40,8 +136,7 @@ static yyjson_mut_val *record(yyjson_mut_doc *d, const mu_record_t *r, size_t in
             !span(d, o, "arguments", r->data.action.arguments)) return NULL;
         break;
     case MU_RECORD_OBSERVATION: {
-        const char *status = r->data.observation.status == MU_ACTION_OK ? "ok" :
-            r->data.observation.status == MU_ACTION_ERROR ? "error" : "denied";
+        const char *status = status_name(r->data.observation.status);
         if (!yyjson_mut_obj_add_str(d, o, "kind", "observation") ||
             !number(d, o, "model_request", r->data.observation.model_request_id) ||
             !number(d, o, "action", r->data.observation.action_id) ||

@@ -11,8 +11,8 @@ struct mu_task {
     mu_local_tools_config_t local;
     mu_tool_adapter_t tools;
     mu_model_adapter_t model;
-    mu_host_result_t result;
-    int used, owns_storage;
+    void *unclosed_tool, *unclosed_model;
+    int used;
 };
 static int bounded(const char *value, size_t minimum, size_t limit, size_t *out)
 {
@@ -157,8 +157,27 @@ mu_host_config_t mu_task_host_config(size_t steps)
     config.kernel = (mu_config_t){steps, 8, MU_TASK_ACTION_BYTES};
     return config;
 }
-mu_context_result_t mu_task_open_with_storage(const mu_task_options_t *options,
-    const mu_host_config_t *config, const mu_host_storage_t *storage, mu_task_t **task, const char **error)
+void mu_task_storage_close(mu_host_storage_t *storage)
+{
+    free(storage->kernel);
+    free(storage->records);
+    free(storage->bytes);
+    *storage = (mu_host_storage_t){0};
+}
+int mu_task_storage_init(mu_host_storage_t *storage, const mu_config_t *kernel)
+{
+    if (mu_storage_size(kernel, &storage->kernel_size) != MU_OK) return 0;
+    storage->kernel = malloc(storage->kernel_size);
+    storage->records = calloc(MU_TASK_RECORDS, sizeof(*storage->records));
+    storage->record_capacity = MU_TASK_RECORDS;
+    storage->bytes = malloc(MU_TASK_BYTES);
+    storage->byte_capacity = MU_TASK_BYTES;
+    if (storage->kernel && storage->records && storage->bytes) return 1;
+    mu_task_storage_close(storage);
+    return 0;
+}
+mu_context_result_t mu_task_open_turn(const mu_task_options_t *options,
+    const mu_host_config_t *config, mu_task_t **task, const char **error)
 {
     mu_task_t *t = calloc(1, sizeof(*t));
     mu_context_result_t rc;
@@ -167,57 +186,53 @@ mu_context_result_t mu_task_open_with_storage(const mu_task_options_t *options,
     t->config = *config;
     rc = mu_task_context_load(options->workspace, options->text, &config->cancel, &t->context, error);
     if (rc != MU_CONTEXT_OK) { free(t); return rc; }
-    *error = "Cannot allocate bounded task storage";
-    if (storage != NULL) t->storage = *storage;
-    else {
-        t->owns_storage = 1;
-        if (mu_storage_size(&config->kernel, &t->storage.kernel_size) != MU_OK) goto failed;
-        t->storage.kernel = malloc(t->storage.kernel_size);
-        t->storage.bytes = malloc(MU_TASK_BYTES); t->storage.byte_capacity = MU_TASK_BYTES;
-        t->storage.records = calloc(MU_TASK_RECORDS, sizeof(*t->storage.records)); t->storage.record_capacity = MU_TASK_RECORDS;
-        if (t->storage.kernel == NULL || t->storage.bytes == NULL || t->storage.records == NULL) goto failed;
-    }
     t->local = (mu_local_tools_config_t){options->workspace, options->command_timeout_ms};
     t->tools = options->allow_write || options->allow_exec ? mu_local_tools(&t->local) : mu_read_file_tools(options->workspace);
     *task = t; *error = NULL; return MU_CONTEXT_OK;
-failed:
-    (void)mu_task_close(t); return MU_CONTEXT_ERROR;
 }
 mu_context_result_t mu_task_open(const mu_task_options_t *options,
     const mu_host_config_t *config, mu_task_t **task, const char **error)
 {
-    return mu_task_open_with_storage(options, config, NULL, task, error);
+    mu_context_result_t rc = mu_task_open_turn(options, config, task, error);
+    if (rc != MU_CONTEXT_OK) return rc;
+    if (mu_task_storage_init(&(*task)->storage, &config->kernel)) return MU_CONTEXT_OK;
+    (void)mu_task_close(*task);
+    *task = NULL; *error = "Cannot allocate bounded task storage";
+    return MU_CONTEXT_ERROR;
 }
 mu_task_context_t *mu_task_context(mu_task_t *task) { return &task->context; }
 mu_result_t mu_task_run(mu_task_t *task, const mu_session_config_t *config,
     const mu_model_adapter_t *model, const mu_model_adapter_t *summary, mu_session_result_t *result)
 {
     mu_result_t rc;
-    if (task->used) return MU_INVALID_STATE;
+    if (task->used || !task->storage.kernel) return MU_INVALID_STATE;
     task->used = 1; task->model = *model;
     rc = mu_session_run(config, model, summary, &task->tools, &task->storage, task->context.input, result);
-    if (rc == MU_OK) task->result = result->main;
+    if (rc == MU_OK) {
+        task->unclosed_tool = result->main.unclosed_tool;
+        task->unclosed_model = result->main.unclosed_model;
+    }
     return rc;
 }
-mu_result_t mu_task_run_session(mu_task_t *task, mu_host_session_t *session)
+mu_result_t mu_task_run_session(mu_task_t *task, mu_host_session_t *session, mu_host_result_t *result)
 {
-    if (task->used) return MU_INVALID_STATE;
+    mu_result_t rc;
+    if (task->used || task->storage.kernel) return MU_INVALID_STATE;
     task->used = 1;
-    return mu_host_session_run(session, &task->config, &task->tools, task->context.input, &task->result);
+    rc = mu_host_session_run(session, &task->config, &task->tools, task->context.input, result);
+    if (rc == MU_OK) task->unclosed_tool = result->unclosed_tool;
+    return rc;
 }
-const mu_host_result_t *mu_task_result(const mu_task_t *task) { return &task->result; }
 int mu_task_close(mu_task_t *task)
 {
     if (task == NULL) return 0;
     /* Keep the entire owner, not just configuration, until every retained handle
      * closes. A frontend cannot free storage still borrowed by failed cleanup. */
-    if (task->result.unclosed_tool != NULL && task->tools.close(task->result.unclosed_tool) == 0)
-        task->result.unclosed_tool = NULL;
-    if (task->result.unclosed_model != NULL && task->model.close(task->result.unclosed_model) == 0)
-        task->result.unclosed_model = NULL;
-    if (task->result.unclosed_tool != NULL || task->result.unclosed_model != NULL) return 1;
+    if (task->unclosed_tool && task->tools.close(task->unclosed_tool) == 0) task->unclosed_tool = NULL;
+    if (task->unclosed_model && task->model.close(task->unclosed_model) == 0) task->unclosed_model = NULL;
+    if (task->unclosed_tool || task->unclosed_model) return 1;
     mu_task_context_close(&task->context);
-    if (task->owns_storage) { free(task->storage.kernel); free(task->storage.records); free(task->storage.bytes); }
+    mu_task_storage_close(&task->storage);
     free(task);
     return 0;
 }

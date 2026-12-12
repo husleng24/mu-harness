@@ -5,39 +5,20 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define WRITER_CAP (8u * 1024u * 1024u)
 #define ID_CAP 128u
 
 typedef struct {
     const mu_anthropic_config_t *config;
     char history[2][MU_ANTHROPIC_JSON_CAP + 1u];
-    unsigned current;
-    size_t index, next_index, model_id, next_model_id, calls, next_calls, run_id, next_run_id;
-    size_t generation, next_generation;
+    mu_projection_t projection;
+    size_t next_calls;
     char ids[MU_ANTHROPIC_ACTIONS][ID_CAP], next_ids[MU_ANTHROPIC_ACTIONS][ID_CAP];
     char request[MU_ANTHROPIC_JSON_CAP + 1u], wire[MU_ANTHROPIC_WIRE_CAP];
     unsigned char output[MU_ANTHROPIC_OUTPUT_CAP];
     mu_action_t actions[MU_ANTHROPIC_ACTIONS];
     size_t used;
-    int prepared;
 } anthropic_t;
-typedef struct {
-    void *memory;
-    yyjson_alc allocator;
-    yyjson_mut_doc *doc;
-} writer_t;
-static int writer_open(writer_t *w)
-{
-    w->memory = malloc(WRITER_CAP);
-    if (w->memory == NULL || !yyjson_alc_pool_init(&w->allocator, w->memory, WRITER_CAP)) return 0;
-    w->doc = yyjson_mut_doc_new(&w->allocator);
-    return w->doc != NULL;
-}
-static void writer_close(writer_t *w)
-{
-    if (w->doc != NULL) yyjson_mut_doc_free(w->doc);
-    free(w->memory);
-}
+
 static int add(yyjson_mut_doc *doc, yyjson_mut_val *obj, const char *key, yyjson_mut_val *value)
 {
     yyjson_mut_val *name = yyjson_mut_str(doc, key);
@@ -62,14 +43,6 @@ static int identifier(const char *value)
     for (i = 0; value[i]; ++i) if ((unsigned char)value[i] < 33 || (unsigned char)value[i] > 126) return 0;
     return 1;
 }
-static int serialize(writer_t *w, yyjson_mut_val *value, char *out)
-{
-    size_t size;
-    char *encoded = yyjson_mut_val_write_opts(value, 0, &w->allocator, &size, NULL);
-    if (encoded == NULL || size > MU_ANTHROPIC_JSON_CAP) return 0;
-    memcpy(out, encoded, size + 1);
-    return 1;
-}
 static int message(yyjson_mut_doc *doc, yyjson_mut_val *messages, const char *role, yyjson_mut_val *content)
 {
     yyjson_mut_val *item = yyjson_mut_obj(doc);
@@ -80,69 +53,34 @@ static yyjson_mut_val *span(yyjson_mut_doc *doc, mu_bytes_t value)
 {
     return yyjson_mut_strncpy(doc, value.size ? (const char *)value.data : "", value.size);
 }
-static int build_messages(anthropic_t *s, writer_t *w, const mu_model_input_t *input, yyjson_mut_val **messages)
+static int build_messages(anthropic_t *s, mu_json_writer_t *w, const mu_model_input_t *input, yyjson_mut_val **messages)
 {
-    const mu_context_t *context = input->context;
-    int rebuild = mu_projection_transition(input, s->generation);
-    mu_json_t old = {0};
+    mu_projection_delta_t delta;
     yyjson_mut_doc *doc = w->doc;
     yyjson_mut_val *results;
-    size_t i, seen = 0;
-    int ok = 0;
-    if (rebuild < 0 || (!rebuild && s->index > context->count)) return 0;
-    if (s->index == 0 || rebuild) {
-        char *evidence = rebuild ? mu_projection_text(doc, &w->allocator, input) : NULL;
-        *messages = yyjson_mut_arr(doc);
-        return *messages != NULL && (rebuild || context->count == 1) &&
-            message(doc, *messages, "user", span(doc, context->records[0].data.user)) &&
-            (!rebuild || (evidence && message(doc, *messages, "user", yyjson_mut_strcpy(doc, evidence))));
-    }
-    if (!mu_json_read(&old, s->history[s->current], strlen(s->history[s->current]), MU_ANTHROPIC_JSON_CAP)) goto done;
-    *messages = yyjson_val_mut_copy(doc, yyjson_doc_get_root(old.doc));
+    size_t i;
+    if (!mu_projection_begin(w, &s->projection, input, s->history[s->projection.current],
+                             MU_ANTHROPIC_JSON_CAP, &delta)) return 0;
+    *messages = delta.messages;
+    if (delta.user)
+        return message(doc, *messages, "user", span(doc, delta.user->data.user)) &&
+            (!delta.evidence || message(doc, *messages, "user", yyjson_mut_strcpy(doc, delta.evidence)));
+    /* One following user message carries the complete set of tool results. */
     results = yyjson_mut_arr(doc);
-    if (*messages == NULL || !yyjson_mut_is_arr(*messages) || results == NULL) goto done;
-    if (s->calls == 0) {
-        ok = context->count - s->index == 1 && context->records[s->index].kind == MU_RECORD_USER &&
-            context->records[s->index].run_id > s->run_id &&
-            message(doc, *messages, "user", span(doc, context->records[s->index].data.user));
-        goto done;
+    if (!results) return 0;
+    for (i = 0; i < delta.observations.count; ++i) {
+        const mu_record_t *r = &delta.observations.records[i];
+        yyjson_mut_val *item = yyjson_mut_obj(doc);
+        const char *encoded = mu_projection_result_text(w, r);
+        if (!item || !encoded || !text(doc, item, "type", "tool_result") ||
+            !text(doc, item, "tool_use_id", s->ids[r->data.observation.action_id - 1]) ||
+            !text(doc, item, "content", encoded) ||
+            !yyjson_mut_obj_add_bool(doc, item, "is_error", r->data.observation.status != MU_ACTION_OK) ||
+            !yyjson_mut_arr_append(results, item)) return 0;
     }
-    /* One following user message carries all results. Public correlation IDs
-     * are checked before projecting them back to private tool_use_id strings.
-     */
-    for (i = s->index; i < context->count; ++i) {
-        const mu_record_t *record = &context->records[i];
-        yyjson_mut_val *item, *observation;
-        const char *status;
-        char *encoded;
-        size_t id;
-        if (record->kind != MU_RECORD_OBSERVATION || record->run_id != s->run_id) goto done;
-        id = record->data.observation.action_id;
-        if (record->data.observation.model_request_id != s->model_id || id == 0 || id > s->calls ||
-            (seen & ((size_t)1 << (id - 1))) != 0) goto done;
-        seen |= (size_t)1 << (id - 1);
-        switch (record->data.observation.status) {
-        case MU_ACTION_OK: status = "ok"; break;
-        case MU_ACTION_ERROR: status = "error"; break;
-        case MU_ACTION_DENIED: status = "denied"; break;
-        default: goto done;
-        }
-        observation = yyjson_mut_obj(doc);
-        item = yyjson_mut_obj(doc);
-        if (observation == NULL || item == NULL || !text(doc, observation, "status", status) ||
-            !add(doc, observation, "output", span(doc, record->data.observation.output))) goto done;
-        encoded = yyjson_mut_val_write_opts(observation, 0, &w->allocator, NULL, NULL);
-        if (encoded == NULL || !text(doc, item, "type", "tool_result") ||
-            !text(doc, item, "tool_use_id", s->ids[id - 1]) || !text(doc, item, "content", encoded) ||
-            !yyjson_mut_obj_add_bool(doc, item, "is_error", record->data.observation.status != MU_ACTION_OK) ||
-            !yyjson_mut_arr_append(results, item)) goto done;
-    }
-    ok = seen == ((size_t)1 << s->calls) - 1 && message(doc, *messages, "user", results);
-done:
-    mu_json_close(&old);
-    return ok;
+    return message(doc, *messages, "user", results);
 }
-static int build_request(anthropic_t *s, writer_t *w, yyjson_mut_val *messages,
+static int build_request(anthropic_t *s, mu_json_writer_t *w, yyjson_mut_val *messages,
                          const mu_tool_spec_t *tools, size_t count)
 {
     yyjson_mut_doc *doc = w->doc;
@@ -166,7 +104,7 @@ static int build_request(anthropic_t *s, writer_t *w, yyjson_mut_val *messages,
     if (count != 0 && (!text(doc, choice, "type", "auto") ||
         !yyjson_mut_obj_add_bool(doc, choice, "disable_parallel_tool_use", true) ||
         !add(doc, root, "tool_choice", choice) || !add(doc, root, "tools", definitions))) return 0;
-    return serialize(w, root, s->request);
+    return mu_json_write(w, root, s->request, sizeof(s->request));
 }
 static int copy_output(anthropic_t *s, const char *value, mu_bytes_t *out)
 {
@@ -201,7 +139,7 @@ static mu_token_usage_t message_usage(yyjson_val *object)
         (read && !yyjson_is_null(read) && !mu_usage_add(&usage.input, read))) return (mu_token_usage_t){0};
     return mu_usage_checked(usage, NULL);
 }
-static int parse_output(anthropic_t *s, writer_t *w, yyjson_mut_val *messages, yyjson_val *root, mu_model_output_t *out)
+static int parse_output(anthropic_t *s, mu_json_writer_t *w, yyjson_mut_val *messages, yyjson_val *root, mu_model_output_t *out)
 {
     yyjson_val *content = yyjson_obj_get(root, "content"), *block;
     yyjson_mut_val *native;
@@ -262,13 +200,11 @@ static int parse_output(anthropic_t *s, writer_t *w, yyjson_mut_val *messages, y
      * is a protocol projection of committed facts, not a second execution log.
      */
     native = yyjson_val_mut_copy(w->doc, content);
-    return native != NULL && message(w->doc, messages, "assistant", native) &&
-        serialize(w, messages, s->history[1u - s->current]);
+    return native != NULL && message(w->doc, messages, "assistant", native);
 }
 static int failure(anthropic_t *s, mu_model_output_t *out, const char *message_value)
 {
     size_t size = strlen(message_value);
-    s->prepared = 0;
     memcpy(s->output, message_value, size);
     out->decision = (mu_decision_t){ MU_DECISION_FAILURE, NULL, 0 };
     out->text = (mu_bytes_t){ s->output, size };
@@ -290,17 +226,16 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
                    size_t tool_count, const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
 {
     anthropic_t *s = state;
-    const mu_context_t *context = input->context;
-    writer_t w = {0};
+    mu_json_writer_t w = {0};
     mu_json_t response = {0};
     yyjson_mut_val *messages = NULL;
     size_t size = 0;
     long status = 0;
     mu_http_result_t io;
     const char *error = "Anthropic request/history exceeds bounds or contains invalid context/schema";
-    *out = (mu_model_output_t){0}; out->request_id = request->id; s->prepared = 0;
+    *out = (mu_model_output_t){0}; out->request_id = request->id; s->projection.prepared = 0;
     if (cancel->requested != NULL && cancel->requested(cancel->context)) return failure(s, out, "Anthropic request cancelled before transmission");
-    if (!writer_open(&w) || !build_messages(s, &w, input, &messages) ||
+    if (!mu_json_writer_open(&w, MU_PROJECTION_WORKSPACE) || !build_messages(s, &w, input, &messages) ||
         !build_request(s, &w, messages, tools, tool_count)) goto done;
     io = s->config->post(s->config->transport, s->request, cancel, s->wire, sizeof(s->wire), &size, &status);
     error = "Anthropic transport failed (no automatic retry)";
@@ -316,29 +251,21 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
     error = "Anthropic response incomplete, unsupported, ambiguous or beyond output/history capacity";
     if (size > sizeof(s->wire) || !mu_json_read(&response, s->wire, size, sizeof(s->wire)) ||
         !parse_output(s, &w, messages, yyjson_doc_get_root(response.doc), out) ||
-        context->count > (size_t)-1 - 1 - out->decision.count) goto done;
-    s->next_generation = input->generation;
+        !mu_json_write(&w, messages, s->history[1u - s->projection.current], sizeof(s->history[0])) ||
+        !mu_projection_stage(&s->projection, input, out)) goto done;
     out->usage = message_usage(yyjson_obj_get(yyjson_doc_get_root(response.doc), "usage"));
-    s->next_index = context->count + 1 + out->decision.count;
-    s->next_model_id = request->id;
-    s->next_run_id = context->records[context->count - 1].run_id; s->prepared = 1;
     error = NULL;
 done:
-    mu_json_close(&response); writer_close(&w);
+    mu_json_close(&response); mu_json_writer_close(&w);
     return error == NULL ? 0 : failure(s, out, error);
 }
 static int commit(void *state)
 {
     anthropic_t *s = state;
-    if (s->prepared) {
-        s->generation = s->next_generation;
-        s->current = 1u - s->current; s->index = s->next_index;
-        s->model_id = s->next_model_id; s->calls = s->next_calls; s->run_id = s->next_run_id;
-        memcpy(s->ids, s->next_ids, sizeof(s->ids)); s->prepared = 0;
-    }
+    if (mu_projection_commit(&s->projection)) memcpy(s->ids, s->next_ids, sizeof(s->ids));
     return 0;
 }
-static void discard(void *state) { ((anthropic_t *)state)->prepared = 0; }
+static void discard(void *state) { ((anthropic_t *)state)->projection.prepared = 0; }
 static int close_model(void *state) { free(state); return 0; }
 mu_model_adapter_t mu_anthropic_model(mu_anthropic_config_t *configuration)
 {

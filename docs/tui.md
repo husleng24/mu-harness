@@ -148,9 +148,9 @@ T2 首个界面明确标为单任务预览：每次提交为独立 Run；保留�
 
 - `app/task.{c,h}` 提取共同选项、可信指令、根规则、工具与有界存储装配；CLI 和 TUI 共用，不引入新 Agent 循环。任务对象一次运行，结果借用至关闭；清理失败保留整个对象及外部模型配置所有权。
 - `app/tui/worker.{c,h}` 使用一个工作线程、互斥量和仅供授权等待的条件变量。镜像容量等于任务历史上界（128 records／512 KiB），一次性预分配；提交时复制到未使用区后发布，不覆盖已发布数据。因此慢 UI 不需要排队／丢弃事件，snapshot 借用持续到 worker 关闭。完成后单独复制 pending 诊断。镜像不足显式观察失败，不截断。
-- Host 追加可选 `authorize_request`，与旧 `authorize` 互斥；接收完整 ACTION_REQUEST，明确 ALLOW／DENY／ERROR，故障停止调度并报告授权阶段 Host 失败，不伪造普通拒绝。旧 CLI 回调保留。运行中取消仍通过既有 cancel 查询，批准也不能绕过执行前取消检查。
+- CLI 与 TUI 都使用 Host 的 `authorize_request`，与仍支持的布尔 `authorize` 互斥；接收完整 ACTION_REQUEST，明确 ALLOW／DENY／ERROR，故障停止调度并报告授权阶段 Host 失败，不伪造普通拒绝。运行中取消仍通过既有 cancel 查询，批准也不能绕过执行前取消检查。
 - UI 批准绑定 `(application run ID, kernel request ID)`，精确输入 `yes RUN:REQUEST NONCE`；空输入默认拒绝，旧／重复响应无效。参数预览绘制后清除排队输入，再揭示来自 Linux `getrandom` 的 64-bit 一次性随机挑战；这是为了处理输入清除时可能只丢掉分段粘贴起始标记、留下后半段的实际边界，不能只依靠可预测的请求 ID。bracketed paste 不提交也不批准；完整挑战在输入清除后才加入可滚动正文，不依赖窄状态栏。授权等待上限沿用 CLI 的 300000 ms，超时与回应同时到达也以拒绝为准，取消唤醒等待；终端故障单独报告应用失败。
-- `app/tui/terminal.{c,h}` 为私有有界 VT 后端，`input.{c,h}` 负责固定容量输入解码；只有 UI 线程操作终端，工作线程屏蔽交互信号，由主线程将退出／取消转为互斥量保护的请求。退出先取消、等待适配器清理与线程结束，再释放数据。已有工具的 fork→exec 路径仅使用 async-signal-safe Linux 操作，不在子进程调用 UI／分配器。
+- `app/tui/terminal.{c,h}` 为私有有界 VT 后端，`input.{c,h}` 负责固定容量输入解码；只有 UI 线程操作终端，工作线程在创建时继承屏蔽 SIGINT、SIGTERM、SIGHUP、SIGTSTP、SIGWINCH 的信号集，创建线程恢复原掩码，由主线程将退出／取消转为互斥量保护的请求。退出先取消、等待适配器清理与线程结束，再释放数据。已有工具的 fork→exec 路径仅使用 async-signal-safe Linux 操作，不在子进程调用 UI／分配器。
 - `mu tui --demo` 显式使用离线决策器，支持 `read PATH`、`write PATH TEXT`、`wait`；仍经共用任务装配、Host、真实本地工具与 UI 授权，最终文本来自实际观察。不把 demo 当生产模型或多轮验证；真实服务只在显式配置及提交后使用。
 - `MU_BUILD_TUI` 默认 OFF；TUI-only 构建不链接 curl／OpenSSL，仍可用 demo。启用真实服务时复用 `app/provider.c`。Linux 首发，要求 UTF-8 locale 和同一前台 TTY；重定向输入／输出拒绝启动。输出由非阻塞写入和绝对截止时间共同约束；信号取消与 I/O 故障分别报告，终端模式恢复失败不能阻止后续 termios／fd flags 恢复。
 

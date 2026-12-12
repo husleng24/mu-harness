@@ -1,6 +1,6 @@
 #ifndef MU_APPROVAL_H
 #define MU_APPROVAL_H
-#include "mu_adapter.h"
+#include "mu_host.h"
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -15,7 +15,6 @@ typedef struct {
     FILE *output; /**< Approval display on the same TTY; no argument display on noninteractive rejection. */
     const volatile sig_atomic_t *cancel; /**< Optional sticky signal flag, borrowed for the run. */
     uint64_t timeout_ms; /**< Per-prompt deadline, 1..3600000 milliseconds; CLI uses 300000. */
-    int failed; /**< Sticky allocation/terminal/I/O failure; caller's cancellation query must observe it. */
 } mu_approval_t;
 /** Host authorization callback, only after registration and tool validation.
  * read_file is allowed under the CLI's already-required --allow-read consent.
@@ -25,11 +24,13 @@ typedef struct {
  * queued replies cannot authorize new actions. Arguments are JSON-rendered with
  * non-ASCII escaped, preventing terminal controls or bidi text from hiding them.
  * No action execution, shell parsing or background I/O occurs. Descriptor flags
- * are restored; restoration/I/O failures set failed and deny, even after "yes".
+ * are restored; restoration/I/O failures are errors even after "yes".
  * Caller handles SIGPIPE and serializes both streams/open-file descriptions.
- * @param[in,out] context Non-NULL mu_approval_t; failed starts at zero.
- * @param[in] action Non-NULL validated action, borrowed only for this call.
- * @return Nonzero only for authorized read or an enabled, explicitly confirmed action.
+ * @param[in] context Non-NULL mu_approval_t, with the Host's signal flag.
+ * @param[in] request Validated ACTION_REQUEST, borrowed only for this call.
+ * @return ALLOW for an authorized read or confirmed action, DENY for policy
+ * refusal or interrupted input, ERROR for a broken channel or allocation failure.
+ * Host handles cancellation separately and stops on ERROR without a denial.
  */
-int mu_cli_authorize(void *context, const mu_action_t *action);
+mu_host_authorization_t mu_cli_authorize(void *context, const mu_request_t *request);
 #endif

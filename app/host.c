@@ -209,10 +209,10 @@ static void configure_run(host_state_t *host, const mu_host_config_t *config,
 /* ATTEMPT can outlive a crash before the callback even starts. OBSERVED
  * preserves associated results without claiming acceptance. A failed durable
  * publication cannot roll back local acceptance or permit another dispatch. */
-static int journal(const host_state_t *host, mu_host_result_t *out, mu_journal_phase_t phase,
-                   const mu_request_t *request, size_t first, mu_context_t delta)
+static int journal(host_state_t *host, mu_journal_phase_t phase, size_t first, mu_context_t delta)
 {
     const mu_host_journal_t *j = host->config->journal;
+    mu_host_result_t *out = &host->result;
     mu_journal_entry_t entry;
     if (!j) return 1;
     entry = (mu_journal_entry_t){phase, j->stream, out->archived_records + first,
@@ -220,8 +220,8 @@ static int journal(const host_state_t *host, mu_host_result_t *out, mu_journal_p
     if (phase == MU_JOURNAL_PUBLISHED && delta.records[0].kind == MU_RECORD_DECISION)
         entry.summary = host->active_context.summary;
     if (phase == MU_JOURNAL_ATTEMPT) {
-        int model = request->kind == MU_MODEL_REQUEST;
-        entry.request = request;
+        int model = host->request.kind == MU_MODEL_REQUEST;
+        entry.request = &host->request;
         entry.max_records = model ? host->model->max_actions + 1 : 1;
         entry.max_bytes = model ? host->model->max_bytes : host->tools->max_output_bytes;
     }
@@ -230,8 +230,28 @@ static int journal(const host_state_t *host, mu_host_result_t *out, mu_journal_p
     return 0;
 }
 
-static int publish_delta(const host_state_t *host, history_t *h, mu_host_result_t *out)
+/* A durable attempt can take time. Recheck cancellation after the write,
+ * before entering the external callback, without treating it as a denial. */
+static int begin_attempt(host_state_t *host)
 {
+    if (!host->config->journal) return 1;
+    return journal(host, MU_JOURNAL_ATTEMPT, host->history.records, (mu_context_t){0}) &&
+           !cancelled(&host->config->cancel);
+}
+
+static int accept_event(host_state_t *host, const mu_event_t *event)
+{
+    const mu_host_storage_t *storage = host->history.storage;
+    mu_result_t rc = mu_feed(storage->kernel, storage->kernel_size, event);
+    if (rc == MU_OK) return 1;
+    fail(&host->result, MU_HOST_KERNEL_REJECTED, rc);
+    return 0;
+}
+
+static int publish_delta(host_state_t *host)
+{
+    history_t *h = &host->history;
+    mu_host_result_t *out = &host->result;
     size_t first = h->records;
     mu_context_t delta = pending(h);
     const mu_host_config_t *config = host->config;
@@ -239,10 +259,9 @@ static int publish_delta(const host_state_t *host, history_t *h, mu_host_result_
     h->bytes += h->staged_bytes;
     h->staged_records = 0;
     h->staged_bytes = 0;
-    out->pending = pending(h);
     /* Neither sink can undo acceptance. Attempt both before archival can move
      * the delta; retain the first failure and never schedule more work on it. */
-    (void)journal(host, out, MU_JOURNAL_PUBLISHED, NULL, first, delta);
+    (void)journal(host, MU_JOURNAL_PUBLISHED, first, delta);
     if (config->observe && config->observe(config->observer_context, &delta) != 0 &&
         out->error == MU_HOST_NO_ERROR) {
         out->stage = MU_HOST_STAGE_OBSERVER;
@@ -263,8 +282,10 @@ static void move_span(history_t *h, mu_bytes_t *span)
     }
 }
 
-static void archive_prefix(history_t *h, mu_host_result_t *out, mu_host_context_t *active)
+static void archive_prefix(host_state_t *host)
 {
+    history_t *h = &host->history;
+    mu_host_context_t *active = &host->active_context;
     mu_record_t *r = h->storage->records;
     size_t i, removed = active->first_record - 1;
     if (!removed) return;
@@ -278,7 +299,7 @@ static void archive_prefix(history_t *h, mu_host_result_t *out, mu_host_context_
             move_span(h, &dst->data.action.arguments);
         } else move_span(h, &dst->data.observation.output);
     }
-    out->archived_records += removed;
+    host->result.archived_records += removed;
     h->records -= removed;
     active->first_record = 1;
 }
@@ -294,11 +315,8 @@ static void initialize_run(host_state_t *host, mu_bytes_t task)
     out->stage = MU_HOST_STAGE_TASK;
     if (!reserve(history, 1, task.size)) { fail(out, MU_HOST_CAPACITY, MU_OK); return; }
     new_record(history, MU_RECORD_USER, 0)->data.user = copy_span(history, task);
-    out->pending = pending(history);
     event.kind = MU_USER_INPUT;
-    rc = mu_feed(storage->kernel, storage->kernel_size, &event);
-    if (rc != MU_OK) { fail(out, MU_HOST_KERNEL_REJECTED, rc); return; }
-    if (!publish_delta(host, history, out)) return;
+    if (!accept_event(host, &event) || !publish_delta(host)) return;
     out->stage = MU_HOST_STAGE_MODEL;
     if (!host->model_state &&
         (host->model->open(host->model->configuration, &host->model_state) != 0 || !host->model_state)) {
@@ -309,14 +327,13 @@ static void initialize_run(host_state_t *host, mu_bytes_t task)
         fail(out, MU_HOST_INITIALIZATION, MU_OK);
 }
 
-static void finish_run(host_state_t *host, int model_prepared)
+static void finish_run(host_state_t *host)
 {
     mu_host_result_t *out = &host->result;
     /* Cleanup never drives the kernel. Transfer failed owners once, retaining
      * the primary error even when later close calls also fail.
      */
     if (out->error == MU_HOST_NO_ERROR) out->stage = MU_HOST_STAGE_CLEANUP;
-    if (model_prepared) host->model->discard(host->model_state);
     if (host->tool_state != NULL && host->tools->close(host->tool_state) != 0) {
         out->unclosed_tool = host->tool_state;
         fail(out, MU_HOST_CLEANUP, MU_OK);
@@ -335,248 +352,194 @@ static void finish_run(host_state_t *host, int model_prepared)
     }
     host->tool_state = NULL;
     host->model_state = NULL;
-    out->context.records = host->history.storage->records;
-    out->context.count = host->history.records;
+    /* Derive both returned views from the same final publication boundary. */
+    out->context = (mu_context_t){ host->history.storage->records, host->history.records };
+    out->pending = pending(&host->history);
     host->stopped = 1;
     host->pending_model = 0;
 }
 
-static void drive_run(host_state_t *host, mu_host_event_t *progress)
+/* Both the hot pool and absolute journal indices must fit before dispatch. */
+static int reserve_request(host_state_t *host, size_t records, size_t bytes)
+{
+    const history_t *h = &host->history;
+    if (reserve(h, records, bytes) && records <= (size_t)-1 - host->result.archived_records - h->records)
+        return 1;
+    fail(&host->result, MU_HOST_CAPACITY, MU_OK);
+    return 0;
+}
+
+static void run_model(host_state_t *host)
 {
     const mu_host_config_t *config = host->config;
     const mu_model_adapter_t *model = host->model;
-    const mu_tool_adapter_t *tools = host->tools;
-    const mu_host_storage_t *storage = host->history.storage;
-    history_t history = host->history;
-    mu_host_result_t out = host->result;
-    mu_context_t context;
-    mu_request_t request = host->request;
+    const mu_host_context_t *selection = host->has_candidate ? &host->candidate_context : &host->active_context;
+    history_t *h = &host->history;
+    mu_host_result_t *out = &host->result;
+    mu_context_t context = { h->storage->records, h->records };
+    mu_model_input_t input = {0};
+    mu_model_output_t output = {0};
     mu_event_t event = {0};
-    mu_result_t rc;
-    void *model_state = host->model_state;
-    void *tool_state = host->tool_state;
-    int resume_model = host->pending_model;
-    int model_prepared = 0;
-    int callback_rc;
-    const unsigned char invalid[] = "invalid tool or arguments";
-    const unsigned char denied[] = "permission denied";
-    size_t tool_reservation;
+    int rc;
 
-    host->pending_model = 0;
-    if (out.error != MU_HOST_NO_ERROR) goto cleanup;
-    /* Rejection observations also need space when a tool declares no output. */
-    tool_reservation = tools->max_output_bytes;
-    if (tool_reservation < sizeof(invalid) - 1) tool_reservation = sizeof(invalid) - 1;
-    if (tool_reservation < sizeof(denied) - 1) tool_reservation = sizeof(denied) - 1;
+    out->stage = MU_HOST_STAGE_MODEL;
+    if (!reserve_request(host, model->max_actions + 1, model->max_bytes)) return;
+    if (selection->records) {
+        size_t count = 1 + h->records - selection->first_record;
+        if (count > selection->record_capacity) { fail(out, MU_HOST_CAPACITY, MU_OK); return; }
+        selection->records[0] = context.records[0];
+        if (count > 1) memcpy(selection->records + 1, context.records + selection->first_record,
+                              (count - 1) * sizeof(*selection->records));
+        context = (mu_context_t){ selection->records, count };
+    }
+    input.context = &context;
+    input.generation = out->context_generation + (host->has_candidate ? 1u : 0u);
+    input.source_revision = out->archived_records + h->records;
+    input.first_record = out->archived_records + selection->first_record;
+    input.summary = selection->summary;
+    if (!begin_attempt(host)) return;
 
-    for (;;) {
-        out.stage = MU_HOST_STAGE_KERNEL;
-        if (cancelled(&config->cancel)) {
-            rc = cancel_kernel(storage);
-            if (rc != MU_OK) {
-                fail(&out, MU_HOST_KERNEL_REJECTED, rc);
-                break;
-            }
-            resume_model = 0;
+    /* Even a failed prepare can own resources. Every exit before a successful
+     * commit discards them here, never at a later boundary or during close. */
+    rc = model->prepare(host->model_state, &input, host->tools->tools, host->tools->tool_count,
+                        &host->request, &config->cancel, &output);
+    if (cancelled(&config->cancel)) goto discard;
+    if (rc != 0 || !stage_model(h, model, &output)) {
+        fail(out, MU_HOST_ADAPTER, MU_OK);
+        goto discard;
+    }
+    if (output.request_id == host->request.id &&
+        !journal(host, MU_JOURNAL_OBSERVED, h->records, pending(h))) goto discard;
+    if (config->journal && cancelled(&config->cancel)) goto discard;
+
+    /* Nothing can interrupt acceptance, private commit and local publication.
+     * A commit violation abandons the advanced kernel without replay. */
+    event.kind = MU_MODEL_RESULT;
+    event.request_id = output.request_id;
+    event.data.decision = output.decision;
+    if (!accept_event(host, &event)) goto discard;
+    if (model->commit(host->model_state) != 0) {
+        fail(out, MU_HOST_COMMIT, MU_OK);
+        goto discard;
+    }
+    if (host->has_candidate && output.decision.kind != MU_DECISION_FAILURE) {
+        host->active_context = host->candidate_context;
+        ++out->context_generation;
+    }
+    host->has_candidate = 0;
+    if (publish_delta(host) && config->journal && config->journal->read) archive_prefix(host);
+    return;
+discard:
+    model->discard(host->model_state);
+}
+
+static void run_action(host_state_t *host)
+{
+    static const unsigned char invalid[] = "invalid tool or arguments";
+    static const unsigned char denied[] = "permission denied";
+    const mu_host_config_t *config = host->config;
+    const mu_tool_adapter_t *tools = host->tools;
+    const mu_request_t *request = &host->request;
+    const mu_action_t *action = &request->data.action.action;
+    mu_host_result_t *out = &host->result;
+    mu_tool_output_t output = { request->id, MU_ACTION_ERROR, {NULL, 0} };
+    mu_event_t event = {0};
+    size_t bytes = tools->max_output_bytes;
+
+    /* Local rejections need space even when the tool declares no output. */
+    out->stage = MU_HOST_STAGE_TOOL;
+    if (bytes < sizeof(invalid) - 1) bytes = sizeof(invalid) - 1;
+    if (bytes < sizeof(denied) - 1) bytes = sizeof(denied) - 1;
+    if (!reserve_request(host, 1, bytes)) return;
+    if (!registered(tools, action->name) || tools->validate(host->tool_state, action) != 0) {
+        output.output = (mu_bytes_t){ invalid, sizeof(invalid) - 1 };
+    } else {
+        mu_host_authorization_t approval = MU_HOST_AUTH_DENY;
+        if (config->authorize_request)
+            approval = config->authorize_request(config->authorization_context, request);
+        else if (config->authorize && config->authorize(config->authorization_context, action))
+            approval = MU_HOST_AUTH_ALLOW;
+        /* A broken authorization channel takes precedence over cancellation. */
+        if (approval != MU_HOST_AUTH_ALLOW && approval != MU_HOST_AUTH_DENY) {
+            out->stage = MU_HOST_STAGE_AUTHORIZATION;
+            fail(out, MU_HOST_AUTHORIZATION, MU_OK);
+            return;
         }
-        if (!resume_model) {
-            rc = mu_next(storage->kernel, storage->kernel_size, &request);
-            if (rc != MU_OK) {
-                fail(&out, MU_HOST_KERNEL_REJECTED, rc);
-                break;
-            }
-            if (request.kind == MU_FINISH) {
-                out.has_finish = 1;
-                out.finish = request.data.finish;
-                out.kind = MU_HOST_KERNEL_FINISH;
-                break;
-            }
-            out.request_id = request.id;
-            out.tool_executed = 0;
-            if (request.kind == MU_MODEL_REQUEST) {
-                /* The kernel already owns this request's wait and step count.
-                 * Resume it directly, never retrieve it again. Nothing yields
-                 * inside an action batch or the acceptance/publication segment.
-                 */
-                host->request = request;
-                host->pending_model = 1;
-                host->history = history;
-                host->result = out;
-                progress->kind = MU_HOST_MODEL_BOUNDARY;
-                progress->data.model.request_id = request.id;
-                progress->data.model.context = (mu_context_t){ storage->records, history.records };
-                progress->data.model.archived_records = out.archived_records;
-                progress->data.model.generation = out.context_generation;
-                progress->data.model.first_record = host->active_context.first_record;
+        if (cancelled(&config->cancel)) return;
+        if (approval == MU_HOST_AUTH_DENY) {
+            output.status = MU_ACTION_DENIED;
+            output.output = (mu_bytes_t){ denied, sizeof(denied) - 1 };
+        } else {
+            if (!begin_attempt(host)) return;
+            out->tool_executed = 1;
+            output.request_id = 0;
+            if (tools->execute(host->tool_state, request, &config->cancel, &output) != 0 ||
+                !span_valid(output.output) || output.output.size > tools->max_output_bytes ||
+                (output.status != MU_ACTION_OK && output.status != MU_ACTION_ERROR)) {
+                out->observation_missing = 1;
+                fail(out, MU_HOST_ADAPTER, MU_OK);
                 return;
             }
         }
-        resume_model = 0;
-        event = (mu_event_t){0};
-        if (request.kind == MU_MODEL_REQUEST) {
-            mu_model_output_t output = {0};
-            mu_model_input_t input = {0};
-            const mu_host_context_t *selection = host->has_candidate ? &host->candidate_context : &host->active_context;
-            out.stage = MU_HOST_STAGE_MODEL;
-            if (!reserve(&history, model->max_actions + 1, model->max_bytes) ||
-                model->max_actions + 1 > (size_t)-1 - out.archived_records - history.records) {
-                fail(&out, MU_HOST_CAPACITY, MU_OK);
-                break;
-            }
-            context.records = storage->records;
-            context.count = history.records;
-            if (selection->records != NULL) {
-                size_t count = 1 + history.records - selection->first_record;
-                if (count > selection->record_capacity) {
-                    fail(&out, MU_HOST_CAPACITY, MU_OK); break;
-                }
-                selection->records[0] = storage->records[0];
-                if (count > 1) memcpy(selection->records + 1, storage->records + selection->first_record,
-                                      (count - 1) * sizeof(*selection->records));
-                context = (mu_context_t){ selection->records, count };
-            }
-            input.context = &context;
-            input.generation = out.context_generation + (host->has_candidate ? 1u : 0u);
-            input.source_revision = out.archived_records + history.records;
-            input.first_record = out.archived_records + selection->first_record;
-            input.summary = selection->summary;
-            if (!journal(host, &out, MU_JOURNAL_ATTEMPT, &request, history.records, pending(&history))) break;
-            if (config->journal && cancelled(&config->cancel)) continue;
-            /* A failed prepare may still own partial private resources. Arm
-             * discard before entering the callback, not only after its success.
-             */
-            model_prepared = 1;
-            callback_rc = model->prepare(model_state, &input, tools->tools,
-                                         tools->tool_count, &request, &config->cancel, &output);
-            if (cancelled(&config->cancel)) {
-                model->discard(model_state);
-                model_prepared = 0;
-                rc = cancel_kernel(storage);
-                if (rc == MU_OK) continue;
-                fail(&out, MU_HOST_KERNEL_REJECTED, rc);
-                break;
-            }
-            if (callback_rc != 0 || !stage_model(&history, model, &output)) {
-                fail(&out, MU_HOST_ADAPTER, MU_OK);
-                break;
-            }
-            out.pending = pending(&history);
-            if (output.request_id == request.id &&
-                !journal(host, &out, MU_JOURNAL_OBSERVED, &request, history.records, out.pending)) break;
-            if (config->journal && cancelled(&config->cancel)) {
-                model->discard(model_state);
-                model_prepared = 0;
-                continue;
-            }
-            event.kind = MU_MODEL_RESULT;
-            event.request_id = output.request_id;
-            event.data.decision = output.decision;
-            /* Once accepted, publish both projections before observing another
-             * cancellation. A violated commit guarantee abandons the run; the
-             * advanced kernel cannot be rolled back or driven as a recovery step.
-             */
-            rc = mu_feed(storage->kernel, storage->kernel_size, &event);
-            if (rc != MU_OK) {
-                fail(&out, MU_HOST_KERNEL_REJECTED, rc);
-                break;
-            }
-            if (model->commit(model_state) != 0) {
-                fail(&out, MU_HOST_COMMIT, MU_OK);
-                break;
-            }
-            model_prepared = 0;
-            if (host->has_candidate && output.decision.kind != MU_DECISION_FAILURE) {
-                host->active_context = host->candidate_context;
-                ++out.context_generation;
-            }
-            host->has_candidate = 0;
-            if (!publish_delta(host, &history, &out)) break;
-            if (config->journal && config->journal->read)
-                archive_prefix(&history, &out, &host->active_context);
-        } else {
-            mu_tool_output_t output = {0};
-            const mu_action_t *action = &request.data.action.action;
-            out.stage = MU_HOST_STAGE_TOOL;
-            if (!reserve(&history, 1, tool_reservation) ||
-                history.records == (size_t)-1 - out.archived_records) {
-                fail(&out, MU_HOST_CAPACITY, MU_OK);
-                break;
-            }
-            output.request_id = request.id;
-            output.status = MU_ACTION_ERROR;
-            callback_rc = 0;
-            if (!registered(tools, action->name) || tools->validate(tool_state, action) != 0) {
-                output.output.data = invalid;
-                output.output.size = sizeof(invalid) - 1;
-            } else {
-                mu_host_authorization_t approval = MU_HOST_AUTH_DENY;
-                if (config->authorize_request != NULL)
-                    approval = config->authorize_request(config->authorization_context, &request);
-                else if (config->authorize != NULL && config->authorize(config->authorization_context, action))
-                    approval = MU_HOST_AUTH_ALLOW;
-                /* A broken approval channel is a host fault, even if it also
-                 * requested cancellation to interrupt external work. */
-                if (approval != MU_HOST_AUTH_ALLOW && approval != MU_HOST_AUTH_DENY) {
-                    out.stage = MU_HOST_STAGE_AUTHORIZATION;
-                    fail(&out, MU_HOST_AUTHORIZATION, MU_OK);
-                    break;
-                }
-                if (cancelled(&config->cancel)) {
-                    rc = cancel_kernel(storage);
-                    if (rc == MU_OK) continue;
-                    fail(&out, MU_HOST_KERNEL_REJECTED, rc);
-                    break;
-                }
-                if (approval == MU_HOST_AUTH_DENY) {
-                    output.status = MU_ACTION_DENIED;
-                    output.output.data = denied;
-                    output.output.size = sizeof(denied) - 1;
-                } else {
-                    if (!journal(host, &out, MU_JOURNAL_ATTEMPT, &request, history.records, pending(&history))) break;
-                    if (config->journal && cancelled(&config->cancel)) continue;
-                    out.tool_executed = 1;
-                    output.request_id = 0;
-                    callback_rc = tools->execute(tool_state, &request, &config->cancel, &output);
-                }
-            }
-            if (callback_rc != 0 || !span_valid(output.output) ||
-                output.output.size > (out.tool_executed ? tools->max_output_bytes : tool_reservation) ||
-                (out.tool_executed && output.status != MU_ACTION_OK && output.status != MU_ACTION_ERROR)) {
-                out.observation_missing = out.tool_executed;
-                fail(&out, MU_HOST_ADAPTER, MU_OK);
-                break;
-            }
-            /* Preserve bounded execution evidence before handling cancellation.
-             * A late observation remains diagnostic, never committed history.
-             */
-            stage_observation(&history, &request, &output);
-            out.pending = pending(&history);
-            if (output.request_id == request.id && out.tool_executed &&
-                !journal(host, &out, MU_JOURNAL_OBSERVED, &request, history.records, out.pending)) break;
-            if (cancelled(&config->cancel)) {
-                rc = cancel_kernel(storage);
-                if (rc == MU_OK) continue;
-                fail(&out, MU_HOST_KERNEL_REJECTED, rc);
-                break;
-            }
-            event.kind = MU_ACTION_RESULT;
-            event.request_id = output.request_id;
-            event.data.action_status = output.status;
-            rc = mu_feed(storage->kernel, storage->kernel_size, &event);
-            if (rc != MU_OK) {
-                fail(&out, MU_HOST_KERNEL_REJECTED, rc);
-                break;
-            }
-            if (!publish_delta(host, &history, &out)) break;
-        }
     }
+    /* Preserve bounded execution evidence even if cancellation now prevents
+     * acceptance. A late observation is diagnostic, never model history. */
+    stage_observation(&host->history, request, &output);
+    if (out->tool_executed && output.request_id == request->id &&
+        !journal(host, MU_JOURNAL_OBSERVED, host->history.records, pending(&host->history))) return;
+    if (cancelled(&config->cancel)) return;
+    event.kind = MU_ACTION_RESULT;
+    event.request_id = output.request_id;
+    event.data.action_status = output.status;
+    if (accept_event(host, &event)) (void)publish_delta(host);
+}
 
-cleanup:
-    host->history = history;
-    host->result = out;
-    finish_run(host, model_prepared);
+static void drive_run(host_state_t *host, mu_host_event_t *progress)
+{
+    const mu_host_storage_t *storage = host->history.storage;
+    mu_host_result_t *out = &host->result;
+    mu_request_t *request = &host->request;
+    mu_result_t rc;
+    while (out->error == MU_HOST_NO_ERROR) {
+        out->stage = MU_HOST_STAGE_KERNEL;
+        /* Cancellation is sticky. Steps stop before further work; only this
+         * loop delivers CANCEL and retrieves the winning FINISH. */
+        if (cancelled(&host->config->cancel)) {
+            rc = cancel_kernel(storage);
+            if (rc != MU_OK) { fail(out, MU_HOST_KERNEL_REJECTED, rc); break; }
+            host->pending_model = 0;
+        }
+        if (host->pending_model) {
+            host->pending_model = 0;
+            run_model(host);
+            continue;
+        }
+        rc = mu_next(storage->kernel, storage->kernel_size, request);
+        if (rc != MU_OK) { fail(out, MU_HOST_KERNEL_REJECTED, rc); break; }
+        if (request->kind == MU_FINISH) {
+            out->has_finish = 1;
+            out->finish = request->data.finish;
+            out->kind = MU_HOST_KERNEL_FINISH;
+            break;
+        }
+        out->request_id = request->id;
+        out->tool_executed = 0;
+        if (request->kind == MU_MODEL_REQUEST) {
+            /* The kernel has charged the step. Resume this exact request once. */
+            host->pending_model = 1;
+            progress->kind = MU_HOST_MODEL_BOUNDARY;
+            progress->data.model.request_id = request->id;
+            progress->data.model.context = (mu_context_t){ storage->records, host->history.records };
+            progress->data.model.archived_records = out->archived_records;
+            progress->data.model.generation = out->context_generation;
+            progress->data.model.first_record = host->active_context.first_record;
+            return;
+        }
+        run_action(host);
+    }
+    finish_run(host);
     progress->kind = MU_HOST_STOPPED;
-    progress->data.result = host->result;
+    progress->data.result = *out;
 }
 
 size_t mu_host_state_size(void)
@@ -675,7 +638,7 @@ mu_result_t mu_host_abort(void *state, size_t state_size, mu_host_result_t *resu
         host.result.stage = MU_HOST_STAGE_CALLER;
         fail(&host.result, MU_HOST_ABORTED, MU_OK);
     }
-    finish_run(&host, 0);
+    finish_run(&host);
     host.busy = 0;
     memcpy(state, &host, sizeof(host));
     *result = host.result;

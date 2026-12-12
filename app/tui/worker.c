@@ -190,7 +190,7 @@ mu_tui_worker_t *mu_tui_worker_start_session(const mu_task_options_t *options,
     /* Only the UI thread handles process interaction signals. It converts them
      * to mutex-protected cancellation; the worker never reads sig_atomic_t. */
     if (sigemptyset(&mask) != 0 || sigaddset(&mask, SIGINT) != 0 || sigaddset(&mask, SIGTERM) != 0 ||
-        sigaddset(&mask, SIGWINCH) != 0 || sigaddset(&mask, SIGTSTP) != 0) goto no_thread;
+        sigaddset(&mask, SIGHUP) != 0 || sigaddset(&mask, SIGTSTP) != 0 || sigaddset(&mask, SIGWINCH) != 0) goto no_thread;
     if (pthread_sigmask(SIG_BLOCK, &mask, &previous) != 0) goto no_thread;
     rc = pthread_create(&w->thread, NULL, execute, w);
     sync_ok(pthread_sigmask(SIG_SETMASK, &previous, NULL));

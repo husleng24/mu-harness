@@ -1460,3 +1460,17 @@ TUI 首次选型后即可提交，包括从默认标签切到其他服务首次�
 - 新增同时启用提交观察与日志的测试，覆盖工具拒绝、通道故障、首错保留和不重复执行。新跨 Run 错配用例在 `memory`、`projection` 均先失败：重建路径只校验局部请求号。完整组检查加入 `run_id` 后，四种协议均在发请求前拒绝错配；初始失败和复测见 `/tmp/mu-pr-tui-1QX2k8Q4/correlation-{red,green}.log`。
 - 在七服务、`MU_BUILD_TUI=ON`、`MU_BUILD_STORE=ON` 的组合下运行 `cmake --build` 和 `ctest --output-on-failure`，GCC Debug、Release、ASan+UBSan（含泄漏检查）、Clang 14 Debug 各 **46/46**。同一组合关闭 Store 为 **36/36**，关闭 TUI 为 **31/31**。TUI-only 检查器 **26/26**，认证＋TUI **29/29**，DeepSeek＋TUI **32/32**；默认、仅内核、工具、Memory、Store 分别 **4/4、1/1、13/13、5/5、15/15**。
 - 11 项重点回归各连续 5 次通过。临时安装与 Debug 字节一致，入口、选型、合成登录、队列四组 PTY 通过；34 个头由 GCC 和 Clang 14 独立按严格 C99 检查，两个 Doxygen 检查无警告。构建和测试记录位于上述目录的 `matrix.sh` 与 `*-matrix-*.log`。未使用真实模型或认证，未复测人工终端、实际 tmux 回收或 TSan。
+
+## 36. Host、任务存储与原生投影重构：Linux 验收待执行
+
+**范围**：基于 `6ba1253` 的工作区改动。已修复 CLI 授权故障误报取消、后续压缩清空上次摘要结果、TUI worker 漏屏蔽 `SIGHUP`。Host 统一运行状态，单任务与会话明确存储所有权，四协议共用投影校验与提交。保留[共享额度规则](memory-plan.md)（C03）：摘要可以用完最后一次调度额度，主任务不得因此报告完成。
+
+**已有证据**：macOS arm64、Apple Clang 17 下，默认 Debug、仅内核 Release、Memory Debug＋ASan/UBSan 的 CTest 分别通过 **4/4、1/1、5/5**。四协议离线用例通过；CLI、审批、worker、SQLite 和 40 个 Memory 评估场景的补充验证使用了仓库外 Darwin 兼容代码，未覆盖真实进程执行。全量配置在 `CMakeLists.txt` 的 Store 平台检查处停止，未运行 Linux CTest。第 35 节的 **46/46** 是重构前基线，不计作本轮结果。
+
+**Linux 离线验收清单**（不使用真实凭证或模型）：
+
+- [ ] 在 Linux／glibc 上按 [README 的七服务全量构建命令](../README.md#kimiglmdeepseek豆包gemini)，每条配置命令追加 `-DMU_BUILD_TUI=ON -DMU_BUILD_STORE=ON`。使用独立构建目录跑 GCC Debug、Release、ASan＋UBSan（含泄漏检查）和 Clang Debug 全量 CTest。另跑关闭 Store、关闭 TUI 两种 Debug 装配。
+- [ ] `approval`、`run`：真实 PTY 下区分拒绝、超时与 I/O 故障；故障返回 `MU_HOST_AUTHORIZATION`，无工具执行。`read_file`、`mutations`、`process`、`tool_loop`：覆盖 `O_PATH`、`/proc/self/fd`、实际子进程、进程组取消与回收。
+- [ ] `tui`、`tui_pty`、`tui_session`：核对 worker 信号掩码、创建线程恢复、授权等待、终端断开时取消及多轮清理。
+- [ ] `host`、`host_boundary`、`session`、`run_memory`、`store`、`eval_*`：核对日志回调取消、提交与待处理记录边界、摘要诊断和持久化。`models`、`projection`、`codex`、`chat_gemini`：核对完整观察批次、跨 Run 拒绝、重建及失败后游标不前移。
+- [ ] 回填被测版本、平台与工具链、各配置实际通过数、失败与复测日志。不得用筛选后的通过数替代全量结果。实际 tmux 退出回收、人工终端体验及 TSan 仍单独跟踪。

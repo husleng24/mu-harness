@@ -25,6 +25,28 @@ static void validation(void)
     r[6] = r[1]; r[6].request_id = 4;
     r[7] = r[2]; r[7].request_id = 4;
     r[8] = r[4]; r[8].request_id = 5; r[8].data.observation.model_request_id = 4;
+    {
+        /* Start after a previous cut, then retain groups of unequal sizes. */
+        mu_record_t rows[17] = {{0}};
+        mu_context_t history = {rows, 17};
+        mu_memory_options_t window = {MU_MEMORY_WINDOW, 2, 1};
+        mu_memory_policy_t planner = mu_memory_policy(&window);
+        mu_memory_plan_t selected = {0};
+        memcpy(rows, r, sizeof(r));
+        memcpy(rows + 9, r + 1, 8 * sizeof(*r));
+        for (i = 9; i < history.count; ++i) {
+            rows[i].request_id += 5;
+            if (rows[i].kind == MU_RECORD_OBSERVATION) rows[i].data.observation.model_request_id += 5;
+        }
+        CHECK(planner.plan(&window, &history, 6, &selected) == MU_OK);
+        CHECK(selected.mode == MU_MEMORY_WINDOW && selected.first_record == 14);
+        window.keep_groups = 0;
+        CHECK(planner.plan(&window, &history, 6, &selected) == MU_OK && selected.first_record == 17);
+        window.trigger_groups = 3; window.keep_groups = 2;
+        CHECK(planner.plan(&window, &history, 1, &selected) == MU_OK && selected.first_record == 9);
+        rows[3].data.action.id = 1;
+        CHECK(planner.plan(&window, &history, 6, &selected) == MU_INVALID_ARGUMENT && selected.first_record == 9);
+    }
     for (i = 0; i <= 10; ++i) {
         groups = 99;
         if (i == 1 || i == 6 || i == 9) {

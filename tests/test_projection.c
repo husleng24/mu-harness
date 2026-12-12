@@ -162,7 +162,30 @@ static void test(int protocol)
     out = prepare(&a, state, &input, 1); CHECK(out.decision.kind == MU_DECISION_ACTIONS && out.decision.count == 1);
     CHECK(a.commit(state) == 0);
     group(records + 1, 1, MU_ACTION_DENIED, "FIRST_EVIDENCE"); context.count = 4; input.source_revision = 4;
-    posts = f.posts; input.generation = 2;
+    /* Same-generation appends must correlate the whole pending batch before
+     * transport. A failed prepare must leave the committed cursor reusable. */
+    posts = f.posts;
+    {
+        mu_record_t saved = records[3];
+        size_t i;
+        for (i = 0; i < 7; ++i) {
+            switch (i) {
+            case 0: records[3].run_id = 1; break;
+            case 1: records[3].data.observation.model_request_id = 3; break;
+            case 2: records[3].data.observation.action_id = 0; break;
+            case 3: records[3].data.observation.action_id = 2; break;
+            case 4: records[3].data.observation.status = (mu_action_status_t)99; break;
+            case 5: context.count = 3; break;
+            case 6: records[4] = saved; context.count = 5; break;
+            }
+            input.source_revision = context.count;
+            out = prepare(&a, state, &input, 3);
+            CHECK(out.decision.kind == MU_DECISION_FAILURE && f.posts == posts);
+            a.discard(state);
+            records[3] = saved; records[4] = (mu_record_t){0}; context.count = 4;
+        }
+    }
+    input.source_revision = 4; input.generation = 2;
     out = prepare(&a, state, &input, 3); CHECK(out.decision.kind == MU_DECISION_FAILURE && f.posts == posts); a.discard(state);
     input.generation = 1; input.source_revision = 5;
     out = prepare(&a, state, &input, 3); CHECK(out.decision.kind == MU_DECISION_FAILURE && f.posts == posts); a.discard(state);

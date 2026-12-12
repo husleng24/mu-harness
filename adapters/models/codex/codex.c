@@ -9,28 +9,19 @@
 /* Fixed pools bound private protocol growth. No parser/serializer allocation is
  * deferred to commit; it only publishes already prepared buffers and mappings.
  */
-#define WRITER_CAP (8u * 1024u * 1024u)
 #define ID_CAP 128u
 
 typedef struct {
     const mu_codex_config_t *config;
     char history[2][MU_CODEX_JSON_CAP + 1u];
-    unsigned current;
-    size_t index, next_index, model_id, next_model_id, calls, next_calls, run_id, next_run_id;
-    size_t generation, next_generation;
+    mu_projection_t projection;
+    size_t next_calls;
     char call_ids[MU_CODEX_ACTIONS][ID_CAP], next_ids[MU_CODEX_ACTIONS][ID_CAP];
     char wire[MU_CODEX_WIRE_CAP], request[MU_CODEX_JSON_CAP + 1u];
     unsigned char output[MU_CODEX_OUTPUT_CAP];
     size_t used;
     mu_action_t actions[MU_CODEX_ACTIONS];
-    int prepared;
 } codex_t;
-
-typedef struct {
-    void *memory;
-    yyjson_alc allocator;
-    yyjson_mut_doc *doc;
-} writer_t;
 
 static int stopped(const mu_cancel_t *cancel)
 {
@@ -56,19 +47,6 @@ static int identifier(const char *id)
     for (i = 0; id[i]; ++i) if ((unsigned char)id[i] < 33 || (unsigned char)id[i] > 126) return 0;
     return 1;
 }
-static int writer_open(writer_t *w)
-{
-    *w = (writer_t){0};
-    w->memory = malloc(WRITER_CAP);
-    if (w->memory == NULL || !yyjson_alc_pool_init(&w->allocator, w->memory, WRITER_CAP)) return 0;
-    w->doc = yyjson_mut_doc_new(&w->allocator);
-    return w->doc != NULL;
-}
-static void writer_close(writer_t *w)
-{
-    if (w->doc != NULL) yyjson_mut_doc_free(w->doc);
-    free(w->memory);
-}
 static int add(yyjson_mut_doc *doc, yyjson_mut_val *object, const char *key, yyjson_mut_val *value)
 {
     yyjson_mut_val *name = yyjson_mut_str(doc, key);
@@ -78,20 +56,9 @@ static int text(yyjson_mut_doc *doc, yyjson_mut_val *object, const char *key, co
 {
     return add(doc, object, key, yyjson_mut_strcpy(doc, value));
 }
-static int serialize(writer_t *w, yyjson_mut_val *root, char *out)
-{
-    size_t size;
-    char *encoded;
-    yyjson_mut_doc_set_root(w->doc, root);
-    encoded = yyjson_mut_write_opts(w->doc, 0, &w->allocator, &size, NULL);
-    if (encoded == NULL || size > MU_CODEX_JSON_CAP) return 0;
-    memcpy(out, encoded, size + 1);
-    return 1;
-}
 static int failure(codex_t *s, mu_model_output_t *out, const char *message)
 {
     size_t size = strlen(message);
-    s->prepared = 0;
     memcpy(s->output, message, size);
     out->decision = (mu_decision_t){ MU_DECISION_FAILURE, NULL, 0 };
     out->text = (mu_bytes_t){ s->output, size };
@@ -104,74 +71,32 @@ static int message(yyjson_mut_doc *doc, yyjson_mut_val *input, const char *role,
         add(doc, item, "content", yyjson_mut_strncpy(doc, span.size ? (const char *)span.data : "", span.size)) &&
         yyjson_mut_arr_append(input, item);
 }
-static int build_input(codex_t *s, writer_t *w, yyjson_mut_val **input, const mu_model_input_t *model_input)
+static int build_input(codex_t *s, mu_json_writer_t *w, yyjson_mut_val **input, const mu_model_input_t *model_input)
 {
-    const mu_context_t *context = model_input->context;
-    int rebuild = mu_projection_transition(model_input, s->generation);
-    mu_json_t old = {0};
-    size_t i, seen = 0;
-    int ok = 0;
+    mu_projection_delta_t delta;
     yyjson_mut_doc *doc = w->doc;
-    if (rebuild < 0 || (!rebuild && s->index > context->count)) return 0;
-    if (s->index == 0 || rebuild) {
+    size_t i;
+    if (!mu_projection_begin(w, &s->projection, model_input, s->history[s->projection.current],
+                             MU_CODEX_JSON_CAP, &delta)) return 0;
+    *input = delta.messages;
+    if (delta.fresh) {
         mu_bytes_t policy = { (const unsigned char *)s->config->instructions, strlen(s->config->instructions) };
-        *input = yyjson_mut_arr(doc);
-        if (*input == NULL || (!rebuild && context->count != 1) ||
-            !message(doc, *input, "developer", policy) ||
-            !message(doc, *input, "user", context->records[0].data.user)) return 0;
-        if (rebuild) {
-            char *evidence = mu_projection_text(doc, &w->allocator, model_input);
-            mu_bytes_t bytes;
-            if (!evidence) return 0;
-            bytes = (mu_bytes_t){ (const unsigned char *)evidence, strlen(evidence) };
-            if (!message(doc, *input, "user", bytes)) return 0;
-        }
-        return 1;
+        if (!message(doc, *input, "developer", policy)) return 0;
     }
-    if (!mu_json_read(&old, s->history[s->current], strlen(s->history[s->current]), MU_CODEX_JSON_CAP)) goto done;
-    *input = yyjson_val_mut_copy(doc, yyjson_doc_get_root(old.doc));
-    if (*input == NULL || !yyjson_mut_is_arr(*input)) goto done;
-    if (s->calls == 0) {
-        /* A completed turn can accept one new USER without rebuilding native
-         * history from public text or replaying any previous tool call. */
-        ok = context->count - s->index == 1 && context->records[s->index].kind == MU_RECORD_USER &&
-            context->records[s->index].run_id > s->run_id &&
-            message(doc, *input, "user", context->records[s->index].data.user);
-        goto done;
+    if (delta.user) {
+        if (!message(doc, *input, "user", delta.user->data.user)) return 0;
+        return !delta.evidence || message(doc, *input, "user",
+            (mu_bytes_t){ (const unsigned char *)delta.evidence, strlen(delta.evidence) });
     }
-    for (i = s->index; i < context->count; ++i) {
-        const mu_record_t *record = &context->records[i];
-        size_t id;
-        yyjson_mut_val *item, *result;
-        char *encoded;
-        size_t size;
-        const char *status;
-        if (record->kind != MU_RECORD_OBSERVATION || record->run_id != s->run_id) goto done;
-        id = record->data.observation.action_id;
-        if (record->data.observation.model_request_id != s->model_id ||
-            id == 0 || id > s->calls || (seen & ((size_t)1 << (id - 1))) != 0) goto done;
-        seen |= (size_t)1 << (id - 1);
-        switch (record->data.observation.status) {
-        case MU_ACTION_OK: status = "ok"; break;
-        case MU_ACTION_ERROR: status = "error"; break;
-        case MU_ACTION_DENIED: status = "denied"; break;
-        default: goto done;
-        }
-        result = yyjson_mut_obj(doc);
-        if (result == NULL || !text(doc, result, "status", status) ||
-            !add(doc, result, "output", yyjson_mut_strncpy(doc,
-                record->data.observation.output.size ? (const char *)record->data.observation.output.data : "",
-                record->data.observation.output.size))) goto done;
-        encoded = yyjson_mut_val_write_opts(result, 0, &w->allocator, &size, NULL);
-        item = yyjson_mut_obj(doc);
-        if (encoded == NULL || item == NULL || !text(doc, item, "type", "function_call_output") ||
-            !text(doc, item, "call_id", s->call_ids[id - 1]) ||
-            !text(doc, item, "output", encoded) || !yyjson_mut_arr_append(*input, item)) goto done;
+    for (i = 0; i < delta.observations.count; ++i) {
+        const mu_record_t *r = &delta.observations.records[i];
+        yyjson_mut_val *item = yyjson_mut_obj(doc);
+        const char *encoded = mu_projection_result_text(w, r);
+        if (!encoded || !item || !text(doc, item, "type", "function_call_output") ||
+            !text(doc, item, "call_id", s->call_ids[r->data.observation.action_id - 1]) ||
+            !text(doc, item, "output", encoded) || !yyjson_mut_arr_append(*input, item)) return 0;
     }
-    ok = seen == ((size_t)1 << s->calls) - 1;
-done:
-    mu_json_close(&old);
-    return ok;
+    return 1;
 }
 static int strict_schema(yyjson_val *root)
 {
@@ -192,7 +117,7 @@ static int strict_schema(yyjson_val *root)
     }
     return 1;
 }
-static int build_request(codex_t *s, writer_t *w, yyjson_mut_val *input,
+static int build_request(codex_t *s, mu_json_writer_t *w, yyjson_mut_val *input,
                          const mu_tool_spec_t *tools, size_t count)
 {
     yyjson_mut_doc *doc = w->doc;
@@ -224,7 +149,7 @@ static int build_request(codex_t *s, writer_t *w, yyjson_mut_val *input,
             !add(doc, tool, "parameters", parameters) || !yyjson_mut_obj_add_bool(doc, tool, "strict", true) ||
             !yyjson_mut_arr_append(definitions, tool)) return 0;
     }
-    return add(doc, root, "tools", definitions) && serialize(w, root, s->request);
+    return add(doc, root, "tools", definitions) && mu_json_write(w, root, s->request, sizeof(s->request));
 }
 
 /* Only a complete terminal response can produce actions. Deltas are validated
@@ -307,7 +232,7 @@ static int unique_id(yyjson_mut_val *input, const char *key, const char *id)
     }
     return 1;
 }
-static int native_item(writer_t *w, yyjson_mut_val *input, yyjson_val *item)
+static int native_item(mu_json_writer_t *w, yyjson_mut_val *input, yyjson_val *item)
 {
     static const char *keys[] = { "type", "id", "role", "content", "phase", "summary", "encrypted_content", "call_id", "name", "arguments" };
     yyjson_mut_val *copy = yyjson_mut_obj(w->doc);
@@ -328,7 +253,7 @@ static int text_parts(yyjson_val *parts, const char *type)
         if (!mu_json_object(part) || !equal(part, "type", type) || string(part, "text") == NULL) return 0;
     return 1;
 }
-static int parse_output(codex_t *s, writer_t *w, yyjson_mut_val *input, yyjson_val *response, mu_model_output_t *out)
+static int parse_output(codex_t *s, mu_json_writer_t *w, yyjson_mut_val *input, yyjson_val *response, mu_model_output_t *out)
 {
     yyjson_val *items = yyjson_obj_get(response, "output"), *item;
     size_t i, count, text_size = 0;
@@ -391,7 +316,7 @@ static int parse_output(codex_t *s, writer_t *w, yyjson_mut_val *input, yyjson_v
         out->decision.actions = s->actions;
         out->decision.count = s->next_calls;
     }
-    return serialize(w, input, s->history[1u - s->current]);
+    return 1;
 }
 static int open_model(void *configuration, void **state)
 {
@@ -415,8 +340,7 @@ static int prepare(void *state, const mu_model_input_t *model_input, const mu_to
                    mu_model_output_t *out)
 {
     codex_t *s = state;
-    const mu_context_t *context = model_input->context;
-    writer_t w = {0};
+    mu_json_writer_t w = {0};
     mu_json_t terminal = {0};
     yyjson_val *response, *usage;
     yyjson_mut_val *input = NULL;
@@ -426,9 +350,10 @@ static int prepare(void *state, const mu_model_input_t *model_input, const mu_to
     const char *error = "Codex request/history exceeds bounds or contains invalid context/schema";
     *out = (mu_model_output_t){0};
     out->request_id = request->id;
-    s->prepared = 0;
+    s->projection.prepared = 0;
     if (stopped(cancel)) return failure(s, out, "Codex request cancelled before transmission");
-    if (!writer_open(&w) || !build_input(s, &w, &input, model_input) || !build_request(s, &w, input, tools, tool_count)) goto done;
+    if (!mu_json_writer_open(&w, MU_PROJECTION_WORKSPACE) || !build_input(s, &w, &input, model_input) ||
+        !build_request(s, &w, input, tools, tool_count)) goto done;
     io = s->config->post(s->config->transport, s->request, cancel, s->wire, sizeof(s->wire), &size, &status);
     error = "Codex transport failed (no automatic retry)";
     if (io != MU_HTTP_OK) {
@@ -444,37 +369,24 @@ static int prepare(void *state, const mu_model_input_t *model_input, const mu_to
     if (size > sizeof(s->wire) || !sse(s, size, &terminal)) goto done;
     error = "Codex output incomplete, unsupported, ambiguous or beyond output/history capacity";
     response = yyjson_obj_get(yyjson_doc_get_root(terminal.doc), "response");
-    if (!parse_output(s, &w, input, response, out)) goto done;
-    if (context->count > (size_t)-1 - 1 - out->decision.count) goto done;
-    s->next_generation = model_input->generation;
+    if (!parse_output(s, &w, input, response, out) ||
+        !mu_json_write(&w, input, s->history[1u - s->projection.current], sizeof(s->history[0])) ||
+        !mu_projection_stage(&s->projection, model_input, out)) goto done;
     usage = yyjson_obj_get(response, "usage");
     out->usage = mu_usage_checked(mu_usage_pair(usage, "input_tokens", "output_tokens"), yyjson_obj_get(usage, "total_tokens"));
-    s->next_index = context->count + 1 + out->decision.count;
-    s->next_model_id = request->id;
-    s->next_run_id = context->records[context->count - 1].run_id;
-    s->prepared = 1;
     error = NULL;
 done:
     mu_json_close(&terminal);
-    writer_close(&w);
+    mu_json_writer_close(&w);
     return error == NULL ? 0 : failure(s, out, error);
 }
 static int commit(void *state)
 {
     codex_t *s = state;
-    if (s->prepared) {
-        s->generation = s->next_generation;
-        s->current = 1u - s->current;
-        s->index = s->next_index;
-        s->model_id = s->next_model_id;
-        s->run_id = s->next_run_id;
-        s->calls = s->next_calls;
-        memcpy(s->call_ids, s->next_ids, sizeof(s->call_ids));
-        s->prepared = 0;
-    }
+    if (mu_projection_commit(&s->projection)) memcpy(s->call_ids, s->next_ids, sizeof(s->call_ids));
     return 0;
 }
-static void discard(void *state) { ((codex_t *)state)->prepared = 0; }
+static void discard(void *state) { ((codex_t *)state)->projection.prepared = 0; }
 static int close_model(void *state) { free(state); return 0; }
 mu_model_adapter_t mu_codex_model(mu_codex_config_t *configuration)
 {

@@ -443,6 +443,14 @@ int main(void)
     CHECK(r.result.main.context_generation == 1 && r.result.main.context.count == 9);
     CHECK(r.records[8].kind == MU_RECORD_ACTION && r.records[8].request_id == 5);
 
+    /* The second compaction cannot dispatch. The first auxiliary Host is
+     * still the last one that actually ran, even though the main Host aborts. */
+    setup(&r, MU_MEMORY_SUMMARY, 5, 7); r.main.rounds = 4; r.config.host.kernel.max_steps = 9; run(&r);
+    CHECK(r.result.error == MU_SESSION_BUDGET && r.result.main.error == MU_HOST_ABORTED);
+    CHECK(r.result.main_dispatches == 4 && r.result.summary_dispatches == 1 && r.summary.calls == 1);
+    CHECK(r.result.main.context_generation == 1 && r.summary.commits == 1 && r.summary.closes == 1);
+    CHECK(r.result.summary_has_finish && r.result.summary_finish == MU_COMPLETED && r.result.summary_error == MU_HOST_NO_ERROR);
+
     setup(&r, MU_MEMORY_SUMMARY, 7, 7); r.main.rounds = 4; r.config.host.kernel.max_steps = 9; run(&r);
     CHECK(r.result.error == MU_SESSION_OK && r.result.main.finish == MU_COMPLETED && r.result.main.context_generation == 2);
     CHECK(r.result.main.context.count == 14 && is(r.records[13].data.decision.text, "40"));

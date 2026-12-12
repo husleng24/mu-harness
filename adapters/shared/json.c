@@ -2,6 +2,29 @@
 #include <stdlib.h>
 #include <string.h>
 
+int mu_json_writer_open(mu_json_writer_t *writer, size_t bytes)
+{
+    *writer = (mu_json_writer_t){0};
+    writer->memory = malloc(bytes);
+    if (!writer->memory || !yyjson_alc_pool_init(&writer->allocator, writer->memory, bytes)) return 0;
+    writer->doc = yyjson_mut_doc_new(&writer->allocator);
+    return writer->doc != NULL;
+}
+void mu_json_writer_close(mu_json_writer_t *writer)
+{
+    if (writer->doc) yyjson_mut_doc_free(writer->doc);
+    free(writer->memory);
+    *writer = (mu_json_writer_t){0};
+}
+int mu_json_write(mu_json_writer_t *writer, yyjson_mut_val *value, char *out, size_t capacity)
+{
+    size_t size;
+    char *encoded = yyjson_mut_val_write_opts(value, 0, &writer->allocator, &size, NULL);
+    if (!encoded || size >= capacity) return 0;
+    memcpy(out, encoded, size + 1);
+    return 1;
+}
+
 int mu_json_read(mu_json_t *json, const void *text, size_t size, size_t limit)
 {
     yyjson_alc allocator;

@@ -165,15 +165,12 @@ static int compact(const mu_session_config_t *c, const mu_model_adapter_t *model
     size_t cut = candidate->first_record, n = boundary->archived_records, size = 0, task_size;
     mu_record_t *records = NULL;
     unsigned char *bytes = NULL;
-    void *workspace = malloc(c->json_workspace_bytes);
-    yyjson_alc allocator;
-    yyjson_mut_doc *doc = NULL;
+    mu_json_writer_t writer = {0};
     const char *evidence, *text;
-    result->summary_has_finish = 0;
-    result->summary_error = MU_HOST_NO_ERROR;
+    /* Only a new auxiliary Host result replaces the previous one. Local
+     * compaction and pre-dispatch failures have no auxiliary outcome. */
     result->error = MU_SESSION_RESOURCE;
-    if (!workspace || !yyjson_alc_pool_init(&allocator, workspace, c->json_workspace_bytes) ||
-        !(doc = yyjson_mut_doc_new(&allocator))) goto done;
+    if (!mu_json_writer_open(&writer, c->json_workspace_bytes)) goto done;
     /* Both representations start from the same original records, never a
      * previous summary. Validate the cold/hot join before using either path. */
     if (n) {
@@ -196,7 +193,7 @@ static int compact(const mu_session_config_t *c, const mu_model_adapter_t *model
     }
     if (mode == MU_MEMORY_ADAPTIVE) {
         size_t length;
-        evidence = mu_projection_progress(doc, &allocator, &source, cut);
+        evidence = mu_projection_progress(writer.doc, &writer.allocator, &source, cut);
         if (!evidence) goto done;
         /* Only a measured excess authorizes the auxiliary path. An encoding
          * failure is not a size estimate and never warrants a model call. */
@@ -209,15 +206,15 @@ static int compact(const mu_session_config_t *c, const mu_model_adapter_t *model
     } else {
         mu_context_t prefix = { source.records, cut };
         mu_model_input_t input = { &prefix, 0, cut, 1, {NULL, 0} };
-        evidence = mu_projection_text(doc, &allocator, &input);
+        evidence = mu_projection_text(writer.doc, &writer.allocator, &input);
         if (!evidence) goto done;
     }
-    text = summary_task(doc, &allocator, &source, cut, evidence, &task_size);
+    text = summary_task(writer.doc, &writer.allocator, &source, cut, evidence, &task_size);
     if (text) size = summarize(c, model, &source, cut, (mu_bytes_t){(const unsigned char *)text, task_size},
                                destination, result);
 done:
-    if (doc) yyjson_mut_doc_free(doc);
-    free(workspace); free(bytes); free(records);
+    mu_json_writer_close(&writer);
+    free(bytes); free(records);
     if (!size) return 0;
     candidate->summary = (mu_bytes_t){destination, size};
     result->error = MU_SESSION_OK;

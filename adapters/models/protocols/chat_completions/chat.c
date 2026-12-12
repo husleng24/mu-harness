@@ -5,35 +5,20 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define WRITER_CAP (8u * 1024u * 1024u)
 #define ID_CAP 128u
 
 typedef struct {
     const mu_chat_config_t *config;
     char history[2][MU_CHAT_JSON_CAP + 1u];
-    unsigned current;
-    size_t index, next_index, model_id, next_model_id, calls, next_calls, run_id, next_run_id;
-    size_t generation, next_generation;
+    mu_projection_t projection;
+    size_t next_calls;
     char ids[MU_CHAT_ACTIONS][ID_CAP], next_ids[MU_CHAT_ACTIONS][ID_CAP];
     char request[MU_CHAT_JSON_CAP + 1u], wire[MU_CHAT_WIRE_CAP];
     unsigned char output[MU_CHAT_OUTPUT_CAP];
     mu_action_t actions[MU_CHAT_ACTIONS];
     size_t used;
-    int prepared;
 } chat_t;
-typedef struct { void *memory; yyjson_alc allocator; yyjson_mut_doc *doc; } writer_t;
-static int writer_open(writer_t *w)
-{
-    w->memory = malloc(WRITER_CAP);
-    if (w->memory == NULL || !yyjson_alc_pool_init(&w->allocator, w->memory, WRITER_CAP)) return 0;
-    w->doc = yyjson_mut_doc_new(&w->allocator);
-    return w->doc != NULL;
-}
-static void writer_close(writer_t *w)
-{
-    if (w->doc != NULL) yyjson_mut_doc_free(w->doc);
-    free(w->memory);
-}
+
 static int add(yyjson_mut_doc *d, yyjson_mut_val *obj, const char *key, yyjson_mut_val *v)
 {
     yyjson_mut_val *k = yyjson_mut_str(d, key);
@@ -54,76 +39,34 @@ static int identifier(const char *v)
     for (i = 0; v[i]; ++i) if ((unsigned char)v[i] < 33 || (unsigned char)v[i] > 126) return 0;
     return 1;
 }
-static int serialize(writer_t *w, yyjson_mut_val *v, char *out)
-{
-    size_t size;
-    char *encoded = yyjson_mut_val_write_opts(v, 0, &w->allocator, &size, NULL);
-    if (encoded == NULL || size > MU_CHAT_JSON_CAP) return 0;
-    memcpy(out, encoded, size + 1); return 1;
-}
 static int message(yyjson_mut_doc *d, yyjson_mut_val *messages, const char *role, yyjson_mut_val *content)
 {
     yyjson_mut_val *m = yyjson_mut_obj(d);
     return m != NULL && text(d, m, "role", role) && add(d, m, "content", content) && yyjson_mut_arr_append(messages, m);
 }
-static int build_messages(chat_t *s, writer_t *w, const mu_model_input_t *input, yyjson_mut_val **messages)
+static int build_messages(chat_t *s, mu_json_writer_t *w, const mu_model_input_t *input, yyjson_mut_val **messages)
 {
-    const mu_context_t *context = input->context;
-    int rebuild = mu_projection_transition(input, s->generation);
-    mu_json_t old = {0};
+    mu_projection_delta_t delta;
     yyjson_mut_doc *d = w->doc;
-    size_t i, seen = 0;
-    int ok = 0;
-    if (rebuild < 0 || (!rebuild && s->index > context->count)) return 0;
-    if (s->index == 0 || rebuild) {
-        char *evidence = rebuild ? mu_projection_text(d, &w->allocator, input) : NULL;
-        *messages = yyjson_mut_arr(d);
-        return *messages != NULL && (rebuild || context->count == 1) &&
-            message(d, *messages, "system", yyjson_mut_strcpy(d, s->config->instructions)) &&
-            message(d, *messages, "user", span(d, context->records[0].data.user)) &&
-            (!rebuild || (evidence && message(d, *messages, "user", yyjson_mut_strcpy(d, evidence))));
+    size_t i;
+    if (!mu_projection_begin(w, &s->projection, input, s->history[s->projection.current],
+                             MU_CHAT_JSON_CAP, &delta)) return 0;
+    *messages = delta.messages;
+    if (delta.fresh && !message(d, *messages, "system", yyjson_mut_strcpy(d, s->config->instructions))) return 0;
+    if (delta.user)
+        return message(d, *messages, "user", span(d, delta.user->data.user)) &&
+            (!delta.evidence || message(d, *messages, "user", yyjson_mut_strcpy(d, delta.evidence)));
+    for (i = 0; i < delta.observations.count; ++i) {
+        const mu_record_t *r = &delta.observations.records[i];
+        yyjson_mut_val *m = yyjson_mut_obj(d);
+        const char *encoded = mu_projection_result_text(w, r);
+        if (!m || !encoded || !text(d, m, "role", "tool") ||
+            !text(d, m, "tool_call_id", s->ids[r->data.observation.action_id - 1]) ||
+            !text(d, m, "content", encoded) || !yyjson_mut_arr_append(*messages, m)) return 0;
     }
-    if (!mu_json_read(&old, s->history[s->current], strlen(s->history[s->current]), MU_CHAT_JSON_CAP)) goto done;
-    *messages = yyjson_val_mut_copy(d, yyjson_doc_get_root(old.doc));
-    if (*messages == NULL || !yyjson_mut_is_arr(*messages)) goto done;
-    if (s->calls == 0) {
-        ok = context->count - s->index == 1 && context->records[s->index].kind == MU_RECORD_USER &&
-            context->records[s->index].run_id > s->run_id &&
-            message(d, *messages, "user", span(d, context->records[s->index].data.user));
-        goto done;
-    }
-    /* Only matching committed observations can extend native history. Tool
-     * errors and permission denials remain facts, not fabricated success text.
-     */
-    for (i = s->index; i < context->count; ++i) {
-        const mu_record_t *r = &context->records[i];
-        yyjson_mut_val *m, *observation;
-        const char *status;
-        char *encoded;
-        size_t id;
-        if (r->kind != MU_RECORD_OBSERVATION || r->run_id != s->run_id) goto done;
-        id = r->data.observation.action_id;
-        if (r->data.observation.model_request_id != s->model_id || id == 0 || id > s->calls ||
-            (seen & ((size_t)1 << (id - 1))) != 0) goto done;
-        seen |= (size_t)1 << (id - 1);
-        switch (r->data.observation.status) {
-        case MU_ACTION_OK: status = "ok"; break;
-        case MU_ACTION_ERROR: status = "error"; break;
-        case MU_ACTION_DENIED: status = "denied"; break;
-        default: goto done;
-        }
-        observation = yyjson_mut_obj(d); m = yyjson_mut_obj(d);
-        if (observation == NULL || m == NULL || !text(d, observation, "status", status) ||
-            !add(d, observation, "output", span(d, r->data.observation.output))) goto done;
-        encoded = yyjson_mut_val_write_opts(observation, 0, &w->allocator, NULL, NULL);
-        if (encoded == NULL || !text(d, m, "role", "tool") || !text(d, m, "tool_call_id", s->ids[id - 1]) ||
-            !text(d, m, "content", encoded) || !yyjson_mut_arr_append(*messages, m)) goto done;
-    }
-    ok = seen == ((size_t)1 << s->calls) - 1;
-done:
-    mu_json_close(&old); return ok;
+    return 1;
 }
-static int build_request(chat_t *s, writer_t *w, yyjson_mut_val *messages, const mu_tool_spec_t *tools, size_t count)
+static int build_request(chat_t *s, mu_json_writer_t *w, yyjson_mut_val *messages, const mu_tool_spec_t *tools, size_t count)
 {
     yyjson_mut_doc *d = w->doc;
     yyjson_mut_val *root = yyjson_mut_obj(d), *definitions = yyjson_mut_arr(d);
@@ -147,7 +90,7 @@ static int build_request(chat_t *s, writer_t *w, yyjson_mut_val *messages, const
      * across these services/models. Bounded returned batches are still serial.
      */
     if (count && (!add(d, root, "tools", definitions) || !text(d, root, "tool_choice", "auto"))) return 0;
-    return serialize(w, root, s->request);
+    return mu_json_write(w, root, s->request, sizeof(s->request));
 }
 static int copy_output(chat_t *s, const char *v, mu_bytes_t *out)
 {
@@ -168,7 +111,7 @@ static int unique_id(yyjson_mut_val *messages, const char *id)
     }
     return 1;
 }
-static int parse_output(chat_t *s, writer_t *w, yyjson_mut_val *messages, yyjson_val *root, mu_model_output_t *out)
+static int parse_output(chat_t *s, mu_json_writer_t *w, yyjson_mut_val *messages, yyjson_val *root, mu_model_output_t *out)
 {
     yyjson_val *choices = yyjson_obj_get(root, "choices"), *choice, *m, *calls, *call, *key, *value;
     const char *visible, *refusal;
@@ -232,13 +175,12 @@ static int parse_output(chat_t *s, writer_t *w, yyjson_mut_val *messages, yyjson
     /* Preserve original reasoning and encrypted blocks exactly as values. No
      * public record carries them, and commit cannot fail while allocating copies.
      */
-    return yyjson_mut_arr_append(messages, yyjson_val_mut_copy(w->doc, m)) &&
-        serialize(w, messages, s->history[1u - s->current]);
+    return yyjson_mut_arr_append(messages, yyjson_val_mut_copy(w->doc, m));
 }
 static int failure(chat_t *s, mu_model_output_t *out, const char *message_value)
 {
     size_t n = strlen(message_value);
-    s->prepared = 0; memcpy(s->output, message_value, n);
+    memcpy(s->output, message_value, n);
     out->decision = (mu_decision_t){ MU_DECISION_FAILURE, NULL, 0 }; out->text = (mu_bytes_t){ s->output, n }; return 0;
 }
 static int open_model(void *configuration, void **state)
@@ -257,13 +199,13 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
 {
     chat_t *s = state;
     yyjson_val *usage;
-    const mu_context_t *context = input->context;
-    writer_t w = {0}; mu_json_t response = {0}; yyjson_mut_val *messages = NULL;
+    mu_json_writer_t w = {0}; mu_json_t response = {0}; yyjson_mut_val *messages = NULL;
     size_t size = 0; long status = 0; mu_http_result_t io;
     const char *error = "Chat request/history exceeds bounds or contains invalid context/schema";
-    *out = (mu_model_output_t){0}; out->request_id = request->id; s->prepared = 0;
+    *out = (mu_model_output_t){0}; out->request_id = request->id; s->projection.prepared = 0;
     if (cancel->requested != NULL && cancel->requested(cancel->context)) return failure(s, out, "Chat request cancelled before transmission");
-    if (!writer_open(&w) || !build_messages(s, &w, input, &messages) || !build_request(s, &w, messages, tools, tool_count)) goto done;
+    if (!mu_json_writer_open(&w, MU_PROJECTION_WORKSPACE) || !build_messages(s, &w, input, &messages) ||
+        !build_request(s, &w, messages, tools, tool_count)) goto done;
     io = s->config->post(s->config->transport, s->request, cancel, s->wire, sizeof(s->wire), &size, &status);
     error = "Chat transport failed (no automatic retry)";
     if (io != MU_HTTP_OK) {
@@ -278,27 +220,21 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
     error = "Chat response incomplete, unsupported, ambiguous or beyond output/history capacity";
     if (size > sizeof(s->wire) || !mu_json_read(&response, s->wire, size, sizeof(s->wire)) ||
         !parse_output(s, &w, messages, yyjson_doc_get_root(response.doc), out) ||
-        context->count > (size_t)-1 - 1 - out->decision.count) goto done;
-    s->next_generation = input->generation;
+        !mu_json_write(&w, messages, s->history[1u - s->projection.current], sizeof(s->history[0])) ||
+        !mu_projection_stage(&s->projection, input, out)) goto done;
     usage = yyjson_obj_get(yyjson_doc_get_root(response.doc), "usage");
     out->usage = mu_usage_checked(mu_usage_pair(usage, "prompt_tokens", "completion_tokens"), yyjson_obj_get(usage, "total_tokens"));
-    s->next_index = context->count + 1 + out->decision.count; s->next_model_id = request->id;
-    s->next_run_id = context->records[context->count - 1].run_id; s->prepared = 1; error = NULL;
+    error = NULL;
 done:
-    mu_json_close(&response); writer_close(&w); return error == NULL ? 0 : failure(s, out, error);
+    mu_json_close(&response); mu_json_writer_close(&w); return error == NULL ? 0 : failure(s, out, error);
 }
 static int commit(void *state)
 {
     chat_t *s = state;
-    if (s->prepared) {
-        s->generation = s->next_generation;
-        s->current = 1u - s->current; s->index = s->next_index; s->model_id = s->next_model_id; s->calls = s->next_calls;
-        s->run_id = s->next_run_id;
-        memcpy(s->ids, s->next_ids, sizeof(s->ids)); s->prepared = 0;
-    }
+    if (mu_projection_commit(&s->projection)) memcpy(s->ids, s->next_ids, sizeof(s->ids));
     return 0;
 }
-static void discard(void *state) { ((chat_t *)state)->prepared = 0; }
+static void discard(void *state) { ((chat_t *)state)->projection.prepared = 0; }
 static int close_model(void *state) { free(state); return 0; }
 mu_model_adapter_t mu_chat_model(mu_chat_config_t *configuration)
 {

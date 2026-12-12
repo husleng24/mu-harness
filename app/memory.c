@@ -63,7 +63,7 @@ static mu_result_t plan(void *configuration, const mu_context_t *source, size_t 
 {
     const mu_memory_options_t *options = configuration;
     mu_memory_plan_t next = { MU_MEMORY_KEEP, first_record };
-    size_t current, total, i = 1, last_id = 0;
+    size_t current;
     mu_result_t rc;
     if (!options || !out || (options->mode != MU_MEMORY_KEEP && options->mode != MU_MEMORY_WINDOW &&
         options->mode != MU_MEMORY_SUMMARY && options->mode != MU_MEMORY_ADAPTIVE) ||
@@ -72,10 +72,15 @@ static mu_result_t plan(void *configuration, const mu_context_t *source, size_t 
     rc = mu_memory_check(source, first_record, &current);
     if (rc != MU_OK) return rc;
     if (options->mode != MU_MEMORY_KEEP && current > options->trigger_groups) {
-        rc = mu_memory_check(source, 1, &total);
-        if (rc != MU_OK) return rc;
-        while (total > options->keep_groups) { i = group_end(source, i, &last_id); --total; }
-        next = (mu_memory_plan_t){ options->mode, i };
+        /* The entire source is already validated. Each group has exactly one
+         * leading decision, and keep_groups < current, so this walk cannot
+         * cross first_record. Keeping zero groups selects the empty suffix. */
+        size_t cut = source->count, keep = options->keep_groups;
+        while (keep) {
+            --cut;
+            if (source->records[cut].kind == MU_RECORD_DECISION) --keep;
+        }
+        next = (mu_memory_plan_t){ options->mode, cut };
     }
     *out = next;
     return MU_OK;

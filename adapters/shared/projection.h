@@ -1,19 +1,66 @@
 #ifndef MU_PROJECTION_H
 #define MU_PROJECTION_H
 #include "mu_adapter.h"
-#include "yyjson.h"
+#include "json.h"
 
 /** @file projection.h
  * @brief Bounded public-evidence encoding, shared by native model protocols.
  */
 
-/** @brief Check a model generation before any transport or private publication.
- * @param[in] input Borrowed model input with readable context/spans.
- * @param[in] generation Last committed generation, initially zero.
- * @return -1 for invalid generation/input, 0 for same-generation append, 1 for
- * a validated rebuild. Does not allocate, mutate or perform I/O.
+/** Scratch bytes for one native request, response and history serialization. */
+#define MU_PROJECTION_WORKSPACE (8u * 1024u * 1024u)
+
+/** Position of a private native history in the selected public context. */
+typedef struct {
+    size_t generation, index; /**< Generation and first unconsumed public record. */
+    size_t run_id, model_id, calls; /**< Correlation of the last decision's public calls. */
+} mu_projection_cursor_t;
+/** Per-instance state, initially zero. Native bytes and ID mappings remain in
+ * the protocol. Only commit advances the slot and its corresponding cursor. */
+typedef struct {
+    mu_projection_cursor_t cursor[2]; /**< One cursor per native history buffer. */
+    unsigned current; /**< Index of the committed native buffer. */
+    int prepared; /**< Clear on discard; no storage needs to be released. */
+} mu_projection_t;
+/** Exactly one USER (possibly with rebuild evidence) or a complete result batch. */
+typedef struct {
+    yyjson_mut_val *messages; /**< New array or deep copy of committed native history. */
+    int fresh; /**< Only a fresh array needs native policy messages. */
+    const mu_record_t *user; /**< Borrowed initial or follow-up USER, otherwise NULL. */
+    const char *evidence; /**< Writer-owned projection text, only on rebuild. */
+    mu_context_t observations; /**< Borrowed complete batch, in source order. */
+} mu_projection_delta_t;
+/** Check generation, Run and call association before transport. No private
+ * publication. The returned delta borrows input and writer until prepare ends.
+ * @param[in,out] writer Open scratch writer.
+ * @param[in] projection Committed state, no outstanding preparation.
+ * @param[in] input Model input, borrowed for this prepare only.
+ * @param[in] history Current NUL-terminated native JSON array; ignored on reset.
+ * @param[in] limit History byte bound, excluding the terminator.
+ * @param[out] delta Use only on success.
+ * @return Nonzero on success, zero on invalid context/history or capacity failure.
  */
-int mu_projection_transition(const mu_model_input_t *input, size_t generation);
+int mu_projection_begin(mu_json_writer_t *writer, const mu_projection_t *projection,
+                        const mu_model_input_t *input, const char *history, size_t limit,
+                        mu_projection_delta_t *delta);
+/** Encode one validated observation as a status/output object in the writer pool.
+ * @return Writer-owned object or NULL on failure. No native ID is invented.
+ */
+yyjson_mut_val *mu_projection_result(mu_json_writer_t *writer, const mu_record_t *record);
+/** Same as mu_projection_result, serialized for native text result fields.
+ * @return Writer-owned string or NULL on failure.
+ */
+const char *mu_projection_result_text(mu_json_writer_t *writer, const mu_record_t *record);
+/** Stage the cursor for a successfully serialized native candidate. Input and
+ * output are borrowed only for the call; no allocation or publication occurs.
+ * @return Nonzero on success, zero on record count overflow.
+ */
+int mu_projection_stage(mu_projection_t *projection, const mu_model_input_t *input, const mu_model_output_t *output);
+/** Publish the staged buffer and cursor without I/O or allocation.
+ * @return Nonzero if the protocol must also publish its prepared native IDs;
+ * zero for a normalized failure without a candidate.
+ */
+int mu_projection_commit(mu_projection_t *projection);
 
 /** @brief Encode derived memory and public records as untrusted historical data.
  * Does not fabricate native tool calls, results, signatures or policy messages.

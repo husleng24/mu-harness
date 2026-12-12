@@ -931,6 +931,53 @@ static int record_journal(void *context, const mu_journal_entry_t *entry)
     return probe->published == probe->fail_on;
 }
 
+typedef struct {
+    scenario_t *scenario;
+    mu_journal_phase_t phase;
+    size_t request;
+} journal_cancel_t;
+
+static int cancel_on_write(void *context, const mu_journal_entry_t *entry)
+{
+    journal_cancel_t *probe = context;
+    size_t id;
+    if (entry->phase != probe->phase) return 0;
+    if (entry->phase == MU_JOURNAL_ATTEMPT) {
+        CHECK(entry->request && !entry->records.count);
+        id = entry->request->id;
+    } else {
+        CHECK(!entry->request && entry->records.count);
+        id = entry->records.records[0].request_id;
+    }
+    if (id == probe->request) probe->scenario->fixture.cancel = 1;
+    return 0;
+}
+
+static void test_journal_cancellation(void)
+{
+    scenario_t s;
+    journal_cancel_t probe = {&s, MU_JOURNAL_ATTEMPT, 0};
+    mu_host_journal_t journal = {.context = &probe, .write = cancel_on_write};
+    size_t i;
+    /* ATTEMPT cancellation prevents dispatch. OBSERVED preserves diagnostics
+     * but cannot commit a model candidate or publish an executed result. */
+    for (i = 0; i < 4; ++i) {
+        int model = i < 2, observed = i % 2 != 0;
+        initialize(&s, 7);
+        probe.request = model ? 1u : 2u;
+        probe.phase = observed ? MU_JOURNAL_OBSERVED : MU_JOURNAL_ATTEMPT;
+        s.config.journal = &journal;
+        run(&s);
+        finish(&s, MU_CANCELLED);
+        CHECK(s.result.request_id == probe.request && s.result.context.count == (model ? 1u : 3u));
+        CHECK(s.result.pending.count == (observed ? (model ? 2u : 1u) : 0u));
+        CHECK(s.fixture.model_stats.prepared == (!model || observed ? 1u : 0u));
+        CHECK(s.fixture.model_stats.discarded == (model && observed ? 1u : 0u));
+        CHECK(s.fixture.model_stats.committed == (model ? 0u : 1u));
+        CHECK(s.fixture.tool_stats.executed == (!model && observed ? 1u : 0u));
+    }
+}
+
 static void test_publication_channels(void)
 {
     scenario_t s;
@@ -1042,6 +1089,7 @@ static void test_sessions(void)
 int main(void)
 {
     test_sessions();
+    test_journal_cancellation();
     test_publication_channels();
     test_request_authorization();
     test_observer_publication();

@@ -26,7 +26,7 @@ static int say(FILE *stream, const char *text)
 static int cancelled(void *context)
 {
     const mu_approval_t *approval = context;
-    return approval->failed || (approval->cancel != NULL && *approval->cancel != 0);
+    return approval->cancel != NULL && *approval->cancel != 0;
 }
 static const char *memory_error(mu_session_error_t error)
 {
@@ -82,7 +82,7 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     mu_context_result_t context_result;
     mu_provider_options_t selection;
     mu_provider_report_t report;
-    mu_host_result_t run;
+    const mu_host_result_t *run = &session.main;
     mu_model_adapter_t adapter, summary_adapter = {0};
     mu_result_t rc;
     if (!mu_task_options_parse(argc, argv, &cli)) {
@@ -98,7 +98,7 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     if (provider == NULL) { (void)say(stderr, error); (void)say(stderr, "\n"); goto done; }
     config.host = mu_task_host_config(options->steps);
     config.host.cancel = (mu_cancel_t){ cancelled, &approval };
-    config.host.authorize = mu_cli_authorize;
+    config.host.authorize_request = mu_cli_authorize;
     config.host.authorization_context = &approval;
     config.policy = mu_summary_policy(&cli.memory);
     config.model_requests = options->requests;
@@ -139,14 +139,13 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     }
 #endif
     rc = mu_task_run(task, &config, &adapter, summary_provider ? &summary_adapter : NULL, &session);
-    run = session.main;
 #ifdef MU_WITH_STORE
     if (cli.directory && (rc != MU_OK || mu_store_finish(store, &session))) {
         (void)say(stderr, "Persistent publication failed or unresolved effects blocked execution. Inspect before proceeding.\n");
         if (session.error == MU_SESSION_OK) session.error = MU_SESSION_ARCHIVE;
     }
-    if (cli.directory && run.archived_records) {
-        (void)snprintf(line, sizeof(line), "archived_records=%zu trace=hot_suffix_only\n", run.archived_records);
+    if (cli.directory && run->archived_records) {
+        (void)snprintf(line, sizeof(line), "archived_records=%zu trace=hot_suffix_only\n", run->archived_records);
         if (!say(stderr, line)) goto done;
     }
 #endif
@@ -165,14 +164,14 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
                    http_attempts, report.attempts, report.status, (int)rc);
     if (!say(stderr, line) || rc != MU_OK) goto done;
     (void)snprintf(line, sizeof(line), "memory=%s generation=%zu main_dispatches=%zu summary_dispatches=%zu memory_error=%s\n",
-                   cli.mode, run.context_generation, session.main_dispatches, session.summary_dispatches, memory_error(session.error));
+                   cli.mode, run->context_generation, session.main_dispatches, session.summary_dispatches, memory_error(session.error));
     if (!say(stderr, line) || !session.has_main) goto done;
     /* Diagnostic logs expose metadata, not native reasoning, credentials, task
      * text, arguments or file contents. Approval prompts separately display the
      * action parameters on an interactive terminal; stdout carries final text.
      */
-    for (i = 0; i < run.context.count; ++i) {
-        const mu_record_t *record = &run.context.records[i];
+    for (i = 0; i < run->context.count; ++i) {
+        const mu_record_t *record = &run->context.records[i];
         if (record->kind == MU_RECORD_DECISION)
             (void)snprintf(line, sizeof(line), "decision request=%zu kind=%d bytes=%zu\n", record->request_id,
                            (int)record->data.decision.kind, record->data.decision.text.size);
@@ -186,14 +185,15 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         if (!say(stderr, line)) goto done;
     }
     (void)snprintf(line, sizeof(line), "host_kind=%d host_error=%d stage=%d has_finish=%d finish=%d\n",
-                   (int)run.kind, (int)run.error, (int)run.stage, run.has_finish, run.has_finish ? (int)run.finish : -1);
+                   (int)run->kind, (int)run->error, (int)run->stage, run->has_finish, run->has_finish ? (int)run->finish : -1);
     if (!say(stderr, line)) goto done;
-    if (session.error != MU_SESSION_ARCHIVE && run.context.count &&
-        run.context.records[run.context.count - 1].kind == MU_RECORD_DECISION &&
-        !answer(run.context.records[run.context.count - 1].data.decision.text)) goto done;
-    if (run.kind == MU_HOST_KERNEL_FINISH && run.has_finish) {
-        if (run.finish == MU_COMPLETED && session.error == MU_SESSION_OK) result = 0;
-        else if (run.finish == MU_CANCELLED) result = 130;
+    if (session.error != MU_SESSION_ARCHIVE && run->context.count) {
+        const mu_record_t *last = &run->context.records[run->context.count - 1];
+        if (last->kind == MU_RECORD_DECISION && !answer(last->data.decision.text)) goto done;
+    }
+    if (run->kind == MU_HOST_KERNEL_FINISH && run->has_finish) {
+        if (run->finish == MU_COMPLETED && session.error == MU_SESSION_OK) result = 0;
+        else if (run->finish == MU_CANCELLED) result = 130;
     }
 done:
     if (session.unclosed_summary != NULL) {
@@ -215,7 +215,8 @@ done:
         (void)say(stderr, "Store cleanup failed; verify persisted state.\n"); result = 1;
     }
 #endif
-    if (approval.failed) { (void)say(stderr, "Authorization I/O failed; the run was stopped.\n"); result = 1; }
+    if (session.has_main && run->error == MU_HOST_AUTHORIZATION)
+        (void)say(stderr, "Authorization I/O failed; the run was stopped.\n");
     if (result == 1) (void)say(stderr, "Task not verified as completed. No automatic retry.\n");
     return result;
 }
