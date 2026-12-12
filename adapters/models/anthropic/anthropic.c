@@ -1,5 +1,6 @@
 #include "anthropic.h"
 #include "shared/json.h"
+#include "models/usage.h"
 #include "shared/projection.h"
 #include <stdlib.h>
 #include <string.h>
@@ -11,7 +12,7 @@ typedef struct {
     const mu_anthropic_config_t *config;
     char history[2][MU_ANTHROPIC_JSON_CAP + 1u];
     unsigned current;
-    size_t index, next_index, model_id, next_model_id, calls, next_calls;
+    size_t index, next_index, model_id, next_model_id, calls, next_calls, run_id, next_run_id;
     size_t generation, next_generation;
     char ids[MU_ANTHROPIC_ACTIONS][ID_CAP], next_ids[MU_ANTHROPIC_ACTIONS][ID_CAP];
     char request[MU_ANTHROPIC_JSON_CAP + 1u], wire[MU_ANTHROPIC_WIRE_CAP];
@@ -99,7 +100,13 @@ static int build_messages(anthropic_t *s, writer_t *w, const mu_model_input_t *i
     if (!mu_json_read(&old, s->history[s->current], strlen(s->history[s->current]), MU_ANTHROPIC_JSON_CAP)) goto done;
     *messages = yyjson_val_mut_copy(doc, yyjson_doc_get_root(old.doc));
     results = yyjson_mut_arr(doc);
-    if (*messages == NULL || !yyjson_mut_is_arr(*messages) || results == NULL || s->calls == 0) goto done;
+    if (*messages == NULL || !yyjson_mut_is_arr(*messages) || results == NULL) goto done;
+    if (s->calls == 0) {
+        ok = context->count - s->index == 1 && context->records[s->index].kind == MU_RECORD_USER &&
+            context->records[s->index].run_id > s->run_id &&
+            message(doc, *messages, "user", span(doc, context->records[s->index].data.user));
+        goto done;
+    }
     /* One following user message carries all results. Public correlation IDs
      * are checked before projecting them back to private tool_use_id strings.
      */
@@ -109,7 +116,7 @@ static int build_messages(anthropic_t *s, writer_t *w, const mu_model_input_t *i
         const char *status;
         char *encoded;
         size_t id;
-        if (record->kind != MU_RECORD_OBSERVATION) goto done;
+        if (record->kind != MU_RECORD_OBSERVATION || record->run_id != s->run_id) goto done;
         id = record->data.observation.action_id;
         if (record->data.observation.model_request_id != s->model_id || id == 0 || id > s->calls ||
             (seen & ((size_t)1 << (id - 1))) != 0) goto done;
@@ -183,6 +190,16 @@ static int unique_id(yyjson_mut_val *messages, const char *id)
                 yyjson_mut_equals_str(yyjson_mut_obj_get(block, "id"), id)) return 0;
     }
     return 1;
+}
+static mu_token_usage_t message_usage(yyjson_val *object)
+{
+    /* Messages reports cache writes and hits separately from input_tokens. */
+    mu_token_usage_t usage = mu_usage_pair(object, "input_tokens", "output_tokens");
+    yyjson_val *created = yyjson_obj_get(object, "cache_creation_input_tokens");
+    yyjson_val *read = yyjson_obj_get(object, "cache_read_input_tokens");
+    if ((created && !yyjson_is_null(created) && !mu_usage_add(&usage.input, created)) ||
+        (read && !yyjson_is_null(read) && !mu_usage_add(&usage.input, read))) return (mu_token_usage_t){0};
+    return mu_usage_checked(usage, NULL);
 }
 static int parse_output(anthropic_t *s, writer_t *w, yyjson_mut_val *messages, yyjson_val *root, mu_model_output_t *out)
 {
@@ -301,8 +318,10 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
         !parse_output(s, &w, messages, yyjson_doc_get_root(response.doc), out) ||
         context->count > (size_t)-1 - 1 - out->decision.count) goto done;
     s->next_generation = input->generation;
+    out->usage = message_usage(yyjson_obj_get(yyjson_doc_get_root(response.doc), "usage"));
     s->next_index = context->count + 1 + out->decision.count;
-    s->next_model_id = request->id; s->prepared = 1;
+    s->next_model_id = request->id;
+    s->next_run_id = context->records[context->count - 1].run_id; s->prepared = 1;
     error = NULL;
 done:
     mu_json_close(&response); writer_close(&w);
@@ -314,7 +333,7 @@ static int commit(void *state)
     if (s->prepared) {
         s->generation = s->next_generation;
         s->current = 1u - s->current; s->index = s->next_index;
-        s->model_id = s->next_model_id; s->calls = s->next_calls;
+        s->model_id = s->next_model_id; s->calls = s->next_calls; s->run_id = s->next_run_id;
         memcpy(s->ids, s->next_ids, sizeof(s->ids)); s->prepared = 0;
     }
     return 0;

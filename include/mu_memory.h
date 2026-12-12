@@ -62,6 +62,7 @@ typedef struct {
 /** @brief Validate a closed source and count groups at/after an exact boundary.
  * Arrays/spans must be readable and non-overlapping with groups. The source begins
  * with one USER, then serial ACTIONS decisions, proposals and matching observations.
+ * Every record, including the omitted prefix, must have the USER's run_id.
  * Empty suffixes are valid. Neither incomplete groups nor arbitrary record cuts
  * are accepted. No allocation, I/O or mutation of source occurs.
  * @param[in] source Non-NULL borrowed view.

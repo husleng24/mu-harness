@@ -2,7 +2,7 @@
 #define MU_CONTEXT_H
 #include "mu_adapter.h"
 /** @file context.h
- * @brief CLI task-start context policy, not a model or kernel responsibility.
+ * @brief Application task-start context policy, not a model or kernel responsibility.
  */
 #define MU_CONTEXT_TASK_CAP 16384u /**< Maximum original task UTF-8 bytes, excluding NUL. */
 #define MU_CONTEXT_RULES_CAP 16384u /**< Maximum root AGENTS.md bytes; no truncation. */

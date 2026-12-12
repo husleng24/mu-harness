@@ -32,9 +32,14 @@
 typedef struct {
     int anthropic, chat, gemini, allow, cancel, cancel_after_post, dynamic, expected_status, oversized, full_tools;
     size_t posts, authorizations, outputs;
+    int observe_public;
+    size_t deliveries, observed_records, fail_delivery;
+    char observed_answer[8];
     long status;
     mu_http_result_t io;
     const char *wire, *schema, *effort, *task;
+    int session;
+    char *previous_body;
     mu_codex_config_t codex;
     mu_anthropic_config_t claude;
     mu_chat_config_t chat_config;
@@ -234,42 +239,126 @@ static fixture_t fixture(int protocol)
     f.status = 200; f.allow = 1; f.dynamic = 1; f.wire = calls_wire(protocol);
     return f;
 }
+static mu_http_result_t session_post(void *context, const char *body, const mu_cancel_t *cancel,
+    char *response, size_t capacity, size_t *size, long *status)
+{
+    fixture_t *f = context;
+    if (f->posts < 2) {
+        mu_http_result_t rc = post(context, body, cancel, response, capacity, size, status);
+        if (f->posts == 2) { f->previous_body = strdup(body); CHECK(f->previous_body != NULL); }
+        return rc;
+    } else {
+        mu_json_t old = {0}, current = {0};
+        const char *key = f->gemini ? "contents" : f->anthropic || f->chat ? "messages" : "input";
+        yyjson_val *prefix, *messages, *last, *answer;
+        size_t i, count;
+        const char *text;
+        long number;
+        char *end;
+        int n;
+        CHECK(mu_json_read(&old, f->previous_body, strlen(f->previous_body), MU_ANTHROPIC_JSON_CAP));
+        CHECK(mu_json_read(&current, body, strlen(body), MU_ANTHROPIC_JSON_CAP));
+        prefix = yyjson_obj_get(yyjson_doc_get_root(old.doc), key);
+        messages = yyjson_obj_get(yyjson_doc_get_root(current.doc), key); count = yyjson_arr_size(prefix);
+        CHECK(yyjson_arr_size(messages) == count + 2);
+        /* Includes private reasoning/signatures, original user and real tool
+         * output. The later Run must extend rather than reconstruct this prefix. */
+        for (i = 0; i < count; ++i) CHECK(yyjson_equals(yyjson_arr_get(prefix, i), yyjson_arr_get(messages, i)));
+        last = yyjson_arr_get(messages, count + 1); answer = yyjson_arr_get(messages, count);
+        CHECK(yyjson_equals_str(yyjson_obj_get(last, "role"), "user"));
+        last = f->gemini ? yyjson_obj_get(yyjson_arr_get(yyjson_obj_get(last, "parts"), 0), "text") : yyjson_obj_get(last, "content");
+        CHECK(yyjson_equals_str(last, "use previous observation again"));
+        if (f->gemini) answer = yyjson_obj_get(yyjson_arr_get(yyjson_obj_get(answer, "parts"), 0), "text");
+        else if (f->chat) answer = yyjson_obj_get(answer, "content");
+        else answer = yyjson_obj_get(yyjson_arr_get(yyjson_obj_get(answer, "content"), 0), "text");
+        text = mu_json_string(answer); CHECK(text != NULL);
+        number = strtol(text, &end, 10); CHECK(*end == 0 && number >= 0 && number < 100);
+        n = f->anthropic ? snprintf(response, capacity, A_REPLY("end_turn", "{\"type\":\"text\",\"text\":\"%ld\"}"), number + 1) :
+            snprintf(response, capacity, C_BEGIN "{\"type\":\"message\",\"id\":\"followup\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"%ld\"}]}" C_END, number + 1);
+        if (f->chat) n = snprintf(response, capacity, "{\"id\":\"followup\",\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"%ld\"}}]}", number + 1);
+        if (f->gemini) n = snprintf(response, capacity, "{\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"%ld\"}]}}]}", number + 1);
+        CHECK(n > 0 && (size_t)n < capacity); *size = (size_t)n; *status = 200; ++f->posts;
+        mu_json_close(&old); mu_json_close(&current); return MU_HTTP_OK;
+    }
+}
 static mu_model_adapter_t model(fixture_t *f)
 {
+    mu_http_post_fn transport = f->session ? session_post : post;
 #ifdef MU_WITH_CHAT
     if (f->chat) {
-        f->chat_config = (mu_chat_config_t){ "test-model", "policy", 4096, f, post, f->effort };
+        f->chat_config = (mu_chat_config_t){ "test-model", "policy", 4096, f, transport, f->effort };
         return mu_chat_model(&f->chat_config);
     }
 #endif
 #ifdef MU_WITH_GEMINI
     if (f->gemini) {
-        f->gemini_config = (mu_gemini_config_t){ "policy", 4096, f, post };
+        f->gemini_config = (mu_gemini_config_t){ "policy", 4096, f, transport };
         return mu_gemini_model(&f->gemini_config);
     }
 #endif
 #ifdef MU_WITH_ANTHROPIC
     if (f->anthropic) {
-        f->claude = (mu_anthropic_config_t){ "test-model", "policy", 4096, f, post };
+        f->claude = (mu_anthropic_config_t){ "test-model", "policy", 4096, f, transport };
         return mu_anthropic_model(&f->claude);
     }
 #endif
 #ifdef MU_WITH_CODEX
-    f->codex = (mu_codex_config_t){ "test-model", "policy", f, post };
+    f->codex = (mu_codex_config_t){ "test-model", "policy", f, transport, NULL };
     return mu_codex_model(&f->codex);
 #else
     CHECK(0); return (mu_model_adapter_t){0};
 #endif
+}
+/* Native fixtures contain private reasoning and signatures. Delivery must expose
+ * only the public text/actions, and an observer fault must prevent tool execution.
+ */
+static int observe_public(void *context, const mu_context_t *records)
+{
+    fixture_t *f = context;
+    const mu_record_t *first;
+    CHECK(records != NULL && records->count != 0);
+    first = &records->records[0];
+    if (f->deliveries == 0) {
+        CHECK(records->count == 1 && first->kind == MU_RECORD_USER && f->posts == 0);
+    } else if (f->deliveries == 1) {
+        CHECK(records->count == 2 && first->kind == MU_RECORD_DECISION && first->request_id == 1);
+        CHECK(first->data.decision.kind == MU_DECISION_ACTIONS && first->data.decision.text.size == 7);
+        CHECK(memcmp(first->data.decision.text.data, "reading", 7) == 0);
+        CHECK(records->records[1].kind == MU_RECORD_ACTION && records->records[1].request_id == 1);
+        CHECK(records->records[1].data.action.name.size == 9);
+        CHECK(memcmp(records->records[1].data.action.name.data, "read_file", 9) == 0);
+        CHECK(f->authorizations == 0 && f->outputs == 0);
+    } else if (f->deliveries == 2) {
+        CHECK(records->count == 1 && first->kind == MU_RECORD_OBSERVATION && first->request_id == 2);
+        CHECK(first->data.observation.status == MU_ACTION_OK && f->authorizations == 1);
+    } else {
+        mu_bytes_t text;
+        CHECK(f->deliveries == 3 && records->count == 1 && first->kind == MU_RECORD_DECISION);
+        text = first->data.decision.text;
+        CHECK(first->data.decision.kind == MU_DECISION_COMPLETE && first->request_id == 3);
+        CHECK(text.size != 0 && text.size < sizeof(f->observed_answer));
+        memcpy(f->observed_answer, text.data, text.size);
+        f->observed_answer[text.size] = 0;
+        CHECK(f->posts == 2 && f->outputs == 1);
+    }
+    ++f->deliveries;
+    f->observed_records += records->count;
+    return f->deliveries == f->fail_delivery ? -1 : 0;
 }
 static void run(fixture_t *f, const char *workspace, size_t steps, size_t actions, size_t byte_capacity, run_t *r)
 {
     mu_model_adapter_t adapter = model(f);
     mu_local_tools_config_t local = {workspace, 2000};
     mu_tool_adapter_t tools = f->full_tools ? mu_local_tools(&local) : mu_read_file_tools(workspace);
-    mu_host_config_t config = { {steps, actions, 65536}, {cancelled, f}, authorize, f, NULL };
+    mu_host_config_t config = {
+        .kernel = {steps, actions, 65536}, .cancel = {cancelled, f},
+        .authorize = authorize, .authorization_context = f
+    };
     mu_host_storage_t storage = { r->kernel, sizeof(r->kernel), r->records, 128, r->bytes, byte_capacity };
+    if (f->observe_public) { config.observe = observe_public; config.observer_context = f; }
     CHECK(mu_host_run(&config, &adapter, &tools, &storage, bytes(f->task != NULL ? f->task : "Read f and add one"), &r->result) == MU_OK);
     CHECK(r->result.unclosed_model == NULL && r->result.unclosed_tool == NULL);
+    if (f->observe_public) CHECK(f->observed_records == r->result.context.count);
 }
 static void context_projection(int protocol, const char *workspace, run_t *r)
 {
@@ -300,6 +389,72 @@ static void context_projection(int protocol, const char *workspace, run_t *r)
     }
     CHECK(unlink(path) == 0); free(rules); free(task);
 }
+static void session_contract(int protocol, const char *workspace, run_t *r)
+{
+    fixture_t f = fixture(protocol);
+    mu_model_adapter_t adapter;
+    mu_tool_adapter_t tools = mu_read_file_tools(workspace);
+    mu_host_session_t session = {0};
+    mu_host_storage_t storage = {r->kernel, sizeof(r->kernel), r->records, 128, r->bytes, sizeof(r->bytes)};
+    mu_host_config_t config = {0};
+    size_t i;
+    f.session = 1; adapter = model(&f);
+    config.kernel = (mu_config_t){3, 8, 65536}; config.authorize = authorize; config.authorization_context = &f;
+    CHECK(mu_host_session_init(&session, &adapter, &storage) == MU_OK);
+    CHECK(mu_host_session_run(&session, &config, &tools, bytes("task"), &r->result) == MU_OK);
+    CHECK(r->result.finish == MU_COMPLETED && r->result.context.count == 5 && f.posts == 2);
+    CHECK(mu_host_session_run(&session, &config, &tools, bytes("use previous observation again"), &r->result) == MU_OK);
+    CHECK(r->result.has_finish && r->result.finish == MU_COMPLETED && r->result.context.count == 7);
+    CHECK(f.posts == 3 && f.authorizations == 1 && f.outputs == 1 && mu_host_session_ready(&session));
+    for (i = 0; i < 7; ++i) {
+        CHECK(r->records[i].run_id == (i < 5 ? 1u : 2u));
+        if (r->records[i].kind == MU_RECORD_DECISION) CHECK(r->records[i].data.decision.text.size <= 7);
+    }
+    CHECK(r->records[6].request_id == 1 && r->records[6].data.decision.text.size == 2);
+    CHECK(memcmp(r->records[6].data.decision.text.data, "11", 2) == 0);
+    CHECK(mu_host_session_close(&session) == 0); free(f.previous_body);
+}
+static void usage_contract(int protocol, const char *workspace, run_t *r)
+{
+    /* Four native reports for the same 120 input and 30 generated tokens.
+     * Missing and malformed optional metadata must not change the decision. */
+    static const char *const wire[] = {
+        "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"r\",\"status\":\"completed\",%s"
+        "\"output\":[{\"type\":\"message\",\"id\":\"m\",\"role\":\"assistant\",\"status\":\"completed\","
+        "\"content\":[{\"type\":\"output_text\",\"text\":\"ok\"}]}]}}\n\n",
+        "{\"type\":\"message\",\"role\":\"assistant\",\"id\":\"m\",\"stop_reason\":\"end_turn\",%s\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}",
+        "{\"id\":\"r\",%s\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"ok\"}}]}",
+        "{%s\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"ok\"}]}}]}"
+    };
+    static const char *const valid[] = {
+        "\"usage\":{\"input_tokens\":120,\"output_tokens\":30,\"total_tokens\":150,\"output_tokens_details\":{\"reasoning_tokens\":10}},",
+        "\"usage\":{\"input_tokens\":20,\"cache_creation_input_tokens\":30,\"cache_read_input_tokens\":70,\"output_tokens\":30},",
+        "\"usage\":{\"prompt_tokens\":120,\"completion_tokens\":30,\"total_tokens\":150},",
+        ("\"usageMetadata\":{\"promptTokenCount\":110,\"cachedContentTokenCount\":50,\"toolUsePromptTokenCount\":10,"
+         "\"candidatesTokenCount\":23,\"thoughtsTokenCount\":7,\"totalTokenCount\":150},")
+    };
+    static const char *const invalid[] = {
+        "\"usage\":{\"input_tokens\":22,\"input_tokens\":30,\"output_tokens\":1},",
+        "\"usage\":{\"input_tokens\":18446744073709551615,\"cache_read_input_tokens\":1,\"output_tokens\":0},",
+        "\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":-1},",
+        "\"usageMetadata\":{\"promptTokenCount\":19,\"candidatesTokenCount\":3,\"totalTokenCount\":20},"
+    };
+    const char *reports[] = {valid[protocol], invalid[protocol], ""};
+    size_t i;
+    for (i = 0; i < sizeof(reports) / sizeof(*reports); ++i) {
+        fixture_t f = fixture(protocol);
+        char reply[512];
+        mu_token_usage_t usage;
+        int n = snprintf(reply, sizeof(reply), wire[protocol], reports[i]);
+        CHECK(n > 0 && (size_t)n < sizeof(reply));
+        f.wire = reply;
+        run(&f, workspace, 1, 8, sizeof(r->bytes), r);
+        CHECK(r->result.finish == MU_COMPLETED && r->result.context.count == 2 && f.posts == 1);
+        usage = r->records[1].data.decision.usage;
+        if (i == 0) CHECK(usage.known && usage.input == 120 && usage.output == 30);
+        else CHECK(!usage.known && !usage.input && !usage.output);
+    }
+}
 static void common_contract(int protocol, const char *workspace, const char *path, run_t *r)
 {
     fixture_t f;
@@ -309,14 +464,23 @@ static void common_contract(int protocol, const char *workspace, const char *pat
     for (i = 0; i < 2; ++i) {
         int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
         CHECK(fd >= 0 && write(fd, values[i], 1) == 1 && close(fd) == 0);
-        f = fixture(protocol); run(&f, workspace, 3, 8, sizeof(r->bytes), r);
+        f = fixture(protocol); f.observe_public = 1; run(&f, workspace, 3, 8, sizeof(r->bytes), r);
         CHECK(r->result.kind == MU_HOST_KERNEL_FINISH && r->result.finish == MU_COMPLETED);
+        CHECK(f.deliveries == 4 && strcmp(f.observed_answer, answers[i]) == 0);
         CHECK(f.posts == 2 && f.authorizations == 1 && f.outputs == 1 && r->result.context.count == 5);
         CHECK(r->records[2].request_id == 1 && r->records[2].data.action.id == 1);
         CHECK(r->records[3].request_id == 2 && r->records[3].data.observation.model_request_id == 1 && r->records[3].data.observation.action_id == 1);
         CHECK(r->records[4].request_id == 3 && r->records[4].data.decision.text.size == strlen(answers[i]));
         CHECK(memcmp(r->records[4].data.decision.text.data, answers[i], strlen(answers[i])) == 0);
     }
+    f = fixture(protocol); f.observe_public = 1; f.fail_delivery = 2;
+    run(&f, workspace, 3, 8, sizeof(r->bytes), r);
+    CHECK(r->result.kind == MU_HOST_FAILURE && r->result.error == MU_HOST_OBSERVER);
+    CHECK(r->result.stage == MU_HOST_STAGE_OBSERVER && !r->result.has_finish);
+    CHECK(f.deliveries == 2 && f.posts == 1 && f.authorizations == 0 && f.outputs == 0);
+    CHECK(r->result.context.count == 3 && r->result.pending.count == 0);
+    usage_contract(protocol, workspace, r);
+    session_contract(protocol, workspace, r);
     context_projection(protocol, workspace, r);
     f = fixture(protocol); f.full_tools = 1;
     run(&f, workspace, 3, 8, sizeof(r->bytes), r);
@@ -405,6 +569,13 @@ static void lifecycle_contract(int protocol, const char *workspace)
     CHECK(adapter.prepare(state, &context, tools.tools, tools.tool_count, &request, &cancel, &out) == 0);
     CHECK(out.decision.kind == MU_DECISION_FAILURE && f.posts == posts); adapter.discard(state);
     source.count = 4; ++request.id;
+    records[3].run_id = 1;
+    CHECK(adapter.prepare(state, &context, tools.tools, tools.tool_count, &request, &cancel, &out) == 0);
+    CHECK(out.decision.kind == MU_DECISION_FAILURE && f.posts == posts); adapter.discard(state);
+    records[3].run_id = 0; records[3].kind = MU_RECORD_USER; records[3].data.user = bytes("interleaved"); ++request.id;
+    CHECK(adapter.prepare(state, &context, tools.tools, tools.tool_count, &request, &cancel, &out) == 0);
+    CHECK(out.decision.kind == MU_DECISION_FAILURE && f.posts == posts); adapter.discard(state);
+    records[3] = records[4]; ++request.id;
     CHECK(adapter.prepare(state, &context, tools.tools, tools.tool_count, &request, &cancel, &out) == 0);
     CHECK(out.decision.kind == MU_DECISION_COMPLETE && out.text.size == 1 && out.text.data[0] == '8');
     adapter.discard(state); ++request.id;

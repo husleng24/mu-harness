@@ -9,6 +9,8 @@
 - `open` 建立任务实例，不发送模型请求；`prepare` 接收已提交的上下文、工具描述、请求 ID 和取消查询，返回完整 ACTIONS／COMPLETE／REFUSE／FAILURE。
 - 输出上界由 descriptor 声明，Host 在外部工作前预留；输出借用持续到 commit/discard。回调不能保留调用级输入借用。
 - `commit` 在内核接受后发布预先准备好的私有状态，不做新分配或 I/O；`discard` 不发布状态；`close` 释放实例。完整契约以头文件为准。
+- 有界 Host 会话在正常完成后保留同一模型实例，后续 `prepare` 接收累积公共历史及一条新 USER。`run_id` 与请求／动作共同关联观察；没有待完成工具调用时才接受更大 Run 序号的 USER。四种协议延续全部原生投影、私有 reasoning／签名，不从公开回答重建。会话请求限额在 provider owner 内累计，追问不重置。取消／失败不隐式恢复，详见[设计第 9.5 节](design.md#95-有界会话与单-run-的分离)。
+- `prepare` 借用 `mu_model_input_t`。工作台跨 Run 只追加记录；单任务 Memory 才可显式换代，按原 USER、派生证据与同一 Run 的完整组重建，不沿用旧私有签名或伪造历史调用。换代仅在成功提交后生效。两种路径都不将 token 计数作为历史文本回传。
 - Host 保存执行事实；模型实现保存协议必需的内容块、原生调用 ID、签名或 encrypted reasoning。不允许私有历史独立改写任务或执行事实。
 - 工具 schema 描述参数值。适配器转换外壳，不把 Codex strict 强加给其他协议、不静默删除约束；工具本地校验和 Host 授权仍是执行前提。
 
@@ -16,13 +18,13 @@
 
 ## 2. 当前装配
 
-[`app/provider.c`](../app/provider.c) 是 CLI 私有的配置与凭证所有者，不是新的模型函数表。它仅在任务开始前选择已编译的实现并返回现有 descriptor；[`app/run.c`](../app/run.c) 继续调用通用 Host。应用的 8 动作／64 KiB 内核执行预算与适配器的输出预留上界分别配置。
+[`app/provider.c`](../app/provider.c) 是 CLI 和 TUI 共用的配置与凭证所有者，不是新的模型函数表。它仅在任务开始前选择已编译的实现并返回现有 descriptor；[`app/run.c`](../app/run.c) 继续调用通用 Host。应用的 8 动作／64 KiB 内核执行预算与适配器的输出预留上界分别配置。
 
 - `--provider codex`：使用 mu 的独立 Codex 凭证缓存；过期要求显式刷新。
 - `--provider anthropic`：只复制 `MU_ANTHROPIC_API_KEY` 和可选 `MU_ANTHROPIC_WORKSPACE_ID`；不读取 Codex、Pi、Claude 或其他客户端缓存，不实现 Anthropic OAuth。
 - 省略 provider 保持已有 Codex 命令的含义。未编译的提供方明确失败，即使另一个已启用也不自动替换。
-- `--reasoning-effort none|low|high|max` 当前仅允许 DeepSeek；未指定时不发送该字段。非法值或其他服务在读取凭证前明确失败，不忽略、不做 `xhigh` 等别名转换。它不同于输出令牌限制。
-- `--model` 始终显式；`--max-tokens` 默认 4096，CLI 范围 1..65536。Anthropic 和四家 Chat 服务映射为 `max_tokens`，Gemini 映射为 `generationConfig.maxOutputTokens`；Codex 明确拒绝。这不是统一令牌计量或计费硬上限：例如豆包部分模型的 `max_tokens` 不包含思考，其他模型可能合并计数；模型是否接受该值也由服务决定。
+- `--reasoning-effort LEVEL` 和工作台 `/thinking` 使用同一个[本地目录](../app/catalog.c)校验提供方、型号和档位。未设置覆盖时不发送该字段；`/thinking default` 清除覆盖，不表示禁止思考。无效组合在加载凭证前明确失败，不忽略、不做别名转换。
+- `mu run` 的 `--model` 始终显式；`--max-tokens` 默认 4096，CLI 范围 1..65536。Anthropic 和四家 Chat 服务映射为 `max_tokens`，Gemini 映射为 `generationConfig.maxOutputTokens`；Codex 明确拒绝。这不是统一令牌计量或计费硬上限：例如豆包部分模型的 `max_tokens` 不包含思考，其他模型可能合并计数；模型是否接受该值也由服务决定。
 
 | 新增入口 | 固定端点 | 唯一凭证环境变量 | 构建选项 |
 | --- | --- | --- | --- |
@@ -34,7 +36,21 @@
 
 前四家使用各自 API key 的 Bearer 头；Gemini 使用 `x-goog-api-key`，不把 key 放在 URL。所有选项默认 OFF，可单独开启，均不要求 Codex 认证。Kimi 是中国站，GLM 是通用开放平台而非 Coding Plan／Z.ai，豆包是火山方舟北京区而非 BytePlus／AK-SK 签名，Gemini 是 Developer API 而非 Vertex AI。缺少所选凭证时失败，不借用 `OPENAI_API_KEY`、其他服务 key 或网页订阅缓存。
 
-模型参数为调用者显式提供的 ID，不维护未经实测的型号白名单／默认型号。豆包接受调用者拥有权限的模型或推理接入点 ID；Gemini 必须是裸 ID，不含 `models/`、斜杠、查询、片段或 URL。目录、服务名和模型名不能互相替代。
+工作台 `/model` 只列出本次构建的提供方。型号建议来自下面各节所列的协议文档和 [Codex rust-v0.177.3 模型目录](https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/models-manager/models.json)；说明文字用于选型，不是实测性能或兼容性承诺。菜单不读取账号、联网发现或自动选择模型，列表不是型号白名单，仍可输入自定义 ID。
+
+| 服务 | 显式档位 | 原生请求字段 |
+| --- | --- | --- |
+| Codex 本地候选 | `low`、`medium`、`high`、`xhigh`，除 `gpt-5.5` 外还有 `max` | `reasoning.effort` |
+| DeepSeek | `none`、`low`、`high`、`max` | `reasoning_effort` |
+| 其他服务、目录外 Codex ID | 只用服务默认值 | 不发送 |
+
+Codex 的 `ultra` 和 `persistent` 涉及客户端策略，不作为普通请求档位提供，参见 [Codex 的 effort 解析](https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/protocol/src/openai_models/reasoning_effort.rs)。`mu_codex_config_t` 追加可选 `reasoning_effort`，直接构造的调用方须重编译并初始化；NULL 省略，否则借用至 close，由调用方检查模型支持。适配器只检查有界小写单词并写入嵌套 JSON。合成传输能验证编码，不能证明账号有权访问型号或档位。
+
+**用量口径。** Codex 取完整响应 `usage.input_tokens`／`output_tokens`，Chat Completions 取 `usage.prompt_tokens`／`completion_tokens`，不重复加缓存或推理明细。Anthropic 的 `input_tokens` 另加 `cache_creation_input_tokens` 和 `cache_read_input_tokens`，输出为 `output_tokens`。Gemini 的 `usageMetadata` 输入为 `promptTokenCount`（已含缓存）加 `toolUsePromptTokenCount`，输出为 `candidatesTokenCount` 加 `thoughtsTokenCount`。两项主计数必须齐全；可选总数若存在，必须与合计相符。缺失、重复计数字段、矛盾或溢出时用量未知，不改变已解析的决策。
+
+工作台只按提供方和精确型号查本地参考窗口。Codex 用上述目录的 `context_window`，不用可选的 `max_context_window`；Anthropic、Kimi 中国站、DeepSeek、Gemini 参考本机 `@earendil-works/pi-ai` 1.10.0 对应提供方目录的 `contextWindow`。未核实的 GLM、豆包和目录外型号不估算剩余量。窗口只用于显示，不限制发送，也不承诺实际服务、账号或部署可用的容量。
+
+豆包接受调用者拥有权限的模型或推理接入点 ID；Gemini 必须是裸 ID，不含 `models/`、斜杠、查询、片段或 URL。目录、服务名和模型名不能互相替代。
 
 库调用方可跳过 CLI 装配模块，各自持有不同类型的配置。以下为装配片段，调用者须先初始化传输、工具、预算、存储和授权，保持配置至所有实例成功 close：
 
@@ -92,7 +108,7 @@ mu_result_t rc = mu_host_run(&host_config, &model, &tools, &storage, task, &resu
 
 来源：[Kimi Chat API](https://platform.moonshot.cn/docs/api/chat)、[GLM 对话补全](https://docs.bigmodel.cn/api-reference/模型-api/对话补全)、[DeepSeek Chat API](https://api-docs.deepseek.com/api/create-chat-completion)／[thinking 工具回传](https://api-docs.deepseek.com/guides/thinking_mode)、[火山方舟 Chat API](https://www.volcengine.com/docs/82379/1494384)／[工具调用](https://www.volcengine.com/docs/82379/1262342)。这些资料加上合成 fixture 支持本轮实现范围，但不是实测兼容性保证。
 
-DeepSeek 专项：核对 [模型说明](https://api-docs.deepseek.com/quick_start/pricing) 和上述 Chat API 后，V4.1 Flash 当前使用 ID `deepseek-flash`，文档映射至 `DeepSeek-V4.1-Flash-1017`，不是 mu 内置默认值或永久版本锁定。`reasoning_effort` 的 `none` 关闭思考，`low`／`high`／`max` 启用并选择强度；因此无需另加可能冲突的 `thinking` 字段。CLI 只接受这四个原生值，其他服务没有因此获得参数支持。
+DeepSeek 专项：核对 [模型说明](https://api-docs.deepseek.com/quick_start/pricing) 和上述 Chat API 后，V4.1 Flash 当前使用 ID `deepseek-flash`，文档映射至 `DeepSeek-V4.1-Flash-1017`，不是 mu 内置默认值或永久版本锁定。`reasoning_effort` 的 `none` 关闭思考，`low`／`high`／`max` 启用并选择强度；因此无需另加可能冲突的 `thinking` 字段。DeepSeek 装配只接受这四个原生值；其他 Chat Completions 服务不因此获得参数支持。
 
 `mu_chat_config_t.reasoning_effort` 是可选的有界原生字符串，借用至 close；协议层负责编码和长度／ASCII 检查，具体值是否适用于服务由装配负责。省略字段用 NULL；直接构造配置的调用者须按更新后的头文件重编译。已有内核、Host 和 `mu_model_adapter_t` 不变。
 
@@ -124,7 +140,7 @@ CLI 和认证共享 `posix_output` 的单调时钟及有期限非阻塞输出，
 
 ## 5. 验收与尚未实现
 
-[`tests/test_models.c`](../tests/test_models.c) 对已编译的每个模型实现执行同一组契约检查：真实临时文件反馈、授权拒绝、关联、取消、预留不足、传输失败、独立实例、commit/discard 和借用生命周期；保留 Anthropic 专项，Chat／Gemini 也复用同一组文件反馈与生命周期检查。另由 [`tests/test_chat_gemini.c`](../tests/test_chat_gemini.c) 检查原生停止原因、未知执行内容、重复／缺失字段、递归参数、可选 ID、多调用观察顺序、签名和精确容量边界。测试通过假传输调用真实协议实现和同一个 Host，不实现另一套 Agent 循环。四工具扩展后另核对各原生协议完整保留四份名称／schema，并经同一 Host 运行文件反馈；完整的真实文件／进程修复闭环现由 Fake 与 Codex＋假传输分别驱动同一 Host、四工具和外部固定 oracle，并覆盖拒绝／取消／容量不足；这些仍是离线证据，不是实际服务上的模型编码验收。实际 DeepSeek 参考任务的独立证据见计划第 19 节：四工具经同一 Host 执行，测试先失败后通过，源文件差异和外部 oracle 独立核对；没有修改协议实现来制造成功。
+[`tests/test_models.c`](../tests/test_models.c) 对已编译的每个模型实现执行同一组契约检查：真实临时文件反馈、授权拒绝、关联、取消、预留不足、传输失败、独立实例、commit/discard 和借用生命周期；保留 Anthropic 专项，Chat／Gemini 也复用同一组文件反馈与生命周期检查。另由 [`tests/test_chat_gemini.c`](../tests/test_chat_gemini.c) 检查原生停止原因、未知执行内容、重复／缺失字段、递归参数、可选 ID、多调用观察顺序、签名和精确容量边界。测试通过假传输调用真实协议实现和同一个 Host，不实现另一套 Agent 循环。四工具扩展后另核对各原生协议完整保留四份名称／schema，并经同一 Host 运行文件反馈；完整的真实文件／进程修复闭环现由 Fake 与 Codex＋假传输分别驱动同一 Host、四工具和外部固定 oracle，并覆盖拒绝／取消／容量不足；这些仍是离线证据，不是实际服务上的模型编码验收。会话扩展另验证第二回合引用第一回合实际工具反馈、原生请求前缀逐项相等（包含私有状态）、不重放工具、跨 Run 观察错配和待处理动作期间插入 USER 的拒绝；第二回合回答随首回合事实生成，不预设成功。正式 Codex 修复→连续追问的独立验收见计划第 25 节。实际 DeepSeek 参考任务的独立证据见计划第 19 节：四工具经同一 Host 执行，测试先失败后通过，源文件差异和外部 oracle 独立核对；没有修改协议实现来制造成功。
 
 [`tests/test_http.c`](../tests/test_http.c) 在 libcurl 边界拦截调用，检查生产传输的固定服务头、TLS 配置、计数、取消、超时、精确容量、溢出和错误状态；新增五家还覆盖从 `mu_provider_open` 到真实 adapter.prepare／服务传输的装配路径，检查选定 key 的复制生命周期、模型／令牌参数及端点绑定。全部在 libcurl 边界截断，绝不访问外网。[`tests/cli.cmake`](../tests/cli.cmake) 使用合成凭证、缺失工作区与隔离的不存在缓存，仅验证无网络 CLI 路径。
 

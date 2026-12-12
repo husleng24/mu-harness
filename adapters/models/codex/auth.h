@@ -40,7 +40,8 @@ typedef enum {
     MU_AUTH_NOT_FOUND,  /**< Private credential directory/file is absent. */
     MU_AUTH_UNSAFE,     /**< File path, ownership or permissions violate the store contract. */
     MU_AUTH_BUSY,       /**< Another authentication operation holds the store lock. */
-    MU_AUTH_DURABILITY  /**< File changed, but persistence could not be confirmed. */
+    MU_AUTH_DURABILITY, /**< File changed, but persistence could not be confirmed. */
+    MU_AUTH_WINDOW      /**< Authorization prompt would not fit on the screen. */
 } mu_auth_result_t;
 
 /** Two explicit login choices; neither silently falls back to the other. */

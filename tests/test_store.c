@@ -285,7 +285,7 @@ static void test_quota(void)
     unsigned char kernel[4096];
     mu_record_t records[8];
     mu_host_storage_t storage = {kernel, sizeof(kernel), records, 8, pool, length+256};
-    mu_host_config_t c = {{1, 3, 128}, {NULL, NULL}, NULL, NULL, &actual};
+    mu_host_config_t c = {.kernel = {1, 3, 128}, .journal = &actual};
     mu_model_adapter_t model = mu_fake_model(&f);
     mu_tool_adapter_t tools = mu_fake_tools(&f);
     mu_store_t *s;

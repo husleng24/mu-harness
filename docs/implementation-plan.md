@@ -286,6 +286,8 @@ ctest --test-dir build-kernel --output-on-failure
 
 ## 8. 暂不排入主线的工作
 
+TUI 已获后续开发授权，按 [TUI 专题设计](tui.md) 的 T0–T5 推进，实施记录见第 20 节；不改变 M0–M4 的历史验收范围。完整交互、多轮、流式展示和持久化各自分阶段验收，不把终端外壳当作全部完成。
+
 流式展示、自动重试、原任务跨进程精确恢复、嵌套 AGENTS 规则及更多平台，仍按实测需求单独提出。Memory／上下文压缩及可追溯跨任务交接已获准作为后续独立主线，按 [Memory 计划](memory-plan.md) 分阶段实施；不扩大 v0.1 历史结论。提供方扩展的历史证据见第 13、15 节。Codex 传输使用 SSE，但首版不做增量展示／执行，必须完整验证后再向 Host 提交。
 
 推迟的是额外实现，不是适配边界：最小契约、Fake 实现和可替换性验收从第一版起就必须存在。不设置“先完成庞大通用框架，再开始第一个可用 Agent”的阶段。
@@ -902,3 +904,559 @@ finish=2 为 MU_CANCELLED。证据确认一次实际 HTTPS 尝试及 CLI 的取�
 按第 5、6 节通过条件，M3 参考 CLI 真实任务及 M4 当前 Linux 验收已完成。服务范围明确为本轮 DeepSeek 指定配置；Codex 只读实测与其四工具假传输证据仍分别保留，不宣称真实 Codex 编码／在途取消通过。真实 browser／refresh、其他服务账号、其他 libc／体系结构／操作系统、断电持久性、真实网络故障及不可信代码的完整隔离仍未覆盖。
 
 与实施前快照比较，仓库仅修改 6 份 Markdown；全部实现、测试、构建配置、依赖、AGENTS.md 和 Pi 配置逐字节未变，历史第 10–18 节完整保留。90 个本地链接／锚点、围栏、空白及 `git diff --check` 通过；工件中未发现实际 key 值，执行二进制哈希保持不变。审计与最终源码哈希位于 `/tmp/mu-real-coding-before.669or6ar/audit-final.log`、`final-source.sha256`，实验工件有独立 `artifacts.sha256`。没有提交或推送，后续真实请求和发布操作须另获授权。
+
+## 20. TUI 开发：先文档，再实现
+
+### 20.1 起点与范围
+
+用户确认此前 TUI 方案，并要求基于最新代码创建 worktree，先落实方案、功能蓝图与验收标准，再开始实现。起点为干净的 `main`／`fa24dbc`；新增 worktree `/host/codespace/mu-tui`、分支 `feat/tui`，原工作区源码不修改。
+
+先建立 [tui.md](tui.md)，定义应用／适配器边界、Session／Run／Request、线程与有界通信、权限、会话与私有状态、库选型关卡及 T0–T5 验收矩阵。沿用 `app/tui/` 应用前端约定；Notcurses-core 仍是优先候选，当前未安装，严格 C99 调用端与 PTY 恢复尚未验证，不自动安装或宣称已锁定选型。
+
+首个代码增量限定为 **T1：Host 已提交记录观察**。这是进行中显示的必要边界，不复制 Host、不读取其未发布区域，也不先制造无法真正多轮的“聊天界面”。新增可选同步观察回调及独立失败类别；只在公共／私有提交之后发布一次新增记录，失败停止调度并保留已提交事实。完整结果和清理所有权仍由函数返回。不修改内核、模型／工具协议，不把该接口称为 token 流式输出。
+
+本轮只做确定性离线验证，不调用真实模型、不登录／刷新、不沿用历史额度、不提交／推送。T2 的共享任务装配、UI／worker、授权关联，T3 多轮，以及后续 `!`／补全／流式仍分别待实现。
+
+### 20.2 验证记录
+
+设计先于实现建立，随后修改 `include/mu_host.h` 和 `app/host.c`：在既有三处发布边界统一交付新增记录；模型 commit 完成后才调用，回调非零返回独立观察失败，沿原清理路径返回。没有新增依赖、线程、隐式分配或内核事件。配置新增两个字段，原有枚举值保留；不保证旧二进制布局兼容，下游须重编译并初始化完整配置。示例及三个测试入口改为 C99 指定初始化，原 `app/run.c` 已整体零初始化，无须修改。
+
+`test_host` 在回调期间复制借用载荷并与最终历史逐字段核对；通过 Fake 的 commit 计数和内核只读状态探针验证接受／提交先于观察。覆盖 7／9→8／10、完整多动作批次、空 USER／直接完成、无回调路径、工具错误／拒绝、模型失败、预算／容量结果、错配和提交失败、迟到工具诊断不通知、观察在四个提交位置失败或触发取消、commit 内取消仍发布、清理失败保留首错和句柄。观察到最终文本不能代替整体运行结果。
+
+先加入接口及测试而未改 Host 时，`test_host` 因 `observer->count == history->count` 断言失败，退出 1（`observer-red-test.log`）；实现发布回调后通过，未删断言或放宽预算。`test_models` 另在 Codex、Anthropic、Chat Completions、Gemini 四种生产协议＋假传输中验证观察到 `reading` 与实际文件驱动的 8／10，不包含 fixture 的 private reasoning／签名；观察故障后只有一次模型请求、零授权和工具执行，已提交提议保留。
+
+所有配置／测试使用清空继承环境后的 PATH、隔离 HOME、locale；sanitizer 另外设置 `ASAN_OPTIONS=detect_leaks=1`、`UBSAN_OPTIONS=halt_on_error=1`，关闭 core dump。运行的是实际 CMake／CTest 入口，日志与执行脚本在 `/tmp/mu-tui-verification/`。基本命令：
+
+```sh
+cmake -S . -B build-tui-all-debug -DCMAKE_BUILD_TYPE=Debug \
+  -DMU_BUILD_CODEX=ON -DMU_BUILD_ANTHROPIC=ON -DMU_BUILD_KIMI=ON \
+  -DMU_BUILD_GLM=ON -DMU_BUILD_DEEPSEEK=ON -DMU_BUILD_DOUBAO=ON -DMU_BUILD_GEMINI=ON
+cmake --build build-tui-all-debug -j4
+ctest --test-dir build-tui-all-debug --output-on-failure
+```
+
+其他矩阵使用相同全服务选项，分别指定 `Release`、`-DMU_ENABLE_SANITIZERS=ON` 或 `-DCMAKE_C_COMPILER=clang-14`。默认／内核／工具独立配置不启用任何服务，沿 README 命令，仅构建目录加 `build-tui-` 前缀。
+
+| 验证 | 结果 |
+| --- | --- |
+| 修改前全七服务 Debug 基线 | 16/16 |
+| 最终全七服务 GCC Debug／Release／ASan+UBSan | 各 16/16 |
+| 最终全七服务 Clang 14 Debug | 16/16 |
+| 默认 Host／仅内核／工具且无 Host | 分别 2/2、1/1、6/6 |
+| 默认离线示例 | fixture=7 answer=8；fixture=9 answer=10 |
+| `mu_host.h` 独立严格 C99 编译 | GCC／Clang 均通过 |
+| `include/` Doxygen 解析 | 警告视为错误，零警告；不代替契约语义评审 |
+
+契约复核确认：回调借用期、同步线程、取消边界、只交付新增公共记录、提议不等于执行、观察失败不回滚／重放、完整结果与清理所有权均在头文件说明，并与测试对应。内核未修改；Host 外部符号仍仅内核 API、memcmp／memcpy 和工具链栈保护，默认 `test_host` 动态依赖仅 libc，没有终端／线程／网络依赖。原工作区保持干净；适配器、第三方、构建配置、公共内核／适配协议及 AGENTS.md 未改。四份涉及文档的本地链接／锚点、围栏和 `git diff --check` 均通过。
+
+T1 离线基础增量完成，但 **T0 的最终库选型／PTY 关卡和 T2 界面均未完成**。未验证真实终端、跨线程 UI 桥接、真实模型、多轮或其他平台；没有安装依赖、提交或推送。下一最小工作是终端库关卡及 T2 的共享装配／可取消工作线程与授权契约，不能把本轮观察接口称为已交付 TUI。
+
+## 21. T2 单任务 TUI 与终端库关卡
+
+### 21.1 范围与实现
+
+用户要求继续实现。本轮保留 `feat/tui` 的全部 T1 改动，先在 `docs/tui.md` 补具体接口与所有权，再实现可运行的单任务原型。最终新增背压回归失败，T2 未通过，不能用于真实任务；见 21.5。原 `main` 的已跟踪文件未由本任务修改；不调用真实模型、登录／刷新，不提交或推送。
+
+- 新增默认 OFF 的 `MU_BUILD_TUI`、`mu tui` 路由；Linux、ncursesw ≥ 6.5、POSIX threads、UTF-8 locale 和前台 TTY 为显式条件。可选测试增加 Python PTY 驱动；TUI-only 不链接 HTTP／认证，缺 Host／库版本不足在配置期失败，没有自动下载或 fallback。
+- `app/task.{c,h}` 从原 `run.c` 提取共同参数、可信 instructions、根规则、工具与有界存储装配。CLI 输出和 canonical 授权留在原入口；TUI 不另写 Agent 循环。任务拥有所有 Host 存储，清理失败保留整个 owner，不能只保留配置却提前释放借用内存。
+- Host 增加请求级 `authorize_request`，与 legacy `authorize` 互斥。允许／拒绝／故障明确区分，回调收到内核请求 ID、模型请求 ID 和动作 ID；故障产生 `MU_HOST_AUTHORIZATION`／授权阶段错误，无工具执行、无伪造 denial。取消仍沿原查询／内核路径，返回允许也须经过最后检查。
+- `app/tui/worker.c` 在单工作线程调用共同 task／Host。128 records＋512 KiB 公共镜像一次性预分配，先复制到未使用区再发布，慢 UI 无须确认也不会卡住 producer。UI 只读不可变已发布前缀；pending 另标诊断。授权载荷在 snapshot 锁内完整复制，避免超时后新请求覆盖旧 UI 借用；只有授权等待使用有期限的 condition variable。
+- UI 实现分型记录、滚动、标量编辑、多行中文、编辑草稿保留、原子 bracketed paste、slash 命令、取消与退出回收。没有持久输入历史、工具折叠、Markdown／Diff、补全、Shell 或多轮；不支持的 `!` 模式和未知 slash 命令明确拒绝发送。`/new` 要求前任务已停止，每个新任务有独立 Run ID，不承诺之前的上下文。
+- 新鲜授权挑战为 `yes RUN:REQUEST NONCE`。先绘制完整参数，清除排队输入，再揭示 Linux `getrandom` 生成的 64-bit 随机后缀；随机数不是新的执行权限，而是防止清输入时丢掉粘贴起始标记后，剩余文本碰巧匹配可预测 ID。空输入拒绝，粘贴不能批准，worker 再核对 Run／request 和当前等待状态。
+- `app/tui/terminal.c` 私有后端统一终端输入／绘制／恢复。主线程独占终端并把信号转成互斥量保护的取消；worker 不读取 `sig_atomic_t`。输出设非阻塞 fd 并检查返回值，但库内部重试仍可能阻挡取消，不能宣称已实现有界输出；正常、SIGTERM、故障出口都尝试 endwin、原 termios 与 fd flags 恢复。已核对现有进程工具 fork→exec 仅调用 async-signal-safe Linux 操作，不在 child 使用 UI／分配器。
+- `--demo` 使用显式离线决策器，仍调用真实文件／进程工具与相同授权。最终文本来自已提交观察，不预设任务成功。生产服务由原 provider 装配提供；界面启动和可选 `-- DRAFT` 不自动提交模型请求。
+
+### 21.2 ncurses 6.3 的失败证据与 6.5 选择
+
+最初使用环境中的 ncursesw 6.3-2ubuntu0.1：Debug／Release／Clang 功能测试通过，但 ASan/LSan 的 PTY 正常退出失败，报告 **109 bytes in 2 allocations**。开启完整分配栈后定位到 `newterm → _nc_tiparm/_nc_tparm_analyze`。查阅官方 6.3 源码确认 `delscreen` 已调用 `del_curterm`，后者未释放终端对象的 `fmt_buff`／`out_buff`；不能再调用一次 del_curterm 或依赖 `_nc_*` 私有符号补救。
+
+官方 6.5 的 `del_curterm` 已释放这两个字段及相关缓存。当前最低依赖定为实际验证的 **6.5**，并用完全相同的原 PTY／sanitizer 测试复测通过，原 109 字节泄漏未再出现；随后新增的背压回归仍失败，所以不等于库选型或 T2 整体通过。未跳过泄漏检查、修改退出断言或添加 suppression；不是把 6.3 的失败说成正常成功，也不对未经验证的中间版本作兼容承诺。
+
+来源为 `https://invisible-mirror.net/archives/ncurses/ncurses-6.5.tar.gz`，SHA-256：
+
+```text
+136d91bc269a9a5785e5f9e980bc76ab57428f604ce3e5a5a90cebc767971cc6
+```
+
+仅为验证，在 `/tmp/mu-t2-verification/ncurses` 前缀构建／部署库和头文件，未替换系统 6.3，也未 vendor 或自动下载进项目。使用原有 GCC；wide/shared、关闭普通静态／debug／Ada／C++／测试／程序／manpages、启用 pkg-config，terminfo 复用系统路径。初次安装命令附带了不存在的 `install.pc` target，前两项已完成后退出 2；该库的 pkg-config 实际由 `install.libs` 安装。日志也显示上游安装规则运行了 `ldconfig` 刷新系统缓存；随后改用 `DESTDIR` staging 重跑有效 targets 并仅复制隔离前缀。系统 loader cache 仍指向 `/lib/.../libncursesw.so.6`，项目验证二进制的 `ldd` 指向 `/tmp` 的 6.5。库文件没有装入系统目录，仓库构建本身没有安装／下载步骤。
+
+第三方库未以 sanitizer 重新插桩；mu 及其 CMake 内建模块启用了 ASan/UBSan，分配拦截同时检测到了旧库泄漏。源码、构建日志和旧库完整失败栈保存在 `/tmp/mu-t2-verification/`，不要把普通第三方构建称为其完整 sanitizer 审计。
+
+### 21.3 确定性证据与测试修正
+
+- `test_host` 增加完整请求关联、ALLOW／DENY／ERROR／非法枚举、批准时取消、双回调误用拒绝；保留全部 T1 与原 Host 断言。
+- `test_run` 仍编译实际 CLI，仅替换 provider，证明提取 task 后根规则、无网络、逐次权限及错误出口不变。
+- `test_tui` 经真实线程／task／Host／本地工具验证改变文件内容影响最终回答；批准、拒绝、跨 Run／错配／重复响应、授权等待取消、fault、退出唤醒、步数预算、禁用写入均覆盖。线程创建故障注入验证无残留线程及信号 mask 恢复；重复清理失败保留 owner，调用方解除测试故障后显式关闭，原 Host cleanup 失败仍可见。编辑器覆盖 UTF-8 字节上限、中文、非法输入及控制字符安全转义。
+- 启用 Codex 时，`test_tui` 同时装配生产 Codex adapter＋假传输；worker 读取真实 7／9 文件，第二次原生请求的真实工具输出被解析并决定最终 8／10。不是只测 demo，也不是另写模型循环。
+- `tui_pty.py` 使用生产 `mu tui --demo` 和真正前台 PTY，检查输入／输出 termios 与 fd flags 的前后相等。覆盖非 TTY、dumb／无效 TERM、两次独立读取、中文多行、超限粘贴整次拒绝、未知命令和未实现 Shell 不执行、旧 typeahead 不授权、粘贴正确挑战也不授权、实际批准写文件、resize／小窗口、真实 sleep child 启动后 Escape 取消并回收、授权等待期间 SIGTERM 退出 130。
+- 单独测试可执行文件用链接期 `wrefresh` 故障注入，运行同一 UI／后端，验证绘制失败返回 1 且恢复终端；生产二进制没有注入开关。此证据仅涵盖库返回错误，不证明实际输出受阻时库一定返回。
+- 复查补充真实 worker 镜像边界：42 次小输出推进至 127 条已提交记录、8 次 60000 字节输出逼近字节上限，均由 Host 在下一请求预留时显式报容量不足，镜像无故障、无截断、无 pending。逐条比较已发布长文本，未扩大容量制造成功。
+- 授权的 timed wait 可在回应同时到达时返回 ETIMEDOUT；新增链接期注入用例先复现旧代码仍批准（`timeout-red-test.log`），修复为超时优先拒绝，保留关联接收不等于执行的区别。期限加法也检查 time_t 可表示范围。
+- 空插入的 `memcpy(NULL,0)` 被新增 UBSan 回归实际捕获（`editor-null-red-test.log`），已在调用库函数前处理空输入；显示投影同样在零容量时先返回失败，补空 span／零容量测试。
+- 窄窗口授权挑战完整放入可滚动正文，但只在清旧输入后揭示；`/clear` 同时隐藏已显示的 pending 诊断，不改历史。PTY 验证这两条路径。
+
+最初两个 PTY 断言失败属于测试预期错误，未通过更改产品权限掩盖：旧排队 `yes` 被保留为普通草稿而非授权，测试却假设草稿会消失，现显式 Ctrl-U 再输入 `/new`；ncurses 从 CANCELLING 改成 CANCELLED 时只发 `ED` 差分，原始字节流不一定出现完整单词，现检查取消专属的最终状态说明、`cancelled:true` 诊断及真实子进程已回收。新增超限粘贴测试也触发了相同的差分断言问题：`Paste rejected` → `Pasted text only` 不会重发公共 `Paste` 前缀，现等待唯一的“press Enter separately to submit”说明。副作用不存在、批准关联、取消和终端恢复断言全部保留。安全展示复核还使 ASCII 控制字符统一用四列 `\\xHH`，从实现上满足显示预算的每字节四列上界，而不是增加预算掩盖六列转义。
+
+### 21.4 构建矩阵与限制
+
+使用仓库 CMake／CTest，清空继承环境，只提供 PATH、隔离 HOME、UTF-8 locale、所需的 pkg-config 前缀及检查器选项。日志和脚本为 `/tmp/mu-t2-verification/verify.sh`、`nc65-*-{config,build,test}.log` 等。主要命令形态：
+
+```sh
+PKG_CONFIG_PATH=/tmp/mu-t2-verification/ncurses/lib/pkgconfig \
+  cmake -S . -B build-t2-nc65-all-debug -DCMAKE_BUILD_TYPE=Debug -DMU_BUILD_TUI=ON \
+  -DMU_BUILD_CODEX=ON -DMU_BUILD_ANTHROPIC=ON -DMU_BUILD_KIMI=ON -DMU_BUILD_GLM=ON \
+  -DMU_BUILD_DEEPSEEK=ON -DMU_BUILD_DOUBAO=ON -DMU_BUILD_GEMINI=ON
+cmake --build build-t2-nc65-all-debug -j4
+ctest --test-dir build-t2-nc65-all-debug --output-on-failure
+```
+
+| 配置 | CTest／结果 |
+| --- | --- |
+| ncursesw 6.5＋全七服务 GCC Debug／Release／ASan+UBSan | 各 **17/18**；新增 `tui_pty` 背压取消失败 |
+| ncursesw 6.5＋全七服务 Clang 14 Debug | **17/18**；同一失败 |
+| TUI-only ASan+UBSan | **10/11**；同一失败，无模型／网络依赖 |
+| 全七服务、TUI 关闭 | 16/16 |
+| 默认／仅内核／工具且无 Host／Auth-only | 2/2、1/1、6/6、4/4 |
+| TUI-only、测试／示例关闭 | 构建及 `mu --help` 通过；动态依赖只有 ncursesw 和 libc |
+| TUI＋Host 关闭；TUI＋旧系统 ncursesw 6.3 | 配置按契约拒绝，无降级 |
+
+另有 10 个公共／模块头文件分别经 GCC／Clang 严格 C99 独立编译通过；`include/` 和新增模块头文件 Doxygen 警告视为错误，零警告。59 个本地文档链接／锚点、代码围栏、空白及修改范围检查通过。默认 `test_host` 动态依赖仍只有 libc，未引入终端、网络或线程调用；离线示例仍实际输出 7→8、9→10。
+
+ASan 含泄漏检测，UBSan 首错停止。Clang 14 ThreadSanitizer 的 PIE 与 non-PIE 两种构建均能编译，但运行在测试入口前报 `unexpected memory mapping`，退出 66；**本环境未取得动态竞态检查通过的证据**。没有为让它变绿而跳过并发测试、关检测或改变系统 ASLR。并发证据来自互斥量／发布／join 所有权复核及确定性握手测试，不等同于 TSan 通过。
+
+T0／T2 **尚未通过**。T1 和默认／原 CLI 主线保留通过证据；真实终端人工体验、其他 TERM／locale／平台、真实模型 TUI、多轮、Steering、持久化、Shell、完整字素编辑仍未验证或未实现。没有调用真实模型、登录／刷新、提交或推送。原工作区后来出现 `docs/memory-research.md`、`docs/memory-research-sources.json` 两个未跟踪文件，未读取或触碰它们；不能继续把原工作区描述为完全干净。
+
+### 21.5 上一轮阻塞：ncurses 输出背压阻挡取消
+
+在源码复核中发现 6.5 `ncurses/tinfo/lib_tputs.c` 的 `_nc_flush` 对 EAGAIN／EINTR 持续 `continue`，外部 `refresh` 返回值检查无法约束这段循环。非阻塞 fd 并不等于整个库调用可取消。
+
+新增实际 PTY 回归 `output_backpressure`：READY 后对真实 slave 执行 `tcflow(TCOOFF)`，输入一个字符触发重绘，观察进程 CPU 推进，再发送 SIGTERM。在 2 秒观察窗内程序没有退出；解除 TCOOFF 后才处理退出。该用例最后恢复流控并回收进程，不留旋转进程或测试终端。四种全服务配置及 TUI-only sanitizer 均在同一断言失败：
+
+```text
+AssertionError: output backpressure blocked SIGTERM cancellation
+```
+
+这不是模型、Host、进程工具或步数预算故障，也不是只改测试字符串可消除的问题。原正常路径全 18/18 的结果只证明此前覆盖范围，**不能作为最终 T2 已通过的证据**。README、配置提示和界面均标明未验收；不删除／跳过失败回归，不把延长等待或忽略 SIGTERM 当修复，不推进 T3。
+
+下一步应先补终端库关卡，寻找能显式约束输出写入并报告失败的后端；若引入输出线程／隔离或改用其他库，须先说明为何 ncurses 公共 API 无法满足该边界、对线程及资源契约的影响，再实现和复测。现有 task、worker、编辑器、Host 与授权关联不需要复制或绕过。当前不叠加私有 `_nc_*` 清理、异步跳出库栈或关闭检查器的恢复补丁。
+
+## 22. 有界 VT 后端与真实 TUI 验收
+
+### 22.1 范围与实现依据
+
+用户要求按真实模型与 production-grade 标准继续。保留整个未提交 worktree，开始前快照保存于 `/tmp/mu-tui-production/before/`，先复现原 ncurses PTY 背压失败（`backpressure-before.log`），再在 TUI 设计第 8 节明确替换方案和真实额度。本轮不改内核、Host、模型／工具适配器、认证实现或 third_party，不复制 Agent 循环，不提交／推送，也不触碰原工作区两个 memory-research 文件。
+
+ncurses 的公开屏幕接口无法控制内部 write/retry；仅设置 O_NONBLOCK 不够。私有释放／跳栈或隔离线程会引入额外生命周期而不能简化此边界。保留既有布局／编辑与 UI＋单 worker，私有后端改为明确范围的 VT 实现：
+
+- `terminal.c` 只接受 xterm、screen、tmux 及其 `-256color` TERM；不声称通用终端库，不自动 fallback。移除 ncurses、pkg-config 依赖，不引入替代库或额外线程。本轮仅下载两份公开候选源码用于 API 复核，没有安装任何依赖。
+- 复用既有 `mu_posix_notice()` 的非阻塞、poll、单调绝对截止时间与取消语义；帧写入 500 ms、模式恢复 250 ms。退出诊断合为一次既有 1000 ms 输出预算，避免两个诊断累加阻挡退出。这些是终端预算，不是模型／动作期限。
+- 视口至多 256 行、512 列、32768 cells，先校验几何再布局。两份固定 cell 缓冲＋每 cell 至多四字节编码帧，当前 Linux backend owner 小于 512 KiB；这是假定资源上限，不是性能测量结论。逐行差异绘制，仅完整成功才发布前一帧。尺寸或容量超额明确失败。
+- `input.c` 为固定 64 字节 VT／UTF-8 解码器；完整未知按键不成为命令，损坏／过长／超时部分序列失败关闭。ESC 独立 25 ms 超时后仍保留 CSI/SS3 尾部识别，避免慢粘贴起始标记的剩余字节变成 Enter 命令。此情况可能已经触发取消，不承诺撤销取消。
+- TUI 入口将 SIGHUP／SIGTSTP 转为协作取消并退出，避免断连留下真实工具子进程；不实现挂起／恢复，不改变其他 CLI 路由的信号策略。终端模式写不出去仍尝试恢复 termios／fd flags；断连或持续背压不能保证屏幕模式恢复，不因此无限等待。
+
+### 22.2 先红后绿与新增边界
+
+原 `output_backpressure()` 保留实际 `tcflow(TCOOFF)`、SIGTERM 和两秒退出断言，未提高时间限额或改成模拟 refresh。现在通过，并额外检查 termios／fd flags。新增实际初始化／重绘无信号背压期限、运行 sleep 时背压／断连／job-stop 的退出和回收、几何拒绝及上限、短写／EAGAIN／EINTR、分片 Unicode／CSI／粘贴、非法标量、超长／截断输入；检查器继续启用泄漏与 UB 首错停止。
+
+首版 VT 对无变化的画面也写光标，原超限粘贴 PTY 测试记录 45 秒超时（`debug-first-test.log`）；修正无变化光标重复输出后，同一测试通过。PTY 发送端也改为有期限、同时排空输出，避免测试自身在双向流控或被测进程退出后永久阻塞；所有原有容量、权限、副作用与恢复断言保留。
+
+真实实验后又补到了一个错误分类边界：在 write 内到达 SIGTERM 时，旧 bool 绘制结果把协作取消报告成前端失败，退出 1 而非 130。`cancel-during-write-red.log` 先记录该失败，再将私有绘制结果区分为 OK／ERROR／CANCELLED，增加初始化中取消的相同回归。真正的 I/O／恢复失败仍返回 1，不通过检查信号就吞掉任意故障。此末尾修正仅做离线复验，没有增加真实调用；下节真实证据不能表述为最终二进制再次经过网络复测。
+
+### 22.3 最终离线验证
+
+入口仍为仓库 CMake／CTest。`/tmp/mu-tui-production/verify.sh` 在清空继承环境后执行配置、构建、CTest；日志为各配置的 `*-{config,build,test}.log`。示例：
+
+```sh
+cmake -S . -B build-vt-sanitize -DCMAKE_BUILD_TYPE=Debug \
+  -DMU_BUILD_TUI=ON -DMU_BUILD_CODEX=ON -DMU_BUILD_ANTHROPIC=ON \
+  -DMU_BUILD_KIMI=ON -DMU_BUILD_GLM=ON -DMU_BUILD_DEEPSEEK=ON \
+  -DMU_BUILD_DOUBAO=ON -DMU_BUILD_GEMINI=ON -DMU_ENABLE_SANITIZERS=ON
+cmake --build build-vt-sanitize -j4
+ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 \
+  ctest --test-dir build-vt-sanitize --output-on-failure
+```
+
+| 配置／检查 | 结果 |
+| --- | --- |
+| 全七服务＋TUI，GCC Debug／Release／ASan+UBSan | 各 **19/19** |
+| 全七服务＋TUI，Clang 14 Debug | **19/19** |
+| TUI-only，GCC ASan+UBSan | **12/12** |
+| 全七服务、TUI 关闭 | **16/16** |
+| 默认／仅内核／工具且无 Host／Auth-only | **2/2、1/1、6/6、4/4** |
+| TUI-only、关闭测试／示例 | 构建及 `mu --help` 通过；动态依赖仅 libc |
+| TUI＋Host 关闭；非 Linux 目标 | 配置明确拒绝 |
+| Clang TSan | 构建成功，运行入口前仍报 `unexpected memory mapping`；不是竞态检查通过 |
+| 11 个公共／模块头独立严格 C99 编译 | GCC／Clang 均通过 |
+| Doxygen（警告视为错误）；文档与范围审计 | 零警告；59 个本地链接／锚点、围栏、空白及受保护目录检查通过 |
+
+默认 Host 动态依赖仍仅 libc，离线示例继续为 `fixture=7 answer=8`、`fixture=9 answer=10`。TERM 字符串矩阵只证明声明门控及 PTY 路径，不替代实际 tmux／screen／终端模拟器的人工使用验收。
+
+### 22.4 真实 Codex：两项通过，完整修复未通过
+
+2026-12-11 使用 mu 自有、当时本地未过期的 Codex 凭证；未登录／刷新或读取其他客户端凭证。明确选择 `gpt-6-astra`，本轮新额度为只读 2、修复 6、独立在途取消 1，共 9 次应用层传输尝试；不沿用历史额度，不换模型、不重试失败任务或提高预算。
+
+全部经真实 `mu tui` → task → worker → `mu_host_run()` → 原生产 adapter／transport。PTY supervisor `/tmp/mu-tui-production/live.py` 只发送人工审核后的输入并保存公开屏幕，既不调用模型／工具，也不负责 Agent 调度；模型私有状态不进入记录。工作区均为新建的 `/tmp/mu-tui-production/fixtures/` 子目录，不发送本仓库文件。屏幕、原始终端输出、人工确认命令、退出／恢复结果和外部检查位于 `live/`；汇总 `live/verification.json` 明确保留 `repair_completed_by_agent: false`。
+
+1. **只读，2 次，通过。** 实际 `read_file` 观察含随机标记 `VT_PROOF_d3faa1f26365dc9f` 和 `709266`，最终 assistant 返回相同标记和 `709267`；按最终 assistant 区段而非整个屏幕搜索比对独立 oracle。协议 COMPLETED，UI 退出 0，termios／fd flags 恢复和模式恢复序列核对通过。
+2. **修复，6 次，不完整。** 新建 C 项目的规则要求先观察失败，再仅修改 `sum_even.c`，保持测试与 Makefile 不变，最后复测。模型串行读取 AGENTS.md、源码、测试、Makefile（模型请求 1／3／5／7），再提议 `run_process`（9）。人工审阅完整参数后批准动作请求 10：`{"argv":["make","check"],"cwd":"."}`；实际观察为 exit_code 2、四项失败。模型第六次调用（11）提议精确将 `n < hi` 改为 `n <= hi`，再次审阅并批准动作请求 12，观察确认应用及持久化成功。随后传输预算在发送前拒绝继续，公开显示 `Codex model-request budget exhausted`，最终为 **MODEL FAILURE**，不是内核 BUDGET EXHAUSTED 或协议 COMPLETED。未追加复测／总结／NOTES 请求；UI `/quit` 的 0 也不能算任务成功。
+3. **独立在途取消，1 次，通过。** 使用事先单独分配的取消预算，未追加修复请求。观察到属于该 TUI 进程的已建立 TCP socket、界面仍 RUNNING 且没有公开决策，0.5 秒后发送 SIGINT；**0.803 秒**内退出 130，termios／fd flags 恢复和模式恢复序列核对通过，无提议动作。此证据不证明服务端未计费或撤销已接收请求，也不是物理 HTTP 抓包计数。
+
+Agent 完全停止后，可信验收器核对受保护文件哈希和唯一的源码差异。原固定外部 oracle 在修复前 exit 1；修复后，外部执行的原 `make check` 通过，GCC、Clang、GCC ASan+UBSan 三个独立构建各输出 `ORACLE PASS 1007 cases`。输入契约是两端在 [-1000,1000] 的闭区间，逆序返回零；没有把这个有限契约冒充所有整数范围。外部 oracle 的成功证明补丁满足本次检查，**不补写模型未执行的复测／最终回答**，也不是模型任务已完整完成。
+
+实际应用层传输额度为 **9/9**，预算拒绝没有调用新的 `curl_easy_perform()`；未抓包计量物理请求或费用。真实记录完成时间分别为 06:55:01、06:59:51、07:01:14 UTC，包含人工审阅等待，不作为模型／终端性能数据。没有遗留 TUI、supervisor 或受管理 sleep。
+
+### 22.5 当前结论与下一步
+
+T0 当前 Linux PTY 后端关卡及 T2 离线闭环通过，T1 保留；本轮真实只读与在途取消通过。**完整生产验收仍未完成**：真实修复没有在限额内形成完整“失败→修复→模型复测→完成”，真实终端人工体验未做，TSan 环境不可运行；T3–T5 尚未实施。这里不通过延长预算、把外部检查称为 Agent 完成或删除失败证据来打钩。
+
+下一最小建议是用户重新授权一次独立修复实验，最多 10 次请求，覆盖已观察到的四次读取、初次测试、编辑、复测、可选说明与最终回答；不得自动消耗该建议额度，也不继承本轮已用完的 9 次。需要在可用环境补竞态检查及人工终端体验后，再评审跨 Run 会话契约，而不是直接推进多轮。
+
+## 23. 重新授权的真实修复验收
+
+用户确认继续第 22.5 节建议。本轮单独授权 mu 自有 Codex 凭证、`gpt-6-astra`、新建临时 C 工程，最多 **10 次新请求**；不复用上一轮修复后的工作区或已耗尽额度，不刷新、换模型或自动重试。实际修复仍由生产 `mu tui` 和既有 Host 运行，写入／执行逐次审阅批准。保持当前源码和预算契约不变，不为取得通过而增加恢复机制。
+
+完成证据预先固定为：模型观察原测试失败 → 获准修改源码 → 模型自行运行未改动的测试并观察通过 → 最终回答准确说明结果且协议 COMPLETED → 正常退出与 PTY 状态恢复 → 独立 GCC／Clang／ASan+UBSan oracle 通过。保护根规则、测试、Makefile 和工作区外 oracle；实验前保存它们及实际二进制的哈希。失败和不足均如实保留，不由外部 runner 代替缺失的模型步骤。人工真实终端体验、TSan 环境和 T3–T5 不在本次修复实验中冒充已验收。
+
+### 23.1 实际执行与结果
+
+证据目录为 `/tmp/mu-tui-repair-OQnSmhe1/`。先重新构建当前 Debug 全服务二进制并执行 CTest **19/19**；本地凭证状态为未过期，不把该状态当作模型权限验证。保存实际执行的二进制副本 `evidence/mu-tested`，SHA-256 为 `11961a540edd994de74de6ac65be662e27d384acce5ce8a8dc1ac0f47750266f`，实验后再次核对一致。本次包含第 22.2 节末尾的取消分类修正，没有在真实实验之后继续改产品源码。
+
+新工作区 `workspace/` 仍使用有缺陷的 `sum_even.c`，不是上一轮修复后的文件；项目测试改用新的端点 8、-8、-4 等，规则标记为 `TUI_REPAIR_20261211_OQnSmhe1`。原测试、Makefile、AGENTS.md 的哈希与外部 oracle 哈希在模型开始前固定。外部 oracle 先对未修复源码实际运行，exit 1，不能用预设“存在缺陷”代替失败证据。
+
+生产入口等价命令如下，PTY supervisor 只提供键盘输入、保存公开屏幕并回收进程，不直接调模型或工具：
+
+```sh
+mu tui --provider codex --model gpt-6-astra \
+  --workspace /tmp/mu-tui-repair-OQnSmhe1/workspace --allow-read \
+  --allow-write --allow-exec --command-timeout-ms 10000 --requests 10 --steps 32
+```
+
+沿用上轮的 32 步与 10000 ms 单命令期限；只将新独立实验的传输上限按本次授权设为 10，不提高队列、历史、工具输出或授权等待上限。采集失败阈值为终端记录 4 MiB、屏幕快照日志 8 MiB，supervisor 总期限仍为 300 秒；超额报错停止，不静默丢日志。模型只看到新建项目、用户任务、固定应用指令／工具 schema 与真实观察，不发送本仓库文件或工作区外 oracle，不暴露凭证或模型私有状态。
+
+| 阶段 | 真实关联与证据 |
+| --- | --- |
+| 读取上下文 | 模型请求 1／3／5／7 分别读取 AGENTS.md、sum_even.c、test_sum.c、Makefile；动作观察 2／4／6／8 |
+| 原测试失败 | 模型请求 9 提议 `run_process`，完整参数 `{"argv":["make","check"],"cwd":"."}`；核对原四文件未变后，逐次批准动作请求 10；真实 exit_code 2，四项失败 |
+| 修复 | 模型请求 11 提议 `edit_file`，仅将 `for (n = lo; n < hi; ++n)` 替换为 `for (n = lo; n <= hi; ++n)`；批准动作请求 12，观察确认 applied／durability_confirmed，cleanup_pending 为 false |
+| 模型复测 | 模型请求 13 再提议相同 `make check`；核对唯一源码差异、测试／Makefile／规则哈希后，独立批准动作请求 14；真实 exit_code 0，`PROJECT CHECK PASS`，没有输出截断、超时或取消 |
+| 模型完成 | 第 8 次模型调用返回准确规则标记、原四项失败、修复内容及复测结果；明确仅运行原有五个测试，没有声称执行外部 oracle；状态为 **COMPLETED (protocol; verify goal)** |
+| 退出 | 通过 PTY 输入 `/quit` 后 UI exit 0，进程回收；termios／fd flags 恢复，bracketed paste／alternate screen 退出序列核对通过 |
+
+三次批准由本轮助手逐次审阅完整参数后通过 PTY 输入，分别绑定请求 10、12、14 的不同随机挑战；不是被测模型自批、通配批准、脚本自动批准或使用旧确认。实际只使用 `read_file`、`edit_file`、`run_process`；未创建可选 NOTES.md，也未调用 `write_file`，不能由此声称新增文件工具的真实模型验收。原测试失败如下，随后由模型自己运行未修改测试转为通过：
+
+```text
+FAIL [8,8]: got=0 expected=8
+FAIL [2,8]: got=12 expected=20
+FAIL [-8,-2]: got=-18 expected=-20
+FAIL [-4,4]: got=-4 expected=0
+```
+
+实际使用 **8/10 次应用层模型调用**，按七个已关联的动作决策及一次最终决策核对，源码路径无自动重试；没有抓包计量物理 HTTP 请求或费用。剩余 2 次未消费，也不作为后续任务的默认授权。2026-12-11 **08:13:32 UTC** 完成退出，总历时约 122 秒含逐次审阅等待，不是性能测量。
+
+### 23.2 独立验收与回归
+
+模型与 worker 完全停止后，可信 runner 再核对：根规则、原测试、Makefile 和外部 oracle 全部保持原哈希；唯一源码变化为 `<` → `<=`，额外文件只有模型运行 `make check` 产生的 `check_sum`。本轮没有由外部 runner 代跑项目 `make check` 来替代模型复测；项目通过证据来自动作观察 14。
+
+固定外部 `evidence/oracle.c` 的 SHA-256 为 `863ebb51c7e30d01770cea0aa8137b465b33379cb51f355d367b29047b978efe`。对同一最终源码分别以 GCC、Clang 14、GCC ASan+UBSan 编译运行，各 **1007/1007**，exit 0。保持严格 C99 警告、`ASAN_OPTIONS=detect_leaks=1` 与 `UBSAN_OPTIONS=halt_on_error=1`；没有修改断言、关闭检测或扩大函数输入契约。验证范围仍是 [-1000,1000] 端点的闭区间求偶数和及逆序返回零，不是所有整数范围或任意代码的沙箱保证。
+
+本轮实际执行 `cmake --build build-vt-debug -j4`、`ctest --test-dir build-vt-debug --output-on-failure`，并重新构建／执行 `build-vt-sanitize` 的同一全服务 CTest（泄漏检查和 UB 首错停止开启），两组均 **19/19**。其余配置未在本轮重跑，第 22 节的历史矩阵仍保留。文件基线复核确认本轮仓库仅四份 Markdown 有变化，所有产品源码、构建配置及测试保持原样；59 个本地链接／锚点、围栏、空白及原工作区已跟踪文件范围检查通过。
+
+主要证据：
+
+- `evidence/repair/{terminal.raw,screens.txt,commands.jsonl,state.json,result.json,final-answer.txt}`：公开终端记录、逐次输入、真实工具关联、最终回答、退出与恢复。
+- `evidence/{workspace-before.json,initial-hashes.txt,oracle-before.sha256,sum_even-before.c}`：实验前文件及二进制基线；原始失败保留于 `oracle-before.log`。
+- `evidence/oracle-{gcc,clang,sanitize}{,-build}.log`：独立编译／运行；`verify.py` 与 `evidence/verification.json` 核对失败→修改→模型复测→完成、哈希、期限标志、审批及回收，不靠整个屏幕中出现成功字符串判定通过。
+- `evidence/{build,test,sanitize-build,sanitize-test}.log`、`evidence/repository-before.json`、`evidence/scope-audit.json`：本轮实际构建／CTest 与文档范围核对。
+
+**本次真实修复验收通过。** 这是当前二进制、指定 Codex 模型、当前 Linux 和此任务的完整闭环证据；不删除上一轮 6 次预算耗尽的事实，也不把它追溯改写成成功。产品源码没有变化，本轮只同步验收文档，未提交／推送。TUI 的人工真实终端体验、可运行环境中的 TSan、T3–T5 多轮与后续交互仍各自待验或未实现，不宣称整个 TUI 已 production-ready。
+
+## 24. 默认 TUI 入口优化
+
+用户确认第 23 节后的使用方式调研建议，先实施入口闭环而非多轮。实施前基线在 `/tmp/mu-entry-implementation/before/` 与 `before.json`，保留所有原有未提交改动。具体契约见 TUI 第 10 节：默认 TUI／当前目录、非 TTY 显式拒绝、用户级有界设置、界面内模型与权限引导、独立安装入口；不增加第二套 Agent 循环，不改变逐次动作授权，不读其他客户端凭证，不发真实模型请求或自动登录／刷新。
+
+实施前验收条件：设置解析／文件失败边界单测；零参数和重新启动的真实 PTY；未授权不加载规则／不发请求；同一路径 demo 读取／变更／取消；原 CLI、全服务 Debug／sanitizer、TUI-only 和 TUI 关闭构建回归。历史真实模型证据仍仅属于当时二进制，不能无条件迁移到本轮修改版本。
+
+### 24.1 实现与先红后绿
+
+- `app/cli.c` 默认路由到 TUI，保留 `mu tui`、`mu run`、认证和帮助；裸 `mu` 的非 TTY 输入明确拒绝，不把管道内容当模型提示。CMake 增加显式安装 `mu` 到用户指定前缀，默认库构建仍不开启 TUI。
+- `app/task.c` 将现有默认值、纯参数覆盖和单任务 CLI 的严格启动条件分开。`app/tui/setup.c` 从当前目录、用户设置和显式选项形成有效配置；命令只在没有 worker/provider owner 时修改选择，读状态命令不改 Run。原 Host、worker、模型／工具协议没有第二套执行路径。
+- `app/settings.c` 使用已有 yyjson 和 Linux 文件接口，只保存 1024-byte 上限内的非秘密默认值。0600 单链接文件、0700 用户目录、无符号链接遍历、非阻塞目录锁、独占临时文件及原子替换的失败均可见；不借用 Codex 认证存储、不增加认证／网络依赖。临时 CLI 覆盖只有 `/settings save` 才写入；权限不持久化，demo 不读取生产设置。
+- 界面增加 `/model`、`/permissions`、`/status`、`/settings save`、`/login` 指引。只列本构建的提供方，不联网探测模型；认证仍通过原入口或环境变量显式完成。模型与路径字符串由 setup owner 持有，worker 清理失败时连同 UI owner 保留，避免释放仍被借用的数据。
+- `entry-red.log` 先记录旧版零参数启动返回 usage、exit 2，无法出现 READY；实现后同一 PTY 用例通过。评审又发现首版把非法 `MU_CONFIG_DIR` 当作不可保存的临时配置继续启动；`config-path-red.log` 先复现未拒绝相对路径，再移除这条隐式恢复，路径错误现在明确失败。
+
+新增 `settings`、`tui_setup`、`tui_entry` 三个离线 CTest。设置单测覆盖严格 schema、重复／未知字段、版本、NUL、非法 ID、限额、空／超长文件、符号链接／硬链接／FIFO、权限、锁争用、遗留临时文件、短 I/O、读取／关闭／rename／两处 fsync 故障及失败时输出不变。明确验证 rename 后 fsync 失败时新文件已可见，不能报告旧文件未变。
+
+PTY 在独立 HOME／工作区中启动实际二进制。Linux inotify 观察根 `AGENTS.md`：启动、配置、缺少许可的提交和仅授予读取许可均无打开事件；真正提交 demo 后才打开并显示实际文件内容。启用写入能力后仍停在原随机挑战，拒绝后文件不存在。保存后零参数重启恢复选择与预算，但不恢复许可；CLI 覆盖不污染文件，未编译提供方不回退，损坏设置失败，显式 demo 忽略生产设置。另验证相对 `-C`、无 TTY 不发送管道数据、两个帮助入口、安装后的同一 PTY 路径。原 PTY 背压、期限、取消、断连、粘贴、恢复和真实进程回收断言／超时均保留。
+
+### 24.2 最终离线结果
+
+实际使用仓库 `cmake --build`／`ctest --test-dir ... --output-on-failure`；sanitizer 使用 `ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1`。日志位于 `/tmp/mu-entry-implementation/*-{build,test}.log`，最终源码构建后重新执行矩阵：
+
+| 配置／检查 | 本轮结果 |
+| --- | --- |
+| 全七服务＋TUI，GCC Debug／Release／ASan+UBSan | 各 **22/22** |
+| 全七服务＋TUI，Clang 14 Debug | **22/22** |
+| TUI-only，GCC ASan+UBSan | **15/15** |
+| 全七服务，TUI 关闭 | **16/16** |
+| 默认／仅内核／工具无 Host／Auth-only | **2/2、1/1、6/6、4/4** |
+| TUI-only，关闭测试／示例 | 构建、帮助通过；动态依赖仅 libc |
+| `cmake --install` 到临时前缀 | 安装 ELF 与 Debug ELF 哈希一致；安装后入口 PTY 通过 |
+| 14 个公共／模块头独立 C99 编译 | GCC／Clang 严格警告通过 |
+| Doxygen／文档及范围 | 零警告；60 个本地链接／锚点、围栏、空白通过 |
+
+离线示例仍为 7→8、9→10。`audit.py`、`audit.log`、`verification.json` 和 `after.json` 核对本轮 12 个已有文件变化与 7 个新增文件；相对开始时的其他已有改动均保留。`mukernel/`、`adapters/`、`third_party/`、公共内核／适配头和原工作区的已跟踪文件未改；未触碰原工作区的 memory-research 文件，未提交／推送。
+
+**入口闭环离线验收通过**。当前可执行文件为 `/host/codespace/mu-tui/build-vt-debug/mu`，从目标项目目录直接运行即可打开界面，无需准备 demo 文件或启动参数。仍未实现跨 Run 会话、持久会话、内嵌登录或记住项目许可；预算默认值尚未提高。本轮零真实模型请求，没有登录／刷新，没有重跑 TSan，也没有将 PTY 自动化称为人工终端体验。完整生产验收与后续阶段仍按各自关卡推进。
+
+## 25. 有界多轮会话与交互验收
+
+用户要求继续实现可交互产品级 TUI，并确认正式模型验证范围：mu 自有 Codex、`gpt-6-astra`、新建临时项目、最多 12 次请求，仅实验参数控制，不硬编码产品。实施前基线保存于 `/tmp/mu-session-implementation/before/`（117 个文件）；先按 TUI 第 11 节明确 Host owner、原生模型生命周期、跨 Run 关联和失败边界。随后实现并验证共用 Host 会话执行、应用／worker 所有权、四种协议新用户回合、UI 连续输入和有界命令补全；离线验收后才执行真实修复及追问，没有追加调用或修改断言制造成功。
+
+### 25.1 实现与取舍
+
+- `mu_host_session_*` 绑定调用者存储并管理模型、公共提交游标与 Run 序号；与原 `mu_host_run` 共用同一个执行函数。每回合使用新内核和独立工具实例，模型实例直到会话关闭才释放；不把 Session 放进内核，也不在 Host 引入分配、线程或 I/O。
+- `mu_record_t.run_id` 为会话内身份，单任务为 0、会话从 1 递增。请求／动作仍按 Run 内关联。Codex、Anthropic、Chat Completions、Gemini 在工具调用均已完成后接受新 USER，保留原生历史和私有状态，观察同时校验 Run。公共 ABI 需重编译、完整初始化。
+- `app/session.{c,h}` 拥有 128 records／512 KiB 公共历史，task 借用存储并继续承担原有装配／根规则／工具职责；模型私有池上限不变。worker 在 join 之后顺序替换，下一回合镜像先复制已提交前缀。单次 worker 便捷入口也使用同一会话运行路径，不为 Fake 复制循环。
+- 正常 `COMPLETED` 后可直接输入追问；其他结束或失败冻结会话，需要 `/new`。不把 pending 当历史、不重放动作、不隐式修复原生状态。工具／模型关闭失败保留 owner；策略回调仅借用至同步运行返回，关闭不调用已结束 worker 的策略回调。
+- USER 显示读取各自的应用封套，不复用当前 prompt。`/clear` 仅隐藏显示，`/new` 才清空历史。授权 UI 的进程内 Run 代号不复用；公共记录中的会话内序号显示为 `turn`，不会与审批标识混淆。
+- Tab 只补 slash 文字，不提交／批准；粘贴语义和随机挑战未改变。`/limits REQUESTS STEPS` 使用原覆盖解析与 1..128 校验，只有没有会话 owner 时可改。默认仍 4／8；请求按 provider owner（TUI 整个会话）累计，步数按 Run 计算。12 没有进入生产默认值或专用分支。
+
+### 25.2 确定性验证与失败记录
+
+- 同一个新 PTY 用例在入口版安装副本上失败：首回合完成后无法执行第二次输入，`SECOND_FACT` 未出现；保留 `session-red.log` 和最终相同测试的 `session-red-confirmed.log`。新版本通过实际双回合、旧 USER 内容、配置锁定、Tab 不提交、清显示、失败冻结、新会话、逐次审批和终端恢复。
+- Host 测试检查一次模型 open／多次工具 open-close、第二回合读取首回合真实反馈而不再执行工具、请求 ID 重用但 Run 不同、API 拒绝不变、累积容量、取消／拒绝／预算／模型失败后禁止继续，以及关闭失败保留 owner。
+- 四种生产协议＋假传输使用真实文件 9→10，第二回合根据先前回答生成 11；逐项比较原生历史前缀，包括私有 reasoning／签名与工具结果，确认新 USER 只追加、不丢历史。错 Run 观察、待处理动作期间 USER、重复／错配观察在请求前拒绝。
+- worker 通过同一 session 路径执行两次只创建写入再读取第一份文件；保留全部旧记录、拒绝旧 Run 审批，实际获得 `ALPHA` 而非旧轮的 `BETA` 观察。线程创建失败不破坏已提交前缀；原镜像容量、授权期限竞争、取消进程、粘贴、背压和恢复测试保留。
+- 旧模型在 worker 完成时已经关闭的断言按新生命周期迁移：现在先确认 Run 完成但模型尚未 close，再实际触发 session close 故障、检查保留状态，最后显式重试清理成功。没有删除清理失败验证。旧 `/new`、标题文案断言同步改名，没有放宽期限。
+- 首次 Chat 新回合 fixture 缺少必需 response ID，正确报 `MODEL FAILURE`；由 gdb 定位后只修正测试响应，不放宽协议解析。新 PTY 等待曾误匹配帮助文字中的 `COMPLETED`，日志保留；测试改为完整状态前缀，帮助不用状态大写标签。示例入口首次误写成不存在的 `mu_example`（exit 127），保留该日志，随后使用真实目标 `mu-minimal` 成功运行。
+
+最终实际入口：`cmake --build build-vt-NAME -j4`、`ctest --test-dir build-vt-NAME --output-on-failure`；sanitizer 使用 `ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1`。没有跳过、抑制或放宽有效检查。
+
+| 构建／检查 | 结果 |
+| --- | --- |
+| 全七服务＋TUI，GCC Debug／Release／ASan+UBSan | 各 **23/23** |
+| 全七服务＋TUI，Clang 14 Debug | **23/23** |
+| TUI-only，GCC ASan+UBSan | **16/16** |
+| 全七服务，无 TUI | **16/16** |
+| 默认／仅内核／工具无 Host／Auth-only | **2/2、1/1、6/6、4/4** |
+| TUI-only，关闭测试／示例 | 构建、帮助成功；动态依赖仅 libc |
+| 临时前缀安装 | 安装后二进制与实际模型验收 ELF 哈希一致；入口和会话 PTY 通过 |
+| 公共／模块头独立严格 C99 | 15 个头，GCC／Clang 编译通过 |
+| Doxygen | 零警告；不作为运行依赖 |
+
+证据：`/tmp/mu-session-implementation/*-final-{build,test}.log`、`Doxyfile`／`doxygen.log`、`installed-{entry,session}.log`、`example.log` 与范围审计。最小示例仍为 7→8、9→10。只安装到 `/tmp/mu-session-implementation/install`，没有全局安装。
+
+TSan 本轮重新构建，但一次运行在输出前 exit 139；随后在保持 ASLR 的 gdb 下设置 `main` 断点，运行时在断点前报 `unexpected memory mapping`、exit 66；直接再次运行同样 exit 66。保留 `tsan-test.log`、`tsan-debug.log`、`tsan-repeat.log`，不把空输出的首次崩溃包装为通过。未改变 ASLR、未 suppression；**动态竞态关卡仍未完成**。
+
+### 25.3 正式模型：同一会话修复与追问
+
+新项目及外部证据：`/tmp/mu-session-live-icc2tdmw/`。生产二进制固定为 `evidence/mu-tested`，SHA-256：
+
+```text
+5f4420dfe2768ed621838856c3cdc19cf1e6785f8c864627c2ca90e0d0d40161
+```
+
+调用 Codex `gpt-6-astra`，外部启动参数 `--requests 12 --steps 32 --command-timeout-ms 10000`，只发送新临时项目；mu 自有凭证，不登录／刷新、不换模型或自动重试。独立设置目录，不接触其他客户端缓存。supervisor 只收集公开 VT 显示和传递审阅后的键盘输入，不调模型／工具、不自动批准；仍使用 300 秒总期限及 4 MiB 原始／8 MiB 屏幕证据上限。
+
+**第一回合 7 次请求**：三个真实读取 `sum_even.c`、`test_sum.c`、`Makefile` → 执行 `make check`，exit 2、四个实际失败 → 精确修改唯一源码条件 `n < hi`→`n <= hi` → 模型再次执行 `make check`，exit 0、`PROJECT CHECK PASS` → 准确总结，只陈述五个项目用例。三个写入／执行请求逐个审阅并批准，分别为 UI Run 1 的请求 8、10、12；原失败 `[2,8]` 实际为 `got=12 expected=20`。
+
+**第二回合 1 次请求**：未执行 `/new`、未重开 provider，直接输入追问，要求不调用工具。模型准确引用原失败完整行、随机 `SESSION_WITNESS_4a40bf80645fd639`、前后 exit 2／0，解释逆序区间返回零，并声明追问没有新增测试。没有第二回合动作／观察，也没有重新发送原任务作为独立 Run 冒充会话。
+
+合计 **8/12 次应用层模型请求**；剩余 4 次不消费、不滚存。计数来自六次带动作的完整公开决策及两次最终回答，固定生产 HTTP 路径与 owner 限额未变；不是抓包或费用计量。复用的 supervisor 中 `network_established` 仅用于此前取消探针，本次没有启用连接采样，不把其 false 字段解释为没有真实网络调用。
+
+独立核验：规则、测试、Makefile 哈希不变，唯一源码变化为 `<`→`<=`，额外文件只有 `check_sum`，没有报告／`write_file`。外部 oracle 在原代码先失败；固定 oracle SHA-256：
+
+```text
+952da062c7aa7e7bfc9b140e7876480bc852a5c3ad22a1f4e6ae7342dd3f2957
+```
+
+修复后 GCC、Clang 14、ASan+UBSan 各 **1007/1007**。测试过程无截断、超时、取消或不完整输出；`/quit` exit 0，termios／fd flags、paste／alternate-screen 恢复及进程回收通过。结束于 **2026-12-11 13:12:18 UTC**，160.884 秒含审阅等待，不作为性能数据。最后重建的 Debug ELF 与实际验收副本哈希仍相同。
+
+公开证据与独立检查：`evidence/conversation/{terminal.raw,screens.txt,commands.jsonl,first-completed.json,second-completed.json,result.json,answer-1.txt,answer-2.txt}`、`workspace-before.json`、`initial.json`、`oracle-*.log`、`verify.py` 及 `evidence/verification.json`。没有记录原生私有推理、凭证或完整 HTTP 请求。
+
+### 25.4 范围与未完成项
+
+本阶段相对入口版改动 29 个已有文件，新增 `app/session.c`、`app/session.h`、`tests/tui_session.py`；既有未提交改动保留。内核、工具适配器、传输、认证、第三方、默认值及原 `main` 的已跟踪文件未改。不提交、不推送。
+
+正常完成的有界多轮、默认入口、配置指引和逐请求授权已有确定性与此次主线正式模型证据。**不等于完整 production-ready**：人工真实终端／复用器体验和可运行环境的动态竞态检查仍未完成；失败／取消后的会话恢复、Shell、文件补全、steering／队列、持久化、Markdown／Diff、公开 token 增量和完整字素编辑仍待后续契约与实现。不将此次特定模型／Linux／临时工程的成功泛化到所有服务和部署环境。
+
+## 26. 日常编辑与可逆工具视图
+
+用户要求继续完成 TUI。本轮从已提交并推送的 `d950185`、干净 `feat/tui` 开始；120 个已跟踪文件及旧 ELF 保存于 `/tmp/mu-interaction-implementation/before/`、`before.json`、`mu-before`。实施前在 TUI 第 12 节明确最小交付：修正上下键不能编辑多行草稿的实际缺口，增加不自动执行的输入回忆，以及不丢元数据的工具阅读视图。保留同一 Host／worker 路径；本轮零真实模型请求，不延续 8/12 实验的剩余额度。
+
+### 26.1 实现与边界
+
+- 编辑器统一拥有光标规则。上下按逻辑行移动并保留期望显示列；中文宽字符不落入半个字符，短行不覆盖期望列。Home/End 为逻辑行首尾，Ctrl-Home/End 为全文首尾；Ctrl-Left/Right、Ctrl-W 使用空白分词，Ctrl-K 删除至行尾／下一 LF。PgUp/PgDn 专用于会话滚动。仍为 Unicode 标量编辑，不冒充软折行或完整字素导航。
+- `app/tui/recall.{c,h}` 只保存最近 16 个已启动 worker 的输入副本及浏览前草稿，16×16384 UTF-8 bytes 加终止符、索引和一份固定编辑器；不复制整个模型会话。Ctrl-P/N 不执行任务，返回原草稿时恢复光标；回忆项不可变，浏览离开会放弃对副本的修改。覆盖最旧回忆项是明确的最近窗口，不裁剪 Host 历史。命令、审批、启动前拒绝的输入不记录；审批与粘贴中的回忆键不能变成授权。`/new` 清回忆，`/clear` 不清，不持久化。
+- `app/tui/presentation.{c,h}` 只读公开 ACTION／OBSERVATION，支持 `/tools compact|full|raw`。默认将已知内容／输出／前后预览字符串限制到 480 显示标量、6 逻辑行并明确标记省略；full 展开已存文本，raw 保留原始安全转义载荷。元数据及未知字段完整显示，仅展开一层 change 对象，其他结构保持完整 JSON，不建立通用组件树或协议解释器。
+- 读取范围／more、进程 exit_code／signal／取消／期限／截断／不完整、文件 applied／持久化／清理等事实不被折叠，不从它们推断目标完成。解析不可用或载荷未知时保留完整原文，而不是折叠可能包含错误的诊断；其他格式化／容量故障明确停止前端。进程 escaped-bytes 不重复解码，所有控制／零宽字符仍安全转义。
+- 授权始终独立显示完整原始参数、新鲜 Run／request／nonce，不使用折叠摘要代替审阅。显示切换不改上下文、预算、权限、模型实例或提交事实。内核、Host、会话所有权、适配器、传输、认证、默认 4／8 预算和依赖均未改变。
+- 修正 TUI 文档开头遗留的“当前仍为单任务”描述；早期阶段证据保留为历史，不把旧 ELF 的真实模型结果算作新版本网络复验。
+
+### 26.2 确定性回归与故障证据
+
+新增 CTest `tui_interaction`、`tui_interaction_pty`。同一新 PTY 用例在旧 ELF 上先红：`one\nsecond` 后按 Up 插入 Y，实际仍在第二行插入，而非第一行；`arrows-red.log` 保留。更早 Ctrl-Home／词移动失败亦留在 `interaction-red.log`，没有替换或删除失败证据。
+
+- 单元验证逻辑行、空行、中文半宽目标、tab、短行恢复期望列、词删除和 LF 合并；10,000 个确定性按键序列逐步核对光标／标量／UTF-8 字节不变量及拒绝不变。最终边界复审另发现无内容可删时会丢失期望列；先以 `noop-red.log` 复现，再使空删除真正不改变编辑器，短行继续移动可恢复原列。
+- 回忆覆盖环满、最旧边界、16 KiB 输入、原草稿及光标恢复、回忆副本不改原项、结束浏览和空输入拒绝。原编辑测试改用新的语义入口移动光标，保留原断言。
+- 工具展示覆盖 ERROR 与 exit_code=0 同时保留、所有截断／清理标志、未知字段、坏 JSON／重复键、空 NULL span、控制字节及零宽字符、精确容量与越界哨兵；512 KiB 载荷验证展开上界，原始记录不变。malloc 故障分别验证解析不可用时完整原文仍在、格式化分配失败明确返回失败。
+- 真实 PTY 验证编辑、回忆不提交、原草稿光标、清显示／新会话、Tab 不执行视图命令、compact/full/raw 可逆、未知命令不送模型；长写入提议已折叠时，授权区仍显示尾部完整参数。回忆／含控制键的粘贴不能批准，拒绝后文件不存在，失败会话的后续拒绝输入不进入回忆。
+- 首次构建被严格 sign-conversion 警告拒绝，修正为先计算同一对象内的指针差，再转换长度，未关闭警告。首次旧取消 PTY 断言因新元数据使用 `=` 失败；显示保留原有 JSON `key:value` 语法后通过，原取消字段／未提交诊断断言及期限未改。Doxygen 首次指出逗号声明的私有字段缺注释，逐字段补齐契约。相应失败日志保留。
+
+实际入口仍为 `cmake --build build-vt-NAME -j4`、`ctest --test-dir build-vt-NAME --output-on-failure`；检查器使用 `ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1`，无 suppression。
+
+| 配置／检查 | 结果 |
+| --- | --- |
+| 全七服务＋TUI，GCC Debug／Release／ASan+UBSan／Clang 14 | 各 **25/25** |
+| TUI-only，GCC ASan+UBSan | **18/18** |
+| 全七服务，无 TUI | **16/16** |
+| 默认／仅内核／工具无 Host／Auth-only | **2/2、1/1、6/6、4/4** |
+| 最小 TUI，关闭测试／示例 | 构建及 help 通过，动态依赖仅 libc |
+| 临时前缀安装 | ELF 与 Debug 一致；入口／会话／新交互三组 PTY 通过 |
+| 17 个公共／模块头独立严格 C99 | GCC／Clang 通过 |
+| Doxygen／文档／范围 | 零警告、81 个本地链接／锚点、空白与保护范围通过 |
+
+最终矩阵日志为 `/tmp/mu-interaction-implementation/*-final-{build,test}.log`。安装、头文件、Doxygen、文档和范围检查见同目录 `audit.log`、`verification.json`；仅使用临时安装前缀，不改用户或系统安装。
+
+### 26.3 实际 tmux：交互证据与未通过关卡
+
+新增可独立运行的 `tests/tui_tmux.py`，只使用已安装 tmux，不成为默认 CTest 或生产依赖。独立 socket、临时 HOME／工作区、显式干净环境和 `/bin/sh`；实际通过 tmux 的 pane 输入、解析、绘制与 resize，不只是设置 TERM。测试始终要求完整退出状态及父进程回收，退出 0 仍不等于用户目标成功。
+
+本机 tmux 3.2a 已实际完成中文宽字符的上下移动、输入回忆、工具展开、16×60／50×100 重绘、完整逐次审批和真实文件写入。然而退出回收**偶发失败**：pane 已关闭，但 tmux 不发布子进程状态；`/proc` 显示退出码 0 的 zombie 仍由 tmux 持有。增加明确的退出状态观测后，等待同样 8 秒仍会失败，不能解释成仅仅采样太早。早期有 Debug 运行通过；最终固定 Debug／ASan+UBSan ELF 并记录 SHA-256 后，两次运行均在此失败。通过和失败均保留，不能挑选成功次数代表关卡通过。
+
+为区分产品与平台，仓库外建立不链接 mu 的最小程序：仅 `pthread_create`／`pthread_join` 两次、短暂等待并 return 0。tmux 在 zsh／sh 启动路径共 8 次中 **3 次**同样留下退出码 0 的 zombie、缺失状态；相同脚本运行普通 shell 程序 **8/8** 正常回收。证据为 `thread-probe.{c,py,log,json}`、`reap-probe.{py,log,json}`、`tmux-proc-second.json`、`tmux-current-{debug,sanitize}.{log,json}`、`tmux-verified-{debug,sanitize}.{log,json,exit}` 及 server 调试日志。探针证明该故障可脱离 mu 复现，不证明具体内核／libc／tmux 原因，也不能代替产品验证。
+
+没有延长期限、手动唤醒回收、把空退出状态当作 0 或加入产品恢复分支。**完整复用器关卡仍未通过**；实际人工终端体验也未完成。TSan 未在本轮重跑，之前进入 main 前的运行环境失败仍未解决。
+
+### 26.4 交付范围
+
+本轮相对基线修改 12 个已有文件、新增 7 个文件，只推进 T4 的编辑与工具审阅分片：不增加 Shell、队列／steering、失败恢复、持久化、文件补全、Markdown／Diff、公开 token 增量或完整字素编辑，不声称整体 production-ready。保留当前 feature worktree，未提交／推送；原 `main` 的已跟踪文件未改；两个 memory-research 工件未读取或修改。
+
+## 27. 有界追问队列
+
+### 27.1 边界与交付
+
+用户可以提前安排追问，但普通 Enter 不应在忙时意外消耗请求，也不能把还没执行的任务写进当前回合。实施前在 [TUI 第 13 节](tui.md#13-t4有界-follow-up-队列)明确所有权与验收，冻结第 26 节结束时的 127 个文件和 Debug ELF 到 `/tmp/mu-followup-implementation/`。本节相对该基线而非仅相对 HEAD，修改 12 个已有文件、新增 5 个。没有修改内核、Host、会话、task、worker、模型／工具适配器、公共头或默认预算；没有增加线程或依赖。
+
+- 只有 `/queue add TEXT` 明确安排自动发送，最多 4 项，满时保留旧任务与新草稿。`/queue` 列表标明未提交；`/queue pause`、`/queue take`、`/queue clear` 分别暂停、取回最旧项供审阅、丢弃待办。`/clear` 只隐藏；`/new` 清会话和回忆，但保留并暂停待办。没有隐式恢复、重试或运行中 Steering。
+- 先观察已完成且可继续的 Run，输入解码、窗口、粘贴和草稿均允许时才在安静轮询后走原提交路径。先 join 旧 worker，新 worker 成功接受副本才出队、记录回忆、递增审批 Run 号。工具拒绝只暂停既有待办，不篡改模型的完成结果。审批区不解释队列命令，排队不替代读许可或逐请求批准。
+
+### 27.2 回归与实测
+
+旧 ELF 在第五项应报告队列满处先失败。复审又分别复现并修正四个边界：首次线程创建失败后误允许排队；回忆副本删空后自动发送覆盖原草稿；工具拒绝后模型正常完成仍自动启动下一项；Esc 暂停时误清已有草稿。`queue-red-final.log`、`first_launch_failure-red.log`、`saved_draft-red.log`、`denied-red-2.log`、`escape-red.log` 保留这些失败。一次屏幕断言把滚出视口的 USER 当作缺失；改在 raw 视图检查三条 USER 的数量、顺序及实际观察，不放宽断言。
+
+`tui_queue` 验证 UTF-8、16 KiB 边界、拒绝不变、环绕 FIFO 与暂停取回。`tui_followup` 经真实 PTY 和本地工具连续写入、读回并读取另一文件；验证忙时输入、部分按键、粘贴、小窗口、取消实际进程、步数耗尽、坏根规则、跨会话取回与新鲜审批。额外测试可执行文件只在链接时注入第二次 `pthread_create` 失败及 demo 拒绝后正常完成；生产二进制不含注入分支。最终 Debug 的 `ctest --test-dir build-vt-debug -R '^tui_followup$' --repeat until-fail:5 --output-on-failure` 连续 5 次通过。
+
+沿用第 26 节构建和 CTest 命令、检查器选项及期限，结果如下：
+
+| 配置／检查 | 结果 |
+| --- | --- |
+| 全七服务＋TUI，GCC Debug／Release／ASan+UBSan／Clang 14 | 各 **27/27** |
+| TUI-only，GCC ASan+UBSan／全七服务无 TUI | **20/20、16/16** |
+| 默认／仅内核／工具无 Host／Auth-only | **2/2、1/1、6/6、4/4** |
+| 最小 TUI／离线示例 | help 通过，动态依赖仅 libc；7→8、9→10 |
+| 临时安装 | ELF 与 Debug 一致；入口、会话、编辑与队列四组 PTY 通过 |
+| 独立头文件／文档 | 18 个头 GCC 和 Clang 严格 C99；Doxygen 零警告，链接、围栏及范围审计通过 |
+
+构建、CTest、安装及审计记录见同目录 `*-final-{build,test}.log`、`installed-*.log`、`audit.log`、`verification.json`。**本轮零真实模型请求**，未登录、刷新或动用旧实验额度，之前的模型结果不适用于这版 ELF。
+
+### 27.3 未通过项
+
+- 真实 tmux 3.2a 中，Debug 和 ASan+UBSan 均看到草稿阻止派发，清空后第 3 回合读回刚写入的 `TMUX_WRITE`。两次退出均未在原 8 秒期限内获得子进程状态，`/proc` 显示 `Z`、退出码 0，仍判失败。证据含 ELF 哈希与实际画面，见 `tmux-{debug,sanitize}.{json,log,exit}`；第 26 节的独立复现也不能代替本轮退出验收。
+- TSan 重建后运行 `tui`、`tui_queue` 均报 `FATAL: ThreadSanitizer: unexpected memory mapping`，见 `tsan-final-test.log`。未换用 suppression 或更改 ASLR，不声称动态竞态检查通过。人工终端体验仍待执行，不宣称整体 production-ready。
+
+## 28. 真实模型修复与两次排队追问
+
+**本次验收通过。** 第 27 节的 Debug 二进制重新构建后与临时安装版一致，离线 `ctest --test-dir build-vt-debug --output-on-failure` 再次通过 27/27。固定 ELF 的 SHA-256 为 `81524dcdeb4da35f2d5098ab22a521bb46d31542b76a45a9328577d27c056ef0`。本次没有改产品代码、预算或默认测试。
+
+用户单独授权 Codex `gpt-6-astra`，只发送新临时 C99 工程、任务及相关观察，不发送本仓库。仅使用 mu 自有凭证，不登录、刷新、自动重试或替换模型。工作台从临时工程目录启动，使用独立设置目录和外部参数 `--requests 12 --steps 32 --command-timeout-ms 10000`。PTY supervisor 只采集公开界面并传递审阅后的键盘输入，不调模型、工具或自动批准。
+
+### 28.1 同一会话的三个回合
+
+首个任务提交后，立即用两条 `/queue add` 安排追问并保留 `REVIEW_DRAFT`。界面显示 `Q2/4 held-draft`，只有一条已提交 USER。首回合结束后切换 compact、full、raw 审阅观察，队列仍被草稿阻止。此后**只按 Ctrl-U** 清空草稿，未另按 Enter、未执行 `/new`，两个后续回合先后启动。
+
+| 回合 | 应用层模型请求 | 实际行为与核对结果 |
+| --- | ---: | --- |
+| 1：修复 | 7 | 读取源码、测试和 Makefile。`make check` 退出 2，`bridge`、`negative`、`suffix` 失败。仅将 `streak.c` 的 `values[i] > threshold` 改为 `values[i] >= threshold`。模型再次执行 `make check` 退出 0，准确总结 6 个用例通过。 |
+| 2：第一次自动追问 | 1 | 未调用工具。准确引用初测 `FAIL bridge: got=2 expected=3`、`WITNESS_1797046054_405` 和退出码 2，按要求返回随机标签 `QUEUE_d55693e9744c0b2c`。 |
+| 3：第二次自动追问 | 1 | 未调用工具。提示中不再提供该标签，模型仍完整复述，正确引用复测 `WITNESS_1797046078_843`、退出码 0 和 `PROJECT CHECK PASS (6 cases)`；说明等于阈值也计入连续段，追问没有运行新测试。 |
+
+初测、编辑、复测分别审阅完整参数并批准 `1:8`、`1:10`、`1:12`，三个挑战均不同。命令均为 `argv=["make","check"]`、`cwd="."`，无截断、超时、取消或不完整输出；编辑报告已应用、持久化确认、无清理待办。核对的是各回合 assistant 正文，不是输入回显或工具观察。六个不同的带动作决策加三次最终回答，合计 **9/12**；剩余 3 次不使用、不滚存。不是物理 HTTP 抓包或费用计量。
+
+### 28.2 独立核验和边界
+
+- 工作区外的固定 oracle 在原实现上先失败。对实际修复后的源码，枚举长度 0–8、元素与阈值均取 `-1, 0, 1` 的组合，采用独立区间枚举核对。GCC、Clang 14、ASan+UBSan 各 **29,523/29,523**。规则、测试、Makefile 哈希未变，唯一源码差异是增加 `=`，额外文件只有 `check_streak`。离线演练和对照实现不计入模型结果。
+- Ctrl-P 回忆第三条任务，Ctrl-N 恢复草稿，没有第四次提交。`/quit` 退出 0，termios、fd flags、粘贴和备用屏幕模式恢复，子进程已回收。结束于 2026-12-12 03:28:37 UTC，85.604 秒含审阅等待，不作为性能数据。
+- 外部核验脚本初次错误假设 full 视图能同时容纳所有观察和待办。实际展开后 142 行正文已用完。修正为核对该屏的六对提议／观察、末行、状态和草稿，另逐字核对前后 compact、raw 屏的两条待办。原日志保留，复核同一份记录，没有再次调用模型。
+- 本地工件根目录 `/tmp/mu-t4-live-g5w1c07_/`，含事前计划 `acceptance.md`、`supervisor.py`、`verify.py`。`evidence/` 下保留 `initial.json`、`prompts.json`、`conversation/{terminal.raw,screens.txt,commands.jsonl,turn-1.json,turn-2.json,turn-3.json,result.json}`、`oracle.c`、`oracle-*.log`、`verification.log`、`verification-2.log` 与 `verification.json`。未记录凭证或模型私有推理。
+
+本次仅验证指定模型、二进制和工程的真实闭环。普通 PTY 退出成功不能替代第 27 节未通过的 tmux 退出回收、动态竞态检查或人工终端体验。
+
+## 29. 工作台视觉改版
+
+目标和参考依据见 [TUI 第 14 节](tui.md#14-工作台视觉层次与验收标准)。以第 28 节结束时的 132 文件和固定 Debug 二进制为基线。比较 Pi Coding Agent 1.10.0 和 Codex rust-v0.177.3 的排版实现及窄屏、队列和审批快照后，保留现有有界 VT、应用与 Host，分离页面投影、角色样式和编辑输入。未改模型、授权策略、产品预算或 Agent 执行路径，没有增加运行依赖。
+
+### 29.1 画面对照与回归
+
+- 同一目录、同一 80×24 PTY 场景，启动时正文非空行 **15 → 9**，完整显示设置和下一步；读 `main.c` 后 **12 → 7**，原文、范围、结果及工具数据可检查。写入审阅时参数和挑战各从两份变为一份，上一轮读取仍可见。Enter 默认拒绝，未创建目标文件。采集的是离线 demo 和无配置入口，不是模型问答。
+- 旧版在 `tui_layout` 首屏断言先失败。改版初稿还暴露了窄屏长状态覆盖 `Q1/4 held-draft`、raw 模式审批重复输出完整参数；分别用独立状态留位及当前动作关联修复。测试重建实际 VT 网格，不把屏幕滚动、分片或 SGR 当作内容丢失。取消同时检查可读信号及 raw 中的 `cancelled` 字段；full/raw 继续核对跨回合关联。保留原背压、期限、恢复与副作用断言。
+- 新增投影测试用合成记录覆盖路径、模型或工具文本中的 ESC、伪造角色、非法输入与分配失败、非 demo 的相同回答不折叠、审批参数先于挑战。原始记录不被视图改写。
+
+### 29.2 验证与限制
+
+`cmake --build build-vt-NAME -j4`，`ctest --test-dir build-vt-NAME -j3 --output-on-failure`，检查器开启泄漏检查及 UBSan 遇错停止。全七服务＋TUI 的 GCC Debug、Release、ASan+UBSan 和 Clang 14 各 **28/28**；仅 TUI 检查器 **21/21**，全服务无 TUI **16/16**，默认、仅内核、工具、仅认证分别 **2/2、1/1、6/6、4/4**。最小 TUI 构建和 help 正常，动态库仅 libc；临时安装与 Debug ELF 一致，入口、会话、编辑、队列、布局五组 PTY 全部通过，布局测试连续 5 次通过。19 个头文件由 GCC 和 Clang 独立严格 C99 编译通过，Doxygen 未报告警告，90 个本地链接和锚点检查通过。
+
+- 新 Debug ELF SHA-256 `130aa8628b6e2272a586ceea49055e120e479d98c29848429f55d662e3794540`。本次 **0 次真实模型请求**，不把第 28 节的证据转记为改版后二进制的验收。
+- 可选 `tests/tui_tmux.py` 在 tmux 3.2a 的 Debug 和 ASan+UBSan 都完成编辑、读取、回忆、展开、审批、resize、写入及排队读回；两次均未在原 8 秒内得到子进程退出状态，`/proc` 显示 Z、退出码 0。退出回收仍未通过；未重跑 TSan，未做人工终端体验。
+- 本地证据 `/tmp/mu-redesign-wkrfvqs2/`：`before.json`、`research/`、`*-before.raw`、`*-after.raw`、`capture.log`、`layout-red.log`、`narrow-red.log`、`wide-red.log`、`*-final-{build,test}.log`、`repeat.log`、`installed-*.log`、`tmux-*.{json,log}`。审批原始记录不入库。
+
+## 30. 斜杠命令菜单
+
+第 29 节二进制输入 `/` 仅留下草稿，旧 Tab 没有可供选择的列表。按 [TUI 第 15 节](tui.md#15-斜杠命令选择) 将旧补全表改为带说明的静态候选表。UI 过滤 12 个一级命令和 14 个子命令，VT 在输入区上方显示带高亮和序号的窗口，不改正文滚动位置。Tab 及部分命令的 Enter 只填入，菜单打开时 Esc 先关菜单，Ctrl-C 保留直接取消路径。没有新增命令执行分支、模型请求或依赖。
+
+- `tests/tui_menu.py` 在旧版先复现缺失列表，初稿另复现 `/queue add ` 已完成仍保留候选，修复后连续 5 次通过。覆盖上下循环、前缀筛选、子命令、Tab 和 Enter 不隐式执行或授权、Esc 保留草稿、普通文本和多行、粘贴、审批隔离、运行中取消、无色 40×10 与 resize。
+- 沿用第 29 节构建和测试命令。全服务＋TUI 的 Debug、Release、ASan+UBSan、Clang 14 各 **29/29**，仅 TUI 检查器 **22/22**，全服务无 TUI **16/16**，默认、内核、工具、认证为 **2/2、1/1、6/6、4/4**。临时安装与 Debug 一致，六组 PTY 通过；19 个头文件独立严格 C99 GCC／Clang、Doxygen 通过。
+- 证据 `/tmp/mu-slash-qs7r_t6o/` 下 `before.json`、`menu-red.log`、`arguments-red.log`、`repeat.log`、`*-test.log`、`installed-*.log` 和 `slash.raw`、`model.raw`、`tools.raw`。本轮为离线界面验收，未重跑真实模型、人工终端、tmux 或 TSan。
+
+## 31. 工作台内的 Codex 登录
+
+按 [TUI 第 16 节](tui.md#16-工作台内的-codex-登录)，`/login` 不再要求退出工作台。方式选择与认证分开，选择器不接收草稿或粘贴；只有没有会话持有者时才可在同一备用屏幕确认 Device code 或 Browser。`app/cli.c` 复用原认证和凭证文件操作；`app/tui/terminal.c` 临时交出无回显的行输入，返回时清除残留并重绘。键盘 Ctrl-C 取消登录，显式进程信号仍终止应用。没有新增 OAuth 实现、Host 路径、依赖或请求预算。
+
+- 冻结第 30 节的 136 文件和旧 Debug ELF。`tests/tui_login.py` 在旧版只看到说明，缺少可选方式。初稿又复现 40×10 备用屏幕会滚掉浏览器 URL 开头：本机生成的链接长 427 个字符。POSIX 认证现按实际提示和窗口检查，不用固定 URL 长度；过小时不输出残缺链接，明确提示扩大窗口或选设备码。
+- 正式程序在隔离 HOME 的 PTY 验证选择、Esc、demo 和不可用服务；确认认证仅使用测试链接程序。`tests/tui_login_fixture.c` 替换认证及推理 HTTP，模拟回调端口占用，保留实际设备码轮询、浏览器手动回调与 state 校验、存储、终端及 Host。两种登录均保存合成凭证；同一进程明确选择模型、允许读取、提交任务后，假传输核对新凭证并返回回答。覆盖旧输入、粘贴、无回显、取消后原文件不变、文件权限异常、进程信号、会话锁定及终端模式切换故障。回环接收仍由 `auth_posix` 单独离线测试。
+- 沿用第 29 节构建和测试命令。全服务＋TUI 的 GCC Debug、Release、ASan+UBSan、Clang 14 各 **30/30**；TUI＋仅认证 **25/25**，仅 TUI 检查器 **22/22**，全服务无 TUI **16/16**；默认、仅内核、工具、仅认证分别 **2/2、1/1、6/6、4/4**。最小 TUI 仅依赖 libc。登录测试连续 5 次通过；临时安装与 Debug 一致，七组 PTY 通过。
+- 本次证据目录 `/tmp/mu-tui-login-wafdxwwz/`，含 `red.log`、`window-red.log`、`repeat.log`、`*-test.log` 和 `installed-*.log`。Debug SHA-256 `281e8882df896886f54cf82aa50795c71a834fa8398b1bb01940fed9113b2876`。未进行真实账号登录、刷新或模型调用，未复测人工终端、tmux 或 TSan。
+
+## 32. 模型与思考档位选择
+
+按 [TUI 第 17 节](tui.md#17-模型与思考档位选择)，用 `/model` 浏览已编译服务的本地型号建议，选择型号后再选其支持的原生档位；`/thinking` 单独调整。`app/tui/picker` 只保存候选，最终确认才由 setup 一次应用，已有会话仍须先 `/new`。`app/catalog` 是界面、设置和装配共用的档位校验依据。Codex 支持可选的 `reasoning.effort`，DeepSeek 沿用 `reasoning_effort`，默认都省略。未增加模型发现请求、依赖或预算。
+
+- 第 31 节的旧 Debug 只能显示提供方和手填说明。`tests/tui_models.py` 先复现缺少型号候选，后续补测多服务标签、127 字节自定义 ID 挤掉其他型号说明的问题。还验证了当前项和高亮、Esc 与 Ctrl-C、粘贴、40×10 无色布局、resize、切换服务撤销读取许可、显式保存与命令行覆盖。一次 PTY 读取只到新标题，旧正文尚未重绘；测试改为等待对应页脚再检查各档，没有延长期限。
+- `tui_login` 用合成凭证走真实选择器、明确许可与提交，假传输验证所选 `gpt-6.3-astra` 和嵌套的 `high`，完成后模型和档位均锁定。`codex` 检查默认省略、`xhigh` 跨工具反馈请求保持及参数边界，CLI 拒绝未支持的组合。离线结果不证明真实账号的模型权限或档位兼容性。
+- 沿用第 29 节构建和测试命令。全服务＋TUI 的 GCC Debug、Release、ASan+UBSan、Clang 14 各 **31/31**。TUI 分别只启用 Codex、DeepSeek、认证为 **30/30、27/27、25/25**；仅 TUI 检查器 **22/22**，全服务无 TUI **16/16**，默认、内核、工具、仅认证为 **2/2、1/1、6/6、4/4**。`tui_models`、`tui_entry`、`tui_login` 各连续 5 次通过；临时安装与最终 Debug 一致，八组 PTY 通过。24 个头文件独立严格 C99 GCC／Clang 通过。
+- `doxygen docs/Doxyfile` 在第 31 节备份和本轮均检出原有五个 Host 会话接口缺少参数文档。补齐配置借用和生命周期的 `@param`，不改声明或 Host 实现，并将目录接口纳入检查。仓库严格入口及 TUI 专项 Doxygen 均通过。
+- 本地证据 `/tmp/mu-tui-model-joavkuha/`，含 `picker-red.log`、`tabs-red.log`、`long-red.log`、`frame-debug.log`、`*-test.log`、`repeat-final.log`、`installed-*.log`、`models.raw`、`thinking.raw`。最终 Debug SHA-256 `ba6ec3e19d83f6888f28e73c0e48d93ec0b0f64bc73a0a4473f7e46640ecb7ea`。本阶段无真实账号操作或模型请求，未复测人工终端、tmux 或 TSan。
+
+## 33. 工作台默认审批与 token 用量
+
+按 [TUI 第 18 节](tui.md#18-常驻用量与交互权限默认值)，TUI 默认开启写入和执行的逐次询问，不预先授权。`mu run` 保持原默认值。顶栏优先保留模型和思考档位，输入框下边线显示最近上下文、预计剩余和会话累计输入／输出，不增加固定行。计数经四种模型协议、Host 决策提交、worker 镜像到达页面，不改内核或限额。
+
+- 第 32 节的 Debug 首先复现默认未启用和无计数。另复现 40 列时长型号挤掉档位，修正后 127 字节自定义 ID 也保留完整档位。逐项关闭时验证拒绝，两项都关闭时 Host 只注册读工具，demo 提议写入得到 `invalid tool or arguments`，不应期待权限拒绝；两条路径均无审批或写入。
+- `models` 验证四种协议、缓存与思考口径、缺失或无效用量。`tui_interaction` 覆盖 pending 排除、溢出、累计缺口和 36 列缩写上界。`tui_login` 合成两次输入／输出 1200／50、2500／80，实际 PTY 显示最近 2580、预计剩余 269420、累计 3700／130，验证 `/clear`、`/status`、`/new` 和 resize。
+- 沿用第 29 节命令。Clang 对测试中跨行拼接的 Gemini 字符串报错，明确括号后复测。全服务＋TUI 的 GCC Debug、Release、ASan+UBSan、Clang 14 各 **31/31**；仅 Codex、DeepSeek、认证加 TUI 各 **30/30、27/27、25/25**；TUI-only 检查器 **22/22**，全服务无 TUI **16/16**，默认、内核、工具、仅认证各 **2/2、1/1、6/6、4/4**。六项回归各连续 5 次、临时安装八组 PTY、25 个头独立 C99 和两组严格 Doxygen 通过。
+- 本地证据 `/tmp/mu-tui-usage-ddv17bmz/`，含 `defaults-red.log`、`tokens-red.log`、`narrow-red.log`、`permissions-review.log`、`matrix-1/`、`*-test.log` 和 `usage.raw`。Debug SHA-256 `c7ff67c9289bca66c496908746c386dff0faaeefa91c0bdb53aa5f7d71cad952`。无真实认证或模型请求，未复测人工终端、tmux 或 TSan。
+
+## 34. 交互模式默认允许读取和发送
+
+TUI 首次选型后即可提交，包括从默认标签切到其他服务首次选择。已有型号改用另一提供方仍撤销读取／发送，手动关闭的权限不因选型或 `/new` 恢复。写入和执行继续逐次审批，`mu run` 仍必须显式 `--allow-read`。见 [TUI 第 18 节](tui.md#18-常驻用量与交互权限默认值)。
+
+- 旧版合成登录后直接提交复现 `Read/send not allowed`。新版同一流程直接完成两轮；`tui_entry` 用 inotify 核对启动和撤销后均不读规则，提交才读，另测恢复只读、默认逐次审批与设置不保存权限。40 列选型后已能发送，测试改为等待实际 `Enter send` 页脚而不是旧引导提示。
+- 全服务＋TUI 的 GCC Debug、Release、ASan+UBSan、Clang 14 各 **31/31**；仅 DeepSeek＋TUI **27/27**、TUI-only 检查器 **22/22**、全服务无 TUI **16/16**。`tui_entry`、`tui_models`、`tui_login` 各连续 5 次通过，临时安装四组 PTY、25 个独立头与两组严格 Doxygen 通过。证据 `/tmp/mu-tui-access-wj1n8lss/`。无真实认证或模型请求。
+
+## 35. TUI 与单任务 Memory 集成
+
+[PR #2](https://github.com/husleng24/mu-harness/pull/2) 合并 `796d6aa` 与包含 Memory 的 `a24ca87`。`app/conversation.{c,h}` 接替第 25 节的交互会话模块，保留 `app/session.c` 与 `include/mu_session.h` 的单任务协调接口。CLI 和工作台共用 `app/task.c` 与 Host 驱动；`mu run` 要求显式请求上限，只有 TUI 初始化会话默认值。单任务日志不能标识多轮请求，工作台不隐式归档、压缩或召回。详见[设计第 9.8 节](design.md#98-memory-扩展边界)。
+
+- 新增同时启用提交观察与日志的测试，覆盖工具拒绝、通道故障、首错保留和不重复执行。新跨 Run 错配用例在 `memory`、`projection` 均先失败：重建路径只校验局部请求号。完整组检查加入 `run_id` 后，四种协议均在发请求前拒绝错配；初始失败和复测见 `/tmp/mu-pr-tui-1QX2k8Q4/correlation-{red,green}.log`。
+- 在七服务、`MU_BUILD_TUI=ON`、`MU_BUILD_STORE=ON` 的组合下运行 `cmake --build` 和 `ctest --output-on-failure`，GCC Debug、Release、ASan+UBSan（含泄漏检查）、Clang 14 Debug 各 **46/46**。同一组合关闭 Store 为 **36/36**，关闭 TUI 为 **31/31**。TUI-only 检查器 **26/26**，认证＋TUI **29/29**，DeepSeek＋TUI **32/32**；默认、仅内核、工具、Memory、Store 分别 **4/4、1/1、13/13、5/5、15/15**。
+- 11 项重点回归各连续 5 次通过。临时安装与 Debug 字节一致，入口、选型、合成登录、队列四组 PTY 通过；34 个头由 GCC 和 Clang 14 独立按严格 C99 检查，两个 Doxygen 检查无警告。构建和测试记录位于上述目录的 `matrix.sh` 与 `*-matrix-*.log`。未使用真实模型或认证，未复测人工终端、实际 tmux 回收或 TSan。

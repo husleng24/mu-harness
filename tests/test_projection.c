@@ -124,7 +124,7 @@ static mu_model_adapter_t model(fixture_t *f)
 {
     (void)post;
 #ifdef MU_WITH_CODEX
-    if (f->protocol == 0) { f->codex = (mu_codex_config_t){"model", "POLICY_ONLY", f, post}; return mu_codex_model(&f->codex); }
+    if (f->protocol == 0) { f->codex = (mu_codex_config_t){"model", "POLICY_ONLY", f, post, NULL}; return mu_codex_model(&f->codex); }
 #endif
 #ifdef MU_WITH_ANTHROPIC
     if (f->protocol == 1) { f->anthropic = (mu_anthropic_config_t){"model", "POLICY_ONLY", 4096, f, post}; return mu_anthropic_model(&f->anthropic); }
@@ -167,6 +167,9 @@ static void test(int protocol)
     input.generation = 1; input.source_revision = 5;
     out = prepare(&a, state, &input, 3); CHECK(out.decision.kind == MU_DECISION_FAILURE && f.posts == posts); a.discard(state);
     input.source_revision = 4;
+    records[3].run_id = 1;
+    out = prepare(&a, state, &input, 3); CHECK(out.decision.kind == MU_DECISION_FAILURE && f.posts == posts); a.discard(state);
+    records[3].run_id = 0;
     {
         size_t capacity = MU_CODEX_JSON_CAP + 1u;
         unsigned char *large = malloc(capacity);

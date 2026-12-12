@@ -22,6 +22,7 @@
 
 typedef struct {
     const char *response;
+    const char *effort;
     long status;
     mu_http_result_t io;
     size_t calls, authorizations, outputs;
@@ -54,6 +55,9 @@ static mu_http_result_t post(void *context, const char *body, const mu_cancel_t 
     CHECK(mu_json_read(&json, body, strlen(body), MU_CODEX_JSON_CAP));
     root = yyjson_doc_get_root(json.doc);
     CHECK(yyjson_equals_str(yyjson_obj_get(root, "model"), "test-model"));
+    CHECK(yyjson_obj_get(root, "reasoning_effort") == NULL);
+    if (f->effort) CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_obj_get(root, "reasoning"), "effort"), f->effort));
+    else CHECK(yyjson_obj_get(root, "reasoning") == NULL);
     CHECK(yyjson_is_false(yyjson_obj_get(root, "store")) && yyjson_is_true(yyjson_obj_get(root, "stream")));
     CHECK(yyjson_is_false(yyjson_obj_get(root, "parallel_tool_calls")));
     CHECK(yyjson_equals_str(yyjson_arr_get(yyjson_obj_get(root, "include"), 0), "reasoning.encrypted_content"));
@@ -114,10 +118,13 @@ static fixture_t fixture(const char *response)
 }
 static void run(fixture_t *f, const char *workspace, size_t steps, size_t actions, run_t *r)
 {
-    mu_codex_config_t model_config = {"test-model", "Read facts before answering", f, post};
+    mu_codex_config_t model_config = {"test-model", "Read facts before answering", f, post, f->effort};
     mu_model_adapter_t model = mu_codex_model(&model_config);
     mu_tool_adapter_t tool = mu_read_file_tools(workspace);
-    mu_host_config_t config = {{steps, actions, MU_CODEX_OUTPUT_CAP}, {cancelled, f}, authorize, f, NULL};
+    mu_host_config_t config = {
+        .kernel = {steps, actions, MU_CODEX_OUTPUT_CAP}, .cancel = {cancelled, f},
+        .authorize = authorize, .authorization_context = f
+    };
     mu_host_storage_t storage = {r->kernel, sizeof(r->kernel), r->records, 128, r->bytes, sizeof(r->bytes)};
     CHECK(mu_host_run(&config, &model, &tool, &storage, bytes("Read f and add one"), &r->result) == MU_OK);
     CHECK(r->result.kind == MU_HOST_KERNEL_FINISH && r->result.has_finish);
@@ -132,6 +139,7 @@ static void test_feedback(const char *workspace, const char *file, run_t *r)
         int fd = open(file, O_WRONLY | O_CREAT | O_TRUNC, 0600);
         CHECK(fd >= 0 && write(fd, values[i], 1) == 1 && close(fd) == 0);
         f = fixture(STREAM); f.feedback = 1;
+        if (i == 1) f.effort = "xhigh";
         run(&f, workspace, 3, 8, r);
         CHECK(r->result.finish == MU_COMPLETED && f.calls == 2 && f.authorizations == 1 && f.outputs == 1);
         CHECK(r->records[2].kind == MU_RECORD_ACTION && r->records[2].request_id == 1 && r->records[2].data.action.id == 1);
@@ -258,6 +266,24 @@ static void test_capacities(const char *workspace, run_t *r)
     CHECK(r->result.finish == MU_MODEL_FAILURE && f.calls == 1 && f.authorizations == 0);
     free(wire);
 }
+static void test_effort(void)
+{
+    char level[129];
+    const char *bad[] = {"", "High", "a b", "a\n", level};
+    mu_codex_config_t config = {"test-model", "policy", NULL, post, NULL};
+    mu_model_adapter_t model = mu_codex_model(&config);
+    void *state;
+    size_t i;
+    memset(level, 'x', sizeof(level) - 1); level[sizeof(level) - 1] = 0;
+    for (i = 0; i < sizeof(bad) / sizeof(*bad); ++i) {
+        config.reasoning_effort = bad[i];
+        state = &config;
+        CHECK(model.open(model.configuration, &state) != 0 && state == NULL);
+    }
+    level[127] = 0;
+    CHECK(model.open(model.configuration, &state) == 0 && state != NULL);
+    CHECK(model.close(state) == 0);
+}
 static void test_no_network_guards(void)
 {
     mu_codex_http_t transport = {NULL, {0, 0, 1000, 0}};
@@ -285,6 +311,7 @@ int main(void)
     test_feedback(workspace, file, r);
     test_protocol(workspace, r);
     test_capacities(workspace, r);
+    test_effort();
     test_no_network_guards();
     CHECK(unlink(file) == 0 && rmdir(workspace) == 0);
     free(r);

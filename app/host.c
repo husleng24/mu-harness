@@ -14,6 +14,7 @@ typedef struct {
     size_t bytes;
     size_t staged_records;
     size_t staged_bytes;
+    size_t run_id;
 } history_t;
 
 /* Only the model boundary can escape the driver. Requests and ownership survive
@@ -25,6 +26,7 @@ typedef struct {
     const mu_model_adapter_t *model;
     const mu_tool_adapter_t *tools;
     history_t history;
+    mu_host_session_t *session;
     mu_host_result_t result;
     mu_request_t request;
     void *model_state;
@@ -74,6 +76,7 @@ static mu_record_t *new_record(history_t *history, mu_record_kind_t kind, size_t
     *record = (mu_record_t){0};
     record->kind = kind;
     record->request_id = id;
+    record->run_id = history->run_id;
     return record;
 }
 
@@ -87,12 +90,13 @@ static mu_context_t pending(const history_t *history)
     return view;
 }
 
-static void publish(history_t *history)
+static void fail(mu_host_result_t *result, mu_host_error_t error, mu_result_t kernel_error)
 {
-    history->records += history->staged_records;
-    history->bytes += history->staged_bytes;
-    history->staged_records = 0;
-    history->staged_bytes = 0;
+    result->kind = MU_HOST_FAILURE;
+    if (result->error == MU_HOST_NO_ERROR) {
+        result->error = error;
+        result->kernel_error = kernel_error;
+    }
 }
 
 static int stage_model(history_t *history, const mu_model_adapter_t *adapter,
@@ -111,6 +115,7 @@ static int stage_model(history_t *history, const mu_model_adapter_t *adapter,
     record = new_record(history, MU_RECORD_DECISION, output->request_id);
     record->data.decision.kind = output->decision.kind;
     record->data.decision.text = copy_span(history, output->text);
+    record->data.decision.usage = output->usage;
     for (i = 0; i < count; ++i) {
         record = new_record(history, MU_RECORD_ACTION, output->request_id);
         record->data.action.id = output->decision.actions[i].id;
@@ -156,15 +161,6 @@ static int registered(const mu_tool_adapter_t *tools, mu_bytes_t name)
     return 0;
 }
 
-static void fail(mu_host_result_t *result, mu_host_error_t error, mu_result_t kernel_error)
-{
-    result->kind = MU_HOST_FAILURE;
-    if (result->error == MU_HOST_NO_ERROR) {
-        result->error = error;
-        result->kernel_error = kernel_error;
-    }
-}
-
 static mu_result_t validate_inputs(const mu_host_config_t *config,
                                   const mu_model_adapter_t *model,
                                   const mu_tool_adapter_t *tools,
@@ -174,7 +170,8 @@ static mu_result_t validate_inputs(const mu_host_config_t *config,
     size_t i;
     if (config == NULL || model == NULL || tools == NULL || storage == NULL)
         return MU_INVALID_ARGUMENT;
-    if (!span_valid(task) || storage->kernel == NULL ||
+    if ((config->authorize != NULL && config->authorize_request != NULL) ||
+        !span_valid(task) || storage->kernel == NULL ||
         (storage->record_capacity != 0 && storage->records == NULL) ||
         (storage->byte_capacity != 0 && storage->bytes == NULL) ||
         (config->journal && !config->journal->write) ||
@@ -237,9 +234,21 @@ static int publish_delta(const host_state_t *host, history_t *h, mu_host_result_
 {
     size_t first = h->records;
     mu_context_t delta = pending(h);
-    publish(h);
+    const mu_host_config_t *config = host->config;
+    h->records += h->staged_records;
+    h->bytes += h->staged_bytes;
+    h->staged_records = 0;
+    h->staged_bytes = 0;
     out->pending = pending(h);
-    return journal(host, out, MU_JOURNAL_PUBLISHED, NULL, first, delta);
+    /* Neither sink can undo acceptance. Attempt both before archival can move
+     * the delta; retain the first failure and never schedule more work on it. */
+    (void)journal(host, out, MU_JOURNAL_PUBLISHED, NULL, first, delta);
+    if (config->observe && config->observe(config->observer_context, &delta) != 0 &&
+        out->error == MU_HOST_NO_ERROR) {
+        out->stage = MU_HOST_STAGE_OBSERVER;
+        fail(out, MU_HOST_OBSERVER, MU_OK);
+    }
+    return out->error == MU_HOST_NO_ERROR;
 }
 
 /* Payloads were appended in record/field order. Moving left in the same order
@@ -291,7 +300,8 @@ static void initialize_run(host_state_t *host, mu_bytes_t task)
     if (rc != MU_OK) { fail(out, MU_HOST_KERNEL_REJECTED, rc); return; }
     if (!publish_delta(host, history, out)) return;
     out->stage = MU_HOST_STAGE_MODEL;
-    if (host->model->open(host->model->configuration, &host->model_state) != 0 || host->model_state == NULL) {
+    if (!host->model_state &&
+        (host->model->open(host->model->configuration, &host->model_state) != 0 || !host->model_state)) {
         fail(out, MU_HOST_INITIALIZATION, MU_OK); return;
     }
     out->stage = MU_HOST_STAGE_TOOL;
@@ -311,7 +321,15 @@ static void finish_run(host_state_t *host, int model_prepared)
         out->unclosed_tool = host->tool_state;
         fail(out, MU_HOST_CLEANUP, MU_OK);
     }
-    if (host->model_state != NULL && host->model->close(host->model_state) != 0) {
+    if (host->session) {
+        /* Retain the native state even on failure, then only allow cleanup.
+         * Reopening a model would lose private calls and reasoning history. */
+        mu_host_session_t *session = host->session;
+        session->private_state = host->model_state;
+        session->private_records = host->history.records;
+        session->private_bytes = host->history.bytes;
+        session->private_ready = out->error == MU_HOST_NO_ERROR && out->has_finish && out->finish == MU_COMPLETED;
+    } else if (host->model_state != NULL && host->model->close(host->model_state) != 0) {
         out->unclosed_model = host->model_state;
         fail(out, MU_HOST_CLEANUP, MU_OK);
     }
@@ -490,23 +508,36 @@ static void drive_run(host_state_t *host, mu_host_event_t *progress)
             if (!registered(tools, action->name) || tools->validate(tool_state, action) != 0) {
                 output.output.data = invalid;
                 output.output.size = sizeof(invalid) - 1;
-            } else if (config->authorize == NULL ||
-                       !config->authorize(config->authorization_context, action)) {
-                output.status = MU_ACTION_DENIED;
-                output.output.data = denied;
-                output.output.size = sizeof(denied) - 1;
             } else {
+                mu_host_authorization_t approval = MU_HOST_AUTH_DENY;
+                if (config->authorize_request != NULL)
+                    approval = config->authorize_request(config->authorization_context, &request);
+                else if (config->authorize != NULL && config->authorize(config->authorization_context, action))
+                    approval = MU_HOST_AUTH_ALLOW;
+                /* A broken approval channel is a host fault, even if it also
+                 * requested cancellation to interrupt external work. */
+                if (approval != MU_HOST_AUTH_ALLOW && approval != MU_HOST_AUTH_DENY) {
+                    out.stage = MU_HOST_STAGE_AUTHORIZATION;
+                    fail(&out, MU_HOST_AUTHORIZATION, MU_OK);
+                    break;
+                }
                 if (cancelled(&config->cancel)) {
                     rc = cancel_kernel(storage);
                     if (rc == MU_OK) continue;
                     fail(&out, MU_HOST_KERNEL_REJECTED, rc);
                     break;
                 }
-                if (!journal(host, &out, MU_JOURNAL_ATTEMPT, &request, history.records, pending(&history))) break;
-                if (config->journal && cancelled(&config->cancel)) continue;
-                out.tool_executed = 1;
-                output.request_id = 0;
-                callback_rc = tools->execute(tool_state, &request, &config->cancel, &output);
+                if (approval == MU_HOST_AUTH_DENY) {
+                    output.status = MU_ACTION_DENIED;
+                    output.output.data = denied;
+                    output.output.size = sizeof(denied) - 1;
+                } else {
+                    if (!journal(host, &out, MU_JOURNAL_ATTEMPT, &request, history.records, pending(&history))) break;
+                    if (config->journal && cancelled(&config->cancel)) continue;
+                    out.tool_executed = 1;
+                    output.request_id = 0;
+                    callback_rc = tools->execute(tool_state, &request, &config->cancel, &output);
+                }
             }
             if (callback_rc != 0 || !span_valid(output.output) ||
                 output.output.size > (out.tool_executed ? tools->max_output_bytes : tool_reservation) ||
@@ -651,11 +682,9 @@ mu_result_t mu_host_abort(void *state, size_t state_size, mu_host_result_t *resu
     return MU_OK;
 }
 
-mu_result_t mu_host_run(const mu_host_config_t *config,
-                        const mu_model_adapter_t *model,
-                        const mu_tool_adapter_t *tools,
-                        const mu_host_storage_t *storage,
-                        mu_bytes_t task, mu_host_result_t *result)
+static mu_result_t run(const mu_host_config_t *config, const mu_model_adapter_t *model,
+                       const mu_tool_adapter_t *tools, const mu_host_storage_t *storage,
+                       mu_bytes_t task, mu_host_result_t *result, mu_host_session_t *session)
 {
     host_state_t host;
     mu_host_event_t progress = {0};
@@ -663,7 +692,16 @@ mu_result_t mu_host_run(const mu_host_config_t *config,
     if (result == NULL) return MU_INVALID_ARGUMENT;
     rc = validate_inputs(config, model, tools, storage, task);
     if (rc != MU_OK) return rc;
+    if (session && config->journal) return MU_INVALID_ARGUMENT;
     configure_run(&host, config, model, tools, storage);
+    if (session) {
+        host.session = session;
+        host.history.records = session->private_records;
+        host.history.bytes = session->private_bytes;
+        host.history.run_id = ++session->private_run;
+        host.model_state = session->private_state;
+        session->private_ready = 0;
+    }
     initialize_run(&host, task);
     /* The convenience API automatically accepts identity boundaries. Model and
      * tool execution, cancellation and cleanup stay in the same shared engine.
@@ -673,4 +711,47 @@ mu_result_t mu_host_run(const mu_host_config_t *config,
     } while (progress.kind == MU_HOST_MODEL_BOUNDARY);
     *result = progress.data.result;
     return MU_OK;
+}
+
+mu_result_t mu_host_run(const mu_host_config_t *config, const mu_model_adapter_t *model,
+    const mu_tool_adapter_t *tools, const mu_host_storage_t *storage, mu_bytes_t task, mu_host_result_t *result)
+{
+    return run(config, model, tools, storage, task, result, NULL);
+}
+mu_result_t mu_host_session_init(mu_host_session_t *s, const mu_model_adapter_t *model,
+    const mu_host_storage_t *storage)
+{
+    if (s == NULL || model == NULL || storage == NULL) return MU_INVALID_ARGUMENT;
+    if (s->private_initialized) return MU_INVALID_STATE;
+    *s = (mu_host_session_t){0};
+    s->private_model = *model; s->private_storage = *storage;
+    s->private_initialized = s->private_ready = 1;
+    return MU_OK;
+}
+mu_result_t mu_host_session_run(mu_host_session_t *s, const mu_host_config_t *config,
+    const mu_tool_adapter_t *tools, mu_bytes_t task, mu_host_result_t *result)
+{
+    if (s == NULL) return MU_INVALID_ARGUMENT;
+    if (!mu_host_session_ready(s)) return MU_INVALID_STATE;
+    return run(config, &s->private_model, tools, &s->private_storage, task, result, s);
+}
+int mu_host_session_ready(const mu_host_session_t *s)
+{
+    return s != NULL && s->private_initialized && s->private_ready && s->private_run != (size_t)-1;
+}
+mu_context_t mu_host_session_context(const mu_host_session_t *s)
+{
+    mu_context_t view = {NULL, 0};
+    if (s != NULL && s->private_initialized) {
+        view.records = s->private_storage.records; view.count = s->private_records;
+    }
+    return view;
+}
+int mu_host_session_close(mu_host_session_t *s)
+{
+    if (s == NULL || !s->private_initialized) return 0;
+    s->private_ready = 0;
+    if (s->private_state != NULL && s->private_model.close(s->private_state) != 0) return 1;
+    *s = (mu_host_session_t){0};
+    return 0;
 }

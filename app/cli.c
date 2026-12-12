@@ -7,10 +7,13 @@
 #ifdef MU_WITH_RUN
 #include "run.h"
 #endif
+#ifdef MU_WITH_TUI
+#include "tui/tui.h"
+#endif
 #ifdef MU_WITH_STORE
 #include "store_cli.h"
 #endif
-#if defined(MU_WITH_RUN) || defined(MU_WITH_AUTH)
+#ifdef MU_WITH_HTTPS
 #include <curl/curl.h>
 #include <openssl/crypto.h>
 #endif
@@ -20,10 +23,16 @@
 
 /* Only the reference executable owns process-wide signal handling. */
 static volatile sig_atomic_t stop_requested;
+#if defined(MU_WITH_AUTH) && defined(MU_WITH_TUI)
+static volatile sig_atomic_t process_stop;
+#endif
 
 static void stop(int number)
 {
     (void)number;
+#if defined(MU_WITH_AUTH) && defined(MU_WITH_TUI)
+    process_stop = 1;
+#endif
     stop_requested = 1;
 }
 
@@ -48,7 +57,8 @@ static mu_posix_result_t usage(void)
 #ifdef MU_WITH_STORE
                "         [--store /private/directory [--handoff LATEST_RUN] | --recall DIR KEY VERSION]\n"
 #endif
-               "         [--reasoning-effort none|low|high|max (DeepSeek only)] -- TASK\n"
+               "         [--reasoning-effort LEVEL] -- TASK\n"
+               "Effort: Codex (listed models) low|medium|high|xhigh|max (not max on gpt-5.5); DeepSeek none|low|high|max.\n"
                "Write/exec flags enable per-action terminal confirmation, never automatic approval. Noninteractive actions are denied.\n"
                "--allow-read includes loading/sending workspace-root AGENTS.md at task start (up to 16384 bytes); no parent/nested discovery.\n"
                "Omitted --provider selects codex; unavailable providers fail without fallback.\n"
@@ -76,7 +86,17 @@ static mu_posix_result_t usage(void)
 #ifdef MU_WITH_ANTHROPIC
                "Anthropic: MU_ANTHROPIC_API_KEY; optional MU_ANTHROPIC_WORKSPACE_ID. No OAuth/cache discovery.\n"
 #endif
-#if !defined(MU_WITH_RUN) && !defined(MU_WITH_STORE)
+#ifdef MU_WITH_TUI
+               "  mu [tui] [--demo] [-C DIRECTORY | --workspace DIRECTORY] [--provider NAME] [--model ID]\n"
+               "           [--allow-read] [--allow-write] [--allow-exec] [--command-timeout-ms N]\n"
+               "           [--requests N] [--steps N] [--max-tokens N] [--reasoning-effort LEVEL] [-- DRAFT]\n"
+               "With a foreground TTY, mu opens the workbench in the current directory. Non-TTY never implies model execution.\n"
+               "Use /model, /thinking, /permissions, /login, /status and /settings save for setup. No task is submitted on startup.\n"
+               "TUI defaults: read/send on for submitted tasks (including root AGENTS.md); writes and commands ask every time.\n"
+               "Use /permissions to review access, /permissions none to disable it.\n"
+               "User defaults: $MU_CONFIG_DIR/settings.json, otherwise $HOME/.mu/settings.json. No project settings or saved grants.\n"
+               "Completed runs accept follow-ups; /new clears session. --demo is offline and must be the first TUI option.\n"
+#elif !defined(MU_WITH_RUN) && !defined(MU_WITH_STORE)
                "This build implements authentication only, not model execution.\n"
 #endif
                );
@@ -103,46 +123,36 @@ static mu_auth_result_t auth_say(FILE *stream, const char *text)
     default: return MU_AUTH_IO;
     }
 }
-static int auth_command(int argc, char **argv)
+/* Both entry points keep the lock from validation through replacement. Only
+ * the selected platform sees prompt I/O; callers only receive safe diagnostics. */
+static mu_auth_result_t auth_operation(const char *operation, mu_auth_method_t method,
+                                      mu_auth_posix_t *platform, const char **usage_error)
 {
-    const char *operation, *override, *home;
+    const char *override = getenv("MU_AUTH_DIR"), *home = getenv("HOME");
     char path[4096];
-    int length, login, result = 1;
-    mu_auth_method_t method = MU_AUTH_BROWSER;
+    int length, login = strcmp(operation, "login") == 0;
     mu_auth_store_t store = { -1, -1 };
-    mu_auth_posix_t platform = { &stop_requested, stdin, stderr, 0 };
-    mu_auth_io_t io = mu_auth_posix_io(&platform);
+    mu_auth_io_t io = mu_auth_posix_io(platform);
     mu_auth_credential_t *credential;
     mu_auth_result_t rc, closed;
-    if (argc < 3 || strcmp(argv[1], "auth") != 0) { usage(); return 2; }
-    operation = argv[2];
-    login = strcmp(operation, "login") == 0;
-    if (login) {
-        if (argc != 4 || (strcmp(argv[3], "browser") != 0 && strcmp(argv[3], "device") != 0)) { usage(); return 2; }
-        method = strcmp(argv[3], "device") == 0 ? MU_AUTH_DEVICE : MU_AUTH_BROWSER;
-    } else if (argc != 3 || (strcmp(operation, "status") != 0 && strcmp(operation, "refresh") != 0 &&
-                            strcmp(operation, "logout") != 0)) { usage(); return 2; }
-    override = getenv("MU_AUTH_DIR");
-    home = getenv("HOME");
+    *usage_error = NULL;
+    if (*platform->cancel) return MU_AUTH_CANCELLED;
     if (override != NULL && *override != 0) length = snprintf(path, sizeof(path), "%s", override);
     else if (home != NULL && *home != 0) length = snprintf(path, sizeof(path), "%s/.mu", home);
-    else { (void)say(stderr, "HOME or an absolute MU_AUTH_DIR is required.\n"); return 2; }
-    if (length < 0 || (size_t)length >= sizeof(path)) { (void)say(stderr, "Authentication path is too long.\n"); return 2; }
+    else { *usage_error = "HOME or an absolute MU_AUTH_DIR is required."; return MU_AUTH_INVALID; }
+    if (length < 0 || (size_t)length >= sizeof(path)) { *usage_error = "Authentication path is too long."; return MU_AUTH_INVALID; }
     credential = calloc(1, sizeof(*credential));
-    if (credential == NULL) return 1;
+    if (credential == NULL) return MU_AUTH_MEMORY;
     rc = mu_auth_store_open(path, login, &store);
     if (rc == MU_AUTH_NOT_FOUND && strcmp(operation, "logout") == 0) rc = MU_AUTH_OK;
     else if (rc == MU_AUTH_OK) {
         if (strcmp(operation, "logout") == 0) rc = mu_auth_store_logout(&store);
         else {
             rc = mu_auth_store_load(&store, credential);
-            if (login && (rc == MU_AUTH_OK || rc == MU_AUTH_NOT_FOUND)) {
-                rc = mu_auth_login(&io, method, credential);
-                if (rc == MU_AUTH_OK && stop_requested) rc = MU_AUTH_CANCELLED;
-                if (rc == MU_AUTH_OK) rc = mu_auth_store_save(&store, credential);
-            } else if (rc == MU_AUTH_OK && strcmp(operation, "refresh") == 0) {
-                rc = mu_auth_refresh(&io, credential, credential);
-                if (rc == MU_AUTH_OK && stop_requested) rc = MU_AUTH_CANCELLED;
+            if ((login && (rc == MU_AUTH_OK || rc == MU_AUTH_NOT_FOUND)) ||
+                (rc == MU_AUTH_OK && strcmp(operation, "refresh") == 0)) {
+                rc = login ? mu_auth_login(&io, method, credential) : mu_auth_refresh(&io, credential, credential);
+                if (rc == MU_AUTH_OK && *platform->cancel) rc = MU_AUTH_CANCELLED;
                 if (rc == MU_AUTH_OK) rc = mu_auth_store_save(&store, credential);
             } else if (rc == MU_AUTH_OK) {
                 uint64_t now = io.unix_seconds(io.context);
@@ -155,6 +165,49 @@ static int auth_command(int argc, char **argv)
         closed = mu_auth_store_close(&store);
         if (rc == MU_AUTH_OK) rc = closed;
     }
+    OPENSSL_cleanse(credential, sizeof(*credential));
+    free(credential);
+    return rc;
+}
+#ifdef MU_WITH_TUI
+/* Linux generates SI_KERNEL for the line discipline's VINTR. An explicit
+ * kill(SIGINT) is still a process stop, never cleared by a login cancellation. */
+static void interrupt(int number, siginfo_t *info, void *context)
+{
+    (void)context;
+    if (info->si_code == SI_KERNEL) stop_requested = 1;
+    else stop(number);
+}
+static const char *tui_login(mu_auth_method_t method)
+{
+    mu_auth_posix_t platform = { .cancel = &stop_requested, .input = stdin, .output = stdout, .fullscreen = 1 };
+    const char *error;
+    mu_auth_result_t rc = auth_operation("login", method, &platform, &error);
+    /* Only this foreground thread is live. Consume keyboard cancellation after
+     * the operation, then recheck the sticky flag so a racing stop cannot be lost. */
+    stop_requested = 0;
+    if (process_stop) stop_requested = 1;
+    if (error != NULL) return error;
+    return rc == MU_AUTH_OK ? NULL : mu_auth_message(rc);
+}
+#endif
+static int auth_command(int argc, char **argv)
+{
+    const char *operation, *error;
+    int login, result = 1;
+    mu_auth_method_t method = MU_AUTH_BROWSER;
+    mu_auth_posix_t platform = { .cancel = &stop_requested, .input = stdin, .output = stderr };
+    mu_auth_result_t rc;
+    if (argc < 3 || strcmp(argv[1], "auth") != 0) { usage(); return 2; }
+    operation = argv[2];
+    login = strcmp(operation, "login") == 0;
+    if (login) {
+        if (argc != 4 || (strcmp(argv[3], "browser") != 0 && strcmp(argv[3], "device") != 0)) { usage(); return 2; }
+        method = strcmp(argv[3], "device") == 0 ? MU_AUTH_DEVICE : MU_AUTH_BROWSER;
+    } else if (argc != 3 || (strcmp(operation, "status") != 0 && strcmp(operation, "refresh") != 0 &&
+                            strcmp(operation, "logout") != 0)) { usage(); return 2; }
+    rc = auth_operation(operation, method, &platform, &error);
+    if (error != NULL) { (void)say(stderr, error); (void)say(stderr, "\n"); return 2; }
     if (rc == MU_AUTH_OK) {
         if (login || strcmp(operation, "refresh") == 0)
             rc = auth_say(stderr, "Credential saved in mu's private store. No model request was sent.\n");
@@ -173,9 +226,29 @@ static int auth_command(int argc, char **argv)
             (void)say(stderr, "The server may already have rotated the token. No automatic retry; log in again if needed.\n");
         if (rc == MU_AUTH_CANCELLED) result = 130;
     }
-    OPENSSL_cleanse(credential, sizeof(*credential));
-    free(credential);
     return result;
+}
+#endif
+
+#ifdef MU_WITH_TUI
+static int workbench(int argc, char **argv)
+{
+    struct sigaction action;
+    mu_tui_login_fn login = NULL;
+    memset(&action, 0, sizeof(action)); action.sa_handler = stop;
+    /* A job-control stop must not strand the terminal in raw mode. */
+    if (sigemptyset(&action.sa_mask) != 0 || sigaction(SIGTSTP, &action, NULL) != 0 ||
+        sigaction(SIGHUP, &action, NULL) != 0) {
+        (void)say(stderr, "Cannot install TUI job-control handler.\n"); return 1;
+    }
+#ifdef MU_WITH_AUTH
+    login = tui_login;
+    action.sa_sigaction = interrupt; action.sa_flags = SA_SIGINFO;
+    if (sigaction(SIGINT, &action, NULL) != 0) {
+        (void)say(stderr, "Cannot install TUI interrupt handler.\n"); return 1;
+    }
+#endif
+    return mu_tui_command(argc, argv, &stop_requested, login);
 }
 #endif
 
@@ -183,6 +256,10 @@ int main(int argc, char **argv)
 {
     int result;
     if (argc == 2 && strcmp(argv[1], "--help") == 0) return usage() == MU_POSIX_OK ? 0 : 1;
+#ifdef MU_WITH_TUI
+    if (argc == 3 && strcmp(argv[1], "tui") == 0 && strcmp(argv[2], "--help") == 0)
+        return usage() == MU_POSIX_OK ? 0 : 1;
+#endif
     if (!initialize_runtime()) return 1;
 #ifdef MU_WITH_STORE
     if (argc > 1 && strcmp(argv[1], "memory") == 0) {
@@ -192,12 +269,19 @@ int main(int argc, char **argv)
         return result;
     }
 #endif
-#if defined(MU_WITH_RUN) || defined(MU_WITH_AUTH)
+#ifdef MU_WITH_HTTPS
     if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) { (void)say(stderr, "Cannot initialize HTTPS.\n"); return 1; }
 #endif
 #ifdef MU_WITH_RUN
     if (argc > 1 && strcmp(argv[1], "run") == 0)
         result = mu_run_command(argc - 2, argv + 2, &stop_requested);
+    else
+#endif
+#ifdef MU_WITH_TUI
+    if (argc == 1 || strcmp(argv[1], "tui") == 0 || argv[1][0] == '-') {
+        int first = argc > 1 && strcmp(argv[1], "tui") == 0 ? 2 : 1;
+        result = workbench(argc - first, argv + first);
+    }
     else
 #endif
 #ifdef MU_WITH_AUTH
@@ -206,7 +290,7 @@ int main(int argc, char **argv)
     else
 #endif
     { (void)usage(); result = 2; }
-#if defined(MU_WITH_RUN) || defined(MU_WITH_AUTH)
+#ifdef MU_WITH_HTTPS
     curl_global_cleanup();
 #endif
     return result;

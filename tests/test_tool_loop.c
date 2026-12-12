@@ -325,7 +325,10 @@ static void run_case(int input, int deny_write, int deny_exec, int cancel_after_
     mu_local_tools_config_t local;
     mu_tool_adapter_t tools;
     mu_model_adapter_t model;
-    mu_host_config_t config = {{16, 2, 8192}, {cancelled, &f}, authorize, &f, NULL};
+    mu_host_config_t config = {
+        .kernel = {16, 2, 8192}, .cancel = {cancelled, &f},
+        .authorize = authorize, .authorization_context = &f
+    };
     mu_host_storage_t storage = {0};
     mu_host_result_t result;
     size_t kernel_size, i, observations = 0;
@@ -362,7 +365,7 @@ static void run_case(int input, int deny_write, int deny_exec, int cancel_after_
     model = (mu_model_adapter_t){&f, 2, 8192, model_open, prepare, commit, discard, model_close};
     if (route == NATIVE) {
 #ifdef MU_WITH_CODEX
-        codex = (mu_codex_config_t){"fixture-model", "policy", &f, native_post}; model = mu_codex_model(&codex);
+        codex = (mu_codex_config_t){"fixture-model", "policy", &f, native_post, NULL}; model = mu_codex_model(&codex);
 #else
         CHECK(0);
 #endif

@@ -42,6 +42,13 @@ static void validation(void)
     CHECK(policy.plan(policy.configuration, &source, 1, &plan) == MU_OK && plan.mode == MU_MEMORY_KEEP);
     options.keep_groups = 0;
     CHECK(policy.plan(policy.configuration, &source, 1, &plan) == MU_INVALID_ARGUMENT && plan.mode == MU_MEMORY_KEEP);
+    /* A cut cannot hide records from another Run with the same local IDs. */
+    for (i = 0; i < source.count; ++i) {
+        r[i].run_id = 1;
+        groups = 99;
+        CHECK(mu_memory_check(&source, 9, &groups) == MU_INVALID_ARGUMENT && groups == 99);
+        r[i].run_id = 0;
+    }
     saved = r[3]; r[3].data.action.id = 1;
     CHECK(mu_memory_check(&source, 6, &groups) == MU_INVALID_ARGUMENT); r[3] = saved;
     saved = r[4]; r[4].data.observation.model_request_id = 4;

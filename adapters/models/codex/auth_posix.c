@@ -9,6 +9,7 @@
 #include <openssl/rand.h>
 #include <poll.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <termios.h>
 #include <time.h>
@@ -169,6 +170,27 @@ done:
 
 mu_auth_result_t mu_auth_posix_notice(mu_auth_posix_t *platform, const char *text, uint64_t deadline)
 {
+    if (platform->fullscreen) {
+        struct winsize window;
+        const unsigned char *p = (const unsigned char *)text;
+        unsigned rows = 1, column = 0;
+        uint64_t now = now_ms(platform);
+        if (cancelled(platform)) return MU_AUTH_CANCELLED;
+        if (now > UINT64_MAX - 500 || ioctl(fileno(platform->output), TIOCGWINSZ, &window) != 0) return MU_AUTH_IO;
+        if (!window.ws_col || !window.ws_row) return MU_AUTH_WINDOW;
+        /* No scrollback on the alternate screen. Count the actual URL and
+         * final cursor row, not a guessed minimum terminal width. */
+        for (; *p; ++p) {
+            if (*p == '\n') { ++rows; column = 0; }
+            else {
+                if (*p < 32 || *p > 126) return MU_AUTH_PROTOCOL;
+                if (column == window.ws_col) { ++rows; column = 0; }
+                ++column;
+            }
+            if (rows > window.ws_row) return MU_AUTH_WINDOW;
+        }
+        if (deadline > now + 500) deadline = now + 500;
+    }
     switch (mu_posix_notice(platform->output, text, deadline, platform->cancel)) {
     case MU_POSIX_OK: return MU_AUTH_OK;
     case MU_POSIX_TIMEOUT: return MU_AUTH_TIMEOUT;
@@ -316,12 +338,11 @@ static mu_auth_result_t browser(void *context, const char *url, uint64_t deadlin
         int busy = errno == EADDRINUSE;
         if (close(listener) != 0 || !busy) return MU_AUTH_IO;
         listener = -1;
-        rc = mu_auth_posix_notice(platform, "Callback port 1455 is busy; paste the complete redirect URL instead.\n", deadline);
-        if (rc != MU_AUTH_OK) return rc;
     } else if (listen(listener, 4) != 0) { (void)close(listener); return MU_AUTH_IO; }
-    length = snprintf(text, sizeof(text), "Open this URL in your browser:\n%s\n"
-        "Wait for the loopback callback, or paste the FULL final redirect URL here.\n"
-        "Do not share the redirect URL. Ctrl-C cancels.\n", url);
+    length = snprintf(text, sizeof(text), "Open this URL in your browser:\n%s\n%s\n"
+        "Do not share the redirect URL. Ctrl-C cancels.\n", url,
+        listener < 0 ? "Callback port 1455 is busy; paste the FULL final redirect URL here." :
+                       "Wait for the loopback callback, or paste the FULL final redirect URL here.");
     rc = length < 0 || (size_t)length >= sizeof(text) ? MU_AUTH_CAPACITY : mu_auth_posix_notice(platform, text, deadline);
     if (rc == MU_AUTH_OK) rc = mu_auth_receive_redirect(platform, listener, deadline, redirect, capacity);
     if (listener >= 0 && close(listener) != 0 && rc == MU_AUTH_OK) rc = MU_AUTH_IO;

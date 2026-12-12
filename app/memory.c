@@ -10,11 +10,12 @@ static size_t group_end(const mu_context_t *source, size_t start, size_t *last_i
 {
     const mu_record_t *r = source->records;
     size_t end = start + 1, i, j, count;
-    if (r[start].kind != MU_RECORD_DECISION || r[start].data.decision.kind != MU_DECISION_ACTIONS ||
+    if (r[start].run_id != r[0].run_id || r[start].kind != MU_RECORD_DECISION ||
+        r[start].data.decision.kind != MU_DECISION_ACTIONS ||
         r[start].request_id <= *last_id || !span_valid(r[start].data.decision.text)) return 0;
     *last_id = r[start].request_id;
     while (end < source->count && r[end].kind == MU_RECORD_ACTION) {
-        if (r[end].request_id != *last_id || !r[end].data.action.id ||
+        if (r[end].run_id != r[0].run_id || r[end].request_id != *last_id || !r[end].data.action.id ||
             !r[end].data.action.name.size || !span_valid(r[end].data.action.name) ||
             !span_valid(r[end].data.action.arguments)) return 0;
         for (j = start + 1; j < end; ++j)
@@ -25,7 +26,7 @@ static size_t group_end(const mu_context_t *source, size_t start, size_t *last_i
     if (!count || count > source->count - end) return 0;
     for (i = 0; i < count; ++i) {
         const mu_record_t *o = &r[end + i];
-        if (o->kind != MU_RECORD_OBSERVATION || o->request_id <= *last_id ||
+        if (o->run_id != r[0].run_id || o->kind != MU_RECORD_OBSERVATION || o->request_id <= *last_id ||
             o->data.observation.model_request_id != r[start].request_id ||
             o->data.observation.action_id != r[start + 1 + i].data.action.id ||
             (o->data.observation.status != MU_ACTION_OK && o->data.observation.status != MU_ACTION_ERROR &&

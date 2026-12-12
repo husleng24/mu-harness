@@ -39,6 +39,15 @@ typedef struct {
     mu_bytes_t parameters_schema; /**< Argument-value schema data; interpreted by the model adapter. */
 } mu_tool_spec_t;
 
+/** Optional provider accounting for one complete model response, not a
+ * budget, a billing record or a count of the next request. Zero-initialize
+ * when unavailable. Counts are never inferred from public text. */
+typedef struct {
+    size_t input; /**< Prompt tokens including reported cached input. */
+    size_t output; /**< Generated tokens including reported thinking. */
+    int known; /**< Nonzero only when both counts are available, even if zero. */
+} mu_token_usage_t;
+
 /** Normalized record variants; none contain provider-native identifiers. */
 typedef enum {
     MU_RECORD_USER,       /**< Task input retained by the host. */
@@ -60,6 +69,7 @@ typedef struct {
         struct {
             mu_decision_kind_t kind; /**< Control outcome reported by the model. */
             mu_bytes_t text;         /**< Answer, commentary or failure detail; may be empty. */
+            mu_token_usage_t usage;  /**< Per-response metadata; only committed decisions count toward a session. */
         } decision; /**< Used by MU_RECORD_DECISION. */
         mu_action_t action; /**< Proposed call for MU_RECORD_ACTION. */
         struct {
@@ -69,6 +79,7 @@ typedef struct {
             mu_bytes_t output;          /**< Opaque observation bytes, not necessarily terminated. */
         } observation; /**< Used by MU_RECORD_OBSERVATION. */
     } data; /**< Payload selected by kind; spans borrow the record producer's storage. */
+    size_t run_id; /**< Host-session Run ordinal; pair with request_id. Zero for the legacy one-shot host. */
 } mu_record_t;
 
 /** Read-only view of records and their borrowed payloads; it owns no storage.
@@ -109,6 +120,7 @@ typedef struct {
     size_t request_id;       /**< Echo of the model request ID; Host does not repair a mismatch. */
     mu_decision_t decision;  /**< Complete, validated control result, including model failures. */
     mu_bytes_t text;         /**< Optional final answer, commentary, refusal or failure detail. */
+    mu_token_usage_t usage;  /**< Initialized per-response counts, copied by value; zero when unavailable. */
 } mu_model_output_t;
 
 /** Model lifecycle and decision preparation; every callback is required.
@@ -121,7 +133,9 @@ typedef struct {
     size_t max_actions;  /**< Maximum actions returned by one prepare; zero is valid. */
     size_t max_bytes;    /**< Maximum total text, action-name and argument bytes per output. */
 
-    /** Create one opaque task instance, without scheduling model or tool requests.
+    /** Create one opaque model instance, without scheduling model or tool requests.
+     * A session host may retain it across successfully completed Runs; prepare
+     * then sees cumulative committed history with a new run_id on the next USER.
      * @param[in] configuration Descriptor configuration; may be retained until close succeeds.
      * @param[out] state Writable non-NULL slot for the new instance handle.
      * @return Zero with *state non-NULL on success. On failure, return nonzero,
@@ -137,6 +151,8 @@ typedef struct {
      * the result. Any attempt may be followed by discard, including a failed one.
      * @param[in,out] state Non-NULL instance returned by open.
      * @param[in] input Non-NULL model projection; never retain its borrowed context or summary.
+     * In a host session it grows across Runs. A new USER follows a completed Run;
+     * observations must match run_id as well as the Run-local request/action IDs.
      * @param[in] tools Readable metadata array; may be NULL when tool_count is zero.
      * @param[in] tool_count Number of available tool descriptions, not execution permission.
      * @param[in] request Non-NULL MU_MODEL_REQUEST whose ID must be echoed in output.

@@ -14,7 +14,7 @@ int main(void)
         mu_fake_fixture_t fixture;
         mu_model_adapter_t model;
         mu_tool_adapter_t tools;
-        mu_host_config_t config = { { 3, 1, 32 }, { NULL, NULL }, mu_fake_authorize, NULL, NULL };
+        mu_host_config_t config = { .kernel = { 3, 1, 32 }, .authorize = mu_fake_authorize };
         mu_host_storage_t storage = { kernel, sizeof(kernel), records, 16, bytes, sizeof(bytes) };
         mu_host_result_t result;
         mu_bytes_t task = { instruction, sizeof(instruction) - 1 };

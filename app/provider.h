@@ -3,8 +3,18 @@
 #include "mu_adapter.h"
 #include <stdint.h>
 /** @file provider.h
- * @brief CLI-only assembly and credential ownership; not a second model interface.
+ * @brief CLI and TUI provider assembly and credential ownership; not a second model interface.
  */
+/** Build-time service metadata, independent of account/model availability. */
+typedef struct {
+    const char *name; /**< Static service name. */
+    const char *login_help; /**< Static instructions; never a credential value. */
+} mu_provider_choice_t;
+/** List compiled services without reading credentials or doing I/O.
+ * @param count Non-NULL output for the borrowed static array length.
+ * @return Immutable process-lifetime array; no default/fallback selection.
+ */
+const mu_provider_choice_t *mu_provider_choices(size_t *count);
 /** Opaque owner for one selected service's configuration and credentials. */
 typedef struct mu_provider mu_provider_t;
 /** Explicit task-start selection; string borrows last until provider close. */
@@ -14,7 +24,7 @@ typedef struct {
     const char *instructions; /**< Application system policy, not authorization. */
     size_t requests; /**< Positive HTTP-attempt budget for this owner. */
     uint32_t max_tokens; /**< Zero selects 4096 for token-limited APIs; Gemini maps to maxOutputTokens. Codex requires zero. */
-    const char *reasoning_effort; /**< NULL preserves default; DeepSeek only: none, low, high or max. Borrowed until close; unsupported service/value fails before credentials or I/O. */
+    const char *reasoning_effort; /**< NULL preserves default. Borrowed until close; values outside mu_catalog_levels for the provider/model fail before credential access. */
 } mu_provider_options_t;
 /** Credential-free transport diagnostics; not task-success evidence. */
 typedef struct {
