@@ -2,7 +2,7 @@
 #define MU_RUN_H
 #include <signal.h>
 /** @file run.h
- * @brief Linux CLI assembly; the execution loop remains mu_host_run.
+ * @brief Linux CLI assembly; mu_session_run coordinates the common Host.
  */
 /** Run one explicitly configured task; read-only unless write/exec prompts are enabled.
  * @param[in] argc Number of arguments after the run subcommand.
@@ -14,6 +14,8 @@
  * Caller initializes curl and signal policy first. Codex credentials come from
  * mu's private store; other services use their explicit MU_<SERVICE>_API_KEY
  * environment, plus optional MU_ANTHROPIC_WORKSPACE_ID for Anthropic.
+ * --requests is required and limits main and auxiliary dispatches together.
+ * Memory is volatile unless a store is explicitly selected; --recall is read-only.
  * --allow-write/--allow-exec enable per-action foreground terminal confirmation,
  * not blanket authorization. Noninteractive actions are denied. Confirmation I/O
  * failure stops the run and returns 1. Process deadlines are caller options, not

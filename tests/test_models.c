@@ -529,7 +529,8 @@ static void lifecycle_contract(int protocol, const char *workspace)
     mu_model_adapter_t adapter = model(&f);
     mu_tool_adapter_t tools = mu_read_file_tools(workspace);
     mu_record_t records[5] = {{0}};
-    mu_context_t context = { records, 1 };
+    mu_context_t source = { records, 1 };
+    mu_model_input_t context = { .context = &source };
     mu_request_t request = {0};
     mu_model_output_t out;
     mu_cancel_t cancel = { cancelled, &f };
@@ -558,16 +559,16 @@ static void lifecycle_contract(int protocol, const char *workspace)
     records[3].kind = MU_RECORD_OBSERVATION; records[3].request_id = 43;
     records[3].data.observation.model_request_id = 99; records[3].data.observation.action_id = 1;
     records[3].data.observation.status = MU_ACTION_OK; records[3].data.observation.output = bytes("{\"content\":\"7\"}");
-    context.count = 4; request.id = 44; posts = f.posts;
+    source.count = 4; request.id = 44; posts = f.posts;
     CHECK(adapter.prepare(state, &context, tools.tools, tools.tool_count, &request, &cancel, &out) == 0);
     CHECK(out.decision.kind == MU_DECISION_FAILURE && f.posts == posts); adapter.discard(state);
-    records[3].data.observation.model_request_id = 42; records[4] = records[3]; context.count = 5; ++request.id;
+    records[3].data.observation.model_request_id = 42; records[4] = records[3]; source.count = 5; ++request.id;
     CHECK(adapter.prepare(state, &context, tools.tools, tools.tool_count, &request, &cancel, &out) == 0);
     CHECK(out.decision.kind == MU_DECISION_FAILURE && f.posts == posts); adapter.discard(state);
-    context.count = 3; ++request.id;
+    source.count = 3; ++request.id;
     CHECK(adapter.prepare(state, &context, tools.tools, tools.tool_count, &request, &cancel, &out) == 0);
     CHECK(out.decision.kind == MU_DECISION_FAILURE && f.posts == posts); adapter.discard(state);
-    context.count = 4; ++request.id;
+    source.count = 4; ++request.id;
     records[3].run_id = 1;
     CHECK(adapter.prepare(state, &context, tools.tools, tools.tool_count, &request, &cancel, &out) == 0);
     CHECK(out.decision.kind == MU_DECISION_FAILURE && f.posts == posts); adapter.discard(state);
@@ -586,7 +587,7 @@ static void lifecycle_contract(int protocol, const char *workspace)
     adapter.discard(state); CHECK(adapter.close(state) == 0);
     {
         mu_tool_spec_t spec = tools.tools[0];
-        f = fixture(protocol); adapter = model(&f); context.count = 1;
+        f = fixture(protocol); adapter = model(&f); source.count = 1;
         f.schema = "{\"type\":\"object\",\"properties\":{\"optional\":{\"type\":\"string\"}},\"additionalProperties\":true}";
         spec.parameters_schema = bytes(f.schema);
         CHECK(adapter.open(adapter.configuration, &state) == 0);

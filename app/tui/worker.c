@@ -13,7 +13,7 @@ struct mu_tui_worker {
     pthread_cond_t wake;
     int joined, responded, allow;
     mu_task_options_t options;
-    mu_session_t *session;
+    mu_conversation_t *session;
     int owns_session;
     char prompt[MU_CONTEXT_TASK_CAP + 1u];
     mu_tui_snapshot_t view;
@@ -134,16 +134,16 @@ static void *execute(void *context)
     mu_tui_worker_t *w = context;
     mu_host_config_t config = mu_task_host_config(w->options.steps);
     const char *error;
-    mu_session_result_t outcome;
+    mu_conversation_result_t outcome;
     mu_host_result_t result;
     const mu_host_result_t *r = &result;
     config.cancel = (mu_cancel_t){cancelled, w};
     config.observe = observed; config.observer_context = w;
     config.authorize_request = authorize; config.authorization_context = w;
-    outcome = mu_session_run(w->session, w->prompt, &config, &result, &error);
-    if (outcome != MU_SESSION_RESULT) {
+    outcome = mu_conversation_run(w->session, w->prompt, &config, &result, &error);
+    if (outcome != MU_CONVERSATION_RESULT) {
         lock(w); w->view.error = error;
-        w->view.fault = outcome != MU_SESSION_CANCELLED || w->view.fault;
+        w->view.fault = outcome != MU_CONVERSATION_CANCELLED || w->view.fault;
         w->view.done = 1; unlock(w); return NULL;
     }
     if (error != NULL) { lock(w); w->view.fault = 1; w->view.error = error; unlock(w); }
@@ -159,11 +159,11 @@ static void *execute(void *context)
         unlock(w);
     }
     lock(w);
-    w->view.continuable = mu_session_ready(w->session);
+    w->view.continuable = mu_conversation_ready(w->session);
     w->view.done = 1; unlock(w); return NULL;
 }
 mu_tui_worker_t *mu_tui_worker_start_session(const mu_task_options_t *options,
-    mu_session_t *session, size_t run_id, const char **error)
+    mu_conversation_t *session, size_t run_id, const char **error)
 {
     mu_tui_worker_t *w;
     pthread_condattr_t attributes;
@@ -171,13 +171,13 @@ mu_tui_worker_t *mu_tui_worker_start_session(const mu_task_options_t *options,
     int rc;
     *error = "Cannot initialize worker";
     if (options->text == NULL || strlen(options->text) > MU_CONTEXT_TASK_CAP || run_id == 0 ||
-        !mu_session_ready(session)) return NULL;
+        !mu_conversation_ready(session)) return NULL;
     w = calloc(1, sizeof(*w));
     if (w == NULL) return NULL;
     w->options = *options; w->session = session; w->view.run_id = run_id;
     strcpy(w->prompt, options->text); w->options.text = w->prompt;
     {
-        mu_context_t prefix = mu_session_context(session);
+        mu_context_t prefix = mu_conversation_context(session);
         if (!append(w, &prefix)) { free(w); return NULL; }
         w->view.committed = (mu_context_t){w->records, w->count};
     }
@@ -204,11 +204,11 @@ no_condition:
 mu_tui_worker_t *mu_tui_worker_start(const mu_task_options_t *options,
     const mu_model_adapter_t *model, size_t run_id, const char **error)
 {
-    mu_session_t *session = mu_session_open(options, model, error);
+    mu_conversation_t *session = mu_conversation_open(options, model, error);
     mu_tui_worker_t *w;
     if (session == NULL) return NULL;
     w = mu_tui_worker_start_session(options, session, run_id, error);
-    if (w == NULL) (void)mu_session_close(session);
+    if (w == NULL) (void)mu_conversation_close(session);
     else w->owns_session = 1;
     return w;
 }
@@ -243,7 +243,7 @@ int mu_tui_worker_close(mu_tui_worker_t *w)
         mu_tui_worker_cancel(w, 0);
         sync_ok(pthread_join(w->thread, NULL)); w->joined = 1;
     }
-    if (w->owns_session && mu_session_close(w->session) != 0) {
+    if (w->owns_session && mu_conversation_close(w->session) != 0) {
         lock(w); w->view.fault = 1; w->view.continuable = 0;
         w->view.error = "Session cleanup incomplete; owner retained"; unlock(w);
         return 1;

@@ -510,7 +510,7 @@ static int counted_query(void *context)
     return 0;
 }
 
-static int prepare_with_repeated_queries(void *state, const mu_context_t *context,
+static int prepare_with_repeated_queries(void *state, const mu_model_input_t *context,
                                          const mu_tool_spec_t *tools, size_t tool_count,
                                          const mu_request_t *request, const mu_cancel_t *cancel,
                                          mu_model_output_t *output)
@@ -916,6 +916,62 @@ static void test_request_authorization(void)
     CHECK(scenario.fixture.model_stats.opened == 0 && scenario.kernel[1] == 0xa5);
 }
 
+typedef struct {
+    size_t published, tool_attempts, fail_on;
+} journal_probe_t;
+
+static int record_journal(void *context, const mu_journal_entry_t *entry)
+{
+    journal_probe_t *probe = context;
+    if (entry->phase == MU_JOURNAL_ATTEMPT && entry->request->kind == MU_ACTION_REQUEST)
+        ++probe->tool_attempts;
+    if (entry->phase != MU_JOURNAL_PUBLISHED) return 0;
+    CHECK(entry->first == probe->published);
+    probe->published += entry->records.count;
+    return probe->published == probe->fail_on;
+}
+
+static void test_publication_channels(void)
+{
+    scenario_t s;
+    mu_host_session_t session = {0};
+    journal_probe_t probe = {0};
+    mu_host_journal_t journal = {.context = &probe, .write = record_journal};
+    observer_t observer;
+    request_policy_t policy;
+    size_t i;
+    for (i = 0; i < 4; ++i) {
+        initialize(&s, 7);
+        attach_observer(&s, &observer);
+        policy = (request_policy_t){&s, i == 0 ? MU_HOST_AUTH_DENY : MU_HOST_AUTH_ALLOW, 0, 0};
+        s.config.authorize = NULL;
+        s.config.authorize_request = request_policy;
+        s.config.authorization_context = &policy;
+        s.config.journal = &journal;
+        probe = (journal_probe_t){.fail_on = i >= 2 ? 4u : 0u};
+        observer.fail_on = i == 1 || i == 3 ? 3u : 0u;
+        run(&s);
+        check_observed(&observer);
+        CHECK(policy.calls == 1 && probe.published == observer.count);
+        CHECK(probe.tool_attempts == (i == 0 ? 0u : 1u));
+        CHECK(s.fixture.tool_stats.executed == probe.tool_attempts);
+        if (!i) finish(&s, MU_COMPLETED);
+        else {
+            failure(&s, i == 1 ? MU_HOST_OBSERVER : MU_HOST_JOURNAL, MU_READY);
+            CHECK(s.result.stage == (i == 1 ? MU_HOST_STAGE_OBSERVER : MU_HOST_STAGE_TOOL));
+            CHECK(observer.count == 4 && s.fixture.model_stats.prepared == 1);
+        }
+    }
+    /* A one-task journal cannot encode multiple USERs or reused request IDs. */
+    initialize(&s, 7);
+    s.config.journal = &journal;
+    CHECK(mu_host_session_init(&session, &s.model, &s.storage) == MU_OK);
+    CHECK(mu_host_session_run(&session, &s.config, &s.tools, task(), &s.result) == MU_INVALID_ARGUMENT);
+    CHECK(mu_host_session_ready(&session) && mu_host_session_context(&session).count == 0);
+    CHECK(s.fixture.model_stats.opened == 0 && s.kernel[1] == 0xa5);
+    CHECK(mu_host_session_close(&session) == 0);
+}
+
 static void test_sessions(void)
 {
     scenario_t s;
@@ -986,6 +1042,7 @@ static void test_sessions(void)
 int main(void)
 {
     test_sessions();
+    test_publication_channels();
     test_request_authorization();
     test_observer_publication();
     test_observer_external_outcomes();

@@ -21,7 +21,10 @@ int main(void)
     char *demo[] = {"--demo"};
     char *override[] = {"--model", "override", "--requests", "12", "--allow-read"};
     char *other[] = {"--provider", "other-service"};
-    char *relative[] = {"--workspace", ".", "--allow-read", "--model", "fixture"};
+    mu_run_options_t run;
+    char *relative[] = {"--workspace", ".", "--allow-read", "--model", "fixture", "--requests", "2", "--", "task"};
+    char *one_shot[] = {"--model", "fixture", "--workspace", root, "--allow-read", "--memory", "keep",
+                        "--requests", "129", "--steps", "129", "--", "task"};
     CHECK(getcwd(old, sizeof(old)) != NULL && mkdtemp(root) != NULL && chdir(root) == 0);
     CHECK(setenv("HOME", root, 1) == 0 && unsetenv("MU_CONFIG_DIR") == 0);
     CHECK(snprintf(directory, sizeof(directory), "%s/.mu", root) > 0);
@@ -30,7 +33,7 @@ int main(void)
     CHECK(strcmp(s.workspace, root) == 0 && s.options.model == NULL);
     CHECK(s.options.allow_read && s.options.allow_write && s.options.allow_exec);
     options = mu_task_options_defaults();
-    CHECK(!options.allow_read && !options.allow_write && !options.allow_exec);
+    CHECK(!options.allow_read && !options.allow_write && !options.allow_exec && !options.requests);
     CHECK(s.options.requests == 4 && s.options.steps == 8 && mu_tui_setup_ready(&s) != NULL);
     CHECK(mu_tui_setup_describe(&s, text, sizeof(text)) && strstr(text, "Read/send: this process") != NULL);
     CHECK(!mu_tui_setup_describe(&s, text, 2));
@@ -48,7 +51,12 @@ int main(void)
     CHECK(mu_tui_setup_init(&s, 2, other) == NULL && s.options.model == NULL);
     CHECK(strcmp(s.options.provider, "other-service") == 0);
     CHECK(mu_tui_setup_init(&s, 5, relative) == NULL && strcmp(s.options.workspace, root) == 0);
-    CHECK(!mu_task_options_parse(5, relative, &options));
+    CHECK(!mu_task_options_parse(9, relative, &run));
+    CHECK(mu_task_options_parse(13, one_shot, &run));
+    CHECK(run.task.requests == 129 && run.task.steps == 129 && !run.task.allow_write && !run.task.allow_exec);
+    CHECK(!mu_task_options_overlay(13, one_shot, &options));
+    CHECK(!mu_task_options_overlay(4, one_shot + 7, &options));
+    CHECK(!mu_task_options_overlay(2, one_shot + 5, &options));
     CHECK(mu_tui_setup_init(&s, 1, demo) == NULL && s.demo && !s.loaded && s.options.requests == 4 && s.options.model == NULL);
     CHECK(mu_tui_setup_ready(&s) == NULL && s.options.allow_read);
     CHECK(mu_tui_setup_command(&s, "/limits", 0, &handled) != NULL && handled);

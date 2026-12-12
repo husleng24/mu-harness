@@ -16,6 +16,7 @@
 - [模型提供方扩展](providers.md)：现有统一接口、CLI 装配及各服务／原生协议的边界。
 - [Linux 本地工具](tools.md)：四工具的装配、授权、参数、结果与资源边界。
 - [TUI 会话工作台](tui.md)：有界多轮实现及后续蓝图、应用／终端边界、提交观察契约与阶段验收；蓝图不代表持久化等后续能力已经实现。
+- [Memory 蓝图](memory.md)：已批准分阶段实施的存储／策略／视图及模型辅助压缩边界；当前进展见 [Memory 计划](memory-plan.md)，不将目标当成已实现能力。
 
 ## 1. 定位与设计哲学
 
@@ -311,7 +312,9 @@ v0.1 每个实例最多有一个外部请求在途。
 | --- | --- |
 | [mu.h](../include/mu.h) | `mu_storage_size`、`mu_init`、`mu_feed`、`mu_next`、`mu_get_status`；控制事件、请求和预算类型 |
 | [mu_adapter.h](../include/mu_adapter.h) | 模型／工具函数表、规范化历史、能力描述、取消查询 |
-| [mu_host.h](../include/mu_host.h) | `mu_host_run`、`mu_host_session_*`；调用者存储、会话生命周期、授权策略和独立宿主结果 |
+| [mu_host.h](../include/mu_host.h) | `mu_host_run`、模型边界驱动、`mu_host_session_*`；调用者存储、会话生命周期、授权策略和独立宿主结果 |
+| [mu_memory.h](../include/mu_memory.h)、[mu_session.h](../include/mu_session.h) | 单任务完整组校验、上下文选择和主辅调度 |
+| [mu_store.h](../include/mu_store.h)、[mu_knowledge.h](../include/mu_knowledge.h) | 可选的单任务文本日志、交接与显式知识召回 |
 
 完整类型、参数约束、所有权和错误不变性维护于公共头文件的 Doxygen 契约，不在本文重复类型定义。当前不承诺稳定 ABI。每次调用显式接收存储指针及长度；`mu_storage_size` 按配置计算字节数并检查溢出。调用结果与运行状态分离，状态及终止通知语义统一见第 5.2 节。
 
@@ -484,9 +487,9 @@ TUI 默认开启读取、发送、写入和执行。提交任务后才读取规�
 
 四种原生协议在无待完成工具调用时接受一条更大 `run_id` 的 USER，完整延续原生消息及私有 reasoning／签名，工具观察需同时匹配 Run 与请求／动作。会话并不支持从公共文本重建私有状态、失败恢复、服务切换或持久化。新增记录字段和会话类型要求调用者重编译、完整初始化，不承诺旧 ABI。
 
-`app/session.{c,h}` 负责既有有界存储与 task 生命周期。task 可借用会话存储；每次显式用户提交重新快照根规则，仍使用原工具与策略。worker 一次执行一个 Run，完成并 join 后才允许后续 worker；新镜像先复制静止的公共前缀，再接收新增观察，UI 不并发读取 Host 存储。UI 的进程内授权 Run 代号不在 `/new` 后复用；记录中的 `run_id` 是会话内序号，显示为 `turn`，不混用这两个作用域。
+`app/conversation.{c,h}` 负责交互会话的有界存储与 task 生命周期。task 可借用会话存储；每次显式用户提交重新快照根规则，仍使用原工具与策略。worker 一次执行一个 Run，完成并 join 后才允许后续 worker；新镜像先复制静止的公共前缀，再接收新增观察，UI 不并发读取 Host 存储。UI 的进程内授权 Run 代号不在 `/new` 后复用；记录中的 `run_id` 是会话内序号，显示为 `turn`，不混用这两个作用域。
 
-默认应用公共历史／镜像各限 128 records、512 KiB，原生历史保留原协议上限。`--requests` 对 provider owner 累计，TUI owner 存活于整个会话，追问不重置；`--steps` 对每个 Run 生效。默认仍 4 请求／8 步，`/limits REQUESTS STEPS` 复用既有参数校验，只有无会话 owner 时可改。所有资源故障显式可见，没有静默压缩、截断、自动重试或实验专用分支。确定性协议／Host／worker／PTY 和单独授权真实验收见计划第 25 节。
+工作台的公共历史／镜像各限 128 records、512 KiB，原生历史保留原协议上限。`--requests` 对 provider owner 累计，TUI owner 存活于整个会话，追问不重置；`--steps` 对每个 Run 生效。默认仍 4 请求／8 步，`/limits REQUESTS STEPS` 复用既有参数校验，只有无会话 owner 时可改。所有资源故障显式可见，没有静默压缩、截断、自动重试或实验专用分支。确定性协议／Host／worker／PTY 和单独授权真实验收见计划第 25 节。
 
 ### 9.6 前端编辑与展示的边界
 
@@ -503,6 +506,18 @@ TUI 默认开启读取、发送、写入和执行。提交任务后才读取规�
 `app/tui/queue` 是 UI 线程持有的 4 项 FIFO。只有明确的 `/queue add TEXT` 可以安排自动追问；普通输入、回忆、粘贴和审批不能隐式排队。预先安排的文字还不是 USER 记录，不在 Host、提供方原生上下文或回忆里。UI 只在旧 Run 正常可继续、没有取消或故障且输入空闲时派发，沿用手动提交的装配和 worker 启动路径。旧线程先 join，新线程同步复制输入并成功启动才移除队首、记入回忆；不引入第二条 Agent 循环。根规则仍在实际运行时快照，授权及会话请求预算不变。
 
 `MU_KEY_IDLE` 表示一次没有待解码字节的安静轮询，不是对未来按键的保证；部分输入、中断、粘贴、过小窗口、草稿及浏览回忆均阻止自动推进。新出现的工具拒绝即使随后模型正常结束也暂停既有待办，但不改 Host 完成事实；Run 失败、取消、启动失败及 `/new` 也暂停。暂停保留未启动项，不隐式重试或跨会话转发。逐项恢复只还原草稿；清显示、清待办、清会话和退出各自独立。具体命令与验收见 [TUI 第 13 节](tui.md#13-t4有界-follow-up-队列)。
+
+### 9.8 Memory 扩展边界
+
+`app/session.c` 的 `mu_session_run` 负责单次 `mu run` 的上下文选择，不是跨回合的 `mu_host_session_run`。前者通过模型边界改变 `mu_model_input_t.generation`，完整组校验要求所有记录与初始 USER 的 `run_id` 一致，包括将被移走的前缀。后者按回合递增 `run_id`，保持代际 0，不自动压缩。单任务日志没有跨 USER 的请求标识，故 `mu_host_session_run` 在接受前拒绝非空 `journal`。
+
+单任务同时使用日志和观察回调时，Host 在本地提交后先尝试持久发布，再向观察者提供已提交批次，最后才允许回收前缀。日志写入失败不抹除本地事实，观察回调仍接收这一批，但不代表日志已落盘。任一故障均阻止后续调度，首个错误保留；拒绝执行不生成工具尝试日志。
+
+后续 Memory 实施保持 Store 管事实、Context Policy 管选择、Host 管时序、模型 adapter 管原生投影、mukernel 管推进。策略返回上下文候选或摘要计划，不直接调用模型、修改权限或驱动内核。模型辅助摘要在主 Host 交回控制后，用同一 Host 实现和独立实例运行；主内核等待原请求，辅助 COMPLETE 不作为主任务结果。
+
+功能、视图代际、存储、提交、保留与权限契约维护于 [Memory 蓝图](memory.md)；验收及已完成范围维护于 [Memory 计划](memory-plan.md)。这不改变 v0.1 历史验收，也不增加内核事件、内置数据库或工作流语言。当前 MEM-1 已实现 `mu_host_start/advance/abort` 的保留实例与模型前边界，`mu_host_run` 复用同一引擎自动通过边界；实际契约见 `mu_host.h`。后续任务内切片新增显式 `mu_model_input_t`、受约束的 `mu_host_set_context`、完整组选择及 `mu_session_run`：事实记录仍完整保留，模型视图可换代；摘要使用独立的无工具 Host。`prepare` 输入类型已演化，原回调实现需要迁移。CLI 的 `--requests` 改为必填、主辅合计的保守调度上限；无隐藏尝试次数、重试或换模型。MEM-4 进一步提供可选 `mu_host_config_t.journal`：Host 负责尝试、观察和本地提交后的持久发布时序，不执行 SQL。默认仍保留完整历史；选择 `journal.read` 后，显式报告回收数量及热后缀，可按绝对编号回查。可选 SQLite 仅用于有界文本记录和新任务交接，不引入向量数据库。MEM-5 在同一可选 Store 中增加由用户显式接纳、按作用域／版本／时间限制的文本知识。独立新任务只按明确授权召回，不把历史变为可信指令；不增加内核事件、模型写入工具或自动检索。范围及证据见 Memory 蓝图与计划第 9、10 节。
+
+显式 Adaptive 策略保留最近完整组，旧组的公开记录优先以有来源的进度文本进入视图，确实超过候选容量时才使用已授权的模型摘要。沿用同一候选、发布和请求额度契约，不改变默认策略或内核；详见 [Memory 蓝图](memory.md) 第 11 节。
 
 ## 10. v0.1 范围
 
@@ -557,7 +572,11 @@ mu-harness/
 ├── include/
 │   ├── mu.h                  # Public mukernel API
 │   ├── mu_adapter.h          # Host/adapter contract; not a mukernel dependency
-│   └── mu_host.h             # Caller storage, authorization and host outcomes
+│   ├── mu_host.h             # Caller storage, authorization and host outcomes
+│   ├── mu_memory.h           # Complete-group policy and validation
+│   ├── mu_session.h          # Single-task context coordination
+│   ├── mu_store.h            # Optional text journals and handoff
+│   └── mu_knowledge.h        # Explicit scoped knowledge
 ├── mukernel/
 │   └── mu.c                  # Microkernel state machine
 ├── adapters/
@@ -586,7 +605,9 @@ mu-harness/
 │   │   ├── local_internal.h         # Private file/process ownership boundary
 │   │   ├── file_ops.c               # Shared directory, reads and file mutations
 │   │   └── process.c                # Bounded foreground process lifecycle
+│   ├── store/                        # SQLite text journal and knowledge
 │   └── shared/
+│       ├── projection.{c,h}          # Model projection validation and encoding
 │       ├── http.{c,h}                # Bounded inference HTTPS execution
 │       ├── json.{c,h}                # Bounded JSON helpers
 │       └── posix_output.{c,h}        # Deadline-bounded CLI/authentication output
@@ -600,7 +621,10 @@ mu-harness/
 │   ├── context.{c,h}         # Root-rule snapshot and initial USER envelope
 │   ├── run.c                 # One-shot CLI policy and metadata output
 │   ├── task.{c,h}            # Shared options, task resources and Host invocation
-│   ├── session.{c,h}         # Bounded history and per-Run task lifecycle
+│   ├── conversation.{c,h}    # Bounded interactive history and per-Run task lifecycle
+│   ├── memory.c              # Complete-group checks and selection
+│   ├── session.c             # Single-task Memory coordinator
+│   ├── store_cli.{c,h}       # Explicit journal and knowledge operations
 │   ├── settings.{c,h}        # Bounded user defaults; no credentials or grants
 │   └── tui/                  # Optional bounded-session interactive frontend
 │       ├── tui.{c,h}         # UI policy, commands and request-bound approval
@@ -639,7 +663,7 @@ mu-harness/
 
 四工具已落在上述工具与 CLI 策略模块；`MU_BUILD_TOOLS` 可独立构建，不引入模型／认证／HTTPS 依赖。既有只读入口保留，完整集合复用同一公共运行契约；根规则由应用加载，真实编码验收已在 DeepSeek 指定模式及独立临时项目中通过；证据与边界见计划第 18、19 节。
 
-TUI 的 `app/`／`adapters/terminal/` 判断标准见 [TUI 第 2 节](tui.md#2-架构与职责)。当前终端后端是前端私有模块；未实现的持久化存储、独立终端适配器和共享进程模块不预先加入目录。先提取实际共用职责，不仅靠移动文件制造隔离。
+TUI 的 `app/`／`adapters/terminal/` 判断标准见 [TUI 第 2 节](tui.md#2-架构与职责)。当前终端后端是前端私有模块；未实现的交互会话持久化、独立终端适配器和共享进程模块不预先加入目录。先提取实际共用职责，不仅靠移动文件制造隔离。
 
 ## 12. 后续设计的判断标准
 

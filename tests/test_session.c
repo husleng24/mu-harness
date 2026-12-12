@@ -1,0 +1,502 @@
+#define _POSIX_C_SOURCE 200809L
+#include "mu_session.h"
+#ifdef MU_WITH_STORE
+#include "mu_store.h"
+#include <unistd.h>
+#endif
+#include "shared/json.h"
+#include "check.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct {
+    enum { MAIN, SUMMARY, ADAPTIVE_SUMMARY } role;
+    int fault, calls, commits, discards, closes, executes, first, rounds;
+    int *cancel;
+    size_t generation, progress_bytes;
+    mu_action_t action;
+    char output[512];
+} fixture_t;
+typedef struct {
+    mu_session_config_t config;
+    mu_memory_options_t options;
+    mu_host_storage_t storage;
+    mu_session_result_t result;
+    mu_model_adapter_t main_model, summary_model;
+    mu_tool_adapter_t tools;
+    fixture_t main, summary;
+    int cancel;
+    unsigned char kernel[4096], bytes[4096];
+    mu_record_t records[32];
+} run_t;
+static mu_bytes_t bytes(const char *s) { return (mu_bytes_t){ (const unsigned char *)s, strlen(s) }; }
+static int is(mu_bytes_t s, const char *text) { return s.size == strlen(text) && !memcmp(s.data, text, s.size); }
+static int open_state(void *configuration, void **state) { *state = configuration; return 0; }
+static int close_state(void *state)
+{
+    fixture_t *f = state;
+    ++f->closes;
+    return f->fault == 4 && f->closes == 1;
+}
+static int commit(void *state) { fixture_t *f = state; ++f->commits; return 0; }
+static void discard(void *state) { fixture_t *f = state; ++f->discards; }
+static int requested(void *context)
+{
+    int *flag = context;
+    return *flag;
+}
+static int approve(void *context, const mu_action_t *action) { (void)context; (void)action; return 1; }
+static int validate(void *state, const mu_action_t *action) { (void)state; return !is(action->name, "sample"); }
+static int execute(void *state, const mu_request_t *request, const mu_cancel_t *cancel, mu_tool_output_t *out)
+{
+    fixture_t *f = state;
+    int value = is(request->data.action.action.arguments, "first") ? f->first : 11;
+    (void)cancel;
+    ++f->executes;
+    CHECK(snprintf(f->output, sizeof(f->output), "%d", value) > 0);
+    *out = (mu_tool_output_t){ request->id, MU_ACTION_OK, bytes(f->output) };
+    return 0;
+}
+static int number(mu_bytes_t span)
+{
+    char text[32]; char *end;
+    long n;
+    CHECK(span.size < sizeof(text)); memcpy(text, span.data, span.size); text[span.size] = 0;
+    n = strtol(text, &end, 10); CHECK(*end == 0 && n >= 0 && n <= 1000);
+    return (int)n;
+}
+static void summarize(fixture_t *f, mu_bytes_t task)
+{
+    mu_json_t job = {0}, evidence = {0};
+    yyjson_val *root, *records, *record;
+    const char *encoded;
+    size_t i, count, found = 0, revision, cut, used = 0;
+    char references[128] = {0};
+    int sum = 0;
+    CHECK(mu_json_read(&job, task.data, task.size, 4096));
+    root = yyjson_doc_get_root(job.doc);
+    revision = (size_t)yyjson_get_uint(yyjson_obj_get(root, "source_revision"));
+    cut = (size_t)yyjson_get_uint(yyjson_obj_get(root, "through_record"));
+    CHECK(cut == 7 || cut == 13);
+    CHECK(yyjson_equals_str(yyjson_obj_get(root, "original_task"), "task"));
+    encoded = mu_json_string(yyjson_obj_get(root, "historical_evidence")); CHECK(encoded != NULL);
+    CHECK(mu_json_read(&evidence, encoded, strlen(encoded), 4096));
+    root = yyjson_doc_get_root(evidence.doc);
+    if (f->role == ADAPTIVE_SUMMARY) {
+        CHECK(revision == 10 && cut == 7 && yyjson_equals_str(yyjson_obj_get(root, "kind"), "mu_progress"));
+        CHECK(yyjson_get_uint(yyjson_obj_get(root, "source_revision")) == revision);
+        CHECK(yyjson_get_uint(yyjson_obj_get(root, "through_record")) == cut);
+        f->progress_bytes = strlen(encoded);
+    } else {
+        CHECK(revision == cut && yyjson_equals_str(yyjson_obj_get(root, "derived_summary"), ""));
+    }
+    records = yyjson_obj_get(root, "records");
+    yyjson_arr_foreach(records, i, count, record) {
+        if (yyjson_equals_str(yyjson_obj_get(record, "kind"), "observation")) {
+            const char *value = mu_json_string(yyjson_obj_get(record, "output")); CHECK(value != NULL);
+            CHECK(yyjson_equals_str(yyjson_obj_get(record, "status"), "ok"));
+            int n = snprintf(references + used, sizeof(references) - used, "%s%zu", found ? "," : "", i + 1);
+            CHECK(n > 0 && (size_t)n < sizeof(references) - used); used += (size_t)n;
+            sum += number(bytes(value)); ++found;
+        }
+    }
+    CHECK(found == (cut - 1) / 3);
+    CHECK(snprintf(f->output, sizeof(f->output),
+        "{\"source_revision\":%zu,\"through_record\":%zu,\"text\":\"%d\",\"evidence\":[%s]}",
+        revision + (f->fault == 6 ? 1u : 0u), cut, sum, f->fault == 1 ? "3,99" : references) > 0);
+    if (f->fault == 5) f->output[0] = '!';
+    mu_json_close(&evidence); mu_json_close(&job);
+}
+static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools, size_t tool_count,
+                   const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
+{
+    fixture_t *f = state;
+    const mu_context_t *context = input->context;
+    (void)tools; (void)cancel;
+    ++f->calls; f->generation = input->generation;
+    *out = (mu_model_output_t){0}; out->request_id = request->id;
+    if (f->role != MAIN) {
+        CHECK(tool_count == 0 && context->count == 1 && request->id == 1 && input->generation == 0);
+        summarize(f, context->records[0].data.user);
+        out->decision.kind = MU_DECISION_COMPLETE;
+        if (f->fault == 2) {
+            f->action = (mu_action_t){1, bytes("sample"), bytes("first")};
+            out->decision = (mu_decision_t){MU_DECISION_ACTIONS, &f->action, 1};
+        }
+        if (f->fault == 3) *f->cancel = 1;
+    } else if (f->calls <= f->rounds) {
+        CHECK(tool_count == 1 && input->generation == (f->calls <= 2 ? 0u : 1u));
+        CHECK(context->count == (f->calls % 2 ? 1u : 4u));
+        if (f->calls > 2) CHECK(input->summary.size != 0);
+        f->action = (mu_action_t){1, bytes("sample"), bytes(f->calls == 1 ? "first" : "second")};
+        out->decision = (mu_decision_t){MU_DECISION_ACTIONS, &f->action, 1};
+        strcpy(f->output, "obtain evidence");
+    } else {
+        int sum = 0;
+        size_t i, observations = 0;
+        CHECK(f->calls == f->rounds + 1 && is(context->records[0].data.user, "task"));
+        if (input->summary.size) {
+            mu_json_t json = {0}; const char *text;
+            CHECK(input->generation == (size_t)f->rounds / 2 && input->first_record == 1 + 3 * (size_t)f->rounds &&
+                  input->source_revision == input->first_record && context->count == 1);
+            CHECK(mu_json_read(&json, input->summary.data, input->summary.size, 512));
+            text = mu_json_string(yyjson_obj_get(yyjson_doc_get_root(json.doc), "text")); CHECK(text != NULL);
+            sum = number(bytes(text)); observations = (size_t)f->rounds; mu_json_close(&json);
+        } else {
+            for (i = 0; i < context->count; ++i) if (context->records[i].kind == MU_RECORD_OBSERVATION) {
+                sum += number(context->records[i].data.observation.output); ++observations;
+            }
+        }
+        out->decision.kind = observations == (size_t)f->rounds ? MU_DECISION_COMPLETE : MU_DECISION_REFUSE;
+        CHECK(snprintf(f->output, sizeof(f->output), "%d", sum) > 0);
+    }
+    out->text = bytes(f->output);
+    return 0;
+}
+static int empty_close(void *state) { (void)state; return 0; }
+static void setup(run_t *r, mu_memory_mode_t mode, size_t budget, int first)
+{
+    static const mu_tool_spec_t spec = {{(const unsigned char *)"sample", 6}, {NULL, 0}, {NULL, 0}};
+    memset(r, 0, sizeof(*r));
+    r->main.first = first; r->main.rounds = 2; r->main.cancel = &r->cancel;
+    r->summary.role = mode == MU_MEMORY_ADAPTIVE ? ADAPTIVE_SUMMARY : SUMMARY;
+    r->summary.cancel = &r->cancel;
+    r->main_model = (mu_model_adapter_t){ &r->main, 1, 512, open_state, prepare, commit, discard, close_state };
+    r->summary_model = r->main_model; r->summary_model.configuration = &r->summary;
+    r->tools = (mu_tool_adapter_t){ &r->main, &spec, 1, 32, open_state, validate, execute, empty_close };
+    r->options = (mu_memory_options_t){ mode, 1, 0 };
+    r->config.host.kernel = (mu_config_t){ 8, 1, 64 };
+    r->config.host.authorize = approve;
+    r->config.host.cancel = (mu_cancel_t){ requested, &r->cancel };
+    r->config.policy = mu_summary_policy(&r->options);
+    r->config.model_requests = budget;
+    r->config.summary_bytes = 512; r->config.summary_input_bytes = 4096; r->config.json_workspace_bytes = 65536;
+    r->storage = (mu_host_storage_t){r->kernel, sizeof(r->kernel), r->records, 32, r->bytes, sizeof(r->bytes)};
+}
+static void run(run_t *r)
+{
+    CHECK(mu_session_run(&r->config, &r->main_model, &r->summary_model, &r->tools, &r->storage,
+                         bytes("task"), &r->result) == MU_OK);
+    CHECK(r->result.has_main && r->result.main.context.records == r->records);
+    CHECK(r->result.main_dispatches + r->result.summary_dispatches <= r->config.model_requests);
+    CHECK(r->summary.executes == 0);
+}
+
+/* Trigger after three groups, keeping the third outside the prefix. Only the
+ * current input may supply evidence, regardless of the chosen representation. */
+static int adaptive_prepare(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools,
+                            size_t count, const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
+{
+    fixture_t *f = state;
+    const mu_context_t *c = input->context;
+    mu_json_t json = {0};
+    yyjson_val *root;
+    int sum = 0;
+    (void)tools; (void)cancel;
+    ++f->calls;
+    CHECK(count == 1 && request->id == 2*(size_t)f->calls-1);
+    out->request_id = request->id;
+    if (f->calls <= 3) {
+        CHECK(!input->generation && !input->summary.size && c->count == input->source_revision);
+        f->action = (mu_action_t){1, bytes("sample"), bytes(f->calls == 1 ? "first" : "second")};
+        out->decision = (mu_decision_t){MU_DECISION_ACTIONS, &f->action, 1};
+        return 0;
+    }
+    CHECK(f->calls == 4 && input->generation == 1 && input->source_revision == 10);
+    CHECK(input->first_record == 7 && c->count == 4 && c->records[3].request_id == 6);
+    CHECK(mu_json_read(&json, input->summary.data, input->summary.size, 4096));
+    root = yyjson_doc_get_root(json.doc);
+    CHECK(yyjson_get_uint(yyjson_obj_get(root, "source_revision")) == 10);
+    CHECK(yyjson_get_uint(yyjson_obj_get(root, "through_record")) == 7);
+    if (yyjson_equals_str(yyjson_obj_get(root, "kind"), "mu_progress")) {
+        yyjson_val *rows = yyjson_obj_get(root, "records");
+        size_t i;
+        CHECK(yyjson_arr_size(rows) == 6);
+        f->progress_bytes = input->summary.size;
+        for (i = 2; i < 6; i += 3) {
+            yyjson_val *row = yyjson_arr_get(rows, i);
+            const char *value = mu_json_string(yyjson_obj_get(row, "output"));
+            CHECK(value && yyjson_get_uint(yyjson_obj_get(row, "record")) == i+1);
+            sum += number(bytes(value));
+        }
+    } else {
+        const char *text = mu_json_string(yyjson_obj_get(root, "text"));
+        CHECK(text); sum = number(bytes(text));
+    }
+    mu_json_close(&json);
+    if (f->fault) *f->cancel = 1;
+    sum += number(c->records[3].data.observation.output);
+    CHECK(snprintf(f->output, sizeof(f->output), "%d", sum) > 0);
+    out->decision.kind = MU_DECISION_COMPLETE; out->text = bytes(f->output);
+    return 0;
+}
+
+static void setup_adaptive(run_t *r, size_t capacity, size_t budget)
+{
+    setup(r, MU_MEMORY_ADAPTIVE, budget, 7);
+    r->options.trigger_groups = 2; r->options.keep_groups = 1;
+    r->config.summary_bytes = capacity;
+    r->main_model.prepare = adaptive_prepare;
+}
+
+static int fail_publication(void *context, const mu_journal_entry_t *e)
+{
+    (void)context;
+    if (!e->summary.size) return 0;
+    CHECK(e->phase == MU_JOURNAL_PUBLISHED && !e->stream && e->generation == 1 && e->first == 10);
+    return 1;
+}
+
+static void adaptive(void)
+{
+    run_t r;
+    mu_host_journal_t journal = {NULL, 0, fail_publication, NULL};
+    size_t limit;
+    setup_adaptive(&r, 4096, 4); run(&r);
+    limit = r.main.progress_bytes;
+    CHECK(limit > 1 && !r.summary.calls && r.result.main.finish == MU_COMPLETED);
+    setup_adaptive(&r, limit, 4); run(&r);
+    CHECK(!r.result.error && !r.result.summary_dispatches && !r.result.summary_has_finish);
+    CHECK(r.main.progress_bytes == limit && r.result.main.context_generation == 1);
+    CHECK(r.result.main.finish == MU_COMPLETED && is(r.records[10].data.decision.text, "29"));
+    setup_adaptive(&r, limit-1, 5); run(&r);
+    CHECK(!r.result.error && r.summary.calls == 1 && r.summary.progress_bytes == limit && !r.main.progress_bytes);
+    CHECK(r.result.main.finish == MU_COMPLETED && is(r.records[10].data.decision.text, "29"));
+    setup_adaptive(&r, limit-1, 3); run(&r);
+    CHECK(r.result.error == MU_SESSION_BUDGET && !r.summary.calls && !r.result.main.context_generation);
+    setup_adaptive(&r, limit-1, 5); r.summary.fault = 6; run(&r);
+    CHECK(r.result.error == MU_SESSION_SUMMARY && r.summary.calls == 1 && r.main.calls == 3);
+    CHECK(!r.result.main.context_generation && r.result.main.error == MU_HOST_ABORTED);
+    setup_adaptive(&r, limit, 5); r.config.json_workspace_bytes = 1; run(&r);
+    CHECK(r.result.error == MU_SESSION_RESOURCE && !r.summary.calls && r.main.calls == 3);
+    setup_adaptive(&r, limit-1, 5); r.config.summary_input_bytes = 1; run(&r);
+    CHECK(r.result.error == MU_SESSION_RESOURCE && !r.summary.calls && r.main.calls == 3);
+    setup_adaptive(&r, limit, 4); r.main.fault = 1; run(&r);
+    CHECK(r.result.main.finish == MU_CANCELLED && !r.result.main.context_generation && r.main.discards == 1);
+    setup_adaptive(&r, limit, 4); r.config.host.journal = &journal; run(&r);
+    CHECK(r.result.main.error == MU_HOST_JOURNAL && r.result.main.context_generation == 1);
+    CHECK(r.main.calls == 4 && r.main.executes == 3 && !r.summary.calls);
+}
+#ifdef MU_WITH_STORE
+static int missing(void *context, size_t first, size_t count, mu_record_t *records, unsigned char *pool, size_t size)
+{
+    (void)context; (void)records; (void)pool; (void)size;
+    CHECK(first == 1 && count == 6);
+    return 1;
+}
+
+static int rolling_prepare(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools,
+                           size_t count, const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
+{
+    fixture_t *f = state;
+    const mu_context_t *c = input->context;
+    size_t done = (size_t)f->calls++, generation = done ? (done-1)/2 : 0, i;
+    (void)tools; (void)cancel;
+    CHECK(count == 1 && request->id == 2*done+1 && is(c->records[0].data.user, "task"));
+    CHECK(input->generation == generation && input->source_revision == 3*done+1 && !input->summary.size);
+    CHECK(input->first_record == 6*generation+1 && c->count == 1+3*(done-2*generation));
+    for (i = 1; i < c->count; i += 3) {
+        const mu_record_t *g = c->records+i;
+        size_t model = 4*generation+2*((i-1)/3)+1;
+        CHECK(g[0].request_id == model && is(g[0].data.decision.text, "step"));
+        CHECK(g[1].request_id == model && is(g[1].data.action.name, "sample") && is(g[1].data.action.arguments, "second"));
+        CHECK(g[2].request_id == model+1 && number(g[2].data.observation.output) == 11);
+    }
+    out->request_id = request->id;
+    if (done == (size_t)f->rounds) {
+        out->decision.kind = MU_DECISION_COMPLETE;
+        CHECK(snprintf(f->output, sizeof(f->output), "%d", number(c->records[c->count-1].data.observation.output)) > 0);
+        out->text = bytes(f->output);
+    } else {
+        f->action = (mu_action_t){1, bytes("sample"), bytes("second")};
+        out->decision = (mu_decision_t){MU_DECISION_ACTIONS, &f->action, 1};
+        out->text = bytes("step");
+    }
+    return 0;
+}
+
+static void cold_window(void)
+{
+    char dir[] = "/tmp/mu-window-cold-XXXXXX", work[] = "/tmp/mu-window-work-XXXXXX", path[128];
+    mu_store_t *s = NULL;
+    mu_host_journal_t journal;
+    size_t id;
+    run_t r;
+    CHECK(mkdtemp(dir) && mkdtemp(work));
+    setup(&r, MU_MEMORY_WINDOW, 49, 7);
+    r.options.trigger_groups = 2; r.options.keep_groups = 1;
+    r.main.rounds = 48; r.config.host.kernel.max_steps = 97;
+    r.main_model.prepare = rolling_prepare;
+    r.storage.record_capacity = 12; r.storage.byte_capacity = 576;
+    CHECK(!mu_store_open(dir, work, 1, &s) && !mu_store_start(s, 0, "task", "sample", &journal, &id));
+    r.config.host.journal = &journal;
+    run(&r);
+    CHECK(r.result.main.error == MU_HOST_NO_ERROR && r.result.main.finish == MU_COMPLETED);
+    CHECK(r.main.executes == 48 && r.result.main.context_generation == 23 && r.result.main.archived_records == 138);
+    CHECK(r.result.main.context.count == 8 && is(r.records[7].data.decision.text, "11"));
+    CHECK(!mu_store_finish(s, &r.result) && !mu_store_close(s));
+    CHECK(snprintf(path, sizeof(path), "%s/memory.sqlite3", dir) > 0);
+    CHECK(!unlink(path) && !rmdir(dir) && !rmdir(work));
+}
+
+static int check_handoff(void *context, const char *json)
+{
+    mu_json_t item = {0};
+    yyjson_val *root;
+    int *summaries = context;
+    CHECK(mu_json_read(&item, json, strlen(json), 4096));
+    root = yyjson_doc_get_root(item.doc);
+    CHECK(!yyjson_get_uint(yyjson_obj_get(root, "stream")));
+    if (yyjson_equals_str(yyjson_obj_get(root, "kind"), "derived_summary")) ++*summaries;
+    mu_json_close(&item);
+    return 0;
+}
+
+static void cold_summary(void)
+{
+    char dir[] = "/tmp/mu-session-cold-XXXXXX", work[] = "/tmp/mu-session-work-XXXXXX", path[128];
+    mu_store_t *store = NULL;
+    mu_host_journal_t journal;
+    mu_record_t cold[12];
+    unsigned char pool[256];
+    size_t id = 0;
+    run_t r;
+    int fault;
+    CHECK(mkdtemp(dir) && mkdtemp(work));
+    for (fault = 0; fault <= 3; ++fault) {
+        int summaries = 0;
+        setup(&r, MU_MEMORY_SUMMARY, fault == 3 ? 3u : 7u, 7);
+        r.main.rounds = 4; r.config.host.kernel.max_steps = 9;
+        /* Nine slots hold the live prefix plus one worst-case model result,
+         * but not all fourteen records. Neither record nor byte capacity grows. */
+        r.storage.record_capacity = 9;
+        r.storage.byte_capacity = 575;
+        CHECK(!mu_store_open(dir, work, !id, &store));
+        CHECK(!mu_store_start(store, id, "task", "sample", &journal, &id));
+        if (fault == 1) journal.read = missing;
+        if (fault == 2) journal.read = NULL;
+        r.config.host.journal = &journal;
+        run(&r);
+        CHECK(!mu_store_finish(store, &r.result));
+        CHECK(!mu_store_visit(store, MU_STORE_HANDOFF, id, 0, check_handoff, &summaries));
+        CHECK(summaries == (fault != 3));
+        if (!fault) {
+            CHECK(r.result.error == MU_SESSION_OK && r.result.main.finish == MU_COMPLETED);
+            CHECK(r.result.main.archived_records == 12 && r.result.main.context.count == 2);
+            CHECK(r.main.calls == 5 && r.main.executes == 4 && r.summary.calls == 2);
+            CHECK(is(r.records[1].data.decision.text, "40") && r.result.main.context_generation == 2);
+            CHECK(!journal.read(store, 1, 12, cold, pool, sizeof(pool)));
+            CHECK(number(cold[2].data.observation.output) == 7 && number(cold[11].data.observation.output) == 11);
+            CHECK(journal.read(store, 1, 12, cold, pool, 1) && journal.read(store, 7, 12, cold, pool, sizeof(pool)));
+        } else if (fault == 1) {
+            CHECK(r.result.error == MU_SESSION_ARCHIVE && r.result.main.error == MU_HOST_ABORTED);
+            CHECK(r.main.calls == 4 && r.summary.calls == 1 && r.result.main.archived_records == 6);
+        } else if (fault == 2) {
+            CHECK(r.result.main.error == MU_HOST_CAPACITY && r.result.main.archived_records == 0);
+            CHECK(r.main.calls == 3 && r.main.executes == 2);
+        } else {
+            CHECK(r.result.error == MU_SESSION_BUDGET && r.summary.calls == 1 && r.main.calls == 2);
+            CHECK(r.result.summary_has_finish && r.result.summary_finish == MU_COMPLETED);
+            CHECK(!r.result.main.context_generation && !r.result.main.archived_records);
+        }
+        CHECK(!mu_store_close(store));
+    }
+    CHECK(snprintf(path, sizeof(path), "%s/memory.sqlite3", dir) > 0);
+    CHECK(!unlink(path) && !rmdir(dir) && !rmdir(work));
+}
+#endif
+
+int main(void)
+{
+    run_t r;
+    size_t budget;
+    int first, fault;
+    adaptive();
+#ifdef MU_WITH_STORE
+    cold_summary(); cold_window();
+#endif
+    for (first = 7; first <= 9; first += 2) {
+        char answer[32]; CHECK(snprintf(answer, sizeof(answer), "%d", first + 11) > 0);
+        setup(&r, MU_MEMORY_KEEP, 4, first); run(&r);
+        CHECK(r.result.error == MU_SESSION_OK && r.result.main.finish == MU_COMPLETED);
+        CHECK(r.summary.calls == 0 && r.main.calls == 3 && r.main.executes == 2 && r.result.main.context_generation == 0);
+        CHECK(is(r.records[7].data.decision.text, answer));
+        setup(&r, MU_MEMORY_SUMMARY, 4, first); run(&r);
+        CHECK(r.result.error == MU_SESSION_OK && r.result.main.finish == MU_COMPLETED && r.result.main.context.count == 8);
+        CHECK(r.summary.calls == 1 && r.summary.commits == 1 && r.summary.closes == 1);
+        CHECK(r.main.calls == 3 && r.main.executes == 2 && r.result.main.context_generation == 1);
+        CHECK(is(r.records[7].data.decision.text, answer) && number(r.records[3].data.observation.output) == first);
+        CHECK(number(r.records[6].data.observation.output) == 11);
+    }
+    /* A successful summary can precede a proposal on the last kernel step.
+     * The proposal is committed, but there is no step left to execute it. */
+    setup(&r, MU_MEMORY_SUMMARY, 4, 7);
+    r.main.rounds = 3;
+    r.config.host.kernel.max_steps = 5;
+    run(&r);
+    CHECK(r.result.error == MU_SESSION_OK && r.result.main.error == MU_HOST_NO_ERROR);
+    CHECK(r.result.main.has_finish && r.result.main.finish == MU_BUDGET_EXHAUSTED);
+    CHECK(r.result.summary_has_finish && r.result.summary_finish == MU_COMPLETED);
+    CHECK(r.result.main_dispatches == 3 && r.result.summary_dispatches == 1);
+    CHECK(r.main.calls == 3 && r.summary.calls == 1 && r.main.executes == 2);
+    CHECK(r.result.main.context_generation == 1 && r.result.main.context.count == 9);
+    CHECK(r.records[8].kind == MU_RECORD_ACTION && r.records[8].request_id == 5);
+
+    setup(&r, MU_MEMORY_SUMMARY, 7, 7); r.main.rounds = 4; r.config.host.kernel.max_steps = 9; run(&r);
+    CHECK(r.result.error == MU_SESSION_OK && r.result.main.finish == MU_COMPLETED && r.result.main.context_generation == 2);
+    CHECK(r.result.main.context.count == 14 && is(r.records[13].data.decision.text, "40"));
+    CHECK(r.main.calls == 5 && r.main.executes == 4 && r.summary.calls == 2 && r.summary.closes == 2);
+    CHECK(r.result.main_dispatches == 5 && r.result.summary_dispatches == 2);
+    setup(&r, MU_MEMORY_WINDOW, 4, 7); run(&r);
+    CHECK(r.result.error == MU_SESSION_OK && r.result.main.finish == MU_REFUSED && r.summary.calls == 0);
+    CHECK(r.result.main.context.count == 8 && r.result.main.context_generation == 1);
+    for (budget = 0; budget < 4; ++budget) {
+        setup(&r, MU_MEMORY_SUMMARY, budget, 7); run(&r);
+        CHECK(r.result.error == MU_SESSION_BUDGET && r.result.main.error == MU_HOST_ABORTED);
+        CHECK(r.result.main.context_generation == 0 && r.result.main_dispatches + r.result.summary_dispatches == budget);
+        CHECK(r.main.calls == (budget > 2 ? 2 : (int)budget) && r.main.executes == r.main.calls);
+        CHECK(r.summary.calls == (budget == 3 ? 1 : 0));
+    }
+    for (fault = 1; fault <= 6; ++fault) {
+        setup(&r, MU_MEMORY_SUMMARY, 8, 7); r.summary.fault = fault; run(&r);
+        CHECK(r.result.error == MU_SESSION_SUMMARY && r.main.calls == 2 && r.main.executes == 2);
+        CHECK(r.result.main.context_generation == 0 && r.result.main.context.count == 7);
+        CHECK(r.summary.calls == 1 && r.result.main_dispatches == 2 && r.result.summary_dispatches == 1);
+        if (fault == 3) CHECK(r.result.main.has_finish && r.result.main.finish == MU_CANCELLED && r.summary.discards == 1);
+        else CHECK(r.result.main.error == MU_HOST_ABORTED);
+        if (fault == 4) {
+            CHECK(r.result.unclosed_summary == &r.summary && r.summary.closes == 1);
+            CHECK(r.summary_model.close(r.result.unclosed_summary) == 0);
+        } else CHECK(r.result.unclosed_summary == NULL && r.summary.closes == 1);
+    }
+    setup(&r, MU_MEMORY_SUMMARY, 4, 7); r.config.summary_bytes = 1; run(&r);
+    CHECK(r.result.error == MU_SESSION_SUMMARY && r.main.calls == 2 && r.summary.calls == 1);
+    setup(&r, MU_MEMORY_SUMMARY, 4, 7); r.config.summary_input_bytes = 1; run(&r);
+    CHECK(r.result.error == MU_SESSION_RESOURCE && r.main.calls == 2 && r.summary.calls == 0);
+    setup(&r, MU_MEMORY_SUMMARY, 4, 7); r.config.json_workspace_bytes = 1; run(&r);
+    CHECK(r.result.error == MU_SESSION_RESOURCE && r.main.calls == 2 && r.summary.calls == 0);
+    setup(&r, MU_MEMORY_SUMMARY, 4, 7); r.storage.byte_capacity = 515; run(&r);
+    CHECK(r.result.main.error == MU_HOST_CAPACITY && r.main.calls == 0 && r.result.main_dispatches == 1);
+    setup(&r, MU_MEMORY_SUMMARY, 4, 7); r.main.fault = 4; run(&r);
+    CHECK(r.result.main.error == MU_HOST_CLEANUP && r.result.main.unclosed_model == &r.main && r.main.closes == 1);
+    CHECK(r.main_model.close(r.result.main.unclosed_model) == 0);
+    setup(&r, MU_MEMORY_SUMMARY, 4, 7); r.summary_model.max_actions = (size_t)-1; run(&r);
+    CHECK(r.result.error == MU_SESSION_RESOURCE && r.summary.calls == 0 && r.summary.closes == 0 && r.main.calls == 2);
+    setup(&r, MU_MEMORY_SUMMARY, 4, 7); r.summary_model.max_bytes = (size_t)-1; run(&r);
+    CHECK(r.result.error == MU_SESSION_RESOURCE && r.summary.calls == 0 && r.summary.closes == 0 && r.main.calls == 2);
+    {
+        unsigned char before[sizeof(r.result)];
+        setup(&r, MU_MEMORY_SUMMARY, 4, 7); r.config.summary_bytes = (size_t)-1;
+        memset(&r.result, 0x77, sizeof(r.result)); memcpy(before, &r.result, sizeof(before));
+        CHECK(mu_session_run(&r.config, &r.main_model, &r.summary_model, &r.tools, &r.storage,
+                             bytes("task"), &r.result) == MU_SIZE_OVERFLOW);
+        CHECK(!memcmp(before, &r.result, sizeof(before)) && r.main.calls == 0 && r.main.closes == 0);
+        r.config.summary_bytes = 512; r.storage.record_capacity = (size_t)-1;
+        CHECK(mu_session_run(&r.config, &r.main_model, &r.summary_model, &r.tools, &r.storage,
+                             bytes("task"), &r.result) == MU_SIZE_OVERFLOW);
+        CHECK(!memcmp(before, &r.result, sizeof(before)) && r.main.calls == 0 && r.main.closes == 0);
+    }
+    puts("memory session tests passed");
+    return 0;
+}

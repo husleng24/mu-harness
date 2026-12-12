@@ -10,10 +10,11 @@ static int open_model(void *configuration, void **state)
 {
     (void)configuration; *state = calloc(1, sizeof(demo_t)); return *state == NULL;
 }
-static int prepare(void *state, const mu_context_t *context, const mu_tool_spec_t *tools,
+static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools,
     size_t tool_count, const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
 {
     demo_t *d = state;
+    const mu_context_t *context = input->context;
     mu_json_t parsed = {0};
     yyjson_mut_doc *doc = NULL;
     yyjson_mut_val *root;

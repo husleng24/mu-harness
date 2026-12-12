@@ -1,6 +1,6 @@
 #ifndef MU_TASK_H
 #define MU_TASK_H
-#include "mu_host.h"
+#include "mu_session.h"
 #include "context.h"
 #include <stdint.h>
 /** @file task.h
@@ -24,7 +24,7 @@ typedef struct {
     int allow_exec; /**< Enable process approval, never grant it automatically. */
     int allow_read; /**< Frontend read/rule-send consent; not persisted in settings. */
 } mu_task_options_t;
-/** @return Existing bounded defaults; no workspace, task, model or permissions. */
+/** @return Shared defaults; no request allowance, workspace, task, model or permissions. */
 mu_task_options_t mu_task_options_defaults(void);
 /** Apply explicit arguments to initialized defaults without I/O. Missing model,
  * workspace and read consent are allowed for interactive onboarding. -C aliases
@@ -34,14 +34,27 @@ mu_task_options_t mu_task_options_defaults(void);
  * @return Nonzero on valid syntax and option combinations.
  */
 int mu_task_options_overlay(int argc, char **argv, mu_task_options_t *options);
-/** Parse one-shot options from defaults without I/O. Requires absolute workspace and
- * --allow-read. Model and trailing -- TASK are optional here; the frontend must
- * require the model for real providers and task text for a one-shot command.
+/** CLI-only extensions. No interactive settings or ambient grants are consulted. */
+typedef struct {
+    mu_task_options_t task; /**< Common task options; strings borrow argv or static defaults. */
+    mu_memory_options_t memory; /**< One-task context policy and complete-group limits. */
+    const char *mode; /**< Name of the selected policy for diagnostics. */
+    const char *directory; /**< Explicit journal directory, or NULL. */
+    size_t parent; /**< Handoff source; zero for a fresh task. */
+    const char *recall; /**< Explicit read-only knowledge directory, or NULL. */
+    const char *key; /**< Required for recall only. */
+    const char *version; /**< Exact recall version, not an inferred fallback. */
+} mu_run_options_t;
+/** Parse a one-shot command without I/O. Requires absolute workspace, --allow-read,
+ * model, task and explicit --requests shared by main and summary dispatches.
+ * CLI request and step limits accept positive size_t, not the TUI settings range.
  * @return Nonzero on success; output is unchanged on failure.
  */
-int mu_task_options_parse(int argc, char **argv, mu_task_options_t *out);
-/** @return Static trusted application instructions, never workspace rules. */
-const char *mu_task_policy(void);
+int mu_task_options_parse(int argc, char **argv, mu_run_options_t *out);
+/** @param[in] memory One-shot context options, or NULL for an append-only conversation.
+ * @return Static trusted application instructions, never workspace rules.
+ */
+const char *mu_task_policy(const mu_memory_options_t *memory);
 /** @return Zero-initialized policy with existing application execution limits. */
 mu_host_config_t mu_task_host_config(size_t steps);
 /** Opaque, single-use task owner; calls on it must be serialized. */
@@ -66,12 +79,18 @@ mu_context_result_t mu_task_open(const mu_task_options_t *options,
  */
 mu_context_result_t mu_task_open_with_storage(const mu_task_options_t *options,
     const mu_host_config_t *config, const mu_host_storage_t *storage, mu_task_t **task, const char **error);
-/** @return Borrowed initial input/provenance, valid until close; task must be live. */
-const mu_task_context_t *mu_task_context(const mu_task_t *task);
-/** Execute once through mu_host_run. Descriptor configuration must outlive close.
- * @return Host API result; repeated execution returns MU_INVALID_STATE.
+/** @return Borrowed context until close. Only explicit CLI handoff/recall may
+ * replace the initial input, and only before running the task.
  */
-mu_result_t mu_task_run(mu_task_t *task, const mu_model_adapter_t *model);
+mu_task_context_t *mu_task_context(mu_task_t *task);
+/** Run once with the single-task Memory coordinator and the Host policy used
+ * at open (a journal may be attached before dispatch). Model configuration must
+ * outlive cleanup. The task owns retained main model/tool cleanup; the caller
+ * owns any unclosed_summary in the result. History borrows task storage.
+ * @return mu_session_run status; repeated execution returns MU_INVALID_STATE.
+ */
+mu_result_t mu_task_run(mu_task_t *task, const mu_session_config_t *config,
+    const mu_model_adapter_t *model, const mu_model_adapter_t *summary, mu_session_result_t *result);
 /** Execute once using the persistent Host model/history rather than opening a
  * one-shot model. Same result rules as mu_task_run; session owns model cleanup.
  * Callback state is borrowed only through this call. Storage was borrowed via

@@ -83,7 +83,8 @@ typedef struct {
 } mu_record_t;
 
 /** Read-only view of records and their borrowed payloads; it owns no storage.
- * prepare receives committed history valid only for that callback. Host result
+ * prepare receives selected committed records valid only for that callback; the
+ * selection need not be the full history. Host result
  * views instead borrow caller storage; a pending view contains diagnostics, not
  * resumable history. Copy records and payloads before retaining beyond the
  * lifetime specified by the producer.
@@ -92,6 +93,24 @@ typedef struct {
     const mu_record_t *records; /**< Readable array of count entries; may be NULL when empty. */
     size_t count;              /**< Number of visible entries, not the backing array capacity. */
 } mu_context_t;
+
+/** Explicit model projection, distinct from the authoritative execution history.
+ * All data is borrowed for prepare only. Generation zero starts with the original
+ * USER and appends complete interactions. Within a generation the existing prefix
+ * and summary must not change. A new generation is exactly the committed value
+ * plus one: reconstruct from USER, derived summary and complete retained groups,
+ * never fabricate native calls/signatures or preserve a partial old prefix.
+ * Failed/discarded preparations do not publish the generation. Native continuation
+ * across a rebuild is not promised. Direct adapter callers enforce these rules;
+ * Host validates selections against its own immutable records.
+ */
+typedef struct {
+    const mu_context_t *context; /**< Non-NULL selected records; original USER remains first. */
+    size_t generation;          /**< Initial zero; increment only on explicit prefix rebuild. */
+    size_t source_revision;     /**< Source record count at this boundary; zero for legacy direct callers. */
+    size_t first_record;        /**< Original index of the first retained non-USER record. */
+    mu_bytes_t summary;         /**< Derived, untrusted evidence, never system policy or authorization. */
+} mu_model_input_t;
 
 /** Prepared decision returned by value, with backing data borrowed from the adapter.
  * All output spans/arrays remain valid until commit or discard. The host copies
@@ -131,7 +150,7 @@ typedef struct {
      * Check cancellation cooperatively; Host checks it again before accepting
      * the result. Any attempt may be followed by discard, including a failed one.
      * @param[in,out] state Non-NULL instance returned by open.
-     * @param[in] context Non-NULL committed-history view; never retain its borrows.
+     * @param[in] input Non-NULL model projection; never retain its borrowed context or summary.
      * In a host session it grows across Runs. A new USER follows a completed Run;
      * observations must match run_id as well as the Run-local request/action IDs.
      * @param[in] tools Readable metadata array; may be NULL when tool_count is zero.
@@ -143,7 +162,7 @@ typedef struct {
      * external model/protocol failures. Nonzero means no usable result could be
      * formed; output is ignored and preparation must remain discardable.
      */
-    int (*prepare)(void *state, const mu_context_t *context,
+    int (*prepare)(void *state, const mu_model_input_t *input,
                    const mu_tool_spec_t *tools, size_t tool_count,
                    const mu_request_t *request, const mu_cancel_t *cancel,
                    mu_model_output_t *output);

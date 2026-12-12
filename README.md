@@ -10,7 +10,7 @@
 
 **改版前的 T4 二进制已完成一次真实修复和两次自动排队追问。** 该次验收使用 Codex `gpt-6-astra`，共 **9/12 次请求**。模型复现 3 个失败用例、修复一处比较条件并自行复测，6 个项目用例全部通过。两次追问均未调用工具，准确区分初测和复测的运行标记。独立 GCC、Clang 14、ASan+UBSan 检查各通过 29,523 个用例。[验收记录及限制](docs/implementation-plan.md#28-真实模型修复与两次排队追问)中的请求上限仅为实验参数，不是产品默认值。
 
-`feat/tui` worktree 已实现可选的 **默认 TUI 有界会话工作台**：裸 `mu` 在当前目录打开界面，缺少配置时进入引导；正常完成后可直接追问，保留公共历史和同一原生模型实例，`/new` 才清空会话。CLI 与 TUI 复用同一个 Host 执行函数，不另写 Agent 循环。支持中文／多行编辑、安全粘贴、滚动、逐请求授权、取消、命令 Tab 补全及界面内限额设置。
+启用 `MU_BUILD_TUI` 后，**默认入口是有界会话工作台**：裸 `mu` 在当前目录打开界面，缺少配置时进入引导；正常完成后可直接追问，保留公共历史和同一原生模型实例，`/new` 才清空会话。CLI 与 TUI 复用同一个 Host 执行函数，不另写 Agent 循环。支持中文／多行编辑、安全粘贴、滚动、逐请求授权、取消、命令 Tab 补全及界面内限额设置。
 
 实际 tmux 退出回收仍有失败，人工终端体验和可运行环境下的 TSan 仍待验，**不代表整体生产就绪**。`!`、运行中 Steering、持久化、文件补全、Markdown／Diff 和 token 增量仍未实现。分阶段证据：[单任务](docs/implementation-plan.md#23-重新授权的真实修复验收)、[有界多轮](docs/implementation-plan.md#25-有界多轮会话与交互验收)、[编辑与工具视图](docs/implementation-plan.md#26-日常编辑与可逆工具视图)、[追问队列](docs/implementation-plan.md#27-有界追问队列)。
 
@@ -97,6 +97,8 @@ python3 tests/tui_tmux.py /absolute/path/to/mu /tmp/mu-tmux-evidence.json
 
 当前 tmux 3.2a 的编辑／绘制／缩放／审批及排队读回已实际执行，但退出回收关卡仍有失败；不链接 mu 的两线程最小程序也能复现。该项仍未通过，不以延长等待或强制回收制造成功，详见计划第 26、27 节；也不代替人工终端体验。
 
+**`mu run` 的 Memory**：已接入完整历史／完整组窗口／模型摘要、四协议显式重建及主辅共享调度额度。默认仍为易失历史。可显式启用[文本记录与交接](#可选文本记录与交接)，支持按完整组回收热历史。支持[显式跨任务文本知识](#跨任务文本知识)，没有向量数据库、embedding 或自动召回。`mu run` 必须显式指定 `--requests`，不继承工作台的默认限额。TUI 只追加本次会话的历史，不接受 `--memory`、`--store`、`--handoff` 或 `--recall`，即使编译了 SQLite 也不会自动保存对话。2026-12-12 首次 DeepSeek 摘要验收失败；明确 CLI 续接说明后，未插桩的 Release 版通过两组真实只读任务。两组都移除了全部旧交互组，最终答案与外部预期完全一致。另一次 DeepSeek 实验在移走源文件后通过了跨进程交接验证；对同一问题，不召回时回答 `UNKNOWN`，显式召回和更新后分别给出正确的新旧结果及校验串。这些合成任务不代表长任务或其他模型的总体表现。详见 [Memory 计划](docs/memory-plan.md) 第 7、8、11、13 节及[功能蓝图](docs/memory.md)。
+
 ## 构建与运行
 
 需要兼容 C99 的编译器和 CMake ≥ 3.16。已验证环境为 Linux、GCC 11.4.0／Clang 14.0.0、CMake 3.22.1。
@@ -167,6 +169,8 @@ cc -std=c99 -O2 -Wall -Wextra -Wpedantic -Werror -Iinclude \
 | `MU_BUILD_AUTH` | `OFF` | Linux Codex 认证、`mu auth` 和认证测试；需 libcurl／OpenSSL Crypto |
 | `MU_BUILD_TOOLS` | `OFF` | Linux 四工具及离线测试；只用已有 yyjson，不需要 libcurl／OpenSSL 或模型 |
 | `MU_BUILD_TUI` | `OFF` | Linux 有界 VT 会话工作台；要求 Host，仅此选项引入 UI／POSIX threads；完整生产验收待补 |
+| `MU_BUILD_MEMORY` | `OFF` | 独立会话／摘要离线模块及测试；要求 Host，使用已有 yyjson，不需要模型或网络库 |
+| `MU_BUILD_STORE` | `OFF` | Linux 文本记录、管理 CLI 和交接；要求 Host、系统 SQLite ≥3.37（含 JSON 函数），自动构建会话模块，不自动下载依赖 |
 | `MU_BUILD_CODEX` | `OFF` | 包含认证、Codex SSE、本地工具、`mu run`；要求 `MU_BUILD_HOST=ON` |
 | `MU_BUILD_ANTHROPIC` | `OFF` | Anthropic Messages、同一 CLI／工具；要求 Host，不包含 Codex 认证 |
 | `MU_BUILD_KIMI` | `OFF` | Moonshot 中国站 Chat Completions；要求 Host |
@@ -282,7 +286,7 @@ ctest --test-dir build-codex --output-on-failure
 ```
 
 - `--model`、绝对 `--workspace`、`--allow-read` 和 `-- TASK` 必须显式提供。当前工作区路径须为非 `/` 的目录，不能包含空／点分量或尾随斜杠。`--allow-read` 授权该工作区内的普通文件范围读取及上述根规则加载，不授权写入、进程或越界访问。
-- `--requests` 限制一次 CLI 运行的推理 HTTP 尝试数，默认 4；`--steps` 是内核领取的模型／动作请求总数，默认 8；两者取 1..128。默认值为小型只读任务预算，不是性能推荐。多次 CLI 调用的总额度由操作者另行控制。
+- `--requests` **必填**，限制一次 CLI 主任务与摘要合计的模型调度许可；调度后发生的本地初始化／容量／取消失败也可能消耗许可，每次调度至多一次 HTTP。实际 HTTP 尝试另报，不重试、不退回额度。`--steps` 是主内核领取的模型／动作请求总数，默认 8；两者允许本机 `size_t` 可表示的正整数，不再任意限制为 128。提高次数不扩大事实存储容量，也不是费用上限；多次 CLI 的总额度由操作者另行控制。
 - `read_file` 的参数为 `path`、`offset`、`length`，后两项以字节计，采用无符号 JSON 整数字面量，不接受小数／指数写法；offset 不超过 INT64_MAX。结果报告 `bytes`、`more`、`content`；拒绝绝对／点路径、符号链接、多硬链接、非普通文件、NUL 和非法 UTF-8 范围，不把部分读取冒充全文。UTF-8 范围若切断字符会明确失败，不偷偷扩大范围。
 - 仅传输完整终止 SSE 响应产生的决策。非最终 commentary、空／纯 ASCII 空白答案、截断、重复 ID 或未知执行项不会触发工具／伪装成完成。
 - 凭证只从 mu 私有存储加载。过期时先由用户显式运行 `mu auth refresh`；不自动刷新、重试、换模型或切换服务。不会把 token 传给工具。
@@ -389,7 +393,7 @@ ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 \
   ctest --test-dir build-all-providers-sanitize --output-on-failure
 ```
 
-当前全量 GCC Debug／Release／sanitizer 及 Clang Debug 各 **16/16**；五家单独构建各 **13/13**。工具含 Host 为 **9/9**，关闭 Host 为 **6/6**。故障注入测试使用 GNU 兼容链接器及本机 glibc 符号（如大文件 ABI 的 `fcntl64`）；尚未验证其他 libc。完整矩阵和证据分层见计划第 18 节。测试使用合成协议／key 和真实临时文件，不访问模型网络。Chat 四家共用一份协议实现；Gemini 单独处理原生 contents/parts 和签名，但仍走同一 Host／文件工具。
+Memory 之前的基线：全量 GCC Debug／Release／sanitizer 及 Clang Debug 各 **16/16**；五家单独构建各 **13/13**。工具含 Host 为 **9/9**，关闭 Host 为 **6/6**。MEM-1 新增 `host_boundary` 测试后的实际矩阵另记于 [Memory 计划](docs/memory-plan.md)，不沿用旧计数作为新修改证据。故障注入测试使用 GNU 兼容链接器及本机 glibc 符号（如大文件 ABI 的 `fcntl64`）；尚未验证其他 libc。完整矩阵和证据分层见计划第 18 节。测试使用合成协议／key 和真实临时文件，不访问模型网络。Chat 四家共用一份协议实现；Gemini 单独处理原生 contents/parts 和签名，但仍走同一 Host／文件工具。
 
 | `--provider` | 只读取该 API key 环境变量 |
 | --- | --- |
@@ -433,13 +437,143 @@ doxygen docs/Doxyfile
 
 适配器已按职责归类：各服务位于 `adapters/models/<服务>/`，四家 Chat 的共同协议位于 `adapters/models/protocols/chat_completions/`，通用本地工具位于 `adapters/tools/`，实际共享机制位于 `adapters/shared/`。具体归属和后续扩展规则见[设计文档第 11 节](docs/design.md#11-目录结构与扩展归属)。
 
-目录迁移未改变既有目标、CLI 含义和函数签名；后续扩展新增可选提供方目标／选项及 DeepSeek 原生推理强度配置。直接引用适配层头文件的调用方，使用 `adapters/` 作为搜索根，并更新为 `#include "models/codex/codex.h"`、`#include "models/anthropic/anthropic.h"`、`#include "tools/read_file.h"` 等限定路径；不提供旧路径转发头。`include/` 中的共同契约不变。
+目录迁移未改变既有目标、CLI 含义和函数签名；后续扩展新增可选提供方目标／选项及 DeepSeek 原生推理强度配置。直接引用适配层头文件的调用方，使用 `adapters/` 作为搜索根，并更新为 `#include "models/codex/codex.h"`、`#include "models/anthropic/anthropic.h"`、`#include "tools/read_file.h"` 等限定路径；不提供旧路径转发头。该目录迁移保持当时的共同契约不变。后续 MEM-1 增加保留实例接口；当前任务内 Memory 切片进一步将 adapter 的 `prepare` 参数改为 `const mu_model_input_t *`，调用者须显式提供投影（旧 Identity 调用可初始化 `.context = &context`，其余字段为零）。内核与 `mu_host_run` 签名不变，当前不承诺稳定 ABI。
 
 - [`include/mu.h`](include/mu.h)：独立内核，不分配堆、不执行 I/O、不调用适配器。调用者提供字节 arena；无需额外对齐，大小通过 `mu_storage_size` 查询。
 - [`include/mu_adapter.h`](include/mu_adapter.h)：同步模型／工具契约。模型私有状态通过不透明句柄管理，提供方协议不进入 Host。
-- [`include/mu_host.h`](include/mu_host.h)：应用提供 kernel arena、记录数组和字节池，装配适配器与授权策略，然后调用 `mu_host_run`。完整示例见 [`examples/minimal.c`](examples/minimal.c)。
+- [`include/mu_host.h`](include/mu_host.h)：应用提供 kernel arena、记录数组和字节池，装配适配器与授权策略，然后调用 `mu_host_run`。完整示例见 [`examples/minimal.c`](examples/minimal.c)。跨回合保留原生实例使用 `mu_host_session_*`；单任务内按模型边界选择上下文使用 [`mu_session_run`](include/mu_session.h)。两者共用 Host，不可把单任务日志直接挂到多轮会话。
 
 配置没有隐藏默认预算。`max_steps` 是领取的模型／动作请求次数，`max_actions` 是单批动作数，`action_bytes` 是该批名称与参数的总字节数。Host 的记录容量以条目计、数据池以字节计；适配器声明每次输出的上界，Host 在外部执行前预留。示例的 3 步、1 个动作以及固定数组容量只服务于该离线 fixture，不是生产推荐值。
+
+### 任务内 Memory：使用与边界
+
+默认 `--memory keep` 沿用完整历史。`--memory window` 保留原任务及最近完整交互组，可能丢失旧证据；`--memory summary` 先用独立、无工具、单决策的 Host 从原始记录生成摘要，再整体重建模型输入。四种协议均把派生记忆作为 USER 级历史数据，不回放旧原生工具调用／签名，不承诺原生推理连续性。
+
+`--memory adaptive` 在换代时保留最近至少一组原始交互，把更早的公开记录（含提案、观察状态和全文）按顺序编码为带来源的 `mu_progress` 文本。编码结果 **不超过 8192 字节** 时不调辅助模型；超过才用同一服务和型号生成有损摘要。选择此模式即明确允许这类辅助请求，仍从 `--requests` 扣除。编码、读回或摘要失败都停止，不丢弃证据继续。重编码可能增加输入字节，并不保证节约 token 或阻止模型重复读取。
+
+**如何选择**：历史能放下时优先 `keep`。希望尽量保留原文、必要时才用模型摘要，可显式选 `adaptive`。需要跨多轮合并旧证据时，可在允许辅助调用的情况下使用 `summary`，核对关键结论及来源。只有最近几组足以继续任务时才选 `window`。持久化不会自动把归档内容放回模型视图。两组真实 DeepSeek 库存核对中，`keep` 和 `summary` 都答对所有日期；`window` 仅保留最近一组时两次都重复读取，耗尽请求额度。发现类似情况，先检查记录，不要仅增加额度。另一次真实验收中，`adaptive` 完成同两组原始报告及其加长版，均无重复读取；原始版不调辅助模型，加长版各调一次。样本有限，不代表其他任务或模型。
+
+非 keep 模式必须显式给出 `--memory-trigger-groups` 和 `--memory-keep-groups`，满足 `trigger > keep >= 0`，其中 `adaptive` 要求 `keep >= 1`；当前投影的完整组数 **超过** trigger 才重建。一次决策及其全部动作／观察为一组，错误和拒绝也属于该组，不按任意记录数截断。下面只是命令模板，不是本轮真实调用授权：
+
+```sh
+mu run --provider "${PROVIDER:?}" --model "${MODEL:?}" \
+  --workspace "${WORKSPACE:?}" --allow-read \
+  --requests "${MODEL_REQUEST_LIMIT:?}" --steps "${MODEL_STEP_LIMIT:?}" \
+  --memory adaptive --memory-trigger-groups "${MEMORY_TRIGGER_GROUPS:?}" \
+  --memory-keep-groups "${MEMORY_KEEP_GROUPS:?}" -- 'Answer using the authorized workspace evidence.'
+```
+
+摘要使用显式选定的同一服务／模型、独立模型状态和摘要 instructions；这会再次发送当前任务及已获准的历史证据。它不授予写入／执行／永久保存／跨任务召回权限。模型输出必须满足来源修订、覆盖范围和引用格式；格式正确不证明摘要准确。失败停止，不暗换策略、修复 JSON、放宽容量或重试。
+
+CLI 应用资源配置：热历史仍为 128 条记录／524288 字节；进度或摘要候选最多 8192 字节（含来源 JSON，不含外层请求转义），辅助 USER 输入最多 131072 字节，临时 JSON 写入池最多 8 MiB。它们是明确的本地容量边界，不是模型尝试次数、token 或进程总 RAM 上限。库调用者通过 `mu_session_config_t` 设置相应容量与总调度额度；模型／工具私有内存另计。未启用 `--store` 时压缩不回收事实存储；任何模式下满额均明确失败。
+
+诊断中 `main_dispatches`／`summary_dispatches` 是保守许可计数，`model_http_attempts` 是主辅实际 HTTP 合计，主辅 HTTP 状态分开报告。`memory_error` 为 `none|resource|policy|budget|summary|archive`；`none` 仍须检查主任务是否 COMPLETE，更不能代替外部目标核验。清理失败交还 owner；CLI 只做既有的最后一次显式 close，不恢复任务。
+
+仅构建离线会话测试，不链接网络传输：
+
+```sh
+cmake -S . -B build-memory -DMU_BUILD_MEMORY=ON
+cmake --build build-memory
+ctest --test-dir build-memory --output-on-failure
+```
+
+默认构建仍无第三方依赖；可选会话模块使用仓库已有 yyjson，不下载新依赖。正式模型构建自动包含会话模块。`mu_memory_policy()` 提供无分配的选择；`mu_summary_policy()` 加入有界 JSON `finish` 验证；`mu_session_run()` 只编排 Host 边界，不复制模型／动作执行循环。显式跨任务知识使用可选 Store。离线资源测量、三策略真实对照及 Adaptive 离线与真实结果见 [Memory 计划](docs/memory-plan.md) 第 12～15 节。
+
+### 可选文本记录与交接
+
+记录、摘要、工具参数和观察正文都是 UTF-8 文本。SQLite 只负责本地事务与按编号访问，不需要向量服务。`export` 输出可逐行阅读和解析的 **JSONL**。数据库本身不是可直接编辑的文本文件。
+
+```sh
+cmake -S . -B build-store -DMU_BUILD_STORE=ON
+cmake --build build-store
+ctest --test-dir build-store --output-on-failure
+```
+
+独立构建提供 `build-store/mu memory`，无需模型、密钥、curl 或 OpenSSL。要在 `mu run` 中保存记录，在原模型构建上另加 `-DMU_BUILD_STORE=ON`。以下命令是模板，不是模型调用授权：
+
+```sh
+umask 077
+mkdir -m 700 "${STORE:?}"
+mu run --provider "${PROVIDER:?}" --model "${MODEL:?}" --workspace "${WORKSPACE:?}" \
+  --allow-read --requests "${REQUESTS:?}" --store "$STORE" \
+  --memory window --memory-trigger-groups "${TRIGGER:?}" --memory-keep-groups "${KEEP:?}" -- '检查当前任务的进展'
+mu memory inspect "$STORE"
+mu memory export "$STORE" > "${PRIVATE_EXPORT:?}"
+mu memory artifact "$STORE" "${RUN:?}" "${OBSERVATION_RECORD:?}"
+mu run --provider "$PROVIDER" --model "$MODEL" --workspace "$WORKSPACE" \
+  --allow-read --requests "${NEW_REQUESTS:?}" --store "$STORE" --handoff "${LATEST_RUN:?}" -- '核对当前状态，再继续未完成部分'
+```
+
+- `STORE` 是预先创建、当前用户独占的 0700 规范绝对目录，不能位于 Git 检出树中或和工作区互相包含。一个目录对应一条任务链，只支持可信本地文件系统。首次执行创建 0600 的 `memory.sqlite3`。`--allow-read` **不**授权保存；`--store` 明确允许本次主辅任务、工作区规则、公开模型输出和实际采集的工具内容明文落盘。不要把密钥或其他不准保存的材料作为任务或工具数据。导出到新的私有文件，检查退出码，异常时丢弃部分输出。
+- 继续已有任务链必须用 `--handoff` 显式选择最新 run。它授权将原目标、上一任务目标、最后一批动作相关证据、终态、已激活的摘要或进度文本（可能包含更早的完整工具输出）及未解决尝试等选定材料发送给本次指定的模型。最多 98304 字节历史条目（含分隔开销），超限拒绝，不静默截断。会启动**新的** Host、预算和规则快照；不继承批准，不自动重放，不是原进程恢复。失败时先重新 `inspect`，不要假定 run 没创建或工具没执行。
+- `inspect` 只输出元数据。`finish:null` 表示未确认终态；`observed` 表示有关联输出；`published:0` 表示未确认提交，不是可重放请求。`artifact` 的两个编号是 run 和主历史观察下标，不是请求 ID；只返回当时采集的文本，保留工具本来的截断标记。`export` 包括未提交证据，`stream=0` 是主任务，正数是独立辅助任务。
+- `unresolved:1` 表示可能有副作用但没有已提交的成功观察。即使有失败输出，也保守冻结后续写入和命令，仍允许授权的只读核对。人工核实后才可执行 `mu memory review DIR RUN REQUEST --reconciled`；这只记录已核对，不代表旧动作成功，不授权或重试动作。`mu memory delete DIR LATEST_RUN --confirm` 逻辑删除**整条任务链**（包括工件、摘要及未解决记录），不清除导出、备份或远端数据，不等于物理擦除。
+- 只有 `window`／`summary`／`adaptive` 成功换代后才回收已持久化的旧组，诊断标记 `archived_records`，详细历史用 `export`。`keep` 不回收。摘要仍从原始记录重建，长到超过摘要输入上限时会停止。数据库主文件最多 16 MiB；回滚日志、文件系统空间、SQLite 内存和外部导出另计。权限和锁不是同 UID 沙箱。
+
+### 跨任务文本知识
+
+`MU_BUILD_STORE=ON` 提供下列命令。**交接**接续一条执行链，**知识**只把用户明确选择的一个条目交给另一个新任务。两者都不会自动保存模型的猜测。
+
+先准备符合上述权限的绝对路径 `STORE` 和 `WORKSPACE`。`enable` 是一次性显式升级：创建空账本或将版本 1 升到版本 2，绑定当前 UID 和该工作区。旧版程序不能打开版本 2，已有记录升级前请先按保留策略备份。仅执行 `keys`、`find` 或 `run` 不会升级数据库。
+
+```sh
+mu memory enable "$STORE" "$WORKSPACE"
+mu memory keys "$STORE" "$WORKSPACE"
+mu memory remember "$STORE" "$WORKSPACE" format pref-v1 0 0 -- '报告先列出失败项，再列出通过项。'
+mu memory find "$STORE" "$WORKSPACE" pref-v1 '失败项'
+```
+
+`remember DIR WORKSPACE KEY VERSION EXPECTED UNTIL -- TEXT` 新建或替换一个键。`VERSION` 是调用者提供的适用版本，例如偏好版本或已核实的源码修订，不会自动读取 Git。`EXPECTED` 来自 `keys` **第一行**的集合修订，空集合初始为 0；不是条目自身的修订。`UNTIL` 是不含该秒的 Unix 到期时间，0 表示不按时间到期。发生冲突后重新检查，不自动覆盖。若依据工具观察，改用 `--observation RUN RECORD` 代替 `-- TEXT`，只接受已提交、成功的主任务观察。
+
+以下 `run` 只是调用模板，需另外授权真实服务、模型、数据和请求预算：
+
+```sh
+mu run --provider "${PROVIDER:?}" --model "${MODEL:?}" --workspace "$WORKSPACE" \
+  --allow-read --requests "${REQUESTS:?}" --recall "$STORE" format pref-v1 -- '按获准的偏好整理检查结果。'
+mu memory keys "$STORE" "$WORKSPACE"
+mu memory forget "$STORE" "$WORKSPACE" format "${EXPECTED:?}" --confirm
+```
+
+- `keys` 含过期条目的元数据，不含正文。`find` 在当前有效且版本精确匹配的键和正文中做区分大小写的字面子串匹配，按键排序，输出 JSONL；空结果与读取失败不同。每个集合最多 64 个键，键、版本和查询各 1–128 个 UTF-8 字节，正文 1–8192 字节，不截断。命令行文本可能被进程列表或 shell 历史记录，**不要输入秘密**。
+- `--recall DIR KEY VERSION` 只给本次只读任务注入一个精确匹配。缺失、过期、版本不符、工作区不符或锁冲突时不发推理。材料始终是 `verified:false` 的 USER 级数据，不是当前验证或执行许可。不可与 `--store`、`--handoff`、`--allow-write`、`--allow-exec` 组合。若另选摘要策略，获准的任务材料也会进入同一服务的辅助请求。
+- 召回使用期间持锁，管理操作遇锁会失败而非等待。`forget` 删除指定知识，但不删原执行记录；`memory delete` 删除任务链时同时撤销引用其观察的条目，保留独立用户笔记。两种删除均推进集合修订，旧写入不会复活数据。`export` 导出的是执行账本，不含独立知识。逻辑删除不撤回已发送、已导出或备份的材料。
+
+### 离线策略对照与资源测量
+
+Linux 下可用固定输入比较四种策略和两种存储装配。无需密钥、模型服务或额外下载：
+
+```sh
+cmake -S . -B build-eval -DCMAKE_BUILD_TYPE=Release -DMU_BUILD_STORE=ON -DMU_BUILD_TOOLS=ON
+cmake --build build-eval
+ctest --test-dir build-eval -R '^(tool_loop|eval_.*)$' --output-on-failure
+for policy in keep window summary adaptive; do
+  for storage in volatile sqlite; do
+    ./build-eval/test_memory_eval "$policy" "$storage"
+  done
+done
+```
+
+`tool_loop` 对实际 C 文件执行编译、修复和独立复验；`test_memory_eval` 用确定性决策器处理乱序库存与更正，逐题输出 JSONL。`answered` 不等于可回答题数：只保留最近一组可能让本可回答的问题缺少证据，拒答也算漏答。测试分别核对答案和来源下标。`peak_view_records` 只计主视图的记录槽，不含 `derived_summary` 中的进度文本或摘要，不能代表模型输入总量。`session_us` 含可选建库、持久发布及关闭，`reopen_us` 为重开并核对一条工件的耗时（易失模式为 0）；`process_maxrss_kib` 是进程累计峰值，`db_bytes` 是关闭后的主库长度。结果不是线上模型质量、token 或网络延迟。
+
+### Host 模型边界（MEM-1）
+
+普通嵌入继续使用 `mu_host_run`。需要外层协调时，调用者另提供 `mu_host_state_size()` 字节的控制存储（无需额外对齐），使用：
+
+```text
+mu_host_start -> mu_host_advance -> MODEL_BOUNDARY
+             -> external coordination outside callbacks
+             -> mu_host_advance -> ... -> STOPPED
+```
+
+`MODEL_BOUNDARY` 表示上一动作批已闭合、下一模型请求已领取但尚未 prepare；再次 advance 是继续该请求，**不是查询操作**。返回的 context 默认是只读完整历史，启用 `journal.read` 后则是 USER 和热后缀，遗漏的 `1..archived_records` 可从 journal 读取。`mu_host_config_t` 新增末尾 `journal` 指针，旧调用者请零初始化或显式设为 NULL。不得直接裁剪数组、修改内核或注入摘要；当前可通过 `mu_host_set_context` 提交绑定此边界的完整组选择。边界之间的独立任务可以使用同一 Host 实现，但须独立存储与模型状态；辅助完成不推进主任务。
+
+设置共享取消标志后 advance 走正常取消。无法继续的外层调用 `mu_host_abort`，得到明确的 Host 放弃结果，不伪造内核取消／完成。必须驱动到 STOPPED 或 abort，处理交还的清理 owner 后再释放资源；终态再次驱动会拒绝且不重复 close。控制存储不能复制、移动或持久化，暂停不等于崩溃恢复。
+
+契约见 [`mu_host.h`](include/mu_host.h)，调用／错误／清理示例见 [`test_host_boundary.c`](tests/test_host_boundary.c)。运行默认 CTest 即包含新测试；也可单独验证：
+
+```sh
+ctest --test-dir build --output-on-failure -R '^host(_boundary)?$'
+```
 
 ### 必须注意
 

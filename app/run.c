@@ -1,12 +1,22 @@
 #define _POSIX_C_SOURCE 200809L
 #include "run.h"
+#include "task.h"
 #include "provider.h"
 #include "approval.h"
-#include "task.h"
+#ifdef MU_WITH_STORE
+#include "store_cli.h"
+#endif
 #include "shared/posix_output.h"
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
+
+/* Application resource profile, not model-attempt allowances. Summary output
+ * must fit this bound without truncation; its input is capped below native wire
+ * history capacity. JSON workspace is independently bounded, as in adapters.
+ */
+#define SUMMARY_CAP 8192u
+#define SUMMARY_INPUT_CAP 131072u
+#define SUMMARY_JSON_CAP (8u * 1024u * 1024u)
 
 static int say(FILE *stream, const char *text)
 {
@@ -17,6 +27,18 @@ static int cancelled(void *context)
 {
     const mu_approval_t *approval = context;
     return approval->failed || (approval->cancel != NULL && *approval->cancel != 0);
+}
+static const char *memory_error(mu_session_error_t error)
+{
+    switch (error) {
+    case MU_SESSION_OK: return "none";
+    case MU_SESSION_RESOURCE: return "resource";
+    case MU_SESSION_POLICY: return "policy";
+    case MU_SESSION_BUDGET: return "budget";
+    case MU_SESSION_SUMMARY: return "summary";
+    case MU_SESSION_ARCHIVE: return "archive";
+    }
+    return "invalid";
 }
 static int answer(mu_bytes_t span)
 {
@@ -34,38 +56,53 @@ static int answer(mu_bytes_t span)
         } else safe[used++] = (char)ch;
     }
     safe[used++] = '\n'; safe[used] = 0;
-    rc = say(stdout, safe); free(safe); return rc;
+    rc = say(stdout, safe);
+    free(safe);
+    return rc;
 }
 int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
 {
+    mu_run_options_t cli;
+    const mu_task_options_t *options = &cli.task;
     const char *error;
-    size_t i;
+    size_t i, http_attempts;
+#ifdef MU_WITH_STORE
+    size_t run_id = 0;
+    mu_store_t *store = NULL;
+    mu_host_journal_t journal;
+#endif
+    mu_session_config_t config = {0};
+    mu_session_result_t session = {0};
     int result = 1;
     char line[256];
-    mu_provider_t *provider = NULL;
+    mu_provider_t *provider = NULL, *summary_provider = NULL;
     mu_task_t *task = NULL;
-    mu_task_options_t options;
     mu_approval_t approval = {0};
+    mu_task_context_t *context;
     mu_context_result_t context_result;
     mu_provider_options_t selection;
     mu_provider_report_t report;
-    mu_host_config_t config;
-    const mu_host_result_t *run;
-    const mu_task_context_t *context;
-    mu_model_adapter_t adapter;
+    mu_host_result_t run;
+    mu_model_adapter_t adapter, summary_adapter = {0};
     mu_result_t rc;
-    if (!mu_task_options_parse(argc, argv, &options) || options.model == NULL || options.text == NULL) goto usage;
+    if (!mu_task_options_parse(argc, argv, &cli)) {
+        (void)say(stderr, "Usage: mu run [--provider codex|anthropic|kimi|glm|deepseek|doubao|gemini] --model ID --workspace /absolute/directory --allow-read [--allow-write] [--allow-exec] [--command-timeout-ms N] --requests N [--steps N] [--memory keep|window|summary|adaptive] [--memory-trigger-groups N --memory-keep-groups N] [--max-tokens N (not Codex)] [--reasoning-effort LEVEL (Codex or DeepSeek)] -- TASK\n--requests is the explicit total main+summary dispatch/HTTP upper bound, not a retry count. Non-keep memory requires trigger > keep >= 0. Adaptive requires keep >= 1 and authorizes summaries for progress over 8192 bytes. Summaries use the same provider/model, no tools, no retries. Memory is volatile by default; see --help for available storage options. Write/exec flags enable per-action terminal prompts, not automatic approval. Noninteractive actions are denied. --allow-read also authorizes loading/sending workspace-root AGENTS.md (up to 16384 bytes) at task start.\n");
+        return 2;
+    }
     if (*cancel) return 130;
-    approval.allow_write = options.allow_write; approval.allow_exec = options.allow_exec;
+    approval.allow_write = options->allow_write; approval.allow_exec = options->allow_exec;
     approval.input = stdin; approval.output = stderr; approval.cancel = cancel; approval.timeout_ms = 300000;
-    selection = (mu_provider_options_t){ options.provider, options.model, mu_task_policy(),
-        options.requests, (uint32_t)options.max_tokens, options.effort };
+    selection = (mu_provider_options_t){options->provider, options->model, mu_task_policy(&cli.memory),
+        options->requests, (uint32_t)options->max_tokens, options->effort};
     provider = mu_provider_open(&selection, &adapter, &error);
     if (provider == NULL) { (void)say(stderr, error); (void)say(stderr, "\n"); goto done; }
-    config = mu_task_host_config(options.steps);
-    config.cancel = (mu_cancel_t){cancelled, &approval};
-    config.authorize = mu_cli_authorize; config.authorization_context = &approval;
-    context_result = mu_task_open(&options, &config, &task, &error);
+    config.host = mu_task_host_config(options->steps);
+    config.host.cancel = (mu_cancel_t){ cancelled, &approval };
+    config.host.authorize = mu_cli_authorize;
+    config.host.authorization_context = &approval;
+    config.policy = mu_summary_policy(&cli.memory);
+    config.model_requests = options->requests;
+    context_result = mu_task_open(options, &config.host, &task, &error);
     if (context_result != MU_CONTEXT_OK) {
         (void)say(stderr, error); (void)say(stderr, "\nmodel_http_attempts=0; workspace context not loaded\n");
         if (context_result == MU_CONTEXT_CANCELLED) result = 130;
@@ -75,16 +112,67 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     (void)snprintf(line, sizeof(line), "workspace_rules=%s source=workspace-root/AGENTS.md bytes=%zu\n",
                    context->rules_present ? "loaded" : "absent", context->rules_bytes);
     if (!say(stderr, line)) goto done;
-    rc = mu_task_run(task, &adapter);
-    run = mu_task_result(task);
+    if (cli.memory.mode == MU_MEMORY_SUMMARY || cli.memory.mode == MU_MEMORY_ADAPTIVE) {
+        selection.instructions = mu_session_summary_instructions();
+        summary_provider = mu_provider_open(&selection, &summary_adapter, &error);
+        if (summary_provider == NULL) { (void)say(stderr, error); (void)say(stderr, "\n"); goto done; }
+        config.summary_bytes = SUMMARY_CAP;
+        config.summary_input_bytes = SUMMARY_INPUT_CAP;
+        config.json_workspace_bytes = SUMMARY_JSON_CAP;
+    }
+#ifdef MU_WITH_STORE
+    if (cli.recall) {
+        if (mu_store_open(cli.recall, options->workspace, 0, &store) || mu_cli_recall(store, cli.key, cli.version, context)) {
+            (void)say(stderr, "Required knowledge unavailable. Check scope, lock, key, version and expiry. No inference sent.\n");
+            goto done;
+        }
+    } else if (cli.directory) {
+        if (mu_store_open(cli.directory, options->workspace, !cli.parent, &store) ||
+            (cli.parent && mu_cli_handoff(store, cli.parent, context)) ||
+            mu_store_start(store, cli.parent, options->text, "read_file", &journal, &run_id)) {
+            (void)say(stderr, "Store or handoff refused. Check scope, private directory, lock, latest run and capacity. No inference sent.\n");
+            goto done;
+        }
+        config.host.journal = &journal;
+        (void)snprintf(line, sizeof(line), "store_run=%zu parent=%zu\n", run_id, cli.parent);
+        if (!say(stderr, line)) goto done;
+    }
+#endif
+    rc = mu_task_run(task, &config, &adapter, summary_provider ? &summary_adapter : NULL, &session);
+    run = session.main;
+#ifdef MU_WITH_STORE
+    if (cli.directory && (rc != MU_OK || mu_store_finish(store, &session))) {
+        (void)say(stderr, "Persistent publication failed or unresolved effects blocked execution. Inspect before proceeding.\n");
+        if (session.error == MU_SESSION_OK) session.error = MU_SESSION_ARCHIVE;
+    }
+    if (cli.directory && run.archived_records) {
+        (void)snprintf(line, sizeof(line), "archived_records=%zu trace=hot_suffix_only\n", run.archived_records);
+        if (!say(stderr, line)) goto done;
+    }
+#endif
     report = mu_provider_report(provider);
-    (void)snprintf(line, sizeof(line), "model_http_attempts=%zu last_http_status=%ld host_api=%d\n",
-                   report.attempts, report.status, (int)rc);
+    http_attempts = report.attempts;
+    if (summary_provider != NULL) {
+        mu_provider_report_t auxiliary = mu_provider_report(summary_provider);
+        (void)snprintf(line, sizeof(line), "summary_http_attempts=%zu summary_last_http_status=%ld summary_has_finish=%d summary_finish=%d summary_host_error=%d\n",
+                       auxiliary.attempts, auxiliary.status, session.summary_has_finish,
+                       session.summary_has_finish ? (int)session.summary_finish : -1, (int)session.summary_error);
+        if (!say(stderr, line)) goto done;
+        /* Each adapter performs at most one HTTP attempt per budgeted dispatch. */
+        http_attempts += auxiliary.attempts;
+    }
+    (void)snprintf(line, sizeof(line), "model_http_attempts=%zu main_http_attempts=%zu main_last_http_status=%ld host_api=%d\n",
+                   http_attempts, report.attempts, report.status, (int)rc);
     if (!say(stderr, line) || rc != MU_OK) goto done;
-    /* Diagnostics expose metadata, not native reasoning, credentials, task text
-     * or file contents. Approval prompts separately display action parameters. */
-    for (i = 0; i < run->context.count; ++i) {
-        const mu_record_t *record = &run->context.records[i];
+    (void)snprintf(line, sizeof(line), "memory=%s generation=%zu main_dispatches=%zu summary_dispatches=%zu memory_error=%s\n",
+                   cli.mode, run.context_generation, session.main_dispatches, session.summary_dispatches, memory_error(session.error));
+    if (!say(stderr, line) || !session.has_main) goto done;
+    /* Diagnostic logs expose metadata, not native reasoning, credentials, task
+     * text, arguments or file contents. Approval prompts separately display the
+     * action parameters on an interactive terminal; stdout carries final text.
+     */
+    for (i = 0; i < run.context.count; ++i) {
+        const mu_record_t *record = &run.context.records[i];
         if (record->kind == MU_RECORD_DECISION)
             (void)snprintf(line, sizeof(line), "decision request=%zu kind=%d bytes=%zu\n", record->request_id,
                            (int)record->data.decision.kind, record->data.decision.text.size);
@@ -98,24 +186,36 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         if (!say(stderr, line)) goto done;
     }
     (void)snprintf(line, sizeof(line), "host_kind=%d host_error=%d stage=%d has_finish=%d finish=%d\n",
-                   (int)run->kind, (int)run->error, (int)run->stage, run->has_finish, run->has_finish ? (int)run->finish : -1);
+                   (int)run.kind, (int)run.error, (int)run.stage, run.has_finish, run.has_finish ? (int)run.finish : -1);
     if (!say(stderr, line)) goto done;
-    if (run->context.count && run->context.records[run->context.count - 1].kind == MU_RECORD_DECISION &&
-        !answer(run->context.records[run->context.count - 1].data.decision.text)) goto done;
-    if (run->kind == MU_HOST_KERNEL_FINISH && run->has_finish) {
-        if (run->finish == MU_COMPLETED) result = 0;
-        else if (run->finish == MU_CANCELLED) result = 130;
+    if (session.error != MU_SESSION_ARCHIVE && run.context.count &&
+        run.context.records[run.context.count - 1].kind == MU_RECORD_DECISION &&
+        !answer(run.context.records[run.context.count - 1].data.decision.text)) goto done;
+    if (run.kind == MU_HOST_KERNEL_FINISH && run.has_finish) {
+        if (run.finish == MU_COMPLETED && session.error == MU_SESSION_OK) result = 0;
+        else if (run.finish == MU_CANCELLED) result = 130;
     }
 done:
+    if (session.unclosed_summary != NULL) {
+        result = 1;
+        if (summary_adapter.close(session.unclosed_summary) != 0) {
+            (void)say(stderr, "Summary cleanup remains incomplete; configuration retained until process exit.\n");
+            summary_provider = NULL;
+        }
+    }
     if (mu_task_close(task) != 0) {
         (void)say(stderr, "Task cleanup remains incomplete; resources and configuration retained until process exit.\n");
         provider = NULL; result = 1;
     }
+    if (summary_provider != NULL) mu_provider_close(summary_provider);
     mu_provider_close(provider);
+#ifdef MU_WITH_STORE
+    /* Release the recall lease only after disposing of all task projections. */
+    if (mu_store_close(store)) {
+        (void)say(stderr, "Store cleanup failed; verify persisted state.\n"); result = 1;
+    }
+#endif
     if (approval.failed) { (void)say(stderr, "Authorization I/O failed; the run was stopped.\n"); result = 1; }
     if (result == 1) (void)say(stderr, "Task not verified as completed. No automatic retry.\n");
     return result;
-usage:
-    (void)say(stderr, "Usage: mu run [--provider codex|anthropic|kimi|glm|deepseek|doubao|gemini] --model ID --workspace /absolute/directory --allow-read [--allow-write] [--allow-exec] [--command-timeout-ms N] [--requests N] [--steps N] [--max-tokens N (not Codex)] [--reasoning-effort LEVEL (Codex or DeepSeek; see mu --help)] -- TASK\nWrite/exec flags enable per-action terminal prompts, not automatic approval. Noninteractive actions are denied. --allow-read also authorizes loading/sending workspace-root AGENTS.md (up to 16384 bytes) at task start.\n");
-    return 2;
 }

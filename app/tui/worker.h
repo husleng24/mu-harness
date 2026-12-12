@@ -1,7 +1,7 @@
 #ifndef MU_TUI_WORKER_H
 #define MU_TUI_WORKER_H
 #include "task.h"
-#include "session.h"
+#include "conversation.h"
 /** @file worker.h
  * @brief One synchronous Host on a worker thread with a bounded immutable mirror.
  */
@@ -41,7 +41,7 @@ mu_tui_worker_t *mu_tui_worker_start(const mu_task_options_t *options,
  * @return Owned worker, or NULL without starting a Run or losing prior history.
  */
 mu_tui_worker_t *mu_tui_worker_start_session(const mu_task_options_t *options,
-    mu_session_t *session, size_t run_id, const char **error);
+    mu_conversation_t *session, size_t run_id, const char **error);
 /** Copy metadata/approval and publish immutable record borrows; worker and out
  * must be live/non-NULL, out is UI-owned and not concurrently accessed. */
 void mu_tui_worker_snapshot(mu_tui_worker_t *worker, mu_tui_snapshot_t *out);

@@ -1,6 +1,7 @@
 #include "gemini.h"
 #include "shared/json.h"
 #include "models/usage.h"
+#include "shared/projection.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -12,6 +13,7 @@ typedef struct {
     char history[2][MU_GEMINI_JSON_CAP + 1u];
     unsigned current;
     size_t index, next_index, model_id, next_model_id, calls, next_calls, run_id, next_run_id;
+    size_t generation, next_generation;
     char ids[MU_GEMINI_ACTIONS][ID_CAP], next_ids[MU_GEMINI_ACTIONS][ID_CAP];
     char names[MU_GEMINI_ACTIONS][ID_CAP], next_names[MU_GEMINI_ACTIONS][ID_CAP];
     char request[MU_GEMINI_JSON_CAP + 1u], wire[MU_GEMINI_WIRE_CAP];
@@ -69,17 +71,21 @@ static int content(yyjson_mut_doc *d, yyjson_mut_val *messages, const char *role
     yyjson_mut_val *m = yyjson_mut_obj(d);
     return m != NULL && text(d, m, "role", role) && add(d, m, "parts", parts) && yyjson_mut_arr_append(messages, m);
 }
-static int build_messages(gemini_t *s, writer_t *w, const mu_context_t *context, yyjson_mut_val **messages)
+static int build_messages(gemini_t *s, writer_t *w, const mu_model_input_t *input, yyjson_mut_val **messages)
 {
+    const mu_context_t *context = input->context;
+    int rebuild = mu_projection_transition(input, s->generation);
     mu_json_t old = {0}; yyjson_mut_doc *d = w->doc; yyjson_mut_val *parts;
     const mu_record_t *observations[MU_GEMINI_ACTIONS] = {0};
     size_t i;
     int ok = 0;
-    if (s->index > context->count) return 0;
-    if (s->index == 0) {
+    if (rebuild < 0 || (!rebuild && s->index > context->count)) return 0;
+    if (s->index == 0 || rebuild) {
+        char *evidence = rebuild ? mu_projection_text(d, &w->allocator, input) : NULL;
         *messages = yyjson_mut_arr(d);
-        return *messages != NULL && context->count == 1 && context->records[0].kind == MU_RECORD_USER &&
-            content(d, *messages, "user", text_parts(d, span(d, context->records[0].data.user)));
+        return *messages != NULL && (rebuild || context->count == 1) &&
+            content(d, *messages, "user", text_parts(d, span(d, context->records[0].data.user))) &&
+            (!rebuild || (evidence && content(d, *messages, "user", text_parts(d, yyjson_mut_strcpy(d, evidence)))));
     }
     if (!mu_json_read(&old, s->history[s->current], strlen(s->history[s->current]), MU_GEMINI_JSON_CAP)) goto done;
     *messages = yyjson_val_mut_copy(d, yyjson_doc_get_root(old.doc)); parts = yyjson_mut_arr(d);
@@ -277,15 +283,16 @@ static int open_model(void *configuration, void **state)
     s = calloc(1, sizeof(*s)); if (s == NULL) return 1;
     s->config = c; *state = s; return 0;
 }
-static int prepare(void *state, const mu_context_t *context, const mu_tool_spec_t *tools, size_t tool_count,
+static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools, size_t tool_count,
                    const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
 {
+    const mu_context_t *context = input->context;
     gemini_t *s = state; writer_t w = {0}; mu_json_t response = {0}; yyjson_mut_val *messages = NULL;
     size_t size = 0; long status = 0; mu_http_result_t io;
     const char *error = "Gemini request/history exceeds bounds or contains invalid context/schema";
     *out = (mu_model_output_t){0}; out->request_id = request->id; s->prepared = 0;
     if (cancel->requested != NULL && cancel->requested(cancel->context)) return failure(s, out, "Gemini request cancelled before transmission");
-    if (!writer_open(&w) || !build_messages(s, &w, context, &messages) || !build_request(s, &w, messages, tools, tool_count)) goto done;
+    if (!writer_open(&w) || !build_messages(s, &w, input, &messages) || !build_request(s, &w, messages, tools, tool_count)) goto done;
     io = s->config->post(s->config->transport, s->request, cancel, s->wire, sizeof(s->wire), &size, &status);
     error = "Gemini transport failed (no automatic retry)";
     if (io != MU_HTTP_OK) {
@@ -300,6 +307,7 @@ static int prepare(void *state, const mu_context_t *context, const mu_tool_spec_
     error = "Gemini response incomplete, unsupported, ambiguous or beyond output/history capacity";
     if (size > sizeof(s->wire) || !mu_json_read(&response, s->wire, size, sizeof(s->wire)) ||
         !parse_output(s, &w, messages, yyjson_doc_get_root(response.doc), out) || context->count > (size_t)-1 - 1 - out->decision.count) goto done;
+    s->next_generation = input->generation;
     out->usage = generation_usage(yyjson_obj_get(yyjson_doc_get_root(response.doc), "usageMetadata"));
     s->next_index = context->count + 1 + out->decision.count; s->next_model_id = request->id;
     s->next_run_id = context->records[context->count - 1].run_id; s->prepared = 1; error = NULL;
@@ -310,6 +318,7 @@ static int commit(void *state)
 {
     gemini_t *s = state;
     if (s->prepared) {
+        s->generation = s->next_generation;
         s->current = 1u - s->current; s->index = s->next_index; s->model_id = s->next_model_id; s->calls = s->next_calls;
         s->run_id = s->next_run_id;
         memcpy(s->ids, s->next_ids, sizeof(s->ids)); memcpy(s->names, s->next_names, sizeof(s->names)); s->prepared = 0;

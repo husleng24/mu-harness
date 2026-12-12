@@ -1,7 +1,8 @@
 # mu-harness 实现计划：mukernel + adapters + host
 
 - 状态：M0 离线所需契约已落实到公共头文件；M1 离线运行测试通过，公共契约注释经本轮修复与独立复核补齐。两类证据分别记录于第 10 节。
-- 当前进展：M1 保持通过；M2 已完成 Codex 适配、受限文件读取、只读 CLI 和两轮真实闭环。请求模型为 `gpt-6-astra`，合计记录 4 次应用层 HTTP 尝试，未发送仓库数据。随后按统一扩展点加入 Anthropic Messages 与 CLI 提供方选择（第 13 节），以及 Kimi／GLM／DeepSeek／豆包／Gemini（第 15 节）；DeepSeek 在更新 key 并另获授权后，以 `deepseek-flash`＋max 完成一次真实只读闭环（第 16.8 节）；其他五家扩展仍仅离线验证。browser 登录／刷新仍仅有离线证据；M3 四工具、逐次授权与 Fake 驱动的真实 C 修复离线闭环已完成（第 17 节），根规则加载及真实模型编码验收未完成；M4 尚未开始。
+- 当前进展：M1／M2 已通过既有验收；七服务共用 Host，Codex 与 DeepSeek 有真实只读证据，其他五家仍仅离线验证。M3 四工具、逐次授权、根规则和离线修复已完成（第 17、18 节）；DeepSeek 指定模式已通过真实编码与 CLI 在途取消验收，M3／M4 当前 Linux 范围完成（第 19 节）。browser 登录／refresh、其他服务真实编码及其他平台仍未验证。此前首页滞后于第 18、19 节，本次仅同步当前状态，历史记录不回写。
+- 后续工作：用户已批准在独立 `feat/memory` worktree 分阶段实现 Memory；蓝图、验收及 MEM-0 起的阶段见 [Memory 实现计划](memory-plan.md)。这不是 M1–M4 的未完成欠账。任务内切片的离线证据、首次 DeepSeek 摘要失败、续接说明调整及两组 Release 真实只读验收分别见该计划第 6–8 节。MEM-4 可选文本账本、热历史回收、工件与显式交接的离线证据见该计划第 9 节。MEM-5 显式文本知识的修订、作用域、召回和撤销见该计划第 10 节。第 11 节记录另获授权的 DeepSeek 真实只读验证：持久化、交接、无记忆对照、召回与更新均通过。MEM-6 编码／非编码集成与离线资源基线见第 12 节。第 13 节记录真实 DeepSeek 同任务策略对照：完整历史和摘要各完成两组，窗口两次重复读取至调度额度耗尽。第 14 节记录后续显式 Adaptive 策略的离线验收：优先保留完整公开证据，超过候选容量才使用辅助摘要。第 15 节记录单独授权的 DeepSeek 真实验证：Adaptive 四组均完成，原始版无辅助调用，加长版各一次。
 - 历史验证记录曾记载 C99 + ASan/UBSan 的 `memcpy` 探针通过，但当前仓库未附探针源码、命令与工具链记录，本轮未复核；它不作为内核实现、API 或阶段验收证据。
 - 依据：[框架与 mukernel 设计](design.md)、[OpenAI 首版参考应用](openai-agent.md)、[实施规则](../AGENTS.md)。
 - 当前构建、使用和验证入口见 [README](../README.md)；M1、认证、M2 闭环与多提供方扩展证据分别见第 10、11、12、13 节。第 10–13 节保留实施当时的文件路径；当前目录以设计文档第 11 节为准，迁移对应关系与回归见第 14 节；五家服务扩展见第 15 节，DeepSeek 参数／真实只读实验见第 16 节，本地工具离线实现见第 17 节，根规则与 M4 离线验收见第 18 节，DeepSeek 真实编码／CLI 取消及当前验收结论见第 19 节。
@@ -287,7 +288,7 @@ ctest --test-dir build-kernel --output-on-failure
 
 TUI 已获后续开发授权，按 [TUI 专题设计](tui.md) 的 T0–T5 推进，实施记录见第 20 节；不改变 M0–M4 的历史验收范围。完整交互、多轮、流式展示和持久化各自分阶段验收，不把终端外壳当作全部完成。
 
-自动重试、上下文压缩、嵌套 AGENTS 规则及更多平台，仍按实测需求单独提出。提供方扩展已按用户后续确认单独实施（第 13、15 节），不因此提前判定 M3–M4 完成。Codex 传输使用 SSE，但首版不做增量展示／执行，必须完整验证后再向 Host 提交。
+流式展示、自动重试、原任务跨进程精确恢复、嵌套 AGENTS 规则及更多平台，仍按实测需求单独提出。Memory／上下文压缩及可追溯跨任务交接已获准作为后续独立主线，按 [Memory 计划](memory-plan.md) 分阶段实施；不扩大 v0.1 历史结论。提供方扩展的历史证据见第 13、15 节。Codex 传输使用 SSE，但首版不做增量展示／执行，必须完整验证后再向 Host 提交。
 
 推迟的是额外实现，不是适配边界：最小契约、Fake 实现和可替换性验收从第一版起就必须存在。不设置“先完成庞大通用框架，再开始第一个可用 Agent”的阶段。
 
@@ -1451,3 +1452,11 @@ TUI 首次选型后即可提交，包括从默认标签切到其他服务首次�
 
 - 旧版合成登录后直接提交复现 `Read/send not allowed`。新版同一流程直接完成两轮；`tui_entry` 用 inotify 核对启动和撤销后均不读规则，提交才读，另测恢复只读、默认逐次审批与设置不保存权限。40 列选型后已能发送，测试改为等待实际 `Enter send` 页脚而不是旧引导提示。
 - 全服务＋TUI 的 GCC Debug、Release、ASan+UBSan、Clang 14 各 **31/31**；仅 DeepSeek＋TUI **27/27**、TUI-only 检查器 **22/22**、全服务无 TUI **16/16**。`tui_entry`、`tui_models`、`tui_login` 各连续 5 次通过，临时安装四组 PTY、25 个独立头与两组严格 Doxygen 通过。证据 `/tmp/mu-tui-access-wj1n8lss/`。无真实认证或模型请求。
+
+## 35. TUI 与单任务 Memory 集成
+
+[PR #2](https://github.com/husleng24/mu-harness/pull/2) 合并 `796d6aa` 与包含 Memory 的 `a24ca87`。`app/conversation.{c,h}` 接替第 25 节的交互会话模块，保留 `app/session.c` 与 `include/mu_session.h` 的单任务协调接口。CLI 和工作台共用 `app/task.c` 与 Host 驱动；`mu run` 要求显式请求上限，只有 TUI 初始化会话默认值。单任务日志不能标识多轮请求，工作台不隐式归档、压缩或召回。详见[设计第 9.8 节](design.md#98-memory-扩展边界)。
+
+- 新增同时启用提交观察与日志的测试，覆盖工具拒绝、通道故障、首错保留和不重复执行。新跨 Run 错配用例在 `memory`、`projection` 均先失败：重建路径只校验局部请求号。完整组检查加入 `run_id` 后，四种协议均在发请求前拒绝错配；初始失败和复测见 `/tmp/mu-pr-tui-1QX2k8Q4/correlation-{red,green}.log`。
+- 在七服务、`MU_BUILD_TUI=ON`、`MU_BUILD_STORE=ON` 的组合下运行 `cmake --build` 和 `ctest --output-on-failure`，GCC Debug、Release、ASan+UBSan（含泄漏检查）、Clang 14 Debug 各 **46/46**。同一组合关闭 Store 为 **36/36**，关闭 TUI 为 **31/31**。TUI-only 检查器 **26/26**，认证＋TUI **29/29**，DeepSeek＋TUI **32/32**；默认、仅内核、工具、Memory、Store 分别 **4/4、1/1、13/13、5/5、15/15**。
+- 11 项重点回归各连续 5 次通过。临时安装与 Debug 字节一致，入口、选型、合成登录、队列四组 PTY 通过；34 个头由 GCC 和 Clang 14 独立按严格 C99 检查，两个 Doxygen 检查无警告。构建和测试记录位于上述目录的 `matrix.sh` 与 `*-matrix-*.log`。未使用真实模型或认证，未复测人工终端、实际 tmux 回收或 TSan。

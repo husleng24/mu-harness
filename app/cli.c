@@ -10,6 +10,9 @@
 #ifdef MU_WITH_TUI
 #include "tui/tui.h"
 #endif
+#ifdef MU_WITH_STORE
+#include "store_cli.h"
+#endif
 #ifdef MU_WITH_HTTPS
 #include <curl/curl.h>
 #include <openssl/crypto.h>
@@ -49,13 +52,31 @@ static mu_posix_result_t usage(void)
 #ifdef MU_WITH_RUN
                "  mu run [--provider codex|anthropic|kimi|glm|deepseek|doubao|gemini] --model ID --workspace /directory --allow-read\n"
                "         [--allow-write] [--allow-exec] [--command-timeout-ms N (default 120000)]\n"
-               "         [--requests N] [--steps N] [--max-tokens N (not Codex)]\n"
+               "         --requests N [--steps N] [--max-tokens N (not Codex)]\n"
+               "         [--memory keep|window|summary|adaptive] [--memory-trigger-groups N --memory-keep-groups N]\n"
+#ifdef MU_WITH_STORE
+               "         [--store /private/directory [--handoff LATEST_RUN] | --recall DIR KEY VERSION]\n"
+#endif
                "         [--reasoning-effort LEVEL] -- TASK\n"
                "Effort: Codex (listed models) low|medium|high|xhigh|max (not max on gpt-5.5); DeepSeek none|low|high|max.\n"
                "Write/exec flags enable per-action terminal confirmation, never automatic approval. Noninteractive actions are denied.\n"
                "--allow-read includes loading/sending workspace-root AGENTS.md at task start (up to 16384 bytes); no parent/nested discovery.\n"
                "Omitted --provider selects codex; unavailable providers fail without fallback.\n"
+               "--requests is required and shared by main/summary tasks; no retries. Memory is volatile by default; non-keep modes require trigger > keep >= 0.\n"
+               "Adaptive requires keep >= 1 and authorizes same-model summaries only when the full progress text exceeds 8192 bytes.\n"
+#ifdef MU_WITH_STORE
+               "--store saves public task/tool text; --handoff sends selected history to the configured model in a new run.\n"
+               "--recall sends one matching note to a read-only, non-persistent task; no fallback on a miss.\n"
+#endif
                "API keys: MU_KIMI_API_KEY, MU_GLM_API_KEY, MU_DEEPSEEK_API_KEY, MU_DOUBAO_API_KEY, MU_GEMINI_API_KEY.\n"
+#endif
+#ifdef MU_WITH_STORE
+               "  mu memory inspect|export DIR\n  mu memory artifact DIR RUN RECORD\n"
+               "  mu memory review DIR RUN REQUEST --reconciled\n  mu memory delete DIR LATEST_RUN --confirm\n"
+               "  mu memory enable|keys DIR WORKSPACE\n  mu memory find DIR WORKSPACE VERSION TEXT\n"
+               "  mu memory remember DIR WORKSPACE KEY VERSION EXPECTED UNTIL (-- TEXT | --observation RUN RECORD)\n"
+               "  mu memory forget DIR WORKSPACE KEY EXPECTED --confirm\n"
+               "EXPECTED is the collection revision from keys. UNTIL is an exclusive Unix second, 0 for no expiry.\n"
 #endif
 #ifdef MU_WITH_AUTH
                "  mu auth login browser|device\n  mu auth status\n"
@@ -75,7 +96,7 @@ static mu_posix_result_t usage(void)
                "Use /permissions to review access, /permissions none to disable it.\n"
                "User defaults: $MU_CONFIG_DIR/settings.json, otherwise $HOME/.mu/settings.json. No project settings or saved grants.\n"
                "Completed runs accept follow-ups; /new clears session. --demo is offline and must be the first TUI option.\n"
-#elif !defined(MU_WITH_RUN)
+#elif !defined(MU_WITH_RUN) && !defined(MU_WITH_STORE)
                "This build implements authentication only, not model execution.\n"
 #endif
                );
@@ -90,9 +111,6 @@ static int initialize_runtime(void)
         sigaction(SIGTERM, &action, NULL) != 0) { (void)say(stderr, "Cannot install cancellation handler.\n"); return 0; }
     action.sa_handler = SIG_IGN;
     if (sigaction(SIGPIPE, &action, NULL) != 0) { (void)say(stderr, "Cannot handle closed output pipes.\n"); return 0; }
-#ifdef MU_WITH_HTTPS
-    if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) { (void)say(stderr, "Cannot initialize HTTPS.\n"); return 0; }
-#endif
     return 1;
 }
 
@@ -243,6 +261,17 @@ int main(int argc, char **argv)
         return usage() == MU_POSIX_OK ? 0 : 1;
 #endif
     if (!initialize_runtime()) return 1;
+#ifdef MU_WITH_STORE
+    if (argc > 1 && strcmp(argv[1], "memory") == 0) {
+        result = mu_memory_command(argc - 2, argv + 2, &stop_requested);
+        if (result == 2) (void)usage();
+        if (result == 1) (void)say(stderr, "Memory operation failed. Check path, permissions, lock, version and IDs; discard partial output.\n");
+        return result;
+    }
+#endif
+#ifdef MU_WITH_HTTPS
+    if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) { (void)say(stderr, "Cannot initialize HTTPS.\n"); return 1; }
+#endif
 #ifdef MU_WITH_RUN
     if (argc > 1 && strcmp(argv[1], "run") == 0)
         result = mu_run_command(argc - 2, argv + 2, &stop_requested);

@@ -1,6 +1,7 @@
 #include "anthropic.h"
 #include "shared/json.h"
 #include "models/usage.h"
+#include "shared/projection.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -12,6 +13,7 @@ typedef struct {
     char history[2][MU_ANTHROPIC_JSON_CAP + 1u];
     unsigned current;
     size_t index, next_index, model_id, next_model_id, calls, next_calls, run_id, next_run_id;
+    size_t generation, next_generation;
     char ids[MU_ANTHROPIC_ACTIONS][ID_CAP], next_ids[MU_ANTHROPIC_ACTIONS][ID_CAP];
     char request[MU_ANTHROPIC_JSON_CAP + 1u], wire[MU_ANTHROPIC_WIRE_CAP];
     unsigned char output[MU_ANTHROPIC_OUTPUT_CAP];
@@ -78,18 +80,22 @@ static yyjson_mut_val *span(yyjson_mut_doc *doc, mu_bytes_t value)
 {
     return yyjson_mut_strncpy(doc, value.size ? (const char *)value.data : "", value.size);
 }
-static int build_messages(anthropic_t *s, writer_t *w, const mu_context_t *context, yyjson_mut_val **messages)
+static int build_messages(anthropic_t *s, writer_t *w, const mu_model_input_t *input, yyjson_mut_val **messages)
 {
+    const mu_context_t *context = input->context;
+    int rebuild = mu_projection_transition(input, s->generation);
     mu_json_t old = {0};
     yyjson_mut_doc *doc = w->doc;
     yyjson_mut_val *results;
     size_t i, seen = 0;
     int ok = 0;
-    if (s->index > context->count) return 0;
-    if (s->index == 0) {
+    if (rebuild < 0 || (!rebuild && s->index > context->count)) return 0;
+    if (s->index == 0 || rebuild) {
+        char *evidence = rebuild ? mu_projection_text(doc, &w->allocator, input) : NULL;
         *messages = yyjson_mut_arr(doc);
-        return *messages != NULL && context->count == 1 && context->records[0].kind == MU_RECORD_USER &&
-            message(doc, *messages, "user", span(doc, context->records[0].data.user));
+        return *messages != NULL && (rebuild || context->count == 1) &&
+            message(doc, *messages, "user", span(doc, context->records[0].data.user)) &&
+            (!rebuild || (evidence && message(doc, *messages, "user", yyjson_mut_strcpy(doc, evidence))));
     }
     if (!mu_json_read(&old, s->history[s->current], strlen(s->history[s->current]), MU_ANTHROPIC_JSON_CAP)) goto done;
     *messages = yyjson_val_mut_copy(doc, yyjson_doc_get_root(old.doc));
@@ -280,10 +286,11 @@ static int open_model(void *configuration, void **state)
     s->config = config; *state = s;
     return 0;
 }
-static int prepare(void *state, const mu_context_t *context, const mu_tool_spec_t *tools,
+static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools,
                    size_t tool_count, const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
 {
     anthropic_t *s = state;
+    const mu_context_t *context = input->context;
     writer_t w = {0};
     mu_json_t response = {0};
     yyjson_mut_val *messages = NULL;
@@ -293,7 +300,7 @@ static int prepare(void *state, const mu_context_t *context, const mu_tool_spec_
     const char *error = "Anthropic request/history exceeds bounds or contains invalid context/schema";
     *out = (mu_model_output_t){0}; out->request_id = request->id; s->prepared = 0;
     if (cancel->requested != NULL && cancel->requested(cancel->context)) return failure(s, out, "Anthropic request cancelled before transmission");
-    if (!writer_open(&w) || !build_messages(s, &w, context, &messages) ||
+    if (!writer_open(&w) || !build_messages(s, &w, input, &messages) ||
         !build_request(s, &w, messages, tools, tool_count)) goto done;
     io = s->config->post(s->config->transport, s->request, cancel, s->wire, sizeof(s->wire), &size, &status);
     error = "Anthropic transport failed (no automatic retry)";
@@ -310,6 +317,7 @@ static int prepare(void *state, const mu_context_t *context, const mu_tool_spec_
     if (size > sizeof(s->wire) || !mu_json_read(&response, s->wire, size, sizeof(s->wire)) ||
         !parse_output(s, &w, messages, yyjson_doc_get_root(response.doc), out) ||
         context->count > (size_t)-1 - 1 - out->decision.count) goto done;
+    s->next_generation = input->generation;
     out->usage = message_usage(yyjson_obj_get(yyjson_doc_get_root(response.doc), "usage"));
     s->next_index = context->count + 1 + out->decision.count;
     s->next_model_id = request->id;
@@ -323,6 +331,7 @@ static int commit(void *state)
 {
     anthropic_t *s = state;
     if (s->prepared) {
+        s->generation = s->next_generation;
         s->current = 1u - s->current; s->index = s->next_index;
         s->model_id = s->next_model_id; s->calls = s->next_calls; s->run_id = s->next_run_id;
         memcpy(s->ids, s->next_ids, sizeof(s->ids)); s->prepared = 0;

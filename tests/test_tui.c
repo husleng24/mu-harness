@@ -156,7 +156,7 @@ static void test_worker(const char *workspace)
 }
 typedef struct { int fail_close, closes; } cleanup_t;
 static int cleanup_open(void *configuration, void **state) { *state = configuration; return 0; }
-static int cleanup_prepare(void *state, const mu_context_t *context, const mu_tool_spec_t *tools,
+static int cleanup_prepare(void *state, const mu_model_input_t *context, const mu_tool_spec_t *tools,
     size_t count, const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *output)
 {
     (void)state; (void)context; (void)tools; (void)count; (void)cancel;
@@ -190,10 +190,11 @@ static void test_retained_cleanup(const char *workspace)
     free(view);
 }
 typedef struct { mu_action_t action; size_t prepared, text_size; unsigned char text[60000]; } capacity_t;
-static int capacity_prepare(void *state, const mu_context_t *context, const mu_tool_spec_t *tools,
+static int capacity_prepare(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools,
     size_t count, const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *output)
 {
     capacity_t *f = state;
+    const mu_context_t *context = input->context;
     (void)tools; (void)count; (void)cancel;
     if (f->prepared != 0) {
         const mu_record_t *last = &context->records[context->count - 1];
@@ -303,7 +304,7 @@ static void test_native_worker(const char *workspace)
     for (i = 0; i < 2; ++i) {
         size_t posts = 0;
         const char *error;
-        mu_codex_config_t native = {"fixture", mu_task_policy(), &posts, native_post, NULL};
+        mu_codex_config_t native = {"fixture", mu_task_policy(NULL), &posts, native_post, NULL};
         mu_model_adapter_t model = mu_codex_model(&native);
         mu_tui_worker_t *worker;
         int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
@@ -321,14 +322,14 @@ static void test_session_worker(const char *workspace)
 {
     mu_task_options_t options = mu_task_options_defaults();
     mu_model_adapter_t model = mu_tui_demo_model();
-    mu_session_t *session;
+    mu_conversation_t *session;
     mu_tui_snapshot_t *view = calloc(1, sizeof(*view));
     const char *error, *prompts[] = {"write once-a ALPHA", "write once-b BETA", "read once-a"};
     char path[256];
     size_t i;
     options.workspace = workspace; options.allow_read = options.allow_write = 1;
-    session = mu_session_open(&options, &model, &error); CHECK(session != NULL && view != NULL);
-    CHECK(mu_session_context(session).count == 0 && mu_session_ready(session));
+    session = mu_conversation_open(&options, &model, &error); CHECK(session != NULL && view != NULL);
+    CHECK(mu_conversation_context(session).count == 0 && mu_conversation_ready(session));
     for (i = 0; i < 3; ++i) {
         mu_tui_worker_t *worker;
         options.text = prompts[i];
@@ -346,13 +347,13 @@ static void test_session_worker(const char *workspace)
         CHECK(contains(view->committed.records[i * 5].data.user, prompts[i]));
         CHECK(view->committed.records[i * 5 + 3].run_id == i + 1);
         if (i == 2) CHECK(contains(view->committed.records[14].data.decision.text, "ALPHA"));
-        CHECK(mu_tui_worker_close(worker) == 0 && mu_session_ready(session));
+        CHECK(mu_tui_worker_close(worker) == 0 && mu_conversation_ready(session));
     }
-    CHECK(mu_session_context(session).count == 15);
+    CHECK(mu_conversation_context(session).count == 15);
     options.text = "read once-a"; fail_create = 1;
     CHECK(mu_tui_worker_start_session(&options, session, 14, &error) == NULL);
-    CHECK(mu_session_ready(session) && mu_session_context(session).count == 15);
-    CHECK(mu_session_close(session) == 0);
+    CHECK(mu_conversation_ready(session) && mu_conversation_context(session).count == 15);
+    CHECK(mu_conversation_close(session) == 0);
     for (i = 0; i < 2; ++i) {
         CHECK(snprintf(path, sizeof(path), "%s/once-%c", workspace, i == 0 ? 'a' : 'b') > 0);
         CHECK(unlink(path) == 0);

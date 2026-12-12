@@ -8,7 +8,7 @@
  * approval, file effects, Host history and the actual finish are not mocked. */
 mu_model_adapter_t __real_mu_tui_demo_model(void);
 mu_model_adapter_t __wrap_mu_tui_demo_model(void);
-static int report_denial(void *state, const mu_context_t *context, const mu_tool_spec_t *tools,
+static int report_denial(void *state, const mu_model_input_t *context, const mu_tool_spec_t *tools,
     size_t count, const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *output)
 {
     mu_model_adapter_t demo = __real_mu_tui_demo_model();

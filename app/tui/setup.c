@@ -35,6 +35,7 @@ const char *mu_tui_setup_init(mu_tui_setup_t *s, int argc, char **argv)
     struct stat workspace;
     *s = (mu_tui_setup_t){0};
     s->options = mu_task_options_defaults();
+    s->options.requests = 4; /* Workbench session default, never a mu run allowance. */
     /* Submission permits reads and sending; writes and commands still prompt. */
     s->options.allow_read = 1;
     s->options.allow_write = 1;

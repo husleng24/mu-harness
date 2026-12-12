@@ -258,7 +258,7 @@ static void key_services(void)
             mu_record_t record = {0}; mu_context_t context = {&record, 1}; mu_request_t request = {0}; mu_model_output_t out;
             record.kind = MU_RECORD_USER; record.data.user = (mu_bytes_t){(const unsigned char *)"task", 4};
             request.kind = MU_MODEL_REQUEST; request.id = 1; spy.model_request = 1;
-            CHECK(adapter.prepare(state, &context, NULL, 0, &request, &cancel, &out) == 0);
+            CHECK(adapter.prepare(state, &(mu_model_input_t){.context = &context}, NULL, 0, &request, &cancel, &out) == 0);
             CHECK(out.decision.kind == MU_DECISION_FAILURE && out.decision.count == 0);
             CHECK(spy.performs == 1 && strcmp(spy.url, c->url) == 0 && strcmp(spy.credential, "synthetic-key") == 0);
             CHECK(spy.google == c->google && spy.auth == !c->google && mu_provider_report(owner).attempts == 1);
@@ -344,7 +344,7 @@ static void reasoning_selection(void)
             CHECK(adapter.open(adapter.configuration, &state) == 0 && state != NULL);
             record.kind = MU_RECORD_USER; record.data.user = (mu_bytes_t){(const unsigned char *)"task", 4};
             request.kind = MU_MODEL_REQUEST; request.id = 1; spy.model_request = 1;
-            CHECK(adapter.prepare(state, &context, NULL, 0, &request, &cancel, &out) == 0);
+            CHECK(adapter.prepare(state, &(mu_model_input_t){.context = &context}, NULL, 0, &request, &cancel, &out) == 0);
             CHECK(out.decision.kind == MU_DECISION_FAILURE && spy.performs == 1 && strcmp(spy.url, "https://api.deepseek.com/chat/completions") == 0);
             adapter.discard(state); CHECK(adapter.close(state) == 0); mu_provider_close(owner);
         }

@@ -160,7 +160,7 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
     mu_task_options_t options;
     mu_model_adapter_t model;
     mu_tui_worker_t *worker = NULL;
-    mu_session_t *session = NULL;
+    mu_conversation_t *session = NULL;
     mu_terminal_t *terminal = NULL;
     mu_terminal_result_t drawn = MU_TERMINAL_OK;
 #ifdef MU_WITH_RUN
@@ -420,7 +420,7 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
                         goto failed;
                     }
                     worker = NULL;
-                    if (mu_session_close(session) != 0) {
+                    if (mu_conversation_close(session) != 0) {
                         error = "Session cleanup incomplete; owner retained until exit"; session = NULL; retained = 1;
 #ifdef MU_WITH_RUN
                         provider = NULL;
@@ -446,7 +446,7 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
         }
 submit:
         if (*cancel) { result = 130; break; }
-        if (session != NULL && ((worker != NULL && !ui->view.continuable) || !mu_session_ready(session))) {
+        if (session != NULL && ((worker != NULL && !ui->view.continuable) || !mu_conversation_ready(session))) {
             mu_tui_queue_pause(&ui->queue);
             message = "Session stopped; use /new. No task was replayed"; continue;
         }
@@ -461,7 +461,7 @@ submit:
             worker = NULL;
             /* Keep a quiescent borrowed view if thread creation fails. Once the
              * next worker starts, only its immutable mirror may be displayed. */
-            ui->view.committed = mu_session_context(session);
+            ui->view.committed = mu_conversation_context(session);
             ui->view.result.context = ui->view.committed;
             ui->view.pending = ui->view.result.pending = (mu_context_t){NULL, 0};
         }
@@ -469,12 +469,12 @@ submit:
             if (demo) model = mu_tui_demo_model();
 #ifdef MU_WITH_RUN
             else {
-                selection = (mu_provider_options_t){options.provider, options.model, mu_task_policy(), options.requests, (uint32_t)options.max_tokens, options.effort};
+                selection = (mu_provider_options_t){options.provider, options.model, mu_task_policy(NULL), options.requests, (uint32_t)options.max_tokens, options.effort};
                 provider = mu_provider_open(&selection, &model, &error);
                 if (provider == NULL) { message = error; error = NULL; continue; }
             }
 #endif
-            session = mu_session_open(&options, &model, &error);
+            session = mu_conversation_open(&options, &model, &error);
             if (session == NULL) {
 #ifdef MU_WITH_RUN
                 mu_provider_close(provider); provider = NULL;
@@ -504,7 +504,7 @@ done:
     if (!retained && mu_tui_worker_close(worker) != 0) {
         result = 1; retained = 1; error = "Worker cleanup incomplete; resources/configuration retained until process exit";
     }
-    if (!retained && mu_session_close(session) != 0) {
+    if (!retained && mu_conversation_close(session) != 0) {
         result = 1; retained = 1; error = "Session cleanup incomplete; resources/configuration retained until process exit";
     }
 #ifdef MU_WITH_RUN
