@@ -76,17 +76,72 @@ def load(paths, study=None):
     return sorted(rows, key=lambda r: (list(TASKS).index(r['task']), r['sample'], arms.index(r['client'])))
 
 
+def inventory(study, records):
+    """Audit per-task prefixes without converting partial work into a score."""
+    pending = {}
+    for row in records:
+        key = (row['task'], row['sample'], row['client'])
+        if row.get('study') != study or key in pending:
+            raise ValueError('wrong study or duplicate attempt')
+        pending[key] = row
+    slots = []
+    for task, checksum in TASKS.items():
+        stopped = False
+        for sample, client in schedule(task, study):
+            row = pending.pop((task, sample, client), None)
+            entry = dict(task=task, sample=sample, client=client, state='not_started', observed_reward=None,
+                         stop=None, http_attempts=None, priced_responses=None, known_cny=None,
+                         observations=None, tool_errors=None, truncated=None, kernel_finish=None)
+            slots.append(entry)
+            if row is None:
+                stopped = True
+                continue
+            if stopped or row['checksum'] != checksum or row['error'] or row['reward'] not in (0, 1):
+                raise ValueError('unexpected trial after stop, bad checksum or infrastructure failure')
+            events = row['events']
+            if not 1 <= len(events) <= 20:
+                raise ValueError('invalid attempt count')
+            stopped = row['stop'] in ('http_402', 'http_429')
+            if stopped:
+                if row['stop'] != f"http_{events[-1]['status']}":
+                    raise ValueError('stop reason does not match last attempt')
+            else:
+                trial(row)
+            priced = events[:-1] if stopped else events
+            if any(e.get('status') != 200 or e.get('model') != 'deepseek-flash' for e in priced):
+                raise ValueError('unexpected response before trial ended')
+            known = total(amount(e) for e in priced)
+            entry.update(state='interrupted' if stopped else 'finished', observed_reward=int(row['reward']),
+                         stop=row['stop'], http_attempts=len(events), priced_responses=len(priced),
+                         known_cny=round(known, 8) if priced and known is not None else None,
+                         observations=row.get('observations'), tool_errors=row.get('tool_errors'),
+                         truncated=row.get('truncated'), kernel_finish=row.get('finish'))
+    if pending:
+        raise ValueError('unexpected task, sample or arm')
+    return slots
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--study', choices=STUDIES)
+    parser.add_argument('--inventory', action='store_true', help='Audit interrupted studies, without ranking')
     parser.add_argument('paths', type=Path, nargs='+')
     args = parser.parse_args()
     arms = STUDIES[args.study] if args.study else AGENTS
-    rows = load(args.paths, args.study)
-    with open((args.study or 'trials') + '.csv', 'x', newline='') as file:
+    if args.inventory:
+        if not args.study:
+            parser.error('--inventory requires --study')
+        rows = inventory(args.study, (json.loads(s) for p in args.paths for s in p.read_text().splitlines()))
+    else:
+        rows = load(args.paths, args.study)
+    name = (args.study or 'trials') + ('-inventory' if args.inventory else '')
+    with open(name + '.csv', 'x', newline='') as file:
         writer = csv.DictWriter(file, fieldnames=rows[0], lineterminator='\n')
         writer.writeheader()
         writer.writerows(rows)
+    if args.inventory:
+        print('Inventory only:', Counter(r['state'] for r in rows))
+        return
     for task in TASKS:
         print(task, *[''.join(str(r['reward']) for r in rows if r['task'] == task and r['client'] == client)
                       for client in arms])

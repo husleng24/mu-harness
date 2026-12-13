@@ -40,6 +40,27 @@ class Ablation(unittest.TestCase):
             self.assertEqual(meter.stop, 'bad_request')
             self.assertEqual(meter.events, [])
 
+    def test_interruption_is_not_a_valid_trial_or_a_free_retry(self):
+        task = next(iter(runner.TASKS))
+        good = dict(utc=1797091200, status=200, input=10, hit=0, miss=10, output=5, model='deepseek-flash')
+        row = dict(task=task, sample=1, client='mu-2k', seconds=1, events=[good], reward=1,
+                   stop='complete', error=None, checksum=runner.TASKS[task], study='capture')
+        cut = dict(row, client='mu-16k', stop='http_402', events=[good, {'status': 402}])
+        inventory = report.inventory('capture', [row, cut])
+        self.assertEqual(len(inventory), 90)
+        self.assertEqual([r['state'] for r in inventory[:3]], ['finished', 'interrupted', 'not_started'])
+        self.assertEqual(inventory[1]['observed_reward'], 1)
+        self.assertEqual(inventory[1]['known_cny'], 0.00003)
+        self.assertEqual(inventory[1]['http_attempts'], 2)
+        self.assertEqual(inventory[1]['priced_responses'], 1)
+        self.assertIsNone(inventory[2]['observed_reward'])
+        with self.assertRaises(ValueError):
+            report.inventory('capture', [cut])
+        with self.assertRaises(ValueError):
+            report.inventory('capture', [row, cut, dict(row, client='mu-64k')])
+        with self.assertRaises(ValueError):
+            report.inventory('capture', [row, row])
+
     def test_unbalanced_or_mislabeled_runs_rejected(self):
         task = next(iter(runner.TASKS))
         event = dict(utc=1797091200, status=200, input=3, hit=0, miss=3, output=4, model='deepseek-flash')
