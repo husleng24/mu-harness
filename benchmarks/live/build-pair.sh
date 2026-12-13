@@ -13,6 +13,11 @@ case "$1" in
     bash benchmarks/harbor/build-worker.sh
     cp build/mu-worker "$root/build/mu-bash"
     ;;
+  prompt)
+    git apply --no-index benchmarks/live/prompt.patch
+    bash benchmarks/harbor/build-worker.sh
+    cp build/mu-worker "$root/build/mu-short"
+    ;;
   capture)
     git apply --no-index benchmarks/live/capture.patch
     for kib in 2 16 64; do

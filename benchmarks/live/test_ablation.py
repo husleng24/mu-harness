@@ -22,6 +22,12 @@ class Ablation(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(runner.schedule(task, 'unknown'))
 
+    def test_prompt_pair(self):
+        slots = [s for task in runner.TASKS for s in runner.pending(task, 'prompt')]
+        self.assertEqual(len(slots), 60)
+        self.assertEqual(collections.Counter(arm for _, arm, _ in slots[::2]), {'mu': 15, 'mu-short': 15})
+        self.assertTrue(all(prior is None for _, _, prior in slots))
+
     def test_capture_rotates_all_three_positions(self):
         for task in runner.TASKS:
             series = list(runner.schedule(task, 'capture'))
@@ -67,6 +73,17 @@ class Ablation(unittest.TestCase):
         self.assertEqual(inventory[1]['http_attempts'], 2)
         self.assertEqual(inventory[1]['priced_responses'], 1)
         self.assertIsNone(inventory[2]['observed_reward'])
+        frozen = [{k: '' if v is None else str(v) for k, v in r.items()} for r in inventory]
+        replacement = dict(row, client='mu-16k', resumed_from='interrupted', reward=0)
+        with patch('report.capture_inventory', return_value=frozen):
+            self.assertEqual(list(report.reconcile_capture([row, cut, replacement])), [row, replacement])
+            self.assertEqual(list(report.reconcile_capture([replacement, row, cut])), [replacement, row])
+            with self.assertRaises(ValueError):
+                list(report.reconcile_capture([row, cut, dict(replacement, resumed_from='not_started')]))
+            with self.assertRaises(ValueError):
+                list(report.reconcile_capture([row, cut, dict(replacement, client='mu-2k')]))
+            with self.assertRaises(ValueError):
+                list(report.reconcile_capture([row, dict(cut, reward=0), replacement]))
         with self.assertRaises(ValueError):
             report.inventory('capture', [cut])
         with self.assertRaises(ValueError):
@@ -86,6 +103,10 @@ class Ablation(unittest.TestCase):
             report.load([Artifact()], 'command')
         with self.assertRaisesRegex(ValueError, 'repeated'):
             report.load([Artifact(), Artifact()], 'command')
+        for change in ({'model': 'other'}, {'miss': None}, {'output': -1}):
+            row['events'] = [dict(event, **change)]
+            with self.assertRaisesRegex(ValueError, 'model or usage'):
+                report.load([Artifact()], 'command')
         row['study'] = 'cohort'
         with self.assertRaisesRegex(ValueError, 'study'):
             report.load([Artifact()], 'command')

@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from statistics import median
 
-from runner import AGENTS, STUDIES, TASKS, schedule
+from runner import AGENTS, STUDIES, TASKS, capture_inventory, schedule
 
 
 def amount(event):
@@ -50,29 +50,49 @@ def trial(row):
                 cny=None if cost is None else round(cost, 8), agent_ms=row.get('agent_ms'), seconds=row['seconds'])
 
 
+def reconcile_capture(records):
+    """Validate both batches, never choose between outcomes by their reward."""
+    original = [r for r in records if 'resumed_from' not in r]
+    audit = inventory('capture', original)
+    if [{k: '' if v is None else str(v) for k, v in r.items()} for r in audit] != capture_inventory():
+        raise ValueError('initial batch does not reproduce the frozen inventory')
+    states = {(r['task'], r['sample'], r['client']): r['state'] for r in audit}
+    for row in records:
+        state = states[(row['task'], row['sample'], row['client'])]
+        if 'resumed_from' in row:
+            if state == 'finished' or row['resumed_from'] != state:
+                raise ValueError('unplanned capture replacement')
+        elif state == 'interrupted':
+            continue
+        yield row
+
+
 def load(paths, study=None):
     arms = STUDIES[study] if study else AGENTS
     expected = {(task, sample, client) for task in TASKS for stage in ((study,) if study else ('pilot', 'cohort'))
                 for sample, client in schedule(task, stage)}
-    rows, models = [], set()
-    for path in paths:
-        for line in path.read_text().splitlines():
-            row = json.loads(line)
-            if row.get('study') != study:
-                raise ValueError('mismatched study')
-            key = (row['task'], row['sample'], row['client'])
-            if key not in expected:
-                raise ValueError(f'unexpected or repeated observation: {key}')
-            expected.remove(key)
-            record = trial(row)
-            if study:
-                for field in ('invalid', 'truncated', 'nonzero', 'launch', 'timeouts'):
-                    record[field] = row.get(field)
-            rows.append(record)
-            models.update(e.get('model') for e in row['events'])
-    if expected or len(models) != 1 or None in models:
-        raise ValueError(f'{len(expected)} missing trials; provider models: {models}')
-    print('Provider model field:', *models)
+    rows = []
+    records = (json.loads(line) for path in paths for line in path.read_text().splitlines())
+    if study == 'capture':
+        records = reconcile_capture(list(records))
+    for row in records:
+        if row.get('study') != study:
+            raise ValueError('mismatched study')
+        key = (row['task'], row['sample'], row['client'])
+        if key not in expected:
+            raise ValueError(f'unexpected or repeated observation: {key}')
+        expected.remove(key)
+        record = trial(row)
+        if record['cny'] is None or any(e.get('model') != 'deepseek-flash' for e in row['events']):
+            raise ValueError('unexpected provider model or usage')
+        if study:
+            for field in ('invalid', 'truncated', 'nonzero', 'launch', 'timeouts'):
+                record[field] = row.get(field)
+        if study == 'capture':
+            record['prior_state'] = row.get('resumed_from', 'finished')
+        rows.append(record)
+    if expected:
+        raise ValueError(f'{len(expected)} missing trials')
     return sorted(rows, key=lambda r: (list(TASKS).index(r['task']), r['sample'], arms.index(r['client'])))
 
 

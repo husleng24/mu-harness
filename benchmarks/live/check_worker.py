@@ -51,6 +51,15 @@ if __name__ == '__main__':
         control['tools'].pop()
         candidate['tools'].pop()
         assert control == candidate
+    elif sys.argv[1] == 'prompt':
+        candidate = check(Path('build/mu-short'), 'run_process')
+        system = control['messages'][0]
+        assert system['role'] == 'system'
+        text = system['content']
+        start = text.index('A mu_context_projection after the task')
+        end = text.index('Give a concise final answer', start)
+        system['content'] = text[:start] + text[end:]
+        assert control == candidate
     elif sys.argv[1] == 'capture':
         for kib in (2, 16, 64):
             cap = kib * 1024
