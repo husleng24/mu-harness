@@ -22,26 +22,29 @@ typedef struct {
     unsigned current; /**< Index of the committed native buffer. */
     int prepared; /**< Clear on discard; no storage needs to be released. */
 } mu_projection_t;
-/** Exactly one USER (possibly with rebuild evidence) or a complete result batch. */
+/** One USER (possibly with rebuild evidence) or a complete result batch
+ * followed by an optional same-Run user instruction. */
 typedef struct {
     yyjson_mut_val *messages; /**< New array or deep copy of committed native history. */
     int fresh; /**< Only a fresh array needs native policy messages. */
     const mu_record_t *user; /**< Borrowed initial or follow-up USER, otherwise NULL. */
     const char *evidence; /**< Writer-owned projection text, only on rebuild. */
     mu_context_t observations; /**< Borrowed complete batch, in source order. */
+    mu_bytes_t steering; /**< Borrowed user input after the entire batch, empty if absent. */
 } mu_projection_delta_t;
 /** Check generation, Run and call association before transport. No private
  * publication. The returned delta borrows input and writer until prepare ends.
  * @param[in,out] writer Open scratch writer.
  * @param[in] projection Committed state, no outstanding preparation.
  * @param[in] input Model input, borrowed for this prepare only.
+ * @param[in] request_id Model request this projection is for.
  * @param[in] history Current NUL-terminated native JSON array; ignored on reset.
  * @param[in] limit History byte bound, excluding the terminator.
  * @param[out] delta Use only on success.
  * @return Nonzero on success, zero on invalid context/history or capacity failure.
  */
 int mu_projection_begin(mu_json_writer_t *writer, const mu_projection_t *projection,
-                        const mu_model_input_t *input, const char *history, size_t limit,
+                        const mu_model_input_t *input, size_t request_id, const char *history, size_t limit,
                         mu_projection_delta_t *delta);
 /** Encode one validated observation as a status/output object in the writer pool.
  * @return Writer-owned object or NULL on failure. No native ID is invented.

@@ -1,9 +1,29 @@
 #ifndef MU_WORKSPACE_H
 #define MU_WORKSPACE_H
-#include "mu_adapter.h"
+#include "local_tools.h"
 /** @file workspace.h
- * @brief Bounded Linux workspace text snapshots, without an agent/tool request.
+ * @brief Bounded Linux workspace reads without an agent/tool request.
  */
+#define MU_WORKSPACE_MATCH_LIMIT 128u /**< Maximum matches in one discovery result. */
+#define MU_WORKSPACE_PATH_CAP 1024u /**< Path bytes including the terminating NUL. */
+/** A single directory listing. Do not move the owner while using its entries. */
+typedef struct {
+    size_t count; /**< Number of available entries, possibly zero. */
+    int partial; /**< Scan or result limits, or entries that could not be inspected. */
+    const char *entries[MU_WORKSPACE_MATCH_LIMIT]; /**< Borrow storage until the next call. */
+    char storage[MU_LOCAL_OUTPUT_CAP]; /**< NUL-terminated relative UTF-8 paths, unsafe for raw terminal output. */
+} mu_workspace_paths_t;
+/** List literal prefix matches in byte order of the original directory names.
+ * Prefix is a relative UTF-8 path fragment, possibly empty or ending with /.
+ * Asterisk is literal. Directory results end with /. Uses find_paths metadata
+ * checks and scan budget. No file contents, hidden paths, links or special
+ * files are read. If supplied, expected must match the opened root directory.
+ * All other arguments are non-NULL, disjoint and borrowed for this call.
+ * @return NULL on success (check partial), otherwise a static diagnostic
+ * with zero entries. Cancellation discards all matches.
+ */
+const char *mu_workspace_complete(const char *workspace, const mu_workspace_id_t *expected, const char *prefix,
+    const mu_cancel_t *cancel, mu_workspace_paths_t *paths);
 /** Full-read outcome; only a missing path is optional, not a missing workspace. */
 typedef enum {
     MU_WORKSPACE_OK, /**< Complete NUL-free UTF-8 snapshot, including an empty file. */
@@ -24,17 +44,21 @@ typedef enum {
  * All descriptors are consumed before return, including Linux close errors;
  * cleanup failure takes precedence over missing/cancelled outcomes.
  * @param[in] workspace Borrowed directory string, valid only for this call.
+ * @param[in] expected Optional borrowed identity to verify before opening path.
  * @param[in] path Borrowed workspace-relative path, valid only for this call.
  * @param[in] cancel Non-NULL cancellation descriptor; requested may be NULL.
  * @param[out] buffer Non-NULL writable capacity bytes, disjoint from inputs and output slots.
  * Contents are unspecified on failure. Success appends NUL after the text.
  * @param[in] capacity Positive buffer size including terminator; never truncates.
  * @param[out] size Non-NULL text byte count; zero except on success.
+ * @param[out] opened Optional identity of the directory actually used. Valid
+ * only on OK or MISSING. Disjoint from inputs and other outputs.
  * @param[out] error Non-NULL static diagnostic slot, NULL on OK/MISSING; no content.
  * @return Explicit outcome; no allocation or retained resources/borrows.
  * Independent calls may run concurrently with disjoint outputs and suitably
  * synchronized cancellation contexts; do not race modifications to input strings.
  */
-mu_workspace_result_t mu_workspace_read_text(const char *workspace, const char *path,
-    const mu_cancel_t *cancel, char *buffer, size_t capacity, size_t *size, const char **error);
+mu_workspace_result_t mu_workspace_read_text(const char *workspace, const mu_workspace_id_t *expected,
+    const char *path, const mu_cancel_t *cancel, char *buffer, size_t capacity, size_t *size,
+    mu_workspace_id_t *opened, const char **error);
 #endif

@@ -2,12 +2,16 @@
 import argparse
 import csv
 import json
+import math
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from statistics import median
 
-from runner import AGENTS, FROZEN, STUDIES, TASKS, finished, frozen_inventory, request_limit, schedule
+from runner import (AGENTS, CHAT_ERRORS, CHAT_MAX_ACTIONS, DIAGNOSTICS, FROZEN, MEASURED_STUDIES, OUTCOMES, READ_ERRORS,
+                    STUDIES, TASKS, TOOL_RESULTS,
+                    TOOL_COUNTS, billable_usage, finished, frozen_inventory, host_capacity, metered, mu_stop, output_limit, request_limit,
+                    schedule, terminal_reply_matches, worker_tools)
 
 
 def amount(event):
@@ -29,25 +33,42 @@ def total(values):
 
 
 def stop_cause(row):
-    """Classify mu stops from recorded evidence, independently of reward."""
+    """Classify raw trials or previously projected CSVs, independently of reward."""
+    if not row.get('client', 'mu').startswith('mu'):
+        return row['stop']
+    session = str(row.get('session_error'))
     if row['stop'] == 'budget':
-        if row['session_error'] == 3 and row['finish'] == -1:
+        finish = str(row.get('finish', row.get('kernel_finish')))
+        if (session, finish) == ('3', '-1'):
             return 'requests'
-        if row['session_error'] == 0 and row['finish'] == 4:
+        if (session, finish) == ('0', '4'):
             return 'steps'
-        raise ValueError('inconsistent budget outcome')
+        if 'finish' in row:
+            raise ValueError('inconsistent budget outcome')
+        return 'unknown_budget'
     if row['stop'] == 'host':
-        return {1: 'session_resource', 4: 'summary_failed'}.get(row['session_error'], 'host')
+        if session in ('1', '4'):
+            return 'session_resource' if session == '1' else 'summary_failed'
+        return {'2': 'host_capacity', '6': 'cleanup'}.get(str(row.get('host_error')), 'host')
     if row['stop'] == 'model':
+        if row.get('chat_error') in CHAT_ERRORS:
+            return row['chat_error']
+        if 'events' not in row:
+            return 'length' if row.get('last_finish') == 'length' else 'model_unknown'
         if row.get('dispatches', 0) > sum(not e.get('summary') for e in row['events']):
             return 'model_unknown'
         last = row['events'][-1]
         if last.get('finish') == 'length':
             return 'length'
-        if len(last.get('tools', [])) > 8:
+        if len(last.get('tools', [])) > CHAT_MAX_ACTIONS:
             return 'oversized_batch'
         return 'model_unknown'
     return row['stop']
+
+
+def capacity_stop(row):
+    reason = row.get('stop_cause') or stop_cause(row)
+    return reason in ('capacity', 'host_capacity', 'output_capacity', 'wire_capacity', 'action_limit', 'history')
 
 
 def trial(row):
@@ -61,6 +82,7 @@ def trial(row):
     return dict(task=row['task'], sample=row['sample'], client=row['client'], reward=int(row['reward']),
                 stop=row['stop'], requests=len(events), dispatches=row.get('dispatches'),
                 last_finish=events[-1].get('finish'), last_output=events[-1].get('output'),
+                last_calls=len(events[-1]['tools']) if 'tools' in events[-1] else None,
                 peak_request_bytes=max(e.get('request_bytes', 0) for e in events) or None,
                 calls=sum(tools.values()), process_calls=tools['bash'] + tools['run_process'],
                 observations=row.get('observations'),
@@ -96,7 +118,7 @@ def memory_metrics(row):
 def reconcile(study, records):
     """Validate both batches, never choose between outcomes by their reward."""
     original = [r for r in records if 'resumed_from' not in r]
-    audit = inventory(study, original)
+    audit = _inventory(study, original)
     if [{k: '' if v is None else str(v) for k, v in r.items()} for r in audit] != frozen_inventory(study):
         raise ValueError('initial batch does not reproduce the frozen inventory')
     states = {(r['task'], r['sample'], r['client']): r['state'] for r in audit}
@@ -112,11 +134,172 @@ def reconcile(study, records):
         yield row
 
 
+def validate_worker(row):
+    """Only new workers have a full set of independently measured stages."""
+    fields = (*TOOL_COUNTS, *DIAGNOSTICS, 'observations', 'tool_errors', 'denied', 'dispatches', 'dispatch_limit')
+    if any(type(row.get(k)) is not int or row[k] < 0 for k in fields):
+        raise ValueError('missing or invalid worker diagnostics')
+    code = row.get('chat_error')
+    if (not isinstance(code, str) or (code not in CHAT_ERRORS and code != 'none')
+            or row.get('dispatch_limit') != request_limit(row.get('client'))):
+        raise ValueError('missing or invalid worker configuration or Chat diagnosis')
+    if (not row['executed'] <= row['authorized'] <= row['validated'] <= row['proposed']
+            or row['invalid'] > row['tool_errors'] or row['tool_errors'] + row['denied'] > row['observations']
+            or row['denied'] > row['validated'] - row['authorized'] or row['observations'] > row['proposed']
+            or not row['dispatches'] + row['observations'] <= row['steps'] <= 64
+            or row['cleanup_failed'] > 1 or row['observation_missing'] > 1):
+        raise ValueError('contradictory worker stages')
+    published = row['observations'] - row['denied'] - row['invalid']
+    if (not published <= row['executed'] <= published + 1 or
+            any(row[k] > published for k in ('truncated', 'nonzero', 'launch', 'timeouts',
+                                             'incomplete', 'signals', 'not_started', 'tool_cleanup'))):
+        raise ValueError('contradictory worker execution counts')
+
+
+def validate_keep(row):
+    # The historical worker reports overlapping counters, all sampled after
+    # publication. Rejected protocol batches need not have observations.
+    counts = ('observations', 'tool_errors', 'denied', *TOOL_COUNTS)
+    if any(type(row.get(k)) is not int or not 0 <= row[k] <= row['observations'] for k in counts):
+        raise ValueError('missing or inconsistent Keep counts')
+    if row['invalid'] > row['tool_errors'] or row['denied']:
+        raise ValueError('unexpected denial or contradictory observation statuses')
+    # These workers use Keep with a fixed main dispatch limit, no auxiliary
+    # model or retries. Serialization can fail before the final HTTP call.
+    limit = request_limit(row['client'])
+    bounds = {'finish': (-1, 6), 'host_error': (0, 10), 'session_error': (0, 5),
+              'dispatches': (len(row['events']), min(limit, len(row['events']) + 1))}
+    if (any(type(row.get(k)) is not int or not lo <= row[k] <= hi for k, (lo, hi) in bounds.items())
+            or row['stop'] != mu_stop(row)
+            or (row['finish'] < 0 and not (row['host_error'] or row['session_error']))
+            or (row['session_error'] == 3 and (row['finish'] != -1 or row['dispatches'] != limit))):
+        raise ValueError('missing or contradictory Keep outcome')
+
+
+def validate_candidate(row):
+    """Check a Keep trial against both actual worker stages and the HTTP trace."""
+    validate_worker(row)
+    validate_keep(row)
+    events = row['events']
+    if (not finished(row) or row['summary_dispatches'] or row['last_request_id'] == 0
+            or type(row.get('seconds')) not in (int, float) or not math.isfinite(row['seconds']) or row['seconds'] < 0
+            or type(row.get('agent_ms')) is not int or row['agent_ms'] < 0):
+        raise ValueError('unexpected worker, missing latency, unrankable stop or cleanup failure')
+    # At a Host reservation failure, only a partially observed batch can
+    # leave a tool request outstanding. A model reservation already consumed
+    # a dispatch. Neither case can reach the corresponding external call.
+    blocked = host_capacity(row)
+    pending_tool = blocked and row['observations'] < row['proposed']
+    exhausted = row['session_error'] == 3
+    if ((exhausted and row['host_error'] != 7)
+            or row['steps'] != row['dispatches'] + row['observations'] + int(exhausted or pending_tool)
+            or not row['validated'] == row['authorized'] == row['executed'] == row['observations'] - row['invalid']):
+        raise ValueError('inconsistent Keep steps or unpublished execution')
+    code = row.get('chat_error')
+    before_send = (blocked and not pending_tool) or (row['stop'] == 'model' and code in ('input', 'request'))
+    if ((code != 'none') != (row['stop'] == 'model')
+            or row['dispatches'] != len(events) + int(before_send)
+            or row['finish'] == 4 and row['steps'] != 64):
+        raise ValueError('inconsistent stop reason or missing HTTP attempt')
+    terminal_reply = row['finish'] in (0, 1, 3) and not before_send
+    proposals = accepted_calls(row, terminal_reply)
+    if row['proposed'] != proposals or (not pending_tool and row['finish'] != 4
+                                        and proposals != row['observations']):
+        raise ValueError('inconsistent accepted or observed calls')
+
+
+def accepted_calls(row, terminal_reply):
+    """Count Keep batches from the HTTP trace, independently of the worker."""
+    events = row['events']
+    proposals = 0
+    for i, event in enumerate(events):
+        calls = event.get('tools')
+        if (event.get('model') != 'deepseek-flash' or not isinstance(calls, list)
+                or any(not isinstance(name, str) for name in calls)
+                or any(type(event.get(k)) is not int or event[k] < 0
+                       for k in ('repeated', 'observations', 'elapsed_ms', 'request_bytes'))
+                or event['repeated'] > len(calls) or event['observations'] != proposals
+                or event['observations'] > row['observations']
+                or not event['request_bytes']):
+            raise ValueError('missing or inconsistent HTTP diagnostics or unexpected pricing model')
+        # Every subsequent request echoes the entire preceding batch. A
+        # terminal response can contain calls rejected as a unit by Chat.
+        if terminal_reply and i == len(events) - 1:
+            if not terminal_reply_matches(row['finish'], event):
+                raise ValueError('inconsistent terminal Chat reply')
+            if ((row['chat_error'] == 'action_limit' and len(calls) <= CHAT_MAX_ACTIONS) or
+                    (row['chat_error'] == 'length' and event.get('finish') != 'length')):
+                raise ValueError('inconsistent Chat failure evidence')
+            break
+        if event.get('finish') != 'tool_calls' or not 1 <= len(calls) <= CHAT_MAX_ACTIONS:
+            raise ValueError('missing or oversized accepted batch')
+        proposals += len(calls)
+    return proposals
+
+
+def activity_metrics(row):
+    """Pair the published prefix with the worker-independent proposal order."""
+    results = row.get('outcomes')
+    if (not isinstance(results, list) or len(results) != row['observations']
+            or any(not isinstance(t, str) or t not in OUTCOMES for t in results)
+            or results.count('invalid') != row['invalid'] or results.count('denied') != row['denied']
+            or sum(t not in ('ok', 'partial', 'replaced', 'denied') for t in results) != row['tool_errors']):
+        raise ValueError('inconsistent committed outcomes')
+    declared = worker_tools(row['client'])
+    seen, actions = {}, []
+    for turn, event in enumerate(row['events'], 1):
+        groups = event.get('call_groups')
+        if not isinstance(groups, list) or len(groups) != len(event['tools']):
+            raise ValueError('missing or inconsistent call groups')
+        repeated = 0
+        for name, group in zip(event['tools'], groups):
+            if type(group) is not int or not 1 <= group <= len(seen) + 1:
+                raise ValueError('invalid proposal identity')
+            repeated += group in seen
+            if seen.setdefault(group, name) != name:
+                raise ValueError('proposal identity changed tools')
+            if len(actions) == len(results):
+                continue  # Rejected response or an unobserved suffix.
+            result = results[len(actions)]
+            if result != 'invalid' and name not in declared:
+                raise ValueError('undeclared tool passed validation')
+            if result not in ('invalid', 'denied') and result not in TOOL_RESULTS.get(name, ()):
+                raise ValueError('outcome cannot belong to this tool')
+            actions.append((turn, name, group, result))
+        if event['repeated'] != repeated:
+            raise ValueError('repeated proposal count differs from call groups')
+    if len(actions) != len(results):
+        raise ValueError('observation without proposal')
+
+    # A change in action after a read error does not prove recovery. Count
+    # follow-up batches, not a speculative correspondence between file paths.
+    executed = [(t, name, r) for t, name, _, r in actions if r not in ('invalid', 'denied')]
+    failures = {t for t, name, r in executed if name == 'read_file' and r != 'ok'}
+    reads = [r for _, name, r in executed if name == 'read_file']
+    changes = [i for i, r in enumerate(results) if r in ('replaced', 'replaced_error')]
+    commands = [(i, g, r) for i, (_, name, g, r) in enumerate(actions)
+                if name == 'run_process' and r in ('ok', 'exit_nonzero')]
+    last = changes[-1] if changes else len(actions)
+    before = {g for i, g, _ in commands if i < last}
+    reruns = [r for i, g, r in commands if i > last and g in before]
+    return dict(read_failures=len(reads) - reads.count('ok'),
+                **{tag: reads.count(tag) for tag in READ_ERRORS},
+                read_again=len({t for t, name, _ in executed if t - 1 in failures and name == 'read_file'}),
+                process_next=len({t for t, name, _ in executed if t - 1 in failures and name == 'run_process'}),
+                discovery=sum(name in ('find_paths', 'search_text') for _, name, _ in executed),
+                partial=results.count('partial'),
+                replacements=len(changes), uncertain=results.count('uncertain'),
+                first_replacement=actions[changes[0]][0] if changes else 0,
+                last_replacement=actions[last][0] if changes else 0,
+                returned_after=int(any(i > last for i, _, _ in commands)),
+                rerun_after=int(bool(reruns)), rerun_ok=int(bool(reruns) and reruns[-1] == 'ok'))
+
+
 def load(paths, study=None):
     arms = STUDIES[study] if study else AGENTS
     expected = {(task, sample, client) for task in TASKS for stage in ((study,) if study else ('pilot', 'cohort'))
                 for sample, client in schedule(task, stage)}
-    rows = []
+    rows, formats = [], set()
     records = (json.loads(line) for path in paths for line in path.read_text().splitlines())
     if study in FROZEN:
         records = reconcile(study, list(records))
@@ -127,22 +310,46 @@ def load(paths, study=None):
         if key not in expected:
             raise ValueError(f'unexpected or repeated observation: {key}')
         expected.remove(key)
+        # Historical memory trials already have summary_dispatches, but
+        # only the observer-based worker supplies the other stage counts.
+        measured = any(k in row for k in ('dispatch_limit', 'chat_error', *DIAGNOSTICS)
+                       if k != 'summary_dispatches' or study != 'memory')
+        if row['client'].startswith('mu'):
+            formats.add(measured)
+        if study in MEASURED_STUDIES or (study == 'budget' and measured):
+            validate_candidate(row)
+        elif measured:
+            validate_worker(row)
+        if study == 'capture':
+            validate_keep(row)
         record = trial(row)
         if record['cny'] is None or any(e.get('model') != 'deepseek-flash' for e in row['events']):
             raise ValueError('unexpected provider model or usage')
-        if study:
-            for field in ('invalid', 'truncated', 'nonzero', 'launch', 'timeouts'):
+        if study in MEASURED_STUDIES:
+            record.update(activity_metrics(row))
+            record.update(max_tokens=output_limit(row['client']),
+                          early_length=int(row['chat_error'] == 'length' and record['requests'] <= 3))
+        if study or measured:
+            for field in TOOL_COUNTS:
                 record[field] = row.get(field)
         if study == 'memory':
             record.update(memory_metrics(row))
-        if study in ('budget', 'memory'):
-            record['stop_cause'] = stop_cause(row)
+        if measured:
+            record.update({k: row[k] for k in DIAGNOSTICS})
+            record['dispatch_limit'] = row['dispatch_limit']
+            record['chat_error'] = row['chat_error']
+        # Only the raw event can distinguish an oversized final proposal
+        # from an otherwise unknown failure. Classify before dropping it.
+        record['stop_cause'] = stop_cause(row)
+        if measured or study in ('budget', 'memory'):
             reserved = row['dispatches'] + row.get('summary_dispatches', 0)
             if record['stop_cause'] == 'requests' and reserved != request_limit(row['client']):
                 raise ValueError('incorrect session request budget')
         if study in FROZEN:
             record['prior_state'] = row.get('resumed_from', 'finished')
         rows.append(record)
+    if len(formats) > 1:
+        raise ValueError('inconsistent worker diagnostics')
     if expected:
         raise ValueError(f'{len(expected)} missing trials')
     return sorted(rows, key=lambda r: (list(TASKS).index(r['task']), r['sample'], arms.index(r['client'])))
@@ -150,6 +357,14 @@ def load(paths, study=None):
 
 def inventory(study, records):
     """Audit per-task prefixes without converting partial work into a score."""
+    if study in FROZEN:
+        records = list(records)
+        if any('resumed_from' in row for row in records):
+            records = reconcile(study, records)
+    return _inventory(study, records)
+
+
+def _inventory(study, records):
     pending = {}
     for row in records:
         key = (row['task'], row['sample'], row['client'])
@@ -173,21 +388,30 @@ def inventory(study, records):
             events = row['events']
             if not 1 <= len(events) <= request_limit(client):
                 raise ValueError('invalid attempt count')
-            stopped = row['stop'] in ('http_402', 'http_429', 'transport')
-            if stopped:
-                last = events[-1]
-                reason = f"http_{last['status']}" if 'status' in last else 'transport'
-                if row['stop'] != reason or any(k in last for k in ('input', 'hit', 'miss', 'output')):
+            last = events[-1]
+            status = last.get('status')
+            stopped = row['stop'] in ('transport', 'timeout') or (type(status) is int and 300 <= status < 600)
+            if row['stop'] == 'invalid_metering':
+                if study not in MEASURED_STUDIES or status != 200 or metered(last, client):
+                    raise ValueError('no metering failure on last attempt')
+                stopped = True
+            elif stopped:
+                reasons = (f'http_{status}',) if 'status' in last else ('transport', 'timeout')
+                if row['stop'] not in reasons or any(k in last for k in ('input', 'hit', 'miss', 'output')):
                     raise ValueError('stop reason does not match last attempt')
             else:
                 trial(row)
             priced = events[:-1] if stopped else events
+            if study in MEASURED_STUDIES and any(not metered(e, client) for e in priced):
+                raise ValueError('unmetered response before trial ended')
+            if stopped and status == 200 and billable_usage(last):
+                priced = events  # Known usage on a response exceeding its requested limit.
             if any(e.get('status') != 200 or e.get('model') != 'deepseek-flash' for e in priced):
                 raise ValueError('unexpected response before trial ended')
-            known = total(amount(e) for e in priced)
+            costs = [cost for e in priced if (cost := amount(e)) is not None]
             entry.update(state='interrupted' if stopped else 'finished', observed_reward=int(row['reward']),
-                         stop=row['stop'], http_attempts=len(events), priced_responses=len(priced),
-                         known_cny=round(known, 8) if priced and known is not None else None,
+                         stop=row['stop'], http_attempts=len(events), priced_responses=len(costs),
+                         known_cny=round(sum(costs), 8) if costs else None,
                          observations=row.get('observations'), tool_errors=row.get('tool_errors'),
                          truncated=row.get('truncated'), kernel_finish=row.get('finish'))
     if pending:
@@ -210,24 +434,54 @@ def main():
         rows = load(args.paths, args.study)
     name = (args.study or 'trials') + ('-inventory' if args.inventory else '')
     with open(name + '.csv', 'x', newline='') as file:
-        writer = csv.DictWriter(file, fieldnames=rows[0], lineterminator='\n')
+        fields = dict.fromkeys(key for row in rows for key in row)
+        # Keep the console's evidence even for frozen CSVs predating these columns.
+        if 'steps' not in fields:
+            fields.pop('last_calls', None)
+            if args.study not in ('budget', 'memory'):
+                fields.pop('stop_cause', None)
+        writer = csv.DictWriter(file, fieldnames=fields, lineterminator='\n', extrasaction='ignore')
         writer.writeheader()
         writer.writerows(rows)
     if args.inventory:
         print('Inventory only:', Counter(r['state'] for r in rows))
         return
+    if args.study in FROZEN:
+        for label, resumed in (('initial finished', False), ('resumed', True)):
+            batch = [r for r in rows if (r['prior_state'] != 'finished') == resumed]
+            print(label, len(batch), 'requests', sum(r['requests'] for r in batch),
+                  'CNY', round(sum(r['cny'] for r in batch), 8))
+        cuts = [r for r in frozen_inventory(args.study) if r['state'] == 'interrupted']
+        print('initial interrupted (excluded)', len(cuts),
+              'unpriced attempts', sum(int(r['http_attempts']) - int(r['priced_responses']) for r in cuts),
+              'known CNY', round(sum(float(r['known_cny']) for r in cuts if r['known_cny']), 8))
     for task in TASKS:
-        print(task, *[''.join(str(r['reward']) for r in rows if r['task'] == task and r['client'] == client)
-                      for client in arms])
+        for client in arms:
+            group = [r for r in rows if r['task'] == task and r['client'] == client]
+            print(task, client, ''.join(str(r['reward']) for r in group),
+                  'CNY', round(sum(r['cny'] for r in group), 8),
+                  'truncated', total(r.get('truncated') for r in group),
+                  'capacity stops', sum(map(capacity_stop, group)),
+                  f'final replies with >{CHAT_MAX_ACTIONS} calls',
+                  sum(r['last_calls'] is not None and r['last_calls'] > CHAT_MAX_ACTIONS for r in group))
     for client in arms:
         group = [r for r in rows if r['client'] == client]
         sums = {k: total(r[k] for r in group) for k in ('reward', 'requests', 'calls', 'process_calls', 'repeated_calls',
                 'input', 'hit', 'output', 'cny', 'observations', 'tool_errors', 'denied')}
         if sums['cny'] is not None and sums['reward']:
             sums['cny_per_pass'] = sums['cny'] / sums['reward']
+        if 'truncated' in group[0]:
+            sums.update({k: total(r[k] for r in group) for k in TOOL_COUNTS})
+        if 'steps' in group[0]:
+            sums.update({k: total(r[k] for r in group) for k in DIAGNOSTICS if k != 'last_request_id'})
+        if 'early_length' in group[0]:
+            for field in ('early_length', 'read_failures', *READ_ERRORS, 'read_again', 'process_next', 'discovery',
+                          'partial', 'replacements', 'uncertain', 'returned_after', 'rerun_after', 'rerun_ok'):
+                sums[field] = total(r[field] for r in group)
         false_finish = sum(r['stop'] == 'complete' and not r['reward'] for r in group)
-        print(client, sums, Counter(r['stop'] for r in group), 'complete_but_failed', false_finish,
-              'median_seconds', median(r['seconds'] for r in group))
+        seconds = sorted(r['seconds'] for r in group)
+        print(client, sums, Counter(r['stop_cause'] for r in group), 'complete_but_failed', false_finish,
+              'median_seconds', median(seconds), 'p95_seconds', seconds[(95 * len(seconds) - 1) // 100])
 
 
 if __name__ == '__main__':

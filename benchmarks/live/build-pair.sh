@@ -5,9 +5,16 @@ set -euo pipefail
 root=$PWD
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
-git archive HEAD | tar -x -C "$scratch"
+# Take the same local sources as the control, including uncommitted changes.
+tar -cf - CMakeLists.txt adapters app examples include mukernel tests third_party \
+  benchmarks/harbor/{build-worker.sh,worker.c} benchmarks/live/*.patch | tar -x -C "$scratch"
 cd "$scratch"
 case "$1" in
+  output|search)
+    # A single binary serves both arms. Only the parent-selected request
+    # ceiling or the worker's discovery switch changes.
+    test -x "$root/build/mu-worker"
+    ;;
   command)
     git apply --no-index benchmarks/live/bash.patch
     bash benchmarks/harbor/build-worker.sh
@@ -38,8 +45,15 @@ case "$1" in
       mv build "build-$kib"
     done
     ;;
+  position)
+    for head in 2048 0 1024; do
+      CFLAGS="-DMU_EXPERIMENT_HEAD_BYTES=$head" bash benchmarks/harbor/build-worker.sh
+      cp build/mu-worker "$root/build/mu-head-$head"
+      mv build "build-$head"
+    done
+    ;;
   *) exit 2 ;;
 esac
 cd "$root"
-docker pull ubuntu:24.04
+docker image inspect ubuntu:24.04 >/dev/null 2>&1 || docker pull ubuntu:24.04
 python3 -B benchmarks/live/check_worker.py "$1"

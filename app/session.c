@@ -108,7 +108,8 @@ static size_t summarize(const mu_session_config_t *c, const mu_model_adapter_t *
     mu_host_journal_t auxiliary;
     mu_host_storage_t storage = {0};
     mu_host_result_t outcome = {0};
-    mu_tool_adapter_t tools = { &host, NULL, 0, 0, empty_open, empty_validate, empty_execute, empty_close };
+    mu_tool_adapter_t tools = { .configuration = &host, .open = empty_open,
+        .validate = empty_validate, .execute = empty_execute, .close = empty_close };
     mu_result_t rc;
     size_t size = 0;
     if (task.size > c->summary_input_bytes || model->max_bytes > (size_t)-1 - task.size ||

@@ -32,6 +32,7 @@ typedef struct {
     void *model_state;
     void *tool_state;
     int pending_model;
+    int steered;
     mu_host_context_t active_context;
     mu_host_context_t candidate_context;
     int has_candidate;
@@ -165,12 +166,13 @@ static mu_result_t validate_inputs(const mu_host_config_t *config,
                                   const mu_model_adapter_t *model,
                                   const mu_tool_adapter_t *tools,
                                   const mu_host_storage_t *storage,
-                                  mu_bytes_t task)
+                                  mu_bytes_t task, const mu_host_session_t *session)
 {
     size_t i;
     if (config == NULL || model == NULL || tools == NULL || storage == NULL)
         return MU_INVALID_ARGUMENT;
-    if ((config->authorize != NULL && config->authorize_request != NULL) ||
+    if ((session && config->journal) || (!session && config->steer) ||
+        (config->authorize != NULL && config->authorize_request != NULL) ||
         !span_valid(task) || storage->kernel == NULL ||
         (storage->record_capacity != 0 && storage->records == NULL) ||
         (storage->byte_capacity != 0 && storage->bytes == NULL) ||
@@ -178,6 +180,7 @@ static mu_result_t validate_inputs(const mu_host_config_t *config,
         model->open == NULL || model->prepare == NULL || model->commit == NULL ||
         model->discard == NULL || model->close == NULL || tools->open == NULL ||
         tools->validate == NULL || tools->execute == NULL || tools->close == NULL ||
+        tools->hidden_count > tools->tool_count ||
         (tools->tool_count != 0 && tools->tools == NULL)) return MU_INVALID_ARGUMENT;
     if (storage->record_capacity > (size_t)-1 / sizeof(mu_record_t) ||
         tools->tool_count > (size_t)-1 / sizeof(mu_tool_spec_t) ||
@@ -369,6 +372,27 @@ static int reserve_request(host_state_t *host, size_t records, size_t bytes)
     return 0;
 }
 
+/* Only the kernel can produce this boundary after the last action result.
+ * Publish a user's instruction as its own fact, never as part of the result
+ * or as a second USER_INPUT event. No bytes are borrowed across dispatch. */
+static int accept_steering(host_state_t *host)
+{
+    const mu_host_config_t *config = host->config;
+    history_t *h = &host->history;
+    size_t bytes = host->model->max_bytes;
+    mu_bytes_t note;
+    if (!config->steer || host->steered || h->storage->records[h->records - 1].kind != MU_RECORD_OBSERVATION) return 1;
+    note = config->steer(config->steering_context, host->request.id);
+    if (cancelled(&config->cancel)) return 0;
+    if (!note.size) return 1;
+    if (!span_valid(note)) { fail(&host->result, MU_HOST_ADAPTER, MU_OK); return 0; }
+    if (!add_span(&bytes, note)) { fail(&host->result, MU_HOST_CAPACITY, MU_OK); return 0; }
+    if (!reserve_request(host, host->model->max_actions + 2, bytes)) return 0;
+    new_record(h, MU_RECORD_STEERING, host->request.id)->data.user = copy_span(h, note);
+    host->steered = 1;
+    return publish_delta(host) && !cancelled(&config->cancel);
+}
+
 static void run_model(host_state_t *host)
 {
     const mu_host_config_t *config = host->config;
@@ -376,14 +400,15 @@ static void run_model(host_state_t *host)
     const mu_host_context_t *selection = host->has_candidate ? &host->candidate_context : &host->active_context;
     history_t *h = &host->history;
     mu_host_result_t *out = &host->result;
-    mu_context_t context = { h->storage->records, h->records };
+    mu_context_t context;
     mu_model_input_t input = {0};
     mu_model_output_t output = {0};
     mu_event_t event = {0};
     int rc;
 
     out->stage = MU_HOST_STAGE_MODEL;
-    if (!reserve_request(host, model->max_actions + 1, model->max_bytes)) return;
+    if (!reserve_request(host, model->max_actions + 1, model->max_bytes) || !accept_steering(host)) return;
+    context = (mu_context_t){h->storage->records, h->records};
     if (selection->records) {
         size_t count = 1 + h->records - selection->first_record;
         if (count > selection->record_capacity) { fail(out, MU_HOST_CAPACITY, MU_OK); return; }
@@ -401,7 +426,8 @@ static void run_model(host_state_t *host)
 
     /* Even a failed prepare can own resources. Every exit before a successful
      * commit discards them here, never at a later boundary or during close. */
-    rc = model->prepare(host->model_state, &input, host->tools->tools, host->tools->tool_count,
+    rc = model->prepare(host->model_state, &input, host->tools->tools,
+                        host->tools->tool_count - host->tools->hidden_count,
                         &host->request, &config->cancel, &output);
     if (cancelled(&config->cancel)) goto discard;
     if (rc != 0 || !stage_model(h, model, &output)) {
@@ -557,7 +583,7 @@ mu_result_t mu_host_start(void *state, size_t state_size,
     mu_result_t rc;
     if (state == NULL) return MU_INVALID_ARGUMENT;
     if (state_size < sizeof(host)) return MU_STORAGE_TOO_SMALL;
-    rc = validate_inputs(config, model, tools, storage, task);
+    rc = validate_inputs(config, model, tools, storage, task, NULL);
     if (rc != MU_OK) return rc;
     configure_run(&host, config, model, tools, storage);
     /* Publish the busy marker before open callbacks. Callback reentry must not
@@ -653,9 +679,8 @@ static mu_result_t run(const mu_host_config_t *config, const mu_model_adapter_t 
     mu_host_event_t progress = {0};
     mu_result_t rc;
     if (result == NULL) return MU_INVALID_ARGUMENT;
-    rc = validate_inputs(config, model, tools, storage, task);
+    rc = validate_inputs(config, model, tools, storage, task, session);
     if (rc != MU_OK) return rc;
-    if (session && config->journal) return MU_INVALID_ARGUMENT;
     configure_run(&host, config, model, tools, storage);
     if (session) {
         host.session = session;
