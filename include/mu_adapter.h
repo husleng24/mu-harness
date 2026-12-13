@@ -53,7 +53,8 @@ typedef enum {
     MU_RECORD_USER,       /**< Task input retained by the host. */
     MU_RECORD_DECISION,   /**< A model decision and its accompanying text. */
     MU_RECORD_ACTION,     /**< One model-proposed call, not proof of execution. */
-    MU_RECORD_OBSERVATION /**< A host rejection or a tool's execution result. */
+    MU_RECORD_OBSERVATION, /**< A host rejection or a tool's execution result. */
+    MU_RECORD_STEERING     /**< Session-only user instruction for one model boundary after a complete batch. */
 } mu_record_kind_t;
 
 /** Normalized record used in committed history or uncommitted diagnosis.
@@ -63,9 +64,9 @@ typedef enum {
  */
 typedef struct {
     mu_record_kind_t kind; /**< Selects the only meaningful union member. */
-    size_t request_id;     /**< Zero for USER; model request ID for DECISION/ACTION; action request ID for OBSERVATION. */
+    size_t request_id;     /**< Zero for USER; model request ID for STEERING/DECISION/ACTION; action request ID for OBSERVATION. */
     union {
-        mu_bytes_t user; /**< Task text for MU_RECORD_USER. */
+        mu_bytes_t user; /**< Task input for USER or supplementary user input for STEERING. Neither grants permission. */
         struct {
             mu_decision_kind_t kind; /**< Control outcome reported by the model. */
             mu_bytes_t text;         /**< Answer, commentary or failure detail; may be empty. */
@@ -97,7 +98,10 @@ typedef struct {
 /** Explicit model projection, distinct from the authoritative execution history.
  * All data is borrowed for prepare only. Generation zero starts with the original
  * USER and appends complete interactions. Within a generation the existing prefix
- * and summary must not change. A new generation is exactly the committed value
+ * and summary must not change. In an opted-in session a complete observation
+ * batch may be followed by one STEERING for the current model request in the
+ * same Run. Treat this as user input after the results, never a tool output.
+ * A new generation is exactly the committed value
  * plus one: reconstruct from USER, derived summary and complete retained groups,
  * never fabricate native calls/signatures or preserve a partial old prefix.
  * Failed/discarded preparations do not publish the generation. Native continuation
@@ -154,7 +158,7 @@ typedef struct {
      * In a host session it grows across Runs. A new USER follows a completed Run;
      * observations must match run_id as well as the Run-local request/action IDs.
      * @param[in] tools Readable metadata array; may be NULL when tool_count is zero.
-     * @param[in] tool_count Number of available tool descriptions, not execution permission.
+     * @param[in] tool_count Number of advertised descriptions, not execution permission.
      * @param[in] request Non-NULL MU_MODEL_REQUEST whose ID must be echoed in output.
      * @param[in] cancel Non-NULL query descriptor; its requested callback may be NULL.
      * @param[out] output Non-NULL destination; backing spans obey mu_model_output_t.
@@ -207,6 +211,8 @@ typedef struct {
 } mu_tool_output_t;
 
 /** Tool lifecycle, validation and execution; every callback is required.
+ * Zero-initialize before assigning fields individually. Consumers built
+ * against the earlier layout must recompile for the trailing hidden_count.
  * The descriptor and caller-owned metadata stay unchanged throughout the run.
  * Host reserves result space before validation/authorization, and never treats
  * model output or registration as permission to execute an action.
@@ -214,7 +220,7 @@ typedef struct {
 typedef struct {
     void *configuration;         /**< Caller-owned configuration, kept valid until close succeeds. */
     const mu_tool_spec_t *tools;  /**< Registered metadata array; may be NULL when tool_count is zero. */
-    size_t tool_count;           /**< Metadata entries available to Host and the model adapter. */
+    size_t tool_count;           /**< Total registered metadata entries, including hidden ones. */
     size_t max_output_bytes;     /**< Maximum execute output bytes; Host also reserves its own rejection text. */
 
     /** Create a task-scoped tool instance; opening does not authorize any action.
@@ -258,6 +264,12 @@ typedef struct {
      * Keep any borrowed configuration alive until that cleanup succeeds.
      */
     int (*close)(void *state);
+    /** Trailing registered entries omitted from model declarations, at most
+     * tool_count. Zero advertises all entries. A hidden name still undergoes
+     * normal validation and authorization if proposed. Hiding is not denial.
+     * Keep the entire metadata array immutable through successful close.
+     */
+    size_t hidden_count;
 } mu_tool_adapter_t;
 
 #endif
