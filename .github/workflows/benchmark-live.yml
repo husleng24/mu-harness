@@ -32,7 +32,7 @@ jobs:
           import json, os, runner
           stage = os.environ['GITHUB_REF_NAME'].split('-')[1]
           print('stage=' + stage)
-          print('tasks=' + json.dumps([t for t in runner.TASKS if list(runner.pending(t, stage))]))
+          print('tasks=' + json.dumps(runner.plan(stage)))
           PY
   trial:
     needs: plan

@@ -9,6 +9,17 @@ import runner
 
 
 class Ablation(unittest.TestCase):
+    def test_published_studies_cannot_start_again(self):
+        with patch('runner.Path.is_file', return_value=True):
+            for stage in ('pilot', 'cohort', *runner.STUDIES):
+                with self.assertRaisesRegex(ValueError, 'already reported'):
+                    runner.plan(stage)
+        with patch('runner.Path.is_file', return_value=False):
+            self.assertEqual(runner.plan('memory'), ['cancel-async-tasks'])
+            self.assertEqual(runner.plan('prompt'), list(runner.TASKS))
+            with self.assertRaises(ValueError):
+                runner.plan('unknown')
+
     def test_command_pair(self):
         first = collections.Counter()
         for task in runner.TASKS:
@@ -198,6 +209,9 @@ class Ablation(unittest.TestCase):
             report.load([Artifact()], 'command')
         with self.assertRaisesRegex(ValueError, 'repeated'):
             report.load([Artifact(), Artifact()], 'command')
+        for stop in ('bridge', 'transport', 'bad_request', 'http_402', 'client_closed'):
+            with self.assertRaises(ValueError):
+                report.trial(dict(row, stop=stop))
         for change in ({'model': 'other'}, {'miss': None}, {'output': -1}):
             row['events'] = [dict(event, **change)]
             with self.assertRaisesRegex(ValueError, 'model or usage'):

@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from statistics import median
 
-from runner import AGENTS, FROZEN, STUDIES, TASKS, frozen_inventory, request_limit, schedule
+from runner import AGENTS, FROZEN, STUDIES, TASKS, finished, frozen_inventory, request_limit, schedule
 
 
 def amount(event):
@@ -52,8 +52,8 @@ def stop_cause(row):
 
 def trial(row):
     events = row['events']
-    if (row['checksum'] != TASKS[row['task']] or row['error'] or row['reward'] not in (0, 1)
-            or not 1 <= len(events) <= request_limit(row['client']) or not row['stop']
+    if (not finished(row) or row['checksum'] != TASKS[row['task']] or row['reward'] not in (0, 1)
+            or len(events) > request_limit(row['client'])
             or any(e.get('status') != 200 for e in events)):
         raise ValueError('incomplete or invalid trial; inspect the raw artifacts')
     cost = total(amount(e) for e in events)

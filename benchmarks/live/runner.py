@@ -79,6 +79,22 @@ def pending(task, stage):
             yield int(slot['sample']), slot['client'], slot['state']
 
 
+def plan(stage):
+    # A checked-in final table closes the study, not just the current run ID.
+    if stage not in STUDIES and stage not in ('pilot', 'cohort'):
+        raise ValueError('unknown study')
+    name = stage if stage in STUDIES else 'trials'
+    if Path(__file__).with_name(name + '.csv').is_file():
+        raise ValueError('study already reported; refusing to spend')
+    return [task for task in TASKS if list(pending(task, stage))]
+
+
+def finished(row):
+    # A model or session failure can be independently scored. A broken bridge cannot.
+    return (not row['error'] and bool(row['events']) and row['stop'] in
+            ('complete', 'refusal', 'cancelled', 'model', 'budget', 'capacity', 'host'))
+
+
 def post(key, payload):
     # No redirects, proxy discovery, endpoint selection or automatic retries.
     connection = http.client.HTTPSConnection('api.deepseek.com', timeout=360)
@@ -256,6 +272,8 @@ def main():
     stage, task = sys.argv[1:]
     if os.getenv('GITHUB_ACTIONS') != 'true' or os.getenv('GITHUB_RUN_ATTEMPT') != '1':
         raise SystemExit('Only the first attempt of the authorized hosted run is supported.')
+    if task not in plan(stage):
+        raise SystemExit('Task not scheduled for this run.')
     key = os.environ.pop('BENCH_MODEL_API_KEY', '').strip()
     if not key or not key.isascii() or not key.isprintable():
         raise SystemExit('Missing or invalid secret format.')
@@ -269,8 +287,7 @@ def main():
             print(json.dumps(row), file=output, flush=True)
             print(task, sample, client, 'reward', row['reward'], 'stop', row['stop'], 'error', row['error'],
                   'requests', len(row['events']), 'seconds', row['seconds'], flush=True)
-            if (row['error'] or not row['events'] or not row['stop'] or row['stop'].startswith('http_')
-                    or row['stop'] in ('bad_request', 'transport', 'invalid_response', 'client_closed', 'bridge')):
+            if not finished(row):
                 raise SystemExit('Paused on infrastructure, provider or integration error; no automatic retry.')
 
 
