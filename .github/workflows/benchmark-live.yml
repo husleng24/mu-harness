@@ -3,7 +3,7 @@ name: Metered Terminal-Bench (real inference)
 # Explicit one-shot refs only. Ordinary code pushes, PRs and reruns cannot spend.
 on:
   push:
-    branches: ['bench/tb2-pilot-*', 'bench/tb2-cohort-*', 'bench/tb2-command-01', 'bench/tb2-capture-01']
+    branches: ['bench/tb2-pilot-*', 'bench/tb2-cohort-*', 'bench/tb2-command-01', 'bench/tb2-capture-02']
 
 permissions:
   contents: read
@@ -32,7 +32,7 @@ jobs:
           import json, os, runner
           stage = os.environ['GITHUB_REF_NAME'].split('-')[1]
           print('stage=' + stage)
-          print('tasks=' + json.dumps([t for t in runner.TASKS if list(runner.schedule(t, stage))]))
+          print('tasks=' + json.dumps([t for t in runner.TASKS if list(runner.pending(t, stage))]))
           PY
   trial:
     needs: plan
@@ -41,7 +41,7 @@ jobs:
     timeout-minutes: 220
     strategy:
       fail-fast: false
-      max-parallel: 10
+      max-parallel: 3
       matrix:
         task: ${{ fromJSON(needs.plan.outputs.tasks) }}
     steps:

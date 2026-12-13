@@ -2,6 +2,7 @@
 import collections
 import json
 import unittest
+from unittest.mock import patch
 
 import report
 import runner
@@ -27,6 +28,18 @@ class Ablation(unittest.TestCase):
             self.assertEqual(len(series), 9)
             for i in range(3):
                 self.assertCountEqual([a for _, a in series[i::3]], ['mu-2k', 'mu-16k', 'mu-64k'])
+
+    def test_capture_recovery_is_fixed_and_excludes_all_completed_slots(self):
+        slots = [(task, sample, arm, prior) for task in runner.TASKS
+                 for sample, arm, prior in runner.pending(task, 'capture')]
+        self.assertEqual(len({(t, s, a) for t, s, a, _ in slots}), 71)
+        self.assertEqual(collections.Counter(p for _, _, _, p in slots), {'interrupted': 10, 'not_started': 61})
+        self.assertNotIn(('cancel-async-tasks', 1, 'mu-2k'), [x[:3] for x in slots])
+        self.assertIn(('cancel-async-tasks', 1, 'mu-16k', 'interrupted'), slots)
+        self.assertIn(('regex-log', 1, 'mu-64k', 'interrupted'), slots)
+        with patch('runner.Path.read_bytes', return_value=b'corrupt'):
+            with self.assertRaises(ValueError):
+                list(runner.pending('fix-git', 'capture'))
 
     def test_wrong_worker_never_spends(self):
         def reject(_):

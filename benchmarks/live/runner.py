@@ -1,4 +1,5 @@
 """One hosted VM per task. Only this stdlib parent may send paid requests."""
+import csv
 import hashlib
 import http.client
 import json
@@ -39,6 +40,27 @@ def schedule(task, stage):
         if stage in STUDIES or (index == 0 and sample == 1) == (stage == 'pilot'):
             for offset in range(len(arms)):
                 yield sample, arms[(index + sample - 1 + offset) % len(arms)]
+
+
+def capture_inventory():
+    # The first 29 attempts are immutable, including two interrupted passes.
+    data = Path(__file__).with_name('capture-inventory.csv').read_bytes()
+    if hashlib.sha256(data).hexdigest() != '86df801aaf853623f553d1b3e8e98317339cacdb68d2284f67fe4766df15fc8d':
+        raise ValueError('unexpected capture inventory; refusing to spend')
+    return list(csv.DictReader(data.decode().splitlines()))
+
+
+def pending(task, stage):
+    if stage != 'capture':
+        for sample, client in schedule(task, stage):
+            yield sample, client, None
+        return
+    slots = [r for r in capture_inventory() if r['task'] == task]
+    if [(int(r['sample']), r['client']) for r in slots] != list(schedule(task, stage)):
+        raise ValueError('capture schedule differs from the first attempt')
+    for slot in slots:
+        if slot['state'] in ('interrupted', 'not_started'):
+            yield int(slot['sample']), slot['client'], slot['state']
 
 
 def post(key, payload):
@@ -206,8 +228,10 @@ def main():
     if not key or not key.isascii() or not key.isprintable():
         raise SystemExit('Missing or invalid secret format.')
     with open('trials.jsonl', 'x') as output:
-        for sample, client in schedule(task, stage):
+        for sample, client, prior in pending(task, stage):
             row = run_trial(task, sample, client, lambda payload: post(key, payload))
+            if prior:
+                row['resumed_from'] = prior
             if stage in STUDIES:
                 row['study'] = stage
             print(json.dumps(row), file=output, flush=True)
