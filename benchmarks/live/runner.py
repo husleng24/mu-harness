@@ -27,7 +27,7 @@ TASKS = {
 }
 AGENTS = ('mu', 'pi', 'minimal')
 STUDIES = {'command': ('mu', 'mu-bash'), 'capture': ('mu-2k', 'mu-16k', 'mu-64k'),
-           'prompt': ('mu', 'mu-short'), 'budget': ('mu-20', 'mu-40')}
+           'prompt': ('mu', 'mu-short'), 'budget': ('mu-20', 'mu-40'), 'memory': ('mu-keep', 'mu-adaptive')}
 TOOLS = {'read_file', 'edit_file', 'write_file', 'run_process', 'bash', 'read', 'edit', 'write'}
 LIMIT = 1048576
 
@@ -99,23 +99,38 @@ class Meter:
             self.stop = 'budget'
             return None
         messages, tools = packet.get('messages'), packet.get('tools')
-        if not (isinstance(messages, list) and messages and isinstance(tools, list) and tools
+        if not isinstance(messages, list) or not messages:
+            self.stop = 'bad_request'
+            return None
+        # The separate one-decision Host has no tool registry. A malformed main
+        # request must never silently become a tool-free model call.
+        summary = (self.client == 'mu-adaptive' and 'tools' not in packet and 'tool_choice' not in packet
+                   and len(self.events) >= 5 and not self.events[-1]['summary']
+                   and [m.get('role') for m in messages] == ['system', 'user']
+                   and messages[0].get('content', '').startswith(
+                       'Summarize historical evidence for a continuing task. You have no tools.'))
+        if not summary and not (isinstance(tools, list) and tools
                 and all(t.get('type') == 'function' and t['function']['name'] in TOOLS for t in tools)):
             self.stop = 'bad_request'
             return None
-        if self.client and self.client.startswith('mu'):
+        if not summary and self.client and self.client.startswith('mu'):
             command = 'bash' if self.client == 'mu-bash' else 'run_process'
             if [t['function']['name'] for t in tools] != ['read_file', 'write_file', 'edit_file', command]:
                 self.stop = 'bad_request'
                 return None
-        payload = json.dumps(dict(model='deepseek-flash', reasoning_effort='max', stream=False, max_tokens=16384,
-                                  messages=messages, tools=tools, tool_choice='auto'), ensure_ascii=False).encode()
+        request = dict(model='deepseek-flash', reasoning_effort='max', stream=False, max_tokens=16384,
+                       messages=messages)
+        if not summary:
+            request.update(tools=tools, tool_choice='auto')
+        payload = json.dumps(request, ensure_ascii=False).encode()
         if len(payload) > LIMIT:
             self.stop = 'capacity'
             return None
         event = dict(utc=int(time.time()), request_bytes=len(payload),
                      observations=sum(m['role'] == 'tool' for m in messages),
                      reasoning_replays=sum(bool(m.get('reasoning_content')) for m in messages))
+        if self.client in STUDIES['memory']:
+            event['summary'] = summary
         self.events.append(event)
         start = time.monotonic()
         try:
@@ -219,7 +234,8 @@ def run_trial(task, sample, client, send):
                reward=reward if reward in (0, 1) else None, stop=meter.stop or label(metadata.get('stop')),
                seconds=round(time.monotonic() - start, 2), events=meter.events)
     for name in ('dispatches', 'observations', 'host_error', 'session_error', 'finish', 'agent_ms', 'tool_errors',
-                 'denied', 'invalid', 'truncated', 'nonzero', 'launch', 'timeouts'):
+                 'denied', 'invalid', 'truncated', 'nonzero', 'launch', 'timeouts', 'summary_dispatches',
+                 'generations', 'archived_records', 'summary_finish', 'summary_error'):
         if type(metadata.get(name)) is int:
             row[name] = metadata[name]
     return row

@@ -24,6 +24,11 @@ case "$1" in
     bash benchmarks/harbor/build-worker.sh
     cp build/mu-worker "$root/build/mu-40"
     ;;
+  memory)
+    git apply --no-index benchmarks/live/memory.patch
+    bash benchmarks/harbor/build-worker.sh
+    cp build/mu-worker "$root/build/mu-memory"
+    ;;
   capture)
     git apply --no-index benchmarks/live/capture.patch
     for kib in 2 16 64; do

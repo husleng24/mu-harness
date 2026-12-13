@@ -59,9 +59,12 @@ class Live(BaseAgent):
         if (await inspect(self.container))['NetworkSettings']['Networks']:
             raise ValueError('external network not disabled')
         if self.name().startswith('mu'):
+            mode = [self.name()] if self.name() in ('mu-keep', 'mu-adaptive') else []
             worker = 'mu-worker' if self.name() == 'mu' else self.name()
+            if mode:
+                worker = 'mu-memory'
             await docker('cp', f'build/{worker}', self.container + ':/tmp/mu-worker')
-            self.command.extend(['/tmp/mu-worker', '--isolated-harbor', 'deepseek-flash'])
+            self.command.extend(['/tmp/mu-worker', '--isolated-harbor', 'deepseek-flash', *mode])
         else:
             await docker('cp', 'build/runtime', self.container + ':/tmp/bench')
             if self.name() == 'pi':

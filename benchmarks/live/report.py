@@ -36,7 +36,11 @@ def stop_cause(row):
         if row['session_error'] == 0 and row['finish'] == 4:
             return 'steps'
         raise ValueError('inconsistent budget outcome')
+    if row['stop'] == 'host':
+        return {1: 'session_resource', 4: 'summary_failed'}.get(row['session_error'], 'host')
     if row['stop'] == 'model':
+        if row.get('dispatches', 0) > sum(not e.get('summary') for e in row['events']):
+            return 'model_unknown'
         last = row['events'][-1]
         if last.get('finish') == 'length':
             return 'length'
@@ -66,6 +70,27 @@ def trial(row):
                 kernel_finish=row.get('finish'), input=total(e.get('input') for e in events),
                 hit=total(e.get('hit') for e in events), output=total(e.get('output') for e in events),
                 cny=None if cost is None else round(cost, 8), agent_ms=row.get('agent_ms'), seconds=row['seconds'])
+
+
+def memory_metrics(row):
+    """Separate actual auxiliary HTTP costs from dispatch reservations."""
+    events = row['events']
+    if any(type(e.get('summary')) is not bool for e in events):
+        raise ValueError('missing memory request role')
+    aux = [e for e in events if e['summary']]
+    main, summaries = row['dispatches'], row['summary_dispatches']
+    if (not 1 <= len(events) - len(aux) <= main or len(aux) > summaries
+            or main + summaries > request_limit(row['client']) or row['archived_records']
+            or not 0 <= row['generations'] <= main
+            or (row['client'] == 'mu-keep' and (summaries or row['generations']))):
+        raise ValueError('invalid memory dispatches, generation or incomplete public history')
+    cost = total(amount(e) for e in aux)
+    if cost is None:
+        raise ValueError('missing auxiliary usage')
+    return dict(generations=row['generations'], summary_dispatches=summaries, summary_requests=len(aux),
+                summary_finish=row['summary_finish'], summary_error=row['summary_error'],
+                summary_input=sum(e['input'] for e in aux), summary_output=sum(e['output'] for e in aux),
+                summary_cny=round(cost, 8))
 
 
 def reconcile_capture(records):
@@ -106,9 +131,12 @@ def load(paths, study=None):
         if study:
             for field in ('invalid', 'truncated', 'nonzero', 'launch', 'timeouts'):
                 record[field] = row.get(field)
-        if study == 'budget':
+        if study == 'memory':
+            record.update(memory_metrics(row))
+        if study in ('budget', 'memory'):
             record['stop_cause'] = stop_cause(row)
-            if record['stop_cause'] == 'requests' and row['dispatches'] != request_limit(row['client']):
+            reserved = row['dispatches'] + row.get('summary_dispatches', 0)
+            if record['stop_cause'] == 'requests' and reserved != request_limit(row['client']):
                 raise ValueError('incorrect session request budget')
         if study == 'capture':
             record['prior_state'] = row.get('resumed_from', 'finished')

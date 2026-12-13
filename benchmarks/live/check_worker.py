@@ -6,12 +6,13 @@ import subprocess
 import sys
 
 
-def exercise(binary, messages, expected_exit=0):
+def exercise(binary, messages, expected_exit=0, mode=None):
     replies = ''.join(json.dumps(dict(id=f'fixture_{i}', choices=[dict(index=0, message=m,
                        finish_reason='tool_calls' if m.get('tool_calls') else 'stop')])) + '\n'
                       for i, m in enumerate(messages))
     ident = subprocess.check_output(['docker', 'create', '--network', 'none', '-i', '-w', '/tmp',
-                                     'ubuntu:24.04', '/tmp/worker', '--isolated-harbor', 'fixture', 'probe'], text=True).strip()
+                                     'ubuntu:24.04', '/tmp/worker', '--isolated-harbor', 'fixture',
+                                     *([mode] if mode else []), 'probe'], text=True).strip()
     try:
         subprocess.run(['docker', 'cp', str(binary), ident + ':/tmp/worker'], check=True)
         run = subprocess.run(['docker', 'start', '-ai', ident], input=replies, text=True, timeout=60,
@@ -54,6 +55,44 @@ def check(binary, command, cap=2048):
     return first
 
 
+def check_memory():
+    from runner import Meter
+    done = dict(role='assistant', content='done')
+    summary = dict(source_revision=16, through_record=13, text='fixture', evidence=[3, 6, 9, 12])
+    binary = 'build/mu-memory'
+    for large in (False, True):
+        replies = actions(5, ['printf', '%02048d', '1'] if large else ['pwd'])
+        keep = exercise(binary, replies + [done], mode='mu-keep')
+        extra = [dict(role='assistant', content=json.dumps(summary))] if large else []
+        adaptive = exercise(binary, replies + extra + [done], mode='mu-adaptive')
+        assert keep[:5] == adaptive[:5] and 'mu_progress' in keep[0]['messages'][0]['content']
+        assert keep[-1]['generations'] == keep[-1]['summary_dispatches'] == 0
+        assert adaptive[-1]['generations'] == 1 and adaptive[-1]['summary_dispatches'] == int(large)
+        for result in (keep[-1], adaptive[-1]):
+            assert result['dispatches'] == 6 and result['observations'] == 5
+            assert not any(result[k] for k in ('finish', 'tool_errors', 'denied', 'archived_records'))
+        projection = json.loads(adaptive[-2]['messages'][-1]['content'])
+        assert projection['first_record'] == 13 and projection['source_revision'] == 16
+        assert [r['record'] for r in projection['records']] == [13, 14, 15]
+        prior = json.loads(projection['derived_summary'])
+        if large:
+            assert prior == summary and 'tools' not in adaptive[5]
+            prior = json.loads(json.loads(adaptive[5]['messages'][1]['content'])['historical_evidence'])
+        assert prior['kind'] == 'mu_progress' and [r['record'] for r in prior['records']] == list(range(1, 13))
+        # Pass the real packets through the production meter with a fake transport.
+        def send(payload):
+            wire = json.loads(payload)
+            assert ('tools' in wire) == ('tool_choice' in wire) == (not large or len(meter.events) != 6)
+            return 200, b'{"choices":[{"message":{},"finish_reason":"stop"}]}'
+        meter = Meter(send, 'mu-adaptive')
+        for packet in adaptive[:-1]:
+            assert meter.request(packet)
+        assert sum(e['summary'] for e in meter.events) == int(large)
+    failed = exercise(binary, replies + [done], 1, 'mu-adaptive')
+    assert failed[-1]['session_error'] == 4 and not failed[-1]['generations']
+    assert failed[-1]['dispatches'] == 5 and failed[-1]['summary_dispatches'] == 1
+
+
 if __name__ == '__main__':
     if 'BENCH_MODEL_API_KEY' in os.environ or not __debug__:
         raise SystemExit('Preflight requires assertions and no API key.')
@@ -84,6 +123,8 @@ if __name__ == '__main__':
             assert summary['dispatches'] == summary['observations'] == len(result) - 1 == count
             assert summary['session_error'] == session and summary['finish'] == finish
             assert not summary['tool_errors'] and not summary['denied']
+    elif sys.argv[1] == 'memory':
+        check_memory()
     elif sys.argv[1] == 'capture':
         for kib in (2, 16, 64):
             cap = kib * 1024

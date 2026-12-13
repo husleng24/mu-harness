@@ -56,6 +56,52 @@ class Ablation(unittest.TestCase):
             event = dict(finish=finish, tools=['run_process'] * calls)
             self.assertEqual(report.stop_cause(dict(stop='model', events=[event])), expected)
 
+    def test_no_tool_summary_is_bounded_and_not_a_general_fallback(self):
+        sent = []
+        def send(body):
+            sent.append(json.loads(body))
+            return 200, json.dumps(dict(choices=[dict(message={}, finish_reason='stop')])).encode()
+        main = dict(messages=[dict(role='user', content='task')], tools=[
+            dict(type='function', function=dict(name=n))
+            for n in ('read_file', 'write_file', 'edit_file', 'run_process')])
+        helper = dict(messages=[dict(role='system', content='Summarize historical evidence for a continuing task. You have no tools.'),
+                                dict(role='user', content='private-evidence')])
+        for client, n, request in [('mu-keep', 5, helper), ('mu-adaptive', 4, helper),
+                                   ('mu-adaptive', 5, dict(helper, tools=[])), ('mu-adaptive', 5, {'messages': main['messages']})]:
+            meter = runner.Meter(send, client)
+            for _ in range(n):
+                self.assertIsNotNone(meter.request(main))
+            self.assertIsNone(meter.request(request))
+            self.assertEqual(meter.stop, 'bad_request')
+            self.assertEqual(len(meter.events), n)
+        meter = runner.Meter(send, 'mu-adaptive')
+        for _ in range(5):
+            self.assertIsNotNone(meter.request(main))
+        self.assertIsNotNone(meter.request(helper))
+        self.assertNotIn('tools', sent[-1])
+        self.assertNotIn('tool_choice', sent[-1])
+        self.assertNotIn('private-evidence', json.dumps(meter.events))
+        self.assertTrue(meter.events[-1]['summary'])
+        self.assertFalse(meter.events[0]['summary'])
+        for _ in range(14):
+            self.assertIsNotNone(meter.request(main))
+        self.assertIsNone(meter.request(main))
+        self.assertEqual(meter.stop, 'budget')
+
+    def test_memory_counts_all_published_observations_and_summary_spend(self):
+        self.assertEqual(runner.STUDIES['memory'], ('mu-keep', 'mu-adaptive'))
+        event = dict(utc=1797091200, input=100, hit=0, miss=100, output=100, summary=False)
+        row = dict(client='mu-adaptive', dispatches=6, summary_dispatches=1, generations=1,
+                   summary_finish=0, summary_error=0, archived_records=0,
+                   events=[event] * 5 + [dict(event, summary=True), event])
+        metrics = report.memory_metrics(row)
+        self.assertEqual(metrics['summary_requests'], 1)
+        self.assertEqual(metrics['summary_cny'], 0.0005)
+        for bad in [dict(client='mu-keep'), dict(summary_dispatches=0), dict(archived_records=1),
+                    dict(dispatches=5), dict(dispatches=20), dict(events=[{}])]:
+            with self.assertRaises(ValueError):
+                report.memory_metrics(dict(row, **bad))
+
     def test_capture_rotates_all_three_positions(self):
         for task in runner.TASKS:
             series = list(runner.schedule(task, 'capture'))
