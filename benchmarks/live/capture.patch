@@ -1,0 +1,39 @@
+--- a/app/task.h
++++ b/app/task.h
+@@ -9,3 +9,3 @@
+ #define MU_TASK_RECORDS 128u /**< Per-run record slots, including pending diagnostics. */
+-#define MU_TASK_BYTES 524288u /**< Per-run public payload bytes. */
++#define MU_TASK_BYTES 2097152u /**< Per-run public payload bytes. */
+ #define MU_TASK_ACTION_BYTES 65536u /**< Per-batch action payload bytes. */
+--- a/adapters/tools/local_tools.c
++++ b/adapters/tools/local_tools.c
+@@ -8,2 +8,4 @@
+ #define TEXT(s) { (const unsigned char *)(s), sizeof(s) - 1u }
++#define STRING_LITERAL(n) #n
++#define CAP_STRING(n) STRING_LITERAL(n)
+ static const mu_tool_spec_t specifications[MU_LOCAL_COUNT] = {
+@@ -19,3 +21,3 @@
+     [MU_LOCAL_PROCESS] = { TEXT("run_process"),
+-      TEXT("Run argv without an implicit shell, with cwd '.' or a relative workspace directory. No terminal input or background services. PATH=/usr/bin:/bin, LANG=C, LC_ALL=C only. Explicitly call bash for shell syntax. Host sets deadline. Captures 2048 bytes per stream, drains excess, and reports exit/signal, timeout, cancellation and truncation. Output encoding is escaped-bytes: backslashes doubled, non-ASCII/control bytes as \\xHH except LF/CR/TAB. NOT a sandbox; requires separate Host authorization."),
++      TEXT("Run argv without an implicit shell, with cwd '.' or a relative workspace directory. No terminal input or background services. PATH=/usr/bin:/bin, LANG=C, LC_ALL=C only. Explicitly call bash for shell syntax. Host sets deadline. Captures " CAP_STRING(MU_PROCESS_CAPTURE_CAP) " bytes per stream, drains excess, and reports exit/signal, timeout, cancellation and truncation. Output encoding is escaped-bytes: backslashes doubled, non-ASCII/control bytes as \\xHH except LF/CR/TAB. NOT a sandbox; requires separate Host authorization."),
+       TEXT("{\"type\":\"object\",\"properties\":{\"argv\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":64,\"items\":{\"type\":\"string\"}},\"cwd\":{\"type\":\"string\"}},\"required\":[\"argv\",\"cwd\"],\"additionalProperties\":false}") }
+--- a/adapters/tools/local_tools.h
++++ b/adapters/tools/local_tools.h
+@@ -8,6 +8,8 @@
+  */
+-#define MU_LOCAL_OUTPUT_CAP 32768u /**< Maximum encoded observation bytes per action. */
++#define MU_LOCAL_OUTPUT_CAP 1048576u /**< Maximum encoded observation bytes per action. */
+ #define MU_LOCAL_FILE_CAP 262144u /**< Maximum existing/resulting text-file bytes for mutation. */
+ #define MU_LOCAL_ARGUMENT_CAP 65536u /**< Maximum JSON argument bytes for write/edit/process. */
+-#define MU_PROCESS_CAPTURE_CAP 2048u /**< Captured prefix bytes per output stream; excess is drained. */
++#ifndef MU_PROCESS_CAPTURE_CAP
++#define MU_PROCESS_CAPTURE_CAP 2048
++#endif
+
+--- a/adapters/tools/process.c
++++ b/adapters/tools/process.c
+@@ -16,3 +16,3 @@
+
+-#define RESULT_POOL 131072u
++#define RESULT_POOL 4194304u
+ #define TERM_GRACE_MS 200u

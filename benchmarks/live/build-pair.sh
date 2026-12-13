@@ -7,9 +7,23 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 git archive HEAD | tar -x -C "$scratch"
 cd "$scratch"
-git apply --no-index benchmarks/live/bash.patch
-bash benchmarks/harbor/build-worker.sh
-cp build/mu-worker "$root/build/mu-bash"
+case "$1" in
+  command)
+    git apply --no-index benchmarks/live/bash.patch
+    bash benchmarks/harbor/build-worker.sh
+    cp build/mu-worker "$root/build/mu-bash"
+    ;;
+  capture)
+    git apply --no-index benchmarks/live/capture.patch
+    for kib in 2 16 64; do
+      # Each arm gets a fresh CMake cache and the same worst-case reservations.
+      CFLAGS="-DMU_PROCESS_CAPTURE_CAP=$((kib*1024))" bash benchmarks/harbor/build-worker.sh
+      cp build/mu-worker "$root/build/mu-${kib}k"
+      mv build "build-$kib"
+    done
+    ;;
+  *) exit 2 ;;
+esac
 cd "$root"
 docker pull ubuntu:24.04
-python3 -B benchmarks/live/check_worker.py
+python3 -B benchmarks/live/check_worker.py "$1"

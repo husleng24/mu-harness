@@ -3,7 +3,7 @@ name: Metered Terminal-Bench (real inference)
 # Explicit one-shot refs only. Ordinary code pushes, PRs and reruns cannot spend.
 on:
   push:
-    branches: ['bench/tb2-pilot-*', 'bench/tb2-cohort-*', 'bench/tb2-command-01']
+    branches: ['bench/tb2-pilot-*', 'bench/tb2-cohort-*', 'bench/tb2-command-01', 'bench/tb2-capture-01']
 
 permissions:
   contents: read
@@ -57,9 +57,11 @@ jobs:
           sparse-checkout: ${{ matrix.task }}
       - name: Build disposable mu worker without credentials
         run: bash benchmarks/harbor/build-worker.sh
-      - name: Build and compare command adapters without credentials
-        if: needs.plan.outputs.stage == 'command'
-        run: bash benchmarks/live/build-pair.sh
+      - name: Check experimental workers without credentials
+        if: needs.plan.outputs.stage != 'pilot' && needs.plan.outputs.stage != 'cohort'
+        env:
+          STAGE: ${{ needs.plan.outputs.stage }}
+        run: bash benchmarks/live/build-pair.sh "$STAGE"
       - name: Build Pi and minimal clients for the original comparison only
         if: needs.plan.outputs.stage == 'pilot' || needs.plan.outputs.stage == 'cohort'
         run: |

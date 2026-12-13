@@ -6,8 +6,8 @@ import subprocess
 import sys
 
 
-def check(binary, command):
-    script = "printf '%s' 'a b'; printf '%04096d' 1 >&2; exit 7"
+def check(binary, command, cap=2048):
+    script = "printf '%s' 'a b'; printf '%070000d' 1 >&2; exit 7"
     argv = {'argv': ['/bin/bash', '-c', script], 'cwd': '.'}
     shell = {'command': script}
     valid, wrong = (shell, argv) if command == 'bash' else (argv, shell)
@@ -32,7 +32,7 @@ def check(binary, command):
     observations = [json.loads(m['content']) for m in second['messages'][-4:]]
     actual = json.loads(observations[0]['output'])
     assert actual['exit_code'] == 7 and actual['stdout'] == 'a b'
-    assert actual['stderr_truncated'] and len(actual['stderr']) == 2048
+    assert actual['stderr_truncated'] and len(actual['stderr']) == cap
     assert all(m['status'] == 'error' for m in observations)
     assert all(m['output'] == 'invalid tool or arguments' for m in observations[1:])
     assert summary['finish'] == 0 and summary['observations'] == summary['tool_errors'] == 4
@@ -45,8 +45,19 @@ if __name__ == '__main__':
     if 'BENCH_MODEL_API_KEY' in os.environ or not __debug__:
         raise SystemExit('Preflight requires assertions and no API key.')
     control = check(Path('build/mu-worker'), 'run_process')
-    candidate = check(Path('build/mu-bash'), 'bash')
-    # Nothing but the single command schema may differ on turn one.
-    control['tools'].pop()
-    candidate['tools'].pop()
-    assert control == candidate
+    if sys.argv[1] == 'command':
+        candidate = check(Path('build/mu-bash'), 'bash')
+        # Nothing but the single command schema may differ on turn one.
+        control['tools'].pop()
+        candidate['tools'].pop()
+        assert control == candidate
+    elif sys.argv[1] == 'capture':
+        for kib in (2, 16, 64):
+            cap = kib * 1024
+            candidate = check(Path(f'build/mu-{kib}k'), 'run_process', cap)
+            fn = candidate['tools'][-1]['function']
+            assert f'Captures {cap} bytes' in fn['description']
+            fn['description'] = fn['description'].replace(f'Captures {cap} bytes', 'Captures 2048 bytes')
+            assert control == candidate
+    else:
+        raise ValueError('unknown preflight')

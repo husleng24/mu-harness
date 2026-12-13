@@ -25,7 +25,7 @@ TASKS = {
     'sqlite-db-truncate': '149c8061043d593a987eea4a61d9d24a772957a7ddee70414574b70dafbe4b30',
 }
 AGENTS = ('mu', 'pi', 'minimal')
-STUDIES = {'command': ('mu', 'mu-bash')}
+STUDIES = {'command': ('mu', 'mu-bash'), 'capture': ('mu-2k', 'mu-16k', 'mu-64k')}
 TOOLS = {'read_file', 'edit_file', 'write_file', 'run_process', 'bash', 'read', 'edit', 'write'}
 LIMIT = 1048576
 

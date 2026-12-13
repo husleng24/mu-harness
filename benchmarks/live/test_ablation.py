@@ -21,6 +21,13 @@ class Ablation(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(runner.schedule(task, 'unknown'))
 
+    def test_capture_rotates_all_three_positions(self):
+        for task in runner.TASKS:
+            series = list(runner.schedule(task, 'capture'))
+            self.assertEqual(len(series), 9)
+            for i in range(3):
+                self.assertCountEqual([a for _, a in series[i::3]], ['mu-2k', 'mu-16k', 'mu-64k'])
+
     def test_wrong_worker_never_spends(self):
         def reject(_):
             self.fail('wrong tools reached provider')
