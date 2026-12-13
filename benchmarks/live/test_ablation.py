@@ -28,6 +28,34 @@ class Ablation(unittest.TestCase):
         self.assertEqual(collections.Counter(arm for _, arm, _ in slots[::2]), {'mu': 15, 'mu-short': 15})
         self.assertTrue(all(prior is None for _, _, prior in slots))
 
+    def test_budget_pair_has_independent_transport_and_session_guards(self):
+        slots = [arm for task in runner.TASKS for _, arm, _ in runner.pending(task, 'budget')]
+        self.assertEqual(collections.Counter(slots), {'mu-20': 30, 'mu-40': 30})
+        self.assertEqual(sum(map(runner.request_limit, slots)), 1800)
+        packet = dict(messages=[dict(role='user', content='test')], tools=[
+            dict(type='function', function=dict(name=name))
+            for name in ('read_file', 'write_file', 'edit_file', 'run_process')])
+        response = json.dumps(dict(choices=[dict(message={}, finish_reason='stop')])).encode()
+        for client, limit in (('mu', 20), ('mu-20', 20), ('mu-40', 40)):
+            meter = runner.Meter(lambda _: (200, response), client)
+            for _ in range(limit):
+                self.assertIsNotNone(meter.request(packet))
+            self.assertIsNone(meter.request(packet))
+            self.assertEqual(len(meter.events), limit)
+            self.assertEqual(meter.stop, 'budget')
+
+    def test_stop_cause_does_not_infer_exhaustion_from_call_count(self):
+        row = dict(stop='budget', session_error=3, finish=-1)
+        self.assertEqual(report.stop_cause(row), 'requests')
+        self.assertEqual(report.stop_cause(dict(row, session_error=0, finish=4)), 'steps')
+        with self.assertRaises(ValueError):
+            report.stop_cause(dict(row, session_error=0))
+        self.assertEqual(report.stop_cause(dict(row, stop='complete')), 'complete')
+        for finish, calls, expected in [('length', 0, 'length'), ('tool_calls', 8, 'model_unknown'),
+                                        ('tool_calls', 9, 'oversized_batch')]:
+            event = dict(finish=finish, tools=['run_process'] * calls)
+            self.assertEqual(report.stop_cause(dict(stop='model', events=[event])), expected)
+
     def test_capture_rotates_all_three_positions(self):
         for task in runner.TASKS:
             series = list(runner.schedule(task, 'capture'))

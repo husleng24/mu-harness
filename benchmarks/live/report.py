@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from statistics import median
 
-from runner import AGENTS, STUDIES, TASKS, capture_inventory, schedule
+from runner import AGENTS, STUDIES, TASKS, capture_inventory, request_limit, schedule
 
 
 def amount(event):
@@ -28,10 +28,28 @@ def total(values):
     return None if None in items else sum(items)
 
 
+def stop_cause(row):
+    """Classify mu stops from recorded evidence, independently of reward."""
+    if row['stop'] == 'budget':
+        if row['session_error'] == 3 and row['finish'] == -1:
+            return 'requests'
+        if row['session_error'] == 0 and row['finish'] == 4:
+            return 'steps'
+        raise ValueError('inconsistent budget outcome')
+    if row['stop'] == 'model':
+        last = row['events'][-1]
+        if last.get('finish') == 'length':
+            return 'length'
+        if len(last.get('tools', [])) > 8:
+            return 'oversized_batch'
+        return 'model_unknown'
+    return row['stop']
+
+
 def trial(row):
     events = row['events']
     if (row['checksum'] != TASKS[row['task']] or row['error'] or row['reward'] not in (0, 1)
-            or not 1 <= len(events) <= 20 or not row['stop']
+            or not 1 <= len(events) <= request_limit(row['client']) or not row['stop']
             or any(e.get('status') != 200 for e in events)):
         raise ValueError('incomplete or invalid trial; inspect the raw artifacts')
     cost = total(amount(e) for e in events)
@@ -88,6 +106,10 @@ def load(paths, study=None):
         if study:
             for field in ('invalid', 'truncated', 'nonzero', 'launch', 'timeouts'):
                 record[field] = row.get(field)
+        if study == 'budget':
+            record['stop_cause'] = stop_cause(row)
+            if record['stop_cause'] == 'requests' and row['dispatches'] != request_limit(row['client']):
+                raise ValueError('incorrect session request budget')
         if study == 'capture':
             record['prior_state'] = row.get('resumed_from', 'finished')
         rows.append(record)
@@ -119,7 +141,7 @@ def inventory(study, records):
             if stopped or row['checksum'] != checksum or row['error'] or row['reward'] not in (0, 1):
                 raise ValueError('unexpected trial after stop, bad checksum or infrastructure failure')
             events = row['events']
-            if not 1 <= len(events) <= 20:
+            if not 1 <= len(events) <= request_limit(client):
                 raise ValueError('invalid attempt count')
             stopped = row['stop'] in ('http_402', 'http_429')
             if stopped:

@@ -27,9 +27,13 @@ TASKS = {
 }
 AGENTS = ('mu', 'pi', 'minimal')
 STUDIES = {'command': ('mu', 'mu-bash'), 'capture': ('mu-2k', 'mu-16k', 'mu-64k'),
-           'prompt': ('mu', 'mu-short')}
+           'prompt': ('mu', 'mu-short'), 'budget': ('mu-20', 'mu-40')}
 TOOLS = {'read_file', 'edit_file', 'write_file', 'run_process', 'bash', 'read', 'edit', 'write'}
 LIMIT = 1048576
+
+
+def request_limit(client):
+    return 40 if client == 'mu-40' else 20
 
 
 def schedule(task, stage):
@@ -91,7 +95,7 @@ class Meter:
     def request(self, packet):
         if self.stop:
             return None
-        if len(self.events) == 20:
+        if len(self.events) >= request_limit(self.client):
             self.stop = 'budget'
             return None
         messages, tools = packet.get('messages'), packet.get('tools')

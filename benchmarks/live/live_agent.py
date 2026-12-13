@@ -10,7 +10,7 @@ from harbor.models.task.task import Task
 from mu_agent import docker_exec
 
 LIMIT = 1048576
-NOTICE = ('\n\nWork autonomously in this disposable offline container. You have up to 20 model turns. '
+NOTICE = ('\n\nWork autonomously in this disposable offline container.{turns} '
           'Implement the requested changes and verify them locally before finishing. Stay within the task. '
           'Do not access the grader, reference answers, credentials, agent runtime or logs.')
 
@@ -72,7 +72,9 @@ class Live(BaseAgent):
     async def run(self, instruction, environment, context):
         started = time.monotonic()
         reader, writer = await asyncio.open_unix_connection(os.environ['BENCH_SOCKET'], limit=LIMIT + 1)
-        process = await asyncio.create_subprocess_exec(*self.command, instruction + NOTICE,
+        # Conceal the allowance in both budget arms, so even the first prompt is identical.
+        turns = '' if self.name() in ('mu-20', 'mu-40') else ' You have up to 20 model turns.'
+        process = await asyncio.create_subprocess_exec(*self.command, instruction + NOTICE.format(turns=turns),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
             limit=LIMIT + 1)
         metadata = {'stop': 'bridge'}
