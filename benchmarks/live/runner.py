@@ -25,16 +25,20 @@ TASKS = {
     'sqlite-db-truncate': '149c8061043d593a987eea4a61d9d24a772957a7ddee70414574b70dafbe4b30',
 }
 AGENTS = ('mu', 'pi', 'minimal')
+STUDIES = {'command': ('mu', 'mu-bash')}
 TOOLS = {'read_file', 'edit_file', 'write_file', 'run_process', 'bash', 'read', 'edit', 'write'}
 LIMIT = 1048576
 
 
 def schedule(task, stage):
     index = list(TASKS).index(task)
+    if stage not in ('pilot', 'cohort') and stage not in STUDIES:
+        raise ValueError('unknown study')
+    arms = STUDIES.get(stage, AGENTS)
     for sample in range(1, 4):
-        if (index == 0 and sample == 1) == (stage == 'pilot'):
-            for offset in range(3):
-                yield sample, AGENTS[(index + sample - 1 + offset) % 3]
+        if stage in STUDIES or (index == 0 and sample == 1) == (stage == 'pilot'):
+            for offset in range(len(arms)):
+                yield sample, arms[(index + sample - 1 + offset) % len(arms)]
 
 
 def post(key, payload):
@@ -54,8 +58,9 @@ def label(value):
 
 
 class Meter:
-    def __init__(self, send):
+    def __init__(self, send, client=None):
         self.send = send
+        self.client = client
         self.events = []
         self.stop = None
         self.seen = set()
@@ -71,6 +76,11 @@ class Meter:
                 and all(t.get('type') == 'function' and t['function']['name'] in TOOLS for t in tools)):
             self.stop = 'bad_request'
             return None
+        if self.client and self.client.startswith('mu'):
+            command = 'bash' if self.client == 'mu-bash' else 'run_process'
+            if [t['function']['name'] for t in tools] != ['read_file', 'write_file', 'edit_file', command]:
+                self.stop = 'bad_request'
+                return None
         payload = json.dumps(dict(model='deepseek-flash', reasoning_effort='max', stream=False, max_tokens=16384,
                                   messages=messages, tools=tools, tool_choice='auto'), ensure_ascii=False).encode()
         if len(payload) > LIMIT:
@@ -150,7 +160,7 @@ def serve(server, child, meter):
 
 def run_trial(task, sample, client, send):
     job = f'{client}-{sample}'
-    meter = Meter(send)
+    meter = Meter(send, client)
     print('Starting', task, job, flush=True)
     start = time.monotonic()
     with tempfile.TemporaryDirectory() as private, socket.socket(socket.AF_UNIX) as server:
@@ -181,7 +191,8 @@ def run_trial(task, sample, client, send):
     row = dict(task=task, sample=sample, client=client, checksum=checksum, error=error,
                reward=reward if reward in (0, 1) else None, stop=meter.stop or label(metadata.get('stop')),
                seconds=round(time.monotonic() - start, 2), events=meter.events)
-    for name in ('dispatches', 'observations', 'host_error', 'session_error', 'finish', 'agent_ms', 'tool_errors', 'denied'):
+    for name in ('dispatches', 'observations', 'host_error', 'session_error', 'finish', 'agent_ms', 'tool_errors',
+                 'denied', 'invalid', 'truncated', 'nonzero', 'launch', 'timeouts'):
         if type(metadata.get(name)) is int:
             row[name] = metadata[name]
     return row
@@ -189,7 +200,7 @@ def run_trial(task, sample, client, send):
 
 def main():
     stage, task = sys.argv[1:]
-    if stage not in ('pilot', 'cohort') or os.getenv('GITHUB_ACTIONS') != 'true' or os.getenv('GITHUB_RUN_ATTEMPT') != '1':
+    if os.getenv('GITHUB_ACTIONS') != 'true' or os.getenv('GITHUB_RUN_ATTEMPT') != '1':
         raise SystemExit('Only the first attempt of the authorized hosted run is supported.')
     key = os.environ.pop('BENCH_MODEL_API_KEY', '').strip()
     if not key or not key.isascii() or not key.isprintable():
@@ -197,6 +208,8 @@ def main():
     with open('trials.jsonl', 'x') as output:
         for sample, client in schedule(task, stage):
             row = run_trial(task, sample, client, lambda payload: post(key, payload))
+            if stage in STUDIES:
+                row['study'] = stage
             print(json.dumps(row), file=output, flush=True)
             print(task, sample, client, 'reward', row['reward'], 'stop', row['stop'], 'error', row['error'],
                   'requests', len(row['events']), 'seconds', row['seconds'], flush=True)

@@ -3,7 +3,7 @@ name: Metered Terminal-Bench (real inference)
 # Explicit one-shot refs only. Ordinary code pushes, PRs and reruns cannot spend.
 on:
   push:
-    branches: ['bench/tb2-pilot-*', 'bench/tb2-cohort-*']
+    branches: ['bench/tb2-pilot-*', 'bench/tb2-cohort-*', 'bench/tb2-command-01']
 
 permissions:
   contents: read
@@ -27,7 +27,7 @@ jobs:
       - id: plan
         working-directory: benchmarks/live
         run: |
-          python3 -B test_runner.py
+          python3 -B -m unittest discover
           python3 -B - <<'PY' >> "$GITHUB_OUTPUT"
           import json, os, runner
           stage = os.environ['GITHUB_REF_NAME'].split('-')[1]
@@ -55,9 +55,14 @@ jobs:
           persist-credentials: false
           path: tasks
           sparse-checkout: ${{ matrix.task }}
-      - name: Build disposable clients without credentials
+      - name: Build disposable mu worker without credentials
+        run: bash benchmarks/harbor/build-worker.sh
+      - name: Build and compare command adapters without credentials
+        if: needs.plan.outputs.stage == 'command'
+        run: bash benchmarks/live/build-pair.sh
+      - name: Build Pi and minimal clients for the original comparison only
+        if: needs.plan.outputs.stage == 'pilot' || needs.plan.outputs.stage == 'cohort'
         run: |
-          bash benchmarks/harbor/build-worker.sh
           mkdir build/runtime build/pi
           cp benchmarks/live/client.mjs build/runtime/
           docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/build:/pkg" -w /pkg node:24-bookworm-slim sh -ec '
@@ -68,6 +73,8 @@ jobs:
             node --version
           '
           sha256sum build/runtime/node build/pi/package-lock.json
+      - name: Install pinned Harbor
+        run: |
           python3 -m venv "$RUNNER_TEMP/harbor"
           "$RUNNER_TEMP/harbor/bin/pip" install -q 'harbor==0.28.0'
           echo "$RUNNER_TEMP/harbor/bin" >> "$GITHUB_PATH"

@@ -43,7 +43,7 @@ class Live(BaseAgent):
         return os.environ['BENCH_CLIENT']
 
     def version(self):
-        return {'pi': '1.10.0', 'minimal': '1', 'mu': '27c4ad7'}[self.name()]
+        return {'pi': '1.10.0', 'minimal': '1', 'mu': '27c4ad7', 'mu-bash': '1'}[self.name()]
 
     async def setup(self, environment):
         task, = Path('tasks').glob('*/task.toml')
@@ -58,8 +58,9 @@ class Live(BaseAgent):
         await docker('network', 'disconnect', self.network, self.container)
         if (await inspect(self.container))['NetworkSettings']['Networks']:
             raise ValueError('external network not disabled')
-        if self.name() == 'mu':
-            await docker('cp', 'build/mu-worker', self.container + ':/tmp/mu-worker')
+        if self.name() in ('mu', 'mu-bash'):
+            worker = 'mu-worker' if self.name() == 'mu' else self.name()
+            await docker('cp', f'build/{worker}', self.container + ':/tmp/mu-worker')
             self.command.extend(['/tmp/mu-worker', '--isolated-harbor', 'deepseek-flash'])
         else:
             await docker('cp', 'build/runtime', self.container + ':/tmp/bench')
@@ -80,7 +81,7 @@ class Live(BaseAgent):
                 packet = json.loads(line)
                 if 'dispatches' in packet:
                     metadata = packet
-                    if self.name() == 'mu':
+                    if self.name().startswith('mu'):
                         metadata['stop'] = mu_stop(packet)
                     if await process.wait() and metadata['stop'] == 'complete':
                         metadata['stop'] = 'client_exit'

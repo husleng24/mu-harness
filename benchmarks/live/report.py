@@ -1,13 +1,13 @@
 """Validate the complete, balanced experiment before reporting any ranking."""
+import argparse
 import csv
 import json
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from statistics import median
-import sys
 
-from runner import AGENTS, TASKS, schedule
+from runner import AGENTS, STUDIES, TASKS, schedule
 
 
 def amount(event):
@@ -50,35 +50,47 @@ def trial(row):
                 cny=None if cost is None else round(cost, 8), agent_ms=row.get('agent_ms'), seconds=row['seconds'])
 
 
-def load(paths):
-    expected = {(task, sample, client) for task in TASKS for stage in ('pilot', 'cohort')
+def load(paths, study=None):
+    arms = STUDIES[study] if study else AGENTS
+    expected = {(task, sample, client) for task in TASKS for stage in ((study,) if study else ('pilot', 'cohort'))
                 for sample, client in schedule(task, stage)}
     rows, models = [], set()
     for path in paths:
         for line in path.read_text().splitlines():
             row = json.loads(line)
+            if row.get('study') != study:
+                raise ValueError('mismatched study')
             key = (row['task'], row['sample'], row['client'])
             if key not in expected:
                 raise ValueError(f'unexpected or repeated observation: {key}')
             expected.remove(key)
-            rows.append(trial(row))
+            record = trial(row)
+            if study:
+                for field in ('invalid', 'truncated', 'nonzero', 'launch', 'timeouts'):
+                    record[field] = row.get(field)
+            rows.append(record)
             models.update(e.get('model') for e in row['events'])
     if expected or len(models) != 1 or None in models:
         raise ValueError(f'{len(expected)} missing trials; provider models: {models}')
     print('Provider model field:', *models)
-    return sorted(rows, key=lambda r: (list(TASKS).index(r['task']), r['sample'], AGENTS.index(r['client'])))
+    return sorted(rows, key=lambda r: (list(TASKS).index(r['task']), r['sample'], arms.index(r['client'])))
 
 
 def main():
-    rows = load(Path(p) for p in sys.argv[1:])
-    with open('trials.csv', 'x', newline='') as file:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--study', choices=STUDIES)
+    parser.add_argument('paths', type=Path, nargs='+')
+    args = parser.parse_args()
+    arms = STUDIES[args.study] if args.study else AGENTS
+    rows = load(args.paths, args.study)
+    with open((args.study or 'trials') + '.csv', 'x', newline='') as file:
         writer = csv.DictWriter(file, fieldnames=rows[0], lineterminator='\n')
         writer.writeheader()
         writer.writerows(rows)
     for task in TASKS:
         print(task, *[''.join(str(r['reward']) for r in rows if r['task'] == task and r['client'] == client)
-                      for client in AGENTS])
-    for client in AGENTS:
+                      for client in arms])
+    for client in arms:
         group = [r for r in rows if r['client'] == client]
         sums = {k: total(r[k] for r in group) for k in ('reward', 'requests', 'calls', 'process_calls', 'repeated_calls',
                 'input', 'hit', 'output', 'cny', 'observations', 'tool_errors', 'denied')}
