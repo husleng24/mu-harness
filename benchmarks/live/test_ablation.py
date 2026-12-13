@@ -121,6 +121,27 @@ class Ablation(unittest.TestCase):
             with self.assertRaises(ValueError):
                 list(runner.pending('fix-git', 'capture'))
 
+    def test_memory_resume_retains_all_nine_complete_shards(self):
+        pending = [(t, s, a, prior) for t in runner.TASKS for s, a, prior in runner.pending(t, 'memory')]
+        self.assertEqual(len(pending), 6)
+        self.assertEqual(pending[0], ('cancel-async-tasks', 1, 'mu-keep', 'interrupted'))
+        self.assertTrue(all(t == 'cancel-async-tasks' and state == 'not_started'
+                            for t, _, _, state in pending[1:]))
+
+    def test_transport_failure_keeps_reward_but_cannot_win_a_slot(self):
+        task = next(iter(runner.TASKS))
+        event = dict(utc=1797091200, status=200, model='deepseek-flash', input=20, hit=0, miss=20, output=5)
+        cut = dict(study='memory', task=task, sample=1, client='mu-keep', checksum=runner.TASKS[task],
+                   error=None, reward=1, stop='transport', events=[event, dict(elapsed_ms=21)])
+        slots = report.inventory('memory', [cut])
+        self.assertEqual([s['state'] for s in slots[:2]], ['interrupted', 'not_started'])
+        self.assertEqual(slots[0]['observed_reward'], 1)
+        self.assertEqual(slots[0]['known_cny'], 0.00004)
+        with self.assertRaises(ValueError):
+            report.inventory('memory', [dict(cut, events=[event])])
+        with self.assertRaises(ValueError):
+            report.inventory('memory', [dict(cut, events=[event, dict(status=429)])])
+
     def test_wrong_worker_never_spends(self):
         def reject(_):
             self.fail('wrong tools reached provider')
@@ -149,15 +170,15 @@ class Ablation(unittest.TestCase):
         self.assertIsNone(inventory[2]['observed_reward'])
         frozen = [{k: '' if v is None else str(v) for k, v in r.items()} for r in inventory]
         replacement = dict(row, client='mu-16k', resumed_from='interrupted', reward=0)
-        with patch('report.capture_inventory', return_value=frozen):
-            self.assertEqual(list(report.reconcile_capture([row, cut, replacement])), [row, replacement])
-            self.assertEqual(list(report.reconcile_capture([replacement, row, cut])), [replacement, row])
+        with patch('report.frozen_inventory', return_value=frozen):
+            self.assertEqual(list(report.reconcile('capture', [row, cut, replacement])), [row, replacement])
+            self.assertEqual(list(report.reconcile('capture', [replacement, row, cut])), [replacement, row])
             with self.assertRaises(ValueError):
-                list(report.reconcile_capture([row, cut, dict(replacement, resumed_from='not_started')]))
+                list(report.reconcile('capture', [row, cut, dict(replacement, resumed_from='not_started')]))
             with self.assertRaises(ValueError):
-                list(report.reconcile_capture([row, cut, dict(replacement, client='mu-2k')]))
+                list(report.reconcile('capture', [row, cut, dict(replacement, client='mu-2k')]))
             with self.assertRaises(ValueError):
-                list(report.reconcile_capture([row, dict(cut, reward=0), replacement]))
+                list(report.reconcile('capture', [row, dict(cut, reward=0), replacement]))
         with self.assertRaises(ValueError):
             report.inventory('capture', [cut])
         with self.assertRaises(ValueError):

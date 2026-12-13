@@ -47,22 +47,33 @@ def schedule(task, stage):
                 yield sample, arms[(index + sample - 1 + offset) % len(arms)]
 
 
-def capture_inventory():
-    # The first 29 attempts are immutable, including two interrupted passes.
-    data = Path(__file__).with_name('capture-inventory.csv').read_bytes()
-    if hashlib.sha256(data).hexdigest() != '86df801aaf853623f553d1b3e8e98317339cacdb68d2284f67fe4766df15fc8d':
-        raise ValueError('unexpected capture inventory; refusing to spend')
-    return list(csv.DictReader(data.decode().splitlines()))
+# First batches are immutable, including interrupted passes.
+FROZEN = {
+    'capture': '86df801aaf853623f553d1b3e8e98317339cacdb68d2284f67fe4766df15fc8d',
+    'memory': 'b4ffb06b667bb281078a2c1d96b7139dcbbc44d7b24671d314ea7036a298b1a5',
+}
+
+
+def frozen_inventory(stage):
+    data = Path(__file__).with_name(f'{stage}-inventory.csv').read_bytes()
+    if hashlib.sha256(data).hexdigest() != FROZEN[stage]:
+        raise ValueError('unexpected inventory; refusing to spend')
+    rows = list(csv.DictReader(data.decode().splitlines()))
+    spent = sum(int(r['http_attempts'] or 0) for r in rows)
+    remaining = sum(request_limit(r['client']) for r in rows if r['state'] != 'finished')
+    if spent + remaining > sum(request_limit(r['client']) for r in rows):
+        raise ValueError('recovery exceeds the original HTTP ceiling')
+    return rows
 
 
 def pending(task, stage):
-    if stage != 'capture':
+    if stage not in FROZEN:
         for sample, client in schedule(task, stage):
             yield sample, client, None
         return
-    slots = [r for r in capture_inventory() if r['task'] == task]
+    slots = [r for r in frozen_inventory(stage) if r['task'] == task]
     if [(int(r['sample']), r['client']) for r in slots] != list(schedule(task, stage)):
-        raise ValueError('capture schedule differs from the first attempt')
+        raise ValueError('schedule differs from the first attempt')
     for slot in slots:
         if slot['state'] in ('interrupted', 'not_started'):
             yield int(slot['sample']), slot['client'], slot['state']

@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from statistics import median
 
-from runner import AGENTS, STUDIES, TASKS, capture_inventory, request_limit, schedule
+from runner import AGENTS, FROZEN, STUDIES, TASKS, frozen_inventory, request_limit, schedule
 
 
 def amount(event):
@@ -93,18 +93,20 @@ def memory_metrics(row):
                 summary_cny=round(cost, 8))
 
 
-def reconcile_capture(records):
+def reconcile(study, records):
     """Validate both batches, never choose between outcomes by their reward."""
     original = [r for r in records if 'resumed_from' not in r]
-    audit = inventory('capture', original)
-    if [{k: '' if v is None else str(v) for k, v in r.items()} for r in audit] != capture_inventory():
+    audit = inventory(study, original)
+    if [{k: '' if v is None else str(v) for k, v in r.items()} for r in audit] != frozen_inventory(study):
         raise ValueError('initial batch does not reproduce the frozen inventory')
     states = {(r['task'], r['sample'], r['client']): r['state'] for r in audit}
     for row in records:
-        state = states[(row['task'], row['sample'], row['client'])]
+        state = states.get((row['task'], row['sample'], row['client']))
+        if state is None:
+            raise ValueError('unexpected recovery slot')
         if 'resumed_from' in row:
             if state == 'finished' or row['resumed_from'] != state:
-                raise ValueError('unplanned capture replacement')
+                raise ValueError('unplanned replacement')
         elif state == 'interrupted':
             continue
         yield row
@@ -116,8 +118,8 @@ def load(paths, study=None):
                 for sample, client in schedule(task, stage)}
     rows = []
     records = (json.loads(line) for path in paths for line in path.read_text().splitlines())
-    if study == 'capture':
-        records = reconcile_capture(list(records))
+    if study in FROZEN:
+        records = reconcile(study, list(records))
     for row in records:
         if row.get('study') != study:
             raise ValueError('mismatched study')
@@ -138,7 +140,7 @@ def load(paths, study=None):
             reserved = row['dispatches'] + row.get('summary_dispatches', 0)
             if record['stop_cause'] == 'requests' and reserved != request_limit(row['client']):
                 raise ValueError('incorrect session request budget')
-        if study == 'capture':
+        if study in FROZEN:
             record['prior_state'] = row.get('resumed_from', 'finished')
         rows.append(record)
     if expected:
@@ -171,9 +173,11 @@ def inventory(study, records):
             events = row['events']
             if not 1 <= len(events) <= request_limit(client):
                 raise ValueError('invalid attempt count')
-            stopped = row['stop'] in ('http_402', 'http_429')
+            stopped = row['stop'] in ('http_402', 'http_429', 'transport')
             if stopped:
-                if row['stop'] != f"http_{events[-1]['status']}":
+                last = events[-1]
+                reason = f"http_{last['status']}" if 'status' in last else 'transport'
+                if row['stop'] != reason or any(k in last for k in ('input', 'hit', 'miss', 'output')):
                     raise ValueError('stop reason does not match last attempt')
             else:
                 trial(row)
