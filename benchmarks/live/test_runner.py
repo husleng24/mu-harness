@@ -188,7 +188,7 @@ class TestMeter(unittest.TestCase):
             self.assertNotIn('private-payload', json.dumps(meter.events))
 
     def test_infrastructure_failure_stops_the_remaining_trials(self):
-        task = next(iter(runner.TASKS))
+        task = next(t for t in runner.TASKS if any(runner.pending(t, 'position')))
         env = dict(GITHUB_ACTIONS='true', GITHUB_RUN_ATTEMPT='1', BENCH_MODEL_API_KEY='fixture')
         for stop in ('timeout', 'transport', 'response_capacity', 'http_429', 'client_exit'):
             row = dict(client='mu-head-2048', reward=0, stop=stop, error=None, events=[{}], seconds=1)

@@ -118,6 +118,7 @@ def schedule(task, stage):
 
 # First batches are immutable, including interrupted passes.
 FROZEN = {
+    'position': 'b53924937f17a9c182ae37bcd4c2ba9fa63d35064775e9ffb6f5374c23e5b3fa',
     'capture': '86df801aaf853623f553d1b3e8e98317339cacdb68d2284f67fe4766df15fc8d',
     'memory': 'b4ffb06b667bb281078a2c1d96b7139dcbbc44d7b24671d314ea7036a298b1a5',
 }

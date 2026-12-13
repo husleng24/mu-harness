@@ -76,7 +76,9 @@ class Ablation(unittest.TestCase):
                 return '\n'.join(map(json.dumps, rows))
 
         def load():
-            with contextlib.redirect_stdout(io.StringIO()):
+            # These synthetic rows describe a fresh full schedule. The real
+            # interrupted batches have their own immutable inventory tests.
+            with patch.object(report, 'FROZEN', {}), contextlib.redirect_stdout(io.StringIO()):
                 return report.load([Artifact()], study)
 
         event = dict(utc=1797091200, status=200, input=10, hit=0, miss=10, output=5, model='deepseek-flash',
@@ -314,6 +316,20 @@ class Ablation(unittest.TestCase):
         with patch('runner.Path.read_bytes', return_value=b'corrupt'):
             with self.assertRaises(ValueError):
                 list(runner.pending('fix-git', 'capture'))
+
+    def test_position_recovery_excludes_all_shards_that_started(self):
+        # Four GitHub jobs had no runner and no steps. Every other job
+        # started, so no slot in those shards may be scheduled again.
+        missing = {'financial-document-processor', 'log-summary-date-ranges',
+                   'multi-source-data-merger', 'sqlite-db-truncate'}
+        pending = [(task, *slot) for task in runner.TASKS for slot in runner.pending(task, 'position')]
+        expected = [(task, sample, arm, 'not_started') for task in runner.TASKS if task in missing
+                    for sample, arm in runner.schedule(task, 'position')]
+        self.assertEqual(pending, expected)
+        self.assertEqual(sum(runner.request_limit(arm) for _, _, arm, _ in pending), 720)
+        with patch('runner.Path.read_bytes', return_value=b'corrupt'):
+            with self.assertRaises(ValueError):
+                list(runner.pending('fix-git', 'position'))
 
     def test_memory_resume_retains_all_nine_complete_shards(self):
         pending = [(t, s, a, prior) for t in runner.TASKS for s, a, prior in runner.pending(t, 'memory')]
