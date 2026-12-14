@@ -2,7 +2,7 @@
 
 **A minimal agent harness in C99.**
 
-English · [简体中文](README_zh.md) · [Quick start](#quick-start) · [Architecture](#architecture) · [Documentation](#documentation)
+English · [简体中文](README_zh.md) · [Why μ?](#why-μ) · [Architecture](#architecture) · [Quick start](#quick-start) · [Documentation](#documentation)
 
 Embed an agent in a C program or try `mu`, the Linux terminal coding assistant built with this library.
 Your application chooses the model, supplies the tools and decides which actions may run.
@@ -13,9 +13,29 @@ Your application chooses the model, supplies the tools and decides which actions
 
 ## Why μ?
 
-- **Bounded execution.** Limit steps, actions per decision and the bytes used by tool names and arguments. The kernel uses caller-provided storage and has no third-party dependencies.
-- **Explicit permissions.** The host checks each proposed tool call against your authorization policy. You can offer file search and reading without allowing writes or commands.
-- **Test offline.** A deterministic model and a live provider use the same host loop. In both cases, the model sees the tool result before it decides what to do next.
+**A small kernel. Explicit control. Replaceable components.**
+
+- **Microkernel architecture.** Change model providers, tools or context policies without changing how the [kernel](include/mu.h) matches requests to results or handles cancellation.
+- **Embeddable C99.** The kernel uses storage you supply. It has no third-party dependencies, allocates no heap memory, starts no threads and performs no I/O.
+- **Explicit budgets.** Set limits on steps, actions and argument size. The host reserves space for each tool result before execution.
+- **Application-defined permissions.** The [host](include/mu_host.h) validates tool calls and applies your policy. Allow search and reading while denying edits and commands.
+- **One execution loop.** Test tool feedback offline with a deterministic model. Switch to a live provider using the same host and [adapter interfaces](include/mu_adapter.h).
+
+## Architecture
+
+```mermaid
+flowchart TB
+    app["Your app or mu"] -->|Task and policy| host["Host"]
+    host <-->|Events and requests| kernel["mukernel"]
+    host <-->|Context and decisions| model["Model adapter"]
+    host <-->|Actions and results| tools["Tool adapter"]
+    style host fill:#123549,stroke:#58bdd5,color:#ffffff
+    style kernel fill:#144337,stroke:#5fcba1,color:#ffffff
+```
+
+The [C example](examples/minimal.c) takes three steps. The model requests a lookup, the host runs the approved tool, and the model answers using the result.
+
+To embed μ, pass your own adapters, storage and authorization policy to [`mu_host_run`](include/mu_host.h).
 
 ## Quick start
 
@@ -66,24 +86,6 @@ Use `/model` to choose a model, `/login` to sign in and `/permissions` to review
 
 > Submitting a task can send your prompt, the workspace's root `AGENTS.md` and tool results to the provider and may incur charges.
 > Each write or command requires approval. Commands run with your OS permissions. Use a trusted workspace.
-
-## Architecture
-
-```mermaid
-flowchart LR
-    app["Your application or mu"] --> host["Host"]
-    host <--> kernel["mukernel"]
-    host <--> model["Model adapter"]
-    host <--> tools["Tool adapter"]
-    style host fill:#123549,stroke:#58bdd5,color:#ffffff
-    style kernel fill:#144337,stroke:#5fcba1,color:#ffffff
-```
-
-The [kernel](include/mu.h) tracks requests, matches results and enforces step limits. It performs no I/O, starts no threads and allocates no heap memory.
-The [host](include/mu_host.h) drives the loop, checks authorization and records observations.
-[Adapters](include/mu_adapter.h) handle provider protocols and tool execution.
-
-To embed μ, start with [`mu_host_run` in the example](examples/minimal.c) and replace the two test adapters with your own.
 
 ## Model providers
 
