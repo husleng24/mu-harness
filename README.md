@@ -578,7 +578,7 @@ mu memory forget "$STORE" "$WORKSPACE" format "${EXPECTED:?}" --confirm
 
 ### 离线策略对照与资源测量
 
-不在本机下载任务或镜像时，可用[云端验收与评测](benchmarks/README.md)。Linux 全量回归、固定决策器的策略对照、Harbor 客户端接线与评分器校验均不是真实模型分数。另见 [Terminal-Bench 2.0 同模型对照](benchmarks/README.md#4-真实同模型实验)：10 题、三种装配、每题三次，附[逐次成绩与用量](benchmarks/live/trials.csv)。后续[五轮单变量对照](benchmarks/live/experiments.md)共 330 次有效评分；可运行 `bash benchmarks/live/verify.sh` 离线重建并核对所有成绩表。
+不在本机下载任务或镜像时，可用[云端验收与评测](benchmarks/README.md)。Linux 回归、固定决策器、Harbor 接线和评分器检查用于离线验证。真实模型结果见 [Terminal-Bench 2.0 同模型对照](benchmarks/README.md#4-真实同模型实验)，共 10 题、三种装配、每题三次，附[逐次成绩与用量](benchmarks/live/trials.csv)。[单变量实验](benchmarks/live/experiments.md)单独列出每轮对照、成本、停因和未完成位置。运行 `bash benchmarks/live/verify.sh` 可以离线重建并核对成绩表和中断清单。
 
 Linux 下可用固定输入比较四种策略和两种存储装配。无需密钥、模型服务或额外下载：
 

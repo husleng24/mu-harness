@@ -89,7 +89,7 @@ class MuFixture(BaseAgent):
                             invalid=0, truncated=0, nonzero=0, launch=0, timeouts=0, summary_dispatches=0,
                             proposed=4, validated=4, authorized=4, executed=4, steps=8, last_request_id=8,
                             incomplete=0, signals=0, not_started=0, tool_cleanup=0, cleanup_failed=0,
-                            observation_missing=0, chat_error='none'):
+                            observation_missing=0, chat_error='none', outcomes=['ok', 'replaced', 'replaced', 'ok']):
                         raise RuntimeError('unexpected Host completion')
                     return
                 if turn == 4:

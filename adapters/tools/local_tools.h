@@ -67,7 +67,10 @@ typedef struct {
  * and a UTF-8 safe offset/length range for read_file. Search checks at most
  * 512 KiB per file and 8 MiB per call. Dot entries, links and special files are
  * excluded. Check complete before claiming absence. Scan and result limits,
- * inaccessible paths and changes are reported separately. See docs/tools.md.
+ * inaccessible paths and changes are reported separately. A close failure
+ * discards matches and returns an error JSON object with cleanup_error set
+ * to file_close or directory_close. Other scan errors are plain diagnostics.
+ * See docs/tools.md.
  * @param[in,out] selection Keep unchanged at a stable address through close.
  * @param[in] scope Frozen choices for one task.
  * @return Descriptor borrowing selection. No allocation or I/O.
@@ -78,7 +81,7 @@ mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scop
  * Metadata is immutable static storage. open owns one workspace directory; execute
  * alone creates mutation/process effects, after Host authorization. validate only
  * parses arguments. All operations are synchronous and serialized per instance.
- * See read_file.h for the unchanged read contract.
+ * See read_file.h for the range and read failure contracts.
  *
  * write_file accepts exactly {path,content,overwrite}; false requires absence,
  * true permits creation or replacement. edit_file accepts {path,old_text,new_text};
@@ -121,8 +124,11 @@ mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scop
  *
  * Process JSON reports started (a child was forked, NOT proof of exec), launch_errno
  * when reported by the launcher, exit_code (direct child, null if unavailable), signal, timed_out,
- * cancelled, output_incomplete, stdout_truncated, stderr_truncated, stdout, stderr
- * error and encoding="escaped-bytes". An error ending in "_close" records a
+ * cancelled, output_incomplete, stdout_truncated, stderr_truncated, stdout, stderr,
+ * error and encoding="escaped-bytes". Before fork, cwd_unavailable reports a
+ * missing, invalid or inaccessible directory during lookup. Setup failures
+ * such as pipe exhaustion remain process_setup. No other directory is tried.
+ * An error ending in "_close" records a
  * descriptor cleanup failure even alongside a launch_errno or a full stream
  * read. Printable ASCII and LF/CR/TAB are preserved,
  * backslashes doubled, other bytes rendered as \\xHH. Both streams are drained

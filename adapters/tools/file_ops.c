@@ -129,6 +129,10 @@ static int stopped(const mu_cancel_t *cancel)
 {
     return cancel->requested != NULL && cancel->requested(cancel->context);
 }
+typedef struct {
+    const char *code, *message;
+} read_failure_t;
+
 static int read_range(reader_t *r, const mu_request_t *request, const mu_cancel_t *cancel, mu_tool_output_t *out)
 {
     range_t range;
@@ -137,7 +141,9 @@ static int read_range(reader_t *r, const mu_request_t *request, const mu_cancel_
     char descriptor[64];
     size_t used = 0, length, encoded_size;
     int fd = -1, readable, path_size;
-    const char *error = "invalid read_file arguments", *cleanup = NULL;
+    const char *cleanup = "none";
+    char size_field[64] = "";
+    read_failure_t failure = {"read_arguments", "Cannot parse read_file arguments."};
     void *memory = NULL;
     yyjson_alc allocator;
     yyjson_mut_doc *doc = NULL;
@@ -145,19 +151,18 @@ static int read_range(reader_t *r, const mu_request_t *request, const mu_cancel_
     char *encoded;
     *out = (mu_tool_output_t){ request->id, MU_ACTION_ERROR, {NULL, 0} };
     if (!parse(&request->data.action.action, &range)) goto done;
-    error = "read cancelled";
+    failure = (read_failure_t){"read_cancelled", "Read cancelled."};
     if (stopped(cancel)) goto done;
-    error = "cannot open a regular, non-linked file inside workspace";
+    failure = (read_failure_t){"read_open",
+        "Check the relative path. Only regular, single-link files inside the workspace are readable."};
     fd = beneath(r->root, range.path, 0);
     if (fd == MU_FD_CLOSE_FAILED) cleanup = "directory_close";
     if (fd < 0 || fstat(fd, &before) != 0 || !S_ISREG(before.st_mode) || before.st_nlink != 1 || before.st_size < 0) goto done;
-    error = "offset exceeds file size";
-    if (range.offset > (uint64_t)before.st_size || (uint64_t)(off_t)range.offset != range.offset) goto done;
     /* Reopen the inspected inode, not its mutable pathname. O_PATH cannot be
      * upgraded with dup/fcntl; the Linux proc descriptor link supplies that
      * operation without a pathname type-check/open race. No fallback is safe.
      */
-    error = "cannot reopen inspected file; /proc/self/fd is required";
+    failure = (read_failure_t){"read_open", "cannot reopen inspected file; /proc/self/fd is required"};
     path_size = snprintf(descriptor, sizeof(descriptor), "/proc/self/fd/%d", fd);
     if (path_size < 0 || (size_t)path_size >= sizeof(descriptor)) goto done;
     readable = open(descriptor, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
@@ -165,17 +170,19 @@ static int read_range(reader_t *r, const mu_request_t *request, const mu_cancel_
         fd = -1;
         if (readable >= 0) {
             (void)close(readable);
-            error = "file close failed";
+            failure = (read_failure_t){"read_close", "file close failed"};
         }
         cleanup = "file_close"; goto done;
     }
     fd = readable;
     if (fd < 0) goto done;
-    while (used < range.length + 1) {
+    /* An out-of-range offset still needs the same permission and identity
+     * checks. O_PATH alone cannot authorize disclosing a file size. */
+    while (range.offset <= (uint64_t)before.st_size && used < range.length + 1) {
         ssize_t count;
-        error = "read cancelled";
+        failure = (read_failure_t){"read_cancelled", "Read cancelled."};
         if (stopped(cancel)) goto done;
-        error = "file read failed";
+        failure = (read_failure_t){"read_io", "File read failed."};
         if (range.offset > (uint64_t)INT64_MAX - used) goto done;
         count = pread(fd, content + used, range.length + 1 - used, (off_t)(range.offset + used));
         if (count < 0 && errno == EINTR) continue;
@@ -183,21 +190,33 @@ static int read_range(reader_t *r, const mu_request_t *request, const mu_cancel_
         if (count == 0) break;
         used += (size_t)count;
     }
-    error = "file changed during read";
-    if (fstat(fd, &after) != 0 || before.st_size != after.st_size ||
-        before.st_mtim.tv_sec != after.st_mtim.tv_sec || before.st_mtim.tv_nsec != after.st_mtim.tv_nsec ||
-        before.st_ctim.tv_sec != after.st_ctim.tv_sec || before.st_ctim.tv_nsec != after.st_ctim.tv_nsec) goto done;
-    error = "file close failed";
+    failure = (read_failure_t){"read_io", "Cannot recheck the file after reading."};
+    if (fstat(fd, &after) != 0) goto done;
+    failure = (read_failure_t){"read_changed", "File changed during read. Discard stale offsets."};
+    if (!mu_local_same_file(&before, &after)) goto done;
+    if (range.offset > (uint64_t)after.st_size) {
+        int n = snprintf(size_field, sizeof(size_field), ",\"size_bytes\":%llu", (unsigned long long)after.st_size);
+        failure = (read_failure_t){"read_offset", "Use a byte offset no greater than size_bytes."};
+        if (n < 0 || (size_t)n >= sizeof(size_field)) {
+            size_field[0] = 0;
+            failure = (read_failure_t){"read_resource", "Cannot encode the file size."};
+        }
+        goto done;
+    }
+    failure = (read_failure_t){"read_close", "file close failed"};
     if (close(fd) != 0) { fd = -1; cleanup = "file_close"; goto done; }
     fd = -1;
     length = used > range.length ? range.length : used;
-    error = "range is binary or not valid UTF-8 text";
-    if (memchr(content, 0, length) != NULL) goto done;
+    if (!mu_local_text(content, length)) {
+        failure = memchr(content, 0, length) ?
+            (read_failure_t){"read_nul", "Range contains NUL. For binary data use an authorized format-aware reader or report the limitation."} :
+            (read_failure_t){"read_utf8", "Range is not valid UTF-8. Check both byte boundaries and the file encoding."};
+        goto done;
+    }
+    failure = (read_failure_t){"read_resource", "Cannot allocate or encode the read result."};
     memory = malloc(WRITE_POOL);
     if (memory == NULL || !yyjson_alc_pool_init(&allocator, memory, WRITE_POOL) ||
-        (doc = yyjson_mut_doc_new(&allocator)) == NULL || (root = yyjson_mut_obj(doc)) == NULL) {
-        error = "read result allocation failed"; goto done;
-    }
+        (doc = yyjson_mut_doc_new(&allocator)) == NULL || (root = yyjson_mut_obj(doc)) == NULL) goto done;
     yyjson_mut_doc_set_root(doc, root);
     if (!yyjson_mut_obj_add_str(doc, root, "path", range.path) ||
         !yyjson_mut_obj_add_uint(doc, root, "offset", range.offset) ||
@@ -205,29 +224,22 @@ static int read_range(reader_t *r, const mu_request_t *request, const mu_cancel_
         !yyjson_mut_obj_add_bool(doc, root, "more", used > range.length) ||
         !yyjson_mut_obj_add_strn(doc, root, "content", (const char *)content, length)) goto done;
     encoded = yyjson_mut_write_opts(doc, 0, &allocator, &encoded_size, NULL);
-    if (encoded == NULL) goto done;
-    error = "encoded read result exceeds capacity";
-    if (encoded_size > sizeof(r->output)) goto done;
+    if (!encoded || encoded_size > sizeof(r->output)) goto done;
     memcpy(r->output, encoded, encoded_size);
     out->status = MU_ACTION_OK;
     out->output = (mu_bytes_t){ (const unsigned char *)r->output, encoded_size };
-    error = NULL;
 done:
     if (fd >= 0 && close(fd) != 0) cleanup = "file_close";
     if (doc != NULL) yyjson_mut_doc_free(doc);
     free(memory);
-    if (error != NULL) {
-        size_t n = strlen(error);
-        if (cleanup) {
-            /* Preserve the primary error separately from descriptor cleanup.
-             * Both fields are fixed tool literals, never path or file bytes. */
-            int written = snprintf(r->output, sizeof(r->output),
-                "{\"error\":\"%s\",\"cleanup_error\":\"%s\"}", error, cleanup);
-            if (written < 0 || (size_t)written >= sizeof(r->output)) return 1;
-            n = (size_t)written;
-        } else memcpy(r->output, error, n);
-        out->status = MU_ACTION_ERROR;
-        out->output = (mu_bytes_t){ (const unsigned char *)r->output, n };
+    if (out->status == MU_ACTION_ERROR) {
+        /* Keep diagnostics available even on allocation failure. Only fixed,
+         * JSON-safe literals and a checked decimal size enter these fields. */
+        int n = snprintf(r->output, sizeof(r->output),
+            "{\"code\":\"%s\",\"error\":\"%s\",\"cleanup_error\":\"%s\"%s}",
+            failure.code, failure.message, cleanup, size_field);
+        if (n < 0 || (size_t)n >= sizeof(r->output)) return 1;
+        out->output = (mu_bytes_t){ (const unsigned char *)r->output, (size_t)n };
     }
     return 0;
 }
@@ -366,7 +378,7 @@ mu_text_result_t mu_local_snapshot(int inspected, const struct stat *before, con
 done:
     /* Linux consumes close's fd even on an I/O error. Never retry a numeric fd,
      * and never turn failed cleanup into optional absence or cancellation. */
-    if (fd >= 0 && close(fd) != 0) { result = MU_TEXT_ERROR; *error = "Workspace text close failed"; }
+    if (fd >= 0 && close(fd) != 0) { result = MU_TEXT_CLOSE_FAILED; *error = "Workspace text close failed"; }
     if (result == MU_TEXT_OK) buffer[used] = 0;
     return result;
 }

@@ -13,7 +13,93 @@ import report
 import runner
 
 
+@patch('runner.time.time', new=lambda: 1797091200)  # Frozen off-peak fixture, independent of the CI clock.
 class TestMeter(unittest.TestCase):
+    def test_discovery_requires_the_selected_arm_and_both_declarations(self):
+        for client, extra in [('mu-search-off', []), ('mu-search-on', ['find_paths', 'search_text']),
+                              ('mu-output-32768', []), ('mu-head-0', [])]:
+            expected = ['read_file', 'write_file', 'edit_file', 'run_process'] + extra
+            for names in (expected, expected[:-1], expected + ['find_paths'], expected[::-1]):
+                meter = runner.Meter(lambda _: (200, json.dumps(self.reply).encode()), client)
+                tools = [dict(type='function', function=dict(name=n)) for n in names]
+                result = meter.request(dict(self.body, tools=tools))
+                self.assertEqual(result is not None, names == expected, client)
+                self.assertEqual(len(meter.events), int(names == expected))
+
+    def test_approved_schedule_and_worker_selection(self):
+        for stage, trials in [('output', 60), ('position', 90), ('search', 60)]:
+            arms = runner.STUDIES[stage]
+            slots = [(t, i, a) for t in runner.TASKS for i, a in runner.schedule(t, stage)]
+            self.assertEqual(len(slots), trials)
+            self.assertEqual(len(set(slots)), trials)
+            self.assertEqual(sum(runner.request_limit(a) for _, _, a in slots), trials * 20)
+            self.assertEqual(len({runner.instruction_suffix(a) for a in arms}), 1)
+            for client in arms:
+                worker, flags = runner.worker_command(client)
+                self.assertEqual(worker, client if stage == 'position' else 'mu-worker')
+                self.assertEqual(flags, ['--search'] if client == 'mu-search-on' else [])
+
+    def test_groups_identify_repeated_proposals_without_exporting_arguments(self):
+        reply = self.reply['choices'][0]
+        reply['finish_reason'] = 'tool_calls'
+        meter = runner.Meter(lambda _: (200, json.dumps(self.reply).encode()), 'mu-output-16384')
+        tools = [dict(type='function', function=dict(name=n))
+                 for n in ('read_file', 'write_file', 'edit_file', 'run_process')]
+        for names in (['run_process', 'read_file'], ['edit_file'], ['run_process', 'run_process']):
+            reply['message']['tool_calls'] = [
+                dict(function=dict(name=n, arguments='private-args'), id=str(i)) for i, n in enumerate(names)]
+            self.assertIsNotNone(meter.request(dict(self.body, tools=tools)))
+        self.assertEqual([e['call_groups'] for e in meter.events], [[1, 2], [3], [1, 1]])
+        self.assertEqual([e['repeated'] for e in meter.events], [0, 0, 2])
+        self.assertNotIn('private-', json.dumps(meter.events))
+
+    def test_output_study_changes_only_upstream_limit(self):
+        payloads = []
+        def send(body):
+            payloads.append(json.loads(body))
+            return 200, json.dumps(self.reply).encode()
+        tools = [dict(type='function', function=dict(name=n))
+                 for n in ('read_file', 'write_file', 'edit_file', 'run_process')]
+        for client, expected in (('mu-output-16384', 16384), ('mu-output-32768', 32768)):
+            meter = runner.Meter(send, client)
+            for _ in range(20):
+                self.assertIsNotNone(meter.request(dict(self.body, tools=tools)))
+                self.assertEqual(meter.events[-1]['max_tokens'], expected)
+                self.assertEqual(payloads[-1].pop('max_tokens'), expected)
+            self.assertIsNone(meter.request(dict(self.body, tools=tools)))
+            self.assertEqual(meter.stop, 'budget')
+        self.assertEqual(len(payloads), 40)
+        self.assertEqual(payloads[:20], payloads[20:])
+
+    def test_command_identity_is_cwd_and_ordered_argv_without_changing_reply(self):
+        reply = self.reply['choices'][0]
+        reply['finish_reason'] = 'tool_calls'
+        meter = runner.Meter(lambda _: (200, json.dumps(self.reply).encode()), 'mu-output-16384')
+        tools = [dict(type='function', function=dict(name=n))
+                 for n in ('read_file', 'write_file', 'edit_file', 'run_process')]
+        commands = ['{"cwd":".","argv":["test","private"]}', '{ "argv": ["test", "private"], "cwd": "." }',
+                    '{"argv":["private","test"],"cwd":"."}', '{"argv":["test","private"],"cwd":"sub"}']
+        reply['message']['tool_calls'] = [dict(function=dict(name='run_process', arguments=a),
+                                                id=str(i)) for i, a in enumerate(commands)]
+        self.assertEqual(json.loads(meter.request(dict(self.body, tools=tools))), self.reply)
+        self.assertEqual(meter.events[0]['call_groups'], [1, 1, 2, 3])
+        for malformed in ('{"cwd":".","argv":[],"argv":["test","private"]}', json.loads(commands[0])):
+            reply['message']['tool_calls'] = [dict(function=dict(name='run_process', arguments=malformed), id='bad')]
+            self.assertEqual(json.loads(meter.request(dict(self.body, tools=tools))), self.reply)
+            self.assertNotEqual(meter.events[-1]['call_groups'], [1])
+        self.assertNotIn('private', json.dumps(meter.events))
+
+    def test_truncated_call_reaches_chat_without_repair_or_disclosure(self):
+        choice = self.reply['choices'][0]
+        choice['finish_reason'] = 'length'
+        for call in (dict(function=dict(arguments='{')), dict(function=dict(name=['private'])), {}):
+            choice['message']['tool_calls'] = [call]
+            meter = runner.Meter(lambda _: (200, json.dumps(self.reply).encode()))
+            self.assertEqual(json.loads(meter.request(self.body)), self.reply)
+            self.assertIsNone(meter.stop)
+            self.assertEqual(meter.events[0]['tools'], ['other'])
+            self.assertNotIn('private', json.dumps(meter.events))
+
     def test_only_named_dispatch_candidate_can_call_after_twenty(self):
         tools = [dict(type='function', function=dict(name=n))
                  for n in ('read_file', 'write_file', 'edit_file', 'run_process')]
@@ -103,11 +189,12 @@ class TestMeter(unittest.TestCase):
             self.assertNotIn('private-payload', json.dumps(meter.events))
 
     def test_infrastructure_failure_stops_the_remaining_trials(self):
-        task = next(iter(runner.TASKS))
+        task = next(t for t in runner.TASKS if any(runner.pending(t, 'position')))
         env = dict(GITHUB_ACTIONS='true', GITHUB_RUN_ATTEMPT='1', BENCH_MODEL_API_KEY='fixture')
         for stop in ('timeout', 'transport', 'response_capacity', 'http_429', 'client_exit'):
-            row = dict(reward=0, stop=stop, error=None, events=[{}], seconds=1)
+            row = dict(client='mu-head-2048', reward=0, stop=stop, error=None, events=[{}], seconds=1)
             with patch.dict(os.environ, env, clear=True), patch.object(sys, 'argv', ['runner', 'position', task]), \
+                    patch('runner.Path.is_file', return_value=False), \
                     patch('builtins.open', return_value=io.StringIO()), patch('runner.run_trial', return_value=row) as run, \
                     patch('sys.stdout', new=io.StringIO()), self.assertRaises(SystemExit):
                 runner.main()
@@ -122,8 +209,178 @@ class TestMeter(unittest.TestCase):
             order = [agent for t, _, agent in trials if t == task]
             self.assertEqual(set(order[::3]), {'pi', 'minimal', 'mu'})
 
+    def test_provider_stop_has_no_terminal_worker_packet(self):
+        task = next(iter(runner.TASKS))
+        sample, client = next(iter(runner.schedule(task, 'output')))
+        trial = dict(task_checksum=runner.TASKS[task], agent_info=dict(name=client),
+                     verifier_result=dict(rewards=dict(reward=1)),
+                     agent_result=dict(metadata=dict(stop='bridge', agent_ms=10)))
+
+        def interrupted(server, child, meter):
+            meter.events.append(dict(status=503, elapsed_ms=1))
+            meter.stop = 'http_503'
+
+        with patch('runner.subprocess.Popen') as child, patch('runner.serve', interrupted), \
+                patch('runner.Path.glob', return_value=[Path('trial')]), \
+                patch('runner.Path.read_text', return_value=json.dumps(trial)), patch('sys.stdout', new=io.StringIO()):
+            child.return_value.__enter__.return_value.wait.return_value = 0
+            row = runner.run_trial(task, sample, client, None)
+            with patch('runner.serve'):
+                missing = runner.run_trial(task, sample, client, None)
+        self.assertEqual(missing['error'], 'InvalidWorkerOutcomes')
+        self.assertIsNone(row['error'])
+        self.assertFalse(runner.finished(row))
+        row['study'] = 'output'
+        first = report.inventory('output', [row])[0]
+        self.assertEqual((first['state'], first['http_attempts'], first['observed_reward']), ('interrupted', 1, 1))
+        for stop, status in (('http_503', 502), ('http_200', 200), ('http_503', '503')):
+            with self.assertRaises(ValueError):
+                report.inventory('output', [dict(row, stop=stop, events=[dict(status=status)])])
+
+    def test_unmetered_or_over_limit_response_pauses_measured_shard(self):
+        event = dict(status=200, model='deepseek-flash', max_tokens=16384, input=101, hit=1, miss=100, output=16384)
+        row = dict(client='mu-output-16384', study='output', stop='complete', error=None, events=[event])
+        self.assertTrue(runner.finished(row))
+        for change in (dict(model='other'), dict(max_tokens=32768), dict(output=16385),
+                       dict(hit=0), dict(miss=None), dict(input=True), dict(status=503), dict(total=1)):
+            self.assertFalse(runner.finished(dict(row, events=[dict(event, **change)])))
+
+    def test_bad_metering_stops_immediately_and_is_inventoried_once(self):
+        task = next(iter(runner.TASKS))
+        for study in ('output', 'position', 'search'):
+            sample, client = next(iter(runner.schedule(task, study)))
+            packet = dict(self.body, tools=[dict(type='function', function=dict(name=n))
+                                            for n in runner.worker_tools(client)])
+            for change in (dict(usage={}), dict(model='other'), dict(usage=dict(self.reply['usage'], total_tokens=0)),
+                           dict(usage=dict(self.reply['usage'], total_tokens='private')),
+                           dict(usage=dict(self.reply['usage'], prompt_cache_hit_tokens=20))):
+                responses = iter([self.reply, dict(self.reply, **change)])
+                meter = runner.Meter(lambda _: (200, json.dumps(next(responses)).encode()), client)
+                self.assertIsNotNone(meter.request(packet))
+                self.assertIsNone(meter.request(packet))
+                self.assertIsNone(meter.request(packet))
+                self.assertEqual((len(meter.events), meter.stop), (2, 'invalid_metering'))
+                row = dict(task=task, sample=sample, client=client, study=study, checksum=runner.TASKS[task],
+                           error=None, events=meter.events, reward=0, stop=meter.stop)
+                self.assertNotIn('private', json.dumps(meter.events))
+                self.assertFalse(runner.finished(row))
+                slot = report.inventory(study, [row])[0]
+                self.assertEqual((slot['state'], slot['http_attempts'], slot['priced_responses']),
+                                 ('interrupted', 2, 1))
+                with self.assertRaises(ValueError):
+                    report.inventory(study, [dict(row, events=meter.events[:1])])
+
+    def test_unusable_http_200_attempts_are_accounted_but_never_ranked(self):
+        task = next(iter(runner.TASKS))
+        sample, client = next(iter(runner.schedule(task, 'output')))
+        packet = dict(self.body, tools=[dict(type='function', function=dict(name=n))
+                                        for n in runner.worker_tools(client)])
+        valid = json.dumps(self.reply).encode()
+        for body, reason, priced in (
+                (valid.replace(b'"total_tokens": 310', b'"total_tokens":310,"total_tokens":310'), 'invalid_response', 0),
+                (valid.replace(b'"choices":', b'"choices":[],"choices":'), 'invalid_response', 1),
+                (b'{' * (runner.LIMIT + 1), 'response_capacity', 0)):
+            meter = runner.Meter(lambda _: (200, body), client)
+            self.assertIsNone(meter.request(packet))
+            self.assertIsNone(meter.request(packet))
+            self.assertEqual(meter.stop, reason)
+            row = dict(task=task, sample=sample, client=client, study='output', checksum=runner.TASKS[task],
+                       error=None, events=meter.events, reward=1, stop=reason)
+            slot = report.inventory('output', [row])[0]
+            self.assertEqual((slot['state'], slot['http_attempts'], slot['priced_responses']),
+                             ('interrupted', 1, priced))
+            self.assertEqual(slot['known_cny'] is None, not priced)
+            with self.assertRaises(ValueError):
+                report.trial(row)
+            with self.assertRaises(ValueError):
+                report.inventory('output', [dict(row, events=[dict(meter.events[0], status=500)])])
+            if reason == 'response_capacity':
+                for field in ('total', 'model', 'tools'):
+                    with self.assertRaises(ValueError):
+                        report.inventory('output', [dict(row, events=[dict(meter.events[0], **{field: 1})])])
+
 
 class TestReport(unittest.TestCase):
+    def test_pre_fork_diagnostics_do_not_imply_a_launch_attempt(self):
+        event = dict(tools=['run_process'], call_groups=[1], repeated=0)
+        row = dict.fromkeys((*runner.TOOL_COUNTS, *runner.DIAGNOSTICS), 0)
+        row.update(client='mu-output-16384', events=[event], observations=1, denied=0,
+                   tool_errors=1, outcomes=['cwd_unavailable'], not_started=1)
+        for field in ('launch', 'nonzero', 'truncated', 'timeouts', 'signals', 'incomplete'):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                report.activity_metrics(dict(row, **{field: 1}))
+        # An unsuccessful fork reports errno. An exec failure can report it
+        # after fork. An opaque error alone cannot distinguish those cases.
+        unknown = dict(row, launch=1, outcomes=['error'])
+        for not_started in (0, 1):
+            sample = dict(unknown, not_started=not_started)
+            self.assertEqual(report.activity_metrics(sample)['returned_after'], 0)
+            for field in ('nonzero', 'truncated'):
+                with self.subTest(field=field, not_started=not_started), self.assertRaises(ValueError):
+                    report.activity_metrics(dict(sample, **{field: 1}))
+        with self.assertRaises(ValueError):
+            report.activity_metrics(dict(unknown, timeouts=1))
+        report.activity_metrics(dict(unknown, not_started=0, timeouts=1))
+        timed_out = dict(row, not_started=0, timeouts=1, nonzero=1, truncated=1, outcomes=['error'])
+        self.assertEqual(report.activity_metrics(timed_out)['returned_after'], 0)
+        with self.assertRaises(ValueError):
+            report.activity_metrics(dict(timed_out, signals=1))
+
+    def test_pre_fork_errors_are_not_command_returns(self):
+        event = dict(tools=['write_file', 'run_process'], call_groups=[1, 2], repeated=0)
+        row = dict.fromkeys((*runner.TOOL_COUNTS, *runner.DIAGNOSTICS), 0)
+        row.update(client='mu-output-16384', events=[event], observations=2, denied=0,
+                   tool_errors=1, not_started=1)
+        for reason in ('cwd_unavailable', 'process_setup', 'error'):
+            trial = dict(row, outcomes=['replaced', reason])
+            self.assertEqual(report.activity_metrics(trial)['returned_after'], 0)
+            if reason != 'error':
+                with self.assertRaises(ValueError):
+                    report.activity_metrics(dict(trial, not_started=0))
+        with self.assertRaises(ValueError):
+            report.activity_metrics(dict(row, outcomes=['cwd_unavailable', 'ok']))
+        with self.assertRaises(ValueError):
+            report.activity_metrics(dict(row, outcomes=['replaced', 'exit_nonzero']))
+
+    def test_actions_are_correlated_in_publication_order_including_partial_batches(self):
+        # The first rerun is in the same batch as a replacement. A new,
+        # unverified replacement and a final *proposed* command follow it.
+        events = [dict(tools=['read_file', 'run_process'], call_groups=[1, 2], repeated=0),
+                  dict(tools=['read_file', 'edit_file', 'run_process'], call_groups=[3, 4, 2], repeated=1),
+                  dict(tools=['write_file', 'run_process'], call_groups=[5, 2], repeated=1)]
+        row = dict.fromkeys((*runner.TOOL_COUNTS, *runner.DIAGNOSTICS), 0)
+        row.update(client='mu-output-16384', events=events, observations=6, denied=0, tool_errors=3, nonzero=1,
+                   outcomes=['read_offset', 'exit_nonzero', 'ok', 'replaced', 'ok', 'replaced_error'])
+        stats = report.activity_metrics(row)
+        self.assertEqual((stats['read_offset'], stats['read_failures'], stats['read_again']), (1, 1, 1))
+        self.assertEqual((stats['replacements'], stats['first_replacement'], stats['last_replacement']), (2, 2, 3))
+        self.assertEqual((stats['returned_after'], stats['rerun_after']), (0, 0))
+        row.update(observations=7, outcomes=[*row['outcomes'], 'ok'])
+        stats = report.activity_metrics(row)
+        self.assertEqual((stats['returned_after'], stats['rerun_after'], stats['rerun_ok']), (1, 1, 1))
+        for bad in (dict(observations=6), dict(tool_errors=2), dict(invalid=1),
+                    dict(outcomes=['replaced_error', *row['outcomes'][1:]]),
+                    dict(outcomes=['secret', *row['outcomes'][1:]]),
+                    dict(events=[*events[:-1], dict(events[-1], call_groups=[5, 1])]),
+                    dict(events=[dict(events[0], call_groups=[True, 2]), *events[1:]]),
+                    dict(events=[*events[:-1], dict(events[-1], repeated=0)])):
+            with self.assertRaises(ValueError):
+                report.activity_metrics(dict(row, **bad))
+
+    def test_followups_must_be_executed_and_declared_by_the_arm(self):
+        events = [dict(tools=['read_file'], call_groups=[1], repeated=0),
+                  dict(tools=['run_process', 'read_file', 'find_paths'], call_groups=[2, 3, 4], repeated=0)]
+        row = dict.fromkeys((*runner.TOOL_COUNTS, *runner.DIAGNOSTICS), 0)
+        row.update(client='mu-search-on', events=events, observations=4, invalid=1, denied=1, tool_errors=2,
+                   outcomes=['read_offset', 'invalid', 'denied', 'ok'])
+        stats = report.activity_metrics(row)
+        self.assertEqual((stats['process_next'], stats['read_again'], stats['discovery']), (0, 0, 1))
+        for client in ('mu-search-off', 'mu-head-1024', 'mu-output-32768'):
+            with self.assertRaises(ValueError):
+                report.activity_metrics(dict(row, client=client))
+            rejected = dict(row, client=client, invalid=2, tool_errors=3, outcomes=[*row['outcomes'][:-1], 'invalid'])
+            self.assertEqual(report.activity_metrics(rejected)['discovery'], 0)
+
     def test_detail_requires_evidence_and_never_uses_reward(self):
         for reward in [0, 1]:
             row = dict(client='mu', reward=reward, stop='budget', session_error=3, kernel_finish=-1)
@@ -139,7 +396,7 @@ class TestReport(unittest.TestCase):
             self.assertEqual(report.stop_cause(dict(row, client='pi', stop='budget')), 'budget')
 
     def test_capacity_requires_a_known_limit(self):
-        for code in ('history', 'action_limit', 'wire_capacity', 'output_capacity'):
+        for code in ('history', 'action_limit', 'request_capacity', 'wire_capacity', 'output_capacity'):
             self.assertTrue(report.capacity_stop(dict(client='mu', stop='model', chat_error=code)))
         for code in (None, 'length', 'request', 'duplicate_id'):
             self.assertFalse(report.capacity_stop(dict(client='mu', stop='model', chat_error=code)))

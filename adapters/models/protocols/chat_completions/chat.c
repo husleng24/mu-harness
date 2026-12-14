@@ -10,7 +10,7 @@
 /* Keep the wire protocol and all diagnostic vocabulary inside this adapter.
  * The Host copies only the public message, never a response or native ID. */
 typedef enum {
-    CHAT_OK, CHAT_INPUT, CHAT_REQUEST, CHAT_TRANSPORT, CHAT_TIMEOUT, CHAT_CANCELLED,
+    CHAT_OK, CHAT_INPUT, CHAT_REQUEST, CHAT_REQUEST_CAPACITY, CHAT_TRANSPORT, CHAT_TIMEOUT, CHAT_CANCELLED,
     CHAT_WIRE, CHAT_BUDGET, CHAT_HTTP, CHAT_PROTOCOL, CHAT_LENGTH, CHAT_FIELD,
     CHAT_DUPLICATE, CHAT_ACTIONS, CHAT_ARGUMENTS, CHAT_OUTPUT, CHAT_HISTORY
 } chat_error_t;
@@ -18,6 +18,7 @@ typedef enum {
 static const struct { const char *code, *message; } errors[] = {
     [CHAT_INPUT] = {"input", "Chat context projection failed"},
     [CHAT_REQUEST] = {"request", "Chat request exceeds bounds or contains an invalid schema"},
+    [CHAT_REQUEST_CAPACITY] = {"request_capacity", "Chat request exceeds byte capacity before transmission"},
     [CHAT_TRANSPORT] = {"transport", "Chat transport failed (no automatic retry)"},
     [CHAT_TIMEOUT] = {"timeout", "Chat request timed out"},
     [CHAT_CANCELLED] = {"cancelled", "Chat request cancelled"},
@@ -49,7 +50,7 @@ typedef struct {
     mu_projection_t projection;
     size_t next_calls;
     char ids[MU_CHAT_ACTIONS][ID_CAP], next_ids[MU_CHAT_ACTIONS][ID_CAP];
-    char request[MU_CHAT_JSON_CAP + 1u], wire[MU_CHAT_WIRE_CAP];
+    char wire[MU_CHAT_WIRE_CAP];
     unsigned char output[MU_CHAT_OUTPUT_CAP];
     mu_action_t actions[MU_CHAT_ACTIONS];
     size_t used;
@@ -103,15 +104,16 @@ static int build_messages(chat_t *s, mu_json_writer_t *w, const mu_model_input_t
     }
     return !delta.steering.size || message(d, *messages, "user", span(d, delta.steering));
 }
-static int build_request(chat_t *s, mu_json_writer_t *w, yyjson_mut_val *messages, const mu_tool_spec_t *tools, size_t count)
+static const char *build_request(const chat_t *s, mu_json_writer_t *w, yyjson_mut_val *messages,
+                                 const mu_tool_spec_t *tools, size_t count, size_t *size)
 {
     yyjson_mut_doc *d = w->doc;
     yyjson_mut_val *root = yyjson_mut_obj(d), *definitions = yyjson_mut_arr(d);
     size_t i;
     if (root == NULL || definitions == NULL || !text(d, root, "model", s->config->model) ||
         !yyjson_mut_obj_add_uint(d, root, "max_tokens", s->config->max_tokens) ||
-        !yyjson_mut_obj_add_bool(d, root, "stream", false) || !add(d, root, "messages", messages)) return 0;
-    if (s->config->reasoning_effort != NULL && !text(d, root, "reasoning_effort", s->config->reasoning_effort)) return 0;
+        !yyjson_mut_obj_add_bool(d, root, "stream", false) || !add(d, root, "messages", messages)) return NULL;
+    if (s->config->reasoning_effort != NULL && !text(d, root, "reasoning_effort", s->config->reasoning_effort)) return NULL;
     for (i = 0; i < count; ++i) {
         mu_json_t schema = {0};
         yyjson_mut_val *tool = yyjson_mut_obj(d), *fn = yyjson_mut_obj(d), *parameters = NULL;
@@ -121,13 +123,13 @@ static int build_request(chat_t *s, mu_json_writer_t *w, yyjson_mut_val *message
         mu_json_close(&schema);
         if (tool == NULL || fn == NULL || parameters == NULL || !text(d, tool, "type", "function") ||
             !add(d, fn, "name", span(d, tools[i].name)) || !add(d, fn, "description", span(d, tools[i].description)) ||
-            !add(d, fn, "parameters", parameters) || !add(d, tool, "function", fn) || !yyjson_mut_arr_append(definitions, tool)) return 0;
+            !add(d, fn, "parameters", parameters) || !add(d, tool, "function", fn) || !yyjson_mut_arr_append(definitions, tool)) return NULL;
     }
     /* Omit sampling, thinking and parallel-call switches: they are not uniform
      * across these services/models. Bounded returned batches are still serial.
      */
-    if (count && (!add(d, root, "tools", definitions) || !text(d, root, "tool_choice", "auto"))) return 0;
-    return mu_json_write(w, root, s->request, sizeof(s->request));
+    if (count && (!add(d, root, "tools", definitions) || !text(d, root, "tool_choice", "auto"))) return NULL;
+    return yyjson_mut_val_write_opts(root, 0, &w->allocator, size, NULL);
 }
 static int copy_output(chat_t *s, const char *v, mu_bytes_t *out)
 {
@@ -235,15 +237,20 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
     chat_t *s = state;
     yyjson_val *usage;
     mu_json_writer_t w = {0}; mu_json_t response = {0}; yyjson_mut_val *messages = NULL;
-    size_t size = 0; long status = 0; mu_http_result_t io;
+    const char *body;
+    size_t request_size, size = 0; long status = 0; mu_http_result_t io;
     chat_error_t error = CHAT_CANCELLED;
     *out = (mu_model_output_t){0}; out->request_id = request->id; s->projection.prepared = 0;
     if (cancel->requested != NULL && cancel->requested(cancel->context)) goto done;
     error = CHAT_INPUT;
     if (!mu_json_writer_open(&w, MU_PROJECTION_WORKSPACE) || !build_messages(s, &w, input, request->id, &messages)) goto done;
     error = CHAT_REQUEST;
-    if (!build_request(s, &w, messages, tools, tool_count)) goto done;
-    io = s->config->post(s->config->transport, s->request, cancel, s->wire, sizeof(s->wire), &size, &status);
+    /* The synchronous transport borrows the complete encoding from the
+     * writer. Only that encoding establishes an exact byte limit failure. */
+    body = build_request(s, &w, messages, tools, tool_count, &request_size);
+    if (!body) goto done;
+    if (request_size > MU_CHAT_JSON_CAP) { error = CHAT_REQUEST_CAPACITY; goto done; }
+    io = s->config->post(s->config->transport, body, cancel, s->wire, sizeof(s->wire), &size, &status);
     switch (io) {
     case MU_HTTP_OK: break;
     case MU_HTTP_TIMEOUT: error = CHAT_TIMEOUT; goto done;

@@ -19,7 +19,8 @@ int mu_files_validate(const mu_action_t *action, mu_local_operation_t operation)
 int mu_files_execute(mu_files_t *files, mu_local_operation_t operation, const mu_request_t *request,
                      const mu_cancel_t *cancel, mu_tool_output_t *out);
 /* Return an owned fd, -1 on lookup failure or MU_FD_CLOSE_FAILED on cleanup
- * failure. A single dot names the pinned root. */
+ * failure. A single dot names the pinned root. Preserve openat errno on
+ * lookup failure so the launcher can distinguish path and resource errors. */
 int mu_files_directory(mu_files_t *files, const char *relative);
 int mu_local_path(const char *path);
 int mu_local_same_file(const struct stat *a, const struct stat *b);
@@ -27,7 +28,7 @@ int mu_local_text(const unsigned char *bytes, size_t size);
 /* Complete text snapshot of an inspected single-link regular file. Caller
  * owns inspected and supplies st_size+1 bytes. Only inaccessible/non-text
  * files can be skipped; changes, read and cleanup failures stop the scan. */
-typedef enum { MU_TEXT_OK, MU_TEXT_SKIP, MU_TEXT_CANCELLED, MU_TEXT_ERROR } mu_text_result_t;
+typedef enum { MU_TEXT_OK, MU_TEXT_SKIP, MU_TEXT_CANCELLED, MU_TEXT_ERROR, MU_TEXT_CLOSE_FAILED } mu_text_result_t;
 mu_text_result_t mu_local_snapshot(int inspected, const struct stat *before, const mu_cancel_t *cancel,
     char *buffer, const char **error);
 int mu_discovery_validate(mu_local_operation_t op, const mu_action_t *action);

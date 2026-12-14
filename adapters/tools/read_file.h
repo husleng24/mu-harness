@@ -19,9 +19,16 @@
  * bytes. Reject dot components, symlinks, hardlinks, nonregular files, NUL/binary
  * or invalid UTF-8 ranges. The result reports path, offset, bytes, more and
  * content; one extra byte may be read to determine more, but is not returned.
- * Errors never masquerade as a successful partial read. A failed descriptor
- * close returns an ERROR with JSON fields error (primary diagnostic) and
- * cleanup_error (file_close or directory_close). Other errors are plain text.
+ * An executed read failure returns ERROR and a JSON object. Inspect code,
+ * not the diagnostic text in error. Only read_offset includes size_bytes
+ * (observed file size, after opening for read). read_nul identifies a NUL
+ * in the requested range. read_utf8 can also mean a split code point.
+ * Other codes are read_open, read_changed, read_cancelled, read_io,
+ * read_close, read_resource and read_arguments. cleanup_error is none,
+ * file_close or directory_close, independent of the primary error.
+ * No bytes of the range are returned on failure. Host validation and
+ * authorization failures do not execute this tool. Old records may contain
+ * plain text or a close diagnostic without code.
  * Directory descriptors anchor traversal. O_PATH inspects the final inode
  * without activating a FIFO/device; its proc descriptor link reopens only the
  * inspected regular file. There is no pathname-based fallback if proc is absent.

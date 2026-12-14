@@ -9,6 +9,8 @@ import time
 
 def serialize(messages):
     return ''.join(json.dumps(dict(id=f'fixture_{i}', model='deepseek-flash',
+                                  usage=dict(prompt_tokens=10, completion_tokens=5, total_tokens=15,
+                                             prompt_cache_hit_tokens=0, prompt_cache_miss_tokens=10),
                                   choices=[dict(index=0, message=m,
                                                 finish_reason='tool_calls' if m.get('tool_calls') else 'stop')]))
                    + '\n' for i, m in enumerate(messages))
@@ -75,7 +77,7 @@ def check_diagnostics(binary, limit=20):
         assert row['executed'] == row['observations'] == row['tool_errors'] == observed
         assert 'private-fixture' not in json.dumps(row)
         # Replay the same pairs through the meter, including the case where
-        # dispatch 8 fails locally. No paid calls, token usage or scores.
+        # dispatch 8 fails locally. Usage is synthetic. No paid calls or scores.
         client = f'mu-{limit}'
         row.update(study='budget', client=client, events=replay(client, requests, replies), stop=mu_stop(row), error=None,
                    seconds=seconds, agent_ms=round(seconds * 1000))
@@ -119,6 +121,97 @@ def check(binary, command, cap=2048, head=None):
                                          'observation_missing'))
     print(binary, command, 'OK')
     return first
+
+
+def batch(turn, *calls):
+    return dict(role='assistant', content=None, reasoning_content='private-fixture', tool_calls=[
+        dict(id=f'call_{turn}_{i}', type='function', function=dict(name=name, arguments=json.dumps(args)))
+        for i, (name, args) in enumerate(calls)])
+
+
+def check_feedback():
+    """Measure error feedback, replacements and a command with reordered JSON keys."""
+    from runner import mu_stop
+    from report import activity_metrics, validate_candidate
+    read = dict(path='note', offset=0, length=1)
+    test = ('run_process', dict(cwd='.', argv=['grep', '-q', 'done', 'note']))
+    replies = [
+        batch(0, ('read_file', read),
+              ('write_file', dict(path='note', content='é', overwrite=False)),
+              ('run_process', dict(cwd='.', argv=['sh', '-c', r"printf '\000' > binary"]))),
+        batch(1, ('read_file', read), ('read_file', dict(read, offset=5)),
+              ('read_file', dict(read, path='binary')), test,
+              ('run_process', dict(cwd='absent-dir', argv=['pwd']))),
+        batch(2, ('read_file', dict(read, length=2)),
+              ('edit_file', dict(path='note', old_text='é', new_text='done'))),
+        batch(3, ('run_process', dict(argv=test[1]['argv'], cwd='.'))),
+        dict(role='assistant', content='done')]
+    *requests, row = exercise('build/mu-worker', replies)
+    assert row['outcomes'] == ['read_open', 'replaced', 'ok', 'read_utf8', 'read_offset', 'read_nul',
+                                'exit_nonzero', 'cwd_unavailable', 'ok', 'replaced', 'ok']
+    assert row['observations'] == 11 and row['tool_errors'] == 6 and row['not_started'] == 1
+    assert not any(s in json.dumps(row) for s in ('note', 'private-fixture', 'grep', 'binary', 'absent-dir', 'pwd'))
+    events = replay('mu-output-16384', requests, replies)
+    row.update(study='output', client='mu-output-16384', events=events, stop=mu_stop(row), error=None,
+               seconds=1, agent_ms=1000)
+    validate_candidate(row)
+    metrics = activity_metrics(row)
+    assert metrics['read_failures'] == 4 and metrics['read_again'] == 2
+    assert metrics['first_replacement'] == 1 and metrics['last_replacement'] == 3
+    assert metrics['rerun_after'] == metrics['rerun_ok'] == 1
+    print('Published read failures, replacements and repeated command OK')
+
+
+def check_output():
+    from runner import Meter, STUDIES, worker_command
+    replies = actions(1, ['pwd']) + [dict(role='assistant', content='done')]
+    controls = []
+    for client, limit in zip(STUDIES['output'], (16384, 32768)):
+        worker, args = worker_command(client)
+        assert worker == 'mu-worker' and not args
+        *requests, row = exercise('build/' + worker, replies)
+        assert row['dispatch_limit'] == 20 and row['dispatches'] == 2
+        bodies = []
+        responses = iter(serialize(replies).encode().splitlines())
+        def post(data):
+            packet = json.loads(data)
+            assert packet.pop('max_tokens') == limit
+            bodies.append(packet)
+            return 200, next(responses)
+        meter = Meter(post, client)
+        for request in requests:
+            assert meter.request(request) is not None
+        assert len(bodies) == 2 and all(e['max_tokens'] == limit for e in meter.events)
+        controls.append(bodies)
+    assert controls[0] == controls[1]
+    print('Only upstream max_tokens differs OK')
+
+
+def check_search():
+    from runner import STUDIES, worker_command
+    replies = [batch(0, ('write_file', dict(path='note.txt', content='needle', overwrite=False))),
+               batch(1, ('find_paths', dict(directory='.', pattern='*.txt')),
+                     ('search_text', dict(directory='.', query='needle'))),
+               dict(role='assistant', content='done')]
+    controls = []
+    for client in STUDIES['search']:
+        worker, args = worker_command(client)
+        *requests, row = exercise('build/' + worker, replies, mode=args[0] if args else None)
+        assert len(replay(client, requests, replies)) == 3
+        results = [json.loads(m['content']) for m in requests[-1]['messages'][-2:]]
+        if client == 'mu-search-on':
+            assert row['executed'] == 3 and not row['tool_errors']
+            assert all(r['status'] == 'ok' and json.loads(r['output'])['matches'][0]['path'] == 'note.txt'
+                       for r in results)
+            for packet in requests:
+                assert [t['function']['name'] for t in packet['tools'][4:]] == ['find_paths', 'search_text']
+                del packet['tools'][4:]
+        else:
+            assert row['executed'] == 1 and row['invalid'] == 2
+            assert all(r['status'] == 'error' for r in results)
+        controls.append(requests[:2])
+    assert controls[0] == controls[1]
+    print('Only discovery declarations differ before first search OK')
 
 
 def check_memory():
@@ -177,7 +270,13 @@ if __name__ == '__main__':
         check_diagnostics(Path('build/mu-worker'))
         sys.exit(0)
     control = check(Path('build/mu-worker'), 'run_process')
-    if sys.argv[1] == 'command':
+    if sys.argv[1] in ('output', 'position', 'search'):
+        check_feedback()
+    if sys.argv[1] == 'output':
+        check_output()
+    elif sys.argv[1] == 'search':
+        check_search()
+    elif sys.argv[1] == 'command':
         candidate = check(Path('build/mu-bash'), 'bash')
         # Nothing but the single command schema may differ on turn one.
         control['tools'].pop()

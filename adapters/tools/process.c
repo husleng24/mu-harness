@@ -293,7 +293,15 @@ static int run(mu_process_t *process, mu_files_t *files, const command_t *comman
     error = "process_setup";
     if (sigaction(SIGCHLD, NULL, &disposition) != 0 || disposition.sa_handler == SIG_IGN ||
         (disposition.sa_flags & SA_NOCLDWAIT) != 0) goto done;
-    directory = above_standard(mu_files_directory(files, command->cwd));
+    directory = mu_files_directory(files, command->cwd);
+    if (directory < 0) {
+        /* Report a path problem only when lookup established one. Resource
+         * exhaustion can also fail lookup, and release owns close errors. */
+        if (errno == ENOENT || errno == ENOTDIR || errno == ELOOP || errno == ENAMETOOLONG ||
+            errno == EACCES || errno == EPERM) error = "cwd_unavailable";
+        goto done;
+    }
+    directory = above_standard(directory);
     input = above_standard(open("/dev/null", O_RDONLY | O_CLOEXEC));
     if (directory < 0 || input < 0 || !make_pipe(stdout_pipe) || !make_pipe(stderr_pipe) || !make_pipe(report_pipe)) goto done;
     program = command->argv[0];

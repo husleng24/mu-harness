@@ -8,7 +8,7 @@ import time
 from harbor.agents.base import BaseAgent
 from harbor.models.task.task import Task
 from mu_agent import docker_exec
-from runner import LIMIT, instruction_suffix, mu_stop
+from runner import LIMIT, instruction_suffix, mu_stop, worker_command
 
 
 async def docker(*args):
@@ -46,10 +46,7 @@ class Live(BaseAgent):
         if (await inspect(self.container))['NetworkSettings']['Networks']:
             raise ValueError('external network not disabled')
         if self.name().startswith('mu'):
-            mode = [self.name()] if self.name() in ('mu-keep', 'mu-adaptive') else []
-            worker = 'mu-worker' if self.name() == 'mu' else self.name()
-            if mode:
-                worker = 'mu-memory'
+            worker, mode = worker_command(self.name())
             await docker('cp', f'build/{worker}', self.container + ':/tmp/mu-worker')
             self.command.extend(['/tmp/mu-worker', '--isolated-harbor', 'deepseek-flash', *mode])
         else:

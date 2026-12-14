@@ -10,6 +10,11 @@ tar -cf - CMakeLists.txt adapters app examples include mukernel tests third_part
   benchmarks/harbor/{build-worker.sh,worker.c} benchmarks/live/*.patch | tar -x -C "$scratch"
 cd "$scratch"
 case "$1" in
+  output|search)
+    # A single binary serves both arms. Only the parent-selected request
+    # ceiling or the worker's discovery switch changes.
+    test -x "$root/build/mu-worker"
+    ;;
   command)
     git apply --no-index benchmarks/live/bash.patch
     bash benchmarks/harbor/build-worker.sh

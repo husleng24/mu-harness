@@ -18,6 +18,8 @@ report --study prompt 49077753321.jsonl
 report --study budget 49086530202.jsonl
 report --study memory --inventory 49092402629.jsonl
 report --study memory 49092402629.jsonl 49098194005.jsonl
+report --study output 49119782769.jsonl
+report --study position --inventory 49126065236.jsonl
 for csv in "$src"/*.csv; do
   cmp "$csv" "${csv##*/}"
 done

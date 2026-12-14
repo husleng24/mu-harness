@@ -42,10 +42,3 @@
 +    command->argv[3] = NULL;
 +    return 1;
  }
---- a/benchmarks/harbor/worker.c
-+++ b/benchmarks/harbor/worker.c
-@@ -30,3 +30,3 @@
- {
--    const char *const allowed[] = {"read_file", "edit_file", "write_file", "run_process"};
-+    const char *const allowed[] = {"read_file", "edit_file", "write_file", "bash"};
-     mu_bytes_t name = request->data.action.action.name;

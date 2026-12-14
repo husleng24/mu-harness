@@ -18,12 +18,26 @@
 #include <unistd.h>
 
 static int fail_close_range, fail_wait;
-static int fail_pipe, fail_fd = -1;
+static int pipe_unavailable, fail_pipe, fail_fd = -1;
+static int directory_errno;
+int __real_openat64(int fd, const char *path, int flags, ...);
+int __wrap_openat64(int fd, const char *path, int flags, ...)
+{
+    CHECK(!(flags & O_CREAT) && (flags & O_TMPFILE) != O_TMPFILE);
+    if (directory_errno && (flags & O_DIRECTORY)) {
+        errno = directory_errno;
+        directory_errno = 0;
+        return -1;
+    }
+    return __real_openat64(fd, path, flags);
+}
 int __real_pipe2(int pair[2], int flags);
 int __real_close(int fd);
 int __wrap_pipe2(int pair[2], int flags)
 {
-    int rc = __real_pipe2(pair, flags);
+    int rc;
+    if (pipe_unavailable) { errno = EMFILE; return -1; }
+    rc = __real_pipe2(pair, flags);
     if (!rc && fail_pipe && --fail_pipe == 0) fail_fd = pair[0];
     return rc;
 }
@@ -160,6 +174,21 @@ static yyjson_val *decode(mu_json_t *json, mu_tool_output_t out, mu_action_statu
     return yyjson_doc_get_root(json->doc);
 }
 static int cancel_ready(void *context) { return access(context, F_OK) == 0; }
+static void check_pre_fork_error(mu_tool_adapter_t *tools, void *state, const char *cwd, const char *expected)
+{
+    const char *const create[] = {"touch", "must-not-run", NULL};
+    mu_tool_output_t out;
+    mu_json_t json = {0};
+    yyjson_val *value;
+    CHECK(invoke(tools, state, cwd, create, (mu_cancel_t){0}, &out) == 0);
+    value = decode(&json, out, MU_ACTION_ERROR);
+    CHECK(yyjson_obj_size(value) == 13 && yyjson_is_false(yyjson_obj_get(value, "started")));
+    CHECK(yyjson_is_null(yyjson_obj_get(value, "exit_code")) &&
+          yyjson_is_uint(yyjson_obj_get(value, "launch_errno")) &&
+          yyjson_get_uint(yyjson_obj_get(value, "launch_errno")) == 0);
+    CHECK(yyjson_equals_str(yyjson_obj_get(value, "error"), expected));
+    mu_json_close(&json);
+}
 static void check_piece(yyjson_val *value, size_t offset, size_t length, int binary)
 {
     const char *text = mu_json_string(value);
@@ -342,7 +371,18 @@ int main(int argc, char **argv)
           yyjson_is_false(yyjson_obj_get(value, "output_incomplete")) &&
           yyjson_equals_str(yyjson_obj_get(value, "error"), "stdout_close"));
     CHECK(snprintf(path, sizeof(path), "%s/link", root) > 0 && symlink(nested, path) == 0);
-    CHECK(invoke(&tools, state, "link", command, no_cancel, &out) == 0 && out.status == MU_ACTION_ERROR);
+    check_pre_fork_error(&tools, state, "link", "cwd_unavailable");
+    check_pre_fork_error(&tools, state, "sub/missing", "cwd_unavailable");
+    check_pre_fork_error(&tools, state, "inherited", "cwd_unavailable");
+    directory_errno = EACCES;
+    check_pre_fork_error(&tools, state, "sub", "cwd_unavailable");
+    CHECK(!directory_errno);
+    directory_errno = EMFILE;
+    check_pre_fork_error(&tools, state, "sub", "process_setup");
+    CHECK(!directory_errno);
+    pipe_unavailable = 1;
+    check_pre_fork_error(&tools, state, ".", "process_setup");
+    pipe_unavailable = 0;
     CHECK(unlink(path) == 0);
     fail_close_range = 1;
     CHECK(invoke(&tools, state, ".", command, no_cancel, &out) == 0);

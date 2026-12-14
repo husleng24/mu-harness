@@ -2,7 +2,7 @@
 
 问题是：在相同的任务、模型和预算下，哪些 Harness 设计能提高独立验收成功率或降低达成目标的成本？第 1～3 节不调用真实模型；第 4 节才测自主解题。
 
-[五轮单变量实验](live/experiments.md)已完成 330 次独立评分。没有候选达到预定筛选线，评测保留 `run_process`、每流 2 KiB、原提示、20 请求和 Keep。Adaptive 输入减少 53%，但每成功成本为 Keep 的 2.10 倍。运行 `bash benchmarks/live/verify.sh` 可从[脱敏工件](live/evidence/)离线复核横向与单变量全部结果。
+[前五轮单变量实验](live/experiments.md)共 330 次独立评分，评测保留 `run_process`、每流 2 KiB、原提示、20 请求和 Keep。Adaptive 输入减少 53%，每成功成本为 Keep 的 2.10 倍。后续[独立对照](live/experiments.md#10-三轮独立对照的共同条件)分别检验单次模型输出上限、命令日志留存位置和检索工具开关。运行 `bash benchmarks/live/verify.sh` 可从[脱敏记录](live/evidence/)离线重建成绩表和中断清单。
 
 所有工作流都在 GitHub 托管的临时 Linux VM 上执行。任务及 Docker 镜像只在运行器上拉取，不上传 Harbor Hub。私有仓库会消耗 Actions 额度。前三个工作流不需要 Secret，随 `bench/cloud` 上对应路径的 push 运行；进入默认分支后可手动触发。付费实验单独触发。Actions 证据保留 14 天。用 `gh run view RUN_ID` 查看状态或在对应页面查看日志和 Artifacts，不需要在本机安装 Harbor。
 

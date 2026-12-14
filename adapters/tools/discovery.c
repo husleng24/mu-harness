@@ -221,7 +221,8 @@ static const char *search_file(scan_t *s, int parent, const char *name, const st
     if (fstat(fd, &current)) error = "cannot inspect file during scan";
     else if (mu_local_same_file(st, &current))
         rc = mu_local_snapshot(fd, st, s->cancel, s->content, &error);
-    if (close(fd)) return "file close failed";
+    if (close(fd) || rc == MU_TEXT_CLOSE_FAILED)
+        return "{\"error\":\"file close failed\",\"cleanup_error\":\"file_close\"}";
     if (rc == MU_TEXT_SKIP) { ++s->skipped; gap(s, "unreadable_text"); return NULL; }
     if (rc != MU_TEXT_OK) return error;
     if (fstatat(parent, name, &current, AT_SYMLINK_NOFOLLOW)) return "cannot recheck file during scan";
@@ -300,6 +301,14 @@ static void candidate(scan_t *s, const char *name, int directory)
     s->used += n + 1;
 }
 
+/* Completion reports plain diagnostics. Tool consumers also need to tell a
+ * failed close apart from an inaccessible path without parsing prose. */
+static const char *directory_close_failure(const scan_t *s)
+{
+    return s->paths ? "directory close failed" :
+        "{\"error\":\"directory close failed\",\"cleanup_error\":\"directory_close\"}";
+}
+
 /* Takes ownership of fd even on failure. A parent keeps its sorted slice
  * while descendants use disjoint slices of the same bounded array. */
 static const char *walk(scan_t *s, int fd, const struct stat *expected, unsigned depth)
@@ -309,7 +318,7 @@ static const char *walk(scan_t *s, int fd, const struct stat *expected, unsigned
     size_t i, first = s->names, end, base = strlen(s->path), entries = s->scanned;
     const char *error;
     if (!dir) {
-        if (close(fd)) return "directory close failed";
+        if (close(fd)) return directory_close_failure(s);
         return "cannot list directory";
     }
     if (fstat(fd, &before)) { error = "cannot inspect directory"; goto done; }
@@ -359,7 +368,7 @@ static const char *walk(scan_t *s, int fd, const struct stat *expected, unsigned
     if (!error && fstat(fd, &after)) error = "cannot recheck directory";
     if (!error && !mu_local_same_file(&before, &after)) error = "directory changed during scan";
 done:
-    return closedir(dir) ? "directory close failed" : error;
+    return closedir(dir) ? directory_close_failure(s) : error;
 }
 
 static int finish(scan_t *s)
@@ -396,17 +405,19 @@ static const char *scan(scan_t *s, mu_files_t *files)
     int fd;
     if (cancelled(s)) return "scan cancelled";
     fd = mu_files_directory(files, s->query.directory);
+    if (fd == MU_FD_CLOSE_FAILED) return directory_close_failure(s);
     if (fd < 0) return "cannot open workspace directory";
-    if (fstat(fd, &before)) { (void)close(fd); return "cannot inspect workspace directory"; }
+    if (fstat(fd, &before)) return close(fd) ? directory_close_failure(s) : "cannot inspect workspace directory";
     if (strcmp(s->query.directory, ".")) strcpy(s->path, s->query.directory);
     error = walk(s, fd, &before, 1);
     if (error) return error;
     /* Moving an ancestor need not change the scanned inode itself. */
     if (*s->path) {
         fd = mu_files_directory(files, s->path);
+        if (fd == MU_FD_CLOSE_FAILED) return directory_close_failure(s);
         if (fd < 0 || fstat(fd, &after) || !mu_local_same_file(&before, &after))
             error = "start directory changed during scan";
-        if (fd >= 0 && close(fd)) error = "directory close failed";
+        if (fd >= 0 && close(fd)) error = directory_close_failure(s);
         if (error) return error;
     }
     return cancelled(s) ? "scan cancelled" : NULL;

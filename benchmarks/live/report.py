@@ -5,11 +5,14 @@ import json
 import math
 from collections import Counter
 from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 from statistics import median
 
-from runner import (AGENTS, CHAT_ERRORS, CHAT_MAX_ACTIONS, DIAGNOSTICS, FROZEN, STUDIES, TASKS, TOOL_COUNTS,
-                    finished, frozen_inventory, host_capacity, mu_stop, request_limit, schedule, terminal_reply_matches)
+from runner import (AGENTS, CHAT_ERRORS, CHAT_MAX_ACTIONS, DIAGNOSTICS, FROZEN, MEASURED_STUDIES, OUTCOMES, READ_ERRORS,
+                    PRE_FORK_ERRORS, STUDIES, TASKS, TOOL_RESULTS,
+                    TOOL_COUNTS, billable_usage, finished, frozen_inventory, host_capacity, metered, mu_stop, output_limit, request_limit,
+                    schedule, terminal_reply_matches, worker_tools)
 
 
 def amount(event):
@@ -66,7 +69,8 @@ def stop_cause(row):
 
 def capacity_stop(row):
     reason = row.get('stop_cause') or stop_cause(row)
-    return reason in ('capacity', 'host_capacity', 'output_capacity', 'wire_capacity', 'action_limit', 'history')
+    return reason in ('capacity', 'host_capacity', 'request_capacity', 'output_capacity', 'wire_capacity',
+                      'action_limit', 'history')
 
 
 def trial(row):
@@ -75,9 +79,14 @@ def trial(row):
             or len(events) > request_limit(row['client'])
             or any(e.get('status') != 200 for e in events)):
         raise ValueError('incomplete or invalid trial; inspect the raw artifacts')
+    # A completed slot in an interruption inventory must meet the same
+    # evidence requirements as a scored slot. Never reschedule by relabeling.
+    measured = row.get('study') in MEASURED_STUDIES
+    if measured:
+        validate_candidate(row)
     cost = total(amount(e) for e in events)
     tools = Counter(name for e in events for name in e.get('tools', []))
-    return dict(task=row['task'], sample=row['sample'], client=row['client'], reward=int(row['reward']),
+    record = dict(task=row['task'], sample=row['sample'], client=row['client'], reward=int(row['reward']),
                 stop=row['stop'], requests=len(events), dispatches=row.get('dispatches'),
                 last_finish=events[-1].get('finish'), last_output=events[-1].get('output'),
                 last_calls=len(events[-1]['tools']) if 'tools' in events[-1] else None,
@@ -90,6 +99,11 @@ def trial(row):
                 kernel_finish=row.get('finish'), input=total(e.get('input') for e in events),
                 hit=total(e.get('hit') for e in events), output=total(e.get('output') for e in events),
                 cny=None if cost is None else round(cost, 8), agent_ms=row.get('agent_ms'), seconds=row['seconds'])
+    if measured:
+        record.update(activity_metrics(row))
+        record.update(max_tokens=output_limit(row['client']),
+                      early_length=int(row['chat_error'] == 'length' and len(events) <= 3))
+    return record
 
 
 def memory_metrics(row):
@@ -175,7 +189,7 @@ def validate_keep(row):
 
 
 def validate_candidate(row):
-    """The two new studies require actual stage and HTTP measurements."""
+    """Check a Keep trial against both actual worker stages and the HTTP trace."""
     validate_worker(row)
     validate_keep(row)
     events = row['events']
@@ -194,7 +208,8 @@ def validate_candidate(row):
             or not row['validated'] == row['authorized'] == row['executed'] == row['observations'] - row['invalid']):
         raise ValueError('inconsistent Keep steps or unpublished execution')
     code = row.get('chat_error')
-    before_send = (blocked and not pending_tool) or (row['stop'] == 'model' and code in ('input', 'request'))
+    before_send = (blocked and not pending_tool) or (row['stop'] == 'model' and
+                                                   code in ('input', 'request', 'request_capacity'))
     if ((code != 'none') != (row['stop'] == 'model')
             or row['dispatches'] != len(events) + int(before_send)
             or row['finish'] == 4 and row['steps'] != 64):
@@ -235,6 +250,90 @@ def accepted_calls(row, terminal_reply):
     return proposals
 
 
+def validate_process_counts(row, executed):
+    """Reconcile overlapping counters with the published process outcomes."""
+    results = Counter(r for _, name, r in executed if name == 'run_process')
+    # Older workers published only aggregate counts. Allow every assignment
+    # of opaque errors consistent with the observed stages of the launcher.
+    opaque = results['error']
+    before_fork = row['not_started'] - sum(results[tag] for tag in PRE_FORK_ERRORS)
+    forked_errors = opaque - before_fork
+    if not 0 <= before_fork <= opaque or row['timeouts'] > opaque:
+        raise ValueError('inconsistent pre-fork outcomes')
+
+    # A failed fork cannot also time out. Any remaining launch errors came
+    # from a child before exec, which can time out but emits no command output.
+    possible_fork_failures = min(before_fork, opaque - row['timeouts'])
+    child_launch_errors = max(0, row['launch'] - possible_fork_failures)
+    # A nonzero exit can accompany another failure (e.g. a timeout). The
+    # worker counts it only in the absence of launch errno, never on signal.
+    extra_exits = row['nonzero'] - results['exit_nonzero']
+    if (extra_exits < 0 or extra_exits + max(row['signals'], child_launch_errors) > forked_errors
+            or row['incomplete'] > forked_errors
+            or row['truncated'] + child_launch_errors > sum(results.values()) - row['not_started']):
+        raise ValueError('inconsistent process outcomes')
+
+
+def activity_metrics(row):
+    """Pair the published prefix with the worker-independent proposal order."""
+    results = row.get('outcomes')
+    if (not isinstance(results, list) or len(results) != row['observations']
+            or any(not isinstance(t, str) or t not in OUTCOMES for t in results)
+            or results.count('invalid') != row['invalid'] or results.count('denied') != row['denied']
+            or sum(t not in ('ok', 'partial', 'replaced', 'denied') for t in results) != row['tool_errors']):
+        raise ValueError('inconsistent committed outcomes')
+    declared = worker_tools(row['client'])
+    seen, actions = {}, []
+    for turn, event in enumerate(row['events'], 1):
+        groups = event.get('call_groups')
+        if not isinstance(groups, list) or len(groups) != len(event['tools']):
+            raise ValueError('missing or inconsistent call groups')
+        repeated = 0
+        for name, group in zip(event['tools'], groups):
+            if type(group) is not int or not 1 <= group <= len(seen) + 1:
+                raise ValueError('invalid proposal identity')
+            repeated += group in seen
+            if seen.setdefault(group, name) != name:
+                raise ValueError('proposal identity changed tools')
+            if len(actions) == len(results):
+                continue  # Rejected response or an unobserved suffix.
+            result = results[len(actions)]
+            if result != 'invalid' and name not in declared:
+                raise ValueError('undeclared tool passed validation')
+            if result not in ('invalid', 'denied') and result not in TOOL_RESULTS.get(name, ()):
+                raise ValueError('outcome cannot belong to this tool')
+            actions.append((turn, name, group, result))
+        if event['repeated'] != repeated:
+            raise ValueError('repeated proposal count differs from call groups')
+    if len(actions) != len(results):
+        raise ValueError('observation without proposal')
+
+    executed = [(t, name, r) for t, name, _, r in actions if r not in ('invalid', 'denied')]
+    validate_process_counts(row, executed)
+
+    # A change in action after a read error does not prove recovery. Count
+    # follow-up batches, not a speculative correspondence between file paths.
+    failures = {t for t, name, r in executed if name == 'read_file' and r != 'ok'}
+    reads = [r for _, name, r in executed if name == 'read_file']
+    changes = [i for i, r in enumerate(results) if r in ('replaced', 'replaced_error')]
+    commands = [(i, g, r) for i, (_, name, g, r) in enumerate(actions)
+                if name == 'run_process' and r in ('ok', 'exit_nonzero')]
+    last = changes[-1] if changes else len(actions)
+    before = {g for i, g, _ in commands if i < last}
+    reruns = [r for i, g, r in commands if i > last and g in before]
+    return dict(read_failures=len(reads) - reads.count('ok'),
+                **{tag: reads.count(tag) for tag in READ_ERRORS},
+                read_again=len({t for t, name, _ in executed if t - 1 in failures and name == 'read_file'}),
+                process_next=len({t for t, name, _ in executed if t - 1 in failures and name == 'run_process'}),
+                discovery=sum(name in ('find_paths', 'search_text') for _, name, _ in executed),
+                partial=results.count('partial'),
+                replacements=len(changes), uncertain=results.count('uncertain'),
+                first_replacement=actions[changes[0]][0] if changes else 0,
+                last_replacement=actions[last][0] if changes else 0,
+                returned_after=int(any(i > last for i, _, _ in commands)),
+                rerun_after=int(bool(reruns)), rerun_ok=int(bool(reruns) and reruns[-1] == 'ok'))
+
+
 def load(paths, study=None):
     arms = STUDIES[study] if study else AGENTS
     expected = {(task, sample, client) for task in TASKS for stage in ((study,) if study else ('pilot', 'cohort'))
@@ -256,9 +355,9 @@ def load(paths, study=None):
                        if k != 'summary_dispatches' or study != 'memory')
         if row['client'].startswith('mu'):
             formats.add(measured)
-        if study == 'position' or (study == 'budget' and measured):
+        if study == 'budget' and measured:
             validate_candidate(row)
-        elif measured:
+        elif measured and study not in MEASURED_STUDIES:
             validate_worker(row)
         if study == 'capture':
             validate_keep(row)
@@ -300,6 +399,29 @@ def inventory(study, records):
     return _inventory(study, records)
 
 
+def interrupted(row):
+    """Require matching last-attempt evidence before excluding a slot from scoring."""
+    last = row['events'][-1]
+    status, stop = last.get('status'), row['stop']
+    if stop in ('invalid_metering', 'invalid_response'):
+        if status != 200 or (stop == 'invalid_metering' and metered(last, row['client'])):
+            raise ValueError('no corresponding provider failure on last attempt')
+        return True
+    if stop == 'response_capacity':
+        matches = status == 200
+    elif stop in ('transport', 'timeout'):
+        matches = 'status' not in last
+    elif type(status) is int and 300 <= status < 600:
+        matches = stop == f'http_{status}'
+    else:
+        return False
+    # A timeout, oversized reply or HTTP rejection precedes body parsing.
+    envelope = {'utc', 'request_bytes', 'max_tokens', 'observations', 'reasoning_replays', 'summary', 'elapsed_ms', 'status'}
+    if not matches or last.keys() - envelope:
+        raise ValueError('stop reason does not match last attempt')
+    return True
+
+
 def _inventory(study, records):
     pending = {}
     for row in records:
@@ -324,15 +446,16 @@ def _inventory(study, records):
             events = row['events']
             if not 1 <= len(events) <= request_limit(client):
                 raise ValueError('invalid attempt count')
-            stopped = row['stop'] in ('http_402', 'http_429', 'transport', 'timeout')
-            if stopped:
-                last = events[-1]
-                reasons = (f"http_{last['status']}",) if 'status' in last else ('transport', 'timeout')
-                if row['stop'] not in reasons or any(k in last for k in ('input', 'hit', 'miss', 'output')):
-                    raise ValueError('stop reason does not match last attempt')
-            else:
+            stopped = interrupted(row)
+            if not stopped:
                 trial(row)
+            elif study in MEASURED_STUDIES and any(k in row for k in ('outcomes', 'dispatches', 'finish', 'chat_error')):
+                raise ValueError('provider interruption conflicts with a terminal worker packet')
             priced = events[:-1] if stopped else events
+            if study in MEASURED_STUDIES and any(not metered(e, client) for e in priced):
+                raise ValueError('unmetered response before trial ended')
+            if stopped and events[-1].get('status') == 200 and billable_usage(events[-1]):
+                priced = events  # Unusable answers can still have independently verifiable usage.
             if any(e.get('status') != 200 or e.get('model') != 'deepseek-flash' for e in priced):
                 raise ValueError('unexpected response before trial ended')
             costs = [cost for e in priced if (cost := amount(e)) is not None]
@@ -344,6 +467,34 @@ def _inventory(study, records):
     if pending:
         raise ValueError('unexpected task, sample or arm')
     return slots
+
+
+def screen(control, candidate):
+    """Screen two complete arms validated by load. Replication is a separate experiment."""
+    def scores(group):
+        passed = Counter()
+        for row in group:
+            passed[row['task']] += row['reward']
+        return passed, sum(count == 3 for count in passed.values())
+
+    base, base_perfect = scores(control)
+    other, perfect = scores(candidate)
+    wins = sum(other[t] > base[t] for t in TASKS)
+    losses = sum(other[t] < base[t] for t in TASKS)
+    passed = sum(base.values())
+    delta = sum(other.values()) - passed
+    verdict = 'keep'
+    if delta >= 2 and wins > losses:
+        verdict = 'retest_quality'
+    elif delta == 0 and passed and perfect >= base_perfect:
+        # With equal nonzero denominators, compare *all* spend directly.
+        # The 10% boundary must survive conversion from the rounded CSV amounts.
+        baseline = sum(Decimal(str(r['cny'])) for r in control)
+        cost = sum(Decimal(str(r['cny'])) for r in candidate)
+        if baseline > 0 and 10 * cost <= 9 * baseline:
+            verdict = 'retest_cost'
+    return dict(wins=wins, ties=len(TASKS) - wins - losses, losses=losses, delta=delta,
+                perfect_tasks=perfect, decision=verdict)
 
 
 def main():
@@ -391,6 +542,7 @@ def main():
                   'capacity stops', sum(map(capacity_stop, group)),
                   f'final replies with >{CHAT_MAX_ACTIONS} calls',
                   sum(r['last_calls'] is not None and r['last_calls'] > CHAT_MAX_ACTIONS for r in group))
+    control = [r for r in rows if r['client'] == arms[0]]
     for client in arms:
         group = [r for r in rows if r['client'] == client]
         sums = {k: total(r[k] for r in group) for k in ('reward', 'requests', 'calls', 'process_calls', 'repeated_calls',
@@ -401,10 +553,16 @@ def main():
             sums.update({k: total(r[k] for r in group) for k in TOOL_COUNTS})
         if 'steps' in group[0]:
             sums.update({k: total(r[k] for r in group) for k in DIAGNOSTICS if k != 'last_request_id'})
+        if 'early_length' in group[0]:
+            for field in ('early_length', 'read_failures', *READ_ERRORS, 'read_again', 'process_next', 'discovery',
+                          'partial', 'replacements', 'uncertain', 'returned_after', 'rerun_after', 'rerun_ok'):
+                sums[field] = total(r[field] for r in group)
         false_finish = sum(r['stop'] == 'complete' and not r['reward'] for r in group)
         seconds = sorted(r['seconds'] for r in group)
         print(client, sums, Counter(r['stop_cause'] for r in group), 'complete_but_failed', false_finish,
               'median_seconds', median(seconds), 'p95_seconds', seconds[(95 * len(seconds) - 1) // 100])
+        if args.study and client != arms[0]:
+            print(client, 'vs', arms[0], screen(control, group))
 
 
 if __name__ == '__main__':

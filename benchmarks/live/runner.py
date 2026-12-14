@@ -27,12 +27,28 @@ TASKS = {
 }
 AGENTS = ('mu', 'pi', 'minimal')
 STUDIES = {'command': ('mu', 'mu-bash'), 'capture': ('mu-2k', 'mu-16k', 'mu-64k'),
+           'output': ('mu-output-16384', 'mu-output-32768'),
+           'search': ('mu-search-off', 'mu-search-on'),
            'position': ('mu-head-2048', 'mu-head-0', 'mu-head-1024'),
            'prompt': ('mu', 'mu-short'), 'budget': ('mu-20', 'mu-40'), 'memory': ('mu-keep', 'mu-adaptive')}
-TOOLS = {'read_file', 'edit_file', 'write_file', 'run_process', 'bash', 'read', 'edit', 'write'}
+MEASURED_STUDIES = ('output', 'position', 'search')
+MEASURED_CLIENTS = {client for study in MEASURED_STUDIES for client in STUDIES[study]}
+TOOLS = {'read_file', 'edit_file', 'write_file', 'run_process', 'find_paths', 'search_text',
+         'bash', 'read', 'edit', 'write'}
+READ_ERRORS = ('read_open', 'read_offset', 'read_nul', 'read_utf8', 'read_changed')
+PRE_FORK_ERRORS = ('cwd_unavailable', 'process_setup')
+TOOL_RESULTS = {
+    'read_file': ('ok', 'error', *READ_ERRORS),
+    'write_file': ('ok', 'error', 'replaced', 'replaced_error', 'uncertain'),
+    'edit_file': ('ok', 'error', 'replaced', 'replaced_error', 'uncertain'),
+    'run_process': ('ok', 'error', 'exit_nonzero', *PRE_FORK_ERRORS),
+    'find_paths': ('ok', 'error', 'partial'),
+    'search_text': ('ok', 'error', 'partial'),
+}
+OUTCOMES = {'invalid', 'denied'}.union(*TOOL_RESULTS.values())
 LIMIT = 1048576
 CHAT_MAX_ACTIONS = 8  # Same per-reply limit as the worker's Chat adapter.
-CHAT_ERRORS = frozenset(('input', 'request', 'transport', 'timeout', 'cancelled', 'wire_capacity',
+CHAT_ERRORS = frozenset(('input', 'request', 'request_capacity', 'transport', 'timeout', 'cancelled', 'wire_capacity',
                          'http_budget', 'http', 'protocol', 'length', 'unsupported_field', 'duplicate_id',
                          'action_limit', 'arguments', 'output_capacity', 'history'))
 TOOL_COUNTS = ('invalid', 'truncated', 'nonzero', 'launch', 'timeouts')
@@ -54,6 +70,42 @@ def request_limit(client):
     return 40 if client == 'mu-40' else 20
 
 
+def output_limit(client):
+    # Never trust a worker or an instruction to raise the upstream ceiling.
+    return 32768 if client == 'mu-output-32768' else 16384
+
+
+def billable_usage(event):
+    return (event.get('model') == 'deepseek-flash'
+            and all(type(event.get(k)) is int and event[k] >= 0 for k in ('input', 'output', 'hit', 'miss'))
+            and event['input'] == event['hit'] + event['miss']
+            and ('total' not in event or type(event['total']) is int and event['total'] == event['input'] + event['output']))
+
+
+def metered(event, client):
+    return (event.get('status') == 200 and billable_usage(event)
+            and type(event.get('max_tokens')) is int and event['max_tokens'] == output_limit(client)
+            and event['output'] <= event['max_tokens'])
+
+
+def worker_tools(client):
+    names = ['read_file', 'write_file', 'edit_file', 'bash' if client == 'mu-bash' else 'run_process']
+    if client == 'mu-search-on':
+        names.extend(['find_paths', 'search_text'])
+    return names
+
+
+def worker_command(client):
+    """Select a fixed worker and optional switch before passing the task text."""
+    if client in STUDIES['memory']:
+        return 'mu-memory', [client]
+    if client in STUDIES['search']:
+        return 'mu-worker', ['--search'] if client == 'mu-search-on' else []
+    if client == 'mu' or client in STUDIES['output']:
+        return 'mu-worker', []
+    return client, []
+
+
 def schedule(task, stage):
     index = list(TASKS).index(task)
     if stage not in ('pilot', 'cohort') and stage not in STUDIES:
@@ -67,6 +119,7 @@ def schedule(task, stage):
 
 # First batches are immutable, including interrupted passes.
 FROZEN = {
+    'position': 'b53924937f17a9c182ae37bcd4c2ba9fa63d35064775e9ffb6f5374c23e5b3fa',
     'capture': '86df801aaf853623f553d1b3e8e98317339cacdb68d2284f67fe4766df15fc8d',
     'memory': 'b4ffb06b667bb281078a2c1d96b7139dcbbc44d7b24671d314ea7036a298b1a5',
 }
@@ -148,7 +201,9 @@ def finished(row):
     if (row['error'] or not row['events'] or row.get('cleanup_failed') or row.get('tool_cleanup')
             or row.get('observation_missing')):
         return False
-    if row.get('study') == 'position' or 'steps' in row:
+    if row.get('study') in MEASURED_STUDIES and not all(metered(e, row['client']) for e in row['events']):
+        return False
+    if row.get('study') in MEASURED_STUDIES or 'steps' in row:
         if row['stop'] == 'host' and row.get('session_error') == 4:
             return summary_rejected(row)
         return host_capacity(row) or row['stop'] in ('complete', 'refusal', 'model', 'budget')
@@ -180,13 +235,33 @@ def label(value):
     return value if isinstance(value, str) and re.fullmatch(r'[a-zA-Z0-9_.:/-]{1,96}', value) else None
 
 
+def proposal(call):
+    """Measure an untrusted proposal without modifying the packet Chat will judge."""
+    function = call.get('function') if isinstance(call, dict) else None
+    name = function.get('name') if isinstance(function, dict) else None
+    if not isinstance(name, str) or name not in TOOLS:
+        name = 'other'  # A length stop may include an incomplete call.
+    if name == 'run_process' and len(function) == 2 and isinstance(function.get('arguments'), str):
+        # A command is its cwd and ordered argv. JSON whitespace and key
+        # order must not hide a rerun. Never repair an incomplete proposal.
+        try:
+            args = json.loads(function['arguments'], object_pairs_hook=lambda pairs: dict(pairs) if len(pairs) == 2 else None)
+        except (ValueError, RecursionError):
+            args = None
+        if (isinstance(args, dict) and args.keys() == {'cwd', 'argv'} and isinstance(args['cwd'], str)
+                and isinstance(args['argv'], list) and all(isinstance(a, str) for a in args['argv'])):
+            command = json.dumps([args['cwd'], args['argv']]).encode()
+            return name, hashlib.sha256(b'command:' + command).digest()
+    return name, hashlib.sha256(json.dumps(function, sort_keys=True).encode()).digest()
+
+
 class Meter:
     def __init__(self, send, client=None):
         self.send = send
         self.client = client
         self.events = []
         self.stop = None
-        self.seen = set()
+        self.seen = {}
 
     def request(self, packet):
         if self.stop:
@@ -209,12 +284,11 @@ class Meter:
                 and all(t.get('type') == 'function' and t['function']['name'] in TOOLS for t in tools)):
             self.stop = 'bad_request'
             return None
-        if not summary and self.client and self.client.startswith('mu'):
-            command = 'bash' if self.client == 'mu-bash' else 'run_process'
-            if [t['function']['name'] for t in tools] != ['read_file', 'write_file', 'edit_file', command]:
-                self.stop = 'bad_request'
-                return None
-        request = dict(model='deepseek-flash', reasoning_effort='max', stream=False, max_tokens=16384,
+        if (not summary and self.client and self.client.startswith('mu')
+                and [t['function']['name'] for t in tools] != worker_tools(self.client)):
+            self.stop = 'bad_request'
+            return None
+        request = dict(model='deepseek-flash', reasoning_effort='max', stream=False, max_tokens=output_limit(self.client),
                        messages=messages)
         if not summary:
             request.update(tools=tools, tool_choice='auto')
@@ -222,7 +296,7 @@ class Meter:
         if len(payload) > LIMIT:
             self.stop = 'capacity'
             return None
-        event = dict(utc=int(time.time()), request_bytes=len(payload),
+        event = dict(utc=int(time.time()), request_bytes=len(payload), max_tokens=request['max_tokens'],
                      observations=sum(m['role'] == 'tool' for m in messages),
                      reasoning_replays=sum(bool(m.get('reasoning_content')) for m in messages))
         if self.client in STUDIES['memory']:
@@ -262,23 +336,34 @@ class Meter:
 
         try:
             reply = json.loads(body.decode('utf-8'), object_pairs_hook=unique)
-            usage = reply.get('usage') or {}
+            usage = reply.get('usage')
+            if not isinstance(usage, dict):
+                usage = {}
             for field, name in [('prompt_tokens', 'input'), ('completion_tokens', 'output'),
                                 ('prompt_cache_hit_tokens', 'hit'), ('prompt_cache_miss_tokens', 'miss')]:
                 value = usage.get(field)
                 if type(value) is int and value >= 0:
                     event[name] = value
+            if 'total_tokens' in usage:
+                total = usage['total_tokens']
+                event['total'] = total if type(total) is int and total >= 0 else None
+            event['model'] = label(reply.get('model'))
             if ambiguous:
                 raise ValueError('ambiguous response')
+            # Stop before a new decision can spend again, even in this trial.
+            if self.client in MEASURED_CLIENTS and not metered(event, self.client):
+                self.stop = 'invalid_metering'
+                return None
             choice = reply['choices'][0]
-            event.update(model=label(reply.get('model')), finish=label(choice.get('finish_reason')),
-                         tools=[], repeated=0)
-            for call in choice['message'].get('tool_calls') or []:
-                function = call['function']
-                event['tools'].append(function['name'] if function['name'] in TOOLS else 'other')
-                digest = hashlib.sha256(json.dumps(function, sort_keys=True).encode()).digest()
+            event.update(finish=label(choice.get('finish_reason')), tools=[], repeated=0, call_groups=[])
+            calls = choice['message'].get('tool_calls')
+            for call in (calls if isinstance(calls, list) else []):
+                name, digest = proposal(call)
+                event['tools'].append(name)
                 event['repeated'] += digest in self.seen
-                self.seen.add(digest)
+                # Only a trial-local ordinal leaves the meter. The digest
+                # and arguments never appear in the artifact.
+                event['call_groups'].append(self.seen.setdefault(digest, len(self.seen) + 1))
             # No reasoning, arguments, output text or provider headers in logs or artifacts.
             return json.dumps(reply, separators=(',', ':'), ensure_ascii=False, allow_nan=False).encode()
         except (ValueError, KeyError, IndexError, TypeError, AttributeError, RecursionError):
@@ -352,6 +437,15 @@ def run_trial(task, sample, client, send):
                  'denied', 'generations', 'archived_records', 'summary_finish', 'summary_error', *TOOL_COUNTS, *DIAGNOSTICS):
         if type(metadata.get(name)) is int:
             row[name] = metadata[name]
+    # On a provider stop the bridge closes before a worker can publish
+    # terminal diagnostics. Preserve that interruption for the inventory.
+    if client.startswith('mu') and (not meter.stop or 'outcomes' in metadata):
+        outcomes = metadata.get('outcomes')
+        if (not isinstance(outcomes, list) or len(outcomes) > 64 or len(outcomes) != row.get('observations')
+                or any(not isinstance(t, str) or t not in OUTCOMES for t in outcomes)):
+            row['error'] = row['error'] or 'InvalidWorkerOutcomes'
+        else:
+            row['outcomes'] = outcomes
     if metadata.get('chat_error') == 'none' or metadata.get('chat_error') in CHAT_ERRORS:
         row['chat_error'] = metadata['chat_error']
     return row

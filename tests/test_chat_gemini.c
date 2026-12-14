@@ -16,7 +16,7 @@
 
 typedef struct {
     const char *wire;
-    size_t posts;
+    size_t posts, request_bytes;
     int gemini, replay;
     mu_chat_config_t chat;
     mu_gemini_config_t google;
@@ -46,7 +46,8 @@ static mu_http_result_t post(void *context, const char *body, const mu_cancel_t 
         }
         mu_json_close(&json);
     }
-    ++f->posts; *size = strlen(f->wire); CHECK(*size <= capacity);
+    ++f->posts; f->request_bytes = strlen(body);
+    *size = strlen(f->wire); CHECK(*size <= capacity);
     memcpy(response, f->wire, *size); *status = 200; return MU_HTTP_OK;
 }
 static mu_model_adapter_t model(fixture_t *f)
@@ -92,6 +93,44 @@ static const char *expect(int gemini, const char *wire, mu_decision_kind_t expec
     return failure;
 }
 #ifdef MU_WITH_CHAT
+static void chat_request_bounds(void)
+{
+    fixture_t f = {.wire = J_REPLY("stop", J_TEXT)};
+    mu_model_adapter_t adapter = model(&f);
+    mu_record_t user = {.kind = MU_RECORD_USER, .data.user = bytes("task")};
+    mu_context_t context = {&user, 1};
+    mu_model_input_t input = {.context = &context};
+    mu_request_t request = {.kind = MU_MODEL_REQUEST, .id = 1};
+    mu_cancel_t cancel = {0};
+    mu_model_output_t out;
+    unsigned char *description = malloc(MU_CHAT_JSON_CAP);
+    mu_tool_spec_t tool = {bytes("probe"), {description, 1}, bytes("{\"type\":\"object\"}")};
+    void *state;
+    CHECK(description && adapter.open(adapter.configuration, &state) == 0);
+    memset(description, 'x', MU_CHAT_JSON_CAP);
+    /* Measure fixed overhead so a changed request envelope tests the same boundary. */
+    CHECK(!adapter.prepare(state, &input, &tool, 1, &request, &cancel, &out));
+    CHECK(out.decision.kind == MU_DECISION_COMPLETE && f.posts == 1 &&
+          f.request_bytes > 1 && f.request_bytes < MU_CHAT_JSON_CAP);
+    adapter.discard(state);
+    tool.description.size += MU_CHAT_JSON_CAP - f.request_bytes;
+    CHECK(!adapter.prepare(state, &input, &tool, 1, &request, &cancel, &out));
+    CHECK(out.decision.kind == MU_DECISION_COMPLETE && f.posts == 2 && f.request_bytes == MU_CHAT_JSON_CAP);
+    adapter.discard(state);
+    ++tool.description.size;
+    CHECK(!adapter.prepare(state, &input, &tool, 1, &request, &cancel, &out));
+    CHECK(out.decision.kind == MU_DECISION_FAILURE && f.posts == 2 &&
+          !strcmp(mu_chat_failure_code(out.text), "request_capacity"));
+    adapter.discard(state);
+    tool.description.size = 1;
+    tool.parameters_schema = bytes("[]");
+    CHECK(!adapter.prepare(state, &input, &tool, 1, &request, &cancel, &out));
+    CHECK(out.decision.kind == MU_DECISION_FAILURE && f.posts == 2 && !strcmp(mu_chat_failure_code(out.text), "request"));
+    adapter.discard(state);
+    CHECK(!adapter.close(state));
+    free(description);
+}
+
 static void chat_protocol(void)
 {
     {
@@ -274,7 +313,7 @@ static void json_boundaries(void)
 int main(void)
 {
 #ifdef MU_WITH_CHAT
-    chat_protocol(); capacities(0);
+    chat_protocol(); chat_request_bounds(); capacities(0);
 #endif
 #ifdef MU_WITH_GEMINI
     gemini_protocol(); capacities(1);
