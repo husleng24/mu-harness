@@ -162,6 +162,50 @@ def check_feedback():
     print('Published read failures, replacements and repeated command OK')
 
 
+def check_progress():
+    """The guided worker may change one part of the system message, never tool behavior."""
+    from report import trial
+    from runner import PROGRESS_PAIR, TASKS, mu_stop, worker_command
+    task = next(iter(TASKS))
+    invalid = ('write_file', dict(path='note', content='private-value'))
+    write = ('write_file', dict(invalid[1], overwrite=False))
+    test = ('run_process', dict(cwd='.', argv=['grep', '-q', 'done', 'note']))
+    replies = [batch(0, invalid), batch(1, write), batch(2, test),
+               batch(3, ('edit_file', dict(path='note', old_text='private-value', new_text='done'))),
+               batch(4, test), dict(role='assistant', content='done')]
+    control = None
+    for client in (*PROGRESS_PAIR, 'mu-original'):
+        binary, flags = worker_command(client)
+        assert not flags
+        *requests, row = exercise('build/' + binary, replies)
+        events = replay(client, requests, replies)
+        row.update(client=client, task=task, checksum=TASKS[task], study='progress', sample=1,
+                   seconds=1, agent_ms=1000, stop=mu_stop(row), events=events, error=None, reward=0)
+        assert len(requests) == 6 and row['stop'] == 'complete' and row['observations'] == 5
+        assert row['tool_errors'] == 2 and row['denied'] == 0
+        assert 'private-' not in json.dumps(row)
+        record = trial(row)
+        if client == 'mu-original':
+            assert 'steps' not in record and 'replacements' not in record
+            continue
+        assert row['outcomes'] == ['invalid', 'replaced', 'exit_nonzero', 'replaced', 'ok']
+        assert record['invalid_write_missing_overwrite'] == 1
+        assert record['first_replacement'] == 2 and record['last_replacement'] == 4
+        assert record['rerun_ok'] == 1 and record['reward'] == 0
+        if control is None:
+            control = requests
+            continue
+        for packet in requests:
+            message = packet['messages'][0]
+            assert message['role'] == 'system'
+            text = message['content']
+            start = text.index('For implementation tasks,')
+            end = text.index('A mu_context_projection', start)
+            message['content'] = text[:start] + text[end:]
+        assert requests == control
+    print('Original worker and six paired requests with real edits and checks OK')
+
+
 def check_output():
     from runner import Meter, STUDIES, worker_command
     replies = actions(1, ['pwd']) + [dict(role='assistant', content='done')]
@@ -272,7 +316,9 @@ if __name__ == '__main__':
     control = check(Path('build/mu-worker'), 'run_process')
     if sys.argv[1] in ('output', 'position', 'search'):
         check_feedback()
-    if sys.argv[1] == 'output':
+    if sys.argv[1] == 'progress':
+        check_progress()
+    elif sys.argv[1] == 'output':
         check_output()
     elif sys.argv[1] == 'search':
         check_search()

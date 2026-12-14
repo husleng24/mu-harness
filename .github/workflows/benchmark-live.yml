@@ -3,7 +3,7 @@ name: Metered Terminal-Bench (real inference)
 # Explicit one-shot refs only. Ordinary code pushes, PRs and reruns cannot spend.
 on:
   push:
-    branches: ['bench/tb2-memory-02']
+    branches: ['bench/tb2-progress-01']
 
 permissions:
   contents: read
@@ -16,14 +16,26 @@ jobs:
   plan:
     if: github.event.created && github.run_attempt == 1 && github.repository == 'husleng24/mu-harness' && github.actor == 'husleng24'
     runs-on: ubuntu-24.04
+    timeout-minutes: 25
     outputs:
       tasks: ${{ steps.plan.outputs.tasks }}
-      stage: ${{ steps.plan.outputs.stage }}
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: benchmarks/live
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: harbor-framework/terminal-bench-2
+          ref: 2fd12b88aafdd04a52c298e3940bcb189f9766d6
+          persist-credentials: false
+          path: tasks
+          sparse-checkout: cancel-async-tasks
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 09759eb0bf55ce1b3df194465337e8742ae8f5c3
+          persist-credentials: false
+          path: original
       - id: plan
         working-directory: benchmarks/live
         run: |
@@ -31,12 +43,47 @@ jobs:
           python3 -B - <<'PY' >> "$GITHUB_OUTPUT"
           import json, os, runner
           stage = os.environ['GITHUB_REF_NAME'].split('-')[1]
-          print('stage=' + stage)
+          assert stage == 'progress'
+          slots = [(t, n, c) for t in runner.plan(stage) for n, c, _ in runner.pending(t, stage)]
+          assert len(slots) == len(set(slots)) == 120
+          assert all(runner.request_limit(c) == 20 for _, _, c in slots)
+          assert sum(runner.request_limit(c) for _, _, c in slots) == 2400
           print('tasks=' + json.dumps(runner.plan(stage)))
           PY
+      - name: Build and compare original, current and guided workers without credentials
+        run: |
+          bash benchmarks/harbor/build-worker.sh
+          bash benchmarks/live/build-pair.sh progress
+      - name: Prepare Pi 1.10.0
+        run: |
+          mkdir build/runtime build/pi
+          cp benchmarks/live/client.mjs build/runtime/
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/build:/pkg" -w /pkg node:24-bookworm-slim sh -ec '
+            cp /usr/local/bin/node runtime/
+            cp -L /usr/lib/x86_64-linux-gnu/libstdc++.so.6 runtime/
+            npm install --prefix pi --ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@1.10.0
+            node pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js --version
+            node --version
+          '
+          sha256sum build/runtime/node build/pi/package-lock.json
+      - name: Install pinned Harbor
+        run: |
+          python3 -m venv "$RUNNER_TEMP/harbor"
+          "$RUNNER_TEMP/harbor/bin/pip" install -q 'harbor==0.28.0'
+          echo "$RUNNER_TEMP/harbor/bin" >> "$GITHUB_PATH"
+
+      - name: Record checksums before any inference
+        id: build
+        run: |
+          sha256sum build/mu-worker build/mu-original build/mu-guided build/runtime/node build/runtime/libstdc++.so.6 build/runtime/client.mjs build/pi/package-lock.json | tee workers.sha256
+          echo "digest=$(sha256sum workers.sha256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Verify task isolation, feedback, reasoning replay and negative grading on all four clients
+        env:
+          STAGE: progress
+        run: /usr/bin/python3 -B benchmarks/live/preflight.py
   trial:
     needs: plan
-    if: github.run_attempt == 1
+    if: github.run_attempt == 1 && needs.plan.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 220
     strategy:
@@ -55,15 +102,16 @@ jobs:
           persist-credentials: false
           path: tasks
           sparse-checkout: ${{ matrix.task }}
-      - name: Build disposable mu worker without credentials
-        run: bash benchmarks/harbor/build-worker.sh
-      - name: Check experimental workers without credentials
-        if: needs.plan.outputs.stage != 'pilot' && needs.plan.outputs.stage != 'cohort'
-        env:
-          STAGE: ${{ needs.plan.outputs.stage }}
-        run: bash benchmarks/live/build-pair.sh "$STAGE"
-      - name: Build Pi and minimal clients for the original comparison only
-        if: needs.plan.outputs.stage == 'pilot' || needs.plan.outputs.stage == 'cohort'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 09759eb0bf55ce1b3df194465337e8742ae8f5c3
+          persist-credentials: false
+          path: original
+      - name: Build and compare original, current and guided workers without credentials
+        run: |
+          bash benchmarks/harbor/build-worker.sh
+          bash benchmarks/live/build-pair.sh progress
+      - name: Prepare Pi 1.10.0
         run: |
           mkdir build/runtime build/pi
           cp benchmarks/live/client.mjs build/runtime/
@@ -80,13 +128,21 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/harbor"
           "$RUNNER_TEMP/harbor/bin/pip" install -q 'harbor==0.28.0'
           echo "$RUNNER_TEMP/harbor/bin" >> "$GITHUB_PATH"
-      - name: Check isolation, tool feedback, reasoning replay and grading without a key
-        if: needs.plan.outputs.stage == 'pilot'
-        run: /usr/bin/python3 -B benchmarks/live/preflight.py
+
+      - name: Record checksums before any inference
+        id: build
+        run: |
+          sha256sum build/mu-worker build/mu-original build/mu-guided build/runtime/node build/runtime/libstdc++.so.6 build/runtime/client.mjs build/pi/package-lock.json | tee workers.sha256
+          echo "digest=$(sha256sum workers.sha256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Match preflight binaries and Pi dependencies
+        env:
+          EXPECTED: ${{ needs.plan.outputs.digest }}
+          ACTUAL: ${{ steps.build.outputs.digest }}
+        run: test -n "$EXPECTED" && test "$ACTUAL" = "$EXPECTED"
       - name: Run fixed trials with credential held by the parent only
         env:
           BENCH_MODEL_API_KEY: ${{ secrets.BENCH_MODEL_API_KEY }}
-          STAGE: ${{ needs.plan.outputs.stage }}
+          STAGE: progress
           TASK: ${{ matrix.task }}
         run: /usr/bin/python3 -I benchmarks/live/runner.py "$STAGE" "$TASK"
       - if: always()
