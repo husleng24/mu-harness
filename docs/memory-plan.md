@@ -235,7 +235,7 @@ GCC／Clang 各独编 30 个公共头，Doxygen 零警告；默认示例仍为 7
 
 ## 9. 2026-12-12 MEM-4：本地文本记录与交接
 
-基线 `2c349de`。用户要求不引入向量数据库，以文本为主。使用本机 SQLite 3.37.2 的事务和 TEXT、JSON 函数，独立 `mu memory` 可离线检查并导出 JSONL；只有运行时显式装配才保存。公共契约见 `include/mu_host.h`、`include/mu_store.h` 及[蓝图第 9 节](memory.md)，用法见 [README](../README.md#可选文本记录与交接)。
+基线 `2c349de`。用户要求不引入向量数据库，以文本为主。使用本机 SQLite 3.37.2 的事务和 TEXT、JSON 函数，独立 `mu memory` 可离线检查并导出 JSONL；只有运行时显式装配才保存。公共契约见 `include/mu_host.h`、`include/mu_store.h` 及[蓝图第 9 节](memory.md)，用法见 [记忆与任务交接](memory-usage.md#可选文本记录与交接)。
 
 | ID | 本轮行为证据 |
 | --- | --- |
@@ -253,7 +253,7 @@ GCC／Clang 各独编 30 个公共头，Doxygen 零警告；默认示例仍为 7
 
 ## 10. 2026-12-12 MEM-5：跨任务文本知识
 
-以 `feat/memory` 上 MEM-4 验收的 111 个文件为起点，先逐文件确认快照一致。`include/mu_knowledge.h` 定义显式接纳、查看、检索、召回及遗忘。实现复用可选 Store、目录锁、SQLite 事务、JSON 封套和原 Host，未引入向量、embedding、第三方依赖或内核事件。公开边界见[蓝图第 10 节](memory.md)，使用示例见 [README](../README.md#跨任务文本知识)。
+以 `feat/memory` 上 MEM-4 验收的 111 个文件为起点，先逐文件确认快照一致。`include/mu_knowledge.h` 定义显式接纳、查看、检索、召回及遗忘。实现复用可选 Store、目录锁、SQLite 事务、JSON 封套和原 Host，未引入向量、embedding、第三方依赖或内核事件。公开边界见[蓝图第 10 节](memory.md)，使用示例见 [记忆与任务交接](memory-usage.md#跨任务文本知识)。
 
 | ID | 本轮限定离线证据 |
 | --- | --- |
@@ -287,7 +287,7 @@ GCC／Clang 各独编 30 个公共头，Doxygen 零警告；默认示例仍为 7
 
 ## 12. 2026-12-12 MEM-6：集成与离线基线
 
-基线 `d9179ed`。只改测试、构建测试目标及文档，生产 CLI 的 Release 哈希与第 11 节相同。复现见 [README](../README.md#离线策略对照与资源测量)。
+基线 `d9179ed`。只改测试、构建测试目标及文档，生产 CLI 的 Release 哈希与第 11 节相同。复现见 [记忆与任务交接](memory-usage.md#离线策略对照与资源测量)。
 
 ### 12.1 E01：装配与通用性
 

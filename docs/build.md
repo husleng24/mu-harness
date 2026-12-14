@@ -1,0 +1,170 @@
+# 构建、嵌入与测试
+
+从仓库根目录运行下列命令。默认构建提供内核、宿主和离线示例。若要使用 `mu`，请按需构建[终端工作台](workbench.md)或[命令行与模型适配器](cli.md)。
+
+[构建选项](#构建选项) · [嵌入应用](#接口与调用方式) · [测试](#验证入口) · [历史验收](#早期验收记录)
+
+## 构建与运行
+
+需要兼容 C99 的编译器和 CMake ≥ 3.16。已验证环境为 Linux、GCC 11.4.0／Clang 14.0.0、CMake 3.22.1。
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+cmake --build build -j2
+ctest --test-dir build --output-on-failure
+./build/mu-minimal
+```
+
+离线示例输出：
+
+```text
+fixture=7 answer=8
+fixture=9 answer=10
+```
+
+这两次运行经过同一个 `mu_host_run`：模型请求 `lookup`，工具返回 fixture 的实际值，下一次决策读取已提交观察并计算答案；没有测试专用调度循环。
+
+## 构建选项
+
+默认构建会为 GCC／Clang 启用严格警告并视为错误。
+
+| 选项 | 默认 | 用途 |
+| --- | --- | --- |
+| `MU_BUILD_HOST` | `ON` | 共用 Host；关闭后不构建 Fake、Host 测试和示例 |
+| `MU_BUILD_TESTS` | `ON` | 离线确定性测试 |
+| `MU_BUILD_EXAMPLE` | `ON` | 启用 Host 时构建 `mu-minimal` |
+| `MU_ENABLE_SANITIZERS` | `OFF` | AddressSanitizer 与 UndefinedBehaviorSanitizer |
+| `MU_BUILD_AUTH` | `OFF` | Linux Codex 认证、`mu auth` 和认证测试；需 libcurl／OpenSSL Crypto |
+| `MU_BUILD_TOOLS` | `OFF` | Linux 本地工具及离线测试；只用已有 yyjson，不需要 libcurl／OpenSSL 或模型 |
+| `MU_BUILD_TUI` | `OFF` | Linux 有界 VT 会话工作台；要求 Host，仅此选项引入 UI／POSIX threads；完整生产验收待补 |
+| `MU_BUILD_MEMORY` | `OFF` | 独立会话／摘要离线模块及测试；要求 Host，使用已有 yyjson，不需要模型或网络库 |
+| `MU_BUILD_STORE` | `OFF` | Linux 文本记录、管理 CLI 和交接；要求 Host、系统 SQLite ≥3.37（含 JSON 函数），自动构建会话模块，不自动下载依赖 |
+| `MU_BUILD_CODEX` | `OFF` | 包含认证、Codex SSE、本地工具、`mu run`；要求 `MU_BUILD_HOST=ON` |
+| `MU_BUILD_ANTHROPIC` | `OFF` | Anthropic Messages、同一 CLI／工具；要求 Host，不包含 Codex 认证 |
+| `MU_BUILD_KIMI` | `OFF` | Moonshot 中国站 Chat Completions；要求 Host |
+| `MU_BUILD_GLM` | `OFF` | 智谱通用 API Chat Completions，非 Coding Plan；要求 Host |
+| `MU_BUILD_DEEPSEEK` | `OFF` | DeepSeek 官方 Chat Completions；要求 Host |
+| `MU_BUILD_DOUBAO` | `OFF` | 火山方舟北京区 Chat Completions；要求 Host |
+| `MU_BUILD_GEMINI` | `OFF` | Google Developer API 原生 generateContent，非 Vertex AI；要求 Host |
+
+目前没有 `MU_BUILD_OPENAI` 或 `MU_BUILD_CLI` 选项。配置、构建和测试不会下载依赖或触发模型调用。
+
+## 接口与调用方式
+
+适配器已按职责归类：各服务位于 `adapters/models/<服务>/`，四家 Chat 的共同协议位于 `adapters/models/protocols/chat_completions/`，通用本地工具位于 `adapters/tools/`，实际共享机制位于 `adapters/shared/`。具体归属和后续扩展规则见[设计文档第 11 节](design.md#11-目录结构与扩展归属)。
+
+目录迁移未改变既有目标、CLI 含义和函数签名；后续扩展新增可选提供方目标／选项及 DeepSeek 原生推理强度配置。直接引用适配层头文件的调用方，使用 `adapters/` 作为搜索根，并更新为 `#include "models/codex/codex.h"`、`#include "models/anthropic/anthropic.h"`、`#include "tools/read_file.h"` 等限定路径；不提供旧路径转发头。该目录迁移保持当时的共同契约不变。后续 MEM-1 增加保留实例接口；当前任务内 Memory 切片进一步将 adapter 的 `prepare` 参数改为 `const mu_model_input_t *`，调用者须显式提供投影（旧 Identity 调用可初始化 `.context = &context`，其余字段为零）。内核与 `mu_host_run` 签名不变，当前不承诺稳定 ABI。
+
+- [`include/mu.h`](../include/mu.h)：独立内核，不分配堆、不执行 I/O、不调用适配器。调用者提供字节 arena；无需额外对齐，大小通过 `mu_storage_size` 查询。
+- [`include/mu_adapter.h`](../include/mu_adapter.h)：同步模型／工具契约。模型私有状态通过不透明句柄管理，提供方协议不进入 Host。
+- [`include/mu_host.h`](../include/mu_host.h)：应用提供 kernel arena、记录数组和字节池，装配适配器与授权策略，然后调用 `mu_host_run`。完整示例见 [`examples/minimal.c`](../examples/minimal.c)。跨回合保留原生实例使用 `mu_host_session_*`；单任务内按模型边界选择上下文使用 [`mu_session_run`](../include/mu_session.h)。两者共用 Host，不可把单任务日志直接挂到多轮会话。
+
+配置没有隐藏默认预算。`max_steps` 是领取的模型／动作请求次数，`max_actions` 是单批动作数，`action_bytes` 是该批名称与参数的总字节数。Host 的记录容量以条目计、数据池以字节计；适配器声明每次输出的上界，Host 在外部执行前预留。示例的 3 步、1 个动作以及固定数组容量只服务于该离线 fixture，不是生产推荐值。
+
+### 在模型请求前协调上下文
+
+普通嵌入继续使用 `mu_host_run`。需要外层协调时，调用者另提供 `mu_host_state_size()` 字节的控制存储（无需额外对齐），使用：
+
+```text
+mu_host_start -> mu_host_advance -> MODEL_BOUNDARY
+             -> external coordination outside callbacks
+             -> mu_host_advance -> ... -> STOPPED
+```
+
+`MODEL_BOUNDARY` 表示上一动作批已闭合、下一模型请求已领取但尚未 prepare；再次 advance 是继续该请求，**不是查询操作**。返回的 context 默认是只读完整历史，启用 `journal.read` 后则是 USER 和热后缀，遗漏的 `1..archived_records` 可从 journal 读取。`mu_host_config_t` 新增末尾 `journal` 指针，旧调用者请零初始化或显式设为 NULL。不得直接裁剪数组、修改内核或注入摘要；当前可通过 `mu_host_set_context` 提交绑定此边界的完整组选择。边界之间的独立任务可以使用同一 Host 实现，但须独立存储与模型状态；辅助完成不推进主任务。
+
+设置共享取消标志后 advance 走正常取消。无法继续的外层调用 `mu_host_abort`，得到明确的 Host 放弃结果，不伪造内核取消／完成。必须驱动到 STOPPED 或 abort，处理交还的清理 owner 后再释放资源；终态再次驱动会拒绝且不重复 close。控制存储不能复制、移动或持久化，暂停不等于崩溃恢复。
+
+契约见 [`mu_host.h`](../include/mu_host.h)，调用／错误／清理示例见 [`test_host_boundary.c`](../tests/test_host_boundary.c)。运行默认 CTest 即包含新测试；也可单独验证：
+
+```sh
+ctest --test-dir build --output-on-failure -R '^host(_boundary)?$'
+```
+
+### 返回值与资源生命周期
+
+- `MU_OK` 只代表调用被接受或返回了宿主运行结果；应继续检查 `mu_host_result_t.kind`、`error`、`has_finish` 和 `finish`。协议完成不证明用户目标实现。
+- 授权回调为空或拒绝时不执行工具；未知工具或参数校验失败也不执行。微内核不是沙箱。
+- 终止原因在生成 `FINISH` 时确定，领取通知不改变结果。取消不撤销已经发生的副作用。
+- 宿主失败停止调度，不伪造内核结束、不自动重试。`context` 是已提交记录，`pending` 只是未提交诊断；两者都借用调用者存储，不可据此恢复执行。
+- 适配器返回超限／无效观察时，`observation_missing` 明确标记无法保存完整观察；请求和执行事实仍保留。
+- 清理失败会交还 `unclosed_model`／`unclosed_tool`；调用者须通过原适配器的 `close` 显式处理，并保持其依赖的配置／资源有效。已经领取 `FINISH` 也不能掩盖清理失败。
+- 同一实例串行调用。取消查询须保持请求标志，适配器须协作检查；内核／Host 不安装信号处理器，也不提供抢占式中断或异步后台操作。Linux CLI 负责把 SIGINT／SIGTERM 转成该取消标志。
+
+## 验证入口
+
+ASan／UBSan（需要工具链支持）：
+
+```sh
+cmake -S . -B build-sanitize -DCMAKE_BUILD_TYPE=Debug -DMU_ENABLE_SANITIZERS=ON
+cmake --build build-sanitize -j2
+ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 \
+  ctest --test-dir build-sanitize --output-on-failure
+ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 ./build-sanitize/mu-minimal
+```
+
+优化构建中的断言同样生效：
+
+```sh
+cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
+cmake --build build-release -j2
+ctest --test-dir build-release --output-on-failure
+```
+
+仅构建内核和内核测试：
+
+```sh
+cmake -S . -B build-kernel -DMU_BUILD_HOST=OFF
+cmake --build build-kernel -j2
+ctest --test-dir build-kernel --output-on-failure
+```
+
+内核也可不经过 CMake，直接编译并测试：
+
+```sh
+mkdir -p build-direct
+cc -std=c99 -O2 -Wall -Wextra -Wpedantic -Werror -Iinclude \
+  mukernel/mu.c tests/test_mukernel.c -o build-direct/test_mukernel
+./build-direct/test_mukernel
+```
+
+第二编译器可使用相同入口，例如 `cmake -S . -B build-clang -DCMAKE_C_COMPILER=clang-14`，随后构建并运行 CTest。仅启用内核、工具或各服务时仍使用同一组选项。未提供 sanitizer 的工具链使用普通 Debug／Release 测试，不将其称为检查器验证。
+
+### 公共契约注释检查
+
+文档生成可选，不是 CMake 构建、测试或运行依赖。安装 Doxygen 后，在仓库根目录单独运行（本轮使用 1.9.1）：
+
+```sh
+doxygen docs/Doxyfile
+```
+
+配置扫描 `include/` 及认证、模型、文件工具和装配模块的契约头文件，检查未文档化对象、解析错误和参数文档，警告使命令失败；HTML／XML 输出到已忽略的 `build-docs/`。这能发现绑定／语法问题，但零警告不证明契约完整或符合实现。
+
+注释验收还须从调用者视角逐项核对前置条件、输入输出、失败是否改状态、所有权／有效期、并发和副作用，并对照实现及测试。当前复核范围与证据见[实现计划](implementation-plan.md)第 10–17 节，不能用编译或 CTest 通过替代它。
+
+## 早期验收记录
+
+以下保留 M1 至 M4 的原始验证范围和当时的请求统计。后续版本的实测范围见[模型支持矩阵](providers.md#6-linux-支持矩阵)和[实施记录](implementation-plan.md)。
+
+<details>
+<summary>展开内核、认证和早期模型任务记录</summary>
+
+内核与 Host 测试覆盖直接完成、拒绝、多动作／多批次、工具与模型失败、授权、关联错配／重复／迟到、不可改写的终止结果、取消、步数／容量、存储分阶段检查、偏移 arena、输入复制、多实例、预留／提交违约及清理失败所有权。本轮另补充 `open` 返回成功但句柄为 NULL 的拒绝，以及同一请求内重复取消查询不导致重复执行的测试。
+
+公共头文件另行通过 Doxygen 解析／绑定检查和逐操作契约复核；这与运行测试是不同的证据。此前运行测试通过时，注释验收尚未完成，不能追溯宣称当时已完整验收。
+
+认证新增严格 JSON、PKCE/state、设备轮询、刷新、文件权限／原子替换、锁、同步失败、终端回显与恢复失败、满输出管道、手动回调及回环 HTTP 测试；它们与真实服务端授权是不同证据。真实授权进展见[实现计划](implementation-plan.md)。
+
+经用户授权，已用请求模型 ID `gpt-6-astra` 完成两轮独立临时文件的真实闭环：每轮 2 次模型请求、1 次文件读取；数字加一结果及随机校验串均与工作区外的独立 oracle 完全匹配。合计记录 4 次应用层 HTTP 尝试，未发送仓库数据。第一轮使用 libcurl 默认版本协商，第二轮已固定 HTTP/1.1；未记录第一轮底层是否发生内部流重发，不把应用计数泛化为抓包证明。随后补充的 FIFO 无副作用拒绝等边界修复通过离线回归；请求额度已用完，最终加固版本未再次调用真实模型。详见[实现计划的 M2 记录](implementation-plan.md)。
+
+DeepSeek 的 `deepseek-flash`＋`reasoning_effort:max` 在更新 key 并另获授权后，已通过一次真实文件闭环：2 次模型请求、1 次文件读取，530011→530012，随机 seal 与工具目录外的独立 oracle 精确匹配（仅忽略终止换行），CLI 退出 0。经同一个 Host 和生产适配器执行，没有新建 Agent 循环或发送仓库内容。此前 3 次任务 POST 均在 401 后停止；另有两次独立认证 GET（401→200）。截至该只读实验，DeepSeek 累计 5 次任务 POST 与 2 次认证 GET，未自动重试。原始响应／私有推理／key 未保存；成功只覆盖本次模型参数与临时任务，不证明其他型号、模式、长期配额或编码能力，详见计划第 16.8 节。
+
+四工具的历史实现证据见计划第 17 节；根规则、Fake／Codex＋假传输共同修复闭环、实际 CLI 装配和 GCC／Clang 回归见第 18 节。根规则缺失、容量／编码／权限／取消／关闭错误和来源 framing 均有离线测试；JSON 任务不能伪装成应用规则封套，规则中的预先批准不能绕过 Host／CLI 授权。
+
+2026-12-11，经新授权，DeepSeek `deepseek-flash`＋max、每次 `max_tokens=4096` 完成仓库外小型 C 项目修复：**6 次请求、8 次工具观察、4 次逐次确认**。实际 `make test` 从失败 5/8 到通过 8/8；仅修复源文件一行并创建报告，头文件、测试、构建脚本和根规则均未变。Agent 停止后，外部固定 oracle 由 GCC、Clang、ASan/UBSan 分别独立编译执行，各通过 **1007 个案例**。另一次 HTTPS 连接建立后的终端 Ctrl-C 验收仅用 1 次请求，CLI 退出 130，无工具动作和工作区修改。详见计划第 19 节。
+
+本轮 **7/7 次额度已用完**；DeepSeek 历史累计为 12 次任务 POST 尝试及 2 次认证 GET。M3 参考 CLI 与 M4 当前 Linux 验收已完成，但不表示发布、提交或跨平台／全服务认证。模型报告中的“未访问网络／未触及工作区外”不作为隔离证据：模型通信、编译器系统访问确实存在，Ctrl-C 也不证明服务端计算或计费被撤销。真实 Codex 编码、browser 登录／刷新、其他体系结构／libc、其他服务账号和真实网络故障仍未验证；后续真实请求须重新授权。
+
+</details>
+
+架构与后续验收见 [设计文档](design.md)、[实现计划](implementation-plan.md)、[模型提供方扩展](providers.md)、[OpenAI 参考应用](openai-agent.md)。工具范围与取舍见[工具设计调研](tool-design-research.md)和[优化计划](optimization-plan.md)，分阶段结果、评审和回退见[实施记录](implementation-plan.md#39-harness-优化实施与回顾)。

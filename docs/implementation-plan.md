@@ -7,7 +7,7 @@
 - 后续工作：用户已批准在独立 `feat/memory` worktree 分阶段实现 Memory；蓝图、验收及 MEM-0 起的阶段见 [Memory 实现计划](memory-plan.md)。这不是 M1–M4 的未完成欠账。任务内切片的离线证据、首次 DeepSeek 摘要失败、续接说明调整及两组 Release 真实只读验收分别见该计划第 6–8 节。MEM-4 可选文本账本、热历史回收、工件与显式交接的离线证据见该计划第 9 节。MEM-5 显式文本知识的修订、作用域、召回和撤销见该计划第 10 节。第 11 节记录另获授权的 DeepSeek 真实只读验证：持久化、交接、无记忆对照、召回与更新均通过。MEM-6 编码／非编码集成与离线资源基线见第 12 节。第 13 节记录真实 DeepSeek 同任务策略对照：完整历史和摘要各完成两组，窗口两次重复读取至调度额度耗尽。第 14 节记录后续显式 Adaptive 策略的离线验收：优先保留完整公开证据，超过候选容量才使用辅助摘要。第 15 节记录单独授权的 DeepSeek 真实验证：Adaptive 四组均完成，原始版无辅助调用，加长版各一次。
 - 历史验证记录曾记载 C99 + ASan/UBSan 的 `memcpy` 探针通过，但当前仓库未附探针源码、命令与工具链记录，本轮未复核；它不作为内核实现、API 或阶段验收证据。
 - 依据：[框架与 mukernel 设计](design.md)、[OpenAI 首版参考应用](openai-agent.md)、[实施规则](../AGENTS.md)。
-- 当前构建、使用和验证入口见 [README](../README.md)；M1、认证、M2 闭环与多提供方扩展证据分别见第 10、11、12、13 节。第 10–13 节保留实施当时的文件路径；当前目录以设计文档第 11 节为准，迁移对应关系与回归见第 14 节；五家服务扩展见第 15 节，DeepSeek 参数／真实只读实验见第 16 节，本地工具离线实现见第 17 节，根规则与 M4 离线验收见第 18 节，DeepSeek 真实编码／CLI 取消及当前验收结论见第 19 节。
+- 当前入口见[构建与测试](build.md)、[命令行](cli.md)及[终端工作台](workbench.md)；M1、认证、M2 闭环与多提供方扩展证据分别见第 10、11、12、13 节。第 10–13 节保留实施当时的文件路径；当前目录以设计文档第 11 节为准，迁移对应关系与回归见第 14 节；五家服务扩展见第 15 节，DeepSeek 参数／真实只读实验见第 16 节，本地工具离线实现见第 17 节，根规则与 M4 离线验收见第 18 节，DeepSeek 真实编码／CLI 取消及当前验收结论见第 19 节。
 
 ## 1. 交付目标与顺序
 
@@ -270,7 +270,7 @@ README.md                    # Usage and verification entry points
 
 相关私有头文件按需要增加，不为每一个概念创建子库。
 
-M1 已建立下面的验证入口；完整的优化构建、sanitizer 和直接编译命令见 [README](../README.md)：
+M1 已建立下面的验证入口；完整的优化构建、sanitizer 和直接编译命令见[验证入口](build.md#验证入口)：
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
@@ -1727,7 +1727,7 @@ TUI 首次选型后即可提交，包括从默认标签切到其他服务首次�
 | 实验构建 `MU_EXPERIMENT_HEAD_BYTES` 分别为 0、1024、2048 | Debug 与 ASan＋UBSan 的 models、projection、context、discovery、mutations、process、tool_loop、tui_interaction | 六组各 8/8 |
 | macOS arm64 | 默认、仅内核，另以 C99 严格警告及 `-Werror` 编译执行 Chat 与 Gemini 协议测试 | 4/4、1/1，协议测试通过 |
 
-- Linux 按 [CMake 开关](../README.md)运行 `cmake -S . -B BUILD -G Ninja` 加各组参数，`cmake --build BUILD --parallel 4`，`ctest --test-dir BUILD --no-tests=error --output-on-failure`。ASan 组另启用 `MU_ENABLE_SANITIZERS`、泄漏检查与失败即停。TSan 参数见 D2。协议验证使用生产适配器、假传输与真实文件。运行中补充指令覆盖 Codex、Chat、Anthropic 和 Gemini 四类协议。回环 HTTPS 的 200 与 429 另行实测。
+- Linux 按 [CMake 开关](build.md#构建选项)运行 `cmake -S . -B BUILD -G Ninja` 加各组参数，`cmake --build BUILD --parallel 4`，`ctest --test-dir BUILD --no-tests=error --output-on-failure`。ASan 组另启用 `MU_ENABLE_SANITIZERS`、泄漏检查与失败即停。TSan 参数见 D2。协议验证使用生产适配器、假传输与真实文件。运行中补充指令覆盖 Codex、Chat、Anthropic 和 Gemini 四类协议。回环 HTTPS 的 200 与 429 另行实测。
 - `python3 -B benchmarks/memory.py CONTROL CANDIDATE OUTPUT` 分别用 `b8ef3ad` 和 `6ba1253` 作为对照，各 800 对。旧评测源码只应用[指名初始化补丁](../benchmarks/memory-control.patch)后与新评测源码比对。去除版本标识、耗时、最大常驻集和数据库大小，配对结果逐项相同。不据此主张性能收益。
 - 真实终端自动化使用 Xvfb 内独立的 xterm 379、XTest 输入和 X11 剪贴板。实测中文直接输入及删除，粘贴 754 字节文件内容，粘贴批准口令被拒，100×30 → 40×10 → 100×30 间滚动、缩放和手工按键模拟批准后文件逐字节一致。Ctrl-C 取消运行中的进程。暂停 xterm 消费输出至本地命令结束，再恢复并检查显示。退出码 0，`stty -g` 前后一致，父 Shell 恢复输入。最终二进制另通过 tmux 3.5a，3.2a 和 3.3a 保留前述失败。未做人工体验验收。
 - 没有发起新的真实模型、数据集或计费任务。B2 的位置对照、针对新能力的跨模型独立复验和真实人工审批负担仍缺证据。F2 本轮完成边界评审，未启用多轮持久化。完整 Unicode 字素、其他协议流式显示与不可信仓库隔离不在本轮支持范围。
