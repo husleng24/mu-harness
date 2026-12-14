@@ -210,7 +210,7 @@ done
 | `position` | 每流保留前 2,048 字节 | 最后 2,048 字节、首尾各 1,024 字节 | 90 | 1,800 |
 | `search` | `read_file`、`write_file`、`edit_file`、`run_process` | 加 `find_paths`、`search_text` | 60 | 1,200 |
 
-开发基线为 `7cfed4c`。从独立工作树选出文件工具、检索、Host、Chat、评测和构建所需增量，冻结为[首次实际评测提交](https://github.com/husleng24/mu-harness/commit/53005aa1aa4179c0eaa7aebb027361453ac8ed65)。后两轮的初始导出仅替换各自的一次性触发分支。冻结时在开发机使用同一工具链对比完整工作树和导出版本，四个二进制的 SHA-256 逐一相同。云端使用 GitHub 托管 Ubuntu 24.04、Harbor 0.28.0、题库 `2fd12b88aafdd04a52c298e3940bcb189f9766d6`。之后在开发工作树补充的 `cwd_unavailable` 和 `request_capacity` 只经离线验证，未带入这三轮。
+开发基线为 `7cfed4c`。从独立工作树选出文件工具、检索、Host、Chat、评测和构建所需增量，冻结为[首次实际评测提交](https://github.com/husleng24/mu-harness/commit/53005aa1aa4179c0eaa7aebb027361453ac8ed65)。后两轮的初始导出仅替换各自的一次性触发分支。冻结时在开发机使用同一工具链对比完整工作树和导出版本，四个二进制的 SHA-256 逐一相同。云端使用 GitHub 托管 Ubuntu 24.04、Harbor 0.28.0、题库 `2fd12b88aafdd04a52c298e3940bcb189f9766d6`。之后在开发工作树补充的 `cwd_unavailable`、`request_capacity` 和同批观察请求号去重只经离线验证，未带入这三轮。
 
 固定 DeepSeek Flash/max、非流式 Chat、原任务说明、Keep、64 步、每批至多 8 个动作。Chat 线包、原生历史和决策输出容量分别为 1 MiB、256 KiB 和 64 KiB。沿用第 1 节的进程设置。读取失败反馈和本轮计量在各档相同。前五轮的样本仅用于提出问题。
 

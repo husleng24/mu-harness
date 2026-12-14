@@ -1,6 +1,5 @@
 #include "projection.h"
 #include "mu_memory.h"
-#include <limits.h>
 #include <string.h>
 
 static const char *status_name(mu_action_status_t status)
@@ -13,25 +12,23 @@ static const char *status_name(mu_action_status_t status)
     }
 }
 
-/* Native calls are numbered 1..calls. Exact cardinality and uniqueness prove
- * completeness without imposing wire order on protocols that use call IDs. */
+/* The committed native batch bounds this scan. Check both identities without
+ * imposing wire order or assuming that Host request IDs are dense. */
 static int observations(const mu_projection_cursor_t *cursor, mu_context_t batch, size_t request_id)
 {
-    size_t i, seen = 0;
-    if (batch.count != cursor->calls || batch.count > sizeof(seen) * CHAR_BIT) return 0;
+    size_t i, j;
+    if (batch.count != cursor->calls) return 0;
     for (i = 0; i < batch.count; ++i) {
         const mu_record_t *r = &batch.records[i];
-        size_t id, bit;
         if (r->kind != MU_RECORD_OBSERVATION || r->run_id != cursor->run_id ||
             r->request_id <= cursor->model_id || r->request_id >= request_id ||
             r->data.observation.model_request_id != cursor->model_id ||
+            !r->data.observation.action_id || r->data.observation.action_id > batch.count ||
             !status_name(r->data.observation.status) ||
             (r->data.observation.output.size && !r->data.observation.output.data)) return 0;
-        id = r->data.observation.action_id;
-        if (!id || id > batch.count) return 0;
-        bit = (size_t)1 << (id - 1);
-        if (seen & bit) return 0;
-        seen |= bit;
+        for (j = 0; j < i; ++j)
+            if (batch.records[j].request_id == r->request_id ||
+                batch.records[j].data.observation.action_id == r->data.observation.action_id) return 0;
     }
     return 1;
 }

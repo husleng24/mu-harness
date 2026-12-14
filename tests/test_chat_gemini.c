@@ -247,7 +247,12 @@ static void gemini_protocol(void)
         records[5].data.observation.action_id = 2;
         out = prepare(&adapter, state, &context); CHECK(out.decision.kind == MU_DECISION_FAILURE && f.posts == 1);
         adapter.discard(state);
-        records[5].data.observation.action_id = 1; f.replay = 1;
+        /* Distinct calls cannot share the same action request either. */
+        records[5].data.observation.action_id = 1;
+        records[5].request_id = records[4].request_id;
+        out = prepare(&adapter, state, &context); CHECK(out.decision.kind == MU_DECISION_FAILURE && f.posts == 1);
+        adapter.discard(state);
+        records[5].request_id = 7; f.replay = 1;
         out = prepare(&adapter, state, &context); CHECK(out.decision.kind == MU_DECISION_COMPLETE && f.posts == 2);
         adapter.discard(state); CHECK(adapter.close(state) == 0);
     }
