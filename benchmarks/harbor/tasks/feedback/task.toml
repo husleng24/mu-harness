@@ -1,0 +1,21 @@
+schema_version = "1.1"
+
+[task]
+name = "mu/feedback"
+description = "Check a seeded file repair using a verifier installed after the agent finishes."
+authors = []
+keywords = ["calibration"]
+
+[agent]
+timeout_sec = 90.0
+
+[verifier]
+timeout_sec = 30.0
+
+[environment]
+build_timeout_sec = 180.0
+cpus = 1
+memory_mb = 512
+storage_mb = 1024
+gpus = 0
+allow_internet = false

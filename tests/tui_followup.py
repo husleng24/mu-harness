@@ -50,7 +50,7 @@ def fifo(workspace):
         assert challenge != second
         terminal.send(b'\r')
         terminal.wait(b'REFUSED', mark)
-        visible(terminal, lambda s: 'Q2/4 paused' in s)
+        visible(terminal, lambda s: 'Q2/4 paused' in s and 'Use /new before /queue take' in s)
         assert not (workspace / 'second').exists() and not (workspace / 'third').exists()
         terminal.send(b'/new\r')
         terminal.wait(b'New empty session')
@@ -172,6 +172,25 @@ def first_launch_failure(workspace, binary):
         terminal.close()
 
 
+def handoff_launch_failure(workspace, binary):
+    terminal = Terminal(workspace, binary=binary, dimensions=(50, 100))
+    try:
+        terminal.send(b'read alpha\r')
+        completed(terminal, 1)
+        terminal.send(b'/handoff 1 2\r/new\r/permissions read\r/handoff\r/handoff send read alpha\r')
+        terminal.wait(b'Cannot initialize worker')
+        check_draft(terminal, ['/handoff send read alpha'])
+        mark = len(terminal.data)
+        terminal.send(b'\x15/handoff\r')
+        terminal.wait(b'Selected observation', mark)
+        terminal.send(b'/handoff send read alpha\r')
+        assert 'FIRST_FACT' in completed(terminal, 2)
+        terminal.send(b'/quit\r')
+        terminal.finish()
+    finally:
+        terminal.close()
+
+
 def partial_input(workspace):
     terminal = Terminal(workspace, extra=['--allow-write'], dimensions=(50, 100))
     try:
@@ -248,7 +267,11 @@ def cancellation(workspace):
         terminal.wait(b'side effects may remain')
         visible(terminal, lambda s: 'Q1/4 paused' in s)
         assert not (workspace / 'after_cancel').exists()
-        terminal.send(b'/new\r/queue take\r')
+        terminal.send(b'/queue take\r')
+        current = visible(terminal, lambda s: 'Use /new before /queue take' in s)
+        assert 'Q1/4 paused' in current and '↳ 1. write after_cancel BAD' in current
+        assert composer(current)[1] == ['/queue take']
+        terminal.send(b'\x15/new\r/queue take\r')
         check_draft(terminal, ['write after_cancel BAD'])
         assert not (workspace / 'after_cancel').exists()
         terminal.send(b'\x15/quit\r'); terminal.finish()
@@ -330,6 +353,7 @@ def main():
             fault = str(Path(sys.argv[2]).resolve(strict=True))
             launch_failure(workspace, fault)
             first_launch_failure(workspace, fault)
+            handoff_launch_failure(workspace, fault)
     print('tui_followup: FIFO, draft/partial input, approval, cancellation, failure, take and no implicit retry passed')
 
 

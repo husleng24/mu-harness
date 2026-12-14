@@ -50,14 +50,15 @@ static int content(yyjson_mut_doc *d, yyjson_mut_val *messages, const char *role
     yyjson_mut_val *m = yyjson_mut_obj(d);
     return m != NULL && text(d, m, "role", role) && add(d, m, "parts", parts) && yyjson_mut_arr_append(messages, m);
 }
-static int build_messages(gemini_t *s, mu_json_writer_t *w, const mu_model_input_t *input, yyjson_mut_val **messages)
+static int build_messages(gemini_t *s, mu_json_writer_t *w, const mu_model_input_t *input,
+                          size_t request_id, yyjson_mut_val **messages)
 {
     mu_projection_delta_t delta;
     yyjson_mut_doc *d = w->doc;
     yyjson_mut_val *parts;
     const mu_record_t *observations[MU_GEMINI_ACTIONS] = {0};
     size_t i;
-    if (!mu_projection_begin(w, &s->projection, input, s->history[s->projection.current],
+    if (!mu_projection_begin(w, &s->projection, input, request_id, s->history[s->projection.current],
                              MU_GEMINI_JSON_CAP, &delta)) return 0;
     *messages = delta.messages;
     if (delta.user)
@@ -80,6 +81,10 @@ static int build_messages(gemini_t *s, mu_json_writer_t *w, const mu_model_input
              !text(d, result, "error", r->data.observation.status == MU_ACTION_ERROR ? "error" : "denied")) ||
             !text(d, fn, "name", s->names[i]) || (*s->ids[i] && !text(d, fn, "id", s->ids[i])) ||
             !add(d, fn, "response", result) || !add(d, part, "functionResponse", fn) || !yyjson_mut_arr_append(parts, part)) return 0;
+    }
+    if (delta.steering.size) {
+        yyjson_mut_val *part = yyjson_mut_obj(d);
+        if (!part || !add(d, part, "text", span(d, delta.steering)) || !yyjson_mut_arr_append(parts, part)) return 0;
     }
     return content(d, *messages, "user", parts);
 }
@@ -246,7 +251,7 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
     const char *error = "Gemini request/history exceeds bounds or contains invalid context/schema";
     *out = (mu_model_output_t){0}; out->request_id = request->id; s->projection.prepared = 0;
     if (cancel->requested != NULL && cancel->requested(cancel->context)) return failure(s, out, "Gemini request cancelled before transmission");
-    if (!mu_json_writer_open(&w, MU_PROJECTION_WORKSPACE) || !build_messages(s, &w, input, &messages) ||
+    if (!mu_json_writer_open(&w, MU_PROJECTION_WORKSPACE) || !build_messages(s, &w, input, request->id, &messages) ||
         !build_request(s, &w, messages, tools, tool_count)) goto done;
     io = s->config->post(s->config->transport, s->request, cancel, s->wire, sizeof(s->wire), &size, &status);
     error = "Gemini transport failed (no automatic retry)";

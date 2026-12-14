@@ -1,0 +1,64 @@
+name: Harbor client integration (no inference)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [bench/cloud]
+    paths:
+      - .github/workflows/harbor-smoke.yml
+      - 'benchmarks/harbor/**'
+
+permissions:
+  contents: read
+
+jobs:
+  feedback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build separate static worker, without HTTP credentials or CLI changes
+        run: bash benchmarks/harbor/build-worker.sh
+      - name: Install Harbor on the hosted VM
+        run: |
+          python3 -m venv "$RUNNER_TEMP/harbor"
+          "$RUNNER_TEMP/harbor/bin/pip" install -q 'harbor==0.28.0'
+          echo "$RUNNER_TEMP/harbor/bin" >> "$GITHUB_PATH"
+      - name: Verify actual tool feedback and independent file checks
+        env:
+          PYTHONPATH: ${{ github.workspace }}/benchmarks/harbor
+          LITELLM_LOCAL_MODEL_COST_MAP: 'True'
+        run: |
+          for client in nop mu_agent:MuFixture mu_agent:MinimalFixture mu_agent:PiFixture; do
+            harbor run -p benchmarks/harbor/tasks/feedback -a "$client" -e docker \
+              -n 1 -k 1 --max-retries 0 --job-name "${client##*:}" --delete --quiet
+          done
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          expected = {'nop': 0, 'mu-fixture': 1, 'minimal-fixture': 1, 'pi-fixture': 1}
+          checksums = set()
+          for path in Path('jobs').glob('*/*/result.json'):
+              trial = json.loads(path.read_text())
+              if trial.get('exception_info'):
+                  raise RuntimeError(trial['exception_info']['exception_message'])
+              name = trial['agent_info']['name']
+              checksums.add(trial['task_checksum'])
+              print(name, (trial.get('agent_result') or {}).get('metadata'), trial['verifier_result'])
+              if trial['verifier_result']['rewards']['reward'] != expected.pop(name):
+                  raise RuntimeError('Independent verification failed')
+          if expected or len(checksums) != 1:
+              raise RuntimeError('Missing trials or inconsistent tasks')
+          PY
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mu-feedback-${{ github.run_attempt }}
+          path: |
+            jobs/*/*/result.json
+            jobs/*/*/exception.txt
+            jobs/*/*/verifier/reward.txt
+          retention-days: 14
+          if-no-files-found: warn

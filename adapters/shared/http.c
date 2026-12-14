@@ -8,6 +8,8 @@ typedef struct {
     size_t capacity, used;
     int oversized;
     const mu_cancel_t *cancel;
+    const mu_http_receiver_t *receiver;
+    CURL *curl;
 } transfer_t;
 static int cancelled(const mu_cancel_t *cancel)
 {
@@ -22,6 +24,11 @@ static size_t receive(char *data, size_t size, size_t count, void *context)
     if (bytes > t->capacity - t->used) { t->oversized = 1; return 0; }
     if (bytes != 0) memcpy(t->data + t->used, data, bytes);
     t->used += bytes;
+    if (bytes && t->receiver && !cancelled(t->cancel)) {
+        long status;
+        if (curl_easy_getinfo(t->curl, CURLINFO_RESPONSE_CODE, &status) == CURLE_OK && status == 200)
+            t->receiver->received(t->receiver->context, t->used);
+    }
     return bytes;
 }
 static int progress(void *context, curl_off_t a, curl_off_t b, curl_off_t c, curl_off_t d)
@@ -42,9 +49,10 @@ int mu_http_header_value(const char *value, size_t capacity)
 }
 mu_http_result_t mu_http_post(mu_http_state_t *state, const char *url,
     const char *const *lines, size_t count, const char *body,
-    const mu_cancel_t *cancel, char *response, size_t capacity, size_t *size, long *status)
+    const mu_cancel_t *cancel, char *response, size_t capacity, size_t *size, long *status,
+    const mu_http_receiver_t *receiver)
 {
-    transfer_t t = { response, capacity, 0, 0, cancel };
+    transfer_t t = {response, capacity, 0, 0, cancel, receiver, NULL};
     struct curl_slist *headers = NULL, *node;
     CURL *curl = NULL;
     CURLcode code, info;
@@ -52,7 +60,7 @@ mu_http_result_t mu_http_post(mu_http_state_t *state, const char *url,
     mu_http_result_t rc = MU_HTTP_ERROR;
     if (state == NULL) return rc;
     state->status = 0;
-    if (cancel == NULL) return rc;
+    if (cancel == NULL || (receiver && !receiver->received)) return rc;
     if (cancelled(cancel)) return MU_HTTP_CANCELLED;
     if (state->calls >= state->limit) return MU_HTTP_BUDGET;
     if (url == NULL || strncmp(url, "https://", 8) != 0 || strchr(url, '@') != NULL ||
@@ -70,6 +78,7 @@ mu_http_result_t mu_http_post(mu_http_state_t *state, const char *url,
     }
     curl = curl_easy_init();
     if (curl == NULL) goto done;
+    t.curl = curl;
 #define SET(option, value) do { if (curl_easy_setopt(curl, option, value) != CURLE_OK) goto done; } while (0)
     SET(CURLOPT_URL, url);
 #if LIBCURL_VERSION_NUM >= 0x075500
@@ -126,7 +135,7 @@ mu_http_result_t mu_http_key_post(mu_http_state_t *state, const char *url, const
     if (prefix_size > 64 || !mu_http_header_value(key, MU_HTTP_KEY_CAP)) return MU_HTTP_ERROR;
     memcpy(authorization, prefix, prefix_size);
     memcpy(authorization + prefix_size, key, strlen(key) + 1);
-    rc = mu_http_post(state, url, headers, 3, body, cancel, response, capacity, size, status);
+    rc = mu_http_post(state, url, headers, 3, body, cancel, response, capacity, size, status, NULL);
     OPENSSL_cleanse(authorization, sizeof(authorization));
     return rc;
 }

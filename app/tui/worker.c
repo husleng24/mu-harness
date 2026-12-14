@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "worker.h"
+#include "tools/shell.h"
 #include <errno.h>
 #include <pthread.h>
 #include <signal.h>
@@ -12,23 +13,50 @@ struct mu_tui_worker {
     pthread_mutex_t mutex;
     pthread_cond_t wake;
     int joined, responded, allow;
-    mu_task_options_t options;
+    const mu_task_options_t *options;
     mu_conversation_t *session;
     int owns_session;
-    char prompt[MU_CONTEXT_TASK_CAP + 1u];
+    mu_tui_channel_t *channel;
+    mu_shell_t *shell;
+    mu_shell_config_t shell_config;
+    mu_turn_input_t input;
+    mu_task_context_t instruction;
     mu_tui_snapshot_t view;
     mu_record_t records[MU_TASK_RECORDS];
     unsigned char bytes[MU_TASK_BYTES];
     size_t count, used;
+    char text[];
 };
 /* These operations on live, non-robust, correctly owned primitives cannot fail
  * recoverably. Continuing after an invariant violation would introduce races. */
 static void sync_ok(int rc) { if (rc != 0) abort(); }
 static void lock(mu_tui_worker_t *w) { sync_ok(pthread_mutex_lock(&w->mutex)); }
 static void unlock(mu_tui_worker_t *w) { sync_ok(pthread_mutex_unlock(&w->mutex)); }
-static int is_name(mu_bytes_t name, const char *text)
+/* A snapshot contains either provisional bytes or the committed decision.
+ * A slow renderer may skip intermediate frames without losing any text. */
+static void end_preview(mu_tui_snapshot_t *view, size_t committed_id)
 {
-    return name.size == strlen(text) && memcmp(name.data, text, name.size) == 0;
+    if (view->preview_id && view->preview_id != committed_id) view->interrupted = view->preview_id;
+    view->preview_id = view->preview_size = 0;
+}
+void mu_tui_stream_append(void *channel, size_t request_id, mu_bytes_t delta)
+{
+    mu_tui_worker_t *w = ((mu_tui_channel_t *)channel)->target;
+    mu_tui_snapshot_t *view;
+    if (!w) return;
+    view = &w->view;
+    lock(w);
+    if (!view->cancelled && !view->fault && view->interrupted != request_id) {
+        if (view->preview_id != request_id) end_preview(view, 0);
+        view->preview_id = request_id;
+        if (!delta.size || delta.size > sizeof(view->preview) - view->preview_size) {
+            end_preview(view, 0);
+        } else {
+            memcpy(view->preview + view->preview_size, delta.data, delta.size);
+            view->preview_size += delta.size;
+        }
+    }
+    unlock(w);
 }
 static mu_bytes_t copy_bytes(mu_tui_worker_t *w, mu_bytes_t bytes)
 {
@@ -46,7 +74,7 @@ static int append(mu_tui_worker_t *w, const mu_context_t *records)
     for (i = 0; i < records->count; ++i) {
         const mu_record_t *r = &records->records[i];
         size_t n;
-        if (r->kind == MU_RECORD_USER) n = r->data.user.size;
+        if (r->kind == MU_RECORD_USER || r->kind == MU_RECORD_STEERING) n = r->data.user.size;
         else if (r->kind == MU_RECORD_DECISION) n = r->data.decision.text.size;
         else if (r->kind == MU_RECORD_OBSERVATION) n = r->data.observation.output.size;
         else if (r->kind == MU_RECORD_ACTION) {
@@ -61,7 +89,8 @@ static int append(mu_tui_worker_t *w, const mu_context_t *records)
         mu_record_t *r = &w->records[w->count++];
         *r = records->records[i];
         switch (r->kind) {
-        case MU_RECORD_USER: r->data.user = copy_bytes(w, r->data.user); break;
+        case MU_RECORD_USER:
+        case MU_RECORD_STEERING: r->data.user = copy_bytes(w, r->data.user); break;
         case MU_RECORD_DECISION: r->data.decision.text = copy_bytes(w, r->data.decision.text); break;
         case MU_RECORD_ACTION:
             r->data.action.name = copy_bytes(w, r->data.action.name);
@@ -79,7 +108,16 @@ static int observed(void *context, const mu_context_t *records)
     if (w->view.fault || !append(w, records)) {
         if (!w->view.fault) w->view.error = "Frontend record delivery failed";
         w->view.fault = 1; rc = 1;
-    } else w->view.committed = (mu_context_t){w->records, w->count};
+    } else {
+        size_t i;
+        w->view.committed = (mu_context_t){w->records, w->count};
+        for (i = 0; i < records->count; ++i) {
+            if (records->records[i].kind == MU_RECORD_DECISION)
+                end_preview(&w->view, records->records[i].request_id);
+            if (records->records[i].kind == MU_RECORD_STEERING)
+                w->view.steered_request = records->records[i].request_id;
+        }
+    }
     unlock(w); return rc;
 }
 static int cancelled(void *context)
@@ -96,9 +134,9 @@ static mu_host_authorization_t authorize(void *context, const mu_request_t *requ
     time_t end;
     mu_host_authorization_t result;
     int rc = 0;
-    if (is_name(action->name, "read_file")) return MU_HOST_AUTH_ALLOW;
-    if (!((w->options.allow_write && (is_name(action->name, "write_file") || is_name(action->name, "edit_file"))) ||
-          (w->options.allow_exec && is_name(action->name, "run_process")))) return MU_HOST_AUTH_DENY;
+    mu_local_operation_t op = mu_local_request(action->name, w->options->scope);
+    if (op == MU_LOCAL_READ) return MU_HOST_AUTH_ALLOW;
+    if (op == MU_LOCAL_UNAVAILABLE) return MU_HOST_AUTH_DENY;
     if (action->name.size > sizeof(w->view.approval_bytes) || action->arguments.size > sizeof(w->view.approval_bytes) - action->name.size ||
         clock_gettime(CLOCK_MONOTONIC, &deadline) != 0) return MU_HOST_AUTH_ERROR;
     if (deadline.tv_sec < 0 || (uintmax_t)deadline.tv_sec > UINTMAX_MAX - 300u) return MU_HOST_AUTH_ERROR;
@@ -129,26 +167,43 @@ static mu_host_authorization_t authorize(void *context, const mu_request_t *requ
     w->view.waiting = 0;
     unlock(w); return result;
 }
+static mu_bytes_t steer(void *context, size_t request_id)
+{
+    mu_tui_worker_t *w = context;
+    const mu_tui_channel_t *channel = w->channel;
+    mu_bytes_t input;
+    (void)request_id;
+    /* This worker owns the synchronous transport between decisions. Its
+     * final attempt may have produced actions. Preserve the draft when
+     * prepare will necessarily report an exhausted HTTP budget. */
+    if (channel && channel->provider && channel->report(channel->provider).attempts >= w->options->requests)
+        return (mu_bytes_t){0};
+    /* This lock orders a concurrent offer with the Host boundary. The
+     * envelope can only be installed once and lives through the join. */
+    lock(w);
+    input = w->view.cancelled || w->view.fault ? (mu_bytes_t){0} : w->instruction.input;
+    unlock(w);
+    return input;
+}
 static void *execute(void *context)
 {
     mu_tui_worker_t *w = context;
-    mu_host_config_t config = mu_task_host_config(w->options.steps);
+    mu_host_config_t config = mu_task_host_config(w->options->steps);
     const char *error;
     mu_conversation_result_t outcome;
     mu_host_result_t result;
     const mu_host_result_t *r = &result;
     config.cancel = (mu_cancel_t){cancelled, w};
     config.observe = observed; config.observer_context = w;
+    config.steer = steer; config.steering_context = w;
     config.authorize_request = authorize; config.authorization_context = w;
-    outcome = mu_conversation_run(w->session, w->prompt, &config, &result, &error);
+    outcome = mu_conversation_run(w->session, w->input, &config, &result, &error);
+    lock(w);
     if (outcome != MU_CONVERSATION_RESULT) {
-        lock(w); w->view.error = error;
+        w->view.error = error;
         w->view.fault = outcome != MU_CONVERSATION_CANCELLED || w->view.fault;
-        w->view.done = 1; unlock(w); return NULL;
-    }
-    if (error != NULL) { lock(w); w->view.fault = 1; w->view.error = error; unlock(w); }
-    {
-        lock(w);
+    } else {
+        if (error != NULL) { w->view.fault = 1; w->view.error = error; }
         w->view.result = *r;
         w->view.result.unclosed_model = NULL; w->view.result.unclosed_tool = NULL;
         if (!append(w, &r->pending)) {
@@ -156,31 +211,29 @@ static void *execute(void *context)
         } else w->view.pending = (mu_context_t){w->records + w->view.committed.count, r->pending.count};
         w->view.result.context = w->view.committed;
         w->view.result.pending = w->view.pending;
-        unlock(w);
+        w->view.continuable = mu_conversation_ready(w->session);
     }
-    lock(w);
-    w->view.continuable = mu_conversation_ready(w->session);
+    end_preview(&w->view, 0);
     w->view.done = 1; unlock(w); return NULL;
 }
-mu_tui_worker_t *mu_tui_worker_start_session(const mu_task_options_t *options,
-    mu_conversation_t *session, size_t run_id, const char **error)
+static void *execute_shell(void *context)
 {
-    mu_tui_worker_t *w;
+    mu_tui_worker_t *w = context;
+    mu_cancel_t cancel = {cancelled, w};
+    mu_bytes_t report;
+    const char *error = mu_shell_run(&w->shell_config, w->text, &cancel, &w->shell, &report);
+    lock(w);
+    w->view.shell = report;
+    if (error) w->view.error = error;
+    w->view.done = 1;
+    unlock(w);
+    return NULL;
+}
+static mu_tui_worker_t *start(mu_tui_worker_t *w, void *(*entry)(void *), const char **error)
+{
     pthread_condattr_t attributes;
     sigset_t mask, previous;
     int rc;
-    *error = "Cannot initialize worker";
-    if (options->text == NULL || strlen(options->text) > MU_CONTEXT_TASK_CAP || run_id == 0 ||
-        !mu_conversation_ready(session)) return NULL;
-    w = calloc(1, sizeof(*w));
-    if (w == NULL) return NULL;
-    w->options = *options; w->session = session; w->view.run_id = run_id;
-    strcpy(w->prompt, options->text); w->options.text = w->prompt;
-    {
-        mu_context_t prefix = mu_conversation_context(session);
-        if (!append(w, &prefix)) { free(w); return NULL; }
-        w->view.committed = (mu_context_t){w->records, w->count};
-    }
     if (pthread_mutex_init(&w->mutex, NULL) != 0) { free(w); return NULL; }
     if (pthread_condattr_init(&attributes) != 0) goto no_condition;
     rc = pthread_condattr_setclock(&attributes, CLOCK_MONOTONIC);
@@ -192,7 +245,7 @@ mu_tui_worker_t *mu_tui_worker_start_session(const mu_task_options_t *options,
     if (sigemptyset(&mask) != 0 || sigaddset(&mask, SIGINT) != 0 || sigaddset(&mask, SIGTERM) != 0 ||
         sigaddset(&mask, SIGHUP) != 0 || sigaddset(&mask, SIGTSTP) != 0 || sigaddset(&mask, SIGWINCH) != 0) goto no_thread;
     if (pthread_sigmask(SIG_BLOCK, &mask, &previous) != 0) goto no_thread;
-    rc = pthread_create(&w->thread, NULL, execute, w);
+    rc = pthread_create(&w->thread, NULL, entry, w);
     sync_ok(pthread_sigmask(SIG_SETMASK, &previous, NULL));
     if (rc != 0) goto no_thread;
     *error = NULL; return w;
@@ -201,13 +254,54 @@ no_thread:
 no_condition:
     sync_ok(pthread_mutex_destroy(&w->mutex)); free(w); return NULL;
 }
+mu_tui_worker_t *mu_tui_worker_start_shell(const mu_tui_setup_t *setup,
+    const char *script, const char **error)
+{
+    mu_tui_worker_t *w;
+    size_t length = strlen(script);
+    *error = "Cannot start shell worker";
+    if (!setup->options.scope.exec || !length || length > MU_CONTEXT_TASK_CAP) return NULL;
+    w = calloc(1, sizeof(*w) + length + 1);
+    if (!w) return NULL;
+    w->shell_config = (mu_shell_config_t){setup->workspace, setup->options.command_timeout_ms, setup->identity};
+    strcpy(w->text, script);
+    return start(w, execute_shell, error);
+}
+mu_tui_worker_t *mu_tui_worker_start_session(mu_turn_input_t input,
+    mu_conversation_t *session, size_t run_id, mu_tui_channel_t *channel, const char **error)
+{
+    mu_tui_worker_t *w;
+    size_t text = input.text ? strlen(input.text) : 0;
+    size_t extra = input.attachment ? strlen(input.attachment) : 0;
+    *error = "Cannot initialize worker";
+    if (!text || text > MU_CONTEXT_TASK_CAP || run_id == 0 || extra > MU_CONTEXT_ATTACHMENT_CAP ||
+        (channel && (channel->target || (channel->provider && !channel->report))) ||
+        !mu_conversation_ready(session)) return NULL;
+    w = calloc(1, sizeof(*w) + text + extra + 2);
+    if (w == NULL) return NULL;
+    w->options = mu_conversation_options(session); w->session = session; w->view.run_id = run_id;
+    w->input.source = input.source; w->input.text = strcpy(w->text, input.text);
+    if (input.attachment) w->input.attachment = strcpy(w->text + text + 1, input.attachment);
+    {
+        mu_context_t prefix = mu_conversation_context(session);
+        if (!append(w, &prefix)) { free(w); return NULL; }
+        w->view.committed = (mu_context_t){w->records, w->count};
+    }
+    /* The provider outlives a turn. Only the joined worker's successor can
+     * reuse its callback address, even when request IDs restart at one. */
+    w->channel = channel;
+    if (channel) channel->target = w;
+    w = start(w, execute, error);
+    if (!w && channel) channel->target = NULL;
+    return w;
+}
 mu_tui_worker_t *mu_tui_worker_start(const mu_task_options_t *options,
     const mu_model_adapter_t *model, size_t run_id, const char **error)
 {
     mu_conversation_t *session = mu_conversation_open(options, model, error);
     mu_tui_worker_t *w;
     if (session == NULL) return NULL;
-    w = mu_tui_worker_start_session(options, session, run_id, error);
+    w = mu_tui_worker_start_session((mu_turn_input_t){.text = options->text}, session, run_id, NULL, error);
     if (w == NULL) (void)mu_conversation_close(session);
     else w->owns_session = 1;
     return w;
@@ -218,6 +312,20 @@ void mu_tui_worker_snapshot(mu_tui_worker_t *w, mu_tui_snapshot_t *out)
     out->approval.data.action.action.name.data = out->approval_bytes;
     out->approval.data.action.action.arguments.data = out->approval_bytes + out->approval.data.action.action.name.size;
     unlock(w);
+}
+const char *mu_tui_worker_steer(mu_tui_worker_t *w, size_t run_id, const char *text)
+{
+    mu_task_context_t instruction;
+    const char *error = NULL;
+    if (!mu_task_context_steer(text, &instruction)) return "Cannot encode instruction; input retained";
+    lock(w);
+    if (!w->session || w->view.run_id != run_id || w->view.done || w->view.waiting ||
+        w->view.cancelled || w->view.fault) error = "Requires a running task outside approval; input retained";
+    else if (w->instruction.input.size) error = "One instruction per Run; input retained";
+    else w->instruction = instruction;
+    unlock(w);
+    if (error) mu_task_context_close(&instruction);
+    return error;
 }
 int mu_tui_worker_respond(mu_tui_worker_t *w, size_t run_id, size_t request_id, int allow)
 {
@@ -233,6 +341,7 @@ int mu_tui_worker_respond(mu_tui_worker_t *w, size_t run_id, size_t request_id, 
 void mu_tui_worker_cancel(mu_tui_worker_t *w, int fault)
 {
     lock(w); w->view.cancelled = 1;
+    end_preview(&w->view, 0);
     if (fault) { w->view.fault = 1; w->view.error = "Terminal/frontend failed"; }
     sync_ok(pthread_cond_signal(&w->wake)); unlock(w);
 }
@@ -243,11 +352,15 @@ int mu_tui_worker_close(mu_tui_worker_t *w)
         mu_tui_worker_cancel(w, 0);
         sync_ok(pthread_join(w->thread, NULL)); w->joined = 1;
     }
+    if (mu_shell_close(w->shell)) return 1;
+    w->shell = NULL;
     if (w->owns_session && mu_conversation_close(w->session) != 0) {
         lock(w); w->view.fault = 1; w->view.continuable = 0;
         w->view.error = "Session cleanup incomplete; owner retained"; unlock(w);
         return 1;
     }
     sync_ok(pthread_cond_destroy(&w->wake)); sync_ok(pthread_mutex_destroy(&w->mutex));
+    if (w->channel) w->channel->target = NULL;
+    mu_task_context_close(&w->instruction);
     free(w); return 0;
 }

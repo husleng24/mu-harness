@@ -1,0 +1,9 @@
+--- a/benchmarks/harbor/worker.c
++++ b/benchmarks/harbor/worker.c
+@@ -129,5 +129,5 @@
+     config.host.authorize_request = sandbox_policy;
+     config.policy = mu_summary_policy(&memory);
+-    config.model_requests = 20;
++    config.model_requests = 40;
+     chat = (mu_chat_config_t){argv[2], mu_task_policy(&memory), 16384, "max", exchange, NULL};
+     model = mu_chat_model(&chat);

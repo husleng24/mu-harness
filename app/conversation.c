@@ -11,9 +11,11 @@ struct mu_conversation {
 mu_conversation_t *mu_conversation_open(const mu_task_options_t *options,
     const mu_model_adapter_t *model, const char **error)
 {
-    mu_conversation_t *s = calloc(1, sizeof(*s));
+    mu_conversation_t *s;
     mu_host_config_t config = mu_task_host_config(options->steps);
+    if (!options->allow_read) { *error = "Workspace read/send consent required"; return NULL; }
     *error = "Cannot allocate bounded session storage";
+    s = calloc(1, sizeof(*s));
     if (s == NULL) return NULL;
     s->options = *options; s->options.text = NULL;
     if (!mu_task_storage_init(&s->storage, &config.kernel) ||
@@ -22,17 +24,19 @@ mu_conversation_t *mu_conversation_open(const mu_task_options_t *options,
     }
     *error = NULL; return s;
 }
-mu_conversation_result_t mu_conversation_run(mu_conversation_t *s, const char *text,
+const mu_task_options_t *mu_conversation_options(const mu_conversation_t *s) { return &s->options; }
+mu_conversation_result_t mu_conversation_run(mu_conversation_t *s, mu_turn_input_t input,
     const mu_host_config_t *config, mu_host_result_t *result, const char **error)
 {
     mu_task_t *task = NULL;
-    mu_task_options_t options = s->options;
     mu_context_result_t opened;
     mu_result_t rc;
     *error = "Session stopped; use /new. No task was replayed";
     if (!mu_conversation_ready(s)) return MU_CONVERSATION_ERROR;
-    options.text = text;
-    opened = mu_task_open_turn(&options, config, &task, error);
+    if (input.source == MU_INPUT_HANDOFF && mu_conversation_context(s).count) {
+        s->failed = 1; *error = "Handoff requires a fresh session"; return MU_CONVERSATION_ERROR;
+    }
+    opened = mu_task_open_turn(&s->options, input, config, &task, error);
     if (opened != MU_CONTEXT_OK) {
         s->failed = 1;
         return opened == MU_CONTEXT_CANCELLED ? MU_CONVERSATION_CANCELLED : MU_CONVERSATION_ERROR;

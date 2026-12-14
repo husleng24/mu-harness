@@ -16,7 +16,7 @@
 
 typedef struct {
     const char *wire;
-    size_t posts;
+    size_t posts, request_bytes;
     int gemini, replay;
     mu_chat_config_t chat;
     mu_gemini_config_t google;
@@ -46,7 +46,8 @@ static mu_http_result_t post(void *context, const char *body, const mu_cancel_t 
         }
         mu_json_close(&json);
     }
-    ++f->posts; *size = strlen(f->wire); CHECK(*size <= capacity);
+    ++f->posts; f->request_bytes = strlen(body);
+    *size = strlen(f->wire); CHECK(*size <= capacity);
     memcpy(response, f->wire, *size); *status = 200; return MU_HTTP_OK;
 }
 static mu_model_adapter_t model(fixture_t *f)
@@ -68,8 +69,9 @@ static mu_model_output_t prepare(mu_model_adapter_t *adapter, void *state, const
     CHECK(adapter->prepare(state, &input, NULL, 0, &request, &cancel, &out) == 0 && out.request_id == request.id);
     return out;
 }
-static void expect(int gemini, const char *wire, mu_decision_kind_t expected)
+static const char *expect(int gemini, const char *wire, mu_decision_kind_t expected)
 {
+    const char *failure = NULL;
     fixture_t f = {0}; mu_record_t record = {0}; mu_context_t context = {&record, 1};
     mu_model_adapter_t adapter; mu_model_output_t out; void *state = NULL;
     f.gemini = gemini; f.wire = wire; adapter = model(&f);
@@ -81,9 +83,54 @@ static void expect(int gemini, const char *wire, mu_decision_kind_t expected)
     CHECK(out.text.size <= adapter.max_bytes);
     if (expected == MU_DECISION_FAILURE || expected == MU_DECISION_REFUSE) CHECK(out.decision.count == 0 && out.decision.actions == NULL);
     if (expected == MU_DECISION_ACTIONS) CHECK(out.decision.count > 0 && out.decision.count <= 8);
+#ifdef MU_WITH_CHAT
+    if (!gemini && expected == MU_DECISION_FAILURE) {
+        failure = mu_chat_failure_code(out.text);
+        CHECK(strcmp(failure, "unknown") != 0);
+    }
+#endif
     adapter.discard(state); CHECK(adapter.close(state) == 0);
+    return failure;
 }
 #ifdef MU_WITH_CHAT
+static void chat_request_bounds(void)
+{
+    fixture_t f = {.wire = J_REPLY("stop", J_TEXT)};
+    mu_model_adapter_t adapter = model(&f);
+    mu_record_t user = {.kind = MU_RECORD_USER, .data.user = bytes("task")};
+    mu_context_t context = {&user, 1};
+    mu_model_input_t input = {.context = &context};
+    mu_request_t request = {.kind = MU_MODEL_REQUEST, .id = 1};
+    mu_cancel_t cancel = {0};
+    mu_model_output_t out;
+    unsigned char *description = malloc(MU_CHAT_JSON_CAP);
+    mu_tool_spec_t tool = {bytes("probe"), {description, 1}, bytes("{\"type\":\"object\"}")};
+    void *state;
+    CHECK(description && adapter.open(adapter.configuration, &state) == 0);
+    memset(description, 'x', MU_CHAT_JSON_CAP);
+    /* Measure fixed overhead so a changed request envelope tests the same boundary. */
+    CHECK(!adapter.prepare(state, &input, &tool, 1, &request, &cancel, &out));
+    CHECK(out.decision.kind == MU_DECISION_COMPLETE && f.posts == 1 &&
+          f.request_bytes > 1 && f.request_bytes < MU_CHAT_JSON_CAP);
+    adapter.discard(state);
+    tool.description.size += MU_CHAT_JSON_CAP - f.request_bytes;
+    CHECK(!adapter.prepare(state, &input, &tool, 1, &request, &cancel, &out));
+    CHECK(out.decision.kind == MU_DECISION_COMPLETE && f.posts == 2 && f.request_bytes == MU_CHAT_JSON_CAP);
+    adapter.discard(state);
+    ++tool.description.size;
+    CHECK(!adapter.prepare(state, &input, &tool, 1, &request, &cancel, &out));
+    CHECK(out.decision.kind == MU_DECISION_FAILURE && f.posts == 2 &&
+          !strcmp(mu_chat_failure_code(out.text), "request_capacity"));
+    adapter.discard(state);
+    tool.description.size = 1;
+    tool.parameters_schema = bytes("[]");
+    CHECK(!adapter.prepare(state, &input, &tool, 1, &request, &cancel, &out));
+    CHECK(out.decision.kind == MU_DECISION_FAILURE && f.posts == 2 && !strcmp(mu_chat_failure_code(out.text), "request"));
+    adapter.discard(state);
+    CHECK(!adapter.close(state));
+    free(description);
+}
+
 static void chat_protocol(void)
 {
     {
@@ -126,6 +173,14 @@ static void chat_protocol(void)
     };
     size_t i;
     for (i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) expect(0, bad[i], MU_DECISION_FAILURE);
+    CHECK(strcmp(mu_chat_failure_code(bytes("private")), "unknown") == 0);
+    CHECK(strcmp(expect(0, J_REPLY("length", J_ACTIONS(J_CALL)), MU_DECISION_FAILURE), "length") == 0);
+    CHECK(strcmp(expect(0, J_REPLY("tool_calls", J_ACTIONS(J_CALL "," J_CALL)), MU_DECISION_FAILURE), "duplicate_id") == 0);
+    CHECK(strcmp(expect(0, J_REPLY("stop", "{\"role\":\"assistant\",\"function_call\":{}}"),
+                        MU_DECISION_FAILURE), "unsupported_field") == 0);
+    CHECK(strcmp(expect(0, J_REPLY("tool_calls", J_ACTIONS("{\"id\":\"c\",\"type\":\"function\","
+                        "\"function\":{\"name\":\"read_file\",\"arguments\":\"[]\"}}")),
+                        MU_DECISION_FAILURE), "arguments") == 0);
     expect(0, J_REPLY("stop", J_TEXT), MU_DECISION_COMPLETE);
     expect(0, J_REPLY("tool_calls", J_ACTIONS(J_CALL)), MU_DECISION_ACTIONS);
     expect(0, J_REPLY("tool_calls", J_ACTIONS("{\"id\":\"c\",\"index\":0,\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{}\"}}")), MU_DECISION_ACTIONS);
@@ -192,7 +247,12 @@ static void gemini_protocol(void)
         records[5].data.observation.action_id = 2;
         out = prepare(&adapter, state, &context); CHECK(out.decision.kind == MU_DECISION_FAILURE && f.posts == 1);
         adapter.discard(state);
-        records[5].data.observation.action_id = 1; f.replay = 1;
+        /* Distinct calls cannot share the same action request either. */
+        records[5].data.observation.action_id = 1;
+        records[5].request_id = records[4].request_id;
+        out = prepare(&adapter, state, &context); CHECK(out.decision.kind == MU_DECISION_FAILURE && f.posts == 1);
+        adapter.discard(state);
+        records[5].request_id = 7; f.replay = 1;
         out = prepare(&adapter, state, &context); CHECK(out.decision.kind == MU_DECISION_COMPLETE && f.posts == 2);
         adapter.discard(state); CHECK(adapter.close(state) == 0);
     }
@@ -207,12 +267,15 @@ static void capacities(int gemini)
     CHECK(wire != NULL);
     for (i = MU_CHAT_OUTPUT_CAP; i <= MU_CHAT_OUTPUT_CAP + 1u; ++i) {
         memcpy(wire, prefix, offset); memset(wire + offset, 'x', i); strcpy(wire + offset + i, gemini ? "\"}]}}]}" : "\"}}]}");
-        expect(gemini, wire, i == MU_CHAT_OUTPUT_CAP ? MU_DECISION_COMPLETE : MU_DECISION_FAILURE);
+        const char *code = expect(gemini, wire, i == MU_CHAT_OUTPUT_CAP ? MU_DECISION_COMPLETE : MU_DECISION_FAILURE);
+        if (!gemini && i > MU_CHAT_OUTPUT_CAP) CHECK(strcmp(code, "output_capacity") == 0);
     }
     prefix = gemini ? "{\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"done\",\"thoughtSignature\":\"" :
         "{\"id\":\"r\",\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"done\",\"reasoning_content\":\"";
     offset = strlen(prefix); memcpy(wire, prefix, offset); memset(wire + offset, 'x', MU_CHAT_JSON_CAP);
-    strcpy(wire + offset + MU_CHAT_JSON_CAP, gemini ? "\"}]}}]}" : "\"}}]}"); expect(gemini, wire, MU_DECISION_FAILURE);
+    strcpy(wire + offset + MU_CHAT_JSON_CAP, gemini ? "\"}]}}]}" : "\"}}]}");
+    const char *failure = expect(gemini, wire, MU_DECISION_FAILURE);
+    if (!gemini) CHECK(strcmp(failure, "history") == 0);
     for (i = 8; i <= 9; ++i) {
         size_t j, used;
         strcpy(wire, gemini ? "{\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"role\":\"model\",\"parts\":[" :
@@ -223,7 +286,8 @@ static void capacities(int gemini)
                 snprintf(wire + used, 512, "%s{\"id\":\"id_%zu\",\"type\":\"function\",\"function\":{\"name\":\"tool\",\"arguments\":\"{}\"}}", j ? "," : "", j);
             CHECK(n > 0 && n < 512); used += (size_t)n;
         }
-        strcpy(wire + used, "]}}]}"); expect(gemini, wire, i == 8 ? MU_DECISION_ACTIONS : MU_DECISION_FAILURE);
+        strcpy(wire + used, "]}}]}"); failure = expect(gemini, wire, i == 8 ? MU_DECISION_ACTIONS : MU_DECISION_FAILURE);
+        if (!gemini && i == 9) CHECK(strcmp(failure, "action_limit") == 0);
     }
     free(wire);
 }
@@ -254,7 +318,7 @@ static void json_boundaries(void)
 int main(void)
 {
 #ifdef MU_WITH_CHAT
-    chat_protocol(); capacities(0);
+    chat_protocol(); chat_request_bounds(); capacities(0);
 #endif
 #ifdef MU_WITH_GEMINI
     gemini_protocol(); capacities(1);

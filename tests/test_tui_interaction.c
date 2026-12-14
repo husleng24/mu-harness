@@ -65,6 +65,39 @@ static void editing(void)
     key(&e, MU_KEY_UP); key(&e, MU_KEY_DOWN); control(&e, 11); control(&e, 23);
     CHECK(e.length == 0 && e.bytes == 0 && e.cursor == 0);
 }
+static void combining(void)
+{
+    mu_tui_editor_t e = {0}, saved;
+    char encoded[MU_CONTEXT_TASK_CAP + 1u];
+    const char text[] = "a\xcc\x88\xcc\x81\xe3\x81\x8b\xe3\x82\x99\nx\nyyy";
+    CHECK(mu_tui_editor_set(&e, text) && e.length == 11 && e.bytes == sizeof(text) - 1);
+    CHECK(mu_tui_editor_utf8(&e, encoded) && !strcmp(encoded, text));
+    key(&e, MU_KEY_UP); CHECK(e.cursor == 7);
+    key(&e, MU_KEY_UP); CHECK(e.cursor == 5);
+    key(&e, MU_KEY_LEFT); CHECK(e.cursor == 3);
+    key(&e, MU_KEY_LEFT); CHECK(e.cursor == 0);
+    key(&e, MU_KEY_RIGHT); CHECK(e.cursor == 3);
+    key(&e, MU_KEY_DOWN); CHECK(e.cursor == 7);
+    key(&e, MU_KEY_UP); CHECK(e.cursor == 3);
+    control(&e, L'\n');
+    CHECK(e.cursor == 4 && e.text[4] == L'\u304b');
+    key(&e, MU_KEY_BACKSPACE); key(&e, MU_KEY_DELETE);
+    CHECK(e.cursor == 3 && e.text[3] == L'\n' && e.bytes == sizeof(text) - 7);
+    key(&e, MU_KEY_BACKSPACE); CHECK(e.cursor == 0 && e.bytes == 6);
+    CHECK(!mu_tui_editor_insert(&e, L"\u0301", 1));
+    CHECK(mu_tui_editor_set(&e, "a b"));
+    control(&e, L'\u0301'); control(&e, 23);
+    CHECK(e.cursor == 2 && !wcscmp(e.text, L"a "));
+    saved = e;
+    CHECK(!mu_tui_editor_insert(&e, L"\u0301", 1));
+    CHECK(!mu_tui_editor_insert(&e, L"b\t\u0301", 3));
+    CHECK(!mu_tui_editor_insert(&e, L"b\n\u0301", 3));
+    CHECK(!mu_tui_editor_insert(&e, L"b\u200d", 2));
+    CHECK(!mu_tui_editor_insert(&e, L"b\u202e", 2));
+    CHECK(!mu_tui_editor_insert(&e, L"b\ufe0f", 2));
+    CHECK(!mu_tui_editor_insert(&e, L"b\u034f", 2));
+    CHECK(!memcmp(&e, &saved, sizeof(e)));
+}
 static void editing_sequences(void)
 {
     static const mu_tui_input_t keys[] = {
@@ -74,7 +107,8 @@ static void editing_sequences(void)
         {MU_KEY_HOME, 0}, {MU_KEY_END, 0}, {MU_KEY_START, 0}, {MU_KEY_FINISH, 0},
         {MU_KEY_WORD_LEFT, 0}, {MU_KEY_WORD_RIGHT, 0}, {MU_KEY_BACKSPACE, 0},
         {MU_KEY_DELETE, 0}, {MU_KEY_TEXT, 23}, {MU_KEY_TEXT, 11},
-        {MU_KEY_TEXT, L'\x200b'}, {MU_KEY_ENTER, 0}, {MU_KEY_PASTE_BEGIN, 0}
+        {MU_KEY_TEXT, L'\x200b'}, {MU_KEY_ENTER, 0}, {MU_KEY_PASTE_BEGIN, 0},
+        {MU_KEY_TEXT, L'\u0301'}, {MU_KEY_TEXT, L'\u3099'}
     };
     mu_tui_editor_t e = {0}, saved;
     uint32_t state = 9317;
@@ -85,6 +119,7 @@ static void editing_sequences(void)
         memcpy(&saved, &e, sizeof(e));
         if (!mu_tui_editor_key(&e, keys[state % (sizeof(keys) / sizeof(keys[0]))])) CHECK(memcmp(&e, &saved, sizeof(e)) == 0);
         CHECK(e.cursor <= e.length && e.length <= MU_CONTEXT_TASK_CAP && e.bytes <= MU_CONTEXT_TASK_CAP);
+        CHECK(e.text[e.cursor] != L'\u0301' && e.text[e.cursor] != L'\u3099');
         CHECK(e.length == wcslen(e.text) && mu_tui_editor_utf8(&e, encoded) && e.bytes == strlen(encoded));
     }
 }
@@ -125,7 +160,7 @@ static void recall(void)
 static size_t present(wchar_t *out, size_t cap, const mu_record_t *r, mu_tui_tool_view_t mode)
 {
     size_t used = 0;
-    CHECK(mu_tui_tool_present(out, cap, &used, r, mode, 0));
+    CHECK(mu_tui_tool_present(out, cap, &used, r, mode, MU_TUI_COMMITTED));
     CHECK(wcslen(out) == used && wcschr(out, L'\033') == NULL);
     return used;
 }
@@ -151,8 +186,8 @@ static void presentation(void)
     CHECK(present(short_output, n + 1, &r, MU_TUI_TOOLS_FULL) == n);
     CHECK(wcscmp(short_output, out) == 0);
     short_output[n] = L'!'; used = 0;
-    CHECK(!mu_tui_tool_present(short_output, n, &used, &r, MU_TUI_TOOLS_FULL, 0) && short_output[n] == L'!');
-    used = 0; CHECK(!mu_tui_tool_present(NULL, 0, &used, &r, MU_TUI_TOOLS_FULL, 0));
+    CHECK(!mu_tui_tool_present(short_output, n, &used, &r, MU_TUI_TOOLS_FULL, MU_TUI_COMMITTED) && short_output[n] == L'!');
+    used = 0; CHECK(!mu_tui_tool_present(NULL, 0, &used, &r, MU_TUI_TOOLS_FULL, MU_TUI_COMMITTED));
     present(out, 8192, &r, MU_TUI_TOOLS_RAW);
     CHECK(wcsstr(out, L"LAST_FACT\\n\\u001b") && !wcsstr(out, L"display folded"));
     r.data.observation.output = bytes(process);
@@ -167,7 +202,7 @@ static void presentation(void)
     CHECK(fail_allocation == 0 && wcsstr(out, L"raw payload") && wcsstr(out, L"\"future_fact\":false"));
     CHECK(!wcsstr(out, L"display folded"));
     fail_allocation = 2; used = 0;
-    CHECK(!mu_tui_tool_present(out, 8192, &used, &r, MU_TUI_TOOLS_FULL, 0) && fail_allocation == 0);
+    CHECK(!mu_tui_tool_present(out, 8192, &used, &r, MU_TUI_TOOLS_FULL, MU_TUI_COMMITTED) && fail_allocation == 0);
     r.data.observation.output = bytes("{\"started\":true,\"exit_code\":0,\"signal\":0,\"launch_errno\":0,\"timed_out\":true,"
         "\"cancelled\":true,\"output_incomplete\":true,\"stdout_truncated\":true,\"stderr_truncated\":true,"
         "\"encoding\":\"escaped-bytes\",\"stdout\":\"\\\\x1b[31m\",\"stderr\":\"FAIL\",\"error\":\"cleanup\"}");
@@ -175,6 +210,25 @@ static void presentation(void)
     CHECK(wcsstr(out, L"ERROR   exit 0   signal 0") == out && wcsstr(out, L"timed out") && wcsstr(out, L"cancelled"));
     CHECK(wcsstr(out, L"output incomplete") && wcsstr(out, L"stdout truncated") && wcsstr(out, L"stderr truncated"));
     CHECK(wcsstr(out, L"cleanup") && wcsstr(out, L"  | \\x1b[31m\n") && wcsstr(out, L"  | FAIL\n"));
+    r.data.observation.output = bytes("{\"started\":true,\"exit_code\":3,\"signal\":0,\"launch_errno\":0,\"timed_out\":false,"
+        "\"cancelled\":false,\"output_incomplete\":false,\"stdout_truncated\":false,\"stderr_truncated\":true,"
+        "\"encoding\":\"escaped-bytes\",\"stdout\":\"\",\"stderr\":{\"head\":\"begin\",\"omitted_bytes\":90,\"tail\":\"end\"},"
+        "\"error\":\"process_exit\"}");
+    present(out, 8192, &r, MU_TUI_TOOLS_COMPACT);
+    CHECK(wcsstr(out, L"exit 3") && wcsstr(out, L"stderr truncated") && wcsstr(out, L"90 bytes omitted"));
+    CHECK(wcsstr(out, L"  | begin\n") && wcsstr(out, L"  | end\n") && !wcsstr(out, L"display folded"));
+    present(out, 8192, &r, MU_TUI_TOOLS_FULL);
+    CHECK(wcsstr(out, L"\"omitted_bytes\":90") && wcsstr(out, L"\"tail\":\"end\""));
+    {
+        char log[2048];
+        int length = snprintf(log, sizeof(log), "{\"started\":true,\"exit_code\":2,\"signal\":0,\"launch_errno\":0,"
+            "\"timed_out\":false,\"cancelled\":false,\"output_incomplete\":false,\"stdout_truncated\":false,"
+            "\"stderr_truncated\":true,\"encoding\":\"escaped-bytes\",\"stdout\":\"\","
+            "\"stderr\":{\"head\":\"\",\"omitted_bytes\":500,\"tail\":\"%01000dFINAL_ERROR\"},\"error\":\"process_exit\"}", 0);
+        CHECK(length > 0 && (size_t)length < sizeof(log));
+        r.data.observation.output = bytes(log); present(out, 8192, &r, MU_TUI_TOOLS_COMPACT);
+        CHECK(wcsstr(out, L"500 bytes omitted") && wcsstr(out, L"display folded") && wcsstr(out, L"FINAL_ERROR"));
+    }
     r.data.observation.output = bytes("{\"applied\":true,\"durability_confirmed\":true,\"cleanup_pending\":false,"
         "\"error\":\"none\",\"cleanup_error\":\"none\",\"change\":{\"path\":\"file\",\"before_bytes\":99,\"after_bytes\":100,"
         "\"preview_truncated\":true,\"before_preview\":\"BEFORE\",\"after_preview\":\"AFTER\"}}");
@@ -183,19 +237,59 @@ static void presentation(void)
     CHECK(wcsstr(out, L"Preview truncated") && wcsstr(out, L"display folded") && !wcsstr(out, L"AFTER"));
     present(out, 8192, &r, MU_TUI_TOOLS_FULL);
     CHECK(wcsstr(out, L"BEFORE") && wcsstr(out, L"AFTER"));
+    CHECK(wcsstr(out, L"Preview diff (truncated)") && wcsstr(out, L"- BEFORE\n") && wcsstr(out, L"+ AFTER\n"));
+    r.data.observation.output = bytes("{\"applied\":true,\"durability_confirmed\":false,\"cleanup_pending\":false,"
+        "\"error\":\"directory_sync\",\"cleanup_error\":\"none\",\"change\":{\"path\":\"file\",\"before_bytes\":12,\"after_bytes\":12,"
+        "\"preview_truncated\":false,\"before_preview\":\"a\\nx\\n共同\\nz\",\"after_preview\":\"a\\ny\\n共同\\nz\"}}");
+    present(out, 8192, &r, MU_TUI_TOOLS_FULL);
+    CHECK(wcsstr(out, L"directory_sync") && wcsstr(out, L"\"durability_confirmed\":false"));
+    CHECK(wcsstr(out, L"  a\n- x\n+ y\n  共同\n  z\n") && wcsstr(out, L"No final LF"));
+    n = wcslen(out);
+    CHECK(present(short_output, n + 1, &r, MU_TUI_TOOLS_FULL) == n && !wcscmp(out, short_output));
+    used = 0; short_output[n] = L'!';
+    CHECK(!mu_tui_tool_present(short_output, n, &used, &r, MU_TUI_TOOLS_FULL, MU_TUI_COMMITTED));
+    CHECK(short_output[n] == L'!');
+    used = 0;
+    CHECK(mu_tui_tool_present(out, 8192, &used, &r, MU_TUI_TOOLS_FULL, MU_TUI_DIAGNOSTIC));
+    CHECK(wcsstr(out, L"  | 共同\n") && wcsstr(out, L"directory_sync") && !wcsstr(out, L"Preview diff"));
+    present(out, 8192, &r, MU_TUI_TOOLS_RAW);
+    CHECK(!wcsstr(out, L"Preview diff") && wcsstr(out, L"a\\nx\\n共同\\nz"));
+    r.data.observation.output = bytes("{\"applied\":true,\"change\":{\"path\":\"file\",\"before_bytes\":9000,\"after_bytes\":9001,"
+        "\"preview_truncated\":true,\"before_preview\":\"x\\u001b[2J\",\"after_preview\":\"x\\u001b[2J\"}}");
+    present(out, 8192, &r, MU_TUI_TOOLS_FULL);
+    CHECK(wcsstr(out, L"No difference in stored previews") && wcsstr(out, L"\\x1b[2J") && !wcschr(out, L'\033'));
+    r.data.observation.output = bytes("{\"applied\":true,\"change\":{\"path\":\"file\",\"before_bytes\":1,\"after_bytes\":9001,"
+        "\"preview_truncated\":true,\"before_preview\":\"x\",\"after_preview\":\"y\"}}");
+    present(out, 8192, &r, MU_TUI_TOOLS_FULL);
+    CHECK(wcsstr(out, L"- x\n\\ No final LF\n+ y\n\\ Preview ends here\n"));
     r.data.observation.output = bytes(mutation);
     present(out, 8192, &r, MU_TUI_TOOLS_COMPACT);
     CHECK(wcsstr(out, L"\"applied\":null") && wcsstr(out, L"\"durability_confirmed\":false"));
     CHECK(wcsstr(out, L"\"cleanup_pending\":true") && wcsstr(out, L"\"cleanup_error\":\"unlink\""));
     CHECK(wcsstr(out, L"\"preview_truncated\":true") && wcsstr(out, L"  | BEFORE\n") && wcsstr(out, L"  | AFTER\n"));
+    present(out, 8192, &r, MU_TUI_TOOLS_FULL);
+    CHECK(!wcsstr(out, L"Preview diff") && wcsstr(out, L"\"applied\":null"));
     r.data.observation.output = bytes("{broken\033[31m");
     present(out, 8192, &r, MU_TUI_TOOLS_FULL); CHECK(wcsstr(out, L"raw payload") && wcsstr(out, L"\\x1b"));
     r.data.observation.output = bytes("{\"content\":\"one\",\"content\":\"two\"}");
     present(out, 8192, &r, MU_TUI_TOOLS_FULL); CHECK(wcsstr(out, L"raw payload") && wcsstr(out, L"one") && wcsstr(out, L"two"));
+    r.data.observation.output = bytes("{\"matches\":[{\"path\":\"SAVE_ME\",\"type\":\"file\"}],\"complete\":false,\"scanned\":2,"
+        "\"skipped\":0,\"excluded\":0,\"entry_limit\":false,\"depth_limit\":false,\"byte_limit\":true,"
+        "\"truncated\":false,\"first_gap\":{\"path\":\"next\",\"reason\":\"byte_limit\"}}");
+    present(out, 8192, &r, MU_TUI_TOOLS_COMPACT);
+    CHECK(wcsstr(out, L"partial") && wcsstr(out, L"byte_limit") && wcsstr(out, L"next"));
+    CHECK(wcsstr(out, L"Matches folded") && !wcsstr(out, L"SAVE_ME"));
+    present(out, 8192, &r, MU_TUI_TOOLS_FULL);
+    CHECK(wcsstr(out, L"SAVE_ME") && wcsstr(out, L"next") && !wcsstr(out, L"Matches folded"));
+    r.data.observation.output = bytes("{\"matches\":[{\"path\":\"bad\",\"type\":\"file\",\"error\":\"IO_FAILURE\"}],"
+        "\"complete\":false,\"scanned\":2,\"skipped\":0,\"excluded\":0,\"entry_limit\":false,\"depth_limit\":false,"
+        "\"byte_limit\":true,\"truncated\":false,\"first_gap\":{\"path\":\"next\",\"reason\":\"byte_limit\"}}");
+    present(out, 8192, &r, MU_TUI_TOOLS_COMPACT);
+    CHECK(wcsstr(out, L"IO_FAILURE") && !wcsstr(out, L"Matches folded"));
     r.data.observation.output = (mu_bytes_t){NULL, 0};
     present(out, 8192, &r, MU_TUI_TOOLS_COMPACT); CHECK(wcsstr(out, L"(empty)"));
     r.data.observation.output = (mu_bytes_t){(const unsigned char *)"x", MU_TASK_BYTES + 1u};
-    used = 0; CHECK(!mu_tui_tool_present(out, 8192, &used, &r, MU_TUI_TOOLS_FULL, 0) && used == 0);
+    used = 0; CHECK(!mu_tui_tool_present(out, 8192, &used, &r, MU_TUI_TOOLS_FULL, MU_TUI_COMMITTED) && used == 0);
     r.kind = MU_RECORD_ACTION; r.data.action.id = 3; r.data.action.name = bytes("edit_file"); r.data.action.arguments = bytes(mutation);
     present(out, 8192, &r, MU_TUI_TOOLS_RAW); CHECK(wcsstr(out, L"[proposed turn=7 model=2 action=3] edit_file"));
 }
@@ -284,6 +378,18 @@ static void page_projection(void)
     first = wcsstr(page->body, L"untrusted\\x1b[35m");
     CHECK(first && wcsstr(first + 1, L"untrusted\\x1b[35m") == page->body + page->marks[2].offset);
     CHECK(!strstr(page->status, "APPROVAL") && !strstr(page->footer, "denies"));
+    records[2].data.decision.text = bytes("## 核对\n- 文件\n```diff\n- old\n+ new\n# inside\033[2J\n```\n# Outside");
+    CHECK(mu_tui_page_build(page, &view) && page->count == 3 && !wcschr(page->body, L'\033'));
+    CHECK(wcsstr(page->body, L"━━ 核对\n• 文件\n┌─ diff\n│ - old\n│ + new\n│ # inside\\x1b[2J\n└─\n━ Outside"));
+    view.tools = MU_TUI_TOOLS_RAW;
+    CHECK(mu_tui_page_build(page, &view) && wcsstr(page->body, L"## 核对\n- 文件\n```diff\n- old\n+ new\n"));
+    view.tools = MU_TUI_TOOLS_COMPACT;
+    records[2].data.decision.text = bytes("```inline```\r\n# Before\r\n```c\r\n- x\r\n```\r\n# After");
+    CHECK(mu_tui_page_build(page, &view) && wcsstr(page->body, L"```inline```\n━ Before\n┌─ c\n│ - x\n└─\n━ After"));
+    view.tools = MU_TUI_TOOLS_RAW;
+    CHECK(mu_tui_page_build(page, &view) && wcsstr(page->body, L"```inline```\\x0d\n# Before\\x0d\n"));
+    view.tools = MU_TUI_TOOLS_COMPACT;
+    records[2].data.decision.text = bytes(payload);
     setup.demo = 1;
     CHECK(mu_tui_page_build(page, &view) && wcsstr(page->body, L"Demo echo folded"));
     view.tools = MU_TUI_TOOLS_RAW;
@@ -305,12 +411,24 @@ static void page_projection(void)
     fail_allocation = 1;
     CHECK(!mu_tui_page_build(page, &view) && fail_allocation == 0);
     CHECK(mu_tui_page_build(page, &view));
+    /* A cancelled next turn may have copied the earlier prefix without
+     * producing a new Host result. The snapshot is the display authority. */
+    records[0].run_id = 2;
+    records[1] = records[3];
+    records[2].kind = MU_RECORD_OBSERVATION; records[2].request_id = 2; records[2].run_id = 2;
+    records[2].data.observation.model_request_id = 1; records[2].data.observation.action_id = 1;
+    records[2].data.observation.status = MU_ACTION_OK;
+    records[2].data.observation.output = bytes("{\"applied\":true,\"durability_confirmed\":true,"
+        "\"cleanup_pending\":false,\"change\":{\"path\":\"earlier\"}}");
+    snapshot.committed.count = 3; snapshot.waiting = 0; snapshot.done = snapshot.cancelled = 1;
+    view.activity = 1; view.challenge = NULL;
+    CHECK(mu_tui_page_build(page, &view) && wcsstr(page->body, L"turn=2 observed") && wcsstr(page->body, L"earlier"));
     free(page);
 }
 int main(void)
 {
     CHECK(setlocale(LC_ALL, "C.UTF-8") != NULL);
-    editing(); editing_sequences(); recall(); presentation(); presentation_capacity(); page_projection(); token_counts();
+    editing(); combining(); editing_sequences(); recall(); presentation(); presentation_capacity(); page_projection(); token_counts();
     puts("tui_interaction: navigation, bounded recall, lossless tool metadata and safe reversible display passed");
     return 0;
 }

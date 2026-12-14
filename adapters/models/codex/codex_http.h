@@ -25,4 +25,8 @@ typedef struct {
  */
 mu_http_result_t mu_codex_post(void *context, const char *body, const mu_cancel_t *cancel,
                                   char *response, size_t capacity, size_t *size, long *status);
+/** Same request and ownership as mu_codex_post with optional HTTP 200
+ * prefix delivery to a synchronous protocol observer during this call. */
+mu_http_result_t mu_codex_post_stream(void *context, const char *body, const mu_cancel_t *cancel,
+    char *response, size_t capacity, size_t *size, long *status, const mu_http_receiver_t *receiver);
 #endif

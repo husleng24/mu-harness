@@ -37,4 +37,13 @@ typedef struct {
  * commit/discard; commit only publishes prepared history, with no allocation/I/O.
  */
 mu_model_adapter_t mu_chat_model(mu_chat_config_t *configuration);
+/** Classify a Chat FAILURE without retaining or exporting its text.
+ * "request_capacity" means the encoded request exceeded MU_CHAT_JSON_CAP
+ * before post. "request" covers construction errors without a measured size.
+ * @param[in] diagnostic Borrowed decision text, valid for the call only.
+ * @return Static ASCII category, or "unknown" for an unrecognized diagnostic.
+ * Only the adapter's fixed messages are recognized. The category is diagnostic
+ * evidence only and must never determine acceptance, authorization or retries.
+ */
+const char *mu_chat_failure_code(mu_bytes_t diagnostic);
 #endif

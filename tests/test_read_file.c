@@ -30,6 +30,23 @@ static void save(const char *path, const void *data, size_t size)
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
     CHECK(fd >= 0 && write(fd, data, size) == (ssize_t)size && close(fd) == 0);
 }
+static void read_failure(mu_tool_output_t out, const char *code, const char *hint)
+{
+    mu_json_t json = {0};
+    yyjson_val *root;
+    const char *message;
+    CHECK(out.status == MU_ACTION_ERROR);
+    CHECK(mu_json_read(&json, out.output.data, out.output.size, MU_READ_OUTPUT_CAP));
+    root = yyjson_doc_get_root(json.doc);
+    CHECK(mu_json_object(root) && yyjson_equals_str(yyjson_obj_get(root, "code"), code));
+    CHECK(yyjson_equals_str(yyjson_obj_get(root, "cleanup_error"), "none"));
+    CHECK(!yyjson_obj_get(root, "content") && !yyjson_obj_get(root, "path"));
+    message = mu_json_string(yyjson_obj_get(root, "error"));
+    CHECK(message && strstr(message, hint));
+    if (!strcmp(code, "read_offset")) CHECK(yyjson_get_uint(yyjson_obj_get(root, "size_bytes")) == 6);
+    else CHECK(!yyjson_obj_get(root, "size_bytes"));
+    mu_json_close(&json);
+}
 int main(void)
 {
     char root[] = "/tmp/mu-read-test-XXXXXX", file[256], other[256], nested[256];
@@ -78,11 +95,16 @@ int main(void)
     CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_doc_get_root(json.doc), "content"), ""));
     CHECK(yyjson_is_false(yyjson_obj_get(yyjson_doc_get_root(json.doc), "more")));
     mu_json_close(&json);
-    CHECK(execute(&tool, state, "{\"path\":\"f\",\"offset\":7,\"length\":3}", 0).status == MU_ACTION_ERROR);
-    CHECK(execute(&tool, state, "{\"path\":\"f\",\"offset\":0,\"length\":3}", 1).status == MU_ACTION_ERROR);
+    read_failure(execute(&tool, state, "{\"path\":\"f\",\"offset\":7,\"length\":3}", 0),
+                 "read_offset", "offset");
+    read_failure(execute(&tool, state, "{\"path\":\"f\",\"offset\":0,\"length\":3}", 1),
+                 "read_cancelled", "cancelled");
+    read_failure(execute(&tool, state, "{\"path\":\"absent\",\"offset\":0,\"length\":3}", 0),
+                 "read_open", "regular");
     CHECK(snprintf(other, sizeof(other), "%s/link", root) > 0);
     CHECK(symlink(file, other) == 0);
-    CHECK(execute(&tool, state, "{\"path\":\"link\",\"offset\":0,\"length\":3}", 0).status == MU_ACTION_ERROR);
+    read_failure(execute(&tool, state, "{\"path\":\"link\",\"offset\":0,\"length\":3}", 0),
+                 "read_open", "regular");
     CHECK(unlink(other) == 0 && link(file, other) == 0);
     CHECK(execute(&tool, state, "{\"path\":\"f\",\"offset\":0,\"length\":3}", 0).status == MU_ACTION_ERROR);
     CHECK(unlink(other) == 0 && mkfifo(other, 0600) == 0);
@@ -101,9 +123,14 @@ int main(void)
     CHECK(tool.open(other, &bad) != 0 && bad == NULL);
     CHECK(unlink(other) == 0);
     save(file, "a\0b", 3);
-    CHECK(execute(&tool, state, "{\"path\":\"f\",\"offset\":0,\"length\":3}", 0).status == MU_ACTION_ERROR);
+    read_failure(execute(&tool, state, "{\"path\":\"f\",\"offset\":0,\"length\":3}", 0),
+                 "read_nul", "NUL");
+    CHECK(execute(&tool, state, "{\"path\":\"f\",\"offset\":0,\"length\":1}", 0).status == MU_ACTION_OK);
     save(file, "\xc3\xa9", 2);
-    CHECK(execute(&tool, state, "{\"path\":\"f\",\"offset\":0,\"length\":1}", 0).status == MU_ACTION_ERROR);
+    read_failure(execute(&tool, state, "{\"path\":\"f\",\"offset\":0,\"length\":1}", 0),
+                 "read_utf8", "UTF-8");
+    read_failure(execute(&tool, state, "{\"path\":\"f\",\"offset\":1,\"length\":1}", 0),
+                 "read_utf8", "UTF-8");
     CHECK(execute(&tool, state, "{\"path\":\"f\",\"offset\":0,\"length\":2}", 0).status == MU_ACTION_OK);
     CHECK(snprintf(nested, sizeof(nested), "%s/sub", root) > 0 && mkdir(nested, 0700) == 0);
     CHECK(snprintf(other, sizeof(other), "%s/sub/quote", root) > 0);

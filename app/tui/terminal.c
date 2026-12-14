@@ -1,5 +1,6 @@
 #define _XOPEN_SOURCE 700
 #include "terminal.h"
+#include "tools/workspace.h"
 #include "shared/posix_output.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -17,8 +18,9 @@
 #define MAX_ROWS 256u
 #define MAX_COLS 512u
 #define MAX_CELLS 32768u
-/* Each row needs position (10), at most one SGR (7), reset (4) and EL (3). */
-#define FRAME_BYTES (MAX_CELLS * 4u + MAX_ROWS * 32u + 64u)
+/* Each row needs position (10), at most one SGR (7), reset (4) and EL (3).
+ * Only the editor may carry additional zero-column bytes. */
+#define FRAME_BYTES (MAX_CELLS * 4u + MAX_ROWS * 32u + 64u + MU_CONTEXT_TASK_CAP)
 #define GUTTER 3
 typedef struct { mu_view_role_t role; int end; } emphasis_t;
 struct mu_terminal {
@@ -28,6 +30,7 @@ struct mu_terminal {
     mu_tui_decoder_t input;
     uint64_t partial_since;
     wchar_t previous[MAX_CELLS], cells[MAX_CELLS];
+    size_t marked_line[MAX_ROWS], last_marked_line[MAX_ROWS];
     emphasis_t style[MAX_ROWS], last_style[MAX_ROWS];
     int color;
     char frame[FRAME_BYTES];
@@ -171,7 +174,14 @@ static const char *emphasis(mu_view_role_t role)
     }
     return "";
 }
-static mu_terminal_result_t present(mu_terminal_t *t, int cursor_row, int cursor_col)
+static int put_scalar(mu_terminal_t *t, wchar_t ch)
+{
+    char bytes[MB_LEN_MAX];
+    mbstate_t state = {0};
+    size_t n = wcrtomb(bytes, ch, &state);
+    return n != (size_t)-1 && n <= 4 && append(t, bytes, n);
+}
+static mu_terminal_result_t present(mu_terminal_t *t, const mu_tui_editor_t *editor, int cursor_row, int cursor_col)
 {
     int row, col, end;
     mu_terminal_result_t result;
@@ -179,24 +189,29 @@ static mu_terminal_result_t present(mu_terminal_t *t, int cursor_row, int cursor
     if (!t->valid && !append(t, "\033[2J", 4)) return 0;
     for (row = 0; row < t->rows; ++row) {
         size_t start = (size_t)row * (size_t)t->cols;
+        size_t source = t->marked_line[row];
         const char *sgr = t->color ? emphasis(t->style[row].role) : "";
         int reset = *sgr != 0;
-        if (t->valid && t->style[row].role == t->last_style[row].role && t->style[row].end == t->last_style[row].end &&
+        /* Cell equality misses edits to an accent alone. Repaint these few
+         * editor rows, including the frame that removes the last accent. */
+        if (t->valid && !source && !t->last_marked_line[row] &&
+            t->style[row].role == t->last_style[row].role && t->style[row].end == t->last_style[row].end &&
             memcmp(t->cells + start, t->previous + start, (size_t)t->cols * sizeof(wchar_t)) == 0) continue;
         if (!position(t, row, 0) || (reset && !append(t, sgr, strlen(sgr)))) return 0;
         for (end = t->cols; end > 0 && t->cells[start + (size_t)end - 1] == L' '; --end) {}
         for (col = 0; col < end; ++col) {
-            char bytes[MB_LEN_MAX];
-            mbstate_t state = {0};
             wchar_t ch = t->cells[start + (size_t)col];
-            size_t n;
             if (ch == 0) continue; /* The preceding full-width scalar owns this cell. */
             if (reset && col >= t->style[row].end) {
                 if (!append(t, "\033[0m", 4)) return 0;
                 reset = 0;
             }
-            n = wcrtomb(bytes, ch, &state);
-            if (n == (size_t)-1 || n > 4 || !append(t, bytes, n)) return 0;
+            if (!put_scalar(t, ch)) return 0;
+            if (source && col >= GUTTER) {
+                size_t next = mu_tui_editor_next(editor, source - 1);
+                while (source < next) if (!put_scalar(t, editor->text[source++])) return 0;
+                source = next + 1;
+            }
         }
         if ((reset && !append(t, "\033[0m", 4)) || !append(t, "\033[K", 3)) return 0;
     }
@@ -209,6 +224,7 @@ static mu_terminal_result_t present(mu_terminal_t *t, int cursor_row, int cursor
      * cancels on failure rather than continuing with an unknown physical screen. */
     memcpy(t->previous, t->cells, (size_t)t->rows * (size_t)t->cols * sizeof(wchar_t));
     memcpy(t->last_style, t->style, sizeof(t->style));
+    memcpy(t->last_marked_line, t->marked_line, sizeof(t->marked_line));
     t->valid = 1; return 1;
 }
 static wchar_t *line_at(mu_terminal_t *t, int row)
@@ -241,6 +257,16 @@ static void status(mu_terminal_t *t, const mu_tui_page_t *p, int row)
     ascii(t, t->rows - 1, 1, t->cols - 1, hint);
     t->style[t->rows - 1] = (emphasis_t){MU_VIEW_MUTED, t->cols};
 }
+static int wide(wchar_t *line, int col, int end, const wchar_t *text)
+{
+    while (*text && col < end) {
+        int width = wcwidth(*text);
+        if (width <= 0 || col + width + (text[1] ? 1 : 0) > end) { line[col] = L'…'; break; }
+        line[col++] = *text++;
+        if (width == 2) line[col++] = 0;
+    }
+    return col;
+}
 static void header(mu_terminal_t *t, const mu_tui_page_t *p, size_t start, size_t total, size_t height)
 {
     char right[80];
@@ -269,12 +295,7 @@ static void header(mu_terminal_t *t, const mu_tui_page_t *p, size_t start, size_
         if (col + 5 <= end) { line[col + 1] = L'·'; col += 3; }
         else text = L"";
     }
-    while (*text) {
-        int width = wcwidth(*text);
-        if (width <= 0 || col + width + (text[1] ? 1 : 0) > end) { line[col] = L'…'; break; }
-        line[col++] = *text++;
-        if (width == 2) line[col++] = 0;
-    }
+    col = wide(line, col, end, text);
     t->style[0] = (emphasis_t){MU_VIEW_USER, col};
 }
 static void rule(mu_terminal_t *t, int row, wchar_t edge)
@@ -290,13 +311,14 @@ static void rule(mu_terminal_t *t, int row, wchar_t edge)
 static int choice_menu(mu_terminal_t *t, const mu_tui_menu_t *menu, int height, int *cursor)
 {
     char label[192];
-    const char *title = menu->kind == MU_MENU_LOGIN ? "Sign in to Codex" :
+    int paths = menu->kind == MU_MENU_PATHS;
+    const char *title = paths ? "Paths" : menu->kind == MU_MENU_LOGIN ? "Sign in to Codex" :
         menu->kind == MU_MENU_MODELS ? "Model" : menu->kind == MU_MENU_LEVELS ? "Thinking" : "Commands";
     size_t first, visible, i, longest = 0;
     int top, heading = 0;
     if (!menu->count) return 0;
     visible = (size_t)(height - 2);
-    if (menu->kind == MU_MENU_COMMANDS && visible > 6) visible = 6;
+    if (!mu_tui_modal(menu->kind) && visible > 6) visible = 6;
     if (visible > menu->count) visible = menu->count;
     first = menu->selected > visible / 2 ? menu->selected - visible / 2 : 0;
     if (first > menu->count - visible) first = menu->count - visible;
@@ -304,11 +326,11 @@ static int choice_menu(mu_terminal_t *t, const mu_tui_menu_t *menu, int height, 
     if (menu->tabs) heading = snprintf(label, sizeof(label), " %s   %s   %zu/%zu ", title, menu->tabs,
         menu->selected + 1, menu->count);
     if (heading <= 0 || heading > t->cols - GUTTER || (size_t)heading >= sizeof(label))
-        (void)snprintf(label, sizeof(label), " %s%s%s   %zu/%zu ", title, menu->subject ? "   " : "",
+        (void)snprintf(label, sizeof(label), " %s%s%s   %zu/%zu ", title, menu->subject ? (paths ? " " : "   ") : "",
             menu->subject ? menu->subject : "", menu->selected + 1, menu->count);
     rule(t, top, 0);
     ascii(t, top, GUTTER - 1, t->cols - 1, label);
-    for (i = 0; i < menu->count; ++i) {
+    for (i = 0; !paths && i < menu->count; ++i) {
         size_t length = strlen(menu->items[i].text);
         /* A long custom ID must not push every other hint off screen. */
         if (length > longest && length + GUTTER + 3 + strlen(menu->items[i].hint) < (size_t)t->cols) longest = length;
@@ -317,8 +339,26 @@ static int choice_menu(mu_terminal_t *t, const mu_tui_menu_t *menu, int height, 
         int row = top + 1 + (int)(i - first);
         size_t length = strlen(menu->items[i].text);
         int hint = GUTTER + (int)(length > longest ? length : longest) + 3;
-        ascii(t, row, GUTTER, t->cols - 1, menu->items[i].text);
-        ascii(t, row, hint, t->cols - 1, menu->items[i].hint);
+        if (paths) {
+            /* Menu text escapes zero-width marks even when the editor can
+             * insert the original name. Use the display expansion bound. */
+            wchar_t text[4u * MU_WORKSPACE_PATH_CAP];
+            wchar_t *line = line_at(t, row);
+            size_t used = 0, begin = 0;
+            int col = GUTTER, width;
+            mu_bytes_t bytes = {(const unsigned char *)menu->items[i].text, length};
+            if (!mu_tui_text(text, sizeof(text) / sizeof(*text), &used, bytes)) return -1;
+            /* The beginning often just repeats the typed prefix. */
+            width = wcswidth(text, used);
+            if (width > t->cols - 1 - col) {
+                line[col++] = L'…';
+                while (width > t->cols - 1 - col) width -= wcwidth(text[begin++]);
+            }
+            (void)wide(line, col, t->cols - 1, text + begin);
+        } else {
+            ascii(t, row, GUTTER, t->cols - 1, menu->items[i].text);
+            ascii(t, row, hint, t->cols - 1, menu->items[i].hint);
+        }
         if (i + 1 == menu->current) line_at(t, row)[0] = L'*';
         if (i == menu->selected) {
             if (cursor) *cursor = row;
@@ -352,7 +392,7 @@ static size_t layout(mu_terminal_t *t, const mu_tui_page_t *p, const mu_tui_edit
 {
     const wchar_t *text = editor ? editor->text : p->body;
     size_t length = editor ? editor->length : p->used;
-    size_t i, line = 0, mark = 0;
+    size_t i, line = 0, mark = 0, first = 0;
     int col = 0, width = t->cols - GUTTER - 1;
     for (i = 0; i <= length; ++i) {
         int cells = i == length || text[i] == L'\n' ? 0 : text[i] == L'\t' ? 1 : wcwidth(text[i]);
@@ -368,10 +408,19 @@ static size_t layout(mu_terminal_t *t, const mu_tui_page_t *p, const mu_tui_edit
             ++mark;
         }
         if (text[i] == L'\n') { ++line; col = 0; continue; }
+        if (!col) first = i;
         if (line >= start && line - start < (size_t)height) {
             wchar_t *at = line_at(t, row + (int)(line - start)) + GUTTER + col;
             *at = text[i] == L'\t' ? L' ' : text[i];
             if (cells == 2) at[1] = 0;
+        }
+        if (editor) {
+            size_t next = mu_tui_editor_next(editor, i);
+            /* Store a one-based source offset only for visible rows whose
+             * marks cannot be represented in the column grid. */
+            if (next > i + 1 && line >= start && line - start < (size_t)height)
+                t->marked_line[(size_t)row + line - start] = first + 1;
+            i = next - 1;
         }
         col += cells;
     }
@@ -388,18 +437,19 @@ mu_terminal_result_t mu_terminal_draw(mu_terminal_t *t, const mu_tui_page_t *p,
     *small = rows < 10 || cols < 40;
     for (i = 0; i < (size_t)rows * (size_t)cols; ++i) t->cells[i] = L' ';
     memset(t->style, 0, sizeof(t->style));
+    memset(t->marked_line, 0, sizeof(t->marked_line));
     if (*small) {
         ascii(t, 0, 0, cols - 1, "Window too small: resize; Esc cancels, Ctrl-D exits");
-        return present(t, 0, 0);
+        return present(t, editor, 0, 0);
     }
-    if (p->menu.kind != MU_MENU_COMMANDS) {
+    if (mu_tui_modal(p->menu.kind)) {
         /* There is no free-form input while choosing an option. */
         int visible = p->menu.count > (size_t)(rows - 6) ? rows - 6 : (int)p->menu.count;
         int bottom = p->menu.kind == MU_MENU_MODELS ? visible + 2 : (rows + visible) / 2 - 1;
         int selected = 0;
         (void)choice_menu(t, &p->menu, bottom, &selected);
         status(t, p, bottom + 2);
-        return present(t, selected, 2);
+        return present(t, editor, selected, 2);
     }
     lines = layout(t, p, editor, 0, 0, 0, &caret);
     total = layout(t, p, NULL, 0, 0, 0, NULL);
@@ -411,7 +461,11 @@ mu_terminal_result_t mu_terminal_draw(mu_terminal_t *t, const mu_tui_page_t *p,
     body_height = edit_row - 3; *page = (size_t)body_height;
     if (follow || *scroll > (total > *page ? total - *page : 0)) *scroll = total > *page ? total - *page : 0;
     header(t, p, *scroll, total, *page);
-    body_height -= choice_menu(t, &p->menu, body_height, NULL);
+    {
+        int height_used = choice_menu(t, &p->menu, body_height, NULL);
+        if (height_used < 0) return MU_TERMINAL_ERROR;
+        body_height -= height_used;
+    }
     if (!layout(t, p, NULL, *scroll, body_height, 1, NULL) ||
         !layout(t, p, editor, edit_start, height, edit_row, &caret)) return MU_TERMINAL_ERROR;
     status(t, p, edit_row - 2);
@@ -430,7 +484,7 @@ mu_terminal_result_t mu_terminal_draw(mu_terminal_t *t, const mu_tui_page_t *p,
     if (editor->length == 0) ascii(t, edit_row, GUTTER, cols - 1, p->placeholder);
     t->style[edit_row] = (emphasis_t){review ? MU_VIEW_REVIEW : editor->length ? MU_VIEW_USER : MU_VIEW_MUTED,
         editor->length ? GUTTER : cols};
-    return present(t, edit_row + (int)(caret.line - edit_start), caret.col);
+    return present(t, editor, edit_row + (int)(caret.line - edit_start), caret.col);
 }
 int mu_terminal_fresh_input(mu_terminal_t *t)
 {

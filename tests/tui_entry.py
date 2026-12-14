@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Offline startup and settings acceptance through the production terminal UI."""
 import ctypes
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -161,6 +162,9 @@ def persistence(workspace, home):
     terminal = Terminal(workspace, arguments=[], home=home)
     try:
         terminal.wait(b"not-built / do-not-fallback [unavailable in this build]")
+        terminal.send(b"/status\r")
+        terminal.wait(b"Effective configuration")
+        assert b"request cap inactive" in terminal.data and b"HTTP attempts:" not in terminal.data
         terminal.send(b"do not send\r")
         terminal.wait(b"Provider unavailable in this build")
         assert b"RUNNING" not in terminal.data and not (directory / ".lock").exists()
@@ -204,6 +208,14 @@ def main():
             result = subprocess.run([BINARY, *args], capture_output=True, env=env, timeout=5)
             assert result.returncode == 0 and b"mu [tui]" in result.stderr
             assert b"TUI defaults: read/send on" in result.stderr
+            reader, writer = os.pipe()
+            os.close(reader)
+            try:
+                flags = fcntl.fcntl(writer, fcntl.F_GETFL)
+                result = subprocess.run([BINARY, *args], stderr=writer, env=env, timeout=5)
+                assert result.returncode == 1 and fcntl.fcntl(writer, fcntl.F_GETFL) == flags
+            finally:
+                os.close(writer)
         nested = workspace / "nested"
         nested.mkdir()
         (nested / "value").write_text("EXPLICIT_WORKSPACE_RESULT\n")

@@ -5,7 +5,7 @@
  * @brief Explicit offline decision fixture; executes only through the real Host.
  */
 /** Construct a credential-free model: read PATH, write PATH TEXT, or wait.
- * The second decision returns the actual tool observation, not a preset answer.
+ * Follows a newly published instruction or returns the actual latest tool result.
  * Each open owns a fresh state; it is not a conversation or production model.
  */
 mu_model_adapter_t mu_tui_demo_model(void);

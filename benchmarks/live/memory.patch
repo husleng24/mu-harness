@@ -1,0 +1,68 @@
+--- a/benchmarks/harbor/worker.c
++++ b/benchmarks/harbor/worker.c
+@@ -135,10 +135,12 @@
+     const char *error;
+     mu_task_options_t options = mu_task_options_defaults();
++    /* Both arms get the same projection instructions before any selection. */
++    const mu_memory_options_t adaptive = {MU_MEMORY_ADAPTIVE, 4, 1};
+     mu_memory_options_t memory = {0};
+     mu_session_config_t config = {0};
+     mu_session_result_t result = {0};
+     mu_task_t *task = NULL;
+-    mu_chat_config_t chat;
+-    mu_model_adapter_t model;
++    mu_chat_config_t chat, summary_chat;
++    mu_model_adapter_t model, summary;
+     diagnostics_t counts = {0};
+     size_t i;
+@@ -146,10 +148,10 @@
+     /* This guard prevents accidental use on the runner. Only the external
+      * orchestrator can ensure a fresh sandbox with no keys or host mounts. */
+-    if ((argc != 4 && !(argc == 5 && !strcmp(argv[3], "--search"))) ||
+-        strcmp(argv[1], "--isolated-harbor") || access("/.dockerenv", F_OK) ||
++    if (argc != 5 || strcmp(argv[1], "--isolated-harbor") || access("/.dockerenv", F_OK) ||
+         !getcwd(workspace, sizeof(workspace)) || !strcmp(workspace, "/")) return 2;
++    if (!strcmp(argv[3], "mu-adaptive")) memory = adaptive;
++    else if (strcmp(argv[3], "mu-keep")) return 2;
+     options.workspace = workspace;
+-    options.text = argv[argc - 1];
+-    options.scope.search = argc == 5;
++    options.text = argv[4];
+     options.allow_read = options.scope.write = options.scope.exec = 1;
+     counts.scope = options.scope;
+@@ -161,11 +163,18 @@
+     config.policy = mu_summary_policy(&memory);
+     config.model_requests = 20;
+-    chat = (mu_chat_config_t){argv[2], mu_task_policy(&memory), 16384, "max", exchange, NULL};
++    /* Match the volatile CLI summary profile. No journal can archive observations. */
++    config.summary_bytes = 8192;
++    config.summary_input_bytes = 131072;
++    config.json_workspace_bytes = 8u * 1024u * 1024u;
++    chat = (mu_chat_config_t){argv[2], mu_task_policy(&adaptive), 16384, "max", exchange, NULL};
+     model = mu_chat_model(&chat);
++    summary_chat = chat;
++    summary_chat.instructions = mu_session_summary_instructions();
++    summary = mu_chat_model(&summary_chat);
+     if (mu_task_open(&options, &config.host, &task, &error) != MU_CONTEXT_OK) {
+         fprintf(stderr, "%s\n", error);
+         return 1;
+     }
+-    if (mu_task_run(task, &config, &model, NULL, &result) != MU_OK) {
++    if (mu_task_run(task, &config, &model, memory.mode == MU_MEMORY_ADAPTIVE ? &summary : NULL, &result) != MU_OK) {
+         (void)mu_task_close(task);
+         return 1;
+@@ -184,5 +193,6 @@
+     for (i = 0; i < counts.observations; ++i)
+         if (printf("%s\"%s\"", i ? "," : "", counts.outcomes[i]) < 0) return 1;
+-    if (printf("],\"dispatch_limit\":%zu,\"dispatches\":%zu,\"summary_dispatches\":%zu,\"proposed\":%zu,\"validated\":%zu,"
++    if (printf("],\"generations\":%zu,\"archived_records\":%zu,\"summary_finish\":%d,\"summary_error\":%d,"
++               "\"dispatch_limit\":%zu,\"dispatches\":%zu,\"summary_dispatches\":%zu,\"proposed\":%zu,\"validated\":%zu,"
+                "\"authorized\":%zu,\"executed\":%zu,\"observations\":%zu,\"tool_errors\":%zu,\"denied\":%zu,"
+                "\"invalid\":%zu,\"truncated\":%zu,\"nonzero\":%zu,\"launch\":%zu,\"timeouts\":%zu,"
+@@ -190,4 +200,6 @@
+                "\"incomplete\":%zu,\"signals\":%zu,\"cleanup_failed\":%d,\"observation_missing\":%d,"
+                "\"last_request_id\":%zu,\"chat_error\":\"%s\",\"session_error\":%d,\"host_error\":%d,\"finish\":%d}\n",
++               result.main.context_generation, result.main.archived_records,
++               result.summary_has_finish ? (int)result.summary_finish : -1, (int)result.summary_error,
+                config.model_requests, result.main_dispatches, result.summary_dispatches, counts.proposed, counts.validated,
+                counts.authorized, counts.executed, counts.observations, counts.errors, counts.denied,

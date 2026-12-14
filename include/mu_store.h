@@ -2,6 +2,7 @@
 #define MU_STORE_H
 
 #include "mu_session.h"
+#include "mu_workspace_id.h"
 
 /** @file mu_store.h
  * @brief Opt-in Linux SQLite journal for one local, text-only task lineage.
@@ -23,6 +24,13 @@ typedef struct mu_store mu_store_t; /**< Opaque owner, including the nonblocking
  * Newly created journals use v1; only explicit mu_knowledge_enable upgrades them.
  */
 int mu_store_open(const char *directory, const char *workspace, int create, mu_store_t **store);
+/** Same contract as mu_store_open. If expected is non-NULL, workspace is
+ * required. Its resolved directory must have that device and inode when
+ * establishing the Store scope, before opening or creating the database.
+ * The check uses the same metadata as the stored scope. The identity is
+ * borrowed for this call only. A mismatch retains no owner. */
+int mu_store_open_checked(const char *directory, const char *workspace, const mu_workspace_id_t *expected,
+                          int create, mu_store_t **store);
 
 /** @brief Start a new run, never resume an old instance. One start per owner.
  * @param[in,out] store Locked workspace owner; retain through journal use.
@@ -39,12 +47,44 @@ int mu_store_open(const char *directory, const char *workspace, int create, mu_s
 int mu_store_start(mu_store_t *store, size_t parent, const char *goal, const char *read_only_tool,
                    mu_host_journal_t *journal, size_t *run);
 
+/** Start a run as in mu_store_start, using the trusted tool collection's
+ * read-only classification instead of one name. Called synchronously just
+ * before an authorized action attempt. The classifier must be pure, callable
+ * through finish/close and return 1 only for known, strictly read-only tools.
+ * The exact name is borrowed for this call only. NULL or any other result
+ * treats the action as a possible effect. Classification never authorizes
+ * execution or resolves earlier effects. No classifier is persisted.
+ */
+int mu_store_start_classified(mu_store_t *store, size_t parent, const char *goal,
+    int (*is_reader)(mu_bytes_t name), mu_host_journal_t *journal, size_t *run);
+
 /** @brief Publish a terminal diagnostic after all Hosts have stopped.
  * @param[in,out] store Active run owner. Ends journal writes even on failure.
  * @param[in] result Outcome borrowed for this call; not proof of task success.
  * @return Nonzero if not durably recorded. Close the owner in either case.
  */
 int mu_store_finish(mu_store_t *store, const mu_session_result_t *result);
+
+/** Facts about the oldest main-stream effect still requiring reconciliation.
+ * A recorded result can be unpublished or a published tool failure. Neither
+ * state establishes that the operation had no effects. */
+typedef struct {
+    size_t run; /**< Original persistent run ID, zero when no review is needed. */
+    size_t request; /**< Original action request for mu_store_review. */
+    size_t blocked_request; /**< Current owner's request blocked before execution, or zero. */
+    int observed; /**< A matching observation was saved. */
+    int published; /**< That observation was published but did not establish success. */
+} mu_store_pending_t;
+
+/** Query review metadata without bodies, mutations or replay. Use a management
+ * owner or a workspace owner outside an active run. After mu_store_finish
+ * reports a policy block, this read-only diagnostic is still allowed if the
+ * transaction rolled back. It never makes a failed owner reusable.
+ * @param[in,out] store Locked owner. No running Host or active transaction.
+ * @param[out] pending Complete metadata on success, unchanged on failure.
+ * @return Zero on a successful query, including an empty result.
+ */
+int mu_store_pending(mu_store_t *store, mu_store_pending_t *pending);
 
 /** Text views. Every delivered item is one JSON object without a trailing LF. */
 typedef enum {

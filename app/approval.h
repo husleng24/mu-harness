@@ -1,6 +1,7 @@
 #ifndef MU_APPROVAL_H
 #define MU_APPROVAL_H
 #include "mu_host.h"
+#include "tools/local_tools.h"
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -9,8 +10,7 @@
  */
 /** Caller-owned policy/input state, live for the whole Host call. */
 typedef struct {
-    int allow_write; /**< Enable prompting for write_file/edit_file, not blanket approval. */
-    int allow_exec; /**< Enable prompting for run_process, not blanket approval. */
+    mu_local_scope_t scope; /**< Optional tools for this task, never persisted. */
     FILE *input; /**< Exclusively owned confirmation stream; must be the foreground canonical TTY. */
     FILE *output; /**< Approval display on the same TTY; no argument display on noninteractive rejection. */
     const volatile sig_atomic_t *cancel; /**< Optional sticky signal flag, borrowed for the run. */
@@ -18,6 +18,8 @@ typedef struct {
 } mu_approval_t;
 /** Host authorization callback, only after registration and tool validation.
  * read_file is allowed under the CLI's already-required --allow-read consent.
+ * find_paths and search_text also require --allow-search for path discovery,
+ * content scans and sending results.
  * Unknown/disabled actions or noninteractive input are denied. Enabled writes
  * and processes require a fresh exact "yes" line; all other replies/EOF/timeout
  * deny. Pending terminal input is flushed before displaying the action so old

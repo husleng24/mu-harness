@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "tools/local_tools.h"
+#include "tools/shell.h"
 #include "shared/json.h"
 #include "shared/posix_output.h"
 #include "check.h"
@@ -17,6 +18,51 @@
 #include <unistd.h>
 
 static int fail_close_range, fail_wait;
+static int pipe_unavailable, fail_pipe, fail_fd = -1;
+static int directory_errno;
+static int fail_directory_open(int flags)
+{
+    CHECK(!(flags & O_CREAT) && (flags & O_TMPFILE) != O_TMPFILE);
+    if (!directory_errno || !(flags & O_DIRECTORY)) return 0;
+    errno = directory_errno;
+    directory_errno = 0;
+    return 1;
+}
+int __real_openat64(int fd, const char *path, int flags, ...);
+int __wrap_openat64(int fd, const char *path, int flags, ...)
+{
+    if (fail_directory_open(flags)) return -1;
+    return __real_openat64(fd, path, flags);
+}
+#ifdef __GLIBC__
+/* With runtime flags, fortified glibc can route a three-argument openat
+ * through its checked entry point. Keep that check on the success path. */
+int __real___openat64_2(int fd, const char *path, int flags);
+int __wrap___openat64_2(int fd, const char *path, int flags)
+{
+    if (fail_directory_open(flags)) return -1;
+    return __real___openat64_2(fd, path, flags);
+}
+#endif
+int __real_pipe2(int pair[2], int flags);
+int __real_close(int fd);
+int __wrap_pipe2(int pair[2], int flags)
+{
+    int rc;
+    if (pipe_unavailable) { errno = EMFILE; return -1; }
+    rc = __real_pipe2(pair, flags);
+    if (!rc && fail_pipe && --fail_pipe == 0) fail_fd = pair[0];
+    return rc;
+}
+int __wrap_close(int fd)
+{
+    int rc = __real_close(fd);
+    if (fd == fail_fd && !rc) {
+        fail_fd = -1;
+        errno = EIO; return -1;
+    }
+    return rc;
+}
 static volatile sig_atomic_t got_interrupt;
 static void catch_interrupt(int number) { (void)number; got_interrupt = 1; }
 static int interrupted(void *context) { (void)context; return got_interrupt != 0; }
@@ -56,6 +102,18 @@ static int fixture(int argc, char **argv)
         char out[1024], err[1024]; size_t i;
         memset(out, 'O', sizeof(out)); memset(err, 'E', sizeof(err));
         for (i = 0; i < 128; ++i) { send_bytes(1, out, sizeof(out)); send_bytes(2, err, sizeof(err)); }
+    } else if (strcmp(mode, "sequence") == 0) {
+        unsigned char data[137];
+        size_t offset = 0, total;
+        CHECK(argc == 4);
+        total = (size_t)strtoul(argv[3], NULL, 10);
+        while (offset < total) {
+            size_t i, n = total - offset < sizeof(data) ? total - offset : sizeof(data);
+            for (i = 0; i < n; ++i) data[i] = (unsigned char)('A' + (offset + i) % 23);
+            send_bytes(1, data, n);
+            memset(data, 1, n); send_bytes(2, data, n);
+            offset += n;
+        }
     } else if (strcmp(mode, "failure") == 0) {
         send_bytes(1, "output\n", 7); send_bytes(2, "error\n", 6); return 7;
     } else if (strcmp(mode, "bytes") == 0) {
@@ -129,6 +187,91 @@ static yyjson_val *decode(mu_json_t *json, mu_tool_output_t out, mu_action_statu
     return yyjson_doc_get_root(json->doc);
 }
 static int cancel_ready(void *context) { return access(context, F_OK) == 0; }
+static void check_pre_fork_error(mu_tool_adapter_t *tools, void *state, const char *cwd, const char *expected)
+{
+    const char *const create[] = {"touch", "must-not-run", NULL};
+    mu_tool_output_t out;
+    mu_json_t json = {0};
+    yyjson_val *value;
+    CHECK(invoke(tools, state, cwd, create, (mu_cancel_t){0}, &out) == 0);
+    value = decode(&json, out, MU_ACTION_ERROR);
+    CHECK(yyjson_obj_size(value) == 13 && yyjson_is_false(yyjson_obj_get(value, "started")));
+    CHECK(yyjson_is_null(yyjson_obj_get(value, "exit_code")) &&
+          yyjson_is_uint(yyjson_obj_get(value, "launch_errno")) &&
+          yyjson_get_uint(yyjson_obj_get(value, "launch_errno")) == 0);
+    CHECK(yyjson_equals_str(yyjson_obj_get(value, "error"), expected));
+    mu_json_close(&json);
+}
+static void check_piece(yyjson_val *value, size_t offset, size_t length, int binary)
+{
+    const char *text = mu_json_string(value);
+    size_t i;
+    CHECK(text && yyjson_get_len(value) == length * (binary ? 4u : 1u));
+    for (i = 0; i < length; ++i) {
+        if (binary) CHECK(!memcmp(text + i * 4u, "\\x01", 4));
+        else CHECK(text[i] == (char)('A' + (offset + i) % 23));
+    }
+}
+static void check_sequence(yyjson_val *value, size_t total, int binary)
+{
+    const size_t cap = MU_PROCESS_CAPTURE_CAP;
+#ifdef MU_EXPERIMENT_HEAD_BYTES
+    if (total > cap) {
+        size_t head = MU_EXPERIMENT_HEAD_BYTES, tail = cap - head;
+        CHECK(yyjson_obj_size(value) == 3);
+        CHECK(yyjson_get_uint(yyjson_obj_get(value, "omitted_bytes")) == total - cap);
+        check_piece(yyjson_obj_get(value, "head"), 0, head, binary);
+        check_piece(yyjson_obj_get(value, "tail"), total - tail, tail, binary);
+        return;
+    }
+#endif
+    check_piece(value, 0, total > cap ? cap : total, binary);
+}
+static void user_shell(const char *workspace)
+{
+    struct stat root;
+    mu_shell_config_t config = {workspace, 2000, {0}};
+    const mu_cancel_t none = {0};
+    mu_shell_t *owner = NULL;
+    mu_bytes_t report;
+    char path[1200];
+    mu_cancel_t stop = {cancel_ready, path};
+    mu_json_t json = {0};
+    yyjson_val *value;
+    int status;
+    CHECK(!stat(workspace, &root));
+    config.identity.device = root.st_dev; config.identity.inode = root.st_ino ^ 1u;
+    CHECK(mu_shell_run(&config, "touch wrong-root", &none, &owner, &report) && !report.size && !mu_shell_close(owner));
+    config.identity.inode = root.st_ino;
+    CHECK(mu_shell_run(&config, "", &none, &owner, &report) && !owner && !report.size);
+    CHECK(!mu_shell_run(&config, "-x; printf done", &none, &owner, &report));
+    CHECK(mu_json_read(&json, report.data, report.size, MU_LOCAL_OUTPUT_CAP));
+    CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_doc_get_root(json.doc), "stdout"), "done") && !mu_shell_close(owner));
+    mu_json_close(&json);
+    CHECK(!mu_shell_run(&config, "test -z \"$MU_TOOL_TEST_SECRET\" && ! read line && printf '%s' \"$PWD\"; printf warning >&2; exit 7",
+                        &none, &owner, &report));
+    CHECK(mu_json_read(&json, report.data, report.size, MU_LOCAL_OUTPUT_CAP));
+    value = yyjson_doc_get_root(json.doc);
+    CHECK(yyjson_equals_str(yyjson_obj_get(value, "stdout"), workspace));
+    CHECK(yyjson_equals_str(yyjson_obj_get(value, "stderr"), "warning"));
+    CHECK(yyjson_get_sint(yyjson_obj_get(value, "exit_code")) == 7 && !mu_shell_close(owner));
+    mu_json_close(&json);
+    CHECK(snprintf(path, sizeof(path), "%s/shell-ready", workspace) > 0);
+    CHECK(!mu_shell_run(&config, "touch shell-ready; exec sleep 10", &stop, &owner, &report));
+    CHECK(mu_json_read(&json, report.data, report.size, MU_LOCAL_OUTPUT_CAP));
+    CHECK(yyjson_is_true(yyjson_obj_get(yyjson_doc_get_root(json.doc), "cancelled")));
+    CHECK(!unlink(path) && !mu_shell_close(owner));
+    mu_json_close(&json);
+    config.process_timeout_ms = 120;
+    CHECK(!mu_shell_run(&config, "exec sleep 10", &none, &owner, &report));
+    CHECK(mu_json_read(&json, report.data, report.size, MU_LOCAL_OUTPUT_CAP));
+    CHECK(yyjson_is_true(yyjson_obj_get(yyjson_doc_get_root(json.doc), "timed_out")) && !mu_shell_close(owner));
+    mu_json_close(&json);
+    fail_wait = 1;
+    CHECK(mu_shell_run(&config, "true", &none, &owner, &report) && !report.size && owner && mu_shell_close(owner));
+    fail_wait = 0;
+    CHECK(!mu_shell_close(owner) && waitpid(-1, &status, WNOHANG) == -1 && errno == ECHILD);
+}
 int main(int argc, char **argv)
 {
     char self[1024], root[] = "/tmp/mu-process-XXXXXX", nested[1100], path[1100], fd_text[32];
@@ -162,6 +305,7 @@ int main(int argc, char **argv)
     inherited = fcntl(fd, F_DUPFD, 100); CHECK(inherited >= 100 && close(fd) == 0);
     CHECK(snprintf(fd_text, sizeof(fd_text), "%d", inherited) > 0);
     CHECK(setenv("MU_TOOL_TEST_SECRET", "synthetic-not-a-credential", 1) == 0);
+    user_shell(root);
     config = (mu_local_tools_config_t){root, 2000}; tools = mu_local_tools(&config);
     CHECK(tools.open(tools.configuration, &state) == 0);
     for (i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
@@ -182,8 +326,34 @@ int main(int argc, char **argv)
     CHECK(invoke(&tools, state, ".", command, no_cancel, &out) == 0);
     value = decode(&json, out, MU_ACTION_OK);
     CHECK(yyjson_is_true(yyjson_obj_get(value, "stdout_truncated")) && yyjson_is_true(yyjson_obj_get(value, "stderr_truncated")));
+#ifdef MU_EXPERIMENT_HEAD_BYTES
+    for (i = 0; i < 2; ++i) {
+        yyjson_val *stream = yyjson_obj_get(value, i ? "stderr" : "stdout");
+        CHECK(yyjson_get_len(yyjson_obj_get(stream, "head")) == MU_EXPERIMENT_HEAD_BYTES);
+        CHECK(yyjson_get_len(yyjson_obj_get(stream, "tail")) == MU_PROCESS_CAPTURE_CAP - MU_EXPERIMENT_HEAD_BYTES);
+        CHECK(yyjson_get_uint(yyjson_obj_get(stream, "omitted_bytes")) == 131072u - MU_PROCESS_CAPTURE_CAP);
+    }
+#else
     CHECK(yyjson_get_len(yyjson_obj_get(value, "stdout")) == MU_PROCESS_CAPTURE_CAP && yyjson_get_len(yyjson_obj_get(value, "stderr")) == MU_PROCESS_CAPTURE_CAP);
+#endif
     CHECK(yyjson_is_false(yyjson_obj_get(value, "output_incomplete")));
+    {
+        const size_t lengths[] = {2047, 2048, 2049, 4097, 14719};
+        char length[32];
+        command[2] = "sequence"; command[3] = length; command[4] = NULL;
+        for (i = 0; i < sizeof(lengths) / sizeof(lengths[0]); ++i) {
+            int truncated = lengths[i] > MU_PROCESS_CAPTURE_CAP;
+            CHECK(snprintf(length, sizeof(length), "%zu", lengths[i]) > 0);
+            CHECK(invoke(&tools, state, ".", command, no_cancel, &out) == 0);
+            value = decode(&json, out, MU_ACTION_OK);
+            CHECK(yyjson_obj_size(value) == 13 && yyjson_is_false(yyjson_obj_get(value, "output_incomplete")));
+            CHECK(yyjson_get_bool(yyjson_obj_get(value, "stdout_truncated")) == truncated);
+            CHECK(yyjson_get_bool(yyjson_obj_get(value, "stderr_truncated")) == truncated);
+            check_sequence(yyjson_obj_get(value, "stdout"), lengths[i], 0);
+            check_sequence(yyjson_obj_get(value, "stderr"), lengths[i], 1);
+        }
+        command[3] = NULL;
+    }
     command[2] = "failure";
     CHECK(invoke(&tools, state, ".", command, no_cancel, &out) == 0);
     value = decode(&json, out, MU_ACTION_ERROR);
@@ -199,11 +369,33 @@ int main(int argc, char **argv)
     command[0] = "mu-nonexistent-executable-for-test"; command[1] = NULL;
     CHECK(invoke(&tools, state, ".", command, no_cancel, &out) == 0);
     value = decode(&json, out, MU_ACTION_ERROR); CHECK(yyjson_get_int(yyjson_obj_get(value, "launch_errno")) == ENOENT);
+    fail_pipe = 3; /* The launch report closes alongside a real exec error. */
+    CHECK(invoke(&tools, state, ".", command, no_cancel, &out) == 0);
+    value = decode(&json, out, MU_ACTION_ERROR);
+    CHECK(yyjson_get_int(yyjson_obj_get(value, "launch_errno")) == ENOENT &&
+          yyjson_equals_str(yyjson_obj_get(value, "error"), "report_close"));
     command[0] = "printf"; command[1] = "%s"; command[2] = "PATH-lookup"; command[3] = NULL;
     CHECK(invoke(&tools, state, ".", command, no_cancel, &out) == 0);
     value = decode(&json, out, MU_ACTION_OK); CHECK(yyjson_equals_str(yyjson_obj_get(value, "stdout"), "PATH-lookup"));
+    fail_pipe = 1; /* EOF on stdout precedes the failed close. */
+    CHECK(invoke(&tools, state, ".", command, no_cancel, &out) == 0);
+    value = decode(&json, out, MU_ACTION_ERROR);
+    CHECK(yyjson_equals_str(yyjson_obj_get(value, "stdout"), "PATH-lookup") &&
+          yyjson_is_false(yyjson_obj_get(value, "output_incomplete")) &&
+          yyjson_equals_str(yyjson_obj_get(value, "error"), "stdout_close"));
     CHECK(snprintf(path, sizeof(path), "%s/link", root) > 0 && symlink(nested, path) == 0);
-    CHECK(invoke(&tools, state, "link", command, no_cancel, &out) == 0 && out.status == MU_ACTION_ERROR);
+    check_pre_fork_error(&tools, state, "link", "cwd_unavailable");
+    check_pre_fork_error(&tools, state, "sub/missing", "cwd_unavailable");
+    check_pre_fork_error(&tools, state, "inherited", "cwd_unavailable");
+    directory_errno = EACCES;
+    check_pre_fork_error(&tools, state, "sub", "cwd_unavailable");
+    CHECK(!directory_errno);
+    directory_errno = EMFILE;
+    check_pre_fork_error(&tools, state, "sub", "process_setup");
+    CHECK(!directory_errno);
+    pipe_unavailable = 1;
+    check_pre_fork_error(&tools, state, ".", "process_setup");
+    pipe_unavailable = 0;
     CHECK(unlink(path) == 0);
     fail_close_range = 1;
     CHECK(invoke(&tools, state, ".", command, no_cancel, &out) == 0);

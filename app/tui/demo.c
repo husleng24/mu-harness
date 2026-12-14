@@ -25,7 +25,10 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
     free(d->arguments); d->arguments = NULL;
     *out = (mu_model_output_t){0}; out->request_id = request->id;
     out->decision.kind = MU_DECISION_COMPLETE;
-    for (i = context->count; i != 0; --i) if (context->records[i - 1].kind == MU_RECORD_USER) { user = i - 1; break; }
+    for (i = context->count; i != 0; --i) {
+        const mu_record_t *r = &context->records[i - 1];
+        if (r->kind == MU_RECORD_USER || r->kind == MU_RECORD_STEERING) { user = i - 1; break; }
+    }
     for (i = user; i < context->count; ++i) if (context->records[i].kind == MU_RECORD_OBSERVATION) {
         const mu_record_t *r = &context->records[i];
         out->text = r->data.observation.output;

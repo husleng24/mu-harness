@@ -53,13 +53,14 @@ static yyjson_mut_val *span(yyjson_mut_doc *doc, mu_bytes_t value)
 {
     return yyjson_mut_strncpy(doc, value.size ? (const char *)value.data : "", value.size);
 }
-static int build_messages(anthropic_t *s, mu_json_writer_t *w, const mu_model_input_t *input, yyjson_mut_val **messages)
+static int build_messages(anthropic_t *s, mu_json_writer_t *w, const mu_model_input_t *input,
+                          size_t request_id, yyjson_mut_val **messages)
 {
     mu_projection_delta_t delta;
     yyjson_mut_doc *doc = w->doc;
     yyjson_mut_val *results;
     size_t i;
-    if (!mu_projection_begin(w, &s->projection, input, s->history[s->projection.current],
+    if (!mu_projection_begin(w, &s->projection, input, request_id, s->history[s->projection.current],
                              MU_ANTHROPIC_JSON_CAP, &delta)) return 0;
     *messages = delta.messages;
     if (delta.user)
@@ -77,6 +78,11 @@ static int build_messages(anthropic_t *s, mu_json_writer_t *w, const mu_model_in
             !text(doc, item, "content", encoded) ||
             !yyjson_mut_obj_add_bool(doc, item, "is_error", r->data.observation.status != MU_ACTION_OK) ||
             !yyjson_mut_arr_append(results, item)) return 0;
+    }
+    if (delta.steering.size) {
+        yyjson_mut_val *part = yyjson_mut_obj(doc);
+        if (!part || !text(doc, part, "type", "text") || !add(doc, part, "text", span(doc, delta.steering)) ||
+            !yyjson_mut_arr_append(results, part)) return 0;
     }
     return message(doc, *messages, "user", results);
 }
@@ -235,7 +241,7 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
     const char *error = "Anthropic request/history exceeds bounds or contains invalid context/schema";
     *out = (mu_model_output_t){0}; out->request_id = request->id; s->projection.prepared = 0;
     if (cancel->requested != NULL && cancel->requested(cancel->context)) return failure(s, out, "Anthropic request cancelled before transmission");
-    if (!mu_json_writer_open(&w, MU_PROJECTION_WORKSPACE) || !build_messages(s, &w, input, &messages) ||
+    if (!mu_json_writer_open(&w, MU_PROJECTION_WORKSPACE) || !build_messages(s, &w, input, request->id, &messages) ||
         !build_request(s, &w, messages, tools, tool_count)) goto done;
     io = s->config->post(s->config->transport, s->request, cancel, s->wire, sizeof(s->wire), &size, &status);
     error = "Anthropic transport failed (no automatic retry)";

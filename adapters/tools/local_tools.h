@@ -1,7 +1,7 @@
 #ifndef MU_LOCAL_TOOLS_H
 #define MU_LOCAL_TOOLS_H
 #include "mu_adapter.h"
-#include <stdint.h>
+#include "mu_workspace_id.h"
 
 /** @file local_tools.h
  * @brief Linux file and foreground-process tools using the common Host contract.
@@ -17,11 +17,71 @@ typedef struct {
     uint64_t process_timeout_ms; /**< Per-command monotonic deadline, 1..3600000 milliseconds, excluding bounded cleanup. */
 } mu_local_tools_config_t;
 
+/** Classify local requests without parsing arguments or granting permission. */
+typedef enum {
+    MU_LOCAL_UNAVAILABLE = -1, /**< Unknown or disabled in the supplied scope. */
+    MU_LOCAL_READ, MU_LOCAL_WRITE, MU_LOCAL_EDIT, MU_LOCAL_PROCESS, MU_LOCAL_FIND, MU_LOCAL_SEARCH, MU_LOCAL_COUNT
+} mu_local_operation_t;
+
+/** Optional workspace operations, all off when zero-initialized. */
+typedef struct {
+    int write; /**< Permit requesting individual file changes. */
+    int exec; /**< Permit requesting individual commands. */
+    int search; /**< Consent to discover paths, scan file contents and send matches. */
+} mu_local_scope_t;
+
+/** @return Required review after read consent: MU_LOCAL_READ for any
+ * permitted read, the specific effect to prompt for, or MU_LOCAL_UNAVAILABLE
+ * for disabled/unknown tools. name is an exact, call-scoped byte string.
+ */
+mu_local_operation_t mu_local_request(mu_bytes_t name, mu_local_scope_t scope);
+
+/** @return 1 only for a known read operation of this adapter. Used for
+ * journal classification after validation and authorization. The exact
+ * name is borrowed for the call. This function grants no access.
+ */
+int mu_local_is_reader(mu_bytes_t name);
+
+/** Zero-initialize before configuring one task's ordered, borrowed declarations. */
+typedef struct {
+    mu_local_tools_config_t config; /**< Initialize before selection. */
+    const mu_workspace_id_t *expected; /**< Optional identity to require at open, borrowed through close. */
+    mu_local_scope_t private_registered; /**< Written by mu_local_select only. */
+    mu_tool_spec_t private_specs[MU_LOCAL_COUNT]; /**< Written by mu_local_select only. */
+} mu_local_selection_t;
+
+/** Select the task's declarations after obtaining workspace read consent.
+ * With no optional permissions this exposes only the original read_file.
+ * Opening the adapter rejects a mismatched identity for every permission set.
+ * Enabling write or exec registers both types of effects, so disabled
+ * proposals can be denied. Search tools are registered only with consent.
+ * Recheck scope in the authorization callback. A process timeout is needed
+ * only when registering the effects.
+ *
+ * find_paths takes {directory,pattern}. Directory is "." or a non-hidden
+ * workspace-relative directory. A basename pattern uses * for any substring.
+ * A leading double-star followed by slash enables recursion. Results are byte-sorted per directory,
+ * depth first, with path and type. search_text accepts {directory,query}
+ * and looks for a case-sensitive single-line literal (1..256 UTF-8 bytes).
+ * Matches include a one-based line, short snippet, absolute match_offset
+ * and a UTF-8 safe offset/length range for read_file. Search checks at most
+ * 512 KiB per file and 8 MiB per call. Dot entries, links and special files are
+ * excluded. Check complete before claiming absence. Scan and result limits,
+ * inaccessible paths and changes are reported separately. A close failure
+ * discards matches and returns an error JSON object with cleanup_error set
+ * to file_close or directory_close. Other scan errors are plain diagnostics.
+ * See docs/tools.md.
+ * @param[in,out] selection Keep unchanged at a stable address through close.
+ * @param[in] scope Frozen choices for one task.
+ * @return Descriptor borrowing selection. No allocation or I/O.
+ */
+mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scope_t scope);
+
 /** Construct read_file, write_file, edit_file and run_process without allocation or I/O.
  * Metadata is immutable static storage. open owns one workspace directory; execute
  * alone creates mutation/process effects, after Host authorization. validate only
  * parses arguments. All operations are synchronous and serialized per instance.
- * See read_file.h for the unchanged read contract.
+ * See read_file.h for the range and read failure contracts.
  *
  * write_file accepts exactly {path,content,overwrite}; false requires absence,
  * true permits creation or replacement. edit_file accepts {path,old_text,new_text};
@@ -64,8 +124,13 @@ typedef struct {
  *
  * Process JSON reports started (a child was forked, NOT proof of exec), launch_errno
  * when reported by the launcher, exit_code (direct child, null if unavailable), signal, timed_out,
- * cancelled, output_incomplete, stdout_truncated, stderr_truncated, stdout, stderr
- * and encoding="escaped-bytes". Printable ASCII and LF/CR/TAB are preserved,
+ * cancelled, output_incomplete, stdout_truncated, stderr_truncated, stdout, stderr,
+ * error and encoding="escaped-bytes". Before fork, cwd_unavailable reports a
+ * missing, invalid or inaccessible directory during lookup. Setup failures
+ * such as pipe exhaustion remain process_setup. No other directory is tried.
+ * An error ending in "_close" records a
+ * descriptor cleanup failure even alongside a launch_errno or a full stream
+ * read. Printable ASCII and LF/CR/TAB are preserved,
  * backslashes doubled, other bytes rendered as \\xHH. Both streams are drained
  * concurrently after their capture limits. Nonzero exits/signals/start failures
  * are ERROR observations, not adapter failures. Early argument/cancellation/result

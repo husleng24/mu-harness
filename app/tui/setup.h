@@ -10,13 +10,14 @@ typedef enum {
     MU_TUI_WELCOME, MU_TUI_MODELS_PANEL, MU_TUI_ACCESS_PANEL, MU_TUI_STATUS_PANEL, MU_TUI_LOGIN_PANEL
 } mu_tui_panel_t;
 /** UI-owned configuration; do not move/copy after successful initialization.
- * Options borrow this object's strings or argv. Keep both immutable/live while
+ * Options borrow this object's identity, strings or argv. Keep them immutable/live while
  * a worker/provider exists, including retained cleanup owners.
  */
 typedef struct {
     mu_task_options_t options; /**< Effective task configuration, not an active Run. */
     mu_settings_t selection; /**< Owned provider/model and saved-limit values. */
     char workspace[MU_SETTINGS_PATH]; /**< Resolved working directory. */
+    mu_workspace_id_t identity; /**< Workspace identity at selection. */
     char directory[MU_SETTINGS_PATH]; /**< Settings location, empty if unavailable. */
     int demo; /**< Explicit offline decision maker; no production settings I/O. */
     int loaded; /**< User settings were loaded; CLI overrides may differ. */
@@ -34,6 +35,10 @@ const char *mu_tui_setup_init(mu_tui_setup_t *setup, int argc, char **argv);
  * @return NULL when ready, or static actionable guidance. Never grants permission.
  */
 const char *mu_tui_setup_ready(const mu_tui_setup_t *setup);
+/** Check whether the resolved path still names the directory selected at
+ * startup. Performs metadata I/O. This is a point check, not a path lock.
+ */
+int mu_tui_workspace_current(const mu_tui_setup_t *setup);
 /** Atomically apply a model and optional native effort (NULL for default).
  * Requires an idle setup with no session owner. Arguments may borrow the old
  * selection. The first model keeps current permissions. Switching an existing

@@ -7,6 +7,12 @@
  * A fixed collection needs neither runtime registration nor nested adapters. */
 #define TEXT(s) { (const unsigned char *)(s), sizeof(s) - 1u }
 static const mu_tool_spec_t specifications[MU_LOCAL_COUNT] = {
+    [MU_LOCAL_SEARCH] = { TEXT("search_text"),
+      TEXT("Search non-hidden workspace text files recursively, starting at directory '.' or a subdirectory. Use one case-sensitive literal query (1..256 UTF-8 bytes, no CR/LF). Matches give path, one-based line, snippet, absolute match_offset, and offset/length for read_file. If complete=false report the gap and narrow the search."),
+      TEXT("{\"type\":\"object\",\"properties\":{\"directory\":{\"type\":\"string\"},\"query\":{\"type\":\"string\"}},\"required\":[\"directory\",\"query\"],\"additionalProperties\":false}") },
+    [MU_LOCAL_FIND] = { TEXT("find_paths"),
+      TEXT("Find non-hidden workspace files and directories. Use directory '.' for root, pattern '*' to list one level or '**/*.c' to search recursively. Only * is a wildcard. Check complete before claiming absence. Narrow the directory when partial."),
+      TEXT("{\"type\":\"object\",\"properties\":{\"directory\":{\"type\":\"string\"},\"pattern\":{\"type\":\"string\"}},\"required\":[\"directory\",\"pattern\"],\"additionalProperties\":false}") },
     [MU_LOCAL_READ] = { TEXT("read_file"),
       TEXT("Read a UTF-8 text byte range in the authorized workspace. Output reports more=true if another range remains."),
       TEXT("{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"offset\":{\"type\":\"integer\",\"minimum\":0},\"length\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":4096}},\"required\":[\"path\",\"offset\",\"length\"],\"additionalProperties\":false}") },
@@ -25,68 +31,94 @@ static const mu_tool_spec_t specifications[MU_LOCAL_COUNT] = {
 typedef struct {
     mu_files_t *files;
     mu_process_t process;
-    size_t count;
+    mu_local_scope_t registered;
 } local_t;
 
-static int open_collection(const char *workspace, uint64_t timeout, size_t count, void **state)
+static int open_collection(const mu_local_tools_config_t *config, const mu_workspace_id_t *expected,
+                           mu_local_scope_t registered, void **state)
 {
     local_t *local;
     size_t i, j;
     *state = NULL;
-    for (i = 0; i < count; ++i) for (j = 0; j < i; ++j)
+    if (!config || ((registered.write || registered.exec) &&
+        (!config->process_timeout_ms || config->process_timeout_ms > 3600000))) return 1;
+    for (i = 0; i < MU_LOCAL_COUNT; ++i) for (j = 0; j < i; ++j)
         if (specifications[i].name.size == specifications[j].name.size &&
             memcmp(specifications[i].name.data, specifications[j].name.data, specifications[i].name.size) == 0) return 1;
     local = calloc(1, sizeof(*local));
     if (local == NULL) return 1;
     local->process.pid = -1;
-    local->process.timeout_ms = timeout;
-    local->count = count;
+    local->process.timeout_ms = config->process_timeout_ms;
+    local->registered = registered;
     /* Process resources are absent during open. Failure of the sole file owner
      * cannot strand another adapter whose close might itself fail. */
-    if (mu_files_open(workspace, &local->files) != 0) { free(local); return 1; }
+    if (mu_files_open(config->workspace, expected, &local->files)) { free(local); return 1; }
     *state = local;
     return 0;
 }
 static int open_read(void *configuration, void **state)
 {
-    return open_collection(configuration, 0, 1, state);
+    const mu_local_tools_config_t config = {configuration, 0};
+    return open_collection(&config, NULL, (mu_local_scope_t){0}, state);
 }
 static int open_all(void *configuration, void **state)
 {
-    const mu_local_tools_config_t *config = configuration;
-    *state = NULL;
-    if (config == NULL || config->process_timeout_ms == 0 || config->process_timeout_ms > 3600000) return 1;
-    return open_collection(config->workspace, config->process_timeout_ms,
-                           sizeof(specifications) / sizeof(specifications[0]), state);
+    return open_collection(configuration, NULL, (mu_local_scope_t){.write = 1, .exec = 1}, state);
 }
-static int identify(const local_t *local, mu_bytes_t name)
+static int open_selection(void *configuration, void **state)
+{
+    const mu_local_selection_t *s = configuration;
+    return open_collection(&s->config, s->expected, s->private_registered, state);
+}
+static int enabled(mu_local_operation_t op, mu_local_scope_t scope)
+{
+    switch (op) {
+    case MU_LOCAL_READ: return 1;
+    case MU_LOCAL_FIND:
+    case MU_LOCAL_SEARCH: return scope.search;
+    case MU_LOCAL_WRITE:
+    case MU_LOCAL_EDIT: return scope.write;
+    case MU_LOCAL_PROCESS: return scope.exec;
+    default: return 0;
+    }
+}
+static mu_local_operation_t identify(mu_bytes_t name, mu_local_scope_t scope)
 {
     size_t i;
-    if (name.data == NULL) return -1;
-    for (i = 0; i < local->count; ++i)
-        if (name.size == specifications[i].name.size && memcmp(name.data, specifications[i].name.data, name.size) == 0)
-            return (int)i;
-    return -1;
+    if (name.data == NULL) return MU_LOCAL_UNAVAILABLE;
+    for (i = 0; i < MU_LOCAL_COUNT; ++i)
+        if (name.size == specifications[i].name.size && !memcmp(name.data, specifications[i].name.data, name.size) &&
+            enabled((mu_local_operation_t)i, scope)) return (mu_local_operation_t)i;
+    return MU_LOCAL_UNAVAILABLE;
+}
+mu_local_operation_t mu_local_request(mu_bytes_t name, mu_local_scope_t scope)
+{
+    mu_local_operation_t op = identify(name, scope);
+    return op == MU_LOCAL_FIND || op == MU_LOCAL_SEARCH ? MU_LOCAL_READ : op;
+}
+int mu_local_is_reader(mu_bytes_t name)
+{
+    return mu_local_request(name, (mu_local_scope_t){.search = 1}) == MU_LOCAL_READ;
 }
 static int validate(void *state, const mu_action_t *action)
 {
     local_t *local = state;
-    int operation = identify(local, action->name);
-    if (operation < 0) return 1;
+    mu_local_operation_t operation = identify(action->name, local->registered);
+    if (operation == MU_LOCAL_UNAVAILABLE) return 1;
     return operation == MU_LOCAL_PROCESS ? mu_process_validate(action) :
-        mu_files_validate(action, (mu_local_operation_t)operation);
+        mu_files_validate(action, operation);
 }
 static int execute(void *state, const mu_request_t *request, const mu_cancel_t *cancel, mu_tool_output_t *output)
 {
     local_t *local = state;
-    int operation = identify(local, request->data.action.action.name);
-    if (operation < 0) {
+    mu_local_operation_t operation = identify(request->data.action.action.name, local->registered);
+    if (operation == MU_LOCAL_UNAVAILABLE) {
         static const unsigned char error[] = "unknown tool";
         *output = (mu_tool_output_t){request->id, MU_ACTION_ERROR, {error, sizeof(error) - 1}};
         return 0;
     }
     return operation == MU_LOCAL_PROCESS ? mu_process_execute(&local->process, local->files, request, cancel, output) :
-        mu_files_execute(local->files, (mu_local_operation_t)operation, request, cancel, output);
+        mu_files_execute(local->files, operation, request, cancel, output);
 }
 static int close_collection(void *state)
 {
@@ -102,14 +134,37 @@ static int close_collection(void *state)
 }
 mu_tool_adapter_t mu_read_file_tools(const char *workspace)
 {
-    mu_tool_adapter_t adapter = { (void *)workspace, specifications, 1, MU_READ_OUTPUT_CAP,
-                                 open_read, validate, execute, close_collection };
+    mu_tool_adapter_t adapter = { .configuration = (void *)workspace, .tools = specifications,
+        .tool_count = 1, .max_output_bytes = MU_READ_OUTPUT_CAP,
+        .open = open_read, .validate = validate, .execute = execute, .close = close_collection };
     return adapter;
 }
 mu_tool_adapter_t mu_local_tools(const mu_local_tools_config_t *configuration)
 {
-    mu_tool_adapter_t adapter = { (void *)configuration, specifications,
-        sizeof(specifications) / sizeof(specifications[0]), MU_LOCAL_OUTPUT_CAP,
-        open_all, validate, execute, close_collection };
+    mu_tool_adapter_t adapter = { .configuration = (void *)configuration, .tools = specifications,
+        .tool_count = MU_LOCAL_PROCESS + 1, .max_output_bytes = MU_LOCAL_OUTPUT_CAP,
+        .open = open_all, .validate = validate, .execute = execute, .close = close_collection };
+    return adapter;
+}
+mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scope_t scope)
+{
+    mu_tool_adapter_t adapter = { .configuration = selection, .tools = selection->private_specs,
+        .max_output_bytes = MU_LOCAL_OUTPUT_CAP, .open = open_selection,
+        .validate = validate, .execute = execute, .close = close_collection };
+    mu_local_scope_t registered = scope;
+    size_t i;
+
+    /* Effects share one validation surface. Disabled effects follow the
+     * visible prefix, while discovery outside the grant is never registered. */
+    registered.write = registered.exec = scope.write || scope.exec;
+    selection->private_registered = registered;
+    for (i = 0; i < MU_LOCAL_COUNT; ++i)
+        if (enabled((mu_local_operation_t)i, scope))
+            selection->private_specs[adapter.tool_count++] = specifications[i];
+    for (i = 0; i < MU_LOCAL_COUNT; ++i)
+        if (enabled((mu_local_operation_t)i, registered) && !enabled((mu_local_operation_t)i, scope)) {
+            selection->private_specs[adapter.tool_count++] = specifications[i];
+            ++adapter.hidden_count;
+        }
     return adapter;
 }

@@ -1,3 +1,4 @@
+#include "decimal.h"
 #include "store_cli.h"
 #include "mu_knowledge.h"
 #include <time.h>
@@ -9,8 +10,6 @@
 
 /* History and notes are explicitly selected USER fields. Do not import old
  * task envelopes, tool registrations, model configuration or authorizations. */
-#define HANDOFF_CAP 98304u
-
 typedef struct {
     yyjson_mut_doc *doc;
     yyjson_mut_val *items;
@@ -23,7 +22,8 @@ static int append_item(void *context, const char *json)
     size_t n = strlen(json);
     mu_json_t item = {0};
     yyjson_mut_val *copy;
-    if (n >= HANDOFF_CAP - h->used || !mu_json_read(&item, json, n, HANDOFF_CAP)) return 1;
+    if (n >= MU_CONTEXT_ATTACHMENT_CAP - h->used) return 1;
+    if (!mu_json_read(&item, json, n, MU_CONTEXT_ATTACHMENT_CAP)) { mu_json_close(&item); return 1; }
     copy = yyjson_val_mut_copy(h->doc, yyjson_doc_get_root(item.doc));
     mu_json_close(&item);
     if (!copy || !yyjson_mut_arr_append(h->items, copy)) return 1;
@@ -76,21 +76,9 @@ int mu_cli_recall(mu_store_t *store, const char *key, const char *version, mu_ta
     return !key || attach(store, 0, key, version, task);
 }
 
-static int decimal(const char *p, size_t *out)
-{
-    size_t n = 0;
-    if (!*p) return 0;
-    for (; *p; ++p) {
-        if (*p < '0' || *p > '9' || n > (SIZE_MAX - (size_t)(*p - '0')) / 10) return 0;
-        n = 10 * n + (size_t)(*p - '0');
-    }
-    *out = n;
-    return 1;
-}
-
 static int id(const char *p, size_t *out)
 {
-    return decimal(p, out) && *out != 0;
+    return mu_decimal(p, out) && *out != 0;
 }
 
 typedef struct {
@@ -119,9 +107,9 @@ static int knowledge_command(int argc, char **argv, output_t *output)
     } else if (find) {
         if (argc != 5) return 2;
     } else if (forget) {
-        if (argc != 6 || !decimal(argv[4], &expected) || strcmp(argv[5], "--confirm")) return 2;
+        if (argc != 6 || !mu_decimal(argv[4], &expected) || strcmp(argv[5], "--confirm")) return 2;
     } else if (!strcmp(argv[0], "remember")) {
-        if (argc < 9 || !decimal(argv[5], &expected) || !decimal(argv[6], &note.expires_at)) return 2;
+        if (argc < 9 || !mu_decimal(argv[5], &expected) || !mu_decimal(argv[6], &note.expires_at)) return 2;
         note.key = argv[3]; note.version = argv[4];
         if (argc == 9 && !strcmp(argv[7], "--")) note.text = argv[8];
         else if (argc != 10 || strcmp(argv[7], "--observation") || !id(argv[8], &note.run) || !id(argv[9], &note.record)) return 2;

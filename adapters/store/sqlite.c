@@ -129,13 +129,14 @@ static int nested(const char *a, const char *b)
     return !strncmp(a, b, n) && (b[n] == 0 || b[n] == '/');
 }
 
-static int workspace_scope(mu_store_t *s, const char *dir, const char *workspace)
+static int workspace_scope(mu_store_t *s, const char *dir, const char *workspace, const mu_workspace_id_t *expected)
 {
     struct stat st;
     char *path = realpath(workspace, NULL);
     int n = -1;
     if (workspace[0] == '/' && path && strcmp(path, "/") && !nested(path, dir) && !nested(dir, path) &&
-        !stat(path, &st) && S_ISDIR(st.st_mode))
+        !stat(path, &st) && S_ISDIR(st.st_mode) &&
+        (!expected || (st.st_dev == expected->device && st.st_ino == expected->inode)))
         n = snprintf(s->scope, sizeof(s->scope), "%ju:%ju:%s", (uintmax_t)st.st_dev, (uintmax_t)st.st_ino, path);
     free(path);
     return n > 0 && (size_t)n < sizeof(s->scope);
@@ -174,13 +175,19 @@ static int initialize(mu_store_t *s, const char *directory, int create)
 
 int mu_store_open(const char *directory, const char *workspace, int create, mu_store_t **store)
 {
+    return mu_store_open_checked(directory, workspace, NULL, create, store);
+}
+
+int mu_store_open_checked(const char *directory, const char *workspace, const mu_workspace_id_t *expected,
+                          int create, mu_store_t **store)
+{
     mu_store_t *s;
     sqlite3_int64 version;
-    if (!directory || !store || directory[0] != '/' || (create && !workspace)) return 1;
+    if (!directory || !store || directory[0] != '/' || ((create || expected) && !workspace)) return 1;
     s = calloc(1, sizeof(*s));
     if (!s) return 1;
     s->directory = -1;
-    if (!lock_directory(s, directory) || (workspace && !workspace_scope(s, directory, workspace)) ||
+    if (!lock_directory(s, directory) || (workspace && !workspace_scope(s, directory, workspace, expected)) ||
         !initialize(s, directory, create) || !scalar(s, "PRAGMA user_version", &version)) goto fail;
     if (version == 2) {
         if (!mu_notes_valid(s)) goto fail;
@@ -228,10 +235,13 @@ static int attempt(mu_store_t *s, const mu_journal_entry_t *e)
         pages < 0 || (size_t)pages + 16 + e->max_records * 4 + e->max_bytes / 2048 > PAGE_LIMIT) return 0;
     if (action) {
         mu_bytes_t name = r->data.action.action.name;
-        if (s->read_only && strlen(s->read_only) == name.size && !memcmp(s->read_only, name.data, name.size))
+        if (s->is_reader ? s->is_reader(name) == 1 :
+            (s->read_only && strlen(s->read_only) == name.size && !memcmp(s->read_only, name.data, name.size)))
             kind = "read";
         else {
-            if (!equals(s, "SELECT EXISTS(SELECT 1 FROM attempts a WHERE " UNRESOLVED ")", 0)) return 0;
+            sqlite3_int64 pending;
+            if (!scalar(s, "SELECT EXISTS(SELECT 1 FROM attempts a WHERE " UNRESOLVED ")", &pending)) return 0;
+            if (pending) { s->blocked_request = r->id; return 0; }
             kind = "effect";
         }
     }
@@ -399,6 +409,14 @@ int mu_store_start(mu_store_t *s, size_t parent, const char *goal, const char *r
     return 0;
 }
 
+int mu_store_start_classified(mu_store_t *s, size_t parent, const char *goal,
+    int (*is_reader)(mu_bytes_t name), mu_host_journal_t *journal, size_t *run)
+{
+    if (mu_store_start(s, parent, goal, NULL, journal, run)) return 1;
+    s->is_reader = is_reader;
+    return 0;
+}
+
 int mu_store_finish(mu_store_t *s, const mu_session_result_t *result)
 {
     sqlite3_stmt *q;
@@ -472,6 +490,30 @@ int mu_store_visit(mu_store_t *s, mu_store_view_t view, size_t run, size_t recor
             !rows(&r, SUMMARIES "AND id=?");
     }
     return 1;
+}
+
+int mu_store_pending(mu_store_t *s, mu_store_pending_t *pending)
+{
+    sqlite3_stmt *q;
+    mu_store_pending_t p = {0};
+    int rc;
+    if (!s || !pending || s->active || (s->failed && !s->blocked_request) || !sqlite3_get_autocommit(s->db)) return 1;
+    /* Keep the lock through diagnosis. The same predicate blocks attempts
+     * and selects evidence, including effects from an older task. */
+    q = prepare(s, "SELECT a.run,a.request,o.published FROM attempts a LEFT JOIN records o ON "
+        "o.run=a.run AND o.stream=a.stream AND o.idx=a.first_idx AND o.request=a.request "
+        "WHERE a.stream=0 AND " UNRESOLVED " ORDER BY a.run,a.request LIMIT 1");
+    if (!q) return 1;
+    rc = sqlite3_step(q);
+    if (rc == SQLITE_ROW && get_number(q, 0, &p.run) && p.run && get_number(q, 1, &p.request) && p.request) {
+        p.observed = sqlite3_column_type(q, 2) != SQLITE_NULL;
+        p.published = p.observed && sqlite3_column_int(q, 2) == 1;
+        p.blocked_request = s->blocked_request;
+        rc = sqlite3_step(q);
+    }
+    if (sqlite3_finalize(q) != SQLITE_OK || rc != SQLITE_DONE || (s->blocked_request && !p.run)) return 1;
+    *pending = p;
+    return 0;
 }
 
 int mu_store_review(mu_store_t *s, size_t run, size_t request)

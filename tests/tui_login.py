@@ -100,6 +100,56 @@ def handoff_failure(root, binary):
             term.close()
 
 
+def exhausted_session(root, binary):
+    # Only the linked Codex transport can accept this stored fixture. It checks
+    # the exact request ordinal, rejects over-budget calls and never uses HTTP.
+    term = Terminal(root, arguments=['--model', 'gpt-6.3-astra', '--reasoning-effort', 'high',
+                                     '--requests', '2'], binary=binary, dimensions=(42, 100))
+    rules = root / 'AGENTS.md'
+    try:
+        term.send(b'check fixture\r')
+        term.wait(b'COMPLETED   Run 1')
+        term.send(b'/queue add check again\r/queue add check fixture queued\r')
+        page = frame(term, 42, 100, lambda s: 'COMPLETED   Run 2' in s and 'Q1/4 paused' in s)
+        assert 'HTTP 2/2' in page and '/new' in page
+        term.send(b'/queue\r')
+        page = frame(term, 42, 100, lambda s: '↳ 1. check fixture queued' in s)
+        assert 'Run 3' not in page and 'Q1/4 paused' in page
+        term.send(b'/queue take\r')
+        page = frame(term, 42, 100, lambda s: 'Use /new before /queue take' in s)
+        assert '↳ 1. check fixture queued' in page and 'Q1/4 paused' in page
+        assert composer(page)[1] == ['/queue take']
+        term.send(b'\x15')
+        # Reading the rules would now fail before the fake transport could
+        # notice an extra attempt. Both draft and queued input must survive.
+        rules.mkdir()
+        term.send(b'my draft\r')
+        page = frame(term, 42, 100, lambda s: 'Request limit reached' in s and composer(s)[1] == ['my draft'])
+        assert 'COMPLETED   Run 2' in page and 'Q1/4 paused' in page and 'Run 3' not in page
+        term.send(b'\x15/status\r')
+        page = frame(term, 42, 100, lambda s: 'HTTP attempts: 2/2' in s)
+        assert 'In / Out = session totals' in page and '3700' in page
+        term.send(b'\x10')
+        frame(term, 42, 100, lambda s: composer(s)[1] == ['check again'])
+        rules.rmdir()
+        term.send(b'\x15/new\r/queue take\r')
+        frame(term, 42, 100, lambda s: composer(s)[1] == ['check fixture queued'])
+        term.send(b'\r')
+        page = frame(term, 42, 100, lambda s: 'COMPLETED   Run 3' in s and 'HTTP 1/2' in s)
+        assert 'STORED_LOGIN_USED' in page and 'Q1/4' not in page
+        term.send(b'check again\r')
+        frame(term, 42, 100, lambda s: 'COMPLETED   Run 4' in s and 'HTTP 2/2' in s)
+        rules.mkdir()
+        term.send(b'no queue\r')
+        page = frame(term, 42, 100, lambda s: 'Request limit reached' in s and composer(s)[1] == ['no queue'])
+        assert 'COMPLETED   Run 4' in page and 'Run 5' not in page
+        term.send(b'\x15/quit\r'); term.finish()
+    finally:
+        if rules.is_dir():
+            rules.rmdir()
+        term.close()
+
+
 def exercise(root, binary, codex):
     term = Terminal(root, arguments=[], binary=binary)
     cache = root / '.mu' / 'codex.json'
@@ -162,6 +212,8 @@ def exercise(root, binary, codex):
         term.send(b'/quit\r'); term.finish()
     finally:
         term.close()
+    if codex:
+        exhausted_session(root, binary)
     for sig in (signal.SIGTERM, signal.SIGINT):
         term = Terminal(root, arguments=[], binary=binary)
         try:

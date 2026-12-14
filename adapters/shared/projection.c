@@ -1,6 +1,5 @@
 #include "projection.h"
 #include "mu_memory.h"
-#include <limits.h>
 #include <string.h>
 
 static const char *status_name(mu_action_status_t status)
@@ -13,30 +12,29 @@ static const char *status_name(mu_action_status_t status)
     }
 }
 
-/* Native calls are numbered 1..calls. Exact cardinality and uniqueness prove
- * completeness without imposing wire order on protocols that use call IDs. */
-static int observations(const mu_projection_cursor_t *cursor, mu_context_t batch)
+/* The committed native batch bounds this scan. Check both identities without
+ * imposing wire order or assuming that Host request IDs are dense. */
+static int observations(const mu_projection_cursor_t *cursor, mu_context_t batch, size_t request_id)
 {
-    size_t i, seen = 0;
-    if (batch.count != cursor->calls || batch.count > sizeof(seen) * CHAR_BIT) return 0;
+    size_t i, j;
+    if (batch.count != cursor->calls) return 0;
     for (i = 0; i < batch.count; ++i) {
         const mu_record_t *r = &batch.records[i];
-        size_t id, bit;
         if (r->kind != MU_RECORD_OBSERVATION || r->run_id != cursor->run_id ||
+            r->request_id <= cursor->model_id || r->request_id >= request_id ||
             r->data.observation.model_request_id != cursor->model_id ||
+            !r->data.observation.action_id || r->data.observation.action_id > batch.count ||
             !status_name(r->data.observation.status) ||
             (r->data.observation.output.size && !r->data.observation.output.data)) return 0;
-        id = r->data.observation.action_id;
-        if (!id || id > batch.count) return 0;
-        bit = (size_t)1 << (id - 1);
-        if (seen & bit) return 0;
-        seen |= bit;
+        for (j = 0; j < i; ++j)
+            if (batch.records[j].request_id == r->request_id ||
+                batch.records[j].data.observation.action_id == r->data.observation.action_id) return 0;
     }
     return 1;
 }
 
 int mu_projection_begin(mu_json_writer_t *writer, const mu_projection_t *projection,
-                        const mu_model_input_t *input, const char *history, size_t limit,
+                        const mu_model_input_t *input, size_t request_id, const char *history, size_t limit,
                         mu_projection_delta_t *delta)
 {
     const mu_projection_cursor_t *cursor = &projection->cursor[projection->current];
@@ -66,8 +64,18 @@ int mu_projection_begin(mu_json_writer_t *writer, const mu_projection_t *project
             if (context->count - cursor->index != 1 || delta->user->kind != MU_RECORD_USER ||
                 delta->user->run_id <= cursor->run_id) return 0;
         } else {
+            const mu_record_t *last = context->records + context->count - 1;
             delta->observations = (mu_context_t){context->records + cursor->index, context->count - cursor->index};
-            if (!observations(cursor, delta->observations)) return 0;
+            /* Strip only a matching trailing instruction. The unchanged
+             * batch check still requires every native result exactly once. */
+            if (last->kind == MU_RECORD_STEERING) {
+                if (input->generation || !cursor->run_id || last->run_id != cursor->run_id ||
+                    last->request_id != request_id ||
+                    !last->data.user.size || last->data.user.size > limit || !last->data.user.data) return 0;
+                delta->steering = last->data.user;
+                --delta->observations.count;
+            }
+            if (!observations(cursor, delta->observations, request_id)) return 0;
         }
         if (mu_json_read(&old, history, strlen(history), limit))
             delta->messages = yyjson_val_mut_copy(writer->doc, yyjson_doc_get_root(old.doc));

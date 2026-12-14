@@ -12,20 +12,26 @@ typedef enum {
     MU_CONVERSATION_ERROR /**< Assembly/API failure without a Host result; diagnostic set. */
 } mu_conversation_result_t;
 /** Allocate existing bounded storage, without model/credential/tool/rule I/O.
- * Options and model descriptor are copied; their strings/configuration must stay
- * immutable/live until successful close. text is supplied separately per run.
+ * Options and model descriptor are copied. Borrowed strings, workspace identity
+ * and model configuration must stay immutable/live through successful close. Read/send consent
+ * is required. text is supplied separately per run.
  * @return Owned session, or NULL with a static diagnostic and no retained resources.
  */
 mu_conversation_t *mu_conversation_open(const mu_task_options_t *options,
     const mu_model_adapter_t *model, const char **error);
+/** Borrow the session's frozen task options through close. text is always NULL.
+ * Use these options for per-turn approval, never a second mutable setup copy.
+ */
+const mu_task_options_t *mu_conversation_options(const mu_conversation_t *session);
 /** Execute an explicit user message through shared task assembly and Host.
- * config and callback state are borrowed only through return. Host record views
+ * A selected historical observation is accepted only on a fresh session.
+ * Input, config and callback state are borrowed only through return. Host record views
  * borrow storage until next Run/close; static error may also report retained cleanup.
  * All unsuccessful outcomes freeze the session. Subsequent calls then perform
  * no work until an explicit new session is created after close.
  * @return Assembly result; inspect the Host result only for MU_CONVERSATION_RESULT.
  */
-mu_conversation_result_t mu_conversation_run(mu_conversation_t *session, const char *text,
+mu_conversation_result_t mu_conversation_run(mu_conversation_t *session, mu_turn_input_t input,
     const mu_host_config_t *config, mu_host_result_t *result, const char **error);
 /** @return Whether a new user Run can be admitted; query only when no run is active. */
 int mu_conversation_ready(const mu_conversation_t *session);

@@ -15,6 +15,7 @@
  * context loader and approval policy remain in use. No HTTP library is linked. */
 struct mu_provider { int rules, actions, interrupt, opened, closed, prepares, commits, discards; };
 static struct mu_provider fixture;
+enum { ACTIONS = 5 };
 static volatile sig_atomic_t cancel_flag;
 /* Simulate a terminal which becomes unusable before tcgetattr. The real
  * input is /dev/null, so the prompt cannot wait for a user or authorize. */
@@ -32,14 +33,27 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
 {
     static const char write_args[] = "{\"path\":\"created\",\"content\":\"not approved\",\"overwrite\":false}";
     static const char process_args[] = "{\"argv\":[\"touch\",\"executed\"],\"cwd\":\".\"}";
-    static const mu_action_t actions[] = {
+    static const char search_args[] = "{\"directory\":\".\",\"query\":\"RULE_MARKER\"}";
+    static const mu_action_t search = {1, {(const unsigned char *)"search_text", 11},
+        {(const unsigned char *)search_args, sizeof(search_args) - 1}};
+    static const mu_action_t actions[ACTIONS] = {
         {1, {(const unsigned char *)"write_file", 10}, {(const unsigned char *)write_args, sizeof(write_args) - 1}},
-        {2, {(const unsigned char *)"run_process", 11}, {(const unsigned char *)process_args, sizeof(process_args) - 1}}
+        {2, {(const unsigned char *)"run_process", 11}, {(const unsigned char *)process_args, sizeof(process_args) - 1}},
+        {3, {(const unsigned char *)"write_file", 10}, {(const unsigned char *)"{}", 2}},
+        {4, {(const unsigned char *)"run_process", 11}, {(const unsigned char *)"{}", 2}},
+        {5, {(const unsigned char *)"unknown", 7}, {(const unsigned char *)"{}", 2}}
     };
     const mu_context_t *context = input->context;
-    struct mu_provider *f = state; size_t i, denied = 0;
-    (void)tools; (void)cancel;
-    CHECK(tool_count == (f->actions ? 4u : 1u));
+    struct mu_provider *f = state; size_t i, observed = 0;
+    const char *expected[6] = {"read_file"};
+    size_t count = 1;
+    (void)cancel;
+    if (f->actions & 1) { expected[count++] = "write_file"; expected[count++] = "edit_file"; }
+    if (f->actions & 2) expected[count++] = "run_process";
+    if (f->actions & 4) { expected[count++] = "find_paths"; expected[count++] = "search_text"; }
+    CHECK(tool_count == count);
+    for (i = 0; i < count; ++i)
+        CHECK(tools[i].name.size == strlen(expected[i]) && !memcmp(tools[i].name.data, expected[i], tools[i].name.size));
     CHECK(context->count > 0 && context->records[0].kind == MU_RECORD_USER);
     {
         mu_json_t json = {0}; yyjson_val *root, *project;
@@ -54,14 +68,26 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
     }
     *out = (mu_model_output_t){0}; out->request_id = request->id;
     ++f->prepares;
-    if (f->actions && f->prepares == 1) {
-        for (i = 0; i < 2; ++i) CHECK(actions[i].arguments.size == strlen((const char *)actions[i].arguments.data));
-        out->decision = (mu_decision_t){MU_DECISION_ACTIONS, actions, 2};
+    if (f->actions == 4) {
+        if (f->prepares == 1) out->decision = (mu_decision_t){MU_DECISION_ACTIONS, &search, 1};
+        else {
+            mu_json_t json = {0};
+            const mu_record_t *result = &context->records[context->count - 1];
+            CHECK(result->kind == MU_RECORD_OBSERVATION && result->data.observation.status == MU_ACTION_OK);
+            CHECK(mu_json_read(&json, result->data.observation.output.data, result->data.observation.output.size, 32768));
+            CHECK(yyjson_arr_size(yyjson_obj_get(yyjson_doc_get_root(json.doc), "matches")) == 1);
+            mu_json_close(&json);
+            out->decision.kind = MU_DECISION_COMPLETE; out->text = bytes("found");
+        }
+    } else if (f->actions && f->prepares == 1) {
+        for (i = 0; i < ACTIONS; ++i) CHECK(actions[i].arguments.size == strlen((const char *)actions[i].arguments.data));
+        out->decision = (mu_decision_t){MU_DECISION_ACTIONS, actions, ACTIONS};
     } else {
         for (i = 0; i < context->count; ++i) if (context->records[i].kind == MU_RECORD_OBSERVATION) {
-            CHECK(context->records[i].data.observation.status == MU_ACTION_DENIED); ++denied;
+            CHECK(context->records[i].data.observation.status == (observed < 2 ? MU_ACTION_DENIED : MU_ACTION_ERROR));
+            ++observed;
         }
-        CHECK(denied == (f->actions ? 2u : 0u));
+        CHECK(observed == (f->actions ? ACTIONS : 0u));
         out->decision.kind = f->actions ? MU_DECISION_REFUSE : MU_DECISION_COMPLETE;
         out->text = bytes(f->actions ? "Actions were denied" : "fixture complete");
     }
@@ -75,7 +101,7 @@ mu_provider_t *mu_provider_open(const mu_provider_options_t *options, mu_model_a
 {
     CHECK(strcmp(options->model, "fixture-model") == 0 && options->requests == 2);
     CHECK(strstr(options->instructions, "RULE_MARKER") == NULL && strstr(options->instructions, "user-level project guidance") != NULL);
-    *adapter = (mu_model_adapter_t){&fixture, 2, 4096, model_open, prepare, commit, discard, model_close};
+    *adapter = (mu_model_adapter_t){&fixture, ACTIONS, 4096, model_open, prepare, commit, discard, model_close};
     *error = NULL; return &fixture;
 }
 mu_provider_report_t mu_provider_report(const mu_provider_t *provider)
@@ -88,11 +114,16 @@ void mu_provider_close(mu_provider_t *provider)
 }
 static int run(char *workspace, int rules_present, int actions, int interrupt)
 {
-    char *args[] = {"--model", "fixture-model", "--workspace", workspace, "--allow-read", "--requests", "2", "--allow-write", "--", "task"};
+    char *args[12] = {"--model", "fixture-model", "--workspace", workspace, "--allow-read", "--requests", "2"};
+    int count = 7;
     fixture = (struct mu_provider){0}; fixture.rules = rules_present; fixture.actions = actions; fixture.interrupt = interrupt;
     cancel_flag = 0;
-    if (!actions) { args[7] = "--"; args[8] = "task"; }
-    return mu_run_command(actions ? 10 : 9, args, &cancel_flag);
+    if (actions & 1) args[count++] = "--allow-write";
+    if (actions & 2) args[count++] = "--allow-exec";
+    if (actions & 4) args[count++] = "--allow-search";
+    if (actions == 3) args[count++] = "--activity";
+    args[count++] = "--"; args[count++] = "task";
+    return mu_run_command(count, args, &cancel_flag);
 }
 int main(void)
 {
@@ -111,6 +142,9 @@ int main(void)
     CHECK(fd >= 0 && write(fd, rules, sizeof(rules) - 1) == (ssize_t)(sizeof(rules) - 1) && close(fd) == 0);
     CHECK(run(workspace, 1, 0, 0) == 0 && fixture.prepares == 1);
     CHECK(run(workspace, 1, 1, 0) == 1 && fixture.prepares == 2 && fixture.commits == 2);
+    CHECK(run(workspace, 1, 2, 0) == 1 && fixture.prepares == 2 && fixture.commits == 2);
+    CHECK(run(workspace, 1, 3, 0) == 1 && fixture.prepares == 2 && fixture.commits == 2);
+    CHECK(run(workspace, 1, 4, 0) == 0 && fixture.prepares == 2 && fixture.commits == 2);
     CHECK(access(created, F_OK) != 0 && access(executed, F_OK) != 0);
     broken_tty = 1;
     CHECK(run(workspace, 1, 1, 0) == 1 && !cancel_flag && fixture.prepares == 1 && fixture.commits == 1);
@@ -132,6 +166,9 @@ int main(void)
     CHECK(!ferror(capture) && feof(capture)); output[size] = 0;
     CHECK(strstr(output, "workspace_rules=loaded source=workspace-root/AGENTS.md") != NULL && strstr(output, "workspace_rules=absent") != NULL);
     CHECK(strstr(output, "RULE_MARKER") == NULL && strstr(output, "not approved") == NULL);
+    CHECK(strstr(output, "activity turn=0 proposed model=1 action=1 tool=write_file"));
+    CHECK(strstr(output, "activity turn=0 observed request=2 model=1 action=1 status=denied"));
+    CHECK(!strstr(output, "touch") && !strstr(output, "path="));
     {
         char expected[128];
         CHECK(snprintf(expected, sizeof(expected), "host_kind=%d host_error=%d stage=%d has_finish=0 finish=-1",

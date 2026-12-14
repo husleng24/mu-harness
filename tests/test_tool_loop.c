@@ -4,11 +4,14 @@
 #include "shared/json.h"
 #include "check.h"
 #include "context.h"
+#include "activity.h"
+#include "decimal.h"
 #ifdef MU_WITH_CODEX
 #include "models/codex/codex.h"
 #endif
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,7 +25,7 @@
 
 typedef struct {
     int phase, next_phase, value, next_value, increment, next_increment, pending, closed, cancel;
-    int deny_write, deny_exec, cancel_after_edit;
+    int deny_write, deny_exec, cancel_after_edit, source_only, ineffective;
     size_t prepares, authorizations, processes, mutations;
     mu_action_t actions[2];
     char arguments[2][4096], answer[64], compile[4096];
@@ -37,7 +40,7 @@ static int authorize(void *context, const mu_action_t *action)
     fixture_t *f = context; ++f->authorizations;
     if (name_is(action->name, "run_process")) return !f->deny_exec;
     if (name_is(action->name, "write_file") || name_is(action->name, "edit_file")) return !f->deny_write;
-    return name_is(action->name, "read_file");
+    return mu_local_is_reader(action->name);
 }
 static int tool_open(void *context, void **state)
 {
@@ -64,6 +67,14 @@ static int tool_close(void *state)
     int rc = f->delegate.close(f->delegate_state);
     if (rc == 0) f->delegate_state = NULL;
     return rc;
+}
+static mu_tool_adapter_t observed_tools(fixture_t *f, mu_tool_adapter_t delegate)
+{
+    f->delegate = delegate;
+    delegate.configuration = f;
+    delegate.open = tool_open; delegate.validate = tool_validate;
+    delegate.execute = tool_execute; delegate.close = tool_close;
+    return delegate;
 }
 static const mu_record_t *observation(const mu_context_t *context, size_t from_end)
 {
@@ -106,6 +117,14 @@ static void action(fixture_t *f, size_t index, const char *name, const char *arg
     f->actions[index] = (mu_action_t){index + 1, bytes(name), bytes(f->arguments[index])};
 }
 static int model_open(void *context, void **state) { *state = context; return 0; }
+static void begin_decision(fixture_t *f, const mu_request_t *request, mu_model_output_t *out)
+{
+    CHECK(!f->pending);
+    ++f->prepares;
+    f->pending = 1;
+    f->next_phase = f->phase + 1;
+    *out = (mu_model_output_t){.request_id = request->id};
+}
 static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools, size_t tool_count,
                    const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
 {
@@ -121,8 +140,8 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
         CHECK(context->records[1].kind == MU_RECORD_DECISION && context->records[1].request_id == 3);
         CHECK(context->records[5].kind == MU_RECORD_OBSERVATION && context->records[5].data.observation.status == MU_ACTION_ERROR);
     }
-    CHECK(!f->pending); ++f->prepares; f->pending = 1; f->next_phase = f->phase + 1; f->next_value = f->value;
-    *out = (mu_model_output_t){0}; out->request_id = request->id;
+    begin_decision(f, request, out);
+    f->next_value = f->value;
     out->decision.kind = MU_DECISION_FAILURE; out->text = bytes("Observed results do not verify the requested repair");
     if (f->phase == 0) {
         mu_json_t json = {0};
@@ -159,20 +178,27 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
         CHECK(snprintf(expected, sizeof(expected), "got=%d expected=%d\n", f->value, f->value + f->increment) > 0);
         if (!process_result(observation(context, 1), 0, "") || !process_result(observation(context, 0), 1, expected)) return 0;
         CHECK(snprintf(f->arguments[0], sizeof(f->arguments[0]),
-            "{\"path\":\"calc.c\",\"old_text\":\"return %d;\",\"new_text\":\"return %d;\"}", f->value, f->value + f->increment) > 0);
+            "{\"path\":\"calc.c\",\"old_text\":\"return %d;\",\"new_text\":\"return %d;\"}", f->value, f->value + f->increment + f->ineffective) > 0);
         CHECK(snprintf(f->arguments[1], sizeof(f->arguments[1]),
             "{\"path\":\"note.txt\",\"content\":\"VALUE=%d\\n\",\"overwrite\":false}", f->value + f->increment) > 0);
-        action(f, 0, "edit_file", f->arguments[0]); action(f, 1, "write_file", f->arguments[1]); count = 2;
+        action(f, 0, "edit_file", f->arguments[0]); count = 1;
+        if (!f->source_only) { action(f, 1, "write_file", f->arguments[1]); count = 2; }
     } else if (f->phase == 3) {
         if (observation(context, 0)->data.observation.status == MU_ACTION_DENIED) {
             out->decision.kind = MU_DECISION_REFUSE; return 0;
         }
-        if (!applied(observation(context, 1)) || !applied(observation(context, 0))) return 0;
+        if ((!f->source_only && !applied(observation(context, 1))) || !applied(observation(context, 0))) return 0;
         action(f, 0, "run_process", f->compile);
-        action(f, 1, "run_process", "{\"argv\":[\"./check\"],\"cwd\":\".\"}"); count = 2;
+        action(f, 1, "run_process", "{\"cwd\":\".\", \"argv\":[\"./check\"]}"); count = 2;
+    } else if (f->source_only && f->phase == 4) {
+        /* A later unrelated zero exit cannot replace the result of ./check. */
+        action(f, 0, "run_process", "{\"cwd\":\".\",\"argv\":[\"true\"]}"); count = 1;
     } else {
+        size_t last = f->source_only ? 1u : 0u;
         CHECK(snprintf(expected, sizeof(expected), "got=%d expected=%d\n", f->value + f->increment, f->value + f->increment) > 0);
-        if (!process_result(observation(context, 1), 0, "") || !process_result(observation(context, 0), 0, expected)) return 0;
+        if (!process_result(observation(context, last + 1), 0, "") || !process_result(observation(context, last), 0, expected)) {
+            out->decision.kind = MU_DECISION_REFUSE; return 0;
+        }
         CHECK(snprintf(f->answer, sizeof(f->answer), "VERIFIED=%d", f->value + f->increment) > 0);
         out->decision.kind = MU_DECISION_COMPLETE; out->text = bytes(f->answer); return 0;
     }
@@ -193,7 +219,9 @@ static int model_close(void *state) { ((fixture_t *)state)->closed = 1; return 0
 static mu_http_result_t native_post(void *state, const char *body, const mu_cancel_t *cancel,
     char *response, size_t capacity, size_t *size, long *status)
 {
-    fixture_t *f = state;
+    mu_model_adapter_t *remote = state;
+    fixture_t *f = remote->configuration;
+    size_t visible = f->delegate.tool_count - f->delegate.hidden_count;
     mu_json_t request_json = {0}, observations[7] = {{0}};
     mu_record_t records[8] = {{0}};
     mu_context_t context = {records, 1};
@@ -203,6 +231,8 @@ static mu_http_result_t native_post(void *state, const char *body, const mu_canc
     yyjson_mut_val *event, *reply, *output;
     char *encoded, id[64]; int n;
     CHECK(mu_json_read(&request_json, body, strlen(body), MU_CODEX_JSON_CAP));
+    CHECK(!strstr(body, "OUTSIDE_SENTINEL"));
+    CHECK(yyjson_arr_size(yyjson_obj_get(yyjson_doc_get_root(request_json.doc), "tools")) == visible);
     input = yyjson_obj_get(yyjson_doc_get_root(request_json.doc), "input");
     CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_arr_get(input, 0), "role"), "developer"));
     CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_arr_get(input, 0), "content"), "policy"));
@@ -234,7 +264,7 @@ static mu_http_result_t native_post(void *state, const char *body, const mu_canc
         ++found; ++context.count;
     }
     request.id = f->prepares + 1;
-    CHECK(prepare(f, &(mu_model_input_t){.context = &context}, f->delegate.tools, f->delegate.tool_count, &request, cancel, &out) == 0);
+    CHECK(remote->prepare(f, &(mu_model_input_t){.context = &context}, f->delegate.tools, visible, &request, cancel, &out) == 0);
     CHECK(out.decision.kind != MU_DECISION_FAILURE);
     doc = yyjson_mut_doc_new(NULL); CHECK(doc != NULL);
     event = yyjson_mut_obj(doc); reply = yyjson_mut_obj(doc); output = yyjson_mut_arr(doc);
@@ -265,7 +295,7 @@ static mu_http_result_t native_post(void *state, const char *body, const mu_canc
     encoded = yyjson_mut_write(doc, 0, NULL); CHECK(encoded != NULL);
     n = snprintf(response, capacity, "data: %s\n\n", encoded); CHECK(n >= 0 && (size_t)n < capacity);
     *size = (size_t)n; *status = 200;
-    CHECK(commit(f) == 0);
+    CHECK(remote->commit(f) == 0);
     free(encoded); yyjson_mut_doc_free(doc);
     for (i = 0; i < found; ++i) mu_json_close(&observations[i]);
     mu_json_close(&request_json); return MU_HTTP_OK;
@@ -278,20 +308,27 @@ static void save(const char *path, const char *text)
 }
 static void equal_file(const char *path, const char *expected)
 {
-    char actual[2048]; int fd = open(path, O_RDONLY); ssize_t size;
-    CHECK(fd >= 0); size = read(fd, actual, sizeof(actual));
-    CHECK(size >= 0 && (size_t)size == strlen(expected) && memcmp(actual, expected, (size_t)size) == 0 && close(fd) == 0);
+    char actual[2048];
+    size_t left = strlen(expected);
+    int fd = open(path, O_RDONLY);
+    ssize_t size;
+    CHECK(fd >= 0);
+    while ((size = read(fd, actual, sizeof(actual))) > 0) {
+        CHECK((size_t)size <= left && !memcmp(actual, expected, (size_t)size));
+        expected += size; left -= (size_t)size;
+    }
+    CHECK(!size && !left && !close(fd));
 }
 /* Independent post-run verifier: no tool result or model statement determines
  * this compiler/test exit status. The fixed oracle is outside the workspace. */
-static void trusted_run(char *const argv[])
+static void trusted_run(char *const argv[], int expected_exit)
 {
     int status; pid_t pid = fork(); CHECK(pid >= 0);
     if (pid == 0) {
         char *environment[] = {"PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C", NULL};
         execve(argv[0], argv, environment); _exit(127);
     }
-    CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == expected_exit);
 }
 /* An application policy can retain the failing batch and all later evidence
  * without knowing the number of actions or changing the repair adapter. */
@@ -311,15 +348,130 @@ static mu_result_t from_failure(void *state, const mu_context_t *source, size_t 
     return MU_OK;
 }
 
-enum { DIRECT, NATIVE, FAILURE_CONTEXT };
-static void run_case(int input, int deny_write, int deny_exec, int cancel_after_edit, int tiny, int route, int rules_increment)
+static int fail_sync;
+int __real_fsync(int fd);
+int __wrap_fsync(int fd)
 {
+    struct stat st;
+    CHECK(!fstat(fd, &st));
+    if (fail_sync && S_ISDIR(st.st_mode)) { fail_sync = 0; errno = EIO; return -1; }
+    return __real_fsync(fd);
+}
+
+enum { DIRECT, NATIVE, FAILURE_CONTEXT };
+typedef enum { NORMAL, DENY_WRITE, DENY_EXEC, CANCEL_EDIT, TINY, FAILED_SYNC, SOURCE_ONLY, INEFFECTIVE } repair_t;
+static int collect(void *context, const char *line)
+{
+    char *report = context;
+    CHECK(strlen(report) + strlen(line) < 8192);
+    strcat(report, line);
+    return 1;
+}
+
+static void check_report(const mu_host_result_t *result, repair_t scenario)
+{
+    char report[8192] = "";
+    CHECK(mu_activity_visit(result, NULL, collect, report));
+    CHECK(!strstr(report, "USER_CHANGE") && !strstr(report, "untracked") && !strstr(report, "VALUE="));
+    CHECK(!strstr(report, "path=\"check\"") && !strstr(report, "VERIFIED="));
+    if (scenario == SOURCE_ONLY || scenario == INEFFECTIVE) {
+        CHECK(strstr(report, "prior_same_command=5 last_replacement=7"));
+        CHECK(strstr(report, "last_replacement=7 last_returned_command=12 exit=0"));
+        CHECK(strstr(report, scenario == INEFFECTIVE ? "last_rerun=10 rerun_exit=1" : "last_rerun=10 rerun_exit=0"));
+        CHECK(!strstr(report, "note.txt") && !strstr(report, "./check"));
+    } else if (scenario == DENY_WRITE || scenario == DENY_EXEC) {
+        CHECK(strstr(report, "status=denied") && !strstr(report, "applied=yes"));
+    } else if (scenario == CANCEL_EDIT) {
+        CHECK(strstr(report, "uncommitted request=7 model=6 action=1") && strstr(report, "applied=yes"));
+        CHECK(strstr(report, "committed last_replacement=0 last_returned_command=5 exit=1"));
+    } else if (result->has_finish && result->finish == MU_MODEL_FAILURE) {
+        CHECK(strstr(report, "status=error applied=yes durable=no cleanup_pending=no path=\"calc.c\""));
+        CHECK(strstr(report, "last_replacement=8 last_returned_command=5 exit=1 command_after_replacement=no"));
+    } else {
+        CHECK(strstr(report, "applied=yes durable=yes cleanup_pending=no path=\"calc.c\""));
+        CHECK(strstr(report, "applied=yes durable=yes cleanup_pending=no path=\"note.txt\""));
+        CHECK(strstr(report, "forked=yes child_exit=1") && strstr(report, "file_effects=unknown"));
+        CHECK(strstr(report, "last_replacement=8 last_returned_command=11 exit=0 command_after_replacement=yes"));
+        CHECK(strstr(report, "tests=unclassified independent_verification=unknown"));
+    }
+}
+
+static void uncertain_report(void)
+{
+    char report[8192] = "";
+    mu_record_t records[3] = {0};
+    mu_host_result_t result = {.context = {records, 3}};
+    records[0].kind = MU_RECORD_USER;
+    records[1].kind = MU_RECORD_ACTION; records[1].request_id = 1;
+    records[1].data.action = (mu_action_t){3, bytes("edit_file"), bytes("SECRET")};
+    records[2].kind = MU_RECORD_OBSERVATION; records[2].request_id = 2;
+    records[2].data.observation.model_request_id = 1; records[2].data.observation.action_id = 3;
+    records[2].data.observation.status = MU_ACTION_ERROR;
+    records[2].data.observation.output = bytes("{\"applied\":null,\"durability_confirmed\":false,\"cleanup_pending\":false,"
+        "\"change\":{\"path\":\"a\\n\\u001b\\u202e\\\"\",\"before_preview\":\"SECRET\"}}");
+    CHECK(mu_activity_visit(&result, NULL, collect, report));
+    CHECK(strstr(report, "applied=unknown") && strstr(report, "command_after_replacement=unknown"));
+    CHECK(strstr(report, "path=\"a\\x0a\\x1b\\xe2\\x80\\xae\\x22\"") && !strstr(report, "SECRET"));
+    records[2].data.observation.action_id = 4;
+    CHECK(!mu_activity_visit(&result, NULL, collect, report));
+    records[2].data.observation.action_id = 3; records[2].run_id = 2;
+    CHECK(!mu_activity_visit(&result, NULL, collect, report));
+    result.context.count = 2;
+    records[2].run_id = 0; records[2].request_id = 99;
+    result.request_id = 2; result.pending = (mu_context_t){records + 2, 1};
+    report[0] = 0;
+    CHECK(mu_activity_visit(&result, NULL, collect, report));
+    CHECK(strstr(report, "request=2 mismatched_output=99") && !strstr(report, "applied="));
+    result.pending = (mu_context_t){0};
+    result.observation_missing = result.tool_executed = 1; result.request_id = 2;
+    CHECK(mu_activity_visit(&result, NULL, collect, report) && strstr(report, "request=2 executed=1 observation=missing"));
+    result.archived_records = 1;
+    CHECK(!mu_activity_visit(&result, NULL, collect, report));
+}
+
+static void launch_report(void)
+{
+    char root[] = "/tmp/mu-launch-XXXXXX";
+    const char *args[] = {"{\"argv\":[\"./missing\"],\"cwd\":\".\"}", "{\"argv\":[\"sh\",\"-c\",\"exit 127\"],\"cwd\":\".\"}"};
+    mu_local_tools_config_t local = {root, 5000};
+    mu_tool_adapter_t tools = mu_local_tools(&local);
+    void *state;
+    size_t i;
+    CHECK(mkdtemp(root) && !tools.open(tools.configuration, &state));
+    for (i = 0; i < 2; ++i) {
+        mu_record_t records[3] = {0};
+        mu_host_result_t result = {.context = {records, 3}};
+        mu_request_t request = {.kind = MU_ACTION_REQUEST, .id = 2};
+        mu_cancel_t cancel = {0};
+        mu_tool_output_t output;
+        char report[8192] = "";
+        records[0].kind = MU_RECORD_USER;
+        records[1].kind = MU_RECORD_ACTION; records[1].request_id = 1;
+        records[1].data.action = (mu_action_t){1, bytes("run_process"), bytes(args[i])};
+        request.data.action.action = records[1].data.action;
+        CHECK(!tools.validate(state, &request.data.action.action) && !tools.execute(state, &request, &cancel, &output));
+        records[2].kind = MU_RECORD_OBSERVATION; records[2].request_id = output.request_id;
+        records[2].data.observation.model_request_id = records[2].data.observation.action_id = 1;
+        records[2].data.observation.status = output.status; records[2].data.observation.output = output.output;
+        CHECK(output.status == MU_ACTION_ERROR && mu_activity_visit(&result, NULL, collect, report));
+        CHECK(strstr(report, i ? "child_exit=127 launch_errno=0" : "child_exit=127 launch_errno=2"));
+        CHECK(strstr(report, i ? "last_returned_command=2 exit=127" : "last_returned_command=0 exit=unknown"));
+    }
+    CHECK(!tools.close(state) && !rmdir(root));
+}
+
+static void run_case(int input, repair_t scenario, int route, int rules_increment)
+{
+    int deny_write = scenario == DENY_WRITE, deny_exec = scenario == DENY_EXEC;
+    int cancel_after_edit = scenario == CANCEL_EDIT, tiny = scenario == TINY;
+    int source_only = scenario == SOURCE_ONLY || scenario == INEFFECTIVE;
     char root[] = "/tmp/mu-tool-loop-XXXXXX", workspace[256], source_path[300], oracle[300], binary[300], note[300], check[300];
-    char source[128], oracle_text[1024], expected[128], agents[300], rules[256];
+    char source[128], oracle_text[1024], expected[128], agents[300], rules[256], untracked[300];
     int increment = rules_increment ? rules_increment : 1;
     mu_task_context_t task = {0}; const char *error;
 #ifdef MU_WITH_CODEX
     mu_codex_config_t codex;
+    mu_model_adapter_t remote;
 #endif
     fixture_t f = {0};
     mu_local_tools_config_t local;
@@ -336,7 +488,9 @@ static void run_case(int input, int deny_write, int deny_exec, int cancel_after_
     CHECK(snprintf(source_path, sizeof(source_path), "%s/calc.c", workspace) > 0 && snprintf(oracle, sizeof(oracle), "%s/oracle.c", root) > 0);
     CHECK(snprintf(note, sizeof(note), "%s/note.txt", workspace) > 0 && snprintf(check, sizeof(check), "%s/check", workspace) > 0);
     CHECK(snprintf(binary, sizeof(binary), "%s/independent-check", root) > 0);
-    CHECK(snprintf(source, sizeof(source), "int value(void) { return %d; }\n", input) > 0);
+    CHECK(snprintf(source, sizeof(source), "int value(void) { return %d; }\n/* USER_CHANGE */\n", input) > 0);
+    CHECK(snprintf(untracked, sizeof(untracked), "%s/untracked", workspace) > 0);
+    save(untracked, "USER_CHANGE");
     CHECK(snprintf(oracle_text, sizeof(oracle_text),
         "#include <stdio.h>\nint value(void);\nint main(void) { int got = value(); printf(\"got=%%d expected=%d\\n\", got); return got == %d ? 0 : 1; }\n", input + increment, input + increment) > 0);
     save(source_path, source); save(oracle, oracle_text);
@@ -346,6 +500,7 @@ static void run_case(int input, int deny_write, int deny_exec, int cancel_after_
         save(agents, rules);
     }
     CHECK(mu_task_context_load(workspace,
+        source_only ? "Increase the observed return value by one, changing only calc.c. Repeat the fixed external test." :
         rules_increment ? "Apply the root AGENTS.md increment, record it in note.txt, and verify using the fixed external test" :
         "Increase the observed return value by one, record it in note.txt, and verify using the fixed external test",
         &config.cancel, &task, &error) == MU_CONTEXT_OK);
@@ -360,12 +515,14 @@ static void run_case(int input, int deny_write, int deny_exec, int cancel_after_
         strcpy(f.compile, encoded); free(encoded); yyjson_mut_doc_free(doc);
     }
     f.deny_write = deny_write; f.deny_exec = deny_exec; f.cancel_after_edit = cancel_after_edit;
-    local = (mu_local_tools_config_t){workspace, 5000}; f.delegate = mu_local_tools(&local);
-    tools = f.delegate; tools.configuration = &f; tools.open = tool_open; tools.validate = tool_validate; tools.execute = tool_execute; tools.close = tool_close;
+    f.source_only = source_only; f.ineffective = scenario == INEFFECTIVE;
+    local = (mu_local_tools_config_t){workspace, 5000};
+    tools = observed_tools(&f, mu_local_tools(&local));
     model = (mu_model_adapter_t){&f, 2, 8192, model_open, prepare, commit, discard, model_close};
     if (route == NATIVE) {
 #ifdef MU_WITH_CODEX
-        codex = (mu_codex_config_t){"fixture-model", "policy", &f, native_post, NULL}; model = mu_codex_model(&codex);
+        remote = model;
+        codex = (mu_codex_config_t){"fixture-model", "policy", &remote, native_post, NULL, NULL}; model = mu_codex_model(&codex);
 #else
         CHECK(0);
 #endif
@@ -375,6 +532,7 @@ static void run_case(int input, int deny_write, int deny_exec, int cancel_after_
     storage.bytes = malloc(524288); storage.byte_capacity = tiny ? 64 : 524288;
     storage.records = calloc(128, sizeof(*storage.records)); storage.record_capacity = 128;
     CHECK(storage.kernel != NULL && storage.bytes != NULL && storage.records != NULL);
+    fail_sync = scenario == FAILED_SYNC;
     if (route == FAILURE_CONTEXT) {
         mu_session_config_t session = {0};
         mu_session_result_t outcome;
@@ -388,6 +546,7 @@ static void run_case(int input, int deny_write, int deny_exec, int cancel_after_
     } else CHECK(mu_host_run(&config, &model, &tools, &storage, task.input, &result) == MU_OK);
     CHECK(result.unclosed_model == NULL && result.unclosed_tool == NULL && f.delegate_state == NULL);
     if (route != NATIVE && !tiny) CHECK(f.closed);
+    if (!tiny) check_report(&result, scenario);
     if (tiny) {
         CHECK(result.kind == MU_HOST_FAILURE && result.error == MU_HOST_CAPACITY && f.authorizations == 0 && f.processes == 0 && f.mutations == 0);
         equal_file(source_path, source); CHECK(access(note, F_OK) != 0 && access(check, F_OK) != 0);
@@ -397,6 +556,15 @@ static void run_case(int input, int deny_write, int deny_exec, int cancel_after_
     } else if (cancel_after_edit) {
         CHECK(result.has_finish && result.finish == MU_CANCELLED && f.mutations == 1 && f.processes == 2 && f.prepares == 3);
         CHECK(result.pending.count == 1 && applied(&result.pending.records[0])); CHECK(access(note, F_OK) != 0);
+    } else if (scenario == FAILED_SYNC) {
+        CHECK(!fail_sync && result.has_finish && result.finish == MU_MODEL_FAILURE);
+        CHECK(f.mutations == 2 && f.processes == 2 && f.prepares == 4);
+        equal_file(note, "VALUE=8\n");
+    } else if (source_only) {
+        CHECK(result.has_finish && result.finish == (f.ineffective ? MU_REFUSED : MU_COMPLETED));
+        CHECK(f.mutations == 1 && f.processes == 5 && f.prepares == 6 && access(note, F_OK) != 0);
+        CHECK(process_result(observation(&result.context, 0), 0, ""));
+        CHECK(process_result(observation(&result.context, 1), f.ineffective, NULL));
     } else {
         CHECK(result.kind == MU_HOST_KERNEL_FINISH && result.finish == MU_COMPLETED && f.prepares == 5 && f.processes == 4 && f.mutations == 2);
         CHECK(snprintf(expected, sizeof(expected), "VERIFIED=%d", input + increment) > 0);
@@ -411,16 +579,552 @@ static void run_case(int input, int deny_write, int deny_exec, int cancel_after_
     if (!tiny && !deny_write && !deny_exec) {
         char *compile[] = {MU_TEST_CC, "-std=c99", "-Wall", "-Wextra", "-Werror", source_path, oracle, "-o", binary, NULL};
         char *test[] = {binary, NULL};
-        CHECK(snprintf(expected, sizeof(expected), "int value(void) { return %d; }\n", input + increment) > 0); equal_file(source_path, expected);
-        equal_file(oracle, oracle_text); trusted_run(compile); trusted_run(test); CHECK(unlink(binary) == 0);
+        CHECK(snprintf(expected, sizeof(expected), "int value(void) { return %d; }\n/* USER_CHANGE */\n", input + increment + f.ineffective) > 0); equal_file(source_path, expected);
+        equal_file(oracle, oracle_text); trusted_run(compile, 0); trusted_run(test, f.ineffective); CHECK(unlink(binary) == 0);
     }
     mu_task_context_close(&task);
+    equal_file(untracked, "USER_CHANGE"); CHECK(!unlink(untracked));
     free(storage.kernel); free(storage.bytes); free(storage.records);
     if (rules_increment) { equal_file(agents, rules); CHECK(unlink(agents) == 0); }
     if (access(note, F_OK) == 0) CHECK(unlink(note) == 0);
     if (access(check, F_OK) == 0) CHECK(unlink(check) == 0);
     CHECK(unlink(source_path) == 0 && unlink(oracle) == 0 && rmdir(workspace) == 0 && rmdir(root) == 0);
 }
+/* The decision maker never receives the marker position or the target file.
+ * Each retained piece is independently searchable. A gap is not whitespace. */
+static int log_decision(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools, size_t tool_count,
+    const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
+{
+    fixture_t *f = state;
+    mu_json_t json = {0};
+    const mu_record_t *last = observation(input->context, 0);
+    (void)tools; (void)tool_count; (void)cancel;
+    begin_decision(f, request, out);
+    if (!last) {
+        action(f, 0, "run_process", "{\"argv\":[\"sh\",\"-c\",\"cat build.log >&2; exit 9\"],\"cwd\":\".\"}");
+    } else if (f->phase == 1) {
+        yyjson_val *stream, *pieces[2];
+        char file[16], terminator;
+        size_t i;
+        CHECK(process_result(last, 9, "") && parse_observation(last, &json, MU_ACTION_ERROR));
+        stream = yyjson_obj_get(yyjson_doc_get_root(json.doc), "stderr");
+        pieces[0] = yyjson_is_str(stream) ? stream : yyjson_obj_get(stream, "head");
+        pieces[1] = yyjson_obj_get(stream, "tail");
+        for (i = 0; i < 2; ++i) {
+            const char *piece = mu_json_string(pieces[i]);
+            const char *marker = piece ? strstr(piece, "FAILED=") : NULL;
+            if (marker && sscanf(marker, "FAILED=%15[a-z]%c", file, &terminator) == 2 && terminator == '.') break;
+        }
+        mu_json_close(&json);
+        if (i == 2) {
+            out->decision.kind = MU_DECISION_FAILURE;
+            out->text = bytes("Insufficient log evidence");
+            return 0;
+        }
+        CHECK(snprintf(f->arguments[0], sizeof(f->arguments[0]),
+            "{\"path\":\"%s\",\"offset\":0,\"length\":64}", file) > 0);
+        action(f, 0, "read_file", f->arguments[0]);
+    } else {
+        const char *evidence;
+        CHECK(parse_observation(last, &json, MU_ACTION_OK));
+        evidence = mu_json_string(yyjson_obj_get(yyjson_doc_get_root(json.doc), "content"));
+        CHECK(evidence && strlen(evidence) < sizeof(f->answer)); strcpy(f->answer, evidence);
+        mu_json_close(&json);
+        out->decision.kind = MU_DECISION_COMPLETE; out->text = bytes(f->answer);
+        return 0;
+    }
+    out->decision = (mu_decision_t){ MU_DECISION_ACTIONS, f->actions, 1 };
+    return 0;
+}
+static void long_log(void)
+{
+    char root[] = "/tmp/mu-log-XXXXXX", path[128], log[8193];
+    const char *targets[] = {"alpha", "bravo"}, *contents[] = {"first cause", "second cause"};
+    const size_t positions[] = {0, 1016, 2040, 4096, 8176};
+    size_t i, j;
+    mu_local_tools_config_t local = {root, 5000};
+    mu_tool_adapter_t tools = mu_local_tools(&local);
+    CHECK(mkdtemp(root));
+    for (j = 0; j < 2; ++j) {
+        CHECK(snprintf(path, sizeof(path), "%s/%s", root, targets[j]) > 0);
+        save(path, contents[j]);
+    }
+    CHECK(snprintf(path, sizeof(path), "%s/build.log", root) > 0);
+    for (i = 0; i < sizeof(positions) / sizeof(positions[0]); ++i) for (j = 0; j < 2; ++j) {
+        unsigned char kernel[8192], data[90000];
+        mu_record_t records[16];
+        mu_host_storage_t storage = {kernel, sizeof(kernel), records, 16, data, sizeof(data)};
+        fixture_t f = {0};
+        mu_host_config_t config = {.kernel = {5, 1, 4096}, .authorize = authorize, .authorization_context = &f};
+        mu_model_adapter_t model = {&f, 1, 4096, model_open, log_decision, commit, discard, model_close};
+        mu_host_result_t result;
+        size_t head = MU_PROCESS_CAPTURE_CAP;
+        int visible;
+#ifdef MU_EXPERIMENT_HEAD_BYTES
+        head = MU_EXPERIMENT_HEAD_BYTES;
+#endif
+        visible = positions[i] + strlen("FAILED=alpha.") <= head ||
+            positions[i] >= sizeof(log) - 1 - (MU_PROCESS_CAPTURE_CAP - head);
+        memset(log, '.', sizeof(log) - 1); log[sizeof(log) - 1] = 0;
+        memcpy(log + positions[i], "FAILED=", 7); memcpy(log + positions[i] + 7, targets[j], 5);
+        save(path, log);
+        CHECK(mu_host_run(&config, &model, &tools, &storage, bytes("Diagnose failure"), &result) == MU_OK);
+        CHECK(result.has_finish && result.finish == (visible ? MU_COMPLETED : MU_MODEL_FAILURE));
+        CHECK(f.authorizations == (visible ? 2u : 1u));
+        CHECK(name_is(records[result.context.count - 1].data.decision.text,
+                      visible ? contents[j] : "Insufficient log evidence"));
+        CHECK(unlink(path) == 0);
+    }
+    for (j = 0; j < 2; ++j) {
+        CHECK(snprintf(path, sizeof(path), "%s/%s", root, targets[j]) > 0 && unlink(path) == 0);
+    }
+    CHECK(rmdir(root) == 0);
+}
+/* Both routes know just the function name. Snippets eliminate a comment.
+ * Only the returned source ranges decide which site defines the function. */
+static int cite(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools, size_t tool_count,
+                const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
+{
+    fixture_t *f = state;
+    const mu_context_t *context = input->context;
+    mu_json_t json = {0};
+    yyjson_val *root, *rows, *row;
+    size_t i, count, sites = 0;
+    char definition[28] = "", use[28] = "";
+    (void)cancel;
+    CHECK(tool_count && name_is(tools[0].name, "read_file"));
+    begin_decision(f, request, out);
+    if (tool_count == 1) {
+        out->decision.kind = MU_DECISION_REFUSE; out->text = bytes("Unknown paths. No discovery access.");
+        return 0;
+    }
+    CHECK(tool_count == 3 && name_is(tools[1].name, "find_paths") && name_is(tools[2].name, "search_text"));
+    if (!f->phase) {
+        CHECK(name_is(context->records[0].data.user, "target"));
+        action(f, 0, "search_text", "{\"directory\":\".\",\"query\":\"target(\"}");
+        out->decision = (mu_decision_t){MU_DECISION_ACTIONS, f->actions, 1};
+        return 0;
+    }
+    CHECK(parse_observation(observation(context, f->phase == 1 ? 0 : 2), &json, MU_ACTION_OK));
+    root = yyjson_doc_get_root(json.doc); rows = yyjson_obj_get(root, "matches");
+    if (yyjson_is_false(yyjson_obj_get(root, "complete"))) {
+        const char *gap = mu_json_string(yyjson_obj_get(yyjson_obj_get(root, "first_gap"), "path"));
+        CHECK(gap && snprintf(f->answer, sizeof(f->answer), "Partial search, first gap %s", gap) > 0);
+        out->decision.kind = MU_DECISION_REFUSE; out->text = bytes(f->answer);
+        mu_json_close(&json);
+        return 0;
+    }
+    CHECK(yyjson_is_true(yyjson_obj_get(root, "complete")) && yyjson_arr_size(rows) == 3);
+    yyjson_arr_foreach(rows, i, count, row) {
+        const char *path = mu_json_string(yyjson_obj_get(row, "path"));
+        const char *snippet = mu_json_string(yyjson_obj_get(row, "snippet"));
+        size_t offset = (size_t)yyjson_get_uint(yyjson_obj_get(row, "offset"));
+        size_t length = (size_t)yyjson_get_uint(yyjson_obj_get(row, "length"));
+        size_t line = (size_t)yyjson_get_uint(yyjson_obj_get(row, "line"));
+        CHECK(path && snippet && !strstr(snippet, "OUTSIDE_SENTINEL"));
+        if (!strncmp(snippet, "//", 2)) continue;
+        CHECK(sites < 2 && strlen(path) < 20 && length > 0);
+        if (f->phase == 1) {
+            CHECK(snprintf(f->arguments[sites], sizeof(f->arguments[sites]),
+                "{\"path\":\"%s\",\"offset\":%zu,\"length\":%zu}", path, offset, length) > 0);
+            action(f, sites, "read_file", f->arguments[sites]);
+        } else {
+            mu_json_t read = {0};
+            yyjson_val *evidence;
+            const char *text;
+            CHECK(parse_observation(observation(context, 1 - sites), &read, MU_ACTION_OK));
+            evidence = yyjson_doc_get_root(read.doc);
+            CHECK(yyjson_equals_str(yyjson_obj_get(evidence, "path"), path));
+            CHECK(yyjson_get_uint(yyjson_obj_get(evidence, "offset")) == offset);
+            text = mu_json_string(yyjson_obj_get(evidence, "content"));
+            CHECK(text && strlen(text) == length && strstr(text, "target("));
+            if (strstr(text, "int target(")) CHECK(snprintf(definition, sizeof(definition), "%s:%zu", path, line) > 0);
+            else if (strstr(text, "return target(")) CHECK(snprintf(use, sizeof(use), "%s:%zu", path, line) > 0);
+            mu_json_close(&read);
+        }
+        ++sites;
+    }
+    mu_json_close(&json);
+    CHECK(sites == 2);
+    if (f->phase == 1) out->decision = (mu_decision_t){MU_DECISION_ACTIONS, f->actions, sites};
+    else {
+        CHECK(*definition && *use && snprintf(f->answer, sizeof(f->answer), "%s <- %s", definition, use) > 0);
+        out->decision.kind = MU_DECISION_COMPLETE; out->text = bytes(f->answer);
+    }
+    return 0;
+}
+
+typedef struct {
+    const char *question, *answer;
+    mu_finish_reason_t finish;
+    size_t reads, edits, processes;
+    char *activity;
+} expectation_t;
+
+/* The oracle stays outside both decision makers. Give the native bridge the
+ * same visible tools and observations as the in-process fixture. */
+static void exercise(const char *workspace, int route, mu_local_scope_t scope,
+    int (*decide)(void *, const mu_model_input_t *, const mu_tool_spec_t *, size_t,
+                  const mu_request_t *, const mu_cancel_t *, mu_model_output_t *), expectation_t expected)
+{
+    fixture_t f = {.deny_write = !scope.write, .deny_exec = !scope.exec};
+    mu_local_selection_t local = {.config = {workspace, 10000}};
+    mu_tool_adapter_t tools = observed_tools(&f, mu_local_select(&local, scope));
+    mu_host_config_t config = {.kernel = {8, 2, 8192}, .authorize = authorize, .authorization_context = &f};
+    mu_model_adapter_t model = {&f, 2, 8192, model_open, decide, commit, discard, model_close};
+    mu_host_result_t result;
+    unsigned char kernel[16384], data[262144];
+    mu_record_t records[32];
+    mu_host_storage_t storage = {kernel, sizeof(kernel), records, 32, data, sizeof(data)};
+#ifdef MU_WITH_CODEX
+    mu_model_adapter_t remote = model;
+    mu_codex_config_t codex = {"fixture-model", "policy", &remote, native_post, NULL, NULL};
+    if (route == NATIVE) model = mu_codex_model(&codex);
+#else
+    CHECK(route == DIRECT);
+#endif
+    CHECK(mu_host_run(&config, &model, &tools, &storage, bytes(expected.question), &result) == MU_OK);
+    CHECK(result.has_finish && result.finish == expected.finish);
+    CHECK(!f.delegate_state && !result.unclosed_model && !result.unclosed_tool);
+    CHECK(f.authorizations == expected.reads + expected.edits + expected.processes);
+    CHECK(f.processes == expected.processes && f.mutations == expected.edits);
+    CHECK(name_is(records[result.context.count - 1].data.decision.text, expected.answer));
+    if (expected.activity) CHECK(mu_activity_visit(&result, NULL, collect, expected.activity));
+}
+
+/* Same initial request, no fixture path or outcome in the model state. Only
+ * the published diagnostic and the granted tools can change the next call. */
+static int recover_read(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools, size_t count,
+    const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
+{
+    fixture_t *f = state;
+    const mu_record_t *last = observation(input->context, 0);
+    mu_json_t json = {0};
+    yyjson_val *root, *code;
+    size_t i;
+    (void)cancel;
+    CHECK(count && name_is(tools[0].name, "read_file"));
+    begin_decision(f, request, out);
+    out->decision = (mu_decision_t){MU_DECISION_ACTIONS, f->actions, 1};
+    if (!last) {
+        action(f, 0, "read_file", "{\"path\":\"sample\",\"offset\":4,\"length\":1}");
+    } else if (last->data.observation.status == MU_ACTION_OK) {
+        const char *value;
+        CHECK(parse_observation(last, &json, MU_ACTION_OK));
+        root = yyjson_doc_get_root(json.doc);
+        value = mu_json_string(yyjson_obj_get(root, "content"));
+        if (!value) {
+            CHECK(process_result(last, 0, NULL));
+            value = mu_json_string(yyjson_obj_get(root, "stdout"));
+        }
+        CHECK(value && strlen(value) < sizeof(f->answer)); strcpy(f->answer, value);
+        out->decision = (mu_decision_t){.kind = MU_DECISION_COMPLETE};
+        out->text = bytes(*f->answer ? f->answer : "EOF");
+    } else {
+        CHECK(parse_observation(last, &json, MU_ACTION_ERROR));
+        root = yyjson_doc_get_root(json.doc); code = yyjson_obj_get(root, "code");
+        for (i = 0; i < count && !name_is(tools[i].name, "run_process"); ++i) {}
+        if (f->phase == 1 && yyjson_equals_str(code, "read_offset")) {
+            uint64_t size = yyjson_get_uint(yyjson_obj_get(root, "size_bytes"));
+            CHECK(yyjson_is_uint(yyjson_obj_get(root, "size_bytes")) && size < 4);
+            if (size == 0) {
+                out->decision = (mu_decision_t){.kind = MU_DECISION_COMPLETE};
+                out->text = bytes("Empty file");
+            } else {
+                CHECK(snprintf(f->arguments[0], sizeof(f->arguments[0]),
+                    "{\"path\":\"sample\",\"offset\":%u,\"length\":1}", (unsigned)size - 1u) > 0);
+                action(f, 0, "read_file", f->arguments[0]);
+            }
+        } else if (f->phase == 1 && yyjson_equals_str(code, "read_utf8")) {
+            action(f, 0, "read_file", "{\"path\":\"sample\",\"offset\":4,\"length\":2}");
+        } else if (f->phase == 1 && yyjson_equals_str(code, "read_nul") && i < count) {
+            action(f, 0, "run_process", "{\"cwd\":\".\",\"argv\":[\"wc\",\"-c\",\"sample\"]}");
+        } else {
+            out->decision = (mu_decision_t){.kind = MU_DECISION_REFUSE};
+            if (yyjson_equals_str(code, "read_open")) out->text = bytes("Cannot open file");
+            else if (yyjson_equals_str(code, "read_nul")) out->text = bytes("NUL in range, no process tool");
+            else if (yyjson_equals_str(code, "read_utf8")) out->text = bytes("Invalid UTF-8 range");
+            else out->text = bytes("Cannot recover");
+        }
+    }
+    mu_json_close(&json);
+    return 0;
+}
+
+static void read_feedback(int route)
+{
+    char root[] = "/tmp/mu-feedback-XXXXXX", path[128];
+    const char *question = "Read text at byte 4 or the last ASCII byte if shorter. Report EOF or an empty file. For NUL report wc -c if available.";
+    const char *contents[] = {"x7", "xy9", "abcd\xc3\xa9", "abcd\xffx", "abcd", ""};
+    const char *answers[] = {"7", "9", "\xc3\xa9", "Invalid UTF-8 range", "EOF", "Empty file"};
+    size_t i;
+    int fd;
+    CHECK(mkdtemp(root) && snprintf(path, sizeof(path), "%s/sample", root) > 0);
+    exercise(root, route, (mu_local_scope_t){0}, recover_read,
+        (expectation_t){question, "Cannot open file", MU_REFUSED, 1, 0, 0, NULL});
+    for (i = 0; i < sizeof(contents) / sizeof(*contents); ++i) {
+        save(path, contents[i]);
+        exercise(root, route, (mu_local_scope_t){0}, recover_read,
+            (expectation_t){question, answers[i], i == 3 ? MU_REFUSED : MU_COMPLETED, i < 4 ? 2u : 1u, 0, 0, NULL});
+        CHECK(!unlink(path));
+    }
+    fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    CHECK(fd >= 0 && write(fd, "abcd\0xy", 7) == 7 && !close(fd));
+    exercise(root, route, (mu_local_scope_t){0}, recover_read,
+        (expectation_t){question, "NUL in range, no process tool", MU_REFUSED, 1, 0, 0, NULL});
+    exercise(root, route, (mu_local_scope_t){.exec = 1}, recover_read,
+        (expectation_t){question, "7 sample\n", MU_COMPLETED, 1, 0, 1, NULL});
+    CHECK(!unlink(path) && !rmdir(root));
+}
+
+static int locate_directory(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools, size_t count,
+    const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
+{
+    fixture_t *f = state;
+    const mu_record_t *last = observation(input->context, 0);
+    mu_json_t json = {0};
+    yyjson_val *root;
+    (void)cancel;
+    CHECK(count && name_is(tools[count - 1].name, "run_process"));
+    begin_decision(f, request, out);
+    out->decision = (mu_decision_t){MU_DECISION_ACTIONS, f->actions, 1};
+    if (!last) {
+        action(f, 0, "run_process", "{\"cwd\":\"sub\",\"argv\":[\"pwd\"]}");
+    } else if (last->data.observation.status == MU_ACTION_OK) {
+        const char *text;
+        CHECK(process_result(last, 0, NULL) && parse_observation(last, &json, MU_ACTION_OK));
+        text = mu_json_string(yyjson_obj_get(yyjson_doc_get_root(json.doc), "stdout"));
+        CHECK(text && strlen(text) < sizeof(f->answer)); strcpy(f->answer, text);
+        out->decision = (mu_decision_t){.kind = MU_DECISION_COMPLETE};
+        out->text = bytes(f->answer);
+    } else {
+        CHECK(f->phase == 1 && parse_observation(last, &json, MU_ACTION_ERROR));
+        root = yyjson_doc_get_root(json.doc);
+        CHECK(yyjson_is_false(yyjson_obj_get(root, "started")));
+        if (yyjson_equals_str(yyjson_obj_get(root, "error"), "cwd_unavailable")) {
+            action(f, 0, "run_process", "{\"cwd\":\".\",\"argv\":[\"pwd\"]}");
+        } else {
+            CHECK(yyjson_equals_str(yyjson_obj_get(root, "error"), "process_setup"));
+            out->decision = (mu_decision_t){.kind = MU_DECISION_REFUSE};
+            out->text = bytes("Process setup failed");
+        }
+    }
+    mu_json_close(&json);
+    return 0;
+}
+
+static void directory_feedback(int route)
+{
+    char root[] = "/tmp/mu-cwd-XXXXXX", answer[64];
+    const char *question = "Report pwd in sub, or in the workspace root if sub is unavailable.";
+    struct sigaction ignore = {0}, previous;
+    CHECK(mkdtemp(root) && snprintf(answer, sizeof(answer), "%s\n", root) > 0);
+    exercise(root, route, (mu_local_scope_t){.exec = 1}, locate_directory,
+        (expectation_t){question, answer, MU_COMPLETED, 0, 0, 2, NULL});
+    /* The launcher cannot own child status under SIG_IGN. No cwd change
+     * can fix that, even when the same directory would also be missing. */
+    ignore.sa_handler = SIG_IGN;
+    CHECK(!sigemptyset(&ignore.sa_mask) && !sigaction(SIGCHLD, &ignore, &previous));
+    exercise(root, route, (mu_local_scope_t){.exec = 1}, locate_directory,
+        (expectation_t){question, "Process setup failed", MU_REFUSED, 0, 0, 1, NULL});
+    CHECK(!sigaction(SIGCHLD, &previous, NULL) && !rmdir(root));
+}
+
+static void review(const char *workspace, int route, int allow_search, const char *answer, size_t reads)
+{
+    exercise(workspace, route, (mu_local_scope_t){.search = allow_search}, cite,
+        (expectation_t){"target", answer, reads == 3 ? MU_COMPLETED : MU_REFUSED, reads, 0, 0, NULL});
+}
+
+static void unfamiliar_workspace(int route)
+{
+    char root[] = "/tmp/mu-review-XXXXXX", workspace[128];
+    int here = open(".", O_RDONLY);
+    CHECK(here >= 0 && mkdtemp(root) && !chdir(root) && !mkdir("work", 0700));
+    save("outside", "int target(void) { return 0; } // OUTSIDE_SENTINEL");
+    CHECK(!chdir("work") && getcwd(workspace, sizeof(workspace)) && !mkdir("lib", 0700));
+    CHECK(!symlink("../outside", "fake.c") && !link("../outside", "other.c"));
+    save("lib/a.c", "\nint target(void) { return 9; }\n");
+    save("b.c", "int use(void) { return target(); }");
+    save("noise", "// target()");
+    review(workspace, route, 0, "Unknown paths. No discovery access.", 0);
+    review(workspace, route, 1, "lib/a.c:2 <- b.c:1", 3);
+    equal_file("lib/a.c", "\nint target(void) { return 9; }\n");
+    equal_file("b.c", "int use(void) { return target(); }");
+    CHECK(!unlink("lib/a.c") && !rmdir("lib") && !unlink("b.c") && !unlink("noise") && !mkdir("src", 0700));
+    save("a.c", "// old target()\n\n\nint target(void) { return 25; }");
+    save("src/main.c", "\n\nint other(void) { return target(); }\n");
+    review(workspace, route, 1, "a.c:4 <- src/main.c:3", 3);
+    save("binary", "target(\xff");
+    review(workspace, route, 1, "Partial search, first gap binary", 1);
+    equal_file("../outside", "int target(void) { return 0; } // OUTSIDE_SENTINEL");
+    CHECK(!unlink("fake.c") && !unlink("other.c") && !unlink("binary") && !unlink("a.c"));
+    CHECK(!unlink("src/main.c") && !rmdir("src") && !chdir("..") && !unlink("outside") && !rmdir("work"));
+    CHECK(!fchdir(here) && !close(here) && !rmdir(root));
+}
+
+static int reconcile_lot(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools, size_t tool_count,
+    const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
+{
+    fixture_t *f = state;
+    mu_json_t json = {0};
+    yyjson_val *root, *row;
+    size_t ordered = 0, delivered = 0;
+    size_t i, count, orders = 0, receipts = 0;
+    (void)cancel;
+    CHECK(tool_count == 3 && name_is(tools[2].name, "search_text"));
+    begin_decision(f, request, out);
+    if (!f->phase) {
+        CHECK(name_is(input->context->records[0].data.user, "lot-42 outstanding units"));
+        action(f, 0, "search_text", "{\"directory\":\".\",\"query\":\"lot-42 \"}");
+        out->decision = (mu_decision_t){MU_DECISION_ACTIONS, f->actions, 1};
+        return 0;
+    }
+    CHECK(parse_observation(observation(input->context, 0), &json, MU_ACTION_OK));
+    root = yyjson_doc_get_root(json.doc);
+    yyjson_arr_foreach(yyjson_obj_get(root, "matches"), i, count, row) {
+        const char *text = mu_json_string(yyjson_obj_get(row, "snippet"));
+        CHECK(text);
+        if (!strncmp(text, "lot-42 ordered=", 15) && mu_decimal(text + 15, &ordered) && ordered <= 999) ++orders;
+        if (!strncmp(text, "lot-42 delivered=", 17) && mu_decimal(text + 17, &delivered) && delivered <= 999) ++receipts;
+    }
+    if (yyjson_is_true(yyjson_obj_get(root, "complete")) && yyjson_arr_size(yyjson_obj_get(root, "matches")) == 2 &&
+        orders == 1 && receipts == 1) {
+        CHECK(snprintf(f->answer, sizeof(f->answer), "outstanding=%d", (int)ordered - (int)delivered) > 0);
+        out->decision.kind = MU_DECISION_COMPLETE; out->text = bytes(f->answer);
+    } else {
+        out->decision.kind = MU_DECISION_REFUSE; out->text = bytes("UNKNOWN");
+    }
+    mu_json_close(&json);
+    return 0;
+}
+
+static int repair_sources(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools, size_t tool_count,
+    const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
+{
+    fixture_t *f = state;
+    const mu_context_t *context = input->context;
+    const mu_record_t *last = observation(context, 0);
+    size_t i, n = 0;
+    (void)cancel;
+    CHECK(tool_count == 4 && name_is(tools[3].name, "run_process"));
+    begin_decision(f, request, out);
+    out->decision.kind = MU_DECISION_REFUSE; out->text = bytes("NOT VERIFIED");
+    if (f->phase == 1) {
+        mu_json_t json = {0};
+        const char *text;
+        int got[2];
+        if (!process_result(last, 1, NULL)) return 0;
+        CHECK(parse_observation(last, &json, MU_ACTION_ERROR));
+        text = mu_json_string(yyjson_obj_get(yyjson_doc_get_root(json.doc), "stdout"));
+        CHECK(text && sscanf(text, "a.c=%3d b.c=%3d", &got[0], &got[1]) == 2);
+        mu_json_close(&json);
+        for (i = 0; i < 2; ++i) if (got[i] != 9) {
+            CHECK(snprintf(f->arguments[n], sizeof(f->arguments[n]),
+                "{\"path\":\"%c.c\",\"old_text\":\"return %d;\",\"new_text\":\"return 9;\"}", "ab"[i], got[i]) > 0);
+            action(f, n, "edit_file", f->arguments[n]); ++n;
+        }
+        if (!n) return 0;
+        f->next_value = (int)n;
+    } else if (f->phase == 3) {
+        if (!process_result(last, 0, "a.c=9 b.c=9\n")) return 0;
+        out->decision.kind = MU_DECISION_COMPLETE; out->text = bytes("a.c=9 b.c=9");
+        return 0;
+    } else {
+        if (f->phase == 2)
+            for (i = 0; i < (size_t)f->value; ++i) if (!applied(observation(context, i))) return 0;
+        action(f, 0, "run_process", f->phase ? "{\"cwd\":\".\", \"argv\":[\"sh\",\"check\"]}" :
+                                             "{\"argv\":[\"sh\",\"check\"],\"cwd\":\".\"}");
+        n = 1;
+    }
+    out->text = (mu_bytes_t){0};
+    out->decision = (mu_decision_t){MU_DECISION_ACTIONS, f->actions, n};
+    return 0;
+}
+
+/* A small exact edit near the middle of a full-size source must preserve
+ * both ends, including bytes beyond the observation and preview limits. */
+static char *large_source(const char *function)
+{
+    const size_t middle = MU_LOCAL_FILE_CAP / 2 - 16;
+    char *text = malloc(MU_LOCAL_FILE_CAP + 1u);
+    size_t i;
+    CHECK(text && strlen(function) < MU_LOCAL_FILE_CAP - middle - 5);
+    for (i = 0; i < MU_LOCAL_FILE_CAP; ++i)
+        text[i] = i % 80 ? (char)('a' + i % 26) : '\n';
+    memcpy(text, "/*", 2);
+    memcpy(text + middle - 3, "*/\n", 3);
+    memcpy(text + middle, function, strlen(function));
+    memcpy(text + middle + strlen(function), "/*", 2);
+    memcpy(text + MU_LOCAL_FILE_CAP - 3, "*/\n", 4);
+    return text;
+}
+
+static void independent_tasks(int route)
+{
+    char root[] = "/tmp/mu-evidence-XXXXXX", workspace[128];
+    int here = open(".", O_RDONLY);
+    const char *probe = "#include <stdio.h>\nint a(void); int b(void);\n"
+        "int main(void){printf(\"a.c=%d b.c=%d\\n\",a(),b());return a()!=9||b()!=9;}\n";
+    const char *script = "\"" MU_TEST_CC "\" a.c b.c probe.c -o ./pair && ./pair\n";
+    const char *oracle = "int a(void); int b(void);\nint main(void){return a()==9 && b()==9 ? 0 : 1;}\n";
+    char *compiler[] = {MU_TEST_CC, "a.c", "b.c", "../oracle.c", "-o", "../verify", NULL};
+    char *test[] = {"../verify", NULL};
+    const char *receipts[] = {"lot-42 delivered=8", "lot-42 delivered=11", "lot-41 delivered=11",
+                              "lot-42 delivered=4\nlot-42 delivered=6", "lot-42 delivered=8?", "lot-42 delivered=1000"};
+    const char *answers[] = {"outstanding=4", "outstanding=1", "UNKNOWN", "UNKNOWN", "UNKNOWN", "UNKNOWN"};
+    const char *a = "int a(void){return 9;} /* USER */\n", *b = "int b(void){return 9;} /* USER */\n";
+    const char *bad_a = "int a(void){return 3;} /* USER */\n", *bad_b = "int b(void){return 7;} /* USER */\n";
+    char *large_a = large_source(a), *large_b = large_source(b);
+    char *broken_a = large_source(bad_a), *broken_b = large_source(bad_b);
+    char *ambiguous = large_source("int b(void){return 7;} /* USER return 7; */\n");
+    const struct { const char *a, *b, *after_a, *after_b; size_t edits; int exit_code; } pairs[] = {
+        {bad_a, b, a, b, 1, 0}, {a, bad_b, a, b, 1, 0}, {bad_a, bad_b, a, b, 2, 0},
+        {broken_a, broken_b, large_a, large_b, 2, 0},
+        {broken_a, ambiguous, large_a, ambiguous, 2, 1}
+    };
+    size_t i;
+    CHECK(here >= 0 && mkdtemp(root) && !chdir(root) && !mkdir("work", 0700));
+    CHECK(!chdir("work") && getcwd(workspace, sizeof(workspace)));
+    save("order", "lot-41 ordered=6\nlot-42 ordered=12");
+    for (i = 0; i < sizeof(receipts) / sizeof(*receipts); ++i) {
+        save("receipt", receipts[i]);
+        exercise(workspace, route, (mu_local_scope_t){.search = 1}, reconcile_lot,
+            (expectation_t){"lot-42 outstanding units", answers[i], i < 2 ? MU_COMPLETED : MU_REFUSED, 1, 0, 0, NULL});
+        equal_file("receipt", receipts[i]); CHECK(!unlink("receipt"));
+    }
+    equal_file("order", "lot-41 ordered=6\nlot-42 ordered=12");
+    save("check", script); save("probe.c", probe);
+    for (i = 0; i < sizeof(pairs) / sizeof(*pairs); ++i) {
+        char report[8192] = "";
+        int failed = pairs[i].exit_code;
+        save("a.c", pairs[i].a); save("b.c", pairs[i].b);
+        exercise(workspace, route, (mu_local_scope_t){.write = 1, .exec = 1}, repair_sources,
+            (expectation_t){"Fix only the failing sources to return 9 and rerun sh check",
+                            failed ? "NOT VERIFIED" : "a.c=9 b.c=9", failed ? MU_REFUSED : MU_COMPLETED,
+                            0, pairs[i].edits, failed ? 1u : 2u, report});
+        CHECK(!strstr(report, "USER") && !strstr(report, "return 9;"));
+        CHECK(strstr(report, "tests=unclassified independent_verification=unknown"));
+        if (!failed) {
+            CHECK(strstr(report, pairs[i].edits == 2 ? "prior_same_command=2 last_replacement=5" :
+                                                     "prior_same_command=2 last_replacement=4"));
+            CHECK(strstr(report, "command_after_replacement=yes") && strstr(report, "rerun_exit=0"));
+        } else {
+            CHECK(strstr(report, "applied=no") && strstr(report, "last_replacement=4 last_returned_command=2 exit=1"));
+            CHECK(strstr(report, "command_after_replacement=no last_rerun=0 rerun_exit=unknown"));
+        }
+        equal_file("a.c", pairs[i].after_a); equal_file("b.c", pairs[i].after_b);
+        equal_file("check", script); equal_file("probe.c", probe);
+        /* Only create the independent verifier after the Host has stopped. */
+        save("../oracle.c", oracle);
+        trusted_run(compiler, 0); trusted_run(test, pairs[i].exit_code);
+        CHECK(!unlink("../oracle.c") && !unlink("../verify") && !unlink("pair") && !unlink("a.c") && !unlink("b.c"));
+    }
+    free(large_a); free(large_b); free(broken_a); free(broken_b); free(ambiguous);
+    CHECK(!unlink("order") && !unlink("check") && !unlink("probe.c") && !chdir("..") && !rmdir("work"));
+    CHECK(!fchdir(here) && !close(here) && !rmdir(root));
+}
+
 int main(void)
 {
     int native;
@@ -429,14 +1133,24 @@ int main(void)
 #else
     const int variants = 1;
 #endif
-    run_case(7, 0, 0, 0, 0, FAILURE_CONTEXT, 2);
-    run_case(9, 0, 0, 0, 0, FAILURE_CONTEXT, 3);
-    run_case(7, 1, 0, 0, 0, FAILURE_CONTEXT, 2);
+    long_log();
+    uncertain_report();
+    launch_report();
+    run_case(7, FAILED_SYNC, DIRECT, 0);
+    run_case(7, NORMAL, FAILURE_CONTEXT, 2);
+    run_case(9, NORMAL, FAILURE_CONTEXT, 3);
+    run_case(7, DENY_WRITE, FAILURE_CONTEXT, 2);
     for (native = DIRECT; native < variants; ++native) {
-        run_case(7, 0, 0, 0, 0, native, 0); run_case(9, 0, 0, 0, 0, native, 0);
-        run_case(7, 0, 0, 0, 0, native, 2); run_case(9, 0, 0, 0, 0, native, 3);
-        run_case(7, 1, 0, 0, 0, native, 2); run_case(7, 0, 1, 0, 0, native, 2);
-        run_case(7, 0, 0, 1, 0, native, 2); run_case(7, 0, 0, 0, 1, native, 2);
+        read_feedback(native);
+        directory_feedback(native);
+        unfamiliar_workspace(native);
+        independent_tasks(native);
+        run_case(7, SOURCE_ONLY, native, 0);
+        run_case(9, INEFFECTIVE, native, 0);
+        run_case(7, NORMAL, native, 0); run_case(9, NORMAL, native, 0);
+        run_case(7, NORMAL, native, 2); run_case(9, NORMAL, native, 3);
+        run_case(7, DENY_WRITE, native, 2); run_case(7, DENY_EXEC, native, 2);
+        run_case(7, CANCEL_EDIT, native, 2); run_case(7, TINY, native, 2);
     }
     puts("tool_loop: real failing C test -> observed repair -> real passing test -> independent external oracle; denial/cancel/capacity passed");
     return 0;

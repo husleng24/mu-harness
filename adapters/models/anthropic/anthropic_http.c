@@ -19,7 +19,7 @@ mu_http_result_t mu_anthropic_post(void *context, const char *body, const mu_can
     if (config->workspace != NULL)
         (void)snprintf(workspace, sizeof(workspace), "anthropic-workspace-id: %s", config->workspace);
     rc = mu_http_post(&config->http, "https://api.anthropic.com/v1/messages", headers,
-                      config->workspace == NULL ? 4u : 5u, body, cancel, response, capacity, size, status);
+                      config->workspace == NULL ? 4u : 5u, body, cancel, response, capacity, size, status, NULL);
     OPENSSL_cleanse(authorization, sizeof(authorization));
     OPENSSL_cleanse(workspace, sizeof(workspace));
     return rc;

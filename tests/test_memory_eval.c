@@ -193,7 +193,8 @@ static void evaluate(const question_t *q, mu_memory_mode_t mode, int persistent)
     mu_model_adapter_t model = {&main_model, 1, sizeof(main_model.text), open_state, prepare, ok, discard, ok};
     mu_model_adapter_t summary = model;
     mu_tool_spec_t spec = {bytes("next"), bytes("next inventory report"), bytes("{}")};
-    mu_tool_adapter_t tools = {&feed, &spec, 1, 5, open_state, validate, execute, ok};
+    mu_tool_adapter_t tools = { .configuration = &feed, .tools = &spec, .tool_count = 1,
+        .max_output_bytes = 5, .open = open_state, .validate = validate, .execute = execute, .close = ok };
     mu_memory_options_t options = {mode, 4, 1};
     mu_session_config_t c = {0};
     mu_session_result_t result;

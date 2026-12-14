@@ -61,11 +61,11 @@ static int model_prepare(void *state, const mu_model_input_t *input,
     fake_model_t *model = state;
     mu_fake_fixture_t *fixture = model->fixture;
     mu_fake_stats_t *stats = &fixture->model_stats;
-    size_t i, observations = 0;
+    size_t i, observations = 0, required = 1;
     long sum = 1;
-    int failed = 0, denied = 0;
+    int failed = 0, denied = 0, repeat = 0;
     (void)tools;
-    (void)tool_count;
+    stats->advertised = tool_count;
     (void)cancel;
     if (stats->id_count == MU_FAKE_TRACE) return 1;
     stats->ids[stats->id_count++] = request->id;
@@ -85,8 +85,21 @@ static int model_prepare(void *state, const mu_model_input_t *input,
         output->text = text_span("refused");
         return 0;
     }
+    /* Only a fresh trailing instruction applies. Choose the initial value
+     * before arithmetic so an exact LONG_MAX total can be represented. */
+    if (context->count && context->records[context->count - 1].kind == MU_RECORD_STEERING) {
+        const mu_record_t *note = context->records + context->count - 1;
+        mu_bytes_t input_text = note->data.user;
+        if (note->request_id != request->id) return 1;
+        if (input_text.size == 3 && !memcmp(input_text.data, "sum", 3)) sum = 0;
+        if (input_text.size == 6 && !memcmp(input_text.data, "repeat", 6)) repeat = 1;
+    }
     for (i = 0; i < context->count; ++i) {
         const mu_record_t *record = &context->records[i];
+        /* "twice" asks for two new readings in this turn. Keep earlier
+         * readings in the sum to expose accidental session resets. */
+        if (record->kind == MU_RECORD_USER && record->data.user.size == 5 &&
+            !memcmp(record->data.user.data, "twice", 5)) required = observations + 2;
         if (record->kind == MU_RECORD_OBSERVATION) {
             mu_bytes_t bytes = record->data.observation.output;
             char number[64], *end;
@@ -104,7 +117,7 @@ static int model_prepare(void *state, const mu_model_input_t *input,
     }
     if (fixture->direct) {
         output->text = text_span("direct answer");
-    } else if (observations == 0) {
+    } else if (observations < required || repeat) {
         const char *name = fixture->unknown_tool ? "missing" : "lookup";
         const char *arguments = fixture->invalid_arguments ? "invalid" : "{}";
         memcpy(model->name, name, strlen(name));

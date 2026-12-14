@@ -16,6 +16,9 @@
  * environment, plus optional MU_ANTHROPIC_WORKSPACE_ID for Anthropic.
  * --requests is required and limits main and auxiliary dispatches together.
  * Memory is volatile unless a store is explicitly selected; --recall is read-only.
+ * --activity reports operation facts on stderr after the Host returns. A
+ * reporting failure is visible even if the journal itself closed successfully.
+ * --allow-search adds workspace path discovery and text search to --allow-read.
  * --allow-write/--allow-exec enable per-action foreground terminal confirmation,
  * not blanket authorization. Noninteractive actions are denied. Confirmation I/O
  * failure stops the run and returns 1. Process deadlines are caller options, not

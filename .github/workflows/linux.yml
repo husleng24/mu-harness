@@ -1,0 +1,99 @@
+name: Linux acceptance and offline benchmark
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [bench/cloud]
+    paths:
+      - .github/workflows/linux.yml
+      - benchmarks/memory.py
+      - benchmarks/memory-control.patch
+      - CMakeLists.txt
+      - 'app/**'
+      - 'adapters/**'
+      - 'mukernel/**'
+      - 'include/**'
+      - 'tests/**'
+      - 'third_party/**'
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: gcc-debug, cc: gcc}
+          - {name: gcc-release, cc: gcc, build: Release}
+          - {name: gcc-sanitizers, cc: gcc, sanitizers: 'ON'}
+          - {name: clang-debug, cc: clang}
+          - {name: no-store, cc: gcc, store: 'OFF'}
+          - {name: no-tui, cc: gcc, tui: 'OFF'}
+    env:
+      CC: ${{ matrix.cc }}
+      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+      LC_ALL: C.UTF-8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Linux development headers
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev libssl-dev libsqlite3-dev
+      - name: Record environment and configure all seven providers
+        shell: bash
+        run: |
+          mkdir results
+          {
+            git rev-parse HEAD
+            uname -a
+            "$CC" --version
+            cmake --version
+            pkg-config --modversion sqlite3 libcurl openssl
+            python3 --version
+          } | tee results/environment.txt
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build || 'Debug' }} \
+            -DMU_BUILD_CODEX=ON -DMU_BUILD_ANTHROPIC=ON -DMU_BUILD_KIMI=ON \
+            -DMU_BUILD_GLM=ON -DMU_BUILD_DEEPSEEK=ON -DMU_BUILD_DOUBAO=ON -DMU_BUILD_GEMINI=ON \
+            -DMU_BUILD_STORE=${{ matrix.store || 'ON' }} -DMU_BUILD_TUI=${{ matrix.tui || 'ON' }} \
+            -DMU_ENABLE_SANITIZERS=${{ matrix.sanitizers || 'OFF' }}
+      - name: Build and run the complete offline suite
+        run: |
+          cmake --build build --parallel 3
+          ctest --test-dir build --no-tests=error --output-on-failure --output-junit "$PWD/results/ctest.xml"
+      - name: Check out pre-refactor control
+        if: matrix.build == 'Release'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 6ba1253391d8e8aa59fd9284bef0bccd6e96647d
+          path: control
+          persist-credentials: false
+      - name: Compare memory policies on identical fixtures
+        if: matrix.build == 'Release'
+        shell: bash
+        run: |
+          # Use the same designated initializer with both adapter layouts.
+          git -C control apply "$PWD/benchmarks/memory-control.patch"
+          cmp control/tests/test_memory_eval.c tests/test_memory_eval.c
+          git -C control rev-parse HEAD >> results/environment.txt
+          cmake -S control -B build-control -DCMAKE_BUILD_TYPE=Release -DMU_BUILD_STORE=ON
+          cmake --build build-control --target test_memory_eval --parallel 3
+          python3 benchmarks/memory.py build-control/test_memory_eval build/test_memory_eval results
+          tee -a "$GITHUB_STEP_SUMMARY" < results/summary.md
+      - name: Retain raw evidence even on failure
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-${{ matrix.name }}-${{ github.run_attempt }}
+          path: |
+            results/
+            build/Testing/Temporary/LastTest.log
+          retention-days: 14
+          if-no-files-found: error

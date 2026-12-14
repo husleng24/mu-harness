@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "approval.h"
+#include "tools/local_tools.h"
 #include "shared/json.h"
 #include "shared/posix_output.h"
 #include <errno.h>
@@ -14,11 +15,6 @@
 #define ARGUMENT_CAP 65536u
 #define DISPLAY_POOL 524288u
 
-static int named(const mu_action_t *action, const char *name)
-{
-    size_t size = strlen(name);
-    return action->name.size == size && memcmp(action->name.data, name, size) == 0;
-}
 mu_host_authorization_t mu_cli_authorize(void *context, const mu_request_t *request)
 {
     const mu_approval_t *policy = context;
@@ -29,6 +25,8 @@ mu_host_authorization_t mu_cli_authorize(void *context, const mu_request_t *requ
     void *memory = NULL;
     char *encoded, reply[4] = {0};
     const char *heading;
+    char identity[128];
+    int n;
     size_t size, used = 0;
     uint64_t now, deadline;
     int input, output, original = -1, overflow = 0, complete = 0;
@@ -37,14 +35,19 @@ mu_host_authorization_t mu_cli_authorize(void *context, const mu_request_t *requ
     pid_t foreground;
     mu_posix_result_t rc;
     if (policy->cancel != NULL && *policy->cancel) return MU_HOST_AUTH_DENY;
-    if (named(action, "read_file")) return MU_HOST_AUTH_ALLOW;
-    if (policy->allow_write && named(action, "write_file"))
+    switch (mu_local_request(action->name, policy->scope)) {
+    case MU_LOCAL_READ: return MU_HOST_AUTH_ALLOW;
+    case MU_LOCAL_WRITE:
         heading = "\nProposed write_file (complete replacement requires overwrite=true):\n";
-    else if (policy->allow_write && named(action, "edit_file"))
+        break;
+    case MU_LOCAL_EDIT:
         heading = "\nProposed edit_file (exact old_text -> new_text):\n";
-    else if (policy->allow_exec && named(action, "run_process"))
+        break;
+    case MU_LOCAL_PROCESS:
         heading = "\nProposed run_process (NOT a sandbox; commands may access outside the workspace):\n";
-    else return MU_HOST_AUTH_DENY;
+        break;
+    default: return MU_HOST_AUTH_DENY;
+    }
     if (policy->input == NULL || policy->output == NULL || policy->timeout_ms == 0 || policy->timeout_ms > 3600000)
         return MU_HOST_AUTH_ERROR;
     input = fileno(policy->input); output = fileno(policy->output);
@@ -62,7 +65,11 @@ mu_host_authorization_t mu_cli_authorize(void *context, const mu_request_t *requ
         !mu_json_read(&json, action->arguments.data, action->arguments.size, ARGUMENT_CAP)) goto done;
     encoded = yyjson_write_opts(json.doc, YYJSON_WRITE_PRETTY | YYJSON_WRITE_ESCAPE_UNICODE, &allocator, &size, NULL);
     if (encoded == NULL || size >= DISPLAY_POOL || tcflush(input, TCIFLUSH) != 0) goto done;
+    n = snprintf(identity, sizeof(identity), "request=%zu model=%zu action=%zu\n",
+                 request->id, request->data.action.model_request_id, action->id);
+    if (n < 0 || (size_t)n >= sizeof(identity)) goto done;
     rc = mu_posix_notice(policy->output, heading, deadline, policy->cancel);
+    if (rc == MU_POSIX_OK) rc = mu_posix_notice(policy->output, identity, deadline, policy->cancel);
     if (rc == MU_POSIX_OK) rc = mu_posix_notice(policy->output, encoded, deadline, policy->cancel);
     if (rc == MU_POSIX_OK) rc = mu_posix_notice(policy->output, "\nType yes to authorize this action only; anything else denies: ", deadline, policy->cancel);
     if (rc != MU_POSIX_OK) {

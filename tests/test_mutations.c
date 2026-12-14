@@ -6,6 +6,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,7 +15,8 @@
 #include <unistd.h>
 
 static int sync_fault, write_fault, short_write, close_fault, unlink_fault, create_race, cancel_after_sync, cancelled_flag, uncertain_rename;
-static int directory_close_fault, closed_directory;
+static int directory_close_fault, closed_directory, read_close_fault, reopen_fault;
+static int grow_on_reopen;
 static size_t cancel_queries, cancel_at;
 static const char *change_on_sync;
 ssize_t __real_write(int fd, const void *data, size_t size);
@@ -44,16 +46,38 @@ int __wrap_fsync(int fd)
     if (cancel_after_sync && S_ISDIR(info.st_mode)) { cancel_after_sync = 0; cancelled_flag = 1; }
     return __real_fsync(fd);
 }
+int __real_open64(const char *path, int flags, ...);
+int __wrap_open64(const char *path, int flags, ...)
+{
+    mode_t mode = 0;
+    if (reopen_fault && !strncmp(path, "/proc/self/fd/", 14)) { errno = EIO; return -1; }
+    if (grow_on_reopen && !strncmp(path, "/proc/self/fd/", 14)) {
+        int fd = __real_open64(path, O_WRONLY | O_APPEND);
+        grow_on_reopen = 0;
+        CHECK(fd >= 0 && __real_write(fd, "more", 4) == 4 && !__real_close(fd));
+    }
+    if (flags & O_CREAT || (flags & O_TMPFILE) == O_TMPFILE) {
+        va_list ap;
+        va_start(ap, flags); mode = va_arg(ap, mode_t); va_end(ap);
+    }
+    return __real_open64(path, flags, mode);
+}
 int __wrap_close(int fd)
 {
     struct stat info;
+    if (reopen_fault && (fcntl(fd, F_GETFL) & O_PATH)) {
+        reopen_fault = 0;
+        CHECK(__real_close(fd) == 0);
+        errno = EIO; return -1;
+    }
     if (directory_close_fault && fstat(fd, &info) == 0 && S_ISDIR(info.st_mode)) {
         directory_close_fault = 0; closed_directory = fd;
         CHECK(__real_close(fd) == 0);
         errno = EIO; return -1;
     }
-    if (close_fault && fstat(fd, &info) == 0 && S_ISREG(info.st_mode) && (fcntl(fd, F_GETFL) & O_ACCMODE) == O_RDWR) {
-        close_fault = 0;
+    if ((close_fault || read_close_fault) && fstat(fd, &info) == 0 && S_ISREG(info.st_mode) &&
+        (fcntl(fd, F_GETFL) & (O_ACCMODE | O_PATH)) == (read_close_fault ? O_RDONLY : O_RDWR)) {
+        close_fault = read_close_fault = 0;
         CHECK(__real_close(fd) == 0);
         errno = EIO; return -1;
     }
@@ -159,6 +183,29 @@ static size_t temporaries(const char *root)
     CHECK(closedir(directory) == 0);
     return n;
 }
+static void discovery_cleanup(const char *root)
+{
+    mu_local_selection_t selection = {.config = {root, 0}};
+    mu_tool_adapter_t tools = mu_local_select(&selection, (mu_local_scope_t){.search = 1});
+    mu_tool_output_t out;
+    mu_json_t json = {0};
+    void *state = NULL;
+    CHECK(!tools.open(tools.configuration, &state));
+    read_close_fault = 1;
+    out = invoke(&tools, state, "search_text", "{\"directory\":\".\",\"query\":\"failed\"}", 0);
+    CHECK(!read_close_fault && out.status == MU_ACTION_ERROR &&
+          mu_json_read(&json, out.output.data, out.output.size, MU_LOCAL_OUTPUT_CAP));
+    CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_doc_get_root(json.doc), "cleanup_error"), "file_close"));
+    mu_json_close(&json);
+    /* Closing the parent fails even when the child itself is absent. */
+    directory_close_fault = 1;
+    out = invoke(&tools, state, "find_paths", "{\"directory\":\"absent\",\"pattern\":\"*\"}", 0);
+    CHECK(!directory_close_fault && out.status == MU_ACTION_ERROR &&
+          mu_json_read(&json, out.output.data, out.output.size, MU_LOCAL_OUTPUT_CAP));
+    CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_doc_get_root(json.doc), "cleanup_error"), "directory_close"));
+    mu_json_close(&json);
+    CHECK(!tools.close(state));
+}
 int main(void)
 {
     char root[] = "/tmp/mu-mutations-XXXXXX", path[256], link_path[256];
@@ -201,6 +248,54 @@ int main(void)
     CHECK(read_only.open(read_only.configuration, &reader) == 0);
     { mu_action_t action = {1, bytes("write_file"), bytes("{}")} ; CHECK(read_only.validate(reader, &action) != 0); }
     CHECK(read_only.close(reader) == 0);
+    {
+        const char *args = "{\"path\":\"f\",\"offset\":0,\"length\":128}";
+        mu_json_t json = {0};
+        save(path, "file close failed", 17);
+        discovery_cleanup(root);
+        out = invoke(&tools, state, "read_file", args, 0);
+        CHECK(out.status == MU_ACTION_OK && mu_json_read(&json, out.output.data, out.output.size, MU_LOCAL_OUTPUT_CAP));
+        CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_doc_get_root(json.doc), "content"), "file close failed"));
+        CHECK(!yyjson_obj_get(yyjson_doc_get_root(json.doc), "cleanup_error"));
+        mu_json_close(&json);
+        read_close_fault = 1;
+        out = invoke(&tools, state, "read_file", args, 0);
+        CHECK(!read_close_fault && out.status == MU_ACTION_ERROR &&
+              mu_json_read(&json, out.output.data, out.output.size, MU_LOCAL_OUTPUT_CAP));
+        CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_doc_get_root(json.doc), "cleanup_error"), "file_close"));
+        mu_json_close(&json);
+        directory_close_fault = 1;
+        out = invoke(&tools, state, "read_file", args, 0);
+        CHECK(!directory_close_fault && out.status == MU_ACTION_ERROR &&
+              mu_json_read(&json, out.output.data, out.output.size, MU_LOCAL_OUTPUT_CAP));
+        CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_doc_get_root(json.doc), "cleanup_error"), "directory_close"));
+        mu_json_close(&json);
+        reopen_fault = 1;
+        out = invoke(&tools, state, "read_file", args, 0);
+        CHECK(!reopen_fault && out.status == MU_ACTION_ERROR &&
+              mu_json_read(&json, out.output.data, out.output.size, MU_LOCAL_OUTPUT_CAP));
+        CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_doc_get_root(json.doc), "error"),
+                                "cannot reopen inspected file; /proc/self/fd is required"));
+        CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_doc_get_root(json.doc), "code"), "read_open"));
+        CHECK(!yyjson_obj_get(yyjson_doc_get_root(json.doc), "size_bytes"));
+        CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_doc_get_root(json.doc), "cleanup_error"), "file_close"));
+        mu_json_close(&json);
+        reopen_fault = 1;
+        out = invoke(&tools, state, "read_file", "{\"path\":\"f\",\"offset\":50,\"length\":1}", 0);
+        CHECK(!reopen_fault && out.status == MU_ACTION_ERROR &&
+              mu_json_read(&json, out.output.data, out.output.size, MU_LOCAL_OUTPUT_CAP));
+        CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_doc_get_root(json.doc), "code"), "read_open"));
+        CHECK(!yyjson_obj_get(yyjson_doc_get_root(json.doc), "size_bytes"));
+        mu_json_close(&json);
+        grow_on_reopen = 1;
+        out = invoke(&tools, state, "read_file", "{\"path\":\"f\",\"offset\":18,\"length\":1}", 0);
+        CHECK(!grow_on_reopen && out.status == MU_ACTION_ERROR &&
+              mu_json_read(&json, out.output.data, out.output.size, MU_LOCAL_OUTPUT_CAP));
+        CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_doc_get_root(json.doc), "code"), "read_changed"));
+        CHECK(!yyjson_obj_get(yyjson_doc_get_root(json.doc), "size_bytes"));
+        mu_json_close(&json);
+        CHECK(!unlink(path));
+    }
     {
         mode_t mask = umask(0777);
         out = mutate(&tools, state, "f", NULL, "one\ntwo\n", 0);

@@ -1,0 +1,124 @@
+# 记忆与任务交接
+
+[任务内策略](#任务内记忆策略) · [文本记录与交接](#可选文本记录与交接) · [显式召回](#跨任务文本知识) · [本地评测](#离线策略对照与资源测量)
+
+`mu run` 默认只保留当前任务的易失历史。必须显式指定 `--requests`，主任务与摘要共享这份额度，不继承工作台的限额。以下命令从仓库根目录执行，模型和权限配置见[命令行指南](cli.md)。
+
+TUI 只追加本次会话的历史，不接受 `--memory`、`--store`、`--handoff` 或 `--recall`，即使编译了 SQLite 也不会自动保存对话。
+
+## 任务内记忆策略
+
+默认 `--memory keep` 沿用完整历史。`--memory window` 保留原任务及最近完整交互组，可能丢失旧证据；`--memory summary` 先用独立、无工具、单决策的 Host 从原始记录生成摘要，再整体重建模型输入。四种协议均把派生记忆作为 USER 级历史数据，不回放旧原生工具调用／签名，不承诺原生推理连续性。
+
+`--memory adaptive` 在换代时保留最近至少一组原始交互，把更早的公开记录（含提案、观察状态和全文）按顺序编码为带来源的 `mu_progress` 文本。编码结果 **不超过 8192 字节** 时不调辅助模型；超过才用同一服务和型号生成有损摘要。选择此模式即明确允许这类辅助请求，仍从 `--requests` 扣除。编码、读回或摘要失败都停止，不丢弃证据继续。重编码可能增加输入字节，并不保证节约 token 或阻止模型重复读取。
+
+**如何选择**：历史能放下时优先 `keep`。希望尽量保留原文、必要时才用模型摘要，可显式选 `adaptive`。需要跨多轮合并旧证据时，可在允许辅助调用的情况下使用 `summary`，核对关键结论及来源。只有最近几组足以继续任务时才选 `window`。持久化不会自动把归档内容放回模型视图。两组真实 DeepSeek 库存核对中，`keep` 和 `summary` 都答对所有日期；`window` 仅保留最近一组时两次都重复读取，耗尽请求额度。发现类似情况，先检查记录，不要仅增加额度。另一次真实验收中，`adaptive` 完成同两组原始报告及其加长版，均无重复读取；原始版不调辅助模型，加长版各调一次。样本有限，不代表其他任务或模型。
+
+非 keep 模式必须显式给出 `--memory-trigger-groups` 和 `--memory-keep-groups`，满足 `trigger > keep >= 0`，其中 `adaptive` 要求 `keep >= 1`；当前投影的完整组数 **超过** trigger 才重建。一次决策及其全部动作／观察为一组，错误和拒绝也属于该组，不按任意记录数截断。下面只是命令模板，不是本轮真实调用授权：
+
+```sh
+mu run --provider "${PROVIDER:?}" --model "${MODEL:?}" \
+  --workspace "${WORKSPACE:?}" --allow-read \
+  --requests "${MODEL_REQUEST_LIMIT:?}" --steps "${MODEL_STEP_LIMIT:?}" \
+  --memory adaptive --memory-trigger-groups "${MEMORY_TRIGGER_GROUPS:?}" \
+  --memory-keep-groups "${MEMORY_KEEP_GROUPS:?}" -- 'Answer using the authorized workspace evidence.'
+```
+
+摘要使用显式选定的同一服务／模型、独立模型状态和摘要 instructions；这会再次发送当前任务及已获准的历史证据。它不授予写入／执行／永久保存／跨任务召回权限。模型输出必须满足来源修订、覆盖范围和引用格式；格式正确不证明摘要准确。失败停止，不暗换策略、修复 JSON、放宽容量或重试。
+
+CLI 应用资源配置：热历史仍为 128 条记录／524288 字节；进度或摘要候选最多 8192 字节（含来源 JSON，不含外层请求转义），辅助 USER 输入最多 131072 字节，临时 JSON 写入池最多 8 MiB。它们是明确的本地容量边界，不是模型尝试次数、token 或进程总 RAM 上限。库调用者通过 `mu_session_config_t` 设置相应容量与总调度额度；模型／工具私有内存另计。未启用 `--store` 时压缩不回收事实存储；任何模式下满额均明确失败。
+
+诊断中 `main_dispatches`／`summary_dispatches` 是保守许可计数，`model_http_attempts` 是主辅实际 HTTP 合计，主辅 HTTP 状态分开报告。`memory_error` 为 `none|resource|policy|budget|summary|archive`；`none` 仍须检查主任务是否 COMPLETE，更不能代替外部目标核验。清理失败交还 owner；CLI 只做既有的最后一次显式 close，不恢复任务。
+
+仅构建离线会话测试，不链接网络传输：
+
+```sh
+cmake -S . -B build-memory -DMU_BUILD_MEMORY=ON
+cmake --build build-memory
+ctest --test-dir build-memory --output-on-failure
+```
+
+默认构建仍无第三方依赖；可选会话模块使用仓库已有 yyjson，不下载新依赖。正式模型构建自动包含会话模块。`mu_memory_policy()` 提供无分配的选择；`mu_summary_policy()` 加入有界 JSON `finish` 验证；`mu_session_run()` 只编排 Host 边界，不复制模型／动作执行循环。显式跨任务知识使用可选 Store。离线资源测量、三策略真实对照及 Adaptive 离线与真实结果见 [Memory 计划](memory-plan.md) 第 12～15 节。
+
+## 可选文本记录与交接
+
+记录、摘要、工具参数和观察正文都是 UTF-8 文本。SQLite 只负责本地事务与按编号访问，不需要向量服务。`export` 输出可逐行阅读和解析的 **JSONL**。数据库本身不是可直接编辑的文本文件。
+
+```sh
+cmake -S . -B build-store -DMU_BUILD_STORE=ON
+cmake --build build-store
+ctest --test-dir build-store --output-on-failure
+```
+
+独立构建提供 `build-store/mu memory`，无需模型、密钥、curl 或 OpenSSL。要在 `mu run` 中保存记录，在原模型构建上另加 `-DMU_BUILD_STORE=ON`。以下命令是模板，不是模型调用授权：
+
+```sh
+umask 077
+mkdir -m 700 "${STORE:?}"
+mu run --provider "${PROVIDER:?}" --model "${MODEL:?}" --workspace "${WORKSPACE:?}" \
+  --allow-read --requests "${REQUESTS:?}" --store "$STORE" \
+  --memory window --memory-trigger-groups "${TRIGGER:?}" --memory-keep-groups "${KEEP:?}" -- '检查当前任务的进展'
+mu memory inspect "$STORE"
+mu memory export "$STORE" > "${PRIVATE_EXPORT:?}"
+mu memory artifact "$STORE" "${RUN:?}" "${OBSERVATION_RECORD:?}"
+mu run --provider "$PROVIDER" --model "$MODEL" --workspace "$WORKSPACE" \
+  --allow-read --requests "${NEW_REQUESTS:?}" --store "$STORE" --handoff "${LATEST_RUN:?}" -- '核对当前状态，再继续未完成部分'
+```
+
+- `STORE` 是预先创建、当前用户独占的 0700 规范绝对目录，不能位于 Git 检出树中或和工作区互相包含。一个目录对应一条任务链，只支持可信本地文件系统。首次执行创建 0600 的 `memory.sqlite3`。`--allow-read` **不**授权保存；`--store` 明确允许本次主辅任务、工作区规则、公开模型输出和实际采集的工具内容明文落盘。不要把密钥或其他不准保存的材料作为任务或工具数据。导出到新的私有文件，检查退出码，异常时丢弃部分输出。
+- 继续已有任务链必须用 `--handoff` 显式选择最新 run。它授权将原目标、上一任务目标、最后一批动作相关证据、终态、已激活的摘要或进度文本（可能包含更早的完整工具输出）及未解决尝试等选定材料发送给本次指定的模型。最多 98304 字节历史条目（含分隔开销），超限拒绝，不静默截断。会启动**新的** Host、预算和规则快照；不继承批准，不自动重放，不是原进程恢复。失败时先重新 `inspect`，不要假定 run 没创建或工具没执行。
+- 如果 `mu run --store` 的测试命令非零退出，日志会把它当作待核对的潜在副作用。现在 CLI 会列出原 `run`、动作 `request`、`state` 和本轮受阻的 `blocked_request`（若有）。`no_observation` 表示没有已记录结果，`unpublished` 表示结果尚未确认提交，`published_error` 表示已发布失败。仍可使用只读工具核对。先执行 `mu memory inspect "$STORE"`，检查实际文件和命令影响。仅核实后，按原始编号执行 `mu memory review "$STORE" "$RUN" "$REQUEST" --reconciled`。该命令只解除这一条阻断，不能撤销影响。后续任务仍要重新批准修改和执行。
+- `inspect` 只输出元数据。`finish:null` 表示未确认终态；`observed` 表示有关联输出；`published:0` 表示未确认提交，不是可重放请求。`artifact` 的两个编号是 run 和主历史观察下标，不是请求 ID；只返回当时采集的文本，保留工具本来的截断标记。`export` 包括未提交证据，`stream=0` 是主任务，正数是独立辅助任务。
+- `unresolved:1` 表示可能有副作用但没有已提交的成功观察。即使有失败输出，也保守冻结后续写入和命令，仍允许授权的只读核对。人工核实后才可执行 `mu memory review DIR RUN REQUEST --reconciled`；这只记录已核对，不代表旧动作成功，不授权或重试动作。`mu memory delete DIR LATEST_RUN --confirm` 逻辑删除**整条任务链**（包括工件、摘要及未解决记录），不清除导出、备份或远端数据，不等于物理擦除。
+- 只有 `window`／`summary`／`adaptive` 成功换代后才回收已持久化的旧组，诊断标记 `archived_records`，详细历史用 `export`。`keep` 不回收。摘要仍从原始记录重建，长到超过摘要输入上限时会停止。数据库主文件最多 16 MiB；回滚日志、文件系统空间、SQLite 内存和外部导出另计。权限和锁不是同 UID 沙箱。
+
+## 跨任务文本知识
+
+`MU_BUILD_STORE=ON` 提供下列命令。**交接**接续一条执行链，**知识**只把用户明确选择的一个条目交给另一个新任务。两者都不会自动保存模型的猜测。
+
+先准备符合上述权限的绝对路径 `STORE` 和 `WORKSPACE`。`enable` 是一次性显式升级：创建空账本或将版本 1 升到版本 2，绑定当前 UID 和该工作区。旧版程序不能打开版本 2，已有记录升级前请先按保留策略备份。仅执行 `keys`、`find` 或 `run` 不会升级数据库。
+
+```sh
+mu memory enable "$STORE" "$WORKSPACE"
+mu memory keys "$STORE" "$WORKSPACE"
+mu memory remember "$STORE" "$WORKSPACE" format pref-v1 0 0 -- '报告先列出失败项，再列出通过项。'
+mu memory find "$STORE" "$WORKSPACE" pref-v1 '失败项'
+```
+
+`remember DIR WORKSPACE KEY VERSION EXPECTED UNTIL -- TEXT` 新建或替换一个键。`VERSION` 是调用者提供的适用版本，例如偏好版本或已核实的源码修订，不会自动读取 Git。`EXPECTED` 来自 `keys` **第一行**的集合修订，空集合初始为 0；不是条目自身的修订。`UNTIL` 是不含该秒的 Unix 到期时间，0 表示不按时间到期。发生冲突后重新检查，不自动覆盖。若依据工具观察，改用 `--observation RUN RECORD` 代替 `-- TEXT`，只接受已提交、成功的主任务观察。
+
+以下 `run` 只是调用模板，需另外授权真实服务、模型、数据和请求预算：
+
+```sh
+mu run --provider "${PROVIDER:?}" --model "${MODEL:?}" --workspace "$WORKSPACE" \
+  --allow-read --requests "${REQUESTS:?}" --recall "$STORE" format pref-v1 -- '按获准的偏好整理检查结果。'
+mu memory keys "$STORE" "$WORKSPACE"
+mu memory forget "$STORE" "$WORKSPACE" format "${EXPECTED:?}" --confirm
+```
+
+- `keys` 含过期条目的元数据，不含正文。`find` 在当前有效且版本精确匹配的键和正文中做区分大小写的字面子串匹配，按键排序，输出 JSONL；空结果与读取失败不同。每个集合最多 64 个键，键、版本和查询各 1–128 个 UTF-8 字节，正文 1–8192 字节，不截断。命令行文本可能被进程列表或 shell 历史记录，**不要输入秘密**。
+- `--recall DIR KEY VERSION` 只给本次只读任务注入一个精确匹配。缺失、过期、版本不符、工作区不符或锁冲突时不发推理。材料始终是 `verified:false` 的 USER 级数据，不是当前验证或执行许可。不可与 `--store`、`--handoff`、`--allow-write`、`--allow-exec` 组合。若另选摘要策略，获准的任务材料也会进入同一服务的辅助请求。
+- 召回使用期间持锁，管理操作遇锁会失败而非等待。`forget` 删除指定知识，但不删原执行记录；`memory delete` 删除任务链时同时撤销引用其观察的条目，保留独立用户笔记。两种删除均推进集合修订，旧写入不会复活数据。`export` 导出的是执行账本，不含独立知识。逻辑删除不撤回已发送、已导出或备份的材料。
+
+## 离线策略对照与资源测量
+
+不在本机下载任务或镜像时，可用[云端验收与评测](../benchmarks/README.md)。Linux 回归、固定决策器、Harbor 接线和评分器检查用于离线验证。真实模型结果见 [Terminal-Bench 2.0 同模型对照](../benchmarks/README.md#4-真实同模型实验)，共 10 题、三种装配、每题三次，附[逐次成绩与用量](../benchmarks/live/trials.csv)。[单变量实验](../benchmarks/live/experiments.md)单独列出每轮对照、成本、停因和未完成位置。运行 `bash benchmarks/live/verify.sh` 可以离线重建并核对成绩表和中断清单。
+
+Linux 下可用固定输入比较四种策略和两种存储装配。无需密钥、模型服务或额外下载：
+
+```sh
+cmake -S . -B build-eval -DCMAKE_BUILD_TYPE=Release -DMU_BUILD_STORE=ON -DMU_BUILD_TOOLS=ON
+cmake --build build-eval
+ctest --test-dir build-eval -R '^(tool_loop|eval_.*)$' --output-on-failure
+for policy in keep window summary adaptive; do
+  for storage in volatile sqlite; do
+    ./build-eval/test_memory_eval "$policy" "$storage"
+  done
+done
+```
+
+`tool_loop` 对实际 C 文件执行编译、修复和独立复验；`test_memory_eval` 用确定性决策器处理乱序库存与更正，逐题输出 JSONL。`answered` 不等于可回答题数：只保留最近一组可能让本可回答的问题缺少证据，拒答也算漏答。测试分别核对答案和来源下标。`peak_view_records` 只计主视图的记录槽，不含 `derived_summary` 中的进度文本或摘要，不能代表模型输入总量。`session_us` 含可选建库、持久发布及关闭，`reopen_us` 为重开并核对一条工件的耗时（易失模式为 0）；`process_maxrss_kib` 是进程累计峰值，`db_bytes` 是关闭后的主库长度。结果不是线上模型质量、token 或网络延迟。
+
+## 验证范围
+
+2026-12-12 首次 DeepSeek 摘要验收失败；明确 CLI 续接说明后，未插桩的 Release 版通过两组真实只读任务。两组都移除了全部旧交互组，最终答案与外部预期完全一致。另一次 DeepSeek 实验在移走源文件后通过了跨进程交接验证；对同一问题，不召回时回答 `UNKNOWN`，显式召回和更新后分别给出正确的新旧结果及校验串。这些合成任务不代表长任务或其他模型的总体表现。详见 [Memory 计划](memory-plan.md) 第 7、8、11、13 节及[功能蓝图](memory.md)。

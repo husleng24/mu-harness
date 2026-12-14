@@ -1,5 +1,6 @@
 #include "view.h"
 #include "catalog.h"
+#include "activity.h"
 #include "shared/json.h"
 #include <stdio.h>
 #include <string.h>
@@ -8,6 +9,7 @@ static size_t capacity(const mu_tui_page_t *p) { return sizeof(p->body) / sizeof
 static mu_bytes_t bytes(const char *s) { return (mu_bytes_t){(const unsigned char *)s, strlen(s)}; }
 static int add(mu_tui_page_t *p, mu_bytes_t text) { return mu_tui_text(p->body, capacity(p), &p->used, text); }
 static int literal(mu_tui_page_t *p, const char *s) { return add(p, bytes(s)); }
+static int activity_line(void *page, const char *text) { return literal(page, text); }
 
 /* Only this boundary assigns a role. Embedded line breaks in a tool payload
  * cannot create another role, even if its text looks like a permission prompt. */
@@ -27,13 +29,16 @@ static int commands(mu_tui_page_t *p)
     return heading(p, "Session") && literal(p,
         "/model    /thinking    /permissions    /login    /status    /settings save\n"
         "/limits REQUESTS STEPS    /new  reset session    /quit  exit\n"
-        "/tools compact | full | raw    /clear  hide transcript only\n") &&
+        "/tools compact | full | raw    /activity  inspect operations    /clear  hide transcript only\n"
+        "!cmd  share output next task    !!cmd  local only    /shell [NUMBER]    /shell clear\n"
+        "/handoff TURN REQUEST    Preview one result before /new    /handoff clear\n") &&
         heading(p, "Follow-ups") && literal(p,
         "/queue add TEXT   Send after completion and an empty draft (up to 4)\n"
         "/queue   List pending    /queue pause    /queue take    /queue clear\n"
+        "/steer add TEXT   Once in this Run after tools    /steer take | clear if unused\n"
         "Esc pauses and cancels active work. Denial, failure or /new pauses.\n") &&
         heading(p, "Editing") && literal(p,
-        "/  commands    Up / Down  select    Tab  fill    Esc  close menu\n"
+        "/  commands    @path Tab  list names    Up / Down  select    Esc  close menu\n"
         "Enter  send or fill a partial command    Ctrl-J  newline\n"
         "Arrows  move    Home / End  line    Ctrl-Home / End  draft\n"
         "Ctrl-Left / Right  word    Ctrl-W  delete word    Ctrl-K  cut to end\n"
@@ -43,14 +48,23 @@ static int commands(mu_tui_page_t *p)
         "Paste inserts text only. Writes and commands need fresh approval.\n"
         "Cancellation does not undo changes. This is not a sandbox.\n");
 }
-static int welcome(mu_tui_page_t *p, const mu_tui_setup_t *s)
+static int welcome(mu_tui_page_t *p, const mu_tui_view_t *v)
 {
+    const mu_tui_setup_t *s = v->setup;
     char config[16384];
     if (!mu_tui_setup_describe(s, config, sizeof(config)) || !block(p, MU_VIEW_TITLE, 1) || !literal(p, config)) return 0;
-    if (s->panel == MU_TUI_STATUS_PANEL && p->usage[0])
+    if (s->panel == MU_TUI_STATUS_PANEL && p->usage[0]) {
+        if (v->active && !v->snapshot->done) {
+            if (!literal(p, "HTTP attempts: pending until the Run stops\n")) return 0;
+        } else if (v->snapshot->done) {
+            int n = snprintf(config, sizeof(config), "HTTP attempts: %zu/%zu this session\n",
+                             v->attempts, s->options.requests);
+            if (n < 0 || (size_t)n >= sizeof(config) || !literal(p, config)) return 0;
+        }
         return heading(p, "Tokens") && literal(p, p->usage) && literal(p,
             "\nCtx = last response input + output; ~left uses the local model window.\n"
             "In / Out = session totals. ? means unavailable.\n");
+    }
     if (s->panel) return 1;
     if (s->demo && s->options.allow_read)
         return heading(p, "Try a local task") && literal(p, "read PATH    write PATH TEXT (create only)    wait (sleep 30)\n");
@@ -65,66 +79,164 @@ static int welcome(mu_tui_page_t *p, const mu_tui_setup_t *s)
     return literal(p, s->demo ? "The offline demo never sends data to a service.\n" :
         "On submit, tasks, root AGENTS.md and tool results may go to the provider.\n");
 }
-static int user(mu_tui_page_t *p, mu_bytes_t data)
+static int user(mu_tui_page_t *p, const mu_record_t *record)
 {
+    mu_bytes_t data = record->data.user;
     mu_json_t envelope = {0};
     yyjson_val *task;
+    char label[64] = "";
     int ok;
+    if (record->kind == MU_RECORD_STEERING)
+        (void)snprintf(label, sizeof(label), "Instruction for request #%zu\n", record->request_id);
     if (!mu_json_read(&envelope, data.data, data.size, MU_TASK_BYTES)) {
         mu_json_close(&envelope); return 0;
     }
     task = yyjson_obj_get(yyjson_doc_get_root(envelope.doc), "task");
-    ok = yyjson_is_str(task) && block(p, MU_VIEW_USER, 1) &&
+    ok = yyjson_is_str(task) && block(p, MU_VIEW_USER, 1) && literal(p, label) &&
         add(p, (mu_bytes_t){(const unsigned char *)yyjson_get_str(task), yyjson_get_len(task)}) && literal(p, "\n");
+    if (ok && yyjson_obj_get(yyjson_doc_get_root(envelope.doc), "handoff"))
+        ok = literal(p, "Included one unverified historical observation\n");
+    if (ok && yyjson_obj_get(yyjson_doc_get_root(envelope.doc), "user_shell"))
+        ok = literal(p, "Included one user shell report without the command\n");
     mu_json_close(&envelope); return ok;
 }
-static int records(mu_tui_page_t *p, const mu_tui_view_t *v, mu_context_t ctx, size_t from)
+/* Only decorate line prefixes within one decision. Never turn Markdown
+ * into terminal commands, clickable links, UI roles or approval prompts. */
+static int message(mu_tui_page_t *p, mu_bytes_t text)
+{
+    int code = 0;
+    while (text.size) {
+        const unsigned char *line = text.data, *lf = memchr(line, '\n', text.size);
+        size_t bytes_on_line = lf ? (size_t)(lf - line) : text.size, n = bytes_on_line, skip = 0;
+        if (lf && n && line[n - 1] == '\r') --n;
+        if (n >= 3 && !memcmp(line, "```", 3) && (n == 3 || (!code && !memchr(line + 3, '`', n - 3)))) {
+            if (!literal(p, code ? "└─" : n == 3 ? "┌─" : "┌─ ")) return 0;
+            skip = 3; code = !code;
+        } else if (code) {
+            if (!literal(p, "│ ")) return 0;
+        } else if (n >= 2 && (line[0] == '-' || line[0] == '*' || line[0] == '+') && line[1] == ' ') {
+            if (!literal(p, "•")) return 0;
+            skip = 1;
+        } else if (n && line[0] == '#') {
+            size_t level = 1;
+            while (level < n && line[level] == '#') ++level;
+            if (level <= 6 && level < n && line[level] == ' ') {
+                for (skip = 0; skip < level; ++skip) if (!literal(p, "━")) return 0;
+            }
+        }
+        if (!add(p, (mu_bytes_t){line + skip, n - skip})) return 0;
+        if (!lf) break;
+        if (!literal(p, "\n")) return 0;
+        text.data += bytes_on_line + 1; text.size -= bytes_on_line + 1;
+    }
+    return 1;
+}
+static int records(mu_tui_page_t *p, const mu_tui_view_t *v, int committed)
 {
     size_t i;
+    mu_context_t ctx = committed ? v->snapshot->committed : v->snapshot->pending;
+    size_t from = committed ? v->from : v->pending_from;
+    mu_tui_tool_view_t mode = v->tools;
     for (i = from; i < ctx.count; ++i) {
         const mu_record_t *r = &ctx.records[i];
-        if (r->kind == MU_RECORD_USER) {
-            if (!user(p, r->data.user)) return 0;
+        if (r->kind == MU_RECORD_USER || r->kind == MU_RECORD_STEERING) {
+            if (!user(p, r)) return 0;
         } else if (r->kind == MU_RECORD_DECISION) {
             mu_bytes_t text = r->data.decision.text;
             if (!text.size) continue;
             if (!block(p, MU_VIEW_ASSISTANT, 1)) return 0;
             /* The offline demo literally echoes its observation. Collapse only
              * that exact duplicate, never an independent provider response. */
-            if (v->setup->demo && v->tools == MU_TUI_TOOLS_COMPACT && i > from &&
+            if (v->setup->demo && mode == MU_TUI_TOOLS_COMPACT && i > from &&
                 ctx.records[i - 1].kind == MU_RECORD_OBSERVATION) {
                 mu_bytes_t last = ctx.records[i - 1].data.observation.output;
                 if (last.size == text.size && !memcmp(last.data, text.data, text.size))
                     text = bytes("Demo echo folded   /tools raw");
             }
-            if (!add(p, text) || !literal(p, "\n")) return 0;
+            if (!(committed && mode != MU_TUI_TOOLS_RAW ? message(p, text) : add(p, text)) || !literal(p, "\n")) return 0;
         } else {
             mu_view_role_t role = r->kind == MU_RECORD_ACTION ? MU_VIEW_REQUEST :
                 r->data.observation.status == MU_ACTION_OK ? MU_VIEW_OK : MU_VIEW_ERROR;
             /* Request IDs restart each turn. Only the current proposal has
              * its original arguments in the independent review below. */
-            int reviewing = r->kind == MU_RECORD_ACTION && v->snapshot->waiting &&
+            int reviewing = committed && r->kind == MU_RECORD_ACTION && v->snapshot->waiting &&
                 r->run_id == ctx.records[ctx.count - 1].run_id &&
                 r->request_id == v->snapshot->approval.data.action.model_request_id &&
                 r->data.action.id == v->snapshot->approval.data.action.action.id;
-            if (!block(p, role, 0) || !mu_tui_tool_present(p->body, capacity(p), &p->used, r, v->tools, reviewing)) return 0;
+            mu_tui_tool_source_t source = !committed ? MU_TUI_DIAGNOSTIC : reviewing ? MU_TUI_REVIEWING : MU_TUI_COMMITTED;
+            if (!block(p, role, 0) || !mu_tui_tool_present(p->body, capacity(p), &p->used, r, mode, source)) return 0;
         }
     }
     return 1;
+}
+static int shell_page(mu_tui_page_t *p, const mu_tui_view_t *v)
+{
+    const mu_tui_shell_t *s = v->shell;
+    const mu_tui_shell_item_t *item = &s->items[s->visible - 1];
+    int local = item->local;
+    char title[112];
+    const char *use = local ? "local only" : s->reviewing || s->worker || s->visible == s->pending ?
+        "report for next manual task" : item->cancelled || item->error ? "local only" : "submitted with task";
+    (void)snprintf(title, sizeof(title), "User shell #%zu   %s   /bin/sh -c   %llu ms",
+        s->visible, use, (unsigned long long)v->setup->options.command_timeout_ms);
+    if (!heading(p, title) || !literal(p, "Workspace   ") || !literal(p, v->setup->workspace) ||
+        !literal(p, "\n") || !block(p, MU_VIEW_USER, 1) || !literal(p, item->line) || !literal(p, "\n")) return 0;
+    if (s->reviewing) {
+        return block(p, MU_VIEW_REVIEW, 1) && literal(p, "Real system access. No sandbox or automatic retry.\n") &&
+            literal(p, local ? "Local record only. No model input.\n" :
+                "Output may contain secrets. Report joins your next manual task. /shell clear discards it.\n") &&
+            (!v->challenge || (literal(p, "Approve exactly:\n") && literal(p, v->challenge) && literal(p, "\n")));
+    }
+    if (s->worker) return literal(p, "Running user command. Esc cancels; effects may remain.\n");
+    if (item->cancelled && !literal(p, "Cancellation requested; effects may remain. Report kept local.\n")) return 0;
+    if (item->error) return block(p, MU_VIEW_ERROR, 1) && literal(p, item->error) && literal(p, "\n");
+    return heading(p, "Process report   /shell NUMBER to inspect   /shell clear to discard local records") &&
+        mu_tui_shell_present(p->body, capacity(p), &p->used, bytes(item->report), v->tools);
 }
 static int transcript(mu_tui_page_t *p, const mu_tui_view_t *v)
 {
     const mu_tui_snapshot_t *s = v->snapshot;
     size_t i;
+    if (v->shell && v->shell->visible && !s->waiting) return shell_page(p, v);
+    if (v->handoff && !s->waiting) {
+        char config[16384];
+        return heading(p, "Selected observation   Preview only") &&
+            mu_tui_setup_describe(v->setup, config, sizeof(config)) && literal(p, config) &&
+            literal(p, "Other results, arguments, tasks and approvals omitted. Recheck current files.\n"
+                       "Use /new, review model and /permissions read, then /handoff and /handoff send TASK.\n"
+#ifdef MU_WITH_STORE
+                       "Save or replace a local user note without expiry: /handoff save KEY VERSION REVISION /store\n"
+#endif
+                       "/handoff clear discards this selection. Ordinary tasks omit it.\n") &&
+            block(p, MU_VIEW_PLAIN, 1) && literal(p, v->handoff) && literal(p, "\n");
+    }
+    if (v->activity && s->done && !s->waiting) {
+        mu_host_result_t result = s->result;
+        result.context = s->committed;
+        result.pending = s->pending;
+        if (!heading(p, "Session operations   /activity to return") ||
+            !literal(p, "IDs restart each turn. Zero means no recorded request. A command exit does not verify the task.\n")) return 0;
+        if (!mu_activity_visit(&result, NULL, activity_line, p) || s->fault)
+            return block(p, MU_VIEW_ERROR, 1) && literal(p, "Activity report incomplete. Inspect the original history.\n");
+        return 1;
+    }
     if (v->help) {
         if (!commands(p)) return 0;
     } else if (v->setup->panel || (!v->active && !s->done && !v->queue_panel)) {
-        if (!welcome(p, v->setup)) return 0;
+        if (!welcome(p, v)) return 0;
     }
-    if (!records(p, v, s->committed, v->from)) return 0;
+    if (!records(p, v, 1)) return 0;
+    if (s->interrupted) {
+        char notice[96];
+        (void)snprintf(notice, sizeof(notice), "Preview incomplete   request #%zu\n", s->interrupted);
+        if (!block(p, MU_VIEW_ERROR, 1) || !literal(p, notice)) return 0;
+    }
+    if (s->preview_size && !s->waiting &&
+        (!heading(p, "Live preview   uncommitted") || !block(p, MU_VIEW_PLAIN, 0) ||
+         !add(p, (mu_bytes_t){s->preview, s->preview_size}) || !literal(p, "\n"))) return 0;
     if (s->pending.count > v->pending_from && (!block(p, MU_VIEW_ERROR, 1) ||
         !literal(p, "UNCOMMITTED DIAGNOSTICS   Not model history\n") ||
-        !records(p, v, s->pending, v->pending_from))) return 0;
+        !records(p, v, 0))) return 0;
     if (s->error && (!block(p, MU_VIEW_ERROR, 1) || !literal(p, s->error) || !literal(p, "\n"))) return 0;
     if (v->queue_panel) {
         if (!heading(p, "Queued follow-ups   Not submitted")) return 0;
@@ -135,6 +247,11 @@ static int transcript(mu_tui_page_t *p, const mu_tui_view_t *v)
             if (!block(p, MU_VIEW_QUEUED, 0) || !literal(p, label) ||
                 !literal(p, mu_tui_queue_get(v->queue, i)) || !literal(p, "\n")) return 0;
         }
+    }
+    if (v->instruction && !s->waiting) {
+        if (!heading(p, v->pending_instruction ? "Pending instruction   After a complete tool batch" :
+                     "Unsent instruction   /steer take or /steer clear") ||
+            !block(p, MU_VIEW_QUEUED, 0) || !literal(p, v->instruction) || !literal(p, "\n")) return 0;
     }
     if (s->waiting) {
         const mu_action_t *a = &s->approval.data.action.action;
@@ -228,25 +345,38 @@ static int chrome(mu_tui_page_t *p, const mu_tui_view_t *v)
     p->placeholder = "Describe a task or type /help";
     p->footer = "Enter send    Ctrl-J newline    PgUp/PgDn scroll    Ctrl-D exit";
     p->short_hint = "Enter send    Ctrl-J newline    /help";
-    if (s->waiting) {
+    if (s->waiting || (v->shell && v->shell->reviewing)) {
         p->state = MU_VIEW_REVIEW;
         p->placeholder = "Type the exact approval above";
         p->footer = "Enter denies unless exact    Esc cancel    PgUp/PgDn review parameters";
         p->short_hint = "Enter denies unless exact   PgUp/PgDn";
         strcpy(p->detail, v->challenge ? "Check the parameters" : "Preparing input");
-        rc = snprintf(p->status, sizeof(p->status), "APPROVAL   Run %zu:%zu", v->run, s->approval.id);
+        rc = s->waiting ? snprintf(p->status, sizeof(p->status), "APPROVAL   Run %zu:%zu", v->run, s->approval.id) :
+            snprintf(p->status, sizeof(p->status), "USER SHELL REVIEW   #%zu", v->shell->visible);
+    } else if (v->shell && v->shell->worker) {
+        p->placeholder = "Draft only, wait for shell";
+        p->footer = p->short_hint = "Esc cancel    Ctrl-D exit";
+        rc = snprintf(p->status, sizeof(p->status), "USER SHELL RUNNING   #%zu", v->shell->visible);
+    } else if (v->shell && v->shell->pending) {
+        p->footer = "Enter sends task with shell report    /shell NUMBER review    /shell clear discard";
+        p->short_hint = "Enter shares report   /shell clear";
+        rc = snprintf(p->status, sizeof(p->status), "ATTACH SHELL #%zu ON SEND", v->shell->pending);
     } else if (s->done) {
         p->state = s->continuable ? MU_VIEW_OK : MU_VIEW_ERROR;
-        p->placeholder = s->continuable ? "Ask a follow-up" : "Use /new to start another session";
+        p->placeholder = s->continuable && !v->exhausted ? "Ask a follow-up" : "Use /new to start another session";
         if (s->fault) rc = snprintf(p->status, sizeof(p->status), "FRONTEND FAILURE   /new or /quit");
         else if (s->result.error != MU_HOST_NO_ERROR)
             rc = snprintf(p->status, sizeof(p->status), "HOST FAILURE   error=%d stage=%d   /new or /quit", (int)s->result.error, (int)s->result.stage);
         else {
-            strcpy(p->detail, s->continuable ? "Verify the result" : "Session stopped; /new");
+            if (p->model && s->continuable) {
+                rc = snprintf(p->detail, sizeof(p->detail), "HTTP %zu/%zu   %s", v->attempts, o->requests,
+                              v->exhausted ? "Limit reached; /new" : "Verify the result");
+                if (rc < 0 || (size_t)rc >= sizeof(p->detail)) return 0;
+            } else strcpy(p->detail, s->continuable ? "Verify the result" : "Session stopped; /new");
             rc = snprintf(p->status, sizeof(p->status), "%s   Run %zu",
                 s->result.has_finish ? finish_name(s->result.finish) : "CANCELLED before execution", v->run);
         }
-        if (!s->continuable) {
+        if (!s->continuable || v->exhausted) {
             p->footer = "/new start over    PgUp/PgDn review    Ctrl-D exit";
             p->short_hint = "/new start over    Ctrl-D exit";
         } else if (armed) {
@@ -257,9 +387,13 @@ static int chrome(mu_tui_page_t *p, const mu_tui_view_t *v)
         p->placeholder = "Draft a follow-up or /queue add TEXT";
         p->footer = "Esc cancel    /queue add TEXT    PgUp/PgDn scroll";
         p->short_hint = "Esc cancel    /queue add TEXT";
-        rc = snprintf(p->detail, sizeof(p->detail), "Limits: %zu steps per Run / %zu requests per session", o->steps, o->requests);
+        if (p->model)
+            rc = snprintf(p->detail, sizeof(p->detail), "Limits: %zu steps per Run / %zu requests per session", o->steps, o->requests);
+        else rc = snprintf(p->detail, sizeof(p->detail), "Limits: %zu steps per Run", o->steps);
         if (rc < 0 || (size_t)rc >= sizeof(p->detail)) return 0;
-        rc = snprintf(p->status, sizeof(p->status), "%s   Run %zu", s->cancelled ? "CANCELLING" : "RUNNING", v->run);
+        if (s->preview_size)
+            rc = snprintf(p->status, sizeof(p->status), "PREVIEW   Run %zu:%zu", v->run, s->preview_id);
+        else rc = snprintf(p->status, sizeof(p->status), "%s   Run %zu", s->cancelled ? "CANCELLING" : "RUNNING", v->run);
     } else {
         int setup = mu_tui_setup_ready(v->setup) != NULL;
         if (setup) {
@@ -270,7 +404,7 @@ static int chrome(mu_tui_page_t *p, const mu_tui_view_t *v)
         rc = snprintf(p->status, sizeof(p->status), "READY   %s", setup ? "Setup required" : v->setup->demo ? "Offline" : "Credentials checked on submit");
     }
     if (rc < 0 || (size_t)rc >= sizeof(p->status)) return 0;
-    p->menu = s->waiting ? (mu_tui_menu_t){0} : v->menu;
+    p->menu = p->state == MU_VIEW_REVIEW ? (mu_tui_menu_t){0} : v->menu;
     if (p->menu.kind == MU_MENU_MODELS || p->menu.kind == MU_MENU_LEVELS) {
         int models = p->menu.kind == MU_MENU_MODELS;
         strcpy(p->status, models ? "Local list, not verified" : "Default = provider choice");
@@ -303,5 +437,5 @@ static int chrome(mu_tui_page_t *p, const mu_tui_view_t *v)
 int mu_tui_page_build(mu_tui_page_t *p, const mu_tui_view_t *v)
 {
     p->used = p->count = 0; p->body[0] = 0;
-    return chrome(p, v) && (p->menu.kind != MU_MENU_COMMANDS || transcript(p, v));
+    return chrome(p, v) && (mu_tui_modal(p->menu.kind) || transcript(p, v));
 }

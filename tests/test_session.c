@@ -164,7 +164,8 @@ static void setup(run_t *r, mu_memory_mode_t mode, size_t budget, int first)
     r->summary.cancel = &r->cancel;
     r->main_model = (mu_model_adapter_t){ &r->main, 1, 512, open_state, prepare, commit, discard, close_state };
     r->summary_model = r->main_model; r->summary_model.configuration = &r->summary;
-    r->tools = (mu_tool_adapter_t){ &r->main, &spec, 1, 32, open_state, validate, execute, empty_close };
+    r->tools = (mu_tool_adapter_t){ .configuration = &r->main, .tools = &spec, .tool_count = 1,
+        .max_output_bytes = 32, .open = open_state, .validate = validate, .execute = execute, .close = empty_close };
     r->options = (mu_memory_options_t){ mode, 1, 0 };
     r->config.host.kernel = (mu_config_t){ 8, 1, 64 };
     r->config.host.authorize = approve;

@@ -86,6 +86,7 @@ struct mu_provider {
 #ifdef MU_WITH_CODEX
     mu_auth_credential_t credential;
     mu_codex_config_t codex;
+    mu_codex_stream_t stream;
     mu_codex_http_t codex_http;
 #endif
 #ifdef MU_WITH_ANTHROPIC
@@ -151,7 +152,12 @@ mu_provider_t *mu_provider_open(const mu_provider_options_t *o, mu_model_adapter
         *error = load_codex(p);
         if (*error != NULL) goto fail;
         p->codex_http = (mu_codex_http_t){ &p->credential, {o->requests, 0, 120000, 0} };
-        p->codex = (mu_codex_config_t){ o->model, o->instructions, &p->codex_http, mu_codex_post, o->reasoning_effort };
+        p->codex = (mu_codex_config_t){ o->model, o->instructions, &p->codex_http, mu_codex_post, o->reasoning_effort, NULL };
+        if (o->preview) {
+            p->stream = (mu_codex_stream_t){mu_codex_post_stream, o->preview, o->preview_context};
+            p->codex.post = NULL;
+            p->codex.stream = &p->stream;
+        }
         p->http = &p->codex_http.http;
         *adapter = mu_codex_model(&p->codex);
         return p;

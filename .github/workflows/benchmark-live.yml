@@ -1,0 +1,98 @@
+name: Metered Terminal-Bench (real inference)
+
+# Explicit one-shot refs only. Ordinary code pushes, PRs and reruns cannot spend.
+on:
+  push:
+    branches: ['bench/tb2-memory-02']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: metered-tb2
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.event.created && github.run_attempt == 1 && github.repository == 'husleng24/mu-harness' && github.actor == 'husleng24'
+    runs-on: ubuntu-24.04
+    outputs:
+      tasks: ${{ steps.plan.outputs.tasks }}
+      stage: ${{ steps.plan.outputs.stage }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: benchmarks/live
+      - id: plan
+        working-directory: benchmarks/live
+        run: |
+          python3 -B -m unittest discover
+          python3 -B - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, runner
+          stage = os.environ['GITHUB_REF_NAME'].split('-')[1]
+          print('stage=' + stage)
+          print('tasks=' + json.dumps(runner.plan(stage)))
+          PY
+  trial:
+    needs: plan
+    if: github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 220
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        task: ${{ fromJSON(needs.plan.outputs.tasks) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: harbor-framework/terminal-bench-2
+          ref: 2fd12b88aafdd04a52c298e3940bcb189f9766d6
+          persist-credentials: false
+          path: tasks
+          sparse-checkout: ${{ matrix.task }}
+      - name: Build disposable mu worker without credentials
+        run: bash benchmarks/harbor/build-worker.sh
+      - name: Check experimental workers without credentials
+        if: needs.plan.outputs.stage != 'pilot' && needs.plan.outputs.stage != 'cohort'
+        env:
+          STAGE: ${{ needs.plan.outputs.stage }}
+        run: bash benchmarks/live/build-pair.sh "$STAGE"
+      - name: Build Pi and minimal clients for the original comparison only
+        if: needs.plan.outputs.stage == 'pilot' || needs.plan.outputs.stage == 'cohort'
+        run: |
+          mkdir build/runtime build/pi
+          cp benchmarks/live/client.mjs build/runtime/
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/build:/pkg" -w /pkg node:24-bookworm-slim sh -ec '
+            cp /usr/local/bin/node runtime/
+            cp -L /usr/lib/x86_64-linux-gnu/libstdc++.so.6 runtime/
+            npm install --prefix pi --ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@1.10.0
+            node pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js --version
+            node --version
+          '
+          sha256sum build/runtime/node build/pi/package-lock.json
+      - name: Install pinned Harbor
+        run: |
+          python3 -m venv "$RUNNER_TEMP/harbor"
+          "$RUNNER_TEMP/harbor/bin/pip" install -q 'harbor==0.28.0'
+          echo "$RUNNER_TEMP/harbor/bin" >> "$GITHUB_PATH"
+      - name: Check isolation, tool feedback, reasoning replay and grading without a key
+        if: needs.plan.outputs.stage == 'pilot'
+        run: /usr/bin/python3 -B benchmarks/live/preflight.py
+      - name: Run fixed trials with credential held by the parent only
+        env:
+          BENCH_MODEL_API_KEY: ${{ secrets.BENCH_MODEL_API_KEY }}
+          STAGE: ${{ needs.plan.outputs.stage }}
+          TASK: ${{ matrix.task }}
+        run: /usr/bin/python3 -I benchmarks/live/runner.py "$STAGE" "$TASK"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tb2-${{ matrix.task }}
+          path: trials.jsonl
+          retention-days: 14
+          if-no-files-found: warn

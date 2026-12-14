@@ -2,6 +2,7 @@
 #define MU_TASK_H
 #include "mu_session.h"
 #include "context.h"
+#include "tools/local_tools.h"
 #include <stdint.h>
 /** @file task.h
  * @brief Shared single-task assembly and bounded resource ownership for CLI/TUI.
@@ -9,19 +10,20 @@
 #define MU_TASK_RECORDS 128u /**< Per-run record slots, including pending diagnostics. */
 #define MU_TASK_BYTES 524288u /**< Per-run public payload bytes. */
 #define MU_TASK_ACTION_BYTES 65536u /**< Per-batch action payload bytes. */
+#define MU_TASK_ACTIONS 8u /**< Maximum proposals in one application batch. */
 /** Effective application options; strings borrow their frontend owner or argv. */
 typedef struct {
     const char *provider; /**< Explicit service selection; defaults to codex, no fallback. */
     const char *model; /**< Optional during parsing; required for a production provider. */
     const char *workspace; /**< Selection; resolve absolute path and obtain read consent before task open. */
+    const mu_workspace_id_t *workspace_id; /**< Optional reviewed root identity. Borrow unchanged through close. */
     const char *text; /**< Optional draft during parsing; required before task open. */
     const char *effort; /**< Optional provider-specific reasoning setting. */
     size_t requests; /**< HTTP attempts per provider owner, not kernel steps. */
     size_t steps; /**< External requests per kernel run. */
     size_t max_tokens; /**< Optional provider token bound; zero uses its default. */
     uint64_t command_timeout_ms; /**< Positive process deadline in milliseconds. */
-    int allow_write; /**< Enable write/edit approval, never grant it automatically. */
-    int allow_exec; /**< Enable process approval, never grant it automatically. */
+    mu_local_scope_t scope; /**< Optional tools for this task, never persisted. */
     int allow_read; /**< Frontend read/rule-send consent; not persisted in settings. */
 } mu_task_options_t;
 /** @return Shared defaults; no request allowance, workspace, task, model or permissions. */
@@ -44,6 +46,7 @@ typedef struct {
     const char *recall; /**< Explicit read-only knowledge directory, or NULL. */
     const char *key; /**< Required for recall only. */
     const char *version; /**< Exact recall version, not an inferred fallback. */
+    int activity; /**< Explicitly list operation metadata and observed file change paths on stderr. */
 } mu_run_options_t;
 /** Parse a one-shot command without I/O. Requires absolute workspace, --allow-read,
  * model, task and explicit --requests shared by main and summary dispatches.
@@ -55,6 +58,10 @@ int mu_task_options_parse(int argc, char **argv, mu_run_options_t *out);
  * @return Static trusted application instructions, never workspace rules.
  */
 const char *mu_task_policy(const mu_memory_options_t *memory);
+/** @return Static workbench instructions for in-turn user updates, optional
+ * command reports and any initial historical attachment. No payloads or retained inputs.
+ */
+const char *mu_task_turn_policy(mu_turn_input_t first);
 /** @return Zero-initialized policy with existing application execution limits. */
 mu_host_config_t mu_task_host_config(size_t steps);
 /** Allocate the application profile once per one-shot task or conversation.
@@ -71,6 +78,10 @@ typedef struct mu_task mu_task_t;
  * or tool adapter is opened yet. Options/policy callback state and their strings
  * must remain immutable/live until close, except policy callback state is borrowed
  * only through construction and synchronous run. Cleanup never calls policy.
+ * Without allow_read, return MU_CONTEXT_ERROR before reading rules.
+ * The write/exec flags select advertised tools. When either is enabled both
+ * kinds remain registered for validation. An authorization callback must
+ * independently enforce this scope and obtain consent before each effect.
  * Snapshot metadata is available on success.
  * @param[in] options Non-NULL immutable selection, valid workspace and task text.
  * @param[in] config Non-NULL initialized Host policy; copied, callback state borrowed.
@@ -82,9 +93,10 @@ mu_context_result_t mu_task_open(const mu_task_options_t *options,
     const mu_host_config_t *config, mu_task_t **task, const char **error);
 /** Assemble a conversation turn for mu_task_run_session only. Same contract as
  * mu_task_open except the Host session already owns its storage binding, so
- * this task neither allocates nor borrows a history pool at open.
+ * this task neither allocates nor borrows a history pool at open. The turn
+ * supplies the task instead of options->text. Its strings are copied at open.
  */
-mu_context_result_t mu_task_open_turn(const mu_task_options_t *options,
+mu_context_result_t mu_task_open_turn(const mu_task_options_t *options, mu_turn_input_t turn,
     const mu_host_config_t *config, mu_task_t **task, const char **error);
 /** @return Borrowed context until close. Only explicit CLI handoff/recall may
  * replace the initial input, and only before running the task.

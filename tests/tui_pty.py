@@ -130,6 +130,13 @@ class Terminal:
         while self.status is None and time.monotonic() < deadline:
             self.pump()
         assert self.status == expected, (self.status, repr(self.data[-3000:]))
+        # waitpid can win the race with the last PTY read. Drain already
+        # buffered output before checking the terminal restoration sequence.
+        while self.master >= 0 and time.monotonic() < deadline:
+            size = len(self.data)
+            self.pump(0)
+            if len(self.data) == size:
+                break
         assert termios.tcgetattr(self.slave) == self.saved, "termios not restored"
         assert fcntl.fcntl(self.slave, fcntl.F_GETFL) == self.flags, "fd flags not restored"
         if initialized:
@@ -157,8 +164,9 @@ def read_and_paste(workspace):
     try:
         terminal.send(b"/unknown\r")
         terminal.wait(b"Unknown slash command")
-        terminal.send(b"!touch should-not-exist\r")
-        terminal.wait(b"User Shell mode is not implemented")
+        terminal.send(b"/permissions exec off\r!touch should-not-exist\r")
+        terminal.wait(b"Shell disabled")
+        assert b"run shell " not in terminal.data
         assert not (workspace / "should-not-exist").exists() and b"RUNNING" not in terminal.data
         terminal.send(b"\x15/help\x1b[200~" + b"x" * 16385 + b"\x1b[201~")
         terminal.wait(b"Paste rejected")
@@ -424,6 +432,23 @@ def fragmented_input(workspace):
             terminal.close()
 
 
+def exit_before_read(workspace):
+    terminal = Terminal(workspace)
+    try:
+        terminal.send(b"/quit\r")
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            pid, status = os.waitpid(terminal.pid, os.WNOHANG)
+            if pid:
+                terminal.status = os.waitstatus_to_exitcode(status)
+                break
+            time.sleep(0.005)
+        assert terminal.status == 0 and b"\x1b[?2004l" not in terminal.data
+        terminal.finish()
+    finally:
+        terminal.close()
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="mu-tui-pty-") as root:
         workspace = Path(root)
@@ -437,6 +462,7 @@ def main():
                 terminal.finish(1, initialized=False)
             finally:
                 terminal.close()
+        exit_before_read(workspace)
         read_and_paste(workspace)
         authorization(workspace)
         cancellation(workspace)

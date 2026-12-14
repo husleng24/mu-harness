@@ -110,6 +110,12 @@ CURLcode __wrap_curl_easy_getinfo(CURL *curl, CURLINFO info, ...)
 }
 static int cancelled(void *context) { (void)context; return spy.cancel; }
 static void reset(void) { memset(&spy, 0, sizeof(spy)); spy.status = 200; }
+static void prefix(void *context, size_t received)
+{
+    size_t *last = context;
+    CHECK(received == *last + 2 && spy.status == 200 && spy.info_result == CURLE_OK);
+    *last = received;
+}
 static void shared_transport(void)
 {
     mu_cancel_t cancel = {cancelled, NULL};
@@ -118,6 +124,8 @@ static void shared_transport(void)
     char output[4]; size_t size; long status;
     size_t i;
     for (i = 0; i < 9; ++i) {
+        size_t notified = 0;
+        mu_http_receiver_t receiver = {prefix, &notified};
         mu_http_result_t expected = MU_HTTP_OK;
         reset(); state = (mu_http_state_t){1, 0, 120000, 0}; size = 99; status = 99;
         if (i == 1) { spy.result = CURLE_OPERATION_TIMEDOUT; expected = MU_HTTP_TIMEOUT; }
@@ -129,20 +137,21 @@ static void shared_transport(void)
         if (i == 7) { spy.fail_option = CURLOPT_SSL_VERIFYPEER; expected = MU_HTTP_ERROR; }
         if (i == 8) expected = MU_HTTP_CAPACITY;
         CHECK(mu_http_post(&state, "https://example.invalid/v1", headers, 1, "{}", &cancel,
-                           output, i == 8 ? 3u : sizeof(output), &size, &status) == expected);
+                           output, i == 8 ? 3u : sizeof(output), &size, &status, &receiver) == expected);
+        CHECK(notified == (i == 0 ? 4u : i == 8 ? 2u : 0u));
         CHECK(spy.performs == (i == 7 ? 0 : 1) && state.calls == (size_t)spy.performs);
         if (expected == MU_HTTP_OK) CHECK(size == 4 && status == spy.status && memcmp(output, "okay", 4) == 0);
         else CHECK(size == 99 && status == 99);
         if (i == 5) CHECK(state.status == 0);
     }
     reset(); state = (mu_http_state_t){0, 0, 1000, 0}; size = 99; status = 99;
-    CHECK(mu_http_post(&state, "https://example.invalid", headers, 1, "{}", &cancel, output, sizeof(output), &size, &status) == MU_HTTP_BUDGET);
+    CHECK(mu_http_post(&state, "https://example.invalid", headers, 1, "{}", &cancel, output, sizeof(output), &size, &status, NULL) == MU_HTTP_BUDGET);
     state.limit = 1; spy.cancel = 1;
-    CHECK(mu_http_post(&state, "https://example.invalid", headers, 1, "{}", &cancel, output, sizeof(output), &size, &status) == MU_HTTP_CANCELLED);
+    CHECK(mu_http_post(&state, "https://example.invalid", headers, 1, "{}", &cancel, output, sizeof(output), &size, &status, NULL) == MU_HTTP_CANCELLED);
     spy.cancel = 0;
-    CHECK(mu_http_post(&state, "http://example.invalid", headers, 1, "{}", &cancel, output, sizeof(output), &size, &status) == MU_HTTP_ERROR);
+    CHECK(mu_http_post(&state, "http://example.invalid", headers, 1, "{}", &cancel, output, sizeof(output), &size, &status, NULL) == MU_HTTP_ERROR);
     headers[0] = "Authorization: secret\r\nInjected: yes";
-    CHECK(mu_http_post(&state, "https://example.invalid", headers, 1, "{}", &cancel, output, sizeof(output), &size, &status) == MU_HTTP_ERROR);
+    CHECK(mu_http_post(&state, "https://example.invalid", headers, 1, "{}", &cancel, output, sizeof(output), &size, &status, NULL) == MU_HTTP_ERROR);
     CHECK(spy.performs == 0 && state.calls == 0 && size == 99 && status == 99);
     {
         char *key = malloc(MU_HTTP_KEY_CAP + 1u);
@@ -233,7 +242,7 @@ static void key_services(void)
     };
     for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
         struct service_case *c = &cases[i];
-        mu_provider_options_t options = {c->name, "test-model", "policy", 1, 321, NULL};
+        mu_provider_options_t options = {c->name, "test-model", "policy", 1, 321, NULL, NULL, NULL};
         mu_model_adapter_t adapter = {0}; mu_provider_t *owner; const char *error; void *state = NULL;
         size = 99; status = 99; reset();
         CHECK(c->post(c->transport, "{}", &cancel, response, sizeof(response), &size, &status) == MU_HTTP_OK);
@@ -283,7 +292,7 @@ static void key_services(void)
 #endif
 static void assembly(void)
 {
-    mu_provider_options_t options = {"unknown", "test-model", "policy", 1, 0, NULL};
+    mu_provider_options_t options = {"unknown", "test-model", "policy", 1, 0, NULL, NULL, NULL};
     mu_model_adapter_t adapter = {0};
     mu_provider_t *provider;
     const char *error;
@@ -318,7 +327,7 @@ static void reasoning_selection(void)
 {
     const char *others[] = {"codex", "anthropic", "kimi", "glm", "doubao", "gemini", "unknown"};
     const char *bad[] = {"", "MAX", "xhigh", "medium", "max ", "arbitrary", "bad\nvalue"};
-    mu_provider_options_t options = {"deepseek", "test-model", "policy", 1, 321, "max"};
+    mu_provider_options_t options = {"deepseek", "test-model", "policy", 1, 321, "max", NULL, NULL};
     mu_model_adapter_t adapter = {0}; const char *error; size_t i;
     reset(); CHECK(unsetenv("MU_DEEPSEEK_API_KEY") == 0);
     for (i = 0; i < sizeof(others) / sizeof(others[0]); ++i) {

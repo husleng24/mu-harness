@@ -36,6 +36,12 @@ def screen(raw, rows=50, columns=100):
                 column = 0
             elif char == '\n':
                 row = min(row + 1, rows - 1)
+            elif unicodedata.category(char) in ('Mn', 'Me'):
+                base = column - 1
+                if base >= 0 and not cells[row][base]:
+                    base -= 1
+                assert base >= 0 and cells[row][base].strip(), (row, column, repr(char))
+                cells[row][base] += char
             else:
                 width = 2 if unicodedata.east_asian_width(char) in ('W', 'F') else 1
                 assert 0 <= row < rows and 0 <= column <= columns - width
@@ -59,8 +65,18 @@ def main():
         workspace = Path(root)
         (workspace / 'alpha').write_text('FIRST_FACT')
         (workspace / 'beta').write_text('SECOND_FACT')
-        terminal = Terminal(workspace, extra=['--allow-write'], dimensions=(50, 100))
+        terminal = Terminal(workspace, extra=['--allow-write', '--requests', '1'], dimensions=(50, 100))
         try:
+            original = workspace.rename(root + '-moved')
+            workspace.mkdir()
+            try:
+                terminal.send(b'read alpha\r')
+                terminal.wait(b'Workspace changed', timeout=2)
+                assert b'RUNNING' not in terminal.data and 'read alpha' in screen(terminal.data)
+            finally:
+                workspace.rmdir()
+                original.rename(workspace)
+            terminal.send(b'\x15')
             terminal.send(b'read alpha\r')
             terminal.wait(b'COMPLETED   Run 1   Verify the result')
             mark = len(terminal.data)
@@ -70,6 +86,14 @@ def main():
             visible = screen(terminal.data)
             assert visible.count('› read alpha\n') == 1 and visible.count('› read beta\n') == 1
             assert 'FIRST_FACT' in visible and 'SECOND_FACT' in visible
+            mark = len(terminal.data)
+            terminal.send(b'/handoff 1 2\r')
+            terminal.wait(b'Selected observation')
+            terminal.wait(b'FIRST_FACT', mark)
+            preview = screen(terminal.data)
+            assert 'FIRST_FACT' in preview and 'SECOND_FACT' not in preview
+            terminal.send(b'/handoff clear\r')
+            terminal.wait(b'Selection cleared')
             terminal.send(b'/tools full\r')
             terminal.wait(b'Tools: full')
             visible = screen(terminal.data)
@@ -93,6 +117,8 @@ def main():
             terminal.send(b'yes 2:2 stale\r')
             terminal.wait(b'REFUSED', mark)
             assert not (workspace / 'protected').exists()
+            terminal.send(b'/handoff 3 2\r')
+            terminal.wait(b'Handoff requires a completed session', mark)
             mark = len(terminal.data)
             terminal.send(b'read alpha\r')
             terminal.wait(b'Session stopped', mark)
@@ -103,6 +129,7 @@ def main():
             terminal.send(b'/lim\t17 29\r')
             terminal.wait(b'Limits changed for this process')
             assert '17 requests per session   29 steps per Run' in screen(terminal.data)
+            assert 'request cap inactive' in screen(terminal.data) and b'HTTP attempts:' not in terminal.data
             mark = len(terminal.data)
             terminal.send(b'write protected ALLOWED\r')
             current = terminal.approval(4, mark)

@@ -3,6 +3,7 @@
 #include "task.h"
 #include "provider.h"
 #include "approval.h"
+#include "activity.h"
 #ifdef MU_WITH_STORE
 #include "store_cli.h"
 #endif
@@ -23,6 +24,28 @@ static int say(FILE *stream, const char *text)
     uint64_t now = mu_posix_now_ms();
     return now < UINT64_MAX - 1000 && mu_posix_notice(stream, text, now + 1000, NULL) == MU_POSIX_OK;
 }
+static int activity_line(void *stream, const char *text) { return say(stream, text); }
+#ifdef MU_WITH_STORE
+static int review_notice(mu_store_t *store)
+{
+    mu_store_pending_t pending;
+    char line[512], blocked[64] = "";
+    const char *state;
+    int n;
+    if (mu_store_pending(store, &pending)) return 0;
+    if (!pending.run) return 1;
+    state = pending.published ? "published_error" : pending.observed ? "unpublished" : "no_observation";
+    if (pending.blocked_request)
+        (void)snprintf(blocked, sizeof(blocked), " blocked_request=%zu", pending.blocked_request);
+    n = snprintf(line, sizeof(line),
+        "unresolved_effect run=%zu request=%zu state=%s%s\n"
+        "Further changes are blocked in this journal. Check the workspace and run mu memory inspect DIR.\n"
+        "Only after reconciling the effects, use mu memory review DIR %zu %zu --reconciled\n"
+        "Use the original --store directory for DIR. A new task requires fresh approval.\n",
+        pending.run, pending.request, state, blocked, pending.run, pending.request);
+    return n > 0 && (size_t)n < sizeof(line) && say(stderr, line);
+}
+#endif
 static int cancelled(void *context)
 {
     const mu_approval_t *approval = context;
@@ -73,7 +96,7 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
 #endif
     mu_session_config_t config = {0};
     mu_session_result_t session = {0};
-    int result = 1;
+    int result = 1, report_incomplete = 0;
     char line[256];
     mu_provider_t *provider = NULL, *summary_provider = NULL;
     mu_task_t *task = NULL;
@@ -86,14 +109,14 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     mu_model_adapter_t adapter, summary_adapter = {0};
     mu_result_t rc;
     if (!mu_task_options_parse(argc, argv, &cli)) {
-        (void)say(stderr, "Usage: mu run [--provider codex|anthropic|kimi|glm|deepseek|doubao|gemini] --model ID --workspace /absolute/directory --allow-read [--allow-write] [--allow-exec] [--command-timeout-ms N] --requests N [--steps N] [--memory keep|window|summary|adaptive] [--memory-trigger-groups N --memory-keep-groups N] [--max-tokens N (not Codex)] [--reasoning-effort LEVEL (Codex or DeepSeek)] -- TASK\n--requests is the explicit total main+summary dispatch/HTTP upper bound, not a retry count. Non-keep memory requires trigger > keep >= 0. Adaptive requires keep >= 1 and authorizes summaries for progress over 8192 bytes. Summaries use the same provider/model, no tools, no retries. Memory is volatile by default; see --help for available storage options. Write/exec flags enable per-action terminal prompts, not automatic approval. Noninteractive actions are denied. --allow-read also authorizes loading/sending workspace-root AGENTS.md (up to 16384 bytes) at task start.\n");
+        (void)say(stderr, "Usage: mu run [--provider codex|anthropic|kimi|glm|deepseek|doubao|gemini] --model ID --workspace /absolute/directory --allow-read [--allow-search] [--allow-write] [--allow-exec] [--command-timeout-ms N] --requests N [--steps N] [--activity] [--memory keep|window|summary|adaptive] [--memory-trigger-groups N --memory-keep-groups N] [--max-tokens N (not Codex)] [--reasoning-effort LEVEL (Codex or DeepSeek)] -- TASK\n--requests is the explicit total main+summary dispatch/HTTP upper bound, not a retry count. Non-keep memory requires trigger > keep >= 0. Adaptive requires keep >= 1 and authorizes summaries for progress over 8192 bytes. Summaries use the same provider/model, no tools, no retries. Memory is volatile by default; see --help for available storage options. Write/exec flags enable per-action terminal prompts, not automatic approval. Noninteractive actions are denied. --allow-read also authorizes loading/sending workspace-root AGENTS.md (up to 16384 bytes) at task start.\n");
         return 2;
     }
     if (*cancel) return 130;
-    approval.allow_write = options->allow_write; approval.allow_exec = options->allow_exec;
+    approval.scope = options->scope;
     approval.input = stdin; approval.output = stderr; approval.cancel = cancel; approval.timeout_ms = 300000;
     selection = (mu_provider_options_t){options->provider, options->model, mu_task_policy(&cli.memory),
-        options->requests, (uint32_t)options->max_tokens, options->effort};
+        options->requests, (uint32_t)options->max_tokens, options->effort, NULL, NULL};
     provider = mu_provider_open(&selection, &adapter, &error);
     if (provider == NULL) { (void)say(stderr, error); (void)say(stderr, "\n"); goto done; }
     config.host = mu_task_host_config(options->steps);
@@ -122,14 +145,15 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     }
 #ifdef MU_WITH_STORE
     if (cli.recall) {
-        if (mu_store_open(cli.recall, options->workspace, 0, &store) || mu_cli_recall(store, cli.key, cli.version, context)) {
+        if (mu_store_open_checked(cli.recall, options->workspace, &context->workspace_id, 0, &store) ||
+            mu_cli_recall(store, cli.key, cli.version, context)) {
             (void)say(stderr, "Required knowledge unavailable. Check scope, lock, key, version and expiry. No inference sent.\n");
             goto done;
         }
     } else if (cli.directory) {
-        if (mu_store_open(cli.directory, options->workspace, !cli.parent, &store) ||
+        if (mu_store_open_checked(cli.directory, options->workspace, &context->workspace_id, !cli.parent, &store) ||
             (cli.parent && mu_cli_handoff(store, cli.parent, context)) ||
-            mu_store_start(store, cli.parent, options->text, "read_file", &journal, &run_id)) {
+            mu_store_start_classified(store, cli.parent, options->text, mu_local_is_reader, &journal, &run_id)) {
             (void)say(stderr, "Store or handoff refused. Check scope, private directory, lock, latest run and capacity. No inference sent.\n");
             goto done;
         }
@@ -141,8 +165,16 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     rc = mu_task_run(task, &config, &adapter, summary_provider ? &summary_adapter : NULL, &session);
 #ifdef MU_WITH_STORE
     if (cli.directory && (rc != MU_OK || mu_store_finish(store, &session))) {
-        (void)say(stderr, "Persistent publication failed or unresolved effects blocked execution. Inspect before proceeding.\n");
+        (void)snprintf(line, sizeof(line), "Journal finalization incomplete for run=%zu. Check mu memory inspect DIR before proceeding.\n", run_id);
+        (void)say(stderr, line);
         if (session.error == MU_SESSION_OK) session.error = MU_SESSION_ARCHIVE;
+    }
+    if (cli.directory && (rc != MU_OK || !review_notice(store))) {
+        (void)snprintf(line, sizeof(line),
+            "Review diagnostic unavailable for run=%zu last_request=%zu. Pending state unknown. Check mu memory inspect DIR.\n",
+            run_id, run->request_id);
+        (void)say(stderr, line);
+        report_incomplete = 1;
     }
     if (cli.directory && run->archived_records) {
         (void)snprintf(line, sizeof(line), "archived_records=%zu trace=hot_suffix_only\n", run->archived_records);
@@ -166,6 +198,10 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     (void)snprintf(line, sizeof(line), "memory=%s generation=%zu main_dispatches=%zu summary_dispatches=%zu memory_error=%s\n",
                    cli.mode, run->context_generation, session.main_dispatches, session.summary_dispatches, memory_error(session.error));
     if (!say(stderr, line) || !session.has_main) goto done;
+    if (cli.activity && !mu_activity_visit(run, config.host.journal, activity_line, stderr)) {
+        (void)say(stderr, "Activity report incomplete. Inspect recorded outcomes before proceeding.\n");
+        report_incomplete = 1;
+    }
     /* Diagnostic logs expose metadata, not native reasoning, credentials, task
      * text, arguments or file contents. Approval prompts separately display the
      * action parameters on an interactive terminal; stdout carries final text.
@@ -192,7 +228,7 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         if (last->kind == MU_RECORD_DECISION && !answer(last->data.decision.text)) goto done;
     }
     if (run->kind == MU_HOST_KERNEL_FINISH && run->has_finish) {
-        if (run->finish == MU_COMPLETED && session.error == MU_SESSION_OK) result = 0;
+        if (run->finish == MU_COMPLETED && session.error == MU_SESSION_OK && !report_incomplete) result = 0;
         else if (run->finish == MU_CANCELLED) result = 130;
     }
 done:

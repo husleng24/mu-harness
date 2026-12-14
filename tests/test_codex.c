@@ -27,6 +27,9 @@ typedef struct {
     mu_http_result_t io;
     size_t calls, authorizations, outputs;
     int feedback, allow, cancel, cancel_after_post, oversized;
+    size_t chunk, delivered, gaps, notify_limit;
+    int inside_post, cancel_on_preview, disconnect;
+    char preview[MU_CODEX_OUTPUT_CAP + 1u];
 } fixture_t;
 typedef struct {
     unsigned char kernel[70000], bytes[524288];
@@ -116,9 +119,39 @@ static fixture_t fixture(const char *response)
     f.response = response; f.status = 200; f.allow = 1;
     return f;
 }
+static void preview(void *context, size_t id, mu_bytes_t delta)
+{
+    fixture_t *f = context;
+    CHECK(id == 1 && !f->authorizations);
+    if (!delta.size) { ++f->gaps; return; }
+    CHECK(f->inside_post && f->delivered + delta.size < sizeof(f->preview));
+    memcpy(f->preview + f->delivered, delta.data, delta.size);
+    f->delivered += delta.size;
+    f->preview[f->delivered] = 0;
+    if (f->cancel_on_preview) f->cancel = 1;
+}
+static mu_http_result_t post_stream(void *context, const char *body, const mu_cancel_t *cancel,
+    char *response, size_t capacity, size_t *size, long *status, const mu_http_receiver_t *receiver)
+{
+    fixture_t *f = context;
+    size_t before = strlen(body), end = 0;
+    mu_http_result_t rc = post(context, body, cancel, response, capacity, size, status);
+    if (rc != MU_HTTP_OK || *status != 200) return rc;
+    f->inside_post = 1;
+    while (end < *size && (!f->notify_limit || end < f->notify_limit)) {
+        end += *size - end < f->chunk ? *size - end : f->chunk;
+        receiver->received(receiver->context, end);
+        CHECK(strlen(body) == before);
+        if (f->cancel) return MU_HTTP_CANCELLED;
+    }
+    f->inside_post = 0;
+    return f->disconnect ? MU_HTTP_ERROR : MU_HTTP_OK;
+}
 static void run(fixture_t *f, const char *workspace, size_t steps, size_t actions, run_t *r)
 {
-    mu_codex_config_t model_config = {"test-model", "Read facts before answering", f, post, f->effort};
+    const mu_codex_stream_t stream = {post_stream, preview, f};
+    mu_codex_config_t model_config = {"test-model", "Read facts before answering", f,
+        f->chunk ? NULL : post, f->effort, f->chunk ? &stream : NULL};
     mu_model_adapter_t model = mu_codex_model(&model_config);
     mu_tool_adapter_t tool = mu_read_file_tools(workspace);
     mu_host_config_t config = {
@@ -174,6 +207,92 @@ static void test_feedback(const char *workspace, const char *file, run_t *r)
     f = fixture(STREAM);
     run(&f, workspace, 4, 8, r);
     CHECK(r->result.finish == MU_MODEL_FAILURE && f.calls == 2 && f.authorizations == 1);
+}
+#define START "\xef\xbb\xbf" "data: {\"type\":\"response.created\",\r\ndata: \"response\":{\"id\":\"response_one\"}}\r\n\r\n"
+#define ADDED "data: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"type\":\"message\"," \
+    "\"id\":\"message_one\",\"role\":\"assistant\",\"status\":\"in_progress\"}}\n\n" \
+    "data: {\"type\":\"response.content_part.added\",\"output_index\":1,\"item_id\":\"message_one\"," \
+    "\"content_index\":0,\"part\":{\"type\":\"output_text\",\"text\":\"\"}}\n\n"
+#define DELTA(s) "data: {\"type\":\"response.output_text.delta\",\"output_index\":1,\"item_id\":\"message_one\"," \
+    "\"content_index\":0,\"delta\":\"" s "\"}\r\r"
+#define PRIVATE_EVENTS "data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"SECRET\"}\n\n" \
+    "data: {\"type\":\"response.function_call_arguments.delta\",\"delta\":\"EXECUTE_ME\"}\n\n"
+static void test_stream(const char *workspace, run_t *r)
+{
+    const char *success = START PRIVATE_EVENTS ADDED DELTA("an") DELTA("swer") PREFIX REASON "," MESSAGE SUFFIX;
+    const char *untrusted[] = {
+        START ADDED "data: {\"type\":\"response.output_text.delta\",\"item_id\":\"reason_one\","
+            "\"output_index\":1,\"content_index\":0,\"delta\":\"NO\"}\n\n" PREFIX MESSAGE SUFFIX,
+        START ADDED "data: {\"type\":\"response.output_text.delta\",\"item_id\":\"message_one\","
+            "\"output_index\":1,\"content_index\":1,\"delta\":\"NO\"}\n\n" PREFIX MESSAGE SUFFIX,
+        START ADDED "data: {\"type\":\"response.output_text.delta\",\"item_id\":\"message_one\","
+            "\"response_id\":\"response_other\",\"output_index\":1,\"content_index\":0,\"delta\":\"NO\"}\n\n" PREFIX MESSAGE SUFFIX,
+        START ADDED "data: {\"type\":\"response.output_item.done\"}\n\n" DELTA("NO") PREFIX MESSAGE SUFFIX,
+        START ADDED "data: {\"type\":\"response.output_item.added\",\"output_index\":1,"
+            "\"item\":{\"id\":\"message_one\",\"type\":\"reasoning\"}}\n\n" DELTA("NO") PREFIX MESSAGE SUFFIX
+    };
+    size_t width, i;
+    fixture_t f;
+    for (width = 1; width <= 4096; width *= 2) {
+        f = fixture(success); f.chunk = width;
+        run(&f, workspace, 3, 8, r);
+        CHECK(f.calls == 1 && f.gaps == 0 && !strcmp(f.preview, "answer") && !f.authorizations);
+        CHECK(r->result.finish == MU_COMPLETED && r->result.context.count == 2);
+        CHECK(r->records[1].kind == MU_RECORD_DECISION && r->records[1].data.decision.text.size == 6);
+    }
+    f = fixture(START ADDED DELTA("中文") PRIVATE_EVENTS); f.chunk = 1;
+    run(&f, workspace, 3, 8, r);
+    CHECK(!strcmp(f.preview, "中文") && f.gaps == 1 && !f.authorizations && r->result.finish == MU_MODEL_FAILURE);
+    f = fixture(START ADDED DELTA("text") PREFIX CALL SUFFIX); f.chunk = 5; f.disconnect = 1;
+    run(&f, workspace, 3, 8, r);
+    CHECK(!strcmp(f.preview, "text") && f.gaps == 1 && !f.authorizations && r->result.finish == MU_MODEL_FAILURE);
+    f = fixture(success); f.chunk = 1; f.cancel_on_preview = 1;
+    run(&f, workspace, 3, 8, r);
+    CHECK(!strcmp(f.preview, "an") && f.gaps == 1 && !f.authorizations && r->result.finish == MU_CANCELLED);
+    f = fixture(START DELTA("NO_PROVENANCE") PREFIX MESSAGE SUFFIX); f.chunk = 5;
+    run(&f, workspace, 3, 8, r);
+    CHECK(!f.delivered && f.gaps == 1 && r->result.finish == MU_COMPLETED);
+    f = fixture(START ADDED DELTA("different") PREFIX MESSAGE SUFFIX); f.chunk = 1;
+    run(&f, workspace, 3, 8, r);
+    CHECK(!strcmp(f.preview, "different") && f.gaps == 1 && r->result.finish == MU_COMPLETED);
+    /* Same text, different output index. Never certify a mismatched preview. */
+    f = fixture(START ADDED DELTA("answer") PREFIX MESSAGE SUFFIX); f.chunk = 1;
+    run(&f, workspace, 3, 8, r);
+    CHECK(!strcmp(f.preview, "answer") && f.gaps == 1 && r->result.finish == MU_COMPLETED);
+    f = fixture(START ADDED DELTA("an")
+        "data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"reason_one\"}}\n\n"
+        DELTA("swer") PREFIX REASON "," MESSAGE SUFFIX); f.chunk = 2;
+    run(&f, workspace, 3, 8, r);
+    CHECK(!strcmp(f.preview, "answer") && !f.gaps && r->result.finish == MU_COMPLETED);
+    f = fixture(START ADDED DELTA("answer")
+        "data: {\"type\":\"response.output_text.done\",\"output_index\":1,\"item_id\":\"stale\",\"content_index\":0}\n\n"
+        PREFIX REASON "," MESSAGE SUFFIX); f.chunk = 1;
+    run(&f, workspace, 3, 8, r);
+    CHECK(f.gaps == 1 && r->result.finish == MU_COMPLETED);
+    f = fixture(success); f.chunk = 1; f.notify_limit = strlen(START PRIVATE_EVENTS ADDED DELTA("an"));
+    run(&f, workspace, 3, 8, r);
+    CHECK(!strcmp(f.preview, "an") && f.gaps == 1 && r->result.finish == MU_COMPLETED);
+    f = fixture(success); f.chunk = 1; f.status = 403;
+    run(&f, workspace, 3, 8, r);
+    CHECK(!f.delivered && r->result.finish == MU_MODEL_FAILURE);
+    for (i = 0; i < sizeof(untrusted)/sizeof(*untrusted); ++i) {
+        f = fixture(untrusted[i]); f.chunk = 2;
+        run(&f, workspace, 3, 8, r);
+        CHECK(!f.delivered && f.gaps == 1 && r->result.finish == MU_COMPLETED);
+    }
+    {
+        char *wire = malloc(MU_CODEX_OUTPUT_CAP + 2048u);
+        int n;
+        CHECK(wire);
+        n = snprintf(wire, MU_CODEX_OUTPUT_CAP + 2048u, START ADDED DELTA("%0*d") DELTA("x") PREFIX MESSAGE SUFFIX,
+            (int)MU_CODEX_OUTPUT_CAP, 0);
+        CHECK(n > 0 && (size_t)n < MU_CODEX_OUTPUT_CAP + 2048u);
+        f = fixture(wire); f.chunk = 31;
+        run(&f, workspace, 3, 8, r);
+        CHECK(f.delivered == MU_CODEX_OUTPUT_CAP && f.gaps == 1 && r->result.finish == MU_COMPLETED);
+        CHECK(r->records[1].data.decision.text.size == 6 && !memcmp(r->records[1].data.decision.text.data, "answer", 6));
+        free(wire);
+    }
 }
 static void test_protocol(const char *workspace, run_t *r)
 {
@@ -270,7 +389,7 @@ static void test_effort(void)
 {
     char level[129];
     const char *bad[] = {"", "High", "a b", "a\n", level};
-    mu_codex_config_t config = {"test-model", "policy", NULL, post, NULL};
+    mu_codex_config_t config = {"test-model", "policy", NULL, post, NULL, NULL};
     mu_model_adapter_t model = mu_codex_model(&config);
     void *state;
     size_t i;
@@ -309,6 +428,7 @@ int main(void)
     CHECK(r != NULL && mkdtemp(workspace) != NULL);
     CHECK(snprintf(file, sizeof(file), "%s/f", workspace) > 0);
     test_feedback(workspace, file, r);
+    test_stream(workspace, r);
     test_protocol(workspace, r);
     test_capacities(workspace, r);
     test_effort();

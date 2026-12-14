@@ -41,6 +41,35 @@ def narrow(workspace):
         term.close()
 
 
+def accents(workspace):
+    term = Terminal(workspace, dimensions=(14, 40))
+    try:
+        prefix = 'a' * 33
+        text = prefix + 'a\u0308\u0301か\u3099'
+        term.send(b'\x1b[200~' + (text + 'B').encode() + b'\x1b[201~')
+        frame(term, 14, 40, lambda s: composer(s)[1] == [text, 'B'])
+        term.send(b'\x1b[D\x1b[D\n')
+        frame(term, 14, 40, lambda s: composer(s)[1] == [text[:-2], 'か\u3099B'])
+        term.send(b'\x1b[3~\x7f\x7f')
+        frame(term, 14, 40, lambda s: composer(s)[1] == [prefix + 'B'])
+        term.send(b'\x15e')
+        frame(term, 14, 40, lambda s: composer(s)[1] == ['e'])
+        term.send('\u0301'.encode())
+        frame(term, 14, 40, lambda s: composer(s)[1] == ['e\u0301'])
+        term.send(b'\x15e')
+        frame(term, 14, 40, lambda s: composer(s)[1] == ['e'])
+        # Exactly 16384 original UTF-8 bytes, mostly occupying one cell.
+        long_edit = ('ae' + '\u0301' * 8191).encode()
+        mark = len(term.data)
+        term.send(b'\x15\x1b[200~' + long_edit + b'\x1b[201~')
+        term.wait(long_edit, mark)
+        term.send(b'\x7f')
+        frame(term, 14, 40, lambda s: composer(s)[1] == ['a'])
+        term.send(b'\x04'); term.finish()
+    finally:
+        term.close()
+
+
 def wide(workspace):
     term = Terminal(workspace, extra=['--allow-write'], dimensions=(42, 156))
     try:
@@ -57,6 +86,26 @@ def wide(workspace):
         assert '[proposed turn=1 model=1 action=1]' in text, text
         term.send(b'\r'); term.wait(b'REFUSED')
         assert not (workspace / 'unique').exists()
+        term.send(b'\x04'); term.finish()
+    finally:
+        term.close()
+
+
+def preview(workspace):
+    term = Terminal(workspace, extra=['--allow-write'], dimensions=(42, 40), no_color=True)
+    try:
+        term.send('/tools full\rwrite preview 中文\n第二行\r'.encode())
+        challenge = term.approval()
+        text = frame(term, 42, 40, lambda s: 'APPROVAL' in s and 'Enter denies' in s)
+        assert 'Preview diff' not in text and not (workspace / 'preview').exists(), text
+        term.send(challenge + b'\r')
+        text = frame(term, 42, 40, lambda s: 'COMPLETED' in s and 'Preview diff' in s)
+        assert '+ 中文\n   + 第二行' in text and 'No final LF' in text, text
+        assert (workspace / 'preview').read_text() == '中文\n第二行'
+        term.send(b'/tools raw\r')
+        raw = '"after_preview":"中文\\n第二行"'
+        text = frame(term, 42, 40, lambda s: s.replace('\n   ', '').count(raw) == 2)
+        assert 'Preview diff' not in text, text
         term.send(b'\x04'); term.finish()
     finally:
         term.close()
@@ -112,7 +161,9 @@ def main():
         finally:
             term.close()
         narrow(workspace)
+        accents(workspace)
         wide(workspace)
+        preview(workspace)
     print('tui_layout: quiet startup, contextual help, composer, semantic tools, narrow approval and NO_COLOR passed')
 
 
