@@ -6,6 +6,7 @@ import os
 import sys
 import unittest
 from collections import Counter
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -441,6 +442,19 @@ class TestReport(unittest.TestCase):
         self.assertIsNone(report.total([report.amount(event), report.amount({**event, 'output': None})]))
         with self.assertRaises(ValueError):
             report.amount({**event, 'hit': 200})
+
+    def test_verified_flash_peak_windows(self):
+        def price(day, hour, minute):
+            dt = datetime(2026, 12, day, hour, minute, tzinfo=timezone.utc)
+            return report.amount(dict(utc=int(dt.timestamp()), input=1000, hit=500, miss=500, output=2000))
+
+        for hour, minute, rate in ((0, 59, 1), (1, 0, 2), (3, 59, 2), (4, 0, 1),
+                                   (5, 59, 1), (6, 0, 2), (9, 59, 2), (10, 0, 1)):
+            with self.subTest(hour=hour, minute=minute):
+                self.assertAlmostEqual(price(14, hour, minute), 0.00851 * rate)
+        self.assertAlmostEqual(price(13, 6, 0), 0.00851)
+        with self.assertRaisesRegex(ValueError, 'holidays'):
+            price(15, 6, 0)
 
     def test_independent_grade_and_failed_attempts(self):
         task = next(iter(runner.TASKS))

@@ -1,0 +1,7 @@
+--- a/adapters/tools/local_tools.c
++++ b/adapters/tools/local_tools.c
+@@ -20,3 +20,3 @@
+       TEXT("Create a UTF-8 text file; overwrite=true explicitly permits replacement. Relative workspace path. No directories are created. JSON result reports applied (null if uncertain), durability, cleanup, and bounded before/after previews; failure can occur AFTER replacement. Never automatically retry an uncertain mutation. Maximum file size 262144 bytes; JSON arguments at most 65536 bytes. Requires separate Host authorization."),
+-      TEXT("{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"},\"overwrite\":{\"type\":\"boolean\"}},\"required\":[\"path\",\"content\",\"overwrite\"],\"additionalProperties\":false}") },
++      TEXT("{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Use a workspace-relative path like src/main.c. No leading / or empty, . or .. components.\"},\"content\":{\"type\":\"string\"},\"overwrite\":{\"type\":\"boolean\"}},\"required\":[\"path\",\"content\",\"overwrite\"],\"additionalProperties\":false}") },
+     [MU_LOCAL_EDIT] = { TEXT("edit_file"),
