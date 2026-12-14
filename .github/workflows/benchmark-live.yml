@@ -3,7 +3,7 @@ name: Metered Terminal-Bench (real inference)
 # Explicit one-shot refs only. Ordinary code pushes, PRs and reruns cannot spend.
 on:
   push:
-    branches: ['bench/tb2-output-01']
+    branches: ['bench/tb2-search-01']
 
 permissions:
   contents: read
@@ -62,6 +62,11 @@ jobs:
         env:
           STAGE: ${{ needs.plan.outputs.stage }}
         run: bash benchmarks/live/build-pair.sh "$STAGE"
+      - name: Verify frozen worker binaries before inference
+        run: |
+          sha256sum --check <<'HASHES'
+          96d7566884cc45c974949e4d226562f37f7db08d8a701dcf9af5249594821015  build/mu-worker
+          HASHES
       - name: Build Pi and minimal clients for the original comparison only
         if: needs.plan.outputs.stage == 'pilot' || needs.plan.outputs.stage == 'cohort'
         run: |
