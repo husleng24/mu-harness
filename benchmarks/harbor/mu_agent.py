@@ -85,8 +85,11 @@ class MuFixture(BaseAgent):
                 if 'dispatches' in packet:
                     context.metadata = packet
                     if turn != 4 or await process.wait() or packet != dict(
-                            dispatches=4, observations=4, tool_errors=0, denied=0, session_error=0, host_error=0, finish=0,
-                            invalid=0, truncated=0, nonzero=0, launch=0, timeouts=0):
+                            dispatch_limit=20, dispatches=4, observations=4, tool_errors=0, denied=0, session_error=0, host_error=0, finish=0,
+                            invalid=0, truncated=0, nonzero=0, launch=0, timeouts=0, summary_dispatches=0,
+                            proposed=4, validated=4, authorized=4, executed=4, steps=8, last_request_id=8,
+                            incomplete=0, signals=0, not_started=0, tool_cleanup=0, cleanup_failed=0,
+                            observation_missing=0, chat_error='none'):
                         raise RuntimeError('unexpected Host completion')
                     return
                 if turn == 4:

@@ -25,6 +25,11 @@ typedef struct {
     size_t requests; /**< Positive HTTP-attempt budget for this owner. */
     uint32_t max_tokens; /**< Zero selects 4096 for token-limited APIs; Gemini maps to maxOutputTokens. Codex requires zero. */
     const char *reasoning_effort; /**< NULL preserves default. Borrowed until close; values outside mu_catalog_levels for the provider/model fail before credential access. */
+    /** Optional synchronous, non-reentrant preview of uncommitted public
+     * text. Only supporting adapters call this. Empty means incomplete.
+     * Copy the delta before returning. Never use it to authorize work. */
+    void (*preview)(void *context, size_t request_id, mu_bytes_t delta);
+    void *preview_context; /**< Borrowed until close when preview is set. */
 } mu_provider_options_t;
 /** Credential-free transport diagnostics; not task-success evidence. */
 typedef struct {

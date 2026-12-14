@@ -1,6 +1,6 @@
 --- a/benchmarks/harbor/worker.c
 +++ b/benchmarks/harbor/worker.c
-@@ -70,10 +70,12 @@
+@@ -108,18 +108,22 @@
      const char *error;
      mu_task_options_t options = mu_task_options_defaults();
 +    /* Both arms get the same projection instructions before any selection. */
@@ -14,8 +14,7 @@
 +    mu_chat_config_t chat, summary_chat;
 +    mu_model_adapter_t model, summary;
      diagnostics_t counts = {0};
-     size_t i, observations = 0, errors = 0, denied = 0;
-@@ -81,8 +83,10 @@
+     int completed, cleanup_failed;
      /* This guard prevents accidental use on the runner. Only the external
       * orchestrator can ensure a fresh sandbox with no keys or host mounts. */
 -    if (argc != 4 || strcmp(argv[1], "--isolated-harbor") || access("/.dockerenv", F_OK) ||
@@ -26,9 +25,9 @@
      options.workspace = workspace;
 -    options.text = argv[3];
 +    options.text = argv[4];
-     options.allow_read = options.allow_write = options.allow_exec = 1;
+     options.allow_read = options.scope.write = options.scope.exec = 1;
      config.host = mu_task_host_config(64);
-@@ -90,11 +94,18 @@
+@@ -130,11 +134,18 @@
      config.policy = mu_summary_policy(&memory);
      config.model_requests = 20;
 -    chat = (mu_chat_config_t){argv[2], mu_task_policy(&memory), 16384, "max", exchange, NULL};
@@ -49,17 +48,21 @@
 +    if (mu_task_run(task, &config, &model, memory.mode == MU_MEMORY_ADAPTIVE ? &summary : NULL, &result) != MU_OK) {
          (void)mu_task_close(task);
          return 1;
-@@ -111,7 +122,12 @@
-                 result.main.has_finish && result.main.finish == MU_COMPLETED;
-     if (mu_task_close(task)) return 1;
--    if (printf("{\"dispatches\":%zu,\"observations\":%zu,\"tool_errors\":%zu,\"denied\":%zu,"
-+    if (result.unclosed_summary && summary.close(result.unclosed_summary)) return 1;
-+    if (printf("{\"summary_dispatches\":%zu,\"generations\":%zu,\"archived_records\":%zu,"
-+               "\"summary_finish\":%d,\"summary_error\":%d,"
-+               "\"dispatches\":%zu,\"observations\":%zu,\"tool_errors\":%zu,\"denied\":%zu,"
+@@ -148,7 +159,9 @@
+     cleanup_failed = result.main.unclosed_model || result.main.unclosed_tool || result.unclosed_summary;
+     if (mu_task_close(task)) cleanup_failed = 1;
++    if (result.unclosed_summary && summary.close(result.unclosed_summary)) cleanup_failed = 1;
+     completed = !cleanup_failed && result.error == MU_SESSION_OK && result.has_main &&
+                 result.main.kind == MU_HOST_KERNEL_FINISH && result.main.has_finish && result.main.finish == MU_COMPLETED;
+-    if (printf("{\"dispatch_limit\":%zu,\"dispatches\":%zu,\"summary_dispatches\":%zu,\"proposed\":%zu,\"validated\":%zu,"
++    if (printf("{\"generations\":%zu,\"archived_records\":%zu,\"summary_finish\":%d,\"summary_error\":%d,"
++               "\"dispatch_limit\":%zu,\"dispatches\":%zu,\"summary_dispatches\":%zu,\"proposed\":%zu,\"validated\":%zu,"
+                "\"authorized\":%zu,\"executed\":%zu,\"observations\":%zu,\"tool_errors\":%zu,\"denied\":%zu,"
                 "\"invalid\":%zu,\"truncated\":%zu,\"nonzero\":%zu,\"launch\":%zu,\"timeouts\":%zu,"
-                "\"session_error\":%d,\"host_error\":%d,\"finish\":%d}\n",
-+               result.summary_dispatches, result.main.context_generation, result.main.archived_records,
+@@ -156,4 +169,6 @@
+                "\"incomplete\":%zu,\"signals\":%zu,\"cleanup_failed\":%d,\"observation_missing\":%d,"
+                "\"last_request_id\":%zu,\"chat_error\":\"%s\",\"session_error\":%d,\"host_error\":%d,\"finish\":%d}\n",
++               result.main.context_generation, result.main.archived_records,
 +               result.summary_has_finish ? (int)result.summary_finish : -1, (int)result.summary_error,
-                result.main_dispatches, observations, errors, denied, counts.invalid, counts.truncated,
-                counts.nonzero, counts.launch, counts.timeouts, (int)result.error, (int)result.main.error,
+                config.model_requests, result.main_dispatches, result.summary_dispatches, counts.proposed, counts.validated,
+                counts.authorized, counts.executed, counts.observations, counts.errors, counts.denied,

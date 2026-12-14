@@ -1,5 +1,7 @@
 """Single-factor schedule and guardrails. No inference or credentials."""
 import collections
+import contextlib
+import io
 import json
 import unittest
 from unittest.mock import patch
@@ -19,6 +21,122 @@ class Ablation(unittest.TestCase):
             self.assertEqual(runner.plan('prompt'), list(runner.TASKS))
             with self.assertRaises(ValueError):
                 runner.plan('unknown')
+
+    def check_terminal_replies(self, row):
+        events = row['events']
+        # A failed request builder did dispatch the adapter but never
+        # exchanged the final packet. A decode error did use the network.
+        before_send = dict(row, stop='model', chat_error='request', session_error=0, host_error=0,
+                           finish=3, events=events[:-1], proposed=19, validated=19, authorized=19,
+                           executed=19, observations=19, steps=39, last_request_id=39)
+        report.validate_candidate(before_send)
+        with self.assertRaises(ValueError):
+            report.validate_candidate(dict(before_send, chat_error='history'))
+        # A rejected final response may include a whole unaccepted batch.
+        report.validate_candidate(dict(before_send, events=events, chat_error='history'))
+        for code in ('action_limit', 'length'):
+            with self.assertRaises(ValueError):
+                report.validate_candidate(dict(before_send, events=events, chat_error=code))
+        done = dict(events[-1], finish='stop', tools=[])
+        completed = dict(before_send, events=events[:-1] + [done], stop='complete', chat_error='none', finish=0)
+        report.validate_candidate(completed)
+        refused = dict(completed, stop='refusal', finish=1)
+        report.validate_candidate(dict(refused, events=events[:-1] + [dict(done, finish='content_filter')]))
+        with self.assertRaises(ValueError):
+            report.validate_candidate(dict(refused, events=events[:-1] + [dict(done, finish='length')]))
+        with self.assertRaises(ValueError):
+            report.validate_candidate(dict(completed, events=events[:-1] + [dict(done, finish='length')]))
+
+    def check_capacity_stops(self, row):
+        event = row['events'][0]
+        # The Host can run out of space before the next model request
+        # (dispatch already charged), or during the last tool batch.
+        full = dict(row, stop='host', host_error=2, session_error=0, dispatches=8,
+                    events=[dict(event, observations=8 * i, tools=['read_file'] * 8) for i in range(7)],
+                    proposed=56, validated=56, authorized=56, executed=56, observations=56,
+                    steps=64, last_request_id=64)
+        interrupted = dict(full, dispatches=7, observations=54, validated=54, authorized=54, executed=54,
+                           steps=62, last_request_id=62)
+        for sample in (full, interrupted):
+            with self.subTest(study=row['study'], capacity=sample['dispatches']):
+                self.assertTrue(runner.finished(sample))
+                report.validate_candidate(sample)
+                self.assertEqual(report.stop_cause(sample), 'host_capacity')
+                for change in (dict(host_error=6), dict(steps=61), dict(events=sample['events'][:-1]),
+                               dict(cleanup_failed=1), dict(observation_missing=1)):
+                    with self.assertRaises(ValueError):
+                        report.validate_candidate(dict(sample, **change))
+        report.validate_candidate(dict(full, host_error=0, stop='budget', finish=4, dispatches=11,
+                                       events=[dict(event, observations=5 * i, tools=['read_file'] * 5) for i in range(11)],
+                                       proposed=55, observations=53, validated=53, authorized=53, executed=53))
+
+    def test_offline_candidates_require_matching_budget_and_full_diagnostics(self):
+        class Artifact:
+            def read_text(self):
+                return '\n'.join(map(json.dumps, rows))
+
+        def load():
+            with contextlib.redirect_stdout(io.StringIO()):
+                return report.load([Artifact()], study)
+
+        event = dict(utc=1797091200, status=200, input=10, hit=0, miss=10, output=5, model='deepseek-flash',
+                     finish='tool_calls', tools=['read_file'], repeated=0, observations=0, elapsed_ms=20, request_bytes=512)
+        for study, count in [('position', 90), ('budget', 60)]:
+            suffixes = {runner.instruction_suffix(arm) for arm in runner.STUDIES[study]}
+            self.assertEqual(len(suffixes), 1)
+            self.assertEqual('20 model turns' in suffixes.pop(), study == 'position')
+            rows = []
+            for task, checksum in runner.TASKS.items():
+                for sample, arm in runner.schedule(task, study):
+                    limit = runner.request_limit(arm)
+                    # One action per dispatch reaches the step ceiling at 32.
+                    cap = min(32, limit)
+                    exhausted = cap == limit
+                    row = dict.fromkeys((*runner.TOOL_COUNTS, *runner.DIAGNOSTICS), 0)
+                    row.update(task=task, sample=sample, client=arm, study=study, checksum=checksum,
+                               events=[dict(event, observations=i) for i in range(cap)], seconds=1, agent_ms=800,
+                               stop='budget', error=None, reward=0,
+                               session_error=3 if exhausted else 0, host_error=7 if exhausted else 0,
+                               finish=-1 if exhausted else 4, dispatches=cap, dispatch_limit=limit,
+                               steps=cap * 2 + int(exhausted), observations=cap, denied=0, tool_errors=0, proposed=cap,
+                               validated=cap, authorized=cap, executed=cap, last_request_id=cap * 2 + int(exhausted),
+                               chat_error='none')
+                    rows.append(row)
+            scored = load()
+            self.assertEqual(len(scored), count)
+            for result in scored:
+                expected = 'steps' if result['client'] == 'mu-40' else 'requests'
+                self.assertEqual(result['stop_cause'], expected)
+            self.check_terminal_replies(rows[0])
+            self.check_capacity_stops(rows[0])
+            events = rows[0]['events']
+            bad_events = [[{k: v for k, v in e.items() if k != field} for e in events]
+                          for field in ('tools', 'repeated', 'elapsed_ms', 'observations')]
+            bad_events += [events[:-1], [dict(e, tools=[]) for e in events], [dict(e, repeated=2) for e in events]]
+            bad_events += [[dict(e, tools=e['tools'] * 2) for e in events], [dict(e, observations=0) for e in events]]
+            invalid = [
+                dict(dispatch_limit=123), dict(steps=None), dict(events=[event] * 25),
+                dict(dispatches=19), dict(summary_dispatches=1), dict(cleanup_failed=1),
+                dict(tool_cleanup=1, tool_errors=1), dict(last_request_id=0), dict(seconds=-1),
+                dict(steps=40), dict(steps=64), dict(observation_missing=1),
+                dict(proposed=0, validated=0, authorized=0, executed=0, observations=0,
+                     events=[dict(e, tools=[], observations=0) for e in events], steps=21, last_request_id=21),
+                dict(host_error=0), dict(authorized=19, executed=19, invalid=1, tool_errors=1),
+                dict(stop='capacity', session_error=0, host_error=0, finish=5, steps=40, last_request_id=40),
+                dict(session_error=0, host_error=0, finish=4, steps=40),
+                dict(session_error=0, host_error=0, finish=4, steps=64),
+                *(dict(events=bad) for bad in bad_events),
+            ]
+            for i, change in enumerate(invalid):
+                original = rows[0]
+                rows[0] = dict(original, **change)
+                with self.subTest(study=study, case=i), self.assertRaises(ValueError):
+                    load()
+                rows[0] = original
+            for row in rows:
+                row['events'] = [dict(e, model='other') for e in row['events']]
+            with self.assertRaises(ValueError):
+                load()
 
     def test_command_pair(self):
         first = collections.Counter()
@@ -67,6 +185,26 @@ class Ablation(unittest.TestCase):
             event = dict(finish=finish, tools=['run_process'] * calls)
             self.assertEqual(report.stop_cause(dict(stop='model', events=[event])), expected)
 
+    def test_legacy_stop_evidence_survives_projection(self):
+        event = dict(utc=1797091200, status=200, input=3, hit=0, miss=3, output=4,
+                     finish='tool_calls', tools=['run_process'] * 10, model='deepseek-flash')
+        rows = [dict(task=task, sample=sample, client=arm, study='command', checksum=checksum,
+                     stop='model', finish=3, error=None, reward=0, events=[event], seconds=1)
+                for task, checksum in runner.TASKS.items() for sample, arm in runner.schedule(task, 'command')]
+
+        class Artifact:
+            def read_text(self):
+                return '\n'.join(map(json.dumps, rows))
+
+        result = report.load([Artifact()], 'command')
+        self.assertEqual({r['stop_cause'] for r in result}, {'oversized_batch'})
+        self.assertEqual({r['last_calls'] for r in result}, {10})
+        for key, value in [('dispatch_limit', 123), ('chat_error', 'none'), ('summary_dispatches', 0)]:
+            rows[0][key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                report.load([Artifact()], 'command')
+            del rows[0][key]
+
     def test_no_tool_summary_is_bounded_and_not_a_general_fallback(self):
         sent = []
         def send(body):
@@ -113,6 +251,32 @@ class Ablation(unittest.TestCase):
             with self.assertRaises(ValueError):
                 report.memory_metrics(dict(row, **bad))
 
+    def test_measured_summary_failure_keeps_the_independent_verdict(self):
+        task = next(iter(runner.TASKS))
+        event = dict(utc=1797091200, status=200, model='deepseek-flash', input=20, hit=0, miss=20, output=5)
+        row = dict(task=task, checksum=runner.TASKS[task], study='memory', client='mu-adaptive', sample=1,
+                   steps=11, seconds=1, stop='host', session_error=4, host_error=7, finish=-1, error=None,
+                   summary_dispatches=1, dispatches=5, reward=1, summary_error=0, summary_finish=3,
+                   events=[dict(event, summary=False)] * 5 + [dict(event, summary=True, finish='stop', tools=[])])
+        for finish in (0, 1, 3):
+            self.assertTrue(runner.finished(dict(row, summary_finish=finish)))
+        for count in (0, 1, 8, 9):
+            last = dict(event, summary=True, finish='tool_calls', tools=['read_file'] * count)
+            sample = dict(row, summary_finish=5, events=row['events'][:-1] + [last])
+            self.assertEqual(runner.finished(sample), 1 <= count <= 8)
+            self.assertFalse(runner.finished(dict(sample, summary_finish=0)))
+            self.assertFalse(runner.finished(dict(sample, summary_finish=0,
+                                                  events=sample['events'][:-1] + [dict(last, finish='length')])))
+            self.assertEqual(runner.finished(dict(sample, summary_finish=1)), count <= 8)
+            self.assertFalse(runner.finished(dict(sample, summary_error=6)))
+            self.assertFalse(runner.finished(dict(sample, events=sample['events'][:-1] + [dict(last, finish='stop')])))
+        self.assertEqual(report.stop_cause(row), 'summary_failed')
+        self.assertEqual(report.trial(row)['reward'], 1)
+        for bad in (dict(client='mu-keep'), dict(study='position'), dict(summary_dispatches=0),
+                    dict(cleanup_failed=1), dict(host_error=6), dict(events=row['events'][:-1]),
+                    dict(summary_error=6), dict(summary_finish=-1), dict(summary_finish=2)):
+            self.assertFalse(runner.finished(dict(row, **bad)))
+
     def test_capture_rotates_all_three_positions(self):
         for task in runner.TASKS:
             series = list(runner.schedule(task, 'capture'))
@@ -144,14 +308,21 @@ class Ablation(unittest.TestCase):
         event = dict(utc=1797091200, status=200, model='deepseek-flash', input=20, hit=0, miss=20, output=5)
         cut = dict(study='memory', task=task, sample=1, client='mu-keep', checksum=runner.TASKS[task],
                    error=None, reward=1, stop='transport', events=[event, dict(elapsed_ms=21)])
-        slots = report.inventory('memory', [cut])
-        self.assertEqual([s['state'] for s in slots[:2]], ['interrupted', 'not_started'])
-        self.assertEqual(slots[0]['observed_reward'], 1)
-        self.assertEqual(slots[0]['known_cny'], 0.00004)
-        with self.assertRaises(ValueError):
-            report.inventory('memory', [dict(cut, events=[event])])
-        with self.assertRaises(ValueError):
-            report.inventory('memory', [dict(cut, events=[event, dict(status=429)])])
+        for reason in ('transport', 'timeout'):
+            interrupted = dict(cut, stop=reason)
+            slots = report.inventory('memory', [interrupted])
+            self.assertEqual([s['state'] for s in slots[:2]], ['interrupted', 'not_started'])
+            self.assertEqual(slots[0]['observed_reward'], 1)
+            self.assertEqual(slots[0]['stop'], reason)
+            self.assertEqual(slots[0]['known_cny'], 0.00004)
+            self.assertEqual((slots[0]['http_attempts'], slots[0]['priced_responses']), (2, 1))
+            with self.assertRaises(ValueError):
+                report.trial(interrupted)
+            for last in (event, dict(status=429), dict(input=10)):
+                with self.assertRaises(ValueError):
+                    report.inventory('memory', [dict(interrupted, events=[event, last])])
+            with self.assertRaises(ValueError):
+                report.inventory('memory', [dict(interrupted, events=[event])])
 
     def test_wrong_worker_never_spends(self):
         def reject(_):
@@ -219,6 +390,66 @@ class Ablation(unittest.TestCase):
         row['study'] = 'cohort'
         with self.assertRaisesRegex(ValueError, 'study'):
             report.load([Artifact()], 'command')
+
+
+
+    def test_capture_merge_validates_the_full_schedule_before_ranking(self):
+        event = dict(utc=1797091200, status=200, input=10, hit=0, miss=10, output=5, model='deepseek-flash')
+        rows = [dict(task=t, sample=s, client=c, study='capture', checksum=runner.TASKS[t],
+                     events=[event], seconds=1, stop='complete', error=None, reward=1,
+                     session_error=0, host_error=0, finish=0, dispatches=1, observations=0, denied=0,
+                     tool_errors=0, invalid=0, truncated=0, launch=0, nonzero=0, timeouts=0)
+                for t in runner.TASKS for s, c in runner.schedule(t, 'capture')]
+        cut = dict(rows[1], stop='http_429', events=[event, {'status': 429}])
+        first = [rows[0], cut]
+        frozen = [{k: '' if v is None else str(v) for k, v in row.items()}
+                  for row in report.inventory('capture', first)]
+        second = [dict(r, resumed_from=s['state'], reward=0) for r, s in zip(rows[1:], frozen[1:])]
+
+        def merge(batch):
+            class Artifact:
+                def read_text(self):
+                    return '\n'.join(map(json.dumps, batch + first))
+            with patch('report.frozen_inventory', return_value=frozen), contextlib.redirect_stdout(io.StringIO()):
+                return report.load([Artifact()], 'capture')
+
+        result = merge(list(reversed(second)))
+        self.assertEqual(len(result), 90)
+        self.assertEqual(sum(r['reward'] for r in result), 1)
+        self.assertEqual(collections.Counter(r['prior_state'] for r in result),
+                         {'finished': 1, 'interrupted': 1, 'not_started': 88})
+        with patch('report.frozen_inventory', return_value=frozen):
+            retry = dict(second[0], stop='http_402', events=[event, {'status': 402}])
+            audit = report.inventory('capture', first + [retry])
+            self.assertEqual([s['state'] for s in audit[:3]], ['finished', 'interrupted', 'not_started'])
+            self.assertEqual(audit[1]['stop'], 'http_402')
+        for bad in (second[1:], second + second[:1],
+                    [dict(second[0], resumed_from='not_started')] + second[1:],
+                    [dict(second[0], task='unknown')] + second[1:],
+                    [dict(second[0], events=[dict(event, output=None)])] + second[1:],
+                    [dict(second[0], truncated=-1)] + second[1:],
+                    [dict(second[0], truncated=1)] + second[1:],
+                    [dict(second[0], dispatches=0)] + second[1:],
+                    [dict(second[0], session_error=3, host_error=7, finish=-1, stop='budget')] + second[1:],
+                    [dict(second[0], host_error=-1, stop='host')] + second[1:],
+                    [dict(second[0], session_error=6, stop='host')] + second[1:],
+                    [dict(second[0], invalid=1, observations=1)] + second[1:],
+                    [dict(second[0], session_error=3, finish=4)] + second[1:],
+                    [dict(second[0], finish=4)] + second[1:],
+                    [dict(second[0], stop='bridge')] + second[1:]):
+            with self.assertRaises(ValueError):
+                merge(bad)
+
+    def test_inventory_counts_only_metered_responses(self):
+        task = next(iter(runner.TASKS))
+        event = dict(utc=1797091200, status=200, input=10, hit=0, miss=10, output=5, model='deepseek-flash')
+        row = dict(task=task, sample=1, client='mu-2k', study='capture', checksum=runner.TASKS[task],
+                   events=[event, dict(event, output=None), {'status': 429}], seconds=1,
+                   stop='http_429', error=None, reward=0)
+        entry = report.inventory('capture', [row])[0]
+        self.assertEqual(entry['priced_responses'], 1)
+        self.assertEqual(entry['known_cny'], .00003)
+        self.assertEqual(entry['http_attempts'], 3)
 
 
 if __name__ == '__main__':

@@ -7,6 +7,7 @@ on:
     paths:
       - .github/workflows/linux.yml
       - benchmarks/memory.py
+      - benchmarks/memory-control.patch
       - CMakeLists.txt
       - 'app/**'
       - 'adapters/**'
@@ -78,6 +79,8 @@ jobs:
         if: matrix.build == 'Release'
         shell: bash
         run: |
+          # Use the same designated initializer with both adapter layouts.
+          git -C control apply "$PWD/benchmarks/memory-control.patch"
           cmp control/tests/test_memory_eval.c tests/test_memory_eval.c
           git -C control rev-parse HEAD >> results/environment.txt
           cmake -S control -B build-control -DCMAKE_BUILD_TYPE=Release -DMU_BUILD_STORE=ON

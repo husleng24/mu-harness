@@ -124,7 +124,7 @@ static mu_model_adapter_t model(fixture_t *f)
 {
     (void)post;
 #ifdef MU_WITH_CODEX
-    if (f->protocol == 0) { f->codex = (mu_codex_config_t){"model", "POLICY_ONLY", f, post, NULL}; return mu_codex_model(&f->codex); }
+    if (f->protocol == 0) { f->codex = (mu_codex_config_t){"model", "POLICY_ONLY", f, post, NULL, NULL}; return mu_codex_model(&f->codex); }
 #endif
 #ifdef MU_WITH_ANTHROPIC
     if (f->protocol == 1) { f->anthropic = (mu_anthropic_config_t){"model", "POLICY_ONLY", 4096, f, post}; return mu_anthropic_model(&f->anthropic); }
@@ -152,11 +152,55 @@ static void group(mu_record_t *r, size_t id, mu_action_status_t status, const ch
     r[2].data.observation.model_request_id = id; r[2].data.observation.action_id = 1;
     r[2].data.observation.status = status; r[2].data.observation.output = bytes(output);
 }
+static void invalid_steering(int protocol)
+{
+    fixture_t f = {.protocol = protocol};
+    mu_record_t r[6] = {{0}}, note, observation;
+    mu_context_t context = {r, 1};
+    mu_model_input_t input = {.context = &context};
+    mu_model_adapter_t a = model(&f);
+    void *state = NULL;
+    size_t i;
+    r[0].kind = MU_RECORD_USER; r[0].data.user = bytes("ORIGINAL_TASK");
+    group(r + 1, 1, MU_ACTION_OK, "FIRST_EVIDENCE");
+    for (i = 0; i < 5; ++i) r[i].run_id = 2;
+    r[4].kind = MU_RECORD_STEERING; r[4].request_id = 3; r[4].data.user = bytes("fresh");
+    note = r[4]; observation = r[3];
+    CHECK(a.open(a.configuration, &state) == 0);
+    CHECK(prepare(&a, state, &input, 1).decision.kind == MU_DECISION_ACTIONS);
+    CHECK(!a.commit(state) && f.posts == 1);
+    /* Reject every malformed delta before transport. None may consume the
+     * pending native call or displace its private signature. */
+    for (i = 0; i < 10; ++i) {
+        size_t target = 3;
+        context.count = 5; r[3] = observation; r[4] = note;
+        switch (i) {
+        case 0: r[4].run_id = 1; break;
+        case 1: r[4].request_id = 2; break;
+        case 2: r[4].data.user.size = 0; break;
+        case 3: r[4].data.user.data = NULL; break;
+        case 4: r[4].data.user.size = (size_t)-1; break;
+        case 5: r[3] = note; context.count = 4; break;
+        case 6: r[3] = note; r[4] = observation; break;
+        case 7: r[5] = note; context.count = 6; break;
+        case 8: target = r[4].request_id = observation.request_id; break;
+        case 9: r[3].request_id = 1; break;
+        }
+        CHECK(prepare(&a, state, &input, target).decision.kind == MU_DECISION_FAILURE && f.posts == 1);
+        a.discard(state);
+    }
+    context.count = 5; r[3] = observation; r[4] = note;
+    f.mode = APPEND_ORIGINAL;
+    CHECK(prepare(&a, state, &input, 3).decision.kind == MU_DECISION_ACTIONS && f.posts == 2);
+    a.discard(state);
+    CHECK(!a.close(state));
+}
 static void test(int protocol)
 {
     fixture_t f = {0}; mu_record_t records[10] = {{0}};
     mu_context_t context = {records, 1}; mu_model_input_t input = {&context, 0, 1, 1, {NULL, 0}};
     mu_model_adapter_t a; mu_model_output_t out; void *state = NULL; size_t posts;
+    invalid_steering(protocol);
     f.protocol = protocol; a = model(&f); records[0].kind = MU_RECORD_USER; records[0].data.user = bytes("ORIGINAL_TASK");
     CHECK(a.open(a.configuration, &state) == 0);
     out = prepare(&a, state, &input, 1); CHECK(out.decision.kind == MU_DECISION_ACTIONS && out.decision.count == 1);

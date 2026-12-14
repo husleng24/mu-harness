@@ -4,23 +4,28 @@
 #include "input.h"
 #include <wchar.h>
 /** @file editor.h
- * @brief Bounded UTF-8/scalar editor; all calls use one initialized UTF-8 locale.
+ * @brief Bounded UTF-8 editor; all calls use one initialized UTF-8 locale.
  */
 /** Initialize/clear to zero. Read fields for display; mutate only through this
  * module so vertical movement can preserve its preferred display column. */
 typedef struct {
     wchar_t text[MU_CONTEXT_TASK_CAP + 1u]; /**< NUL-terminated valid scalar sequence. */
     size_t length; /**< Number of scalars, excluding NUL. */
-    size_t cursor; /**< Insertion position in scalars, not terminal columns. */
+    size_t cursor; /**< Scalar offset between editing units, never inside an attached mark sequence. */
     size_t bytes; /**< Encoded UTF-8 bytes, excluding NUL. */
     size_t preferred_column; /**< Private vertical-motion target; tab occupies one cell. */
     int vertical; /**< Private: target survives short lines until editing or nonvertical navigation. */
 } mu_tui_editor_t;
 /** Insert all scalars or leave the editor unchanged. Reject controls except LF/tab,
  * invalid Unicode and byte/scalar capacity excess. Input must not overlap e;
- * nonempty arrays must be valid. No grapheme-cluster guarantee. */
+ * nonempty arrays must be valid. Printable, zero-width locale combining marks
+ * attach only to a non-whitespace base. Joiners and presentation selectors
+ * are unsupported. No normalization or full grapheme-cluster guarantee. */
 int mu_tui_editor_insert(mu_tui_editor_t *e, const wchar_t *text, size_t count);
-/** Delete a scalar before (back!=0) or at the cursor; no-op at the boundary. */
+/** From a valid editing boundary, return the offset after the base and all
+ * attached marks. Returns length at end. No mutation or text ownership. */
+size_t mu_tui_editor_next(const mu_tui_editor_t *e, size_t at);
+/** Delete one editing unit before (back!=0) or at the cursor; no-op at the boundary. */
 void mu_tui_editor_delete(mu_tui_editor_t *e, int back);
 /** Apply an editing key; no submission, recall or authorization policy. Up/down
  * navigate LF-delimited logical lines (not soft wraps), preserving display column.

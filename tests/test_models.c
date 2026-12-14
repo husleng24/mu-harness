@@ -30,15 +30,16 @@
 #define GEMINI_REPLY "{\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"role\":\"model\",\"parts\":[{\"thought\":true,\"text\":\"private\",\"thoughtSignature\":\"opaque-thought\"},{\"text\":\"reading\",\"thoughtSignature\":\"opaque-text\"},{\"functionCall\":{\"name\":\"read_file\",\"id\":\"native_one\",\"args\":" ARGS "},\"thoughtSignature\":\"opaque-call\"}]}}]}"
 
 typedef struct {
-    int anthropic, chat, gemini, allow, cancel, cancel_after_post, dynamic, expected_status, oversized, full_tools;
+    int anthropic, chat, gemini, allow, cancel, cancel_after_post, dynamic, expected_status, oversized;
+    mu_local_scope_t scope;
     size_t posts, authorizations, outputs;
     int observe_public;
     size_t deliveries, observed_records, fail_delivery;
     char observed_answer[8];
     long status;
     mu_http_result_t io;
-    const char *wire, *schema, *effort, *task;
-    int session;
+    const char *wire, *schema, *effort, *task, *expected_output;
+    int session, steering;
     char *previous_body;
     mu_codex_config_t codex;
     mu_anthropic_config_t claude;
@@ -76,6 +77,7 @@ static int observation(fixture_t *f, yyjson_val *item, const char *key, const ch
     root = yyjson_doc_get_root(outer.doc);
     CHECK(yyjson_equals_str(yyjson_obj_get(root, "status"), f->expected_status == 0 ? "ok" : f->expected_status == 1 ? "denied" : "error"));
     if (f->anthropic) CHECK(yyjson_get_bool(yyjson_obj_get(item, "is_error")) == (f->expected_status != 0));
+    if (f->expected_output) CHECK(yyjson_equals_str(yyjson_obj_get(root, "output"), f->expected_output));
     if (f->expected_status == 0) {
         value = mu_json_string(yyjson_obj_get(root, "output"));
         CHECK(value != NULL && mu_json_read(&inner, value, strlen(value), MU_READ_OUTPUT_CAP));
@@ -104,13 +106,19 @@ static mu_http_result_t post(void *context, const char *body, const mu_cancel_t 
         CHECK(yyjson_arr_size(tools) == 1);
         tools = yyjson_obj_get(yyjson_arr_get(tools, 0), "functionDeclarations");
     }
-    CHECK(yyjson_arr_size(tools) == (f->full_tools ? 4u : 1u));
-    if (f->full_tools) {
-        mu_tool_adapter_t local = mu_local_tools(NULL);
+    CHECK(yyjson_arr_size(tools) == 1u + (f->scope.write ? 2u : 0u) + (f->scope.exec ? 1u : 0u) + (f->scope.search ? 2u : 0u));
+    if (!f->schema) {
+        mu_local_selection_t descriptions = {0};
+        mu_tool_adapter_t local = mu_local_select(&descriptions, (mu_local_scope_t){.write = 1, .exec = 1, .search = 1});
+        size_t position = 0;
         for (i = 0; i < local.tool_count; ++i) {
             mu_json_t expected = {0};
-            yyjson_val *entry = yyjson_arr_get(tools, i);
+            yyjson_val *entry;
             const char *name;
+            if ((i == MU_LOCAL_WRITE || i == MU_LOCAL_EDIT) && !f->scope.write) continue;
+            if (i == MU_LOCAL_PROCESS && !f->scope.exec) continue;
+            if ((i == MU_LOCAL_FIND || i == MU_LOCAL_SEARCH) && !f->scope.search) continue;
+            entry = yyjson_arr_get(tools, position++);
             if (f->chat) entry = yyjson_obj_get(entry, "function");
             name = mu_json_string(yyjson_obj_get(entry, "name"));
             CHECK(name != NULL && strlen(name) == local.tools[i].name.size && memcmp(name, local.tools[i].name.data, strlen(name)) == 0);
@@ -119,6 +127,7 @@ static mu_http_result_t post(void *context, const char *body, const mu_cancel_t 
                 yyjson_obj_get(entry, f->anthropic ? "input_schema" : f->gemini ? "parametersJsonSchema" : "parameters")));
             mu_json_close(&expected);
         }
+        CHECK(position == yyjson_arr_size(tools));
     }
     item = yyjson_arr_get(tools, 0);
     if (f->chat) item = yyjson_obj_get(item, "function");
@@ -161,10 +170,11 @@ static mu_http_result_t post(void *context, const char *body, const mu_cancel_t 
             CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_arr_get(parts, 1), "thoughtSignature"), "opaque-text"));
             CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_arr_get(parts, 2), "thoughtSignature"), "opaque-call"));
             parts = yyjson_obj_get(yyjson_arr_get(messages, 2), "parts");
-            CHECK(yyjson_arr_size(parts) == 1);
+            CHECK(yyjson_arr_size(parts) == (f->steering ? 2u : 1u));
             fn = yyjson_obj_get(yyjson_arr_get(parts, 0), "functionResponse"); result = yyjson_obj_get(fn, "response");
             CHECK(yyjson_equals_str(yyjson_obj_get(fn, "name"), "read_file") && yyjson_equals_str(yyjson_obj_get(fn, "id"), "native_one"));
             CHECK(yyjson_equals_str(yyjson_obj_get(result, "status"), f->expected_status == 0 ? "ok" : f->expected_status == 1 ? "denied" : "error"));
+            if (f->expected_output) CHECK(yyjson_equals_str(yyjson_obj_get(result, "output"), f->expected_output));
             if (f->expected_status == 0) {
                 value = mu_json_string(yyjson_obj_get(result, "output"));
                 CHECK(value != NULL && mu_json_read(&inner, value, strlen(value), MU_READ_OUTPUT_CAP));
@@ -196,6 +206,10 @@ static mu_http_result_t post(void *context, const char *body, const mu_cancel_t 
             CHECK(yyjson_equals_str(yyjson_obj_get(item, "role"), "user"));
             content = yyjson_obj_get(item, "content");
             yyjson_arr_foreach(content, i, count, item) {
+                if (f->steering && i == 1) {
+                    CHECK(count == 2 && yyjson_equals_str(yyjson_obj_get(item, "type"), "text"));
+                    continue;
+                }
                 CHECK(yyjson_equals_str(yyjson_obj_get(item, "type"), "tool_result"));
                 number = observation(f, item, "content", i ? "native_two" : "native_one");
             }
@@ -212,6 +226,22 @@ static mu_http_result_t post(void *context, const char *body, const mu_cancel_t 
                 number = observation(f, item, "output", "native_one");
         }
     }
+    if (f->steering && f->posts) {
+        yyjson_val *last = yyjson_arr_get_last(messages), *note;
+        CHECK(f->outputs == 1 && yyjson_equals_str(yyjson_obj_get(last, "role"), "user"));
+        if (f->anthropic || f->gemini) {
+            yyjson_val *parts = yyjson_obj_get(last, f->gemini ? "parts" : "content");
+            CHECK(yyjson_arr_size(parts) == 2);
+            note = yyjson_obj_get(yyjson_arr_get(parts, 1), "text");
+        } else {
+            yyjson_val *previous = yyjson_arr_get(messages, yyjson_arr_size(messages) - 2);
+            CHECK(yyjson_equals_str(yyjson_obj_get(previous, f->chat ? "role" : "type"),
+                                    f->chat ? "tool" : "function_call_output"));
+            note = yyjson_obj_get(last, "content");
+        }
+        CHECK(yyjson_equals_str(note, "加二"));
+        ++number;
+    } else if (f->steering) CHECK(!strstr(body, "加二"));
     item = yyjson_arr_get(messages, f->anthropic || f->gemini ? 0 : 1);
     CHECK(yyjson_equals_str(yyjson_obj_get(item, "role"), "user"));
     if (f->task != NULL) {
@@ -258,6 +288,8 @@ static mu_http_result_t session_post(void *context, const char *body, const mu_c
         int n;
         CHECK(mu_json_read(&old, f->previous_body, strlen(f->previous_body), MU_ANTHROPIC_JSON_CAP));
         CHECK(mu_json_read(&current, body, strlen(body), MU_ANTHROPIC_JSON_CAP));
+        CHECK(yyjson_equals(yyjson_obj_get(yyjson_doc_get_root(old.doc), "tools"),
+                            yyjson_obj_get(yyjson_doc_get_root(current.doc), "tools")));
         prefix = yyjson_obj_get(yyjson_doc_get_root(old.doc), key);
         messages = yyjson_obj_get(yyjson_doc_get_root(current.doc), key); count = yyjson_arr_size(prefix);
         CHECK(yyjson_arr_size(messages) == count + 2);
@@ -303,7 +335,7 @@ static mu_model_adapter_t model(fixture_t *f)
     }
 #endif
 #ifdef MU_WITH_CODEX
-    f->codex = (mu_codex_config_t){ "test-model", "policy", f, transport, NULL };
+    f->codex = (mu_codex_config_t){ "test-model", "policy", f, transport, NULL, NULL };
     return mu_codex_model(&f->codex);
 #else
     CHECK(0); return (mu_model_adapter_t){0};
@@ -348,8 +380,8 @@ static int observe_public(void *context, const mu_context_t *records)
 static void run(fixture_t *f, const char *workspace, size_t steps, size_t actions, size_t byte_capacity, run_t *r)
 {
     mu_model_adapter_t adapter = model(f);
-    mu_local_tools_config_t local = {workspace, 2000};
-    mu_tool_adapter_t tools = f->full_tools ? mu_local_tools(&local) : mu_read_file_tools(workspace);
+    mu_local_selection_t local = {.config = {workspace, 2000}};
+    mu_tool_adapter_t tools = mu_local_select(&local, f->scope);
     mu_host_config_t config = {
         .kernel = {steps, actions, 65536}, .cancel = {cancelled, f},
         .authorize = authorize, .authorization_context = f
@@ -381,7 +413,7 @@ static void context_projection(int protocol, const char *workspace, run_t *r)
         fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
         CHECK(fd >= 0 && write(fd, rules, strlen(rules)) == (ssize_t)strlen(rules) && close(fd) == 0);
         CHECK(mu_task_context_load(workspace, task, &cancel, &context, &error) == MU_CONTEXT_OK);
-        f.task = (const char *)context.input.data; f.full_tools = 1;
+        f.task = (const char *)context.input.data; f.scope.write = f.scope.exec = 1;
         run(&f, workspace, 3, 8, sizeof(r->bytes), r);
         CHECK(r->result.kind == MU_HOST_KERNEL_FINISH && r->result.finish == MU_COMPLETED && f.posts == 2 && f.outputs == 1);
         CHECK(r->records[4].data.decision.text.size == 2 && memcmp(r->records[4].data.decision.text.data, "10", 2) == 0);
@@ -389,20 +421,43 @@ static void context_projection(int protocol, const char *workspace, run_t *r)
     }
     CHECK(unlink(path) == 0); free(rules); free(task);
 }
-static void session_contract(int protocol, const char *workspace, run_t *r)
+static int count_journal_calls(void *context, const mu_journal_entry_t *entry)
+{
+    (void)entry;
+    ++*(size_t *)context;
+    return 0;
+}
+static void session_contract(int protocol, const char *workspace, run_t *r, mu_local_scope_t scope)
 {
     fixture_t f = fixture(protocol);
     mu_model_adapter_t adapter;
-    mu_tool_adapter_t tools = mu_read_file_tools(workspace);
+    mu_local_selection_t local = {.config = {workspace, 2000}};
+    mu_tool_adapter_t tools = mu_local_select(&local, scope);
     mu_host_session_t session = {0};
     mu_host_storage_t storage = {r->kernel, sizeof(r->kernel), r->records, 128, r->bytes, sizeof(r->bytes)};
     mu_host_config_t config = {0};
     size_t i;
+    f.scope = scope;
     f.session = 1; adapter = model(&f);
     config.kernel = (mu_config_t){3, 8, 65536}; config.authorize = authorize; config.authorization_context = &f;
     CHECK(mu_host_session_init(&session, &adapter, &storage) == MU_OK);
     CHECK(mu_host_session_run(&session, &config, &tools, bytes("task"), &r->result) == MU_OK);
     CHECK(r->result.finish == MU_COMPLETED && r->result.context.count == 5 && f.posts == 2);
+    CHECK(!r->result.context_generation && !r->result.archived_records);
+    {
+        /* The next Run will reuse request 1. A one-task writer cannot
+         * distinguish it. Rejection must precede USER, model and journal I/O,
+         * leaving the real native session available for the next message. */
+        size_t writes = 0;
+        mu_host_journal_t journal = {.write = count_journal_calls, .context = &writes};
+        mu_host_config_t incompatible = config;
+        incompatible.journal = &journal;
+        CHECK(mu_host_session_run(&session, &incompatible, &tools, bytes("do not publish"), &r->result)
+              == MU_INVALID_ARGUMENT);
+        CHECK(!writes && mu_host_session_ready(&session) && mu_host_session_context(&session).count == 5);
+        CHECK(r->result.has_finish && r->result.finish == MU_COMPLETED && r->result.context.count == 5);
+        CHECK(f.posts == 2 && f.authorizations == 1 && f.outputs == 1 && r->records[1].request_id == 1);
+    }
     CHECK(mu_host_session_run(&session, &config, &tools, bytes("use previous observation again"), &r->result) == MU_OK);
     CHECK(r->result.has_finish && r->result.finish == MU_COMPLETED && r->result.context.count == 7);
     CHECK(f.posts == 3 && f.authorizations == 1 && f.outputs == 1 && mu_host_session_ready(&session));
@@ -411,7 +466,35 @@ static void session_contract(int protocol, const char *workspace, run_t *r)
         if (r->records[i].kind == MU_RECORD_DECISION) CHECK(r->records[i].data.decision.text.size <= 7);
     }
     CHECK(r->records[6].request_id == 1 && r->records[6].data.decision.text.size == 2);
+    CHECK(!r->result.context_generation && !r->result.archived_records);
     CHECK(memcmp(r->records[6].data.decision.text.data, "11", 2) == 0);
+    CHECK(mu_host_session_close(&session) == 0); free(f.previous_body);
+}
+static mu_bytes_t add_two(void *context, size_t request_id)
+{
+    fixture_t *f = context;
+    CHECK(f->posts == 1 && f->authorizations == 1 && request_id == 3);
+    return bytes("加二");
+}
+static void steering_contract(int protocol, const char *workspace, run_t *r)
+{
+    fixture_t f = fixture(protocol);
+    mu_model_adapter_t adapter;
+    mu_tool_adapter_t tools = mu_read_file_tools(workspace);
+    mu_host_session_t session = {0};
+    mu_host_storage_t storage = {r->kernel, sizeof(r->kernel), r->records, 128, r->bytes, sizeof(r->bytes)};
+    mu_host_config_t config = {.kernel = {3, 8, 65536}, .authorize = authorize, .authorization_context = &f,
+        .steer = add_two, .steering_context = &f};
+    f.session = f.steering = 1; adapter = model(&f);
+    CHECK(mu_host_session_init(&session, &adapter, &storage) == MU_OK);
+    CHECK(mu_host_session_run(&session, &config, &tools, bytes("task"), &r->result) == MU_OK);
+    CHECK(r->result.has_finish && r->result.finish == MU_COMPLETED && r->result.context.count == 6 && f.posts == 2);
+    CHECK(r->records[4].kind == MU_RECORD_STEERING && r->records[4].request_id == 3 && r->records[4].run_id == 1);
+    CHECK(r->records[5].data.decision.text.size == 2 && !memcmp(r->records[5].data.decision.text.data, "11", 2));
+    CHECK(mu_host_session_run(&session, &config, &tools, bytes("use previous observation again"), &r->result) == MU_OK);
+    CHECK(f.posts == 3 && f.authorizations == 1 && f.outputs == 1 && mu_host_session_ready(&session));
+    CHECK(r->result.context.count == 8 && r->records[6].kind == MU_RECORD_USER && r->records[6].run_id == 2);
+    CHECK(r->records[7].data.decision.text.size == 2 && !memcmp(r->records[7].data.decision.text.data, "12", 2));
     CHECK(mu_host_session_close(&session) == 0); free(f.previous_body);
 }
 static void usage_contract(int protocol, const char *workspace, run_t *r)
@@ -480,9 +563,11 @@ static void common_contract(int protocol, const char *workspace, const char *pat
     CHECK(f.deliveries == 2 && f.posts == 1 && f.authorizations == 0 && f.outputs == 0);
     CHECK(r->result.context.count == 3 && r->result.pending.count == 0);
     usage_contract(protocol, workspace, r);
-    session_contract(protocol, workspace, r);
+    steering_contract(protocol, workspace, r);
+    for (i = 0; i < 8; ++i)
+        session_contract(protocol, workspace, r, (mu_local_scope_t){.write = !!(i & 1), .exec = !!(i & 2), .search = !!(i & 4)});
     context_projection(protocol, workspace, r);
-    f = fixture(protocol); f.full_tools = 1;
+    f = fixture(protocol); f.scope.write = f.scope.exec = 1;
     run(&f, workspace, 3, 8, sizeof(r->bytes), r);
     CHECK(r->result.kind == MU_HOST_KERNEL_FINISH && r->result.finish == MU_COMPLETED && f.posts == 2 && f.outputs == 1);
     CHECK(r->records[4].data.decision.text.size == 2 && memcmp(r->records[4].data.decision.text.data, "10", 2) == 0);
@@ -513,16 +598,60 @@ static void common_contract(int protocol, const char *workspace, const char *pat
     for (i = MU_HTTP_ERROR; i <= MU_HTTP_BUDGET; ++i) {
         f = fixture(protocol); f.io = (mu_http_result_t)i; run(&f, workspace, 3, 8, sizeof(r->bytes), r);
         CHECK(r->result.finish == MU_MODEL_FAILURE && f.posts == 1 && f.authorizations == 0);
+#ifdef MU_WITH_CHAT
+        if (f.chat) {
+            const char *codes[] = {NULL, "transport", "timeout", "cancelled", "wire_capacity", "http_budget"};
+            CHECK(strcmp(mu_chat_failure_code(r->records[1].data.decision.text), codes[i]) == 0);
+        }
+#endif
     }
     for (i = 0; i < sizeof(statuses) / sizeof(statuses[0]); ++i) {
         f = fixture(protocol); f.status = statuses[i]; run(&f, workspace, 3, 8, sizeof(r->bytes), r);
         CHECK(r->result.finish == MU_MODEL_FAILURE && f.posts == 1 && f.authorizations == 0);
+#ifdef MU_WITH_CHAT
+        if (f.chat) CHECK(strcmp(mu_chat_failure_code(r->records[1].data.decision.text), "http") == 0);
+#endif
     }
     f = fixture(protocol); f.oversized = 1; run(&f, workspace, 3, 8, sizeof(r->bytes), r);
     CHECK(r->result.finish == MU_MODEL_FAILURE && f.authorizations == 0);
     f = fixture(protocol); f.dynamic = 0; run(&f, workspace, 4, 8, sizeof(r->bytes), r);
     CHECK(r->result.finish == MU_MODEL_FAILURE && f.posts == 2 && f.authorizations == 1);
+#ifdef MU_WITH_CHAT
+    if (f.chat) CHECK(strcmp(mu_chat_failure_code(r->records[4].data.decision.text), "duplicate_id") == 0);
+#endif
 }
+#ifdef MU_WITH_CHAT
+static void chat_batch_contract(const char *workspace, run_t *r)
+{
+    const char prefix[] = "{\"id\":\"r\",\"choices\":[{\"index\":0,\"finish_reason\":\"tool_calls\","
+        "\"message\":{\"role\":\"assistant\",\"reasoning_content\":\"private\",\"tool_calls\":[" CHAT_CALL ",";
+    const char *second[] = {
+        CHAT_CALL,
+        "{\"id\":\"other\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"[]\"}}",
+        "{\"id\":\"other\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{}\"}}"
+    };
+    const char *codes[] = {"duplicate_id", "arguments"};
+    size_t i;
+    for (i = 0; i < 3; ++i) {
+        fixture_t f = fixture(2);
+        char wire[1024];
+        int n = snprintf(wire, sizeof(wire), "%s%s]}}]}", prefix, second[i]);
+        CHECK(n > 0 && (size_t)n < sizeof(wire));
+        f.wire = wire;
+        run(&f, workspace, 3, 8, sizeof(r->bytes), r);
+        CHECK(f.posts == 1 && r->result.has_finish);
+        if (i < 2) {
+            CHECK(r->result.finish == MU_MODEL_FAILURE && !f.authorizations && r->result.context.count == 2);
+            CHECK(r->records[1].data.decision.kind == MU_DECISION_FAILURE);
+            CHECK(strcmp(mu_chat_failure_code(r->records[1].data.decision.text), codes[i]) == 0);
+        } else {
+            CHECK(r->result.finish == MU_BUDGET_EXHAUSTED && f.authorizations == 1 && r->result.context.count == 6);
+            CHECK(r->records[4].data.observation.action_id == 1 && r->records[4].data.observation.status == MU_ACTION_OK);
+            CHECK(r->records[5].data.observation.action_id == 2 && r->records[5].data.observation.status == MU_ACTION_ERROR);
+        }
+    }
+}
+#endif
 static void lifecycle_contract(int protocol, const char *workspace)
 {
     fixture_t f = fixture(protocol);
@@ -576,6 +705,15 @@ static void lifecycle_contract(int protocol, const char *workspace)
     CHECK(adapter.prepare(state, &context, tools.tools, tools.tool_count, &request, &cancel, &out) == 0);
     CHECK(out.decision.kind == MU_DECISION_FAILURE && f.posts == posts); adapter.discard(state);
     records[3] = records[4]; ++request.id;
+    /* Tool output is opaque. Each native projection must preserve the gap and
+     * the two independently escaped stream pieces exactly. */
+    f.expected_output = "{\"stderr\":{\"head\":\"a\\\\x01\",\"omitted_bytes\":64,\"tail\":\"b\"},\"stderr_truncated\":true}";
+    f.expected_status = 2; records[3].data.observation.status = MU_ACTION_ERROR;
+    records[3].data.observation.output = bytes(f.expected_output);
+    CHECK(adapter.prepare(state, &context, tools.tools, tools.tool_count, &request, &cancel, &out) == 0);
+    CHECK(out.decision.kind == MU_DECISION_COMPLETE && f.posts == posts + 1);
+    adapter.discard(state); ++request.id;
+    f.expected_output = NULL; f.expected_status = 0; records[3] = records[4];
     CHECK(adapter.prepare(state, &context, tools.tools, tools.tool_count, &request, &cancel, &out) == 0);
     CHECK(out.decision.kind == MU_DECISION_COMPLETE && out.text.size == 1 && out.text.data[0] == '8');
     adapter.discard(state); ++request.id;
@@ -690,7 +828,7 @@ int main(void)
     common_contract(1, workspace, path, r); lifecycle_contract(1, workspace); anthropic_protocol(workspace, r);
 #endif
 #ifdef MU_WITH_CHAT
-    common_contract(2, workspace, path, r); lifecycle_contract(2, workspace);
+    common_contract(2, workspace, path, r); lifecycle_contract(2, workspace); chat_batch_contract(workspace, r);
 #endif
 #ifdef MU_WITH_GEMINI
     common_contract(3, workspace, path, r); lifecycle_contract(3, workspace);

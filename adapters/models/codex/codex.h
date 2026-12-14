@@ -12,13 +12,29 @@
 #define MU_CODEX_OUTPUT_CAP 65536u
 /** Maximum proposed calls in one complete response. */
 #define MU_CODEX_ACTIONS 8u
+/** Optional streaming transport and observer, borrowed for the model lifetime. */
+typedef struct {
+    /** Same contract as mu_http_post_fn. May call receiver synchronously
+     * with growing immutable prefixes on HTTP 200 only. Delivery can stop
+     * before the final byte. The full response is still required on success. */
+    mu_http_result_t (*post)(void *transport, const char *body, const mu_cancel_t *cancel,
+        char *response, size_t capacity, size_t *size, long *status, const mu_http_receiver_t *receiver);
+    /** Append one provisional public text delta for the current model
+     * request. An empty span flags an incomplete or inconsistent preview.
+     * Text arrives only during post. An incomplete indication may also
+     * arrive during final validation. Copy before return, never block on UI
+     * input. This is neither a commit nor a source of actions. */
+    void (*preview)(void *context, size_t request_id, mu_bytes_t delta);
+    void *context; /**< Borrowed by preview. */
+} mu_codex_stream_t;
 /** Immutable per-run configuration, borrowed until model close succeeds. */
 typedef struct {
     const char *model; /**< Explicit nonempty model ID, no automatic substitutions. */
     const char *instructions; /**< Task policy, sent as a developer message. */
     void *transport; /**< Caller-owned transport state, valid for the full run. */
-    mu_http_post_fn post; /**< Required single-request transport; see mu_http_post_fn. */
+    mu_http_post_fn post; /**< Original whole-response transport. Set exactly one of post and stream. */
     const char *reasoning_effort; /**< Optional native reasoning.effort; NULL omits it. A borrowed lowercase word of 1..127 bytes; caller checks model support. */
+    const mu_codex_stream_t *stream; /**< Optional alternative with public text preview. */
 } mu_codex_config_t;
 /** Construct the common model descriptor; performs no allocation or I/O.
  * @param[in,out] configuration Non-NULL configuration, unchanged throughout a run.

@@ -18,12 +18,17 @@ import time
 
 
 def main():
+    if not __debug__:
+        raise SystemExit('tmux checks require Python assertions; disable -O and PYTHONOPTIMIZE')
     tmux = shutil.which('tmux')
     if tmux is None:
         raise SystemExit('tmux is not installed; integration was not tested')
     binary = str(Path(sys.argv[1]).resolve(strict=True))
     evidence = {'version': subprocess.check_output([tmux, '-V'], text=True).strip(),
-                'binary_sha256': hashlib.sha256(Path(binary).read_bytes()).hexdigest(), 'screens': {}}
+                'platform': [os.uname().sysname, os.uname().release, os.uname().machine],
+                'tmux_sha256': hashlib.sha256(Path(tmux).read_bytes()).hexdigest(),
+                'binary_sha256': hashlib.sha256(Path(binary).read_bytes()).hexdigest(),
+                'exit_status': None, 'reaped': None, 'screens': {}}
     with tempfile.TemporaryDirectory(prefix='mu-tmux-') as root:
         workspace = Path(root)
         (workspace / 'alpha').write_text('TMUX_REAL_FACT')
@@ -63,7 +68,11 @@ def main():
             command('new-session', '-d', '-s', 'mu', '-x', '100', '-y', '50', '-c', root, launch)
             command('set-window-option', '-t', 'mu:0', 'remain-on-exit', 'on')
             wait('ready', lambda s: 'READY   Offline' in s)
-            pane_pid = command('display-message', '-p', '-t', 'mu:0.0', '#{pane_pid}').strip()
+            server, child = command('display-message', '-p', '-t', 'mu:0.0', '#{pid} #{pane_pid}').split()
+            stat = Path('/proc') / child / 'stat'
+            parent = stat.read_text().rsplit(')', 1)[1].split()[1]
+            evidence.update(server_pid=int(server), pane_pid=int(child), parent_pid=int(parent))
+            assert parent == server, (parent, server)
             text('甲乙\nx\n甲乙'); keys('Left', 'Up', 'Up'); text('Z')
             wait('wide-edit', lambda s: '› 甲Z乙\n   x\n   甲乙' in s)
             keys('C-u'); text('read alpha'); keys('Enter')
@@ -102,19 +111,28 @@ def main():
                 # Closing the PTY can mark a pane dead before SIGCHLD supplies
                 # its status. EOF alone is not proof of successful process exit.
                 if state.startswith('1 ') and len(state.split()) == 2:
+                    evidence['exit_status'] = int(state.split()[1])
                     break
                 if time.monotonic() >= deadline:
-                    stat = Path('/proc') / pane_pid / 'stat'
-                    evidence['unreaped_process'] = stat.read_text() if stat.exists() else None
-                    raise AssertionError(('tmux did not publish child exit status', evidence['exit_observations']))
+                    break
                 time.sleep(0.02)
+            # Sample before server cleanup. A missing pane status remains
+            # unknown even if the kernel has already released the process.
+            try:
+                evidence['unreaped_process'] = stat.read_text()
+                evidence['reaped'] = False
+            except FileNotFoundError:
+                evidence['reaped'] = True
+            if evidence['exit_status'] is None:
+                raise AssertionError(('tmux did not publish child exit status', evidence['exit_observations']))
             evidence['screens']['after-exit'] = capture()
-            assert state == '1 0', repr(state)
-            evidence['exit_status'] = 0
+            assert state == '1 0' and evidence['reaped'], (state, evidence['reaped'])
         finally:
-            subprocess.run([*base, 'kill-server'], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=3)
-            if len(sys.argv) > 2:
-                Path(sys.argv[2]).write_text(json.dumps(evidence, ensure_ascii=False, indent=2) + '\n')
+            try:
+                subprocess.run([*base, 'kill-server'], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=3)
+            finally:
+                if len(sys.argv) > 2:
+                    Path(sys.argv[2]).write_text(json.dumps(evidence, ensure_ascii=False, indent=2) + '\n')
     print(evidence['version'] + ': actual pane rendering, wide editing, recall, views, resize, approval, queue and exit passed')
 
 

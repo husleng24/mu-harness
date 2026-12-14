@@ -10,6 +10,7 @@
 - 输出上界由 descriptor 声明，Host 在外部工作前预留；输出借用持续到 commit/discard。回调不能保留调用级输入借用。
 - `commit` 在内核接受后发布预先准备好的私有状态，不做新分配或 I/O；`discard` 不发布状态；`close` 释放实例。完整契约以头文件为准。
 - 有界 Host 会话在正常完成后保留同一模型实例，后续 `prepare` 接收累积公共历史及一条新 USER。`run_id` 与请求／动作共同关联观察；没有待完成工具调用时才接受更大 Run 序号的 USER。四种协议延续全部原生投影、私有 reasoning／签名，不从公开回答重建。会话请求限额在 provider owner 内累计，追问不重置。取消／失败不隐式恢复，详见[设计第 9.5 节](design.md#95-有界会话与单-run-的分离)。
+- 启用[会话补充指令](design.md)时，整批关联的工具观察后可跟一条同 Run 的 `MU_RECORD_STEERING`，绑定当前模型请求。Host 每回合至多采纳一条。共用投影先核对回合、模型请求、完整批次、调用号和输入跨度。Codex 和 Chat 在全部结果之后附独立 user 消息。Anthropic 和 Gemini 在同一条 user 消息的全部工具结果块之后附文本块。不会改写工具结果、系统策略或已提交的前缀。没有指令的消息格式保持原样。
 - `prepare` 借用 `mu_model_input_t`。工作台跨 Run 只追加记录；单任务 Memory 才可显式换代，按原 USER、派生证据与同一 Run 的完整组重建，不沿用旧私有签名或伪造历史调用。换代仅在成功提交后生效。两种路径都不将 token 计数作为历史文本回传。
 - Host 保存执行事实；模型实现保存协议必需的内容块、原生调用 ID、签名或 encrypted reasoning。不允许私有历史独立改写任务或执行事实。
 - 工具 schema 描述参数值。适配器转换外壳，不把 Codex strict 强加给其他协议、不静默删除约束；工具本地校验和 Host 授权仍是执行前提。
@@ -70,6 +71,10 @@ mu_result_t rc = mu_host_run(&host_config, &model, &tools, &storage, task, &resu
 
 ## 3. 原生协议与支持范围
 
+**Codex 公开文本预览。** `mu_codex_config_t` 末尾增加可选 `stream`，直接构造者需重编译并完整初始化。原 `post` 和 `stream` 二选一。后者接受同步传输和接收公开文本的函数，借用到关闭。共享 HTTP 层只对 200 响应报告增长的字节前缀。直接调用内部传输函数 `mu_http_post` 时新增最后一个可空的接收器参数。其他协议传 NULL。两条 Codex 路径共用 SSE 解析器、终态校验和原生历史提交点。
+
+只有已关联响应、助手消息、输出项与公开内容索引的 `response.output_text.delta` 可以预览。不发布原始 SSE、私有推理、加密字段、参数、HTTP 错误正文。传输回调未返回前请求正文保持不变，流式路径另用 256 KiB 事件空间与最多 64 KiB 的消息／内容索引及长度记录。预览累计最多 65536 字节，不截断字符。传输结束后不补播。只通知了部分文本、错配、超限、与最终文本不符或已预览后中断时报告预览不完整。没有增量的完整响应仍可按原规则提交。预览内容不作为历史、授权或工具输入，最终决策仅取自完整合法的终态响应。
+
 ### 3.1 Anthropic Messages
 
 核对的官方文档：
@@ -104,6 +109,7 @@ mu_result_t rc = mu_host_run(&host_config, &model, &tools, &storage, task, &resu
 - 响应必须只有一个 index=0 的完整 choice。`stop` 仅在无调用且有非空可见文本时完成，`tool_calls` 必须携带合法完整调用。`content_filter`／GLM 的 `sensitive`／显式 refusal 为拒绝；合法拒绝与调用混合时不执行。`length`、`network_error`、未知原因、非法 JSON／arguments、重复 ID、未知 message 内容均失败，无自动续写。
 - 所有待执行参数必须是合法对象 JSON，递归拒绝重复键、字符串 NUL 与超过 64 层的结构；对象最多 64 个键。该边界也用于新协议的 schema，不改已有 Codex／Anthropic 的 schema 规则。未知工具／语义非法参数仍由 Host／工具拒绝并反馈。
 - 完整 assistant message 中的 `reasoning_content` 和豆包 `encrypted_content` 原值保留在私有历史，随后连同工具结果回传；不写入公共回答、工具输入或日志。识别可选调用 `index`，但不将其或原生 ID 当成内核请求 ID。
+- `mu_chat_failure_code` 只把已提交的 Chat 失败诊断归为固定类别。传输、HTTP、生成长度、响应结构、未知消息字段、重复 ID、批量、参数、输出字节和历史序列化分开记录。输入投影、请求构造或历史序列化失败只定位至相应阶段，不能由此推断具体是哪块缓冲区或分配失败。未识别的文本返回 `unknown`。诊断不参与授权或恢复，决策失败时不发布任何部分动作。
 - 工具结果使用 role=tool、匹配的 `tool_call_id` 和编码的 `{status, output}`。必须取得全部匹配观察后才请求下一轮；无私有执行日志或动作重放。
 
 来源：[Kimi Chat API](https://platform.moonshot.cn/docs/api/chat)、[GLM 对话补全](https://docs.bigmodel.cn/api-reference/模型-api/对话补全)、[DeepSeek Chat API](https://api-docs.deepseek.com/api/create-chat-completion)／[thinking 工具回传](https://api-docs.deepseek.com/guides/thinking_mode)、[火山方舟 Chat API](https://www.volcengine.com/docs/82379/1494384)／[工具调用](https://www.volcengine.com/docs/82379/1262342)。这些资料加上合成 fixture 支持本轮实现范围，但不是实测兼容性保证。
@@ -145,3 +151,21 @@ CLI 和认证共享 `posix_output` 的单调时钟及有期限非阻塞输出，
 [`tests/test_http.c`](../tests/test_http.c) 在 libcurl 边界拦截调用，检查生产传输的固定服务头、TLS 配置、计数、取消、超时、精确容量、溢出和错误状态；新增五家还覆盖从 `mu_provider_open` 到真实 adapter.prepare／服务传输的装配路径，检查选定 key 的复制生命周期、模型／令牌参数及端点绑定。全部在 libcurl 边界截断，绝不访问外网。[`tests/cli.cmake`](../tests/cli.cmake) 使用合成凭证、缺失工作区与隔离的不存在缓存，仅验证无网络 CLI 路径。
 
 尚未承诺运行中切换提供方、跨提供方迁移原生历史、自动故障转移、动态插件、多模态、服务端工具、其他区域／产品认证或尚未接入的厂商。运行时根 `AGENTS.md` 由应用上下文策略加载，规则与任务统一封装为初始 USER 输入；四种原生协议都核对其完整内容与角色，以及独立应用策略未被替换。缺失规则为显式 null，JSON 任务仍作为字符串值保留；双输入上限的最坏转义与后续反馈也已测试。规则不能扩大工具权限，不由内核、通用 Host 或厂商适配器自行发现文件；来源、容量和错误规则见[设计第 9.3 节](design.md#93-根工作区规则与初始上下文)。
+
+## 6. Linux 支持矩阵
+
+下表中编译、安装和假传输是本轮离线证据。七个服务分别单独编译并安装到临时目录，移动安装前缀后用 `--help` 核对注册表，另测七服务组合。假传输覆盖真实 C 适配器与共用 Host，使用合成响应。真实四列来自[历史实施记录](implementation-plan.md)，不沿用模型配额，也不代表本次改动已在真实服务回归。未验指没有相应真实验收证据。
+
+| 服务 | 编译与安装 | 假传输 | 真实只读 | 真实修复 | 在途取消 | 真实认证 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Codex | 通过 | Responses 通过 | CLI §12、TUI §22 | TUI §23、§28 | TUI §22 | CLI device §11，browser、刷新未验 |
+| DeepSeek | 通过 | Chat 通过 | CLI §16.8 | CLI §19.3 | CLI §19.4 | API key §16.7 |
+| Anthropic | 通过 | Messages 通过 | 未验 | 未验 | 未验 | 未验 |
+| Kimi | 通过 | Chat 通过 | 未验 | 未验 | 未验 | 未验 |
+| GLM | 通过 | Chat 通过 | 未验 | 未验 | 未验 | 未验 |
+| 豆包 | 通过 | Chat 通过 | 未验 | 未验 | 未验 | 未验 |
+| Gemini | 通过 | generateContent 通过 | 未验 | 未验 | 未验 | 未验 |
+
+安装核对环境为 Debian 12 arm64、glibc 2.36、GCC 12.2、CMake 3.25.1、libcurl 7.88.1、OpenSSL 3.0.22、SQLite 3.40.1。认证、存储和离线工作台可分别安装，无需编入模型服务。没有依赖开发目录启动的要求。运行库、终端、设置、模型账号与可用额度各自独立。非 Linux 完整应用、其他 libc 和手工终端体验未据此验收。tmux 3.2a 和 3.3a 的回收问题见[工作台证据](../README.md#tui-开发状态)。
+
+构建及诊断见[安装后核对](../README.md#安装后核对与故障定位)。回退时重新选择原构建前缀，不覆盖凭证或设置，不重放动作。应用内适配器和 C 调用方使用同一版本的头文件与库，避免跨版本混用结构体。

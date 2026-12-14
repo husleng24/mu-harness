@@ -166,6 +166,18 @@ static void test_access(void)
     mu_session_result_t result;
     report_t report = {0};
     CHECK(mu_store_open(directory, NULL, 0, &other) && !other && access(database, F_OK));
+    {
+        struct stat chosen;
+        mu_workspace_id_t expected;
+        CHECK(!stat(workspace, &chosen));
+        expected = (mu_workspace_id_t){chosen.st_dev, chosen.st_ino};
+        CHECK(mu_store_open_checked(directory, NULL, &expected, 0, &other) && !other);
+        expected.device ^= 1u;
+        CHECK(mu_store_open_checked(directory, workspace, &expected, 1, &other) && !other && access(database, F_OK));
+        expected.device = chosen.st_dev;
+        expected.inode ^= 1u;
+        CHECK(mu_store_open_checked(directory, workspace, &expected, 1, &other) && !other && access(database, F_OK));
+    }
     CHECK(mu_store_open(directory, directory, 1, &other) && access(database, F_OK));
     CHECK(!chmod(directory, 0755) && mu_store_open(directory, workspace, 1, &other) && !chmod(directory, 0700));
     CHECK(!symlink("missing", database) && mu_store_open(directory, workspace, 1, &other) && !unlink(database));
@@ -176,6 +188,15 @@ static void test_access(void)
     CHECK(result.main.error == MU_HOST_NO_ERROR && result.main.finish == MU_COMPLETED && id == 1 && calls == 10);
     CHECK(!mu_store_finish(s, &result) && mu_store_finish(s, &result));
     CHECK(!mu_store_close(s));
+    {
+        struct stat chosen;
+        mu_workspace_id_t expected;
+        CHECK(!stat(workspace, &chosen));
+        expected = (mu_workspace_id_t){chosen.st_dev, chosen.st_ino};
+        CHECK(!mu_store_open_checked(directory, workspace, &expected, 0, &other));
+        CHECK(!mu_store_close(other));
+        other = NULL;
+    }
     CHECK(mu_store_open(directory, "/tmp", 0, &other));
     CHECK(mkdtemp(different) && mu_store_open(directory, different, 0, &other) && !rmdir(different));
     CHECK(snprintf(path, sizeof(path), "%s/link", directory) > 0);
@@ -216,6 +237,7 @@ static void test_crashes(void)
         mu_store_t *s;
         int status;
         report_t report = {0};
+        mu_store_pending_t pending;
         off_t before = effects();
         pid_t pid = fork();
         CHECK(pid >= 0);
@@ -229,13 +251,18 @@ static void test_crashes(void)
         CHECK(!mu_store_visit(s, MU_STORE_HANDOFF, id, 0, collect, &report));
         CHECK(report.effects == 1 && report.observed == (i >= 2) && report.accepted == (i == 4));
         CHECK(report.unknown == (i != 4) && effects() == before + (i != 0));
+        CHECK(!mu_store_pending(s, &pending));
+        CHECK(pending.run == (i == 4 ? 0 : id) && !pending.published && !pending.blocked_request);
+        CHECK(pending.observed == (i == 2 || i == 3));
         if (report.unknown) {
             mu_session_result_t result;
             size_t previous = id;
             mu_fake_init(&f, 7);
             result = run(s, previous, &id, 0);
             CHECK(result.main.error == MU_HOST_JOURNAL && !f.tool_stats.executed && f.model_stats.prepared == 1);
-            CHECK(mu_store_finish(s, &result) && !mu_store_close(s));
+            CHECK(mu_store_finish(s, &result));
+            CHECK(!mu_store_pending(s, &pending) && pending.run == previous && pending.request == 2);
+            CHECK(pending.blocked_request == 2 && pending.observed == (i >= 2) && !mu_store_close(s));
             s = open_store(1);
             CHECK(mu_store_review(s, id, 2) && mu_store_review(s, previous, 1));
             CHECK(!mu_store_review(s, previous, 2) && mu_store_review(s, previous, 2));
@@ -243,6 +270,54 @@ static void test_crashes(void)
         } else { CHECK(!mu_store_close(s)); s = open_store(1); }
         CHECK(!mu_store_delete(s, id) && !mu_store_close(s));
     }
+}
+
+static int trusted_reader(mu_bytes_t name)
+{
+    return (name.size == 4 && !memcmp(name.data, "read", 4)) ||
+           (name.size == 4 && !memcmp(name.data, "find", 4));
+}
+
+static int start_action(size_t id, const char *name)
+{
+    mu_request_t r = {0};
+    mu_journal_entry_t e = {0};
+    r.id = id; r.kind = MU_ACTION_REQUEST;
+    r.data.action.model_request_id = 1;
+    r.data.action.action.id = id - 1;
+    r.data.action.action.name = (mu_bytes_t){(const unsigned char *)name, strlen(name)};
+    e.request = &r; e.first = id; e.phase = MU_JOURNAL_ATTEMPT;
+    e.max_records = 1; e.max_bytes = 1024;
+    return actual.write(actual.context, &e);
+}
+
+static void test_readers(void)
+{
+    mu_store_t *s = open_store(0);
+    mu_store_pending_t pending = {0};
+    mu_session_result_t failed = {0};
+    report_t report = {0};
+    char legacy[] = "read";
+    size_t id, child;
+    CHECK(!mu_store_start(s, 0, "old owner", legacy, &actual, &id));
+    legacy[0] = 'x';
+    CHECK(!start_action(2, "edit") && !start_action(3, "read"));
+    CHECK(!mu_store_close(s));
+    s = open_store(0);
+    CHECK(!mu_store_start_classified(s, id, "inspect", trusted_reader, &actual, &child));
+    CHECK(mu_store_pending(s, &pending));
+    CHECK(!start_action(2, "find") && !start_action(3, "read"));
+    CHECK(start_action(4, "find_more") && mu_store_finish(s, &failed));
+    CHECK(!mu_store_pending(s, &pending) && pending.run == id && pending.request == 2);
+    CHECK(!pending.observed && !pending.published && pending.blocked_request == 4);
+    CHECK(start_action(5, "find") && !mu_store_close(s));
+    s = open_store(1);
+    CHECK(!mu_store_visit(s, MU_STORE_INSPECT, 0, 0, collect, &report));
+    CHECK(report.unknown == 1 && report.effects == 1);
+    CHECK(mu_store_review(s, child, 2) && mu_store_review(s, id, 3));
+    CHECK(!mu_store_review(s, id, 2));
+    CHECK(!mu_store_pending(s, &pending) && !pending.run && !pending.request && !pending.blocked_request);
+    CHECK(!mu_store_delete(s, child) && !mu_store_close(s));
 }
 
 static void test_failures(void)
@@ -357,6 +432,7 @@ static void test_disk_failures(void)
     cancel_at = 0;
     for (arm = 5; arm <= 7; ++arm) for (fault = 1; fault <= 3; ++fault) {
         report_t report = {0};
+        mu_store_pending_t pending;
         mu_store_t *s = open_store(0);
         mu_session_result_t result;
         off_t before = effects();
@@ -364,8 +440,10 @@ static void test_disk_failures(void)
         mu_fake_init(&f, 7);
         result = run(s, 0, &id, 0);
         CHECK(hits == 1 && result.main.error == MU_HOST_JOURNAL && f.model_stats.prepared == 1);
-        CHECK(mu_store_finish(s, &result) && !mu_store_close(s));
+        CHECK(mu_store_finish(s, &result) && mu_store_pending(s, &pending) && !mu_store_close(s));
         s = open_store(1);
+        CHECK(!mu_store_pending(s, &pending) && pending.run == (arm == 5 ? 0 : id));
+        CHECK(pending.request == (arm == 5 ? 0u : 2u) && pending.observed == (arm == 7));
         CHECK(!mu_store_visit(s, MU_STORE_EXPORT, 0, 0, collect, &report));
         CHECK(effects() == before+(arm != 5) && report.unknown == (arm != 5));
         CHECK(report.observed == (arm == 7) && !report.accepted);
@@ -384,7 +462,7 @@ int main(void)
     CHECK(mkdtemp(directory) && mkdtemp(workspace));
     CHECK(snprintf(database, sizeof(database), "%s/memory.sqlite3", directory) > 0);
     CHECK(snprintf(counter, sizeof(counter), "%s/counter", workspace) > 0);
-    test_access(); test_crashes(); test_failures(); test_disk_failures(); test_quota();
+    test_access(); test_crashes(); test_failures(); test_readers(); test_disk_failures(); test_quota();
     CHECK(sqlite3_open(database, &db) == SQLITE_OK);
     CHECK(sqlite3_exec(db, "PRAGMA user_version=2", NULL, NULL, NULL) == SQLITE_OK && sqlite3_close(db) == SQLITE_OK);
     CHECK(mu_store_open(directory, NULL, 0, &s));

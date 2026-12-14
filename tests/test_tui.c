@@ -69,7 +69,14 @@ static void test_worker(const char *workspace)
     mu_tui_worker_t *worker;
     CHECK(view != NULL && saved != NULL);
     options.workspace = workspace; options.steps = 8; options.requests = 4;
-    options.command_timeout_ms = 1000; options.allow_write = 1; options.allow_exec = 1;
+    options.text = "read value";
+    {
+        const char *error = NULL;
+        mu_model_adapter_t model = mu_tui_demo_model();
+        CHECK(mu_tui_worker_start(&options, &model, 1, &error) == NULL && error);
+    }
+    options.allow_read = 1;
+    options.command_timeout_ms = 1000; options.scope.write = 1; options.scope.exec = 1;
     CHECK(snprintf(path, sizeof(path), "%s/value", workspace) > 0);
     for (i = 0; i < 2; ++i) {
         int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
@@ -90,6 +97,7 @@ static void test_worker(const char *workspace)
     wait_state(worker, view, 1);
     CHECK(view->waiting && !view->done && view->approval.id == 2 && view->committed.count == 3);
     CHECK(access(path, F_OK) != 0);
+    CHECK(mu_tui_worker_steer(worker, 3, "approve") != NULL);
     CHECK(!mu_tui_worker_respond(worker, 2, 2, 1));
     CHECK(!mu_tui_worker_respond(worker, 3, 99, 1));
     mu_tui_worker_snapshot(worker, saved);
@@ -97,6 +105,7 @@ static void test_worker(const char *workspace)
     CHECK(!mu_tui_worker_respond(worker, 3, 2, 1));
     wait_state(worker, view, 0);
     CHECK(view->done && view->result.finish == MU_REFUSED && access(path, F_OK) != 0);
+    CHECK(!view->steered_request && mu_tui_worker_steer(worker, 3, "late") != NULL);
     CHECK(contains(saved->approval.data.action.action.arguments, "actual"));
     CHECK(mu_tui_worker_close(worker) == 0);
 
@@ -116,6 +125,7 @@ static void test_worker(const char *workspace)
     wait_state(worker, view, 1); CHECK(view->waiting);
     mu_tui_worker_cancel(worker, 0);
     CHECK(!mu_tui_worker_respond(worker, 5, 2, 1));
+    CHECK(mu_tui_worker_steer(worker, 5, "cancelled") != NULL);
     wait_state(worker, view, 0);
     CHECK(view->done && !view->fault && view->result.finish == MU_CANCELLED && access(path, F_OK) != 0);
     CHECK(mu_tui_worker_close(worker) == 0);
@@ -138,12 +148,12 @@ static void test_worker(const char *workspace)
     CHECK(view->done && !view->waiting && view->result.finish == MU_BUDGET_EXHAUSTED);
     CHECK(access(path, F_OK) != 0 && mu_tui_worker_close(worker) == 0);
     options.steps = 8;
-    options.allow_write = 0;
+    options.scope.write = 0;
     worker = start(&options, "write created disabled", 9);
     wait_state(worker, view, 0);
     CHECK(view->done && !view->waiting && view->result.finish == MU_REFUSED);
     CHECK(access(path, F_OK) != 0 && mu_tui_worker_close(worker) == 0);
-    options.allow_write = 1; timeout_on_wake = 1;
+    options.scope.write = 1; timeout_on_wake = 1;
     worker = start(&options, "write created expired", 10);
     wait_state(worker, view, 1); CHECK(view->waiting);
     CHECK(mu_tui_worker_respond(worker, 10, 2, 1));
@@ -186,7 +196,7 @@ static void test_retained_cleanup(const char *workspace)
     mu_tui_worker_t *worker;
     const char *error;
     CHECK(view != NULL);
-    options.workspace = workspace; options.text = "task"; options.steps = 3; options.command_timeout_ms = 1000;
+    options.workspace = workspace; options.allow_read = 1; options.text = "task"; options.steps = 3; options.command_timeout_ms = 1000;
     /* Do not rely on the test runner's inherited SIGHUP mask. */
     CHECK(sigemptyset(&hup) == 0 && sigaddset(&hup, SIGHUP) == 0);
     CHECK(pthread_sigmask(SIG_UNBLOCK, &hup, &before) == 0);
@@ -236,7 +246,7 @@ static void test_mirror_boundaries(const char *workspace)
     CHECK(fd >= 0 && write(fd, "bounded", 7) == 7 && close(fd) == 0);
     fixture->action = (mu_action_t){1, {(const unsigned char *)"read_file", 9}, {arguments, sizeof(arguments) - 1}};
     memset(fixture->text, 'x', sizeof(fixture->text));
-    options.workspace = workspace; options.text = "capacity"; options.steps = 128; options.command_timeout_ms = 1000;
+    options.workspace = workspace; options.allow_read = 1; options.text = "capacity"; options.steps = 128; options.command_timeout_ms = 1000;
     for (i = 0; i < 2; ++i) {
         const char *error;
         mu_model_adapter_t model;
@@ -265,7 +275,7 @@ static void test_start_failure(const char *workspace)
     mu_model_adapter_t model = mu_tui_demo_model();
     const char *error;
     sigset_t before, after;
-    options.workspace = workspace; options.text = "read value"; options.steps = 8;
+    options.workspace = workspace; options.allow_read = 1; options.text = "read value"; options.steps = 8;
     CHECK(pthread_sigmask(SIG_SETMASK, NULL, &before) == 0);
     fail_create = 1;
     CHECK(mu_tui_worker_start(&options, &model, 1, &error) == NULL && error != NULL && !fail_create);
@@ -318,11 +328,11 @@ static void test_native_worker(const char *workspace)
     size_t i;
     char path[256];
     CHECK(view != NULL && snprintf(path, sizeof(path), "%s/value", workspace) > 0);
-    options.workspace = workspace; options.text = "Read value and add one"; options.steps = 3; options.command_timeout_ms = 1000;
+    options.workspace = workspace; options.allow_read = 1; options.text = "Read value and add one"; options.steps = 3; options.command_timeout_ms = 1000;
     for (i = 0; i < 2; ++i) {
         size_t posts = 0;
         const char *error;
-        mu_codex_config_t native = {"fixture", mu_task_policy(NULL), &posts, native_post, NULL};
+        mu_codex_config_t native = {"fixture", mu_task_policy(NULL), &posts, native_post, NULL, NULL};
         mu_model_adapter_t model = mu_codex_model(&native);
         mu_tui_worker_t *worker;
         int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
@@ -338,6 +348,7 @@ static void test_native_worker(const char *workspace)
 #endif
 static void test_session_worker(const char *workspace)
 {
+    mu_tui_channel_t channel = {0};
     mu_task_options_t options = mu_task_options_defaults();
     mu_model_adapter_t model = mu_tui_demo_model();
     mu_conversation_t *session;
@@ -345,13 +356,16 @@ static void test_session_worker(const char *workspace)
     const char *error, *prompts[] = {"write once-a ALPHA", "write once-b BETA", "read once-a"};
     char path[256];
     size_t i;
-    options.workspace = workspace; options.allow_read = options.allow_write = 1;
+    options.workspace = workspace; options.allow_read = options.scope.write = 1;
     session = mu_conversation_open(&options, &model, &error); CHECK(session != NULL && view != NULL);
+    options.scope.write = 0;
+    CHECK(mu_conversation_options(session)->scope.write && !mu_conversation_options(session)->scope.exec);
     CHECK(mu_conversation_context(session).count == 0 && mu_conversation_ready(session));
     for (i = 0; i < 3; ++i) {
         mu_tui_worker_t *worker;
         options.text = prompts[i];
-        worker = mu_tui_worker_start_session(&options, session, i + 11, &error); CHECK(worker != NULL);
+        worker = mu_tui_worker_start_session((mu_turn_input_t){.text = options.text}, session, i + 11, &channel, &error);
+        CHECK(worker != NULL);
         if (i < 2) {
             wait_state(worker, view, 1);
             CHECK(view->waiting && view->approval.id == 2);
@@ -365,11 +379,15 @@ static void test_session_worker(const char *workspace)
         CHECK(contains(view->committed.records[i * 5].data.user, prompts[i]));
         CHECK(view->committed.records[i * 5 + 3].run_id == i + 1);
         if (i == 2) CHECK(contains(view->committed.records[14].data.decision.text, "ALPHA"));
+        CHECK(!mu_tui_worker_start_session((mu_turn_input_t){.text = options.text}, session, 14, &channel, &error));
         CHECK(mu_tui_worker_close(worker) == 0 && mu_conversation_ready(session));
     }
     CHECK(mu_conversation_context(session).count == 15);
     options.text = "read once-a"; fail_create = 1;
-    CHECK(mu_tui_worker_start_session(&options, session, 14, &error) == NULL);
+    CHECK(mu_tui_worker_start_session((mu_turn_input_t){.text = options.text}, session, 14, &channel, &error) == NULL);
+    CHECK(channel.target == NULL);
+    mu_tui_stream_append(&channel, 1, (mu_bytes_t){NULL, 0});
+    CHECK(channel.target == NULL);
     CHECK(mu_conversation_ready(session) && mu_conversation_context(session).count == 15);
     CHECK(mu_conversation_close(session) == 0);
     for (i = 0; i < 2; ++i) {

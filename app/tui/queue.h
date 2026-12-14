@@ -2,7 +2,7 @@
 #define MU_TUI_QUEUE_H
 #include "editor.h"
 /** @file queue.h
- * @brief UI-owned pending USER inputs, not submitted history or an Agent runner.
+ * @brief UI-owned plain text drafts and pending follow-ups.
  */
 #define MU_TUI_QUEUE_COUNT 4u /**< Small explicit FIFO; never evict to admit another task. */
 /** Zero-initialize; fields are private. All calls are synchronous on the UI thread
@@ -14,6 +14,10 @@ typedef struct {
     size_t count; /**< Private pending count. */
     int armed; /**< Private automatic-dispatch intent, never execution permission. */
 } mu_tui_queue_t;
+/** Byte count of a NUL-terminated task safe to restore to the editor, or
+ * zero on invalid, empty, whitespace-only or command input. Both pending
+ * instructions and queued follow-ups use this rule before retaining text. */
+size_t mu_tui_plain_task(const char *text);
 /** Copy a separate NUL-terminated, nonempty, editor-compatible task of at most
  * MU_CONTEXT_TASK_CAP bytes. The first non-whitespace scalar must exist and must
  * not introduce a slash/Shell command. Reject full or paused nonempty queues.

@@ -1,14 +1,29 @@
 #ifndef MU_CONTEXT_H
 #define MU_CONTEXT_H
 #include "mu_adapter.h"
+#include "mu_workspace_id.h"
 /** @file context.h
  * @brief Application task-start context policy, not a model or kernel responsibility.
  */
 #define MU_CONTEXT_TASK_CAP 16384u /**< Maximum original task UTF-8 bytes, excluding NUL. */
 #define MU_CONTEXT_RULES_CAP 16384u /**< Maximum root AGENTS.md bytes; no truncation. */
-/** An owned initial USER input and non-sensitive provenance metadata. */
+#define MU_CONTEXT_ATTACHMENT_CAP 98304u /**< Encoded USER attachment budget per task. */
+/** Source of an optional application-provided USER attachment. */
+typedef enum {
+    MU_INPUT_PLAIN, /**< No attachment. */
+    MU_INPUT_HANDOFF, /**< Selected public observation from a prior session. */
+    MU_INPUT_SHELL /**< Process report for an explicitly shared user command. */
+} mu_input_source_t;
+/** One explicit turn, borrowed only through input preparation. */
 typedef struct {
-    mu_bytes_t input; /**< Owned immutable bytes; pass as mu_host_run's task input. */
+    const char *text; /**< User task as for mu_task_context_load. */
+    mu_input_source_t source; /**< Selects exactly one provenance or none. */
+    const char *attachment; /**< One JSON object or NULL for MU_INPUT_PLAIN. */
+} mu_turn_input_t;
+/** An owned USER or steering envelope and non-sensitive provenance metadata. */
+typedef struct {
+    mu_bytes_t input; /**< Owned immutable bytes for the corresponding Host input. */
+    mu_workspace_id_t workspace_id; /**< Rule snapshot's root, even when rules are absent. Unused for steering. */
     size_t rules_bytes; /**< Complete root-file byte count, zero for absent/empty. */
     int rules_present; /**< Distinguishes an existing empty file from absence. */
 } mu_task_context_t;
@@ -39,6 +54,21 @@ typedef enum {
  */
 mu_context_result_t mu_task_context_load(const char *workspace, const char *task,
     const mu_cancel_t *cancel, mu_task_context_t *context, const char **error);
+/** Same ownership and failure contract as mu_task_context_load. When set,
+ * expected must match the opened directory before reading rules. A handoff
+ * adds one untrusted object in a USER handoff array. A user command adds a
+ * user_shell report without the script. Only pass an application-produced
+ * object within MU_CONTEXT_ATTACHMENT_CAP with explicit send consent. The
+ * caller vouches for provenance. This validates the source tag, presence
+ * of its payload and JSON structure, not the schema or truth of the report.
+ */
+mu_context_result_t mu_task_context_load_turn(const char *workspace, const mu_workspace_id_t *expected, mu_turn_input_t input,
+    const mu_cancel_t *cancel, mu_task_context_t *context, const char **error);
+/** Encode a separate {task,steering:true} for the current Run. No file
+ * access, rule replacement, attachments, scheduling or execution permission.
+ * Same text and output ownership as mu_task_context_load. Returns zero with
+ * an empty context on invalid input, allocation or encoding failure. */
+int mu_task_context_steer(const char *text, mu_task_context_t *context);
 /** Release input after Host no longer needs it; safe on NULL/empty destinations.
  * @param[in,out] context Owner to free and zero; do not copy ownership.
  */

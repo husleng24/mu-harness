@@ -291,6 +291,7 @@ static void equal_context(mu_context_t a, mu_context_t b)
         CHECK(x->kind == y->kind && x->request_id == y->request_id);
         switch (x->kind) {
         case MU_RECORD_USER: equal_span(x->data.user, y->data.user); break;
+        case MU_RECORD_STEERING: CHECK(0); break; /* A single task cannot receive session input. */
         case MU_RECORD_DECISION:
             CHECK(x->data.decision.kind == y->data.decision.kind);
             equal_span(x->data.decision.text, y->data.decision.text); break;
@@ -395,6 +396,12 @@ static void test_blocking_and_boundary_equivalence(void)
     }
 }
 
+static mu_bytes_t no_session_input(void *context, size_t request_id)
+{
+    (void)context; (void)request_id;
+    CHECK(0);
+    return (mu_bytes_t){0};
+}
 static void test_arguments_and_task_copy(void)
 {
     scenario_t s;
@@ -410,6 +417,9 @@ static void test_arguments_and_task_copy(void)
     CHECK(mu_host_start(s.state, s.state_size - 1, &s.config, &s.model, &s.tools, &s.storage, task()) == MU_STORAGE_TOO_SMALL);
     CHECK(mu_host_start(NULL, s.state_size, &s.config, &s.model, &s.tools, &s.storage, task()) == MU_INVALID_ARGUMENT);
     CHECK(mu_host_start(s.state, s.state_size, NULL, &s.model, &s.tools, &s.storage, task()) == MU_INVALID_ARGUMENT);
+    s.config.steer = no_session_input;
+    CHECK(mu_host_start(s.state, s.state_size, &s.config, &s.model, &s.tools, &s.storage, task()) == MU_INVALID_ARGUMENT);
+    s.config.steer = NULL;
     s.model.max_actions = (size_t)-1;
     CHECK(mu_host_start(s.state, s.state_size, &s.config, &s.model, &s.tools, &s.storage, task()) == MU_SIZE_OVERFLOW);
     CHECK(memcmp(before, s.state, s.state_size) == 0);

@@ -19,7 +19,9 @@
  * bytes. Reject dot components, symlinks, hardlinks, nonregular files, NUL/binary
  * or invalid UTF-8 ranges. The result reports path, offset, bytes, more and
  * content; one extra byte may be read to determine more, but is not returned.
- * Errors never masquerade as a successful partial read.
+ * Errors never masquerade as a successful partial read. A failed descriptor
+ * close returns an ERROR with JSON fields error (primary diagnostic) and
+ * cleanup_error (file_close or directory_close). Other errors are plain text.
  * Directory descriptors anchor traversal. O_PATH inspects the final inode
  * without activating a FIFO/device; its proc descriptor link reopens only the
  * inspected regular file. There is no pathname-based fallback if proc is absent.

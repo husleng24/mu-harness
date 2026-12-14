@@ -94,9 +94,78 @@ def narrow(workspace):
         term.send(b'/')
         page = frame(term, 24, 80, lambda s: composer(s)[1] == ['/'])
         assert 'APPROVAL' in composer(page)[0] and '▸ ' not in page and 'Enter denies' in page
+        term.send(b'\x15@docs/\t')
+        page = frame(term, 24, 80, lambda s: '@docs/' in s)
+        assert 'APPROVAL' in composer(page)[0] and 'Paths' not in page and '▸ ' not in page
         term.send(b'\r'); term.wait(b'REFUSED')
         assert not (workspace / 'guarded').exists()
         term.send(b'\x04'); term.finish()
+    finally:
+        term.close()
+
+
+def paths(workspace):
+    root = workspace / "docs"
+    root.mkdir()
+    (workspace / "my @src").mkdir()
+    (workspace / "my @src/a.c").touch()
+    (workspace / "src").mkdir()
+    (workspace / "src/b.c").touch()
+    # The escaped menu labels can exceed the path's original byte limit.
+    component = "d" + "\u0301" * 100
+    (workspace / component).mkdir()
+    for suffix in ("A", "B"):
+        (workspace / component / (component + suffix)).touch()
+    (root / "会计 甲.md").write_text("NEVER_LOAD")
+    (root / "会计 乙.md").write_text("NEVER_LOAD")
+    (root / "bad\x1b[2J").touch()
+    (root / "ok-link").symlink_to("会计 乙.md")
+    (root / ".hidden").touch()
+    (root / ("L" * 200 + "尾")).touch()
+    for last in ("甲", "乙"):
+        (root / ("文件" * 40 + last)).touch()
+    for i in range(132):
+        (root / f"item-{i:03}").touch()
+    term = Terminal(workspace, dimensions=(10, 40), no_color=True)
+    try:
+        term.send("核对 @do\t".encode())
+        frame(term, 10, 40, lambda s: composer(s)[1] == ["核对 @docs/"])
+        term.send("会\t".encode())
+        page = frame(term, 10, 40, lambda s: "▸ docs/会计 乙.md" in s)
+        assert "Paths" in page and "NEVER_LOAD" not in page
+        term.send(b"\x1b[B\r")
+        frame(term, 10, 40, lambda s: composer(s)[1] == ["核对 @docs/会计 甲.md"] and "▸ " not in s)
+        assert b"RUNNING" not in term.data
+        term.send(b"\x15@docs/L\t")
+        frame(term, 10, 40, lambda s: "尾" in s and "READY" in s)
+        term.send("\x15@docs/文\t".encode())
+        frame(term, 10, 40, lambda s: "▸ …" in s and "文件甲" in s and "文件乙" in s)
+        term.send(b"\x15@docs/item\t")
+        frame(term, 10, 40, lambda s: "Paths (partial)" in s and "1/128" in s)
+        term.send(b"\x1b[B\t")
+        frame(term, 10, 40, lambda s: composer(s)[1] == ["@docs/item-001"])
+        term.send(b"\x15@docs/bad\t")
+        term.wait(b"No insertable path")
+        assert b"bad\x1b[2J" not in term.data
+        term.send(b"\x15@docs/ok\t")
+        term.wait(b"No matching paths")
+        term.send(b"\x15@../d\t")
+        term.wait(b"Invalid path prefix")
+        mark = len(term.data)
+        term.send(b"\x15@my\t")
+        term.wait(b"No insertable path", mark)
+        assert b"@my @src/" not in term.data[mark:]
+        term.send(("\x15@" + component + "/\t").encode())
+        frame(term, 10, 40, lambda s: "\\u0301A" in s and "\\u0301B" in s and "▸ …" in s)
+        term.send(b"\x1b[B\t")
+        frame(term, 10, 40, lambda s: composer(s)[1] == ["@" + component + "/" + component + "B"])
+        term.send(b"\x15/permissions none\r")
+        term.wait(b"Permissions updated")
+        term.send(b"@do\t")
+        term.wait(b"Path completion needs read")
+        assert b"NEVER_LOAD" not in term.data and b"RUNNING" not in term.data
+        term.send(b"\x04")
+        term.finish()
     finally:
         term.close()
 
@@ -124,4 +193,5 @@ if __name__ == '__main__':
         commands(Path(root))
         narrow(Path(root))
         running(Path(root))
+        paths(Path(root))
     print('tui_menu: live filtering, navigation, no implicit execution, resize and approval isolation passed')

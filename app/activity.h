@@ -1,0 +1,21 @@
+#ifndef MU_ACTIVITY_H
+#define MU_ACTIVITY_H
+#include "mu_host.h"
+/** @file activity.h
+ * @brief Read-only operation report for the reference application's local tools.
+ */
+/** Visit one finished Host result, in publication order, including prior turns.
+ * Use the original main journal to recover an archived prefix. Pass NULL if
+ * nothing is archived. Pending diagnostics are separate from committed totals.
+ * The result, journal and their backing storage stay immutable for this call.
+ * No tool execution, workspace reads, history changes or implied verification.
+ * @param[in] result Application-sized Host result after execution has stopped.
+ * @param[in] journal Optional live, exclusively borrowed owner with read access.
+ * @param[in] emit Synchronous callback. A line is borrowed for the call and
+ * includes a newline. It may identify changed files. Return nonzero to continue.
+ * @param[in,out] context Caller data for emit. Do not reenter or mutate inputs.
+ * @return Nonzero for a complete report. On failure mark any output incomplete.
+ */
+int mu_activity_visit(const mu_host_result_t *result, const mu_host_journal_t *journal,
+                      int (*emit)(void *context, const char *line), void *context);
+#endif

@@ -66,7 +66,7 @@ static void terminal_case(const char *reply, int stale, int failure, mu_host_aut
         CHECK(setsid() >= 0 && (fd = open(slave, O_RDWR)) >= 0);
         policy.input = fdopen(fd, "r"); policy.output = fdopen(dup(fd), "w");
         CHECK(policy.input != NULL && policy.output != NULL);
-        policy.allow_write = 1; policy.timeout_ms = 300;
+        policy.scope.write = 1; policy.timeout_ms = 300;
         original = fcntl(fd, F_GETFL); CHECK(original >= 0);
         CHECK(write(ready[1], "r", 1) == 1 && close(ready[1]) == 0 && read(go[0], &ch, 1) == 1 && close(go[0]) == 0);
         vote_fd = fd; fail_restore = failure == 1; fail_foreground = failure == 2;
@@ -93,6 +93,7 @@ static void terminal_case(const char *reply, int stale, int failure, mu_host_aut
         CHECK(used < sizeof(transcript) - 1);
     }
     CHECK(strstr(transcript, "overwrite") != NULL && memchr(transcript, 27, used) == NULL && memchr(transcript, 0xe2, used) == NULL);
+    CHECK(strstr(transcript, "request=2 model=1 action=1"));
     CHECK(strstr(transcript, "\\u202e") != NULL || strstr(transcript, "\\u202E") != NULL);
     if (reply != NULL) CHECK(write(master, reply, strlen(reply)) == (ssize_t)strlen(reply));
     CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
@@ -105,7 +106,7 @@ int main(void)
     volatile sig_atomic_t cancel = 0;
     CHECK(signal(SIGPIPE, SIG_IGN) != SIG_ERR);
     policy.input = tmpfile(); policy.output = tmpfile(); policy.timeout_ms = 100;
-    policy.allow_write = 1; policy.allow_exec = 1; policy.cancel = &cancel;
+    policy.scope.write = 1; policy.scope.exec = 1; policy.cancel = &cancel;
     CHECK(policy.input != NULL && policy.output != NULL);
     CHECK(authorize(&policy, action) == MU_HOST_AUTH_DENY);
     action.name = bytes("run_process"); action.arguments = bytes("{\"argv\":[\"true\"],\"cwd\":\".\"}");
@@ -115,6 +116,16 @@ int main(void)
     action.name = bytes("read_file"); action.arguments = bytes("{\"path\":\"f\",\"offset\":0,\"length\":1}");
     CHECK(authorize(&policy, action) == MU_HOST_AUTH_ALLOW);
     cancel = 1; CHECK(authorize(&policy, action) == MU_HOST_AUTH_DENY); cancel = 0;
+    action.name = bytes("find_paths");
+    action.arguments = bytes("{\"directory\":\".\",\"pattern\":\"*\"}");
+    CHECK(authorize(&policy, action) == MU_HOST_AUTH_DENY);
+    policy.scope.search = 1;
+    CHECK(authorize(&policy, action) == MU_HOST_AUTH_ALLOW);
+    action.name = bytes("search_text");
+    action.arguments = bytes("{\"directory\":\".\",\"query\":\"target\"}");
+    CHECK(authorize(&policy, action) == MU_HOST_AUTH_ALLOW);
+    policy.scope.search = 0;
+    CHECK(authorize(&policy, action) == MU_HOST_AUTH_DENY);
     action.name = bytes("unknown"); CHECK(authorize(&policy, action) == MU_HOST_AUTH_DENY);
     CHECK(ftell(policy.output) == 0);
     CHECK(fclose(policy.input) == 0 && fclose(policy.output) == 0);

@@ -12,6 +12,7 @@ typedef struct {
     size_t closed;
     size_t close_calls;
     size_t prepared;
+    size_t advertised;
     size_t committed;
     size_t discarded;
     size_t executed;

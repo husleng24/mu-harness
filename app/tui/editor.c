@@ -5,23 +5,42 @@
 #include <string.h>
 #include <wctype.h>
 
+/* Width zero alone also admits bidi controls and format characters. Only
+ * accept zero-width marks recognized by the locale, excluding joiners,
+ * invisible marks and presentation selectors that can change cell width. */
+static int mark(wchar_t ch)
+{
+    wctype_t combining;
+    if (ch < 0x0300 || wcwidth(ch) != 0 || ch == 0x034f || ch == 0x20e3 ||
+        (ch >= 0x17b4 && ch <= 0x17b5) || (ch >= 0x180b && ch <= 0x180f) ||
+        (ch >= 0xfe00 && ch <= 0xfe0f) || (ch >= 0xe0100 && ch <= 0xe01ef)) return 0;
+    combining = wctype("combining");
+    return combining && iswctype((wint_t)ch, combining);
+}
+static int supported(wchar_t ch, wchar_t previous)
+{
+    if (ch == L'\n' || ch == L'\t') return 1;
+    if ((uint32_t)ch > 0x10ffffu || (ch >= 0xd800 && ch <= 0xdfff) || !iswprint((wint_t)ch)) return 0;
+    return wcwidth(ch) > 0 || (!iswspace((wint_t)previous) && mark(ch));
+}
 static size_t scalar_bytes(wchar_t ch)
 {
     char encoded[MB_LEN_MAX];
     mbstate_t state = {0};
-    if ((uint32_t)ch > 0x10ffffu || (ch >= 0xd800 && ch <= 0xdfff) ||
-        (!iswprint((wint_t)ch) && ch != L'\n' && ch != L'\t') ||
-        (wcwidth(ch) <= 0 && ch != L'\n' && ch != L'\t')) return (size_t)-1;
     return wcrtomb(encoded, ch, &state);
 }
 int mu_tui_editor_insert(mu_tui_editor_t *e, const wchar_t *text, size_t count)
 {
     size_t i, bytes = 0;
+    wchar_t previous = e->cursor ? e->text[e->cursor - 1] : L'\n';
     if (count == 0) return 1;
     if (count > MU_CONTEXT_TASK_CAP - e->length) return 0;
     for (i = 0; i < count; ++i) {
-        size_t n = scalar_bytes(text[i]);
+        size_t n;
+        if (!supported(text[i], previous)) return 0;
+        n = scalar_bytes(text[i]);
         if (n == (size_t)-1 || n > MU_CONTEXT_TASK_CAP - bytes) return 0;
+        previous = text[i];
         bytes += n;
     }
     if (bytes > MU_CONTEXT_TASK_CAP - e->bytes) return 0;
@@ -37,10 +56,25 @@ static void erase(mu_tui_editor_t *e, size_t first, size_t last)
     memmove(e->text + first, e->text + last, (e->length - last + 1) * sizeof(wchar_t));
     e->length -= last - first; e->cursor = first; e->vertical = 0;
 }
+/* All stored zero-width scalars are already validated, attached marks. */
+static int suffix(wchar_t ch) { return ch >= 0x0300 && wcwidth(ch) == 0; }
+size_t mu_tui_editor_next(const mu_tui_editor_t *e, size_t at)
+{
+    if (at < e->length) ++at;
+    while (at < e->length && suffix(e->text[at])) ++at;
+    return at;
+}
+static size_t previous(const mu_tui_editor_t *e)
+{
+    size_t at = e->cursor;
+    if (at) --at;
+    while (at && suffix(e->text[at])) --at;
+    return at;
+}
 void mu_tui_editor_delete(mu_tui_editor_t *e, int back)
 {
     if ((back && e->cursor == 0) || (!back && e->cursor == e->length)) return;
-    erase(e, back ? e->cursor - 1 : e->cursor, back ? e->cursor : e->cursor + 1);
+    erase(e, back ? previous(e) : e->cursor, back ? e->cursor : mu_tui_editor_next(e, e->cursor));
 }
 static size_t line_start(const mu_tui_editor_t *e, size_t at)
 {
@@ -83,8 +117,8 @@ int mu_tui_editor_key(mu_tui_editor_t *e, mu_tui_input_t key)
     switch (key.kind) {
     case MU_KEY_UP: vertical(e, 1); return 1;
     case MU_KEY_DOWN: vertical(e, 0); return 1;
-    case MU_KEY_LEFT: if (e->cursor) --e->cursor; break;
-    case MU_KEY_RIGHT: if (e->cursor < e->length) ++e->cursor; break;
+    case MU_KEY_LEFT: e->cursor = previous(e); break;
+    case MU_KEY_RIGHT: e->cursor = mu_tui_editor_next(e, e->cursor); break;
     case MU_KEY_HOME: e->cursor = line_start(e, e->cursor); break;
     case MU_KEY_END: e->cursor = line_end(e, e->cursor); break;
     case MU_KEY_START: e->cursor = 0; break;

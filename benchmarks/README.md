@@ -10,6 +10,8 @@
 
 [Linux 工作流](../.github/workflows/linux.yml) · [本轮运行](https://github.com/husleng24/mu-harness/actions/runs/48990567137) · [验收与失败记录](../docs/implementation-plan.md#36-host任务存储与原生投影重构linux-离线验收)
 
+当前工作流在对照 checkout 中先应用[初始化兼容补丁](memory-control.patch)，仅将评测器的工具描述符改为指名初始化，兼容新增的 `hidden_count` 字段。随后仍逐字节比较评测源码，任何其他差异都会中止。两版生产实现和评测预期均不由补丁修改。
+
 候选 `e42abf8` 的生产代码与 `27c4ad7` 一致。Ubuntu 22.04、GCC 11.4 Release，同一 VM 用 `6ba1253` 对照，先检查两版 `tests/test_memory_eval.c` 逐字节一致。每题的 9 条库存观察含乱序和更正，4 道可回答题同时核对答案及绝对来源，另 1 道应拒答。不是 LLM 判断。每题调度上限 12，压缩触发值 4、保留 1 组。
 
 | 策略 | 可答命中 | 应拒答命中 | 主＋辅调度 | 工具 | 主视图峰值槽数 | 易失 p50 / p95（µs） | SQLite p50 / p95（ms） |

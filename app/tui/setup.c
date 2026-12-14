@@ -38,8 +38,8 @@ const char *mu_tui_setup_init(mu_tui_setup_t *s, int argc, char **argv)
     s->options.requests = 4; /* Workbench session default, never a mu run allowance. */
     /* Submission permits reads and sending; writes and commands still prompt. */
     s->options.allow_read = 1;
-    s->options.allow_write = 1;
-    s->options.allow_exec = 1;
+    s->options.scope.write = 1;
+    s->options.scope.exec = 1;
     strcpy(s->selection.provider, s->options.provider);
     s->selection.requests = s->options.requests; s->selection.steps = s->options.steps;
     s->demo = argc > 0 && strcmp(argv[0], "--demo") == 0;
@@ -77,7 +77,15 @@ const char *mu_tui_setup_init(mu_tui_setup_t *s, int argc, char **argv)
     if (stat(resolved, &workspace) != 0 || !S_ISDIR(workspace.st_mode)) return "Workspace must be an accessible directory";
     if (strlen(resolved) >= sizeof(s->workspace)) return "Workspace path exceeds 4095 bytes";
     strcpy(s->workspace, resolved); s->options.workspace = s->workspace;
+    s->identity = (mu_workspace_id_t){workspace.st_dev, workspace.st_ino};
+    s->options.workspace_id = &s->identity;
     return NULL;
+}
+int mu_tui_workspace_current(const mu_tui_setup_t *s)
+{
+    struct stat root;
+    return stat(s->workspace, &root) == 0 && S_ISDIR(root.st_mode) &&
+        root.st_dev == s->identity.device && root.st_ino == s->identity.inode;
 }
 const char *mu_tui_setup_ready(const mu_tui_setup_t *s)
 {
@@ -100,7 +108,10 @@ const char *mu_tui_setup_select(mu_tui_setup_t *s, const char *provider, const c
         return "Unsupported thinking level; /thinking lists choices";
     /* Before the first model is chosen, the initial provider is only a tab. */
     if (changed && s->options.model) s->options.allow_read = 0;
-    if (changed || strcmp(model, next.model)) s->options.max_tokens = 0;
+    if (changed || strcmp(model, next.model)) {
+        if (s->options.model) s->options.scope.search = 0;
+        s->options.max_tokens = 0;
+    }
     strcpy(next.provider, provider); strcpy(next.model, model); strcpy(next.effort, effort ? effort : "");
     s->selection = next;
     bind_selection(s);
@@ -171,16 +182,23 @@ const char *mu_tui_setup_command(mu_tui_setup_t *s, const char *command, int can
     if (strncmp(command, "/permissions ", 13) == 0) {
         const char *value = command + 13;
         s->panel = MU_TUI_ACCESS_PANEL;
-        if (strcmp(value, "none") == 0) s->options.allow_read = s->options.allow_write = s->options.allow_exec = 0;
+        if (strcmp(value, "none") == 0) {
+            s->options.allow_read = 0;
+            s->options.scope = (mu_local_scope_t){0};
+        }
         else if (strcmp(value, "read") == 0) {
             if (!s->demo && (s->options.model == NULL || login_help(s->options.provider) == NULL))
                 return "Select an available provider/model before granting read/send permission";
             s->options.allow_read = 1;
-        } else if (strcmp(value, "write on") == 0) s->options.allow_write = 1;
-        else if (strcmp(value, "write off") == 0) s->options.allow_write = 0;
-        else if (strcmp(value, "exec on") == 0) s->options.allow_exec = 1;
-        else if (strcmp(value, "exec off") == 0) s->options.allow_exec = 0;
-        else return "Usage: /permissions read|none|write on|write off|exec on|exec off";
+        } else if (strcmp(value, "search on") == 0) {
+            if (!s->options.allow_read) return "Use /permissions read before enabling discovery";
+            s->options.scope.search = 1;
+        } else if (strcmp(value, "search off") == 0) s->options.scope.search = 0;
+        else if (strcmp(value, "write on") == 0) s->options.scope.write = 1;
+        else if (strcmp(value, "write off") == 0) s->options.scope.write = 0;
+        else if (strcmp(value, "exec on") == 0) s->options.scope.exec = 1;
+        else if (strcmp(value, "exec off") == 0) s->options.scope.exec = 0;
+        else return "Usage: /permissions read|none|write on|write off|exec on|exec off|search on|search off";
         return "Permissions updated for this process only; writes/exec still need fresh per-request approval";
     }
     if (s->demo) return "Demo does not load or save production settings";
@@ -204,15 +222,16 @@ int mu_tui_setup_describe(const mu_tui_setup_t *s, char *text, size_t capacity)
         return n >= 0 && (size_t)n < capacity;
     }
     n = snprintf(text, capacity,
-        "%s\nDirectory   %s\nModel       %s / %s%s%s%s\nAccess      Read/send: %s   write: %s   exec: %s\n"
-        "Limits      %zu requests per session   %zu steps per Run\n",
+        "%s\nDirectory   %s\nModel       %s / %s%s%s%s\nAccess      Read/send: %s   write: %s   exec: %s   search: %s\n"
+        "Limits      %zu requests per session   %zu steps per Run%s\n",
         title, s->workspace, s->demo ? "offline" : s->options.provider,
         s->demo ? "demo" : s->options.model == NULL ? "not selected" : s->options.model,
         !s->demo && auth == NULL ? " [unavailable in this build]" : "",
         s->options.model ? "   Thinking: " : "", s->options.model ? (s->options.effort ? s->options.effort : "default") : "",
         s->options.allow_read ? "this process" : "not allowed",
-        s->options.allow_write ? "ask" : "off", s->options.allow_exec ? "ask" : "off",
-        s->options.requests, s->options.steps);
+        s->options.scope.write ? "ask" : "off", s->options.scope.exec ? "ask" : "off",
+        s->options.scope.search ? "on" : "off",
+        s->options.requests, s->options.steps, s->demo || !auth ? "   (request cap inactive)" : "");
     if (n < 0 || (size_t)n >= capacity) return 0;
     used = (size_t)n;
     if (!s->panel) return 1;
@@ -241,6 +260,7 @@ int mu_tui_setup_describe(const mu_tui_setup_t *s, char *text, size_t capacity)
             "\n/permissions read      Allow reading this workspace and sending tasks,\n"
             "                       root AGENTS.md and tool results to %s.\n"
             "/permissions none      Revoke access\n"
+            "/permissions search on|off   List paths, scan files and send matches\n"
             "/permissions write on|off    Enable or disable file changes\n"
             "/permissions exec on|off     Enable or disable commands\n\n"
             "Every change or command requires approval. This is not a sandbox.\n",

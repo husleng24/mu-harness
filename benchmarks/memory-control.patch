@@ -1,0 +1,10 @@
+diff --git a/tests/test_memory_eval.c b/tests/test_memory_eval.c
+index 66cbc40..5ad59c3 100644
+--- a/tests/test_memory_eval.c
++++ b/tests/test_memory_eval.c
+@@ -195,3 +195,4 @@ static void evaluate(const question_t *q, mu_memory_mode_t mode, int persistent)
+     mu_tool_spec_t spec = {bytes("next"), bytes("next inventory report"), bytes("{}")};
+-    mu_tool_adapter_t tools = {&feed, &spec, 1, 5, open_state, validate, execute, ok};
++    mu_tool_adapter_t tools = { .configuration = &feed, .tools = &spec, .tool_count = 1,
++        .max_output_bytes = 5, .open = open_state, .validate = validate, .execute = execute, .close = ok };
+     mu_memory_options_t options = {mode, 4, 1};

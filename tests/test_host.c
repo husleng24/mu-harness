@@ -192,6 +192,13 @@ static void test_authorization_and_validation(void)
 {
     scenario_t scenario;
     size_t authorizations = 0;
+    /* Declarations can be empty. Only the policy can grant execution. */
+    initialize(&scenario, 7);
+    scenario.tools.hidden_count = scenario.tools.tool_count;
+    run(&scenario);
+    finish(&scenario, MU_COMPLETED);
+    answer(&scenario, "8");
+    CHECK(scenario.fixture.model_stats.advertised == 0 && scenario.fixture.tool_stats.executed == 1);
     initialize(&scenario, 7);
     scenario.config.authorize = NULL;
     run(&scenario);
@@ -556,6 +563,12 @@ static void test_invalid_top_level_arguments(void)
                       &scenario.result) == MU_INVALID_ARGUMENT);
     CHECK(memcmp(before, &scenario.result, sizeof(before)) == 0);
     CHECK(scenario.kernel[1] == 0xa5 && scenario.fixture.model_stats.opened == 0);
+    scenario.tools.hidden_count = scenario.tools.tool_count + 1;
+    CHECK(mu_host_run(&scenario.config, &scenario.model, &scenario.tools, &scenario.storage,
+                      task(), &scenario.result) == MU_INVALID_ARGUMENT);
+    CHECK(memcmp(before, &scenario.result, sizeof(before)) == 0);
+    CHECK(scenario.kernel[1] == 0xa5 && scenario.fixture.model_stats.opened == 0);
+    scenario.tools.hidden_count = 0;
     scenario.model.max_actions = (size_t)-1;
     CHECK(mu_host_run(&scenario.config, &scenario.model, &scenario.tools, &scenario.storage,
                       task(), &scenario.result) == MU_SIZE_OVERFLOW);
@@ -1019,6 +1032,144 @@ static void test_publication_channels(void)
     CHECK(mu_host_session_close(&session) == 0);
 }
 
+typedef struct {
+    scenario_t *run;
+    mu_bytes_t note;
+    unsigned offered, published;
+    int cancel_offer, cancel_publish, fail_publish;
+} steering_t;
+static mu_bytes_t steer(void *context, size_t request_id)
+{
+    steering_t *s = context;
+    CHECK(!s->offered++ && request_id == 4);
+    CHECK(s->run->fixture.model_stats.prepared == 1);
+    CHECK(s->run->fixture.tool_stats.executed == 2);
+    if (s->cancel_offer) s->run->fixture.cancel = 1;
+    return s->note;
+}
+static int observe_steering(void *context, const mu_context_t *records)
+{
+    steering_t *s = context;
+    const mu_record_t *r = records->records;
+    if (r->kind != MU_RECORD_STEERING) return 0;
+    CHECK(records->count == 1 && s->offered == 1 && !s->published++);
+    CHECK(r->run_id == 1 && r->request_id == 4 && r->data.user.data != s->note.data);
+    CHECK(s->run->fixture.model_stats.prepared == 1);
+    text(r->data.user, "sum");
+    if (s->cancel_publish) s->run->fixture.cancel = 1;
+    return s->fail_publish;
+}
+static void test_steering(void)
+{
+    enum { SUM, OTHER_VALUE, EMPTY, FINAL, STEPS, BEFORE, AFTER, FAIL, BASE, RECORDS, BYTES, INVALID, OVERFLOW };
+    int mode;
+    for (mode = SUM; mode <= OVERFLOW; ++mode) {
+        scenario_t s;
+        mu_host_session_t session = {0};
+        steering_t note = {0};
+        int accepted = mode == SUM || mode == OTHER_VALUE || mode == AFTER || mode == FAIL;
+        initialize(&s, mode == OTHER_VALUE ? 9 : 7);
+        s.fixture.actions = 2; s.model = mu_fake_model(&s.fixture);
+        note.run = &s; note.note = (mu_bytes_t){(const unsigned char *)"sum", 3};
+        s.config.steer = steer; s.config.steering_context = &note;
+        s.config.observe = observe_steering; s.config.observer_context = &note;
+        if (mode == EMPTY) note.note = (mu_bytes_t){0};
+        if (mode == FINAL) s.fixture.direct = 1;
+        if (mode == STEPS) s.config.kernel.max_steps = 3;
+        note.cancel_offer = mode == BEFORE; note.cancel_publish = mode == AFTER; note.fail_publish = mode == FAIL;
+        /* Six facts precede model #4. Its three-record reservation must
+         * coexist with the instruction, even for a smaller actual decision. */
+        if (mode == BASE) s.storage.record_capacity = 8;
+        if (mode == RECORDS) s.storage.record_capacity = 9;
+        if (mode == BYTES) s.storage.byte_capacity = 1 + 2 * 8 + 2 + s.model.max_bytes;
+        if (mode == INVALID) note.note.data = NULL;
+        if (mode == OVERFLOW) note.note.size = (size_t)-1;
+        CHECK(mu_host_run(&s.config, &s.model, &s.tools, &s.storage, task(), &s.result) == MU_INVALID_ARGUMENT);
+        CHECK(!s.fixture.model_stats.opened && s.kernel[1] == 0xa5);
+        CHECK(mu_host_session_init(&session, &s.model, &s.storage) == MU_OK);
+        CHECK(mu_host_session_run(&session, &s.config, &s.tools, task(), &s.result) == MU_OK);
+        CHECK(note.offered == (unsigned)(mode != FINAL && mode != STEPS && mode != BASE));
+        if (mode == BASE) CHECK(s.result.request_id == 4 && s.result.context.count == 6);
+        CHECK(note.published == (unsigned)accepted && !s.result.pending.count);
+        CHECK(s.fixture.model_stats.prepared == (mode <= EMPTY ? 2u : 1u));
+        CHECK(s.fixture.tool_stats.executed == (mode == FINAL ? 0u : 2u));
+        if (mode <= FINAL)
+            answer(&s, mode == SUM ? "14" : mode == OTHER_VALUE ? "18" : mode == EMPTY ? "15" : "direct answer");
+        if (accepted) {
+            CHECK(s.records[4].kind == MU_RECORD_OBSERVATION && s.records[5].kind == MU_RECORD_OBSERVATION);
+            CHECK(s.records[6].kind == MU_RECORD_STEERING && s.records[6].request_id == 4);
+            CHECK(s.result.context.count == (mode <= OTHER_VALUE ? 8u : 7u));
+        }
+        CHECK(!mu_host_session_close(&session));
+        if (mode <= FINAL) finish(&s, MU_COMPLETED);
+        else if (mode == STEPS) finish(&s, MU_BUDGET_EXHAUSTED);
+        else if (mode == BEFORE || mode == AFTER) finish(&s, MU_CANCELLED);
+        else failure(&s, mode == FAIL ? MU_HOST_OBSERVER : mode == INVALID ? MU_HOST_ADAPTER : MU_HOST_CAPACITY, MU_WAITING);
+    }
+}
+static mu_bytes_t repeat_once(void *context, size_t request_id)
+{
+    (void)context;
+    CHECK(request_id == 3);
+    return (mu_bytes_t){(const unsigned char *)"repeat", 6};
+}
+static mu_bytes_t after_second_result(void *context, size_t request_id)
+{
+    unsigned *calls = context;
+    CHECK(request_id == (*calls % 2 ? 5u : 3u));
+    ++*calls;
+    if (request_id == 3) return (mu_bytes_t){0};
+    return (mu_bytes_t){(const unsigned char *)"repeat", 6};
+}
+static void test_steering_per_run(void)
+{
+    scenario_t s;
+    mu_host_session_t session = {0};
+    mu_bytes_t twice = {(const unsigned char *)"twice", 5};
+    unsigned calls = 0;
+    size_t turn;
+    initialize(&s, 7);
+    s.config.steer = after_second_result;
+    s.config.steering_context = &calls;
+    CHECK(mu_host_session_init(&session, &s.model, &s.storage) == MU_OK);
+    for (turn = 1; turn <= 2; ++turn) {
+        const mu_record_t *note = &s.records[12 * (turn - 1) + 7];
+        CHECK(mu_host_session_run(&session, &s.config, &s.tools, twice, &s.result) == MU_OK);
+        CHECK(calls == 2 * turn && s.fixture.tool_stats.executed == 3 * turn);
+        CHECK(s.result.context.count == 12 * turn && note->kind == MU_RECORD_STEERING);
+        CHECK(note->run_id == turn && note->request_id == 5);
+        answer(&s, turn == 1 ? "22" : "43");
+    }
+    CHECK(!mu_host_session_close(&session));
+    finish(&s, MU_COMPLETED);
+}
+static mu_host_authorization_t deny_repeat(void *context, const mu_request_t *request)
+{
+    unsigned *calls = context;
+    CHECK(request->id == (*calls ? 4u : 2u));
+    CHECK(request->data.action.model_request_id == request->id - 1 && request->data.action.action.id == 1);
+    ++*calls;
+    return *calls == 1 ? MU_HOST_AUTH_ALLOW : MU_HOST_AUTH_DENY;
+}
+static void test_steering_does_not_authorize(void)
+{
+    scenario_t s;
+    mu_host_session_t session = {0};
+    unsigned calls = 0;
+    initialize(&s, 7);
+    s.config.steer = repeat_once;
+    s.config.authorize = NULL;
+    s.config.authorize_request = deny_repeat;
+    s.config.authorization_context = &calls;
+    CHECK(mu_host_session_init(&session, &s.model, &s.storage) == MU_OK);
+    CHECK(mu_host_session_run(&session, &s.config, &s.tools, task(), &s.result) == MU_OK);
+    CHECK(calls == 2 && s.fixture.tool_stats.executed == 1 && s.fixture.model_stats.prepared == 3);
+    CHECK(s.result.context.count == 9 && s.records[4].kind == MU_RECORD_STEERING);
+    CHECK(s.records[7].kind == MU_RECORD_OBSERVATION && s.records[7].data.observation.status == MU_ACTION_DENIED);
+    answer(&s, "tool denied");
+    CHECK(!mu_host_session_close(&session));
+    finish(&s, MU_COMPLETED);
+}
 static void test_sessions(void)
 {
     scenario_t s;
@@ -1089,6 +1240,9 @@ static void test_sessions(void)
 int main(void)
 {
     test_sessions();
+    test_steering();
+    test_steering_per_run();
+    test_steering_does_not_authorize();
     test_journal_cancellation();
     test_publication_channels();
     test_request_authorization();

@@ -5,6 +5,7 @@
 #include "auth_store.h"
 #endif
 #ifdef MU_WITH_RUN
+#include "provider.h"
 #include "run.h"
 #endif
 #ifdef MU_WITH_TUI
@@ -48,19 +49,21 @@ static mu_posix_result_t say(FILE *stream, const char *text)
 
 static mu_posix_result_t usage(void)
 {
-    return say(stderr, "Usage:\n"
+    static const char guide[] = "Usage:\n"
 #ifdef MU_WITH_RUN
-               "  mu run [--provider codex|anthropic|kimi|glm|deepseek|doubao|gemini] --model ID --workspace /directory --allow-read\n"
-               "         [--allow-write] [--allow-exec] [--command-timeout-ms N (default 120000)]\n"
-               "         --requests N [--steps N] [--max-tokens N (not Codex)]\n"
+               "  mu run [--provider NAME] --model ID --workspace /directory --allow-read\n"
+               "         [--allow-search] [--allow-write] [--allow-exec] [--command-timeout-ms N (default 120000)]\n"
+               "         --requests N [--steps N] [--max-tokens N (not Codex)] [--activity]\n"
                "         [--memory keep|window|summary|adaptive] [--memory-trigger-groups N --memory-keep-groups N]\n"
 #ifdef MU_WITH_STORE
                "         [--store /private/directory [--handoff LATEST_RUN] | --recall DIR KEY VERSION]\n"
 #endif
                "         [--reasoning-effort LEVEL] -- TASK\n"
-               "Effort: Codex (listed models) low|medium|high|xhigh|max (not max on gpt-5.5); DeepSeek none|low|high|max.\n"
+               "Effort if compiled: Codex (listed models) low|medium|high|xhigh|max (not max on gpt-5.5); DeepSeek none|low|high|max.\n"
                "Write/exec flags enable per-action terminal confirmation, never automatic approval. Noninteractive actions are denied.\n"
                "--allow-read includes loading/sending workspace-root AGENTS.md at task start (up to 16384 bytes); no parent/nested discovery.\n"
+               "--allow-search permits listing paths, scanning file contents and sending matches. Requires --allow-read.\n"
+               "--activity lists operation IDs, observed change paths and command exits on stderr after the task.\n"
                "Omitted --provider selects codex; unavailable providers fail without fallback.\n"
                "--requests is required and shared by main/summary tasks; no retries. Memory is volatile by default; non-keep modes require trigger > keep >= 0.\n"
                "Adaptive requires keep >= 1 and authorizes same-model summaries only when the full progress text exceeds 8192 bytes.\n"
@@ -68,7 +71,7 @@ static mu_posix_result_t usage(void)
                "--store saves public task/tool text; --handoff sends selected history to the configured model in a new run.\n"
                "--recall sends one matching note to a read-only, non-persistent task; no fallback on a miss.\n"
 #endif
-               "API keys: MU_KIMI_API_KEY, MU_GLM_API_KEY, MU_DEEPSEEK_API_KEY, MU_DOUBAO_API_KEY, MU_GEMINI_API_KEY.\n"
+               "API keys if compiled: MU_KIMI_API_KEY, MU_GLM_API_KEY, MU_DEEPSEEK_API_KEY, MU_DOUBAO_API_KEY, MU_GEMINI_API_KEY.\n"
 #endif
 #ifdef MU_WITH_STORE
                "  mu memory inspect|export DIR\n  mu memory artifact DIR RUN RECORD\n"
@@ -88,7 +91,7 @@ static mu_posix_result_t usage(void)
 #endif
 #ifdef MU_WITH_TUI
                "  mu [tui] [--demo] [-C DIRECTORY | --workspace DIRECTORY] [--provider NAME] [--model ID]\n"
-               "           [--allow-read] [--allow-write] [--allow-exec] [--command-timeout-ms N]\n"
+               "           [--allow-read] [--allow-search] [--allow-write] [--allow-exec] [--command-timeout-ms N]\n"
                "           [--requests N] [--steps N] [--max-tokens N] [--reasoning-effort LEVEL] [-- DRAFT]\n"
                "With a foreground TTY, mu opens the workbench in the current directory. Non-TTY never implies model execution.\n"
                "Use /model, /thinking, /permissions, /login, /status and /settings save for setup. No task is submitted on startup.\n"
@@ -99,7 +102,26 @@ static mu_posix_result_t usage(void)
 #elif !defined(MU_WITH_RUN) && !defined(MU_WITH_STORE)
                "This build implements authentication only, not model execution.\n"
 #endif
-               );
+#ifndef MU_WITH_RUN
+               "Compiled model providers: none\n";
+    return say(stderr, guide);
+#else
+               "Compiled model providers:";
+    /* Use the same registry as the picker. Bound the whole diagnostic by
+     * one write deadline, regardless of how many providers are enabled. */
+    char text[sizeof(guide) + 128u];
+    size_t count, i, used = sizeof(guide) - 1;
+    const mu_provider_choice_t *providers = mu_provider_choices(&count);
+    memcpy(text, guide, used);
+    for (i = 0; i < count; ++i) {
+        int n = snprintf(text + used, sizeof(text) - used, " %s", providers[i].name);
+        if (n < 0 || (size_t)n >= sizeof(text) - used) return MU_POSIX_IO;
+        used += (size_t)n;
+    }
+    if (sizeof(text) - used < 2) return MU_POSIX_IO;
+    strcpy(text + used, "\n");
+    return say(stderr, text);
+#endif
 }
 
 static int initialize_runtime(void)
@@ -255,12 +277,14 @@ static int workbench(int argc, char **argv)
 int main(int argc, char **argv)
 {
     int result;
+    /* Help uses the same nonblocking writer and must restore shared flags
+     * even when a pipe reader has already gone away. */
+    if (!initialize_runtime()) return 1;
     if (argc == 2 && strcmp(argv[1], "--help") == 0) return usage() == MU_POSIX_OK ? 0 : 1;
 #ifdef MU_WITH_TUI
     if (argc == 3 && strcmp(argv[1], "tui") == 0 && strcmp(argv[2], "--help") == 0)
         return usage() == MU_POSIX_OK ? 0 : 1;
 #endif
-    if (!initialize_runtime()) return 1;
 #ifdef MU_WITH_STORE
     if (argc > 1 && strcmp(argv[1], "memory") == 0) {
         result = mu_memory_command(argc - 2, argv + 2, &stop_requested);

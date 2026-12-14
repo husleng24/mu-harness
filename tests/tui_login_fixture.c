@@ -3,12 +3,18 @@
 #include "check.h"
 #include "models/codex/auth_posix.h"
 #include "shared/http.h"
+#include "shared/json.h"
+#ifdef MU_WITH_STORE
+#include "shared/posix_output.h"
+#endif
 #include <curl/curl.h>
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <termios.h>
+#include <time.h>
+#include <unistd.h>
 
 /* Fail one specific terminal handoff, never the final restoration attempt. */
 int __real_tcsetattr(int fd, int when, const struct termios *mode);
@@ -72,16 +78,287 @@ mu_auth_io_t __wrap_mu_auth_posix_io(mu_auth_posix_t *platform)
     io.post = post;
     return io;
 }
+#ifdef MU_WITH_STORE
+/* Replace the fixture directory only after the frontend has confirmed the
+ * selection. The second collection is already bound to the replacement. */
+char *__real_realpath(const char *, char *);
+char *__wrap_realpath(const char *path, char *resolved)
+{
+    const char *fault = getenv("MU_TEST_WRITE");
+    const char *base = strrchr(path, '/');
+    if (fault && !strcmp(fault, "swap-store") && base && !strcmp(base, "/swap-store")) {
+        CHECK(!unsetenv("MU_TEST_WRITE"));
+        CHECK(!rename("../root", "../old-root") && !rename("../replacement", "../root"));
+    }
+    return __real_realpath(path, resolved);
+}
+mu_posix_result_t __real_mu_posix_notice(FILE *, const char *, uint64_t, const volatile sig_atomic_t *);
+mu_posix_result_t __wrap_mu_posix_notice(FILE *out, const char *text, uint64_t deadline, const volatile sig_atomic_t *cancel)
+{
+    const char *fault = getenv("MU_TEST_WRITE");
+    if (fault && !strcmp(fault, "review-notice") && !strncmp(text, "unresolved_effect ", 18))
+        return MU_POSIX_TIMEOUT;
+    return __real_mu_posix_notice(out, text, deadline, cancel);
+}
+
+/* Inspect the native request. Neither the script nor !! output belongs to
+ * the model. Only a real, attached process result can select the answer. */
+static int shell_task(const char *body, size_t calls, char *response, size_t capacity)
+{
+    mu_json_t request = {0}, task = {0};
+    yyjson_val *items, *root, *report, *last, *item;
+    const char *text, *answer = "NO_SHELL_REPORT";
+    size_t i, count;
+    int n;
+    CHECK(!strstr(body, "LOCAL_ONLY") && !strstr(body, "PRIVATE_SCRIPT") && !strstr(body, "DROP_ON_RESET"));
+    CHECK(mu_json_read(&request, body, strlen(body), 262144));
+    items = yyjson_obj_get(yyjson_doc_get_root(request.doc), "input");
+    yyjson_arr_foreach(items, i, count, item) {
+        CHECK(!yyjson_equals_str(yyjson_obj_get(item, "type"), "function_call"));
+        CHECK(!yyjson_equals_str(yyjson_obj_get(item, "type"), "function_call_output"));
+    }
+    last = yyjson_arr_get_last(items);
+    CHECK(yyjson_equals_str(yyjson_obj_get(last, "role"), "user"));
+    text = mu_json_string(yyjson_obj_get(last, "content"));
+    CHECK(text && mu_json_read(&task, text, strlen(text), 131072));
+    root = yyjson_doc_get_root(task.doc);
+    report = yyjson_obj_get(root, "user_shell");
+    if (yyjson_equals_str(yyjson_obj_get(root, "task"), "SHELL-CHECK reset")) {
+        CHECK(!calls && !report && !strstr(body, "token-A") && !strstr(body, "token-B"));
+    } else if (yyjson_equals_str(yyjson_obj_get(root, "task"), "SHELL-CHECK followup")) {
+        CHECK(calls == 2 && !report && strstr(body, "FROM_A") && strstr(body, "FROM_B"));
+    } else {
+        CHECK(calls < 2 && yyjson_obj_size(report) == 13 && yyjson_get_sint(yyjson_obj_get(report, "exit_code")) == 7);
+        text = mu_json_string(yyjson_obj_get(report, "stdout"));
+        CHECK(text && (!strcmp(text, "token-A") || !strcmp(text, "token-B")));
+        answer = !strcmp(text, "token-A") ? "FROM_A" : "FROM_B";
+    }
+    n = snprintf(response, capacity,
+        "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"r%zu\",\"status\":\"completed\","
+        "\"output\":[{\"type\":\"message\",\"id\":\"m%zu\",\"role\":\"assistant\",\"status\":\"completed\","
+        "\"content\":[{\"type\":\"output_text\",\"text\":\"%s\"}]}]}}\n\n", calls, calls, answer);
+    mu_json_close(&task); mu_json_close(&request);
+    return n;
+}
+/* Each new CLI task consumes the last real native observation. */
+static int reconcile(const char *body, size_t calls, char *response, size_t capacity)
+{
+    mu_json_t request = {0}, task = {0}, result = {0}, observation = {0};
+    yyjson_val *items, *last, *root, *output = NULL;
+    const char *name = NULL, *args = NULL, *text;
+    int n;
+    CHECK(calls < 2 && mu_json_read(&request, body, strlen(body), 262144));
+    items = yyjson_obj_get(yyjson_doc_get_root(request.doc), "input");
+    text = mu_json_string(yyjson_obj_get(yyjson_arr_get(items, 1), "content"));
+    CHECK(text && mu_json_read(&task, text, strlen(text), 131072));
+    root = yyjson_doc_get_root(task.doc);
+    if (calls) {
+        last = yyjson_arr_get_last(items);
+        CHECK(yyjson_equals_str(yyjson_obj_get(last, "type"), "function_call_output"));
+        text = mu_json_string(yyjson_obj_get(last, "output"));
+        CHECK(text && mu_json_read(&result, text, strlen(text), 65536));
+        text = mu_json_string(yyjson_obj_get(yyjson_doc_get_root(result.doc), "output"));
+        CHECK(text && mu_json_read(&observation, text, strlen(text), 32768));
+        output = yyjson_doc_get_root(observation.doc);
+    }
+    if (yyjson_equals_str(yyjson_obj_get(root, "task"), "RECONCILE-test")) {
+        if (!calls) {
+            name = "run_process"; args = "{\"argv\":[\"sh\",\"-c\",\"printf x >> attempts; exit 1\"],\"cwd\":\".\"}";
+        } else {
+            CHECK(yyjson_get_uint(yyjson_obj_get(output, "exit_code")) == 1);
+            name = "edit_file";
+        }
+    } else if (yyjson_equals_str(yyjson_obj_get(root, "task"), "RECONCILE-select")) {
+        CHECK(!yyjson_obj_get(root, "handoff") && strstr(body, "OLD-RULE"));
+        if (!calls) { name = "read_file"; args = "{\"path\":\"fact\",\"offset\":0,\"length\":16}"; }
+        else CHECK(yyjson_equals_str(yyjson_obj_get(output, "content"), "public-fact"));
+    } else if (yyjson_equals_str(yyjson_obj_get(root, "task"), "RECONCILE-use")) {
+        yyjson_val *array = yyjson_obj_get(root, "handoff"), *item = yyjson_arr_get_first(array);
+        CHECK(yyjson_arr_size(array) == 1 && !strstr(body, "OLD-RULE") && !strstr(body, "RECONCILE-select"));
+        CHECK(!strstr(body, "write_file") && !strstr(body, "run_process") && strstr(body, "NEW-RULE"));
+        CHECK(yyjson_get_uint(yyjson_obj_get(item, "turn")) == 1 && yyjson_get_uint(yyjson_obj_get(item, "request")) == 2);
+        CHECK(yyjson_equals_str(yyjson_obj_get(item, "tool"), "read_file") && strstr(body, "public-fact"));
+        if (!calls) { name = "read_file"; args = "{\"path\":\"fact\",\"offset\":0,\"length\":16}"; }
+        else CHECK(yyjson_equals_str(yyjson_obj_get(output, "content"), "current-fact"));
+    } else if (yyjson_equals_str(yyjson_obj_get(root, "task"), "RECONCILE-fresh")) {
+        CHECK(!calls && !yyjson_obj_get(root, "handoff") && !strstr(body, "public-fact"));
+    } else if (yyjson_equals_str(yyjson_obj_get(root, "task"), "RECONCILE-read")) {
+        CHECK(yyjson_is_arr(yyjson_obj_get(root, "handoff")));
+        if (!calls) { name = "read_file"; args = "{\"path\":\"attempts\",\"offset\":0,\"length\":16}"; }
+        else CHECK(yyjson_equals_str(yyjson_obj_get(output, "content"), "x"));
+    } else {
+        CHECK(yyjson_equals_str(yyjson_obj_get(root, "task"), "RECONCILE-fix"));
+        if (!calls) name = "edit_file";
+        else CHECK(yyjson_is_true(yyjson_obj_get(output, "applied")));
+    }
+    if (name) {
+        yyjson_mut_val value = {0};
+        char *encoded;
+        if (!args) args = "{\"path\":\"code\",\"old_text\":\"before\",\"new_text\":\"after\"}";
+        CHECK(yyjson_mut_set_strn(&value, args, strlen(args)));
+        encoded = yyjson_mut_val_write(&value, 0, NULL);
+        CHECK(encoded);
+        n = snprintf(response, capacity,
+            "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"r%zu\",\"status\":\"completed\","
+            "\"output\":[{\"type\":\"function_call\",\"id\":\"m%zu\",\"status\":\"completed\","
+            "\"call_id\":\"c%zu\",\"name\":\"%s\",\"arguments\":%s}]}}\n\n", calls, calls, calls, name, encoded);
+        free(encoded);
+    } else n = snprintf(response, capacity,
+        "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"r1\",\"status\":\"completed\","
+        "\"output\":[{\"type\":\"message\",\"id\":\"m1\",\"role\":\"assistant\",\"status\":\"completed\","
+        "\"content\":[{\"type\":\"output_text\",\"text\":\"Evidence checked\"}]}]}}\n\n");
+    mu_json_close(&observation); mu_json_close(&result); mu_json_close(&task); mu_json_close(&request);
+    return n;
+}
+#endif
+
+static int released(const mu_cancel_t *cancel)
+{
+    size_t i;
+    struct timespec delay = {0, 10000000};
+    for (i = 0; i < 700 && access("release", F_OK); ++i) {
+        if (cancel->requested(cancel->context)) return 0;
+        nanosleep(&delay, NULL);
+    }
+    CHECK(!access("release", F_OK));
+    return 1;
+}
+/* Inspect the actual native order. The instruction changes the answer only
+ * when both the real read and a separately denied mutation are present. */
+static int steer_task(const char *body, size_t calls, char *response, size_t capacity)
+{
+    const char *answer = "NO_BOUNDARY";
+    CHECK(strstr(body, "steering=true") && strstr(body, "retains this turn's workspace rules"));
+    CHECK(!strstr(body, "UNSENT") && !strstr(body, "DUPLICATE") && !strstr(body, "APPROVAL_TEXT"));
+    if (strstr(body, "STEER-BATCH")) {
+        mu_json_t request = {0}, note = {0};
+        yyjson_val *items, *read, *denial, *last, *root;
+        const char *content;
+        if (!calls) return snprintf(response, capacity,
+            "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"r0\",\"status\":\"completed\","
+            "\"output\":[{\"type\":\"function_call\",\"id\":\"m0\",\"status\":\"completed\","
+            "\"call_id\":\"c0\",\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"fact\\\",\\\"offset\\\":0,\\\"length\\\":16}\"},"
+            "{\"type\":\"function_call\",\"id\":\"m1\",\"status\":\"completed\","
+            "\"call_id\":\"c1\",\"name\":\"write_file\",\"arguments\":\"{\\\"path\\\":\\\"forbidden\\\","
+            "\\\"content\\\":\\\"NEVER\\\",\\\"overwrite\\\":false}\"}]}}\n\n");
+        CHECK(calls == 1 && mu_json_read(&request, body, strlen(body), 262144));
+        items = yyjson_obj_get(yyjson_doc_get_root(request.doc), "input");
+        read = yyjson_arr_get(items, 4); denial = yyjson_arr_get(items, 5);
+        CHECK(yyjson_equals_str(yyjson_obj_get(read, "call_id"), "c0") &&
+              yyjson_equals_str(yyjson_obj_get(denial, "call_id"), "c1"));
+        content = mu_json_string(yyjson_obj_get(read, "output"));
+        CHECK(content && strstr(content, "value-9"));
+        content = mu_json_string(yyjson_obj_get(denial, "output"));
+        CHECK(content && strstr(content, "denied"));
+        answer = "READ_NINE";
+        if (yyjson_arr_size(items) != 6) {
+            last = yyjson_arr_get_last(items);
+            CHECK(yyjson_arr_size(items) == 7 && yyjson_equals_str(yyjson_obj_get(last, "role"), "user"));
+            content = mu_json_string(yyjson_obj_get(last, "content"));
+            CHECK(content && mu_json_read(&note, content, strlen(content), 131072));
+            root = yyjson_doc_get_root(note.doc);
+            CHECK(yyjson_obj_size(root) == 2 && yyjson_is_true(yyjson_obj_get(root, "steering")));
+            CHECK(yyjson_equals_str(yyjson_obj_get(root, "task"), "加二 \"原文\""));
+            answer = "ELEVEN_AFTER_BOTH";
+        }
+        mu_json_close(&note); mu_json_close(&request);
+    } else CHECK(!calls && !strstr(body, "\\\"steering\\\""));
+    return snprintf(response, capacity,
+        "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"answer\",\"status\":\"completed\","
+        "\"output\":[{\"type\":\"message\",\"id\":\"final\",\"role\":\"assistant\",\"status\":\"completed\","
+        "\"content\":[{\"type\":\"output_text\",\"text\":\"%s\"}]}]}}\n\n", answer);
+}
+/* The PTY test releases the final event only after observing a provisional
+ * frame. A real cancellation also ends the wait, without synthesizing text. */
+static mu_http_result_t stream_task(mu_http_state_t *state, const char *body, const mu_cancel_t *cancel,
+    char *response, size_t capacity, size_t *size, long *status, const mu_http_receiver_t *receiver)
+{
+    static const char prefix[] =
+        "data: {\"type\":\"response.created\",\"response\":{\"id\":\"r%d\"}}\r\n\r\n"
+        "data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"PRIVATE_REASON\"}\n\n"
+        "data: {\"type\":\"response.function_call_arguments.delta\",\"delta\":\"PRIVATE_ARG\"}\n\n"
+        "data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"m%d\","
+            "\"type\":\"message\",\"role\":\"assistant\",\"status\":\"in_progress\"}}\n\n"
+        "data: {\"type\":\"response.content_part.added\",\"item_id\":\"m%d\",\"output_index\":0,\"content_index\":0,"
+            "\"part\":{\"type\":\"output_text\",\"text\":\"\"}}\n\n"
+        "data: {\"type\":\"response.output_text.delta\",\"item_id\":\"m%d\",\"output_index\":0,\"content_index\":0,"
+            "\"delta\":\"%s\\u001b[2J\"}\n\n";
+    static const char tail[] =
+        "data: {\"type\":\"response.output_text.delta\",\"item_id\":\"m%d\",\"output_index\":0,\"content_index\":0,"
+            "\"delta\":\"FINISHED\"}\n\n"
+        "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"r%d\",\"status\":\"completed\","
+            "\"output\":[{\"type\":\"message\",\"id\":\"m%d\",\"role\":\"assistant\",\"status\":\"completed\","
+            "\"content\":[{\"type\":\"output_text\",\"text\":\"公开\\u001b[2J%sFINISHED\"}]}]}}\n\n";
+    static const char chunk[] =
+        "data: {\"type\":\"response.output_text.delta\",\"item_id\":\"m1\",\"output_index\":0,\"content_index\":0,"
+            "\"delta\":\"z\"}\n\n";
+    char fill[513];
+    size_t burst = strstr(body, "STREAM-BURST") ? sizeof(fill) - 1 : 0;
+    int next = strstr(body, "STREAM-NEXT") != NULL;
+    const char *label = !next && strstr(body, "STREAM-MISMATCH") ? "暂存" : "公开";
+    size_t i, used;
+    int n;
+    CHECK(receiver && state->calls == (size_t)next);
+    if (next) CHECK(!strstr(body, "暂存") && strstr(body, "公开") && strstr(body, "FINISHED"));
+    n = snprintf(response, capacity, prefix, next + 1, next + 1, next + 1, next + 1, label);
+    CHECK(n > 0 && (size_t)n + burst * sizeof(chunk) + sizeof(tail) < capacity);
+    used = (size_t)n;
+    ++state->calls;
+    for (i = 0; i < used; ++i) {
+        receiver->received(receiver->context, i + 1);
+    }
+    /* The producer must not depend on one render or acknowledgment per event. */
+    for (i = 0; i < burst; ++i) {
+        memcpy(response + used, chunk, sizeof(chunk) - 1);
+        used += sizeof(chunk) - 1;
+    }
+    if (burst) receiver->received(receiver->context, used);
+    if (!released(cancel)) return MU_HTTP_CANCELLED;
+    if (strstr(body, "STREAM-DROP")) return MU_HTTP_ERROR;
+    if (strstr(body, "STREAM-LIMIT")) return MU_HTTP_CAPACITY;
+    memset(fill, 'z', burst);
+    fill[burst] = 0;
+    n = snprintf(response + used, capacity - used, tail, next + 1, next + 1, next + 1, fill);
+    CHECK(n > 0 && (size_t)n < capacity - used);
+    *size = used + (size_t)n;
+    receiver->received(receiver->context, *size);
+    *status = state->status = 200;
+    return MU_HTTP_OK;
+}
 mu_http_result_t __wrap_mu_http_post(mu_http_state_t *state, const char *url,
     const char *const *headers, size_t count, const char *body, const mu_cancel_t *cancel,
-    char *response, size_t capacity, size_t *size, long *status)
+    char *response, size_t capacity, size_t *size, long *status, const mu_http_receiver_t *receiver)
 {
     int n;
     int followup = strstr(body, "check again") != NULL;
-    (void)cancel;
-    CHECK(state->calls == (size_t)followup && state->calls < state->limit && count >= 2 && strstr(url, "/codex/responses"));
+    CHECK(state->calls < state->limit && count >= 2 && strstr(url, "/codex/responses"));
     CHECK(strcmp(headers[0], "Authorization: Bearer " AUTH_TEST_ACCESS) == 0);
     CHECK(strcmp(headers[1], "ChatGPT-Account-ID: test-account") == 0);
+    if (strstr(body, "STREAM-"))
+        return stream_task(state, body, cancel, response, capacity, size, status, receiver);
+    if (strstr(body, "STEER-")) {
+        if (!state->calls && strstr(body, "STEER-BATCH")) {
+            FILE *ready = fopen("post-ready", "w");
+            CHECK(ready && !fclose(ready));
+        }
+        if (!released(cancel)) return MU_HTTP_CANCELLED;
+        n = steer_task(body, state->calls, response, capacity);
+        CHECK(n > 0 && (size_t)n < capacity);
+        ++state->calls;
+        *status = state->status = 200; *size = (size_t)n;
+        return MU_HTTP_OK;
+    }
+#ifdef MU_WITH_STORE
+    if (strstr(body, "RECONCILE-") || strstr(body, "SHELL-CHECK")) {
+        n = strstr(body, "SHELL-CHECK") ? shell_task(body, state->calls, response, capacity) :
+            reconcile(body, state->calls, response, capacity);
+        CHECK(n > 0 && (size_t)n < capacity);
+        ++state->calls;
+        *status = state->status = 200; *size = (size_t)n;
+        return MU_HTTP_OK;
+    }
+#endif
+    CHECK(state->calls == (size_t)followup);
     CHECK(strstr(body, "check fixture") && !strstr(body, "PRIVATE_MANUAL_CODE") && !strstr(body, "TEST-CODE"));
     CHECK(strstr(body, "\"model\":\"gpt-6.3-astra\"") && strstr(body, "\"reasoning\":{\"effort\":\"high\"}"));
     CHECK(!strstr(body, "reasoning_effort"));

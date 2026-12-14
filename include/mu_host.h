@@ -80,8 +80,10 @@ typedef struct {
     void *authorization_context; /**< Passed unchanged to either authorization callback; valid during the run. */
     const mu_host_journal_t *journal; /**< Optional borrowed descriptor; NULL preserves volatile semantics. */
     /** Observe a nonempty batch of newly committed public records; NULL disables observation.
-     * Called synchronously on the driving thread after kernel acceptance,
-     * private model commit (if any), and local history publication. An optional
+     * Called synchronously on the driving thread after local publication.
+     * USER, decisions and observations require prior kernel acceptance and
+     * any private model commit. STEERING is a local input for a retrieved
+     * model request, published before prepare without a kernel event. An optional
      * journal gets PUBLISHED first. Delivery still occurs if that write fails;
      * the journal error then remains primary. This is not proof of durability. A model
      * decision and all its proposed actions form one batch; proposals are not
@@ -118,6 +120,24 @@ typedef struct {
      * @return Explicit authorization outcome, never evidence of execution.
      */
     mu_host_authorization_t (*authorize_request)(void *context, const mu_request_t *request);
+    /** Optional session-only user input for a model request. Called once after
+     * a fully published action batch if the next model request was retrieved,
+     * cancellation was not observed and the model output reservation succeeded.
+     * Never called on the first request, after accepting one instruction in
+     * this Run or in place of authorization. An empty reply leaves later
+     * boundaries eligible.
+     * Requires an adapter that supports MU_RECORD_STEERING. No Host reentry
+     * or mutation of storage or descriptors. Same serialization as observe.
+     * @param[in,out] context Caller state from steering_context.
+     * @param[in] request_id The retrieved model request in this Run.
+     * @return Empty for no input. Otherwise a valid, separate span, immutable
+     * until the next observe/steer call or end of Run. The Host copies and publishes it
+     * only if not cancelled and both input and model reservation fit. Invalid
+     * spans fail with MU_HOST_ADAPTER. Publication means local acceptance, not
+     * a provider call, successful delivery or permission to run an action.
+     */
+    mu_bytes_t (*steer)(void *context, size_t request_id);
+    void *steering_context; /**< Borrowed for the duration of this synchronous session Run. */
 } mu_host_config_t;
 
 /** Separate, nonoverlapping caller-owned storage, valid until all result views
@@ -228,7 +248,9 @@ mu_result_t mu_host_session_init(mu_host_session_t *session, const mu_model_adap
  * no missing tool observations are invented and no side effects are replayed.
  * This is an append-only identity projection; the single-task journal format
  * cannot represent repeated USERs and Run-local IDs, so config->journal must
- * be NULL (otherwise MU_INVALID_ARGUMENT).
+ * be NULL (otherwise MU_INVALID_ARGUMENT). Only this entry accepts config->steer.
+ * Each accepted instruction is a separate, immediately observed session record
+ * with the upcoming model request ID. It does not start another kernel Run.
  * API rejection leaves owner/storage/result unchanged. Observer sees only newly
  * committed records. Result context includes prior Runs; pending is diagnosis.
  * unclosed_model is always NULL because the session owns the model; a failed
@@ -336,7 +358,7 @@ size_t mu_host_state_size(void);
  * @param[in] storage Non-NULL caller storage descriptor, as for mu_host_run().
  * @param[in] task Task bytes, copied before any adapter open; empty is valid.
  * @retval MU_OK Created state, including a pending runtime failure result.
- * @retval MU_INVALID_ARGUMENT Invalid required pointer, span or callback.
+ * @retval MU_INVALID_ARGUMENT Invalid required pointer, span or callback, or session-only steering configured.
  * @retval MU_STORAGE_TOO_SMALL Host control state capacity is insufficient.
  * @retval MU_SIZE_OVERFLOW A declared array size is unrepresentable.
  * @post Non-MU_OK leaves all storage unchanged and opens no adapters.
@@ -446,8 +468,8 @@ mu_result_t mu_host_abort(void *state, size_t state_size, mu_host_result_t *resu
  * error and has_finish; read finish only if has_finish is nonzero. Kernel sizing
  * and initialization errors are reported here as host failures, with kernel_error.
  * @retval MU_INVALID_ARGUMENT A required pointer/callback is NULL, a nonempty
- * span/array has NULL data, a tool description has an empty name, or both
- * authorization callbacks are configured.
+ * span/array has NULL data, a tool description has an empty name, session-only
+ * steering is configured or both authorization callbacks are configured.
  * @retval MU_SIZE_OVERFLOW Declared record/tool/model-action array sizing is unrepresentable.
  * @post Non-MU_OK returns leave all storage and result untouched and open no adapters.
  */

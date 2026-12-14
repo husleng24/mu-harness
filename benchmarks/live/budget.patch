@@ -1,12 +1,9 @@
-diff --git a/benchmarks/harbor/worker.c b/benchmarks/harbor/worker.c
 --- a/benchmarks/harbor/worker.c
 +++ b/benchmarks/harbor/worker.c
-@@ -88,7 +88,7 @@ int main(int argc, char **argv)
-     config.host = mu_task_host_config(64);
+@@ -129,5 +129,5 @@
      config.host.authorize_request = sandbox_policy;
      config.policy = mu_summary_policy(&memory);
 -    config.model_requests = 20;
 +    config.model_requests = 40;
      chat = (mu_chat_config_t){argv[2], mu_task_policy(&memory), 16384, "max", exchange, NULL};
      model = mu_chat_model(&chat);
-     if (mu_task_open(&options, &config.host, &task, &error) != MU_CONTEXT_OK) {

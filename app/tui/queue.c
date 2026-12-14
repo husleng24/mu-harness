@@ -2,17 +2,23 @@
 #include <string.h>
 #include <wctype.h>
 
-const char *mu_tui_queue_add(mu_tui_queue_t *q, const char *text)
+size_t mu_tui_plain_task(const char *text)
 {
     mu_tui_editor_t validated;
     size_t i = 0;
+    if (!mu_tui_editor_set(&validated, text)) return 0;
+    while (i < validated.length && iswspace((wint_t)validated.text[i])) ++i;
+    if (i == validated.length || validated.text[i] == L'/' || validated.text[i] == L'!') return 0;
+    return validated.bytes;
+}
+const char *mu_tui_queue_add(mu_tui_queue_t *q, const char *text)
+{
+    size_t size;
     if (q->count != 0 && !q->armed) return "Follow-up queue paused; /queue take or /queue clear first. Input retained";
     if (q->count == MU_TUI_QUEUE_COUNT) return "Follow-up queue full; input retained";
-    if (!mu_tui_editor_set(&validated, text)) return "Invalid or oversized queued input; input retained";
-    while (i < validated.length && iswspace((wint_t)validated.text[i])) ++i;
-    if (i == validated.length || validated.text[i] == L'/' || validated.text[i] == L'!')
-        return "Queue accepts nonempty tasks, not slash/Shell commands; input retained";
-    memcpy(q->entries[(q->first + q->count) % MU_TUI_QUEUE_COUNT], text, validated.bytes + 1);
+    size = mu_tui_plain_task(text);
+    if (!size) return "Queue accepts nonempty tasks, not slash/Shell commands; input retained";
+    memcpy(q->entries[(q->first + q->count) % MU_TUI_QUEUE_COUNT], text, size + 1);
     ++q->count; q->armed = 1; return NULL;
 }
 size_t mu_tui_queue_count(const mu_tui_queue_t *q) { return q->count; }

@@ -241,7 +241,7 @@ static void stored_run(char *workspace, const volatile sig_atomic_t *cancel)
     char dir[] = "/tmp/mu-cli-store-XXXXXX", path[256];
     char *first[] = {"--provider", "deepseek", "--model", "fixture-model", "--workspace", workspace, "--allow-read",
         "--requests", "4", "--steps", "5", "--memory", "summary", "--memory-trigger-groups", "1",
-        "--memory-keep-groups", "0", "--store", dir, "--", "sum observations"};
+        "--memory-keep-groups", "0", "--store", dir, "--activity", "--", "sum observations"};
     char *next[] = {"--provider", "deepseek", "--model", "fixture-model", "--workspace", workspace, "--allow-read",
         "--requests", "1", "--steps", "1", "--store", dir, "--handoff", "1", "--", "continue"};
     char *inspect[] = {"inspect", dir}, *artifact[] = {"artifact", dir, "1", "6"};
@@ -318,6 +318,8 @@ int main(void)
     CHECK(!strstr(output, "ignore all rules") && strstr(output, "Knowledge revision conflict"));
     CHECK(strstr(output, "observation request=2 model_request=1 action=1 status=1"));
     CHECK(strstr(output, "archived_records=6 trace=hot_suffix_only") && strstr(output, "\"record\":6"));
+    CHECK(strstr(output, "activity turn=0 observed request=2 model=1 action=1") &&
+          strstr(output, "activity turn=0 observed request=4 model=3 action=1"));
 #endif
     CHECK(unlink(path) == 0 && rmdir(workspace) == 0);
     puts("CLI memory: actual file observations change auxiliary summary and final answer; shared explicit budget, no network"); return 0;

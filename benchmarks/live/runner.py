@@ -27,9 +27,27 @@ TASKS = {
 }
 AGENTS = ('mu', 'pi', 'minimal')
 STUDIES = {'command': ('mu', 'mu-bash'), 'capture': ('mu-2k', 'mu-16k', 'mu-64k'),
+           'position': ('mu-head-2048', 'mu-head-0', 'mu-head-1024'),
            'prompt': ('mu', 'mu-short'), 'budget': ('mu-20', 'mu-40'), 'memory': ('mu-keep', 'mu-adaptive')}
 TOOLS = {'read_file', 'edit_file', 'write_file', 'run_process', 'bash', 'read', 'edit', 'write'}
 LIMIT = 1048576
+CHAT_MAX_ACTIONS = 8  # Same per-reply limit as the worker's Chat adapter.
+CHAT_ERRORS = frozenset(('input', 'request', 'transport', 'timeout', 'cancelled', 'wire_capacity',
+                         'http_budget', 'http', 'protocol', 'length', 'unsupported_field', 'duplicate_id',
+                         'action_limit', 'arguments', 'output_capacity', 'history'))
+TOOL_COUNTS = ('invalid', 'truncated', 'nonzero', 'launch', 'timeouts')
+DIAGNOSTICS = ('summary_dispatches', 'proposed', 'validated', 'authorized', 'executed', 'incomplete',
+               'signals', 'not_started', 'tool_cleanup', 'cleanup_failed', 'observation_missing',
+               'steps', 'last_request_id')
+
+
+def mu_stop(result):
+    if result['session_error'] == 3:
+        return 'budget'
+    if result['host_error'] or result['session_error']:
+        return 'host'
+    return {0: 'complete', 1: 'refusal', 2: 'cancelled', 3: 'model',
+            4: 'budget', 5: 'capacity'}.get(result['finish'], 'kernel')
 
 
 def request_limit(client):
@@ -89,10 +107,61 @@ def plan(stage):
     return [task for task in TASKS if list(pending(task, stage))]
 
 
+def host_capacity(row):
+    return (row['stop'] == 'host' and row.get('session_error') == 0
+            and row.get('host_error') == 2 and row.get('finish') == -1)
+
+
+def terminal_reply_matches(finish, event):
+    """Check only facts recorded by the bridge, never infer a refusal from text."""
+    calls, reason = event.get('tools'), event.get('finish')
+    if not isinstance(calls, list):
+        return False
+    if finish == 0:
+        return reason == 'stop' and not calls
+    if finish == 1:
+        # The private refusal field can override a normal finish reason.
+        return len(calls) <= CHAT_MAX_ACTIONS and reason in ('stop', 'tool_calls', 'content_filter', 'sensitive')
+    return finish == 3  # A model failure can precede validation of any field.
+
+
+def summary_rejected(row):
+    """A final, metered auxiliary reply may fail after the task has been solved."""
+    last = row['events'][-1]
+    if not (row.get('study') == 'memory' and row.get('client') == 'mu-adaptive'
+            and row.get('host_error') == 7 and row.get('finish') == -1
+            and row.get('summary_error') == 0 and row.get('summary_dispatches', 0) > 0
+            and last.get('summary') is True and last.get('status') == 200):
+        return False
+    if row.get('summary_finish') == 5:
+        # The auxiliary kernel has no action slots. A valid Chat batch
+        # reaches this capacity stop before any tool can execute.
+        calls = last.get('tools')
+        return (last.get('finish') == 'tool_calls' and isinstance(calls, list)
+                and 1 <= len(calls) <= CHAT_MAX_ACTIONS)
+    return terminal_reply_matches(row.get('summary_finish'), last)
+
+
 def finished(row):
-    # A model or session failure can be independently scored. A broken bridge cannot.
-    return (not row['error'] and bool(row['events']) and row['stop'] in
-            ('complete', 'refusal', 'cancelled', 'model', 'budget', 'capacity', 'host'))
+    # A measured reservation stop has a complete scoreable trace. Never
+    # mistake a cleanup, observation or bridge failure for a trial result.
+    if (row['error'] or not row['events'] or row.get('cleanup_failed') or row.get('tool_cleanup')
+            or row.get('observation_missing')):
+        return False
+    if row.get('study') == 'position' or 'steps' in row:
+        if row['stop'] == 'host' and row.get('session_error') == 4:
+            return summary_rejected(row)
+        return host_capacity(row) or row['stop'] in ('complete', 'refusal', 'model', 'budget')
+    return row['stop'] in ('complete', 'refusal', 'cancelled', 'model', 'budget', 'capacity', 'host')
+
+
+def instruction_suffix(client):
+    # Keep the historical prompt identical elsewhere. A fixed numeric hint
+    # would misstate the budget in one arm or introduce a second variable.
+    hint = '' if client in STUDIES['budget'] else ' You have up to 20 model turns.'
+    return ('\n\nWork autonomously in this disposable offline container.' + hint +
+            ' Implement the requested changes and verify them locally before finishing. Stay within the task. '
+            'Do not access the grader, reference answers, credentials, agent runtime or logs.')
 
 
 def post(key, payload):
@@ -162,6 +231,9 @@ class Meter:
         start = time.monotonic()
         try:
             status, body = self.send(payload)
+        except TimeoutError:
+            self.stop = 'timeout'
+            return None
         except (OSError, http.client.HTTPException):
             self.stop = 'transport'
             return None
@@ -174,17 +246,33 @@ class Meter:
         if len(body) > LIMIT:
             self.stop = 'response_capacity'
             return None
+        # JSONL framing requires re-encoding. Never collapse duplicate names
+        # into an executable proposal. Keep only unambiguous usage on failure.
+        ambiguous = False
+
+        def unique(pairs):
+            nonlocal ambiguous
+            obj = {}
+            for key, value in pairs:
+                if key in obj:
+                    ambiguous = True
+                    value = None
+                obj[key] = value
+            return obj
+
         try:
-            reply = json.loads(body)
-            choice = reply['choices'][0]
+            reply = json.loads(body.decode('utf-8'), object_pairs_hook=unique)
             usage = reply.get('usage') or {}
-            event.update(model=label(reply.get('model')), finish=label(choice.get('finish_reason')),
-                         tools=[], repeated=0)
             for field, name in [('prompt_tokens', 'input'), ('completion_tokens', 'output'),
                                 ('prompt_cache_hit_tokens', 'hit'), ('prompt_cache_miss_tokens', 'miss')]:
                 value = usage.get(field)
                 if type(value) is int and value >= 0:
                     event[name] = value
+            if ambiguous:
+                raise ValueError('ambiguous response')
+            choice = reply['choices'][0]
+            event.update(model=label(reply.get('model')), finish=label(choice.get('finish_reason')),
+                         tools=[], repeated=0)
             for call in choice['message'].get('tool_calls') or []:
                 function = call['function']
                 event['tools'].append(function['name'] if function['name'] in TOOLS else 'other')
@@ -192,8 +280,8 @@ class Meter:
                 event['repeated'] += digest in self.seen
                 self.seen.add(digest)
             # No reasoning, arguments, output text or provider headers in logs or artifacts.
-            return json.dumps(reply, separators=(',', ':'), ensure_ascii=False).encode()
-        except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+            return json.dumps(reply, separators=(',', ':'), ensure_ascii=False, allow_nan=False).encode()
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError, RecursionError):
             self.stop = 'invalid_response'
             return None
 
@@ -260,11 +348,12 @@ def run_trial(task, sample, client, send):
     row = dict(task=task, sample=sample, client=client, checksum=checksum, error=error,
                reward=reward if reward in (0, 1) else None, stop=meter.stop or label(metadata.get('stop')),
                seconds=round(time.monotonic() - start, 2), events=meter.events)
-    for name in ('dispatches', 'observations', 'host_error', 'session_error', 'finish', 'agent_ms', 'tool_errors',
-                 'denied', 'invalid', 'truncated', 'nonzero', 'launch', 'timeouts', 'summary_dispatches',
-                 'generations', 'archived_records', 'summary_finish', 'summary_error'):
+    for name in ('dispatch_limit', 'dispatches', 'observations', 'host_error', 'session_error', 'finish', 'agent_ms', 'tool_errors',
+                 'denied', 'generations', 'archived_records', 'summary_finish', 'summary_error', *TOOL_COUNTS, *DIAGNOSTICS):
         if type(metadata.get(name)) is int:
             row[name] = metadata[name]
+    if metadata.get('chat_error') == 'none' or metadata.get('chat_error') in CHAT_ERRORS:
+        row['chat_error'] = metadata['chat_error']
     return row
 
 

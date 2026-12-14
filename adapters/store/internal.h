@@ -12,7 +12,8 @@ struct mu_store {
     int directory, active, failed, knowledge, recalling;
     char scope[PATH_MAX + 64];
     char *read_only;
-    size_t run, generation;
+    int (*is_reader)(mu_bytes_t);
+    size_t run, generation, blocked_request;
 };
 
 static inline int execute(mu_store_t *s, const char *sql)

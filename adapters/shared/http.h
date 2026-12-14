@@ -20,6 +20,14 @@ typedef struct {
     long timeout_ms; /**< Positive total timeout in milliseconds; connect is at most 10 seconds. */
     long status; /**< Last received HTTP status, or zero when unavailable. */
 } mu_http_state_t;
+/** Optional synchronous observation of a growing HTTP 200 response. The
+ * protocol owns the response buffer. Each notification publishes a strictly
+ * longer immutable prefix within that buffer, with no NUL implied. Transfer
+ * may still fail. Callbacks must not block, reenter or retain borrowed data. */
+typedef struct {
+    void (*received)(void *context, size_t bytes); /**< Total prefix bytes. */
+    void *context; /**< Borrowed by received during the transfer only. */
+} mu_http_receiver_t;
 /** Injected single-request transport used by protocol adapters.
  * All pointer arguments except context are required; context follows the implementation.
  * Input and output buffers must not overlap. No borrow survives return.
@@ -43,7 +51,7 @@ int mu_http_header_value(const char *value, size_t capacity);
 /** Perform one HTTPS POST with verified TLS, HTTP/1.1 and no redirects/retries.
  * curl_global_init must precede use. The trusted caller binds credentials to url;
  * this low-level function is not an endpoint authorization policy. All pointers
- * are required except headers when count is zero. State, response, size and
+ * are required except the optional receiver and, for count zero, headers. State, response, size and
  * status storage must be disjoint from each other and from borrowed inputs.
  * Headers (at most 8, each at most 32767 bytes) must not contain CR/LF. Copies
  * owned by this function are cleared; erasure of library/OS copies is not promised.
@@ -57,11 +65,13 @@ int mu_http_header_value(const char *value, size_t capacity);
  * @param[in] capacity Response buffer bytes; zero is invalid.
  * @param[out] size Received bytes, valid only on OK.
  * @param[out] status HTTP status, valid only on OK.
+ * @param[in] receiver Optional protocol observer. No non-200 body notifications.
  * @return Transfer result. Failure does not change size/status; state reports any attempt.
  */
 mu_http_result_t mu_http_post(mu_http_state_t *state, const char *url,
     const char *const *headers, size_t count, const char *body,
-    const mu_cancel_t *cancel, char *response, size_t capacity, size_t *size, long *status);
+    const mu_cancel_t *cancel, char *response, size_t capacity, size_t *size, long *status,
+    const mu_http_receiver_t *receiver);
 /** API-key storage limit including terminator for fixed-service key transports. */
 #define MU_HTTP_KEY_CAP 16384u
 /** POST with one API-key header and JSON content/accept headers.

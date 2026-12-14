@@ -11,6 +11,12 @@ typedef enum {
     MU_TUI_TOOLS_FULL, /**< Complete text fields; tool-side capture limits still apply. */
     MU_TUI_TOOLS_RAW /**< Complete original arguments/output, safely escaped. */
 } mu_tui_tool_view_t;
+/** The source determines whether a diff or a pointer to separate review is appropriate. */
+typedef enum {
+    MU_TUI_COMMITTED, /**< Full view compares stored previews of an applied change. */
+    MU_TUI_REVIEWING, /**< Proposal with complete arguments already in the separate review block. */
+    MU_TUI_DIAGNOSTIC /**< Uncommitted result, keep its fields separate. */
+} mu_tui_tool_source_t;
 /** Append an ACTION or OBSERVATION record. Compact names recognized actions
  * and summarizes normal outcomes. Full and raw include record identifiers.
  * Output capacity/used are wchar_t elements including space for NUL, as for
@@ -23,9 +29,12 @@ typedef enum {
  * Escaped-bytes strings are not decoded a second time. Allocation is bounded by
  * payload size; no state, I/O or borrows survive the call. Zero means failure;
  * the partial destination must not be displayed. Success is NUL-terminated.
- * reviewing is nonzero only for the proposal whose COMPLETE original arguments
- * are already in the separate review block. Point there instead of repeating
- * the argument payload. Never use this projection as authorization evidence. */
+ * A preview diff is local to one observation and may be incomplete. Never
+ * use this projection as authorization evidence. */
 int mu_tui_tool_present(wchar_t *out, size_t capacity, size_t *used,
-    const mu_record_t *record, mu_tui_tool_view_t mode, int reviewing);
+    const mu_record_t *record, mu_tui_tool_view_t mode, mu_tui_tool_source_t source);
+/** Append a user process report without model roles, IDs or folding.
+ * Use raw mode for original JSON. Same buffer and failure contract as above. */
+int mu_tui_shell_present(wchar_t *out, size_t capacity, size_t *used,
+    mu_bytes_t report, mu_tui_tool_view_t mode);
 #endif
