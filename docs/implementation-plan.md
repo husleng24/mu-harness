@@ -1812,3 +1812,48 @@ TUI 首次选型后即可提交，包括从默认标签切到其他服务首次�
 - 本地 Ubuntu 24.04 arm64 断网容器执行 `check_worker.py diagnostics` 和八组 `build-pair.sh` 的夹具。覆盖历史容量、非法参数、重复 ID、超批、长度、未知字段、步数和调度上限。测试结束后无残留容器。本轮未启动云端作业。
 - 在 `benchmarks/live` 运行 `python3 -B -m unittest discover`，真实时钟和模拟工作日高峰时钟各 51/51。用 `bash benchmarks/live/verify.sh` 从仓库根重建 10 张表并逐字节比较。首批单独生成最终位置表时按预期拒绝缺失的 36 个试次。合成补齐测试另验证原成绩不可覆盖。
 - 回退时一并恢复本地文件工具、检索、进程及 Chat 诊断契约与对应测试，旧纯文本错误仍可读。评测代码、实验编译选项和脱敏报告独立于产品。保留运行证据和已完成位置，禁用实验不会撤销用户文件修改或已发生的计费。
+
+## 41. 2026-12-14 补充验收
+
+### Ubuntu 22.04 x86_64 回归
+
+从 `fe6807f` 导出源码，以非特权用户在独立目录复测。GCC 11.4 Release 初次运行和完整复测均为 53/54。只有 `process` 失败。临时诊断版连续 12 次在 `check_pre_fork_error` 收到 `started=true`、退出码 0，测试目录内出现 `sub/must-not-run`。用 `nm -u` 和 `objdump -dr` 对照发现，Release 的 glibc 强化构建将目录遍历中的三参数调用转到 `__openat64_2`，测试只拦截了 `openat64`，模拟的目录错误没有发生。这与第 40 节的超时探针是两种不同的复现条件。
+
+为 `test_process` 同时链接两个拦截入口，共用原有目录错误注入。未注入时仍调用各自的真实函数。保留 EACCES、EMFILE、未启动、错误类型和故障已消费的全部断言。修复前后 Release 的 `mu` 逐字节一致，SHA-256 为 `cd15c06826b5f6bde7c445a3d5f88e5624635c9a9df8956afcbc6c1cc2b1b9b0`。回退只需一同撤回测试源码和链接选项，生产行为不变。
+
+采用第 39 节的 CMake 配置、`cmake --build BUILD --parallel 5` 和 `ctest --test-dir BUILD --no-tests=error --output-on-failure`。修复后 27 个配置共 642 次测试执行，无失败与跳过。另在 Release 上执行 `ctest --test-dir BUILD -R '^process$' --repeat until-fail:10 --output-on-failure`，10 次均通过。
+
+| 配置 | CTest 结果 |
+| --- | --- |
+| 七服务、Store、TUI，GCC Debug、Release、Clang 14 Debug、GCC ASan＋UBSan＋泄漏检查、独立 GCC TSan | 各 54/54 |
+| 去 Store、去 TUI、默认、仅内核、仅工具、仅 TUI、仅 Memory、仅 Store、仅认证且关闭 Host | 41/41、33/33、4/4、1/1、14/14、29/29、5/5、16/16、4/4 |
+| Codex 加 TUI、仅 Anthropic、Kimi／GLM／DeepSeek／豆包／Gemini 各自单独启用 | 40/40、19/19、后五项各 20/20 |
+| 日志头部 0、1024、2048 字节各自的 Debug 和 ASan＋UBSan，第 40 节的 11 项定向测试 | 六组各 11/11 |
+
+GCC 和 Clang 的 TSan 空程序在默认地址布局下均报 `unexpected memory mapping`。仅本次 GCC TSan 构建与测试进程树用 `setarch x86_64 -R` 启动，未修改系统参数、超时或断言。其余配置使用原环境。
+
+以开发基线 `7cfed4c` 和 [Linux 工作流](../.github/workflows/linux.yml)基线 `6ba1253` 为对照，各应用仓库原夹具补丁。三个版本的夹具逐字节一致。`python3 -B benchmarks/memory.py CONTROL CANDIDATE OUTPUT` 得到两组各 800 对观测，排除版本、耗时、峰值 RSS 和数据库大小后逐项一致。独立题目共五道。三个版本的 Window 在四道可答题上均只答对一道，未将结果一致计作答题全对。
+
+### 终端实测
+
+在隔离的 Xvfb 中用 xterm 372、XTest 按键和 X11 剪贴板操作 Release 离线 demo。中文输入和退格后屏幕显示“中文乙”。粘贴批准口令被拒，文件仍不存在。100×30 缩到 40×10，滚动后恢复，模拟逐键批准，文件内容 723 字节完全相同。Ctrl-C 中断已启动进程，诊断保留取消状态。另一次暂停 xterm 读取到本地 Shell 命令完成后再恢复，可见实际输出，未派发模型任务。两次退出码均为 0，`stty -g` 前后一致，父 Shell 能接收输入。这是自动化测试，未测量人工审批时间。
+
+`python3 -B tests/tui_tmux.py /absolute/path/to/mu evidence.json` 使用两个批次、独立 socket、原 8 秒退出时限。对照程序不链接 mu，创建并回收两个空线程后读取换行退出。[逐次记录](../benchmarks/tmux-ubuntu-22.04.csv)保留父子 PID、pane 状态、退出码和回收结果。下表要求退出码为 0 且进程已回收。3.2a 失败样本均已关 pane，父进程仍为 tmux，内核状态为 Z，原始退出值 0，未取得 pane 退出码。3.3a 在本机的成功不消除第 39 节其他环境的失败。
+
+| tmux | Debug | ASan＋UBSan | 线程对照 |
+| --- | --- | --- | --- |
+| Ubuntu 3.2a-4ubuntu0.2 | 7/20 | 2/6 | 16/20 |
+| 3.3a 原始发行源码 | 20/20 | 6/6 | 20/20 |
+| 3.5a 原始发行源码 | 20/20 | 6/6 | 20/20 |
+
+上述 Debug、ASan＋UBSan 和线程对照程序的 SHA-256 前 16 位分别为 `d94d6f89f5535208`、`b83a464ec27b0342`、`113dae25300b3c4b`。tmux 三个版本依次为 `6684c9b0bd4af084`、`e6efd5c020446314`、`99afb5b7e6d6e277`。3.2a 在本环境的退出回收未通过。独立对照也能复现，具体根因尚未确定。
+
+### 真实对照的恢复与核账
+
+从 GitHub Actions 重新下载输出上限与日志位置首批的 16 份工件，逐份核对摘要、执行文件哈希、题目校验和、运行日志和仓库归档。114 个试次、1,739 次请求一致。仓库内 545 条原始记录与剩余 96 个位置没有交集。日志位置首批单独出表按预期拒绝缺失的 36 条，原有十张表可用 `bash benchmarks/live/verify.sh` 逐字节重建。
+
+按新授权保留日志位置 36 个试次最多 720 次请求、检索 60 个试次最多 1,200 次请求。分别基于 `70dfe7f`、`53005aa` 准备一次性分支。旧版本的计量单测在工作日高峰各复现一次第 40 节所述错误，改用开发分支已有的合成时钟。工作流在发起请求前核对首批云端二进制哈希。真实请求时间、执行器、题目、调度、权限、预算和评分器不变。`python3 -B -m unittest discover` 在开发版和两个导出版本分别通过 51/51、47/47、46/46。
+
+在本机独立导出日志位置首批 `49c73d0` 与恢复版 `16bca03`，用 `bash benchmarks/harbor/build-worker.sh` 构建默认版及头部 2,048、0、1,024 字节三档。四对二进制逐字节一致。检索底版 `53005aa` 和待用导出版的默认 worker 也与本地对照逐字节一致。本机没有 Docker，本轮未在本机运行容器夹具。云端哈希须在对应的托管运行机上检查。
+
+北京时间 12:00 提交一次性分支 `bench/tb2-position-03`。[计划作业](https://github.com/husleng24/mu-harness/actions/runs/49209198596/job/151384657199)仍在分配运行机前被计费限制拒绝，步骤为 0，试次作业跳过，工件为 0。新增真实试次和请求均为 0。检索分支未推送。详见[实验记录](../benchmarks/live/experiments.md#12-命令日志保留位置)。保留原清单和已评分的 114 个试次，未发布部分排名或改变生产默认值。

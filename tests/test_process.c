@@ -20,17 +20,30 @@
 static int fail_close_range, fail_wait;
 static int pipe_unavailable, fail_pipe, fail_fd = -1;
 static int directory_errno;
+static int fail_directory_open(int flags)
+{
+    CHECK(!(flags & O_CREAT) && (flags & O_TMPFILE) != O_TMPFILE);
+    if (!directory_errno || !(flags & O_DIRECTORY)) return 0;
+    errno = directory_errno;
+    directory_errno = 0;
+    return 1;
+}
 int __real_openat64(int fd, const char *path, int flags, ...);
 int __wrap_openat64(int fd, const char *path, int flags, ...)
 {
-    CHECK(!(flags & O_CREAT) && (flags & O_TMPFILE) != O_TMPFILE);
-    if (directory_errno && (flags & O_DIRECTORY)) {
-        errno = directory_errno;
-        directory_errno = 0;
-        return -1;
-    }
+    if (fail_directory_open(flags)) return -1;
     return __real_openat64(fd, path, flags);
 }
+#ifdef __GLIBC__
+/* With runtime flags, fortified glibc can route a three-argument openat
+ * through its checked entry point. Keep that check on the success path. */
+int __real___openat64_2(int fd, const char *path, int flags);
+int __wrap___openat64_2(int fd, const char *path, int flags)
+{
+    if (fail_directory_open(flags)) return -1;
+    return __real___openat64_2(fd, path, flags);
+}
+#endif
 int __real_pipe2(int pair[2], int flags);
 int __real_close(int fd);
 int __wrap_pipe2(int pair[2], int flags)

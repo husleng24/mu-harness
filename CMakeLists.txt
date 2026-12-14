@@ -325,7 +325,7 @@ if(MU_BUILD_TESTS)
         add_executable(test_process tests/test_process.c)
         target_link_libraries(test_process PRIVATE mu_tools)
         target_link_options(test_process PRIVATE -Wl,--wrap=syscall -Wl,--wrap=waitpid -Wl,--wrap=pipe2
-                            -Wl,--wrap=openat64 -Wl,--wrap=close)
+                            -Wl,--wrap=openat64 -Wl,--wrap=__openat64_2 -Wl,--wrap=close)
         add_test(NAME process COMMAND test_process)
         set_tests_properties(process PROPERTIES TIMEOUT 20)
         add_executable(test_approval tests/test_approval.c)
