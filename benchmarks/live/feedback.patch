@@ -1,0 +1,140 @@
+--- a/tests/test_tool_loop.c
++++ b/tests/test_tool_loop.c
+@@ -1020,3 +1020,3 @@
+     } else if (f->phase == 1 && last->data.observation.status == MU_ACTION_ERROR &&
+-               name_is(last->data.observation.output, "invalid tool or arguments")) {
++               name_is(last->data.observation.output, "write_file rejected before execution. Use a workspace-relative path like src/main.c without a leading /.")) {
+         action(f, 0, "write_file", "{\"path\":\"note\",\"content\":\"new\",\"overwrite\":false}");
+--- a/tests/test_host.c
++++ b/tests/test_host.c
+@@ -190,2 +190,36 @@
+
++static mu_bytes_t bad_diagnostic(int reason)
++{
++    CHECK(reason == 1);
++    return (mu_bytes_t){NULL, 1};
++}
++
++static mu_bytes_t bounded_diagnostic(int reason)
++{
++    static const unsigned char text[] = "invalid fixture";
++    CHECK(reason == 1);
++    return (mu_bytes_t){text, sizeof(text) - 1};
++}
++
++static void test_validation_diagnostic(void)
++{
++    scenario_t s;
++    int i;
++    for (i = 0; i < 3; ++i) {
++        initialize(&s, 7);
++        s.fixture.invalid_arguments = 1;
++        s.tools.validation_error = i == 0 ? bad_diagnostic : bounded_diagnostic;
++        s.tools.max_output_bytes = i == 1 ? 14u : 15u;
++        run(&s);
++        CHECK(s.fixture.tool_stats.validated == 1 && s.fixture.tool_stats.executed == 0);
++        if (i == 2) {
++            mu_bytes_t output = s.records[3].data.observation.output;
++            finish(&s, MU_COMPLETED);
++            CHECK(output.size == 15 && !memcmp(output.data, "invalid fixture", 15));
++        } else {
++            CHECK(s.result.error == MU_HOST_ADAPTER && !s.result.tool_executed);
++        }
++    }
++}
++
+ static void test_authorization_and_validation(void)
+@@ -220,2 +254,3 @@
+     initialize(&scenario, 7);
++    scenario.tools.validation_error = bad_diagnostic;
+     scenario.fixture.unknown_tool = 1;
+@@ -1256,2 +1291,3 @@
+     test_authorization_and_validation();
++    test_validation_diagnostic();
+     test_reservation_failures();
+--- a/include/mu_adapter.h
++++ b/include/mu_adapter.h
+@@ -212,5 +212,5 @@
+
+-/** Tool lifecycle, validation and execution; every callback is required.
++/** Tool lifecycle, validation and execution. Only validation_error is optional.
+  * Zero-initialize before assigning fields individually. Consumers built
+- * against the earlier layout must recompile for the trailing hidden_count.
++ * against the earlier layout must recompile for the new trailing callback.
+  * The descriptor and caller-owned metadata stay unchanged throughout the run.
+@@ -272,2 +272,8 @@
+     size_t hidden_count;
++    /** Optional pure lookup for a nonzero validate result on a registered tool.
++     * @param[in] reason Adapter-defined validation code. No input is borrowed.
++     * @return Static, model-visible text within max_output_bytes, or an empty
++     * span for the Host default. Invalid spans fail before authorization.
++     */
++    mu_bytes_t (*validation_error)(int reason);
+ } mu_tool_adapter_t;
+--- a/app/host.c
++++ b/app/host.c
+@@ -473,2 +473,3 @@
+     size_t bytes = tools->max_output_bytes;
++    int reason = 0;
+
+@@ -479,4 +480,11 @@
+     if (!reserve_request(host, 1, bytes)) return;
+-    if (!registered(tools, action->name) || tools->validate(host->tool_state, action) != 0) {
+-        output.output = (mu_bytes_t){ invalid, sizeof(invalid) - 1 };
++    if (!registered(tools, action->name) || (reason = tools->validate(host->tool_state, action)) != 0) {
++        if (reason && tools->validation_error) {
++            output.output = tools->validation_error(reason);
++            if (!span_valid(output.output) || output.output.size > tools->max_output_bytes) {
++                fail(out, MU_HOST_ADAPTER, MU_OK);
++                return;
++            }
++        }
++        if (!output.output.size) output.output = (mu_bytes_t){invalid, sizeof(invalid) - 1};
+     } else {
+--- a/adapters/tools/local_internal.h
++++ b/adapters/tools/local_internal.h
+@@ -17,2 +17,4 @@
+ int mu_files_close(mu_files_t *files);
++/* Other validators return 1 for ordinary rejection. */
++enum { MU_LOCAL_ABSOLUTE_WRITE = 2 };
+ int mu_files_validate(const mu_action_t *action, mu_local_operation_t operation);
+--- a/adapters/tools/file_ops.c
++++ b/adapters/tools/file_ops.c
+@@ -306,8 +306,10 @@
+     range_t range;
+-    int valid;
++    int reason;
+     if (operation == MU_LOCAL_READ) return parse(action, &range) ? 0 : 1;
+     if (operation == MU_LOCAL_FIND || operation == MU_LOCAL_SEARCH) return mu_discovery_validate(operation, action);
+-    valid = mutation_parse(action, operation, &m);
++    reason = mutation_parse(action, operation, &m) ? 0 : 1;
++    if (reason && operation == MU_LOCAL_WRITE && m.path && m.path[0] == '/')
++        reason = MU_LOCAL_ABSOLUTE_WRITE;
+     mu_json_close(&m.json);
+-    return valid ? 0 : 1;
++    return reason;
+ }
+--- a/adapters/tools/local_tools.c
++++ b/adapters/tools/local_tools.c
+@@ -110,2 +110,9 @@
+ }
++static mu_bytes_t validation_error(int reason)
++{
++    static const unsigned char text[] =
++        "write_file rejected before execution. Use a workspace-relative path like src/main.c without a leading /.";
++    if (reason == MU_LOCAL_ABSOLUTE_WRITE) return (mu_bytes_t){text, sizeof(text) - 1};
++    return (mu_bytes_t){NULL, 0};
++}
+ static int execute(void *state, const mu_request_t *request, const mu_cancel_t *cancel, mu_tool_output_t *output)
+@@ -145,3 +152,4 @@
+         .tool_count = MU_LOCAL_PROCESS + 1, .max_output_bytes = MU_LOCAL_OUTPUT_CAP,
+-        .open = open_all, .validate = validate, .execute = execute, .close = close_collection };
++        .open = open_all, .validate = validate, .execute = execute, .close = close_collection,
++        .validation_error = validation_error };
+     return adapter;
+@@ -152,3 +160,4 @@
+         .max_output_bytes = MU_LOCAL_OUTPUT_CAP, .open = open_selection,
+-        .validate = validate, .execute = execute, .close = close_collection };
++        .validate = validate, .execute = execute, .close = close_collection,
++        .validation_error = scope.write ? validation_error : NULL };
+     mu_local_scope_t registered = scope;
