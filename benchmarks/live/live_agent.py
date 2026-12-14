@@ -30,7 +30,11 @@ class Live(BaseAgent):
         return os.environ['BENCH_CLIENT']
 
     def version(self):
-        return {'pi': '1.10.0', 'minimal': '1', 'mu': '27c4ad7'}.get(self.name(), '1')
+        return {'pi': '1.10.0', 'minimal': '1', 'mu': '27c4ad7', 'mu-original': '09759eb',
+                'mu-current': 'db2cbc0', 'mu-guided': 'db2cbc0-progress',
+                'mu-read-control': 'db2cbc0', 'mu-read-path': 'db2cbc0-read-path',
+                'mu-read-range': 'db2cbc0-read-range', 'mu-files': 'db2cbc0-files',
+                'mu-path': 'db2cbc0-path', 'mu-feedback': 'db2cbc0-feedback'}.get(self.name(), '1')
 
     async def setup(self, environment):
         task, = Path('tasks').glob('*/task.toml')
