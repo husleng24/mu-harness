@@ -2,7 +2,7 @@
 import json
 import os
 
-from runner import AGENTS, run_trial
+from runner import AGENTS, STUDIES, run_trial
 
 
 def synthetic(payload):
@@ -21,16 +21,24 @@ def synthetic(payload):
     else:
         raise ValueError('unexpected tool feedback')
     choice = dict(index=0, message=message, finish_reason='stop' if results else 'tool_calls')
-    return 200, json.dumps(dict(id='fixture', created=1, model='deepseek-flash',
+    usage = dict(prompt_tokens=10, completion_tokens=5, total_tokens=15,
+                 prompt_cache_hit_tokens=0, prompt_cache_miss_tokens=10)
+    return 200, json.dumps(dict(id='fixture', created=1, model='deepseek-flash', usage=usage,
                                 object='chat.completion', choices=[choice])).encode()
 
 
 if __name__ == '__main__':
-    if 'BENCH_MODEL_API_KEY' in os.environ:
+    if 'BENCH_MODEL_API_KEY' in os.environ or not __debug__:
         raise SystemExit('Preflight must be credential-free.')
-    for client in AGENTS:
+    stage = os.environ.get('STAGE')
+    measured = stage in ('progress', 'path')
+    for client in STUDIES[stage] if measured else AGENTS:
         row = run_trial('cancel-async-tasks', 0, client, synthetic)
         print(json.dumps(row), flush=True)
         if (row['reward'] != 0 or row['error'] or row['stop'] != 'complete' or len(row['events']) != 2
                 or row['events'][-1]['reasoning_replays'] != 1 or row['events'][-1]['observations'] != 1):
             raise SystemExit('Do not start inference: preflight failed.')
+        if measured:
+            from report import trial
+            # The credential-free replies have synthetic usage, independent of the run date.
+            trial(dict(row, study=stage, events=[dict(e, utc=1797091200) for e in row['events']]))

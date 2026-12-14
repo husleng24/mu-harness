@@ -999,6 +999,37 @@ static int reconcile_lot(void *state, const mu_model_input_t *input, const mu_to
     return 0;
 }
 
+/* Even an absolute name inside the workspace fails validation. Only this
+ * fixture knows the intended relative name. A new proposal must still pass
+ * authorization and cannot replace an existing file with overwrite=false. */
+static int propose_relative_write(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools,
+    size_t count, const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
+{
+    fixture_t *f = state;
+    const mu_record_t *last = observation(input->context, 0);
+    (void)cancel;
+    CHECK(count > 1 && name_is(tools[1].name, "write_file"));
+    begin_decision(f, request, out);
+    if (!last) {
+        CHECK(input->context->count == 1 && input->context->records[0].kind == MU_RECORD_USER);
+        const mu_bytes_t args = input->context->records[0].data.user;
+        CHECK(args.size < sizeof(f->arguments[0]));
+        memcpy(f->arguments[0], args.data, args.size);
+        f->arguments[0][args.size] = 0;
+        action(f, 0, "write_file", f->arguments[0]);
+    } else if (f->phase == 1 && last->data.observation.status == MU_ACTION_ERROR &&
+               name_is(last->data.observation.output, "invalid tool or arguments")) {
+        action(f, 0, "write_file", "{\"path\":\"note\",\"content\":\"new\",\"overwrite\":false}");
+    } else {
+        int changed = applied(last);
+        out->decision.kind = changed ? MU_DECISION_COMPLETE : MU_DECISION_REFUSE;
+        out->text = bytes(changed ? "CREATED" : "NOT CREATED");
+        return 0;
+    }
+    out->decision = (mu_decision_t){MU_DECISION_ACTIONS, f->actions, 1};
+    return 0;
+}
+
 static int repair_sources(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools, size_t tool_count,
     const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
 {
@@ -1086,6 +1117,20 @@ static void independent_tasks(int route)
     size_t i;
     CHECK(here >= 0 && mkdtemp(root) && !chdir(root) && !mkdir("work", 0700));
     CHECK(!chdir("work") && getcwd(workspace, sizeof(workspace)));
+    {
+        char absolute[256];
+        int n = snprintf(absolute, sizeof(absolute), "{\"path\":\"%s/note\",\"content\":\"new\",\"overwrite\":false}", workspace);
+        CHECK(n > 0 && (size_t)n < sizeof(absolute));
+        exercise(workspace, route, (mu_local_scope_t){.write = 1}, propose_relative_write,
+                 (expectation_t){absolute, "CREATED", MU_COMPLETED, 0, 1, 0, NULL});
+        equal_file("note", "new");
+        CHECK(!unlink("note"));
+        save("note", "user");
+        exercise(workspace, route, (mu_local_scope_t){.write = 1}, propose_relative_write,
+                 (expectation_t){absolute, "NOT CREATED", MU_REFUSED, 0, 1, 0, NULL});
+        equal_file("note", "user");
+        CHECK(!unlink("note"));
+    }
     save("order", "lot-41 ordered=6\nlot-42 ordered=12");
     for (i = 0; i < sizeof(receipts) / sizeof(*receipts); ++i) {
         save("receipt", receipts[i]);

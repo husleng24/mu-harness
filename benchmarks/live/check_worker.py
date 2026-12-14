@@ -54,6 +54,9 @@ def replay(client, requests, replies):
     for request in requests:
         assert meter.request(request) is not None
     assert next(responses, None) is None
+    # Fixture usage has no billable time. Keep synthetic pricing independent of the test clock.
+    for event in meter.events:
+        event['utc'] = 1797091200
     return meter.events
 
 
@@ -160,6 +163,104 @@ def check_feedback():
     assert metrics['first_replacement'] == 1 and metrics['last_replacement'] == 3
     assert metrics['rerun_after'] == metrics['rerun_ok'] == 1
     print('Published read failures, replacements and repeated command OK')
+
+
+def check_path():
+    """Check one schema change or one rejection message against the same transcript."""
+    from report import trial
+    from runner import STUDIES, TASKS, mu_stop, worker_command
+    task = next(iter(TASKS))
+    note = dict(path='note', content='private-value', overwrite=False)
+    invalid = [('write_file', dict(note, path=p)) for p in ('/tmp/note', './note', '../note', 'dir//note')]
+    replies = [batch(0, *invalid), batch(1, ('write_file', note)),
+               batch(2, ('write_file', dict(note, content='replacement'))),
+               batch(3, ('read_file', dict(path='note', offset=0, length=24))),
+               dict(role='assistant', content='done')]
+    control = None
+    for client in STUDIES['path']:
+        binary, flags = worker_command(client)
+        assert not flags
+        *requests, row = exercise('build/' + binary, replies)
+        events = replay(client, requests, replies)
+        row.update(client=client, task=task, checksum=TASKS[task], study='path', sample=1, seconds=1,
+                   agent_ms=1000, stop=mu_stop(row), events=events, error=None, reward=0)
+        assert 'private-' not in json.dumps(row)
+        assert row['outcomes'] == ['invalid'] * 4 + ['replaced', 'error', 'ok']
+        assert row['validated'] == row['authorized'] == row['executed'] == 3
+        record = trial(row)
+        assert record['write_observations'] == 6 and record['invalid_write_other'] == 3
+        assert record['first_write_absolute'] == record['write_next_turn'] == 1
+        assert record['write_replacements'] == 1 and record['reward'] == 0
+        results = [json.loads(m['content']) for m in requests[-1]['messages'] if m['role'] == 'tool']
+        assert len(results) == 7 and json.loads(results[5]['output'])['error'] == 'already_exists'
+        assert json.loads(results[6]['output'])['content'] == note['content']
+        assert len(requests) == 5
+        assert all(r == dict(status='error', output='invalid tool or arguments') for r in results[1:4])
+        for turn, packet in enumerate(requests):
+            if client == 'mu-feedback' and turn:
+                # The same observation recurs in every full history after rejection.
+                first = next(m for m in packet['messages'] if m['role'] == 'tool')
+                assert first['tool_call_id'] == 'call_0_0'
+                assert json.loads(first['content']) == dict(status='error', output=(
+                    'write_file rejected before execution. Use a workspace-relative path like src/main.c '
+                    'without a leading /.'))
+                first['content'] = next(m['content'] for m in control[turn]['messages'] if m['role'] == 'tool')
+            write = packet['tools'][1]['function']
+            assert write['name'] == 'write_file'
+            path = write['parameters']['properties']['path']
+            if client == 'mu-path':
+                description = path.pop('description')
+                assert 'workspace-relative' in description and 'src/main.c' in description
+            assert path == {'type': 'string'}
+        if control is None:
+            control = requests
+        else:
+            assert requests == control
+        print(client, 'five paired requests OK, request bytes', [e['request_bytes'] for e in events])
+
+
+def check_progress():
+    """The guided worker may change one part of the system message, never tool behavior."""
+    from report import trial
+    from runner import PROGRESS_PAIR, TASKS, mu_stop, worker_command
+    task = next(iter(TASKS))
+    invalid = ('write_file', dict(path='note', content='private-value'))
+    write = ('write_file', dict(invalid[1], overwrite=False))
+    test = ('run_process', dict(cwd='.', argv=['grep', '-q', 'done', 'note']))
+    replies = [batch(0, invalid), batch(1, write), batch(2, test),
+               batch(3, ('edit_file', dict(path='note', old_text='private-value', new_text='done'))),
+               batch(4, test), dict(role='assistant', content='done')]
+    control = None
+    for client in (*PROGRESS_PAIR, 'mu-original'):
+        binary, flags = worker_command(client)
+        assert not flags
+        *requests, row = exercise('build/' + binary, replies)
+        events = replay(client, requests, replies)
+        row.update(client=client, task=task, checksum=TASKS[task], study='progress', sample=1,
+                   seconds=1, agent_ms=1000, stop=mu_stop(row), events=events, error=None, reward=0)
+        assert len(requests) == 6 and row['stop'] == 'complete' and row['observations'] == 5
+        assert row['tool_errors'] == 2 and row['denied'] == 0
+        assert 'private-' not in json.dumps(row)
+        record = trial(row)
+        if client == 'mu-original':
+            assert 'steps' not in record and 'replacements' not in record
+            continue
+        assert row['outcomes'] == ['invalid', 'replaced', 'exit_nonzero', 'replaced', 'ok']
+        assert record['invalid_write_missing_overwrite'] == 1
+        assert record['first_replacement'] == 2 and record['last_replacement'] == 4
+        assert record['rerun_ok'] == 1 and record['reward'] == 0
+        if control is None:
+            control = requests
+            continue
+        for packet in requests:
+            message = packet['messages'][0]
+            assert message['role'] == 'system'
+            text = message['content']
+            start = text.index('For implementation tasks,')
+            end = text.index('A mu_context_projection', start)
+            message['content'] = text[:start] + text[end:]
+        assert requests == control
+    print('Original worker and six paired requests with real edits and checks OK')
 
 
 def check_output():
@@ -272,7 +373,11 @@ if __name__ == '__main__':
     control = check(Path('build/mu-worker'), 'run_process')
     if sys.argv[1] in ('output', 'position', 'search'):
         check_feedback()
-    if sys.argv[1] == 'output':
+    if sys.argv[1] == 'path':
+        check_path()
+    elif sys.argv[1] == 'progress':
+        check_progress()
+    elif sys.argv[1] == 'output':
         check_output()
     elif sys.argv[1] == 'search':
         check_search()

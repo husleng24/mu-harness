@@ -26,12 +26,17 @@ TASKS = {
     'sqlite-db-truncate': '149c8061043d593a987eea4a61d9d24a772957a7ddee70414574b70dafbe4b30',
 }
 AGENTS = ('mu', 'pi', 'minimal')
+PROGRESS_PAIR = ('mu-current', 'mu-guided')
+REFERENCES = ('mu-original', 'pi')
 STUDIES = {'command': ('mu', 'mu-bash'), 'capture': ('mu-2k', 'mu-16k', 'mu-64k'),
+           'progress': PROGRESS_PAIR + REFERENCES,
+           'path': ('mu-current', 'mu-path', 'mu-feedback'),
            'output': ('mu-output-16384', 'mu-output-32768'),
            'search': ('mu-search-off', 'mu-search-on'),
            'position': ('mu-head-2048', 'mu-head-0', 'mu-head-1024'),
            'prompt': ('mu', 'mu-short'), 'budget': ('mu-20', 'mu-40'), 'memory': ('mu-keep', 'mu-adaptive')}
-MEASURED_STUDIES = ('output', 'position', 'search')
+WRITE_CLIENTS = frozenset(PROGRESS_PAIR + STUDIES['path'])
+MEASURED_STUDIES = ('output', 'position', 'search', 'progress', 'path')
 MEASURED_CLIENTS = {client for study in MEASURED_STUDIES for client in STUDIES[study]}
 TOOLS = {'read_file', 'edit_file', 'write_file', 'run_process', 'find_paths', 'search_text',
          'bash', 'read', 'edit', 'write'}
@@ -101,7 +106,7 @@ def worker_command(client):
         return 'mu-memory', [client]
     if client in STUDIES['search']:
         return 'mu-worker', ['--search'] if client == 'mu-search-on' else []
-    if client == 'mu' or client in STUDIES['output']:
+    if client in ('mu', 'mu-current') or client in STUDIES['output']:
         return 'mu-worker', []
     return client, []
 
@@ -235,6 +240,34 @@ def label(value):
     return value if isinstance(value, str) and re.fullmatch(r'[a-zA-Z0-9_.:/-]{1,96}', value) else None
 
 
+WRITE_SHAPES = ('unparsed', 'fields', 'missing_overwrite', 'overwrite_type', 'absolute_path', 'other')
+
+
+def write_shape(raw):
+    """Describe one observable property. Only the Host knows whether a call was accepted."""
+    def unique(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError('duplicate key')
+        return obj
+
+    if not isinstance(raw, str):
+        return 'unparsed'
+    try:
+        args = json.loads(raw, object_pairs_hook=unique)
+    except (ValueError, RecursionError):
+        return 'unparsed'
+    if not isinstance(args, dict) or not all(isinstance(args.get(k), str) for k in ('path', 'content')):
+        return 'fields'
+    if 'overwrite' not in args:
+        return 'missing_overwrite'
+    if type(args['overwrite']) is not bool:
+        return 'overwrite_type'
+    if len(args) != 3:
+        return 'fields'
+    return 'absolute_path' if args['path'].startswith('/') else 'other'
+
+
 def proposal(call):
     """Measure an untrusted proposal without modifying the packet Chat will judge."""
     function = call.get('function') if isinstance(call, dict) else None
@@ -360,6 +393,8 @@ class Meter:
             for call in (calls if isinstance(calls, list) else []):
                 name, digest = proposal(call)
                 event['tools'].append(name)
+                if name == 'write_file' and self.client in WRITE_CLIENTS:
+                    event.setdefault('write_shapes', []).append(write_shape(call['function'].get('arguments')))
                 event['repeated'] += digest in self.seen
                 # Only a trial-local ordinal leaves the meter. The digest
                 # and arguments never appear in the artifact.
@@ -439,7 +474,7 @@ def run_trial(task, sample, client, send):
             row[name] = metadata[name]
     # On a provider stop the bridge closes before a worker can publish
     # terminal diagnostics. Preserve that interruption for the inventory.
-    if client.startswith('mu') and (not meter.stop or 'outcomes' in metadata):
+    if client.startswith('mu') and client != 'mu-original' and (not meter.stop or 'outcomes' in metadata):
         outcomes = metadata.get('outcomes')
         if (not isinstance(outcomes, list) or len(outcomes) > 64 or len(outcomes) != row.get('observations')
                 or any(not isinstance(t, str) or t not in OUTCOMES for t in outcomes)):
