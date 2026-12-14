@@ -13,6 +13,7 @@ import report
 import runner
 
 
+@patch('runner.time.time', new=lambda: 1797091200)  # Frozen off-peak fixture, independent of the CI clock.
 class TestMeter(unittest.TestCase):
     def test_discovery_requires_the_selected_arm_and_both_declarations(self):
         for client, extra in [('mu-search-off', []), ('mu-search-on', ['find_paths', 'search_text']),
