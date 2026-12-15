@@ -8,7 +8,7 @@
 #include "tools/local_tools.h"
 #include "shared/json.h"
 #include "check.h"
-#include "context.h"
+#include "task.h"
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -386,10 +386,11 @@ static void run(fixture_t *f, const char *workspace, size_t steps, size_t action
     mu_local_selection_t local = {.config = {workspace, 2000}};
     mu_tool_adapter_t tools = mu_local_select(&local, f->scope);
     mu_host_config_t config = {
-        .kernel = {steps, actions, 65536}, .cancel = {cancelled, f},
+        .kernel = {steps, actions, MU_TASK_ACTION_BYTES}, .cancel = {cancelled, f},
         .authorize = authorize, .authorization_context = f
     };
     mu_host_storage_t storage = { r->kernel, sizeof(r->kernel), r->records, 128, r->bytes, byte_capacity };
+    CHECK(adapter.max_bytes <= MU_TASK_ACTION_BYTES && tools.max_output_bytes <= MU_LOCAL_OUTPUT_CAP);
     if (f->observe_public) { config.observe = observe_public; config.observer_context = f; }
     CHECK(mu_host_run(&config, &adapter, &tools, &storage, bytes(f->task != NULL ? f->task : "Read f and add one"), &r->result) == MU_OK);
     CHECK(r->result.unclosed_model == NULL && r->result.unclosed_tool == NULL);
