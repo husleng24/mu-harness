@@ -9,6 +9,8 @@
 #include "shared/json.h"
 #include "check.h"
 #include "context.h"
+#include "png_fixture.h"
+#include "shared/image_limits.h"
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -39,7 +41,7 @@ typedef struct {
     long status;
     mu_http_result_t io;
     const char *wire, *schema, *effort, *task, *expected_output;
-    int session, steering;
+    int session, steering, image, pressure;
     char *previous_body;
     mu_codex_config_t codex;
     mu_anthropic_config_t claude;
@@ -273,6 +275,8 @@ static mu_http_result_t session_post(void *context, const char *body, const mu_c
     char *response, size_t capacity, size_t *size, long *status)
 {
     fixture_t *f = context;
+    const char *image = strstr(body, encoded_png);
+    CHECK(f->image ? image && !strstr(image + 1, encoded_png) : !image);
     if (f->posts < 2) {
         mu_http_result_t rc = post(context, body, cancel, response, capacity, size, status);
         if (f->posts == 2) { f->previous_body = strdup(body); CHECK(f->previous_body != NULL); }
@@ -313,9 +317,32 @@ static mu_http_result_t session_post(void *context, const char *body, const mu_c
         mu_json_close(&old); mu_json_close(&current); return MU_HTTP_OK;
     }
 }
+static mu_http_result_t large_post(void *context, const char *body, const mu_cancel_t *cancel,
+    char *response, size_t capacity, size_t *size, long *status)
+{
+    fixture_t *f = context;
+    size_t count = 0, n = strlen(body);
+    const char *next = body;
+    (void)cancel;
+    while ((next = strstr(next, "iVBORw0KGgo")) != NULL) { ++count; ++next; }
+    ++f->posts;
+    CHECK(count == (f->posts > MU_IMAGE_COUNT ? MU_IMAGE_COUNT : f->posts));
+    CHECK(n > count * (4 * ((MU_IMAGE_BYTES + 2) / 3)) && strstr(body, "question"));
+    *size = strlen(f->wire);
+    CHECK(*size < capacity); memcpy(response, f->wire, *size);
+    if (!f->anthropic && !f->chat && !f->gemini) {
+        char *id;
+        response[*size] = 0;
+        id = strstr(response, "\"id\":\"m\"");
+        CHECK(id != NULL);
+        id[6] = (char)('a' + f->posts);
+    }
+    *status = 200;
+    return MU_HTTP_OK;
+}
 static mu_model_adapter_t model(fixture_t *f)
 {
-    mu_http_post_fn transport = f->session ? session_post : post;
+    mu_http_post_fn transport = f->pressure ? large_post : f->session ? session_post : post;
 #ifdef MU_WITH_CHAT
     if (f->chat) {
         f->chat_config = (mu_chat_config_t){ "test-model", "policy", 4096, f, transport, f->effort };
@@ -476,7 +503,7 @@ static mu_bytes_t add_two(void *context, size_t request_id)
     CHECK(f->posts == 1 && f->authorizations == 1 && request_id == 3);
     return bytes("加二");
 }
-static void steering_contract(int protocol, const char *workspace, run_t *r)
+static void steering_contract(int protocol, const char *workspace, run_t *r, int image)
 {
     fixture_t f = fixture(protocol);
     mu_model_adapter_t adapter;
@@ -485,10 +512,14 @@ static void steering_contract(int protocol, const char *workspace, run_t *r)
     mu_host_storage_t storage = {r->kernel, sizeof(r->kernel), r->records, 128, r->bytes, sizeof(r->bytes)};
     mu_host_config_t config = {.kernel = {3, 8, 65536}, .authorize = authorize, .authorization_context = &f,
         .steer = add_two, .steering_context = &f};
+    if (image) config.user_attachment = (mu_bytes_t){png, sizeof(png)};
+    f.image = image;
     f.session = f.steering = 1; adapter = model(&f);
     CHECK(mu_host_session_init(&session, &adapter, &storage) == MU_OK);
     CHECK(mu_host_session_run(&session, &config, &tools, bytes("task"), &r->result) == MU_OK);
     CHECK(r->result.has_finish && r->result.finish == MU_COMPLETED && r->result.context.count == 6 && f.posts == 2);
+    CHECK(r->records[0].data.user.size == 4 && !memcmp(r->records[0].data.user.data, "task", 4));
+    config.user_attachment = (mu_bytes_t){0};
     CHECK(r->records[4].kind == MU_RECORD_STEERING && r->records[4].request_id == 3 && r->records[4].run_id == 1);
     CHECK(r->records[5].data.decision.text.size == 2 && !memcmp(r->records[5].data.decision.text.data, "11", 2));
     CHECK(mu_host_session_run(&session, &config, &tools, bytes("use previous observation again"), &r->result) == MU_OK);
@@ -497,18 +528,43 @@ static void steering_contract(int protocol, const char *workspace, run_t *r)
     CHECK(r->records[7].data.decision.text.size == 2 && !memcmp(r->records[7].data.decision.text.data, "12", 2));
     CHECK(mu_host_session_close(&session) == 0); free(f.previous_body);
 }
+static const char *const success[] = {
+    "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"r\",\"status\":\"completed\",%s"
+    "\"output\":[{\"type\":\"message\",\"id\":\"m\",\"role\":\"assistant\",\"status\":\"completed\","
+    "\"content\":[{\"type\":\"output_text\",\"text\":\"ok\"}]}]}}\n\n",
+    "{\"type\":\"message\",\"role\":\"assistant\",\"id\":\"m\",\"stop_reason\":\"end_turn\",%s\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}",
+    "{\"id\":\"r\",%s\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"ok\"}}]}",
+    "{%s\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"ok\"}]}}]}"
+};
+static void image_budget(int protocol, const char *workspace, run_t *r)
+{
+    fixture_t f = fixture(protocol);
+    mu_model_adapter_t adapter;
+    mu_tool_adapter_t tools = mu_read_file_tools(workspace);
+    mu_host_session_t session = {0};
+    mu_host_storage_t storage = {r->kernel, sizeof(r->kernel), r->records, 128, r->bytes, sizeof(r->bytes)};
+    mu_host_config_t config = {.kernel = {3, 8, 65536}};
+    char reply[512];
+    size_t i;
+    /* Stress the encoder independently of the TUI's image decoder. */
+    unsigned char *payload = calloc(MU_IMAGE_BYTES, 1);
+    CHECK(payload && snprintf(reply, sizeof(reply), success[protocol], "") > 0);
+    memcpy(payload, png, sizeof(png));
+    f.wire = reply; f.pressure = 1; adapter = model(&f);
+    CHECK(mu_host_session_init(&session, &adapter, &storage) == MU_OK);
+    for (i = 0; i <= MU_IMAGE_COUNT + 1; ++i) {
+        config.user_attachment = (mu_bytes_t){payload, i == MU_IMAGE_COUNT ? 0 : MU_IMAGE_BYTES};
+        CHECK(mu_host_session_run(&session, &config, &tools, bytes("question"), &r->result) == MU_OK);
+        if (i <= MU_IMAGE_COUNT) CHECK(r->result.finish == MU_COMPLETED && f.posts == i + 1);
+        else CHECK(r->result.finish == MU_MODEL_FAILURE && f.posts == i);
+    }
+    CHECK(mu_host_session_close(&session) == 0);
+    free(payload);
+}
 static void usage_contract(int protocol, const char *workspace, run_t *r)
 {
     /* Four native reports for the same 120 input and 30 generated tokens.
      * Missing and malformed optional metadata must not change the decision. */
-    static const char *const wire[] = {
-        "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"r\",\"status\":\"completed\",%s"
-        "\"output\":[{\"type\":\"message\",\"id\":\"m\",\"role\":\"assistant\",\"status\":\"completed\","
-        "\"content\":[{\"type\":\"output_text\",\"text\":\"ok\"}]}]}}\n\n",
-        "{\"type\":\"message\",\"role\":\"assistant\",\"id\":\"m\",\"stop_reason\":\"end_turn\",%s\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}",
-        "{\"id\":\"r\",%s\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"ok\"}}]}",
-        "{%s\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"ok\"}]}}]}"
-    };
     static const char *const valid[] = {
         "\"usage\":{\"input_tokens\":120,\"output_tokens\":30,\"total_tokens\":150,\"output_tokens_details\":{\"reasoning_tokens\":10}},",
         "\"usage\":{\"input_tokens\":20,\"cache_creation_input_tokens\":30,\"cache_read_input_tokens\":70,\"output_tokens\":30},",
@@ -528,7 +584,7 @@ static void usage_contract(int protocol, const char *workspace, run_t *r)
         fixture_t f = fixture(protocol);
         char reply[512];
         mu_token_usage_t usage;
-        int n = snprintf(reply, sizeof(reply), wire[protocol], reports[i]);
+        int n = snprintf(reply, sizeof(reply), success[protocol], reports[i]);
         CHECK(n > 0 && (size_t)n < sizeof(reply));
         f.wire = reply;
         run(&f, workspace, 1, 8, sizeof(r->bytes), r);
@@ -563,7 +619,9 @@ static void common_contract(int protocol, const char *workspace, const char *pat
     CHECK(f.deliveries == 2 && f.posts == 1 && f.authorizations == 0 && f.outputs == 0);
     CHECK(r->result.context.count == 3 && r->result.pending.count == 0);
     usage_contract(protocol, workspace, r);
-    steering_contract(protocol, workspace, r);
+    image_budget(protocol, workspace, r);
+    steering_contract(protocol, workspace, r, 0);
+    steering_contract(protocol, workspace, r, 1);
     for (i = 0; i < 8; ++i)
         session_contract(protocol, workspace, r, (mu_local_scope_t){.write = !!(i & 1), .exec = !!(i & 2), .search = !!(i & 4)});
     context_projection(protocol, workspace, r);

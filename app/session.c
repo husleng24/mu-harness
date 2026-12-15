@@ -206,7 +206,7 @@ static int compact(const mu_session_config_t *c, const mu_model_adapter_t *model
         }
     } else {
         mu_context_t prefix = { source.records, cut };
-        mu_model_input_t input = { &prefix, 0, cut, 1, {NULL, 0} };
+        mu_model_input_t input = { .context = &prefix, .source_revision = cut, .first_record = 1 };
         evidence = mu_projection_text(writer.doc, &writer.allocator, &input);
         if (!evidence) goto done;
     }

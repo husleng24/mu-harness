@@ -9,6 +9,8 @@
 #endif
 #include <curl/curl.h>
 #include <errno.h>
+#include <openssl/evp.h>
+#include <png.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -325,6 +327,46 @@ static mu_http_result_t stream_task(mu_http_state_t *state, const char *body, co
     *status = state->status = 200;
     return MU_HTTP_OK;
 }
+/* Derive the answer from the pixels received over the native wire. */
+static const char *pixel(const char *body)
+{
+    mu_json_t request = {0}, envelope = {0};
+    yyjson_val *messages, *content;
+    const char *answer = "NO_IMAGE", *text;
+    CHECK(mu_json_read(&request, body, strlen(body), 262144));
+    messages = yyjson_obj_get(yyjson_doc_get_root(request.doc), "input");
+    CHECK(yyjson_arr_size(messages) == 2);
+    content = yyjson_obj_get(yyjson_arr_get(messages, 1), "content");
+    text = mu_json_string(yyjson_is_str(content) ? content : yyjson_obj_get(yyjson_arr_get(content, 0), "text"));
+    CHECK(text && mu_json_read(&envelope, text, strlen(text), 16384));
+    CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_doc_get_root(envelope.doc), "task"), "ASK_PIXEL"));
+    if (yyjson_is_arr(content)) {
+        png_image image = {.version = PNG_IMAGE_VERSION};
+        unsigned char bytes[1024], rgba[4];
+        yyjson_val *part = yyjson_arr_get(content, 1);
+        const char *data = mu_json_string(yyjson_obj_get(part, "image_url"));
+        size_t length;
+        int size;
+        CHECK(yyjson_arr_size(content) == 2 && yyjson_equals_str(yyjson_obj_get(part, "type"), "input_image"));
+        CHECK(data && !strncmp(data, "data:image/png;base64,", 22));
+        data += 22; length = strlen(data);
+        CHECK(length >= 4 && length < sizeof(bytes) && length % 4 == 0);
+        size = EVP_DecodeBlock(bytes, (const unsigned char *)data, (int)length);
+        CHECK(size > 2);
+        size -= (data[length - 1] == '=') + (data[length - 2] == '=');
+        CHECK((uint64_t)size == yyjson_get_uint(yyjson_obj_get(yyjson_doc_get_root(envelope.doc), "png_bytes")));
+        CHECK(png_image_begin_read_from_memory(&image, bytes, (size_t)size));
+        CHECK(image.width == 1 && image.height == 1);
+        image.format = PNG_FORMAT_RGBA;
+        CHECK(png_image_finish_read(&image, NULL, rgba, 0, NULL));
+        png_image_free(&image);
+        if (!memcmp(rgba, "\xff\0\0\xff", 4)) answer = "PIXEL_RED";
+        else if (!memcmp(rgba, "\0\xff\0\xff", 4)) answer = "PIXEL_GREEN";
+        else answer = "OTHER_PIXEL";
+    } else CHECK(!yyjson_obj_get(yyjson_doc_get_root(envelope.doc), "png_bytes"));
+    mu_json_close(&envelope); mu_json_close(&request);
+    return answer;
+}
 mu_http_result_t __wrap_mu_http_post(mu_http_state_t *state, const char *url,
     const char *const *headers, size_t count, const char *body, const mu_cancel_t *cancel,
     char *response, size_t capacity, size_t *size, long *status, const mu_http_receiver_t *receiver)
@@ -334,6 +376,17 @@ mu_http_result_t __wrap_mu_http_post(mu_http_state_t *state, const char *url,
     CHECK(state->calls < state->limit && count >= 2 && strstr(url, "/codex/responses"));
     CHECK(strcmp(headers[0], "Authorization: Bearer " AUTH_TEST_ACCESS) == 0);
     CHECK(strcmp(headers[1], "ChatGPT-Account-ID: test-account") == 0);
+    if (strstr(body, "ASK_PIXEL")) {
+        CHECK(!state->calls);
+        n = snprintf(response, capacity,
+            "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"r\",\"status\":\"completed\","
+            "\"output\":[{\"type\":\"message\",\"id\":\"m\",\"role\":\"assistant\",\"status\":\"completed\","
+            "\"content\":[{\"type\":\"output_text\",\"text\":\"%s\"}]}]}}\n\n", pixel(body));
+        CHECK(n > 0 && (size_t)n < capacity);
+        ++state->calls;
+        *status = state->status = 200; *size = (size_t)n;
+        return MU_HTTP_OK;
+    }
     if (strstr(body, "STREAM-"))
         return stream_task(state, body, cancel, response, capacity, size, status, receiver);
     if (strstr(body, "STEER-")) {

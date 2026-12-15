@@ -342,7 +342,7 @@ int mu_local_text(const unsigned char *p, size_t n)
     }
     return 1;
 }
-mu_text_result_t mu_local_snapshot(int inspected, const struct stat *before, const mu_cancel_t *cancel,
+static mu_text_result_t snapshot(int inspected, const struct stat *before, const mu_cancel_t *cancel,
     char *buffer, const char **error)
 {
     int fd = -1, n;
@@ -350,7 +350,7 @@ mu_text_result_t mu_local_snapshot(int inspected, const struct stat *before, con
     char descriptor[64];
     size_t used = 0, capacity = (size_t)before->st_size + 1;
     mu_text_result_t result = MU_TEXT_ERROR;
-    *error = "Cannot reopen workspace text; /proc/self/fd is required";
+    *error = "Cannot reopen workspace file; /proc/self/fd is required";
     n = snprintf(descriptor, sizeof(descriptor), "/proc/self/fd/%d", inspected);
     if (n < 0 || (size_t)n >= sizeof(descriptor)) goto done;
     fd = open(descriptor, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
@@ -359,27 +359,72 @@ mu_text_result_t mu_local_snapshot(int inspected, const struct stat *before, con
         ssize_t got;
         size_t chunk = capacity - used;
         if (chunk > 4096) chunk = 4096;
-        *error = "Workspace text read cancelled";
+        *error = "Workspace file read cancelled";
         if (stopped(cancel)) { result = MU_TEXT_CANCELLED; goto done; }
-        *error = "Workspace text read failed";
+        *error = "Workspace file read failed";
         got = read(fd, buffer + used, chunk);
         if (got < 0 && errno == EINTR) continue;
         if (got < 0) goto done;
         if (got == 0) break;
         used += (size_t)got;
     }
-    *error = "Workspace text changed during read";
+    *error = "Workspace file changed during read";
     if (used != (uint64_t)before->st_size || fstat(fd, &after) != 0 || !mu_local_same_file(before, &after)) goto done;
-    *error = "Workspace text is not NUL-free UTF-8";
-    if (!mu_local_text((const unsigned char *)buffer, used)) { result = MU_TEXT_SKIP; goto done; }
-    *error = "Workspace text read cancelled";
+    *error = "Workspace file read cancelled";
     if (stopped(cancel)) { result = MU_TEXT_CANCELLED; goto done; }
     result = MU_TEXT_OK; *error = NULL;
 done:
     /* Linux consumes close's fd even on an I/O error. Never retry a numeric fd,
      * and never turn failed cleanup into optional absence or cancellation. */
-    if (fd >= 0 && close(fd) != 0) { result = MU_TEXT_CLOSE_FAILED; *error = "Workspace text close failed"; }
+    if (fd >= 0 && close(fd) != 0) { result = MU_TEXT_CLOSE_FAILED; *error = "Workspace file close failed"; }
     if (result == MU_TEXT_OK) buffer[used] = 0;
+    return result;
+}
+
+mu_text_result_t mu_local_snapshot(int inspected, const struct stat *before, const mu_cancel_t *cancel,
+    char *buffer, const char **error)
+{
+    mu_text_result_t result = snapshot(inspected, before, cancel, buffer, error);
+    if (result == MU_TEXT_OK && !mu_local_text((const unsigned char *)buffer, (size_t)before->st_size)) {
+        *error = "Workspace file is not NUL-free UTF-8";
+        return MU_TEXT_SKIP;
+    }
+    return result;
+}
+
+mu_workspace_result_t mu_workspace_read_bytes(const char *workspace, const mu_workspace_id_t *expected,
+    const char *path, const mu_cancel_t *cancel, char *buffer, size_t capacity, size_t *size,
+    mu_workspace_id_t *opened, const char **error)
+{
+    int root = -1, inspected = -1;
+    struct stat before;
+    mu_workspace_result_t result = MU_WORKSPACE_ERROR;
+    *size = 0; *error = "Invalid workspace file configuration";
+    if (buffer == NULL || capacity == 0 || path == NULL || strlen(path) >= PATH_CAP || !mu_local_path(path)) return result;
+    *error = "Workspace file read cancelled";
+    if (stopped(cancel)) return MU_WORKSPACE_CANCELLED;
+    *error = expected ? "Workspace changed or inaccessible" : "Cannot open workspace directory";
+    root = open_workspace(workspace, expected, opened);
+    if (root < 0) goto done;
+    *error = "Cannot inspect workspace file";
+    inspected = beneath(root, path, 0);
+    if (inspected < 0) {
+        if (errno == ENOENT) { result = MU_WORKSPACE_MISSING; *error = NULL; }
+        goto done;
+    }
+    *error = "Workspace file requires a regular single-link file";
+    if (fstat(inspected, &before) != 0 || !S_ISREG(before.st_mode) || before.st_nlink != 1 || before.st_size < 0) goto done;
+    *error = "Workspace file exceeds capacity; not truncated";
+    if ((uint64_t)before.st_size >= capacity) goto done;
+    switch (snapshot(inspected, &before, cancel, buffer, error)) {
+    case MU_TEXT_OK: result = MU_WORKSPACE_OK; break;
+    case MU_TEXT_CANCELLED: result = MU_WORKSPACE_CANCELLED; break;
+    default: break;
+    }
+done:
+    if (inspected >= 0 && close(inspected) != 0) { result = MU_WORKSPACE_ERROR; *error = "Workspace file close failed"; }
+    if (root >= 0 && close(root) != 0) { result = MU_WORKSPACE_ERROR; *error = "Workspace directory close failed"; }
+    if (result == MU_WORKSPACE_OK) *size = (size_t)before.st_size;
     return result;
 }
 
@@ -387,35 +432,12 @@ mu_workspace_result_t mu_workspace_read_text(const char *workspace, const mu_wor
     const char *path, const mu_cancel_t *cancel, char *buffer, size_t capacity, size_t *size,
     mu_workspace_id_t *opened, const char **error)
 {
-    int root = -1, inspected = -1;
-    struct stat before;
-    mu_workspace_result_t result = MU_WORKSPACE_ERROR;
-    *size = 0; *error = "Invalid workspace text configuration";
-    if (buffer == NULL || capacity == 0 || path == NULL || strlen(path) >= PATH_CAP || !mu_local_path(path)) return result;
-    *error = "Workspace text read cancelled";
-    if (stopped(cancel)) return MU_WORKSPACE_CANCELLED;
-    *error = expected ? "Workspace changed or inaccessible" : "Cannot open workspace directory";
-    root = open_workspace(workspace, expected, opened);
-    if (root < 0) goto done;
-    *error = "Cannot inspect workspace text file";
-    inspected = beneath(root, path, 0);
-    if (inspected < 0) {
-        if (errno == ENOENT) { result = MU_WORKSPACE_MISSING; *error = NULL; }
-        goto done;
+    mu_workspace_result_t result = mu_workspace_read_bytes(workspace, expected, path, cancel, buffer, capacity, size, opened, error);
+    if (result == MU_WORKSPACE_OK && !mu_local_text((const unsigned char *)buffer, *size)) {
+        *size = 0;
+        *error = "Workspace file is not NUL-free UTF-8";
+        return MU_WORKSPACE_ERROR;
     }
-    *error = "Workspace text requires a regular single-link file";
-    if (fstat(inspected, &before) != 0 || !S_ISREG(before.st_mode) || before.st_nlink != 1 || before.st_size < 0) goto done;
-    *error = "Workspace text exceeds capacity; not truncated";
-    if ((uint64_t)before.st_size >= capacity) goto done;
-    switch (mu_local_snapshot(inspected, &before, cancel, buffer, error)) {
-    case MU_TEXT_OK: result = MU_WORKSPACE_OK; break;
-    case MU_TEXT_CANCELLED: result = MU_WORKSPACE_CANCELLED; break;
-    default: break;
-    }
-done:
-    if (inspected >= 0 && close(inspected) != 0) { result = MU_WORKSPACE_ERROR; *error = "Workspace text close failed"; }
-    if (root >= 0 && close(root) != 0) { result = MU_WORKSPACE_ERROR; *error = "Workspace directory close failed"; }
-    if (result == MU_WORKSPACE_OK) *size = (size_t)before.st_size;
     return result;
 }
 

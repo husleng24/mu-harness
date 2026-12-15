@@ -69,6 +69,7 @@ static int model_prepare(void *state, const mu_model_input_t *input,
     (void)cancel;
     if (stats->id_count == MU_FAKE_TRACE) return 1;
     stats->ids[stats->id_count++] = request->id;
+    if (input->user_attachment.size) return 1;
     ++stats->prepared;
     if (fixture->cancel_prepare) fixture->cancel = 1;
     if (fixture->prepare_failure) return 1;

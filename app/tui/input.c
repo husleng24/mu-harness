@@ -12,7 +12,7 @@ int mu_tui_input_feed(mu_tui_decoder_t *d, const unsigned char *bytes, size_t si
     /* An ESC timeout must not turn the rest of a slowly arriving paste marker
      * into ordinary text followed by executable Enter keys. */
     if (d->escape_tail) {
-        if (bytes[0] == '[' || bytes[0] == 'O') d->bytes[d->used++] = 27;
+        if (bytes[0] == '[' || bytes[0] == 'O' || bytes[0] == ']') d->bytes[d->used++] = 27;
         d->escape_tail = 0;
     }
     memcpy(d->bytes + d->used, bytes, size); d->used += size;
@@ -34,6 +34,29 @@ int mu_tui_input_take(mu_tui_decoder_t *d, int force, mu_tui_input_t *event)
     };
     size_t n = 1, i;
     *event = (mu_tui_input_t){MU_KEY_NONE, 0};
+    /* A terminal reply is atomic, including when late or unsolicited.
+     * Never reinterpret its payload as keystrokes, paste or authorization. */
+    if (d->osc_used || (d->used >= 2 && d->bytes[0] == 27 && d->bytes[1] == ']')) {
+        i = d->osc_used ? 0 : 2;
+        if (!d->osc_used) { d->osc[0] = 0; d->osc_used = 1; }
+        while (i < d->used) {
+            unsigned char c = d->bytes[i++];
+            int escape = d->osc[d->osc_used - 1] == 27;
+            if (escape && c == '\\') {
+                d->osc[d->osc_used - 1] = 0;
+                memmove(d->osc, d->osc + 1, d->osc_used - 1);
+                d->osc_used = 0; event->kind = MU_KEY_OSC;
+                break;
+            }
+            if (escape || (c != 27 && (c < 32 || c > 126)) || d->osc_used == sizeof(d->osc)) {
+                event->kind = MU_KEY_ERROR; break;
+            }
+            d->osc[d->osc_used++] = (char)c;
+        }
+        memmove(d->bytes, d->bytes + i, d->used - i); d->used -= i;
+        if (force && d->osc_used) event->kind = MU_KEY_ERROR;
+        return event->kind != MU_KEY_NONE;
+    }
     if (d->used == 0) return 0;
     event->kind = MU_KEY_TEXT;
     if (d->bytes[0] == 27) {

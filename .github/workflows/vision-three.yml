@@ -1,0 +1,29 @@
+name: Three TUI vision controls
+on:
+  push:
+    branches: ['bench/vision-three-db2cbc0-01']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.event.created && github.run_attempt == 1 && github.repository == 'husleng24/mu-harness' && github.actor == 'husleng24'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install Linux build and private display dependencies
+        run: |
+          sudo apt-get -q update
+          sudo apt-get install -y --no-install-recommends gcc libc6-dev cmake ninja-build libpng-dev libssl-dev libcurl4-openssl-dev python3 python3-pil xclip xvfb
+      - name: Build the normal TUI and isolated verifier, check all three bodies offline
+        run: |
+          bash vision/build.sh
+          /usr/bin/python3 -IB vision/check.py inspect
+      - name: Run up to three independent DeepSeek sessions without retries
+        env:
+          MU_DEEPSEEK_API_KEY: ${{ secrets.BENCH_MODEL_API_KEY }}
+        run: /usr/bin/python3 -IB vision/check.py live

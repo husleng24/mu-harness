@@ -16,7 +16,7 @@ typedef enum {
     MU_TERMINAL_CANCELLED /**< Signal cancellation interrupted output. */
 } mu_terminal_result_t;
 /** Open on one foreground input/output TTY in a UTF-8 locale. Supports TERM
- * xterm, screen, tmux and their -256color variants only. Saves termios/fd flags;
+ * xterm-kitty, xterm, screen, tmux and the latter three -256color variants. Saves termios/fd flags;
  * enables alternate screen and bracketed paste. Nonempty NO_COLOR suppresses
  * SGR but not role markers. cancel is optional and borrowed
  * until close, read only by the calling thread. NULL fails without retaining an
@@ -24,13 +24,18 @@ typedef enum {
  * successful restoration. Dimensions must be nonzero, at most
  * 256 rows, 512 columns and 32768 cells. No library, thread or hidden I/O owner. */
 mu_terminal_t *mu_terminal_open(const volatile sig_atomic_t *cancel, const char **error);
-/** Read one event; input polling is at most 50 ms. Partial UTF-8/CSI input has a
+/** Read one event; input polling is at most 50 ms. Partial UTF-8/CSI/OSC input has a
  * one-second deadline; lone ESC has 25 ms. ERROR means a broken/overlong stream,
  * disconnect, I/O or unsupported dimensions. Stop using the terminal on ERROR.
  * IDLE means a quiet poll with no partial/buffered sequence; NONE means partial
  * input or an interrupted poll and must not be treated as a scheduling boundary.
  * A later key can still arrive after IDLE; it is not an atomic input barrier. */
 mu_tui_input_t mu_terminal_read(mu_terminal_t *terminal);
+/** Emit one explicit OSC 5522 clipboard read for PNG. id must be a
+ * NUL-terminated 16-character lowercase hexadecimal request nonce. */
+mu_terminal_result_t mu_terminal_request_png(mu_terminal_t *terminal, const char *id);
+/** Borrow the most recent MU_KEY_OSC body until the next read/reset. */
+char *mu_terminal_osc(mu_terminal_t *terminal);
 /** Render a complete page from mu_tui_page_build and an editor, borrowed only
  * during this call. Chrome reserves one to four rows for editable content. Reports
  * a small window via small, allowing cancellation/exit only. scroll/page count

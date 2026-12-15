@@ -26,7 +26,7 @@ const char *mu_workspace_complete(const char *workspace, const mu_workspace_id_t
     const mu_cancel_t *cancel, mu_workspace_paths_t *paths);
 /** Full-read outcome; only a missing path is optional, not a missing workspace. */
 typedef enum {
-    MU_WORKSPACE_OK, /**< Complete NUL-free UTF-8 snapshot, including an empty file. */
+    MU_WORKSPACE_OK, /**< Complete snapshot, including an empty file. */
     MU_WORKSPACE_MISSING, /**< Path absent within a valid workspace; no text published. */
     MU_WORKSPACE_ERROR, /**< Invalid configuration, file/type/size/text/I/O or cleanup failure. */
     MU_WORKSPACE_CANCELLED /**< Cooperative cancellation with successful resource cleanup. */
@@ -59,6 +59,12 @@ typedef enum {
  * synchronized cancellation contexts; do not race modifications to input strings.
  */
 mu_workspace_result_t mu_workspace_read_text(const char *workspace, const mu_workspace_id_t *expected,
+    const char *path, const mu_cancel_t *cancel, char *buffer, size_t capacity, size_t *size,
+    mu_workspace_id_t *opened, const char **error);
+/** Same boundary, cancellation and buffer contract as mu_workspace_read_text
+ * but accepts arbitrary bytes. The additional terminator is not part of size.
+ * Use the explicit byte count, never strlen, on the returned snapshot. */
+mu_workspace_result_t mu_workspace_read_bytes(const char *workspace, const mu_workspace_id_t *expected,
     const char *path, const mu_cancel_t *cancel, char *buffer, size_t capacity, size_t *size,
     mu_workspace_id_t *opened, const char **error);
 #endif

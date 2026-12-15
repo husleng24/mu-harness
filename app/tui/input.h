@@ -12,7 +12,7 @@ typedef enum {
     MU_KEY_DELETE, MU_KEY_LEFT, MU_KEY_RIGHT, MU_KEY_UP, MU_KEY_DOWN,
     MU_KEY_HOME, MU_KEY_END, MU_KEY_START, MU_KEY_FINISH, MU_KEY_WORD_LEFT, MU_KEY_WORD_RIGHT,
     MU_KEY_PAGE_UP, MU_KEY_PAGE_DOWN, MU_KEY_RESIZE, MU_KEY_PASTE_BEGIN,
-    MU_KEY_PASTE_END, MU_KEY_ERROR
+    MU_KEY_PASTE_END, MU_KEY_OSC, MU_KEY_ERROR
 } mu_tui_key_t;
 /** One event; no external storage is borrowed. */
 typedef struct {
@@ -23,7 +23,9 @@ typedef struct {
 typedef struct {
     unsigned char bytes[64]; /**< Fixed pending byte storage. */
     size_t used; /**< Pending bytes, never larger than storage. */
-    int escape_tail; /**< Preserve a CSI/SS3 tail following a timed-out standalone ESC. */
+    char osc[6144]; /**< Last OSC body, valid only on MU_KEY_OSC until the next take. */
+    size_t osc_used; /**< Nonzero while collecting a bounded control string. */
+    int escape_tail; /**< Preserve a CSI/SS3/OSC tail following a timed-out standalone ESC. */
 } mu_tui_decoder_t;
 /** Available input bytes, including space needed for a delayed escape tail. */
 size_t mu_tui_input_room(const mu_tui_decoder_t *decoder);

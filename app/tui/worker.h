@@ -61,8 +61,8 @@ mu_tui_worker_t *mu_tui_worker_start(const mu_task_options_t *options,
 /** Start a single Run in a live, ready application session. The session and its
  * external configuration outlive worker close. Previous workers must be joined;
  * no other session operation may run concurrently. Initial mirror includes the
- * committed prefix; callbacks publish only new records. Task and optional attachment
- * are copied. A handoff is valid only for a fresh conversation.
+ * committed prefix; callbacks publish only new records. Task and optional JSON
+ * or validated PNG bytes are copied before return. A handoff is valid only for a fresh conversation.
  * An optional channel is the address registered as provider preview_context.
  * A provider must have the same attempt limit as the session options.
  * Permissions and step limits come from the session opened by the application.
