@@ -296,7 +296,7 @@ if(MU_BUILD_TESTS)
             add_test(NAME chat_gemini COMMAND test_chat_gemini)
             set_tests_properties(chat_gemini PROPERTIES TIMEOUT 20)
         endif()
-        add_test(NAME cli COMMAND ${CMAKE_COMMAND} -DMU_BINARY=$<TARGET_FILE:mu>
+        add_test(NAME cli COMMAND ${CMAKE_COMMAND} -DMU_BINARY=$<TARGET_FILE:mu> -DMU_STORE=${MU_BUILD_STORE}
             -DMU_ANTHROPIC=${MU_BUILD_ANTHROPIC} -DMU_CODEX=${MU_BUILD_CODEX} -DMU_AUTH=${MU_BUILD_AUTH}
             -DMU_KIMI=${MU_BUILD_KIMI} -DMU_GLM=${MU_BUILD_GLM} -DMU_DEEPSEEK=${MU_BUILD_DEEPSEEK}
             -DMU_DOUBAO=${MU_BUILD_DOUBAO} -DMU_GEMINI=${MU_BUILD_GEMINI}

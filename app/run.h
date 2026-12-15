@@ -4,6 +4,18 @@
 /** @file run.h
  * @brief Linux CLI assembly; mu_session_run coordinates the common Host.
  */
+#ifdef MU_WITH_STORE
+#define MU_RUN_STORE_OPTIONS "         [--store /private/directory [--handoff LATEST_RUN] | --recall DIR KEY VERSION]\n"
+#else
+#define MU_RUN_STORE_OPTIONS ""
+#endif
+#define MU_RUN_OPTIONS \
+    "         [--allow-search] [--allow-write] [--allow-exec] [--command-timeout-ms N (default 120000)]\n" \
+    "         --requests N [--steps N] [--max-tokens N (not Codex)] [--activity]\n" \
+    "         [--memory keep|window|summary|adaptive] [--memory-trigger-groups N --memory-keep-groups N]\n" \
+    MU_RUN_STORE_OPTIONS \
+    "         [--reasoning-effort LEVEL] -- TASK\n"
+
 /** Run one explicitly configured task; read-only unless write/exec prompts are enabled.
  * @param[in] argc Number of arguments after the run subcommand.
  * @param[in] argv Readable vector, borrowed until return; referenced strings must
