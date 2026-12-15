@@ -26,6 +26,26 @@ static void validation(void)
     r[7] = r[2]; r[7].request_id = 4;
     r[8] = r[4]; r[8].request_id = 5; r[8].data.observation.model_request_id = 4;
     {
+        /* Action IDs are batch-local and need not be sorted or consecutive. */
+        mu_record_t batch[8];
+        mu_context_t history = {batch, 8};
+        size_t a, b, c;
+        batch[0] = r[0]; batch[1] = r[1];
+        for (i = 0; i < 3; ++i) {
+            batch[2+i] = r[2]; batch[5+i] = r[4]; batch[5+i].request_id = 2+i;
+        }
+        for (a = 0; a < 4; ++a) for (b = 0; b < 4; ++b) for (c = 0; c < 4; ++c) {
+            const size_t ids[] = {0, 1, 9, (size_t)-1};
+            int valid = a && b && c && a != b && b != c && a != c;
+            batch[2].data.action.id = batch[5].data.observation.action_id = ids[a];
+            batch[3].data.action.id = batch[6].data.observation.action_id = ids[b];
+            batch[4].data.action.id = batch[7].data.observation.action_id = ids[c];
+            groups = 99;
+            CHECK(mu_memory_check(&history, 1, &groups) == (valid ? MU_OK : MU_INVALID_ARGUMENT));
+            CHECK(groups == (valid ? 1u : 99u));
+        }
+    }
+    {
         /* Start after a previous cut, then retain groups of unequal sizes. */
         mu_record_t rows[17] = {{0}};
         mu_context_t history = {rows, 17};
@@ -64,6 +84,15 @@ static void validation(void)
     CHECK(policy.plan(policy.configuration, &source, 1, &plan) == MU_OK && plan.mode == MU_MEMORY_KEEP);
     options.keep_groups = 0;
     CHECK(policy.plan(policy.configuration, &source, 1, &plan) == MU_INVALID_ARGUMENT && plan.mode == MU_MEMORY_KEEP);
+    options.mode = MU_MEMORY_DECISION;
+    options.trigger_groups = 0;
+    CHECK(policy.plan(&options, &source, 1, &plan) == MU_INVALID_ARGUMENT);
+    options.keep_groups = 1;
+    CHECK(policy.plan(&options, &source, 1, &plan) == MU_OK);
+    CHECK(plan.mode == MU_MEMORY_DECISION && plan.first_record == 6);
+    CHECK(policy.plan(&options, &source, 6, &plan) == MU_OK && plan.mode == MU_MEMORY_KEEP);
+    options.trigger_groups = 2;
+    CHECK(policy.plan(&options, &source, 1, &plan) == MU_INVALID_ARGUMENT);
     /* A cut cannot hide records from another Run with the same local IDs. */
     for (i = 0; i < source.count; ++i) {
         r[i].run_id = 1;

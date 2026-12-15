@@ -4,6 +4,7 @@
 #include "provider.h"
 #include "approval.h"
 #include "activity.h"
+#include "decision_local.h"
 #ifdef MU_WITH_STORE
 #include "store_cli.h"
 #endif
@@ -95,6 +96,7 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     mu_host_journal_t journal;
 #endif
     mu_session_config_t config = {0};
+    mu_local_decision_t decision;
     mu_session_result_t session = {0};
     int result = 1, report_incomplete = 0;
     char line[256];
@@ -109,10 +111,15 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     mu_model_adapter_t adapter, summary_adapter = {0};
     mu_result_t rc;
     if (!mu_task_options_parse(argc, argv, &cli)) {
-        (void)say(stderr, "Usage: mu run [--provider codex|anthropic|kimi|glm|deepseek|doubao|gemini] --model ID --workspace /absolute/directory --allow-read [--allow-search] [--allow-write] [--allow-exec] [--command-timeout-ms N] --requests N [--steps N] [--activity] [--memory keep|window|summary|adaptive] [--memory-trigger-groups N --memory-keep-groups N] [--max-tokens N (not Codex)] [--reasoning-effort LEVEL (Codex or DeepSeek)] -- TASK\n--requests is the explicit total main+summary dispatch/HTTP upper bound, not a retry count. Non-keep memory requires trigger > keep >= 0. Adaptive requires keep >= 1 and authorizes summaries for progress over 8192 bytes. Summaries use the same provider/model, no tools, no retries. Memory is volatile by default; see --help for available storage options. Write/exec flags enable per-action terminal prompts, not automatic approval. Noninteractive actions are denied. --allow-read also authorizes loading/sending workspace-root AGENTS.md (up to 16384 bytes) at task start.\n");
+        (void)say(stderr, "Usage: mu run [--provider codex|anthropic|kimi|glm|deepseek|doubao|gemini] --model ID --workspace /absolute/directory --allow-read [--allow-search] [--allow-write] [--allow-exec] [--command-timeout-ms N] --requests N [--steps N] [--activity] [--memory keep|window|summary|adaptive|decision] [--memory-trigger-groups N] [--memory-keep-groups N] [--max-tokens N (not Codex)] [--reasoning-effort LEVEL (Codex or DeepSeek)] -- TASK\n--requests is the explicit total main+summary dispatch/HTTP upper bound, not a retry count. Window, Summary and Adaptive require trigger > keep >= 0. Decision requires keep >= 1 only and enables read_evidence. Adaptive requires keep >= 1 and authorizes summaries for progress over 8192 bytes. Summaries use the same provider/model, no tools, no retries. Memory is volatile by default; see --help for available storage options. Write/exec flags enable per-action terminal prompts, not automatic approval. Noninteractive actions are denied. --allow-read also authorizes loading/sending workspace-root AGENTS.md (up to 16384 bytes) at task start.\n");
         return 2;
     }
     if (*cancel) return 130;
+    if (cli.memory.mode == MU_MEMORY_DECISION) {
+        mu_local_decision_init(&decision);
+        cli.task.scope.evidence = &decision.evidence;
+        config.decision = &decision.memory;
+    }
     approval.scope = options->scope;
     approval.input = stdin; approval.output = stderr; approval.cancel = cancel; approval.timeout_ms = 300000;
     selection = (mu_provider_options_t){options->provider, options->model, mu_task_policy(&cli.memory),
@@ -139,6 +146,8 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         selection.instructions = mu_session_summary_instructions();
         summary_provider = mu_provider_open(&selection, &summary_adapter, &error);
         if (summary_provider == NULL) { (void)say(stderr, error); (void)say(stderr, "\n"); goto done; }
+    }
+    if (summary_provider || config.decision) {
         config.summary_bytes = SUMMARY_CAP;
         config.summary_input_bytes = SUMMARY_INPUT_CAP;
         config.json_workspace_bytes = SUMMARY_JSON_CAP;

@@ -54,7 +54,7 @@ static mu_posix_result_t usage(void)
                "  mu run [--provider NAME] --model ID --workspace /directory --allow-read\n"
                "         [--allow-search] [--allow-write] [--allow-exec] [--command-timeout-ms N (default 120000)]\n"
                "         --requests N [--steps N] [--max-tokens N (not Codex)] [--activity]\n"
-               "         [--memory keep|window|summary|adaptive] [--memory-trigger-groups N --memory-keep-groups N]\n"
+               "         [--memory keep|window|summary|adaptive|decision] [--memory-trigger-groups N] [--memory-keep-groups N]\n"
 #ifdef MU_WITH_STORE
                "         [--store /private/directory [--handoff LATEST_RUN] | --recall DIR KEY VERSION]\n"
 #endif
@@ -65,7 +65,7 @@ static mu_posix_result_t usage(void)
                "--allow-search permits listing paths, scanning file contents and sending matches. Requires --allow-read.\n"
                "--activity lists operation IDs, observed change paths and command exits on stderr after the task.\n"
                "Omitted --provider selects codex; unavailable providers fail without fallback.\n"
-               "--requests is required and shared by main/summary tasks; no retries. Memory is volatile by default; non-keep modes require trigger > keep >= 0.\n"
+               "--requests is required and shared by main/summary tasks; no retries. Memory is volatile by default; window, summary and adaptive require trigger > keep >= 0. Decision requires keep >= 1 only and enables read_evidence.\n"
                "Adaptive requires keep >= 1 and authorizes same-model summaries only when the full progress text exceeds 8192 bytes.\n"
 #ifdef MU_WITH_STORE
                "--store saves public task/tool text; --handoff sends selected history to the configured model in a new run.\n"

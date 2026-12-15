@@ -1,4 +1,5 @@
 #include "mu_session.h"
+#include "decision.h"
 #include "shared/json.h"
 #include "shared/projection.h"
 #include <stdlib.h>
@@ -159,7 +160,8 @@ done:
 
 static int compact(const mu_session_config_t *c, const mu_model_adapter_t *model,
                    mu_host_context_t *candidate, mu_memory_mode_t mode,
-                   unsigned char *destination, mu_session_result_t *result)
+                   unsigned char *destination, mu_session_result_t *result,
+                   struct mu_decision_snapshot *snapshot)
 {
     const mu_host_model_boundary_t *boundary = &candidate->source;
     mu_context_t source = boundary->context;
@@ -171,8 +173,7 @@ static int compact(const mu_session_config_t *c, const mu_model_adapter_t *model
     /* Only a new auxiliary Host result replaces the previous one. Local
      * compaction and pre-dispatch failures have no auxiliary outcome. */
     result->error = MU_SESSION_RESOURCE;
-    if (!mu_json_writer_open(&writer, c->json_workspace_bytes)) goto done;
-    /* Both representations start from the same original records, never a
+    /* All representations start from the same original records, never a
      * previous summary. Validate the cold/hot join before using either path. */
     if (n) {
         size_t groups;
@@ -192,6 +193,15 @@ static int compact(const mu_session_config_t *c, const mu_model_adapter_t *model
             result->error = MU_SESSION_ARCHIVE; goto done;
         }
     }
+    if (mode == MU_MEMORY_DECISION) {
+        mu_bytes_t view;
+        result->error = mu_decision_build(snapshot, c, boundary->request_id, &source, cut, &view);
+        if (result->error != MU_SESSION_OK) goto done;
+        memcpy(destination, view.data, view.size);
+        size = view.size;
+        goto done;
+    }
+    if (!mu_json_writer_open(&writer, c->json_workspace_bytes)) goto done;
     if (mode == MU_MEMORY_ADAPTIVE) {
         size_t length;
         evidence = mu_projection_progress(writer.doc, &writer.allocator, &source, cut);
@@ -228,6 +238,7 @@ mu_result_t mu_session_run(const mu_session_config_t *c,
                           mu_bytes_t task, mu_session_result_t *result)
 {
     mu_session_result_t out = {0};
+    struct mu_decision_snapshot snapshot = {0};
     mu_host_event_t event;
     mu_record_t *view = NULL;
     unsigned char *summaries = NULL;
@@ -247,25 +258,40 @@ mu_result_t mu_session_run(const mu_session_config_t *c,
     for (;;) {
         mu_memory_plan_t plan;
         size_t groups;
+        int had_snapshot = snapshot.writer.memory != NULL;
         rc = mu_host_advance(state, mu_host_state_size(), &event);
+        /* One advance consumes a model request and its serial action batch.
+         * No tool may borrow a reference into the following decision. The
+         * active summary itself lives separately in a double-buffered slot. */
+        if (had_snapshot) {
+            c->decision->private_snapshot = NULL;
+            mu_json_writer_close(&snapshot.writer);
+        }
         if (rc != MU_OK) { out.error = MU_SESSION_POLICY; goto stop; }
         if (event.kind == MU_HOST_STOPPED) { out.main = event.data.result; out.has_main = 1; break; }
         if (cancelled(c)) continue;
         if (c->policy.plan(c->policy.configuration, &event.data.model.context, event.data.model.first_record, &plan) != MU_OK ||
             (plan.mode != MU_MEMORY_KEEP && plan.mode != MU_MEMORY_WINDOW &&
-             plan.mode != MU_MEMORY_SUMMARY && plan.mode != MU_MEMORY_ADAPTIVE) ||
+             plan.mode != MU_MEMORY_SUMMARY && plan.mode != MU_MEMORY_ADAPTIVE &&
+             plan.mode != MU_MEMORY_DECISION) ||
             mu_memory_check(&event.data.model.context, plan.first_record, &groups) != MU_OK ||
-            (plan.mode == MU_MEMORY_ADAPTIVE && !groups) ||
-            (plan.mode == MU_MEMORY_KEEP && plan.first_record != event.data.model.first_record)) {
+            ((plan.mode == MU_MEMORY_ADAPTIVE || plan.mode == MU_MEMORY_DECISION) && !groups) ||
+            /* Appending after DECISION would reuse applicability for older
+             * inputs and advertise references that have already expired. */
+            (plan.mode == MU_MEMORY_KEEP && (had_snapshot || plan.first_record != event.data.model.first_record))) {
             out.error = MU_SESSION_POLICY; goto stop;
         }
         if (plan.mode != MU_MEMORY_KEEP) {
             mu_host_context_t candidate = { event.data.model, plan.first_record, {NULL, 0}, view, storage->record_capacity };
             slot = 1u - slot;
-            if (plan.mode == MU_MEMORY_SUMMARY || plan.mode == MU_MEMORY_ADAPTIVE) {
-                if (plan.first_record <= 1 || !summary || !c->policy.finish || !c->summary_bytes ||
+            if (plan.mode != MU_MEMORY_WINDOW) {
+                int invalid = plan.mode == MU_MEMORY_DECISION ?
+                    !c->decision || !c->decision->describe || c->decision->private_snapshot :
+                    !summary || !c->policy.finish;
+                if (plan.first_record <= 1 || invalid || !c->summary_bytes ||
                     !c->summary_input_bytes || !c->json_workspace_bytes) { out.error = MU_SESSION_POLICY; goto stop; }
-                if (!compact(c, summary, &candidate, plan.mode, summaries + slot * c->summary_bytes, &out)) goto stop;
+                if (!compact(c, summary, &candidate, plan.mode, summaries + slot * c->summary_bytes, &out,
+                             &snapshot)) goto stop;
             }
             if (cancelled(c)) continue;
             if (mu_host_set_context(state, mu_host_state_size(), &candidate) != MU_OK) {
@@ -273,6 +299,7 @@ mu_result_t mu_session_run(const mu_session_config_t *c,
             }
         }
         if (!dispatch(c, &out, 0)) goto stop;
+        if (plan.mode == MU_MEMORY_DECISION) c->decision->private_snapshot = &snapshot;
         continue;
 stop:
         if (cancelled(c)) {
@@ -286,6 +313,7 @@ stop:
         break;
     }
 done:
+    mu_json_writer_close(&snapshot.writer);
     free(summaries); free(view); free(state);
     if (rc == MU_OK) *result = out;
     return rc;

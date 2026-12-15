@@ -188,7 +188,8 @@ static int record(report_t *s, const mu_record_t *r, int committed)
         *s = (report_t){.emit = s->emit, .context = s->context, .turn = r->run_id, .keys = s->keys};
     } else if (r->kind == MU_RECORD_ACTION) {
         mu_bytes_t name = r->data.action.name;
-        mu_local_operation_t op = mu_local_request(name, (mu_local_scope_t){.write = 1, .exec = 1, .search = 1});
+        mu_local_operation_t op = mu_local_is_reader(name) ? MU_LOCAL_READ :
+            mu_local_request(name, (mu_local_scope_t){.write = 1, .exec = 1});
         if (s->model != r->request_id) { s->model = r->request_id; s->count = 0; }
         if (s->count == MU_TASK_ACTIONS || s->turn != r->run_id) return 0;
         s->calls[s->count].id = r->data.action.id;

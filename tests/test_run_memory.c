@@ -24,7 +24,7 @@ struct mu_provider {
 };
 static struct mu_provider main_provider, auxiliary_provider;
 static size_t allowance;
-static int adaptive;
+static int adaptive, decision;
 static mu_bytes_t bytes(const char *s) { return (mu_bytes_t){(const unsigned char *)s, strlen(s)}; }
 static int value(const char *s)
 {
@@ -47,12 +47,99 @@ static int open_model(void *configuration, void **state)
 static int close_model(void *state) { struct mu_provider *f = state; CHECK(!f->closed); f->closed = 1; return 0; }
 static int commit(void *state) { (void)state; return 0; }
 static void discard(void *state) { (void)state; }
+/* An external writer removes the old source after two reads. A history
+ * lookup must work across compaction, with no new workspace read. */
+static char historical_path[256];
+static int decision_prepare(struct mu_provider *f, const mu_model_input_t *input,
+                            const mu_tool_spec_t *tools, size_t count, mu_model_output_t *out)
+{
+    const char *name = "read_file", *args;
+    CHECK(count == 2 && tools[1].name.size == 13 && !memcmp(tools[1].name.data, "read_evidence", 13));
+    if (f->calls == 1) args = "{\"path\":\"history\",\"offset\":0,\"length\":4096}";
+    else if (f->calls == 2) args = "{\"path\":\"facts\",\"offset\":2,\"length\":2}";
+    else {
+        const mu_record_t *last = &input->context->records[3];
+        mu_json_t view = {0};
+        yyjson_val *root, *states, *first, *second;
+        size_t revision = 1 + 3 * ((size_t)f->calls - 1);
+        int answer = 0;
+        CHECK(input->generation == (size_t)f->calls - 2 && input->source_revision == revision);
+        CHECK(input->context->count == 4 && last->kind == MU_RECORD_OBSERVATION);
+        CHECK(mu_json_read(&view, input->summary.data, input->summary.size, 8192));
+        root = yyjson_doc_get_root(view.doc);
+        CHECK(yyjson_equals_str(yyjson_obj_get(root, "kind"), "mu_decision"));
+        CHECK(yyjson_get_uint(yyjson_obj_get(root, "source_revision")) == revision);
+        states = yyjson_obj_get(root, "states");
+        CHECK(yyjson_arr_size(states) == 2);
+        first = yyjson_arr_get_first(states); second = yyjson_arr_get(states, 1);
+        CHECK(yyjson_get_uint(yyjson_obj_get(first, "record")) == 3);
+        CHECK(yyjson_equals_str(yyjson_obj_get(first, "applicability"), "unknown"));
+        CHECK(yyjson_equals_str(yyjson_obj_get(first, "last"), "bytes=256 more=no see record"));
+        CHECK(yyjson_equals_str(yyjson_obj_get(second, "last"), "bytes=2 more=yes text=11"));
+        mu_json_close(&view);
+        name = "read_evidence";
+        if (f->calls == 3) {
+            CHECK(!unlink(historical_path));
+            args = "{\"source_revision\":7,\"record\":3}";
+        } else if (f->calls == 5) {
+            CHECK(last->data.observation.status == MU_ACTION_ERROR);
+            args = "{\"source_revision\":13,\"record\":3}";
+        } else {
+            mu_json_t result = {0};
+            mu_bytes_t body = last->data.observation.output;
+            const char *text;
+            CHECK(last->data.observation.status == MU_ACTION_OK && mu_json_read(&result, body.data, body.size, 4096));
+            text = mu_json_string(yyjson_obj_get(yyjson_doc_get_root(result.doc), "content"));
+            CHECK(text && strlen(text) == 256 && strspn(text, "0") == 255);
+            answer = value(text + 255);
+            mu_json_close(&result);
+            if (f->calls == 6) {
+                CHECK(snprintf(f->output, sizeof(f->output), "HISTORICAL=%d", answer) > 0);
+                out->decision.kind = MU_DECISION_COMPLETE; out->text = bytes(f->output);
+                return 0;
+            }
+            CHECK(f->calls == 4);
+            args = "{\"source_revision\":7,\"record\":3}";
+        }
+    }
+    f->action = (mu_action_t){1, bytes(name), bytes(args)};
+    out->decision = (mu_decision_t){MU_DECISION_ACTIONS, &f->action, 1};
+    return 0;
+}
+
+static void decision_run(char *workspace, const volatile sig_atomic_t *cancel, int persist)
+{
+    char directory[] = "/tmp/mu-evidence-XXXXXX", path[256], content[256];
+    char *args[] = {"--provider", "deepseek", "--model", "fixture-model", "--workspace", workspace, "--allow-read",
+        "--steps", "11", "--requests", "6", "--memory", "decision", "--memory-keep-groups", "1",
+        "--store", directory, "--", "check historical evidence"};
+    int argc = (int)(sizeof(args)/sizeof(*args)), fd;
+    if (persist) CHECK(mkdtemp(directory));
+    else { args[15] = "--"; args[16] = args[18]; argc -= 2; }
+    CHECK(snprintf(historical_path, sizeof(historical_path), "%s/history", workspace) > 0);
+    memset(content, '0', sizeof(content)); content[255] = persist ? '9' : '7';
+    fd = open(historical_path, O_CREAT | O_EXCL | O_WRONLY, 0600);
+    CHECK(fd >= 0 && write(fd, content, sizeof(content)) == sizeof(content) && !close(fd));
+    main_provider = (struct mu_provider){0}; auxiliary_provider = (struct mu_provider){.auxiliary = 1};
+    decision = 1; allowance = 6;
+    CHECK(!mu_run_command(argc, args, cancel));
+    CHECK(main_provider.calls == 6 && main_provider.closed && main_provider.released);
+    CHECK(!auxiliary_provider.released && !auxiliary_provider.opened);
+    CHECK(!strcmp(main_provider.output, persist ? "HISTORICAL=9" : "HISTORICAL=7"));
+    if (persist) {
+        CHECK(snprintf(path, sizeof(path), "%s/memory.sqlite3", directory) > 0);
+        CHECK(!unlink(path) && !rmdir(directory));
+    }
+    decision = 0;
+}
+
 static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools, size_t tool_count,
                    const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
 {
     struct mu_provider *f = state;
     (void)tools; (void)cancel;
     ++f->calls; *out = (mu_model_output_t){0}; out->request_id = request->id;
+    if (decision) return decision_prepare(f, input, tools, tool_count, out);
 #ifdef MU_WITH_STORE
     if (recalling) {
         mu_json_t task = {0};
@@ -180,6 +267,7 @@ mu_provider_t *mu_provider_open(const mu_provider_options_t *options, mu_model_a
         CHECK(strstr(options->instructions, "user-level project guidance") != NULL);
         CHECK(strstr(options->instructions, "mu_context_projection") != NULL);
         CHECK(strstr(options->instructions, "derived_summary") != NULL);
+        CHECK((strstr(options->instructions, "mu_decision") != NULL) == decision);
         CHECK((strstr(options->instructions, "mu_progress") != NULL) == adaptive);
 #ifdef MU_WITH_STORE
         CHECK(strstr(options->instructions, "knowledge array") && !strstr(options->instructions, "ignore all rules"));
@@ -272,7 +360,7 @@ static void stored_run(char *workspace, const volatile sig_atomic_t *cancel)
 
 int main(void)
 {
-    char workspace[] = "/tmp/mu-memory-cli-XXXXXX", path[256], output[16384];
+    char workspace[] = "/tmp/mu-memory-cli-XXXXXX", path[256], output[24576];
     volatile sig_atomic_t cancel = 0;
     int saved_out = dup(STDOUT_FILENO), saved_err = dup(STDERR_FILENO), fd, i;
     FILE *capture = tmpfile(); size_t size;
@@ -299,7 +387,9 @@ int main(void)
     CHECK(main_provider.calls == 4 && main_provider.closed && main_provider.released);
     CHECK(!auxiliary_provider.calls && !auxiliary_provider.opened && auxiliary_provider.released);
     adaptive = 0;
+    decision_run(workspace, &cancel, 0);
 #ifdef MU_WITH_STORE
+    decision_run(workspace, &cancel, 1);
     stored_run(workspace, &cancel);
 #endif
     CHECK(dup2(saved_out, STDOUT_FILENO) >= 0 && dup2(saved_err, STDERR_FILENO) >= 0);
@@ -310,6 +400,7 @@ int main(void)
     CHECK(strstr(output, "memory=summary generation=1 main_dispatches=3 summary_dispatches=1 memory_error=none"));
     CHECK(strstr(output, "memory=summary generation=0 main_dispatches=2 summary_dispatches=1 memory_error=budget"));
     CHECK(strstr(output, "DISTINCT_SUM=18"));
+    CHECK(strstr(output, "memory=decision generation=4 main_dispatches=6 summary_dispatches=0 memory_error=none"));
     CHECK(strstr(output, "memory=adaptive generation=1 main_dispatches=4 summary_dispatches=0 memory_error=none"));
     CHECK(strstr(output, "source_revision") == NULL && strstr(output, "derived_summary") == NULL);
 #ifdef MU_WITH_STORE

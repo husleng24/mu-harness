@@ -10,8 +10,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+typedef enum {
+    VIEW_COMPLETE, VIEW_CANCEL_PREPARE, VIEW_NO_KEY, VIEW_CANCEL_DESCRIBE,
+    VIEW_NO_SPACE, VIEW_NO_DESCRIPTOR, VIEW_BYTE_SHORT, VIEW_NO_DISPATCH,
+    VIEW_SMALL_POOL, VIEW_EXACT_FIT, VIEW_DENIED, VIEW_ERROR, VIEW_BAD_ENCODING,
+    VIEW_BAD_OMISSION, VIEW_HIDE_ERROR, VIEW_STALE_APPEND
+} view_case_t;
+
 typedef struct {
     enum { MAIN, SUMMARY, ADAPTIVE_SUMMARY } role;
+    view_case_t view;
     int fault, calls, commits, discards, closes, executes, first, rounds;
     int *cancel;
     size_t generation, progress_bytes;
@@ -55,7 +63,8 @@ static int execute(void *state, const mu_request_t *request, const mu_cancel_t *
     (void)cancel;
     ++f->executes;
     CHECK(snprintf(f->output, sizeof(f->output), "%d", value) > 0);
-    *out = (mu_tool_output_t){ request->id, MU_ACTION_OK, bytes(f->output) };
+    *out = (mu_tool_output_t){ request->id,
+        f->view == VIEW_ERROR || f->view == VIEW_HIDE_ERROR ? MU_ACTION_ERROR : MU_ACTION_OK, bytes(f->output) };
     return 0;
 }
 static int number(mu_bytes_t span)
@@ -249,6 +258,116 @@ static int fail_publication(void *context, const mu_journal_entry_t *e)
     return 1;
 }
 
+static mu_result_t sample_fact(void *context, const mu_action_t *action,
+                               const mu_record_t *observation, mu_fact_t *fact)
+{
+    fixture_t *f = context;
+    CHECK(is(action->name, "sample") && observation->kind == MU_RECORD_OBSERVATION);
+    fact->kind = MU_FACT_RESULT;
+    fact->key = action->arguments;
+    fact->value = observation->data.observation.output;
+    if (f->view == VIEW_NO_KEY) fact->key = bytes("");
+    if (f->view == VIEW_CANCEL_DESCRIBE) *f->cancel = 1;
+    if (f->view == VIEW_NO_SPACE) return MU_STORAGE_TOO_SMALL;
+    if (f->view == VIEW_BAD_ENCODING) fact->value = bytes("\xff");
+    if (f->view == VIEW_BAD_OMISSION) fact->kind = MU_FACT_OMIT;
+    if (f->view == VIEW_HIDE_ERROR) *fact = (mu_fact_t){.kind = MU_FACT_OMIT};
+    return MU_OK;
+}
+
+/* Model another planner attempting to append after a decision snapshot. */
+static mu_result_t stale_plan(void *config, const mu_context_t *source, size_t first, mu_memory_plan_t *out)
+{
+    mu_memory_policy_t policy = mu_memory_policy(config);
+    if (first == 1) return policy.plan(config, source, first, out);
+    *out = (mu_memory_plan_t){MU_MEMORY_KEEP, first};
+    return MU_OK;
+}
+
+static int decision_prepare(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools,
+                            size_t count, const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
+{
+    fixture_t *f = state;
+    mu_json_t json = {0};
+    yyjson_val *root, *states, *first;
+    const char *value;
+    if (f->calls < 2) return prepare(state, input, tools, count, request, cancel, out);
+    ++f->calls;
+    CHECK(f->calls == 3);
+    CHECK(input->generation == 1 && input->source_revision == 7 && input->first_record == 4);
+    CHECK(input->context->count == 4 && request->id == 5 && count == 1);
+    f->progress_bytes = input->summary.size;
+    CHECK(mu_json_read(&json, input->summary.data, input->summary.size, 512));
+    root = yyjson_doc_get_root(json.doc);
+    CHECK(yyjson_equals_str(yyjson_obj_get(root, "kind"), "mu_decision"));
+    CHECK(yyjson_get_uint(yyjson_obj_get(root, "source_revision")) == 7);
+    states = yyjson_obj_get(root, "states");
+    CHECK(yyjson_arr_size(states) == 2);
+    first = yyjson_arr_get_first(states);
+    CHECK(yyjson_equals_str(yyjson_obj_get(first, "key"), "first"));
+    CHECK(yyjson_equals_str(yyjson_obj_get(first, "applicability"), "unknown"));
+    CHECK(yyjson_get_uint(yyjson_obj_get(first, "record")) == 3);
+    value = mu_json_string(yyjson_obj_get(first, "last"));
+    CHECK(value && snprintf(f->output, sizeof(f->output), "%d",
+        number(bytes(value)) + number(input->context->records[3].data.observation.output)) > 0);
+    mu_json_close(&json);
+    *out = (mu_model_output_t){.request_id = request->id, .text = bytes(f->output)};
+    out->decision.kind = MU_DECISION_COMPLETE;
+    if (f->view == VIEW_CANCEL_PREPARE) *f->cancel = 1;
+    if (f->view == VIEW_STALE_APPEND) {
+        f->action = (mu_action_t){1, bytes("sample"), bytes("first")};
+        out->decision = (mu_decision_t){MU_DECISION_ACTIONS, &f->action, 1};
+    }
+    return 0;
+}
+
+static void decision(void)
+{
+    run_t r;
+    view_case_t scenario;
+    size_t limit = 512;
+    for (scenario = VIEW_COMPLETE; scenario <= VIEW_STALE_APPEND; ++scenario) {
+        mu_decision_memory_t memory = {.describe = sample_fact, .context = &r.main};
+        setup(&r, MU_MEMORY_DECISION, scenario == VIEW_NO_DISPATCH ? 2u : 4u, 7);
+        r.options.trigger_groups = 0; r.options.keep_groups = 1;
+        r.config.decision = scenario == VIEW_NO_DESCRIPTOR ? NULL : &memory;
+        r.config.summary_bytes = scenario == VIEW_BYTE_SHORT ? limit - 1 : limit;
+        if (scenario == VIEW_SMALL_POOL) r.config.json_workspace_bytes = 1;
+        if (scenario == VIEW_STALE_APPEND) r.config.policy.plan = stale_plan;
+        /* Even a bad extractor cannot turn denials or errors into state. */
+        if (scenario == VIEW_DENIED) r.config.host.authorize = NULL;
+        r.main.view = scenario; r.main_model.prepare = decision_prepare;
+        CHECK(mu_session_run(&r.config, &r.main_model, NULL, &r.tools, &r.storage,
+                             bytes("task"), &r.result) == MU_OK);
+        CHECK(!memory.private_snapshot && !r.result.summary_dispatches);
+        CHECK(!r.result.main.unclosed_model && !r.result.main.unclosed_tool);
+        if (scenario == VIEW_STALE_APPEND) {
+            CHECK(r.main.executes == 3 && r.main.calls == 3 && r.result.main_dispatches == 3);
+            CHECK(r.result.main.context_generation == 1 && r.result.main.error == MU_HOST_ABORTED);
+            CHECK(r.result.error == MU_SESSION_POLICY);
+            continue;
+        }
+        CHECK(r.main.executes == (scenario == VIEW_DENIED ? 0 : 2));
+        if (scenario == VIEW_COMPLETE || scenario == VIEW_EXACT_FIT) {
+            CHECK(r.result.error == MU_SESSION_OK && r.result.main.finish == MU_COMPLETED);
+            CHECK(r.result.main.context_generation == 1 && is(r.records[7].data.decision.text, "18"));
+            CHECK(r.main.progress_bytes > 1 && r.main.progress_bytes <= limit);
+            limit = r.main.progress_bytes;
+        } else {
+            CHECK(!r.result.main.context_generation && r.main.calls == (scenario == VIEW_CANCEL_PREPARE ? 3 : 2));
+            if (scenario == VIEW_CANCEL_PREPARE || scenario == VIEW_CANCEL_DESCRIBE) {
+                CHECK(r.result.main.has_finish && r.result.main.finish == MU_CANCELLED);
+                CHECK(r.main.discards == (scenario == VIEW_CANCEL_PREPARE));
+            } else {
+                int capacity = scenario == VIEW_NO_SPACE || scenario == VIEW_BYTE_SHORT || scenario == VIEW_SMALL_POOL;
+                CHECK(r.result.main.error == MU_HOST_ABORTED);
+                CHECK(r.result.error == (scenario == VIEW_NO_DISPATCH ? MU_SESSION_BUDGET :
+                    capacity ? MU_SESSION_RESOURCE : MU_SESSION_POLICY));
+            }
+        }
+    }
+}
+
 static void adaptive(void)
 {
     run_t r;
@@ -413,7 +532,7 @@ int main(void)
     run_t r;
     size_t budget;
     int first, fault;
-    adaptive();
+    adaptive(); decision();
 #ifdef MU_WITH_STORE
     cold_summary(); cold_window();
 #endif

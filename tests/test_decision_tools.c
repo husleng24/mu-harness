@@ -1,0 +1,197 @@
+#define _POSIX_C_SOURCE 200809L
+#include "check.h"
+#include "decision_local.h"
+#include "mu_session.h"
+#include "shared/json.h"
+#include <fcntl.h>
+#include <string.h>
+#include <unistd.h>
+
+/* Real read, edit and process observations. The only scripted part is
+ * the model. A lookup must not run grep again or retrieve an obsolete read. */
+typedef struct {
+    int allow_edit, edits, checks, lookups, calls;
+    mu_decision_memory_t *memory;
+    mu_action_t batch[6];
+    char answer[80];
+} fixture_t;
+
+static mu_bytes_t bytes(const char *s) { return (mu_bytes_t){(const unsigned char *)s, strlen(s)}; }
+static int same(mu_bytes_t b, const char *s) { return b.size == strlen(s) && !memcmp(b.data, s, b.size); }
+static int open_state(void *config, void **state) { *state = config; return 0; }
+static int ok(void *state) { (void)state; return 0; }
+static void discard(void *state) { (void)state; }
+static mu_result_t checked_read(void *context, const mu_request_t *request,
+                                size_t revision, size_t record, mu_bytes_t *out)
+{
+    fixture_t *f = context;
+    mu_request_t stale = *request;
+    mu_bytes_t original = bytes("unchanged");
+    CHECK(stale.data.action.model_request_id > 1);
+    --stale.data.action.model_request_id;
+    CHECK(mu_decision_resolve(f->memory, &stale, revision, record, &original) == MU_REQUEST_MISMATCH);
+    CHECK(same(original, "unchanged"));
+    return mu_decision_resolve(f->memory, request, revision, record, out);
+}
+static int authorize(void *context, const mu_action_t *a)
+{
+    fixture_t *f = context;
+    if (same(a->name, "edit_file")) { ++f->edits; return f->allow_edit; }
+    if (same(a->name, "run_process")) { ++f->checks; return 1; }
+    if (same(a->name, "read_evidence")) {
+        ++f->lookups;
+        return a->id != 4;
+    }
+    CHECK(same(a->name, "read_file"));
+    return 1;
+}
+
+static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools, size_t count,
+                   const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
+{
+    static const char command[] = "{\"argv\":[\"grep\",\"-x\",\"new\",\"status\"],\"cwd\":\".\"}";
+    fixture_t *f = state;
+    mu_action_t *a = f->batch;
+    const mu_context_t *context = input->context;
+    const mu_record_t *last = context->records + context->count - 1;
+    (void)cancel; (void)tools;
+    CHECK(count == 5 && context->records[0].kind == MU_RECORD_USER);
+    *out = (mu_model_output_t){.request_id = request->id};
+    out->decision = (mu_decision_t){MU_DECISION_ACTIONS, a, 2};
+    ++f->calls;
+    if (f->calls == 1) {
+        a[0] = (mu_action_t){1, bytes("read_file"), bytes("{\"path\":\"status\",\"offset\":0,\"length\":8}")};
+        a[1] = (mu_action_t){2, bytes("run_process"), bytes(command)};
+    } else if (f->calls == 2) {
+        CHECK(last->kind == MU_RECORD_OBSERVATION && last->data.observation.status == MU_ACTION_ERROR);
+        a[0] = (mu_action_t){1, bytes("edit_file"),
+            bytes("{\"path\":\"status\",\"old_text\":\"old\",\"new_text\":\"new\"}")};
+        a[1] = (mu_action_t){2, bytes("read_file"), bytes("{\"length\":8,\"offset\":0,\"path\":\"status\"}")};
+    } else if (f->calls == 3) {
+        mu_json_t json = {0};
+        yyjson_val *root, *states, *file, *events, *process;
+        const char *detail;
+        CHECK(input->generation == 1 && input->source_revision == 11 && context->count == 6);
+        CHECK(mu_json_read(&json, input->summary.data, input->summary.size, 8192));
+        root = yyjson_doc_get_root(json.doc);
+        states = yyjson_obj_get(root, "states"); file = yyjson_arr_get_first(states);
+        CHECK(yyjson_arr_size(states) == 1 && yyjson_get_uint(yyjson_obj_get(file, "record")) == 10);
+        CHECK(yyjson_equals_str(yyjson_obj_get(file, "applicability"), "unknown"));
+        detail = mu_json_string(yyjson_obj_get(file, "last"));
+        CHECK(detail && strstr(detail, "bytes=4 more=no text="));
+        events = yyjson_obj_get(root, "events"); process = yyjson_arr_get_first(events);
+        CHECK(yyjson_arr_size(events) == 1 && yyjson_equals_str(yyjson_obj_get(process, "status"), "error"));
+        CHECK(yyjson_get_uint(yyjson_obj_get(process, "record")) == 5);
+        detail = mu_json_string(yyjson_obj_get(process, "detail"));
+        CHECK(detail && strstr(detail, "child_exit=1 "));
+        /* Old version, proposal, denied lookup, duplicate argument and current
+         * reference. None of the invalid cases can read arbitrary history. */
+        a[0] = (mu_action_t){1, bytes("read_evidence"), bytes("{\"source_revision\":11,\"record\":5}")};
+        a[1] = (mu_action_t){2, bytes("read_evidence"), bytes("{\"source_revision\":11,\"record\":4}")};
+        a[2] = (mu_action_t){3, bytes("read_evidence"), bytes("{\"source_revision\":11,\"record\":2}")};
+        a[3] = (mu_action_t){4, bytes("read_evidence"), bytes("{\"source_revision\":11,\"record\":5}")};
+        a[4] = (mu_action_t){5, bytes("read_evidence"), bytes("{\"source_revision\":11,\"record\":5,\"record\":4}")};
+        a[5] = (mu_action_t){6, bytes("read_evidence"), bytes("{\"source_revision\":11,\"record\":10}")};
+        out->decision.count = 6;
+        mu_json_close(&json);
+    } else if (f->calls == 4) {
+        mu_json_t json = {0}, command_result = {0}, read_result = {0};
+        yyjson_val *root, *events, *edit;
+        mu_bytes_t historical, read;
+        const char *content;
+        const mu_record_t *rows = context->records;
+        CHECK(context->count == 14 && input->generation == 2);
+        CHECK(rows[8].data.observation.status == MU_ACTION_OK);
+        CHECK(rows[9].data.observation.status == MU_ACTION_ERROR && rows[10].data.observation.status == MU_ACTION_ERROR);
+        CHECK(rows[11].data.observation.status == MU_ACTION_DENIED && rows[12].data.observation.status == MU_ACTION_ERROR);
+        CHECK(rows[13].data.observation.status == MU_ACTION_OK);
+        historical = rows[8].data.observation.output; read = rows[13].data.observation.output;
+        CHECK(mu_json_read(&command_result, historical.data, historical.size, 8192));
+        CHECK(yyjson_get_uint(yyjson_obj_get(yyjson_doc_get_root(command_result.doc), "exit_code")) == 1);
+        CHECK(mu_json_read(&read_result, read.data, read.size, 8192));
+        content = mu_json_string(yyjson_obj_get(yyjson_doc_get_root(read_result.doc), "content"));
+        CHECK(content && mu_json_read(&json, input->summary.data, input->summary.size, 8192));
+        root = yyjson_doc_get_root(json.doc); events = yyjson_obj_get(root, "events");
+        CHECK(yyjson_arr_size(events) == 2);
+        edit = yyjson_arr_get(events, 1);
+        CHECK(yyjson_equals_str(yyjson_obj_get(edit, "tool"), "edit_file"));
+        if (!strcmp(content, "new\n")) {
+            const char *detail = mu_json_string(yyjson_obj_get(edit, "detail"));
+            CHECK(yyjson_equals_str(yyjson_obj_get(edit, "status"), "ok"));
+            CHECK(detail && strstr(detail, "applied=yes "));
+            /* This new proposal requires a fresh, independent authorization. */
+            a[0] = (mu_action_t){1, bytes("run_process"), bytes(command)};
+            out->decision.count = 1;
+        } else {
+            CHECK(!strcmp(content, "old\n") && yyjson_equals_str(yyjson_obj_get(edit, "status"), "denied"));
+            out->decision = (mu_decision_t){.kind = MU_DECISION_REFUSE};
+            out->text = bytes("original result, change denied");
+        }
+        mu_json_close(&json); mu_json_close(&command_result); mu_json_close(&read_result);
+    } else {
+        mu_json_t result = {0};
+        mu_bytes_t report = last->data.observation.output;
+        const char *text;
+        CHECK(f->calls == 5 && last->kind == MU_RECORD_OBSERVATION && last->data.observation.status == MU_ACTION_OK);
+        CHECK(mu_json_read(&result, report.data, report.size, 8192));
+        text = mu_json_string(yyjson_obj_get(yyjson_doc_get_root(result.doc), "stdout"));
+        CHECK(text && !strcmp(text, "new\n"));
+        CHECK(snprintf(f->answer, sizeof(f->answer), "grep observed %s", text) > 0);
+        out->decision = (mu_decision_t){.kind = MU_DECISION_COMPLETE};
+        out->text = bytes(f->answer);
+        mu_json_close(&result);
+    }
+    return 0;
+}
+
+static void exercise(int allow)
+{
+    char root[] = "/tmp/mu-decision-tools-XXXXXX", path[128], actual[8];
+    fixture_t f = {.allow_edit = allow};
+    mu_local_decision_t local;
+    mu_local_evidence_t probe = {&f, checked_read};
+    mu_local_selection_t selection = {.config = {root, 3000}};
+    mu_local_scope_t scope = {.write = 1, .exec = 1};
+    mu_memory_options_t options = {MU_MEMORY_DECISION, 0, 1};
+    mu_session_config_t config = {0};
+    mu_session_result_t result;
+    mu_model_adapter_t model = {&f, 6, 1024, open_state, prepare, ok, discard, ok};
+    mu_tool_adapter_t tools;
+    unsigned char kernel[4096], pool[65536];
+    mu_record_t records[48];
+    mu_host_storage_t storage = {kernel, sizeof(kernel), records, 48, pool, sizeof(pool)};
+    mu_request_t stale = {.kind = MU_ACTION_REQUEST, .id = 5};
+    mu_bytes_t unchanged = bytes("untouched");
+    int fd;
+    CHECK(mkdtemp(root) && snprintf(path, sizeof(path), "%s/status", root) > 0);
+    fd = open(path, O_CREAT | O_EXCL | O_WRONLY, 0600);
+    CHECK(fd >= 0 && write(fd, "old\n", 4) == 4 && !close(fd));
+    mu_local_decision_init(&local);
+    CHECK(mu_local_request(bytes("read_evidence"), scope) == MU_LOCAL_UNAVAILABLE);
+    CHECK(mu_local_is_reader(bytes("read_evidence")));
+    f.memory = &local.memory;
+    scope.evidence = &probe;
+    tools = mu_local_select(&selection, scope);
+    config.decision = &local.memory;
+    config.policy = mu_memory_policy(&options);
+    config.host.kernel = (mu_config_t){18, 6, 1024};
+    config.host.authorize = authorize; config.host.authorization_context = &f;
+    config.model_requests = 5;
+    config.summary_bytes = 8192; config.summary_input_bytes = 65536; config.json_workspace_bytes = 131072;
+    CHECK(mu_session_run(&config, &model, NULL, &tools, &storage, bytes("verify status"), &result) == MU_OK);
+    CHECK(result.has_main && result.error == MU_SESSION_OK && !result.main.error && result.main.has_finish);
+    CHECK(result.main.finish == (allow ? MU_COMPLETED : MU_REFUSED));
+    CHECK(f.edits == 1 && f.checks == 1 + allow && f.lookups == 5 && f.calls == 4 + allow);
+    CHECK(!result.summary_dispatches && result.main.context_generation == (size_t)(2 + allow));
+    CHECK(mu_decision_resolve(&local.memory, &stale, 11, 5, &unchanged) == MU_INVALID_STATE);
+    CHECK(same(unchanged, "untouched"));
+    fd = open(path, O_RDONLY);
+    CHECK(fd >= 0 && read(fd, actual, sizeof(actual)) == 4 && !memcmp(actual, allow ? "new\n" : "old\n", 4));
+    CHECK(!close(fd) && !unlink(path) && !rmdir(root));
+}
+
+int main(void)
+{
+    exercise(1); exercise(0);
+    return 0;
+}
