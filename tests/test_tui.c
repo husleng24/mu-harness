@@ -11,6 +11,7 @@
 #include <pthread.h>
 #include <signal.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,9 +20,18 @@
 #include <unistd.h>
 
 static int fail_create, timeout_on_wake;
+#ifdef __APPLE__
+#define __real_pthread_cond_timedwait pthread_cond_timedwait_relative_np
+#define __real_pthread_create pthread_create
+#endif
 int __real_pthread_cond_timedwait(pthread_cond_t *condition, pthread_mutex_t *mutex, const struct timespec *deadline);
 int __wrap_pthread_cond_timedwait(pthread_cond_t *condition, pthread_mutex_t *mutex, const struct timespec *deadline)
 {
+#ifdef __APPLE__
+    CHECK(deadline->tv_sec >= 0 && deadline->tv_sec <= 300);
+    CHECK(deadline->tv_nsec >= 0 && deadline->tv_nsec < 1000000000L);
+    CHECK(deadline->tv_sec < 300 || deadline->tv_nsec == 0);
+#endif
     int rc = __real_pthread_cond_timedwait(condition, mutex, deadline);
     /* POSIX permits ETIMEDOUT while a notification/predicate becomes available.
      * The fixture is fixed before thread creation and reset only after join. */
@@ -430,8 +440,13 @@ static void test_editor(void)
 }
 int main(void)
 {
+#ifdef __APPLE__
+    char directory[] = "mu-tui-test-XXXXXX", workspace[PATH_MAX];
+    CHECK(setlocale(LC_ALL, "C.UTF-8") != NULL && mkdtemp(directory) && realpath(directory, workspace));
+#else
     char workspace[] = "/tmp/mu-tui-test-XXXXXX";
     CHECK(setlocale(LC_ALL, "C.UTF-8") != NULL && mkdtemp(workspace) != NULL);
+#endif
     test_editor(); test_worker(workspace); test_retained_cleanup(workspace); test_start_failure(workspace);
     test_mirror_boundaries(workspace); test_session_worker(workspace);
 #ifdef MU_WITH_CODEX

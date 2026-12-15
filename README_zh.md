@@ -4,7 +4,7 @@
 
 [English](README.md) · 简体中文 · [为什么用 μ？](#为什么用-μ) · [架构](#架构) · [快速上手](#快速上手) · [文档](#文档)
 
-你可以在 C 程序中嵌入 Agent，也可以直接体验用这个框架构建的 Linux 终端编码助手 `mu`。
+你可以在 C 程序中嵌入 Agent，也可以直接体验用这个框架构建的 终端编码助手 `mu`。支持 Linux，macOS 为实验支持。
 用哪个模型、提供哪些工具、允许哪些操作，都由应用决定。
 
 ![mu 离线演示在批准后创建 hello.txt，再读回 Hello from mu!](docs/assets/workbench.png)
@@ -57,7 +57,7 @@ fixture=7 answer=8
 fixture=9 answer=10
 ```
 
-### 在 Linux 终端体验离线工作台
+### 在 Linux 或 macOS 终端体验离线工作台
 
 工作台支持审阅改动、中断任务和安排追问。运行时需要 UTF-8 终端和 POSIX 线程，测试另需 Python 3。
 
@@ -71,6 +71,10 @@ workspace=$(mktemp -d)
 1. 输入 `write hello.txt Hello from mu!`，核对写入内容，按屏幕提示逐字输入本次确认口令。
 2. 输入 `read hello.txt` 读回文件内容。文件保存在 `$workspace` 目录中。
 3. 输入 `/quit` 退出。
+
+### 查看版本与升级
+
+`mu --version` 显示构建来源。源码版不联网查更新，升级时按原 CMake 选项和安装前缀重建。官方受管版会在工作台打开后检查 GitHub，设置 `MU_NO_UPDATE_CHECK=1` 可关闭自动检查。在终端运行 `mu update --check` 查询，运行 `mu update` 核对并确认安装。[发行渠道](docs/update-design.md)尚待首次正式签名发布。
 
 ### 接入真实模型
 

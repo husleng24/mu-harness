@@ -117,8 +117,8 @@ def main():
         workspace.mkdir()
         term = Terminal(workspace, arguments=[], dimensions=(24, 80))
         try:
-            term.wait(b'/model PROVIDER MODEL')
-            text = screen(term.data, 24, 80)
+            # A PTY read can split the first screen anywhere, even inside a glyph.
+            text = frame(term, 24, 80, lambda s: '/model PROVIDER MODEL' in s and 'Ctrl-D exit' in s)
             assert '--- input' not in text and 'bounded conversation' not in text, text
             assert 'sample' in text.splitlines()[0] and '/help' in text.splitlines()[0]
             assert 'Read/send: this process' in text and '/permissions read' not in text

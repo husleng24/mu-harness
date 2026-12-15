@@ -821,7 +821,7 @@ static void anthropic_protocol(const char *workspace, run_t *r)
 #endif
 int main(void)
 {
-    char workspace[] = "/tmp/mu-model-contract-XXXXXX", path[256];
+    char workspace[] = MU_TEST_TMP "/mu-model-contract-XXXXXX", path[256];
     run_t *r = calloc(1, sizeof(*r));
     CHECK(r != NULL && mkdtemp(workspace) != NULL && snprintf(path, sizeof(path), "%s/f", workspace) > 0);
 #ifdef MU_WITH_CODEX

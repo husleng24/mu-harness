@@ -1,7 +1,26 @@
+diff --git a/tests/check.h b/tests/check.h
+index 9d83353..49f4b6c 100644
+--- a/tests/check.h
++++ b/tests/check.h
+@@ -6,2 +6,9 @@
+
++/* Storage and tool fixtures intentionally exercise paths without symlinks. */
++#ifdef __APPLE__
++#define MU_TEST_TMP "/private/tmp"
++#else
++#define MU_TEST_TMP "/tmp"
++#endif
++
+ /* Unlike assert, these checks also run in optimized/NDEBUG builds. */
 diff --git a/tests/test_memory_eval.c b/tests/test_memory_eval.c
-index 66cbc40..5ad59c3 100644
+index 66cbc40..ba5c718 100644
 --- a/tests/test_memory_eval.c
 +++ b/tests/test_memory_eval.c
+@@ -187,3 +187,3 @@ static void evaluate(const question_t *q, mu_memory_mode_t mode, int persistent)
+ {
+-    char dir[] = "/tmp/mu-eval-db-XXXXXX", work[] = "/tmp/mu-eval-work-XXXXXX", path[128];
++    char dir[] = MU_TEST_TMP "/mu-eval-db-XXXXXX", work[] = MU_TEST_TMP "/mu-eval-work-XXXXXX", path[128];
+     /* The first summary sees the old day-07 value. The second must reflect
 @@ -195,3 +195,4 @@ static void evaluate(const question_t *q, mu_memory_mode_t mode, int persistent)
      mu_tool_spec_t spec = {bytes("next"), bytes("next inventory report"), bytes("{}")};
 -    mu_tool_adapter_t tools = {&feed, &spec, 1, 5, open_state, validate, execute, ok};

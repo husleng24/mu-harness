@@ -226,6 +226,8 @@ static int transcript(mu_tui_page_t *p, const mu_tui_view_t *v)
         if (!welcome(p, v)) return 0;
     }
     if (!records(p, v, 1)) return 0;
+    if (v->update && *v->update && (!block(p, MU_VIEW_MUTED, 1) ||
+        !literal(p, v->update) || !literal(p, "\n"))) return 0;
     if (s->interrupted) {
         char notice[96];
         (void)snprintf(notice, sizeof(notice), "Preview incomplete   request #%zu\n", s->interrupted);

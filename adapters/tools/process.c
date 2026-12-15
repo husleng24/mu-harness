@@ -11,7 +11,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __APPLE__
+#include <spawn.h>
+#include <sys/sysctl.h>
+#else
 #include <sys/syscall.h>
+#endif
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -89,26 +94,61 @@ static int above_standard(int fd)
 }
 static int make_pipe(int pair[2])
 {
+#ifdef __APPLE__
+    if (pipe(pair) != 0 || fcntl(pair[0], F_SETFD, FD_CLOEXEC) != 0 ||
+        fcntl(pair[1], F_SETFD, FD_CLOEXEC) != 0) return 0;
+#else
     if (pipe2(pair, O_CLOEXEC) != 0) return 0;
+#endif
     pair[0] = above_standard(pair[0]);
     pair[1] = above_standard(pair[1]);
     return pair[0] >= 0 && pair[1] >= 0 && fcntl(pair[0], F_SETFL, O_NONBLOCK) == 0;
 }
-static int terminate_group(pid_t pid, int signal_number)
+#ifdef __APPLE__
+/* Darwin may return EPERM when only exiting members remain. After KILL,
+ * confirm that the group contains exactly our unreaped zombie. An exiting
+ * descendant can briefly make the one-member query fail with ENOMEM. Wait
+ * only within the existing cleanup budget, keeping the group ID pinned. */
+static int only_zombie(pid_t pid, uint64_t deadline)
 {
-    int failed = 0;
+    int query[] = {CTL_KERN, KERN_PROC, KERN_PROC_PGRP, pid};
+    struct kinfo_proc leader;
+    for (;;) {
+        size_t size = sizeof(leader);
+        if (sysctl(query, 4, &leader, &size, NULL, 0) == 0)
+            return size == sizeof(leader) && leader.kp_proc.p_pid == pid && leader.kp_proc.p_stat == SZOMB;
+        if (errno != ENOMEM || mu_posix_now_ms() >= deadline) return 0;
+        (void)poll(NULL, 0, 10);
+    }
+}
+#endif
+typedef enum { GROUP_SIGNALLED, GROUP_UNCONFIRMED, GROUP_FAILED } group_result_t;
+static group_result_t terminate_group(pid_t pid, int signal_number)
+{
+    group_result_t result = GROUP_SIGNALLED;
     /* The leader remains unreaped while its numeric group ID is used. Also
      * signal the owned leader in case cancellation precedes child setpgid. */
-    if (kill(-pid, signal_number) != 0 && errno != ESRCH) failed = 1;
-    if (kill(pid, signal_number) != 0 && errno != ESRCH) failed = 1;
-    return failed;
+    if (kill(-pid, signal_number) != 0 && errno != ESRCH) {
+#ifdef __APPLE__
+        result = errno == EPERM ? GROUP_UNCONFIRMED : GROUP_FAILED;
+#else
+        result = GROUP_FAILED;
+#endif
+    }
+    if (kill(pid, signal_number) != 0 && errno != ESRCH) result = GROUP_FAILED;
+    return result;
 }
 static int reap_until(mu_process_t *process, uint64_t deadline, int *status)
 {
     int value;
     pid_t found;
+    group_result_t group;
     if (process->pid < 0) return 0;
-    if (terminate_group(process->pid, SIGKILL)) return 1;
+    group = terminate_group(process->pid, SIGKILL);
+#ifdef __APPLE__
+    if (group == GROUP_UNCONFIRMED && only_zombie(process->pid, deadline)) group = GROUP_SIGNALLED;
+#endif
+    if (group != GROUP_SIGNALLED) return 1;
     for (;;) {
         found = waitpid(process->pid, &value, WNOHANG);
         if (found == process->pid) {
@@ -134,6 +174,50 @@ int mu_process_close(mu_process_t *process)
     return reap_until(process, now < UINT64_MAX - CLEANUP_MS ? now + CLEANUP_MS : 0, NULL);
 }
 
+#ifdef __APPLE__
+/* Spawn with an explicit descriptor allowlist. A parent may have inherited
+ * descriptors above its current soft limit, so walking to that limit leaks.
+ * The working directory is the descriptor already checked by the caller. */
+static int spawn_child(pid_t *pid, const command_t *command, int directory, int input, int output,
+                       int error, const char *first, const char *second)
+{
+    posix_spawnattr_t attributes;
+    posix_spawn_file_actions_t actions;
+    char *environment[] = {"PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C", NULL};
+    sigset_t mask, defaults;
+    pid_t child_pid;
+    int rc, closed;
+    if (sigemptyset(&mask) || sigemptyset(&defaults) || sigaddset(&defaults, SIGINT) ||
+        sigaddset(&defaults, SIGTERM) || sigaddset(&defaults, SIGPIPE)) return errno;
+    rc = posix_spawnattr_init(&attributes);
+    if (rc) return rc;
+    rc = posix_spawn_file_actions_init(&actions);
+    if (rc) { (void)posix_spawnattr_destroy(&attributes); return rc; }
+    rc = posix_spawnattr_setflags(&attributes, POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETPGROUP |
+                                  POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK);
+    if (!rc) rc = posix_spawnattr_setpgroup(&attributes, 0);
+    if (!rc) rc = posix_spawnattr_setsigmask(&attributes, &mask);
+    if (!rc) rc = posix_spawnattr_setsigdefault(&attributes, &defaults);
+#if __MAC_OS_X_VERSION_MIN_REQUIRED >= 260000
+    if (!rc) rc = posix_spawn_file_actions_addfchdir(&actions, directory);
+#else
+    if (!rc) rc = posix_spawn_file_actions_addfchdir_np(&actions, directory);
+#endif
+    if (!rc) rc = posix_spawn_file_actions_adddup2(&actions, input, 0);
+    if (!rc) rc = posix_spawn_file_actions_adddup2(&actions, output, 1);
+    if (!rc) rc = posix_spawn_file_actions_adddup2(&actions, error, 2);
+    if (!rc) {
+        rc = posix_spawn(&child_pid, first, &actions, &attributes, command->argv, environment);
+        if (second && (rc == ENOENT || rc == ENOTDIR))
+            rc = posix_spawn(&child_pid, second, &actions, &attributes, command->argv, environment);
+        if (!rc) *pid = child_pid;
+    }
+    closed = posix_spawn_file_actions_destroy(&actions);
+    if (!rc) rc = closed;
+    closed = posix_spawnattr_destroy(&attributes);
+    return rc ? rc : closed;
+}
+#else
 /* Only async-signal-safe Linux operations occur between fork and exec.
  * Argument storage and paths are prepared first: no allocation, stdio or
  * inherited-environment lookup is needed in the child. */
@@ -168,6 +252,7 @@ failed:
     do { reported = write(report, &saved, sizeof(saved)); } while (reported < 0 && errno == EINTR);
     _exit(reported == (ssize_t)sizeof(saved) ? 127 : 126);
 }
+#endif
 static int drain(int *fd, capture_t *capture)
 {
     unsigned char buffer[4096];
@@ -303,7 +388,10 @@ static int run(mu_process_t *process, mu_files_t *files, const command_t *comman
     }
     directory = above_standard(directory);
     input = above_standard(open("/dev/null", O_RDONLY | O_CLOEXEC));
-    if (directory < 0 || input < 0 || !make_pipe(stdout_pipe) || !make_pipe(stderr_pipe) || !make_pipe(report_pipe)) goto done;
+    if (directory < 0 || input < 0 || !make_pipe(stdout_pipe) || !make_pipe(stderr_pipe)) goto done;
+#ifndef __APPLE__
+    if (!make_pipe(report_pipe)) goto done;
+#endif
     program = command->argv[0];
     if (strchr(program, '/') == NULL) {
         int a = snprintf(first, sizeof(first), "/usr/bin/%s", program);
@@ -316,12 +404,21 @@ static int run(mu_process_t *process, mu_files_t *files, const command_t *comman
     now = mu_posix_now_ms();
     if (now == UINT64_MAX) { error = "clock"; goto done; }
     if (now >= deadline) { error = "timeout_before_fork"; timed_out = 1; goto done; }
+#ifdef __APPLE__
+    /* posix_spawn reports launch failure synchronously without a child.
+     * A cleanup failure after launch still requires the normal reap path. */
+    launch_errno = spawn_child(&process->pid, command, directory, input, stdout_pipe[1], stderr_pipe[1], program, fallback);
+    if (process->pid < 0) { error = "launch"; goto done; }
+    error = launch_errno ? "spawn_cleanup" : NULL;
+    launch_errno = 0;
+#else
     error = "fork";
     process->pid = fork();
     if (process->pid < 0) { launch_errno = errno; goto done; }
     if (process->pid == 0) child(command, directory, input, stdout_pipe[1], stderr_pipe[1], report_pipe[1], program, fallback);
-    started = 1;
     error = NULL;
+#endif
+    started = 1;
     if (release(&stdout_pipe[1]) != 0) error = "descriptor_close";
     if (release(&stderr_pipe[1]) != 0) error = "descriptor_close";
     if (release(&report_pipe[1]) != 0) error = "descriptor_close";
@@ -344,10 +441,10 @@ static int run(mu_process_t *process, mu_files_t *files, const command_t *comman
         if (!stopping && (ended || timed_out || cancelled || error != NULL)) {
             stopping = 1; stop_at = now;
             cleanup_deadline = now + TERM_GRACE_MS + CLEANUP_MS;
-            if (terminate_group(process->pid, SIGTERM)) error = "signal";
+            if (terminate_group(process->pid, SIGTERM) == GROUP_FAILED) error = "signal";
         }
         if (stopping && !killed && now - stop_at >= TERM_GRACE_MS) {
-            if (terminate_group(process->pid, SIGKILL)) error = "signal";
+            if (terminate_group(process->pid, SIGKILL) == GROUP_FAILED) error = "signal";
             killed = 1;
         }
         if (ended && stdout_pipe[0] < 0 && stderr_pipe[0] < 0 && report_pipe[0] < 0) break;
