@@ -1,9 +1,9 @@
-name: Metered Terminal-Bench (real inference)
+name: Metered Terminal-Bench (47 untouched slots and 3 HTTP 402 replacements)
 
 # Explicit one-shot refs only. Ordinary code pushes, PRs and reruns cannot spend.
 on:
   push:
-    branches: ['bench/tb2-memory-02']
+    branches: ['bench/tb2-parity-02']
 
 permissions:
   contents: read
@@ -16,29 +16,80 @@ jobs:
   plan:
     if: github.event.created && github.run_attempt == 1 && github.repository == 'husleng24/mu-harness' && github.actor == 'husleng24'
     runs-on: ubuntu-24.04
+    timeout-minutes: 100
     outputs:
       tasks: ${{ steps.plan.outputs.tasks }}
-      stage: ${{ steps.plan.outputs.stage }}
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: benchmarks/live
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: harbor-framework/terminal-bench-2
+          ref: 2fd12b88aafdd04a52c298e3940bcb189f9766d6
+          persist-credentials: false
+          path: tasks
+          sparse-checkout: modernize-scientific-stack
       - id: plan
         working-directory: benchmarks/live
         run: |
           python3 -B -m unittest discover
           python3 -B - <<'PY' >> "$GITHUB_OUTPUT"
-          import json, os, runner
-          stage = os.environ['GITHUB_REF_NAME'].split('-')[1]
-          print('stage=' + stage)
-          print('tasks=' + json.dumps(runner.plan(stage)))
+          import hashlib, json, runner, sys
+          slots = [(t, n, c) for t in runner.HOLDOUT for n, c in runner.schedule(t, 'parity')]
+          digest = hashlib.sha256(json.dumps([runner.HOLDOUT, slots], separators=(',', ':')).encode()).hexdigest()
+          assert digest == '086e9bdb880addc5d57f3d5cbf3c744aa13d2af4816f863a5441d0dc54d15a5d' and len(slots) == len(set(slots)) == 150
+          assert runner.STUDIES['parity'] == ('mu-read-control', 'mu-path', 'mu-files', 'pi', 'codex')
+          assert all(runner.request_limit(c) == 20 and runner.output_limit(c) == 16384 for _, _, c in slots)
+          records = runner.frozen_inventory('parity')
+          assert runner.FROZEN['parity'] == '88025352cc7b550e75fcb5c7aeb586468fc752f123c0ff0b3ac686382ee47c0f'
+          assert [(r['task'], int(r['sample']), r['client']) for r in records] == slots
+          open_slots = [(*s, r['state']) for s, r in zip(slots, records) if r['state'] != 'finished']
+          assert sum(r['state'] == 'not_started' for r in records) == 47
+          assert {s for s, r in zip(slots, records) if r['state'] == 'interrupted'} == {
+              ('query-optimize', 2, 'mu-files'), ('write-compressor', 2, 'mu-read-control'),
+              ('path-tracing', 1, 'mu-files')}
+          assert all(r['stop'] == 'http_402' for r in records if r['state'] == 'interrupted')
+          tasks = runner.plan('parity')
+          pending = [(t, n, c, p) for t in tasks for n, c, p in runner.batch(t, 'parity', 'rest')]
+          assert not list(runner.batch(next(iter(runner.HOLDOUT)), 'parity', 'pilot'))
+          assert pending == open_slots and len(pending) == 50
+          assert hashlib.sha256(json.dumps(pending, separators=(',', ':')).encode()).hexdigest() == '2e4e95192819452b1af902d26c11454fa76e7c1591f6835f1e41e6e32e8d33c8'
+          spent = sum(int(r['http_attempts'] or 0) for r in records)
+          assert spent == 1421 and spent + 20 * len(pending) == 2421 <= 3000
+          print('Verified 47 untouched slots and 3 explicitly approved HTTP 402 replacements after 1421 attempts. No automatic retries.', file=sys.stderr)
+          print('tasks=' + json.dumps(tasks))
           PY
+      - name: Build the three pinned workers and both reference CLIs without credentials
+        run: |
+          bash benchmarks/harbor/build-worker.sh
+          bash benchmarks/live/build-pair.sh parity
+          bash benchmarks/live/build-clients.sh
+      - name: Install pinned Harbor
+        run: |
+          python3 -m venv "$RUNNER_TEMP/harbor"
+          "$RUNNER_TEMP/harbor/bin/pip" install -q 'harbor==0.28.0'
+          echo "$RUNNER_TEMP/harbor/bin" >> "$GITHUB_PATH"
+      - name: Record checksums before inference
+        id: build
+        run: |
+          sha256sum build/mu-worker build/mu-path build/mu-files build/runtime/node build/runtime/libstdc++.so.6 build/runtime/client.mjs build/pi/package-lock.json build/codex/codex build/codex/models.json | tee workers.sha256
+          echo "digest=$(sha256sum workers.sha256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Verify isolation, feedback, reasoning replay and negative grading for all five clients
+        env:
+          STAGE: parity
+        run: /usr/bin/python3 -B benchmarks/live/preflight.py
+      - name: Require the exact preflight workers, model catalog and client versions
+        env:
+          EXPECTED: efb9e06c6f86f2a9de238f216608efac607c053959033ee30a8ffc4cc278e1f6
+          ACTUAL: ${{ steps.build.outputs.digest }}
+        run: test -n "$EXPECTED" && test "$ACTUAL" = "$EXPECTED"
   trial:
     needs: plan
-    if: github.run_attempt == 1
+    if: github.run_attempt == 1 && needs.plan.result == 'success'
     runs-on: ubuntu-24.04
-    timeout-minutes: 220
+    timeout-minutes: 345
     strategy:
       fail-fast: false
       max-parallel: 3
@@ -55,44 +106,49 @@ jobs:
           persist-credentials: false
           path: tasks
           sparse-checkout: ${{ matrix.task }}
-      - name: Build disposable mu worker without credentials
-        run: bash benchmarks/harbor/build-worker.sh
-      - name: Check experimental workers without credentials
-        if: needs.plan.outputs.stage != 'pilot' && needs.plan.outputs.stage != 'cohort'
-        env:
-          STAGE: ${{ needs.plan.outputs.stage }}
-        run: bash benchmarks/live/build-pair.sh "$STAGE"
-      - name: Build Pi and minimal clients for the original comparison only
-        if: needs.plan.outputs.stage == 'pilot' || needs.plan.outputs.stage == 'cohort'
+      - name: Build the three pinned workers and both reference CLIs without credentials
         run: |
-          mkdir build/runtime build/pi
-          cp benchmarks/live/client.mjs build/runtime/
-          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/build:/pkg" -w /pkg node:24-bookworm-slim sh -ec '
-            cp /usr/local/bin/node runtime/
-            cp -L /usr/lib/x86_64-linux-gnu/libstdc++.so.6 runtime/
-            npm install --prefix pi --ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@1.10.0
-            node pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js --version
-            node --version
-          '
-          sha256sum build/runtime/node build/pi/package-lock.json
+          bash benchmarks/harbor/build-worker.sh
+          bash benchmarks/live/build-pair.sh parity
+          bash benchmarks/live/build-clients.sh
       - name: Install pinned Harbor
         run: |
           python3 -m venv "$RUNNER_TEMP/harbor"
           "$RUNNER_TEMP/harbor/bin/pip" install -q 'harbor==0.28.0'
           echo "$RUNNER_TEMP/harbor/bin" >> "$GITHUB_PATH"
-      - name: Check isolation, tool feedback, reasoning replay and grading without a key
-        if: needs.plan.outputs.stage == 'pilot'
-        run: /usr/bin/python3 -B benchmarks/live/preflight.py
-      - name: Run fixed trials with credential held by the parent only
+      - name: Record checksums before inference
+        id: build
+        run: |
+          sha256sum build/mu-worker build/mu-path build/mu-files build/runtime/node build/runtime/libstdc++.so.6 build/runtime/client.mjs build/pi/package-lock.json build/codex/codex build/codex/models.json | tee workers.sha256
+          echo "digest=$(sha256sum workers.sha256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Require the exact preflight workers, model catalog and client versions
+        env:
+          EXPECTED: ${{ needs.plan.outputs.digest }}
+          ACTUAL: ${{ steps.build.outputs.digest }}
+        run: test -n "$EXPECTED" && test "$ACTUAL" = "$EXPECTED"
+      - name: Run the fixed rest slots with the credential held by the parent only
         env:
           BENCH_MODEL_API_KEY: ${{ secrets.BENCH_MODEL_API_KEY }}
-          STAGE: ${{ needs.plan.outputs.stage }}
           TASK: ${{ matrix.task }}
-        run: /usr/bin/python3 -I benchmarks/live/runner.py "$STAGE" "$TASK"
+        run: /usr/bin/python3 -I benchmarks/live/runner.py parity "$TASK" rest
+      - name: Check every slot independently of its score
+        working-directory: benchmarks/live
+        env:
+          TASK: ${{ matrix.task }}
+        run: |
+          python3 -B - <<'PY'
+          import json, os, report, runner
+          task = os.environ['TASK']
+          rows = list(map(json.loads, open('../../trials.jsonl')))
+          assert [(r['sample'], r['client'], r.get('resumed_from')) for r in rows] == list(runner.batch(task, 'parity', 'rest'))
+          for row in rows:
+              assert row['task'] == task and row['study'] == 'parity'
+              assert report.trial(row)['cny'] is not None
+          PY
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tb2-${{ matrix.task }}
           path: trials.jsonl
           retention-days: 14
-          if-no-files-found: warn
+          if-no-files-found: error

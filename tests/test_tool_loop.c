@@ -851,6 +851,43 @@ static int recover_read(void *state, const mu_model_input_t *input, const mu_too
     return 0;
 }
 
+/* A rejected batch has no observations of file contents. The fixture can
+ * propose a valid range only after both rejections, then answer from it. */
+static int correct_read(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools, size_t count,
+    const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
+{
+    fixture_t *f = state;
+    const mu_record_t *last = observation(input->context, 0);
+    (void)cancel;
+    CHECK(count == 1 && name_is(tools[0].name, "read_file"));
+    begin_decision(f, request, out);
+    if (!last) {
+        action(f, 0, "read_file", "{\"path\":\"/sample\",\"offset\":0,\"length\":1}");
+        action(f, 1, "read_file", "{\"path\":\"sample\",\"offset\":0,\"length\":4097}");
+        out->decision = (mu_decision_t){MU_DECISION_ACTIONS, f->actions, 2};
+    } else if (f->phase == 1) {
+        size_t i;
+        for (i = 0; i < 2; ++i) {
+            const mu_record_t *r = observation(input->context, i);
+            CHECK(r && r->data.observation.status == MU_ACTION_ERROR &&
+                  name_is(r->data.observation.output, "invalid tool or arguments"));
+        }
+        action(f, 0, "read_file", "{\"path\":\"sample\",\"offset\":0,\"length\":4096}");
+        out->decision = (mu_decision_t){MU_DECISION_ACTIONS, f->actions, 1};
+    } else {
+        mu_json_t json = {0};
+        const char *value;
+        CHECK(parse_observation(last, &json, MU_ACTION_OK));
+        value = mu_json_string(yyjson_obj_get(yyjson_doc_get_root(json.doc), "content"));
+        CHECK(value && strlen(value) < sizeof(f->answer));
+        strcpy(f->answer, value);
+        mu_json_close(&json);
+        out->decision = (mu_decision_t){.kind = MU_DECISION_COMPLETE};
+        out->text = bytes(f->answer);
+    }
+    return 0;
+}
+
 static void read_feedback(int route)
 {
     char root[] = "/tmp/mu-feedback-XXXXXX", path[128];
@@ -864,6 +901,9 @@ static void read_feedback(int route)
         (expectation_t){question, "Cannot open file", MU_REFUSED, 1, 0, 0, NULL});
     for (i = 0; i < sizeof(contents) / sizeof(*contents); ++i) {
         save(path, contents[i]);
+        if (i < 3)
+            exercise(root, route, (mu_local_scope_t){0}, correct_read,
+                (expectation_t){"Read sample", contents[i], MU_COMPLETED, 1, 0, 0, NULL});
         exercise(root, route, (mu_local_scope_t){0}, recover_read,
             (expectation_t){question, answers[i], i == 3 ? MU_REFUSED : MU_COMPLETED, i < 4 ? 2u : 1u, 0, 0, NULL});
         CHECK(!unlink(path));
@@ -999,6 +1039,37 @@ static int reconcile_lot(void *state, const mu_model_input_t *input, const mu_to
     return 0;
 }
 
+/* Even an absolute name inside the workspace fails validation. Only this
+ * fixture knows the intended relative name. A new proposal must still pass
+ * authorization and cannot replace an existing file with overwrite=false. */
+static int propose_relative_write(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools,
+    size_t count, const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
+{
+    fixture_t *f = state;
+    const mu_record_t *last = observation(input->context, 0);
+    (void)cancel;
+    CHECK(count > 1 && name_is(tools[1].name, "write_file"));
+    begin_decision(f, request, out);
+    if (!last) {
+        CHECK(input->context->count == 1 && input->context->records[0].kind == MU_RECORD_USER);
+        const mu_bytes_t args = input->context->records[0].data.user;
+        CHECK(args.size < sizeof(f->arguments[0]));
+        memcpy(f->arguments[0], args.data, args.size);
+        f->arguments[0][args.size] = 0;
+        action(f, 0, "write_file", f->arguments[0]);
+    } else if (f->phase == 1 && last->data.observation.status == MU_ACTION_ERROR &&
+               name_is(last->data.observation.output, "invalid tool or arguments")) {
+        action(f, 0, "write_file", "{\"path\":\"note\",\"content\":\"new\",\"overwrite\":false}");
+    } else {
+        int changed = applied(last);
+        out->decision.kind = changed ? MU_DECISION_COMPLETE : MU_DECISION_REFUSE;
+        out->text = bytes(changed ? "CREATED" : "NOT CREATED");
+        return 0;
+    }
+    out->decision = (mu_decision_t){MU_DECISION_ACTIONS, f->actions, 1};
+    return 0;
+}
+
 static int repair_sources(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools, size_t tool_count,
     const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
 {
@@ -1086,6 +1157,20 @@ static void independent_tasks(int route)
     size_t i;
     CHECK(here >= 0 && mkdtemp(root) && !chdir(root) && !mkdir("work", 0700));
     CHECK(!chdir("work") && getcwd(workspace, sizeof(workspace)));
+    {
+        char absolute[256];
+        int n = snprintf(absolute, sizeof(absolute), "{\"path\":\"%s/note\",\"content\":\"new\",\"overwrite\":false}", workspace);
+        CHECK(n > 0 && (size_t)n < sizeof(absolute));
+        exercise(workspace, route, (mu_local_scope_t){.write = 1}, propose_relative_write,
+                 (expectation_t){absolute, "CREATED", MU_COMPLETED, 0, 1, 0, NULL});
+        equal_file("note", "new");
+        CHECK(!unlink("note"));
+        save("note", "user");
+        exercise(workspace, route, (mu_local_scope_t){.write = 1}, propose_relative_write,
+                 (expectation_t){absolute, "NOT CREATED", MU_REFUSED, 0, 1, 0, NULL});
+        equal_file("note", "user");
+        CHECK(!unlink("note"));
+    }
     save("order", "lot-41 ordered=6\nlot-42 ordered=12");
     for (i = 0; i < sizeof(receipts) / sizeof(*receipts); ++i) {
         save("receipt", receipts[i]);
