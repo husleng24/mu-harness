@@ -20,6 +20,13 @@ report --study memory --inventory 49092402629.jsonl
 report --study memory 49092402629.jsonl 49098194005.jsonl
 report --study output 49119782769.jsonl
 report --study position --inventory 49126065236.jsonl
+report --study position 49126065236.jsonl 49224729712.jsonl
+report --study search 49228813729.jsonl
+report --study progress 49238882621.jsonl
+report --study path 49280690771.jsonl
+report --study reading 49297257654.jsonl
+report --study parity --inventory 49455086940.jsonl
+report --study parity 49455086940.jsonl 49476191060.jsonl
 for csv in "$src"/*.csv; do
   cmp "$csv" "${csv##*/}"
 done

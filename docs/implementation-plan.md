@@ -1746,7 +1746,7 @@ TUI 首次选型后即可提交，包括从默认标签切到其他服务首次�
 | 读取、修改与复测 | 错误分型、权限检查、真实文件修改和独立验证已完成。读取失败不会自动扩读或申请执行 | 维持生产工具和预算默认值 |
 | G4 四类协议 | 同批观察的请求号和动作号分别去重。四协议闭环在五种全功能构建下各通过 16/16。共享投影探针单独枚举 1～8 个动作，接受 46,233 种合法排列，拒绝 2,493,928 种重复编号变体 | 保留每回合至多一条指令的约束，补充输入不能授权动作 |
 | 最新离线回归 | 投影修复后，Linux GCC Debug、Release、Clang Debug、ASan＋UBSan＋LSan、独立 TSan 均为 54/54。此前失败或超时的 7 项按原条件单独复测 7/7 | 详见[回归与回退](#回归与回退)。人工终端体验、审批耗时和跨模型效果仍待实测 |
-| [真实对照](../benchmarks/live/experiments.md#14-三轮请求核账) | 输出上限 60/60，保留 16,384。日志位置 54/90，检索 0/60。恢复作业在分配运行机前因计费受阻，累计 1,739 次请求 | 已暂停。保留[冻结清单](../benchmarks/live/position-inventory.csv)和全部成绩。位置余 36 个试次，检索余 60 个，均不自动启动 |
+| [真实对照](../benchmarks/live/experiments.md#14-三轮请求核账) | 输出上限 60/60，日志位置 90/90，检索 60/60。累计 3,147 次请求，见[公开仓库补跑](#公开仓库补跑) | 保留 16,384 token、每流开头 2,048 字节与显式检索开关 |
 
 **首次回归中断。** 投影修复后第一次执行 ASan 时通过 47/54。`cli`、`tui_pty`、`reconcile`、`tui_handoff`、`tui_login`、`tui_entry` 超时，`process` 在 `tests/test_process.c` 的状态与 JSON 检查失败。单独复现 `reconcile` 达到 30 秒。相同测试机的 ASan 空程序三次开启泄漏检查退出耗时中位数为 2.846 秒，关闭时为 0.011 秒。旧版和新版的 `--help` 在开启时分别为 3.145 和 2.840 秒。关闭检查只用于诊断。停机前 TSan 已完成 18 项。
 
@@ -1792,7 +1792,7 @@ TUI 首次选型后即可提交，包括从默认标签切到其他服务首次�
 ### 真实对照与恢复检查
 
 - [输出上限](../benchmarks/live/experiments.md#11-单次模型输出上限)完成全部 60 个试次。16,384 与 32,768 分别通过 21 和 20 次。两档均无长度停止，后者每成功费用更高，保留原评测值。复跑同一命令返回 0 的 4 个试次有 1 个未通过独立验收。保留两条证据，不增加自动复测或重试。
-- [日志位置](../benchmarks/live/experiments.md#12-命令日志保留位置)首批完成 54 个试次，其余 36 个因 GitHub Actions 计费限制未启动。[检索开关](../benchmarks/live/experiments.md#13-检索工具开关)仅完成预检。实际请求和剩余上限见[三轮核账](../benchmarks/live/experiments.md#14-三轮请求核账)。未完成的轮次不参与筛选。
+- [日志位置](../benchmarks/live/experiments.md#12-命令日志保留位置)首批完成 54 个试次，其余 36 个因 GitHub Actions 计费限制未启动。[检索开关](../benchmarks/live/experiments.md#13-检索工具开关)当时仅完成预检。后续补齐的试次见[三轮核账](../benchmarks/live/experiments.md#14-三轮请求核账)。
 - 沿用已有中断清单机制。恢复导出从日志首批提交生成，差异限于新触发分支名、清单、一个哈希和两处测试文件。无密钥执行导出的 47 个单测和 worker 预检，验证相同本地环境的四个二进制逐一相同。独立复核清单与原分片的每一条记录。每个触发分支只用一次，不能用删除再创建代替核账。
 - **Standards**（2）恢复逻辑通过复核。实验记录已区分本地重建与云端哈希，明确只有本次未启动的 36 个位置没有对应记录。**Spec**（0）未发现清单、授权或调度缺口。
 
@@ -1857,3 +1857,160 @@ GCC 和 Clang 的 TSan 空程序在默认地址布局下均报 `unexpected memor
 在本机独立导出日志位置首批 `49c73d0` 与恢复版 `16bca03`，用 `bash benchmarks/harbor/build-worker.sh` 构建默认版及头部 2,048、0、1,024 字节三档。四对二进制逐字节一致。检索底版 `53005aa` 和待用导出版的默认 worker 也与本地对照逐字节一致。本机没有 Docker，本轮未在本机运行容器夹具。云端哈希须在对应的托管运行机上检查。
 
 北京时间 12:00 提交一次性分支 `bench/tb2-position-03`。[计划作业](https://github.com/husleng24/mu-harness/actions/runs/49209198596/job/151384657199)仍在分配运行机前被计费限制拒绝，步骤为 0，试次作业跳过，工件为 0。新增真实试次和请求均为 0。检索分支未推送。详见[实验记录](../benchmarks/live/experiments.md#12-命令日志保留位置)。保留原清单和已评分的 114 个试次，未发布部分排名或改变生产默认值。
+
+### 公开仓库补跑
+
+2026-12-14 按原清单在同一仓库使用两个新的一次性分支。分别用 `python3 -B -m unittest discover` 验证导出版本，日志位置 47/47，检索 46/46。核对 14 份工件的 SHA-256、题目校验和、执行文件哈希、轮换顺序、请求数及评分日志。96 个新增试次各有一条记录，未覆盖已评分位置。新增 1,408 次请求，均返回 200，费用见[逐轮核账](../benchmarks/live/experiments.md#14-三轮请求核账)。
+
+- [日志位置](../benchmarks/live/experiments.md#补跑结果)合并首批 54 次和补跑 36 次。开头、结尾、首尾各半分别通过 22、20、18 次，每档 30 次。
+- [检索开关](../benchmarks/live/experiments.md#13-检索工具开关)关闭与开启分别通过 21/30 和 20/30。候选均未达到复验门槛，未改变产品默认值。
+- 在 `benchmarks/live` 执行 `python3 -B -m unittest discover`，含高峰计价边界共 52/52。仓库根执行 `bash benchmarks/live/verify.sh` 逐字节重建 12 张表。倒序输入得到相同结果。遗漏、重复和覆盖首批成绩均被拒绝。
+
+## 42. 2026-12-14 四组编码对照验收
+
+- [一次性分支](https://github.com/husleng24/mu-harness/actions/runs/49238882621)先离线预检四个客户端，再在原 10 题上轮换执行 120 个试次。对比当前 μ 与单项指导候选，另测旧 μ 和 Pi。核对 11 个作业的构建哈希、10 份工件的摘要、题目校验和、逐次请求与评分。1,542 次请求，未超过本轮 2,400 次上限。见[筛选与核账](../benchmarks/live/experiments.md#15-四组同批复测)。
+- [评测器](../benchmarks/live/report.py)区分旧版和 Pi 缺失的内部指标与实测零值。仅在当前 μ 和候选中按提议次序关联无效写入与参数分类，不保存原参数。离线拒绝形状计数错配，未执行的提议不算作已观察结果。运行 `cd benchmarks/live && python3 -B -m unittest discover` 通过 56/56。在仓库根执行 `bash benchmarks/live/verify.sh` 逐字节复现 13 张表。
+- [工具循环回归](../tests/test_tool_loop.c)覆盖 Fake 与 Codex 模拟响应。即使绝对路径位于工作区内，仍在授权前拒绝。模型看到错误后重新提议相对路径，授权后可新建，`overwrite=false` 保留既有文件。Debug 和 ASan/UBSan 两种构建分别运行 `ctest --output-on-failure`，各通过 23/23。
+- 候选相对当前 μ 的通过数净增 1 次，重点题没有改善。保留原配置。单项补丁只用于实验副本，未更改生产提示、工具权限或内核。
+
+## 43. 写入路径的两项离线试验
+
+2026-12-14。生产基线 `db2cbc0`，使用第 42 节的计量和回归用例。见[完整过程与反例](optimization-log.md)及[固定输入对照](../benchmarks/live/check_worker.py)。只在独立副本应用 `path.patch` 或 `feedback.patch`。后者在副本中给工具适配器增加可选的静态错误文本查询，旧二进制不能混用。主工作区的 Host、内核、生产头文件和权限保持不变。
+
+- 首先复现绝对路径触发原通用错误。原版代替参数说明候选时，五轮请求对比能检出缺少 `description`。分别编译后，排除指定的字段或错误文本，余下五轮请求结构逐项一致，最终读回新建时的内容。
+- 参数说明和拒绝反馈分别跑 Debug 与 ASan/UBSan，四组均通过 23/23，含工具循环、文件修改和 Host 边界。拒绝反馈版另测无效指针跨度、超过输出上界、恰好等于上界、未注册工具和保留文件内容。
+- 在 `benchmarks/live` 运行 `python3 -B -m unittest discover` 通过 59/59。仓库根运行 `bash benchmarks/live/verify.sh`，13 张历史表逐字节一致。新指标只在有逐动作观察的组中统计，历史 CSV 不改列。三组各 30 个位置的合成清单能拒绝缺组、重复或混入旧试验的记录。
+- 本地在当前 Linux 容器中运行静态 worker，分别使用空环境和独立临时目录，输入只含固定写入和读取动作。容器内缺少 Docker CLI，未走嵌套 Docker、Harbor 或 GitHub Actions。单独运行 `build-pair.sh` 的构建部分，两个产物分别与独立编译的二进制逐字节一致。当前没有新增真实模型数据。
+
+从含本节改动的仓库根可按下列方式对两个候选分别复查。编译与测试在临时副本内进行。生产目录无需反向应用候选补丁。
+
+```sh
+set -eu
+for variant in path feedback; do
+  src=$(mktemp -d)
+  tar -cf - CMakeLists.txt adapters app examples include mukernel tests third_party benchmarks | tar -xf - -C "$src"
+  (
+    cd "$src"
+    git apply --no-index "benchmarks/live/$variant.patch"
+    for sanitize in OFF ON; do
+      cmake -S . -B "build-$sanitize" -DCMAKE_BUILD_TYPE=Debug \
+        -DMU_BUILD_CODEX=ON -DMU_BUILD_DEEPSEEK=ON -DMU_BUILD_TOOLS=ON \
+        -DMU_ENABLE_SANITIZERS="$sanitize"
+      cmake --build "build-$sanitize" --parallel 5
+      ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+        ctest --test-dir "build-$sanitize" --no-tests=error --output-on-failure -j3
+    done
+  )
+  rm -rf "$src"
+done
+```
+
+有 Docker 的独立干净副本可运行 `bash benchmarks/harbor/build-worker.sh` 和 `bash benchmarks/live/build-pair.sh path` 做无密钥预检。两条命令需要本地构建依赖和 Ubuntu 24.04 镜像。移除临时构建目录即可回退，生产配置不变。
+
+## 44. 写入路径三组云端预检
+
+2026-12-14，北京时间。两个一次性分支都只包含无密钥预检作业，未配置付费试次。生产基线为 `db2cbc0`。
+
+- [第一次](https://github.com/husleng24/mu-harness/actions/runs/49279855599)的导出脚本把试验名 `progress` 全局替换成 `path`，误把 GitHub 的并发字段改成 `cancel-in-path`。YAML 可以解析，工作流未通过 GitHub 校验，作业数为 0。改为只替换阶段设置和构建参数，并显式校验 `cancel-in-progress: false`。两次推送之间只有工作流中的分支名和并发字段发生变化。
+- [第二次](https://github.com/husleng24/mu-harness/actions/runs/49279953904/job/151619884935)使用 [05a4f0c](https://github.com/husleng24/mu-harness/commit/05a4f0c55cec612e662eecca1b8108fec8064047)。三个版本先在 Ubuntu 24.04 上通过 `python3 -B -m unittest discover` 共 59 项和清单检查。分别运行 `bash benchmarks/harbor/build-worker.sh`、`bash benchmarks/live/build-pair.sh path`，隔离构建、Docker 写入与读回检查成功。3 个二进制的 SHA-256 各不相同，当前版摘要与第 42 节同版云端构建一致。
+- 执行 `STAGE=path /usr/bin/python3 -B benchmarks/live/preflight.py`。三次 Harbor 验证都使用原题 `cancel-async-tasks`，样本号 0，模型由合成响应替代。每次只运行一次 `pwd`，第二轮收到真实反馈后结束，评分均为 0。三次各有 1 次授权、1 次执行和 1 条观察。它们不占正式试次。
+- 复查作业日志、题目摘要、三组请求字节序列和[GitHub 用量](https://github.com/husleng24/mu-harness/actions/runs/49279953904/usage)。作业从 19:52:45 至 19:55:06，共 141 秒，Ubuntu 计费 0 毫秒。执行 `bash benchmarks/live/verify.sh` 离线重建原有 13 张表，均逐字节一致。预检新增真实模型请求为 0。清单和试验口径见[第 16 节](../benchmarks/live/experiments.md#16-写入路径的离线对照)。
+
+## 45. 写入路径三组真实验收
+
+2026-12-14。单独获得 90 次试验、最多 1,800 次 HTTP 尝试的授权后，使用一次性分支 `bench/tb2-path-01` [运行对照](https://github.com/husleng24/mu-harness/actions/runs/49280690771)。相对第 44 节的预检提交，仅工作流不同。正式运行重复预检，校验 90 个位置的顺序摘要及三个程序哈希，按题最多并行三个作业。所有位置只执行一次。
+
+- 核对 10 份工件、90 个试次、1,138 条请求计量与作业日志。逐次独立复算价格与逐组通过数，按已提交的观察复查 78 次写入。10 次写入被拒，均标记为绝对路径，另有 1 条写入提议未形成观察。见[三组结果及停止分型](../benchmarks/live/experiments.md#17-写入路径三组真实对照)。
+- 在导出版本和工作区的 `benchmarks/live` 中运行 `python3 -B -m unittest discover` 各通过 59/59。用导出版本和工作区分别正序、倒序生成 `path.csv`，字节相同。缺失、重复记录都被拒绝。仓库根运行 `bash benchmarks/live/verify.sh` 成功重建 11 张成绩表和 3 张中断清单。成绩表落地后 `runner.plan('path')` 拒绝再次调度。
+- 依照冻结的筛选规则，参数说明版进入待复验名单，拒绝反馈版不采纳。未向生产代码应用任一实验补丁。后续真实验证需单独授权，不转用本轮未发出的请求数。
+
+## 46. 文件参数说明和读取分类的离线验收
+
+2026-12-14。沿用 `db2cbc0`、现有工具校验和授权路径。[文件工具四组](../benchmarks/live/experiments.md#18-文件参数说明的四组筛选)与[进程及检索的单独离线候选](../benchmarks/live/tool_hints.py)均在临时目录编译。说明只在构建时写入副本，生产文件和适配器接口保持原样。删除副本即可回退。
+
+1. 先加入[分类和调度用例](../benchmarks/live/test_reading.py)。旧版五个测试均未通过，缺少读取类别、报告指标和组别。再加入字段覆盖与同批读取反例，运行 `cd benchmarks/live && python3 -B -m unittest discover` 通过 66/66。运行 `bash benchmarks/live/verify.sh`，此前 14 张表均逐字节复现。
+2. [工具循环](../tests/test_tool_loop.c)中，Fake 和 Codex 假传输均先请求绝对路径和过长范围。观察到两次拒绝后才能重新提出相对路径、从 0 读至多 4096 字节，只有这次进入授权。改变三次文件内容，返回值随之改变。原有越界、UTF-8、NUL 和读取失败测试同时运行。
+3. 沿用第 43 节的 CMake 配置和测试命令。原版和四个临时版本在 Debug 及 ASan/UBSan 构建下各通过 23/23。对每个候选，在复制源码后、配置前从原目录运行下列命令，`src` 为独立副本，`client` 分别取 `mu-read-path`、`mu-read-range`、`mu-files`、`mu-extra`。对照不执行此步骤。
+
+```sh
+python3 -B benchmarks/live/tool_hints.py "$client" < adapters/tools/local_tools.c > "$src/adapters/tools/local_tools.c"
+```
+
+4. 本地容器使用空环境、独立临时目录和固定回答测试静态 worker。用原版代替候选，比较在缺失字段说明处失败。实际四组五轮请求依次核对参数类别、8 次拒绝、6 次授权执行和读回值。单独测试 `mu-extra`，同时启用两个检索工具，四轮每次增加 579 字节，覆盖相对工作目录、按名称查找、字面串搜索和无效参数。未用合成输入推断模型成功率。
+
+## 47. 文件工具四组云端验收
+
+2026-12-14。单独获得 120 个试次、最多 2,400 次请求的授权。之前各轮的清单保持关闭。[详细结果与逐题反例](../benchmarks/live/experiments.md#19-文件工具四组真实结果)和[优化过程](optimization-log.md)分别保留核账数据及复盘材料。
+
+- 在 [bccec66](https://github.com/husleng24/mu-harness/commit/bccec66f1ea55ee41a6996c8811a91d37c678378) 的一次性分支运行[无密钥预检](https://github.com/husleng24/mu-harness/actions/runs/49296562684)。运行 `bash benchmarks/harbor/build-worker.sh`、`bash benchmarks/live/build-pair.sh reading` 和 `bash benchmarks/live/build-pair.sh extra`，真实容器内各轮请求字节数与本地相同。执行 `STAGE=reading /usr/bin/python3 -B benchmarks/live/preflight.py`，四组在异步取消题上各只运行一次 `pwd`，四次外部评分均为 0。预检消耗模型请求为 0。
+- [正式运行](https://github.com/husleng24/mu-harness/actions/runs/49297257654)在 `bench/tb2-reading-01` 的 `07e43e5` 上完成。相对预检仅工作流不同，移除独立的 `extra` 检查，重复四组预检后按清单运行。11 个作业中四个程序的 SHA-256 都与预检一致。逐项复核 10 份压缩工件摘要、任务摘要、执行顺序、日志、120 个评分、1,567 条计量、147 个读取观察及 107 个写入观察。未发生额外试次。
+- 在空目录中运行 `python3 -B /path/to/benchmarks/live/report.py --study reading 49297257654.jsonl`，输入取自[归档](../benchmarks/live/evidence/49297257654.jsonl.gz)解压后的 JSONL。用实验提交和工作区分别按正序、倒序重建成绩表，逐字节一致，重复或缺失样本被拒绝。运行 `bash benchmarks/live/verify.sh` 复现 12 张成绩表和 3 张中断清单。已有 `reading.csv` 时 `runner.plan('reading')` 拒绝重新调度。
+- 仅文件组合达到本轮筛选门槛。保留原生产默认值。独立新题、真实 Codex 与非编码回归另行验收，不转用未发出的请求额度。
+
+## 48. 独立复验的离线和云端预检
+
+先按[优化计划第 14 节](optimization-plan.md#14-在十道独立任务上复验两项候选)冻结对照。以 `db2cbc0` 的同一份工具源码构建三份 μ。写入路径版由 `tool_hints.py` 生成，文件与独立应用 `path.patch` 后完全相同。文件组合版沿用上一轮六项说明。未增加产品依赖、工具或配置。
+
+| 检查 | 结果 |
+| --- | --- |
+| 本地 Codex、DeepSeek、工具组合 | 三个版本各用 Debug 和开启 ASan/UBSan 的 Debug 构建，六次 CTest 均 23/23。三份静态 worker 接收相同的五轮合成回复，移除预期说明后请求相同 |
+| 畸形参数 | 三份 worker 各输入 8 类无效 JSON 或非对象，24 次皆以 `arguments` 停止，未执行动作。新增的脱敏字段只记第一个可见的解析问题及其在批次中的位置，不改变原始参数、授权或模型结果 |
+| 官方 CLI 本地模拟 | 临时空目录和专用配置，固定合成回复。分别验证命令输出回传、原生补丁落盘、截断时停止、20 次请求后本地拒绝第 21 次。未调用真实模型 |
+| 评分器校验 | [49451491892](https://github.com/husleng24/mu-harness/actions/runs/49451491892) 的空操作 0/10、官方解法 10/10。两组归档均核对 SHA-256 和逐题校验值，未替换题目 |
+| 首次五组预检 | [49453712459](https://github.com/husleng24/mu-harness/actions/runs/49453712459) 中五组各执行一次 `pwd` 再根据返回值完成。每组两轮，第二轮均有工具结果和一条推理回传记录。未改工作区的五份试次都由独立评分器判 0。未用推理密钥 |
+
+复核入口在 `benchmarks/live` 运行 `python3 -B -m unittest discover`，当前 73 项。仓库根目录运行 `bash benchmarks/live/verify.sh` 可离线还原历史表格。带 Docker 的托管机先运行 `bash benchmarks/harbor/build-worker.sh`、`bash benchmarks/live/build-pair.sh parity` 和 `bash benchmarks/live/build-clients.sh`。预检需要与工作流相同的任务检出和 Harbor 版本。命令行客户端只复制进断网、无共享挂载的任务容器。密钥只由独立计量进程在正式步骤读取。
+
+官方 Codex CLI 走 DeepSeek 原生 Responses。仅从[供应方配置](https://api-docs.deepseek.com/quick_start/agent_integrations/codex/)读取并校验模型清单，不执行安装脚本。预设的自定义 `exec` 超出[协议支持范围](https://api-docs.deepseek.com/zh-cn/guides/responses_api/)，因此选择直接工具模式，保留 `exec_command`、`write_stdin` 和自定义 `apply_patch`。不使用联网搜索、图片输入、用户交互或子代理。桥接器将已计量的完整返回包装为客户端需要的事件，保留原生调用标识和结果。Pi 走 Chat，仍使用 `read/write/edit/bash`。外部 CLI 无法提供 μ 的授权和提交计数，报告保留空值。
+
+首次预检发现 Pi 与前一日的 npm 锁文件摘要不同。保持 Pi 1.10.0 和 Node 24.24.0 版本，固定 Node 镜像摘要，并将 [npm 依赖发布时间](https://docs.npmjs.com/cli/v11/commands/npm-install/#before)限定到 2026-12-15 03:00 UTC。[第二次无密钥预检](https://github.com/husleng24/mu-harness/actions/runs/49454414052)同样通过。两次预检核对的三份 worker、Node、运行库、桥接器、Pi 锁文件、Codex 可执行程序和模型清单九项摘要均一致。正式任务在读取模型密钥前核对同一组摘要。首轮加入计量上限，合成回复不计入真实试次。
+
+本地对照还执行了 [Linux 验收矩阵](../.github/workflows/linux.yml)的六种配置，候选分别运行全功能 Release 与 ASan/UBSan。启用七个模型适配器、TUI 和 Store 的八个构建各 54/54，关闭 Store 为 41/41，关闭 TUI 为 33/33。加上前述六个面向工具的构建，共 644 次 CTest，通过次数含跨构建重复。真实模型计费与这些测试无关。
+
+通过 `benchmarks/memory.py` 比较三份 Release 与 `6ba1253` 的固定库存问答。每种策略和存储组合重复 20 轮，每轮仅 5 道不同问题。三个版本的答案、引用、工具计数与上下文记录相同。Keep、Summary、Adaptive 均答对可答问题 4/4，Window 仍为 1/4，所有组合均正确拒答 1/1。此检查只覆盖离线非编码回归，不能证明真实模型的跨领域泛化。
+
+## 49. 单批调用提示的独立离线验收
+
+[离线补丁](../benchmarks/live/batch.patch)仅在临时的 `RUN_POLICY` 增加一行。复核命令为先执行 `bash benchmarks/harbor/build-worker.sh`，再执行 `bash benchmarks/live/build-pair.sh batch`。后者在安装 Docker 的机器上运行隔离的配对检查。单批上限由原 Chat 适配器校验，提示必须与实测边界一致。
+
+本机无 Docker 命令。使用同一构建脚本的编译段，在当前容器内以空环境和独立临时目录直接运行两份静态程序。先将两侧都指向原版，缺少说明的断言按预期失败。应用补丁后，单次 8 项正常执行，单次 9 项两侧均停止于 `action_limit` 且 0 项执行。写入后分四批读取 25 个字符，结果完整一致。另用根据回传内容继续请求的模拟决策器验证 1、8、9、10、11、16、18、20、23、24、25 项，最大一组用 5 次模型决策和 30 步。忽略提示的超限提议不会被宿主拆分。该副本用普通 Debug 和 ASan/UBSan 各通过 23/23 项 CTest，独立于第 48 节的 644 次。未运行该候选的真实模型对照，未改变默认行为。
+
+补齐实测期间，沿用这两份程序，另用模拟决策器将若干独立文件按次序拼成一个文件，再读回复核。决策器只从工具反馈构造答案，外部逐字节核对。每轮只读一份时，17 份能在 20 轮内完成，18 份时已读回却没有下一轮把结果传给模型，19 份时最后一次只够写入，20 份时连写入都没有发生。25 份按 8、8、8、1 分批时，7 轮、34 步即完成并核实。改变输入会改变结果，删掉一份时未写入，写后改变输出时读回发现不符。两版各 14 个本地用例，结果一致。分批由模拟决策器选择，不能据此推算提示带来的真实分数收益。
+
+## 50. 五组真实验收与中断核对
+
+[解释器任务](https://github.com/husleng24/mu-harness/actions/runs/49455086940/job/152241317232)已有完整的五条首轮评分，Pi 的停因未被首次验收器识别。先用固定版本的真实客户端和本地合成回复[复现不同结束方式](../benchmarks/live/experiments.md#解释器任务为何停在首轮)，再修改实验统计。保留原始退出、得分与费用。测试覆盖 0 分和 1 分、继续调用、计数错配、未触顶、请求失败、清理失败和缺失评分。历史研究的判断条件不变。
+
+补齐沿用已有清单机制。核对每项作业的启动日志、结束行、上传包摘要和逐次记录。按原有题序、样本号和客户端比对首批执行前缀。只允许 `not_started` 且尝试数为空的位置进入下一批。若已触发模型、只得到部分结果或状态不明，停止安排，剩余额度不能换作重试。以合成首批与补齐记录验证缺行、重复和替换都会被拒。新作业使用同一份任务、worker、客户端和依赖摘要，再次通过无密钥预检后才可调用模型。
+
+另用两份预检锁定的官方 CLI 文件集做本地合成回复回放。Codex 的 `exec_command` 读回工作目录，`apply_patch` 成功创建指定测试文件，`write_stdin` 向上一轮启动的进程发送内容并读回输出。单次未完整响应停在 `model`，连续工具提议在 20 次调度和 19 条回传观察后停在 `budget`。Pi 的合成结束与部分提议测试见上文。两个外部程序只在临时目录中使用模拟传输。
+
+[首批清单和计费核对](../benchmarks/live/experiments.md#21-五组复验首批清单)包含 100 个有效评分、3 个 HTTP 402 中断及 47 个未启动位置。清单 SHA-256 为 `88025352cc7b550e75fcb5c7aeb586468fc752f123c0ff0b3ac686382ee47c0f`。先复现原实现读取含中断的冻结清单时误用调度限制，再将限制移到调度入口。读取允许审计，原授权下启动仍会被阻止。全量报告拒绝 50 项缺失，未生成不平衡的正式成绩表。
+
+在 `benchmarks/live` 运行 `python3 -B -m unittest discover` 通过 76 项，运行 `node --check client.mjs` 通过。根目录执行 `bash benchmarks/live/verify.sh`，重建原 12 张成绩表和 4 张清单，逐字节相同。此次仅修改实验装配、验证和记录，保留当前产品默认值。回退实验数据时须保留已启动位置的审计记录，切勿重新触发旧工作流。
+
+## 51. 仅修改进程参数说明的离线验收
+
+假设与适用范围见[优化计划第 16 节](optimization-plan.md#16-进程参数的离线验证)。复用 `tool_hints.py` 和 `bash benchmarks/live/build-pair.sh extra`，从同一原版分别构建原有的检索说明探针和只改 `argv` 的副本。后者走四工具装配。无需新模式、新产品参数或运行时分支。移除实验描述即可回到原始声明。
+
+本机使用与第 49 节相同的脚本编译段和临时目录直接调用。先验证未定义候选、用原版冒充候选时测试分别因缺少变体和字段说明失败。随后用 `printf` 回传一个含双引号、反斜杠和换行的参数，两份程序的真实输出按原转义规则相同。移除唯一说明后两轮请求一致，最终计数相同。含说明的上游请求从 4,159、4,873 字节增至 4,255、4,969 字节。去掉逗号、引号前的转义、反斜杠转义、将换行写成原始控制字符，四例在两份程序中均为 `arguments`，执行和观察为零。普通 Debug 和 ASan/UBSan 均通过 23/23 项 CTest。与第 49 节一样，这只能证明字段差异和执行语义。未对该候选调用真实模型。
+
+## 52. 直接比较文件结果的离线验收
+
+[对照假设](optimization-plan.md#17-直接检验任务结果的离线验证)仅在 `bash benchmarks/live/build-pair.sh extra` 下为原四工具生成一个实验副本。先运行 `python3 -B -m unittest test_reading.Reading.test_only_intended_field_descriptions_change`，确认候选未定义时失败。再把原版当作候选，实际请求缺少字段说明时也会失败。修正后复用第 49 节的本机编译与临时工作区方式。对照、语法说明版和检索说明版的二进制均与各自此前构建逐字节相同。
+
+给两个独立文件写入相同的 2,048 字节前缀，最后 1 字节分相同与不同两种情况。每次 `cat` 均返回 0，输出都被截断，保留的字节完全相同。`cmp` 在相同时无输出且返回 0，有差异时输出简短位置并返回 1。两份真实程序分别经过同一 Chat 传输和工具调用流程。移除唯一参数说明后，两种输入的各三轮请求以及最终计数在两版间完全相同。增加的说明每轮多 110 个请求字节。普通 Debug、ASan/UBSan 各通过 23/23 项 CTest。
+
+另在临时目录按实际返回逐轮决定下一步。两版各跑五例。文件相同不重写，两种不同的末字节由读取观察决定修复内容，修复后用原命令再查。参考文件缺失不写入，写后被改动时再查不符，报告差异且不自动重写。十次最终报告均与外部文件核对结果一致。
+
+命令由模拟决策器选择，未测真实模型是否会选对检查。只需移除实验配置和该副本的配对检查即可回退，不涉及生产代码、历史格式或任何已授权的调度。
+
+## 53. 五组补齐、评分和封存
+
+2026-12-15，按[单独确认的范围](optimization-plan.md#首批后单独授权的补齐范围)在一次性分支完成[补齐作业](https://github.com/husleng24/mu-harness/actions/runs/49476191060)。先用回归用例复现原调度拒绝三次已授权中断，再限制为原清单摘要内从未启动且无请求的记录、三次已有 HTTP 402 的中断。清单状态、补齐顺序和三项身份逐项核对。补齐的 50 项按顺序计算 SHA-256 为 `2e4e95192819452b1af902d26c11454fa76e7c1591f6835f1e41e6e32e8d33c8`。没有放开其他失败的重试。
+
+- 云端先执行 77 项无密钥测试，并用五份真实程序与模拟回复核对工具反馈。九项构建摘要与首批一致，再启动五个分片。每次启动对应一条计量记录，核对两批共 16 份上传包、作业日志、任务摘要与原始停因。3 个中断位置与获准重做的位置完全相同，其他 147 个位置各启动一次。累计 2,269 次尝试，重做 49 次计入该总数。
+- [真实结果与时长](../benchmarks/live/experiments.md#22-五组独立复验结果)按 150 个唯一位置计分。保留 3 条中断的费用与首批状态。缺少试次、重复记录、来源不明的重做及覆盖已有评分均不能产生正式表。单独校验每位参评者的 10 题、每题 3 次及 20 次上限。
+- 本机在 `benchmarks/live` 运行 `python3 -B -m unittest discover` 通过 77 项，`node --check client.mjs` 通过。对 `build-pair.sh`、`build-clients.sh`、`verify.sh` 分别运行 `bash -n` 通过。根目录执行 `bash benchmarks/live/verify.sh`，从压缩的脱敏事件重建 13 张正式成绩表和 4 张清单，逐字节相同。[最终表](../benchmarks/live/parity.csv) SHA-256 为 `30671b15f15a9d3273b7eec76635cc48b1ca092feb2d9c3bd7bab6ac083fed05`。另用合成补齐记录检查缺失、重复和错误来源的拒绝路径，用真实数据核对逐组费用和逐题差异。
+
+有最终表时，调度入口拒绝再次启动。复核只需运行离线命令，回退时保留已用额度与原始证据，不重新触发旧作业。两项参数候选都未通过新题复验。生产工具、授权、Host、内核、CLI 默认值和常驻工作流保持原样。官方 Codex CLI 这组使用 DeepSeek，不能替代 μ 自身 Codex 适配器的真实回归。本轮未为该适配器及非编码任务调用额外付费模型。

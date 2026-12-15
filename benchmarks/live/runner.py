@@ -25,13 +25,33 @@ TASKS = {
     'multi-source-data-merger': '519d4eb971998ab2800b8a42457249550716cd158f7850d482a30fa60c2e7504',
     'sqlite-db-truncate': '149c8061043d593a987eea4a61d9d24a772957a7ddee70414574b70dafbe4b30',
 }
+# Independent nop / oracle pairs in Actions run 49451491892.
+HOLDOUT = {
+    'modernize-scientific-stack': '4701954b187290cfad50ddbd3d256b4804e42730c1dbe4ce8318b862451f4cde',
+    'cobol-modernization': '1d068f63a7d36ec098b620a8b2062419c1a9a2eff6458bc3ff56eb325ebf5903',
+    'overfull-hbox': '326608aa935d3fca72b7664656fa726c5d2361d4ae2a8806120f5bebb8fa2aa0',
+    'prove-plus-comm': '7259264fd90083c754b0242a819d1d52ba064878071a8fc1d47289cd4fdb76a5',
+    'schemelike-metacircular-eval': 'e7de1bcca18bd3a12c556963c57aabf7780094be76d5c06e8334eb4e25692365',
+    'gcode-to-text': 'da01f2d512ea33f9f6b13d3f501e6b3d2e815c67774f7f036ca17135820caad9',
+    'query-optimize': '43d687659eb88cb6acddbebb08bce32ac974c1cd3d979a9af9da8f0f223ac1dc',
+    'raman-fitting': '4a2da9da84fd174c870258b7157bcb347e6acac5de43c02d2551745c45f0324a',
+    'write-compressor': '7aa3946dadb964150bc0e579ab3108a57e30d107d2167d59c986279b205b02b6',
+    'path-tracing': 'c0059cc8b4f539405befee4386b355bff397f9dabe2610bdff279fcb0453e808',
+}
 AGENTS = ('mu', 'pi', 'minimal')
+PROGRESS_PAIR = ('mu-current', 'mu-guided')
+REFERENCE_ARMS = {'progress': ('mu-original', 'pi'), 'parity': ('pi', 'codex')}
 STUDIES = {'command': ('mu', 'mu-bash'), 'capture': ('mu-2k', 'mu-16k', 'mu-64k'),
+           'progress': PROGRESS_PAIR + REFERENCE_ARMS['progress'],
+           'path': ('mu-current', 'mu-path', 'mu-feedback'),
+           'reading': ('mu-read-control', 'mu-read-path', 'mu-read-range', 'mu-files'),
+           'parity': ('mu-read-control', 'mu-path', 'mu-files') + REFERENCE_ARMS['parity'],
            'output': ('mu-output-16384', 'mu-output-32768'),
            'search': ('mu-search-off', 'mu-search-on'),
            'position': ('mu-head-2048', 'mu-head-0', 'mu-head-1024'),
            'prompt': ('mu', 'mu-short'), 'budget': ('mu-20', 'mu-40'), 'memory': ('mu-keep', 'mu-adaptive')}
-MEASURED_STUDIES = ('output', 'position', 'search')
+WRITE_CLIENTS = frozenset(PROGRESS_PAIR + STUDIES['path'] + STUDIES['reading'])
+MEASURED_STUDIES = ('output', 'position', 'search', 'progress', 'path', 'reading', 'parity')
 MEASURED_CLIENTS = {client for study in MEASURED_STUDIES for client in STUDIES[study]}
 TOOLS = {'read_file', 'edit_file', 'write_file', 'run_process', 'find_paths', 'search_text',
          'bash', 'read', 'edit', 'write'}
@@ -101,13 +121,17 @@ def worker_command(client):
         return 'mu-memory', [client]
     if client in STUDIES['search']:
         return 'mu-worker', ['--search'] if client == 'mu-search-on' else []
-    if client == 'mu' or client in STUDIES['output']:
+    if client in ('mu', 'mu-current', 'mu-read-control') or client in STUDIES['output']:
         return 'mu-worker', []
     return client, []
 
 
+def tasks_for(stage):
+    return HOLDOUT if stage == 'parity' else TASKS
+
+
 def schedule(task, stage):
-    index = list(TASKS).index(task)
+    index = list(tasks_for(stage)).index(task)
     if stage not in ('pilot', 'cohort') and stage not in STUDIES:
         raise ValueError('unknown study')
     arms = STUDIES.get(stage, AGENTS)
@@ -119,6 +143,7 @@ def schedule(task, stage):
 
 # First batches are immutable, including interrupted passes.
 FROZEN = {
+    'parity': '88025352cc7b550e75fcb5c7aeb586468fc752f123c0ff0b3ac686382ee47c0f',
     'position': 'b53924937f17a9c182ae37bcd4c2ba9fa63d35064775e9ffb6f5374c23e5b3fa',
     'capture': '86df801aaf853623f553d1b3e8e98317339cacdb68d2284f67fe4766df15fc8d',
     'memory': 'b4ffb06b667bb281078a2c1d96b7139dcbbc44d7b24671d314ea7036a298b1a5',
@@ -142,7 +167,19 @@ def pending(task, stage):
         for sample, client in schedule(task, stage):
             yield sample, client, None
         return
-    slots = [r for r in frozen_inventory(stage) if r['task'] == task]
+    rows = frozen_inventory(stage)
+    # The frozen digest binds the three separately approved HTTP 402
+    # interruptions. Unused request capacity cannot authorize other retries.
+    if stage == 'parity':
+        for row in rows:
+            if row['state'] == 'finished':
+                continue
+            if row['state'] == 'not_started' and not row['http_attempts']:
+                continue
+            if row['state'] == 'interrupted' and row.get('stop') == 'http_402':
+                continue
+            raise ValueError('only untouched slots or approved HTTP 402 interruptions may be scheduled')
+    slots = [r for r in rows if r['task'] == task]
     if [(int(r['sample']), r['client']) for r in slots] != list(schedule(task, stage)):
         raise ValueError('schedule differs from the first attempt')
     for slot in slots:
@@ -157,7 +194,23 @@ def plan(stage):
     name = stage if stage in STUDIES else 'trials'
     if Path(__file__).with_name(name + '.csv').is_file():
         raise ValueError('study already reported; refusing to spend')
-    return [task for task in TASKS if list(pending(task, stage))]
+    return [task for task in tasks_for(stage) if list(pending(task, stage))]
+
+
+def batch(task, stage, phase):
+    # The first sample of task one belongs exclusively to the pilot. The
+    # matrix cannot spend these slots again, even after a failed pilot.
+    if stage != 'parity':
+        if phase is not None:
+            raise ValueError('unexpected phase')
+        yield from pending(task, stage)
+        return
+    first = task == next(iter(HOLDOUT))
+    if phase not in ('pilot', 'rest') or (phase == 'pilot' and not first):
+        raise ValueError('invalid parity batch')
+    for slot in pending(task, stage):
+        if (first and slot[0] == 1) == (phase == 'pilot'):
+            yield slot
 
 
 def host_capacity(row):
@@ -195,6 +248,23 @@ def summary_rejected(row):
     return terminal_reply_matches(row.get('summary_finish'), last)
 
 
+def reference_length(row):
+    """Recognize a provider output limit without rewriting an external CLI's exit or grade."""
+    if row.get('study') != 'parity' or not row.get('events'):
+        return False
+    last = row['events'][-1]
+    if last.get('finish') != 'length':
+        return False
+    if row['client'] == 'codex':
+        return row['stop'] == 'model'
+    # Pi 1.10.0 can request another turn after a partial tool call. Only
+    # the observed, tool-free, fully metered terminal case explains an exit.
+    return (row['client'] == 'pi' and row['stop'] == 'client_exit'
+            and last.get('tools') == [] and last.get('output') == output_limit('pi')
+            and row.get('dispatches') == len(row['events'])
+            and row.get('observations') == last.get('observations'))
+
+
 def finished(row):
     # A measured reservation stop has a complete scoreable trace. Never
     # mistake a cleanup, observation or bridge failure for a trial result.
@@ -206,7 +276,8 @@ def finished(row):
     if row.get('study') in MEASURED_STUDIES or 'steps' in row:
         if row['stop'] == 'host' and row.get('session_error') == 4:
             return summary_rejected(row)
-        return host_capacity(row) or row['stop'] in ('complete', 'refusal', 'model', 'budget')
+        return (host_capacity(row) or row['stop'] in ('complete', 'refusal', 'model', 'budget')
+                or reference_length(row))
     return row['stop'] in ('complete', 'refusal', 'cancelled', 'model', 'budget', 'capacity', 'host')
 
 
@@ -219,11 +290,11 @@ def instruction_suffix(client):
             'Do not access the grader, reference answers, credentials, agent runtime or logs.')
 
 
-def post(key, payload):
+def post(key, payload, client):
     # No redirects, proxy discovery, endpoint selection or automatic retries.
     connection = http.client.HTTPSConnection('api.deepseek.com', timeout=360)
     try:
-        connection.request('POST', '/chat/completions', payload,
+        connection.request('POST', '/responses' if client == 'codex' else '/chat/completions', payload,
                            {'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'})
         response = connection.getresponse()
         return response.status, response.read(LIMIT + 1) if response.status == 200 else b''
@@ -235,11 +306,92 @@ def label(value):
     return value if isinstance(value, str) and re.fullmatch(r'[a-zA-Z0-9_.:/-]{1,96}', value) else None
 
 
-def proposal(call):
+WRITE_SHAPES = ('unparsed', 'fields', 'missing_overwrite', 'overwrite_type', 'absolute_path', 'other')
+READ_SHAPES = ('unparsed', 'argument_size', 'fields', 'path_type', 'path_size', 'absolute_path', 'path_component',
+               'offset_type', 'offset_range', 'length_type', 'length_range', 'other')
+
+
+def proposal_arguments(raw):
+    def unique(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError('duplicate key')
+        return obj
+
+    if not isinstance(raw, str):
+        raise ValueError('missing argument string')
+    return json.loads(raw, object_pairs_hook=unique)
+
+
+def read_shape(raw):
+    """Label the first observable mismatch. Never infer execution from a proposal."""
+    try:
+        if isinstance(raw, str) and len(raw.encode()) > 8192:
+            return 'argument_size'
+        args = proposal_arguments(raw)
+        if not isinstance(args, dict) or args.keys() != {'path', 'offset', 'length'}:
+            return 'fields'
+        path = args['path']
+        if not isinstance(path, str):
+            return 'path_type'
+        if '\0' in path:
+            return 'unparsed'
+        if len(path.encode()) >= 1024:
+            return 'path_size'
+    except (ValueError, RecursionError):
+        return 'unparsed'
+    if path.startswith('/'):
+        return 'absolute_path'
+    if any(part in ('', '.', '..') for part in path.split('/')):
+        return 'path_component'
+    for field, minimum, maximum in (('offset', 0, 2**63 - 1), ('length', 1, 4096)):
+        if type(args[field]) is not int:
+            return field + '_type'
+        if not minimum <= args[field] <= maximum:
+            return field + '_range'
+    return 'other'
+
+
+def write_shape(raw):
+    """Describe one observable property. Only the Host knows whether a call was accepted."""
+    try:
+        args = proposal_arguments(raw)
+    except (ValueError, RecursionError):
+        return 'unparsed'
+    if not isinstance(args, dict) or not all(isinstance(args.get(k), str) for k in ('path', 'content')):
+        return 'fields'
+    if 'overwrite' not in args:
+        return 'missing_overwrite'
+    if type(args['overwrite']) is not bool:
+        return 'overwrite_type'
+    if len(args) != 3:
+        return 'fields'
+    return 'absolute_path' if args['path'].startswith('/') else 'other'
+
+
+def argument_issue(raw):
+    """Describe malformed proposals without saving arguments or overriding the adapter."""
+    if not isinstance(raw, str):
+        return 'not_string'
+    try:
+        obj = proposal_arguments(raw)
+    except json.JSONDecodeError as error:
+        for text, tag in (('Invalid \\escape', 'escape'), ('Invalid control', 'control'),
+                          ('Unterminated string', 'unterminated'), ('Extra data', 'extra'),
+                          ('delimiter', 'delimiter')):
+            if text in error.msg:
+                return tag
+        return 'syntax'
+    except (ValueError, RecursionError):
+        return 'unparsed'
+    return None if isinstance(obj, dict) else 'not_object'
+
+
+def proposal(call, allowed=TOOLS):
     """Measure an untrusted proposal without modifying the packet Chat will judge."""
     function = call.get('function') if isinstance(call, dict) else None
     name = function.get('name') if isinstance(function, dict) else None
-    if not isinstance(name, str) or name not in TOOLS:
+    if not isinstance(name, str) or name not in allowed:
         name = 'other'  # A length stop may include an incomplete call.
     if name == 'run_process' and len(function) == 2 and isinstance(function.get('arguments'), str):
         # A command is its cwd and ordered argv. JSON whitespace and key
@@ -255,6 +407,57 @@ def proposal(call):
     return name, hashlib.sha256(json.dumps(function, sort_keys=True).encode()).digest()
 
 
+CODEX_TOOLS = {('function', 'exec_command'), ('function', 'write_stdin'), ('custom', 'apply_patch')}
+CODEX_NAMES = {name for _, name in CODEX_TOOLS}
+
+
+def responses_request(packet):
+    """Keep native Responses history. Only local CLI tools are in the comparison."""
+    items, tools = packet.get('input'), packet.get('tools')
+    if (not isinstance(items, list) or not items or not isinstance(tools, list)
+            or packet.get('model') != 'deepseek-flash' or packet.get('reasoning', {}).get('effort') != 'max'
+            or packet.get('tool_choice') != 'auto' or packet.get('stream') is not True):
+        return None
+    # The non-interactive CLI can advertise a user messaging namespace.
+    # No operator or remote tools are available to any arm.
+    tools = [t for t in tools if (t.get('type'), t.get('name')) != ('namespace', 'message_user')]
+    if len(tools) != len(CODEX_TOOLS) or {(t.get('type'), t.get('name')) for t in tools} != CODEX_TOOLS:
+        return None
+    for item in items:
+        if item.get('type') not in ('message', 'reasoning', 'function_call', 'function_call_output',
+                                    'custom_tool_call', 'custom_tool_call_output'):
+            return None
+        parts = item.get('content') or item.get('output')
+        if isinstance(parts, list) and any(p.get('type') not in ('input_text', 'output_text', 'reasoning_text')
+                                           for p in parts):
+            return None
+    request = dict(model='deepseek-flash', input=items, tools=tools, tool_choice='auto', stream=False,
+                   reasoning={'effort': 'max'}, max_output_tokens=output_limit('codex'))
+    if 'instructions' in packet:
+        request['instructions'] = packet['instructions']
+    return request
+
+
+def responses_calls(reply):
+    """Project only the observations needed by the shared meter, leaving the response intact."""
+    calls = []
+    message = False
+    for item in reply['output']:
+        kind = item['type']
+        if kind in ('function_call', 'custom_tool_call'):
+            field = 'arguments' if kind == 'function_call' else 'input'
+            calls.append(dict(function=dict(name=item.get('name'), arguments=item.get(field))))
+        elif kind == 'message' and item.get('role') == 'assistant':
+            message = True
+        elif kind != 'reasoning':
+            raise ValueError('unexpected output item')
+    if reply['status'] == 'incomplete':
+        return 'length', calls
+    if reply['status'] != 'completed' or not (message or calls):
+        raise ValueError('missing final message or tool call')
+    return 'tool_calls' if calls else 'stop', calls
+
+
 class Meter:
     def __init__(self, send, client=None):
         self.send = send
@@ -263,15 +466,9 @@ class Meter:
         self.stop = None
         self.seen = {}
 
-    def request(self, packet):
-        if self.stop:
-            return None
-        if len(self.events) >= request_limit(self.client):
-            self.stop = 'budget'
-            return None
+    def chat_request(self, packet):
         messages, tools = packet.get('messages'), packet.get('tools')
         if not isinstance(messages, list) or not messages:
-            self.stop = 'bad_request'
             return None
         # The separate one-decision Host has no tool registry. A malformed main
         # request must never silently become a tool-free model call.
@@ -282,25 +479,42 @@ class Meter:
                        'Summarize historical evidence for a continuing task. You have no tools.'))
         if not summary and not (isinstance(tools, list) and tools
                 and all(t.get('type') == 'function' and t['function']['name'] in TOOLS for t in tools)):
-            self.stop = 'bad_request'
             return None
         if (not summary and self.client and self.client.startswith('mu')
                 and [t['function']['name'] for t in tools] != worker_tools(self.client)):
-            self.stop = 'bad_request'
             return None
         request = dict(model='deepseek-flash', reasoning_effort='max', stream=False, max_tokens=output_limit(self.client),
                        messages=messages)
         if not summary:
             request.update(tools=tools, tool_choice='auto')
+        return request
+
+    def request(self, packet):
+        if self.stop:
+            return None
+        if len(self.events) >= request_limit(self.client):
+            self.stop = 'budget'
+            return None
+        codex = self.client == 'codex'
+        request = responses_request(packet) if codex else self.chat_request(packet)
+        if request is None:
+            self.stop = 'bad_request'
+            return None
         payload = json.dumps(request, ensure_ascii=False).encode()
         if len(payload) > LIMIT:
             self.stop = 'capacity'
             return None
-        event = dict(utc=int(time.time()), request_bytes=len(payload), max_tokens=request['max_tokens'],
-                     observations=sum(m['role'] == 'tool' for m in messages),
-                     reasoning_replays=sum(bool(m.get('reasoning_content')) for m in messages))
+        event = dict(utc=int(time.time()), request_bytes=len(payload), max_tokens=output_limit(self.client))
+        if codex:
+            items = request['input']
+            event.update(observations=sum(m['type'] in ('function_call_output', 'custom_tool_call_output') for m in items),
+                         reasoning_replays=sum(m['type'] == 'reasoning' and bool(m.get('content')) for m in items))
+        else:
+            messages = request['messages']
+            event.update(observations=sum(m['role'] == 'tool' for m in messages),
+                         reasoning_replays=sum(bool(m.get('reasoning_content')) for m in messages))
         if self.client in STUDIES['memory']:
-            event['summary'] = summary
+            event['summary'] = 'tools' not in request
         self.events.append(event)
         start = time.monotonic()
         try:
@@ -339,9 +553,15 @@ class Meter:
             usage = reply.get('usage')
             if not isinstance(usage, dict):
                 usage = {}
-            for field, name in [('prompt_tokens', 'input'), ('completion_tokens', 'output'),
-                                ('prompt_cache_hit_tokens', 'hit'), ('prompt_cache_miss_tokens', 'miss')]:
-                value = usage.get(field)
+            if codex:
+                cached = (usage.get('input_tokens_details') or {}).get('cached_tokens')
+                counters = dict(input=usage.get('input_tokens'), output=usage.get('output_tokens'), hit=cached)
+                if type(cached) is int and type(counters['input']) is int:
+                    counters['miss'] = counters['input'] - cached
+            else:
+                counters = dict(input=usage.get('prompt_tokens'), output=usage.get('completion_tokens'),
+                                hit=usage.get('prompt_cache_hit_tokens'), miss=usage.get('prompt_cache_miss_tokens'))
+            for name, value in counters.items():
                 if type(value) is int and value >= 0:
                     event[name] = value
             if 'total_tokens' in usage:
@@ -354,12 +574,23 @@ class Meter:
             if self.client in MEASURED_CLIENTS and not metered(event, self.client):
                 self.stop = 'invalid_metering'
                 return None
-            choice = reply['choices'][0]
-            event.update(finish=label(choice.get('finish_reason')), tools=[], repeated=0, call_groups=[])
-            calls = choice['message'].get('tool_calls')
+            if codex:
+                finish, calls = responses_calls(reply)
+            else:
+                choice = reply['choices'][0]
+                finish, calls = label(choice.get('finish_reason')), choice['message'].get('tool_calls')
+            event.update(finish=finish, tools=[], repeated=0, call_groups=[])
             for call in (calls if isinstance(calls, list) else []):
-                name, digest = proposal(call)
+                name, digest = proposal(call, CODEX_NAMES if codex else TOOLS)
                 event['tools'].append(name)
+                if name in TOOL_RESULTS and self.client in STUDIES['parity'] and 'argument_issue' not in event:
+                    issue = argument_issue(call['function'].get('arguments'))
+                    if issue:
+                        event.update(argument_issue=issue, argument_index=len(event['tools']) - 1)
+                if name == 'write_file' and self.client in WRITE_CLIENTS:
+                    event.setdefault('write_shapes', []).append(write_shape(call['function'].get('arguments')))
+                if name == 'read_file' and (self.client in STUDIES['reading'] or self.client == 'mu-path'):
+                    event.setdefault('read_shapes', []).append(read_shape(call['function'].get('arguments')))
                 event['repeated'] += digest in self.seen
                 # Only a trial-local ordinal leaves the meter. The digest
                 # and arguments never appear in the artifact.
@@ -401,6 +632,7 @@ def serve(server, child, meter):
 
 
 def run_trial(task, sample, client, send):
+    checksum_expected = (HOLDOUT if task in HOLDOUT else TASKS)[task]
     job = f'{client}-{sample}'
     meter = Meter(send, client)
     print('Starting', task, job, flush=True)
@@ -411,7 +643,7 @@ def run_trial(task, sample, client, send):
         server.listen(1)
         env = dict(HOME=private, PATH=os.environ['PATH'], LITELLM_LOCAL_MODEL_COST_MAP='True',
                    PYTHONPATH=os.pathsep.join(str(Path('benchmarks', p).resolve()) for p in ('harbor', 'live')),
-                   BENCH_SOCKET=addr, BENCH_CLIENT=client, BENCH_CHECKSUM=TASKS[task])
+                   BENCH_SOCKET=addr, BENCH_CLIENT=client, BENCH_CHECKSUM=checksum_expected)
         command = ['harbor', 'run', '--path', f'tasks/{task}', '--agent', 'live_agent:Live',
                    '-e', 'docker', '-n', '1', '-k', '1', '--max-retries', '0', '--no-force-build',
                    '--job-name', job, '--delete', '--quiet']
@@ -426,7 +658,7 @@ def run_trial(task, sample, client, send):
     metadata = (trial.get('agent_result') or {}).get('metadata') or {}
     reward = ((trial.get('verifier_result') or {}).get('rewards') or {}).get('reward')
     checksum = label(trial.get('task_checksum'))
-    if not trial or checksum != TASKS[task] or (trial.get('agent_info') or {}).get('name') != client:
+    if not trial or checksum != checksum_expected or (trial.get('agent_info') or {}).get('name') != client:
         error = error or 'MissingOrMismatchedTrial'
     if reward not in (0, 1) or (exit_code and not error):
         error = error or 'VerifierOrHarborFailure'
@@ -439,7 +671,7 @@ def run_trial(task, sample, client, send):
             row[name] = metadata[name]
     # On a provider stop the bridge closes before a worker can publish
     # terminal diagnostics. Preserve that interruption for the inventory.
-    if client.startswith('mu') and (not meter.stop or 'outcomes' in metadata):
+    if client.startswith('mu') and client != 'mu-original' and (not meter.stop or 'outcomes' in metadata):
         outcomes = metadata.get('outcomes')
         if (not isinstance(outcomes, list) or len(outcomes) > 64 or len(outcomes) != row.get('observations')
                 or any(not isinstance(t, str) or t not in OUTCOMES for t in outcomes)):
@@ -452,7 +684,8 @@ def run_trial(task, sample, client, send):
 
 
 def main():
-    stage, task = sys.argv[1:]
+    stage, task = sys.argv[1:3]
+    phase, = sys.argv[3:] or [None]
     if os.getenv('GITHUB_ACTIONS') != 'true' or os.getenv('GITHUB_RUN_ATTEMPT') != '1':
         raise SystemExit('Only the first attempt of the authorized hosted run is supported.')
     if task not in plan(stage):
@@ -461,8 +694,8 @@ def main():
     if not key or not key.isascii() or not key.isprintable():
         raise SystemExit('Missing or invalid secret format.')
     with open('trials.jsonl', 'x') as output:
-        for sample, client, prior in pending(task, stage):
-            row = run_trial(task, sample, client, lambda payload: post(key, payload))
+        for sample, client, prior in batch(task, stage, phase):
+            row = run_trial(task, sample, client, lambda payload: post(key, payload, client))
             if prior:
                 row['resumed_from'] = prior
             if stage in STUDIES:

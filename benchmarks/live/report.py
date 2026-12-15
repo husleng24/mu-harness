@@ -4,28 +4,30 @@ import csv
 import json
 import math
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from statistics import median
 
 from runner import (AGENTS, CHAT_ERRORS, CHAT_MAX_ACTIONS, DIAGNOSTICS, FROZEN, MEASURED_STUDIES, OUTCOMES, READ_ERRORS,
-                    PRE_FORK_ERRORS, STUDIES, TASKS, TOOL_RESULTS,
+                    READ_SHAPES, REFERENCE_ARMS, WRITE_CLIENTS, WRITE_SHAPES,
+                    PRE_FORK_ERRORS, STUDIES, TOOL_RESULTS, tasks_for,
                     TOOL_COUNTS, billable_usage, finished, frozen_inventory, host_capacity, metered, mu_stop, output_limit, request_limit,
-                    schedule, terminal_reply_matches, worker_tools)
+                    reference_length, schedule, terminal_reply_matches, worker_tools)
 
 
 def amount(event):
-    # Frozen Flash CNY list prices per million tokens (2026-12-12).
-    # Public holidays require manual review outside this weekend's experiment.
+    # Only price peak windows on verified China workdays at the published Flash rates.
     dt = datetime.fromtimestamp(event['utc'], tz=timezone.utc)
-    if dt.weekday() < 5 and (1 <= dt.hour < 4 or 6 <= dt.hour < 10):
+    peak = dt.weekday() < 5 and (1 <= dt.hour < 4 or 6 <= dt.hour < 10)
+    if peak and dt.date() not in (date(2026, 12, 14), date(2026, 12, 15)):
         raise ValueError('check rate period and holidays before pricing a weekday peak request')
     if any(type(event.get(k)) is not int or event[k] < 0 for k in ('input', 'output', 'hit', 'miss')):
         return None
     if event['input'] != event['hit'] + event['miss']:
         raise ValueError('cache counters disagree with total input')
-    return (event['hit'] * 2 + event['miss'] * 100 + event['output'] * 400) / 100000000
+    units = event['hit'] * 2 + event['miss'] * 100 + event['output'] * 400
+    return units * (2 if peak else 1) / 100000000
 
 
 def total(values):
@@ -36,7 +38,7 @@ def total(values):
 def stop_cause(row):
     """Classify raw trials or previously projected CSVs, independently of reward."""
     if not row.get('client', 'mu').startswith('mu'):
-        return row['stop']
+        return 'length' if reference_length(row) else row['stop']
     session = str(row.get('session_error'))
     if row['stop'] == 'budget':
         finish = str(row.get('finish', row.get('kernel_finish')))
@@ -73,16 +75,45 @@ def capacity_stop(row):
                       'action_limit', 'history')
 
 
+def reference(row):
+    return row['client'] in REFERENCE_ARMS.get(row.get('study'), ())
+
+
+def validate_reference(row):
+    """Historical mu and external CLIs emit no current Host counters or per-action outcomes."""
+    if any(field in row for field in (*DIAGNOSTICS, 'dispatch_limit', 'outcomes', 'chat_error')):
+        raise ValueError('unexpected diagnostics on reference')
+    n = len(row['events'])
+    if (type(row.get('dispatches')) is not int or type(row.get('observations')) is not int
+            or row['observations'] < 0 or not n <= row['dispatches'] <= request_limit(row['client'])):
+        raise ValueError('inconsistent reference counts')
+    if row['client'] != 'mu-original':
+        last = row['events'][-1]
+        stop = row['stop']
+        if (row['dispatches'] != n or (stop not in ('complete', 'budget') and not reference_length(row))
+                or row['observations'] != last.get('observations')
+                or (stop == 'budget' and n != request_limit(row['client']))
+                or (stop == 'complete' and (last.get('finish') != 'stop' or last.get('tools')))):
+            raise ValueError('inconsistent reference stop')
+    elif (not all(type(row.get(k)) is int for k in ('session_error', 'host_error', 'finish'))
+          or row['stop'] != mu_stop(row) or row['dispatches'] - n > int(row['stop'] in ('host', 'model'))):
+        raise ValueError('inconsistent original worker stop')
+
+
 def trial(row):
     events = row['events']
-    if (not finished(row) or row['checksum'] != TASKS[row['task']] or row['reward'] not in (0, 1)
-            or len(events) > request_limit(row['client'])
+    expected = tasks_for(row.get('study')).get(row['task'])
+    if (not finished(row) or not expected or expected != row['checksum']
+            or row['reward'] not in (0, 1) or len(events) > request_limit(row['client'])
             or any(e.get('status') != 200 for e in events)):
         raise ValueError('incomplete or invalid trial; inspect the raw artifacts')
     # A completed slot in an interruption inventory must meet the same
     # evidence requirements as a scored slot. Never reschedule by relabeling.
-    measured = row.get('study') in MEASURED_STUDIES
-    if measured:
+    is_reference = reference(row)
+    measured = row.get('study') in MEASURED_STUDIES and not is_reference
+    if is_reference:
+        validate_reference(row)
+    elif measured:
         validate_candidate(row)
     cost = total(amount(e) for e in events)
     tools = Counter(name for e in events for name in e.get('tools', []))
@@ -91,7 +122,7 @@ def trial(row):
                 last_finish=events[-1].get('finish'), last_output=events[-1].get('output'),
                 last_calls=len(events[-1]['tools']) if 'tools' in events[-1] else None,
                 peak_request_bytes=max(e.get('request_bytes', 0) for e in events) or None,
-                calls=sum(tools.values()), process_calls=tools['bash'] + tools['run_process'],
+                calls=sum(tools.values()), process_calls=tools['bash'] + tools['run_process'] + tools['exec_command'],
                 observations=row.get('observations'),
                 echoed_observations=events[-1].get('observations'),
                 repeated_calls=sum(e.get('repeated', 0) for e in events), tool_errors=row.get('tool_errors'),
@@ -274,6 +305,44 @@ def validate_process_counts(row, executed):
         raise ValueError('inconsistent process outcomes')
 
 
+def write_metrics(writes):
+    """Count observed proposals. Later turns can see an error, peers in the batch cannot."""
+    if any(shape == 'absolute_path' and result != 'invalid' for _, shape, result in writes):
+        raise ValueError('absolute write passed validation')
+    invalid = Counter(shape for _, shape, result in writes if result == 'invalid')
+    rejected = [t for t, shape, r in writes if shape == 'absolute_path' and r == 'invalid']
+    replaced = [t for t, _, r in writes if r == 'replaced']
+    last = replaced[-1] if replaced else 0
+    metrics = {'invalid_write_' + k: invalid[k] for k in WRITE_SHAPES}
+    metrics.update(write_observations=len(writes), write_replacements=len(replaced),
+                   first_write_absolute=int(bool(writes) and writes[0][1] == 'absolute_path'),
+                   write_after_absolute=sum(t < last for t in rejected),
+                   write_next_turn=sum(t + 1 in replaced for t in rejected))
+    return metrics
+
+
+def read_metrics(reads):
+    """Count rejected calls individually, but recovery opportunities once per response."""
+    if any(shape != 'other' and status != 'invalid' for _, shape, status in reads):
+        raise ValueError('malformed read passed validation')
+    invalid = Counter(shape for _, shape, status in reads if status == 'invalid')
+    rejected = {turn for turn, _, status in reads if status == 'invalid'}
+    success = {turn for turn, _, status in reads if status == 'ok'}
+    last = max(success, default=0)
+    return dict({'invalid_read_' + k: invalid[k] for k in READ_SHAPES},
+                read_observations=len(reads), first_read_invalid=int(bool(reads) and reads[0][2] == 'invalid'),
+                read_invalid_turns=len(rejected), read_later_ok=sum(t < last for t in rejected),
+                read_next_ok=sum(t + 1 in success for t in rejected))
+
+
+def proposal_shapes(event, tool, allowed):
+    shapes = event.get(tool + '_shapes', [])
+    if (not isinstance(shapes, list) or len(shapes) != event['tools'].count(tool + '_file')
+            or any(shape not in allowed for shape in shapes)):
+        raise ValueError('missing or inconsistent ' + tool + ' diagnostics')
+    return iter(shapes)
+
+
 def activity_metrics(row):
     """Pair the published prefix with the worker-independent proposal order."""
     results = row.get('outcomes')
@@ -284,10 +353,17 @@ def activity_metrics(row):
         raise ValueError('inconsistent committed outcomes')
     declared = worker_tools(row['client'])
     seen, actions = {}, []
+    track_writes = row['client'] in WRITE_CLIENTS
+    track_reads = row.get('study') in ('reading', 'parity')
+    writes, read_calls = [], []
     for turn, event in enumerate(row['events'], 1):
         groups = event.get('call_groups')
         if not isinstance(groups, list) or len(groups) != len(event['tools']):
             raise ValueError('missing or inconsistent call groups')
+        if track_writes:
+            write_shapes = proposal_shapes(event, 'write', WRITE_SHAPES)
+        if track_reads:
+            read_shapes = proposal_shapes(event, 'read', READ_SHAPES)
         repeated = 0
         for name, group in zip(event['tools'], groups):
             if type(group) is not int or not 1 <= group <= len(seen) + 1:
@@ -298,6 +374,10 @@ def activity_metrics(row):
             if len(actions) == len(results):
                 continue  # Rejected response or an unobserved suffix.
             result = results[len(actions)]
+            if track_writes and name == 'write_file':
+                writes.append((turn, next(write_shapes), result))
+            if track_reads and name == 'read_file':
+                read_calls.append((turn, next(read_shapes), result))
             if result != 'invalid' and name not in declared:
                 raise ValueError('undeclared tool passed validation')
             if result not in ('invalid', 'denied') and result not in TOOL_RESULTS.get(name, ()):
@@ -321,7 +401,9 @@ def activity_metrics(row):
     last = changes[-1] if changes else len(actions)
     before = {g for i, g, _ in commands if i < last}
     reruns = [r for i, g, r in commands if i > last and g in before]
-    return dict(read_failures=len(reads) - reads.count('ok'),
+    return dict(**(write_metrics(writes) if track_writes else {}),
+                **(read_metrics(read_calls) if track_reads else {}),
+                read_failures=len(reads) - reads.count('ok'),
                 **{tag: reads.count(tag) for tag in READ_ERRORS},
                 read_again=len({t for t, name, _ in executed if t - 1 in failures and name == 'read_file'}),
                 process_next=len({t for t, name, _ in executed if t - 1 in failures and name == 'run_process'}),
@@ -336,7 +418,8 @@ def activity_metrics(row):
 
 def load(paths, study=None):
     arms = STUDIES[study] if study else AGENTS
-    expected = {(task, sample, client) for task in TASKS for stage in ((study,) if study else ('pilot', 'cohort'))
+    tasks = tasks_for(study)
+    expected = {(task, sample, client) for task in tasks for stage in ((study,) if study else ('pilot', 'cohort'))
                 for sample, client in schedule(task, stage)}
     rows, formats = [], set()
     records = (json.loads(line) for path in paths for line in path.read_text().splitlines())
@@ -353,7 +436,8 @@ def load(paths, study=None):
         # only the observer-based worker supplies the other stage counts.
         measured = any(k in row for k in ('dispatch_limit', 'chat_error', *DIAGNOSTICS)
                        if k != 'summary_dispatches' or study != 'memory')
-        if row['client'].startswith('mu'):
+        is_reference = reference(row)
+        if row['client'].startswith('mu') and not is_reference:
             formats.add(measured)
         if study == 'budget' and measured:
             validate_candidate(row)
@@ -364,7 +448,7 @@ def load(paths, study=None):
         record = trial(row)
         if record['cny'] is None or any(e.get('model') != 'deepseek-flash' for e in row['events']):
             raise ValueError('unexpected provider model or usage')
-        if study or measured:
+        if (study or measured) and not is_reference:
             for field in TOOL_COUNTS:
                 record[field] = row.get(field)
         if study == 'memory':
@@ -387,7 +471,7 @@ def load(paths, study=None):
         raise ValueError('inconsistent worker diagnostics')
     if expected:
         raise ValueError(f'{len(expected)} missing trials')
-    return sorted(rows, key=lambda r: (list(TASKS).index(r['task']), r['sample'], arms.index(r['client'])))
+    return sorted(rows, key=lambda r: (list(tasks).index(r['task']), r['sample'], arms.index(r['client'])))
 
 
 def inventory(study, records):
@@ -430,7 +514,7 @@ def _inventory(study, records):
             raise ValueError('wrong study or duplicate attempt')
         pending[key] = row
     slots = []
-    for task, checksum in TASKS.items():
+    for task, checksum in tasks_for(study).items():
         stopped = False
         for sample, client in schedule(task, study):
             row = pending.pop((task, sample, client), None)
@@ -479,8 +563,8 @@ def screen(control, candidate):
 
     base, base_perfect = scores(control)
     other, perfect = scores(candidate)
-    wins = sum(other[t] > base[t] for t in TASKS)
-    losses = sum(other[t] < base[t] for t in TASKS)
+    wins = sum(other[t] > base[t] for t in base)
+    losses = sum(other[t] < base[t] for t in base)
     passed = sum(base.values())
     delta = sum(other.values()) - passed
     verdict = 'keep'
@@ -493,7 +577,7 @@ def screen(control, candidate):
         cost = sum(Decimal(str(r['cny'])) for r in candidate)
         if baseline > 0 and 10 * cost <= 9 * baseline:
             verdict = 'retest_cost'
-    return dict(wins=wins, ties=len(TASKS) - wins - losses, losses=losses, delta=delta,
+    return dict(wins=wins, ties=len(base) - wins - losses, losses=losses, delta=delta,
                 perfect_tasks=perfect, decision=verdict)
 
 
@@ -514,6 +598,10 @@ def main():
     with open(name + '.csv', 'x', newline='') as file:
         fields = dict.fromkeys(key for row in rows for key in row)
         # Keep the console's evidence even for frozen CSVs predating these columns.
+        if args.study == 'progress':
+            for key in write_metrics([]):
+                if not key.startswith('invalid_write_'):
+                    fields.pop(key, None)
         if 'steps' not in fields:
             fields.pop('last_calls', None)
             if args.study not in ('budget', 'memory'):
@@ -533,7 +621,7 @@ def main():
         print('initial interrupted (excluded)', len(cuts),
               'unpriced attempts', sum(int(r['http_attempts']) - int(r['priced_responses']) for r in cuts),
               'known CNY', round(sum(float(r['known_cny']) for r in cuts if r['known_cny']), 8))
-    for task in TASKS:
+    for task in tasks_for(args.study):
         for client in arms:
             group = [r for r in rows if r['task'] == task and r['client'] == client]
             print(task, client, ''.join(str(r['reward']) for r in group),
@@ -557,11 +645,19 @@ def main():
             for field in ('early_length', 'read_failures', *READ_ERRORS, 'read_again', 'process_next', 'discovery',
                           'partial', 'replacements', 'uncertain', 'returned_after', 'rerun_after', 'rerun_ok'):
                 sums[field] = total(r[field] for r in group)
+        if 'write_observations' in group[0]:
+            sums.update({k: total(r[k] for r in group) for k in write_metrics([])})
+            sums['writing_trials'] = sum(r['write_observations'] > 0 for r in group)
+            sums['absolute_trials'] = sum(r['invalid_write_absolute_path'] > 0 for r in group)
+        if 'read_observations' in group[0]:
+            sums.update({k: total(r[k] for r in group) for k in read_metrics([])})
+            sums['reading_trials'] = sum(r['read_observations'] > 0 for r in group)
+            sums['invalid_read_trials'] = sum(r['read_invalid_turns'] > 0 for r in group)
         false_finish = sum(r['stop'] == 'complete' and not r['reward'] for r in group)
         seconds = sorted(r['seconds'] for r in group)
         print(client, sums, Counter(r['stop_cause'] for r in group), 'complete_but_failed', false_finish,
               'median_seconds', median(seconds), 'p95_seconds', seconds[(95 * len(seconds) - 1) // 100])
-        if args.study and client != arms[0]:
+        if args.study and client != arms[0] and client not in REFERENCE_ARMS.get(args.study, ()):
             print(client, 'vs', arms[0], screen(control, group))
 
 
