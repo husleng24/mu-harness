@@ -30,7 +30,8 @@ static struct {
     CURLoption fail_option;
     CURLcode result, info_result;
     long status, timeout, connect;
-    int google, model_request;
+    int google;
+    uint32_t expected_tokens;
     const char *effort;
     char url[256], credential[MU_HTTP_KEY_CAP];
 } spy;
@@ -49,12 +50,12 @@ CURLcode __wrap_curl_easy_setopt(CURL *curl, CURLoption option, ...)
         CHECK(strlen(url) < sizeof(spy.url)); strcpy(spy.url, url);
     } else if (option == CURLOPT_POSTFIELDS) {
         const char *body = va_arg(args, const char *);
-        if (spy.model_request) {
+        if (spy.expected_tokens) {
             mu_json_t json = {0}; yyjson_val *root;
             CHECK(mu_json_read(&json, body, strlen(body), 262144)); root = yyjson_doc_get_root(json.doc);
             if (yyjson_obj_get(root, "contents") != NULL)
-                CHECK(yyjson_get_uint(yyjson_obj_get(yyjson_obj_get(root, "generationConfig"), "maxOutputTokens")) == 321);
-            else CHECK(yyjson_equals_str(yyjson_obj_get(root, "model"), "test-model") && yyjson_get_uint(yyjson_obj_get(root, "max_tokens")) == 321);
+                CHECK(yyjson_get_uint(yyjson_obj_get(yyjson_obj_get(root, "generationConfig"), "maxOutputTokens")) == spy.expected_tokens);
+            else CHECK(yyjson_equals_str(yyjson_obj_get(root, "model"), "test-model") && yyjson_get_uint(yyjson_obj_get(root, "max_tokens")) == spy.expected_tokens);
             CHECK(yyjson_obj_get(root, "thinking") == NULL);
             if (spy.effort != NULL) CHECK(yyjson_equals_str(yyjson_obj_get(root, "reasoning_effort"), spy.effort));
             else CHECK(yyjson_obj_get(root, "reasoning_effort") == NULL);
@@ -204,7 +205,8 @@ static void key_services(void)
 {
     mu_cancel_t cancel = {cancelled, NULL};
     char response[4]; size_t size; long status;
-    size_t i;
+    size_t i, j;
+    const struct { uint32_t option, expected; } limits[] = {{321, 321}, {0, 4096}};
 #ifdef MU_WITH_KIMI
     mu_kimi_http_t kimi = {"synthetic-key", {1, 0, 1000, 0}};
 #endif
@@ -242,8 +244,8 @@ static void key_services(void)
     };
     for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
         struct service_case *c = &cases[i];
-        mu_provider_options_t options = {c->name, "test-model", "policy", 1, 321, NULL, NULL, NULL};
-        mu_model_adapter_t adapter = {0}; mu_provider_t *owner; const char *error; void *state = NULL;
+        mu_provider_options_t options = {c->name, "test-model", "policy", 1, 0, NULL, NULL, NULL};
+        mu_model_adapter_t adapter = {0}; mu_provider_t *owner; const char *error;
         size = 99; status = 99; reset();
         CHECK(c->post(c->transport, "{}", &cancel, response, sizeof(response), &size, &status) == MU_HTTP_OK);
         CHECK(strcmp(spy.url, c->url) == 0 && spy.google == c->google && spy.auth == !c->google);
@@ -259,21 +261,24 @@ static void key_services(void)
         CHECK(setenv("MU_ANTHROPIC_API_KEY", "other-key", 1) == 0 && setenv("OPENAI_API_KEY", "other-key", 1) == 0);
         CHECK(unsetenv(c->variable) == 0 && mu_provider_open(&options, &adapter, &error) == NULL && error != NULL);
         CHECK(setenv(c->variable, "bad\rkey", 1) == 0 && mu_provider_open(&options, &adapter, &error) == NULL);
-        CHECK(setenv(c->variable, "synthetic-key", 1) == 0);
-        owner = mu_provider_open(&options, &adapter, &error);
-        CHECK(owner != NULL && error == NULL && mu_provider_report(owner).attempts == 0);
-        CHECK(unsetenv(c->variable) == 0 && adapter.open(adapter.configuration, &state) == 0 && state != NULL);
-        {
+        for (j = 0; j < sizeof(limits) / sizeof(limits[0]); ++j) {
             mu_record_t record = {0}; mu_context_t context = {&record, 1}; mu_request_t request = {0}; mu_model_output_t out;
+            void *state = NULL;
+            reset(); options.max_tokens = limits[j].option;
+            CHECK(setenv(c->variable, "synthetic-key", 1) == 0);
+            owner = mu_provider_open(&options, &adapter, &error);
+            CHECK(owner != NULL && error == NULL && mu_provider_report(owner).attempts == 0);
+            CHECK(unsetenv(c->variable) == 0 && adapter.open(adapter.configuration, &state) == 0 && state != NULL);
             record.kind = MU_RECORD_USER; record.data.user = (mu_bytes_t){(const unsigned char *)"task", 4};
-            request.kind = MU_MODEL_REQUEST; request.id = 1; spy.model_request = 1;
+            request.kind = MU_MODEL_REQUEST; request.id = 1; spy.expected_tokens = limits[j].expected;
             CHECK(adapter.prepare(state, &(mu_model_input_t){.context = &context}, NULL, 0, &request, &cancel, &out) == 0);
             CHECK(out.decision.kind == MU_DECISION_FAILURE && out.decision.count == 0);
             CHECK(spy.performs == 1 && strcmp(spy.url, c->url) == 0 && strcmp(spy.credential, "synthetic-key") == 0);
             CHECK(spy.google == c->google && spy.auth == !c->google && mu_provider_report(owner).attempts == 1);
+            CHECK(spy.timeout == 120000 && spy.connect == 10000);
             adapter.discard(state);
+            CHECK(adapter.close(state) == 0); mu_provider_close(owner);
         }
-        CHECK(adapter.close(state) == 0); mu_provider_close(owner);
     }
 #ifdef MU_WITH_GEMINI
     {
@@ -352,7 +357,7 @@ static void reasoning_selection(void)
             owner = mu_provider_open(&options, &adapter, &error); CHECK(owner != NULL && error == NULL);
             CHECK(adapter.open(adapter.configuration, &state) == 0 && state != NULL);
             record.kind = MU_RECORD_USER; record.data.user = (mu_bytes_t){(const unsigned char *)"task", 4};
-            request.kind = MU_MODEL_REQUEST; request.id = 1; spy.model_request = 1;
+            request.kind = MU_MODEL_REQUEST; request.id = 1; spy.expected_tokens = 321;
             CHECK(adapter.prepare(state, &(mu_model_input_t){.context = &context}, NULL, 0, &request, &cancel, &out) == 0);
             CHECK(out.decision.kind == MU_DECISION_FAILURE && spy.performs == 1 && strcmp(spy.url, "https://api.deepseek.com/chat/completions") == 0);
             adapter.discard(state); CHECK(adapter.close(state) == 0); mu_provider_close(owner);
