@@ -97,6 +97,11 @@ class Terminal:
             assert size > 0
             data = data[size:]
 
+    def command(self, text, expected):
+        start = len(self.data)
+        self.send(text.encode() + b"\r")
+        self.wait(expected.encode(), start, timeout=4)
+
     def approval(self, run_id=1, start=0):
         expression = re.compile(rb"yes " + str(run_id).encode() + rb":(\d+) ([a-f0-9]{16})")
         deadline = time.monotonic() + 8

@@ -29,27 +29,22 @@ def main(home):
     term = Terminal(root, arguments=["--model", "gpt-6.3-astra", "--allow-write", "--allow-exec"],
                     home=home, dimensions=(32, 120), no_color=True, write_mode="swap-store")
 
-    def command(text, expected):
-        start = len(term.data)
-        term.send(text.encode() + b"\r")
-        term.wait(expected.encode(), start, timeout=4)
-
     try:
         prompt(term)
         returned(term, b"Signed in to Codex")
-        command("RECONCILE-select", "COMPLETED")
-        command("/handoff 1 2", "Selected observation")
+        term.command("RECONCILE-select", "COMPLETED")
+        term.command("/handoff 1 2", "Selected observation")
         assert memory("keys")[0]["revision"] == 0
         old = root.rename(home / "old-root")
         root.mkdir()
-        command(f"/handoff save fact v1 0 {store}", "Workspace changed")
+        term.command(f"/handoff save fact v1 0 {store}", "Workspace changed")
         second = home / "swap-store"
         second.mkdir(mode=0o700)
         memory("enable", collection=second)
         root.rename(home / "replacement")
         old.rename(root)
-        command("/handoff 1 2", "Selected observation")
-        command(f"/handoff save fact v1 0 {second}", "Cannot open enabled store")
+        term.command("/handoff 1 2", "Selected observation")
+        term.command(f"/handoff save fact v1 0 {second}", "Cannot open enabled store")
         assert old.exists() and memory("keys", collection=second)[0]["revision"] == 0
         # An absent rules file still supplies a real root identity. Both CLI
         # paths must reject the replacement before appending or dispatching.
@@ -72,11 +67,11 @@ def main(home):
         root.rmdir()
         old.rename(root)
         assert memory("keys")[0]["revision"] == 0
-        command("/handoff 1 2", "Selected observation")
-        command("/handoff 2 2", "No matching committed observation")
-        command("/handoff", "Select with /handoff")
-        command("/handoff 1 2", "Selected observation")
-        command("/handoff send RECONCILE-use", "Use /new")
+        term.command("/handoff 1 2", "Selected observation")
+        term.command("/handoff 2 2", "No matching committed observation")
+        term.command("/handoff", "Select with /handoff")
+        term.command("/handoff 1 2", "Selected observation")
+        term.command("/handoff send RECONCILE-use", "Use /new")
         term.send(b"\x15")
         start = len(term.data)
         term.send(b"/handoff\r\x1b[200~")
@@ -85,9 +80,9 @@ def main(home):
         term.wait(b"Pasted text only", start, timeout=2)
         assert memory("keys")[0]["revision"] == 0
         term.send(b"\x15")
-        command(f"/handoff save fact v1 0 {store}", "Saved user note")
-        command("/handoff", "Selected observation")
-        command(f"/handoff save fact v1 0 {store}", "Revision conflict")
+        term.command(f"/handoff save fact v1 0 {store}", "Saved user note")
+        term.command("/handoff", "Selected observation")
+        term.command(f"/handoff save fact v1 0 {store}", "Revision conflict")
         assert memory("keys")[0]["revision"] == 1
         note, = memory("find", "v1", "public-fact")
         assert note["source"] == "user" and not note["verified"] and note["source_run"] is None
@@ -95,28 +90,28 @@ def main(home):
         assert "public-fact" in note["text"] and '"request":2' in note["text"]
         (root / "AGENTS.md").write_text("NEW-RULE")
         (root / "fact").write_text("current-fact")
-        command("/new", "Handoff retained")
-        command("/handoff", "Selected observation")
-        command("/handoff send RECONCILE-use", "Read/send not allowed")
+        term.command("/new", "Handoff retained")
+        term.command("/handoff", "Selected observation")
+        term.command("/handoff send RECONCILE-use", "Read/send not allowed")
         assert composer(screen(term.data, 32, 120))[1] == ["/handoff send RECONCILE-use"]
         term.send(b"\x15")
-        command("/permissions read", "Permissions updated")
-        command("/handoff send RECONCILE-use", "Preview with /handoff")
+        term.command("/permissions read", "Permissions updated")
+        term.command("/handoff send RECONCILE-use", "Preview with /handoff")
         assert composer(screen(term.data, 32, 120))[1] == ["/handoff send RECONCILE-use"]
         term.send(b"\x15")
-        command("/handoff", "Selected observation")
+        term.command("/handoff", "Selected observation")
         start = len(term.data)
         term.send(b"\x1b[200~/handoff send RECONCILE-use\r\x1b[201~")
         term.wait(b"Pasted text only", start)
         assert b"RUNNING" not in term.data[start:] and b"COMPLETED" not in term.data[start:]
         term.send(b"\x15")
-        command("/handoff send RECONCILE-use", "COMPLETED")
-        command("/handoff", "Select with /handoff")
-        command("/handoff 1 2", "Selected observation")
-        command("/new", "Handoff retained")
-        command("/permissions read", "Permissions updated")
-        command("RECONCILE-fresh", "COMPLETED")
-        command("/handoff", "Select with /handoff")
+        term.command("/handoff send RECONCILE-use", "COMPLETED")
+        term.command("/handoff", "Select with /handoff")
+        term.command("/handoff 1 2", "Selected observation")
+        term.command("/new", "Handoff retained")
+        term.command("/permissions read", "Permissions updated")
+        term.command("RECONCILE-fresh", "COMPLETED")
+        term.command("/handoff", "Select with /handoff")
         term.send(b"/quit\r")
         term.finish()
     finally:
