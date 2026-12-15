@@ -1,5 +1,5 @@
 #include "codex.h"
-#include "shared/json.h"
+#include "models/fields.h"
 #include "models/usage.h"
 #include "shared/projection.h"
 #include <stdio.h>
@@ -9,52 +9,21 @@
 /* Fixed pools bound private protocol growth. No parser/serializer allocation is
  * deferred to commit; it only publishes already prepared buffers and mappings.
  */
-#define ID_CAP 128u
 
 typedef struct {
     const mu_codex_config_t *config;
     char history[2][MU_CODEX_JSON_CAP + 1u];
     mu_projection_t projection;
     size_t next_calls;
-    char call_ids[MU_CODEX_ACTIONS][ID_CAP], next_ids[MU_CODEX_ACTIONS][ID_CAP];
+    char call_ids[MU_CODEX_ACTIONS][MU_MODEL_ID_CAP], next_ids[MU_CODEX_ACTIONS][MU_MODEL_ID_CAP];
     char wire[MU_CODEX_WIRE_CAP], request[MU_CODEX_JSON_CAP + 1u];
     unsigned char output[MU_CODEX_OUTPUT_CAP];
-    size_t used;
     mu_action_t actions[MU_CODEX_ACTIONS];
 } codex_t;
 
 static int stopped(const mu_cancel_t *cancel)
 {
     return cancel->requested != NULL && cancel->requested(cancel->context);
-}
-static const char *string(yyjson_val *obj, const char *key)
-{
-    return mu_json_string(yyjson_obj_get(obj, key));
-}
-static int equal(yyjson_val *obj, const char *key, const char *value)
-{
-    return yyjson_equals_str(yyjson_obj_get(obj, key), value);
-}
-static int nonblank(const char *value)
-{
-    for (; *value; ++value) if ((unsigned char)*value > 32 && (unsigned char)*value != 127) return 1;
-    return 0;
-}
-static int identifier(const char *id)
-{
-    size_t i;
-    if (id == NULL || *id == 0 || strlen(id) >= ID_CAP) return 0;
-    for (i = 0; id[i]; ++i) if ((unsigned char)id[i] < 33 || (unsigned char)id[i] > 126) return 0;
-    return 1;
-}
-static int add(yyjson_mut_doc *doc, yyjson_mut_val *object, const char *key, yyjson_mut_val *value)
-{
-    yyjson_mut_val *name = yyjson_mut_str(doc, key);
-    return name != NULL && value != NULL && yyjson_mut_obj_add(object, name, value);
-}
-static int text(yyjson_mut_doc *doc, yyjson_mut_val *object, const char *key, const char *value)
-{
-    return add(doc, object, key, yyjson_mut_strcpy(doc, value));
 }
 static int failure(codex_t *s, mu_model_output_t *out, const char *message)
 {
@@ -68,7 +37,7 @@ static int message(yyjson_mut_doc *doc, yyjson_mut_val *input, const char *role,
 {
     yyjson_mut_val *item = yyjson_mut_obj(doc);
     return item != NULL && text(doc, item, "role", role) &&
-        add(doc, item, "content", yyjson_mut_strncpy(doc, span.size ? (const char *)span.data : "", span.size)) &&
+        add(doc, item, "content", json_span(doc, span)) &&
         yyjson_mut_arr_append(input, item);
 }
 static int build_input(codex_t *s, mu_json_writer_t *w, yyjson_mut_val **input,
@@ -145,8 +114,7 @@ static int build_request(codex_t *s, mu_json_writer_t *w, yyjson_mut_val *input,
         mu_json_close(&schema);
         if (tool == NULL || parameters == NULL || !text(doc, tool, "type", "function") ||
             !add(doc, tool, "name", yyjson_mut_strncpy(doc, (const char *)tools[i].name.data, tools[i].name.size)) ||
-            !add(doc, tool, "description", yyjson_mut_strncpy(doc,
-                tools[i].description.size ? (const char *)tools[i].description.data : "", tools[i].description.size)) ||
+            !add(doc, tool, "description", json_span(doc, tools[i].description)) ||
             !add(doc, tool, "parameters", parameters) || !yyjson_mut_obj_add_bool(doc, tool, "strict", true) ||
             !yyjson_mut_arr_append(definitions, tool)) return 0;
     }
@@ -156,7 +124,7 @@ static int build_request(codex_t *s, mu_json_writer_t *w, yyjson_mut_val *input,
 /* Keep the provenance ledger within one output budget, independently of
  * fragmentation. Even a single byte may arrive in many transport writes. */
 typedef struct {
-    char id[ID_CAP];
+    char id[MU_MODEL_ID_CAP];
     uint64_t item, part;
     size_t size;
 } preview_part_t;
@@ -173,7 +141,7 @@ typedef struct {
     const mu_cancel_t *cancel;
     size_t request_id, cursor, line, used;
     char *event;
-    char response_id[ID_CAP], item_id[ID_CAP];
+    char response_id[MU_MODEL_ID_CAP], item_id[MU_MODEL_ID_CAP];
     mu_json_t terminal;
     uint64_t item, part;
     stream_storage_t *storage;
@@ -360,16 +328,6 @@ static void receive(void *context, size_t bytes)
     }
 }
 
-static int copy_output(codex_t *s, const char *text_value, mu_bytes_t *span)
-{
-    size_t size = strlen(text_value);
-    if (size > sizeof(s->output) - s->used) return 0;
-    span->data = s->output + s->used;
-    span->size = size;
-    memcpy(s->output + s->used, text_value, size);
-    s->used += size;
-    return 1;
-}
 static int unique_id(yyjson_mut_val *input, const char *key, const char *id)
 {
     yyjson_mut_val *item;
@@ -403,13 +361,14 @@ static int text_parts(yyjson_val *parts, const char *type)
 }
 static int parse_output(codex_t *s, mu_json_writer_t *w, yyjson_mut_val *input, yyjson_val *response, mu_model_output_t *out)
 {
+    mu_model_buffer_t buffer = {s->output, sizeof(s->output), 0};
     yyjson_val *items = yyjson_obj_get(response, "output"), *item;
     size_t i, count, text_size = 0;
     int final = 0, refused = 0;
     if (!mu_json_object(response) || !equal(response, "status", "completed") || !yyjson_is_arr(items) ||
         (yyjson_obj_get(response, "error") != NULL && !yyjson_is_null(yyjson_obj_get(response, "error"))) ||
         (yyjson_obj_get(response, "incomplete_details") != NULL && !yyjson_is_null(yyjson_obj_get(response, "incomplete_details")))) return 0;
-    s->used = 0; s->next_calls = 0;
+    s->next_calls = 0;
     /* Text first keeps the public text span contiguous, independently of how
      * messages and calls are interleaved in the native output array.
      */
@@ -423,17 +382,16 @@ static int parse_output(codex_t *s, mu_json_writer_t *w, yyjson_mut_val *input, 
                 (!message_final && !yyjson_equals_str(phase, "commentary"))) return 0;
             yyjson_arr_foreach(contents, j, n, part) {
                 const char *value;
-                mu_bytes_t span;
                 if (!mu_json_object(part)) return 0;
                 if (equal(part, "type", "output_text")) value = string(part, "text");
                 else if (equal(part, "type", "refusal")) { value = string(part, "refusal"); refused = 1; }
                 else return 0;
-                if (value == NULL || !copy_output(s, value, &span)) return 0;
-                if (nonblank(value) && message_final) final = 1;
+                if (value == NULL || !copy_output(&buffer, value, NULL)) return 0;
+                if (has_visible_text(value) && message_final) final = 1;
             }
         }
     }
-    text_size = s->used;
+    text_size = buffer.used;
     yyjson_arr_foreach(items, i, count, item) {
         const char *id = string(item, "id");
         if (!identifier(id) || !unique_id(input, "id", id)) return 0;
@@ -444,7 +402,7 @@ static int parse_output(codex_t *s, mu_json_writer_t *w, yyjson_mut_val *input, 
                 name == NULL || *name == 0 || arguments == NULL || s->next_calls == MU_CODEX_ACTIONS) return 0;
             action = &s->actions[s->next_calls];
             action->id = s->next_calls + 1;
-            if (!copy_output(s, name, &action->name) || !copy_output(s, arguments, &action->arguments)) return 0;
+            if (!copy_action_fields(&buffer, action, name, arguments)) return 0;
             strcpy(s->next_ids[s->next_calls++], call);
         } else if (equal(item, "type", "reasoning")) {
             yyjson_val *encrypted = yyjson_obj_get(item, "encrypted_content");
@@ -471,7 +429,7 @@ static int open_model(void *configuration, void **state)
     mu_codex_config_t *config = configuration;
     codex_t *s;
     *state = NULL;
-    if (config == NULL || config->model == NULL || !*config->model || strlen(config->model) >= ID_CAP ||
+    if (config == NULL || config->model == NULL || !*config->model || strlen(config->model) >= MU_MODEL_ID_CAP ||
         config->instructions == NULL || strlen(config->instructions) > 16384 ||
         (config->post == NULL) == (config->stream == NULL) ||
         (config->stream && (!config->stream->post || !config->stream->preview))) return 1;

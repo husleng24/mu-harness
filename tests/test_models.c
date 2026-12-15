@@ -541,6 +541,49 @@ static void usage_contract(int protocol, const char *workspace, run_t *r)
         else CHECK(!usage.known && !usage.input && !usage.output);
     }
 }
+static void native_id_contract(int protocol, const char *workspace, run_t *r)
+{
+    const char *reply = calls_wire(protocol), *id = strstr(reply, "native_one");
+    char limit[129], wire[1024];
+    const struct { const char *id; int valid; } cases[] = {
+        {limit + 1, 1}, {limit, 0}, {"", 0}, {"a b", 0}, {"a\\u007f", 0}, {"a\\u00e9", 0}
+    };
+    size_t i;
+    CHECK(id != NULL);
+    memset(limit, '!', 128); limit[127] = '~'; limit[128] = 0;
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        fixture_t f = fixture(protocol);
+        int n = snprintf(wire, sizeof(wire), "%.*s%s%s", (int)(id - reply), reply,
+                         cases[i].id, id + strlen("native_one"));
+        CHECK(n > 0 && (size_t)n < sizeof(wire));
+        f.wire = wire;
+        run(&f, workspace, 1, 8, sizeof(r->bytes), r);
+        CHECK(f.posts == 1 && f.authorizations == 0 && r->result.has_finish);
+        CHECK(r->result.finish == (cases[i].valid ? MU_BUDGET_EXHAUSTED : MU_MODEL_FAILURE));
+    }
+}
+static void output_contract(int protocol, const char *workspace, run_t *r)
+{
+    const size_t caps[] = {MU_CODEX_OUTPUT_CAP, MU_ANTHROPIC_OUTPUT_CAP, MU_CHAT_OUTPUT_CAP, MU_GEMINI_OUTPUT_CAP};
+    const char *reply = calls_wire(protocol), *text = strstr(reply, "reading");
+    /* The name and JSON arguments share the text's storage, without terminators. */
+    size_t room = caps[protocol] - strlen("read_file") - strlen(ARGS), prefix, i;
+    char *wire = malloc(strlen(reply) + room + 2);
+    CHECK(wire != NULL && text != NULL);
+    prefix = (size_t)(text - reply);
+    memcpy(wire, reply, prefix);
+    for (i = room; i <= room + 1; ++i) {
+        fixture_t f = fixture(protocol);
+        memset(wire + prefix, 'x', i);
+        strcpy(wire + prefix + i, text + strlen("reading"));
+        f.wire = wire;
+        run(&f, workspace, 1, 8, sizeof(r->bytes), r);
+        CHECK(f.posts == 1 && f.authorizations == 0 && r->result.has_finish);
+        CHECK(r->result.finish == (i == room ? MU_BUDGET_EXHAUSTED : MU_MODEL_FAILURE));
+        if (i == room) CHECK(r->records[1].data.decision.text.size == room);
+    }
+    free(wire);
+}
 static void common_contract(int protocol, const char *workspace, const char *path, run_t *r)
 {
     fixture_t f;
@@ -565,6 +608,8 @@ static void common_contract(int protocol, const char *workspace, const char *pat
     CHECK(r->result.stage == MU_HOST_STAGE_OBSERVER && !r->result.has_finish);
     CHECK(f.deliveries == 2 && f.posts == 1 && f.authorizations == 0 && f.outputs == 0);
     CHECK(r->result.context.count == 3 && r->result.pending.count == 0);
+    native_id_contract(protocol, workspace, r);
+    output_contract(protocol, workspace, r);
     usage_contract(protocol, workspace, r);
     steering_contract(protocol, workspace, r);
     for (i = 0; i < 8; ++i)
