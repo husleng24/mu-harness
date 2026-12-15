@@ -517,7 +517,7 @@ Host 保留完整模型输出预留，按现有记录与字节上限复制新输
 
 `app/tui/presentation` 只将不可变工具记录投影为 compact/full/raw 视图。完整保留元数据，已知文本字段可明确折叠；未知载荷／解析不可用时保留完整原文，错误与容量失败不伪造成功。格式化不重新读取文件、不调工具、不解释结果为授权或任务成功，进程 escaped-bytes 不再次解码。等待授权仍由 UI 独立显示完整原始参数和新鲜挑战，不使用折叠摘要代替审批依据。具体按键、容量与验收边界见 [TUI 第 12 节](tui.md#12-t4编辑输入回忆与工具视图)。不增加内核／Host／协议接口、线程或第二套执行循环。
 
-`app/activity` 是只读的应用层投影。CLI 在任务之后按需读取已提交的主记录及其归档前缀，工作台使用结束后的不可变快照。每个 USER 重置回合统计，按回合、模型请求和批内动作标识关联。提议、观察和未提交诊断分别展示，命令退出不能替代独立验收。具体范围见[操作清单](tools.md#操作清单)。
+`app/activity` 是只读的应用层投影。CLI 在任务之后按需读取已提交的主记录及其归档前缀。归档按连续区间读取，批量取决于应用暂存区和单条记录的最大字节数。读失败时丢弃本批，输出回调拒绝时立即停止，两种情况都报告清单不完整。工作台使用结束后的不可变快照。每个 USER 重置回合统计，按回合、模型请求和批内动作标识关联。提议、观察和未提交诊断分别展示，命令退出不能替代独立验收。具体范围见[操作清单](tools.md#操作清单)。
 
 用户显式发起的 Shell 与模型动作共享适配层的进程组、资源限制、报告编码和清理机制，入口分开。用户 Shell 无内核请求号。会话的一条 USER 最多携带一种显式附件，按来源编码为历史交接数组或 `user_shell` 进程报告。后者只包含结果，按不可信数据处理，不增加 ACTION 或 OBSERVATION。单次 CLI 的指令和模型工具契约不变。
 
@@ -613,6 +613,8 @@ mu-harness/
 │   └── mu.c                  # Microkernel state machine
 ├── adapters/
 │   ├── models/
+│   │   ├── fields.h                   # Private field checks and bounded output copies
+│   │   ├── usage.h                    # Optional token accounting
 │   │   ├── codex/
 │   │   │   ├── codex.{c,h}           # Responses projection and native history
 │   │   │   ├── codex_http.{c,h}      # Codex endpoint and credential headers
