@@ -18,6 +18,7 @@
 #define RESULT_POOL 131072u
 #define TERM_GRACE_MS 200u
 #define CLEANUP_MS 1000u
+#define POLL_MS 20
 
 /* The offline comparison fixes capacity and varies only the retained range.
  * The ordinary build keeps the original prefix and string-valued streams. */
@@ -250,6 +251,7 @@ static int run(mu_process_t *process, mu_files_t *files, const command_t *comman
     int stdout_pipe[2] = {-1, -1}, stderr_pipe[2] = {-1, -1}, report_pipe[2] = {-1, -1};
     int directory = -1, input = -1, started = 0, timed_out = 0, cancelled = 0, incomplete = 0;
     int status = -1, launch_errno = 0, stopping = 0, killed = 0, cleanup_failed = 0;
+    int eof_wait_ms = 1;
     unsigned char launch_bytes[sizeof(int)];
     size_t launch_size = 0, n = 0;
     char first[1040], second[1040], stdout_text[MU_PROCESS_CAPTURE_CAP * 4u + 1u], stderr_text[MU_PROCESS_CAPTURE_CAP * 4u + 1u];
@@ -328,7 +330,7 @@ static int run(mu_process_t *process, mu_files_t *files, const command_t *comman
     for (;;) {
         struct pollfd watch[3];
         siginfo_t information;
-        int ended, queried;
+        int ended, queried, wait_ms = POLL_MS;
         memset(&information, 0, sizeof(information));
         queried = waitid(P_PID, (id_t)process->pid, &information, WEXITED | WNOHANG | WNOWAIT);
         if (queried < 0 && errno != EINTR) {
@@ -350,12 +352,19 @@ static int run(mu_process_t *process, mu_files_t *files, const command_t *comman
             if (terminate_group(process->pid, SIGKILL)) error = "signal";
             killed = 1;
         }
-        if (ended && stdout_pipe[0] < 0 && stderr_pipe[0] < 0 && report_pipe[0] < 0) break;
+        if (stdout_pipe[0] < 0 && stderr_pipe[0] < 0 && report_pipe[0] < 0) {
+            if (ended) break;
+            /* EOF can precede waitable exit by a few instructions. Recheck
+             * once after the shortest positive poll, then resume the normal
+             * cadence for programs that close their streams and keep running. */
+            wait_ms = eof_wait_ms;
+            eof_wait_ms = POLL_MS;
+        }
         if (stopping && now >= cleanup_deadline) { incomplete = 1; break; }
         watch[0] = (struct pollfd){stdout_pipe[0], POLLIN, 0};
         watch[1] = (struct pollfd){stderr_pipe[0], POLLIN, 0};
         watch[2] = (struct pollfd){report_pipe[0], POLLIN, 0};
-        if (poll(watch, 3, 20) < 0 && errno != EINTR) { error = "poll"; break; }
+        if (poll(watch, 3, wait_ms) < 0 && errno != EINTR) { error = "poll"; break; }
         /* At most one bounded read per stream per iteration: a flooding writer
          * cannot starve the other stream or cancellation/deadline checks. */
         if (watch[0].revents && drain(&stdout_pipe[0], &stdout_capture)) { error = "stdout_read"; incomplete = 1; break; }
