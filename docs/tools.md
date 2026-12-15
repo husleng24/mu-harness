@@ -168,6 +168,8 @@ mu run --provider "$MU_PROVIDER" --model "$MU_MODEL" \
 {"argv":["ctest","--test-dir","build","--output-on-failure"],"cwd":"."}
 ```
 
+模型可见的 `argv` 说明建议直接检查所需结果，发现差异时简短报告并以非零状态退出。例如，核对长文件时可以用 `cmp expected actual` 比较完整内容。打印文件可能只看到相同的前缀。具体命令仍由模型提议，执行前仍须校验和授权。
+
 两个字段都必需。argv 为 1..64 个字符串，程序名非空且最长 1023 字节；其他参数允许空字符串。cwd 为 `.` 或工作区内相对目录，无符号链接／点路径穿越。不隐式解释 shell、环境变量或重定向。确有 shell 需求时显式调用 `bash --noprofile --norc -c ...`，使用同一进程生命周期实现。
 
 - 无斜杠程序只在 `/usr/bin`、`/bin` 查找；可以明确指定其他程序路径。

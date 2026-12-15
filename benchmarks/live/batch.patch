@@ -1,0 +1,6 @@
+--- a/app/task.c
++++ b/app/task.c
+@@ -138,2 +138,3 @@
+ #define RUN_POLICY TASK_POLICY \
++    "Use at most 8 tool calls per reply. Wait for results before requesting more. " \
+     "A mu_context_projection after the task resumes this same run. Its derived_summary and records are " \

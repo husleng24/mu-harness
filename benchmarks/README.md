@@ -2,7 +2,19 @@
 
 问题是：在相同的任务、模型和预算下，哪些 Harness 设计能提高独立验收成功率或降低达成目标的成本？第 1～3 节不调用真实模型；第 4 节才测自主解题。
 
-[前五轮单变量实验](live/experiments.md)共 330 次独立评分，评测保留 `run_process`、每流 2 KiB、原提示、20 请求和 Keep。Adaptive 输入减少 53%，每成功成本为 Keep 的 2.10 倍。后续[独立对照](live/experiments.md#10-三轮独立对照的共同条件)分别检验单次模型输出上限、命令日志留存位置和检索工具开关。运行 `bash benchmarks/live/verify.sh` 可从[脱敏记录](live/evidence/)离线重建成绩表和中断清单。
+[前五轮单变量实验](live/experiments.md)共 330 次独立评分，评测保留 `run_process`、每流 2 KiB、原提示、20 请求和 Keep。Adaptive 输入减少 53%，每成功成本为 Keep 的 2.10 倍。后续[独立对照](live/experiments.md#10-三轮独立对照的共同条件)已完成 210 个试次，保留单次输出上限 16,384 token、每流开头 2 KiB 和显式检索开关。[四组同批复测](live/experiments.md#15-四组同批复测)中，旧 μ、当前 μ、加指导的 μ 和 Pi 分别通过 21、20、21、20 次，每组 30 次。候选每成功费用降低 13.1%，三道重点题仍通过 2/9，保留当前默认值。
+
+[写入路径三组真实对照](live/experiments.md#17-写入路径三组真实对照)中，当前 μ、参数说明版和拒绝反馈版分别通过 22、24 和 21 次，每组 30 次。参数说明版达到独立复验门槛。三道重点题从 4/9 降至 3/9，生产默认值保持不变。
+
+[文件工具四组筛选](live/experiments.md#19-文件工具四组真实结果)中，当前 μ、读取路径、读取范围、文件组合分别通过 19、20、21、21 次，每组 30 次。组合版按题 2 胜 7 平 1 负，每成功费用下降 14.1%，进入独立复验名单。剔除日期范围汇总题后，组合版和对照均通过 19/27。
+
+[十道新题的五组复验](live/experiments.md#22-五组独立复验结果)中，当前 μ 通过 14/30，Pi 16/30，官方 Codex CLI 11/30，写入路径版 11/30，文件组合版 10/30。均使用 DeepSeek Flash/max。两项候选没能复现旧题收益，保留原默认值。[逐次评分](live/parity.csv)与[优化过程](../docs/optimization-log.md)可独立复核。
+
+[压缩器单题对照](live/experiments.md#23-压缩器单题对照)只在 `run_process.argv` 增加直接验证结果的提示。提示版通过 3/3，当前 μ 通过 1/3，合计 63 次请求，估算模型费 0.6749 元。这次对照仅作定向诊断。随后[正式工具](../docs/tools.md#run_process)采用了这条说明，未改变进程行为。
+
+历史配对使用当时的工具声明。在一次性副本里运行 `bash benchmarks/live/build-pair.sh compressor` 会重建原对照 `build/mu-worker` 与提示版 `build/mu-check`，并用 Docker 做离线回放。单独运行 `bash benchmarks/harbor/build-worker.sh` 生成的是当前默认版。仅核对历史成绩请使用上面的 `verify.sh`。
+
+运行 `bash benchmarks/live/verify.sh` 可从[脱敏记录](live/evidence/)离线重建成绩表和中断清单。
 
 所有工作流都在 GitHub 托管的临时 Linux VM 上执行。任务及 Docker 镜像只在运行器上拉取，不上传 Harbor Hub。私有仓库会消耗 Actions 额度。前三个工作流不需要 Secret，随 `bench/cloud` 上对应路径的 push 运行；进入默认分支后可手动触发。付费实验单独触发。Actions 证据保留 14 天。用 `gh run view RUN_ID` 查看状态或在对应页面查看日志和 Artifacts，不需要在本机安装 Harbor。
 

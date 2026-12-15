@@ -1,0 +1,6 @@
+{"client": "mu-current", "sample": 1, "checks": {"exists": true, "matches": true, "size_ok": true}}
+{"client": "mu-check", "sample": 1, "checks": {"exists": true, "matches": true, "size_ok": true}}
+{"client": "mu-check", "sample": 2, "checks": {"exists": true, "matches": true, "size_ok": true}}
+{"client": "mu-current", "sample": 2, "checks": {"exists": false, "matches": false, "size_ok": false}}
+{"client": "mu-current", "sample": 3, "checks": {"exists": false, "matches": false, "size_ok": false}}
+{"client": "mu-check", "sample": 3, "checks": {"exists": true, "matches": true, "size_ok": true}}

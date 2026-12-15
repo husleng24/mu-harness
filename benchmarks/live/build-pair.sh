@@ -1,32 +1,74 @@
 #!/bin/bash
-# Only build experimental adapters inside a throwaway export. Production and
-# control checkouts stay byte-identical; the Harbor worker is the only target.
+# In a disposable checkout, emit the historical control as build/mu-worker
+# and its paired workers alongside it. No production sources are modified.
 set -euo pipefail
 root=$PWD
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
-# Take the same local sources as the control, including uncommitted changes.
+# Take the same local sources for every arm, including uncommitted changes.
 tar -cf - CMakeLists.txt adapters app examples include mukernel tests third_party \
   benchmarks/harbor/{build-worker.sh,worker.c} benchmarks/live/*.patch | tar -x -C "$scratch"
 cd "$scratch"
+# Archived controls predate the argv hint. Rebuild the baseline in the
+# disposable export, with a separate CMake cache for the variable-size arms.
+python3 -B "$root/benchmarks/live/tool_hints.py" mu-worker \
+  < "$root/adapters/tools/local_tools.c" > adapters/tools/local_tools.c
+cp adapters/tools/local_tools.c control.c
+bash benchmarks/harbor/build-worker.sh
+mv build control-build
+mkdir -p "$root/build"
 case "$1" in
+  reading|extra|parity|compressor)
+    variants=(mu-read-path mu-read-range mu-files)
+    if [ "$1" = parity ]; then variants=(mu-path mu-files); fi
+    if [ "$1" = extra ]; then variants=(mu-extra mu-argv mu-check); fi
+    if [ "$1" = compressor ]; then variants=(mu-check); fi
+    for variant in "${variants[@]}"; do
+      python3 -B "$root/benchmarks/live/tool_hints.py" "$variant" \
+        < control.c > adapters/tools/local_tools.c
+      bash benchmarks/harbor/build-worker.sh
+      cp build/mu-worker "$root/build/$variant"
+    done
+    ;;
+  path)
+    # Both interventions start from the control. Never stack the patches.
+    for variant in path feedback; do
+      git apply --no-index "benchmarks/live/$variant.patch"
+      bash benchmarks/harbor/build-worker.sh
+      cp build/mu-worker "$root/build/mu-$variant"
+      git apply --no-index --reverse "benchmarks/live/$variant.patch"
+    done
+    ;;
+  progress)
+    # The original comparison checkout is pinned independently of the candidate.
+    test "$(git -C "$root/original" rev-parse HEAD)" = 09759eb0bf55ce1b3df194465337e8742ae8f5c3
+    (cd "$root/original" && bash benchmarks/harbor/build-worker.sh)
+    cp "$root/original/build/mu-worker" "$root/build/mu-original"
+    git apply --no-index benchmarks/live/progress.patch
+    bash benchmarks/harbor/build-worker.sh
+    cp build/mu-worker "$root/build/mu-guided"
+    ;;
   output|search)
     # A single binary serves both arms. Only the parent-selected request
     # ceiling or the worker's discovery switch changes.
-    test -x "$root/build/mu-worker"
+    test -x control-build/mu-worker
     ;;
   command)
     git apply --no-index benchmarks/live/bash.patch
     bash benchmarks/harbor/build-worker.sh
     cp build/mu-worker "$root/build/mu-bash"
     ;;
-  prompt)
-    git apply --no-index benchmarks/live/prompt.patch
+  prompt|batch)
+    git apply --no-index "benchmarks/live/$1.patch"
     bash benchmarks/harbor/build-worker.sh
-    cp build/mu-worker "$root/build/mu-short"
+    if [ "$1" = prompt ]; then
+      cp build/mu-worker "$root/build/mu-short"
+    else
+      cp build/mu-worker "$root/build/mu-batch"
+    fi
     ;;
   budget)
-    cp "$root/build/mu-worker" "$root/build/mu-20"
+    cp control-build/mu-worker "$root/build/mu-20"
     git apply --no-index benchmarks/live/budget.patch
     bash benchmarks/harbor/build-worker.sh
     cp build/mu-worker "$root/build/mu-40"
@@ -54,6 +96,7 @@ case "$1" in
     ;;
   *) exit 2 ;;
 esac
+cp control-build/mu-worker "$root/build/mu-worker"
 cd "$root"
 docker image inspect ubuntu:24.04 >/dev/null 2>&1 || docker pull ubuntu:24.04
 python3 -B benchmarks/live/check_worker.py "$1"
