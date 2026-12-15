@@ -231,8 +231,10 @@ static const char *steer_command(ui_t *ui, mu_tui_worker_t *worker, int reset_re
     mu_tui_recall_end(&ui->recall);
     return message;
 }
-int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, mu_tui_login_fn login)
+int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, mu_tui_login_fn login,
+                   mu_tui_updates_t *updates)
 {
+    int checking = 0;
     const mu_task_options_t *options;
     mu_tui_worker_t *worker = NULL;
     mu_terminal_t *terminal = NULL;
@@ -268,6 +270,7 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
         if (error == NULL) { result = 130; goto done; }
         goto failed;
     }
+    checking = !ui->setup.demo && updates->poll != NULL;
     while (!exit_requested) {
         mu_turn_input_t input = {0};
         mu_tui_input_t key;
@@ -321,7 +324,11 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
                 /* Flushing a partially arriving paste may lose its start marker.
                  * A fresh nonce prevents its remaining text from approving the
                  * predictable next run/request ID after that input boundary. */
+#ifdef __APPLE__
+                if (getentropy(random, sizeof(random)) != 0) {
+#else
                 if (getrandom(random, sizeof(random), GRND_NONBLOCK) != (ssize_t)sizeof(random)) {
+#endif
                     error = "Cannot create fresh authorization challenge"; goto failed;
                 }
                 for (n = 0; n < sizeof(random); ++n) { nonce[n * 2] = hex[random[n] >> 4]; nonce[n * 2 + 1] = hex[random[n] & 15]; }
@@ -346,6 +353,12 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
                 .draft = draft_active(ui), .message = message,
                 .menu = pasting && !mu_tui_modal(ui->menu.kind) ? (mu_tui_menu_t){0} : ui->menu
             };
+            if (!reviewing && !ui->setup.demo && !pasting && !ui->menu.count) {
+                if (ui->setup.panel == MU_TUI_STATUS_PANEL) view.update = updates->status;
+                else if (!ui->setup.panel && !view.draft && !help && !ui->queue_panel &&
+                         !ui->view.error && (!worker || ui->view.done) && !mu_tui_queue_count(&ui->queue))
+                    view.update = updates->notice;
+            }
             if (fresh) {
                 if (!mu_tui_page_build(&ui->page, &view)) { error = "Authorization display capacity exhausted"; goto failed; }
                 drawn = mu_terminal_draw(terminal, &ui->page, editor, follow, &scroll, &page, &small);
@@ -364,6 +377,11 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
             drawn = mu_terminal_draw(terminal, &ui->page, editor, follow, &scroll, &page, &small);
             if (drawn != MU_TERMINAL_OK) { error = "Terminal rendering failed"; goto render_failed; }
             dirty = 0;
+        }
+        /* Discovery cannot synthesize keys or cause queued input to run. */
+        if (checking && !*cancel && updates->poll(updates, cancel)) {
+            checking = 0;
+            dirty = 1;
         }
         key = mu_terminal_read(terminal);
         if (key.kind == MU_KEY_ERROR) { error = "Terminal input disconnected or failed"; goto failed; }
@@ -420,6 +438,7 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
             } else if (key.kind == MU_KEY_ENTER) {
                 mu_auth_method_t method = ui->menu.selected == 0 ? MU_AUTH_DEVICE : MU_AUTH_BROWSER;
                 ui->menu = (mu_tui_menu_t){0};
+                if (checking) { (void)updates->poll(updates, NULL); checking = 0; }
                 drawn = mu_terminal_begin_prompt(terminal);
                 if (drawn != MU_TERMINAL_OK) { error = "Cannot prepare sign-in terminal"; goto render_failed; }
                 ui->setup.login_error = login(method);
@@ -676,6 +695,7 @@ failed:
     result = 1;
     if (worker != NULL) mu_tui_worker_cancel(worker, 1);
 done:
+    if (checking) (void)updates->poll(updates, NULL);
     if (ui && mu_tui_worker_close(ui->shell.worker)) {
         result = 1; retained = 1; error = "Shell cleanup failed; owner retained until process exit";
     }

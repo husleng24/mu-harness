@@ -13,6 +13,9 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/xattr.h>
+#ifdef __APPLE__
+#include <sys/acl.h>
+#endif
 #include <unistd.h>
 
 #define PATH_CAP 1024u
@@ -60,10 +63,49 @@ done:
     mu_json_close(&json);
     return ok;
 }
-/* Anchor each component to an owned directory fd. The final non-directory
- * component is an O_PATH reference: inspecting a FIFO/device must not open it
- * for reading, even briefly. A symlink reference will fail the later type check.
- */
+int mu_local_inspect(int parent, const char *name)
+{
+#ifdef __APPLE__
+    /* Darwin has no O_PATH. Inspect without opening, then open by volume
+     * and file ID, never by the interchangeable directory entry. Confirm
+     * both the opened object and its binding before using it. Failure to
+     * resolve a known ID must not look like an absent optional file. */
+    struct stat before, opened, current;
+    char id[96];
+    int n, fd;
+    if (fstatat(parent, name, &before, AT_SYMLINK_NOFOLLOW)) return -1;
+    if (!S_ISREG(before.st_mode) || before.st_nlink != 1) { errno = EINVAL; return -1; }
+    n = snprintf(id, sizeof(id), "/.vol/%ju/%ju", (uintmax_t)before.st_dev, (uintmax_t)before.st_ino);
+    if (n < 0 || (size_t)n >= sizeof(id)) { errno = EOVERFLOW; return -1; }
+    fd = open(id, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC | O_NOCTTY);
+    if (fd < 0) { if (errno == ENOENT) errno = EIO; return -1; }
+    if (fstat(fd, &opened) || !mu_local_same_file(&before, &opened) ||
+        fstatat(parent, name, &current, AT_SYMLINK_NOFOLLOW) || !mu_local_same_file(&opened, &current)) {
+        int failed = close(fd);
+        errno = EIO;
+        return failed ? MU_FILE_CLOSE_FAILED : -1;
+    }
+    return fd;
+#else
+    return openat(parent, name, O_PATH | O_CLOEXEC | O_NOFOLLOW);
+#endif
+}
+
+static int readable_file(int inspected)
+{
+#ifdef __APPLE__
+    return fcntl(inspected, F_DUPFD_CLOEXEC, 3);
+#else
+    /* The proc descriptor link upgrades an O_PATH reference without
+     * reopening the mutable workspace path. Never fall back to that path. */
+    char descriptor[64];
+    int n = snprintf(descriptor, sizeof(descriptor), "/proc/self/fd/%d", inspected);
+    if (n < 0 || (size_t)n >= sizeof(descriptor)) { errno = EOVERFLOW; return -1; }
+    return open(descriptor, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+#endif
+}
+
+/* Anchor each component to an owned directory fd. */
 static int beneath(int root, const char *path, int directory)
 {
     char copy[PATH_CAP], *part, *slash;
@@ -78,15 +120,15 @@ static int beneath(int root, const char *path, int directory)
     for (;;) {
         slash = strchr(part, '/');
         if (slash != NULL) *slash = 0;
-        next = openat(current, part, O_NOFOLLOW | O_CLOEXEC |
-                      (slash != NULL || directory ? O_RDONLY | O_DIRECTORY : O_PATH));
+        next = slash != NULL || directory ?
+            openat(current, part, O_NOFOLLOW | O_CLOEXEC | O_RDONLY | O_DIRECTORY) : mu_local_inspect(current, part);
         saved = errno;
         if (close(current) != 0) {
             if (next >= 0) (void)close(next);
             /* Optional reads must never mistake cleanup failure for absence. */
             errno = EIO; return MU_FD_CLOSE_FAILED;
         }
-        if (next < 0) { errno = saved; return -1; }
+        if (next < 0) { errno = saved; return next; }
         if (slash == NULL) return next;
         current = next; part = slash + 1;
     }
@@ -103,11 +145,11 @@ static int open_workspace(const char *workspace, const mu_workspace_id_t *expect
     /* The path may have been replaced since UI selection. Check the
      * directory actually used by openat before inspecting any child. */
     if (fd >= 0 && (expected || opened)) {
-        if (fstat(fd, &st) || (expected && (st.st_dev != expected->device || st.st_ino != expected->inode))) {
+        if (fstat(fd, &st) || (expected && ((uintmax_t)st.st_dev != expected->device || st.st_ino != expected->inode))) {
             (void)close(fd);
             return -1;
         }
-        if (opened) *opened = (mu_workspace_id_t){st.st_dev, st.st_ino};
+        if (opened) *opened = (mu_workspace_id_t){(uintmax_t)st.st_dev, st.st_ino};
     }
     return fd;
 }
@@ -138,9 +180,8 @@ static int read_range(reader_t *r, const mu_request_t *request, const mu_cancel_
     range_t range;
     struct stat before, after;
     unsigned char content[MU_READ_RANGE_CAP + 1u];
-    char descriptor[64];
     size_t used = 0, length, encoded_size;
-    int fd = -1, readable, path_size;
+    int fd = -1, readable;
     const char *cleanup = "none";
     char size_field[64] = "";
     read_failure_t failure = {"read_arguments", "Cannot parse read_file arguments."};
@@ -157,15 +198,14 @@ static int read_range(reader_t *r, const mu_request_t *request, const mu_cancel_
         "Check the relative path. Only regular, single-link files inside the workspace are readable."};
     fd = beneath(r->root, range.path, 0);
     if (fd == MU_FD_CLOSE_FAILED) cleanup = "directory_close";
+    if (fd == MU_FILE_CLOSE_FAILED) cleanup = "file_close";
     if (fd < 0 || fstat(fd, &before) != 0 || !S_ISREG(before.st_mode) || before.st_nlink != 1 || before.st_size < 0) goto done;
-    /* Reopen the inspected inode, not its mutable pathname. O_PATH cannot be
-     * upgraded with dup/fcntl; the Linux proc descriptor link supplies that
-     * operation without a pathname type-check/open race. No fallback is safe.
-     */
+#ifdef __APPLE__
+    failure = (read_failure_t){"read_open", "cannot duplicate inspected file"};
+#else
     failure = (read_failure_t){"read_open", "cannot reopen inspected file; /proc/self/fd is required"};
-    path_size = snprintf(descriptor, sizeof(descriptor), "/proc/self/fd/%d", fd);
-    if (path_size < 0 || (size_t)path_size >= sizeof(descriptor)) goto done;
-    readable = open(descriptor, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+#endif
+    readable = readable_file(fd);
     if (close(fd) != 0) {
         fd = -1;
         if (readable >= 0) {
@@ -316,8 +356,13 @@ int mu_local_same_file(const struct stat *a, const struct stat *b)
 {
     return a->st_dev == b->st_dev && a->st_ino == b->st_ino && a->st_size == b->st_size &&
         a->st_mode == b->st_mode && a->st_uid == b->st_uid && a->st_gid == b->st_gid && a->st_nlink == b->st_nlink &&
+#ifdef __APPLE__
+        a->st_mtimespec.tv_sec == b->st_mtimespec.tv_sec && a->st_mtimespec.tv_nsec == b->st_mtimespec.tv_nsec &&
+        a->st_ctimespec.tv_sec == b->st_ctimespec.tv_sec && a->st_ctimespec.tv_nsec == b->st_ctimespec.tv_nsec;
+#else
         a->st_mtim.tv_sec == b->st_mtim.tv_sec && a->st_mtim.tv_nsec == b->st_mtim.tv_nsec &&
         a->st_ctim.tv_sec == b->st_ctim.tv_sec && a->st_ctim.tv_nsec == b->st_ctim.tv_nsec;
+#endif
 }
 
 /* Validate complete UTF-8 without allocating a JSON-sized copy of the file. */
@@ -345,15 +390,16 @@ int mu_local_text(const unsigned char *p, size_t n)
 mu_text_result_t mu_local_snapshot(int inspected, const struct stat *before, const mu_cancel_t *cancel,
     char *buffer, const char **error)
 {
-    int fd = -1, n;
+    int fd;
     struct stat after;
-    char descriptor[64];
     size_t used = 0, capacity = (size_t)before->st_size + 1;
     mu_text_result_t result = MU_TEXT_ERROR;
+#ifdef __APPLE__
+    *error = "Cannot duplicate inspected workspace file";
+#else
     *error = "Cannot reopen workspace text; /proc/self/fd is required";
-    n = snprintf(descriptor, sizeof(descriptor), "/proc/self/fd/%d", inspected);
-    if (n < 0 || (size_t)n >= sizeof(descriptor)) goto done;
-    fd = open(descriptor, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+#endif
+    fd = readable_file(inspected);
     if (fd < 0) return errno == EACCES || errno == EPERM ? MU_TEXT_SKIP : MU_TEXT_ERROR;
     while (used < capacity) {
         ssize_t got;
@@ -456,11 +502,45 @@ done:
     return copy;
 }
 
+static int plain_metadata(int fd)
+{
+#ifdef __APPLE__
+    /* Darwin ACLs are separate from extended attributes. Refuse either,
+     * including permissions inherited by a freshly created temporary. */
+    acl_t acl;
+    if (flistxattr(fd, NULL, 0, 0) != 0) return 0;
+    acl = acl_get_fd(fd);
+    if (acl == NULL) return errno == ENOENT;
+    (void)acl_free(acl);
+    return 0;
+#else
+    return flistxattr(fd, NULL, 0) == 0;
+#endif
+}
+
+static int create_temporary(int parent, char temporary[64])
+{
+    char path[96];
+    int n, fd;
+#ifdef __APPLE__
+    n = snprintf(path, sizeof(path), ".mu-write-%08x%08x", arc4random(), arc4random());
+    if (n < 0 || n >= 64) return -1;
+    fd = openat(parent, path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd >= 0) strcpy(temporary, path);
+#else
+    n = snprintf(path, sizeof(path), "/proc/self/fd/%d/.mu-write-XXXXXX", parent);
+    if (n < 0 || (size_t)n >= sizeof(path)) return -1;
+    fd = mkostemp(path, O_CLOEXEC);
+    if (fd >= 0) strcpy(temporary, strrchr(path, '/') + 1);
+#endif
+    return fd;
+}
+
 static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_request_t *request,
                    const mu_cancel_t *cancel, mu_tool_output_t *out)
 {
     mutation_t m = {0};
-    char path[PATH_CAP], descriptor[96], *leaf, *slash, *old = NULL, *next = NULL, *change = NULL;
+    char path[PATH_CAP], *leaf, *slash, *old = NULL, *next = NULL, *change = NULL;
     char temporary[64] = "";
     const char *error = "invalid_arguments", *cleanup_error = NULL;
     int parent = -1, inspected = -1, fd = -1, temp = -1, exists = 0, applied = 0, durable = 0, n;
@@ -483,7 +563,8 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
     if (parent == MU_FD_CLOSE_FAILED) cleanup_error = "directory_close";
     if (parent < 0) goto done;
     error = "target_type_or_permissions";
-    inspected = openat(parent, leaf, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+    inspected = mu_local_inspect(parent, leaf);
+    if (inspected == MU_FILE_CLOSE_FAILED) cleanup_error = "file_close";
     if (inspected < 0) {
         if (errno != ENOENT || operation == MU_LOCAL_EDIT) goto done;
     } else {
@@ -493,11 +574,10 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
             before.st_uid != geteuid() || !(before.st_mode & S_IWUSR) || (before.st_mode & 07000) != 0 || before.st_size < 0) goto done;
         error = "file_capacity";
         if ((uint64_t)before.st_size > MU_LOCAL_FILE_CAP) goto done;
-        n = snprintf(descriptor, sizeof(descriptor), "/proc/self/fd/%d", inspected);
         error = "reopen_inspected_file";
-        if (n < 0 || (size_t)n >= sizeof(descriptor) || (fd = open(descriptor, O_RDONLY | O_CLOEXEC | O_NONBLOCK)) < 0) goto done;
+        if ((fd = readable_file(inspected)) < 0) goto done;
         error = "extended_attributes_unsupported";
-        if (flistxattr(fd, NULL, 0) != 0) goto done;
+        if (!plain_metadata(fd)) goto done;
         old_size = (size_t)before.st_size;
         while (used < old_size + 1) {
             ssize_t got;
@@ -545,12 +625,11 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
     if (exists && new_size == old_size && memcmp(old, next, old_size) == 0) { error = NULL; goto done; }
     error = "cancelled";
     if (stopped(cancel)) goto done;
-    n = snprintf(descriptor, sizeof(descriptor), "/proc/self/fd/%d/.mu-write-XXXXXX", parent);
     error = "temporary_create";
-    if (n < 0 || (size_t)n >= sizeof(descriptor) || (temp = mkostemp(descriptor, O_CLOEXEC)) < 0) goto done;
-    strcpy(temporary, strrchr(descriptor, '/') + 1);
+    temp = create_temporary(parent, temporary);
+    if (temp < 0) goto done;
     error = "temporary_attributes";
-    if (flistxattr(temp, NULL, 0) != 0 ||
+    if (!plain_metadata(temp) ||
         (exists && fchown(temp, (uid_t)-1, before.st_gid) != 0) ||
         fchmod(temp, exists ? before.st_mode & 0777 : 0600) != 0) goto done;
     used = 0;
@@ -577,10 +656,14 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
             fstatat(parent, leaf, &after, AT_SYMLINK_NOFOLLOW) != 0 || !mu_local_same_file(&before, &after)) goto done;
     } else if (fstatat(parent, leaf, &after, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT) goto done;
     /* No operation after successful rename may claim that the target is intact.
-     * RENAME_NOREPLACE protects creation, but rename is not a replacement CAS. */
+     * Exclusive creation protects new names, but replacement is not a CAS. */
     error = "replace";
-    n = exists ? renameat(parent, temporary, parent, leaf) :
-                 renameat2(parent, temporary, parent, leaf, RENAME_NOREPLACE);
+    if (exists) n = renameat(parent, temporary, parent, leaf);
+#ifdef __APPLE__
+    else n = renameatx_np(parent, temporary, parent, leaf, RENAME_EXCL);
+#else
+    else n = renameat2(parent, temporary, parent, leaf, RENAME_NOREPLACE);
+#endif
     if (n != 0) {
         /* EIO may follow a committed rename whose acknowledgement was lost.
          * Interruption is likewise not a reason to claim no effect or retry. */

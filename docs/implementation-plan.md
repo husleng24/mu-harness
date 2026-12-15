@@ -9,6 +9,8 @@
 - 依据：[框架与 mukernel 设计](design.md)、[OpenAI 首版参考应用](openai-agent.md)、[实施规则](../AGENTS.md)。
 - 当前入口见[构建与测试](build.md)、[命令行](cli.md)及[终端工作台](workbench.md)；M1、认证、M2 闭环与多提供方扩展证据分别见第 10、11、12、13 节。第 10–13 节保留实施当时的文件路径；当前目录以设计文档第 11 节为准，迁移对应关系与回归见第 14 节；五家服务扩展见第 15 节，DeepSeek 参数／真实只读实验见第 16 节，本地工具离线实现见第 17 节，根规则与 M4 离线验收见第 18 节，DeepSeek 真实编码／CLI 取消及当前验收结论见第 19 节。
 
+[第 56 节](#56-2026-12-15-cli-升级)记录 Linux 和 macOS CLI 升级实现与发布前验收进度。
+
 ## 1. 交付目标与顺序
 
 交付 **`mukernel + adapters + host` 的通用 Agent 框架**。`mukernel` 是微内核模块名，由 mu（μ，微）与 kernel（内核）组成，具体定义见设计文档。
@@ -2036,3 +2038,19 @@ python3 -B benchmarks/live/tool_hints.py "$client" < adapters/tools/local_tools.
 - 在 `benchmarks/live` 执行 `python3 -B -m unittest discover` 通过 79 项，`bash verify.sh` 离线重建的 14 张成绩表及 4 张清单完全一致。`node --check client.mjs` 和三个构建及核验脚本的 `bash -n` 通过。本机无 Docker，在临时目录运行真实 worker 并用模拟响应回放 `compressor`、`extra`、`command` 和 `capture` 的检查。没有新增真实模型请求。
 
 回退时撤销本次采用说明及其配对构建适配，保留第 54 节及之前的原始证据与封存状态。无需迁移会话或修改用户配置。
+
+## 56. 2026-12-15 CLI 升级
+
+从 `db2cbc0` 在独立工作树实施[升级设计](update-design.md)。内核、Host、模型协议和工具授权入口保持原有职责。用户入口见[版本与升级](cli.md#版本与升级)，回归命令和发行构建参数见[构建说明](build.md#双平台升级构建)。
+
+| 阶段 | 已获得的证据 | 尚待验证 |
+| --- | --- | --- |
+| U0 版本和发行身份 | 普通 CLI 可以移动安装前缀，显示来源并离线拒绝自更新。七服务、Store、TUI 组合可单独编入发行公钥。测试覆盖版本排序、错误签名、重复字段、无效编码与错包。 | 正式公钥独立核验与签名责任人 |
+| U1 发现 | [PTY 用例](../tests/update_cli.py)让响应挂起，验证首帧后可输入，草稿保留，清空后当次可见。缓存命中、失败、限流、时间回拨、并发与退出均有离线断言。 | 真实 DNS、TLS、网络背压和发布服务的延迟 |
+| U2 替换 | 临时 HOME 中从 0.1.0 升级到 0.2.0。确认期间发布信息再变，仍只安装已确认的文件。重启核验版本，旧会话可继续，原配置、凭证、测试数据和项目内容保持一致。[安装测试](../tests/test_update_install.c)覆盖锁、文件身份、限写、取消、预检失败、替换结果不明和切换后的失败。 | 实机文件系统断电恢复与跨架构运行 |
+| U3 两个 CLI | macOS arm64 使用 Apple Clang。Debian 12 arm64 虚拟机使用 GCC。另以临时公钥走发行构建，Linux x86_64 在 QEMU 用户态、macOS universal2 在原生 arm64 和 Rosetta 下运行 `--version`、`--help`，核对了版本、目标和七服务列表。 | Linux x86_64 和 Intel Mac 真机的安装升级、最低系统和干净运行环境 |
+| U4 签发与匹配 | 两个测试文件用[签发脚本](../scripts/sign-update.py)生成同一份清单。客户端验签后分别匹配目标，独立 SHA-256 与清单一致。macOS 编译了正式验签分支并验证了非目标团队拒绝路径。 | 正式 Developer ID、Apple 公证与 GitHub Release 整体演练 |
+
+在七服务、Store、TUI 组合下执行 `cmake --build` 和 `ctest --output-on-failure`。macOS arm64 的普通、Release、ASan/UBSan 三组各通过 36/36。默认、仅内核、仅 TUI、仅认证、仅 DeepSeek、仅 Store 分别通过 4/4、1/1、15/15、3/3、13/13、15/15。Debian 12 arm64 的普通和 ASan/UBSan 两组各通过 58/58。缺少服务、无效公钥、公开测试公钥、Mac 单架构、缺少团队标识和 Linux ARM 发行配置均被拒绝。
+
+测试 CLI 使用隔离传输和测试身份。macOS 离线替换允许本机单架构文件，Linux arm64 离线替换允许本机 ELF。两种例外仅存在于测试目标。Darwin 和 Linux 的测试项因平台接口和故障注入机制而异。首次 Linux 并发回归曾有一项 `tui_steer` 在模拟凭证过期时失败，单独复测及后续完整串行回归通过，未放宽断言。正式渠道尚未启用，未上传产物，未使用模型账号。

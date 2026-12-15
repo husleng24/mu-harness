@@ -216,7 +216,8 @@ static const char *search_file(scan_t *s, int parent, const char *name, const st
     /* Charge before the read, including invalid text. Reopen only the
      * inspected inode, never a path that could now refer to a device. */
     s->charged += (size_t)st->st_size;
-    fd = openat(parent, name, O_PATH | O_CLOEXEC | O_NOFOLLOW);
+    fd = mu_local_inspect(parent, name);
+    if (fd == MU_FILE_CLOSE_FAILED) return "{\"error\":\"file close failed\",\"cleanup_error\":\"file_close\"}";
     if (fd < 0) return inaccessible(s, "open_file") ? NULL : "cannot open file during scan";
     if (fstat(fd, &current)) error = "cannot inspect file during scan";
     else if (mu_local_same_file(st, &current))

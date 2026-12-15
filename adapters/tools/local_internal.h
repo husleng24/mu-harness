@@ -6,9 +6,9 @@
 
 /* Private implementation boundary: the collection owns one file context and
  * an initially empty process owner, not nested adapter lifecycles. */
-/* Both negative states are non-owning. Keep a failed close distinct from a
+/* Negative states are non-owning. Keep a failed close distinct from a
  * lookup failure without ever retrying close on a possibly reused number. */
-enum { MU_FD_CLOSE_FAILED = -2 };
+enum { MU_FD_CLOSE_FAILED = -2, MU_FILE_CLOSE_FAILED = -3 };
 /* Zero means success, except mu_files_directory returns an owned fd or a negative value.
  * Failed open leaves NULL. Failed close retains the owner for close only;
  * execution must never resume after a partial close. Outputs borrow the owner. */
@@ -22,6 +22,10 @@ int mu_files_execute(mu_files_t *files, mu_local_operation_t operation, const mu
  * failure. A single dot names the pinned root. Preserve openat errno on
  * lookup failure so the launcher can distinguish path and resource errors. */
 int mu_files_directory(mu_files_t *files, const char *relative);
+/* Inspect the final component without opening special files for reading.
+ * Only an absent component yields ENOENT. The caller verifies the type.
+ * MU_FILE_CLOSE_FAILED reports a cleanup failure after inspection. */
+int mu_local_inspect(int parent, const char *name);
 int mu_local_path(const char *path);
 int mu_local_same_file(const struct stat *a, const struct stat *b);
 int mu_local_text(const unsigned char *bytes, size_t size);

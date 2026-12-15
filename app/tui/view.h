@@ -62,6 +62,7 @@ typedef struct {
     int draft; /**< The draft or recall state blocks dispatch. */
     mu_tui_menu_t menu; /**< Slash suggestions or modal selection, never shown in approval. */
     const char *message; /**< Optional trusted ASCII feedback. */
+    const char *update; /**< Optional local update status, never a session record. */
     const char *challenge; /**< NULL until the approval input reset has succeeded. */
 } mu_tui_view_t;
 /** Fixed owner, too large for the stack. At most four escaped scalars per

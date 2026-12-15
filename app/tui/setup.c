@@ -77,7 +77,7 @@ const char *mu_tui_setup_init(mu_tui_setup_t *s, int argc, char **argv)
     if (stat(resolved, &workspace) != 0 || !S_ISDIR(workspace.st_mode)) return "Workspace must be an accessible directory";
     if (strlen(resolved) >= sizeof(s->workspace)) return "Workspace path exceeds 4095 bytes";
     strcpy(s->workspace, resolved); s->options.workspace = s->workspace;
-    s->identity = (mu_workspace_id_t){workspace.st_dev, workspace.st_ino};
+    s->identity = (mu_workspace_id_t){(uintmax_t)workspace.st_dev, workspace.st_ino};
     s->options.workspace_id = &s->identity;
     return NULL;
 }
@@ -85,7 +85,7 @@ int mu_tui_workspace_current(const mu_tui_setup_t *s)
 {
     struct stat root;
     return stat(s->workspace, &root) == 0 && S_ISDIR(root.st_mode) &&
-        root.st_dev == s->identity.device && root.st_ino == s->identity.inode;
+        (uintmax_t)root.st_dev == s->identity.device && root.st_ino == s->identity.inode;
 }
 const char *mu_tui_setup_ready(const mu_tui_setup_t *s)
 {

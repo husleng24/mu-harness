@@ -126,6 +126,23 @@ static int cancelled(void *context)
     int result;
     lock(w); result = w->view.cancelled || w->view.fault; unlock(w); return result;
 }
+static int wait_for_approval(mu_tui_worker_t *w, const struct timespec *deadline)
+{
+#ifdef __APPLE__
+    /* Darwin exposes relative waits only for a monotonic timeout. Keep the
+     * original deadline across spurious wakes and unrelated notifications. */
+    struct timespec now, left;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0 || now.tv_sec < 0) return EINVAL;
+    if (now.tv_sec > deadline->tv_sec ||
+        (now.tv_sec == deadline->tv_sec && now.tv_nsec >= deadline->tv_nsec)) return ETIMEDOUT;
+    left.tv_sec = deadline->tv_sec - now.tv_sec;
+    left.tv_nsec = deadline->tv_nsec - now.tv_nsec;
+    if (left.tv_nsec < 0) { --left.tv_sec; left.tv_nsec += 1000000000L; }
+    return pthread_cond_timedwait_relative_np(&w->wake, &w->mutex, &left);
+#else
+    return pthread_cond_timedwait(&w->wake, &w->mutex, deadline);
+#endif
+}
 static mu_host_authorization_t authorize(void *context, const mu_request_t *request)
 {
     mu_tui_worker_t *w = context;
@@ -155,7 +172,7 @@ static mu_host_authorization_t authorize(void *context, const mu_request_t *requ
     w->view.approval.data.action.action.arguments.data = w->view.approval_bytes + action->name.size;
     w->view.waiting = 1; w->responded = 0;
     while (!w->responded && !w->view.cancelled && !w->view.fault && rc == 0)
-        rc = pthread_cond_timedwait(&w->wake, &w->mutex, &deadline);
+        rc = wait_for_approval(w, &deadline);
     if (rc != 0 && rc != ETIMEDOUT) {
         w->view.fault = 1; w->view.error = "Authorization wait failed";
     }
@@ -231,14 +248,20 @@ static void *execute_shell(void *context)
 }
 static mu_tui_worker_t *start(mu_tui_worker_t *w, void *(*entry)(void *), const char **error)
 {
+#ifndef __APPLE__
     pthread_condattr_t attributes;
+#endif
     sigset_t mask, previous;
     int rc;
     if (pthread_mutex_init(&w->mutex, NULL) != 0) { free(w); return NULL; }
+#ifdef __APPLE__
+    rc = pthread_cond_init(&w->wake, NULL);
+#else
     if (pthread_condattr_init(&attributes) != 0) goto no_condition;
     rc = pthread_condattr_setclock(&attributes, CLOCK_MONOTONIC);
     if (rc == 0) rc = pthread_cond_init(&w->wake, &attributes);
     sync_ok(pthread_condattr_destroy(&attributes));
+#endif
     if (rc != 0) goto no_condition;
     /* Only the UI thread handles process interaction signals. It converts them
      * to mutex-protected cancellation; the worker never reads sig_atomic_t. */

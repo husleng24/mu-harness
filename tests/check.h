@@ -4,6 +4,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+/* Storage and tool fixtures intentionally exercise paths without symlinks. */
+#ifdef __APPLE__
+#define MU_TEST_TMP "/private/tmp"
+#else
+#define MU_TEST_TMP "/tmp"
+#endif
+
 /* Unlike assert, these checks also run in optimized/NDEBUG builds. */
 #define CHECK(condition) do { \
     if (!(condition)) { \

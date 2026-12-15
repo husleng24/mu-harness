@@ -6,6 +6,14 @@
 
 以下命令从仓库根目录执行。未安装时，将 `mu` 替换为对应构建目录下的可执行文件路径。参阅[全部构建选项](build.md#构建选项)和[模型支持矩阵](providers.md#6-linux-支持矩阵)。
 
+## 版本与升级
+
+- `mu --version` 在本地显示版本、来源和发行目标。源码版显示 `source`，两条更新命令都会给出按原参数重建的指引并返回 1。
+- `mu update --check` 向 GitHub 重新查询稳定版，绕过启动缓存，只下载并验证签名清单。结果为 `available`、`current`、`ahead` 或 `incompatible`，分别表示可用新版、同版、本地较新或缺少当前平台资产。查询成功返回 0。`unmanaged` 表示此副本不能直接替换。
+- `mu update` 只更新当前用户的受管发行版 `$HOME/.local/share/mu/bin/mu`。核对版本和路径后，在前台终端单独输入 `y` 确认。程序校验候选文件并原子替换，新启动的会话使用新版本。拒绝或切换前取消返回 130，参数错误返回 2，其他失败返回 1。若提示已经切换或结果不明，用绝对路径执行 `--version` 核对。
+
+[官方发行渠道](update-design.md)尚待首次签名发布。现有安装继续按原源码、构建选项和前缀维护。工作台自动检查的开关和缓存行为见[检查更新](workbench.md#检查更新)。
+
 ## 本地工具
 
 只验证本地工具时，使用下面的离线构建。运行后续 `mu run` 示例还需编入相应模型服务。
@@ -16,7 +24,7 @@ cmake --build build-tools -j2
 ctest --test-dir build-tools --output-on-failure
 ```
 
-提供 `read_file / write_file / edit_file / run_process` 和可选的 `find_paths / search_text`，通过既有工具接口与同一个 Host 调度。文件语义用 C 实现，底层复用 Linux 文件接口；进程管理复用 POSIX/Linux，编译、测试、Git 与 shell 使用现成程序。
+提供 `read_file / write_file / edit_file / run_process` 和可选的 `find_paths / search_text`，通过既有工具接口与同一个 Host 调度。文件语义用 C 实现，底层使用 Linux 或 macOS 文件接口，进程管理使用对应的平台接口，编译、测试、Git 与 shell 使用现成程序。
 
 文本 `mu run --allow-read` 默认只声明读取。加 `--allow-search` 授权列举路径、扫描工作区文件内容并发送匹配片段及路径。需要只读审阅时只开这两项。`--allow-write` 添加写入和精确编辑，`--allow-exec` 添加进程。两个开关均**需要逐次终端确认**。每次显示完整参数并要求新输入 `yes`，非交互默认拒绝。进程超时可通过 `--command-timeout-ms` 指定（默认 120000，1..3600000 ms，须同时开启 `--allow-exec`）。
 

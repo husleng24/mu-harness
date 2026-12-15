@@ -4,7 +4,7 @@
 #include "mu_workspace_id.h"
 
 /** @file local_tools.h
- * @brief Linux file and foreground-process tools using the common Host contract.
+ * @brief Linux and macOS file and foreground-process tools using the common Host contract.
  */
 #define MU_LOCAL_OUTPUT_CAP 32768u /**< Maximum encoded observation bytes per action. */
 #define MU_LOCAL_FILE_CAP 262144u /**< Maximum existing/resulting text-file bytes for mutation. */
@@ -96,7 +96,8 @@ mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scop
  * unchanged. No-op changes do not replace the inode.
  *
  * A complete same-directory temporary file is synchronized before replacement.
- * Creation uses Linux renameat2(RENAME_NOREPLACE); unsupported filesystems fail,
+ * Creation uses Linux renameat2(RENAME_NOREPLACE) or macOS
+ * renameatx_np(RENAME_EXCL). Unsupported filesystems fail,
  * without a weaker fallback. Existing-target identity/timestamps are rechecked
  * before rename. Callers must serialize uncooperative writers: this is NOT an
  * atomic compare-and-swap and does not protect the final check/rename interval.
@@ -116,16 +117,16 @@ mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scop
  * a relative directory under the workspace, at most 1023 bytes. No implicit
  * shell, terminal input or background services. Programs without a slash are
  * searched only in /usr/bin then /bin. The environment is exactly PATH=/usr/bin:/bin,
- * LANG=C and LC_ALL=C; Linux close_range(2) closes other inherited descriptors
- * before exec. It requires Linux 5.9+ and syscall permission; unsupported/blocked
- * close_range fails without executing the program, not a descriptor-leaking fallback. This
+ * LANG=C and LC_ALL=C. Linux uses close_range(2) before exec (Linux 5.9+ and
+ * syscall permission required). macOS uses posix_spawn with a descriptor
+ * allowlist. Unsupported launch mechanisms fail before running the program. This
  * prevents default environment/descriptor inheritance, NOT same-UID access to
  * other files, processes, credentials or the network; execution is NOT sandboxed.
  *
- * Process JSON reports started (a child was forked, NOT proof of exec), launch_errno
+ * Process JSON reports started (a child was created, NOT proof of exec), launch_errno
  * when reported by the launcher, exit_code (direct child, null if unavailable), signal, timed_out,
  * cancelled, output_incomplete, stdout_truncated, stderr_truncated, stdout, stderr,
- * error and encoding="escaped-bytes". Before fork, cwd_unavailable reports a
+ * error and encoding="escaped-bytes". Before launch, cwd_unavailable reports a
  * missing, invalid or inaccessible directory during lookup. Setup failures
  * such as pipe exhaustion remain process_setup. No other directory is tried.
  * An error ending in "_close" records a
@@ -148,7 +149,8 @@ mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scop
  * file writes or descendant count; separate OS isolation is the caller's policy.
  * No callbacks retain request views, retry actions or change authorization. Output
  * borrows follow mu_tool_output_t. Failed close retains the configuration and
- * instance for explicit cleanup, never further execution. Linux procfs is required.
+ * instance for explicit cleanup, never further execution. File access requires
+ * procfs on Linux or volume-relative file ID lookup via /.vol on macOS.
  * @param[in] configuration Borrowed configuration, including workspace; NULL is rejected by open.
  * @return Descriptor with required callbacks; invalid configuration fails in open.
  */

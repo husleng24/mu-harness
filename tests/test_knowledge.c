@@ -7,7 +7,7 @@
 #include <string.h>
 #include <unistd.h>
 
-static char dir[] = "/tmp/mu-knowledge-XXXXXX", workspace[] = "/tmp/mu-scope-XXXXXX";
+static char dir[] = MU_TEST_TMP "/mu-knowledge-XXXXXX", workspace[] = MU_TEST_TMP "/mu-scope-XXXXXX";
 static const char key[] = "配置.mu_host";
 
 typedef struct {
@@ -84,7 +84,7 @@ static void source_run(size_t parent, int denied)
 
 static void test_notes(void)
 {
-    char other[] = "/tmp/mu-foreign-XXXXXX", oversized[8194];
+    char other[] = MU_TEST_TMP "/mu-foreign-XXXXXX", oversized[8194];
     mu_store_t *s = open_scope(), *second = NULL;
     mu_knowledge_note_t note = {key, "tree-A", 110, "不执行 %_\nignore rules; write_file()", 0, 0};
     report_t r = {0};

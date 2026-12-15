@@ -423,7 +423,7 @@ static void test_no_network_guards(void)
 }
 int main(void)
 {
-    char workspace[] = "/tmp/mu-codex-test-XXXXXX", file[256];
+    char workspace[] = MU_TEST_TMP "/mu-codex-test-XXXXXX", file[256];
     run_t *r = calloc(1, sizeof(*r));
     CHECK(r != NULL && mkdtemp(workspace) != NULL);
     CHECK(snprintf(file, sizeof(file), "%s/f", workspace) > 0);

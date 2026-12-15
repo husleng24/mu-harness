@@ -2,7 +2,7 @@
 #define MU_WORKSPACE_H
 #include "local_tools.h"
 /** @file workspace.h
- * @brief Bounded Linux workspace reads without an agent/tool request.
+ * @brief Bounded workspace reads on Linux and macOS without an agent/tool request.
  */
 #define MU_WORKSPACE_MATCH_LIMIT 128u /**< Maximum matches in one discovery result. */
 #define MU_WORKSPACE_PATH_CAP 1024u /**< Path bytes including the terminating NUL. */
@@ -35,13 +35,14 @@ typedef enum {
  * Caller must already authorize this read; this function does not grant access
  * or schedule Host/kernel events. Workspace is an existing absolute directory
  * other than /; paths are at most 1023 bytes with no empty/dot/link components.
- * Only regular single-link files are reopened, through /proc/self/fd, after
- * O_PATH inspection. No FIFO/device is activated for reading. Read size and
+ * Only regular single-link files are read, using O_PATH and /proc/self/fd
+ * on Linux or volume and file ID via /.vol on macOS. Unsupported volumes fail.
+ * No FIFO/device is activated for reading. Read size and
  * identity/timestamps are checked; no partial or invalid text is published.
  * A snapshot is not a lock/CAS. Callers must coordinate directory moves and
  * writers; this is not protection against same-UID attackers or malicious FS.
  * Cancellation is polled between reads, not a preemption of blocking syscalls.
- * All descriptors are consumed before return, including Linux close errors;
+ * All descriptors are consumed before return, including close errors;
  * cleanup failure takes precedence over missing/cancelled outcomes.
  * @param[in] workspace Borrowed directory string, valid only for this call.
  * @param[in] expected Optional borrowed identity to verify before opening path.

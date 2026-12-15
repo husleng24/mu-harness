@@ -4,18 +4,26 @@
 #include <stdint.h>
 #include <string.h>
 #include <wctype.h>
+#ifdef __APPLE__
+#include <CoreFoundation/CFCharacterSet.h>
+#endif
 
 /* Width zero alone also admits bidi controls and format characters. Only
  * accept zero-width marks recognized by the locale, excluding joiners,
  * invisible marks and presentation selectors that can change cell width. */
 static int mark(wchar_t ch)
 {
-    wctype_t combining;
     if (ch < 0x0300 || wcwidth(ch) != 0 || ch == 0x034f || ch == 0x20e3 ||
         (ch >= 0x17b4 && ch <= 0x17b5) || (ch >= 0x180b && ch <= 0x180f) ||
         (ch >= 0xfe00 && ch <= 0xfe0f) || (ch >= 0xe0100 && ch <= 0xe01ef)) return 0;
-    combining = wctype("combining");
+#ifdef __APPLE__
+    /* Darwin's UTF-8 locale does not define the combining character class. */
+    return CFCharacterSetIsLongCharacterMember(CFCharacterSetGetPredefined(kCFCharacterSetNonBase),
+                                               (UTF32Char)ch);
+#else
+    wctype_t combining = wctype("combining");
     return combining && iswctype((wint_t)ch, combining);
+#endif
 }
 static int supported(wchar_t ch, wchar_t previous)
 {
