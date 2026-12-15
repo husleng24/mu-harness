@@ -467,18 +467,20 @@ static uint32_t advance_prefix(const char *pattern, const uint32_t *prefix, uint
 static const char *edit_text(const mutation_t *m, const char *old, size_t old_size,
                              void *scratch, size_t *new_size, const mu_cancel_t *cancel)
 {
+    enum { DIRECT_BYTES = 64 };
     const char *pattern = m->old_text;
     size_t length = strlen(pattern), replacement = strlen(m->new_text), i, start, position = old_size;
     size_t head = length;
     int compared = 0;
     char *next = scratch;
     if (length > old_size) return "no_match";
-    /* Short edits and isolated matches need no table. Bound the repeated
-     * comparison to 64 bytes, switching at the second matching prefix. */
-    if (length > 64 && length <= MU_LOCAL_FILE_CAP / sizeof(uint32_t)) head = 64;
+    /* Short edits and isolated matches need no table. The parser rejects
+     * empty patterns, so both ends of the direct comparison are in range. */
+    if (length > DIRECT_BYTES && length <= MU_LOCAL_FILE_CAP / sizeof(uint32_t)) head = DIRECT_BYTES;
     for (start = 0; start <= old_size - length; ++start) {
         if (stopped(cancel)) return "cancelled";
-        if (old[start] != pattern[0] || memcmp(old + start, pattern, head)) continue;
+        if (old[start] != pattern[0] || old[start + head - 1] != pattern[head - 1]) continue;
+        if (memcmp(old + start, pattern, head)) continue;
         if (head < length) {
             if (compared) break;
             compared = 1;
@@ -488,8 +490,9 @@ static const char *edit_text(const mutation_t *m, const char *old, size_t old_si
         position = start;
     }
     if (start <= old_size - length) {
-        /* The unfilled malloc buffer holds the failure table until the last
-         * comparison. Resume at the untested start, even if it overlaps a hit. */
+        /* A second matching prefix justifies building the KMP failure table.
+         * Use the unfilled malloc buffer. Resume at the untested start, even
+         * if it overlaps a hit. */
         uint32_t *prefix = scratch, matched = 0;
         prefix[0] = 0;
         for (i = 1; i < length; ++i) {
