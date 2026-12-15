@@ -272,7 +272,9 @@ static void user_shell(const char *workspace)
     CHECK(yyjson_get_sint(yyjson_obj_get(value, "exit_code")) == 7 && !mu_shell_close(owner));
     mu_json_close(&json);
     CHECK(snprintf(path, sizeof(path), "%s/shell-ready", workspace) > 0);
-    CHECK(!mu_shell_run(&config, "touch shell-ready; exec sleep 10", &stop, &owner, &report));
+    /* An external touch can be adopted by this test's subreaper if the
+     * shell is cancelled before it reaps the child. Publish in the shell. */
+    CHECK(!mu_shell_run(&config, ": > shell-ready; exec sleep 10", &stop, &owner, &report));
     CHECK(mu_json_read(&json, report.data, report.size, MU_LOCAL_OUTPUT_CAP));
     CHECK(yyjson_is_true(yyjson_obj_get(yyjson_doc_get_root(json.doc), "cancelled")));
     CHECK(!unlink(path) && !mu_shell_close(owner));
@@ -285,7 +287,8 @@ static void user_shell(const char *workspace)
     fail_wait = 1;
     CHECK(mu_shell_run(&config, "true", &none, &owner, &report) && !report.size && owner && mu_shell_close(owner));
     fail_wait = 0;
-    CHECK(!mu_shell_close(owner) && waitpid(-1, &status, WNOHANG) == -1 && errno == ECHILD);
+    CHECK(!mu_shell_close(owner));
+    CHECK(waitpid(-1, &status, WNOHANG) == -1 && errno == ECHILD);
 }
 int main(int argc, char **argv)
 {
