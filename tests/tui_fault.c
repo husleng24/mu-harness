@@ -24,6 +24,14 @@ mu_tui_input_t __wrap_mu_terminal_read(mu_terminal_t *terminal)
     if (key.kind == MU_KEY_PASTE_END) CHECK(frames <= 1);
     return key;
 }
+void __real_mu_tui_worker_snapshot(mu_tui_worker_t *worker, mu_tui_snapshot_t *out);
+void __wrap_mu_tui_worker_snapshot(mu_tui_worker_t *worker, mu_tui_snapshot_t *out)
+{
+    static size_t completed;
+    __real_mu_tui_worker_snapshot(worker, out);
+    CHECK(!out->run_id || out->run_id != completed);
+    if (out->done) completed = out->run_id;
+}
 
 /* Link-time faults only in this test frontend; no production fault switches. */
 ssize_t __real_write(int fd, const void *bytes, size_t size);
