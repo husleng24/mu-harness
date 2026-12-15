@@ -30,7 +30,11 @@ class Live(BaseAgent):
         return os.environ['BENCH_CLIENT']
 
     def version(self):
-        return {'pi': '1.10.0', 'minimal': '1', 'mu': '27c4ad7'}.get(self.name(), '1')
+        return {'pi': '1.10.0', 'codex': '0.177.4', 'minimal': '1', 'mu': '27c4ad7', 'mu-original': '09759eb',
+                'mu-current': 'db2cbc0', 'mu-guided': 'db2cbc0-progress',
+                'mu-read-control': 'db2cbc0', 'mu-read-path': 'db2cbc0-read-path',
+                'mu-read-range': 'db2cbc0-read-range', 'mu-files': 'db2cbc0-files',
+                'mu-path': 'db2cbc0-path', 'mu-feedback': 'db2cbc0-feedback'}.get(self.name(), '1')
 
     async def setup(self, environment):
         task, = Path('tasks').glob('*/task.toml')
@@ -51,8 +55,8 @@ class Live(BaseAgent):
             self.command.extend(['/tmp/mu-worker', '--isolated-harbor', 'deepseek-flash', *mode])
         else:
             await docker('cp', 'build/runtime', self.container + ':/tmp/bench')
-            if self.name() == 'pi':
-                await docker('cp', 'build/pi', self.container + ':/tmp/bench/pi')
+            if self.name() in ('pi', 'codex'):
+                await docker('cp', 'build/' + self.name(), self.container + ':/tmp/bench/' + self.name())
             self.command.extend(['env', 'LD_LIBRARY_PATH=/tmp/bench', '/tmp/bench/node',
                                  '/tmp/bench/client.mjs', self.name()])
 
