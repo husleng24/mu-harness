@@ -1,9 +1,29 @@
 #define _POSIX_C_SOURCE 200809L
+#include "tui/terminal.h"
+#include "check.h"
 #include <errno.h>
 #include <stdlib.h>
 #include <signal.h>
 #include <string.h>
 #include <unistd.h>
+
+/* This fixture pastes into a quiescent session. Count projections, since
+ * identical frames can be expensive even when the terminal sends no bytes. */
+static size_t frames;
+int __real_mu_tui_page_build(mu_tui_page_t *page, const mu_tui_view_t *view);
+int __wrap_mu_tui_page_build(mu_tui_page_t *page, const mu_tui_view_t *view)
+{
+    ++frames;
+    return __real_mu_tui_page_build(page, view);
+}
+mu_tui_input_t __real_mu_terminal_read(mu_terminal_t *terminal);
+mu_tui_input_t __wrap_mu_terminal_read(mu_terminal_t *terminal)
+{
+    mu_tui_input_t key = __real_mu_terminal_read(terminal);
+    if (key.kind == MU_KEY_PASTE_BEGIN) frames = 0;
+    if (key.kind == MU_KEY_PASTE_END) CHECK(frames <= 1);
+    return key;
+}
 
 /* Link-time faults only in this test frontend; no production fault switches. */
 ssize_t __real_write(int fd, const void *bytes, size_t size);

@@ -348,6 +348,12 @@ def terminal_boundaries(workspace):
         terminal.send(b"read value\r")
         terminal.wait(b"REAL_RESULT_9")
         terminal.wait(b"COMPLETED")
+        mark = len(terminal.data)
+        terminal.send(b"\x1b[200~read value\x1b[201~")
+        terminal.wait(b"press Enter separately to submit", mark)
+        assert b"RUNNING" not in terminal.data[mark:]
+        terminal.send(b"\r")
+        terminal.wait(b"COMPLETED   Run 2", mark)
         terminal.send(b"\x04")
         terminal.finish()
     finally:
