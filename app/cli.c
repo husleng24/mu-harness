@@ -65,7 +65,9 @@ static mu_posix_result_t usage(void)
                "--allow-search permits listing paths, scanning file contents and sending matches. Requires --allow-read.\n"
                "--activity lists operation IDs, observed change paths and command exits on stderr after the task.\n"
                "Omitted --provider selects codex; unavailable providers fail without fallback.\n"
-               "--requests is required and shared by main/summary tasks; no retries. Memory is volatile by default; window, summary and adaptive require trigger > keep >= 0. Decision requires keep >= 1 only and enables read_evidence.\n"
+               "--requests is required and shared by main/summary tasks. No retries. Memory is volatile by default.\n"
+               "Default memory is decision with 2 recent groups and read_evidence. Set --memory-keep-groups N (N >= 1) without a trigger.\n"
+               "Use --memory keep for full history. Window, summary and adaptive require trigger > keep >= 0.\n"
                "Adaptive requires keep >= 1 and authorizes same-model summaries only when the full progress text exceeds 8192 bytes.\n"
 #ifdef MU_WITH_STORE
                "--store saves public task/tool text; --handoff sends selected history to the configured model in a new run.\n"

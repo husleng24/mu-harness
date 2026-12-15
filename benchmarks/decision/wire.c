@@ -113,11 +113,11 @@ static mu_http_result_t post(void *context, const char *body, const mu_cancel_t 
     return MU_HTTP_OK;
 }
 
-static void run(const char *root, const char *name, mu_memory_mode_t mode, size_t target, size_t noise, char code)
+static void run(const char *root, const char *name, mu_memory_options_t memory, size_t target, size_t noise, char code)
 {
     meter_t m = {0};
     mu_local_decision_t local;
-    mu_memory_options_t memory = {mode, mode == MU_MEMORY_DECISION ? 0u : 2u, 1};
+    mu_memory_mode_t mode = memory.mode;
     mu_codex_config_t a = {"fixture", mu_task_policy(&memory), &m, post, NULL, NULL};
     mu_codex_config_t b = {"fixture", mu_session_summary_instructions(), &m, post, NULL, NULL};
     mu_model_adapter_t model = mu_codex_model(&a), summary = mu_codex_model(&b);
@@ -159,9 +159,15 @@ static void run(const char *root, const char *name, mu_memory_mode_t mode, size_
 int main(void)
 {
     char root[] = "/tmp/mu-wire-XXXXXX", path[128], data[2048];
+    char *args[] = {"--model", "fixture", "--workspace", root, "--allow-read", "--requests", "14", "--", "read"};
+    mu_run_options_t defaults;
     const size_t sizes[] = {64, 192, 193, sizeof(data)};
     int i, j;
     CHECK(mkdtemp(root));
+    /* Pin the original one-group control and measure the CLI default separately. */
+    CHECK(mu_task_options_parse((int)(sizeof(args) / sizeof(*args)), args, &defaults));
+    CHECK(defaults.memory.mode == MU_MEMORY_DECISION && !defaults.memory.trigger_groups &&
+          defaults.memory.keep_groups == 2 && !strcmp(defaults.mode, "decision"));
     for (i = 0; i < 16; ++i) {
         size_t target = sizes[i % 4], noise = i & 4 ? sizeof(data) : 64;
         char code = i & 8 ? '7' : '2';
@@ -174,11 +180,12 @@ int main(void)
             fd = open(path, O_CREAT | O_EXCL | O_WRONLY, 0600);
             CHECK(fd >= 0 && write(fd, data, length) == (ssize_t)length && !close(fd));
         }
-        run(root, "keep", MU_MEMORY_KEEP, target, noise, code);
-        run(root, "window", MU_MEMORY_WINDOW, target, noise, code);
-        run(root, "summary", MU_MEMORY_SUMMARY, target, noise, code);
-        run(root, "adaptive", MU_MEMORY_ADAPTIVE, target, noise, code);
-        run(root, "decision", MU_MEMORY_DECISION, target, noise, code);
+        run(root, "keep", (mu_memory_options_t){MU_MEMORY_KEEP, 0, 0}, target, noise, code);
+        run(root, "window", (mu_memory_options_t){MU_MEMORY_WINDOW, 2, 1}, target, noise, code);
+        run(root, "summary", (mu_memory_options_t){MU_MEMORY_SUMMARY, 2, 1}, target, noise, code);
+        run(root, "adaptive", (mu_memory_options_t){MU_MEMORY_ADAPTIVE, 2, 1}, target, noise, code);
+        run(root, "decision", (mu_memory_options_t){MU_MEMORY_DECISION, 0, 1}, target, noise, code);
+        run(root, "decision_default", defaults.memory, target, noise, code);
         for (j = 0; j < FILES; ++j) {
             CHECK(snprintf(path, sizeof(path), "%s/f%d", root, j) > 0 && !unlink(path));
         }

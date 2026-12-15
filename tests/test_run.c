@@ -13,7 +13,7 @@
 
 /* Replace only credential/provider assembly. The real CLI, Host, local tools,
  * context loader and approval policy remain in use. No HTTP library is linked. */
-struct mu_provider { int rules, actions, interrupt, opened, closed, prepares, commits, discards; };
+struct mu_provider { int rules, actions, interrupt, opened, closed, prepares, commits, discards, keep; };
 static struct mu_provider fixture;
 enum { ACTIONS = 5 };
 static volatile sig_atomic_t cancel_flag;
@@ -45,12 +45,13 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
     };
     const mu_context_t *context = input->context;
     struct mu_provider *f = state; size_t i, observed = 0;
-    const char *expected[6] = {"read_file"};
+    const char *expected[7] = {"read_file"};
     size_t count = 1;
     (void)cancel;
     if (f->actions & 1) { expected[count++] = "write_file"; expected[count++] = "edit_file"; }
     if (f->actions & 2) expected[count++] = "run_process";
     if (f->actions & 4) { expected[count++] = "find_paths"; expected[count++] = "search_text"; }
+    if (!f->keep) expected[count++] = "read_evidence";
     CHECK(tool_count == count);
     for (i = 0; i < count; ++i)
         CHECK(tools[i].name.size == strlen(expected[i]) && !memcmp(tools[i].name.data, expected[i], tools[i].name.size));
@@ -100,6 +101,7 @@ static int model_close(void *state) { ((struct mu_provider *)state)->closed = 1;
 mu_provider_t *mu_provider_open(const mu_provider_options_t *options, mu_model_adapter_t *adapter, const char **error)
 {
     CHECK(strcmp(options->model, "fixture-model") == 0 && options->requests == 2);
+    CHECK((strstr(options->instructions, "mu_decision") != NULL) == !fixture.keep);
     CHECK(strstr(options->instructions, "RULE_MARKER") == NULL && strstr(options->instructions, "user-level project guidance") != NULL);
     *adapter = (mu_model_adapter_t){&fixture, ACTIONS, 4096, model_open, prepare, commit, discard, model_close};
     *error = NULL; return &fixture;
@@ -138,6 +140,13 @@ int main(void)
     CHECK(dup2(empty, STDIN_FILENO) >= 0 && close(empty) == 0);
     CHECK(dup2(fileno(capture), STDOUT_FILENO) >= 0 && dup2(fileno(capture), STDERR_FILENO) >= 0);
     CHECK(run(workspace, 0, 0, 0) == 0 && fixture.prepares == 1 && fixture.commits == 1);
+    {
+        char *keep[] = {"--model", "fixture-model", "--workspace", workspace, "--allow-read",
+            "--requests", "2", "--memory", "keep", "--", "task"};
+        fixture = (struct mu_provider){.keep = 1};
+        CHECK(!mu_run_command((int)(sizeof(keep) / sizeof(*keep)), keep, &cancel_flag));
+        CHECK(fixture.prepares == 1 && fixture.commits == 1);
+    }
     fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
     CHECK(fd >= 0 && write(fd, rules, sizeof(rules) - 1) == (ssize_t)(sizeof(rules) - 1) && close(fd) == 0);
     CHECK(run(workspace, 1, 0, 0) == 0 && fixture.prepares == 1);
@@ -165,6 +174,7 @@ int main(void)
     CHECK(fseek(capture, 0, SEEK_SET) == 0); size = fread(output, 1, sizeof(output) - 1, capture);
     CHECK(!ferror(capture) && feof(capture)); output[size] = 0;
     CHECK(strstr(output, "workspace_rules=loaded source=workspace-root/AGENTS.md") != NULL && strstr(output, "workspace_rules=absent") != NULL);
+    CHECK(strstr(output, "memory=decision generation=0") && strstr(output, "memory=keep generation=0"));
     CHECK(strstr(output, "RULE_MARKER") == NULL && strstr(output, "not approved") == NULL);
     CHECK(strstr(output, "activity turn=0 proposed model=1 action=1 tool=write_file"));
     CHECK(strstr(output, "activity turn=0 observed request=2 model=1 action=1 status=denied"));

@@ -29,14 +29,16 @@ mu_task_options_t mu_task_options_defaults(void)
 static int select_memory(mu_run_options_t *run, int keep_set)
 {
     mu_memory_options_t *m = &run->memory;
-    if (!run->mode) run->mode = "keep";
+    if (!run->mode) run->mode = "decision";
     if (!strcmp(run->mode, "keep")) return !keep_set && !m->trigger_groups;
-    if (!keep_set) return 0;
     if (!strcmp(run->mode, "decision")) {
         m->mode = MU_MEMORY_DECISION;
+        /* Preserve two recent steps of a tool chain before the first rebuild.
+         * An explicit zero remains invalid, even when --memory is omitted. */
+        if (!keep_set) m->keep_groups = 2;
         return m->keep_groups && !m->trigger_groups;
     }
-    if (m->trigger_groups <= m->keep_groups) return 0;
+    if (!keep_set || m->trigger_groups <= m->keep_groups) return 0;
     if (!strcmp(run->mode, "window")) m->mode = MU_MEMORY_WINDOW;
     else if (!strcmp(run->mode, "summary")) m->mode = MU_MEMORY_SUMMARY;
     else if (!strcmp(run->mode, "adaptive") && m->keep_groups) m->mode = MU_MEMORY_ADAPTIVE;
