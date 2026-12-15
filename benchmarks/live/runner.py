@@ -46,12 +46,13 @@ STUDIES = {'command': ('mu', 'mu-bash'), 'capture': ('mu-2k', 'mu-16k', 'mu-64k'
            'path': ('mu-current', 'mu-path', 'mu-feedback'),
            'reading': ('mu-read-control', 'mu-read-path', 'mu-read-range', 'mu-files'),
            'parity': ('mu-read-control', 'mu-path', 'mu-files') + REFERENCE_ARMS['parity'],
+           'compressor': ('mu-current', 'mu-check'),
            'output': ('mu-output-16384', 'mu-output-32768'),
            'search': ('mu-search-off', 'mu-search-on'),
            'position': ('mu-head-2048', 'mu-head-0', 'mu-head-1024'),
            'prompt': ('mu', 'mu-short'), 'budget': ('mu-20', 'mu-40'), 'memory': ('mu-keep', 'mu-adaptive')}
-WRITE_CLIENTS = frozenset(PROGRESS_PAIR + STUDIES['path'] + STUDIES['reading'])
-MEASURED_STUDIES = ('output', 'position', 'search', 'progress', 'path', 'reading', 'parity')
+WRITE_CLIENTS = frozenset(PROGRESS_PAIR + STUDIES['path'] + STUDIES['reading'] + STUDIES['compressor'])
+MEASURED_STUDIES = ('output', 'position', 'search', 'progress', 'path', 'reading', 'parity', 'compressor')
 MEASURED_CLIENTS = {client for study in MEASURED_STUDIES for client in STUDIES[study]}
 TOOLS = {'read_file', 'edit_file', 'write_file', 'run_process', 'find_paths', 'search_text',
          'bash', 'read', 'edit', 'write'}
@@ -127,6 +128,8 @@ def worker_command(client):
 
 
 def tasks_for(stage):
+    if stage == 'compressor':
+        return {'write-compressor': HOLDOUT['write-compressor']}
     return HOLDOUT if stage == 'parity' else TASKS
 
 

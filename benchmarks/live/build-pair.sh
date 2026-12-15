@@ -10,10 +10,11 @@ tar -cf - CMakeLists.txt adapters app examples include mukernel tests third_part
   benchmarks/harbor/{build-worker.sh,worker.c} benchmarks/live/*.patch | tar -x -C "$scratch"
 cd "$scratch"
 case "$1" in
-  reading|extra|parity)
+  reading|extra|parity|compressor)
     variants=(mu-read-path mu-read-range mu-files)
     if [ "$1" = parity ]; then variants=(mu-path mu-files); fi
     if [ "$1" = extra ]; then variants=(mu-extra mu-argv mu-check); fi
+    if [ "$1" = compressor ]; then variants=(mu-check); fi
     for variant in "${variants[@]}"; do
       python3 -B "$root/benchmarks/live/tool_hints.py" "$variant" \
         < "$root/adapters/tools/local_tools.c" > adapters/tools/local_tools.c

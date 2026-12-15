@@ -2014,3 +2014,14 @@ python3 -B benchmarks/live/tool_hints.py "$client" < adapters/tools/local_tools.
 - 本机在 `benchmarks/live` 运行 `python3 -B -m unittest discover` 通过 77 项，`node --check client.mjs` 通过。对 `build-pair.sh`、`build-clients.sh`、`verify.sh` 分别运行 `bash -n` 通过。根目录执行 `bash benchmarks/live/verify.sh`，从压缩的脱敏事件重建 13 张正式成绩表和 4 张清单，逐字节相同。[最终表](../benchmarks/live/parity.csv) SHA-256 为 `30671b15f15a9d3273b7eec76635cc48b1ca092feb2d9c3bd7bab6ac083fed05`。另用合成补齐记录检查缺失、重复和错误来源的拒绝路径，用真实数据核对逐组费用和逐题差异。
 
 有最终表时，调度入口拒绝再次启动。复核只需运行离线命令，回退时保留已用额度与原始证据，不重新触发旧作业。两项参数候选都未通过新题复验。生产工具、授权、Host、内核、CLI 默认值和常驻工作流保持原样。官方 Codex CLI 这组使用 DeepSeek，不能替代 μ 自身 Codex 适配器的真实回归。本轮未为该适配器及非编码任务调用额外付费模型。
+
+## 54. 压缩器单题验收
+
+2026-12-15，按[单题计划](optimization-plan.md#18-压缩器单题对照)只登记 `compressor`。原调度不认识这项实验，原测试也明确排除了 `mu-check`。先复现三项失败，再检查该候选只进入本题，`mu-argv` 和 `mu-extra` 仍限离线。两版沿用原工具、授权、执行和预算。单题表要求六个不同的预定位置，拒绝缺项、重复、校验和变化及额外批次。即使模拟结果为 0/3 对 3/3，也不输出跨题筛选建议。
+
+- 在 `benchmarks/live` 运行 `python3 -B -m unittest test_compressor test_reading.Reading.test_only_intended_field_descriptions_change test_runner.TestMeter.test_timeout_and_transport_do_not_retry_or_record_exceptions test_runner.TestMeter.test_unmetered_or_over_limit_response_pauses_measured_shard`。五项通过。另用合成传输逐个验证两版第 21 个请求均未到达发送端。
+- 临时导出 `db2cbc0` 和评测脚本，用 `bash benchmarks/harbor/build-worker.sh` 和 `build-pair.sh compressor` 的编译部分重建两版。两份二进制分别与第 52 节本机版本逐字节一致。本机无 Docker，在临时目录用真实 Chat worker、模拟响应重放第 52 节的比较用例。删除唯一说明后，交互报文、动作反馈及终态一致。
+- 本地另用本题的原始解压器和 4,868 字节原文构造四个对照。用 pytest 8.4.1 与 pytest-json-ctrf 0.3.5 运行原评分脚本，只将 `/app/` 改指临时目录。文件缺失时三项全失败，末字节不同只错内容，正确但 2,501 字节只错大小，正确且 2,500 字节全过。两版各自从真实进程结果作出三项判定，八次均与评分相符。文件存在的三个样本直接打印解压内容都只看到相同前缀。模拟决策器选用的检查命令、本地样例及其构造方法均未进入云端试次。
+- [一次性工作流](https://github.com/husleng24/mu-harness/actions/runs/49513801962)通过 actionlint 1.7.12。云端执行相同五项测试、`bash benchmarks/harbor/build-worker.sh`、`bash benchmarks/live/build-pair.sh compressor` 和 `STAGE=compressor /usr/bin/python3 -B benchmarks/live/preflight.py`。两版在新容器里仅查工作目录，评分器均给出预期的三项失败。预检前后核对程序摘要，当前 μ 与第 53 节云端程序相同。清单 SHA-256 为 `58ab5c03dbf7b262f2130e6799dbc875cddc192d615e7bc44692f80ece6ae4cd`。
+- [实测记录](../benchmarks/live/experiments.md#23-压缩器单题对照)给出 6/6 个完整评分，共 63 次请求。核对作业启动顺序、日志、上传包摘要及逐次用量，六组分项结果均与总分一致。提取器在一次性工作流中，只读取官方 CTRF 报告中的三个指定状态。离线校验还检查重复、缺失和分项与评分矛盾的样本。
+- 完成后再次运行上述五项测试、`bash -n benchmarks/live/build-pair.sh`、`bash -n benchmarks/live/verify.sh` 和 `bash benchmarks/live/verify.sh`。离线从已有数据重建 14 张成绩表和 4 张中断清单，均逐字节一致。单题表 SHA-256 为 `d4a72cb1f8f1b1499e306624456428e58f20ab00c3e067844799988731092531`。表已封存，真实调度拒绝再次启动。保留证据和单题配置即可复核，生产构建始终未启用候选。没有复跑其他题或更改常驻工作流。

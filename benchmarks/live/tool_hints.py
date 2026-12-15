@@ -13,11 +13,11 @@ HINTS = {
     'mu-read-range': {'read_file': RANGE},
     'mu-files': {'read_file': {'path': PATH, **RANGE}, 'write_file': {'path': PATH},
                  'edit_file': {'path': PATH, 'old_text': 'Copy an exact, unique substring including whitespace.'}},
+    'mu-check': {'run_process': {
+        'argv': 'For checks, test the requested result directly. Report mismatches briefly and exit nonzero.'}},
     # Offline probes only. Always build from the unmodified control.
     'mu-argv': {'run_process': {
         'argv': 'Comma-separated JSON strings. Escape double quotes, backslashes and newlines.'}},
-    'mu-check': {'run_process': {
-        'argv': 'For checks, test the requested result directly. Report mismatches briefly and exit nonzero.'}},
     'mu-extra': {
         'run_process': {'cwd': "Use '.' for the workspace root or a relative directory like src.",
                         'argv': 'Pass separate strings, e.g. ["ls","-l"]. For shell syntax use ["bash","-c","..."].'},

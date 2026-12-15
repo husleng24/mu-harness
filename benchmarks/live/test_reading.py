@@ -29,7 +29,7 @@ class Reading(unittest.TestCase):
                 tool_hints.render(candidate, client)
         self.assertNotIn('mu-extra', runner.MEASURED_CLIENTS)
         self.assertNotIn('mu-argv', runner.MEASURED_CLIENTS)
-        self.assertNotIn('mu-check', runner.MEASURED_CLIENTS)
+        self.assertEqual([s for s, arms in runner.STUDIES.items() if 'mu-check' in arms], ['compressor'])
 
     def test_same_turn_is_not_recovery(self):
         same = [(1, 'absolute_path', 'invalid'), (1, 'other', 'ok')]

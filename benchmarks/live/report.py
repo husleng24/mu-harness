@@ -657,7 +657,8 @@ def main():
         seconds = sorted(r['seconds'] for r in group)
         print(client, sums, Counter(r['stop_cause'] for r in group), 'complete_but_failed', false_finish,
               'median_seconds', median(seconds), 'p95_seconds', seconds[(95 * len(seconds) - 1) // 100])
-        if args.study and client != arms[0] and client not in REFERENCE_ARMS.get(args.study, ()):
+        if (args.study and len(tasks_for(args.study)) > 1 and client != arms[0]
+                and client not in REFERENCE_ARMS.get(args.study, ())):
             print(client, 'vs', arms[0], screen(control, group))
 
 

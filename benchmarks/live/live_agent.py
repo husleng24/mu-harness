@@ -31,7 +31,7 @@ class Live(BaseAgent):
 
     def version(self):
         return {'pi': '1.10.0', 'codex': '0.177.4', 'minimal': '1', 'mu': '27c4ad7', 'mu-original': '09759eb',
-                'mu-current': 'db2cbc0', 'mu-guided': 'db2cbc0-progress',
+                'mu-current': 'db2cbc0', 'mu-guided': 'db2cbc0-progress', 'mu-check': 'db2cbc0-check',
                 'mu-read-control': 'db2cbc0', 'mu-read-path': 'db2cbc0-read-path',
                 'mu-read-range': 'db2cbc0-read-range', 'mu-files': 'db2cbc0-files',
                 'mu-path': 'db2cbc0-path', 'mu-feedback': 'db2cbc0-feedback'}.get(self.name(), '1')

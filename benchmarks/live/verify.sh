@@ -27,6 +27,23 @@ report --study path 49280690771.jsonl
 report --study reading 49297257654.jsonl
 report --study parity --inventory 49455086940.jsonl
 report --study parity 49455086940.jsonl 49476191060.jsonl
+report --study compressor 49513801962.jsonl
+# Keep the verifier's three booleans separate from the runner's original events.
+python3 -B - "$src/evidence/49513801962-checks.jsonl" <<'PY'
+import json, sys
+from pathlib import Path
+trials = Path('49513801962.jsonl').read_text().splitlines()
+receipts = Path(sys.argv[1]).read_text().splitlines()
+if len(trials) != len(receipts):
+    raise SystemExit('Incomplete compressor verifier evidence')
+for trial, receipt in zip(map(json.loads, trials), map(json.loads, receipts)):
+    checks = receipt.pop('checks')
+    if (receipt != dict(client=trial['client'], sample=trial['sample'])
+            or set(checks) != {'exists', 'matches', 'size_ok'}
+            or not all(type(value) is bool for value in checks.values())
+            or all(checks.values()) != trial['reward']):
+        raise SystemExit('Compressor verifier evidence disagrees with the trial')
+PY
 for csv in "$src"/*.csv; do
   cmp "$csv" "${csv##*/}"
 done

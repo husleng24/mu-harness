@@ -551,9 +551,10 @@ if __name__ == '__main__':
         check_feedback()
     if sys.argv[1] in ('reading', 'parity'):
         check_reading(sys.argv[1])
-    elif sys.argv[1] == 'extra':
-        check_extra()
-        check_argv()
+    elif sys.argv[1] in ('extra', 'compressor'):
+        if sys.argv[1] == 'extra':
+            check_extra()
+            check_argv()
         check_verification()
     elif sys.argv[1] == 'batch':
         check_batch()
