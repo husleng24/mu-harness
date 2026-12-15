@@ -24,7 +24,7 @@ static const mu_tool_spec_t specifications[MU_LOCAL_COUNT] = {
       TEXT("{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"old_text\":{\"type\":\"string\",\"minLength\":1},\"new_text\":{\"type\":\"string\"}},\"required\":[\"path\",\"old_text\",\"new_text\"],\"additionalProperties\":false}") },
     [MU_LOCAL_PROCESS] = { TEXT("run_process"),
       TEXT("Run argv without an implicit shell, with cwd '.' or a relative workspace directory. No terminal input or background services. PATH=/usr/bin:/bin, LANG=C, LC_ALL=C only. Explicitly call bash for shell syntax. Host sets deadline. Captures 2048 bytes per stream, drains excess, and reports exit/signal, timeout, cancellation and truncation. Output encoding is escaped-bytes: backslashes doubled, non-ASCII/control bytes as \\xHH except LF/CR/TAB. NOT a sandbox; requires separate Host authorization."),
-      TEXT("{\"type\":\"object\",\"properties\":{\"argv\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":64,\"items\":{\"type\":\"string\"}},\"cwd\":{\"type\":\"string\"}},\"required\":[\"argv\",\"cwd\"],\"additionalProperties\":false}") }
+      TEXT("{\"type\":\"object\",\"properties\":{\"argv\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":64,\"items\":{\"type\":\"string\"},\"description\":\"For checks, test the requested result directly. Report mismatches briefly and exit nonzero.\"},\"cwd\":{\"type\":\"string\"}},\"required\":[\"argv\",\"cwd\"],\"additionalProperties\":false}") }
 };
 #undef TEXT
 

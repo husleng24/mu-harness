@@ -12,7 +12,13 @@ import tool_hints
 
 class Reading(unittest.TestCase):
     def test_only_intended_field_descriptions_change(self):
-        source = (Path(__file__).resolve().parents[2] / 'adapters/tools/local_tools.c').read_text()
+        production = (Path(__file__).resolve().parents[2] / 'adapters/tools/local_tools.c').read_text()
+        source = tool_hints.render(production, 'mu-worker')
+        self.assertEqual(tool_hints.render(source, 'mu-check'), production)
+        with self.assertRaisesRegex(ValueError, 'unexpected verification hint'):
+            tool_hints.render(source, 'mu-worker')
+        with self.assertRaisesRegex(ValueError, 'unexpected verification hint'):
+            tool_hints.render(tool_hints.render(source, 'mu-argv'), 'mu-worker')
         for client, expected in (
                 ('mu-read-path', {'read_file': {'path'}}),
                 ('mu-read-range', {'read_file': {'offset', 'length'}}),

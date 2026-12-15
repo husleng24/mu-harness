@@ -14,7 +14,9 @@
 
 [十道新题的五组复验](live/experiments.md#22-五组独立复验结果)中，当前 μ 通过 14/30，Pi 16/30，官方 Codex CLI 11/30，写入路径版 11/30，文件组合版 10/30。均使用 DeepSeek Flash/max。两项候选没能复现旧题收益，保留原默认值。[逐次评分](live/parity.csv)与[优化过程](../docs/optimization-log.md)可独立复核。
 
-[压缩器单题对照](live/experiments.md#23-压缩器单题对照)只在 `run_process.argv` 增加直接验证结果的提示。提示版通过 3/3，当前 μ 通过 1/3，合计 63 次请求，估算模型费 0.6749 元。仅作定向诊断，保留原默认值。
+[压缩器单题对照](live/experiments.md#23-压缩器单题对照)只在 `run_process.argv` 增加直接验证结果的提示。提示版通过 3/3，当前 μ 通过 1/3，合计 63 次请求，估算模型费 0.6749 元。这次对照仅作定向诊断。随后[正式工具](../docs/tools.md#run_process)采用了这条说明，未改变进程行为。
+
+历史配对使用当时的工具声明。在一次性副本里运行 `bash benchmarks/live/build-pair.sh compressor` 会重建原对照 `build/mu-worker` 与提示版 `build/mu-check`，并用 Docker 做离线回放。单独运行 `bash benchmarks/harbor/build-worker.sh` 生成的是当前默认版。仅核对历史成绩请使用上面的 `verify.sh`。
 
 ## 1. 生产代码回归与配对测量
 

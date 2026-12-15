@@ -2025,3 +2025,14 @@ python3 -B benchmarks/live/tool_hints.py "$client" < adapters/tools/local_tools.
 - [一次性工作流](https://github.com/husleng24/mu-harness/actions/runs/49513801962)通过 actionlint 1.7.12。云端执行相同五项测试、`bash benchmarks/harbor/build-worker.sh`、`bash benchmarks/live/build-pair.sh compressor` 和 `STAGE=compressor /usr/bin/python3 -B benchmarks/live/preflight.py`。两版在新容器里仅查工作目录，评分器均给出预期的三项失败。预检前后核对程序摘要，当前 μ 与第 53 节云端程序相同。清单 SHA-256 为 `58ab5c03dbf7b262f2130e6799dbc875cddc192d615e7bc44692f80ece6ae4cd`。
 - [实测记录](../benchmarks/live/experiments.md#23-压缩器单题对照)给出 6/6 个完整评分，共 63 次请求。核对作业启动顺序、日志、上传包摘要及逐次用量，六组分项结果均与总分一致。提取器在一次性工作流中，只读取官方 CTRF 报告中的三个指定状态。离线校验还检查重复、缺失和分项与评分矛盾的样本。
 - 完成后再次运行上述五项测试、`bash -n benchmarks/live/build-pair.sh`、`bash -n benchmarks/live/verify.sh` 和 `bash benchmarks/live/verify.sh`。离线从已有数据重建 14 张成绩表和 4 张中断清单，均逐字节一致。单题表 SHA-256 为 `d4a72cb1f8f1b1499e306624456428e58f20ab00c3e067844799988731092531`。表已封存，真实调度拒绝再次启动。保留证据和单题配置即可复核，生产构建始终未启用候选。没有复跑其他题或更改常驻工作流。
+
+## 55. 采用进程检查说明
+
+2026-12-15，维护者在[压缩器单题对照](../benchmarks/live/experiments.md#23-压缩器单题对照)后决定采用 `mu-check` 的通用说明。正式版本只改 [run_process.argv](../adapters/tools/local_tools.c) 的 `description`。每次声明该工具时，原实测 Chat 请求增加 110 字节。其他工具、参数约束、授权、执行器、输出截断和资源上限不变。单题结果不证明跨任务收益。
+
+- 在 [模型协议测试](../tests/test_models.c)中直接核对序列化的参数说明。先在旧声明上观察到缺少该字段，再用实测声明通过。使用 `bash benchmarks/harbor/build-worker.sh` 构建的本地程序与第 54 节候选逐字节一致。
+- 旧脚本在已带说明的字段上重复添加时按预期拒绝，命令与截断上限两个旧补丁也无法直接应用。现在仅在配对构建的临时副本中移除精确匹配的说明，恢复原对照后再应用各个旧变量。缺失、文字不符和重复添加仍报错。重建的原版和提示版分别与归档实验的本机程序逐字节一致。
+- 本机按 [Linux 工作流](../.github/workflows/linux.yml)的七服务、Store、TUI 组合执行 `cmake --build` 和 `ctest --no-tests=error --output-on-failure`。GCC Debug、Release、ASan 与 UBSan 组合各 54/54，默认构建 4/4，仅内核 1/1，仅工具 14/14，仅 TUI 29/29。打开了泄漏检查。
+- 在 `benchmarks/live` 执行 `python3 -B -m unittest discover` 通过 79 项，`bash verify.sh` 离线重建的 14 张成绩表及 4 张清单完全一致。`node --check client.mjs` 和三个构建及核验脚本的 `bash -n` 通过。本机无 Docker，在临时目录运行真实 worker 并用模拟响应回放 `compressor`、`extra`、`command` 和 `capture` 的检查。没有新增真实模型请求。
+
+回退时撤销本次采用说明及其配对构建适配，保留第 54 节及之前的原始证据与封存状态。无需迁移会话或修改用户配置。

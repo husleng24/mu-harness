@@ -113,7 +113,7 @@ static mu_http_result_t post(void *context, const char *body, const mu_cancel_t 
         size_t position = 0;
         for (i = 0; i < local.tool_count; ++i) {
             mu_json_t expected = {0};
-            yyjson_val *entry;
+            yyjson_val *entry, *schema;
             const char *name;
             if ((i == MU_LOCAL_WRITE || i == MU_LOCAL_EDIT) && !f->scope.write) continue;
             if (i == MU_LOCAL_PROCESS && !f->scope.exec) continue;
@@ -123,8 +123,11 @@ static mu_http_result_t post(void *context, const char *body, const mu_cancel_t 
             name = mu_json_string(yyjson_obj_get(entry, "name"));
             CHECK(name != NULL && strlen(name) == local.tools[i].name.size && memcmp(name, local.tools[i].name.data, strlen(name)) == 0);
             CHECK(mu_json_read(&expected, local.tools[i].parameters_schema.data, local.tools[i].parameters_schema.size, 8192));
-            CHECK(yyjson_equals(yyjson_doc_get_root(expected.doc),
-                yyjson_obj_get(entry, f->anthropic ? "input_schema" : f->gemini ? "parametersJsonSchema" : "parameters")));
+            schema = yyjson_obj_get(entry, f->anthropic ? "input_schema" : f->gemini ? "parametersJsonSchema" : "parameters");
+            CHECK(yyjson_equals(yyjson_doc_get_root(expected.doc), schema));
+            if (i == MU_LOCAL_PROCESS)
+                CHECK(yyjson_equals_str(yyjson_ptr_get(schema, "/properties/argv/description"),
+                    "For checks, test the requested result directly. Report mismatches briefly and exit nonzero."));
             mu_json_close(&expected);
         }
         CHECK(position == yyjson_arr_size(tools));

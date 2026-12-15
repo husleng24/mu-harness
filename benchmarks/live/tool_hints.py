@@ -31,7 +31,8 @@ HINTS = {
 def render(source, client):
     # These particular C literals are JSON strings. Reject format drift instead
     # of touching other literals or silently emitting a second control binary.
-    for tool, fields in HINTS[client].items():
+    restore_control = client == 'mu-worker'
+    for tool, fields in HINTS['mu-check' if restore_control else client].items():
         marker = 'TEXT("' + tool + '")'
         if source.count(marker) != 1:
             raise ValueError('missing or ambiguous tool ' + tool)
@@ -42,9 +43,13 @@ def render(source, client):
             raise ValueError('unexpected schema literal')
         for name, text in fields.items():
             field = schema['properties'][name]
-            if 'description' in field:
+            if restore_control:
+                if field.pop('description', None) != text:
+                    raise ValueError('unexpected verification hint')
+            elif 'description' in field:
                 raise ValueError('field already described')
-            field['description'] = text
+            else:
+                field['description'] = text
         replacement = json.dumps(json.dumps(schema, separators=(',', ':')))
         source = source[:start] + replacement + source[end:]
     return source
