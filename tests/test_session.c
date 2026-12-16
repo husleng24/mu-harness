@@ -16,7 +16,7 @@ typedef enum {
     VIEW_SMALL_POOL, VIEW_EXACT_FIT, VIEW_DENIED, VIEW_ERROR, VIEW_BAD_ENCODING,
     VIEW_BAD_OMISSION, VIEW_HIDE_ERROR, VIEW_BAD_FULL, VIEW_EVENT_FULL,
     VIEW_ONLY_FULL, VIEW_EXCERPT_ONLY, VIEW_EXCERPT_NUL, VIEW_STALE_APPEND,
-    VIEW_EXCERPT
+    VIEW_EXCERPT, VIEW_LARGE_FULL, VIEW_LARGE_EXCERPT, VIEW_LARGE_SUFFIX
 } view_case_t;
 
 typedef struct {
@@ -29,6 +29,7 @@ typedef struct {
     size_t selected;
     mu_action_t action;
     char output[512];
+    char *large;
 } fixture_t;
 typedef struct {
     mu_session_config_t config;
@@ -388,7 +389,14 @@ static mu_result_t full_fact(void *context, const mu_action_t *action, const mu_
     fixture_t *f = context;
     CHECK(sample_fact(context, action, r, fact) == MU_OK);
     CHECK(snprintf(f->output, sizeof(f->output), "result=\"%d\"\n", number(fact->value)) > 0);
-    if (f->view == VIEW_EXCERPT) {
+    if (f->large && (f->view != VIEW_LARGE_SUFFIX || !is(action->arguments, "first"))) {
+        size_t n = strlen(f->output);
+        memcpy(f->large, f->output, n);
+        fact->full_value = bytes(f->large);
+        fact->excerpt = f->view == VIEW_LARGE_EXCERPT ? fact->full_value : bytes(f->output);
+        return MU_OK;
+    }
+    if (f->view == VIEW_EXCERPT || f->view == VIEW_LARGE_SUFFIX) {
         CHECK(snprintf(f->output, sizeof(f->output), "other unrelated text before result=\"%d\"\n", number(fact->value)) > 0);
         fact->excerpt = bytes(strstr(f->output, "result="));
     }
@@ -417,7 +425,8 @@ static int full_prepare(void *state, const mu_model_input_t *input, const mu_too
     value = mu_json_string(yyjson_obj_get(yyjson_arr_get_first(states), "last"));
     CHECK(!yyjson_obj_get(yyjson_arr_get(states, 1), "excerpt"));
     if (yyjson_obj_get(yyjson_arr_get_first(states), "excerpt")) {
-        CHECK(f->view == VIEW_EXCERPT && value && !strcmp(value, "7"));
+        CHECK((f->view == VIEW_EXCERPT || f->view == VIEW_LARGE_FULL || f->view == VIEW_LARGE_SUFFIX) &&
+              value && !strcmp(value, "7"));
         value = mu_json_string(yyjson_obj_get(yyjson_arr_get_first(states), "excerpt"));
     }
     CHECK(value && snprintf(f->output, sizeof(f->output), "%s", value) > 0);
@@ -431,12 +440,20 @@ static int full_prepare(void *state, const mu_model_input_t *input, const mu_too
 static size_t display_range(size_t limit, const char *expected, view_case_t view)
 {
     run_t r;
+    char large[65537];
     mu_decision_memory_t memory = {.describe = full_fact, .context = &r.main};
     setup(&r, MU_MEMORY_DECISION, 3, 7);
     r.options.trigger_groups = 0; r.options.keep_groups = 1;
     r.config.summary_bytes = limit;
     r.config.decision = r.main.lookup = &memory;
     r.main.view = view;
+    if (view == VIEW_LARGE_FULL || view == VIEW_LARGE_EXCERPT || view == VIEW_LARGE_SUFFIX) {
+        /* A rendering larger than the entire pool can never fit this view. */
+        memset(large, 'x', sizeof(large)-1);
+        large[sizeof(large)-1] = 0;
+        CHECK(r.config.json_workspace_bytes < sizeof(large));
+        r.main.large = large;
+    }
     r.main_model.prepare = full_prepare;
     run(&r);
     CHECK(!memory.private_snapshot && !r.result.summary_dispatches);
@@ -471,6 +488,9 @@ static void inline_budget(void)
         CHECK(display_range(selected, full, VIEW_EXCERPT) == selected);
         CHECK(display_range(selected-1, "7", VIEW_EXCERPT) == compact);
         display_range(compact-1, NULL, VIEW_EXCERPT);
+        CHECK(display_range(512, full, VIEW_LARGE_FULL) == selected);
+        CHECK(display_range(512, "7", VIEW_LARGE_EXCERPT) == compact);
+        CHECK(display_range(512, full, VIEW_LARGE_SUFFIX) == selected);
     }
 }
 

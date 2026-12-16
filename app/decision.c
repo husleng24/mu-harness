@@ -7,8 +7,16 @@ typedef struct result {
     struct result *older;
 } result_t;
 
+/* Every candidate counts towards the group budget. Only a candidate
+ * that could appear in the summary needs its own copy of the text. */
+typedef struct {
+    const char *text;
+    size_t size;
+} display_t;
+
 typedef struct mu_decision_state {
-    mu_bytes_t key, input, full_value, excerpt;
+    mu_bytes_t key, input;
+    display_t full_value, excerpt;
     size_t input_record, revoked;
     result_t last;
 } state_t;
@@ -52,7 +60,16 @@ static int copy(yyjson_alc *pool, mu_bytes_t src, mu_bytes_t *dst)
     return 1;
 }
 
-static int update(yyjson_alc *pool, state_t *states, size_t *count, const mu_fact_t *f, size_t i)
+static int display(yyjson_alc *pool, mu_bytes_t src, size_t limit, display_t *out)
+{
+    mu_bytes_t body = {0};
+    if (src.size <= limit && !copy(pool, src, &body)) return 0;
+    *out = (display_t){(const char *)body.data, src.size};
+    return 1;
+}
+
+static int update(yyjson_alc *pool, state_t *states, size_t *count, const mu_fact_t *f,
+                  size_t i, size_t display_limit)
 {
     size_t j;
     state_t *s;
@@ -84,7 +101,8 @@ static int update(yyjson_alc *pool, state_t *states, size_t *count, const mu_fac
     }
     s->last.record = i;
     return copy(pool, f->value, &s->last.value) && copy(pool, f->version, &s->last.version) &&
-        copy(pool, f->full_value, &s->full_value) && copy(pool, f->excerpt, &s->excerpt);
+        display(pool, f->full_value, display_limit, &s->full_value) &&
+        display(pool, f->excerpt, display_limit, &s->excerpt);
 }
 
 static int field(yyjson_mut_doc *d, yyjson_mut_val *row, const char *name, mu_bytes_t value)
@@ -182,16 +200,16 @@ static mu_session_error_t encode(struct mu_decision_snapshot *view, yyjson_mut_v
     /* Include the raw suffix in the full-text budget. This avoids repeatedly
      * sending a short-lived subset as long ranges leave the window. */
     yyjson_mut_arr_foreach(rows, i, count, row) {
-        mu_bytes_t full = states[i].full_value;
+        display_t full = states[i].full_value;
         if (full.size > remaining) { expand = 0; break; }
         remaining -= full.size;
         if (full.size && states[i].last.record < cut) expand = 1;
     }
     if (expand) {
         yyjson_mut_arr_foreach(rows, i, count, row) {
-            mu_bytes_t full = states[i].full_value;
+            display_t full = states[i].full_value;
             if (!full.size || states[i].last.record >= cut) continue;
-            if (!yyjson_mut_set_strn(yyjson_mut_obj_get(row, "last"), (const char *)full.data, full.size))
+            if (!yyjson_mut_set_strn(yyjson_mut_obj_get(row, "last"), full.text, full.size))
                 return MU_SESSION_POLICY;
         }
         rc = render(pool, root, limit, &full_view);
@@ -212,8 +230,7 @@ static mu_session_error_t encode(struct mu_decision_snapshot *view, yyjson_mut_v
         if (!s->excerpt.size) continue;
         if (s->excerpt.size > remaining) return MU_SESSION_OK;
         remaining -= s->excerpt.size;
-        if (!yyjson_mut_obj_add_strn(view->writer.doc, row, "excerpt",
-                                     (const char *)s->excerpt.data, s->excerpt.size))
+        if (!yyjson_mut_obj_add_strn(view->writer.doc, row, "excerpt", s->excerpt.text, s->excerpt.size))
             return MU_SESSION_RESOURCE;
         selected = 1;
     }
@@ -265,7 +282,9 @@ mu_session_error_t mu_decision_build(struct mu_decision_snapshot *view,
         if (f.kind == MU_FACT_OMIT) continue;
         if (f.kind == MU_FACT_EVENT) {
             if (i < cut && !event(view, records, a, i, &f, events)) return MU_SESSION_RESOURCE;
-        } else if (!update(pool, states, &count, &f, i)) return MU_SESSION_RESOURCE;
+        } else if (!update(pool, states, &count, &f, i, i < cut ? c->summary_bytes : 0)) {
+            return MU_SESSION_RESOURCE;
+        }
     }
     for (i = 0; i < count; ++i)
         if (!state(view, records, &states[i], rows)) return MU_SESSION_RESOURCE;
