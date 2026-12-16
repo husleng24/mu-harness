@@ -134,7 +134,7 @@ static void run(const char *root, const char *name, mu_memory_options_t memory, 
     options.workspace = root; options.allow_read = 1;
     options.text = "Read f0 through f8 in order. Return the code in the first file.";
     if (mode == MU_MEMORY_DECISION) {
-        mu_local_decision_init(&local);
+        CHECK(mu_local_decision_init(&local, options.text) == MU_OK);
         c.decision = &local.memory;
         options.scope.evidence = &local.evidence;
     }

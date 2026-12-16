@@ -15,6 +15,67 @@ static const char *flag(yyjson_val *v)
     return yyjson_is_true(v) ? "yes" : yyjson_is_false(v) ? "no" : "unknown";
 }
 
+static int name_char(char c)
+{
+    if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+        (c >= '0' && c <= '9') || c == '_') return c;
+    return 0;
+}
+
+/* Search whole identifiers in the original NUL-terminated task or range.
+ * Punctuation ends a name on either side, so prefixes never match. */
+static size_t find_name(const mu_local_decision_t *s, const char *name, int *found)
+{
+    size_t lo = 0, hi = s->names;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        const char *a = s->task + s->starts[mid], *b = name;
+        int cmp;
+        while (name_char(*a) && *a == *b) { ++a; ++b; }
+        cmp = name_char(*a) - name_char(*b);
+        if (!cmp) { *found = 1; return mid; }
+        if (cmp < 0) lo = mid + 1;
+        else hi = mid;
+    }
+    *found = 0;
+    return lo;
+}
+
+static int mentioned(const mu_local_decision_t *s, const char *p, const char *end)
+{
+    while (p < end) {
+        int found;
+        if (!name_char(*p)) { ++p; continue; }
+        (void)find_name(s, p, &found);
+        if (found) return 1;
+        while (p < end && name_char(*p)) ++p;
+    }
+    return 0;
+}
+
+/* A nonzero offset gives no evidence about the preceding byte. Likewise,
+ * the last line without a newline is complete only at observed EOF. Copy
+ * whole matching lines once in source order, including conflicting lines. */
+static mu_bytes_t excerpt(mu_local_decision_t *s, const char *content, size_t count,
+                          uint64_t offset, int more)
+{
+    const char *p = content, *end = content + count;
+    size_t used = 0;
+    if (!s->names) return (mu_bytes_t){0};
+    while (p < end) {
+        const char *newline = memchr(p, '\n', (size_t)(end - p));
+        const char *next = newline ? newline + 1 : end;
+        if (!newline && more) break;
+        if ((!offset || p != content) && mentioned(s, p, next)) {
+            size_t n = (size_t)(next - p);
+            memcpy(s->lines + used, p, n);
+            used += n;
+        }
+        p = next;
+    }
+    return (mu_bytes_t){(const unsigned char *)s->lines, used};
+}
+
 /* Range identity comes from the local tool contract. No amount of repeated
  * reading proves the bytes have not changed since the last observation. */
 static mu_result_t range(mu_local_decision_t *s, const mu_action_t *a, yyjson_val *root, mu_fact_t *f)
@@ -30,7 +91,7 @@ static mu_result_t range(mu_local_decision_t *s, const mu_action_t *a, yyjson_va
     mu_result_t rc = MU_INVALID_ARGUMENT;
     if (!path || !content || !yyjson_is_uint(offset) || !yyjson_is_bool(more)) return MU_INVALID_ARGUMENT;
     count = strlen(content);
-    if (!yyjson_is_uint(size) || yyjson_get_uint(size) != count ||
+    if (count > MU_READ_RANGE_CAP || !yyjson_is_uint(size) || yyjson_get_uint(size) != count ||
         !mu_json_read(&args, a->arguments.data, a->arguments.size, MU_LOCAL_ARGUMENT_CAP)) goto done;
     request = yyjson_doc_get_root(args.doc);
     length = yyjson_obj_get(request, "length");
@@ -51,6 +112,7 @@ static mu_result_t range(mu_local_decision_t *s, const mu_action_t *a, yyjson_va
         n = snprintf(s->range, sizeof(s->range), "bytes=%zu more=%s text=%s", count, flag(more), content);
         if (n < 0 || (size_t)n >= sizeof(s->range)) goto done;
         f->full_value = bytes(s->range);
+        f->excerpt = excerpt(s, content, count, yyjson_get_uint(offset), yyjson_is_true(more));
     }
     f->kind = MU_FACT_RESULT; f->key = bytes(s->key); f->value = bytes(s->detail);
     rc = MU_OK;
@@ -119,8 +181,34 @@ static mu_result_t read_record(void *context, const mu_request_t *request, size_
     return mu_decision_resolve(context, request, revision, record, output);
 }
 
-void mu_local_decision_init(mu_local_decision_t *owner)
+mu_result_t mu_local_decision_init(mu_local_decision_t *owner, const char *task)
 {
+    const char *p = task;
+    if (!owner || (task && strlen(task) > MU_CONTEXT_TASK_CAP)) return MU_INVALID_ARGUMENT;
+    owner->task = task;
+    owner->names = 0;
+    /* Index the task once. Every name consumes at least one byte, with
+     * at least one delimiter between names. Offsets into the 16 KiB task
+     * fit even the minimum unsigned short. */
+    while (p && *p) {
+        const char *name;
+        size_t i, n;
+        int found;
+        if (!name_char(*p)) { ++p; continue; }
+        name = p++;
+        while (name_char(*p)) ++p;
+        n = (size_t)(p - name);
+        if (*name >= '0' && *name <= '9') continue;
+        if (!(n > 1 && memchr(name, '_', n)) &&
+            !(name != task && name[-1] == '`' && *p == '`')) continue;
+        i = find_name(owner, name, &found);
+        if (found) continue;
+        if (i < owner->names)
+            memmove(owner->starts + i + 1, owner->starts + i, (owner->names - i) * sizeof(*owner->starts));
+        owner->starts[i] = (unsigned short)(name - task);
+        ++owner->names;
+    }
     owner->memory = (mu_decision_memory_t){.context = owner, .describe = describe};
     owner->evidence = (mu_local_evidence_t){&owner->memory, read_record};
+    return MU_OK;
 }

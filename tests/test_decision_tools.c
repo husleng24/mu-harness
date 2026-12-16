@@ -166,7 +166,7 @@ static void exercise(int allow)
     CHECK(mkdtemp(root) && snprintf(path, sizeof(path), "%s/status", root) > 0);
     fd = open(path, O_CREAT | O_EXCL | O_WRONLY, 0600);
     CHECK(fd >= 0 && write(fd, "old\n", 4) == 4 && !close(fd));
-    mu_local_decision_init(&local);
+    CHECK(mu_local_decision_init(&local, "verify status") == MU_OK);
     CHECK(mu_local_request(bytes("read_evidence"), scope) == MU_LOCAL_UNAVAILABLE);
     CHECK(mu_local_is_reader(bytes("read_evidence")));
     f.memory = &local.memory;
@@ -190,8 +190,60 @@ static void exercise(int allow)
     CHECK(!close(fd) && !unlink(path) && !rmdir(root));
 }
 
+/* The newline at the left boundary and EOF at the right are independent
+ * facts. A partial line cannot be presented as a complete definition. */
+static void check_excerpt(const char *task, size_t offset, int more, const char *expected)
+{
+    const char source[] =
+        "MAX_SIZE_EXTRA\nXMAX_SIZE\nmax_size\n8MAX_SIZE\n"
+        "MAX_SIZE MAX_SIZE duplicated\r\n"
+        "other ignored\n"
+        "limit = 1\n"
+        "MAX_SIZE last";
+    const char encoded[] =
+        "MAX_SIZE_EXTRA\\nXMAX_SIZE\\nmax_size\\n8MAX_SIZE\\n"
+        "MAX_SIZE MAX_SIZE duplicated\\r\\n"
+        "other ignored\\n"
+        "limit = 1\\n"
+        "MAX_SIZE last";
+    char arguments[128], output[1024];
+    mu_local_decision_t local;
+    mu_action_t action;
+    mu_record_t record = {.kind = MU_RECORD_OBSERVATION};
+    mu_fact_t fact = {0};
+    CHECK(snprintf(arguments, sizeof(arguments), "{\"path\":\"a\",\"offset\":%zu,\"length\":4096}", offset) > 0);
+    CHECK(snprintf(output, sizeof(output),
+        "{\"path\":\"a\",\"offset\":%zu,\"bytes\":%zu,\"more\":%s,\"content\":\"MAX_SIZE first\\n%0200d\\n%s\"}",
+        offset, strlen("MAX_SIZE first\n") + 201 + strlen(source), more ? "true" : "false", 0, encoded) > 0);
+    action = (mu_action_t){1, bytes("read_file"), bytes(arguments)};
+    record.data.observation.status = MU_ACTION_OK;
+    record.data.observation.output = bytes(output);
+    CHECK(mu_local_decision_init(&local, task) == MU_OK);
+    CHECK(local.memory.describe(&local, &action, &record, &fact) == MU_OK);
+    CHECK(fact.kind == MU_FACT_RESULT && fact.full_value.size && !fact.version.size);
+    CHECK(expected ? same(fact.excerpt, expected) : !fact.excerpt.size);
+}
+
 int main(void)
 {
+    check_excerpt("MAX_SIZE and other", 0, 0, "MAX_SIZE first\nMAX_SIZE MAX_SIZE duplicated\r\nMAX_SIZE last");
+    check_excerpt("MAX_SIZE `limit`", 2, 1, "MAX_SIZE MAX_SIZE duplicated\r\nlimit = 1\n");
+    check_excerpt("Check `limit`", 0, 1, "limit = 1\n");
+    check_excerpt("Check limit", 0, 0, NULL);
+    check_excerpt("Other_MAX_SIZE and `lim`", 0, 0, NULL);
+    check_excerpt("`x` MAX_SIZE `limit` MAX_SIZE", 1, 0, "MAX_SIZE MAX_SIZE duplicated\r\nlimit = 1\nMAX_SIZE last");
+    {
+        char task[MU_CONTEXT_TASK_CAP + 2];
+        mu_local_decision_t local;
+        memset(task, ' ', sizeof(task));
+        memcpy(task + MU_CONTEXT_TASK_CAP - 7, "`limit`", 7);
+        task[MU_CONTEXT_TASK_CAP] = 0;
+        check_excerpt(task, 0, 0, "limit = 1\n");
+        task[MU_CONTEXT_TASK_CAP] = 'x'; task[MU_CONTEXT_TASK_CAP+1] = 0;
+        CHECK(mu_local_decision_init(&local, task) == MU_INVALID_ARGUMENT);
+        CHECK(mu_local_decision_init(NULL, NULL) == MU_INVALID_ARGUMENT);
+    }
+    check_excerpt(NULL, 0, 0, NULL);
     exercise(1); exercise(0);
     return 0;
 }

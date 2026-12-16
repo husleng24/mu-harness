@@ -8,7 +8,7 @@ typedef struct result {
 } result_t;
 
 typedef struct mu_decision_state {
-    mu_bytes_t key, input, full_value;
+    mu_bytes_t key, input, full_value, excerpt;
     size_t input_record, revoked;
     result_t last;
 } state_t;
@@ -27,6 +27,7 @@ static int valid(const mu_fact_t *f, mu_action_status_t status)
 {
     if (!text(f->key) || !text(f->value) || (f->version.size && !f->version.data)) return 0;
     if (f->full_value.size && (f->kind != MU_FACT_RESULT || !f->value.size || !text(f->full_value))) return 0;
+    if (f->excerpt.size && (!f->full_value.size || !text(f->excerpt))) return 0;
     if (f->kind == MU_FACT_EVENT) return !f->version.size;
     if (status != MU_ACTION_OK) return 0;
     switch (f->kind) {
@@ -83,7 +84,7 @@ static int update(yyjson_alc *pool, state_t *states, size_t *count, const mu_fac
     }
     s->last.record = i;
     return copy(pool, f->value, &s->last.value) && copy(pool, f->version, &s->last.version) &&
-        copy(pool, f->full_value, &s->full_value);
+        copy(pool, f->full_value, &s->full_value) && copy(pool, f->excerpt, &s->excerpt);
 }
 
 static int field(yyjson_mut_doc *d, yyjson_mut_val *row, const char *name, mu_bytes_t value)
@@ -152,36 +153,71 @@ static int state(struct mu_decision_snapshot *view, const mu_record_t *records,
     return yyjson_mut_arr_append(rows, row);
 }
 
-/* First encode the required view. Optional bodies must fit together after
- * JSON escaping. Never trade away a reference or depend on key order. */
-static mu_session_error_t encode(yyjson_alc *pool, yyjson_mut_val *root, yyjson_mut_val *rows,
-                                  const state_t *states, size_t limit, size_t cut, mu_bytes_t *summary)
+/* A valid but oversized rendering is different from an encoding failure.
+ * Keep the previous serialized bytes intact until a whole alternative fits. */
+static mu_session_error_t render(yyjson_alc *pool, yyjson_mut_val *root, size_t limit, mu_bytes_t *out)
 {
     yyjson_write_err error;
-    yyjson_mut_val *row;
-    size_t i, count, length, remaining = limit;
-    int expanded = 0;
+    size_t length;
     char *encoded = yyjson_mut_val_write_opts(root, 0, pool, &length, &error);
-    if (!encoded && error.code == YYJSON_WRITE_ERROR_INVALID_STRING) return MU_SESSION_POLICY;
-    if (!encoded || length > limit) return MU_SESSION_RESOURCE;
-    *summary = (mu_bytes_t){(const unsigned char *)encoded, length};
-    /* Count the long ranges still in the suffix too. If their combined
-     * text already exceeds a whole view, expanding only those that have
-     * just left the window would repeatedly send a short-lived subset. */
+    if (!encoded) return error.code == YYJSON_WRITE_ERROR_INVALID_STRING ? MU_SESSION_POLICY : MU_SESSION_RESOURCE;
+    if (length > limit) pool->free(pool->ctx, encoded);
+    else *out = (mu_bytes_t){(const unsigned char *)encoded, length};
+    return MU_SESSION_OK;
+}
+
+static mu_session_error_t encode(struct mu_decision_snapshot *view, yyjson_mut_val *root, yyjson_mut_val *rows,
+                                  const state_t *states, size_t limit, size_t cut, mu_bytes_t *summary)
+{
+    yyjson_alc *pool = &view->writer.allocator;
+    yyjson_mut_val *row;
+    size_t i, count, remaining = limit;
+    int expand = 0, selected = 0;
+    mu_bytes_t compact = {0}, full_view = {0};
+    mu_session_error_t rc = render(pool, root, limit, &compact);
+    if (rc != MU_SESSION_OK) return rc;
+    if (!compact.size) return MU_SESSION_RESOURCE;
+    *summary = compact;
+
+    /* Include the raw suffix in the full-text budget. This avoids repeatedly
+     * sending a short-lived subset as long ranges leave the window. */
     yyjson_mut_arr_foreach(rows, i, count, row) {
         mu_bytes_t full = states[i].full_value;
-        if (full.size > remaining) return MU_SESSION_OK;
+        if (full.size > remaining) { expand = 0; break; }
         remaining -= full.size;
-        if (!full.size || states[i].last.record >= cut) continue;
-        expanded = 1;
-        if (!yyjson_mut_set_strn(yyjson_mut_obj_get(row, "last"), (const char *)full.data, full.size))
-            return MU_SESSION_POLICY;
+        if (full.size && states[i].last.record < cut) expand = 1;
     }
-    if (!expanded) return MU_SESSION_OK;
-    encoded = yyjson_mut_val_write_opts(root, 0, pool, &length, &error);
-    if (!encoded) return error.code == YYJSON_WRITE_ERROR_INVALID_STRING ? MU_SESSION_POLICY : MU_SESSION_RESOURCE;
-    if (length <= limit) *summary = (mu_bytes_t){(const unsigned char *)encoded, length};
-    return MU_SESSION_OK;
+    if (expand) {
+        yyjson_mut_arr_foreach(rows, i, count, row) {
+            mu_bytes_t full = states[i].full_value;
+            if (!full.size || states[i].last.record >= cut) continue;
+            if (!yyjson_mut_set_strn(yyjson_mut_obj_get(row, "last"), (const char *)full.data, full.size))
+                return MU_SESSION_POLICY;
+        }
+        rc = render(pool, root, limit, &full_view);
+        if (rc != MU_SESSION_OK) return rc;
+        if (full_view.size) { *summary = full_view; return MU_SESSION_OK; }
+    }
+
+    /* Restore compact last values after a miss caused by JSON escaping.
+     * An excerpt stays beside its original reference, never in place of a
+     * complete result. Do not pick winners by insertion order. */
+    remaining = limit - compact.size;
+    yyjson_mut_arr_foreach(rows, i, count, row) {
+        const state_t *s = &states[i];
+        if (!s->full_value.size || s->last.record >= cut) continue;
+        if (expand && !yyjson_mut_set_strn(yyjson_mut_obj_get(row, "last"),
+                                          (const char *)s->last.value.data, s->last.value.size))
+            return MU_SESSION_POLICY;
+        if (!s->excerpt.size) continue;
+        if (s->excerpt.size > remaining) return MU_SESSION_OK;
+        remaining -= s->excerpt.size;
+        if (!yyjson_mut_obj_add_strn(view->writer.doc, row, "excerpt",
+                                     (const char *)s->excerpt.data, s->excerpt.size))
+            return MU_SESSION_RESOURCE;
+        selected = 1;
+    }
+    return selected ? render(pool, root, limit, summary) : MU_SESSION_OK;
 }
 
 mu_session_error_t mu_decision_build(struct mu_decision_snapshot *view,
@@ -235,7 +271,7 @@ mu_session_error_t mu_decision_build(struct mu_decision_snapshot *view,
         if (!state(view, records, &states[i], rows)) return MU_SESSION_RESOURCE;
     view->states = states;
     view->state_count = count;
-    return encode(pool, root, rows, states, c->summary_bytes, cut, summary);
+    return encode(view, root, rows, states, c->summary_bytes, cut, summary);
 }
 
 mu_result_t mu_decision_query(const mu_decision_memory_t *memory, const mu_request_t *request,

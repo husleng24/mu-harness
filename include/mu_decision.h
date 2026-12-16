@@ -30,7 +30,11 @@ typedef enum {
  * full_value is a public, complete rendering of the same nonempty RESULT
  * value. It may replace last outside the raw suffix if the combined text of
  * all latest full values (including the suffix) fits summary_bytes and the
- * expanded view fits after encoding. It never changes version matching.
+ * expanded view fits after encoding. If it cannot, an optional excerpt of
+ * that same full_value can accompany the compact last outside the suffix.
+ * All excerpts for that view must fit together after encoding. They are
+ * partial, historical display data only, never a proof of applicability.
+ * Neither rendering changes version matching or mu_decision_query.
  */
 typedef struct {
     mu_fact_kind_t kind; /**< Zero is the conservative independent event. */
@@ -38,6 +42,7 @@ typedef struct {
     mu_bytes_t value;    /**< Optional for RESULT and EVENT, empty otherwise. */
     mu_bytes_t version;  /**< Opaque comparison bytes, never serialized as a field. */
     mu_bytes_t full_value; /**< Optional UTF-8 display text for RESULT only. */
+    mu_bytes_t excerpt;    /**< Optional public UTF-8 selection from full_value, borrowed like value. */
 } mu_fact_t;
 
 struct mu_decision_snapshot;

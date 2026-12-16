@@ -15,7 +15,8 @@ typedef enum {
     VIEW_NO_SPACE, VIEW_NO_DESCRIPTOR, VIEW_BYTE_SHORT, VIEW_NO_DISPATCH,
     VIEW_SMALL_POOL, VIEW_EXACT_FIT, VIEW_DENIED, VIEW_ERROR, VIEW_BAD_ENCODING,
     VIEW_BAD_OMISSION, VIEW_HIDE_ERROR, VIEW_BAD_FULL, VIEW_EVENT_FULL,
-    VIEW_ONLY_FULL, VIEW_STALE_APPEND
+    VIEW_ONLY_FULL, VIEW_EXCERPT_ONLY, VIEW_EXCERPT_NUL, VIEW_STALE_APPEND,
+    VIEW_EXCERPT
 } view_case_t;
 
 typedef struct {
@@ -277,6 +278,11 @@ static mu_result_t sample_fact(void *context, const mu_action_t *action,
     if (f->view == VIEW_HIDE_ERROR) *fact = (mu_fact_t){.kind = MU_FACT_OMIT};
     if (f->view == VIEW_BAD_FULL) fact->full_value = bytes("\xff");
     if (f->view == VIEW_EVENT_FULL) *fact = (mu_fact_t){.kind = MU_FACT_EVENT, .full_value = bytes("extra")};
+    if (f->view == VIEW_EXCERPT_ONLY) fact->excerpt = bytes("unattributed");
+    if (f->view == VIEW_EXCERPT_NUL) {
+        fact->full_value = bytes("longer");
+        fact->excerpt = (mu_bytes_t){(const unsigned char *)"x\0y", 3};
+    }
     if (f->view == VIEW_ONLY_FULL) {
         fact->value = bytes("");
         fact->full_value = bytes("extra");
@@ -382,6 +388,10 @@ static mu_result_t full_fact(void *context, const mu_action_t *action, const mu_
     fixture_t *f = context;
     CHECK(sample_fact(context, action, r, fact) == MU_OK);
     CHECK(snprintf(f->output, sizeof(f->output), "result=\"%d\"\n", number(fact->value)) > 0);
+    if (f->view == VIEW_EXCERPT) {
+        CHECK(snprintf(f->output, sizeof(f->output), "other unrelated text before result=\"%d\"\n", number(fact->value)) > 0);
+        fact->excerpt = bytes(strstr(f->output, "result="));
+    }
     fact->full_value = bytes(f->output);
     return MU_OK;
 }
@@ -405,6 +415,11 @@ static int full_prepare(void *state, const mu_model_input_t *input, const mu_too
     /* The newer result is already available verbatim in the suffix. */
     CHECK(yyjson_arr_size(states) == 2 && yyjson_equals_str(yyjson_obj_get(yyjson_arr_get(states, 1), "last"), "11"));
     value = mu_json_string(yyjson_obj_get(yyjson_arr_get_first(states), "last"));
+    CHECK(!yyjson_obj_get(yyjson_arr_get(states, 1), "excerpt"));
+    if (yyjson_obj_get(yyjson_arr_get_first(states), "excerpt")) {
+        CHECK(f->view == VIEW_EXCERPT && value && !strcmp(value, "7"));
+        value = mu_json_string(yyjson_obj_get(yyjson_arr_get_first(states), "excerpt"));
+    }
     CHECK(value && snprintf(f->output, sizeof(f->output), "%s", value) > 0);
     f->progress_bytes = input->summary.size;
     mu_json_close(&json);
@@ -413,7 +428,7 @@ static int full_prepare(void *state, const mu_model_input_t *input, const mu_too
     return 0;
 }
 
-static size_t inline_range(size_t limit, const char *expected)
+static size_t display_range(size_t limit, const char *expected, view_case_t view)
 {
     run_t r;
     mu_decision_memory_t memory = {.describe = full_fact, .context = &r.main};
@@ -421,6 +436,7 @@ static size_t inline_range(size_t limit, const char *expected)
     r.options.trigger_groups = 0; r.options.keep_groups = 1;
     r.config.summary_bytes = limit;
     r.config.decision = r.main.lookup = &memory;
+    r.main.view = view;
     r.main_model.prepare = full_prepare;
     run(&r);
     CHECK(!memory.private_snapshot && !r.result.summary_dispatches);
@@ -433,6 +449,11 @@ static size_t inline_range(size_t limit, const char *expected)
     return r.main.progress_bytes;
 }
 
+static size_t inline_range(size_t limit, const char *expected)
+{
+    return display_range(limit, expected, VIEW_COMPLETE);
+}
+
 static void inline_budget(void)
 {
     const char *full = "result=\"7\"\n";
@@ -441,6 +462,16 @@ static void inline_budget(void)
     compact = inline_range(expanded-1, "7");
     CHECK(compact > 1 && compact < expanded && inline_range(compact, "7") == compact);
     inline_range(compact-1, NULL);
+    /* A one-byte miss after escaping must never leave a partial observation.
+     * Scratch for the old range was already reused by the newer result. */
+    expanded = display_range(512, "other unrelated text before result=\"7\"\n", VIEW_EXCERPT);
+    {
+        size_t selected = display_range(expanded-1, full, VIEW_EXCERPT);
+        CHECK(compact < selected && selected < expanded);
+        CHECK(display_range(selected, full, VIEW_EXCERPT) == selected);
+        CHECK(display_range(selected-1, "7", VIEW_EXCERPT) == compact);
+        display_range(compact-1, NULL, VIEW_EXCERPT);
+    }
 }
 
 /* Old A, replacement A, B, C, back to A. The newest A requires a

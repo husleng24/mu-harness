@@ -127,7 +127,10 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     }
     if (*cancel) return 130;
     if (cli.memory.mode == MU_MEMORY_DECISION) {
-        mu_local_decision_init(&decision);
+        if (mu_local_decision_init(&decision, options->text) != MU_OK) {
+            (void)say(stderr, "Cannot bind decision memory to this task.\n");
+            return 1;
+        }
         cli.task.scope.evidence = &decision.evidence;
         config.decision = &decision.memory;
     }
