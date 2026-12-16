@@ -241,6 +241,8 @@ int main(void)
     check_excerpt("MAX_SIZE and other", 0, 0, "MAX_SIZE first\nMAX_SIZE MAX_SIZE duplicated\r\nMAX_SIZE last");
     check_excerpt("MAX_SIZE `limit`", 2, 1, "MAX_SIZE MAX_SIZE duplicated\r\nlimit = 1\n");
     check_excerpt("Check `limit`", 0, 1, "limit = 1\n");
+    check_excerpt("`ignore` `ignored`", 0, 1, "other ignored\n");
+    check_excerpt("`zz` `ignored` `aa`", 0, 1, "other ignored\n");
     check_excerpt("Check limit", 0, 0, NULL);
     check_excerpt("Other_MAX_SIZE and `lim`", 0, 0, NULL);
     check_excerpt("`x` MAX_SIZE `limit` MAX_SIZE", 1, 0, "MAX_SIZE MAX_SIZE duplicated\r\nlimit = 1\nMAX_SIZE last");

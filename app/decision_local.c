@@ -43,11 +43,17 @@ static size_t find_name(const mu_local_decision_t *s, const char *name, int *fou
 
 static int mentioned(const mu_local_decision_t *s, const char *p, const char *end)
 {
+    /* Sorted names bound the possible first byte. A single initial also
+     * lets us skip an entire nonmatching line before tokenizing it. */
+    char low = s->task[s->starts[0]], high = s->task[s->starts[s->names - 1]];
+    if (low == high && *p != low && !memchr(p, low, (size_t)(end - p))) return 0;
     while (p < end) {
-        int found;
         if (!name_char(*p)) { ++p; continue; }
-        (void)find_name(s, p, &found);
-        if (found) return 1;
+        if (*p >= low && *p <= high) {
+            int found;
+            (void)find_name(s, p, &found);
+            if (found) return 1;
+        }
         while (p < end && name_char(*p)) ++p;
     }
     return 0;
