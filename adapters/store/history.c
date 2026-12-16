@@ -598,7 +598,7 @@ const char *mu_history_deletion_ref(mu_history_t *h, size_t id, mu_history_ref_t
 {
     mu_store_t *s = h && id && ref ? acquire(h, NULL) : NULL;
     sqlite3_stmt *q;
-    size_t revision;
+    size_t revision = 0;
     int ok;
     if (!s) return unavailable;
     q = prepare(s, "SELECT revision FROM sessions WHERE id=?");

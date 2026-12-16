@@ -229,6 +229,7 @@ static void selection(void)
 {
     mu_history_t *a = open_history(0), *b = open_history(0);
     mu_history_info_t first, latest;
+    mu_history_ref_t preview;
     mu_history_item_t items[2];
     mu_turn_journal_t journal;
     mu_history_t *unexpected = NULL;
@@ -236,6 +237,10 @@ static void selection(void)
     size_t count;
     int more;
     CHECK(!mu_history_get(a, 0, &first) && first.ref.session == 1);
+    CHECK(!mu_history_deletion_ref(a, first.ref.session, &preview));
+    CHECK(mu_history_deletion_ref(a, first.ref.session + 1, &preview));
+    CHECK(preview.session == first.ref.session && preview.revision == first.ref.revision &&
+          !strcmp(preview.collection, first.ref.collection));
     CHECK(!mu_history_open(&scope, NULL, &unexpected) && !mu_history_close(unexpected));
     unexpected = NULL;
     other.identity.inode ^= 1;
