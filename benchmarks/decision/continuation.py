@@ -6,6 +6,7 @@ import re
 import tempfile
 
 from agent import execute, load_reader, replay, reply
+from continuation_reader import present
 from paired import compact
 from repository import digest, prepare_files
 from workspace import evidence
@@ -103,6 +104,7 @@ def main():
     p.add_argument("--parts", type=int, default=1)
     p.add_argument("--part", type=int, default=0)
     p.add_argument("--three", action="store_true", help="Run the additional three-group control separately")
+    p.add_argument("--task-reader", action="store_true", help="Use the optional flat-file task contract")
     group = p.add_mutually_exclusive_group(required=True)
     group.add_argument("--model", type=Path)
     group.add_argument("--replay", nargs="+", type=Path)
@@ -130,7 +132,8 @@ def main():
                     prepare_files(work, case)
                     if args.model:
                         row = execute(peer, work, mode, model, template, task=case["task"], capture=True,
-                                      fixed_reads=case["fixed"], requests=BUDGET, keep_groups=3 if args.three else None)
+                                      fixed_reads=case["fixed"], requests=BUDGET, keep_groups=3 if args.three else None,
+                                      present=present if args.task_reader else None)
                     else:
                         command = [peer, work, mode, case["task"], str(BUDGET)]
                         if args.three:
@@ -139,7 +142,10 @@ def main():
                         row = replay(command, prior)
                 row.update(id=case["id"], arm=arm, reader=name, control=case["control"], metrics=grade(case, row))
                 for step in row["trace"]:
-                    step["wire"] = digest(step.pop("request").encode())
+                    original = step.pop("request")
+                    step["wire"] = digest(original.encode())
+                    if args.task_reader:
+                        step["shown"] = digest(compact(present(json.loads(original))).encode())
                 if args.replay and row != prior:
                     raise ValueError(("Reproduction failed", arm, case["id"]))
                 results.append(row)

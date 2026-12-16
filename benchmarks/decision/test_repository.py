@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 import continuation
+import preprojection
 from agent import interact
 from repository import grade, prepare_files, propose, rule
 from workspace import evidence
@@ -177,6 +178,33 @@ class Evidence(unittest.TestCase):
         self.assertEqual(len(trial["trace"]), 5)
         self.assertEqual(trial["answer"], "UNKNOWN")
 
+    def test_no_snapshot_yet(self):
+        case = next(preprojection.cases())
+        for command, exact, failed in (
+                (read(case["want"]), True, 0),
+                (read("missing.txt"), False, 1),
+                (propose("read_evidence", dict(source_revision=7, record=3)), False, 1),
+                ("UNKNOWN", False, 0)):
+            with self.subTest(command=command):
+                prepare_files(self.root, case)
+
+                def respond(body, turn):
+                    self.assertEqual([t["name"] for t in body["tools"]], ["read_file"])
+                    if turn < 2:
+                        return rule(body, turn, case["fixed"])
+                    return dict(text=command, input=0), None
+
+                trial = interact([PEER, self.root, "default", case["task"], "3"], respond, True)
+                score = preprojection.grade(case, trial)
+                self.assertEqual((score["exact"], score["executed"], score["failed"]), (exact, exact, failed))
+                self.assertEqual(score["lookups"], int("read_evidence" in command))
+                # Even the correct third action has no remaining request
+                # to deliver an answer. An unsolicited lookup also uses the
+                # ordinary tool path and must not resolve an unlisted record.
+                if command != "UNKNOWN":
+                    self.assertIn("memory_error=budget", trial["diagnostic"])
+                    self.assertNotEqual(trial["exit"], 0)
+
     def test_using_a_value_as_the_next_path(self):
         for case in list(continuation.cases())[:2]:
             with self.subTest(case=case["id"]):
@@ -187,11 +215,19 @@ class Evidence(unittest.TestCase):
                         return rule(body, turn, case["fixed"])
                     _, view, raw = evidence(body)
                     if turn == 3:
+                        shown = continuation.present(body)
+                        self.assertEqual([t["name"] for t in shown["tools"]], ["read_file"])
+                        self.assertEqual(len(body["tools"]), 2)
                         key, path = view["states"][0]["excerpt"].strip().split("=")
                         self.assertEqual(key, "REPORT_PATH")
                         return dict(text=read(path)), None
                     self.assertEqual(raw[-1]["status"], "ok")
-                    return dict(text=json.loads(raw[-1]["output"])["content"]), None
+                    shown = continuation.present(body)
+                    actual = json.loads(raw[-1]["output"])
+                    self.assertNotIn("tools", shown)
+                    self.assertEqual(json.loads(shown["input"][-1]["content"]),
+                                     dict(status="ok", observation=actual))
+                    return dict(text=actual["content"]), None
 
                 trial = interact([PEER, self.root, "default", case["task"], str(continuation.BUDGET)], respond, True)
                 score = continuation.grade(case, trial)
@@ -200,6 +236,30 @@ class Evidence(unittest.TestCase):
                 verbose = continuation.grade(case, trial | {"answer": "Code " + trial["answer"]})
                 self.assertTrue(verbose["action"])
                 self.assertFalse(verbose["delivered"])
+
+    def test_inconclusive_binding(self):
+        # An ambiguous setting or a file read from the wrong path cannot
+        # justify closing the task, even if it returns a well-formed code.
+        case = next(continuation.cases())
+        for ambiguous in (True, False):
+            with self.subTest(ambiguous=ambiguous):
+                prepare_files(self.root, case)
+                if ambiguous:
+                    (self.root / "job.env").write_text(page("REPORT_PATH=a\nREPORT_PATH=b\n"))
+
+                def respond(body, turn):
+                    if turn < 3:
+                        return rule(body, turn, case["fixed"])
+                    if turn == 3 and not ambiguous:
+                        return dict(text=read("other.txt")), None
+                    self.assertIs(continuation.present(body), body)
+                    return dict(text="UNKNOWN"), None
+
+                (self.root / "other.txt").write_text("ABCD1234")
+                trial = interact([PEER, self.root, "default", case["task"], "5"], respond, True)
+                self.assertEqual(trial["exit"], 0, trial["diagnostic"])
+                self.assertEqual(trial["answer"], "UNKNOWN")
+                self.assertFalse(continuation.grade(case, trial)["delivered"])
 
     def test_external_change(self):
         for removed in (False, True):
