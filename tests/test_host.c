@@ -1170,6 +1170,61 @@ static void test_steering_does_not_authorize(void)
     CHECK(!mu_host_session_close(&session));
     finish(&s, MU_COMPLETED);
 }
+typedef struct {
+    size_t records, turns, first_requests, attempts, results;
+    int stop;
+} session_log_t;
+
+static int record_turn(void *context, size_t run, const mu_journal_entry_t *entry)
+{
+    session_log_t *log = context;
+    CHECK(entry->stream == 0 && !entry->generation && entry->first == log->records);
+    if (entry->phase == MU_JOURNAL_ATTEMPT) {
+        CHECK(entry->request && !entry->records.count && entry->max_records);
+        ++log->attempts;
+        if (entry->request->id == 1) {
+            CHECK(entry->request->kind == MU_MODEL_REQUEST);
+            ++log->first_requests;
+        }
+        if (log->stop && entry->request->kind == MU_ACTION_REQUEST) return 1;
+    } else {
+        const mu_record_t *r = entry->records.records;
+        CHECK(!entry->request && entry->records.count && r->run_id == run);
+        if (entry->phase == MU_JOURNAL_OBSERVED) ++log->results;
+        else {
+            if (r->kind == MU_RECORD_USER) ++log->turns;
+            log->records += entry->records.count;
+        }
+    }
+    CHECK(run == log->turns);
+    return 0;
+}
+
+static void test_logged_session(void)
+{
+    scenario_t s;
+    session_log_t log = {0};
+    mu_host_session_t session = {0};
+    mu_turn_journal_t journal = {&log, NULL};
+    initialize(&s, 7);
+    CHECK(mu_host_session_init_logged(&session, &s.model, &s.storage, &journal) == MU_INVALID_ARGUMENT);
+    journal.write = record_turn;
+    CHECK(mu_host_session_init_logged(&session, &s.model, &s.storage, &journal) == MU_OK);
+    CHECK(mu_host_session_run(&session, &s.config, &s.tools, task(), &s.result) == MU_OK);
+    CHECK(mu_host_session_run(&session, &s.config, &s.tools, task(), &s.result) == MU_OK);
+    CHECK(log.turns == 2 && log.first_requests == 2 && log.attempts == 4 && log.results == 4);
+    CHECK(log.records == 7 && mu_host_session_ready(&session));
+    answer(&s, "8");
+    CHECK(!mu_host_session_close(&session));
+
+    initialize(&s, 3);
+    log = (session_log_t){.stop = 1};
+    CHECK(mu_host_session_init_logged(&session, &s.model, &s.storage, &journal) == MU_OK);
+    CHECK(mu_host_session_run(&session, &s.config, &s.tools, task(), &s.result) == MU_OK);
+    CHECK(s.result.error == MU_HOST_JOURNAL && !mu_host_session_ready(&session));
+    CHECK(log.records == 3 && log.attempts == 2 && !s.fixture.tool_stats.executed);
+    CHECK(!mu_host_session_close(&session));
+}
 static void test_sessions(void)
 {
     scenario_t s;
@@ -1244,6 +1299,7 @@ static void test_sessions(void)
 
 int main(void)
 {
+    test_logged_session();
     test_sessions();
     test_steering();
     test_steering_per_run();

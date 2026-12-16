@@ -210,6 +210,11 @@ static void configure_run(host_state_t *host, const mu_host_config_t *config,
     host->active_context.first_record = 1;
 }
 
+static int logging(const host_state_t *host)
+{
+    return host->config->journal || (host->session && host->session->private_log.write);
+}
+
 /* ATTEMPT can outlive a crash before the callback even starts. OBSERVED
  * preserves associated results without claiming acceptance. A failed durable
  * publication cannot roll back local acceptance or permit another dispatch. */
@@ -218,8 +223,8 @@ static int journal(host_state_t *host, mu_journal_phase_t phase, size_t first, m
     const mu_host_journal_t *j = host->config->journal;
     mu_host_result_t *out = &host->result;
     mu_journal_entry_t entry;
-    if (!j) return 1;
-    entry = (mu_journal_entry_t){phase, j->stream, out->archived_records + first,
+    if (!logging(host)) return 1;
+    entry = (mu_journal_entry_t){phase, j ? j->stream : 0, out->archived_records + first,
                                  out->context_generation, NULL, delta, 0, 0, {NULL, 0}};
     if (phase == MU_JOURNAL_PUBLISHED && delta.records[0].kind == MU_RECORD_DECISION)
         entry.summary = host->active_context.summary;
@@ -229,7 +234,12 @@ static int journal(host_state_t *host, mu_journal_phase_t phase, size_t first, m
         entry.max_records = model ? host->model->max_actions + 1 : 1;
         entry.max_bytes = model ? host->model->max_bytes : host->tools->max_output_bytes;
     }
-    if (j->write(j->context, &entry) == 0) return 1;
+    if (j) {
+        if (j->write(j->context, &entry) == 0) return 1;
+    } else {
+        const mu_turn_journal_t *turn = &host->session->private_log;
+        if (turn->write(turn->context, host->history.run_id, &entry) == 0) return 1;
+    }
     fail(out, MU_HOST_JOURNAL, MU_OK);
     return 0;
 }
@@ -238,7 +248,7 @@ static int journal(host_state_t *host, mu_journal_phase_t phase, size_t first, m
  * before entering the external callback, without treating it as a denial. */
 static int begin_attempt(host_state_t *host)
 {
-    if (!host->config->journal) return 1;
+    if (!logging(host)) return 1;
     return journal(host, MU_JOURNAL_ATTEMPT, host->history.records, (mu_context_t){0}) &&
            !cancelled(&host->config->cancel);
 }
@@ -439,7 +449,7 @@ static void run_model(host_state_t *host)
     }
     if (output.request_id == host->request.id &&
         !journal(host, MU_JOURNAL_OBSERVED, h->records, pending(h))) goto discard;
-    if (config->journal && cancelled(&config->cancel)) goto discard;
+    if (logging(host) && cancelled(&config->cancel)) goto discard;
 
     /* Nothing can interrupt acceptance, private commit and local publication.
      * A commit violation abandons the advanced kernel without replay. */
@@ -718,6 +728,15 @@ mu_result_t mu_host_session_init(mu_host_session_t *s, const mu_model_adapter_t 
     s->private_model = *model; s->private_storage = *storage;
     s->private_initialized = s->private_ready = 1;
     return MU_OK;
+}
+mu_result_t mu_host_session_init_logged(mu_host_session_t *s, const mu_model_adapter_t *model,
+    const mu_host_storage_t *storage, const mu_turn_journal_t *log)
+{
+    mu_result_t rc;
+    if (!log || !log->write) return MU_INVALID_ARGUMENT;
+    rc = mu_host_session_init(s, model, storage);
+    if (rc == MU_OK) s->private_log = *log;
+    return rc;
 }
 mu_result_t mu_host_session_run(mu_host_session_t *s, const mu_host_config_t *config,
     const mu_tool_adapter_t *tools, mu_bytes_t task, mu_host_result_t *result)

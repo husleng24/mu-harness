@@ -2113,3 +2113,26 @@ macOS arm64 的七服务、Store、TUI 组合在 Debug、Release 和 ASan/UBSan 
 在 `benchmarks/live` 运行 `python3 -B -m unittest discover` 通过 79 项，`bash verify.sh` 重建的 14 张成绩表和 4 张中断清单逐字节一致。`node --check client.mjs` 和四个构建与核验脚本的 `bash -n` 通过。按工作流用 `benchmarks/memory.py` 与固定对照 `6ba1253` 进行 800 对会话，逐对核对结果、引用、工具次数和记录数。五道题中，keep、summary 和 adaptive 在两版均正确回答 4/4，window 均为 1/4，所有策略均正确拒答 1/1。重复会话只检验稳定性。
 
 各项可按提交独立回退。文件搜索的两个提交应按逆序一起撤销。工作流和配对脚本一起回退即可恢复前置构建。无需迁移会话、改动模型配置或重跑历史付费试次。
+
+## 59. 2026-12-16 工作台会话管理
+
+从 `a1d2a60` 在独立工作树实施 S1 至 S3。完成标准是退出后能在同一工作区选择历史并根据先前的真实观察继续任务。查看、切换、过期、核对和异常重开产生的历史工具重放数必须为零。命令、保留和错误语义见[会话管理](session-management.md)，职责边界见[设计第 9.8 节](design.md#98-memory-扩展边界)。
+
+| 阶段 | 实现与验收 |
+| --- | --- |
+| S1 多轮日志 | [Host 测试](../tests/test_host.c)和[真实 SQLite 测试](../tests/test_history.c)覆盖重复请求号、STEERING、九类错配、并发旧写者、集合身份与旧库独立性。八个进程中断点前后用外部计数核对执行次数。SQLite VFS 注入短写、空间不足和同步失败，Linux 另测关闭失败。 |
+| S2 工作区管理 | [终端测试](../tests/tui_history.py)覆盖两步授权、无授权不建库、私有路径、跨页选择、过期、删除、两个终端切换保存策略和修订竞争。未决影响期间能读，写入在新审批之前被拒绝，用户 Shell 的两个入口都被阻止。 |
+| S3 公开历史接续 | [范围测试](../tests/test_resume.c)核对 98,304 字节和超出一字节的边界、原目标、完整回合选择、三动作中断与磁盘容量。[四种原生协议](../tests/test_models.c)通过本地假传输验证新 USER、当前根规则、无旧私有字段、无原生工具重放。PTY 连续两次重启，缩小证据范围会改变演示模型的答案。Linux 另用假传输核对额度耗尽、显式切换与累计用量。 |
+
+按[完整组合构建](build.md#双平台升级构建)配置七个服务、TUI 和 Store，执行 `cmake --build` 与 `ctest --output-on-failure`。ASan/UBSan 使用 `-DMU_ENABLE_SANITIZERS=ON`。测试期间使用临时目录、离线模型和本地协议夹具。没有访问真实模型、签发安装包或验证物理掉电。S4 跨回合压缩和 S5 分支、导出、树形历史待单独设计验收。
+
+### 59.1 验证结果
+
+| 环境 | 范围与结果 |
+| --- | --- |
+| macOS arm64，Apple Clang | 七服务 Debug、Release、ASan/UBSan 和 universal2 的原生运行各 39/39。默认 4/4，仅 Store 16/16，TUI 与 Store 离线组合 27/27，七服务 TUI 关闭 Store 26/26。单独使用 Gemini 加工作台 33/33，Codex 加 Store 关闭 TUI 24/24。 |
+| macOS x86_64，Rosetta | 七服务 Release 39/39。测试替身的 `fstatat` 声明改用 SDK 的 inode 符号规则，保留原竞态断言。 |
+| Debian 12 arm64 虚拟机，GCC 12 | 七服务 Release 和 ASan/UBSan 各 62/62。补充关闭 Store 的演示行为和待发输入用例后，复跑 Release 62/62、ASan/UBSan 相关用例 13/13。七服务 TUI 关闭 Store 44/44，仅 Store 17/17，默认 4/4。 |
+| Linux x86_64，GCC 12 交叉构建、QEMU 用户态 | 七服务 Release 的 15 项核心用例全部通过，另通过 `tui_history` 与 `tui_history_budget` 两条 PTY 流程。未在原生 x86_64 Linux 主机上跑完整套件。 |
+
+将 universal2 安装到临时前缀，两种架构的 `--help` 输出一致。在 80×24 终端复核文档示例，三回合共两次读取，接续所在回合的工具尝试为零。独立核查待发送 Shell 报告和暂停待办都未写入记录。Clang 静态分析覆盖本次改动的 14 个生产 C 文件，未报告诊断。

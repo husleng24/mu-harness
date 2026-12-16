@@ -24,6 +24,11 @@ int mu_settings_word(const char *text, size_t capacity);
  * @return NULL on success, or a static diagnostic; output unchanged on error.
  */
 const char *mu_settings_directory(char path[MU_SETTINGS_PATH]);
+/** Explicitly create only the last directory component if missing, then
+ * verify ownership and privacy through no-follow traversal. Reject checkout
+ * parents before creation. No settings are loaded or changed. Returns NULL
+ * or a static diagnostic. */
+const char *mu_settings_ensure_history_directory(const char *directory);
 /** Read settings.json using no-follow directory traversal and bounded strict JSON.
  * The final directory must be owned by this UID with mode 0700; the file must be
  * a single-link, same-UID regular file with mode 0600. No directories or locks

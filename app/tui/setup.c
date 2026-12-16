@@ -54,7 +54,7 @@ const char *mu_tui_setup_init(mu_tui_setup_t *s, int argc, char **argv)
         s->options.effort = NULL;
         s->options.requests = s->selection.requests; s->options.steps = s->selection.steps;
     }
-    if (!mu_task_options_overlay(argc, argv, &s->options)) return "Invalid TUI options; use mu --help";
+    if (!mu_task_options_start(argc, argv, &s->options, &s->start)) return "Invalid TUI options; use mu --help";
     if (!mu_settings_word(s->options.provider, sizeof(s->selection.provider)) ||
         (s->options.model != NULL && !mu_settings_word(s->options.model, sizeof(s->selection.model))))
         return "Provider/model IDs must be printable ASCII words (31/127 bytes maximum)";
@@ -231,7 +231,7 @@ int mu_tui_setup_describe(const mu_tui_setup_t *s, char *text, size_t capacity)
         s->options.allow_read ? "this process" : "not allowed",
         s->options.scope.write ? "ask" : "off", s->options.scope.exec ? "ask" : "off",
         s->options.scope.search ? "on" : "off",
-        s->options.requests, s->options.steps, s->demo || !auth ? "   (request cap inactive)" : "");
+        s->options.requests, s->options.steps, s->demo || !auth ? "   request cap inactive" : "");
     if (n < 0 || (size_t)n >= capacity) return 0;
     used = (size_t)n;
     if (!s->panel) return 1;

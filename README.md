@@ -74,6 +74,12 @@ workspace=$(mktemp -d)
 2. Enter `read hello.txt` to see the contents. The file stays in `$workspace`.
 3. Type `/quit` to exit.
 
+### Continue a saved session
+
+Add `-DMU_BUILD_STORE=ON` to the TUI build above and rebuild with SQLite 3.37+ and JSON support. Saving starts off. In an empty workbench, run `/sessions enable` to review the private directory, plaintext contents and retention limits. Use `/sessions on` to opt in for this workspace.
+
+Reopen with `mu -c` for the latest preview or `mu --resume` for the picker. For the offline demo, use `./build-demo/mu --demo -C "$workspace" -c`. Only `/resume send TASK` sends the selected history with a new instruction. Past tools are never replayed. See [session management](docs/session-management.md) for selection, deletion and interrupted actions.
+
 ### Check the CLI version
 
 `mu --version` prints the build origin. Source builds stay offline for updates and keep your original CMake options and install prefix. Managed releases will check GitHub after the workbench opens. Set `MU_NO_UPDATE_CHECK=1` to disable the automatic check. Use `mu update --check` to check manually or `mu update` to review and confirm installation. The [release channel](docs/update-design.md) is pending its first signed release.

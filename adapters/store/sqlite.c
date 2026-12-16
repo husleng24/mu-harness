@@ -12,7 +12,6 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define DATABASE "memory.sqlite3"
 #define PAGE_LIMIT 4096
 #define TEXT_LIMIT 262144u
 
@@ -20,23 +19,17 @@
  * (run, stream, idx), including artifacts: no second file commit protocol.
  * A stream is the main Host (0) or one auxiliary Host, never a provider ID. */
 static const char schema[] =
-    "BEGIN IMMEDIATE;"
     "CREATE TABLE runs(id INTEGER PRIMARY KEY AUTOINCREMENT,parent INTEGER NOT NULL,scope TEXT NOT NULL,"
     "goal TEXT NOT NULL,finish INTEGER,host_error INTEGER,session_error INTEGER,"
-    "generation INTEGER NOT NULL DEFAULT 0,summary TEXT) STRICT;"
+    "generation INTEGER NOT NULL DEFAULT 0,summary TEXT) STRICT;";
+
+static const char journal_tables[] =
     "CREATE TABLE attempts(run INTEGER NOT NULL,stream INTEGER NOT NULL,request INTEGER NOT NULL,"
     "first_idx INTEGER NOT NULL,kind TEXT NOT NULL,model INTEGER,action INTEGER,reviewed INTEGER NOT NULL DEFAULT 0,"
     "PRIMARY KEY(run,stream,request)) STRICT;"
     "CREATE TABLE records(run INTEGER NOT NULL,stream INTEGER NOT NULL,idx INTEGER NOT NULL,request INTEGER NOT NULL,"
     "kind TEXT NOT NULL,decision INTEGER,model INTEGER,action INTEGER,status TEXT,name TEXT,body TEXT NOT NULL,"
-    "published INTEGER NOT NULL,generation INTEGER NOT NULL,PRIMARY KEY(run,stream,idx)) STRICT;"
-    "PRAGMA application_id=1297435956;PRAGMA user_version=1;COMMIT;";
-
-/* A failed, missing or unpublished effectful result needs external review.
- * A read-only follow-up may collect evidence, but never clears this predicate. */
-#define UNRESOLVED "a.kind='effect' AND a.reviewed=0 AND NOT EXISTS (SELECT 1 FROM records r " \
-    "WHERE r.run=a.run AND r.stream=a.stream AND r.idx=a.first_idx AND r.request=a.request " \
-    "AND r.status='ok' AND r.published=1)"
+    "published INTEGER NOT NULL,generation INTEGER NOT NULL,PRIMARY KEY(run,stream,idx)) STRICT;";
 
 static int scalar(mu_store_t *s, const char *sql, sqlite3_int64 *out)
 {
@@ -80,12 +73,12 @@ int mu_db_commit(mu_store_t *s, int ok)
     return 0;
 }
 
-static int private_file(int dir, const char *name, int optional)
+static int private_file(int dir, const char *name, int optional, size_t pages)
 {
     struct stat st;
     if (fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW)) return optional && errno == ENOENT;
     return S_ISREG(st.st_mode) && st.st_nlink == 1 && st.st_uid == geteuid() &&
-        (st.st_mode & 07777) == 0600 && st.st_size >= 0 && st.st_size <= 2 * PAGE_LIMIT * 4096;
+        (st.st_mode & 07777) == 0600 && st.st_size >= 0 && (uintmax_t)st.st_size <= 2 * pages * 4096;
 }
 
 static int absent(int dir, const char *name)
@@ -142,20 +135,33 @@ static int workspace_scope(mu_store_t *s, const char *dir, const char *workspace
     return n > 0 && (size_t)n < sizeof(s->scope);
 }
 
-static int initialize(mu_store_t *s, const char *directory, int create)
+int mu_db_limit(mu_store_t *s, size_t pages)
 {
-    char file[PATH_MAX];
-    int n = snprintf(file, sizeof(file), "%s/" DATABASE, directory), dir = s->directory;
-    int fresh = absent(dir, DATABASE);
-    if (n < 0 || (size_t)n >= sizeof(file) || !absent(dir, DATABASE "-wal") ||
-        !absent(dir, DATABASE "-shm") || !private_file(dir, DATABASE "-journal", 1)) return 0;
-    if (fresh) {
+    char sql[64];
+    int n = snprintf(sql, sizeof(sql), "PRAGMA max_page_count=%zu", pages);
+    if (n <= 0 || (size_t)n >= sizeof(sql) || !equals(s, sql, (sqlite3_int64)pages)) return 0;
+    s->pages = pages;
+    return 1;
+}
+
+static int initialize(mu_store_t *s, const char *directory, int create, int *fresh)
+{
+    const char *name = s->multi ? "sessions.sqlite3" : "memory.sqlite3";
+    size_t pages = s->multi ? 65536u : PAGE_LIMIT;
+    char file[PATH_MAX], journal[40], wal[40], shm[40];
+    int n = snprintf(file, sizeof(file), "%s/%s", directory, name), dir = s->directory;
+    *fresh = absent(dir, name);
+    if (n < 0 || (size_t)n >= sizeof(file) || snprintf(wal, sizeof(wal), "%s-wal", name) < 0 ||
+        snprintf(shm, sizeof(shm), "%s-shm", name) < 0 ||
+        snprintf(journal, sizeof(journal), "%s-journal", name) < 0 ||
+        !absent(dir, wal) || !absent(dir, shm) || !private_file(dir, journal, 1, pages)) return 0;
+    if (*fresh) {
         int fd;
-        if (!create || !absent(dir, DATABASE "-journal")) return 0;
-        fd = openat(dir, DATABASE, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+        if (!create || !absent(dir, journal)) return 0;
+        fd = openat(dir, name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
         if (fd < 0 || close(fd) || fsync(dir)) return 0;
     }
-    if (!private_file(dir, DATABASE, 0) || sqlite3_open_v2(file, &s->db,
+    if (!private_file(dir, name, 0, pages) || sqlite3_open_v2(file, &s->db,
             SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW | SQLITE_OPEN_PRIVATECACHE, NULL) != SQLITE_OK) return 0;
     sqlite3_limit(s->db, SQLITE_LIMIT_LENGTH, 2 * 1024 * 1024);
     sqlite3_limit(s->db, SQLITE_LIMIT_ATTACHED, 0);
@@ -163,14 +169,35 @@ static int initialize(mu_store_t *s, const char *directory, int create)
         sqlite3_db_config(s->db, SQLITE_DBCONFIG_DEFENSIVE, 1, NULL) == SQLITE_OK &&
         execute(s, "PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-1024;"
                    "PRAGMA synchronous=EXTRA; PRAGMA secure_delete=ON;") &&
-        (!fresh || execute(s, "PRAGMA page_size=4096;PRAGMA journal_mode=DELETE;")) &&
+        (!*fresh || execute(s, "PRAGMA page_size=4096;PRAGMA journal_mode=DELETE;")) &&
         equals(s, "SELECT journal_mode='delete' FROM pragma_journal_mode", 1) &&
         equals(s, "PRAGMA synchronous", 3) && equals(s, "PRAGMA page_size", 4096) &&
-        equals(s, "PRAGMA max_page_count=4096", PAGE_LIMIT) &&
-        equals(s, "SELECT json_valid('{}')", 1) && (!fresh || (execute(s, schema) && !fsync(dir))) &&
-        equals(s, "PRAGMA application_id", 1297435956) &&
+        mu_db_limit(s, pages) && equals(s, "SELECT json_valid('{}')", 1) &&
+        (!*fresh || (execute(s, "BEGIN IMMEDIATE") && execute(s, journal_tables) &&
+            (s->multi || (execute(s, schema) && execute(s, "PRAGMA application_id=1297435956;"
+                "PRAGMA user_version=1;COMMIT;") && !fsync(dir))))) &&
+        (s->multi || equals(s, "PRAGMA application_id", 1297435956)) &&
         equals(s, "SELECT count(*) FROM sqlite_schema WHERE type IN ('trigger','view')", 0) &&
         equals(s, "SELECT count(*) FROM pragma_quick_check WHERE quick_check!='ok'", 0);
+}
+
+/* An empty history database returns with the schema transaction open.
+ * Its owner adds the workspace binding and limits in the same commit. */
+mu_store_t *mu_db_open(const char *directory, const char *workspace, const mu_workspace_id_t *expected,
+                        int create, int multi, int *fresh)
+{
+    mu_store_t *s;
+    if (!directory || directory[0] != '/' || ((create || expected || multi) && !workspace)) return NULL;
+    s = calloc(1, sizeof(*s));
+    if (!s) return NULL;
+    s->directory = -1;
+    s->multi = multi;
+    if (!lock_directory(s, directory) || (workspace && !workspace_scope(s, directory, workspace, expected)) ||
+        !initialize(s, directory, create, fresh)) {
+        (void)mu_store_close(s);
+        return NULL;
+    }
+    return s;
 }
 
 int mu_store_open(const char *directory, const char *workspace, int create, mu_store_t **store)
@@ -183,12 +210,11 @@ int mu_store_open_checked(const char *directory, const char *workspace, const mu
 {
     mu_store_t *s;
     sqlite3_int64 version;
-    if (!directory || !store || directory[0] != '/' || ((create || expected) && !workspace)) return 1;
-    s = calloc(1, sizeof(*s));
+    int fresh;
+    if (!store) return 1;
+    s = mu_db_open(directory, workspace, expected, create, 0, &fresh);
     if (!s) return 1;
-    s->directory = -1;
-    if (!lock_directory(s, directory) || (workspace && !workspace_scope(s, directory, workspace, expected)) ||
-        !initialize(s, directory, create) || !scalar(s, "PRAGMA user_version", &version)) goto fail;
+    if (!scalar(s, "PRAGMA user_version", &version)) goto fail;
     if (version == 2) {
         if (!mu_notes_valid(s)) goto fail;
         s->knowledge = 1;
@@ -221,18 +247,29 @@ static int latest(mu_store_t *s, size_t id)
     return id <= INT64_MAX && equals(s, "SELECT coalesce(max(id),0) FROM runs", (sqlite3_int64)id);
 }
 
+/* The 16-page reserve covers small updates to the head, terminal outcome,
+ * and reconciliation flags. The estimate includes index splits and another
+ * copy of the payload. Actual filesystem space can still fail independently. */
+static int reserve_pages(mu_store_t *s, size_t records, size_t bytes)
+{
+    sqlite3_int64 pages;
+    if (bytes > TEXT_LIMIT || !scalar(s,
+        "SELECT page_count-freelist_count FROM pragma_page_count,pragma_freelist_count", &pages) ||
+        pages < 0 || (uint64_t)pages > s->pages) return 0;
+    if (records > s->pages / 4 || (size_t)pages + 16 + records * 4 + bytes / 2048 > s->pages) {
+        s->quota = 1;
+        return 0;
+    }
+    return 1;
+}
+
 static int attempt(mu_store_t *s, const mu_journal_entry_t *e)
 {
     const mu_request_t *r = e->request;
     const char *kind = "model";
     int action = r->kind == MU_ACTION_REQUEST;
     sqlite3_stmt *q;
-    sqlite3_int64 pages;
-    /* Budget conservatively for payload, B-tree splits and publication. This
-     * guards the store quota, not a promise that the device cannot fill/fail. */
-    if (e->max_bytes > TEXT_LIMIT || e->max_records > PAGE_LIMIT / 4 ||
-        !scalar(s, "SELECT page_count-freelist_count FROM pragma_page_count,pragma_freelist_count", &pages) ||
-        pages < 0 || (size_t)pages + 16 + e->max_records * 4 + e->max_bytes / 2048 > PAGE_LIMIT) return 0;
+    if (!reserve_pages(s, e->max_records, e->max_bytes)) return 0;
     if (action) {
         mu_bytes_t name = r->data.action.action.name;
         if (s->is_reader ? s->is_reader(name) == 1 :
@@ -251,15 +288,23 @@ static int attempt(mu_store_t *s, const mu_journal_entry_t *e)
         number(q, 7, r->data.action.action.id))), 1);
 }
 
-static int insert_record(mu_store_t *s, const mu_journal_entry_t *e, size_t i)
+static int store_record(mu_store_t *s, const mu_journal_entry_t *e, size_t i, int publish)
 {
     const mu_record_t *r = &e->records.records[i];
-    sqlite3_stmt *q = prepare(s, "INSERT INTO records VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)");
+    /* A staged row is evidence of exactly one payload. Bind the same
+     * columns on both paths so publication cannot substitute new bytes. */
+    sqlite3_stmt *q = prepare(s, publish ?
+        "UPDATE records SET published=?12,generation=?13 WHERE run=?1 AND stream=?2 AND idx=?3 "
+        "AND request=?4 AND kind=?5 AND decision IS ?6 AND model IS ?7 AND action IS ?8 AND "
+        "status IS ?9 AND name IS ?10 AND body=?11 AND published=0" :
+        "INSERT INTO records VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)");
     int ok = q && number(q, 1, s->run) && number(q, 2, e->stream) && number(q, 3, e->first+i) &&
         number(q, 4, r->request_id) && number(q, 12, e->phase == MU_JOURNAL_PUBLISHED) &&
         number(q, 13, e->generation);
     if (!ok) { sqlite3_finalize(q); return 0; }
     switch (r->kind) {
+    case MU_RECORD_STEERING:
+        ok = s->multi && text(q, 5, "steering") && mu_db_payload(q, 11, r->data.user); break;
     case MU_RECORD_USER:
         ok = text(q, 5, "user") && mu_db_payload(q, 11, r->data.user); break;
     case MU_RECORD_DECISION:
@@ -278,10 +323,73 @@ static int insert_record(mu_store_t *s, const mu_journal_entry_t *e, size_t i)
     return changed(s, q, ok, 1);
 }
 
-static int record_delta(mu_store_t *s, const mu_journal_entry_t *e)
+static int proposal_matches(mu_store_t *s, const mu_journal_entry_t *e, size_t model,
+                            size_t action, const mu_action_t *call)
+{
+    sqlite3_stmt *q = prepare(s, "SELECT 1 FROM records r WHERE r.run=?1 AND r.stream=?2 "
+        "AND r.kind='proposal' AND r.published=1 AND r.request=?3 AND r.action=?4 AND "
+        "(?5 IS NULL OR (r.name=?5 AND r.body=?6)) AND NOT EXISTS(SELECT 1 FROM attempts "
+        "WHERE run=?1 AND stream=?2 AND model=?3 AND action=?4) AND NOT EXISTS(SELECT 1 FROM records "
+        "WHERE run=?1 AND stream=?2 AND model=?3 AND action=?4 AND kind='observation')");
+    int ok = q && number(q, 1, s->run) && number(q, 2, e->stream) && number(q, 3, model) &&
+        number(q, 4, action) && (!call || (mu_db_payload(q, 5, call->name) && mu_db_payload(q, 6, call->arguments))) &&
+        sqlite3_step(q) == SQLITE_ROW && sqlite3_step(q) == SQLITE_DONE;
+    return sqlite3_finalize(q) == SQLITE_OK && ok;
+}
+
+/* USER, steering and local refusals have no external attempt. Every other
+ * published delta must match the whole observed batch in this durable turn. */
+static int turn_delta(mu_store_t *s, const mu_journal_entry_t *e, size_t *inserted)
+{
+    const mu_record_t *r = e->records.records;
+    sqlite3_stmt *q;
+    size_t i;
+    int rc, ok, publish = 0;
+    if (e->phase == MU_JOURNAL_ATTEMPT) {
+        const mu_request_t *request = e->request;
+        if (request->kind == MU_ACTION_REQUEST && !proposal_matches(s, e, request->data.action.model_request_id,
+            request->data.action.action.id, &request->data.action.action)) return 0;
+        return attempt(s, e);
+    }
+    if (r->kind == MU_RECORD_USER || r->kind == MU_RECORD_STEERING) {
+        if (e->phase != MU_JOURNAL_PUBLISHED || e->records.count != 1 || !reserve_pages(s, 1, r->data.user.size) ||
+            ((r->kind == MU_RECORD_USER) != (r->request_id == 0))) return 0;
+    } else {
+        int model = r->kind == MU_RECORD_DECISION;
+        if (!model && (r->kind != MU_RECORD_OBSERVATION || e->records.count != 1)) return 0;
+        for (i = 1; i < e->records.count; ++i)
+            if (e->records.records[i].kind != MU_RECORD_ACTION ||
+                e->records.records[i].request_id != r->request_id) return 0;
+        q = prepare(s, "SELECT first_idx=?4 AND ((kind='model' AND ?5 IS NULL) OR (model=?5 AND action=?6)),"
+            "(SELECT count(*) FROM records WHERE run=?1 AND stream=?2 AND request=?3 AND published=0) "
+            "FROM attempts WHERE run=?1 AND stream=?2 AND request=?3");
+        ok = q && number(q, 1, s->run) && number(q, 2, e->stream) && number(q, 3, r->request_id) &&
+            number(q, 4, e->first) && (model || (number(q, 5, r->data.observation.model_request_id) &&
+            number(q, 6, r->data.observation.action_id)));
+        rc = ok ? sqlite3_step(q) : SQLITE_ERROR;
+        if (rc == SQLITE_ROW) {
+            publish = e->phase == MU_JOURNAL_PUBLISHED;
+            ok = sqlite3_column_int(q, 0) == 1 && sqlite3_column_int64(q, 1) ==
+                (publish ? (sqlite3_int64)e->records.count : 0) && sqlite3_step(q) == SQLITE_DONE;
+        } else {
+            ok = rc == SQLITE_DONE && !model && e->phase == MU_JOURNAL_PUBLISHED &&
+                r->data.observation.status != MU_ACTION_OK && reserve_pages(s, 1, r->data.observation.output.size) &&
+                proposal_matches(s, e,
+                r->data.observation.model_request_id, r->data.observation.action_id, NULL);
+        }
+        if (sqlite3_finalize(q) != SQLITE_OK || !ok) return 0;
+    }
+    if (publish) *inserted = 0;
+    for (i = 0; i < e->records.count; ++i) if (!store_record(s, e, i, publish)) return 0;
+    return 1;
+}
+
+int mu_db_record_delta(mu_store_t *s, const mu_journal_entry_t *e, size_t *inserted)
 {
     size_t i;
     sqlite3_stmt *q;
+    if (inserted) *inserted = e->phase == MU_JOURNAL_ATTEMPT ? 1 : e->records.count;
+    if (s->multi) return inserted && turn_delta(s, e, inserted);
     if (e->phase == MU_JOURNAL_ATTEMPT) return attempt(s, e);
     if (e->phase == MU_JOURNAL_PUBLISHED && e->first) {
         const mu_record_t *r = e->records.records;
@@ -293,10 +401,13 @@ static int record_delta(mu_store_t *s, const mu_journal_entry_t *e)
             !number(q, 4, r->request_id) || !number(q, 5, e->first) || !number(q, 6, e->first+e->records.count) ||
             sqlite3_step(q) != SQLITE_DONE) { sqlite3_finalize(q); return 0; }
         if (sqlite3_finalize(q) != SQLITE_OK) return 0;
-        if (sqlite3_changes(s->db)) return (size_t)sqlite3_changes(s->db) == e->records.count;
+        if (sqlite3_changes(s->db)) {
+            if (inserted) *inserted = 0;
+            return (size_t)sqlite3_changes(s->db) == e->records.count;
+        }
         if (r->kind != MU_RECORD_OBSERVATION || r->data.observation.status == MU_ACTION_OK) return 0;
     }
-    for (i = 0; i < e->records.count; ++i) if (!insert_record(s, e, i)) return 0;
+    for (i = 0; i < e->records.count; ++i) if (!store_record(s, e, i, 0)) return 0;
     return 1;
 }
 
@@ -307,7 +418,7 @@ static int write_entry(void *context, const mu_journal_entry_t *e)
     if (!execute(s, "BEGIN IMMEDIATE")) { s->failed = 1; return 1; }
     /* Auxiliary COMPLETE precedes policy validation. Hand off only the exact
      * text activated by a later committed main decision, in its transaction. */
-    int ok = record_delta(s, e);
+    int ok = mu_db_record_delta(s, e, NULL);
     if (ok && !e->stream && e->phase == MU_JOURNAL_PUBLISHED && e->generation != s->generation) {
         sqlite3_stmt *q = prepare(s, "UPDATE runs SET generation=?,summary=? WHERE id=? AND generation=?");
         ok = changed(s, q, q && number(q, 1, e->generation) && (!e->summary.size || mu_db_payload(q, 2, e->summary)) &&

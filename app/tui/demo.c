@@ -42,11 +42,37 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
         if (r->data.observation.status == MU_ACTION_DENIED) out->decision.kind = MU_DECISION_REFUSE;
         return 0;
     }
-    out->text = span("Offline demo: read PATH | write PATH TEXT | wait. Commands operate on the current turn.");
+    out->text = span("Offline demo: read PATH | write PATH TEXT | wait"
+#ifdef MU_WITH_STORE
+                     " | recall"
+#endif
+                     ". Commands operate on the current turn.");
     if (user == context->count ||
         !mu_json_read(&parsed, context->records[user].data.user.data, context->records[user].data.user.size, MU_TASK_BYTES)) goto done;
     task = mu_json_string(yyjson_obj_get(yyjson_doc_get_root(parsed.doc), "task"));
     if (task == NULL) goto done;
+#ifdef MU_WITH_STORE
+    /* Answer from the actual evidence in this USER. No path lookup or tool
+     * execution is necessary, even if the original file has since changed. */
+    if (!strcmp(task, "recall")) {
+        yyjson_val *items = yyjson_obj_get(yyjson_doc_get_root(parsed.doc), "handoff");
+        yyjson_val *first = yyjson_arr_get_first(items);
+        yyjson_val *records = yyjson_obj_get(first, "records");
+        out->text = span("No selected historical observation");
+        if (!yyjson_equals_str(yyjson_obj_get(first, "kind"), "mu_session_history")) goto done;
+        for (i = yyjson_arr_size(records); i; --i) {
+            yyjson_val *record = yyjson_arr_get(records, i - 1);
+            const char *body = mu_json_string(yyjson_obj_get(record, "body"));
+            if (!yyjson_equals_str(yyjson_obj_get(record, "kind"), "observation") || !body) continue;
+            d->arguments = malloc(strlen(body) + 1);
+            if (!d->arguments) goto failed;
+            strcpy(d->arguments, body);
+            out->text = span(d->arguments);
+            break;
+        }
+        goto done;
+    }
+#endif
     doc = yyjson_mut_doc_new(NULL);
     if (doc == NULL) goto failed;
     root = yyjson_mut_obj(doc);

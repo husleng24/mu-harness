@@ -33,6 +33,7 @@ typedef struct {
     size_t run_id; /**< Nonzero application identity, separate from kernel request IDs. */
     size_t steered_request; /**< Target request only after Host publication in this Run, else zero. */
     mu_context_t committed; /**< Immutable published prefix, borrowed until close. */
+    size_t committed_bytes; /**< Payload bytes of that prefix, excluding pending diagnostics. */
     mu_context_t pending; /**< Diagnostic-only records, available after execution. */
     int done; /**< Execution and the initial cleanup attempt have returned. */
     int continuable; /**< Session accepts another USER after this worker is joined. */

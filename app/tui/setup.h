@@ -15,6 +15,7 @@ typedef enum {
  */
 typedef struct {
     mu_task_options_t options; /**< Effective task configuration, not an active Run. */
+    mu_task_start_t start; /**< Local preview request, separate from task options. */
     mu_settings_t selection; /**< Owned provider/model and saved-limit values. */
     char workspace[MU_SETTINGS_PATH]; /**< Resolved working directory. */
     mu_workspace_id_t identity; /**< Workspace identity at selection. */

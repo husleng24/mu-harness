@@ -11,7 +11,7 @@
 /** Source of an optional application-provided USER attachment. */
 typedef enum {
     MU_INPUT_PLAIN, /**< Manual text with optional PNG, or plain text. */
-    MU_INPUT_HANDOFF, /**< Selected public observation from a prior session. */
+    MU_INPUT_HANDOFF, /**< Selected historical evidence for the first USER of a new instance. */
     MU_INPUT_SHELL /**< Process report for an explicitly shared user command. */
 } mu_input_source_t;
 /** One explicit turn, borrowed only through input preparation. */

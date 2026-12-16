@@ -13,7 +13,8 @@ struct mu_store {
     char scope[PATH_MAX + 64];
     char *read_only;
     int (*is_reader)(mu_bytes_t);
-    size_t run, generation, blocked_request;
+    size_t run, generation, blocked_request, pages;
+    int multi, quota;
 };
 
 static inline int execute(mu_store_t *s, const char *sql)
@@ -39,6 +40,16 @@ static inline int changed(mu_store_t *s, sqlite3_stmt *q, int bound, size_t coun
     return sqlite3_finalize(q) == SQLITE_OK && ok;
 }
 
+/* A failed, missing or unpublished effectful result needs external review.
+ * A read-only follow-up may collect evidence, but never clears this predicate. */
+#define UNRESOLVED "a.kind='effect' AND a.reviewed=0 AND NOT EXISTS (SELECT 1 FROM records r " \
+    "WHERE r.run=a.run AND r.stream=a.stream AND r.idx=a.first_idx AND r.request=a.request " \
+    "AND r.status='ok' AND r.published=1)"
+
+mu_store_t *mu_db_open(const char *directory, const char *workspace, const mu_workspace_id_t *expected,
+                       int create, int multi, int *fresh);
+int mu_db_limit(mu_store_t *s, size_t pages);
+int mu_db_record_delta(mu_store_t *s, const mu_journal_entry_t *e, size_t *inserted);
 int mu_db_payload(sqlite3_stmt *q, int n, mu_bytes_t span);
 int mu_db_commit(mu_store_t *s, int ok);
 int mu_notes_valid(mu_store_t *s);
