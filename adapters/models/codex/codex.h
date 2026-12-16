@@ -4,7 +4,8 @@
 /** @file codex.h
  * @brief Task-scoped Codex Responses projection; no tool execution or authentication.
  */
-/** Local request/history JSON byte bound, not a provider limit. */
+/** Text history and request byte limit, excluding terminator and image
+ * Base64 data. Image wrappers count toward the request limit. */
 #define MU_CODEX_JSON_CAP 262144u
 /** Total received SSE bytes per request, including deltas and terminal output. */
 #define MU_CODEX_WIRE_CAP 1048576u
@@ -37,6 +38,9 @@ typedef struct {
     const mu_codex_stream_t *stream; /**< Optional alternative with public text preview. */
 } mu_codex_config_t;
 /** Construct the common model descriptor; performs no allocation or I/O.
+ * A nonempty session user_attachment must be one caller-validated static PNG
+ * within shared/image_limits.h. Only submit to a model supporting PNG.
+ * Subsequent requests replay committed images until the adapter closes.
  * @param[in,out] configuration Non-NULL configuration, unchanged throughout a run.
  * @return Descriptor borrowing configuration. open validates strings/callbacks.
  * prepare reports bounded model failures for invalid/unsupported responses;

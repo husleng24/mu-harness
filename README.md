@@ -59,7 +59,9 @@ fixture=9 answer=10
 
 ### Try the terminal demo on Linux or macOS
 
-The workbench lets you review changes, interrupt a task and queue follow-ups. It requires a UTF-8 terminal and POSIX threads. Tests also require Python 3.
+The workbench lets you review changes, interrupt a task and queue follow-ups. Build with POSIX threads and libpng 1.6 development files (`libpng-dev` on Debian and Ubuntu). Use a UTF-8 terminal. Tests also require Python 3.
+
+Use `/image screenshot.png` to attach a workspace PNG on Linux or macOS. On a Linux desktop with xclip or wl-clipboard, or in a direct kitty session on either platform, `Ctrl-V` and `/image` read a PNG from the clipboard. Review the attachment, add a question and press Enter. The offline demo reports the byte count. Model requests resend the image until you start a new session. See [PNG input](docs/workbench.md#给问题附一张-png).
 
 ```sh
 cmake -S . -B build-demo -DMU_BUILD_TUI=ON

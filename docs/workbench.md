@@ -6,7 +6,7 @@
 
 ## 运行环境
 
-支持 Linux 和实验性的 macOS。需要 POSIX threads、UTF-8 locale、同一前台输入／输出 TTY；测试另需 Python 3。私有 VT 后端接受 `xterm`、`screen`、`tmux` 及其 `-256color` TERM，拒绝其他声明；不再依赖 ncurses／pkg-config，也不自动安装或降级。视口上限 256 行、512 列且不超过 32768 cells；超过明确失败。TERM 声明的 PTY 测试不等于实际终端／复用器的人工体验验收。
+支持 Linux 和实验性的 macOS。需要 POSIX threads、UTF-8 locale 和同一前台输入／输出 TTY。构建需要带简化读写接口的 libpng 1.6 和 zlib 开发文件（Debian／Ubuntu 可安装 `libpng-dev`），测试另需 Python 3。私有 VT 后端接受 `xterm-kitty`、`xterm`、`screen`、`tmux` 以及后三者的 `-256color` TERM，拒绝其他声明。不再依赖 ncurses／pkg-config，也不自动安装或降级。视口上限 256 行、512 列且不超过 32768 cells；超过明确失败。TERM 声明的 PTY 测试不等于实际终端／复用器的人工体验验收。
 
 ## 离线演示
 
@@ -69,6 +69,21 @@ mu
 - Ctrl-P/N 回忆最近 16 次已启动 worker 的输入／返回原草稿（含光标），不自动提交；切换回忆项会放弃对副本的修改，原项不变。命令、审批和未被接受的提交不记录；审批时禁用回忆。仅内存保存，`/new` 清空，`/clear` 不清。
 - Codex 的 [Live preview](tui.md#23-codex-公开文本预览) 仅临时显示公开文本。中断时显示 `Preview incomplete`，以最终记录及任务状态为准。
 - `/tools compact|full|raw` 只切换显示：默认 compact 显示操作、路径、结果和有标记的折叠预览（至多 480 标量／6 逻辑行）。full 展开已存文本和已应用变更的[预览差异](tui.md#21-原文与变更预览)，raw 显示安全转义的原始载荷和 Markdown 源文，二者均保留关联编号。退出／截断／持久化／清理等元数据始终保留；未知观察不折叠。工具自身的捕获／预览上限不会因展开而消失，审批始终另行显示完整原始参数。
+
+### 给问题附一张 PNG
+
+在空闲的普通草稿中按 **Ctrl-V**。如果终端截获了这个快捷键，可在空白输入框输入 **`/image`** 后按 Enter。等状态栏显示来源、尺寸和字节数，核对服务和型号，再输入问题并单独按 Enter。已有问题时 Ctrl-V 保留原文。**Esc** 移除待发图片并保留文字，Ctrl-U 清空整个草稿。`--demo` 只报告收到的 PNG 字节数。
+
+| 剪贴板所在位置 | 入口和前提 |
+| --- | --- |
+| Linux Wayland 桌面 | 安装 `wl-clipboard`，使用 `/usr/bin/wl-paste` |
+| Linux X11 桌面 | 安装 `xclip`，使用 `/usr/bin/xclip` |
+| 直接使用 kitty，包括 SSH 到 Linux | `TERM=xterm-kitty` 且终端支持 [OSC 5522](https://sw.kovidgoyal.net/kitty/clipboard/)。按终端提示决定是否允许这次读取 |
+| 其他 macOS 终端、SSH、tmux 或 screen 环境 | 在运行 mu 的工作区放好图片，输入 `/image 文件名.png`。路径相对工作区，允许空格，无需引号。不自动上传本地文件或转发终端协议 |
+
+`/image PATH` 在上述环境均可用，沿用工作区文件检查。macOS 仅通过直接连接的 kitty 读取剪贴板，未接入系统粘贴板 API。每轮最多一张静态 PNG，每边不超过 4096 像素，原文件及重新编码后各不超过 2 MiB。需开启读取／发送权限并选择[可附图的型号](providers.md#会话图片输入)。普通粘贴、拖入的路径、Data URL 和 `@` 补全只产生文字。读取失败不会把剪贴板文字填入草稿。
+
+**图片会随同一会话的工具反馈和后续问题重发。** 每个会话最多四张。`/clear` 只隐藏正文，`/new` 才结束本地会话。需要发纯文字且不再带旧图时，先 `/new`。取消不能撤回已经发出的请求。回忆只取回问题原文。等待审批、运行中、排队、交接和待发送 Shell 报告都不能附图。
 
 ### 粘贴与审批
 

@@ -2,6 +2,7 @@
 #define MU_PROJECTION_H
 #include "mu_adapter.h"
 #include "json.h"
+#include "image_limits.h"
 
 /** @file projection.h
  * @brief Bounded public-evidence encoding, shared by native model protocols.
@@ -15,12 +16,19 @@ typedef struct {
     size_t generation, index; /**< Generation and first unconsumed public record. */
     size_t run_id, model_id, calls; /**< Correlation of the last decision's public calls. */
 } mu_projection_cursor_t;
+typedef struct {
+    size_t message; /**< Position in the append-only native array, independent of request IDs. */
+    size_t size; /**< Base64 bytes, excluding JSON quotes and Data URL prefix. */
+    char *literal; /**< Owned, generated quoted base64 value, never caller-supplied JSON. */
+} mu_native_image_t;
 /** Per-instance state, initially zero. Native bytes and ID mappings remain in
  * the protocol. Only commit advances the slot and its corresponding cursor. */
 typedef struct {
     mu_projection_cursor_t cursor[2]; /**< One cursor per native history buffer. */
     unsigned current; /**< Index of the committed native buffer. */
-    int prepared; /**< Clear on discard; no storage needs to be released. */
+    int prepared; /**< Candidate history and cursor are valid. */
+    size_t images; /**< Committed prefix. The next slot may be staged. */
+    mu_native_image_t image[MU_IMAGE_COUNT]; /**< Private model payloads, separate from textual history. */
 } mu_projection_t;
 /** One USER (possibly with rebuild evidence) or a complete result batch
  * followed by an optional same-Run user instruction. */
@@ -64,6 +72,10 @@ int mu_projection_stage(mu_projection_t *projection, const mu_model_input_t *inp
  * zero for a normalized failure without a candidate.
  */
 int mu_projection_commit(mu_projection_t *projection);
+/** Drop only a pending candidate. Safe after partial preparation. */
+void mu_projection_discard(mu_projection_t *projection);
+/** Release all committed and pending private images before freeing the instance. */
+void mu_projection_close(mu_projection_t *projection);
 
 /** @brief Encode derived memory and public records as untrusted historical data.
  * Does not fabricate native tool calls, results, signatures or policy messages.

@@ -114,6 +114,11 @@ typedef struct {
     size_t source_revision;     /**< Source record count at this boundary; zero for legacy direct callers. */
     size_t first_record;        /**< Original index of the first retained non-USER record. */
     mu_bytes_t summary;         /**< Derived, untrusted evidence, never system policy or authorization. */
+    /** Optional private bytes for the final, newly appended session USER only.
+     * Borrowed until prepare returns, never supplied on observations, steering
+     * or rebuild. The adapter must stage any retained copy with the decision
+     * or fail explicitly if unsupported. This supplies no action permission. */
+    mu_bytes_t user_attachment;
 } mu_model_input_t;
 
 /** Prepared decision returned by value, with backing data borrowed from the adapter.

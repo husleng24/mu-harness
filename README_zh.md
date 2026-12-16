@@ -59,7 +59,9 @@ fixture=9 answer=10
 
 ### 在 Linux 或 macOS 终端体验离线工作台
 
-工作台支持审阅改动、中断任务和安排追问。运行时需要 UTF-8 终端和 POSIX 线程，测试另需 Python 3。
+工作台支持审阅改动、中断任务和安排追问。构建需要 POSIX 线程和 libpng 1.6 开发文件（Debian／Ubuntu 的 `libpng-dev`），运行需要 UTF-8 终端，测试另需 Python 3。
+
+Linux 和 macOS 均可用 `/image 截图.png` 附加工作区文件。Linux 桌面装有 xclip 或 wl-clipboard 时，或在任一平台直接使用 kitty 时，可按 `Ctrl-V` 或输入 `/image` 粘贴 PNG。确认附件后输入问题并按 Enter。离线演示仅报告接收的字节数。连接模型时，同一会话后续请求会再次携带该图。详见[图片输入](docs/workbench.md#给问题附一张-png)。
 
 ```sh
 cmake -S . -B build-demo -DMU_BUILD_TUI=ON
