@@ -55,14 +55,16 @@ int main(int argc, char **argv)
     char *args[18] = {"--model", "local", "--workspace", NULL, "--allow-read", "--activity",
         "--requests", "7", "--steps", "16"};
     int n = 10;
-    CHECK(argc == 4 || argc == 5);
-    if (argc == 5) args[7] = argv[4];
+    /* An optional group count uses the existing CLI parser. Keep the old
+     * one-group controls and the actual default as separate conditions. */
+    CHECK(argc == 4 || argc == 5 || (argc == 6 && !strcmp(argv[2], "decision")));
+    if (argc >= 5) args[7] = argv[4];
     args[3] = argv[1];
     if (strcmp(argv[2], "default")) {
         args[n++] = "--memory"; args[n++] = argv[2];
     }
     if (strcmp(argv[2], "default") && strcmp(argv[2], "keep")) {
-        args[n++] = "--memory-keep-groups"; args[n++] = "1";
+        args[n++] = "--memory-keep-groups"; args[n++] = argc == 6 ? argv[5] : "1";
         if (strcmp(argv[2], "decision")) {
             CHECK(!strcmp(argv[2], "adaptive") || !strcmp(argv[2], "window"));
             args[n++] = "--memory-trigger-groups"; args[n++] = "2";

@@ -586,6 +586,12 @@ if(MU_BUILD_TESTS)
             target_compile_definitions(decision_replay PRIVATE MU_BENCH_QUERY)
             find_package(Python3 3.9 QUIET COMPONENTS Interpreter)
             if(Python3_Interpreter_FOUND)
+                if(TARGET decision_peer)
+                    set_property(TARGET decision_peer PROPERTY EXCLUDE_FROM_ALL FALSE)
+                    add_test(NAME decision_repository COMMAND ${Python3_EXECUTABLE} -B
+                        ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/decision/test_repository.py $<TARGET_FILE:decision_peer>)
+                    set_tests_properties(decision_repository PROPERTIES TIMEOUT 30)
+                endif()
                 add_test(NAME decision_sufficiency COMMAND ${Python3_EXECUTABLE} -B
                     ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/decision/test_sufficiency.py $<TARGET_FILE:decision_replay>)
                 add_test(NAME decision_volatile COMMAND ${Python3_EXECUTABLE} -B

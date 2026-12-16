@@ -69,7 +69,8 @@ def evidence(body):
                 task = value["task"]
             elif value.get("kind") == "mu_context_projection":
                 raw.extend(r for r in value["records"] if r["kind"] == "observation")
-                projection = json.loads(value["derived_summary"])
+                # Window retains raw groups with an empty summary.
+                projection = None if value["derived_summary"] == "" else json.loads(value["derived_summary"])
         elif item.get("type") == "function_call_output":
             raw.append(json.loads(item["output"]))
     return task, projection, raw

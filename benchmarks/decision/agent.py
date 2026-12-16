@@ -108,7 +108,20 @@ def interact(command, respond, capture):
     return dict(trace=trace, error=error, answer="".join(final).strip(), exit=rc, diagnostic=diagnostics)
 
 
-def execute(peer, work, mode, model, template, task=TASK, capture=False, fixed_reads=(), present=None):
+def replay(command, saved):
+    """Re-submit saved model outputs and recapture the actual CLI input and exit state."""
+    def respond(body, turn):
+        step = saved["trace"][turn].copy()
+        # A malformed reply must fail the same parser again. A local generation
+        # limit, in contrast, stopped the original trial before that parser.
+        error = saved["error"] if turn+1 == len(saved["trace"]) else None
+        return step, None if error == "invalid_response" else error
+
+    return interact(command, respond, True)
+
+
+def execute(peer, work, mode, model, template, task=TASK, capture=False, fixed_reads=(), present=None,
+            requests=None, keep_groups=None):
     model.reset()
 
     def respond(body, turn):
@@ -128,7 +141,14 @@ def execute(peer, work, mode, model, template, task=TASK, capture=False, fixed_r
         row.update(text=choice["text"], output=result["usage"]["completion_tokens"])
         return row, None if choice["finish_reason"] == "stop" else "generation_limit"
 
-    return interact([peer, work, mode, task], respond, capture)
+    command = [peer, work, mode, task]
+    if requests is not None:
+        command.append(str(requests))
+    if keep_groups is not None:
+        if mode != "decision" or requests is None:
+            raise ValueError("An explicit group count requires decision mode and a request budget")
+        command.append(str(keep_groups))
+    return interact(command, respond, capture)
 
 
 def grade(result, files, expected):
@@ -158,11 +178,16 @@ def grade(result, files, expected):
     return valid_actions
 
 
-def probe(args):
+def load_reader(path):
     from jinja2.sandbox import ImmutableSandboxedEnvironment
-    model, name = local_model(args.model, 8192)
+    model, name = local_model(path, 8192)
     template = ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True).from_string(
         model.metadata["tokenizer.chat_template"])
+    return model, name, template
+
+
+def probe(args):
+    model, name, template = load_reader(args.model)
     with args.output.open("x", encoding="utf-8") as stream:
         for idx, target, noise, files, expected in cases():
             if idx % args.parts != args.part:
