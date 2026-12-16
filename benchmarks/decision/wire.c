@@ -14,6 +14,7 @@
 enum { FILES = 9 };
 typedef struct {
     size_t main, aux, first_bytes, main_bytes, aux_bytes, lookup_bytes;
+    int visible_after_three, visible_after_four;
 } meter_t;
 
 static int authorize(void *scope, const mu_action_t *a)
@@ -79,6 +80,8 @@ static mu_http_result_t post(void *context, const char *body, const mu_cancel_t 
         mu_json_close(&task);
     } else {
         ++m->main;
+        if (m->main == 4) m->visible_after_three = marker != NULL;
+        if (m->main == 5) m->visible_after_four = marker != NULL;
         if (m->main == 1) m->first_bytes = strlen(body);
         m->main_bytes += strlen(body);
         CHECK(m->main <= FILES + 2);
@@ -145,7 +148,14 @@ static void run(const char *root, const char *name, mu_memory_options_t memory, 
     CHECK(result.has_main && result.error == MU_SESSION_OK && !result.main.error &&
           result.main.has_finish && result.main.finish == MU_COMPLETED);
     CHECK(result.main_dispatches == m.main && result.summary_dispatches == m.aux);
-    CHECK(m.main == FILES + 1u + (mode == MU_MEMORY_DECISION && target > 192));
+    /* With short distractors even a 2 KiB target fits the prefix. Six
+     * 2 KiB distractors alone exceed the 8 KiB view in either DM mode. */
+    CHECK(m.main == FILES + 1u + (mode == MU_MEMORY_DECISION && target > 192 && noise == 2048));
+    if (mode == MU_MEMORY_DECISION) {
+        /* Four long ranges cannot share the budget, even though the last
+         * one or two are still raw. Three complete ranges fit. */
+        CHECK(m.visible_after_three && m.visible_after_four == (target != 2048 || noise != 2048));
+    }
     answer = result.main.context.records[result.main.context.count - 1].data.decision.text;
     correct = answer.size == 13 && !memcmp(answer.data, "target-code-", 12) && answer.data[12] == code;
     CHECK(mode == MU_MEMORY_WINDOW ? answer.size == 7 && !memcmp(answer.data, "unknown", 7) : correct);

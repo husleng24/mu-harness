@@ -582,10 +582,16 @@ if(MU_BUILD_TESTS)
             add_executable(decision_replay benchmarks/decision/replay.c)
             target_include_directories(decision_replay PRIVATE tests)
             target_link_libraries(decision_replay PRIVATE mu_session)
+            # The archived comparison build has no query API.
+            target_compile_definitions(decision_replay PRIVATE MU_BENCH_QUERY)
             find_package(Python3 3.9 QUIET COMPONENTS Interpreter)
             if(Python3_Interpreter_FOUND)
+                add_test(NAME decision_sufficiency COMMAND ${Python3_EXECUTABLE} -B
+                    ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/decision/test_sufficiency.py $<TARGET_FILE:decision_replay>)
                 add_test(NAME decision_volatile COMMAND ${Python3_EXECUTABLE} -B
                     ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/decision/paired.py $<TARGET_FILE:decision_replay> volatile)
+                add_test(NAME decision_history_volatile COMMAND ${Python3_EXECUTABLE} -B
+                    ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/decision/history.py $<TARGET_FILE:decision_replay> volatile --controls)
             endif()
             if(MU_BUILD_STORE)
                 target_link_libraries(decision_replay PRIVATE mu_store)
@@ -593,6 +599,8 @@ if(MU_BUILD_TESTS)
                 if(Python3_Interpreter_FOUND)
                     add_test(NAME decision_sqlite COMMAND ${Python3_EXECUTABLE} -B
                         ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/decision/paired.py $<TARGET_FILE:decision_replay> sqlite)
+                    add_test(NAME decision_history_sqlite COMMAND ${Python3_EXECUTABLE} -B
+                        ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/decision/history.py $<TARGET_FILE:decision_replay> sqlite)
                 endif()
             endif()
         endif()

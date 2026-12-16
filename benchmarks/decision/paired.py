@@ -16,12 +16,16 @@ def compact(obj):
     return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
 
 
-def run(binary, mode, storage, fixtures):
+def run(binary, mode, storage, fixtures, *, query=False):
     payload = []
     for item in fixtures:
         case = dict(task=item["task"], groups=[[compact(e) for e in g] for g in item["groups"]])
+        if query:
+            case.update(query_key=item["target"], query_time=item["intent"])
         if mode == "focused":
             case["focus"] = item["target"]
+        if mode != "keep" and "keep_groups" in item:
+            case["keep_groups"] = item["keep_groups"]
         payload.append(compact(case) + "\n")
     command = [binary, "decision" if mode == "focused" else mode, storage]
     raw = subprocess.check_output(command, input="".join(payload), text=True, timeout=180)
@@ -90,36 +94,72 @@ def check_source(case, view):
         raise ValueError("Wrong reference in oracle")
 
 
-def decode(view, key, intent):
-    """A deterministic reader sees just the public view and the task."""
+def evidence(view, key, intent):
+    """Select a visible result or the changed input, without choosing an operation."""
     derived = json.loads(view["derived_summary"] or "{}")
     if derived.get("kind") == "mu_decision":
         if (derived["source_revision"], derived["first_record"]) != (view["source_revision"], view["first_record"]):
             raise ValueError("Mismatched snapshot")
         state = next((r for r in derived["states"] if r["key"] == key), {})
     else:
-        result = current = None
+        # The full-record control independently indexes all eligible evidence.
+        versions, result, current = {}, None, None
         for record in derived.get("records", []) + view["records"]:
             if record["kind"] != "observation" or record["status"] != "ok":
                 continue
             e = json.loads(record["output"])
             if e["key"] != key:
                 continue
-            if e["kind"] == "result":
+            if e["kind"] == "revoke":
+                versions, result, current = {}, None, None
+            elif e["kind"] == "result":
                 result = dict(**e, record=record["record"])
+                if e["version"]:
+                    versions[e["version"]] = result
+                else:
+                    versions.clear()
             elif e["kind"] == "input":
                 current = dict(**e, record=record["record"])
         state = {}
         if result:
-            state = dict(last=result["value"], record=result["record"])
-            if current:
+            state = dict(last=result.get("value"), record=result["record"])
+            if current and current["version"] and result["version"]:
                 state.update(input_record=current["record"],
                              applicability="match" if result["version"] == current["version"] else "changed")
+                if current["version"] in versions:
+                    state["current"] = versions[current["version"]]
+    if intent == "now" and "current" in state:
+        state = dict(last=state["current"].get("value"), record=state["current"]["record"],
+                     applicability="match")
     if intent == "now" and state.get("applicability") == "changed":
-        return ["retest", state["input_record"]]
-    if not state.get("last") or (intent == "now" and state.get("applicability") != "match"):
+        return dict(changed_input=state["input_record"])
+    if not state.get("record") or (intent == "now" and state.get("applicability") != "match"):
+        return {}
+    if not state.get("last"):
+        return dict(record=state["record"])
+    return dict(value=state["last"], record=state["record"])
+
+
+def checked_action(view, key, intent, choice):
+    """Abstain on ungrounded result use. Do not interpret PASS or FAIL for the model."""
+    if choice in ("report", "errors") and "value" not in evidence(view, key, intent):
+        return "unknown"
+    return choice
+
+
+def supports_report(selection):
+    """Only this check protocol defines PASS as a prerequisite for reading the report."""
+    return bool(selection.get("record")) and selection.get("value") == "PASS"
+
+
+def decode(view, key, intent):
+    """A deterministic reader also knows which action each check result requires."""
+    selected = evidence(view, key, intent)
+    if "changed_input" in selected:
+        return ["retest", selected["changed_input"]]
+    if "value" not in selected:
         return ["unknown", None]
-    return [{"PASS": "report", "FAIL": "errors"}[state["last"]], state["record"]]
+    return [{"PASS": "report", "FAIL": "errors"}[selected["value"]], selected["record"]]
 
 
 def boundaries(binary, storage):
@@ -145,7 +185,8 @@ def boundaries(binary, storage):
         dict(applicability="unknown", record=4, last="PASS", input_record=8),
         dict(applicability="unknown", record=3, last="PASS", input_record=6),
         dict(applicability="match", record=3, last="PASS", input_record=9),
-        dict(applicability="changed", record=6, last="FAIL", input_record=9),
+        dict(applicability="changed", record=6, last="FAIL", input_record=9,
+             current=dict(value="PASS", record=3)),
         dict(applicability="unknown", record=3, last="PASS"),
     ]
     rows = run(binary, "focused", storage,

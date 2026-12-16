@@ -19,7 +19,9 @@ enum { MIB = 1024 * 1024, MAX_BATCH = 20000, MAX_GROUPS = 64 };
 typedef struct {
     size_t groups, counts[MAX_GROUPS], calls, total_bytes, final_bytes;
     mu_action_t *batch;
-    char *view;
+    char *view, *selection;
+    const char *key, *time;
+    const mu_decision_memory_t *memory;
     int bulk;
 } model_t;
 
@@ -114,6 +116,29 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
         m->final_bytes = strlen(raw);
         m->total_bytes += m->final_bytes;
         if (final) { m->view = strdup(raw); CHECK(m->view); }
+#ifdef MU_BENCH_QUERY
+        /* Ask at the real prepare boundary. The reader checks this result
+         * independently against the public JSON and the source oracle. */
+        if (final && m->key) {
+            mu_decision_evidence_t e;
+            yyjson_mut_val *answer = yyjson_mut_obj(writer.doc);
+            char *encoded;
+            CHECK(m->time && (!strcmp(m->time, "now") || !strcmp(m->time, "past")));
+            CHECK(mu_decision_query(m->memory, request, bytes(m->key),
+                    !strcmp(m->time, "now") ? MU_EVIDENCE_CURRENT : MU_EVIDENCE_LATEST, &e) == MU_OK);
+            CHECK(answer && e.source_revision == input->source_revision);
+            if (e.kind == MU_EVIDENCE_RESULT) {
+                if (e.value.size) CHECK(yyjson_mut_obj_add_strn(writer.doc, answer, "value",
+                                                              (const char *)e.value.data, e.value.size));
+                CHECK(e.record && yyjson_mut_obj_add_uint(writer.doc, answer, "record", e.record));
+            } else if (e.kind == MU_EVIDENCE_CHANGED) {
+                CHECK(!e.value.size && e.record && yyjson_mut_obj_add_uint(writer.doc, answer,
+                                                                           "changed_input", e.record));
+            } else CHECK(e.kind == MU_EVIDENCE_UNKNOWN && !e.record && !e.value.size);
+            encoded = yyjson_mut_val_write_opts(answer, 0, &writer.allocator, NULL, NULL);
+            CHECK(encoded && (m->selection = strdup(encoded)) != NULL);
+        }
+#endif
         mu_json_writer_close(&writer);
     }
     *out = (mu_model_output_t){.request_id = request->id};
@@ -146,6 +171,7 @@ static void replay(yyjson_val *root, mu_memory_mode_t mode, const char *storage_
         .open = open_state, .validate = validate, .execute = execute, .close = done};
     size_t i, j, total = 0, payloads = 0, max_batch = 0;
     const char *task = mu_json_string(yyjson_obj_get(root, "task"));
+    yyjson_val *keep = yyjson_obj_get(root, "keep_groups");
     double start, elapsed;
 #ifdef MU_WITH_STORE
     char db[] = "/tmp/mu-view-db-XXXXXX", work[] = "/tmp/mu-view-work-XXXXXX", filename[128];
@@ -154,8 +180,19 @@ static void replay(yyjson_val *root, mu_memory_mode_t mode, const char *storage_
     size_t run;
 #endif
     m.bulk = !strcmp(storage_mode, "bulk");
+    m.key = mu_json_string(yyjson_obj_get(root, "query_key"));
+    m.time = mu_json_string(yyjson_obj_get(root, "query_time"));
+    m.memory = &memory;
+    if (keep) {
+        CHECK(mode != MU_MEMORY_KEEP && yyjson_is_uint(keep) && yyjson_get_uint(keep) > 0 &&
+              yyjson_get_uint(keep) <= MAX_GROUPS);
+        options.keep_groups = (size_t)yyjson_get_uint(keep);
+        /* Use the earliest legal trigger for each policy. */
+        if (mode != MU_MEMORY_DECISION) options.trigger_groups = options.keep_groups + 1;
+    }
     m.groups = yyjson_arr_size(feed.groups);
-    CHECK(task && *task && m.groups >= 2 && m.groups <= MAX_GROUPS);
+    /* One observed answer can already decide whether the reader should stop. */
+    CHECK(task && *task && m.groups > 0 && m.groups <= MAX_GROUPS);
     for (i = 0; i < m.groups; ++i) {
         yyjson_val *group = yyjson_arr_get(feed.groups, i);
         m.counts[i] = yyjson_arr_size(group);
@@ -203,8 +240,9 @@ static void replay(yyjson_val *root, mu_memory_mode_t mode, const char *storage_
     if (store) CHECK(!mu_store_finish(store, &result) && !mu_store_close(store));
 #endif
     elapsed = us() - start;
-    CHECK(printf("{\"view\":%s,\"main\":%zu,\"aux\":%zu,\"tools\":%zu,\"archived\":%zu,"
+    CHECK(printf("{\"view\":%s%s%s,\"main\":%zu,\"aux\":%zu,\"tools\":%zu,\"archived\":%zu,"
                  "\"final_bytes\":%zu,\"sum_bytes\":%zu,\"us\":%.3f}\n", m.view,
+                 m.selection ? ",\"selection\":" : "", m.selection ? m.selection : "",
                  result.main_dispatches, result.summary_dispatches, total, result.main.archived_records,
                  m.final_bytes, m.bulk ? 0u : m.total_bytes, elapsed) > 0);
 #ifdef MU_WITH_STORE
@@ -213,7 +251,7 @@ static void replay(yyjson_val *root, mu_memory_mode_t mode, const char *storage_
         CHECK(!unlink(filename) && !rmdir(db) && !rmdir(work));
     }
 #endif
-    free(m.batch); free(m.view); mu_json_close(&scope.scratch);
+    free(m.batch); free(m.view); free(m.selection); mu_json_close(&scope.scratch);
     free(storage.kernel); free(storage.records); free(storage.bytes);
 }
 

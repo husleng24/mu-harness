@@ -1,9 +1,16 @@
 #include "decision.h"
 #include <string.h>
 
-typedef struct {
-    mu_bytes_t key, value, tested, input;
-    size_t result_record, input_record, revoked;
+typedef struct result {
+    mu_bytes_t value, version;
+    size_t record;
+    struct result *older;
+} result_t;
+
+typedef struct mu_decision_state {
+    mu_bytes_t key, input, full_value;
+    size_t input_record, revoked;
+    result_t last;
 } state_t;
 
 static int equal(mu_bytes_t a, mu_bytes_t b)
@@ -19,6 +26,7 @@ static int text(mu_bytes_t s)
 static int valid(const mu_fact_t *f, mu_action_status_t status)
 {
     if (!text(f->key) || !text(f->value) || (f->version.size && !f->version.data)) return 0;
+    if (f->full_value.size && (f->kind != MU_FACT_RESULT || !f->value.size || !text(f->full_value))) return 0;
     if (f->kind == MU_FACT_EVENT) return !f->version.size;
     if (status != MU_ACTION_OK) return 0;
     switch (f->kind) {
@@ -63,8 +71,19 @@ static int update(yyjson_alc *pool, state_t *states, size_t *count, const mu_fac
         s->input_record = i;
         return copy(pool, f->version, &s->input);
     }
-    s->result_record = i;
-    return copy(pool, f->value, &s->value) && copy(pool, f->version, &s->tested);
+    /* A subsequent INPUT can return to a previously tested version. Retain
+     * the already copied spans only when switching between known versions.
+     * A result without a version might supersede any of them. */
+    if (!f->version.size) s->last.older = NULL;
+    else if (s->last.version.size && !equal(s->last.version, f->version)) {
+        result_t *prior = pool->malloc(pool->ctx, sizeof(*prior));
+        if (!prior) return 0;
+        *prior = s->last;
+        s->last.older = prior;
+    }
+    s->last.record = i;
+    return copy(pool, f->value, &s->last.value) && copy(pool, f->version, &s->last.version) &&
+        copy(pool, f->full_value, &s->full_value);
 }
 
 static int field(yyjson_mut_doc *d, yyjson_mut_val *row, const char *name, mu_bytes_t value)
@@ -94,19 +113,75 @@ static int event(struct mu_decision_snapshot *view, const mu_record_t *records, 
         yyjson_mut_arr_append(events, row);
 }
 
+/* Use one selection rule for the public row and an adapter's direct query.
+ * The comparison chain is private. No intermediate version is addressable. */
+static mu_decision_evidence_t select_result(const state_t *s, mu_evidence_time_t when)
+{
+    const result_t *r = &s->last;
+    if (!r->record) return (mu_decision_evidence_t){0};
+    if (when == MU_EVIDENCE_CURRENT) {
+        if (!s->input.size || !r->version.size) return (mu_decision_evidence_t){0};
+        while (r && !equal(r->version, s->input)) r = r->older;
+        if (!r) return (mu_decision_evidence_t){.kind = MU_EVIDENCE_CHANGED, .record = s->input_record};
+    }
+    return (mu_decision_evidence_t){.kind = MU_EVIDENCE_RESULT, .record = r->record, .value = r->value};
+}
+
 static int state(struct mu_decision_snapshot *view, const mu_record_t *records,
                  const state_t *s, yyjson_mut_val *rows)
 {
     yyjson_mut_doc *d = view->writer.doc;
     yyjson_mut_val *row = yyjson_mut_obj(d);
-    const char *applies = s->revoked ? "revoked" : !s->tested.size || !s->input.size ? "unknown" :
-        equal(s->tested, s->input) ? "match" : "changed";
-    return row && field(d, row, "key", s->key) && field(d, row, "last", s->value) &&
-        yyjson_mut_obj_add_str(d, row, "applicability", applies) &&
-        reference(view, records, row, "record", s->result_record) &&
-        reference(view, records, row, "input_record", s->input_record) &&
-        reference(view, records, row, "revoked_record", s->revoked) &&
-        yyjson_mut_arr_append(rows, row);
+    const result_t *last = &s->last;
+    mu_decision_evidence_t match = select_result(s, MU_EVIDENCE_CURRENT);
+    const char *applies = s->revoked ? "revoked" : match.kind == MU_EVIDENCE_UNKNOWN ? "unknown" :
+        match.record == last->record ? "match" : "changed";
+    if (!row || !field(d, row, "key", s->key) || !field(d, row, "last", last->value) ||
+        !yyjson_mut_obj_add_str(d, row, "applicability", applies) ||
+        !reference(view, records, row, "record", last->record) ||
+        !reference(view, records, row, "input_record", s->input_record) ||
+        !reference(view, records, row, "revoked_record", s->revoked)) return 0;
+    /* Applicability still describes last. Expose only the newest different
+     * match, never the intermediate results in the private chain. */
+    if (match.kind == MU_EVIDENCE_RESULT && match.record != last->record) {
+        yyjson_mut_val *current = yyjson_mut_obj(d);
+        if (!current || !field(d, current, "value", match.value) ||
+            !reference(view, records, current, "record", match.record) ||
+            !yyjson_mut_obj_add_val(d, row, "current", current)) return 0;
+    }
+    return yyjson_mut_arr_append(rows, row);
+}
+
+/* First encode the required view. Optional bodies must fit together after
+ * JSON escaping. Never trade away a reference or depend on key order. */
+static mu_session_error_t encode(yyjson_alc *pool, yyjson_mut_val *root, yyjson_mut_val *rows,
+                                  const state_t *states, size_t limit, size_t cut, mu_bytes_t *summary)
+{
+    yyjson_write_err error;
+    yyjson_mut_val *row;
+    size_t i, count, length, remaining = limit;
+    int expanded = 0;
+    char *encoded = yyjson_mut_val_write_opts(root, 0, pool, &length, &error);
+    if (!encoded && error.code == YYJSON_WRITE_ERROR_INVALID_STRING) return MU_SESSION_POLICY;
+    if (!encoded || length > limit) return MU_SESSION_RESOURCE;
+    *summary = (mu_bytes_t){(const unsigned char *)encoded, length};
+    /* Count the long ranges still in the suffix too. If their combined
+     * text already exceeds a whole view, expanding only those that have
+     * just left the window would repeatedly send a short-lived subset. */
+    yyjson_mut_arr_foreach(rows, i, count, row) {
+        mu_bytes_t full = states[i].full_value;
+        if (full.size > remaining) return MU_SESSION_OK;
+        remaining -= full.size;
+        if (!full.size || states[i].last.record >= cut) continue;
+        expanded = 1;
+        if (!yyjson_mut_set_strn(yyjson_mut_obj_get(row, "last"), (const char *)full.data, full.size))
+            return MU_SESSION_POLICY;
+    }
+    if (!expanded) return MU_SESSION_OK;
+    encoded = yyjson_mut_val_write_opts(root, 0, pool, &length, &error);
+    if (!encoded) return error.code == YYJSON_WRITE_ERROR_INVALID_STRING ? MU_SESSION_POLICY : MU_SESSION_RESOURCE;
+    if (length <= limit) *summary = (mu_bytes_t){(const unsigned char *)encoded, length};
+    return MU_SESSION_OK;
 }
 
 mu_session_error_t mu_decision_build(struct mu_decision_snapshot *view,
@@ -115,13 +190,11 @@ mu_session_error_t mu_decision_build(struct mu_decision_snapshot *view,
 {
     const mu_record_t *records = source->records;
     const mu_decision_memory_t *memory = c->decision;
-    size_t i, action = 0, count = 0, length, n = source->count;
+    size_t i, action = 0, count = 0, n = source->count;
     yyjson_alc *pool = &view->writer.allocator;
     yyjson_mut_doc *d;
     yyjson_mut_val *root, *events, *rows;
-    yyjson_write_err error;
     state_t *states;
-    char *encoded;
     /* Each observation has a distinct preceding action. Even with one large
      * batch, at most n/2 observations can introduce a new key. */
     if ((size_t)(uint64_t)n != n || n > (size_t)-1 / sizeof(*view->references) ||
@@ -160,11 +233,31 @@ mu_session_error_t mu_decision_build(struct mu_decision_snapshot *view,
     }
     for (i = 0; i < count; ++i)
         if (!state(view, records, &states[i], rows)) return MU_SESSION_RESOURCE;
-    encoded = yyjson_mut_val_write_opts(root, 0, pool, &length, &error);
-    if (!encoded && error.code == YYJSON_WRITE_ERROR_INVALID_STRING) return MU_SESSION_POLICY;
-    if (!encoded || length > c->summary_bytes) return MU_SESSION_RESOURCE;
-    *summary = (mu_bytes_t){(const unsigned char *)encoded, length};
-    return MU_SESSION_OK;
+    view->states = states;
+    view->state_count = count;
+    return encode(pool, root, rows, states, c->summary_bytes, cut, summary);
+}
+
+mu_result_t mu_decision_query(const mu_decision_memory_t *memory, const mu_request_t *request,
+                              mu_bytes_t key, mu_evidence_time_t when, mu_decision_evidence_t *output)
+{
+    const struct mu_decision_snapshot *view;
+    mu_decision_evidence_t selected = {0};
+    size_t i;
+    if (!memory || !request || !output || request->kind != MU_MODEL_REQUEST || !request->id ||
+        !key.size || !text(key) || (when != MU_EVIDENCE_LATEST && when != MU_EVIDENCE_CURRENT))
+        return MU_INVALID_ARGUMENT;
+    view = memory->private_snapshot;
+    if (!view) return MU_INVALID_STATE;
+    if (request->id != view->model) return MU_REQUEST_MISMATCH;
+    for (i = 0; i < view->state_count; ++i) {
+        if (!equal(view->states[i].key, key)) continue;
+        selected = select_result(&view->states[i], when);
+        break;
+    }
+    selected.source_revision = view->revision;
+    *output = selected;
+    return MU_OK;
 }
 
 mu_result_t mu_decision_resolve(const mu_decision_memory_t *memory, const mu_request_t *request,

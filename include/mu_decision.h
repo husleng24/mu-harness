@@ -10,7 +10,7 @@
 /** Ordered updates within one authorized task and workspace. */
 typedef enum {
     MU_FACT_EVENT,  /**< Keep an independent event, including any denial, failure or uncertain effect. */
-    MU_FACT_RESULT, /**< Latest observed result for this key. Not proof of current validity. */
+    MU_FACT_RESULT, /**< Historical result, reusable only with matching complete input evidence. */
     MU_FACT_INPUT,  /**< Latest input fingerprint for this key, empty if no longer known. */
     MU_FACT_REVOKE, /**< Withdraw both previous result and input for this key from the view. */
     MU_FACT_OMIT    /**< Successful observation outside the requested scope or a lookup itself. */
@@ -19,16 +19,25 @@ typedef enum {
 /** One borrowed description. Keys are exact, nonempty UTF-8 strings identifying
  * the object AND check scope. Values are public UTF-8 data. No embedded NUL.
  * Only RESULT and INPUT may carry a version. Equal nonempty version bytes must
- * prove equivalence of ALL relevant inputs. Use an empty version otherwise.
+ * prove equivalence of ALL relevant inputs, including after a rollback.
+ * An older result may be displayed and resolved if it is the newest match
+ * for the latest INPUT. An unversioned RESULT or REVOKE ends reuse of all
+ * earlier results for that key. An unversioned INPUT suspends matching until
+ * another known input arrives. Use empty versions for unverifiable inputs.
  * Only successful observations may describe state or be omitted. For events,
  * key is optional and value may contain a short diagnostic. For RESULT, an
- * empty value means the details are available by reference only.
+ * empty value means the details are available by reference only. An optional
+ * full_value is a public, complete rendering of the same nonempty RESULT
+ * value. It may replace last outside the raw suffix if the combined text of
+ * all latest full values (including the suffix) fits summary_bytes and the
+ * expanded view fits after encoding. It never changes version matching.
  */
 typedef struct {
     mu_fact_kind_t kind; /**< Zero is the conservative independent event. */
     mu_bytes_t key;      /**< Required for RESULT, INPUT and REVOKE. */
     mu_bytes_t value;    /**< Optional for RESULT and EVENT, empty otherwise. */
     mu_bytes_t version;  /**< Opaque comparison bytes, never serialized as a field. */
+    mu_bytes_t full_value; /**< Optional UTF-8 display text for RESULT only. */
 } mu_fact_t;
 
 struct mu_decision_snapshot;
@@ -55,6 +64,46 @@ typedef struct {
                            const mu_record_t *observation, mu_fact_t *fact);
     const struct mu_decision_snapshot *private_snapshot; /**< Session-owned. Initialize to NULL, never edit. */
 } mu_decision_memory_t;
+
+/** Time scope supplied by an application that knows the check being requested. */
+typedef enum {
+    MU_EVIDENCE_LATEST, /**< Last result since withdrawal, regardless of current inputs. */
+    MU_EVIDENCE_CURRENT /**< Newest proven match for the latest input. */
+} mu_evidence_time_t;
+
+/** Evidence available to a typed reader. No variant authorizes an operation. */
+typedef enum {
+    MU_EVIDENCE_UNKNOWN, /**< No applicable evidence, including absent or revoked keys. */
+    MU_EVIDENCE_RESULT,  /**< A historical observation within the requested scope. */
+    MU_EVIDENCE_CHANGED  /**< Known input and tested versions, but no eligible match. */
+} mu_evidence_kind_t;
+
+/** One decision-time selection. The compact value has application-defined meaning. */
+typedef struct {
+    mu_evidence_kind_t kind; /**< Discriminator for record and value. */
+    size_t source_revision;  /**< Same revision as the current model input. */
+    size_t record;           /**< RESULT observation, CHANGED input observation, or zero for UNKNOWN. */
+    mu_bytes_t value;        /**< RESULT's original compact value, empty for reference-only or no result. */
+} mu_decision_evidence_t;
+
+/** @brief Select one listed fact during a synchronous main model prepare.
+ * No allocation, raw output access, I/O or authorization. No inference from
+ * a task string. The caller must know the exact key and time scope. A missing
+ * detail requires an ordinary authorized lookup with the selected reference.
+ * @param[in] memory The same task's live descriptor, never shared across runs.
+ * @param[in] request Current Host-issued MU_MODEL_REQUEST.
+ * @param[in] key Exact nonempty object and check key without embedded NUL.
+ * The caller provides UTF-8. Matching compares bytes without decoding.
+ * @param[in] when Request the historical or current result.
+ * @param[out] output Separate storage. Copy borrowed value bytes before returning
+ * from prepare. The optional display expansion never replaces this compact value.
+ * @return MU_OK even for UNKNOWN. MU_INVALID_ARGUMENT for null arguments,
+ * an empty or NUL-containing key, invalid time, wrong request kind or zero ID,
+ * MU_INVALID_STATE before a live decision view, MU_REQUEST_MISMATCH for a stale
+ * model ID. On error output is unchanged.
+ */
+mu_result_t mu_decision_query(const mu_decision_memory_t *memory, const mu_request_t *request,
+                              mu_bytes_t key, mu_evidence_time_t when, mu_decision_evidence_t *output);
 
 /** @brief Resolve one displayed observation in an already authorized tool call.
  * This is a read of past bytes only. It grants no permission and performs no

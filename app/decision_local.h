@@ -3,6 +3,7 @@
 
 #include "mu_decision.h"
 #include "tools/local_tools.h"
+#include "tools/read_file.h"
 
 /** @file decision_local.h
  * @brief One-shot, explicit binding of local observations and read_evidence.
@@ -15,6 +16,7 @@ typedef struct {
     mu_local_evidence_t evidence; /**< Bind to that task's local tools only. */
     char key[1152]; /**< Private range identifier or mutation target. */
     char detail[256]; /**< Private metadata including optional inline text. */
+    char range[MU_READ_RANGE_CAP + 64]; /**< One complete range with its size and continuation flag. */
 } mu_local_decision_t;
 
 /** Bind both descriptors in an unused owner. No allocation, authorization or

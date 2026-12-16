@@ -82,7 +82,13 @@ static int decision_prepare(struct mu_provider *f, const mu_model_input_t *input
         first = yyjson_arr_get_first(states); second = yyjson_arr_get(states, 1);
         CHECK(yyjson_get_uint(yyjson_obj_get(first, "record")) == 3);
         CHECK(yyjson_equals_str(yyjson_obj_get(first, "applicability"), "unknown"));
-        CHECK(yyjson_equals_str(yyjson_obj_get(first, "last"), "bytes=256 more=no see record"));
+        {
+            const char *value = mu_json_string(yyjson_obj_get(first, "last"));
+            const char prefix[] = "bytes=256 more=no text=";
+            CHECK(value && !strncmp(value, prefix, sizeof(prefix)-1));
+            value += sizeof(prefix)-1;
+            CHECK(strlen(value) == 256 && strspn(value, "0") == 255 && (value[255] == '7' || value[255] == '9'));
+        }
         CHECK(yyjson_equals_str(yyjson_obj_get(second, "last"), "bytes=2 more=yes text=11"));
         CHECK(yyjson_get_uint(yyjson_obj_get(second, "record")) == (uint64_t)(3 * (first_lookup - 1)));
         mu_json_close(&view);

@@ -41,12 +41,17 @@ static mu_result_t range(mu_local_decision_t *s, const mu_action_t *a, yyjson_va
     n = snprintf(s->key, sizeof(s->key), "read_file %s @%" PRIu64 "+%" PRIu64,
         path, yyjson_get_uint(offset), yyjson_get_uint(length));
     if (n < 0 || (size_t)n >= sizeof(s->key)) goto done;
-    /* Inline a whole short range or advertise its reference, never a prefix
-     * that could look like the full result. Leave 64 bytes for size and flags. */
+    /* The compact value must stand on its own. Offer a longer rendering only
+     * for whole ranges, leaving 64 bytes for the observed size and flags. */
     include = count <= sizeof(s->detail) - 64;
     n = snprintf(s->detail, sizeof(s->detail), "bytes=%zu more=%s %s%s", count, flag(more),
         include ? "text=" : "see record", include ? content : "");
     if (n < 0 || (size_t)n >= sizeof(s->detail)) goto done;
+    if (!include) {
+        n = snprintf(s->range, sizeof(s->range), "bytes=%zu more=%s text=%s", count, flag(more), content);
+        if (n < 0 || (size_t)n >= sizeof(s->range)) goto done;
+        f->full_value = bytes(s->range);
+    }
     f->kind = MU_FACT_RESULT; f->key = bytes(s->key); f->value = bytes(s->detail);
     rc = MU_OK;
 done:

@@ -14,7 +14,8 @@ typedef enum {
     VIEW_COMPLETE, VIEW_CANCEL_PREPARE, VIEW_NO_KEY, VIEW_CANCEL_DESCRIBE,
     VIEW_NO_SPACE, VIEW_NO_DESCRIPTOR, VIEW_BYTE_SHORT, VIEW_NO_DISPATCH,
     VIEW_SMALL_POOL, VIEW_EXACT_FIT, VIEW_DENIED, VIEW_ERROR, VIEW_BAD_ENCODING,
-    VIEW_BAD_OMISSION, VIEW_HIDE_ERROR, VIEW_STALE_APPEND
+    VIEW_BAD_OMISSION, VIEW_HIDE_ERROR, VIEW_BAD_FULL, VIEW_EVENT_FULL,
+    VIEW_ONLY_FULL, VIEW_STALE_APPEND
 } view_case_t;
 
 typedef struct {
@@ -23,6 +24,8 @@ typedef struct {
     int fault, calls, commits, discards, closes, executes, first, rounds;
     int *cancel;
     size_t generation, progress_bytes;
+    mu_decision_memory_t *lookup;
+    size_t selected;
     mu_action_t action;
     char output[512];
 } fixture_t;
@@ -272,6 +275,12 @@ static mu_result_t sample_fact(void *context, const mu_action_t *action,
     if (f->view == VIEW_BAD_ENCODING) fact->value = bytes("\xff");
     if (f->view == VIEW_BAD_OMISSION) fact->kind = MU_FACT_OMIT;
     if (f->view == VIEW_HIDE_ERROR) *fact = (mu_fact_t){.kind = MU_FACT_OMIT};
+    if (f->view == VIEW_BAD_FULL) fact->full_value = bytes("\xff");
+    if (f->view == VIEW_EVENT_FULL) *fact = (mu_fact_t){.kind = MU_FACT_EVENT, .full_value = bytes("extra")};
+    if (f->view == VIEW_ONLY_FULL) {
+        fact->value = bytes("");
+        fact->full_value = bytes("extra");
+    }
     return MU_OK;
 }
 
@@ -366,6 +375,188 @@ static void decision(void)
             }
         }
     }
+}
+
+static mu_result_t full_fact(void *context, const mu_action_t *action, const mu_record_t *r, mu_fact_t *fact)
+{
+    fixture_t *f = context;
+    CHECK(sample_fact(context, action, r, fact) == MU_OK);
+    CHECK(snprintf(f->output, sizeof(f->output), "result=\"%d\"\n", number(fact->value)) > 0);
+    fact->full_value = bytes(f->output);
+    return MU_OK;
+}
+
+static int full_prepare(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools,
+                        size_t count, const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
+{
+    fixture_t *f = state;
+    mu_json_t json = {0};
+    mu_decision_evidence_t selected;
+    yyjson_val *states;
+    const char *value;
+    if (f->calls < 2) return prepare(state, input, tools, count, request, cancel, out);
+    ++f->calls;
+    CHECK(mu_decision_query(f->lookup, request, bytes("first"), MU_EVIDENCE_LATEST, &selected) == MU_OK);
+    CHECK(selected.kind == MU_EVIDENCE_RESULT && selected.record == 3 && is(selected.value, "7"));
+    CHECK(mu_decision_query(f->lookup, request, bytes("first"), MU_EVIDENCE_CURRENT, &selected) == MU_OK);
+    CHECK(selected.kind == MU_EVIDENCE_UNKNOWN && !selected.record && !selected.value.size);
+    CHECK(mu_json_read(&json, input->summary.data, input->summary.size, 512));
+    states = yyjson_obj_get(yyjson_doc_get_root(json.doc), "states");
+    /* The newer result is already available verbatim in the suffix. */
+    CHECK(yyjson_arr_size(states) == 2 && yyjson_equals_str(yyjson_obj_get(yyjson_arr_get(states, 1), "last"), "11"));
+    value = mu_json_string(yyjson_obj_get(yyjson_arr_get_first(states), "last"));
+    CHECK(value && snprintf(f->output, sizeof(f->output), "%s", value) > 0);
+    f->progress_bytes = input->summary.size;
+    mu_json_close(&json);
+    *out = (mu_model_output_t){.request_id = request->id, .text = bytes(f->output)};
+    out->decision.kind = MU_DECISION_COMPLETE;
+    return 0;
+}
+
+static size_t inline_range(size_t limit, const char *expected)
+{
+    run_t r;
+    mu_decision_memory_t memory = {.describe = full_fact, .context = &r.main};
+    setup(&r, MU_MEMORY_DECISION, 3, 7);
+    r.options.trigger_groups = 0; r.options.keep_groups = 1;
+    r.config.summary_bytes = limit;
+    r.config.decision = r.main.lookup = &memory;
+    r.main_model.prepare = full_prepare;
+    run(&r);
+    CHECK(!memory.private_snapshot && !r.result.summary_dispatches);
+    if (!expected) {
+        CHECK(r.result.error == MU_SESSION_RESOURCE && r.main.calls == 2 && !r.result.main.context_generation);
+    } else {
+        CHECK(!r.result.error && !r.result.main.error && r.result.main.finish == MU_COMPLETED);
+        CHECK(is(r.records[7].data.decision.text, expected));
+    }
+    return r.main.progress_bytes;
+}
+
+static void inline_budget(void)
+{
+    const char *full = "result=\"7\"\n";
+    size_t expanded = inline_range(512, full), compact;
+    CHECK(expanded > 1 && inline_range(expanded, full) == expanded);
+    compact = inline_range(expanded-1, "7");
+    CHECK(compact > 1 && compact < expanded && inline_range(compact, "7") == compact);
+    inline_range(compact-1, NULL);
+}
+
+/* Old A, replacement A, B, C, back to A. The newest A requires a
+ * lookup. Even an authorized lookup cannot see the older A or B. */
+static mu_result_t version_fact(void *context, const mu_action_t *action, const mu_record_t *r, mu_fact_t *fact)
+{
+    fixture_t *f = context;
+    if (is(action->arguments, "lookup")) { fact->kind = MU_FACT_OMIT; return MU_OK; }
+    fact->key = bytes("api/unit");
+    fact->kind = is(action->arguments, "head") ? MU_FACT_INPUT : MU_FACT_RESULT;
+    if (fact->kind == MU_FACT_RESULT && !is(action->arguments, "first")) fact->value = r->data.observation.output;
+    /* Reuse scratch and make only the byte after NUL distinguish versions. */
+    f->output[0] = 'v'; f->output[1] = 0;
+    f->output[2] = is(action->arguments, "B") ? 'B' : is(action->arguments, "C") ? 'C' : 'A';
+    fact->version = (mu_bytes_t){(const unsigned char *)f->output, 3};
+    return MU_OK;
+}
+
+static int version_execute(void *state, const mu_request_t *request, const mu_cancel_t *cancel, mu_tool_output_t *out)
+{
+    fixture_t *f = state;
+    mu_bytes_t data = bytes("unchanged");
+    mu_decision_evidence_t selected;
+    if (!is(request->data.action.action.arguments, "lookup")) return execute(state, request, cancel, out);
+    ++f->executes;
+    CHECK(mu_decision_query(f->lookup, request, bytes("api/unit"), MU_EVIDENCE_LATEST,
+                            &selected) == MU_INVALID_ARGUMENT);
+    CHECK(mu_decision_resolve(f->lookup, request, 16, 3, &data) == MU_REQUEST_MISMATCH);
+    CHECK(mu_decision_resolve(f->lookup, request, 16, 9, &data) == MU_REQUEST_MISMATCH);
+    CHECK(mu_decision_resolve(f->lookup, request, 13, f->selected, &data) == MU_REQUEST_MISMATCH);
+    CHECK(is(data, "unchanged"));
+    CHECK(mu_decision_resolve(f->lookup, request, 16, f->selected, &data) == MU_OK);
+    CHECK(data.size < sizeof(f->output));
+    memcpy(f->output, data.data, data.size);
+    *out = (mu_tool_output_t){request->id, MU_ACTION_OK, {(const unsigned char *)f->output, data.size}};
+    return 0;
+}
+
+static int version_prepare(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools,
+                           size_t count, const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
+{
+    static const char *const calls[] = {"old", "first", "B", "C", "head", "lookup"};
+    fixture_t *f = state;
+    mu_decision_evidence_t selected = {.record = 77};
+    mu_bytes_t key = bytes("api/unit");
+    (void)tools; (void)cancel;
+    CHECK(count == 1 && f->calls < 7);
+    *out = (mu_model_output_t){.request_id = request->id};
+    if (!input->generation) {
+        CHECK(mu_decision_query(f->lookup, request, key, MU_EVIDENCE_CURRENT, &selected) == MU_INVALID_STATE);
+        CHECK(selected.record == 77);
+    }
+    if (f->calls == 5) {
+        mu_json_t json = {0};
+        yyjson_val *row, *current;
+        mu_request_t stale = *request;
+        stale.id -= 2;
+        CHECK(mu_decision_query(f->lookup, &stale, key, MU_EVIDENCE_CURRENT, &selected) == MU_REQUEST_MISMATCH);
+        CHECK(mu_decision_query(f->lookup, request, bytes(""), MU_EVIDENCE_CURRENT, &selected) == MU_INVALID_ARGUMENT);
+        CHECK(mu_decision_query(f->lookup, request, key, (mu_evidence_time_t)7, &selected) == MU_INVALID_ARGUMENT);
+        CHECK(selected.record == 77);
+        CHECK(mu_decision_query(f->lookup, request, bytes("API/unit"), MU_EVIDENCE_LATEST, &selected) == MU_OK);
+        CHECK(selected.kind == MU_EVIDENCE_UNKNOWN && !selected.record && !selected.value.size);
+        CHECK(mu_decision_query(f->lookup, request, key, MU_EVIDENCE_LATEST, &selected) == MU_OK);
+        CHECK(selected.source_revision == 16 && selected.kind == MU_EVIDENCE_RESULT &&
+              selected.record == 12 && selected.value.size);
+        CHECK(mu_decision_query(f->lookup, request, key, MU_EVIDENCE_CURRENT, &selected) == MU_OK);
+        CHECK(selected.source_revision == 16 && selected.kind == MU_EVIDENCE_RESULT && !selected.value.size);
+        CHECK(mu_json_read(&json, input->summary.data, input->summary.size, 512));
+        row = yyjson_arr_get_first(yyjson_obj_get(yyjson_doc_get_root(json.doc), "states"));
+        CHECK(yyjson_equals_str(yyjson_obj_get(row, "applicability"), "changed"));
+        CHECK(yyjson_get_uint(yyjson_obj_get(row, "input_record")) == 15);
+        CHECK(yyjson_get_uint(yyjson_obj_get(row, "record")) == 12);
+        current = yyjson_obj_get(row, "current");
+        CHECK(!yyjson_obj_get(current, "value") && yyjson_get_uint(yyjson_obj_get(current, "record")) == 6);
+        f->selected = selected.record;
+        CHECK(f->selected == yyjson_get_uint(yyjson_obj_get(current, "record")));
+        f->progress_bytes = input->summary.size;
+        mu_json_close(&json);
+    }
+    if (f->calls == 6) {
+        const mu_record_t *last = &input->context->records[input->context->count-1];
+        CHECK(last->kind == MU_RECORD_OBSERVATION && last->data.observation.status == MU_ACTION_OK);
+        out->decision.kind = MU_DECISION_COMPLETE;
+        out->text = last->data.observation.output;
+    } else {
+        f->action = (mu_action_t){1, bytes("sample"), bytes(calls[f->calls])};
+        out->decision = (mu_decision_t){MU_DECISION_ACTIONS, &f->action, 1};
+    }
+    ++f->calls;
+    return 0;
+}
+
+static void rollback(mu_host_journal_t *journal, run_t *r, size_t limit, int first, mu_session_error_t expected)
+{
+    mu_decision_memory_t memory = {.describe = version_fact, .context = &r->main};
+    setup(r, MU_MEMORY_DECISION, 7, first);
+    r->options.trigger_groups = 0; r->options.keep_groups = 2;
+    r->config.host.kernel.max_steps = 13;
+    r->config.host.journal = journal;
+    r->config.summary_bytes = limit;
+    r->config.decision = r->main.lookup = &memory;
+    r->main_model.prepare = version_prepare;
+    r->tools.execute = version_execute;
+    run(r);
+    CHECK(!memory.private_snapshot && !r->result.summary_dispatches);
+    CHECK(r->result.error == expected);
+    if (expected == MU_SESSION_RESOURCE) {
+        CHECK(r->main.calls == 5 && r->main.executes == 5);
+    } else {
+        const mu_context_t *c = &r->result.main.context;
+        CHECK(!r->result.error && !r->result.main.error && r->result.main.finish == MU_COMPLETED);
+        CHECK(r->main.calls == 7 && r->main.executes == 6 && r->main.progress_bytes > 1);
+        CHECK(number(c->records[c->count-1].data.decision.text) == first);
+    }
+    r->main.lookup = r->config.decision = NULL;
 }
 
 static void adaptive(void)
@@ -532,9 +723,24 @@ int main(void)
     run_t r;
     size_t budget;
     int first, fault;
-    adaptive(); decision();
+    adaptive(); decision(); inline_budget();
+    rollback(NULL, &r, 512, 7, MU_SESSION_OK);
+    rollback(NULL, &r, r.main.progress_bytes-1, 7, MU_SESSION_RESOURCE);
 #ifdef MU_WITH_STORE
     cold_summary(); cold_window();
+    {
+        char dir[] = "/tmp/mu-match-XXXXXX", work[] = "/tmp/mu-match-work-XXXXXX", path[128];
+        mu_store_t *s = NULL;
+        mu_host_journal_t journal;
+        size_t id;
+        CHECK(mkdtemp(dir) && mkdtemp(work));
+        CHECK(!mu_store_open(dir, work, 1, &s) && !mu_store_start(s, 0, "task", "sample", &journal, &id));
+        rollback(&journal, &r, 512, 9, MU_SESSION_OK);
+        CHECK(r.result.main.archived_records == 12);
+        CHECK(!mu_store_finish(s, &r.result) && !mu_store_close(s));
+        CHECK(snprintf(path, sizeof(path), "%s/memory.sqlite3", dir) > 0);
+        CHECK(!unlink(path) && !rmdir(dir) && !rmdir(work));
+    }
 #endif
     for (first = 7; first <= 9; first += 2) {
         char answer[32]; CHECK(snprintf(answer, sizeof(answer), "%d", first + 11) > 0);

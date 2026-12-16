@@ -76,11 +76,11 @@ def reply(text, turn):
     return dict(type="response.completed", response=dict(id=f"r{turn}", status="completed", output=output))
 
 
-def execute(peer, work, mode, model, template):
+def interact(command, respond, capture):
+    """Run the same CLI transport for scripted and model-generated responses."""
     trace, final = [], []
     error = None
-    model.reset()
-    with subprocess.Popen([peer, work, mode, TASK], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, text=True, encoding="utf-8") as proc:
         try:
             for line in proc.stdout:
@@ -88,19 +88,12 @@ def execute(peer, work, mode, model, template):
                     final.append(line)
                     continue
                 raw = line.removeprefix("request ").rstrip("\n")
-                prompt = render(template, json.loads(raw))
-                ids = model.tokenize(prompt.encode(), add_bos=False, special=True)
-                row = dict(bytes=len(raw.encode()), prompt=hashlib.sha256(prompt.encode()).hexdigest(),
-                           input=len(ids))
+                row, error = respond(json.loads(raw), len(trace))
+                row["bytes"] = len(raw.encode())
+                if capture:
+                    row["request"] = raw
                 trace.append(row)
-                if len(ids) + 192 > model.n_ctx():
-                    error = "context_limit"
-                    break
-                result = model(ids, temperature=0, max_tokens=192, repeat_penalty=1.0)
-                choice = result["choices"][0]
-                row.update(text=choice["text"], output=result["usage"]["completion_tokens"])
-                if choice["finish_reason"] != "stop":
-                    error = "generation_limit"
+                if error:
                     break
                 try:
                     event = reply(row["text"], len(trace))
@@ -113,6 +106,29 @@ def execute(peer, work, mode, model, template):
         diagnostics = proc.stderr.read()
         rc = proc.wait(timeout=10)
     return dict(trace=trace, error=error, answer="".join(final).strip(), exit=rc, diagnostic=diagnostics)
+
+
+def execute(peer, work, mode, model, template, task=TASK, capture=False, fixed_reads=(), present=None):
+    model.reset()
+
+    def respond(body, turn):
+        # A presentation probe may change the local reader's input only.
+        # Capture the original CLI request and never modify the model's reply.
+        prompt = render(template, present(body) if present else body)
+        ids = model.tokenize(prompt.encode(), add_bos=False, special=True)
+        row = dict(prompt=hashlib.sha256(prompt.encode()).hexdigest(), input=len(ids))
+        if turn < len(fixed_reads):
+            call = dict(name="read_file", arguments=fixed_reads[turn])
+            row.update(fixed=True, text="<tool_call>"+compact(call)+"</tool_call>")
+            return row, None
+        if len(ids) + 192 > model.n_ctx():
+            return row, "context_limit"
+        result = model(ids, temperature=0, max_tokens=192, repeat_penalty=1.0)
+        choice = result["choices"][0]
+        row.update(text=choice["text"], output=result["usage"]["completion_tokens"])
+        return row, None if choice["finish_reason"] == "stop" else "generation_limit"
+
+    return interact([peer, work, mode, task], respond, capture)
 
 
 def grade(result, files, expected):
@@ -151,7 +167,7 @@ def probe(args):
         for idx, target, noise, files, expected in cases():
             if idx % args.parts != args.part:
                 continue
-            for mode in MODES[::(-1 if idx % 2 else 1)]:
+            for mode in args.modes[::(-1 if idx % 2 else 1)]:
                 with tempfile.TemporaryDirectory() as folder:
                     for path, content in files.items():
                         (Path(folder)/path).write_text(content, encoding="utf-8")
@@ -165,11 +181,11 @@ def probe(args):
 def score(args):
     rows = [json.loads(line) for path in args.predictions for line in path.read_text().splitlines()]
     total = len(list(cases()))
-    if (len({r["model"] for r in rows}) != 1 or len(rows) != total*len(MODES) or
-            {(r["mode"], r["id"]) for r in rows} != set(itertools.product(MODES, range(total)))):
+    if (len({r["model"] for r in rows}) != 1 or len(rows) != total*len(args.modes) or
+            {(r["mode"], r["id"]) for r in rows} != set(itertools.product(args.modes, range(total)))):
         raise ValueError("Incomplete or mixed experiment")
     report = {}
-    for mode in MODES:
+    for mode in args.modes:
         tests = sorted((r for r in rows if r["mode"] == mode), key=lambda r: r["id"])
         valid = embedded = 0
         for r, (idx, target, noise, files, expected) in zip(tests, cases()):
@@ -194,12 +210,15 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("output", type=Path)
     cli.add_argument("--peer", type=Path)
+    cli.add_argument("--modes", choices=MODES+("default",), nargs="+", default=MODES)
     group = cli.add_mutually_exclusive_group(required=True)
     group.add_argument("--model", type=Path)
     group.add_argument("--predictions", type=Path, nargs="+")
     cli.add_argument("--part", type=int, default=0)
     cli.add_argument("--parts", type=int, default=1)
     args = cli.parse_args()
+    if len(set(args.modes)) != len(args.modes):
+        cli.error("Duplicate mode")
     if not 0 <= args.part < args.parts <= 8 or (args.model and not args.peer):
         cli.error("Invalid shard or missing peer")
     probe(args) if args.model else score(args)

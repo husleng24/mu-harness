@@ -10,6 +10,8 @@ struct mu_decision_snapshot {
     mu_json_writer_t writer;
     size_t model, revision;
     mu_bytes_t *references;
+    const struct mu_decision_state *states;
+    size_t state_count;
 };
 
 /* Session has validated the complete source, including any restored records.
