@@ -1,5 +1,6 @@
 #include "projection.h"
 #include "mu_memory.h"
+#include <stdlib.h>
 #include <string.h>
 
 static const char *status_name(mu_action_status_t status)
@@ -43,6 +44,8 @@ int mu_projection_begin(mu_json_writer_t *writer, const mu_projection_t *project
     int rebuild;
     *delta = (mu_projection_delta_t){0};
     if (!input || !input->context || (input->summary.size && !input->summary.data)) return 0;
+    /* Only append-only session projections can replay private images. */
+    if (input->generation && (projection->images || input->user_attachment.size)) return 0;
     context = input->context;
     if (!context->count || !context->records || context->count > (size_t)-1 / sizeof(*context->records) ||
         context->records[0].kind != MU_RECORD_USER || (!input->generation && input->summary.size)) return 0;
@@ -81,6 +84,7 @@ int mu_projection_begin(mu_json_writer_t *writer, const mu_projection_t *project
             delta->messages = yyjson_val_mut_copy(writer->doc, yyjson_doc_get_root(old.doc));
         mu_json_close(&old);
     }
+    if (input->user_attachment.size && (!delta->user || !delta->user->run_id)) return 0;
     if (delta->user && delta->user->data.user.size && !delta->user->data.user.data) return 0;
     return yyjson_mut_is_arr(delta->messages);
 }
@@ -100,12 +104,29 @@ int mu_projection_stage(mu_projection_t *projection, const mu_model_input_t *inp
 
 int mu_projection_commit(mu_projection_t *projection)
 {
-    if (!projection->prepared) return 0;
+    if (!projection->prepared) { mu_projection_discard(projection); return 0; }
+    if (projection->images < MU_IMAGE_COUNT && projection->image[projection->images].literal)
+        ++projection->images;
     projection->current = 1u - projection->current;
     projection->prepared = 0;
     return 1;
 }
 
+void mu_projection_discard(mu_projection_t *projection)
+{
+    projection->prepared = 0;
+    if (projection->images < MU_IMAGE_COUNT) {
+        mu_native_image_t *next = projection->image + projection->images;
+        free(next->literal);
+        *next = (mu_native_image_t){0};
+    }
+}
+void mu_projection_close(mu_projection_t *projection)
+{
+    size_t i;
+    for (i = 0; i < MU_IMAGE_COUNT; ++i) free(projection->image[i].literal);
+    *projection = (mu_projection_t){0};
+}
 static int number(yyjson_mut_doc *d, yyjson_mut_val *o, const char *key, size_t value)
 {
     return (size_t)(uint64_t)value == value && yyjson_mut_obj_add_uint(d, o, key, (uint64_t)value);

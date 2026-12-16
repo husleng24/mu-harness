@@ -1177,12 +1177,17 @@ static void test_sessions(void)
     mu_host_result_t previous;
     size_t i;
     initialize(&s, 7);
+    s.config.user_attachment = task();
+    CHECK(mu_host_run(&s.config, &s.model, &s.tools, &s.storage, task(), &s.result) == MU_INVALID_ARGUMENT);
+    s.config.user_attachment = (mu_bytes_t){NULL, 1};
     CHECK(mu_host_session_init(NULL, &s.model, &s.storage) == MU_INVALID_ARGUMENT);
     CHECK(mu_host_session_run(&session, &s.config, &s.tools, task(), &s.result) == MU_INVALID_STATE);
     CHECK(mu_host_session_init(&session, &s.model, &s.storage) == MU_OK);
     CHECK(mu_host_session_init(&session, &s.model, &s.storage) == MU_INVALID_STATE);
     CHECK(mu_host_session_ready(&session) && s.fixture.model_stats.opened == 0 && s.kernel[1] == 0xa5);
     CHECK(mu_host_session_run(&session, NULL, &s.tools, task(), &s.result) == MU_INVALID_ARGUMENT);
+    CHECK(mu_host_session_run(&session, &s.config, &s.tools, task(), &s.result) == MU_INVALID_ARGUMENT);
+    s.config.user_attachment = (mu_bytes_t){0};
     CHECK(mu_host_session_context(&session).count == 0 && mu_host_session_ready(&session));
     CHECK(mu_host_session_run(&session, &s.config, &s.tools, task(), &s.result) == MU_OK);
     CHECK(s.result.finish == MU_COMPLETED && s.result.context.count == 5 && mu_host_session_ready(&session));

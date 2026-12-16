@@ -67,7 +67,7 @@ int mu_terminal_close(mu_terminal_t *t)
 }
 mu_terminal_t *mu_terminal_open(const volatile sig_atomic_t *cancel, const char **error)
 {
-    static const char *const profiles[] = {"xterm", "xterm-256color", "screen", "screen-256color", "tmux", "tmux-256color"};
+    static const char *const profiles[] = {"xterm-kitty", "xterm", "xterm-256color", "screen", "screen-256color", "tmux", "tmux-256color"};
     struct stat input, output;
     struct termios raw;
     mu_terminal_t *t;
@@ -78,7 +78,7 @@ mu_terminal_t *mu_terminal_open(const volatile sig_atomic_t *cancel, const char 
     if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO) || tcgetpgrp(STDIN_FILENO) != getpgrp() ||
         fstat(STDIN_FILENO, &input) != 0 || fstat(STDOUT_FILENO, &output) != 0 ||
         input.st_rdev != output.st_rdev || input.st_ino != output.st_ino) return NULL;
-    *error = "TUI requires a supported TERM: xterm, screen, tmux (optional -256color)";
+    *error = "TUI requires a supported TERM: xterm, screen, tmux (optional -256color), xterm-kitty";
     if (name == NULL) return NULL;
     for (i = 0; i < sizeof(profiles) / sizeof(profiles[0]); ++i) if (strcmp(name, profiles[i]) == 0) break;
     if (i == sizeof(profiles) / sizeof(profiles[0])) return NULL;
@@ -110,6 +110,14 @@ failed:
     if (!mu_terminal_close(t)) *error = "Terminal initialization and restoration failed";
     return NULL;
 }
+mu_terminal_result_t mu_terminal_request_png(mu_terminal_t *t, const char *id)
+{
+    char request[80];
+    if (strspn(id, "0123456789abcdef") != 16 || id[16]) return MU_TERMINAL_ERROR;
+    (void)snprintf(request, sizeof(request), "\033]5522;type=read:id=%s;aW1hZ2UvcG5n\033\\", id);
+    return emit(t, request, 0);
+}
+char *mu_terminal_osc(mu_terminal_t *t) { return t->input.osc; }
 mu_tui_input_t mu_terminal_read(mu_terminal_t *t)
 {
     unsigned char bytes[32];
@@ -124,9 +132,9 @@ mu_tui_input_t mu_terminal_read(mu_terminal_t *t)
     now = mu_posix_now_ms();
     if (now == UINT64_MAX) goto failed;
     expired = t->partial_since != 0 && now - t->partial_since >=
-        (t->input.used == 1 && t->input.bytes[0] == 27 ? 25u : 1000u);
+        (!t->input.osc_used && t->input.used == 1 && t->input.bytes[0] == 27 ? 25u : 1000u);
     if (mu_tui_input_take(&t->input, expired, &event)) { t->partial_since = 0; return event; }
-    if (t->input.used != 0 && t->partial_since == 0) t->partial_since = now;
+    if ((t->input.used || t->input.osc_used) && t->partial_since == 0) t->partial_since = now;
     ready = poll(&fd, 1, 25);
     if (ready < 0 && errno == EINTR) return event;
     if (ready < 0 || (ready > 0 && (fd.revents & (POLLHUP | POLLERR | POLLNVAL)))) goto failed;
@@ -135,7 +143,7 @@ mu_tui_input_t mu_terminal_read(mu_terminal_t *t)
          * Repaint before admitting work based on the previous window size. */
         if (!dimensions(t)) goto failed;
         if (rows != t->rows || cols != t->cols) event.kind = MU_KEY_RESIZE;
-        else if (t->input.used == 0 && !t->input.escape_tail) event.kind = MU_KEY_IDLE;
+        else if (!t->input.osc_used && t->input.used == 0 && !t->input.escape_tail) event.kind = MU_KEY_IDLE;
         return event;
     }
     room = mu_tui_input_room(&t->input);

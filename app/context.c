@@ -1,4 +1,5 @@
 #include "context.h"
+#include "shared/image_limits.h"
 #include "tools/workspace.h"
 #include "shared/json.h"
 #include <stdlib.h>
@@ -35,6 +36,8 @@ mu_context_result_t mu_task_context_load_turn(const char *workspace, const mu_wo
     *error = "Task is empty or exceeds context capacity";
     if (task == NULL || (task_size = strlen(task)) == 0 || task_size > MU_CONTEXT_TASK_CAP) return result;
     *error = "Invalid or oversized user attachment";
+    if (input.png.size && (input.png.size > MU_IMAGE_BYTES || !input.png.data || input.source != MU_INPUT_PLAIN))
+        return result;
     if (extra > MU_CONTEXT_ATTACHMENT_CAP || (input.source == MU_INPUT_PLAIN) != (input.attachment == NULL) ||
         (input.source != MU_INPUT_PLAIN && input.source != MU_INPUT_HANDOFF && input.source != MU_INPUT_SHELL)) return result;
     /* The validated object is borrowed raw. The writer's geometric growth
@@ -63,6 +66,7 @@ mu_context_result_t mu_task_context_load_turn(const char *workspace, const mu_wo
     if (read_result == MU_WORKSPACE_OK &&
         (!yyjson_mut_obj_add_str(doc, project, "source", "workspace-root/AGENTS.md") ||
          !yyjson_mut_obj_add_strn(doc, project, "content", rules, rules_size))) goto done;
+    if (input.png.size && !yyjson_mut_obj_add_uint(doc, root, "png_bytes", input.png.size)) goto done;
     if (input.attachment) {
         yyjson_mut_val *item;
         *error = "Invalid or oversized user attachment";

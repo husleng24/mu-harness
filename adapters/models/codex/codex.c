@@ -1,7 +1,7 @@
 #include "codex.h"
 #include "shared/json.h"
 #include "models/usage.h"
-#include "shared/projection.h"
+#include "models/vision.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,7 +17,7 @@ typedef struct {
     mu_projection_t projection;
     size_t next_calls;
     char call_ids[MU_CODEX_ACTIONS][ID_CAP], next_ids[MU_CODEX_ACTIONS][ID_CAP];
-    char wire[MU_CODEX_WIRE_CAP], request[MU_CODEX_JSON_CAP + 1u];
+    char wire[MU_CODEX_WIRE_CAP], event[MU_CODEX_JSON_CAP + 1u];
     unsigned char output[MU_CODEX_OUTPUT_CAP];
     size_t used;
     mu_action_t actions[MU_CODEX_ACTIONS];
@@ -118,7 +118,7 @@ static int strict_schema(yyjson_val *root)
     }
     return 1;
 }
-static int build_request(codex_t *s, mu_json_writer_t *w, yyjson_mut_val *input,
+static const char *build_request(codex_t *s, mu_json_writer_t *w, yyjson_mut_val *input,
                          const mu_tool_spec_t *tools, size_t count)
 {
     yyjson_mut_doc *doc = w->doc;
@@ -130,11 +130,11 @@ static int build_request(codex_t *s, mu_json_writer_t *w, yyjson_mut_val *input,
         !yyjson_mut_obj_add_bool(doc, root, "stream", true) ||
         !yyjson_mut_obj_add_bool(doc, root, "parallel_tool_calls", false) ||
         !text(doc, root, "tool_choice", "auto") || !add(doc, root, "input", input) ||
-        !yyjson_mut_arr_add_str(doc, include, "reasoning.encrypted_content") || !add(doc, root, "include", include)) return 0;
+        !yyjson_mut_arr_add_str(doc, include, "reasoning.encrypted_content") || !add(doc, root, "include", include)) return NULL;
     if (s->config->reasoning_effort) {
         yyjson_mut_val *reasoning = yyjson_mut_obj(doc);
         if (!reasoning || !text(doc, reasoning, "effort", s->config->reasoning_effort) ||
-            !add(doc, root, "reasoning", reasoning)) return 0;
+            !add(doc, root, "reasoning", reasoning)) return NULL;
     }
     for (i = 0; i < count; ++i) {
         mu_json_t schema = {0};
@@ -148,9 +148,10 @@ static int build_request(codex_t *s, mu_json_writer_t *w, yyjson_mut_val *input,
             !add(doc, tool, "description", yyjson_mut_strncpy(doc,
                 tools[i].description.size ? (const char *)tools[i].description.data : "", tools[i].description.size)) ||
             !add(doc, tool, "parameters", parameters) || !yyjson_mut_obj_add_bool(doc, tool, "strict", true) ||
-            !yyjson_mut_arr_append(definitions, tool)) return 0;
+            !yyjson_mut_arr_append(definitions, tool)) return NULL;
     }
-    return add(doc, root, "tools", definitions) && mu_json_write(w, root, s->request, sizeof(s->request));
+    if (!add(doc, root, "tools", definitions)) return NULL;
+    return mu_vision_encode(w, &s->projection, root, MU_IMAGE_RESPONSES, MU_CODEX_JSON_CAP, NULL);
 }
 
 /* Keep the provenance ledger within one output budget, independently of
@@ -490,6 +491,7 @@ static int prepare(void *state, const mu_model_input_t *model_input, const mu_to
                    mu_model_output_t *out)
 {
     codex_t *s = state;
+    const char *body;
     mu_json_writer_t w = {0};
     const mu_codex_stream_t *stream = s->config->stream;
     sse_t events = {.model = s, .cancel = cancel, .request_id = request->id};
@@ -501,21 +503,20 @@ static int prepare(void *state, const mu_model_input_t *model_input, const mu_to
     const char *error = "Codex request/history exceeds bounds or contains invalid context/schema";
     *out = (mu_model_output_t){0};
     out->request_id = request->id;
-    s->projection.prepared = 0;
     if (stopped(cancel)) return failure(s, out, "Codex request cancelled before transmission");
-    if (!mu_json_writer_open(&w, MU_PROJECTION_WORKSPACE) || !build_input(s, &w, &input, model_input, request->id) ||
-        !build_request(s, &w, input, tools, tool_count)) goto done;
+    if (!mu_vision_open(&w, &s->projection, model_input, MU_IMAGE_RESPONSES) || !build_input(s, &w, &input, model_input, request->id) ||
+        !(body = build_request(s, &w, input, tools, tool_count))) goto done;
     if (stream) {
         const mu_http_receiver_t receiver = {receive, &events};
         error = "Codex event scratch allocation failed";
         events.storage = malloc(sizeof(*events.storage));
         if (!events.storage) goto done;
         events.event = events.storage->event; events.receiving = 1;
-        io = stream->post(s->config->transport, s->request, cancel, s->wire, sizeof(s->wire), &size, &status, &receiver);
+        io = stream->post(s->config->transport, body, cancel, s->wire, sizeof(s->wire), &size, &status, &receiver);
         events.receiving = 0;
     } else {
-        events.event = s->request;
-        io = s->config->post(s->config->transport, s->request, cancel, s->wire, sizeof(s->wire), &size, &status);
+        events.event = s->event;
+        io = s->config->post(s->config->transport, body, cancel, s->wire, sizeof(s->wire), &size, &status);
     }
     error = "Codex transport failed (no automatic retry)";
     if (io != MU_HTTP_OK) {
@@ -552,8 +553,12 @@ static int commit(void *state)
     if (mu_projection_commit(&s->projection)) memcpy(s->call_ids, s->next_ids, sizeof(s->call_ids));
     return 0;
 }
-static void discard(void *state) { ((codex_t *)state)->projection.prepared = 0; }
-static int close_model(void *state) { free(state); return 0; }
+static void discard(void *state) { mu_projection_discard(&((codex_t *)state)->projection); }
+static int close_model(void *state)
+{
+    mu_projection_close(&((codex_t *)state)->projection);
+    free(state); return 0;
+}
 mu_model_adapter_t mu_codex_model(mu_codex_config_t *configuration)
 {
     mu_model_adapter_t adapter = { configuration, MU_CODEX_ACTIONS, MU_CODEX_OUTPUT_CAP,

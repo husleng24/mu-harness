@@ -5,7 +5,8 @@
 /** @file chat.h
  * @brief Bounded Chat Completions projection shared by four explicit services.
  */
-/** Request and committed native-history byte limit, each excluding terminator. */
+/** Text history and request byte limit, excluding terminator and image
+ * Base64 data. Image wrappers count toward the request limit. */
 #define MU_CHAT_JSON_CAP 262144u
 /** Complete non-streaming response byte limit. */
 #define MU_CHAT_WIRE_CAP 1048576u
@@ -23,12 +24,15 @@ typedef struct {
     const char *reasoning_effort; /**< NULL omits the native field; otherwise 1..127 non-space ASCII bytes. Caller must select a service-supported value; CLI currently allows DeepSeek only. */
 } mu_chat_config_t;
 /** Construct a common adapter without allocation or I/O.
- * Non-streaming text and client function tools only. Schemas are copied without
+ * A nonempty session user_attachment must be one caller-validated static PNG
+ * within shared/image_limits.h. Only submit to a model supporting PNG.
+ * Subsequent requests replay committed images until the adapter closes.
+ * Non-streaming text and client function tools. Schemas are copied without
  * strict-mode rewriting. Complete assistant messages retain recognized opaque
  * reasoning_content/encrypted_content privately; these are not public output.
  * Explicit reasoning_effort is copied into the native request; NULL preserves
  * the service default. No separate thinking/sampling override, server tools,
- * legacy function_call or media.
+ * legacy function_call or media output.
  * Unknown message fields, malformed/truncated output and capacity exhaustion
  * produce FAILURE, never partial actions. Native IDs must be task-unique.
  * This protocol is not a claim that arbitrary OpenAI-compatible services work.
@@ -38,7 +42,7 @@ typedef struct {
  */
 mu_model_adapter_t mu_chat_model(mu_chat_config_t *configuration);
 /** Classify a Chat FAILURE without retaining or exporting its text.
- * "request_capacity" means the encoded request exceeded MU_CHAT_JSON_CAP
+ * "request_capacity" means the non-Base64 portion exceeded MU_CHAT_JSON_CAP
  * before post. "request" covers construction errors without a measured size.
  * @param[in] diagnostic Borrowed decision text, valid for the call only.
  * @return Static ASCII category, or "unknown" for an unrecognized diagnostic.
