@@ -6,7 +6,9 @@
  */
 /** Visit one finished Host result, in publication order, including prior turns.
  * Use the original main journal to recover an archived prefix. Pass NULL if
- * nothing is archived. Pending diagnostics are separate from committed totals.
+ * nothing is archived. Archived records follow the application's model and
+ * local tool byte limits and are read in bounded, consecutive batches.
+ * Pending diagnostics are separate from committed totals.
  * The result, journal and their backing storage stay immutable for this call.
  * No tool execution, workspace reads, history changes or implied verification.
  * @param[in] result Application-sized Host result after execution has stopped.

@@ -306,7 +306,9 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
         size_t review_id;
         const char *queue_blocked = NULL;
         if (*cancel) { result = 130; break; }
-        if (worker != NULL) mu_tui_worker_snapshot(worker, &ui->view);
+        /* A finished mirror stays valid until close. Each new worker
+         * publishes its first snapshot at submission, even if already done. */
+        if (worker != NULL && !ui->view.done) mu_tui_worker_snapshot(worker, &ui->view);
         if (ui->view.steered_request && ui->instruction_run == ui->view.run_id) ui->instruction_run = 0;
         if (ui->shell.worker) {
             int ready = mu_tui_shell_poll(&ui->shell);
@@ -438,7 +440,9 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
                 pasting || small || draft_active(ui)) continue;
             queued = 1; dirty = 1; goto submit;
         }
-        dirty = 1;
+        /* Buffered text stays invisible until insertion. Keep any redraw
+         * requested by clipboard or update polling on this same event. */
+        if (!pasting || key.kind == MU_KEY_PASTE_END || key.kind == MU_KEY_RESIZE) dirty = 1;
         if (key.kind == MU_KEY_RESIZE) continue;
         /* Paste is a separate atomic insertion, never a command/approval stream.
          * Even control bytes inside it cannot invoke quit, submit or cancel. */

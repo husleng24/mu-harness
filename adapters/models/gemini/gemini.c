@@ -1,45 +1,22 @@
 #include "gemini.h"
-#include "shared/json.h"
+#include "models/fields.h"
 #include "models/usage.h"
 #include "models/vision.h"
 #include <stdlib.h>
 #include <string.h>
-
-#define ID_CAP 128u
 
 typedef struct {
     const mu_gemini_config_t *config;
     char history[2][MU_GEMINI_JSON_CAP + 1u];
     mu_projection_t projection;
     size_t next_calls;
-    char ids[MU_GEMINI_ACTIONS][ID_CAP], next_ids[MU_GEMINI_ACTIONS][ID_CAP];
-    char names[MU_GEMINI_ACTIONS][ID_CAP], next_names[MU_GEMINI_ACTIONS][ID_CAP];
+    char ids[MU_GEMINI_ACTIONS][MU_MODEL_ID_CAP], next_ids[MU_GEMINI_ACTIONS][MU_MODEL_ID_CAP];
+    char names[MU_GEMINI_ACTIONS][MU_MODEL_ID_CAP], next_names[MU_GEMINI_ACTIONS][MU_MODEL_ID_CAP];
     char wire[MU_GEMINI_WIRE_CAP];
     unsigned char output[MU_GEMINI_OUTPUT_CAP];
     mu_action_t actions[MU_GEMINI_ACTIONS];
-    size_t used;
 } gemini_t;
 
-static int add(yyjson_mut_doc *d, yyjson_mut_val *obj, const char *key, yyjson_mut_val *v)
-{
-    yyjson_mut_val *k = yyjson_mut_str(d, key);
-    return k != NULL && v != NULL && yyjson_mut_obj_add(obj, k, v);
-}
-static int text(yyjson_mut_doc *d, yyjson_mut_val *obj, const char *key, const char *v)
-{ return add(d, obj, key, yyjson_mut_strcpy(d, v)); }
-static yyjson_mut_val *span(yyjson_mut_doc *d, mu_bytes_t v)
-{ return yyjson_mut_strncpy(d, v.size ? (const char *)v.data : "", v.size); }
-static int equal(yyjson_val *obj, const char *key, const char *v)
-{ return yyjson_equals_str(yyjson_obj_get(obj, key), v); }
-static const char *string(yyjson_val *obj, const char *key)
-{ return mu_json_string(yyjson_obj_get(obj, key)); }
-static int identifier(const char *v)
-{
-    size_t i;
-    if (v == NULL || !*v || strlen(v) >= ID_CAP) return 0;
-    for (i = 0; v[i]; ++i) if ((unsigned char)v[i] < 33 || (unsigned char)v[i] > 126) return 0;
-    return 1;
-}
 static yyjson_mut_val *text_parts(yyjson_mut_doc *d, yyjson_mut_val *value)
 {
     yyjson_mut_val *parts = yyjson_mut_arr(d), *part = yyjson_mut_obj(d);
@@ -62,7 +39,7 @@ static int build_messages(gemini_t *s, mu_json_writer_t *w, const mu_model_input
                              MU_GEMINI_JSON_CAP, &delta)) return 0;
     *messages = delta.messages;
     if (delta.user)
-        return content(d, *messages, "user", text_parts(d, span(d, delta.user->data.user))) &&
+        return content(d, *messages, "user", text_parts(d, json_span(d, delta.user->data.user))) &&
             (!delta.evidence || content(d, *messages, "user", text_parts(d, yyjson_mut_strcpy(d, delta.evidence))));
     /* The shared check proves a permutation of 1..calls. Restore native order
      * because older Gemini responses have no IDs and rely on position. */
@@ -84,7 +61,7 @@ static int build_messages(gemini_t *s, mu_json_writer_t *w, const mu_model_input
     }
     if (delta.steering.size) {
         yyjson_mut_val *part = yyjson_mut_obj(d);
-        if (!part || !add(d, part, "text", span(d, delta.steering)) || !yyjson_mut_arr_append(parts, part)) return 0;
+        if (!part || !add(d, part, "text", json_span(d, delta.steering)) || !yyjson_mut_arr_append(parts, part)) return 0;
     }
     return content(d, *messages, "user", parts);
 }
@@ -105,20 +82,13 @@ static const char *build_request(gemini_t *s, mu_json_writer_t *w, yyjson_mut_va
             mu_json_tree(yyjson_doc_get_root(schema.doc)) && equal(yyjson_doc_get_root(schema.doc), "type", "object"))
             parameters = yyjson_val_mut_copy(d, yyjson_doc_get_root(schema.doc));
         mu_json_close(&schema);
-        if (fn == NULL || parameters == NULL || !add(d, fn, "name", span(d, tools[i].name)) ||
-            !add(d, fn, "description", span(d, tools[i].description)) || !add(d, fn, "parametersJsonSchema", parameters) ||
+        if (fn == NULL || parameters == NULL || !add(d, fn, "name", json_span(d, tools[i].name)) ||
+            !add(d, fn, "description", json_span(d, tools[i].description)) || !add(d, fn, "parametersJsonSchema", parameters) ||
             !yyjson_mut_arr_append(definitions, fn)) return NULL;
     }
     if (count && (!add(d, container, "functionDeclarations", definitions) || !yyjson_mut_arr_append(array, container) ||
         !add(d, root, "tools", array))) return NULL;
     return mu_vision_encode(w, &s->projection, root, MU_IMAGE_GEMINI, MU_GEMINI_JSON_CAP, NULL);
-}
-static int copy_output(gemini_t *s, const char *v, mu_bytes_t *out)
-{
-    size_t size = strlen(v);
-    if (size > sizeof(s->output) - s->used) return 0;
-    *out = (mu_bytes_t){ s->output + s->used, size };
-    memcpy(s->output + s->used, v, size); s->used += size; return 1;
 }
 static int unique_id(yyjson_mut_val *messages, const char *id)
 {
@@ -155,6 +125,7 @@ static mu_token_usage_t generation_usage(yyjson_val *object)
 }
 static int parse_output(gemini_t *s, mu_json_writer_t *w, yyjson_mut_val *messages, yyjson_val *root, mu_model_output_t *out)
 {
+    mu_model_buffer_t buffer = {s->output, sizeof(s->output), 0};
     yyjson_val *candidates = yyjson_obj_get(root, "candidates"), *candidate, *native, *parts, *part;
     yyjson_val *feedback = yyjson_obj_get(root, "promptFeedback");
     size_t i, n, text_size;
@@ -177,7 +148,7 @@ static int parse_output(gemini_t *s, mu_json_writer_t *w, yyjson_mut_val *messag
     if (!equal(candidate, "finishReason", "STOP")) return 0;
     native = yyjson_obj_get(candidate, "content"); parts = yyjson_obj_get(native, "parts");
     if (!mu_json_object(native) || yyjson_obj_size(native) != 2 || !equal(native, "role", "model") || !yyjson_is_arr(parts)) return 0;
-    s->used = 0; s->next_calls = 0;
+    s->next_calls = 0;
     yyjson_arr_foreach(parts, i, n, part) {
         yyjson_val *key, *v, *thought, *signature, *value, *fn; size_t j, total;
         if (!mu_json_object(part)) return 0;
@@ -193,15 +164,15 @@ static int parse_output(gemini_t *s, mu_json_writer_t *w, yyjson_mut_val *messag
             (value != NULL && fn != NULL) || (value == NULL && fn == NULL && signature == NULL) ||
             (fn != NULL && yyjson_is_true(thought))) return 0;
         if (value != NULL) {
-            const char *text_value = mu_json_string(value), *p; mu_bytes_t ignored;
+            const char *text_value = mu_json_string(value);
             if (text_value == NULL) return 0;
             if (!yyjson_is_true(thought)) {
-                if (!copy_output(s, text_value, &ignored)) return 0;
-                for (p = text_value; *p; ++p) if ((unsigned char)*p > 32 && (unsigned char)*p != 127) nonblank = 1;
+                if (!copy_output(&buffer, text_value, NULL)) return 0;
+                if (has_visible_text(text_value)) nonblank = 1;
             }
         }
     }
-    text_size = s->used;
+    text_size = buffer.used;
     yyjson_arr_foreach(parts, i, n, part) {
         yyjson_val *fn = yyjson_obj_get(part, "functionCall"), *args;
         const char *id, *name; char *encoded; size_t j; mu_action_t *action;
@@ -216,7 +187,7 @@ static int parse_output(gemini_t *s, mu_json_writer_t *w, yyjson_mut_val *messag
         }
         encoded = args == NULL ? "{}" : yyjson_val_write_opts(args, 0, &w->allocator, NULL, NULL);
         action = &s->actions[s->next_calls]; action->id = s->next_calls + 1;
-        if (encoded == NULL || !copy_output(s, name, &action->name) || !copy_output(s, encoded, &action->arguments)) return 0;
+        if (!copy_action_fields(&buffer, action, name, encoded)) return 0;
         strcpy(s->next_ids[s->next_calls], id == NULL ? "" : id); strcpy(s->next_names[s->next_calls++], name);
     }
     if (s->next_calls == 0 && !nonblank) return 0;

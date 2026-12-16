@@ -165,11 +165,23 @@ def check_feedback():
     print('Published read failures, replacements and repeated command OK')
 
 
+def paired_trial(stage, client, replies):
+    """Run the actual worker and give the offline replay the study's task identity."""
+    from runner import mu_stop, tasks_for, worker_command
+    binary, flags = worker_command(client)
+    assert not flags
+    *requests, row = exercise('build/' + binary, replies)
+    task, checksum = next(iter(tasks_for(stage).items()))
+    row.update(client=client, task=task, checksum=checksum, study=stage, sample=1, seconds=1,
+               agent_ms=1000, stop=mu_stop(row), events=replay(client, requests, replies), error=None, reward=0)
+    assert 'private-' not in json.dumps(row)
+    return requests, row
+
+
 def check_path():
     """Check one schema change or one rejection message against the same transcript."""
     from report import trial
-    from runner import STUDIES, TASKS, mu_stop, worker_command
-    task = next(iter(TASKS))
+    from runner import STUDIES
     note = dict(path='note', content='private-value', overwrite=False)
     invalid = [('write_file', dict(note, path=p)) for p in ('/tmp/note', './note', '../note', 'dir//note')]
     replies = [batch(0, *invalid), batch(1, ('write_file', note)),
@@ -178,13 +190,7 @@ def check_path():
                dict(role='assistant', content='done')]
     control = None
     for client in STUDIES['path']:
-        binary, flags = worker_command(client)
-        assert not flags
-        *requests, row = exercise('build/' + binary, replies)
-        events = replay(client, requests, replies)
-        row.update(client=client, task=task, checksum=TASKS[task], study='path', sample=1, seconds=1,
-                   agent_ms=1000, stop=mu_stop(row), events=events, error=None, reward=0)
-        assert 'private-' not in json.dumps(row)
+        requests, row = paired_trial('path', client, replies)
         assert row['outcomes'] == ['invalid'] * 4 + ['replaced', 'error', 'ok']
         assert row['validated'] == row['authorized'] == row['executed'] == 3
         record = trial(row)
@@ -216,7 +222,7 @@ def check_path():
             control = requests
         else:
             assert requests == control
-        print(client, 'five paired requests OK, request bytes', [e['request_bytes'] for e in events])
+        print(client, 'five paired requests OK, request bytes', [e['request_bytes'] for e in row['events']])
 
 
 def remove_hints(packet, client):
@@ -230,9 +236,7 @@ def remove_hints(packet, client):
 def check_reading(stage):
     """Correlate redacted shapes with real validation, then compare all request fields."""
     from report import trial
-    from runner import STUDIES, mu_stop, tasks_for, worker_command
-    tasks = tasks_for(stage)
-    task = next(iter(tasks))
+    from runner import STUDIES
     read = dict(path='private-note', offset=0, length=4096)
     invalid = [dict(read, **kw) for kw in (dict(path='/private-note'), dict(path='./note'), dict(offset=-1),
                dict(offset=True), dict(length=4097), dict(length='1'), dict(path=1), dict(extra=True))]
@@ -247,19 +251,14 @@ def check_reading(stage):
     for client in STUDIES[stage]:
         if not client.startswith('mu'):
             continue
-        binary, flags = worker_command(client)
-        assert not flags
-        *requests, row = exercise('build/' + binary, replies)
-        events = replay(client, requests, replies)
-        row.update(client=client, task=task, checksum=tasks[task], study=stage, sample=1, seconds=1,
-                   agent_ms=1000, stop=mu_stop(row), events=events, error=None, reward=0)
-        assert 'private-' not in json.dumps(row)
+        requests, row = paired_trial(stage, client, replies)
         assert row['outcomes'] == ['invalid'] * 8 + ['replaced', 'ok', 'read_utf8', 'read_offset', 'replaced', 'ok']
         assert row['validated'] == row['authorized'] == row['executed'] == 6
         record = trial(row)
-        assert events[0]['read_shapes'] == ['absolute_path', 'path_component', 'offset_range', 'offset_type',
-                                           'length_range', 'length_type', 'path_type', 'fields']
-        assert all(record['invalid_read_' + shape] == 1 for shape in events[0]['read_shapes'])
+        shapes = row['events'][0]['read_shapes']
+        assert shapes == ['absolute_path', 'path_component', 'offset_range', 'offset_type',
+                          'length_range', 'length_type', 'path_type', 'fields']
+        assert all(record['invalid_read_' + shape] == 1 for shape in shapes)
         assert record['read_observations'] == 12 and record['read_failures'] == 2
         assert record['first_read_invalid'] == record['read_invalid_turns'] == record['read_next_ok'] == 1
         assert record['write_replacements'] == 1 and record['replacements'] == 2
@@ -271,7 +270,7 @@ def check_reading(stage):
             control = requests
         else:
             assert requests == control
-        print(client, 'five paired read requests OK, request bytes', [e['request_bytes'] for e in events])
+        print(client, 'five paired read requests OK, request bytes', [e['request_bytes'] for e in row['events']])
 
 
 def check_extra():
@@ -398,8 +397,7 @@ def check_batch():
 def check_progress():
     """The guided worker may change one part of the system message, never tool behavior."""
     from report import trial
-    from runner import PROGRESS_PAIR, TASKS, mu_stop, worker_command
-    task = next(iter(TASKS))
+    from runner import PROGRESS_PAIR
     invalid = ('write_file', dict(path='note', content='private-value'))
     write = ('write_file', dict(invalid[1], overwrite=False))
     test = ('run_process', dict(cwd='.', argv=['grep', '-q', 'done', 'note']))
@@ -408,15 +406,9 @@ def check_progress():
                batch(4, test), dict(role='assistant', content='done')]
     control = None
     for client in (*PROGRESS_PAIR, 'mu-original'):
-        binary, flags = worker_command(client)
-        assert not flags
-        *requests, row = exercise('build/' + binary, replies)
-        events = replay(client, requests, replies)
-        row.update(client=client, task=task, checksum=TASKS[task], study='progress', sample=1,
-                   seconds=1, agent_ms=1000, stop=mu_stop(row), events=events, error=None, reward=0)
+        requests, row = paired_trial('progress', client, replies)
         assert len(requests) == 6 and row['stop'] == 'complete' and row['observations'] == 5
         assert row['tool_errors'] == 2 and row['denied'] == 0
-        assert 'private-' not in json.dumps(row)
         record = trial(row)
         if client == 'mu-original':
             assert 'steps' not in record and 'replacements' not in record

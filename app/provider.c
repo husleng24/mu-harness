@@ -133,6 +133,8 @@ static int load_key(mu_provider_t *p, const char *variable)
 mu_provider_t *mu_provider_open(const mu_provider_options_t *o, mu_model_adapter_t *adapter, const char **error)
 {
     mu_provider_t *p;
+    mu_http_state_t http = {.limit = o->requests, .timeout_ms = 120000};
+    uint32_t max_tokens = o->max_tokens;
     *error = "Invalid provider/model configuration";
     if (o->name == NULL || o->model == NULL || !*o->model || strlen(o->model) >= 128 ||
         o->instructions == NULL || strlen(o->instructions) > 16384 || o->requests == 0) return NULL;
@@ -148,10 +150,10 @@ mu_provider_t *mu_provider_open(const mu_provider_options_t *o, mu_model_adapter
     *error = "Unknown provider or provider not enabled in this build; no fallback";
 #ifdef MU_WITH_CODEX
     if (strcmp(o->name, "codex") == 0) {
-        if (o->max_tokens != 0) { *error = "--max-tokens is not a Codex parameter"; goto fail; }
+        if (max_tokens != 0) { *error = "--max-tokens is not a Codex parameter"; goto fail; }
         *error = load_codex(p);
         if (*error != NULL) goto fail;
-        p->codex_http = (mu_codex_http_t){ &p->credential, {o->requests, 0, 120000, 0} };
+        p->codex_http = (mu_codex_http_t){ &p->credential, http };
         p->codex = (mu_codex_config_t){ o->model, o->instructions, &p->codex_http, mu_codex_post, o->reasoning_effort, NULL };
         if (o->preview) {
             p->stream = (mu_codex_stream_t){mu_codex_post_stream, o->preview, o->preview_context};
@@ -163,6 +165,7 @@ mu_provider_t *mu_provider_open(const mu_provider_options_t *o, mu_model_adapter
         return p;
     }
 #endif
+    if (!max_tokens) max_tokens = 4096u;
 #ifdef MU_WITH_ANTHROPIC
     if (strcmp(o->name, "anthropic") == 0) {
         const char *key = getenv("MU_ANTHROPIC_API_KEY"), *workspace = getenv("MU_ANTHROPIC_WORKSPACE_ID");
@@ -172,49 +175,60 @@ mu_provider_t *mu_provider_open(const mu_provider_options_t *o, mu_model_adapter
         if (workspace != NULL && !mu_http_header_value(workspace, sizeof(p->workspace))) goto fail;
         strcpy(p->key, key);
         if (workspace != NULL) strcpy(p->workspace, workspace);
-        p->anthropic_http = (mu_anthropic_http_t){ p->key, workspace == NULL ? NULL : p->workspace,
-                                                {o->requests, 0, 120000, 0} };
-        p->anthropic = (mu_anthropic_config_t){ o->model, o->instructions,
-            o->max_tokens ? o->max_tokens : 4096u, &p->anthropic_http, mu_anthropic_post };
+        p->anthropic_http = (mu_anthropic_http_t){ p->key, workspace == NULL ? NULL : p->workspace, http };
+        p->anthropic = (mu_anthropic_config_t){ o->model, o->instructions, max_tokens, &p->anthropic_http, mu_anthropic_post };
         p->http = &p->anthropic_http.http;
         *adapter = mu_anthropic_model(&p->anthropic); *error = NULL;
         return p;
     }
 #endif
+#ifdef MU_WITH_CHAT
+    p->chat = (mu_chat_config_t){.model = o->model, .instructions = o->instructions, .max_tokens = max_tokens};
 #ifdef MU_WITH_KIMI
     if (strcmp(o->name, "kimi") == 0) {
         *error = "MU_KIMI_API_KEY is missing, oversized or invalid; no inference was sent";
         if (!load_key(p, "MU_KIMI_API_KEY")) goto fail;
-        p->kimi_http = (mu_kimi_http_t){p->api_key, {o->requests, 0, 120000, 0}};
-        p->chat = (mu_chat_config_t){o->model, o->instructions, o->max_tokens ? o->max_tokens : 4096u, &p->kimi_http, mu_kimi_post, NULL};
-        p->http = &p->kimi_http.http; *adapter = mu_chat_model(&p->chat); *error = NULL; return p;
+        p->kimi_http = (mu_kimi_http_t){p->api_key, http};
+        p->chat.transport = &p->kimi_http;
+        p->chat.post = mu_kimi_post;
+        p->http = &p->kimi_http.http;
     }
 #endif
 #ifdef MU_WITH_GLM
     if (strcmp(o->name, "glm") == 0) {
         *error = "MU_GLM_API_KEY is missing, oversized or invalid; no inference was sent";
         if (!load_key(p, "MU_GLM_API_KEY")) goto fail;
-        p->glm_http = (mu_glm_http_t){p->api_key, {o->requests, 0, 120000, 0}};
-        p->chat = (mu_chat_config_t){o->model, o->instructions, o->max_tokens ? o->max_tokens : 4096u, &p->glm_http, mu_glm_post, NULL};
-        p->http = &p->glm_http.http; *adapter = mu_chat_model(&p->chat); *error = NULL; return p;
+        p->glm_http = (mu_glm_http_t){p->api_key, http};
+        p->chat.transport = &p->glm_http;
+        p->chat.post = mu_glm_post;
+        p->http = &p->glm_http.http;
     }
 #endif
 #ifdef MU_WITH_DEEPSEEK
     if (strcmp(o->name, "deepseek") == 0) {
         *error = "MU_DEEPSEEK_API_KEY is missing, oversized or invalid; no inference was sent";
         if (!load_key(p, "MU_DEEPSEEK_API_KEY")) goto fail;
-        p->deepseek_http = (mu_deepseek_http_t){p->api_key, {o->requests, 0, 120000, 0}};
-        p->chat = (mu_chat_config_t){o->model, o->instructions, o->max_tokens ? o->max_tokens : 4096u, &p->deepseek_http, mu_deepseek_post, o->reasoning_effort};
-        p->http = &p->deepseek_http.http; *adapter = mu_chat_model(&p->chat); *error = NULL; return p;
+        p->deepseek_http = (mu_deepseek_http_t){p->api_key, http};
+        p->chat.transport = &p->deepseek_http;
+        p->chat.post = mu_deepseek_post;
+        p->http = &p->deepseek_http.http;
+        p->chat.reasoning_effort = o->reasoning_effort;
     }
 #endif
 #ifdef MU_WITH_DOUBAO
     if (strcmp(o->name, "doubao") == 0) {
         *error = "MU_DOUBAO_API_KEY is missing, oversized or invalid; no inference was sent";
         if (!load_key(p, "MU_DOUBAO_API_KEY")) goto fail;
-        p->doubao_http = (mu_doubao_http_t){p->api_key, {o->requests, 0, 120000, 0}};
-        p->chat = (mu_chat_config_t){o->model, o->instructions, o->max_tokens ? o->max_tokens : 4096u, &p->doubao_http, mu_doubao_post, NULL};
-        p->http = &p->doubao_http.http; *adapter = mu_chat_model(&p->chat); *error = NULL; return p;
+        p->doubao_http = (mu_doubao_http_t){p->api_key, http};
+        p->chat.transport = &p->doubao_http;
+        p->chat.post = mu_doubao_post;
+        p->http = &p->doubao_http.http;
+    }
+#endif
+    if (p->chat.post != NULL) {
+        *adapter = mu_chat_model(&p->chat);
+        *error = NULL;
+        return p;
     }
 #endif
 #ifdef MU_WITH_GEMINI
@@ -223,8 +237,8 @@ mu_provider_t *mu_provider_open(const mu_provider_options_t *o, mu_model_adapter
         if (!mu_gemini_model_id(o->model)) goto fail;
         *error = "MU_GEMINI_API_KEY is missing, oversized or invalid; no inference was sent";
         if (!load_key(p, "MU_GEMINI_API_KEY")) goto fail;
-        p->gemini_http = (mu_gemini_http_t){p->api_key, o->model, {o->requests, 0, 120000, 0}};
-        p->gemini = (mu_gemini_config_t){o->instructions, o->max_tokens ? o->max_tokens : 4096u, &p->gemini_http, mu_gemini_post};
+        p->gemini_http = (mu_gemini_http_t){p->api_key, o->model, http};
+        p->gemini = (mu_gemini_config_t){o->instructions, max_tokens, &p->gemini_http, mu_gemini_post};
         p->http = &p->gemini_http.http; *adapter = mu_gemini_model(&p->gemini); *error = NULL; return p;
     }
 #endif

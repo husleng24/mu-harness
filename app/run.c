@@ -109,7 +109,16 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     mu_model_adapter_t adapter, summary_adapter = {0};
     mu_result_t rc;
     if (!mu_task_options_parse(argc, argv, &cli)) {
-        (void)say(stderr, "Usage: mu run [--provider codex|anthropic|kimi|glm|deepseek|doubao|gemini] --model ID --workspace /absolute/directory --allow-read [--allow-search] [--allow-write] [--allow-exec] [--command-timeout-ms N] --requests N [--steps N] [--activity] [--memory keep|window|summary|adaptive] [--memory-trigger-groups N --memory-keep-groups N] [--max-tokens N (not Codex)] [--reasoning-effort LEVEL (Codex or DeepSeek)] -- TASK\n--requests is the explicit total main+summary dispatch/HTTP upper bound, not a retry count. Non-keep memory requires trigger > keep >= 0. Adaptive requires keep >= 1 and authorizes summaries for progress over 8192 bytes. Summaries use the same provider/model, no tools, no retries. Memory is volatile by default; see --help for available storage options. Write/exec flags enable per-action terminal prompts, not automatic approval. Noninteractive actions are denied. --allow-read also authorizes loading/sending workspace-root AGENTS.md (up to 16384 bytes) at task start.\n");
+        (void)say(stderr, "Usage: mu run [--provider codex|anthropic|kimi|glm|deepseek|doubao|gemini] "
+                  "--model ID --workspace /absolute/directory --allow-read\n"
+                  MU_RUN_OPTIONS
+                  "--reasoning-effort applies to Codex and DeepSeek. See --help for compiled providers.\n"
+                  "--requests limits total main and summary dispatches and HTTP attempts. No automatic retries.\n"
+                  "Non-keep memory requires trigger > keep >= 0. Adaptive requires keep >= 1 and authorizes "
+                  "summaries for progress over 8192 bytes. Summaries use the same provider and model without tools.\n"
+                  "Memory is volatile by default. Write and exec flags enable per-action terminal prompts. "
+                  "Noninteractive actions are denied. --allow-read also authorizes loading and sending workspace-root "
+                  "AGENTS.md (up to 16384 bytes) at task start.\n");
         return 2;
     }
     if (*cancel) return 130;

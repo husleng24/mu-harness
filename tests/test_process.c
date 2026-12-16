@@ -6,6 +6,7 @@
 #include "check.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -20,6 +21,17 @@
 static int fail_close_range, fail_wait;
 static int pipe_unavailable, fail_pipe, fail_fd = -1;
 static int directory_errno;
+static int idle_waits[2], idle_count;
+
+int __real_poll(struct pollfd *fds, nfds_t count, int timeout);
+int __wrap_poll(struct pollfd *fds, nfds_t count, int timeout)
+{
+    if (count == 3 && idle_count < 2 && fds[0].fd < 0 && fds[1].fd < 0 && fds[2].fd < 0)
+        idle_waits[idle_count++] = timeout;
+    return __real_poll(fds, count, timeout);
+}
+static int cancel_after_eof(void *context) { (void)context; return idle_count == 2; }
+
 static int fail_directory_open(int flags)
 {
     CHECK(!(flags & O_CREAT) && (flags & O_TMPFILE) != O_TMPFILE);
@@ -119,6 +131,9 @@ static int fixture(int argc, char **argv)
     } else if (strcmp(mode, "bytes") == 0) {
         const unsigned char data[] = {0, 255, '\\', '\n', 27};
         send_bytes(1, data, sizeof(data));
+    } else if (strcmp(mode, "early-eof") == 0) {
+        CHECK(close(STDOUT_FILENO) == 0 && close(STDERR_FILENO) == 0);
+        for (;;) pause();
     } else if (strcmp(mode, "signal") == 0) {
         CHECK(raise(SIGTERM) == 0); return 9;
     } else if (strcmp(mode, "literal") == 0) {
@@ -257,7 +272,9 @@ static void user_shell(const char *workspace)
     CHECK(yyjson_get_sint(yyjson_obj_get(value, "exit_code")) == 7 && !mu_shell_close(owner));
     mu_json_close(&json);
     CHECK(snprintf(path, sizeof(path), "%s/shell-ready", workspace) > 0);
-    CHECK(!mu_shell_run(&config, "touch shell-ready; exec sleep 10", &stop, &owner, &report));
+    /* An external touch can be adopted by this test's subreaper if the
+     * shell is cancelled before it reaps the child. Publish in the shell. */
+    CHECK(!mu_shell_run(&config, ": > shell-ready; exec sleep 10", &stop, &owner, &report));
     CHECK(mu_json_read(&json, report.data, report.size, MU_LOCAL_OUTPUT_CAP));
     CHECK(yyjson_is_true(yyjson_obj_get(yyjson_doc_get_root(json.doc), "cancelled")));
     CHECK(!unlink(path) && !mu_shell_close(owner));
@@ -270,7 +287,8 @@ static void user_shell(const char *workspace)
     fail_wait = 1;
     CHECK(mu_shell_run(&config, "true", &none, &owner, &report) && !report.size && owner && mu_shell_close(owner));
     fail_wait = 0;
-    CHECK(!mu_shell_close(owner) && waitpid(-1, &status, WNOHANG) == -1 && errno == ECHILD);
+    CHECK(!mu_shell_close(owner));
+    CHECK(waitpid(-1, &status, WNOHANG) == -1 && errno == ECHILD);
 }
 int main(int argc, char **argv)
 {
@@ -362,6 +380,15 @@ int main(int argc, char **argv)
     CHECK(invoke(&tools, state, ".", command, no_cancel, &out) == 0);
     value = decode(&json, out, MU_ACTION_OK);
     CHECK(yyjson_equals_str(yyjson_obj_get(value, "stdout"), "\\x00\\xff\\\\\n\\x1b"));
+    {
+        mu_cancel_t cancel = {cancel_after_eof, NULL};
+        command[2] = "early-eof";
+        idle_count = 0;
+        CHECK(invoke(&tools, state, ".", command, cancel, &out) == 0);
+        value = decode(&json, out, MU_ACTION_ERROR);
+        CHECK(yyjson_is_true(yyjson_obj_get(value, "cancelled")) && yyjson_get_int(yyjson_obj_get(value, "signal")) == SIGTERM);
+        CHECK(idle_count == 2 && idle_waits[0] == 1 && idle_waits[1] == 20);
+    }
     command[2] = "signal";
     CHECK(invoke(&tools, state, ".", command, no_cancel, &out) == 0);
     value = decode(&json, out, MU_ACTION_ERROR);

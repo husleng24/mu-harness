@@ -116,6 +116,11 @@ class Terminal:
             assert size > 0
             data = data[size:]
 
+    def command(self, text, expected):
+        start = len(self.data)
+        self.send(text.encode() + b"\r")
+        self.wait(expected.encode(), start, timeout=4)
+
     def approval(self, run_id=1, start=0):
         expression = re.compile(rb"yes " + str(run_id).encode() + rb":(\d+) ([a-f0-9]{16})")
         deadline = time.monotonic() + 8
@@ -381,6 +386,25 @@ def terminal_boundaries(workspace):
         terminal.send(b"read value\r")
         terminal.wait(b"REAL_RESULT_9")
         terminal.wait(b"COMPLETED")
+        mark = len(terminal.data)
+        terminal.send(b"\x1b[200~read value\x1b[201~")
+        terminal.wait(b"press Enter separately to submit", mark)
+        assert b"RUNNING" not in terminal.data[mark:]
+        terminal.send(b"\r")
+        terminal.wait(b"COMPLETED   Run 2", mark)
+        terminal.send(b"\x04")
+        terminal.finish()
+    finally:
+        terminal.close()
+    terminal = Terminal(workspace, term="xterm-kitty", binary=os.path.abspath(sys.argv[2]), write_mode="short")
+    try:
+        terminal.send(b"\x16")
+        terminal.wait(b"\x1b]5522;type=read:id=")
+        terminal.send(b"\x1b[200~x")
+        terminal.wait(b"PNG clipboard timed out", timeout=3)
+        terminal.send(b"\x1b[201~")
+        terminal.wait(b"Paste rejected")
+        assert b"RUNNING" not in terminal.data
         terminal.send(b"\x04")
         terminal.finish()
     finally:

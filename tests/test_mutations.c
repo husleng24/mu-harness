@@ -311,6 +311,36 @@ int main(void)
     result(mutate(&tools, state, "f", "three", "three", 0), MU_ACTION_OK, 0, 0, "none");
     CHECK(stat(path, &info) == 0 && info.st_ino == original.st_ino);
     result(mutate(&tools, state, "f", "absent", "x", 0), MU_ACTION_ERROR, 0, 0, "no_match");
+    {
+        const size_t sizes[] = {63, 64, 65, 255, 256, 257, 4096};
+        char text[4096 + 201], pattern[4096 + 1];
+        size_t j;
+        for (j = 0; j < sizeof(sizes) / sizeof(sizes[0]); ++j) {
+            size_t length = sizes[j];
+            memset(text, 'a', length + 200); text[length + 200] = 0;
+            memset(pattern, 'a', length); pattern[length] = 0;
+            save(path, text, length + 200);
+            result(mutate(&tools, state, "f", pattern, "x", 1), MU_ACTION_ERROR, 0, 0, "multiple_matches");
+            pattern[length - 1] = 'b';
+            result(mutate(&tools, state, "f", pattern, "x", 1), MU_ACTION_ERROR, 0, 0, "no_match");
+            cancel_queries = 0; cancel_at = 100;
+            result(mutate(&tools, state, "f", pattern, "x", 1), MU_ACTION_ERROR, 0, 0, "cancelled");
+            CHECK(cancel_queries >= cancel_at); cancel_at = 0;
+            contents(path, text); CHECK(temporaries(root) == 0);
+            /* A long partial match must not hide the only match at EOF. */
+            text[length + 199] = 'b';
+            save(path, text, length + 200);
+            result(mutate(&tools, state, "f", pattern, "x", 1), MU_ACTION_OK, 1, 1, "none");
+            text[200] = 'x'; text[201] = 0;
+            contents(path, text);
+        }
+        /* The first matching prefix fails. Both full hits overlap later. */
+        memset(pattern, 'a', 65); pattern[65] = 0;
+        memset(text, 'a', 131); text[64] = 'b'; text[131] = 0;
+        save(path, text, 131);
+        result(mutate(&tools, state, "f", pattern, "x", 1), MU_ACTION_ERROR, 0, 0, "multiple_matches");
+        contents(path, text);
+    }
     save(path, "aaa", 3);
     result(mutate(&tools, state, "f", "aa", "x", 0), MU_ACTION_ERROR, 0, 0, "multiple_matches"); contents(path, "aaa");
     CHECK(symlink(path, link_path) == 0);

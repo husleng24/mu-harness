@@ -3,7 +3,7 @@
 #include "mu_session.h"
 #include "shared/json.h"
 #include "check.h"
-#include "context.h"
+#include "task.h"
 #include "activity.h"
 #include "decimal.h"
 #ifdef MU_WITH_CODEX
@@ -368,10 +368,57 @@ static int collect(void *context, const char *line)
     return 1;
 }
 
+typedef struct {
+    mu_context_t source;
+    size_t calls, next, missing;
+} archive_t;
+
+static int read_archive(void *context, size_t first, size_t count, mu_record_t *records,
+                        unsigned char *data, size_t capacity)
+{
+    archive_t *a = context;
+    CHECK(data && count && first == a->next && first < a->source.count);
+    CHECK(count <= a->source.count - first && count <= capacity / MU_TASK_ACTION_BYTES);
+    ++a->calls;
+    if (a->missing >= first && a->missing < first + count) return 1;
+    memcpy(records, a->source.records + first, count * sizeof(*records));
+    a->next += count;
+    return 0;
+}
+
+static int reject_line(void *context, const char *line)
+{
+    size_t *lines = context;
+    ++*lines;
+    CHECK(line && *lines == 1);
+    return 0;
+}
+
+static void archived_report(mu_host_result_t result, const char *expected)
+{
+    archive_t archive = {.source = result.context, .next = 1};
+    mu_host_journal_t journal = {.context = &archive, .read = read_archive};
+    char report[8192] = "";
+    size_t lines = 0;
+    result.archived_records = result.context.count - 1;
+    result.context.count = 1;
+    CHECK(mu_activity_visit(&result, &journal, collect, report));
+    CHECK(!strcmp(report, expected) && archive.next == archive.source.count);
+    CHECK(archive.calls == (result.archived_records + 7) / 8);
+    archive.next = 1; archive.calls = 0;
+    CHECK(!mu_activity_visit(&result, &journal, reject_line, &lines));
+    CHECK(lines == 1 && archive.calls == 1);
+    archive.next = 1; archive.calls = 0; archive.missing = 9;
+    report[0] = 0;
+    CHECK(!mu_activity_visit(&result, &journal, collect, report));
+    CHECK(archive.calls == 2 && *report && strlen(report) < strlen(expected));
+}
+
 static void check_report(const mu_host_result_t *result, repair_t scenario)
 {
     char report[8192] = "";
     CHECK(mu_activity_visit(result, NULL, collect, report));
+    if (result->context.count > 9) archived_report(*result, report);
     CHECK(!strstr(report, "USER_CHANGE") && !strstr(report, "untracked") && !strstr(report, "VALUE="));
     CHECK(!strstr(report, "path=\"check\"") && !strstr(report, "VERIFIED="));
     if (scenario == SOURCE_ONLY || scenario == INEFFECTIVE) {

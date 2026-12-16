@@ -526,6 +526,67 @@ done:
     return copy;
 }
 
+/* Longest pattern prefix still matching after one more byte (KMP). */
+static uint32_t advance_prefix(const char *pattern, const uint32_t *prefix, uint32_t matched, char byte)
+{
+    while (matched && pattern[matched] != byte) matched = prefix[matched - 1];
+    if (pattern[matched] == byte) ++matched;
+    return matched;
+}
+
+static const char *edit_text(const mutation_t *m, const char *old, size_t old_size,
+                             void *scratch, size_t *new_size, const mu_cancel_t *cancel)
+{
+    enum { DIRECT_BYTES = 64 };
+    const char *pattern = m->old_text;
+    size_t length = strlen(pattern), replacement = strlen(m->new_text), i, start, position = old_size;
+    size_t head = length;
+    int compared = 0;
+    char *next = scratch;
+    if (length > old_size) return "no_match";
+    /* Short edits and isolated matches need no table. The parser rejects
+     * empty patterns, so both ends of the direct comparison are in range. */
+    if (length > DIRECT_BYTES && length <= MU_LOCAL_FILE_CAP / sizeof(uint32_t)) head = DIRECT_BYTES;
+    for (start = 0; start <= old_size - length; ++start) {
+        if (stopped(cancel)) return "cancelled";
+        if (old[start] != pattern[0] || old[start + head - 1] != pattern[head - 1]) continue;
+        if (memcmp(old + start, pattern, head)) continue;
+        if (head < length) {
+            if (compared) break;
+            compared = 1;
+            if (memcmp(old + start + head, pattern + head, length - head)) continue;
+        }
+        if (position != old_size) return "multiple_matches";
+        position = start;
+    }
+    if (start <= old_size - length) {
+        /* A second matching prefix justifies building the KMP failure table.
+         * Use the unfilled malloc buffer. Resume at the untested start, even
+         * if it overlaps a hit. */
+        uint32_t *prefix = scratch, matched = 0;
+        prefix[0] = 0;
+        for (i = 1; i < length; ++i) {
+            if (stopped(cancel)) return "cancelled";
+            prefix[i] = advance_prefix(pattern, prefix, prefix[i - 1], pattern[i]);
+        }
+        for (i = start; i < old_size; ++i) {
+            if (stopped(cancel)) return "cancelled";
+            matched = advance_prefix(pattern, prefix, matched, old[i]);
+            if (matched != length) continue;
+            if (position != old_size) return "multiple_matches";
+            position = i + 1 - length;
+            matched = prefix[matched - 1]; /* Count overlapping occurrences. */
+        }
+    }
+    if (position == old_size) return "no_match";
+    if (replacement > MU_LOCAL_FILE_CAP - (old_size - length)) return "file_capacity";
+    *new_size = old_size - length + replacement;
+    memcpy(next, old, position);
+    memcpy(next + position, m->new_text, replacement);
+    memcpy(next + position + replacement, old + position + length, old_size - position - length);
+    return NULL;
+}
+
 static int plain_metadata(int fd)
 {
 #ifdef __APPLE__
@@ -569,7 +630,7 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
     const char *error = "invalid_arguments", *cleanup_error = NULL;
     int parent = -1, inspected = -1, fd = -1, temp = -1, exists = 0, applied = 0, durable = 0, n;
     struct stat before, after;
-    size_t old_size = 0, new_size = 0, used = 0, position = 0, matches = 0, i;
+    size_t old_size = 0, new_size = 0, used = 0;
     *out = (mu_tool_output_t){ request->id, MU_ACTION_ERROR, {NULL, 0} };
     if (!mutation_parse(&request->data.action.action, operation, &m)) goto done;
     error = "previous_temporary_cleanup_pending";
@@ -626,21 +687,8 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
         if (new_size > MU_LOCAL_FILE_CAP) goto done;
         memcpy(next, m.new_text, new_size);
     } else {
-        size_t from_size = strlen(m.old_text), to_size = strlen(m.new_text);
-        if (from_size <= old_size) for (i = 0; i <= old_size - from_size; ++i) {
-            /* Matching is bounded CPU work, but long near-matches still need
-             * cancellation points before any temporary file is created. */
-            if (stopped(cancel)) { error = "cancelled"; goto done; }
-            if (memcmp(old + i, m.old_text, from_size) == 0) { position = i; if (++matches == 2) break; }
-        }
-        error = matches == 0 ? "no_match" : "multiple_matches";
-        if (matches != 1) goto done;
-        error = "file_capacity";
-        if (to_size > MU_LOCAL_FILE_CAP - (old_size - from_size)) goto done;
-        new_size = old_size - from_size + to_size;
-        memcpy(next, old, position);
-        memcpy(next + position, m.new_text, to_size);
-        memcpy(next + position + to_size, old + position + from_size, old_size - position - from_size);
+        error = edit_text(&m, old, old_size, next, &new_size, cancel);
+        if (error) goto done;
     }
     next[new_size] = 0;
     error = "result_capacity";
