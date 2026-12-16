@@ -200,6 +200,13 @@ static void test_authorization_and_validation(void)
     answer(&scenario, "8");
     CHECK(scenario.fixture.model_stats.advertised == 0 && scenario.fixture.tool_stats.executed == 1);
     initialize(&scenario, 7);
+    scenario.tools.summary_only_count = scenario.tools.tool_count;
+    run(&scenario);
+    finish(&scenario, MU_COMPLETED);
+    answer(&scenario, "8");
+    CHECK(scenario.fixture.model_stats.advertised == 0);
+    CHECK(scenario.fixture.tool_stats.validated == 1 && scenario.fixture.tool_stats.executed == 1);
+    initialize(&scenario, 7);
     scenario.config.authorize = NULL;
     run(&scenario);
     finish(&scenario, MU_COMPLETED);
@@ -568,7 +575,14 @@ static void test_invalid_top_level_arguments(void)
                       task(), &scenario.result) == MU_INVALID_ARGUMENT);
     CHECK(memcmp(before, &scenario.result, sizeof(before)) == 0);
     CHECK(scenario.kernel[1] == 0xa5 && scenario.fixture.model_stats.opened == 0);
-    scenario.tools.hidden_count = 0;
+    /* The two suffixes cannot overlap, even for overflowing input counts. */
+    scenario.tools.hidden_count = scenario.tools.tool_count;
+    scenario.tools.summary_only_count = (size_t)-1;
+    CHECK(mu_host_run(&scenario.config, &scenario.model, &scenario.tools, &scenario.storage,
+                      task(), &scenario.result) == MU_INVALID_ARGUMENT);
+    CHECK(memcmp(before, &scenario.result, sizeof(before)) == 0);
+    CHECK(scenario.kernel[1] == 0xa5 && scenario.fixture.model_stats.opened == 0);
+    scenario.tools.hidden_count = scenario.tools.summary_only_count = 0;
     scenario.model.max_actions = (size_t)-1;
     CHECK(mu_host_run(&scenario.config, &scenario.model, &scenario.tools, &scenario.storage,
                       task(), &scenario.result) == MU_SIZE_OVERFLOW);

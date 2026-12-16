@@ -163,7 +163,9 @@ typedef struct {
      * In a host session it grows across Runs. A new USER follows a completed Run;
      * observations must match run_id as well as the Run-local request/action IDs.
      * @param[in] tools Readable metadata array; may be NULL when tool_count is zero.
-     * @param[in] tool_count Number of advertised descriptions, not execution permission.
+     * @param[in] tool_count Number of advertised descriptions for this
+     * request. The visible prefix may vary with input->summary. Declarations
+     * do not grant execution permission.
      * @param[in] request Non-NULL MU_MODEL_REQUEST whose ID must be echoed in output.
      * @param[in] cancel Non-NULL query descriptor; its requested callback may be NULL.
      * @param[out] output Non-NULL destination; backing spans obey mu_model_output_t.
@@ -217,7 +219,7 @@ typedef struct {
 
 /** Tool lifecycle, validation and execution; every callback is required.
  * Zero-initialize before assigning fields individually. Consumers built
- * against the earlier layout must recompile for the trailing hidden_count.
+ * against an earlier layout must recompile for the trailing counts.
  * The descriptor and caller-owned metadata stay unchanged throughout the run.
  * Host reserves result space before validation/authorization, and never treats
  * model output or registration as permission to execute an action.
@@ -270,11 +272,17 @@ typedef struct {
      */
     int (*close)(void *state);
     /** Trailing registered entries omitted from model declarations, at most
-     * tool_count. Zero advertises all entries. A hidden name still undergoes
-     * normal validation and authorization if proposed. Hiding is not denial.
-     * Keep the entire metadata array immutable through successful close.
+     * tool_count. All names, advertised or not, remain subject to the same
+     * validation and authorization. Keep the metadata array immutable
+     * through successful close.
      */
     size_t hidden_count;
+    /** Of the remaining entries, advertise this many at the end of the
+     * visible prefix only when the current model input carries a nonempty
+     * summary. At most tool_count - hidden_count. Zero preserves a fixed
+     * prefix. This never changes registration or proves a reference valid.
+     */
+    size_t summary_only_count;
 } mu_tool_adapter_t;
 
 #endif

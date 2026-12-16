@@ -54,8 +54,11 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
     mu_action_t *a = f->batch;
     const mu_context_t *context = input->context;
     const mu_record_t *last = context->records + context->count - 1;
-    (void)cancel; (void)tools;
-    CHECK(count == 5 && context->records[0].kind == MU_RECORD_USER);
+    (void)cancel;
+    CHECK(count == (input->summary.size ? 5u : 4u) && context->records[0].kind == MU_RECORD_USER);
+    CHECK(same(tools[0].name, "read_file") && same(tools[1].name, "write_file"));
+    CHECK(same(tools[2].name, "edit_file") && same(tools[3].name, "run_process"));
+    if (input->summary.size) CHECK(same(tools[4].name, "read_evidence"));
     *out = (mu_model_output_t){.request_id = request->id};
     out->decision = (mu_decision_t){MU_DECISION_ACTIONS, a, 2};
     ++f->calls;
@@ -171,7 +174,16 @@ static void exercise(int allow)
     CHECK(mu_local_is_reader(bytes("read_evidence")));
     f.memory = &local.memory;
     scope.evidence = &probe;
+    /* Summary-only entries precede disabled effects even when both apply. */
+    {
+        mu_local_scope_t subset = scope;
+        subset.exec = 0;
+        tools = mu_local_select(&selection, subset);
+        CHECK(tools.tool_count == 5 && tools.hidden_count == 1 && tools.summary_only_count == 1);
+        CHECK(same(tools.tools[3].name, "read_evidence") && same(tools.tools[4].name, "run_process"));
+    }
     tools = mu_local_select(&selection, scope);
+    CHECK(!tools.hidden_count && tools.summary_only_count == 1);
     config.decision = &local.memory;
     config.policy = mu_memory_policy(&options);
     config.host.kernel = (mu_config_t){18, 6, 1024};

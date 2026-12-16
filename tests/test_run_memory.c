@@ -56,7 +56,10 @@ static int decision_prepare(struct mu_provider *f, const mu_model_input_t *input
     const char *name = "read_file", *args;
     int first_lookup = decision_groups + 2;
     CHECK(decision_groups == 1 || decision_groups == 2);
-    CHECK(count == 2 && tools[1].name.size == 13 && !memcmp(tools[1].name.data, "read_evidence", 13));
+    CHECK(count == (f->calls < first_lookup ? 1u : 2u));
+    CHECK(tools[0].name.size == 9 && !memcmp(tools[0].name.data, "read_file", 9));
+    if (count == 2)
+        CHECK(tools[1].name.size == 13 && !memcmp(tools[1].name.data, "read_evidence", 13));
     if (f->calls < first_lookup) {
         CHECK(!input->generation && !input->summary.size);
         CHECK(input->context->count == 1 + 3 * (size_t)(f->calls - 1));
@@ -161,8 +164,10 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
     (void)tools; (void)cancel;
     ++f->calls; *out = (mu_model_output_t){0}; out->request_id = request->id;
 #ifdef MU_WITH_STORE
-    if (recalling || resuming)
-        CHECK(tool_count == 2 && tools[1].name.size == 13 && !memcmp(tools[1].name.data, "read_evidence", 13));
+    if (recalling || resuming) {
+        CHECK(!input->summary.size && tool_count == 1);
+        CHECK(tools[0].name.size == 9 && !memcmp(tools[0].name.data, "read_file", 9));
+    }
     if (recalling) {
         mu_json_t task = {0};
         mu_bytes_t text = input->context->records[0].data.user;

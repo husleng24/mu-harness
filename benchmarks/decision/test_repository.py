@@ -86,6 +86,37 @@ class Evidence(unittest.TestCase):
             return first["excerpt"].split()[-1]
         self.session("Locate the numeric definition of ITEM_LIMIT", choose, "47", 5)
 
+    def test_lookup_needs_a_live_summary(self):
+        # Omission from the model's menu cannot bypass execution checks.
+        # An unsolicited, well-formed early call must still fail visibly.
+        def respond(body, turn):
+            _, view, raw = evidence(body)
+            names = [t["name"] for t in body["tools"]]
+            if turn < 3:
+                self.assertIsNone(view)
+                self.assertEqual(names, ["read_file"])
+            else:
+                self.assertEqual(names, ["read_file", "read_evidence"])
+                self.assertTrue(any(e["record"] == 3 and e["status"] == "error" for e in view["events"]))
+            if turn == 0:
+                return dict(text=propose("read_evidence", dict(source_revision=1, record=1))), None
+            if turn == 1:
+                self.assertEqual(raw[-1]["status"], "error")
+                return dict(text=read("settings.h")), None
+            if turn == 2:
+                return dict(text=read("end")), None
+            if turn == 3:
+                self.assertEqual(view["states"][0]["record"], 6)
+                return dict(text=propose("read_evidence", dict(source_revision=view["source_revision"], record=6))), None
+            self.assertEqual(raw[-1]["status"], "ok")
+            self.assertEqual(json.loads(raw[-1]["output"])["content"], self.source.read_text())
+            return dict(text="DONE"), None
+
+        trial = interact([PEER, self.root, "default", "Read the limit", "5"], respond, True)
+        self.assertEqual(trial["exit"], 0, trial["diagnostic"])
+        self.assertEqual(len(trial["trace"]), 5)
+        self.assertEqual(trial["answer"], "DONE")
+
     def test_explicit_group_count(self):
         def respond(body, turn):
             if turn < 3:

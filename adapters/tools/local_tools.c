@@ -210,8 +210,14 @@ mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scop
     registered.write = registered.exec = scope.write || scope.exec;
     selection->private_registered = registered;
     for (i = 0; i < MU_LOCAL_COUNT; ++i)
-        if (enabled((mu_local_operation_t)i, scope))
+        if (i != MU_LOCAL_EVIDENCE && enabled((mu_local_operation_t)i, scope))
             selection->private_specs[adapter.tool_count++] = specifications[i];
+    /* A lookup has no public revision or record until a summary exists.
+     * Put it just before the permanently hidden entries. */
+    if (scope.evidence) {
+        selection->private_specs[adapter.tool_count++] = specifications[MU_LOCAL_EVIDENCE];
+        adapter.summary_only_count = 1;
+    }
     for (i = 0; i < MU_LOCAL_COUNT; ++i)
         if (enabled((mu_local_operation_t)i, registered) && !enabled((mu_local_operation_t)i, scope)) {
             selection->private_specs[adapter.tool_count++] = specifications[i];

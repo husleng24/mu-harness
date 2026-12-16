@@ -51,7 +51,7 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
     if (f->actions & 1) { expected[count++] = "write_file"; expected[count++] = "edit_file"; }
     if (f->actions & 2) expected[count++] = "run_process";
     if (f->actions & 4) { expected[count++] = "find_paths"; expected[count++] = "search_text"; }
-    if (!f->keep) expected[count++] = "read_evidence";
+    if (!f->keep && input->summary.size) expected[count++] = "read_evidence";
     CHECK(tool_count == count);
     for (i = 0; i < count; ++i)
         CHECK(tools[i].name.size == strlen(expected[i]) && !memcmp(tools[i].name.data, expected[i], tools[i].name.size));

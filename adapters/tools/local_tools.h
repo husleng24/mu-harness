@@ -73,8 +73,10 @@ typedef struct {
  * Opening the adapter rejects a mismatched identity for every permission set.
  * Enabling write or exec registers both types of effects, so disabled
  * proposals can be denied. Search tools are registered only with consent.
- * read_evidence is available only with a non-NULL evidence descriptor. It takes
- * {source_revision,record}, both positive integers. Success reports a lookup
+ * read_evidence is registered only with a non-NULL evidence descriptor and
+ * advertised only on requests with a nonempty summary. Its resolver still
+ * validates unsolicited calls. It takes {source_revision,record}, both
+ * positive integers. Success reports a lookup
  * only, not a new execution or the original observation's status.
  * Recheck scope in the authorization callback. A process timeout is needed
  * only when registering the effects.

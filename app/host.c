@@ -182,6 +182,7 @@ static mu_result_t validate_inputs(const mu_host_config_t *config,
         model->discard == NULL || model->close == NULL || tools->open == NULL ||
         tools->validate == NULL || tools->execute == NULL || tools->close == NULL ||
         tools->hidden_count > tools->tool_count ||
+        tools->summary_only_count > tools->tool_count - tools->hidden_count ||
         (tools->tool_count != 0 && tools->tools == NULL)) return MU_INVALID_ARGUMENT;
     if (storage->record_capacity > (size_t)-1 / sizeof(mu_record_t) ||
         tools->tool_count > (size_t)-1 / sizeof(mu_tool_spec_t) ||
@@ -415,6 +416,7 @@ static void run_model(host_state_t *host)
     mu_model_input_t input = {0};
     mu_model_output_t output = {0};
     mu_event_t event = {0};
+    size_t visible = host->tools->tool_count - host->tools->hidden_count;
     int rc;
 
     out->stage = MU_HOST_STAGE_MODEL;
@@ -433,14 +435,16 @@ static void run_model(host_state_t *host)
     input.source_revision = out->archived_records + h->records;
     input.first_record = out->archived_records + selection->first_record;
     input.summary = selection->summary;
+    /* Visibility follows this candidate input, including its first request.
+     * The immutable registry still governs any unsolicited proposal. */
+    if (!input.summary.size) visible -= host->tools->summary_only_count;
     if (context.count && context.records[context.count - 1].kind == MU_RECORD_USER)
         input.user_attachment = config->user_attachment;
     if (!begin_attempt(host)) return;
 
     /* Even a failed prepare can own resources. Every exit before a successful
      * commit discards them here, never at a later boundary or during close. */
-    rc = model->prepare(host->model_state, &input, host->tools->tools,
-                        host->tools->tool_count - host->tools->hidden_count,
+    rc = model->prepare(host->model_state, &input, host->tools->tools, visible,
                         &host->request, &config->cancel, &output);
     if (cancelled(&config->cancel)) goto discard;
     if (rc != 0 || !stage_model(h, model, &output)) {

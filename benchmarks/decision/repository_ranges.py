@@ -88,8 +88,32 @@ def probe(peer, work, mode, path, offset, query, expected):
         raise ValueError(trial["diagnostic"])
     if "body" in seen and seen.pop("body") != (work/path).read_bytes()[offset:offset+4096].decode():
         raise ValueError("Modified raw text")
+    requests = [t["request"] for t in trial["trace"]]
     return dict(**seen, bytes=sum(t["bytes"] for t in trial["trace"]),
-                wire=[digest(t["request"].encode()) for t in trial["trace"]])
+                wire=[digest(body.encode()) for body in requests]), requests
+
+
+def check_changes(before, after, selected):
+    """Verify the entire request, allowing exactly the two declared changes."""
+    for i, (old, new) in enumerate(zip(before, after)):
+        if i < 3:
+            body = json.loads(old)
+            if body["tools"].pop()["name"] != "read_evidence" or compact(body) != new:
+                raise ValueError("Unexpected pre-projection change")
+        elif not selected:
+            if old != new:
+                raise ValueError("Control or complete observation changed")
+        else:
+            body = json.loads(new)
+            msg = body["input"][-1]
+            frame = json.loads(msg["content"])
+            view = json.loads(frame["derived_summary"])
+            for row in view["states"]:
+                row.pop("excerpt", None)
+            frame["derived_summary"] = compact(view)
+            msg["content"] = compact(frame)
+            if compact(body) != old:
+                raise ValueError("Projection changed beyond the optional excerpts")
 
 
 def main():
@@ -112,20 +136,18 @@ def main():
                 (work/path).write_bytes(data)
                 for offset, name, group, want, quote in samples(path, data):
                     query = f"`{name}`" if quote else name
-                    outputs = {}
+                    outputs, requests = {}, {}
                     for key, peer, mode in (("before", args.before, "default"), ("after", args.after, "default"),
                                             ("keep", args.after, "keep")):
-                        outputs[key] = probe(peer, work, mode, path, offset, query, want)
+                        outputs[key], requests[key] = probe(peer, work, mode, path, offset, query, want)
                         row = outputs[key]
                         totals[key+"_"+row["source"]] += 1
                         totals[key+"_bytes"] += row["bytes"]
                         if group != "plain":
                             totals[key+"_eligible_visible"] += row["source"] != "reference"
                             totals[key+"_eligible_bytes"] += row["bytes"]
-                    if group == "plain" and outputs["before"] != outputs["after"]:
-                        raise ValueError("Plain word affected projection")
-                    if outputs["before"]["source"] == "full" and outputs["after"] != outputs["before"]:
-                        raise ValueError("Lost complete text")
+                    selected = group != "plain" and outputs["before"]["source"] != "full"
+                    check_changes(requests["before"], requests["after"], selected)
                     print(compact(dict(group=group, query=query, path=path, offset=offset, expected=digest(want.encode()),
                                        sample=digest(data), **outputs)), file=dest)
     print(compact(totals))
