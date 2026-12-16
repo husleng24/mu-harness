@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "tui/terminal.h"
+#include "tui/image.h"
 #include "check.h"
 #include <errno.h>
 #include <stdlib.h>
@@ -7,9 +8,10 @@
 #include <string.h>
 #include <unistd.h>
 
-/* This fixture pastes into a quiescent session. Count projections, since
- * identical frames can be expensive even when the terminal sends no bytes. */
+/* Count projections between visible changes. Identical frames can be
+ * expensive even when the terminal sends no bytes. */
 static size_t frames;
+static int text_key;
 int __real_mu_tui_page_build(mu_tui_page_t *page, const mu_tui_view_t *view);
 int __wrap_mu_tui_page_build(mu_tui_page_t *page, const mu_tui_view_t *view)
 {
@@ -20,9 +22,18 @@ mu_tui_input_t __real_mu_terminal_read(mu_terminal_t *terminal);
 mu_tui_input_t __wrap_mu_terminal_read(mu_terminal_t *terminal)
 {
     mu_tui_input_t key = __real_mu_terminal_read(terminal);
+    text_key = key.kind == MU_KEY_TEXT;
     if (key.kind == MU_KEY_PASTE_BEGIN) frames = 0;
     if (key.kind == MU_KEY_PASTE_END) CHECK(frames <= 1);
     return key;
+}
+const char *__real_mu_tui_image_poll(mu_tui_image_t *image, char *packet);
+const char *__wrap_mu_tui_image_poll(mu_tui_image_t *image, char *packet)
+{
+    /* Expire the pending clipboard read on the first pasted character.
+     * The timeout itself needs a frame, even before the paste ends. */
+    if (text_key) { image->deadline = 1; frames = 0; }
+    return __real_mu_tui_image_poll(image, packet);
 }
 void __real_mu_tui_worker_snapshot(mu_tui_worker_t *worker, mu_tui_snapshot_t *out);
 void __wrap_mu_tui_worker_snapshot(mu_tui_worker_t *worker, mu_tui_snapshot_t *out)

@@ -440,9 +440,9 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
                 pasting || small || draft_active(ui)) continue;
             queued = 1; dirty = 1; goto submit;
         }
-        /* Paste bytes stay invisible until insertion. Resize and worker
-         * publications still refresh the page while a paste is in progress. */
-        dirty = !pasting || key.kind == MU_KEY_PASTE_END || key.kind == MU_KEY_RESIZE;
+        /* Buffered text stays invisible until insertion. Keep any redraw
+         * requested by clipboard or update polling on this same event. */
+        if (!pasting || key.kind == MU_KEY_PASTE_END || key.kind == MU_KEY_RESIZE) dirty = 1;
         if (key.kind == MU_KEY_RESIZE) continue;
         /* Paste is a separate atomic insertion, never a command/approval stream.
          * Even control bytes inside it cannot invoke quit, submit or cancel. */

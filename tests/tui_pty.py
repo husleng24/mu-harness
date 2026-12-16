@@ -396,6 +396,19 @@ def terminal_boundaries(workspace):
         terminal.finish()
     finally:
         terminal.close()
+    terminal = Terminal(workspace, term="xterm-kitty", binary=os.path.abspath(sys.argv[2]), write_mode="short")
+    try:
+        terminal.send(b"\x16")
+        terminal.wait(b"\x1b]5522;type=read:id=")
+        terminal.send(b"\x1b[200~x")
+        terminal.wait(b"PNG clipboard timed out", timeout=3)
+        terminal.send(b"\x1b[201~")
+        terminal.wait(b"Paste rejected")
+        assert b"RUNNING" not in terminal.data
+        terminal.send(b"\x04")
+        terminal.finish()
+    finally:
+        terminal.close()
     terminal = Terminal(workspace, binary=os.path.abspath(sys.argv[2]), write_mode="cancel")
     try:
         terminal.send(b"x")

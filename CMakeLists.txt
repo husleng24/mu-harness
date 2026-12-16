@@ -463,7 +463,7 @@ if(MU_BUILD_TESTS)
             target_compile_definitions(test_tui_fault PRIVATE MU_VERSION="${PROJECT_VERSION}" MU_WITH_TUI)
             target_link_libraries(test_tui_fault PRIVATE mu_tui)
             target_link_options(test_tui_fault PRIVATE -Wl,--wrap=write -Wl,--wrap=mu_terminal_read
-                -Wl,--wrap=mu_tui_page_build -Wl,--wrap=mu_tui_worker_snapshot)
+                -Wl,--wrap=mu_tui_page_build -Wl,--wrap=mu_tui_worker_snapshot -Wl,--wrap=mu_tui_image_poll)
             add_test(NAME tui_pty COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/tui_pty.py $<TARGET_FILE:mu> $<TARGET_FILE:test_tui_fault>)
             set_tests_properties(tui_pty PROPERTIES TIMEOUT 45)
         endif()
