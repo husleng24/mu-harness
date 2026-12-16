@@ -35,6 +35,8 @@ typedef enum {
  * All excerpts for that view must fit together after encoding. They are
  * partial, historical display data only, never a proof of applicability.
  * Neither rendering changes version matching or mu_decision_query.
+ * Leave optional spans empty when unavailable. Recompile users of earlier
+ * layouts for the trailing excerpt field.
  */
 typedef struct {
     mu_fact_kind_t kind; /**< Zero is the conservative independent event. */

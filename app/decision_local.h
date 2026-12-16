@@ -10,8 +10,8 @@
  * @brief One-shot, explicit binding of local observations and read_evidence.
  */
 
-/** Bounded scratch for a workspace path, two byte indices and short result
- * metadata. All fields are owned by one caller, at a stable address. */
+/** One task's bounded scratch for ranges and index into the borrowed task.
+ * Keep the owner at a stable address. The descriptors refer back to it. */
 typedef struct {
     mu_decision_memory_t memory; /**< Bind to the same single-task session. */
     mu_local_evidence_t evidence; /**< Bind to that task's local tools only. */
