@@ -136,7 +136,7 @@ static int workspace_scope(mu_store_t *s, const char *dir, const char *workspace
     int n = -1;
     if (workspace[0] == '/' && path && strcmp(path, "/") && !nested(path, dir) && !nested(dir, path) &&
         !stat(path, &st) && S_ISDIR(st.st_mode) &&
-        (!expected || (st.st_dev == expected->device && st.st_ino == expected->inode)))
+        (!expected || ((uintmax_t)st.st_dev == expected->device && st.st_ino == expected->inode)))
         n = snprintf(s->scope, sizeof(s->scope), "%ju:%ju:%s", (uintmax_t)st.st_dev, (uintmax_t)st.st_ino, path);
     free(path);
     return n > 0 && (size_t)n < sizeof(s->scope);

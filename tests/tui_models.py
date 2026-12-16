@@ -58,6 +58,10 @@ def codex(root, multiple):
             term.send(b'\x1b'); show('Selection cancelled', 'Thinking: xhigh', 'Read/send: this process')
         term.send(b'/model\r' + UP + b'\r'); frame(term, 24, 80, lambda s: composer(s)[1] == ['/model codex'])
         term.send(b'my-custom-id\r'); show('codex / my-custom-id', 'Ctx 0 used   ? left')
+        term.send(b'draft\x16\r')
+        page = show('PNG input not confirmed for this model')
+        assert composer(page)[1] == ['draft']
+        term.send(b'\x15')
         term.send(b'/thinking\r'); show('Provider default only')
         term.send(b'/model codex ' + b'x' * 127 + b'\r/model\r')
         page = show('*▸ xxxx', 'Esc cancel')

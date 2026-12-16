@@ -1,7 +1,7 @@
 #include "chat.h"
 #include "models/fields.h"
 #include "models/usage.h"
-#include "shared/projection.h"
+#include "models/vision.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -81,8 +81,8 @@ static int build_messages(chat_t *s, mu_json_writer_t *w, const mu_model_input_t
     }
     return !delta.steering.size || message(d, *messages, "user", json_span(d, delta.steering));
 }
-static const char *build_request(const chat_t *s, mu_json_writer_t *w, yyjson_mut_val *messages,
-                                 const mu_tool_spec_t *tools, size_t count, size_t *size)
+static const char *build_request(chat_t *s, mu_json_writer_t *w, yyjson_mut_val *messages,
+                                 const mu_tool_spec_t *tools, size_t count, int *capacity)
 {
     yyjson_mut_doc *d = w->doc;
     yyjson_mut_val *root = yyjson_mut_obj(d), *definitions = yyjson_mut_arr(d);
@@ -106,7 +106,7 @@ static const char *build_request(const chat_t *s, mu_json_writer_t *w, yyjson_mu
      * across these services/models. Bounded returned batches are still serial.
      */
     if (count && (!add(d, root, "tools", definitions) || !text(d, root, "tool_choice", "auto"))) return NULL;
-    return yyjson_mut_val_write_opts(root, 0, &w->allocator, size, NULL);
+    return mu_vision_encode(w, &s->projection, root, MU_IMAGE_CHAT, MU_CHAT_JSON_CAP, capacity);
 }
 static int unique_id(yyjson_mut_val *messages, const char *id)
 {
@@ -207,18 +207,18 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
     yyjson_val *usage;
     mu_json_writer_t w = {0}; mu_json_t response = {0}; yyjson_mut_val *messages = NULL;
     const char *body;
-    size_t request_size, size = 0; long status = 0; mu_http_result_t io;
+    int capacity = 0;
+    size_t size = 0; long status = 0; mu_http_result_t io;
     chat_error_t error = CHAT_CANCELLED;
-    *out = (mu_model_output_t){0}; out->request_id = request->id; s->projection.prepared = 0;
+    *out = (mu_model_output_t){0}; out->request_id = request->id;
     if (cancel->requested != NULL && cancel->requested(cancel->context)) goto done;
     error = CHAT_INPUT;
-    if (!mu_json_writer_open(&w, MU_PROJECTION_WORKSPACE) || !build_messages(s, &w, input, request->id, &messages)) goto done;
+    if (!mu_vision_open(&w, &s->projection, input, MU_IMAGE_CHAT) || !build_messages(s, &w, input, request->id, &messages)) goto done;
     error = CHAT_REQUEST;
     /* The synchronous transport borrows the complete encoding from the
      * writer. Only that encoding establishes an exact byte limit failure. */
-    body = build_request(s, &w, messages, tools, tool_count, &request_size);
-    if (!body) goto done;
-    if (request_size > MU_CHAT_JSON_CAP) { error = CHAT_REQUEST_CAPACITY; goto done; }
+    body = build_request(s, &w, messages, tools, tool_count, &capacity);
+    if (!body) { if (capacity) error = CHAT_REQUEST_CAPACITY; goto done; }
     io = s->config->post(s->config->transport, body, cancel, s->wire, sizeof(s->wire), &size, &status);
     switch (io) {
     case MU_HTTP_OK: break;
@@ -258,8 +258,12 @@ static int commit(void *state)
     if (mu_projection_commit(&s->projection)) memcpy(s->ids, s->next_ids, sizeof(s->ids));
     return 0;
 }
-static void discard(void *state) { ((chat_t *)state)->projection.prepared = 0; }
-static int close_model(void *state) { free(state); return 0; }
+static void discard(void *state) { mu_projection_discard(&((chat_t *)state)->projection); }
+static int close_model(void *state)
+{
+    mu_projection_close(&((chat_t *)state)->projection);
+    free(state); return 0;
+}
 mu_model_adapter_t mu_chat_model(mu_chat_config_t *configuration)
 {
     mu_model_adapter_t a = { configuration, MU_CHAT_ACTIONS, MU_CHAT_OUTPUT_CAP, open_model, prepare, commit, discard, close_model };

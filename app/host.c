@@ -171,7 +171,8 @@ static mu_result_t validate_inputs(const mu_host_config_t *config,
     size_t i;
     if (config == NULL || model == NULL || tools == NULL || storage == NULL)
         return MU_INVALID_ARGUMENT;
-    if ((session && config->journal) || (!session && config->steer) ||
+    if ((session && config->journal) || (!session && (config->steer || config->user_attachment.size)) ||
+        !span_valid(config->user_attachment) ||
         (config->authorize != NULL && config->authorize_request != NULL) ||
         !span_valid(task) || storage->kernel == NULL ||
         (storage->record_capacity != 0 && storage->records == NULL) ||
@@ -422,6 +423,8 @@ static void run_model(host_state_t *host)
     input.source_revision = out->archived_records + h->records;
     input.first_record = out->archived_records + selection->first_record;
     input.summary = selection->summary;
+    if (context.count && context.records[context.count - 1].kind == MU_RECORD_USER)
+        input.user_attachment = config->user_attachment;
     if (!begin_attempt(host)) return;
 
     /* Even a failed prepare can own resources. Every exit before a successful

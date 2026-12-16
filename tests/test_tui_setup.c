@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "tui/setup.h"
+#include "catalog.h"
 #include "tui/demo.h"
 #include "conversation.h"
 #include "check.h"
@@ -83,6 +84,9 @@ int main(void)
     char *relative[] = {"--workspace", ".", "--allow-read", "--model", "fixture", "--requests", "2", "--", "task"};
     char *one_shot[] = {"--model", "fixture", "--workspace", root, "--allow-read", "--memory", "keep",
                         "--requests", "129", "--steps", "129", "--", "task"};
+    CHECK(mu_catalog_images("deepseek", "deepseek-flash") && mu_catalog_images("kimi", "kimi-k3.1-pro"));
+    CHECK(!mu_catalog_images("deepseek", "deepseek-v4-pro") && !mu_catalog_images("kimi", "kimi-k2.7-code"));
+    CHECK(!mu_catalog_images("other", "deepseek-flash") && !mu_catalog_images("codex", "custom"));
     CHECK(getcwd(old, sizeof(old)) != NULL && mkdtemp(root) != NULL && chdir(root) == 0);
     CHECK(setenv("HOME", root, 1) == 0 && unsetenv("MU_CONFIG_DIR") == 0);
     workspace_binding();

@@ -15,12 +15,31 @@ import termios
 import time
 
 BINARY = os.path.abspath(sys.argv[1])
+DARWIN = sys.platform == "darwin"
+if DARWIN:
+    # The default /var/folders path starts at a symlink. Create fixtures
+    # under its real name so deliberate symlink inputs still test rejection.
+    tempfile.tempdir = os.path.realpath(tempfile.gettempdir())
+
+
+def reaped(child):
+    if DARWIN:
+        try:
+            os.kill(child, 0)
+        except ProcessLookupError:
+            return True
+        return False
+    return not Path(f"/proc/{child}").exists()
 
 
 class Terminal:
     def __init__(self, workspace, extra=(), binary=BINARY, term="xterm-256color", ready=True,
                  dimensions=(30, 100), paused=False, write_mode=None, arguments=None, home=None, no_color=False):
         self.master, self.slave = os.openpty()
+        if DARWIN:
+            # Darwin adds a persistent written flag to F_GETFL after the
+            # first write. Establish that baseline before saving all flags.
+            assert os.write(self.slave, b".") == 1 and os.read(self.master, 1) == b"."
         os.set_blocking(self.master, False)
         self.resize(*dimensions)
         if paused:
@@ -116,6 +135,16 @@ class Terminal:
     def sleep_child(self):
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:
+            if DARWIN:
+                result = subprocess.run(["/usr/bin/pgrep", "-P", str(self.pid), "-x", "sleep"],
+                                        capture_output=True, timeout=2)
+                assert result.returncode in (0, 1), result.stderr
+                if result.returncode == 0:
+                    child = int(result.stdout)
+                    self.children.add(child)
+                    return child
+                self.pump()
+                continue
             for path in Path(f"/proc/{self.pid}/task").glob("*/children"):
                 try:
                     children = path.read_text().split()
@@ -130,6 +159,12 @@ class Terminal:
             self.pump()
         raise AssertionError("real sleep child was never started")
 
+    def assert_restored(self):
+        # Darwin revokes slave ioctls at session-leader exit. The master
+        # reports the same terminal state and the slave still owns its flags.
+        assert termios.tcgetattr(self.master if DARWIN else self.slave) == self.saved, "termios not restored"
+        assert fcntl.fcntl(self.slave, fcntl.F_GETFL) == self.flags, "fd flags not restored"
+
     def finish(self, expected=0, initialized=True):
         deadline = time.monotonic() + 10
         while self.status is None and time.monotonic() < deadline:
@@ -142,12 +177,11 @@ class Terminal:
             self.pump(0)
             if len(self.data) == size:
                 break
-        assert termios.tcgetattr(self.slave) == self.saved, "termios not restored"
-        assert fcntl.fcntl(self.slave, fcntl.F_GETFL) == self.flags, "fd flags not restored"
+        self.assert_restored()
         if initialized:
             assert b"\x1b[?2004h" in self.data and b"\x1b[?2004l" in self.data
         for child in self.children:
-            assert not Path(f"/proc/{child}").exists(), "managed process was not reaped"
+            assert reaped(child), "managed process was not reaped"
 
     def close(self):
         if self.status is None:
@@ -302,8 +336,7 @@ def output_backpressure(workspace):
             terminal.pump()
         assert terminal.status is not None, "output backpressure blocked SIGTERM cancellation"
         assert terminal.status in (1, 130), terminal.status
-        assert termios.tcgetattr(terminal.slave) == terminal.saved
-        assert fcntl.fcntl(terminal.slave, fcntl.F_GETFL) == terminal.flags
+        terminal.assert_restored()
     finally:
         if stopped:
             termios.tcflow(terminal.slave, termios.TCOON)
@@ -318,7 +351,7 @@ def bounded_exit(terminal, seconds=2):
         terminal.pump()
     assert terminal.status in (1, 130), ("bounded exit failed", terminal.status)
     for child in terminal.children:
-        assert not Path(f"/proc/{child}").exists(), "managed process survived terminal failure"
+        assert reaped(child), "managed process survived terminal failure"
 
 
 def terminal_boundaries(workspace):
@@ -383,8 +416,7 @@ def terminal_boundaries(workspace):
                 terminal.send(b"x")
             bounded_exit(terminal)
             assert terminal.status == 1
-            assert termios.tcgetattr(terminal.slave) == terminal.saved
-            assert fcntl.fcntl(terminal.slave, fcntl.F_GETFL) == terminal.flags
+            terminal.assert_restored()
         finally:
             termios.tcflow(terminal.slave, termios.TCOON)
             terminal.close()
@@ -406,8 +438,7 @@ def terminal_boundaries(workspace):
                 os.kill(terminal.pid, signal.SIGTSTP)
             bounded_exit(terminal)
             if failure != "disconnect":
-                assert termios.tcgetattr(terminal.slave) == terminal.saved
-                assert fcntl.fcntl(terminal.slave, fcntl.F_GETFL) == terminal.flags
+                terminal.assert_restored()
         finally:
             if failure == "backpressure":
                 termios.tcflow(terminal.slave, termios.TCOON)

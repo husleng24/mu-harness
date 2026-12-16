@@ -185,7 +185,7 @@ static int check_artifact(void *context, const char *line)
 
 static void evaluate(const question_t *q, mu_memory_mode_t mode, int persistent)
 {
-    char dir[] = "/tmp/mu-eval-db-XXXXXX", work[] = "/tmp/mu-eval-work-XXXXXX", path[128];
+    char dir[] = MU_TEST_TMP "/mu-eval-db-XXXXXX", work[] = MU_TEST_TMP "/mu-eval-work-XXXXXX", path[128];
     /* The first summary sees the old day-07 value. The second must reflect
      * the correction, but still recover day 06 from the cold prefix. */
     feed_t feed = {{"02:20", "07:31", "06:12", "10:66", "05:08", "11:33", q->correction, "04:77", "12:56"}, 0};

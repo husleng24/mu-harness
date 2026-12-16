@@ -9,6 +9,8 @@
 - 依据：[框架与 mukernel 设计](design.md)、[OpenAI 首版参考应用](openai-agent.md)、[实施规则](../AGENTS.md)。
 - 当前入口见[构建与测试](build.md)、[命令行](cli.md)及[终端工作台](workbench.md)；M1、认证、M2 闭环与多提供方扩展证据分别见第 10、11、12、13 节。第 10–13 节保留实施当时的文件路径；当前目录以设计文档第 11 节为准，迁移对应关系与回归见第 14 节；五家服务扩展见第 15 节，DeepSeek 参数／真实只读实验见第 16 节，本地工具离线实现见第 17 节，根规则与 M4 离线验收见第 18 节，DeepSeek 真实编码／CLI 取消及当前验收结论见第 19 节。
 
+[第 56 节](#56-2026-12-15-cli-升级)记录 Linux 和 macOS CLI 升级实现与发布前验收进度。
+
 ## 1. 交付目标与顺序
 
 交付 **`mukernel + adapters + host` 的通用 Agent 框架**。`mukernel` 是微内核模块名，由 mu（μ，微）与 kernel（内核）组成，具体定义见设计文档。
@@ -2037,7 +2039,62 @@ python3 -B benchmarks/live/tool_hints.py "$client" < adapters/tools/local_tools.
 
 回退时撤销本次采用说明及其配对构建适配，保留第 54 节及之前的原始证据与封存状态。无需迁移会话或修改用户配置。
 
-## 56. 精简适配层与本地执行路径
+## 56. 2026-12-15 CLI 升级
+
+从 `db2cbc0` 在独立工作树实施[升级设计](update-design.md)。内核、Host、模型协议和工具授权入口保持原有职责。用户入口见[版本与升级](cli.md#版本与升级)，回归命令和发行构建参数见[构建说明](build.md#双平台升级构建)。
+
+| 阶段 | 已获得的证据 | 尚待验证 |
+| --- | --- | --- |
+| U0 版本和发行身份 | 普通 CLI 可以移动安装前缀，显示来源并离线拒绝自更新。七服务、Store、TUI 组合可单独编入发行公钥。测试覆盖版本排序、错误签名、重复字段、无效编码与错包。 | 正式公钥独立核验与签名责任人 |
+| U1 发现 | [PTY 用例](../tests/update_cli.py)让响应挂起，验证首帧后可输入，草稿保留，清空后当次可见。缓存命中、失败、限流、时间回拨、并发与退出均有离线断言。 | 真实 DNS、TLS、网络背压和发布服务的延迟 |
+| U2 替换 | 临时 HOME 中从 0.1.0 升级到 0.2.0。确认期间发布信息再变，仍只安装已确认的文件。重启核验版本，旧会话可继续，原配置、凭证、测试数据和项目内容保持一致。[安装测试](../tests/test_update_install.c)覆盖锁、文件身份、限写、取消、预检失败、替换结果不明和切换后的失败。 | 实机文件系统断电恢复与跨架构运行 |
+| U3 两个 CLI | macOS arm64 使用 Apple Clang。Debian 12 arm64 虚拟机使用 GCC。另以临时公钥走发行构建，Linux x86_64 在 QEMU 用户态、macOS universal2 在原生 arm64 和 Rosetta 下运行 `--version`、`--help`，核对了版本、目标和七服务列表。 | Linux x86_64 和 Intel Mac 真机的安装升级、最低系统和干净运行环境 |
+| U4 签发与匹配 | 两个测试文件用[签发脚本](../scripts/sign-update.py)生成同一份清单。客户端验签后分别匹配目标，独立 SHA-256 与清单一致。macOS 编译了正式验签分支并验证了非目标团队拒绝路径。 | 正式 Developer ID、Apple 公证与 GitHub Release 整体演练 |
+
+在七服务、Store、TUI 组合下执行 `cmake --build` 和 `ctest --output-on-failure`。macOS arm64 的普通、Release、ASan/UBSan 三组各通过 36/36。默认、仅内核、仅 TUI、仅认证、仅 DeepSeek、仅 Store 分别通过 4/4、1/1、15/15、3/3、13/13、15/15。Debian 12 arm64 的普通和 ASan/UBSan 两组各通过 58/58。缺少服务、无效公钥、公开测试公钥、Mac 单架构、缺少团队标识和 Linux ARM 发行配置均被拒绝。
+
+测试 CLI 使用隔离传输和测试身份。macOS 离线替换允许本机单架构文件，Linux arm64 离线替换允许本机 ELF。两种例外仅存在于测试目标。Darwin 和 Linux 的测试项因平台接口和故障注入机制而异。首次 Linux 并发回归曾有一项 `tui_steer` 在模拟凭证过期时失败，单独复测及后续完整串行回归通过，未放宽断言。正式渠道尚未启用，未上传产物，未使用模型账号。
+
+## 57. 2026-12-15　TUI 手动附图
+
+从 `db2cbc0` 建立独立 worktree `mu-tui-images`，分支 `feat/tui-image-paste`。目标是把用户选中的一张截图和问题送到同一条原生 USER。验收以收端解出的图片、对应回合及后续请求为准。详见[操作说明](workbench.md#给问题附一张-png)、[TUI 边界](tui.md#26-手动附加一张-png)和[原生协议](providers.md#会话图片输入)。
+
+### 实施与回顾
+
+1. **请求与历史。** 初始 54 项离线测试通过。新增断言在旧投影复现请求缺图。四种协议现已检查首轮图文内容、工具反馈、回合内指令、下一轮追问、丢弃和无图请求。每种协议另用带 PNG 签名的填充数据压测编码器，连续四次输入 2 MiB 后仍可文字追问，第五张在传输前被拒绝。填充用例只验证容量，内容校验由 TUI 独立覆盖。测试服务曾复用 Codex 响应项 ID，修正测试服务并保留了原生去重检查。
+2. **草稿与运行。** 复用工作区快照、worker、Host 会话和模型提交路径。内核和工具集合未改，Host 新增一次性借用，二进制由应用与模型适配器各自管理。`tui_images` 驱动真实 PTY，检查损坏／截断／动画、尺寸与文件边界、普通粘贴、审批、移除、过期响应、取回文字、会话上限及终端恢复。复查发现不支持图片的型号若紧跟 Enter 可能提交纯文字。`tui_models` 在旧二进制复现启动凭证检查，修正后所有取图尝试都先保护原稿，原文仍可编辑。
+3. **像素验证。** `tui_image_wire` 使用现有离线登录和 HTTP 测试替身。三个独立会话提交相同的 `ASK_PIXEL`，前两个模拟分块终端回复，最后一个不附图。接收端解出 Codex 请求的 Data URL 和 RGBA 值，再决定回答。依次得到 `PIXEL_RED`、`PIXEL_GREEN`、`NO_IMAGE`。没有使用模型密钥。
+4. **真实桌面输入。** 在仅开放回环的 Debian 12.15 arm64 虚拟机中，以 Xvfb + xclip 0.13、无显示器的 sway 1.7 + wl-clipboard 2.1 分别验证小图、仓库截图、纯文本、恰好 2 MiB 和多 1 字节。两种桌面均只接收限额内 PNG。挂起 X11 剪贴板持有者后，按 Esc、等待 3 秒超时和直接退出均已验证读取进程回收。另用 Linux kitty 0.51.1 经回环 SSH 驱动 mu，68 字节测试图和 177074 字节多块截图均到达离线 demo，拒绝读取权限时无图。只对独立测试终端配置读权限，不触碰用户桌面剪贴板。
+
+### 回归与未验项
+
+Linux 使用 CMake Debug、Ninja 和 `ctest --test-dir <build> --output-on-failure --no-tests=error -j2`。七服务 + Store + TUI 构建在 GCC 12.2 和 Clang 14.0.6 下各通过 56/56。Clang 启用 `MU_ENABLE_SANITIZERS=ON`、`ASAN_OPTIONS=detect_leaks=1:halt_on_error=1` 和 `UBSAN_OPTIONS=halt_on_error=1`。另以 GCC 验证纯 TUI 构建 30/30，TUI 加独立认证构建的 `tui_login` 和 `tui_images` 通过 2/2。macOS 默认内核及 Host 构建启用 `MU_ENABLE_SANITIZERS=ON`，4/4 通过。以上结果来自合入双平台工作台之前的分支。
+
+### 2026-12-16　DeepSeek Flash 三组对照
+
+**三组均通过。** [GitHub Actions 49583355726](https://github.com/husleng24/mu-harness/actions/runs/49583355726) 在一次性分支 `bench/vision-three-db2cbc0-01` 上运行[验证提交 aaef137](https://github.com/husleng24/mu-harness/commit/aaef13778f296c3aeada3198db75b64182ae8277)。服务端报告模型为 `deepseek-flash`。三组均收到 HTTP 200，TUI 显示对应回答、`COMPLETED` 和 `HTTP 1/1`。实际发出 3 次模型请求，已用完本次独立授权，无重试。此前容器评测的恢复清单和额度不变。
+
+每组使用独立的 Linux TUI 进程、Xvfb 显示器、空工作区和 HOME，指定 `--provider deepseek --model deepseek-flash --requests 1 --steps 1`。关闭写入和命令执行，保留只读工具定义。A、B 分别通过 xclip 和 Ctrl+V 粘贴 504 × 392 的 xterm 数字截图，C 直接输入问题。三组都问「只返回图片中的四位数字。如果没有收到图片，回答“无图”。不要调用工具。」数字只出现在图片像素里。
+
+| 组别 | 输入 | 请求内 PNG 字节 | 请求正文字节 | 本地 OCR | 模型回答及 TUI 显示 | 输入 / 输出 token |
+| --- | --- | ---: | ---: | --- | --- | ---: |
+| A | 截图 7382 | 10,092 | 15,359 | 7382 | 7382 | 784 / 24 |
+| B | 截图 5916 | 9,439 | 14,490 | 5916 | 5916 | 784 / 12 |
+| C | 无附件 | 0 | 1,792 | 无图 | 无图 | 584 / 46 |
+
+**如何核对。** 验证构建在 DeepSeek 传输入口观察请求与响应。先无密钥预检，解码 Data URL 并逐像素比对原截图。除图片和长度外，指令、问题、工具及参数一致，均无工作区规则。三份请求正文的 SHA-256 与本地预检逐一相同。真实调用前再逐字节比较正文，匹配后经原有 HTTPS 传输发送。日志仅报告摘要、状态、受限的回答值和用量。单独测试了正文多一个空格和重复启动，均在发送前被拒绝。验证脚本和观察代码只用于临时构建。
+
+**独立离线复核。** Debian 12.15 arm64 的隔离副本只开放回环，将测试地址和信任证书指向本机 HTTPS 服务。Tesseract 5.3.0 从收到的 PNG 读取数字，再将结果送回 TUI。三个请求与各自预检正文逐字节相同。GCC Debug 下 TUI + DeepSeek 配置的 CTest 通过 36/36，Actions 的四项相关测试也全部通过。
+
+服务端合计报告 2,152 个输入 token、82 个输出 token。两次带图请求各比纯文字多 200 个输入 token，差值包含图文封装。这次验证覆盖两张合成图和无图对照，无法据此推断其他尺寸的计费、一般识图准确率或其他服务的线上行为。macOS 版 kitty 和复用器透传仍未验。
+
+### 与双平台工作台集成
+
+在 `a1d2a60` 上整合时保留 CLI 升级检查和两端的文件身份校验。Linux 桌面助手单独编译。macOS 支持工作区 PNG 和直接 kitty 的 OSC 5522，使用系统 `getentropy` 生成请求 ID。首次 macOS 回归发现系统在打开前就拒绝符号链接，导致只显示通用检查失败。修正诊断后，原有的单链接普通文件断言通过。
+
+macOS arm64 的七服务、Store、TUI 组合在 Debug、Release 和 ASan/UBSan 下各通过 37/37，单独启用 TUI 通过 16/16。使用 `ctest --test-dir <build> --no-tests=error --output-on-failure -j2`。其中 `tui_images` 使用真实 PTY 和模拟的 kitty 回复，未读取本机剪贴板。上面的真实模型对照在变基前执行，集成时未再次调用模型。
+
+## 58. 精简适配层与本地执行路径
 
 2026-12-15，以 `174e3f6` 为基线，生产代码截至 `edd39ef`，测试夹具截至 `b4224ce`。本轮减少重复工作，保留内核、公开头文件、模型可见工具说明、授权和预算。分项测量见[优化记录](optimization-log.md)末尾的粘贴与文件编辑实验。
 

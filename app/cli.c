@@ -1,5 +1,11 @@
 #define _POSIX_C_SOURCE 200809L
 #include "shared/posix_output.h"
+#ifdef MU_UPDATE_TARGET
+#include "update/update.h"
+#define MU_BUILD_ORIGIN "official, " MU_UPDATE_TARGET
+#else
+#define MU_BUILD_ORIGIN "source"
+#endif
 #ifdef MU_WITH_AUTH
 #include "models/codex/auth_posix.h"
 #include "auth_store.h"
@@ -21,6 +27,10 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__APPLE__) && defined(MU_WITH_AUTH) && defined(MU_WITH_TUI)
+#include <termios.h>
+#include <unistd.h>
+#endif
 
 /* Only the reference executable owns process-wide signal handling. */
 static volatile sig_atomic_t stop_requested;
@@ -50,6 +60,13 @@ static mu_posix_result_t say(FILE *stream, const char *text)
 static mu_posix_result_t usage(void)
 {
     static const char guide[] = "Usage:\n"
+               "  mu --version\n"
+               "  mu update [--check]\n"
+#ifdef MU_UPDATE_TARGET
+               "Managed installations check GitHub on interactive startup. Set MU_NO_UPDATE_CHECK=1 to disable.\n"
+#else
+               "This source build must be rebuilt and installed manually. No update checks are sent.\n"
+#endif
 #ifdef MU_WITH_RUN
                "  mu run [--provider NAME] --model ID --workspace /directory --allow-read\n"
                MU_RUN_OPTIONS
@@ -186,6 +203,16 @@ static mu_auth_result_t auth_operation(const char *operation, mu_auth_method_t m
     return rc;
 }
 #ifdef MU_WITH_TUI
+#ifdef __APPLE__
+/* Darwin can report identical siginfo for tty VINTR and kill(SIGINT). Route
+ * Ctrl-C through a separate line-discipline slot during sign-in only. The
+ * handler must be active before the slot is enabled and until it is reset. */
+static void interrupt(int number)
+{
+    (void)number;
+    stop_requested = 1;
+}
+#else
 /* Linux generates SI_KERNEL for the line discipline's VINTR. An explicit
  * kill(SIGINT) is still a process stop, never cleared by a login cancellation. */
 static void interrupt(int number, siginfo_t *info, void *context)
@@ -194,11 +221,33 @@ static void interrupt(int number, siginfo_t *info, void *context)
     if (info->si_code == SI_KERNEL) stop_requested = 1;
     else stop(number);
 }
+#endif
 static const char *tui_login(mu_auth_method_t method)
 {
     mu_auth_posix_t platform = { .cancel = &stop_requested, .input = stdin, .output = stdout, .fullscreen = 1 };
     const char *error;
-    mu_auth_result_t rc = auth_operation("login", method, &platform, &error);
+    mu_auth_result_t rc;
+#ifdef __APPLE__
+    struct termios prompt, line;
+    struct sigaction action = {0}, previous;
+    sigset_t blocked;
+    action.sa_handler = interrupt;
+    if (tcgetattr(STDIN_FILENO, &prompt) || sigprocmask(SIG_BLOCK, NULL, &blocked) ||
+        sigismember(&blocked, SIGQUIT) || sigemptyset(&action.sa_mask) || sigaction(SIGQUIT, &action, &previous))
+        return "Cannot prepare sign-in interrupt";
+    line = prompt;
+    line.c_cc[VINTR] = _POSIX_VDISABLE;
+    line.c_cc[VQUIT] = 3;
+    if (tcsetattr(STDIN_FILENO, TCSANOW, &line) == 0)
+        rc = auth_operation("login", method, &platform, &error);
+    else { error = "Cannot prepare sign-in interrupt"; rc = MU_AUTH_IO; }
+    if (tcsetattr(STDIN_FILENO, TCSANOW, &prompt) || sigaction(SIGQUIT, &previous, NULL)) {
+        stop(SIGQUIT);
+        return "Cannot restore sign-in interrupt";
+    }
+#else
+    rc = auth_operation("login", method, &platform, &error);
+#endif
     /* Only this foreground thread is live. Consume keyboard cancellation after
      * the operation, then recheck the sticky flag so a racing stop cannot be lost. */
     stop_requested = 0;
@@ -251,6 +300,11 @@ static int workbench(int argc, char **argv)
 {
     struct sigaction action;
     mu_tui_login_fn login = NULL;
+#ifdef MU_UPDATE_TARGET
+    mu_tui_updates_t updates = { .poll = mu_update_tick };
+#else
+    mu_tui_updates_t updates = { .status = "Updates   mu " MU_VERSION " (source)   Rebuild manually" };
+#endif
     memset(&action, 0, sizeof(action)); action.sa_handler = stop;
     /* A job-control stop must not strand the terminal in raw mode. */
     if (sigemptyset(&action.sa_mask) != 0 || sigaction(SIGTSTP, &action, NULL) != 0 ||
@@ -259,12 +313,14 @@ static int workbench(int argc, char **argv)
     }
 #ifdef MU_WITH_AUTH
     login = tui_login;
+#ifndef __APPLE__
     action.sa_sigaction = interrupt; action.sa_flags = SA_SIGINFO;
     if (sigaction(SIGINT, &action, NULL) != 0) {
         (void)say(stderr, "Cannot install TUI interrupt handler.\n"); return 1;
     }
 #endif
-    return mu_tui_command(argc, argv, &stop_requested, login);
+#endif
+    return mu_tui_command(argc, argv, &stop_requested, login, &updates);
 }
 #endif
 
@@ -274,6 +330,26 @@ int main(int argc, char **argv)
     /* Help uses the same nonblocking writer and must restore shared flags
      * even when a pipe reader has already gone away. */
     if (!initialize_runtime()) return 1;
+    if (argc == 2 && strcmp(argv[1], "--version") == 0)
+        return say(stdout, "mu " MU_VERSION " (" MU_BUILD_ORIGIN ")\n") == MU_POSIX_OK ? 0 : 1;
+    if (argc >= 2 && !strcmp(argv[1], "update")) {
+        if (argc > 3 || (argc == 3 && strcmp(argv[2], "--check"))) {
+            (void)usage(); return 2;
+        }
+#ifndef MU_UPDATE_TARGET
+        (void)say(stderr, "This is a source build. Rebuild with your original CMake options and install prefix.\n");
+        return 1;
+#else
+        /* Cancellation must still release a staged file on hangup or job
+         * control. Report file size limits via write() and normal cleanup. */
+        struct sigaction action = {0};
+        action.sa_handler = stop;
+        if (sigemptyset(&action.sa_mask) || sigaction(SIGHUP, &action, NULL) || sigaction(SIGTSTP, &action, NULL))
+            return 1;
+        action.sa_handler = SIG_IGN;
+        if (sigaction(SIGXFSZ, &action, NULL)) return 1;
+#endif
+    }
     if (argc == 2 && strcmp(argv[1], "--help") == 0) return usage() == MU_POSIX_OK ? 0 : 1;
 #ifdef MU_WITH_TUI
     if (argc == 3 && strcmp(argv[1], "tui") == 0 && strcmp(argv[2], "--help") == 0)
@@ -289,6 +365,11 @@ int main(int argc, char **argv)
 #endif
 #ifdef MU_WITH_HTTPS
     if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) { (void)say(stderr, "Cannot initialize HTTPS.\n"); return 1; }
+#endif
+#ifdef MU_UPDATE_TARGET
+    if (argc >= 2 && !strcmp(argv[1], "update"))
+        result = mu_update_command(argc == 3, &stop_requested);
+    else
 #endif
 #ifdef MU_WITH_RUN
     if (argc > 1 && strcmp(argv[1], "run") == 0)

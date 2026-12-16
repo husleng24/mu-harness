@@ -1,10 +1,11 @@
 #include "demo.h"
 #include "task.h"
 #include "shared/json.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct { mu_action_t action; char *arguments; } demo_t;
+typedef struct { mu_action_t action; char *arguments; char receipt[96]; } demo_t;
 static mu_bytes_t span(const char *s) { return (mu_bytes_t){(const unsigned char *)s, strlen(s)}; }
 static int open_model(void *configuration, void **state)
 {
@@ -25,6 +26,12 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
     free(d->arguments); d->arguments = NULL;
     *out = (mu_model_output_t){0}; out->request_id = request->id;
     out->decision.kind = MU_DECISION_COMPLETE;
+    if (input->user_attachment.size) {
+        (void)snprintf(d->receipt, sizeof(d->receipt), "Offline demo received %zu PNG bytes. No visual analysis.",
+                       input->user_attachment.size);
+        out->text = span(d->receipt);
+        return 0;
+    }
     for (i = context->count; i != 0; --i) {
         const mu_record_t *r = &context->records[i - 1];
         if (r->kind == MU_RECORD_USER || r->kind == MU_RECORD_STEERING) { user = i - 1; break; }

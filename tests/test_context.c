@@ -1,6 +1,8 @@
 #define _GNU_SOURCE
 #define _FILE_OFFSET_BITS 64
 #include "context.h"
+#include "shared/image_limits.h"
+#include "png_fixture.h"
 #include "tools/workspace.h"
 #include "shared/json.h"
 #include "check.h"
@@ -238,6 +240,24 @@ int main(void)
         turn.source = MU_INPUT_PLAIN;
         CHECK(mu_task_context_load_turn(workspace, NULL, turn, &cancel, &context, &error) == MU_CONTEXT_ERROR);
         turn.source = MU_INPUT_SHELL; turn.attachment = NULL;
+        CHECK(mu_task_context_load_turn(workspace, NULL, turn, &cancel, &context, &error) == MU_CONTEXT_ERROR);
+    }
+    {
+        mu_json_t json = {0};
+        mu_turn_input_t turn = {.text = task, .png = {png, sizeof(png)}};
+        yyjson_val *root;
+        CHECK(mu_task_context_load_turn(workspace, NULL, turn, &cancel, &context, &error) == MU_CONTEXT_OK);
+        CHECK(!strstr((const char *)context.input.data, encoded_png));
+        CHECK(mu_json_read(&json, context.input.data, context.input.size, 300000));
+        root = yyjson_doc_get_root(json.doc);
+        CHECK(yyjson_obj_size(root) == 3 && yyjson_get_uint(yyjson_obj_get(root, "png_bytes")) == sizeof(png));
+        CHECK(yyjson_equals_str(yyjson_obj_get(root, "task"), task));
+        mu_json_close(&json); mu_task_context_close(&context);
+        turn.source = MU_INPUT_SHELL; turn.attachment = "{}";
+        CHECK(mu_task_context_load_turn(workspace, NULL, turn, &cancel, &context, &error) == MU_CONTEXT_ERROR);
+        turn.source = MU_INPUT_HANDOFF;
+        CHECK(mu_task_context_load_turn(workspace, NULL, turn, &cancel, &context, &error) == MU_CONTEXT_ERROR);
+        turn = (mu_turn_input_t){.text = task, .png = {png, MU_IMAGE_BYTES + 1u}};
         CHECK(mu_task_context_load_turn(workspace, NULL, turn, &cancel, &context, &error) == MU_CONTEXT_ERROR);
     }
     {

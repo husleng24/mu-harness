@@ -113,6 +113,10 @@ def paths(workspace):
     (workspace / "src/b.c").touch()
     # The escaped menu labels can exceed the path's original byte limit.
     component = "d" + "\u0301" * 100
+    if sys.platform == "darwin":
+        # APFS rejects a run of 100 combining marks. Keep all 100 marks
+        # and the same escaping and insertion assertions in shorter runs.
+        component = ("d" + "\u0301" * 20) * 5
     (workspace / component).mkdir()
     for suffix in ("A", "B"):
         (workspace / component / (component + suffix)).touch()

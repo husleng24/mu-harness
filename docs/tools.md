@@ -1,8 +1,8 @@
-# Linux 本地工具
+# 本地工具
 
 所有本地工具共用 [`mu_tool_adapter_t`](../include/mu_adapter.h) 和同一个 Host。`mukernel`、Host 和模型协议没有新增工具分支。当前提供静态集合，不提供动态插件、热注册或继承框架。
 
-文件操作的契约由 C 代码实现，复用 Linux 文件接口；进程工具负责有界生命周期，实际编译、测试、Git 和 shell 能力复用已有程序。不是通过拼接 `cat/sed/patch` 实现文件契约，也不重新实现编译器或 shell。
+文件操作的契约由 C 代码实现，使用 Linux 或 macOS 文件接口；进程工具负责有界生命周期，实际编译、测试、Git 和 shell 能力复用已有程序。不是通过拼接 `cat/sed/patch` 实现文件契约，也不重新实现编译器或 shell。
 
 ## 构建与装配
 
@@ -143,9 +143,9 @@ mu run --provider "$MU_PROVIDER" --model "$MU_MODEL" \
 ### 文件提交及失败
 
 - 参数为严格 UTF-8 JSON，拒绝重复键与嵌入 NUL。文本判定为无 NUL 的合法 UTF-8，不做 MIME 检测。
-- 相对路径最长 1023 字节，无绝对／点／空分量或符号链接；目录描述符锚定遍历，最终文件先以 `O_PATH` 检查，再通过 proc 重开同 inode。
+- 相对路径最长 1023 字节，无绝对／点／空分量或符号链接；目录描述符锚定遍历，Linux 先以 `O_PATH` 检查，再通过 proc 重开同 inode。macOS 先核对文件类型，再按卷和文件 ID 打开并复核目录项。
 - 修改仅接受普通、单链接、有效 UID 所有且所有者可写的文件。首版拒绝扩展属性／ACL、set-ID／sticky 位，不默默丢失这些属性。临时文件若继承了目录默认 ACL，也在写入内容或扩大权限前拒绝，不把继承 ACL 带到替换后的目标。保留普通权限位和组；新文件显式设为 0600。
-- 同目录临时文件完整写入并同步后替换，成功替换后同步目录。创建使用 `renameat2(RENAME_NOREPLACE)`；不支持时失败，不降级为会覆盖既有文件的实现。
+- 同目录临时文件完整写入并同步后替换，成功替换后同步目录。Linux 创建使用 `renameat2(RENAME_NOREPLACE)`，macOS 使用 `renameatx_np(RENAME_EXCL)`。不支持排他创建时失败。
 - 提交前复核目标身份、大小、权限和修改时间。**这不是原子 compare-and-swap**；不配合的并发写入者可能进入最后检查与 rename 之间，调用方须串行化这类写入。目录移动、恶意文件系统、同 UID 对手也不在隔离保证内。
 - 内容不变时不替换 inode；取消在 syscall 之间检查，不抢占阻塞文件系统。
 
@@ -181,11 +181,13 @@ mu run --provider "$MU_PROVIDER" --model "$MU_MODEL" \
 - 主动脱离进程组的后代不受控制。它们持有管道时有界关闭，并标记 `output_incomplete`，不无限等待 EOF。该标志描述管道是否完整读至 EOF，不保证被终止程序原本打算产生的全部输出都存在。读至 EOF 后关闭失败单独记在 `error` 的 `_close` 类别中，保留 `launch_errno` 等独立字段。不会再次关闭可能已复用的描述符。
 - 回收失败保留实例；Host 失败且不恢复执行，调用方须保留配置并显式关闭。CLI 最多再尝试一次清理，不因此重放命令。
 
-正常结果包含 `started`（已 fork，不证明 exec）、`launch_errno`、直接子进程的 `exit_code`／`signal`、超时／取消、输出／截断／不完整标志及 `error`。启动失败、非零退出或信号退出形成 ERROR 观察；早期参数、取消或结果内存失败可能是有界纯文本诊断。退出 0 仍不是用户任务成功证明。
+正常结果包含 `started`（Linux 已 fork 或 Darwin 已创建子进程）、`launch_errno`、直接子进程的 `exit_code`／`signal`、超时／取消、输出／截断／不完整标志及 `error`。启动失败、非零退出或信号退出形成 ERROR 观察；早期参数、取消或结果内存失败可能是有界纯文本诊断。退出 0 仍不是用户任务成功证明。
 
 通过参数校验后，如果打开工作目录时确认路径不存在、非目录、指向符号链接、名称过长或访问被拒绝，`error` 为 `cwd_unavailable`。此时 `started=false`、`launch_errno=0`，不会退回工作区根目录执行。描述符耗尽或管道创建失败等准备错误保留 `process_setup`，关闭失败仍报告相应的 `_close` 错误。修改目录后的新提议仍须校验和授权。
 
-**平台要求**：文件工具依赖 Linux `O_PATH` 与 `/proc/self/fd`，创建要求 `renameat2(RENAME_NOREPLACE)`；进程要求允许 `close_range(2)`（Linux 5.9+）以关闭其他继承描述符。缺失／被阻止时明确失败，不用软 fd 上限循环冒充“已关闭全部描述符”。
+**Linux 平台要求**包括 `O_PATH` 与 `/proc/self/fd`，创建要求 `renameat2(RENAME_NOREPLACE)`；进程要求允许 `close_range(2)`（Linux 5.9+）以关闭其他继承描述符。缺失／被阻止时明确失败，不用软 fd 上限循环冒充“已关闭全部描述符”。
+
+**macOS 实验支持**依赖 `/.vol` 文件 ID 查询、排他重命名和 `posix_spawn` 文件动作。文件 ID 不可用时明确失败。子进程只继承指定的描述符。启动和进程组取消用例见[原生工具测试](../tests/test_darwin_tools.c)。
 
 **不是沙箱**：cwd 只限定启动位置，argv 可以访问工作区外。环境过滤和描述符清理不阻止同 UID 程序读取其他文件、凭证缓存或进程数据，也不限制网络。输出／等待预算不限制子进程的内存、CPU、文件写入量或后代数；期限也不是对阻塞 syscall 或调度延迟的硬实时保证。对不可信代码应另设容器／独立 UID／资源控制等隔离。
 

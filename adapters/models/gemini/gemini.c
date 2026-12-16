@@ -1,7 +1,7 @@
 #include "gemini.h"
 #include "models/fields.h"
 #include "models/usage.h"
-#include "shared/projection.h"
+#include "models/vision.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -12,7 +12,7 @@ typedef struct {
     size_t next_calls;
     char ids[MU_GEMINI_ACTIONS][MU_MODEL_ID_CAP], next_ids[MU_GEMINI_ACTIONS][MU_MODEL_ID_CAP];
     char names[MU_GEMINI_ACTIONS][MU_MODEL_ID_CAP], next_names[MU_GEMINI_ACTIONS][MU_MODEL_ID_CAP];
-    char request[MU_GEMINI_JSON_CAP + 1u], wire[MU_GEMINI_WIRE_CAP];
+    char wire[MU_GEMINI_WIRE_CAP];
     unsigned char output[MU_GEMINI_OUTPUT_CAP];
     mu_action_t actions[MU_GEMINI_ACTIONS];
 } gemini_t;
@@ -65,7 +65,7 @@ static int build_messages(gemini_t *s, mu_json_writer_t *w, const mu_model_input
     }
     return content(d, *messages, "user", parts);
 }
-static int build_request(gemini_t *s, mu_json_writer_t *w, yyjson_mut_val *messages, const mu_tool_spec_t *tools, size_t count)
+static const char *build_request(gemini_t *s, mu_json_writer_t *w, yyjson_mut_val *messages, const mu_tool_spec_t *tools, size_t count)
 {
     yyjson_mut_doc *d = w->doc;
     yyjson_mut_val *root = yyjson_mut_obj(d), *system = yyjson_mut_obj(d), *generation = yyjson_mut_obj(d);
@@ -75,7 +75,7 @@ static int build_request(gemini_t *s, mu_json_writer_t *w, yyjson_mut_val *messa
         !add(d, system, "parts", text_parts(d, yyjson_mut_strcpy(d, s->config->instructions))) ||
         !add(d, root, "systemInstruction", system) || !add(d, root, "contents", messages) ||
         !yyjson_mut_obj_add_uint(d, generation, "maxOutputTokens", s->config->max_tokens) ||
-        !yyjson_mut_obj_add_uint(d, generation, "candidateCount", 1) || !add(d, root, "generationConfig", generation)) return 0;
+        !yyjson_mut_obj_add_uint(d, generation, "candidateCount", 1) || !add(d, root, "generationConfig", generation)) return NULL;
     for (i = 0; i < count; ++i) {
         mu_json_t schema = {0}; yyjson_mut_val *fn = yyjson_mut_obj(d), *parameters = NULL;
         if (mu_json_read(&schema, tools[i].parameters_schema.data, tools[i].parameters_schema.size, MU_GEMINI_JSON_CAP) &&
@@ -84,11 +84,11 @@ static int build_request(gemini_t *s, mu_json_writer_t *w, yyjson_mut_val *messa
         mu_json_close(&schema);
         if (fn == NULL || parameters == NULL || !add(d, fn, "name", json_span(d, tools[i].name)) ||
             !add(d, fn, "description", json_span(d, tools[i].description)) || !add(d, fn, "parametersJsonSchema", parameters) ||
-            !yyjson_mut_arr_append(definitions, fn)) return 0;
+            !yyjson_mut_arr_append(definitions, fn)) return NULL;
     }
     if (count && (!add(d, container, "functionDeclarations", definitions) || !yyjson_mut_arr_append(array, container) ||
-        !add(d, root, "tools", array))) return 0;
-    return mu_json_write(w, root, s->request, sizeof(s->request));
+        !add(d, root, "tools", array))) return NULL;
+    return mu_vision_encode(w, &s->projection, root, MU_IMAGE_GEMINI, MU_GEMINI_JSON_CAP, NULL);
 }
 static int unique_id(yyjson_mut_val *messages, const char *id)
 {
@@ -217,14 +217,15 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
                    const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
 {
     gemini_t *s = state;
+    const char *body;
     mu_json_writer_t w = {0}; mu_json_t response = {0}; yyjson_mut_val *messages = NULL;
     size_t size = 0; long status = 0; mu_http_result_t io;
     const char *error = "Gemini request/history exceeds bounds or contains invalid context/schema";
-    *out = (mu_model_output_t){0}; out->request_id = request->id; s->projection.prepared = 0;
+    *out = (mu_model_output_t){0}; out->request_id = request->id;
     if (cancel->requested != NULL && cancel->requested(cancel->context)) return failure(s, out, "Gemini request cancelled before transmission");
-    if (!mu_json_writer_open(&w, MU_PROJECTION_WORKSPACE) || !build_messages(s, &w, input, request->id, &messages) ||
-        !build_request(s, &w, messages, tools, tool_count)) goto done;
-    io = s->config->post(s->config->transport, s->request, cancel, s->wire, sizeof(s->wire), &size, &status);
+    if (!mu_vision_open(&w, &s->projection, input, MU_IMAGE_GEMINI) || !build_messages(s, &w, input, request->id, &messages) ||
+        !(body = build_request(s, &w, messages, tools, tool_count))) goto done;
+    io = s->config->post(s->config->transport, body, cancel, s->wire, sizeof(s->wire), &size, &status);
     error = "Gemini transport failed (no automatic retry)";
     if (io != MU_HTTP_OK) {
         if (io == MU_HTTP_TIMEOUT) error = "Gemini request timed out";
@@ -254,8 +255,12 @@ static int commit(void *state)
     }
     return 0;
 }
-static void discard(void *state) { ((gemini_t *)state)->projection.prepared = 0; }
-static int close_model(void *state) { free(state); return 0; }
+static void discard(void *state) { mu_projection_discard(&((gemini_t *)state)->projection); }
+static int close_model(void *state)
+{
+    mu_projection_close(&((gemini_t *)state)->projection);
+    free(state); return 0;
+}
 mu_model_adapter_t mu_gemini_model(mu_gemini_config_t *configuration)
 {
     mu_model_adapter_t a = { configuration, MU_GEMINI_ACTIONS, MU_GEMINI_OUTPUT_CAP, open_model, prepare, commit, discard, close_model };

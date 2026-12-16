@@ -4,7 +4,7 @@
 
 English · [简体中文](README_zh.md) · [Why μ?](#why-μ) · [Architecture](#architecture) · [Quick start](#quick-start) · [Documentation](#documentation)
 
-Embed an agent in a C program or try `mu`, the Linux terminal coding assistant built with this library.
+Embed an agent in a C program or try `mu`, the terminal coding assistant built with this library for Linux and experimental macOS use.
 Your application chooses the model, supplies the tools and decides which actions may run.
 
 ![The mu offline demo creates hello.txt after approval and reads back Hello from mu!](docs/assets/workbench.png)
@@ -57,9 +57,11 @@ fixture=7 answer=8
 fixture=9 answer=10
 ```
 
-### Try the terminal demo on Linux
+### Try the terminal demo on Linux or macOS
 
-The workbench lets you review changes, interrupt a task and queue follow-ups. It requires a UTF-8 terminal and POSIX threads. Tests also require Python 3.
+The workbench lets you review changes, interrupt a task and queue follow-ups. Build with POSIX threads and libpng 1.6 development files (`libpng-dev` on Debian and Ubuntu). Use a UTF-8 terminal. Tests also require Python 3.
+
+Use `/image screenshot.png` to attach a workspace PNG on Linux or macOS. On a Linux desktop with xclip or wl-clipboard, or in a direct kitty session on either platform, `Ctrl-V` and `/image` read a PNG from the clipboard. Review the attachment, add a question and press Enter. The offline demo reports the byte count. Model requests resend the image until you start a new session. See [PNG input](docs/workbench.md#给问题附一张-png).
 
 ```sh
 cmake -S . -B build-demo -DMU_BUILD_TUI=ON
@@ -71,6 +73,10 @@ workspace=$(mktemp -d)
 1. Enter `write hello.txt Hello from mu!`. Review the proposed write and type the exact confirmation shown on screen.
 2. Enter `read hello.txt` to see the contents. The file stays in `$workspace`.
 3. Type `/quit` to exit.
+
+### Check the CLI version
+
+`mu --version` prints the build origin. Source builds stay offline for updates and keep your original CMake options and install prefix. Managed releases will check GitHub after the workbench opens. Set `MU_NO_UPDATE_CHECK=1` to disable the automatic check. Use `mu update --check` to check manually or `mu update` to review and confirm installation. The [release channel](docs/update-design.md) is pending its first signed release.
 
 ### Connect a model
 

@@ -73,3 +73,10 @@ int mu_catalog_accepts(const char *provider, const char *model, const char *effo
         if (!strcmp(level->id, effort)) return 1;
     return 0;
 }
+int mu_catalog_images(const char *provider, const char *model)
+{
+    if (!mu_catalog_find(provider, model)) return 0;
+    return !strcmp(provider, "codex") || !strcmp(provider, "anthropic") || !strcmp(provider, "gemini") ||
+        (!strcmp(provider, "deepseek") && !strcmp(model, "deepseek-flash")) ||
+        (!strcmp(provider, "kimi") && !strcmp(model, "kimi-k3.1-pro"));
+}

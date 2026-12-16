@@ -1,6 +1,8 @@
 #define _POSIX_C_SOURCE 200809L
 #include "tui.h"
 #include "terminal.h"
+#include "image.h"
+#include "catalog.h"
 #include "worker.h"
 #include "demo.h"
 #include "setup.h"
@@ -35,6 +37,7 @@ static const mu_tui_choice_t commands[] = {
     {"/tools ", "Change tool output detail"},
     {"/activity", "Inspect changes and command exits"},
     {"/shell ", "Review local user commands by number"},
+    {"/image ", "Attach a PNG from clipboard or workspace path"},
     {"/handoff ", "Preview one observation by TURN REQUEST"},
     {"/queue ", "List or manage pending follow-ups"},
     {"/steer ", "Offer one instruction to the current Run"},
@@ -79,6 +82,9 @@ typedef struct {
     mu_tui_page_t page;
     mu_tui_editor_t input, approval, paste;
     mu_tui_recall_t recall;
+    mu_tui_image_t image;
+    size_t images;
+    int image_barrier;
     mu_tui_queue_t queue;
     char instruction[MU_CONTEXT_TASK_CAP + 1u];
     size_t instruction_run;
@@ -98,6 +104,7 @@ static int close_session(ui_t *ui)
 {
     if (mu_conversation_close(ui->session) != 0) return 1;
     ui->session = NULL;
+    ui->images = 0;
 #ifdef MU_WITH_RUN
     mu_provider_close(ui->channel.provider);
     ui->channel = (mu_tui_channel_t){0};
@@ -159,7 +166,7 @@ static int new_denial(mu_context_t committed, size_t previous_count)
 }
 static int draft_active(const ui_t *ui)
 {
-    return ui->input.length != 0 || mu_tui_recall_browsing(&ui->recall);
+    return ui->image.data || ui->input.length != 0 || mu_tui_recall_browsing(&ui->recall);
 }
 static const char queue_paused[] = "Follow-ups paused; /queue lists pending tasks. No automatic retry";
 static const char queue_reset[] = "Use /new before /queue take; queued input retained";
@@ -231,8 +238,30 @@ static const char *steer_command(ui_t *ui, mu_tui_worker_t *worker, int reset_re
     mu_tui_recall_end(&ui->recall);
     return message;
 }
-int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, mu_tui_login_fn login)
+static const char *attach_image(ui_t *ui, mu_terminal_t *terminal, const char *path,
+    const volatile sig_atomic_t *cancel)
 {
+    const mu_task_options_t *o = &ui->setup.options;
+    const char *error = mu_tui_setup_ready(&ui->setup);
+    /* Guard failed attempts too. An Enter already in the input stream
+     * cannot consent to sending the original draft without its picture. */
+    ui->image_barrier = 1;
+    if (error) return error;
+    if (ui->image.data) return "One PNG per task. Esc removes it";
+    if (ui->images >= MU_IMAGE_COUNT) return "Four PNGs in this session. Use /new before attaching another";
+    if (ui->shell.pending || ui->shell.worker || ui->handoff.json || mu_tui_recall_browsing(&ui->recall) ||
+        mu_tui_queue_armed(&ui->queue)) return "PNG needs a manual draft without recall, queue, shell report or handoff";
+    if (!ui->setup.demo && !mu_catalog_images(o->provider, o->model))
+        return "PNG input not confirmed for this model. Nothing attached";
+    if (path && strpbrk(path, "\r\n\t")) return "Use /image with a single workspace path";
+    ui->menu.count = 0;
+    return mu_tui_image_load(&ui->image, &ui->setup, path, terminal, cancel);
+}
+
+int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, mu_tui_login_fn login,
+                   mu_tui_updates_t *updates)
+{
+    int checking = 0;
     const mu_task_options_t *options;
     mu_tui_worker_t *worker = NULL;
     mu_terminal_t *terminal = NULL;
@@ -268,6 +297,7 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
         if (error == NULL) { result = 130; goto done; }
         goto failed;
     }
+    checking = !ui->setup.demo && updates->poll != NULL;
     while (!exit_requested) {
         mu_turn_input_t input = {0};
         mu_tui_input_t key;
@@ -323,7 +353,11 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
                 /* Flushing a partially arriving paste may lose its start marker.
                  * A fresh nonce prevents its remaining text from approving the
                  * predictable next run/request ID after that input boundary. */
+#ifdef __APPLE__
+                if (getentropy(random, sizeof(random)) != 0) {
+#else
                 if (getrandom(random, sizeof(random), GRND_NONBLOCK) != (ssize_t)sizeof(random)) {
+#endif
                     error = "Cannot create fresh authorization challenge"; goto failed;
                 }
                 for (n = 0; n < sizeof(random); ++n) { nonce[n * 2] = hex[random[n] >> 4]; nonce[n * 2 + 1] = hex[random[n] & 15]; }
@@ -345,9 +379,15 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
                 .attempts = attempts, .exhausted = exhausted,
                 .active = worker != NULL, .help = help, .queue_panel = ui->queue_panel, .activity = ui->activity,
                 .handoff = ui->handoff.preview ? ui->handoff.json : NULL,
-                .draft = draft_active(ui), .message = message,
+                .draft = draft_active(ui), .message = message, .image = ui->image.status, .loading_image = ui->image.deadline != 0,
                 .menu = pasting && !mu_tui_modal(ui->menu.kind) ? (mu_tui_menu_t){0} : ui->menu
             };
+            if (!reviewing && !ui->setup.demo && !pasting && !ui->menu.count) {
+                if (ui->setup.panel == MU_TUI_STATUS_PANEL) view.update = updates->status;
+                else if (!ui->setup.panel && !view.draft && !help && !ui->queue_panel &&
+                         !ui->view.error && (!worker || ui->view.done) && !mu_tui_queue_count(&ui->queue))
+                    view.update = updates->notice;
+            }
             if (fresh) {
                 if (!mu_tui_page_build(&ui->page, &view)) { error = "Authorization display capacity exhausted"; goto failed; }
                 drawn = mu_terminal_draw(terminal, &ui->page, editor, follow, &scroll, &page, &small);
@@ -367,10 +407,33 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
             if (drawn != MU_TERMINAL_OK) { error = "Terminal rendering failed"; goto render_failed; }
             dirty = 0;
         }
+        /* Discovery cannot synthesize keys or cause queued input to run. */
+        if (checking && !*cancel && updates->poll(updates, cancel)) {
+            checking = 0;
+            dirty = 1;
+        }
         key = mu_terminal_read(terminal);
         if (key.kind == MU_KEY_ERROR) { error = "Terminal input disconnected or failed"; goto failed; }
+        if (ui->image.deadline) {
+            const char *failure = mu_tui_image_poll(&ui->image,
+                !pasting && key.kind == MU_KEY_OSC ? mu_terminal_osc(terminal) : NULL);
+            if (!ui->image.deadline) {
+                message = failure; dirty = 1;
+                if (key.kind == MU_KEY_IDLE) continue;
+            }
+        }
+        if (key.kind == MU_KEY_OSC) {
+            if (pasting) bad_paste = 1;
+            continue;
+        }
         if (key.kind == MU_KEY_NONE) continue;
         if (key.kind == MU_KEY_IDLE) {
+            /* A queued Enter from before the user could see the result
+             * must never submit either an image or an unintended text task. */
+            if (ui->image_barrier) {
+                if (!ui->image.deadline) ui->image_barrier = 0;
+                continue;
+            }
             /* Never synthesize Enter: only pending USER text is eligible here,
              * not an editor command, a partial paste or an approval response. */
             if (queue_blocked || !ui->view.done || !mu_tui_queue_armed(&ui->queue) ||
@@ -385,7 +448,7 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
          * Even control bytes inside it cannot invoke quit, submit or cancel. */
         if (key.kind == MU_KEY_PASTE_BEGIN) {
             if (pasting) bad_paste = 1;
-            else { pasting = 1; bad_paste = reviewing || mu_tui_modal(ui->menu.kind) || small; ui->paste = (mu_tui_editor_t){0}; }
+            else { pasting = 1; bad_paste = ui->image.deadline || reviewing || mu_tui_modal(ui->menu.kind) || small; ui->paste = (mu_tui_editor_t){0}; }
             continue;
         }
         if (pasting) {
@@ -404,6 +467,18 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
             continue;
         }
         if (key.kind == MU_KEY_PASTE_END) { message = "Unexpected paste terminator ignored"; continue; }
+        if (ui->image.data && (key.kind == MU_KEY_ESCAPE || (key.kind == MU_KEY_TEXT && key.text == 3))) {
+            if (!mu_tui_image_clear(&ui->image)) { error = "Cannot release clipboard reader"; goto failed; }
+            ui->menu.count = 0;
+            message = "PNG removed. Text retained"; continue;
+        }
+        if (ui->image.deadline && !(key.kind == MU_KEY_TEXT && key.text == 4)) {
+            message = "Reading clipboard. Input ignored until ready. Esc cancels"; continue;
+        }
+        if (!reviewing && ui->image_barrier && key.kind == MU_KEY_ENTER) {
+            if (!message) message = "Early Enter ignored. Review the draft, then press Enter again";
+            continue;
+        }
         if (!small && !reviewing && ui->menu.count && (key.kind == MU_KEY_UP || key.kind == MU_KEY_DOWN)) {
             size_t step = key.kind == MU_KEY_UP ? ui->menu.count - 1 : 1;
             ui->menu.selected = (ui->menu.selected + step) % ui->menu.count;
@@ -424,6 +499,7 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
             } else if (key.kind == MU_KEY_ENTER) {
                 mu_auth_method_t method = ui->menu.selected == 0 ? MU_AUTH_DEVICE : MU_AUTH_BROWSER;
                 ui->menu = (mu_tui_menu_t){0};
+                if (checking) { (void)updates->poll(updates, NULL); checking = 0; }
                 drawn = mu_terminal_begin_prompt(terminal);
                 if (drawn != MU_TERMINAL_OK) { error = "Cannot prepare sign-in terminal"; goto render_failed; }
                 ui->setup.login_error = login(method);
@@ -461,6 +537,12 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
             continue;
         }
         if (small) { message = "Resize before editing or authorizing"; continue; }
+        if (key.kind == MU_KEY_TEXT && key.text == 22) {
+            if (reviewing || (worker && !ui->view.done) || reset_required || ui->input.text[0] == L'!' ||
+                ui->input.text[0] == L'/') message = "PNG needs an idle manual task";
+            else message = attach_image(ui, terminal, NULL, cancel);
+            continue;
+        }
         if (key.kind == MU_KEY_PAGE_UP) { follow = 0; scroll = scroll > page ? scroll - page : 0; continue; }
         if (key.kind == MU_KEY_PAGE_DOWN) { if (scroll <= (size_t)-1 - page) scroll += page; continue; }
         if (key.kind == MU_KEY_END && editor->length == 0) { follow = 1; continue; }
@@ -468,6 +550,7 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
             message = complete(ui, 1, cancel); continue;
         }
         if (key.kind == MU_KEY_TEXT && (key.text == 16 || key.text == 14)) {
+            if (ui->image.data) { message = "Esc removes PNG before input recall"; continue; }
             if (reviewing) message = "Input recall disabled during approval";
             else message = mu_tui_recall_move(&ui->recall, editor, key.text == 16) ?
                 "Recalled input only; Ctrl-N returns to saved draft. Moving away discards edits to recalled copies" :
@@ -476,7 +559,11 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
             continue;
         }
         if (key.kind != MU_KEY_ENTER) {
-            if (key.kind == MU_KEY_TEXT && key.text == 21 && !reviewing) mu_tui_recall_end(&ui->recall);
+            if (key.kind == MU_KEY_TEXT && key.text == 21 && !reviewing) {
+                mu_tui_recall_end(&ui->recall);
+                ui->image_barrier = 0;
+                if (!mu_tui_image_clear(&ui->image)) { error = "Cannot release PNG"; goto failed; }
+            }
             message = NULL;
             if (!mu_tui_editor_key(editor, key)) message = "Input rejected: unsupported character/key or 16384-byte limit";
             else if (!reviewing) suggest(ui, 0);
@@ -498,6 +585,16 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
             message = mu_tui_worker_respond(worker, run_id, ui->view.approval.id, allow) ?
                 (allow ? accepted : "Request denied") : "Stale approval response rejected";
             ui->approval = (mu_tui_editor_t){0}; continue;
+        }
+        if (!strncmp(ui->encoded, "/image", 6) && (!ui->encoded[6] || ui->encoded[6] == ' ')) {
+            const char *path = ui->encoded[6] ? ui->encoded + 7 : NULL;
+            if ((worker && !ui->view.done) || reset_required) message = "PNG needs an idle manual task";
+            else message = attach_image(ui, terminal, path && *path ? path : NULL, cancel);
+            ui->input = (mu_tui_editor_t){0};
+            continue;
+        }
+        if (ui->image.data && (ui->encoded[0] == '/' || ui->encoded[0] == '!') && strcmp(ui->encoded, "/new")) {
+            message = "Esc removes PNG before commands"; continue;
         }
         if (strcmp(ui->encoded, "/activity")) ui->activity = 0;
         if (strncmp(ui->encoded, "/tools ", 7)) ui->shell.visible = 0;
@@ -578,7 +675,7 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
                         goto failed;
                     }
                     worker = NULL;
-                    if (close_session(ui)) goto session_failed;
+                    if (!mu_tui_image_clear(&ui->image) || close_session(ui)) goto session_failed;
                     attempts = 0;
                     ui->view = (mu_tui_snapshot_t){0}; approval_id = from = pending_from = scroll = 0; ui->setup.panel = 0;
                     memset(&ui->shell, 0, sizeof(ui->shell));
@@ -593,7 +690,10 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
             } else message = "Unknown slash command; not sent to the model";
             ui->input = (mu_tui_editor_t){0}; continue;
         }
-        if (ui->encoded[0] == 0) continue;
+        if (ui->encoded[0] == 0) {
+            if (ui->image.data) message = "Add a question before sending PNG";
+            continue;
+        }
         if (worker != NULL && !ui->view.done) { message = "Run in progress; use /queue add TEXT explicitly, or wait. Input retained"; continue; }
         if (ui->encoded[0] == '!') {
             if (ui->session && !mu_conversation_ready(ui->session)) { message = "Session stopped; use /new before shell"; continue; }
@@ -607,6 +707,7 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
         if (mu_tui_queue_armed(&ui->queue)) {
             message = "Pending follow-ups have priority; /queue pause or /queue clear before manual submit"; continue;
         }
+        if (ui->image.data) input.png = (mu_bytes_t){ui->image.data, ui->image.size};
         if (ui->shell.pending) {
             input.source = MU_INPUT_SHELL;
             input.attachment = mu_tui_shell_report(&ui->shell);
@@ -661,6 +762,10 @@ submit:
             mu_tui_queue_pause(&ui->queue); message = error; error = NULL; continue;
         }
         ++run_id; previous_done = 0;
+        if (input.png.size) {
+            ++ui->images;
+            if (!mu_tui_image_clear(&ui->image)) { error = "Cannot release PNG"; goto failed; }
+        }
         if (input.source == MU_INPUT_SHELL) mu_tui_shell_accepted(&ui->shell);
         /* start_session copied the exact task. Only now consume the queue head
          * and record the accepted input, never the /queue command itself. */
@@ -680,6 +785,8 @@ failed:
     result = 1;
     if (worker != NULL) mu_tui_worker_cancel(worker, 1);
 done:
+    if (checking) (void)updates->poll(updates, NULL);
+    if (ui && !mu_tui_image_clear(&ui->image)) { result = 1; error = "Cannot release clipboard reader"; }
     if (ui && mu_tui_worker_close(ui->shell.worker)) {
         result = 1; retained = 1; error = "Shell cleanup failed; owner retained until process exit";
     }

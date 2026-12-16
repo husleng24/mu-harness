@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "worker.h"
+#include "shared/image_limits.h"
 #include "tools/shell.h"
 #include <errno.h>
 #include <pthread.h>
@@ -126,6 +127,23 @@ static int cancelled(void *context)
     int result;
     lock(w); result = w->view.cancelled || w->view.fault; unlock(w); return result;
 }
+static int wait_for_approval(mu_tui_worker_t *w, const struct timespec *deadline)
+{
+#ifdef __APPLE__
+    /* Darwin exposes relative waits only for a monotonic timeout. Keep the
+     * original deadline across spurious wakes and unrelated notifications. */
+    struct timespec now, left;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0 || now.tv_sec < 0) return EINVAL;
+    if (now.tv_sec > deadline->tv_sec ||
+        (now.tv_sec == deadline->tv_sec && now.tv_nsec >= deadline->tv_nsec)) return ETIMEDOUT;
+    left.tv_sec = deadline->tv_sec - now.tv_sec;
+    left.tv_nsec = deadline->tv_nsec - now.tv_nsec;
+    if (left.tv_nsec < 0) { --left.tv_sec; left.tv_nsec += 1000000000L; }
+    return pthread_cond_timedwait_relative_np(&w->wake, &w->mutex, &left);
+#else
+    return pthread_cond_timedwait(&w->wake, &w->mutex, deadline);
+#endif
+}
 static mu_host_authorization_t authorize(void *context, const mu_request_t *request)
 {
     mu_tui_worker_t *w = context;
@@ -155,7 +173,7 @@ static mu_host_authorization_t authorize(void *context, const mu_request_t *requ
     w->view.approval.data.action.action.arguments.data = w->view.approval_bytes + action->name.size;
     w->view.waiting = 1; w->responded = 0;
     while (!w->responded && !w->view.cancelled && !w->view.fault && rc == 0)
-        rc = pthread_cond_timedwait(&w->wake, &w->mutex, &deadline);
+        rc = wait_for_approval(w, &deadline);
     if (rc != 0 && rc != ETIMEDOUT) {
         w->view.fault = 1; w->view.error = "Authorization wait failed";
     }
@@ -231,14 +249,20 @@ static void *execute_shell(void *context)
 }
 static mu_tui_worker_t *start(mu_tui_worker_t *w, void *(*entry)(void *), const char **error)
 {
+#ifndef __APPLE__
     pthread_condattr_t attributes;
+#endif
     sigset_t mask, previous;
     int rc;
     if (pthread_mutex_init(&w->mutex, NULL) != 0) { free(w); return NULL; }
+#ifdef __APPLE__
+    rc = pthread_cond_init(&w->wake, NULL);
+#else
     if (pthread_condattr_init(&attributes) != 0) goto no_condition;
     rc = pthread_condattr_setclock(&attributes, CLOCK_MONOTONIC);
     if (rc == 0) rc = pthread_cond_init(&w->wake, &attributes);
     sync_ok(pthread_condattr_destroy(&attributes));
+#endif
     if (rc != 0) goto no_condition;
     /* Only the UI thread handles process interaction signals. It converts them
      * to mutex-protected cancellation; the worker never reads sig_atomic_t. */
@@ -275,12 +299,17 @@ mu_tui_worker_t *mu_tui_worker_start_session(mu_turn_input_t input,
     size_t extra = input.attachment ? strlen(input.attachment) : 0;
     *error = "Cannot initialize worker";
     if (!text || text > MU_CONTEXT_TASK_CAP || run_id == 0 || extra > MU_CONTEXT_ATTACHMENT_CAP ||
+        (input.png.size && (input.png.size > MU_IMAGE_BYTES || !input.png.data || input.source != MU_INPUT_PLAIN || input.attachment)) ||
         (channel && (channel->target || (channel->provider && !channel->report))) ||
         !mu_conversation_ready(session)) return NULL;
-    w = calloc(1, sizeof(*w) + text + extra + 2);
+    w = calloc(1, sizeof(*w) + text + extra + 2 + input.png.size);
     if (w == NULL) return NULL;
     w->options = mu_conversation_options(session); w->session = session; w->view.run_id = run_id;
     w->input.source = input.source; w->input.text = strcpy(w->text, input.text);
+    if (input.png.size) {
+        void *bytes = memcpy(w->text + text + 1, input.png.data, input.png.size);
+        w->input.png = (mu_bytes_t){bytes, input.png.size};
+    }
     if (input.attachment) w->input.attachment = strcpy(w->text + text + 1, input.attachment);
     {
         mu_context_t prefix = mu_conversation_context(session);

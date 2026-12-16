@@ -34,11 +34,11 @@ fixture=9 answer=10
 | `MU_BUILD_TESTS` | `ON` | 离线确定性测试 |
 | `MU_BUILD_EXAMPLE` | `ON` | 启用 Host 时构建 `mu-minimal` |
 | `MU_ENABLE_SANITIZERS` | `OFF` | AddressSanitizer 与 UndefinedBehaviorSanitizer |
-| `MU_BUILD_AUTH` | `OFF` | Linux Codex 认证、`mu auth` 和认证测试；需 libcurl／OpenSSL Crypto |
-| `MU_BUILD_TOOLS` | `OFF` | Linux 本地工具及离线测试；只用已有 yyjson，不需要 libcurl／OpenSSL 或模型 |
-| `MU_BUILD_TUI` | `OFF` | Linux 有界 VT 会话工作台；要求 Host，仅此选项引入 UI／POSIX threads；完整生产验收待补 |
+| `MU_BUILD_AUTH` | `OFF` | Codex 认证、`mu auth` 和认证测试；需 libcurl／OpenSSL Crypto |
+| `MU_BUILD_TOOLS` | `OFF` | 本地工具及离线测试；只用已有 yyjson，不需要 libcurl／OpenSSL 或模型 |
+| `MU_BUILD_TUI` | `OFF` | 有界 VT 会话工作台。需要 Host、POSIX threads 和 libpng ≥ 1.6 的读写开发文件（含 zlib）。完整生产验收待补。剪贴板程序见[运行环境](workbench.md#运行环境) |
 | `MU_BUILD_MEMORY` | `OFF` | 独立会话／摘要离线模块及测试；要求 Host，使用已有 yyjson，不需要模型或网络库 |
-| `MU_BUILD_STORE` | `OFF` | Linux 文本记录、管理 CLI 和交接；要求 Host、系统 SQLite ≥3.37（含 JSON 函数），自动构建会话模块，不自动下载依赖 |
+| `MU_BUILD_STORE` | `OFF` | 文本记录、管理 CLI 和交接；要求 Host、系统 SQLite ≥3.37（含 JSON 函数），自动构建会话模块，不自动下载依赖 |
 | `MU_BUILD_CODEX` | `OFF` | 包含认证、Codex SSE、本地工具、`mu run`；要求 `MU_BUILD_HOST=ON` |
 | `MU_BUILD_ANTHROPIC` | `OFF` | Anthropic Messages、同一 CLI／工具；要求 Host，不包含 Codex 认证 |
 | `MU_BUILD_KIMI` | `OFF` | Moonshot 中国站 Chat Completions；要求 Host |
@@ -48,6 +48,25 @@ fixture=9 answer=10
 | `MU_BUILD_GEMINI` | `OFF` | Google Developer API 原生 generateContent，非 Vertex AI；要求 Host |
 
 目前没有 `MU_BUILD_OPENAI` 或 `MU_BUILD_CLI` 选项。配置、构建和测试不会下载依赖或触发模型调用。
+
+### 双平台升级构建
+
+Linux 和 macOS 使用同一套构建选项。macOS 为实验支持，工作台使用系统 CoreFoundation，正式升级还需 Security。完整离线回归使用以下命令。需要 libcurl、OpenSSL Crypto、SQLite、libpng 1.6、zlib 和 Python 3。
+
+```sh
+cmake -S . -B build-full -DCMAKE_BUILD_TYPE=Release \
+  -DMU_BUILD_TUI=ON -DMU_BUILD_STORE=ON -DMU_BUILD_CODEX=ON \
+  -DMU_BUILD_ANTHROPIC=ON -DMU_BUILD_KIMI=ON -DMU_BUILD_GLM=ON \
+  -DMU_BUILD_DEEPSEEK=ON -DMU_BUILD_DOUBAO=ON -DMU_BUILD_GEMINI=ON
+cmake --build build-full --parallel 4
+ctest --test-dir build-full --output-on-failure
+```
+
+上述 `mu` 仍为源码版。全组合的 `update_cli` 会在临时 HOME 里用两个独立测试 CLI、公开测试向量和本地传输模拟发布。单跑更新用例可用 `ctest --test-dir build-full -R '^update_' --output-on-failure`。测试目标不进入安装规则。
+
+发行构建在独立构建目录中使用相同组合，另传 `-DMU_UPDATE_PUBLIC_KEY=<64个小写十六进制字符>`，内容为 Ed25519 的 32 字节原始公钥。Linux 目标为 x86_64 glibc，候选预检使用 glibc 2.34 起提供的文件描述符关闭操作。macOS 还需 `-DCMAKE_OSX_ARCHITECTURES='arm64;x86_64'`、双架构依赖和 `-DMU_UPDATE_APPLE_TEAM_ID=<10位团队标识>`。构建标识本身不证明发布者身份。
+
+按[发行顺序](update-design.md#一次发布的顺序)核对最终两端文件，将它们放入专用目录。签名环境要求 Python 3 和 OpenSSL 3 命令。用 `python3 scripts/sign-update.py vX.Y.Z dist --key /private/path/to/ed25519.pem` 独占生成 `dist/mu-update-v1.json`。签名工具只计算文件哈希并签署元数据。版本、两种架构、运行库、Apple 签名及公证须另行验收。私钥留在独立签名环境，不通过 CMake 传入。
 
 ## 接口与调用方式
 

@@ -31,6 +31,7 @@ static int commands(mu_tui_page_t *p)
         "/limits REQUESTS STEPS    /new  reset session    /quit  exit\n"
         "/tools compact | full | raw    /activity  inspect operations    /clear  hide transcript only\n"
         "!cmd  share output next task    !!cmd  local only    /shell [NUMBER]    /shell clear\n"
+        "Ctrl-V or /image  paste PNG    /image PATH  workspace PNG    Esc  remove before send\n"
         "/handoff TURN REQUEST    Preview one result before /new    /handoff clear\n") &&
         heading(p, "Follow-ups") && literal(p,
         "/queue add TEXT   Send after completion and an empty draft (up to 4)\n"
@@ -45,7 +46,7 @@ static int commands(mu_tui_page_t *p)
         "Ctrl-U  clear    Ctrl-P / N  recall or restore    Ctrl-D  exit\n"
         "PgUp / PgDn  scroll    End on empty input  follow latest\n") &&
         heading(p, "Review") && literal(p,
-        "Paste inserts text only. Writes and commands need fresh approval.\n"
+        "Regular paste inserts text only. Writes and commands need fresh approval.\n"
         "Cancellation does not undo changes. This is not a sandbox.\n");
 }
 static int welcome(mu_tui_page_t *p, const mu_tui_view_t *v)
@@ -98,6 +99,8 @@ static int user(mu_tui_page_t *p, const mu_record_t *record)
         ok = literal(p, "Included one unverified historical observation\n");
     if (ok && yyjson_obj_get(yyjson_doc_get_root(envelope.doc), "user_shell"))
         ok = literal(p, "Included one user shell report without the command\n");
+    if (ok && yyjson_obj_get(yyjson_doc_get_root(envelope.doc), "png_bytes"))
+        ok = literal(p, "Included one PNG in this session\n");
     mu_json_close(&envelope); return ok;
 }
 /* Only decorate line prefixes within one decision. Never turn Markdown
@@ -226,6 +229,8 @@ static int transcript(mu_tui_page_t *p, const mu_tui_view_t *v)
         if (!welcome(p, v)) return 0;
     }
     if (!records(p, v, 1)) return 0;
+    if (v->update && *v->update && (!block(p, MU_VIEW_MUTED, 1) ||
+        !literal(p, v->update) || !literal(p, "\n"))) return 0;
     if (s->interrupted) {
         char notice[96];
         (void)snprintf(notice, sizeof(notice), "Preview incomplete   request #%zu\n", s->interrupted);
@@ -343,7 +348,7 @@ static int chrome(mu_tui_page_t *p, const mu_tui_view_t *v)
     p->state = MU_VIEW_TITLE;
     p->detail[0] = 0;
     p->placeholder = "Describe a task or type /help";
-    p->footer = "Enter send    Ctrl-J newline    PgUp/PgDn scroll    Ctrl-D exit";
+    p->footer = "Enter send   Ctrl-J newline   Ctrl-V PNG   PgUp/PgDn scroll   Ctrl-D exit";
     p->short_hint = "Enter send    Ctrl-J newline    /help";
     if (s->waiting || (v->shell && v->shell->reviewing)) {
         p->state = MU_VIEW_REVIEW;
@@ -402,6 +407,14 @@ static int chrome(mu_tui_page_t *p, const mu_tui_view_t *v)
             p->short_hint = "Tab complete    /help    Ctrl-D exit";
         }
         rc = snprintf(p->status, sizeof(p->status), "READY   %s", setup ? "Setup required" : v->setup->demo ? "Offline" : "Credentials checked on submit");
+    }
+    if (v->image && *v->image) {
+        p->detail[0] = 0;
+        rc = snprintf(p->status, sizeof(p->status), "%s%s%s%s", p->model ? o->provider : "", p->model ? "  " : "",
+                      v->image, p->model && !v->loading_image ? "  |  Resent until /new" : "");
+        p->footer = v->loading_image ? "Wait for the PNG before editing or sending" :
+            "Enter sends question and PNG    Esc removes PNG    /new forgets session";
+        p->short_hint = v->loading_image ? "Esc cancels" : "Enter sends PNG   Esc removes";
     }
     if (rc < 0 || (size_t)rc >= sizeof(p->status)) return 0;
     p->menu = p->state == MU_VIEW_REVIEW ? (mu_tui_menu_t){0} : v->menu;

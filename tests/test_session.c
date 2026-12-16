@@ -319,7 +319,7 @@ static int rolling_prepare(void *state, const mu_model_input_t *input, const mu_
 
 static void cold_window(void)
 {
-    char dir[] = "/tmp/mu-window-cold-XXXXXX", work[] = "/tmp/mu-window-work-XXXXXX", path[128];
+    char dir[] = MU_TEST_TMP "/mu-window-cold-XXXXXX", work[] = MU_TEST_TMP "/mu-window-work-XXXXXX", path[128];
     mu_store_t *s = NULL;
     mu_host_journal_t journal;
     size_t id;
@@ -356,7 +356,7 @@ static int check_handoff(void *context, const char *json)
 
 static void cold_summary(void)
 {
-    char dir[] = "/tmp/mu-session-cold-XXXXXX", work[] = "/tmp/mu-session-work-XXXXXX", path[128];
+    char dir[] = MU_TEST_TMP "/mu-session-cold-XXXXXX", work[] = MU_TEST_TMP "/mu-session-work-XXXXXX", path[128];
     mu_store_t *store = NULL;
     mu_host_journal_t journal;
     mu_record_t cold[12];
