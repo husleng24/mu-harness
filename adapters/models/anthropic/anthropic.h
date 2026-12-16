@@ -5,7 +5,8 @@
 /** @file anthropic.h
  * @brief Task-scoped Anthropic Messages projection, not an agent loop.
  */
-/** Local request and committed native-history byte limit. */
+/** Text history and request byte limit, excluding terminator and image
+ * Base64 data. Image wrappers count toward the request limit. */
 #define MU_ANTHROPIC_JSON_CAP 262144u
 /** Complete non-streaming HTTP response byte limit. */
 #define MU_ANTHROPIC_WIRE_CAP 1048576u
@@ -22,9 +23,12 @@ typedef struct {
     mu_http_post_fn post; /**< Required one-attempt transport; no retained request/input borrows. */
 } mu_anthropic_config_t;
 /** Construct the existing common adapter descriptor without allocation or I/O.
+ * A nonempty session user_attachment must be one caller-validated static PNG
+ * within shared/image_limits.h. Only submit to a model supporting PNG.
+ * Subsequent requests replay committed images until the adapter closes.
  * Supports non-streaming text/client tools, and lossless replay of recognized
  * thinking/signature and redacted-thinking blocks. Does not enable thinking,
- * server tools, media, custom stops or automatic pause continuation. Unknown
+ * server tools, media output, custom stops or automatic pause continuation. Unknown
  * content, truncation, malformed output or capacity exhaustion produce a bounded
  * FAILURE, never partial actions. Tool schemas are copied, not made Codex-strict.
  * @param[in,out] configuration Non-NULL immutable configuration; validated by open.

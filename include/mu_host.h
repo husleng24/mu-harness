@@ -157,6 +157,12 @@ typedef struct {
      */
     mu_bytes_t (*steer)(void *context, size_t request_id);
     void *steering_context; /**< Borrowed for the duration of this synchronous session Run. */
+    /** Optional private payload accompanying this session Run's USER. Only
+     * the first model preparation borrows it. Keep it immutable until the Run
+     * returns. Host never copies it to records, journals or observations.
+     * Sender and adapter agree on format and size before submission. Empty
+     * means absent. Invalid outside mu_host_session_run. */
+    mu_bytes_t user_attachment;
 } mu_host_config_t;
 
 /** Separate, nonoverlapping caller-owned storage, valid until all result views
@@ -276,7 +282,7 @@ mu_result_t mu_host_session_init_logged(mu_host_session_t *session, const mu_mod
  * no missing tool observations are invented and no side effects are replayed.
  * This is an append-only identity projection; the single-task journal format
  * cannot represent repeated USERs and Run-local IDs, so config->journal must
- * be NULL (otherwise MU_INVALID_ARGUMENT). Only this entry accepts config->steer.
+ * be NULL (otherwise MU_INVALID_ARGUMENT). Only this entry accepts config->steer and a nonempty user_attachment.
  * Each accepted instruction is a separate, immediately observed session record
  * with the upcoming model request ID. It does not start another kernel Run.
  * API rejection leaves owner/storage/result unchanged. Observer sees only newly

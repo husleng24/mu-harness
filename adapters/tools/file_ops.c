@@ -387,7 +387,7 @@ int mu_local_text(const unsigned char *p, size_t n)
     }
     return 1;
 }
-mu_text_result_t mu_local_snapshot(int inspected, const struct stat *before, const mu_cancel_t *cancel,
+static mu_text_result_t snapshot(int inspected, const struct stat *before, const mu_cancel_t *cancel,
     char *buffer, const char **error)
 {
     int fd;
@@ -397,7 +397,7 @@ mu_text_result_t mu_local_snapshot(int inspected, const struct stat *before, con
 #ifdef __APPLE__
     *error = "Cannot duplicate inspected workspace file";
 #else
-    *error = "Cannot reopen workspace text; /proc/self/fd is required";
+    *error = "Cannot reopen workspace file; /proc/self/fd is required";
 #endif
     fd = readable_file(inspected);
     if (fd < 0) return errno == EACCES || errno == EPERM ? MU_TEXT_SKIP : MU_TEXT_ERROR;
@@ -405,27 +405,74 @@ mu_text_result_t mu_local_snapshot(int inspected, const struct stat *before, con
         ssize_t got;
         size_t chunk = capacity - used;
         if (chunk > 4096) chunk = 4096;
-        *error = "Workspace text read cancelled";
+        *error = "Workspace file read cancelled";
         if (stopped(cancel)) { result = MU_TEXT_CANCELLED; goto done; }
-        *error = "Workspace text read failed";
+        *error = "Workspace file read failed";
         got = read(fd, buffer + used, chunk);
         if (got < 0 && errno == EINTR) continue;
         if (got < 0) goto done;
         if (got == 0) break;
         used += (size_t)got;
     }
-    *error = "Workspace text changed during read";
+    *error = "Workspace file changed during read";
     if (used != (uint64_t)before->st_size || fstat(fd, &after) != 0 || !mu_local_same_file(before, &after)) goto done;
-    *error = "Workspace text is not NUL-free UTF-8";
-    if (!mu_local_text((const unsigned char *)buffer, used)) { result = MU_TEXT_SKIP; goto done; }
-    *error = "Workspace text read cancelled";
+    *error = "Workspace file read cancelled";
     if (stopped(cancel)) { result = MU_TEXT_CANCELLED; goto done; }
     result = MU_TEXT_OK; *error = NULL;
 done:
     /* Linux consumes close's fd even on an I/O error. Never retry a numeric fd,
      * and never turn failed cleanup into optional absence or cancellation. */
-    if (fd >= 0 && close(fd) != 0) { result = MU_TEXT_CLOSE_FAILED; *error = "Workspace text close failed"; }
+    if (fd >= 0 && close(fd) != 0) { result = MU_TEXT_CLOSE_FAILED; *error = "Workspace file close failed"; }
     if (result == MU_TEXT_OK) buffer[used] = 0;
+    return result;
+}
+
+mu_text_result_t mu_local_snapshot(int inspected, const struct stat *before, const mu_cancel_t *cancel,
+    char *buffer, const char **error)
+{
+    mu_text_result_t result = snapshot(inspected, before, cancel, buffer, error);
+    if (result == MU_TEXT_OK && !mu_local_text((const unsigned char *)buffer, (size_t)before->st_size)) {
+        *error = "Workspace file is not NUL-free UTF-8";
+        return MU_TEXT_SKIP;
+    }
+    return result;
+}
+
+mu_workspace_result_t mu_workspace_read_bytes(const char *workspace, const mu_workspace_id_t *expected,
+    const char *path, const mu_cancel_t *cancel, char *buffer, size_t capacity, size_t *size,
+    mu_workspace_id_t *opened, const char **error)
+{
+    int root = -1, inspected = -1;
+    struct stat before;
+    mu_workspace_result_t result = MU_WORKSPACE_ERROR;
+    *size = 0; *error = "Invalid workspace file configuration";
+    if (buffer == NULL || capacity == 0 || path == NULL || strlen(path) >= PATH_CAP || !mu_local_path(path)) return result;
+    *error = "Workspace file read cancelled";
+    if (stopped(cancel)) return MU_WORKSPACE_CANCELLED;
+    *error = expected ? "Workspace changed or inaccessible" : "Cannot open workspace directory";
+    root = open_workspace(workspace, expected, opened);
+    if (root < 0) goto done;
+    /* Darwin rejects unsuitable files during inspection (EINVAL).
+     * Linux can inspect the same objects and reject them below. */
+    *error = "Workspace file requires a regular single-link file";
+    inspected = beneath(root, path, 0);
+    if (inspected < 0) {
+        if (errno == ENOENT) { result = MU_WORKSPACE_MISSING; *error = NULL; }
+        else if (errno != EINVAL) *error = "Cannot inspect workspace file";
+        goto done;
+    }
+    if (fstat(inspected, &before) != 0 || !S_ISREG(before.st_mode) || before.st_nlink != 1 || before.st_size < 0) goto done;
+    *error = "Workspace file exceeds capacity; not truncated";
+    if ((uint64_t)before.st_size >= capacity) goto done;
+    switch (snapshot(inspected, &before, cancel, buffer, error)) {
+    case MU_TEXT_OK: result = MU_WORKSPACE_OK; break;
+    case MU_TEXT_CANCELLED: result = MU_WORKSPACE_CANCELLED; break;
+    default: break;
+    }
+done:
+    if (inspected >= 0 && close(inspected) != 0) { result = MU_WORKSPACE_ERROR; *error = "Workspace file close failed"; }
+    if (root >= 0 && close(root) != 0) { result = MU_WORKSPACE_ERROR; *error = "Workspace directory close failed"; }
+    if (result == MU_WORKSPACE_OK) *size = (size_t)before.st_size;
     return result;
 }
 
@@ -433,35 +480,12 @@ mu_workspace_result_t mu_workspace_read_text(const char *workspace, const mu_wor
     const char *path, const mu_cancel_t *cancel, char *buffer, size_t capacity, size_t *size,
     mu_workspace_id_t *opened, const char **error)
 {
-    int root = -1, inspected = -1;
-    struct stat before;
-    mu_workspace_result_t result = MU_WORKSPACE_ERROR;
-    *size = 0; *error = "Invalid workspace text configuration";
-    if (buffer == NULL || capacity == 0 || path == NULL || strlen(path) >= PATH_CAP || !mu_local_path(path)) return result;
-    *error = "Workspace text read cancelled";
-    if (stopped(cancel)) return MU_WORKSPACE_CANCELLED;
-    *error = expected ? "Workspace changed or inaccessible" : "Cannot open workspace directory";
-    root = open_workspace(workspace, expected, opened);
-    if (root < 0) goto done;
-    *error = "Cannot inspect workspace text file";
-    inspected = beneath(root, path, 0);
-    if (inspected < 0) {
-        if (errno == ENOENT) { result = MU_WORKSPACE_MISSING; *error = NULL; }
-        goto done;
+    mu_workspace_result_t result = mu_workspace_read_bytes(workspace, expected, path, cancel, buffer, capacity, size, opened, error);
+    if (result == MU_WORKSPACE_OK && !mu_local_text((const unsigned char *)buffer, *size)) {
+        *size = 0;
+        *error = "Workspace file is not NUL-free UTF-8";
+        return MU_WORKSPACE_ERROR;
     }
-    *error = "Workspace text requires a regular single-link file";
-    if (fstat(inspected, &before) != 0 || !S_ISREG(before.st_mode) || before.st_nlink != 1 || before.st_size < 0) goto done;
-    *error = "Workspace text exceeds capacity; not truncated";
-    if ((uint64_t)before.st_size >= capacity) goto done;
-    switch (mu_local_snapshot(inspected, &before, cancel, buffer, error)) {
-    case MU_TEXT_OK: result = MU_WORKSPACE_OK; break;
-    case MU_TEXT_CANCELLED: result = MU_WORKSPACE_CANCELLED; break;
-    default: break;
-    }
-done:
-    if (inspected >= 0 && close(inspected) != 0) { result = MU_WORKSPACE_ERROR; *error = "Workspace text close failed"; }
-    if (root >= 0 && close(root) != 0) { result = MU_WORKSPACE_ERROR; *error = "Workspace directory close failed"; }
-    if (result == MU_WORKSPACE_OK) *size = (size_t)before.st_size;
     return result;
 }
 
@@ -500,6 +524,67 @@ done:
     if (doc != NULL) yyjson_mut_doc_free(doc);
     free(memory);
     return copy;
+}
+
+/* Longest pattern prefix still matching after one more byte (KMP). */
+static uint32_t advance_prefix(const char *pattern, const uint32_t *prefix, uint32_t matched, char byte)
+{
+    while (matched && pattern[matched] != byte) matched = prefix[matched - 1];
+    if (pattern[matched] == byte) ++matched;
+    return matched;
+}
+
+static const char *edit_text(const mutation_t *m, const char *old, size_t old_size,
+                             void *scratch, size_t *new_size, const mu_cancel_t *cancel)
+{
+    enum { DIRECT_BYTES = 64 };
+    const char *pattern = m->old_text;
+    size_t length = strlen(pattern), replacement = strlen(m->new_text), i, start, position = old_size;
+    size_t head = length;
+    int compared = 0;
+    char *next = scratch;
+    if (length > old_size) return "no_match";
+    /* Short edits and isolated matches need no table. The parser rejects
+     * empty patterns, so both ends of the direct comparison are in range. */
+    if (length > DIRECT_BYTES && length <= MU_LOCAL_FILE_CAP / sizeof(uint32_t)) head = DIRECT_BYTES;
+    for (start = 0; start <= old_size - length; ++start) {
+        if (stopped(cancel)) return "cancelled";
+        if (old[start] != pattern[0] || old[start + head - 1] != pattern[head - 1]) continue;
+        if (memcmp(old + start, pattern, head)) continue;
+        if (head < length) {
+            if (compared) break;
+            compared = 1;
+            if (memcmp(old + start + head, pattern + head, length - head)) continue;
+        }
+        if (position != old_size) return "multiple_matches";
+        position = start;
+    }
+    if (start <= old_size - length) {
+        /* A second matching prefix justifies building the KMP failure table.
+         * Use the unfilled malloc buffer. Resume at the untested start, even
+         * if it overlaps a hit. */
+        uint32_t *prefix = scratch, matched = 0;
+        prefix[0] = 0;
+        for (i = 1; i < length; ++i) {
+            if (stopped(cancel)) return "cancelled";
+            prefix[i] = advance_prefix(pattern, prefix, prefix[i - 1], pattern[i]);
+        }
+        for (i = start; i < old_size; ++i) {
+            if (stopped(cancel)) return "cancelled";
+            matched = advance_prefix(pattern, prefix, matched, old[i]);
+            if (matched != length) continue;
+            if (position != old_size) return "multiple_matches";
+            position = i + 1 - length;
+            matched = prefix[matched - 1]; /* Count overlapping occurrences. */
+        }
+    }
+    if (position == old_size) return "no_match";
+    if (replacement > MU_LOCAL_FILE_CAP - (old_size - length)) return "file_capacity";
+    *new_size = old_size - length + replacement;
+    memcpy(next, old, position);
+    memcpy(next + position, m->new_text, replacement);
+    memcpy(next + position + replacement, old + position + length, old_size - position - length);
+    return NULL;
 }
 
 static int plain_metadata(int fd)
@@ -545,7 +630,7 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
     const char *error = "invalid_arguments", *cleanup_error = NULL;
     int parent = -1, inspected = -1, fd = -1, temp = -1, exists = 0, applied = 0, durable = 0, n;
     struct stat before, after;
-    size_t old_size = 0, new_size = 0, used = 0, position = 0, matches = 0, i;
+    size_t old_size = 0, new_size = 0, used = 0;
     *out = (mu_tool_output_t){ request->id, MU_ACTION_ERROR, {NULL, 0} };
     if (!mutation_parse(&request->data.action.action, operation, &m)) goto done;
     error = "previous_temporary_cleanup_pending";
@@ -602,21 +687,8 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
         if (new_size > MU_LOCAL_FILE_CAP) goto done;
         memcpy(next, m.new_text, new_size);
     } else {
-        size_t from_size = strlen(m.old_text), to_size = strlen(m.new_text);
-        if (from_size <= old_size) for (i = 0; i <= old_size - from_size; ++i) {
-            /* Matching is bounded CPU work, but long near-matches still need
-             * cancellation points before any temporary file is created. */
-            if (stopped(cancel)) { error = "cancelled"; goto done; }
-            if (memcmp(old + i, m.old_text, from_size) == 0) { position = i; if (++matches == 2) break; }
-        }
-        error = matches == 0 ? "no_match" : "multiple_matches";
-        if (matches != 1) goto done;
-        error = "file_capacity";
-        if (to_size > MU_LOCAL_FILE_CAP - (old_size - from_size)) goto done;
-        new_size = old_size - from_size + to_size;
-        memcpy(next, old, position);
-        memcpy(next + position, m.new_text, to_size);
-        memcpy(next + position + to_size, old + position + from_size, old_size - position - from_size);
+        error = edit_text(&m, old, old_size, next, &new_size, cancel);
+        if (error) goto done;
     }
     next[new_size] = 0;
     error = "result_capacity";

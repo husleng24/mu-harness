@@ -10,7 +10,7 @@
 #define MU_CONTEXT_ATTACHMENT_CAP 98304u /**< Encoded USER attachment budget per task. */
 /** Source of an optional application-provided USER attachment. */
 typedef enum {
-    MU_INPUT_PLAIN, /**< No attachment. */
+    MU_INPUT_PLAIN, /**< Manual text with optional PNG, or plain text. */
     MU_INPUT_HANDOFF, /**< Selected historical evidence for the first USER of a new instance. */
     MU_INPUT_SHELL /**< Process report for an explicitly shared user command. */
 } mu_input_source_t;
@@ -19,6 +19,7 @@ typedef struct {
     const char *text; /**< User task as for mu_task_context_load. */
     mu_input_source_t source; /**< Selects exactly one provenance or none. */
     const char *attachment; /**< One JSON object or NULL for MU_INPUT_PLAIN. */
+    mu_bytes_t png; /**< Optional validated static PNG on plain session turns only. Borrow through Run. */
 } mu_turn_input_t;
 /** An owned USER or steering envelope and non-sensitive provenance metadata. */
 typedef struct {
@@ -61,6 +62,8 @@ mu_context_result_t mu_task_context_load(const char *workspace, const char *task
  * object within MU_CONTEXT_ATTACHMENT_CAP with explicit send consent. The
  * caller vouches for provenance. This validates the source tag, presence
  * of its payload and JSON structure, not the schema or truth of the report.
+ * A PNG adds only its byte count to the public envelope. The caller must
+ * validate the image and retain its private bytes separately through the Run.
  */
 mu_context_result_t mu_task_context_load_turn(const char *workspace, const mu_workspace_id_t *expected, mu_turn_input_t input,
     const mu_cancel_t *cancel, mu_task_context_t *context, const char **error);

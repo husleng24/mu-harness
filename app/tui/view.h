@@ -65,6 +65,8 @@ typedef struct {
     int queue_panel; /**< List the pending inputs. */
     int draft; /**< The draft or recall state blocks dispatch. */
     mu_tui_menu_t menu; /**< Slash suggestions or modal selection, never shown in approval. */
+    int loading_image; /**< Awaiting asynchronous clipboard data. */
+    const char *image; /**< Optional trusted pending or attached PNG label. */
     const char *message; /**< Optional trusted ASCII feedback. */
     const char *update; /**< Optional local update status, never a session record. */
     const char *challenge; /**< NULL until the approval input reset has succeeded. */

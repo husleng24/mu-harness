@@ -170,7 +170,7 @@ int main(void)
             exact = MU_CONTEXT_ATTACHMENT_CAP - preview->size + 1;
         } else if (i == 1) {
             mu_task_context_t context;
-            mu_turn_input_t input = {"carry forward", MU_INPUT_HANDOFF, preview->json};
+            mu_turn_input_t input = {.text = "carry forward", .source = MU_INPUT_HANDOFF, .attachment = preview->json};
             CHECK(!error && preview->size == MU_CONTEXT_ATTACHMENT_CAP && strlen(preview->json) == preview->size);
             CHECK(mu_task_context_load_turn(workspace, &scope.identity, input, &config.cancel, &context, &error)
                 == MU_CONTEXT_OK);

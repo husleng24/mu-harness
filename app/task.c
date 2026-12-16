@@ -207,10 +207,12 @@ mu_context_result_t mu_task_open_turn(const mu_task_options_t *options, mu_turn_
     mu_context_result_t rc;
     *task = NULL;
     if (!options->allow_read) { *error = "Workspace read/send consent required"; return MU_CONTEXT_ERROR; }
+    if (config->user_attachment.size) { *error = "Supply attachments through the turn"; return MU_CONTEXT_ERROR; }
     *error = "Cannot allocate task resources";
     t = calloc(1, sizeof(*t));
     if (t == NULL) return MU_CONTEXT_ERROR;
     t->config = *config;
+    t->config.user_attachment = turn.png;
     rc = mu_task_context_load_turn(options->workspace, options->workspace_id, turn, &config->cancel, &t->context, error);
     if (rc != MU_CONTEXT_OK) { free(t); return rc; }
     t->local.config = (mu_local_tools_config_t){options->workspace, options->command_timeout_ms};

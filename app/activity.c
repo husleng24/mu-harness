@@ -205,19 +205,29 @@ static int visit(report_t *s, const mu_host_result_t *r, const mu_host_journal_t
 {
     size_t i;
     if (r->context.count && !record(s, r->context.records, 1)) return 0;
-    /* Index zero (USER) always stays hot. Fetch one published main record
-     * at a time so reporting a long run never needs a second full history. */
+    /* USER stays hot. Each built-in model bounds its entire decision,
+     * including all actions, by MU_TASK_ACTION_BYTES. Observations use the
+     * local tool bound. A whole batch must fit without a partial read. */
     if (r->archived_records) {
+        enum {
+            RECORD_BYTES = MU_LOCAL_OUTPUT_CAP > MU_TASK_ACTION_BYTES ? MU_LOCAL_OUTPUT_CAP : MU_TASK_ACTION_BYTES,
+            BATCH = MU_TASK_BYTES / RECORD_BYTES
+        };
+        mu_record_t saved[BATCH];
         unsigned char *data;
+        size_t count, j;
+        int ok = 1;
         if (!journal || !journal->read || journal->stream || !r->context.count) return 0;
         data = malloc(MU_TASK_BYTES);
         if (!data) return 0;
-        for (i = 0; i < r->archived_records; ++i) {
-            mu_record_t saved = {0};
-            if (journal->read(journal->context, i + 1, 1, &saved, data, MU_TASK_BYTES) || !record(s, &saved, 1)) break;
+        for (i = 0; ok && i < r->archived_records; i += count) {
+            count = r->archived_records - i;
+            if (count > BATCH) count = BATCH;
+            ok = !journal->read(journal->context, i + 1, count, saved, data, MU_TASK_BYTES);
+            for (j = 0; ok && j < count; ++j) ok = record(s, &saved[j], 1);
         }
         free(data);
-        if (i < r->archived_records) return 0;
+        if (!ok) return 0;
     }
     for (i = 1; i < r->context.count; ++i) if (!record(s, r->context.records + i, 1)) return 0;
     if (s->count && !summary(s)) return 0;

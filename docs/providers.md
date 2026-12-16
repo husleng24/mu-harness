@@ -71,6 +71,21 @@ mu_result_t rc = mu_host_run(&host_config, &model, &tools, &storage, task, &resu
 
 ## 3. 原生协议与支持范围
 
+### 会话图片输入
+
+仅工作台的手动任务支持[附加 PNG](workbench.md#给问题附一张-png)。[本地目录](../app/catalog.c)按服务和准确型号检查，未列出的组合拒绝附图，文本不受此检查影响。目录不探测账号或端点。服务拒绝时不自动去图重试，不切换模型。
+
+| 协议 | 启用的目录项与参考 | 同一条 USER 内的原生图像块 |
+| --- | --- | --- |
+| Responses | 当前列出的 12 个 Codex 型号，依据[上游目录的 input_modalities](https://github.com/openai/codex/blob/58a34cdec07973026e933ce8ee6d436df11d22b9/codex-rs/models-manager/models.json) | `input_text` 后接 `input_image`，`image_url` 是 PNG Data URL 字符串 |
+| Messages | 本地列出的 [Claude Sonnet、Opus、Haiku](https://platform.claude.com/docs/en/build-with-claude/vision) | `text` 后接 `image`，`source` 携带 `image/png` 和裸 Base64 |
+| Chat Completions | [DeepSeek 的 deepseek-flash](https://api-docs.deepseek.com/zh-cn/guides/vision/) 和 [Kimi 的 kimi-k3.1-pro](https://platform.kimi.com/docs/api/chat) | `text` 后接 `image_url`，`image_url.url` 是 PNG Data URL |
+| generateContent | 本地列出的两个 [Gemini 型号](https://ai.google.dev/gemini-api/docs/image-understanding) | `parts` 数组内依次为 `text` 和 `inlineData`，后者携带 `mimeType` 与裸 Base64 |
+
+四协议均已离线检查请求，尚未对真实端点做图片验收。Codex 使用 ChatGPT 后端，公开 API 的示例不能证明当前账号可用。GLM、豆包、`deepseek-v4-pro` 和 `kimi-k2.7-code` 当前不启用图片。滚动别名的能力可能变化。
+
+下文的请求上限仍约束所有非图片数据和图片的 JSON 包装。设各图片重新编码后为 n 字节，E 为所有图片的 `4 × ceil(n / 3)` 之和。请求上限为 `262144 + E` 字节，文本历史上限仍为 262144 字节。写入池为 `8 MiB + 4 × E`，给序列化缓冲的几何增长留空间。E 最大 11184816 字节。达到会话图片上限后仍可继续文字追问，其他容量和请求次数仍单独生效。图片不改变响应或工具预算。
+
 **Codex 公开文本预览。** `mu_codex_config_t` 末尾增加可选 `stream`，直接构造者需重编译并完整初始化。原 `post` 和 `stream` 二选一。后者接受同步传输和接收公开文本的函数，借用到关闭。共享 HTTP 层只对 200 响应报告增长的字节前缀。直接调用内部传输函数 `mu_http_post` 时新增最后一个可空的接收器参数。其他协议传 NULL。两条 Codex 路径共用 SSE 解析器、终态校验和原生历史提交点。
 
 只有已关联响应、助手消息、输出项与公开内容索引的 `response.output_text.delta` 可以预览。不发布原始 SSE、私有推理、加密字段、参数、HTTP 错误正文。传输回调未返回前请求正文保持不变，流式路径另用 256 KiB 事件空间与最多 64 KiB 的消息／内容索引及长度记录。预览累计最多 65536 字节，不截断字符。传输结束后不补播。只通知了部分文本、错配、超限、与最终文本不符或已预览后中断时报告预览不完整。没有增量的完整响应仍可按原规则提交。预览内容不作为历史、授权或工具输入，最终决策仅取自完整合法的终态响应。
@@ -95,7 +110,7 @@ mu_result_t rc = mu_host_run(&host_config, &model, &tools, &storage, task, &resu
 | `max_tokens`、上下文耗尽、`pause_turn`、自定义 stop、未知原因 | FAILURE；不执行部分调用，不自动续跑 |
 | 非法 JSON、重复控制字段／调用 ID、缺失关联、未知内容块或容量超限 | FAILURE；不截断或伪装完成 |
 
-识别文本、`tool_use`、带 signature 的 thinking 和 redacted-thinking 块；后两者只在私有历史中按原顺序保留完整块和值，不显示为答案或工具输入。首版不配置 thinking 模式、媒体、服务端工具或 beta 扩展。未知内容块明确失败，不因其不在公共文本中而忽略。
+识别文本、`tool_use`、带 signature 的 thinking 和 redacted-thinking 块；后两者只在私有历史中按原顺序保留完整块和值，不显示为答案或工具输入。首版不配置 thinking 模式、媒体输出、服务端工具或 beta 扩展。未知内容块明确失败，不因其不在公共文本中而忽略。
 
 后续请求将全部观察作为紧随 assistant 的一个 user 消息发送；每个 `tool_result` 关联原生 `tool_use_id`。content 中保留规范化 `status` 和 `output`，失败／拒绝同时设置 `is_error`，不把权限拒绝当成功。匹配模型请求 ID、动作 ID，并拒绝遗漏、重复、错配观察。
 
@@ -109,7 +124,7 @@ mu_result_t rc = mu_host_run(&host_config, &model, &tools, &storage, task, &resu
 - 响应必须只有一个 index=0 的完整 choice。`stop` 仅在无调用且有非空可见文本时完成，`tool_calls` 必须携带合法完整调用。`content_filter`／GLM 的 `sensitive`／显式 refusal 为拒绝；合法拒绝与调用混合时不执行。`length`、`network_error`、未知原因、非法 JSON／arguments、重复 ID、未知 message 内容均失败，无自动续写。
 - 所有待执行参数必须是合法对象 JSON，递归拒绝重复键、字符串 NUL 与超过 64 层的结构；对象最多 64 个键。该边界也用于新协议的 schema，不改已有 Codex／Anthropic 的 schema 规则。未知工具／语义非法参数仍由 Host／工具拒绝并反馈。
 - 完整 assistant message 中的 `reasoning_content` 和豆包 `encrypted_content` 原值保留在私有历史，随后连同工具结果回传；不写入公共回答、工具输入或日志。识别可选调用 `index`，但不将其或原生 ID 当成内核请求 ID。
-- `mu_chat_failure_code` 只把已提交的 Chat 失败诊断归为固定类别。传输、HTTP、生成长度、响应结构、未知消息字段、重复 ID、批量、参数、输出字节和历史序列化分开记录。编码完成的请求超过 256 KiB 时返回 `request_capacity`，恰好等于上限可以发送。其余请求构造错误仍记为 `request`。这两类都已调度，均未调用传输。旧记录中的 `request`、输入投影失败以及历史序列化失败只能定位到阶段，无法反推具体的分配或超限原因。未识别的文本返回 `unknown`。诊断不参与授权或恢复，决策失败时不发布任何部分动作。
+- `mu_chat_failure_code` 只把已提交的 Chat 失败诊断归为固定类别。传输、HTTP、生成长度、响应结构、未知消息字段、重复 ID、批量、参数、输出字节和历史序列化分开记录。扣除会话 PNG 的 Base64 数据后，编码请求超过 256 KiB 时返回 `request_capacity`，恰好等于上限可以发送。其余请求构造错误仍记为 `request`。这两类都已调度，均未调用传输。旧记录中的 `request`、输入投影失败以及历史序列化失败只能定位到阶段，无法反推具体的分配或超限原因。未识别的文本返回 `unknown`。诊断不参与授权或恢复，决策失败时不发布任何部分动作。
 - 工具结果使用 role=tool、匹配的 `tool_call_id` 和编码的 `{status, output}`。必须取得全部匹配观察后才请求下一轮；无私有执行日志或动作重放。
 
 来源：[Kimi Chat API](https://platform.moonshot.cn/docs/api/chat)、[GLM 对话补全](https://docs.bigmodel.cn/api-reference/模型-api/对话补全)、[DeepSeek Chat API](https://api-docs.deepseek.com/api/create-chat-completion)／[thinking 工具回传](https://api-docs.deepseek.com/guides/thinking_mode)、[火山方舟 Chat API](https://www.volcengine.com/docs/82379/1494384)／[工具调用](https://www.volcengine.com/docs/82379/1262342)。这些资料加上合成 fixture 支持本轮实现范围，但不是实测兼容性保证。
@@ -122,7 +137,7 @@ DeepSeek 专项：核对 [模型说明](https://api-docs.deepseek.com/quick_star
 
 [`gemini.h`](../adapters/models/gemini/gemini.h) 独立实现 `systemInstruction`、`contents/parts`、`functionDeclarations`、`functionCall/functionResponse` 和候选终止语义，不把 Gemini 塞进 Chat Completions。模型名位于固定端点路径，由 [`gemini_http.h`](../adapters/models/gemini/gemini_http.h) 校验 1..127 字节的安全裸 ID，拒绝路径／查询注入；不任意指定主机。
 
-- 使用完整非流式 JSON，`candidateCount:1`；schema 放入原生 `parametersJsonSchema`，不静默裁剪成另一种 schema 方言。工具模式与 thinking 不额外覆盖，未启用媒体、搜索、代码执行等服务端工具。
+- 使用完整非流式 JSON，`candidateCount:1`；schema 放入原生 `parametersJsonSchema`，不静默裁剪成另一种 schema 方言。工具模式与 thinking 不额外覆盖，未启用媒体输出、搜索、代码执行等服务端工具。
 - 只有一个完整候选且 `finishReason:STOP` 才交付动作或非空最终文本。`MAX_TOKENS`、`CONTINUATION`、非法函数调用、未知原因失败；不自动用 continuation token 再发请求。明确的 SAFETY／BLOCKLIST／PROHIBITED_CONTENT／SPII／RECITATION 为拒绝，不公开被阻止的正文，也不执行其中调用。
 - text 和 functionCall parts 按原顺序整体保留，包括 `thought:true` 的私有文本和附着于文本／调用的 `thoughtSignature`。私有 thought 不进入公开答案，签名不伪造或跳过；未识别的内容块明确失败。
 - functionCall 的原生 ID 若存在，必须非空、任务内唯一，并在 functionResponse 原样回传；没有 ID 时按本次调用的位置和 name 关联，不发明远端 ID，也不按工具名去重。结果按原调用顺序组成下一条 user 消息，保留状态／输出，错误或拒绝另有 error 字段。
@@ -150,7 +165,7 @@ CLI 和认证共享 `posix_output` 的单调时钟及有期限非阻塞输出，
 
 [`tests/test_http.c`](../tests/test_http.c) 在 libcurl 边界拦截调用，检查生产传输的固定服务头、TLS 配置、计数、取消、超时、精确容量、溢出和错误状态；新增五家还覆盖从 `mu_provider_open` 到真实 adapter.prepare／服务传输的装配路径，检查选定 key 的复制生命周期、模型／令牌参数及端点绑定。全部在 libcurl 边界截断，绝不访问外网。[`tests/cli.cmake`](../tests/cli.cmake) 使用合成凭证、缺失工作区与隔离的不存在缓存，仅验证无网络 CLI 路径。
 
-尚未承诺运行中切换提供方、跨提供方迁移原生历史、自动故障转移、动态插件、多模态、服务端工具、其他区域／产品认证或尚未接入的厂商。运行时根 `AGENTS.md` 由应用上下文策略加载，规则与任务统一封装为初始 USER 输入；四种原生协议都核对其完整内容与角色，以及独立应用策略未被替换。缺失规则为显式 null，JSON 任务仍作为字符串值保留；双输入上限的最坏转义与后续反馈也已测试。规则不能扩大工具权限，不由内核、通用 Host 或厂商适配器自行发现文件；来源、容量和错误规则见[设计第 9.3 节](design.md#93-根工作区规则与初始上下文)。
+尚未承诺运行中切换提供方、跨提供方迁移原生历史、自动故障转移、动态插件、其他媒体输入或输出、服务端工具、其他区域／产品认证或尚未接入的厂商。运行时根 `AGENTS.md` 由应用上下文策略加载，规则与任务统一封装为初始 USER 输入；四种原生协议都核对其完整内容与角色，以及独立应用策略未被替换。缺失规则为显式 null，JSON 任务仍作为字符串值保留；双输入上限的最坏转义与后续反馈也已测试。规则不能扩大工具权限，不由内核、通用 Host 或厂商适配器自行发现文件；来源、容量和错误规则见[设计第 9.3 节](design.md#93-根工作区规则与初始上下文)。
 
 ## 6. Linux 支持矩阵
 

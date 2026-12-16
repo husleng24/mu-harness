@@ -36,7 +36,7 @@ fixture=9 answer=10
 | `MU_ENABLE_SANITIZERS` | `OFF` | AddressSanitizer 与 UndefinedBehaviorSanitizer |
 | `MU_BUILD_AUTH` | `OFF` | Codex 认证、`mu auth` 和认证测试；需 libcurl／OpenSSL Crypto |
 | `MU_BUILD_TOOLS` | `OFF` | 本地工具及离线测试；只用已有 yyjson，不需要 libcurl／OpenSSL 或模型 |
-| `MU_BUILD_TUI` | `OFF` | 有界 VT 会话工作台；要求 Host，仅此选项引入 UI／POSIX threads；完整生产验收待补 |
+| `MU_BUILD_TUI` | `OFF` | 有界 VT 会话工作台。需要 Host、POSIX threads 和 libpng ≥ 1.6 的读写开发文件（含 zlib）。完整生产验收待补。剪贴板程序见[运行环境](workbench.md#运行环境) |
 | `MU_BUILD_MEMORY` | `OFF` | 独立会话／摘要离线模块及测试；要求 Host，使用已有 yyjson，不需要模型或网络库 |
 | `MU_BUILD_STORE` | `OFF` | 文本记录、管理 CLI 和交接。与 `MU_BUILD_TUI` 一起启用时提供[可选工作台会话管理](session-management.md)。要求 Host、系统 SQLite ≥3.37（含 JSON 函数），自动构建会话模块，不自动下载依赖 |
 | `MU_BUILD_CODEX` | `OFF` | 包含认证、Codex SSE、本地工具、`mu run`；要求 `MU_BUILD_HOST=ON` |
@@ -51,7 +51,7 @@ fixture=9 answer=10
 
 ### 双平台升级构建
 
-Linux 和 macOS 使用同一套构建选项。macOS 为实验支持，工作台使用系统 CoreFoundation，正式升级还需 Security。完整离线回归使用以下命令。需要 libcurl、OpenSSL Crypto、SQLite 和 Python 3。
+Linux 和 macOS 使用同一套构建选项。macOS 为实验支持，工作台使用系统 CoreFoundation，正式升级还需 Security。完整离线回归使用以下命令。需要 libcurl、OpenSSL Crypto、SQLite、libpng 1.6、zlib 和 Python 3。
 
 ```sh
 cmake -S . -B build-full -DCMAKE_BUILD_TYPE=Release \

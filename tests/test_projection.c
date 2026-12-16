@@ -5,12 +5,13 @@
 #include "shared/json.h"
 #include "shared/projection.h"
 #include "check.h"
+#include "png_fixture.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 typedef struct {
-    int protocol, fail;
+    int protocol, fail, image;
     enum { INITIAL, SUMMARY, APPEND_ORIGINAL, APPEND_REBUILT, EMPTY_SUFFIX, WINDOW, ADAPTIVE } mode;
     size_t posts;
     mu_codex_config_t codex;
@@ -18,6 +19,29 @@ typedef struct {
     mu_chat_config_t chat;
     mu_gemini_config_t gemini;
 } fixture_t;
+static void check_image(int protocol, yyjson_val *messages)
+{
+    yyjson_val *m = yyjson_arr_get(messages, protocol == 0 || protocol == 2 ? 1u : 0u);
+    yyjson_val *parts = yyjson_obj_get(m, protocol == 3 ? "parts" : "content");
+    yyjson_val *image = yyjson_arr_get(parts, 1), *obj;
+    CHECK(yyjson_arr_size(parts) == 2);
+    CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_arr_get_first(parts), "text"), "ORIGINAL_TASK"));
+    if (protocol == 3 || protocol == 1) {
+        obj = yyjson_obj_get(image, protocol == 3 ? "inlineData" : "source");
+        CHECK(yyjson_equals_str(yyjson_obj_get(obj, protocol == 3 ? "mimeType" : "media_type"), "image/png"));
+        CHECK(yyjson_equals_str(yyjson_obj_get(obj, "data"), encoded_png));
+        if (protocol == 1) {
+            CHECK(yyjson_equals_str(yyjson_obj_get(image, "type"), "image"));
+            CHECK(yyjson_equals_str(yyjson_obj_get(obj, "type"), "base64"));
+        }
+    } else {
+        const char *url;
+        CHECK(yyjson_equals_str(yyjson_obj_get(image, "type"), protocol == 0 ? "input_image" : "image_url"));
+        obj = yyjson_obj_get(image, "image_url");
+        url = mu_json_string(protocol == 0 ? obj : yyjson_obj_get(obj, "url"));
+        CHECK(url && !strncmp(url, "data:image/png;base64,", 22) && !strcmp(url + 22, encoded_png));
+    }
+}
 static const char next_report[] = "{\"next\":\"next-report.json\"}";
 static mu_bytes_t bytes(const char *s) { return (mu_bytes_t){(const unsigned char *)s, strlen(s)}; }
 static mu_http_result_t post(void *configuration, const char *body, const mu_cancel_t *cancel,
@@ -32,6 +56,11 @@ static mu_http_result_t post(void *configuration, const char *body, const mu_can
     CHECK(mu_json_read(&json, body, strlen(body), 262144)); root = yyjson_doc_get_root(json.doc);
     CHECK(strstr(body, "ORIGINAL_TASK") != NULL && strstr(body, "POLICY_ONLY") != NULL);
     messages = yyjson_obj_get(root, f->protocol == 0 ? "input" : f->protocol == 3 ? "contents" : "messages");
+    if (f->image) {
+        const char *found = strstr(body, encoded_png);
+        CHECK(found && !strstr(found + 1, encoded_png));
+        check_image(f->protocol, messages);
+    } else CHECK(!strstr(body, encoded_png));
     if (f->mode == SUMMARY || f->mode == EMPTY_SUFFIX || f->mode == WINDOW || f->mode == ADAPTIVE) {
         mu_json_t evidence = {0};
         size_t policy_count = f->protocol == 0 || f->protocol == 2 ? 1u : 0u;
@@ -195,12 +224,49 @@ static void invalid_steering(int protocol)
     a.discard(state);
     CHECK(!a.close(state));
 }
+static void images(int protocol)
+{
+    fixture_t f = {.protocol = protocol, .image = 1};
+    mu_record_t r[4] = {{0}};
+    mu_context_t context = {r, 1};
+    mu_model_input_t input = {.context = &context, .user_attachment = {png, sizeof(png)}};
+    mu_model_adapter_t a = model(&f);
+    void *state = NULL;
+    size_t i;
+    r[0].kind = MU_RECORD_USER; r[0].data.user = bytes("ORIGINAL_TASK");
+    group(r + 1, 1, MU_ACTION_OK, "FIRST_EVIDENCE");
+    for (i = 0; i < 4; ++i) r[i].run_id = 1;
+    CHECK(!a.open(a.configuration, &state));
+    CHECK(prepare(&a, state, &input, 1).decision.kind == MU_DECISION_ACTIONS);
+    a.discard(state);
+    input.user_attachment = bytes("not-a-png");
+    CHECK(prepare(&a, state, &input, 1).decision.kind == MU_DECISION_FAILURE && f.posts == 1);
+    a.discard(state);
+    f.image = 0; input.user_attachment = (mu_bytes_t){0};
+    CHECK(prepare(&a, state, &input, 1).decision.kind == MU_DECISION_ACTIONS);
+    a.discard(state);
+    f.image = 1; input.user_attachment = (mu_bytes_t){png, sizeof(png)};
+    CHECK(prepare(&a, state, &input, 1).decision.kind == MU_DECISION_ACTIONS);
+    CHECK(!a.commit(state) && f.posts == 3);
+    context.count = 4; f.mode = APPEND_ORIGINAL;
+    CHECK(prepare(&a, state, &input, 3).decision.kind == MU_DECISION_FAILURE && f.posts == 3);
+    a.discard(state);
+    input.user_attachment = (mu_bytes_t){0};
+    input.generation = 1;
+    CHECK(prepare(&a, state, &input, 3).decision.kind == MU_DECISION_FAILURE && f.posts == 3);
+    a.discard(state);
+    input.generation = 0;
+    CHECK(prepare(&a, state, &input, 3).decision.kind == MU_DECISION_ACTIONS && f.posts == 4);
+    a.discard(state);
+    CHECK(!a.close(state));
+}
 static void test(int protocol)
 {
     fixture_t f = {0}; mu_record_t records[10] = {{0}};
-    mu_context_t context = {records, 1}; mu_model_input_t input = {&context, 0, 1, 1, {NULL, 0}};
+    mu_context_t context = {records, 1}; mu_model_input_t input = {.context = &context, .source_revision = 1, .first_record = 1};
     mu_model_adapter_t a; mu_model_output_t out; void *state = NULL; size_t posts;
     invalid_steering(protocol);
+    images(protocol);
     f.protocol = protocol; a = model(&f); records[0].kind = MU_RECORD_USER; records[0].data.user = bytes("ORIGINAL_TASK");
     CHECK(a.open(a.configuration, &state) == 0);
     out = prepare(&a, state, &input, 1); CHECK(out.decision.kind == MU_DECISION_ACTIONS && out.decision.count == 1);
@@ -264,7 +330,7 @@ static void test(int protocol)
     {
         mu_record_t suffix[] = {records[0], records[7], records[8], records[9]};
         mu_context_t view = {suffix, 4};
-        mu_model_input_t window = {&view, 2, 10, 7, {NULL, 0}};
+        mu_model_input_t window = {.context = &view, .generation = 2, .source_revision = 10, .first_record = 7};
         unsigned char pool[32768];
         yyjson_alc allocator;
         yyjson_mut_doc *doc;

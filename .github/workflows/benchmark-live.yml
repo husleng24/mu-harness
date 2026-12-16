@@ -55,16 +55,15 @@ jobs:
           persist-credentials: false
           path: tasks
           sparse-checkout: ${{ matrix.task }}
-      - name: Build disposable mu worker without credentials
-        run: bash benchmarks/harbor/build-worker.sh
       - name: Check experimental workers without credentials
         if: needs.plan.outputs.stage != 'pilot' && needs.plan.outputs.stage != 'cohort'
         env:
           STAGE: ${{ needs.plan.outputs.stage }}
         run: bash benchmarks/live/build-pair.sh "$STAGE"
-      - name: Build Pi and minimal clients for the original comparison only
+      - name: Build mu, Pi and minimal clients for the original comparison only
         if: needs.plan.outputs.stage == 'pilot' || needs.plan.outputs.stage == 'cohort'
         run: |
+          bash benchmarks/harbor/build-worker.sh
           mkdir build/runtime build/pi
           cp benchmarks/live/client.mjs build/runtime/
           docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/build:/pkg" -w /pkg node:24-bookworm-slim sh -ec '

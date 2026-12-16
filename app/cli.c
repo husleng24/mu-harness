@@ -69,13 +69,7 @@ static mu_posix_result_t usage(void)
 #endif
 #ifdef MU_WITH_RUN
                "  mu run [--provider NAME] --model ID --workspace /directory --allow-read\n"
-               "         [--allow-search] [--allow-write] [--allow-exec] [--command-timeout-ms N (default 120000)]\n"
-               "         --requests N [--steps N] [--max-tokens N (not Codex)] [--activity]\n"
-               "         [--memory keep|window|summary|adaptive] [--memory-trigger-groups N --memory-keep-groups N]\n"
-#ifdef MU_WITH_STORE
-               "         [--store /private/directory [--handoff LATEST_RUN] | --recall DIR KEY VERSION]\n"
-#endif
-               "         [--reasoning-effort LEVEL] -- TASK\n"
+               MU_RUN_OPTIONS
                "Effort if compiled: Codex (listed models) low|medium|high|xhigh|max (not max on gpt-5.5); DeepSeek none|low|high|max.\n"
                "Write/exec flags enable per-action terminal confirmation, never automatic approval. Noninteractive actions are denied.\n"
                "--allow-read includes loading/sending workspace-root AGENTS.md at task start (up to 16384 bytes); no parent/nested discovery.\n"

@@ -94,7 +94,7 @@ typedef struct mu_task mu_task_t;
  * independently enforce this scope and obtain consent before each effect.
  * Snapshot metadata is available on success.
  * @param[in] options Non-NULL immutable selection, valid workspace and task text.
- * @param[in] config Non-NULL initialized Host policy; copied, callback state borrowed.
+ * @param[in] config Initialized Host policy with empty user_attachment. Copied, callback state borrowed.
  * @param[out] task Non-NULL empty owner slot; remains NULL on failure.
  * @param[out] error Static, content-free diagnostic, NULL on success.
  * @return Context outcome; no resources are retained on failure.
@@ -105,6 +105,8 @@ mu_context_result_t mu_task_open(const mu_task_options_t *options,
  * mu_task_open except the Host session already owns its storage binding, so
  * this task neither allocates nor borrows a history pool at open. The turn
  * supplies the task instead of options->text. Its strings are copied at open.
+ * Keep any validated PNG immutable through mu_task_run_session. The turn
+ * exclusively supplies the private payload to the Host.
  */
 mu_context_result_t mu_task_open_turn(const mu_task_options_t *options, mu_turn_input_t turn,
     const mu_host_config_t *config, mu_task_t **task, const char **error);

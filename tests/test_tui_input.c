@@ -9,7 +9,7 @@ static void split(const char *bytes, mu_tui_key_t kind, wchar_t text)
 {
     size_t n = strlen(bytes), at;
     for (at = 0; at <= n; ++at) {
-        mu_tui_decoder_t d = {{0}, 0, 0};
+        mu_tui_decoder_t d = {0};
         mu_tui_input_t e;
         CHECK(mu_tui_input_feed(&d, (const unsigned char *)bytes, at));
         if (at < n) {
@@ -24,11 +24,12 @@ static void split(const char *bytes, mu_tui_key_t kind, wchar_t text)
 }
 int main(void)
 {
-    mu_tui_decoder_t d = {{0}, 0, 0}, saved;
+    mu_tui_decoder_t d = {0}, saved;
     mu_tui_input_t e;
     unsigned char overlong[65];
     unsigned int byte;
     CHECK(setlocale(LC_ALL, "C.UTF-8") != NULL);
+    split("\033]5522;type=read:status=OK\033\\", MU_KEY_OSC, 0);
     split("\033[200~", MU_KEY_PASTE_BEGIN, 0); split("\033[201~", MU_KEY_PASTE_END, 0);
     split("\033[A", MU_KEY_UP, 0); split("\033OB", MU_KEY_DOWN, 0);
     split("\033OA", MU_KEY_UP, 0); split("\033[B", MU_KEY_DOWN, 0);

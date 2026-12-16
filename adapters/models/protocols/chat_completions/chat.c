@@ -1,11 +1,9 @@
 #include "chat.h"
-#include "shared/json.h"
+#include "models/fields.h"
 #include "models/usage.h"
-#include "shared/projection.h"
+#include "models/vision.h"
 #include <stdlib.h>
 #include <string.h>
-
-#define ID_CAP 128u
 
 /* Keep the wire protocol and all diagnostic vocabulary inside this adapter.
  * The Host copies only the public message, never a response or native ID. */
@@ -49,33 +47,12 @@ typedef struct {
     char history[2][MU_CHAT_JSON_CAP + 1u];
     mu_projection_t projection;
     size_t next_calls;
-    char ids[MU_CHAT_ACTIONS][ID_CAP], next_ids[MU_CHAT_ACTIONS][ID_CAP];
+    char ids[MU_CHAT_ACTIONS][MU_MODEL_ID_CAP], next_ids[MU_CHAT_ACTIONS][MU_MODEL_ID_CAP];
     char wire[MU_CHAT_WIRE_CAP];
     unsigned char output[MU_CHAT_OUTPUT_CAP];
     mu_action_t actions[MU_CHAT_ACTIONS];
-    size_t used;
 } chat_t;
 
-static int add(yyjson_mut_doc *d, yyjson_mut_val *obj, const char *key, yyjson_mut_val *v)
-{
-    yyjson_mut_val *k = yyjson_mut_str(d, key);
-    return k != NULL && v != NULL && yyjson_mut_obj_add(obj, k, v);
-}
-static int text(yyjson_mut_doc *d, yyjson_mut_val *obj, const char *key, const char *v)
-{ return add(d, obj, key, yyjson_mut_strcpy(d, v)); }
-static yyjson_mut_val *span(yyjson_mut_doc *d, mu_bytes_t v)
-{ return yyjson_mut_strncpy(d, v.size ? (const char *)v.data : "", v.size); }
-static int equal(yyjson_val *obj, const char *key, const char *v)
-{ return yyjson_equals_str(yyjson_obj_get(obj, key), v); }
-static const char *string(yyjson_val *obj, const char *key)
-{ return mu_json_string(yyjson_obj_get(obj, key)); }
-static int identifier(const char *v)
-{
-    size_t i;
-    if (v == NULL || !*v || strlen(v) >= ID_CAP) return 0;
-    for (i = 0; v[i]; ++i) if ((unsigned char)v[i] < 33 || (unsigned char)v[i] > 126) return 0;
-    return 1;
-}
 static int message(yyjson_mut_doc *d, yyjson_mut_val *messages, const char *role, yyjson_mut_val *content)
 {
     yyjson_mut_val *m = yyjson_mut_obj(d);
@@ -92,7 +69,7 @@ static int build_messages(chat_t *s, mu_json_writer_t *w, const mu_model_input_t
     *messages = delta.messages;
     if (delta.fresh && !message(d, *messages, "system", yyjson_mut_strcpy(d, s->config->instructions))) return 0;
     if (delta.user)
-        return message(d, *messages, "user", span(d, delta.user->data.user)) &&
+        return message(d, *messages, "user", json_span(d, delta.user->data.user)) &&
             (!delta.evidence || message(d, *messages, "user", yyjson_mut_strcpy(d, delta.evidence)));
     for (i = 0; i < delta.observations.count; ++i) {
         const mu_record_t *r = &delta.observations.records[i];
@@ -102,10 +79,10 @@ static int build_messages(chat_t *s, mu_json_writer_t *w, const mu_model_input_t
             !text(d, m, "tool_call_id", s->ids[r->data.observation.action_id - 1]) ||
             !text(d, m, "content", encoded) || !yyjson_mut_arr_append(*messages, m)) return 0;
     }
-    return !delta.steering.size || message(d, *messages, "user", span(d, delta.steering));
+    return !delta.steering.size || message(d, *messages, "user", json_span(d, delta.steering));
 }
-static const char *build_request(const chat_t *s, mu_json_writer_t *w, yyjson_mut_val *messages,
-                                 const mu_tool_spec_t *tools, size_t count, size_t *size)
+static const char *build_request(chat_t *s, mu_json_writer_t *w, yyjson_mut_val *messages,
+                                 const mu_tool_spec_t *tools, size_t count, int *capacity)
 {
     yyjson_mut_doc *d = w->doc;
     yyjson_mut_val *root = yyjson_mut_obj(d), *definitions = yyjson_mut_arr(d);
@@ -122,21 +99,14 @@ static const char *build_request(const chat_t *s, mu_json_writer_t *w, yyjson_mu
             parameters = yyjson_val_mut_copy(d, yyjson_doc_get_root(schema.doc));
         mu_json_close(&schema);
         if (tool == NULL || fn == NULL || parameters == NULL || !text(d, tool, "type", "function") ||
-            !add(d, fn, "name", span(d, tools[i].name)) || !add(d, fn, "description", span(d, tools[i].description)) ||
+            !add(d, fn, "name", json_span(d, tools[i].name)) || !add(d, fn, "description", json_span(d, tools[i].description)) ||
             !add(d, fn, "parameters", parameters) || !add(d, tool, "function", fn) || !yyjson_mut_arr_append(definitions, tool)) return NULL;
     }
     /* Omit sampling, thinking and parallel-call switches: they are not uniform
      * across these services/models. Bounded returned batches are still serial.
      */
     if (count && (!add(d, root, "tools", definitions) || !text(d, root, "tool_choice", "auto"))) return NULL;
-    return yyjson_mut_val_write_opts(root, 0, &w->allocator, size, NULL);
-}
-static int copy_output(chat_t *s, const char *v, mu_bytes_t *out)
-{
-    size_t size = strlen(v);
-    if (size > sizeof(s->output) - s->used) return 0;
-    *out = (mu_bytes_t){ s->output + s->used, size };
-    memcpy(s->output + s->used, v, size); s->used += size; return 1;
+    return mu_vision_encode(w, &s->projection, root, MU_IMAGE_CHAT, MU_CHAT_JSON_CAP, capacity);
 }
 static int unique_id(yyjson_mut_val *messages, const char *id)
 {
@@ -152,6 +122,7 @@ static int unique_id(yyjson_mut_val *messages, const char *id)
 }
 static chat_error_t parse_output(chat_t *s, mu_json_writer_t *w, yyjson_mut_val *messages, yyjson_val *root, mu_model_output_t *out)
 {
+    mu_model_buffer_t buffer = {s->output, sizeof(s->output), 0};
     yyjson_val *choices = yyjson_obj_get(root, "choices"), *choice, *m, *calls, *call, *key, *value;
     const char *visible, *refusal;
     size_t i, n, text_size;
@@ -175,16 +146,14 @@ static chat_error_t parse_output(chat_t *s, mu_json_writer_t *w, yyjson_mut_val 
             strcmp(name, "encrypted_content") != 0 && strcmp(name, "refusal") != 0) return CHAT_FIELD;
         if (!yyjson_is_null(value) && mu_json_string(value) == NULL) return CHAT_PROTOCOL;
     }
-    s->used = 0; s->next_calls = 0;
+    s->next_calls = 0;
     visible = string(m, "content"); refusal = string(m, "refusal");
     if (refusal != NULL && *refusal) refused = 1;
     if (visible != NULL) {
-        mu_bytes_t ignored;
-        const char *p;
-        if (!copy_output(s, visible, &ignored)) return CHAT_OUTPUT;
-        for (p = visible; *p; ++p) if ((unsigned char)*p > 32 && (unsigned char)*p != 127) nonblank = 1;
+        if (!copy_output(&buffer, visible, NULL)) return CHAT_OUTPUT;
+        nonblank = has_visible_text(visible);
     }
-    text_size = s->used; calls = yyjson_obj_get(m, "tool_calls");
+    text_size = buffer.used; calls = yyjson_obj_get(m, "tool_calls");
     if (calls != NULL && !yyjson_is_null(calls) && !yyjson_is_arr(calls)) return CHAT_PROTOCOL;
     yyjson_arr_foreach(calls, i, n, call) {
         yyjson_val *fn = yyjson_obj_get(call, "function");
@@ -207,7 +176,7 @@ static chat_error_t parse_output(chat_t *s, mu_json_writer_t *w, yyjson_mut_val 
         mu_json_close(&arguments);
         if (!valid) return CHAT_ARGUMENTS;
         action = &s->actions[s->next_calls]; action->id = s->next_calls + 1;
-        if (!copy_output(s, name, &action->name) || !copy_output(s, args, &action->arguments)) return CHAT_OUTPUT;
+        if (!copy_action_fields(&buffer, action, name, args)) return CHAT_OUTPUT;
         strcpy(s->next_ids[s->next_calls++], id);
     }
     if (!refused && ((equal(choice, "finish_reason", "tool_calls") && s->next_calls == 0) ||
@@ -225,7 +194,7 @@ static int open_model(void *configuration, void **state)
     mu_chat_config_t *c = configuration;
     chat_t *s;
     *state = NULL;
-    if (c == NULL || c->model == NULL || !*c->model || strlen(c->model) >= ID_CAP || c->instructions == NULL ||
+    if (c == NULL || c->model == NULL || !*c->model || strlen(c->model) >= MU_MODEL_ID_CAP || c->instructions == NULL ||
         strlen(c->instructions) > 16384 || c->max_tokens == 0 || c->post == NULL ||
         (c->reasoning_effort != NULL && !identifier(c->reasoning_effort))) return 1;
     s = calloc(1, sizeof(*s)); if (s == NULL) return 1;
@@ -238,18 +207,18 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
     yyjson_val *usage;
     mu_json_writer_t w = {0}; mu_json_t response = {0}; yyjson_mut_val *messages = NULL;
     const char *body;
-    size_t request_size, size = 0; long status = 0; mu_http_result_t io;
+    int capacity = 0;
+    size_t size = 0; long status = 0; mu_http_result_t io;
     chat_error_t error = CHAT_CANCELLED;
-    *out = (mu_model_output_t){0}; out->request_id = request->id; s->projection.prepared = 0;
+    *out = (mu_model_output_t){0}; out->request_id = request->id;
     if (cancel->requested != NULL && cancel->requested(cancel->context)) goto done;
     error = CHAT_INPUT;
-    if (!mu_json_writer_open(&w, MU_PROJECTION_WORKSPACE) || !build_messages(s, &w, input, request->id, &messages)) goto done;
+    if (!mu_vision_open(&w, &s->projection, input, MU_IMAGE_CHAT) || !build_messages(s, &w, input, request->id, &messages)) goto done;
     error = CHAT_REQUEST;
     /* The synchronous transport borrows the complete encoding from the
      * writer. Only that encoding establishes an exact byte limit failure. */
-    body = build_request(s, &w, messages, tools, tool_count, &request_size);
-    if (!body) goto done;
-    if (request_size > MU_CHAT_JSON_CAP) { error = CHAT_REQUEST_CAPACITY; goto done; }
+    body = build_request(s, &w, messages, tools, tool_count, &capacity);
+    if (!body) { if (capacity) error = CHAT_REQUEST_CAPACITY; goto done; }
     io = s->config->post(s->config->transport, body, cancel, s->wire, sizeof(s->wire), &size, &status);
     switch (io) {
     case MU_HTTP_OK: break;
@@ -289,8 +258,12 @@ static int commit(void *state)
     if (mu_projection_commit(&s->projection)) memcpy(s->ids, s->next_ids, sizeof(s->ids));
     return 0;
 }
-static void discard(void *state) { ((chat_t *)state)->projection.prepared = 0; }
-static int close_model(void *state) { free(state); return 0; }
+static void discard(void *state) { mu_projection_discard(&((chat_t *)state)->projection); }
+static int close_model(void *state)
+{
+    mu_projection_close(&((chat_t *)state)->projection);
+    free(state); return 0;
+}
 mu_model_adapter_t mu_chat_model(mu_chat_config_t *configuration)
 {
     mu_model_adapter_t a = { configuration, MU_CHAT_ACTIONS, MU_CHAT_OUTPUT_CAP, open_model, prepare, commit, discard, close_model };
