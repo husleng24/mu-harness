@@ -47,12 +47,14 @@ STUDIES = {'command': ('mu', 'mu-bash'), 'capture': ('mu-2k', 'mu-16k', 'mu-64k'
            'reading': ('mu-read-control', 'mu-read-path', 'mu-read-range', 'mu-files'),
            'parity': ('mu-read-control', 'mu-path', 'mu-files') + REFERENCE_ARMS['parity'],
            'compressor': ('mu-current', 'mu-check'),
+           'reminder': ('mu-reminder-control', 'mu-reminder'),
            'output': ('mu-output-16384', 'mu-output-32768'),
            'search': ('mu-search-off', 'mu-search-on'),
            'position': ('mu-head-2048', 'mu-head-0', 'mu-head-1024'),
            'prompt': ('mu', 'mu-short'), 'budget': ('mu-20', 'mu-40'), 'memory': ('mu-keep', 'mu-adaptive')}
-WRITE_CLIENTS = frozenset(PROGRESS_PAIR + STUDIES['path'] + STUDIES['reading'] + STUDIES['compressor'])
-MEASURED_STUDIES = ('output', 'position', 'search', 'progress', 'path', 'reading', 'parity', 'compressor')
+REMINDER = ' After this request, at most one more model request is available.'
+WRITE_CLIENTS = frozenset(PROGRESS_PAIR + STUDIES['path'] + STUDIES['reading'] + STUDIES['compressor'] + STUDIES['reminder'])
+MEASURED_STUDIES = ('output', 'position', 'search', 'progress', 'path', 'reading', 'parity', 'compressor', 'reminder')
 MEASURED_CLIENTS = {client for study in MEASURED_STUDIES for client in STUDIES[study]}
 TOOLS = {'read_file', 'edit_file', 'write_file', 'run_process', 'find_paths', 'search_text',
          'bash', 'read', 'edit', 'write'}
@@ -122,7 +124,7 @@ def worker_command(client):
         return 'mu-memory', [client]
     if client in STUDIES['search']:
         return 'mu-worker', ['--search'] if client == 'mu-search-on' else []
-    if client in ('mu', 'mu-current', 'mu-read-control') or client in STUDIES['output']:
+    if client in ('mu', 'mu-current', 'mu-read-control', 'mu-reminder-control') or client in STUDIES['output']:
         return 'mu-worker', []
     return client, []
 
@@ -130,6 +132,8 @@ def worker_command(client):
 def tasks_for(stage):
     if stage == 'compressor':
         return {'write-compressor': HOLDOUT['write-compressor']}
+    if stage == 'reminder':
+        return {'cobol-modernization': HOLDOUT['cobol-modernization']}
     return HOLDOUT if stage == 'parity' else TASKS
 
 
@@ -516,6 +520,15 @@ class Meter:
             messages = request['messages']
             event.update(observations=sum(m['role'] == 'tool' for m in messages),
                          reasoning_replays=sum(bool(m.get('reasoning_content')) for m in messages))
+            if self.client in STUDIES['reminder']:
+                # Reject a missing, repeated or misplaced reminder before sending.
+                text = messages[0].get('content')
+                expected = self.client == 'mu-reminder' and len(self.events) + 1 == 19
+                if (messages[0]['role'] != 'system' or not isinstance(text, str)
+                        or text.count(REMINDER) != int(expected) or (expected and not text.endswith(REMINDER))):
+                    self.stop = 'bad_request'
+                    return None
+                event['reminder'] = text.endswith(REMINDER)
         if self.client in STUDIES['memory']:
             event['summary'] = 'tools' not in request
         self.events.append(event)

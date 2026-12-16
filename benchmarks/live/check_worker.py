@@ -4,7 +4,9 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import time
+from contextlib import contextmanager
 
 
 def serialize(messages):
@@ -16,18 +18,24 @@ def serialize(messages):
                    + '\n' for i, m in enumerate(messages))
 
 
-def exercise(binary, messages, expected_exit=0, mode=None):
+@contextmanager
+def worker_container(binary, mode=None):
     ident = subprocess.check_output(['docker', 'create', '--network', 'none', '-i', '-w', '/tmp',
                                      'ubuntu:24.04', '/tmp/worker', '--isolated-harbor', 'fixture',
                                      *([mode] if mode else []), 'probe'], text=True).strip()
     try:
         subprocess.run(['docker', 'cp', str(binary), ident + ':/tmp/worker'], check=True)
+        yield ident
+    finally:
+        subprocess.run(['docker', 'rm', '-f', ident], check=True, stdout=subprocess.DEVNULL)
+
+
+def exercise(binary, messages, expected_exit=0, mode=None):
+    with worker_container(binary, mode) as ident:
         run = subprocess.run(['docker', 'start', '-ai', ident], input=serialize(messages), text=True, timeout=60,
                              stdout=subprocess.PIPE)
         assert run.returncode == expected_exit, (binary, run.returncode)
         return [json.loads(line) for line in run.stdout.splitlines()]
-    finally:
-        subprocess.run(['docker', 'rm', '-f', ident], check=True, stdout=subprocess.DEVNULL)
 
 
 def actions(count, argv):
@@ -361,6 +369,76 @@ def check_verification():
             print(client, 'cat 0, cmp', check['exit_code'], 'request bytes', [e['request_bytes'] for e in events])
 
 
+def reminder_dialog(worker, initial, argv):
+    """Let the actual process result decide whether the final reply edits the file."""
+    requests, replies = [], []
+    for turn in range(1, 21):
+        packet = json.loads(worker.stdout.readline())
+        requests.append(packet)
+        if turn == 1:
+            reply = batch(turn, ('write_file', dict(path='answer', content=initial, overwrite=False)))
+        elif turn < 19:
+            reply = batch(turn, ('read_file', dict(path='answer', offset=0, length=4)))
+        elif turn == 19:
+            reply = batch(turn, ('run_process', dict(argv=argv, cwd='.')))
+        else:
+            observed = json.loads(packet['messages'][-1]['content'])
+            failed = json.loads(observed['output'])['exit_code'] != 0
+            reply = (batch(turn, ('edit_file', dict(path='answer', old_text='FAIL', new_text='PASS')))
+                     if failed else dict(role='assistant', content='Check exited zero'))
+        replies.append(reply)
+        worker.stdin.write(serialize([reply]))
+        worker.stdin.flush()
+    row = json.loads(worker.stdout.readline())
+    assert worker.wait(timeout=10) == int(failed) and not worker.stdout.read()
+    assert row['dispatches'] == row['dispatch_limit'] == 20 and not row['summary_dispatches']
+    assert row['outcomes'] == ['replaced'] + ['ok'] * 17 + (['exit_nonzero', 'replaced'] if failed else ['ok']), row
+    assert row['authorized'] == row['executed'] == row['observations'] == 19 + int(failed)
+    assert row['steps'] == (41 if failed else 39) and not row['cleanup_failed']
+    assert row['session_error'] == (3 if failed else 0) and row['finish'] == (-1 if failed else 0)
+    echoed = sum(m['role'] == 'tool' for m in requests[-1]['messages'])
+    assert row['observations'] - echoed == int(failed) and not row['observation_missing']
+    return requests, replies, row
+
+
+def check_reminder():
+    """Compare every packet, then score actual file bytes after worker exit."""
+    from report import trial
+    from runner import REMINDER, STUDIES, mu_stop, tasks_for, worker_command
+    from tool_hints import HINTS
+    (task, checksum), = tasks_for('reminder').items()
+    verify = ['grep', '-qx', 'PASS', 'answer']
+    for initial, argv, expected in [('FAIL', verify, True), ('PASS', verify, True), ('FAIL', ['cat', 'answer'], False)]:
+        for client in STUDIES['reminder']:
+            name, flags = worker_command(client)
+            assert not flags
+            with worker_container('build/' + name) as ident, tempfile.TemporaryDirectory() as directory:
+                with subprocess.Popen(['timeout', '60', 'docker', 'start', '-ai', ident], text=True,
+                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE) as worker:
+                    packets, replies, row = reminder_dialog(worker, initial, argv)
+                output = Path(directory) / 'answer'
+                subprocess.run(['docker', 'cp', ident + ':/tmp/answer', str(output)], check=True)
+                assert (output.read_bytes() == b'PASS') == expected
+            assert row['nonzero'] == int(initial == 'FAIL' and argv == verify)
+            record = trial(dict(row, task=task, checksum=checksum, client=client, study='reminder',
+                                events=replay(client, packets, replies), sample=1, seconds=1, agent_ms=1000,
+                                stop=mu_stop(row), error=None, reward=int(expected)))
+            assert record['unreturned_observations'] == row['nonzero']
+            assert record['reminders'] == int(client == 'mu-reminder')
+            if name == 'mu-worker':
+                control = packets, row
+                process = packets[0]['tools'][-1]['function']
+                assert process['name'] == 'run_process'
+                assert process['parameters']['properties']['argv']['description'] == HINTS['mu-check']['run_process']['argv']
+                assert REMINDER not in json.dumps(packets)
+            else:
+                system = packets[18]['messages'][0]
+                assert system['role'] == 'system' and system['content'].endswith(REMINDER)
+                system['content'] = system['content'][:-len(REMINDER)]
+                assert (packets, row) == control
+        print('Reminder only on request 19,', initial, argv[0], 'verified', expected)
+
+
 def check_batch():
     """One extra instruction must not change atomic rejection or split calls inside the Host."""
     from runner import CHAT_MAX_ACTIONS as limit
@@ -548,6 +626,8 @@ if __name__ == '__main__':
             check_extra()
             check_argv()
         check_verification()
+    elif sys.argv[1] == 'reminder':
+        check_reminder()
     elif sys.argv[1] == 'batch':
         check_batch()
     elif sys.argv[1] == 'path':
