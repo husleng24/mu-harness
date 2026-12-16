@@ -6,7 +6,7 @@ root=$PWD
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 # Take the same local sources for every arm, including uncommitted changes.
-tar -cf - CMakeLists.txt adapters app examples include mukernel tests third_party \
+tar -cf - CMakeLists.txt cmake adapters app examples include mukernel tests third_party \
   benchmarks/harbor/{build-worker.sh,worker.c} benchmarks/live/*.patch | tar -x -C "$scratch"
 cd "$scratch"
 # Archived controls predate the argv hint. Rebuild the baseline in the
