@@ -1,14 +1,12 @@
 """Can the model use an earlier value as the path for its next file read?"""
-import argparse
 import json
-from pathlib import Path
 import re
-import tempfile
 
-from agent import execute, load_reader, replay, reply
+import file_trials
+from agent import reply
 from continuation_reader import present
 from paired import compact
-from repository import digest, prepare_files
+from repository import digest
 from workspace import evidence
 
 # Case, spelling and line position vary together. The last two pairs lack
@@ -98,58 +96,12 @@ def grade(case, trial):
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__)
-    for key in ("before", "after", "output"):
-        p.add_argument(key, type=Path)
-    p.add_argument("--parts", type=int, default=1)
-    p.add_argument("--part", type=int, default=0)
+    p = file_trials.parser(__doc__)
     p.add_argument("--three", action="store_true", help="Run the additional three-group control separately")
     p.add_argument("--task-reader", action="store_true", help="Use the optional flat-file task contract")
-    group = p.add_mutually_exclusive_group(required=True)
-    group.add_argument("--model", type=Path)
-    group.add_argument("--replay", nargs="+", type=Path)
     args = p.parse_args()
-    if not 0 <= args.part < args.parts <= len(NAMES)*2 or (args.replay and args.parts != 1):
-        p.error("Invalid shards")
     modes = ("three",) if args.three else ("before", "after", "keep")
-    if args.model:
-        model, name, template = load_reader(args.model)
-    else:
-        records = [json.loads(line) for path in args.replay for line in path.read_text().splitlines()]
-        saved = {(r["id"], r["arm"]): r for r in records}
-        if len(saved) != len(records) or set(saved) != {(c["id"], arm) for c in cases() for arm in modes}:
-            raise ValueError("Wrong trial set")
-        name, = {r["reader"] for r in records}
-    results = []
-    with args.output.open("x", encoding="utf-8") as out:
-        for case in cases():
-            if case["id"] % args.parts != args.part:
-                continue
-            for arm in modes if case["id"] % 2 else reversed(modes):
-                peer = args.before if arm == "before" else args.after
-                mode = "decision" if args.three else "keep" if arm == "keep" else "default"
-                with tempfile.TemporaryDirectory() as work:
-                    prepare_files(work, case)
-                    if args.model:
-                        row = execute(peer, work, mode, model, template, task=case["task"], capture=True,
-                                      fixed_reads=case["fixed"], requests=BUDGET, keep_groups=3 if args.three else None,
-                                      present=present if args.task_reader else None)
-                    else:
-                        command = [peer, work, mode, case["task"], str(BUDGET)]
-                        if args.three:
-                            command.append("3")
-                        prior = saved[case["id"], arm]
-                        row = replay(command, prior)
-                row.update(id=case["id"], arm=arm, reader=name, control=case["control"], metrics=grade(case, row))
-                for step in row["trace"]:
-                    original = step.pop("request")
-                    step["wire"] = digest(original.encode())
-                    if args.task_reader:
-                        step["shown"] = digest(compact(present(json.loads(original))).encode())
-                if args.replay and row != prior:
-                    raise ValueError(("Reproduction failed", arm, case["id"]))
-                results.append(row)
-                print(compact(row), file=out, flush=True)
+    results = file_trials.run(args, cases(), modes, BUDGET, grade, present=present if args.task_reader else None)
     if args.parts == 1:
         for control in (False, True):
             for arm in modes:

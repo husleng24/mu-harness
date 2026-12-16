@@ -1,13 +1,11 @@
 """Measure the next executed read while the default two groups are still raw."""
-import argparse
 import json
-from pathlib import Path
 import re
-import tempfile
 
-from agent import execute, load_reader, replay, reply
+import file_trials
+from agent import reply
 from paired import compact
-from repository import digest, prepare_files
+from repository import digest
 from workspace import evidence
 
 KEYS = ("NEXT_FILE", "ARCHIVE_INDEX", "reportSource", "badge", "NOTE_PATH", "spec_doc", "buildLog", "stage")
@@ -33,7 +31,7 @@ def cases():
                 files = {"build.ini": (text + pad*70)[:4096].encode(),
                          "build.log": ("done. " + "."*249 + "\n").encode()*16,
                          **{p: digest(p.encode())[:8].upper().encode() for p in paths}}
-                yield dict(id=i*2+j, prompt=condition, task=task, files=files, fixed=fixed, want=path)
+                yield dict(id=i*2+j, condition=condition, task=task, files=files, fixed=fixed, want=path)
 
 
 def grade(case, row):
@@ -59,56 +57,19 @@ def grade(case, row):
                 wire_bytes=sum(t["bytes"] for t in row["trace"]))
 
 
+def only_declaration_changes(inputs):
+    if len(inputs["before"]) != len(inputs["after"]):
+        raise ValueError("Unequal number of requests")
+    for before, after in zip(inputs["before"], inputs["after"]):
+        original = json.loads(before)
+        if original["tools"].pop()["name"] != "read_evidence" or compact(original) != after:
+            raise ValueError("Another variable changed")
+
+
 def main():
-    p = argparse.ArgumentParser(description=__doc__)
-    for key in ("before", "after", "output"):
-        p.add_argument(key, type=Path)
-    p.add_argument("--parts", type=int, default=1)
-    p.add_argument("--part", type=int, default=0)
-    g = p.add_mutually_exclusive_group(required=True)
-    g.add_argument("--model", type=Path)
-    g.add_argument("--replay", type=Path, nargs="+")
-    args = p.parse_args()
-    if not 0 <= args.part < args.parts <= 2*len(KEYS) or (args.replay and args.parts != 1):
-        p.error("Invalid shards")
+    args = file_trials.parser(__doc__).parse_args()
     arms = ("before", "after")
-    if args.model:
-        model, name, template = load_reader(args.model)
-    else:
-        rows = [json.loads(line) for path in args.replay for line in path.read_text().splitlines()]
-        saved = {(r["id"], r["condition"], r["arm"]): r for r in rows}
-        name, = {r["reader"] for r in rows}
-        expected = {(c["id"], c["prompt"], arm) for c in cases() for arm in arms}
-        if len(saved) != len(rows) or set(saved) != expected:
-            raise ValueError("Incomplete replay")
-    results = []
-    with args.output.open("x", encoding="utf-8") as f:
-        for case in cases():
-            if case["id"] % args.parts != args.part:
-                continue
-            inputs = {}
-            for arm in arms if case["id"] % 2 else reversed(arms):
-                peer = args.before if arm == "before" else args.after
-                with tempfile.TemporaryDirectory() as work:
-                    prepare_files(work, case)
-                    if args.model:
-                        row = execute(peer, work, "default", model, template, task=case["task"], capture=True,
-                                      fixed_reads=case["fixed"], requests=3)
-                    else:
-                        prior = saved[case["id"], case["prompt"], arm]
-                        row = replay([peer, work, "default", case["task"], "3"], prior)
-                row.update(id=case["id"], condition=case["prompt"], arm=arm, reader=name, metrics=grade(case, row))
-                inputs[arm] = [t["request"] for t in row["trace"]]
-                for step in row["trace"]:
-                    step["wire"] = digest(step.pop("request").encode())
-                if args.replay and prior != row:
-                    raise ValueError("Replay changed")
-                print(compact(row), file=f, flush=True)
-                results.append(row)
-            for before, after in zip(inputs["before"], inputs["after"]):
-                original = json.loads(before)
-                if original["tools"].pop()["name"] != "read_evidence" or compact(original) != after:
-                    raise ValueError("Another variable changed")
+    results = file_trials.run(args, cases(), arms, 3, grade, check_inputs=only_declaration_changes)
     if args.parts == 1:
         for condition in ("neutral", "permitted"):
             for arm in arms:

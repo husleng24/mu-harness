@@ -35,3 +35,4 @@ for budget in 4 5; do
     done
 done
 python3 -B "$bench/repository_ranges.py" "$out/source" "$out/before/decision_peer" "$out/after/decision_peer" "$out/ranges.jsonl"
+python3 -B "$bench/freshness.py" "$out/source" "$out/before/decision_peer" "$out/after/decision_peer" "$out/freshness.jsonl"

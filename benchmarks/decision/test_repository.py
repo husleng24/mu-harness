@@ -6,6 +6,9 @@ import tempfile
 import unittest
 
 import continuation
+import file_trials
+import follow
+import freshness
 import preprojection
 from agent import interact
 from repository import grade, prepare_files, propose, rule
@@ -178,6 +181,49 @@ class Evidence(unittest.TestCase):
         self.assertEqual(len(trial["trace"]), 5)
         self.assertEqual(trial["answer"], "UNKNOWN")
 
+    def test_reader_and_fixed_step_identity(self):
+        case = next(continuation.cases())
+        steps = [dict(text=read(r["path"]), shown="a", fixed=True) for r in case["fixed"]]
+        row = dict(id=0, arm="three", reader="test", trace=steps + [dict(text="UNKNOWN", shown="b")])
+        source = self.root / "responses.jsonl"
+        source.write_text(json.dumps(row))
+        params = ([source], [case], ["three"])
+        self.assertEqual(file_trials.recordings(*params, True)[0], "test")
+        with self.assertRaisesRegex(ValueError, "presentation"):
+            file_trials.recordings(*params, False)
+        del steps[0]["shown"]
+        source.write_text(json.dumps(row))
+        with self.assertRaisesRegex(ValueError, "presentation"):
+            file_trials.recordings(*params, True)
+        steps[0].update(shown="a", text=read("wrong-file"))
+        source.write_text(json.dumps(row))
+        with self.assertRaisesRegex(ValueError, "scripted"):
+            file_trials.recordings(*params, True)
+
+    def test_two_file_receipts(self):
+        for case in list(follow.cases())[:2]:
+            prepare_files(self.root, case)
+
+            def respond(body, turn):
+                _, view, raw = evidence(body)
+                self.assertIsNone(view)
+                if not turn:
+                    action = read(case["reads"][0]["path"])
+                else:
+                    text = json.loads(raw[-1]["output"])["content"]
+                    action = read(text.splitlines()[1].split("=")[1]) if turn == 1 else text
+                return dict(text=action, input=0), None
+
+            cmd = [PEER, self.root, "default", case["task"], str(follow.BUDGET)]
+            trial = interact(cmd, respond, True)
+            result = follow.grade(case, trial)
+            self.assertTrue(result["action"] and result["delivered"])
+            verbose = follow.grade(case, trial | {"answer": "Code " + trial["answer"]})
+            self.assertTrue(verbose["mentions"])
+            self.assertFalse(verbose["delivered"])
+            self.assertFalse(follow.grade(case, trial | {"answer": case["other"]})["mentions"])
+            self.assertFalse(follow.grade(case, trial | {"exit": 1})["delivered"])
+
     def test_no_snapshot_yet(self):
         case = next(preprojection.cases())
         for command, exact, failed in (
@@ -260,6 +306,19 @@ class Evidence(unittest.TestCase):
                 self.assertEqual(trial["exit"], 0, trial["diagnostic"])
                 self.assertEqual(trial["answer"], "UNKNOWN")
                 self.assertFalse(continuation.grade(case, trial)["delivered"])
+
+    def test_history_cannot_observe_an_external_change(self):
+        paths = ("settings.h", "noise.h", "end")
+        reads = [dict(path=p, offset=0, length=4096) for p in paths]
+        files = {p: (self.root/p).read_bytes() for p in paths}
+        case = dict(id=0, reads=reads, files=files, name="ITEM_LIMIT", need=48, value=47, expected="OVER")
+        changed = case | dict(files=files | {"settings.h": page("#define ITEM_LIMIT 52\n").encode()},
+                              value=52, expected="FIT")
+        for lookup in (False, True):
+            rows = [freshness.run(PEER, "default", case, changed, world, lookup) for world in freshness.WORLDS]
+            self.assertEqual(len({r["trace"][3]["wire"] for r in rows}), 1)
+            self.assertEqual(len({r["trace"][4]["wire"] for r in rows}), 1 if lookup else 3)
+            self.assertEqual([r["answer"] for r in rows], ["UNKNOWN"]*3 if lookup else ["OVER", "FIT", "UNKNOWN"])
 
     def test_external_change(self):
         for removed in (False, True):
