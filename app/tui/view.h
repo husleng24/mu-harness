@@ -57,6 +57,10 @@ typedef struct {
     int help; /**< Show the command reference instead of the welcome panel. */
     int activity; /**< Inspect committed operations and separate pending diagnostics after completion. */
     const char *handoff; /**< Optional exact historical observation for a separate preview. */
+    const char *sessions; /**< Optional local history panel, never authoritative UI control text. */
+    int picking_session, previewing_session; /**< Empty Enter selects, or fills the resume command. */
+    const char *saving; /**< Cached save policy/position between worker publications. */
+    int saved; /**< Current Conversation has a confirmed persistent USER. */
     const mu_tui_shell_t *shell; /**< Optional local user command history and review state. */
     int queue_panel; /**< List the pending inputs. */
     int draft; /**< The draft or recall state blocks dispatch. */

@@ -111,6 +111,7 @@ static int observed(void *context, const mu_context_t *records)
     } else {
         size_t i;
         w->view.committed = (mu_context_t){w->records, w->count};
+        w->view.committed_bytes = w->used;
         for (i = 0; i < records->count; ++i) {
             if (records->records[i].kind == MU_RECORD_DECISION)
                 end_preview(&w->view, records->records[i].request_id);
@@ -154,6 +155,20 @@ static mu_host_authorization_t authorize(void *context, const mu_request_t *requ
     mu_local_operation_t op = mu_local_request(action->name, w->options->scope);
     if (op == MU_LOCAL_READ) return MU_HOST_AUTH_ALLOW;
     if (op == MU_LOCAL_UNAVAILABLE) return MU_HOST_AUTH_DENY;
+#ifdef MU_WITH_STORE
+    /* An approval cannot resolve an earlier effect. Reject locally before
+     * prompting. The journal independently checks the actual dispatch. */
+    {
+        int blocked;
+        const char *error = mu_conversation_effects(w->session, &blocked);
+        if (error || blocked) {
+            lock(w);
+            w->view.error = error ? error : "Reconcile pending effects in /sessions before writing or executing";
+            unlock(w);
+            return error ? MU_HOST_AUTH_ERROR : MU_HOST_AUTH_DENY;
+        }
+    }
+#endif
     if (action->name.size > sizeof(w->view.approval_bytes) || action->arguments.size > sizeof(w->view.approval_bytes) - action->name.size ||
         clock_gettime(CLOCK_MONOTONIC, &deadline) != 0) return MU_HOST_AUTH_ERROR;
     if (deadline.tv_sec < 0 || (uintmax_t)deadline.tv_sec > UINTMAX_MAX - 300u) return MU_HOST_AUTH_ERROR;
@@ -309,6 +324,7 @@ mu_tui_worker_t *mu_tui_worker_start_session(mu_turn_input_t input,
         mu_context_t prefix = mu_conversation_context(session);
         if (!append(w, &prefix)) { free(w); return NULL; }
         w->view.committed = (mu_context_t){w->records, w->count};
+        w->view.committed_bytes = w->used;
     }
     /* The provider outlives a turn. Only the joined worker's successor can
      * reuse its callback address, even when request IDs restart at one. */

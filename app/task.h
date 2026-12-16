@@ -36,6 +36,16 @@ mu_task_options_t mu_task_options_defaults(void);
  * @return Nonzero on valid syntax and option combinations.
  */
 int mu_task_options_overlay(int argc, char **argv, mu_task_options_t *options);
+/** Local preview requested at workbench startup. No submission intent. */
+typedef struct {
+    int picker; /**< --resume without an ID lists saved sessions. */
+    int preview; /**< -c/--continue or --resume ID. */
+    size_t session; /**< Zero selects the last accepted USER in this workspace. */
+} mu_task_start_t;
+/** Like mu_task_options_overlay plus optional workbench history selection.
+ * Store-free builds reject selection flags. Both outputs are unchanged on
+ * failure. The initial draft is always text, even when it resembles a flag. */
+int mu_task_options_start(int argc, char **argv, mu_task_options_t *options, mu_task_start_t *start);
 /** CLI-only extensions. No interactive settings or ambient grants are consulted. */
 typedef struct {
     mu_task_options_t task; /**< Common task options; strings borrow argv or static defaults. */

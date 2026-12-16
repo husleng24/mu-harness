@@ -1,4 +1,4 @@
-#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
 #include "settings.h"
 #include "catalog.h"
 #include "shared/json.h"
@@ -36,7 +36,9 @@ static int private_file(const struct stat *s)
     return S_ISREG(s->st_mode) && s->st_uid == geteuid() &&
         (s->st_mode & 0777) == 0600 && s->st_nlink == 1;
 }
-static int directory_open(const char *path, int create, const char **error)
+typedef enum { LOOKUP, CREATE_SETTINGS, CREATE_HISTORY } directory_mode_t;
+
+static int directory_open(const char *path, directory_mode_t mode, const char **error)
 {
     char copy[MU_SETTINGS_PATH], *part;
     struct stat st;
@@ -63,14 +65,25 @@ static int directory_open(const char *path, int create, const char **error)
         int next;
         if (slash != NULL) *slash = 0;
         if (!*part || strcmp(part, ".") == 0 || strcmp(part, "..") == 0) break;
-        if (create && slash == NULL) {
+        /* A history directory must never be created in a checkout. Check
+         * the parent chain before mkdir, including a worktree's .git file.
+         * The database opener rechecks the complete path on every use. */
+        if (mode == CREATE_HISTORY) {
+            if (!fstatat(fd, ".git", &st, AT_SYMLINK_NOFOLLOW) || errno != ENOENT) {
+                *error = "Choose a private MU_CONFIG_DIR outside a Git checkout";
+                break;
+            }
+            if (fstat(fd, &st) || (st.st_uid != geteuid() && st.st_uid != 0) ||
+                ((st.st_mode & 0022) && !(st.st_mode & S_ISVTX))) break;
+        }
+        if (mode != LOOKUP && slash == NULL) {
             if (mkdirat(fd, part, 0700) == 0) {
                 if (fsync(fd) != 0) break;
             } else if (errno != EEXIST) break;
         }
         next = openat(fd, part, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
         if (next < 0) {
-            if (!create && errno == ENOENT) *error = NULL;
+            if (mode == LOOKUP && errno == ENOENT) *error = NULL;
             break;
         }
         if (close(fd) != 0) { (void)close(next); return -1; }
@@ -83,6 +96,13 @@ static int directory_open(const char *path, int create, const char **error)
     }
     if (close(fd) != 0) *error = "Cannot close settings directory";
     return -1;
+}
+const char *mu_settings_ensure_history_directory(const char *directory)
+{
+    const char *error;
+    int fd = directory_open(directory, CREATE_HISTORY, &error);
+    if (fd < 0) return error;
+    return close(fd) ? "Cannot close private directory" : NULL;
 }
 static int decode(const char *text, size_t size, mu_settings_t *out)
 {
@@ -139,7 +159,7 @@ const char *mu_settings_load(const char *path, mu_settings_t *out, int *present)
     size_t used = 0;
     int directory, fd;
     *present = 0;
-    directory = directory_open(path, 0, &error);
+    directory = directory_open(path, LOOKUP, &error);
     if (directory < 0) return error;
     fd = openat(directory, "settings.json", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) {
@@ -202,7 +222,7 @@ const char *mu_settings_save(const char *path, const mu_settings_t *s)
         s->requests < 1 || s->requests > 128 || s->steps < 1 || s->steps > 128)
         return "Select a valid model and bounded limits before saving";
     if (!encode(s, text, &size)) return "Cannot encode bounded settings";
-    directory = directory_open(path, 1, &error);
+    directory = directory_open(path, CREATE_SETTINGS, &error);
     if (directory < 0) return error;
     error = "Settings are busy or the directory lock failed";
     if (flock(directory, LOCK_EX | LOCK_NB) != 0) goto done;

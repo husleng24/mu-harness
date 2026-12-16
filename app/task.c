@@ -28,9 +28,10 @@ mu_task_options_t mu_task_options_defaults(void)
 }
 /* Only a one-shot command has a Memory policy and explicit dispatch budget.
  * The workbench overlays its own bounded, possibly saved, session limits. */
-static int parse(int argc, char **argv, mu_task_options_t *out, mu_run_options_t *run)
+static int parse(int argc, char **argv, mu_task_options_t *out, mu_run_options_t *run, mu_task_start_t *start)
 {
     mu_task_options_t o = *out;
+    mu_task_start_t local = {0};
     size_t timeout = 0, limit = run ? (size_t)-1 : 128u;
     int keep_set = 0;
     int i, model = 0, provider = 0, workspace = 0;
@@ -60,6 +61,13 @@ static int parse(int argc, char **argv, mu_task_options_t *out, mu_run_options_t
             keep_set = 1;
         }
 #ifdef MU_WITH_STORE
+        else if (start && !local.preview && !local.picker && !strcmp(argv[i], "--resume")) {
+            if (i + 1 < argc && argv[i + 1][0] != '-') {
+                if (!bounded(argv[++i], 1, SIZE_MAX, &local.session)) return 0;
+                local.preview = 1;
+            } else local.picker = 1;
+        } else if (start && !local.preview && !local.picker &&
+                   (!strcmp(argv[i], "-c") || !strcmp(argv[i], "--continue"))) local.preview = 1;
         else if (run && strcmp(argv[i], "--recall") == 0 && argc - i > 3 && !run->recall) {
             run->recall = argv[++i]; run->key = argv[++i]; run->version = argv[++i];
             if (run->recall[0] != '/' || !*run->key || !*run->version) return 0;
@@ -82,18 +90,23 @@ static int parse(int argc, char **argv, mu_task_options_t *out, mu_run_options_t
     if ((o.max_tokens != 0 && strcmp(o.provider, "codex") == 0) || (timeout != 0 && !o.scope.exec)) return 0;
     if (timeout != 0) o.command_timeout_ms = (uint64_t)timeout;
     if (run && keep_set != (run->memory.trigger_groups != 0)) return 0;
+    if (start) *start = local;
     *out = o; return 1;
+}
+int mu_task_options_start(int argc, char **argv, mu_task_options_t *out, mu_task_start_t *start)
+{
+    return parse(argc, argv, out, NULL, start);
 }
 int mu_task_options_overlay(int argc, char **argv, mu_task_options_t *out)
 {
-    return parse(argc, argv, out, NULL);
+    return parse(argc, argv, out, NULL, NULL);
 }
 int mu_task_options_parse(int argc, char **argv, mu_run_options_t *out)
 {
     mu_run_options_t run = {0};
     mu_memory_options_t *memory = &run.memory;
     run.task = mu_task_options_defaults();
-    if (!parse(argc, argv, &run.task, &run) || !run.task.workspace || run.task.workspace[0] != '/' ||
+    if (!parse(argc, argv, &run.task, &run, NULL) || !run.task.workspace || run.task.workspace[0] != '/' ||
         !run.task.allow_read || !run.task.model || !run.task.text || !run.task.requests) return 0;
     if ((run.parent && !run.directory) ||
         (run.recall && (run.directory || run.task.scope.write || run.task.scope.exec))) return 0;
@@ -144,7 +157,13 @@ int mu_task_options_parse(int argc, char **argv, mu_run_options_t *out)
 
 const char *mu_task_turn_policy(mu_turn_input_t first)
 {
-    return first.source == MU_INPUT_HANDOFF ? TURN_POLICY HANDOFF_POLICY ANSWER_POLICY : TURN_POLICY ANSWER_POLICY;
+    return first.source == MU_INPUT_HANDOFF ? TURN_POLICY HANDOFF_POLICY
+#ifdef MU_WITH_STORE
+        "In mu_session_history a null finish means unconfirmed termination. Incomplete groups are diagnostics. "
+        "An unpublished or unknown outcome may have effects. A local rejection never ran a tool. "
+        "A reviewed attempt is not proof of success. Never continue a pending batch. "
+#endif
+        ANSWER_POLICY : TURN_POLICY ANSWER_POLICY;
 }
 const char *mu_task_policy(const mu_memory_options_t *memory)
 {

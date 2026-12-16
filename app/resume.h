@@ -1,0 +1,30 @@
+#ifndef MU_RESUME_H
+#define MU_RESUME_H
+#include "context.h"
+#include "store/history.h"
+
+/** @file resume.h
+ * @brief Prepare one untrusted, bounded USER attachment from public history.
+ * No native model state, tool calls, authorization or background submission.
+ */
+typedef struct {
+    mu_history_info_t source; /**< Absolute head at selection, used to fence the next USER. */
+    size_t first, last; /**< Inclusive selected turns. Both zero for original goal only. */
+    size_t size; /**< Exact encoded bytes, excluding the trailing NUL. */
+    char json[MU_CONTEXT_ATTACHMENT_CAP + 1u]; /**< Valid only on successful selection. */
+} mu_resume_t;
+
+/** Select an inclusive, one-based range; last zero means through the latest.
+ * Both zero suggest all turns or, only on capacity, the latest turn plus the
+ * original goal. goal_only explicitly selects the original task without tools.
+ * Session zero selects the most recent accepted USER. Returned text is the
+ * exact attachment to preview. It omits previous rules and nested attachments.
+ * Caller owns the output, must discard it on error, recheck before dispatch,
+ * and bind source.ref for transactional revision checking.
+ * @return NULL on success or a static diagnostic. Serialized local I/O only.
+ */
+const char *mu_resume_select(mu_history_t *history, size_t session, size_t first, size_t last,
+                             int goal_only, mu_resume_t *out);
+/** Human-readable last confirmed stop. An interrupted turn has no finish. */
+const char *mu_resume_outcome(const mu_history_info_t *info);
+#endif

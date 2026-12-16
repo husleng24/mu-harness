@@ -108,9 +108,15 @@ static mu_posix_result_t usage(void)
 #endif
 #ifdef MU_WITH_TUI
                "  mu [tui] [--demo] [-C DIRECTORY | --workspace DIRECTORY] [--provider NAME] [--model ID]\n"
+#ifdef MU_WITH_STORE
+               "           [-c | --continue | --resume [ID]]\n"
+#endif
                "           [--allow-read] [--allow-search] [--allow-write] [--allow-exec] [--command-timeout-ms N]\n"
                "           [--requests N] [--steps N] [--max-tokens N] [--reasoning-effort LEVEL] [-- DRAFT]\n"
                "With a foreground TTY, mu opens the workbench in the current directory. Non-TTY never implies model execution.\n"
+#ifdef MU_WITH_STORE
+               "Use /sessions to opt in. -c previews the latest session locally. --resume selects one.\n"
+#endif
                "Use /model, /thinking, /permissions, /login, /status and /settings save for setup. No task is submitted on startup.\n"
                "TUI defaults: read/send on for submitted tasks (including root AGENTS.md); writes and commands ask every time.\n"
                "Use /permissions to review access, /permissions none to disable it.\n"

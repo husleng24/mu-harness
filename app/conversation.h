@@ -19,6 +19,22 @@ typedef enum {
  */
 mu_conversation_t *mu_conversation_open(const mu_task_options_t *options,
     const mu_model_adapter_t *model, const char **error);
+#ifdef MU_WITH_STORE
+#include "store/history.h"
+/** Open a new model lifetime with an explicitly selected history. A NULL
+ * revision starts a new saved session. Selection may read local metadata but
+ * only USER publication creates a turn. Borrows the exclusive history through
+ * successful close. All other ownership rules follow mu_conversation_open. */
+mu_conversation_t *mu_conversation_open_saved(const mu_task_options_t *options,
+    const mu_model_adapter_t *model, mu_history_t *history, const mu_history_ref_t *revision,
+    const char **error);
+/** Frozen save mode of an idle Conversation. NULL is not recording. */
+int mu_conversation_recording(const mu_conversation_t *session);
+/** For the worker during authorization only. Check whether a prior unresolved
+ * effect prevents requesting a new approval. A clear result grants no
+ * authority. On error return a diagnostic and leave blocked unchanged. */
+const char *mu_conversation_effects(mu_conversation_t *session, int *blocked);
+#endif
 /** Borrow the session's frozen task options through close. text is always NULL.
  * Use these options for per-turn approval, never a second mutable setup copy.
  */

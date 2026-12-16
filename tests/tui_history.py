@@ -1,0 +1,462 @@
+#!/usr/bin/env python3
+"""Private session management via the actual offline workbench and real files."""
+import sqlite3
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+sys.dont_write_bytecode = True
+from tui_pty import BINARY, Terminal
+from tui_session import composer, screen
+from tui_layout import frame
+
+
+def command(t, text, expected):
+    mark = len(t.data)
+    t.send(text.encode() + b'\r')
+    t.wait(expected.encode(), mark)
+    t.pump(0.02)
+    return screen(t.data, 45, 112)
+
+
+def run(work, home, extra=()):
+    return Terminal(work, home=home, arguments=['--demo', '-C', str(work), *extra], dimensions=(45, 112))
+
+
+def exit_tui(t):
+    t.send(b'/quit\r')
+    t.finish()
+
+
+def disabled():
+    """A build without Store has no history shortcuts or historical demo commands."""
+    with tempfile.TemporaryDirectory(prefix='mu-nostore-') as tmp:
+        work = Path(tmp)
+        help_text = subprocess.check_output([BINARY, '--help'], stderr=subprocess.STDOUT)
+        assert all(flag not in help_text for flag in (b'--resume', b'--continue', b'/sessions'))
+        for args in (['--demo', '-c'], ['--demo', '--resume', '1']):
+            t = Terminal(work, arguments=args, ready=False)
+            try:
+                t.finish(1, initialized=False)
+                assert b'Invalid TUI options' in t.data
+            finally:
+                t.close()
+        t = run(work, work)
+        try:
+            shown = command(t, '/help', '/queue add')
+            assert '/sessions' not in shown and '/resume ' not in shown, shown
+            shown = command(t, 'recall', 'COMPLETED   Run 1')
+            assert 'wait. Commands operate on the current turn.' in shown, shown
+            exit_tui(t)
+        finally:
+            t.close()
+        assert not list(work.rglob('*.sqlite3'))
+
+
+def inspect_and_reconcile(work, home):
+    t = run(work, home, ['--resume'])
+    try:
+        t.wait(b'Saved sessions')
+        shown = command(t, '', 'Resume session #1')
+        assert 'turns 1-4' in shown, shown
+        shown = command(t, '/sessions show 1 4', 'Record 4 of 14')
+        assert 'UNIQUE_ONE' in shown and 'UNIQUE_TWO' not in shown, shown
+        shown = command(t, '/sessions show 1 11', 'Record 11 of 14')
+        assert 'CURRENT_ROOT_RULES' in ''.join(shown.split()), shown
+        # A submitted plain task after browsing is an independent session.
+        shown = command(t, 'recall', 'COMPLETED   Run 1')
+        assert 'No selected historical observation' in shown, shown
+        command(t, '/status', 'Saved session #2')
+        mark = len(t.data)
+        t.send(b'write alpha EXISTING\r')
+        t.send(t.approval(2, mark) + b'\r')
+        t.wait(b'COMPLETED   Run 2', mark)
+        assert (work / 'alpha').read_text() == 'UNIQUE_ONE'
+        shown = command(t, '/status', 'Unresolved effect')
+        assert 'session #2' in shown and 'turn 2' in shown and 'request 2' in shown, shown
+        command(t, '/new', 'New empty session')
+        exit_tui(t)
+    finally:
+        t.close()
+    t = run(work, home, ['--continue'])
+    try:
+        t.wait(b'Resume session #2')
+        assert b'Unresolved effect' in t.data
+        for prefix in ('!', '!!'):
+            command(t, prefix + 'touch forbidden', 'Reconcile pending effects')
+            t.send(b'\x15')
+            assert not (work / 'forbidden').exists()
+        # An unresolved effect blocks new changes before presenting a
+        # challenge. Read-only inspection and later manual review are legal.
+        shown = command(t, 'read alpha', 'COMPLETED   Run 1')
+        assert 'UNIQUE_ONE' in shown, shown
+        mark = len(t.data)
+        shown = command(t, 'write forbidden blocked', 'Reconcile pending effects')
+        assert 'APPROVAL' not in shown and b'APPROVAL' not in t.data[mark:], shown
+        t.wait(b'REFUSED   Run 2', mark)
+        assert not (work / 'forbidden').exists()
+        command(t, '/new', 'New empty session')
+        shown = command(t, '/sessions show 3 8', 'Record 8 of 10')
+        assert 'local_denied' in shown, shown
+        command(t, '/sessions off', 'Reconcile pending effects')
+        command(t, '/sessions delete 2', 'Reconcile pending effects')
+        command(t, '/sessions review 2 1 2', 'Check session, turn and request')
+        command(t, '/sessions review 2 2 2 confirm', 'Preview the matching request')
+        command(t, '/sessions review 2 2 2', 'After checking the workspace')
+        command(t, '/sessions review 2 2 2 confirm', 'Reconciliation recorded')
+        command(t, '/sessions delete 2 confirm', 'Preview the matching session')
+        command(t, '/sessions delete 2', 'Delete session #2')
+        command(t, '/sessions delete 2 confirm', 'Session deleted')
+        command(t, '/sessions delete 3', 'Delete session #3')
+        command(t, '/sessions delete 3 confirm', 'Session deleted')
+        shown = command(t, '/sessions', 'read alpha')
+        assert '#2 ' not in shown and '#3 ' not in shown, shown
+        command(t, '/sessions off', 'Saved sessions remain local')
+        exit_tui(t)
+    finally:
+        t.close()
+
+
+def fences(work, home):
+    t = run(work, home)
+    try:
+        command(t, '/sessions enable', 'plaintext')
+        command(t, '/sessions on', 'Session saving enabled')
+        command(t, '/resume 1', 'Resume session #1')
+        # A model or budget edit invalidates the previous disclosure.
+        command(t, '/limits 3 5', 'Limits changed')
+        command(t, '/resume send recall', 'open /resume ID before sending')
+        t.send(b'\x15')
+        command(t, '/resume 1', 'Resume session #1')
+        other = run(work, home, ['-c'])
+        try:
+            command(other, '/resume send recall', 'COMPLETED   Run 1')
+            shown = command(t, '/resume send recall', 'Session changed')
+            assert 'RUNNING' not in shown and 'COMPLETED   Run' not in shown, shown
+            t.send(b'\x15')
+            command(t, '/sessions delete 1', 'Delete session #1')
+            command(other, 'read beta', 'COMPLETED   Run 2')
+            command(t, '/sessions delete 1 confirm', 'Cannot delete')
+            shown = command(other, '/status', 'Saved session #1')
+            assert '6 turns' in shown and 'In memory    7/128 records' in shown, shown
+            exit_tui(other)
+        finally:
+            other.close()
+        command(t, '/resume 1', 'Resume session #1')
+        with sqlite3.connect(next(home.rglob('sessions.sqlite3'))) as db:
+            db.execute('UPDATE sessions SET expires=1 WHERE id=1')
+        db.close()
+        shown = command(t, '/resume send recall', 'expired')
+        assert 'RUNNING' not in shown and 'UNIQUE_ONE' not in shown, shown
+        t.send(b'\x15')
+        shown = command(t, '/sessions', 'Expired')
+        assert 'read alpha' not in shown, shown
+        command(t, '/sessions delete 1', 'Delete session #1')
+        command(t, '/sessions delete 1 confirm', 'Session deleted')
+        exit_tui(t)
+    finally:
+        t.close()
+
+
+def quota(work, home):
+    t = run(work, home)
+    try:
+        for limits in ('9223372036854775808 3 1 0', '1 9223372036854775808 1 0', '1 3 1 120000000000000'):
+            command(t, '/sessions enable ' + limits, 'Invalid session quota')
+            command(t, '/sessions on', 'Review /sessions enable first')
+        command(t, '/sessions enable 1 2 2 0', 'no expiry')
+        command(t, '/sessions on', 'Session saving enabled')
+        shown = command(t, 'write unexpected NO', 'Session quota reached')
+        assert 'APPROVAL' not in shown and not (work / 'unexpected').exists(), shown
+        shown = command(t, '/status', 'Saved session #1')
+        assert '1 turn    1 record    revision' in shown, shown
+        command(t, '/new', 'New empty session')
+        command(t, 'read beta', 'Session quota reached')
+        shown = command(t, '/status', 'No confirmed saved USER')
+        assert 'In memory    1/128 records' in shown, shown
+        command(t, '/new', 'New empty session')
+        shown = command(t, '/sessions', 'write unexpected')
+        assert '#2 ' not in shown and 'interrupted' in shown, shown
+        assert '2 MiB' in shown and 'no expiry' in shown, shown
+        exit_tui(t)
+    finally:
+        t.close()
+
+
+def concurrent_opt_in(home):
+    work = home / 'concurrent'
+    work.mkdir()
+    t, other = run(work, home), run(work, home)
+    try:
+        command(t, 'user never volunteered', 'COMPLETED   Run 1')
+        command(other, '/sessions enable', 'plaintext')
+        command(other, '/sessions on', 'Session saving enabled')
+        command(other, 'first saved task', 'COMPLETED   Run 1')
+        command(t, 'follow-up before review', 'Saving changed')
+        t.send(b'\x15')
+        command(t, '/new', 'New empty session')
+        command(t, 'second\nsaved task', 'COMPLETED   Run 2')
+        shown = command(t, '/sessions', 'second saved task')
+        assert 'first saved task' in shown and 'user never volunteered' not in shown, shown
+        command(other, '/resume 2', 'Resume session #2')
+        command(other, '/resume send next from elsewhere', 'COMPLETED   Run 2')
+        shown = command(t, 'stale draft', 'Session changed')
+        assert composer(shown)[1] == ['stale draft'] and 'Run 3' not in shown, shown
+        t.send(b'\x15')
+        command(t, '/new', 'New empty session')
+        command(t, '/resume 2', 'Resume session #2')
+        command(t, '/resume send sync again', 'COMPLETED   Run 3')
+        command(other, '/new', 'New empty session')
+        command(other, '/sessions off', 'Saving is off')
+        shown = command(t, 'after switch', 'Saving changed')
+        assert composer(shown)[1] == ['after switch'] and 'Run 4' not in shown, shown
+        t.send(b'\x15')
+        command(t, '/new', 'New empty session')
+        command(t, 'now private', 'COMPLETED   Run 4')
+        shown = command(t, '/sessions', 'Saving is off')
+        assert 'now private' not in shown and '3 turns' in shown, shown
+        exit_tui(t)
+        exit_tui(other)
+    finally:
+        t.close()
+        other.close()
+
+
+def directory_rules(work, home):
+    checkout = home / 'checkout'
+    checkout.mkdir()
+    (checkout / '.git').write_text('gitdir: elsewhere')
+    for where, reason in ((work, 'outside the workspace'), (checkout, 'outside a Git checkout')):
+        t = run(work, where)
+        try:
+            command(t, '/sessions enable', 'plaintext')
+            command(t, '/sessions on', reason)
+            assert not (where / '.mu').exists()
+            command(t, 'recall', 'COMPLETED   Run 1')
+            exit_tui(t)
+        finally:
+            t.close()
+    linked = home / 'linked'
+    linked.mkdir()
+    (linked / '.mu').symlink_to(checkout, target_is_directory=True)
+    t = run(work, linked)
+    try:
+        command(t, '/sessions enable', 'plaintext')
+        command(t, '/sessions on', 'Unsafe or inaccessible')
+        assert not (checkout / 'demo-sessions').exists()
+        exit_tui(t)
+    finally:
+        t.close()
+
+
+def picker(home):
+    work = home / 'picker'
+    work.mkdir()
+    t = run(work, home)
+    try:
+        command(t, '/sessions enable', 'plaintext')
+        t.send(b'\x1b')
+        frame(t, 45, 112, lambda s: 'plaintext' not in s and 'Offline demo' in s)
+        command(t, '/sessions on', 'Review /sessions enable first')
+        command(t, '/sessions enable', 'plaintext')
+        command(t, '/sessions on', 'Session saving enabled')
+        for index in range(1, 10):
+            command(t, 'topic ' + str(index), 'COMPLETED   Run ' + str(index))
+            command(t, '/new', 'New empty session')
+        exit_tui(t)
+    finally:
+        t.close()
+    t = Terminal(work, home=home, arguments=['--demo', '--resume'], dimensions=(24, 80))
+    try:
+        shown = frame(t, 24, 80, lambda s: 'Enter preview' in s)
+        assert 'Selected #9' in shown and 'topic 9' in shown, shown
+        for key, number in [(b'\x1b[A', 2), (b'\x1b[C', 1), (b'\x1b[D', 9), (b'\x1b[B', 8)]:
+            t.send(key)
+            frame(t, 24, 80, lambda s: 'Selected #' + str(number) in s)
+        t.send(b'\r')
+        shown = frame(t, 24, 80, lambda s: 'Resume session #8' in s and 'Goal    topic 8' in s)
+        assert 'topic 9' not in shown, shown
+        t.send(b'\r')
+        frame(t, 24, 80, lambda s: composer(s)[1] == ['/resume send'])
+        t.send(b'\x1b')
+        frame(t, 24, 80, lambda s: 'Resume session' not in s and 'Offline demo' in s)
+        assert b'RUNNING' not in t.data
+        exit_tui(t)
+    finally:
+        t.close()
+
+
+def continuation_inputs(home):
+    """A new instance must not consume a pending report or queued follow-up."""
+    from tui_shell import run as shell_run
+    work = home / 'inputs'
+    work.mkdir()
+    (work / 'note').write_text('SAVED_OBSERVATION')
+    t = run(work, home)
+    try:
+        command(t, '/sessions enable', 'plaintext')
+        command(t, '/sessions on', 'Session saving enabled')
+        command(t, 'read note', 'COMPLETED   Run 1')
+        shell_run(t, '!printf "PRIVATE_%s" REPORT', b'PRIVATE_REPORT')
+        command(t, '/resume 1', 'Resume session #1')
+        shown = command(t, '/resume send recall', 'Clear the pending shell report')
+        assert composer(shown)[1] == ['/resume send recall'] and 'Run 2' not in shown, shown
+        t.send(b'\x15')
+        command(t, '/shell clear', 'Local shell history cleared')
+        t.send(b'/queue add QUEUED_ONLY\r/resume 1\r')
+        frame(t, 45, 112, lambda s: 'Resume session #1' in s and 'Q1/4 paused' in s)
+        shown = command(t, '/resume send recall', 'COMPLETED   Run 2')
+        assert 'SAVED_OBSERVATION' in shown and 'Q1/4 paused' in shown, shown
+        command(t, '/queue', 'QUEUED_ONLY')
+        assert b'RUNNING   Run 3' not in t.data
+        exit_tui(t)
+    finally:
+        t.close()
+    st = work.stat()
+    path = home / '.mu' / 'demo-sessions' / f'{st.st_dev}-{st.st_ino}' / 'sessions.sqlite3'
+    assert path.is_file()
+    with sqlite3.connect(path) as db:
+        assert db.execute('SELECT turns FROM sessions').fetchall() == [(2,)]
+        for body, in db.execute('SELECT body FROM records'):
+            assert 'PRIVATE_' not in body and 'QUEUED_ONLY' not in body
+    db.close()
+
+
+def provider_budget():
+    """The link-time production fixture asserts HTTP attempt limits and wire contents."""
+    from tui_login import prompt, returned
+    with tempfile.TemporaryDirectory(prefix='mu-history-budget-') as tmp:
+        home = Path(tmp)
+        root = home / 'project'
+        root.mkdir()
+        flags = ['--model', 'gpt-6.3-astra', '--reasoning-effort', 'high', '--requests', '1']
+        t = Terminal(root, home=home, arguments=flags, dimensions=(45, 112))
+        try:
+            prompt(t)
+            returned(t, b'Signed in to Codex')
+            command(t, '/sessions enable', 'plaintext')
+            command(t, '/sessions on', 'Session saving enabled')
+            command(t, 'check fixture', 'COMPLETED   Run 1')
+            shown = command(t, '/status', '1/1 this session')
+            assert '0 remaining' in shown and 'In 1200' in shown and 'Out 50' in shown, shown
+            command(t, '/resume 1', 'Resume session #1')
+            command(t, 'check fixture', 'Request limit reached')
+            t.send(b'\x15')
+            command(t, '/resume 1', 'Resume session #1')
+            shown = command(t, '/resume send reuse fixture', 'COMPLETED   Run 2')
+            assert 'Included selected session history' in shown, shown
+            shown = command(t, '/status', 'Saved session #1')
+            assert 'In 2400' in shown and 'Out 100' in shown and '1/1 this session' in shown, shown
+            exit_tui(t)
+        finally:
+            t.close()
+        # A persisted project can be browsed without access to any login.
+        (home / '.mu' / 'codex.json').unlink()
+        t = Terminal(root, home=home, arguments=['-c'], dimensions=(45, 112))
+        try:
+            t.wait(b'Resume session #1')
+            assert b'RUNNING' not in t.data and b'check fixture' in t.data
+            assert b'TEST-CODE' not in t.data and b'refresh+one' not in t.data
+            exit_tui(t)
+        finally:
+            t.close()
+        with sqlite3.connect(next(home.rglob('sessions.sqlite3'))) as db:
+            assert db.execute('SELECT turns FROM sessions').fetchall() == [(2,)]
+            assert db.execute("SELECT count(*) FROM attempts WHERE kind='model'").fetchone() == (2,)
+            for body, in db.execute('SELECT body FROM records'):
+                assert all(value not in body for value in ('TEST-CODE', 'refresh+one', 'e30.ey'))
+        db.close()
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix='mu-history-') as tmp:
+        work, home = Path(tmp) / "work", Path(tmp) / "home"
+        work.mkdir()
+        home.mkdir()
+        (work / 'alpha').write_text('UNIQUE_ONE')
+        (work / 'beta').write_text('UNIQUE_TWO')
+        for args in (['--resume', '0'], ['--resume', 'bogus'], ['-c', '--continue'], ['--resume', '1', '-c']):
+            bad = Terminal(work, home=home, extra=args, ready=False)
+            try:
+                bad.finish(1, initialized=False)
+                assert b'READY' not in bad.data and not (home / '.mu').exists()
+            finally:
+                bad.close()
+        t = run(work, home)
+        try:
+            command(t, '/sessions', 'Saving is off')
+            assert not (home / '.mu').exists()
+            command(t, '/sessions enable', 'plaintext')
+            assert not (home / '.mu').exists()
+            command(t, '/sessions on', 'Session saving enabled')
+            command(t, 'read alpha', 'COMPLETED   Run 1')
+            command(t, 'read beta', 'COMPLETED   Run 2')
+            shown = command(t, '/status', 'Saved session #1')
+            assert '2 turns' in shown and '10 records' in shown, shown
+            exit_tui(t)
+        finally:
+            t.close()
+        t = run(work, home)
+        try:
+            shown = command(t, '/sessions', 'read alpha')
+            assert '2 turns' in shown and 'UNIQUE_ONE' not in shown, shown
+            assert 'Enter preview' in shown and 'Enter send' not in shown, shown
+            assert '64 MiB' in shown and '30 days' in shown, shown
+            assert 'RUNNING' not in shown
+            exit_tui(t)
+        finally:
+            t.close()
+        (work / 'beta').write_text('DIFFERENT_NOW')
+        (work / 'AGENTS.md').write_text('CURRENT_ROOT_RULES')
+        t = run(work, home, ['-c'])
+        try:
+            t.wait(b'Resume session #1')
+            shown = frame(t, 45, 112, lambda s: 'UNIQUE_TWO' in s)
+            assert 'turns 1-2' in shown and 'UNIQUE_TWO' in shown, shown
+            assert 'Goal    read alpha' in shown and 'read_file    ok' in shown, shown
+            assert 'no HTTP' in shown and 'Enter send' not in shown, shown
+            assert 'RUNNING' not in shown and 'DIFFERENT_NOW' not in shown, shown
+            shown = command(t, '/resume send recall', 'COMPLETED   Run 1')
+            assert 'UNIQUE_TWO' in shown and 'DIFFERENT_NOW' not in shown, shown
+            assert 'Included selected session history' in shown, shown
+            shown = command(t, '/status', 'Saved session #1')
+            assert '3 turns' in shown and '12 records' in shown, shown
+            exit_tui(t)
+        finally:
+            t.close()
+        t = run(work, home, ['--resume', '1'])
+        try:
+            t.wait(b'Resume session #1')
+            shown = frame(t, 45, 112, lambda s: 'mu_session_history' in s)
+            assert 'turns 1-3' in shown and 'CURRENT_ROOT_RULES' not in shown, shown
+            assert shown.count('mu_session_history') == 1, shown
+            shown = command(t, '/resume 1 1 1', 'turns 1-1')
+            assert 'UNIQUE_ONE' in shown and 'UNIQUE_TWO' not in shown, shown
+            shown = command(t, '/resume send recall', 'COMPLETED   Run 1')
+            assert 'UNIQUE_ONE' in shown and 'UNIQUE_TWO' not in shown, shown
+            shown = command(t, '/status', 'Saved session #1')
+            assert '4 turns' in shown and '14 records' in shown, shown
+            exit_tui(t)
+        finally:
+            t.close()
+        inspect_and_reconcile(work, home)
+        fences(work, home)
+        assert len(list(home.rglob('sessions.sqlite3'))) == 1
+        assert not list(work.rglob('*.sqlite3'))
+        different = home / 'another-workspace'
+        different.mkdir()
+        quota(different, home)
+        concurrent_opt_in(home)
+        picker(home)
+        continuation_inputs(home)
+        directory_rules(work, home)
+    print('tui_history: opt-in, durable turns and local browsing passed')
+
+
+if __name__ == '__main__':
+    if '--disabled' in sys.argv:
+        disabled()
+    elif '--provider' in sys.argv:
+        provider_budget()
+    else:
+        main()

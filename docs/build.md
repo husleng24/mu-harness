@@ -38,7 +38,7 @@ fixture=9 answer=10
 | `MU_BUILD_TOOLS` | `OFF` | 本地工具及离线测试；只用已有 yyjson，不需要 libcurl／OpenSSL 或模型 |
 | `MU_BUILD_TUI` | `OFF` | 有界 VT 会话工作台；要求 Host，仅此选项引入 UI／POSIX threads；完整生产验收待补 |
 | `MU_BUILD_MEMORY` | `OFF` | 独立会话／摘要离线模块及测试；要求 Host，使用已有 yyjson，不需要模型或网络库 |
-| `MU_BUILD_STORE` | `OFF` | 文本记录、管理 CLI 和交接；要求 Host、系统 SQLite ≥3.37（含 JSON 函数），自动构建会话模块，不自动下载依赖 |
+| `MU_BUILD_STORE` | `OFF` | 文本记录、管理 CLI 和交接。与 `MU_BUILD_TUI` 一起启用时提供[可选工作台会话管理](session-management.md)。要求 Host、系统 SQLite ≥3.37（含 JSON 函数），自动构建会话模块，不自动下载依赖 |
 | `MU_BUILD_CODEX` | `OFF` | 包含认证、Codex SSE、本地工具、`mu run`；要求 `MU_BUILD_HOST=ON` |
 | `MU_BUILD_ANTHROPIC` | `OFF` | Anthropic Messages、同一 CLI／工具；要求 Host，不包含 Codex 认证 |
 | `MU_BUILD_KIMI` | `OFF` | Moonshot 中国站 Chat Completions；要求 Host |
@@ -76,7 +76,7 @@ ctest --test-dir build-full --output-on-failure
 
 - [`include/mu.h`](../include/mu.h)：独立内核，不分配堆、不执行 I/O、不调用适配器。调用者提供字节 arena；无需额外对齐，大小通过 `mu_storage_size` 查询。
 - [`include/mu_adapter.h`](../include/mu_adapter.h)：同步模型／工具契约。模型私有状态通过不透明句柄管理，提供方协议不进入 Host。
-- [`include/mu_host.h`](../include/mu_host.h)：应用提供 kernel arena、记录数组和字节池，装配适配器与授权策略，然后调用 `mu_host_run`。完整示例见 [`examples/minimal.c`](../examples/minimal.c)。跨回合保留原生实例使用 `mu_host_session_*`；单任务内按模型边界选择上下文使用 [`mu_session_run`](../include/mu_session.h)。两者共用 Host，不可把单任务日志直接挂到多轮会话。
+- [`include/mu_host.h`](../include/mu_host.h)：应用提供 kernel arena、记录数组和字节池，装配适配器与授权策略，然后调用 `mu_host_run`。完整示例见 [`examples/minimal.c`](../examples/minimal.c)。跨回合保留原生实例使用 `mu_host_session_*`；单任务内按模型边界选择上下文使用 [`mu_session_run`](../include/mu_session.h)。两者共用 Host。跨回合写日志可在初始化时用 `mu_host_session_init_logged` 绑定 `mu_turn_journal_t`，单任务 `config.journal` 仍单独使用。`mu_host_session_t` 布局有变化，嵌入方需要重新编译。
 
 配置没有隐藏默认预算。`max_steps` 是领取的模型／动作请求次数，`max_actions` 是单批动作数，`action_bytes` 是该批名称与参数的总字节数。Host 的记录容量以条目计、数据池以字节计；适配器声明每次输出的上界，Host 在外部执行前预留。示例的 3 步、1 个动作以及固定数组容量只服务于该离线 fixture，不是生产推荐值。
 

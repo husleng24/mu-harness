@@ -2054,3 +2054,26 @@ python3 -B benchmarks/live/tool_hints.py "$client" < adapters/tools/local_tools.
 在七服务、Store、TUI 组合下执行 `cmake --build` 和 `ctest --output-on-failure`。macOS arm64 的普通、Release、ASan/UBSan 三组各通过 36/36。默认、仅内核、仅 TUI、仅认证、仅 DeepSeek、仅 Store 分别通过 4/4、1/1、15/15、3/3、13/13、15/15。Debian 12 arm64 的普通和 ASan/UBSan 两组各通过 58/58。缺少服务、无效公钥、公开测试公钥、Mac 单架构、缺少团队标识和 Linux ARM 发行配置均被拒绝。
 
 测试 CLI 使用隔离传输和测试身份。macOS 离线替换允许本机单架构文件，Linux arm64 离线替换允许本机 ELF。两种例外仅存在于测试目标。Darwin 和 Linux 的测试项因平台接口和故障注入机制而异。首次 Linux 并发回归曾有一项 `tui_steer` 在模拟凭证过期时失败，单独复测及后续完整串行回归通过，未放宽断言。正式渠道尚未启用，未上传产物，未使用模型账号。
+
+## 57. 2026-12-16 工作台会话管理
+
+从 `a1d2a60` 在独立工作树实施 S1 至 S3。完成标准是退出后能在同一工作区选择历史并根据先前的真实观察继续任务。查看、切换、过期、核对和异常重开产生的历史工具重放数必须为零。命令、保留和错误语义见[会话管理](session-management.md)，职责边界见[设计第 9.8 节](design.md#98-memory-扩展边界)。
+
+| 阶段 | 实现与验收 |
+| --- | --- |
+| S1 多轮日志 | [Host 测试](../tests/test_host.c)和[真实 SQLite 测试](../tests/test_history.c)覆盖重复请求号、STEERING、九类错配、并发旧写者、集合身份与旧库独立性。八个进程中断点前后用外部计数核对执行次数。SQLite VFS 注入短写、空间不足和同步失败，Linux 另测关闭失败。 |
+| S2 工作区管理 | [终端测试](../tests/tui_history.py)覆盖两步授权、无授权不建库、私有路径、跨页选择、过期、删除、两个终端切换保存策略和修订竞争。未决影响期间能读，写入在新审批之前被拒绝，用户 Shell 的两个入口都被阻止。 |
+| S3 公开历史接续 | [范围测试](../tests/test_resume.c)核对 98,304 字节和超出一字节的边界、原目标、完整回合选择、三动作中断与磁盘容量。[四种原生协议](../tests/test_models.c)通过本地假传输验证新 USER、当前根规则、无旧私有字段、无原生工具重放。PTY 连续两次重启，缩小证据范围会改变演示模型的答案。Linux 另用假传输核对额度耗尽、显式切换与累计用量。 |
+
+按[完整组合构建](build.md#双平台升级构建)配置七个服务、TUI 和 Store，执行 `cmake --build` 与 `ctest --output-on-failure`。ASan/UBSan 使用 `-DMU_ENABLE_SANITIZERS=ON`。测试期间使用临时目录、离线模型和本地协议夹具。没有访问真实模型、签发安装包或验证物理掉电。S4 跨回合压缩和 S5 分支、导出、树形历史待单独设计验收。
+
+### 57.1 验证结果
+
+| 环境 | 范围与结果 |
+| --- | --- |
+| macOS arm64，Apple Clang | 七服务 Debug、Release、ASan/UBSan 和 universal2 的原生运行各 39/39。默认 4/4，仅 Store 16/16，TUI 与 Store 离线组合 27/27，七服务 TUI 关闭 Store 26/26。单独使用 Gemini 加工作台 33/33，Codex 加 Store 关闭 TUI 24/24。 |
+| macOS x86_64，Rosetta | 七服务 Release 39/39。测试替身的 `fstatat` 声明改用 SDK 的 inode 符号规则，保留原竞态断言。 |
+| Debian 12 arm64 虚拟机，GCC 12 | 七服务 Release 和 ASan/UBSan 各 62/62。补充关闭 Store 的演示行为和待发输入用例后，复跑 Release 62/62、ASan/UBSan 相关用例 13/13。七服务 TUI 关闭 Store 44/44，仅 Store 17/17，默认 4/4。 |
+| Linux x86_64，GCC 12 交叉构建、QEMU 用户态 | 七服务 Release 的 15 项核心用例全部通过，另通过 `tui_history` 与 `tui_history_budget` 两条 PTY 流程。未在原生 x86_64 Linux 主机上跑完整套件。 |
+
+将 universal2 安装到临时前缀，两种架构的 `--help` 输出一致。在 80×24 终端复核文档示例，三回合共两次读取，接续所在回合的工具尝试为零。独立核查待发送 Shell 报告和暂停待办都未写入记录。Clang 静态分析覆盖本次改动的 14 个生产 C 文件，未报告诊断。

@@ -61,6 +61,25 @@ typedef struct {
                 unsigned char *bytes, size_t capacity);
 } mu_host_journal_t;
 
+/** Write-only journal for an entire interactive Host lifetime. The stream is
+ * zero, first counts records across Runs in this instance, and each accepted
+ * USER starts a new turn. Request IDs repeat. A new instance starts at zero
+ * records even when the destination already contains persistent history.
+ */
+typedef struct {
+    void *context; /**< Borrowed until successful session close. */
+    /** Synchronous, serialized, same durability and non-reentry rules as
+     * mu_host_journal_t. No callback arguments may be retained.
+     * @param[in,out] context Bound application state.
+     * @param[in] run_id Instance-local Run ordinal, also on every record.
+     * @param[in] entry ATTEMPT, OBSERVED or PUBLISHED. USER, STEERING and
+     * local rejections go directly to PUBLISHED.
+     * @return Zero after durable acceptance. Failure freezes this instance
+     * without replay or rollback of locally published records.
+     */
+    int (*write)(void *context, size_t run_id, const mu_journal_entry_t *entry);
+} mu_turn_journal_t;
+
 /** Per-run limits and policy, kept unchanged until Host termination and required
  * cleanup. Policy state and cancellation flags are caller-owned, not kernel state.
  */
@@ -227,6 +246,7 @@ typedef struct {
     size_t private_run; /**< Monotonic context-local Run identity. */
     int private_initialized; /**< Owner lifecycle, maintained only by Host. */
     int private_ready; /**< Whether a new Run may be admitted. */
+    mu_turn_journal_t private_log; /**< Optional journal bound for all Runs. */
 } mu_host_session_t;
 /** Bind an empty zero-initialized owner to caller storage and a model descriptor.
  * Does not open adapters or write storage; descriptor/storage validity is checked
@@ -240,6 +260,14 @@ typedef struct {
  */
 mu_result_t mu_host_session_init(mu_host_session_t *session, const mu_model_adapter_t *model,
                                  const mu_host_storage_t *storage);
+/** As mu_host_session_init, additionally copying a required multi-turn writer.
+ * A missing descriptor or write callback returns MU_INVALID_ARGUMENT without
+ * binding the owner. No I/O until a Run. The application records its terminal
+ * diagnostic after cleanup. This does not enable single-task journals,
+ * prefix reclamation, or mutation of a frozen instance.
+ */
+mu_result_t mu_host_session_init_logged(mu_host_session_t *session, const mu_model_adapter_t *model,
+    const mu_host_storage_t *storage, const mu_turn_journal_t *journal);
 /** Run a new USER through the same execution path as mu_host_run, with a fresh
  * kernel/tool instance and cumulative history. Model open occurs only on the
  * first Run and model close belongs to session_close. Record run_id starts at 1.

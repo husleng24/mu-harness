@@ -6,10 +6,13 @@ struct mu_conversation {
     mu_host_storage_t storage;
     mu_host_session_t host;
     mu_task_t *retained;
+#ifdef MU_WITH_STORE
+    mu_history_t *history;
+#endif
     int failed;
 };
-mu_conversation_t *mu_conversation_open(const mu_task_options_t *options,
-    const mu_model_adapter_t *model, const char **error)
+static mu_conversation_t *open_conversation(const mu_task_options_t *options,
+    const mu_model_adapter_t *model, const mu_turn_journal_t *journal, const char **error)
 {
     mu_conversation_t *s;
     mu_host_config_t config = mu_task_host_config(options->steps);
@@ -19,11 +22,43 @@ mu_conversation_t *mu_conversation_open(const mu_task_options_t *options,
     if (s == NULL) return NULL;
     s->options = *options; s->options.text = NULL;
     if (!mu_task_storage_init(&s->storage, &config.kernel) ||
-        mu_host_session_init(&s->host, model, &s->storage) != MU_OK) {
+        (journal ? mu_host_session_init_logged(&s->host, model, &s->storage, journal)
+                 : mu_host_session_init(&s->host, model, &s->storage)) != MU_OK) {
         (void)mu_conversation_close(s); return NULL;
     }
     *error = NULL; return s;
 }
+mu_conversation_t *mu_conversation_open(const mu_task_options_t *options,
+    const mu_model_adapter_t *model, const char **error)
+{
+    return open_conversation(options, model, NULL, error);
+}
+#ifdef MU_WITH_STORE
+mu_conversation_t *mu_conversation_open_saved(const mu_task_options_t *options,
+    const mu_model_adapter_t *model, mu_history_t *history, const mu_history_ref_t *revision,
+    const char **error)
+{
+    mu_turn_journal_t journal;
+    mu_conversation_t *s;
+    *error = mu_history_bind(history, revision, options->model ? options->provider : "offline",
+        options->model ? options->model : "demo", mu_local_is_reader, &journal);
+    if (*error) return NULL;
+    s = open_conversation(options, model, &journal, error);
+    if (s) s->history = history;
+    return s;
+}
+int mu_conversation_recording(const mu_conversation_t *s)
+{
+    return s && s->history;
+}
+const char *mu_conversation_effects(mu_conversation_t *s, int *blocked)
+{
+    mu_history_pending_t pending = {0};
+    const char *error = s->history ? mu_history_pending(s->history, &pending) : NULL;
+    if (!error) *blocked = pending.ref.session != 0;
+    return error;
+}
+#endif
 const mu_task_options_t *mu_conversation_options(const mu_conversation_t *s) { return &s->options; }
 mu_conversation_result_t mu_conversation_run(mu_conversation_t *s, mu_turn_input_t input,
     const mu_host_config_t *config, mu_host_result_t *result, const char **error)
@@ -42,15 +77,24 @@ mu_conversation_result_t mu_conversation_run(mu_conversation_t *s, mu_turn_input
         return opened == MU_CONTEXT_CANCELLED ? MU_CONVERSATION_CANCELLED : MU_CONVERSATION_ERROR;
     }
     rc = mu_task_run_session(task, &s->host, result);
+    *error = NULL;
     if (mu_task_close(task) != 0) {
         s->retained = task; s->failed = 1;
         *error = "Session task cleanup incomplete; owner retained";
-        return rc == MU_OK ? MU_CONVERSATION_RESULT : MU_CONVERSATION_ERROR;
     }
     if (rc != MU_OK) {
         s->failed = 1; *error = "Session Host API failed"; return MU_CONVERSATION_ERROR;
     }
-    *error = NULL; return MU_CONVERSATION_RESULT;
+#ifdef MU_WITH_STORE
+    if (s->history) {
+        const char *diagnostic = mu_history_finish(s->history, result);
+        if (diagnostic) {
+            s->failed = 1;
+            if (!*error) *error = diagnostic;
+        }
+    }
+#endif
+    return MU_CONVERSATION_RESULT;
 }
 int mu_conversation_ready(const mu_conversation_t *s)
 {

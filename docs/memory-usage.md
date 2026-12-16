@@ -4,7 +4,7 @@
 
 `mu run` 默认只保留当前任务的易失历史。必须显式指定 `--requests`，主任务与摘要共享这份额度，不继承工作台的限额。以下命令从仓库根目录执行，模型和权限配置见[命令行指南](cli.md)。
 
-TUI 只追加本次会话的历史，不接受 `--memory`、`--store`、`--handoff` 或 `--recall`，即使编译了 SQLite 也不会自动保存对话。
+TUI 默认保留内存历史，拒绝单任务参数 `--memory`、`--store`、`--handoff` 和 `--recall`。同时编译 TUI 和 Store 后，可通过 `/sessions` 单独启用[工作台会话记录与接续](session-management.md)。两种数据库各自独立。
 
 ## 任务内记忆策略
 

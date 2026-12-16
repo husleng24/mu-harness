@@ -30,6 +30,10 @@ static int commands(mu_tui_page_t *p)
         "/model    /thinking    /permissions    /login    /status    /settings save\n"
         "/limits REQUESTS STEPS    /new  reset session    /quit  exit\n"
         "/tools compact | full | raw    /activity  inspect operations    /clear  hide transcript only\n"
+#ifdef MU_WITH_STORE
+        "/sessions    Browse local sessions    /sessions enable    Review saving and retention\n"
+        "/resume [ID]    Preview saved turns    /resume send TASK    Continue with this history\n"
+#endif
         "!cmd  share output next task    !!cmd  local only    /shell [NUMBER]    /shell clear\n"
         "/handoff TURN REQUEST    Preview one result before /new    /handoff clear\n") &&
         heading(p, "Follow-ups") && literal(p,
@@ -53,12 +57,20 @@ static int welcome(mu_tui_page_t *p, const mu_tui_view_t *v)
     const mu_tui_setup_t *s = v->setup;
     char config[16384];
     if (!mu_tui_setup_describe(s, config, sizeof(config)) || !block(p, MU_VIEW_TITLE, 1) || !literal(p, config)) return 0;
+    if (v->saving && *v->saving && (s->panel == MU_TUI_STATUS_PANEL || !s->panel) &&
+        (!literal(p, v->saving) || !literal(p, "\n"))) return 0;
+    if (s->panel == MU_TUI_STATUS_PANEL && v->snapshot->committed.count) {
+        int n = snprintf(config, sizeof(config), "In memory    %zu/%u records    %zu/%u bytes\n",
+            v->snapshot->committed.count, MU_TASK_RECORDS, v->snapshot->committed_bytes, MU_TASK_BYTES);
+        if (n < 0 || (size_t)n >= sizeof(config) || !literal(p, config)) return 0;
+    }
     if (s->panel == MU_TUI_STATUS_PANEL && p->usage[0]) {
         if (v->active && !v->snapshot->done) {
             if (!literal(p, "HTTP attempts: pending until the Run stops\n")) return 0;
         } else if (v->snapshot->done) {
-            int n = snprintf(config, sizeof(config), "HTTP attempts: %zu/%zu this session\n",
-                             v->attempts, s->options.requests);
+            int n = snprintf(config, sizeof(config), "HTTP attempts: %zu/%zu this session    %zu remaining\n",
+                v->attempts, s->options.requests,
+                v->attempts < s->options.requests ? s->options.requests - v->attempts : 0);
             if (n < 0 || (size_t)n >= sizeof(config) || !literal(p, config)) return 0;
         }
         return heading(p, "Tokens") && literal(p, p->usage) && literal(p,
@@ -94,8 +106,12 @@ static int user(mu_tui_page_t *p, const mu_record_t *record)
     task = yyjson_obj_get(yyjson_doc_get_root(envelope.doc), "task");
     ok = yyjson_is_str(task) && block(p, MU_VIEW_USER, 1) && literal(p, label) &&
         add(p, (mu_bytes_t){(const unsigned char *)yyjson_get_str(task), yyjson_get_len(task)}) && literal(p, "\n");
-    if (ok && yyjson_obj_get(yyjson_doc_get_root(envelope.doc), "handoff"))
-        ok = literal(p, "Included one unverified historical observation\n");
+    if (ok && yyjson_obj_get(yyjson_doc_get_root(envelope.doc), "handoff")) {
+        yyjson_val *item = yyjson_arr_get_first(yyjson_obj_get(yyjson_doc_get_root(envelope.doc), "handoff"));
+        ok = literal(p, yyjson_equals_str(yyjson_obj_get(item, "kind"), "mu_session_history") ?
+            "Included selected session history as unverified evidence\n" :
+            "Included one unverified historical observation\n");
+    }
     if (ok && yyjson_obj_get(yyjson_doc_get_root(envelope.doc), "user_shell"))
         ok = literal(p, "Included one user shell report without the command\n");
     mu_json_close(&envelope); return ok;
@@ -198,6 +214,8 @@ static int transcript(mu_tui_page_t *p, const mu_tui_view_t *v)
     const mu_tui_snapshot_t *s = v->snapshot;
     size_t i;
     if (v->shell && v->shell->visible && !s->waiting) return shell_page(p, v);
+    if (v->sessions && !s->waiting)
+        return heading(p, "Sessions    Local only") && block(p, MU_VIEW_PLAIN, 1) && literal(p, v->sessions);
     if (v->handoff && !s->waiting) {
         char config[16384];
         return heading(p, "Selected observation   Preview only") &&
@@ -379,8 +397,9 @@ static int chrome(mu_tui_page_t *p, const mu_tui_view_t *v)
                 s->result.has_finish ? finish_name(s->result.finish) : "CANCELLED before execution", v->run);
         }
         if (!s->continuable || v->exhausted) {
-            p->footer = "/new start over    PgUp/PgDn review    Ctrl-D exit";
-            p->short_hint = "/new start over    Ctrl-D exit";
+            p->footer = v->saved ? "/resume review history    /new start over    PgUp/PgDn review    Ctrl-D exit" :
+                "/new start over    PgUp/PgDn review    Ctrl-D exit";
+            p->short_hint = v->saved ? "/resume history   /new start over" : "/new start over    Ctrl-D exit";
         } else if (armed) {
             p->footer = "Empty input sends next    Esc pause    /queue review";
             p->short_hint = "Empty input sends next    Esc pause";
@@ -406,6 +425,17 @@ static int chrome(mu_tui_page_t *p, const mu_tui_view_t *v)
         rc = snprintf(p->status, sizeof(p->status), "READY   %s", setup ? "Setup required" : v->setup->demo ? "Offline" : "Credentials checked on submit");
     }
     if (rc < 0 || (size_t)rc >= sizeof(p->status)) return 0;
+    if (v->sessions && !v->draft && !s->waiting) {
+        p->placeholder = "Type a local command or Esc to return";
+        p->footer = p->short_hint = "PgUp/PgDn scroll    Esc return";
+        if (v->picking_session) {
+            p->footer = "Up/Down select    Left/Right page    Enter preview    Esc return";
+            p->short_hint = "Up/Down   Enter preview   Esc return";
+        } else if (v->previewing_session) {
+            p->footer = "Enter fill /resume send    PgUp/PgDn inspect history    Esc return";
+            p->short_hint = "Enter fill /resume send   Esc return";
+        }
+    }
     p->menu = p->state == MU_VIEW_REVIEW ? (mu_tui_menu_t){0} : v->menu;
     if (p->menu.kind == MU_MENU_MODELS || p->menu.kind == MU_MENU_LEVELS) {
         int models = p->menu.kind == MU_MENU_MODELS;

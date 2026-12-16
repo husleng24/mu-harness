@@ -9,6 +9,11 @@
 #include "shared/json.h"
 #include "check.h"
 #include "context.h"
+#ifdef MU_WITH_STORE
+#include "conversation.h"
+#include "resume.h"
+#include <sys/stat.h>
+#endif
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -39,7 +44,7 @@ typedef struct {
     long status;
     mu_http_result_t io;
     const char *wire, *schema, *effort, *task, *expected_output;
-    int session, steering;
+    int session, steering, resume;
     char *previous_body;
     mu_codex_config_t codex;
     mu_anthropic_config_t claude;
@@ -87,6 +92,40 @@ static int observation(fixture_t *f, yyjson_val *item, const char *key, const ch
     mu_json_close(&inner); mu_json_close(&outer); ++f->outputs;
     return number;
 }
+static int resume_evidence(fixture_t *f, yyjson_val *messages, const char *wire)
+{
+    mu_json_t envelope = {0}, report = {0};
+    yyjson_val *user = yyjson_arr_get_last(messages), *root, *item, *records;
+    const char *text, *content;
+    int number;
+    CHECK(!f->posts && !f->outputs && !f->authorizations);
+    CHECK(yyjson_arr_size(messages) == (f->anthropic || f->gemini ? 1u : 2u));
+    CHECK(!strstr(wire, "private") && !strstr(wire, "opaque-") && !strstr(wire, "native_one"));
+    CHECK(!strstr(wire, "OLD_RULES"));
+    text = mu_json_string(f->gemini ? yyjson_obj_get(yyjson_arr_get_first(yyjson_obj_get(user, "parts")), "text")
+                                   : yyjson_obj_get(user, "content"));
+    CHECK(text && mu_json_read(&envelope, text, strlen(text), 524288));
+    root = yyjson_doc_get_root(envelope.doc);
+    CHECK(yyjson_equals_str(yyjson_obj_get(root, "task"), "reuse"));
+    CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_obj_get(root, "workspace_rules"), "content"), "NEW_RULES"));
+    CHECK(yyjson_arr_size(yyjson_obj_get(root, "handoff")) == 1);
+    item = yyjson_arr_get_first(yyjson_obj_get(root, "handoff"));
+    CHECK(yyjson_equals_str(yyjson_obj_get(item, "kind"), "mu_session_history"));
+    records = yyjson_obj_get(item, "records");
+    CHECK(yyjson_arr_size(records) == 5);
+    CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_arr_get(records, 2), "state"), "ok"));
+    item = yyjson_arr_get(records, 3);
+    CHECK(yyjson_equals_str(yyjson_obj_get(item, "kind"), "observation"));
+    text = mu_json_string(yyjson_obj_get(item, "body"));
+    CHECK(text && mu_json_read(&report, text, strlen(text), MU_READ_OUTPUT_CAP));
+    content = mu_json_string(yyjson_obj_get(yyjson_doc_get_root(report.doc), "content"));
+    CHECK(content);
+    number = atoi(content);
+    mu_json_close(&report);
+    mu_json_close(&envelope);
+    return number;
+}
+
 static mu_http_result_t post(void *context, const char *body, const mu_cancel_t *cancel,
                              char *response, size_t capacity, size_t *size, long *status)
 {
@@ -251,8 +290,9 @@ static mu_http_result_t post(void *context, const char *body, const mu_cancel_t 
         yyjson_val *value = f->gemini ? yyjson_obj_get(yyjson_arr_get(yyjson_obj_get(item, "parts"), 0), "text") : yyjson_obj_get(item, "content");
         CHECK(yyjson_equals_str(value, f->task));
     }
+    if (f->resume) number = resume_evidence(f, messages, body);
     mu_json_close(&json); ++f->posts;
-    if (f->outputs > before && f->dynamic) {
+    if ((f->outputs > before || f->resume) && f->dynamic) {
         int n = f->anthropic ? snprintf(generated, sizeof(generated), A_REPLY("end_turn", "{\"type\":\"text\",\"text\":\"%d\"}"), number + 1) :
             snprintf(generated, sizeof(generated), C_BEGIN "{\"type\":\"message\",\"id\":\"final\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"%d\"}]}" C_END, number + 1);
         if (f->chat) n = snprintf(generated, sizeof(generated), "{\"id\":\"final\",\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"%d\"}}]}", number + 1);
@@ -541,6 +581,65 @@ static void usage_contract(int protocol, const char *workspace, run_t *r)
         else CHECK(!usage.known && !usage.input && !usage.output);
     }
 }
+#ifdef MU_WITH_STORE
+static void resume_contract(int protocol, const char *workspace)
+{
+    char directory[] = MU_TEST_TMP "/mu-protocol-XXXXXX";
+    char path[512];
+    struct stat st;
+    mu_history_scope_t scope;
+    mu_history_limits_t limits = {1, 100, 16, 1};
+    mu_history_t *history;
+    mu_resume_t *preview = malloc(sizeof(*preview));
+    mu_task_options_t options = mu_task_options_defaults();
+    mu_host_config_t config = mu_task_host_config(4);
+    mu_host_result_t result;
+    const char *error;
+    size_t i;
+    CHECK(preview && mkdtemp(directory) && !stat(workspace, &st));
+    scope = (mu_history_scope_t){directory, workspace, {(uintmax_t)st.st_dev, st.st_ino}};
+    options.allow_read = 1; options.workspace = workspace; options.workspace_id = &scope.identity;
+    options.model = "test-model"; options.provider = "test";
+    config.authorize = authorize;
+    CHECK(snprintf(path, sizeof(path), "%s/AGENTS.md", workspace) > 0);
+    for (i = 0; i < 2; ++i) {
+        int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        fixture_t f = fixture(protocol);
+        mu_turn_input_t input = {.text = "read"};
+        mu_model_adapter_t adapter;
+        mu_conversation_t *session;
+        CHECK(fd >= 0 && write(fd, i ? "NEW_RULES" : "OLD_RULES", 9) == 9 && !close(fd));
+        CHECK(!mu_history_open(&scope, i ? NULL : &limits, &history));
+        if (i) {
+            CHECK(!mu_resume_select(history, 0, 0, 0, 0, preview));
+            CHECK(!mu_history_check(history, preview->source.ref));
+            CHECK(!strstr(preview->json, "OLD_RULES") && !strstr(preview->json, "opaque-"));
+            input = (mu_turn_input_t){"reuse", MU_INPUT_HANDOFF, preview->json};
+            f.resume = 1;
+        }
+        config.authorization_context = &f;
+        adapter = model(&f);
+        session = mu_conversation_open_saved(&options, &adapter, history, i ? &preview->source.ref : NULL, &error);
+        CHECK(session && !error && !f.posts && !f.authorizations);
+        CHECK(mu_conversation_run(session, input, &config, &result, &error) == MU_CONVERSATION_RESULT);
+        if (error) fprintf(stderr, "resume protocol %d: %s\n", protocol, error);
+        CHECK(!error && result.has_finish && result.finish == MU_COMPLETED);
+        CHECK(f.posts == (i ? 1u : 2u) && f.authorizations == (i ? 0u : 1u));
+        CHECK(result.context.count == (i ? 2u : 5u) && result.context.records[1].request_id == 1);
+        CHECK(mu_history_position(history).turns == i + 1);
+        if (i) {
+            mu_bytes_t answer = result.context.records[1].data.decision.text;
+            CHECK(answer.size == 2 && !memcmp(answer.data, "10", 2));
+        }
+        CHECK(!mu_conversation_close(session) && !mu_history_close(history));
+    }
+    free(preview);
+    CHECK(!unlink(path));
+    CHECK(snprintf(path, sizeof(path), "%s/sessions.sqlite3", directory) > 0);
+    CHECK(!unlink(path) && !rmdir(directory));
+}
+#endif
+
 static void common_contract(int protocol, const char *workspace, const char *path, run_t *r)
 {
     fixture_t f;
@@ -570,6 +669,9 @@ static void common_contract(int protocol, const char *workspace, const char *pat
     for (i = 0; i < 8; ++i)
         session_contract(protocol, workspace, r, (mu_local_scope_t){.write = !!(i & 1), .exec = !!(i & 2), .search = !!(i & 4)});
     context_projection(protocol, workspace, r);
+#ifdef MU_WITH_STORE
+    resume_contract(protocol, workspace);
+#endif
     f = fixture(protocol); f.scope.write = f.scope.exec = 1;
     run(&f, workspace, 3, 8, sizeof(r->bytes), r);
     CHECK(r->result.kind == MU_HOST_KERNEL_FINISH && r->result.finish == MU_COMPLETED && f.posts == 2 && f.outputs == 1);

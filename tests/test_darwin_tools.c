@@ -17,6 +17,10 @@
 /* Inject races at the actual system call boundary in the test object. */
 static int swap_target, remove_target, create_competitor, fail_directory_sync;
 
+/* Match the SDK declaration seen by the renamed fstatat call, including
+ * the inode suffix on Intel macOS. */
+int mu_test_fstatat(int, const char *, struct stat *, int) __DARWIN_INODE64(mu_test_fstatat);
+
 int mu_test_fstatat(int parent, const char *name, struct stat *value, int flags)
 {
     int rc = fstatat(parent, name, value, flags);

@@ -72,6 +72,12 @@ workspace=$(mktemp -d)
 2. 输入 `read hello.txt` 读回文件内容。文件保存在 `$workspace` 目录中。
 3. 输入 `/quit` 退出。
 
+### 继续之前的会话
+
+在上面的 TUI 构建命令中加上 `-DMU_BUILD_STORE=ON` 并重新构建，需要支持 JSON 的 SQLite 3.37 或以上版本。保存默认关闭。在空工作台输入 `/sessions enable`，核对私有目录、明文内容和保留期限，再用 `/sessions on` 为当前工作区启用。
+
+下次用 `mu -c` 预览最近的会话，或用 `mu --resume` 打开列表。离线演示使用 `./build-demo/mu --demo -C "$workspace" -c`。只有 `/resume send 新指令` 会带上选定的历史，接续时不会重放旧工具。范围选择、删除和中断核对见[会话管理](docs/session-management.md)。
+
 ### 查看版本与升级
 
 `mu --version` 显示构建来源。源码版不联网查更新，升级时按原 CMake 选项和安装前缀重建。官方受管版会在工作台打开后检查 GitHub，设置 `MU_NO_UPDATE_CHECK=1` 可关闭自动检查。在终端运行 `mu update --check` 查询，运行 `mu update` 核对并确认安装。[发行渠道](docs/update-design.md)尚待首次正式签名发布。

@@ -12,6 +12,9 @@
 #include "paths.h"
 #include "shared/posix_output.h"
 #include "view.h"
+#ifdef MU_WITH_STORE
+#include "sessions.h"
+#endif
 #ifdef MU_WITH_RUN
 #include "provider.h"
 #endif
@@ -41,6 +44,10 @@ static const mu_tui_choice_t commands[] = {
     {"/login", "Sign in or view provider instructions"},
     {"/limits ", "Set session requests and steps per Run"},
     {"/settings ", "Save model, thinking and limits"},
+#ifdef MU_WITH_STORE
+    {"/sessions ", "Browse local history or enable saving"},
+    {"/resume ", "Preview saved turns before continuing"},
+#endif
     {"/clear", "Hide the transcript, keep history"},
     {"/new", "Start an empty session"},
     {"/quit", "Cancel work and exit"},
@@ -83,6 +90,9 @@ typedef struct {
     char instruction[MU_CONTEXT_TASK_CAP + 1u];
     size_t instruction_run;
     mu_tui_handoff_t handoff;
+#ifdef MU_WITH_STORE
+    mu_tui_sessions_t sessions;
+#endif
     mu_tui_paths_t paths;
     mu_tui_shell_t shell;
     mu_tui_channel_t channel;
@@ -262,6 +272,9 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
     if (ui == NULL) { error = "Cannot allocate bounded UI storage"; goto failed; }
     error = mu_tui_setup_init(&ui->setup, argc, argv);
     if (error != NULL) goto failed;
+#ifdef MU_WITH_STORE
+    message = mu_tui_sessions_init(&ui->sessions, &ui->setup);
+#endif
     options = &ui->setup.options;
     if (options->text != NULL && !mu_tui_editor_set(&ui->input, options->text)) { error = "Initial draft is not supported UTF-8 text"; goto failed; }
     suggest(ui, 0);
@@ -273,6 +286,9 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
     checking = !ui->setup.demo && updates->poll != NULL;
     while (!exit_requested) {
         mu_turn_input_t input = {0};
+#ifdef MU_WITH_STORE
+        const mu_history_ref_t *selected = NULL;
+#endif
         mu_tui_input_t key;
         mu_tui_editor_t *editor;
         int fresh = 0, queued = 0, exhausted = 0, reviewing, reset_required, opening;
@@ -280,11 +296,21 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
         const char *queue_blocked = NULL;
         if (*cancel) { result = 130; break; }
         if (worker != NULL) mu_tui_worker_snapshot(worker, &ui->view);
+#ifdef MU_WITH_STORE
+        if (!previous_done && ui->view.done)
+            mu_tui_sessions_status(&ui->sessions, mu_conversation_recording(ui->session));
+        if (mu_tui_sessions_expire(&ui->sessions)) {
+            dirty = 1; message = "Session expired. Refresh /sessions";
+        }
+#endif
         if (ui->view.steered_request && ui->instruction_run == ui->view.run_id) ui->instruction_run = 0;
         if (ui->shell.worker) {
             int ready = mu_tui_shell_poll(&ui->shell);
             if (ready < 0) { error = "Shell cleanup incomplete; effects may remain"; goto failed; }
             if (ready) { dirty = 1; follow = 0; scroll = 0; message = NULL; }
+#ifdef MU_WITH_STORE
+            if (ready && (error = mu_tui_sessions_shell_done(&ui->sessions)) != NULL) goto failed;
+#endif
         }
         reviewing = ui->view.waiting || ui->shell.reviewing;
         review_id = ui->shell.reviewing ? ui->shell.visible : ui->view.approval.id;
@@ -350,6 +376,13 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
                 .attempts = attempts, .exhausted = exhausted,
                 .active = worker != NULL, .help = help, .queue_panel = ui->queue_panel, .activity = ui->activity,
                 .handoff = ui->handoff.preview ? ui->handoff.json : NULL,
+#ifdef MU_WITH_STORE
+                .sessions = ui->sessions.used ? ui->sessions.panel : NULL,
+                .picking_session = ui->sessions.count != 0,
+                .previewing_session = ui->sessions.preview && ui->sessions.enabled,
+                .saving = ui->sessions.status,
+                .saved = ui->sessions.saved,
+#endif
                 .draft = draft_active(ui), .message = message,
                 .menu = pasting && !mu_tui_modal(ui->menu.kind) ? (mu_tui_menu_t){0} : ui->menu
             };
@@ -471,11 +504,27 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
                 message = "Shell cancellation requested; effects may remain";
             } else if (armed) message = "Follow-ups paused; draft retained. /queue lists pending tasks";
             else if (worker == NULL || ui->view.done) {
+#ifdef MU_WITH_STORE
+                mu_tui_sessions_hide(&ui->sessions);
+#endif
                 ui->input = (mu_tui_editor_t){0}; mu_tui_recall_end(&ui->recall);
             }
             continue;
         }
         if (small) { message = "Resize before editing or authorizing"; continue; }
+#ifdef MU_WITH_STORE
+        if (!reviewing && !draft_active(ui) && ui->sessions.count &&
+            (key.kind == MU_KEY_UP || key.kind == MU_KEY_DOWN || key.kind == MU_KEY_LEFT ||
+             key.kind == MU_KEY_RIGHT || key.kind == MU_KEY_ENTER)) {
+            message = mu_tui_sessions_key(&ui->sessions, key.kind);
+            follow = 0; scroll = 0; continue;
+        }
+        if (!reviewing && !draft_active(ui) && ui->sessions.preview && ui->sessions.enabled && key.kind == MU_KEY_ENTER) {
+            message = mu_tui_editor_set(&ui->input, "/resume send ") ?
+                "Enter a new instruction to confirm the preview" : "Cannot insert command";
+            continue;
+        }
+#endif
         if (key.kind == MU_KEY_PAGE_UP) { follow = 0; scroll = scroll > page ? scroll - page : 0; continue; }
         if (key.kind == MU_KEY_PAGE_DOWN) { if (scroll <= (size_t)-1 - page) scroll += page; continue; }
         if (key.kind == MU_KEY_END && editor->length == 0) { follow = 1; continue; }
@@ -500,8 +549,17 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
         if (!mu_tui_editor_utf8(editor, ui->encoded)) { error = "Editor encoding failed"; goto failed; }
         if (*cancel) { result = 130; break; }
         if (ui->shell.reviewing) {
-            message = mu_tui_shell_answer(&ui->shell, &ui->setup,
-                approval_id == review_id && !strcmp(ui->encoded, challenge));
+            int allow = approval_id == review_id && !strcmp(ui->encoded, challenge);
+            const char *blocked = NULL;
+#ifdef MU_WITH_STORE
+            if (allow) blocked = mu_tui_sessions_shell(&ui->sessions, 1);
+#endif
+            message = mu_tui_shell_answer(&ui->shell, &ui->setup, allow && !blocked);
+#ifdef MU_WITH_STORE
+            if (allow && !blocked && !ui->shell.worker &&
+                (error = mu_tui_sessions_shell_done(&ui->sessions)) != NULL) goto failed;
+#endif
+            if (blocked) message = blocked;
             if (!message) ui->input = (mu_tui_editor_t){0};
             ui->approval = (mu_tui_editor_t){0}; approval_id = 0; follow = 1;
             continue;
@@ -516,6 +574,36 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
         }
         if (strcmp(ui->encoded, "/activity")) ui->activity = 0;
         if (strncmp(ui->encoded, "/tools ", 7)) ui->shell.visible = 0;
+#ifdef MU_WITH_STORE
+        if (!strncmp(ui->encoded, "/resume", 7) && (!ui->encoded[7] || ui->encoded[7] == ' ')) {
+            char *args = ui->encoded + (ui->encoded[7] ? 8 : 7);
+            if (worker && !ui->view.done) { message = "Wait for the current Run"; continue; }
+            mu_tui_queue_pause(&ui->queue);
+            mu_tui_recall_end(&ui->recall);
+            ui->handoff.preview = 0;
+            help = ui->setup.panel = ui->queue_panel = 0; follow = 0; scroll = 0;
+            if (!strncmp(args, "send ", 5) || !strcmp(args, "send")) {
+                if (ui->shell.pending) { message = "Clear the pending shell report before resuming"; continue; }
+                message = mu_tui_sessions_confirm(&ui->sessions, args + (args[4] ? 5 : 4), &input);
+                if (message) continue;
+                selected = &ui->sessions.resume.source.ref;
+                goto submit;
+            }
+            message = mu_tui_sessions_resume(&ui->sessions, args);
+            ui->input = (mu_tui_editor_t){0};
+            continue;
+        }
+        if (!strncmp(ui->encoded, "/sessions", 9) && (!ui->encoded[9] || ui->encoded[9] == ' ')) {
+            if (worker && !ui->view.done) { message = "Wait for the current Run"; continue; }
+            mu_tui_queue_pause(&ui->queue);
+            mu_tui_recall_end(&ui->recall);
+            message = mu_tui_sessions_command(&ui->sessions, ui->encoded + (ui->encoded[9] ? 10 : 9),
+                !ui->session && !ui->shell.pending);
+            ui->handoff.preview = 0; ui->input = (mu_tui_editor_t){0};
+            help = ui->setup.panel = ui->queue_panel = 0; follow = 0; scroll = 0; continue;
+        }
+        mu_tui_sessions_hide(&ui->sessions);
+#endif
         if (!strncmp(ui->encoded, "/shell", 6) && (!ui->encoded[6] || ui->encoded[6] == ' ')) {
             if (worker && !ui->view.done) { message = "Wait for the current Run"; continue; }
             message = mu_tui_shell_history(&ui->shell, ui->encoded + (ui->encoded[6] ? 7 : 6));
@@ -594,6 +682,9 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
                     }
                     worker = NULL;
                     if (close_session(ui)) goto session_failed;
+#ifdef MU_WITH_STORE
+                    mu_tui_sessions_status(&ui->sessions, 0);
+#endif
                     attempts = 0;
                     ui->view = (mu_tui_snapshot_t){0}; approval_id = from = pending_from = scroll = 0; ui->setup.panel = 0;
                     memset(&ui->shell, 0, sizeof(ui->shell));
@@ -612,6 +703,10 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
         if (worker != NULL && !ui->view.done) { message = "Run in progress; use /queue add TEXT explicitly, or wait. Input retained"; continue; }
         if (ui->encoded[0] == '!') {
             if (ui->session && !mu_conversation_ready(ui->session)) { message = "Session stopped; use /new before shell"; continue; }
+#ifdef MU_WITH_STORE
+            message = mu_tui_sessions_shell(&ui->sessions, 0);
+            if (message) continue;
+#endif
             message = mu_tui_shell_offer(&ui->shell, &ui->setup, ui->encoded, exhausted ? no_requests : NULL);
             if (!message) {
                 approval_id = 0; follow = 1; help = ui->setup.panel = ui->queue_panel = 0;
@@ -628,7 +723,16 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
         }
 submit:
         if (*cancel) { result = 130; break; }
+#ifdef MU_WITH_STORE
+        if (!selected) {
+            message = mu_tui_sessions_admit(&ui->sessions, ui->session);
+            if (message) { mu_tui_queue_pause(&ui->queue); continue; }
+        }
+#endif
         opening = ui->session == NULL;
+#ifdef MU_WITH_STORE
+        if (selected) { opening = 1; exhausted = 0; }
+#endif
         if (!opening && ((worker != NULL && !ui->view.continuable) || !mu_conversation_ready(ui->session))) {
             mu_tui_queue_pause(&ui->queue);
             message = "Session stopped; use /new. No task was replayed"; continue;
@@ -653,6 +757,19 @@ submit:
             ui->view.result.context = ui->view.committed;
             ui->view.pending = ui->view.result.pending = (mu_context_t){NULL, 0};
         }
+#ifdef MU_WITH_STORE
+        /* No live worker may borrow the old Conversation when its provider
+         * is retired. Only explicit confirmation switches owners and budget. */
+        if (selected) {
+            if (close_session(ui)) goto session_failed;
+            ui->view = (mu_tui_snapshot_t){0};
+            attempts = approval_id = from = pending_from = previous_count = 0;
+            memset(&ui->shell, 0, sizeof(ui->shell));
+            memset(&ui->recall, 0, sizeof(ui->recall));
+            mu_tui_handoff_clear(&ui->handoff);
+            mu_tui_sessions_status(&ui->sessions, 0);
+        }
+#endif
         if (opening) {
             mu_model_adapter_t model = {0};
             if (ui->setup.demo) model = mu_tui_demo_model();
@@ -665,7 +782,12 @@ submit:
                 ui->channel.report = mu_provider_report;
             }
 #endif
-            ui->session = mu_conversation_open(options, &model, &error);
+#ifdef MU_WITH_STORE
+            if (ui->sessions.enabled)
+                ui->session = mu_conversation_open_saved(options, &model, ui->sessions.store, selected, &error);
+            else
+#endif
+                ui->session = mu_conversation_open(options, &model, &error);
         }
         if (*cancel) { result = 130; break; }
         if (ui->session) worker = mu_tui_worker_start_session(input, ui->session, run_id + 1, &ui->channel, &error);
@@ -676,6 +798,9 @@ submit:
             mu_tui_queue_pause(&ui->queue); message = error; error = NULL; continue;
         }
         ++run_id; previous_done = 0;
+#ifdef MU_WITH_STORE
+        mu_tui_sessions_hide(&ui->sessions);
+#endif
         if (input.source == MU_INPUT_SHELL) mu_tui_shell_accepted(&ui->shell);
         /* start_session copied the exact task. Only now consume the queue head
          * and record the accepted input, never the /queue command itself. */
@@ -705,6 +830,12 @@ done:
     if (ui && !retained && close_session(ui)) {
         result = 1; retained = 1; error = "Session cleanup incomplete; resources/configuration retained until process exit";
     }
+#ifdef MU_WITH_STORE
+    if (ui && !retained && mu_history_close(ui->sessions.store)) {
+        result = 1;
+        if (!error) error = "Session history cleanup failed";
+    }
+#endif
     {
         int restored = mu_terminal_close(terminal);
         char diagnostic[384];
