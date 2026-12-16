@@ -1,5 +1,6 @@
 #include "local_internal.h"
 #include "read_file.h"
+#include "shared/json.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -7,6 +8,9 @@
  * A fixed collection needs neither runtime registration nor nested adapters. */
 #define TEXT(s) { (const unsigned char *)(s), sizeof(s) - 1u }
 static const mu_tool_spec_t specifications[MU_LOCAL_COUNT] = {
+    [MU_LOCAL_EVIDENCE] = { TEXT("read_evidence"),
+      TEXT("Copy source_revision and record from the latest mu_decision to read past output. Success means retrieval only. Preserve the original status."),
+      TEXT("{\"type\":\"object\",\"properties\":{\"source_revision\":{\"type\":\"integer\",\"minimum\":1},\"record\":{\"type\":\"integer\",\"minimum\":1}},\"required\":[\"source_revision\",\"record\"],\"additionalProperties\":false}") },
     [MU_LOCAL_SEARCH] = { TEXT("search_text"),
       TEXT("Search non-hidden workspace text files recursively, starting at directory '.' or a subdirectory. Use one case-sensitive literal query (1..256 UTF-8 bytes, no CR/LF). Matches give path, one-based line, snippet, absolute match_offset, and offset/length for read_file. If complete=false report the gap and narrow the search."),
       TEXT("{\"type\":\"object\",\"properties\":{\"directory\":{\"type\":\"string\"},\"query\":{\"type\":\"string\"}},\"required\":[\"directory\",\"query\"],\"additionalProperties\":false}") },
@@ -40,7 +44,7 @@ static int open_collection(const mu_local_tools_config_t *config, const mu_works
     local_t *local;
     size_t i, j;
     *state = NULL;
-    if (!config || ((registered.write || registered.exec) &&
+    if (!config || (registered.evidence && !registered.evidence->read) || ((registered.write || registered.exec) &&
         (!config->process_timeout_ms || config->process_timeout_ms > 3600000))) return 1;
     for (i = 0; i < MU_LOCAL_COUNT; ++i) for (j = 0; j < i; ++j)
         if (specifications[i].name.size == specifications[j].name.size &&
@@ -79,32 +83,62 @@ static int enabled(mu_local_operation_t op, mu_local_scope_t scope)
     case MU_LOCAL_WRITE:
     case MU_LOCAL_EDIT: return scope.write;
     case MU_LOCAL_PROCESS: return scope.exec;
+    case MU_LOCAL_EVIDENCE: return scope.evidence != NULL;
     default: return 0;
     }
 }
-static mu_local_operation_t identify(mu_bytes_t name, mu_local_scope_t scope)
+static mu_local_operation_t operation_named(mu_bytes_t name)
 {
     size_t i;
     if (name.data == NULL) return MU_LOCAL_UNAVAILABLE;
     for (i = 0; i < MU_LOCAL_COUNT; ++i)
-        if (name.size == specifications[i].name.size && !memcmp(name.data, specifications[i].name.data, name.size) &&
-            enabled((mu_local_operation_t)i, scope)) return (mu_local_operation_t)i;
+        if (name.size == specifications[i].name.size && !memcmp(name.data, specifications[i].name.data, name.size))
+            return (mu_local_operation_t)i;
     return MU_LOCAL_UNAVAILABLE;
+}
+static mu_local_operation_t identify(mu_bytes_t name, mu_local_scope_t scope)
+{
+    mu_local_operation_t op = operation_named(name);
+    return enabled(op, scope) ? op : MU_LOCAL_UNAVAILABLE;
+}
+static int reader(mu_local_operation_t op)
+{
+    return op == MU_LOCAL_READ || op == MU_LOCAL_FIND || op == MU_LOCAL_SEARCH || op == MU_LOCAL_EVIDENCE;
 }
 mu_local_operation_t mu_local_request(mu_bytes_t name, mu_local_scope_t scope)
 {
     mu_local_operation_t op = identify(name, scope);
-    return op == MU_LOCAL_FIND || op == MU_LOCAL_SEARCH ? MU_LOCAL_READ : op;
+    return reader(op) ? MU_LOCAL_READ : op;
 }
 int mu_local_is_reader(mu_bytes_t name)
 {
-    return mu_local_request(name, (mu_local_scope_t){.search = 1}) == MU_LOCAL_READ;
+    return reader(operation_named(name));
+}
+static int evidence_args(mu_bytes_t args, size_t *revision, size_t *record)
+{
+    mu_json_t json = {0};
+    int ok = 0;
+    if (mu_json_read(&json, args.data, args.size, MU_LOCAL_ARGUMENT_CAP)) {
+        yyjson_val *root = yyjson_doc_get_root(json.doc);
+        yyjson_val *rev = yyjson_obj_get(root, "source_revision"), *ref = yyjson_obj_get(root, "record");
+        if (mu_json_object(root) && yyjson_obj_size(root) == 2 && yyjson_is_uint(rev) && yyjson_is_uint(ref) &&
+            yyjson_get_uint(rev) <= (size_t)-1 && yyjson_get_uint(ref) && yyjson_get_uint(ref) < yyjson_get_uint(rev)) {
+            *revision = (size_t)yyjson_get_uint(rev); *record = (size_t)yyjson_get_uint(ref);
+            ok = 1;
+        }
+    }
+    mu_json_close(&json);
+    return ok;
 }
 static int validate(void *state, const mu_action_t *action)
 {
     local_t *local = state;
     mu_local_operation_t operation = identify(action->name, local->registered);
     if (operation == MU_LOCAL_UNAVAILABLE) return 1;
+    if (operation == MU_LOCAL_EVIDENCE) {
+        size_t revision, record;
+        return !evidence_args(action->arguments, &revision, &record);
+    }
     return operation == MU_LOCAL_PROCESS ? mu_process_validate(action) :
         mu_files_validate(action, operation);
 }
@@ -112,6 +146,23 @@ static int execute(void *state, const mu_request_t *request, const mu_cancel_t *
 {
     local_t *local = state;
     mu_local_operation_t operation = identify(request->data.action.action.name, local->registered);
+    if (operation == MU_LOCAL_EVIDENCE) {
+        static const unsigned char error[] = "evidence unavailable in this decision";
+        const mu_local_evidence_t *e = local->registered.evidence;
+        mu_bytes_t bytes = {0};
+        size_t revision, record;
+        *output = (mu_tool_output_t){request->id, MU_ACTION_ERROR, {error, sizeof(error) - 1}};
+        if (evidence_args(request->data.action.action.arguments, &revision, &record) &&
+            e->read(e->context, request, revision, record, &bytes) == MU_OK) {
+            /* Serialized calls share the existing output buffer. No reference
+             * into the policy's expired snapshot may escape execute. */
+            if (bytes.size > sizeof(local->process.output) || (bytes.size && !bytes.data)) return 1;
+            if (bytes.size) memcpy(local->process.output, bytes.data, bytes.size);
+            output->status = MU_ACTION_OK;
+            output->output = (mu_bytes_t){(const unsigned char *)local->process.output, bytes.size};
+        }
+        return 0;
+    }
     if (operation == MU_LOCAL_UNAVAILABLE) {
         static const unsigned char error[] = "unknown tool";
         *output = (mu_tool_output_t){request->id, MU_ACTION_ERROR, {error, sizeof(error) - 1}};

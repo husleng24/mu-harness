@@ -28,9 +28,11 @@ cmake --build build-tools -j2
 ctest --test-dir build-tools --output-on-failure
 ```
 
-提供 `read_file / write_file / edit_file / run_process` 和可选的 `find_paths / search_text`，通过既有工具接口与同一个 Host 调度。文件语义用 C 实现，底层使用 Linux 或 macOS 文件接口，进程管理使用对应的平台接口，编译、测试、Git 与 shell 使用现成程序。
+提供 `read_file / read_evidence / write_file / edit_file / run_process` 和可选的 `find_paths / search_text`，通过既有工具接口与同一个 Host 调度。文件语义用 C 实现，底层使用 Linux 或 macOS 文件接口，进程管理使用对应的平台接口，编译、测试、Git 与 shell 使用现成程序。
 
-文本 `mu run --allow-read` 默认只声明读取。加 `--allow-search` 授权列举路径、扫描工作区文件内容并发送匹配片段及路径。需要只读审阅时只开这两项。`--allow-write` 添加写入和精确编辑，`--allow-exec` 添加进程。两个开关均**需要逐次终端确认**。每次显示完整参数并要求新输入 `yes`，非交互默认拒绝。进程超时可通过 `--command-timeout-ms` 指定（默认 120000，1..3600000 ms，须同时开启 `--allow-exec`）。
+`mu run --allow-read` 默认使用 [Decision Memory](memory-usage.md#使用-decision)，提供 `read_file` 和同一任务内的 `read_evidence`。保留最近两组原始交互，较早的细节可按已列出的引用回查。用 `--memory keep` 恢复完整历史并关闭回查工具。默认无持久化或辅助模型请求。
+
+加 `--allow-search` 授权列举路径、扫描工作区文件内容并发送匹配片段及路径。需要只读审阅时只开这两项。`--allow-write` 添加写入和精确编辑，`--allow-exec` 添加进程。两个开关均**需要逐次终端确认**。每次显示完整参数并要求新输入 `yes`，非交互默认拒绝。进程超时可通过 `--command-timeout-ms` 指定（默认 120000，1..3600000 ms，须同时开启 `--allow-exec`）。
 
 只读审阅示例会使用真实模型和额度。只在已授权的服务与工作区执行。扫描忽略隐藏项、链接和特殊文件，未读取忽略文件规则。结果含路径、行号、可精读的字节区间和完整性标记，见 [search_text](tools.md#search_text)。
 

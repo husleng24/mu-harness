@@ -3,6 +3,7 @@
 
 #include "mu_host.h"
 #include "mu_memory.h"
+#include "mu_decision.h"
 
 /** @file mu_session.h
  * @brief Bounded outer coordination of the common Host, not another agent loop.
@@ -23,9 +24,10 @@ typedef struct {
     mu_host_config_t host;       /**< Main Host configuration, including shared cancellation. */
     mu_memory_policy_t policy;  /**< Plan once per model boundary, outside Host callbacks. */
     size_t model_requests;      /**< Total main + auxiliary dispatch allowance; zero forbids all. */
-    size_t summary_bytes;       /**< Progress or summary JSON limit in bytes, including provenance. */
-    size_t summary_input_bytes; /**< Maximum serialized auxiliary USER input. */
-    size_t json_workspace_bytes; /**< Explicit JSON serialization pool capacity. */
+    size_t summary_bytes;       /**< Derived view limit in bytes, including provenance. */
+    size_t summary_input_bytes; /**< Maximum auxiliary USER input or restored cold payload bytes. */
+    size_t json_workspace_bytes; /**< Fixed encoding pool including any decision reference copies. */
+    mu_decision_memory_t *decision; /**< Exclusive descriptor for DECISION. Otherwise NULL. Zero-init and recompile. */
 } mu_session_config_t;
 
 /** Session outcome. Main history borrows caller storage. Auxiliary history is
@@ -73,6 +75,15 @@ const char *mu_session_summary_instructions(void);
  * equality, uses no auxiliary dispatch. Only a successfully encoded larger
  * prefix requests a summary; errors never trigger fallback or truncation.
  *
+ * DECISION uses the decision descriptor and the same nonzero byte limits,
+ * without an auxiliary model. It recomputes the latest scoped facts from all
+ * original observations, with an unmodified suffix of at least one group.
+ * mu_decision evidence is untrusted data. Record references are scoped to the
+ * originating model request. The workspace remains live through its tool batch.
+ * Do not share the descriptor across concurrent runs, or reuse its references.
+ * After DECISION, a custom planner must rebuild or replace the view at the
+ * next model boundary. KEEP would retain stale state and is a policy error.
+ *
  * Internally allocates bounded control/view storage, two summary_bytes buffers,
  * json_workspace_bytes for prefix encoding when needed, and for a model summary
  * auxiliary storage bounded by summary_input_bytes and the model's output bounds.
@@ -95,7 +106,7 @@ const char *mu_session_summary_instructions(void);
  *
  * @param[in] config Non-NULL limits/policy; callback plan is required.
  * @param[in] model Non-NULL main model descriptor.
- * @param[in] summary Independent auxiliary descriptor; NULL for KEEP/WINDOW only.
+ * @param[in] summary Independent auxiliary descriptor; optional for KEEP/WINDOW/DECISION.
  * @param[in] tools Non-NULL main tool descriptor; original authorization applies.
  * @param[in] storage Non-NULL caller-owned authoritative history/kernel storage.
  * @param[in] task Initial task, borrowed for this call.

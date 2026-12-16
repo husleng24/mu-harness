@@ -20,23 +20,41 @@ typedef struct {
 /** Classify local requests without parsing arguments or granting permission. */
 typedef enum {
     MU_LOCAL_UNAVAILABLE = -1, /**< Unknown or disabled in the supplied scope. */
-    MU_LOCAL_READ, MU_LOCAL_WRITE, MU_LOCAL_EDIT, MU_LOCAL_PROCESS, MU_LOCAL_FIND, MU_LOCAL_SEARCH, MU_LOCAL_COUNT
+    MU_LOCAL_READ, MU_LOCAL_WRITE, MU_LOCAL_EDIT, MU_LOCAL_PROCESS, MU_LOCAL_FIND, MU_LOCAL_SEARCH,
+    MU_LOCAL_EVIDENCE, MU_LOCAL_COUNT
 } mu_local_operation_t;
+
+/** Task-local access to an already authorized observation, never a path or
+ * executable. The descriptor must remain stable through tool close. */
+typedef struct {
+    void *context; /**< Caller-owned view state for one task. */
+    /** Resolve only after Host authorization. Never execute an action or
+     * reenter Host. Inputs are borrowed for this call. On MU_OK return the exact
+     * historical bytes, at most MU_LOCAL_OUTPUT_CAP, valid until execute returns.
+     * Any other result means the reference cannot be served.
+     */
+    mu_result_t (*read)(void *context, const mu_request_t *request,
+                        size_t revision, size_t record, mu_bytes_t *output);
+} mu_local_evidence_t;
 
 /** Optional workspace operations, all off when zero-initialized. */
 typedef struct {
     int write; /**< Permit requesting individual file changes. */
     int exec; /**< Permit requesting individual commands. */
     int search; /**< Consent to discover paths, scan file contents and send matches. */
+    const mu_local_evidence_t *evidence; /**< Optional same-task read_evidence source. Zero-init and recompile. */
 } mu_local_scope_t;
 
-/** @return Required review after read consent: MU_LOCAL_READ for any
+/** @param[in] name Exact tool name borrowed for this call.
+ * @param[in] scope Task consent and available evidence source.
+ * @return Required review after read consent: MU_LOCAL_READ for any
  * permitted read, the specific effect to prompt for, or MU_LOCAL_UNAVAILABLE
- * for disabled/unknown tools. name is an exact, call-scoped byte string.
+ * for disabled/unknown tools.
  */
 mu_local_operation_t mu_local_request(mu_bytes_t name, mu_local_scope_t scope);
 
-/** @return 1 only for a known read operation of this adapter. Used for
+/** @param[in] name Exact tool name borrowed for this call.
+ * @return 1 only for a known read operation of this adapter. Used for
  * journal classification after validation and authorization. The exact
  * name is borrowed for the call. This function grants no access.
  */
@@ -55,6 +73,9 @@ typedef struct {
  * Opening the adapter rejects a mismatched identity for every permission set.
  * Enabling write or exec registers both types of effects, so disabled
  * proposals can be denied. Search tools are registered only with consent.
+ * read_evidence is available only with a non-NULL evidence descriptor. It takes
+ * {source_revision,record}, both positive integers. Success reports a lookup
+ * only, not a new execution or the original observation's status.
  * Recheck scope in the authorization callback. A process timeout is needed
  * only when registering the effects.
  *

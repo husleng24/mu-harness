@@ -22,7 +22,7 @@ ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 \
 
 工具使用仓库内已有的 yyjson；默认构建仍不包含它。CMake 库目标为 `mu_tools`，保留 `mu_read_file` 链接别名。模型构建自动包含工具，无须额外开启 `MU_BUILD_TOOLS`。
 
-- [`local_tools.h`](../adapters/tools/local_tools.h)：完整 C 契约与四工具构造器。
+- [`local_tools.h`](../adapters/tools/local_tools.h)：完整 C 契约与本地工具构造器。
 - [`read_file.h`](../adapters/tools/read_file.h)：既有只读构造器，仍只注册 `read_file`。
 - [`workspace.h`](../adapters/tools/workspace.h)：应用复用的完整文本快照与有界路径补全。快照不分配堆内存，两者均不调度工具或保留句柄。
 - `local_tools.c`：不可变元数据和静态分派，工具名称只有一个路由来源。
@@ -51,9 +51,9 @@ mu_host_run(&host_config, &model, &tools, &storage, task, &result);
 
 ## CLI 权限
 
-只传 `--allow-read` 时仍只允许按路径读取与根规则发送。`--allow-search` 另外允许 `find_paths` 枚举路径和 `search_text` 扫描文件内容，向提供方发送相对路径、片段和扫描状态。该权限默认关闭，独立于写入和执行。工作台先选好模型，用 `/permissions none`、`/permissions read`、`/permissions search on` 只开审阅。设置不会保存权限，切换已有模型后须重新开启检索。
+`mu run --allow-read` 允许按路径读取与根规则发送。默认 Decision 还提供同一任务内的只读回查。`--allow-search` 另外允许 `find_paths` 枚举路径和 `search_text` 扫描文件内容，向提供方发送相对路径、片段和扫描状态。该权限默认关闭，独立于写入和执行。工作台先选好模型，用 `/permissions none`、`/permissions read`、`/permissions search on` 只开审阅。设置不会保存权限，切换已有模型后须重新开启检索。
 
-`--allow-write` 增加 `write_file` 和 `edit_file` 两项声明，`--allow-exec` 增加 `run_process`。两个开关**仅允许出现确认提示，不自动批准动作**。单开一项时，四项都保留注册，参数合法的禁用动作得到 `DENIED`。未知名称和非法参数得到 `ERROR`。写入、执行、检索均关时，原只读构造器只注册 `read_file`。
+`--allow-write` 增加 `write_file` 和 `edit_file` 两项声明，`--allow-exec` 增加 `run_process`。两个开关**仅允许出现确认提示，不自动批准动作**。单开一项时，三项变更与执行工具都保留注册，参数合法的禁用动作得到 `DENIED`。未知名称和非法参数得到 `ERROR`。写入、执行、检索均关时，原只读构造器只注册 `read_file`。
 
 每次写入／编辑／执行均在同一个前台、规范模式终端上显示工具名和完整参数；Unicode 按 JSON 转义显示，避免控制字符或双向文本隐藏路径／命令。只有新输入的完整 `yes` 行授权当次动作。旧排队输入在显示前清除；其他回答、EOF、五分钟等待超时均拒绝。非交互 stdin/stderr 不提示、不打印动作正文、不自动放行。终端／I/O 故障使本轮停止，而不是继续调用模型。
 
@@ -80,6 +80,10 @@ mu run --provider "$MU_PROVIDER" --model "$MU_MODEL" \
 - `last_replacement`、`last_returned_command`、`last_rerun` 的 0 表示未见相应已提交事实。`command_after_replacement` 只比较返回命令和替换的请求顺序，`rerun_exit` 单列最后一次重复命令的结果。对照审批请求号或工作台 `/tools raw` 识别具体测试和最近结果，不能推断所有命令都是测试，进程间接写入范围未知。独立验收需要另外的检查器。显示清单不改变授权、请求次数或模型历史。
 
 ## 工具语义
+
+### read_evidence
+
+单任务 CLI 在 Decision 模式下提供该只读工具。传入当前视图的 `source_revision` 和一条列出的 `record`，取回那次观察的原始输出。它不读取当前文件，也不重做此前的操作。回查仍经 Host 校验和授权，成功不改变旧操作的结果。下一次模型请求会使旧引用过期。其他模式和多轮工作台不注册该工具。详见[证据寿命](memory.md#122-证据寿命与边界)。
 
 ### read_file
 

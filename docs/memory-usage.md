@@ -8,13 +8,19 @@ TUI 默认保留内存历史，拒绝单任务参数 `--memory`、`--store`、`-
 
 ## 任务内记忆策略
 
-默认 `--memory keep` 沿用完整历史。`--memory window` 保留原任务及最近完整交互组，可能丢失旧证据；`--memory summary` 先用独立、无工具、单决策的 Host 从原始记录生成摘要，再整体重建模型输入。四种协议均把派生记忆作为 USER 级历史数据，不回放旧原生工具调用／签名，不承诺原生推理连续性。
+`mu run` 默认使用 **Decision Memory**，保留最近两组原文。省略记忆参数、只写 `--memory decision` 和写 `--memory decision --memory-keep-groups 2` 效果相同。完成第三组后，下一轮请求会带上近期两组原文和从已提交观察重建的状态。默认仍不写盘，不调用摘要模型。
+
+显式 `--memory keep` 可恢复完整历史，关闭 `read_evidence`。`--memory window` 保留原任务及最近完整交互组，可能丢失旧证据；`--memory summary` 先用独立、无工具、单决策的 Host 从原始记录生成摘要，再整体重建模型输入。四种协议均把派生记忆作为 USER 级历史数据，不回放旧原生工具调用／签名，不承诺原生推理连续性。
 
 `--memory adaptive` 在换代时保留最近至少一组原始交互，把更早的公开记录（含提案、观察状态和全文）按顺序编码为带来源的 `mu_progress` 文本。编码结果 **不超过 8192 字节** 时不调辅助模型；超过才用同一服务和型号生成有损摘要。选择此模式即明确允许这类辅助请求，仍从 `--requests` 扣除。编码、读回或摘要失败都停止，不丢弃证据继续。重编码可能增加输入字节，并不保证节约 token 或阻止模型重复读取。
 
-**如何选择**：历史能放下时优先 `keep`。希望尽量保留原文、必要时才用模型摘要，可显式选 `adaptive`。需要跨多轮合并旧证据时，可在允许辅助调用的情况下使用 `summary`，核对关键结论及来源。只有最近几组足以继续任务时才选 `window`。持久化不会自动把归档内容放回模型视图。两组真实 DeepSeek 库存核对中，`keep` 和 `summary` 都答对所有日期；`window` 仅保留最近一组时两次都重复读取，耗尽请求额度。发现类似情况，先检查记录，不要仅增加额度。另一次真实验收中，`adaptive` 完成同两组原始报告及其加长版，均无重复读取；原始版不调辅助模型，加长版各调一次。样本有限，不代表其他任务或模型。
+用 `--memory-keep-groups N` 调整 Decision 的保留组数。N 须为正整数，**不传** `--memory-trigger-groups`。满 N 组后再产生一组观察，就重建一次视图，保留原任务和最近 N 个完整组。它不调用摘要模型。长文件较多时可能缩短输入，短任务会多出说明和工具定义。一次回查还需要后续主模型请求。请同时看[完整请求测量](../benchmarks/decision/README.md#完整请求的代价)和[自主读文件实验](../benchmarks/decision/README.md#自主读文件)。本地小模型有过反复回查而未完成任务的情况。
 
-非 keep 模式必须显式给出 `--memory-trigger-groups` 和 `--memory-keep-groups`，满足 `trigger > keep >= 0`，其中 `adaptive` 要求 `keep >= 1`；当前投影的完整组数 **超过** trigger 才重建。一次决策及其全部动作／观察为一组，错误和拒绝也属于该组，不按任意记录数截断。下面只是命令模板，不是本轮真实调用授权：
+**如何选择**
+
+需要完整原文或发现模型反复查询历史时可显式改用 `keep`。希望尽量保留原文、必要时才用模型摘要，可显式选 `adaptive`。需要跨多轮合并旧证据时，可在允许辅助调用的情况下使用 `summary`，核对关键结论及来源。只有最近几组足以继续任务时才选 `window`。持久化不会自动把归档内容放回模型视图。两组真实 DeepSeek 库存核对中，`keep` 和 `summary` 都答对所有日期；`window` 仅保留最近一组时两次都重复读取，耗尽请求额度。发现类似情况，先检查记录，不要仅增加额度。另一次真实验收中，`adaptive` 完成同两组原始报告及其加长版，均无重复读取；原始版不调辅助模型，加长版各调一次。样本有限，不代表其他任务或模型。
+
+`window`、`summary` 和 `adaptive` 必须显式给出 `--memory-trigger-groups` 和 `--memory-keep-groups`，满足 `trigger > keep >= 0`，其中 `adaptive` 要求 `keep >= 1`；当前投影的完整组数 **超过** trigger 才重建。一次决策及其全部动作／观察为一组，错误和拒绝也属于该组，不按任意记录数截断。下面只是命令模板，不是本轮真实调用授权：
 
 ```sh
 mu run --provider "${PROVIDER:?}" --model "${MODEL:?}" \
@@ -26,7 +32,7 @@ mu run --provider "${PROVIDER:?}" --model "${MODEL:?}" \
 
 摘要使用显式选定的同一服务／模型、独立模型状态和摘要 instructions；这会再次发送当前任务及已获准的历史证据。它不授予写入／执行／永久保存／跨任务召回权限。模型输出必须满足来源修订、覆盖范围和引用格式；格式正确不证明摘要准确。失败停止，不暗换策略、修复 JSON、放宽容量或重试。
 
-CLI 应用资源配置：热历史仍为 128 条记录／524288 字节；进度或摘要候选最多 8192 字节（含来源 JSON，不含外层请求转义），辅助 USER 输入最多 131072 字节，临时 JSON 写入池最多 8 MiB。它们是明确的本地容量边界，不是模型尝试次数、token 或进程总 RAM 上限。库调用者通过 `mu_session_config_t` 设置相应容量与总调度额度；模型／工具私有内存另计。未启用 `--store` 时压缩不回收事实存储；任何模式下满额均明确失败。
+CLI 应用资源配置：热历史仍为 128 条记录／524288 字节；进度、摘要或决策视图候选最多 8192 字节（含来源 JSON，不含外层请求转义），辅助 USER 输入和恢复的冷载荷各自最多 131072 字节，临时 JSON 写入池最多 8 MiB。它们是明确的本地容量边界，不是模型尝试次数、token 或进程总 RAM 上限。库调用者通过 `mu_session_config_t` 设置相应容量与总调度额度；模型／工具私有内存另计。未启用 `--store` 时压缩不回收事实存储；任何模式下满额均明确失败。
 
 诊断中 `main_dispatches`／`summary_dispatches` 是保守许可计数，`model_http_attempts` 是主辅实际 HTTP 合计，主辅 HTTP 状态分开报告。`memory_error` 为 `none|resource|policy|budget|summary|archive`；`none` 仍须检查主任务是否 COMPLETE，更不能代替外部目标核验。清理失败交还 owner；CLI 只做既有的最后一次显式 close，不恢复任务。
 
@@ -39,6 +45,22 @@ ctest --test-dir build-memory --output-on-failure
 ```
 
 默认构建仍无第三方依赖；可选会话模块使用仓库已有 yyjson，不下载新依赖。正式模型构建自动包含会话模块。`mu_memory_policy()` 提供无分配的选择；`mu_summary_policy()` 加入有界 JSON `finish` 验证；`mu_session_run()` 只编排 Host 边界，不复制模型／动作执行循环。显式跨任务知识使用可选 Store。离线资源测量、三策略真实对照及 Adaptive 离线与真实结果见 [Memory 计划](memory-plan.md) 第 12～15 节。
+
+### 使用 Decision
+
+下面的命令会向所选模型发送任务、工作区规则和获准读取的证据。也可先按[评测说明](../benchmarks/decision/README.md)在无凭证环境中离线重放。
+
+```sh
+mu run --provider "${PROVIDER:?}" --model "${MODEL:?}" \
+  --workspace "${WORKSPACE:?}" --allow-read --requests 12 --steps 24 \
+  -- '依次查看 f0 至 f8，报告第一次读取 f0 时的代码。证据不足请说明。'
+```
+
+此例使用默认的两组原文，预留了 9 次读取、1 次历史回查和最终回答的空间。模型决定如何使用额度。工具没有权力重放命令或写入文件。
+
+- 同一路径、偏移和请求长度只展示最新成功读到的内容。实际读取不超过 192 字节时保留整个片段及 `more` 标志。更长时保留字节数和出处。即使短片段完整，`more=yes` 仍表示后面有内容。需要当前文件就重新读取。
+- `read_evidence` 接收最新 `mu_decision` 里的 `source_revision` 和一条已列出的观察 `record`。例如 `{"source_revision":7,"record":3}` 只有在本次视图列出这条引用时才可用。它返回当时的工具输出。回查成功不能证明原操作成功。遇到早期失败或拒绝，保留该状态。
+- 旧代、未展示、被更新取代或被撤销的引用无法回查。移除原始文件不会改写历史。换代、交接和撤销视图关联均不等于删除原始记录。当前 CLI 没有完整的测试输入指纹，不能从旧退出码或文件名推断当前验收通过。
 
 ## 可选文本记录与交接
 
@@ -70,7 +92,7 @@ mu run --provider "$PROVIDER" --model "$MODEL" --workspace "$WORKSPACE" \
 - 如果 `mu run --store` 的测试命令非零退出，日志会把它当作待核对的潜在副作用。现在 CLI 会列出原 `run`、动作 `request`、`state` 和本轮受阻的 `blocked_request`（若有）。`no_observation` 表示没有已记录结果，`unpublished` 表示结果尚未确认提交，`published_error` 表示已发布失败。仍可使用只读工具核对。先执行 `mu memory inspect "$STORE"`，检查实际文件和命令影响。仅核实后，按原始编号执行 `mu memory review "$STORE" "$RUN" "$REQUEST" --reconciled`。该命令只解除这一条阻断，不能撤销影响。后续任务仍要重新批准修改和执行。
 - `inspect` 只输出元数据。`finish:null` 表示未确认终态；`observed` 表示有关联输出；`published:0` 表示未确认提交，不是可重放请求。`artifact` 的两个编号是 run 和主历史观察下标，不是请求 ID；只返回当时采集的文本，保留工具本来的截断标记。`export` 包括未提交证据，`stream=0` 是主任务，正数是独立辅助任务。
 - `unresolved:1` 表示可能有副作用但没有已提交的成功观察。即使有失败输出，也保守冻结后续写入和命令，仍允许授权的只读核对。人工核实后才可执行 `mu memory review DIR RUN REQUEST --reconciled`；这只记录已核对，不代表旧动作成功，不授权或重试动作。`mu memory delete DIR LATEST_RUN --confirm` 逻辑删除**整条任务链**（包括工件、摘要及未解决记录），不清除导出、备份或远端数据，不等于物理擦除。
-- 只有 `window`／`summary`／`adaptive` 成功换代后才回收已持久化的旧组，诊断标记 `archived_records`，详细历史用 `export`。`keep` 不回收。摘要仍从原始记录重建，长到超过摘要输入上限时会停止。数据库主文件最多 16 MiB；回滚日志、文件系统空间、SQLite 内存和外部导出另计。权限和锁不是同 UID 沙箱。
+- 只有 `window`／`summary`／`adaptive`／`decision` 成功换代后才回收已持久化的旧组，诊断标记 `archived_records`，详细历史用 `export`。`keep` 不回收。摘要和决策视图从原始记录重建。超过冷读或编码上限会停止。数据库主文件最多 16 MiB；回滚日志、文件系统空间、SQLite 内存和外部导出另计。权限和锁不是同 UID 沙箱。
 
 ## 跨任务文本知识
 

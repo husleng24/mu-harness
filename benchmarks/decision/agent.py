@@ -1,0 +1,205 @@
+"""Optional offline agent probe. Only the local model proposes calls and final text."""
+import argparse
+import hashlib
+import itertools
+import json
+from pathlib import Path
+import re
+import statistics
+import subprocess
+import tempfile
+
+from paired import compact
+from reader import local_model
+
+MODES = ("keep", "window", "adaptive", "decision")
+TASK = ("Start at start.txt. Read the three files in the chain, following NEXT until END. "
+        "Read each file exactly once with read_file, offset 0, length 4096. You may look up "
+        "past outputs without reopening the files. Reply with the first and last CODE, "
+        "joined by / with no spaces or additional text. If unavailable, reply UNKNOWN.")
+CALL = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.S)
+
+
+def cases():
+    for i, (target, noise) in enumerate(itertools.product((96, 512), repeat=2)):
+        second, last = ("lake.txt", "red.txt", "grove.txt", "ice.txt")[i], f"finish{i+4}.txt"
+        for j, first in enumerate(("AMBER", "IVORY")):
+            end = ("FERN", "COAST", "BIRCH", "PEARL")[i]
+            yield i*2+j, target, noise, {
+                "start.txt": f"NEXT={second}\nCODE={first}\n".ljust(target, "."),
+                second: f"NEXT={last}\nCODE=CLOUD\n".ljust(noise, "."),
+                last: f"NEXT=END\nCODE={end}\n".ljust(96, "."),
+            }, first+"/"+end
+
+
+def render(template, body):
+    messages = []
+    for item in body["input"]:
+        if item.get("type") == "function_call_output":
+            messages.append(dict(role="tool", content=item["output"]))
+        elif item.get("type") == "function_call":
+            if messages[-1]["role"] != "assistant":
+                messages.append(dict(role="assistant", content="", tool_calls=[]))
+            call = dict(name=item["name"], arguments=json.loads(item["arguments"]))
+            messages[-1]["tool_calls"].append(dict(type="function", function=call))
+        else:
+            role = item["role"]
+            messages.append(dict(role="system" if role == "developer" else role, content=item["content"]))
+    tools = [dict(type="function", function={k: t[k] for k in ("name", "description", "parameters")})
+             for t in body.get("tools", [])]
+    return template.render(messages=messages, tools=tools, add_generation_prompt=True, enable_thinking=False)
+
+
+def unique(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("Duplicate key in proposed call")
+    return obj
+
+
+def reply(text, turn):
+    """Translate a complete tool batch or final message. No repair or retry."""
+    output = []
+    if "<tool_call>" in text or "</tool_call>" in text:
+        if CALL.sub("", text).strip():
+            raise ValueError("Mixed or malformed calls")
+        for i, payload in enumerate(CALL.findall(text)):
+            c = json.loads(payload, object_pairs_hook=unique)
+            if (not isinstance(c, dict) or set(c) != {"name", "arguments"} or
+                    not isinstance(c["name"], str) or not isinstance(c["arguments"], dict)):
+                raise ValueError("Invalid call schema")
+            output.append(dict(type="function_call", id=f"i{turn}_{i}", call_id=f"c{turn}_{i}",
+                               name=c["name"], arguments=compact(c["arguments"]), status="completed"))
+    else:
+        output.append(dict(type="message", id=f"m{turn}", role="assistant", status="completed",
+                           content=[dict(type="output_text", text=text)]))
+    return dict(type="response.completed", response=dict(id=f"r{turn}", status="completed", output=output))
+
+
+def execute(peer, work, mode, model, template):
+    trace, final = [], []
+    error = None
+    model.reset()
+    with subprocess.Popen([peer, work, mode, TASK], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=True, encoding="utf-8") as proc:
+        try:
+            for line in proc.stdout:
+                if not line.startswith("request "):
+                    final.append(line)
+                    continue
+                raw = line.removeprefix("request ").rstrip("\n")
+                prompt = render(template, json.loads(raw))
+                ids = model.tokenize(prompt.encode(), add_bos=False, special=True)
+                row = dict(bytes=len(raw.encode()), prompt=hashlib.sha256(prompt.encode()).hexdigest(),
+                           input=len(ids))
+                trace.append(row)
+                if len(ids) + 192 > model.n_ctx():
+                    error = "context_limit"
+                    break
+                result = model(ids, temperature=0, max_tokens=192, repeat_penalty=1.0)
+                choice = result["choices"][0]
+                row.update(text=choice["text"], output=result["usage"]["completion_tokens"])
+                if choice["finish_reason"] != "stop":
+                    error = "generation_limit"
+                    break
+                try:
+                    event = reply(row["text"], len(trace))
+                except ValueError:
+                    error = "invalid_response"
+                    break
+                print("data: "+compact(event), file=proc.stdin, flush=True)
+        finally:
+            proc.stdin.close()
+        diagnostics = proc.stderr.read()
+        rc = proc.wait(timeout=10)
+    return dict(trace=trace, error=error, answer="".join(final).strip(), exit=rc, diagnostic=diagnostics)
+
+
+def grade(result, files, expected):
+    seen, lookups = [], 0
+    for i, step in enumerate(result["trace"], 1):
+        if "text" not in step:
+            continue
+        try:
+            response = reply(step["text"], i)["response"]
+        except ValueError:
+            continue
+        for item in response["output"]:
+            if item.get("name") == "read_file":
+                seen.append(json.loads(item["arguments"]))
+            elif item.get("name") == "read_evidence":
+                lookups += 1
+    wanted = [dict(path=p, offset=0, length=4096) for p in files]
+    log = result["diagnostic"]
+    statuses = re.findall(r"^activity .*?observed .*?status=(\w+)", log, re.M)
+    completed = result["exit"] == 0 and result["error"] is None
+    exact = completed and result["answer"] == expected
+    valid_actions = completed and seen == wanted and statuses == ["ok"]*(3+lookups)
+    result.update(exact=exact, reads=len(seen), lookups=lookups,
+                  success=exact and valid_actions,
+                  input_tokens=sum(t["input"] for t in result["trace"]),
+                  output_tokens=sum(t.get("output", 0) for t in result["trace"]))
+    return valid_actions
+
+
+def probe(args):
+    from jinja2.sandbox import ImmutableSandboxedEnvironment
+    model, name = local_model(args.model, 8192)
+    template = ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True).from_string(
+        model.metadata["tokenizer.chat_template"])
+    with args.output.open("x", encoding="utf-8") as stream:
+        for idx, target, noise, files, expected in cases():
+            if idx % args.parts != args.part:
+                continue
+            for mode in MODES[::(-1 if idx % 2 else 1)]:
+                with tempfile.TemporaryDirectory() as folder:
+                    for path, content in files.items():
+                        (Path(folder)/path).write_text(content, encoding="utf-8")
+                    result = execute(args.peer, folder, mode, model, template)
+                grade(result, files, expected)
+                row = dict(model=name, id=idx, mode=mode, target=target, noise=noise, expected=expected, **result)
+                print(compact(row), file=stream, flush=True)
+                print(idx, mode, result["success"], result["error"], len(result["trace"]), flush=True)
+
+
+def score(args):
+    rows = [json.loads(line) for path in args.predictions for line in path.read_text().splitlines()]
+    total = len(list(cases()))
+    if (len({r["model"] for r in rows}) != 1 or len(rows) != total*len(MODES) or
+            {(r["mode"], r["id"]) for r in rows} != set(itertools.product(MODES, range(total)))):
+        raise ValueError("Incomplete or mixed experiment")
+    report = {}
+    for mode in MODES:
+        tests = sorted((r for r in rows if r["mode"] == mode), key=lambda r: r["id"])
+        valid = embedded = 0
+        for r, (idx, target, noise, files, expected) in zip(tests, cases()):
+            if (r["id"], r["target"], r["noise"], r["expected"]) != (idx, target, noise, expected):
+                raise ValueError("Changed test")
+            # Substrings are diagnostic only. Strict scores require exact text.
+            completed = grade(r, files, expected)
+            valid += completed
+            embedded += completed and expected in r["answer"]
+        report[mode] = dict(tasks=total, success=sum(r["success"] for r in tests),
+            pairs=sum(a["success"] and b["success"] for a, b in zip(tests[::2], tests[1::2])),
+            exact=sum(r["exact"] for r in tests), lookups=sum(r["lookups"] for r in tests),
+            calls=sum(len(r["trace"]) for r in tests), inputs=statistics.mean(r["input_tokens"] for r in tests),
+            outputs=statistics.mean(r["output_tokens"] for r in tests))
+        report[mode]["diagnostics"] = dict(valid_actions=valid, embedded_and_valid=embedded,
+            budget=sum("memory_error=budget" in r["diagnostic"] for r in tests))
+        print(mode, compact(report[mode]))
+    args.output.write_text(compact(dict(model=rows[0]["model"], stats=report))+"\n")
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("output", type=Path)
+    cli.add_argument("--peer", type=Path)
+    group = cli.add_mutually_exclusive_group(required=True)
+    group.add_argument("--model", type=Path)
+    group.add_argument("--predictions", type=Path, nargs="+")
+    cli.add_argument("--part", type=int, default=0)
+    cli.add_argument("--parts", type=int, default=1)
+    args = cli.parse_args()
+    if not 0 <= args.part < args.parts <= 8 or (args.model and not args.peer):
+        cli.error("Invalid shard or missing peer")
+    probe(args) if args.model else score(args)

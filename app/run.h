@@ -12,7 +12,7 @@
 #define MU_RUN_OPTIONS \
     "         [--allow-search] [--allow-write] [--allow-exec] [--command-timeout-ms N (default 120000)]\n" \
     "         --requests N [--steps N] [--max-tokens N (not Codex)] [--activity]\n" \
-    "         [--memory keep|window|summary|adaptive] [--memory-trigger-groups N --memory-keep-groups N]\n" \
+    "         [--memory keep|window|summary|adaptive|decision] [--memory-trigger-groups N] [--memory-keep-groups N]\n" \
     MU_RUN_STORE_OPTIONS \
     "         [--reasoning-effort LEVEL] -- TASK\n"
 
@@ -27,6 +27,8 @@
  * mu's private store; other services use their explicit MU_<SERVICE>_API_KEY
  * environment, plus optional MU_ANTHROPIC_WORKSPACE_ID for Anthropic.
  * --requests is required and limits main and auxiliary dispatches together.
+ * Default memory is decision with two raw groups and task-local read_evidence.
+ * Use --memory keep for the full history without the lookup tool.
  * Memory is volatile unless a store is explicitly selected; --recall is read-only.
  * --activity reports operation facts on stderr after the Host returns. A
  * reporting failure is visible even if the journal itself closed successfully.
