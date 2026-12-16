@@ -409,7 +409,7 @@ static void root_identity(const char *root)
     CHECK(!stat(root, &st));
     expected = (mu_workspace_id_t){st.st_dev, st.st_ino};
     for (mask = 0; mask < 8; ++mask) {
-        mu_local_scope_t scope = {mask & 1u, (mask >> 1) & 1u, (mask >> 2) & 1u};
+        mu_local_scope_t scope = {.write = mask & 1u, .exec = (mask >> 1) & 1u, .search = (mask >> 2) & 1u};
         mu_tool_adapter_t adapter;
         void *owner = NULL;
         selection.expected = &expected;

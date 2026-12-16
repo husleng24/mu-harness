@@ -18,6 +18,8 @@
 
 所有工作流都在 GitHub 托管的临时 Linux VM 上执行。任务及 Docker 镜像只在运行器上拉取，不上传 Harbor Hub。私有仓库会消耗 Actions 额度。前三个工作流不需要 Secret，随 `bench/cloud` 上对应路径的 push 运行；进入默认分支后可手动触发。付费实验单独触发。Actions 证据保留 14 天。用 `gh run view RUN_ID` 查看状态或在对应页面查看日志和 Artifacts，不需要在本机安装 Harbor。
 
+[Decision 记忆对照](decision/README.md)单独记录新策略的成对决策、出处、实际工具、完整请求体和公开基准。可以本地运行，无需启动线上工作流。
+
 ## 1. 生产代码回归与配对测量
 
 [Linux 工作流](../.github/workflows/linux.yml) · [本轮运行](https://github.com/husleng24/mu-harness/actions/runs/48990567137) · [验收与失败记录](../docs/implementation-plan.md#36-host任务存储与原生投影重构linux-离线验收)

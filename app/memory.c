@@ -9,7 +9,7 @@ static int span_valid(mu_bytes_t s) { return !s.size || s.data != NULL; }
 static size_t group_end(const mu_context_t *source, size_t start, size_t *last_id)
 {
     const mu_record_t *r = source->records;
-    size_t end = start + 1, i, j, count;
+    size_t end = start + 1, i, j, count, largest = 0;
     if (r[start].run_id != r[0].run_id || r[start].kind != MU_RECORD_DECISION ||
         r[start].data.decision.kind != MU_DECISION_ACTIONS ||
         r[start].request_id <= *last_id || !span_valid(r[start].data.decision.text)) return 0;
@@ -18,8 +18,13 @@ static size_t group_end(const mu_context_t *source, size_t start, size_t *last_i
         if (r[end].run_id != r[0].run_id || r[end].request_id != *last_id || !r[end].data.action.id ||
             !r[end].data.action.name.size || !span_valid(r[end].data.action.name) ||
             !span_valid(r[end].data.action.arguments)) return 0;
-        for (j = start + 1; j < end; ++j)
-            if (r[j].data.action.id == r[end].data.action.id) return 0;
+        /* Increasing IDs cannot collide with an earlier action. Unordered
+         * IDs remain valid and still require an exact membership check. */
+        if (r[end].data.action.id > largest) largest = r[end].data.action.id;
+        else {
+            for (j = start + 1; j < end; ++j)
+                if (r[j].data.action.id == r[end].data.action.id) return 0;
+        }
         ++end;
     }
     count = end - start - 1;
@@ -59,19 +64,29 @@ mu_result_t mu_memory_check(const mu_context_t *source, size_t first_record, siz
     return MU_OK;
 }
 
+static int valid_options(const mu_memory_options_t *options)
+{
+    switch (options->mode) {
+    case MU_MEMORY_KEEP: return 1;
+    case MU_MEMORY_DECISION: return options->keep_groups && !options->trigger_groups;
+    case MU_MEMORY_ADAPTIVE: return options->keep_groups && options->trigger_groups > options->keep_groups;
+    case MU_MEMORY_WINDOW:
+    case MU_MEMORY_SUMMARY: return options->trigger_groups > options->keep_groups;
+    default: return 0;
+    }
+}
+
 static mu_result_t plan(void *configuration, const mu_context_t *source, size_t first_record, mu_memory_plan_t *out)
 {
     const mu_memory_options_t *options = configuration;
     mu_memory_plan_t next = { MU_MEMORY_KEEP, first_record };
-    size_t current;
+    size_t current, trigger;
     mu_result_t rc;
-    if (!options || !out || (options->mode != MU_MEMORY_KEEP && options->mode != MU_MEMORY_WINDOW &&
-        options->mode != MU_MEMORY_SUMMARY && options->mode != MU_MEMORY_ADAPTIVE) ||
-        (options->mode != MU_MEMORY_KEEP && options->trigger_groups <= options->keep_groups) ||
-        (options->mode == MU_MEMORY_ADAPTIVE && !options->keep_groups)) return MU_INVALID_ARGUMENT;
+    if (!options || !out || !valid_options(options)) return MU_INVALID_ARGUMENT;
     rc = mu_memory_check(source, first_record, &current);
     if (rc != MU_OK) return rc;
-    if (options->mode != MU_MEMORY_KEEP && current > options->trigger_groups) {
+    trigger = options->mode == MU_MEMORY_DECISION ? options->keep_groups : options->trigger_groups;
+    if (options->mode != MU_MEMORY_KEEP && current > trigger) {
         /* The entire source is already validated. Each group has exactly one
          * leading decision, and keep_groups < current, so this walk cannot
          * cross first_record. Keeping zero groups selects the empty suffix. */

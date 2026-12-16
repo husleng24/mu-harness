@@ -60,6 +60,8 @@ typedef struct {
 } mu_run_options_t;
 /** Parse a one-shot command without I/O. Requires absolute workspace, --allow-read,
  * model, task and explicit --requests shared by main and summary dispatches.
+ * Omitted --memory selects decision. Decision retains two complete groups
+ * unless --memory-keep-groups specifies a positive count. It has no trigger.
  * CLI request and step limits accept positive size_t, not the TUI settings range.
  * @return Nonzero on success; output is unchanged on failure.
  */

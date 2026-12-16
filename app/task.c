@@ -26,6 +26,25 @@ mu_task_options_t mu_task_options_defaults(void)
     o.provider = "codex"; o.steps = 8; o.command_timeout_ms = 120000;
     return o;
 }
+static int select_memory(mu_run_options_t *run, int keep_set)
+{
+    mu_memory_options_t *m = &run->memory;
+    if (!run->mode) run->mode = "decision";
+    if (!strcmp(run->mode, "keep")) return !keep_set && !m->trigger_groups;
+    if (!strcmp(run->mode, "decision")) {
+        m->mode = MU_MEMORY_DECISION;
+        /* Preserve two recent steps of a tool chain before the first rebuild.
+         * An explicit zero remains invalid, even when --memory is omitted. */
+        if (!keep_set) m->keep_groups = 2;
+        return m->keep_groups && !m->trigger_groups;
+    }
+    if (!keep_set || m->trigger_groups <= m->keep_groups) return 0;
+    if (!strcmp(run->mode, "window")) m->mode = MU_MEMORY_WINDOW;
+    else if (!strcmp(run->mode, "summary")) m->mode = MU_MEMORY_SUMMARY;
+    else if (!strcmp(run->mode, "adaptive") && m->keep_groups) m->mode = MU_MEMORY_ADAPTIVE;
+    else return 0;
+    return 1;
+}
 /* Only a one-shot command has a Memory policy and explicit dispatch budget.
  * The workbench overlays its own bounded, possibly saved, session limits. */
 static int parse(int argc, char **argv, mu_task_options_t *out, mu_run_options_t *run, mu_task_start_t *start)
@@ -89,7 +108,7 @@ static int parse(int argc, char **argv, mu_task_options_t *out, mu_run_options_t
         (o.text != NULL && (*o.text == 0 || strlen(o.text) > MU_CONTEXT_TASK_CAP))) return 0;
     if ((o.max_tokens != 0 && strcmp(o.provider, "codex") == 0) || (timeout != 0 && !o.scope.exec)) return 0;
     if (timeout != 0) o.command_timeout_ms = (uint64_t)timeout;
-    if (run && keep_set != (run->memory.trigger_groups != 0)) return 0;
+    if (run && !select_memory(run, keep_set)) return 0;
     if (start) *start = local;
     *out = o; return 1;
 }
@@ -104,21 +123,11 @@ int mu_task_options_overlay(int argc, char **argv, mu_task_options_t *out)
 int mu_task_options_parse(int argc, char **argv, mu_run_options_t *out)
 {
     mu_run_options_t run = {0};
-    mu_memory_options_t *memory = &run.memory;
     run.task = mu_task_options_defaults();
     if (!parse(argc, argv, &run.task, &run, NULL) || !run.task.workspace || run.task.workspace[0] != '/' ||
         !run.task.allow_read || !run.task.model || !run.task.text || !run.task.requests) return 0;
     if ((run.parent && !run.directory) ||
         (run.recall && (run.directory || run.task.scope.write || run.task.scope.exec))) return 0;
-    if (!run.mode) run.mode = "keep";
-    if (strcmp(run.mode, "window") == 0) memory->mode = MU_MEMORY_WINDOW;
-    else if (strcmp(run.mode, "summary") == 0) memory->mode = MU_MEMORY_SUMMARY;
-    else if (strcmp(run.mode, "adaptive") == 0) {
-        if (!memory->keep_groups) return 0;
-        memory->mode = MU_MEMORY_ADAPTIVE;
-    } else if (strcmp(run.mode, "keep") != 0) return 0;
-    if (memory->mode == MU_MEMORY_KEEP ? memory->trigger_groups != 0 :
-        memory->trigger_groups <= memory->keep_groups) return 0;
     *out = run; return 1;
 }
 /* The provider may retain its instructions through a failed close. Compose
@@ -168,6 +177,9 @@ const char *mu_task_turn_policy(mu_turn_input_t first)
 const char *mu_task_policy(const mu_memory_options_t *memory)
 {
     if (!memory) return TASK_POLICY ANSWER_POLICY;
+    if (memory->mode == MU_MEMORY_DECISION) return RUN_POLICY
+        " In mu_decision, states are last observations and events are earlier independent outcomes. "
+        "Unknown applicability leaves current inputs unverified. Use read_evidence for missing historical details.";
     if (memory->mode != MU_MEMORY_ADAPTIVE) return RUN_POLICY;
     return RUN_POLICY
         " In a projection, derived_summary may encode mu_progress: the earlier public records in order, "
