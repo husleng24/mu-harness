@@ -1,4 +1,5 @@
 #include "conversation.h"
+#include "agents.h"
 #include "tools/jobs.h"
 #include "tools/mcp.h"
 #include <stdlib.h>
@@ -70,6 +71,8 @@ mu_conversation_result_t mu_conversation_run(mu_conversation_t *s, mu_turn_input
     const mu_host_config_t *config, mu_host_result_t *result, const char **error)
 {
     mu_task_t *task = NULL;
+    mu_host_config_t host = *config;
+    int durable = 0;
     mu_context_result_t opened;
     mu_result_t rc;
     *error = "Session stopped; use /new. No task was replayed";
@@ -77,12 +80,18 @@ mu_conversation_result_t mu_conversation_run(mu_conversation_t *s, mu_turn_input
     if (input.source == MU_INPUT_HANDOFF && mu_conversation_context(s).count) {
         s->failed = 1; *error = "Handoff requires a fresh session"; return MU_CONVERSATION_ERROR;
     }
-    opened = mu_task_open_turn(&s->options, input, config, &task, error);
+#ifdef MU_WITH_STORE
+    durable = s->history != NULL;
+#endif
+    mu_agents_begin(s->options.scope.delegate, &host, durable);
+    opened = mu_task_open_turn(&s->options, input, &host, &task, error);
     if (opened != MU_CONTEXT_OK) {
+        mu_agents_end(s->options.scope.delegate);
         s->failed = 1;
         return opened == MU_CONTEXT_CANCELLED ? MU_CONVERSATION_CANCELLED : MU_CONVERSATION_ERROR;
     }
     rc = mu_task_run_session(task, &s->host, result);
+    mu_agents_end(s->options.scope.delegate);
     *error = NULL;
     if (s->options.attempts && s->options.receipt) {
         mu_budget_t *b = &s->options.receipt->budget;
@@ -96,10 +105,7 @@ mu_conversation_result_t mu_conversation_run(mu_conversation_t *s, mu_turn_input
             s->attempts = calls;
             /* A durable journal already reserved each dispatch at ATTEMPT.
              * In memory the provider owns the count until the Run stops. */
-#ifdef MU_WITH_STORE
-            if (!s->history)
-#endif
-                b->charged += used;
+            if (!durable && !s->options.scope.delegate) b->charged += used;
         }
     }
     if (mu_task_close(task) != 0) {

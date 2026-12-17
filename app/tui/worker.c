@@ -30,7 +30,7 @@ struct mu_tui_worker {
     mu_record_t records[MU_TASK_RECORDS];
     unsigned char bytes[MU_TASK_BYTES];
     size_t count, used;
-    size_t authorized_effect;
+    size_t authorized_effect, issued;
     char skill[MU_SKILL_ID];
     char text[];
 };
@@ -168,7 +168,7 @@ static int wait_for_approval(mu_tui_worker_t *w, const struct timespec *deadline
     return pthread_cond_timedwait(&w->wake, &w->mutex, deadline);
 #endif
 }
-static mu_host_authorization_t authorize(void *context, const mu_request_t *request)
+mu_host_authorization_t mu_tui_confirm_agent(void *context, const char *note, const mu_request_t *request)
 {
     mu_tui_worker_t *w = context;
     const mu_action_t *action = &request->data.action.action;
@@ -177,6 +177,48 @@ static mu_host_authorization_t authorize(void *context, const mu_request_t *requ
     mu_host_authorization_t result;
     int rc = 0;
     mu_local_operation_t op = mu_local_request(action->name, w->options->scope);
+    int child = note && op != MU_LOCAL_DELEGATE;
+    if (note && strlen(note) >= sizeof(w->view.approval_note)) return MU_HOST_AUTH_ERROR;
+    if (action->name.size > sizeof(w->view.approval_bytes) || action->arguments.size > sizeof(w->view.approval_bytes) - action->name.size ||
+        clock_gettime(CLOCK_MONOTONIC, &deadline) != 0) return MU_HOST_AUTH_ERROR;
+    if (deadline.tv_sec < 0 || (uintmax_t)deadline.tv_sec > UINTMAX_MAX - 300u) return MU_HOST_AUTH_ERROR;
+    end = (time_t)((uintmax_t)deadline.tv_sec + 300u);
+    if (end < deadline.tv_sec || (uintmax_t)end != (uintmax_t)deadline.tv_sec + 300u) return MU_HOST_AUTH_ERROR;
+    deadline.tv_sec = end;
+    lock(w);
+    if (w->view.cancelled || w->view.fault) {
+        result = w->view.fault ? MU_HOST_AUTH_ERROR : MU_HOST_AUTH_DENY;
+        unlock(w); return result;
+    }
+    w->view.expands = mu_plan_expands(w->options->approved, op, action->arguments);
+    w->view.approval = *request;
+    /* Run-local request IDs can coincide in the two children. The UI
+     * uses a unique ticket as well as a fresh nonce for every child. */
+    w->view.ticket = child ? MU_TASK_RECORDS + ++w->issued : request->id;
+    strcpy(w->view.approval_note, note ? note : "");
+    memcpy(w->view.approval_bytes, action->name.data, action->name.size);
+    memcpy(w->view.approval_bytes + action->name.size, action->arguments.data, action->arguments.size);
+    w->view.approval.data.action.action.name.data = w->view.approval_bytes;
+    w->view.approval.data.action.action.arguments.data = w->view.approval_bytes + action->name.size;
+    w->view.waiting = 1; w->responded = 0;
+    while (!w->responded && !w->view.cancelled && !w->view.fault && rc == 0)
+        rc = wait_for_approval(w, &deadline);
+    if (rc != 0 && rc != ETIMEDOUT) {
+        w->view.fault = 1; w->view.error = "Authorization wait failed";
+    }
+    if (rc == ETIMEDOUT) w->view.error = "Authorization timed out; request denied";
+    /* A timed wait may expire while a response is concurrently published.
+     * Timeout is authoritative: an accepted UI response is not execution. */
+    result = w->view.fault ? MU_HOST_AUTH_ERROR :
+        rc == 0 && w->responded && w->allow && !w->view.cancelled ? MU_HOST_AUTH_ALLOW : MU_HOST_AUTH_DENY;
+    if (result == MU_HOST_AUTH_ALLOW && !child && op != MU_LOCAL_LOG) w->authorized_effect = request->id;
+    w->view.waiting = 0;
+    unlock(w); return result;
+}
+static mu_host_authorization_t authorize(void *context, const mu_request_t *request)
+{
+    mu_tui_worker_t *w = context;
+    mu_local_operation_t op = mu_local_request(request->data.action.action.name, w->options->scope);
     if (op == MU_LOCAL_READ) return MU_HOST_AUTH_ALLOW;
     if (op == MU_LOCAL_UNAVAILABLE) return MU_HOST_AUTH_DENY;
     if (op != MU_LOCAL_LOG && w->options->receipt && w->options->receipt->local_request) {
@@ -197,37 +239,9 @@ static mu_host_authorization_t authorize(void *context, const mu_request_t *requ
         }
     }
 #endif
-    if (action->name.size > sizeof(w->view.approval_bytes) || action->arguments.size > sizeof(w->view.approval_bytes) - action->name.size ||
-        clock_gettime(CLOCK_MONOTONIC, &deadline) != 0) return MU_HOST_AUTH_ERROR;
-    if (deadline.tv_sec < 0 || (uintmax_t)deadline.tv_sec > UINTMAX_MAX - 300u) return MU_HOST_AUTH_ERROR;
-    end = (time_t)((uintmax_t)deadline.tv_sec + 300u);
-    if (end < deadline.tv_sec || (uintmax_t)end != (uintmax_t)deadline.tv_sec + 300u) return MU_HOST_AUTH_ERROR;
-    deadline.tv_sec = end;
-    lock(w);
-    if (w->view.cancelled || w->view.fault) {
-        result = w->view.fault ? MU_HOST_AUTH_ERROR : MU_HOST_AUTH_DENY;
-        unlock(w); return result;
-    }
-    w->view.expands = mu_plan_expands(w->options->approved, op, action->arguments);
-    w->view.approval = *request;
-    memcpy(w->view.approval_bytes, action->name.data, action->name.size);
-    memcpy(w->view.approval_bytes + action->name.size, action->arguments.data, action->arguments.size);
-    w->view.approval.data.action.action.name.data = w->view.approval_bytes;
-    w->view.approval.data.action.action.arguments.data = w->view.approval_bytes + action->name.size;
-    w->view.waiting = 1; w->responded = 0;
-    while (!w->responded && !w->view.cancelled && !w->view.fault && rc == 0)
-        rc = wait_for_approval(w, &deadline);
-    if (rc != 0 && rc != ETIMEDOUT) {
-        w->view.fault = 1; w->view.error = "Authorization wait failed";
-    }
-    if (rc == ETIMEDOUT) w->view.error = "Authorization timed out; request denied";
-    /* A timed wait may expire while a response is concurrently published.
-     * Timeout is authoritative: an accepted UI response is not execution. */
-    result = w->view.fault ? MU_HOST_AUTH_ERROR :
-        rc == 0 && w->responded && w->allow && !w->view.cancelled ? MU_HOST_AUTH_ALLOW : MU_HOST_AUTH_DENY;
-    if (result == MU_HOST_AUTH_ALLOW && op != MU_LOCAL_LOG) w->authorized_effect = request->id;
-    w->view.waiting = 0;
-    unlock(w); return result;
+    if (op == MU_LOCAL_DELEGATE)
+        return mu_agents_authorize(w->options->scope.delegate, request);
+    return mu_tui_confirm_agent(w, NULL, request);
 }
 static mu_bytes_t steer(void *context, size_t request_id)
 {
@@ -417,7 +431,7 @@ int mu_tui_worker_respond(mu_tui_worker_t *w, size_t run_id, size_t request_id, 
     int accepted = 0;
     lock(w);
     if (w->view.waiting && !w->responded && !w->view.cancelled && !w->view.fault &&
-        run_id == w->view.run_id && request_id == w->view.approval.id) {
+        run_id == w->view.run_id && request_id == w->view.ticket) {
         w->responded = 1; w->allow = allow != 0; w->view.waiting = 0;
         sync_ok(pthread_cond_signal(&w->wake)); accepted = 1;
     }

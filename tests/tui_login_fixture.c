@@ -163,7 +163,38 @@ static int reconcile(const char *body, size_t calls, char *response, size_t capa
         CHECK(text && mu_json_read(&observation, text, strlen(text), 32768));
         output = yyjson_doc_get_root(observation.doc);
     }
-    if (yyjson_equals_str(yyjson_obj_get(root, "task"), "RECONCILE-mcp")) {
+    if (yyjson_equals_str(yyjson_obj_get(root, "task"), "RECONCILE-agents") ||
+        yyjson_equals_str(yyjson_obj_get(root, "task"), "RECONCILE-crash")) {
+        if (!calls) {
+            CHECK(strstr(body, "delegate"));
+            name = "delegate";
+            args = yyjson_equals_str(yyjson_obj_get(root, "task"), "RECONCILE-crash") ?
+                "{\"tasks\":[{\"goal\":\"RECONCILE-wait\",\"requests\":2,\"mode\":\"read\",\"deliverable\":\"answer\"},"
+                "{\"goal\":\"RECONCILE-b\",\"requests\":3,\"mode\":\"read\",\"deliverable\":\"answer\"}]}" :
+                "{\"tasks\":[{\"goal\":\"RECONCILE-a\",\"requests\":2,\"mode\":\"read\",\"deliverable\":\"answer\"},"
+                "{\"goal\":\"RECONCILE-b\",\"requests\":3,\"mode\":\"read\",\"deliverable\":\"answer\"}]}";
+        } else {
+            yyjson_val *children = yyjson_obj_get(output,"children"), *item;
+            size_t i, count;
+            CHECK(yyjson_arr_size(children) == 2);
+            yyjson_arr_foreach(children,i,count,item) {
+                if (!yyjson_is_true(yyjson_obj_get(item, "completed")))
+                    fprintf(stderr, "Child stopped with %s after %llu dispatches\n", yyjson_get_str(yyjson_obj_get(item,"stop")),
+                        (unsigned long long)yyjson_get_uint(yyjson_obj_get(item,"used")));
+                CHECK(yyjson_is_true(yyjson_obj_get(item,"completed")) && yyjson_get_uint(yyjson_obj_get(item,"used")) == 2);
+                CHECK(yyjson_equals_str(yyjson_obj_get(item,"answer"),"Evidence checked"));
+            }
+        }
+    } else if (yyjson_obj_get(root,"assignment")) {
+        int a = yyjson_equals_str(yyjson_obj_get(root,"task"), "RECONCILE-a");
+        CHECK(a || yyjson_equals_str(yyjson_obj_get(root,"task"), "RECONCILE-b"));
+        CHECK(!strstr(body,"RECONCILE-agents") && !strstr(body,"RECONCILE-crash") &&
+            !strstr(body,"\"name\":\"delegate\"") && !strstr(body,"\"name\":\"run_process\""));
+        if (!calls) {
+            name = "read_file";
+            args = a ? "{\"path\":\"a\",\"offset\":0,\"length\":16}" : "{\"path\":\"b\",\"offset\":0,\"length\":16}";
+        } else CHECK(yyjson_equals_str(yyjson_obj_get(output,"content"),a ? "FROM_ONE" : "FROM_TWO"));
+    } else if (yyjson_equals_str(yyjson_obj_get(root, "task"), "RECONCILE-mcp")) {
         CHECK(strstr(body, "mcp__local__echo") && !strstr(body, "mcp_server.py") &&
             !strstr(body, "SECRET_META") && !strstr(body, "mcp__local__unsafe"));
         if (!calls) { name = "mcp__local__echo"; args = "{\"message\":\"realwire\",\"count\":2}"; }
@@ -408,6 +439,12 @@ mu_http_result_t __wrap_mu_http_post(mu_http_state_t *state, const char *url,
         return MU_HTTP_OK;
     }
 #ifdef MU_WITH_STORE
+    if (strstr(body, "RECONCILE-wait")) {
+        FILE *waiting = fopen("child-waiting","w");
+        CHECK(waiting && !fclose(waiting));
+        CHECK(!released(cancel));
+        return MU_HTTP_CANCELLED;
+    }
     if (strstr(body, "RECONCILE-") || strstr(body, "SHELL-CHECK")) {
         n = strstr(body, "SHELL-CHECK") ? shell_task(body, state->calls, response, capacity) :
             reconcile(body, state->calls, response, capacity);

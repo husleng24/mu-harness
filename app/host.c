@@ -440,6 +440,10 @@ static void run_model(host_state_t *host)
     if (!input.summary.size) visible -= host->tools->summary_only_count;
     if (context.count && context.records[context.count - 1].kind == MU_RECORD_USER)
         input.user_attachment = config->user_attachment;
+    if (config->reserve_model) {
+        if (!config->reserve_model(config->budget_context)) { fail(out, MU_HOST_BUDGET, MU_OK); return; }
+        if (cancelled(&config->cancel)) return;
+    }
     if (!begin_attempt(host)) return;
 
     /* Even a failed prepare can own resources. Every exit before a successful

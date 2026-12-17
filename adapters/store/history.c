@@ -204,7 +204,7 @@ static int decode_session(mu_history_t *h, sqlite3_stmt *q, mu_history_info_t *v
     v->finish = -1;
     if (sqlite3_column_type(q, 8) == SQLITE_INTEGER) {
         sqlite3_int64 reason = sqlite3_column_int64(q, 8);
-        if (!size_column(q, 9, &error) || error > MU_HOST_AUTHORIZATION ||
+        if (!size_column(q, 9, &error) || error > MU_HOST_BUDGET ||
             reason < -1 || reason > MU_RUNTIME_ERROR) return 0;
         v->stopped = 1;
         v->finish = (int)reason;

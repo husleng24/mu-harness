@@ -33,6 +33,7 @@ typedef struct {
     int plan; /**< Read-only planning, no process, service or delegation capability. */
     const mu_plan_t *approved; /**< Frozen guidance only. Borrow through the final session close. */
     const char *mcp_config; /**< Explicit startup JSON, borrowed. No launch during task creation. */
+    int parallel; /**< Zero disables delegation. Otherwise one or two worker slots. */
     int jobs; /**< Enable task process tools, with exec consent and per-operation approval. */
     mu_receipt_t *receipt; /**< Borrowed root task state, serialized through the active Run. */
     void *meter; /**< Provider instance for measuring HTTP calls after a turn. */
@@ -145,6 +146,9 @@ mu_jobs_t *mu_task_jobs(mu_task_t *task);
 /** Borrow the CLI's optional configured service until task close. Discovery
  * must complete before Run. No discovery or refresh during a Run. */
 mu_mcp_t *mu_task_mcp(mu_task_t *task);
+/** Bind an optional queue after the one-shot workspace and durable budget
+ * have been loaded. The queue outlives the Run. Return zero on success. */
+int mu_task_attach_agents(mu_task_t *task, mu_delegation_t *queue);
 /** Run once with the single-task Memory coordinator and the Host policy used
  * at open (a journal may be attached before dispatch). Model configuration must
  * outlive cleanup. The task owns retained main model/tool cleanup; the caller

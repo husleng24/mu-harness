@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "run.h"
 #include "task.h"
+#include "agents.h"
 #include "provider.h"
 #include "approval.h"
 #include "activity.h"
@@ -122,12 +123,20 @@ static int answer(mu_bytes_t span)
     free(safe);
     return rc;
 }
+static mu_host_authorization_t authorize_run(void *context, const mu_request_t *request)
+{
+    const mu_approval_t *policy = context;
+    if (mu_local_request(request->data.action.action.name, policy->scope) == MU_LOCAL_DELEGATE)
+        return mu_agents_authorize(policy->scope.delegate, request);
+    return mu_cli_authorize(context, request);
+}
+
 int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
 {
     mu_run_options_t cli;
     const mu_task_options_t *options = &cli.task;
     const char *error;
-    size_t i, http_attempts;
+    size_t i, http_attempts, previous_http, child_http;
     mu_receipt_t receipt = {0};
 #ifdef MU_WITH_STORE
     size_t run_id = 0;
@@ -154,7 +163,7 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
                   "--model ID --workspace /absolute/directory --allow-read\n"
                   MU_RUN_OPTIONS
                   "--reasoning-effort applies to Codex and DeepSeek. See --help for compiled providers.\n"
-                  "--requests limits total main and summary dispatches and HTTP attempts. No automatic retries.\n"
+                  "--requests limits main, summary and child dispatches and HTTP attempts. No automatic retries.\n"
                   "Default memory is decision with 2 recent groups and read_evidence. Use a positive keep count without a trigger.\n"
                   "Use --memory keep for full history. Window, Summary and Adaptive require trigger > keep >= 0. "
                   "Adaptive requires keep >= 1 and authorizes "
@@ -182,7 +191,7 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     if (provider == NULL) { (void)say(stderr, error); (void)say(stderr, "\n"); goto done; }
     config.host = mu_task_host_config(options->steps);
     config.host.cancel = (mu_cancel_t){ cancelled, &approval };
-    config.host.authorize_request = mu_cli_authorize;
+    config.host.authorize_request = authorize_run;
     config.host.authorization_context = &approval;
     config.policy = mu_summary_policy(&cli.memory);
     config.model_requests = options->requests;
@@ -219,6 +228,13 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         if (cli.parent) mu_changes_resume(mu_task_changes(task), &receipt);
     }
 #endif
+    if (options->parallel) {
+        if (!receipt.budget.granted) receipt.budget.granted = options->requests;
+        approval.scope.delegate = mu_agents_open(options,&context->workspace_id,mu_agent_provider_open,mu_cli_confirm_agent,&error);
+        if (!approval.scope.delegate || mu_task_attach_agents(task,approval.scope.delegate)) {
+            (void)say(stderr, "Cannot bind child tasks. No inference sent.\n"); goto done;
+        }
+    }
     if ((cli.track && (error = mu_changes_track(mu_task_changes(task), cli.track))) ||
         (cli.actual && (error = mu_changes_select(mu_task_changes(task), cli.actual, cli.reference)))) {
         (void)say(stderr, error); (void)say(stderr, "\n"); goto done;
@@ -284,7 +300,14 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         if (*cancel) result = 130;
         if (report_incomplete || error) goto done;
     }
+    previous_http = receipt.budget.http;
     rc = mu_task_run(task, &config, &adapter, summary_provider ? &summary_adapter : NULL, &session);
+    child_http = receipt.budget.http - previous_http;
+    if (approval.scope.delegate) {
+        const char *children = mu_agents_report(approval.scope.delegate);
+        if (children && (!say(stderr, "Child batch (unverified)\n") || !say(stderr,children) || !say(stderr,"\n")))
+            report_incomplete = 1;
+    }
     if (mu_task_jobs(task) || approval.scope.mcp) {
         if (mu_mcp_stop(approval.scope.mcp)) report_incomplete = 1;
         if (mu_jobs_stop_all(mu_task_jobs(task))) report_incomplete = 1;
@@ -303,8 +326,7 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         }
         free(local);
     }
-#ifdef MU_WITH_STORE
-    if (cli.directory) {
+    if (cli.directory || approval.scope.delegate) {
         size_t calls = mu_provider_report(provider).attempts;
         if (summary_provider) calls += mu_provider_report(summary_provider).attempts;
         if (calls <= SIZE_MAX - receipt.budget.http) receipt.budget.http += calls;
@@ -313,6 +335,7 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
             receipt.budget.granted, receipt.budget.charged, receipt.budget.held, mu_budget_left(receipt.budget), receipt.budget.http);
         if (!say(stderr, line)) report_incomplete = 1;
     }
+#ifdef MU_WITH_STORE
     if (cli.directory && (rc != MU_OK || mu_store_finish(store, &session))) {
         (void)snprintf(line, sizeof(line), "Journal finalization incomplete for run=%zu. Check mu memory inspect DIR before proceeding.\n", run_id);
         (void)say(stderr, line);
@@ -333,7 +356,11 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     }
 #endif
     report = mu_provider_report(provider);
-    http_attempts = report.attempts;
+    http_attempts = report.attempts + child_http;
+    if (approval.scope.delegate) {
+        (void)snprintf(line, sizeof(line), "child_http_attempts=%zu\n",child_http);
+        if (!say(stderr,line)) goto done;
+    }
     if (summary_provider != NULL) {
         mu_provider_report_t auxiliary = mu_provider_report(summary_provider);
         (void)snprintf(line, sizeof(line), "summary_http_attempts=%zu summary_last_http_status=%ld summary_has_finish=%d summary_finish=%d summary_host_error=%d\n",
@@ -402,6 +429,9 @@ done:
     if (mu_task_close(task) != 0) {
         (void)say(stderr, "Task cleanup remains incomplete; resources and configuration retained until process exit.\n");
         provider = NULL; result = 1;
+    }
+    if (mu_agents_close(approval.scope.delegate)) {
+        (void)say(stderr, "Child cleanup incomplete. Resources retained until exit.\n"); result = 1;
     }
     if (summary_provider != NULL) mu_provider_close(summary_provider);
     mu_provider_close(provider);

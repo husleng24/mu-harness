@@ -163,6 +163,15 @@ typedef struct {
      * Sender and adapter agree on format and size before submission. Empty
      * means absent. Invalid outside mu_host_session_run. */
     mu_bytes_t user_attachment;
+    /** Optional synchronous application allowance shared by independent Runs.
+     * Called at most once per model request, after local capacity checks and
+     * before ATTEMPT or prepare. Nonzero admits one dispatch. Zero stops
+     * with MU_HOST_BUDGET, without a model attempt or a fabricated decision.
+     * The owner accounts for any reservation, including cancellation, and
+     * serializes updates. No external work, Host reentry or changes to other
+     * descriptors. NULL preserves normal dispatch. Zero-init and recompile. */
+    int (*reserve_model)(void *context);
+    void *budget_context; /**< Caller state, borrowed for this Run only. */
 } mu_host_config_t;
 
 /** Separate, nonoverlapping caller-owned storage, valid until all result views
@@ -196,7 +205,8 @@ typedef enum {
     MU_HOST_ABORTED,         /**< Caller abandoned a live Host without cancelling the kernel. */
     MU_HOST_JOURNAL,         /**< Durable write failed; external effects may be unknown. */
     MU_HOST_OBSERVER,        /**< Observer rejected delivery after records were committed. */
-    MU_HOST_AUTHORIZATION    /**< Authorization callback failed or returned an invalid outcome. */
+    MU_HOST_AUTHORIZATION,   /**< Authorization callback failed or returned an invalid outcome. */
+    MU_HOST_BUDGET           /**< Application declined the next model dispatch. */
 } mu_host_error_t;
 
 /** Location of the first host failure, not a second kernel state machine. */

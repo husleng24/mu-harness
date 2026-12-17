@@ -3,6 +3,7 @@
 #include "setup.h"
 #include "conversation.h"
 #include "provider.h"
+#include "agents.h"
 /** @file worker.h
  * @brief One synchronous Host or user shell on a cancellable worker thread.
  */
@@ -41,6 +42,8 @@ typedef struct {
     int waiting; /**< A response is currently requested; respond still checks identity/state. */
     int cancelled; /**< Sticky cancellation request, not a replacement for result.finish. */
     int fault; /**< Frontend/assembly/delivery failure, not ordinary policy denial. */
+    size_t ticket; /**< Approval identity within run_id; children have independent Host IDs. */
+    char approval_note[MU_AGENT_PREVIEW]; /**< Copied, escaped scope of delegation or child action. */
     mu_request_t approval; /**< Current request when waiting; spans point into this snapshot. */
     unsigned char approval_bytes[MU_TASK_ACTION_BYTES]; /**< Owned approval payload copy. */
     mu_host_result_t result; /**< Metadata/views only; cleanup handles are never exposed. */
@@ -50,6 +53,9 @@ typedef struct {
     unsigned char preview[MU_TUI_PREVIEW_CAP]; /**< Snapshot-owned UTF-8, not terminated. */
     const char *error; /**< Optional static notice; fault/result determine failure, not its presence. */
 } mu_tui_snapshot_t;
+/** Parent-thread prompt for an agent batch or one child action. The worker
+ * copies the parameters and note, and waits for a matching ticket. */
+mu_host_authorization_t mu_tui_confirm_agent(void *context, const char *note, const mu_request_t *request);
 /** Start one task, copying prompt text and the model descriptor. Other option
  * strings, workspace identity and model configuration must remain valid
  * and immutable until successful close.
@@ -94,7 +100,7 @@ void mu_tui_worker_snapshot(mu_tui_worker_t *worker, mu_tui_snapshot_t *out);
  * limit is exhausted. Without that binding only Host boundaries apply.
  * @return NULL on staging, a static diagnostic on rejection with no change. */
 const char *mu_tui_worker_steer(mu_tui_worker_t *worker, size_t run_id, const char *text);
-/** Respond to exactly one current request. Stale, duplicate or cancelled replies
+/** Respond using the displayed Run and current snapshot ticket. Stale, duplicate or cancelled replies
  * are rejected without changing state. Acceptance is not execution; a concurrent
  * wait timeout still denies the action. @return Nonzero if accepted. */
 int mu_tui_worker_respond(mu_tui_worker_t *worker, size_t run_id, size_t request_id, int allow);

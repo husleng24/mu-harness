@@ -113,7 +113,7 @@ static mu_posix_result_t usage(void)
 #ifdef MU_WITH_STORE
                "           [-c | --continue | --resume [ID]] [--save-snapshots]\n"
 #endif
-               "           [--allow-read] [--allow-search] [--allow-write] [--allow-exec [--jobs] [--mcp JSON]] [--command-timeout-ms N]\n"
+               "           [--allow-read] [--allow-search] [--allow-write] [--allow-exec [--jobs] [--mcp JSON]] [--agents [--parallel 2]] [--command-timeout-ms N]\n"
                "           [--skills] [--skills-dir /personal/directory]\n"
                "           [--requests N] [--steps N] [--max-tokens N] [--reasoning-effort LEVEL] [-- DRAFT]\n"
                "With a foreground TTY, mu opens the workbench in the current directory. Non-TTY never implies model execution.\n"

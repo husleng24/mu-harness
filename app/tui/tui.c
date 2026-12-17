@@ -60,6 +60,7 @@ static const mu_tui_choice_t commands[] = {
     {"/diff", "Review changes since first write or /track"},
     {"/plan", "Propose, revise or start a read-only plan"},
     {"/skills", "List authorized skills and preview a method"},
+    {"/agents", "Inspect the last child batch and task allowance"},
     {"/mcp", "Inspect, start or stop a configured local MCP service"},
     {"/jobs", "Inspect task jobs and incremental process logs"},
     {"/continue", "Preview a new instance of this in-memory task"},
@@ -140,6 +141,8 @@ static int close_session(ui_t *ui)
 {
     if (mu_conversation_close(ui->session) != 0) return 1;
     ui->session = NULL;
+    if (mu_agents_close(ui->setup.options.scope.delegate)) return 1;
+    ui->setup.options.scope.delegate = NULL;
     ui->images = 0;
 #ifdef MU_WITH_RUN
     mu_provider_close(ui->channel.provider);
@@ -361,6 +364,33 @@ static const char *skill_command(ui_t *ui, char *args, mu_turn_input_t *input)
     if (error || task) ui->inspection[0] = 0;
     return error;
 }
+static const char *demo_agent(const mu_task_options_t *options, mu_agent_model_t *model)
+{
+    (void)options;
+    model->adapter = mu_tui_demo_model();
+    return NULL;
+}
+static const char *agent_command(ui_t *ui, const char *args)
+{
+    mu_task_options_t *options = &ui->setup.options;
+    const char *report = mu_agents_report(options->scope.delegate);
+    mu_budget_t budget = ui->receipt.budget;
+    int n;
+    if (*args) {
+        if (ui->session) return "Configure delegation before starting a task";
+        if (!strcmp(args,"enable")) options->parallel = 1;
+        else if (!strcmp(args,"parallel 2")) options->parallel = 2;
+        else if (!strcmp(args,"off")) options->parallel = 0;
+        else return "Use /agents [enable|parallel 2|off]";
+    }
+    n = snprintf(ui->inspection,sizeof(ui->inspection),
+        "Child tasks   slots=%d   task granted=%zu   charged=%zu   reserved=%zu   remaining=%zu   HTTP=%zu\n"
+        "Grants include child requests. Child completion never verifies the parent workspace.\n%s\n",
+        options->parallel,budget.granted,budget.charged,budget.held,mu_budget_left(budget),budget.http,
+        report ? report : "No child report. Configure /agents enable or /agents parallel 2 before a task.");
+    return n < 0 || (size_t)n >= sizeof(ui->inspection) ? "Child report exceeds capacity" : NULL;
+}
+
 static const char *service_command(ui_t *ui, const char *args)
 {
     const char *error;
@@ -679,7 +709,7 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
             }
         }
         reviewing = ui->view.waiting || ui->shell.reviewing;
-        review_id = ui->shell.reviewing ? ui->shell.visible : ui->view.approval.id;
+        review_id = ui->shell.reviewing ? ui->shell.visible : ui->view.ticket;
 #ifdef MU_WITH_RUN
         /* The worker publishes done under its mutex after all synchronous
          * transport and cleanup calls. Keep its mirror alive for diagnostics.
@@ -689,6 +719,8 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
             exhausted = !mu_budget_left(ui->receipt.budget);
         }
 #endif
+        if (ui->setup.options.scope.delegate && ui->view.done)
+            exhausted = !mu_budget_left(ui->receipt.budget);
         /* /new clears the editor. Never consume the only saved copy of
          * either kind of draft when a reset is required before submission. */
         reset_required = ui->view.done && (!ui->view.continuable || exhausted);
@@ -1000,8 +1032,8 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
         if (!reviewing && !strcmp(ui->encoded, "/quit")) break;
         if (ui->shell.worker) { message = "Shell running; wait or Esc to cancel. Draft retained"; continue; }
         if (ui->view.waiting) {
-            int allow = approval_id == ui->view.approval.id && strcmp(ui->encoded, challenge) == 0;
-            message = mu_tui_worker_respond(worker, run_id, ui->view.approval.id, allow) ?
+            int allow = approval_id == ui->view.ticket && strcmp(ui->encoded, challenge) == 0;
+            message = mu_tui_worker_respond(worker, run_id, ui->view.ticket, allow) ?
                 (allow ? accepted : "Request denied") : "Stale approval response rejected";
             ui->approval = (mu_tui_editor_t){0}; continue;
         }
@@ -1074,7 +1106,7 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
         ui->handoff.preview = 0;
         if (ui->plan.revision && !ui->plan.executing &&
             (ui->encoded[0] == '!' || !strcmp(ui->encoded, "/git") || !strncmp(ui->encoded, "/jobs", 5) ||
-             !strcmp(ui->encoded, "/mcp start"))) {
+             !strcmp(ui->encoded, "/mcp start") || !strncmp(ui->encoded, "/agents ", 8))) {
             message = "Plan mode is read-only. No command or job dispatched";
             ui->input = (mu_tui_editor_t){0};
             continue;
@@ -1101,6 +1133,16 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
             message = skill_command(ui, ui->encoded + (ui->encoded[7] ? 8 : 7), &input);
             if (input.text) goto submit;
             ui->input = (mu_tui_editor_t){0};
+            continue;
+        }
+        if (!strncmp(ui->encoded, "/agents", 7) && (!ui->encoded[7] || ui->encoded[7] == ' ')) {
+            if (worker && !ui->view.done) { message = "Wait for the current Run"; continue; }
+            mu_tui_queue_pause(&ui->queue);
+            mu_tui_recall_end(&ui->recall);
+            message = agent_command(ui, ui->encoded + (ui->encoded[7] ? 8 : 7));
+            ui->input = (mu_tui_editor_t){0};
+            if (message) ui->inspection[0] = 0;
+            help = ui->setup.panel = ui->queue_panel = 0; follow = 0; scroll = 0;
             continue;
         }
         if ((!strncmp(ui->encoded, "/jobs", 5) && (!ui->encoded[5] || ui->encoded[5] == ' ')) ||
@@ -1378,6 +1420,19 @@ submit:
                 runtime.attempts = attempts_used;
             }
 #endif
+            if (runtime.parallel) {
+                mu_agent_factory_t factory = demo_agent;
+#ifdef MU_WITH_RUN
+                if (!ui->setup.demo) factory = mu_agent_provider_open;
+#endif
+                if (!ui->receipt.budget.granted) ui->receipt.budget.granted = runtime.requests;
+                runtime.scope.delegate = mu_agents_open(&runtime, &ui->setup.identity, factory, mu_tui_confirm_agent, &error);
+                if (!runtime.scope.delegate) {
+                    if (close_session(ui)) goto session_failed;
+                    message = error; error = NULL; continue;
+                }
+                ui->setup.options.scope.delegate = runtime.scope.delegate;
+            }
 #ifdef MU_WITH_STORE
             if (selected || ui->sessions.enabled)
                 ui->session = mu_conversation_open_saved(&runtime, &model, ui->sessions.store,

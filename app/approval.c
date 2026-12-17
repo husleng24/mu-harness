@@ -15,7 +15,7 @@
 #define ARGUMENT_CAP 65536u
 #define DISPLAY_POOL 524288u
 
-static mu_host_authorization_t review(const mu_approval_t *policy, const mu_request_t *request, const char *configuration)
+static mu_host_authorization_t review(const mu_approval_t *policy, const mu_request_t *request, const char *configuration, const char *note)
 {
     const mu_action_t *action = request ? &request->data.action.action : NULL;
     mu_bytes_t payload = action ? action->arguments : (mu_bytes_t){(const unsigned char *)configuration, strlen(configuration)};
@@ -37,6 +37,10 @@ static mu_host_authorization_t review(const mu_approval_t *policy, const mu_requ
     if (policy->cancel != NULL && *policy->cancel) return MU_HOST_AUTH_DENY;
     if (!action) heading = "\nStart local MCP service (system access, no sandbox; tool calls require separate approval):\n";
     else switch (mu_local_request(action->name, policy->scope)) {
+    case MU_LOCAL_DELEGATE:
+        if (!note) return MU_HOST_AUTH_DENY;
+        heading = "\nProposed child task batch (separate grants, child writes require fresh approval):\n";
+        break;
     case MU_LOCAL_MCP: heading = "\nProposed MCP call (outgoing parameters, may have external effects):\n"; break;
     case MU_LOCAL_READ: return MU_HOST_AUTH_ALLOW;
     case MU_LOCAL_WRITE:
@@ -79,6 +83,7 @@ static mu_host_authorization_t review(const mu_approval_t *policy, const mu_requ
             request->id, (int)action->name.size, (const char *)action->name.data);
     if (n < 0 || (size_t)n >= sizeof(identity)) goto done;
     rc = mu_posix_notice(policy->output, heading, deadline, policy->cancel);
+    if (rc == MU_POSIX_OK && note) rc = mu_posix_notice(policy->output, note, deadline, policy->cancel);
     if (rc == MU_POSIX_OK) rc = mu_posix_notice(policy->output, identity, deadline, policy->cancel);
     if (rc == MU_POSIX_OK) rc = mu_posix_notice(policy->output, encoded, deadline, policy->cancel);
     if (rc == MU_POSIX_OK) rc = mu_posix_notice(policy->output, "\nType yes to authorize this action only; anything else denies: ", deadline, policy->cancel);
@@ -118,9 +123,13 @@ done:
 }
 mu_host_authorization_t mu_cli_authorize(void *context, const mu_request_t *request)
 {
-    return review(context, request, NULL);
+    return review(context, request, NULL, NULL);
+}
+mu_host_authorization_t mu_cli_confirm_agent(void *context, const char *note, const mu_request_t *request)
+{
+    return review(context, request, NULL, note);
 }
 mu_host_authorization_t mu_cli_confirm_service(const mu_approval_t *policy, const char *configuration)
 {
-    return policy->scope.exec ? review(policy, NULL, configuration) : MU_HOST_AUTH_DENY;
+    return policy->scope.exec ? review(policy, NULL, configuration, NULL) : MU_HOST_AUTH_DENY;
 }

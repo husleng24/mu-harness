@@ -79,8 +79,11 @@ static int welcome(mu_tui_page_t *p, const mu_tui_view_t *v)
             if (!literal(p, "HTTP attempts: pending until the Run stops\n")) return 0;
         } else if (v->snapshot->done) {
             size_t limit = v->limit ? v->limit : s->options.requests;
-            int n = snprintf(config, sizeof(config), "HTTP attempts: %zu/%zu this session    %zu remaining\n",
-                v->attempts, limit, v->attempts < limit ? limit - v->attempts : 0);
+            size_t remaining = v->attempts < limit ? limit - v->attempts : 0;
+            int n;
+            if (s->options.scope.delegate && s->options.receipt) remaining = mu_budget_left(s->options.receipt->budget);
+            n = snprintf(config, sizeof(config), "%sHTTP attempts: %zu/%zu this session    %zu remaining\n",
+                s->options.scope.delegate ? "Parent " : "",v->attempts,limit,remaining);
             if (n < 0 || (size_t)n >= sizeof(config) || !literal(p, config)) return 0;
             if (s->options.receipt && !s->demo) {
                 mu_budget_t b = s->options.receipt->budget;
@@ -321,6 +324,7 @@ static int transcript(mu_tui_page_t *p, const mu_tui_view_t *v)
     if (s->waiting) {
         const mu_action_t *a = &s->approval.data.action.action;
         mu_local_operation_t op = mu_local_request(a->name, v->setup->options.scope);
+        if (*s->approval_note && (!block(p,MU_VIEW_REVIEW,1) || !literal(p,s->approval_note))) return 0;
         if (!block(p, MU_VIEW_REVIEW, 1) || !literal(p, "Review request   ") || !add(p, a->name) ||
             !literal(p, "\n") || !add(p, a->arguments) || !literal(p, "\n")) return 0;
         if (s->expands && !literal(p, "Beyond the listed plan scope. Review additional file or external effects above.\n"))
@@ -423,7 +427,7 @@ static int chrome(mu_tui_page_t *p, const mu_tui_view_t *v)
         p->footer = "Enter denies unless exact    Esc cancel    PgUp/PgDn review parameters";
         p->short_hint = "Enter denies unless exact   PgUp/PgDn";
         strcpy(p->detail, v->challenge ? "Check the parameters" : "Preparing input");
-        rc = s->waiting ? snprintf(p->status, sizeof(p->status), "APPROVAL   Run %zu:%zu", v->run, s->approval.id) :
+        rc = s->waiting ? snprintf(p->status, sizeof(p->status), "APPROVAL   Run %zu:%zu", v->run, s->ticket) :
             v->shell->service ? snprintf(p->status, sizeof(p->status), "MCP START REVIEW") :
             snprintf(p->status, sizeof(p->status), "USER SHELL REVIEW   #%zu", v->shell->visible);
     } else if (v->shell && v->shell->worker) {
@@ -439,6 +443,8 @@ static int chrome(mu_tui_page_t *p, const mu_tui_view_t *v)
         p->state = s->continuable ? MU_VIEW_OK : MU_VIEW_ERROR;
         p->placeholder = s->continuable && !v->exhausted ? "Ask a follow-up" : "Use /new to start another session";
         if (s->fault) rc = snprintf(p->status, sizeof(p->status), "FRONTEND FAILURE   /new or /quit");
+        else if (s->result.error == MU_HOST_BUDGET)
+            rc = snprintf(p->status, sizeof(p->status), "REQUEST LIMIT   Inspect children and /continue or /resume");
         else if (s->result.error != MU_HOST_NO_ERROR)
             rc = snprintf(p->status, sizeof(p->status), "HOST FAILURE   error=%d stage=%d   /new or /quit", (int)s->result.error, (int)s->result.stage);
         else {

@@ -11,9 +11,7 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
-#ifndef __APPLE__
-#include <sys/random.h>
-#endif
+#include "shared/nonce.h"
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -72,11 +70,7 @@ static mu_job_t *create(mu_jobs_t *jobs, mu_bytes_t args)
 {
     uint64_t nonce;
     mu_job_t *job;
-#ifdef __APPLE__
-    if (getentropy(&nonce, sizeof(nonce))) return NULL;
-#else
-    if (getrandom(&nonce, sizeof(nonce), GRND_NONBLOCK) != (ssize_t)sizeof(nonce)) return NULL;
-#endif
+    if (!mu_nonce(&nonce)) return NULL;
     if (args.size > MU_LOCAL_ARGUMENT_CAP || !(job = calloc(1, sizeof(*job) + args.size))) return NULL;
     (void)snprintf(job->id, sizeof(job->id), "%016" PRIx64, nonce);
     if (find(jobs, job->id) || pthread_mutex_init(&job->lock, NULL)) { free(job); return NULL; }

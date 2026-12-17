@@ -911,6 +911,33 @@ static mu_host_authorization_t request_policy(void *context, const mu_request_t 
     if (policy->cancel) policy->scenario->fixture.cancel = 1;
     return policy->outcome;
 }
+static int take_one(void *context)
+{
+    size_t *remaining = context;
+    if (!*remaining) return 0;
+    --*remaining;
+    return 1;
+}
+static void test_shared_budget(void)
+{
+    scenario_t scenario;
+    size_t quota;
+    for (quota = 0; quota < 3; ++quota) {
+        size_t remaining = quota;
+        initialize(&scenario, 7);
+        scenario.config.reserve_model = take_one;
+        scenario.config.budget_context = &remaining;
+        run(&scenario);
+        if (quota == 2) finish(&scenario, MU_COMPLETED);
+        else {
+            failure(&scenario, MU_HOST_BUDGET, MU_WAITING);
+            CHECK(scenario.result.stage == MU_HOST_STAGE_MODEL);
+            CHECK(scenario.result.request_id == 1 + 2*quota && !scenario.result.pending.count);
+        }
+        CHECK(!remaining && scenario.fixture.model_stats.prepared == quota);
+        CHECK(scenario.fixture.tool_stats.executed == (quota > 0 ? 1u : 0u));
+    }
+}
 static void test_request_authorization(void)
 {
     scenario_t scenario;
@@ -1355,6 +1382,7 @@ int main(void)
     test_journal_cancellation();
     test_publication_channels();
     test_request_authorization();
+    test_shared_budget();
     test_preconditions();
     test_observer_publication();
     test_observer_external_outcomes();
