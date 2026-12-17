@@ -27,9 +27,10 @@ const char *mu_plan_capture(mu_plan_t *plan, const mu_context_t *context);
 /** Accept the displayed revision. No I/O or allocation of model requests.
  * On error return a static diagnostic, leaving no new approval. */
 const char *mu_plan_accept(mu_plan_t *plan);
-/** Render an immutable plan and the available scope. buffer includes a
+/** Render an immutable plan, its scope and any simulated or live grant.
+ * A zero grant denotes an unmetered offline plan. buffer includes a
  * terminator and is ignored on error. No side effects or requests. */
-const char *mu_plan_show(const mu_plan_t *plan, mu_local_scope_t scope, mu_budget_t budget, int offline,
+const char *mu_plan_show(const mu_plan_t *plan, mu_local_scope_t scope, mu_budget_t budget,
                          char *buffer, size_t capacity);
 /** Classify a proposed effect for individual review. Returns zero only
  * for a listed write or an action without an accepted plan. Never grants

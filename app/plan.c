@@ -108,7 +108,7 @@ const char *mu_plan_accept(mu_plan_t *p)
     return p->accepted ? NULL : "Cannot freeze this revision";
 }
 
-const char *mu_plan_show(const mu_plan_t *p, mu_local_scope_t scope, mu_budget_t budget, int offline,
+const char *mu_plan_show(const mu_plan_t *p, mu_local_scope_t scope, mu_budget_t budget,
                          char *buffer, size_t capacity)
 {
     mu_text_t out = {buffer, 0, capacity, 0};
@@ -129,10 +129,12 @@ const char *mu_plan_show(const mu_plan_t *p, mu_local_scope_t scope, mu_budget_t
     mu_text_add(&out, "Available on start    read%s%s%s%s\nEach effect still requires its own approval.\n",
         scope.search ? ", search" : "", scope.write ? ", write" : "", scope.exec ? ", commands" : "",
         scope.project_skills || scope.skills_dir ? ", skills" : "");
-    if (!offline) {
+    if (budget.granted) {
         if (p->extra && !mu_budget_add(&budget, p->extra)) return "Request allowance overflow";
-        mu_text_add(&out, "Requests    %zu remaining including %zu staged    /plan add N before starting\n",
-                    mu_budget_left(budget), p->extra);
+        mu_text_add(&out, "Requests    %zu remaining", mu_budget_left(budget));
+        if (!p->executing)
+            mu_text_add(&out, " including %zu staged    /plan add N before starting", p->extra);
+        mu_text_add(&out, "\n");
     }
     if (p->proposal && !p->executing) mu_text_add(&out, "%s    /plan revise TEXT    /plan discard\n",
         p->accepted ? "/plan start" : "/plan accept");

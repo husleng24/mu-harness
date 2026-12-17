@@ -100,7 +100,7 @@ done:
 }
 
 const char *mu_tui_continue_preview(mu_tui_continue_t *s, const mu_tui_snapshot_t *v,
-    const mu_receipt_t *receipt, const char *args, int demo, char *text, size_t capacity)
+    const mu_receipt_t *receipt, const char *args, char *text, size_t capacity)
 {
     mu_text_t out = {text, 0, capacity, 0};
     mu_budget_t b = receipt->budget;
@@ -113,8 +113,8 @@ const char *mu_tui_continue_preview(mu_tui_continue_t *s, const mu_tui_snapshot_
         args += args[4] ? 5 : 4;
         from = v->committed.count;
     }
-    if (*args && (demo || !mu_decimal(args, &extra) || extra > 128 || !mu_budget_add(&b, extra)))
-        return "Usage: /continue [goal] [additional requests 1..128, model only]";
+    if (*args && (!b.granted || !mu_decimal(args, &extra) || extra > 128 || !mu_budget_add(&b, extra)))
+        return "Usage: /continue [goal] [additional requests 1..128 for a metered task]";
     /* An automatic selection can omit older batches, never part of one.
      * Keep the latest observation and anything after it, even on failure. */
     for (;;) {
@@ -131,7 +131,7 @@ const char *mu_tui_continue_preview(mu_tui_continue_t *s, const mu_tui_snapshot_
         from = i;
     }
     mu_text_add(&out, "Continue task   Run %zu   %zu bytes   local preview\n", v->run_id, n);
-    if (!demo) mu_text_add(&out, "Requests   %zu charged   %zu added on confirmation   %zu available\n",
+    if (b.granted) mu_text_add(&out, "Requests   %zu charged   %zu added on confirmation   %zu available\n",
                           b.charged, extra, mu_budget_left(b));
     if (receipt->uncertain) mu_text_add(&out, "Unresolved effect. Read-only until /review\n");
     if (v->pending.count) mu_text_add(&out, "Unpublished diagnostics omitted. Inspect /activity\n");

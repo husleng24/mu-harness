@@ -125,6 +125,13 @@ const char *mu_tui_sessions_admit(mu_tui_sessions_t *v, const mu_conversation_t 
     return NULL;
 }
 
+/* A legacy model task needs an explicit grant even without saved counters.
+ * Plain offline tasks remain unmetered. */
+static int metered(const mu_tui_sessions_t *v)
+{
+    return !v->setup->demo || v->receipt.budget.granted;
+}
+
 static const char *preview(mu_tui_sessions_t *v, size_t session, size_t revision,
                            size_t first, size_t last, int goal);
 
@@ -490,11 +497,13 @@ static const char *preview(mu_tui_sessions_t *v, size_t session, size_t revision
                 p->ref.session, p->ref.revision, mu_resume_outcome(p), p->turns,
                 p->turns == 1 ? "" : "s", v->warning) ||
         !(v->setup->demo ? append(v, "Offline demo    no HTTP requests    %zu steps per Run\n", o->steps) :
-            append(v, "New model instance    %s / %s    thinking %s    %zu steps per Run\n"
+            append(v, "New model instance    %s / %s    thinking %s    %zu steps per Run\n",
+                o->provider, o->model ? o->model : "choose /model",
+                o->effort ? o->effort : "default", o->steps)) ||
+        (metered(v) && !append(v,
                 "Task requests    %zu granted    %zu charged    %zu known HTTP    %zu remaining%s\n"
                 "/resume add N    preview an additional 1..128 requests\n",
-                o->provider, o->model ? o->model : "choose /model",
-                o->effort ? o->effort : "default", o->steps, budget->granted, budget->charged, budget->http,
+                budget->granted, budget->charged, budget->http,
                 mu_budget_left(*budget), v->receipt.known ? "" : " (prior allowance unknown)")) ||
         (v->receipt.planning && !append(v, "Read-only plan revision %zu. Resume to revise, then accept again.\n", v->receipt.planning)) ||
         (v->receipt.live && !append(v, "Unconfirmed resources    %zu    inspect before continuing\n", v->receipt.live)) ||
@@ -543,7 +552,7 @@ const char *mu_tui_sessions_resume(mu_tui_sessions_t *v, char *args)
     if (!strncmp(args, "add ", 4)) {
         size_t amount;
         mu_budget_t b = v->receipt.budget;
-        if (!v->preview || !v->enabled || v->setup->demo) return "Open a saved model task with /resume ID";
+        if (!v->preview || !v->enabled || !metered(v)) return "Open a saved metered task with /resume ID";
         if (v->extra) return "Reopen the preview to change the proposed amount";
         if (!mu_decimal(args + 4, &amount) || amount > 128 || !mu_budget_add(&b, amount) ||
             b.granted > INT64_MAX) return "Use /resume add N with 1..128 requests";
@@ -588,7 +597,7 @@ const char *mu_tui_sessions_confirm(mu_tui_sessions_t *v, const char *task, mu_t
     if (!v->preview || !v->enabled) return "Enable saving and open /resume ID before sending";
     if (!mu_tui_plain_task(task)) return "Use /resume send TASK with a plain instruction";
     if (v->receipt.live) return "Inspect /jobs or reconcile unconfirmed resources in /sessions before resuming";
-    if (!v->setup->demo && !mu_budget_left(v->receipt.budget) && !v->extra)
+    if (metered(v) && !mu_budget_left(v->receipt.budget) && !v->extra)
         return "Request limit reached. Use /resume add N and confirm the preview";
     error = mu_tui_setup_ready(v->setup);
     if (!error) error = mu_history_check(v->store, v->resume.source.ref);

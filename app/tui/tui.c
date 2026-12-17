@@ -281,7 +281,7 @@ static const char *review_local(ui_t *ui)
 }
 static const char *show_plan(ui_t *ui)
 {
-    return mu_plan_show(&ui->plan, ui->setup.options.scope, ui->receipt.budget, ui->setup.demo,
+    return mu_plan_show(&ui->plan, ui->setup.options.scope, ui->receipt.budget,
                         ui->inspection, sizeof(ui->inspection));
 }
 static const char *plan_command(ui_t *ui, const char *args, mu_turn_input_t *input, int *starting)
@@ -306,14 +306,14 @@ static const char *plan_command(ui_t *ui, const char *args, mu_turn_input_t *inp
     if (!strncmp(args, "add ", 4)) {
         size_t extra;
         mu_budget_t budget = ui->receipt.budget;
-        if (!p->accepted || ui->setup.demo || !mu_decimal(args+4, &extra) || extra > 128 || !mu_budget_add(&budget, extra))
-            return "Use /plan add N (1..128) after accepting a model plan";
+        if (!p->accepted || !budget.granted || !mu_decimal(args+4, &extra) || extra > 128 || !mu_budget_add(&budget, extra))
+            return "Use /plan add N (1..128) after accepting a metered plan";
         p->extra = extra;
         return show_plan(ui);
     }
     if (!strcmp(args, "start")) {
         if (!p->accepted) return "Inspect /plan and use /plan accept first";
-        if (!ui->setup.demo && !mu_budget_left(ui->receipt.budget) && !p->extra)
+        if (ui->receipt.budget.granted && !mu_budget_left(ui->receipt.budget) && !p->extra)
             return "No requests left. Stage an explicit allowance with /plan add N";
 #ifdef MU_WITH_STORE
         if (ui->accepted_ref.session) {
@@ -736,13 +736,11 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
         /* The worker publishes done under its mutex after all synchronous
          * transport and cleanup calls. Keep its mirror alive for diagnostics.
          * Sample again only after a new Run, never during a request. */
-        if (ui->channel.provider != NULL && ui->view.done) {
-            if (!previous_done) attempts = ui->channel.report(ui->channel.provider).attempts;
-            exhausted = !mu_budget_left(ui->receipt.budget);
-        }
+        if (ui->channel.provider != NULL && ui->view.done && !previous_done)
+            attempts = ui->channel.report(ui->channel.provider).attempts;
 #endif
-        if (ui->setup.options.scope.delegate && ui->view.done)
-            exhausted = !mu_budget_left(ui->receipt.budget);
+        if (ui->view.done)
+            exhausted = ui->receipt.budget.granted && !mu_budget_left(ui->receipt.budget);
         /* /new clears the editor. Never consume the only saved copy of
          * either kind of draft when a reset is required before submission. */
         reset_required = ui->view.done && (!ui->view.continuable || exhausted);
@@ -1218,7 +1216,7 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
                 mu_tui_continue_t *s = &ui->continuation;
                 if (!s->json || s->run != ui->view.run_id || !mu_tui_plain_task(ui->encoded + 15))
                     message = "Preview /continue before /continue send TASK";
-                else if (!ui->setup.demo && !s->extra && !mu_budget_left(ui->receipt.budget))
+                else if (ui->receipt.budget.granted && !s->extra && !mu_budget_left(ui->receipt.budget))
                     message = "Request limit reached. Preview /continue N for additional requests";
                 else {
                     continuing = 1;
@@ -1227,7 +1225,7 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
                 }
             } else {
                 message = mu_tui_continue_preview(&ui->continuation, &ui->view, &ui->receipt,
-                    ui->encoded + (ui->encoded[9] ? 10 : 9), ui->setup.demo, ui->inspection, sizeof(ui->inspection));
+                    ui->encoded + (ui->encoded[9] ? 10 : 9), ui->inspection, sizeof(ui->inspection));
                 if (message) ui->inspection[0] = 0;
             }
             ui->input = (mu_tui_editor_t){0}; continue;
@@ -1448,14 +1446,18 @@ submit:
             message = bind_report(ui);
             if (message) { mu_tui_queue_pause(&ui->queue); continue; }
             runtime = *options;
+            /* Funding belongs to the task. Removing delegation in a read-only
+             * plan must not remove the demo's shared dispatch allowance. */
+            if (!ui->setup.demo || runtime.parallel || ui->receipt.budget.granted) {
+                if (!ui->receipt.budget.granted) ui->receipt.budget.granted = runtime.requests;
+                runtime.requests = mu_budget_left(ui->receipt.budget);
+                if (!runtime.requests) { message = no_requests; continue; }
+            }
             if (ui->receipt.planning && !starting) mu_task_restrict_plan(&runtime);
             else if (starting || ui->plan.executing) runtime.approved = &ui->plan;
             if (ui->setup.demo) model = mu_tui_demo_model();
 #ifdef MU_WITH_RUN
             else {
-                if (!ui->receipt.budget.granted) ui->receipt.budget.granted = options->requests;
-                runtime.requests = mu_budget_left(ui->receipt.budget);
-                if (!runtime.requests) { message = no_requests; continue; }
                 const char *policy = runtime.plan ? mu_task_plan_policy() :
                     mu_task_turn_policy(input, runtime.approved != NULL);
                 mu_provider_options_t selection = {options->provider, options->model, policy,
@@ -1472,7 +1474,6 @@ submit:
 #ifdef MU_WITH_RUN
                 if (!ui->setup.demo) factory = mu_agent_provider_open;
 #endif
-                if (!ui->receipt.budget.granted) ui->receipt.budget.granted = runtime.requests;
                 runtime.scope.delegate = mu_agents_open(&runtime, &ui->setup.identity, factory, mu_tui_confirm_agent, &error);
                 if (!runtime.scope.delegate) {
                     if (close_session(ui)) goto session_failed;

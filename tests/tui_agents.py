@@ -11,7 +11,8 @@ import tempfile
 import time
 
 sys.dont_write_bytecode = True
-from tui_history import history
+from tui_history import history, run
+from tui_session import composer
 from tui_jobs import screen
 from tui_pty import BINARY, Terminal
 
@@ -56,6 +57,71 @@ def demo(work, home, saved):
         with history(work, home) as db:
             assert db.execute('SELECT granted,charged,http,held FROM task_state').fetchone() == (10,10,0,0)
             assert db.execute("SELECT count(*) FROM attempts WHERE kind='model'").fetchone() == (4,)
+
+
+def planned_task(home, saved):
+    """Planning, execution, delegation and continuation share one grant."""
+    work = home / 'planned'
+    work.mkdir()
+    (work / 'reference').write_text('FROM_PLAN')
+    (work / 'other').write_text('SECOND_READ')
+    options = ['--parallel', '2', '--requests', '1']
+    if saved:
+        options.append('--save-snapshots')
+    t = run(work, home, options)
+    try:
+        if saved:
+            t.command('/sessions enable', 'preimages saved')
+            t.command('/sessions on', 'Session saving enabled')
+        t.command('/plan write answer FROM_PLAN', 'Plan revision 1')
+        t.command('/plan accept', 'accepted locally')
+        t.command('/plan start', 'No requests left')
+        t.command('/plan add 8', '8 remaining including 8 staged')
+        t.command('/agents', 'granted=1 ')
+        screen(t, 'charged=1 ', 'remaining=0')
+        mark = len(t.data)
+        t.send(b'/plan start\r')
+        token = t.approval(2, mark)
+        assert not (work / 'answer').exists()
+        t.send(token + b'\r')
+        t.wait(b'COMPLETED   Run 2', mark)
+        mark, shown = batch(t, 3, task('read answer'), task('read other'))
+        assert 'slots=2' in shown
+        t.wait(b'COMPLETED   Run 3', mark)
+        t.command('/agents', 'reserved=0')
+        shown = screen(t, 'FROM_PLAN', 'SECOND_READ')
+        assert 'charged=9' in shown and 'remaining=0' in shown, shown
+        t.command('/check answer reference', 'snapshot=PASS')
+        if saved:
+            t.send(b'/quit\r')
+            t.finish()
+            t.close()
+            t = run(work, home, options)
+            t.command('/resume 1', 'snapshot=PASS')
+            t.command('/resume send read answer', 'Request limit reached')
+            assert composer(screen(t, 'Request limit reached'))[1] == ['/resume send read answer']
+            t.send(b'\x15')
+            t.command('/resume add 2', 'Additional requests proposed')
+            t.command('/resume send read answer', 'COMPLETED   Run 1')
+        else:
+            t.command('/continue', 'Continue task')
+            t.command('/continue send read answer', 'Request limit reached')
+            t.command('/continue 2', '2 added on confirmation')
+            t.command('/continue send read answer', 'COMPLETED   Run 4')
+        t.command('/agents', 'charged=11')
+        screen(t, 'granted=11', 'remaining=0')
+        t.command('/checks', 'snapshot=PASS')
+        (work / 'answer').write_text('external change')
+        t.command('/checks', 'snapshot=UNKNOWN')
+        screen(t, 'history=PASS', 'drift=yes')
+        t.send(b'/quit\r')
+        t.finish()
+    finally:
+        t.close()
+    if saved:
+        with history(work, home) as db:
+            assert db.execute('SELECT planning,granted,charged,http,held FROM task_state').fetchall() == [(0,11,11,0,0)]
+            assert db.execute('SELECT count(*) FROM turns').fetchone() == (4,)
 
 
 def cli(work, home):
@@ -113,4 +179,5 @@ if __name__ == '__main__':
             cli(work,home)
         else:
             demo(work,home,'--saved' in sys.argv)
+            planned_task(home, '--saved' in sys.argv)
     print('children passed')
