@@ -262,7 +262,8 @@ int mu_tui_setup_describe(const mu_tui_setup_t *s, char *text, size_t capacity)
             "/permissions none      Revoke access\n"
             "/permissions search on|off   List paths, scan files and send matches\n"
             "/permissions write on|off    Enable or disable file changes\n"
-            "/permissions exec on|off     Enable or disable commands\n\n"
+            "/permissions exec on|off     Enable or disable commands\n"
+            "/skills   Review enabled directories and their sending scope\n\n"
             "Every change or command requires approval. This is not a sandbox.\n",
             s->demo ? "the offline demo (no network)" : s->options.provider);
     } else if (s->panel == MU_TUI_STATUS_PANEL) {

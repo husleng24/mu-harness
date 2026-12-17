@@ -14,6 +14,7 @@
 #include "continue.h"
 #include "jobs.h"
 #include "tools/changes.h"
+#include "tools/skills.h"
 #include "paths.h"
 #include "shared/posix_output.h"
 #include "view.h"
@@ -55,6 +56,7 @@ static const mu_tui_choice_t commands[] = {
     {"/resume ", "Preview saved turns before continuing"},
 #endif
     {"/diff", "Review changes since first write or /track"},
+    {"/skills", "List authorized skills and preview a method"},
     {"/jobs", "Inspect task jobs and incremental process logs"},
     {"/continue", "Preview a new instance of this in-memory task"},
     {"/review", "Reconcile a local unconfirmed effect"},
@@ -240,6 +242,46 @@ static const char *review_local(ui_t *ui)
     r->local_run = r->local_request = 0;
     r->uncertain = 0;
     return "Reconciliation recorded. Future actions still need approval";
+}
+static const char *skill_command(ui_t *ui, char *args, mu_turn_input_t *input)
+{
+    mu_local_scope_t *scope = &ui->setup.options.scope;
+    mu_cancel_t cancel = {0};
+    mu_skills_t *skills;
+    const char *error;
+    char *task = NULL;
+    if (!ui->setup.options.allow_read) return "Workspace read/send consent required";
+    int enable = !strcmp(args, "enable") && !scope->project_skills;
+    mu_local_scope_t preview = *scope;
+    if (!strcmp(args, "off")) {
+        if (ui->session) return "Use /new before changing skill directories";
+        scope->project_skills = 0; scope->skills_dir = NULL;
+        return "Skills disabled for this process";
+    }
+    if (!strcmp(args, "enable")) {
+        if (ui->session) return "Enable project skills before starting the task";
+        preview.project_skills = 1;
+        args += 6;
+    } else if (!strncmp(args, "use ", 4)) {
+        if (ui->shell.pending) return "Clear the pending shell report before selecting a skill";
+        args += 4;
+        task = strchr(args, ' ');
+        if (!task || task == args || !task[1]) return "Use /skills use ID TASK";
+        *task++ = 0;
+    }
+    if (!preview.project_skills && !preview.skills_dir)
+        return "Use /skills enable for .agents/skills or --skills-dir /absolute/path for personal skills";
+    error = mu_skills_open(ui->setup.workspace, &ui->setup.identity, preview, &cancel, &skills);
+    if (error) return error;
+    error = mu_skills_show(skills, args, &cancel, ui->inspection, sizeof(ui->inspection));
+    mu_skills_close(skills);
+    if (!error && enable) scope->project_skills = 1;
+    if (!error && task) {
+        input->text = task;
+        input->skill = args;
+    }
+    if (error || task) ui->inspection[0] = 0;
+    return error;
 }
 static const char *job_command(ui_t *ui, char *args)
 {
@@ -906,6 +948,16 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
             continue;
         }
         ui->handoff.preview = 0;
+        if (!strncmp(ui->encoded, "/skills", 7) && (!ui->encoded[7] || ui->encoded[7] == ' ')) {
+            if (worker && !ui->view.done) { message = "Wait for the current Run"; continue; }
+            mu_tui_queue_pause(&ui->queue);
+            mu_tui_recall_end(&ui->recall);
+            help = ui->setup.panel = ui->queue_panel = 0; follow = 0; scroll = 0;
+            message = skill_command(ui, ui->encoded + (ui->encoded[7] ? 8 : 7), &input);
+            if (input.text) goto submit;
+            ui->input = (mu_tui_editor_t){0};
+            continue;
+        }
         if (!strncmp(ui->encoded, "/jobs", 5) && (!ui->encoded[5] || ui->encoded[5] == ' ')) {
             if (worker && !ui->view.done) { message = "Wait for the current Run"; continue; }
             mu_tui_queue_pause(&ui->queue);

@@ -121,6 +121,27 @@ int mu_task_context_steer(const char *text, mu_task_context_t *context)
     context->input = (mu_bytes_t){(const unsigned char *)encoded, size};
     return 1;
 }
+int mu_task_context_add(mu_task_context_t *context, const char *key, const char *value)
+{
+    mu_bytes_t original = context->input;
+    size_t k = strlen(key), n = strlen(value), cap = CONTEXT_CAP + MU_CONTEXT_ATTACHMENT_CAP, size;
+    unsigned char *text, *at;
+    if (!k || k > 32 || strspn(key, "abcdefghijklmnopqrstuvwxyz_") != k ||
+        !original.size || original.size > cap || original.data[original.size-1] != '}' ||
+        n < 2 || n > cap || value[0] != '{' || value[n-1] != '}' ||
+        original.size + k + n + 4 > cap) return 0;
+    size = original.size + k + n + 4;
+    text = realloc((void *)original.data, size + 1);
+    if (!text) return 0;
+    at = text + original.size - 1;
+    *at++ = ','; *at++ = '"';
+    memcpy(at, key, k); at += k;
+    *at++ = '"'; *at++ = ':';
+    memcpy(at, value, n); at += n;
+    *at++ = '}'; *at = 0;
+    context->input = (mu_bytes_t){text, size};
+    return 1;
+}
 void mu_task_context_close(mu_task_context_t *context)
 {
     if (context != NULL) { free((void *)context->input.data); free(context->root_rules); *context = (mu_task_context_t){0}; }

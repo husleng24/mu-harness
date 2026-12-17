@@ -22,7 +22,7 @@ typedef struct {
 typedef enum {
     MU_LOCAL_UNAVAILABLE = -1, /**< Unknown or disabled in the supplied scope. */
     MU_LOCAL_READ, MU_LOCAL_WRITE, MU_LOCAL_EDIT, MU_LOCAL_PROCESS, MU_LOCAL_FIND, MU_LOCAL_SEARCH,
-    MU_LOCAL_EVIDENCE, MU_LOCAL_START, MU_LOCAL_LOG, MU_LOCAL_INPUT, MU_LOCAL_STOP, MU_LOCAL_COUNT
+    MU_LOCAL_EVIDENCE, MU_LOCAL_START, MU_LOCAL_LOG, MU_LOCAL_INPUT, MU_LOCAL_STOP, MU_LOCAL_SKILL, MU_LOCAL_COUNT
 } mu_local_operation_t;
 
 /** Task-local access to an already authorized observation, never a path or
@@ -39,6 +39,7 @@ typedef struct {
 } mu_local_evidence_t;
 
 typedef struct mu_changes mu_changes_t; /**< Optional caller-owned local task report. */
+typedef struct mu_skills mu_skills_t; /**< Authorized per-Run skill catalog. */
 typedef struct mu_jobs mu_jobs_t; /**< Explicit task-owned process/log service. */
 /** Optional workspace operations, all off when zero-initialized. */
 typedef struct {
@@ -47,6 +48,8 @@ typedef struct {
     int search; /**< Consent to discover paths, scan file contents and send matches. */
     const mu_local_evidence_t *evidence; /**< Optional same-task read_evidence source. Zero-init and recompile. */
     mu_changes_t *changes; /**< Borrow through close. Local receipts grant no additional permission. */
+    int project_skills; /**< Enable project .agents/skills metadata and on-demand content. */
+    const char *skills_dir; /**< Optional user-authorized absolute skill directory. */
     mu_jobs_t *jobs; /**< Borrow through close. Exposed only with exec consent. */
     mu_receipt_t *receipt; /**< Optional caller-owned task counters, never credentials. */
 } mu_local_scope_t;
@@ -70,6 +73,7 @@ int mu_local_is_reader(mu_bytes_t name);
 typedef struct {
     mu_local_tools_config_t config; /**< Initialize before selection. */
     const mu_workspace_id_t *expected; /**< Optional identity to require at open, borrowed through close. */
+    mu_skills_t *catalog; /**< Required for enabled skill tools. Borrow through successful close. */
     int directory_rules; /**< With read consent, attach new AGENTS.md versions and guard writes and process cwd. */
     const char *root_rules; /**< If enabled, root text already sent or NULL for absent. Borrow through close. */
     mu_local_scope_t private_registered; /**< Written by mu_local_select only. */

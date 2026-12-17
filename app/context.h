@@ -19,6 +19,7 @@ typedef struct {
     const char *text; /**< User task as for mu_task_context_load. */
     mu_input_source_t source; /**< Selects exactly one provenance or none. */
     const char *attachment; /**< One JSON object or NULL for MU_INPUT_PLAIN. */
+    const char *skill; /**< Optional selection for task assembly, independent of attachment. */
     mu_bytes_t png; /**< Optional validated static PNG on plain session turns only. Borrow through Run. */
 } mu_turn_input_t;
 /** An owned USER or steering envelope and non-sensitive provenance metadata. */
@@ -73,6 +74,11 @@ mu_context_result_t mu_task_context_load_turn(const char *workspace, const mu_wo
  * Same text and output ownership as mu_task_context_load. Returns zero with
  * an empty context on invalid input, allocation or encoding failure. */
 int mu_task_context_steer(const char *text, mu_task_context_t *context);
+/** Append one application-generated JSON object to an owned initial USER.
+ * key is an ASCII field name supplied by the application (no user data).
+ * Fields share the original encoded envelope plus attachment capacity.
+ * Returns nonzero on success, otherwise unchanged. */
+int mu_task_context_add(mu_task_context_t *context, const char *key, const char *value);
 /** Release input after Host no longer needs it; safe on NULL/empty destinations.
  * @param[in,out] context Owner to free and zero; do not copy ownership.
  */

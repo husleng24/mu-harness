@@ -51,6 +51,7 @@ static int commands(mu_tui_page_t *p)
         "PgUp / PgDn  scroll    End on empty input  follow latest\n") &&
         heading(p, "Review") && literal(p,
         "/track PATH    /diff [PATH]    /check ACTUAL REFERENCE    /checks  local snapshots\n"
+        "/skills [ID]    preview enabled methods    /skills use ID TASK    include a method\n"
         "/jobs enable    /jobs start COMMAND    /jobs pty COMMAND    /jobs   controls and logs\n"
         "/continue [N]    preview in-memory restart    /review    reconcile a local effect\n"
         "Regular paste inserts text only. Writes and commands need fresh approval.\n"
@@ -127,6 +128,15 @@ static int user(mu_tui_page_t *p, const mu_record_t *record)
     }
     if (ok && yyjson_obj_get(yyjson_doc_get_root(envelope.doc), "user_shell"))
         ok = literal(p, "Included one user shell report without the command\n");
+    if (ok && yyjson_obj_get(yyjson_doc_get_root(envelope.doc), "skills")) {
+        yyjson_val *skills = yyjson_obj_get(yyjson_doc_get_root(envelope.doc), "skills");
+        yyjson_val *active = yyjson_obj_get(skills, "active");
+        const char *name = mu_json_string(yyjson_obj_get(active, "name"));
+        const char *source = mu_json_string(yyjson_obj_get(active, "source"));
+        if (name && source) ok = literal(p, "Selected skill    ") && literal(p, source) &&
+            literal(p, ":") && literal(p, name) && literal(p, "\n");
+        else ok = literal(p, "Included skill catalog    /skills for sources and warnings\n");
+    }
     if (ok && yyjson_obj_get(yyjson_doc_get_root(envelope.doc), "png_bytes"))
         ok = literal(p, "Included one PNG in this session\n");
     mu_json_close(&envelope); return ok;

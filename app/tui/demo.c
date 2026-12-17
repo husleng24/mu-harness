@@ -47,6 +47,18 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
         !mu_json_read(&parsed, context->records[user].data.user.data, context->records[user].data.user.size, MU_TASK_BYTES)) goto done;
     task = mu_json_string(yyjson_obj_get(yyjson_doc_get_root(parsed.doc), "task"));
     if (task == NULL) goto done;
+    if (!strcmp(task, "skill")) {
+        yyjson_val *skills = yyjson_obj_get(yyjson_doc_get_root(parsed.doc), "skills");
+        yyjson_val *active = yyjson_obj_get(skills, "active");
+        const char *text = mu_json_string(yyjson_obj_get(active, "content"));
+        out->text = span("No skill selected");
+        if (text) {
+            d->arguments = malloc(strlen(text) + 1);
+            if (!d->arguments) goto failed;
+            out->text = span(strcpy(d->arguments, text));
+        }
+        goto done;
+    }
     /* The offline fixture uses exactly the declarations the Host supplied
      * for this decision. Validation and approval still run in the Host. */
     if (!strncmp(task, "tool ", 5) && (space = strchr(task + 5, ' '))) {

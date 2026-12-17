@@ -19,6 +19,7 @@ typedef struct {
     const char *workspace; /**< Selection; resolve absolute path and obtain read consent before task open. */
     const mu_workspace_id_t *workspace_id; /**< Optional reviewed root identity. Borrow unchanged through close. */
     const char *text; /**< Optional draft during parsing; required before task open. */
+    const char *skill; /**< Optional one-shot skill selection, only from enabled roots. */
     const char *effort; /**< Optional provider-specific reasoning setting. */
     size_t requests; /**< HTTP attempts per provider owner, not kernel steps. */
     size_t steps; /**< External requests per kernel run. */
@@ -128,6 +129,8 @@ mu_context_result_t mu_task_open_turn(const mu_task_options_t *options, mu_turn_
 mu_task_context_t *mu_task_context(mu_task_t *task);
 /** Borrow the optional one-shot change report until successful task close. */
 mu_changes_t *mu_task_changes(mu_task_t *task);
+/** Return escaped local skill warnings for this Run. Borrow through close. */
+const char *mu_task_warnings(mu_task_t *task);
 /** Borrow the optional CLI-owned process service until task close. */
 mu_jobs_t *mu_task_jobs(mu_task_t *task);
 /** Run once with the single-task Memory coordinator and the Host policy used

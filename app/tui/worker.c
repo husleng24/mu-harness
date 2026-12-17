@@ -2,6 +2,7 @@
 #include "worker.h"
 #include "shared/image_limits.h"
 #include "tools/shell.h"
+#include "tools/skills.h"
 #include "tools/changes.h"
 #include <errno.h>
 #include <pthread.h>
@@ -28,6 +29,7 @@ struct mu_tui_worker {
     unsigned char bytes[MU_TASK_BYTES];
     size_t count, used;
     size_t authorized_effect;
+    char skill[MU_SKILL_ID];
     char text[];
 };
 /* These operations on live, non-robust, correctly owned primitives cannot fail
@@ -338,13 +340,14 @@ mu_tui_worker_t *mu_tui_worker_start_session(mu_turn_input_t input,
     size_t text = input.text ? strlen(input.text) : 0;
     size_t extra = input.attachment ? strlen(input.attachment) : 0;
     *error = "Cannot initialize worker";
-    if (!text || text > MU_CONTEXT_TASK_CAP || run_id == 0 || extra > MU_CONTEXT_ATTACHMENT_CAP ||
+    if ((input.skill && strlen(input.skill) >= MU_SKILL_ID) || !text || text > MU_CONTEXT_TASK_CAP || run_id == 0 || extra > MU_CONTEXT_ATTACHMENT_CAP ||
         (input.png.size && (input.png.size > MU_IMAGE_BYTES || !input.png.data || input.source != MU_INPUT_PLAIN || input.attachment)) ||
         (channel && (channel->target || (channel->provider && !channel->report))) ||
         !mu_conversation_ready(session)) return NULL;
     w = calloc(1, sizeof(*w) + text + extra + 2 + input.png.size);
     if (w == NULL) return NULL;
     w->options = mu_conversation_options(session); w->session = session; w->view.run_id = run_id;
+    if (input.skill) w->input.skill = strcpy(w->skill, input.skill);
     w->input.source = input.source; w->input.text = strcpy(w->text, input.text);
     if (input.png.size) {
         void *bytes = memcpy(w->text + text + 1, input.png.data, input.png.size);

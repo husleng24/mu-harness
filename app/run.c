@@ -194,7 +194,7 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     context = mu_task_context(task);
     (void)snprintf(line, sizeof(line), "workspace_rules=%s source=workspace-root/AGENTS.md bytes=%zu\n",
                    context->rules_present ? "loaded" : "absent", context->rules_bytes);
-    if (!say(stderr, line)) goto done;
+    if (!say(stderr, line) || (*mu_task_warnings(task) && !say(stderr, mu_task_warnings(task)))) goto done;
     approval.scope.jobs = mu_task_jobs(task);
 #ifdef MU_WITH_STORE
     if (cli.directory) {

@@ -89,6 +89,8 @@ static mu_posix_result_t usage(void)
 #endif
                "API keys if compiled: MU_KIMI_API_KEY, MU_GLM_API_KEY, MU_DEEPSEEK_API_KEY, MU_DOUBAO_API_KEY, MU_GEMINI_API_KEY.\n"
 #endif
+               "";
+    static const char local[] =
 #ifdef MU_WITH_STORE
                "  mu memory inspect|export DIR\n  mu memory artifact DIR RUN RECORD\n"
                "  mu memory review DIR RUN REQUEST --reconciled\n  mu memory resources DIR LATEST_RUN --reconciled\n"
@@ -112,6 +114,7 @@ static mu_posix_result_t usage(void)
                "           [-c | --continue | --resume [ID]] [--save-snapshots]\n"
 #endif
                "           [--allow-read] [--allow-search] [--allow-write] [--allow-exec [--jobs]] [--command-timeout-ms N]\n"
+               "           [--skills] [--skills-dir /personal/directory]\n"
                "           [--requests N] [--steps N] [--max-tokens N] [--reasoning-effort LEVEL] [-- DRAFT]\n"
                "With a foreground TTY, mu opens the workbench in the current directory. Non-TTY never implies model execution.\n"
 #ifdef MU_WITH_STORE
@@ -127,15 +130,20 @@ static mu_posix_result_t usage(void)
 #endif
 #ifndef MU_WITH_RUN
                "Compiled model providers: none\n";
-    return say(stderr, guide);
+    char text[sizeof(guide) + sizeof(local)];
+    memcpy(text, guide, sizeof(guide)-1);
+    memcpy(text + sizeof(guide)-1, local, sizeof(local));
+    return say(stderr, text);
 #else
                "Compiled model providers:";
     /* Use the same registry as the picker. Bound the whole diagnostic by
      * one write deadline, regardless of how many providers are enabled. */
-    char text[sizeof(guide) + 128u];
+    char text[sizeof(guide) + sizeof(local) + 128u];
     size_t count, i, used = sizeof(guide) - 1;
     const mu_provider_choice_t *providers = mu_provider_choices(&count);
     memcpy(text, guide, used);
+    memcpy(text + used, local, sizeof(local)-1);
+    used += sizeof(local)-1;
     for (i = 0; i < count; ++i) {
         int n = snprintf(text + used, sizeof(text) - used, " %s", providers[i].name);
         if (n < 0 || (size_t)n >= sizeof(text) - used) return MU_POSIX_IO;
