@@ -1,0 +1,212 @@
+{
+  "date": "2026-12-17",
+  "base": "90031a2f0041e6004fac3e79a81fc070cb6af102",
+  "candidate": "6718f8c780f314a53eaa2df8d0fb2b9625e6453c",
+  "environment": {
+    "system": "Linux 6.8.0-149-generic x86_64",
+    "gcc": "gcc (Ubuntu 11.4.0-1ubuntu1~22.04.2) 11.4.0",
+    "git": "git version 2.34.1",
+    "sqlite": "3.37.2",
+    "python": "3.10.12",
+    "mode": "Release",
+    "external_network": false,
+    "provider": "offline"
+  },
+  "task_runs": [
+    {
+      "slots": 1,
+      "check": "PASS",
+      "after_edit": "UNKNOWN",
+      "granted": 7,
+      "charged": 6,
+      "dispatch_approvals": 1,
+      "http": 0,
+      "peak_kib": 13348,
+      "store_bytes": 45056,
+      "snapshot_bytes": 375,
+      "user_bytes": 229,
+      "observation_bytes": 751
+    },
+    {
+      "slots": 2,
+      "check": "PASS",
+      "after_edit": "UNKNOWN",
+      "granted": 7,
+      "charged": 6,
+      "dispatch_approvals": 1,
+      "http": 0,
+      "peak_kib": 13168,
+      "store_bytes": 45056,
+      "snapshot_bytes": 375,
+      "user_bytes": 229,
+      "observation_bytes": 751
+    },
+    {
+      "slots": 2,
+      "check": "FAIL",
+      "after_edit": "UNKNOWN",
+      "granted": 7,
+      "charged": 6,
+      "dispatch_approvals": 1,
+      "http": 0,
+      "peak_kib": 13208,
+      "store_bytes": 45056,
+      "snapshot_bytes": 377,
+      "user_bytes": 229,
+      "observation_bytes": 751
+    },
+    {
+      "slots": 1,
+      "check": "FAIL",
+      "after_edit": "UNKNOWN",
+      "granted": 7,
+      "charged": 6,
+      "dispatch_approvals": 1,
+      "http": 0,
+      "peak_kib": 13376,
+      "store_bytes": 45056,
+      "snapshot_bytes": 377,
+      "user_bytes": 229,
+      "observation_bytes": 751
+    },
+    {
+      "slots": 1,
+      "check": "PASS",
+      "after_edit": "UNKNOWN",
+      "granted": 7,
+      "charged": 6,
+      "dispatch_approvals": 1,
+      "http": 0,
+      "peak_kib": 13368,
+      "store_bytes": 45056,
+      "snapshot_bytes": 375,
+      "user_bytes": 229,
+      "observation_bytes": 751
+    },
+    {
+      "slots": 2,
+      "check": "PASS",
+      "after_edit": "UNKNOWN",
+      "granted": 7,
+      "charged": 6,
+      "dispatch_approvals": 1,
+      "http": 0,
+      "peak_kib": 13240,
+      "store_bytes": 45056,
+      "snapshot_bytes": 375,
+      "user_bytes": 229,
+      "observation_bytes": 751
+    },
+    {
+      "slots": 2,
+      "check": "FAIL",
+      "after_edit": "UNKNOWN",
+      "granted": 7,
+      "charged": 6,
+      "dispatch_approvals": 1,
+      "http": 0,
+      "peak_kib": 13196,
+      "store_bytes": 45056,
+      "snapshot_bytes": 377,
+      "user_bytes": 229,
+      "observation_bytes": 751
+    },
+    {
+      "slots": 1,
+      "check": "FAIL",
+      "after_edit": "UNKNOWN",
+      "granted": 7,
+      "charged": 6,
+      "dispatch_approvals": 1,
+      "http": 0,
+      "peak_kib": 13256,
+      "store_bytes": 45056,
+      "snapshot_bytes": 377,
+      "user_bytes": 229,
+      "observation_bytes": 751
+    }
+  ],
+  "decision_wire": {
+    "bytes_per_main_request_delta": -98,
+    "correct_counts_both": {
+      "keep": {
+        "count": 16,
+        "correct": 16
+      },
+      "window": {
+        "count": 16,
+        "correct": 0
+      },
+      "summary": {
+        "count": 16,
+        "correct": 16
+      },
+      "adaptive": {
+        "count": 16,
+        "correct": 16
+      },
+      "decision": {
+        "count": 16,
+        "correct": 16
+      },
+      "decision_default": {
+        "count": 16,
+        "correct": 16
+      }
+    }
+  },
+  "same_correct_published_views": {
+    "history_volatile": 128,
+    "history_sqlite": 128,
+    "balanced_volatile": 64,
+    "balanced_sqlite": 64,
+    "validation_volatile": 64,
+    "validation_sqlite": 64
+  },
+  "same_budget_outcomes": [
+    {
+      "fixture": "budget",
+      "limit": 6,
+      "cases": 24,
+      "chosen": 24,
+      "wrong": 0,
+      "delivered": 16,
+      "requests": 144,
+      "base_bytes": 865594,
+      "candidate_bytes": 851482
+    },
+    {
+      "fixture": "budget",
+      "limit": 7,
+      "cases": 24,
+      "chosen": 24,
+      "wrong": 0,
+      "delivered": 24,
+      "requests": 152,
+      "base_bytes": 944379,
+      "candidate_bytes": 929483
+    },
+    {
+      "fixture": "ranges",
+      "limit": 6,
+      "cases": 192,
+      "chosen": 192,
+      "wrong": 0,
+      "delivered": 152,
+      "requests": 1152,
+      "base_bytes": 13158692,
+      "candidate_bytes": 13045796
+    },
+    {
+      "fixture": "ranges",
+      "limit": 7,
+      "cases": 192,
+      "chosen": 192,
+      "wrong": 0,
+      "delivered": 192,
+      "requests": 1192,
+      "base_bytes": 13968944,
+      "candidate_bytes": 13852128
+    }
+  ]
+}

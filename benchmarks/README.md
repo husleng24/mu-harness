@@ -26,6 +26,8 @@
 
 ## 1. 生产代码回归与配对测量
 
+[完整离线构建](../docs/build.md#双平台升级构建)后，运行 `python3 -B benchmarks/task.py build-full/mu` 可复测任务分派与重启。脚本使用工作台的 `--demo`、七次总额度和两个子任务。每轮各用一个新工作区，交换两份文件内容及串行、并行次序。检查子任务是否取到各自的内容、余额、保存的检查及外部修改后的状态。每行记录一次执行。`peak_kib` 取 Linux 工作台进程检查完成时的 `VmHWM`，其他系统为 `null`。`store_bytes` 是第一次退出后会话目录中文件的逻辑长度总和，不含中途回滚日志峰值。`user_bytes` 和 `observation_bytes` 分别是父任务的公开用户封套和已发布委派结果的 UTF-8 字节数。确认数只统计派发批准，另有一次显式开启保存。结果不代表真实模型的速度、费用或能力。
+
 [Linux 工作流](../.github/workflows/linux.yml) · [本轮运行](https://github.com/husleng24/mu-harness/actions/runs/48990567137) · [验收与失败记录](../docs/implementation-plan.md#36-host任务存储与原生投影重构linux-离线验收)
 
 当前工作流在对照 checkout 中先应用[初始化兼容补丁](memory-control.patch)，仅将评测器的工具描述符改为指名初始化，兼容新增的 `hidden_count` 字段。随后仍逐字节比较评测源码，任何其他差异都会中止。两版生产实现和评测预期均不由补丁修改。

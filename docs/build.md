@@ -35,7 +35,7 @@ fixture=9 answer=10
 | `MU_BUILD_EXAMPLE` | `ON` | 启用 Host 时构建 `mu-minimal` |
 | `MU_ENABLE_SANITIZERS` | `OFF` | AddressSanitizer 与 UndefinedBehaviorSanitizer |
 | `MU_BUILD_AUTH` | `OFF` | Codex 认证、`mu auth` 和认证测试；需 libcurl／OpenSSL Crypto |
-| `MU_BUILD_TOOLS` | `OFF` | 本地工具及离线测试；只用已有 yyjson，不需要 libcurl／OpenSSL 或模型 |
+| `MU_BUILD_TOOLS` | `OFF` | 本地工具使用已有 yyjson 和 POSIX 线程，不需要 libcurl、OpenSSL 或模型。构建测试时需要 Python 3 启动本地 MCP 测试程序 |
 | `MU_BUILD_TUI` | `OFF` | 有界 VT 会话工作台。需要 Host、POSIX threads 和 libpng ≥ 1.6 的读写开发文件（含 zlib）。完整生产验收待补。剪贴板程序见[运行环境](workbench.md#运行环境) |
 | `MU_BUILD_MEMORY` | `OFF` | 独立会话／摘要离线模块及测试；要求 Host，使用已有 yyjson，不需要模型或网络库 |
 | `MU_BUILD_STORE` | `OFF` | 文本记录、管理 CLI 和交接。与 `MU_BUILD_TUI` 一起启用时提供[可选工作台会话管理](session-management.md)。要求 Host、系统 SQLite ≥3.37（含 JSON 函数）和 zlib ≥1.2.9，自动构建会话模块，不自动下载依赖 |
@@ -47,11 +47,13 @@ fixture=9 answer=10
 | `MU_BUILD_DOUBAO` | `OFF` | 火山方舟北京区 Chat Completions；要求 Host |
 | `MU_BUILD_GEMINI` | `OFF` | Google Developer API 原生 generateContent，非 Vertex AI；要求 Host |
 
+启用任一模型或工作台都会编入本地工具。仅在启用 `MU_BUILD_TESTS` 时才需要测试程序的 Python 解释器，产品不调用它。`/git` 与写子任务的工作树操作需要系统 Git。工作树测试需要 `/usr/bin` 或 `/bin` 中有可用 Git，测试只在本机临时仓库运行。
+
 目前没有 `MU_BUILD_OPENAI` 或 `MU_BUILD_CLI` 选项。配置、构建和测试不会下载依赖或触发模型调用。
 
 ### 双平台升级构建
 
-Linux 和 macOS 使用同一套构建选项。macOS 为实验支持，工作台使用系统 CoreFoundation，正式升级还需 Security。完整离线回归使用以下命令。需要 libcurl、OpenSSL Crypto、SQLite、libpng 1.6、zlib 和 Python 3。
+Linux 和 macOS 使用同一套构建选项。macOS 为实验支持，工作台使用系统 CoreFoundation，正式升级还需 Security。完整离线回归使用以下命令。需要 libcurl、OpenSSL Crypto、SQLite、libpng 1.6、zlib、POSIX 线程、Git 和 Python 3.9 以上版本。
 
 ```sh
 cmake -S . -B build-full -DCMAKE_BUILD_TYPE=Release \
@@ -69,6 +71,8 @@ ctest --test-dir build-full --output-on-failure
 按[发行顺序](update-design.md#一次发布的顺序)核对最终两端文件，将它们放入专用目录。签名环境要求 Python 3 和 OpenSSL 3 命令。用 `python3 scripts/sign-update.py vX.Y.Z dist --key /private/path/to/ed25519.pem` 独占生成 `dist/mu-update-v1.json`。签名工具只计算文件哈希并签署元数据。版本、两种架构、运行库、Apple 签名及公证须另行验收。私钥留在独立签名环境，不通过 CMake 传入。
 
 ## 接口与调用方式
+
+任务执行扩展在 [`mu_tool_adapter_t`](../include/mu_adapter.h) 末尾增加可选 `guard`，在 [`mu_host_config_t`](../include/mu_host.h) 末尾增加 `reserve_model` 和 `budget_context`。拒绝分派时报告 `MU_HOST_BUDGET`。所有调用方需完整零初始化并重新编译。未设置新回调时沿用原有派发，`mukernel` 的公开接口和依赖保持不变。
 
 适配器已按职责归类：各服务位于 `adapters/models/<服务>/`，四家 Chat 的共同协议位于 `adapters/models/protocols/chat_completions/`，通用本地工具位于 `adapters/tools/`，实际共享机制位于 `adapters/shared/`。具体归属和后续扩展规则见[设计文档第 11 节](design.md#11-目录结构与扩展归属)。
 
@@ -111,6 +115,14 @@ ctest --test-dir build --output-on-failure -R '^host(_boundary)?$'
 - 同一实例串行调用。取消查询须保持请求标志，适配器须协作检查；内核／Host 不安装信号处理器，也不提供抢占式中断或异步后台操作。Linux CLI 负责把 SIGINT／SIGTERM 转成该取消标志。
 
 ## 验证入口
+
+完成上面的完整构建后，可单独运行[任务验收](implementation-plan.md#64-任务执行验证与恢复)。以下命令使用临时目录、真实终端协议、本地 Git、测试服务和离线决策器。
+
+```sh
+ctest --test-dir build-full --output-on-failure \
+  -R '^(changes|task|history|jobs|mcp|agents|worktrees|tui_(project|jobs|plan|skills|history|history_budget|mcp|agents|trees)|cli_(mcp|agents))$'
+python3 -B benchmarks/task.py build-full/mu
+```
 
 ASan／UBSan（需要工具链支持）：
 

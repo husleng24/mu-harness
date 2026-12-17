@@ -80,6 +80,8 @@ python3 -B benchmarks/decision/recheck.py build-decision/decision_replay sqlite 
 | 193 / 2048 | 116711 | 56172 | 109887 | 122988 | 74840 | −35.9% |
 | 2048 / 2048 | 133415 | 59884 | 121023 | 128326 | 77997 | −41.5% |
 
+表中记录的是任务执行扩展前的编码。当前分支与 `90031a2` 的[同条件复测](../../docs/implementation-plan.md#648-全量回归资源与边界)显示，关闭可选能力时，每次主模型请求减少 98 字节。辅助请求的大小与两端的判断结果不变。
+
 上一表的 `decision` 保留一组原文。`wire.c` 另从不指定记忆参数的 `mu_task_options_parse` 结果取得默认配置，用相同的任务、模型和请求上限测量 `decision_default`。每个长度组合运行两个目标值，六种条件共 96 条记录。
 
 | 首文件 / 其余每个文件（字节） | Keep | Decision 默认两组 | 默认相对 Keep |

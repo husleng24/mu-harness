@@ -72,13 +72,19 @@ workspace=$(mktemp -d)
 
 1. Enter `write hello.txt Hello from mu!`. Review the proposed write and type the exact confirmation shown on screen.
 2. Enter `read hello.txt` to see the contents. The file stays in `$workspace`.
-3. Type `/quit` to exit.
+3. Enter `/diff hello.txt` to review the change. Type `/quit` to exit.
+
+### Run and verify a task
+
+Use `/plan GOAL` to investigate with read-only tools. Review the proposal, use `/plan accept` to select it, then `/plan start` to begin. Each write or command still needs approval. Use `/check ACTUAL REFERENCE` for an exact file comparison and `/checks` to see which results still apply.
+
+Try the [offline walkthrough](docs/task-usage.md#离线走完一次任务) to plan a change, run two child tasks and resume after a restart. The [task guide](docs/task-usage.md) covers interactive processes, directory rules, Skills, a local stdio MCP server, child tasks and Git worktrees. Child tasks run serially by default when enabled. `--parallel 2` allows two at once under the same request limit. Worktrees share Git metadata and offer no sandbox.
 
 ### Continue a saved session
 
 Add `-DMU_BUILD_STORE=ON` to the TUI build above and rebuild with SQLite 3.37+ with JSON support and zlib 1.2.9+ development files (`libsqlite3-dev zlib1g-dev` on Debian and Ubuntu). Saving starts off. In an empty workbench, run `/sessions enable` to review the private directory, plaintext contents and retention limits. Use `/sessions on` to opt in for this workspace. New collections compress large follow-ups when that saves space. All saved content remains unencrypted.
 
-Reopen with `mu -c` for the latest preview or `mu --resume` for the picker. For the offline demo, use `./build-demo/mu --demo -C "$workspace" -c`. Only `/resume send TASK` sends the selected history with a new instruction. Past tools are never replayed. See [session management](docs/session-management.md) for selection, deletion and interrupted actions.
+Reopen with `mu -c` for the latest preview or `mu --resume` for the picker. For the offline demo, use `./build-demo/mu --demo -C "$workspace" -c`. Only `/resume send TASK` sends the selected history with a new instruction. The remaining task allowance carries over. Use `/resume add N` before sending to request more. Past tools are never replayed. See [session management](docs/session-management.md) for selection, deletion and interrupted actions.
 
 ### Check the CLI version
 
@@ -96,7 +102,7 @@ cmake --build build-codex -j4
 
 Use `/model` to choose a model, `/login` to sign in and `/permissions` to review access. Then try asking *What does hello.txt say?*
 
-> Submitting a task can send your prompt, the workspace's root `AGENTS.md` and tool results to the provider and may incur charges.
+> Submitting a task can send your prompt, applicable `AGENTS.md` files, enabled skill information and tool results to the provider and may incur charges.
 > Each write or command requires approval. Commands run with your OS permissions. Use a trusted workspace.
 
 ## Model providers

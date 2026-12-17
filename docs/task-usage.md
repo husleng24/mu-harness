@@ -2,6 +2,46 @@
 
 [阶段设计](task-execution.md)列出目标，[实施记录](implementation-plan.md#64-任务执行验证与恢复)列出已验证范围。以下终端示例使用工作台。每条斜线命令单独提交，示例中的路径相对当前工作区。
 
+## 离线走完一次任务
+
+使用开启工作台和 Store 的[完整构建](build.md#双平台升级构建)，在仓库根目录执行下面的命令。示例只读写临时目录，将离线演示的会话库也放在该目录下。前后两次启动请使用同一个终端。程序遇到审批会显示本次确认口令，核对内容后再输入。
+
+```sh
+demo_home=$(mktemp -d)
+mkdir "$demo_home/work"
+printf %s FROM_PLAN > "$demo_home/work/reference"
+printf %s SECOND_READ > "$demo_home/work/other"
+HOME="$demo_home" ./build-full/mu --demo -C "$demo_home/work" --parallel 2 --requests 1 --save-snapshots
+```
+
+依次提交以下输入。第一次请求只生成计划。认可后文件仍不存在，追加的 8 次请求要到执行开始才生效。写入前核对内容，委派前确认两个只读目标。
+
+```text
+/sessions enable
+/sessions on
+/plan write answer FROM_PLAN
+/plan accept
+/plan add 8
+/plan start
+tool delegate {"tasks":[{"goal":"read answer","deliverable":"evidence","mode":"read","requests":2},{"goal":"read other","deliverable":"evidence","mode":"read","requests":2}]}
+/agents
+/check answer reference
+/quit
+```
+
+此时应见 `charged=9`、`remaining=0`，文件检查为 `snapshot=PASS`。再次执行上面的 `HOME=` 启动行，保留历史和快照设置。
+
+```text
+/resume 1
+/resume add 2
+/resume send read answer
+/agents
+/checks
+/quit
+```
+
+接续后应为 `charged=11`、`remaining=0`。在原终端运行 `printf %s CHANGED > "$demo_home/work/answer"`，再按原方式启动并预览 `/resume 1`。此时应见 `snapshot=UNKNOWN` 和 `history=PASS`。预览只检查本地状态，不会启动新请求。示例目录留作核对。[组合测试](../tests/tui_agents.py)还覆盖未开启会话保存时的接续。
+
 ## 修改、检查与 Git
 
 ```text
@@ -16,7 +56,7 @@
 
 在修改前选取要比较的路径。文件工具也会在首次实际替换前记录原文或缺失状态。每次 `/diff` 都重新读取，显示相对这份基线的净变化、实际替换次数、最近一次写入的请求及持久化状态。相同内容的写入不会替换文件。看到未由文件工具记录的偏差会保留 `drift=yes`，无法由此判断作者。路径和内容按字节转义，文本只展现一个连续变更区间，不能当作补丁应用。二进制文件只显示摘要。每个任务最多跟踪 64 个路径、16 对检查，各文件不超过 256 KiB，基线、最近版本和样本合计 8 MiB。空间不足会显式拒绝相应写入或报告。报告过长时可用 `/checks` 和 `/diff PATH` 分开查看。
 
-`/check ACTUAL REFERENCE` 以第一个空格分隔路径。参考件必须在选取时已经存在，使用最初固定的内容，参考件后来变化会使结果无法确认。检查只证明读取到的完整字节序列。两次读取之间可能有外部写入。普通命令只记录退出结果，详细参数和输出见原始观察。检查与查看不会把报告自动发给模型。
+`/check ACTUAL REFERENCE` 以第一个空格分隔路径。参考件必须在选取时已经存在，使用最初固定的内容，参考件后来变化会使结果无法确认。检查只证明读取到的完整字节序列。多项检查共用一个文件时，复核读到的偏差会同时使相应结论失效。两次读取之间可能有外部写入。普通命令只记录退出结果，详细参数和输出见原始观察。检查与查看不会把报告自动发给模型。
 
 | 字段 | 含义 |
 | --- | --- |
@@ -31,14 +71,14 @@
 
 ## 预算、恢复和本地报告
 
-工作台的 `/limits REQUESTS STEPS` 设置新任务的请求总量和每个 Run 的内核步数。`/status` 分别显示本实例 HTTP 尝试和根任务额度。一次分派最多发出一次 HTTP 请求。中断后，已持久登记的分派和无法结算的预留仍占额度。HTTP 数量只累计已确认的部分。请求次数不限制 token 数量或金额。离线 `--demo` 不收费、不消耗 HTTP 额度。
+工作台的 `/limits REQUESTS STEPS` 设置新任务的请求总量和每个 Run 的内核步数。`/status` 分别显示本实例 HTTP 尝试和根任务额度。一次分派最多发出一次 HTTP 请求。中断后，已持久登记的分派和无法结算的预留仍占额度。HTTP 数量只累计已确认的部分。请求次数不限制 token 数量或金额。离线 `--demo` 不收费、不消耗 HTTP 额度。启用子任务的演示从计划开始限制模拟分派次数，与模型任务使用相同的追加和确认流程。
 
 | 场景 | 操作 |
 | --- | --- |
 | 本进程内，未开启保存 | `/continue` 本地预览，`/continue 3` 拟追加 3 次，`/continue send TASK` 确认并另开实例。若最后一组也超限，`/continue goal` 可明确只保留用户指令 |
 | 默认关闭的保存机制 | `/sessions enable` 查看保存内容与配额，`/sessions on` 确认。沿用私有目录、过期和显式删除机制 |
 | 接续已保存会话 | `/resume ID` 本地预览目标、所选记录和剩余请求。`/resume add 3` 提议追加，`/resume send TASK` 确认。旧会话缺少额度记录时从零可用开始 |
-| 需要更小的选择 | `/resume ID FIRST LAST` 显式选择完整回合，`/resume ID goal` 仅取原始目标。自动选段保留原目标和更早的转向指令。额外选择不包含旧规则或嵌套附件 |
+| 需要更小的选择 | `/resume ID FIRST LAST` 显式选择完整回合，`/resume ID goal` 仅取原始目标。自动选段保留原目标和更早的转向指令。旧用户输入仅保留任务文本。所选工具结果可能含历史目录规则或技能正文 |
 | 仍有未核清的操作 | 先看 `/activity`、`/diff` 和实际工作区。内存任务用 `/review`，已保存任务用 `/sessions review ID TURN REQUEST`。再次核对提示中的编号后确认。核对只解除后续阻断，历史结论不变 |
 | 一次性 CLI | `mu memory inspect DIR` 查看停点与计数，`mu report DIR --workspace /absolute/path --allow-read [PATH]` 本地核对。用 `mu run` 的 `--store DIR --handoff LATEST_RUN --requests N` 为新实例明确追加最多 N 次，继承链上已用额度，单次仍受 N 限制 |
 
@@ -75,7 +115,7 @@
 
 ## Skills
 
-`--skills` 选择工作区的 `.agents/skills/`，`--skills-dir /absolute/directory` 选择个人目录，可同时启用。工作台也可在首次提交前通过 `/skills enable` 启用项目目录，`/skills off` 关闭两处授权。默认均关闭。授权涵盖将所选目录中合格的名称、描述和来源发送给模型，以及按请求返回对应正文和所需引用。不会自动安装依赖、执行脚本或更改权限。
+`--skills` 选择工作区的 `.agents/skills/`，`--skills-dir /absolute/directory` 选择个人目录，可同时启用。选择的目录须已存在且能安全读取。工作台也可在首次提交前通过 `/skills enable` 启用项目目录，`/skills off` 关闭两处授权。默认均关闭。授权涵盖将所选目录中合格的名称、描述和来源发送给模型，以及按请求返回对应正文和所需引用。不会自动安装依赖、执行脚本或更改权限。
 
 ```text
 /skills
