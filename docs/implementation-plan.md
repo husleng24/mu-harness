@@ -2187,3 +2187,13 @@ x86_64 共 385 次测试执行，无失败或跳过。ARM64 使用动态链接�
 4. `sh benchmarks/decision/regress.sh NEW_OUTPUT 6854ee7` 在易失存储和 SQLite 上各比较 128、64、64 个历史场景。扣除计时，投影视图和判读结果均与基线一致。根据基线视图独立计算证据，与新版额外请求的 C 查询结果逐项相同。另有 48 项请求预算和 384 项文件长度与编码对照，除组别标识外记录一致。
 5. `(cd benchmarks/live && python3 -B -m unittest discover)` 通过 83 项。`bash benchmarks/live/verify.sh` 逐字节重建归档成绩。把第 61 节的评测补丁和临时工作目录内容适配到 PR #9 后，分别运行 `bash benchmarks/live/build-pair.sh memory` 和 `bash benchmarks/live/build-pair.sh reminder`，均通过断网容器预检。历史付费成绩仍属于原评测提交。
 6. 同轮复现包中的 `verification/replay.sh` 从源码和差异文件重建各版本。最终版本另跑 53 项，包括 12 个修改后判读、18 个文件任务、10 个迁移场景、8 个容量检查和 5 组前缀记录。另用 16 对允许[一次定向回读](optimization-plan.md#授权回读能补回什么)的试次核对取回的观察。七种磁盘占用、五种小配额对照和跨重启多语言正文校验在重建后复现。三种读法的同核计时独立运行，性能数字只适用于该负载。离线模型只读取合成消息，输出按文本处理，不授权任何动作。
+
+## 63. 2026-12-17 修改后复测的证据
+
+**完成标准。** 在检查范围和修改记录可证明的任务里，旧结果不能替代修改后的检查。较晚的失败、拒绝和中断不能被较早的通过掩盖。区分漏测与无法判定，保留有依据的通过和失败。查询不增加主请求、工具权限或公开字段。验证结果与适用边界见[优化计划第 21 节](optimization-plan.md#21-修改后复测的证据)和[机器可读数据](assets/recheck-20261217.json)。
+
+1. [公开接口](../include/mu_decision.h)沿用 `mu_decision_query`，增加 `MU_EVIDENCE_AFTER_INPUT` 和两种返回类别。只有同键且版本已证实的 `MU_ACTION_ERROR` 可以携带指纹作为错误证据。[Decision](../app/decision.c)在既有快照内处理原始后缀和历史前缀。复测只看最新输入边界和最后一次尝试。同版复用仍可查找较早版本。未新增内核能力、存储格式或 CLI 策略。
+2. [Session 回归](../tests/test_session.c)覆盖版本回退、拒绝、错误诊断、回读权限、同批修改、版本不符、无效事实、临时缓冲复用、容量不足及 SQLite 归档。三个 24 KiB 的私有诊断依次替换时，原型在 64 KiB 工作区失败。释放被替换的私有副本后能取得最新诊断，并保留三条原始观察。[复测基准](../benchmarks/decision/README.md#修改后复测)用 24 个场景、两种原文窗口、两种存储和三种查询核对 288 次会话。
+3. 普通用户在独立副本运行 [CMake 与 CTest](build.md)。Linux x86_64 的 GCC 11.4 Release、Debug、ASan/UBSan 含泄漏检查和 Clang 14 Debug 各 74 项。关闭 Store、关闭 TUI、离线和最小配置各 53、46、51、4 项。单独启用内核、Store、TUI、Memory、Tools 各 1、24、36、9、19 项。13 种配置共 539 次执行，全部通过且无跳过。AArch64 GCC 11.4 交叉编译，在 QEMU 10.2.1 用户态通过 33 项 CTest 和 `tests/tui_history.py`。两种存储的复测基准输出与 x86_64 逐字节相同，未验证 ARM 实机或 macOS。
+4. `sh benchmarks/decision/regress.sh NEW_OUTPUT 6854ee7` 核对 512 份历史、48 份请求预算和 384 份范围对照。去掉计时与组名，根据基线投影独立计算证据后，944 份结果一致。另有 96 份完整请求逐字节相同。`(cd benchmarks/live && python3 -B -m unittest discover)` 通过 83 项，`bash benchmarks/live/verify.sh` 重建原有成绩。未发起付费实验。
+5. 同轮复现包中的 `verification/sequences.c` 通过 Session 执行 16 种观察组成的全部五步序列，每条选择一个批次切分。独立回扫原始位置，核对三种查询的类型、观察号和紧凑值。1,048,576 条序列共 3,145,728 次查询，常规构建与消毒器构建均通过。`verification/replay.sh` 重建并比较本地工具、授权补测、回读期间变更及容量结果。`verification/audit.py` 按输入散列复核已归档的两组本地模型输出。模型未获得工具执行权限。

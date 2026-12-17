@@ -17,7 +17,13 @@ typedef struct {
 typedef struct mu_decision_state {
     mu_bytes_t key, input;
     display_t full_value, excerpt;
-    size_t input_record, revoked;
+    size_t input_record;
+    /* A withdrawal clears the input. Only a known input can have an
+     * interrupted recheck. The two never coexist, even on rollback. */
+    union {
+        size_t revoked;                         /* input.size == 0 */
+        const mu_decision_evidence_t *attempt;  /* input.size != 0 */
+    } block;
     result_t last;
 } state_t;
 
@@ -36,7 +42,8 @@ static int valid(const mu_fact_t *f, mu_action_status_t status)
     if (!text(f->key) || !text(f->value) || (f->version.size && !f->version.data)) return 0;
     if (f->full_value.size && (f->kind != MU_FACT_RESULT || !f->value.size || !text(f->full_value))) return 0;
     if (f->excerpt.size && (!f->full_value.size || !text(f->excerpt))) return 0;
-    if (f->kind == MU_FACT_EVENT) return !f->version.size;
+    if (f->kind == MU_FACT_EVENT)
+        return !f->version.size || (status == MU_ACTION_ERROR && f->key.size);
     if (status != MU_ACTION_OK) return 0;
     switch (f->kind) {
     case MU_FACT_RESULT: return f->key.size != 0;
@@ -68,6 +75,32 @@ static int display(yyjson_alc *pool, mu_bytes_t src, size_t limit, display_t *ou
     return 1;
 }
 
+/* Each same-key update supersedes the private interruption. The public
+ * events own their copies, and no query can borrow ours during the fold. */
+static int update_attempt(yyjson_alc *pool, state_t *s, const mu_fact_t *f, size_t i)
+{
+    static const mu_decision_evidence_t unknown = {0};
+    const mu_decision_evidence_t *old = s->block.attempt;
+    mu_decision_evidence_t *error;
+    if (old && old != &unknown) {
+        if (old->value.size) pool->free(pool->ctx, (void *)old->value.data);
+        pool->free(pool->ctx, (void *)old);
+    }
+    s->block.attempt = NULL;
+    if (f->kind != MU_FACT_EVENT) return 1;
+    /* Only a keyed error may supply a version. Other attempts still
+     * prevent falling back to an earlier result for this interval. */
+    if (!equal(s->input, f->version)) {
+        s->block.attempt = &unknown;
+        return 1;
+    }
+    error = pool->malloc(pool->ctx, sizeof(*error));
+    if (!error) return 0;
+    *error = (mu_decision_evidence_t){.kind = MU_EVIDENCE_ERROR, .record = i};
+    s->block.attempt = error;
+    return copy(pool, f->value, &error->value);
+}
+
 static int update(yyjson_alc *pool, state_t *states, size_t *count, const mu_fact_t *f,
                   size_t i, size_t display_limit)
 {
@@ -75,20 +108,25 @@ static int update(yyjson_alc *pool, state_t *states, size_t *count, const mu_fac
     state_t *s;
     for (j = 0; j < *count; ++j) if (equal(states[j].key, f->key)) break;
     s = &states[j];
+    if (j < *count && s->input.size && !update_attempt(pool, s, f, i)) return 0;
+    if (f->kind == MU_FACT_EVENT) return 1;
     if (j == *count) {
         *s = (state_t){0};
         if (!copy(pool, f->key, &s->key)) return 0;
         ++*count;
     }
     if (f->kind == MU_FACT_REVOKE) {
-        *s = (state_t){.key = s->key, .revoked = i};
+        *s = (state_t){.key = s->key, .block.revoked = i};
         return 1;
     }
-    s->revoked = 0;
     if (f->kind == MU_FACT_INPUT) {
         s->input_record = i;
-        return copy(pool, f->version, &s->input);
+        if (!copy(pool, f->version, &s->input)) return 0;
     }
+    if (s->input.size) s->block.attempt = NULL;
+    else s->block.revoked = 0;
+    if (f->kind == MU_FACT_INPUT) return 1;
+
     /* A subsequent INPUT can return to a previously tested version. Retain
      * the already copied spans only when switching between known versions.
      * A result without a version might supersede any of them. */
@@ -132,18 +170,30 @@ static int event(struct mu_decision_snapshot *view, const mu_record_t *records, 
         yyjson_mut_arr_append(events, row);
 }
 
-/* Use one selection rule for the public row and an adapter's direct query.
- * The comparison chain is private. No intermediate version is addressable. */
+static mu_decision_evidence_t observed(const result_t *r)
+{
+    if (!r->record) return (mu_decision_evidence_t){0};
+    return (mu_decision_evidence_t){.kind = MU_EVIDENCE_RESULT, .record = r->record, .value = r->value};
+}
+
+/* The public row and a CURRENT query share the rollback search. A strict
+ * recheck must stop at the latest attempt, even when an older version fits. */
 static mu_decision_evidence_t select_result(const state_t *s, mu_evidence_time_t when)
 {
     const result_t *r = &s->last;
-    if (!r->record) return (mu_decision_evidence_t){0};
-    if (when == MU_EVIDENCE_CURRENT) {
-        if (!s->input.size || !r->version.size) return (mu_decision_evidence_t){0};
-        while (r && !equal(r->version, s->input)) r = r->older;
-        if (!r) return (mu_decision_evidence_t){.kind = MU_EVIDENCE_CHANGED, .record = s->input_record};
+    if (when == MU_EVIDENCE_LATEST) return observed(r);
+    if (!s->input.size) return (mu_decision_evidence_t){0};
+    if (when == MU_EVIDENCE_AFTER_INPUT) {
+        if (s->block.attempt) return *s->block.attempt;
+        if (r->record < s->input_record)
+            return (mu_decision_evidence_t){.kind = MU_EVIDENCE_UNCHECKED, .record = s->input_record};
     }
-    return (mu_decision_evidence_t){.kind = MU_EVIDENCE_RESULT, .record = r->record, .value = r->value};
+    if (!r->version.size) return (mu_decision_evidence_t){0};
+    do {
+        if (equal(r->version, s->input)) return observed(r);
+        r = r->older;
+    } while (r && when == MU_EVIDENCE_CURRENT);
+    return (mu_decision_evidence_t){.kind = MU_EVIDENCE_CHANGED, .record = s->input_record};
 }
 
 static int state(struct mu_decision_snapshot *view, const mu_record_t *records,
@@ -153,13 +203,14 @@ static int state(struct mu_decision_snapshot *view, const mu_record_t *records,
     yyjson_mut_val *row = yyjson_mut_obj(d);
     const result_t *last = &s->last;
     mu_decision_evidence_t match = select_result(s, MU_EVIDENCE_CURRENT);
-    const char *applies = s->revoked ? "revoked" : match.kind == MU_EVIDENCE_UNKNOWN ? "unknown" :
+    size_t revoked = s->input.size ? 0 : s->block.revoked;
+    const char *applies = revoked ? "revoked" : match.kind == MU_EVIDENCE_UNKNOWN ? "unknown" :
         match.record == last->record ? "match" : "changed";
     if (!row || !field(d, row, "key", s->key) || !field(d, row, "last", last->value) ||
         !yyjson_mut_obj_add_str(d, row, "applicability", applies) ||
         !reference(view, records, row, "record", last->record) ||
         !reference(view, records, row, "input_record", s->input_record) ||
-        !reference(view, records, row, "revoked_record", s->revoked)) return 0;
+        !reference(view, records, row, "revoked_record", revoked)) return 0;
     /* Applicability still describes last. Expose only the newest different
      * match, never the intermediate results in the private chain. */
     if (match.kind == MU_EVIDENCE_RESULT && match.record != last->record) {
@@ -244,6 +295,7 @@ mu_session_error_t mu_decision_build(struct mu_decision_snapshot *view,
     const mu_record_t *records = source->records;
     const mu_decision_memory_t *memory = c->decision;
     size_t i, action = 0, count = 0, n = source->count;
+    int have_inputs = 0;
     yyjson_alc *pool = &view->writer.allocator;
     yyjson_mut_doc *d;
     yyjson_mut_val *root, *events, *rows;
@@ -280,9 +332,14 @@ mu_session_error_t mu_decision_build(struct mu_decision_snapshot *view,
         if (rc == MU_STORAGE_TOO_SMALL || rc == MU_SIZE_OVERFLOW) return MU_SESSION_RESOURCE;
         if (rc != MU_OK || !valid(&f, records[i].data.observation.status)) return MU_SESSION_POLICY;
         if (f.kind == MU_FACT_OMIT) continue;
+        /* Unversioned readers (including the CLI) never need a state
+         * lookup for each independent event. */
+        if (f.kind == MU_FACT_INPUT && f.version.size) have_inputs = 1;
         if (f.kind == MU_FACT_EVENT) {
             if (i < cut && !event(view, records, a, i, &f, events)) return MU_SESSION_RESOURCE;
-        } else if (!update(pool, states, &count, &f, i, i < cut ? c->summary_bytes : 0)) {
+            if (!f.key.size || !have_inputs) continue;
+        }
+        if (!update(pool, states, &count, &f, i, i < cut ? c->summary_bytes : 0)) {
             return MU_SESSION_RESOURCE;
         }
     }
@@ -300,7 +357,8 @@ mu_result_t mu_decision_query(const mu_decision_memory_t *memory, const mu_reque
     mu_decision_evidence_t selected = {0};
     size_t i;
     if (!memory || !request || !output || request->kind != MU_MODEL_REQUEST || !request->id ||
-        !key.size || !text(key) || (when != MU_EVIDENCE_LATEST && when != MU_EVIDENCE_CURRENT))
+        !key.size || !text(key) || (when != MU_EVIDENCE_LATEST && when != MU_EVIDENCE_CURRENT &&
+                                   when != MU_EVIDENCE_AFTER_INPUT))
         return MU_INVALID_ARGUMENT;
     view = memory->private_snapshot;
     if (!view) return MU_INVALID_STATE;

@@ -64,6 +64,8 @@ mu run --provider "${PROVIDER:?}" --model "${MODEL:?}" \
 - 工具列表从首份 Decision 摘要出现的那次请求开始声明 `read_evidence`。任务说明仍可能提到这个名字。没有公开的修订号和记录号时，主动提出的回查会失败。它接收最新 `mu_decision` 里的 `source_revision` 和一条已列出的观察 `record`。例如 `{"source_revision":7,"record":3}` 只有在本次视图列出这条引用时才可用。它返回当时的工具输出。回查成功不能证明原操作成功。遇到早期失败或拒绝，保留该状态。
 - 旧代、未展示、被更新取代或被撤销的引用无法回查。移除原始文件不会改写历史。换代、交接和撤销视图关联均不等于删除原始记录。当前 CLI 没有完整的测试输入指纹，不能从旧退出码或文件名推断当前验收通过。
 
+嵌入 C 会话时，若应用掌握准确的检查范围、输入版本和修改记录，可通过 [`mu_decision_query`](memory.md#125-修改后的复测) 区分“这版以前测过”和“最后一次修改后又测过”。前者用 `MU_EVIDENCE_CURRENT`，后者用 `MU_EVIDENCE_AFTER_INPUT`。通用 CLI 没有新增开关。
+
 ## 可选文本记录与交接
 
 启用 Store 需支持 JSON 的 SQLite 3.37 及以上版本和 zlib 1.2.9 及以上版本的开发文件。zlib 用于[工作台的会话库](session-management.md#保存范围与成本)，下述单任务数据库格式保持不变。
