@@ -225,18 +225,39 @@ static void collection_identity(void)
     CHECK(snprintf(path, sizeof(path), "%s/memory.sqlite3", directory) > 0 && !unlink(path));
 }
 
+static int reject_record(void *context, const char *line)
+{
+    size_t *visited = context;
+    CHECK(*line);
+    ++*visited;
+    return 1;
+}
+
 static void selection(void)
 {
     mu_history_t *a = open_history(0), *b = open_history(0);
     mu_history_info_t first, latest;
+    log_check_t log = {.answer = "8"};
     mu_history_ref_t preview;
     mu_history_item_t items[2];
     mu_turn_journal_t journal;
     mu_history_t *unexpected = NULL;
     mu_history_scope_t other = scope;
-    size_t count;
+    size_t count, turn, visited = 0;
     int more;
     CHECK(!mu_history_get(a, 0, &first) && first.ref.session == 1);
+    CHECK(mu_history_read(a, first.ref, 0, first.records, reject_record, &visited) == mu_history_sink_error);
+    CHECK(visited == 1);
+#ifdef MU_TEST_CLOSE_FAULT
+    {
+        const char *error;
+        close_fault = 1;
+        error = mu_history_read(a, first.ref, 0, first.records, reject_record, &visited);
+        close_fault = 0;
+        CHECK(visited == 2 && error && error != mu_history_sink_error);
+    }
+#endif
+    CHECK(!mu_history_last_observation(a, first.ref, &turn) && turn == 1);
     CHECK(!mu_history_deletion_ref(a, first.ref.session, &preview));
     CHECK(mu_history_deletion_ref(a, first.ref.session + 1, &preview));
     CHECK(preview.session == first.ref.session && preview.revision == first.ref.revision &&
@@ -253,6 +274,11 @@ static void selection(void)
     CHECK(!more && count == 1 && items[0].info.ref.session == 1);
     CHECK(!run_one(b, &first.ref, 0, 1));
     CHECK(!mu_history_get(b, 0, &latest) && latest.ref.session == 1 && latest.turns == 3);
+    /* Session 2 used a physical run ID between turns 2 and 3 of session 1. */
+    CHECK(!mu_history_read(a, latest.ref, 0, latest.records, inspect, &log));
+    CHECK(log.users == 3 && log.count == 13);
+    CHECK(mu_history_last_observation(a, first.ref, &turn) && turn == 1);
+    CHECK(!mu_history_last_observation(a, latest.ref, &turn) && turn == 3);
     CHECK(mu_history_bind(a, &first.ref, "fake", "test", reader, &journal));
     CHECK(mu_history_delete(a, first.ref));
     CHECK(!mu_history_set_enabled(a, 0) && !mu_history_enabled(a));
@@ -327,6 +353,7 @@ static void crashes(void)
     CHECK(effect_fd >= 0 && !unlink(path));
     for (point = 1; point <= 8; ++point) {
         int status;
+        size_t turn;
         mu_history_t *h;
         mu_history_info_t info, saved;
         mu_history_pending_t pending, wrong;
@@ -339,6 +366,7 @@ static void crashes(void)
         CHECK(!mu_history_get(h, 0, &info));
         CHECK(info.turns == 1 && info.completed == (point == 8) && info.stopped == (point == 8));
         CHECK(info.records == (point < 6 ? 3u : point == 6 ? 4u : 5u));
+        CHECK(!mu_history_last_observation(h, info.ref, &turn) && turn == (point >= 6 ? 1u : 0u));
         CHECK(!mu_history_pending(h, &pending));
         if (point >= 2 && point <= 5) {
             CHECK(pending.ref.session == info.ref.session && pending.turn == 1 && pending.request == 2);
@@ -359,6 +387,7 @@ static void crashes(void)
                 size_t count;
                 int more;
                 expire_latest();
+                CHECK(mu_history_last_observation(h, saved.ref, &turn) && turn == 0);
                 CHECK(mu_history_get(h, 0, &saved) && mu_history_get(h, info.ref.session, &saved));
                 CHECK(mu_history_read(h, pending.ref, 0, 1, inspect, &log) && !log.count);
                 CHECK(!mu_history_list(h, 0, items, 1, &count, &more));

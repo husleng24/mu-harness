@@ -102,7 +102,7 @@ static const char *build(mu_history_t *h, mu_resume_t *out, size_t first, size_t
         selection.turn = first - 1;
         error = mu_history_read(h, info->ref, index, count, include_record, &selection);
     }
-    if (error) return selection.overflow ? too_large : error;
+    if (error) return error == mu_history_sink_error && selection.overflow ? too_large : error;
     if (selection.turn != (last ? last : 1)) return "Incomplete session range";
     memcpy(out->json + out->size, "]}", 3);
     out->size += 2;
@@ -113,6 +113,7 @@ const char *mu_resume_select(mu_history_t *h, size_t session, size_t first, size
                              int goal_only, mu_resume_t *out)
 {
     int automatic = !first && !last && !goal_only;
+    size_t recent;
     const char *error;
     if (!out || (!first && last) || (goal_only && (first || last))) return "Invalid resume range";
     error = mu_history_get(h, session, &out->source);
@@ -121,6 +122,15 @@ const char *mu_resume_select(mu_history_t *h, size_t session, size_t first, size
     if (!last) last = out->source.turns;
     if (first > last || last > out->source.turns) return "Choose saved turn numbers in order";
     error = build(h, out, first ? first : 1, last);
-    if (automatic && error == too_large && last > 1) error = build(h, out, last, last);
-    return error;
+    if (!automatic || error != too_large || last <= 1) return error;
+
+    /* Keep intervening turns so later changes stay after their evidence.
+     * The first and last turns already belong to the two other candidates. */
+    error = mu_history_last_observation(h, out->source.ref, &recent);
+    if (error) return error;
+    if (recent > 1 && recent < last) {
+        error = build(h, out, recent, last);
+        if (error != too_large) return error;
+    }
+    return build(h, out, last, last);
 }

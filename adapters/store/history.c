@@ -40,6 +40,7 @@ static const char unavailable[] = "Session storage unavailable. Check workspace,
 static const char stale[] = "Session changed, expired or missing. Open /resume again";
 static const char full[] = "Session quota reached. Inspect /sessions before continuing";
 static const char failed[] = "Session journal failed. Stop and inspect saved history before continuing";
+const char mu_history_sink_error[] = "Cannot process selected history record";
 
 static int bind_text(sqlite3_stmt *q, int index, const char *s)
 {
@@ -286,6 +287,29 @@ const char *mu_history_check(mu_history_t *h, mu_history_ref_t ref)
     return matches(ref, current.ref) ? NULL : "Session changed. Open /resume again. Draft retained";
 }
 
+const char *mu_history_last_observation(mu_history_t *h, mu_history_ref_t ref, size_t *turn)
+{
+    mu_history_info_t info;
+    mu_store_t *s = h && turn ? acquire(h, NULL) : NULL;
+    sqlite3_stmt *q;
+    size_t latest;
+    int ok;
+    if (!s) return unavailable;
+    ok = describe(h, s, ref.session, &info) && matches(info.ref, ref);
+    /* Walk the session's turn index backwards. A staged result cannot be
+     * quoted, even when it shares an index with a later published record. */
+    q = ok ? prepare(s, "SELECT coalesce((SELECT t.turn FROM turns t WHERE t.session=? AND EXISTS("
+        "SELECT 1 FROM records r WHERE r.run=t.id AND r.stream=0 AND r.published=1 AND r.kind='observation') "
+        "ORDER BY t.turn DESC LIMIT 1),0)") : NULL;
+    ok = q && number(q, 1, ref.session) && sqlite3_step(q) == SQLITE_ROW &&
+        size_column(q, 0, &latest) && latest <= info.turns && sqlite3_step(q) == SQLITE_DONE;
+    if (sqlite3_finalize(q) != SQLITE_OK) ok = 0;
+    if (mu_store_close(s)) return unavailable;
+    if (!ok) return "Cannot locate session observation. Check revision and expiry";
+    *turn = latest;
+    return NULL;
+}
+
 const char *mu_history_range(mu_history_t *h, mu_history_ref_t ref, size_t from, size_t through,
                              size_t *first, size_t *count)
 {
@@ -318,13 +342,15 @@ const char *mu_history_read(mu_history_t *h, mu_history_ref_t ref, size_t first,
     mu_history_info_t info;
     mu_store_t *s = h && emit ? acquire(h, NULL) : NULL;
     sqlite3_stmt *q;
-    int ok;
+    int ok, rejected = 0;
     size_t n, index;
     if (!s) return unavailable;
     ok = describe(h, s, ref.session, &info) && matches(info.ref, ref) && first <= info.records &&
         count <= info.records - first;
     /* Join by the complete proposal identity. Local rejections have an
-     * observation but no attempt. A staged result is diagnostic only. */
+     * observation but no attempt. A staged result is diagnostic only.
+     * Turns append contiguous indices. Ordering by turn first lets SQLite
+     * stream both indexes instead of sorting every JSON body before emit. */
     q = ok ? prepare(s, "SELECT r.idx,CASE r.kind "
         "WHEN 'user' THEN json_object('turn',t.turn,'record',r.idx,'kind',r.kind,'provider',t.provider,"
         "'model',t.model,'finish',t.finish,'host_error',t.error,'body',r.body) "
@@ -349,19 +375,24 @@ const char *mu_history_read(mu_history_t *h, mu_history_ref_t ref, size_t first,
         "AND a.model=r.request AND a.action=r.action "
         "LEFT JOIN records o ON r.kind='proposal' AND o.run=r.run AND o.stream=r.stream "
         "AND o.kind='observation' AND o.model=r.request AND o.action=r.action "
-        "WHERE t.session=? AND r.stream=0 AND r.published=1 AND r.idx>=? AND r.idx<? ORDER BY r.idx") : NULL;
+        "WHERE t.session=? AND r.stream=0 AND r.published=1 AND r.idx>=? AND r.idx<? ORDER BY t.turn,r.idx") : NULL;
     ok = q && number(q, 1, ref.session) && number(q, 2, first) && number(q, 3, first + count);
     for (n = 0; ok && n < count; ++n) {
         const char *line;
         ok = sqlite3_step(q) == SQLITE_ROW && size_column(q, 0, &index) && index == first+n;
         if (!ok) break;
         line = (const char *)sqlite3_column_text(q, 1);
-        ok = line && strlen(line) == (size_t)sqlite3_column_bytes(q, 1) && !emit(context, line);
+        ok = line && strlen(line) == (size_t)sqlite3_column_bytes(q, 1);
+        if (ok && emit(context, line)) {
+            rejected = 1;
+            break;
+        }
     }
-    ok = ok && sqlite3_step(q) == SQLITE_DONE;
+    if (ok && !rejected) ok = sqlite3_step(q) == SQLITE_DONE;
     if (sqlite3_finalize(q) != SQLITE_OK) ok = 0;
     if (mu_store_close(s)) return unavailable;
-    return ok ? NULL : "Cannot read complete selection. Check revision, expiry and capacity";
+    if (!ok) return "Cannot read complete selection. Check revision, expiry and capacity";
+    return rejected ? mu_history_sink_error : NULL;
 }
 
 mu_history_info_t mu_history_position(const mu_history_t *h)

@@ -85,14 +85,21 @@ const char *mu_history_get(mu_history_t *history, size_t session, mu_history_inf
  * reference is stale, expired, missing or no longer enabled. The writer
  * repeats its check inside the USER transaction regardless of this result. */
 const char *mu_history_check(mu_history_t *history, mu_history_ref_t ref);
+/** Find the most recent turn with a published tool observation in the
+ * selected unexpired revision. Return zero in turn if there is none.
+ * On failure leave turn unchanged. */
+const char *mu_history_last_observation(mu_history_t *history, mu_history_ref_t ref, size_t *turn);
 /** Resolve an inclusive range of one-based durable turns to a contiguous
  * published selection. Fails on expiry, revision mismatch or missing USER.
  * Outputs are valid only on success. */
 const char *mu_history_range(mu_history_t *history, mu_history_ref_t ref, size_t from, size_t through,
                              size_t *first, size_t *count);
+/** Identifies a sink rejection by address. Storage errors take precedence. */
+extern const char mu_history_sink_error[];
 /** Visit exactly count contiguous published records starting at zero-based
  * first. Only the selected revision is readable. The sink borrows one JSON
- * object per call and returns zero to continue. No reentry. Discard partial
+ * object per call and returns zero to continue. A nonzero result stops the
+ * visit with mu_history_sink_error if cleanup succeeds. No reentry. Discard partial
  * results on failure. USER includes the turn's model and stop diagnostic.
  * A proposal reports actual execution evidence separately from its arguments.
  * Unpublished bodies are never included. */

@@ -44,7 +44,16 @@ int mu_tui_sessions_expire(mu_tui_sessions_t *v)
     return 1;
 }
 
-static const char *warning(mu_tui_sessions_t *v)
+static const char *discover(mu_tui_sessions_t *v)
+{
+    struct stat st;
+    if (v->store || !v->scope.directory) return NULL;
+    if (lstat(v->directory, &st) != 0)
+        return errno == ENOENT ? NULL : "Cannot inspect sessions directory";
+    return mu_history_open(&v->scope, NULL, &v->store);
+}
+
+static const char *refresh_warning(mu_tui_sessions_t *v)
 {
     mu_history_pending_t p = {0};
     const char *error = v->store ? mu_history_pending(v->store, &p) : NULL;
@@ -60,63 +69,51 @@ static const char *warning(mu_tui_sessions_t *v)
     return n < 0 || (size_t)n >= sizeof(v->warning) ? "Cannot display unresolved effect" : NULL;
 }
 
-void mu_tui_sessions_status(mu_tui_sessions_t *v, int current)
+const char *mu_tui_sessions_status(mu_tui_sessions_t *v, int current)
 {
     mu_history_info_t p = {0};
-    const char *error;
-    int n;
-    v->saved = 0;
-    if (v->unavailable) {
-        strcpy(v->status, "Session storage unavailable. Inspect /sessions before submitting.");
-        return;
-    }
-    if (current && v->enabled) p = mu_history_position(v->store);
+    const char *error = discover(v);
+    int enabled, n;
+    /* The pending-effect read also refreshes the policy under the same lock.
+     * Publish the switch and its text together, never on a failed read. */
+    if (!error) error = refresh_warning(v);
+    if (current) p = mu_history_position(v->store);
     v->saved = p.ref.session != 0;
-    error = warning(v);
-    if (!p.ref.session) n = snprintf(v->status, sizeof(v->status), "%s%s%s",
-        error ? error : v->warning, error ? "\n" : "", !v->enabled ? "Saving is off    /sessions" :
+    if (error) {
+        strcpy(v->status, "Session storage unavailable. Inspect /sessions before submitting.");
+        return error;
+    }
+    enabled = mu_history_enabled(v->store);
+    if (!v->saved || !enabled) n = snprintf(v->status, sizeof(v->status), "%s%s",
+        v->warning, !enabled ? "Saving is off    /sessions" :
         current ? "No confirmed saved USER for this instance. Check /sessions" :
         "Saving new sessions locally    /sessions    /resume");
     else n = snprintf(v->status, sizeof(v->status),
         "Saved session #%zu    %zu turn%s    %zu record%s    revision %zu\n"
-        "Saved tokens    In %zu    Out %zu    %zu decisions without counts\n%s%s"
+        "Saved tokens    In %zu    Out %zu    %zu decisions without counts\n%s"
         "/resume %zu    review history before starting a fresh model allowance",
         p.ref.session, p.turns, p.turns == 1 ? "" : "s", p.records, p.records == 1 ? "" : "s",
-        p.ref.revision, p.input, p.output, p.unknown,
-        error ? error : v->warning, error ? "\n" : "", p.ref.session);
-    if (n < 0 || (size_t)n >= sizeof(v->status)) strcpy(v->status, "Cannot display saved position");
-}
-
-static const char *discover(mu_tui_sessions_t *v)
-{
-    struct stat st;
-    const char *error;
-    if (lstat(v->directory, &st) != 0)
-        return errno == ENOENT ? NULL : "Cannot inspect sessions directory";
-    error = mu_history_open(&v->scope, NULL, &v->store);
-    if (!error) v->enabled = mu_history_enabled(v->store);
-    return error;
+        p.ref.revision, p.input, p.output, p.unknown, v->warning, p.ref.session);
+    if (n < 0 || (size_t)n >= sizeof(v->status)) {
+        strcpy(v->status, "Cannot display saved position");
+        return "Cannot display saved position";
+    }
+    v->enabled = enabled;
+    return NULL;
 }
 
 const char *mu_tui_sessions_admit(mu_tui_sessions_t *v, const mu_conversation_t *current)
 {
     const char *error;
-    int enabled = v->enabled;
+    int enabled = v->enabled, recording = mu_conversation_recording(current);
     if (!v->scope.directory) return NULL;
-    if (!v->store) {
-        v->unavailable = discover(v);
-        if (v->unavailable) return v->unavailable;
-    } else {
-        /* Check before consuming a draft or a queue entry. The transaction
-         * still rejects any later race before dispatching a model request. */
-        if (mu_conversation_recording(current) && mu_conversation_ready(current))
-            error = mu_history_check(v->store, mu_history_position(v->store).ref);
-        else error = warning(v);
-        v->enabled = mu_history_enabled(v->store);
-        if (error) return error;
-    }
-    if (enabled != v->enabled || (current && v->enabled != mu_conversation_recording(current))) {
-        mu_tui_sessions_status(v, 0);
+    /* A successful revision check also verifies opt-in. The USER transaction
+     * still rejects a later race before dispatching a model request. */
+    if (recording && enabled && mu_conversation_ready(current))
+        return mu_history_check(v->store, mu_history_position(v->store).ref);
+    error = mu_tui_sessions_status(v, recording);
+    if (error) return error;
+    if (enabled != v->enabled || (current && v->enabled != recording)) {
         return current ? "Saving changed. Use /new to start with the current policy. Draft retained" :
             "Saving changed. Review /sessions before submitting again. Draft retained";
     }
@@ -128,6 +125,7 @@ static const char *preview(mu_tui_sessions_t *v, size_t session, size_t revision
 
 const char *mu_tui_sessions_init(mu_tui_sessions_t *v, const mu_tui_setup_t *setup)
 {
+    const char *error;
     int n;
     v->setup = setup;
     /* Demo history has a distinct namespace. It never imports production
@@ -139,9 +137,8 @@ const char *mu_tui_sessions_init(mu_tui_sessions_t *v, const mu_tui_setup_t *set
                  setup->identity.device, setup->identity.inode);
     if (n < 0 || (size_t)n >= sizeof(v->directory)) return "Session path too long";
     v->scope = (mu_history_scope_t){v->directory, setup->workspace, setup->identity};
-    v->unavailable = discover(v);
-    mu_tui_sessions_status(v, 0);
-    if (v->unavailable) return v->unavailable;
+    error = mu_tui_sessions_status(v, 0);
+    if (error) return error;
     if (setup->start.picker) return mu_tui_sessions_command(v, "", 1);
     if (setup->start.preview) return preview(v, setup->start.session, 0, 0, 0, 0);
     return NULL;
@@ -261,9 +258,8 @@ static const char *browse(mu_tui_sessions_t *v, size_t offset)
     const char *error = NULL;
     if (v->store) {
         error = mu_history_list(v->store, offset, v->items, MU_SESSION_PAGE, &v->count, &v->more);
-        if (!error) error = warning(v);
+        if (!error) error = mu_tui_sessions_status(v, v->saved);
         if (error) { mu_tui_sessions_hide(v); return error; }
-        v->enabled = mu_history_enabled(v->store);
     }
     v->offset = offset;
     v->selected = 0;
@@ -386,10 +382,9 @@ const char *mu_tui_sessions_command(mu_tui_sessions_t *v, char *args, int empty)
     mu_tui_sessions_hide(v);
     if (!v->scope.directory) return "Sessions require HOME or an absolute MU_CONFIG_DIR";
     if (!v->store) {
-        v->unavailable = discover(v);
+        error = discover(v);
+        if (error) return error;
         if (v->store) enabling = 0;
-        mu_tui_sessions_status(v, 0);
-        if (v->unavailable) return v->unavailable;
     }
     if (!*args) return browse(v, 0);
     if (!strncmp(args, "list ", 5) && mu_decimal(args + 5, &offset)) return browse(v, offset);
@@ -398,24 +393,20 @@ const char *mu_tui_sessions_command(mu_tui_sessions_t *v, char *args, int empty)
     if (!strncmp(args, "review ", 7)) return review(v, args + 7, reviewing);
     if (!strncmp(args, "delete ", 7)) return remove_session(v, args + 7, deleting);
     if (!strcmp(args, "enable") || !strncmp(args, "enable ", 7)) {
+        error = mu_tui_sessions_status(v, 0);
+        if (error) return error;
         if (v->enabled) return "Session saving is already enabled";
         return consent(v, args + (args[6] ? 7 : 6));
     }
-    if (!strcmp(args, "on")) {
-        if (!enabling) return "Review /sessions enable first";
-        error = enable(v);
+    if (!strcmp(args, "on") || !strcmp(args, "off")) {
+        int on = !strcmp(args, "on");
+        if (on && !enabling) return "Review /sessions enable first";
+        if (!on && !v->store) return "Session saving is already off";
+        error = on ? enable(v) : mu_history_set_enabled(v->store, 0);
+        if (!error) error = mu_tui_sessions_status(v, 0);
         if (error) return error;
-        v->enabled = 1;
-        mu_tui_sessions_status(v, 0);
-        return "Session saving enabled for this workspace";
-    }
-    if (!strcmp(args, "off")) {
-        if (!v->enabled) return "Session saving is already off";
-        error = mu_history_set_enabled(v->store, 0);
-        if (error) return error;
-        v->enabled = 0;
-        mu_tui_sessions_status(v, 0);
-        return "Saving is off. Saved sessions remain local";
+        if (v->enabled != on) return "Saving changed. Review /sessions";
+        return on ? "Session saving enabled for this workspace" : "Saving is off. Saved sessions remain local";
     }
     return "Usage: /sessions [enable|on|off|list OFFSET|show ID|review ID TURN REQUEST|delete ID]";
 }
@@ -464,14 +455,13 @@ static const char *preview(mu_tui_sessions_t *v, size_t session, size_t revision
     const mu_history_info_t *p = &v->resume.source;
     const char *error;
     mu_tui_sessions_hide(v);
-    if (!v->store && v->scope.directory) v->unavailable = discover(v);
-    if (v->unavailable) return v->unavailable;
+    error = discover(v);
+    if (error) return error;
     if (!v->store) return "No saved sessions in this workspace. Use /sessions to review saving";
     error = mu_resume_select(v->store, session, first, last, goal, &v->resume);
-    if (!error) error = warning(v);
+    if (!error) error = mu_tui_sessions_status(v, v->saved);
     if (error) return error;
     if (revision && p->ref.revision != revision) return "Session changed. Refresh /sessions";
-    v->enabled = mu_history_enabled(v->store);
     if (!append(v, "Resume session #%zu    revision %zu    %s    %zu saved turn%s\n%s",
                 p->ref.session, p->ref.revision, mu_resume_outcome(p), p->turns,
                 p->turns == 1 ? "" : "s", v->warning) ||
@@ -551,8 +541,8 @@ const char *mu_tui_sessions_confirm(mu_tui_sessions_t *v, const char *task, mu_t
 const char *mu_tui_sessions_shell(mu_tui_sessions_t *v, int hold)
 {
     const char *error;
-    if (!v->store && v->scope.directory) v->unavailable = discover(v);
-    if (v->unavailable) return v->unavailable;
+    error = discover(v);
+    if (error) return error;
     if (!v->store) return NULL;
     error = mu_history_shell_begin(v->store);
     if (error || hold) return error;

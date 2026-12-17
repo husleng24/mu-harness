@@ -16,10 +16,9 @@ typedef struct {
     char base[MU_SETTINGS_PATH], parent[MU_SETTINGS_PATH], directory[MU_SETTINGS_PATH]; /**< Stable paths. */
     mu_history_scope_t scope; /**< Borrows directory and immutable setup strings. */
     mu_history_limits_t consent; /**< Proposed limits before explicit opt-in. */
-    int enabling, enabled; /**< Consent panel and most recent save policy. */
+    int enabling, enabled; /**< Consent panel and save policy shown in status. */
     int saved; /**< At least one confirmed USER in the current saved session. */
     size_t expires; /**< Earliest UTC expiry for text on the visible local panel, zero if none. */
-    const char *unavailable; /**< Visible setup failure, never silently disable persistence. */
     char status[512]; /**< Cached between turns. */
     char warning[256]; /**< Oldest unconfirmed effect or inspection failure. */
     mu_history_pending_t reviewing; /**< Nonzero only while previewing reconciliation. */
@@ -36,8 +35,11 @@ typedef struct {
 /** Discover an explicitly enabled collection. No creation or model access.
  * The zeroed owner and setup must stay stationary through close. */
 const char *mu_tui_sessions_init(mu_tui_sessions_t *sessions, const mu_tui_setup_t *setup);
-/** Refresh confirmed save position after the worker publishes done. */
-void mu_tui_sessions_status(mu_tui_sessions_t *sessions, int current);
+/** Refresh the policy, unresolved effects and confirmed position while idle.
+ * Pass current for a recording Conversation. On failure display an error
+ * and keep the prior policy for the next admission check.
+ * @return NULL on success or a static diagnostic. */
+const char *mu_tui_sessions_status(mu_tui_sessions_t *sessions, int current);
 /** Recheck workspace opt-in before manual or queued submission. A different
  * policy cannot attach to a running Conversation or silently consume a draft.
  * Pass NULL for a new Conversation. A selected preview has its own check. */
