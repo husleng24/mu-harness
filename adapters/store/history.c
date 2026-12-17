@@ -11,7 +11,7 @@
  * absolute in the logical session. Unpublished suffixes stay in their
  * original turn, even if a new instance later publishes at the same idx. */
 static const char schema[] =
-    "PRAGMA application_id=1297437509;PRAGMA user_version=1;"
+    "PRAGMA application_id=1297437509;PRAGMA user_version=2;"
     "CREATE TABLE history(id INTEGER PRIMARY KEY CHECK(id=1),owner INTEGER NOT NULL,"
     "scope TEXT NOT NULL,identity TEXT NOT NULL,enabled INTEGER NOT NULL,"
     "sessions INTEGER NOT NULL,records INTEGER NOT NULL,mib INTEGER NOT NULL,days INTEGER NOT NULL) STRICT;"
@@ -107,22 +107,22 @@ static mu_store_t *acquire(mu_history_t *h, const mu_history_limits_t *create)
     mu_history_limits_t limits;
     char identity[33];
     int fresh, ok;
-    size_t enabled = 0;
+    size_t enabled = 0, version = 0;
     if (h->writer) return NULL;
     s = mu_db_open(scope->directory, scope->workspace, &scope->identity, create != NULL, 1, &fresh);
     if (!s) return NULL;
     if (fresh != (create != NULL) || (fresh && !setup(s, create))) goto fail;
-    q = prepare(s, "SELECT identity,enabled,sessions,records,mib,days FROM history "
-        "WHERE id=1 AND owner=? AND scope=? AND (SELECT application_id FROM pragma_application_id)=1297437509 "
-        "AND (SELECT user_version FROM pragma_user_version)=1");
+    q = prepare(s, "SELECT identity,enabled,sessions,records,mib,days,(SELECT user_version FROM pragma_user_version) "
+        "FROM history WHERE id=1 AND owner=? AND scope=? AND (SELECT application_id FROM pragma_application_id)=1297437509");
     ok = q && number(q, 1, geteuid()) && bind_text(q, 2, s->scope) && sqlite3_step(q) == SQLITE_ROW &&
         string_column(q, 0, identity, sizeof(identity)) && strlen(identity) == 32 &&
         (!h->collection[0] || !strcmp(h->collection, identity)) &&
         size_column(q, 1, &enabled) && enabled <= 1 &&
         size_column(q, 2, &limits.sessions) && size_column(q, 3, &limits.records) &&
         size_column(q, 4, &limits.mib) && size_column(q, 5, &limits.days) && valid_limits(&limits) &&
-        sqlite3_step(q) == SQLITE_DONE;
+        size_column(q, 6, &version) && (version == 1 || version == 2) && sqlite3_step(q) == SQLITE_DONE;
     if (sqlite3_finalize(q) != SQLITE_OK || !ok || !mu_db_limit(s, limits.mib * 256)) goto fail;
+    s->pack_users = version == 2;
     h->limits = limits;
     h->enabled = enabled == 1;
     strcpy(h->collection, identity);
@@ -337,10 +337,10 @@ const char *mu_history_range(mu_history_t *h, mu_history_ref_t ref, size_t from,
 }
 
 const char *mu_history_read(mu_history_t *h, mu_history_ref_t ref, size_t first, size_t count,
-                            int (*emit)(void *, const char *), void *context)
+                            mu_history_view_t view, int (*emit)(void *, const char *), void *context)
 {
     mu_history_info_t info;
-    mu_store_t *s = h && emit ? acquire(h, NULL) : NULL;
+    mu_store_t *s = h && emit && (view == MU_HISTORY_FULL || view == MU_HISTORY_TASK_TEXT) ? acquire(h, NULL) : NULL;
     sqlite3_stmt *q;
     int ok, rejected = 0;
     size_t n, index;
@@ -353,7 +353,7 @@ const char *mu_history_read(mu_history_t *h, mu_history_ref_t ref, size_t first,
      * stream both indexes instead of sorting every JSON body before emit. */
     q = ok ? prepare(s, "SELECT r.idx,CASE r.kind "
         "WHEN 'user' THEN json_object('turn',t.turn,'record',r.idx,'kind',r.kind,'provider',t.provider,"
-        "'model',t.model,'finish',t.finish,'host_error',t.error,'body',r.body) "
+        "'model',t.model,'finish',t.finish,'host_error',t.error,'body',mu_user_text(r.body,?4)) "
         "WHEN 'decision' THEN json_object('turn',t.turn,'record',r.idx,'kind',r.kind,'request',r.request,"
         "'decision',r.decision,'body',r.body,'group',CASE WHEN r.decision<>0 THEN 'terminal' "
         "WHEN EXISTS(SELECT 1 FROM records p WHERE p.run=r.run AND p.stream=r.stream AND p.kind='proposal' "
@@ -370,13 +370,14 @@ const char *mu_history_read(mu_history_t *h, mu_history_ref_t ref, size_t first,
         "WHEN 'observation' THEN json_object('turn',t.turn,'record',r.idx,'kind',r.kind,"
         "'request',r.request,'model_request',r.model,'action',r.action,'status',r.status,'body',r.body) "
         "WHEN 'steering' THEN json_object('turn',t.turn,'record',r.idx,'kind',r.kind,'request',r.request,"
-        "'body',r.body) END FROM turns t JOIN records r ON r.run=t.id "
+        "'body',mu_user_text(r.body,?4)) END FROM turns t JOIN records r ON r.run=t.id "
         "LEFT JOIN attempts a ON r.kind='proposal' AND a.run=r.run AND a.stream=r.stream "
         "AND a.model=r.request AND a.action=r.action "
         "LEFT JOIN records o ON r.kind='proposal' AND o.run=r.run AND o.stream=r.stream "
         "AND o.kind='observation' AND o.model=r.request AND o.action=r.action "
-        "WHERE t.session=? AND r.stream=0 AND r.published=1 AND r.idx>=? AND r.idx<? ORDER BY t.turn,r.idx") : NULL;
-    ok = q && number(q, 1, ref.session) && number(q, 2, first) && number(q, 3, first + count);
+        "WHERE t.session=?1 AND r.stream=0 AND r.published=1 AND r.idx>=?2 AND r.idx<?3 ORDER BY t.turn,r.idx") : NULL;
+    ok = q && number(q, 1, ref.session) && number(q, 2, first) && number(q, 3, first + count) &&
+        number(q, 4, view == MU_HISTORY_TASK_TEXT);
     for (n = 0; ok && n < count; ++n) {
         const char *line;
         ok = sqlite3_step(q) == SQLITE_ROW && size_column(q, 0, &index) && index == first+n;

@@ -7,6 +7,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import zlib
 from contextlib import closing
 from pathlib import Path
 sys.dont_write_bytecode = True
@@ -35,6 +36,15 @@ def history_directory(work, home):
 def history(work, home):
     path = history_directory(work, home) / 'sessions.sqlite3'
     return closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True))
+
+
+def stored_text(body):
+    if isinstance(body, str):
+        return body
+    reader = zlib.decompressobj()
+    text = reader.decompress(body, 262145)
+    assert reader.eof and not reader.unused_data and 4096 <= len(text) <= 262144
+    return text.decode()
 
 
 def exit_tui(t):
@@ -339,7 +349,7 @@ def long_history(home):
         with history(work, home) as db:
             assert dict(db.execute('SELECT kind,count(*) FROM attempts GROUP BY kind')) == {'read': 13, 'model': 28}
             body, = db.execute("SELECT body FROM records WHERE kind='user' ORDER BY run DESC LIMIT 1").fetchone()
-            attachment, = json.loads(body)['handoff']
+            attachment, = json.loads(stored_text(body))['handoff']
             encoded = json.dumps(attachment, separators=(',', ':'))
             assert f'{len(encoded.encode())} / 98304 bytes' in shown, shown
             assert encoded in ''.join(line[3:] for line in shown.splitlines()), shown
@@ -375,6 +385,44 @@ def directory_rules(work, home):
         command(t, '/sessions enable', 'plaintext')
         command(t, '/sessions on', 'Unsafe or inaccessible')
         assert not (checkout / 'demo-sessions').exists()
+        exit_tui(t)
+    finally:
+        t.close()
+
+
+def repeated_resume(home):
+    """The original 1 MiB fixture must survive more than nine large handoffs."""
+    work = home / 'repeated-resume'
+    work.mkdir()
+    (work / 'payload').write_text('x' * 4096)
+    (work / 'fact').write_text('VERIFY_MARK')
+    t = run(work, home)
+    try:
+        t.command('/sessions enable 50 20000 1 30', 'plaintext')
+        t.command('/sessions on', 'Session saving enabled')
+        for i in range(1, 9):
+            t.command('read payload', f'COMPLETED   Run {i}')
+        t.command('read fact', 'COMPLETED   Run 9')
+        for i in range(10, 22):
+            t.command('/resume 1', 'Resume session #1')
+            t.command('/resume send continue later', f'COMPLETED   Run {i}')
+        exit_tui(t)
+    finally:
+        t.close()
+    with history(work, home) as db:
+        assert db.execute('PRAGMA user_version').fetchone() == (2,)
+        assert dict(db.execute('SELECT kind,count(*) FROM attempts GROUP BY kind')) == {'read': 9, 'model': 30}
+        packed = db.execute("SELECT kind,body FROM records WHERE typeof(body)='blob' ORDER BY idx").fetchall()
+        assert len(packed) == 12
+        for turn, (kind, raw) in enumerate(packed, 10):
+            text = stored_text(raw)
+            assert kind == 'user' and len(raw) < len(text.encode()) and text.count('mu_session_history') == 1
+            prior, = json.loads(text)['handoff']
+            assert prior['turns'] == turn - 1 and 'VERIFY_MARK' in text
+    t = run(work, home)
+    try:
+        t.command('/resume 1', 'Resume session #1')
+        t.command('/resume send recall', 'VERIFY_MARK')
         exit_tui(t)
     finally:
         t.close()
@@ -446,7 +494,8 @@ def continuation_inputs(home):
     with history(work, home) as db:
         assert db.execute('SELECT turns FROM sessions').fetchall() == [(2,)]
         for body, in db.execute('SELECT body FROM records'):
-            assert 'PRIVATE_' not in body and 'QUEUED_ONLY' not in body
+            text = stored_text(body)
+            assert 'PRIVATE_' not in text and 'QUEUED_ONLY' not in text
 
 
 def provider_budget():
@@ -491,7 +540,7 @@ def provider_budget():
             assert db.execute('SELECT turns FROM sessions').fetchall() == [(2,)]
             assert db.execute("SELECT count(*) FROM attempts WHERE kind='model'").fetchone() == (2,)
             for body, in db.execute('SELECT body FROM records'):
-                assert all(value not in body for value in ('TEST-CODE', 'refresh+one', 'e30.ey'))
+                assert all(value not in stored_text(body) for value in ('TEST-CODE', 'refresh+one', 'e30.ey'))
         db.close()
 
 
@@ -578,6 +627,7 @@ def main():
         concurrent_opt_out(home, False)
         concurrent_opt_out(home, True)
         long_history(home)
+        repeated_resume(home)
         picker(home)
         continuation_inputs(home)
         directory_rules(work, home)

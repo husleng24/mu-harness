@@ -127,6 +127,23 @@ done:
     return rc;
 }
 
+/* Empty streams are the one case where we can show the entire result
+ * without copying child text into the event. Missing and truncated
+ * streams must never look empty. The caller still judges the check. */
+static int silent_exit(yyjson_val *root, yyjson_val *code)
+{
+    return yyjson_is_uint(code) && yyjson_get_uint(code) == 0 &&
+        yyjson_equals_str(yyjson_obj_get(root, "stdout"), "") &&
+        yyjson_equals_str(yyjson_obj_get(root, "stderr"), "") &&
+        yyjson_equals_str(yyjson_obj_get(root, "error"), "none") &&
+        yyjson_is_true(yyjson_obj_get(root, "started")) &&
+        yyjson_is_false(yyjson_obj_get(root, "cancelled")) &&
+        yyjson_is_false(yyjson_obj_get(root, "timed_out")) &&
+        yyjson_is_false(yyjson_obj_get(root, "output_incomplete")) &&
+        yyjson_is_false(yyjson_obj_get(root, "stdout_truncated")) &&
+        yyjson_is_false(yyjson_obj_get(root, "stderr_truncated"));
+}
+
 static mu_result_t describe(void *context, const mu_action_t *a, const mu_record_t *r, mu_fact_t *f)
 {
     mu_local_decision_t *s = context;
@@ -164,8 +181,13 @@ static mu_result_t describe(void *context, const mu_action_t *a, const mu_record
             flag(yyjson_obj_get(root, "cleanup_pending")));
     } else if (named(a, "run_process")) {
         yyjson_val *exit_code = yyjson_obj_get(root, "exit_code");
-        const char *error = mu_json_string(yyjson_obj_get(root, "error"));
+        const char *error;
         char code[32] = "unknown";
+        if (status == MU_ACTION_OK && silent_exit(root, exit_code)) {
+            f->value = bytes("child_exit=0 streams_complete=yes stdout=empty stderr=empty");
+            goto done;
+        }
+        error = mu_json_string(yyjson_obj_get(root, "error"));
         if (yyjson_is_uint(exit_code)) (void)snprintf(code, sizeof(code), "%" PRIu64, yyjson_get_uint(exit_code));
         n = snprintf(s->detail, sizeof(s->detail),
             "child_exit=%s error=%s timed_out=%s output_incomplete=%s stdout_truncated=%s stderr_truncated=%s",

@@ -236,8 +236,44 @@ static void check_excerpt(const char *task, size_t offset, int more, const char 
     CHECK(expected ? same(fact.excerpt, expected) : !fact.excerpt.size);
 }
 
+static void check_process(const char *out, const char *err, int truncated, mu_action_status_t status,
+                          const char *expected)
+{
+    char output[1024];
+    mu_local_decision_t local;
+    mu_action_t action = {1, bytes("run_process"), bytes("{\"cwd\":\".\",\"argv\":[\"check\"]}")};
+    mu_record_t record = {.kind = MU_RECORD_OBSERVATION};
+    mu_fact_t fact = {0};
+    int n = snprintf(output, sizeof(output),
+        "{\"started\":true,\"exit_code\":0,\"signal\":0,\"launch_errno\":0,\"timed_out\":false,"
+        "\"cancelled\":false,\"output_incomplete\":false,\"stdout_truncated\":%s,\"stderr_truncated\":false,"
+        "\"encoding\":\"escaped-bytes\",\"stdout\":%s,\"stderr\":%s,\"error\":\"%s\"}",
+        truncated ? "true" : "false", out, err, status == MU_ACTION_OK ? "none" : "process_cleanup");
+    CHECK(n > 0 && (size_t)n < sizeof(output));
+    record.data.observation.status = status;
+    record.data.observation.output = bytes(output);
+    CHECK(mu_local_decision_init(&local, NULL) == MU_OK);
+    CHECK(local.memory.describe(&local, &action, &record, &fact) == MU_OK);
+    CHECK(fact.kind == MU_FACT_EVENT && !fact.version.size && !fact.full_value.size);
+    CHECK(fact.key.size == action.arguments.size && !memcmp(fact.key.data, action.arguments.data, fact.key.size));
+    CHECK(same(fact.value, expected));
+}
+
 int main(void)
 {
+    const char *empty = "\"\"";
+    const char *complete = "child_exit=0 error=none timed_out=no output_incomplete=no stdout_truncated=no stderr_truncated=no";
+    check_process(empty, empty, 0, MU_ACTION_OK, "child_exit=0 streams_complete=yes stdout=empty stderr=empty");
+    /* The absence of text is a fact only when both fields are empty strings. */
+    check_process("null", empty, 0, MU_ACTION_OK, complete);
+    check_process(empty, "null", 0, MU_ACTION_OK, complete);
+    check_process("\"\\n\"", empty, 0, MU_ACTION_OK, complete);
+    check_process("\"FAIL\"", empty, 0, MU_ACTION_OK, complete);
+    check_process(empty, "\"warning\"", 0, MU_ACTION_OK, complete);
+    check_process(empty, empty, 1, MU_ACTION_OK,
+        "child_exit=0 error=none timed_out=no output_incomplete=no stdout_truncated=yes stderr_truncated=no");
+    check_process(empty, empty, 0, MU_ACTION_ERROR,
+        "child_exit=0 error=process_cleanup timed_out=no output_incomplete=no stdout_truncated=no stderr_truncated=no");
     check_excerpt("MAX_SIZE and other", 0, 0, "MAX_SIZE first\nMAX_SIZE MAX_SIZE duplicated\r\nMAX_SIZE last");
     check_excerpt("MAX_SIZE `limit`", 2, 1, "MAX_SIZE MAX_SIZE duplicated\r\nlimit = 1\n");
     check_excerpt("Check `limit`", 0, 1, "limit = 1\n");

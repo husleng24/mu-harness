@@ -33,12 +33,12 @@
  /** Construct a common adapter without allocation or I/O.
 --- a/app/session.c
 +++ b/app/session.c
-@@ -274,4 +274,5 @@
+@@ -308,4 +308,5 @@
          }
          if (!dispatch(c, &out, 0)) goto stop;
 +        if (c->remaining) *c->remaining = c->model_requests - out.main_dispatches - out.summary_dispatches;
+         if (plan.mode == MU_MEMORY_DECISION) c->decision->private_snapshot = &snapshot;
          continue;
- stop:
 --- a/benchmarks/harbor/worker.c
 +++ b/benchmarks/harbor/worker.c
 @@ -147,5 +147,5 @@
@@ -58,34 +58,33 @@
      if (mu_task_open(&options, &config.host, &task, &error) != MU_CONTEXT_OK) {
 --- a/include/mu_session.h
 +++ b/include/mu_session.h
-@@ -27,4 +27,5 @@
-     size_t summary_input_bytes; /**< Maximum serialized auxiliary USER input. */
-     size_t json_workspace_bytes; /**< Explicit JSON serialization pool capacity. */
+@@ -29,4 +29,5 @@
+     size_t json_workspace_bytes; /**< Fixed encoding pool including any decision reference copies. */
+     mu_decision_memory_t *decision; /**< Exclusive descriptor for DECISION. Otherwise NULL. Zero-init and recompile. */
 +    size_t *remaining; /**< Optional borrowed output updated after each main reservation. */
  } mu_session_config_t;
 
 --- a/tests/test_session.c
 +++ b/tests/test_session.c
-@@ -15,5 +15,5 @@
-     int fault, calls, commits, discards, closes, executes, first, rounds;
-     int *cancel;
--    size_t generation, progress_bytes;
-+    size_t generation, progress_bytes, remaining;
+@@ -28,4 +28,5 @@
+     mu_decision_memory_t *lookup;
+     size_t selected;
++    size_t remaining;
      mu_action_t action;
      char output[512];
-@@ -173,4 +173,5 @@
+@@ -189,4 +190,5 @@
      r->config.policy = mu_summary_policy(&r->options);
      r->config.model_requests = budget;
 +    r->config.remaining = &r->main.remaining;
      r->config.summary_bytes = 512; r->config.summary_input_bytes = 4096; r->config.json_workspace_bytes = 65536;
      r->storage = (mu_host_storage_t){r->kernel, sizeof(r->kernel), r->records, 32, r->bytes, sizeof(r->bytes)};
-@@ -441,4 +442,5 @@
+@@ -847,4 +849,5 @@
      CHECK(r.result.summary_has_finish && r.result.summary_finish == MU_COMPLETED);
      CHECK(r.result.main_dispatches == 3 && r.result.summary_dispatches == 1);
 +    CHECK(r.main.remaining == 0);
      CHECK(r.main.calls == 3 && r.summary.calls == 1 && r.main.executes == 2);
      CHECK(r.result.main.context_generation == 1 && r.result.main.context.count == 9);
-@@ -445,4 +447,7 @@
+@@ -851,4 +854,7 @@
      CHECK(r.records[8].kind == MU_RECORD_ACTION && r.records[8].request_id == 5);
 
 +    setup(&r, MU_MEMORY_SUMMARY, 5, 7); run(&r);

@@ -1,6 +1,6 @@
 #define _XOPEN_SOURCE 700
 #include "internal.h"
-#include "yyjson.h"
+#include "shared/json.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
@@ -11,9 +11,11 @@
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <zlib.h>
 
 #define PAGE_LIMIT 4096
 #define TEXT_LIMIT 262144u
+#define PAGE_BYTES 4096u
 
 /* One database is one linear conversation. Text stays addressable by
  * (run, stream, idx), including artifacts: no second file commit protocol.
@@ -23,13 +25,23 @@ static const char schema[] =
     "goal TEXT NOT NULL,finish INTEGER,host_error INTEGER,session_error INTEGER,"
     "generation INTEGER NOT NULL DEFAULT 0,summary TEXT) STRICT;";
 
-static const char journal_tables[] =
-    "CREATE TABLE attempts(run INTEGER NOT NULL,stream INTEGER NOT NULL,request INTEGER NOT NULL,"
-    "first_idx INTEGER NOT NULL,kind TEXT NOT NULL,model INTEGER,action INTEGER,reviewed INTEGER NOT NULL DEFAULT 0,"
-    "PRIMARY KEY(run,stream,request)) STRICT;"
-    "CREATE TABLE records(run INTEGER NOT NULL,stream INTEGER NOT NULL,idx INTEGER NOT NULL,request INTEGER NOT NULL,"
-    "kind TEXT NOT NULL,decision INTEGER,model INTEGER,action INTEGER,status TEXT,name TEXT,body TEXT NOT NULL,"
-    "published INTEGER NOT NULL,generation INTEGER NOT NULL,PRIMARY KEY(run,stream,idx)) STRICT;";
+static int journal_tables(mu_store_t *s)
+{
+    /* Only new multi-turn databases may store a compressed follow-up. The
+     * first task remains directly readable by the session title query. */
+    const char *body = s->multi ?
+        "ANY CHECK(typeof(body)='text' OR (kind='user' AND idx>0 AND typeof(body)='blob'))" : "TEXT";
+    char *sql = sqlite3_mprintf(
+        "CREATE TABLE attempts(run INTEGER NOT NULL,stream INTEGER NOT NULL,request INTEGER NOT NULL,"
+        "first_idx INTEGER NOT NULL,kind TEXT NOT NULL,model INTEGER,action INTEGER,reviewed INTEGER NOT NULL DEFAULT 0,"
+        "PRIMARY KEY(run,stream,request)) STRICT;"
+        "CREATE TABLE records(run INTEGER NOT NULL,stream INTEGER NOT NULL,idx INTEGER NOT NULL,request INTEGER NOT NULL,"
+        "kind TEXT NOT NULL,decision INTEGER,model INTEGER,action INTEGER,status TEXT,name TEXT,body %s NOT NULL,"
+        "published INTEGER NOT NULL,generation INTEGER NOT NULL,PRIMARY KEY(run,stream,idx)) STRICT;", body);
+    int ok = sql && execute(s, sql);
+    sqlite3_free(sql);
+    return ok;
+}
 
 static int scalar(mu_store_t *s, const char *sql, sqlite3_int64 *out)
 {
@@ -52,17 +64,90 @@ static int text(sqlite3_stmt *q, int n, const char *value)
 
 /* SQLite TEXT alone does not validate UTF-8. Validate through the same strict
  * JSON writer used for public evidence, including text supplied by custom tools. */
-int mu_db_payload(sqlite3_stmt *q, int n, mu_bytes_t span)
+static int valid_text(const char *p, size_t size)
 {
-    const char *p = span.size ? (const char *)span.data : "";
     yyjson_mut_val value = {0};
     char *encoded;
-    if (!p || span.size > TEXT_LIMIT || memchr(p, 0, span.size)) return 0;
-    if (!yyjson_mut_set_strn(&value, p, span.size)) return 0;
+    if (!p || size > TEXT_LIMIT || memchr(p, 0, size) || !yyjson_mut_set_strn(&value, p, size)) return 0;
     encoded = yyjson_mut_val_write(&value, 0, NULL);
     if (!encoded) return 0;
     free(encoded);
+    return 1;
+}
+
+static int bind_payload(sqlite3_stmt *q, int n, mu_bytes_t span, int pack)
+{
+    const char *p = span.size ? (const char *)span.data : "";
+    if (!valid_text(p, span.size)) return 0;
+    if (pack && span.size >= PAGE_BYTES) {
+        /* One independent stream per row. A buffer one byte shorter than the
+         * source makes Z_BUF_ERROR precisely the no-saving case. */
+        uLongf length = (uLongf)span.size - 1;
+        unsigned char *data = malloc(span.size - 1);
+        int rc;
+        if (!data) return 0;
+        rc = compress2(data, &length, span.data, (uLong)span.size, Z_BEST_SPEED);
+        if (rc == Z_OK) return sqlite3_bind_blob(q, n, data, (int)length, free) == SQLITE_OK;
+        free(data);
+        if (rc != Z_BUF_ERROR) return 0;
+    }
     return sqlite3_bind_text(q, n, p, (int)span.size, SQLITE_TRANSIENT) == SQLITE_OK;
+}
+
+int mu_db_payload(sqlite3_stmt *q, int n, mu_bytes_t span)
+{
+    return bind_payload(q, n, span, 0);
+}
+
+/* Project the task before SQLite quotes the row. A nested handoff can be
+ * much larger than the task and must never enter a second attachment. */
+static void task_text(sqlite3_context *ctx, const char *body, size_t size)
+{
+    mu_json_t json = {0};
+    const char *task = NULL;
+    if (mu_json_read(&json, body, size, TEXT_LIMIT)) {
+        yyjson_val *root = yyjson_doc_get_root(json.doc);
+        if (mu_json_object(root)) task = mu_json_string(yyjson_obj_get(root, "task"));
+    }
+    if (task && *task) sqlite3_result_text(ctx, task, -1, SQLITE_TRANSIENT);
+    else sqlite3_result_error(ctx, "Invalid saved input envelope", -1);
+    mu_json_close(&json);
+}
+
+/* Decode only selected inputs, before quoting or extracting the task. Never
+ * allocate from an untrusted length or accept partial or concatenated streams. */
+static void user_text(sqlite3_context *ctx, int argc, sqlite3_value **argv)
+{
+    mu_store_t *s = sqlite3_user_data(ctx);
+    sqlite3_value *value = argv[0];
+    const char *body = NULL;
+    char *decoded = NULL;
+    size_t size = 0;
+    (void)argc;
+    if (sqlite3_value_type(value) == SQLITE_TEXT) {
+        body = (const char *)sqlite3_value_text(value);
+        size = (size_t)sqlite3_value_bytes(value);
+    } else if (s->pack_users && sqlite3_value_type(value) == SQLITE_BLOB) {
+        const unsigned char *data = sqlite3_value_blob(value);
+        uLong bytes = (uLong)sqlite3_value_bytes(value), consumed = bytes;
+        uLongf length = TEXT_LIMIT;
+        decoded = malloc(TEXT_LIMIT);
+        if (!decoded) { sqlite3_result_error_nomem(ctx); return; }
+        if (data && bytes < TEXT_LIMIT && uncompress2((Bytef *)decoded, &length, data, &consumed) == Z_OK &&
+            consumed == bytes && length > bytes && length >= PAGE_BYTES) {
+            body = decoded;
+            size = length;
+        }
+    }
+    /* The task parser validates UTF-8 and the same text bound as a full read. */
+    if (body && sqlite3_value_int(argv[1])) task_text(ctx, body, size);
+    else if (!valid_text(body, size)) sqlite3_result_error(ctx, "Invalid saved user record", -1);
+    else if (!decoded) sqlite3_result_value(ctx, value);
+    else {
+        sqlite3_result_text(ctx, decoded, (int)size, free);
+        return;
+    }
+    free(decoded);
 }
 
 int mu_db_commit(mu_store_t *s, int ok)
@@ -78,7 +163,7 @@ static int private_file(int dir, const char *name, int optional, size_t pages)
     struct stat st;
     if (fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW)) return optional && errno == ENOENT;
     return S_ISREG(st.st_mode) && st.st_nlink == 1 && st.st_uid == geteuid() &&
-        (st.st_mode & 07777) == 0600 && st.st_size >= 0 && (uintmax_t)st.st_size <= 2 * pages * 4096;
+        (st.st_mode & 07777) == 0600 && st.st_size >= 0 && (uintmax_t)st.st_size <= 2 * pages * PAGE_BYTES;
 }
 
 static int absent(int dir, const char *name)
@@ -171,9 +256,11 @@ static int initialize(mu_store_t *s, const char *directory, int create, int *fre
                    "PRAGMA synchronous=EXTRA; PRAGMA secure_delete=ON;") &&
         (!*fresh || execute(s, "PRAGMA page_size=4096;PRAGMA journal_mode=DELETE;")) &&
         equals(s, "SELECT journal_mode='delete' FROM pragma_journal_mode", 1) &&
-        equals(s, "PRAGMA synchronous", 3) && equals(s, "PRAGMA page_size", 4096) &&
+        equals(s, "PRAGMA synchronous", 3) && equals(s, "PRAGMA page_size", PAGE_BYTES) &&
         mu_db_limit(s, pages) && equals(s, "SELECT json_valid('{}')", 1) &&
-        (!*fresh || (execute(s, "BEGIN IMMEDIATE") && execute(s, journal_tables) &&
+        (!s->multi || sqlite3_create_function(s->db, "mu_user_text", 2, SQLITE_UTF8 | SQLITE_DIRECTONLY,
+                                               s, user_text, NULL, NULL) == SQLITE_OK) &&
+        (!*fresh || (execute(s, "BEGIN IMMEDIATE") && journal_tables(s) &&
             (s->multi || (execute(s, schema) && execute(s, "PRAGMA application_id=1297435956;"
                 "PRAGMA user_version=1;COMMIT;") && !fsync(dir))))) &&
         (s->multi || equals(s, "PRAGMA application_id", 1297435956)) &&
@@ -306,7 +393,7 @@ static int store_record(mu_store_t *s, const mu_journal_entry_t *e, size_t i, in
     case MU_RECORD_STEERING:
         ok = s->multi && text(q, 5, "steering") && mu_db_payload(q, 11, r->data.user); break;
     case MU_RECORD_USER:
-        ok = text(q, 5, "user") && mu_db_payload(q, 11, r->data.user); break;
+        ok = text(q, 5, "user") && bind_payload(q, 11, r->data.user, s->pack_users && e->first); break;
     case MU_RECORD_DECISION:
         ok = text(q, 5, "decision") && sqlite3_bind_int(q, 6, (int)r->data.decision.kind) == SQLITE_OK &&
             mu_db_payload(q, 11, r->data.decision.text); break;

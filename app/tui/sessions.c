@@ -312,7 +312,7 @@ static const char *show(mu_tui_sessions_t *v, char *args)
     if (!append(v, "Session #%zu    Record %zu of %zu    revision %zu\n"
         "/sessions show ID RECORD [PART]    numbers start at 1    JSON indices start at 0\n",
         id, number, info.records, info.ref.revision)) return "Cannot display record";
-    error = mu_history_read(v->store, info.ref, number - 1, 1, record_page, &page);
+    error = mu_history_read(v->store, info.ref, number - 1, 1, MU_HISTORY_FULL, record_page, &page);
     v->expires = info.expires;
     if (error) mu_tui_sessions_hide(v);
     return error;

@@ -76,7 +76,7 @@ workspace=$(mktemp -d)
 
 ### Continue a saved session
 
-Add `-DMU_BUILD_STORE=ON` to the TUI build above and rebuild with SQLite 3.37+ and JSON support. Saving starts off. In an empty workbench, run `/sessions enable` to review the private directory, plaintext contents and retention limits. Use `/sessions on` to opt in for this workspace.
+Add `-DMU_BUILD_STORE=ON` to the TUI build above and rebuild with SQLite 3.37+ with JSON support and zlib 1.2.9+ development files (`libsqlite3-dev zlib1g-dev` on Debian and Ubuntu). Saving starts off. In an empty workbench, run `/sessions enable` to review the private directory, plaintext contents and retention limits. Use `/sessions on` to opt in for this workspace. New collections compress large follow-ups when that saves space. All saved content remains unencrypted.
 
 Reopen with `mu -c` for the latest preview or `mu --resume` for the picker. For the offline demo, use `./build-demo/mu --demo -C "$workspace" -c`. Only `/resume send TASK` sends the selected history with a new instruction. Past tools are never replayed. See [session management](docs/session-management.md) for selection, deletion and interrupted actions.
 

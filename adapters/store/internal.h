@@ -14,7 +14,7 @@ struct mu_store {
     char *read_only;
     int (*is_reader)(mu_bytes_t);
     size_t run, generation, blocked_request, pages;
-    int multi, quota;
+    int multi, quota, pack_users;
 };
 
 static inline int execute(mu_store_t *s, const char *sql)
