@@ -67,6 +67,19 @@ const char *mu_conversation_effects(mu_conversation_t *s, int *blocked)
 }
 #endif
 const mu_task_options_t *mu_conversation_options(const mu_conversation_t *s) { return &s->options; }
+/* A local adapter failure can consume a dispatch without issuing HTTP.
+ * Charge before prepare. With a journal, ATTEMPT owns the durable charge. */
+static int reserve_dispatch(void *context)
+{
+    mu_conversation_t *s = context;
+    mu_budget_t *b = &s->options.receipt->budget;
+    if (!mu_budget_left(*b)) return 0;
+#ifdef MU_WITH_STORE
+    if (s->history) return 1;
+#endif
+    ++b->charged;
+    return 1;
+}
 mu_conversation_result_t mu_conversation_run(mu_conversation_t *s, mu_turn_input_t input,
     const mu_host_config_t *config, mu_host_result_t *result, const char **error)
 {
@@ -83,7 +96,11 @@ mu_conversation_result_t mu_conversation_run(mu_conversation_t *s, mu_turn_input
 #ifdef MU_WITH_STORE
     durable = s->history != NULL;
 #endif
-    mu_agents_begin(s->options.scope.delegate, &host, durable);
+    if (s->options.scope.delegate) mu_agents_begin(s->options.scope.delegate, &host, durable);
+    else if (s->options.receipt && s->options.receipt->budget.granted) {
+        host.reserve_model = reserve_dispatch;
+        host.budget_context = s;
+    }
     opened = mu_task_open_turn(&s->options, input, &host, &task, error);
     if (opened != MU_CONTEXT_OK) {
         mu_agents_end(s->options.scope.delegate);
@@ -96,16 +113,12 @@ mu_conversation_result_t mu_conversation_run(mu_conversation_t *s, mu_turn_input
     if (s->options.attempts && s->options.receipt) {
         mu_budget_t *b = &s->options.receipt->budget;
         size_t calls = s->options.attempts(s->options.meter);
-        if (calls < s->attempts || calls - s->attempts > b->granted - b->http) {
+        if (b->http > b->charged || calls < s->attempts || calls - s->attempts > b->charged - b->http) {
             *error = "Inconsistent model attempt count. Stop and inspect the task";
             s->failed = 1;
         } else {
-            size_t used = calls - s->attempts;
-            b->http += used;
+            b->http += calls - s->attempts;
             s->attempts = calls;
-            /* A durable journal already reserved each dispatch at ATTEMPT.
-             * In memory the provider owns the count until the Run stops. */
-            if (!durable && !s->options.scope.delegate) b->charged += used;
         }
     }
     if (mu_task_close(task) != 0) {

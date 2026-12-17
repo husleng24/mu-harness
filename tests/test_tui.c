@@ -356,6 +356,41 @@ static void test_native_worker(const char *workspace)
     CHECK(unlink(path) == 0); free(view);
 }
 #endif
+static size_t no_http(void *meter) { (void)meter; return 0; }
+static int fail_before_http(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools,
+    size_t count, const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *output)
+{
+    (void)state; (void)input; (void)tools; (void)count;
+    (void)request; (void)cancel; (void)output;
+    return 1;
+}
+static void test_dispatch_allowance(const char *workspace)
+{
+    mu_task_options_t options = mu_task_options_defaults();
+    mu_host_config_t host = mu_task_host_config(options.steps);
+    mu_turn_input_t input = {.text="read absent"};
+    mu_host_result_t result;
+    mu_receipt_t r = {0};
+    const char *error;
+    int failed;
+    options.workspace = workspace;
+    options.allow_read = 1;
+    options.requests = 1;
+    options.attempts = no_http;
+    options.receipt = &r;
+    for (failed = 0; failed <= 1; ++failed) {
+        mu_model_adapter_t model = mu_tui_demo_model();
+        mu_conversation_t *s;
+        if (failed) model.prepare = fail_before_http;
+        r.budget = (mu_budget_t){.granted=1};
+        s = mu_conversation_open(&options, &model, &error);
+        CHECK(s);
+        CHECK(mu_conversation_run(s, input, &host, &result, &error) == MU_CONVERSATION_RESULT);
+        CHECK(r.budget.charged == 1 && r.budget.http == 0 && !mu_budget_left(r.budget));
+        CHECK(result.error == (failed ? MU_HOST_ADAPTER : MU_HOST_BUDGET));
+        CHECK(!mu_conversation_ready(s) && !mu_conversation_close(s));
+    }
+}
 static void test_session_worker(const char *workspace)
 {
     mu_tui_channel_t channel = {0};
@@ -448,7 +483,7 @@ int main(void)
     CHECK(setlocale(LC_ALL, "C.UTF-8") != NULL && mkdtemp(workspace) != NULL);
 #endif
     test_editor(); test_worker(workspace); test_retained_cleanup(workspace); test_start_failure(workspace);
-    test_mirror_boundaries(workspace); test_session_worker(workspace);
+    test_mirror_boundaries(workspace); test_session_worker(workspace); test_dispatch_allowance(workspace);
 #ifdef MU_WITH_CODEX
     test_native_worker(workspace);
 #endif

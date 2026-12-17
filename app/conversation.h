@@ -41,7 +41,10 @@ const char *mu_conversation_effects(mu_conversation_t *session, int *blocked);
 const mu_task_options_t *mu_conversation_options(const mu_conversation_t *session);
 /** Execute an explicit user message through shared task assembly and Host.
  * A selected historical observation is accepted only on a fresh session.
- * Input, config and callback state are borrowed only through return. Host record views
+ * Input, config and callback state are borrowed only through return. A
+ * funded receipt or delegated tasks own the Host dispatch gate. HTTP attempts
+ * are counted separately from the grant consumed before model preparation.
+ * Host record views
  * borrow storage until next Run/close; static error may also report retained cleanup.
  * All unsuccessful outcomes freeze the session. Subsequent calls then perform
  * no work until an explicit new session is created after close.

@@ -250,10 +250,11 @@ static mu_bytes_t steer(void *context, size_t request_id)
     const mu_tui_channel_t *channel = w->channel;
     mu_bytes_t input;
     (void)request_id;
-    /* This worker owns the synchronous transport between decisions. Its
-     * final attempt may have produced actions. Preserve the draft when
-     * prepare will necessarily report an exhausted HTTP budget. */
-    if (channel && channel->provider && channel->report(channel->provider).attempts >= w->options->requests)
+    /* Child dispatches count against the task, even when the parent's
+     * transport has attempts left. Only take a draft if both allow it. */
+    const mu_receipt_t *r = w->options->receipt;
+    if ((r && r->budget.granted && !mu_budget_left(r->budget)) ||
+        (channel && channel->provider && channel->report(channel->provider).attempts >= w->options->requests))
         return (mu_bytes_t){0};
     /* This lock orders a concurrent offer with the Host boundary. The
      * envelope can only be installed once and lives through the join. */

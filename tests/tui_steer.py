@@ -81,7 +81,7 @@ def exercise(home):
                 mark = len(term.data)
                 release.touch()
                 term.approval(9, mark)
-                term.command("no", "MODEL FAILURE")
+                term.command("no", "REQUEST LIMIT")
                 assert not (root / "forbidden").exists()
             elif end != "CANCEL":
                 release.touch()

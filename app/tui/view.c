@@ -81,7 +81,8 @@ static int welcome(mu_tui_page_t *p, const mu_tui_view_t *v)
             size_t limit = v->limit ? v->limit : s->options.requests;
             size_t remaining = v->attempts < limit ? limit - v->attempts : 0;
             int n;
-            if (s->options.scope.delegate && s->options.receipt) remaining = mu_budget_left(s->options.receipt->budget);
+            if (s->options.receipt && s->options.receipt->budget.granted)
+                remaining = mu_budget_left(s->options.receipt->budget);
             n = snprintf(config, sizeof(config), "%sHTTP attempts: %zu/%zu this session    %zu remaining\n",
                 s->options.scope.delegate ? "Parent " : "",v->attempts,limit,remaining);
             if (n < 0 || (size_t)n >= sizeof(config) || !literal(p, config)) return 0;
@@ -452,7 +453,7 @@ static int chrome(mu_tui_page_t *p, const mu_tui_view_t *v)
         p->placeholder = s->continuable && !v->exhausted ? "Ask a follow-up" : "Use /new to start another session";
         if (s->fault) rc = snprintf(p->status, sizeof(p->status), "FRONTEND FAILURE   /new or /quit");
         else if (s->result.error == MU_HOST_BUDGET)
-            rc = snprintf(p->status, sizeof(p->status), "REQUEST LIMIT   Inspect children and /continue or /resume");
+            rc = snprintf(p->status, sizeof(p->status), "REQUEST LIMIT   Review /activity and task allowance");
         else if (s->result.error != MU_HOST_NO_ERROR)
             rc = snprintf(p->status, sizeof(p->status), "HOST FAILURE   error=%d stage=%d   /new or /quit", (int)s->result.error, (int)s->result.stage);
         else {
