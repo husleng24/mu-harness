@@ -11,6 +11,7 @@
 #include "presentation.h"
 #include "queue.h"
 #include "handoff.h"
+#include "tools/changes.h"
 #include "paths.h"
 #include "shared/posix_output.h"
 #include "view.h"
@@ -51,6 +52,11 @@ static const mu_tui_choice_t commands[] = {
     {"/sessions ", "Browse local history or enable saving"},
     {"/resume ", "Preview saved turns before continuing"},
 #endif
+    {"/diff", "Review changes since first write or /track"},
+    {"/git", "Review a local Git status command for /diff"},
+    {"/track ", "Pin a path as a local baseline"},
+    {"/check ", "Compare ACTUAL to a pinned REFERENCE"},
+    {"/checks", "Review checks and changed paths"},
     {"/clear", "Hide the transcript, keep history"},
     {"/new", "Start an empty session"},
     {"/quit", "Cancel work and exit"},
@@ -102,6 +108,8 @@ typedef struct {
     mu_tui_paths_t paths;
     mu_tui_shell_t shell;
     mu_tui_channel_t channel;
+    mu_changes_t *changes;
+    char inspection[MU_CONTEXT_ATTACHMENT_CAP];
     int queue_panel, activity;
     mu_tui_tool_view_t tools;
     mu_tui_snapshot_t view;
@@ -120,6 +128,42 @@ static int close_session(ui_t *ui)
     ui->channel = (mu_tui_channel_t){0};
 #endif
     return 0;
+}
+
+static void reset_report(ui_t *ui)
+{
+    mu_changes_close(ui->changes);
+    ui->changes = ui->setup.options.scope.changes = NULL;
+    ui->inspection[0] = 0;
+}
+static const char *bind_report(ui_t *ui)
+{
+    if (!ui->setup.options.allow_read) return "Workspace read consent required";
+    if (!ui->changes) ui->changes = mu_changes_open(ui->setup.workspace, &ui->setup.identity);
+    ui->setup.options.scope.changes = ui->changes;
+    return ui->changes ? NULL : "Cannot allocate task report";
+}
+static const char *inspect_task(ui_t *ui)
+{
+    const char *error = bind_report(ui), *path = NULL;
+    char *cmd = ui->encoded;
+    int detail = !strncmp(cmd, "/diff", 5);
+    if (error) return error;
+    if (!strncmp(cmd, "/track ", 7)) {
+        error = mu_changes_track(ui->changes, cmd + 7);
+        if (error) return error;
+    } else if (!strncmp(cmd, "/check ", 7)) {
+        char *space = strchr(cmd + 7, ' ');
+        if (!space || space == cmd + 7 || !space[1]) return "Use /check ACTUAL REFERENCE";
+        *space = 0;
+        if (mu_changes_check(ui->changes, cmd + 7, space + 1) == MU_CHECK_UNKNOWN)
+            error = "Cannot verify these snapshots. Check paths, size and pinned reference";
+    } else if (detail && cmd[5]) path = cmd + 6;
+    {
+        const char *problem = mu_changes_report(ui->changes, path, detail, ui->inspection, sizeof(ui->inspection));
+        if (problem) { ui->inspection[0] = 0; return problem; }
+    }
+    return error;
 }
 
 static void notice(const char *text)
@@ -336,7 +380,15 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
         if (ui->shell.worker) {
             int ready = mu_tui_shell_poll(&ui->shell);
             if (ready < 0) { error = "Shell cleanup incomplete; effects may remain"; goto failed; }
-            if (ready) { dirty = 1; follow = 0; scroll = 0; message = NULL; }
+            if (ready) {
+                const mu_tui_shell_item_t *item = &ui->shell.items[ui->shell.count - 1];
+                mu_changes_untracked(ui->changes);
+                dirty = 1; follow = 0; scroll = 0; message = NULL;
+                if (ui->changes && !strcmp(item->line, MU_CHANGES_GIT)) {
+                    message = mu_changes_git(ui->changes, item->cancelled || item->error ? NULL : item->report);
+                    if (!message) message = "Git observation recorded locally. See /diff";
+                }
+            }
 #ifdef MU_WITH_STORE
             if (ready && (error = mu_tui_sessions_shell_done(&ui->sessions)) != NULL) goto failed;
 #endif
@@ -404,6 +456,7 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
                 .tools = ui->tools, .from = from, .pending_from = pending_from, .run = run_id,
                 .attempts = attempts, .exhausted = exhausted,
                 .active = worker != NULL, .help = help, .queue_panel = ui->queue_panel, .activity = ui->activity,
+                .inspection = ui->inspection[0] ? ui->inspection : NULL,
                 .handoff = ui->handoff.preview ? ui->handoff.json : NULL,
 #ifdef MU_WITH_STORE
                 .sessions = ui->sessions.used ? ui->sessions.panel : NULL,
@@ -654,6 +707,7 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
         if (ui->image.data && (ui->encoded[0] == '/' || ui->encoded[0] == '!') && strcmp(ui->encoded, "/new")) {
             message = "Esc removes PNG before commands"; continue;
         }
+        ui->inspection[0] = 0;
         if (strcmp(ui->encoded, "/activity")) ui->activity = 0;
         if (strncmp(ui->encoded, "/tools ", 7)) ui->shell.visible = 0;
 #ifdef MU_WITH_STORE
@@ -708,6 +762,22 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
             continue;
         }
         ui->handoff.preview = 0;
+        if (!strcmp(ui->encoded, "/git")) {
+            if (worker && !ui->view.done) { message = "Wait for the current Run"; continue; }
+            message = bind_report(ui);
+            if (message) continue;
+            strcpy(ui->encoded, MU_CHANGES_GIT);
+        }
+        if (!strcmp(ui->encoded, "/diff") || !strncmp(ui->encoded, "/diff ", 6) ||
+            !strcmp(ui->encoded, "/checks") || !strncmp(ui->encoded, "/track ", 7) ||
+            !strncmp(ui->encoded, "/check ", 7)) {
+            if ((worker && !ui->view.done) || ui->shell.worker) { message = "Wait for the current Run"; continue; }
+            mu_tui_queue_pause(&ui->queue);
+            mu_tui_recall_end(&ui->recall);
+            message = inspect_task(ui);
+            ui->input = (mu_tui_editor_t){0};
+            help = ui->setup.panel = ui->queue_panel = 0; follow = 0; scroll = 0; continue;
+        }
         if (!strncmp(ui->encoded, "/steer", 6) && (!ui->encoded[6] || ui->encoded[6] == ' ')) {
             message = steer_command(ui, worker, reset_required);
             help = ui->setup.panel = ui->queue_panel = 0; follow = 1;
@@ -771,6 +841,7 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
 #ifdef MU_WITH_STORE
                     mu_tui_sessions_status(&ui->sessions, 0);
 #endif
+                    reset_report(ui);
                     attempts = 0;
                     ui->view = (mu_tui_snapshot_t){0}; approval_id = from = pending_from = scroll = 0; ui->setup.panel = 0;
                     memset(&ui->shell, 0, sizeof(ui->shell));
@@ -852,6 +923,7 @@ submit:
          * is retired. Only explicit confirmation switches owners and budget. */
         if (selected) {
             if (close_session(ui)) goto session_failed;
+            reset_report(ui);
             ui->view = (mu_tui_snapshot_t){0};
             attempts = approval_id = from = pending_from = previous_count = 0;
             memset(&ui->shell, 0, sizeof(ui->shell));
@@ -863,6 +935,8 @@ submit:
 #endif
         if (opening) {
             mu_model_adapter_t model = {0};
+            message = bind_report(ui);
+            if (message) { mu_tui_queue_pause(&ui->queue); continue; }
             if (ui->setup.demo) model = mu_tui_demo_model();
 #ifdef MU_WITH_RUN
             else {
@@ -888,6 +962,7 @@ submit:
             if (opening && close_session(ui)) goto session_failed;
             mu_tui_queue_pause(&ui->queue); message = error; error = NULL; continue;
         }
+        ui->inspection[0] = 0;
         ++run_id; previous_done = 0;
 #ifdef MU_WITH_STORE
         mu_tui_sessions_hide(&ui->sessions);
@@ -945,6 +1020,7 @@ done:
         }
     }
     /* Retained workers/providers may still borrow setup-owned model/path strings. */
+    if (ui && !retained) reset_report(ui);
     if (ui) mu_tui_handoff_clear(&ui->handoff);
     if (!retained) free(ui);
     return result;

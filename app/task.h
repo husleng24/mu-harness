@@ -25,6 +25,7 @@ typedef struct {
     uint64_t command_timeout_ms; /**< Positive process deadline in milliseconds. */
     mu_local_scope_t scope; /**< Optional tools for this task, never persisted. */
     int allow_read; /**< Frontend read/rule-send consent; not persisted in settings. */
+    int capture; /**< Request an owned one-shot change report; conversations supply their own. */
 } mu_task_options_t;
 /** @return Shared defaults; no request allowance, workspace, task, model or permissions. */
 mu_task_options_t mu_task_options_defaults(void);
@@ -57,6 +58,9 @@ typedef struct {
     const char *key; /**< Required for recall only. */
     const char *version; /**< Exact recall version, not an inferred fallback. */
     int activity; /**< Explicitly list operation metadata and observed file change paths on stderr. */
+    int diff; /**< Include local text changes on stderr. */
+    const char *track; /**< Optional selected baseline path before the first action. */
+    const char *actual, *reference; /**< Optional authorized result and pinned reference paths. */
 } mu_run_options_t;
 /** Parse a one-shot command without I/O. Requires absolute workspace, --allow-read,
  * model, task and explicit --requests shared by main and summary dispatches.
@@ -116,6 +120,8 @@ mu_context_result_t mu_task_open_turn(const mu_task_options_t *options, mu_turn_
  * replace the initial input, and only before running the task.
  */
 mu_task_context_t *mu_task_context(mu_task_t *task);
+/** Borrow the optional one-shot change report until successful task close. */
+mu_changes_t *mu_task_changes(mu_task_t *task);
 /** Run once with the single-task Memory coordinator and the Host policy used
  * at open (a journal may be attached before dispatch). Model configuration must
  * outlive cleanup. The task owns retained main model/tool cleanup; the caller

@@ -176,7 +176,7 @@ int main(int argc, char **argv)
 {
     char directory[] = "mu-darwin-XXXXXX", root[PATH_MAX], exe[PATH_MAX];
     mu_local_selection_t selection = {.config = {root, 1000}};
-    mu_tool_adapter_t tool = mu_local_select(&selection, (mu_local_scope_t){1, 1, 1});
+    mu_tool_adapter_t tool = mu_local_select(&selection, (mu_local_scope_t){.write=1, .exec=1, .search=1});
     void *state = NULL;
     if (argc == 2) {
         int fd;

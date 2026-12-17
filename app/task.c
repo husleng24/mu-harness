@@ -1,6 +1,7 @@
 #include "task.h"
 #include "decimal.h"
 #include "tools/local_tools.h"
+#include "tools/changes.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -11,6 +12,7 @@ struct mu_task {
     mu_local_selection_t local;
     mu_tool_adapter_t tools;
     mu_model_adapter_t model;
+    mu_changes_t *changes;
     void *unclosed_tool, *unclosed_model;
     int used;
 };
@@ -98,6 +100,13 @@ static int parse(int argc, char **argv, mu_task_options_t *out, mu_run_options_t
         }
 #endif
         else if (run && !run->activity && strcmp(argv[i], "--activity") == 0) run->activity = 1;
+        else if (run && !run->diff && strcmp(argv[i], "--diff") == 0) run->diff = o.capture = 1;
+        else if (run && !run->track && strcmp(argv[i], "--track") == 0 && i + 1 < argc) {
+            run->track = argv[++i]; o.capture = 1;
+        } else if (run && !run->actual && strcmp(argv[i], "--check") == 0 && i + 2 < argc) {
+            run->actual = argv[++i]; run->reference = argv[++i]; o.capture = 1;
+            if (!strcmp(run->actual, run->reference)) return 0;
+        }
         else if (strcmp(argv[i], "--") == 0 && argc - i == 2) { o.text = argv[++i]; break; }
         else return 0;
     }
@@ -229,7 +238,18 @@ mu_context_result_t mu_task_open_turn(const mu_task_options_t *options, mu_turn_
     if (rc != MU_CONTEXT_OK) { free(t); return rc; }
     t->local.config = (mu_local_tools_config_t){options->workspace, options->command_timeout_ms};
     t->local.expected = &t->context.workspace_id;
-    t->tools = mu_local_select(&t->local, options->scope);
+    {
+        mu_local_scope_t scope = options->scope;
+        if (options->capture) {
+            t->changes = mu_changes_open(options->workspace, t->local.expected);
+            if (!t->changes) {
+                *error = "Cannot create task report";
+                mu_task_context_close(&t->context); free(t); return MU_CONTEXT_ERROR;
+            }
+            scope.changes = t->changes;
+        }
+        t->tools = mu_local_select(&t->local, scope);
+    }
     *task = t; *error = NULL; return MU_CONTEXT_OK;
 }
 mu_context_result_t mu_task_open(const mu_task_options_t *options,
@@ -243,6 +263,7 @@ mu_context_result_t mu_task_open(const mu_task_options_t *options,
     return MU_CONTEXT_ERROR;
 }
 mu_task_context_t *mu_task_context(mu_task_t *task) { return &task->context; }
+mu_changes_t *mu_task_changes(mu_task_t *task) { return task->changes; }
 mu_result_t mu_task_run(mu_task_t *task, const mu_session_config_t *config,
     const mu_model_adapter_t *model, const mu_model_adapter_t *summary, mu_session_result_t *result)
 {
@@ -274,6 +295,7 @@ int mu_task_close(mu_task_t *task)
     if (task->unclosed_model && task->model.close(task->unclosed_model) == 0) task->unclosed_model = NULL;
     if (task->unclosed_tool || task->unclosed_model) return 1;
     mu_task_context_close(&task->context);
+    mu_changes_close(task->changes);
     mu_task_storage_close(&task->storage);
     free(task);
     return 0;

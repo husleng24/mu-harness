@@ -37,12 +37,14 @@ typedef struct {
                         size_t revision, size_t record, mu_bytes_t *output);
 } mu_local_evidence_t;
 
+typedef struct mu_changes mu_changes_t; /**< Optional caller-owned local task report. */
 /** Optional workspace operations, all off when zero-initialized. */
 typedef struct {
     int write; /**< Permit requesting individual file changes. */
     int exec; /**< Permit requesting individual commands. */
     int search; /**< Consent to discover paths, scan file contents and send matches. */
     const mu_local_evidence_t *evidence; /**< Optional same-task read_evidence source. Zero-init and recompile. */
+    mu_changes_t *changes; /**< Borrow through close. Local receipts grant no additional permission. */
 } mu_local_scope_t;
 
 /** @param[in] name Exact tool name borrowed for this call.

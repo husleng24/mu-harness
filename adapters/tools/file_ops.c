@@ -622,7 +622,7 @@ static int create_temporary(int parent, char temporary[64])
 }
 
 static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_request_t *request,
-                   const mu_cancel_t *cancel, mu_tool_output_t *out)
+                   const mu_cancel_t *cancel, mu_tool_output_t *out, mu_changes_t *changes)
 {
     mutation_t m = {0};
     char path[PATH_CAP], *leaf, *slash, *old = NULL, *next = NULL, *change = NULL;
@@ -695,6 +695,8 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
     change = change_json(m.path, old, old_size, next, new_size);
     if (change == NULL) goto done;
     if (exists && new_size == old_size && memcmp(old, next, old_size) == 0) { error = NULL; goto done; }
+    error = "change_report_capacity";
+    if (changes && !mu_changes_prepare(changes, m.path, exists ? old : NULL, old_size, next, new_size)) goto done;
     error = "cancelled";
     if (stopped(cancel)) goto done;
     error = "temporary_create";
@@ -761,6 +763,7 @@ done:
     if (inspected >= 0 && close(inspected) != 0 && cleanup_error == NULL) cleanup_error = "file_close";
     if (parent >= 0 && close(parent) != 0 && cleanup_error == NULL) cleanup_error = "directory_close";
     if (error == NULL) error = cleanup_error;
+    if (changes) mu_changes_finish(changes, request->id, applied, durable, cleanup_error != NULL);
     n = snprintf(files->output, sizeof(files->output),
         "{\"applied\":%s,\"durability_confirmed\":%s,\"cleanup_pending\":%s,\"error\":\"%s\",\"cleanup_error\":\"%s\",\"change\":%s}",
         applied < 0 ? "null" : applied ? "true" : "false", durable ? "true" : "false",
@@ -774,9 +777,9 @@ done:
 }
 
 int mu_files_execute(mu_files_t *files, mu_local_operation_t operation, const mu_request_t *request,
-                     const mu_cancel_t *cancel, mu_tool_output_t *out)
+                     const mu_cancel_t *cancel, mu_tool_output_t *out, mu_changes_t *changes)
 {
     if (operation == MU_LOCAL_FIND || operation == MU_LOCAL_SEARCH)
         return mu_discovery_execute(files, operation, request, cancel, files->output, out);
-    return operation == MU_LOCAL_READ ? read_range(files, request, cancel, out) : mutate(files, operation, request, cancel, out);
+    return operation == MU_LOCAL_READ ? read_range(files, request, cancel, out) : mutate(files, operation, request, cancel, out, changes);
 }

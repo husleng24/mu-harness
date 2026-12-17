@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Task reports through the real offline workbench."""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+from tui_layout import frame
+from tui_pty import Terminal
+from tui_shell import run
+
+
+def show(term, *parts):
+    return frame(term, 45, 115, lambda s: all(x in s for x in parts))
+
+
+def reports(root):
+    (root / 'expected').write_text('result')
+    term = Terminal(root, dimensions=(45, 115))
+    try:
+        term.send(b'/track output\r')
+        show(term, 'Task changes', 'output', 'baseline=selected')
+        mark = len(term.data)
+        term.send(b'write output result\r')
+        term.send(term.approval(1, mark) + b'\r')
+        show(term, 'COMPLETED   Run 1')
+        term.send(b'/diff\r')
+        show(term, 'net=created', '+result', 'replacements=1')
+        term.send(b'/check output expected\r')
+        show(term, 'snapshot=PASS', 'exact bytes')
+        (root / 'output').write_text('changed by another process')
+        term.send(b'/checks\r')
+        show(term, 'snapshot=UNKNOWN', 'history=PASS', 'drift=yes')
+        term.send(b'/new\r/permissions none\r/diff\r')
+        show(term, 'Workspace read consent required')
+        term.send(b'/quit\r')
+        term.finish()
+    finally:
+        term.close()
+
+
+def git_review(root):
+    def git(*args):
+        subprocess.run(['git', *args], cwd=root, check=True, capture_output=True)
+
+    git('init')
+    file = root / 'prepared'
+    file.write_text('base')
+    git('add', 'prepared')
+    git('-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'base')
+    file.write_text('in index')
+    git('add', 'prepared')
+    file.write_text('worktree')
+    term = Terminal(root, ['--allow-exec'], dimensions=(45, 115))
+    try:
+        run(term, '/git', b'Git observation recorded')
+        (root / 'untracked').touch()
+        run(term, '/git', b'Git observation recorded')
+        term.send(b'/diff\r')
+        page = show(term, 'Git baseline', '# branch.oid', '1 MM', 'Git last complete refresh', '? untracked')
+        assert '? untracked' not in page.split('Git last complete refresh')[0]
+        term.send(b'/quit\r')
+        term.finish()
+    finally:
+        term.close()
+
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory(prefix='mu-project-pty-') as tmp:
+        reports(Path(tmp))
+        git_review(Path(tmp))
+    print('project: live snapshots and review passed')

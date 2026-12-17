@@ -50,6 +50,7 @@ static int commands(mu_tui_page_t *p)
         "Ctrl-U  clear    Ctrl-P / N  recall or restore    Ctrl-D  exit\n"
         "PgUp / PgDn  scroll    End on empty input  follow latest\n") &&
         heading(p, "Review") && literal(p,
+        "/track PATH    /diff [PATH]    /check ACTUAL REFERENCE    /checks  local snapshots\n"
         "Regular paste inserts text only. Writes and commands need fresh approval.\n"
         "Cancellation does not undo changes. This is not a sandbox.\n");
 }
@@ -217,6 +218,8 @@ static int transcript(mu_tui_page_t *p, const mu_tui_view_t *v)
     const mu_tui_snapshot_t *s = v->snapshot;
     size_t i;
     if (v->shell && v->shell->visible && !s->waiting) return shell_page(p, v);
+    if (v->inspection && !s->waiting)
+        return heading(p, "Task report    Local only") && block(p, MU_VIEW_PLAIN, 1) && literal(p, v->inspection);
     if (v->sessions && !s->waiting)
         return heading(p, "Sessions    Local only") && block(p, MU_VIEW_PLAIN, 1) && literal(p, v->sessions);
     if (v->handoff && !s->waiting) {

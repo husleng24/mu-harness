@@ -2197,3 +2197,11 @@ x86_64 共 385 次测试执行，无失败或跳过。ARM64 使用动态链接�
 3. 普通用户在独立副本运行 [CMake 与 CTest](build.md)。Linux x86_64 的 GCC 11.4 Release、Debug、ASan/UBSan 含泄漏检查和 Clang 14 Debug 各 74 项。关闭 Store、关闭 TUI、离线和最小配置各 53、46、51、4 项。单独启用内核、Store、TUI、Memory、Tools 各 1、24、36、9、19 项。13 种配置共 539 次执行，全部通过且无跳过。AArch64 GCC 11.4 交叉编译，在 QEMU 10.2.1 用户态通过 33 项 CTest 和 `tests/tui_history.py`。两种存储的复测基准输出与 x86_64 逐字节相同，未验证 ARM 实机或 macOS。
 4. `sh benchmarks/decision/regress.sh NEW_OUTPUT 6854ee7` 核对 512 份历史、48 份请求预算和 384 份范围对照。去掉计时与组名，根据基线投影独立计算证据后，944 份结果一致。另有 96 份完整请求逐字节相同。`(cd benchmarks/live && python3 -B -m unittest discover)` 通过 83 项，`bash benchmarks/live/verify.sh` 重建原有成绩。未发起付费实验。
 5. 同轮复现包中的 `verification/sequences.c` 通过 Session 执行 16 种观察组成的全部五步序列，每条选择一个批次切分。独立回扫原始位置，核对三种查询的类型、观察号和紧凑值。1,048,576 条序列共 3,145,728 次查询，常规构建与消毒器构建均通过。`verification/replay.sh` 重建并比较本地工具、授权补测、回读期间变更及容量结果。`verification/audit.py` 按输入散列复核已归档的两组本地模型输出。模型未获得工具执行权限。
+
+## 64. 任务执行、验证与恢复
+
+2026-12-17 获准按[阶段设计](task-execution.md)推进。第一阶段先核对含用户修改的首次写入、重复修改、改回、验证失效与截断日志。第二阶段扩展长任务交接和请求预算。第三阶段验证进程句柄、增量日志与输入。随后接入只读计划、目录规则、Skills、单个本地 MCP 服务和一层并行子任务。沙箱不在此次范围。沿用同一 Host，测试使用本地文件、确定性决策器和假传输。
+
+### 64.1 范围内差异与逐字节检查
+
+[任务操作说明](task-usage.md)记录覆盖范围和判定边界。文件工具复用经过校验的替换前后内容。基线和最后版本由应用持有，核对时重读选中路径。普通进程的退出结果与检查判断分开。新增 [changes](../tests/test_changes.c) 和 [tui_project](../tests/tui_project.py) 运行真实替换、改回、外部编辑、命令修改依赖以及本地 Git 的暂存、未暂存、未跟踪对照。已有菜单和小窗口测试发现新增命令影响回绕及帮助首屏，调整顺序后回归通过。

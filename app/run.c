@@ -4,6 +4,7 @@
 #include "provider.h"
 #include "approval.h"
 #include "activity.h"
+#include "tools/changes.h"
 #include "decision_local.h"
 #ifdef MU_WITH_STORE
 #include "store_cli.h"
@@ -153,6 +154,10 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         goto done;
     }
     context = mu_task_context(task);
+    if ((cli.track && (error = mu_changes_track(mu_task_changes(task), cli.track))) ||
+        (cli.actual && (error = mu_changes_select(mu_task_changes(task), cli.actual, cli.reference)))) {
+        (void)say(stderr, error); (void)say(stderr, "\n"); goto done;
+    }
     (void)snprintf(line, sizeof(line), "workspace_rules=%s source=workspace-root/AGENTS.md bytes=%zu\n",
                    context->rules_present ? "loaded" : "absent", context->rules_bytes);
     if (!say(stderr, line)) goto done;
@@ -186,6 +191,18 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     }
 #endif
     rc = mu_task_run(task, &config, &adapter, summary_provider ? &summary_adapter : NULL, &session);
+    if (mu_task_changes(task) && !*cancel) {
+        char *local = malloc(MU_CONTEXT_ATTACHMENT_CAP);
+        if (cli.actual && mu_changes_check(mu_task_changes(task), cli.actual, cli.reference) != MU_CHECK_PASS)
+            report_incomplete = 1;
+        error = local ? mu_changes_report(mu_task_changes(task), NULL, cli.diff, local, MU_CONTEXT_ATTACHMENT_CAP) :
+            "Cannot allocate change report";
+        if (error || !say(stderr, local)) {
+            (void)say(stderr, error ? error : "Cannot display report"); (void)say(stderr, "\n");
+            report_incomplete = 1;
+        }
+        free(local);
+    }
 #ifdef MU_WITH_STORE
     if (cli.directory && (rc != MU_OK || mu_store_finish(store, &session))) {
         (void)snprintf(line, sizeof(line), "Journal finalization incomplete for run=%zu. Check mu memory inspect DIR before proceeding.\n", run_id);

@@ -1,4 +1,5 @@
 #include "local_internal.h"
+#include "changes.h"
 #include "read_file.h"
 #include "shared/json.h"
 #include <stdlib.h>
@@ -49,6 +50,7 @@ static int open_collection(const mu_local_tools_config_t *config, const mu_works
     for (i = 0; i < MU_LOCAL_COUNT; ++i) for (j = 0; j < i; ++j)
         if (specifications[i].name.size == specifications[j].name.size &&
             memcmp(specifications[i].name.data, specifications[j].name.data, specifications[i].name.size) == 0) return 1;
+    if (!mu_changes_enter(registered.changes)) return 1;
     local = calloc(1, sizeof(*local));
     if (local == NULL) return 1;
     local->process.pid = -1;
@@ -168,8 +170,14 @@ static int execute(void *state, const mu_request_t *request, const mu_cancel_t *
         *output = (mu_tool_output_t){request->id, MU_ACTION_ERROR, {error, sizeof(error) - 1}};
         return 0;
     }
-    return operation == MU_LOCAL_PROCESS ? mu_process_execute(&local->process, local->files, request, cancel, output) :
-        mu_files_execute(local->files, operation, request, cancel, output);
+    if (operation == MU_LOCAL_PROCESS) {
+        int rc;
+        mu_changes_untracked(local->registered.changes);
+        rc = mu_process_execute(&local->process, local->files, request, cancel, output);
+        mu_changes_command(local->registered.changes, request->id, rc ? NULL : output);
+        return rc;
+    }
+    return mu_files_execute(local->files, operation, request, cancel, output, local->registered.changes);
 }
 static int close_collection(void *state)
 {

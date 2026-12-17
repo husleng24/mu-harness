@@ -17,7 +17,13 @@ int mu_files_open(const char *workspace, const mu_workspace_id_t *expected, mu_f
 int mu_files_close(mu_files_t *files);
 int mu_files_validate(const mu_action_t *action, mu_local_operation_t operation);
 int mu_files_execute(mu_files_t *files, mu_local_operation_t operation, const mu_request_t *request,
-                     const mu_cancel_t *cancel, mu_tool_output_t *out);
+                     const mu_cancel_t *cancel, mu_tool_output_t *out, mu_changes_t *changes);
+/* Copy preimages before replacement; no allocation may be needed to settle it. */
+int mu_changes_enter(mu_changes_t *changes);
+void mu_changes_command(mu_changes_t *changes, size_t request, const mu_tool_output_t *out);
+int mu_changes_prepare(mu_changes_t *changes, const char *path, const char *old, size_t old_size,
+                       const char *next, size_t new_size);
+void mu_changes_finish(mu_changes_t *changes, size_t request, int applied, int durable, int cleanup);
 /* Return an owned fd, -1 on lookup failure or MU_FD_CLOSE_FAILED on cleanup
  * failure. A single dot names the pinned root. Preserve openat errno on
  * lookup failure so the launcher can distinguish path and resource errors. */

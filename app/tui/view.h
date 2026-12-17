@@ -56,6 +56,7 @@ typedef struct {
     int active; /**< A worker exists. */
     int help; /**< Show the command reference instead of the welcome panel. */
     int activity; /**< Inspect committed operations and separate pending diagnostics after completion. */
+    const char *inspection; /**< Optional bounded, local-only task report. */
     const char *handoff; /**< Optional exact historical observation for a separate preview. */
     const char *sessions; /**< Optional local history panel, never authoritative UI control text. */
     int picking_session, previewing_session; /**< Empty Enter selects, or fills the resume command. */

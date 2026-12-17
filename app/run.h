@@ -12,6 +12,7 @@
 #define MU_RUN_OPTIONS \
     "         [--allow-search] [--allow-write] [--allow-exec] [--command-timeout-ms N (default 120000)]\n" \
     "         --requests N [--steps N] [--max-tokens N (not Codex)] [--activity]\n" \
+    "         [--diff] [--track PATH] [--check ACTUAL REFERENCE]\n" \
     "         [--memory keep|window|summary|adaptive|decision] [--memory-trigger-groups N] [--memory-keep-groups N]\n" \
     MU_RUN_STORE_OPTIONS \
     "         [--reasoning-effort LEVEL] -- TASK\n"

@@ -1,4 +1,5 @@
 #include "decision.h"
+#include "shared/recheck.h"
 #include <string.h>
 
 typedef struct result {
@@ -184,15 +185,17 @@ static mu_decision_evidence_t select_result(const state_t *s, mu_evidence_time_t
     if (when == MU_EVIDENCE_LATEST) return observed(r);
     if (!s->input.size) return (mu_decision_evidence_t){0};
     if (when == MU_EVIDENCE_AFTER_INPUT) {
+        mu_evidence_kind_t kind;
         if (s->block.attempt) return *s->block.attempt;
-        if (r->record < s->input_record)
-            return (mu_decision_evidence_t){.kind = MU_EVIDENCE_UNCHECKED, .record = s->input_record};
+        kind = mu_recheck_kind(s->input_record, r->record, r->version.size != 0, equal(r->version, s->input));
+        if (kind == MU_EVIDENCE_RESULT) return observed(r);
+        return (mu_decision_evidence_t){.kind = kind, .record = kind == MU_EVIDENCE_UNKNOWN ? 0 : s->input_record};
     }
     if (!r->version.size) return (mu_decision_evidence_t){0};
     do {
         if (equal(r->version, s->input)) return observed(r);
         r = r->older;
-    } while (r && when == MU_EVIDENCE_CURRENT);
+    } while (r);
     return (mu_decision_evidence_t){.kind = MU_EVIDENCE_CHANGED, .record = s->input_record};
 }
 
