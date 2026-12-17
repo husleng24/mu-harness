@@ -134,6 +134,12 @@ def trial(row):
         record.update(activity_metrics(row))
         record.update(max_tokens=output_limit(row['client']),
                       early_length=int(row['chat_error'] == 'length' and len(events) <= 3))
+    if row.get('study') == 'reminder':
+        if any(e.get('reminder') is not (row['client'] == 'mu-reminder' and i == 19)
+               for i, e in enumerate(events, 1)):
+            raise ValueError('missing or misplaced budget reminder')
+        record.update(reminders=sum(e['reminder'] for e in events),
+                      unreturned_observations=row['observations'] - record['echoed_observations'])
     return record
 
 
@@ -501,6 +507,8 @@ def interrupted(row):
         return False
     # A timeout, oversized reply or HTTP rejection precedes body parsing.
     envelope = {'utc', 'request_bytes', 'max_tokens', 'observations', 'reasoning_replays', 'summary', 'elapsed_ms', 'status'}
+    if row.get('study') == 'reminder':
+        envelope.add('reminder')
     if not matches or last.keys() - envelope:
         raise ValueError('stop reason does not match last attempt')
     return True

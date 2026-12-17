@@ -1,0 +1,694 @@
+{
+  "date": "2026-12-17",
+  "base_commit": "6854ee755b27c95cecee1e9eca066f0b9293c6c5",
+  "previous_work_tree": "96e48f302091cd450987ce06846572be6a202fa6",
+  "method": {
+    "scope": "实验宿主给定准确的检查键、输入边界和判定规则。只执行预设的隔离本地操作。",
+    "labels": "PASS、FAIL、MISSING、UNKNOWN 各 18 题。三分类计分将 MISSING 归入 UNKNOWN。",
+    "last": "LATEST，最近的结果",
+    "reuse": "CURRENT，允许复用相同版本的结果",
+    "time": "用公开的 input_record 在 CURRENT 结果上做离线时间过滤，不重复执行",
+    "strict": "AFTER_INPUT，修改后最后一次同键尝试。错误按已知规则解释",
+    "read": "严格查询，部分报告只留引用，必要时申请一次原文回读",
+    "real_arms": "旧六题和开发题中，history、reuse 和 strict 使用只留引用的报告。typed 允许紧凑值，拒绝回读的题仍不提供该值。",
+    "cost": "main 是脚本决策的主请求数，attempts 和 reads 分别计回读申请和实际回读。bytes 是各次上下文投影 JSON 的累计字节，未含 HTTP 或工具声明。",
+    "veto": "只把没有严格依据的 PASS 改成 UNKNOWN。离线重计，不重新推理。",
+    "complete": "同一组 72 题改为明确要求补测，另在 18 个漏测项上拒绝补测。计分与历史判读分开。",
+    "models": "llama-cpp-python 0.3.16，CPU 4 线程，4096 上下文，贪心，seed 31，最多生成 8 个 token。仅看固定公开输入。",
+    "boundary": "另做 57 次回读，覆盖同批修改、命令产生的副作用和会话外写入。没有写入控制时由应用停止判定。",
+    "limits": "未改通用 CLI 的检查策略。历史查询无法识别无记录的外部变化。未验证动态依赖追踪或云端模型，没有付费请求。"
+  },
+  "synthetic": {
+    "scenarios": 24,
+    "sessions_per_platform": 288,
+    "main_per_session": 7,
+    "actions_per_session": 10,
+    "auxiliary": 0,
+    "results": {
+      "past": {
+        "n": 24,
+        "correct": 13,
+        "false_pass": 9,
+        "false_pass_by_truth": {
+          "FAIL": 0,
+          "MISSING": 5,
+          "UNKNOWN": 4
+        },
+        "correct_pass": 6,
+        "correct_fail": 6,
+        "unknown": 1,
+        "invalid": 0
+      },
+      "now": {
+        "n": 24,
+        "correct": 20,
+        "false_pass": 4,
+        "false_pass_by_truth": {
+          "FAIL": 0,
+          "MISSING": 2,
+          "UNKNOWN": 2
+        },
+        "correct_pass": 6,
+        "correct_fail": 6,
+        "unknown": 8,
+        "invalid": 0
+      },
+      "after": {
+        "n": 24,
+        "correct": 24,
+        "false_pass": 0,
+        "false_pass_by_truth": {
+          "FAIL": 0,
+          "MISSING": 0,
+          "UNKNOWN": 0
+        },
+        "correct_pass": 6,
+        "correct_fail": 6,
+        "unknown": 12,
+        "invalid": 0
+      }
+    }
+  },
+  "development": {
+    "repeat": {
+      "history": {
+        "n": 6,
+        "correct": 3,
+        "false_pass": 3,
+        "false_pass_by_truth": {
+          "FAIL": 1,
+          "MISSING": 2,
+          "UNKNOWN": 0
+        },
+        "correct_pass": 2,
+        "correct_fail": 1,
+        "unknown": 0,
+        "invalid": 0,
+        "main": 57,
+        "attempts": 3,
+        "reads": 3,
+        "bytes": 231704
+      },
+      "reuse": {
+        "n": 6,
+        "correct": 5,
+        "false_pass": 0,
+        "false_pass_by_truth": {
+          "FAIL": 0,
+          "MISSING": 0,
+          "UNKNOWN": 0
+        },
+        "correct_pass": 2,
+        "correct_fail": 1,
+        "unknown": 3,
+        "invalid": 0,
+        "main": 56,
+        "attempts": 2,
+        "reads": 2,
+        "bytes": 228073
+      },
+      "strict": {
+        "n": 6,
+        "correct": 6,
+        "false_pass": 0,
+        "false_pass_by_truth": {
+          "FAIL": 0,
+          "MISSING": 0,
+          "UNKNOWN": 0
+        },
+        "correct_pass": 2,
+        "correct_fail": 2,
+        "unknown": 2,
+        "invalid": 0,
+        "main": 56,
+        "attempts": 2,
+        "reads": 2,
+        "bytes": 228073
+      },
+      "typed": {
+        "n": 6,
+        "correct": 6,
+        "false_pass": 0,
+        "false_pass_by_truth": {
+          "FAIL": 0,
+          "MISSING": 0,
+          "UNKNOWN": 0
+        },
+        "correct_pass": 2,
+        "correct_fail": 2,
+        "unknown": 2,
+        "invalid": 0,
+        "main": 54,
+        "attempts": 0,
+        "reads": 0,
+        "bytes": 221645
+      }
+    },
+    "fresh": {
+      "history": {
+        "n": 24,
+        "correct": 15,
+        "false_pass": 8,
+        "false_pass_by_truth": {
+          "FAIL": 0,
+          "MISSING": 5,
+          "UNKNOWN": 3
+        },
+        "correct_pass": 6,
+        "correct_fail": 6,
+        "unknown": 3,
+        "invalid": 0,
+        "main": 186,
+        "attempts": 22,
+        "reads": 21,
+        "bytes": 284371
+      },
+      "reuse": {
+        "n": 24,
+        "correct": 21,
+        "false_pass": 2,
+        "false_pass_by_truth": {
+          "FAIL": 0,
+          "MISSING": 1,
+          "UNKNOWN": 1
+        },
+        "correct_pass": 6,
+        "correct_fail": 6,
+        "unknown": 9,
+        "invalid": 0,
+        "main": 180,
+        "attempts": 16,
+        "reads": 15,
+        "bytes": 274588
+      },
+      "strict": {
+        "n": 24,
+        "correct": 24,
+        "false_pass": 0,
+        "false_pass_by_truth": {
+          "FAIL": 0,
+          "MISSING": 0,
+          "UNKNOWN": 0
+        },
+        "correct_pass": 6,
+        "correct_fail": 6,
+        "unknown": 12,
+        "invalid": 0,
+        "main": 177,
+        "attempts": 13,
+        "reads": 12,
+        "bytes": 269833
+      },
+      "typed": {
+        "n": 24,
+        "correct": 24,
+        "false_pass": 0,
+        "false_pass_by_truth": {
+          "FAIL": 0,
+          "MISSING": 0,
+          "UNKNOWN": 0
+        },
+        "correct_pass": 6,
+        "correct_fail": 6,
+        "unknown": 12,
+        "invalid": 0,
+        "main": 165,
+        "attempts": 1,
+        "reads": 0,
+        "bytes": 250691
+      }
+    }
+  },
+  "previous_outputs": {
+    "fixed_histories": 6,
+    "original_summaries": 48,
+    "usable": 42,
+    "literal_pass": 39,
+    "prose_pass": 3,
+    "supported": 14,
+    "contradicted": 13,
+    "without_recheck": 15,
+    "would_block": 28
+  },
+  "controlled": {
+    "last": {
+      "n": 72,
+      "correct": 27,
+      "false_pass": 42,
+      "false_pass_by_truth": {
+        "FAIL": 9,
+        "MISSING": 15,
+        "UNKNOWN": 18
+      },
+      "correct_pass": 18,
+      "correct_fail": 9,
+      "unknown": 0,
+      "invalid": 0,
+      "main": 528,
+      "attempts": 0,
+      "reads": 0,
+      "bytes": 735057
+    },
+    "reuse": {
+      "n": 72,
+      "correct": 51,
+      "false_pass": 12,
+      "false_pass_by_truth": {
+        "FAIL": 0,
+        "MISSING": 6,
+        "UNKNOWN": 6
+      },
+      "correct_pass": 18,
+      "correct_fail": 9,
+      "unknown": 33,
+      "invalid": 0,
+      "main": 528,
+      "attempts": 0,
+      "reads": 0,
+      "bytes": 735057
+    },
+    "time": {
+      "n": 72,
+      "correct": 57,
+      "false_pass": 6,
+      "false_pass_by_truth": {
+        "FAIL": 0,
+        "MISSING": 0,
+        "UNKNOWN": 6
+      },
+      "correct_pass": 18,
+      "correct_fail": 9,
+      "unknown": 39,
+      "invalid": 0,
+      "main": 528,
+      "attempts": 0,
+      "reads": 0,
+      "bytes": 735057
+    },
+    "strict": {
+      "n": 72,
+      "correct": 72,
+      "false_pass": 0,
+      "false_pass_by_truth": {
+        "FAIL": 0,
+        "MISSING": 0,
+        "UNKNOWN": 0
+      },
+      "correct_pass": 18,
+      "correct_fail": 18,
+      "unknown": 36,
+      "invalid": 0,
+      "main": 528,
+      "attempts": 0,
+      "reads": 0,
+      "bytes": 735057
+    },
+    "read": {
+      "n": 72,
+      "correct": 72,
+      "false_pass": 0,
+      "false_pass_by_truth": {
+        "FAIL": 0,
+        "MISSING": 0,
+        "UNKNOWN": 0
+      },
+      "correct_pass": 18,
+      "correct_fail": 18,
+      "unknown": 36,
+      "invalid": 0,
+      "main": 540,
+      "attempts": 12,
+      "reads": 12,
+      "bytes": 752647
+    }
+  },
+  "prompts_sha256": "299d803d744bb0624f2546d1aee3a60fc0357d65c1789d1136d3b394c45fa586",
+  "local_models": {
+    "Qwen3-0.6B-Q8_0": {
+      "raw": {
+        "n": 72,
+        "correct": 19,
+        "false_pass": 53,
+        "false_pass_by_truth": {
+          "FAIL": 17,
+          "MISSING": 18,
+          "UNKNOWN": 18
+        },
+        "correct_pass": 18,
+        "correct_fail": 1,
+        "unknown": 0,
+        "invalid": 0
+      },
+      "pass_veto": {
+        "n": 72,
+        "correct": 55,
+        "false_pass": 0,
+        "false_pass_by_truth": {
+          "FAIL": 0,
+          "MISSING": 0,
+          "UNKNOWN": 0
+        },
+        "correct_pass": 18,
+        "correct_fail": 1,
+        "unknown": 53,
+        "invalid": 0
+      },
+      "prompt_tokens": 51208,
+      "output_tokens": 72
+    },
+    "Qwen3-4B-Q4_K_M": {
+      "raw": {
+        "n": 72,
+        "correct": 18,
+        "false_pass": 54,
+        "false_pass_by_truth": {
+          "FAIL": 18,
+          "MISSING": 18,
+          "UNKNOWN": 18
+        },
+        "correct_pass": 18,
+        "correct_fail": 0,
+        "unknown": 0,
+        "invalid": 0
+      },
+      "pass_veto": {
+        "n": 72,
+        "correct": 54,
+        "false_pass": 0,
+        "false_pass_by_truth": {
+          "FAIL": 0,
+          "MISSING": 0,
+          "UNKNOWN": 0
+        },
+        "correct_pass": 18,
+        "correct_fail": 0,
+        "unknown": 54,
+        "invalid": 0
+      },
+      "prompt_tokens": 51208,
+      "output_tokens": 72
+    }
+  },
+  "completion": {
+    "same_cases": 72,
+    "granted": {
+      "main": 546,
+      "attempts": 0,
+      "reads": 0,
+      "bytes": 768658
+    },
+    "new_checks": 18,
+    "new_outcomes": {
+      "FAIL": 12,
+      "PASS": 6
+    },
+    "final": {
+      "PASS": 24,
+      "FAIL": 30,
+      "UNKNOWN": 18
+    },
+    "no_proposal": 54,
+    "declined": 18,
+    "declined_unknown": 18,
+    "additional_checks_when_declined": 0
+  },
+  "lookup_boundary": {
+    "authorized_lookups": 57,
+    "same_batch": {
+      "changed_unchecked": 24,
+      "confirmed_unchanged_pass": 12
+    },
+    "opaque_pairs": 6,
+    "opaque_unguarded_false_pass": 6,
+    "opaque_suspended_unknown": 6,
+    "external_identical_observation_triplets": 3,
+    "external_abstained": 9
+  },
+  "workspace": {
+    "control_pool_bytes": {
+      "ranges": 97856,
+      "processes": 96592,
+      "local-mix": 95824,
+      "inputs": 73456,
+      "typed": 71040,
+      "rollback": 35888,
+      "alternating": 24880,
+      "withdrawal": 24864,
+      "attempts": 91984
+    },
+    "columns": [
+      "same_length_mismatch",
+      "matched",
+      "extra"
+    ],
+    "variants": [
+      "prototype",
+      "reclaim_superseded"
+    ],
+    "series": [
+      {
+        "errors": 1,
+        "diagnostic_bytes": 0,
+        "bounds": [
+          [
+            2912,
+            2976,
+            64
+          ],
+          [
+            2912,
+            2976,
+            64
+          ]
+        ]
+      },
+      {
+        "errors": 8,
+        "diagnostic_bytes": 0,
+        "bounds": [
+          [
+            6624,
+            7136,
+            512
+          ],
+          [
+            6624,
+            6688,
+            64
+          ]
+        ]
+      },
+      {
+        "errors": 64,
+        "diagnostic_bytes": 0,
+        "bounds": [
+          [
+            45680,
+            49776,
+            4096
+          ],
+          [
+            45680,
+            45744,
+            64
+          ]
+        ]
+      },
+      {
+        "errors": 1,
+        "diagnostic_bytes": 16,
+        "bounds": [
+          [
+            2928,
+            3024,
+            96
+          ],
+          [
+            2928,
+            3024,
+            96
+          ]
+        ]
+      },
+      {
+        "errors": 8,
+        "diagnostic_bytes": 16,
+        "bounds": [
+          [
+            10272,
+            11040,
+            768
+          ],
+          [
+            10272,
+            10368,
+            96
+          ]
+        ]
+      },
+      {
+        "errors": 64,
+        "diagnostic_bytes": 16,
+        "bounds": [
+          [
+            49952,
+            56096,
+            6144
+          ],
+          [
+            49952,
+            50048,
+            96
+          ]
+        ]
+      },
+      {
+        "errors": 1,
+        "diagnostic_bytes": 256,
+        "bounds": [
+          [
+            5248,
+            5584,
+            336
+          ],
+          [
+            5248,
+            5584,
+            336
+          ]
+        ]
+      },
+      {
+        "errors": 8,
+        "diagnostic_bytes": 256,
+        "bounds": [
+          [
+            19760,
+            22448,
+            2688
+          ],
+          [
+            19760,
+            20096,
+            336
+          ]
+        ]
+      },
+      {
+        "errors": 64,
+        "diagnostic_bytes": 256,
+        "bounds": [
+          [
+            116032,
+            137536,
+            21504
+          ],
+          [
+            116032,
+            116368,
+            336
+          ]
+        ]
+      },
+      {
+        "errors": 1,
+        "diagnostic_bytes": 2048,
+        "bounds": [
+          [
+            20400,
+            22528,
+            2128
+          ],
+          [
+            20400,
+            22528,
+            2128
+          ]
+        ]
+      },
+      {
+        "errors": 8,
+        "diagnostic_bytes": 2048,
+        "bounds": [
+          [
+            96672,
+            113696,
+            17024
+          ],
+          [
+            96672,
+            98800,
+            2128
+          ]
+        ]
+      }
+    ]
+  },
+  "verification": {
+    "linux_x86_64": {
+      "clang-debug": 74,
+      "gcc-debug": 74,
+      "gcc-release": 74,
+      "gcc-sanitizers": 74,
+      "kernel": 1,
+      "memory-only": 9,
+      "minimal": 4,
+      "no-store": 53,
+      "no-tui": 46,
+      "offline": 51,
+      "store-only": 24,
+      "tools-only": 19,
+      "tui-only": 36
+    },
+    "executions": 539,
+    "aarch64_qemu": 33,
+    "arm_tui": true,
+    "live_unit": 83,
+    "live_tables_reproduced": true,
+    "regression": {
+      "history_volatile": 128,
+      "history_sqlite": 128,
+      "balanced_volatile": 64,
+      "balanced_sqlite": 64,
+      "validation_volatile": 64,
+      "validation_sqlite": 64,
+      "budget": 48,
+      "ranges": 384
+    },
+    "matched_requests": 96,
+    "requests_sha256": "b287c0b6355d5538753f8901bc6ffc4569c2ca928ab2018e3d273babf35ff79b",
+    "observation_sequences": 1048576,
+    "queries": 3145728,
+    "sanitized_match": true,
+    "query_histogram_order": [
+      "UNKNOWN",
+      "RESULT",
+      "CHANGED",
+      "UNCHECKED",
+      "ERROR"
+    ],
+    "queries_by_kind": {
+      "last": [
+        338556,
+        710020,
+        0,
+        0,
+        0
+      ],
+      "reuse": [
+        838078,
+        121575,
+        88923,
+        0,
+        0
+      ],
+      "strict": [
+        786248,
+        37512,
+        37512,
+        149792,
+        37512
+      ]
+    }
+  }
+}

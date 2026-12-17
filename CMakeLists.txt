@@ -105,8 +105,9 @@ if(MU_BUILD_MODELS OR MU_BUILD_TOOLS OR MU_BUILD_MEMORY OR MU_BUILD_TUI)
 endif()
 if(MU_BUILD_STORE)
     find_package(SQLite3 3.37 REQUIRED)
+    find_package(ZLIB 1.2.9 REQUIRED)
     add_library(mu_store STATIC adapters/store/sqlite.c adapters/store/knowledge.c adapters/store/history.c)
-    target_link_libraries(mu_store PUBLIC mu_session PRIVATE SQLite::SQLite3)
+    target_link_libraries(mu_store PUBLIC mu_session PRIVATE SQLite::SQLite3 ZLIB::ZLIB)
 endif()
 if(MU_BUILD_MODELS OR MU_BUILD_TOOLS OR MU_BUILD_TUI)
     add_library(mu_tools STATIC adapters/tools/local_tools.c adapters/tools/file_ops.c
@@ -582,8 +583,8 @@ if(MU_BUILD_TESTS)
             add_executable(decision_replay benchmarks/decision/replay.c)
             target_include_directories(decision_replay PRIVATE tests)
             target_link_libraries(decision_replay PRIVATE mu_session)
-            # The archived comparison build has no query API.
-            target_compile_definitions(decision_replay PRIVATE MU_BENCH_QUERY)
+            # regress.sh also compiles this driver against the older query contracts.
+            target_compile_definitions(decision_replay PRIVATE MU_BENCH_QUERY MU_BENCH_RECHECK)
             find_package(Python3 3.9 QUIET COMPONENTS Interpreter)
             if(Python3_Interpreter_FOUND)
                 if(TARGET decision_peer)
@@ -596,6 +597,8 @@ if(MU_BUILD_TESTS)
                     ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/decision/test_sufficiency.py $<TARGET_FILE:decision_replay>)
                 add_test(NAME decision_volatile COMMAND ${Python3_EXECUTABLE} -B
                     ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/decision/paired.py $<TARGET_FILE:decision_replay> volatile)
+                add_test(NAME decision_recheck_volatile COMMAND ${Python3_EXECUTABLE} -B
+                    ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/decision/recheck.py $<TARGET_FILE:decision_replay> volatile)
                 add_test(NAME decision_history_volatile COMMAND ${Python3_EXECUTABLE} -B
                     ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/decision/history.py $<TARGET_FILE:decision_replay> volatile --controls)
             endif()
@@ -605,6 +608,8 @@ if(MU_BUILD_TESTS)
                 if(Python3_Interpreter_FOUND)
                     add_test(NAME decision_sqlite COMMAND ${Python3_EXECUTABLE} -B
                         ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/decision/paired.py $<TARGET_FILE:decision_replay> sqlite)
+                    add_test(NAME decision_recheck_sqlite COMMAND ${Python3_EXECUTABLE} -B
+                        ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/decision/recheck.py $<TARGET_FILE:decision_replay> sqlite)
                     add_test(NAME decision_history_sqlite COMMAND ${Python3_EXECUTABLE} -B
                         ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/decision/history.py $<TARGET_FILE:decision_replay> sqlite)
                 endif()

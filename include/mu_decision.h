@@ -18,19 +18,26 @@ typedef enum {
 
 /** One borrowed description. Keys are exact, nonempty UTF-8 strings identifying
  * the object AND check scope. Values are public UTF-8 data. No embedded NUL.
- * Only RESULT and INPUT may carry a version. Equal nonempty version bytes must
- * prove equivalence of ALL relevant inputs, including after a rollback.
+ * Versions are for RESULT, INPUT and explicitly scoped errors only.
+ * Equal nonempty bytes must prove equivalence of ALL relevant inputs,
+ * including after a rollback.
  * An older result may be displayed and resolved if it is the newest match
  * for the latest INPUT. An unversioned RESULT or REVOKE ends reuse of all
  * earlier results for that key. An unversioned INPUT suspends matching until
  * another known input arrives. Use empty versions for unverifiable inputs.
- * Only successful observations may describe state or be omitted. For events,
- * key is optional and value may contain a short diagnostic. For RESULT, an
- * empty value means the details are available by reference only. An optional
- * full_value is a public, complete rendering of the same nonempty RESULT
- * value. It may replace last outside the raw suffix if the combined text of
- * all latest full values (including the suffix) fits summary_bytes and the
- * expanded view fits after encoding. If it cannot, an optional excerpt of
+ *
+ * Only successful observations may describe state or be omitted. An EVENT
+ * may carry a key and a short diagnostic. Assign the exact check key to an
+ * inconclusive attempt (including a denial or tool error) to block an earlier
+ * answer to AFTER_INPUT. Leave unrelated events unkeyed or use another key.
+ * Only a keyed MU_ACTION_ERROR event with proven inputs may carry a version.
+ * It stays an event and never changes LATEST or CURRENT.
+ *
+ * For RESULT, an empty value means the details are available by reference
+ * only. An optional full_value is a public, complete rendering of the same
+ * nonempty RESULT value. It may replace last outside the raw suffix if all
+ * latest full values (including the suffix) fit summary_bytes together and
+ * the expanded view fits after encoding. If it cannot, an optional excerpt of
  * that same full_value can accompany the compact last outside the suffix.
  * All excerpts for that view must fit together after encoding. They are
  * partial, historical display data only, never a proof of applicability.
@@ -75,33 +82,47 @@ typedef struct {
 /** Time scope supplied by an application that knows the check being requested. */
 typedef enum {
     MU_EVIDENCE_LATEST, /**< Last result since withdrawal, regardless of current inputs. */
-    MU_EVIDENCE_CURRENT /**< Newest proven match for the latest input. */
+    MU_EVIDENCE_CURRENT, /**< Newest proven match for the latest input, including reuse. */
+    MU_EVIDENCE_AFTER_INPUT /**< Require a matching last result after the latest INPUT. */
 } mu_evidence_time_t;
 
 /** Evidence available to a typed reader. No variant authorizes an operation. */
 typedef enum {
     MU_EVIDENCE_UNKNOWN, /**< No applicable evidence, including absent or revoked keys. */
     MU_EVIDENCE_RESULT,  /**< A historical observation within the requested scope. */
-    MU_EVIDENCE_CHANGED  /**< Known input and tested versions, but no eligible match. */
+    MU_EVIDENCE_CHANGED, /**< Known input and tested versions, but no eligible match. */
+    MU_EVIDENCE_UNCHECKED, /**< Known input with no subsequent result or keyed event. */
+    MU_EVIDENCE_ERROR /**< Version-matched error event, never a successful result. */
 } mu_evidence_kind_t;
 
 /** One decision-time selection. The compact value has application-defined meaning. */
 typedef struct {
     mu_evidence_kind_t kind; /**< Discriminator for record and value. */
     size_t source_revision;  /**< Same revision as the current model input. */
-    size_t record;           /**< RESULT observation, CHANGED input observation, or zero for UNKNOWN. */
-    mu_bytes_t value;        /**< RESULT's original compact value, empty for reference-only or no result. */
+    size_t record;           /**< Result or error, input for CHANGED or UNCHECKED, zero for UNKNOWN. */
+    mu_bytes_t value;        /**< Compact RESULT or ERROR diagnostic, empty if absent or inapplicable. */
 } mu_decision_evidence_t;
 
 /** @brief Select one listed fact during a synchronous main model prepare.
  * No allocation, raw output access, I/O or authorization. No inference from
  * a task string. The caller must know the exact key and time scope. A missing
- * detail requires an ordinary authorized lookup with the selected reference.
+ * detail outside the raw suffix requires an ordinary authorized lookup with
+ * the selected reference. An ERROR in the suffix is already in the model
+ * input and has no separate lookup reference.
  * @param[in] memory The same task's live descriptor, never shared across runs.
  * @param[in] request Current Host-issued MU_MODEL_REQUEST.
  * @param[in] key Exact nonempty object and check key without embedded NUL.
  * The caller provides UTF-8. Matching compares bytes without decoding.
- * @param[in] when Request the historical or current result.
+ * @param[in] when LATEST asks for history. CURRENT allows reuse across a
+ * rollback. AFTER_INPUT requires a known INPUT, even for identical bytes.
+ * It considers only the last same-key update after that boundary. No update
+ * yields UNCHECKED. A mismatched RESULT yields CHANGED. A version-matched
+ * error EVENT yields ERROR, which alone proves neither a check verdict nor
+ * successful execution. Other events and unversioned results yield UNKNOWN.
+ * No earlier result can substitute.
+ * Each INPUT starts a new interval. For a post-edit check the application
+ * must identify all relevant writes and avoid marking mere reads as edits.
+ * Untracked effects invalidate the input proof. No mode inspects the workspace.
  * @param[out] output Separate storage. Copy borrowed value bytes before returning
  * from prepare. The optional display expansion never replaces this compact value.
  * @return MU_OK even for UNKNOWN. MU_INVALID_ARGUMENT for null arguments,

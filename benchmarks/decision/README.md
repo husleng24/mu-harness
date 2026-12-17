@@ -27,6 +27,26 @@ build-decision/decision_wire > build-decision/wire.jsonl
 - `test_decision_tools` 真实读取、修改临时文件并调用 grep。核对批准与拒绝的两条路径、旧失败的原文回查、错配请求、旧读数、提案和重复参数。新检查必须有新的授权。另有 `test_run_memory` 验证文件移除后回查以及过期修订拒绝。
 - [契约](../../docs/memory.md#12-decision-单任务决策视图)和[CLI 用法](../../docs/memory-usage.md#使用-decision)给出实际行为。以下适配器按特定任务解释数据。CLI 无法仅凭命令或文件名证明测试输入的版本。
 
+## 修改后复测
+
+“现在能复用哪个结果”和“最后一次修改后有没有重新检查”在回滚时有不同答案。[recheck.py](recheck.py) 把同一批观察送入三次真实 Session，只改变 [`mu_decision_query` 的时间要求](../../docs/memory.md#125-修改后的复测)。应用已知工作目录、完整参数和三个输入的精确字节。测试不执行外部命令，不把脚本中的预期答案交给判读器。
+
+```sh
+ctest --test-dir build-decision --output-on-failure -R '^(session|decision_recheck_.*)$'
+python3 -B benchmarks/decision/recheck.py build-decision/decision_replay volatile --output build-decision/recheck-ram.jsonl
+python3 -B benchmarks/decision/recheck.py build-decision/decision_replay sqlite --output build-decision/recheck-db.jsonl
+```
+
+每题在第 6 条检查通过，第 9 条修改输入。第 16 至 20 条是一批后续观察。分别保留两组、三组原文，让这批观察跨过摘要边界。三种查询下，最终投影须完全相同，每次会话均有 7 次主请求、10 个动作、无辅助请求。严格查询还必须逐项答对证据类别、紧凑结果和出处。两种后端共执行 288 次会话，按 **24 个场景** 计分。
+
+| 用来回答复测问题的依据 | 三分类正确数 | 错报通过 |
+| --- | ---: | ---: |
+| 上次结果 `LATEST` | 13/24 | 9 |
+| 同版可复用结果 `CURRENT` | 20/24 | 4 |
+| 修改后的末次尝试 `AFTER_INPUT` | 24/24 | 0 |
+
+计分时把未检查、版本冲突和未知都映射为未知。6 个通过、6 个失败都须判出。重写同版的用例显式报告了新输入边界。真实工具若确认未实际写入，不应产生该边界。拒绝、错误诊断、回读授权与磁盘重开另由 [Session 测试](../../tests/test_session.c)覆盖。实际执行命令和本地模型判读的分组结果见[优化计划第 21 节](../../docs/optimization-plan.md#21-修改后复测的证据)。
+
 ## 成对决策与引用
 
 [paired.py](paired.py) 控制两个对象、两种意图、两种顺序、更新是否落在原始后缀、上次检查成败和最新输入是否不同，共 64 条。每对只改变目标输入条件。当前验收有时需要重测，历史追溯必须维持上次判断。另有 8 条边界用例覆盖空指纹、撤销、重新出现、回退和不同检查范围。

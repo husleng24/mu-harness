@@ -724,6 +724,10 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
             mu_tui_recall_end(&ui->recall);
             if (action != MU_SETUP_UNKNOWN) {
                 message = setup_message;
+#ifdef MU_WITH_STORE
+                if (ui->setup.panel == MU_TUI_STATUS_PANEL && (!worker || ui->view.done))
+                    mu_tui_sessions_status(&ui->sessions, mu_conversation_recording(ui->session));
+#endif
                 help = 0; follow = 0; scroll = 0;
                 if (action == MU_SETUP_LOGIN && login) {
                     /* Typeahead that submitted /login cannot confirm it. */
@@ -853,7 +857,8 @@ submit:
             memset(&ui->shell, 0, sizeof(ui->shell));
             memset(&ui->recall, 0, sizeof(ui->recall));
             mu_tui_handoff_clear(&ui->handoff);
-            mu_tui_sessions_status(&ui->sessions, 0);
+            message = mu_tui_sessions_status(&ui->sessions, 0);
+            if (message) continue;
         }
 #endif
         if (opening) {
@@ -869,7 +874,7 @@ submit:
             }
 #endif
 #ifdef MU_WITH_STORE
-            if (ui->sessions.enabled)
+            if (selected || ui->sessions.enabled)
                 ui->session = mu_conversation_open_saved(options, &model, ui->sessions.store, selected, &error);
             else
 #endif

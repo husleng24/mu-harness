@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
 """Private session management via the actual offline workbench and real files."""
+import fcntl
+import json
+import os
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import zlib
+from contextlib import closing
 from pathlib import Path
 sys.dont_write_bytecode = True
 from tui_pty import BINARY, Terminal
@@ -21,6 +26,25 @@ def command(t, text, expected):
 
 def run(work, home, extra=()):
     return Terminal(work, home=home, arguments=['--demo', '-C', str(work), *extra], dimensions=(45, 112))
+
+
+def history_directory(work, home):
+    st = work.stat()
+    return home / '.mu' / 'demo-sessions' / f'{st.st_dev}-{st.st_ino}'
+
+
+def history(work, home):
+    path = history_directory(work, home) / 'sessions.sqlite3'
+    return closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True))
+
+
+def stored_text(body):
+    if isinstance(body, str):
+        return body
+    reader = zlib.decompressobj()
+    text = reader.decompress(body, 262145)
+    assert reader.eof and not reader.unused_data and 4096 <= len(text) <= 262144
+    return text.decode()
 
 
 def exit_tui(t):
@@ -215,11 +239,128 @@ def concurrent_opt_in(home):
         command(t, 'now private', 'COMPLETED   Run 4')
         shown = command(t, '/sessions', 'Saving is off')
         assert 'now private' not in shown and '3 turns' in shown, shown
+        shown = command(t, '/resume 2', 'Resume session #2')
+        assert 'Saving is off' in shown, shown
+        command(other, '/sessions enable', 'plaintext')
+        command(other, '/sessions on', 'Session saving enabled')
+        command(t, '/resume 2', '/resume send TASK')
+        # A writer can make the policy unavailable. Neither an explicit
+        # opt-out nor a new task may silently succeed in that case.
+        directory = os.open(history_directory(work, home), os.O_RDONLY)
+        try:
+            fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            command(other, '/sessions off', 'Session storage unavailable')
+            shown = command(other, '/status', 'Session settings')
+            assert 'Session storage unavailable' in shown and 'Saving is off' not in shown, shown
+            shown = command(other, 'blocked draft', 'Session storage unavailable')
+            assert composer(shown)[1] == ['blocked draft'] and 'Run 3' not in shown, shown
+            other.send(b'\x15')
+        finally:
+            os.close(directory)
+        command(other, '/sessions off', 'Saved sessions remain local')
+        shown = command(t, '/resume send stale', 'Saving changed')
+        assert composer(shown)[1] == ['/resume send stale'] and 'Run 5' not in shown, shown
+        t.send(b'\x15')
         exit_tui(t)
         exit_tui(other)
     finally:
         t.close()
         other.close()
+
+
+def concurrent_opt_out(home, browse):
+    """Turning off must reach the collection even if this window last saw it off."""
+    work = home / ('browse-after-off' if browse else 'submit-after-off')
+    work.mkdir()
+    owner = run(work, home)
+    try:
+        command(owner, '/sessions enable', 'plaintext')
+        command(owner, '/sessions on', 'Session saving enabled')
+        command(owner, '/sessions off', 'Saved sessions remain local')
+        peer = run(work, home)
+        try:
+            command(peer, '/status', 'Session settings')
+            command(owner, '/sessions enable', 'plaintext')
+            command(owner, '/sessions on', 'Session saving enabled')
+            peer.send(b'/sessions off\r')
+            frame(peer, 45, 112, lambda s: 'Saved sessions remain local' in s or 'already off' in s)
+            with history(work, home) as db:
+                assert db.execute('SELECT enabled FROM history').fetchone() == (0,)
+            shown = command(peer, '/status', 'Session settings')
+            assert 'Saving is off' in shown, shown
+            if browse:
+                command(peer, '/sessions', 'Saved sessions    Saving is off')
+                shown = command(peer, '/status', 'Session settings')
+                assert 'Saving is off' in shown, shown
+            command(peer, 'private marker', 'COMPLETED   Run 1')
+            command(peer, '/new', 'New empty session')
+            shown = command(peer, '/sessions', 'No saved sessions')
+            assert 'Saving is off' in shown and 'private marker' not in shown, shown
+            # The owner last saw "on". A fresh opt-in must still require consent.
+            command(owner, '/sessions enable', 'plaintext')
+            command(owner, '/sessions on', 'Session saving enabled')
+            shown = command(peer, 'draft after change', 'Saving changed')
+            assert composer(shown)[1] == ['draft after change'] and 'Run 2' not in shown, shown
+            peer.send(b'\x15')
+            command(owner, '/sessions off', 'Saved sessions remain local')
+            shown = command(peer, '/status', 'Session settings')
+            assert 'Saving is off' in shown, shown
+            exit_tui(peer)
+        finally:
+            peer.close()
+        exit_tui(owner)
+    finally:
+        owner.close()
+    with history(work, home) as db:
+        assert db.execute('SELECT enabled FROM history').fetchone() == (0,)
+        assert db.execute('SELECT count(*) FROM records').fetchone() == (0,)
+
+
+def long_history(home):
+    """Keep the latest observation and the following request across restart."""
+    work = home / 'long-history'
+    work.mkdir()
+    (work / 'payload').write_text('x' * 4096)
+    (work / 'verdict').write_text('RECALL_ME')
+    t = run(work, home)
+    try:
+        t.command('/sessions enable', 'plaintext')
+        t.command('/sessions on', 'Session saving enabled')
+        for i in range(1, 13):
+            t.command('read payload', f'COMPLETED   Run {i}')
+        t.command('read verdict', 'COMPLETED   Run 13')
+        t.command('continue later', 'COMPLETED   Run 14')
+        exit_tui(t)
+    finally:
+        t.close()
+    (work / 'verdict').write_text('NOW_DIFFERENT')
+    t = run(work, home)
+    try:
+        command(t, '/resume 1 2 14', 'History exceeds')
+        shown = command(t, '/resume 1 14 14', 'Selected turns 14-14')
+        assert 'RECALL_ME' not in shown, shown
+        command(t, '/status', 'Session settings')
+        shown = command(t, '/resume 1', 'Selected turns')
+        assert 'Selected turns 13-14' in shown and '12 turns omitted except original task' in shown, shown
+        assert 'RECALL_ME' in shown and 'NOW_DIFFERENT' not in shown, shown
+        assert 'RUNNING' not in shown and 'COMPLETED   Run' not in shown, shown
+        result = command(t, '/resume send recall', 'COMPLETED   Run 1')
+        assert 'RECALL_ME' in result and 'NOW_DIFFERENT' not in result, result
+        with history(work, home) as db:
+            assert dict(db.execute('SELECT kind,count(*) FROM attempts GROUP BY kind')) == {'read': 13, 'model': 28}
+            body, = db.execute("SELECT body FROM records WHERE kind='user' ORDER BY run DESC LIMIT 1").fetchone()
+            attachment, = json.loads(stored_text(body))['handoff']
+            encoded = json.dumps(attachment, separators=(',', ':'))
+            assert f'{len(encoded.encode())} / 98304 bytes' in shown, shown
+            assert encoded in ''.join(line[3:] for line in shown.splitlines()), shown
+            assert [(r['turn'], r['body']) for r in attachment['records'] if r['kind'] == 'user'] == [
+                (1, 'read payload'), (13, 'read verdict'), (14, 'continue later')]
+        # Historical verification does not establish the current file contents.
+        result = command(t, 'read verdict', 'COMPLETED   Run 2')
+        assert 'NOW_DIFFERENT' in result, result
+        exit_tui(t)
+    finally:
+        t.close()
 
 
 def directory_rules(work, home):
@@ -244,6 +385,44 @@ def directory_rules(work, home):
         command(t, '/sessions enable', 'plaintext')
         command(t, '/sessions on', 'Unsafe or inaccessible')
         assert not (checkout / 'demo-sessions').exists()
+        exit_tui(t)
+    finally:
+        t.close()
+
+
+def repeated_resume(home):
+    """The original 1 MiB fixture must survive more than nine large handoffs."""
+    work = home / 'repeated-resume'
+    work.mkdir()
+    (work / 'payload').write_text('x' * 4096)
+    (work / 'fact').write_text('VERIFY_MARK')
+    t = run(work, home)
+    try:
+        t.command('/sessions enable 50 20000 1 30', 'plaintext')
+        t.command('/sessions on', 'Session saving enabled')
+        for i in range(1, 9):
+            t.command('read payload', f'COMPLETED   Run {i}')
+        t.command('read fact', 'COMPLETED   Run 9')
+        for i in range(10, 22):
+            t.command('/resume 1', 'Resume session #1')
+            t.command('/resume send continue later', f'COMPLETED   Run {i}')
+        exit_tui(t)
+    finally:
+        t.close()
+    with history(work, home) as db:
+        assert db.execute('PRAGMA user_version').fetchone() == (2,)
+        assert dict(db.execute('SELECT kind,count(*) FROM attempts GROUP BY kind')) == {'read': 9, 'model': 30}
+        packed = db.execute("SELECT kind,body FROM records WHERE typeof(body)='blob' ORDER BY idx").fetchall()
+        assert len(packed) == 12
+        for turn, (kind, raw) in enumerate(packed, 10):
+            text = stored_text(raw)
+            assert kind == 'user' and len(raw) < len(text.encode()) and text.count('mu_session_history') == 1
+            prior, = json.loads(text)['handoff']
+            assert prior['turns'] == turn - 1 and 'VERIFY_MARK' in text
+    t = run(work, home)
+    try:
+        t.command('/resume 1', 'Resume session #1')
+        t.command('/resume send recall', 'VERIFY_MARK')
         exit_tui(t)
     finally:
         t.close()
@@ -312,14 +491,11 @@ def continuation_inputs(home):
         exit_tui(t)
     finally:
         t.close()
-    st = work.stat()
-    path = home / '.mu' / 'demo-sessions' / f'{st.st_dev}-{st.st_ino}' / 'sessions.sqlite3'
-    assert path.is_file()
-    with sqlite3.connect(path) as db:
+    with history(work, home) as db:
         assert db.execute('SELECT turns FROM sessions').fetchall() == [(2,)]
         for body, in db.execute('SELECT body FROM records'):
-            assert 'PRIVATE_' not in body and 'QUEUED_ONLY' not in body
-    db.close()
+            text = stored_text(body)
+            assert 'PRIVATE_' not in text and 'QUEUED_ONLY' not in text
 
 
 def provider_budget():
@@ -364,7 +540,7 @@ def provider_budget():
             assert db.execute('SELECT turns FROM sessions').fetchall() == [(2,)]
             assert db.execute("SELECT count(*) FROM attempts WHERE kind='model'").fetchone() == (2,)
             for body, in db.execute('SELECT body FROM records'):
-                assert all(value not in body for value in ('TEST-CODE', 'refresh+one', 'e30.ey'))
+                assert all(value not in stored_text(body) for value in ('TEST-CODE', 'refresh+one', 'e30.ey'))
         db.close()
 
 
@@ -385,6 +561,7 @@ def main():
         t = run(work, home)
         try:
             command(t, '/sessions', 'Saving is off')
+            command(t, '/sessions off', 'already off')
             assert not (home / '.mu').exists()
             command(t, '/sessions enable', 'plaintext')
             assert not (home / '.mu').exists()
@@ -447,6 +624,10 @@ def main():
         different.mkdir()
         quota(different, home)
         concurrent_opt_in(home)
+        concurrent_opt_out(home, False)
+        concurrent_opt_out(home, True)
+        long_history(home)
+        repeated_resume(home)
         picker(home)
         continuation_inputs(home)
         directory_rules(work, home)

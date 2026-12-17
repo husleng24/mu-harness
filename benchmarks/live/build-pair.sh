@@ -1,5 +1,5 @@
 #!/bin/bash
-# In a disposable checkout, emit the historical control as build/mu-worker
+# In a disposable checkout, emit the study control as build/mu-worker
 # and its paired workers alongside it. No production sources are modified.
 set -euo pipefail
 root=$PWD
@@ -7,12 +7,14 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 # Take the same local sources for every arm, including uncommitted changes.
 tar -cf - CMakeLists.txt cmake adapters app examples include mukernel tests third_party \
-  benchmarks/harbor/{build-worker.sh,worker.c} benchmarks/live/*.patch | tar -x -C "$scratch"
+  benchmarks/harbor/{build-worker.sh,worker.c} benchmarks/decision/replay.c benchmarks/live/*.patch | tar -x -C "$scratch"
 cd "$scratch"
 # Archived controls predate the argv hint. Rebuild the baseline in the
 # disposable export, with a separate CMake cache for the variable-size arms.
-python3 -B "$root/benchmarks/live/tool_hints.py" mu-worker \
-  < "$root/adapters/tools/local_tools.c" > adapters/tools/local_tools.c
+if [ "$1" != reminder ]; then
+  python3 -B "$root/benchmarks/live/tool_hints.py" mu-worker \
+    < "$root/adapters/tools/local_tools.c" > adapters/tools/local_tools.c
+fi
 cp adapters/tools/local_tools.c control.c
 bash benchmarks/harbor/build-worker.sh
 mv build control-build
@@ -72,6 +74,16 @@ case "$1" in
     git apply --no-index benchmarks/live/budget.patch
     bash benchmarks/harbor/build-worker.sh
     cp build/mu-worker "$root/build/mu-40"
+    ;;
+  reminder)
+    # Keep the current argv guidance in both arms. Only the disposable
+    # candidate exposes the reservation to its main Chat projection.
+    git apply --no-index benchmarks/live/reminder.patch
+    bash benchmarks/harbor/build-worker.sh
+    cp build/mu-worker "$root/build/mu-reminder"
+    cmake -S . -B session-test -DMU_BUILD_MEMORY=ON
+    cmake --build session-test --target test_session --parallel 3
+    ctest --test-dir session-test -R '^session$' --no-tests=error --output-on-failure
     ;;
   memory)
     git apply --no-index benchmarks/live/memory.patch

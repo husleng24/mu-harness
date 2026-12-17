@@ -29,7 +29,8 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
 
 static void turn(mu_conversation_t *session, const char *text, size_t bytes)
 {
-    mu_host_config_t config = mu_task_host_config(2);
+    /* One model proposal, one tool and the model's reply. */
+    mu_host_config_t config = mu_task_host_config(3);
     mu_host_result_t result;
     const char *error;
     length = bytes;
@@ -37,6 +38,50 @@ static void turn(mu_conversation_t *session, const char *text, size_t bytes)
     CHECK(mu_conversation_run(session, (mu_turn_input_t){.text = text}, &config, &result, &error)
         == MU_CONVERSATION_RESULT);
     CHECK(!error && result.has_finish && result.finish == MU_COMPLETED);
+}
+
+static int reply_after_read(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools,
+    size_t tool_count, const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
+{
+    const mu_context_t *context = input->context;
+    if (context->records[context->count - 1].kind == MU_RECORD_OBSERVATION)
+        return prepare(state, input, tools, tool_count, request, cancel, out);
+    return mu_tui_demo_model().prepare(state, input, tools, tool_count, request, cancel, out);
+}
+
+static void observation_suffix(const mu_task_options_t *options, mu_history_t *h, mu_resume_t *preview)
+{
+    mu_model_adapter_t model = mu_tui_demo_model();
+    size_t i, exact = 0, before = calls;
+    model.max_bytes = sizeof(answer);
+    model.prepare = reply_after_read;
+    for (i = 0; i < 3; ++i) {
+        const char *error;
+        mu_conversation_t *s = mu_conversation_open_saved(options, &model, h, NULL, &error);
+        CHECK(s && !error);
+        turn(s, "original goal", 1);
+        /* Even a failed read is evidence. Calibrate the complete suffix
+         * including the original goal and everything after the observation. */
+        turn(s, "read absent", i ? exact + i - 1 : 1);
+        turn(s, "changed after check", 1);
+        turn(s, "latest request", 1);
+        CHECK(!mu_conversation_close(s));
+        error = mu_resume_select(h, 0, 2, 4, 0, preview);
+        if (!i) {
+            CHECK(!error && preview->size < MU_CONTEXT_ATTACHMENT_CAP);
+            exact = MU_CONTEXT_ATTACHMENT_CAP - preview->size + 1;
+        } else {
+            CHECK(i == 1 ? !error : (error && strstr(error, "98304")));
+            CHECK(mu_resume_select(h, 0, 1, 4, 0, preview));
+            CHECK(!mu_resume_select(h, 0, 0, 0, 0, preview));
+            CHECK(preview->first == (i == 1 ? 2u : 4u) && preview->last == 4);
+            CHECK(strstr(preview->json, "original goal") && strstr(preview->json, "latest request"));
+            CHECK((strstr(preview->json, "read absent") != NULL) == (i == 1));
+            CHECK((strstr(preview->json, "changed after check") != NULL) == (i == 1));
+            CHECK(i == 1 ? preview->size == MU_CONTEXT_ATTACHMENT_CAP : preview->size < 2048);
+        }
+        CHECK(calls == before + i + 1 && !mu_history_delete(h, preview->source.ref));
+    }
 }
 
 typedef struct {
@@ -190,6 +235,7 @@ int main(void)
         CHECK(!mu_conversation_close(s));
     }
     CHECK(calls == 4);
+    observation_suffix(&options, history, preview);
     interrupted_batch(history, preview);
     page_limit(&options, scope, model);
     free(preview);

@@ -1,6 +1,6 @@
 # mu-harness 实现计划：mukernel + adapters + host
 
-[优化计划](optimization-plan.md)涵盖工具反馈、只读审阅、工作台可靠性和任务验收。[第 39 节](#39-harness-优化实施与回顾)记录实施、验证与回退方式。早期阶段保留当时的结果和限制。
+[优化计划](optimization-plan.md)涵盖工具反馈、只读审阅、工作台可靠性和任务验收。[第 39 节](#39-harness-优化实施与回顾)记录初次交付。[第 62 节](#62-2026-12-16-进程证据与会话存储)记录进程证据和工作台接续验收。早期阶段保留当时的结果和限制。
 
 - 状态：M0 离线所需契约已落实到公共头文件；M1 离线运行测试通过，公共契约注释经本轮修复与独立复核补齐。两类证据分别记录于第 10 节。
 - 当前进展：M1／M2 已通过既有验收；七服务共用 Host，Codex 与 DeepSeek 有真实只读证据，其他五家仍仅离线验证。M3 四工具、逐次授权、根规则和离线修复已完成（第 17、18 节）；DeepSeek 指定模式已通过真实编码与 CLI 在途取消验收，M3／M4 当前 Linux 范围完成（第 19 节）。browser 登录／refresh、其他服务真实编码及其他平台仍未验证。此前首页滞后于第 18、19 节，本次仅同步当前状态，历史记录不回写。
@@ -2136,3 +2136,64 @@ macOS arm64 的七服务、Store、TUI 组合在 Debug、Release 和 ASan/UBSan 
 | Linux x86_64，GCC 12 交叉构建、QEMU 用户态 | 七服务 Release 的 15 项核心用例全部通过，另通过 `tui_history` 与 `tui_history_budget` 两条 PTY 流程。未在原生 x86_64 Linux 主机上跑完整套件。 |
 
 将 universal2 安装到临时前缀，两种架构的 `--help` 输出一致。在 80×24 终端复核文档示例，三回合共两次读取，接续所在回合的工具尝试为零。独立核查待发送 Shell 报告和暂停待办都未写入记录。Clang 静态分析覆盖本次改动的 14 个生产 C 文件，未报告诊断。
+
+## 60. 2026-12-16 多终端保存与长历史接续
+
+以 `5714a71` 为基线。目标是让关闭保存后提交的内容不再入库，并在长历史超限时，尽量保住最近的工具观察及其后的修改。契约见[设计边界](design.md#98-memory-扩展边界)和[会话管理](session-management.md#实现边界)。[复评记录](session-management-review.md)保留旧版的失败路径、字节边界、时间和空间对照。
+
+| 验收项 | 实际结果 |
+| --- | --- |
+| [双终端与工作台](../tests/tui_history.py) | 两条关闭路径在旧版均留下启用状态，新版的数据库开关均为 0。首次提交完成，新增记录为 0。没有库时关闭不建库。另一窗口改变设置、已打开的会话与当前设置不符、锁冲突或预览失效时保留草稿。 |
+| [选择范围](../tests/test_resume.c) | 完整历史超限时保留原始任务、最近观察所在回合和此后的完整回合。能容纳 98,304 字节，超出一字节时按自动或手选契约处理。确认前不请求模型，确认后不重放工具。 |
+| [存储证据](../tests/test_history.c) | 只定位已发布的主流观察。交错写入的会话仍按会话内序号连续读取。核对过期、旧修订、暂存与发布、读取方拒绝及清理失败。附件超限与关闭失败同时发生时返回存储错误。 |
+| [成本](session-management-review.md#长历史预览的内存和耗时) | 复用回合与记录索引，按回合号、记录号读取。相同选择下附件逐字节一致，长历史不再先排序全部 JSON。显式接续可能增加落盘字节和模型输入。 |
+
+### 60.1 验证与回退
+
+Linux x86_64 在无凭证的普通用户环境中运行 `cmake -S . -B build`、`cmake --build build --parallel 7` 和 `ctest --test-dir build --no-tests=error --output-on-failure -j2`。按[构建说明](../README.md)分别设置服务、Store、TUI 和构建类型。七服务包括 Codex、Anthropic、Kimi、GLM、DeepSeek、豆包和 Gemini。使用仓库的编译警告设置。内存检查组开启 `-DMU_ENABLE_SANITIZERS=ON`、ASan 泄漏检测和 UBSan，遇错即停。
+
+| 环境 | 结果 |
+| --- | --- |
+| GCC 11.4 七服务，Store 与 TUI 开启 | Debug、Release、Debug + ASan/UBSan 各 64/64 |
+| Clang 14 七服务，Store 与 TUI 开启 | Debug 64/64。静态分析 4 个生产 C 文件和 2 个 C 测试文件，未报告诊断 |
+| GCC 七服务 Debug | 关闭 Store 46/46，关闭 TUI 36/36 |
+| GCC 无真实适配器 Debug | 默认构建 4/4，Store 与 TUI 开启 43/43 |
+| Linux ARM64 交叉构建，QEMU 用户态 10.2.1 | Release 无真实适配器，19 个所选 CTest 通过，另通过完整 `tests/tui_history.py` |
+
+x86_64 共 385 次测试执行，无失败或跳过。ARM64 使用动态链接和宿主可用的目标加载器。旧模拟器 6.2 的库路径前缀使根目录查找错误，且缺少 `close_range`。尝试全静态链接时，分配失败注入影响了测试本身的目录读取。最终复测未更改产品行为、断言或限额。本轮没有在原生 ARM64、macOS 上验证，也没有用真实模型评定工作台接续。
+
+另用 GCC 的 ASan/UBSan 构建交叉验证四回合接续。每回合可有或没有工具观察，16 种位置组合分别搭配 16 种长短回复组合（8 或 50,000 字节）和一种末回合超限的输入。按实际发出的工具调用确定最近观察所在回合，再显式选择各个候选区间。272 次自动选择中，80 次取全文、34 次保留最近观察及之后回合、142 次仅取末回合及原始目标，均与手选附件逐字节相同。其余 16 次均拒绝超限选择，仍可手选仅原始目标。预览未增加模型决策或动作提议。这组交叉验证单独计数，脚本随复现包提供。
+
+回退选择策略只需恢复原来的全量、末回合顺序，排序可以独立回退。存储格式 v1、额度、审批和内核无变化，已有记录无需迁移。关闭保存仍须以数据库确认为准。单任务的额度提示与上下文实验见[优化计划第 19 节](optimization-plan.md#19-下一步优化方向)，均未引入生产配置。
+
+## 61. 2026-12-16 COBOL 单题额度提示
+
+**验收结果。** [独立分支的唯一一次运行](https://github.com/husleng24/mu-harness/actions/runs/49769986022)按[第 19 节的范围](optimization-plan.md#cobol-单题对照)完成六个位置，官方评分两组各 1/3。提示实际发出两次，均出现在 B 的第 19 次请求。合计 108 次真实请求、251 步，未重试。停止该候选，保留[成绩表](../benchmarks/live/reminder.csv)、[按请求脱敏的记录](../benchmarks/live/evidence/49769986022.jsonl.gz)和[费用与缓存分析](../benchmarks/live/experiments.md#24-cobol-单题额度提示)。不改变默认系统消息、工具行为、Session、微内核或额度。
+
+1. [评测提交](https://github.com/husleng24/mu-harness/commit/72342d29adfd24d1a9dbd8a58a566d4f6ac675c4)以 `5714a71` 为共同基线。先用 `bash benchmarks/live/build-pair.sh reminder` 在临时副本构建。保留进程检查说明，唯一的[候选补丁](../benchmarks/live/reminder.patch)在编码当次请求后恢复系统消息。断网 Docker 回放覆盖根据非零退出码修复、检查通过、命令成功但独立验收失败三条路径。两组仅第 19 次请求相差一句提示。
+2. 冻结任务、顺序、模型、工具、提示和预算的计划 SHA-256 为 `595a185880b4d76be7e4b1838de8c280717ff45bf1b9a59ab9b3d9573f113fed`。本机 Harbor 0.28.0 与云端均核对任务校验值。云端在 Ubuntu 24.04 上先执行无密钥预检，两个容器内的 `pwd` 均返回工作目录，各自的独立得分均为 0。付费步骤只向父进程提供服务密钥，工作程序使用断网容器。
+3. 核对 GitHub 上传包摘要、解压后的逐行记录与运行日志中的六个评分。两组每次最多 20 个请求、64 步，未发生超额。保留一次 Chat 协议错误及其零分。按每次请求的缓存命中、未命中和输出用量重新计算费用，与成绩表一致。
+4. 在仓库根目录运行 `(cd benchmarks/live && python3 -B -m unittest discover)` 通过 83 项测试。运行 `bash benchmarks/live/verify.sh` 从压缩记录重建全部成绩表和中断清单，逐字节相同。这两个命令不调用模型。最终表存在时，`runner.plan('reminder')` 拒绝再次调度。独立评测工作流只响应首次创建指定分支的首次运行，未移入产品分支。
+
+该评测使用单任务 Host。分组编号不代表共享种子，三对差值均为 0。这个样本不足以判断其他任务中的效果，也不能替代第 60 节工作台接续验收。
+
+## 62. 2026-12-16 进程证据与会话存储
+
+**完成标准。** 只有真实观察足以证明没有输出时才能省略回读。相同授权下，最终文件、失败分支和已有检查的依据都须保持正确。跨实例接续必须能还原原文，不能把旧附件再次嵌入预览。性能结果、停止的实验和剩余风险见[优化计划第 20 节](optimization-plan.md#20-修改后的证据与接续开销)及[机器可读数据](assets/session-evidence-20261216.json)。
+
+1. [本地进程证据](../app/decision_local.c)只改变完全静默的成功事件。[回归测试](../tests/test_decision_tools.c)先复现旧实现丢失空流信息，随后核对空串、空值、单个换行、失败文本、告警、截断和错误状态。保留原始观察引用及非静默事件的诊断。未增加模型预算、自动重试、工具或内核接口。
+2. [多轮存储](../adapters/store/sqlite.c)的新库在原事务内按行压缩，启用 `MU_BUILD_STORE` 时需要 zlib 1.2.9 及以上。[历史读取](../adapters/store/history.h)在生成行 JSON 前按需提取任务，[接续选择](../app/resume.c)保留范围和附件容量检查。[存储测试](../tests/test_history.c)覆盖 4,095、4,096、262,144 字节及损坏的流、无效文本、重复字段和追问。终端重启、单条浏览和接续走[生产工作台](../tests/tui_history.py)。用新旧二进制交替读写同一 v1 库，确认没有自动升级。新建 v2 库仅支持新程序。
+3. Linux x86_64 以普通用户从独立副本执行 [CMake 构建及 CTest](build.md)。GCC 11.4 Release、Debug、ASan/UBSan 含泄漏检查和 Clang 14 Debug 各 72 项。关闭 Store、关闭 TUI、离线组合和最小构建分别为 52、44、49、4 项。单独验证内核、Store、TUI、Memory、Tools 各 1、22、35、8、18 项。共 13 种配置、521 次执行全部通过，无跳过。另用 AArch64 GCC 11.4 交叉编译，在 QEMU 用户态运行 33 项直接 CTest 测试及 `tests/tui_history.py`。未做 ARM 实机性能测量。
+4. `sh benchmarks/decision/regress.sh NEW_OUTPUT 6854ee7` 在易失存储和 SQLite 上各比较 128、64、64 个历史场景。扣除计时，投影视图和判读结果均与基线一致。根据基线视图独立计算证据，与新版额外请求的 C 查询结果逐项相同。另有 48 项请求预算和 384 项文件长度与编码对照，除组别标识外记录一致。
+5. `(cd benchmarks/live && python3 -B -m unittest discover)` 通过 83 项。`bash benchmarks/live/verify.sh` 逐字节重建归档成绩。把第 61 节的评测补丁和临时工作目录内容适配到 PR #9 后，分别运行 `bash benchmarks/live/build-pair.sh memory` 和 `bash benchmarks/live/build-pair.sh reminder`，均通过断网容器预检。历史付费成绩仍属于原评测提交。
+6. 同轮复现包中的 `verification/replay.sh` 从源码和差异文件重建各版本。最终版本另跑 53 项，包括 12 个修改后判读、18 个文件任务、10 个迁移场景、8 个容量检查和 5 组前缀记录。另用 16 对允许[一次定向回读](optimization-plan.md#授权回读能补回什么)的试次核对取回的观察。七种磁盘占用、五种小配额对照和跨重启多语言正文校验在重建后复现。三种读法的同核计时独立运行，性能数字只适用于该负载。离线模型只读取合成消息，输出按文本处理，不授权任何动作。
+
+## 63. 2026-12-17 修改后复测的证据
+
+**完成标准。** 在检查范围和修改记录可证明的任务里，旧结果不能替代修改后的检查。较晚的失败、拒绝和中断不能被较早的通过掩盖。区分漏测与无法判定，保留有依据的通过和失败。查询不增加主请求、工具权限或公开字段。验证结果与适用边界见[优化计划第 21 节](optimization-plan.md#21-修改后复测的证据)和[机器可读数据](assets/recheck-20261217.json)。
+
+1. [公开接口](../include/mu_decision.h)沿用 `mu_decision_query`，增加 `MU_EVIDENCE_AFTER_INPUT` 和两种返回类别。只有同键且版本已证实的 `MU_ACTION_ERROR` 可以携带指纹作为错误证据。[Decision](../app/decision.c)在既有快照内处理原始后缀和历史前缀。复测只看最新输入边界和最后一次尝试。同版复用仍可查找较早版本。未新增内核能力、存储格式或 CLI 策略。
+2. [Session 回归](../tests/test_session.c)覆盖版本回退、拒绝、错误诊断、回读权限、同批修改、版本不符、无效事实、临时缓冲复用、容量不足及 SQLite 归档。三个 24 KiB 的私有诊断依次替换时，原型在 64 KiB 工作区失败。释放被替换的私有副本后能取得最新诊断，并保留三条原始观察。[复测基准](../benchmarks/decision/README.md#修改后复测)用 24 个场景、两种原文窗口、两种存储和三种查询核对 288 次会话。
+3. 普通用户在独立副本运行 [CMake 与 CTest](build.md)。Linux x86_64 的 GCC 11.4 Release、Debug、ASan/UBSan 含泄漏检查和 Clang 14 Debug 各 74 项。关闭 Store、关闭 TUI、离线和最小配置各 53、46、51、4 项。单独启用内核、Store、TUI、Memory、Tools 各 1、24、36、9、19 项。13 种配置共 539 次执行，全部通过且无跳过。AArch64 GCC 11.4 交叉编译，在 QEMU 10.2.1 用户态通过 33 项 CTest 和 `tests/tui_history.py`。两种存储的复测基准输出与 x86_64 逐字节相同，未验证 ARM 实机或 macOS。
+4. `sh benchmarks/decision/regress.sh NEW_OUTPUT 6854ee7` 核对 512 份历史、48 份请求预算和 384 份范围对照。去掉计时与组名，根据基线投影独立计算证据后，944 份结果一致。另有 96 份完整请求逐字节相同。`(cd benchmarks/live && python3 -B -m unittest discover)` 通过 83 项，`bash benchmarks/live/verify.sh` 重建原有成绩。未发起付费实验。
+5. 同轮复现包中的 `verification/sequences.c` 通过 Session 执行 16 种观察组成的全部五步序列，每条选择一个批次切分。独立回扫原始位置，核对三种查询的类型、观察号和紧凑值。1,048,576 条序列共 3,145,728 次查询，常规构建与消毒器构建均通过。`verification/replay.sh` 重建并比较本地工具、授权补测、回读期间变更及容量结果。`verification/audit.py` 按输入散列复核已归档的两组本地模型输出。模型未获得工具执行权限。

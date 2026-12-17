@@ -50,7 +50,7 @@ if __name__ == '__main__':
     if 'BENCH_MODEL_API_KEY' in os.environ or not __debug__:
         raise SystemExit('Preflight must be credential-free.')
     stage = os.environ.get('STAGE')
-    measured = stage in ('progress', 'path', 'reading', 'parity', 'compressor')
+    measured = stage in ('progress', 'path', 'reading', 'parity', 'compressor', 'reminder')
     for client in STUDIES[stage] if measured else AGENTS:
         row = run_trial(next(iter(tasks_for(stage))), 0, client, synthetic)
         print(json.dumps(row), flush=True)

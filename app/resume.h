@@ -15,8 +15,9 @@ typedef struct {
 } mu_resume_t;
 
 /** Select an inclusive, one-based range; last zero means through the latest.
- * Both zero suggest all turns or, only on capacity, the latest turn plus the
- * original goal. goal_only explicitly selects the original task without tools.
+ * Both zero suggest all turns. On capacity try the complete suffix from the
+ * latest published observation, then just the final turn. Both keep the
+ * original goal. goal_only selects just the original task without tools.
  * Session zero selects the most recent accepted USER. Returned text is the
  * exact attachment to preview. It omits previous rules and nested attachments.
  * Caller owns the output, must discard it on error, recheck before dispatch,

@@ -1,0 +1,533 @@
+{
+  "base": "5714a71aaff8054a32f3e6c7078f624e2e9641f8",
+  "preview": {
+    "sqlite": "3.37.2",
+    "samples_per_cell": 18,
+    "variants": {
+      "baseline": "5714a71",
+      "idx": "Observation suffix, order by idx",
+      "turn": "Observation suffix, order by turn and idx"
+    },
+    "results": [
+      {
+        "turns": 4,
+        "early_reply_bytes": 64,
+        "db_bytes": 40960,
+        "baseline": {
+          "first": 1,
+          "last": 4,
+          "attachment_bytes": 1733,
+          "reads": 1,
+          "sorts": 1,
+          "vm_steps": 1097,
+          "sha256": "93d131843db9577238694646012866caf9365d6650b103fea37046f1249a8e6a",
+          "sqlite_peak_bytes": 173888,
+          "median_ms": 1.5028
+        },
+        "idx": {
+          "first": 1,
+          "last": 4,
+          "attachment_bytes": 1733,
+          "reads": 1,
+          "sorts": 1,
+          "vm_steps": 1097,
+          "sha256": "93d131843db9577238694646012866caf9365d6650b103fea37046f1249a8e6a",
+          "sqlite_peak_bytes": 173888,
+          "median_ms": 1.4732
+        },
+        "turn": {
+          "first": 1,
+          "last": 4,
+          "attachment_bytes": 1733,
+          "reads": 1,
+          "sorts": 0,
+          "vm_steps": 1029,
+          "sha256": "93d131843db9577238694646012866caf9365d6650b103fea37046f1249a8e6a",
+          "sqlite_peak_bytes": 174088,
+          "median_ms": 1.4753
+        }
+      },
+      {
+        "turns": 14,
+        "early_reply_bytes": 8192,
+        "db_bytes": 147456,
+        "baseline": {
+          "first": 14,
+          "last": 14,
+          "attachment_bytes": 670,
+          "reads": 3,
+          "sorts": 3,
+          "vm_steps": 3251,
+          "sha256": "e5dd16bfbadf9a9a45839bc15940d5a71d161e72c133a25da4d3a19062474b2c",
+          "sqlite_peak_bytes": 355472,
+          "median_ms": 4.2246
+        },
+        "idx": {
+          "first": 13,
+          "last": 14,
+          "attachment_bytes": 1311,
+          "reads": 3,
+          "sorts": 3,
+          "vm_steps": 3826,
+          "sha256": "074ffd63f7a8527bac1d52d755a69f3b8602c4f233952fcd9e66391f19840e41",
+          "sqlite_peak_bytes": 355472,
+          "median_ms": 4.7752
+        },
+        "turn": {
+          "first": 13,
+          "last": 14,
+          "attachment_bytes": 1311,
+          "reads": 3,
+          "sorts": 0,
+          "vm_steps": 2924,
+          "sha256": "074ffd63f7a8527bac1d52d755a69f3b8602c4f233952fcd9e66391f19840e41",
+          "sqlite_peak_bytes": 243848,
+          "median_ms": 4.8737
+        }
+      },
+      {
+        "turns": 128,
+        "early_reply_bytes": 32768,
+        "db_bytes": 4247552,
+        "baseline": {
+          "first": 128,
+          "last": 128,
+          "attachment_bytes": 678,
+          "reads": 3,
+          "sorts": 3,
+          "vm_steps": 22085,
+          "sha256": "58a1a7bccbb572b221afe629047fbbb6276d34e02da3cf3e144c989bfe8aab1f",
+          "sqlite_peak_bytes": 5435176,
+          "median_ms": 27.107
+        },
+        "idx": {
+          "first": 127,
+          "last": 128,
+          "attachment_bytes": 1329,
+          "reads": 3,
+          "sorts": 3,
+          "vm_steps": 22660,
+          "sha256": "10d80c8d562a4c59c30e2c7a6a9dc31a165164d03a12475311fa20876697b2a7",
+          "sqlite_peak_bytes": 5435176,
+          "median_ms": 28.2281
+        },
+        "turn": {
+          "first": 127,
+          "last": 128,
+          "attachment_bytes": 1329,
+          "reads": 3,
+          "sorts": 0,
+          "vm_steps": 4646,
+          "sha256": "10d80c8d562a4c59c30e2c7a6a9dc31a165164d03a12475311fa20876697b2a7",
+          "sqlite_peak_bytes": 1230264,
+          "median_ms": 12.3517
+        }
+      },
+      {
+        "turns": 1024,
+        "early_reply_bytes": 32768,
+        "db_bytes": 34246656,
+        "baseline": {
+          "first": 1024,
+          "last": 1024,
+          "attachment_bytes": 686,
+          "reads": 3,
+          "sorts": 3,
+          "vm_steps": 170821,
+          "sha256": "34d8ea6030e5a0c1d957257389a44d6b3b709cb548f60e4945e4d6efae82532c",
+          "sqlite_peak_bytes": 35079064,
+          "median_ms": 199.257
+        },
+        "idx": {
+          "first": 1023,
+          "last": 1024,
+          "attachment_bytes": 1347,
+          "reads": 3,
+          "sorts": 3,
+          "vm_steps": 171396,
+          "sha256": "12f3d49827cf4121de52662e8b1395d4ae52ebe8296c8385df929bb79895ccdc",
+          "sqlite_peak_bytes": 35079064,
+          "median_ms": 216.1111
+        },
+        "turn": {
+          "first": 1023,
+          "last": 1024,
+          "attachment_bytes": 1347,
+          "reads": 3,
+          "sorts": 0,
+          "vm_steps": 27942,
+          "sha256": "12f3d49827cf4121de52662e8b1395d4ae52ebe8296c8385df929bb79895ccdc",
+          "sqlite_peak_bytes": 1230264,
+          "median_ms": 93.4343
+        }
+      }
+    ]
+  },
+  "stale_check": {
+    "order": [
+      "value=1, second check exited 0",
+      "value=0, second check exited 1",
+      "value=0, no post-edit check"
+    ],
+    "results": [
+      {
+        "mode": "mu-keep",
+        "padding": 2048,
+        "keep_groups": null,
+        "tail": 1,
+        "summary": null,
+        "main": 6,
+        "auxiliary": 0,
+        "generations": 0,
+        "steps": 15,
+        "final_bytes": [
+          18708,
+          18719,
+          18670
+        ],
+        "final_sha256": [
+          "6d55d6c4b07e90f19ef6845c4493a82ab23f0087a83f02845f451ddd2226acff",
+          "5e31ec581643b9a7c94cf28dfabc67746218b7b952864b6fa0eff6d76ee98f73",
+          "c4fcb4d8232bef3ad2a7ae14746d01493c9786fb956746a4c0652d21aeb8f6c3"
+        ]
+      },
+      {
+        "mode": "mu-adaptive",
+        "padding": 2,
+        "keep_groups": 1,
+        "tail": 1,
+        "summary": null,
+        "main": 6,
+        "auxiliary": 0,
+        "generations": 1,
+        "steps": 15,
+        "final_bytes": [
+          13695,
+          13706,
+          13625
+        ],
+        "final_sha256": [
+          "0f58693c6633b12bac3e0827715e1e7c4c464d6efcb85fd66ff473c8319d789c",
+          "b66f5320b3dbda9444097fb152c6f71fc9ecc735083e039e4419eca8d1098681",
+          "3fa1f04b0cd318a3151ef7c25c3907a6420c4e10482c52c97d6966317bcea637"
+        ]
+      },
+      {
+        "mode": "mu-adaptive",
+        "padding": 2048,
+        "keep_groups": 1,
+        "tail": 1,
+        "summary": "initial",
+        "main": 6,
+        "auxiliary": 1,
+        "generations": 1,
+        "steps": 15,
+        "final_bytes": [
+          5667,
+          5667,
+          5667
+        ],
+        "final_sha256": [
+          "a7ca7e48fa681ca57b44e5cb5b2e9e0b5d8c6b2834b38bc81a7bdcd1298e1eae",
+          "a7ca7e48fa681ca57b44e5cb5b2e9e0b5d8c6b2834b38bc81a7bdcd1298e1eae",
+          "a7ca7e48fa681ca57b44e5cb5b2e9e0b5d8c6b2834b38bc81a7bdcd1298e1eae"
+        ]
+      },
+      {
+        "mode": "mu-adaptive",
+        "padding": 2048,
+        "keep_groups": 1,
+        "tail": 1,
+        "summary": "both",
+        "main": 6,
+        "auxiliary": 1,
+        "generations": 1,
+        "steps": 15,
+        "final_bytes": [
+          5713,
+          5713,
+          5710
+        ],
+        "final_sha256": [
+          "44801858cb7f8e3c77437408d1a3806e9ee5b72d601278b48fa9fa819a8f7e67",
+          "57be005925a2c48bef7263091b70e439e46007f4bd9d87cce39d3d9da94a9ea6",
+          "6f81c9626ac76d370221c6e01614c06414009fe589dad7755898e699b6c8e1fb"
+        ]
+      },
+      {
+        "mode": "mu-adaptive",
+        "padding": 2048,
+        "keep_groups": 2,
+        "tail": 1,
+        "summary": null,
+        "main": 6,
+        "auxiliary": 0,
+        "generations": 1,
+        "steps": 15,
+        "final_bytes": [
+          20559,
+          20570,
+          20509
+        ],
+        "final_sha256": [
+          "83554213af2b524bf2cde7a50b6f466138cf3ce6f93b8251feaa7e48aa3e9586",
+          "de964885df3e5e5d0f376516a78c74f7d74dd7c8ab3f7fd36ae9727e368c0cf4",
+          "f523eae2673edf8792859e9ef5b73b3344a42f28db8750e41224c6724b13a094"
+        ]
+      },
+      {
+        "mode": "mu-adaptive",
+        "padding": 2048,
+        "keep_groups": 2,
+        "tail": 4,
+        "summary": "initial",
+        "main": 9,
+        "auxiliary": 1,
+        "generations": 2,
+        "steps": 21,
+        "final_bytes": [
+          6386,
+          6386,
+          6386
+        ],
+        "final_sha256": [
+          "390de13d7c704d5cf755c63e26b801bde8c47cd662a2cba1d3b8c51af245e3e1",
+          "390de13d7c704d5cf755c63e26b801bde8c47cd662a2cba1d3b8c51af245e3e1",
+          "390de13d7c704d5cf755c63e26b801bde8c47cd662a2cba1d3b8c51af245e3e1"
+        ]
+      },
+      {
+        "mode": "mu-adaptive",
+        "padding": 2048,
+        "keep_groups": 2,
+        "tail": 4,
+        "summary": "both",
+        "main": 9,
+        "auxiliary": 1,
+        "generations": 2,
+        "steps": 21,
+        "final_bytes": [
+          6432,
+          6432,
+          6429
+        ],
+        "final_sha256": [
+          "862a6243bd0a1075115e2a36ca9804bb9f59d4cac81dad23615624e0bb924ec0",
+          "dbfaed11511ce34f2bbe6a9df19e3c4853666ec4fa42dc7170f3bc24e5ff1e4e",
+          "c9cc58651e95cc463fc82439901c926ab25819d74cabf5f6ce5e6319e967e4f1"
+        ]
+      }
+    ]
+  },
+  "storage": [
+    {
+      "payload_reads": 0,
+      "followups": 40,
+      "task": "continue later",
+      "resumes": 0,
+      "records": 85,
+      "attempts": 43,
+      "records_body_bytes": 5991,
+      "handoff_field_bytes": 0,
+      "latest_handoff_field_bytes": 0,
+      "database_bytes": 53248,
+      "free_pages": 0,
+      "quota_mib": 64,
+      "quota_records": 20000
+    },
+    {
+      "payload_reads": 0,
+      "followups": 40,
+      "task": "continue later",
+      "resumes": 4,
+      "records": 85,
+      "attempts": 43,
+      "records_body_bytes": 40286,
+      "handoff_field_bytes": 34295,
+      "latest_handoff_field_bytes": 13314,
+      "database_bytes": 90112,
+      "free_pages": 0,
+      "quota_mib": 64,
+      "quota_records": 20000
+    },
+    {
+      "payload_reads": 0,
+      "followups": 40,
+      "task": "continue later",
+      "resumes": 40,
+      "records": 85,
+      "attempts": 43,
+      "records_body_bytes": 292116,
+      "handoff_field_bytes": 286125,
+      "latest_handoff_field_bytes": 13314,
+      "database_bytes": 360448,
+      "free_pages": 0,
+      "quota_mib": 64,
+      "quota_records": 20000
+    },
+    {
+      "payload_reads": 8,
+      "followups": 40,
+      "task": "continue later",
+      "resumes": 0,
+      "records": 125,
+      "attempts": 67,
+      "records_body_bytes": 73327,
+      "handoff_field_bytes": 0,
+      "latest_handoff_field_bytes": 0,
+      "database_bytes": 126976,
+      "free_pages": 0,
+      "quota_mib": 64,
+      "quota_records": 20000
+    },
+    {
+      "payload_reads": 8,
+      "followups": 40,
+      "task": "continue later",
+      "resumes": 4,
+      "records": 125,
+      "attempts": 67,
+      "records_body_bytes": 394305,
+      "handoff_field_bytes": 320978,
+      "latest_handoff_field_bytes": 85001,
+      "database_bytes": 450560,
+      "free_pages": 0,
+      "quota_mib": 64,
+      "quota_records": 20000
+    },
+    {
+      "payload_reads": 8,
+      "followups": 40,
+      "task": "continue later",
+      "resumes": 40,
+      "records": 125,
+      "attempts": 67,
+      "records_body_bytes": 3226108,
+      "handoff_field_bytes": 3152781,
+      "latest_handoff_field_bytes": 85001,
+      "database_bytes": 3313664,
+      "free_pages": 0,
+      "quota_mib": 64,
+      "quota_records": 20000
+    },
+    {
+      "payload_reads": 0,
+      "followups": 40,
+      "task": "recall",
+      "resumes": 40,
+      "records": 85,
+      "attempts": 43,
+      "records_body_bytes": 278436,
+      "handoff_field_bytes": 273645,
+      "latest_handoff_field_bytes": 12690,
+      "database_bytes": 352256,
+      "free_pages": 0,
+      "quota_mib": 64,
+      "quota_records": 20000
+    }
+  ],
+  "minimum_quota": [
+    {
+      "interval": 0,
+      "completed_followups": 40,
+      "diagnostic": null,
+      "turns": 49,
+      "attempts": {
+        "model": 58,
+        "read": 9
+      },
+      "size": 126976,
+      "quota_mib": 1
+    },
+    {
+      "interval": 10,
+      "completed_followups": 40,
+      "diagnostic": null,
+      "turns": 49,
+      "attempts": {
+        "model": 58,
+        "read": 9
+      },
+      "size": 450560,
+      "quota_mib": 1
+    },
+    {
+      "interval": 1,
+      "completed_followups": 9,
+      "diagnostic": "! Session quota reached. Inspect /sessions before continuing",
+      "turns": 19,
+      "attempts": {
+        "model": 27,
+        "read": 9
+      },
+      "size": 868352,
+      "quota_mib": 1
+    }
+  ],
+  "overflow": {
+    "baseline": [
+      {
+        "payload_reads": 12,
+        "followups": 40,
+        "task": "continue later",
+        "resumes": 4,
+        "records": 145,
+        "attempts": 79,
+        "records_body_bytes": 109733,
+        "handoff_field_bytes": 2738,
+        "latest_handoff_field_bytes": 685,
+        "database_bytes": 167936,
+        "free_pages": 0,
+        "quota_mib": 64,
+        "quota_records": 20000
+      },
+      {
+        "payload_reads": 12,
+        "followups": 40,
+        "task": "continue later",
+        "resumes": 40,
+        "records": 145,
+        "attempts": 79,
+        "records_body_bytes": 134817,
+        "handoff_field_bytes": 27822,
+        "latest_handoff_field_bytes": 685,
+        "database_bytes": 196608,
+        "free_pages": 0,
+        "quota_mib": 64,
+        "quota_records": 20000
+      }
+    ],
+    "candidate": [
+      {
+        "payload_reads": 12,
+        "followups": 40,
+        "task": "continue later",
+        "resumes": 4,
+        "records": 145,
+        "attempts": 79,
+        "records_body_bytes": 141968,
+        "handoff_field_bytes": 34973,
+        "latest_handoff_field_bytes": 13509,
+        "database_bytes": 204800,
+        "free_pages": 0,
+        "quota_mib": 64,
+        "quota_records": 20000
+      },
+      {
+        "payload_reads": 12,
+        "followups": 40,
+        "task": "continue later",
+        "resumes": 40,
+        "records": 145,
+        "attempts": 79,
+        "records_body_bytes": 399639,
+        "handoff_field_bytes": 292644,
+        "latest_handoff_field_bytes": 13509,
+        "database_bytes": 483328,
+        "free_pages": 0,
+        "quota_mib": 64,
+        "quota_records": 20000
+      }
+    ]
+  }
+}

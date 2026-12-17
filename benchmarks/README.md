@@ -14,6 +14,10 @@
 
 历史配对使用当时的工具声明。在一次性副本里运行 `bash benchmarks/live/build-pair.sh compressor` 会重建原对照 `build/mu-worker` 与提示版 `build/mu-check`，并用 Docker 做离线回放。单独运行 `bash benchmarks/harbor/build-worker.sh` 生成的是当前默认版。仅核对历史成绩请使用上面的 `verify.sh`。
 
+[COBOL 单题对照](live/experiments.md#24-cobol-单题额度提示)中，原版和额度提示版各通过 **1/3**。[六次试验](live/reminder.csv)共发出 108/120 次请求，估算模型费 0.9798 元。提示版唯一通过的试次在第 17 次请求结束，另外两次收到提示后都未通过。按预定规则停止该候选，生产版本不加额度提示。
+
+在源码根目录运行 `bash benchmarks/live/build-pair.sh reminder` 可复现[剩余额度提示的离线对照](../docs/optimization-plan.md#本轮改动与验收)。两组都保留当前工具说明。脚本在临时副本构建，输出 `build/mu-worker` 和 `build/mu-reminder`。需要 Docker 和 `ubuntu:24.04` 镜像，缺少镜像时会拉取。测试容器断网，通过标准输入输出交换模拟响应，退出后独立比对文件内容。该命令不调度真实模型试次。
+
 运行 `bash benchmarks/live/verify.sh` 可从[脱敏记录](live/evidence/)离线重建成绩表和中断清单。
 
 所有工作流都在 GitHub 托管的临时 Linux VM 上执行。任务及 Docker 镜像只在运行器上拉取，不上传 Harbor Hub。私有仓库会消耗 Actions 额度。前三个工作流不需要 Secret，随 `bench/cloud` 上对应路径的 push 运行；进入默认分支后可手动触发。付费实验单独触发。Actions 证据保留 14 天。用 `gh run view RUN_ID` 查看状态或在对应页面查看日志和 Artifacts，不需要在本机安装 Harbor。

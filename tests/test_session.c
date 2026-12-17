@@ -15,8 +15,11 @@ typedef enum {
     VIEW_NO_SPACE, VIEW_NO_DESCRIPTOR, VIEW_BYTE_SHORT, VIEW_NO_DISPATCH,
     VIEW_SMALL_POOL, VIEW_EXACT_FIT, VIEW_DENIED, VIEW_ERROR, VIEW_BAD_ENCODING,
     VIEW_BAD_OMISSION, VIEW_HIDE_ERROR, VIEW_BAD_FULL, VIEW_EVENT_FULL,
-    VIEW_ONLY_FULL, VIEW_EXCERPT_ONLY, VIEW_EXCERPT_NUL, VIEW_STALE_APPEND,
-    VIEW_EXCERPT, VIEW_LARGE_FULL, VIEW_LARGE_EXCERPT, VIEW_LARGE_SUFFIX
+    VIEW_ONLY_FULL, VIEW_EXCERPT_ONLY, VIEW_EXCERPT_NUL,
+    VIEW_VERSIONED_OK, VIEW_VERSIONED_DENIAL, VIEW_UNKEYED_ERROR, VIEW_STALE_APPEND,
+    VIEW_EXCERPT, VIEW_LARGE_FULL, VIEW_LARGE_EXCERPT, VIEW_LARGE_SUFFIX,
+    VIEW_DENIED_LOOKUP, VIEW_KNOWN_ERROR, VIEW_STALE_ERROR, VIEW_ERROR_REFERENCE,
+    VIEW_ERROR_MESSAGE, VIEW_ERROR_CAPACITY, VIEW_LOOKUP_EDIT
 } view_case_t;
 
 typedef struct {
@@ -26,7 +29,7 @@ typedef struct {
     int *cancel;
     size_t generation, progress_bytes;
     mu_decision_memory_t *lookup;
-    size_t selected;
+    size_t revision, selected;
     mu_action_t action;
     char output[512];
     char *large;
@@ -69,7 +72,8 @@ static int execute(void *state, const mu_request_t *request, const mu_cancel_t *
     ++f->executes;
     CHECK(snprintf(f->output, sizeof(f->output), "%d", value) > 0);
     *out = (mu_tool_output_t){ request->id,
-        f->view == VIEW_ERROR || f->view == VIEW_HIDE_ERROR ? MU_ACTION_ERROR : MU_ACTION_OK, bytes(f->output) };
+        f->view == VIEW_ERROR || f->view == VIEW_HIDE_ERROR || f->view == VIEW_UNKEYED_ERROR ?
+        MU_ACTION_ERROR : MU_ACTION_OK, bytes(f->output) };
     return 0;
 }
 static int number(mu_bytes_t span)
@@ -277,6 +281,10 @@ static mu_result_t sample_fact(void *context, const mu_action_t *action,
     if (f->view == VIEW_BAD_ENCODING) fact->value = bytes("\xff");
     if (f->view == VIEW_BAD_OMISSION) fact->kind = MU_FACT_OMIT;
     if (f->view == VIEW_HIDE_ERROR) *fact = (mu_fact_t){.kind = MU_FACT_OMIT};
+    if (f->view == VIEW_VERSIONED_OK || f->view == VIEW_VERSIONED_DENIAL || f->view == VIEW_UNKEYED_ERROR) {
+        *fact = (mu_fact_t){.kind = MU_FACT_EVENT, .version = bytes("A")};
+        if (f->view != VIEW_UNKEYED_ERROR) fact->key = action->arguments;
+    }
     if (f->view == VIEW_BAD_FULL) fact->full_value = bytes("\xff");
     if (f->view == VIEW_EVENT_FULL) *fact = (mu_fact_t){.kind = MU_FACT_EVENT, .full_value = bytes("extra")};
     if (f->view == VIEW_EXCERPT_ONLY) fact->excerpt = bytes("unattributed");
@@ -344,6 +352,7 @@ static void decision(void)
     size_t limit = 512;
     for (scenario = VIEW_COMPLETE; scenario <= VIEW_STALE_APPEND; ++scenario) {
         mu_decision_memory_t memory = {.describe = sample_fact, .context = &r.main};
+        int denied = scenario == VIEW_DENIED || scenario == VIEW_VERSIONED_DENIAL;
         setup(&r, MU_MEMORY_DECISION, scenario == VIEW_NO_DISPATCH ? 2u : 4u, 7);
         r.options.trigger_groups = 0; r.options.keep_groups = 1;
         r.config.decision = scenario == VIEW_NO_DESCRIPTOR ? NULL : &memory;
@@ -351,7 +360,7 @@ static void decision(void)
         if (scenario == VIEW_SMALL_POOL) r.config.json_workspace_bytes = 1;
         if (scenario == VIEW_STALE_APPEND) r.config.policy.plan = stale_plan;
         /* Even a bad extractor cannot turn denials or errors into state. */
-        if (scenario == VIEW_DENIED) r.config.host.authorize = NULL;
+        if (denied) r.config.host.authorize = NULL;
         r.main.view = scenario; r.main_model.prepare = decision_prepare;
         CHECK(mu_session_run(&r.config, &r.main_model, NULL, &r.tools, &r.storage,
                              bytes("task"), &r.result) == MU_OK);
@@ -363,7 +372,7 @@ static void decision(void)
             CHECK(r.result.error == MU_SESSION_POLICY);
             continue;
         }
-        CHECK(r.main.executes == (scenario == VIEW_DENIED ? 0 : 2));
+        CHECK(r.main.executes == (denied ? 0 : 2));
         if (scenario == VIEW_COMPLETE || scenario == VIEW_EXACT_FIT) {
             CHECK(r.result.error == MU_SESSION_OK && r.result.main.finish == MU_COMPLETED);
             CHECK(r.result.main.context_generation == 1 && is(r.records[7].data.decision.text, "18"));
@@ -499,13 +508,27 @@ static void inline_budget(void)
 static mu_result_t version_fact(void *context, const mu_action_t *action, const mu_record_t *r, mu_fact_t *fact)
 {
     fixture_t *f = context;
-    if (is(action->arguments, "lookup")) { fact->kind = MU_FACT_OMIT; return MU_OK; }
+    if (is(action->arguments, "lookup")) {
+        if (r->data.observation.status == MU_ACTION_OK) fact->kind = MU_FACT_OMIT;
+        return MU_OK;
+    }
+    if (is(action->arguments, "audit")) return MU_OK;
     fact->key = bytes("api/unit");
-    fact->kind = is(action->arguments, "head") ? MU_FACT_INPUT : MU_FACT_RESULT;
+    if (r->data.observation.status == MU_ACTION_OK)
+        fact->kind = is(action->arguments, "head") || is(action->arguments, "edit") ? MU_FACT_INPUT : MU_FACT_RESULT;
+    else if (r->data.observation.status == MU_ACTION_ERROR && f->view != VIEW_ERROR) {
+        if (f->view == VIEW_ERROR_CAPACITY) {
+            f->large[0] = (char)('0' + r->request_id);
+            fact->value = bytes(f->large);
+        }
+        else if (f->view != VIEW_ERROR_REFERENCE) fact->value = r->data.observation.output;
+    } else return MU_OK;
     if (fact->kind == MU_FACT_RESULT && !is(action->arguments, "first")) fact->value = r->data.observation.output;
     /* Reuse scratch and make only the byte after NUL distinguish versions. */
     f->output[0] = 'v'; f->output[1] = 0;
-    f->output[2] = is(action->arguments, "B") ? 'B' : is(action->arguments, "C") ? 'C' : 'A';
+    f->output[2] = is(action->arguments, "B") || is(action->arguments, "edit") ? 'B' :
+        is(action->arguments, "C") ? 'C' : 'A';
+    if (fact->kind == MU_FACT_EVENT && f->view == VIEW_STALE_ERROR) f->output[2] = 'B';
     fact->version = (mu_bytes_t){(const unsigned char *)f->output, 3};
     return MU_OK;
 }
@@ -560,6 +583,11 @@ static int version_prepare(void *state, const mu_model_input_t *input, const mu_
               selected.record == 12 && selected.value.size);
         CHECK(mu_decision_query(f->lookup, request, key, MU_EVIDENCE_CURRENT, &selected) == MU_OK);
         CHECK(selected.source_revision == 16 && selected.kind == MU_EVIDENCE_RESULT && !selected.value.size);
+        /* The A result is reusable, but it predates this return to A. */
+        f->selected = selected.record;
+        CHECK(mu_decision_query(f->lookup, request, key, MU_EVIDENCE_AFTER_INPUT, &selected) == MU_OK);
+        CHECK(selected.source_revision == 16 && selected.kind == MU_EVIDENCE_UNCHECKED &&
+              selected.record == 15 && !selected.value.size);
         CHECK(mu_json_read(&json, input->summary.data, input->summary.size, 512));
         row = yyjson_arr_get_first(yyjson_obj_get(yyjson_doc_get_root(json.doc), "states"));
         CHECK(yyjson_equals_str(yyjson_obj_get(row, "applicability"), "changed"));
@@ -567,7 +595,6 @@ static int version_prepare(void *state, const mu_model_input_t *input, const mu_
         CHECK(yyjson_get_uint(yyjson_obj_get(row, "record")) == 12);
         current = yyjson_obj_get(row, "current");
         CHECK(!yyjson_obj_get(current, "value") && yyjson_get_uint(yyjson_obj_get(current, "record")) == 6);
-        f->selected = selected.record;
         CHECK(f->selected == yyjson_get_uint(yyjson_obj_get(current, "record")));
         f->progress_bytes = input->summary.size;
         mu_json_close(&json);
@@ -608,6 +635,204 @@ static void rollback(mu_host_journal_t *journal, run_t *r, size_t limit, int fir
         CHECK(number(c->records[c->count-1].data.decision.text) == first);
     }
     r->main.lookup = r->config.decision = NULL;
+}
+
+/* A later attempt can fail or be denied after the same input passed.
+ * Exercise it in the raw suffix and again after it leaves the window. */
+static int recheck_approve(void *context, const mu_action_t *action)
+{
+    fixture_t *f = context;
+    return !(f->view == VIEW_DENIED && is(action->arguments, "first")) &&
+           !(f->view == VIEW_DENIED_LOOKUP && is(action->arguments, "lookup"));
+}
+
+static int recheck_execute(void *state, const mu_request_t *request, const mu_cancel_t *cancel, mu_tool_output_t *out)
+{
+    fixture_t *f = state;
+    mu_bytes_t args = request->data.action.action.arguments, data;
+    (void)cancel;
+    ++f->executes;
+    *out = (mu_tool_output_t){request->id, MU_ACTION_OK, bytes("PASS")};
+    if (is(args, "lookup")) {
+        CHECK(mu_decision_resolve(f->lookup, request, f->revision, f->selected, &data) == MU_OK);
+        CHECK(data.size <= sizeof(f->output));
+        memcpy(f->output, data.data, data.size);
+        out->output = (mu_bytes_t){(const unsigned char *)f->output, data.size};
+    } else if (is(args, "first")) {
+        if (f->view == VIEW_COMPLETE || f->view == VIEW_DENIED_LOOKUP || f->view == VIEW_LOOKUP_EDIT)
+            out->output = bytes(f->first ? "PASS" : "FAIL");
+        else {
+            out->status = MU_ACTION_ERROR;
+            out->output = bytes("exit=1");
+            if (f->view == VIEW_ERROR) out->output = bytes("interrupted");
+            if (f->view == VIEW_ERROR_MESSAGE) out->output = bytes("PASS");
+        }
+    } else if (is(args, "audit") && f->view == VIEW_ERROR_REFERENCE) {
+        /* The event is still in the suffix. A reference does not exist yet. */
+        CHECK(mu_decision_resolve(f->lookup, request, 10, 9, &data) == MU_REQUEST_MISMATCH);
+    }
+    return 0;
+}
+
+/* Only this fixture defines exit=1 as a failed check. A successful lookup
+ * cannot turn an error whose diagnostic reads PASS into a passing result. */
+static const char *recheck_answer(fixture_t *f, const mu_model_input_t *input, const mu_request_t *request)
+{
+    mu_decision_evidence_t e, reusable;
+    mu_bytes_t key = bytes("api/unit"), value;
+    CHECK(mu_decision_query(f->lookup, request, key, MU_EVIDENCE_AFTER_INPUT, &e) == MU_OK);
+    CHECK(e.source_revision == input->source_revision);
+    if (f->calls == 2) {
+        CHECK(e.kind == MU_EVIDENCE_RESULT && e.record == 6 && is(e.value, "PASS"));
+        return NULL;
+    }
+    if (e.kind == MU_EVIDENCE_UNCHECKED) {
+        /* The receipt is authentic, but the preceding edit in this same
+         * batch means that the retrieved pass is no longer applicable. */
+        const mu_record_t *last = &input->context->records[input->context->count - 1];
+        CHECK(f->view == VIEW_LOOKUP_EDIT && f->calls == 5 && f->selected == 9);
+        CHECK(e.source_revision == 18 && e.record == 16 && !e.value.size);
+        CHECK(last->kind == MU_RECORD_OBSERVATION && last->data.observation.status == MU_ACTION_OK);
+        CHECK(is(last->data.observation.output, "PASS"));
+        return "UNKNOWN";
+    }
+    if (e.kind != MU_EVIDENCE_RESULT) {
+        CHECK(mu_decision_query(f->lookup, request, key, MU_EVIDENCE_CURRENT, &reusable) == MU_OK);
+        CHECK(reusable.kind == MU_EVIDENCE_RESULT && reusable.record == 6 && is(reusable.value, "PASS"));
+    }
+    if (e.kind == MU_EVIDENCE_UNKNOWN) {
+        CHECK(!e.record && !e.value.size);
+        return f->calls == 3 ? NULL : "UNKNOWN";
+    }
+    CHECK((e.kind == MU_EVIDENCE_ERROR || e.kind == MU_EVIDENCE_RESULT) && e.record == 9);
+    if (f->calls == 3) return NULL;
+    value = e.value;
+    if (!value.size) {
+        const mu_record_t *last = &input->context->records[input->context->count - 1];
+        if (f->calls == 4) {
+            f->revision = e.source_revision;
+            f->selected = e.record;
+            return NULL;
+        }
+        CHECK(last->kind == MU_RECORD_OBSERVATION && e.record == f->selected);
+        if (last->data.observation.status != MU_ACTION_OK) return "UNKNOWN";
+        value = last->data.observation.output;
+    }
+    if (e.kind == MU_EVIDENCE_ERROR) return is(value, "exit=1") ? "FAIL" : "UNKNOWN";
+    if (is(value, "PASS")) return "PASS";
+    return is(value, "FAIL") ? "FAIL" : "UNKNOWN";
+}
+
+static int recheck_prepare(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools,
+                           size_t count, const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
+{
+    static const char *const calls[] = {"head", "old", "first", "audit", "lookup"};
+    fixture_t *f = state;
+    const char *answer = NULL;
+    (void)tools; (void)cancel;
+    CHECK(count == 1 && f->calls <= 5);
+    *out = (mu_model_output_t){.request_id = request->id};
+    if (f->calls >= 2) answer = recheck_answer(f, input, request);
+    if (answer) {
+        out->decision.kind = MU_DECISION_COMPLETE;
+        out->text = bytes(answer);
+    } else if (f->calls == 4 && f->view == VIEW_LOOKUP_EDIT) {
+        static const mu_action_t batch[] = {
+            {1, {(const unsigned char *)"sample", 6}, {(const unsigned char *)"edit", 4}},
+            {2, {(const unsigned char *)"sample", 6}, {(const unsigned char *)"lookup", 6}}
+        };
+        out->decision = (mu_decision_t){MU_DECISION_ACTIONS, batch, 2};
+    } else {
+        CHECK(f->calls < 5);
+        f->action = (mu_action_t){1, bytes("sample"), bytes(calls[f->calls])};
+        out->decision = (mu_decision_t){MU_DECISION_ACTIONS, &f->action, 1};
+    }
+    ++f->calls;
+    return 0;
+}
+
+static void recheck(mu_host_journal_t *journal, run_t *r, view_case_t view, int pass,
+                    const char *expected, int executions)
+{
+    mu_decision_memory_t memory = {.describe = version_fact, .context = &r->main};
+    int lookup = view == VIEW_COMPLETE || view == VIEW_DENIED_LOOKUP ||
+                 view == VIEW_ERROR_REFERENCE || view == VIEW_LOOKUP_EDIT;
+    char large[65537];
+    setup(r, MU_MEMORY_DECISION, 6, pass);
+    if (view == VIEW_ERROR_CAPACITY) {
+        memset(large, 'e', sizeof(large)-1);
+        large[sizeof(large)-1] = 0;
+        r->main.large = large;
+    }
+    r->options.trigger_groups = 0; r->options.keep_groups = 1;
+    r->config.host.kernel.max_steps = 11;
+    if (view == VIEW_LOOKUP_EDIT) {
+        r->main_model.max_actions = r->config.host.kernel.max_actions = 2;
+        r->config.host.kernel.max_steps = 12;
+    }
+    r->config.host.journal = journal;
+    r->config.host.authorize = recheck_approve; r->config.host.authorization_context = &r->main;
+    r->config.decision = r->main.lookup = &memory;
+    r->main.view = view; r->main_model.prepare = recheck_prepare;
+    r->tools.execute = recheck_execute;
+    run(r);
+    r->main.lookup = r->config.decision = NULL;
+    CHECK(!memory.private_snapshot && !r->result.summary_dispatches && r->main.executes == executions);
+    if (view == VIEW_ERROR_CAPACITY) {
+        CHECK(r->result.error == MU_SESSION_RESOURCE && r->result.main.error == MU_HOST_ABORTED && r->main.calls == 3);
+        return;
+    }
+    CHECK(!r->result.error && !r->result.main.error && r->result.main.finish == MU_COMPLETED);
+    CHECK(r->main.calls == (lookup ? 6 : 5));
+    CHECK(r->main.selected == (lookup ? 9u : 0u));
+    CHECK(is(r->records[r->result.main.context.count - 1].data.decision.text, expected));
+}
+
+/* All three errors remain in the raw suffix. Their public outputs survive,
+ * but only the final diagnostic has to fit in the private query state. */
+static int series_prepare(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools,
+                          size_t count, const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
+{
+    fixture_t *f = state;
+    (void)tools; (void)cancel;
+    CHECK(count == 1);
+    *out = (mu_model_output_t){.request_id = request->id};
+    if (f->calls < 4) {
+        f->action = (mu_action_t){1, bytes("sample"), bytes(f->calls ? "first" : "head")};
+        out->decision = (mu_decision_t){MU_DECISION_ACTIONS, &f->action, 1};
+    } else {
+        mu_decision_evidence_t e;
+        CHECK(input->first_record == 4 && input->source_revision == 13);
+        CHECK(mu_decision_query(f->lookup, request, bytes("api/unit"), MU_EVIDENCE_AFTER_INPUT, &e) == MU_OK);
+        CHECK(e.kind == MU_EVIDENCE_ERROR && e.record == 12 && e.value.size == 24576);
+        f->large[0] = 'x';
+        CHECK(e.value.data[0] == '8');
+        out->decision.kind = MU_DECISION_COMPLETE;
+    }
+    ++f->calls;
+    return 0;
+}
+
+static void bounded_errors(void)
+{
+    run_t r;
+    mu_decision_memory_t memory = {.describe = version_fact, .context = &r.main};
+    char diagnostic[24577];
+    memset(diagnostic, 'e', sizeof(diagnostic)-1);
+    diagnostic[sizeof(diagnostic)-1] = 0;
+    setup(&r, MU_MEMORY_DECISION, 5, 0);
+    r.options.trigger_groups = 0; r.options.keep_groups = 3;
+    r.config.host.kernel.max_steps = 9;
+    r.config.decision = r.main.lookup = &memory;
+    r.main.view = VIEW_ERROR_CAPACITY; r.main.large = diagnostic;
+    r.main_model.prepare = series_prepare; r.tools.execute = recheck_execute;
+    run(&r);
+    CHECK(!memory.private_snapshot && !r.result.error && !r.result.main.error);
+    CHECK(r.result.main.finish == MU_COMPLETED && r.main.calls == 5 && r.main.executes == 4);
+    for (size_t i = 6; i <= 12; i += 3) {
+        CHECK(r.records[i].data.observation.status == MU_ACTION_ERROR);
+        CHECK(is(r.records[i].data.observation.output, "exit=1"));
+    }
 }
 
 static void adaptive(void)
@@ -774,7 +999,18 @@ int main(void)
     run_t r;
     size_t budget;
     int first, fault;
-    adaptive(); decision(); inline_budget();
+    adaptive(); decision(); inline_budget(); bounded_errors();
+    recheck(NULL, &r, VIEW_COMPLETE, 1, "PASS", 5);
+    recheck(NULL, &r, VIEW_COMPLETE, 0, "FAIL", 5);
+    recheck(NULL, &r, VIEW_DENIED_LOOKUP, 1, "UNKNOWN", 4);
+    recheck(NULL, &r, VIEW_LOOKUP_EDIT, 1, "UNKNOWN", 6);
+    recheck(NULL, &r, VIEW_DENIED, 1, "UNKNOWN", 3);
+    recheck(NULL, &r, VIEW_ERROR, 1, "UNKNOWN", 4);
+    recheck(NULL, &r, VIEW_KNOWN_ERROR, 0, "FAIL", 4);
+    recheck(NULL, &r, VIEW_STALE_ERROR, 0, "UNKNOWN", 4);
+    recheck(NULL, &r, VIEW_ERROR_REFERENCE, 0, "FAIL", 5);
+    recheck(NULL, &r, VIEW_ERROR_MESSAGE, 0, "UNKNOWN", 4);
+    recheck(NULL, &r, VIEW_ERROR_CAPACITY, 0, NULL, 3);
     rollback(NULL, &r, 512, 7, MU_SESSION_OK);
     rollback(NULL, &r, r.main.progress_bytes-1, 7, MU_SESSION_RESOURCE);
 #ifdef MU_WITH_STORE
@@ -787,6 +1023,10 @@ int main(void)
         CHECK(mkdtemp(dir) && mkdtemp(work));
         CHECK(!mu_store_open(dir, work, 1, &s) && !mu_store_start(s, 0, "task", "sample", &journal, &id));
         rollback(&journal, &r, 512, 9, MU_SESSION_OK);
+        CHECK(r.result.main.archived_records == 12);
+        CHECK(!mu_store_finish(s, &r.result) && !mu_store_close(s));
+        CHECK(!mu_store_open(dir, work, 0, &s) && !mu_store_start(s, id, "task", "sample", &journal, &id));
+        recheck(&journal, &r, VIEW_ERROR_REFERENCE, 0, "FAIL", 5);
         CHECK(r.result.main.archived_records == 12);
         CHECK(!mu_store_finish(s, &r.result) && !mu_store_close(s));
         CHECK(snprintf(path, sizeof(path), "%s/memory.sqlite3", dir) > 0);

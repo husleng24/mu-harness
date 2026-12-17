@@ -53,7 +53,7 @@ mu
 
 ### 退出后继续
 
-在上面的构建命令中加 `-DMU_BUILD_STORE=ON` 并重新构建，需要带 JSON 函数的 SQLite ≥3.37。保存默认关闭。空工作台里用 `/sessions enable` 检查保存范围和期限，再用 `/sessions on` 确认。这个工作区后续提交的公开文本会以明文保存在私有目录。`/sessions off` 停止保存，已有内容仍可浏览。
+在上面的构建命令中加 `-DMU_BUILD_STORE=ON` 并重新构建，需要带 JSON 函数的 SQLite ≥3.37 和 zlib ≥1.2.9。保存默认关闭。空工作台里用 `/sessions enable` 检查保存范围和期限，再用 `/sessions on` 确认。这个工作区后续提交的公开文本会保存在私有目录。新库会按需无损压缩较大的追问，所有内容均未加密。`/sessions off` 停止保存，已有内容仍可浏览。
 
 下次在同一工作区运行 `mu -c` 预览最近会话，或 `mu --resume` 从列表选择。空输入按 Enter 预填接续命令，检查选定的记录、当前模型和本次额度后，用 `/resume send 新指令` 提交。普通输入不会附带这份预览。离线验证、范围选择、删除及未决操作见[会话管理](session-management.md)。
 

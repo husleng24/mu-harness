@@ -1,0 +1,88 @@
+{
+  "no_list": {
+    "before": "Saving is off    /sessions",
+    "peer_off": "Session saving is already off",
+    "enabled_after_off": 1,
+    "status": "Saving is off    /sessions",
+    "outcome": "Saving changed. Review /sessions before submitting again. Draft retained",
+    "markers_saved": 0
+  },
+  "with_list": {
+    "before": "Saving is off    /sessions",
+    "peer_off": "Session saving is already off",
+    "enabled_after_off": 1,
+    "status": "Saving is off    /sessions",
+    "listing": "Saved sessions    Saving is on",
+    "after_list": "Saving is off    /sessions",
+    "outcome": "COMPLETED   Run 1   Verify the result",
+    "markers_saved": 1,
+    "checked_list": "Saved sessions    Saving is off    Selected #1    offline-marker",
+    "enabled_after_refresh_off": 0
+  },
+  "automatic": {
+    "suffix_sizes": {
+      "1": "over budget",
+      "2": "over budget",
+      "3": 91025,
+      "12": 10412,
+      "13": 1451,
+      "14": 670
+    },
+    "selected": "Selected turns 14-14    13 turns omitted except original task    670 / 98304 bytes",
+    "answer": "No selected historical observation",
+    "file_reads": 13
+  },
+  "manual": {
+    "suffix_sizes": {
+      "1": "over budget",
+      "2": "over budget",
+      "3": 91025,
+      "12": 10412,
+      "13": 1451,
+      "14": 670
+    },
+    "selected": "Selected turns 13-14    12 turns omitted except original task    1451 / 98304 bytes",
+    "answer": "{\"path\":\"verdict\",\"offset\":0,\"bytes\":9,\"more\":false,\"content\":\"RECALL_ME\"}",
+    "file_reads": 13
+  },
+  "repeated": {
+    "file_reads": 1,
+    "measurements": [
+      {
+        "resumes": 1,
+        "turns": 2,
+        "latest_user_bytes": 1048,
+        "records_body_bytes": 1353,
+        "handoff_field_bytes": 1008
+      },
+      {
+        "resumes": 5,
+        "turns": 6,
+        "latest_user_bytes": 2235,
+        "records_body_bytes": 8805,
+        "handoff_field_bytes": 8004
+      },
+      {
+        "resumes": 10,
+        "turns": 11,
+        "latest_user_bytes": 3729,
+        "records_body_bytes": 24824,
+        "handoff_field_bytes": 23453
+      },
+      {
+        "resumes": 20,
+        "turns": 21,
+        "latest_user_bytes": 6730,
+        "records_body_bytes": 79356,
+        "handoff_field_bytes": 76845
+      },
+      {
+        "resumes": 40,
+        "turns": 41,
+        "latest_user_bytes": 12730,
+        "records_body_bytes": 278436,
+        "handoff_field_bytes": 273645
+      }
+    ]
+  }
+}

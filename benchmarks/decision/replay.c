@@ -121,11 +121,16 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
          * independently against the public JSON and the source oracle. */
         if (final && m->key) {
             mu_decision_evidence_t e;
+            mu_evidence_time_t when;
             yyjson_mut_val *answer = yyjson_mut_obj(writer.doc);
             char *encoded;
-            CHECK(m->time && (!strcmp(m->time, "now") || !strcmp(m->time, "past")));
-            CHECK(mu_decision_query(m->memory, request, bytes(m->key),
-                    !strcmp(m->time, "now") ? MU_EVIDENCE_CURRENT : MU_EVIDENCE_LATEST, &e) == MU_OK);
+            CHECK(m->time);
+            if (!strcmp(m->time, "now")) when = MU_EVIDENCE_CURRENT;
+#ifdef MU_BENCH_RECHECK
+            else if (!strcmp(m->time, "after")) when = MU_EVIDENCE_AFTER_INPUT;
+#endif
+            else { CHECK(!strcmp(m->time, "past")); when = MU_EVIDENCE_LATEST; }
+            CHECK(mu_decision_query(m->memory, request, bytes(m->key), when, &e) == MU_OK);
             CHECK(answer && e.source_revision == input->source_revision);
             if (e.kind == MU_EVIDENCE_RESULT) {
                 if (e.value.size) CHECK(yyjson_mut_obj_add_strn(writer.doc, answer, "value",
@@ -134,6 +139,11 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
             } else if (e.kind == MU_EVIDENCE_CHANGED) {
                 CHECK(!e.value.size && e.record && yyjson_mut_obj_add_uint(writer.doc, answer,
                                                                            "changed_input", e.record));
+#ifdef MU_BENCH_RECHECK
+            } else if (e.kind == MU_EVIDENCE_UNCHECKED) {
+                CHECK(!e.value.size && e.record && yyjson_mut_obj_add_uint(writer.doc, answer,
+                                                                           "unchecked_input", e.record));
+#endif
             } else CHECK(e.kind == MU_EVIDENCE_UNKNOWN && !e.record && !e.value.size);
             encoded = yyjson_mut_val_write_opts(answer, 0, &writer.allocator, NULL, NULL);
             CHECK(encoded && (m->selection = strdup(encoded)) != NULL);

@@ -97,7 +97,7 @@ static void two_turns(void)
     h = open_history(0);
     CHECK(!mu_history_get(h, 0, &info));
     CHECK(info.ref.session == 1 && info.turns == 2 && info.records == 8 && info.completed);
-    CHECK(!mu_history_read(h, info.ref, 0, info.records, inspect, &log));
+    CHECK(!mu_history_read(h, info.ref, 0, info.records, MU_HISTORY_FULL, inspect, &log));
     CHECK(log.count == 8 && log.users == 2 && log.decisions == 2 && log.steering == 1);
     CHECK(f.tool_stats.executed == 1 && f.model_stats.prepared == 3);
     CHECK(!mu_history_close(h));
@@ -208,10 +208,10 @@ static void collection_identity(void)
     CHECK(!mu_store_open(directory, workspace, 1, &legacy) && !mu_store_close(legacy));
     CHECK(snprintf(path, sizeof(path), "%s/sessions.sqlite3", directory) > 0);
     CHECK(sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE, NULL) == SQLITE_OK);
-    CHECK(sqlite3_exec(db, "PRAGMA user_version=2", NULL, NULL, NULL) == SQLITE_OK);
+    CHECK(sqlite3_exec(db, "PRAGMA user_version=3", NULL, NULL, NULL) == SQLITE_OK);
     CHECK(mu_history_open(&scope, NULL, &other) && !other);
     CHECK(!mu_store_open(directory, workspace, 0, &legacy) && !mu_store_close(legacy));
-    CHECK(sqlite3_exec(db, "PRAGMA user_version=1;UPDATE history SET enabled=4294967297",
+    CHECK(sqlite3_exec(db, "PRAGMA user_version=2;UPDATE history SET enabled=4294967297",
         NULL, NULL, NULL) == SQLITE_OK);
     CHECK(mu_history_open(&scope, NULL, &other) && !other);
     CHECK(sqlite3_exec(db, "UPDATE history SET enabled=1,identity=hex(randomblob(16))",
@@ -225,18 +225,39 @@ static void collection_identity(void)
     CHECK(snprintf(path, sizeof(path), "%s/memory.sqlite3", directory) > 0 && !unlink(path));
 }
 
+static int reject_record(void *context, const char *line)
+{
+    size_t *visited = context;
+    CHECK(*line);
+    ++*visited;
+    return 1;
+}
+
 static void selection(void)
 {
     mu_history_t *a = open_history(0), *b = open_history(0);
     mu_history_info_t first, latest;
+    log_check_t log = {.answer = "8"};
     mu_history_ref_t preview;
     mu_history_item_t items[2];
     mu_turn_journal_t journal;
     mu_history_t *unexpected = NULL;
     mu_history_scope_t other = scope;
-    size_t count;
+    size_t count, turn, visited = 0;
     int more;
     CHECK(!mu_history_get(a, 0, &first) && first.ref.session == 1);
+    CHECK(mu_history_read(a, first.ref, 0, first.records, MU_HISTORY_FULL, reject_record, &visited) == mu_history_sink_error);
+    CHECK(visited == 1);
+#ifdef MU_TEST_CLOSE_FAULT
+    {
+        const char *error;
+        close_fault = 1;
+        error = mu_history_read(a, first.ref, 0, first.records, MU_HISTORY_FULL, reject_record, &visited);
+        close_fault = 0;
+        CHECK(visited == 2 && error && error != mu_history_sink_error);
+    }
+#endif
+    CHECK(!mu_history_last_observation(a, first.ref, &turn) && turn == 1);
     CHECK(!mu_history_deletion_ref(a, first.ref.session, &preview));
     CHECK(mu_history_deletion_ref(a, first.ref.session + 1, &preview));
     CHECK(preview.session == first.ref.session && preview.revision == first.ref.revision &&
@@ -253,6 +274,11 @@ static void selection(void)
     CHECK(!more && count == 1 && items[0].info.ref.session == 1);
     CHECK(!run_one(b, &first.ref, 0, 1));
     CHECK(!mu_history_get(b, 0, &latest) && latest.ref.session == 1 && latest.turns == 3);
+    /* Session 2 used a physical run ID between turns 2 and 3 of session 1. */
+    CHECK(!mu_history_read(a, latest.ref, 0, latest.records, MU_HISTORY_FULL, inspect, &log));
+    CHECK(log.users == 3 && log.count == 13);
+    CHECK(mu_history_last_observation(a, first.ref, &turn) && turn == 1);
+    CHECK(!mu_history_last_observation(a, latest.ref, &turn) && turn == 3);
     CHECK(mu_history_bind(a, &first.ref, "fake", "test", reader, &journal));
     CHECK(mu_history_delete(a, first.ref));
     CHECK(!mu_history_set_enabled(a, 0) && !mu_history_enabled(a));
@@ -327,6 +353,7 @@ static void crashes(void)
     CHECK(effect_fd >= 0 && !unlink(path));
     for (point = 1; point <= 8; ++point) {
         int status;
+        size_t turn;
         mu_history_t *h;
         mu_history_info_t info, saved;
         mu_history_pending_t pending, wrong;
@@ -339,6 +366,7 @@ static void crashes(void)
         CHECK(!mu_history_get(h, 0, &info));
         CHECK(info.turns == 1 && info.completed == (point == 8) && info.stopped == (point == 8));
         CHECK(info.records == (point < 6 ? 3u : point == 6 ? 4u : 5u));
+        CHECK(!mu_history_last_observation(h, info.ref, &turn) && turn == (point >= 6 ? 1u : 0u));
         CHECK(!mu_history_pending(h, &pending));
         if (point >= 2 && point <= 5) {
             CHECK(pending.ref.session == info.ref.session && pending.turn == 1 && pending.request == 2);
@@ -359,8 +387,9 @@ static void crashes(void)
                 size_t count;
                 int more;
                 expire_latest();
+                CHECK(mu_history_last_observation(h, saved.ref, &turn) && turn == 0);
                 CHECK(mu_history_get(h, 0, &saved) && mu_history_get(h, info.ref.session, &saved));
-                CHECK(mu_history_read(h, pending.ref, 0, 1, inspect, &log) && !log.count);
+                CHECK(mu_history_read(h, pending.ref, 0, 1, MU_HISTORY_FULL, inspect, &log) && !log.count);
                 CHECK(!mu_history_list(h, 0, items, 1, &count, &more));
                 CHECK(count == 1 && more && items[0].expired && !items[0].title[0] && !items[0].info.model[0]);
                 CHECK(!mu_history_deletion_ref(h, info.ref.session, &ref) && mu_history_delete(h, ref));
@@ -422,12 +451,128 @@ static void disk_errors(void)
     CHECK(!close(effect_fd));
 }
 
+static int compare_user(void *context, const char *line)
+{
+    const mu_bytes_t *expected = context;
+    mu_json_t json = {0};
+    yyjson_val *body;
+    CHECK(mu_json_read(&json, line, strlen(line), 1024 * 1024));
+    body = yyjson_obj_get(yyjson_doc_get_root(json.doc), "body");
+    CHECK(mu_json_string(body) && yyjson_get_len(body) == expected->size);
+    CHECK(!memcmp(mu_json_string(body), expected->data, expected->size));
+    mu_json_close(&json);
+    return 0;
+}
+
+static mu_bytes_t user_payload(unsigned char *data, size_t size)
+{
+    const char prefix[] = "{\"task\":\"keep\\n\\u03bc\\\"\\\\\",\"workspace_rules\":\"prior\","
+                          "\"handoff\":[{\"task\":\"hidden\",\"data\":\"";
+    const char suffix[] = "\"}]}";
+    CHECK(size >= sizeof(prefix) + sizeof(suffix));
+    memset(data, 'x', size);
+    memcpy(data, prefix, sizeof(prefix) - 1);
+    memcpy(data + size - (sizeof(suffix) - 1), suffix, sizeof(suffix) - 1);
+    return (mu_bytes_t){data, size};
+}
+
+static void unreadable(mu_history_t *history, mu_history_ref_t ref, size_t index, mu_history_view_t view)
+{
+    size_t visited = 0;
+    const char *error = mu_history_read(history, ref, index, 1, view, reject_record, &visited);
+    CHECK(error && error != mu_history_sink_error && !visited);
+}
+
+/* Exercise the actual USER transaction, then reopen and verify the public
+ * bytes independently of the stored representation. */
+static void large_users(const char *path)
+{
+    static const size_t sizes[] = {4096, 4095, 4096, 262144};
+    static const unsigned char prompt[] = "keep\n\xce\xbc\"\\";
+    static const unsigned char note[] = "{\"task\":\"revise\",\"steering\":true,\"user_shell\":\"private\"}";
+    mu_bytes_t task = {prompt, sizeof(prompt) - 1};
+    mu_bytes_t steering = {note, sizeof(note) - 1}, update = {(const unsigned char *)"revise", 6};
+    unsigned char *data = malloc(262144);
+    mu_history_t *h = open_history(1);
+    mu_turn_journal_t journal;
+    mu_history_info_t info;
+    mu_record_t user = {.kind = MU_RECORD_USER};
+    mu_journal_entry_t entry = {.phase = MU_JOURNAL_PUBLISHED, .records = {&user, 1}};
+    mu_host_result_t stopped = {.has_finish = 1, .finish = MU_CANCELLED};
+    size_t i;
+    sqlite3 *db;
+    sqlite3_stmt *q;
+    CHECK(data);
+    CHECK(!mu_history_bind(h, NULL, "fake", "test", NULL, &journal));
+    for (i = 0; i < 4; ++i) {
+        user.run_id = i + 1;
+        entry.first = i;
+        user.data.user = user_payload(data, sizes[i]);
+        CHECK(!journal.write(journal.context, i + 1, &entry));
+        if (i == 3) {
+            user.kind = MU_RECORD_STEERING;
+            user.request_id = 1;
+            user.data.user = steering;
+            ++entry.first;
+            CHECK(!journal.write(journal.context, i + 1, &entry));
+        }
+        CHECK(!mu_history_finish(h, &stopped));
+    }
+    CHECK(!mu_history_close(h));
+    CHECK(sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE, NULL) == SQLITE_OK);
+    CHECK(sqlite3_prepare_v2(db, "SELECT body FROM records ORDER BY idx", -1, &q, NULL) == SQLITE_OK);
+    for (i = 0; i < 4; ++i) {
+        CHECK(sqlite3_step(q) == SQLITE_ROW);
+        CHECK(sqlite3_column_type(q, 0) == (i < 2 ? SQLITE_TEXT : SQLITE_BLOB));
+        if (i >= 2) CHECK((size_t)sqlite3_column_bytes(q, 0) < sizes[i]);
+    }
+    CHECK(sqlite3_step(q) == SQLITE_ROW && sqlite3_column_type(q, 0) == SQLITE_TEXT);
+    CHECK(sqlite3_step(q) == SQLITE_DONE && sqlite3_finalize(q) == SQLITE_OK);
+    h = open_history(0);
+    CHECK(!mu_history_get(h, 0, &info) && info.records == 5);
+    for (i = 0; i < 4; ++i) {
+        mu_bytes_t expected = user_payload(data, sizes[i]);
+        CHECK(!mu_history_read(h, info.ref, i, 1, MU_HISTORY_FULL, compare_user, &expected));
+        CHECK(!mu_history_read(h, info.ref, i, 1, MU_HISTORY_TASK_TEXT, compare_user, &task));
+    }
+    CHECK(!mu_history_read(h, info.ref, 4, 1, MU_HISTORY_FULL, compare_user, &steering));
+    CHECK(!mu_history_read(h, info.ref, 4, 1, MU_HISTORY_TASK_TEXT, compare_user, &update));
+    unreadable(h, info.ref, 1, (mu_history_view_t)2);
+    CHECK(sqlite3_exec(db, "UPDATE records SET body='{\"task\":\"one\",\"task\":\"two\"}' WHERE idx=1;"
+                           "UPDATE records SET body='{\"task\":\"before\\u0000after\"}' WHERE idx=4",
+                       NULL, NULL, NULL) == SQLITE_OK);
+    unreadable(h, info.ref, 1, MU_HISTORY_TASK_TEXT);
+    unreadable(h, info.ref, 4, MU_HISTORY_TASK_TEXT);
+    CHECK(sqlite3_exec(db, "UPDATE records SET body=CAST(body||x'00' AS BLOB) WHERE idx=2;"
+                           "UPDATE records SET body=substr(body,1,length(body)-1) WHERE idx=3",
+                       NULL, NULL, NULL) == SQLITE_OK);
+    for (i = 2; i < 4; ++i) {
+        unreadable(h, info.ref, i, MU_HISTORY_FULL);
+        unreadable(h, info.ref, i, MU_HISTORY_TASK_TEXT);
+    }
+    /* SQLite accepts arbitrary bytes cast to TEXT. The storage class must
+     * not bypass the validation applied to a decompressed body. */
+    CHECK(sqlite3_exec(db, "UPDATE records SET body=CAST(x'610062' AS TEXT) WHERE idx=1;"
+                           "UPDATE records SET body=CAST(x'ff' AS TEXT) WHERE idx=2;"
+                           "UPDATE records SET body=printf('%262145s','x') WHERE idx=3",
+                       NULL, NULL, NULL) == SQLITE_OK);
+    for (i = 1; i < 4; ++i) {
+        unreadable(h, info.ref, i, MU_HISTORY_FULL);
+        unreadable(h, info.ref, i, MU_HISTORY_TASK_TEXT);
+    }
+    CHECK(sqlite3_close(db) == SQLITE_OK && !mu_history_close(h));
+    free(data);
+}
+
 int main(void)
 {
     struct stat st;
     char path[256];
     CHECK(mkdtemp(directory) && mkdtemp(workspace) && !stat(workspace, &st));
     scope = (mu_history_scope_t){directory, workspace, {(uintmax_t)st.st_dev, st.st_ino}};
+    CHECK(snprintf(path, sizeof(path), "%s/sessions.sqlite3", directory) > 0);
+    large_users(path);
+    CHECK(!unlink(path));
     two_turns();
     collection_identity();
     selection();
@@ -435,7 +580,6 @@ int main(void)
     mismatched_associations();
     crashes();
     disk_errors();
-    CHECK(snprintf(path, sizeof(path), "%s/sessions.sqlite3", directory) > 0);
     CHECK(!unlink(path) && !rmdir(directory) && !rmdir(workspace));
     puts("history: durable turns, repeated IDs and steering passed");
     return 0;

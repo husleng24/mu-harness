@@ -76,7 +76,7 @@ workspace=$(mktemp -d)
 
 ### 继续之前的会话
 
-在上面的 TUI 构建命令中加上 `-DMU_BUILD_STORE=ON` 并重新构建，需要支持 JSON 的 SQLite 3.37 或以上版本。保存默认关闭。在空工作台输入 `/sessions enable`，核对私有目录、明文内容和保留期限，再用 `/sessions on` 为当前工作区启用。
+在上面的 TUI 构建命令中加上 `-DMU_BUILD_STORE=ON` 并重新构建。Store 需要支持 JSON 的 SQLite 3.37 及以上版本和 zlib 1.2.9 及以上版本的开发文件（Debian 和 Ubuntu 上为 `libsqlite3-dev zlib1g-dev`）。保存默认关闭。在空工作台输入 `/sessions enable`，核对私有目录、内容和保留期限，再用 `/sessions on` 为当前工作区启用。新建会话库在能节省空间时会无损压缩较大的追问，所有保存内容仍未加密。
 
 下次用 `mu -c` 预览最近的会话，或用 `mu --resume` 打开列表。离线演示使用 `./build-demo/mu --demo -C "$workspace" -c`。只有 `/resume send 新指令` 会带上选定的历史，接续时不会重放旧工具。范围选择、删除和中断核对见[会话管理](docs/session-management.md)。
 

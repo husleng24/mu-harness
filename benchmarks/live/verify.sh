@@ -28,6 +28,7 @@ report --study reading 49297257654.jsonl
 report --study parity --inventory 49455086940.jsonl
 report --study parity 49455086940.jsonl 49476191060.jsonl
 report --study compressor 49513801962.jsonl
+report --study reminder 49769986022.jsonl
 # Keep the verifier's three booleans separate from the runner's original events.
 python3 -B - "$src/evidence/49513801962-checks.jsonl" <<'PY'
 import json, sys
