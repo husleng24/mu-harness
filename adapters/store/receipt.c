@@ -71,21 +71,15 @@ int mu_store_receipt(mu_store_t *s, mu_receipt_t *r)
     return sqlite3_finalize(q) != SQLITE_OK || !ok || !mu_db_receipt_load(s, 1, r);
 }
 
-int mu_store_fund(mu_store_t *s, size_t parent, size_t extra, mu_receipt_t *r)
-{
-    if (!s || !*s->scope || s->multi || s->active || s->failed || s->run || s->receipt || !r ||
-        (parent && !mu_db_receipt_load(s, 1, r)) || r->live || !mu_budget_add(&r->budget, extra)) return 1;
-    s->receipt = r;
-    return 0;
-}
-
 static int save(mu_store_t *s, size_t task, mu_receipt_t *r, int snapshot)
 {
     static const char insert[] = "INSERT INTO task_state VALUES(?,?,?,?,?,?,?,?,?,?10,?11) ON CONFLICT(task) DO UPDATE SET "
         "granted=excluded.granted,charged=excluded.charged,held=excluded.held,http=excluded.http,"
-        "live=excluded.live,uncertain=excluded.uncertain,gap=excluded.gap,snapshot=excluded.snapshot,resources=excluded.resources,planning=excluded.planning";
+        "live=excluded.live,uncertain=excluded.uncertain,gap=excluded.gap,snapshot=excluded.snapshot,"
+        "resources=excluded.resources,planning=excluded.planning "
+        "WHERE ?12 AND granted<=?2 AND charged<=?3 AND http<=?5";
     static const char update[] = "UPDATE task_state SET granted=?2,charged=?3,held=?4,http=?5,live=?6,"
-        "uncertain=?7,resources=?10,planning=?11 WHERE task=?1";
+        "uncertain=?7,resources=?10,planning=?11 WHERE task=?1 AND granted<=?2 AND charged<=?3 AND http<=?5";
     unsigned char *data = NULL;
     size_t size = 0, live = r->live;
     const char *resources = r->resources;
@@ -115,7 +109,7 @@ static int save(mu_store_t *s, size_t task, mu_receipt_t *r, int snapshot)
         number(q, 6, live) && number(q, 7, (size_t)!!r->uncertain) &&
         number(q, 11, r->planning) &&
         sqlite3_bind_text(q, 10, resources, -1, SQLITE_STATIC) == SQLITE_OK &&
-        (!snapshot || (size <= MU_RECEIPT_CAP && number(q, 8, !size) &&
+        (!snapshot || (size <= MU_RECEIPT_CAP && number(q, 8, !size) && number(q, 12, !!r->known) &&
             (!size || (data && sqlite3_bind_blob(q, 9, data, (int)size, SQLITE_STATIC) == SQLITE_OK)))), 1);
     if (ok) {
         r->known = 1;
@@ -144,7 +138,16 @@ int mu_db_review_jobs(mu_store_t *s, size_t task)
 int mu_db_receipt_write(mu_store_t *s, size_t task, const mu_journal_entry_t *e)
 {
     mu_receipt_t *r = s->receipt;
-    if (!r) return 1;
+    if (!r) {
+        sqlite3_stmt *q;
+        int ok;
+        /* A collection may contain both kinds of tasks. Check the selected
+         * root at the turn boundary while holding the writer lock. */
+        if (e || !s->receipts) return 1;
+        q = prepare(s, "SELECT 1 FROM task_state WHERE task=?");
+        ok = q && number(q, 1, task) && sqlite3_step(q) == SQLITE_DONE;
+        return sqlite3_finalize(q) == SQLITE_OK && ok;
+    }
     if (e && e->phase == MU_JOURNAL_ATTEMPT) {
         if (e->request->kind == MU_MODEL_REQUEST) {
             if (!r->budget.granted) return 1;

@@ -90,8 +90,10 @@ const char *mu_history_check(mu_history_t *history, mu_history_ref_t ref);
  * workspace, revision and expiry under one lock. Never starts a writer.
  * A missing legacy receipt has known=0. Discard output on failure. */
 const char *mu_history_receipt(mu_history_t *history, mu_history_ref_t ref, mu_receipt_t *out);
-/** After bind, before first USER, attach an optional task receipt. It
- * remains borrowed until detached with NULL, next bind, or close. */
+/** After bind, before first USER, attach a task receipt. Optional only
+ * while there is no stored receipt. For an existing task load its state
+ * with mu_history_receipt at the bound revision before adding any grant.
+ * Remains borrowed until detached with NULL between turns, next bind, or close. */
 void mu_history_track(mu_history_t *history, mu_receipt_t *receipt);
 /** Commit an idle local check to the bound session and advance its revision.
  * Requires a selected receipt and an idle, current, unexpired cursor. */

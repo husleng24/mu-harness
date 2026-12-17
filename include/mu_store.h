@@ -40,6 +40,9 @@ int mu_store_open_checked(const char *directory, const char *workspace, const mu
                           int create, mu_store_t **store);
 
 /** @brief Start a new run, never resume an old instance. One start per owner.
+ * A lineage carrying application task state requires its owner to bind
+ * the previous state and grant with mu_store_fund before starting. A plain
+ * journal writer can continue only a lineage with no such state.
  * @param[in,out] store Locked workspace owner; retain through journal use.
  * @param[in] parent Zero for a new lineage or the latest explicitly selected run.
  * @param[in] goal Current task description before adding any historical data.

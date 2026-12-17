@@ -339,6 +339,15 @@ static int latest(mu_store_t *s, size_t id)
     return id <= INT64_MAX && equals(s, "SELECT coalesce(max(id),0) FROM runs", (sqlite3_int64)id);
 }
 
+int mu_store_fund(mu_store_t *s, size_t parent, size_t extra, mu_receipt_t *r)
+{
+    if (!s || !*s->scope || s->multi || s->active || s->failed || s->run || s->receipt || !r ||
+        !latest(s, parent) || (parent && !mu_db_receipt_load(s, 1, r)) || r->live ||
+        !mu_budget_add(&r->budget, extra)) return 1;
+    s->receipt = r;
+    return 0;
+}
+
 /* The 16-page reserve covers small updates to the head, terminal outcome,
  * and reconciliation flags. The estimate includes index splits and another
  * copy of the payload. Actual filesystem space can still fail independently. */

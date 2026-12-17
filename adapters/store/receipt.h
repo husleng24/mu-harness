@@ -7,10 +7,12 @@
  * @brief Optional application extension to the single-task journal. The
  * receipt and its callbacks are borrowed until the journal is closed.
  */
-/** Load a task's prior counters/evidence under the existing lock. A run with
- * parent zero starts empty. extra is an explicit grant for this invocation.
- * Call before mu_store_start. No write until the start transaction. Returns
- * zero on success. Discard the receipt and its owner on failure. */
+/** Load a task's prior counters/evidence under the existing lock. Use a
+ * zero-initialized receipt with optional snapshot callbacks. parent must
+ * be the latest run, or zero only for an empty lineage. extra is a nonzero
+ * explicit grant for this invocation. Call before mu_store_start with the
+ * same parent. No write until the start transaction. Returns zero on success.
+ * Discard the receipt and its owner on failure. */
 int mu_store_fund(mu_store_t *store, size_t parent, size_t extra, mu_receipt_t *receipt);
 /** Inspect a nonempty CLI lineage without funding or writing it. Caller
  * holds a checked workspace lock. No retained pointers. Returns zero on
