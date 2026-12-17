@@ -46,6 +46,10 @@ mu_host_authorization_t mu_cli_authorize(void *context, const mu_request_t *requ
     case MU_LOCAL_PROCESS:
         heading = "\nProposed run_process (NOT a sandbox; commands may access outside the workspace):\n";
         break;
+    case MU_LOCAL_START: heading = "\nProposed start_process (background, no sandbox, PTY may echo):\n"; break;
+    case MU_LOCAL_INPUT: heading = "\nProposed send_job_input (may execute commands; never include secrets):\n"; break;
+    case MU_LOCAL_LOG: heading = "\nProposed read_job (send captured output including possible PTY echo):\n"; break;
+    case MU_LOCAL_STOP: heading = "\nProposed stop_job (terminate process group):\n"; break;
     default: return MU_HOST_AUTH_DENY;
     }
     if (policy->input == NULL || policy->output == NULL || policy->timeout_ms == 0 || policy->timeout_ms > 3600000)

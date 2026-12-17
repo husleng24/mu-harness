@@ -1,4 +1,5 @@
 #include "conversation.h"
+#include "tools/jobs.h"
 #include <stdlib.h>
 
 struct mu_conversation {
@@ -106,6 +107,12 @@ mu_conversation_result_t mu_conversation_run(mu_conversation_t *s, mu_turn_input
     }
     if (rc != MU_OK) {
         s->failed = 1; *error = "Session Host API failed"; return MU_CONVERSATION_ERROR;
+    }
+    if (s->options.scope.jobs) {
+        mu_jobs_t *jobs = s->options.scope.jobs;
+        if ((!mu_conversation_ready(s) && mu_jobs_stop_all(jobs)) || mu_jobs_record(jobs, s->options.receipt)) {
+            s->failed = 1; *error = "Cannot confirm job cleanup or status";
+        }
     }
 #ifdef MU_WITH_STORE
     if (s->history) {

@@ -271,7 +271,8 @@ static void hunk(mu_text_t *out, image_t a, image_t b)
     lines(out, a, first, a.size - suffix, '-');
     lines(out, b, first, b.size - suffix, '+');
 }
-const char *mu_changes_report(mu_changes_t *s, const char *path, int detail, char *text, size_t capacity)
+const char *mu_changes_report(mu_changes_t *s, const char *path, int detail, char *text, size_t capacity,
+                              int *updated)
 {
     static const char *const names[] = {"UNKNOWN", "UNCHECKED", "FAIL", "PASS"};
     mu_text_t out = {text, 0, capacity, 0};
@@ -299,7 +300,9 @@ const char *mu_changes_report(mu_changes_t *s, const char *path, int detail, cha
     }
     for (i = 0; i < s->checks; ++i) {
         check_t *check = &s->tests[i];
+        int uncertain = check->uncertain;
         mu_check_t current = applicable(s, check, buffer);
+        if (updated && check->uncertain != uncertain) *updated = 1;
         mu_text_add(&out, "check snapshot=%s history=%s actual=", names[current], names[check->result]);
         mu_text_quote(&out, check->actual->path);
         mu_text_add(&out, " reference="); mu_text_quote(&out, check->reference->path);
@@ -313,7 +316,10 @@ const char *mu_changes_report(mu_changes_t *s, const char *path, int detail, cha
         if (path && strcmp(path, f->path)) continue;
         error = read_image(s, f->path, buffer, &now);
         equal = !error && same(f->base, now);
-        if (!error && !same(latest(f), now)) f->drift = 1;
+        if (!error && !f->drift && !same(latest(f), now)) {
+            f->drift = 1;
+            if (updated) *updated = 1;
+        }
         mu_text_quote(&out, f->path);
         mu_text_add(&out, " net=%s baseline=%s replacements=%zu drift=%s",
             error ? "unknown" : equal ? "unchanged" : !now.data ? "deleted" : !f->base.data ? "created" : "modified",

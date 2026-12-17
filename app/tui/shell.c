@@ -1,4 +1,5 @@
 #include "shell.h"
+#include "jobs.h"
 #include "decimal.h"
 #include <string.h>
 
@@ -19,6 +20,7 @@ const char *mu_tui_shell_offer(mu_tui_shell_t *s, const mu_tui_setup_t *setup, c
     }
     if (s->count == MU_TUI_SHELL_COUNT) return "Shell history full; /shell clear before executing";
     s->items[s->count].local = prefix == 2;
+    s->background = 0;
     strcpy(s->items[s->count].line, line);
     s->reviewing = 1; s->visible = s->count + 1;
     return NULL;
@@ -27,11 +29,14 @@ const char *mu_tui_shell_answer(mu_tui_shell_t *s, const mu_tui_setup_t *setup, 
 {
     const char *error;
     const mu_tui_shell_item_t *item;
+    int background = s->background;
     if (!s->reviewing) return "No shell command awaiting review";
+    s->background = 0;
     s->reviewing = 0; s->visible = 0;
     if (!allow) return "Shell declined; draft retained";
-    if (!mu_tui_workspace_current(setup)) return "Shell workspace changed or inaccessible";
+    if (!setup->options.scope.exec || !mu_tui_workspace_current(setup)) return "Shell workspace changed or inaccessible";
     item = &s->items[s->count];
+    if (background) return mu_tui_job_start(setup, item->line + 2, background == 2);
     s->worker = mu_tui_worker_start_shell(setup, item->line + (item->local ? 2 : 1), &error);
     if (s->worker) s->visible = s->count + 1;
     return error;

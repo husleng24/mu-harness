@@ -16,4 +16,8 @@ int mu_store_fund(mu_store_t *store, size_t parent, size_t extra, mu_receipt_t *
  * holds a checked workspace lock. No retained pointers. Returns zero on
  * success, including legacy journals with no receipt (known=0). */
 int mu_store_receipt(mu_store_t *store, mu_receipt_t *receipt);
+/** Record operator reconciliation of orphaned resources on a management
+ * connection only. Requires the current latest run, never signals a PID or
+ * certifies a successful exit. Returns zero only after a successful write. */
+int mu_store_review_jobs(mu_store_t *store, size_t latest);
 #endif

@@ -91,7 +91,8 @@ static mu_posix_result_t usage(void)
 #endif
 #ifdef MU_WITH_STORE
                "  mu memory inspect|export DIR\n  mu memory artifact DIR RUN RECORD\n"
-               "  mu memory review DIR RUN REQUEST --reconciled\n  mu memory delete DIR LATEST_RUN --confirm\n"
+               "  mu memory review DIR RUN REQUEST --reconciled\n  mu memory resources DIR LATEST_RUN --reconciled\n"
+               "  mu memory delete DIR LATEST_RUN --confirm\n"
                "  mu memory enable|keys DIR WORKSPACE\n  mu memory find DIR WORKSPACE VERSION TEXT\n"
                "  mu memory remember DIR WORKSPACE KEY VERSION EXPECTED UNTIL (-- TEXT | --observation RUN RECORD)\n"
                "  mu memory forget DIR WORKSPACE KEY EXPECTED --confirm\n"
@@ -108,9 +109,9 @@ static mu_posix_result_t usage(void)
 #ifdef MU_WITH_TUI
                "  mu [tui] [--demo] [-C DIRECTORY | --workspace DIRECTORY] [--provider NAME] [--model ID]\n"
 #ifdef MU_WITH_STORE
-               "           [-c | --continue | --resume [ID]]\n"
+               "           [-c | --continue | --resume [ID]] [--save-snapshots]\n"
 #endif
-               "           [--allow-read] [--allow-search] [--allow-write] [--allow-exec] [--command-timeout-ms N]\n"
+               "           [--allow-read] [--allow-search] [--allow-write] [--allow-exec [--jobs]] [--command-timeout-ms N]\n"
                "           [--requests N] [--steps N] [--max-tokens N] [--reasoning-effort LEVEL] [-- DRAFT]\n"
                "With a foreground TTY, mu opens the workbench in the current directory. Non-TTY never implies model execution.\n"
 #ifdef MU_WITH_STORE

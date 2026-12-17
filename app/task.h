@@ -28,6 +28,7 @@ typedef struct {
     int allow_read; /**< Frontend read/rule-send consent; not persisted in settings. */
     int capture; /**< Request an owned one-shot change report; conversations supply their own. */
     int snapshots; /**< Explicit local file snapshot storage consent for this invocation. */
+    int jobs; /**< Enable task process tools, with exec consent and per-operation approval. */
     mu_receipt_t *receipt; /**< Borrowed root task state, serialized through the active Run. */
     void *meter; /**< Provider instance for measuring HTTP calls after a turn. */
     size_t (*attempts)(void *meter); /**< Optional, cumulative count on this instance only. */
@@ -127,6 +128,8 @@ mu_context_result_t mu_task_open_turn(const mu_task_options_t *options, mu_turn_
 mu_task_context_t *mu_task_context(mu_task_t *task);
 /** Borrow the optional one-shot change report until successful task close. */
 mu_changes_t *mu_task_changes(mu_task_t *task);
+/** Borrow the optional CLI-owned process service until task close. */
+mu_jobs_t *mu_task_jobs(mu_task_t *task);
 /** Run once with the single-task Memory coordinator and the Host policy used
  * at open (a journal may be attached before dispatch). Model configuration must
  * outlive cleanup. The task owns retained main model/tool cleanup; the caller

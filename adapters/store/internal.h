@@ -18,6 +18,7 @@ struct mu_store {
     int multi, quota, pack_users;
     int receipts;
     mu_receipt_t *receipt;
+    size_t task;
 };
 
 static inline int execute(mu_store_t *s, const char *sql)
@@ -57,6 +58,8 @@ int mu_db_payload(sqlite3_stmt *q, int n, mu_bytes_t span);
 int mu_db_commit(mu_store_t *s, int ok);
 int mu_db_receipt_load(mu_store_t *s, size_t task, mu_receipt_t *out);
 int mu_db_receipt_write(mu_store_t *s, size_t task, const mu_journal_entry_t *entry);
+int mu_db_active_jobs(mu_store_t *s, size_t own, size_t *task);
+int mu_db_review_jobs(mu_store_t *s, size_t task);
 int mu_notes_valid(mu_store_t *s);
 int mu_notes_revoke_sources(mu_store_t *s);
 #endif

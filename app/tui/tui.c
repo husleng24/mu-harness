@@ -12,6 +12,7 @@
 #include "queue.h"
 #include "handoff.h"
 #include "continue.h"
+#include "jobs.h"
 #include "tools/changes.h"
 #include "paths.h"
 #include "shared/posix_output.h"
@@ -54,6 +55,7 @@ static const mu_tui_choice_t commands[] = {
     {"/resume ", "Preview saved turns before continuing"},
 #endif
     {"/diff", "Review changes since first write or /track"},
+    {"/jobs", "Inspect task jobs and incremental process logs"},
     {"/continue", "Preview a new instance of this in-memory task"},
     {"/review", "Reconcile a local unconfirmed effect"},
     {"/git", "Review a local Git status command for /diff"},
@@ -112,6 +114,7 @@ typedef struct {
     mu_tui_shell_t shell;
     mu_tui_channel_t channel;
     mu_changes_t *changes;
+    mu_jobs_t *jobs;
     mu_receipt_t receipt;
     mu_tui_continue_t continuation;
     int review;
@@ -136,6 +139,31 @@ static int close_session(ui_t *ui)
     return 0;
 }
 
+/* Idle collection is separate from a model instance. Keep logs across a
+ * volatile continuation, but retire all handles before replacing the task. */
+static const char *sync_jobs(ui_t *ui, int force)
+{
+    size_t previous = ui->receipt.live;
+    if (mu_jobs_record(ui->jobs, &ui->receipt)) return "Cannot collect job status";
+#ifdef MU_WITH_STORE
+    if ((force || ui->receipt.live != previous) && mu_conversation_recording(ui->session) && ui->sessions.saved) {
+        const char *error = mu_history_save(ui->sessions.store);
+        return error ? error : mu_tui_sessions_status(&ui->sessions, 1);
+    }
+#else
+    (void)previous; (void)force;
+#endif
+    return NULL;
+}
+static int close_task(ui_t *ui)
+{
+    if (mu_jobs_stop_all(ui->jobs)) return 1;
+    if (ui->jobs && sync_jobs(ui, 0)) return 1;
+    if (close_session(ui) || mu_jobs_close(ui->jobs)) return 1;
+    ui->jobs = ui->setup.options.scope.jobs = NULL;
+    return 0;
+}
+
 static void reset_report(ui_t *ui)
 {
     mu_changes_close(ui->changes);
@@ -148,6 +176,11 @@ static void reset_report(ui_t *ui)
 static const char *bind_report(ui_t *ui)
 {
     if (!ui->setup.options.allow_read) return "Workspace read consent required";
+    if (ui->setup.options.jobs && ui->setup.options.scope.exec && !ui->jobs) {
+        ui->jobs = mu_jobs_open(ui->setup.workspace, &ui->setup.identity, ui->setup.options.command_timeout_ms);
+        if (!ui->jobs) return "Cannot initialize job service";
+    }
+    ui->setup.options.scope.jobs = ui->setup.options.scope.exec ? ui->jobs : NULL;
     if (!ui->changes) ui->changes = mu_changes_open(ui->setup.workspace, &ui->setup.identity);
     ui->setup.options.scope.changes = ui->changes;
     ui->setup.options.receipt = &ui->receipt;
@@ -161,24 +194,27 @@ static size_t attempts_used(void *meter)
     return channel->report(channel->provider).attempts;
 }
 #endif
-static const char *inspect_task(ui_t *ui)
+static const char *inspect_task(ui_t *ui, int *updated)
 {
     const char *error = bind_report(ui), *path = NULL;
     char *cmd = ui->encoded;
     int detail = !strncmp(cmd, "/diff", 5);
     if (error) return error;
     if (!strncmp(cmd, "/track ", 7)) {
+        *updated = 1;
         error = mu_changes_track(ui->changes, cmd + 7);
         if (error) return error;
     } else if (!strncmp(cmd, "/check ", 7)) {
         char *space = strchr(cmd + 7, ' ');
+        if (ui->receipt.live) return "Stop active jobs before checking exact snapshots";
+        *updated = 1;
         if (!space || space == cmd + 7 || !space[1]) return "Use /check ACTUAL REFERENCE";
         *space = 0;
         if (mu_changes_check(ui->changes, cmd + 7, space + 1) == MU_CHECK_UNKNOWN)
             error = "Cannot verify these snapshots. Check paths, size and pinned reference";
     } else if (detail && cmd[5]) path = cmd + 6;
     {
-        const char *problem = mu_changes_report(ui->changes, path, detail, ui->inspection, sizeof(ui->inspection));
+        const char *problem = mu_changes_report(ui->changes, path, detail, ui->inspection, sizeof(ui->inspection), updated);
         if (problem) { ui->inspection[0] = 0; return problem; }
     }
     return error;
@@ -204,6 +240,43 @@ static const char *review_local(ui_t *ui)
     r->local_run = r->local_request = 0;
     r->uncertain = 0;
     return "Reconciliation recorded. Future actions still need approval";
+}
+static const char *job_command(ui_t *ui, char *args)
+{
+    const char *error;
+    int typing = !strncmp(args, "input ", 6) || !strncmp(args, "eof ", 4);
+    int launch = !strncmp(args, "start ", 6) || !strncmp(args, "pty ", 4);
+    if (!strcmp(args, "enable")) {
+        if (ui->session) return "Enable jobs before starting a task";
+        if (!ui->setup.options.scope.exec) return "Use /permissions exec on first";
+        ui->setup.options.jobs = 1;
+        args += 6;
+    }
+    if (typing || launch) {
+        if (!ui->setup.options.scope.exec || !mu_tui_workspace_current(&ui->setup))
+            return "Job execution disabled or workspace changed";
+        if (ui->receipt.local_request) return "Inspect /review before another job effect";
+        if (ui->session && !mu_conversation_ready(ui->session)) return "Session stopped. Check task status first";
+    }
+    if (!ui->jobs || typing || launch) {
+        error = bind_report(ui);
+        if (error) return error;
+    }
+#ifdef MU_WITH_STORE
+    if (launch && ui->sessions.enabled && !mu_conversation_recording(ui->session))
+        return "Start a saved task before launching a job";
+    if (typing && (error = mu_tui_sessions_shell(&ui->sessions, 1)) != NULL) return error;
+#endif
+    error = mu_tui_jobs(&ui->shell, &ui->setup, args, ui->inspection, sizeof(ui->inspection));
+#ifdef MU_WITH_STORE
+    if (typing) {
+        const char *closed = mu_tui_sessions_shell_done(&ui->sessions);
+        if (closed) return closed;
+    }
+#endif
+    if (typing && !error) mu_changes_untracked(ui->changes);
+    if (!error && !ui->shell.reviewing) error = sync_jobs(ui, typing || !strcmp(args, "stop") || !strcmp(args, "forget"));
+    return error;
 }
 
 static void notice(const char *text)
@@ -370,6 +443,7 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
     size_t previous_preview = 0, previous_interrupted = 0;
     int previous_done = 0, previous_waiting = 0, previous_cancel = 0;
     int retained = 0;
+    uint64_t sample_at = 0;
     int result = 0, follow = 0, help = 0, dirty = 1, small = 0, pasting = 0, bad_paste = 0, exit_requested = 0;
     if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) {
         notice("TUI requires stdin/stdout on the same foreground TTY; use mu run explicitly for noninteractive work. No input was sent.\n");
@@ -433,6 +507,16 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
 #ifdef MU_WITH_STORE
             if (ready && (error = mu_tui_sessions_shell_done(&ui->sessions)) != NULL) goto failed;
 #endif
+        }
+        /* A process can finish between turns. The receipt is exclusively
+         * the worker's until its final snapshot has been published. */
+        if (ui->jobs && (!worker || ui->view.done) && !ui->shell.worker && ui->receipt.live) {
+            uint64_t now = mu_posix_now_ms();
+            if (now >= sample_at) {
+                const char *problem = sync_jobs(ui, 0);
+                if (problem) { message = problem; dirty = 1; }
+                sample_at = now < UINT64_MAX - 200 ? now + 200 : UINT64_MAX;
+            }
         }
         reviewing = ui->view.waiting || ui->shell.reviewing;
         review_id = ui->shell.reviewing ? ui->shell.visible : ui->view.approval.id;
@@ -720,15 +804,28 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
         if (*cancel) { result = 130; break; }
         if (ui->shell.reviewing) {
             int allow = approval_id == review_id && !strcmp(ui->encoded, challenge);
+            int background = ui->shell.background;
             const char *blocked = NULL;
 #ifdef MU_WITH_STORE
+            int lease;
             if (allow) blocked = mu_tui_sessions_shell(&ui->sessions, 1);
+            lease = allow && !blocked;
+            if (lease && background && ui->sessions.enabled)
+                blocked = mu_history_reserve_job(ui->sessions.store);
 #endif
             message = mu_tui_shell_answer(&ui->shell, &ui->setup, allow && !blocked);
 #ifdef MU_WITH_STORE
-            if (allow && !blocked && !ui->shell.worker &&
+            if (lease && !ui->shell.worker &&
                 (error = mu_tui_sessions_shell_done(&ui->sessions)) != NULL) goto failed;
 #endif
+            if (allow && !blocked && background) {
+                const char *problem;
+                mu_changes_untracked(ui->changes);
+                problem = sync_jobs(ui, 1);
+                if (!problem) problem = mu_jobs_show(ui->jobs, NULL, 0, 0, ui->inspection, sizeof(ui->inspection));
+                if (problem) message = problem;
+                ui->input = (mu_tui_editor_t){0};
+            }
             if (blocked) message = blocked;
             if (!message) ui->input = (mu_tui_editor_t){0};
             ui->approval = (mu_tui_editor_t){0}; approval_id = 0; follow = 1;
@@ -809,6 +906,16 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
             continue;
         }
         ui->handoff.preview = 0;
+        if (!strncmp(ui->encoded, "/jobs", 5) && (!ui->encoded[5] || ui->encoded[5] == ' ')) {
+            if (worker && !ui->view.done) { message = "Wait for the current Run"; continue; }
+            mu_tui_queue_pause(&ui->queue);
+            mu_tui_recall_end(&ui->recall);
+            message = job_command(ui, ui->encoded + (ui->encoded[5] ? 6 : 5));
+            if (!ui->shell.reviewing) ui->input = (mu_tui_editor_t){0};
+            if (message) ui->inspection[0] = 0;
+            approval_id = 0; help = ui->setup.panel = ui->queue_panel = 0; follow = 0; scroll = 0;
+            continue;
+        }
         if ((!strncmp(ui->encoded, "/continue", 9) && (!ui->encoded[9] || ui->encoded[9] == ' ')) ||
             (!strncmp(ui->encoded, "/review", 7) && (!ui->encoded[7] || ui->encoded[7] == ' '))) {
             if (worker && !ui->view.done) { message = "Wait for the current Run"; continue; }
@@ -851,9 +958,10 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
             if ((worker && !ui->view.done) || ui->shell.worker) { message = "Wait for the current Run"; continue; }
             mu_tui_queue_pause(&ui->queue);
             mu_tui_recall_end(&ui->recall);
-            message = inspect_task(ui);
+            int updated = 0;
+            message = inspect_task(ui, &updated);
 #ifdef MU_WITH_STORE
-            if (options->snapshots && mu_conversation_recording(ui->session) && ui->sessions.saved) {
+            if (updated && options->snapshots && mu_conversation_recording(ui->session) && ui->sessions.saved) {
                 const char *problem = mu_history_save(ui->sessions.store);
                 if (!problem) problem = mu_tui_sessions_status(&ui->sessions, 1);
                 if (problem) message = problem;
@@ -875,7 +983,8 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
         }
         if (ui->encoded[0] == '/') {
             mu_tui_setup_action_t action;
-            const char *setup_message = mu_tui_setup_command(&ui->setup, ui->encoded, ui->session == NULL && !ui->shell.pending, &action);
+            const char *setup_message = mu_tui_setup_command(&ui->setup, ui->encoded,
+                ui->session == NULL && !ui->shell.pending && !ui->receipt.live, &action);
             mu_tui_recall_end(&ui->recall);
             if (action != MU_SETUP_UNKNOWN) {
                 message = setup_message;
@@ -922,7 +1031,7 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
                         goto failed;
                     }
                     worker = NULL;
-                    if (!mu_tui_image_clear(&ui->image) || close_session(ui)) goto session_failed;
+                    if (!mu_tui_image_clear(&ui->image) || close_task(ui)) goto session_failed;
 #ifdef MU_WITH_STORE
                     mu_tui_sessions_status(&ui->sessions, 0);
 #endif
@@ -1018,7 +1127,7 @@ submit:
         /* No live worker may borrow the old Conversation when its provider
          * is retired. Only explicit confirmation switches owners and budget. */
         if (selected) {
-            if (close_session(ui)) goto session_failed;
+            if (close_task(ui)) goto session_failed;
             reset_report(ui);
             ui->changes = ui->sessions.changes;
             ui->sessions.changes = NULL;
@@ -1108,7 +1217,7 @@ done:
     if (!retained && mu_tui_worker_close(worker) != 0) {
         result = 1; retained = 1; error = "Worker cleanup incomplete; resources/configuration retained until process exit";
     }
-    if (ui && !retained && close_session(ui)) {
+    if (ui && !retained && close_task(ui)) {
         result = 1; retained = 1; error = "Session cleanup incomplete; resources/configuration retained until process exit";
     }
 #ifdef MU_WITH_STORE

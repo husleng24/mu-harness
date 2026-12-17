@@ -170,13 +170,15 @@ mu_history_limits_t mu_history_limits(const mu_history_t *h)
 
 const char *mu_history_set_enabled(mu_history_t *h, int enabled)
 {
+    size_t live;
     mu_store_t *s = h ? acquire(h, NULL) : NULL;
     sqlite3_stmt *q;
     int ok;
     if (!s) return unavailable;
     q = prepare(s, "UPDATE history SET enabled=?1 WHERE id=1 AND (?1=1 OR "
                    "NOT EXISTS(SELECT 1 FROM attempts a WHERE " UNRESOLVED "))");
-    ok = changed(s, q, q && sqlite3_bind_int(q, 1, !!enabled) == SQLITE_OK, 1);
+    ok = changed(s, q, q && (enabled || (mu_db_active_jobs(s, 0, &live) && !live)) &&
+        sqlite3_bind_int(q, 1, !!enabled) == SQLITE_OK, 1);
     if (mu_store_close(s)) return unavailable;
     if (!ok) return "Cannot change saving. Reconcile pending effects or check storage";
     h->enabled = !!enabled;
@@ -476,6 +478,7 @@ static int start_turn(mu_history_t *h, mu_history_info_t *head, size_t now)
     s->run = (size_t)sqlite3_last_insert_rowid(s->db);
     s->is_reader = h->reader;
     s->receipt = h->receipt;
+    s->task = head->ref.session;
     return 1;
 }
 
@@ -495,19 +498,35 @@ void mu_history_track(mu_history_t *h, mu_receipt_t *receipt)
 {
     h->receipt = receipt;
 }
-const char *mu_history_save(mu_history_t *h)
+static int save_locked(mu_history_t *h, mu_store_t *s)
 {
     mu_history_info_t current;
-    mu_store_t *s = h && !h->failure && h->receipt && h->receipt->save ? acquire(h, NULL) : NULL;
     int ok;
-    if (!s) return unavailable;
     s->receipt = h->receipt;
     ok = h->enabled && describe(h, s, h->head.ref.session, &current) && matches(h->head.ref, current.ref);
     if (ok) ok = execute(s, "BEGIN IMMEDIATE") && mu_db_commit(s,
         mu_db_receipt_write(s, current.ref.session, NULL) && advance(s, &current));
+    if (ok) h->head = current;
+    return ok;
+}
+const char *mu_history_save(mu_history_t *h)
+{
+    mu_store_t *s = h && !h->failure && h->receipt ? acquire(h, NULL) : NULL;
+    int ok;
+    if (!s) return unavailable;
+    ok = save_locked(h, s);
     if (mu_store_close(s)) return unavailable;
-    if (!ok) return "Cannot save local check. Inspect /sessions and refresh the revision";
-    h->head = current;
+    return ok ? NULL : "Cannot save task status. Inspect /sessions and refresh the revision";
+}
+const char *mu_history_reserve_job(mu_history_t *h)
+{
+    if (!h || !h->writer || h->writer->run || !h->enabled || h->failure || !h->receipt ||
+        !h->head.ref.session || h->receipt->live == SIZE_MAX) return "Start a saved task before launching a job";
+    ++h->receipt->live;
+    if (!save_locked(h, h->writer)) {
+        --h->receipt->live;
+        return "Cannot record pending launch. Refresh /sessions";
+    }
     return NULL;
 }
 
@@ -629,7 +648,19 @@ static int pending_effect(mu_history_t *h, mu_store_t *s, mu_history_pending_t *
     int ok;
     *out = (mu_history_pending_t){0};
     if (mu_store_pending(s, &pending)) return 0;
-    if (!pending.run) return 1;
+    if (!pending.run) {
+        size_t task;
+        size_t own = h->receipt ? h->head.ref.session : 0;
+        if (!mu_db_active_jobs(s, own, &task)) return 0;
+        if (!task) return 1;
+        q = prepare(s, "SELECT revision,turns FROM sessions WHERE id=?");
+        ok = q && number(q, 1, task) && sqlite3_step(q) == SQLITE_ROW &&
+             size_column(q, 0, &out->ref.revision) && size_column(q, 1, &out->turn);
+        if (sqlite3_finalize(q) != SQLITE_OK || !ok) return 0;
+        out->ref.session = task;
+        strcpy(out->ref.collection, h->collection);
+        return 1;
+    }
     q = prepare(s, "SELECT s.id,s.revision,t.turn,r.idx FROM turns t JOIN sessions s ON s.id=t.session "
         "JOIN attempts a ON a.run=t.id AND a.stream=0 JOIN records r ON r.run=t.id AND r.stream=a.stream "
         "AND r.kind='proposal' AND r.published=1 AND r.request=a.model AND r.action=a.action "
@@ -664,10 +695,10 @@ const char *mu_history_pending(mu_history_t *h, mu_history_pending_t *out)
 const char *mu_history_shell_begin(mu_history_t *h)
 {
     mu_store_t *s = h ? acquire(h, NULL) : NULL;
-    mu_store_pending_t pending;
+    mu_history_pending_t pending;
     if (!s) return unavailable;
-    if (mu_store_pending(s, &pending)) { (void)mu_store_close(s); return unavailable; }
-    if (pending.run) {
+    if (!pending_effect(h, s, &pending)) { (void)mu_store_close(s); return unavailable; }
+    if (pending.ref.session) {
         if (mu_store_close(s)) return unavailable;
         return "Reconcile pending effects in /sessions before shell commands";
     }
@@ -712,9 +743,12 @@ const char *mu_history_review(mu_history_t *h, mu_history_pending_t p)
     ok = pending_effect(h, s, &current) && matches(p.ref, current.ref) &&
          current.turn == p.turn && current.request == p.request && execute(s, "BEGIN IMMEDIATE");
     if (ok) {
-        q = prepare(s, "UPDATE attempts AS a SET reviewed=1 WHERE stream=0 AND request=? AND "
-            "run=(SELECT id FROM turns WHERE session=? AND turn=?) AND " UNRESOLVED);
-        ok = changed(s, q, q && number(q, 1, p.request) && number(q, 2, p.ref.session) && number(q, 3, p.turn), 1);
+        if (!p.request) ok = mu_db_review_jobs(s, p.ref.session);
+        else {
+            q = prepare(s, "UPDATE attempts AS a SET reviewed=1 WHERE stream=0 AND request=? AND "
+                "run=(SELECT id FROM turns WHERE session=? AND turn=?) AND " UNRESOLVED);
+            ok = changed(s, q, q && number(q, 1, p.request) && number(q, 2, p.ref.session) && number(q, 3, p.turn), 1);
+        }
         q = ok ? prepare(s, "UPDATE sessions SET revision=revision+1 WHERE id=? AND revision=?") : NULL;
         ok = mu_db_commit(s, changed(s, q, q && number(q, 1, p.ref.session) && number(q, 2, p.ref.revision), 1));
     }
@@ -738,7 +772,11 @@ const char *mu_history_delete(mu_history_t *h, mu_history_ref_t ref)
     ok = ref.session && !memcmp(h->collection, ref.collection, sizeof(h->collection)) &&
         execute(s, "BEGIN IMMEDIATE");
     if (ok) {
-        q = prepare(s, "DELETE FROM sessions WHERE id=?1 AND revision=?2 AND NOT EXISTS("
+        q = prepare(s, s->receipts ?
+            "DELETE FROM sessions WHERE id=?1 AND revision=?2 AND NOT EXISTS("
+            "SELECT 1 FROM attempts a JOIN turns t ON a.run=t.id WHERE t.session=?1 AND " UNRESOLVED ") "
+            "AND NOT EXISTS(SELECT 1 FROM task_state WHERE task=?1 AND live>0)" :
+            "DELETE FROM sessions WHERE id=?1 AND revision=?2 AND NOT EXISTS("
             "SELECT 1 FROM attempts a JOIN turns t ON a.run=t.id WHERE t.session=?1 AND " UNRESOLVED ")");
         ok = changed(s, q, q && number(q, 1, ref.session) && number(q, 2, ref.revision), 1);
         for (i = 0; ok && i < sizeof(cleanup)/sizeof(*cleanup) - (s->receipts ? 0u : 1u); ++i) {

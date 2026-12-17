@@ -47,9 +47,12 @@ int mu_discovery_execute(mu_files_t *files, mu_local_operation_t op, const mu_re
 
 /* pid is -1 when no child is owned. Nonzero execute/close may retain a child;
  * close must be retried explicitly before freeing this caller-owned state. */
+typedef struct mu_job mu_job_t;
 typedef struct {
     pid_t pid;
     uint64_t timeout_ms;
+    mu_job_t *job;
+    int interactive, pty;
     char output[MU_LOCAL_OUTPUT_CAP];
 } mu_process_t;
 int mu_process_validate(const mu_action_t *action);

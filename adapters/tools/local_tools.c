@@ -1,5 +1,6 @@
 #include "local_internal.h"
 #include "changes.h"
+#include "jobs_internal.h"
 #include "read_file.h"
 #include "shared/json.h"
 #include <stdlib.h>
@@ -29,7 +30,19 @@ static const mu_tool_spec_t specifications[MU_LOCAL_COUNT] = {
       TEXT("{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"old_text\":{\"type\":\"string\",\"minLength\":1},\"new_text\":{\"type\":\"string\"}},\"required\":[\"path\",\"old_text\",\"new_text\"],\"additionalProperties\":false}") },
     [MU_LOCAL_PROCESS] = { TEXT("run_process"),
       TEXT("Run argv without an implicit shell, with cwd '.' or a relative workspace directory. No terminal input or background services. PATH=/usr/bin:/bin, LANG=C, LC_ALL=C only. Explicitly call bash for shell syntax. Host sets deadline. Captures 2048 bytes per stream, drains excess, and reports exit/signal, timeout, cancellation and truncation. Output encoding is escaped-bytes: backslashes doubled, non-ASCII/control bytes as \\xHH except LF/CR/TAB. NOT a sandbox; requires separate Host authorization."),
-      TEXT("{\"type\":\"object\",\"properties\":{\"argv\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":64,\"items\":{\"type\":\"string\"},\"description\":\"For checks, test the requested result directly. Report mismatches briefly and exit nonzero.\"},\"cwd\":{\"type\":\"string\"}},\"required\":[\"argv\",\"cwd\"],\"additionalProperties\":false}") }
+      TEXT("{\"type\":\"object\",\"properties\":{\"argv\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":64,\"items\":{\"type\":\"string\"},\"description\":\"For checks, test the requested result directly. Report mismatches briefly and exit nonzero.\"},\"cwd\":{\"type\":\"string\"}},\"required\":[\"argv\",\"cwd\"],\"additionalProperties\":false}") },
+    [MU_LOCAL_START] = { TEXT("start_process"),
+      TEXT("Start an approved argv in a task process group with a deadline. cwd is . or a relative directory. Set pty only for real terminal use. PTY merges output and can echo. Startup is not readiness or test success. Never pass secrets."),
+      TEXT("{\"type\":\"object\",\"properties\":{\"argv\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":64,\"items\":{\"type\":\"string\"}},\"cwd\":{\"type\":\"string\"},\"pty\":{\"type\":\"boolean\"}},\"required\":[\"argv\",\"cwd\",\"pty\"],\"additionalProperties\":false}") },
+    [MU_LOCAL_LOG] = { TEXT("read_job"),
+      TEXT("Read a job log by byte offset and check launch, exit and cleanup. Use stdout for PTY. User confirmation is required before sending logs. Covers background jobs and only the last foreground log_job."),
+      TEXT("{\"type\":\"object\",\"properties\":{\"job\":{\"type\":\"string\",\"minLength\":16,\"maxLength\":16},\"stream\":{\"type\":\"string\",\"enum\":[\"stdout\",\"stderr\"]},\"offset\":{\"type\":\"integer\",\"minimum\":0},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":4096}},\"required\":[\"job\",\"stream\",\"offset\",\"limit\"],\"additionalProperties\":false}") },
+    [MU_LOCAL_INPUT] = { TEXT("send_job_input"),
+      TEXT("Queue text for a running job. Include line endings explicitly. eof closes a pipe after the text. PTYs cannot half-close. Requires confirmation. Never enter secrets."),
+      TEXT("{\"type\":\"object\",\"properties\":{\"job\":{\"type\":\"string\",\"minLength\":16,\"maxLength\":16},\"text\":{\"type\":\"string\"},\"eof\":{\"type\":\"boolean\"}},\"required\":[\"job\",\"text\",\"eof\"],\"additionalProperties\":false}") },
+    [MU_LOCAL_STOP] = { TEXT("stop_job"),
+      TEXT("Stop and reap a background process group after confirmation. Effects may remain."),
+      TEXT("{\"type\":\"object\",\"properties\":{\"job\":{\"type\":\"string\",\"minLength\":16,\"maxLength\":16}},\"required\":[\"job\"],\"additionalProperties\":false}") }
 };
 #undef TEXT
 
@@ -85,6 +98,10 @@ static int enabled(mu_local_operation_t op, mu_local_scope_t scope)
     case MU_LOCAL_WRITE:
     case MU_LOCAL_EDIT: return scope.write;
     case MU_LOCAL_PROCESS: return scope.exec;
+    case MU_LOCAL_START:
+    case MU_LOCAL_LOG:
+    case MU_LOCAL_INPUT:
+    case MU_LOCAL_STOP: return scope.exec && scope.jobs;
     case MU_LOCAL_EVIDENCE: return scope.evidence != NULL;
     default: return 0;
     }
@@ -114,7 +131,8 @@ mu_local_operation_t mu_local_request(mu_bytes_t name, mu_local_scope_t scope)
 }
 int mu_local_is_reader(mu_bytes_t name)
 {
-    return reader(operation_named(name));
+    mu_local_operation_t op = operation_named(name);
+    return reader(op) || op == MU_LOCAL_LOG;
 }
 static int evidence_args(mu_bytes_t args, size_t *revision, size_t *record)
 {
@@ -137,6 +155,7 @@ static int validate(void *state, const mu_action_t *action)
     local_t *local = state;
     mu_local_operation_t operation = identify(action->name, local->registered);
     if (operation == MU_LOCAL_UNAVAILABLE) return 1;
+    if (operation >= MU_LOCAL_START && operation <= MU_LOCAL_STOP) return mu_jobs_validate(operation, action);
     if (operation == MU_LOCAL_EVIDENCE) {
         size_t revision, record;
         return !evidence_args(action->arguments, &revision, &record);
@@ -170,10 +189,18 @@ static int execute(void *state, const mu_request_t *request, const mu_cancel_t *
         *output = (mu_tool_output_t){request->id, MU_ACTION_ERROR, {error, sizeof(error) - 1}};
         return 0;
     }
+    if (operation >= MU_LOCAL_START && operation <= MU_LOCAL_STOP) {
+        int rc;
+        if (operation != MU_LOCAL_LOG) mu_changes_untracked(local->registered.changes);
+        rc = mu_jobs_execute(local->registered.jobs, operation, request, cancel, local->process.output, output);
+        return mu_jobs_record(local->registered.jobs, local->registered.receipt) || rc;
+    }
     if (operation == MU_LOCAL_PROCESS) {
         int rc;
         mu_changes_untracked(local->registered.changes);
-        rc = mu_process_execute(&local->process, local->files, request, cancel, output);
+        rc = local->registered.jobs ?
+            mu_jobs_foreground(local->registered.jobs, &local->process, local->files, request, cancel, output) :
+            mu_process_execute(&local->process, local->files, request, cancel, output);
         mu_changes_command(local->registered.changes, request->id, rc ? NULL : output);
         return rc;
     }

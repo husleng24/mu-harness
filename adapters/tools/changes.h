@@ -49,7 +49,10 @@ void mu_changes_untracked(mu_changes_t *changes);
 const char *mu_changes_git(mu_changes_t *changes, const char *report);
 /** Inspect tracked files again. A newly observed mismatch invalidates old
  * verification until a fresh check. path may restrict the diff to one file;
- * detail includes escaped text changes. Output is local, never authorization.
+ * detail includes escaped text changes. If updated is non-NULL, set it to one
+ * on newly detected drift or invalidation, otherwise leave it unchanged.
+ * Output is local, never authorization.
  * Returns NULL or a static diagnostic. On error ignore the entire buffer. */
-const char *mu_changes_report(mu_changes_t *changes, const char *path, int detail, char *text, size_t capacity);
+const char *mu_changes_report(mu_changes_t *changes, const char *path, int detail, char *text, size_t capacity,
+                              int *updated);
 #endif

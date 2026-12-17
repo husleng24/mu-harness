@@ -175,14 +175,14 @@ static mu_host_authorization_t authorize(void *context, const mu_request_t *requ
     mu_local_operation_t op = mu_local_request(action->name, w->options->scope);
     if (op == MU_LOCAL_READ) return MU_HOST_AUTH_ALLOW;
     if (op == MU_LOCAL_UNAVAILABLE) return MU_HOST_AUTH_DENY;
-    if (w->options->receipt && w->options->receipt->local_request) {
+    if (op != MU_LOCAL_LOG && w->options->receipt && w->options->receipt->local_request) {
         lock(w); w->view.error = "Inspect /activity and /review before another effect"; unlock(w);
         return MU_HOST_AUTH_DENY;
     }
 #ifdef MU_WITH_STORE
     /* An approval cannot resolve an earlier effect. Reject locally before
      * prompting. The journal independently checks the actual dispatch. */
-    {
+    if (op != MU_LOCAL_LOG) {
         int blocked;
         const char *error = mu_conversation_effects(w->session, &blocked);
         if (error || blocked) {
@@ -220,7 +220,7 @@ static mu_host_authorization_t authorize(void *context, const mu_request_t *requ
      * Timeout is authoritative: an accepted UI response is not execution. */
     result = w->view.fault ? MU_HOST_AUTH_ERROR :
         rc == 0 && w->responded && w->allow && !w->view.cancelled ? MU_HOST_AUTH_ALLOW : MU_HOST_AUTH_DENY;
-    if (result == MU_HOST_AUTH_ALLOW) w->authorized_effect = request->id;
+    if (result == MU_HOST_AUTH_ALLOW && op != MU_LOCAL_LOG) w->authorized_effect = request->id;
     w->view.waiting = 0;
     unlock(w); return result;
 }

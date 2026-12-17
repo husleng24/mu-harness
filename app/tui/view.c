@@ -51,6 +51,8 @@ static int commands(mu_tui_page_t *p)
         "PgUp / PgDn  scroll    End on empty input  follow latest\n") &&
         heading(p, "Review") && literal(p,
         "/track PATH    /diff [PATH]    /check ACTUAL REFERENCE    /checks  local snapshots\n"
+        "/jobs enable    /jobs start COMMAND    /jobs pty COMMAND    /jobs   controls and logs\n"
+        "/continue [N]    preview in-memory restart    /review    reconcile a local effect\n"
         "Regular paste inserts text only. Writes and commands need fresh approval.\n"
         "Cancellation does not undo changes. This is not a sandbox.\n");
 }
@@ -66,6 +68,9 @@ static int welcome(mu_tui_page_t *p, const mu_tui_view_t *v)
             v->snapshot->committed.count, MU_TASK_RECORDS, v->snapshot->committed_bytes, MU_TASK_BYTES);
         if (n < 0 || (size_t)n >= sizeof(config) || !literal(p, config)) return 0;
     }
+    if (s->panel == MU_TUI_STATUS_PANEL && (!v->active || v->snapshot->done) && s->options.receipt &&
+        *s->options.receipt->resources && (!literal(p, "Last job observations    /jobs to refresh\n") ||
+        !literal(p, s->options.receipt->resources))) return 0;
     if (s->panel == MU_TUI_STATUS_PANEL && p->usage[0]) {
         if (v->active && !v->snapshot->done) {
             if (!literal(p, "HTTP attempts: pending until the Run stops\n")) return 0;
@@ -209,7 +214,9 @@ static int shell_page(mu_tui_page_t *p, const mu_tui_view_t *v)
         !literal(p, "\n") || !block(p, MU_VIEW_USER, 1) || !literal(p, item->line) || !literal(p, "\n")) return 0;
     if (s->reviewing) {
         return block(p, MU_VIEW_REVIEW, 1) && literal(p, "Real system access. No sandbox or automatic retry.\n") &&
-            literal(p, local ? "Local record only. No model input.\n" :
+            literal(p, s->background == 2 ? "Background PTY. Echo and merged logs may include input. No secrets.\n" :
+                s->background ? "Background pipes. Input is open. Sharing logs requires separate consent.\n" :
+                local ? "Local record only. No model input.\n" :
                 "Output may contain secrets. Report joins your next manual task. /shell clear discards it.\n") &&
             (!v->challenge || (literal(p, "Approve exactly:\n") && literal(p, v->challenge) && literal(p, "\n")));
     }
@@ -287,8 +294,12 @@ static int transcript(mu_tui_page_t *p, const mu_tui_view_t *v)
     }
     if (s->waiting) {
         const mu_action_t *a = &s->approval.data.action.action;
+        mu_local_operation_t op = mu_local_request(a->name, v->setup->options.scope);
         if (!block(p, MU_VIEW_REVIEW, 1) || !literal(p, "Review request   ") || !add(p, a->name) ||
             !literal(p, "\n") || !add(p, a->arguments) || !literal(p, "\n")) return 0;
+        if (op == MU_LOCAL_LOG && !literal(p, "Sends log bytes, including possible PTY echo, to the model.\n")) return 0;
+        if ((op == MU_LOCAL_START || op == MU_LOCAL_INPUT) &&
+            !literal(p, "Can execute commands. PTY may echo. Do not enter secrets.\n")) return 0;
         if (v->challenge && (!block(p, MU_VIEW_REVIEW, 1) || !literal(p, "Approve exactly:\n") ||
             !literal(p, v->challenge) || !literal(p, "\n"))) return 0;
     }

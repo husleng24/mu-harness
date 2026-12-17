@@ -1,5 +1,6 @@
 #include "decimal.h"
 #include "store_cli.h"
+#include "store/receipt.h"
 #include "mu_knowledge.h"
 #include <time.h>
 #include "shared/json.h"
@@ -156,12 +157,14 @@ int mu_memory_command(int argc, char **argv, const volatile sig_atomic_t *stop)
     if (argc == 2 && !strcmp(argv[0], "export")) view = MU_STORE_EXPORT;
     else if (argc == 4 && !strcmp(argv[0], "artifact") && id(argv[2], &run) && id(argv[3], &record)) view = MU_STORE_ARTIFACT;
     else if (argc == 4 && !strcmp(argv[0], "delete") && id(argv[2], &run) && !strcmp(argv[3], "--confirm")) remove = 1;
+    else if (argc == 4 && !strcmp(argv[0], "resources") && id(argv[2], &run) && !strcmp(argv[3], "--reconciled")) review = 2;
     else if (argc == 5 && !strcmp(argv[0], "review") && id(argv[2], &run) && id(argv[3], &record) &&
              !strcmp(argv[4], "--reconciled")) review = 1;
     else if (argc != 2 || strcmp(argv[0], "inspect")) return knowledge_command(argc, argv, &output);
     if (!mu_store_open(argv[1], NULL, 0, &store)) {
         if (!*stop) {
             if (remove) error = mu_store_delete(store, run);
+            else if (review == 2) error = mu_store_review_jobs(store, run);
             else if (review) error = mu_store_review(store, run, record);
             else error = mu_store_visit(store, view, run, record, emit, &output);
         }

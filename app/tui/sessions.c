@@ -69,7 +69,7 @@ static const char *refresh_warning(mu_tui_sessions_t *v)
     n = snprintf(v->warning, sizeof(v->warning),
         "Unresolved effect    session #%zu    turn %zu    request %zu    %s\n"
         "Check the workspace before /sessions review %zu %zu %zu\n",
-        p.ref.session, p.turn, p.request, p.published ? "reported error" :
+        p.ref.session, p.turn, p.request, !p.request ? "unconfirmed resources" : p.published ? "reported error" :
         p.observed ? "unpublished observation" : "outcome unknown", p.ref.session, p.turn, p.request);
     return n < 0 || (size_t)n >= sizeof(v->warning) ? "Cannot display unresolved effect" : NULL;
 }
@@ -332,7 +332,7 @@ static const char *review(mu_tui_sessions_t *v, char *args, mu_history_pending_t
     mu_history_pending_t p;
     size_t id, t, r;
     const char *error;
-    if (!mu_decimal(args, &id) || !id || !mu_decimal(turn, &t) || !t || !mu_decimal(request, &r) || !r ||
+    if (!mu_decimal(args, &id) || !id || !mu_decimal(turn, &t) || !t || !mu_decimal(request, &r) ||
         (confirm && strcmp(confirm, "confirm"))) return "Usage: /sessions review ID TURN REQUEST [confirm]";
     if (confirm) {
         if (previous.ref.session != id || previous.turn != t || previous.request != r)
@@ -344,6 +344,13 @@ static const char *review(mu_tui_sessions_t *v, char *args, mu_history_pending_t
     error = mu_history_pending(v->store, &p);
     if (error) return error;
     if (p.ref.session != id || p.turn != t || p.request != r) return "Check session, turn and request in /sessions";
+    if (!r) {
+        if (!append(v, "Unconfirmed resources in session #%zu. Inspect the system and any other terminal.\n"
+            "Verify cleanup manually. This will not signal a PID or certify a successful exit.\n"
+            "/sessions review %zu %zu 0 confirm\n", id, id, t)) return "Cannot display resource review";
+        v->reviewing = p;
+        return NULL;
+    }
     if (!append(v, "Reconcile session #%zu    revision %zu    turn %zu    request %zu\n"
         "Evidence    %s    original proposal at /sessions show %zu %zu if unexpired\n"
         "After checking the workspace, confirm only if you have accounted for possible effects.\n"
@@ -490,6 +497,7 @@ static const char *preview(mu_tui_sessions_t *v, size_t session, size_t revision
                 o->effort ? o->effort : "default", o->steps, budget->granted, budget->charged, budget->http,
                 mu_budget_left(*budget), v->receipt.known ? "" : " (prior allowance unknown)")) ||
         (v->receipt.live && !append(v, "Unconfirmed resources    %zu    inspect before continuing\n", v->receipt.live)) ||
+        (*v->receipt.resources && !append(v, "Last resource observations\n%s", v->receipt.resources)) ||
         (v->receipt.uncertain && !append(v, "Earlier effects need verification\n")) ||
         !(goal ? append(v, "Original task only    all other records omitted") :
             append(v, "Selected turns %zu-%zu    %zu turns omitted%s", v->resume.first, v->resume.last,
@@ -509,7 +517,7 @@ static const char *preview(mu_tui_sessions_t *v, size_t session, size_t revision
         return "Cannot display resume preview";
     }
     if (v->changes && o->snapshots && !v->receipt.gap) {
-        error = mu_changes_report(v->changes, NULL, 0, v->panel + v->used, sizeof(v->panel) - v->used);
+        error = mu_changes_report(v->changes, NULL, 0, v->panel + v->used, sizeof(v->panel) - v->used, NULL);
         if (error) { mu_tui_sessions_hide(v); return error; }
         v->used += strlen(v->panel + v->used);
     } else if (!append(v, "Earlier file snapshots unavailable or disabled. Recheck the workspace.\n")) {
@@ -573,6 +581,7 @@ const char *mu_tui_sessions_confirm(mu_tui_sessions_t *v, const char *task, mu_t
     const char *error;
     if (!v->preview || !v->enabled) return "Enable saving and open /resume ID before sending";
     if (!mu_tui_plain_task(task)) return "Use /resume send TASK with a plain instruction";
+    if (v->receipt.live) return "Inspect /jobs or reconcile unconfirmed resources in /sessions before resuming";
     if (!v->setup->demo && !mu_budget_left(v->receipt.budget) && !v->extra)
         return "Request limit reached. Use /resume add N and confirm the preview";
     error = mu_tui_setup_ready(v->setup);

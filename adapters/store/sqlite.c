@@ -1,5 +1,6 @@
 #define _XOPEN_SOURCE 700
 #include "internal.h"
+#include "receipt.h"
 #include "shared/json.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -368,6 +369,8 @@ static int attempt(mu_store_t *s, const mu_journal_entry_t *e)
             kind = "read";
         else {
             sqlite3_int64 pending;
+            size_t other;
+            if (!mu_db_active_jobs(s, s->task, &other) || other) return 0;
             if (!scalar(s, "SELECT EXISTS(SELECT 1 FROM attempts a WHERE " UNRESOLVED ")", &pending)) return 0;
             if (pending) { s->blocked_request = r->id; return 0; }
             kind = "effect";
@@ -606,6 +609,7 @@ int mu_store_start(mu_store_t *s, size_t parent, const char *goal, const char *r
     id = sqlite3_last_insert_rowid(s->db);
     if (!mu_db_commit(s, ok && id > 0 && (uint64_t)id <= SIZE_MAX && mu_db_receipt_write(s, 1, NULL))) return 1;
     s->active = 1;
+    s->task = 1;
     *run = s->run = (size_t)id;
     *journal = (mu_host_journal_t){s, 0, write_entry, read_records};
     return 0;
@@ -675,7 +679,8 @@ int mu_store_visit(mu_store_t *s, mu_store_view_t view, size_t run, size_t recor
     case MU_STORE_INSPECT:
         return run || record || !rows(&r, "SELECT json_object(" RUN_FIELDS ") FROM runs ORDER BY id") ||
             (s->receipts && !rows(&r, "SELECT json_object('kind','task_state','granted',granted,'charged',charged,"
-                "'reserved',held,'http_known',http,'live',live,'uncertain',uncertain,'missing_snapshots',gap) FROM task_state")) ||
+                "'reserved',held,'http_known',http,'live',live,'resources',resources,"
+                "'uncertain',uncertain,'missing_snapshots',gap) FROM task_state")) ||
             !rows(&r, ATTEMPTS "ORDER BY run,stream,request");
     case MU_STORE_EXPORT:
         return run || record || !rows(&r, "SELECT json_object(" RUN_FIELDS ",'goal',goal) FROM runs ORDER BY id") ||
@@ -730,10 +735,17 @@ int mu_store_review(mu_store_t *s, size_t run, size_t request)
     return !changed(s, q, q && number(q, 1, run) && number(q, 2, request), 1);
 }
 
+int mu_store_review_jobs(mu_store_t *s, size_t id)
+{
+    return !s || *s->scope || s->failed || !s->receipts || !id || !latest(s, id) || !mu_db_review_jobs(s, 1);
+}
+
 int mu_store_delete(mu_store_t *s, size_t id)
 {
+    size_t live;
     if (!s || *s->scope || s->failed || !id || !execute(s, "BEGIN IMMEDIATE")) return 1;
-    return !mu_db_commit(s, latest(s, id) && (!s->knowledge || mu_notes_revoke_sources(s)) &&
+    return !mu_db_commit(s, latest(s, id) && mu_db_active_jobs(s, 0, &live) && !live &&
+        (!s->knowledge || mu_notes_revoke_sources(s)) &&
         (!s->receipts || execute(s, "DELETE FROM task_state")) &&
         execute(s, "DELETE FROM records;DELETE FROM attempts;DELETE FROM runs;"));
 }

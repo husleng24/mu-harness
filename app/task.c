@@ -2,6 +2,7 @@
 #include "decimal.h"
 #include "tools/local_tools.h"
 #include "tools/changes.h"
+#include "tools/jobs.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -13,6 +14,7 @@ struct mu_task {
     mu_tool_adapter_t tools;
     mu_model_adapter_t model;
     mu_changes_t *changes;
+    mu_jobs_t *jobs;
     void *unclosed_tool, *unclosed_model;
     int used;
 };
@@ -100,6 +102,7 @@ static int parse(int argc, char **argv, mu_task_options_t *out, mu_run_options_t
             if (!bounded(argv[++i], 1, limit, &run->parent)) return 0;
         }
 #endif
+        else if (!o.jobs && !strcmp(argv[i], "--jobs")) o.jobs = 1;
         else if (run && !run->activity && strcmp(argv[i], "--activity") == 0) run->activity = 1;
         else if (run && !run->diff && strcmp(argv[i], "--diff") == 0) run->diff = o.capture = 1;
         else if (run && !run->track && strcmp(argv[i], "--track") == 0 && i + 1 < argc) {
@@ -112,7 +115,7 @@ static int parse(int argc, char **argv, mu_task_options_t *out, mu_run_options_t
         else return 0;
     }
     if (provider && !model && strcmp(o.provider, out->provider) != 0) o.model = NULL;
-    if (o.scope.search && !o.allow_read) return 0;
+    if ((o.scope.search && !o.allow_read) || (o.jobs && !o.scope.exec)) return 0;
     if ((o.workspace != NULL && *o.workspace == 0) || *o.provider == 0 ||
         (o.model != NULL && *o.model == 0) ||
         (o.text != NULL && (*o.text == 0 || strlen(o.text) > MU_CONTEXT_TASK_CAP))) return 0;
@@ -241,6 +244,7 @@ mu_context_result_t mu_task_open_turn(const mu_task_options_t *options, mu_turn_
     t->local.expected = &t->context.workspace_id;
     {
         mu_local_scope_t scope = options->scope;
+        scope.receipt = options->receipt;
         if (options->capture && !scope.changes) {
             t->changes = mu_changes_open(options->workspace, t->local.expected);
             if (!t->changes) {
@@ -248,6 +252,14 @@ mu_context_result_t mu_task_open_turn(const mu_task_options_t *options, mu_turn_
                 mu_task_context_close(&t->context); free(t); return MU_CONTEXT_ERROR;
             }
             scope.changes = t->changes;
+        }
+        if (options->jobs && scope.exec && !scope.jobs) {
+            t->jobs = mu_jobs_open(options->workspace, t->local.expected, options->command_timeout_ms);
+            if (!t->jobs) {
+                *error = "Cannot initialize job service";
+                (void)mu_task_close(t); return MU_CONTEXT_ERROR;
+            }
+            scope.jobs = t->jobs;
         }
         t->tools = mu_local_select(&t->local, scope);
     }
@@ -265,6 +277,7 @@ mu_context_result_t mu_task_open(const mu_task_options_t *options,
 }
 mu_task_context_t *mu_task_context(mu_task_t *task) { return &task->context; }
 mu_changes_t *mu_task_changes(mu_task_t *task) { return task->changes; }
+mu_jobs_t *mu_task_jobs(mu_task_t *task) { return task->jobs; }
 mu_result_t mu_task_run(mu_task_t *task, const mu_session_config_t *config,
     const mu_model_adapter_t *model, const mu_model_adapter_t *summary, mu_session_result_t *result)
 {
@@ -295,6 +308,7 @@ int mu_task_close(mu_task_t *task)
     if (task->unclosed_tool && task->tools.close(task->unclosed_tool) == 0) task->unclosed_tool = NULL;
     if (task->unclosed_model && task->model.close(task->unclosed_model) == 0) task->unclosed_model = NULL;
     if (task->unclosed_tool || task->unclosed_model) return 1;
+    if (mu_jobs_close(task->jobs)) return 1;
     mu_task_context_close(&task->context);
     mu_changes_close(task->changes);
     mu_task_storage_close(&task->storage);

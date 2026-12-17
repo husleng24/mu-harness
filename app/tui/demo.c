@@ -22,7 +22,7 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
     const char *task, *path, *space, *name = NULL;
     size_t i, user = context->count, path_len;
     int ok = 0;
-    (void)tools; (void)tool_count; (void)cancel;
+    (void)cancel;
     free(d->arguments); d->arguments = NULL;
     *out = (mu_model_output_t){0}; out->request_id = request->id;
     out->decision.kind = MU_DECISION_COMPLETE;
@@ -47,6 +47,24 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
         !mu_json_read(&parsed, context->records[user].data.user.data, context->records[user].data.user.size, MU_TASK_BYTES)) goto done;
     task = mu_json_string(yyjson_obj_get(yyjson_doc_get_root(parsed.doc), "task"));
     if (task == NULL) goto done;
+    /* The offline fixture uses exactly the declarations the Host supplied
+     * for this decision. Validation and approval still run in the Host. */
+    if (!strncmp(task, "tool ", 5) && (space = strchr(task + 5, ' '))) {
+        size_t n = (size_t)(space - task - 5), size = strlen(space + 1);
+        for (i = 0; i < tool_count; ++i)
+            if (tools[i].name.size == n && !memcmp(tools[i].name.data, task + 5, n)) break;
+        if (i == tool_count) {
+            out->text = span("Tool unavailable in this mode or scope");
+            goto done;
+        }
+        if (n > MU_TASK_ACTION_BYTES || size > MU_TASK_ACTION_BYTES - n ||
+            !(d->arguments = malloc(size + 1))) goto failed;
+        strcpy(d->arguments, space + 1);
+        d->action = (mu_action_t){1, tools[i].name, span(d->arguments)};
+        out->decision = (mu_decision_t){MU_DECISION_ACTIONS, &d->action, 1};
+        out->text = span("");
+        goto done;
+    }
     /* Answer from the actual evidence in this USER. No path lookup or tool
      * execution is necessary, even if the original file has since changed. */
     if (!strcmp(task, "recall")) {

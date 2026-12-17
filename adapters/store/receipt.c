@@ -9,7 +9,7 @@
 static const char schema[] =
     "CREATE TABLE task_state(task INTEGER PRIMARY KEY,granted INTEGER NOT NULL,charged INTEGER NOT NULL,"
     "held INTEGER NOT NULL,http INTEGER NOT NULL,live INTEGER NOT NULL,uncertain INTEGER NOT NULL,"
-    "gap INTEGER NOT NULL,snapshot BLOB) STRICT";
+    "gap INTEGER NOT NULL,snapshot BLOB,resources TEXT NOT NULL) STRICT";
 
 static int field(sqlite3_stmt *q, int column, size_t *value)
 {
@@ -29,7 +29,7 @@ int mu_db_receipt_load(mu_store_t *s, size_t task, mu_receipt_t *out)
     out->known = out->uncertain = 0;
     out->gap = 1; out->live = 0;
     if (!s->receipts) return 1;
-    q = prepare(s, "SELECT granted,charged,held,http,live,uncertain,gap,snapshot FROM task_state WHERE task=?");
+    q = prepare(s, "SELECT granted,charged,held,http,live,uncertain,gap,snapshot,resources FROM task_state WHERE task=?");
     rc = q && number(q, 1, task) ? sqlite3_step(q) : SQLITE_ERROR;
     if (rc == SQLITE_DONE) return sqlite3_finalize(q) == SQLITE_OK;
     ok = rc == SQLITE_ROW && field(q, 0, &b->granted) && field(q, 1, &b->charged) &&
@@ -38,9 +38,17 @@ int mu_db_receipt_load(mu_store_t *s, size_t task, mu_receipt_t *out)
         b->charged <= b->granted && b->held <= b->granted - b->charged && b->http <= b->charged;
     if (ok) {
         out->known = 1;
+        {
+            const unsigned char *text = sqlite3_column_text(q, 8);
+            size_t i, n = (size_t)sqlite3_column_bytes(q, 8);
+            ok = text && n < sizeof(out->resources);
+            for (i = 0; ok && i < n; ++i)
+                if (text[i] != '\n' && (text[i] < 32 || text[i] >= 127)) ok = 0;
+            if (ok) memcpy(out->resources, text, n + 1);
+        }
         out->gap = (int)gap;
         out->uncertain = (int)uncertain;
-        if (!gap && out->restore) {
+        if (ok && !gap && out->restore) {
             const void *bytes = sqlite3_column_blob(q, 7);
             int n = sqlite3_column_bytes(q, 7);
             ok = sqlite3_column_type(q, 7) == SQLITE_BLOB && bytes && n > 0 && (size_t)n <= MU_RECEIPT_CAP &&
@@ -65,18 +73,18 @@ int mu_store_receipt(mu_store_t *s, mu_receipt_t *r)
 int mu_store_fund(mu_store_t *s, size_t parent, size_t extra, mu_receipt_t *r)
 {
     if (!s || !*s->scope || s->multi || s->active || s->failed || s->run || s->receipt || !r ||
-        (parent && !mu_db_receipt_load(s, 1, r)) || !mu_budget_add(&r->budget, extra)) return 1;
+        (parent && !mu_db_receipt_load(s, 1, r)) || r->live || !mu_budget_add(&r->budget, extra)) return 1;
     s->receipt = r;
     return 0;
 }
 
 static int save(mu_store_t *s, size_t task, mu_receipt_t *r, int snapshot)
 {
-    static const char insert[] = "INSERT INTO task_state VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(task) DO UPDATE SET "
+    static const char insert[] = "INSERT INTO task_state VALUES(?,?,?,?,?,?,?,?,?,?10) ON CONFLICT(task) DO UPDATE SET "
         "granted=excluded.granted,charged=excluded.charged,held=excluded.held,http=excluded.http,"
-        "live=excluded.live,uncertain=excluded.uncertain,gap=excluded.gap,snapshot=excluded.snapshot";
+        "live=excluded.live,uncertain=excluded.uncertain,gap=excluded.gap,snapshot=excluded.snapshot,resources=excluded.resources";
     static const char update[] = "UPDATE task_state SET granted=?2,charged=?3,held=?4,http=?5,live=?6,"
-        "uncertain=?7 WHERE task=?1";
+        "uncertain=?7,resources=?10 WHERE task=?1";
     unsigned char *data = NULL;
     size_t size = 0;
     mu_budget_t b = r->budget;
@@ -92,6 +100,8 @@ static int save(mu_store_t *s, size_t task, mu_receipt_t *r, int snapshot)
     ok = changed(s, q, q && number(q, 1, task) && number(q, 2, b.granted) &&
         number(q, 3, b.charged) && number(q, 4, b.held) && number(q, 5, b.http) &&
         number(q, 6, r->live) && number(q, 7, (size_t)!!r->uncertain) &&
+        memchr(r->resources, 0, sizeof(r->resources)) &&
+        sqlite3_bind_text(q, 10, r->resources, -1, SQLITE_STATIC) == SQLITE_OK &&
         (!snapshot || (size <= MU_RECEIPT_CAP && number(q, 8, !size) &&
             (!size || (data && sqlite3_bind_blob(q, 9, data, (int)size, SQLITE_STATIC) == SQLITE_OK)))), 1);
     if (ok) {
@@ -100,6 +110,22 @@ static int save(mu_store_t *s, size_t task, mu_receipt_t *r, int snapshot)
     }
     free(data);
     return ok;
+}
+
+int mu_db_active_jobs(mu_store_t *s, size_t own, size_t *task)
+{
+    sqlite3_stmt *q;
+    int ok;
+    *task = 0;
+    if (!s->receipts) return 1;
+    q = prepare(s, "SELECT coalesce(min(task),0) FROM task_state WHERE live>0 AND task<>?");
+    ok = q && number(q, 1, own) && sqlite3_step(q) == SQLITE_ROW && field(q, 0, task);
+    return sqlite3_finalize(q) == SQLITE_OK && ok;
+}
+int mu_db_review_jobs(mu_store_t *s, size_t task)
+{
+    sqlite3_stmt *q = prepare(s, "UPDATE task_state SET live=0,uncertain=1 WHERE task=? AND live>0");
+    return changed(s, q, q && number(q, 1, task), 1);
 }
 
 int mu_db_receipt_write(mu_store_t *s, size_t task, const mu_journal_entry_t *e)

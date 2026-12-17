@@ -25,7 +25,7 @@ static void write_text(mu_tool_adapter_t *t, void *state, size_t id, const char 
 }
 static void shows(mu_changes_t *s, const char *text)
 {
-    CHECK(!mu_changes_report(s, NULL, 1, report, sizeof(report)));
+    CHECK(!mu_changes_report(s, NULL, 1, report, sizeof(report), NULL));
     CHECK(strstr(report, text) != NULL);
 }
 static void checkpoint(const char *dir, mu_workspace_id_t id, mu_changes_t *s, const char *verdict)
@@ -115,7 +115,7 @@ int main(void)
     write_text(&tools, owner, 10, "{\"path\":\"absent\",\"content\":\"a\\u001b[2J\\n\",\"overwrite\":false}");
     shows(s, "net=created");
     CHECK(strchr(report, 27) == NULL);
-    CHECK(mu_changes_report(s, "absent", 1, report, 8) != NULL);
+    CHECK(mu_changes_report(s, "absent", 1, report, 8, NULL) != NULL);
     CHECK(!tools.close(owner));
     mu_changes_close(s);
     CHECK(!unlink("out") && !unlink("ref") && !unlink("absent") && !chdir(saved) && !rmdir(dir));

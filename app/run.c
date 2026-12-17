@@ -5,6 +5,7 @@
 #include "approval.h"
 #include "activity.h"
 #include "tools/changes.h"
+#include "tools/jobs.h"
 #include "decision_local.h"
 #ifdef MU_WITH_STORE
 #include "store_cli.h"
@@ -74,9 +75,9 @@ int mu_report_command(int argc, char **argv)
         (void)snprintf(line, sizeof(line), "task_granted=%zu charged=%zu remaining=%zu known_http=%zu "
             "unconfirmed_resources=%zu receipt=%s\n", r.budget.granted, r.budget.charged, mu_budget_left(r.budget),
             r.budget.http, r.live, r.known ? "present" : "unknown");
-        error = mu_changes_report(s, argc == 5 ? argv[4] : NULL, 1, text, MU_CONTEXT_ATTACHMENT_CAP);
+        error = mu_changes_report(s, argc == 5 ? argv[4] : NULL, 1, text, MU_CONTEXT_ATTACHMENT_CAP, NULL);
         if (error) { (void)say(stderr, error); (void)say(stderr, "\n"); }
-        else if (say(stdout, line) && say(stdout, text)) rc = 0;
+        else if (say(stdout, line) && say(stdout, r.resources) && say(stdout, text)) rc = 0;
     }
     mu_changes_close(s);
     free(text);
@@ -126,11 +127,11 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     const mu_task_options_t *options = &cli.task;
     const char *error;
     size_t i, http_attempts;
+    mu_receipt_t receipt = {0};
 #ifdef MU_WITH_STORE
     size_t run_id = 0;
     mu_store_t *store = NULL;
     mu_host_journal_t journal;
-    mu_receipt_t receipt = {0};
 #endif
     mu_session_config_t config = {0};
     mu_local_decision_t decision;
@@ -163,6 +164,7 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         return 2;
     }
     if (*cancel) return 130;
+    cli.task.receipt = &receipt;
     if (cli.memory.mode == MU_MEMORY_DECISION) {
         if (mu_local_decision_init(&decision, options->text) != MU_OK) {
             (void)say(stderr, "Cannot bind decision memory to this task.\n");
@@ -190,12 +192,17 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         goto done;
     }
     context = mu_task_context(task);
+    (void)snprintf(line, sizeof(line), "workspace_rules=%s source=workspace-root/AGENTS.md bytes=%zu\n",
+                   context->rules_present ? "loaded" : "absent", context->rules_bytes);
+    if (!say(stderr, line)) goto done;
+    approval.scope.jobs = mu_task_jobs(task);
 #ifdef MU_WITH_STORE
     if (cli.directory) {
         mu_changes_bind(mu_task_changes(task), &receipt, options->snapshots);
         if (mu_store_open_checked(cli.directory, options->workspace, &context->workspace_id, !cli.parent, &store) ||
             (cli.parent && mu_cli_handoff(store, cli.parent, context)) ||
             mu_store_fund(store, cli.parent, options->requests, &receipt)) {
+            if (receipt.live) (void)say(stderr, "Inspect orphaned jobs before mu memory resources DIR LATEST_RUN --reconciled\n");
             (void)say(stderr, "Store or handoff refused. Check scope, private directory, lock, latest run and capacity. No inference sent.\n");
             goto done;
         }
@@ -206,9 +213,6 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         (cli.actual && (error = mu_changes_select(mu_task_changes(task), cli.actual, cli.reference)))) {
         (void)say(stderr, error); (void)say(stderr, "\n"); goto done;
     }
-    (void)snprintf(line, sizeof(line), "workspace_rules=%s source=workspace-root/AGENTS.md bytes=%zu\n",
-                   context->rules_present ? "loaded" : "absent", context->rules_bytes);
-    if (!say(stderr, line)) goto done;
     if (cli.memory.mode == MU_MEMORY_SUMMARY || cli.memory.mode == MU_MEMORY_ADAPTIVE) {
         selection.instructions = mu_session_summary_instructions();
         summary_provider = mu_provider_open(&selection, &summary_adapter, &error);
@@ -237,11 +241,15 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     }
 #endif
     rc = mu_task_run(task, &config, &adapter, summary_provider ? &summary_adapter : NULL, &session);
+    if (mu_task_jobs(task)) {
+        if (mu_jobs_stop_all(mu_task_jobs(task))) report_incomplete = 1;
+        if (mu_jobs_record(mu_task_jobs(task), &receipt) || !say(stderr, receipt.resources)) report_incomplete = 1;
+    }
     if (mu_task_changes(task) && !*cancel) {
         char *local = malloc(MU_CONTEXT_ATTACHMENT_CAP);
         if (cli.actual && mu_changes_check(mu_task_changes(task), cli.actual, cli.reference) != MU_CHECK_PASS)
             report_incomplete = 1;
-        error = local ? mu_changes_report(mu_task_changes(task), NULL, cli.diff, local, MU_CONTEXT_ATTACHMENT_CAP) :
+        error = local ? mu_changes_report(mu_task_changes(task), NULL, cli.diff, local, MU_CONTEXT_ATTACHMENT_CAP, NULL) :
             "Cannot allocate change report";
         if (error || !say(stderr, local)) {
             (void)say(stderr, error ? error : "Cannot display report"); (void)say(stderr, "\n");

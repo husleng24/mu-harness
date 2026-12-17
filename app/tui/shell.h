@@ -19,6 +19,7 @@ typedef struct {
     mu_tui_shell_item_t items[MU_TUI_SHELL_COUNT]; /**< Completed slots followed by at most one proposal. */
     size_t count, visible, pending; /**< Visible and pending slots are one-based, zero for none. */
     int reviewing; /**< Only a fresh, typed confirmation may launch the command. */
+    int background; /**< Pending local job, one for pipes or two for explicit PTY. */
     mu_tui_worker_t *worker; /**< Non-NULL during execution. Cancel or close on teardown. */
 } mu_tui_shell_t;
 /** Prepare an idle, typed command for review. Caller excludes concurrent
@@ -26,7 +27,8 @@ typedef struct {
  * but allows local-only commands. Copies line, never executes. Static rejection or NULL. */
 const char *mu_tui_shell_offer(mu_tui_shell_t *shell, const mu_tui_setup_t *setup, const char *line, const char *blocked);
 /** Resolve the current review, rechecking workspace and permissions. On NULL
- * a worker now borrows setup through completion. Otherwise no process started. */
+ * a worker borrows setup through completion or a task job owns the command.
+ * On a background launch error a diagnostic may remain in /jobs. */
 const char *mu_tui_shell_answer(mu_tui_shell_t *shell, const mu_tui_setup_t *setup, int allow);
 /** Poll active work. Zero while running, one after closing and publishing
  * a local record, negative on cleanup failure (stop and retain for close). */

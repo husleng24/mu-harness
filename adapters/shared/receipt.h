@@ -38,6 +38,7 @@ typedef struct {
     int (*restore)(void *, mu_bytes_t data);
     int known, gap, uncertain; /**< Stored counters present, missing evidence, possible effects. */
     size_t live; /**< Resources awaiting a confirmed stop. Never a PID. */
+    char resources[4096]; /**< Local process metadata only. No input, command or logs. */
     size_t local_run, local_request; /**< Volatile, unconfirmed effect. Durable journals use their own keys. */
 } mu_receipt_t;
 #endif
