@@ -217,9 +217,9 @@ typedef struct {
     mu_bytes_t output;          /**< Result/failure evidence within max_output_bytes; may be empty. */
 } mu_tool_output_t;
 
-/** Tool lifecycle, validation and execution; every callback is required.
+/** Tool lifecycle, validation and execution. Only guard is optional.
  * Zero-initialize before assigning fields individually. Consumers built
- * against an earlier layout must recompile for the trailing counts.
+ * against an earlier layout must recompile for the trailing fields.
  * The descriptor and caller-owned metadata stay unchanged throughout the run.
  * Host reserves result space before validation/authorization, and never treats
  * model output or registration as permission to execute an action.
@@ -283,6 +283,18 @@ typedef struct {
      * prefix. This never changes registration or proves a reference valid.
      */
     size_t summary_only_count;
+    /** Optional read-only precondition on a valid action. Called before
+     * authorization and again immediately after approval, before ATTEMPT.
+     * May recheck previously authorized inputs, never execute or grant
+     * access. No request/cancel borrow survives this synchronous call.
+     * @param[in,out] state Live tool owner. Only private state may change.
+     * @param[in] request Proposed action with its originating model request.
+     * @param[in] cancel Borrowed cancellation query, possibly without callback.
+     * @return Empty span to proceed. Otherwise a public denial reason
+     * borrowed until the next callback, within max_output_bytes. Host
+     * records DENIED without dispatch. Invalid spans fail the adapter.
+     */
+    mu_bytes_t (*guard)(void *state, const mu_request_t *request, const mu_cancel_t *cancel);
 } mu_tool_adapter_t;
 
 #endif

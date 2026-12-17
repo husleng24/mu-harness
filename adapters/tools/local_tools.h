@@ -70,6 +70,8 @@ int mu_local_is_reader(mu_bytes_t name);
 typedef struct {
     mu_local_tools_config_t config; /**< Initialize before selection. */
     const mu_workspace_id_t *expected; /**< Optional identity to require at open, borrowed through close. */
+    int directory_rules; /**< With read consent, attach new AGENTS.md versions and guard writes and process cwd. */
+    const char *root_rules; /**< If enabled, root text already sent or NULL for absent. Borrow through close. */
     mu_local_scope_t private_registered; /**< Written by mu_local_select only. */
     mu_tool_spec_t private_specs[MU_LOCAL_COUNT]; /**< Written by mu_local_select only. */
 } mu_local_selection_t;

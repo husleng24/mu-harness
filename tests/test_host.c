@@ -964,6 +964,40 @@ typedef struct {
     size_t request;
 } journal_cancel_t;
 
+static mu_bytes_t deny_guard(void *state, const mu_request_t *r, const mu_cancel_t *cancel)
+{
+    (void)state; (void)cancel;
+    CHECK(r->id == 2 && r->data.action.model_request_id == 1);
+    return (mu_bytes_t){(const unsigned char *)"unseen rule", 11};
+}
+static mu_bytes_t broken_guard(void *state, const mu_request_t *r, const mu_cancel_t *cancel)
+{
+    (void)state; (void)r; (void)cancel;
+    return (mu_bytes_t){NULL, 1};
+}
+static void test_preconditions(void)
+{
+    scenario_t s;
+    request_policy_t policy = {&s, MU_HOST_AUTH_ALLOW, 0, 0};
+    journal_probe_t probe = {0};
+    mu_host_journal_t journal = {.context=&probe, .write=record_journal};
+    initialize(&s, 7);
+    s.tools.guard = deny_guard;
+    s.config.authorize = NULL; s.config.authorize_request = request_policy;
+    s.config.authorization_context = &policy;
+    s.config.journal = &journal;
+    run(&s);
+    finish(&s, MU_COMPLETED);
+    CHECK(!policy.calls && !probe.tool_attempts && !s.fixture.tool_stats.executed);
+    CHECK(s.records[3].data.observation.status == MU_ACTION_DENIED);
+    text(s.records[3].data.observation.output, "unseen rule");
+    initialize(&s, 7);
+    s.tools.guard = broken_guard;
+    run(&s);
+    failure(&s, MU_HOST_ADAPTER, MU_WAITING);
+    CHECK(!s.fixture.tool_stats.executed && s.result.context.count == 3);
+}
+
 static int cancel_on_write(void *context, const mu_journal_entry_t *entry)
 {
     journal_cancel_t *probe = context;
@@ -1321,6 +1355,7 @@ int main(void)
     test_journal_cancellation();
     test_publication_channels();
     test_request_authorization();
+    test_preconditions();
     test_observer_publication();
     test_observer_external_outcomes();
     test_observer_excludes_pending();

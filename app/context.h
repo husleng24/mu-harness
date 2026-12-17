@@ -26,6 +26,7 @@ typedef struct {
     mu_bytes_t input; /**< Owned immutable bytes for the corresponding Host input. */
     mu_workspace_id_t workspace_id; /**< Rule snapshot's root, even when rules are absent. Unused for steering. */
     size_t rules_bytes; /**< Complete root-file byte count, zero for absent/empty. */
+    char *root_rules; /**< Owned initial text for later precondition checks, NULL if absent. */
     int rules_present; /**< Distinguishes an existing empty file from absence. */
 } mu_task_context_t;
 /** Context preparation result; failures retain no resources. */

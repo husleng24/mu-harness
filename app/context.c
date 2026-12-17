@@ -91,6 +91,7 @@ mu_context_result_t mu_task_context_load_turn(const char *workspace, const mu_wo
     context->input = (mu_bytes_t){(const unsigned char *)copy, size}; copy = NULL;
     context->workspace_id = opened;
     context->rules_bytes = rules_size; context->rules_present = read_result == MU_WORKSPACE_OK;
+    if (context->rules_present) { context->root_rules = rules; rules = NULL; }
     result = MU_CONTEXT_OK; *error = NULL;
 done:
     mu_json_close(&fact);
@@ -122,5 +123,5 @@ int mu_task_context_steer(const char *text, mu_task_context_t *context)
 }
 void mu_task_context_close(mu_task_context_t *context)
 {
-    if (context != NULL) { free((void *)context->input.data); *context = (mu_task_context_t){0}; }
+    if (context != NULL) { free((void *)context->input.data); free(context->root_rules); *context = (mu_task_context_t){0}; }
 }

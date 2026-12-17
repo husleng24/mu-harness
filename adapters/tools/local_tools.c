@@ -1,5 +1,6 @@
 #include "local_internal.h"
 #include "changes.h"
+#include "rules.h"
 #include "jobs_internal.h"
 #include "read_file.h"
 #include "shared/json.h"
@@ -48,6 +49,7 @@ static const mu_tool_spec_t specifications[MU_LOCAL_COUNT] = {
 
 typedef struct {
     mu_files_t *files;
+    mu_rules_t *rules;
     mu_process_t process;
     mu_local_scope_t registered;
 } local_t;
@@ -87,7 +89,17 @@ static int open_all(void *configuration, void **state)
 static int open_selection(void *configuration, void **state)
 {
     const mu_local_selection_t *s = configuration;
-    return open_collection(&s->config, s->expected, s->private_registered, state);
+    mu_rules_t *r = NULL;
+    if (s->directory_rules && !(r = mu_rules_open(s->config.workspace, s->expected, s->root_rules))) {
+        *state = NULL;
+        return 1;
+    }
+    if (open_collection(&s->config, s->expected, s->private_registered, state)) {
+        mu_rules_close(r);
+        return 1;
+    }
+    ((local_t *)*state)->rules = r;
+    return 0;
 }
 static int enabled(mu_local_operation_t op, mu_local_scope_t scope)
 {
@@ -163,6 +175,13 @@ static int validate(void *state, const mu_action_t *action)
     return operation == MU_LOCAL_PROCESS ? mu_process_validate(action) :
         mu_files_validate(action, operation);
 }
+static mu_bytes_t guard(void *state, const mu_request_t *request, const mu_cancel_t *cancel)
+{
+    local_t *local = state;
+    mu_local_operation_t op = identify(request->data.action.action.name, local->registered);
+    const char *reason = mu_rules_check(local->rules, op, request, cancel);
+    return reason ? (mu_bytes_t){(const unsigned char *)reason, strlen(reason)} : (mu_bytes_t){0};
+}
 static int execute(void *state, const mu_request_t *request, const mu_cancel_t *cancel, mu_tool_output_t *output)
 {
     local_t *local = state;
@@ -204,7 +223,10 @@ static int execute(void *state, const mu_request_t *request, const mu_cancel_t *
         mu_changes_command(local->registered.changes, request->id, rc ? NULL : output);
         return rc;
     }
-    return mu_files_execute(local->files, operation, request, cancel, output, local->registered.changes);
+    if (mu_files_execute(local->files, operation, request, cancel, output, local->registered.changes)) return 1;
+    if (operation == MU_LOCAL_READ)
+        mu_rules_read(local->rules, request, cancel, local->process.output, output);
+    return 0;
 }
 static int close_collection(void *state)
 {
@@ -215,6 +237,7 @@ static int close_collection(void *state)
         else local->files = NULL;
     }
     if (failed) return 1;
+    mu_rules_close(local->rules);
     free(local);
     return 0;
 }
@@ -243,6 +266,7 @@ mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scop
     /* Effects share one validation surface. Disabled effects follow the
      * visible prefix, while discovery outside the grant is never registered. */
     registered.write = registered.exec = scope.write || scope.exec;
+    if (selection->directory_rules) adapter.guard = guard;
     selection->private_registered = registered;
     for (i = 0; i < MU_LOCAL_COUNT; ++i)
         if (i != MU_LOCAL_EVIDENCE && enabled((mu_local_operation_t)i, scope))

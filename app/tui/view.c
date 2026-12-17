@@ -102,7 +102,7 @@ static int welcome(mu_tui_page_t *p, const mu_tui_view_t *v)
         if (!s->options.allow_read && !literal(p, "/permissions read        Allow this workspace for this process\n")) return 0;
     }
     return literal(p, s->demo ? "The offline demo never sends data to a service.\n" :
-        "On submit, tasks, root AGENTS.md and tool results may go to the provider.\n");
+        "On submit, tasks, root AGENTS.md, directory rules and tool results may go to the provider.\n");
 }
 static int user(mu_tui_page_t *p, const mu_record_t *record)
 {

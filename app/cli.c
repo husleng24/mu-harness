@@ -75,7 +75,7 @@ static mu_posix_result_t usage(void)
 #endif
                "Effort if compiled: Codex (listed models) low|medium|high|xhigh|max (not max on gpt-5.5); DeepSeek none|low|high|max.\n"
                "Write/exec flags enable per-action terminal confirmation, never automatic approval. Noninteractive actions are denied.\n"
-               "--allow-read includes loading/sending workspace-root AGENTS.md at task start (up to 16384 bytes); no parent/nested discovery.\n"
+               "--allow-read includes loading/sending workspace-root AGENTS.md at task start and directory AGENTS.md on read_file (16384 bytes total per read).\n"
                "--allow-search permits listing paths, scanning file contents and sending matches. Requires --allow-read.\n"
                "--activity lists operation IDs, observed change paths and command exits on stderr after the task.\n"
                "Omitted --provider selects codex; unavailable providers fail without fallback.\n"
@@ -118,7 +118,7 @@ static mu_posix_result_t usage(void)
                "Use /sessions to opt in. -c previews the latest session locally. --resume selects one.\n"
 #endif
                "Use /model, /thinking, /permissions, /login, /status and /settings save for setup. No task is submitted on startup.\n"
-               "TUI defaults: read/send on for submitted tasks (including root AGENTS.md); writes and commands ask every time.\n"
+               "TUI defaults: read/send on for submitted tasks (including root and nested AGENTS.md); writes and commands ask every time.\n"
                "Use /permissions to review access, /permissions none to disable it.\n"
                "User defaults: $MU_CONFIG_DIR/settings.json, otherwise $HOME/.mu/settings.json. No project settings or saved grants.\n"
                "Completed runs accept follow-ups; /new clears session. --demo is offline and must be the first TUI option.\n"
