@@ -93,10 +93,12 @@ const char *mu_task_plan_policy(void);
  * @return Static trusted application instructions, never workspace rules.
  */
 const char *mu_task_policy(const mu_memory_options_t *memory);
+/** @return Static instructions for one explicitly assigned child. */
+const char *mu_task_child_policy(void);
 /** @return Static workbench instructions for in-turn user updates, optional
- * command reports and any initial historical attachment. No payloads or retained inputs.
- */
-const char *mu_task_turn_policy(mu_turn_input_t first);
+ * command reports, accepted plan and any initial historical attachment.
+ * No payloads or retained inputs. */
+const char *mu_task_turn_policy(mu_turn_input_t first, int executing_plan);
 /** @return Zero-initialized policy with existing application execution limits. */
 mu_host_config_t mu_task_host_config(size_t steps);
 /** Allocate the application profile once per one-shot task or conversation.

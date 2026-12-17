@@ -83,7 +83,11 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
         if (r->data.observation.status == MU_ACTION_DENIED) out->decision.kind = MU_DECISION_REFUSE;
         goto done;
     }
-    out->text = span("Offline demo: read PATH | write PATH TEXT | wait | recall. Commands operate on the current turn.");
+    out->text = span("Offline demo: read PATH | write PATH TEXT | wait"
+#ifdef MU_WITH_STORE
+                     " | recall"
+#endif
+                     ". Commands operate on the current turn.");
     if (planning && strncmp(task, "read ", 5)) {
         if (!propose(d, task, NULL, out)) goto failed;
         goto done;
@@ -124,6 +128,9 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
         yyjson_val *items = yyjson_obj_get(yyjson_doc_get_root(parsed.doc), "handoff");
         yyjson_val *first = yyjson_arr_get_first(items);
         yyjson_val *records = yyjson_obj_get(first, "records");
+#ifndef MU_WITH_STORE
+        if (!yyjson_equals_str(yyjson_obj_get(first, "kind"), "mu_local_task")) goto done;
+#endif
         out->text = span("No selected historical observation");
         if (!yyjson_equals_str(yyjson_obj_get(first, "kind"), "mu_session_history") &&
             !yyjson_equals_str(yyjson_obj_get(first, "kind"), "mu_local_task")) goto done;

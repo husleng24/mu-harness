@@ -196,6 +196,23 @@ static void boundaries(const char *root)
     CHECK(!t.close(owner));
 }
 
+static void instructions(void)
+{
+    mu_turn_input_t input = {0};
+    const char *turn = mu_task_turn_policy(input, 0);
+    const char *policy = mu_task_policy(NULL);
+    const char *child = mu_task_child_policy();
+    CHECK(strstr(policy, "directory_rules") && strstr(policy, "Host approval"));
+    CHECK(!strstr(policy, "skills.") && !strstr(policy, "plan") && !strstr(policy, "assignment"));
+    CHECK(strstr(child, "assignment") && strstr(child, "Never delegate"));
+    CHECK(strstr(turn, "steering=true") && !strstr(turn, "handoff") && !strstr(turn, "accepted plan"));
+    CHECK(strstr(mu_task_turn_policy(input, 1), "accepted plan"));
+    input.source = MU_INPUT_HANDOFF;
+    CHECK(strstr(mu_task_turn_policy(input, 0), "handoff"));
+    turn = mu_task_turn_policy(input, 1);
+    CHECK(strstr(turn, "handoff") && strstr(turn, "accepted plan"));
+}
+
 int main(void)
 {
     char saved[4096], root[] = MU_TEST_TMP "/mu-task-XXXXXX";
@@ -203,6 +220,7 @@ int main(void)
     mu_task_options_t o = mu_task_options_defaults();
     mu_model_adapter_t m = {.configuration=&probe, .max_actions=3, .max_bytes=1024, .open=open_probe,
         .prepare=plan_actions, .commit=ok, .discard=discard, .close=ok};
+    instructions();
     CHECK(getcwd(saved, sizeof(saved)) && mkdtemp(root) && !chdir(root));
     CHECK(!mkdir("a",0700) && !mkdir("a/b",0700));
     put("AGENTS.md", "root");
