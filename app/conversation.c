@@ -6,6 +6,7 @@ struct mu_conversation {
     mu_host_storage_t storage;
     mu_host_session_t host;
     mu_task_t *retained;
+    size_t attempts;
 #ifdef MU_WITH_STORE
     mu_history_t *history;
 #endif
@@ -44,7 +45,10 @@ mu_conversation_t *mu_conversation_open_saved(const mu_task_options_t *options,
         options->model ? options->model : "demo", mu_local_is_reader, &journal);
     if (*error) return NULL;
     s = open_conversation(options, model, &journal, error);
-    if (s) s->history = history;
+    if (s) {
+        s->history = history;
+        mu_history_track(history, options->receipt);
+    }
     return s;
 }
 int mu_conversation_recording(const mu_conversation_t *s)
@@ -78,6 +82,24 @@ mu_conversation_result_t mu_conversation_run(mu_conversation_t *s, mu_turn_input
     }
     rc = mu_task_run_session(task, &s->host, result);
     *error = NULL;
+    if (s->options.attempts && s->options.receipt) {
+        mu_budget_t *b = &s->options.receipt->budget;
+        size_t calls = s->options.attempts(s->options.meter);
+        if (calls < s->attempts || calls - s->attempts > b->granted - b->http) {
+            *error = "Inconsistent model attempt count. Stop and inspect the task";
+            s->failed = 1;
+        } else {
+            size_t used = calls - s->attempts;
+            b->http += used;
+            s->attempts = calls;
+            /* A durable journal already reserved each dispatch at ATTEMPT.
+             * In memory the provider owns the count until the Run stops. */
+#ifdef MU_WITH_STORE
+            if (!s->history)
+#endif
+                b->charged += used;
+        }
+    }
     if (mu_task_close(task) != 0) {
         s->retained = task; s->failed = 1;
         *error = "Session task cleanup incomplete; owner retained";
@@ -111,6 +133,9 @@ int mu_conversation_close(mu_conversation_t *s)
     if (mu_task_close(s->retained) != 0) return 1;
     s->retained = NULL;
     if (mu_host_session_close(&s->host) != 0) return 1;
+#ifdef MU_WITH_STORE
+    if (s->history) mu_history_track(s->history, NULL);
+#endif
     mu_task_storage_close(&s->storage);
     free(s);
     return 0;

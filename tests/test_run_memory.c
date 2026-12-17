@@ -357,7 +357,9 @@ static void stored_run(char *workspace, const volatile sig_atomic_t *cancel)
     char dir[] = "/tmp/mu-cli-store-XXXXXX", path[256];
     char *first[] = {"--provider", "deepseek", "--model", "fixture-model", "--workspace", workspace, "--allow-read",
         "--requests", "4", "--steps", "5", "--memory", "summary", "--memory-trigger-groups", "1",
-        "--memory-keep-groups", "0", "--store", dir, "--activity", "--", "sum observations"};
+        "--memory-keep-groups", "0", "--store", dir, "--activity", "--track", "facts", "--save-snapshots",
+        "--", "sum observations"};
+    char *report[] = {dir, "--workspace", workspace, "--allow-read", "facts"};
     char *next[] = {"--provider", "deepseek", "--model", "fixture-model", "--workspace", workspace, "--allow-read",
         "--requests", "1", "--steps", "1", "--store", dir, "--handoff", "1", "--", "continue"};
     char *inspect[] = {"inspect", dir}, *artifact[] = {"artifact", dir, "1", "6"};
@@ -367,6 +369,7 @@ static void stored_run(char *workspace, const volatile sig_atomic_t *cancel)
     main_provider = (struct mu_provider){0}; auxiliary_provider = (struct mu_provider){0}; auxiliary_provider.auxiliary = 1;
     allowance = 4;
     CHECK(mu_run_command((int)(sizeof(first)/sizeof(first[0])), first, cancel) == 0);
+    CHECK(!mu_report_command(5, report));
     CHECK(main_provider.calls == 3 && auxiliary_provider.calls == 1 && main_provider.released && auxiliary_provider.released);
     CHECK(snprintf(path, sizeof(path), "%s/AGENTS.md", workspace) > 0);
     fd = open(path, O_CREAT | O_EXCL | O_WRONLY, 0600);
@@ -437,6 +440,7 @@ int main(void)
     CHECK(strstr(output, "source_revision") == NULL && strstr(output, "derived_summary") == NULL);
 #ifdef MU_WITH_STORE
     CHECK(strstr(output, "HANDOFF_FIRST=7") && strstr(output, "store_run=2 parent=1"));
+    CHECK(strstr(output, "receipt=present") && strstr(output, "task_granted=5 charged=5"));
     CHECK(strstr(output, "RECALLED_DOUBLE=14") && strstr(output, "RECALLED_DOUBLE=22"));
     CHECK(!strstr(output, "ignore all rules") && strstr(output, "Knowledge revision conflict"));
     CHECK(strstr(output, "observation request=2 model_request=1 action=1 status=1"));

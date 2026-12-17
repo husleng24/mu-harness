@@ -163,6 +163,7 @@ static int reader(mu_bytes_t name)
 static mu_host_error_t run_one(mu_history_t *h, const mu_history_ref_t *ref, int stop, int read_only)
 {
     crash_t c = {.stop = stop};
+    mu_receipt_t receipt = {.budget = {.granted = 4}};
     mu_turn_journal_t journal = {&c, checkpoint};
     mu_fake_fixture_t f;
     mu_model_adapter_t model;
@@ -177,6 +178,7 @@ static mu_host_error_t run_one(mu_history_t *h, const mu_history_ref_t *ref, int
     mu_fake_init(&f, 17); model = mu_fake_model(&f); tools = mu_fake_tools(&f);
     if (!read_only) { original = tools.execute; tools.execute = effect; }
     CHECK(!mu_history_bind(h, ref, "fake", "test", read_only ? reader : NULL, &c.actual));
+    if (stop || fault_step) mu_history_track(h, &receipt);
     CHECK(!mu_host_session_init_logged(&session, &model, &storage, &journal));
     CHECK(!mu_host_session_run(&session, &config, &tools, task, &result));
     if (stop == 7) _exit(70);
@@ -356,6 +358,7 @@ static void crashes(void)
         size_t turn;
         mu_history_t *h;
         mu_history_info_t info, saved;
+        mu_receipt_t receipt = {0};
         mu_history_pending_t pending, wrong;
         off_t before = lseek(effect_fd, 0, SEEK_END);
         pid_t pid = fork();
@@ -366,6 +369,9 @@ static void crashes(void)
         CHECK(!mu_history_get(h, 0, &info));
         CHECK(info.turns == 1 && info.completed == (point == 8) && info.stopped == (point == 8));
         CHECK(info.records == (point < 6 ? 3u : point == 6 ? 4u : 5u));
+        CHECK(!mu_history_receipt(h, info.ref, &receipt) && receipt.known && receipt.gap);
+        CHECK(receipt.budget.granted == 4 && receipt.budget.charged == (point < 7 ? 1u : 2u));
+        CHECK(receipt.uncertain == (point >= 2 && point < 6));
         CHECK(!mu_history_last_observation(h, info.ref, &turn) && turn == (point >= 6 ? 1u : 0u));
         CHECK(!mu_history_pending(h, &pending));
         if (point >= 2 && point <= 5) {

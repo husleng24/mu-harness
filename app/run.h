@@ -5,7 +5,10 @@
  * @brief Linux CLI assembly; mu_session_run coordinates the common Host.
  */
 #ifdef MU_WITH_STORE
-#define MU_RUN_STORE_OPTIONS "         [--store /private/directory [--handoff LATEST_RUN] | --recall DIR KEY VERSION]\n"
+/** Inspect a CLI task locally with explicit workspace read consent. No
+ * provider configuration is needed. Returns 0, 1 for failure or 2 for usage. */
+int mu_report_command(int argc, char **argv);
+#define MU_RUN_STORE_OPTIONS "         [--store /private/directory [--handoff LATEST_RUN] [--save-snapshots] | --recall DIR KEY VERSION]\n"
 #else
 #define MU_RUN_STORE_OPTIONS ""
 #endif

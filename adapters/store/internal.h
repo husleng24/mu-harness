@@ -2,6 +2,7 @@
 #define MU_STORE_INTERNAL_H
 
 #include "mu_store.h"
+#include "shared/receipt.h"
 #include <limits.h>
 #include <sqlite3.h>
 #include <stdint.h>
@@ -15,6 +16,8 @@ struct mu_store {
     int (*is_reader)(mu_bytes_t);
     size_t run, generation, blocked_request, pages;
     int multi, quota, pack_users;
+    int receipts;
+    mu_receipt_t *receipt;
 };
 
 static inline int execute(mu_store_t *s, const char *sql)
@@ -52,6 +55,8 @@ int mu_db_limit(mu_store_t *s, size_t pages);
 int mu_db_record_delta(mu_store_t *s, const mu_journal_entry_t *e, size_t *inserted);
 int mu_db_payload(sqlite3_stmt *q, int n, mu_bytes_t span);
 int mu_db_commit(mu_store_t *s, int ok);
+int mu_db_receipt_load(mu_store_t *s, size_t task, mu_receipt_t *out);
+int mu_db_receipt_write(mu_store_t *s, size_t task, const mu_journal_entry_t *entry);
 int mu_notes_valid(mu_store_t *s);
 int mu_notes_revoke_sources(mu_store_t *s);
 #endif

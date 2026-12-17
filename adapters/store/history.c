@@ -30,6 +30,7 @@ struct mu_history {
     /* The bound cursor outlives one exclusive per-turn writer. */
     mu_history_info_t head;
     mu_store_t *writer;
+    mu_receipt_t *receipt;
     int (*reader)(mu_bytes_t);
     char provider[32], model[128];
     size_t local_run, local_records, used;
@@ -278,6 +279,18 @@ static int matches(mu_history_ref_t a, mu_history_ref_t b)
         !memcmp(a.collection, b.collection, sizeof(a.collection));
 }
 
+const char *mu_history_receipt(mu_history_t *h, mu_history_ref_t ref, mu_receipt_t *out)
+{
+    mu_history_info_t info;
+    mu_store_t *s = h && out ? acquire(h, NULL) : NULL;
+    int ok;
+    if (!s) return unavailable;
+    ok = describe(h, s, ref.session, &info) && matches(info.ref, ref) &&
+        mu_db_receipt_load(s, ref.session, out);
+    if (mu_store_close(s)) return unavailable;
+    return ok ? NULL : "Session changed or invalid task receipt. Refresh /resume";
+}
+
 const char *mu_history_check(mu_history_t *h, mu_history_ref_t ref)
 {
     mu_history_info_t current;
@@ -334,6 +347,29 @@ const char *mu_history_range(mu_history_t *h, mu_history_ref_t ref, size_t from,
     *first = start;
     *count = end - start;
     return NULL;
+}
+
+const char *mu_history_steering(mu_history_t *h, mu_history_ref_t ref, size_t before,
+    int (*emit)(void *, const char *), void *context)
+{
+    mu_history_info_t info;
+    mu_store_t *s = h && emit ? acquire(h, NULL) : NULL;
+    sqlite3_stmt *q;
+    int ok, rejected = 0, rc = SQLITE_DONE;
+    if (!s) return unavailable;
+    ok = describe(h, s, ref.session, &info) && matches(info.ref, ref) && before && before <= info.turns;
+    q = ok ? prepare(s, "SELECT json_object('turn',t.turn,'record',r.idx,'kind',r.kind,'request',r.request,"
+        "'body',mu_user_text(r.body,1)) FROM turns t JOIN records r ON r.run=t.id WHERE t.session=? "
+        "AND t.turn<? AND r.stream=0 AND r.published=1 AND r.kind='steering' ORDER BY t.turn,r.idx") : NULL;
+    ok = q && number(q, 1, ref.session) && number(q, 2, before);
+    while (ok && (rc = sqlite3_step(q)) == SQLITE_ROW) {
+        const char *line = (const char *)sqlite3_column_text(q, 0);
+        if (!line || strlen(line) != (size_t)sqlite3_column_bytes(q, 0)) { ok = 0; break; }
+        if (emit(context, line)) { rejected = 1; break; }
+    }
+    if (sqlite3_finalize(q) != SQLITE_OK) ok = 0;
+    if (mu_store_close(s) || !ok || (!rejected && rc != SQLITE_DONE)) return unavailable;
+    return rejected ? mu_history_sink_error : NULL;
 }
 
 const char *mu_history_read(mu_history_t *h, mu_history_ref_t ref, size_t first, size_t count,
@@ -439,6 +475,7 @@ static int start_turn(mu_history_t *h, mu_history_info_t *head, size_t now)
         number(q, 3, now) && bind_text(q, 4, head->provider) && bind_text(q, 5, head->model), 1)) return 0;
     s->run = (size_t)sqlite3_last_insert_rowid(s->db);
     s->is_reader = h->reader;
+    s->receipt = h->receipt;
     return 1;
 }
 
@@ -453,6 +490,25 @@ static int advance(mu_store_t *s, mu_history_info_t *v)
         number(q, 6, v->ref.session) && number(q, 7, v->ref.revision), 1)) return 0;
     ++v->ref.revision;
     return 1;
+}
+void mu_history_track(mu_history_t *h, mu_receipt_t *receipt)
+{
+    h->receipt = receipt;
+}
+const char *mu_history_save(mu_history_t *h)
+{
+    mu_history_info_t current;
+    mu_store_t *s = h && !h->failure && h->receipt && h->receipt->save ? acquire(h, NULL) : NULL;
+    int ok;
+    if (!s) return unavailable;
+    s->receipt = h->receipt;
+    ok = h->enabled && describe(h, s, h->head.ref.session, &current) && matches(h->head.ref, current.ref);
+    if (ok) ok = execute(s, "BEGIN IMMEDIATE") && mu_db_commit(s,
+        mu_db_receipt_write(s, current.ref.session, NULL) && advance(s, &current));
+    if (mu_store_close(s)) return unavailable;
+    if (!ok) return "Cannot save local check. Inspect /sessions and refresh the revision";
+    h->head = current;
+    return NULL;
 }
 
 static int write_turn(void *context, size_t run, const mu_journal_entry_t *entry)
@@ -496,6 +552,7 @@ static int write_turn(void *context, size_t run, const mu_journal_entry_t *entry
         }
     }
     if (ok) ok = mu_db_record_delta(s, &e, &added);
+    if (ok) ok = mu_db_receipt_write(s, next.ref.session, user ? NULL : &e);
     if (!ok && s->quota) h->failure = full;
     if (!ok && s->blocked_request) h->failure = "Reconcile pending effects in /sessions before writing or executing";
     if (e.phase == MU_JOURNAL_PUBLISHED) published = e.records.count;
@@ -531,6 +588,7 @@ const char *mu_history_bind(mu_history_t *h, const mu_history_ref_t *ref, const 
     if (ref && (mu_history_get(h, ref->session, &info) || !matches(*ref, info.ref))) return stale;
     if (!h->enabled) return "Session saving is off";
     h->head = info;
+    h->receipt = NULL;
     h->reader = is_reader;
     h->local_run = h->local_records = 0;
     h->failure = NULL;
@@ -556,7 +614,7 @@ const char *mu_history_finish(mu_history_t *h, const mu_host_result_t *result)
         if (ok) q = prepare(s, "UPDATE turns SET finish=?,error=? WHERE id=? AND finish IS NULL");
         ok = changed(s, q, q && sqlite3_bind_int(q, 1, next.finish) == SQLITE_OK &&
             number(q, 2, next.error) && number(q, 3, s->run), 1);
-        if (!mu_db_commit(s, ok && advance(s, &next))) h->failure = failed;
+        if (!mu_db_commit(s, ok && mu_db_receipt_write(s, next.ref.session, NULL) && advance(s, &next))) h->failure = failed;
         else h->head = next;
     }
     if (mu_store_close(s) && !h->failure) h->failure = failed;
@@ -669,7 +727,8 @@ const char *mu_history_delete(mu_history_t *h, mu_history_ref_t ref)
     static const char *const cleanup[] = {
         "DELETE FROM attempts WHERE run IN (SELECT id FROM turns WHERE session=?)",
         "DELETE FROM records WHERE run IN (SELECT id FROM turns WHERE session=?)",
-        "DELETE FROM turns WHERE session=?"
+        "DELETE FROM turns WHERE session=?",
+        "DELETE FROM task_state WHERE task=?"
     };
     mu_store_t *s = h ? acquire(h, NULL) : NULL;
     sqlite3_stmt *q;
@@ -682,7 +741,7 @@ const char *mu_history_delete(mu_history_t *h, mu_history_ref_t ref)
         q = prepare(s, "DELETE FROM sessions WHERE id=?1 AND revision=?2 AND NOT EXISTS("
             "SELECT 1 FROM attempts a JOIN turns t ON a.run=t.id WHERE t.session=?1 AND " UNRESOLVED ")");
         ok = changed(s, q, q && number(q, 1, ref.session) && number(q, 2, ref.revision), 1);
-        for (i = 0; ok && i < sizeof(cleanup)/sizeof(*cleanup); ++i) {
+        for (i = 0; ok && i < sizeof(cleanup)/sizeof(*cleanup) - (s->receipts ? 0u : 1u); ++i) {
             q = prepare(s, cleanup[i]);
             ok = q && number(q, 1, ref.session) && sqlite3_step(q) == SQLITE_DONE;
             if (sqlite3_finalize(q) != SQLITE_OK) ok = 0;

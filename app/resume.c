@@ -21,7 +21,7 @@ const char *mu_resume_outcome(const mu_history_info_t *info)
 typedef struct {
     mu_resume_t *out;
     size_t turn, rows;
-    int overflow;
+    int overflow, prior;
 } selection_t;
 
 static const char too_large[] =
@@ -42,7 +42,12 @@ static int include_record(void *context, const char *line)
     if (!mu_json_tree(row)) goto done;
     kind = yyjson_obj_get(row, "kind");
     id = yyjson_obj_get(row, "turn");
-    if (yyjson_equals_str(kind, "user")) ++s->turn;
+    if (s->prior) {
+        if (!yyjson_equals_str(kind, "steering") || !yyjson_is_uint(id) ||
+            yyjson_get_uint(id) < s->turn || yyjson_get_uint(id) >= out->first) goto done;
+        s->turn = (size_t)yyjson_get_uint(id);
+        ++out->corrections;
+    } else if (yyjson_equals_str(kind, "user")) ++s->turn;
     else if (!s->rows || s->turn < out->first) goto done;
     if (!s->turn || !yyjson_is_uint(id) || yyjson_get_uint(id) != s->turn) goto done;
     /* Keep room for the closing array and object. An explicit range is never
@@ -60,7 +65,7 @@ done:
     return !ok;
 }
 
-static const char *build(mu_history_t *h, mu_resume_t *out, size_t first, size_t last)
+static const char *build(mu_history_t *h, mu_resume_t *out, size_t first, size_t last, int automatic)
 {
     const mu_history_info_t *info = &out->source;
     const char *error = NULL;
@@ -75,7 +80,13 @@ static const char *build(mu_history_t *h, mu_resume_t *out, size_t first, size_t
     out->size = (size_t)n;
     out->first = first;
     out->last = last;
+    out->corrections = 0;
     if (first != 1) error = mu_history_read(h, info->ref, 0, 1, MU_HISTORY_TASK_TEXT, include_record, &selection);
+    if (!error && automatic && first > 1) {
+        selection.prior = 1;
+        error = mu_history_steering(h, info->ref, first, include_record, &selection);
+        selection.prior = 0;
+    }
     if (!error && first && (first > 1 || last != info->turns))
         error = mu_history_range(h, info->ref, first, last, &index, &count);
     if (!error && first) {
@@ -98,10 +109,10 @@ const char *mu_resume_select(mu_history_t *h, size_t session, size_t first, size
     if (!out || (!first && last) || (goal_only && (first || last))) return "Invalid resume range";
     error = mu_history_get(h, session, &out->source);
     if (error) return error;
-    if (goal_only) return build(h, out, 0, 0);
+    if (goal_only) return build(h, out, 0, 0, 0);
     if (!last) last = out->source.turns;
     if (first > last || last > out->source.turns) return "Choose saved turn numbers in order";
-    error = build(h, out, first ? first : 1, last);
+    error = build(h, out, first ? first : 1, last, automatic);
     if (!automatic || error != too_large || last <= 1) return error;
 
     /* Keep intervening turns so later changes stay after their evidence.
@@ -109,8 +120,8 @@ const char *mu_resume_select(mu_history_t *h, size_t session, size_t first, size
     error = mu_history_last_observation(h, out->source.ref, &recent);
     if (error) return error;
     if (recent > 1 && recent < last) {
-        error = build(h, out, recent, last);
+        error = build(h, out, recent, last, 1);
         if (error != too_large) return error;
     }
-    return build(h, out, last, last);
+    return build(h, out, last, last, 1);
 }

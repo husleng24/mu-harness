@@ -3,6 +3,7 @@
 #include "mu_session.h"
 #include "context.h"
 #include "tools/local_tools.h"
+#include "shared/receipt.h"
 #include <stdint.h>
 /** @file task.h
  * @brief Shared single-task assembly and bounded resource ownership for CLI/TUI.
@@ -26,6 +27,10 @@ typedef struct {
     mu_local_scope_t scope; /**< Optional tools for this task, never persisted. */
     int allow_read; /**< Frontend read/rule-send consent; not persisted in settings. */
     int capture; /**< Request an owned one-shot change report; conversations supply their own. */
+    int snapshots; /**< Explicit local file snapshot storage consent for this invocation. */
+    mu_receipt_t *receipt; /**< Borrowed root task state, serialized through the active Run. */
+    void *meter; /**< Provider instance for measuring HTTP calls after a turn. */
+    size_t (*attempts)(void *meter); /**< Optional, cumulative count on this instance only. */
 } mu_task_options_t;
 /** @return Shared defaults; no request allowance, workspace, task, model or permissions. */
 mu_task_options_t mu_task_options_defaults(void);

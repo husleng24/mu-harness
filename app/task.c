@@ -82,6 +82,7 @@ static int parse(int argc, char **argv, mu_task_options_t *out, mu_run_options_t
             keep_set = 1;
         }
 #ifdef MU_WITH_STORE
+        else if (!o.snapshots && !strcmp(argv[i], "--save-snapshots")) o.snapshots = o.capture = 1;
         else if (start && !local.preview && !local.picker && !strcmp(argv[i], "--resume")) {
             if (i + 1 < argc && argv[i + 1][0] != '-') {
                 if (!bounded(argv[++i], 1, SIZE_MAX, &local.session)) return 0;
@@ -135,7 +136,7 @@ int mu_task_options_parse(int argc, char **argv, mu_run_options_t *out)
     run.task = mu_task_options_defaults();
     if (!parse(argc, argv, &run.task, &run, NULL) || !run.task.workspace || run.task.workspace[0] != '/' ||
         !run.task.allow_read || !run.task.model || !run.task.text || !run.task.requests) return 0;
-    if ((run.parent && !run.directory) ||
+    if (((run.parent || run.task.snapshots) && !run.directory) ||
         (run.recall && (run.directory || run.task.scope.write || run.task.scope.exec))) return 0;
     *out = run; return 1;
 }
@@ -240,7 +241,7 @@ mu_context_result_t mu_task_open_turn(const mu_task_options_t *options, mu_turn_
     t->local.expected = &t->context.workspace_id;
     {
         mu_local_scope_t scope = options->scope;
-        if (options->capture) {
+        if (options->capture && !scope.changes) {
             t->changes = mu_changes_open(options->workspace, t->local.expected);
             if (!t->changes) {
                 *error = "Cannot create task report";

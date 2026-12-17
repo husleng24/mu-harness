@@ -1,6 +1,7 @@
 #ifndef MU_CHANGES_H
 #define MU_CHANGES_H
 #include "local_tools.h"
+#include "shared/receipt.h"
 
 /** @file changes.h
  * @brief Task-local observations. All calls on one owner must be serialized.
@@ -18,6 +19,13 @@ typedef enum {
 mu_changes_t *mu_changes_open(const char *workspace, const mu_workspace_id_t *id);
 /** Release after all adapters using this report close. NULL is accepted. */
 void mu_changes_close(mu_changes_t *changes);
+/** Attach an owner to a local receipt. Set snapshots only with explicit
+ * permission to persist selected file contents. The receipt borrows changes
+ * until detached with NULL. Restore only into a fresh, empty report. */
+void mu_changes_bind(mu_changes_t *changes, mu_receipt_t *receipt, int snapshots);
+/** Mark coverage lost across a restart, including any unresolved effects.
+ * Called once after loading a receipt and before using the new owner. */
+void mu_changes_resume(mu_changes_t *changes, const mu_receipt_t *receipt);
 /** Pin an explicitly selected path before work starts. An absent path is
  * distinct from an empty file. Later calls never change the baseline.
  * Returns NULL or a static diagnostic. Requires local read consent. */

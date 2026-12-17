@@ -70,10 +70,16 @@ static int welcome(mu_tui_page_t *p, const mu_tui_view_t *v)
         if (v->active && !v->snapshot->done) {
             if (!literal(p, "HTTP attempts: pending until the Run stops\n")) return 0;
         } else if (v->snapshot->done) {
+            size_t limit = v->limit ? v->limit : s->options.requests;
             int n = snprintf(config, sizeof(config), "HTTP attempts: %zu/%zu this session    %zu remaining\n",
-                v->attempts, s->options.requests,
-                v->attempts < s->options.requests ? s->options.requests - v->attempts : 0);
+                v->attempts, limit, v->attempts < limit ? limit - v->attempts : 0);
             if (n < 0 || (size_t)n >= sizeof(config) || !literal(p, config)) return 0;
+            if (s->options.receipt && !s->demo) {
+                mu_budget_t b = s->options.receipt->budget;
+                n = snprintf(config, sizeof(config), "Task    %zu granted    %zu charged    %zu held    %zu left\n",
+                    b.granted, b.charged, b.held, mu_budget_left(b));
+                if (n < 0 || (size_t)n >= sizeof(config) || !literal(p, config)) return 0;
+            }
         }
         return heading(p, "Tokens") && literal(p, p->usage) && literal(p,
             "\nCtx = last response input + output; ~left uses the local model window.\n"
@@ -395,7 +401,7 @@ static int chrome(mu_tui_page_t *p, const mu_tui_view_t *v)
             rc = snprintf(p->status, sizeof(p->status), "HOST FAILURE   error=%d stage=%d   /new or /quit", (int)s->result.error, (int)s->result.stage);
         else {
             if (p->model && s->continuable) {
-                rc = snprintf(p->detail, sizeof(p->detail), "HTTP %zu/%zu   %s", v->attempts, o->requests,
+                rc = snprintf(p->detail, sizeof(p->detail), "HTTP %zu/%zu   %s", v->attempts, v->limit ? v->limit : o->requests,
                               v->exhausted ? "Limit reached; /new" : "Verify the result");
                 if (rc < 0 || (size_t)rc >= sizeof(p->detail)) return 0;
             } else strcpy(p->detail, s->continuable ? "Verify the result" : "Session stopped; /new");

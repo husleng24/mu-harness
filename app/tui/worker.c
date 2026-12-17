@@ -2,6 +2,7 @@
 #include "worker.h"
 #include "shared/image_limits.h"
 #include "tools/shell.h"
+#include "tools/changes.h"
 #include <errno.h>
 #include <pthread.h>
 #include <signal.h>
@@ -26,6 +27,7 @@ struct mu_tui_worker {
     mu_record_t records[MU_TASK_RECORDS];
     unsigned char bytes[MU_TASK_BYTES];
     size_t count, used;
+    size_t authorized_effect;
     char text[];
 };
 /* These operations on live, non-robust, correctly owned primitives cannot fail
@@ -101,6 +103,18 @@ static int append(mu_tui_worker_t *w, const mu_context_t *records)
     }
     return 1;
 }
+static void unresolved(mu_tui_worker_t *w)
+{
+    mu_receipt_t *receipt = w->options->receipt;
+    if (!receipt) return;
+    mu_changes_untracked(w->options->scope.changes);
+#ifdef MU_WITH_STORE
+    if (mu_conversation_recording(w->session)) return;
+#endif
+    receipt->uncertain = 1;
+    receipt->local_run = w->view.run_id;
+    receipt->local_request = w->authorized_effect;
+}
 static int observed(void *context, const mu_context_t *records)
 {
     mu_tui_worker_t *w = context;
@@ -118,6 +132,11 @@ static int observed(void *context, const mu_context_t *records)
                 end_preview(&w->view, records->records[i].request_id);
             if (records->records[i].kind == MU_RECORD_STEERING)
                 w->view.steered_request = records->records[i].request_id;
+            if (records->records[i].kind == MU_RECORD_OBSERVATION &&
+                records->records[i].request_id == w->authorized_effect) {
+                if (records->records[i].data.observation.status == MU_ACTION_ERROR) unresolved(w);
+                w->authorized_effect = 0;
+            }
         }
     }
     unlock(w); return rc;
@@ -156,6 +175,10 @@ static mu_host_authorization_t authorize(void *context, const mu_request_t *requ
     mu_local_operation_t op = mu_local_request(action->name, w->options->scope);
     if (op == MU_LOCAL_READ) return MU_HOST_AUTH_ALLOW;
     if (op == MU_LOCAL_UNAVAILABLE) return MU_HOST_AUTH_DENY;
+    if (w->options->receipt && w->options->receipt->local_request) {
+        lock(w); w->view.error = "Inspect /activity and /review before another effect"; unlock(w);
+        return MU_HOST_AUTH_DENY;
+    }
 #ifdef MU_WITH_STORE
     /* An approval cannot resolve an earlier effect. Reject locally before
      * prompting. The journal independently checks the actual dispatch. */
@@ -197,6 +220,7 @@ static mu_host_authorization_t authorize(void *context, const mu_request_t *requ
      * Timeout is authoritative: an accepted UI response is not execution. */
     result = w->view.fault ? MU_HOST_AUTH_ERROR :
         rc == 0 && w->responded && w->allow && !w->view.cancelled ? MU_HOST_AUTH_ALLOW : MU_HOST_AUTH_DENY;
+    if (result == MU_HOST_AUTH_ALLOW) w->authorized_effect = request->id;
     w->view.waiting = 0;
     unlock(w); return result;
 }
@@ -236,6 +260,7 @@ static void *execute(void *context)
         w->view.error = error;
         w->view.fault = outcome != MU_CONVERSATION_CANCELLED || w->view.fault;
     } else {
+        if (w->authorized_effect && r->tool_executed && w->authorized_effect == r->request_id) unresolved(w);
         if (error != NULL) { w->view.fault = 1; w->view.error = error; }
         w->view.result = *r;
         w->view.result.unclosed_model = NULL; w->view.result.unclosed_tool = NULL;

@@ -519,6 +519,9 @@ def provider_budget():
             command(t, 'check fixture', 'Request limit reached')
             t.send(b'\x15')
             command(t, '/resume 1', 'Resume session #1')
+            command(t, '/resume send reuse fixture', 'Use /resume add N')
+            t.send(b'\x15')
+            command(t, '/resume add 1', 'Additional requests proposed')
             shown = command(t, '/resume send reuse fixture', 'COMPLETED   Run 2')
             assert 'Included selected session history' in shown, shown
             shown = command(t, '/status', 'Saved session #1')
@@ -539,9 +542,46 @@ def provider_budget():
         with sqlite3.connect(next(home.rglob('sessions.sqlite3'))) as db:
             assert db.execute('SELECT turns FROM sessions').fetchall() == [(2,)]
             assert db.execute("SELECT count(*) FROM attempts WHERE kind='model'").fetchone() == (2,)
+            assert db.execute('SELECT granted,charged,http,held FROM task_state').fetchone() == (2, 2, 2, 0)
             for body, in db.execute('SELECT body FROM records'):
                 assert all(value not in stored_text(body) for value in ('TEST-CODE', 'refresh+one', 'e30.ey'))
         db.close()
+
+
+def snapshots(home):
+    work = home / 'receipt-test'
+    work.mkdir()
+    (work / 'ref').write_bytes(b'only-local')
+    (work / 'actual').write_bytes(b'only-local')
+    t = run(work, home, ['--save-snapshots'])
+    try:
+        command(t, '/sessions enable', 'preimages saved')
+        command(t, '/sessions on', 'Session saving enabled')
+        command(t, 'start', 'COMPLETED   Run 1')
+        command(t, '/check actual ref', 'snapshot=PASS')
+        exit_tui(t)
+    finally:
+        t.close()
+    with history(work, home) as db:
+        assert db.execute("SELECT count(*) FROM records WHERE instr(body, 'only-local')").fetchone() == (0,)
+        assert b'only-local' in db.execute('SELECT snapshot FROM task_state').fetchone()[0]
+    t = run(work, home, ['--save-snapshots'])
+    try:
+        command(t, '/resume 1', 'snapshot=PASS')
+        (work / 'actual').write_bytes(b'drift')
+        command(t, '/resume 1', 'snapshot=UNKNOWN')
+        command(t, '/resume send verify', 'COMPLETED   Run 1')
+        shown = command(t, '/checks', 'history=PASS')
+        assert 'snapshot=UNKNOWN' in shown and 'drift=yes' in shown
+        command(t, '/check actual ref', 'snapshot=FAIL')
+        command(t, '/new', 'New empty session')
+        command(t, '/sessions delete 1', 'delete 1 confirm')
+        command(t, '/sessions delete 1 confirm', 'deleted')
+        exit_tui(t)
+    finally:
+        t.close()
+    with history(work, home) as db:
+        assert not db.execute('SELECT * FROM task_state').fetchall()
 
 
 def main():
@@ -630,6 +670,7 @@ def main():
         repeated_resume(home)
         picker(home)
         continuation_inputs(home)
+        snapshots(home)
         directory_rules(work, home)
     print('tui_history: opt-in, durable turns and local browsing passed')
 

@@ -29,6 +29,9 @@ typedef struct {
     size_t offset, count, selected; /**< Page start, valid rows and cursor. */
     int more; /**< Another page exists. */
     mu_resume_t resume; /**< Owned immutable attachment through submission. */
+    mu_receipt_t receipt; /**< Counters and optional file snapshots from this revision. */
+    mu_changes_t *changes; /**< Local preview owner, transferred only on explicit submission. */
+    size_t extra; /**< Explicit add request, confirmed only by /resume send. */
     int preview; /**< Eligible only until the next dismissal or setup command. */
 } mu_tui_sessions_t;
 

@@ -28,6 +28,29 @@ static void shows(mu_changes_t *s, const char *text)
     CHECK(!mu_changes_report(s, NULL, 1, report, sizeof(report)));
     CHECK(strstr(report, text) != NULL);
 }
+static void checkpoint(const char *dir, mu_workspace_id_t id, mu_changes_t *s, const char *verdict)
+{
+    unsigned char *data = NULL;
+    size_t size = 0;
+    mu_receipt_t r = {.known = 1};
+    mu_changes_t *loaded;
+    mu_changes_bind(s, &r, 0);
+    CHECK(!r.save && !r.restore);
+    mu_changes_bind(s, &r, 1);
+    CHECK(r.save && !r.save(s, &data, &size) && size > 8);
+    loaded = mu_changes_open(dir, &id); CHECK(loaded);
+    CHECK(r.restore(loaded, (mu_bytes_t){data, size - 1}));
+    mu_changes_close(loaded);
+    loaded = mu_changes_open(dir, &id); CHECK(loaded);
+    CHECK(!r.restore(loaded, (mu_bytes_t){data, size}));
+    mu_changes_resume(loaded, &r);
+    shows(loaded, verdict);
+    r.uncertain = 1;
+    mu_changes_resume(loaded, &r);
+    shows(loaded, "snapshot=UNKNOWN");
+    mu_changes_close(loaded);
+    free(data);
+}
 int main(void)
 {
     char dir[] = "/tmp/mu-changes-XXXXXX", saved[4096];
@@ -57,11 +80,13 @@ int main(void)
     CHECK(mu_changes_check(s, "out", "ref") == MU_CHECK_PASS);
     write_text(&tools, owner, 4, go);
     shows(s, "snapshot=PASS");
+    checkpoint(dir, id, s, "snapshot=PASS");
     write_text(&tools, owner, 6, undo);
     shows(s, "net=unchanged");
     write_text(&tools, owner, 8, go);
     shows(s, "UNCHECKED");
     shows(s, "replacements=3");
+    checkpoint(dir, id, s, "snapshot=UNCHECKED");
     CHECK(mu_changes_check(s, "out", "ref") == MU_CHECK_PASS);
     put("out", "other\n");
     shows(s, "drift=yes");

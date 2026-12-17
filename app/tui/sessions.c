@@ -3,6 +3,7 @@
 #include "decimal.h"
 #include "queue.h"
 #include "shared/json.h"
+#include "tools/changes.h"
 #include <errno.h>
 #include <inttypes.h>
 #include <stdarg.h>
@@ -26,6 +27,10 @@ static int append(mu_tui_sessions_t *v, const char *format, ...)
 
 void mu_tui_sessions_hide(mu_tui_sessions_t *v)
 {
+    mu_changes_close(v->changes);
+    v->changes = NULL;
+    v->receipt = (mu_receipt_t){0};
+    v->extra = 0;
     v->used = v->count = 0;
     v->expires = 0;
     v->enabling = v->preview = 0;
@@ -91,7 +96,7 @@ const char *mu_tui_sessions_status(mu_tui_sessions_t *v, int current)
     else n = snprintf(v->status, sizeof(v->status),
         "Saved session #%zu    %zu turn%s    %zu record%s    revision %zu\n"
         "Saved tokens    In %zu    Out %zu    %zu decisions without counts\n%s"
-        "/resume %zu    review history before starting a fresh model allowance",
+        "/resume %zu    review history and remaining allowance",
         p.ref.session, p.turns, p.turns == 1 ? "" : "s", p.records, p.records == 1 ? "" : "s",
         p.ref.revision, p.input, p.output, p.unknown, v->warning, p.ref.session);
     if (n < 0 || (size_t)n >= sizeof(v->status)) {
@@ -166,9 +171,12 @@ static const char *consent(mu_tui_sessions_t *v, char *args)
         "Private local directory    %s\n"
         "Stored as plaintext    submitted tasks, root rules, tool parameters and results,\n"
         "                       shared attachments and public replies. May contain secrets.\n"
-        "Never saved    credentials from configuration, approvals and unsent drafts.\n\n"
+        "Never saved    credentials from configuration, approvals and unsent drafts.\n"
+        "File snapshots    %s\n\n"
         "Limit    %zu sessions    %zu records including attempts    %zu MiB database\n"
-        "Retention    ", v->directory, limits.sessions, limits.records, limits.mib) ||
+        "Retention    ", v->directory, v->setup->options.snapshots ?
+        "selected files and preimages saved as plaintext" : "off (enable at startup with --save-snapshots)",
+        limits.sessions, limits.records, limits.mib) ||
         !(limits.days ? append(v, "%zu days from the first turn", limits.days) : append(v, "no expiry")) ||
         !append(v, "\nNo automatic eviction. Expiry blocks access, not physical erasure.\n\n"
             "/sessions on    accept these settings     Esc    cancel\n"
@@ -454,6 +462,7 @@ static const char *preview(mu_tui_sessions_t *v, size_t session, size_t revision
     const mu_task_options_t *o = &v->setup->options;
     const mu_history_info_t *p = &v->resume.source;
     const char *error;
+    mu_budget_t *budget = &v->receipt.budget;
     mu_tui_sessions_hide(v);
     error = discover(v);
     if (error) return error;
@@ -462,28 +471,49 @@ static const char *preview(mu_tui_sessions_t *v, size_t session, size_t revision
     if (!error) error = mu_tui_sessions_status(v, v->saved);
     if (error) return error;
     if (revision && p->ref.revision != revision) return "Session changed. Refresh /sessions";
+    if (o->allow_read) {
+        v->changes = mu_changes_open(v->setup->workspace, &v->setup->identity);
+        if (!v->changes) return "Cannot allocate resume report";
+        mu_changes_bind(v->changes, &v->receipt, o->snapshots);
+    }
+    error = mu_history_receipt(v->store, p->ref, &v->receipt);
+    if (error) { mu_tui_sessions_hide(v); return error; }
+    mu_changes_resume(v->changes, &v->receipt);
     if (!append(v, "Resume session #%zu    revision %zu    %s    %zu saved turn%s\n%s",
                 p->ref.session, p->ref.revision, mu_resume_outcome(p), p->turns,
                 p->turns == 1 ? "" : "s", v->warning) ||
         !(v->setup->demo ? append(v, "Offline demo    no HTTP requests    %zu steps per Run\n", o->steps) :
-            append(v, "New model instance    %s / %s    thinking %s    %zu requests    %zu steps per Run\n",
+            append(v, "New model instance    %s / %s    thinking %s    %zu steps per Run\n"
+                "Task requests    %zu granted    %zu charged    %zu known HTTP    %zu remaining%s\n"
+                "/resume add N    preview an additional 1..128 requests\n",
                 o->provider, o->model ? o->model : "choose /model",
-                o->effort ? o->effort : "default", o->requests, o->steps)) ||
+                o->effort ? o->effort : "default", o->steps, budget->granted, budget->charged, budget->http,
+                mu_budget_left(*budget), v->receipt.known ? "" : " (prior allowance unknown)")) ||
+        (v->receipt.live && !append(v, "Unconfirmed resources    %zu    inspect before continuing\n", v->receipt.live)) ||
+        (v->receipt.uncertain && !append(v, "Earlier effects need verification\n")) ||
         !(goal ? append(v, "Original task only    all other records omitted") :
             append(v, "Selected turns %zu-%zu    %zu turns omitted%s", v->resume.first, v->resume.last,
                 p->turns - (v->resume.last - v->resume.first + 1),
                 v->resume.first > 1 ? " except original task" : "")) ||
         !append(v, "    %zu / %u bytes\n", v->resume.size, MU_CONTEXT_ATTACHMENT_CAP) ||
+        (v->resume.corrections && !append(v, "Also retained    %zu earlier steering records\n", v->resume.corrections)) ||
         !highlights(v) ||
         !append(v, "Prior rules and nested attachments excluded. Current AGENTS.md is read on submit.\n"
             "Historical data grants no approval. Recheck effects against the workspace.\n"
             "/resume %zu FIRST LAST    adjust turns    /resume %zu goal    original task only\n",
             p->ref.session, p->ref.session) ||
         !append(v, "%s\n\nExact historical attachment (untrusted)\n%s\n",
-            v->enabled ? "/resume send TASK    confirm history, model and new allowance    Esc    cancel" :
+            v->enabled ? "/resume send TASK    confirm history, model and allowance    Esc    cancel" :
             "Saving is off. Use /sessions enable and preview again before continuing", v->resume.json)) {
         mu_tui_sessions_hide(v);
         return "Cannot display resume preview";
+    }
+    if (v->changes && o->snapshots && !v->receipt.gap) {
+        error = mu_changes_report(v->changes, NULL, 0, v->panel + v->used, sizeof(v->panel) - v->used);
+        if (error) { mu_tui_sessions_hide(v); return error; }
+        v->used += strlen(v->panel + v->used);
+    } else if (!append(v, "Earlier file snapshots unavailable or disabled. Recheck the workspace.\n")) {
+        mu_tui_sessions_hide(v); return "Cannot display resume coverage";
     }
     v->preview = 1;
     v->expires = p->expires;
@@ -496,6 +526,18 @@ const char *mu_tui_sessions_resume(mu_tui_sessions_t *v, char *args)
     size_t id, first = 0, last = 0;
     int goal;
     if (!*args) return mu_tui_sessions_command(v, args, 0);
+    if (!strncmp(args, "add ", 4)) {
+        size_t amount;
+        mu_budget_t b = v->receipt.budget;
+        if (!v->preview || !v->enabled || v->setup->demo) return "Open a saved model task with /resume ID";
+        if (v->extra) return "Reopen the preview to change the proposed amount";
+        if (!mu_decimal(args + 4, &amount) || amount > 128 || !mu_budget_add(&b, amount) ||
+            b.granted > INT64_MAX) return "Use /resume add N with 1..128 requests";
+        if (!append(v, "\nProposed addition    %zu    %zu remaining after /resume send TASK\n",
+            amount, mu_budget_left(b))) return "Cannot display new allowance";
+        v->extra = amount;
+        return "Additional requests proposed. /resume send TASK confirms";
+    }
     mu_tui_sessions_hide(v);
     from = next(args);
     through = next(from);
@@ -531,6 +573,8 @@ const char *mu_tui_sessions_confirm(mu_tui_sessions_t *v, const char *task, mu_t
     const char *error;
     if (!v->preview || !v->enabled) return "Enable saving and open /resume ID before sending";
     if (!mu_tui_plain_task(task)) return "Use /resume send TASK with a plain instruction";
+    if (!v->setup->demo && !mu_budget_left(v->receipt.budget) && !v->extra)
+        return "Request limit reached. Use /resume add N and confirm the preview";
     error = mu_tui_setup_ready(v->setup);
     if (!error) error = mu_history_check(v->store, v->resume.source.ref);
     if (error) { mu_tui_sessions_hide(v); return error; }

@@ -8,6 +8,9 @@
 #include "decision_local.h"
 #ifdef MU_WITH_STORE
 #include "store_cli.h"
+#include "store/receipt.h"
+#include <sys/stat.h>
+#include <string.h>
 #endif
 #include "shared/posix_output.h"
 #include <stdio.h>
@@ -46,6 +49,38 @@ static int review_notice(mu_store_t *store)
         "Use the original --store directory for DIR. A new task requires fresh approval.\n",
         pending.run, pending.request, state, blocked, pending.run, pending.request);
     return n > 0 && (size_t)n < sizeof(line) && say(stderr, line);
+}
+
+int mu_report_command(int argc, char **argv)
+{
+    struct stat st;
+    mu_workspace_id_t id;
+    mu_store_t *store = NULL;
+    mu_receipt_t r = {0};
+    mu_changes_t *s;
+    char *text, line[256];
+    int rc = 1;
+    if ((argc != 4 && argc != 5) || strcmp(argv[1], "--workspace") || argv[2][0] != '/' ||
+        strcmp(argv[3], "--allow-read")) return 2;
+    if (stat(argv[2], &st) || !S_ISDIR(st.st_mode)) return 1;
+    id = (mu_workspace_id_t){st.st_dev, st.st_ino};
+    if (mu_store_open_checked(argv[0], argv[2], &id, 0, &store)) return 1;
+    s = mu_changes_open(argv[2], &id);
+    text = malloc(MU_CONTEXT_ATTACHMENT_CAP);
+    mu_changes_bind(s, &r, 1);
+    if (s && text && !mu_store_receipt(store, &r) && review_notice(store)) {
+        const char *error;
+        mu_changes_resume(s, &r);
+        (void)snprintf(line, sizeof(line), "task_granted=%zu charged=%zu remaining=%zu known_http=%zu "
+            "unconfirmed_resources=%zu receipt=%s\n", r.budget.granted, r.budget.charged, mu_budget_left(r.budget),
+            r.budget.http, r.live, r.known ? "present" : "unknown");
+        error = mu_changes_report(s, argc == 5 ? argv[4] : NULL, 1, text, MU_CONTEXT_ATTACHMENT_CAP);
+        if (error) { (void)say(stderr, error); (void)say(stderr, "\n"); }
+        else if (say(stdout, line) && say(stdout, text)) rc = 0;
+    }
+    mu_changes_close(s);
+    free(text);
+    return mu_store_close(store) ? 1 : rc;
 }
 #endif
 static int cancelled(void *context)
@@ -95,6 +130,7 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     size_t run_id = 0;
     mu_store_t *store = NULL;
     mu_host_journal_t journal;
+    mu_receipt_t receipt = {0};
 #endif
     mu_session_config_t config = {0};
     mu_local_decision_t decision;
@@ -154,6 +190,18 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         goto done;
     }
     context = mu_task_context(task);
+#ifdef MU_WITH_STORE
+    if (cli.directory) {
+        mu_changes_bind(mu_task_changes(task), &receipt, options->snapshots);
+        if (mu_store_open_checked(cli.directory, options->workspace, &context->workspace_id, !cli.parent, &store) ||
+            (cli.parent && mu_cli_handoff(store, cli.parent, context)) ||
+            mu_store_fund(store, cli.parent, options->requests, &receipt)) {
+            (void)say(stderr, "Store or handoff refused. Check scope, private directory, lock, latest run and capacity. No inference sent.\n");
+            goto done;
+        }
+        if (cli.parent) mu_changes_resume(mu_task_changes(task), &receipt);
+    }
+#endif
     if ((cli.track && (error = mu_changes_track(mu_task_changes(task), cli.track))) ||
         (cli.actual && (error = mu_changes_select(mu_task_changes(task), cli.actual, cli.reference)))) {
         (void)say(stderr, error); (void)say(stderr, "\n"); goto done;
@@ -179,9 +227,7 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
             goto done;
         }
     } else if (cli.directory) {
-        if (mu_store_open_checked(cli.directory, options->workspace, &context->workspace_id, !cli.parent, &store) ||
-            (cli.parent && mu_cli_handoff(store, cli.parent, context)) ||
-            mu_store_start_classified(store, cli.parent, options->text, mu_local_is_reader, &journal, &run_id)) {
+        if (mu_store_start_classified(store, cli.parent, options->text, mu_local_is_reader, &journal, &run_id)) {
             (void)say(stderr, "Store or handoff refused. Check scope, private directory, lock, latest run and capacity. No inference sent.\n");
             goto done;
         }
@@ -204,11 +250,22 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         free(local);
     }
 #ifdef MU_WITH_STORE
+    if (cli.directory) {
+        size_t calls = mu_provider_report(provider).attempts;
+        if (summary_provider) calls += mu_provider_report(summary_provider).attempts;
+        if (calls <= SIZE_MAX - receipt.budget.http) receipt.budget.http += calls;
+        else report_incomplete = 1;
+        (void)snprintf(line, sizeof(line), "task_granted=%zu charged=%zu reserved=%zu remaining=%zu known_http=%zu\n",
+            receipt.budget.granted, receipt.budget.charged, receipt.budget.held, mu_budget_left(receipt.budget), receipt.budget.http);
+        if (!say(stderr, line)) report_incomplete = 1;
+    }
     if (cli.directory && (rc != MU_OK || mu_store_finish(store, &session))) {
         (void)snprintf(line, sizeof(line), "Journal finalization incomplete for run=%zu. Check mu memory inspect DIR before proceeding.\n", run_id);
         (void)say(stderr, line);
         if (session.error == MU_SESSION_OK) session.error = MU_SESSION_ARCHIVE;
     }
+    if (cli.directory && options->snapshots && receipt.gap &&
+        !say(stderr, "Snapshot coverage unavailable. The task receipt holds at most 1 MiB.\n")) report_incomplete = 1;
     if (cli.directory && (rc != MU_OK || !review_notice(store))) {
         (void)snprintf(line, sizeof(line),
             "Review diagnostic unavailable for run=%zu last_request=%zu. Pending state unknown. Check mu memory inspect DIR.\n",

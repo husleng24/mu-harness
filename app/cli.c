@@ -70,6 +70,9 @@ static mu_posix_result_t usage(void)
 #ifdef MU_WITH_RUN
                "  mu run [--provider NAME] --model ID --workspace /directory --allow-read\n"
                MU_RUN_OPTIONS
+#ifdef MU_WITH_STORE
+               "  mu report DIR --workspace /directory --allow-read [PATH]\n"
+#endif
                "Effort if compiled: Codex (listed models) low|medium|high|xhigh|max (not max on gpt-5.5); DeepSeek none|low|high|max.\n"
                "Write/exec flags enable per-action terminal confirmation, never automatic approval. Noninteractive actions are denied.\n"
                "--allow-read includes loading/sending workspace-root AGENTS.md at task start (up to 16384 bytes); no parent/nested discovery.\n"
@@ -364,6 +367,14 @@ int main(int argc, char **argv)
         return usage() == MU_POSIX_OK ? 0 : 1;
 #endif
 #ifdef MU_WITH_STORE
+#ifdef MU_WITH_RUN
+    if (argc > 1 && !strcmp(argv[1], "report")) {
+        result = mu_report_command(argc - 2, argv + 2);
+        if (result == 2) (void)usage();
+        if (result == 1) (void)say(stderr, "Cannot inspect task. Check the journal, workspace and selection.\n");
+        return result;
+    }
+#endif
     if (argc > 1 && strcmp(argv[1], "memory") == 0) {
         result = mu_memory_command(argc - 2, argv + 2, &stop_requested);
         if (result == 2) (void)usage();

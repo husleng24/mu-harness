@@ -40,6 +40,45 @@ def reports(root):
         term.close()
 
 
+def resume_in_memory(root):
+    file = root / 'public-fact'
+    file.write_text('EVIDENCE_ALPHA')
+    term = Terminal(root, dimensions=(45, 115))
+    try:
+        term.command('read public-fact', 'COMPLETED   Run 1')
+        file.unlink()
+        mark = len(term.data)
+        term.send(b'write never denied\r')
+        term.approval(2, mark)
+        term.command('no', 'REFUSED')
+        term.command('/continue send recall', 'Preview /continue')
+        term.command('/continue', 'Continue task')
+        show(term, 'EVIDENCE_ALPHA', 'proposal', 'denied')
+        term.command('/continue send recall', 'COMPLETED   Run 3')
+        assert not (root / 'never').exists()
+        term.command('/continue', 'Continue task')
+        show(term, 'read public-fact', 'write never denied')
+        term.command('/new', 'New empty session')
+        file.write_text('TWO')
+        term.command('read public-fact', 'COMPLETED   Run 4')
+        file.unlink()
+        term.command('/continue', 'Continue task')
+        term.command('/continue send recall', 'COMPLETED   Run 5')
+        show(term, 'TWO')
+        mark = len(term.data)
+        term.send(b'write expected cannot-overwrite\r')
+        term.send(term.approval(6, mark) + b'\r')
+        term.wait(b'COMPLETED   Run 6', mark)
+        assert (root / 'expected').read_text() == 'result'
+        term.command('/review confirm 6 2', 'Inspect /review')
+        term.command('/review', 'Unconfirmed effect')
+        term.command('/review confirm 6 2', 'Reconciliation recorded')
+        term.send(b'/quit\r')
+        term.finish()
+    finally:
+        term.close()
+
+
 def git_review(root):
     def git(*args):
         subprocess.run(['git', *args], cwd=root, check=True, capture_output=True)
@@ -69,5 +108,6 @@ def git_review(root):
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory(prefix='mu-project-pty-') as tmp:
         reports(Path(tmp))
+        resume_in_memory(Path(tmp))
         git_review(Path(tmp))
     print('project: live snapshots and review passed')

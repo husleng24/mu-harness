@@ -1,4 +1,4 @@
-#include "changes.h"
+#include "changes_internal.h"
 #include "local_internal.h"
 #include "workspace.h"
 #include "shared/recheck.h"
@@ -7,39 +7,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-
-/* Charge both the baseline and all live comparison inputs. Reserve before
- * file replacement, including when an old tip must remain on abort. */
-#define PATHS 64u
-#define CHECKS 16u
-#define BYTE_LIMIT (8u * 1024u * 1024u)
-typedef struct { char *data; size_t size; } image_t;
-typedef struct {
-    char path[MU_WORKSPACE_PATH_CAP];
-    image_t base, tip;
-    size_t version, count, request, run;
-    int selected, drift, uncertain, durable, cleanup;
-} file_t;
-typedef struct {
-    file_t *actual, *reference;
-    image_t sample;
-    size_t tested;
-    mu_check_t result;
-    int uncertain;
-} check_t;
-struct mu_changes {
-    char workspace[MU_WORKSPACE_PATH_CAP];
-    mu_workspace_id_t id;
-    size_t used, count, checks, clock, run;
-    struct { size_t run, request, epoch; int returned, code; } command;
-    file_t files[PATHS];
-    check_t tests[CHECKS];
-    file_t *pending;
-    image_t next;
-    int untracked;
-    char git_base[MU_PROCESS_CAPTURE_CAP * 4u + 1u], git_last[MU_PROCESS_CAPTURE_CAP * 4u + 1u];
-    int git_gap;
-};
 
 mu_changes_t *mu_changes_open(const char *workspace, const mu_workspace_id_t *id)
 {
@@ -71,7 +38,7 @@ static int same(image_t a, image_t b)
     if (!a.data || !b.data) return a.data == b.data;
     return a.size == b.size && !memcmp(a.data, b.data, a.size);
 }
-static int copy(mu_changes_t *s, image_t *dst, const char *data, size_t size)
+int mu_changes_copy(mu_changes_t *s, image_t *dst, const char *data, size_t size)
 {
     if (!data) return size == 0;
     if (size >= BYTE_LIMIT - s->used || !(dst->data = malloc(size + 1))) return 0;
@@ -90,7 +57,7 @@ static file_t *remember(mu_changes_t *s, const char *path, const char *data, siz
     file_t *file;
     if (s->count == PATHS || strlen(path) >= MU_WORKSPACE_PATH_CAP) return NULL;
     file = &s->files[s->count];
-    if (!copy(s, &file->base, data, size)) return NULL;
+    if (!mu_changes_copy(s, &file->base, data, size)) return NULL;
     strcpy(file->path, path);
     file->selected = selected;
     ++s->count;
@@ -176,7 +143,7 @@ int mu_changes_prepare(mu_changes_t *s, const char *path, const char *old, size_
                        const char *next, size_t new_size)
 {
     file_t *f = lookup(s, path);
-    if (s->pending || s->clock == (size_t)-1 || !copy(s, &s->next, next, new_size)) return 0;
+    if (s->pending || s->clock == (size_t)-1 || !mu_changes_copy(s, &s->next, next, new_size)) return 0;
     if (!f) f = remember(s, path, old, old_size, 0);
     if (!f) { discard(s, &s->next); return 0; }
     observe(s, f, (image_t){(char *)old, old_size});
@@ -248,7 +215,7 @@ mu_check_t mu_changes_check(mu_changes_t *s, const char *actual, const char *ref
     buffer = malloc(MU_LOCAL_FILE_CAP + 1u);
     if (buffer && s->clock != (size_t)-1 && c->reference->base.data &&
         !read_image(s, reference, buffer, &data) && same(data, c->reference->base) &&
-        !read_image(s, actual, buffer, &data) && data.data && copy(s, &c->sample, data.data, data.size)) {
+        !read_image(s, actual, buffer, &data) && data.data && mu_changes_copy(s, &c->sample, data.data, data.size)) {
         observe(s, c->actual, data);
         c->tested = ++s->clock;
         c->uncertain = 0;
@@ -321,6 +288,7 @@ const char *mu_changes_report(mu_changes_t *s, const char *path, int detail, cha
         if (*s->git_last) mu_text_add(&out, "Git last complete refresh\n%s", s->git_last);
         if (s->git_gap) mu_text_add(&out, "Git coverage incomplete at last attempt\n");
     }
+    if (s->gap) mu_text_add(&out, "Earlier snapshots unavailable. Previous coverage UNKNOWN.\n");
     if (s->untracked) mu_text_add(&out, "Other operations may have changed untracked inputs. Command exits are historical only.\n");
     if (s->command.run) {
         mu_text_add(&out, "last command run=%zu request=%zu observed_unix_s=%zu exit=",
