@@ -224,27 +224,27 @@ static size_t attempts_used(void *meter)
     return channel->report(channel->provider).attempts;
 }
 #endif
-static const char *inspect_task(ui_t *ui, int *updated)
+static const char *inspect_task(ui_t *ui, mu_report_status_t *status)
 {
     const char *error = bind_report(ui), *path = NULL;
     char *cmd = ui->encoded;
     int detail = !strncmp(cmd, "/diff", 5);
     if (error) return error;
     if (!strncmp(cmd, "/track ", 7)) {
-        *updated = 1;
+        status->updated = 1;
         error = mu_changes_track(ui->changes, cmd + 7);
         if (error) return error;
     } else if (!strncmp(cmd, "/check ", 7)) {
         char *space = strchr(cmd + 7, ' ');
         if (ui->receipt.live) return "Stop active jobs before checking exact snapshots";
-        *updated = 1;
+        status->updated = 1;
         if (!space || space == cmd + 7 || !space[1]) return "Use /check ACTUAL REFERENCE";
         *space = 0;
         if (mu_changes_check(ui->changes, cmd + 7, space + 1) == MU_CHECK_UNKNOWN)
             error = "Cannot verify these snapshots. Check paths, size and pinned reference";
     } else if (detail && cmd[5]) path = cmd + 6;
     {
-        const char *problem = mu_changes_report(ui->changes, path, detail, ui->inspection, sizeof(ui->inspection), updated);
+        const char *problem = mu_changes_report(ui->changes, path, detail, ui->inspection, sizeof(ui->inspection), status);
         if (problem) { ui->inspection[0] = 0; return problem; }
     }
     return error;
@@ -1244,10 +1244,10 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
             if ((worker && !ui->view.done) || ui->shell.worker) { message = "Wait for the current Run"; continue; }
             mu_tui_queue_pause(&ui->queue);
             mu_tui_recall_end(&ui->recall);
-            int updated = 0;
-            message = inspect_task(ui, &updated);
+            mu_report_status_t report = {0};
+            message = inspect_task(ui, &report);
 #ifdef MU_WITH_STORE
-            if (updated && options->snapshots && mu_conversation_recording(ui->session) && ui->sessions.saved) {
+            if (report.updated && options->snapshots && mu_conversation_recording(ui->session) && ui->sessions.saved) {
                 const char *problem = mu_history_save(ui->sessions.store);
                 if (!problem) problem = mu_tui_sessions_status(&ui->sessions, 1);
                 if (problem) message = problem;

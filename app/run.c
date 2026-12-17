@@ -354,11 +354,13 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         if (mu_jobs_record(mu_task_jobs(task), &receipt) || !say(stderr, receipt.resources)) report_incomplete = 1;
     }
     if (mu_task_changes(task) && !*cancel) {
+        mu_report_status_t status = {0};
         char *local = malloc(MU_CONTEXT_ATTACHMENT_CAP);
         if (cli.actual && mu_changes_check(mu_task_changes(task), cli.actual, cli.reference) != MU_CHECK_PASS)
             report_incomplete = 1;
-        error = local ? mu_changes_report(mu_task_changes(task), NULL, cli.diff, local, MU_CONTEXT_ATTACHMENT_CAP, NULL) :
+        error = local ? mu_changes_report(mu_task_changes(task), NULL, cli.diff, local, MU_CONTEXT_ATTACHMENT_CAP, &status) :
             "Cannot allocate change report";
+        if (status.incomplete) report_incomplete = 1;
         if (error || !say(stderr, local)) {
             (void)say(stderr, error ? error : "Cannot display report"); (void)say(stderr, "\n");
             report_incomplete = 1;

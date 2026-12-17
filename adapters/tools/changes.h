@@ -47,12 +47,17 @@ void mu_changes_untracked(mu_changes_t *changes);
  * observation is immutable. Later observations replace only the latest.
  * A static error leaves a visible coverage warning. */
 const char *mu_changes_git(mu_changes_t *changes, const char *report);
+/** Additional facts about this inspection. Zero-initialize before use. */
+typedef struct {
+    int updated; /**< New drift or invalidation to checkpoint. */
+    int incomplete; /**< Unreadable input or newly invalidated check. */
+} mu_report_status_t;
 /** Inspect tracked files again. A newly observed mismatch invalidates old
  * verification until a fresh check. path may restrict the diff to one file;
- * detail includes escaped text changes. If updated is non-NULL, set it to one
- * on newly detected drift or invalidation, otherwise leave it unchanged.
+ * detail includes escaped text changes. When status is non-NULL, set flags
+ * for any newly observed issues. An incomplete report can still be displayed.
  * Output is local, never authorization.
  * Returns NULL or a static diagnostic. On error ignore the entire buffer. */
 const char *mu_changes_report(mu_changes_t *changes, const char *path, int detail, char *text, size_t capacity,
-                              int *updated);
+                              mu_report_status_t *status);
 #endif

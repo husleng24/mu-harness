@@ -98,18 +98,32 @@ const char *mu_changes_select(mu_changes_t *s, const char *actual, const char *r
     return mu_changes_track(s, actual);
 }
 static image_t latest(const file_t *file) { return file->count ? file->tip : file->base; }
-static void observe(mu_changes_t *s, file_t *f, image_t img)
+/* Every sample of an input is evidence for all checks that use it, even
+ * when it was read as the reference of a different comparison. NULL means
+ * the read failed. A missing file is a successful read of an empty image. */
+static void observe(mu_changes_t *s, file_t *f, const image_t *img, mu_report_status_t *status)
 {
     size_t i;
-    if (!same(latest(f), img)) f->drift = 1;
-    /* A conflicting observation matters even if the pending write aborts
-     * and another process restores the old bytes before the next report. */
+    if (img && !f->drift && !same(latest(f), *img)) {
+        f->drift = 1;
+        if (status) status->updated = 1;
+    }
     for (i = 0; i < s->checks; ++i) {
         check_t *c = &s->tests[i];
-        if (c->actual->version > c->tested || c->reference->version > c->tested) continue;
-        if ((c->actual == f && !same(c->sample, img)) ||
-            (c->reference == f && !same(f->base, img))) c->uncertain = 1;
+        if (c->uncertain || c->actual->version > c->tested || c->reference->version > c->tested) continue;
+        if ((c->actual == f && (!img || !same(c->sample, *img))) ||
+            (c->reference == f && (!img || !same(f->base, *img)))) {
+            c->uncertain = 1;
+            if (status) status->updated = status->incomplete = 1;
+        }
     }
+}
+static const char *inspect(mu_changes_t *s, file_t *f, char *buffer, image_t *img, mu_report_status_t *status)
+{
+    const char *error = read_image(s, f->path, buffer, img);
+    if (error && status) status->incomplete = 1;
+    observe(s, f, error ? NULL : img, status);
+    return error;
 }
 int mu_changes_enter(mu_changes_t *s)
 {
@@ -146,7 +160,7 @@ int mu_changes_prepare(mu_changes_t *s, const char *path, const char *old, size_
     if (s->pending || s->clock == (size_t)-1 || !mu_changes_copy(s, &s->next, next, new_size)) return 0;
     if (!f) f = remember(s, path, old, old_size, 0);
     if (!f) { discard(s, &s->next); return 0; }
-    observe(s, f, (image_t){(char *)old, old_size});
+    observe(s, f, &(image_t){(char *)old, old_size}, NULL);
     s->pending = f;
     return 1;
 }
@@ -214,9 +228,8 @@ mu_check_t mu_changes_check(mu_changes_t *s, const char *actual, const char *ref
     c->uncertain = 1;
     buffer = malloc(MU_LOCAL_FILE_CAP + 1u);
     if (buffer && s->clock != (size_t)-1 && c->reference->base.data &&
-        !read_image(s, reference, buffer, &data) && same(data, c->reference->base) &&
-        !read_image(s, actual, buffer, &data) && data.data && mu_changes_copy(s, &c->sample, data.data, data.size)) {
-        observe(s, c->actual, data);
+        !inspect(s, c->reference, buffer, &data, NULL) && same(data, c->reference->base) &&
+        !inspect(s, c->actual, buffer, &data, NULL) && data.data && mu_changes_copy(s, &c->sample, data.data, data.size)) {
         c->tested = ++s->clock;
         c->uncertain = 0;
         c->result = same(c->sample, c->reference->base) ? MU_CHECK_PASS : MU_CHECK_FAIL;
@@ -224,17 +237,11 @@ mu_check_t mu_changes_check(mu_changes_t *s, const char *actual, const char *ref
     free(buffer);
     return c->uncertain ? MU_CHECK_UNKNOWN : c->result;
 }
-static mu_check_t applicable(mu_changes_t *s, check_t *c, char *buf)
+static mu_check_t applicable(const check_t *c)
 {
-    image_t data;
     size_t version = c->actual->version > c->reference->version ? c->actual->version : c->reference->version;
     if (c->uncertain || c->result == MU_CHECK_UNKNOWN) return MU_CHECK_UNKNOWN;
     if (mu_recheck_kind(version, c->tested, 1, 1) == MU_EVIDENCE_UNCHECKED) return MU_CHECK_UNCHECKED;
-    if (read_image(s, c->actual->path, buf, &data) || !same(data, c->sample) ||
-        read_image(s, c->reference->path, buf, &data) || !same(data, c->reference->base)) {
-        c->uncertain = 1;
-        return MU_CHECK_UNKNOWN;
-    }
     return c->result;
 }
 
@@ -272,10 +279,11 @@ static void hunk(mu_text_t *out, image_t a, image_t b)
     lines(out, b, first, b.size - suffix, '+');
 }
 const char *mu_changes_report(mu_changes_t *s, const char *path, int detail, char *text, size_t capacity,
-                              int *updated)
+                              mu_report_status_t *status)
 {
     static const char *const names[] = {"UNKNOWN", "UNCHECKED", "FAIL", "PASS"};
     mu_text_t out = {text, 0, capacity, 0};
+    int needed[PATHS] = {0};
     char *buffer;
     size_t i;
     if (!s || !text || !capacity) return "Report unavailable";
@@ -298,28 +306,22 @@ const char *mu_changes_report(mu_changes_t *s, const char *path, int detail, cha
         else mu_text_add(&out, "unknown");
         mu_text_add(&out, " snapshot=UNKNOWN (inputs not established, see activity)\n");
     }
+    /* Sample each path once. A path filter restricts the diff, but all
+     * reported checks still need their inputs. */
     for (i = 0; i < s->checks; ++i) {
-        check_t *check = &s->tests[i];
-        int uncertain = check->uncertain;
-        mu_check_t current = applicable(s, check, buffer);
-        if (updated && check->uncertain != uncertain) *updated = 1;
-        mu_text_add(&out, "check snapshot=%s history=%s actual=", names[current], names[check->result]);
-        mu_text_quote(&out, check->actual->path);
-        mu_text_add(&out, " reference="); mu_text_quote(&out, check->reference->path);
-        mu_text_add(&out, " (exact bytes)\n");
+        needed[s->tests[i].actual - s->files] = 1;
+        needed[s->tests[i].reference - s->files] = 1;
     }
     for (i = 0; i < s->count && !out.failed; ++i) {
         file_t *f = &s->files[i];
         image_t now;
         const char *error;
+        int show = !path || !strcmp(path, f->path);
         int equal;
-        if (path && strcmp(path, f->path)) continue;
-        error = read_image(s, f->path, buffer, &now);
+        if (!show && !needed[i]) continue;
+        error = inspect(s, f, buffer, &now, status);
+        if (!show) continue;
         equal = !error && same(f->base, now);
-        if (!error && !f->drift && !same(latest(f), now)) {
-            f->drift = 1;
-            if (updated) *updated = 1;
-        }
         mu_text_quote(&out, f->path);
         mu_text_add(&out, " net=%s baseline=%s replacements=%zu drift=%s",
             error ? "unknown" : equal ? "unchanged" : !now.data ? "deleted" : !f->base.data ? "created" : "modified",
@@ -334,6 +336,14 @@ const char *mu_changes_report(mu_changes_t *s, const char *path, int detail, cha
         if (error) mu_text_add(&out, " %s", error);
         mu_text_add(&out, "\n");
         if (detail && !error && !equal && !out.failed) hunk(&out, f->base, now);
+    }
+    for (i = 0; i < s->checks; ++i) {
+        check_t *check = &s->tests[i];
+        mu_check_t current = applicable(check);
+        mu_text_add(&out, "check snapshot=%s history=%s actual=", names[current], names[check->result]);
+        mu_text_quote(&out, check->actual->path);
+        mu_text_add(&out, " reference="); mu_text_quote(&out, check->reference->path);
+        mu_text_add(&out, " (exact bytes)\n");
     }
     free(buffer);
     return out.failed ? "Diff exceeds display capacity. View a single path or a summary" : NULL;

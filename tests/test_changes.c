@@ -109,6 +109,34 @@ int main(void)
     put("ref", "other\n");
     CHECK(mu_changes_check(s, "out", "ref") == MU_CHECK_UNKNOWN);
     shows(s, "snapshot=UNKNOWN history=PASS");
+    /* Observing a conflicting input in any comparison invalidates all the
+     * live checks that depended on it, even if its bytes are restored. */
+    put("ref", "user\nnew\n");
+    put("second", "user\nnew\n");
+    CHECK(mu_changes_check(s, "out", "ref") == MU_CHECK_PASS);
+    CHECK(mu_changes_check(s, "second", "ref") == MU_CHECK_PASS);
+    CHECK(mu_changes_check(s, "ref", "second") == MU_CHECK_PASS);
+    put("ref", "changed\n");
+    CHECK(mu_changes_check(s, "out", "ref") == MU_CHECK_UNKNOWN);
+    put("ref", "user\nnew\n");
+    shows(s, "snapshot=UNKNOWN history=PASS");
+    CHECK(!strstr(report, "snapshot=PASS"));
+    checkpoint(dir, id, s, "snapshot=UNKNOWN history=PASS");
+    CHECK(mu_changes_check(s, "second", "ref") == MU_CHECK_PASS);
+    shows(s, "snapshot=PASS history=PASS actual=\"second\"");
+    CHECK(!strstr(report, "snapshot=PASS history=PASS actual=\"ref\""));
+    {
+        mu_report_status_t status = {0};
+        CHECK(!unlink("second") && !symlink("out", "second"));
+        CHECK(!mu_changes_report(s, "out", 1, report, sizeof(report), &status));
+        CHECK(status.updated && status.incomplete && !strstr(report, "snapshot=PASS"));
+        CHECK(!unlink("second"));
+        put("second", "user\nnew\n");
+        status = (mu_report_status_t){0};
+        CHECK(!mu_changes_report(s, "out", 1, report, sizeof(report), &status));
+        CHECK(!status.updated && !status.incomplete && !strstr(report, "snapshot=PASS"));
+        CHECK(!unlink("second"));
+    }
     CHECK(mu_changes_check(s, "ref", "ref") == MU_CHECK_UNKNOWN);
     CHECK(mu_changes_track(s, "../escape") != NULL);
     CHECK(!mu_changes_track(s, "absent"));
