@@ -352,7 +352,10 @@ def long_history(home):
             attachment, = json.loads(stored_text(body))['handoff']
             encoded = json.dumps(attachment, separators=(',', ':'))
             assert f'{len(encoded.encode())} / 98304 bytes' in shown, shown
-            assert encoded in ''.join(line[3:] for line in shown.splitlines()), shown
+            # screen() strips the trailing blanks of each physical row.
+            width = 112 - 3 - 1
+            rows = [('   ' + encoded[i:i + width]).rstrip() for i in range(0, len(encoded), width)]
+            assert '\n'.join(rows) in shown, shown
             assert [(r['turn'], r['body']) for r in attachment['records'] if r['kind'] == 'user'] == [
                 (1, 'read payload'), (13, 'read verdict'), (14, 'continue later')]
         # Historical verification does not establish the current file contents.
@@ -361,6 +364,39 @@ def long_history(home):
         exit_tui(t)
     finally:
         t.close()
+
+
+def historical_guidance(home):
+    work = home / 'historical-guidance'
+    sub = work / 'sub'
+    sub.mkdir(parents=True)
+    (work / 'AGENTS.md').write_text('OLD_ROOT')
+    (sub / 'AGENTS.md').write_text('OLD_DIRECTORY')
+    (sub / 'fact').write_text('evidence')
+    t = run(work, home)
+    try:
+        t.command('/sessions enable', 'plaintext')
+        t.command('/sessions on', 'Session saving enabled')
+        t.command('read sub/fact', 'COMPLETED   Run 1')
+        exit_tui(t)
+    finally:
+        t.close()
+    (work / 'AGENTS.md').write_text('CURRENT_ROOT')
+    (sub / 'AGENTS.md').write_text('CURRENT_DIRECTORY')
+    t = run(work, home)
+    try:
+        shown = command(t, '/resume 1', 'old rules or skills')
+        assert 'OLD_DIRECTORY' in shown and 'OLD_ROOT' not in shown
+        shown = command(t, '/resume send write sub/result bad', 'REFUSED   Run 1')
+        assert 'yes 1:' not in shown and not (sub / 'result').exists()
+        exit_tui(t)
+    finally:
+        t.close()
+    with history(work, home) as db:
+        body, = db.execute("SELECT body FROM records WHERE kind='user' ORDER BY run DESC LIMIT 1").fetchone()
+        envelope = json.loads(stored_text(body))
+        assert envelope['workspace_rules']['content'] == 'CURRENT_ROOT'
+        assert 'OLD_DIRECTORY' in json.dumps(envelope['handoff']) and 'OLD_ROOT' not in stored_text(body)
 
 
 def directory_rules(work, home):
@@ -676,6 +712,7 @@ def main():
         picker(home)
         continuation_inputs(home)
         snapshots(home)
+        historical_guidance(home)
         directory_rules(work, home)
     print('tui_history: opt-in, durable turns and local browsing passed')
 

@@ -44,7 +44,8 @@ static int reply_after_read(void *state, const mu_model_input_t *input, const mu
     size_t tool_count, const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
 {
     const mu_context_t *context = input->context;
-    if (context->records[context->count - 1].kind == MU_RECORD_OBSERVATION)
+    if (context->records[context->count - 1].kind == MU_RECORD_OBSERVATION ||
+        context->records[context->count - 1].kind == MU_RECORD_STEERING)
         return prepare(state, input, tools, tool_count, request, cancel, out);
     return mu_tui_demo_model().prepare(state, input, tools, tool_count, request, cancel, out);
 }
@@ -82,6 +83,56 @@ static void observation_suffix(const mu_task_options_t *options, mu_history_t *h
         }
         CHECK(calls == before + i + 1 && !mu_history_delete(h, preview->source.ref));
     }
+}
+
+static mu_bytes_t correction(void *context, size_t request)
+{
+    const mu_task_context_t *note = context;
+    CHECK(request == 3);
+    return note->input;
+}
+
+/* An automatic suffix can omit an oversized answer without dropping the
+ * operator's correction. An explicit selection must keep its exact scope. */
+static void corrected_suffix(mu_task_options_t options, mu_history_t *h, mu_resume_t *preview)
+{
+    mu_receipt_t receipt = {.budget={.granted=6}}, recovered = {0};
+    mu_host_config_t config = mu_task_host_config(3);
+    mu_host_result_t result;
+    mu_task_context_t note;
+    mu_model_adapter_t model = mu_tui_demo_model();
+    mu_conversation_t *s;
+    const char *error;
+    size_t before;
+    options.receipt = &receipt;
+    model.max_bytes = sizeof(answer);
+    model.prepare = reply_after_read;
+    s = mu_conversation_open_saved(&options, &model, h, NULL, &error);
+    CHECK(s && !error && mu_task_context_steer("preserve the original", &note));
+    config.steer = correction;
+    config.steering_context = &note;
+    length = sizeof(answer);
+    CHECK(mu_conversation_run(s, (mu_turn_input_t){.text="read original"}, &config, &result, &error)
+          == MU_CONVERSATION_RESULT);
+    CHECK(!error && result.has_finish && result.finish == MU_COMPLETED);
+    mu_task_context_close(&note);
+    turn(s, "read latest", 1);
+    turn(s, "check again", 1);
+    CHECK(!mu_conversation_close(s) && receipt.budget.charged == 5);
+    before = calls;
+    CHECK(!mu_resume_select(h, 0, 0, 0, 0, preview));
+    CHECK(preview->first == 2 && preview->last == 3 && preview->corrections == 1);
+    CHECK(strstr(preview->json, "read original") && strstr(preview->json, "preserve the original"));
+    CHECK(strstr(preview->json, "read latest") && strstr(preview->json, "check again"));
+    CHECK(!strstr(preview->json, "zzzz") && !strstr(preview->json, "workspace_rules"));
+    CHECK(!mu_resume_select(h, 0, 2, 3, 0, preview));
+    CHECK(!preview->corrections && !strstr(preview->json, "preserve the original"));
+    CHECK(!mu_resume_select(h, 0, 0, 0, 1, preview));
+    CHECK(strstr(preview->json, "read original") && !strstr(preview->json, "preserve the original"));
+    CHECK(!mu_history_receipt(h, preview->source.ref, &recovered));
+    CHECK(calls == before && recovered.known && recovered.budget.charged == 5 &&
+          mu_budget_left(recovered.budget) == 1 && recovered.budget.http == 0);
+    CHECK(!mu_history_delete(h, preview->source.ref));
 }
 
 typedef struct {
@@ -236,6 +287,7 @@ int main(void)
     }
     CHECK(calls == 4);
     observation_suffix(&options, history, preview);
+    corrected_suffix(options, history, preview);
     interrupted_batch(history, preview);
     page_limit(&options, scope, model);
     free(preview);

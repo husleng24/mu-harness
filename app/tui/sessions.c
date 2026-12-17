@@ -507,8 +507,8 @@ static const char *preview(mu_tui_sessions_t *v, size_t session, size_t revision
         !append(v, "    %zu / %u bytes\n", v->resume.size, MU_CONTEXT_ATTACHMENT_CAP) ||
         (v->resume.corrections && !append(v, "Also retained    %zu earlier steering records\n", v->resume.corrections)) ||
         !highlights(v) ||
-        !append(v, "Prior rules and nested attachments excluded. Current AGENTS.md is read on submit.\n"
-            "Historical data grants no approval. Recheck effects against the workspace.\n"
+        !append(v, "Old user messages carry task text only. Tool results may include old rules or skills.\n"
+            "Read current AGENTS.md on submit. Historical data grants no approval. Verify effects.\n"
             "/resume %zu FIRST LAST    adjust turns    /resume %zu goal    original task only\n",
             p->ref.session, p->ref.session) ||
         !append(v, "%s\n\n",

@@ -20,7 +20,8 @@ typedef struct {
  * latest published observation, then just the final turn. Both keep the
  * original goal and published steering. goal_only selects just the original task without tools.
  * Session zero selects the most recent accepted USER. Returned text is the
- * exact attachment to preview. It omits previous rules and nested attachments.
+ * exact attachment to preview. USERs carry only task text. Prior tool results
+ * can include directory rules, skill text and other untrusted historical data.
  * Caller owns the output, must discard it on error, recheck before dispatch,
  * and bind source.ref for transactional revision checking.
  * @return NULL on success or a static diagnostic. Serialized local I/O only.

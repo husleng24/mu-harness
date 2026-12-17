@@ -135,7 +135,7 @@ const char *mu_tui_continue_preview(mu_tui_continue_t *s, const mu_tui_snapshot_
                           b.charged, extra, mu_budget_left(b));
     if (receipt->uncertain) mu_text_add(&out, "Unresolved effect. Read-only until /review\n");
     if (v->pending.count) mu_text_add(&out, "Unpublished diagnostics omitted. Inspect /activity\n");
-    mu_text_add(&out, "/continue send TASK   confirm exactly this history   Esc cancels\n%s\n", s->json);
+    mu_text_add(&out, "Selected tool results may include old rules or skills.\n/continue send TASK   confirm exactly this history   Esc cancels\n%s\n", s->json);
     if (out.failed) { mu_tui_continue_clear(s); return "Cannot display continuation"; }
     s->run = v->run_id; s->extra = extra;
     return NULL;

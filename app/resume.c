@@ -74,7 +74,7 @@ static const char *build(mu_history_t *h, mu_resume_t *out, size_t first, size_t
     int n = snprintf(out->json, sizeof(out->json),
         "{\"kind\":\"mu_session_history\",\"version\":1,\"session\":%zu,\"revision\":%zu,"
         "\"turns\":%zu,\"first\":%zu,\"last\":%zu,\"last_stop\":\"%s\","
-        "\"coverage\":\"published records in range plus original task, excluding prior rules and attachments\","
+        "\"coverage\":\"selected records, original goal and any retained corrections. User messages are text only. Tool results may contain old rules.\","
         "\"records\":[", info->ref.session, info->ref.revision, info->turns, first, last, mu_resume_outcome(info));
     if (n < 0 || (size_t)n > MU_CONTEXT_ATTACHMENT_CAP - 2) return "Cannot encode session source";
     out->size = (size_t)n;
