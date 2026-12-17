@@ -28,7 +28,14 @@ int mu_store_open(const char *directory, const char *workspace, int create, mu_s
  * required. Its resolved directory must have that device and inode when
  * establishing the Store scope, before opening or creating the database.
  * The check uses the same metadata as the stored scope. The identity is
- * borrowed for this call only. A mismatch retains no owner. */
+ * borrowed for this call only. A mismatch retains no owner.
+ * @param[in] directory Private journal directory as for mu_store_open.
+ * @param[in] workspace Workspace or NULL for management.
+ * @param[in] expected Optional required identity of the workspace root.
+ * @param[in] create Allow initial creation for a bound workspace.
+ * @param[out] store Destination for the locked owner on success.
+ * @return Zero on success. Nonzero for scope, locking or storage failures.
+ */
 int mu_store_open_checked(const char *directory, const char *workspace, const mu_workspace_id_t *expected,
                           int create, mu_store_t **store);
 
@@ -54,6 +61,13 @@ int mu_store_start(mu_store_t *store, size_t parent, const char *goal, const cha
  * The exact name is borrowed for this call only. NULL or any other result
  * treats the action as a possible effect. Classification never authorizes
  * execution or resolves earlier effects. No classifier is persisted.
+ * @param[in,out] store Locked workspace owner through finish and close.
+ * @param[in] parent Zero for a new chain or the latest explicitly selected run.
+ * @param[in] goal Task description to copy before attaching history.
+ * @param[in] is_reader Optional pure classifier for the registered tools.
+ * @param[out] journal Writer and reader with the lifetime of mu_store_start.
+ * @param[out] run Persistent run identity on success.
+ * @return Zero on success. Failure leaves outputs unchanged.
  */
 int mu_store_start_classified(mu_store_t *store, size_t parent, const char *goal,
     int (*is_reader)(mu_bytes_t name), mu_host_journal_t *journal, size_t *run);

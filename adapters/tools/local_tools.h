@@ -27,7 +27,10 @@ typedef enum {
 } mu_local_operation_t;
 
 /** Report a known built-in name, or the syntax of a namespaced MCP name,
- * without implying registration or authority. Unknown names are unavailable. */
+ * without implying registration or authority.
+ * @param[in] name Borrowed action name from a public record.
+ * @return Operation for presentation only, or MU_LOCAL_UNAVAILABLE.
+ */
 mu_local_operation_t mu_local_observed(mu_bytes_t name);
 
 /** Task-local access to an already authorized observation, never a path or

@@ -281,6 +281,11 @@ mu_result_t mu_host_session_init(mu_host_session_t *session, const mu_model_adap
  * binding the owner. No I/O until a Run. The application records its terminal
  * diagnostic after cleanup. This does not enable single-task journals,
  * prefix reclamation, or mutation of a frozen instance.
+ * @param[in,out] session Stationary zero-initialized owner.
+ * @param[in] model Copied descriptor with borrowed configuration.
+ * @param[in] storage Copied descriptor with exclusive caller-owned storage.
+ * @param[in] journal Copied writer whose context stays live until successful close.
+ * @return MU_OK on success. Invalid arguments or a live owner leave the session unchanged.
  */
 mu_result_t mu_host_session_init_logged(mu_host_session_t *session, const mu_model_adapter_t *model,
     const mu_host_storage_t *storage, const mu_turn_journal_t *journal);

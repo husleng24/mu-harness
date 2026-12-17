@@ -66,18 +66,31 @@ mu_context_result_t mu_task_context_load(const char *workspace, const char *task
  * of its payload and JSON structure, not the schema or truth of the report.
  * A PNG adds only its byte count to the public envelope. The caller must
  * validate the image and retain its private bytes separately through the Run.
+ * @param[in] workspace Authorized absolute workspace directory.
+ * @param[in] expected Optional identity to verify before reading.
+ * @param[in] input Borrowed task and optional attachment for this turn.
+ * @param[in] cancel Cooperative cancellation descriptor for the snapshot.
+ * @param[out] context Empty destination. Owns the complete input on success.
+ * @param[out] error Static content-free diagnostic, NULL on success.
+ * @return MU_CONTEXT_OK, MU_CONTEXT_CANCELLED or MU_CONTEXT_ERROR.
  */
 mu_context_result_t mu_task_context_load_turn(const char *workspace, const mu_workspace_id_t *expected, mu_turn_input_t input,
     const mu_cancel_t *cancel, mu_task_context_t *context, const char **error);
 /** Encode a separate {task,steering:true} for the current Run. No file
  * access, rule replacement, attachments, scheduling or execution permission.
- * Same text and output ownership as mu_task_context_load. Returns zero with
- * an empty context on invalid input, allocation or encoding failure. */
+ * @param[in] text Explicit NUL-terminated UTF-8 update within MU_CONTEXT_TASK_CAP.
+ * @param[out] context Empty owner of the encoded input. Close after use.
+ * @return Nonzero on success, zero with empty context on failure.
+ */
 int mu_task_context_steer(const char *text, mu_task_context_t *context);
 /** Append one application-generated JSON object to an owned initial USER.
- * key is an ASCII field name supplied by the application (no user data).
- * Fields share the original encoded envelope plus attachment capacity.
- * Returns nonzero on success, otherwise unchanged. */
+ * Fields share the original envelope and attachment capacity. Caller supplies
+ * disjoint, NUL-terminated strings and guarantees valid JSON and unique keys.
+ * @param[in,out] context Exclusive owner. Success invalidates old input spans.
+ * @param[in] key New application key, 1..32 lowercase ASCII letters or underscores.
+ * @param[in] value Serialized object without surrounding whitespace.
+ * @return Nonzero on success. Failure leaves the input unchanged.
+ */
 int mu_task_context_add(mu_task_context_t *context, const char *key, const char *value);
 /** Release input after Host no longer needs it; safe on NULL/empty destinations.
  * @param[in,out] context Owner to free and zero; do not copy ownership.

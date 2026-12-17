@@ -13,10 +13,14 @@ typedef struct {
 } mu_json_writer_t;
 /** Open an empty writer with a fixed pool of the requested byte size. Close
  * it even on failure. Values and encoded strings expire together at close.
+ * @param[out] writer Empty, stationary owner of the new pool.
+ * @param[in] bytes Total bytes for document creation and encoding.
  * @return Nonzero on success, zero for capacity/allocation failure.
  */
 int mu_json_writer_open(mu_json_writer_t *writer, size_t bytes);
-/** Free a complete or partially initialized writer and reset it to empty. */
+/** Free a complete or partially initialized writer and reset it to empty.
+ * @param[in,out] writer Exclusive owner, including after a failed open.
+ */
 void mu_json_writer_close(mu_json_writer_t *writer);
 /** Serialize a value in the writer's pool and copy the complete string out.
  * @param[in,out] writer Open writer providing bounded scratch space.
