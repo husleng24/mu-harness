@@ -1,4 +1,5 @@
 #include "view.h"
+#include "tools/mcp.h"
 #include "catalog.h"
 #include "activity.h"
 #include "shared/json.h"
@@ -224,6 +225,15 @@ static int shell_page(mu_tui_page_t *p, const mu_tui_view_t *v)
     char title[112];
     const char *use = local ? "local only" : s->reviewing || s->worker || s->visible == s->pending ?
         "report for next manual task" : item->cancelled || item->error ? "local only" : "submitted with task";
+    if (s->service) {
+        if (!heading(p, "Start local MCP service   stdio   no sandbox") || !literal(p, "Workspace   ") ||
+            !literal(p, v->setup->workspace) || !block(p, MU_VIEW_USER, 1) ||
+            !literal(p, mu_mcp_command(v->setup->options.scope.mcp)) || !literal(p, "\n")) return 0;
+        if (s->worker) return literal(p, "Discovering tools. Esc cancels; effects may remain.\n");
+        return block(p, MU_VIEW_REVIEW, 1) &&
+            literal(p, "Runs the displayed argv directly. Tool parameters need separate confirmation.\n") &&
+            (!v->challenge || (literal(p, "Approve exactly:\n") && literal(p, v->challenge) && literal(p, "\n")));
+    }
     (void)snprintf(title, sizeof(title), "User shell #%zu   %s   /bin/sh -c   %llu ms",
         s->visible, use, (unsigned long long)v->setup->options.command_timeout_ms);
     if (!heading(p, title) || !literal(p, "Workspace   ") || !literal(p, v->setup->workspace) ||
@@ -315,6 +325,7 @@ static int transcript(mu_tui_page_t *p, const mu_tui_view_t *v)
             !literal(p, "\n") || !add(p, a->arguments) || !literal(p, "\n")) return 0;
         if (s->expands && !literal(p, "Beyond the listed plan scope. Review additional file or external effects above.\n"))
             return 0;
+        if (op == MU_LOCAL_MCP && !literal(p, "Sends these parameters to the named service. May have external effects.\n")) return 0;
         if (op == MU_LOCAL_LOG && !literal(p, "Sends log bytes, including possible PTY echo, to the model.\n")) return 0;
         if ((op == MU_LOCAL_START || op == MU_LOCAL_INPUT) &&
             !literal(p, "Can execute commands. PTY may echo. Do not enter secrets.\n")) return 0;
@@ -413,11 +424,13 @@ static int chrome(mu_tui_page_t *p, const mu_tui_view_t *v)
         p->short_hint = "Enter denies unless exact   PgUp/PgDn";
         strcpy(p->detail, v->challenge ? "Check the parameters" : "Preparing input");
         rc = s->waiting ? snprintf(p->status, sizeof(p->status), "APPROVAL   Run %zu:%zu", v->run, s->approval.id) :
+            v->shell->service ? snprintf(p->status, sizeof(p->status), "MCP START REVIEW") :
             snprintf(p->status, sizeof(p->status), "USER SHELL REVIEW   #%zu", v->shell->visible);
     } else if (v->shell && v->shell->worker) {
         p->placeholder = "Draft only, wait for shell";
         p->footer = p->short_hint = "Esc cancel    Ctrl-D exit";
-        rc = snprintf(p->status, sizeof(p->status), "USER SHELL RUNNING   #%zu", v->shell->visible);
+        rc = v->shell->service ? snprintf(p->status, sizeof(p->status), "MCP DISCOVERY") :
+            snprintf(p->status, sizeof(p->status), "USER SHELL RUNNING   #%zu", v->shell->visible);
     } else if (v->shell && v->shell->pending) {
         p->footer = "Enter sends task with shell report    /shell NUMBER review    /shell clear discard";
         p->short_hint = "Enter shares report   /shell clear";

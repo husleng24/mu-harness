@@ -385,11 +385,12 @@ int mu_jobs_record(mu_jobs_t *jobs, mu_receipt_t *r)
 {
     size_t i;
     mu_text_t text;
-    if (!jobs || !r) return 0;
+    if (!r || (!jobs && !r->service[0])) return 0;
     text = (mu_text_t){r->resources, 0, sizeof(r->resources), 0};
     r->resources[0] = 0;
-    r->live = 0;
-    for (i = 0; i < MU_JOB_SLOTS; ++i) {
+    r->live = (size_t)!!r->service_live;
+    if (*r->service) mu_text_add(&text, "%s", r->service);
+    for (i = 0; jobs && i < MU_JOB_SLOTS; ++i) {
         mu_job_t *job = jobs->slots[i];
         mu_job_status_t status;
         if (!job) continue;

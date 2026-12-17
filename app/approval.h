@@ -35,4 +35,7 @@ typedef struct {
  * Host handles cancellation separately and stops on ERROR without a denial.
  */
 mu_host_authorization_t mu_cli_authorize(void *context, const mu_request_t *request);
+/** Review one explicit local service launch on the same trusted terminal.
+ * A borrowed JSON configuration is copied for display only. */
+mu_host_authorization_t mu_cli_confirm_service(const mu_approval_t *policy, const char *configuration);
 #endif

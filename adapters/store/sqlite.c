@@ -623,6 +623,12 @@ int mu_store_start_classified(mu_store_t *s, size_t parent, const char *goal,
     return 0;
 }
 
+int mu_store_checkpoint(mu_store_t *s)
+{
+    return !s || !s->active || s->multi || s->failed || !s->receipt || !execute(s, "BEGIN IMMEDIATE") ||
+        !mu_db_commit(s, mu_db_receipt_write(s, 1, NULL));
+}
+
 int mu_store_finish(mu_store_t *s, const mu_session_result_t *result)
 {
     sqlite3_stmt *q;

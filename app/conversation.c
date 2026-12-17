@@ -1,5 +1,6 @@
 #include "conversation.h"
 #include "tools/jobs.h"
+#include "tools/mcp.h"
 #include <stdlib.h>
 
 struct mu_conversation {
@@ -108,9 +109,15 @@ mu_conversation_result_t mu_conversation_run(mu_conversation_t *s, mu_turn_input
     if (rc != MU_OK) {
         s->failed = 1; *error = "Session Host API failed"; return MU_CONVERSATION_ERROR;
     }
-    if (s->options.scope.jobs) {
+    if (s->options.scope.jobs || s->options.scope.mcp) {
         mu_jobs_t *jobs = s->options.scope.jobs;
-        if ((!mu_conversation_ready(s) && mu_jobs_stop_all(jobs)) || mu_jobs_record(jobs, s->options.receipt)) {
+        mu_mcp_t *mcp = s->options.scope.mcp;
+        int failed = 0;
+        if (!mu_conversation_ready(s)) {
+            if (mu_mcp_stop(mcp)) failed = 1;
+            if (mu_jobs_stop_all(jobs)) failed = 1;
+        }
+        if (mu_mcp_record(mcp, s->options.receipt) || mu_jobs_record(jobs, s->options.receipt) || failed) {
             s->failed = 1; *error = "Cannot confirm job cleanup or status";
         }
     }

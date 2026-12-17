@@ -6,6 +6,7 @@
 #include "activity.h"
 #include "tools/changes.h"
 #include "tools/jobs.h"
+#include "tools/mcp.h"
 #include "decision_local.h"
 #ifdef MU_WITH_STORE
 #include "store_cli.h"
@@ -196,6 +197,7 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
                    context->rules_present ? "loaded" : "absent", context->rules_bytes);
     if (!say(stderr, line) || (*mu_task_warnings(task) && !say(stderr, mu_task_warnings(task)))) goto done;
     approval.scope.jobs = mu_task_jobs(task);
+    approval.scope.mcp = mu_task_mcp(task);
 #ifdef MU_WITH_STORE
     if (cli.directory) {
         mu_changes_bind(mu_task_changes(task), &receipt, options->snapshots);
@@ -231,6 +233,21 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         config.summary_input_bytes = SUMMARY_INPUT_CAP;
         config.json_workspace_bytes = SUMMARY_JSON_CAP;
     }
+    if (approval.scope.mcp) {
+#ifdef MU_WITH_STORE
+        mu_store_pending_t pending;
+        if (store && (mu_store_pending(store, &pending) || pending.run)) {
+            (void)review_notice(store); goto done;
+        }
+#endif
+        if (mu_cli_confirm_service(&approval, mu_mcp_command(approval.scope.mcp)) != MU_HOST_AUTH_ALLOW) {
+            (void)say(stderr, "MCP launch not confirmed. No inference sent.\n");
+            if (*cancel) result = 130;
+            goto done;
+        }
+        receipt.live = 1;
+        (void)snprintf(receipt.resources, sizeof(receipt.resources), "MCP startup pending\n");
+    }
 #ifdef MU_WITH_STORE
     if (cli.recall) {
         if (mu_store_open_checked(cli.recall, options->workspace, &context->workspace_id, 0, &store) ||
@@ -248,9 +265,30 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         if (!say(stderr, line)) goto done;
     }
 #endif
+    if (approval.scope.mcp) {
+        char info[8192];
+        mu_changes_untracked(mu_task_changes(task));
+        error = mu_mcp_start(approval.scope.mcp, &config.host.cancel);
+        if (!error) error = mu_mcp_show(approval.scope.mcp, 0, info, sizeof(info));
+        if (!error && !say(stderr, info)) error = "Cannot display MCP discovery";
+        if (error) {
+            (void)say(stderr, error); (void)say(stderr, "\nMCP unavailable. No inference sent.\n");
+            if (mu_mcp_stop(approval.scope.mcp)) report_incomplete = 1;
+        }
+        if (mu_mcp_record(approval.scope.mcp, &receipt) || mu_jobs_record(mu_task_jobs(task), &receipt))
+            report_incomplete = 1;
+#ifdef MU_WITH_STORE
+        if (store && mu_store_checkpoint(store)) report_incomplete = 1;
+#endif
+        if (report_incomplete) (void)say(stderr, "Check MCP cleanup and task receipt.\n");
+        if (*cancel) result = 130;
+        if (report_incomplete || error) goto done;
+    }
     rc = mu_task_run(task, &config, &adapter, summary_provider ? &summary_adapter : NULL, &session);
-    if (mu_task_jobs(task)) {
+    if (mu_task_jobs(task) || approval.scope.mcp) {
+        if (mu_mcp_stop(approval.scope.mcp)) report_incomplete = 1;
         if (mu_jobs_stop_all(mu_task_jobs(task))) report_incomplete = 1;
+        if (mu_mcp_record(approval.scope.mcp, &receipt)) report_incomplete = 1;
         if (mu_jobs_record(mu_task_jobs(task), &receipt) || !say(stderr, receipt.resources)) report_incomplete = 1;
     }
     if (mu_task_changes(task) && !*cancel) {

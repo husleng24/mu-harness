@@ -3,6 +3,7 @@
 #include "tools/local_tools.h"
 #include "tools/changes.h"
 #include "tools/jobs.h"
+#include "tools/mcp.h"
 #include "tools/skills.h"
 #include <stdlib.h>
 #include <string.h>
@@ -16,6 +17,8 @@ struct mu_task {
     mu_model_adapter_t model;
     mu_changes_t *changes;
     mu_jobs_t *jobs;
+    mu_mcp_t *mcp;
+    mu_local_scope_t scope;
     void *unclosed_tool, *unclosed_model;
     int used;
 };
@@ -112,6 +115,7 @@ static int parse(int argc, char **argv, mu_task_options_t *out, mu_run_options_t
             o.skill = argv[++i];
             if (!*o.skill || strlen(o.skill) >= MU_SKILL_ID) return 0;
         }
+        else if (!o.mcp_config && !strcmp(argv[i], "--mcp") && i+1 < argc) o.mcp_config = argv[++i];
         else if (!o.jobs && !strcmp(argv[i], "--jobs")) o.jobs = 1;
         else if (run && !run->activity && strcmp(argv[i], "--activity") == 0) run->activity = 1;
         else if (run && !run->diff && strcmp(argv[i], "--diff") == 0) run->diff = o.capture = 1;
@@ -126,7 +130,7 @@ static int parse(int argc, char **argv, mu_task_options_t *out, mu_run_options_t
     }
     if (provider && !model && strcmp(o.provider, out->provider) != 0) o.model = NULL;
     if (o.skill && !o.scope.skills_dir && !o.scope.project_skills) return 0;
-    if ((o.scope.search && !o.allow_read) || (o.jobs && !o.scope.exec)) return 0;
+    if ((o.scope.search && !o.allow_read) || ((o.jobs || o.mcp_config) && !o.scope.exec)) return 0;
     if ((o.workspace != NULL && *o.workspace == 0) || *o.provider == 0 ||
         (o.model != NULL && *o.model == 0) ||
         (o.text != NULL && (*o.text == 0 || strlen(o.text) > MU_CONTEXT_TASK_CAP))) return 0;
@@ -203,6 +207,7 @@ void mu_task_restrict_plan(mu_task_options_t *o)
     o->plan = 1;
     o->approved = NULL;
     o->jobs = 0;
+    o->mcp_config = NULL;
 }
 const char *mu_task_plan_policy(void)
 {
@@ -329,7 +334,12 @@ mu_context_result_t mu_task_open_turn(const mu_task_options_t *options, mu_turn_
             }
             scope.jobs = t->jobs;
         }
-        t->tools = mu_local_select(&t->local, scope);
+        if (options->mcp_config && scope.exec && !scope.mcp) {
+            t->mcp = mu_mcp_open(options->workspace, t->local.expected, options->mcp_config, options->command_timeout_ms, error);
+            if (!t->mcp) { (void)mu_task_close(t); return MU_CONTEXT_ERROR; }
+            scope.mcp = t->mcp;
+        }
+        t->scope = scope;
     }
     *task = t; *error = NULL; return MU_CONTEXT_OK;
 }
@@ -347,12 +357,14 @@ mu_task_context_t *mu_task_context(mu_task_t *task) { return &task->context; }
 mu_changes_t *mu_task_changes(mu_task_t *task) { return task->changes; }
 const char *mu_task_warnings(mu_task_t *task) { return mu_skills_warnings(task->local.catalog); }
 mu_jobs_t *mu_task_jobs(mu_task_t *task) { return task->jobs; }
+mu_mcp_t *mu_task_mcp(mu_task_t *task) { return task->mcp; }
 mu_result_t mu_task_run(mu_task_t *task, const mu_session_config_t *config,
     const mu_model_adapter_t *model, const mu_model_adapter_t *summary, mu_session_result_t *result)
 {
     mu_result_t rc;
     if (task->used || !task->storage.kernel) return MU_INVALID_STATE;
     task->used = 1; task->model = *model;
+    task->tools = mu_local_select(&task->local, task->scope);
     rc = mu_session_run(config, model, summary, &task->tools, &task->storage, task->context.input, result);
     if (rc == MU_OK) {
         task->unclosed_tool = result->main.unclosed_tool;
@@ -365,6 +377,7 @@ mu_result_t mu_task_run_session(mu_task_t *task, mu_host_session_t *session, mu_
     mu_result_t rc;
     if (task->used || task->storage.kernel) return MU_INVALID_STATE;
     task->used = 1;
+    task->tools = mu_local_select(&task->local, task->scope);
     rc = mu_host_session_run(session, &task->config, &task->tools, task->context.input, result);
     if (rc == MU_OK) task->unclosed_tool = result->unclosed_tool;
     return rc;
@@ -377,6 +390,8 @@ int mu_task_close(mu_task_t *task)
     if (task->unclosed_tool && task->tools.close(task->unclosed_tool) == 0) task->unclosed_tool = NULL;
     if (task->unclosed_model && task->model.close(task->unclosed_model) == 0) task->unclosed_model = NULL;
     if (task->unclosed_tool || task->unclosed_model) return 1;
+    if (mu_mcp_close(task->mcp)) return 1;
+    task->mcp = NULL;
     if (mu_jobs_close(task->jobs)) return 1;
     mu_skills_close(task->local.catalog);
     mu_task_context_close(&task->context);

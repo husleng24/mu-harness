@@ -163,7 +163,13 @@ static int reconcile(const char *body, size_t calls, char *response, size_t capa
         CHECK(text && mu_json_read(&observation, text, strlen(text), 32768));
         output = yyjson_doc_get_root(observation.doc);
     }
-    if (yyjson_equals_str(yyjson_obj_get(root, "task"), "RECONCILE-test")) {
+    if (yyjson_equals_str(yyjson_obj_get(root, "task"), "RECONCILE-mcp")) {
+        CHECK(strstr(body, "mcp__local__echo") && !strstr(body, "mcp_server.py") &&
+            !strstr(body, "SECRET_META") && !strstr(body, "mcp__local__unsafe"));
+        if (!calls) { name = "mcp__local__echo"; args = "{\"message\":\"realwire\",\"count\":2}"; }
+        else CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_arr_get_first(yyjson_obj_get(output, "content")), "text"),
+            "RESPONSE_realwirerealwire"));
+    } else if (yyjson_equals_str(yyjson_obj_get(root, "task"), "RECONCILE-test")) {
         if (!calls) {
             name = "run_process"; args = "{\"argv\":[\"sh\",\"-c\",\"printf x >> attempts; exit 1\"],\"cwd\":\".\"}";
         } else {

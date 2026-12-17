@@ -78,6 +78,9 @@ mu_tui_worker_t *mu_tui_worker_start_session(mu_turn_input_t input,
  * requests or approval events. NULL returns a static diagnostic in error. */
 mu_tui_worker_t *mu_tui_worker_start_shell(const mu_tui_setup_t *setup,
     const char *script, const char **error);
+/** Start a previously approved local MCP service and discover its tools.
+ * Borrows the service until join. Same cancellation/close contract as shell. */
+mu_tui_worker_t *mu_tui_worker_start_mcp(mu_mcp_t *service, const char **error);
 /** Copy metadata/approval and publish immutable record borrows; worker and out
  * must be live/non-NULL, out is UI-owned and not concurrently accessed. */
 void mu_tui_worker_snapshot(mu_tui_worker_t *worker, mu_tui_snapshot_t *out);

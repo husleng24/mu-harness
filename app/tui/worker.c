@@ -2,6 +2,7 @@
 #include "worker.h"
 #include "shared/image_limits.h"
 #include "tools/shell.h"
+#include "tools/mcp.h"
 #include "tools/skills.h"
 #include "tools/changes.h"
 #include <errno.h>
@@ -20,6 +21,7 @@ struct mu_tui_worker {
     mu_conversation_t *session;
     int owns_session;
     mu_tui_channel_t *channel;
+    mu_mcp_t *mcp;
     mu_shell_t *shell;
     mu_shell_config_t shell_config;
     mu_turn_input_t input;
@@ -281,8 +283,9 @@ static void *execute_shell(void *context)
 {
     mu_tui_worker_t *w = context;
     mu_cancel_t cancel = {cancelled, w};
-    mu_bytes_t report;
-    const char *error = mu_shell_run(&w->shell_config, w->text, &cancel, &w->shell, &report);
+    mu_bytes_t report = {0};
+    const char *error = w->mcp ? mu_mcp_start(w->mcp, &cancel) :
+        mu_shell_run(&w->shell_config, w->text, &cancel, &w->shell, &report);
     lock(w);
     w->view.shell = report;
     if (error) w->view.error = error;
@@ -320,6 +323,14 @@ no_thread:
     sync_ok(pthread_cond_destroy(&w->wake));
 no_condition:
     sync_ok(pthread_mutex_destroy(&w->mutex)); free(w); return NULL;
+}
+mu_tui_worker_t *mu_tui_worker_start_mcp(mu_mcp_t *service, const char **error)
+{
+    mu_tui_worker_t *w = calloc(1, sizeof(*w));
+    *error = "Cannot start MCP discovery worker";
+    if (!w) return NULL;
+    w->mcp = service;
+    return start(w, execute_shell, error);
 }
 mu_tui_worker_t *mu_tui_worker_start_shell(const mu_tui_setup_t *setup,
     const char *script, const char **error)

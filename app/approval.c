@@ -15,10 +15,10 @@
 #define ARGUMENT_CAP 65536u
 #define DISPLAY_POOL 524288u
 
-mu_host_authorization_t mu_cli_authorize(void *context, const mu_request_t *request)
+static mu_host_authorization_t review(const mu_approval_t *policy, const mu_request_t *request, const char *configuration)
 {
-    const mu_approval_t *policy = context;
-    const mu_action_t *action = &request->data.action.action;
+    const mu_action_t *action = request ? &request->data.action.action : NULL;
+    mu_bytes_t payload = action ? action->arguments : (mu_bytes_t){(const unsigned char *)configuration, strlen(configuration)};
     mu_host_authorization_t result = MU_HOST_AUTH_ERROR;
     mu_json_t json = {0};
     yyjson_alc allocator;
@@ -35,7 +35,9 @@ mu_host_authorization_t mu_cli_authorize(void *context, const mu_request_t *requ
     pid_t foreground;
     mu_posix_result_t rc;
     if (policy->cancel != NULL && *policy->cancel) return MU_HOST_AUTH_DENY;
-    switch (mu_local_request(action->name, policy->scope)) {
+    if (!action) heading = "\nStart local MCP service (system access, no sandbox; tool calls require separate approval):\n";
+    else switch (mu_local_request(action->name, policy->scope)) {
+    case MU_LOCAL_MCP: heading = "\nProposed MCP call (outgoing parameters, may have external effects):\n"; break;
     case MU_LOCAL_READ: return MU_HOST_AUTH_ALLOW;
     case MU_LOCAL_WRITE:
         heading = "\nProposed write_file (complete replacement requires overwrite=true):\n";
@@ -66,11 +68,15 @@ mu_host_authorization_t mu_cli_authorize(void *context, const mu_request_t *requ
     deadline = now + policy->timeout_ms;
     memory = malloc(DISPLAY_POOL);
     if (memory == NULL || !yyjson_alc_pool_init(&allocator, memory, DISPLAY_POOL) ||
-        !mu_json_read(&json, action->arguments.data, action->arguments.size, ARGUMENT_CAP)) goto done;
+        !mu_json_read(&json, payload.data, payload.size, ARGUMENT_CAP)) goto done;
     encoded = yyjson_write_opts(json.doc, YYJSON_WRITE_PRETTY | YYJSON_WRITE_ESCAPE_UNICODE, &allocator, &size, NULL);
     if (encoded == NULL || size >= DISPLAY_POOL || tcflush(input, TCIFLUSH) != 0) goto done;
-    n = snprintf(identity, sizeof(identity), "request=%zu model=%zu action=%zu\n",
-                 request->id, request->data.action.model_request_id, action->id);
+    n = action ? snprintf(identity, sizeof(identity), "request=%zu model=%zu action=%zu\n",
+                 request->id, request->data.action.model_request_id, action->id) : 0;
+    if (!action) identity[0] = 0;
+    if (action && mu_local_request(action->name, policy->scope) == MU_LOCAL_MCP)
+        n = snprintf(identity, sizeof(identity), "request=%zu tool=%.*s\n",
+            request->id, (int)action->name.size, (const char *)action->name.data);
     if (n < 0 || (size_t)n >= sizeof(identity)) goto done;
     rc = mu_posix_notice(policy->output, heading, deadline, policy->cancel);
     if (rc == MU_POSIX_OK) rc = mu_posix_notice(policy->output, identity, deadline, policy->cancel);
@@ -109,4 +115,12 @@ done:
     if (original >= 0 && fcntl(input, F_SETFL, original) != 0) result = MU_HOST_AUTH_ERROR;
     mu_json_close(&json); free(memory);
     return result;
+}
+mu_host_authorization_t mu_cli_authorize(void *context, const mu_request_t *request)
+{
+    return review(context, request, NULL);
+}
+mu_host_authorization_t mu_cli_confirm_service(const mu_approval_t *policy, const char *configuration)
+{
+    return policy->scope.exec ? review(policy, NULL, configuration) : MU_HOST_AUTH_DENY;
 }

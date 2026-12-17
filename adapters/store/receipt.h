@@ -20,4 +20,7 @@ int mu_store_receipt(mu_store_t *store, mu_receipt_t *receipt);
  * connection only. Requires the current latest run, never signals a PID or
  * certifies a successful exit. Returns zero only after a successful write. */
 int mu_store_review_jobs(mu_store_t *store, size_t latest);
+/** Checkpoint the current task receipt between explicit local operations
+ * during an active CLI run. Returns zero on commit; abort the run on error. */
+int mu_store_checkpoint(mu_store_t *store);
 #endif

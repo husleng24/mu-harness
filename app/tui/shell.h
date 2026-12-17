@@ -19,6 +19,8 @@ typedef struct {
     mu_tui_shell_item_t items[MU_TUI_SHELL_COUNT]; /**< Completed slots followed by at most one proposal. */
     size_t count, visible, pending; /**< Visible and pending slots are one-based, zero for none. */
     int reviewing; /**< Only a fresh, typed confirmation may launch the command. */
+    int service; /**< Explicit MCP startup. No shell command or history slot. */
+    const char *service_error; /**< Static startup result after polling. */
     int background; /**< Pending local job, one for pipes or two for explicit PTY. */
     mu_tui_worker_t *worker; /**< Non-NULL during execution. Cancel or close on teardown. */
 } mu_tui_shell_t;
@@ -31,7 +33,7 @@ const char *mu_tui_shell_offer(mu_tui_shell_t *shell, const mu_tui_setup_t *setu
  * On a background launch error a diagnostic may remain in /jobs. */
 const char *mu_tui_shell_answer(mu_tui_shell_t *shell, const mu_tui_setup_t *setup, int allow);
 /** Poll active work. Zero while running, one after closing and publishing
- * a local record, negative on cleanup failure (stop and retain for close). */
+ * a local record, two after MCP startup, negative on cleanup failure (stop and retain for close). */
 int mu_tui_shell_poll(mu_tui_shell_t *shell);
 /** Inspect or clear local history when idle. No storage, model or command I/O.
  * Returns static feedback or NULL when showing the selected item. */

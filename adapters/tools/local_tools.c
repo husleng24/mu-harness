@@ -2,6 +2,7 @@
 #include "changes.h"
 #include "rules.h"
 #include "skills.h"
+#include "mcp.h"
 #include "jobs_internal.h"
 #include "read_file.h"
 #include "shared/json.h"
@@ -141,6 +142,7 @@ static mu_local_operation_t operation_named(mu_bytes_t name)
 static mu_local_operation_t identify(mu_bytes_t name, mu_local_scope_t scope)
 {
     mu_local_operation_t op = operation_named(name);
+    if (scope.exec && mu_mcp_has(scope.mcp, name)) return MU_LOCAL_MCP;
     return enabled(op, scope) ? op : MU_LOCAL_UNAVAILABLE;
 }
 static int reader(mu_local_operation_t op)
@@ -178,6 +180,7 @@ static int validate(void *state, const mu_action_t *action)
     local_t *local = state;
     mu_local_operation_t operation = identify(action->name, local->registered);
     if (operation == MU_LOCAL_UNAVAILABLE) return 1;
+    if (operation == MU_LOCAL_MCP) return mu_mcp_validate(local->registered.mcp, action);
     if (operation == MU_LOCAL_SKILL) return mu_skills_validate(action);
     if (operation >= MU_LOCAL_START && operation <= MU_LOCAL_STOP) return mu_jobs_validate(operation, action);
     if (operation == MU_LOCAL_EVIDENCE) {
@@ -191,7 +194,8 @@ static mu_bytes_t guard(void *state, const mu_request_t *request, const mu_cance
 {
     local_t *local = state;
     mu_local_operation_t op = identify(request->data.action.action.name, local->registered);
-    const char *reason = mu_rules_check(local->rules, op, request, cancel);
+    const char *reason = op == MU_LOCAL_MCP ? mu_mcp_guard(local->registered.mcp) :
+        mu_rules_check(local->rules, op, request, cancel);
     return reason ? (mu_bytes_t){(const unsigned char *)reason, strlen(reason)} : (mu_bytes_t){0};
 }
 static int execute(void *state, const mu_request_t *request, const mu_cancel_t *cancel, mu_tool_output_t *output)
@@ -225,6 +229,12 @@ static int execute(void *state, const mu_request_t *request, const mu_cancel_t *
         if (operation != MU_LOCAL_LOG) mu_changes_untracked(local->registered.changes);
         rc = mu_jobs_execute(local->registered.jobs, operation, request, cancel, local->process.output, output);
         return mu_jobs_record(local->registered.jobs, local->registered.receipt) || rc;
+    }
+    if (operation == MU_LOCAL_MCP) {
+        mu_changes_untracked(local->registered.changes);
+        mu_mcp_call(local->registered.mcp, request, cancel, local->process.output, output);
+        return mu_mcp_record(local->registered.mcp, local->registered.receipt) ||
+            mu_jobs_record(local->registered.jobs, local->registered.receipt);
     }
     if (operation == MU_LOCAL_SKILL) {
         mu_skills_execute(local->catalog, request, cancel, local->process.output, output);
@@ -282,11 +292,14 @@ mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scop
     /* Effects share one validation surface. Disabled effects follow the
      * visible prefix, while discovery outside the grant is never registered. */
     registered.write = registered.exec = scope.write || scope.exec;
-    if (selection->directory_rules) adapter.guard = guard;
+    if (!scope.exec) registered.mcp = NULL;
+    if (selection->directory_rules || registered.mcp) adapter.guard = guard;
     selection->private_registered = registered;
     for (i = 0; i < MU_LOCAL_COUNT; ++i)
         if (i != MU_LOCAL_EVIDENCE && enabled((mu_local_operation_t)i, scope))
             selection->private_specs[adapter.tool_count++] = specifications[i];
+    if (registered.mcp)
+        adapter.tool_count += mu_mcp_specs(registered.mcp, selection->private_specs + adapter.tool_count);
     /* A lookup has no public revision or record until a summary exists.
      * Put it just before the permanently hidden entries. */
     if (scope.evidence) {

@@ -29,12 +29,18 @@ const char *mu_tui_shell_answer(mu_tui_shell_t *s, const mu_tui_setup_t *setup, 
 {
     const char *error;
     const mu_tui_shell_item_t *item;
-    int background = s->background;
+    int background = s->background, service = s->service;
     if (!s->reviewing) return "No shell command awaiting review";
-    s->background = 0;
+    s->background = s->service = 0;
     s->reviewing = 0; s->visible = 0;
-    if (!allow) return "Shell declined; draft retained";
+    if (!allow) return service ? "MCP launch declined" : "Shell declined; draft retained";
     if (!setup->options.scope.exec || !mu_tui_workspace_current(setup)) return "Shell workspace changed or inaccessible";
+    if (service) {
+        if (!setup->options.scope.mcp) return "Service disabled";
+        s->worker = mu_tui_worker_start_mcp(setup->options.scope.mcp, &error);
+        if (s->worker) { s->service = 1; s->visible = 1; }
+        return error;
+    }
     item = &s->items[s->count];
     if (background) return mu_tui_job_start(setup, item->line + 2, background == 2);
     s->worker = mu_tui_worker_start_shell(setup, item->line + (item->local ? 2 : 1), &error);
@@ -47,6 +53,13 @@ int mu_tui_shell_poll(mu_tui_shell_t *s)
     mu_tui_shell_item_t *item = &s->items[s->count];
     mu_tui_worker_snapshot(s->worker, &view);
     if (!view.done) return 0;
+    if (s->service) {
+        if (mu_tui_worker_close(s->worker)) return -1;
+        s->worker = NULL;
+        s->service = 0; s->visible = 0;
+        s->service_error = view.error;
+        return 2;
+    }
     /* The process owns a byte span, not a C string. Only publish the local
      * copy after the worker, descriptors and child are all reclaimed. */
     if (view.shell.size && view.shell.size < sizeof(item->report)) {

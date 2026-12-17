@@ -13,7 +13,7 @@ int mu_report_command(int argc, char **argv);
 #define MU_RUN_STORE_OPTIONS ""
 #endif
 #define MU_RUN_OPTIONS \
-    "         [--allow-search] [--allow-write] [--allow-exec [--jobs]] [--command-timeout-ms N (default 120000)]\n" \
+    "         [--allow-search] [--allow-write] [--allow-exec [--jobs] [--mcp JSON]] [--command-timeout-ms N (default 120000)]\n" \
     "         --requests N [--steps N] [--max-tokens N (not Codex)] [--activity]\n" \
     "         [--plan] [--skills] [--skills-dir /personal/directory] [--skill [project:|user:]NAME]\n" \
     "         [--diff] [--track PATH] [--check ACTUAL REFERENCE]\n" \

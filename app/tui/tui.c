@@ -14,6 +14,7 @@
 #include "handoff.h"
 #include "continue.h"
 #include "jobs.h"
+#include "tools/mcp.h"
 #include "tools/changes.h"
 #include "tools/skills.h"
 #include "paths.h"
@@ -59,6 +60,7 @@ static const mu_tui_choice_t commands[] = {
     {"/diff", "Review changes since first write or /track"},
     {"/plan", "Propose, revise or start a read-only plan"},
     {"/skills", "List authorized skills and preview a method"},
+    {"/mcp", "Inspect, start or stop a configured local MCP service"},
     {"/jobs", "Inspect task jobs and incremental process logs"},
     {"/continue", "Preview a new instance of this in-memory task"},
     {"/review", "Reconcile a local unconfirmed effect"},
@@ -120,6 +122,7 @@ typedef struct {
     mu_tui_channel_t channel;
     mu_changes_t *changes;
     mu_jobs_t *jobs;
+    mu_mcp_t *mcp;
     mu_receipt_t receipt;
     mu_plan_t plan;
     mu_tui_continue_t continuation;
@@ -150,7 +153,8 @@ static int close_session(ui_t *ui)
 static const char *sync_jobs(ui_t *ui, int force)
 {
     size_t previous = ui->receipt.live;
-    if (mu_jobs_record(ui->jobs, &ui->receipt)) return "Cannot collect job status";
+    if (mu_mcp_record(ui->mcp, &ui->receipt) || mu_jobs_record(ui->jobs, &ui->receipt))
+        return "Cannot collect process status";
 #ifdef MU_WITH_STORE
     if ((force || ui->receipt.live != previous) && mu_conversation_recording(ui->session) && ui->sessions.saved) {
         const char *error = mu_history_save(ui->sessions.store);
@@ -163,9 +167,11 @@ static const char *sync_jobs(ui_t *ui, int force)
 }
 static int close_task(ui_t *ui)
 {
-    if (mu_jobs_stop_all(ui->jobs)) return 1;
-    if (ui->jobs && sync_jobs(ui, 0)) return 1;
-    if (close_session(ui) || mu_jobs_close(ui->jobs)) return 1;
+    if (mu_mcp_stop(ui->mcp) || mu_jobs_stop_all(ui->jobs)) return 1;
+    if ((ui->jobs || ui->mcp) && sync_jobs(ui, 0)) return 1;
+    if (close_session(ui) || mu_mcp_close(ui->mcp)) return 1;
+    ui->mcp = ui->setup.options.scope.mcp = NULL;
+    if (mu_jobs_close(ui->jobs)) return 1;
     ui->jobs = ui->setup.options.scope.jobs = NULL;
     return 0;
 }
@@ -186,6 +192,13 @@ static void reset_report(ui_t *ui)
 static const char *bind_report(ui_t *ui)
 {
     if (!ui->setup.options.allow_read) return "Workspace read consent required";
+    if (ui->setup.options.mcp_config && ui->setup.options.scope.exec && !ui->mcp) {
+        const char *error;
+        ui->mcp = mu_mcp_open(ui->setup.workspace, &ui->setup.identity, ui->setup.options.mcp_config,
+                              ui->setup.options.command_timeout_ms, &error);
+        if (!ui->mcp) return error;
+    }
+    ui->setup.options.scope.mcp = ui->setup.options.scope.exec ? ui->mcp : NULL;
     if (ui->setup.options.jobs && ui->setup.options.scope.exec && !ui->jobs) {
         ui->jobs = mu_jobs_open(ui->setup.workspace, &ui->setup.identity, ui->setup.options.command_timeout_ms);
         if (!ui->jobs) return "Cannot initialize job service";
@@ -348,6 +361,32 @@ static const char *skill_command(ui_t *ui, char *args, mu_turn_input_t *input)
     if (error || task) ui->inspection[0] = 0;
     return error;
 }
+static const char *service_command(ui_t *ui, const char *args)
+{
+    const char *error;
+    if (!ui->setup.options.mcp_config) return "Use --mcp JSON to configure a local service";
+    if (!ui->mcp && (error = bind_report(ui)) != NULL) return error;
+    if (!ui->mcp) return "Use /permissions exec on first";
+    if (!strcmp(args, "start")) {
+        if (!ui->setup.options.scope.exec || !mu_tui_workspace_current(&ui->setup))
+            return "MCP launch disabled or workspace changed";
+        if (ui->receipt.local_request) return "Inspect /review before starting MCP";
+        if (ui->receipt.service_live) return "Use /mcp stop before starting another service";
+        if (ui->session && !mu_conversation_ready(ui->session)) return "Session stopped. Check task status first";
+#ifdef MU_WITH_STORE
+        if (ui->sessions.enabled && !mu_conversation_recording(ui->session))
+            return "Start a saved task before launching MCP";
+#endif
+        ui->shell.reviewing = ui->shell.service = 1; ui->shell.visible = 1;
+        return NULL;
+    }
+    if (!strcmp(args, "stop")) {
+        if (mu_mcp_stop(ui->mcp)) return "Cannot confirm MCP cleanup";
+        if ((error = sync_jobs(ui, 1)) != NULL) return error;
+    } else if (*args) return "Use /mcp [start|stop]";
+    return mu_mcp_show(ui->mcp, 1, ui->inspection, sizeof(ui->inspection));
+}
+
 static const char *job_command(ui_t *ui, char *args)
 {
     const char *error;
@@ -610,7 +649,7 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
         if (ui->shell.worker) {
             int ready = mu_tui_shell_poll(&ui->shell);
             if (ready < 0) { error = "Shell cleanup incomplete; effects may remain"; goto failed; }
-            if (ready) {
+            if (ready == 1) {
                 const mu_tui_shell_item_t *item = &ui->shell.items[ui->shell.count - 1];
                 mu_changes_untracked(ui->changes);
                 dirty = 1; follow = 0; scroll = 0; message = NULL;
@@ -622,10 +661,16 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
 #ifdef MU_WITH_STORE
             if (ready && (error = mu_tui_sessions_shell_done(&ui->sessions)) != NULL) goto failed;
 #endif
+            if (ready == 2) {
+                const char *problem = sync_jobs(ui, 1);
+                if (!problem) problem = mu_mcp_show(ui->mcp, 0, ui->inspection, sizeof(ui->inspection));
+                message = problem ? problem : ui->shell.service_error;
+                dirty = 1; follow = 0; scroll = 0;
+            }
         }
         /* A process can finish between turns. The receipt is exclusively
          * the worker's until its final snapshot has been published. */
-        if (ui->jobs && (!worker || ui->view.done) && !ui->shell.worker && ui->receipt.live) {
+        if ((ui->jobs || ui->mcp) && (!worker || ui->view.done) && !ui->shell.worker && ui->receipt.live) {
             uint64_t now = mu_posix_now_ms();
             if (now >= sample_at) {
                 const char *problem = sync_jobs(ui, 0);
@@ -726,7 +771,8 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
              * cannot be discarded by a flush performed after this frame. The
              * challenge belongs only in the wrapped review, never the status. */
             if (reviewing && approval_id == review_id) {
-                if (ui->shell.reviewing) (void)snprintf(challenge, sizeof(challenge), "run shell %s", nonce);
+                if (ui->shell.reviewing) (void)snprintf(challenge, sizeof(challenge),
+                    ui->shell.service ? "start mcp %s" : "run shell %s", nonce);
                 else (void)snprintf(challenge, sizeof(challenge), "yes %zu:%zu %s", run_id, approval_id, nonce);
                 view.challenge = challenge;
             }
@@ -920,13 +966,13 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
         if (*cancel) { result = 130; break; }
         if (ui->shell.reviewing) {
             int allow = approval_id == review_id && !strcmp(ui->encoded, challenge);
-            int background = ui->shell.background;
+            int background = ui->shell.background, service = ui->shell.service;
             const char *blocked = NULL;
 #ifdef MU_WITH_STORE
             int lease;
             if (allow) blocked = mu_tui_sessions_shell(&ui->sessions, 1);
             lease = allow && !blocked;
-            if (lease && background && ui->sessions.enabled)
+            if (lease && (background || service) && ui->sessions.enabled)
                 blocked = mu_history_reserve_job(ui->sessions.store);
 #endif
             message = mu_tui_shell_answer(&ui->shell, &ui->setup, allow && !blocked);
@@ -934,6 +980,10 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
             if (lease && !ui->shell.worker &&
                 (error = mu_tui_sessions_shell_done(&ui->sessions)) != NULL) goto failed;
 #endif
+            if (allow && !blocked && service) {
+                mu_changes_untracked(ui->changes);
+                if (!ui->shell.worker && (error = sync_jobs(ui, 1)) != NULL) goto failed;
+            }
             if (allow && !blocked && background) {
                 const char *problem;
                 mu_changes_untracked(ui->changes);
@@ -1023,7 +1073,8 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
         }
         ui->handoff.preview = 0;
         if (ui->plan.revision && !ui->plan.executing &&
-            (ui->encoded[0] == '!' || !strcmp(ui->encoded, "/git") || !strncmp(ui->encoded, "/jobs", 5))) {
+            (ui->encoded[0] == '!' || !strcmp(ui->encoded, "/git") || !strncmp(ui->encoded, "/jobs", 5) ||
+             !strcmp(ui->encoded, "/mcp start"))) {
             message = "Plan mode is read-only. No command or job dispatched";
             ui->input = (mu_tui_editor_t){0};
             continue;
@@ -1052,11 +1103,13 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
             ui->input = (mu_tui_editor_t){0};
             continue;
         }
-        if (!strncmp(ui->encoded, "/jobs", 5) && (!ui->encoded[5] || ui->encoded[5] == ' ')) {
+        if ((!strncmp(ui->encoded, "/jobs", 5) && (!ui->encoded[5] || ui->encoded[5] == ' ')) ||
+            (!strncmp(ui->encoded, "/mcp", 4) && (!ui->encoded[4] || ui->encoded[4] == ' '))) {
             if (worker && !ui->view.done) { message = "Wait for the current Run"; continue; }
             mu_tui_queue_pause(&ui->queue);
             mu_tui_recall_end(&ui->recall);
-            message = job_command(ui, ui->encoded + (ui->encoded[5] ? 6 : 5));
+            message = ui->encoded[1] == 'm' ? service_command(ui, ui->encoded + (ui->encoded[4] ? 5 : 4)) :
+                job_command(ui, ui->encoded + (ui->encoded[5] ? 6 : 5));
             if (!ui->shell.reviewing) ui->input = (mu_tui_editor_t){0};
             if (message) ui->inspection[0] = 0;
             approval_id = 0; help = ui->setup.panel = ui->queue_panel = 0; follow = 0; scroll = 0;
