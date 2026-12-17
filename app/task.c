@@ -63,7 +63,7 @@ static int parse(int argc, char **argv, mu_task_options_t *out, mu_run_options_t
     size_t timeout = 0, limit = run ? (size_t)-1 : 128u;
     int keep_set = 0;
     int i, model = 0, provider = 0, workspace = 0;
-    int write = 0, exec = 0, search = 0;
+    int write = 0, exec = 0, search = 0, agents = 0;
     for (i = 0; i < argc; ++i) {
         if (strcmp(argv[i], "--allow-read") == 0) o.allow_read = 1;
         else if (strcmp(argv[i], "--allow-search") == 0 && !search) { o.scope.search = 1; search = 1; }
@@ -116,7 +116,9 @@ static int parse(int argc, char **argv, mu_task_options_t *out, mu_run_options_t
             o.skill = argv[++i];
             if (!*o.skill || strlen(o.skill) >= MU_SKILL_ID) return 0;
         }
-        else if (!o.parallel && !strcmp(argv[i], "--agents")) o.parallel = 1;
+        else if (!agents && !strcmp(argv[i], "--agents")) agents = 1;
+        else if (!o.worktrees && !strcmp(argv[i], "--worktrees") && i+1 < argc) o.worktrees = argv[++i];
+        else if (!o.include_path && !strcmp(argv[i], "--include") && i+1 < argc) o.include_path = argv[++i];
         else if (!strcmp(argv[i], "--parallel") && o.parallel < 2 && i+1 < argc) {
             if (strcmp(argv[++i], "2")) return 0;
             o.parallel = 2;
@@ -134,6 +136,9 @@ static int parse(int argc, char **argv, mu_task_options_t *out, mu_run_options_t
         else if (strcmp(argv[i], "--") == 0 && argc - i == 2) { o.text = argv[++i]; break; }
         else return 0;
     }
+    if (o.include_path && (!o.worktrees || !*o.include_path || *o.include_path == '/')) return 0;
+    if (o.worktrees && (*o.worktrees != '/' || !o.worktrees[1] || !o.allow_read || !o.scope.write || !o.scope.exec)) return 0;
+    if (!o.parallel && (agents || o.worktrees)) o.parallel = 1;
     if (provider && !model && strcmp(o.provider, out->provider) != 0) o.model = NULL;
     if (o.skill && !o.scope.skills_dir && !o.scope.project_skills) return 0;
     if ((o.scope.search && !o.allow_read) || ((o.jobs || o.mcp_config) && !o.scope.exec)) return 0;
@@ -216,6 +221,7 @@ void mu_task_restrict_plan(mu_task_options_t *o)
     o->jobs = 0;
     o->mcp_config = NULL;
     o->parallel = 0;
+    o->worktrees = o->include_path = NULL;
 }
 const char *mu_task_plan_policy(void)
 {

@@ -18,12 +18,13 @@
 static mu_host_authorization_t review(const mu_approval_t *policy, const mu_request_t *request, const char *configuration, const char *note)
 {
     const mu_action_t *action = request ? &request->data.action.action : NULL;
-    mu_bytes_t payload = action ? action->arguments : (mu_bytes_t){(const unsigned char *)configuration, strlen(configuration)};
+    mu_bytes_t payload = action ? action->arguments :
+        (mu_bytes_t){(const unsigned char *)configuration, configuration ? strlen(configuration) : 0};
     mu_host_authorization_t result = MU_HOST_AUTH_ERROR;
     mu_json_t json = {0};
     yyjson_alc allocator;
     void *memory = NULL;
-    char *encoded, reply[4] = {0};
+    char *encoded = NULL, reply[4] = {0};
     const char *heading;
     char identity[128];
     int n;
@@ -35,7 +36,8 @@ static mu_host_authorization_t review(const mu_approval_t *policy, const mu_requ
     pid_t foreground;
     mu_posix_result_t rc;
     if (policy->cancel != NULL && *policy->cancel) return MU_HOST_AUTH_DENY;
-    if (!action) heading = "\nStart local MCP service (system access, no sandbox; tool calls require separate approval):\n";
+    if (!action && !configuration) heading = "\nReview the selected local worktree operation\n";
+    else if (!action) heading = "\nStart local MCP service (system access, no sandbox; tool calls require separate approval):\n";
     else switch (mu_local_request(action->name, policy->scope)) {
     case MU_LOCAL_DELEGATE:
         if (!note) return MU_HOST_AUTH_DENY;
@@ -70,11 +72,14 @@ static mu_host_authorization_t review(const mu_approval_t *policy, const mu_requ
     now = mu_posix_now_ms();
     if (now >= UINT64_MAX - policy->timeout_ms) return MU_HOST_AUTH_ERROR;
     deadline = now + policy->timeout_ms;
-    memory = malloc(DISPLAY_POOL);
-    if (memory == NULL || !yyjson_alc_pool_init(&allocator, memory, DISPLAY_POOL) ||
-        !mu_json_read(&json, payload.data, payload.size, ARGUMENT_CAP)) goto done;
-    encoded = yyjson_write_opts(json.doc, YYJSON_WRITE_PRETTY | YYJSON_WRITE_ESCAPE_UNICODE, &allocator, &size, NULL);
-    if (encoded == NULL || size >= DISPLAY_POOL || tcflush(input, TCIFLUSH) != 0) goto done;
+    if (action || configuration) {
+        memory = malloc(DISPLAY_POOL);
+        if (memory == NULL || !yyjson_alc_pool_init(&allocator, memory, DISPLAY_POOL) ||
+            !mu_json_read(&json, payload.data, payload.size, ARGUMENT_CAP)) goto done;
+        encoded = yyjson_write_opts(json.doc, YYJSON_WRITE_PRETTY | YYJSON_WRITE_ESCAPE_UNICODE, &allocator, &size, NULL);
+        if (encoded == NULL || size >= DISPLAY_POOL) goto done;
+    }
+    if (tcflush(input, TCIFLUSH) != 0) goto done;
     n = action ? snprintf(identity, sizeof(identity), "request=%zu model=%zu action=%zu\n",
                  request->id, request->data.action.model_request_id, action->id) : 0;
     if (!action) identity[0] = 0;
@@ -85,7 +90,7 @@ static mu_host_authorization_t review(const mu_approval_t *policy, const mu_requ
     rc = mu_posix_notice(policy->output, heading, deadline, policy->cancel);
     if (rc == MU_POSIX_OK && note) rc = mu_posix_notice(policy->output, note, deadline, policy->cancel);
     if (rc == MU_POSIX_OK) rc = mu_posix_notice(policy->output, identity, deadline, policy->cancel);
-    if (rc == MU_POSIX_OK) rc = mu_posix_notice(policy->output, encoded, deadline, policy->cancel);
+    if (rc == MU_POSIX_OK && encoded) rc = mu_posix_notice(policy->output, encoded, deadline, policy->cancel);
     if (rc == MU_POSIX_OK) rc = mu_posix_notice(policy->output, "\nType yes to authorize this action only; anything else denies: ", deadline, policy->cancel);
     if (rc != MU_POSIX_OK) {
         if (rc == MU_POSIX_TIMEOUT || rc == MU_POSIX_CANCELLED) result = MU_HOST_AUTH_DENY;
@@ -128,6 +133,11 @@ mu_host_authorization_t mu_cli_authorize(void *context, const mu_request_t *requ
 mu_host_authorization_t mu_cli_confirm_agent(void *context, const char *note, const mu_request_t *request)
 {
     return review(context, request, NULL, note);
+}
+mu_host_authorization_t mu_cli_confirm_tree(const mu_approval_t *policy, const char *note)
+{
+    return policy->scope.exec && policy->scope.write && note && *note ?
+        review(policy,NULL,NULL,note) : MU_HOST_AUTH_DENY;
 }
 mu_host_authorization_t mu_cli_confirm_service(const mu_approval_t *policy, const char *configuration)
 {

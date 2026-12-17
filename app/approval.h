@@ -38,6 +38,9 @@ mu_host_authorization_t mu_cli_authorize(void *context, const mu_request_t *requ
 /** Display the caller's escaped local delegation note and exact parameters
  * of one parent batch or child effect. Uses a fresh foreground prompt. */
 mu_host_authorization_t mu_cli_confirm_agent(void *context, const char *note, const mu_request_t *request);
+/** Confirm one complete escaped worktree preview on the same terminal.
+ * A grant applies only to that preview. The caller must recheck the files. */
+mu_host_authorization_t mu_cli_confirm_tree(const mu_approval_t *policy, const char *note);
 /** Review one explicit local service launch on the same trusted terminal.
  * A borrowed JSON configuration is copied for display only. */
 mu_host_authorization_t mu_cli_confirm_service(const mu_approval_t *policy, const char *configuration);

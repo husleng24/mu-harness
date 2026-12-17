@@ -416,6 +416,38 @@ static void crashes(void)
 }
 
 
+/* An operator transfer is independent of model requests. A crash
+ * after reservation must survive reopening, even without a process ID. */
+static void transfer_crash(void)
+{
+    pid_t pid = fork();
+    int status;
+    mu_history_t *h;
+    mu_history_info_t info;
+    mu_history_pending_t pending;
+    mu_receipt_t receipt = {0};
+    CHECK(pid >= 0);
+    if (!pid) {
+        h = open_history(0);
+        CHECK(run_one(h,NULL,0,1) == MU_HOST_NO_ERROR);
+        receipt.local_request = 9;
+        mu_history_track(h,&receipt);
+        CHECK(mu_history_reserve_local(h));
+        CHECK(!mu_history_shell_begin(h) && !mu_history_reserve_local(h));
+        _exit(70);
+    }
+    CHECK(waitpid(pid,&status,0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 70);
+    h = open_history(0);
+    CHECK(!mu_history_get(h,0,&info) && !mu_history_receipt(h,info.ref,&receipt));
+    CHECK(receipt.live == 1 && strstr(receipt.resources,"Worktree operation 9 unconfirmed"));
+    CHECK(!mu_history_pending(h,&pending) && pending.ref.session == info.ref.session && !pending.request);
+    CHECK(mu_history_shell_begin(h) && mu_history_delete(h,info.ref));
+    CHECK(!mu_history_review(h,pending) && mu_history_review(h,pending));
+    CHECK(!mu_history_get(h,0,&info) && !mu_history_receipt(h,info.ref,&receipt));
+    CHECK(!receipt.live && receipt.uncertain);
+    CHECK(!mu_history_delete(h,info.ref) && !mu_history_close(h));
+}
+
 static void disk_errors(void)
 {
     char path[] = MU_TEST_TMP "/mu-effects-XXXXXX";
@@ -585,6 +617,7 @@ int main(void)
     competing_writers();
     mismatched_associations();
     crashes();
+    transfer_crash();
     disk_errors();
     CHECK(!unlink(path) && !rmdir(directory) && !rmdir(workspace));
     puts("history: durable turns, repeated IDs and steering passed");

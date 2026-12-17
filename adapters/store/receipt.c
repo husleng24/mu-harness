@@ -1,6 +1,7 @@
 #define _XOPEN_SOURCE 700
 #include "internal.h"
 #include "receipt.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -86,7 +87,9 @@ static int save(mu_store_t *s, size_t task, mu_receipt_t *r, int snapshot)
     static const char update[] = "UPDATE task_state SET granted=?2,charged=?3,held=?4,http=?5,live=?6,"
         "uncertain=?7,resources=?10,planning=?11 WHERE task=?1";
     unsigned char *data = NULL;
-    size_t size = 0;
+    size_t size = 0, live = r->live;
+    const char *resources = r->resources;
+    char local[sizeof(r->resources)];
     mu_budget_t b = r->budget;
     sqlite3_stmt *q;
     int ok;
@@ -95,13 +98,23 @@ static int save(mu_store_t *s, size_t task, mu_receipt_t *r, int snapshot)
         if (!snapshot || !execute(s, schema)) return 0;
         s->receipts = 1;
     }
+    if (!memchr(resources,0,sizeof(r->resources))) return 0;
+    /* Local transfers have no model proposal. Publish an additional
+     * resource until settled, without mutating the process inventory. */
+    if (r->local_request && !r->local_run) {
+        int n = snprintf(local,sizeof(local),"%sWorktree operation %zu unconfirmed. Inspect target and checkout.\n",
+                         resources,r->local_request);
+        if (live == SIZE_MAX || n < 0 || (size_t)n >= sizeof(local)) return 0;
+        resources = local;
+        ++live;
+    }
     if (snapshot && r->save && r->save(r->context, &data, &size)) return 0;
     q = prepare(s, snapshot ? insert : update);
     ok = changed(s, q, q && number(q, 1, task) && number(q, 2, b.granted) &&
         number(q, 3, b.charged) && number(q, 4, b.held) && number(q, 5, b.http) &&
-        number(q, 6, r->live) && number(q, 7, (size_t)!!r->uncertain) &&
-        number(q, 11, r->planning) && memchr(r->resources, 0, sizeof(r->resources)) &&
-        sqlite3_bind_text(q, 10, r->resources, -1, SQLITE_STATIC) == SQLITE_OK &&
+        number(q, 6, live) && number(q, 7, (size_t)!!r->uncertain) &&
+        number(q, 11, r->planning) &&
+        sqlite3_bind_text(q, 10, resources, -1, SQLITE_STATIC) == SQLITE_OK &&
         (!snapshot || (size <= MU_RECEIPT_CAP && number(q, 8, !size) &&
             (!size || (data && sqlite3_bind_blob(q, 9, data, (int)size, SQLITE_STATIC) == SQLITE_OK)))), 1);
     if (ok) {

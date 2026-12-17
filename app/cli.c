@@ -70,6 +70,7 @@ static mu_posix_result_t usage(void)
 #ifdef MU_WITH_RUN
                "  mu run [--provider NAME] --model ID --workspace /directory --allow-read\n"
                MU_RUN_OPTIONS
+               "  mu tree DIR --workspace /directory --allow-read --allow-exec [--allow-write (apply ID PATH | remove ID)]\n"
 #ifdef MU_WITH_STORE
                "  mu report DIR --workspace /directory --allow-read [PATH]\n"
 #endif
@@ -113,7 +114,7 @@ static mu_posix_result_t usage(void)
 #ifdef MU_WITH_STORE
                "           [-c | --continue | --resume [ID]] [--save-snapshots]\n"
 #endif
-               "           [--allow-read] [--allow-search] [--allow-write] [--allow-exec [--jobs] [--mcp JSON]] [--agents [--parallel 2]] [--command-timeout-ms N]\n"
+               "           [--allow-read] [--allow-search] [--allow-write] [--allow-exec [--jobs] [--mcp JSON]] [--agents [--parallel 2] [--worktrees DIR [--include PATH]]] [--command-timeout-ms N]\n"
                "           [--skills] [--skills-dir /personal/directory]\n"
                "           [--requests N] [--steps N] [--max-tokens N] [--reasoning-effort LEVEL] [-- DRAFT]\n"
                "With a foreground TTY, mu opens the workbench in the current directory. Non-TTY never implies model execution.\n"
@@ -400,7 +401,10 @@ int main(int argc, char **argv)
     else
 #endif
 #ifdef MU_WITH_RUN
-    if (argc > 1 && strcmp(argv[1], "run") == 0)
+    if (argc > 1 && !strcmp(argv[1],"tree")) {
+        result = mu_tree_command(argc-2,argv+2,&stop_requested);
+        if (result == 2) (void)usage();
+    } else if (argc > 1 && strcmp(argv[1], "run") == 0)
         result = mu_run_command(argc - 2, argv + 2, &stop_requested);
     else
 #endif

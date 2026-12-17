@@ -7,7 +7,7 @@ const char *mu_tui_shell_offer(mu_tui_shell_t *s, const mu_tui_setup_t *setup, c
 {
     const char *error;
     size_t prefix = line[0] == '!' && line[1] == '!' ? 2 : 1;
-    if (s->reviewing || s->worker) return "Shell already active";
+    if (s->reviewing || s->worker || s->tree.owner) return "Shell already active";
     if (line[0] != '!' || !line[prefix] || strlen(line) > MU_CONTEXT_TASK_CAP)
         return "Usage: !command shares its result, !!command stays local";
     if (!setup->options.scope.exec) return "Shell disabled; review /permissions exec on";
@@ -25,6 +25,29 @@ const char *mu_tui_shell_offer(mu_tui_shell_t *s, const mu_tui_setup_t *setup, c
     s->reviewing = 1; s->visible = s->count + 1;
     return NULL;
 }
+static const char *release_tree(mu_tui_shell_t *s, const char *error)
+{
+    if (mu_trees_close(s->tree.owner)) return "Worktree cleanup incomplete";
+    s->tree.owner = NULL;
+    return error;
+}
+const char *mu_tui_shell_tree(mu_tui_shell_t *s, const mu_tui_setup_t *setup, const char *args)
+{
+    const mu_task_options_t *o = &setup->options;
+    const char *error;
+    if (s->reviewing || s->worker || s->tree.owner) return "Worktree review busy";
+    if (!o->worktrees) return "Use --worktrees DIR for a private batch directory";
+    if (o->plan || !o->allow_read || !o->scope.exec || (*args && !o->scope.write))
+        return "Worktree permissions disabled";
+    if (*args && o->receipt && o->receipt->local_request) return "Inspect /review before another effect";
+    s->tree.owner = mu_trees_open(setup->workspace,&setup->identity,o->worktrees,o->command_timeout_ms,&error);
+    if (!s->tree.owner) return error;
+    s->tree.changes = o->scope.changes;
+    s->worker = mu_tui_worker_start_tree(&s->tree,args,&error);
+    if (!s->worker) return release_tree(s,error);
+    s->visible = 1;
+    return NULL;
+}
 const char *mu_tui_shell_answer(mu_tui_shell_t *s, const mu_tui_setup_t *setup, int allow)
 {
     const char *error;
@@ -33,6 +56,15 @@ const char *mu_tui_shell_answer(mu_tui_shell_t *s, const mu_tui_setup_t *setup, 
     if (!s->reviewing) return "No shell command awaiting review";
     s->background = s->service = 0;
     s->reviewing = 0; s->visible = 0;
+    if (s->tree.owner) {
+        if (!allow) return release_tree(s,"Worktree operation declined");
+        if (!setup->options.scope.exec || !setup->options.scope.write || !mu_tui_workspace_current(setup))
+            return release_tree(s,"Worktree permissions or identity changed");
+        s->worker = mu_tui_worker_start_tree(&s->tree,NULL,&error);
+        if (!s->worker) return release_tree(s,error);
+        s->visible = 1;
+        return NULL;
+    }
     if (!allow) return service ? "MCP launch declined" : "Shell declined; draft retained";
     if (!setup->options.scope.exec || !mu_tui_workspace_current(setup)) return "Shell workspace changed or inaccessible";
     if (service) {
@@ -53,11 +85,27 @@ int mu_tui_shell_poll(mu_tui_shell_t *s)
     mu_tui_shell_item_t *item = &s->items[s->count];
     mu_tui_worker_snapshot(s->worker, &view);
     if (!view.done) return 0;
+    if (s->tree.owner) {
+        if (mu_tui_worker_close(s->worker)) return -1;
+        s->worker = NULL;
+        s->local_error = view.error;
+        if (s->tree.pending && !view.error && !view.cancelled) {
+            s->reviewing = 1;
+            return 3;
+        }
+        if (!s->tree.accepting && (view.error || view.cancelled)) {
+            s->tree.text[0] = 0;
+            if (!view.error) s->local_error = "Worktree inspection cancelled";
+        }
+        s->visible = 0;
+        if (release_tree(s,NULL)) return -1;
+        return s->tree.accepting ? 4 : 3;
+    }
     if (s->service) {
         if (mu_tui_worker_close(s->worker)) return -1;
         s->worker = NULL;
         s->service = 0; s->visible = 0;
-        s->service_error = view.error;
+        s->local_error = view.error;
         return 2;
     }
     /* The process owns a byte span, not a C string. Only publish the local
@@ -75,7 +123,7 @@ int mu_tui_shell_poll(mu_tui_shell_t *s)
 const char *mu_tui_shell_history(mu_tui_shell_t *s, const char *args)
 {
     size_t index = s->count;
-    if (s->reviewing || s->worker) return "Shell already active";
+    if (s->reviewing || s->worker || s->tree.owner) return "Shell already active";
     if (!strcmp(args, "clear")) {
         memset(s, 0, sizeof(*s));
         return "Local shell history cleared; submitted history unchanged";

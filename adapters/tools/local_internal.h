@@ -18,6 +18,11 @@ int mu_files_close(mu_files_t *files);
 int mu_files_validate(const mu_action_t *action, mu_local_operation_t operation);
 int mu_files_execute(mu_files_t *files, mu_local_operation_t operation, const mu_request_t *request,
                      const mu_cancel_t *cancel, mu_tool_output_t *out, mu_changes_t *changes);
+/* Locally approved text transfer. NULL expected requires an absent target.
+ * On success or execution failure, the standard write receipt borrows files. */
+typedef struct { const char *path, *expected, *replacement; } mu_install_t;
+int mu_files_install(mu_files_t *files, const mu_install_t *install, const mu_cancel_t *cancel,
+                     mu_tool_output_t *out, mu_changes_t *changes);
 /* Copy preimages before replacement; no allocation may be needed to settle it. */
 int mu_changes_enter(mu_changes_t *changes);
 void mu_changes_command(mu_changes_t *changes, size_t request, const mu_tool_output_t *out);
@@ -53,8 +58,18 @@ typedef struct {
     uint64_t timeout_ms;
     mu_job_t *job;
     int interactive, pty;
+    struct mu_capture *capture;
     char output[MU_LOCAL_OUTPUT_CAP];
 } mu_process_t;
+/* An exact, bounded stdout borrow for local Git plumbing. No shell, PTY,
+ * or model request. Overflow drains both pipes but fails the operation. */
+typedef struct mu_capture {
+    char *data;
+    size_t capacity, size;
+    int overflow;
+} mu_capture_t;
+const char *mu_process_collect(mu_process_t *process, mu_files_t *files, const char *const *argv,
+                               const mu_cancel_t *cancel, mu_capture_t *capture);
 int mu_process_validate(const mu_action_t *action);
 int mu_process_execute(mu_process_t *process, mu_files_t *files,
                        const mu_request_t *request, const mu_cancel_t *cancel,

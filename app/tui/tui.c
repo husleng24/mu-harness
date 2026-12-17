@@ -61,6 +61,7 @@ static const mu_tui_choice_t commands[] = {
     {"/plan", "Propose, revise or start a read-only plan"},
     {"/skills", "List authorized skills and preview a method"},
     {"/agents", "Inspect the last child batch and task allowance"},
+    {"/trees", "Inspect worktrees, preview apply ID PATH or remove ID"},
     {"/mcp", "Inspect, start or stop a configured local MCP service"},
     {"/jobs", "Inspect task jobs and incremental process logs"},
     {"/continue", "Preview a new instance of this in-memory task"},
@@ -128,6 +129,7 @@ typedef struct {
     mu_plan_t plan;
     mu_tui_continue_t continuation;
     int review;
+    size_t transfers;
     char inspection[MU_CONTEXT_ATTACHMENT_CAP + 2048u];
     int queue_panel, activity;
     mu_tui_tool_view_t tools;
@@ -170,6 +172,8 @@ static const char *sync_jobs(ui_t *ui, int force)
 }
 static int close_task(ui_t *ui)
 {
+    if (mu_trees_close(ui->shell.tree.owner)) return 1;
+    ui->shell.tree.owner = NULL;
     if (mu_mcp_stop(ui->mcp) || mu_jobs_stop_all(ui->jobs)) return 1;
     if ((ui->jobs || ui->mcp) && sync_jobs(ui, 0)) return 1;
     if (close_session(ui) || mu_mcp_close(ui->mcp)) return 1;
@@ -263,8 +267,16 @@ static const char *review_local(ui_t *ui)
         return NULL;
     }
     if (!preview || strcmp(ui->encoded, command)) return "Inspect /review before confirming this request";
-    r->local_run = r->local_request = 0;
-    r->uncertain = 0;
+    if (!r->local_run) {
+        size_t request = r->local_request;
+        const char *error;
+        r->local_request = 0;
+        error = sync_jobs(ui,1);
+        if (error) { r->local_request = request; return error; }
+    } else {
+        r->local_run = r->local_request = 0;
+        r->uncertain = 0;
+    }
     return "Reconciliation recorded. Future actions still need approval";
 }
 static const char *show_plan(ui_t *ui)
@@ -689,13 +701,23 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
                 }
             }
 #ifdef MU_WITH_STORE
-            if (ready && (error = mu_tui_sessions_shell_done(&ui->sessions)) != NULL) goto failed;
+            if (ready && ready != 3 && (error = mu_tui_sessions_shell_done(&ui->sessions)) != NULL) goto failed;
 #endif
             if (ready == 2) {
                 const char *problem = sync_jobs(ui, 1);
                 if (!problem) problem = mu_mcp_show(ui->mcp, 0, ui->inspection, sizeof(ui->inspection));
-                message = problem ? problem : ui->shell.service_error;
+                message = problem ? problem : ui->shell.local_error;
                 dirty = 1; follow = 0; scroll = 0;
+            }
+            if (ready == 3 || ready == 4) {
+                if (ready == 4) {
+                    if (!ui->shell.tree.uncertain) ui->receipt.local_request = 0;
+                    else ui->receipt.uncertain = 1;
+                    if ((error = sync_jobs(ui,1)) != NULL) goto failed;
+                }
+                if (!ui->shell.reviewing) strcpy(ui->inspection,ui->shell.tree.text);
+                message = ui->shell.local_error;
+                dirty = 1; follow = 0; scroll = 0; approval_id = 0;
             }
         }
         /* A process can finish between turns. The receipt is exclusively
@@ -804,6 +826,7 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
              * challenge belongs only in the wrapped review, never the status. */
             if (reviewing && approval_id == review_id) {
                 if (ui->shell.reviewing) (void)snprintf(challenge, sizeof(challenge),
+                    ui->shell.tree.owner ? "confirm tree %s" :
                     ui->shell.service ? "start mcp %s" : "run shell %s", nonce);
                 else (void)snprintf(challenge, sizeof(challenge), "yes %zu:%zu %s", run_id, approval_id, nonce);
                 view.challenge = challenge;
@@ -999,6 +1022,7 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
         if (ui->shell.reviewing) {
             int allow = approval_id == review_id && !strcmp(ui->encoded, challenge);
             int background = ui->shell.background, service = ui->shell.service;
+            int tree = ui->shell.tree.owner != NULL;
             const char *blocked = NULL;
 #ifdef MU_WITH_STORE
             int lease;
@@ -1007,11 +1031,27 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
             if (lease && (background || service) && ui->sessions.enabled)
                 blocked = mu_history_reserve_job(ui->sessions.store);
 #endif
+            if (allow && !blocked && tree) {
+                if (ui->receipt.local_request || ui->transfers == SIZE_MAX)
+                    blocked = "Cannot reserve another worktree operation";
+                else {
+                    ui->receipt.local_run = 0;
+                    ui->receipt.local_request = ++ui->transfers;
+#ifdef MU_WITH_STORE
+                    if (ui->sessions.enabled) blocked = mu_history_reserve_local(ui->sessions.store);
+#endif
+                    if (blocked) ui->receipt.local_request = 0;
+                }
+            }
             message = mu_tui_shell_answer(&ui->shell, &ui->setup, allow && !blocked);
 #ifdef MU_WITH_STORE
             if (lease && !ui->shell.worker &&
                 (error = mu_tui_sessions_shell_done(&ui->sessions)) != NULL) goto failed;
 #endif
+            if (allow && !blocked && tree && !ui->shell.worker) {
+                ui->receipt.local_request = 0;
+                if ((error = sync_jobs(ui,1)) != NULL) goto failed;
+            }
             if (allow && !blocked && service) {
                 mu_changes_untracked(ui->changes);
                 if (!ui->shell.worker && (error = sync_jobs(ui, 1)) != NULL) goto failed;
@@ -1106,7 +1146,8 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
         ui->handoff.preview = 0;
         if (ui->plan.revision && !ui->plan.executing &&
             (ui->encoded[0] == '!' || !strcmp(ui->encoded, "/git") || !strncmp(ui->encoded, "/jobs", 5) ||
-             !strcmp(ui->encoded, "/mcp start") || !strncmp(ui->encoded, "/agents ", 8))) {
+             !strcmp(ui->encoded, "/mcp start") || !strncmp(ui->encoded, "/trees", 6) ||
+             !strncmp(ui->encoded, "/agents ", 8))) {
             message = "Plan mode is read-only. No command or job dispatched";
             ui->input = (mu_tui_editor_t){0};
             continue;
@@ -1135,11 +1176,15 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
             ui->input = (mu_tui_editor_t){0};
             continue;
         }
-        if (!strncmp(ui->encoded, "/agents", 7) && (!ui->encoded[7] || ui->encoded[7] == ' ')) {
+        if ((!strncmp(ui->encoded, "/agents", 7) && (!ui->encoded[7] || ui->encoded[7] == ' ')) ||
+            (!strncmp(ui->encoded, "/trees", 6) && (!ui->encoded[6] || ui->encoded[6] == ' '))) {
             if (worker && !ui->view.done) { message = "Wait for the current Run"; continue; }
             mu_tui_queue_pause(&ui->queue);
             mu_tui_recall_end(&ui->recall);
-            message = agent_command(ui, ui->encoded + (ui->encoded[7] ? 8 : 7));
+            if (ui->encoded[1] == 't') {
+                message = bind_report(ui);
+                if (!message) message = mu_tui_shell_tree(&ui->shell,&ui->setup,ui->encoded+(ui->encoded[6] ? 7 : 6));
+            } else message = agent_command(ui, ui->encoded + (ui->encoded[7] ? 8 : 7));
             ui->input = (mu_tui_editor_t){0};
             if (message) ui->inspection[0] = 0;
             help = ui->setup.panel = ui->queue_panel = 0; follow = 0; scroll = 0;

@@ -22,6 +22,7 @@ struct mu_tui_worker {
     int owns_session;
     mu_tui_channel_t *channel;
     mu_mcp_t *mcp;
+    mu_tui_tree_t *tree;
     mu_shell_t *shell;
     mu_shell_config_t shell_config;
     mu_turn_input_t input;
@@ -298,8 +299,15 @@ static void *execute_shell(void *context)
     mu_tui_worker_t *w = context;
     mu_cancel_t cancel = {cancelled, w};
     mu_bytes_t report = {0};
-    const char *error = w->mcp ? mu_mcp_start(w->mcp, &cancel) :
-        mu_shell_run(&w->shell_config, w->text, &cancel, &w->shell, &report);
+    const char *error;
+    if (w->tree) {
+        mu_tui_tree_t *t = w->tree;
+        if (t->accepting) {
+            error = mu_trees_accept(t->owner,t->changes,&cancel,t->text,sizeof(t->text));
+            t->uncertain = mu_trees_uncertain(t->owner);
+        } else error = mu_trees_review(t->owner,w->text,&cancel,t->text,sizeof(t->text),&t->pending);
+    } else if (w->mcp) error = mu_mcp_start(w->mcp, &cancel);
+    else error = mu_shell_run(&w->shell_config, w->text, &cancel, &w->shell, &report);
     lock(w);
     w->view.shell = report;
     if (error) w->view.error = error;
@@ -337,6 +345,20 @@ no_thread:
     sync_ok(pthread_cond_destroy(&w->wake));
 no_condition:
     sync_ok(pthread_mutex_destroy(&w->mutex)); free(w); return NULL;
+}
+mu_tui_worker_t *mu_tui_worker_start_tree(mu_tui_tree_t *tree, const char *args, const char **error)
+{
+    mu_tui_worker_t *w;
+    size_t n = args ? strlen(args) : 0;
+    *error = "Cannot start worktree worker";
+    if (!tree->owner || n > MU_CONTEXT_TASK_CAP || (!args && !tree->pending)) return NULL;
+    w = calloc(1,sizeof(*w)+n+1);
+    if (!w) return NULL;
+    tree->pending = tree->uncertain = 0;
+    tree->accepting = !args;
+    w->tree = tree;
+    if (args) strcpy(w->text,args);
+    return start(w,execute_shell,error);
 }
 mu_tui_worker_t *mu_tui_worker_start_mcp(mu_mcp_t *service, const char **error)
 {

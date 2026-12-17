@@ -8,13 +8,14 @@
 #include "tools/changes.h"
 #include "tools/jobs.h"
 #include "tools/mcp.h"
+#include "tools/worktrees.h"
 #include "decision_local.h"
 #ifdef MU_WITH_STORE
 #include "store_cli.h"
 #include "store/receipt.h"
 #include <sys/stat.h>
-#include <string.h>
 #endif
+#include <string.h>
 #include "shared/posix_output.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -90,6 +91,43 @@ static int cancelled(void *context)
 {
     const mu_approval_t *approval = context;
     return approval->cancel != NULL && *approval->cancel != 0;
+}
+int mu_tree_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
+{
+    mu_approval_t policy = {.input=stdin,.output=stderr,.cancel=cancel,.timeout_ms=300000};
+    mu_cancel_t fetch = {cancelled,&policy};
+    mu_trees_t *trees;
+    const char *error;
+    char args[MU_CONTEXT_TASK_CAP+1] = "", *text;
+    int pending = 0, rc = 1;
+    if ((argc != 5 && argc != 8 && argc != 9) || argv[0][0]!='/' ||
+        strcmp(argv[1],"--workspace") || argv[2][0]!='/' ||
+        strcmp(argv[3],"--allow-read") || strcmp(argv[4],"--allow-exec")) return 2;
+    policy.scope.exec = 1;
+    if (argc > 5) {
+        int n;
+        if (strcmp(argv[5],"--allow-write") || strcmp(argv[6],argc == 9 ? "apply" : "remove") ||
+            strlen(argv[7]) != 18 || (argc==9 && !*argv[8])) return 2;
+        n = snprintf(args,sizeof(args),"%s %s%s%s",argv[6],argv[7],argc==9 ? " " : "",argc==9 ? argv[8] : "");
+        if (n<0 || (size_t)n>=sizeof(args)) return 2;
+        policy.scope.write = 1;
+    }
+    text = malloc(MU_CONTEXT_ATTACHMENT_CAP);
+    if (!text) return 1;
+    trees = mu_trees_open(argv[2],NULL,argv[0],mu_task_options_defaults().command_timeout_ms,&error);
+    if (!error) error = mu_trees_review(trees,args,&fetch,text,MU_CONTEXT_ATTACHMENT_CAP,&pending);
+    if (!error && pending) {
+        if (mu_cli_confirm_tree(&policy,text) != MU_HOST_AUTH_ALLOW) error = "Worktree operation denied";
+        else {
+            error = mu_trees_accept(trees,NULL,&fetch,text,MU_CONTEXT_ATTACHMENT_CAP);
+            if (error && text[0]) (void)say(stderr,text);
+        }
+    }
+    if (error) { (void)say(stderr,error); (void)say(stderr,"\n"); }
+    else if (say(stdout,text)) rc = 0;
+    free(text);
+    if (mu_trees_close(trees)) { (void)say(stderr,"Worktree cleanup incomplete\n"); return 1; }
+    return *cancel ? 130 : rc;
 }
 static const char *memory_error(mu_session_error_t error)
 {
@@ -230,6 +268,7 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
 #endif
     if (options->parallel) {
         if (!receipt.budget.granted) receipt.budget.granted = options->requests;
+        cli.task.scope.changes = mu_task_changes(task);
         approval.scope.delegate = mu_agents_open(options,&context->workspace_id,mu_agent_provider_open,mu_cli_confirm_agent,&error);
         if (!approval.scope.delegate || mu_task_attach_agents(task,approval.scope.delegate)) {
             (void)say(stderr, "Cannot bind child tasks. No inference sent.\n"); goto done;

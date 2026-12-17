@@ -228,6 +228,12 @@ static int shell_page(mu_tui_page_t *p, const mu_tui_view_t *v)
     char title[112];
     const char *use = local ? "local only" : s->reviewing || s->worker || s->visible == s->pending ?
         "report for next manual task" : item->cancelled || item->error ? "local only" : "submitted with task";
+    if (s->tree.owner) {
+        if (!heading(p,"Detached Git worktree   local only")) return 0;
+        if (s->worker) return literal(p,"Checking Git state. Esc cancels. Effects may remain.\n");
+        return block(p,MU_VIEW_USER,1) && literal(p,s->tree.text) && block(p,MU_VIEW_REVIEW,1) &&
+            (!v->challenge || (literal(p,"Approve exactly:\n") && literal(p,v->challenge) && literal(p,"\n")));
+    }
     if (s->service) {
         if (!heading(p, "Start local MCP service   stdio   no sandbox") || !literal(p, "Workspace   ") ||
             !literal(p, v->setup->workspace) || !block(p, MU_VIEW_USER, 1) ||
@@ -428,12 +434,14 @@ static int chrome(mu_tui_page_t *p, const mu_tui_view_t *v)
         p->short_hint = "Enter denies unless exact   PgUp/PgDn";
         strcpy(p->detail, v->challenge ? "Check the parameters" : "Preparing input");
         rc = s->waiting ? snprintf(p->status, sizeof(p->status), "APPROVAL   Run %zu:%zu", v->run, s->ticket) :
+            v->shell->tree.owner ? snprintf(p->status,sizeof(p->status),"WORKTREE REVIEW") :
             v->shell->service ? snprintf(p->status, sizeof(p->status), "MCP START REVIEW") :
             snprintf(p->status, sizeof(p->status), "USER SHELL REVIEW   #%zu", v->shell->visible);
     } else if (v->shell && v->shell->worker) {
         p->placeholder = "Draft only, wait for shell";
         p->footer = p->short_hint = "Esc cancel    Ctrl-D exit";
-        rc = v->shell->service ? snprintf(p->status, sizeof(p->status), "MCP DISCOVERY") :
+        rc = v->shell->tree.owner ? snprintf(p->status,sizeof(p->status),"GIT WORKTREE") :
+            v->shell->service ? snprintf(p->status, sizeof(p->status), "MCP DISCOVERY") :
             snprintf(p->status, sizeof(p->status), "USER SHELL RUNNING   #%zu", v->shell->visible);
     } else if (v->shell && v->shell->pending) {
         p->footer = "Enter sends task with shell report    /shell NUMBER review    /shell clear discard";

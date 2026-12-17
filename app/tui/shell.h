@@ -20,7 +20,8 @@ typedef struct {
     size_t count, visible, pending; /**< Visible and pending slots are one-based, zero for none. */
     int reviewing; /**< Only a fresh, typed confirmation may launch the command. */
     int service; /**< Explicit MCP startup. No shell command or history slot. */
-    const char *service_error; /**< Static startup result after polling. */
+    const char *local_error; /**< Static service or checkout result after polling. */
+    mu_tui_tree_t tree; /**< Worktree review, no shell or history slot. */
     int background; /**< Pending local job, one for pipes or two for explicit PTY. */
     mu_tui_worker_t *worker; /**< Non-NULL during execution. Cancel or close on teardown. */
 } mu_tui_shell_t;
@@ -28,12 +29,17 @@ typedef struct {
  * model work. A static blocked reason prevents a future model submission
  * but allows local-only commands. Copies line, never executes. Static rejection or NULL. */
 const char *mu_tui_shell_offer(mu_tui_shell_t *shell, const mu_tui_setup_t *setup, const char *line, const char *blocked);
+/** Inspect an explicitly authorized private batch. No write until
+ * mu_tui_shell_answer confirms a pending operation. Retains the directory
+ * lease until denial, execution, or explicit close during teardown. */
+const char *mu_tui_shell_tree(mu_tui_shell_t *shell, const mu_tui_setup_t *setup, const char *args);
 /** Resolve the current review, rechecking workspace and permissions. On NULL
  * a worker borrows setup through completion or a task job owns the command.
  * On a background launch error a diagnostic may remain in /jobs. */
 const char *mu_tui_shell_answer(mu_tui_shell_t *shell, const mu_tui_setup_t *setup, int allow);
 /** Poll active work. Zero while running, one after closing and publishing
- * a local record, two after MCP startup, negative on cleanup failure (stop and retain for close). */
+ * a local record, two after MCP startup, three after Git inspection,
+ * four after confirmed dispatch. Negative on cleanup failure (retain for close). */
 int mu_tui_shell_poll(mu_tui_shell_t *shell);
 /** Inspect or clear local history when idle. No storage, model or command I/O.
  * Returns static feedback or NULL when showing the selected item. */

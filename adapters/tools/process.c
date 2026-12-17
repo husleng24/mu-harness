@@ -309,6 +309,14 @@ static int drain(int *fd, capture_t *capture, mu_process_t *process, int stream)
     if (count < 0) return errno == EINTR || errno == EAGAIN ? 0 : 1;
     if (count == 0) { (void)release(fd); return 0; }
     if (process->job) mu_job_append(process->job, stream, buffer, (size_t)count);
+    if (!stream && process->capture) {
+        mu_capture_t *sink = process->capture;
+        if ((size_t)count > sink->capacity - sink->size) sink->overflow = 1;
+        if (!sink->overflow) {
+            memcpy(sink->data + sink->size, buffer, (size_t)count);
+            sink->size += (size_t)count;
+        }
+    }
     keep = sizeof(capture->bytes) - capture->size;
     if (keep > (size_t)count) keep = (size_t)count;
     memcpy(capture->bytes + capture->size, buffer, keep);
@@ -581,6 +589,30 @@ done:
     report->error = error;
     report->payload = (mu_bytes_t){(const unsigned char *)process->output, n};
     return 0;
+}
+
+const char *mu_process_collect(mu_process_t *process, mu_files_t *files, const char *const *argv,
+                               const mu_cancel_t *cancel, mu_capture_t *capture)
+{
+    command_t command = {.cwd="."};
+    report_t report = {0};
+    size_t i, remaining = MU_LOCAL_ARGUMENT_CAP;
+    int rc;
+    if (!argv[0] || !*argv[0] || strlen(argv[0]) >= 1024 || process->job || process->interactive)
+        return "Invalid internal command";
+    for (i=0; argv[i]; ++i) {
+        size_t length = strlen(argv[i]);
+        if (i >= 64 || length >= remaining) return "Internal command exceeds capacity";
+        command.argv[i] = (char *)argv[i];
+        remaining -= length+1;
+    }
+    capture->size = 0; capture->overflow = 0;
+    process->capture = capture;
+    rc = run(process, files, &command, cancel, &report);
+    process->capture = NULL;
+    if (rc) return "Command cleanup incomplete";
+    if (capture->overflow) return "Command output exceeds capacity";
+    return report.error;
 }
 
 int mu_process_execute(mu_process_t *process, mu_files_t *files, const mu_request_t *request,

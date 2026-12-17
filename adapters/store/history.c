@@ -518,6 +518,13 @@ const char *mu_history_save(mu_history_t *h)
     if (mu_store_close(s)) return unavailable;
     return ok ? NULL : "Cannot save task status. Inspect /sessions and refresh the revision";
 }
+const char *mu_history_reserve_local(mu_history_t *h)
+{
+    if (!h || !h->writer || h->writer->run || !h->enabled || h->failure || !h->receipt ||
+        !h->head.ref.session || !h->receipt->local_request || h->receipt->local_run)
+        return "Start a saved task before accepting a worktree change";
+    return save_locked(h,h->writer) ? NULL : "Cannot record the pending transfer. Refresh /sessions";
+}
 const char *mu_history_reserve_job(mu_history_t *h)
 {
     if (!h || !h->writer || h->writer->run || !h->enabled || h->failure || !h->receipt ||

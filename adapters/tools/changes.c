@@ -324,7 +324,11 @@ const char *mu_changes_report(mu_changes_t *s, const char *path, int detail, cha
         mu_text_add(&out, " net=%s baseline=%s replacements=%zu drift=%s",
             error ? "unknown" : equal ? "unchanged" : !now.data ? "deleted" : !f->base.data ? "created" : "modified",
             f->selected ? "selected" : "before-first-write", f->count, error ? "unknown" : f->drift ? "yes" : "no");
-        if (f->count) mu_text_add(&out, " last_run=%zu last_request=%zu durable=%s", f->run, f->request, f->durable ? "yes" : "no");
+        if (f->count) {
+            if (f->request) mu_text_add(&out, " last_run=%zu last_request=%zu", f->run, f->request);
+            else mu_text_add(&out, " last_source=worktree");
+            mu_text_add(&out, " durable=%s", f->durable ? "yes" : "no");
+        }
         if (f->uncertain) mu_text_add(&out, " replacement=uncertain");
         if (f->cleanup) mu_text_add(&out, " cleanup=reported");
         if (error) mu_text_add(&out, " %s", error);

@@ -15,11 +15,16 @@ int mu_report_command(int argc, char **argv);
 #define MU_RUN_OPTIONS \
     "         [--allow-search] [--allow-write] [--allow-exec [--jobs] [--mcp JSON]] [--command-timeout-ms N (default 120000)]\n" \
     "         --requests N [--steps N] [--max-tokens N (not Codex)] [--activity]\n" \
-    "         [--agents [--parallel 2]] [--plan] [--skills] [--skills-dir /personal/directory] [--skill [project:|user:]NAME]\n" \
+    "         [--agents [--parallel 2] [--worktrees DIR [--include PATH]]] [--plan] [--skills] [--skills-dir /personal/directory] [--skill [project:|user:]NAME]\n" \
     "         [--diff] [--track PATH] [--check ACTUAL REFERENCE]\n" \
     "         [--memory keep|window|summary|adaptive|decision] [--memory-trigger-groups N] [--memory-keep-groups N]\n" \
     MU_RUN_STORE_OPTIONS \
     "         [--reasoning-effort LEVEL] -- TASK\n"
+
+/** Inspect a saved worktree batch. A selected transfer/removal requires
+ * a fresh terminal confirmation. No model or task journal is opened.
+ * Returns 0, 1 on error/denial, 2 for usage or 130 on cancellation. */
+int mu_tree_command(int argc, char **argv, const volatile sig_atomic_t *cancel);
 
 /** Run one explicitly configured task; read-only unless write/exec prompts are enabled.
  * @param[in] argc Number of arguments after the run subcommand.

@@ -4,6 +4,7 @@
 #include "conversation.h"
 #include "provider.h"
 #include "agents.h"
+#include "tools/worktrees.h"
 /** @file worker.h
  * @brief One synchronous Host or user shell on a cancellable worker thread.
  */
@@ -84,6 +85,17 @@ mu_tui_worker_t *mu_tui_worker_start_session(mu_turn_input_t input,
  * requests or approval events. NULL returns a static diagnostic in error. */
 mu_tui_worker_t *mu_tui_worker_start_shell(const mu_tui_setup_t *setup,
     const char *script, const char **error);
+/** A checkout preview and its one optional confirmation share one lease.
+ * The calling thread owns all fields, except during a tree worker's run. */
+typedef struct {
+    mu_trees_t *owner; /**< Directory lease, through review and approval. */
+    mu_changes_t *changes; /**< Borrow exclusively while applying. */
+    int pending, accepting, uncertain; /**< Review required, action requested, action unconfirmed. */
+    char text[MU_CONTEXT_ATTACHMENT_CAP+1u]; /**< Complete escaped review or the local receipt. */
+} mu_tui_tree_t;
+/** Start Git inspection with copied args. NULL args instead consume a
+ * fresh approval. Borrows tree exclusively until worker close. */
+mu_tui_worker_t *mu_tui_worker_start_tree(mu_tui_tree_t *tree, const char *args, const char **error);
 /** Start a previously approved local MCP service and discover its tools.
  * Borrows the service until join. Same cancellation/close contract as shell. */
 mu_tui_worker_t *mu_tui_worker_start_mcp(mu_mcp_t *service, const char **error);

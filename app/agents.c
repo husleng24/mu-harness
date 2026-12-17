@@ -1,6 +1,8 @@
 #define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include "agents.h"
+#include "activity.h"
+#include "tools/worktrees.h"
 #include "shared/json.h"
 #include "shared/nonce.h"
 #include "shared/text.h"
@@ -24,7 +26,13 @@ typedef struct {
     size_t grant, used, http, actions, denied, errors;
     int writing, complete, uncertain, omitted;
     const char *stop;
-    char answer[ANSWER+1];
+    char answer[ANSWER+1], base[65], changes[2048], activity[2048];
+    mu_workspace_id_t checkout;
+    size_t effect;
+    mu_request_t proposal;
+    unsigned char bytes[MU_TASK_ACTION_BYTES];
+    int waiting;
+    mu_host_authorization_t reply;
     mu_task_options_t options;
     mu_task_t *task;
     mu_agent_model_t model;
@@ -37,6 +45,7 @@ struct pool {
     mu_delegation_t queue;
     mu_task_options_t options;
     mu_workspace_id_t identity;
+    mu_trees_t *trees;
     mu_agent_factory_t factory;
     mu_agent_review_t review;
     void *user;
@@ -83,6 +92,15 @@ void mu_agents_begin(mu_delegation_t *queue, mu_host_config_t *config, int durab
     config->reserve_model = reserve;
     config->budget_context = p;
 }
+static int release_trees(pool_t *p)
+{
+    size_t i;
+    if (!p->trees) return 0;
+    for (i=0; i<p->count; ++i) if (p->children[i].task) return 1;
+    if (mu_trees_close(p->trees)) return 1;
+    p->trees = NULL;
+    return 0;
+}
 void mu_agents_end(mu_delegation_t *queue)
 {
     pool_t *p;
@@ -94,6 +112,7 @@ void mu_agents_end(mu_delegation_t *queue)
         p->options.receipt->budget.held -= p->requested;
         p->accepted = 0;
     }
+    if (release_trees(p)) strcpy(p->output,"Worktree cleanup incomplete. Inspect the private directory");
     p->user = NULL; p->bound = 0;
     p->cancel = (mu_cancel_t){0};
 }
@@ -112,8 +131,8 @@ static int validate(void *context, mu_bytes_t arguments)
     yyjson_val *root, *tasks, *entry;
     size_t i, n;
     int valid = 0;
-    if (!p->bound || p->accepted || !mu_json_read(&json, arguments.data, arguments.size, MU_LOCAL_ARGUMENT_CAP))
-        return 1;
+    if (!p->bound || p->accepted) return 1;
+    if (!mu_json_read(&json, arguments.data, arguments.size, MU_LOCAL_ARGUMENT_CAP)) goto done;
     root = yyjson_doc_get_root(json.doc);
     tasks = yyjson_obj_get(root,"tasks");
     if (!mu_json_tree(root) || yyjson_obj_size(root) != 1 || !yyjson_arr_size(tasks) ||
@@ -144,8 +163,10 @@ static const char *check(void *context)
     pool_t *p = context;
     size_t i;
     if (!p->bound || !p->requested) return "No active parent task";
+    if (p->trees && !p->accepted) return "Worktree cleanup incomplete";
     for (i=0; i<p->count; ++i)
-        if (p->children[i].writing) return "Writable children require approved Git worktrees";
+        if (p->children[i].writing && (!p->options.worktrees || !p->options.scope.write || !p->options.scope.exec))
+            return "Writable children require approved Git worktrees and write/exec consent";
     if (!p->accepted && p->requested >= available(p))
         return "Delegation needs each grant plus one remaining parent request. No child started";
     return NULL;
@@ -156,7 +177,8 @@ mu_host_authorization_t mu_agents_authorize(mu_delegation_t *queue, const mu_req
     pool_t *p = queue->owner;
     mu_text_t t = {p->preview, 0, sizeof(p->preview), 0};
     mu_host_authorization_t result;
-    size_t i;
+    size_t i, writes = 0;
+    const char *names[CHILDREN], *error;
     uint64_t nonce;
     if (check(p) || p->accepted || !mu_nonce(&nonce)) return MU_HOST_AUTH_ERROR;
     mu_text_add(&t, "Delegate %zu independent tasks   slots=%zu   reserve=%zu   remaining=%zu\nProvider ",
@@ -171,14 +193,26 @@ mu_host_authorization_t mu_agents_authorize(mu_delegation_t *queue, const mu_req
     for (i=0; i<p->count; ++i) {
         child_t *c = p->children+i;
         (void)snprintf(c->id,sizeof(c->id),"%016" PRIx64 "-%u",nonce,(unsigned)i+1);
-        mu_text_add(&t,"Child %zu   id=%s   read only   requests=%zu\n",i+1,c->id,c->grant);
+        mu_text_add(&t,"Child %zu   id=%s   %s   requests=%zu\n",i+1,c->id,
+            c->writing ? "worktree write + foreground exec (ask each)" : "read only",c->grant);
+        if (c->writing) names[writes++] = c->id;
     }
     if (t.failed) return MU_HOST_AUTH_ERROR;
+    if (writes) {
+        p->trees = mu_trees_open(p->options.workspace,&p->identity,p->options.worktrees,
+                                 p->options.command_timeout_ms,&error);
+        if (!error) error = mu_trees_plan(p->trees,names,writes,p->options.include_path,
+                                          &p->cancel,t.data+t.size,t.capacity-t.size);
+        if (error) {
+            (void)snprintf(p->output,sizeof(p->output),"Worktree preparation denied: %s",error);
+            return release_trees(p) ? MU_HOST_AUTH_ERROR : MU_HOST_AUTH_DENY;
+        }
+    }
     result = p->review(p->user, p->preview, request);
     if (result == MU_HOST_AUTH_ALLOW) {
         p->options.receipt->budget.held += p->requested;
         p->accepted = request->id;
-    }
+    } else if (release_trees(p)) return MU_HOST_AUTH_ERROR;
     return result;
 }
 
@@ -192,8 +226,72 @@ static int stopped(void *context)
 static mu_host_authorization_t child_authorize(void *context, const mu_request_t *request)
 {
     child_t *c = context;
-    mu_local_operation_t op = mu_local_request(request->data.action.action.name, c->options.scope);
-    return op == MU_LOCAL_READ ? MU_HOST_AUTH_ALLOW : MU_HOST_AUTH_DENY;
+    pool_t *p = c->pool;
+    const mu_action_t *a = &request->data.action.action;
+    mu_local_operation_t op = mu_local_request(a->name, c->options.scope);
+    if (op == MU_LOCAL_READ) return MU_HOST_AUTH_ALLOW;
+    if (!c->writing || c->uncertain || c->effect ||
+        (op != MU_LOCAL_WRITE && op != MU_LOCAL_EDIT && op != MU_LOCAL_PROCESS)) return MU_HOST_AUTH_DENY;
+    if (a->name.size > sizeof(c->bytes) || a->arguments.size > sizeof(c->bytes)-a->name.size)
+        return MU_HOST_AUTH_ERROR;
+    c->proposal = *request;
+    memcpy(c->bytes,a->name.data,a->name.size);
+    memcpy(c->bytes+a->name.size,a->arguments.data,a->arguments.size);
+    c->proposal.data.action.action.name.data = c->bytes;
+    c->proposal.data.action.action.arguments.data = c->bytes+a->name.size;
+    lock(p);
+    c->waiting = 1;
+    notify(p);
+    while (c->waiting && !p->cancelled) sync_ok(pthread_cond_wait(&p->wake,&p->lock));
+    if (p->cancelled) c->reply = MU_HOST_AUTH_DENY;
+    c->waiting = 0;
+    unlock(p);
+    if (c->reply == MU_HOST_AUTH_ALLOW) c->effect = request->id;
+    return c->reply;
+}
+
+static void cancel_pending(pool_t *p);
+/* Only the submitting thread can use the frontend. Each lane has one
+ * immutable proposal and waits for its own answer or batch cancellation. */
+static int review_child(pool_t *p)
+{
+    size_t i;
+    for (i=0; i<p->count; ++i) {
+        child_t *c = p->children+i;
+        mu_text_t t = {p->preview,0,sizeof(p->preview),0};
+        mu_host_authorization_t result;
+        if (!c->waiting) continue;
+        unlock(p);
+        mu_text_add(&t,"Child %s   base %s\nGoal ",c->id,c->base);
+        mu_text_quote(&t,c->goal);
+        mu_text_add(&t,"\nCheckout ");
+        mu_text_quote(&t,c->options.workspace);
+        mu_text_add(&t,"\nShared Git metadata. Commands have system access. No sandbox.\n");
+        result = t.failed ? MU_HOST_AUTH_ERROR : p->review(p->user,p->preview,&c->proposal);
+        if (result == MU_HOST_AUTH_ALLOW &&
+            mu_local_request(c->proposal.data.action.action.name,c->options.scope)==MU_LOCAL_PROCESS)
+            mu_changes_untracked(p->options.scope.changes);
+        lock(p);
+        if (p->cancel.requested && p->cancel.requested(p->cancel.context)) cancel_pending(p);
+        c->reply = result;
+        c->waiting = 0;
+        notify(p);
+        return 1;
+    }
+    return 0;
+}
+
+static int child_observe(void *context, const mu_context_t *records)
+{
+    child_t *c = context;
+    size_t i;
+    for (i=0; i<records->count; ++i) {
+        const mu_record_t *r = records->records+i;
+        if (r->kind != MU_RECORD_OBSERVATION || r->request_id != c->effect) continue;
+        if (r->data.observation.status == MU_ACTION_ERROR) c->uncertain = 1;
+        c->effect = 0;
+    }
+    return 0;
 }
 static const char *reason(const mu_session_result_t *result)
 {
@@ -212,6 +310,12 @@ static const char *reason(const mu_session_result_t *result)
     }
 }
 
+static int evidence(void *context, const char *line)
+{
+    mu_text_t *out = context;
+    mu_text_add(out,"%s",line);
+    return !out->failed;
+}
 static void collect(child_t *c, const mu_session_result_t *result)
 {
     const mu_host_result_t *run = &result->main;
@@ -220,7 +324,12 @@ static void collect(child_t *c, const mu_session_result_t *result)
     c->stop = reason(result);
     c->complete = result->has_main && result->error == MU_SESSION_OK && !run->error &&
         run->has_finish && run->finish == MU_COMPLETED;
-    c->uncertain = run->observation_missing || run->unclosed_tool != NULL;
+    if (c->effect || run->observation_missing || run->unclosed_tool) c->uncertain = 1;
+    if (c->writing && result->has_main) {
+        mu_text_t facts = {c->activity,0,sizeof(c->activity),0};
+        if (!mu_activity_visit(run,NULL,evidence,&facts))
+            strcpy(c->activity,"Incomplete activity evidence. Inspect the checkout");
+    }
     for (i=0; i<run->context.count; ++i) {
         const mu_record_t *r = run->context.records+i;
         if (r->kind == MU_RECORD_OBSERVATION) {
@@ -266,7 +375,7 @@ static const char *assemble(child_t *c)
     pool_t *p = c->pool;
     const char *error;
     /* The private credential store has a nonblocking exclusive lock.
-     * Serialize only owner construction, never model calls or cleanup. */
+     * Model calls use independent owners after this point. */
     sync_ok(pthread_mutex_lock(&p->assembly));
     error = stopped(c) ? "cancelled before model" : p->factory(&c->options, &c->model);
     sync_ok(pthread_mutex_unlock(&p->assembly));
@@ -285,16 +394,29 @@ static void run_child(child_t *c)
         .effort=p->options.effort, .max_tokens=p->options.max_tokens, .steps=p->options.steps,
         .requests=c->grant, .command_timeout_ms=p->options.command_timeout_ms,
         .scope={.search=p->options.scope.search}};
+    if (c->writing) {
+        mu_cancel_t cancel = {stopped,c};
+        sync_ok(pthread_mutex_lock(&p->assembly));
+        strcpy(c->base,mu_trees_base(p->trees));
+        error = stopped(c) ? "cancelled before checkout" :
+            mu_trees_create(p->trees,c->id,&cancel,&c->options.workspace,&c->checkout);
+        sync_ok(pthread_mutex_unlock(&p->assembly));
+        if (error) { c->stop = error; c->uncertain = 1; return; }
+        c->options.workspace_id = &c->checkout;
+        c->options.scope.write = c->options.scope.exec = 1;
+    }
     config.host = mu_task_host_config(c->options.steps);
     config.host.cancel = (mu_cancel_t){stopped,c};
     config.host.authorize_request = child_authorize;
     config.host.authorization_context = c;
+    config.host.observe = child_observe;
+    config.host.observer_context = c;
     config.model_requests = c->grant;
     config.policy = mu_memory_policy(&memory);
     if (mu_task_open(&c->options, &config.host, &c->task, &error) != MU_CONTEXT_OK) {
-        c->stop = error ? error : "child context unavailable"; return;
+        c->stop = error ? error : "child context unavailable";
     }
-    if (stopped(c)) c->stop = "cancelled before model";
+    else if (stopped(c)) c->stop = "cancelled before model";
     else if (!assignment(c)) c->stop = "Cannot attach child assignment";
     else if ((error = assemble(c)) != NULL) c->stop = error;
     else if (mu_task_run(c->task, &config, &c->model.adapter, NULL, &result) == MU_OK) {
@@ -307,6 +429,15 @@ static void run_child(child_t *c)
     } else { c->used = c->grant; c->uncertain = 1; c->stop = "host API failure"; }
     if (close_child(c)) {
         c->uncertain = 1; c->complete = 0; c->stop = "cleanup incomplete";
+    }
+    if (c->writing) {
+        sync_ok(pthread_mutex_lock(&p->assembly));
+        error = mu_trees_changes(p->trees,c->id,&config.host.cancel,c->changes,sizeof(c->changes));
+        sync_ok(pthread_mutex_unlock(&p->assembly));
+        if (error) {
+            (void)snprintf(c->changes,sizeof(c->changes),"Unknown: %s",error);
+            c->uncertain = 1;
+        }
     }
 }
 
@@ -371,7 +502,9 @@ static char *summary(pool_t *p, int include_answers, size_t *size)
         if (!item || !yyjson_mut_obj_add_str(doc,item,"id",c->id) ||
             !yyjson_mut_obj_add_str(doc,item,"goal",c->goal) ||
             !yyjson_mut_obj_add_str(doc,item,"deliverable",c->deliverable) ||
-            !yyjson_mut_obj_add_str(doc,item,"base","shared workspace, read only") ||
+            !yyjson_mut_obj_add_str(doc,item,"base",c->writing ? c->base : "shared workspace, read only") ||
+            (c->writing && (!yyjson_mut_obj_add_str(doc,item,"changes",c->changes) ||
+                            !yyjson_mut_obj_add_str(doc,item,"activity",c->activity))) ||
             !yyjson_mut_obj_add_str(doc,item,"stop",c->stop) ||
             !yyjson_mut_obj_add_bool(doc,item,"completed",c->complete != 0) ||
             !yyjson_mut_obj_add_bool(doc,item,"verified",false) ||
@@ -407,6 +540,7 @@ static int submit(void *context, const mu_request_t *request, const mu_cancel_t 
         int rc;
         if (!p->cancelled && cancel->requested && cancel->requested(cancel->context)) cancel_pending(p);
         if (!p->pending) break;
+        if (!p->cancelled && review_child(p)) continue;
         if (!p->cancelled && p->released < p->count) {
             /* Only the parent releases the next serial slot, after
              * checking cancellation again at each completed boundary. */
@@ -429,6 +563,7 @@ static int submit(void *context, const mu_request_t *request, const mu_cancel_t 
         b->http += c->http;
         if (c->uncertain) failed = 1;
     }
+    if (release_trees(p)) failed = 1;
     text = summary(p,1,&size);
     if (text && size > MU_LOCAL_OUTPUT_CAP) {
         free(text);
@@ -463,6 +598,7 @@ int mu_agents_close(mu_delegation_t *queue)
         --p->slots;
     }
     for (i=0; i<CHILDREN; ++i) if (close_child(p->children+i)) return 1;
+    if (release_trees(p)) return 1;
     sync_ok(pthread_cond_destroy(&p->wake));
     sync_ok(pthread_mutex_destroy(&p->assembly));
     sync_ok(pthread_mutex_destroy(&p->lock));

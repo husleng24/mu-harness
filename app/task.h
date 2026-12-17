@@ -33,6 +33,8 @@ typedef struct {
     int plan; /**< Read-only planning, no process, service or delegation capability. */
     const mu_plan_t *approved; /**< Frozen guidance only. Borrow through the final session close. */
     const char *mcp_config; /**< Explicit startup JSON, borrowed. No launch during task creation. */
+    const char *worktrees; /**< Private external batch directory. Allows Git inspection for write-mode proposals. */
+    const char *include_path; /**< Optional relative text file to preview and seed into each approved checkout. */
     int parallel; /**< Zero disables delegation. Otherwise one or two worker slots. */
     int jobs; /**< Enable task process tools, with exec consent and per-operation approval. */
     mu_receipt_t *receipt; /**< Borrowed root task state, serialized through the active Run. */

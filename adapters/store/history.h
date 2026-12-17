@@ -164,6 +164,10 @@ const char *mu_history_pending(mu_history_t *history, mu_history_pending_t *out)
  * effects. Hold the same exclusive collection lock through command cleanup.
  * A successful call must be paired with mu_history_shell_end or close. */
 const char *mu_history_shell_begin(mu_history_t *history);
+/** Save a pending operator effect under the current shell lease. Requires
+ * a live saved task. On error do not dispatch. After settlement release
+ * the lease and save the observed state before accepting further work. */
+const char *mu_history_reserve_local(mu_history_t *history);
 /** While holding the shell lease, durably reserve one potential background
  * launch against the bound revision. Call only with a live saved task.
  * After launch, replace the reservation with observed job state and save. */
