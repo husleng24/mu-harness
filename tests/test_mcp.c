@@ -9,18 +9,26 @@
 #include <unistd.h>
 
 static char workspace[] = MU_TEST_TMP "/mu-mcp-XXXXXX";
-static const char *server;
+static const char *python, *server;
 static mu_workspace_id_t id;
 static mu_bytes_t bytes(const char *s) { return (mu_bytes_t){(const unsigned char *)s,strlen(s)}; }
 static mu_mcp_t *launch(const char *mode, const char *expected)
 {
     mu_mcp_t *service;
     const char *error;
-    int n;
-    char config[4096];
-    n = snprintf(config, sizeof(config), "{\"name\":\"local\",\"argv\":[\"python3\",\"%s\",\"%s\"],\"cwd\":\".\"}",server,mode);
-    CHECK(n > 0 && (size_t)n < sizeof(config));
+    const char *args[] = {python, server, mode};
+    yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
+    yyjson_mut_val *root;
+    char *config;
+    CHECK(doc && (root = yyjson_mut_obj(doc)));
+    CHECK(yyjson_mut_obj_add_str(doc, root, "name", "local") &&
+          yyjson_mut_obj_add_str(doc, root, "cwd", ".") &&
+          yyjson_mut_obj_add_val(doc, root, "argv", yyjson_mut_arr_with_str(doc, args, 3)));
+    config = yyjson_mut_val_write(root, 0, NULL);
+    CHECK(config);
     service = mu_mcp_open(workspace, &id, config, !strcmp(mode, "hang") ? 1000 : 6000, &error);
+    free(config);
+    yyjson_mut_doc_free(doc);
     CHECK(service && !error);
     error = mu_mcp_start(service, &(mu_cancel_t){0});
     if (expected) {
@@ -101,7 +109,9 @@ int main(int argc, char **argv)
     mu_local_selection_t selection = {0};
     mu_tool_adapter_t tools;
     uint64_t deadline;
-    CHECK(argc == 2); server = argv[1];
+    CHECK(argc == 3);
+    python = argv[1];
+    server = argv[2];
     schemas();
     CHECK(getcwd(previous,sizeof(previous)) && mkdtemp(workspace) && !chdir(workspace) && !stat(".",&st));
     id = (mu_workspace_id_t){st.st_dev,st.st_ino};

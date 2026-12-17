@@ -23,7 +23,7 @@ def start(t, accept):
 
 
 def service(mode="ok"):
-    return json.dumps({'name':'local','argv':['python3',str(Path(__file__).resolve().with_name('mcp_server.py')), mode],
+    return json.dumps({'name':'local','argv':[sys.executable,str(Path(__file__).resolve().with_name('mcp_server.py')), mode],
                          'cwd':'.'})
 
 
