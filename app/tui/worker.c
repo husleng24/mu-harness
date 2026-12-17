@@ -206,6 +206,7 @@ static mu_host_authorization_t authorize(void *context, const mu_request_t *requ
         result = w->view.fault ? MU_HOST_AUTH_ERROR : MU_HOST_AUTH_DENY;
         unlock(w); return result;
     }
+    w->view.expands = mu_plan_expands(w->options->approved, op, action->arguments);
     w->view.approval = *request;
     memcpy(w->view.approval_bytes, action->name.data, action->name.size);
     memcpy(w->view.approval_bytes + action->name.size, action->arguments.data, action->arguments.size);

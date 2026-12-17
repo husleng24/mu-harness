@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "tui.h"
+#include "decimal.h"
 #include "terminal.h"
 #include "image.h"
 #include "catalog.h"
@@ -56,6 +57,7 @@ static const mu_tui_choice_t commands[] = {
     {"/resume ", "Preview saved turns before continuing"},
 #endif
     {"/diff", "Review changes since first write or /track"},
+    {"/plan", "Propose, revise or start a read-only plan"},
     {"/skills", "List authorized skills and preview a method"},
     {"/jobs", "Inspect task jobs and incremental process logs"},
     {"/continue", "Preview a new instance of this in-memory task"},
@@ -111,6 +113,7 @@ typedef struct {
     mu_tui_handoff_t handoff;
 #ifdef MU_WITH_STORE
     mu_tui_sessions_t sessions;
+    mu_history_ref_t accepted_ref;
 #endif
     mu_tui_paths_t paths;
     mu_tui_shell_t shell;
@@ -118,6 +121,7 @@ typedef struct {
     mu_changes_t *changes;
     mu_jobs_t *jobs;
     mu_receipt_t receipt;
+    mu_plan_t plan;
     mu_tui_continue_t continuation;
     int review;
     char inspection[MU_CONTEXT_ATTACHMENT_CAP + 2048u];
@@ -169,6 +173,10 @@ static int close_task(ui_t *ui)
 static void reset_report(ui_t *ui)
 {
     mu_changes_close(ui->changes);
+    mu_plan_clear(&ui->plan);
+#ifdef MU_WITH_STORE
+    ui->accepted_ref = (mu_history_ref_t){0};
+#endif
     mu_tui_continue_clear(&ui->continuation);
     ui->review = 0;
     ui->receipt = (mu_receipt_t){0};
@@ -242,6 +250,63 @@ static const char *review_local(ui_t *ui)
     r->local_run = r->local_request = 0;
     r->uncertain = 0;
     return "Reconciliation recorded. Future actions still need approval";
+}
+static const char *show_plan(ui_t *ui)
+{
+    return mu_plan_show(&ui->plan, ui->setup.options.scope, ui->receipt.budget, ui->setup.demo,
+                        ui->inspection, sizeof(ui->inspection));
+}
+static const char *plan_command(ui_t *ui, const char *args, mu_turn_input_t *input, int *starting)
+{
+    mu_plan_t *p = &ui->plan;
+    if (!*args) return show_plan(ui);
+    if (p->executing) return "Plan already started. Use /new for another plan";
+    if (ui->shell.pending || ui->receipt.live) return "Clear the shell report and stop jobs before planning";
+    if (!strcmp(args, "accept")) {
+        const char *error;
+#ifdef MU_WITH_STORE
+        if (mu_conversation_recording(ui->session)) {
+            mu_history_ref_t current = mu_history_position(ui->sessions.store).ref;
+            error = mu_history_check(ui->sessions.store, current);
+            if (error) return error;
+            ui->accepted_ref = current;
+        }
+#endif
+        error = mu_plan_accept(p);
+        return error ? error : show_plan(ui);
+    }
+    if (!strncmp(args, "add ", 4)) {
+        size_t extra;
+        mu_budget_t budget = ui->receipt.budget;
+        if (!p->accepted || ui->setup.demo || !mu_decimal(args+4, &extra) || extra > 128 || !mu_budget_add(&budget, extra))
+            return "Use /plan add N (1..128) after accepting a model plan";
+        p->extra = extra;
+        return show_plan(ui);
+    }
+    if (!strcmp(args, "start")) {
+        if (!p->accepted) return "Inspect /plan and use /plan accept first";
+        if (!ui->setup.demo && !mu_budget_left(ui->receipt.budget) && !p->extra)
+            return "No requests left. Stage an explicit allowance with /plan add N";
+#ifdef MU_WITH_STORE
+        if (ui->accepted_ref.session) {
+            const char *error = mu_history_check(ui->sessions.store, ui->accepted_ref);
+            if (error) return error;
+        }
+#endif
+        *starting = 1;
+        input->text = p->goal;
+        return NULL;
+    }
+    if (!strncmp(args, "revise ", 7) || !strcmp(args, "revise")) {
+        if (!p->revision || !args[6] || !mu_tui_plain_task(args + 7)) return "Use /plan revise TEXT after a proposal";
+        input->text = args + 7;
+        return NULL;
+    }
+    if (p->revision) return "Use /plan revise TEXT or /plan discard";
+    if (ui->session || ui->handoff.json) return "Use /new to open an empty task before planning";
+    if (!mu_tui_plain_task(args)) return "Use /plan GOAL with a plain task";
+    input->text = args;
+    return NULL;
 }
 static const char *skill_command(ui_t *ui, char *args, mu_turn_input_t *input)
 {
@@ -519,7 +584,7 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
         mu_tui_input_t key;
         mu_tui_editor_t *editor;
         int fresh = 0, queued = 0, exhausted = 0, reviewing, reset_required, opening;
-        int continuing = 0;
+        int continuing = 0, drafting = 0, starting = 0;
         size_t review_id;
         const char *queue_blocked = NULL;
         if (*cancel) { result = 130; break; }
@@ -533,6 +598,14 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
             dirty = 1; message = "Session expired. Refresh /sessions";
         }
 #endif
+        if (!previous_done && ui->view.done && ui->receipt.planning) {
+            const mu_host_result_t *r = &ui->view.result;
+            if (!ui->view.fault && !ui->view.cancelled && r->has_finish && r->finish == MU_COMPLETED) {
+                message = mu_plan_capture(&ui->plan, &ui->view.committed);
+                if (!message) message = show_plan(ui);
+                follow = 0; scroll = 0;
+            } else message = "Plan did not complete. Review the outcome before continuing";
+        }
         if (ui->view.steered_request && ui->instruction_run == ui->view.run_id) ui->instruction_run = 0;
         if (ui->shell.worker) {
             int ready = mu_tui_shell_poll(&ui->shell);
@@ -578,6 +651,7 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
         if (ui->view.cancelled || ui->view.fault || (ui->view.done ? !ui->view.continuable : worker == NULL))
             queue_blocked = "Queue requires an active/continuable session; input retained";
         else if (exhausted) queue_blocked = no_requests;
+        if (ui->receipt.planning) queue_blocked = "Queue paused in read-only plan mode";
         if (ui->shell.pending || ui->shell.worker || ui->shell.reviewing)
             queue_blocked = "Shell active or report pending; queued tasks never attach shell output";
         if (ui->view.done && message == accepted) message = NULL;
@@ -948,6 +1022,26 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
             continue;
         }
         ui->handoff.preview = 0;
+        if (ui->plan.revision && !ui->plan.executing &&
+            (ui->encoded[0] == '!' || !strcmp(ui->encoded, "/git") || !strncmp(ui->encoded, "/jobs", 5))) {
+            message = "Plan mode is read-only. No command or job dispatched";
+            ui->input = (mu_tui_editor_t){0};
+            continue;
+        }
+        if (!strncmp(ui->encoded, "/plan", 5) && (!ui->encoded[5] || ui->encoded[5] == ' ')) {
+            if (worker && !ui->view.done) { message = "Wait for the current Run"; continue; }
+            mu_tui_queue_pause(&ui->queue);
+            mu_tui_recall_end(&ui->recall);
+            help = ui->setup.panel = ui->queue_panel = 0; follow = 0; scroll = 0;
+            if (!strcmp(ui->encoded, "/plan discard") && ui->receipt.planning) strcpy(ui->encoded, "/new");
+            else {
+                message = plan_command(ui, ui->encoded + (ui->encoded[5] ? 6 : 5), &input, &starting);
+                if (input.text) { drafting = !starting; goto submit; }
+                if (message) ui->inspection[0] = 0;
+                ui->input = (mu_tui_editor_t){0};
+                continue;
+            }
+        }
         if (!strncmp(ui->encoded, "/skills", 7) && (!ui->encoded[7] || ui->encoded[7] == ' ')) {
             if (worker && !ui->view.done) { message = "Wait for the current Run"; continue; }
             mu_tui_queue_pause(&ui->queue);
@@ -1138,7 +1232,7 @@ submit:
         }
 #endif
         opening = ui->session == NULL;
-        if (continuing) { opening = 1; exhausted = 0; }
+        if (continuing || starting) { opening = 1; exhausted = 0; }
 #ifdef MU_WITH_STORE
         if (selected) { opening = 1; exhausted = 0; }
 #endif
@@ -1166,11 +1260,13 @@ submit:
             ui->view.result.context = ui->view.committed;
             ui->view.pending = ui->view.result.pending = (mu_context_t){NULL, 0};
         }
-        if (continuing) {
+        if (continuing || starting) {
+            size_t extra = starting ? ui->plan.extra : ui->continuation.extra;
             if (close_session(ui)) goto session_failed;
-            if (ui->continuation.extra && !mu_budget_add(&ui->receipt.budget, ui->continuation.extra)) {
+            if (extra && !mu_budget_add(&ui->receipt.budget, extra)) {
                 error = "Request allowance overflow"; goto failed;
             }
+            if (starting) ui->plan.extra = 0;
             ui->view = (mu_tui_snapshot_t){0};
             attempts = approval_id = from = pending_from = previous_count = 0;
             mu_tui_handoff_clear(&ui->handoff);
@@ -1196,19 +1292,31 @@ submit:
             if (message) continue;
         }
 #endif
+        if (!starting && (drafting || ui->receipt.planning)) {
+            int ok;
+#ifdef MU_WITH_STORE
+            if (selected) ok = mu_plan_resume(&ui->plan, input.attachment, ui->receipt.planning);
+            else
+#endif
+                ok = mu_plan_begin(&ui->plan, ui->plan.revision ? NULL : input.text, 0);
+            if (!ok) { message = "Cannot establish plan revision. No request sent"; continue; }
+            ui->receipt.planning = ui->plan.revision;
+        }
         if (opening) {
             mu_model_adapter_t model = {0};
             mu_task_options_t runtime;
             message = bind_report(ui);
             if (message) { mu_tui_queue_pause(&ui->queue); continue; }
             runtime = *options;
+            if (ui->receipt.planning && !starting) mu_task_restrict_plan(&runtime);
+            else if (starting || ui->plan.executing) runtime.approved = &ui->plan;
             if (ui->setup.demo) model = mu_tui_demo_model();
 #ifdef MU_WITH_RUN
             else {
                 if (!ui->receipt.budget.granted) ui->receipt.budget.granted = options->requests;
                 runtime.requests = mu_budget_left(ui->receipt.budget);
                 if (!runtime.requests) { message = no_requests; continue; }
-                mu_provider_options_t selection = {options->provider, options->model, mu_task_turn_policy(input),
+                mu_provider_options_t selection = {options->provider, options->model, runtime.plan ? mu_task_plan_policy() : mu_task_turn_policy(input),
                     runtime.requests, (uint32_t)options->max_tokens, options->effort, mu_tui_stream_append, &ui->channel};
                 ui->channel.provider = mu_provider_open(&selection, &model, &error);
                 if (!ui->channel.provider) { message = error; error = NULL; continue; }
@@ -1219,17 +1327,26 @@ submit:
 #endif
 #ifdef MU_WITH_STORE
             if (selected || ui->sessions.enabled)
-                ui->session = mu_conversation_open_saved(&runtime, &model, ui->sessions.store, selected, &error);
+                ui->session = mu_conversation_open_saved(&runtime, &model, ui->sessions.store,
+                    starting && ui->accepted_ref.session ? &ui->accepted_ref : selected, &error);
             else
 #endif
                 ui->session = mu_conversation_open(&runtime, &model, &error);
         }
         if (*cancel) { result = 130; break; }
+        if (starting) {
+            ui->plan.executing = 1;
+            ui->receipt.planning = 0;
+        }
         if (ui->session) worker = mu_tui_worker_start_session(input, ui->session, run_id + 1, &ui->channel, &error);
         if (!worker) {
             /* Only an accepted first task binds the policy and locks setup.
              * An existing conversation still owns all its completed turns. */
             if (opening && close_session(ui)) goto session_failed;
+            if (starting) {
+                ui->plan.executing = 0;
+                ui->receipt.planning = ui->plan.revision;
+            }
             mu_tui_queue_pause(&ui->queue); message = error; error = NULL; continue;
         }
         ui->inspection[0] = 0;

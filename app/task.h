@@ -2,6 +2,7 @@
 #define MU_TASK_H
 #include "mu_session.h"
 #include "context.h"
+#include "plan.h"
 #include "tools/local_tools.h"
 #include "shared/receipt.h"
 #include <stdint.h>
@@ -29,6 +30,8 @@ typedef struct {
     int allow_read; /**< Frontend read/rule-send consent; not persisted in settings. */
     int capture; /**< Request an owned one-shot change report; conversations supply their own. */
     int snapshots; /**< Explicit local file snapshot storage consent for this invocation. */
+    int plan; /**< Read-only planning, no process, service or delegation capability. */
+    const mu_plan_t *approved; /**< Frozen guidance only. Borrow through the final session close. */
     int jobs; /**< Enable task process tools, with exec consent and per-operation approval. */
     mu_receipt_t *receipt; /**< Borrowed root task state, serialized through the active Run. */
     void *meter; /**< Provider instance for measuring HTTP calls after a turn. */
@@ -77,6 +80,11 @@ typedef struct {
  * @return Nonzero on success; output is unchanged on failure.
  */
 int mu_task_options_parse(int argc, char **argv, mu_run_options_t *out);
+/** Return an exact read-only configuration for planning. Keeps only
+ * authorized reads, search, skills, local reports and the shared budget. */
+void mu_task_restrict_plan(mu_task_options_t *options);
+/** Static policy for a read-only plan, with its result schema. */
+const char *mu_task_plan_policy(void);
 /** @param[in] memory One-shot context options, or NULL for an append-only conversation.
  * @return Static trusted application instructions, never workspace rules.
  */

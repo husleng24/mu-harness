@@ -679,7 +679,7 @@ int mu_store_visit(mu_store_t *s, mu_store_view_t view, size_t run, size_t recor
     case MU_STORE_INSPECT:
         return run || record || !rows(&r, "SELECT json_object(" RUN_FIELDS ") FROM runs ORDER BY id") ||
             (s->receipts && !rows(&r, "SELECT json_object('kind','task_state','granted',granted,'charged',charged,"
-                "'reserved',held,'http_known',http,'live',live,'resources',resources,"
+                "'reserved',held,'http_known',http,'live',live,'resources',resources,'planning',planning,"
                 "'uncertain',uncertain,'missing_snapshots',gap) FROM task_state")) ||
             !rows(&r, ATTEMPTS "ORDER BY run,stream,request");
     case MU_STORE_EXPORT:

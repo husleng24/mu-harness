@@ -496,6 +496,7 @@ static const char *preview(mu_tui_sessions_t *v, size_t session, size_t revision
                 o->provider, o->model ? o->model : "choose /model",
                 o->effort ? o->effort : "default", o->steps, budget->granted, budget->charged, budget->http,
                 mu_budget_left(*budget), v->receipt.known ? "" : " (prior allowance unknown)")) ||
+        (v->receipt.planning && !append(v, "Read-only plan revision %zu. Resume to revise, then accept again.\n", v->receipt.planning)) ||
         (v->receipt.live && !append(v, "Unconfirmed resources    %zu    inspect before continuing\n", v->receipt.live)) ||
         (*v->receipt.resources && !append(v, "Last resource observations\n%s", v->receipt.resources)) ||
         (v->receipt.uncertain && !append(v, "Earlier effects need verification\n")) ||

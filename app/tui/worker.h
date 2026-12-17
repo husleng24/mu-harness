@@ -37,6 +37,7 @@ typedef struct {
     mu_context_t pending; /**< Diagnostic-only records, available after execution. */
     int done; /**< Execution and the initial cleanup attempt have returned. */
     int continuable; /**< Session accepts another USER after this worker is joined. */
+    int expands; /**< Additional path or unbounded external effects beyond the plan. */
     int waiting; /**< A response is currently requested; respond still checks identity/state. */
     int cancelled; /**< Sticky cancellation request, not a replacement for result.finish. */
     int fault; /**< Frontend/assembly/delivery failure, not ordinary policy denial. */

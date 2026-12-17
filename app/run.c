@@ -175,7 +175,7 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     }
     approval.scope = options->scope;
     approval.input = stdin; approval.output = stderr; approval.cancel = cancel; approval.timeout_ms = 300000;
-    selection = (mu_provider_options_t){options->provider, options->model, mu_task_policy(&cli.memory),
+    selection = (mu_provider_options_t){options->provider, options->model, options->plan ? mu_task_plan_policy() : mu_task_policy(&cli.memory),
         options->requests, (uint32_t)options->max_tokens, options->effort, NULL, NULL};
     provider = mu_provider_open(&selection, &adapter, &error);
     if (provider == NULL) { (void)say(stderr, error); (void)say(stderr, "\n"); goto done; }
@@ -205,6 +205,14 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
             if (receipt.live) (void)say(stderr, "Inspect orphaned jobs before mu memory resources DIR LATEST_RUN --reconciled\n");
             (void)say(stderr, "Store or handoff refused. Check scope, private directory, lock, latest run and capacity. No inference sent.\n");
             goto done;
+        }
+        if (receipt.planning && !options->plan) {
+            (void)say(stderr, "Read-only plan. Continue with --plan or start a separate task. No inference sent.\n");
+            goto done;
+        }
+        if (options->plan) {
+            if (receipt.planning == SIZE_MAX) goto done;
+            ++receipt.planning;
         }
         if (cli.parent) mu_changes_resume(mu_task_changes(task), &receipt);
     }
@@ -328,6 +336,15 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     (void)snprintf(line, sizeof(line), "host_kind=%d host_error=%d stage=%d has_finish=%d finish=%d\n",
                    (int)run->kind, (int)run->error, (int)run->stage, run->has_finish, run->has_finish ? (int)run->finish : -1);
     if (!say(stderr, line)) goto done;
+    if (options->plan && run->has_finish && run->finish == MU_COMPLETED) {
+        mu_plan_t plan = {.revision=1};
+        const char *problem = mu_plan_capture(&plan, &run->context);
+        if (problem) {
+            (void)say(stderr, "Read-only plan did not match the required format. No execution started.\n");
+            report_incomplete = 1;
+        } else (void)say(stderr, "plan=read_only execution=not_started\n");
+        mu_plan_clear(&plan);
+    }
     if (session.error != MU_SESSION_ARCHIVE && run->context.count) {
         const mu_record_t *last = &run->context.records[run->context.count - 1];
         if (last->kind == MU_RECORD_DECISION && !answer(last->data.decision.text)) goto done;

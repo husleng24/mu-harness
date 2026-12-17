@@ -51,6 +51,7 @@ static int commands(mu_tui_page_t *p)
         "PgUp / PgDn  scroll    End on empty input  follow latest\n") &&
         heading(p, "Review") && literal(p,
         "/track PATH    /diff [PATH]    /check ACTUAL REFERENCE    /checks  local snapshots\n"
+        "/plan GOAL    /plan revise TEXT    /plan accept    /plan start    /plan discard\n"
         "/skills [ID]    preview enabled methods    /skills use ID TASK    include a method\n"
         "/jobs enable    /jobs start COMMAND    /jobs pty COMMAND    /jobs   controls and logs\n"
         "/continue [N]    preview in-memory restart    /review    reconcile a local effect\n"
@@ -128,6 +129,11 @@ static int user(mu_tui_page_t *p, const mu_record_t *record)
     }
     if (ok && yyjson_obj_get(yyjson_doc_get_root(envelope.doc), "user_shell"))
         ok = literal(p, "Included one user shell report without the command\n");
+    if (ok && yyjson_obj_get(yyjson_doc_get_root(envelope.doc), "plan")) {
+        yyjson_val *plan = yyjson_obj_get(yyjson_doc_get_root(envelope.doc), "plan");
+        ok = literal(p, yyjson_equals_str(yyjson_obj_get(plan, "mode"), "propose") ?
+            "Plan mode    read-only\n" : "Executing an accepted plan    /plan to inspect\n");
+    }
     if (ok && yyjson_obj_get(yyjson_doc_get_root(envelope.doc), "skills")) {
         yyjson_val *skills = yyjson_obj_get(yyjson_doc_get_root(envelope.doc), "skills");
         yyjson_val *active = yyjson_obj_get(skills, "active");
@@ -307,6 +313,8 @@ static int transcript(mu_tui_page_t *p, const mu_tui_view_t *v)
         mu_local_operation_t op = mu_local_request(a->name, v->setup->options.scope);
         if (!block(p, MU_VIEW_REVIEW, 1) || !literal(p, "Review request   ") || !add(p, a->name) ||
             !literal(p, "\n") || !add(p, a->arguments) || !literal(p, "\n")) return 0;
+        if (s->expands && !literal(p, "Beyond the listed plan scope. Review additional file or external effects above.\n"))
+            return 0;
         if (op == MU_LOCAL_LOG && !literal(p, "Sends log bytes, including possible PTY echo, to the model.\n")) return 0;
         if ((op == MU_LOCAL_START || op == MU_LOCAL_INPUT) &&
             !literal(p, "Can execute commands. PTY may echo. Do not enter secrets.\n")) return 0;

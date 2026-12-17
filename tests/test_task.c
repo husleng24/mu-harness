@@ -7,8 +7,8 @@
 #include <unistd.h>
 
 typedef struct {
-    int round, approvals, writes, deny, completed;
-    mu_action_t actions[3];
+    int round, approvals, completed;
+    mu_action_t actions[8];
 } probe_t;
 static mu_bytes_t bytes(const char *s) { return (mu_bytes_t){(const unsigned char *)s, strlen(s)}; }
 static void put(const char *file, const char *value)
@@ -89,6 +89,34 @@ static int plan_actions(void *state, const mu_model_input_t *input, const mu_too
         p->completed = 1;
         break;
     default: CHECK(0);
+    }
+    return 0;
+}
+
+static int violate(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools, size_t count,
+                   const mu_request_t *r, const mu_cancel_t *cancel, mu_model_output_t *out)
+{
+    static const char *names[] = {"write_file", "edit_file", "run_process", "start_process", "send_job_input",
+                                  "mcp_local_send", "delegate", "unknown_tool"};
+    static const char *args[] = {"{\"path\":\"forbidden\",\"content\":\"BAD\",\"overwrite\":false}",
+        "{\"path\":\"AGENTS.md\",\"old_text\":\"root\",\"new_text\":\"BAD\"}",
+        "{\"argv\":[\"touch\",\"forbidden\"],\"cwd\":\".\"}",
+        "{\"argv\":[\"touch\",\"forbidden\"],\"cwd\":\".\",\"pty\":false}",
+        "{\"job\":\"1111111111111111\",\"text\":\"BAD\",\"eof\":true}", "{}", "{}", "{}"};
+    probe_t *p = state;
+    size_t i;
+    (void)cancel;
+    CHECK(count == 1 && tools[0].name.size == 9 && !memcmp(tools[0].name.data, "read_file", 9));
+    *out = (mu_model_output_t){.request_id=r->id};
+    if (!p->round++) {
+        for (i = 0; i < 8; ++i) p->actions[i] = (mu_action_t){i+1,bytes(names[i]),bytes(args[i])};
+        out->decision = (mu_decision_t){MU_DECISION_ACTIONS, p->actions, 8};
+    } else {
+        for (i = 0; i < 8; ++i) (void)from_end(input->context, i + 1, MU_ACTION_ERROR);
+        CHECK(!p->approvals && access("forbidden", F_OK));
+        out->decision = (mu_decision_t){.kind=MU_DECISION_COMPLETE};
+        out->text = bytes("No effects were available");
+        p->completed = 1;
     }
     return 0;
 }
@@ -185,6 +213,17 @@ int main(void)
     exercise(&o, &m, &probe);
     CHECK(!access("a/b/new", F_OK));
     boundaries(root);
+    probe = (probe_t){0};
+    o.scope.exec = o.jobs = o.plan = 1;
+    m.max_actions = 8; m.prepare = violate;
+    exercise(&o, &m, &probe);
+    {
+        char *argv[] = {"--model","m","--workspace",root,"--allow-read","--allow-write","--allow-exec",
+                        "--jobs","--requests","4","--plan","--","do not dispatch"};
+        mu_run_options_t run;
+        CHECK(mu_task_options_parse((int)(sizeof(argv)/sizeof(*argv)), argv, &run));
+        CHECK(run.task.plan && !run.task.scope.write && !run.task.scope.exec && !run.task.jobs);
+    }
     CHECK(!unlink("AGENTS.md") && !unlink("a/b/new") && !rmdir("a/b") && !rmdir("a"));
     CHECK(!chdir(saved) && !rmdir(root));
     return 0;

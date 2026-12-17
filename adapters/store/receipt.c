@@ -9,7 +9,7 @@
 static const char schema[] =
     "CREATE TABLE task_state(task INTEGER PRIMARY KEY,granted INTEGER NOT NULL,charged INTEGER NOT NULL,"
     "held INTEGER NOT NULL,http INTEGER NOT NULL,live INTEGER NOT NULL,uncertain INTEGER NOT NULL,"
-    "gap INTEGER NOT NULL,snapshot BLOB,resources TEXT NOT NULL) STRICT";
+    "gap INTEGER NOT NULL,snapshot BLOB,resources TEXT NOT NULL,planning INTEGER NOT NULL) STRICT";
 
 static int field(sqlite3_stmt *q, int column, size_t *value)
 {
@@ -27,14 +27,14 @@ int mu_db_receipt_load(mu_store_t *s, size_t task, mu_receipt_t *out)
     size_t uncertain, gap;
     *b = (mu_budget_t){0};
     out->known = out->uncertain = 0;
-    out->gap = 1; out->live = 0;
+    out->gap = 1; out->live = out->planning = 0; out->resources[0] = 0;
     if (!s->receipts) return 1;
-    q = prepare(s, "SELECT granted,charged,held,http,live,uncertain,gap,snapshot,resources FROM task_state WHERE task=?");
+    q = prepare(s, "SELECT granted,charged,held,http,live,uncertain,gap,snapshot,resources,planning FROM task_state WHERE task=?");
     rc = q && number(q, 1, task) ? sqlite3_step(q) : SQLITE_ERROR;
     if (rc == SQLITE_DONE) return sqlite3_finalize(q) == SQLITE_OK;
     ok = rc == SQLITE_ROW && field(q, 0, &b->granted) && field(q, 1, &b->charged) &&
         field(q, 2, &b->held) && field(q, 3, &b->http) && field(q, 4, &out->live) &&
-        field(q, 5, &uncertain) && uncertain <= 1 && field(q, 6, &gap) && gap <= 1 &&
+        field(q, 9, &out->planning) && field(q, 5, &uncertain) && uncertain <= 1 && field(q, 6, &gap) && gap <= 1 &&
         b->charged <= b->granted && b->held <= b->granted - b->charged && b->http <= b->charged;
     if (ok) {
         out->known = 1;
@@ -80,11 +80,11 @@ int mu_store_fund(mu_store_t *s, size_t parent, size_t extra, mu_receipt_t *r)
 
 static int save(mu_store_t *s, size_t task, mu_receipt_t *r, int snapshot)
 {
-    static const char insert[] = "INSERT INTO task_state VALUES(?,?,?,?,?,?,?,?,?,?10) ON CONFLICT(task) DO UPDATE SET "
+    static const char insert[] = "INSERT INTO task_state VALUES(?,?,?,?,?,?,?,?,?,?10,?11) ON CONFLICT(task) DO UPDATE SET "
         "granted=excluded.granted,charged=excluded.charged,held=excluded.held,http=excluded.http,"
-        "live=excluded.live,uncertain=excluded.uncertain,gap=excluded.gap,snapshot=excluded.snapshot,resources=excluded.resources";
+        "live=excluded.live,uncertain=excluded.uncertain,gap=excluded.gap,snapshot=excluded.snapshot,resources=excluded.resources,planning=excluded.planning";
     static const char update[] = "UPDATE task_state SET granted=?2,charged=?3,held=?4,http=?5,live=?6,"
-        "uncertain=?7,resources=?10 WHERE task=?1";
+        "uncertain=?7,resources=?10,planning=?11 WHERE task=?1";
     unsigned char *data = NULL;
     size_t size = 0;
     mu_budget_t b = r->budget;
@@ -100,7 +100,7 @@ static int save(mu_store_t *s, size_t task, mu_receipt_t *r, int snapshot)
     ok = changed(s, q, q && number(q, 1, task) && number(q, 2, b.granted) &&
         number(q, 3, b.charged) && number(q, 4, b.held) && number(q, 5, b.http) &&
         number(q, 6, r->live) && number(q, 7, (size_t)!!r->uncertain) &&
-        memchr(r->resources, 0, sizeof(r->resources)) &&
+        number(q, 11, r->planning) && memchr(r->resources, 0, sizeof(r->resources)) &&
         sqlite3_bind_text(q, 10, r->resources, -1, SQLITE_STATIC) == SQLITE_OK &&
         (!snapshot || (size <= MU_RECEIPT_CAP && number(q, 8, !size) &&
             (!size || (data && sqlite3_bind_blob(q, 9, data, (int)size, SQLITE_STATIC) == SQLITE_OK)))), 1);
