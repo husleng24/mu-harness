@@ -567,12 +567,17 @@ def snapshots(home):
         assert b'only-local' in db.execute('SELECT snapshot FROM task_state').fetchone()[0]
     t = run(work, home, ['--save-snapshots'])
     try:
-        command(t, '/resume 1', 'snapshot=PASS')
+        shown = command(t, '/resume 1', 'snapshot=PASS')
+        assert shown.index('snapshot=PASS') < shown.index('Exact historical attachment')
         (work / 'actual').write_bytes(b'drift')
         command(t, '/resume 1', 'snapshot=UNKNOWN')
         command(t, '/resume send verify', 'COMPLETED   Run 1')
         shown = command(t, '/checks', 'history=PASS')
         assert 'snapshot=UNKNOWN' in shown and 'drift=yes' in shown
+        with history(work, home) as db:
+            body, = db.execute("SELECT body FROM records WHERE kind='user' ORDER BY run DESC LIMIT 1").fetchone()
+            sent = stored_text(body)
+            assert 'handoff' in sent and 'only-local' not in sent and 'snapshot=' not in sent
         command(t, '/check actual ref', 'snapshot=FAIL')
         command(t, '/new', 'New empty session')
         command(t, '/sessions delete 1', 'delete 1 confirm')

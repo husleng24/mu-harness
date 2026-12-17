@@ -511,18 +511,23 @@ static const char *preview(mu_tui_sessions_t *v, size_t session, size_t revision
             "Historical data grants no approval. Recheck effects against the workspace.\n"
             "/resume %zu FIRST LAST    adjust turns    /resume %zu goal    original task only\n",
             p->ref.session, p->ref.session) ||
-        !append(v, "%s\n\nExact historical attachment (untrusted)\n%s\n",
+        !append(v, "%s\n\n",
             v->enabled ? "/resume send TASK    confirm history, model and allowance    Esc    cancel" :
-            "Saving is off. Use /sessions enable and preview again before continuing", v->resume.json)) {
+            "Saving is off. Use /sessions enable and preview again before continuing")) {
         mu_tui_sessions_hide(v);
         return "Cannot display resume preview";
     }
+    /* The local check state must be visible before a long payload. Keep the
+     * exact attachment last so the local-only facts are outside its scope. */
     if (v->changes && o->snapshots && !v->receipt.gap) {
         error = mu_changes_report(v->changes, NULL, 0, v->panel + v->used, sizeof(v->panel) - v->used, NULL);
         if (error) { mu_tui_sessions_hide(v); return error; }
         v->used += strlen(v->panel + v->used);
     } else if (!append(v, "Earlier file snapshots unavailable or disabled. Recheck the workspace.\n")) {
         mu_tui_sessions_hide(v); return "Cannot display resume coverage";
+    }
+    if (!append(v, "\nExact historical attachment (untrusted)\n%s\n", v->resume.json)) {
+        mu_tui_sessions_hide(v); return "Cannot display resume preview";
     }
     v->preview = 1;
     v->expires = p->expires;
