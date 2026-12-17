@@ -2,6 +2,9 @@
 #include "worker.h"
 #include "shared/image_limits.h"
 #include "tools/shell.h"
+#include "tools/mcp.h"
+#include "tools/skills.h"
+#include "tools/changes.h"
 #include <errno.h>
 #include <pthread.h>
 #include <signal.h>
@@ -18,6 +21,8 @@ struct mu_tui_worker {
     mu_conversation_t *session;
     int owns_session;
     mu_tui_channel_t *channel;
+    mu_mcp_t *mcp;
+    mu_tui_tree_t *tree;
     mu_shell_t *shell;
     mu_shell_config_t shell_config;
     mu_turn_input_t input;
@@ -26,6 +31,8 @@ struct mu_tui_worker {
     mu_record_t records[MU_TASK_RECORDS];
     unsigned char bytes[MU_TASK_BYTES];
     size_t count, used;
+    size_t authorized_effect, issued;
+    char skill[MU_SKILL_ID];
     char text[];
 };
 /* These operations on live, non-robust, correctly owned primitives cannot fail
@@ -101,6 +108,18 @@ static int append(mu_tui_worker_t *w, const mu_context_t *records)
     }
     return 1;
 }
+static void unresolved(mu_tui_worker_t *w)
+{
+    mu_receipt_t *receipt = w->options->receipt;
+    if (!receipt) return;
+    mu_changes_untracked(w->options->scope.changes);
+#ifdef MU_WITH_STORE
+    if (mu_conversation_recording(w->session)) return;
+#endif
+    receipt->uncertain = 1;
+    receipt->local_run = w->view.run_id;
+    receipt->local_request = w->authorized_effect;
+}
 static int observed(void *context, const mu_context_t *records)
 {
     mu_tui_worker_t *w = context;
@@ -118,6 +137,11 @@ static int observed(void *context, const mu_context_t *records)
                 end_preview(&w->view, records->records[i].request_id);
             if (records->records[i].kind == MU_RECORD_STEERING)
                 w->view.steered_request = records->records[i].request_id;
+            if (records->records[i].kind == MU_RECORD_OBSERVATION &&
+                records->records[i].request_id == w->authorized_effect) {
+                if (records->records[i].data.observation.status == MU_ACTION_ERROR) unresolved(w);
+                w->authorized_effect = 0;
+            }
         }
     }
     unlock(w); return rc;
@@ -145,7 +169,7 @@ static int wait_for_approval(mu_tui_worker_t *w, const struct timespec *deadline
     return pthread_cond_timedwait(&w->wake, &w->mutex, deadline);
 #endif
 }
-static mu_host_authorization_t authorize(void *context, const mu_request_t *request)
+mu_host_authorization_t mu_tui_confirm_agent(void *context, const char *note, const mu_request_t *request)
 {
     mu_tui_worker_t *w = context;
     const mu_action_t *action = &request->data.action.action;
@@ -154,22 +178,8 @@ static mu_host_authorization_t authorize(void *context, const mu_request_t *requ
     mu_host_authorization_t result;
     int rc = 0;
     mu_local_operation_t op = mu_local_request(action->name, w->options->scope);
-    if (op == MU_LOCAL_READ) return MU_HOST_AUTH_ALLOW;
-    if (op == MU_LOCAL_UNAVAILABLE) return MU_HOST_AUTH_DENY;
-#ifdef MU_WITH_STORE
-    /* An approval cannot resolve an earlier effect. Reject locally before
-     * prompting. The journal independently checks the actual dispatch. */
-    {
-        int blocked;
-        const char *error = mu_conversation_effects(w->session, &blocked);
-        if (error || blocked) {
-            lock(w);
-            w->view.error = error ? error : "Reconcile pending effects in /sessions before writing or executing";
-            unlock(w);
-            return error ? MU_HOST_AUTH_ERROR : MU_HOST_AUTH_DENY;
-        }
-    }
-#endif
+    int child = note && op != MU_LOCAL_DELEGATE;
+    if (note && strlen(note) >= sizeof(w->view.approval_note)) return MU_HOST_AUTH_ERROR;
     if (action->name.size > sizeof(w->view.approval_bytes) || action->arguments.size > sizeof(w->view.approval_bytes) - action->name.size ||
         clock_gettime(CLOCK_MONOTONIC, &deadline) != 0) return MU_HOST_AUTH_ERROR;
     if (deadline.tv_sec < 0 || (uintmax_t)deadline.tv_sec > UINTMAX_MAX - 300u) return MU_HOST_AUTH_ERROR;
@@ -181,7 +191,12 @@ static mu_host_authorization_t authorize(void *context, const mu_request_t *requ
         result = w->view.fault ? MU_HOST_AUTH_ERROR : MU_HOST_AUTH_DENY;
         unlock(w); return result;
     }
+    w->view.expands = mu_plan_expands(w->options->approved, op, action->arguments);
     w->view.approval = *request;
+    /* Run-local request IDs can coincide in the two children. The UI
+     * uses a unique ticket as well as a fresh nonce for every child. */
+    w->view.ticket = child ? MU_TASK_RECORDS + ++w->issued : request->id;
+    strcpy(w->view.approval_note, note ? note : "");
     memcpy(w->view.approval_bytes, action->name.data, action->name.size);
     memcpy(w->view.approval_bytes + action->name.size, action->arguments.data, action->arguments.size);
     w->view.approval.data.action.action.name.data = w->view.approval_bytes;
@@ -197,8 +212,37 @@ static mu_host_authorization_t authorize(void *context, const mu_request_t *requ
      * Timeout is authoritative: an accepted UI response is not execution. */
     result = w->view.fault ? MU_HOST_AUTH_ERROR :
         rc == 0 && w->responded && w->allow && !w->view.cancelled ? MU_HOST_AUTH_ALLOW : MU_HOST_AUTH_DENY;
+    if (result == MU_HOST_AUTH_ALLOW && !child && op != MU_LOCAL_LOG) w->authorized_effect = request->id;
     w->view.waiting = 0;
     unlock(w); return result;
+}
+static mu_host_authorization_t authorize(void *context, const mu_request_t *request)
+{
+    mu_tui_worker_t *w = context;
+    mu_local_operation_t op = mu_local_request(request->data.action.action.name, w->options->scope);
+    if (op == MU_LOCAL_READ) return MU_HOST_AUTH_ALLOW;
+    if (op == MU_LOCAL_UNAVAILABLE) return MU_HOST_AUTH_DENY;
+    if (op != MU_LOCAL_LOG && w->options->receipt && w->options->receipt->local_request) {
+        lock(w); w->view.error = "Inspect /activity and /review before another effect"; unlock(w);
+        return MU_HOST_AUTH_DENY;
+    }
+#ifdef MU_WITH_STORE
+    /* An approval cannot resolve an earlier effect. Reject locally before
+     * prompting. The journal independently checks the actual dispatch. */
+    if (op != MU_LOCAL_LOG) {
+        int blocked;
+        const char *error = mu_conversation_effects(w->session, &blocked);
+        if (error || blocked) {
+            lock(w);
+            w->view.error = error ? error : "Reconcile pending effects in /sessions before writing or executing";
+            unlock(w);
+            return error ? MU_HOST_AUTH_ERROR : MU_HOST_AUTH_DENY;
+        }
+    }
+#endif
+    if (op == MU_LOCAL_DELEGATE)
+        return mu_agents_authorize(w->options->scope.delegate, request);
+    return mu_tui_confirm_agent(w, NULL, request);
 }
 static mu_bytes_t steer(void *context, size_t request_id)
 {
@@ -206,10 +250,11 @@ static mu_bytes_t steer(void *context, size_t request_id)
     const mu_tui_channel_t *channel = w->channel;
     mu_bytes_t input;
     (void)request_id;
-    /* This worker owns the synchronous transport between decisions. Its
-     * final attempt may have produced actions. Preserve the draft when
-     * prepare will necessarily report an exhausted HTTP budget. */
-    if (channel && channel->provider && channel->report(channel->provider).attempts >= w->options->requests)
+    /* Child dispatches count against the task, even when the parent's
+     * transport has attempts left. Only take a draft if both allow it. */
+    const mu_receipt_t *r = w->options->receipt;
+    if ((r && r->budget.granted && !mu_budget_left(r->budget)) ||
+        (channel && channel->provider && channel->report(channel->provider).attempts >= w->options->requests))
         return (mu_bytes_t){0};
     /* This lock orders a concurrent offer with the Host boundary. The
      * envelope can only be installed once and lives through the join. */
@@ -236,6 +281,7 @@ static void *execute(void *context)
         w->view.error = error;
         w->view.fault = outcome != MU_CONVERSATION_CANCELLED || w->view.fault;
     } else {
+        if (w->authorized_effect && r->tool_executed && w->authorized_effect == r->request_id) unresolved(w);
         if (error != NULL) { w->view.fault = 1; w->view.error = error; }
         w->view.result = *r;
         w->view.result.unclosed_model = NULL; w->view.result.unclosed_tool = NULL;
@@ -253,8 +299,16 @@ static void *execute_shell(void *context)
 {
     mu_tui_worker_t *w = context;
     mu_cancel_t cancel = {cancelled, w};
-    mu_bytes_t report;
-    const char *error = mu_shell_run(&w->shell_config, w->text, &cancel, &w->shell, &report);
+    mu_bytes_t report = {0};
+    const char *error;
+    if (w->tree) {
+        mu_tui_tree_t *t = w->tree;
+        if (t->accepting) {
+            error = mu_trees_accept(t->owner,t->changes,&cancel,t->text,sizeof(t->text));
+            t->uncertain = mu_trees_uncertain(t->owner);
+        } else error = mu_trees_review(t->owner,w->text,&cancel,t->text,sizeof(t->text),&t->pending);
+    } else if (w->mcp) error = mu_mcp_start(w->mcp, &cancel);
+    else error = mu_shell_run(&w->shell_config, w->text, &cancel, &w->shell, &report);
     lock(w);
     w->view.shell = report;
     if (error) w->view.error = error;
@@ -293,6 +347,28 @@ no_thread:
 no_condition:
     sync_ok(pthread_mutex_destroy(&w->mutex)); free(w); return NULL;
 }
+mu_tui_worker_t *mu_tui_worker_start_tree(mu_tui_tree_t *tree, const char *args, const char **error)
+{
+    mu_tui_worker_t *w;
+    size_t n = args ? strlen(args) : 0;
+    *error = "Cannot start worktree worker";
+    if (!tree->owner || n > MU_CONTEXT_TASK_CAP || (!args && !tree->pending)) return NULL;
+    w = calloc(1,sizeof(*w)+n+1);
+    if (!w) return NULL;
+    tree->pending = tree->uncertain = 0;
+    tree->accepting = !args;
+    w->tree = tree;
+    if (args) strcpy(w->text,args);
+    return start(w,execute_shell,error);
+}
+mu_tui_worker_t *mu_tui_worker_start_mcp(mu_mcp_t *service, const char **error)
+{
+    mu_tui_worker_t *w = calloc(1, sizeof(*w));
+    *error = "Cannot start MCP discovery worker";
+    if (!w) return NULL;
+    w->mcp = service;
+    return start(w, execute_shell, error);
+}
 mu_tui_worker_t *mu_tui_worker_start_shell(const mu_tui_setup_t *setup,
     const char *script, const char **error)
 {
@@ -313,13 +389,14 @@ mu_tui_worker_t *mu_tui_worker_start_session(mu_turn_input_t input,
     size_t text = input.text ? strlen(input.text) : 0;
     size_t extra = input.attachment ? strlen(input.attachment) : 0;
     *error = "Cannot initialize worker";
-    if (!text || text > MU_CONTEXT_TASK_CAP || run_id == 0 || extra > MU_CONTEXT_ATTACHMENT_CAP ||
+    if ((input.skill && strlen(input.skill) >= MU_SKILL_ID) || !text || text > MU_CONTEXT_TASK_CAP || run_id == 0 || extra > MU_CONTEXT_ATTACHMENT_CAP ||
         (input.png.size && (input.png.size > MU_IMAGE_BYTES || !input.png.data || input.source != MU_INPUT_PLAIN || input.attachment)) ||
         (channel && (channel->target || (channel->provider && !channel->report))) ||
         !mu_conversation_ready(session)) return NULL;
     w = calloc(1, sizeof(*w) + text + extra + 2 + input.png.size);
     if (w == NULL) return NULL;
     w->options = mu_conversation_options(session); w->session = session; w->view.run_id = run_id;
+    if (input.skill) w->input.skill = strcpy(w->skill, input.skill);
     w->input.source = input.source; w->input.text = strcpy(w->text, input.text);
     if (input.png.size) {
         void *bytes = memcpy(w->text + text + 1, input.png.data, input.png.size);
@@ -377,7 +454,7 @@ int mu_tui_worker_respond(mu_tui_worker_t *w, size_t run_id, size_t request_id, 
     int accepted = 0;
     lock(w);
     if (w->view.waiting && !w->responded && !w->view.cancelled && !w->view.fault &&
-        run_id == w->view.run_id && request_id == w->view.approval.id) {
+        run_id == w->view.run_id && request_id == w->view.ticket) {
         w->responded = 1; w->allow = allow != 0; w->view.waiting = 0;
         sync_ok(pthread_cond_signal(&w->wake)); accepted = 1;
     }

@@ -1,5 +1,6 @@
 #define _XOPEN_SOURCE 700
 #include "internal.h"
+#include "receipt.h"
 #include "shared/json.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -231,6 +232,7 @@ int mu_db_limit(mu_store_t *s, size_t pages)
 
 static int initialize(mu_store_t *s, const char *directory, int create, int *fresh)
 {
+    sqlite3_int64 exists;
     const char *name = s->multi ? "sessions.sqlite3" : "memory.sqlite3";
     size_t pages = s->multi ? 65536u : PAGE_LIMIT;
     char file[PATH_MAX], journal[40], wal[40], shm[40];
@@ -250,6 +252,9 @@ static int initialize(mu_store_t *s, const char *directory, int create, int *fre
             SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW | SQLITE_OPEN_PRIVATECACHE, NULL) != SQLITE_OK) return 0;
     sqlite3_limit(s->db, SQLITE_LIMIT_LENGTH, 2 * 1024 * 1024);
     sqlite3_limit(s->db, SQLITE_LIMIT_ATTACHED, 0);
+    if (!scalar(s, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='task_state')", &exists))
+        return 0;
+    s->receipts = exists == 1;
     return sqlite3_busy_timeout(s->db, 0) == SQLITE_OK &&
         sqlite3_db_config(s->db, SQLITE_DBCONFIG_DEFENSIVE, 1, NULL) == SQLITE_OK &&
         execute(s, "PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-1024;"
@@ -334,6 +339,15 @@ static int latest(mu_store_t *s, size_t id)
     return id <= INT64_MAX && equals(s, "SELECT coalesce(max(id),0) FROM runs", (sqlite3_int64)id);
 }
 
+int mu_store_fund(mu_store_t *s, size_t parent, size_t extra, mu_receipt_t *r)
+{
+    if (!s || !*s->scope || s->multi || s->active || s->failed || s->run || s->receipt || !r ||
+        !latest(s, parent) || (parent && !mu_db_receipt_load(s, 1, r)) || r->live ||
+        !mu_budget_add(&r->budget, extra)) return 1;
+    s->receipt = r;
+    return 0;
+}
+
 /* The 16-page reserve covers small updates to the head, terminal outcome,
  * and reconciliation flags. The estimate includes index splits and another
  * copy of the payload. Actual filesystem space can still fail independently. */
@@ -364,6 +378,8 @@ static int attempt(mu_store_t *s, const mu_journal_entry_t *e)
             kind = "read";
         else {
             sqlite3_int64 pending;
+            size_t other;
+            if (!mu_db_active_jobs(s, s->task, &other) || other) return 0;
             if (!scalar(s, "SELECT EXISTS(SELECT 1 FROM attempts a WHERE " UNRESOLVED ")", &pending)) return 0;
             if (pending) { s->blocked_request = r->id; return 0; }
             kind = "effect";
@@ -505,7 +521,7 @@ static int write_entry(void *context, const mu_journal_entry_t *e)
     if (!execute(s, "BEGIN IMMEDIATE")) { s->failed = 1; return 1; }
     /* Auxiliary COMPLETE precedes policy validation. Hand off only the exact
      * text activated by a later committed main decision, in its transaction. */
-    int ok = mu_db_record_delta(s, e, NULL);
+    int ok = mu_db_record_delta(s, e, NULL) && mu_db_receipt_write(s, 1, e);
     if (ok && !e->stream && e->phase == MU_JOURNAL_PUBLISHED && e->generation != s->generation) {
         sqlite3_stmt *q = prepare(s, "UPDATE runs SET generation=?,summary=? WHERE id=? AND generation=?");
         ok = changed(s, q, q && number(q, 1, e->generation) && (!e->summary.size || mu_db_payload(q, 2, e->summary)) &&
@@ -600,8 +616,9 @@ int mu_store_start(mu_store_t *s, size_t parent, const char *goal, const char *r
     ok = changed(s, q, q && (!read_only_tool || s->read_only) && latest(s, parent) && number(q, 1, parent) &&
                  text(q, 2, s->scope) && mu_db_payload(q, 3, (mu_bytes_t){(const unsigned char *)goal, strlen(goal)}), 1);
     id = sqlite3_last_insert_rowid(s->db);
-    if (!mu_db_commit(s, ok && id > 0 && (uint64_t)id <= SIZE_MAX)) return 1;
+    if (!mu_db_commit(s, ok && id > 0 && (uint64_t)id <= SIZE_MAX && mu_db_receipt_write(s, 1, NULL))) return 1;
     s->active = 1;
+    s->task = 1;
     *run = s->run = (size_t)id;
     *journal = (mu_host_journal_t){s, 0, write_entry, read_records};
     return 0;
@@ -615,15 +632,23 @@ int mu_store_start_classified(mu_store_t *s, size_t parent, const char *goal,
     return 0;
 }
 
+int mu_store_checkpoint(mu_store_t *s)
+{
+    return !s || !s->active || s->multi || s->failed || !s->receipt || !execute(s, "BEGIN IMMEDIATE") ||
+        !mu_db_commit(s, mu_db_receipt_write(s, 1, NULL));
+}
+
 int mu_store_finish(mu_store_t *s, const mu_session_result_t *result)
 {
     sqlite3_stmt *q;
     if (!s || !s->active || !result) return 1;
     s->active = 0;
-    if (s->failed || !result->has_main) return 1;
+    if (s->failed || !result->has_main || !execute(s, "BEGIN IMMEDIATE")) return 1;
     q = prepare(s, "UPDATE runs SET finish=?,host_error=?,session_error=? WHERE id=? AND finish IS NULL");
-    return !changed(s, q, q && sqlite3_bind_int(q, 1, result->main.has_finish ? (int)result->main.finish : -1) == SQLITE_OK &&
-        number(q, 2, result->main.error) && number(q, 3, result->error) && number(q, 4, s->run), 1);
+    return !mu_db_commit(s, changed(s, q, q && sqlite3_bind_int(q, 1,
+        result->main.has_finish ? (int)result->main.finish : -1) == SQLITE_OK &&
+        number(q, 2, result->main.error) && number(q, 3, result->error) && number(q, 4, s->run), 1) &&
+        mu_db_receipt_write(s, 1, NULL));
 }
 
 /* JSON is a transport for data, never reconstructed instructions. Do not use
@@ -668,6 +693,9 @@ int mu_store_visit(mu_store_t *s, mu_store_view_t view, size_t run, size_t recor
     switch (view) {
     case MU_STORE_INSPECT:
         return run || record || !rows(&r, "SELECT json_object(" RUN_FIELDS ") FROM runs ORDER BY id") ||
+            (s->receipts && !rows(&r, "SELECT json_object('kind','task_state','granted',granted,'charged',charged,"
+                "'reserved',held,'http_known',http,'live',live,'resources',resources,'planning',planning,"
+                "'uncertain',uncertain,'missing_snapshots',gap) FROM task_state")) ||
             !rows(&r, ATTEMPTS "ORDER BY run,stream,request");
     case MU_STORE_EXPORT:
         return run || record || !rows(&r, "SELECT json_object(" RUN_FIELDS ",'goal',goal) FROM runs ORDER BY id") ||
@@ -722,9 +750,17 @@ int mu_store_review(mu_store_t *s, size_t run, size_t request)
     return !changed(s, q, q && number(q, 1, run) && number(q, 2, request), 1);
 }
 
+int mu_store_review_jobs(mu_store_t *s, size_t id)
+{
+    return !s || *s->scope || s->failed || !s->receipts || !id || !latest(s, id) || !mu_db_review_jobs(s, 1);
+}
+
 int mu_store_delete(mu_store_t *s, size_t id)
 {
+    size_t live;
     if (!s || *s->scope || s->failed || !id || !execute(s, "BEGIN IMMEDIATE")) return 1;
-    return !mu_db_commit(s, latest(s, id) && (!s->knowledge || mu_notes_revoke_sources(s)) &&
+    return !mu_db_commit(s, latest(s, id) && mu_db_active_jobs(s, 0, &live) && !live &&
+        (!s->knowledge || mu_notes_revoke_sources(s)) &&
+        (!s->receipts || execute(s, "DELETE FROM task_state")) &&
         execute(s, "DELETE FROM records;DELETE FROM attempts;DELETE FROM runs;"));
 }

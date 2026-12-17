@@ -1,4 +1,5 @@
 #include "view.h"
+#include "tools/mcp.h"
 #include "catalog.h"
 #include "activity.h"
 #include "shared/json.h"
@@ -50,6 +51,11 @@ static int commands(mu_tui_page_t *p)
         "Ctrl-U  clear    Ctrl-P / N  recall or restore    Ctrl-D  exit\n"
         "PgUp / PgDn  scroll    End on empty input  follow latest\n") &&
         heading(p, "Review") && literal(p,
+        "/track PATH    /diff [PATH]    /check ACTUAL REFERENCE    /checks  local snapshots\n"
+        "/plan GOAL    /plan revise TEXT    /plan accept    /plan start    /plan discard\n"
+        "/skills [ID]    preview enabled methods    /skills use ID TASK    include a method\n"
+        "/jobs enable    /jobs start COMMAND    /jobs pty COMMAND    /jobs   controls and logs\n"
+        "/continue [N]    preview in-memory restart    /review    reconcile a local effect\n"
         "Regular paste inserts text only. Writes and commands need fresh approval.\n"
         "Cancellation does not undo changes. This is not a sandbox.\n");
 }
@@ -65,14 +71,27 @@ static int welcome(mu_tui_page_t *p, const mu_tui_view_t *v)
             v->snapshot->committed.count, MU_TASK_RECORDS, v->snapshot->committed_bytes, MU_TASK_BYTES);
         if (n < 0 || (size_t)n >= sizeof(config) || !literal(p, config)) return 0;
     }
+    if (s->panel == MU_TUI_STATUS_PANEL && (!v->active || v->snapshot->done) && s->options.receipt &&
+        *s->options.receipt->resources && (!literal(p, "Last job observations    /jobs to refresh\n") ||
+        !literal(p, s->options.receipt->resources))) return 0;
     if (s->panel == MU_TUI_STATUS_PANEL && p->usage[0]) {
         if (v->active && !v->snapshot->done) {
             if (!literal(p, "HTTP attempts: pending until the Run stops\n")) return 0;
         } else if (v->snapshot->done) {
-            int n = snprintf(config, sizeof(config), "HTTP attempts: %zu/%zu this session    %zu remaining\n",
-                v->attempts, s->options.requests,
-                v->attempts < s->options.requests ? s->options.requests - v->attempts : 0);
+            size_t limit = v->limit ? v->limit : s->options.requests;
+            size_t remaining = v->attempts < limit ? limit - v->attempts : 0;
+            int n;
+            if (s->options.receipt && s->options.receipt->budget.granted)
+                remaining = mu_budget_left(s->options.receipt->budget);
+            n = snprintf(config, sizeof(config), "%sHTTP attempts: %zu/%zu this session    %zu remaining\n",
+                s->options.scope.delegate ? "Parent " : "",v->attempts,limit,remaining);
             if (n < 0 || (size_t)n >= sizeof(config) || !literal(p, config)) return 0;
+            if (s->options.receipt && !s->demo) {
+                mu_budget_t b = s->options.receipt->budget;
+                n = snprintf(config, sizeof(config), "Task    %zu granted    %zu charged    %zu held    %zu left\n",
+                    b.granted, b.charged, b.held, mu_budget_left(b));
+                if (n < 0 || (size_t)n >= sizeof(config) || !literal(p, config)) return 0;
+            }
         }
         return heading(p, "Tokens") && literal(p, p->usage) && literal(p,
             "\nCtx = last response input + output; ~left uses the local model window.\n"
@@ -90,7 +109,7 @@ static int welcome(mu_tui_page_t *p, const mu_tui_view_t *v)
         if (!s->options.allow_read && !literal(p, "/permissions read        Allow this workspace for this process\n")) return 0;
     }
     return literal(p, s->demo ? "The offline demo never sends data to a service.\n" :
-        "On submit, tasks, root AGENTS.md and tool results may go to the provider.\n");
+        "On submit, tasks, root AGENTS.md, directory rules and tool results may go to the provider.\n");
 }
 static int user(mu_tui_page_t *p, const mu_record_t *record)
 {
@@ -115,6 +134,20 @@ static int user(mu_tui_page_t *p, const mu_record_t *record)
     }
     if (ok && yyjson_obj_get(yyjson_doc_get_root(envelope.doc), "user_shell"))
         ok = literal(p, "Included one user shell report without the command\n");
+    if (ok && yyjson_obj_get(yyjson_doc_get_root(envelope.doc), "plan")) {
+        yyjson_val *plan = yyjson_obj_get(yyjson_doc_get_root(envelope.doc), "plan");
+        ok = literal(p, yyjson_equals_str(yyjson_obj_get(plan, "mode"), "propose") ?
+            "Plan mode    read-only\n" : "Executing an accepted plan    /plan to inspect\n");
+    }
+    if (ok && yyjson_obj_get(yyjson_doc_get_root(envelope.doc), "skills")) {
+        yyjson_val *skills = yyjson_obj_get(yyjson_doc_get_root(envelope.doc), "skills");
+        yyjson_val *active = yyjson_obj_get(skills, "active");
+        const char *name = mu_json_string(yyjson_obj_get(active, "name"));
+        const char *source = mu_json_string(yyjson_obj_get(active, "source"));
+        if (name && source) ok = literal(p, "Selected skill    ") && literal(p, source) &&
+            literal(p, ":") && literal(p, name) && literal(p, "\n");
+        else ok = literal(p, "Included skill catalog    /skills for sources and warnings\n");
+    }
     if (ok && yyjson_obj_get(yyjson_doc_get_root(envelope.doc), "png_bytes"))
         ok = literal(p, "Included one PNG in this session\n");
     mu_json_close(&envelope); return ok;
@@ -196,13 +229,30 @@ static int shell_page(mu_tui_page_t *p, const mu_tui_view_t *v)
     char title[112];
     const char *use = local ? "local only" : s->reviewing || s->worker || s->visible == s->pending ?
         "report for next manual task" : item->cancelled || item->error ? "local only" : "submitted with task";
+    if (s->tree.owner) {
+        if (!heading(p,"Detached Git worktree   local only")) return 0;
+        if (s->worker) return literal(p,"Checking Git state. Esc cancels. Effects may remain.\n");
+        return block(p,MU_VIEW_USER,1) && literal(p,s->tree.text) && block(p,MU_VIEW_REVIEW,1) &&
+            (!v->challenge || (literal(p,"Approve exactly:\n") && literal(p,v->challenge) && literal(p,"\n")));
+    }
+    if (s->service) {
+        if (!heading(p, "Start local MCP service   stdio   no sandbox") || !literal(p, "Workspace   ") ||
+            !literal(p, v->setup->workspace) || !block(p, MU_VIEW_USER, 1) ||
+            !literal(p, mu_mcp_command(v->setup->options.scope.mcp)) || !literal(p, "\n")) return 0;
+        if (s->worker) return literal(p, "Discovering tools. Esc cancels; effects may remain.\n");
+        return block(p, MU_VIEW_REVIEW, 1) &&
+            literal(p, "Runs the displayed argv directly. Tool parameters need separate confirmation.\n") &&
+            (!v->challenge || (literal(p, "Approve exactly:\n") && literal(p, v->challenge) && literal(p, "\n")));
+    }
     (void)snprintf(title, sizeof(title), "User shell #%zu   %s   /bin/sh -c   %llu ms",
         s->visible, use, (unsigned long long)v->setup->options.command_timeout_ms);
     if (!heading(p, title) || !literal(p, "Workspace   ") || !literal(p, v->setup->workspace) ||
         !literal(p, "\n") || !block(p, MU_VIEW_USER, 1) || !literal(p, item->line) || !literal(p, "\n")) return 0;
     if (s->reviewing) {
         return block(p, MU_VIEW_REVIEW, 1) && literal(p, "Real system access. No sandbox or automatic retry.\n") &&
-            literal(p, local ? "Local record only. No model input.\n" :
+            literal(p, s->background == 2 ? "Background PTY. Echo and merged logs may include input. No secrets.\n" :
+                s->background ? "Background pipes. Input is open. Sharing logs requires separate consent.\n" :
+                local ? "Local record only. No model input.\n" :
                 "Output may contain secrets. Report joins your next manual task. /shell clear discards it.\n") &&
             (!v->challenge || (literal(p, "Approve exactly:\n") && literal(p, v->challenge) && literal(p, "\n")));
     }
@@ -217,6 +267,8 @@ static int transcript(mu_tui_page_t *p, const mu_tui_view_t *v)
     const mu_tui_snapshot_t *s = v->snapshot;
     size_t i;
     if (v->shell && v->shell->visible && !s->waiting) return shell_page(p, v);
+    if (v->inspection && !s->waiting)
+        return heading(p, "Task report    Local only") && block(p, MU_VIEW_PLAIN, 1) && literal(p, v->inspection);
     if (v->sessions && !s->waiting)
         return heading(p, "Sessions    Local only") && block(p, MU_VIEW_PLAIN, 1) && literal(p, v->sessions);
     if (v->handoff && !s->waiting) {
@@ -278,8 +330,16 @@ static int transcript(mu_tui_page_t *p, const mu_tui_view_t *v)
     }
     if (s->waiting) {
         const mu_action_t *a = &s->approval.data.action.action;
+        mu_local_operation_t op = mu_local_request(a->name, v->setup->options.scope);
+        if (*s->approval_note && (!block(p,MU_VIEW_REVIEW,1) || !literal(p,s->approval_note))) return 0;
         if (!block(p, MU_VIEW_REVIEW, 1) || !literal(p, "Review request   ") || !add(p, a->name) ||
             !literal(p, "\n") || !add(p, a->arguments) || !literal(p, "\n")) return 0;
+        if (s->expands && !literal(p, "Beyond the listed plan scope. Review additional file or external effects above.\n"))
+            return 0;
+        if (op == MU_LOCAL_MCP && !literal(p, "Sends these parameters to the named service. May have external effects.\n")) return 0;
+        if (op == MU_LOCAL_LOG && !literal(p, "Sends log bytes, including possible PTY echo, to the model.\n")) return 0;
+        if ((op == MU_LOCAL_START || op == MU_LOCAL_INPUT) &&
+            !literal(p, "Can execute commands. PTY may echo. Do not enter secrets.\n")) return 0;
         if (v->challenge && (!block(p, MU_VIEW_REVIEW, 1) || !literal(p, "Approve exactly:\n") ||
             !literal(p, v->challenge) || !literal(p, "\n"))) return 0;
     }
@@ -374,12 +434,16 @@ static int chrome(mu_tui_page_t *p, const mu_tui_view_t *v)
         p->footer = "Enter denies unless exact    Esc cancel    PgUp/PgDn review parameters";
         p->short_hint = "Enter denies unless exact   PgUp/PgDn";
         strcpy(p->detail, v->challenge ? "Check the parameters" : "Preparing input");
-        rc = s->waiting ? snprintf(p->status, sizeof(p->status), "APPROVAL   Run %zu:%zu", v->run, s->approval.id) :
+        rc = s->waiting ? snprintf(p->status, sizeof(p->status), "APPROVAL   Run %zu:%zu", v->run, s->ticket) :
+            v->shell->tree.owner ? snprintf(p->status,sizeof(p->status),"WORKTREE REVIEW") :
+            v->shell->service ? snprintf(p->status, sizeof(p->status), "MCP START REVIEW") :
             snprintf(p->status, sizeof(p->status), "USER SHELL REVIEW   #%zu", v->shell->visible);
     } else if (v->shell && v->shell->worker) {
         p->placeholder = "Draft only, wait for shell";
         p->footer = p->short_hint = "Esc cancel    Ctrl-D exit";
-        rc = snprintf(p->status, sizeof(p->status), "USER SHELL RUNNING   #%zu", v->shell->visible);
+        rc = v->shell->tree.owner ? snprintf(p->status,sizeof(p->status),"GIT WORKTREE") :
+            v->shell->service ? snprintf(p->status, sizeof(p->status), "MCP DISCOVERY") :
+            snprintf(p->status, sizeof(p->status), "USER SHELL RUNNING   #%zu", v->shell->visible);
     } else if (v->shell && v->shell->pending) {
         p->footer = "Enter sends task with shell report    /shell NUMBER review    /shell clear discard";
         p->short_hint = "Enter shares report   /shell clear";
@@ -388,11 +452,13 @@ static int chrome(mu_tui_page_t *p, const mu_tui_view_t *v)
         p->state = s->continuable ? MU_VIEW_OK : MU_VIEW_ERROR;
         p->placeholder = s->continuable && !v->exhausted ? "Ask a follow-up" : "Use /new to start another session";
         if (s->fault) rc = snprintf(p->status, sizeof(p->status), "FRONTEND FAILURE   /new or /quit");
+        else if (s->result.error == MU_HOST_BUDGET)
+            rc = snprintf(p->status, sizeof(p->status), "REQUEST LIMIT   Review /activity and task allowance");
         else if (s->result.error != MU_HOST_NO_ERROR)
             rc = snprintf(p->status, sizeof(p->status), "HOST FAILURE   error=%d stage=%d   /new or /quit", (int)s->result.error, (int)s->result.stage);
         else {
             if (p->model && s->continuable) {
-                rc = snprintf(p->detail, sizeof(p->detail), "HTTP %zu/%zu   %s", v->attempts, o->requests,
+                rc = snprintf(p->detail, sizeof(p->detail), "HTTP %zu/%zu   %s", v->attempts, v->limit ? v->limit : o->requests,
                               v->exhausted ? "Limit reached; /new" : "Verify the result");
                 if (rc < 0 || (size_t)rc >= sizeof(p->detail)) return 0;
             } else strcpy(p->detail, s->continuable ? "Verify the result" : "Session stopped; /new");

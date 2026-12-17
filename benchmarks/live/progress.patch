@@ -1,7 +1,6 @@
 --- a/app/task.c
 +++ b/app/task.c
-@@ -137,4 +137,8 @@
- #endif
+@@ -211,3 +211,7 @@
  #define RUN_POLICY TASK_POLICY \
 +    "For implementation tasks, identify a concrete check for the requested result. " \
 +    "Once you understand the relevant inputs and constraints, get a small working change in place early. " \

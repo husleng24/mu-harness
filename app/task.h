@@ -2,7 +2,9 @@
 #define MU_TASK_H
 #include "mu_session.h"
 #include "context.h"
+#include "plan.h"
 #include "tools/local_tools.h"
+#include "shared/receipt.h"
 #include <stdint.h>
 /** @file task.h
  * @brief Shared single-task assembly and bounded resource ownership for CLI/TUI.
@@ -18,6 +20,7 @@ typedef struct {
     const char *workspace; /**< Selection; resolve absolute path and obtain read consent before task open. */
     const mu_workspace_id_t *workspace_id; /**< Optional reviewed root identity. Borrow unchanged through close. */
     const char *text; /**< Optional draft during parsing; required before task open. */
+    const char *skill; /**< Optional one-shot skill selection, only from enabled roots. */
     const char *effort; /**< Optional provider-specific reasoning setting. */
     size_t requests; /**< HTTP attempts per provider owner, not kernel steps. */
     size_t steps; /**< External requests per kernel run. */
@@ -25,6 +28,18 @@ typedef struct {
     uint64_t command_timeout_ms; /**< Positive process deadline in milliseconds. */
     mu_local_scope_t scope; /**< Optional tools for this task, never persisted. */
     int allow_read; /**< Frontend read/rule-send consent; not persisted in settings. */
+    int capture; /**< Request an owned one-shot change report; conversations supply their own. */
+    int snapshots; /**< Explicit local file snapshot storage consent for this invocation. */
+    int plan; /**< Read-only planning, no process, service or delegation capability. */
+    const mu_plan_t *approved; /**< Frozen guidance only. Borrow through the final session close. */
+    const char *mcp_config; /**< Explicit startup JSON, borrowed. No launch during task creation. */
+    const char *worktrees; /**< Private external batch directory. Allows Git inspection for write-mode proposals. */
+    const char *include_path; /**< Optional relative text file to preview and seed into each approved checkout. */
+    int parallel; /**< Zero disables delegation. Otherwise one or two worker slots. */
+    int jobs; /**< Enable task process tools, with exec consent and per-operation approval. */
+    mu_receipt_t *receipt; /**< Borrowed root task state, serialized through the active Run. */
+    void *meter; /**< Provider instance for measuring HTTP calls after a turn. */
+    size_t (*attempts)(void *meter); /**< Optional, cumulative count on this instance only. */
 } mu_task_options_t;
 /** @return Shared defaults; no request allowance, workspace, task, model or permissions. */
 mu_task_options_t mu_task_options_defaults(void);
@@ -57,6 +72,9 @@ typedef struct {
     const char *key; /**< Required for recall only. */
     const char *version; /**< Exact recall version, not an inferred fallback. */
     int activity; /**< Explicitly list operation metadata and observed file change paths on stderr. */
+    int diff; /**< Include local text changes on stderr. */
+    const char *track; /**< Optional selected baseline path before the first action. */
+    const char *actual, *reference; /**< Optional authorized result and pinned reference paths. */
 } mu_run_options_t;
 /** Parse a one-shot command without I/O. Requires absolute workspace, --allow-read,
  * model, task and explicit --requests shared by main and summary dispatches.
@@ -66,14 +84,21 @@ typedef struct {
  * @return Nonzero on success; output is unchanged on failure.
  */
 int mu_task_options_parse(int argc, char **argv, mu_run_options_t *out);
+/** Return an exact read-only configuration for planning. Keeps only
+ * authorized reads, search, skills, local reports and the shared budget. */
+void mu_task_restrict_plan(mu_task_options_t *options);
+/** Static policy for a read-only plan, with its result schema. */
+const char *mu_task_plan_policy(void);
 /** @param[in] memory One-shot context options, or NULL for an append-only conversation.
  * @return Static trusted application instructions, never workspace rules.
  */
 const char *mu_task_policy(const mu_memory_options_t *memory);
+/** @return Static instructions for one explicitly assigned child. */
+const char *mu_task_child_policy(void);
 /** @return Static workbench instructions for in-turn user updates, optional
- * command reports and any initial historical attachment. No payloads or retained inputs.
- */
-const char *mu_task_turn_policy(mu_turn_input_t first);
+ * command reports, accepted plan and any initial historical attachment.
+ * No payloads or retained inputs. */
+const char *mu_task_turn_policy(mu_turn_input_t first, int executing_plan);
 /** @return Zero-initialized policy with existing application execution limits. */
 mu_host_config_t mu_task_host_config(size_t steps);
 /** Allocate the application profile once per one-shot task or conversation.
@@ -116,6 +141,18 @@ mu_context_result_t mu_task_open_turn(const mu_task_options_t *options, mu_turn_
  * replace the initial input, and only before running the task.
  */
 mu_task_context_t *mu_task_context(mu_task_t *task);
+/** Borrow the optional one-shot change report until successful task close. */
+mu_changes_t *mu_task_changes(mu_task_t *task);
+/** Return escaped local skill warnings for this Run. Borrow through close. */
+const char *mu_task_warnings(mu_task_t *task);
+/** Borrow the optional CLI-owned process service until task close. */
+mu_jobs_t *mu_task_jobs(mu_task_t *task);
+/** Borrow the CLI's optional configured service until task close. Discovery
+ * must complete before Run. No discovery or refresh during a Run. */
+mu_mcp_t *mu_task_mcp(mu_task_t *task);
+/** Bind an optional queue after the one-shot workspace and durable budget
+ * have been loaded. The queue outlives the Run. Return zero on success. */
+int mu_task_attach_agents(mu_task_t *task, mu_delegation_t *queue);
 /** Run once with the single-task Memory coordinator and the Host policy used
  * at open (a journal may be attached before dispatch). Model configuration must
  * outlive cleanup. The task owns retained main model/tool cleanup; the caller

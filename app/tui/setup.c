@@ -231,7 +231,8 @@ int mu_tui_setup_describe(const mu_tui_setup_t *s, char *text, size_t capacity)
         s->options.allow_read ? "this process" : "not allowed",
         s->options.scope.write ? "ask" : "off", s->options.scope.exec ? "ask" : "off",
         s->options.scope.search ? "on" : "off",
-        s->options.requests, s->options.steps, s->demo || !auth ? "   request cap inactive" : "");
+        s->options.requests, s->options.steps, s->options.parallel ? "   shared with children" :
+        s->demo || !auth ? "   request cap inactive" : "");
     if (n < 0 || (size_t)n >= capacity) return 0;
     used = (size_t)n;
     if (!s->panel) return 1;
@@ -258,11 +259,12 @@ int mu_tui_setup_describe(const mu_tui_setup_t *s, char *text, size_t capacity)
     } else if (s->panel == MU_TUI_ACCESS_PANEL) {
         n = snprintf(text + used, capacity - used,
             "\n/permissions read      Allow reading this workspace and sending tasks,\n"
-            "                       root AGENTS.md and tool results to %s.\n"
+            "                       root and nested AGENTS.md and tool results to %s.\n"
             "/permissions none      Revoke access\n"
             "/permissions search on|off   List paths, scan files and send matches\n"
             "/permissions write on|off    Enable or disable file changes\n"
-            "/permissions exec on|off     Enable or disable commands\n\n"
+            "/permissions exec on|off     Enable or disable commands\n"
+            "/skills   Review enabled directories and their sending scope\n\n"
             "Every change or command requires approval. This is not a sandbox.\n",
             s->demo ? "the offline demo (no network)" : s->options.provider);
     } else if (s->panel == MU_TUI_STATUS_PANEL) {

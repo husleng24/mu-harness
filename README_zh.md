@@ -72,13 +72,19 @@ workspace=$(mktemp -d)
 
 1. 输入 `write hello.txt Hello from mu!`，核对写入内容，按屏幕提示逐字输入本次确认口令。
 2. 输入 `read hello.txt` 读回文件内容。文件保存在 `$workspace` 目录中。
-3. 输入 `/quit` 退出。
+3. 输入 `/diff hello.txt` 查看净改动，再用 `/quit` 退出。
+
+### 执行和验证任务
+
+用 `/plan 目标` 做只读调查。审阅方案后，`/plan accept` 选定当前版本，`/plan start` 才开始执行。写文件与命令仍逐次确认。用 `/check 实际文件 参考文件` 逐字节比较，再用 `/checks` 核对哪些结论仍适用。
+
+可用[离线示例](docs/task-usage.md#离线走完一次任务)试跑计划、执行、双子任务和重启接续。[任务操作说明](docs/task-usage.md)介绍交互进程、目录规则、Skills、本地 stdio MCP、子任务和 Git 工作树。子任务启用后默认串行，`--parallel 2` 允许两个并发，共享同一份请求额度。工作树共享 Git 元数据，不提供沙箱隔离。
 
 ### 继续之前的会话
 
 在上面的 TUI 构建命令中加上 `-DMU_BUILD_STORE=ON` 并重新构建。Store 需要支持 JSON 的 SQLite 3.37 及以上版本和 zlib 1.2.9 及以上版本的开发文件（Debian 和 Ubuntu 上为 `libsqlite3-dev zlib1g-dev`）。保存默认关闭。在空工作台输入 `/sessions enable`，核对私有目录、内容和保留期限，再用 `/sessions on` 为当前工作区启用。新建会话库在能节省空间时会无损压缩较大的追问，所有保存内容仍未加密。
 
-下次用 `mu -c` 预览最近的会话，或用 `mu --resume` 打开列表。离线演示使用 `./build-demo/mu --demo -C "$workspace" -c`。只有 `/resume send 新指令` 会带上选定的历史，接续时不会重放旧工具。范围选择、删除和中断核对见[会话管理](docs/session-management.md)。
+下次用 `mu -c` 预览最近的会话，或用 `mu --resume` 打开列表。离线演示使用 `./build-demo/mu --demo -C "$workspace" -c`。只有 `/resume send 新指令` 会带上选定的历史，接续会继承剩余额度，不重放旧工具。需要追加时，在提交前用 `/resume add N` 预览。范围选择、删除和中断核对见[会话管理](docs/session-management.md)。
 
 ### 查看版本与升级
 
@@ -96,7 +102,7 @@ cmake --build build-codex -j4
 
 用 `/model` 选择模型，`/login` 登录，`/permissions` 核对权限。然后试着问 *hello.txt 里写了什么？*
 
-> 提交任务后，问题、工作区根目录的 `AGENTS.md` 和工具结果可能发送给模型服务，并产生费用。
+> 提交任务后，问题、适用的 `AGENTS.md`、启用的技能信息和工具结果可能发送给模型服务，并产生费用。
 > 每次写文件或执行命令都需要单独批准。命令拥有当前用户的系统权限，请使用可信工作区。
 
 ## 模型支持

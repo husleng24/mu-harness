@@ -54,16 +54,13 @@
      test_reservation_failures();
 --- a/include/mu_adapter.h
 +++ b/include/mu_adapter.h
-@@ -212,5 +212,5 @@
-
--/** Tool lifecycle, validation and execution; every callback is required.
-+/** Tool lifecycle, validation and execution. Only validation_error is optional.
+@@ -220,3 +220,3 @@
+-/** Tool lifecycle, validation and execution. Only guard is optional.
++/** Tool lifecycle, validation and execution. The guard and validation_error are optional.
   * Zero-initialize before assigning fields individually. Consumers built
-- * against the earlier layout must recompile for the trailing hidden_count.
-+ * against the earlier layout must recompile for the new trailing callback.
-  * The descriptor and caller-owned metadata stay unchanged throughout the run.
-@@ -272,2 +272,8 @@
-     size_t hidden_count;
+  * against an earlier layout must recompile for the trailing fields.
+@@ -297,2 +297,8 @@
+     mu_bytes_t (*guard)(void *state, const mu_request_t *request, const mu_cancel_t *cancel);
 +    /** Optional pure lookup for a nonzero validate result on a registered tool.
 +     * @param[in] reason Adapter-defined validation code. No input is borrowed.
 +     * @return Static, model-visible text within max_output_bytes, or an empty
@@ -90,7 +87,7 @@
 +            }
 +        }
 +        if (!output.output.size) output.output = (mu_bytes_t){invalid, sizeof(invalid) - 1};
-     } else {
+     } else if (permitted(host, &output)) {
 --- a/adapters/tools/local_internal.h
 +++ b/adapters/tools/local_internal.h
 @@ -17,2 +17,4 @@

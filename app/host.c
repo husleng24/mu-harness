@@ -440,6 +440,10 @@ static void run_model(host_state_t *host)
     if (!input.summary.size) visible -= host->tools->summary_only_count;
     if (context.count && context.records[context.count - 1].kind == MU_RECORD_USER)
         input.user_attachment = config->user_attachment;
+    if (config->reserve_model) {
+        if (!config->reserve_model(config->budget_context)) { fail(out, MU_HOST_BUDGET, MU_OK); return; }
+        if (cancelled(&config->cancel)) return;
+    }
     if (!begin_attempt(host)) return;
 
     /* Even a failed prepare can own resources. Every exit before a successful
@@ -476,6 +480,26 @@ discard:
     model->discard(host->model_state);
 }
 
+/* A precondition failure is a local refusal. Journaling an attempt here
+ * would make a crash indistinguishable from an interrupted external effect. */
+static int permitted(host_state_t *host, mu_tool_output_t *output)
+{
+    const mu_tool_adapter_t *tools = host->tools;
+    if (tools->guard) {
+        mu_bytes_t reason = tools->guard(host->tool_state, &host->request, &host->config->cancel);
+        if (!span_valid(reason) || reason.size > tools->max_output_bytes) {
+            fail(&host->result, MU_HOST_ADAPTER, MU_OK);
+            return 0;
+        }
+        if (reason.size) {
+            output->status = MU_ACTION_DENIED;
+            output->output = reason;
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static void run_action(host_state_t *host)
 {
     static const unsigned char invalid[] = "invalid tool or arguments";
@@ -496,8 +520,9 @@ static void run_action(host_state_t *host)
     if (!reserve_request(host, 1, bytes)) return;
     if (!registered(tools, action->name) || tools->validate(host->tool_state, action) != 0) {
         output.output = (mu_bytes_t){ invalid, sizeof(invalid) - 1 };
-    } else {
+    } else if (permitted(host, &output)) {
         mu_host_authorization_t approval = MU_HOST_AUTH_DENY;
+        if (tools->guard && cancelled(&config->cancel)) return;
         if (config->authorize_request)
             approval = config->authorize_request(config->authorization_context, request);
         else if (config->authorize && config->authorize(config->authorization_context, action))
@@ -512,7 +537,8 @@ static void run_action(host_state_t *host)
         if (approval == MU_HOST_AUTH_DENY) {
             output.status = MU_ACTION_DENIED;
             output.output = (mu_bytes_t){ denied, sizeof(denied) - 1 };
-        } else {
+        } else if (permitted(host, &output)) {
+            if (tools->guard && cancelled(&config->cancel)) return;
             if (!begin_attempt(host)) return;
             out->tool_executed = 1;
             output.request_id = 0;
@@ -525,6 +551,7 @@ static void run_action(host_state_t *host)
             }
         }
     }
+    if (out->error != MU_HOST_NO_ERROR) return;
     /* Preserve bounded execution evidence even if cancellation now prevents
      * acceptance. A late observation is diagnostic, never model history. */
     stage_observation(&host->history, request, &output);

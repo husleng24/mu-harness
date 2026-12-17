@@ -52,10 +52,12 @@ typedef struct {
     size_t pending_from; /**< First visible uncommitted diagnostic. */
     size_t run; /**< Application Run identity, independent of session turns. */
     size_t attempts; /**< HTTP attempts at the last quiescent session boundary. */
+    size_t limit; /**< Instance ceiling, at most the remaining task allocation when opened. */
     int exhausted; /**< Provider budget blocks another Run, independent of finish. */
     int active; /**< A worker exists. */
     int help; /**< Show the command reference instead of the welcome panel. */
     int activity; /**< Inspect committed operations and separate pending diagnostics after completion. */
+    const char *inspection; /**< Optional bounded, local-only task report. */
     const char *handoff; /**< Optional exact historical observation for a separate preview. */
     const char *sessions; /**< Optional local history panel, never authoritative UI control text. */
     int picking_session, previewing_session; /**< Empty Enter selects, or fills the resume command. */

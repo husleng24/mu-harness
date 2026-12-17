@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include "local_internal.h"
+#include "jobs_internal.h"
 #include "shell.h"
 #include "shared/json.h"
 #include "shared/posix_output.h"
@@ -11,9 +12,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #ifdef __APPLE__
 #include <spawn.h>
 #include <sys/sysctl.h>
+#include <util.h>
 #else
 #include <sys/syscall.h>
 #endif
@@ -47,7 +50,7 @@ typedef struct {
     uint64_t omitted;
 } capture_t;
 
-static int parse_command(const mu_action_t *action, command_t *command)
+static int parse_command(const mu_action_t *action, command_t *command, int *pty)
 {
     yyjson_val *root, *argv;
     size_t i, count;
@@ -55,7 +58,12 @@ static int parse_command(const mu_action_t *action, command_t *command)
     root = yyjson_doc_get_root(command->json.doc);
     argv = yyjson_obj_get(root, "argv");
     command->cwd = mu_json_string(yyjson_obj_get(root, "cwd"));
-    if (!mu_json_object(root) || yyjson_obj_size(root) != 2 || !yyjson_is_arr(argv) ||
+    if (pty) {
+        yyjson_val *terminal = yyjson_obj_get(root, "pty");
+        if (!yyjson_is_bool(terminal)) return 0;
+        *pty = yyjson_get_bool(terminal);
+    }
+    if (!mu_json_object(root) || yyjson_obj_size(root) != (pty ? 3u : 2u) || !yyjson_is_arr(argv) ||
         command->cwd == NULL || strlen(command->cwd) >= 1024 ||
         (strcmp(command->cwd, ".") != 0 && !mu_local_path(command->cwd))) return 0;
     count = yyjson_arr_size(argv);
@@ -70,7 +78,14 @@ static int parse_command(const mu_action_t *action, command_t *command)
 int mu_process_validate(const mu_action_t *action)
 {
     command_t command = {0};
-    int ok = parse_command(action, &command);
+    int ok = parse_command(action, &command, NULL);
+    mu_json_close(&command.json);
+    return ok ? 0 : 1;
+}
+int mu_process_validate_start(const mu_action_t *action, int *pty)
+{
+    command_t command = {0};
+    int ok = parse_command(action, &command, pty);
     mu_json_close(&command.json);
     return ok ? 0 : 1;
 }
@@ -104,6 +119,36 @@ static int make_pipe(int pair[2])
     pair[0] = above_standard(pair[0]);
     pair[1] = above_standard(pair[1]);
     return pair[0] >= 0 && pair[1] >= 0 && fcntl(pair[0], F_SETFL, O_NONBLOCK) == 0;
+}
+/* All endpoints are owned by the common cleanup path, even on partial
+ * setup. Keep the child's stdin blocking and the collector nonblocking. */
+static int streams(const mu_process_t *p, int *input, int *writer, int output[2], int errors[2])
+{
+    if (p->pty) {
+        struct winsize size = {24, 80, 0, 0};
+#ifdef __APPLE__
+        if (openpty(&output[0], &output[1], NULL, NULL, &size)) return 0;
+        output[0] = above_standard(output[0]); output[1] = above_standard(output[1]);
+        if (output[0] < 0 || output[1] < 0 || fcntl(output[0], F_SETFD, FD_CLOEXEC) ||
+            fcntl(output[1], F_SETFD, FD_CLOEXEC)) return 0;
+#else
+        output[0] = above_standard(posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC));
+        if (output[0] < 0 || grantpt(output[0]) || unlockpt(output[0])) return 0;
+        output[1] = above_standard(ioctl(output[0], TIOCGPTPEER, O_RDWR | O_NOCTTY | O_CLOEXEC));
+        if (output[1] < 0 || ioctl(output[1], TIOCSWINSZ, &size)) return 0;
+#endif
+        *input = fcntl(output[1], F_DUPFD_CLOEXEC, 3);
+        *writer = fcntl(output[0], F_DUPFD_CLOEXEC, 3);
+        errors[1] = fcntl(output[1], F_DUPFD_CLOEXEC, 3);
+        return *input >= 0 && *writer >= 0 && errors[1] >= 0 && !fcntl(output[0], F_SETFL, O_NONBLOCK);
+    }
+    if (p->interactive) {
+        int pair[2] = {-1, -1};
+        int ok = make_pipe(pair);
+        *input = pair[0]; *writer = pair[1];
+        if (!ok || fcntl(*input, F_SETFL, 0) || fcntl(*writer, F_SETFL, O_NONBLOCK)) return 0;
+    } else *input = above_standard(open("/dev/null", O_RDONLY | O_CLOEXEC));
+    return *input >= 0 && make_pipe(output) && make_pipe(errors);
 }
 #ifdef __APPLE__
 /* Darwin may return EPERM when only exiting members remain. After KILL,
@@ -223,14 +268,15 @@ static int spawn_child(pid_t *pid, const command_t *command, int directory, int 
  * Argument storage and paths are prepared first: no allocation, stdio or
  * inherited-environment lookup is needed in the child. */
 static void child(const command_t *command, int directory, int input, int output,
-                  int error, int report, const char *first, const char *second)
+                  int error, int report, const char *first, const char *second, int pty)
 {
     char *environment[] = { "PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C", NULL };
     struct sigaction action = {0};
     sigset_t mask;
     int saved;
     ssize_t reported;
-    if (setpgid(0, 0) != 0 || fchdir(directory) != 0 || dup2(input, 0) < 0 ||
+    if (pty ? (setsid() < 0 || ioctl(input, TIOCSCTTY, 0)) : setpgid(0, 0) != 0) goto failed;
+    if (fchdir(directory) != 0 || dup2(input, 0) < 0 ||
         dup2(output, 1) < 0 || dup2(error, 2) < 0) goto failed;
     if (report != 3) { if (dup2(report, 3) < 0) goto failed; report = 3; }
     if (fcntl(report, F_SETFD, FD_CLOEXEC) != 0) goto failed;
@@ -254,13 +300,23 @@ failed:
     _exit(reported == (ssize_t)sizeof(saved) ? 127 : 126);
 }
 #endif
-static int drain(int *fd, capture_t *capture)
+static int drain(int *fd, capture_t *capture, mu_process_t *process, int stream)
 {
     unsigned char buffer[4096];
     size_t keep, extra, tail = sizeof(capture->bytes) - HEAD_BYTES;
     ssize_t count = read(*fd, buffer, sizeof(buffer));
+    if (count < 0 && errno == EIO && process->pty) count = 0;
     if (count < 0) return errno == EINTR || errno == EAGAIN ? 0 : 1;
     if (count == 0) { (void)release(fd); return 0; }
+    if (process->job) mu_job_append(process->job, stream, buffer, (size_t)count);
+    if (!stream && process->capture) {
+        mu_capture_t *sink = process->capture;
+        if ((size_t)count > sink->capacity - sink->size) sink->overflow = 1;
+        if (!sink->overflow) {
+            memcpy(sink->data + sink->size, buffer, (size_t)count);
+            sink->size += (size_t)count;
+        }
+    }
     keep = sizeof(capture->bytes) - capture->size;
     if (keep > (size_t)count) keep = (size_t)count;
     memcpy(capture->bytes + capture->size, buffer, keep);
@@ -334,7 +390,7 @@ static int run(mu_process_t *process, mu_files_t *files, const command_t *comman
 {
     capture_t stdout_capture = {{0}, 0, 0}, stderr_capture = {{0}, 0, 0};
     int stdout_pipe[2] = {-1, -1}, stderr_pipe[2] = {-1, -1}, report_pipe[2] = {-1, -1};
-    int directory = -1, input = -1, started = 0, timed_out = 0, cancelled = 0, incomplete = 0;
+    int directory = -1, input = -1, writer = -1, started = 0, timed_out = 0, cancelled = 0, incomplete = 0;
     int status = -1, launch_errno = 0, stopping = 0, killed = 0, cleanup_failed = 0;
     int eof_wait_ms = 1;
     unsigned char launch_bytes[sizeof(int)];
@@ -361,7 +417,8 @@ static int run(mu_process_t *process, mu_files_t *files, const command_t *comman
     yyjson_mut_doc_set_root(doc, root);
     /* Preflight the largest escaped payload before spawning. All later fields
      * reuse these nodes and bounded stack arrays; no heap allocation follows. */
-    if (!yyjson_mut_obj_add_bool(doc, root, "started", 0) ||
+    if ((process->job && !yyjson_mut_obj_add_str(doc, root, "log_job", mu_job_handle(process->job))) ||
+        !yyjson_mut_obj_add_bool(doc, root, "started", 0) ||
         !yyjson_mut_obj_add_int(doc, root, "exit_code", -2147483647) ||
         !yyjson_mut_obj_add_int(doc, root, "signal", -2147483647) ||
         !yyjson_mut_obj_add_int(doc, root, "launch_errno", -2147483647) ||
@@ -389,8 +446,7 @@ static int run(mu_process_t *process, mu_files_t *files, const command_t *comman
         goto done;
     }
     directory = above_standard(directory);
-    input = above_standard(open("/dev/null", O_RDONLY | O_CLOEXEC));
-    if (directory < 0 || input < 0 || !make_pipe(stdout_pipe) || !make_pipe(stderr_pipe)) goto done;
+    if (directory < 0 || !streams(process, &input, &writer, stdout_pipe, stderr_pipe)) goto done;
 #ifndef __APPLE__
     if (!make_pipe(report_pipe)) goto done;
 #endif
@@ -417,13 +473,17 @@ static int run(mu_process_t *process, mu_files_t *files, const command_t *comman
     error = "fork";
     process->pid = fork();
     if (process->pid < 0) { launch_errno = errno; goto done; }
-    if (process->pid == 0) child(command, directory, input, stdout_pipe[1], stderr_pipe[1], report_pipe[1], program, fallback);
+    if (process->pid == 0) child(command, directory, input, stdout_pipe[1], stderr_pipe[1], report_pipe[1], program, fallback, process->pty);
     error = NULL;
 #endif
     started = 1;
+    if (process->interactive && release(&input) != 0) error = "input_close";
     if (release(&stdout_pipe[1]) != 0) error = "descriptor_close";
     if (release(&stderr_pipe[1]) != 0) error = "descriptor_close";
     if (release(&report_pipe[1]) != 0) error = "descriptor_close";
+#ifdef __APPLE__
+    if (process->job && !error) mu_job_launched(process->job, deadline);
+#endif
     for (;;) {
         struct pollfd watch[3];
         siginfo_t information;
@@ -458,14 +518,15 @@ static int run(mu_process_t *process, mu_files_t *files, const command_t *comman
             eof_wait_ms = POLL_MS;
         }
         if (stopping && now >= cleanup_deadline) { incomplete = 1; break; }
+        if (!stopping && writer >= 0 && mu_job_flush(process->job, &writer)) { error = "stdin_write"; break; }
         watch[0] = (struct pollfd){stdout_pipe[0], POLLIN, 0};
         watch[1] = (struct pollfd){stderr_pipe[0], POLLIN, 0};
         watch[2] = (struct pollfd){report_pipe[0], POLLIN, 0};
         if (poll(watch, 3, wait_ms) < 0 && errno != EINTR) { error = "poll"; break; }
         /* At most one bounded read per stream per iteration: a flooding writer
          * cannot starve the other stream or cancellation/deadline checks. */
-        if (watch[0].revents && drain(&stdout_pipe[0], &stdout_capture)) { error = "stdout_read"; incomplete = 1; break; }
-        if (watch[1].revents && drain(&stderr_pipe[0], &stderr_capture)) { error = "stderr_read"; incomplete = 1; break; }
+        if (watch[0].revents && drain(&stdout_pipe[0], &stdout_capture, process, 0)) { error = "stdout_read"; incomplete = 1; break; }
+        if (watch[1].revents && drain(&stderr_pipe[0], &stderr_capture, process, 1)) { error = "stderr_read"; incomplete = 1; break; }
         if (watch[2].revents) {
             ssize_t count = read(report_pipe[0], launch_bytes + launch_size, sizeof(launch_bytes) - launch_size);
             if (count > 0) {
@@ -477,6 +538,7 @@ static int run(mu_process_t *process, mu_files_t *files, const command_t *comman
             } else if (count == 0) {
                 if (launch_size != 0) error = "partial_launch_report";
                 if (release(&report_pipe[0]) != 0) error = "report_close";
+                if (process->job && !error && !launch_size) mu_job_launched(process->job, deadline);
             } else if (errno != EINTR && errno != EAGAIN) { error = "launch_report"; break; }
         }
     }
@@ -492,13 +554,14 @@ static int run(mu_process_t *process, mu_files_t *files, const command_t *comman
 done:
     if (release(&directory) != 0) error = "directory_close";
     if (release(&input) != 0) error = "input_close";
+    if (release(&writer) != 0) error = "stdin_close";
     if (release(&stdout_pipe[0]) != 0) error = "stdout_close";
     if (release(&stdout_pipe[1]) != 0) error = "stdout_close";
     if (release(&stderr_pipe[0]) != 0) error = "stderr_close";
     if (release(&stderr_pipe[1]) != 0) error = "stderr_close";
     if (release(&report_pipe[0]) != 0) error = "report_close";
     if (release(&report_pipe[1]) != 0) error = "report_close";
-    if (root != NULL && yyjson_mut_obj_size(root) == 13) {
+    if (root != NULL && yyjson_mut_obj_size(root) == (process->job ? 14u : 13u)) {
         (void)yyjson_mut_set_bool(yyjson_mut_obj_get(root, "started"), started != 0);
         if (status >= 0 && WIFEXITED(status)) (void)yyjson_mut_set_int(yyjson_mut_obj_get(root, "exit_code"), WEXITSTATUS(status));
         else (void)yyjson_mut_set_null(yyjson_mut_obj_get(root, "exit_code"));
@@ -521,10 +584,35 @@ done:
     }
     if (doc != NULL) yyjson_mut_doc_free(doc);
     free(memory);
+    if (process->job) mu_job_result(process->job, status, cancelled, timed_out, incomplete, cleanup_failed, error);
     if (cleanup_failed) return 1;
     report->error = error;
     report->payload = (mu_bytes_t){(const unsigned char *)process->output, n};
     return 0;
+}
+
+const char *mu_process_collect(mu_process_t *process, mu_files_t *files, const char *const *argv,
+                               const mu_cancel_t *cancel, mu_capture_t *capture)
+{
+    command_t command = {.cwd="."};
+    report_t report = {0};
+    size_t i, remaining = MU_LOCAL_ARGUMENT_CAP;
+    int rc;
+    if (!argv[0] || !*argv[0] || strlen(argv[0]) >= 1024 || process->job || process->interactive)
+        return "Invalid internal command";
+    for (i=0; argv[i]; ++i) {
+        size_t length = strlen(argv[i]);
+        if (i >= 64 || length >= remaining) return "Internal command exceeds capacity";
+        command.argv[i] = (char *)argv[i];
+        remaining -= length+1;
+    }
+    capture->size = 0; capture->overflow = 0;
+    process->capture = capture;
+    rc = run(process, files, &command, cancel, &report);
+    process->capture = NULL;
+    if (rc) return "Command cleanup incomplete";
+    if (capture->overflow) return "Command output exceeds capacity";
+    return report.error;
 }
 
 int mu_process_execute(mu_process_t *process, mu_files_t *files, const mu_request_t *request,
@@ -536,7 +624,7 @@ int mu_process_execute(mu_process_t *process, mu_files_t *files, const mu_reques
     int rc = 0;
     *out = (mu_tool_output_t){request->id, MU_ACTION_ERROR, {NULL, 0}};
     if (process->pid >= 0) return 1;
-    if (parse_command(&request->data.action.action, &command))
+    if (parse_command(&request->data.action.action, &command, process->interactive ? &process->pty : NULL))
         rc = run(process, files, &command, cancel, &report);
     mu_json_close(&command.json);
     if (rc) return 1;

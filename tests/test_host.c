@@ -911,6 +911,33 @@ static mu_host_authorization_t request_policy(void *context, const mu_request_t 
     if (policy->cancel) policy->scenario->fixture.cancel = 1;
     return policy->outcome;
 }
+static int take_one(void *context)
+{
+    size_t *remaining = context;
+    if (!*remaining) return 0;
+    --*remaining;
+    return 1;
+}
+static void test_shared_budget(void)
+{
+    scenario_t scenario;
+    size_t quota;
+    for (quota = 0; quota < 3; ++quota) {
+        size_t remaining = quota;
+        initialize(&scenario, 7);
+        scenario.config.reserve_model = take_one;
+        scenario.config.budget_context = &remaining;
+        run(&scenario);
+        if (quota == 2) finish(&scenario, MU_COMPLETED);
+        else {
+            failure(&scenario, MU_HOST_BUDGET, MU_WAITING);
+            CHECK(scenario.result.stage == MU_HOST_STAGE_MODEL);
+            CHECK(scenario.result.request_id == 1 + 2*quota && !scenario.result.pending.count);
+        }
+        CHECK(!remaining && scenario.fixture.model_stats.prepared == quota);
+        CHECK(scenario.fixture.tool_stats.executed == (quota > 0 ? 1u : 0u));
+    }
+}
 static void test_request_authorization(void)
 {
     scenario_t scenario;
@@ -963,6 +990,40 @@ typedef struct {
     mu_journal_phase_t phase;
     size_t request;
 } journal_cancel_t;
+
+static mu_bytes_t deny_guard(void *state, const mu_request_t *r, const mu_cancel_t *cancel)
+{
+    (void)state; (void)cancel;
+    CHECK(r->id == 2 && r->data.action.model_request_id == 1);
+    return (mu_bytes_t){(const unsigned char *)"unseen rule", 11};
+}
+static mu_bytes_t broken_guard(void *state, const mu_request_t *r, const mu_cancel_t *cancel)
+{
+    (void)state; (void)r; (void)cancel;
+    return (mu_bytes_t){NULL, 1};
+}
+static void test_preconditions(void)
+{
+    scenario_t s;
+    request_policy_t policy = {&s, MU_HOST_AUTH_ALLOW, 0, 0};
+    journal_probe_t probe = {0};
+    mu_host_journal_t journal = {.context=&probe, .write=record_journal};
+    initialize(&s, 7);
+    s.tools.guard = deny_guard;
+    s.config.authorize = NULL; s.config.authorize_request = request_policy;
+    s.config.authorization_context = &policy;
+    s.config.journal = &journal;
+    run(&s);
+    finish(&s, MU_COMPLETED);
+    CHECK(!policy.calls && !probe.tool_attempts && !s.fixture.tool_stats.executed);
+    CHECK(s.records[3].data.observation.status == MU_ACTION_DENIED);
+    text(s.records[3].data.observation.output, "unseen rule");
+    initialize(&s, 7);
+    s.tools.guard = broken_guard;
+    run(&s);
+    failure(&s, MU_HOST_ADAPTER, MU_WAITING);
+    CHECK(!s.fixture.tool_stats.executed && s.result.context.count == 3);
+}
 
 static int cancel_on_write(void *context, const mu_journal_entry_t *entry)
 {
@@ -1321,6 +1382,8 @@ int main(void)
     test_journal_cancellation();
     test_publication_channels();
     test_request_authorization();
+    test_shared_budget();
+    test_preconditions();
     test_observer_publication();
     test_observer_external_outcomes();
     test_observer_excludes_pending();

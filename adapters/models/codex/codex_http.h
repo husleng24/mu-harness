@@ -26,7 +26,17 @@ typedef struct {
 mu_http_result_t mu_codex_post(void *context, const char *body, const mu_cancel_t *cancel,
                                   char *response, size_t capacity, size_t *size, long *status);
 /** Same request and ownership as mu_codex_post with optional HTTP 200
- * prefix delivery to a synchronous protocol observer during this call. */
+ * prefix delivery to a synchronous protocol observer during this call.
+ * @param[in,out] context Serialized mu_codex_http_t.
+ * @param[in] body Borrowed NUL-terminated request JSON.
+ * @param[in] cancel Cooperative cancellation descriptor.
+ * @param[out] response Complete response storage on success.
+ * @param[in] capacity Positive buffer size in bytes.
+ * @param[out] size Received byte count on MU_HTTP_OK.
+ * @param[out] status HTTP status on MU_HTTP_OK.
+ * @param[in] receiver Optional observer, borrowed only until return.
+ * @return Transfer result. A prefix alone never establishes completion.
+ */
 mu_http_result_t mu_codex_post_stream(void *context, const char *body, const mu_cancel_t *cancel,
     char *response, size_t capacity, size_t *size, long *status, const mu_http_receiver_t *receiver);
 #endif

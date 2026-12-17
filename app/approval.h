@@ -35,4 +35,26 @@ typedef struct {
  * Host handles cancellation separately and stops on ERROR without a denial.
  */
 mu_host_authorization_t mu_cli_authorize(void *context, const mu_request_t *request);
+/** Display the caller's escaped local delegation note and exact parameters
+ * of one parent batch or child effect. Uses a fresh foreground prompt.
+ * @param[in] context Borrowed mu_approval_t with exclusive terminal access.
+ * @param[in] note Escaped scope, grant and identity for this prompt only.
+ * @param[in] request Validated batch or child action, borrowed through return.
+ * @return ALLOW on confirmation, DENY on refusal, ERROR on channel failure.
+ */
+mu_host_authorization_t mu_cli_confirm_agent(void *context, const char *note, const mu_request_t *request);
+/** Confirm one complete escaped worktree preview on the same terminal.
+ * A grant applies only to that preview. The caller must recheck the files.
+ * @param[in] policy Caller-owned terminal and cancellation policy.
+ * @param[in] note Complete escaped operation and file preview.
+ * @return ALLOW for this transfer or removal, DENY on refusal, ERROR on channel failure.
+ */
+mu_host_authorization_t mu_cli_confirm_tree(const mu_approval_t *policy, const char *note);
+/** Review one explicit local service launch on the same trusted terminal.
+ * @param[in] policy Caller-owned terminal and execution policy.
+ * @param[in] configuration Validated launch JSON, borrowed for display only.
+ * @return ALLOW for this launch, DENY for refusal or missing execution
+ * consent, ERROR on channel or encoding failure. Calls need separate approval.
+ */
+mu_host_authorization_t mu_cli_confirm_service(const mu_approval_t *policy, const char *configuration);
 #endif

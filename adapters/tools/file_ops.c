@@ -622,7 +622,8 @@ static int create_temporary(int parent, char temporary[64])
 }
 
 static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_request_t *request,
-                   const mu_cancel_t *cancel, mu_tool_output_t *out)
+                   const mu_cancel_t *cancel, mu_tool_output_t *out, mu_changes_t *changes,
+                   const mu_install_t *install)
 {
     mutation_t m = {0};
     char path[PATH_CAP], *leaf, *slash, *old = NULL, *next = NULL, *change = NULL;
@@ -632,7 +633,13 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
     struct stat before, after;
     size_t old_size = 0, new_size = 0, used = 0;
     *out = (mu_tool_output_t){ request->id, MU_ACTION_ERROR, {NULL, 0} };
-    if (!mutation_parse(&request->data.action.action, operation, &m)) goto done;
+    if (install) {
+        m.path = install->path;
+        m.overwrite = install->expected != NULL;
+        m.new_text = install->replacement;
+        if (strlen(m.path) >= PATH_CAP || !mu_local_path(m.path) ||
+            !mu_local_text((const unsigned char *)m.new_text, strlen(m.new_text))) goto done;
+    } else if (!mutation_parse(&request->data.action.action, operation, &m)) goto done;
     error = "previous_temporary_cleanup_pending";
     if (files->pending_directory >= 0) goto done;
     error = "cancelled";
@@ -679,6 +686,13 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
         if (used != old_size || fstat(fd, &after) != 0 || !mu_local_same_file(&before, &after)) goto done;
     }
     old[old_size] = 0;
+    /* Recheck the reviewed preimage on the very descriptor used by the
+     * replacement path. A separate preflight read cannot establish this. */
+    if (install && install->expected &&
+        (!exists || strlen(install->expected) != old_size || memcmp(old,install->expected,old_size))) {
+        error = "reviewed_target_changed";
+        goto done;
+    }
     error = "binary_or_invalid_utf8";
     if (!mu_local_text((const unsigned char *)old, old_size)) goto done;
     if (operation == MU_LOCAL_WRITE) {
@@ -695,6 +709,8 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
     change = change_json(m.path, old, old_size, next, new_size);
     if (change == NULL) goto done;
     if (exists && new_size == old_size && memcmp(old, next, old_size) == 0) { error = NULL; goto done; }
+    error = "change_report_capacity";
+    if (changes && !mu_changes_prepare(changes, m.path, exists ? old : NULL, old_size, next, new_size)) goto done;
     error = "cancelled";
     if (stopped(cancel)) goto done;
     error = "temporary_create";
@@ -761,6 +777,7 @@ done:
     if (inspected >= 0 && close(inspected) != 0 && cleanup_error == NULL) cleanup_error = "file_close";
     if (parent >= 0 && close(parent) != 0 && cleanup_error == NULL) cleanup_error = "directory_close";
     if (error == NULL) error = cleanup_error;
+    if (changes) mu_changes_finish(changes, request->id, applied, durable, cleanup_error != NULL);
     n = snprintf(files->output, sizeof(files->output),
         "{\"applied\":%s,\"durability_confirmed\":%s,\"cleanup_pending\":%s,\"error\":\"%s\",\"cleanup_error\":\"%s\",\"change\":%s}",
         applied < 0 ? "null" : applied ? "true" : "false", durable ? "true" : "false",
@@ -773,10 +790,18 @@ done:
     return 0;
 }
 
+int mu_files_install(mu_files_t *files, const mu_install_t *install, const mu_cancel_t *cancel,
+                     mu_tool_output_t *out, mu_changes_t *changes)
+{
+    /* Request zero distinguishes a local operator transfer from a model
+     * action. The change tracker still records the actual replacement. */
+    return mutate(files,MU_LOCAL_WRITE,&(mu_request_t){0},cancel,out,changes,install);
+}
+
 int mu_files_execute(mu_files_t *files, mu_local_operation_t operation, const mu_request_t *request,
-                     const mu_cancel_t *cancel, mu_tool_output_t *out)
+                     const mu_cancel_t *cancel, mu_tool_output_t *out, mu_changes_t *changes)
 {
     if (operation == MU_LOCAL_FIND || operation == MU_LOCAL_SEARCH)
         return mu_discovery_execute(files, operation, request, cancel, files->output, out);
-    return operation == MU_LOCAL_READ ? read_range(files, request, cancel, out) : mutate(files, operation, request, cancel, out);
+    return operation == MU_LOCAL_READ ? read_range(files, request, cancel, out) : mutate(files, operation, request, cancel, out, changes, NULL);
 }

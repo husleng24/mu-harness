@@ -163,6 +163,7 @@ static int reader(mu_bytes_t name)
 static mu_host_error_t run_one(mu_history_t *h, const mu_history_ref_t *ref, int stop, int read_only)
 {
     crash_t c = {.stop = stop};
+    mu_receipt_t receipt = {.budget = {.granted = 4}};
     mu_turn_journal_t journal = {&c, checkpoint};
     mu_fake_fixture_t f;
     mu_model_adapter_t model;
@@ -177,12 +178,15 @@ static mu_host_error_t run_one(mu_history_t *h, const mu_history_ref_t *ref, int
     mu_fake_init(&f, 17); model = mu_fake_model(&f); tools = mu_fake_tools(&f);
     if (!read_only) { original = tools.execute; tools.execute = effect; }
     CHECK(!mu_history_bind(h, ref, "fake", "test", read_only ? reader : NULL, &c.actual));
+    if (ref) CHECK(!mu_history_receipt(h, *ref, &receipt));
+    if (stop || fault_step || receipt.known) mu_history_track(h, &receipt);
     CHECK(!mu_host_session_init_logged(&session, &model, &storage, &journal));
     CHECK(!mu_host_session_run(&session, &config, &tools, task, &result));
     if (stop == 7) _exit(70);
     if (fault_step == 4) inject = fault_kind;
     close_fault = fault_step == 5;
     CHECK((mu_history_finish(h, &result) != NULL) == (result.error == MU_HOST_JOURNAL || fault_step >= 4));
+    mu_history_track(h, NULL);
     close_fault = 0;
     if (result.error != MU_HOST_NO_ERROR) CHECK(!mu_host_session_ready(&session));
     if (fault_step >= 1 && fault_step <= 3) {
@@ -356,6 +360,7 @@ static void crashes(void)
         size_t turn;
         mu_history_t *h;
         mu_history_info_t info, saved;
+        mu_receipt_t receipt = {0};
         mu_history_pending_t pending, wrong;
         off_t before = lseek(effect_fd, 0, SEEK_END);
         pid_t pid = fork();
@@ -366,6 +371,18 @@ static void crashes(void)
         CHECK(!mu_history_get(h, 0, &info));
         CHECK(info.turns == 1 && info.completed == (point == 8) && info.stopped == (point == 8));
         CHECK(info.records == (point < 6 ? 3u : point == 6 ? 4u : 5u));
+        CHECK(!mu_history_receipt(h, info.ref, &receipt) && receipt.known && receipt.gap);
+        CHECK(receipt.budget.granted == 4 && receipt.budget.charged == (point < 7 ? 1u : 2u));
+        CHECK(receipt.uncertain == (point >= 2 && point < 6));
+        if (point == 8) {
+            mu_turn_journal_t journal;
+            mu_receipt_t unrelated = {.budget = receipt.budget};
+            CHECK(!mu_history_bind(h, &info.ref, "fake", "test", reader, &journal));
+            mu_history_track(h, &unrelated);
+            CHECK(mu_history_save(h));
+            mu_history_track(h, NULL);
+            CHECK(!mu_history_check(h, info.ref));
+        }
         CHECK(!mu_history_last_observation(h, info.ref, &turn) && turn == (point >= 6 ? 1u : 0u));
         CHECK(!mu_history_pending(h, &pending));
         if (point >= 2 && point <= 5) {
@@ -378,6 +395,8 @@ static void crashes(void)
             CHECK(run_one(h, NULL, 0, 0) == MU_HOST_JOURNAL);
             CHECK(run_one(h, &info.ref, 0, 1) == MU_HOST_NO_ERROR);
             CHECK(!mu_history_get(h, info.ref.session, &saved) && saved.turns == 2 && saved.completed);
+            CHECK(!mu_history_receipt(h, saved.ref, &receipt) && receipt.known && receipt.uncertain);
+            CHECK(receipt.budget.charged == 3 && mu_budget_left(receipt.budget) == 1);
             CHECK(mu_history_review(h, pending));
             CHECK(!mu_history_pending(h, &pending));
             if (point == 4) {
@@ -409,6 +428,38 @@ static void crashes(void)
     CHECK(!close(effect_fd));
 }
 
+
+/* An operator transfer is independent of model requests. A crash
+ * after reservation must survive reopening, even without a process ID. */
+static void transfer_crash(void)
+{
+    pid_t pid = fork();
+    int status;
+    mu_history_t *h;
+    mu_history_info_t info;
+    mu_history_pending_t pending;
+    mu_receipt_t receipt = {0};
+    CHECK(pid >= 0);
+    if (!pid) {
+        h = open_history(0);
+        CHECK(run_one(h,NULL,0,1) == MU_HOST_NO_ERROR);
+        receipt.local_request = 9;
+        mu_history_track(h,&receipt);
+        CHECK(mu_history_reserve_local(h));
+        CHECK(!mu_history_shell_begin(h) && !mu_history_reserve_local(h));
+        _exit(70);
+    }
+    CHECK(waitpid(pid,&status,0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 70);
+    h = open_history(0);
+    CHECK(!mu_history_get(h,0,&info) && !mu_history_receipt(h,info.ref,&receipt));
+    CHECK(receipt.live == 1 && strstr(receipt.resources,"Worktree operation 9 unconfirmed"));
+    CHECK(!mu_history_pending(h,&pending) && pending.ref.session == info.ref.session && !pending.request);
+    CHECK(mu_history_shell_begin(h) && mu_history_delete(h,info.ref));
+    CHECK(!mu_history_review(h,pending) && mu_history_review(h,pending));
+    CHECK(!mu_history_get(h,0,&info) && !mu_history_receipt(h,info.ref,&receipt));
+    CHECK(!receipt.live && receipt.uncertain);
+    CHECK(!mu_history_delete(h,info.ref) && !mu_history_close(h));
+}
 
 static void disk_errors(void)
 {
@@ -579,6 +630,7 @@ int main(void)
     competing_writers();
     mismatched_associations();
     crashes();
+    transfer_crash();
     disk_errors();
     CHECK(!unlink(path) && !rmdir(directory) && !rmdir(workspace));
     puts("history: durable turns, repeated IDs and steering passed");

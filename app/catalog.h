@@ -34,6 +34,9 @@ const mu_catalog_item_t *mu_catalog_levels(const char *provider, const char *mod
  * @return Nonzero for NULL or a listed level. Does not check account access. */
 int mu_catalog_accepts(const char *provider, const char *model, const char *effort);
 /** Local evidence of PNG support for this exact provider/model pair.
- * Unknown pairs return zero. No account or endpoint check. */
+ * @param[in] provider Provider identifier from the local selection.
+ * @param[in] model Exact model identifier for that provider.
+ * @return Nonzero for a listed image-capable pair. No account or endpoint check.
+ */
 int mu_catalog_images(const char *provider, const char *model);
 #endif

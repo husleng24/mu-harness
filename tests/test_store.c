@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "mu_store.h"
+#include "store/receipt.h"
 #include "mu_knowledge.h"
 #include "fake_adapters.h"
 #include "shared/json.h"
@@ -188,6 +189,42 @@ static void test_access(void)
     report = (report_t){0};
     CHECK(!mu_store_visit(s, MU_STORE_EXPORT, 0, 0, collect, &report) && report.lines == 0);
     close_fault = 1; CHECK(mu_store_close(s)); close_fault = 0;
+}
+
+/* A writer without the prior task state would silently publish a new run
+ * against the old allowance and file evidence. Reject it before dispatch. */
+static void test_task_receipt(void)
+{
+    mu_receipt_t r = {0};
+    mu_store_t *s = open_store(0);
+    size_t id, next = 0;
+    mu_session_result_t result;
+    CHECK(!mu_store_fund(s, 0, 3, &r));
+    mu_fake_init(&f, 7);
+    result = run(s, 0, &id, 0);
+    CHECK(!mu_store_finish(s, &result) && !mu_store_close(s));
+    CHECK(r.known && r.budget.charged == 2 && mu_budget_left(r.budget) == 1);
+
+    s = open_store(0);
+    CHECK(mu_store_start(s, id, "no receipt", NULL, &actual, &next) && !next);
+    CHECK(!mu_store_close(s));
+    r = (mu_receipt_t){0};
+    s = open_store(0);
+    CHECK(mu_store_fund(s, 0, 3, &r) && !mu_store_close(s));
+    s = open_store(0);
+    CHECK(!mu_store_fund(s, id, 1, &r));
+    r.budget.charged = 0;
+    CHECK(mu_store_start(s, id, "reset counters", NULL, &actual, &next) && !next);
+    CHECK(!mu_store_close(s));
+
+    s = open_store(0);
+    CHECK(!mu_store_fund(s, id, 1, &r) && r.budget.granted == 4 && r.budget.charged == 2);
+    mu_fake_init(&f, 7);
+    result = run(s, id, &next, 0);
+    CHECK(!mu_store_finish(s, &result) && !mu_store_close(s));
+    CHECK(r.budget.charged == 4 && !mu_budget_left(r.budget));
+    s = open_store(1);
+    CHECK(!mu_store_delete(s, next) && !mu_store_close(s));
 }
 
 static void test_crashes(void)
@@ -423,6 +460,7 @@ int main(void)
     CHECK(snprintf(database, sizeof(database), "%s/memory.sqlite3", directory) > 0);
     CHECK(snprintf(counter, sizeof(counter), "%s/counter", workspace) > 0);
     test_access(); test_crashes(); test_failures(); test_readers(); test_disk_failures(); test_quota();
+    test_task_receipt();
     CHECK(sqlite3_open(database, &db) == SQLITE_OK);
     CHECK(sqlite3_exec(db, "PRAGMA user_version=2", NULL, NULL, NULL) == SQLITE_OK && sqlite3_close(db) == SQLITE_OK);
     CHECK(mu_store_open(directory, NULL, 0, &s));

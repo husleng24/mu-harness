@@ -1,6 +1,6 @@
 # 本地工具
 
-所有本地工具共用 [`mu_tool_adapter_t`](../include/mu_adapter.h) 和同一个 Host。`mukernel`、Host 和模型协议没有新增工具分支。当前提供静态集合，不提供动态插件、热注册或继承框架。
+所有本地工具共用 [`mu_tool_adapter_t`](../include/mu_adapter.h) 和同一个 Host。`mukernel`、Host 和模型协议没有新增工具分支。内建工具按应用选项选取。显式启动一个本地 MCP 服务后，可在 Run 开始前加入已校验的工具，此后本轮清单固定。进程、规则、Skills、委派、工作树和任务报告的入口见[任务操作说明](task-usage.md)。
 
 文件操作的契约由 C 代码实现，使用 Linux 或 macOS 文件接口；进程工具负责有界生命周期，实际编译、测试、Git 和 shell 能力复用已有程序。不是通过拼接 `cat/sed/patch` 实现文件契约，也不重新实现编译器或 shell。
 
@@ -51,7 +51,7 @@ mu_host_run(&host_config, &model, &tools, &storage, task, &result);
 
 ## CLI 权限
 
-`mu run --allow-read` 允许按路径读取与根规则发送。默认 Decision 还提供同一任务内的只读回查。`--allow-search` 另外允许 `find_paths` 枚举路径和 `search_text` 扫描文件内容，向提供方发送相对路径、片段和扫描状态。该权限默认关闭，独立于写入和执行。工作台先选好模型，用 `/permissions none`、`/permissions read`、`/permissions search on` 只开审阅。设置不会保存权限，切换已有模型后须重新开启检索。
+`mu run --allow-read` 允许按路径读取并发送适用的项目规则。默认 Decision 还提供同一任务内的只读回查。`--allow-search` 另外允许 `find_paths` 枚举路径和 `search_text` 扫描文件内容，向提供方发送相对路径、片段和扫描状态。该权限默认关闭，独立于写入和执行。工作台先选好模型，用 `/permissions none`、`/permissions read`、`/permissions search on` 只开审阅。设置不会保存权限，切换已有模型后须重新开启检索。
 
 `--allow-write` 增加 `write_file` 和 `edit_file` 两项声明，`--allow-exec` 增加 `run_process`。两个开关**仅允许出现确认提示，不自动批准动作**。单开一项时，三项变更与执行工具都保留注册，参数合法的禁用动作得到 `DENIED`。未知名称和非法参数得到 `ERROR`。写入、执行、检索均关时，原只读构造器只注册 `read_file`。
 
@@ -69,7 +69,7 @@ mu run --provider "$MU_PROVIDER" --model "$MU_MODEL" \
 
 `--command-timeout-ms` 只有开启 `--allow-exec` 时可指定，范围 1..3600000 毫秒，默认 120000。这是首版同步交互命令的本地等待预算，不是算法所需阈值、性能推荐、计费限额或安全隔离。
 
-`--allow-read` 还授权应用在任务开始时读取并发送工作区根 `AGENTS.md`，最多 16384 字节。文件缺失正常继续，其他错误在推理前失败；不加载父目录／嵌套规则。`app/context.c` 将任务与规则封装为 user 输入，不将规则作为执行授权。工具集合本身不加载规则，具体策略见[设计第 9.3 节](design.md#93-根工作区规则与初始上下文)。这些能力已离线验证，且已在 DeepSeek 指定模式的真实 C 修复中使用（计划第 19 节）；不能推及其他模型或任意任务。
+`--allow-read` 还授权应用在任务开始时读取并发送工作区根 `AGENTS.md`，最多 16384 字节。文件缺失正常继续，其他错误在推理前失败。`app/context.c` 将任务与根规则封装为 user 输入。应用启用 `directory_rules` 时，`read_file` 还会沿目标路径返回规则变化，文件写入及进程工作目录在审批前后复核。规则不授予权限，见[设计第 9.3 节](design.md#93-根工作区规则与初始上下文)。计划第 19 节的真实 C 修复只验证了当时的根规则，新增目录策略目前只有离线证据。
 
 ## 操作清单
 

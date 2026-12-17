@@ -68,7 +68,7 @@
 +++ b/tests/test_session.c
 @@ -28,4 +28,5 @@
      mu_decision_memory_t *lookup;
-     size_t selected;
+     size_t revision, selected;
 +    size_t remaining;
      mu_action_t action;
      char output[512];

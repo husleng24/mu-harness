@@ -1,13 +1,21 @@
 #define _POSIX_C_SOURCE 200809L
 #include "run.h"
 #include "task.h"
+#include "agents.h"
 #include "provider.h"
 #include "approval.h"
 #include "activity.h"
+#include "tools/changes.h"
+#include "tools/jobs.h"
+#include "tools/mcp.h"
+#include "tools/worktrees.h"
 #include "decision_local.h"
 #ifdef MU_WITH_STORE
 #include "store_cli.h"
+#include "store/receipt.h"
+#include <sys/stat.h>
 #endif
+#include <string.h>
 #include "shared/posix_output.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -46,11 +54,80 @@ static int review_notice(mu_store_t *store)
         pending.run, pending.request, state, blocked, pending.run, pending.request);
     return n > 0 && (size_t)n < sizeof(line) && say(stderr, line);
 }
+
+int mu_report_command(int argc, char **argv)
+{
+    struct stat st;
+    mu_workspace_id_t id;
+    mu_store_t *store = NULL;
+    mu_receipt_t r = {0};
+    mu_changes_t *s;
+    char *text, line[256];
+    int rc = 1;
+    if ((argc != 4 && argc != 5) || strcmp(argv[1], "--workspace") || argv[2][0] != '/' ||
+        strcmp(argv[3], "--allow-read")) return 2;
+    if (stat(argv[2], &st) || !S_ISDIR(st.st_mode)) return 1;
+    id = (mu_workspace_id_t){st.st_dev, st.st_ino};
+    if (mu_store_open_checked(argv[0], argv[2], &id, 0, &store)) return 1;
+    s = mu_changes_open(argv[2], &id);
+    text = malloc(MU_CONTEXT_ATTACHMENT_CAP);
+    mu_changes_bind(s, &r, 1);
+    if (s && text && !mu_store_receipt(store, &r) && review_notice(store)) {
+        const char *error;
+        mu_changes_resume(s, &r);
+        (void)snprintf(line, sizeof(line), "task_granted=%zu charged=%zu remaining=%zu known_http=%zu "
+            "unconfirmed_resources=%zu receipt=%s\n", r.budget.granted, r.budget.charged, mu_budget_left(r.budget),
+            r.budget.http, r.live, r.known ? "present" : "unknown");
+        error = mu_changes_report(s, argc == 5 ? argv[4] : NULL, 1, text, MU_CONTEXT_ATTACHMENT_CAP, NULL);
+        if (error) { (void)say(stderr, error); (void)say(stderr, "\n"); }
+        else if (say(stdout, line) && say(stdout, r.resources) && say(stdout, text)) rc = 0;
+    }
+    mu_changes_close(s);
+    free(text);
+    return mu_store_close(store) ? 1 : rc;
+}
 #endif
 static int cancelled(void *context)
 {
     const mu_approval_t *approval = context;
     return approval->cancel != NULL && *approval->cancel != 0;
+}
+int mu_tree_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
+{
+    mu_approval_t policy = {.input=stdin,.output=stderr,.cancel=cancel,.timeout_ms=300000};
+    mu_cancel_t fetch = {cancelled,&policy};
+    mu_trees_t *trees;
+    const char *error;
+    char args[MU_CONTEXT_TASK_CAP+1] = "", *text;
+    int pending = 0, rc = 1;
+    if ((argc != 5 && argc != 8 && argc != 9) || argv[0][0]!='/' ||
+        strcmp(argv[1],"--workspace") || argv[2][0]!='/' ||
+        strcmp(argv[3],"--allow-read") || strcmp(argv[4],"--allow-exec")) return 2;
+    policy.scope.exec = 1;
+    if (argc > 5) {
+        int n;
+        if (strcmp(argv[5],"--allow-write") || strcmp(argv[6],argc == 9 ? "apply" : "remove") ||
+            strlen(argv[7]) != 18 || (argc==9 && !*argv[8])) return 2;
+        n = snprintf(args,sizeof(args),"%s %s%s%s",argv[6],argv[7],argc==9 ? " " : "",argc==9 ? argv[8] : "");
+        if (n<0 || (size_t)n>=sizeof(args)) return 2;
+        policy.scope.write = 1;
+    }
+    text = malloc(MU_CONTEXT_ATTACHMENT_CAP);
+    if (!text) return 1;
+    trees = mu_trees_open(argv[2],NULL,argv[0],mu_task_options_defaults().command_timeout_ms,&error);
+    if (!error) error = mu_trees_review(trees,args,&fetch,text,MU_CONTEXT_ATTACHMENT_CAP,&pending);
+    if (!error && pending) {
+        if (mu_cli_confirm_tree(&policy,text) != MU_HOST_AUTH_ALLOW) error = "Worktree operation denied";
+        else {
+            error = mu_trees_accept(trees,NULL,&fetch,text,MU_CONTEXT_ATTACHMENT_CAP);
+            if (error && text[0]) (void)say(stderr,text);
+        }
+    }
+    if (error) { (void)say(stderr,error); (void)say(stderr,"\n"); }
+    else if (say(stdout,text)) rc = 0;
+    free(text);
+    if (mu_trees_close(trees)) { (void)say(stderr,"Worktree cleanup incomplete\n"); return 1; }
+    return *cancel ? 130 : rc;
 }
 static const char *memory_error(mu_session_error_t error)
 {
@@ -84,12 +161,21 @@ static int answer(mu_bytes_t span)
     free(safe);
     return rc;
 }
+static mu_host_authorization_t authorize_run(void *context, const mu_request_t *request)
+{
+    const mu_approval_t *policy = context;
+    if (mu_local_request(request->data.action.action.name, policy->scope) == MU_LOCAL_DELEGATE)
+        return mu_agents_authorize(policy->scope.delegate, request);
+    return mu_cli_authorize(context, request);
+}
+
 int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
 {
     mu_run_options_t cli;
     const mu_task_options_t *options = &cli.task;
     const char *error;
-    size_t i, http_attempts;
+    size_t i, http_attempts, previous_http, child_http;
+    mu_receipt_t receipt = {0};
 #ifdef MU_WITH_STORE
     size_t run_id = 0;
     mu_store_t *store = NULL;
@@ -115,7 +201,7 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
                   "--model ID --workspace /absolute/directory --allow-read\n"
                   MU_RUN_OPTIONS
                   "--reasoning-effort applies to Codex and DeepSeek. See --help for compiled providers.\n"
-                  "--requests limits total main and summary dispatches and HTTP attempts. No automatic retries.\n"
+                  "--requests limits main, summary and child dispatches and HTTP attempts. No automatic retries.\n"
                   "Default memory is decision with 2 recent groups and read_evidence. Use a positive keep count without a trigger.\n"
                   "Use --memory keep for full history. Window, Summary and Adaptive require trigger > keep >= 0. "
                   "Adaptive requires keep >= 1 and authorizes "
@@ -126,6 +212,7 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         return 2;
     }
     if (*cancel) return 130;
+    cli.task.receipt = &receipt;
     if (cli.memory.mode == MU_MEMORY_DECISION) {
         if (mu_local_decision_init(&decision, options->text) != MU_OK) {
             (void)say(stderr, "Cannot bind decision memory to this task.\n");
@@ -136,13 +223,13 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     }
     approval.scope = options->scope;
     approval.input = stdin; approval.output = stderr; approval.cancel = cancel; approval.timeout_ms = 300000;
-    selection = (mu_provider_options_t){options->provider, options->model, mu_task_policy(&cli.memory),
+    selection = (mu_provider_options_t){options->provider, options->model, options->plan ? mu_task_plan_policy() : mu_task_policy(&cli.memory),
         options->requests, (uint32_t)options->max_tokens, options->effort, NULL, NULL};
     provider = mu_provider_open(&selection, &adapter, &error);
     if (provider == NULL) { (void)say(stderr, error); (void)say(stderr, "\n"); goto done; }
     config.host = mu_task_host_config(options->steps);
     config.host.cancel = (mu_cancel_t){ cancelled, &approval };
-    config.host.authorize_request = mu_cli_authorize;
+    config.host.authorize_request = authorize_run;
     config.host.authorization_context = &approval;
     config.policy = mu_summary_policy(&cli.memory);
     config.model_requests = options->requests;
@@ -155,7 +242,42 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     context = mu_task_context(task);
     (void)snprintf(line, sizeof(line), "workspace_rules=%s source=workspace-root/AGENTS.md bytes=%zu\n",
                    context->rules_present ? "loaded" : "absent", context->rules_bytes);
-    if (!say(stderr, line)) goto done;
+    if (!say(stderr, line) || (*mu_task_warnings(task) && !say(stderr, mu_task_warnings(task)))) goto done;
+    approval.scope.jobs = mu_task_jobs(task);
+    approval.scope.mcp = mu_task_mcp(task);
+#ifdef MU_WITH_STORE
+    if (cli.directory) {
+        mu_changes_bind(mu_task_changes(task), &receipt, options->snapshots);
+        if (mu_store_open_checked(cli.directory, options->workspace, &context->workspace_id, !cli.parent, &store) ||
+            (cli.parent && mu_cli_handoff(store, cli.parent, context)) ||
+            mu_store_fund(store, cli.parent, options->requests, &receipt)) {
+            if (receipt.live) (void)say(stderr, "Inspect orphaned jobs before mu memory resources DIR LATEST_RUN --reconciled\n");
+            (void)say(stderr, "Store or handoff refused. Check scope, private directory, lock, latest run and capacity. No inference sent.\n");
+            goto done;
+        }
+        if (receipt.planning && !options->plan) {
+            (void)say(stderr, "Read-only plan. Continue with --plan or start a separate task. No inference sent.\n");
+            goto done;
+        }
+        if (options->plan) {
+            if (receipt.planning == SIZE_MAX) goto done;
+            ++receipt.planning;
+        }
+        if (cli.parent) mu_changes_resume(mu_task_changes(task), &receipt);
+    }
+#endif
+    if (options->parallel) {
+        if (!receipt.budget.granted) receipt.budget.granted = options->requests;
+        cli.task.scope.changes = mu_task_changes(task);
+        approval.scope.delegate = mu_agents_open(options,&context->workspace_id,mu_agent_provider_open,mu_cli_confirm_agent,&error);
+        if (!approval.scope.delegate || mu_task_attach_agents(task,approval.scope.delegate)) {
+            (void)say(stderr, "Cannot bind child tasks. No inference sent.\n"); goto done;
+        }
+    }
+    if ((cli.track && (error = mu_changes_track(mu_task_changes(task), cli.track))) ||
+        (cli.actual && (error = mu_changes_select(mu_task_changes(task), cli.actual, cli.reference)))) {
+        (void)say(stderr, error); (void)say(stderr, "\n"); goto done;
+    }
     if (cli.memory.mode == MU_MEMORY_SUMMARY || cli.memory.mode == MU_MEMORY_ADAPTIVE) {
         selection.instructions = mu_session_summary_instructions();
         summary_provider = mu_provider_open(&selection, &summary_adapter, &error);
@@ -166,6 +288,21 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         config.summary_input_bytes = SUMMARY_INPUT_CAP;
         config.json_workspace_bytes = SUMMARY_JSON_CAP;
     }
+    if (approval.scope.mcp) {
+#ifdef MU_WITH_STORE
+        mu_store_pending_t pending;
+        if (store && (mu_store_pending(store, &pending) || pending.run)) {
+            (void)review_notice(store); goto done;
+        }
+#endif
+        if (mu_cli_confirm_service(&approval, mu_mcp_command(approval.scope.mcp)) != MU_HOST_AUTH_ALLOW) {
+            (void)say(stderr, "MCP launch not confirmed. No inference sent.\n");
+            if (*cancel) result = 130;
+            goto done;
+        }
+        receipt.live = 1;
+        (void)snprintf(receipt.resources, sizeof(receipt.resources), "MCP startup pending\n");
+    }
 #ifdef MU_WITH_STORE
     if (cli.recall) {
         if (mu_store_open_checked(cli.recall, options->workspace, &context->workspace_id, 0, &store) ||
@@ -174,9 +311,7 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
             goto done;
         }
     } else if (cli.directory) {
-        if (mu_store_open_checked(cli.directory, options->workspace, &context->workspace_id, !cli.parent, &store) ||
-            (cli.parent && mu_cli_handoff(store, cli.parent, context)) ||
-            mu_store_start_classified(store, cli.parent, options->text, mu_local_is_reader, &journal, &run_id)) {
+        if (mu_store_start_classified(store, cli.parent, options->text, mu_local_is_reader, &journal, &run_id)) {
             (void)say(stderr, "Store or handoff refused. Check scope, private directory, lock, latest run and capacity. No inference sent.\n");
             goto done;
         }
@@ -185,13 +320,70 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         if (!say(stderr, line)) goto done;
     }
 #endif
+    if (approval.scope.mcp) {
+        char info[8192];
+        mu_changes_untracked(mu_task_changes(task));
+        error = mu_mcp_start(approval.scope.mcp, &config.host.cancel);
+        if (!error) error = mu_mcp_show(approval.scope.mcp, 0, info, sizeof(info));
+        if (!error && !say(stderr, info)) error = "Cannot display MCP discovery";
+        if (error) {
+            (void)say(stderr, error); (void)say(stderr, "\nMCP unavailable. No inference sent.\n");
+            if (mu_mcp_stop(approval.scope.mcp)) report_incomplete = 1;
+        }
+        if (mu_mcp_record(approval.scope.mcp, &receipt) || mu_jobs_record(mu_task_jobs(task), &receipt))
+            report_incomplete = 1;
+#ifdef MU_WITH_STORE
+        if (store && mu_store_checkpoint(store)) report_incomplete = 1;
+#endif
+        if (report_incomplete) (void)say(stderr, "Check MCP cleanup and task receipt.\n");
+        if (*cancel) result = 130;
+        if (report_incomplete || error) goto done;
+    }
+    previous_http = receipt.budget.http;
     rc = mu_task_run(task, &config, &adapter, summary_provider ? &summary_adapter : NULL, &session);
+    child_http = receipt.budget.http - previous_http;
+    if (approval.scope.delegate) {
+        const char *children = mu_agents_report(approval.scope.delegate);
+        if (children && (!say(stderr, "Child batch (unverified)\n") || !say(stderr,children) || !say(stderr,"\n")))
+            report_incomplete = 1;
+    }
+    if (mu_task_jobs(task) || approval.scope.mcp) {
+        if (mu_mcp_stop(approval.scope.mcp)) report_incomplete = 1;
+        if (mu_jobs_stop_all(mu_task_jobs(task))) report_incomplete = 1;
+        if (mu_mcp_record(approval.scope.mcp, &receipt)) report_incomplete = 1;
+        if (mu_jobs_record(mu_task_jobs(task), &receipt) || !say(stderr, receipt.resources)) report_incomplete = 1;
+    }
+    if (mu_task_changes(task) && !*cancel) {
+        mu_report_status_t status = {0};
+        char *local = malloc(MU_CONTEXT_ATTACHMENT_CAP);
+        if (cli.actual && mu_changes_check(mu_task_changes(task), cli.actual, cli.reference) != MU_CHECK_PASS)
+            report_incomplete = 1;
+        error = local ? mu_changes_report(mu_task_changes(task), NULL, cli.diff, local, MU_CONTEXT_ATTACHMENT_CAP, &status) :
+            "Cannot allocate change report";
+        if (status.incomplete) report_incomplete = 1;
+        if (error || !say(stderr, local)) {
+            (void)say(stderr, error ? error : "Cannot display report"); (void)say(stderr, "\n");
+            report_incomplete = 1;
+        }
+        free(local);
+    }
+    if (cli.directory || approval.scope.delegate) {
+        size_t calls = mu_provider_report(provider).attempts;
+        if (summary_provider) calls += mu_provider_report(summary_provider).attempts;
+        if (calls <= SIZE_MAX - receipt.budget.http) receipt.budget.http += calls;
+        else report_incomplete = 1;
+        (void)snprintf(line, sizeof(line), "task_granted=%zu charged=%zu reserved=%zu remaining=%zu known_http=%zu\n",
+            receipt.budget.granted, receipt.budget.charged, receipt.budget.held, mu_budget_left(receipt.budget), receipt.budget.http);
+        if (!say(stderr, line)) report_incomplete = 1;
+    }
 #ifdef MU_WITH_STORE
     if (cli.directory && (rc != MU_OK || mu_store_finish(store, &session))) {
         (void)snprintf(line, sizeof(line), "Journal finalization incomplete for run=%zu. Check mu memory inspect DIR before proceeding.\n", run_id);
         (void)say(stderr, line);
         if (session.error == MU_SESSION_OK) session.error = MU_SESSION_ARCHIVE;
     }
+    if (cli.directory && options->snapshots && receipt.gap &&
+        !say(stderr, "Snapshot coverage unavailable. The task receipt holds at most 1 MiB.\n")) report_incomplete = 1;
     if (cli.directory && (rc != MU_OK || !review_notice(store))) {
         (void)snprintf(line, sizeof(line),
             "Review diagnostic unavailable for run=%zu last_request=%zu. Pending state unknown. Check mu memory inspect DIR.\n",
@@ -205,7 +397,11 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     }
 #endif
     report = mu_provider_report(provider);
-    http_attempts = report.attempts;
+    http_attempts = report.attempts + child_http;
+    if (approval.scope.delegate) {
+        (void)snprintf(line, sizeof(line), "child_http_attempts=%zu\n",child_http);
+        if (!say(stderr,line)) goto done;
+    }
     if (summary_provider != NULL) {
         mu_provider_report_t auxiliary = mu_provider_report(summary_provider);
         (void)snprintf(line, sizeof(line), "summary_http_attempts=%zu summary_last_http_status=%ld summary_has_finish=%d summary_finish=%d summary_host_error=%d\n",
@@ -246,6 +442,15 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     (void)snprintf(line, sizeof(line), "host_kind=%d host_error=%d stage=%d has_finish=%d finish=%d\n",
                    (int)run->kind, (int)run->error, (int)run->stage, run->has_finish, run->has_finish ? (int)run->finish : -1);
     if (!say(stderr, line)) goto done;
+    if (options->plan && run->has_finish && run->finish == MU_COMPLETED) {
+        mu_plan_t plan = {.revision=1};
+        const char *problem = mu_plan_capture(&plan, &run->context);
+        if (problem) {
+            (void)say(stderr, "Read-only plan did not match the required format. No execution started.\n");
+            report_incomplete = 1;
+        } else (void)say(stderr, "plan=read_only execution=not_started\n");
+        mu_plan_clear(&plan);
+    }
     if (session.error != MU_SESSION_ARCHIVE && run->context.count) {
         const mu_record_t *last = &run->context.records[run->context.count - 1];
         if (last->kind == MU_RECORD_DECISION && !answer(last->data.decision.text)) goto done;
@@ -265,6 +470,9 @@ done:
     if (mu_task_close(task) != 0) {
         (void)say(stderr, "Task cleanup remains incomplete; resources and configuration retained until process exit.\n");
         provider = NULL; result = 1;
+    }
+    if (mu_agents_close(approval.scope.delegate)) {
+        (void)say(stderr, "Child cleanup incomplete. Resources retained until exit.\n"); result = 1;
     }
     if (summary_provider != NULL) mu_provider_close(summary_provider);
     mu_provider_close(provider);

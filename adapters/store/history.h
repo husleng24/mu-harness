@@ -2,6 +2,7 @@
 #define MU_HISTORY_H
 #include "mu_host.h"
 #include "mu_workspace_id.h"
+#include "shared/receipt.h"
 
 /** @file history.h
  * @brief Optional text history for a single workspace. Serialized access only.
@@ -85,10 +86,27 @@ const char *mu_history_get(mu_history_t *history, size_t session, mu_history_inf
  * reference is stale, expired, missing or no longer enabled. The writer
  * repeats its check inside the USER transaction regardless of this result. */
 const char *mu_history_check(mu_history_t *history, mu_history_ref_t ref);
+/** Load counters and optionally restore a selected task's snapshots. Checks
+ * workspace, revision and expiry under one lock. Never starts a writer.
+ * A missing legacy receipt has known=0. Discard output on failure. */
+const char *mu_history_receipt(mu_history_t *history, mu_history_ref_t ref, mu_receipt_t *out);
+/** After bind, before first USER, attach a task receipt. Optional only
+ * while there is no stored receipt. For an existing task load its state
+ * with mu_history_receipt at the bound revision before adding any grant.
+ * Remains borrowed until detached with NULL between turns, next bind, or close. */
+void mu_history_track(mu_history_t *history, mu_receipt_t *receipt);
+/** Commit an idle local check to the bound session and advance its revision.
+ * Requires a selected receipt and an idle, current, unexpired cursor. */
+const char *mu_history_save(mu_history_t *history);
 /** Find the most recent turn with a published tool observation in the
  * selected unexpired revision. Return zero in turn if there is none.
  * On failure leave turn unchanged. */
 const char *mu_history_last_observation(mu_history_t *history, mu_history_ref_t ref, size_t *turn);
+/** Emit only earlier published steering text in source order, excluding
+ * the given turn. Same lifetime and sink error contract as mu_history_read.
+ * Does not expand omitted tool bodies, rules or previous attachments. */
+const char *mu_history_steering(mu_history_t *history, mu_history_ref_t ref, size_t before,
+    int (*emit)(void *, const char *), void *context);
 /** Resolve an inclusive range of one-based durable turns to a contiguous
  * published selection. Fails on expiry, revision mismatch or missing USER.
  * Outputs are valid only on success. */
@@ -136,7 +154,7 @@ mu_history_info_t mu_history_position(const mu_history_t *history);
  * session zero means none. Metadata remains available after content expiry. */
 typedef struct {
     mu_history_ref_t ref; /**< Originating session and current revision. */
-    size_t turn, request; /**< Original durable turn and local action request. */
+    size_t turn, request; /**< Durable turn and local request. Zero request identifies unconfirmed jobs. */
     size_t proposal; /**< Zero-based index of the corresponding published proposal. */
     int observed, published; /**< An observed error may still have effects. */
 } mu_history_pending_t;
@@ -148,6 +166,14 @@ const char *mu_history_pending(mu_history_t *history, mu_history_pending_t *out)
  * effects. Hold the same exclusive collection lock through command cleanup.
  * A successful call must be paired with mu_history_shell_end or close. */
 const char *mu_history_shell_begin(mu_history_t *history);
+/** Save a pending operator effect under the current shell lease. Requires
+ * a live saved task. On error do not dispatch. After settlement release
+ * the lease and save the observed state before accepting further work. */
+const char *mu_history_reserve_local(mu_history_t *history);
+/** While holding the shell lease, durably reserve one potential background
+ * launch against the bound revision. Call only with a live saved task.
+ * After launch, replace the reservation with observed job state and save. */
+const char *mu_history_reserve_job(mu_history_t *history);
 /** Release an acquired shell lock. A failure requires inspecting storage. */
 const char *mu_history_shell_end(mu_history_t *history);
 /** Look up the exact revision for an explicit deletion preview, including

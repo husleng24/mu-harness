@@ -163,6 +163,15 @@ typedef struct {
      * Sender and adapter agree on format and size before submission. Empty
      * means absent. Invalid outside mu_host_session_run. */
     mu_bytes_t user_attachment;
+    /** Optional synchronous application allowance shared by independent Runs.
+     * Called at most once per model request, after local capacity checks and
+     * before ATTEMPT or prepare. Nonzero admits one dispatch. Zero stops
+     * with MU_HOST_BUDGET, without a model attempt or a fabricated decision.
+     * The owner accounts for any reservation, including cancellation, and
+     * serializes updates. No external work, Host reentry or changes to other
+     * descriptors. NULL preserves normal dispatch. Zero-init and recompile. */
+    int (*reserve_model)(void *context);
+    void *budget_context; /**< Caller state, borrowed for this Run only. */
 } mu_host_config_t;
 
 /** Separate, nonoverlapping caller-owned storage, valid until all result views
@@ -196,7 +205,8 @@ typedef enum {
     MU_HOST_ABORTED,         /**< Caller abandoned a live Host without cancelling the kernel. */
     MU_HOST_JOURNAL,         /**< Durable write failed; external effects may be unknown. */
     MU_HOST_OBSERVER,        /**< Observer rejected delivery after records were committed. */
-    MU_HOST_AUTHORIZATION    /**< Authorization callback failed or returned an invalid outcome. */
+    MU_HOST_AUTHORIZATION,   /**< Authorization callback failed or returned an invalid outcome. */
+    MU_HOST_BUDGET           /**< Application declined the next model dispatch. */
 } mu_host_error_t;
 
 /** Location of the first host failure, not a second kernel state machine. */
@@ -271,6 +281,11 @@ mu_result_t mu_host_session_init(mu_host_session_t *session, const mu_model_adap
  * binding the owner. No I/O until a Run. The application records its terminal
  * diagnostic after cleanup. This does not enable single-task journals,
  * prefix reclamation, or mutation of a frozen instance.
+ * @param[in,out] session Stationary zero-initialized owner.
+ * @param[in] model Copied descriptor with borrowed configuration.
+ * @param[in] storage Copied descriptor with exclusive caller-owned storage.
+ * @param[in] journal Copied writer whose context stays live until successful close.
+ * @return MU_OK on success. Invalid arguments or a live owner leave the session unchanged.
  */
 mu_result_t mu_host_session_init_logged(mu_host_session_t *session, const mu_model_adapter_t *model,
     const mu_host_storage_t *storage, const mu_turn_journal_t *journal);

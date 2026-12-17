@@ -118,6 +118,8 @@ static size_t summarize(const mu_session_config_t *c, const mu_model_adapter_t *
         model->max_actions + 2 > (size_t)-1 / sizeof(mu_record_t)) goto done;
     host.kernel.max_steps = 1; /* One auxiliary decision; not a configurable retry count. */
     host.cancel = c->host.cancel;
+    host.reserve_model = c->host.reserve_model;
+    host.budget_context = c->host.budget_context;
     storage.record_capacity = model->max_actions + 2;
     storage.byte_capacity = task.size + model->max_bytes;
     if (mu_storage_size(&host.kernel, &storage.kernel_size) != MU_OK) goto done;
@@ -139,6 +141,10 @@ static size_t summarize(const mu_session_config_t *c, const mu_model_adapter_t *
     result->summary_has_finish = outcome.has_finish;
     result->summary_finish = outcome.finish;
     result->summary_error = outcome.error;
+    if (outcome.error == MU_HOST_BUDGET) {
+        --result->summary_dispatches;
+        result->error = MU_SESSION_BUDGET;
+    }
     result->unclosed_summary = outcome.unclosed_model;
     if (cancelled(c) || outcome.error != MU_HOST_NO_ERROR || !outcome.has_finish ||
         outcome.finish != MU_COMPLETED || !outcome.context.count) goto done;
@@ -268,7 +274,14 @@ mu_result_t mu_session_run(const mu_session_config_t *c,
             mu_json_writer_close(&snapshot.writer);
         }
         if (rc != MU_OK) { out.error = MU_SESSION_POLICY; goto stop; }
-        if (event.kind == MU_HOST_STOPPED) { out.main = event.data.result; out.has_main = 1; break; }
+        if (event.kind == MU_HOST_STOPPED) {
+            out.main = event.data.result;
+            if (out.main.error == MU_HOST_BUDGET) {
+                --out.main_dispatches;
+                out.error = MU_SESSION_BUDGET;
+            }
+            out.has_main = 1; break;
+        }
         if (cancelled(c)) continue;
         if (c->policy.plan(c->policy.configuration, &event.data.model.context, event.data.model.first_record, &plan) != MU_OK ||
             (plan.mode != MU_MEMORY_KEEP && plan.mode != MU_MEMORY_WINDOW &&

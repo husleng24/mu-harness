@@ -2,6 +2,7 @@
 #define MU_LOCAL_TOOLS_H
 #include "mu_adapter.h"
 #include "mu_workspace_id.h"
+#include "shared/receipt.h"
 
 /** @file local_tools.h
  * @brief Linux and macOS file and foreground-process tools using the common Host contract.
@@ -19,10 +20,18 @@ typedef struct {
 
 /** Classify local requests without parsing arguments or granting permission. */
 typedef enum {
+    MU_LOCAL_MCP = -2, /**< One frozen external tool. Always requires authorization. */
     MU_LOCAL_UNAVAILABLE = -1, /**< Unknown or disabled in the supplied scope. */
     MU_LOCAL_READ, MU_LOCAL_WRITE, MU_LOCAL_EDIT, MU_LOCAL_PROCESS, MU_LOCAL_FIND, MU_LOCAL_SEARCH,
-    MU_LOCAL_EVIDENCE, MU_LOCAL_COUNT
+    MU_LOCAL_EVIDENCE, MU_LOCAL_START, MU_LOCAL_LOG, MU_LOCAL_INPUT, MU_LOCAL_STOP, MU_LOCAL_SKILL, MU_LOCAL_DELEGATE, MU_LOCAL_COUNT
 } mu_local_operation_t;
+
+/** Report a known built-in name, or the syntax of a namespaced MCP name,
+ * without implying registration or authority.
+ * @param[in] name Borrowed action name from a public record.
+ * @return Operation for presentation only, or MU_LOCAL_UNAVAILABLE.
+ */
+mu_local_operation_t mu_local_observed(mu_bytes_t name);
 
 /** Task-local access to an already authorized observation, never a path or
  * executable. The descriptor must remain stable through tool close. */
@@ -37,12 +46,35 @@ typedef struct {
                         size_t revision, size_t record, mu_bytes_t *output);
 } mu_local_evidence_t;
 
+typedef struct mu_changes mu_changes_t; /**< Optional caller-owned local task report. */
+#define MU_MCP_TOOLS 8u /**< Maximum advertised tools from a single service. */
+typedef struct mu_mcp mu_mcp_t; /**< Local service, never launched implicitly. */
+typedef struct mu_skills mu_skills_t; /**< Authorized per-Run skill catalog. */
+typedef struct mu_jobs mu_jobs_t; /**< Explicit task-owned process/log service. */
+/** Borrowed application queue for one synchronous batch at a time.
+ * All callbacks run on the submitting thread. A scheduler on independent
+ * threads owns the children; no callback may enter another Host. */
+typedef struct {
+    void *owner; /**< Stable, through tool close. */
+    int (*validate)(void *, mu_bytes_t); /**< Copy validated arguments only, zero for valid. */
+    const char *(*check)(void *); /**< Read-only application precondition, static rejection or NULL. */
+    /** Copy request identity, wait for settlement, return an observation
+     * with the same ownership and error semantics as tool execute. */
+    int (*submit)(void *, const mu_request_t *, const mu_cancel_t *, mu_tool_output_t *);
+} mu_delegation_t;
 /** Optional workspace operations, all off when zero-initialized. */
 typedef struct {
     int write; /**< Permit requesting individual file changes. */
     int exec; /**< Permit requesting individual commands. */
     int search; /**< Consent to discover paths, scan file contents and send matches. */
     const mu_local_evidence_t *evidence; /**< Optional same-task read_evidence source. Zero-init and recompile. */
+    mu_changes_t *changes; /**< Borrow through close. Local receipts grant no additional permission. */
+    int project_skills; /**< Enable project .agents/skills metadata and on-demand content. */
+    const char *skills_dir; /**< Optional user-authorized absolute skill directory. */
+    mu_delegation_t *delegate; /**< Optional application-owned parent queue. */
+    mu_mcp_t *mcp; /**< Borrow from discovery through tool close. Requires exec permission. */
+    mu_jobs_t *jobs; /**< Borrow through close. Exposed only with exec consent. */
+    mu_receipt_t *receipt; /**< Optional caller-owned task counters, never credentials. */
 } mu_local_scope_t;
 
 /** @param[in] name Exact tool name borrowed for this call.
@@ -64,8 +96,11 @@ int mu_local_is_reader(mu_bytes_t name);
 typedef struct {
     mu_local_tools_config_t config; /**< Initialize before selection. */
     const mu_workspace_id_t *expected; /**< Optional identity to require at open, borrowed through close. */
+    mu_skills_t *catalog; /**< Required for enabled skill tools. Borrow through successful close. */
+    int directory_rules; /**< With read consent, attach new AGENTS.md versions and guard writes and process cwd. */
+    const char *root_rules; /**< If enabled, root text already sent or NULL for absent. Borrow through close. */
     mu_local_scope_t private_registered; /**< Written by mu_local_select only. */
-    mu_tool_spec_t private_specs[MU_LOCAL_COUNT]; /**< Written by mu_local_select only. */
+    mu_tool_spec_t private_specs[MU_LOCAL_COUNT + MU_MCP_TOOLS]; /**< Written by mu_local_select only. */
 } mu_local_selection_t;
 
 /** Select the task's declarations after obtaining workspace read consent.

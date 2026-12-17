@@ -70,9 +70,13 @@ static mu_posix_result_t usage(void)
 #ifdef MU_WITH_RUN
                "  mu run [--provider NAME] --model ID --workspace /directory --allow-read\n"
                MU_RUN_OPTIONS
+               "  mu tree DIR --workspace /directory --allow-read --allow-exec [--allow-write (apply ID PATH | remove ID)]\n"
+#ifdef MU_WITH_STORE
+               "  mu report DIR --workspace /directory --allow-read [PATH]\n"
+#endif
                "Effort if compiled: Codex (listed models) low|medium|high|xhigh|max (not max on gpt-5.5); DeepSeek none|low|high|max.\n"
                "Write/exec flags enable per-action terminal confirmation, never automatic approval. Noninteractive actions are denied.\n"
-               "--allow-read includes loading/sending workspace-root AGENTS.md at task start (up to 16384 bytes); no parent/nested discovery.\n"
+               "--allow-read includes loading/sending workspace-root AGENTS.md at task start and directory AGENTS.md on read_file (16384 bytes total per read).\n"
                "--allow-search permits listing paths, scanning file contents and sending matches. Requires --allow-read.\n"
                "--activity lists operation IDs, observed change paths and command exits on stderr after the task.\n"
                "Omitted --provider selects codex; unavailable providers fail without fallback.\n"
@@ -86,9 +90,12 @@ static mu_posix_result_t usage(void)
 #endif
                "API keys if compiled: MU_KIMI_API_KEY, MU_GLM_API_KEY, MU_DEEPSEEK_API_KEY, MU_DOUBAO_API_KEY, MU_GEMINI_API_KEY.\n"
 #endif
+               "";
+    static const char local[] =
 #ifdef MU_WITH_STORE
                "  mu memory inspect|export DIR\n  mu memory artifact DIR RUN RECORD\n"
-               "  mu memory review DIR RUN REQUEST --reconciled\n  mu memory delete DIR LATEST_RUN --confirm\n"
+               "  mu memory review DIR RUN REQUEST --reconciled\n  mu memory resources DIR LATEST_RUN --reconciled\n"
+               "  mu memory delete DIR LATEST_RUN --confirm\n"
                "  mu memory enable|keys DIR WORKSPACE\n  mu memory find DIR WORKSPACE VERSION TEXT\n"
                "  mu memory remember DIR WORKSPACE KEY VERSION EXPECTED UNTIL (-- TEXT | --observation RUN RECORD)\n"
                "  mu memory forget DIR WORKSPACE KEY EXPECTED --confirm\n"
@@ -105,16 +112,17 @@ static mu_posix_result_t usage(void)
 #ifdef MU_WITH_TUI
                "  mu [tui] [--demo] [-C DIRECTORY | --workspace DIRECTORY] [--provider NAME] [--model ID]\n"
 #ifdef MU_WITH_STORE
-               "           [-c | --continue | --resume [ID]]\n"
+               "           [-c | --continue | --resume [ID]] [--save-snapshots]\n"
 #endif
-               "           [--allow-read] [--allow-search] [--allow-write] [--allow-exec] [--command-timeout-ms N]\n"
+               "           [--allow-read] [--allow-search] [--allow-write] [--allow-exec [--jobs] [--mcp JSON]] [--agents [--parallel 2] [--worktrees DIR [--include PATH]]] [--command-timeout-ms N]\n"
+               "           [--skills] [--skills-dir /personal/directory]\n"
                "           [--requests N] [--steps N] [--max-tokens N] [--reasoning-effort LEVEL] [-- DRAFT]\n"
                "With a foreground TTY, mu opens the workbench in the current directory. Non-TTY never implies model execution.\n"
 #ifdef MU_WITH_STORE
                "Use /sessions to opt in. -c previews the latest session locally. --resume selects one.\n"
 #endif
                "Use /model, /thinking, /permissions, /login, /status and /settings save for setup. No task is submitted on startup.\n"
-               "TUI defaults: read/send on for submitted tasks (including root AGENTS.md); writes and commands ask every time.\n"
+               "TUI defaults: read/send on for submitted tasks (including root and nested AGENTS.md); writes and commands ask every time.\n"
                "Use /permissions to review access, /permissions none to disable it.\n"
                "User defaults: $MU_CONFIG_DIR/settings.json, otherwise $HOME/.mu/settings.json. No project settings or saved grants.\n"
                "Completed runs accept follow-ups; /new clears session. --demo is offline and must be the first TUI option.\n"
@@ -123,15 +131,20 @@ static mu_posix_result_t usage(void)
 #endif
 #ifndef MU_WITH_RUN
                "Compiled model providers: none\n";
-    return say(stderr, guide);
+    char text[sizeof(guide) + sizeof(local)];
+    memcpy(text, guide, sizeof(guide)-1);
+    memcpy(text + sizeof(guide)-1, local, sizeof(local));
+    return say(stderr, text);
 #else
                "Compiled model providers:";
     /* Use the same registry as the picker. Bound the whole diagnostic by
      * one write deadline, regardless of how many providers are enabled. */
-    char text[sizeof(guide) + 128u];
+    char text[sizeof(guide) + sizeof(local) + 128u];
     size_t count, i, used = sizeof(guide) - 1;
     const mu_provider_choice_t *providers = mu_provider_choices(&count);
     memcpy(text, guide, used);
+    memcpy(text + used, local, sizeof(local)-1);
+    used += sizeof(local)-1;
     for (i = 0; i < count; ++i) {
         int n = snprintf(text + used, sizeof(text) - used, " %s", providers[i].name);
         if (n < 0 || (size_t)n >= sizeof(text) - used) return MU_POSIX_IO;
@@ -364,6 +377,14 @@ int main(int argc, char **argv)
         return usage() == MU_POSIX_OK ? 0 : 1;
 #endif
 #ifdef MU_WITH_STORE
+#ifdef MU_WITH_RUN
+    if (argc > 1 && !strcmp(argv[1], "report")) {
+        result = mu_report_command(argc - 2, argv + 2);
+        if (result == 2) (void)usage();
+        if (result == 1) (void)say(stderr, "Cannot inspect task. Check the journal, workspace and selection.\n");
+        return result;
+    }
+#endif
     if (argc > 1 && strcmp(argv[1], "memory") == 0) {
         result = mu_memory_command(argc - 2, argv + 2, &stop_requested);
         if (result == 2) (void)usage();
@@ -380,7 +401,10 @@ int main(int argc, char **argv)
     else
 #endif
 #ifdef MU_WITH_RUN
-    if (argc > 1 && strcmp(argv[1], "run") == 0)
+    if (argc > 1 && !strcmp(argv[1],"tree")) {
+        result = mu_tree_command(argc-2,argv+2,&stop_requested);
+        if (result == 2) (void)usage();
+    } else if (argc > 1 && strcmp(argv[1], "run") == 0)
         result = mu_run_command(argc - 2, argv + 2, &stop_requested);
     else
 #endif

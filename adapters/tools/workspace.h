@@ -19,6 +19,11 @@ typedef struct {
  * checks and scan budget. No file contents, hidden paths, links or special
  * files are read. If supplied, expected must match the opened root directory.
  * All other arguments are non-NULL, disjoint and borrowed for this call.
+ * @param[in] workspace Authorized absolute root.
+ * @param[in] expected Optional required root identity.
+ * @param[in] prefix Relative directory and final name prefix.
+ * @param[in] cancel Cooperative cancellation descriptor.
+ * @param[out] paths Owns the returned entries until reuse.
  * @return NULL on success (check partial), otherwise a static diagnostic
  * with zero entries. Cancellation discards all matches.
  */
@@ -64,7 +69,18 @@ mu_workspace_result_t mu_workspace_read_text(const char *workspace, const mu_wor
     mu_workspace_id_t *opened, const char **error);
 /** Same boundary, cancellation and buffer contract as mu_workspace_read_text
  * but accepts arbitrary bytes. The additional terminator is not part of size.
- * Use the explicit byte count, never strlen, on the returned snapshot. */
+ * Use the explicit byte count, never strlen, on the returned snapshot.
+ * @param[in] workspace Authorized absolute root.
+ * @param[in] expected Optional required root identity.
+ * @param[in] path Relative file to read.
+ * @param[in] cancel Cooperative cancellation descriptor.
+ * @param[out] buffer Borrowed storage for the complete snapshot and final NUL.
+ * @param[in] capacity Available bytes including the extra terminator.
+ * @param[out] size Snapshot bytes on success, zero otherwise.
+ * @param[out] opened Optional root identity on OK or MISSING.
+ * @param[out] error Static diagnostic on error, NULL on OK or MISSING.
+ * @return Explicit read or cleanup outcome. No retained descriptor.
+ */
 mu_workspace_result_t mu_workspace_read_bytes(const char *workspace, const mu_workspace_id_t *expected,
     const char *path, const mu_cancel_t *cancel, char *buffer, size_t capacity, size_t *size,
     mu_workspace_id_t *opened, const char **error);

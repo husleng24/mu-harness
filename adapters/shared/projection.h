@@ -13,9 +13,13 @@
 
 /** Position of a private native history in the selected public context. */
 typedef struct {
-    size_t generation, index; /**< Generation and first unconsumed public record. */
-    size_t run_id, model_id, calls; /**< Correlation of the last decision's public calls. */
+    size_t generation; /**< Public context generation used by this history. */
+    size_t index; /**< First unconsumed public record. */
+    size_t run_id; /**< Run that produced the last decision. */
+    size_t model_id; /**< Request within that Run. */
+    size_t calls; /**< Number of public actions awaiting observations. */
 } mu_projection_cursor_t;
+/** Private image linked to a native message until discard or instance close. */
 typedef struct {
     size_t message; /**< Position in the append-only native array, independent of request IDs. */
     size_t size; /**< Base64 bytes, excluding JSON quotes and Data URL prefix. */
@@ -55,26 +59,38 @@ int mu_projection_begin(mu_json_writer_t *writer, const mu_projection_t *project
                         const mu_model_input_t *input, size_t request_id, const char *history, size_t limit,
                         mu_projection_delta_t *delta);
 /** Encode one validated observation as a status/output object in the writer pool.
+ * @param[in,out] writer Open bounded writer for the result.
+ * @param[in] record Validated observation belonging to this call batch.
  * @return Writer-owned object or NULL on failure. No native ID is invented.
  */
 yyjson_mut_val *mu_projection_result(mu_json_writer_t *writer, const mu_record_t *record);
 /** Same as mu_projection_result, serialized for native text result fields.
+ * @param[in,out] writer Open bounded writer for the serialized value.
+ * @param[in] record Validated observation belonging to this call batch.
  * @return Writer-owned string or NULL on failure.
  */
 const char *mu_projection_result_text(mu_json_writer_t *writer, const mu_record_t *record);
 /** Stage the cursor for a successfully serialized native candidate. Input and
  * output are borrowed only for the call; no allocation or publication occurs.
+ * @param[in,out] projection Exclusive owner of the candidate cursor.
+ * @param[in] input Same nonempty public context used for preparation.
+ * @param[in] output Decision corresponding to the serialized candidate.
  * @return Nonzero on success, zero on record count overflow.
  */
 int mu_projection_stage(mu_projection_t *projection, const mu_model_input_t *input, const mu_model_output_t *output);
 /** Publish the staged buffer and cursor without I/O or allocation.
+ * @param[in,out] projection Instance completing its pending preparation.
  * @return Nonzero if the protocol must also publish its prepared native IDs;
  * zero for a normalized failure without a candidate.
  */
 int mu_projection_commit(mu_projection_t *projection);
-/** Drop only a pending candidate. Safe after partial preparation. */
+/** Drop only a pending candidate. Safe after partial preparation.
+ * @param[in,out] projection Exclusive owner. Releases any staged image.
+ */
 void mu_projection_discard(mu_projection_t *projection);
-/** Release all committed and pending private images before freeing the instance. */
+/** Release all committed and pending private images before freeing the instance.
+ * @param[in,out] projection Exclusive owner, reset to zero on return.
+ */
 void mu_projection_close(mu_projection_t *projection);
 
 /** @brief Encode derived memory and public records as untrusted historical data.
