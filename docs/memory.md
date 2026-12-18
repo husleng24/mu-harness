@@ -293,7 +293,7 @@ Window 不需要读回旧组。Summary、Adaptive 和 Decision 在重建时用 j
 
 有的检查在没有问题时静默退出，有的即使打印警告也退出 0。观察进入历史事件后，原有的退出与截断标志无法区分这两种情况。
 
-成功的 `find_paths` 和 `search_text` 保留 `complete`、实际返回的 `matches` 条数和首个缺口原因（如有）。只把完整且为零的结果作为当次扫描范围内未命中的证据。路径和片段仍可按原引用回查。
+成功的 `find_paths` 和 `search_text` 保留 `complete`、实际返回的 `matches` 条数和首个缺口原因（如有）。若曾停在依赖目录入口，还会标明 `excludes=node_modules`。只把完整且为零的结果作为当次扫描范围内未命中的证据。路径、片段和未进入的依赖目录数仍可按原引用回查。
 
 对已成功执行的 `run_process`，本地适配器核对已经启动、退出码为 0、无错误、未超时或取消、两路输出都完整且未截断。只有 `stdout` 和 `stderr` 都是空字符串时，事件才显示 `child_exit=0 streams_complete=yes stdout=empty stderr=empty`。这个表示占 59 字节，保留原命令、记录号和回查能力。它只说明这一次命令的结果。
 

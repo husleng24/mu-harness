@@ -47,8 +47,15 @@ def probe():
             raise ValueError("unexpected scan")
         data = json.loads(obs["output"])
         gap = data["first_gap"] or {}
+        paths = [m["path"] for m in data["matches"]]
+        if scope != "packages" and paths != ["zz-mu-784a8110/probe-784a8110.ts"]:
+            raise ValueError("missing marker")
+        if scope in ("root", "paths") and data["node_modules_pruned"] < 1:
+            raise ValueError("dependency traversal not reported")
+        if scope == "packages" and (not data["scanned"] or paths):
+            raise ValueError("explicit dependency root was not searched")
         print(json.dumps(dict(scope=scope, hits=len(data["matches"]), complete=data["complete"],
-                              scanned=data["scanned"], gap=gap.get("reason"),
+                              scanned=data["scanned"], gap=gap.get("reason"), pruned=data["node_modules_pruned"],
                               dependency="node_modules" in gap.get("path", "").split("/"))))
 
 

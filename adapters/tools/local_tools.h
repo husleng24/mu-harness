@@ -123,7 +123,11 @@ typedef struct {
  * It recursively searches for a case-sensitive single-line literal (1..256 UTF-8
  * bytes) in files matching the basename pattern (1..256 bytes, no slash, *
  * matches all). Only matching files consume the content budget. Directory and
- * entry limits always apply. Completeness refers to this scope only.
+ * entry limits always apply. Both recursive tools stop at directories
+ * named node_modules. find_paths can match the directory itself. The
+ * node_modules_pruned count reports these boundaries. Set directory to the
+ * desired dependency subtree to search it.
+ * Completeness refers to this scope only.
  * Matches include a one-based line, short snippet, absolute match_offset
  * and a UTF-8 safe offset/length range for read_file. Nearby hits can share
  * a range spanning multiple lines. Search checks at most

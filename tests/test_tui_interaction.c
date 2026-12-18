@@ -279,6 +279,11 @@ static void presentation(void)
         "\"preview_offset\":5000,\"preview_truncated\":true,\"before_preview\":\"old\",\"after_preview\":\"new\\n\"}}");
     present(out, 8192, &r, MU_TUI_TOOLS_FULL);
     CHECK(!wcsstr(out, L"Preview diff") && wcsstr(out, L"\"preview_offset\":5000"));
+    r.data.observation.output = bytes("{\"matches\":[{\"path\":\"a\",\"type\":\"file\"}],\"complete\":true,"
+        "\"scanned\":14,\"excluded\":1,\"node_modules_pruned\":2,\"skipped\":0,\"entry_limit\":false,"
+        "\"depth_limit\":false,\"byte_limit\":false,\"truncated\":false,\"first_gap\":null}");
+    present(out, 8192, &r, MU_TUI_TOOLS_COMPACT);
+    CHECK(wcsstr(out, L"Matches 1   complete") && wcsstr(out, L"\"node_modules_pruned\":2"));
     r.data.observation.output = bytes(mutation);
     present(out, 8192, &r, MU_TUI_TOOLS_COMPACT);
     CHECK(wcsstr(out, L"\"applied\":null") && wcsstr(out, L"\"durability_confirmed\":false"));

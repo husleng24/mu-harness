@@ -30,7 +30,7 @@ typedef struct {
     const mu_cancel_t *cancel;
     char *output;
     mu_workspace_paths_t *paths;
-    size_t used, matches, scanned, skipped, excluded, names;
+    size_t used, matches, scanned, skipped, excluded, pruned, names;
     int entry_limit, depth_limit, truncated;
     char *content;
     size_t charged;
@@ -360,6 +360,9 @@ static const char *walk(scan_t *s, int fd, const struct stat *expected, unsigned
         }
         if (directory && s->query.recursive && !s->entry_limit && !s->truncated) {
             int child;
+            /* List the boundary itself. Traversing installed dependencies
+             * requires choosing that subtree as the scan root. */
+            if (!strcmp(name, "node_modules")) { ++s->pruned; continue; }
             if (depth == DEPTH_LIMIT) { s->depth_limit = 1; gap(s, "depth_limit"); continue; }
             child = openat(fd, name, O_DIRECTORY | O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
             if (child < 0) {
@@ -381,9 +384,9 @@ done:
 static int finish(scan_t *s)
 {
     int n = snprintf(s->output + s->used, TRAILER,
-        "],\"complete\":%s,\"scanned\":%zu,\"excluded\":%zu,\"skipped\":%zu,"
+        "],\"complete\":%s,\"scanned\":%zu,\"excluded\":%zu,\"skipped\":%zu,\"node_modules_pruned\":%zu,"
         "\"entry_limit\":%s,\"depth_limit\":%s,\"byte_limit\":%s,\"truncated\":%s,\"first_gap\":",
-        s->gap_reason ? "false" : "true", s->scanned, s->excluded, s->skipped,
+        s->gap_reason ? "false" : "true", s->scanned, s->excluded, s->skipped, s->pruned,
         s->entry_limit ? "true" : "false", s->depth_limit ? "true" : "false",
         s->byte_limit ? "true" : "false", s->truncated ? "true" : "false");
     if (n < 0 || (size_t)n >= TRAILER - 5) return 0;

@@ -218,14 +218,16 @@ static mu_result_t describe(void *context, const mu_action_t *a, const mu_record
     else if (scan) {
         yyjson_val *matches = yyjson_obj_get(root, "matches"), *complete = yyjson_obj_get(root, "complete");
         yyjson_val *gap = yyjson_obj_get(root, "first_gap");
+        yyjson_val *pruned = yyjson_obj_get(root, "node_modules_pruned");
         const char *reason = mu_json_string(yyjson_obj_get(gap, "reason"));
         /* A partial scan can have useful hits. Missing results never mean zero. */
-        if (!yyjson_is_arr(matches) || !yyjson_is_bool(complete) ||
+        if (!yyjson_is_arr(matches) || !yyjson_is_bool(complete) || (pruned && !yyjson_is_uint(pruned)) ||
             (yyjson_is_true(complete) ? !yyjson_is_null(gap) : !reason || !*reason)) {
             rc = MU_INVALID_ARGUMENT; goto done;
         }
-        n = snprintf(s->detail, sizeof(s->detail), "complete=%s matches=%zu%s%s", flag(complete),
-            yyjson_arr_size(matches), reason ? " first_gap=" : "", reason ? reason : "");
+        n = snprintf(s->detail, sizeof(s->detail), "complete=%s matches=%zu%s%s%s", flag(complete),
+            yyjson_arr_size(matches), reason ? " first_gap=" : "", reason ? reason : "",
+            yyjson_get_uint(pruned) ? " excludes=node_modules" : "");
     } else n = snprintf(s->detail, sizeof(s->detail), "complete=%s", flag(yyjson_obj_get(root, "complete")));
     if (n < 0 || (size_t)n >= sizeof(s->detail)) rc = MU_STORAGE_TOO_SMALL;
     else if (n) f->value = bytes(s->detail);

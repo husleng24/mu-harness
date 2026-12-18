@@ -318,6 +318,11 @@ int main(void)
         "complete=no matches=2 first_gap=entry_limit");
     check_scan("search_text", query, "{\"complete\":true,\"first_gap\":null}", NULL);
     check_scan("search_text", query, "{\"complete\":false,\"matches\":[],\"first_gap\":null}", NULL);
+    check_scan("search_text", query,
+        "{\"complete\":true,\"matches\":[],\"node_modules_pruned\":2,\"first_gap\":null}",
+        "complete=yes matches=0 excludes=node_modules");
+    check_scan("search_text", query,
+        "{\"complete\":true,\"matches\":[],\"node_modules_pruned\":\"2\",\"first_gap\":null}", NULL);
     check_process(empty, empty, 0, MU_ACTION_OK, "child_exit=0 streams_complete=yes stdout=empty stderr=empty");
     /* The absence of text is a fact only when both fields are empty strings. */
     check_process("null", empty, 0, MU_ACTION_OK, complete);

@@ -277,9 +277,11 @@ static int summary(display_t *d, yyjson_val *root)
     size_t count = yyjson_obj_size(root);
     yyjson_val *content = yyjson_obj_get(root, "content"), *change = yyjson_obj_get(root, "change");
     yyjson_val *matches = yyjson_obj_get(root, "matches"), *gap = yyjson_obj_get(root, "first_gap");
+    yyjson_val *pruned = yyjson_obj_get(root, "node_modules_pruned");
     yyjson_val *next = yyjson_obj_get(root, "next_offset"), *more = yyjson_obj_get(root, "more");
     yyjson_val *offset = yyjson_obj_get(root, "offset"), *bytes = yyjson_obj_get(root, "bytes");
-    if (count == 10 && known_matches(matches) && yyjson_is_bool(yyjson_obj_get(root, "complete")) &&
+    if (count == (pruned ? 11u : 10u) && (!pruned || yyjson_is_uint(pruned)) &&
+        known_matches(matches) && yyjson_is_bool(yyjson_obj_get(root, "complete")) &&
         yyjson_is_uint(yyjson_obj_get(root, "scanned")) && yyjson_is_uint(yyjson_obj_get(root, "skipped")) &&
         yyjson_is_uint(yyjson_obj_get(root, "excluded")) && yyjson_is_bool(yyjson_obj_get(root, "entry_limit")) &&
         yyjson_is_bool(yyjson_obj_get(root, "depth_limit")) && yyjson_is_bool(yyjson_obj_get(root, "byte_limit")) &&

@@ -268,6 +268,38 @@ static yyjson_val *search(const char *args)
     return invoke("search_text", args, NULL, MU_ACTION_OK);
 }
 
+static void dependency_roots(void)
+{
+    const char *text = "{\"directory\":\".\",\"query\":\"sample\",\"file_pattern\":\"*.ts\"}";
+    int watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    char events[512];
+    yyjson_val *r;
+    CHECK(!mkdir("lib", 0700) && !mkdir("lib/node_modules", 0700) && !mkdir("node_modules", 0700));
+    CHECK(!mkdir("node_modules-old", 0700));
+    put("node_modules/package.ts", "sample"); put("lib/node_modules/nested.ts", "sample");
+    put("node_modules-old/own.ts", "sample");
+    CHECK(watch >= 0 && inotify_add_watch(watch, "node_modules", IN_OPEN | IN_ACCESS) >= 0);
+    CHECK(inotify_add_watch(watch, "lib/node_modules", IN_OPEN | IN_ACCESS) >= 0);
+    r = search(text);
+    CHECK(yyjson_is_true(yyjson_obj_get(r, "complete")) && yyjson_arr_size(yyjson_obj_get(r, "matches")) == 1);
+    CHECK(!strcmp(field(r, 0, "path"), "node_modules-old/own.ts"));
+    CHECK(yyjson_get_uint(yyjson_obj_get(r, "node_modules_pruned")) == 2);
+    CHECK(yyjson_get_uint(yyjson_obj_get(r, "scanned")) == 5);
+    r = find("{\"directory\":\".\",\"pattern\":\"**/node_modules\"}");
+    CHECK(yyjson_is_true(yyjson_obj_get(r, "complete")) && yyjson_arr_size(yyjson_obj_get(r, "matches")) == 2);
+    CHECK(yyjson_get_uint(yyjson_obj_get(r, "node_modules_pruned")) == 2);
+    CHECK(read(watch, events, sizeof(events)) < 0 && errno == EAGAIN && !close(watch));
+    r = find("{\"directory\":\"node_modules\",\"pattern\":\"**/*.ts\"}");
+    CHECK(!strcmp(field(r, 0, "path"), "node_modules/package.ts"));
+    r = search("{\"directory\":\"lib/node_modules\",\"query\":\"sample\",\"file_pattern\":\"*.ts\"}");
+    CHECK(!strcmp(field(r, 0, "path"), "lib/node_modules/nested.ts"));
+    CHECK(!unlink("node_modules/package.ts") && !unlink("lib/node_modules/nested.ts") && !unlink("node_modules-old/own.ts"));
+    CHECK(!rmdir("lib/node_modules") && !rmdir("lib") && !rmdir("node_modules-old") && !rmdir("node_modules"));
+    put("node_modules", "sample");
+    r = search("{\"directory\":\".\",\"query\":\"sample\",\"file_pattern\":\"*\"}");
+    CHECK(!strcmp(field(r, 0, "path"), "node_modules") && !unlink("node_modules"));
+}
+
 static void read_matches(void)
 {
     const char code[] = "const base = 13\nfunc scale(x) {\n  return base * x\n}\nprint(scale(3))\n";
@@ -505,6 +537,7 @@ int main(void)
     completion(root);
     paths();
     limits();
+    dependency_roots();
     read_matches();
     text_search();
     byte_limits();
