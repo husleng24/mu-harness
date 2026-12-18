@@ -138,6 +138,8 @@ static int zero(yyjson_val *value)
 static int process_detail(mu_local_decision_t *s, yyjson_val *root, mu_action_status_t status)
 {
     yyjson_val *exit_code = yyjson_obj_get(root, "exit_code");
+    yyjson_val *timeout = yyjson_obj_get(root, "timed_out"), *incomplete = yyjson_obj_get(root, "output_incomplete");
+    yyjson_val *out_cut = yyjson_obj_get(root, "stdout_truncated"), *err_cut = yyjson_obj_get(root, "stderr_truncated");
     const char *error = mu_json_string(yyjson_obj_get(root, "error"));
     const char *out, *err, *prefix, *body, *p;
     char code[32] = "unknown";
@@ -146,17 +148,13 @@ static int process_detail(mu_local_decision_t *s, yyjson_val *root, mu_action_st
     if (yyjson_is_uint(exit_code)) (void)snprintf(code, sizeof(code), "%" PRIu64, yyjson_get_uint(exit_code));
     n = snprintf(s->detail, sizeof(s->detail),
         "child_exit=%s error=%s timed_out=%s output_incomplete=%s stdout_truncated=%s stderr_truncated=%s",
-        code, error ? error : "unknown", flag(yyjson_obj_get(root, "timed_out")),
-        flag(yyjson_obj_get(root, "output_incomplete")), flag(yyjson_obj_get(root, "stdout_truncated")),
-        flag(yyjson_obj_get(root, "stderr_truncated")));
+        code, error ? error : "unknown", flag(timeout), flag(incomplete), flag(out_cut), flag(err_cut));
     if (n < 0 || (size_t)n >= sizeof(s->detail) || status != MU_ACTION_OK || !zero(exit_code) ||
         !zero(yyjson_obj_get(root, "signal")) || !zero(yyjson_obj_get(root, "launch_errno")) ||
         !error || strcmp(error, "none") || !yyjson_is_true(yyjson_obj_get(root, "started")) ||
         !yyjson_is_false(yyjson_obj_get(root, "cancelled")) ||
-        !yyjson_is_false(yyjson_obj_get(root, "timed_out")) ||
-        !yyjson_is_false(yyjson_obj_get(root, "output_incomplete")) ||
-        !yyjson_is_false(yyjson_obj_get(root, "stdout_truncated")) ||
-        !yyjson_is_false(yyjson_obj_get(root, "stderr_truncated"))) return n;
+        !yyjson_is_false(timeout) || !yyjson_is_false(incomplete) ||
+        !yyjson_is_false(out_cut) || !yyjson_is_false(err_cut)) return n;
     out = mu_json_string(yyjson_obj_get(root, "stdout"));
     err = mu_json_string(yyjson_obj_get(root, "stderr"));
     if (!out || !err || (*out && *err) ||
@@ -183,7 +181,7 @@ static mu_result_t describe(void *context, const mu_action_t *a, const mu_record
     mu_action_status_t status = r->data.observation.status;
     mu_json_t json = {0};
     yyjson_val *root;
-    int scan = named(a, "find_paths") || named(a, "search_text");
+    int scan = named(a, "find_paths") || named(a, "search_text"), command = named(a, "run_process");
     int n = 0;
     mu_result_t rc = MU_OK;
     if (status == MU_ACTION_DENIED) return MU_OK;
@@ -192,7 +190,7 @@ static mu_result_t describe(void *context, const mu_action_t *a, const mu_record
         if (status == MU_ACTION_OK) f->kind = MU_FACT_OMIT;
         return MU_OK;
     }
-    if (scan || named(a, "run_process")) f->key = a->arguments;
+    if (scan || command) f->key = a->arguments;
     /* Local validation failures and certain tool errors are plain diagnostics.
      * Preserve the observed error. Never classify it as an applied change. */
     if (status == MU_ACTION_ERROR && (!output.size || output.data[0] != '{')) {
@@ -211,7 +209,7 @@ static mu_result_t describe(void *context, const mu_action_t *a, const mu_record
         n = snprintf(s->detail, sizeof(s->detail), "applied=%s durability_confirmed=%s cleanup_pending=%s",
             flag(yyjson_obj_get(root, "applied")), flag(yyjson_obj_get(root, "durability_confirmed")),
             flag(yyjson_obj_get(root, "cleanup_pending")));
-    } else if (named(a, "run_process")) {
+    } else if (command) {
         n = process_detail(s, root, status);
     } else if (status == MU_ACTION_ERROR) f->value = output;
     else if (scan) {

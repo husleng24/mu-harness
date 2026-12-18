@@ -169,6 +169,24 @@ static int has_evidence(mu_memory_mode_t mode)
     return mode == MU_MEMORY_DECISION || mode == MU_MEMORY_CHECKPOINT;
 }
 
+/* Validate custom plans before replacing the previous view. KEEP can
+ * extend historical evidence, but cannot preserve a current-state claim. */
+static int valid_plan(const mu_session_config_t *c, const mu_model_adapter_t *summary,
+                      const mu_host_model_boundary_t *source, const mu_memory_plan_t *plan,
+                      const struct mu_decision_snapshot *previous)
+{
+    size_t groups;
+    if (mu_memory_check(&source->context, plan->first_record, &groups) != MU_OK) return 0;
+    if (plan->mode == MU_MEMORY_KEEP)
+        return plan->first_record == source->first_record && (!previous || previous->historical);
+    if (plan->mode == MU_MEMORY_WINDOW) return 1;
+    if (plan->first_record <= 1 || !c->summary_bytes || !c->summary_input_bytes || !c->json_workspace_bytes) return 0;
+    if (has_evidence(plan->mode))
+        return groups && c->decision && c->decision->describe && !c->decision->private_snapshot;
+    return summary && c->policy.finish &&
+        (plan->mode == MU_MEMORY_SUMMARY || (plan->mode == MU_MEMORY_ADAPTIVE && groups));
+}
+
 static int compact(const mu_session_config_t *c, const mu_model_adapter_t *model,
                    mu_host_context_t *candidate, mu_memory_mode_t mode,
                    unsigned char *destination, mu_session_result_t *result,
@@ -268,12 +286,11 @@ mu_result_t mu_session_run(const mu_session_config_t *c,
     if (rc != MU_OK) goto done;
     for (;;) {
         mu_memory_plan_t plan;
-        size_t groups;
-        int had_snapshot = snapshot.writer.memory != NULL;
+        const struct mu_decision_snapshot *previous = snapshot.writer.memory ? &snapshot : NULL;
         rc = mu_host_advance(state, mu_host_state_size(), &event);
         /* End the previous request's lookup scope before planning. Only a
          * historical checkpoint can keep its backing storage across turns. */
-        if (had_snapshot) c->decision->private_snapshot = NULL;
+        if (previous) c->decision->private_snapshot = NULL;
         if (rc != MU_OK) { out.error = MU_SESSION_POLICY; goto stop; }
         if (event.kind == MU_HOST_STOPPED) {
             out.main = event.data.result;
@@ -285,28 +302,15 @@ mu_result_t mu_session_run(const mu_session_config_t *c,
         }
         if (cancelled(c)) continue;
         if (c->policy.plan(c->policy.configuration, &event.data.model.context, event.data.model.first_record, &plan) != MU_OK ||
-            (plan.mode != MU_MEMORY_KEEP && plan.mode != MU_MEMORY_WINDOW &&
-             plan.mode != MU_MEMORY_SUMMARY && plan.mode != MU_MEMORY_ADAPTIVE &&
-             !has_evidence(plan.mode)) ||
-            mu_memory_check(&event.data.model.context, plan.first_record, &groups) != MU_OK ||
-            ((plan.mode == MU_MEMORY_ADAPTIVE || has_evidence(plan.mode)) && !groups) ||
-            (plan.mode == MU_MEMORY_KEEP && ((had_snapshot && !snapshot.historical) ||
-                                              plan.first_record != event.data.model.first_record))) {
+            !valid_plan(c, summary, &event.data.model, &plan, previous)) {
             out.error = MU_SESSION_POLICY; goto stop;
         }
         if (plan.mode != MU_MEMORY_KEEP) {
             mu_host_context_t candidate = { event.data.model, plan.first_record, {NULL, 0}, view, storage->record_capacity };
-            if (had_snapshot) mu_json_writer_close(&snapshot.writer);
+            if (previous) mu_json_writer_close(&snapshot.writer);
             slot = 1u - slot;
-            if (plan.mode != MU_MEMORY_WINDOW) {
-                int invalid = has_evidence(plan.mode) ?
-                    !c->decision || !c->decision->describe || c->decision->private_snapshot :
-                    !summary || !c->policy.finish;
-                if (plan.first_record <= 1 || invalid || !c->summary_bytes ||
-                    !c->summary_input_bytes || !c->json_workspace_bytes) { out.error = MU_SESSION_POLICY; goto stop; }
-                if (!compact(c, summary, &candidate, plan.mode, summaries + slot * c->summary_bytes, &out,
-                             &snapshot)) goto stop;
-            }
+            if (plan.mode != MU_MEMORY_WINDOW &&
+                !compact(c, summary, &candidate, plan.mode, summaries + slot * c->summary_bytes, &out, &snapshot)) goto stop;
             if (cancelled(c)) continue;
             if (mu_host_set_context(state, mu_host_state_size(), &candidate) != MU_OK) {
                 out.error = MU_SESSION_POLICY; goto stop;
