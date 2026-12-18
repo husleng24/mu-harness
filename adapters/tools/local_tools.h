@@ -119,8 +119,11 @@ typedef struct {
  * find_paths takes {directory,pattern}. Directory is "." or a non-hidden
  * workspace-relative directory. A basename pattern uses * for any substring.
  * A leading double-star followed by slash enables recursion. Results are byte-sorted per directory,
- * depth first, with path and type. search_text accepts {directory,query}
- * and looks for a case-sensitive single-line literal (1..256 UTF-8 bytes).
+ * depth first, with path and type. search_text takes {directory,query,file_pattern}.
+ * It recursively searches for a case-sensitive single-line literal (1..256 UTF-8
+ * bytes) in files matching the basename pattern (1..256 bytes, no slash, *
+ * matches all). Only matching files consume the content budget. Directory and
+ * entry limits always apply. Completeness refers to this scope only.
  * Matches include a one-based line, short snippet, absolute match_offset
  * and a UTF-8 safe offset/length range for read_file. Nearby hits can share
  * a range spanning multiple lines. Search checks at most

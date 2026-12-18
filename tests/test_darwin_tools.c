@@ -115,7 +115,7 @@ static void files(const mu_tool_adapter_t *tool, void *state, const char *root)
     run(tool, state, "write_file", create, 1, "\"durability_confirmed\":true");
     run(tool, state, "write_file", create, 0, "already_exists");
     run(tool, state, "read_file", read, 1, "\"content\":\"alpha\"");
-    run(tool, state, "search_text", "{\"directory\":\".\",\"query\":\"alpha\"}", 1, "\"path\":\"file\"");
+    run(tool, state, "search_text", "{\"directory\":\".\",\"file_pattern\":\"*\",\"query\":\"alpha\"}", 1, "\"path\":\"file\"");
     CHECK(!setxattr("file", "org.mu.test", "x", 1, 0, XATTR_CREATE));
     run(tool, state, "edit_file", edit, 0, "extended_attributes_unsupported");
     CHECK(!removexattr("file", "org.mu.test", 0));

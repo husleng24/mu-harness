@@ -305,7 +305,7 @@ static void check_scan(const char *tool, const char *args, const char *output, c
 int main(void)
 {
     const char *empty = "\"\"";
-    const char *query = "{\"directory\":\".\",\"query\":\"key\"}";
+    const char *query = "{\"directory\":\".\",\"file_pattern\":\"*\",\"query\":\"key\"}";
     const char *complete = "child_exit=0 error=none timed_out=no output_incomplete=no stdout_truncated=no stderr_truncated=no";
     const char *failure = "child_exit=7 error=process_exit timed_out=no output_incomplete=no stdout_truncated=no stderr_truncated=no";
     check_scan("find_paths", "{\"directory\":\".\",\"pattern\":\"*\"}",

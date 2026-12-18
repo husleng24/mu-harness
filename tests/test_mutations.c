@@ -209,7 +209,7 @@ static void discovery_cleanup(const char *root)
     void *state = NULL;
     CHECK(!tools.open(tools.configuration, &state));
     read_close_fault = 1;
-    out = invoke(&tools, state, "search_text", "{\"directory\":\".\",\"query\":\"failed\"}", 0);
+    out = invoke(&tools, state, "search_text", "{\"directory\":\".\",\"file_pattern\":\"*\",\"query\":\"failed\"}", 0);
     CHECK(!read_close_fault && out.status == MU_ACTION_ERROR &&
           mu_json_read(&json, out.output.data, out.output.size, MU_LOCAL_OUTPUT_CAP));
     CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_doc_get_root(json.doc), "cleanup_error"), "file_close"));

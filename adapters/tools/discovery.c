@@ -22,8 +22,8 @@
 #define TRAILER (6u * 1024u + 512u)
 typedef struct {
     char directory[MU_WORKSPACE_PATH_CAP];
-    char pattern[257];
-    int recursive, text;
+    char pattern[257], literal[257];
+    int recursive;
 } query_t;
 typedef struct {
     query_t query;
@@ -56,20 +56,23 @@ static int parse(mu_local_operation_t op, const mu_action_t *action, query_t *qu
     if (!mu_json_read(&json, action->arguments.data, action->arguments.size, 8192)) goto done;
     root = yyjson_doc_get_root(json.doc);
     directory = mu_json_string(yyjson_obj_get(root, "directory"));
-    query->text = op == MU_LOCAL_SEARCH;
-    pattern = mu_json_string(yyjson_obj_get(root, query->text ? "query" : "pattern"));
-    if (!mu_json_object(root) || yyjson_obj_size(root) != 2 || !directory || !pattern ||
-        strlen(directory) >= sizeof(query->directory)) goto done;
-    if (!directory_valid(directory)) goto done;
-    if (query->text) {
+    if (!mu_json_object(root) || !directory || strlen(directory) >= sizeof(query->directory) ||
+        !directory_valid(directory)) goto done;
+    if (op == MU_LOCAL_SEARCH) {
+        const char *literal = mu_json_string(yyjson_obj_get(root, "query"));
+        if (yyjson_obj_size(root) != 3 || !literal || !*literal ||
+            strlen(literal) >= sizeof(query->literal) || strpbrk(literal, "\r\n")) goto done;
+        strcpy(query->literal, literal);
+        pattern = mu_json_string(yyjson_obj_get(root, "file_pattern"));
         query->recursive = 1;
-        if (strpbrk(pattern, "\r\n")) goto done;
     } else {
+        query->literal[0] = 0;
+        pattern = mu_json_string(yyjson_obj_get(root, "pattern"));
+        if (yyjson_obj_size(root) != 2 || !pattern) goto done;
         query->recursive = !strncmp(pattern, "**/", 3);
         if (query->recursive) pattern += 3;
-        if (strchr(pattern, '/')) goto done;
     }
-    if (!*pattern || strlen(pattern) >= sizeof(query->pattern)) goto done;
+    if (!pattern || !*pattern || strlen(pattern) >= sizeof(query->pattern) || strchr(pattern, '/')) goto done;
     strcpy(query->directory, directory);
     strcpy(query->pattern, pattern);
     ok = 1;
@@ -164,13 +167,13 @@ done:
 static const char *search(scan_t *s, size_t size)
 {
     const char *text = s->content;
-    size_t width = strlen(s->query.pattern), line = 1, start = 0, cursor = 0, end = 0;
+    size_t width = strlen(s->query.literal), line = 1, start = 0, cursor = 0, end = 0;
     hit_t hit = {0};
     while (cursor < size && !s->truncated) {
         const char *match;
         size_t pos, left, right;
         if (cancelled(s)) return "scan cancelled";
-        match = memmem(text + cursor, size - cursor, s->query.pattern, width);
+        match = memmem(text + cursor, size - cursor, s->query.literal, width);
         if (!match) break;
         pos = (size_t)(match - text);
         while (cursor < pos) {
@@ -346,10 +349,14 @@ static const char *walk(scan_t *s, int fd, const struct stat *expected, unsigned
         directory = S_ISDIR(st.st_mode);
         if (!directory && (!S_ISREG(st.st_mode) || st.st_nlink != 1)) { ++s->excluded; continue; }
         if (s->paths) candidate(s, name, directory);
-        else if (s->query.text) {
-            if (!directory && (error = search_file(s, fd, name, &st))) break;
-        } else if (matches(s->query.pattern, name) && !append(s, directory, NULL)) {
-            error = "cannot encode scan result"; break;
+        else if (matches(s->query.pattern, name)) {
+            /* Filter file bodies before charging their bytes. Directories
+             * still consume the same traversal budget, regardless of name. */
+            if (s->query.literal[0]) {
+                if (!directory && (error = search_file(s, fd, name, &st))) break;
+            } else if (!append(s, directory, NULL)) {
+                error = "cannot encode scan result"; break;
+            }
         }
         if (directory && s->query.recursive && !s->entry_limit && !s->truncated) {
             int child;
@@ -466,7 +473,7 @@ int mu_discovery_execute(mu_files_t *files, mu_local_operation_t op, const mu_re
     s->output = output; s->cancel = cancel;
     error = "invalid discovery arguments";
     if (!parse(op, &request->data.action.action, &s->query)) goto done;
-    if (s->query.text && !(s->content = malloc(FILE_LIMIT + 1))) { error = "cannot allocate search buffer"; goto done; }
+    if (s->query.literal[0] && !(s->content = malloc(FILE_LIMIT + 1))) { error = "cannot allocate search buffer"; goto done; }
     memcpy(output, header, sizeof(header) - 1); s->used = sizeof(header) - 1;
     error = scan(s, files);
     if (error) goto done;

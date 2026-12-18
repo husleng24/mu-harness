@@ -179,7 +179,8 @@ def check_search_ranges(binary, baseline=False):
     code = "const base = 13\nfunc scale(x) {\n  return base * x\n}\nprint(scale(3))\n"
     setup = batch(0, ('run_process', dict(cwd='.', argv=['sh', '-ec', 'mkdir src; truncate -s 524289 src/large'])),
                   ('write_file', dict(path='src/code', content=code, overwrite=False)))
-    search = batch(1, *(('search_text', dict(directory='src', query=q)) for q in ('scale(', 'missing')))
+    scope = {} if baseline else dict(file_pattern='*')
+    search = batch(1, *(('search_text', dict(directory='src', query=q, **scope)) for q in ('scale(', 'missing')))
     done = dict(role='assistant', content='done')
     *packets, row = exercise(binary, [setup, search, done], mode='--long')
     assert row['outcomes'] == ['ok', 'replaced', 'partial', 'partial']
@@ -202,6 +203,14 @@ def check_search_ranges(binary, baseline=False):
     else:
         assert details == [f'complete=no matches={n} first_gap=file_limit' for n in (2, 0)]
         assert text == [code]
+        scoped = batch(1, *(('search_text', dict(directory='src', query=q, file_pattern='co*'))
+                            for q in ('scale(', 'missing')))
+        *narrow, stats = exercise(binary, [setup, scoped, done], mode='--long')
+        assert stats['outcomes'] == ['ok', 'replaced', 'ok', 'ok']
+        results = [json.loads(json.loads(m['content'])['output']) for m in narrow[2]['messages'][-2:]]
+        assert all(r['complete'] and not r['skipped'] and not r['first_gap'] for r in results)
+        assert [r['matches'] for r in results] == [hits['matches'], miss['matches']]
+        print(binary, 'scoped search', [len(r['matches']) for r in results], 'both complete')
     print(binary, 'search', len(ranges), 'reads', sum(len(t.encode()) for t in text), 'bytes',
           'body', code in text, 'distinct summaries', len(set(details)))
 
@@ -307,7 +316,7 @@ def check_long_prefix():
         if name == 'read_file':
             return name, dict(path='sample/data', offset=offset, length=4096)
         if name == 'search_text':
-            return name, dict(directory='sample', query=str(group))
+            return name, dict(directory='sample', file_pattern='*', query=str(group))
         assert name == 'find_paths'
         return name, dict(directory='sample', pattern=f'{group}*')
 
@@ -509,10 +518,10 @@ def check_extra():
                      ('write_file', dict(path='src/note.txt', content='literal.*', overwrite=False))),
                batch(1, ('run_process', dict(cwd='.', argv=['true'])),
                      ('find_paths', dict(directory='src', pattern='**/*.txt')),
-                     ('search_text', dict(directory='src', query='literal.*'))),
+                     ('search_text', dict(directory='src', file_pattern='*', query='literal.*'))),
                batch(2, ('run_process', dict(cwd='./', argv=['true'])),
                      ('find_paths', dict(directory='.hidden', pattern='*')),
-                     ('search_text', dict(directory='.', query='x\ny'))),
+                     ('search_text', dict(directory='.', file_pattern='*', query='x\ny'))),
                dict(role='assistant', content='done')]
     control = None
     for client in ('mu-worker', 'mu-extra'):
@@ -760,7 +769,7 @@ def check_search():
     from runner import STUDIES, worker_command
     replies = [batch(0, ('write_file', dict(path='note.txt', content='needle', overwrite=False))),
                batch(1, ('find_paths', dict(directory='.', pattern='*.txt')),
-                     ('search_text', dict(directory='.', query='needle'))),
+                     ('search_text', dict(directory='.', file_pattern='*', query='needle'))),
                dict(role='assistant', content='done')]
     controls = []
     for client in STUDIES['search']:

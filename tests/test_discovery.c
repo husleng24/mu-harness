@@ -275,7 +275,7 @@ static void read_matches(void)
     size_t i;
     yyjson_val *result, *rows;
     put("sample", code);
-    result = search("{\"directory\":\".\",\"query\":\"scale(\"}");
+    result = search("{\"directory\":\".\",\"file_pattern\":\"*\",\"query\":\"scale(\"}");
     rows = yyjson_obj_get(result, "matches");
     CHECK(yyjson_arr_size(rows) == 2);
     CHECK(!strcmp(field(result, 0, "snippet"), "func scale(x) {"));
@@ -297,7 +297,7 @@ static void read_matches(void)
     wide[sizeof(wide) - 1] = 0;
     wide[3000] = wide[3100] = wide[5047] = 'Z';
     put("sample", wide);
-    result = search("{\"directory\":\".\",\"query\":\"Z\"}");
+    result = search("{\"directory\":\".\",\"file_pattern\":\"*\",\"query\":\"Z\"}");
     rows = yyjson_obj_get(result, "matches");
     CHECK(yyjson_arr_size(rows) == 3);
     for (i = 0; i < 3; ++i) {
@@ -310,11 +310,17 @@ static void read_matches(void)
 
 static void text_search(void)
 {
-    static const char needle[] = "{\"directory\":\".\",\"query\":\"中文\"}";
+    static const char needle[] = "{\"directory\":\".\",\"file_pattern\":\"*\",\"query\":\"中文\"}";
     static const char *invalid[] = {
-        "{\"directory\":\".\",\"query\":\"\"}", "{\"directory\":\".\",\"query\":\"a\\nb\"}",
-        "{\"directory\":\".\",\"query\":\"a\\u0000b\"}", "{\"directory\":\"../\",\"query\":\"x\"}",
-        "{\"directory\":\".\",\"query\":\"x\",\"pattern\":\"*\"}"
+        "{\"directory\":\".\",\"file_pattern\":\"*\",\"query\":\"\"}", "{\"directory\":\".\",\"file_pattern\":\"*\",\"query\":\"a\\nb\"}",
+        "{\"directory\":\".\",\"file_pattern\":\"*\",\"query\":\"a\\u0000b\"}", "{\"directory\":\"../\",\"file_pattern\":\"*\",\"query\":\"x\"}",
+        "{\"directory\":\".\",\"query\":\"x\",\"pattern\":\"*\"}",
+        "{\"directory\":\".\",\"query\":\"x\"}",
+        "{\"directory\":\".\",\"query\":\"x\",\"file_pattern\":null}",
+        "{\"directory\":\".\",\"query\":\"x\",\"file_pattern\":\"\"}",
+        "{\"directory\":\".\",\"query\":\"x\",\"file_pattern\":\"dir/*.c\"}",
+        "{\"directory\":\".\",\"query\":\"x\",\"file_pattern\":\"*\\u0000.c\"}",
+        "{\"directory\":\".\",\"query\":\"x\",\"file_pattern\":\"*.c\",\"other\":false}"
     };
     char data[12289], range[256];
     size_t i;
@@ -363,11 +369,11 @@ static void text_search(void)
             CHECK(yyjson_equals_str(yyjson_obj_get(r, "content"), "丁"));
         }
     }
-    r = search("{\"directory\":\".\",\"query\":\"aba\"}");
+    r = search("{\"directory\":\".\",\"file_pattern\":\"*\",\"query\":\"aba\"}");
     CHECK(yyjson_arr_size(yyjson_obj_get(r, "matches")) == 2 && !strcmp(field(r, 0, "path"), "overlap"));
-    r = search("{\"directory\":\".\",\"query\":\"zzzz\"}");
+    r = search("{\"directory\":\".\",\"file_pattern\":\"*\",\"query\":\"zzzz\"}");
     CHECK(yyjson_is_true(yyjson_obj_get(r, "complete")) && !yyjson_arr_size(yyjson_obj_get(r, "matches")));
-    r = search("{\"directory\":\".\",\"query\":\"aa\"}");
+    r = search("{\"directory\":\".\",\"file_pattern\":\"*\",\"query\":\"aa\"}");
     CHECK(yyjson_is_false(yyjson_obj_get(r, "complete")) && yyjson_is_true(yyjson_obj_get(r, "truncated")));
     CHECK(!unlink("overlap") && !unlink("hidden") && !unlink("alias") && !unlink("pipe") && !unlink("sym"));
     put("bad", "中文\xff");
@@ -376,11 +382,17 @@ static void text_search(void)
     CHECK(yyjson_arr_size(yyjson_obj_get(r, "matches")) == 2 && !unlink("bad"));
     CHECK(!mkdir("first", 0700) && !mkdir("second", 0700));
     put("first/same", "中文"); put("second/same", "中文");
-    r = search("{\"directory\":\"second\",\"query\":\"中文\"}");
+    r = search("{\"directory\":\"second\",\"file_pattern\":\"*\",\"query\":\"中文\"}");
     CHECK(yyjson_is_true(yyjson_obj_get(r, "complete")) && yyjson_arr_size(yyjson_obj_get(r, "matches")) == 1);
     CHECK(!strcmp(field(r, 0, "path"), "second/same"));
+    put("first/源码.c", "中文");
+    r = search("{\"directory\":\".\",\"query\":\"中文\",\"file_pattern\":\"源*.c\"}");
+    CHECK(yyjson_is_true(yyjson_obj_get(r, "complete")) && yyjson_arr_size(yyjson_obj_get(r, "matches")) == 1);
+    CHECK(!strcmp(field(r, 0, "path"), "first/源码.c") && !unlink("first/源码.c"));
     CHECK(!unlink("first/same") && !unlink("second/same") && !rmdir("first") && !rmdir("second"));
     fail_open = EACCES;
+    r = search("{\"query\":\"中文\",\"file_pattern\":\"*.c\",\"directory\":\".\"}");
+    CHECK(fail_open == EACCES && yyjson_is_true(yyjson_obj_get(r, "complete")));
     r = search(needle);
     CHECK(!fail_open && yyjson_is_false(yyjson_obj_get(r, "complete")) && yyjson_get_uint(yyjson_obj_get(r, "skipped")) == 1);
     fail_open = EMFILE;
@@ -395,7 +407,7 @@ static void text_search(void)
 
 static void byte_limits(void)
 {
-    static const char args[] = "{\"directory\":\".\",\"query\":\"absent\"}";
+    static const char args[] = "{\"directory\":\".\",\"file_pattern\":\"*\",\"query\":\"absent\"}";
     const size_t limit = 512u * 1024u;
     char *text = malloc(limit + 1);
     char name[16], query[320];
@@ -405,7 +417,7 @@ static void byte_limits(void)
     memset(text, 't', limit + 1);
     for (i = 256; i <= 257; ++i) {
         mu_action_t action;
-        CHECK(snprintf(query, sizeof(query), "{\"directory\":\".\",\"query\":\"%.*s\"}", (int)i, text) > 0);
+        CHECK(snprintf(query, sizeof(query), "{\"directory\":\".\",\"file_pattern\":\"*\",\"query\":\"%.*s\"}", (int)i, text) > 0);
         action = (mu_action_t){1, bytes("search_text"), bytes(query)};
         CHECK(!!tools.validate(state, &action) == (i == 257));
         if (i == 256) {
@@ -414,11 +426,19 @@ static void byte_limits(void)
             CHECK(yyjson_arr_size(yyjson_obj_get(r, "matches")) == 1 && strlen(field(r, 0, "snippet")) == i);
             CHECK(!unlink("full"));
         }
+        CHECK(snprintf(query, sizeof(query), "{\"directory\":\".\",\"query\":\"x\",\"file_pattern\":\"%.*s\"}",
+                       (int)i, text) > 0);
+        action.arguments = bytes(query);
+        CHECK(!!tools.validate(state, &action) == (i == 257));
     }
     put_bytes("oversized", text, limit + 1);
     r = search(args);
     CHECK(yyjson_is_false(yyjson_obj_get(r, "complete")) && yyjson_get_uint(yyjson_obj_get(r, "skipped")) == 1);
     CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_obj_get(r, "first_gap"), "reason"), "file_limit"));
+    r = search("{\"directory\":\".\",\"query\":\"absent\",\"file_pattern\":\"over*\"}");
+    CHECK(yyjson_is_false(yyjson_obj_get(r, "complete")) && yyjson_get_uint(yyjson_obj_get(r, "skipped")) == 1);
+    r = search("{\"directory\":\".\",\"query\":\"absent\",\"file_pattern\":\"*.py\"}");
+    CHECK(yyjson_is_true(yyjson_obj_get(r, "complete")) && !yyjson_arr_size(yyjson_obj_get(r, "matches")));
     CHECK(!unlink("oversized"));
     put_bytes("binary", "absent\0", 7);
     r = search(args);
@@ -435,7 +455,10 @@ static void byte_limits(void)
     r = search(args);
     CHECK(yyjson_is_false(yyjson_obj_get(r, "complete")) && yyjson_is_true(yyjson_obj_get(r, "byte_limit")));
     CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_obj_get(r, "first_gap"), "path"), "last"));
-    CHECK(!yyjson_arr_size(yyjson_obj_get(r, "matches")) && !unlink("last") && !unlink("empty"));
+    CHECK(!yyjson_arr_size(yyjson_obj_get(r, "matches")));
+    r = search("{\"directory\":\".\",\"query\":\"absent\",\"file_pattern\":\"last\"}");
+    CHECK(yyjson_is_true(yyjson_obj_get(r, "complete")) && yyjson_arr_size(yyjson_obj_get(r, "matches")) == 1);
+    CHECK(!strcmp(field(r, 0, "path"), "last") && !unlink("last") && !unlink("empty"));
     for (i = 0; i < 16; ++i) CHECK(snprintf(name, sizeof(name), "%zu", i) > 0 && !unlink(name));
     free(text);
 }
