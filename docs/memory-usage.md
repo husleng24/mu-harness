@@ -40,7 +40,7 @@ mu run --provider "${PROVIDER:?}" --model "${MODEL:?}" \
 
 | 单任务应用 | 热历史 | 冷载荷回读 | 衍生视图 |
 | --- | --- | --- | --- |
-| Decision | 1 至 16 块 | 与热历史字节上限相同 | 整份视图最多 64 KiB。展开完整正文时整份最多 8 KiB。只加标识符摘录时增量最多 8 KiB |
+| Decision、Checkpoint | 1 至 16 块 | 与热历史字节上限相同 | 整份视图最多 64 KiB。展开完整正文时整份最多 8 KiB。只加标识符摘录时增量最多 8 KiB |
 | Summary、Adaptive | 1 块 | 128 KiB | 8 KiB，辅助 USER 输入最多 128 KiB |
 | Keep、Window | 1 块 | 无需重建冷前缀 | 无衍生摘要 |
 

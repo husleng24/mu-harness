@@ -257,6 +257,23 @@ static void check_process(const char *out, const char *err, int truncated, mu_ac
     CHECK(fact.kind == MU_FACT_EVENT && !fact.version.size && !fact.full_value.size);
     CHECK(fact.key.size == action.arguments.size && !memcmp(fact.key.data, action.arguments.data, fact.key.size));
     CHECK(same(fact.value, expected));
+    if (strstr(expected, "streams_complete=yes")) {
+        /* No missing status field can establish complete streams. */
+        static const char *const fields[] = {"started", "signal", "launch_errno", "error", "timed_out",
+            "cancelled", "output_incomplete", "stdout_truncated", "stderr_truncated", "encoding"};
+        size_t i;
+        for (i = 0; i < sizeof(fields)/sizeof(*fields); ++i) {
+            char *key = strstr(output, fields[i]);
+            CHECK(key != NULL);
+            *key = '_';
+            fact = (mu_fact_t){0};
+            CHECK(local.memory.describe(&local, &action, &record, &fact) == MU_OK);
+            CHECK(fact.kind == MU_FACT_EVENT && !same(fact.value, expected));
+            CHECK(fact.value.size >= strlen("child_exit=0 error=") &&
+                  !memcmp(fact.value.data, "child_exit=0 error=", strlen("child_exit=0 error=")));
+            *key = fields[i][0];
+        }
+    }
 }
 
 int main(void)
@@ -267,9 +284,24 @@ int main(void)
     /* The absence of text is a fact only when both fields are empty strings. */
     check_process("null", empty, 0, MU_ACTION_OK, complete);
     check_process(empty, "null", 0, MU_ACTION_OK, complete);
-    check_process("\"\\n\"", empty, 0, MU_ACTION_OK, complete);
-    check_process("\"FAIL\"", empty, 0, MU_ACTION_OK, complete);
-    check_process(empty, "\"warning\"", 0, MU_ACTION_OK, complete);
+    check_process("\"\\n\"", empty, 0, MU_ACTION_OK,
+        "child_exit=0 streams_complete=yes stderr=empty stdout_text=\n");
+    check_process("\"FAIL\"", empty, 0, MU_ACTION_OK,
+        "child_exit=0 streams_complete=yes stderr=empty stdout_text=FAIL");
+    check_process(empty, "\"warning\"", 0, MU_ACTION_OK,
+        "child_exit=0 streams_complete=yes stdout=empty stderr_text=warning");
+    check_process("\"PASS\"", "\"warning\"", 0, MU_ACTION_OK, complete);
+    check_process("\"empty\"", empty, 0, MU_ACTION_OK,
+        "child_exit=0 streams_complete=yes stderr=empty stdout_text=empty");
+    /* 36 plain bytes and one escaped byte spend the old detail's remaining 38. */
+    check_process("\"012345678901234567890123456789012345\\n\"", empty, 0, MU_ACTION_OK,
+        "child_exit=0 streams_complete=yes stderr=empty stdout_text=012345678901234567890123456789012345\n");
+    check_process("\"0123456789012345678901234567890123456\\n\"", empty, 0, MU_ACTION_OK, complete);
+    check_process("\"0123456789012345678901234567890123456\\\"\"", empty, 0, MU_ACTION_OK, complete);
+    check_process("\"0123456789012345678901234567890123456\\\\\"", empty, 0, MU_ACTION_OK, complete);
+    check_process("\"PASS\\u0000FAIL\"", empty, 0, MU_ACTION_OK, complete);
+    check_process("\"PASS\"", empty, 1, MU_ACTION_OK,
+        "child_exit=0 error=none timed_out=no output_incomplete=no stdout_truncated=yes stderr_truncated=no");
     check_process(empty, empty, 1, MU_ACTION_OK,
         "child_exit=0 error=none timed_out=no output_incomplete=no stdout_truncated=yes stderr_truncated=no");
     check_process(empty, empty, 0, MU_ACTION_ERROR,

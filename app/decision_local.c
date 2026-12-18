@@ -127,21 +127,53 @@ done:
     return rc;
 }
 
-/* Empty streams are the one case where we can show the entire result
- * without copying child text into the event. Missing and truncated
- * streams must never look empty. The caller still judges the check. */
-static int silent_exit(yyjson_val *root, yyjson_val *code)
+static int zero(yyjson_val *value)
 {
-    return yyjson_is_uint(code) && yyjson_get_uint(code) == 0 &&
-        yyjson_equals_str(yyjson_obj_get(root, "stdout"), "") &&
-        yyjson_equals_str(yyjson_obj_get(root, "stderr"), "") &&
-        yyjson_equals_str(yyjson_obj_get(root, "error"), "none") &&
-        yyjson_is_true(yyjson_obj_get(root, "started")) &&
-        yyjson_is_false(yyjson_obj_get(root, "cancelled")) &&
-        yyjson_is_false(yyjson_obj_get(root, "timed_out")) &&
-        yyjson_is_false(yyjson_obj_get(root, "output_incomplete")) &&
-        yyjson_is_false(yyjson_obj_get(root, "stdout_truncated")) &&
-        yyjson_is_false(yyjson_obj_get(root, "stderr_truncated"));
+    return yyjson_is_uint(value) && yyjson_get_uint(value) == 0;
+}
+
+/* A successful exit need not mean a passing report. Spend at most the
+ * encoded size of the ordinary flags on a complete, short observation.
+ * Only one nonempty stream can own the entire tail unambiguously. */
+static int process_detail(mu_local_decision_t *s, yyjson_val *root, mu_action_status_t status)
+{
+    yyjson_val *exit_code = yyjson_obj_get(root, "exit_code");
+    const char *error = mu_json_string(yyjson_obj_get(root, "error"));
+    const char *out, *err, *prefix, *body, *p;
+    char code[32] = "unknown";
+    size_t cost;
+    int n;
+    if (yyjson_is_uint(exit_code)) (void)snprintf(code, sizeof(code), "%" PRIu64, yyjson_get_uint(exit_code));
+    n = snprintf(s->detail, sizeof(s->detail),
+        "child_exit=%s error=%s timed_out=%s output_incomplete=%s stdout_truncated=%s stderr_truncated=%s",
+        code, error ? error : "unknown", flag(yyjson_obj_get(root, "timed_out")),
+        flag(yyjson_obj_get(root, "output_incomplete")), flag(yyjson_obj_get(root, "stdout_truncated")),
+        flag(yyjson_obj_get(root, "stderr_truncated")));
+    if (n < 0 || (size_t)n >= sizeof(s->detail) || status != MU_ACTION_OK || !zero(exit_code) ||
+        !zero(yyjson_obj_get(root, "signal")) || !zero(yyjson_obj_get(root, "launch_errno")) ||
+        !error || strcmp(error, "none") || !yyjson_is_true(yyjson_obj_get(root, "started")) ||
+        !yyjson_is_false(yyjson_obj_get(root, "cancelled")) ||
+        !yyjson_is_false(yyjson_obj_get(root, "timed_out")) ||
+        !yyjson_is_false(yyjson_obj_get(root, "output_incomplete")) ||
+        !yyjson_is_false(yyjson_obj_get(root, "stdout_truncated")) ||
+        !yyjson_is_false(yyjson_obj_get(root, "stderr_truncated"))) return n;
+    out = mu_json_string(yyjson_obj_get(root, "stdout"));
+    err = mu_json_string(yyjson_obj_get(root, "stderr"));
+    if (!out || !err || (*out && *err) ||
+        !yyjson_equals_str(yyjson_obj_get(root, "encoding"), "escaped-bytes")) return n;
+    if (!*out && !*err)
+        return snprintf(s->detail, sizeof(s->detail), "child_exit=0 streams_complete=yes stdout=empty stderr=empty");
+    prefix = *out ? "child_exit=0 streams_complete=yes stderr=empty stdout_text=" :
+                    "child_exit=0 streams_complete=yes stdout=empty stderr_text=";
+    body = *out ? out : err;
+    cost = strlen(prefix);
+    for (p = body; *p; ++p) {
+        /* escaped-bytes leaves only LF, CR and TAB as literal controls. */
+        if ((unsigned char)*p < 0x20 && *p != '\n' && *p != '\r' && *p != '\t') return n;
+        cost += (unsigned char)*p < 0x20 || *p == '"' || *p == '\\' ? 2u : 1u;
+        if (cost > (size_t)n) return n;
+    }
+    return snprintf(s->detail, sizeof(s->detail), "%s%s", prefix, body);
 }
 
 static mu_result_t describe(void *context, const mu_action_t *a, const mu_record_t *r, mu_fact_t *f)
@@ -180,20 +212,7 @@ static mu_result_t describe(void *context, const mu_action_t *a, const mu_record
             flag(yyjson_obj_get(root, "applied")), flag(yyjson_obj_get(root, "durability_confirmed")),
             flag(yyjson_obj_get(root, "cleanup_pending")));
     } else if (named(a, "run_process")) {
-        yyjson_val *exit_code = yyjson_obj_get(root, "exit_code");
-        const char *error;
-        char code[32] = "unknown";
-        if (status == MU_ACTION_OK && silent_exit(root, exit_code)) {
-            f->value = bytes("child_exit=0 streams_complete=yes stdout=empty stderr=empty");
-            goto done;
-        }
-        error = mu_json_string(yyjson_obj_get(root, "error"));
-        if (yyjson_is_uint(exit_code)) (void)snprintf(code, sizeof(code), "%" PRIu64, yyjson_get_uint(exit_code));
-        n = snprintf(s->detail, sizeof(s->detail),
-            "child_exit=%s error=%s timed_out=%s output_incomplete=%s stdout_truncated=%s stderr_truncated=%s",
-            code, error ? error : "unknown", flag(yyjson_obj_get(root, "timed_out")),
-            flag(yyjson_obj_get(root, "output_incomplete")), flag(yyjson_obj_get(root, "stdout_truncated")),
-            flag(yyjson_obj_get(root, "stderr_truncated")));
+        n = process_detail(s, root, status);
     } else if (status == MU_ACTION_ERROR) f->value = output;
     else n = snprintf(s->detail, sizeof(s->detail), "complete=%s", flag(yyjson_obj_get(root, "complete")));
     if (n < 0 || (size_t)n >= sizeof(s->detail)) rc = MU_STORAGE_TOO_SMALL;

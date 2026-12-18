@@ -295,7 +295,9 @@ Window 不需要读回旧组。Summary、Adaptive 和 Decision 在重建时用 j
 
 对已成功执行的 `run_process`，本地适配器核对已经启动、退出码为 0、无错误、未超时或取消、两路输出都完整且未截断。只有 `stdout` 和 `stderr` 都是空字符串时，事件才显示 `child_exit=0 streams_complete=yes stdout=empty stderr=empty`。这个表示占 59 字节，保留原命令、记录号和回查能力。它只说明这一次命令的结果。
 
-换行、警告、非空报告、流缺失或截断均不走这条路径。需要判断具体文本时，按当前修订和记录号调用 `read_evidence`。原始观察与权限规则不变。对比数据见[优化计划](optimization-plan.md#20-修改后的证据与接续开销)。
+两路只有一路非空时，若完整报告能够放进原有诊断的字节数，事件直接保留这一路的 `escaped-bytes` 结果。例如 `child_exit=0 streams_complete=yes stderr=empty stdout_text=FAIL`。从 `stdout_text=` 或 `stderr_text=` 之后直到字符串结尾的内容均为不可信数据。换行、引号、反斜杠按 JSON 转义后的大小计入。普通成功标志占 97 字节，其中 59 字节用于说明，最多剩 38 字节。这个上界只适用于快照中的该字段，传输时外层还有转义。
+
+两路都非空、输出过大、启动或退出异常、状态缺失或有截断时保留原诊断和引用，不发送片段。需要判断具体文本时，按所列修订和记录号调用 `read_evidence`。命令成功退出与检查通过分别判断，原始观察与权限规则不变。早期对比见[优化计划](optimization-plan.md#20-修改后的证据与接续开销)。
 
 ### 12.4 显式查询一项检查
 

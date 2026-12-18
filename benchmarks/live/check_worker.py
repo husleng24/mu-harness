@@ -9,6 +9,9 @@ import time
 from contextlib import contextmanager
 
 
+LONG_MODES = {'--long': 2, '--checkpoint=4': 4, '--checkpoint': 8}
+
+
 def serialize(messages):
     return ''.join(json.dumps(dict(id=f'fixture_{i}', model='deepseek-flash',
                                   usage=dict(prompt_tokens=10, completion_tokens=5, total_tokens=15,
@@ -20,7 +23,7 @@ def serialize(messages):
 
 @contextmanager
 def worker_container(binary, mode=None):
-    model = 'deepseek-ai/DeepSeek-V4.1-Flash' if mode in ('--long', '--checkpoint') else 'fixture'
+    model = 'deepseek-ai/DeepSeek-V4.1-Flash' if mode in LONG_MODES else 'fixture'
     ident = subprocess.check_output(['docker', 'create', '--network', 'none', '-i', '-w', '/tmp',
                                      'ubuntu:24.04', '/tmp/worker', '--isolated-harbor', model,
                                      *([mode] if mode else []), 'probe'], text=True).strip()
@@ -173,11 +176,12 @@ def check_history(layout, mode, packets, replies):
     """Verify the exact native suffix, association and privacy at every boundary."""
     from os.path import commonprefix
 
+    interval = LONG_MODES[mode] - 1
     start = native = shared = total = peak = 0
     previous = b''
     for turn, packet in enumerate(packets):
         messages = packet['messages']
-        if turn > 2 and (mode == '--long' or (turn - 2) % 7 == 0):
+        if turn > 2 and (turn - 2) % interval == 0:
             start = turn
         assert messages[:2] == packets[0]['messages']
         assert ('read_evidence' in [t['function']['name'] for t in packet['tools']]) == bool(start)
@@ -202,7 +206,7 @@ def check_history(layout, mode, packets, replies):
         peak = max(peak, len(current))
         shared += len(commonprefix([previous, current]))
         previous = current
-    assert native == (2 if mode == '--long' else 64)
+    assert native == {'--long': 2, '--checkpoint=4': 50, '--checkpoint': 64}[mode]
     print(json.dumps(dict(layout=layout, mode=mode, requests=len(packets), native=native,
                           total=total, shared=shared, peak=peak, unshared=total-shared)))
 
@@ -243,11 +247,12 @@ def check_long_prefix():
         replies.append(dict(role='assistant', content='done'))
         *packets, row = exercise('build/mu-worker', replies, mode='--long')
         assert len(packets) == 75 and row['executed'] == 221 and row['outcomes'] == ['ok'] * 221, row
-        *segmented, other = exercise('build/mu-worker', replies, mode='--checkpoint')
-        assert other == row and len(segmented) == len(packets)
-        assert segmented[:3] == packets[:3]
         check_history(layout, '--long', packets, replies)
-        check_history(layout, '--checkpoint', segmented, replies)
+        for mode in ('--checkpoint=4', '--checkpoint'):
+            *segmented, other = exercise('build/mu-worker', replies, mode=mode)
+            assert other == row and len(segmented) == len(packets)
+            assert segmented[:3] == packets[:3]
+            check_history(layout, mode, segmented, replies)
         for first, second in [('events', 'states'), ('states', 'events')]:
             total = shared = 0
             previous = b''
@@ -748,7 +753,7 @@ if __name__ == '__main__':
         check_diagnostics(Path('build/mu-worker'))
         sys.exit(0)
     if sys.argv[1] == 'long':
-        for mode in ('--long', '--checkpoint'):
+        for mode in LONG_MODES:
             check_long_arguments(mode)
         check_long_prefix()
         sys.exit(0)

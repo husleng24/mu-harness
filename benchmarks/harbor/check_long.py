@@ -22,7 +22,14 @@ def head(path):
     return "run_process", dict(cwd=".", argv=["head", "-n", "2", path])
 
 
-def choose(messages, read):
+def edit(report):
+    first, code = report.splitlines()
+    if not first.startswith("NEXT=") or not code.startswith("CODE="):
+        raise ValueError("unexpected report")
+    return "edit_file", dict(path="result", old_text="unset", new_text=code[5:])
+
+
+def choose(messages, read, use_report):
     """Make the next choice solely from this request, including the actual process exit."""
     latest = messages[-1]
     data = json.loads(latest["content"])
@@ -40,6 +47,9 @@ def choose(messages, read):
         if read is head:
             row, = (e for e in view["events"] if e["tool"] == "run_process" and
                     e["status"] == "ok" and json.loads(e["key"]) == head("first")[1])
+            prefix = "child_exit=0 streams_complete=yes stderr=empty stdout_text="
+            if use_report and row["detail"].startswith(prefix):
+                return edit(row["detail"][len(prefix):])
         else:
             row, = (s for s in view["states"] if s["key"] == "read_file first @0+4096")
         return "read_evidence", dict(source_revision=view["source_revision"], record=row["record"])
@@ -48,10 +58,11 @@ def choose(messages, read):
         detail = {k: out[k] for k in fields if k in out}
         raise ValueError(f"unexpected {data['status']} at record {data.get('record')}: {detail}")
     if "content" in out or out.get("stdout", "").startswith("NEXT="):
-        lines = (out["content"] if "content" in out else out["stdout"]).splitlines()
+        content = out["content"] if "content" in out else out["stdout"]
         if lookup:
-            return "edit_file", dict(path="result", old_text="unset", new_text=lines[1][5:])
-        return COMPARE if lines[0] == "NEXT=END" else read(lines[0][5:])
+            return edit(content)
+        first = content.splitlines()[0]
+        return COMPARE if first == "NEXT=END" else read(first[5:])
     if out.get("applied") is True:
         return COMPARE
     if out.get("exit_code") == 0 and out["error"] == "none":
@@ -69,7 +80,7 @@ def reply(turn, call):
     return json.dumps(dict(id=f"r{turn}", choices=[choice])) + "\n"
 
 
-def drive(container, extended, limit, read):
+def drive(container, extended, limit, read, use_report):
     sizes = []
     previous, shared = "", 0
     with subprocess.Popen(["docker", "start", "-ai", container], text=True,
@@ -89,7 +100,7 @@ def drive(container, extended, limit, read):
                 sizes.append(len(line.encode()) - 1)
                 shared += len(commonprefix([previous, line]).encode())
                 previous = line
-                call = choose(packet["messages"], read)
+                call = choose(packet["messages"], read, use_report)
                 proc.stdin.write(reply(len(sizes), call))
                 proc.stdin.flush()
             raise TimeoutError("no worker response")
@@ -99,10 +110,14 @@ def drive(container, extended, limit, read):
                 proc.kill()
 
 
-def exercise(binary, image, count, code, profile, read=read_file):
+def exercise(binary, image, count, code, profile, read=read_file, report=None):
     extended = profile != "search"
     limit = 256 if extended else 20
-    complete = count + 5 <= limit
+    # The expected route is private to the verifier. Both binaries receive
+    # exactly the same task, budget and selector for the report comparison.
+    lookup = report != "inline"
+    required = count + 4 + int(lookup)
+    complete = required <= limit
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         work = root / "in"
@@ -121,14 +136,14 @@ def exercise(binary, image, count, code, profile, read=read_file):
         try:
             subprocess.run(["docker", "cp", str(binary), container + ":/tmp/mu-worker"], check=True)
             subprocess.run(["docker", "cp", str(work) + "/.", container + ":/app"], check=True)
-            packet, status, sizes, shared = drive(container, extended, limit, read)
+            packet, status, sizes, shared = drive(container, extended, limit, read, report is not None)
             subprocess.run(["docker", "cp", container + ":/app/result", root / "out"], check=True)
         finally:
             subprocess.run(["docker", "rm", "-f", container], check=True, stdout=subprocess.DEVNULL)
 
-        calls = count + 5 if complete else limit
+        calls = min(required, limit)
         actions = calls - int(complete)
-        outcomes = (["ok"] * count + ["exit_nonzero", "ok", "replaced", "ok"])[:actions]
+        outcomes = (["ok"] * count + ["exit_nonzero"] + ["ok"] * lookup + ["replaced", "ok"])[:actions]
         expected = dict(dispatch_limit=limit, dispatches=calls, summary_dispatches=0,
                         steps=2 * actions + 1, executed=actions, observations=actions, outcomes=outcomes,
                         denied=0, invalid=0, cleanup_failed=0, observation_missing=0, chat_error="none",
@@ -139,14 +154,16 @@ def exercise(binary, image, count, code, profile, read=read_file):
         if (wrong or len(sizes) != calls or status != int(not complete) or
                 result != (code + "\n" if "replaced" in outcomes else "unset\n")):
             raise RuntimeError(f"verification failed: {wrong}, status={status}, calls={len(sizes)}, result={result!r}")
-        return dict(files=count, profile=profile, variant=code, reader=read.__name__,
+        return dict(files=count, profile=profile, variant=code, reader=read.__name__, report=report,
                     dispatches=calls, steps=packet["steps"], completed=complete,
+                    file_matches=result == code + "\n", rechecked=outcomes[-2:] == ["replaced", "ok"],
                     request_bytes=sum(sizes), peak_request_bytes=max(sizes), shared_prefix_bytes=shared)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("worker", type=Path)
+    parser.add_argument("--baseline", type=Path, help="also run the report comparison on the flags-only worker")
     parser.add_argument("--image", default="ubuntu:24.04", help="local Docker image providing cmp and head")
     args = parser.parse_args()
     print(json.dumps(exercise(args.worker, args.image, 200, "left", "search")), flush=True)
@@ -154,6 +171,10 @@ def main():
         for count, code, read in [(200, "left", read_file), (200, "right", read_file),
                                   (252, "left", read_file), (200, "left", head)]:
             print(json.dumps(exercise(args.worker, args.image, count, code, mode, read)), flush=True)
+        for count, code in [(252, "left"), (252, "right"), (254, "left")]:
+            if args.baseline:
+                print(json.dumps(exercise(args.baseline, args.image, count, code, mode, head, "lookup")), flush=True)
+            print(json.dumps(exercise(args.worker, args.image, count, code, mode, head, "inline")), flush=True)
 
 
 if __name__ == "__main__":

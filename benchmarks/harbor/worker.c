@@ -139,8 +139,9 @@ static int observe(void *ctx, const mu_context_t *delta)
 
 int main(int argc, char **argv)
 {
-    int checkpoint = argc == 5 && !strcmp(argv[3], "--checkpoint");
-    int extended = checkpoint || (argc == 5 && !strcmp(argv[3], "--long"));
+    const char *profile = argc == 5 ? argv[3] : "";
+    size_t trigger = !strcmp(profile, "--checkpoint") ? 8u : !strcmp(profile, "--checkpoint=4") ? 4u : 0u;
+    int extended = trigger || !strcmp(profile, "--long");
     mu_local_decision_t decision;
     char workspace[1024];
     const char *error;
@@ -156,7 +157,7 @@ int main(int argc, char **argv)
     int completed, cleanup_failed;
     /* This guard prevents accidental use on the runner. Only the external
      * orchestrator can ensure a fresh sandbox with no keys or host mounts. */
-    if ((argc != 4 && !extended && !(argc == 5 && !strcmp(argv[3], "--search"))) ||
+    if ((argc != 4 && !extended && strcmp(profile, "--search")) ||
         strcmp(argv[1], "--isolated-harbor") || access("/.dockerenv", F_OK) ||
         !getcwd(workspace, sizeof(workspace)) || !strcmp(workspace, "/")) return 2;
     options.workspace = workspace;
@@ -167,10 +168,8 @@ int main(int argc, char **argv)
     if (extended) {
         if (mu_local_decision_init(&decision, options.text) != MU_OK) return 1;
         options.scope.evidence = &decision.evidence;
-        /* Keep identical suffixes. The experiment varies only the interval
-         * between snapshots, allowing six more complete groups per segment. */
-        memory = checkpoint ? (mu_memory_options_t){MU_MEMORY_CHECKPOINT, 8, 2} :
-                              (mu_memory_options_t){MU_MEMORY_DECISION, 0, 2};
+        /* Vary only the trigger, keeping the same two raw groups on rebuild. */
+        memory = (mu_memory_options_t){trigger ? MU_MEMORY_CHECKPOINT : MU_MEMORY_DECISION, trigger, 2};
         mu_task_decision_config(&config, &decision.memory);
     }
     counts.scope = options.scope;
