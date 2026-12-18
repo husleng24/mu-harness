@@ -125,6 +125,7 @@ mu_result_t rc = mu_host_run(&host_config, &model, &tools, &storage, task, &resu
 - 请求采用 `stream:false`、system/user messages、`max_tokens`、客户端 `tools` 与 auto choice。schema 原样放入 `function.parameters`，不附加 strict，也不削弱约束。不设置温度、独立 thinking 或 parallel 开关。仅显式配置时发送原生 `reasoning_effort`；默认继续省略并保留所选服务／型号的模式，不假设所有新型号都支持关闭思考。
 - 响应必须只有一个 index=0 的完整 choice。`stop` 仅在无调用且有非空可见文本时完成，`tool_calls` 必须携带合法完整调用。`content_filter`／GLM 的 `sensitive`／显式 refusal 为拒绝；合法拒绝与调用混合时不执行。`length`、`network_error`、未知原因、非法 JSON／arguments、重复 ID、未知 message 内容均失败，无自动续写。
 - 所有待执行参数必须是合法对象 JSON，递归拒绝重复键、字符串 NUL 与超过 64 层的结构；对象最多 64 个键。该边界也用于新协议的 schema，不改已有 Codex／Anthropic 的 schema 规则。未知工具／语义非法参数仍由 Host／工具拒绝并反馈。
+- 单个 Chat 响应最多包含 8 项工具调用。解析达到第 9 项时，`action_limit` 诊断说明上限和整批拒绝的结果。该响应的前 8 项也没有交给 Host 执行。先遇到的参数或协议错误仍按原类别报告。以前批次已产生的效果不受影响。
 - 完整 assistant message 中的 `reasoning_content` 和豆包 `encrypted_content` 原值保留在私有历史，随后连同工具结果回传；不写入公共回答、工具输入或日志。识别可选调用 `index`，但不将其或原生 ID 当成内核请求 ID。
 - `mu_chat_failure_code` 只把已提交的 Chat 失败诊断归为固定类别。传输、HTTP、生成长度、响应结构、未知消息字段、重复 ID、批量、参数、输出字节和历史序列化分开记录。扣除会话 PNG 的 Base64 数据后，编码请求超过 256 KiB 时返回 `request_capacity`，恰好等于上限可以发送。其余请求构造错误仍记为 `request`。这两类都已调度，均未调用传输。旧记录中的 `request`、输入投影失败以及历史序列化失败只能定位到阶段，无法反推具体的分配或超限原因。未识别的文本返回 `unknown`。诊断不参与授权或恢复，决策失败时不发布任何部分动作。
 - 工具结果使用 role=tool、匹配的 `tool_call_id` 和编码的 `{status, output}`。必须取得全部匹配观察后才请求下一轮；无私有执行日志或动作重放。

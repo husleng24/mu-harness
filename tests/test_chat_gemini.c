@@ -87,6 +87,14 @@ static const char *expect(int gemini, const char *wire, mu_decision_kind_t expec
     if (!gemini && expected == MU_DECISION_FAILURE) {
         failure = mu_chat_failure_code(out.text);
         CHECK(strcmp(failure, "unknown") != 0);
+        if (!strcmp(failure, "action_limit")) {
+            char message[96];
+            int n = snprintf(message, sizeof(message), "Chat allows at most %zu tool calls. Entire batch rejected",
+                             adapter.max_actions);
+            CHECK(n > 0 && (size_t)n < sizeof(message) && out.text.size == (size_t)n);
+            CHECK(!memcmp(out.text.data, message, out.text.size));
+            CHECK(out.usage.known && out.usage.input == 120 && out.usage.output == 30);
+        }
     }
 #endif
     adapter.discard(state); CHECK(adapter.close(state) == 0);
@@ -276,10 +284,11 @@ static void capacities(int gemini)
     strcpy(wire + offset + MU_CHAT_JSON_CAP, gemini ? "\"}]}}]}" : "\"}}]}");
     const char *failure = expect(gemini, wire, MU_DECISION_FAILURE);
     if (!gemini) CHECK(strcmp(failure, "history") == 0);
-    for (i = 8; i <= 9; ++i) {
+    for (i = 8; i <= 10; ++i) {
         size_t j, used;
         strcpy(wire, gemini ? "{\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"role\":\"model\",\"parts\":[" :
-            "{\"id\":\"r\",\"choices\":[{\"index\":0,\"finish_reason\":\"tool_calls\",\"message\":{\"role\":\"assistant\",\"tool_calls\":[");
+            "{\"id\":\"r\",\"usage\":{\"prompt_tokens\":120,\"completion_tokens\":30,\"total_tokens\":150},"
+            "\"choices\":[{\"index\":0,\"finish_reason\":\"tool_calls\",\"message\":{\"role\":\"assistant\",\"tool_calls\":[");
         used = strlen(wire);
         for (j = 0; j < i; ++j) {
             int n = gemini ? snprintf(wire + used, 512, "%s{\"functionCall\":{\"name\":\"tool\",\"id\":\"id_%zu\",\"args\":{}}}", j ? "," : "", j) :
@@ -287,7 +296,7 @@ static void capacities(int gemini)
             CHECK(n > 0 && n < 512); used += (size_t)n;
         }
         strcpy(wire + used, "]}}]}"); failure = expect(gemini, wire, i == 8 ? MU_DECISION_ACTIONS : MU_DECISION_FAILURE);
-        if (!gemini && i == 9) CHECK(strcmp(failure, "action_limit") == 0);
+        if (!gemini && i > 8) CHECK(strcmp(failure, "action_limit") == 0);
     }
     free(wire);
 }
