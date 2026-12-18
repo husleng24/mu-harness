@@ -132,11 +132,11 @@ jobs:
           if-no-files-found: error
 
   plan:
-    # Compare the displayed scope of a zero-hit result in two isolated synthetic directory trees.
+    # Test an index of already displayed record IDs after a failed lookup on synthetic tasks.
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.suite && inputs.suite != 'regression') ||
       (github.ref_name == 'bench/long-tasks-01' && github.run_attempt == 1 &&
-       (github.event.created || (github.actor == 'husleng24' && github.event.before == 'dddcbecd22422a4d24dd48018aa90ee6dbb520dc')))
+       (github.event.created || (github.actor == 'husleng24' && github.event.before == '5e75771e96da0c818d92864367b230072bd3824e')))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -150,7 +150,7 @@ jobs:
           SUITE: ${{ inputs.suite || (github.event.created && 'paired') || 'recovery' }}
         run: |
           if [[ $SUITE == recovery ]]; then
-            matrix='{"suite":["recovery"],"task":["depth"]}'
+            matrix='{"suite":["recovery"],"task":["reference"]}'
           elif [[ $SUITE == resume || $SUITE == verify ]]; then
             matrix=$(printf '{"suite":["%s"],"task":["75-0","75-1","6-0","6-1"]}' "$SUITE")
           else
@@ -213,7 +213,7 @@ jobs:
           if [[ $SUITE == recovery ]]; then
             docker pull ubuntu:24.04
             docker image inspect --format '{{.Id}}' ubuntu:24.04 >> results/runner.txt
-            timeout 1800 python -B benchmarks/harbor/leaf.py
+            timeout 1800 python -B benchmarks/harbor/reference.py
           elif [[ $SUITE == resume || $SUITE == verify ]]; then
             docker pull ubuntu:24.04
             docker image inspect --format '{{.Id}}' ubuntu:24.04 >> results/runner.txt
