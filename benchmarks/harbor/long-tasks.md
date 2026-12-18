@@ -1,6 +1,8 @@
 # 长任务实验
 
-把三个问题分开计量。μ 能否把任务执行到交付，模型能否利用早期证据，独立判题能否确认产物满足要求。以下结果使用 2026-12-18 的本地工作树，对照为 `9dc96f3`。
+2026-12-18，以 `9dc96f3` 为对照，分别检查长任务执行能力、模型对早期证据的使用、独立判题结果。前半部分记录本地实验，后半部分是 [GitHub Actions](#github-actions) 复核和[真实 DeepSeek 试跑](#deepseek-flash-试跑)。
+
+**目前结论。** 原本在第 35 到 47 次请求后停下的 200 文件任务，现有 6 个确定性正例全部交付。真实模型仍未证明解题率提升。DeepSeek 在 HTTPX 的第 75 轮因工具参数无效停止，未启动另外两题。无密钥 Qwen 的两组提示均为 0/3。
 
 ## 规模依据
 
@@ -12,6 +14,16 @@
 | DeepSWE v1.1 | 972 | 972 | 114.5 / 184 | 620 | 620 | 20 |
 
 这组数据支持在 20 次的历史配对之外，增加 200 次以上的单独压力测试。榜单记录的调用数与 μ 的派发次数口径不同。不能据此估算把某一框架限制在 20 次时的通过率。
+
+再按清单中的 DeepSWE `smoke` 题名过滤上述六份数据。下表每个框架每题三次，调用统计合并同题的九次试验。三列分别对应 Claude Code 2.1.300、Codex 0.162.1、Pi 1.2.0。
+
+| 题目 | Claude Code | Codex | Pi | 调用最少 / 中位数 / 最多 |
+| --- | ---: | ---: | ---: | ---: |
+| HTTPX | 2/3 | 1/3 | 3/3 | 52 / 87 / 115 |
+| Tengo | 3/3 | 2/3 | 1/3 | 98 / 140 / 244 |
+| Eicrud | 1/3 | 1/3 | 1/3 | 103 / 128 / 169 |
+
+这 27 行的后端为 DeepInfra，只有 Pi 的 HTTPX 三次使用 Novita。官方 API 别名、快照、环境、单题次数和预算均可能影响结论。此表用于标定任务长度，不将本仓库的单次试跑插入榜单。
 
 ```sh
 python3 -B benchmarks/harbor/call_budget.py build-stats --fetch
@@ -103,7 +115,7 @@ python3 -B benchmarks/decision/long_tasks.py build-decision/decision_peer --mode
 
 另试了三种把历史引用放到任务文本附近的格式，每种交换两次首文件。6 次均发起了正确回查，随后又要求回查或打开已删除文件，0 次交付。此探索改变了模型看到的排布，未纳入正式序列化。后续评估应同时检查能否取回证据、收到证据后能否完成交付，保留精确答案判据。
 
-## Harbor 判题与自主任务
+## 本地 Harbor 判题与自主任务
 
 从上述清单取两个题集各自的全部三道 `smoke` 题，固定 [Terminal-Bench 2.1](https://github.com/harbor-framework/terminal-bench-2-1/tree/d49e28f1e4ddd13d289e85a5f312a66750951932/tasks) 和 [DeepSWE v1.1](https://github.com/datacurve-ai/deep-swe/tree/0b9fabbb63b9104d678fe965e1632f2dd9eaa2ea/tasks)。本轮使用一次性 Linux 虚拟机、Docker 29.1.3、Compose 2.40.3、Python 3.12 和 Harbor 0.24.0。每次从同一任务镜像启动新容器，核对镜像配置摘要和任务校验和。每个参与者每题一次，自动重试为零。DeepSWE 保持执行与判题断网、独立判题容器及原始资源限制。判题采集的是已提交的更改，工作区里只改文件还不够。
 
@@ -136,3 +148,101 @@ python3 -B benchmarks/decision/long_tasks.py build-decision/decision_peer --mode
 创建 `bench/long-tasks-01` 分支时触发一次配对。包括回归、三道 Terminal-Bench 对照、两组三道 DeepSWE，每个模型试次独占一台运行器并重新校验对照。单题无自动重试，正式题目最多三台并行。后续向此分支推送不会重复推理。无模型服务密钥、计费 API 或对外提交成绩的步骤。
 
 公开仓库[标准运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)标称 4 vCPU、16 GB 内存、14 GB SSD，[单作业最长六小时](https://docs.github.com/en/actions/reference/limits)。[DeepSWE 样例](https://github.com/datacurve-ai/deep-swe/blob/0b9fabbb63b9104d678fe965e1632f2dd9eaa2ea/tasks/httpx-streaming-json-iteration/task.toml)要求 20480 MiB 存储。拉取镜像后按 Docker 所用文件系统实测剩余空间，达不到任务要求即报环境失败。保持原任务配置和判题约束。对照失败、模型桥接异常和实际得分为零分开记录。工作流成功表示评测有效，是否解题以 `trials.jsonl` 中的 `rewards.reward` 为准。
+
+### 云端验收
+
+[Linux 六种配置](https://github.com/husleng24/mu-harness/actions/runs/50231211722)合计 485 次执行，零失败、零跳过。GCC Debug、Release、ASan/UBSan 和 Clang Debug 各 91 项，关闭 Store 为 67 项，关闭 TUI 为 54 项。同名用例跨配置重复执行。
+
+[首次云端运行](https://github.com/husleng24/mu-harness/actions/runs/50229421070)的 CLI 长任务均通过，容器修复未通过。[增加诊断](https://github.com/husleng24/mu-harness/actions/runs/50229796292)后，发现第 609 条记录中的 `edit_file` 返回 `target_type_or_permissions`。改由工作进程的有效用户在容器内创建待修复文件，保留原有的目标文件权限检查。[修复后](https://github.com/husleng24/mu-harness/actions/runs/50230078104)和[再次复核](https://github.com/husleng24/mu-harness/actions/runs/50230943348)均通过。后一次的 12 条 CLI 输出与 5 条容器输出分别同本地记录逐字段相等。
+
+### 云端 Qwen 配对
+
+[首次云端运行](https://github.com/husleng24/mu-harness/actions/runs/50229421070)的九个正式题目作业全部完成。三个 Terminal-Bench 作业与六个 DeepSWE 作业各自先跑空操作和参考解，18 条对照均为预期的 0、1。容器修复失败属于另一个作业，已在上文列出。下表只计云端每个配置的一次采样，每次都从零开始。
+
+| 题目 | 原提示的调用 / 工具提议 | 检查仓库提示的调用 / 工具提议 | 新增通过（两组各自） | 原有通过（两组各自） |
+| --- | ---: | ---: | ---: | ---: |
+| HTTPX | 1 / 0 | 5 / 4 | 0/108 | 1404/1404 |
+| Tengo | 4 / 3 | 6 / 5 | 0/91 | 132/132 |
+| Eicrud | 1 / 0 | 18 / 17 | 0/14 | 168/168 |
+
+原提示的 HTTPX 正常结束，其余五次均因工具响应格式无效停止，六次都有独立评分。追加提示的调用数更高，新增测试通过数相同。HTTPX 的四次搜索各跳过 10 个文件，首个缺口均为 `file_limit`，命中数分别为 0、0、8、0。Tengo 两组都完整扫描过 139 个文件，零匹配。Eicrud 的一次搜索报告 `entry_limit`，此后提出一次文件读取、连续 14 次历史回查。工具名无法说明回查是否命中。所有六次都没提出专用写入、编辑或进程调用。
+
+### DeepSeek Flash 试跑
+
+[无密钥分支](../../.github/workflows/deep-swe.yml)仅做预检。[首次预检](https://github.com/husleng24/mu-harness/actions/runs/50230943383)在 HTTPX 对照通过后、第一次模型派发前失败。Harbor 0.24.0 在智能体运行阶段才应用任务的网络约束。安装阶段检查容器隔离与挂载，进入运行阶段再检查断网策略，确认后才打开模型通道并启动工作进程。[三题复核](https://github.com/husleng24/mu-harness/actions/runs/50231717769)通过。每题包含空操作、参考解及两次模拟响应，模拟响应要求中间实际执行 `pwd`，最后独立判题为 0。
+
+[一次性分支](https://github.com/husleng24/mu-harness/blob/dd9956aeded7417c4054588e2c248612bac5cc4b/.github/workflows/deep-swe.yml)只接受指定仓库、操作者、分支首次创建的第一次运行。按 HTTPX、Tengo、Eicrud 串行，每题最多一次。每台运行器重新校验任务摘要、测试总数和三个对照。只有正式步骤中的父进程接收密钥，Harbor 子进程与任务容器不继承。产物只记录白名单计数、类别和试次内组号。无对话、原生推理、工具参数或密钥。试验没有向榜单提交成绩。
+
+[实际运行](https://github.com/husleng24/mu-harness/actions/runs/50232388788)使用 `deepseek-flash` 和 [high](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/)，当天[官方说明](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)将别名映射到 V4.1-Flash-1214。每题 256 个 HTTP 请求、768 步，每请求最多输出 16384 token，不自动重试。每次按完整计量和高峰价累计估算，达到 10 元就不发下一笔，最后一笔可能跨过阈值。三题总上限 768 次。
+
+| 题目 | 实际 HTTP / 步数 | 已执行动作 | 新增通过 | 原有通过 | 判题及计入方式 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| HTTPX | 75 / 296 | 220 | 0/108 | 1404/1404 | 0 分，工具参数解析中断，`valid=false` |
+| Tengo | 0 / 0 | 0 | — | — | 上游作业失败，跳过 |
+| Eicrud | 0 / 0 | 0 | — | — | 上游作业失败，跳过 |
+
+HTTPX 的 75 个请求均返回 200，响应均带完整计量。前 74 轮的 221 个提议进入 Host，1 个未通过校验，220 个获得授权并执行。第 75 轮提出 `run_process`、`read_file`、`read_file`，Chat 适配器以 `arguments` 拒绝整批，三项都没有执行。原流程将此类终止视为无效试次，串行任务随之停止。保留这笔费用和判题结果，没有重新启动。可比较试次为零，不能给出三题通过率。
+
+| 请求区间 | 提议 | 其中重复 | 已执行 | 输入 token | 缓存命中 | 输出 token | 时段估算 / 元 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1–25 | 67 | 5 | 66 | 228528 | 91520 | 7785 | 0.16997840 |
+| 26–50 | 75 | 26 | 75 | 361856 | 153344 | 9528 | 0.24969088 |
+| 51–74 | 79 | 32 | 79 | 547110 | 198784 | 9117 | 0.38876968 |
+| 75 | 3 | 1 | 0 | 27270 | 2560 | 378 | 0.02627320 |
+| 合计 | 224 | 64 | 220 | 1164764 | 446208 | 26808 | 0.83471216 |
+
+请求始于北京时间 13:32:11 至 13:34:34。命中、未命中、输出三类 token 按每百万 0.02、1、4 元计，未命中 718556。按高峰费率复算为 1.66942432 元，实际结算以服务商账单为准。143.385 秒是 HTTP 等待合计，144.556 秒是智能体阶段，191.25 秒是本次 Harbor 试次，三者不能相加。
+
+前 74 轮有 105 个读取提议，46 个重复。107 个进程提议中有 16 个重复，7 个文本搜索中有 1 个重复，还有两次路径搜索。进程输出有 56 次截断。进程以目录与有序参数相等判断重复，其余以函数对象相等判断。相同提议可能是在必要地复测。未提出 `edit_file`、`write_file` 或 `read_evidence`，进程命令的实际用途无法从组号推断。
+
+### 工具参数中断的无密钥复现
+
+原试次没有记录哪一项不合法，也不能推断具体语法。将原有的首个参数问题分类和下标诊断扩展到 `mu-long`，只给能识别的提议添加固定标签。最终协议判定仍由 Chat 适配器作出。不会补写参数、部分执行或自动追加请求。[三题无密钥回归](https://github.com/husleng24/mu-harness/actions/runs/50233940882)重新检查了所有对照、工具回传和用量校验。
+
+[成对的容器用例](https://github.com/husleng24/mu-harness/actions/runs/50233940992)用同样长的合成历史测试末批。前 74 轮均成功执行 221 项。合法对照多执行 3 项并正常结束，共 76 轮、300 步。将末项替换为带非法转义的 JSON 后，在第 75 轮第 296 步停止，第 3 项记为 `escape`，其余两项也未执行。这里验证的是一条明确的失败路径，不能还原原试次的具体错误。
+
+### 混合工具的公共前缀
+
+同一范围多次读取时，`states` 的首项也可能改写。窗口向前移动时，已经确定的独立事件在 `events` 中只会被追加。[对照实验](https://github.com/husleng24/mu-harness/actions/runs/50234630990)复用了 HTTPX 前 74 轮的[工具名和试次内组号](httpx-shape.jsonl)。每行代表一轮，每项为工具名与组号。实际路径、命令、输出和最后一批无效提议均未保留。以这些组号生成无害命令、查询和合成文件中的读取偏移。各组都实际执行 221 个动作，第 75 轮正常结束。
+
+- 不同范围组给每次读取不同偏移，重复范围组给相同提议相同偏移，其余工具按相同顺序执行。
+- 读取为主组只沿用批次大小。每五轮执行一条命令，其余动作读取不同偏移，检验新事件是否打断稳定的文件状态。
+- 解析同一请求，交换两个数组字段的位置，保留数组中元素顺序。逐次断言解析值和长度相等。分子为相邻请求相同的开头字节数之和，分母为全部 75 次紧凑 JSON 编码总字节数。
+
+| 组合 | 总字节 | 先写状态 | 先写事件 | 变化 |
+| --- | ---: | ---: | ---: | ---: |
+| 不同范围 | 3431116 | 1191197（34.72%） | 1508015（43.95%） | +9.23 个百分点 |
+| 重复范围 | 3243473 | 955627（29.46%） | 1490396（45.95%） | +16.49 个百分点 |
+| 读取为主 | 3674271 | 1267709（34.50%） | 1210348（32.94%） | −1.56 个百分点 |
+
+[实际 C 实现复核](https://github.com/husleng24/mu-harness/actions/runs/50235030583)采用事件在前的固定次序。理由是混合任务中即使第一个文件状态变化，仍能保留已有独立事件的前缀。新增的事件可能打断后面未变的文件状态，这一取舍在读取为主的对照中可见。原 12 条 CLI 和 5 条容器记录除 `shared_prefix_bytes` 外逐字段相同。[变更后的 Linux 矩阵](https://github.com/husleng24/mu-harness/actions/runs/50235030572)再次通过 485 项，零跳过。上述变化发生在付费试跑之后，尚未测量改动后的服务端命中率、时延、费用或解题率。
+
+在全新的一次性 Linux 运行器上，用以下命令复查末批拒绝和混合工具实验。无需模型或密钥。
+
+```sh
+bash benchmarks/harbor/build-worker.sh
+docker pull ubuntu:24.04
+python3 -B benchmarks/live/check_worker.py long
+```
+
+### 工作区与提交差异
+
+三题的官方收集步骤比较任务基准与 `HEAD`，见 [HTTPX](https://github.com/datacurve-ai/deep-swe/blob/0b9fabbb63b9104d678fe965e1632f2dd9eaa2ea/tasks/httpx-streaming-json-iteration/task.toml)、[Tengo](https://github.com/datacurve-ai/deep-swe/blob/0b9fabbb63b9104d678fe965e1632f2dd9eaa2ea/tasks/tengo-destructuring-bindings/task.toml) 和 [Eicrud](https://github.com/datacurve-ai/deep-swe/blob/0b9fabbb63b9104d678fe965e1632f2dd9eaa2ea/tasks/eicrud-keyset-pagination-cursor/task.toml)。工作进程退出后，[只读检查](delivery.sh)在同一容器中比较两棵提交树，并用 Git 状态检测待提交变化，包括已暂存和未忽略的新文件。它不做提交、不刷新索引，也不导出路径、提交号或补丁。仅用来定位交付阶段，最终得分由独立判题器确定。
+
+| `delivery` | 基准与 HEAD 有文件差异 | 工作区有待提交变化 |
+| --- | --- | --- |
+| `clean` | 否 | 否 |
+| `pending` | 否 | 是 |
+| `committed` | 是 | 否 |
+| `both` | 是 | 是 |
+| `unknown` | 无法判定 | 无法判定 |
+
+空提交没有改变文件。工作区状态包含环境自身可能产生的文件，不代表模型确实写入。探测失败不会被记为干净，原有的评分和停止原因仍单独记录。此前试跑缺少这一项，不推断历史提交状态。
+
+[无密钥验收](https://github.com/husleng24/mu-harness/actions/runs/50236248337)在临时 Git 仓库中分别验证空提交、未跟踪文件、已暂存、已提交、提交后另有修改和无效基准。每次有效探测前后比较 HEAD 和索引原始字节。参数及交付相关的 91 项脚本测试通过。[断网容器复核](https://github.com/husleng24/mu-harness/actions/runs/50236248291)的 12 条 CLI、5 条容器记录、两种末批结果和三组前缀对照与上次复核相同。
+
+### 下一轮如何判断改进
+
+1. 优先区分重复探索、改了未提交、提交后验证未通过。若有待提交变化且没有交付差异，单独测试交付提示。若两者皆无，先查模型能否从已经取得的证据推进到实施。
+2. 在相同请求上限与权限下，单独验证能否利用最近的读取和回查结果继续编辑，保留必要的复测。按首个可判题提交、通过的新增测试和原有测试回退衡量，辅以重复提议和输出截断。不要根据重复提议直接跳过工具执行。
+3. 观察具体参数错误类型后再评估工具说明。保留整批校验，既不猜测修复参数，也不隐式重试。真实模型复测需要独立的次数与费用授权，旧试次保留原判定。
