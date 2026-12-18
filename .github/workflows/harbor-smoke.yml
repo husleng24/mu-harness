@@ -132,10 +132,11 @@ jobs:
           if-no-files-found: error
 
   plan:
-    # Only branch creation starts the paired experiment. Later pushes cannot repeat it.
+    # Pin this prefix diagnosis to the preceding revision. No scores or retries.
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.suite && inputs.suite != 'regression') ||
-      (github.ref_name == 'bench/long-tasks-01' && github.event.created && github.run_attempt == 1)
+      (github.ref_name == 'bench/long-tasks-01' && github.run_attempt == 1 &&
+       (github.event.created || (github.actor == 'husleng24' && github.event.before == '48f3e9bcd7125eb6079a91981be98605558b15d4')))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -146,9 +147,11 @@ jobs:
           persist-credentials: false
       - id: plan
         env:
-          SUITE: ${{ inputs.suite || 'paired' }}
+          SUITE: ${{ inputs.suite || (github.event.created && 'paired') || 'diagnose' }}
         run: |
-          if [[ $SUITE == resume || $SUITE == verify ]]; then
+          if [[ $SUITE == diagnose ]]; then
+            matrix=$(cat benchmarks/harbor/matrix.json)
+          elif [[ $SUITE == resume || $SUITE == verify ]]; then
             matrix=$(printf '{"suite":["%s"],"task":["75-0","75-1","6-0","6-1"]}' "$SUITE")
           else
             matrix=$(python3 -B benchmarks/harbor/smoke.py "$SUITE")
@@ -183,6 +186,12 @@ jobs:
           path: upstream
           sparse-checkout: tasks/${{ matrix.task }}
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: matrix.program
+        with:
+          ref: ${{ matrix.program }}
+          path: original
+          persist-credentials: false
       - name: Record capacity and install the leaderboard's Harbor version
         run: |
           bash benchmarks/harbor/hosted.sh
@@ -192,8 +201,13 @@ jobs:
         env:
           CMAKE_BUILD_PARALLEL_LEVEL: 3
         run: |
-          bash benchmarks/harbor/build-worker.sh
-          sha256sum build/mu-worker >> results/runner.txt
+          if [[ $SUITE == diagnose ]]; then
+            (cd original && bash benchmarks/harbor/build-worker.sh)
+            sha256sum original/build/mu-worker >> results/runner.txt
+          else
+            bash benchmarks/harbor/build-worker.sh
+            sha256sum build/mu-worker >> results/runner.txt
+          fi
           python -B -m unittest discover -s benchmarks/harbor -p 'test_local_agent.py'
           python -m pip install -q --no-cache-dir llama-cpp-python==0.3.16 'numpy==1.26.4' Jinja2==3.1.6
           python -m pip check
@@ -207,7 +221,9 @@ jobs:
           OMP_WAIT_POLICY: PASSIVE
         shell: bash
         run: |
-          if [[ $SUITE == resume || $SUITE == verify ]]; then
+          if [[ $SUITE == diagnose ]]; then
+            timeout 1800 python -B benchmarks/harbor/diagnose.py "$TASK"
+          elif [[ $SUITE == resume || $SUITE == verify ]]; then
             docker pull ubuntu:24.04
             docker image inspect --format '{{.Id}}' ubuntu:24.04 >> results/runner.txt
             python -B benchmarks/harbor/resume.py "${TASK%-*}" "${TASK#*-}" --stage "$SUITE"
