@@ -28,7 +28,7 @@ def verify_controls(task, rows):
 
 
 def preflight_ok(task, row):
-    return (row['task'] == task and row['checksum'] == runner.DEEP_SWE[task][0]
+    return (not row['error'] and row['task'] == task and row['checksum'] == runner.DEEP_SWE[task][0]
             and row['client'] == CLIENT and row['sample'] == 0 and row['reward'] == 0
             and row['f2p_passed'] == 0 and row['p2p_passed'] == runner.DEEP_SWE[task][2]
             and row['stop'] == 'complete' and row['dispatch_limit'] == 256 and row['dispatches'] == 2
@@ -73,6 +73,7 @@ def main():
             row.pop('peak_cny', None)
             json.dump(row, out)
         if not preflight_ok(task, row):
+            print('Preflight failed', row.get('stage'), row['error'], row['stop'], len(row['events']))
             raise SystemExit('transport or independent verifier check failed')
         return
     if not permitted(os.environ, json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())):

@@ -730,6 +730,16 @@ def run_trial(task, sample, client, send):
                reward=reward if reward in (0, 1) else None, stop=meter.stop or label(metadata.get('stop')),
                seconds=round(time.monotonic() - start, 2), events=meter.events)
     if long_task:
+        if error and sample == 0:
+            # A synthetic preflight may report the failed invariant. Never
+            # export arbitrary exception text, even in a credential-free run.
+            row['stage'] = {
+                'unexpected Docker network namespace': 'network_namespace',
+                'unexpected trial mount': 'mount',
+                'expected offline agent phase': 'network_policy',
+                'task differs from the controls': 'task_identity',
+                'unacceptable trial isolation': 'container_isolation',
+            }.get(trial['exception_info'].get('exception_message'), 'harbor')
         if trial.get('task_name') != 'datacurve/' + task or trial.get('verifier_environment_mode') != 'separate':
             row['error'] = row['error'] or 'UnexpectedVerifier'
         for kind, total in (('f2p', f2p), ('p2p', p2p)):

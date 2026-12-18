@@ -24,14 +24,14 @@ async def inspect(container):
     return json.loads(await docker('inspect', container))[0]
 
 
-def check_offline_task(state, network, trial):
+def check_offline_task(state, trial):
     # Harbor 0.24 binds three trial-local log directories and enforces
     # no-network through a sidecar. Never mount the checkout or the socket.
     expected = {'/logs/agent': trial / 'agent', '/logs/verifier': trial / 'verifier',
                 '/logs/artifacts': trial / 'artifacts/logs/artifacts'}
-    if network != 'no-network' or state['HostConfig']['NetworkMode'] != 'none' and not (
-            state['HostConfig']['NetworkMode'].startswith('container:') and not state['NetworkSettings']['Networks']):
-        raise ValueError('expected offline Harbor environment')
+    mode = state['HostConfig']['NetworkMode']
+    if mode != 'none' and not (mode.startswith('container:') and not state['NetworkSettings']['Networks']):
+        raise ValueError('unexpected Docker network namespace')
     for mount in state['Mounts']:
         if mount['Type'] != 'bind' or expected.get(mount['Destination']) != Path(mount['Source']):
             raise ValueError('unexpected trial mount')
@@ -62,7 +62,7 @@ class Live(BaseAgent):
             raise ValueError('unacceptable trial isolation')
         if deep:
             self.network = None
-            check_offline_task(state, environment.network_policy.network_mode.value, self.logs_dir.resolve().parent)
+            check_offline_task(state, self.logs_dir.resolve().parent)
         else:
             if state['Mounts']:
                 raise ValueError('unexpected trial mounts')
@@ -83,6 +83,10 @@ class Live(BaseAgent):
                                  '/tmp/bench/client.mjs', self.name()])
 
     async def run(self, instruction, environment, context):
+        # Harbor 0.24 installs the agent's network policy between setup and
+        # run. Check it before opening the meter or starting the worker.
+        if self.network is None and environment.network_policy.network_mode.value != 'no-network':
+            raise ValueError('expected offline agent phase')
         started = time.monotonic()
         reader, writer = await asyncio.open_unix_connection(os.environ['BENCH_SOCKET'], limit=LIMIT + 1)
         process = await asyncio.create_subprocess_exec(*self.command, instruction + instruction_suffix(self.name()),
