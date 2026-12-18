@@ -34,7 +34,7 @@ def report(pairs):
     print("## Qwen3-4B-Q4_K_M paired continuations\n")
     print("Delivery compares the feedback flag on one build. Edit recovery compares two revisions.")
     print("Each case has three paired seeds. Summarized cases use two intervening reads.\n")
-    print("| Case | Exact files A/B | Delivered A/B | Gained | Lost | False DONE A/B | First action changed |")
+    print("| Case | Exact files A/B | Delivered A/B | Gained | Lost | False DONE A/B | First reply changed |")
     print("|---|---|---|---|---|---|---|")
     for name in sorted({case for case, _ in pairs}):
         group = [pairs[name, seed] for seed in SEEDS]

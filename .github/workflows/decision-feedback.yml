@@ -2,12 +2,6 @@ name: Paired decision feedback (hosted CPU, no keys)
 
 on:
   workflow_dispatch:
-  push:
-    branches: [bench/p0-edit-feedback]
-    paths:
-      - .github/workflows/decision-feedback.yml
-      - benchmarks/decision/feedback.py
-      - 'benchmarks/decision/feedback/**'
 
 permissions:
   contents: read

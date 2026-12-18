@@ -2,8 +2,6 @@ name: Shared decision histories across CPU readers
 
 on:
   workflow_dispatch:
-  push:
-    branches: [bench/p0-readers-01]
 
 permissions:
   contents: read

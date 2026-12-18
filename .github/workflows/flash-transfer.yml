@@ -2,8 +2,6 @@ name: Native Responses memory preflight (no keys)
 
 on:
   workflow_dispatch:
-  push:
-    branches: [bench/p0-flash-preflight]
 
 permissions:
   contents: read
