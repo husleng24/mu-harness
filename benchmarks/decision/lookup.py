@@ -40,7 +40,10 @@ def lookup_args(row, view):
 def main(args):
     reader = load_reader(args.model) if args.model else None
     name = reader[1] if reader else "scripted"
-    order = list(product(REGIONS, ("decision", "raw"), (True, False)))
+    # A full history has no named DM references. The production host already
+    # hides its summary-only tool, so never advertise a fourth unusable arm.
+    arms = (("decision", True), ("decision", False), ("raw", False))
+    order = [(region, policy, listed) for region, (policy, listed) in product(REGIONS, arms)]
     random.Random(args.seed).shuffle(order)
     starts = {}
     with args.out.open("x", encoding="utf-8") as stream, \
@@ -57,7 +60,7 @@ def main(args):
                 # Change only the list passed to the chat template. The DM
                 # policy text, backend, approval and parsing remain identical.
                 reduced = [t for t in body["tools"] if t["name"] != "read_evidence"]
-                require(len(reduced) + 1 == len(body["tools"]), "Missing lookup tool")
+                require(len(reduced) + int(bool(view)) == len(body["tools"]), "Wrong lookup exposure")
                 shown = body if listed else dict(body, tools=reduced)
                 if reader:
                     result, error = infer(reader, shown, seed, LIMIT)
@@ -76,10 +79,12 @@ def main(args):
             print(compact(dict(model=name, listed=listed, **row)), file=stream, flush=True)
             print(name, args.seed, policy, listed, region, "delivered", row["delivered"], flush=True)
     require(len({v["file"] for v in starts.values()}) == 1, "Different current files")
-    require(len({v["presented"] for v in starts.values()}) == 8, "Conditions collapsed")
-    for region, policy in product(REGIONS, ("decision", "raw")):
-        a, b = (starts[region, policy, listed] for listed in (True, False))
+    require(len({v["presented"] for v in starts.values()}) == len(order), "Conditions collapsed")
+    for region in REGIONS:
+        a, b = (starts[region, "decision", listed] for listed in (True, False))
         require(a["frame"] == b["frame"] == a["presented"], "Different handoff between arms")
+        raw = starts[region, "raw", False]
+        require(raw["frame"] == raw["presented"], "Full-history tools changed")
 
 
 if __name__ == "__main__":
