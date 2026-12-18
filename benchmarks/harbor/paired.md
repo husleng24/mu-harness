@@ -88,6 +88,17 @@ Git 服务两组的末次响应都要求调用 `run_process`。桥接层分别�
 
 按 [DeepSeek 的工具调用文档](https://api-docs.deepseek.com/zh-cn/guides/tool_calls/)，严格模式要求 Beta 端点以及所有函数开启 `strict`。它不接受[现有工具定义](../../adapters/tools/local_tools.c)中的 `edit_file.old_text.minLength` 和 `run_process.argv` 的 `minItems`、`maxItems`。这里仅核对了公开文档和本地定义，没有切换端点、删减约束或请求模型修补。后续可以单独验证[第 16 节的参数说明](../../docs/optimization-plan.md#16-进程参数的离线验证)，应同时核对合法执行次数和独立得分。
 
+### 补充参数说明能否防止失败
+
+[GitHub Actions](https://github.com/husleng24/mu-harness/actions/runs/50343256740) 按[预定方案](../../docs/optimization-plan.md#25-2026-12-19-进程参数的单次生成检查)在 Qwen3-4B-Q4_K_M 上逐组核对相同的初始请求。只追加一条关于 JSON 分隔与转义的说明。每组 8 次生成，额外说明共增加 128 个输入 token。
+
+| 说明 | 未能解析 JSON | 能解析但参数不符 | 参数、实际输出均正确 |
+| --- | ---: | ---: | ---: |
+| 原说明 | 1 | 4 | 3 |
+| 追加说明 | 1 | 2 | 5 |
+
+分隔符、引号、嵌套对象两组都正确。普通文本和字面转义仅追加说明后正确。换行与混合字符均能解码但参数不符。两组都在反斜杠样本上出现语法错误。8 次不符合预期的生成均未执行。[归档](evidence/50343256740.jsonl.gz)可用[离线检查](../live/test_long_trials.py)复核。这个小实验支持进一步检验参数保真度，没有显示语法错误减少。未把提示加入产品。
+
 ## 历史容量的独立回归
 
 正式运行没有保留命令、观察正文和失败时的分配点。`session_resource` 只定位到会话层。可以独立复现的一条路径是历史诊断累计超过 65,536 字节。[4740ef7](https://github.com/husleng24/mu-harness/commit/4740ef7) 在两个截断标志均已知且确实有截断时，改为一次列出受影响的流。原始观察、退出诊断、授权、预算和回查契约不变。

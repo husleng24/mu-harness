@@ -16,6 +16,27 @@ import runner
 
 
 class Argv(unittest.TestCase):
+    def test_offline_pairs_bind_success_to_an_executed_command(self):
+        from argv_probe import CASES
+        archive = Path(__file__).parents[1] / 'harbor/evidence/50343256740.jsonl.gz'
+        with gzip.open(archive, 'rt') as log:
+            rows = list(map(json.loads, log))
+        self.assertEqual(len(rows), 2 * len(CASES))
+        for case in CASES:
+            plain, hint = sorted((r for r in rows if r['case'] == case), key=lambda r: r['hint'])
+            self.assertFalse(plain['hint'])
+            self.assertTrue(hint['hint'])
+            self.assertEqual(plain['base'], hint['base'])
+            self.assertNotEqual(plain['prompt'], hint['prompt'])
+            for r in (plain, hint):
+                self.assertEqual(r['model'], 'Qwen3-4B-Q4_K_M')
+                self.assertEqual(r['executed'], int(r['exact']))
+                if case == 'backslashes':
+                    self.assertEqual((r['stop'], r['issue'], r['executed']), ('invalid_response', 'json_syntax', 0))
+                else:
+                    self.assertEqual(r['calls'], ['run_process'])
+        self.assertEqual([sum(r['executed'] for r in rows if r['hint'] == h) for h in (False, True)], [3, 5])
+
     def test_only_the_exact_fixture_can_run(self):
         from argv_probe import exact
         values = ('a"b\\c\nd', 'two,items')
