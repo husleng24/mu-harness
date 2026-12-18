@@ -23,8 +23,9 @@ def head(path):
 
 
 def edit(report):
-    first, code = report.splitlines()
-    if not first.startswith("NEXT=") or not code.startswith("CODE="):
+    # head returns two lines. A full read also includes the fixture's padding.
+    first, code, padding = report.split("\n", 2)
+    if not first.startswith("NEXT=") or not code.startswith("CODE=") or padding.strip("."):
         raise ValueError("unexpected report")
     return "edit_file", dict(path="result", old_text="unset", new_text=code[5:])
 
