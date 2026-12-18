@@ -27,7 +27,7 @@ def choose(body):
         if any(r["status"] != "ok" for r in raw):
             raise ValueError("unexpected tool failure")
         last = json.loads(raw[-1]["output"])
-        if last["path"] == "first" and len(raw) == 2:
+        if last["path"] == "first" and len(raw) >= 2:
             end = json.loads(raw[-2]["output"])
             if not end["content"].startswith("NEXT=END\n"):
                 raise ValueError("missing final observation")
@@ -44,16 +44,17 @@ def choose(body):
     return propose("read_file", dict(path=path, offset=0, length=4096))
 
 
-def check_index(body, paths):
+def check_index(body, paths, snapshot):
     """Independently check every reference before the first historical lookup."""
     _, view, raw = evidence(body)
-    revision = 3 * len(paths) + 1
+    revision = 3 * snapshot + 1
     if (not view or view["kind"] != "mu_decision" or view["events"] or
             view["source_revision"] != revision or view["first_record"] != revision - 6 or
-            [o["record"] for o in raw] != [revision - 4, revision - 1]):
+            [o["record"] for o in raw[:2]] != [revision - 4, revision - 1] or
+            [json.loads(o["output"])["path"] for o in raw] != paths[snapshot-2:]):
         raise ValueError("inconsistent history window")
     actual = [(s["key"], s["record"], s["applicability"]) for s in view["states"]]
-    expected = [(f"read_file {p} @0+4096", 3 * i, "unknown") for i, p in enumerate(paths, 1)]
+    expected = [(f"read_file {p} @0+4096", 3 * i, "unknown") for i, p in enumerate(paths[:snapshot], 1)]
     if actual != expected:
         raise ValueError("missing, reordered or misbound observation")
 
@@ -73,7 +74,10 @@ def token_prefix(trace, tokenizer):
     return dict(tokenizer=name, tokens=total, peak_tokens=peak, shared_prefix_tokens=shared)
 
 
-def run(peer, stored, count, width, code, scenario="lookup", reader=None, tokenizer=None):
+def run(peer, stored, count, width, code, scenario="lookup", reader=None, tokenizer=None, checkpoint=False):
+    # With trigger 8 and keep 2, the first snapshot is at 9, then every 7 groups.
+    interval = 7 if checkpoint else 1
+    snapshot = count - (count - 2) % interval
     named = scenario == "named"
     short = scenario == "short"
     task = NAMED_TASK if named else READER_TASK if reader else TASK
@@ -89,6 +93,8 @@ def run(peer, stored, count, width, code, scenario="lookup", reader=None, tokeni
         budget = count + (1 if short or named else 2)
         command = [peer, "run", "--model", "local", "--workspace", work, "--allow-read",
                    "--steps", str(2 * count + 3), "--requests", str(budget)]
+        if checkpoint:
+            command.extend(["--memory", "checkpoint", "--memory-trigger-groups", "8", "--memory-keep-groups", "2"])
         if stored:
             (root / "store").mkdir(mode=0o700)
             command.extend(["--store", root / "store"])
@@ -102,14 +108,14 @@ def run(peer, stored, count, width, code, scenario="lookup", reader=None, tokeni
             if turn > count + 1:
                 raise ValueError("extra model call")
             if turn == count:
-                check_index(body, paths)
+                check_index(body, paths, snapshot)
             if reader and turn >= count:
                 return local_response(model, template, body)
             text = choose(body)
             if turn < count:
                 expected = propose("read_file", dict(path=paths[turn], offset=0, length=4096))
             elif turn == count and (not named or text.startswith("<tool_call>")):
-                expected = propose("read_evidence", dict(source_revision=3 * count + 1, record=3))
+                expected = propose("read_evidence", dict(source_revision=3 * snapshot + 1, record=3))
             else:
                 expected = code + "/" + paths[-1]
             if text != expected:
@@ -123,7 +129,7 @@ def run(peer, stored, count, width, code, scenario="lookup", reader=None, tokeni
         fields = dict(s.split("=", 1) for s in result["diagnostic"].split() if "=" in s)
         archived = int(fields.get("archived_records", 0))
         ok = (len(trace) == budget and not result["error"] and fields.get("host_api") == "0" and
-              archived == (3 * (budget - 3) if stored else 0) and
+              archived == (3 * ((budget - 3) // interval * interval) if stored else 0) and
               fields.get("model_http_attempts") == str(budget) and
               fields.get("main_dispatches") == str(budget) and fields.get("summary_dispatches") == "0" and
               fields.get("memory_error") == ("budget" if short else "none"))
@@ -148,7 +154,8 @@ def run(peer, stored, count, width, code, scenario="lookup", reader=None, tokeni
             ok = ok and (named or recovered)
             details.update(model=name, recovered=recovered, answer=result["answer"], error=result["error"],
                            predictions=[{k: v for k, v in row.items() if k != "request"} for row in trace[count:]])
-        return dict(storage="sqlite" if stored else "ram", files=count, width=width, variant=code, scenario=scenario,
+        return dict(storage="sqlite" if stored else "ram", mode="checkpoint" if checkpoint else "decision",
+                    files=count, width=width, variant=code, scenario=scenario,
                     budget=budget, calls=len(trace), request_bytes=sum(t["bytes"] for t in trace),
                     peak_request_bytes=max((t["bytes"] for t in trace), default=0), shared_prefix_bytes=shared,
                     archived=archived, host_error=fields.get("host_error"),
@@ -159,18 +166,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("peer", type=Path)
     parser.add_argument("--store", action="store_true")
+    parser.add_argument("--checkpoint", action="store_true", help="append between 8/2 historical snapshots")
     parser.add_argument("--files", type=int, default=200)
     optional = parser.add_mutually_exclusive_group()
     optional.add_argument("--model", type=Path, help="use a local reader for lookup and final answer only")
     optional.add_argument("--tokenizer", type=Path, help="measure prompt tokens with a pinned local GGUF")
     args = parser.parse_args()
-    if not 8 <= args.files <= 1000:
-        parser.error("choose 8 to 1000 files")
+    minimum = 9 if args.checkpoint else 8
+    if not minimum <= args.files <= 1000:
+        parser.error(f"choose {minimum} to 1000 files")
     if args.model:
         reader = load_reader(args.model, 32768)
         for scenario in ("lookup", "named"):
             for code in ("AMBER", "IVORY"):
-                row = run(args.peer.resolve(), args.store, args.files, 4096, code, scenario, reader=reader)
+                row = run(args.peer.resolve(), args.store, args.files, 4096, code, scenario,
+                          reader=reader, checkpoint=args.checkpoint)
                 print(json.dumps(row), flush=True)
         return 0
     # Tokenization needs no inference context. Allocate just one local batch.
@@ -179,7 +189,8 @@ def main():
     for width, code, scenario in [(64, "left", "lookup"), (4096, "left", "lookup"),
                                   (4096, "right", "lookup"), (4096, "left", "short"),
                                   (4096, "AMBER", "named"), (4096, "IVORY", "named")]:
-        row = run(args.peer.resolve(), args.store, args.files, width, code, scenario, tokenizer=tokenizer)
+        row = run(args.peer.resolve(), args.store, args.files, width, code, scenario,
+                  tokenizer=tokenizer, checkpoint=args.checkpoint)
         print(json.dumps(row), flush=True)
         failed |= not row["expected"]
     return int(failed)

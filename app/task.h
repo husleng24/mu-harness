@@ -80,6 +80,7 @@ typedef struct {
  * model, task and explicit --requests shared by main and summary dispatches.
  * Omitted --memory selects decision. Decision retains two complete groups
  * unless --memory-keep-groups specifies a positive count. It has no trigger.
+ * Checkpoint requires explicit trigger > keep >= 1 and uses no auxiliary model.
  * CLI request and step limits accept positive size_t, not the TUI settings range.
  * @return Nonzero on success; output is unchanged on failure.
  */

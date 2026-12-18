@@ -27,7 +27,7 @@ typedef struct {
     size_t summary_bytes;       /**< Derived view limit in bytes, including provenance. */
     size_t summary_input_bytes; /**< Maximum auxiliary USER input or restored cold payload bytes. */
     size_t json_workspace_bytes; /**< Fixed encoding pool including any decision reference copies. */
-    mu_decision_memory_t *decision; /**< Exclusive descriptor for DECISION. Otherwise NULL. Zero-init and recompile. */
+    mu_decision_memory_t *decision; /**< Exclusive descriptor for DECISION or CHECKPOINT. Otherwise NULL. */
 } mu_session_config_t;
 
 /** Session outcome. Main history borrows caller storage. Auxiliary history is
@@ -84,6 +84,13 @@ const char *mu_session_summary_instructions(void);
  * After DECISION, a custom planner must rebuild or replace the view at the
  * next model boundary. KEEP would retain stale state and is a policy error.
  *
+ * CHECKPOINT uses the same budgets, descriptor and suffix, but records only
+ * historical observations. Use only for unversioned EVENT, RESULT and OMIT
+ * sources without revocation. Other facts fail on reconstruction. KEEP may
+ * append new turns to this generation. The summary and its source_revision
+ * stay fixed until replacement. Each model request gets its own lookup scope
+ * for exactly that snapshot. No current-state query is available.
+ *
  * Internally allocates bounded control/view storage, two summary_bytes buffers,
  * json_workspace_bytes for prefix encoding when needed, and for a model summary
  * auxiliary storage bounded by summary_input_bytes and the model's output bounds.
@@ -106,7 +113,7 @@ const char *mu_session_summary_instructions(void);
  *
  * @param[in] config Non-NULL limits/policy; callback plan is required.
  * @param[in] model Non-NULL main model descriptor.
- * @param[in] summary Independent auxiliary descriptor; optional for KEEP/WINDOW/DECISION.
+ * @param[in] summary Independent auxiliary descriptor; only required for SUMMARY/ADAPTIVE.
  * @param[in] tools Non-NULL main tool descriptor; original authorization applies.
  * @param[in] storage Non-NULL caller-owned authoritative history/kernel storage.
  * @param[in] task Initial task, borrowed for this call.

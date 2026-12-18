@@ -28,14 +28,15 @@ def choose(messages, read):
     data = json.loads(latest["content"])
     if "task" in data:
         return read("first")
-    view = None
-    lookup = False
     if latest["role"] == "user":
-        view = json.loads(data["derived_summary"])
         lookup = data["records"][-2].get("name") == "read_evidence"
         data = data["records"][-1]
+    else:
+        lookup = messages[-2]["tool_calls"][-1]["function"]["name"] == "read_evidence"
     out = json.loads(data["output"])
     if out.get("exit_code") == 1 and out["error"] == "process_exit" and data["status"] == "error":
+        snapshot = next(m for m in reversed(messages) if m["role"] == "user")
+        view = json.loads(json.loads(snapshot["content"])["derived_summary"])
         if read is head:
             row, = (e for e in view["events"] if e["tool"] == "run_process" and
                     e["status"] == "ok" and json.loads(e["key"]) == head("first")[1])
@@ -98,7 +99,8 @@ def drive(container, extended, limit, read):
                 proc.kill()
 
 
-def exercise(binary, image, count, code, extended, read=read_file):
+def exercise(binary, image, count, code, profile, read=read_file):
+    extended = profile != "search"
     limit = 256 if extended else 20
     complete = count + 5 <= limit
     with tempfile.TemporaryDirectory() as folder:
@@ -114,7 +116,7 @@ def exercise(binary, image, count, code, extended, read=read_file):
         # hosted runner can have a different owner inside the container.
         cmd = ["docker", "create", "--network=none", "-i", "-w", "/app", image,
                "sh", "-ec", 'printf "%s\\n" unset >result; exec "$@"', "fixture",
-               "/tmp/mu-worker", "--isolated-harbor", MODEL, "--long" if extended else "--search", TASK]
+               "/tmp/mu-worker", "--isolated-harbor", MODEL, "--" + profile, TASK]
         container = subprocess.check_output(cmd, text=True).strip()
         try:
             subprocess.run(["docker", "cp", str(binary), container + ":/tmp/mu-worker"], check=True)
@@ -137,7 +139,7 @@ def exercise(binary, image, count, code, extended, read=read_file):
         if (wrong or len(sizes) != calls or status != int(not complete) or
                 result != (code + "\n" if "replaced" in outcomes else "unset\n")):
             raise RuntimeError(f"verification failed: {wrong}, status={status}, calls={len(sizes)}, result={result!r}")
-        return dict(files=count, profile="long" if extended else "search", variant=code, reader=read.__name__,
+        return dict(files=count, profile=profile, variant=code, reader=read.__name__,
                     dispatches=calls, steps=packet["steps"], completed=complete,
                     request_bytes=sum(sizes), peak_request_bytes=max(sizes), shared_prefix_bytes=shared)
 
@@ -147,10 +149,11 @@ def main():
     parser.add_argument("worker", type=Path)
     parser.add_argument("--image", default="ubuntu:24.04", help="local Docker image providing cmp and head")
     args = parser.parse_args()
-    for count, code, extended in [(200, "left", False), (200, "left", True),
-                                   (200, "right", True), (252, "left", True)]:
-        print(json.dumps(exercise(args.worker, args.image, count, code, extended)), flush=True)
-    print(json.dumps(exercise(args.worker, args.image, 200, "left", True, head)), flush=True)
+    print(json.dumps(exercise(args.worker, args.image, 200, "left", "search")), flush=True)
+    for mode in ("long", "checkpoint"):
+        for count, code, read in [(200, "left", read_file), (200, "right", read_file),
+                                  (252, "left", read_file), (200, "left", head)]:
+            print(json.dumps(exercise(args.worker, args.image, count, code, mode, read)), flush=True)
 
 
 if __name__ == "__main__":

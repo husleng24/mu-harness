@@ -51,6 +51,7 @@ static int select_memory(mu_run_options_t *run, int keep_set)
     if (!strcmp(run->mode, "window")) m->mode = MU_MEMORY_WINDOW;
     else if (!strcmp(run->mode, "summary")) m->mode = MU_MEMORY_SUMMARY;
     else if (!strcmp(run->mode, "adaptive") && m->keep_groups) m->mode = MU_MEMORY_ADAPTIVE;
+    else if (!strcmp(run->mode, "checkpoint") && m->keep_groups) m->mode = MU_MEMORY_CHECKPOINT;
     else return 0;
     return 1;
 }
@@ -254,8 +255,8 @@ const char *mu_task_turn_policy(mu_turn_input_t first, int executing_plan)
 const char *mu_task_policy(const mu_memory_options_t *memory)
 {
     if (!memory) return TASK_POLICY ANSWER_POLICY;
-    if (memory->mode == MU_MEMORY_DECISION) return RUN_POLICY
-        " In mu_decision, states are last observations and events are earlier independent outcomes. "
+    if (memory->mode == MU_MEMORY_DECISION || memory->mode == MU_MEMORY_CHECKPOINT) return RUN_POLICY
+        " In mu_decision, states and events report observations as of source_revision. Later tool results may supersede them. "
         "Unknown applicability leaves current inputs unverified. Use read_evidence for missing historical details.";
     if (memory->mode != MU_MEMORY_ADAPTIVE) return RUN_POLICY;
     return RUN_POLICY

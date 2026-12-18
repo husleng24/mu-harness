@@ -164,6 +164,11 @@ done:
     return size;
 }
 
+static int has_evidence(mu_memory_mode_t mode)
+{
+    return mode == MU_MEMORY_DECISION || mode == MU_MEMORY_CHECKPOINT;
+}
+
 static int compact(const mu_session_config_t *c, const mu_model_adapter_t *model,
                    mu_host_context_t *candidate, mu_memory_mode_t mode,
                    unsigned char *destination, mu_session_result_t *result,
@@ -199,9 +204,9 @@ static int compact(const mu_session_config_t *c, const mu_model_adapter_t *model
             result->error = MU_SESSION_ARCHIVE; goto done;
         }
     }
-    if (mode == MU_MEMORY_DECISION) {
+    if (has_evidence(mode)) {
         mu_bytes_t view;
-        result->error = mu_decision_build(snapshot, c, boundary->request_id, &source, cut, &view);
+        result->error = mu_decision_build(snapshot, c, mode, &source, cut, &view);
         if (result->error != MU_SESSION_OK) goto done;
         memcpy(destination, view.data, view.size);
         size = view.size;
@@ -266,13 +271,9 @@ mu_result_t mu_session_run(const mu_session_config_t *c,
         size_t groups;
         int had_snapshot = snapshot.writer.memory != NULL;
         rc = mu_host_advance(state, mu_host_state_size(), &event);
-        /* One advance consumes a model request and its serial action batch.
-         * No tool may borrow a reference into the following decision. The
-         * active summary itself lives separately in a double-buffered slot. */
-        if (had_snapshot) {
-            c->decision->private_snapshot = NULL;
-            mu_json_writer_close(&snapshot.writer);
-        }
+        /* End the previous request's lookup scope before planning. Only a
+         * historical checkpoint can keep its backing storage across turns. */
+        if (had_snapshot) c->decision->private_snapshot = NULL;
         if (rc != MU_OK) { out.error = MU_SESSION_POLICY; goto stop; }
         if (event.kind == MU_HOST_STOPPED) {
             out.main = event.data.result;
@@ -286,19 +287,19 @@ mu_result_t mu_session_run(const mu_session_config_t *c,
         if (c->policy.plan(c->policy.configuration, &event.data.model.context, event.data.model.first_record, &plan) != MU_OK ||
             (plan.mode != MU_MEMORY_KEEP && plan.mode != MU_MEMORY_WINDOW &&
              plan.mode != MU_MEMORY_SUMMARY && plan.mode != MU_MEMORY_ADAPTIVE &&
-             plan.mode != MU_MEMORY_DECISION) ||
+             !has_evidence(plan.mode)) ||
             mu_memory_check(&event.data.model.context, plan.first_record, &groups) != MU_OK ||
-            ((plan.mode == MU_MEMORY_ADAPTIVE || plan.mode == MU_MEMORY_DECISION) && !groups) ||
-            /* Appending after DECISION would reuse applicability for older
-             * inputs and advertise references that have already expired. */
-            (plan.mode == MU_MEMORY_KEEP && (had_snapshot || plan.first_record != event.data.model.first_record))) {
+            ((plan.mode == MU_MEMORY_ADAPTIVE || has_evidence(plan.mode)) && !groups) ||
+            (plan.mode == MU_MEMORY_KEEP && ((had_snapshot && !snapshot.historical) ||
+                                              plan.first_record != event.data.model.first_record))) {
             out.error = MU_SESSION_POLICY; goto stop;
         }
         if (plan.mode != MU_MEMORY_KEEP) {
             mu_host_context_t candidate = { event.data.model, plan.first_record, {NULL, 0}, view, storage->record_capacity };
+            if (had_snapshot) mu_json_writer_close(&snapshot.writer);
             slot = 1u - slot;
             if (plan.mode != MU_MEMORY_WINDOW) {
-                int invalid = plan.mode == MU_MEMORY_DECISION ?
+                int invalid = has_evidence(plan.mode) ?
                     !c->decision || !c->decision->describe || c->decision->private_snapshot :
                     !summary || !c->policy.finish;
                 if (plan.first_record <= 1 || invalid || !c->summary_bytes ||
@@ -312,7 +313,10 @@ mu_result_t mu_session_run(const mu_session_config_t *c,
             }
         }
         if (!dispatch(c, &out, 0)) goto stop;
-        if (plan.mode == MU_MEMORY_DECISION) c->decision->private_snapshot = &snapshot;
+        if (snapshot.writer.memory) {
+            snapshot.model = event.data.model.request_id;
+            c->decision->private_snapshot = &snapshot;
+        }
         continue;
 stop:
         if (cancelled(c)) {

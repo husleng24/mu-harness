@@ -20,7 +20,7 @@ def serialize(messages):
 
 @contextmanager
 def worker_container(binary, mode=None):
-    model = 'deepseek-ai/DeepSeek-V4.1-Flash' if mode == '--long' else 'fixture'
+    model = 'deepseek-ai/DeepSeek-V4.1-Flash' if mode in ('--long', '--checkpoint') else 'fixture'
     ident = subprocess.check_output(['docker', 'create', '--network', 'none', '-i', '-w', '/tmp',
                                      'ubuntu:24.04', '/tmp/worker', '--isolated-harbor', model,
                                      *([mode] if mode else []), 'probe'], text=True).strip()
@@ -141,7 +141,7 @@ def batch(turn, *calls):
         for i, (name, args) in enumerate(calls)])
 
 
-def check_long_arguments():
+def check_long_arguments(mode):
     """Match the observed batch counts, never reconstruct private arguments."""
     write = ('write_file', dict(path='note', content='ok', overwrite=False))
     read = ('read_file', dict(path='note', offset=0, length=2))
@@ -154,7 +154,7 @@ def check_long_arguments():
             last['tool_calls'][2]['function']['arguments'] = r'{"path":"private-fixture\q"}'
         else:
             replies.append(dict(role='assistant', content='done'))
-        *packets, row = exercise('build/mu-worker', replies, int(broken), '--long')
+        *packets, row = exercise('build/mu-worker', replies, int(broken), mode)
         events = replay('mu-long', packets, replies)
         assert len(events) == row['dispatches'] == (75 if broken else 76)
         total = 221 if broken else 224
@@ -166,7 +166,45 @@ def check_long_arguments():
             assert events[-1]['argument_issue'] == 'escape' and events[-1]['argument_index'] == 2
         else:
             assert all('argument_issue' not in event for event in events)
-        print('long batch', row['chat_error'], 'dispatches', len(events), 'executed', total, 'steps', row['steps'])
+        print(mode, 'batch', row['chat_error'], 'dispatches', len(events), 'executed', total, 'steps', row['steps'])
+
+
+def check_history(layout, mode, packets, replies):
+    """Verify the exact native suffix, association and privacy at every boundary."""
+    from os.path import commonprefix
+
+    start = native = shared = total = peak = 0
+    previous = b''
+    for turn, packet in enumerate(packets):
+        messages = packet['messages']
+        if turn > 2 and (mode == '--long' or (turn - 2) % 7 == 0):
+            start = turn
+        assert messages[:2] == packets[0]['messages']
+        assert ('read_evidence' in [t['function']['name'] for t in packet['tools']]) == bool(start)
+        if start:
+            projection = messages[2]
+            assert projection['role'] == 'user' and 'private-fixture' not in projection['content']
+            assert projection == packets[start]['messages'][2]
+            content = json.loads(projection['content'])
+            assert content['source_revision'] == 1 + sum(1 + 2*len(r['tool_calls']) for r in replies[:start])
+            assert sum(r['kind'] == 'decision' for r in content['records']) == 2
+        tail = iter(messages[3 if start else 2:])
+        for reply in replies[start:turn]:
+            assert next(tail) == reply
+            for call in reply['tool_calls']:
+                result = next(tail)
+                assert result['role'] == 'tool' and result['tool_call_id'] == call['id']
+                assert json.loads(result['content'])['status'] == 'ok'
+        assert next(tail, None) is None
+        native += int(turn > start)
+        current = json.dumps(packet, ensure_ascii=False, separators=(',', ':')).encode()
+        total += len(current)
+        peak = max(peak, len(current))
+        shared += len(commonprefix([previous, current]))
+        previous = current
+    assert native == (2 if mode == '--long' else 64)
+    print(json.dumps(dict(layout=layout, mode=mode, requests=len(packets), native=native,
+                          total=total, shared=shared, peak=peak, unshared=total-shared)))
 
 
 def check_long_prefix():
@@ -205,6 +243,11 @@ def check_long_prefix():
         replies.append(dict(role='assistant', content='done'))
         *packets, row = exercise('build/mu-worker', replies, mode='--long')
         assert len(packets) == 75 and row['executed'] == 221 and row['outcomes'] == ['ok'] * 221, row
+        *segmented, other = exercise('build/mu-worker', replies, mode='--checkpoint')
+        assert other == row and len(segmented) == len(packets)
+        assert segmented[:3] == packets[:3]
+        check_history(layout, '--long', packets, replies)
+        check_history(layout, '--checkpoint', segmented, replies)
         for first, second in [('events', 'states'), ('states', 'events')]:
             total = shared = 0
             previous = b''
@@ -705,7 +748,8 @@ if __name__ == '__main__':
         check_diagnostics(Path('build/mu-worker'))
         sys.exit(0)
     if sys.argv[1] == 'long':
-        check_long_arguments()
+        for mode in ('--long', '--checkpoint'):
+            check_long_arguments(mode)
         check_long_prefix()
         sys.exit(0)
     control = check(Path('build/mu-worker'), 'run_process')

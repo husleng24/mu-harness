@@ -139,7 +139,8 @@ static int observe(void *ctx, const mu_context_t *delta)
 
 int main(int argc, char **argv)
 {
-    int extended = argc == 5 && !strcmp(argv[3], "--long");
+    int checkpoint = argc == 5 && !strcmp(argv[3], "--checkpoint");
+    int extended = checkpoint || (argc == 5 && !strcmp(argv[3], "--long"));
     mu_local_decision_t decision;
     char workspace[1024];
     const char *error;
@@ -166,7 +167,10 @@ int main(int argc, char **argv)
     if (extended) {
         if (mu_local_decision_init(&decision, options.text) != MU_OK) return 1;
         options.scope.evidence = &decision.evidence;
-        memory = (mu_memory_options_t){MU_MEMORY_DECISION, 0, 2};
+        /* Keep identical suffixes. The experiment varies only the interval
+         * between snapshots, allowing six more complete groups per segment. */
+        memory = checkpoint ? (mu_memory_options_t){MU_MEMORY_CHECKPOINT, 8, 2} :
+                              (mu_memory_options_t){MU_MEMORY_DECISION, 0, 2};
         mu_task_decision_config(&config, &decision.memory);
     }
     counts.scope = options.scope;
