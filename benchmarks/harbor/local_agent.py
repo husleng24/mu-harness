@@ -119,6 +119,10 @@ def predict(reader, packet, turn, seen=None):
             for i, c in enumerate(calls)]
     declared = {tool["function"]["name"] for tool in packet.get("tools", [])}
     row["calls"] = [c["name"] if c["name"] in declared else "unknown" for c in calls]
+    if row["calls"] == ["search_text"]:
+        pattern = calls[0]["arguments"].get("file_pattern")
+        if isinstance(pattern, str):
+            row["filtered"] = pattern != "*"
     response = dict(index=0, message=message, finish_reason="tool_calls" if calls else "stop")
     return dict(id=f"r{turn}", choices=[response]), row
 

@@ -110,6 +110,19 @@ class ChatTurns(unittest.TestCase):
             self.assertNotIn("private", json.dumps(row))
         self.assertIsNone(previous)
 
+    def test_search_scope_without_private_pattern_or_query(self):
+        self.packet["tools"].append(dict(function=dict(name="search_text")))
+        for pattern in ("*", "private*", None):
+            args = dict(query="private", directory=".")
+            if pattern:
+                args["file_pattern"] = pattern
+            call = json.dumps(dict(name="search_text", arguments=args))
+            response, row = self.reply(f"<tool_call>{call}</tool_call>")
+            self.assertEqual(row.get("filtered"), None if pattern is None else pattern != "*")
+            self.assertNotIn("private", json.dumps(row))
+            sent, = response["choices"][0]["message"]["tool_calls"]
+            self.assertEqual(json.loads(sent["function"]["arguments"]), args)
+
     def test_scan_diagnostics_exclude_content_in_both_views(self):
         output = dict(matches=[dict(path="sample")], scanned=25, skipped=1, complete=False,
                       first_gap=dict(reason="file_limit", path="large"))
@@ -138,11 +151,11 @@ class ChatTurns(unittest.TestCase):
         self.assertEqual(row["stop"], "context_limit")
         self.model.assert_not_called()
 
-    def test_same_history_pairs_land_on_the_intended_edit_boundaries(self):
+    def test_inspection_lengths_land_on_the_intended_edit_boundaries(self):
         for count in (6, 75):
             profiles_by_name = dict(profiles(count, True))
-            for label in ("short", "inline", "eight"):
-                self.assertEqual(profiles_by_name[label], profiles_by_name["prior_" + label])
+            self.assertEqual(profiles_by_name["inline"], "--long")
+            self.assertEqual(profiles_by_name["eight"], "--checkpoint")
             trigger, keep = map(int, profiles_by_name["short"].split("=")[1].split(","))
             self.assertEqual((count - trigger) % (trigger + 1 - keep), 0)
             self.assertNotEqual((count - 8) % 7, 0)

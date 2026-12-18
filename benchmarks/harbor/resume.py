@@ -1,7 +1,6 @@
 """Measure a local model taking over an identical, real tool history in Docker."""
 import argparse
 from contextlib import contextmanager
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -69,7 +68,7 @@ def mismatch(actual, expected):
     return "wrong_release"
 
 
-def trial(reader, binary, mode, release, count, after_edit):
+def trial(reader, mode, release, count, after_edit):
     reader[0].reset()
     fixed = inspection(count)
     if after_edit:
@@ -80,7 +79,7 @@ def trial(reader, binary, mode, release, count, after_edit):
     seen = set()
     verified = False
     last_is_check = False
-    with workspace(binary, release, count) as ident:
+    with workspace("build/mu-worker", release, count) as ident:
         if not matches(ident, INITIAL) or matches(ident, expected):
             raise RuntimeError("invalid starting state")
         argv = ["docker", "exec", "-i", ident, "/tmp/worker", "--isolated-harbor", MODEL, mode, TASK]
@@ -106,12 +105,7 @@ def trial(reader, binary, mode, release, count, after_edit):
                             subprocess.run(["docker", "exec", ident, "test", "!", "-e", "release.txt"], check=True)
                             if after_edit and not matches(ident, expected):
                                 raise RuntimeError("fixed edit did not produce the target")
-                            # Compare the actual first request, omitting only the experimental policy.
-                            system, *history = packet["messages"]
-                            if system["role"] != "system":
-                                raise RuntimeError("missing policy")
-                            body = json.dumps(dict(packet, messages=history)).encode()
-                            start_hash = hashlib.sha256(body).hexdigest()
+                            projected = packet["messages"][-1]["role"] == "user"
                         if turns:
                             feedback(packet["messages"], turns[-1])
                             # Count the requested check only as the last observed
@@ -149,7 +143,7 @@ def trial(reader, binary, mode, release, count, after_edit):
                                              timeout=10)
             difference = "oversize" if len(actual) > 262144 else mismatch(actual, expected.encode())
     return dict(turns=turns, stop=stop, correct=correct, difference=difference, verified=verified,
-                after_edit=after_edit, start_hash=start_hash,
+                after_edit=after_edit, projected=projected,
                 delivered=correct and verified and stop == "complete")
 
 
@@ -157,14 +151,12 @@ def profiles(count, after_edit):
     if after_edit:
         # The last edit falls on a rebase at groups 7 and 76 respectively.
         short = "--checkpoint=2,1" if count == 6 else "--checkpoint=3,1"
-        return [(prefix + name, mode) for name, mode in
-                (("short", short), ("inline", "--long"), ("eight", "--checkpoint"))
-                for prefix in ("prior_", "")]
+        return [("short", short), ("inline", "--long"), ("eight", "--checkpoint")]
     variants = [("inline", "--long"), ("two", "--checkpoint=2,1"),
-                ("three", "--checkpoint=3,1"), ("eight", "--checkpoint")]
+                ("three", "--checkpoint=3,1"), ("four", "--checkpoint=4,2"), ("eight", "--checkpoint")]
     if count == 75:
         variants.append(("native", "--native"))
-    return [*variants, ("prior_four", "--checkpoint=4")]
+    return variants
 
 
 def main():
@@ -178,14 +170,12 @@ def main():
         raise ValueError("unexpected model")
     after_edit = args.stage == "verify"
     variants = profiles(args.count, after_edit)
-    starts = {}
     release = ("amber-27", "indigo-84")[args.pair]
     with Path("results/resume.jsonl").open("w") as log:
         for label, mode in (reversed(variants) if args.pair else variants):
-            binary = "upstream/build/mu-worker" if label.startswith("prior_") else "build/mu-worker"
-            row = trial(reader, binary, mode, release, args.count, after_edit)
-            if starts.setdefault(mode, row["start_hash"]) != row["start_hash"]:
-                raise RuntimeError("mismatched control history or model configuration")
+            row = trial(reader, mode, release, args.count, after_edit)
+            if after_edit and row["projected"] != (label != "eight"):
+                raise RuntimeError("unexpected projection at the edit boundary")
             row.update(inspection=args.count, pair=args.pair, variant=label, model=MODEL)
             print(json.dumps(row), file=log, flush=True)
             print(label, args.pair, row["correct"], row["verified"], row["stop"], flush=True)

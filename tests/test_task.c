@@ -225,7 +225,7 @@ static void instructions(void)
     const char *policy = mu_task_policy(NULL);
     const char *child = mu_task_child_policy();
     const char *run = mu_task_policy(&memory);
-    CHECK(strstr(run, "read_evidence") && strstr(run, "Verify the latest change"));
+    CHECK(strstr(run, "read_evidence") && strstr(run, "Continue from the last observation"));
     memory = (mu_memory_options_t){MU_MEMORY_CHECKPOINT, 8, 2};
     CHECK(!strcmp(run, mu_task_policy(&memory)));
     CHECK(strstr(policy, "directory_rules") && strstr(policy, "Host approval"));
