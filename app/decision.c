@@ -320,12 +320,13 @@ mu_session_error_t mu_decision_build(struct mu_decision_snapshot *view,
     view->model = model; view->revision = n;
     view->references = pool->malloc(pool->ctx, n * sizeof(*view->references));
     states = pool->malloc(pool->ctx, (n/2) * sizeof(*states));
-    /* Growing histories can share the unchanged leading rows across calls.
-     * Put both changing coordinates after the evidence, as in the envelope. */
+    /* Events only append as the window advances. A repeated read can
+     * replace even the first state, so put it after that stable prefix.
+     * Keep both changing coordinates last, as in the envelope. */
     if (!states || !view->references || !root || !events || !rows ||
         !yyjson_mut_obj_add_str(d, root, "kind", "mu_decision") ||
-        !yyjson_mut_obj_add_val(d, root, "states", rows) ||
         !yyjson_mut_obj_add_val(d, root, "events", events) ||
+        !yyjson_mut_obj_add_val(d, root, "states", rows) ||
         !yyjson_mut_obj_add_uint(d, root, "source_revision", (uint64_t)n) ||
         !yyjson_mut_obj_add_uint(d, root, "first_record", (uint64_t)cut)) return MU_SESSION_RESOURCE;
     for (i = 0; i < n; ++i) view->references[i] = (mu_bytes_t){0};

@@ -191,15 +191,21 @@ def check_long_prefix():
     shape = Path('benchmarks/harbor/httpx-shape.jsonl')
     turns = [json.loads(line) for line in shape.read_text().splitlines()]
     assert len(turns) == 74 and sum(map(len, turns)) == 221
-    for repeat in (False, True):
+    for layout in ('distinct', 'repeated', 'read-heavy'):
         replies = []
         for i, turn in enumerate(turns):
-            calls = [synthetic(name, group, group if repeat else 8*i+j) for j, (name, group) in enumerate(turn)]
+            calls = []
+            for j, (name, group) in enumerate(turn):
+                # The control keeps batch sizes but issues one command every
+                # five turns. Most of its stable bytes are file state.
+                if layout == 'read-heavy':
+                    name = 'run_process' if not j and i % 5 == 0 else 'read_file'
+                calls.append(synthetic(name, group, group if layout == 'repeated' else 8*i+j))
             replies.append(batch(i, *calls))
         replies.append(dict(role='assistant', content='done'))
         *packets, row = exercise('build/mu-worker', replies, mode='--long')
         assert len(packets) == 75 and row['executed'] == 221 and row['outcomes'] == ['ok'] * 221, row
-        for first, second in [('states', 'events'), ('events', 'states')]:
+        for first, second in [('events', 'states'), ('states', 'events')]:
             total = shared = 0
             previous = b''
             for packet in packets:
@@ -211,13 +217,15 @@ def check_long_prefix():
                         alternate = {'kind': view['kind'], first: view[first], second: view[second],
                                      'source_revision': view['source_revision'], 'first_record': view['first_record']}
                         assert alternate == view and len(compact(alternate)) == len(projection['derived_summary'])
+                        if first == 'events':
+                            assert compact(alternate) == projection['derived_summary']
                         projection['derived_summary'] = compact(alternate)
                         last['content'] = compact(projection)
                 current = compact(packet).encode()
                 total += len(current)
                 shared += len(commonprefix([previous, current]))
                 previous = current
-            print('mixed prefix', 'repeated' if repeat else 'distinct', first, shared, 'of', total)
+            print('mixed prefix', layout, first, shared, 'of', total)
 
 
 def check_feedback():

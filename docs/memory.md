@@ -250,7 +250,7 @@ Window 不需要读回旧组。Summary、Adaptive 和 Decision 在重建时用 j
 `mu_decision` 放在 `derived_summary` 里。它同时描述前缀和后缀的最新状态。假设第一组在 A 上检查通过，第二组报告当前输入为 B，最终状态示例如下。询问上次结果时可以回答通过，验收 B 时还要另行发起授权的检查。
 
 ```json
-{"kind":"mu_decision","states":[{"key":"web/unit","last":"PASS","applicability":"changed","record":3,"input_record":6}],"events":[],"source_revision":7,"first_record":4}
+{"kind":"mu_decision","events":[],"states":[{"key":"web/unit","last":"PASS","applicability":"changed","record":3,"input_record":6}],"source_revision":7,"first_record":4}
 ```
 
 输入回到 A 时，假如期间 B 的检查失败，历史问题仍应返回 B 的失败。新增的可选 `current` 只指向同键、同一完整输入、撤销或无版本结果之后的最新匹配，以下例子里为 A 的通过。没有单列时，只有 `match` 允许沿用 `last`。结果没有展示值时必须按引用查看原观察。一次新的空输入会暂停匹配，后续观察再次给出可靠指纹时才能重新判断。适配器必须将无法复用的环境差异、时间和非确定性计入版本或报告未知。
@@ -273,7 +273,7 @@ Window 不需要读回旧组。Summary、Adaptive 和 Decision 在重建时用 j
 
 先尝试在细节额度内呈现包含完整正文的整份视图。若不适合展开，按编码后的增量给全部摘录计量，增量最多为细节额度。这样无关文件的索引增长不会单独挤掉任务明确点名的一行。两种表示的总长都受 `summary_bytes` 限制，必须整体放得下，不能只留下排在前面的摘录。参见[单任务容量](memory-usage.md#单任务容量)。
 
-两层 JSON 均先写证据、后写 `source_revision` 和 `first_record`。内层的 `states`、`events` 仍保持原顺序，外层的 `records` 仍是最近原文。这样在追加新对象时，相邻请求共享的前缀可以覆盖未变的早期证据。更新旧键可能使前缀提前结束。接收方按字段读取，不依赖对象成员顺序。
+两层 JSON 均先写证据、后写 `source_revision` 和 `first_record`。窗口前进时，旧事件仍在原位，文件状态却可能从第一项起改写。因此内层先写 `events`，再写 `states`，两个数组各自的元素顺序不变。追加事件也可能打断后面未变的状态前缀，实际影响取决于任务。外层的 `records` 仍是最近原文。接收方按字段读取，不依赖对象成员顺序。
 
 会话先编码紧凑视图，再按以下次序尝试显示更多信息。工具适配器只决定同一次成功观察可以怎样呈现。窗口、总预算和发布仍由会话管理。
 
