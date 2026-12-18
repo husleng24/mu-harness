@@ -74,6 +74,7 @@ jobs:
         if: matrix.build == 'Release'
         run: |
           (cd benchmarks/live && python3 -B -m unittest discover)
+          (cd benchmarks/harbor && python3 -B -m unittest test_delivery test_smoke)
           bash benchmarks/live/verify.sh > results/replay.txt
           tail -1 results/replay.txt
       - name: Check out pre-refactor control

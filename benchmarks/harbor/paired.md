@@ -61,6 +61,20 @@ python3 -B benchmarks/harbor/call_budget.py build-reference
 
 [离线报告器](../live/long_report.py)核对来源提交、运行文件、上游版本、任务摘要、两个对照、同题首请求、逐次回执、重建边界和动作数。不会导出指令、模型正文、推理、参数、文件路径或补丁。操作系统与编译器记录只保留在原运行产物中。
 
+### 十二个位置的预检
+
+[首次运行](https://github.com/husleng24/mu-harness/actions/runs/50330690396) 的 Tengo 候选和[增加网络约束后的运行](https://github.com/husleng24/mu-harness/actions/runs/50332182502) 的 HTTPX 候选在拉取镜像时遭到 Public ECR 限流。两个工作流均未接收密钥。并发从 6 降为 3，只有镜像拉取明确返回该限流错误时才分别等待 15、60、180 秒，仍失败就结束。模型请求和判题不重试。
+
+[完整预检](https://github.com/husleng24/mu-harness/actions/runs/50333142293)使用 `4af2ae0`。24 次判题对照与 12 次合成运行全部符合要求。DeepSWE 合成运行两组合计保留 3408/3408 个回归测试，新增通过 0。12 个工作进程的 SHA-256 完全相同，六题分别有且仅有一个首请求摘要。[预检归档](../live/evidence/50333142293.jsonl.gz)可独立复核。
+
+```sh
+gh run download 50333142293 --dir build-preflight
+python3 -B benchmarks/live/long_report.py --preflight build-preflight > build-preflight.jsonl
+bash benchmarks/live/verify.sh
+```
+
+[一次性工作流](https://github.com/husleng24/mu-harness/blob/e90bcba95aa25bcc423d8e652daa7bf7535823a4/.github/workflows/long-trials.yml)只有工作流文件与完整预检不同。[正式运行](https://github.com/husleng24/mu-harness/actions/runs/50338355473)限定为该工作流的第 4 次运行、第 1 次尝试，仍须在每台机器上重新预检。只有发送端所在的单一步骤接收模型密钥，不向 Harbor 子进程和任务容器传递。
+
 ## 迁移样题的判题检查
 
 [首次检查](https://github.com/husleng24/mu-harness/actions/runs/50336358595) 和 [固定镜像后的复跑](https://github.com/husleng24/mu-harness/actions/runs/50337103587)使用两项独立样题。两次导出的四条判题记录逐字节相同。未运行模型。
@@ -69,6 +83,8 @@ python3 -B benchmarks/harbor/call_budget.py build-reference
 | --- | --- | ---: | ---: |
 | [music-harmony](https://github.com/harbor-framework/terminal-bench/blob/4070d6cef56a7d20cb5dc98d5e10ada88a6b9440/tasks/music-harmony/task.toml) | [Terminal-Bench 4.1](https://github.com/harbor-framework/terminal-bench/releases/tag/v4.1.0) 的 CPU 任务，独立容器验证产物 | 0 | 1 |
 | Open Library 导入不同文字的作者名 | [SWE-Bench Pro V2 Hard-51](https://github.com/scaleapi/SWE-bench_Pro-os/blob/66f92766bba642462d4bbe5479e83f91f9211862/v2/hard51_ids.txt) 中第一个 Open Library 任务 | 0 | 1 |
+
+[单独复核补丁回放](https://github.com/husleng24/mu-harness/actions/runs/50337453953)使用[上游 PatchReplayAgent](https://github.com/scaleapi/SWE-bench_Pro-os/blob/66f92766bba642462d4bbe5479e83f91f9211862/v2/tooling/patch_replay.py)启动新容器。未提供补丁得 0，应用公开参考补丁成功且得 1。对照使用 `reference.diff`，不把官方答案标作模型产物。归档只存[状态与分数](evidence/50337453953.jsonl.gz)。正式评测还需按[官方流程](https://github.com/scaleapi/SWE-bench_Pro-os/blob/66f92766bba642462d4bbe5479e83f91f9211862/v2/README.md#the-locked-protocol)捕获模型补丁并独立回放。
 
 工作流的 `transfer` 选项与六题、模型执行入口分离。Docker 运行器能启动这两题并区分空操作和参考解，无法据此推断对全量任务、GPU 环境或正式模型评测的支持。
 

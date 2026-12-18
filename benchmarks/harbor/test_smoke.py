@@ -1,4 +1,7 @@
 """Test the pre-trial image pull separately from the agent and verifier."""
+import gzip
+import json
+from pathlib import Path
 import subprocess
 import unittest
 from unittest.mock import patch
@@ -7,6 +10,20 @@ import smoke
 
 
 class Prepare(unittest.TestCase):
+    def test_transfer_rewards_and_actual_patch_application(self):
+        with gzip.open(Path(__file__).parent / "evidence/50337453953.jsonl.gz", "rt") as log:
+            rows = list(map(json.loads, log))
+        self.assertEqual(len(rows), 6)
+        for task, (source, _) in smoke.TRANSFER.items():
+            trials = [row for row in rows if row["task"].split("/")[-1] == task]
+            self.assertEqual(len({r["checksum"] for r in trials}), 1)
+            self.assertTrue(all(r["valid"] and not r["error"] and not r["status"] for r in trials))
+            expected = [("nop", 0), ("oracle", 1)]
+            if source == smoke.PRO_V2:
+                expected += [("replay-nop", 0), ("replay-oracle", 1)]
+                self.assertEqual([r["applied"] for r in trials[2:]], [False, True])
+            self.assertEqual([(r.get("replay", r["agent"]), r["rewards"]["reward"]) for r in trials], expected)
+
     def test_transfer_is_separate_from_the_six_model_tasks(self):
         extra = smoke.plan("transfer")
         self.assertEqual(len(extra), 2)
