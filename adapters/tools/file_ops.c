@@ -21,6 +21,7 @@
 #define PATH_CAP 1024u
 #define ARG_CAP 8192u
 #define WRITE_POOL 131072u
+#define PREVIEW_CAP 2048u
 
 struct mu_files {
     int root;
@@ -74,6 +75,7 @@ int mu_local_inspect(int parent, const char *name)
     char id[96];
     int n, fd;
     if (fstatat(parent, name, &before, AT_SYMLINK_NOFOLLOW)) return -1;
+    if (S_ISDIR(before.st_mode)) { errno = EISDIR; return MU_FILE_DIRECTORY; }
     if (!S_ISREG(before.st_mode) || before.st_nlink != 1) { errno = EINVAL; return -1; }
     n = snprintf(id, sizeof(id), "/.vol/%ju/%ju", (uintmax_t)before.st_dev, (uintmax_t)before.st_ino);
     if (n < 0 || (size_t)n >= sizeof(id)) { errno = EOVERFLOW; return -1; }
@@ -175,12 +177,44 @@ typedef struct {
     const char *code, *message;
 } read_failure_t;
 
+/* Validate up to limit bytes. If the file extends past the limit, the
+ * caller supplies one lookahead byte. A split scalar stays entirely in
+ * the next range. Reject known invalid input and zero progress. */
+static size_t text_prefix(const unsigned char *p, size_t limit, uint64_t extent)
+{
+    size_t i = 0;
+    while (i < limit) {
+        size_t start = i;
+        unsigned c = p[i++], remaining;
+        if (!c) return 0;
+        if (c < 0x80) continue;
+        if (c < 0xc2 || c > 0xf4) return 0;
+        remaining = c < 0xe0 ? 1u : c < 0xf0 ? 2u : 3u;
+        if (i > extent || remaining > extent - i) return 0;
+        /* The first continuation rules out overlong forms, surrogates
+         * and values beyond U+10FFFF, even if it is the lookahead byte. */
+        if ((c == 0xe0 && p[i] < 0xa0) || (c == 0xed && p[i] > 0x9f) ||
+            (c == 0xf0 && p[i] < 0x90) || (c == 0xf4 && p[i] > 0x8f)) return 0;
+        while (remaining--) {
+            if (!mu_continuation(p[i])) return 0;
+            if (i == limit) return start;
+            ++i;
+        }
+    }
+    return i;
+}
+
+int mu_local_text(const unsigned char *p, size_t n)
+{
+    return text_prefix(p, n, n) == n;
+}
+
 static int read_range(reader_t *r, const mu_request_t *request, const mu_cancel_t *cancel, mu_tool_output_t *out)
 {
     range_t range;
     struct stat before, after;
     unsigned char content[MU_READ_RANGE_CAP + 1u];
-    size_t used = 0, length, encoded_size;
+    size_t used = 0, limit, length, encoded_size;
     int fd = -1, readable;
     const char *cleanup = "none";
     char size_field[64] = "";
@@ -199,7 +233,16 @@ static int read_range(reader_t *r, const mu_request_t *request, const mu_cancel_
     fd = beneath(r->root, range.path, 0);
     if (fd == MU_FD_CLOSE_FAILED) cleanup = "directory_close";
     if (fd == MU_FILE_CLOSE_FAILED) cleanup = "file_close";
-    if (fd < 0 || fstat(fd, &before) != 0 || !S_ISREG(before.st_mode) || before.st_nlink != 1 || before.st_size < 0) goto done;
+    /* Use only the inspected leaf. A second path lookup could classify a
+     * replacement, or follow a link that the original request rejected. */
+    if (fd >= 0 && fstat(fd, &before) != 0) goto done;
+    if (fd == MU_FILE_DIRECTORY || (fd >= 0 && S_ISDIR(before.st_mode))) {
+        failure = (read_failure_t){"read_directory",
+            "This path is a directory. Choose a regular file. "
+            "If available, use find_paths with this directory and pattern * to list entries."};
+        goto done;
+    }
+    if (fd < 0 || !S_ISREG(before.st_mode) || before.st_nlink != 1 || before.st_size < 0) goto done;
 #ifdef __APPLE__
     failure = (read_failure_t){"read_open", "cannot duplicate inspected file"};
 #else
@@ -246,9 +289,10 @@ static int read_range(reader_t *r, const mu_request_t *request, const mu_cancel_
     failure = (read_failure_t){"read_close", "file close failed"};
     if (close(fd) != 0) { fd = -1; cleanup = "file_close"; goto done; }
     fd = -1;
-    length = used > range.length ? range.length : used;
-    if (!mu_local_text(content, length)) {
-        failure = memchr(content, 0, length) ?
+    limit = used > range.length ? range.length : used;
+    length = text_prefix(content, limit, used > limit ? (uint64_t)after.st_size - range.offset : limit);
+    if (limit && !length) {
+        failure = memchr(content, 0, limit) ?
             (read_failure_t){"read_nul", "Range contains NUL. For binary data use an authorized format-aware reader or report the limitation."} :
             (read_failure_t){"read_utf8", "Range is not valid UTF-8. Check both byte boundaries and the file encoding."};
         goto done;
@@ -261,8 +305,9 @@ static int read_range(reader_t *r, const mu_request_t *request, const mu_cancel_
     if (!yyjson_mut_obj_add_str(doc, root, "path", range.path) ||
         !yyjson_mut_obj_add_uint(doc, root, "offset", range.offset) ||
         !yyjson_mut_obj_add_uint(doc, root, "bytes", length) ||
-        !yyjson_mut_obj_add_bool(doc, root, "more", used > range.length) ||
-        !yyjson_mut_obj_add_strn(doc, root, "content", (const char *)content, length)) goto done;
+        !yyjson_mut_obj_add_bool(doc, root, "more", used > length) ||
+        !yyjson_mut_obj_add_strn(doc, root, "content", (const char *)content, length) ||
+        (used > length && !yyjson_mut_obj_add_uint(doc, root, "next_offset", range.offset + length))) goto done;
     encoded = yyjson_mut_write_opts(doc, 0, &allocator, &encoded_size, NULL);
     if (!encoded || encoded_size > sizeof(r->output)) goto done;
     memcpy(r->output, encoded, encoded_size);
@@ -365,28 +410,6 @@ int mu_local_same_file(const struct stat *a, const struct stat *b)
 #endif
 }
 
-/* Validate complete UTF-8 without allocating a JSON-sized copy of the file. */
-int mu_local_text(const unsigned char *p, size_t n)
-{
-    size_t i = 0;
-    while (i < n) {
-        uint32_t c = p[i++], minimum;
-        unsigned int remaining;
-        if (c == 0) return 0;
-        if (c < 128) continue;
-        if (c >= 194 && c <= 223) { remaining = 1; minimum = 128; c &= 31; }
-        else if (c >= 224 && c <= 239) { remaining = 2; minimum = 2048; c &= 15; }
-        else if (c >= 240 && c <= 244) { remaining = 3; minimum = 65536; c &= 7; }
-        else return 0;
-        if (remaining > n - i) return 0;
-        while (remaining--) {
-            if ((p[i] & 192) != 128) return 0;
-            c = (c << 6) | (p[i++] & 63u);
-        }
-        if (c < minimum || c > 1114111 || (c >= 55296 && c <= 57343)) return 0;
-    }
-    return 1;
-}
 static mu_text_result_t snapshot(int inspected, const struct stat *before, const mu_cancel_t *cancel,
     char *buffer, const char **error)
 {
@@ -489,10 +512,10 @@ mu_workspace_result_t mu_workspace_read_text(const char *workspace, const mu_wor
     return result;
 }
 
-static size_t prefix_size(const char *s, size_t size)
+static size_t preview_size(const char *s, size_t size)
 {
-    size_t n = size > 2048 ? 2048 : size;
-    if (n < size) while (n > 0 && ((unsigned char)s[n] & 192) == 128) --n;
+    size_t n = size > PREVIEW_CAP ? PREVIEW_CAP : size;
+    while (n && n < size && mu_continuation(s[n])) --n;
     return n;
 }
 
@@ -506,15 +529,31 @@ static char *change_json(const char *path, const char *before, size_t before_siz
     yyjson_mut_doc *doc = NULL;
     yyjson_mut_val *root;
     char *encoded, *copy = NULL;
-    size_t n, a = prefix_size(before, before_size), b = prefix_size(after, after_size);
+    size_t n, a, b, start = 0, tail = 0;
+    /* Fit small files whole. For larger ones, trim only shared bytes, so a
+     * late change cannot disappear behind two identical file prefixes. */
+    if (before_size > PREVIEW_CAP || after_size > PREVIEW_CAP) {
+        size_t shorter = before_size < after_size ? before_size : after_size;
+        while (start < shorter && before[start] == after[start]) ++start;
+        while (tail < shorter - start && before[before_size - 1 - tail] == after[after_size - 1 - tail]) ++tail;
+        /* The retained margin exceeds a UTF-8 scalar. Adjustments stay
+         * inside the common bytes and therefore apply to both versions. */
+        start = start > MU_SNIPPET_CONTEXT ? start - MU_SNIPPET_CONTEXT : 0;
+        tail = tail > MU_SNIPPET_CONTEXT ? tail - MU_SNIPPET_CONTEXT : 0;
+        while (start && mu_continuation(before[start])) ++start;
+        while (tail && mu_continuation(before[before_size - tail])) ++tail;
+    }
+    a = preview_size(before + start, before_size - start - tail);
+    b = preview_size(after + start, after_size - start - tail);
     if (memory == NULL || !yyjson_alc_pool_init(&allocator, memory, WRITE_POOL) ||
         (doc = yyjson_mut_doc_new(&allocator)) == NULL || (root = yyjson_mut_obj(doc)) == NULL) goto done;
     yyjson_mut_doc_set_root(doc, root);
     if (!yyjson_mut_obj_add_str(doc, root, "path", path) ||
         !yyjson_mut_obj_add_uint(doc, root, "before_bytes", before_size) ||
         !yyjson_mut_obj_add_uint(doc, root, "after_bytes", after_size) ||
-        !yyjson_mut_obj_add_strn(doc, root, "before_preview", before, a) ||
-        !yyjson_mut_obj_add_strn(doc, root, "after_preview", after, b) ||
+        (start && !yyjson_mut_obj_add_uint(doc, root, "preview_offset", start)) ||
+        !yyjson_mut_obj_add_strn(doc, root, "before_preview", before + start, a) ||
+        !yyjson_mut_obj_add_strn(doc, root, "after_preview", after + start, b) ||
         !yyjson_mut_obj_add_bool(doc, root, "preview_truncated", a < before_size || b < after_size)) goto done;
     encoded = yyjson_mut_write_opts(doc, 0, &allocator, &n, NULL);
     if (encoded == NULL || n > MU_LOCAL_OUTPUT_CAP - 256u) goto done;

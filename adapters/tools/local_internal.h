@@ -8,7 +8,7 @@
  * an initially empty process owner, not nested adapter lifecycles. */
 /* Negative states are non-owning. Keep a failed close distinct from a
  * lookup failure without ever retrying close on a possibly reused number. */
-enum { MU_FD_CLOSE_FAILED = -2, MU_FILE_CLOSE_FAILED = -3 };
+enum { MU_FD_CLOSE_FAILED = -2, MU_FILE_CLOSE_FAILED = -3, MU_FILE_DIRECTORY = -4 };
 /* Zero means success, except mu_files_directory returns an owned fd or a negative value.
  * Failed open leaves NULL. Failed close retains the owner for close only;
  * execution must never resume after a partial close. Outputs borrow the owner. */
@@ -34,12 +34,17 @@ void mu_changes_finish(mu_changes_t *changes, size_t request, int applied, int d
  * lookup failure so the launcher can distinguish path and resource errors. */
 int mu_files_directory(mu_files_t *files, const char *relative);
 /* Inspect the final component without opening special files for reading.
- * Only an absent component yields ENOENT. The caller verifies the type.
+ * Only an absent component yields ENOENT. Verify the type of a returned fd.
+ * Darwin rejects a directory before opening it with MU_FILE_DIRECTORY.
  * MU_FILE_CLOSE_FAILED reports a cleanup failure after inspection. */
 int mu_local_inspect(int parent, const char *name);
 int mu_local_path(const char *path);
 int mu_local_same_file(const struct stat *a, const struct stat *b);
 int mu_local_text(const unsigned char *bytes, size_t size);
+/* Bytes of unchanged context on either side of a match or a large-file edit.
+ * Both operations work on already validated UTF-8 and move cuts inward. */
+#define MU_SNIPPET_CONTEXT 64u
+static inline int mu_continuation(int c) { return ((unsigned char)c & 192u) == 128u; }
 /* Complete text snapshot of an inspected single-link regular file. Caller
  * owns inspected and supplies st_size+1 bytes. Only inaccessible/non-text
  * files can be skipped; changes, read and cleanup failures stop the scan. */

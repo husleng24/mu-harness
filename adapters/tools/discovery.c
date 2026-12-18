@@ -22,15 +22,15 @@
 #define TRAILER (6u * 1024u + 512u)
 typedef struct {
     char directory[MU_WORKSPACE_PATH_CAP];
-    char pattern[257];
-    int recursive, text;
+    char pattern[257], literal[257];
+    int recursive;
 } query_t;
 typedef struct {
     query_t query;
     const mu_cancel_t *cancel;
     char *output;
     mu_workspace_paths_t *paths;
-    size_t used, matches, scanned, skipped, excluded, names;
+    size_t used, matches, scanned, skipped, excluded, pruned, names;
     int entry_limit, depth_limit, truncated;
     char *content;
     size_t charged;
@@ -56,20 +56,27 @@ static int parse(mu_local_operation_t op, const mu_action_t *action, query_t *qu
     if (!mu_json_read(&json, action->arguments.data, action->arguments.size, 8192)) goto done;
     root = yyjson_doc_get_root(json.doc);
     directory = mu_json_string(yyjson_obj_get(root, "directory"));
-    query->text = op == MU_LOCAL_SEARCH;
-    pattern = mu_json_string(yyjson_obj_get(root, query->text ? "query" : "pattern"));
-    if (!mu_json_object(root) || yyjson_obj_size(root) != 2 || !directory || !pattern ||
+    if (!mu_json_object(root) || !directory || !*directory ||
         strlen(directory) >= sizeof(query->directory)) goto done;
+    /* Charge the original spelling, then return paths usable by read_file. */
+    while (!strncmp(directory, "./", 2)) directory += 2;
+    if (!*directory) directory = ".";
     if (!directory_valid(directory)) goto done;
-    if (query->text) {
+    if (op == MU_LOCAL_SEARCH) {
+        const char *literal = mu_json_string(yyjson_obj_get(root, "query"));
+        if (yyjson_obj_size(root) != 3 || !literal || !*literal ||
+            strlen(literal) >= sizeof(query->literal) || strpbrk(literal, "\r\n")) goto done;
+        strcpy(query->literal, literal);
+        pattern = mu_json_string(yyjson_obj_get(root, "file_pattern"));
         query->recursive = 1;
-        if (strpbrk(pattern, "\r\n")) goto done;
     } else {
+        query->literal[0] = 0;
+        pattern = mu_json_string(yyjson_obj_get(root, "pattern"));
+        if (yyjson_obj_size(root) != 2 || !pattern) goto done;
         query->recursive = !strncmp(pattern, "**/", 3);
         if (query->recursive) pattern += 3;
-        if (strchr(pattern, '/')) goto done;
     }
-    if (!*pattern || strlen(pattern) >= sizeof(query->pattern)) goto done;
+    if (!pattern || !*pattern || strlen(pattern) >= sizeof(query->pattern) || strchr(pattern, '/')) goto done;
     strcpy(query->directory, directory);
     strcpy(query->pattern, pattern);
     ok = 1;
@@ -161,40 +168,39 @@ done:
     return ok;
 }
 
-/* Both boundaries move inward only through continuation bytes. The matched
- * literal itself starts and ends at code point boundaries in validated text. */
-static int continuation(char c) { return ((unsigned char)c & 192u) == 128u; }
-
 static const char *search(scan_t *s, size_t size)
 {
     const char *text = s->content;
-    size_t width = strlen(s->query.pattern), line = 1, start = 0, cursor = 0;
+    size_t width = strlen(s->query.literal), line = 1, start = 0, cursor = 0, end = 0;
+    hit_t hit = {0};
     while (cursor < size && !s->truncated) {
         const char *match;
-        size_t pos, left, right, end;
-        hit_t hit;
+        size_t pos, left, right;
         if (cancelled(s)) return "scan cancelled";
-        match = memmem(text + cursor, size - cursor, s->query.pattern, width);
+        match = memmem(text + cursor, size - cursor, s->query.literal, width);
         if (!match) break;
         pos = (size_t)(match - text);
         while (cursor < pos) {
             if (text[cursor] == '\n') { ++line; start = cursor + 1; }
             ++cursor;
         }
-        /* Keep the current line, or a bounded window around a deep hit.
-         * The caller can continue from offset+length without splitting UTF-8. */
         hit.line = line; hit.position = pos;
-        hit.offset = pos - start > MU_READ_RANGE_CAP / 2 ? pos - MU_READ_RANGE_CAP / 2 : start;
-        while (continuation(text[hit.offset])) ++hit.offset;
-        end = pos + width;
-        while (end < size && end - hit.offset < MU_READ_RANGE_CAP && text[end] != '\n') ++end;
-        while (end < size && continuation(text[end])) --end;
-        hit.length = end - hit.offset;
-        left = pos - start > 64 ? pos - 64 : start;
-        right = end - pos - width > 64 ? pos + width + 64 : end;
-        while (continuation(text[left])) ++left;
-        while (right < size && continuation(text[right])) --right;
+        left = pos - start > MU_SNIPPET_CONTEXT ? pos - MU_SNIPPET_CONTEXT : start;
+        right = pos + width;
+        while (right < size && right - (pos + width) < MU_SNIPPET_CONTEXT && text[right] != '\n') ++right;
+        while (mu_continuation(text[left])) ++left;
+        while (right < size && mu_continuation(text[right])) --right;
         hit.snippet = (mu_bytes_t){(const unsigned char *)text + left, right - left};
+        /* Only the snippet travels with the search. Matches arrive in order,
+         * so reuse the suggested read until a snippet extends past its end. */
+        if (right > end) {
+            hit.offset = pos > MU_READ_RANGE_CAP / 2 ? pos - MU_READ_RANGE_CAP / 2 : 0;
+            while (mu_continuation(text[hit.offset])) ++hit.offset;
+            end = hit.offset + MU_READ_RANGE_CAP;
+            if (end > size) end = size;
+            while (end < size && mu_continuation(text[end])) --end;
+            hit.length = end - hit.offset;
+        }
         if (!append(s, 0, &hit)) return "cannot encode search result";
         cursor = pos + 1; /* Include overlapping matches. A literal cannot contain LF. */
     }
@@ -347,13 +353,20 @@ static const char *walk(scan_t *s, int fd, const struct stat *expected, unsigned
         directory = S_ISDIR(st.st_mode);
         if (!directory && (!S_ISREG(st.st_mode) || st.st_nlink != 1)) { ++s->excluded; continue; }
         if (s->paths) candidate(s, name, directory);
-        else if (s->query.text) {
-            if (!directory && (error = search_file(s, fd, name, &st))) break;
-        } else if (matches(s->query.pattern, name) && !append(s, directory, NULL)) {
-            error = "cannot encode scan result"; break;
+        else if (matches(s->query.pattern, name)) {
+            /* Filter file bodies before charging their bytes. Directories
+             * still consume the same traversal budget, regardless of name. */
+            if (s->query.literal[0]) {
+                if (!directory && (error = search_file(s, fd, name, &st))) break;
+            } else if (!append(s, directory, NULL)) {
+                error = "cannot encode scan result"; break;
+            }
         }
         if (directory && s->query.recursive && !s->entry_limit && !s->truncated) {
             int child;
+            /* List the boundary itself. Traversing installed dependencies
+             * requires choosing that subtree as the scan root. */
+            if (!strcmp(name, "node_modules")) { ++s->pruned; continue; }
             if (depth == DEPTH_LIMIT) { s->depth_limit = 1; gap(s, "depth_limit"); continue; }
             child = openat(fd, name, O_DIRECTORY | O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
             if (child < 0) {
@@ -375,9 +388,9 @@ done:
 static int finish(scan_t *s)
 {
     int n = snprintf(s->output + s->used, TRAILER,
-        "],\"complete\":%s,\"scanned\":%zu,\"excluded\":%zu,\"skipped\":%zu,"
+        "],\"complete\":%s,\"scanned\":%zu,\"excluded\":%zu,\"skipped\":%zu,\"node_modules_pruned\":%zu,"
         "\"entry_limit\":%s,\"depth_limit\":%s,\"byte_limit\":%s,\"truncated\":%s,\"first_gap\":",
-        s->gap_reason ? "false" : "true", s->scanned, s->excluded, s->skipped,
+        s->gap_reason ? "false" : "true", s->scanned, s->excluded, s->skipped, s->pruned,
         s->entry_limit ? "true" : "false", s->depth_limit ? "true" : "false",
         s->byte_limit ? "true" : "false", s->truncated ? "true" : "false");
     if (n < 0 || (size_t)n >= TRAILER - 5) return 0;
@@ -467,7 +480,7 @@ int mu_discovery_execute(mu_files_t *files, mu_local_operation_t op, const mu_re
     s->output = output; s->cancel = cancel;
     error = "invalid discovery arguments";
     if (!parse(op, &request->data.action.action, &s->query)) goto done;
-    if (s->query.text && !(s->content = malloc(FILE_LIMIT + 1))) { error = "cannot allocate search buffer"; goto done; }
+    if (s->query.literal[0] && !(s->content = malloc(FILE_LIMIT + 1))) { error = "cannot allocate search buffer"; goto done; }
     memcpy(output, header, sizeof(header) - 1); s->used = sizeof(header) - 1;
     error = scan(s, files);
     if (error) goto done;

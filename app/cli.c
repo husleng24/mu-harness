@@ -81,9 +81,7 @@ static mu_posix_result_t usage(void)
                "--activity lists operation IDs, observed change paths and command exits on stderr after the task.\n"
                "Omitted --provider selects codex; unavailable providers fail without fallback.\n"
                "--requests is required and shared by main/summary tasks. No retries. Memory is volatile by default.\n"
-               "Default memory is decision with 2 recent groups and read_evidence. Set --memory-keep-groups N (N >= 1) without a trigger.\n"
-               "Use --memory keep for full history. Window, summary and adaptive require trigger > keep >= 0.\n"
-               "Adaptive requires keep >= 1 and authorizes same-model summaries only when the full progress text exceeds 8192 bytes.\n"
+               MU_RUN_MEMORY_HELP
 #ifdef MU_WITH_STORE
                "--store saves public task/tool text; --handoff sends selected history to the configured model in a new run.\n"
                "--recall sends one matching note to a read-only, non-persistent task; no fallback on a miss.\n"

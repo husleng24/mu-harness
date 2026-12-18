@@ -77,6 +77,11 @@ typedef struct {
     mu_result_t (*describe)(void *context, const mu_action_t *action,
                            const mu_record_t *observation, mu_fact_t *fact);
     const struct mu_decision_snapshot *private_snapshot; /**< Session-owned. Initialize to NULL, never edit. */
+    /** Optional byte limit for the entire view with full values. If those
+     * do not fit, the limit applies to the encoded cost of adding excerpts
+     * to the compact view. Every view must still fit summary_bytes. Zero
+     * uses summary_bytes for both checks. Recompile earlier callers. */
+    size_t detail_bytes;
 } mu_decision_memory_t;
 
 /** Time scope supplied by an application that knows the check being requested. */
@@ -127,7 +132,8 @@ typedef struct {
  * from prepare. The optional display expansion never replaces this compact value.
  * @return MU_OK even for UNKNOWN. MU_INVALID_ARGUMENT for null arguments,
  * an empty or NUL-containing key, invalid time, wrong request kind or zero ID,
- * MU_INVALID_STATE before a live decision view, MU_REQUEST_MISMATCH for a stale
+ * MU_INVALID_STATE before a live decision view or in a historical CHECKPOINT,
+ * MU_REQUEST_MISMATCH for a stale
  * model ID. On error output is unchanged.
  */
 mu_result_t mu_decision_query(const mu_decision_memory_t *memory, const mu_request_t *request,
@@ -138,7 +144,8 @@ mu_result_t mu_decision_query(const mu_decision_memory_t *memory, const mu_reque
  * I/O or allocation. A successful lookup does not change the original status.
  * @param[in] memory Same task's descriptor, valid only in its synchronous execute.
  * @param[in] request Host-issued action from the model boundary that saw this view.
- * @param[in] revision Exact source_revision in that view.
+ * @param[in] revision Exact source_revision in the displayed mu_decision, even
+ * when newer messages have been appended to a historical CHECKPOINT.
  * @param[in] record Absolute observation record listed in the view.
  * @param[out] output Separate destination, borrowed only until execute returns.
  * Copy it to tool-owned storage before returning it to the Host.

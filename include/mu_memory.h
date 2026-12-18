@@ -13,7 +13,8 @@ typedef enum {
     MU_MEMORY_WINDOW,  /**< Rebuild from the original task and retained groups. */
     MU_MEMORY_SUMMARY, /**< Summarize omitted original evidence before rebuilding. */
     MU_MEMORY_ADAPTIVE, /**< Preserve the prefix as text, requesting a summary only if too large. */
-    MU_MEMORY_DECISION /**< Recompute scoped state and references with each rolling window. */
+    MU_MEMORY_DECISION, /**< Recompute scoped state and references with each rolling window. */
+    MU_MEMORY_CHECKPOINT /**< Freeze historical evidence between complete-group rebuilds. */
 } mu_memory_mode_t;
 
 /** Built-in policy configuration, borrowed unchanged throughout selection. */
@@ -54,7 +55,7 @@ typedef struct {
      * @param[in] candidate Complete auxiliary public output, not a trusted fact.
      * @param[out] summary Bounded derived data to copy; unchanged on error.
      * @return MU_OK for an accepted candidate or a visible error. NULL rejects
-     * SUMMARY and ADAPTIVE plans. KEEP, WINDOW and DECISION do not call finish.
+     * SUMMARY and ADAPTIVE plans. Other modes do not call finish.
      */
     mu_result_t (*finish)(void *configuration, const mu_context_t *source,
                          const mu_memory_plan_t *plan, mu_bytes_t candidate, mu_bytes_t *summary);
@@ -74,8 +75,10 @@ typedef struct {
 mu_result_t mu_memory_check(const mu_context_t *source, size_t first_record, size_t *groups);
 
 /** @brief Construct the built-in complete-group planner without work.
- * WINDOW, SUMMARY and ADAPTIVE require trigger_groups > keep_groups. ADAPTIVE
- * and DECISION require keep_groups >= 1. DECISION requires trigger_groups = 0
+ * WINDOW, SUMMARY, ADAPTIVE and CHECKPOINT require trigger_groups > keep_groups.
+ * ADAPTIVE, CHECKPOINT and DECISION require keep_groups >= 1. CHECKPOINT
+ * preserves append-only turns until the next trigger and supports historical,
+ * unversioned observations only. DECISION requires trigger_groups = 0
  * and rebuilds whenever the selected history exceeds keep_groups, so a new
  * observation cannot silently leave a stale state in an earlier projection.
  * Values are caller-supplied. Invalid options fail when plan runs.

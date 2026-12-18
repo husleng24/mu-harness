@@ -3,11 +3,12 @@ name: Linux acceptance and offline benchmark
 on:
   workflow_dispatch:
   push:
-    branches: [bench/cloud]
+    branches: [bench/cloud, bench/long-tasks-01]
     paths:
       - .github/workflows/linux.yml
       - benchmarks/memory.py
       - benchmarks/memory-control.patch
+      - 'benchmarks/decision/**'
       - CMakeLists.txt
       - 'app/**'
       - 'adapters/**'

@@ -55,6 +55,9 @@ int main(int argc, char **argv)
     char *args[18] = {"--model", "local", "--workspace", NULL, "--allow-read", "--activity",
         "--requests", "7", "--steps", "16"};
     int n = 10;
+    /* Long runs exercise the real one-shot option parser, including the
+     * explicit step budget and optional journal. Only transport is fake. */
+    if (argc > 1 && !strcmp(argv[1], "run")) return mu_run_command(argc-2, argv+2, &cancel);
     /* An optional group count uses the existing CLI parser. Keep the old
      * one-group controls and the actual default as separate conditions. */
     CHECK(argc == 4 || argc == 5 || (argc == 6 && !strcmp(argv[2], "decision")));

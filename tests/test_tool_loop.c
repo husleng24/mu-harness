@@ -748,7 +748,7 @@ static int cite(void *state, const mu_model_input_t *input, const mu_tool_spec_t
     CHECK(tool_count == 3 && name_is(tools[1].name, "find_paths") && name_is(tools[2].name, "search_text"));
     if (!f->phase) {
         CHECK(name_is(context->records[0].data.user, "target"));
-        action(f, 0, "search_text", "{\"directory\":\".\",\"query\":\"target(\"}");
+        action(f, 0, "search_text", "{\"directory\":\".\",\"file_pattern\":\"*\",\"query\":\"target(\"}");
         out->decision = (mu_decision_t){MU_DECISION_ACTIONS, f->actions, 1};
         return 0;
     }
@@ -1063,7 +1063,7 @@ static int reconcile_lot(void *state, const mu_model_input_t *input, const mu_to
     begin_decision(f, request, out);
     if (!f->phase) {
         CHECK(name_is(input->context->records[0].data.user, "lot-42 outstanding units"));
-        action(f, 0, "search_text", "{\"directory\":\".\",\"query\":\"lot-42 \"}");
+        action(f, 0, "search_text", "{\"directory\":\".\",\"file_pattern\":\"*\",\"query\":\"lot-42 \"}");
         out->decision = (mu_decision_t){MU_DECISION_ACTIONS, f->actions, 1};
         return 0;
     }

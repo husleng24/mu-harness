@@ -190,6 +190,14 @@ static void presentation(void)
     used = 0; CHECK(!mu_tui_tool_present(NULL, 0, &used, &r, MU_TUI_TOOLS_FULL, MU_TUI_COMMITTED));
     present(out, 8192, &r, MU_TUI_TOOLS_RAW);
     CHECK(wcsstr(out, L"LAST_FACT\\n\\u001b") && !wcsstr(out, L"display folded"));
+    r.data.observation.output = bytes("{\"path\":\"file\",\"offset\":5,\"bytes\":3,\"more\":true,"
+        "\"content\":\"abc\",\"next_offset\":8}");
+    present(out, 8192, &r, MU_TUI_TOOLS_COMPACT);
+    CHECK(wcsstr(out, L"3 bytes at 5   more available at 8\n") && wcsstr(out, L"abc"));
+    r.data.observation.output = bytes("{\"path\":\"file\",\"offset\":5,\"bytes\":3,\"more\":true,"
+        "\"content\":\"abc\",\"next_offset\":7}");
+    present(out, 8192, &r, MU_TUI_TOOLS_COMPACT);
+    CHECK(wcsstr(out, L"\"next_offset\":7") && !wcsstr(out, L"more available"));
     r.data.observation.output = bytes(process);
     present(out, 8192, &r, MU_TUI_TOOLS_COMPACT);
     CHECK(wcsstr(out, L"ERROR   ") == out && wcsstr(out, L"\"exit_code\":0") && wcsstr(out, L"\"signal\":null"));
@@ -262,6 +270,20 @@ static void presentation(void)
         "\"preview_truncated\":true,\"before_preview\":\"x\",\"after_preview\":\"y\"}}");
     present(out, 8192, &r, MU_TUI_TOOLS_FULL);
     CHECK(wcsstr(out, L"- x\n\\ No final LF\n+ y\n\\ Preview ends here\n"));
+    r.data.observation.output = bytes("{\"applied\":true,\"change\":{\"path\":\"file\",\"before_bytes\":5003,\"after_bytes\":5004,"
+        "\"preview_offset\":5000,\"preview_truncated\":true,\"before_preview\":\"old\",\"after_preview\":\"new\\n\"}}");
+    present(out, 8192, &r, MU_TUI_TOOLS_FULL);
+    CHECK(wcsstr(out, L"\"preview_offset\":5000") && wcsstr(out, L"Preview diff (truncated)"));
+    CHECK(wcsstr(out, L"- old\n\\ No final LF\n+ new\n") && !wcsstr(out, L"Preview ends here"));
+    r.data.observation.output = bytes("{\"applied\":true,\"change\":{\"path\":\"file\",\"before_bytes\":3,\"after_bytes\":4,"
+        "\"preview_offset\":5000,\"preview_truncated\":true,\"before_preview\":\"old\",\"after_preview\":\"new\\n\"}}");
+    present(out, 8192, &r, MU_TUI_TOOLS_FULL);
+    CHECK(!wcsstr(out, L"Preview diff") && wcsstr(out, L"\"preview_offset\":5000"));
+    r.data.observation.output = bytes("{\"matches\":[{\"path\":\"a\",\"type\":\"file\"}],\"complete\":true,"
+        "\"scanned\":14,\"excluded\":1,\"node_modules_pruned\":2,\"skipped\":0,\"entry_limit\":false,"
+        "\"depth_limit\":false,\"byte_limit\":false,\"truncated\":false,\"first_gap\":null}");
+    present(out, 8192, &r, MU_TUI_TOOLS_COMPACT);
+    CHECK(wcsstr(out, L"Matches 1   complete") && wcsstr(out, L"\"node_modules_pruned\":2"));
     r.data.observation.output = bytes(mutation);
     present(out, 8192, &r, MU_TUI_TOOLS_COMPACT);
     CHECK(wcsstr(out, L"\"applied\":null") && wcsstr(out, L"\"durability_confirmed\":false"));

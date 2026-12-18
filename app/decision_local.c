@@ -84,64 +84,158 @@ static mu_bytes_t excerpt(mu_local_decision_t *s, const char *content, size_t co
 
 /* Range identity comes from the local tool contract. No amount of repeated
  * reading proves the bytes have not changed since the last observation. */
-static mu_result_t range(mu_local_decision_t *s, const mu_action_t *a, yyjson_val *root, mu_fact_t *f)
+static mu_result_t range(mu_local_decision_t *s, const mu_action_t *a, const mu_record_t *r,
+                         yyjson_val *root, mu_fact_t *f)
 {
     mu_json_t args = {0};
-    yyjson_val *request, *length, *offset = yyjson_obj_get(root, "offset");
-    const char *path = mu_json_string(yyjson_obj_get(root, "path"));
+    yyjson_val *request, *length, *offset;
+    const char *path;
     const char *content = mu_json_string(yyjson_obj_get(root, "content"));
     yyjson_val *more = yyjson_obj_get(root, "more"), *size = yyjson_obj_get(root, "bytes");
+    yyjson_val *next = yyjson_obj_get(root, "next_offset");
+    char header[64];
     size_t count;
     int include;
     int n;
     mu_result_t rc = MU_INVALID_ARGUMENT;
-    if (!path || !content || !yyjson_is_uint(offset) || !yyjson_is_bool(more)) return MU_INVALID_ARGUMENT;
-    count = strlen(content);
-    if (count > MU_READ_RANGE_CAP || !yyjson_is_uint(size) || yyjson_get_uint(size) != count ||
-        !mu_json_read(&args, a->arguments.data, a->arguments.size, MU_LOCAL_ARGUMENT_CAP)) goto done;
+    /* Failure outputs deliberately omit the path. Identify the attempted
+     * range from the request without turning an error into a file state. */
+    if (!mu_json_read(&args, a->arguments.data, a->arguments.size, MU_LOCAL_ARGUMENT_CAP)) goto done;
     request = yyjson_doc_get_root(args.doc);
+    path = mu_json_string(yyjson_obj_get(request, "path"));
+    offset = yyjson_obj_get(request, "offset");
     length = yyjson_obj_get(request, "length");
-    if (!mu_json_object(request) || !yyjson_equals_str(yyjson_obj_get(request, "path"), path) ||
-        !yyjson_equals(offset, yyjson_obj_get(request, "offset")) ||
-        !yyjson_is_uint(length) || yyjson_get_uint(length) < yyjson_get_uint(size)) goto done;
-    rc = MU_STORAGE_TOO_SMALL;
+    if (!mu_json_object(request) || !path || !yyjson_is_uint(offset) || !yyjson_is_uint(length)) goto done;
     n = snprintf(s->key, sizeof(s->key), "read_file %s @%" PRIu64 "+%" PRIu64,
         path, yyjson_get_uint(offset), yyjson_get_uint(length));
-    if (n < 0 || (size_t)n >= sizeof(s->key)) goto done;
+    if (n < 0 || (size_t)n >= sizeof(s->key)) { rc = MU_STORAGE_TOO_SMALL; goto done; }
+    f->key = bytes(s->key);
+    if (r->data.observation.status == MU_ACTION_ERROR) {
+        f->value = r->data.observation.output;
+        rc = MU_OK;
+        goto done;
+    }
+    if (!content || !yyjson_is_bool(more) || !yyjson_equals_str(yyjson_obj_get(root, "path"), path) ||
+        !yyjson_equals(offset, yyjson_obj_get(root, "offset"))) goto done;
+    count = strlen(content);
+    if (count > MU_READ_RANGE_CAP || !yyjson_is_uint(size) || yyjson_get_uint(size) != count ||
+        yyjson_get_uint(length) < count) goto done;
+    /* A UTF-8 range may end before its requested length. Keep the
+     * observed continuation in both renderings without trusting a gap. */
+    if (yyjson_is_true(more)) {
+        uint64_t start = yyjson_get_uint(offset);
+        if (!count || !yyjson_is_uint(next) || start > UINT64_MAX - count ||
+            yyjson_get_uint(next) != start + count) goto done;
+        n = snprintf(header, sizeof(header), "bytes=%zu next_offset=%" PRIu64, count, yyjson_get_uint(next));
+    } else {
+        if (next) goto done;
+        n = snprintf(header, sizeof(header), "bytes=%zu more=no", count);
+    }
+    rc = MU_STORAGE_TOO_SMALL;
+    if (n < 0 || (size_t)n >= sizeof(header)) goto done;
     /* The compact value must stand on its own. Offer a longer rendering only
      * for whole ranges, leaving 64 bytes for the observed size and flags. */
     include = count <= sizeof(s->detail) - 64;
-    n = snprintf(s->detail, sizeof(s->detail), "bytes=%zu more=%s %s%s", count, flag(more),
+    n = snprintf(s->detail, sizeof(s->detail), "%s %s%s", header,
         include ? "text=" : "see record", include ? content : "");
     if (n < 0 || (size_t)n >= sizeof(s->detail)) goto done;
     if (!include) {
-        n = snprintf(s->range, sizeof(s->range), "bytes=%zu more=%s text=%s", count, flag(more), content);
+        n = snprintf(s->range, sizeof(s->range), "%s text=%s", header, content);
         if (n < 0 || (size_t)n >= sizeof(s->range)) goto done;
         f->full_value = bytes(s->range);
         f->excerpt = excerpt(s, content, count, yyjson_get_uint(offset), yyjson_is_true(more));
     }
-    f->kind = MU_FACT_RESULT; f->key = bytes(s->key); f->value = bytes(s->detail);
+    f->kind = MU_FACT_RESULT; f->value = bytes(s->detail);
     rc = MU_OK;
 done:
     mu_json_close(&args);
     return rc;
 }
 
-/* Empty streams are the one case where we can show the entire result
- * without copying child text into the event. Missing and truncated
- * streams must never look empty. The caller still judges the check. */
-static int silent_exit(yyjson_val *root, yyjson_val *code)
+static mu_result_t mutation(mu_local_decision_t *s, const mu_action_t *a, yyjson_val *root, mu_fact_t *f)
 {
-    return yyjson_is_uint(code) && yyjson_get_uint(code) == 0 &&
-        yyjson_equals_str(yyjson_obj_get(root, "stdout"), "") &&
-        yyjson_equals_str(yyjson_obj_get(root, "stderr"), "") &&
-        yyjson_equals_str(yyjson_obj_get(root, "error"), "none") &&
-        yyjson_is_true(yyjson_obj_get(root, "started")) &&
-        yyjson_is_false(yyjson_obj_get(root, "cancelled")) &&
-        yyjson_is_false(yyjson_obj_get(root, "timed_out")) &&
-        yyjson_is_false(yyjson_obj_get(root, "output_incomplete")) &&
-        yyjson_is_false(yyjson_obj_get(root, "stdout_truncated")) &&
-        yyjson_is_false(yyjson_obj_get(root, "stderr_truncated"));
+    mu_json_t args = {0};
+    yyjson_val *target = yyjson_obj_get(root, "change");
+    const char *error = mu_json_string(yyjson_obj_get(root, "error"));
+    const char *cleanup = mu_json_string(yyjson_obj_get(root, "cleanup_error"));
+    const char *path;
+    mu_result_t rc = MU_INVALID_ARGUMENT;
+    int n;
+    /* A failed match has no change preview. Recover just the requested
+     * target. Only the observation can say whether it was replaced. */
+    if (yyjson_is_null(target)) {
+        if (!mu_json_read(&args, a->arguments.data, a->arguments.size, MU_LOCAL_ARGUMENT_CAP)) goto done;
+        target = yyjson_doc_get_root(args.doc);
+        if (!mu_json_object(target)) goto done;
+    }
+    path = mu_json_string(yyjson_obj_get(target, "path"));
+    if (!path || !error || !cleanup) goto done;
+    rc = MU_STORAGE_TOO_SMALL;
+    if (strlen(path) >= sizeof(s->key)) goto done;
+    strcpy(s->key, path);
+    if (!strcmp(error, "none")) error = "";
+    if (!strcmp(cleanup, "none")) cleanup = "";
+    n = snprintf(s->detail, sizeof(s->detail), "applied=%s durability_confirmed=%s cleanup_pending=%s%s%s%s%s",
+        flag(yyjson_obj_get(root, "applied")), flag(yyjson_obj_get(root, "durability_confirmed")),
+        flag(yyjson_obj_get(root, "cleanup_pending")), *error ? " error=" : "", error,
+        *cleanup ? " cleanup_error=" : "", cleanup);
+    if (n < 0 || (size_t)n >= sizeof(s->detail)) goto done;
+    f->key = bytes(s->key);
+    f->value = bytes(s->detail);
+    rc = MU_OK;
+done:
+    mu_json_close(&args);
+    return rc;
+}
+
+static int zero(yyjson_val *value)
+{
+    return yyjson_is_uint(value) && yyjson_get_uint(value) == 0;
+}
+
+/* A nonzero exit can carry the only explanation of a failed check.
+ * Preserve the exit and error, spending at most the former flag budget.
+ * A single nonempty stream owns the entire tail unambiguously. */
+static int process_detail(mu_local_decision_t *s, yyjson_val *root, mu_action_status_t status)
+{
+    yyjson_val *exit_code = yyjson_obj_get(root, "exit_code");
+    yyjson_val *timeout = yyjson_obj_get(root, "timed_out"), *incomplete = yyjson_obj_get(root, "output_incomplete");
+    yyjson_val *out_cut = yyjson_obj_get(root, "stdout_truncated"), *err_cut = yyjson_obj_get(root, "stderr_truncated");
+    const char *error = mu_json_string(yyjson_obj_get(root, "error"));
+    const char *out, *err, *result, *streams, *body, *p;
+    char code[32] = "unknown", prefix[sizeof(s->detail)];
+    size_t cost;
+    int n, length;
+    if (yyjson_is_uint(exit_code)) (void)snprintf(code, sizeof(code), "%" PRIu64, yyjson_get_uint(exit_code));
+    n = snprintf(s->detail, sizeof(s->detail),
+        "child_exit=%s error=%s timed_out=%s output_incomplete=%s stdout_truncated=%s stderr_truncated=%s",
+        code, error ? error : "unknown", flag(timeout), flag(incomplete), flag(out_cut), flag(err_cut));
+    if (n < 0 || (size_t)n >= sizeof(s->detail) || !error || !yyjson_is_uint(exit_code) ||
+        !zero(yyjson_obj_get(root, "signal")) || !zero(yyjson_obj_get(root, "launch_errno")) ||
+        !yyjson_is_true(yyjson_obj_get(root, "started")) ||
+        !yyjson_is_false(yyjson_obj_get(root, "cancelled")) ||
+        !yyjson_is_false(timeout) || !yyjson_is_false(incomplete) ||
+        !yyjson_is_false(out_cut) || !yyjson_is_false(err_cut)) return n;
+    if (status == MU_ACTION_OK && zero(exit_code) && !strcmp(error, "none")) result = "";
+    else if (status == MU_ACTION_ERROR && !zero(exit_code) && yyjson_get_uint(exit_code) <= 255 &&
+             !strcmp(error, "process_exit")) result = " error=process_exit";
+    else return n;
+    out = mu_json_string(yyjson_obj_get(root, "stdout"));
+    err = mu_json_string(yyjson_obj_get(root, "stderr"));
+    if (!out || !err || (*out && *err) ||
+        !yyjson_equals_str(yyjson_obj_get(root, "encoding"), "escaped-bytes")) return n;
+    streams = *out ? "stderr=empty stdout_text=" : *err ? "stdout=empty stderr_text=" : "stdout=empty stderr=empty";
+    length = snprintf(prefix, sizeof(prefix), "child_exit=%s%s streams_complete=yes %s", code, result, streams);
+    if (length < 0 || length > n) return n;
+    body = *out ? out : err;
+    cost = (size_t)length;
+    for (p = body; *p; ++p) {
+        /* escaped-bytes leaves only LF, CR and TAB as literal controls. */
+        if ((unsigned char)*p < 0x20 && *p != '\n' && *p != '\r' && *p != '\t') return n;
+        cost += (unsigned char)*p < 0x20 || *p == '"' || *p == '\\' ? 2u : 1u;
+        if (cost > (size_t)n) return n;
+    }
+    return snprintf(s->detail, sizeof(s->detail), "%s%s", prefix, body);
 }
 
 static mu_result_t describe(void *context, const mu_action_t *a, const mu_record_t *r, mu_fact_t *f)
@@ -151,6 +245,7 @@ static mu_result_t describe(void *context, const mu_action_t *a, const mu_record
     mu_action_status_t status = r->data.observation.status;
     mu_json_t json = {0};
     yyjson_val *root;
+    int scan = named(a, "find_paths") || named(a, "search_text"), command = named(a, "run_process");
     int n = 0;
     mu_result_t rc = MU_OK;
     if (status == MU_ACTION_DENIED) return MU_OK;
@@ -159,8 +254,7 @@ static mu_result_t describe(void *context, const mu_action_t *a, const mu_record
         if (status == MU_ACTION_OK) f->kind = MU_FACT_OMIT;
         return MU_OK;
     }
-    if (named(a, "find_paths") || named(a, "search_text") || named(a, "run_process"))
-        f->key = a->arguments;
+    if (scan || command) f->key = a->arguments;
     /* Local validation failures and certain tool errors are plain diagnostics.
      * Preserve the observed error. Never classify it as an applied change. */
     if (status == MU_ACTION_ERROR && (!output.size || output.data[0] != '{')) {
@@ -169,33 +263,25 @@ static mu_result_t describe(void *context, const mu_action_t *a, const mu_record
     }
     if (!mu_json_read(&json, output.data, output.size, MU_LOCAL_OUTPUT_CAP) ||
         !mu_json_object(root = yyjson_doc_get_root(json.doc))) { rc = MU_INVALID_ARGUMENT; goto done; }
-    if (named(a, "read_file") && status == MU_ACTION_OK) rc = range(s, a, root, f);
-    else if (named(a, "write_file") || named(a, "edit_file")) {
-        const char *path = mu_json_string(yyjson_obj_get(yyjson_obj_get(root, "change"), "path"));
-        if (path) {
-            if (strlen(path) >= sizeof(s->key)) { rc = MU_STORAGE_TOO_SMALL; goto done; }
-            strcpy(s->key, path); f->key = bytes(s->key);
-        }
-        n = snprintf(s->detail, sizeof(s->detail), "applied=%s durability_confirmed=%s cleanup_pending=%s",
-            flag(yyjson_obj_get(root, "applied")), flag(yyjson_obj_get(root, "durability_confirmed")),
-            flag(yyjson_obj_get(root, "cleanup_pending")));
-    } else if (named(a, "run_process")) {
-        yyjson_val *exit_code = yyjson_obj_get(root, "exit_code");
-        const char *error;
-        char code[32] = "unknown";
-        if (status == MU_ACTION_OK && silent_exit(root, exit_code)) {
-            f->value = bytes("child_exit=0 streams_complete=yes stdout=empty stderr=empty");
-            goto done;
-        }
-        error = mu_json_string(yyjson_obj_get(root, "error"));
-        if (yyjson_is_uint(exit_code)) (void)snprintf(code, sizeof(code), "%" PRIu64, yyjson_get_uint(exit_code));
-        n = snprintf(s->detail, sizeof(s->detail),
-            "child_exit=%s error=%s timed_out=%s output_incomplete=%s stdout_truncated=%s stderr_truncated=%s",
-            code, error ? error : "unknown", flag(yyjson_obj_get(root, "timed_out")),
-            flag(yyjson_obj_get(root, "output_incomplete")), flag(yyjson_obj_get(root, "stdout_truncated")),
-            flag(yyjson_obj_get(root, "stderr_truncated")));
+    if (named(a, "read_file")) rc = range(s, a, r, root, f);
+    else if (named(a, "write_file") || named(a, "edit_file")) rc = mutation(s, a, root, f);
+    else if (command) {
+        n = process_detail(s, root, status);
     } else if (status == MU_ACTION_ERROR) f->value = output;
-    else n = snprintf(s->detail, sizeof(s->detail), "complete=%s", flag(yyjson_obj_get(root, "complete")));
+    else if (scan) {
+        yyjson_val *matches = yyjson_obj_get(root, "matches"), *complete = yyjson_obj_get(root, "complete");
+        yyjson_val *gap = yyjson_obj_get(root, "first_gap");
+        yyjson_val *pruned = yyjson_obj_get(root, "node_modules_pruned");
+        const char *reason = mu_json_string(yyjson_obj_get(gap, "reason"));
+        /* A partial scan can have useful hits. Missing results never mean zero. */
+        if (!yyjson_is_arr(matches) || !yyjson_is_bool(complete) || (pruned && !yyjson_is_uint(pruned)) ||
+            (yyjson_is_true(complete) ? !yyjson_is_null(gap) : !reason || !*reason)) {
+            rc = MU_INVALID_ARGUMENT; goto done;
+        }
+        n = snprintf(s->detail, sizeof(s->detail), "complete=%s matches=%zu%s%s%s", flag(complete),
+            yyjson_arr_size(matches), reason ? " first_gap=" : "", reason ? reason : "",
+            yyjson_get_uint(pruned) ? " excludes=node_modules" : "");
+    } else n = snprintf(s->detail, sizeof(s->detail), "complete=%s", flag(yyjson_obj_get(root, "complete")));
     if (n < 0 || (size_t)n >= sizeof(s->detail)) rc = MU_STORAGE_TOO_SMALL;
     else if (n) f->value = bytes(s->detail);
 done:

@@ -36,7 +36,7 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
 {
     static const char write_args[] = "{\"path\":\"created\",\"content\":\"not approved\",\"overwrite\":false}";
     static const char process_args[] = "{\"argv\":[\"touch\",\"executed\"],\"cwd\":\".\"}";
-    static const char search_args[] = "{\"directory\":\".\",\"query\":\"RULE_MARKER\"}";
+    static const char search_args[] = "{\"directory\":\".\",\"file_pattern\":\"*\",\"query\":\"RULE_MARKER\"}";
     static const mu_action_t search = {1, {(const unsigned char *)"search_text", 11},
         {(const unsigned char *)search_args, sizeof(search_args) - 1}};
     static const mu_action_t actions[ACTIONS] = {

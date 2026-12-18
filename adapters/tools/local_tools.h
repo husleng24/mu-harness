@@ -117,12 +117,22 @@ typedef struct {
  * only when registering the effects.
  *
  * find_paths takes {directory,pattern}. Directory is "." or a non-hidden
- * workspace-relative directory. A basename pattern uses * for any substring.
+ * workspace-relative directory. Both discovery tools accept leading "./"
+ * components within the 1023-byte directory limit and omit them from results.
+ * A basename pattern uses * for any substring.
  * A leading double-star followed by slash enables recursion. Results are byte-sorted per directory,
- * depth first, with path and type. search_text accepts {directory,query}
- * and looks for a case-sensitive single-line literal (1..256 UTF-8 bytes).
+ * depth first, with path and type. search_text takes {directory,query,file_pattern}.
+ * It recursively searches for a case-sensitive single-line literal (1..256 UTF-8
+ * bytes) in files matching the basename pattern (1..256 bytes, no slash, *
+ * matches all). Only matching files consume the content budget. Directory and
+ * entry limits always apply. Both recursive tools stop at directories
+ * named node_modules. find_paths can match the directory itself. The
+ * node_modules_pruned count reports these boundaries. Set directory to the
+ * desired dependency subtree to search it.
+ * Completeness refers to this scope only.
  * Matches include a one-based line, short snippet, absolute match_offset
- * and a UTF-8 safe offset/length range for read_file. Search checks at most
+ * and a UTF-8 safe offset/length range for read_file. Nearby hits can share
+ * a range spanning multiple lines. Search checks at most
  * 512 KiB per file and 8 MiB per call. Dot entries, links and special files are
  * excluded. Check complete before claiming absence. Scan and result limits,
  * inaccessible paths and changes are reported separately. A close failure
@@ -161,12 +171,15 @@ mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scop
  * atomic compare-and-swap and does not protect the final check/rename interval.
  * Mutation JSON reports applied, durability_confirmed, cleanup_pending, the primary
  * error, a separate cleanup_error, and change (path, byte counts, before/after
- * prefixes, preview_truncated). applied describes target replacement, not all
+ * previews, preview_truncated). applied describes target replacement, not all
  * filesystem effects: true confirms replacement, false means no replacement by
  * this action, and null means EIO/interruption left the replacement outcome
  * uncertain. Never automatically retry an uncertain mutation. Error strings are
  * "none" on success. change describes prepared content, not proof of commit.
- * Prefixes are at most 2048 UTF-8-complete bytes each, not a patch or a workspace-wide diff.
+ * Each preview carries at most 2048 UTF-8-complete bytes. If either file
+ * exceeds that limit, both start near the first difference and may omit a
+ * common tail. preview_offset is the shared byte offset (zero if absent).
+ * A truncated preview cannot establish the full difference.
  * Failure/cancellation after replacement never claims unchanged or rolls back.
  * A failed temporary-file cleanup is retained for close; further mutations fail.
  *

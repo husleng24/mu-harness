@@ -75,11 +75,18 @@ static int change_field(yyjson_val *key, yyjson_val *value, int nested)
 }
 static int known_change(yyjson_val *change)
 {
-    return mu_json_object(change) && yyjson_obj_size(change) == 6 &&
-        yyjson_is_str(yyjson_obj_get(change, "path")) &&
-        yyjson_is_uint(yyjson_obj_get(change, "before_bytes")) && yyjson_is_uint(yyjson_obj_get(change, "after_bytes")) &&
-        mu_json_string(yyjson_obj_get(change, "before_preview")) && mu_json_string(yyjson_obj_get(change, "after_preview")) &&
-        yyjson_is_bool(yyjson_obj_get(change, "preview_truncated"));
+    yyjson_val *offset = yyjson_obj_get(change, "preview_offset");
+    yyjson_val *before = yyjson_obj_get(change, "before_preview"), *after = yyjson_obj_get(change, "after_preview");
+    yyjson_val *left = yyjson_obj_get(change, "before_bytes"), *right = yyjson_obj_get(change, "after_bytes");
+    yyjson_val *clipped = yyjson_obj_get(change, "preview_truncated");
+    uint64_t start = yyjson_get_uint(offset);
+    uint64_t a = yyjson_get_uint(left), b = yyjson_get_uint(right);
+    return mu_json_object(change) && yyjson_obj_size(change) == (offset ? 7u : 6u) &&
+        (!offset || yyjson_is_uint(offset)) && yyjson_is_uint(left) && yyjson_is_uint(right) &&
+        mu_json_string(yyjson_obj_get(change, "path")) && mu_json_string(before) && mu_json_string(after) &&
+        start <= a && start <= b &&
+        yyjson_get_len(before) <= a - start && yyjson_get_len(after) <= b - start &&
+        yyjson_is_bool(clipped) && yyjson_is_true(clipped) == (yyjson_get_len(before) < a || yyjson_get_len(after) < b);
 }
 static int diff_lines(display_t *d, const char *prefix, const char *s, size_t size, int truncated)
 {
@@ -92,24 +99,25 @@ static int diff_lines(display_t *d, const char *prefix, const char *s, size_t si
     }
     return 1;
 }
-/* One contiguous replacement between identical whole lines. A clipped
- * prefix has no known common file tail. Never consult the live workspace. */
+/* Left clipping makes a preview partial, but only right clipping hides
+ * the final newline. Never consult the live workspace. */
 static int preview_diff(display_t *d, yyjson_val *change)
 {
     const char *a = mu_json_string(yyjson_obj_get(change, "before_preview"));
     const char *b = mu_json_string(yyjson_obj_get(change, "after_preview"));
     size_t left = strlen(a), right = strlen(b), start = 0, end = 0, i;
+    uint64_t offset = yyjson_get_uint(yyjson_obj_get(change, "preview_offset"));
     int clipped = yyjson_is_true(yyjson_obj_get(change, "preview_truncated"));
-    int a_cut = clipped && yyjson_get_uint(yyjson_obj_get(change, "before_bytes")) > left;
-    int b_cut = clipped && yyjson_get_uint(yyjson_obj_get(change, "after_bytes")) > right;
+    int a_cut = yyjson_get_uint(yyjson_obj_get(change, "before_bytes")) - offset > left;
+    int b_cut = yyjson_get_uint(yyjson_obj_get(change, "after_bytes")) - offset > right;
     if (!literal(d, clipped ? "Preview diff (truncated)\n" : "Preview diff\n") ||
-        !literal(d, a_cut ? "--- before_preview (partial)\n" : "--- before_preview\n") ||
-        !literal(d, b_cut ? "+++ after_preview (partial)\n" : "+++ after_preview\n")) return 0;
+        !literal(d, offset || a_cut ? "--- before_preview (partial)\n" : "--- before_preview\n") ||
+        !literal(d, offset || b_cut ? "+++ after_preview (partial)\n" : "+++ after_preview\n")) return 0;
     if (!strcmp(a, b))
-        return literal(d, "No difference in stored previews\n") && diff_lines(d, "  ", a, left, clipped);
+        return literal(d, "No difference in stored previews\n") && diff_lines(d, "  ", a, left, a_cut || b_cut);
     for (i = 0; i < left && i < right && a[i] == b[i]; ++i)
         if (a[i] == '\n') start = i + 1;
-    if (!clipped) {
+    if (!a_cut && !b_cut) {
         for (i = 1; i <= left - start && i <= right - start && a[left - i] == b[right - i]; ++i)
             if ((i == left || a[left - i - 1] == '\n') && (i == right || b[right - i - 1] == '\n')) end = i;
     }
@@ -269,7 +277,11 @@ static int summary(display_t *d, yyjson_val *root)
     size_t count = yyjson_obj_size(root);
     yyjson_val *content = yyjson_obj_get(root, "content"), *change = yyjson_obj_get(root, "change");
     yyjson_val *matches = yyjson_obj_get(root, "matches"), *gap = yyjson_obj_get(root, "first_gap");
-    if (count == 10 && known_matches(matches) && yyjson_is_bool(yyjson_obj_get(root, "complete")) &&
+    yyjson_val *pruned = yyjson_obj_get(root, "node_modules_pruned");
+    yyjson_val *next = yyjson_obj_get(root, "next_offset"), *more = yyjson_obj_get(root, "more");
+    yyjson_val *offset = yyjson_obj_get(root, "offset"), *bytes = yyjson_obj_get(root, "bytes");
+    if (count == (pruned ? 11u : 10u) && (!pruned || yyjson_is_uint(pruned)) &&
+        known_matches(matches) && yyjson_is_bool(yyjson_obj_get(root, "complete")) &&
         yyjson_is_uint(yyjson_obj_get(root, "scanned")) && yyjson_is_uint(yyjson_obj_get(root, "skipped")) &&
         yyjson_is_uint(yyjson_obj_get(root, "excluded")) && yyjson_is_bool(yyjson_obj_get(root, "entry_limit")) &&
         yyjson_is_bool(yyjson_obj_get(root, "depth_limit")) && yyjson_is_bool(yyjson_obj_get(root, "byte_limit")) &&
@@ -288,12 +300,14 @@ static int summary(display_t *d, yyjson_val *root)
         return literal(d, yyjson_arr_size(matches) ? "\n  Matches folded   /tools full\n" : "\n");
     }
     if (count == 13) return process_summary(d, root);
-    if (count == 5 && yyjson_is_str(yyjson_obj_get(root, "path")) && yyjson_is_str(content) &&
-        yyjson_is_uint(yyjson_obj_get(root, "bytes")) && yyjson_is_uint(yyjson_obj_get(root, "offset")) &&
-        yyjson_is_bool(yyjson_obj_get(root, "more"))) {
-        return json_value(d, yyjson_obj_get(root, "path")) && literal(d, "   ") && json_value(d, yyjson_obj_get(root, "bytes")) &&
-            literal(d, " bytes at ") && json_value(d, yyjson_obj_get(root, "offset")) &&
-            literal(d, yyjson_is_true(yyjson_obj_get(root, "more")) ? "   more available\n" : "   end of file\n") && preview(d, content);
+    if (count == (next ? 6u : 5u) && yyjson_is_str(yyjson_obj_get(root, "path")) && yyjson_is_str(content) &&
+        yyjson_is_uint(bytes) && yyjson_is_uint(offset) && yyjson_is_bool(more) &&
+        (!next || (yyjson_is_true(more) && yyjson_is_uint(next) && yyjson_get_uint(next) > yyjson_get_uint(offset) &&
+                   yyjson_get_uint(next) - yyjson_get_uint(offset) == yyjson_get_uint(bytes)))) {
+        return json_value(d, yyjson_obj_get(root, "path")) && literal(d, "   ") && json_value(d, bytes) &&
+            literal(d, " bytes at ") && json_value(d, offset) &&
+            literal(d, yyjson_is_true(more) ? "   more available" : "   end of file") &&
+            (!next || (literal(d, " at ") && json_value(d, next))) && literal(d, "\n") && preview(d, content);
     }
     if (count == 6 && known_change(change) &&
         yyjson_is_true(yyjson_obj_get(root, "applied")) && yyjson_is_true(yyjson_obj_get(root, "durability_confirmed")) &&

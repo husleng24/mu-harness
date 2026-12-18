@@ -86,7 +86,7 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
         CHECK(yyjson_arr_size(events) == 1 && yyjson_equals_str(yyjson_obj_get(process, "status"), "error"));
         CHECK(yyjson_get_uint(yyjson_obj_get(process, "record")) == 5);
         detail = mu_json_string(yyjson_obj_get(process, "detail"));
-        CHECK(detail && strstr(detail, "child_exit=1 "));
+        CHECK(detail && !strcmp(detail, "child_exit=1 error=process_exit streams_complete=yes stdout=empty stderr=empty"));
         /* Old version, proposal, denied lookup, duplicate argument and current
          * reference. None of the invalid cases can read arbitrary history. */
         a[0] = (mu_action_t){1, bytes("read_evidence"), bytes("{\"source_revision\":11,\"record\":5}")};
@@ -218,15 +218,17 @@ static void check_excerpt(const char *task, size_t offset, int more, const char 
         "other ignored\\n"
         "limit = 1\\n"
         "MAX_SIZE last";
-    char arguments[128], output[1024];
+    const size_t count = strlen("MAX_SIZE first\n") + 201 + strlen(source);
+    char arguments[128], output[1024], next[48] = "", marker[80];
     mu_local_decision_t local;
     mu_action_t action;
     mu_record_t record = {.kind = MU_RECORD_OBSERVATION};
     mu_fact_t fact = {0};
     CHECK(snprintf(arguments, sizeof(arguments), "{\"path\":\"a\",\"offset\":%zu,\"length\":4096}", offset) > 0);
+    if (more) CHECK(snprintf(next, sizeof(next), ",\"next_offset\":%zu", offset + count) > 0);
     CHECK(snprintf(output, sizeof(output),
-        "{\"path\":\"a\",\"offset\":%zu,\"bytes\":%zu,\"more\":%s,\"content\":\"MAX_SIZE first\\n%0200d\\n%s\"}",
-        offset, strlen("MAX_SIZE first\n") + 201 + strlen(source), more ? "true" : "false", 0, encoded) > 0);
+        "{\"path\":\"a\",\"offset\":%zu,\"bytes\":%zu,\"more\":%s%s,\"content\":\"MAX_SIZE first\\n%0200d\\n%s\"}",
+        offset, count, more ? "true" : "false", next, 0, encoded) > 0);
     action = (mu_action_t){1, bytes("read_file"), bytes(arguments)};
     record.data.observation.status = MU_ACTION_OK;
     record.data.observation.output = bytes(output);
@@ -234,10 +236,16 @@ static void check_excerpt(const char *task, size_t offset, int more, const char 
     CHECK(local.memory.describe(&local, &action, &record, &fact) == MU_OK);
     CHECK(fact.kind == MU_FACT_RESULT && fact.full_value.size && !fact.version.size);
     CHECK(expected ? same(fact.excerpt, expected) : !fact.excerpt.size);
+    if (more) {
+        CHECK(snprintf(marker, sizeof(marker), "bytes=%zu next_offset=%zu see record", count, offset + count) > 0);
+        CHECK(same(fact.value, marker));
+        CHECK(snprintf(marker, sizeof(marker), "bytes=%zu next_offset=%zu text=", count, offset + count) > 0);
+        CHECK(fact.full_value.size == strlen(marker) + count && !memcmp(fact.full_value.data, marker, strlen(marker)));
+    }
 }
 
-static void check_process(const char *out, const char *err, int truncated, mu_action_status_t status,
-                          const char *expected)
+static void check_report(const char *out, const char *err, int truncated, mu_action_status_t status,
+                         int code, const char *error, const char *expected)
 {
     char output[1024];
     mu_local_decision_t local;
@@ -245,10 +253,10 @@ static void check_process(const char *out, const char *err, int truncated, mu_ac
     mu_record_t record = {.kind = MU_RECORD_OBSERVATION};
     mu_fact_t fact = {0};
     int n = snprintf(output, sizeof(output),
-        "{\"started\":true,\"exit_code\":0,\"signal\":0,\"launch_errno\":0,\"timed_out\":false,"
+        "{\"started\":true,\"exit_code\":%d,\"signal\":0,\"launch_errno\":0,\"timed_out\":false,"
         "\"cancelled\":false,\"output_incomplete\":false,\"stdout_truncated\":%s,\"stderr_truncated\":false,"
         "\"encoding\":\"escaped-bytes\",\"stdout\":%s,\"stderr\":%s,\"error\":\"%s\"}",
-        truncated ? "true" : "false", out, err, status == MU_ACTION_OK ? "none" : "process_cleanup");
+        code, truncated ? "true" : "false", out, err, error);
     CHECK(n > 0 && (size_t)n < sizeof(output));
     record.data.observation.status = status;
     record.data.observation.output = bytes(output);
@@ -257,23 +265,154 @@ static void check_process(const char *out, const char *err, int truncated, mu_ac
     CHECK(fact.kind == MU_FACT_EVENT && !fact.version.size && !fact.full_value.size);
     CHECK(fact.key.size == action.arguments.size && !memcmp(fact.key.data, action.arguments.data, fact.key.size));
     CHECK(same(fact.value, expected));
+    if (strstr(expected, "streams_complete=yes")) {
+        /* No missing status field can establish complete streams. */
+        static const char *const fields[] = {"started", "exit_code", "signal", "launch_errno", "error", "timed_out",
+            "cancelled", "output_incomplete", "stdout_truncated", "stderr_truncated", "encoding"};
+        size_t i;
+        for (i = 0; i < sizeof(fields)/sizeof(*fields); ++i) {
+            char *key = strstr(output, fields[i]);
+            CHECK(key != NULL);
+            *key = '_';
+            fact = (mu_fact_t){0};
+            CHECK(local.memory.describe(&local, &action, &record, &fact) == MU_OK);
+            CHECK(fact.kind == MU_FACT_EVENT && !same(fact.value, expected));
+            if (strcmp(fields[i], "exit_code")) {
+                char prefix[48];
+                int length = snprintf(prefix, sizeof(prefix), "child_exit=%d error=", code);
+                CHECK(length > 0 && (size_t)length < sizeof(prefix) && fact.value.size >= (size_t)length);
+                CHECK(!memcmp(fact.value.data, prefix, (size_t)length));
+            } else {
+                CHECK(fact.value.size >= strlen("child_exit=unknown error=") &&
+                      !memcmp(fact.value.data, "child_exit=unknown error=", strlen("child_exit=unknown error=")));
+            }
+            *key = fields[i][0];
+        }
+    }
+}
+
+static void check_process(const char *out, const char *err, int truncated, mu_action_status_t status,
+                          const char *expected)
+{
+    check_report(out, err, truncated, status, 0, status == MU_ACTION_OK ? "none" : "process_cleanup", expected);
+}
+
+static void check_event(const char *tool, const char *args, mu_action_status_t status,
+                        const char *output, const char *key, const char *expected)
+{
+    mu_local_decision_t local;
+    mu_action_t action = {1, bytes(tool), bytes(args)};
+    mu_record_t record = {.kind = MU_RECORD_OBSERVATION};
+    mu_fact_t fact = {0};
+    record.data.observation.status = status;
+    record.data.observation.output = bytes(output);
+    CHECK(mu_local_decision_init(&local, NULL) == MU_OK);
+    CHECK(local.memory.describe(&local, &action, &record, &fact) == (expected ? MU_OK : MU_INVALID_ARGUMENT));
+    if (expected) CHECK(fact.kind == MU_FACT_EVENT && same(fact.key, key) && same(fact.value, expected));
+}
+
+static void check_scan(const char *tool, const char *args, const char *output, const char *expected)
+{
+    check_event(tool, args, MU_ACTION_OK, output, args, expected);
 }
 
 int main(void)
 {
     const char *empty = "\"\"";
+    const char *query = "{\"directory\":\".\",\"file_pattern\":\"*\",\"query\":\"key\"}";
     const char *complete = "child_exit=0 error=none timed_out=no output_incomplete=no stdout_truncated=no stderr_truncated=no";
+    const char *failure = "child_exit=7 error=process_exit timed_out=no output_incomplete=no stdout_truncated=no stderr_truncated=no";
+    const char *edit = "{\"path\":\"src/\\u03bc\",\"old_text\":\"private\",\"new_text\":\"replacement\"}";
+    const char *read = "{\"path\":\"src\",\"offset\":2,\"length\":4}";
+    const char *directory = "{\"code\":\"read_directory\",\"error\":\"directory\",\"cleanup_error\":\"none\"}";
+    const char *missing = "{\"code\":\"read_open\",\"error\":\"unavailable\",\"cleanup_error\":\"none\"}";
+    check_event("read_file", read, MU_ACTION_ERROR, directory, "read_file src @2+4", directory);
+    check_event("read_file", "{\"length\":4,\"offset\":2,\"path\":\"other\"}", MU_ACTION_ERROR,
+        missing, "read_file other @2+4", missing);
+    check_event("read_file", "{\"path\":\"other\",\"offset\":6,\"length\":4}", MU_ACTION_ERROR,
+        missing, "read_file other @6+4", missing);
+    check_event("read_file", read, MU_ACTION_OK,
+        "{\"path\":\"src\",\"offset\":2,\"bytes\":3,\"more\":true,\"next_offset\":6,\"content\":\"中\"}",
+        NULL, NULL);
+    check_event("read_file", read, MU_ACTION_OK,
+        "{\"path\":\"src\",\"offset\":2,\"bytes\":3,\"more\":true,\"content\":\"中\"}", NULL, NULL);
+    check_event("read_file", read, MU_ACTION_OK,
+        "{\"path\":\"src\",\"offset\":2,\"bytes\":3,\"more\":false,\"next_offset\":5,\"content\":\"中\"}",
+        NULL, NULL);
+    check_event("read_file", read, MU_ACTION_OK,
+        "{\"path\":\"src\",\"offset\":2,\"bytes\":0,\"more\":true,\"next_offset\":2,\"content\":\"\"}",
+        NULL, NULL);
+    check_event("read_file", "{\"path\":\"src\",\"offset\":18446744073709551615,\"length\":1}", MU_ACTION_OK,
+        "{\"path\":\"src\",\"offset\":18446744073709551615,\"bytes\":1,\"more\":true,"
+        "\"next_offset\":0,\"content\":\"a\"}", NULL, NULL);
+    check_event("edit_file", edit, MU_ACTION_ERROR,
+        "{\"error\":\"no_match\",\"cleanup_error\":\"none\",\"applied\":false,"
+        "\"durability_confirmed\":false,\"cleanup_pending\":false,\"change\":null}", "src/μ",
+        "applied=no durability_confirmed=no cleanup_pending=no error=no_match");
+    check_event("edit_file", edit, MU_ACTION_ERROR,
+        "{\"error\":\"multiple_matches\",\"cleanup_error\":\"none\",\"applied\":false,"
+        "\"durability_confirmed\":false,\"cleanup_pending\":false,\"change\":null}", "src/μ",
+        "applied=no durability_confirmed=no cleanup_pending=no error=multiple_matches");
+    check_event("write_file", "{\"path\":\"file\",\"content\":\"private\",\"overwrite\":true}", MU_ACTION_ERROR,
+        "{\"error\":\"replace\",\"cleanup_error\":\"temporary_cleanup\",\"applied\":null,"
+        "\"durability_confirmed\":false,\"cleanup_pending\":true,\"change\":{\"path\":\"file\"}}", "file",
+        "applied=unknown durability_confirmed=no cleanup_pending=yes error=replace cleanup_error=temporary_cleanup");
+    check_event("edit_file", edit, MU_ACTION_ERROR,
+        "{\"error\":\"directory_sync\",\"cleanup_error\":\"none\",\"applied\":true,"
+        "\"durability_confirmed\":false,\"cleanup_pending\":false,\"change\":{\"path\":\"src/μ\"}}", "src/μ",
+        "applied=yes durability_confirmed=no cleanup_pending=no error=directory_sync");
+    check_scan("find_paths", "{\"directory\":\".\",\"pattern\":\"*\"}",
+        "{\"complete\":true,\"matches\":[],\"first_gap\":null}", "complete=yes matches=0");
+    check_scan("search_text", query,
+        "{\"complete\":false,\"matches\":[],\"first_gap\":{\"reason\":\"file_limit\"}}",
+        "complete=no matches=0 first_gap=file_limit");
+    check_scan("search_text", query,
+        "{\"complete\":false,\"matches\":[{\"path\":\"a\"},{\"path\":\"b\"}],\"first_gap\":{\"reason\":\"entry_limit\"}}",
+        "complete=no matches=2 first_gap=entry_limit");
+    check_scan("search_text", query, "{\"complete\":true,\"first_gap\":null}", NULL);
+    check_scan("search_text", query, "{\"complete\":false,\"matches\":[],\"first_gap\":null}", NULL);
+    check_scan("search_text", query,
+        "{\"complete\":true,\"matches\":[],\"node_modules_pruned\":2,\"first_gap\":null}",
+        "complete=yes matches=0 excludes=node_modules");
+    check_scan("search_text", query,
+        "{\"complete\":true,\"matches\":[],\"node_modules_pruned\":\"2\",\"first_gap\":null}", NULL);
     check_process(empty, empty, 0, MU_ACTION_OK, "child_exit=0 streams_complete=yes stdout=empty stderr=empty");
     /* The absence of text is a fact only when both fields are empty strings. */
     check_process("null", empty, 0, MU_ACTION_OK, complete);
     check_process(empty, "null", 0, MU_ACTION_OK, complete);
-    check_process("\"\\n\"", empty, 0, MU_ACTION_OK, complete);
-    check_process("\"FAIL\"", empty, 0, MU_ACTION_OK, complete);
-    check_process(empty, "\"warning\"", 0, MU_ACTION_OK, complete);
+    check_process("\"\\n\"", empty, 0, MU_ACTION_OK,
+        "child_exit=0 streams_complete=yes stderr=empty stdout_text=\n");
+    check_process("\"FAIL\"", empty, 0, MU_ACTION_OK,
+        "child_exit=0 streams_complete=yes stderr=empty stdout_text=FAIL");
+    check_process(empty, "\"warning\"", 0, MU_ACTION_OK,
+        "child_exit=0 streams_complete=yes stdout=empty stderr_text=warning");
+    check_process("\"PASS\"", "\"warning\"", 0, MU_ACTION_OK, complete);
+    check_process("\"empty\"", empty, 0, MU_ACTION_OK,
+        "child_exit=0 streams_complete=yes stderr=empty stdout_text=empty");
+    /* 36 plain bytes and one escaped byte spend the old detail's remaining 38. */
+    check_process("\"012345678901234567890123456789012345\\n\"", empty, 0, MU_ACTION_OK,
+        "child_exit=0 streams_complete=yes stderr=empty stdout_text=012345678901234567890123456789012345\n");
+    check_process("\"0123456789012345678901234567890123456\\n\"", empty, 0, MU_ACTION_OK, complete);
+    check_process("\"0123456789012345678901234567890123456\\\"\"", empty, 0, MU_ACTION_OK, complete);
+    check_process("\"0123456789012345678901234567890123456\\\\\"", empty, 0, MU_ACTION_OK, complete);
+    check_process("\"PASS\\u0000FAIL\"", empty, 0, MU_ACTION_OK, complete);
+    check_process("\"PASS\"", empty, 1, MU_ACTION_OK,
+        "child_exit=0 error=none timed_out=no output_incomplete=no stdout_truncated=yes stderr_truncated=no");
     check_process(empty, empty, 1, MU_ACTION_OK,
         "child_exit=0 error=none timed_out=no output_incomplete=no stdout_truncated=yes stderr_truncated=no");
     check_process(empty, empty, 0, MU_ACTION_ERROR,
         "child_exit=0 error=process_cleanup timed_out=no output_incomplete=no stdout_truncated=no stderr_truncated=no");
+    check_report(empty, "\"expected blue\\n\"", 0, MU_ACTION_ERROR, 7, "process_exit",
+        "child_exit=7 error=process_exit streams_complete=yes stdout=empty stderr_text=expected blue\n");
+    check_report("\"0123456789012345678901234\\n\"", empty, 0, MU_ACTION_ERROR, 255, "process_exit",
+        "child_exit=255 error=process_exit streams_complete=yes stderr=empty stdout_text=0123456789012345678901234\n");
+    check_report(empty, "\"01234567890123456789012345\\n\"", 0, MU_ACTION_ERROR, 7, "process_exit", failure);
+    check_report("\"stdout\"", "\"stderr\"", 0, MU_ACTION_ERROR, 7, "process_exit", failure);
+    check_report(empty, "\"stderr\"", 0, MU_ACTION_OK, 7, "process_exit", failure);
+    check_report(empty, "\"stderr\"", 0, MU_ACTION_ERROR, 0, "process_exit",
+        "child_exit=0 error=process_exit timed_out=no output_incomplete=no stdout_truncated=no stderr_truncated=no");
+    check_report(empty, "\"stderr\"", 0, MU_ACTION_ERROR, 7, "process_cleanup",
+        "child_exit=7 error=process_cleanup timed_out=no output_incomplete=no stdout_truncated=no stderr_truncated=no");
     check_excerpt("MAX_SIZE and other", 0, 0, "MAX_SIZE first\nMAX_SIZE MAX_SIZE duplicated\r\nMAX_SIZE last");
     check_excerpt("MAX_SIZE `limit`", 2, 1, "MAX_SIZE MAX_SIZE duplicated\r\nlimit = 1\n");
     check_excerpt("Check `limit`", 0, 1, "limit = 1\n");

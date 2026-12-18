@@ -9,6 +9,11 @@ import time
 from contextlib import contextmanager
 
 
+# Raw window before rebuild, groups retained, native turns out of 75.
+LONG_MODES = {'--long': (2, 2, 2), '--checkpoint=2,1': (2, 1, 38), '--checkpoint=3,1': (3, 1, 50),
+              '--checkpoint=4,2': (4, 2, 50), '--checkpoint': (8, 2, 64)}
+
+
 def serialize(messages):
     return ''.join(json.dumps(dict(id=f'fixture_{i}', model='deepseek-flash',
                                   usage=dict(prompt_tokens=10, completion_tokens=5, total_tokens=15,
@@ -20,8 +25,9 @@ def serialize(messages):
 
 @contextmanager
 def worker_container(binary, mode=None):
+    model = 'deepseek-ai/DeepSeek-V4.1-Flash' if mode in LONG_MODES else 'fixture'
     ident = subprocess.check_output(['docker', 'create', '--network', 'none', '-i', '-w', '/tmp',
-                                     'ubuntu:24.04', '/tmp/worker', '--isolated-harbor', 'fixture',
+                                     'ubuntu:24.04', '/tmp/worker', '--isolated-harbor', model,
                                      *([mode] if mode else []), 'probe'], text=True).strip()
     try:
         subprocess.run(['docker', 'cp', str(binary), ident + ':/tmp/worker'], check=True)
@@ -138,6 +144,293 @@ def batch(turn, *calls):
     return dict(role='assistant', content=None, reasoning_content='private-fixture', tool_calls=[
         dict(id=f'call_{turn}_{i}', type='function', function=dict(name=name, arguments=json.dumps(args)))
         for i, (name, args) in enumerate(calls)])
+
+
+def check_long_arguments(mode):
+    """Match the observed batch counts, never reconstruct private arguments."""
+    write = ('write_file', dict(path='note', content='ok', overwrite=False))
+    read = ('read_file', dict(path='note', offset=0, length=2))
+    prefix = [batch(0, write, read)] + [batch(i, read, read, read) for i in range(1, 74)]
+    command = ('run_process', dict(cwd='.', argv=['cat', 'note']))
+    for broken in (False, True):
+        last = batch(74, command, read, read)
+        replies = prefix + [last]
+        if broken:
+            last['tool_calls'][2]['function']['arguments'] = r'{"path":"private-fixture\q"}'
+        else:
+            replies.append(dict(role='assistant', content='done'))
+        *packets, row = exercise('build/mu-worker', replies, int(broken), mode)
+        events = replay('mu-long', packets, replies)
+        assert len(events) == row['dispatches'] == (75 if broken else 76)
+        total = 221 if broken else 224
+        assert row['proposed'] == row['authorized'] == row['executed'] == row['observations'] == total
+        assert row['steps'] == total + len(events) and row['outcomes'] == ['replaced'] + ['ok'] * (total - 1)
+        assert row['chat_error'] == ('arguments' if broken else 'none')
+        assert 'private-fixture' not in json.dumps([row, events])
+        if broken:
+            assert events[-1]['argument_issue'] == 'escape' and events[-1]['argument_index'] == 2
+        else:
+            assert all('argument_issue' not in event for event in events)
+        print(mode, 'batch', row['chat_error'], 'dispatches', len(events), 'executed', total, 'steps', row['steps'])
+
+
+def check_search_ranges(binary, baseline=False):
+    """Follow only the ranges the tool suggested, deduplicating exact triples."""
+    code = "const base = 13\nfunc scale(x) {\n  return base * x\n}\nprint(scale(3))\n"
+    setup = batch(0, ('run_process', dict(cwd='.', argv=['sh', '-ec', 'mkdir src; truncate -s 524289 src/large'])),
+                  ('write_file', dict(path='src/code', content=code, overwrite=False)))
+    scope = {} if baseline else dict(file_pattern='*')
+    search = batch(1, *(('search_text', dict(directory='src', query=q, **scope)) for q in ('scale(', 'missing')))
+    done = dict(role='assistant', content='done')
+    *packets, row = exercise(binary, [setup, search, done], mode='--long')
+    assert row['outcomes'] == ['ok', 'replaced', 'partial', 'partial']
+    hits, miss = [json.loads(json.loads(m['content'])['output']) for m in packets[2]['messages'][-2:]]
+    assert [m['snippet'] for m in hits['matches']] == ['func scale(x) {', 'print(scale(3))']
+    assert not miss['matches']
+    ranges = dict.fromkeys((m['path'], m['offset'], m['length']) for m in hits['matches'])
+    reads = batch(2, *(('read_file', dict(path=p, offset=o, length=n)) for p, o, n in ranges))
+    listing = batch(3, ('find_paths', dict(directory='src', pattern='code')))
+    # Replay the same prefix in a fresh container, with those reads appended.
+    *again, row = exercise(binary, [setup, search, reads, listing, done], mode='--long')
+    assert packets == again[:3] and not row['tool_errors']
+    view = json.loads(again[-1]['messages'][-1]['content'])
+    outputs = [json.loads(r['output']) for r in view['records'] if r['kind'] == 'observation']
+    text = [r['content'] for r in outputs if 'content' in r]
+    events = json.loads(view['derived_summary'])['events']
+    details = [e['detail'] for e in events if e['tool'] == 'search_text']
+    if baseline:
+        assert details == ['complete=no'] * 2 and text == [m['snippet'] for m in hits['matches']]
+    else:
+        assert details == [f'complete=no matches={n} first_gap=file_limit' for n in (2, 0)]
+        assert text == [code]
+        scoped = batch(1, *(('search_text', dict(directory='src', query=q, file_pattern='co*'))
+                            for q in ('scale(', 'missing')))
+        *narrow, stats = exercise(binary, [setup, scoped, done], mode='--long')
+        assert stats['outcomes'] == ['ok', 'replaced', 'ok', 'ok']
+        results = [json.loads(json.loads(m['content'])['output']) for m in narrow[2]['messages'][-2:]]
+        assert all(r['complete'] and not r['skipped'] and not r['first_gap'] for r in results)
+        assert [r['matches'] for r in results] == [hits['matches'], miss['matches']]
+        print(binary, 'scoped search', [len(r['matches']) for r in results], 'both complete')
+    print(binary, 'search', len(ranges), 'reads', sum(len(t.encode()) for t in text), 'bytes',
+          'body', code in text, 'distinct summaries', len(set(details)))
+
+
+def check_lookup_effects(binary, baseline=False):
+    """Fetching an old failure or mutation must not count its effects again."""
+    read = ('read_file', dict(path='sample', offset=0, length=3))
+    replies = [batch(0, ('write_file', dict(path='sample', content='abc', overwrite=False)),
+                     ('run_process', dict(cwd='.', argv=['sh', '-c', 'echo expected >&2; exit 7']))),
+               batch(1, read), batch(2, read),
+               batch(3, *(('read_evidence', dict(source_revision=12, record=i)) for i in (4, 5))),
+               dict(role='assistant', content='done')]
+    *packets, row = exercise(binary, replies, mode='--long')
+    initial = [json.loads(m['content']) for m in packets[1]['messages'][-2:]]
+    snapshot = json.loads(packets[3]['messages'][-1]['content'])
+    events = json.loads(snapshot['derived_summary'])['events']
+    retrieved = json.loads(packets[4]['messages'][-1]['content'])['records'][-2:]
+    assert [v['status'] for v in initial] == ['ok', 'error']
+    assert [v['status'] for v in retrieved] == ['ok', 'ok']
+    assert [v['output'] for v in retrieved] == [v['output'] for v in initial]
+    assert [e['record'] for e in events] == [4, 5] and events[1]['status'] == 'error'
+    assert ('stderr_text=expected\n' in events[1]['detail']) == (not baseline)
+    assert row['executed'] == 6 and row['tool_errors'] == 1
+    assert row['nonzero'] == (2 if baseline else 1)
+    assert row['outcomes'] == ['replaced', 'exit_nonzero', 'ok', 'ok', 'replaced' if baseline else 'ok', 'ok']
+    print(binary, 'lookup', row['outcomes'].count('replaced'), 'replacements', row['nonzero'], 'nonzero exits')
+
+
+def check_file_failures(binary, baseline=False):
+    """Preserve the failed attempt and the observed reason across a history cut."""
+    ranges = [dict(path=path, offset=start, length=3) for path, start in
+              [('folder', 0), ('absent', 0), ('absent', 3)]]
+    initial = batch(0, ('write_file', dict(path='sample', content='aba', overwrite=False)),
+                    *[('edit_file', dict(path='sample', old_text=old, new_text='private')) for old in ('c', 'a')],
+                    ('run_process', dict(cwd='.', argv=['mkdir', 'folder'])),
+                    *[('read_file', args) for args in ranges])
+    read = ('read_file', dict(path='sample', offset=0, length=3))
+    for mode in ('--long', '--checkpoint'):
+        trigger = LONG_MODES[mode][0]
+        replies = [initial, *(batch(i, read) for i in range(1, trigger + 1)), dict(role='assistant', content='done')]
+        *packets, row = exercise(binary, replies, mode=mode)
+        codes = ['read_open' if baseline else 'read_directory', 'read_open', 'read_open']
+        assert row['outcomes'] == ['replaced', 'error', 'error', 'ok', *codes] + ['ok'] * trigger
+        failures = [json.loads(m['content']) for m in packets[1]['messages'][-7:]]
+        snapshot = json.loads(packets[-1]['messages'][-1]['content'])
+        events = json.loads(snapshot['derived_summary'])['events']
+        assert json.loads(snapshot['records'][-1]['output'])['content'] == 'aba'
+        assert len(events) == 7 and 'private' not in snapshot['derived_summary']
+        for failure, event, reason in zip(failures[1:3], events[1:3], ('no_match', 'multiple_matches'), strict=True):
+            report = json.loads(failure['output'])
+            assert report['error'] == reason and report['change'] is None and report['applied'] is False
+            assert failure['status'] == event['status'] == 'error'
+            assert event.get('key') == (None if baseline else 'sample')
+            assert event['detail'] == 'applied=no durability_confirmed=no cleanup_pending=no' + (
+                '' if baseline else ' error=' + reason)
+        print(binary, mode, 'distinct edit failures', len({e['detail'] for e in events[1:3]}))
+        for failure, event, args, code in zip(failures[4:], events[4:], ranges, codes, strict=True):
+            report = json.loads(failure['output'])
+            assert report['code'] == code and report['cleanup_error'] == 'none'
+            assert not {'path', 'content', 'size_bytes', 'matches'}.intersection(report)
+            assert failure['status'] == event['status'] == 'error' and event['detail'] == failure['output']
+            assert event.get('key') == (None if baseline else 'read_file {path} @{offset}+{length}'.format(**args))
+        print(binary, mode, 'distinct failed reads', len({e.get('key') for e in events[4:]}))
+
+
+def check_continuation(mode):
+    """Resume a split UTF-8 read using only the position retained outside the raw window."""
+    text = 'x' * 4095 + '中end'
+    write = ('write_file', dict(path='sample', content=text, overwrite=False))
+    read = ('read_file', dict(path='sample', offset=0, length=4096))
+    listing = ('find_paths', dict(directory='.', pattern='sample'))
+    prefix = [batch(0, write, read)] + [batch(i, listing) for i in range(1, LONG_MODES[mode][0] + 1)]
+    done = dict(role='assistant', content='done')
+    *packets, row = exercise('build/mu-worker', [*prefix, done], mode=mode)
+    first = json.loads(json.loads(packets[1]['messages'][-1]['content'])['output'])
+    projection = json.loads(packets[-1]['messages'][-1]['content'])
+    state, = json.loads(projection['derived_summary'])['states']
+    assert state['key'] == 'read_file sample @0+4096' and not row['tool_errors']
+    assert not any(r.get('record') == state['record'] for r in projection['records'])
+    offset = int(state['last'].split(' next_offset=')[1].split()[0])
+    assert offset == first['bytes'] == first['next_offset'] == 4095
+    resume = batch(len(prefix), ('read_file', dict(path='sample', offset=offset, length=4096)))
+    *again, row = exercise('build/mu-worker', [*prefix, resume, done], mode=mode)
+    assert packets == again[:-1] and not row['tool_errors']
+    result = json.loads(again[-1]['messages'][-1]['content'])
+    last = json.loads((result['records'][-1] if 'records' in result else result)['output'])
+    assert not last['more'] and 'next_offset' not in last and first['content'] + last['content'] == text
+    print(mode, 'resume at byte', offset, 'reconstructed', len(text.encode()), 'bytes')
+
+
+def check_edit_preview(binary, baseline=False):
+    before = 'x' * 3000 + 'OLD' + 'z' * 2997
+    replies = [batch(0, ('write_file', dict(path='sample', content=before, overwrite=False))),
+               batch(1, ('edit_file', dict(path='sample', old_text='OLD', new_text='NEW'))),
+               batch(2, ('read_file', dict(path='sample', offset=3000, length=3))),
+               dict(role='assistant', content='done')]
+    *packets, row = exercise(binary, replies, mode='--long')
+    assert row['outcomes'] == ['replaced', 'replaced', 'ok']
+    result = json.loads(packets[2]['messages'][-1]['content'])['output']
+    change = json.loads(result)['change']
+    observed = json.loads(packets[3]['messages'][-1]['content'])['records'][-1]
+    read = json.loads(observed['output'])
+    assert read['content'] == 'NEW' and read['more']
+    assert read.get('next_offset') == (None if baseline else 3003)
+    assert change['preview_truncated'] and change['before_bytes'] == change['after_bytes'] == 6000
+    start = change.get('preview_offset', 0)
+    left, right = change['before_preview'], change['after_preview']
+    if baseline:
+        assert start == 0 and left == right == before[:2048]
+    else:
+        assert start == 2936 and left == before[start:3067] and right == left.replace('OLD', 'NEW')
+    print(binary, 'edit', len(result.encode()), 'observation bytes', len(left) + len(right), 'preview bytes',
+          'visible', left != right)
+
+
+def check_history(layout, mode, packets, replies):
+    """Verify the exact native suffix, association and privacy at every boundary."""
+    from os.path import commonprefix
+
+    trigger, keep, expected = LONG_MODES[mode]
+    start = native = shared = total = peak = raw = 0
+    previous = b''
+    for turn, packet in enumerate(packets):
+        messages = packet['messages']
+        if turn > trigger and (turn - keep) % (trigger - keep + 1) == 0:
+            start = turn
+        assert messages[:2] == packets[0]['messages']
+        assert ('read_evidence' in [t['function']['name'] for t in packet['tools']]) == bool(start)
+        if start:
+            projection = messages[2]
+            assert projection['role'] == 'user' and 'private-fixture' not in projection['content']
+            assert projection == packets[start]['messages'][2]
+            content = json.loads(projection['content'])
+            assert content['source_revision'] == 1 + sum(1 + 2*len(r['tool_calls']) for r in replies[:start])
+            assert sum(r['kind'] == 'decision' for r in content['records']) == keep
+        tail = iter(messages[3 if start else 2:])
+        for reply in replies[start:turn]:
+            assert next(tail) == reply
+            for call in reply['tool_calls']:
+                result = next(tail)
+                assert result['role'] == 'tool' and result['tool_call_id'] == call['id']
+                assert json.loads(result['content'])['status'] == 'ok'
+        assert next(tail, None) is None
+        raw += turn - start + (keep if start else 0)
+        native += int(turn > start)
+        current = json.dumps(packet, ensure_ascii=False, separators=(',', ':')).encode()
+        total += len(current)
+        peak = max(peak, len(current))
+        shared += len(commonprefix([previous, current]))
+        previous = current
+    assert native == expected
+    print(json.dumps(dict(layout=layout, mode=mode, requests=len(packets), native=native, raw=raw,
+                          total=total, shared=shared, peak=peak, unshared=total-shared)))
+
+
+def check_long_prefix():
+    """Compare key orders on the same packets. Never replay external command strings."""
+    from os.path import commonprefix
+
+    def synthetic(name, group, offset):
+        if name == 'run_process':
+            # The first group occurs only once. All other commands are inert.
+            args = ['sh', '-ec', "mkdir sample; printf '%5120s' x > sample/data"] if group == 1 else ['echo', str(group)]
+            return name, dict(cwd='.', argv=args)
+        if name == 'read_file':
+            return name, dict(path='sample/data', offset=offset, length=4096)
+        if name == 'search_text':
+            return name, dict(directory='sample', file_pattern='*', query=str(group))
+        assert name == 'find_paths'
+        return name, dict(directory='sample', pattern=f'{group}*')
+
+    def compact(obj):
+        return json.dumps(obj, ensure_ascii=False, separators=(',', ':'))
+
+    shape = Path('benchmarks/harbor/httpx-shape.jsonl')
+    turns = [json.loads(line) for line in shape.read_text().splitlines()]
+    assert len(turns) == 74 and sum(map(len, turns)) == 221
+    for layout in ('distinct', 'repeated', 'read-heavy'):
+        replies = []
+        for i, turn in enumerate(turns):
+            calls = []
+            for j, (name, group) in enumerate(turn):
+                # The control keeps batch sizes but issues one command every
+                # five turns. Most of its stable bytes are file state.
+                if layout == 'read-heavy':
+                    name = 'run_process' if not j and i % 5 == 0 else 'read_file'
+                calls.append(synthetic(name, group, group if layout == 'repeated' else 8*i+j))
+            replies.append(batch(i, *calls))
+        replies.append(dict(role='assistant', content='done'))
+        *packets, row = exercise('build/mu-worker', replies, mode='--long')
+        assert len(packets) == 75 and row['executed'] == 221 and row['outcomes'] == ['ok'] * 221, row
+        check_history(layout, '--long', packets, replies)
+        for mode in LONG_MODES:
+            if mode == '--long':
+                continue
+            *segmented, other = exercise('build/mu-worker', replies, mode=mode)
+            assert other == row and len(segmented) == len(packets)
+            assert segmented[:3] == packets[:3]
+            check_history(layout, mode, segmented, replies)
+        for first, second in [('events', 'states'), ('states', 'events')]:
+            total = shared = 0
+            previous = b''
+            for packet in packets:
+                last = packet['messages'][-1]
+                if last['role'] == 'user':
+                    projection = json.loads(last['content'])
+                    if 'derived_summary' in projection:
+                        view = json.loads(projection['derived_summary'])
+                        alternate = {'kind': view['kind'], first: view[first], second: view[second],
+                                     'source_revision': view['source_revision'], 'first_record': view['first_record']}
+                        assert alternate == view and len(compact(alternate)) == len(projection['derived_summary'])
+                        if first == 'events':
+                            assert compact(alternate) == projection['derived_summary']
+                        projection['derived_summary'] = compact(alternate)
+                        last['content'] = compact(projection)
+                current = compact(packet).encode()
+                total += len(current)
+                shared += len(commonprefix([previous, current]))
+                previous = current
+            print('mixed prefix', layout, first, shared, 'of', total)
 
 
 def check_feedback():
@@ -287,10 +580,10 @@ def check_extra():
                      ('write_file', dict(path='src/note.txt', content='literal.*', overwrite=False))),
                batch(1, ('run_process', dict(cwd='.', argv=['true'])),
                      ('find_paths', dict(directory='src', pattern='**/*.txt')),
-                     ('search_text', dict(directory='src', query='literal.*'))),
+                     ('search_text', dict(directory='src', file_pattern='*', query='literal.*'))),
                batch(2, ('run_process', dict(cwd='./', argv=['true'])),
                      ('find_paths', dict(directory='.hidden', pattern='*')),
-                     ('search_text', dict(directory='.', query='x\ny'))),
+                     ('search_text', dict(directory='.', file_pattern='*', query='x\ny'))),
                dict(role='assistant', content='done')]
     control = None
     for client in ('mu-worker', 'mu-extra'):
@@ -538,7 +831,7 @@ def check_search():
     from runner import STUDIES, worker_command
     replies = [batch(0, ('write_file', dict(path='note.txt', content='needle', overwrite=False))),
                batch(1, ('find_paths', dict(directory='.', pattern='*.txt')),
-                     ('search_text', dict(directory='.', query='needle'))),
+                     ('search_text', dict(directory='.', file_pattern='*', query='needle'))),
                dict(role='assistant', content='done')]
     controls = []
     for client in STUDIES['search']:
@@ -615,6 +908,17 @@ if __name__ == '__main__':
         raise SystemExit('Preflight requires assertions and no API key.')
     if sys.argv[1] == 'diagnostics':
         check_diagnostics(Path('build/mu-worker'))
+        sys.exit(0)
+    if sys.argv[1] == 'long':
+        for probe in (check_search_ranges, check_edit_preview, check_file_failures, check_lookup_effects):
+            probe('build/mu-worker')
+            if len(sys.argv) == 3:
+                probe(sys.argv[2], baseline=True)
+        for mode in ('--long', '--checkpoint'):
+            check_continuation(mode)
+        for mode in LONG_MODES:
+            check_long_arguments(mode)
+        check_long_prefix()
         sys.exit(0)
     control = check(Path('build/mu-worker'), 'run_process')
     if sys.argv[1] in ('output', 'position', 'search'):

@@ -17,13 +17,20 @@
  * literals, not signed, fractional or exponent forms; no floating conversion
  * can silently round an offset. Workspace and relative paths are at most 1023
  * bytes. Reject dot components, symlinks, hardlinks, nonregular files, NUL/binary
- * or invalid UTF-8 ranges. The result reports path, offset, bytes, more and
- * content; one extra byte may be read to determine more, but is not returned.
+ * or invalid UTF-8. The result reports path, offset, bytes, more and content.
+ * Length is a ceiling. A split final code point is left for the next read.
+ * Only when more is true it also reports next_offset, the first unread byte
+ * (offset + bytes). One lookahead byte may be read to check the boundary
+ * and more. Only the returned text is validated in full. Another read
+ * requires independent authorization.
  * An executed read failure returns ERROR and a JSON object. Inspect code,
  * not the diagnostic text in error. Only read_offset includes size_bytes
  * (observed file size, after opening for read). read_nul identifies a NUL
- * in the requested range. read_utf8 can also mean a split code point.
- * Other codes are read_open, read_changed, read_cancelled, read_io,
+ * in the requested range. read_utf8 also covers starting inside a code
+ * point or a nonempty range too short to return even the first code point.
+ * read_directory identifies an inspected directory at the requested leaf.
+ * It never enumerates entries. read_open does not establish absence.
+ * Other codes are read_changed, read_cancelled, read_io,
  * read_close, read_resource and read_arguments. cleanup_error is none,
  * file_close or directory_close, independent of the primary error.
  * No bytes of the range are returned on failure. Host validation and

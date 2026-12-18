@@ -69,6 +69,7 @@ static int valid_options(const mu_memory_options_t *options)
     switch (options->mode) {
     case MU_MEMORY_KEEP: return 1;
     case MU_MEMORY_DECISION: return options->keep_groups && !options->trigger_groups;
+    case MU_MEMORY_CHECKPOINT:
     case MU_MEMORY_ADAPTIVE: return options->keep_groups && options->trigger_groups > options->keep_groups;
     case MU_MEMORY_WINDOW:
     case MU_MEMORY_SUMMARY: return options->trigger_groups > options->keep_groups;

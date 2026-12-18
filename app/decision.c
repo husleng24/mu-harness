@@ -239,20 +239,21 @@ static mu_session_error_t render(yyjson_alc *pool, yyjson_mut_val *root, size_t 
 }
 
 static mu_session_error_t encode(struct mu_decision_snapshot *view, yyjson_mut_val *root, yyjson_mut_val *rows,
-                                  const state_t *states, size_t limit, size_t cut, mu_bytes_t *summary)
+                                  const state_t *states, size_t capacity, size_t limit, size_t cut, mu_bytes_t *summary)
 {
     yyjson_alc *pool = &view->writer.allocator;
     yyjson_mut_val *row;
     size_t i, count, remaining = limit;
     int expand = 0, selected = 0;
     mu_bytes_t compact = {0}, full_view = {0};
-    mu_session_error_t rc = render(pool, root, limit, &compact);
+    mu_session_error_t rc = render(pool, root, capacity, &compact);
     if (rc != MU_SESSION_OK) return rc;
     if (!compact.size) return MU_SESSION_RESOURCE;
     *summary = compact;
 
     /* Include the raw suffix in the full-text budget. This avoids repeatedly
      * sending a short-lived subset as long ranges leave the window. */
+    if (compact.size > limit) remaining = 0;
     yyjson_mut_arr_foreach(rows, i, count, row) {
         display_t full = states[i].full_value;
         if (full.size > remaining) { expand = 0; break; }
@@ -273,8 +274,12 @@ static mu_session_error_t encode(struct mu_decision_snapshot *view, yyjson_mut_v
 
     /* Restore compact last values after a miss caused by JSON escaping.
      * An excerpt stays beside its original reference, never in place of a
-     * complete result. Do not pick winners by insertion order. */
-    remaining = limit - compact.size;
+     * complete result. Charge only the encoded increment for selected lines:
+     * unrelated keys may fill the index without making those lines irrelevant.
+     * Bound before addition. Do not pick winners by insertion order. */
+    remaining = capacity - compact.size;
+    if (remaining > limit) remaining = limit;
+    limit = compact.size + remaining;
     yyjson_mut_arr_foreach(rows, i, count, row) {
         const state_t *s = &states[i];
         if (!s->full_value.size || s->last.record >= cut) continue;
@@ -292,17 +297,19 @@ static mu_session_error_t encode(struct mu_decision_snapshot *view, yyjson_mut_v
 }
 
 mu_session_error_t mu_decision_build(struct mu_decision_snapshot *view,
-    const mu_session_config_t *c, size_t model, const mu_context_t *source, size_t cut,
+    const mu_session_config_t *c, mu_memory_mode_t mode, const mu_context_t *source, size_t cut,
     mu_bytes_t *summary)
 {
     const mu_record_t *records = source->records;
     const mu_decision_memory_t *memory = c->decision;
     size_t i, action = 0, count = 0, n = source->count;
+    size_t detail = memory->detail_bytes;
     int have_inputs = 0;
     yyjson_alc *pool = &view->writer.allocator;
     yyjson_mut_doc *d;
     yyjson_mut_val *root, *events, *rows;
     state_t *states;
+    if (!detail || detail > c->summary_bytes) detail = c->summary_bytes;
     /* Each observation has a distinct preceding action. Even with one large
      * batch, at most n/2 observations can introduce a new key. */
     if ((size_t)(uint64_t)n != n || n > (size_t)-1 / sizeof(*view->references) ||
@@ -310,15 +317,19 @@ mu_session_error_t mu_decision_build(struct mu_decision_snapshot *view,
         !mu_json_writer_open(&view->writer, c->json_workspace_bytes)) return MU_SESSION_RESOURCE;
     d = view->writer.doc;
     root = yyjson_mut_obj(d); events = yyjson_mut_arr(d); rows = yyjson_mut_arr(d);
-    view->model = model; view->revision = n;
+    view->historical = mode == MU_MEMORY_CHECKPOINT;
+    view->revision = n;
     view->references = pool->malloc(pool->ctx, n * sizeof(*view->references));
     states = pool->malloc(pool->ctx, (n/2) * sizeof(*states));
+    /* Events only append as the window advances. A repeated read can
+     * replace even the first state, so put it after that stable prefix.
+     * Keep both changing coordinates last, as in the envelope. */
     if (!states || !view->references || !root || !events || !rows ||
         !yyjson_mut_obj_add_str(d, root, "kind", "mu_decision") ||
-        !yyjson_mut_obj_add_uint(d, root, "source_revision", (uint64_t)n) ||
-        !yyjson_mut_obj_add_uint(d, root, "first_record", (uint64_t)cut) ||
+        !yyjson_mut_obj_add_val(d, root, "events", events) ||
         !yyjson_mut_obj_add_val(d, root, "states", rows) ||
-        !yyjson_mut_obj_add_val(d, root, "events", events)) return MU_SESSION_RESOURCE;
+        !yyjson_mut_obj_add_uint(d, root, "source_revision", (uint64_t)n) ||
+        !yyjson_mut_obj_add_uint(d, root, "first_record", (uint64_t)cut)) return MU_SESSION_RESOURCE;
     for (i = 0; i < n; ++i) view->references[i] = (mu_bytes_t){0};
 
     /* mu_memory_check already proved positional pairing, including unequal
@@ -335,6 +346,9 @@ mu_session_error_t mu_decision_build(struct mu_decision_snapshot *view,
         if (rc == MU_STORAGE_TOO_SMALL || rc == MU_SIZE_OVERFLOW) return MU_SESSION_RESOURCE;
         if (rc != MU_OK || !valid(&f, records[i].data.observation.status)) return MU_SESSION_POLICY;
         if (f.kind == MU_FACT_OMIT) continue;
+        /* A frozen view cannot track changes in validity or revocation. */
+        if (view->historical && (f.version.size || f.kind == MU_FACT_INPUT || f.kind == MU_FACT_REVOKE))
+            return MU_SESSION_POLICY;
         /* Unversioned readers (including the CLI) never need a state
          * lookup for each independent event. */
         if (f.kind == MU_FACT_INPUT && f.version.size) have_inputs = 1;
@@ -342,7 +356,7 @@ mu_session_error_t mu_decision_build(struct mu_decision_snapshot *view,
             if (i < cut && !event(view, records, a, i, &f, events)) return MU_SESSION_RESOURCE;
             if (!f.key.size || !have_inputs) continue;
         }
-        if (!update(pool, states, &count, &f, i, i < cut ? c->summary_bytes : 0)) {
+        if (!update(pool, states, &count, &f, i, i < cut ? detail : 0)) {
             return MU_SESSION_RESOURCE;
         }
     }
@@ -350,7 +364,7 @@ mu_session_error_t mu_decision_build(struct mu_decision_snapshot *view,
         if (!state(view, records, &states[i], rows)) return MU_SESSION_RESOURCE;
     view->states = states;
     view->state_count = count;
-    return encode(view, root, rows, states, c->summary_bytes, cut, summary);
+    return encode(view, root, rows, states, c->summary_bytes, detail, cut, summary);
 }
 
 mu_result_t mu_decision_query(const mu_decision_memory_t *memory, const mu_request_t *request,
@@ -364,7 +378,7 @@ mu_result_t mu_decision_query(const mu_decision_memory_t *memory, const mu_reque
                                    when != MU_EVIDENCE_AFTER_INPUT))
         return MU_INVALID_ARGUMENT;
     view = memory->private_snapshot;
-    if (!view) return MU_INVALID_STATE;
+    if (!view || view->historical) return MU_INVALID_STATE;
     if (request->id != view->model) return MU_REQUEST_MISMATCH;
     for (i = 0; i < view->state_count; ++i) {
         if (!equal(view->states[i].key, key)) continue;

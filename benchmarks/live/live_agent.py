@@ -7,7 +7,7 @@ import time
 
 from harbor.agents.base import BaseAgent
 from harbor.models.task.task import Task
-from mu_agent import docker_exec
+from mu_agent import docker_exec, read_delivery
 from runner import LIMIT, instruction_suffix, mu_stop, worker_command
 
 
@@ -24,6 +24,19 @@ async def inspect(container):
     return json.loads(await docker('inspect', container))[0]
 
 
+def check_offline_task(state, trial):
+    # Harbor 0.24 binds three trial-local log directories and enforces
+    # no-network through a sidecar. Never mount the checkout or the socket.
+    expected = {'/logs/agent': trial / 'agent', '/logs/verifier': trial / 'verifier',
+                '/logs/artifacts': trial / 'artifacts/logs/artifacts'}
+    mode = state['HostConfig']['NetworkMode']
+    if mode != 'none' and not (mode.startswith('container:') and not state['NetworkSettings']['Networks']):
+        raise ValueError('unexpected Docker network namespace')
+    for mount in state['Mounts']:
+        if mount['Type'] != 'bind' or expected.get(mount['Destination']) != Path(mount['Source']):
+            raise ValueError('unexpected trial mount')
+
+
 class Live(BaseAgent):
     @staticmethod
     def name():
@@ -38,22 +51,31 @@ class Live(BaseAgent):
                 'mu-path': 'db2cbc0-path', 'mu-feedback': 'db2cbc0-feedback'}.get(self.name(), '1')
 
     async def setup(self, environment):
-        task, = Path('tasks').glob('*/task.toml')
+        deep = self.name() == 'mu-long'
+        task, = Path('upstream/tasks' if deep else 'tasks').glob('*/task.toml')
         if Task(task.parent.resolve()).checksum != os.environ['BENCH_CHECKSUM']:
             raise ValueError('task differs from the controls')
         self.command = await docker_exec(environment)
         self.container = self.command[-1]
         state = await inspect(self.container)
-        if state['Mounts'] or state['HostConfig']['Privileged'] or state['HostConfig']['PidMode'] == 'host':
+        if state['HostConfig']['Privileged'] or state['HostConfig']['PidMode'] == 'host':
             raise ValueError('unacceptable trial isolation')
-        self.network, = state['NetworkSettings']['Networks']
-        await docker('network', 'disconnect', self.network, self.container)
-        if (await inspect(self.container))['NetworkSettings']['Networks']:
-            raise ValueError('external network not disabled')
+        if deep:
+            self.network = None
+            self.checkout = tuple(self.command)
+            check_offline_task(state, self.logs_dir.resolve().parent)
+        else:
+            if state['Mounts']:
+                raise ValueError('unexpected trial mounts')
+            self.network, = state['NetworkSettings']['Networks']
+            await docker('network', 'disconnect', self.network, self.container)
+            if (await inspect(self.container))['NetworkSettings']['Networks']:
+                raise ValueError('external network not disabled')
         if self.name().startswith('mu'):
             worker, mode = worker_command(self.name())
             await docker('cp', f'build/{worker}', self.container + ':/tmp/mu-worker')
-            self.command.extend(['/tmp/mu-worker', '--isolated-harbor', 'deepseek-flash', *mode])
+            model = 'deepseek-ai/DeepSeek-V4.1-Flash' if deep else 'deepseek-flash'
+            self.command.extend(['/tmp/mu-worker', '--isolated-harbor', model, *mode])
         else:
             await docker('cp', 'build/runtime', self.container + ':/tmp/bench')
             if self.name() in ('pi', 'codex'):
@@ -62,6 +84,10 @@ class Live(BaseAgent):
                                  '/tmp/bench/client.mjs', self.name()])
 
     async def run(self, instruction, environment, context):
+        # Harbor 0.24 installs the agent's network policy between setup and
+        # run. Check it before opening the meter or starting the worker.
+        if self.network is None and environment.network_policy.network_mode.value != 'no-network':
+            raise ValueError('expected offline agent phase')
         started = time.monotonic()
         reader, writer = await asyncio.open_unix_connection(os.environ['BENCH_SOCKET'], limit=LIMIT + 1)
         process = await asyncio.create_subprocess_exec(*self.command, instruction + instruction_suffix(self.name()),
@@ -91,11 +117,14 @@ class Live(BaseAgent):
                 process.kill()
                 await process.wait()
             metadata['agent_ms'] = round((time.monotonic() - started) * 1000)
+            # Shared TB2 containers need network for the verifier installer.
+            # DeepSWE collects a committed diff and grades it offline elsewhere.
+            if self.network is None:
+                metadata['delivery'] = await read_delivery(self.checkout)
             context.metadata = metadata
-            # Keep workspace changes but terminate all agent processes before
-            # restoring the network needed by the upstream verifier installer.
-            await docker('restart', '-t', '0', self.container)
-            if self.network not in (await inspect(self.container))['NetworkSettings']['Networks']:
-                await docker('network', 'connect', self.network, self.container)
+            if self.network is not None:
+                await docker('restart', '-t', '0', self.container)
+                if self.network not in (await inspect(self.container))['NetworkSettings']['Networks']:
+                    await docker('network', 'connect', self.network, self.container)
             await docker('exec', self.container, 'sh', '-ec',
                          'test ! -e /logs/verifier/reward.txt && test ! -e /logs/verifier/reward.json')

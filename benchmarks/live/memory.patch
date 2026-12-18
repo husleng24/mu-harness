@@ -1,6 +1,11 @@
 --- a/benchmarks/harbor/worker.c
 +++ b/benchmarks/harbor/worker.c
-@@ -135,10 +135,12 @@
+@@ -140,15 +140,15 @@
+ int main(int argc, char **argv)
+ {
+-    int extended = argc == 5 && !strcmp(argv[3], "--long");
+-    mu_local_decision_t decision;
+     char workspace[1024];
      const char *error;
      mu_task_options_t options = mu_task_options_defaults();
 +    /* Both arms get the same projection instructions before any selection. */
@@ -15,10 +20,10 @@
 +    mu_model_adapter_t model, summary;
      diagnostics_t counts = {0};
      size_t i;
-@@ -146,10 +148,10 @@
+@@ -156,19 +156,13 @@
      /* This guard prevents accidental use on the runner. Only the external
       * orchestrator can ensure a fresh sandbox with no keys or host mounts. */
--    if ((argc != 4 && !(argc == 5 && !strcmp(argv[3], "--search"))) ||
+-    if ((argc != 4 && !extended && !(argc == 5 && !strcmp(argv[3], "--search"))) ||
 -        strcmp(argv[1], "--isolated-harbor") || access("/.dockerenv", F_OK) ||
 +    if (argc != 5 || strcmp(argv[1], "--isolated-harbor") || access("/.dockerenv", F_OK) ||
          !getcwd(workspace, sizeof(workspace)) || !strcmp(workspace, "/")) return 2;
@@ -29,16 +34,31 @@
 -    options.scope.search = argc == 5;
 +    options.text = argv[4];
      options.allow_read = options.scope.write = options.scope.exec = 1;
+-    config.host = mu_task_host_config(extended ? LONG_STEPS : 64);
+-    if (extended) {
+-        if (mu_local_decision_init(&decision, options.text) != MU_OK) return 1;
+-        options.scope.evidence = &decision.evidence;
+-        memory = (mu_memory_options_t){MU_MEMORY_DECISION, 0, 2};
+-        mu_task_decision_config(&config, &decision.memory);
+-    }
      counts.scope = options.scope;
-@@ -161,11 +163,18 @@
++    config.host = mu_task_host_config(64);
+     config.host.authorization_context = &counts;
+     config.host.observe = observe;
+@@ -176,14 +170,20 @@
+     config.host.authorize_request = sandbox_policy;
      config.policy = mu_summary_policy(&memory);
-     config.model_requests = 20;
--    chat = (mu_chat_config_t){argv[2], mu_task_policy(&memory), 16384, "max", exchange, NULL};
+-    config.model_requests = extended ? LONG_REQUESTS : 20;
+-    chat = (mu_chat_config_t){.model = argv[2], .instructions = mu_task_policy(&memory),
+-        .max_tokens = 16384, .post = exchange,
+-        .reasoning_effort = extended && !strcmp(argv[2], "deepseek-ai/DeepSeek-V4.1-Flash") ? "high" : NULL};
++    config.model_requests = 20;
 +    /* Match the volatile CLI summary profile. No journal can archive observations. */
 +    config.summary_bytes = 8192;
 +    config.summary_input_bytes = 131072;
 +    config.json_workspace_bytes = 8u * 1024u * 1024u;
-+    chat = (mu_chat_config_t){argv[2], mu_task_policy(&adaptive), 16384, "max", exchange, NULL};
++    chat = (mu_chat_config_t){.model = argv[2], .instructions = mu_task_policy(&adaptive),
++        .max_tokens = 16384, .post = exchange};
      model = mu_chat_model(&chat);
 +    summary_chat = chat;
 +    summary_chat.instructions = mu_session_summary_instructions();
@@ -51,7 +71,7 @@
 +    if (mu_task_run(task, &config, &model, memory.mode == MU_MEMORY_ADAPTIVE ? &summary : NULL, &result) != MU_OK) {
          (void)mu_task_close(task);
          return 1;
-@@ -184,5 +193,6 @@
+@@ -202,5 +202,6 @@
      for (i = 0; i < counts.observations; ++i)
          if (printf("%s\"%s\"", i ? "," : "", counts.outcomes[i]) < 0) return 1;
 -    if (printf("],\"dispatch_limit\":%zu,\"dispatches\":%zu,\"summary_dispatches\":%zu,\"proposed\":%zu,\"validated\":%zu,"
@@ -59,7 +79,7 @@
 +               "\"dispatch_limit\":%zu,\"dispatches\":%zu,\"summary_dispatches\":%zu,\"proposed\":%zu,\"validated\":%zu,"
                 "\"authorized\":%zu,\"executed\":%zu,\"observations\":%zu,\"tool_errors\":%zu,\"denied\":%zu,"
                 "\"invalid\":%zu,\"truncated\":%zu,\"nonzero\":%zu,\"launch\":%zu,\"timeouts\":%zu,"
-@@ -190,4 +200,6 @@
+@@ -208,4 +209,6 @@
                 "\"incomplete\":%zu,\"signals\":%zu,\"cleanup_failed\":%d,\"observation_missing\":%d,"
                 "\"last_request_id\":%zu,\"chat_error\":\"%s\",\"session_error\":%d,\"host_error\":%d,\"finish\":%d}\n",
 +               result.main.context_generation, result.main.archived_records,

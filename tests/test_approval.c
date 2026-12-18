@@ -122,7 +122,7 @@ int main(void)
     policy.scope.search = 1;
     CHECK(authorize(&policy, action) == MU_HOST_AUTH_ALLOW);
     action.name = bytes("search_text");
-    action.arguments = bytes("{\"directory\":\".\",\"query\":\"target\"}");
+    action.arguments = bytes("{\"directory\":\".\",\"file_pattern\":\"*\",\"query\":\"target\"}");
     CHECK(authorize(&policy, action) == MU_HOST_AUTH_ALLOW);
     policy.scope.search = 0;
     CHECK(authorize(&policy, action) == MU_HOST_AUTH_DENY);

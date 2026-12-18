@@ -202,10 +202,8 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
                   MU_RUN_OPTIONS
                   "--reasoning-effort applies to Codex and DeepSeek. See --help for compiled providers.\n"
                   "--requests limits main, summary and child dispatches and HTTP attempts. No automatic retries.\n"
-                  "Default memory is decision with 2 recent groups and read_evidence. Use a positive keep count without a trigger.\n"
-                  "Use --memory keep for full history. Window, Summary and Adaptive require trigger > keep >= 0. "
-                  "Adaptive requires keep >= 1 and authorizes "
-                  "summaries for progress over 8192 bytes. Summaries use the same provider and model without tools.\n"
+                  MU_RUN_MEMORY_HELP
+                  "Summaries use the same provider and model without tools.\n"
                   "Memory is volatile by default. Write and exec flags enable per-action terminal prompts. "
                   "Noninteractive actions are denied. --allow-read also authorizes loading and sending workspace-root "
                   "AGENTS.md (up to 16384 bytes) at task start.\n");
@@ -213,13 +211,14 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     }
     if (*cancel) return 130;
     cli.task.receipt = &receipt;
-    if (cli.memory.mode == MU_MEMORY_DECISION) {
+    config.host = mu_task_host_config(options->steps);
+    if (cli.memory.mode == MU_MEMORY_DECISION || cli.memory.mode == MU_MEMORY_CHECKPOINT) {
         if (mu_local_decision_init(&decision, options->text) != MU_OK) {
             (void)say(stderr, "Cannot bind decision memory to this task.\n");
             return 1;
         }
         cli.task.scope.evidence = &decision.evidence;
-        config.decision = &decision.memory;
+        mu_task_decision_config(&config, &decision.memory);
     }
     approval.scope = options->scope;
     approval.input = stdin; approval.output = stderr; approval.cancel = cancel; approval.timeout_ms = 300000;
@@ -227,7 +226,6 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         options->requests, (uint32_t)options->max_tokens, options->effort, NULL, NULL};
     provider = mu_provider_open(&selection, &adapter, &error);
     if (provider == NULL) { (void)say(stderr, error); (void)say(stderr, "\n"); goto done; }
-    config.host = mu_task_host_config(options->steps);
     config.host.cancel = (mu_cancel_t){ cancelled, &approval };
     config.host.authorize_request = authorize_run;
     config.host.authorization_context = &approval;
@@ -282,8 +280,6 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         selection.instructions = mu_session_summary_instructions();
         summary_provider = mu_provider_open(&selection, &summary_adapter, &error);
         if (summary_provider == NULL) { (void)say(stderr, error); (void)say(stderr, "\n"); goto done; }
-    }
-    if (summary_provider || config.decision) {
         config.summary_bytes = SUMMARY_CAP;
         config.summary_input_bytes = SUMMARY_INPUT_CAP;
         config.json_workspace_bytes = SUMMARY_JSON_CAP;

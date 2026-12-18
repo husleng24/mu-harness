@@ -64,6 +64,14 @@ static void validation(void)
         CHECK(planner.plan(&window, &history, 6, &selected) == MU_OK && selected.first_record == 17);
         window.trigger_groups = 3; window.keep_groups = 2;
         CHECK(planner.plan(&window, &history, 1, &selected) == MU_OK && selected.first_record == 9);
+        window.mode = MU_MEMORY_CHECKPOINT;
+        CHECK(planner.plan(&window, &history, 1, &selected) == MU_OK &&
+              selected.mode == MU_MEMORY_CHECKPOINT && selected.first_record == 9);
+        CHECK(planner.plan(&window, &history, 9, &selected) == MU_OK &&
+              selected.mode == MU_MEMORY_KEEP && selected.first_record == 9);
+        window.keep_groups = 0;
+        CHECK(planner.plan(&window, &history, 1, &selected) == MU_INVALID_ARGUMENT);
+        window = (mu_memory_options_t){MU_MEMORY_WINDOW, 3, 2};
         rows[3].data.action.id = 1;
         CHECK(planner.plan(&window, &history, 6, &selected) == MU_INVALID_ARGUMENT && selected.first_record == 9);
     }

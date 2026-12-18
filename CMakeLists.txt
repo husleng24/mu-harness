@@ -647,6 +647,16 @@ if(MU_BUILD_TESTS)
                     add_test(NAME decision_repository COMMAND ${Python3_EXECUTABLE} -B
                         ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/decision/test_repository.py $<TARGET_FILE:decision_peer>)
                     set_tests_properties(decision_repository PROPERTIES TIMEOUT 30)
+                    set(long_tasks ${Python3_EXECUTABLE} -B
+                        ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/decision/long_tasks.py $<TARGET_FILE:decision_peer>)
+                    add_test(NAME decision_long_volatile COMMAND ${long_tasks})
+                    add_test(NAME decision_long_checkpoint COMMAND ${long_tasks} --checkpoint)
+                    set_tests_properties(decision_long_volatile decision_long_checkpoint PROPERTIES TIMEOUT 90)
+                    if(MU_BUILD_STORE)
+                        add_test(NAME decision_long_sqlite COMMAND ${long_tasks} --store)
+                        add_test(NAME decision_long_checkpoint_sqlite COMMAND ${long_tasks} --store --checkpoint)
+                        set_tests_properties(decision_long_sqlite decision_long_checkpoint_sqlite PROPERTIES TIMEOUT 90)
+                    endif()
                 endif()
                 add_test(NAME decision_sufficiency COMMAND ${Python3_EXECUTABLE} -B
                     ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/decision/test_sufficiency.py $<TARGET_FILE:decision_replay>)

@@ -24,9 +24,16 @@ int mu_report_command(int argc, char **argv);
     "         --requests N [--steps N] [--max-tokens N (not Codex)] [--activity]\n" \
     "         [--agents [--parallel 2] [--worktrees DIR [--include PATH]]] [--plan] [--skills] [--skills-dir /personal/directory] [--skill [project:|user:]NAME]\n" \
     "         [--diff] [--track PATH] [--check ACTUAL REFERENCE]\n" \
-    "         [--memory keep|window|summary|adaptive|decision] [--memory-trigger-groups N] [--memory-keep-groups N]\n" \
+    "         [--memory keep|window|summary|adaptive|decision|checkpoint] [--memory-trigger-groups N] [--memory-keep-groups N]\n" \
     MU_RUN_STORE_OPTIONS \
     "         [--reasoning-effort LEVEL] -- TASK\n"
+
+/** Shared constraints for the one-shot memory options. */
+#define MU_RUN_MEMORY_HELP \
+    "Default memory is decision with 2 recent groups and read_evidence. Set --memory-keep-groups N (N >= 1) without a trigger.\n" \
+    "Use --memory keep for full history. Window and summary require trigger > keep >= 0.\n" \
+    "Checkpoint and adaptive require trigger > keep >= 1. Checkpoint appends turns between historical snapshots.\n" \
+    "Adaptive requests a same-model summary only when the full progress text exceeds 8192 bytes.\n"
 
 /** Inspect a saved worktree batch. A selected transfer/removal requires
  * a fresh terminal confirmation. No model or task journal is opened.

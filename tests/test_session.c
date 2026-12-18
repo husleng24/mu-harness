@@ -446,7 +446,7 @@ static int full_prepare(void *state, const mu_model_input_t *input, const mu_too
     return 0;
 }
 
-static size_t display_range(size_t limit, const char *expected, view_case_t view)
+static size_t display_limits(size_t limit, size_t detail, const char *expected, view_case_t view)
 {
     run_t r;
     char large[65537];
@@ -454,6 +454,7 @@ static size_t display_range(size_t limit, const char *expected, view_case_t view
     setup(&r, MU_MEMORY_DECISION, 3, 7);
     r.options.trigger_groups = 0; r.options.keep_groups = 1;
     r.config.summary_bytes = limit;
+    memory.detail_bytes = detail;
     r.config.decision = r.main.lookup = &memory;
     r.main.view = view;
     if (view == VIEW_LARGE_FULL || view == VIEW_LARGE_EXCERPT || view == VIEW_LARGE_SUFFIX) {
@@ -475,6 +476,11 @@ static size_t display_range(size_t limit, const char *expected, view_case_t view
     return r.main.progress_bytes;
 }
 
+static size_t display_range(size_t limit, const char *expected, view_case_t view)
+{
+    return display_limits(limit, 0, expected, view);
+}
+
 static size_t inline_range(size_t limit, const char *expected)
 {
     return display_range(limit, expected, VIEW_COMPLETE);
@@ -488,6 +494,10 @@ static void inline_budget(void)
     compact = inline_range(expanded-1, "7");
     CHECK(compact > 1 && compact < expanded && inline_range(compact, "7") == compact);
     inline_range(compact-1, NULL);
+    CHECK(display_limits(512, expanded, full, VIEW_COMPLETE) == expanded);
+    CHECK(display_limits(512, compact-1, "7", VIEW_COMPLETE) == compact);
+    CHECK(display_limits(compact, 512, "7", VIEW_COMPLETE) == compact);
+    display_limits(compact-1, 512, NULL, VIEW_COMPLETE);
     /* A one-byte miss after escaping must never leave a partial observation.
      * Scratch for the old range was already reused by the newer result. */
     expanded = display_range(512, "other unrelated text before result=\"7\"\n", VIEW_EXCERPT);
@@ -496,6 +506,12 @@ static void inline_budget(void)
         CHECK(compact < selected && selected < expanded);
         CHECK(display_range(selected, full, VIEW_EXCERPT) == selected);
         CHECK(display_range(selected-1, "7", VIEW_EXCERPT) == compact);
+        /* A growing index must not consume a selected line's own allowance.
+         * Both the encoded increment and the whole view have hard ceilings. */
+        CHECK(display_limits(512, selected-compact, full, VIEW_EXCERPT) == selected);
+        CHECK(display_limits(512, selected-compact-1, "7", VIEW_EXCERPT) == compact);
+        CHECK(display_limits(selected, selected-compact, full, VIEW_EXCERPT) == selected);
+        CHECK(display_limits(selected-1, selected-compact, "7", VIEW_EXCERPT) == compact);
         display_range(compact-1, NULL, VIEW_EXCERPT);
         CHECK(display_range(512, full, VIEW_LARGE_FULL) == selected);
         CHECK(display_range(512, "7", VIEW_LARGE_EXCERPT) == compact);
@@ -531,6 +547,89 @@ static mu_result_t version_fact(void *context, const mu_action_t *action, const 
     if (fact->kind == MU_FACT_EVENT && f->view == VIEW_STALE_ERROR) f->output[2] = 'B';
     fact->version = (mu_bytes_t){(const unsigned char *)f->output, 3};
     return MU_OK;
+}
+
+/* Reuse a historical lookup during an append and again after a rebuild.
+ * Neither an earlier model request nor an older revision can read the view. */
+static int checkpoint_execute(void *state, const mu_request_t *request, const mu_cancel_t *cancel, mu_tool_output_t *out)
+{
+    fixture_t *f = state;
+    mu_request_t stale = *request;
+    mu_bytes_t data = bytes("unchanged");
+    if (!is(request->data.action.action.arguments, "lookup")) return execute(state, request, cancel, out);
+    ++f->executes;
+    stale.data.action.model_request_id -= 2;
+    CHECK(mu_decision_resolve(f->lookup, &stale, f->revision, 3, &data) == MU_REQUEST_MISMATCH);
+    CHECK(mu_decision_resolve(f->lookup, request, f->revision == 16 ? 10 : 13, 3, &data) == MU_REQUEST_MISMATCH);
+    CHECK(mu_decision_resolve(f->lookup, request, f->revision, 6, &data) == MU_REQUEST_MISMATCH);
+    CHECK(is(data, "unchanged"));
+    CHECK(mu_decision_resolve(f->lookup, request, f->revision, 3, &data) == MU_OK && is(data, "7"));
+    memcpy(f->output, data.data, data.size);
+    *out = (mu_tool_output_t){request->id, MU_ACTION_OK, {(const unsigned char *)f->output, data.size}};
+    return 0;
+}
+
+static int checkpoint_prepare(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools,
+    size_t count, const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
+{
+    fixture_t *f = state;
+    size_t completed = (size_t)f->calls++, generation = completed ? (completed - 1) / 2 : 0;
+    mu_decision_evidence_t value;
+    (void)tools; (void)cancel;
+    CHECK(count == 1 && input->generation == generation);
+    CHECK(input->first_record == 1 + 6 * generation && input->source_revision == 1 + 3 * completed);
+    CHECK(mu_decision_query(f->lookup, request, bytes("first"), MU_EVIDENCE_LATEST, &value) == MU_INVALID_STATE);
+    if (!generation) CHECK(!input->summary.size);
+    else {
+        mu_json_t json = {0};
+        CHECK(mu_json_read(&json, input->summary.data, input->summary.size, 512));
+        f->revision = (size_t)yyjson_get_uint(yyjson_obj_get(yyjson_doc_get_root(json.doc), "source_revision"));
+        CHECK(f->revision == (generation == 1 ? 10u : 16u));
+        mu_json_close(&json);
+    }
+    if (f->view == VIEW_CANCEL_PREPARE && completed == 4) *f->cancel = 1;
+    *out = (mu_model_output_t){.request_id = request->id};
+    if (completed == 6) {
+        const mu_context_t *c = input->context;
+        out->text = c->records[c->count-1].data.observation.output;
+        out->decision.kind = MU_DECISION_COMPLETE;
+    } else {
+        f->action = (mu_action_t){1, bytes("sample"), bytes(!completed ? "first" : generation ? "lookup" : "second")};
+        out->decision = (mu_decision_t){MU_DECISION_ACTIONS, &f->action, 1};
+    }
+    return 0;
+}
+
+static void checkpoint(void)
+{
+    run_t r;
+    size_t i;
+    const view_case_t cases[] = {VIEW_COMPLETE, VIEW_NO_DISPATCH, VIEW_CANCEL_PREPARE, VIEW_VERSIONED_OK};
+    for (i = 0; i < sizeof(cases)/sizeof(*cases); ++i) {
+        mu_decision_memory_t memory = {.describe = cases[i] == VIEW_VERSIONED_OK ? version_fact : sample_fact,
+                                       .context = &r.main};
+        setup(&r, MU_MEMORY_CHECKPOINT, cases[i] == VIEW_NO_DISPATCH ? 4u : 7u, 7);
+        r.options.trigger_groups = 2; r.options.keep_groups = 1;
+        r.config.host.kernel.max_steps = 13;
+        r.config.decision = r.main.lookup = &memory;
+        r.main.view = cases[i];
+        r.main_model.prepare = checkpoint_prepare;
+        r.tools.execute = checkpoint_execute;
+        run(&r);
+        CHECK(!memory.private_snapshot && !r.result.summary_dispatches);
+        if (cases[i] == VIEW_NO_DISPATCH)
+            CHECK(r.result.error == MU_SESSION_BUDGET && r.main.calls == 4 && r.main.executes == 4);
+        else if (cases[i] == VIEW_CANCEL_PREPARE)
+            CHECK(r.result.main.has_finish && r.result.main.finish == MU_CANCELLED &&
+                  r.main.calls == 5 && r.main.executes == 4 && r.main.discards == 1);
+        else if (cases[i] == VIEW_VERSIONED_OK)
+            CHECK(r.result.error == MU_SESSION_POLICY && r.main.calls == 3 && r.main.executes == 3);
+        else {
+            CHECK(r.result.error == MU_SESSION_OK && r.result.main.finish == MU_COMPLETED);
+            CHECK(r.main.executes == 6 && r.result.main.context_generation == 2);
+            CHECK(is(r.records[19].data.decision.text, "7"));
+        }
+    }
 }
 
 static int version_execute(void *state, const mu_request_t *request, const mu_cancel_t *cancel, mu_tool_output_t *out)
@@ -999,7 +1098,7 @@ int main(void)
     run_t r;
     size_t budget;
     int first, fault;
-    adaptive(); decision(); inline_budget(); bounded_errors();
+    adaptive(); decision(); checkpoint(); inline_budget(); bounded_errors();
     recheck(NULL, &r, VIEW_COMPLETE, 1, "PASS", 5);
     recheck(NULL, &r, VIEW_COMPLETE, 0, "FAIL", 5);
     recheck(NULL, &r, VIEW_DENIED_LOOKUP, 1, "UNKNOWN", 4);

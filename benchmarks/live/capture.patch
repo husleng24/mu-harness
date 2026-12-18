@@ -1,9 +1,9 @@
 --- a/app/task.h
 +++ b/app/task.h
 @@ -9,3 +9,3 @@
- #define MU_TASK_RECORDS 128u /**< Per-run record slots, including pending diagnostics. */
--#define MU_TASK_BYTES 524288u /**< Per-run public payload bytes. */
-+#define MU_TASK_BYTES 2097152u /**< Per-run public payload bytes. */
+ #define MU_TASK_RECORDS 128u /**< Record slots per history block, including pending diagnostics. */
+-#define MU_TASK_BYTES 524288u /**< Public payload bytes per history block. */
++#define MU_TASK_BYTES 2097152u /**< Public payload bytes per history block. */
  #define MU_TASK_ACTION_BYTES 65536u /**< Per-batch action payload bytes. */
 --- a/adapters/tools/local_tools.c
 +++ b/adapters/tools/local_tools.c
