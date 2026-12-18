@@ -169,6 +169,57 @@ def check_long_arguments():
         print('long batch', row['chat_error'], 'dispatches', len(events), 'executed', total, 'steps', row['steps'])
 
 
+def check_long_prefix():
+    """Compare key orders on the same packets. Never replay external command strings."""
+    from os.path import commonprefix
+
+    def synthetic(name, group, offset):
+        if name == 'run_process':
+            # The first group occurs only once. All other commands are inert.
+            args = ['sh', '-ec', "mkdir sample; printf '%5120s' x > sample/data"] if group == 1 else ['echo', str(group)]
+            return name, dict(cwd='.', argv=args)
+        if name == 'read_file':
+            return name, dict(path='sample/data', offset=offset, length=4096)
+        if name == 'search_text':
+            return name, dict(directory='sample', query=str(group))
+        assert name == 'find_paths'
+        return name, dict(directory='sample', pattern=f'{group}*')
+
+    def compact(obj):
+        return json.dumps(obj, ensure_ascii=False, separators=(',', ':'))
+
+    shape = Path('benchmarks/harbor/httpx-shape.jsonl')
+    turns = [json.loads(line) for line in shape.read_text().splitlines()]
+    assert len(turns) == 74 and sum(map(len, turns)) == 221
+    for repeat in (False, True):
+        replies = []
+        for i, turn in enumerate(turns):
+            calls = [synthetic(name, group, group if repeat else 8*i+j) for j, (name, group) in enumerate(turn)]
+            replies.append(batch(i, *calls))
+        replies.append(dict(role='assistant', content='done'))
+        *packets, row = exercise('build/mu-worker', replies, mode='--long')
+        assert len(packets) == 75 and row['executed'] == 221 and row['outcomes'] == ['ok'] * 221, row
+        for first, second in [('states', 'events'), ('events', 'states')]:
+            total = shared = 0
+            previous = b''
+            for packet in packets:
+                last = packet['messages'][-1]
+                if last['role'] == 'user':
+                    projection = json.loads(last['content'])
+                    if 'derived_summary' in projection:
+                        view = json.loads(projection['derived_summary'])
+                        alternate = {'kind': view['kind'], first: view[first], second: view[second],
+                                     'source_revision': view['source_revision'], 'first_record': view['first_record']}
+                        assert alternate == view and len(compact(alternate)) == len(projection['derived_summary'])
+                        projection['derived_summary'] = compact(alternate)
+                        last['content'] = compact(projection)
+                current = compact(packet).encode()
+                total += len(current)
+                shared += len(commonprefix([previous, current]))
+                previous = current
+            print('mixed prefix', 'repeated' if repeat else 'distinct', first, shared, 'of', total)
+
+
 def check_feedback():
     """Measure error feedback, replacements and a command with reordered JSON keys."""
     from runner import mu_stop
@@ -647,6 +698,7 @@ if __name__ == '__main__':
         sys.exit(0)
     if sys.argv[1] == 'long':
         check_long_arguments()
+        check_long_prefix()
         sys.exit(0)
     control = check(Path('build/mu-worker'), 'run_process')
     if sys.argv[1] in ('output', 'position', 'search'):
