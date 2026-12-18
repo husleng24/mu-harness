@@ -150,11 +150,13 @@ static int silent_exit(yyjson_val *root, yyjson_val *code)
 static mu_result_t mutation(mu_local_decision_t *s, const mu_action_t *a, mu_action_status_t status,
                             yyjson_val *root, mu_fact_t *f)
 {
-    const char *path = mu_json_string(yyjson_obj_get(yyjson_obj_get(root, "change"), "path"));
+    yyjson_val *change = yyjson_obj_get(root, "change");
+    const char *path = mu_json_string(yyjson_obj_get(change, "path"));
     mu_result_t rc;
     mu_json_t args = {0};
     mu_text_t detail = {s->detail, 0, sizeof(s->detail), 0};
-    if (!path && mu_json_read(&args, a->arguments.data, a->arguments.size, MU_LOCAL_ARGUMENT_CAP))
+    if (status == MU_ACTION_ERROR && yyjson_is_null(change) &&
+        mu_json_read(&args, a->arguments.data, a->arguments.size, MU_LOCAL_ARGUMENT_CAP))
         path = mu_json_string(yyjson_obj_get(yyjson_doc_get_root(args.doc), "path"));
     if (!path) { mu_json_close(&args); return MU_INVALID_ARGUMENT; }
     if (strlen(path) >= sizeof(s->key)) { mu_json_close(&args); return MU_STORAGE_TOO_SMALL; }

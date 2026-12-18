@@ -474,6 +474,15 @@ static void uncertain_report(void)
         CHECK(mu_activity_visit(&result, NULL, collect, report));
         CHECK(strstr(report, "path=\"out\" matches_pinned_reference=no first_difference_byte=0") && !strstr(report, "SECRET"));
         CHECK(strstr(report, "independent_verification=unknown"));
+        {
+            mu_bytes_t prior = records[2].data.observation.output;
+            records[2].data.observation.output = bytes("{\"applied\":true,\"durability_confirmed\":true,"
+                "\"cleanup_pending\":false,\"change\":null,\"error\":\"none\",\"matches_pinned_reference\":true}");
+            report[0] = 0;
+            CHECK(!mu_activity_visit(&result, NULL, collect, report));
+            CHECK(!strstr(report, "matches_pinned_reference="));
+            records[2].data.observation.output = prior;
+        }
         report[0] = 0;
         records[2].data.observation.status = MU_ACTION_ERROR;
         CHECK(!mu_activity_visit(&result, NULL, collect, report));

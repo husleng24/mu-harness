@@ -275,10 +275,29 @@ static void check_edit(mu_action_status_t status, const char *output, const char
     else CHECK(same(fact.key, "status") && same(fact.value, expected));
 }
 
+static void inconsistent_receipts(void)
+{
+    mu_local_decision_t local;
+    mu_action_t action = {1, bytes("edit_file"), bytes("{\"path\":\"requested\"}")};
+    mu_record_t record = {.kind = MU_RECORD_OBSERVATION};
+    mu_fact_t fact = {0};
+    CHECK(mu_local_decision_init(&local, NULL) == MU_OK);
+    /* A proposal cannot supply a missing path for a successful comparison
+     * or repair a malformed preview in a previously stored observation. */
+    record.data.observation.status = MU_ACTION_OK;
+    record.data.observation.output = bytes("{\"applied\":true,\"error\":\"none\",\"change\":null,"
+                                           "\"matches_pinned_reference\":true}");
+    CHECK(local.memory.describe(&local, &action, &record, &fact) == MU_INVALID_ARGUMENT);
+    record.data.observation.status = MU_ACTION_ERROR;
+    record.data.observation.output = bytes("{\"applied\":false,\"error\":\"no_match\",\"change\":{}}");
+    CHECK(local.memory.describe(&local, &action, &record, &fact) == MU_INVALID_ARGUMENT);
+}
+
 int main(void)
 {
     const char *empty = "\"\"";
     const char *complete = "child_exit=0 error=none timed_out=no output_incomplete=no stdout_truncated=no stderr_truncated=no";
+    inconsistent_receipts();
     check_edit(MU_ACTION_DENIED, "denied", NULL);
     check_edit(MU_ACTION_OK,
         "{\"applied\":true,\"durability_confirmed\":true,\"cleanup_pending\":false,\"error\":\"none\","

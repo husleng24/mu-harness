@@ -38,6 +38,7 @@ static inline mu_result_t mu_mutation_detail(mu_text_t *out, yyjson_val *root, m
     }
     if (matches || difference) {
         if (status != MU_ACTION_OK || !yyjson_is_bool(applied) || !yyjson_is_bool(matches) ||
+            !mu_json_string(yyjson_obj_get(yyjson_obj_get(root, "change"), "path")) ||
             !yyjson_equals_str(yyjson_obj_get(root, "error"), "none")) return MU_INVALID_ARGUMENT;
         if (yyjson_is_true(matches)) {
             if (difference) return MU_INVALID_ARGUMENT;
