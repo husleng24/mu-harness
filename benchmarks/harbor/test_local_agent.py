@@ -137,6 +137,27 @@ class ChatTurns(unittest.TestCase):
             sent, = response["choices"][0]["message"]["tool_calls"]
             self.assertEqual(json.loads(sent["function"]["arguments"]), args)
 
+    def test_lookups_compare_the_current_view_without_recording_arguments(self):
+        view = dict(kind="mu_decision", source_revision=23, events=[dict(record=2, detail="private")],
+                    states=[dict(record=5)])
+        packet = json.dumps(dict(derived_summary=json.dumps(view), records=[]))
+        self.packet["messages"] = [dict(role="user", content='{"task":"private"}'),
+                                   dict(role="user", content=packet), dict(role="tool", content="private")]
+        self.packet["tools"].append(dict(function=dict(name="read_evidence")))
+        for rev, record, expected in [(23, 2, "listed"), (23, 5, "listed"), (20, 2, "other_revision"),
+                                      (23, 3, "unlisted"), (23, True, "non_integer"), ("private", 2, "non_integer")]:
+            args = dict(source_revision=rev, record=record)
+            call = json.dumps(dict(name="read_evidence", arguments=args))
+            response, row = self.reply(f"<tool_call>{call}</tool_call>")
+            self.assertEqual(row["reference"], expected)
+            self.assertNotIn("private", json.dumps(row))
+            self.assertNotIn("source_revision", json.dumps(row))
+            sent, = response["choices"][0]["message"]["tool_calls"]
+            self.assertEqual(json.loads(sent["function"]["arguments"]), args)
+        _, batch = self.reply(f"<tool_call>{call}</tool_call>\n<tool_call>{call}</tool_call>")
+        self.assertEqual(batch["calls"], ["read_evidence", "read_evidence"])
+        self.assertNotIn("reference", batch)
+
     def test_scan_diagnostics_exclude_content_in_both_views(self):
         output = dict(matches=[dict(path="sample")], scanned=25, skipped=1, complete=False,
                       node_modules_pruned=2, first_gap=dict(reason="file_limit", path="large"))

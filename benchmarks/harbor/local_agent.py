@@ -86,6 +86,21 @@ def scan_result(data):
                 reason=(output["first_gap"] or {}).get("reason"))
 
 
+def evidence_reference(messages, args):
+    """Compare with the advertised local snapshot, independently of Host validation."""
+    revision, record = args.get("source_revision"), args.get("record")
+    if type(revision) is not int or type(record) is not int:
+        return "non_integer"
+    # This worker advertises evidence only after a projection. Local facts
+    # have no versions, so only events and latest file states list records.
+    latest = next(m for m in reversed(messages) if m["role"] == "user")
+    view = json.loads(json.loads(latest["content"])["derived_summary"])
+    if revision != view["source_revision"]:
+        return "other_revision"
+    listed = any(r["record"] == record for group in ("events", "states") for r in view[group])
+    return "listed" if listed else "unlisted"
+
+
 def predict(reader, packet, turn, seen=None):
     """Translate native tool turns to the local template without changing tool results."""
     model, name, template = reader
@@ -140,6 +155,8 @@ def predict(reader, packet, turn, seen=None):
         pattern = calls[0]["arguments"].get("file_pattern")
         if isinstance(pattern, str):
             row["filtered"] = pattern != "*"
+    elif row["calls"] == ["read_evidence"]:
+        row["reference"] = evidence_reference(packet["messages"], calls[0]["arguments"])
     response = dict(index=0, message=message, finish_reason="tool_calls" if calls else "stop")
     return dict(id=f"r{turn}", choices=[response]), row
 
