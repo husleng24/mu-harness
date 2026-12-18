@@ -162,6 +162,9 @@ static void paths(void)
     static const char *invalid[] = {
         "{}", "{\"directory\":\"..\",\"pattern\":\"*\"}", "{\"directory\":\"/tmp\",\"pattern\":\"*\"}",
         "{\"directory\":\"a/../b\",\"pattern\":\"*\"}", "{\"directory\":\".git\",\"pattern\":\"*\"}",
+        "{\"directory\":\"\",\"pattern\":\"*\"}", "{\"directory\":\".//tmp\",\"pattern\":\"*\"}",
+        "{\"directory\":\"./../b\",\"pattern\":\"*\"}", "{\"directory\":\"./.git\",\"pattern\":\"*\"}",
+        "{\"directory\":\"./a/./b\",\"pattern\":\"*\"}", "{\"directory\":\"./a/\",\"pattern\":\"*\"}",
         "{\"directory\":\".\",\"pattern\":\"a/b\"}", "{\"directory\":\".\",\"pattern\":\"\"}",
         "{\"directory\":\".\",\"pattern\":\"*\",\"pattern\":\"*\"}", "{\"directory\":\".\",\"pattern\":\"*\",\"x\":1}"
     };
@@ -169,6 +172,15 @@ static void paths(void)
     size_t i;
     for (i = 0; i < sizeof(invalid)/sizeof(*invalid); ++i) {
         mu_action_t bad = {1, bytes("find_paths"), bytes(invalid[i])};
+        CHECK(tools.validate(state, &bad));
+    }
+    {
+        char dir[MU_WORKSPACE_PATH_CAP + 1], args[sizeof(dir) + 64];
+        mu_action_t bad = {1, bytes("find_paths"), {0}};
+        for (i = 0; i < sizeof(dir) - 1; ++i) dir[i] = i % 2 ? '/' : '.';
+        dir[i] = 0;
+        CHECK(snprintf(args, sizeof(args), "{\"directory\":\"%s\",\"pattern\":\"*\"}", dir) > 0);
+        bad.arguments = bytes(args);
         CHECK(tools.validate(state, &bad));
     }
     r = find(all);
@@ -185,6 +197,9 @@ static void paths(void)
     CHECK(yyjson_arr_size(yyjson_obj_get(r, "matches")) == 2 && !strcmp(field(r, 0, "path"), "a/unit.c"));
     CHECK(!strcmp(field(r, 1, "path"), "z/unit.c") && !strcmp(field(r, 1, "type"), "file"));
     discover_then_read(sources, "a");
+    discover_then_read("{\"directory\":\"./\",\"pattern\":\"**/*.c\"}", "a");
+    discover_then_read("{\"directory\":\"./z\",\"pattern\":\"*.c\"}", "z");
+    (void)invoke("find_paths", "{\"directory\":\"./outside\",\"pattern\":\"*\"}", NULL, MU_ACTION_ERROR);
     CHECK(!rename("a", "b"));
     r = find(sources);
     CHECK(!strcmp(field(r, 0, "path"), "b/unit.c"));
@@ -417,6 +432,8 @@ static void text_search(void)
     r = search("{\"directory\":\"second\",\"file_pattern\":\"*\",\"query\":\"中文\"}");
     CHECK(yyjson_is_true(yyjson_obj_get(r, "complete")) && yyjson_arr_size(yyjson_obj_get(r, "matches")) == 1);
     CHECK(!strcmp(field(r, 0, "path"), "second/same"));
+    r = search("{\"directory\":\"././second\",\"file_pattern\":\"*\",\"query\":\"中文\"}");
+    CHECK(yyjson_arr_size(yyjson_obj_get(r, "matches")) == 1 && !strcmp(field(r, 0, "path"), "second/same"));
     put("first/源码.c", "中文");
     r = search("{\"directory\":\".\",\"query\":\"中文\",\"file_pattern\":\"源*.c\"}");
     CHECK(yyjson_is_true(yyjson_obj_get(r, "complete")) && yyjson_arr_size(yyjson_obj_get(r, "matches")) == 1);

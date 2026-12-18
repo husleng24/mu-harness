@@ -132,11 +132,11 @@ jobs:
           if-no-files-found: error
 
   plan:
-    # Vary only the feedback after a known failure in an isolated fixture.
+    # Compare the same initial directory proposal on two real workers.
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.suite && inputs.suite != 'regression') ||
       (github.ref_name == 'bench/long-tasks-01' && github.run_attempt == 1 &&
-       (github.event.created || (github.actor == 'husleng24' && github.event.before == '1d71925283c80d9bcea9838acc4c043fb7b32e2a')))
+       (github.event.created || (github.actor == 'husleng24' && github.event.before == '412aacb0ad464950a147d9456b46ea95b7b95d6f')))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -150,7 +150,7 @@ jobs:
           SUITE: ${{ inputs.suite || (github.event.created && 'paired') || 'recovery' }}
         run: |
           if [[ $SUITE == recovery ]]; then
-            matrix='{"suite":["recovery"],"task":["directory","pattern","no_match","multiple_matches"]}'
+            matrix='{"suite":["recovery"],"task":["directory"]}'
           elif [[ $SUITE == resume || $SUITE == verify ]]; then
             matrix=$(printf '{"suite":["%s"],"task":["75-0","75-1","6-0","6-1"]}' "$SUITE")
           else
@@ -186,6 +186,12 @@ jobs:
           path: upstream
           sparse-checkout: tasks/${{ matrix.task }}
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: matrix.suite == 'recovery'
+        with:
+          ref: 412aacb0ad464950a147d9456b46ea95b7b95d6f
+          path: original
+          persist-credentials: false
       - name: Record capacity and install the leaderboard's Harbor version
         run: |
           bash benchmarks/harbor/hosted.sh
@@ -211,9 +217,11 @@ jobs:
         shell: bash
         run: |
           if [[ $SUITE == recovery ]]; then
+            (cd original && bash benchmarks/harbor/build-worker.sh)
+            sha256sum original/build/mu-worker >> results/runner.txt
             docker pull ubuntu:24.04
             docker image inspect --format '{{.Id}}' ubuntu:24.04 >> results/runner.txt
-            timeout 1800 python -B benchmarks/harbor/recovery.py "$TASK"
+            timeout 1800 python -B benchmarks/harbor/recovery.py
           elif [[ $SUITE == resume || $SUITE == verify ]]; then
             docker pull ubuntu:24.04
             docker image inspect --format '{{.Id}}' ubuntu:24.04 >> results/runner.txt

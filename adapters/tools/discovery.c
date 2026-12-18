@@ -56,8 +56,12 @@ static int parse(mu_local_operation_t op, const mu_action_t *action, query_t *qu
     if (!mu_json_read(&json, action->arguments.data, action->arguments.size, 8192)) goto done;
     root = yyjson_doc_get_root(json.doc);
     directory = mu_json_string(yyjson_obj_get(root, "directory"));
-    if (!mu_json_object(root) || !directory || strlen(directory) >= sizeof(query->directory) ||
-        !directory_valid(directory)) goto done;
+    if (!mu_json_object(root) || !directory || !*directory ||
+        strlen(directory) >= sizeof(query->directory)) goto done;
+    /* Charge the original spelling, then return paths usable by read_file. */
+    while (!strncmp(directory, "./", 2)) directory += 2;
+    if (!*directory) directory = ".";
+    if (!directory_valid(directory)) goto done;
     if (op == MU_LOCAL_SEARCH) {
         const char *literal = mu_json_string(yyjson_obj_get(root, "query"));
         if (yyjson_obj_size(root) != 3 || !literal || !*literal ||

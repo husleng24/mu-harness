@@ -117,7 +117,9 @@ typedef struct {
  * only when registering the effects.
  *
  * find_paths takes {directory,pattern}. Directory is "." or a non-hidden
- * workspace-relative directory. A basename pattern uses * for any substring.
+ * workspace-relative directory. Both discovery tools accept leading "./"
+ * components within the 1023-byte directory limit and omit them from results.
+ * A basename pattern uses * for any substring.
  * A leading double-star followed by slash enables recursion. Results are byte-sorted per directory,
  * depth first, with path and type. search_text takes {directory,query,file_pattern}.
  * It recursively searches for a case-sensitive single-line literal (1..256 UTF-8
