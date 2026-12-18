@@ -1,4 +1,5 @@
 """Exercise the long-task spending gates without network access or API keys."""
+import gzip
 import hashlib
 import io
 import json
@@ -15,6 +16,19 @@ import runner
 
 
 class Delivery(unittest.TestCase):
+    def test_audit_binds_every_pair_to_one_build_and_initial_request(self):
+        with gzip.open(Path(__file__).parent / 'evidence/50333142293.jsonl.gz', 'rt') as log:
+            records = list(map(json.loads, log))
+        for bad in (records[1:], records[:1] + records[:-1], [dict(records[0], worker='0' * 64), *records[1:]]):
+            with self.assertRaises(ValueError):
+                long_report.audit(bad, preflight=True)
+        # A single position can be internally consistent yet differ from
+        # the other arm. Change both copies to reach the cross-pair check.
+        records[1]['probe']['events'][0]['initial_sha256'] = '1' * 64
+        records[1]['synthetic'][1]['initial_sha256'] = '1' * 64
+        with self.assertRaisesRegex(ValueError, 'different initial requests'):
+            long_report.audit(records, preflight=True)
+
     def test_snapshot_neither_commits_nor_discloses_paths(self):
         script = Path(__file__).resolve().parents[1] / 'harbor' / 'delivery.sh'
         with tempfile.TemporaryDirectory() as work:
