@@ -29,6 +29,7 @@ jobs:
       - id: plan
         run: |
           (cd benchmarks/live && python3 -B -m unittest discover)
+          (cd benchmarks/harbor && python3 -B -m unittest test_smoke)
           matrix=$(/usr/bin/python3 -I benchmarks/live/long_trials.py plan)
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
@@ -39,7 +40,7 @@ jobs:
     timeout-minutes: 350
     strategy:
       fail-fast: false
-      max-parallel: 6
+      max-parallel: 3
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
       TASK: ${{ matrix.task }}

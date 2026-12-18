@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import time
 
 # Harness Leaderboard v0.1.18 smoke sets. Image tags alone are mutable.
 TERMINAL = ("harbor-framework/terminal-bench-2-1", "d49e28f1e4ddd13d289e85a5f312a66750951932")
@@ -38,6 +39,20 @@ def plan(suite):
     return jobs
 
 
+def pull_image(image):
+    # Two hosted VMs can hit Public ECR's pull limit in the same second.
+    # Only retry this preparation step, before starting either control.
+    for delay in (15, 60, 180, 0):
+        result = subprocess.run(["docker", "pull", "--quiet", image], stderr=subprocess.PIPE, text=True)
+        if result.returncode == 0:
+            return
+        print(result.stderr, flush=True)
+        if not delay or "toomanyrequests: Rate exceeded" not in result.stderr:
+            result.check_returncode()
+        print(f"Image pull throttled. Waiting {delay}s before trying again.", flush=True)
+        time.sleep(delay)
+
+
 def prepare(path, source, digest):
     import tomllib
 
@@ -52,7 +67,7 @@ def prepare(path, source, digest):
                            task["verifier"]["environment_mode"] != "separate"):
         raise ValueError("unexpected DeepSWE isolation")
     image = env["docker_image"]
-    subprocess.run(["docker", "pull", image], check=True)
+    pull_image(image)
     actual = subprocess.check_output(["docker", "image", "inspect", "--format", "{{.Id}}", image], text=True)
     if actual.strip() != "sha256:" + digest:
         raise ValueError("task image changed")
