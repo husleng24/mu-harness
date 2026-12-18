@@ -13,6 +13,7 @@ on:
           - mu-local
           - mu-inspect
           - continuity
+          - resume
   push:
     branches: [bench/cloud, bench/long-tasks-01]
     paths:
@@ -22,6 +23,9 @@ on:
 
 permissions:
   contents: read
+
+env:
+  REPORT_CONTROL: 83fa393a02986b7556068a07978603c53b4dd6a4
 
 jobs:
   feedback:
@@ -101,7 +105,7 @@ jobs:
       - name: Check out the historical worker without inline process reports
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 83fa393a02986b7556068a07978603c53b4dd6a4
+          ref: ${{ env.REPORT_CONTROL }}
           path: control
           persist-credentials: false
       - name: Check independent file repair in containers without networking
@@ -127,7 +131,7 @@ jobs:
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.suite && inputs.suite != 'regression') ||
       (github.ref_name == 'bench/long-tasks-01' && github.run_attempt == 1 &&
-       (github.event.created || (github.actor == 'husleng24' && github.event.before == '83fa393a02986b7556068a07978603c53b4dd6a4')))
+       (github.event.created || (github.actor == 'husleng24' && github.event.before == '93c47635cb8e70881ec0bc4c0a13ea7ba1776dc6')))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -138,9 +142,13 @@ jobs:
           persist-credentials: false
       - id: plan
         env:
-          SUITE: ${{ inputs.suite || (github.event.created && 'paired') || 'continuity' }}
+          SUITE: ${{ inputs.suite || (github.event.created && 'paired') || 'resume' }}
         run: |
-          matrix=$(python3 -B benchmarks/harbor/smoke.py "$SUITE")
+          if [[ $SUITE == resume ]]; then
+            matrix='{"include":[{"suite":"resume","task":"6"},{"suite":"resume","task":"75"}]}'
+          else
+            matrix=$(python3 -B benchmarks/harbor/smoke.py "$SUITE")
+          fi
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
   smoke:
@@ -165,10 +173,10 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ${{ matrix.repository }}
-          ref: ${{ matrix.ref }}
+          repository: ${{ matrix.repository || github.repository }}
+          ref: ${{ matrix.ref || env.REPORT_CONTROL }}
           path: upstream
-          sparse-checkout: tasks/${{ matrix.task }}
+          sparse-checkout: ${{ matrix.suite != 'resume' && format('tasks/{0}', matrix.task) || '' }}
           persist-credentials: false
       - name: Record capacity and install the leaderboard's Harbor version
         run: |
@@ -187,14 +195,22 @@ jobs:
           curl -fsSL 'https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf' \
             -o "$RUNNER_TEMP/reader.gguf"
           echo "MU_LOCAL_GGUF=$RUNNER_TEMP/reader.gguf" >> "$GITHUB_ENV"
-      - name: Validate controls before any model trial
+      - name: Check model delivery on fresh containers
         env:
           OMP_NUM_THREADS: 4
           OPENBLAS_NUM_THREADS: 1
           OMP_WAIT_POLICY: PASSIVE
         shell: bash
         run: |
-          python -B benchmarks/harbor/smoke.py "$SUITE" "$TASK"
+          if [[ $SUITE == resume ]]; then
+            (cd upstream && bash benchmarks/harbor/build-worker.sh)
+            docker pull ubuntu:24.04
+            docker image inspect --format '{{.Id}}' ubuntu:24.04 >> results/runner.txt
+            sha256sum upstream/build/mu-worker >> results/runner.txt
+            python -B benchmarks/harbor/resume.py "$TASK"
+          else
+            python -B benchmarks/harbor/smoke.py "$SUITE" "$TASK"
+          fi
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
