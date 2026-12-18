@@ -236,6 +236,27 @@ static void check_excerpt(const char *task, size_t offset, int more, const char 
     CHECK(expected ? same(fact.excerpt, expected) : !fact.excerpt.size);
 }
 
+static void check_fields(const char *task, const char *expected)
+{
+    const char *fields = "port=81\nports=4\n\tport = 80\nport == test\nport=>next\n# port=90\n";
+    const char *encoded = "port=81\\nports=4\\n\\tport = 80\\nport == test\\nport=>next\\n# port=90\\n";
+    char output[1024];
+    mu_local_decision_t local;
+    mu_action_t action = {1, bytes("read_file"), bytes("{\"path\":\"cfg/app.ini\",\"offset\":0,\"length\":4096}")};
+    mu_record_t record = {.kind = MU_RECORD_OBSERVATION};
+    mu_fact_t fact = {0};
+    int n = snprintf(output, sizeof(output),
+        "{\"path\":\"cfg/app.ini\",\"offset\":0,\"bytes\":%zu,\"more\":false,\"content\":\"%s%0200d\"}",
+        strlen(fields) + 200, encoded, 0);
+    CHECK(n > 0 && (size_t)n < sizeof(output));
+    record.data.observation.status = MU_ACTION_OK;
+    record.data.observation.output = bytes(output);
+    CHECK(mu_local_decision_init(&local, task) == MU_OK);
+    CHECK(local.memory.describe(&local, &action, &record, &fact) == MU_OK);
+    CHECK(fact.full_value.size && !fact.version.size);
+    CHECK(expected ? same(fact.excerpt, expected) : !fact.excerpt.size);
+}
+
 static void check_process(const char *out, const char *err, int truncated, mu_action_status_t status,
                           const char *expected)
 {
@@ -316,6 +337,20 @@ int main(void)
     check_excerpt("`ignore` `ignored`", 0, 1, "other ignored\n");
     check_excerpt("`zz` `ignored` `aa`", 0, 1, "other ignored\n");
     check_excerpt("Check limit", 0, 0, NULL);
+    /* Ordinary words are relevant only as assignment keys in a file named
+     * by the user. Never match a basename, a prefix or a word on the RHS. */
+    check_excerpt("Check limit in a", 0, 0, "limit = 1\n");
+    check_fields("Inspect port in cfg/app.ini", "port=81\n\tport = 80\n");
+    check_fields("Check PORT in cfg/app.ini", NULL);
+    check_fields("Check port in app.ini", NULL);
+    check_fields("Check port in dev/cfg/app.ini", NULL);
+    check_fields("Check port in cfg/app.ini.bak", NULL);
+    check_fields("Check other in cfg/app.ini", NULL);
+    check_excerpt("Check limit in b/a", 0, 0, NULL);
+    check_excerpt("Check limit in a.txt", 0, 0, NULL);
+    check_excerpt("Check lim in a", 0, 0, NULL);
+    check_excerpt("Check ignored in a", 0, 0, NULL);
+    check_excerpt("Check `ignored` and limit in a", 0, 0, "other ignored\n");
     check_excerpt("Other_MAX_SIZE and `lim`", 0, 0, NULL);
     check_excerpt("`x` MAX_SIZE `limit` MAX_SIZE", 1, 0, "MAX_SIZE MAX_SIZE duplicated\r\nlimit = 1\nMAX_SIZE last");
     {

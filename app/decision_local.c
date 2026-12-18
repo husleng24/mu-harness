@@ -60,20 +60,54 @@ static int mentioned(const mu_local_decision_t *s, const char *p, const char *en
     return 0;
 }
 
+/* A plain word like "limit" is weak evidence by itself. Require both a
+ * literal relative path in the task and an assignment with that exact key.
+ * A basename elsewhere in the tree does not select this file. */
+static int path_char(char c)
+{
+    return name_char(c) || c == '/' || c == '.' || c == '-';
+}
+
+static int names_file(const char *task, const char *path)
+{
+    size_t n = strlen(path);
+    const char *p = task;
+    if (!n) return 0;
+    while ((p = strstr(p, path)) != NULL) {
+        if ((p == task || !path_char(p[-1])) && !path_char(p[n])) return 1;
+        ++p;
+    }
+    return 0;
+}
+
+static int assignment(const mu_local_decision_t *s, const char *p, const char *end)
+{
+    const char *key;
+    int found;
+    while (p < end && (*p == ' ' || *p == '\t')) ++p;
+    key = p;
+    while (p < end && name_char(*p)) ++p;
+    if (p == key) return 0;
+    while (p < end && (*p == ' ' || *p == '\t')) ++p;
+    if (p == end || *p != '=' || (p + 1 < end && (p[1] == '=' || p[1] == '>'))) return 0;
+    (void)find_name(s, key, &found);
+    return found;
+}
+
 /* A nonzero offset gives no evidence about the preceding byte. Likewise,
  * the last line without a newline is complete only at observed EOF. Copy
  * whole matching lines once in source order, including conflicting lines. */
-static mu_bytes_t excerpt(mu_local_decision_t *s, const char *content, size_t count,
+static mu_bytes_t excerpt(mu_local_decision_t *s, const char *path, const char *content, size_t count,
                           uint64_t offset, int more)
 {
     const char *p = content, *end = content + count;
     size_t used = 0;
-    if (!s->names) return (mu_bytes_t){0};
+    if (!s->names || (s->assignments && !names_file(s->task, path))) return (mu_bytes_t){0};
     while (p < end) {
         const char *newline = memchr(p, '\n', (size_t)(end - p));
         const char *next = newline ? newline + 1 : end;
         if (!newline && more) break;
-        if ((!offset || p != content) && mentioned(s, p, next)) {
+        if ((!offset || p != content) && (s->assignments ? assignment(s, p, next) : mentioned(s, p, next))) {
             size_t n = (size_t)(next - p);
             memcpy(s->lines + used, p, n);
             used += n;
@@ -119,7 +153,7 @@ static mu_result_t range(mu_local_decision_t *s, const mu_action_t *a, yyjson_va
         n = snprintf(s->range, sizeof(s->range), "bytes=%zu more=%s text=%s", count, flag(more), content);
         if (n < 0 || (size_t)n >= sizeof(s->range)) goto done;
         f->full_value = bytes(s->range);
-        f->excerpt = excerpt(s, content, count, yyjson_get_uint(offset), yyjson_is_true(more));
+        f->excerpt = excerpt(s, path, content, count, yyjson_get_uint(offset), yyjson_is_true(more));
     }
     f->kind = MU_FACT_RESULT; f->key = bytes(s->key); f->value = bytes(s->detail);
     rc = MU_OK;
@@ -226,13 +260,10 @@ static mu_result_t read_record(void *context, const mu_request_t *request, size_
     return mu_decision_resolve(context, request, revision, record, output);
 }
 
-mu_result_t mu_local_decision_init(mu_local_decision_t *owner, const char *task)
+static void index_names(mu_local_decision_t *owner)
 {
-    const char *p = task;
-    if (!owner || (task && strlen(task) > MU_CONTEXT_TASK_CAP)) return MU_INVALID_ARGUMENT;
-    owner->task = task;
-    owner->names = 0;
-    /* Index the task once. Every name consumes at least one byte, with
+    const char *task = owner->task, *p = task;
+    /* Every name consumes at least one byte, with
      * at least one delimiter between names. Offsets into the 16 KiB task
      * fit even the minimum unsigned short. */
     while (p && *p) {
@@ -244,7 +275,7 @@ mu_result_t mu_local_decision_init(mu_local_decision_t *owner, const char *task)
         while (name_char(*p)) ++p;
         n = (size_t)(p - name);
         if (*name >= '0' && *name <= '9') continue;
-        if (!(n > 1 && memchr(name, '_', n)) &&
+        if (!owner->assignments && !(n > 1 && memchr(name, '_', n)) &&
             !(name != task && name[-1] == '`' && *p == '`')) continue;
         i = find_name(owner, name, &found);
         if (found) continue;
@@ -252,6 +283,20 @@ mu_result_t mu_local_decision_init(mu_local_decision_t *owner, const char *task)
             memmove(owner->starts + i + 1, owner->starts + i, (owner->names - i) * sizeof(*owner->starts));
         owner->starts[i] = (unsigned short)(name - task);
         ++owner->names;
+    }
+}
+
+mu_result_t mu_local_decision_init(mu_local_decision_t *owner, const char *task)
+{
+    if (!owner || (task && strlen(task) > MU_CONTEXT_TASK_CAP)) return MU_INVALID_ARGUMENT;
+    owner->task = task;
+    owner->names = 0;
+    owner->assignments = 0;
+    index_names(owner);
+    /* Weak matches must never consume the budget of explicit excerpts. */
+    if (!owner->names && task) {
+        owner->assignments = 1;
+        index_names(owner);
     }
     owner->memory = (mu_decision_memory_t){.context = owner, .describe = describe};
     owner->evidence = (mu_local_evidence_t){&owner->memory, read_record};

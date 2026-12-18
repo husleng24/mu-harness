@@ -17,6 +17,7 @@ typedef struct {
     mu_local_evidence_t evidence; /**< Bind to that task's local tools only. */
     const char *task; /**< Original task only, never a tool result or a workspace rule. */
     size_t names; /**< Number of unique names in the task. */
+    int assignments; /**< Without explicit identifiers, consider only named file keys. */
     unsigned short starts[(MU_CONTEXT_TASK_CAP + 1u) / 2u]; /**< Sorted byte offsets into task. */
     char key[1152]; /**< Private range identifier or mutation target. */
     char detail[256]; /**< Private metadata including optional inline text. */
