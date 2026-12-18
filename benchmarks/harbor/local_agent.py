@@ -97,7 +97,11 @@ def predict(reader, packet, turn, seen=None):
     choice = result["choices"][0]
     row["output"] = result["usage"]["completion_tokens"]
     if choice["finish_reason"] != "stop":
-        return None, dict(row, stop="generation_limit")
+        # Delimiter counts describe an unfinished generation, never intent
+        # or a valid action. Do not parse, retain or forward a partial batch.
+        raw = choice["text"]
+        marks = dict(opened=raw.count("<tool_call>"), closed=raw.count("</tool_call>"), fenced="```" in raw)
+        return None, dict(row, stop="generation_limit", delimiters=marks)
     try:
         content, calls = decode_turn(choice["text"])
     except json.JSONDecodeError:
@@ -170,6 +174,8 @@ class MuLocal(MuFixture):
                     raise RuntimeError("unexpected extra dispatch")
                 if turns:
                     previous = feedback(packet["messages"], turns[-1], previous)
+                else:
+                    metadata["start_hash"] = hashlib.sha256(line).hexdigest()
                 if self.guidance:
                     system = packet["messages"][0]
                     if system["role"] != "system":
@@ -230,3 +236,13 @@ class MuExecute(MuCheckpoint):
     @staticmethod
     def name():
         return "mu-execute"
+
+
+class MuBudget(MuExecute):
+    """Only disclose the actual per-response limit of the offline decoder."""
+
+    guidance = MuExecute.guidance + f" Each response is limited to {GENERATION} tokens."
+
+    @staticmethod
+    def name():
+        return "mu-budget"

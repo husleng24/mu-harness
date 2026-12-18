@@ -19,8 +19,10 @@ TASKS = {
     "eicrud-keyset-pagination-cursor": (DEEP, "6da49d54a4d87382e407d946b90ea01aeed111ca6a84c46bbdf58391b0cd2a79"),
 }
 AGENTS = {"mu-local": "local_agent:MuLocal", "mu-inspect": "local_agent:MuInspect",
-          "mu-checkpoint": "local_agent:MuCheckpoint", "mu-execute": "local_agent:MuExecute"}
-PAIRS = {"continuity": ("mu-inspect", "mu-checkpoint"), "execution": ("mu-checkpoint", "mu-execute")}
+          "mu-checkpoint": "local_agent:MuCheckpoint", "mu-execute": "local_agent:MuExecute",
+          "mu-budget": "local_agent:MuBudget"}
+PAIRS = {"continuity": ("mu-inspect", "mu-checkpoint"), "execution": ("mu-checkpoint", "mu-execute"),
+         "budget": ("mu-execute", "mu-budget")}
 
 
 def plan(suite):

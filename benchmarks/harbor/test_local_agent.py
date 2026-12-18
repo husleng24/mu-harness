@@ -46,6 +46,20 @@ class ChatTurns(unittest.TestCase):
             self.assertEqual(row["stop"], expected)
         self.assertEqual(self.model.call_count, 2)
 
+    def test_limit_reports_only_delimiters_and_never_executes_a_prefix(self):
+        for text, opened, closed, fenced in [
+            ("private", 0, 0, False),
+            ("```python\nprivate", 0, 0, True),
+            ('<tool_call>{"name":"read_file","arguments":{}}</tool_call><tool_call>private', 2, 1, False),
+        ]:
+            response, row = self.reply(text, "length")
+            self.assertIsNone(response)
+            self.assertEqual(row["stop"], "generation_limit")
+            self.assertEqual(row["delimiters"], dict(opened=opened, closed=closed, fenced=fenced))
+            self.assertNotIn("calls", row)
+            self.assertNotIn("private", json.dumps(row))
+        self.assertEqual(self.model.call_count, 3)
+
     def test_qwen_visible_progress_and_calls_round_trip_together(self):
         progress = "I will inspect both files."
         calls = [dict(name="read_file", arguments=dict(path=path, offset=0, length=64))
