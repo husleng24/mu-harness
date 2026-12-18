@@ -161,36 +161,8 @@ jobs:
           persist-credentials: false
       - name: Record capacity and install the leaderboard's Harbor version
         run: |
-          mkdir results
-          {
-            git rev-parse HEAD
-            git -C upstream rev-parse HEAD
-            nproc
-            free -m
-            df -h /
-            docker version
-            docker compose version
-            python3 --version
-          } | tee results/runner.txt
-          python3 -m venv "$RUNNER_TEMP/harbor"
-          "$RUNNER_TEMP/harbor/bin/pip" install -q 'harbor==0.24.0'
-          echo "$RUNNER_TEMP/harbor/bin" >> "$GITHUB_PATH"
+          bash benchmarks/harbor/hosted.sh
           echo "PYTHONPATH=$PWD/benchmarks/harbor:$PWD/benchmarks/decision" >> "$GITHUB_ENV"
-      - name: Check the MongoDB verifier's open file allowance
-        if: matrix.task == 'eicrud-keyset-pagination-cursor'
-        shell: bash
-        run: |
-          limit=$(docker run --rm --network none ubuntu:24.04 sh -c 'ulimit -n')
-          echo "Docker nofile=$limit" >> results/runner.txt
-          if [[ "$limit" != unlimited && "$limit" -lt 65536 ]]; then
-            config=/etc/docker/daemon.json
-            if sudo test -f "$config"; then sudo cat "$config"; else echo '{}'; fi |
-              jq '."default-ulimits".nofile = {"Name":"nofile","Soft":65536,"Hard":65536}' > "$RUNNER_TEMP/daemon.json"
-            sudo dockerd --validate --config-file="$RUNNER_TEMP/daemon.json"
-            sudo install -m 0644 "$RUNNER_TEMP/daemon.json" "$config"
-            sudo systemctl restart docker
-            docker run --rm --network none ubuntu:24.04 sh -c 'test "$(ulimit -n)" -ge 65536'
-          fi
       - name: Build the worker and provision a pinned CPU model on the runner
         if: matrix.suite != 'controls'
         env:
