@@ -220,9 +220,14 @@ static void decision_limits(void)
 static void instructions(void)
 {
     mu_turn_input_t input = {0};
+    mu_memory_options_t memory = {.mode = MU_MEMORY_DECISION, .keep_groups = 2};
     const char *turn = mu_task_turn_policy(input, 0);
     const char *policy = mu_task_policy(NULL);
     const char *child = mu_task_child_policy();
+    const char *run = mu_task_policy(&memory);
+    CHECK(strstr(run, "read_evidence") && strstr(run, "Verify the latest change"));
+    memory = (mu_memory_options_t){MU_MEMORY_CHECKPOINT, 8, 2};
+    CHECK(!strcmp(run, mu_task_policy(&memory)));
     CHECK(strstr(policy, "directory_rules") && strstr(policy, "Host approval"));
     CHECK(!strstr(policy, "skills.") && !strstr(policy, "plan") && !strstr(policy, "assignment"));
     CHECK(strstr(child, "assignment") && strstr(child, "Never delegate"));

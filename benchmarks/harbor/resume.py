@@ -1,6 +1,7 @@
 """Measure a local model taking over an identical, real tool history in Docker."""
 import argparse
 from contextlib import contextmanager
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -68,9 +69,11 @@ def mismatch(actual, expected):
     return "wrong_release"
 
 
-def trial(reader, binary, mode, release, count):
+def trial(reader, binary, mode, release, count, after_edit):
     reader[0].reset()
     fixed = inspection(count)
+    if after_edit:
+        fixed.append(("edit_file", dict(path="service.conf", old_text="PENDING", new_text=release)))
     expected = INITIAL.replace("PENDING", release)
     check = command("grep", "-Fx", "release=" + release, "service.conf")
     turns = []
@@ -87,26 +90,34 @@ def trial(reader, binary, mode, release, count):
                     packet = json.loads(line)
                     if "dispatches" in packet:
                         status = proc.wait(timeout=10)
-                        if i < count or packet["dispatches"] != i or status not in (0, 1):
+                        if not turns or packet["dispatches"] != i or status not in (0, 1):
                             raise RuntimeError("worker dispatch mismatch")
                         stop = "complete" if status == 0 else "worker_error"
                         break
-                    if i and i <= count:
+                    if i and i <= len(fixed):
                         observed = dict(calls=[fixed[i-1][0]])
                         feedback(packet["messages"], observed)
                         if observed["statuses"] != ["ok"]:
                             raise RuntimeError("incomplete inspection")
-                    if i < count:
+                    if i < len(fixed):
                         proc.stdin.write(reply(i, fixed[i]))
                     else:
-                        if i == count:
+                        if not turns:
                             subprocess.run(["docker", "exec", ident, "test", "!", "-e", "release.txt"], check=True)
+                            if after_edit and not matches(ident, expected):
+                                raise RuntimeError("fixed edit did not produce the target")
+                            # Compare the actual first request, omitting only the experimental policy.
+                            system, *history = packet["messages"]
+                            if system["role"] != "system":
+                                raise RuntimeError("missing policy")
+                            body = json.dumps(dict(packet, messages=history)).encode()
+                            start_hash = hashlib.sha256(body).hexdigest()
                         if turns:
                             feedback(packet["messages"], turns[-1])
                             # Count the requested check only as the last observed
                             # action. A later edit cannot inherit an earlier pass.
                             verified = last_is_check and turns[-1]["statuses"][-1] == "ok"
-                        if len(turns) == LIMIT:
+                        if len(turns) == LIMIT - int(after_edit):
                             stop = "reader_budget"
                             break
                         start = time.monotonic()
@@ -116,9 +127,12 @@ def trial(reader, binary, mode, release, count):
                             stop = row["stop"]
                             break
                         calls = response["choices"][0]["message"].get("tool_calls", [])
-                        if calls:
-                            fn = calls[-1]["function"]
-                            last_is_check = (fn["name"], json.loads(fn["arguments"])) == check
+                        for call in calls:
+                            fn = call["function"]
+                            action = fn["name"], json.loads(fn["arguments"])
+                            last_is_check = action == check
+                            if after_edit and action == fixed[-1]:
+                                turns[-1]["repeat_edit"] = True
                         proc.stdin.write(json.dumps(response) + "\n")
                     proc.stdin.flush()
                 else:
@@ -135,28 +149,43 @@ def trial(reader, binary, mode, release, count):
                                              timeout=10)
             difference = "oversize" if len(actual) > 262144 else mismatch(actual, expected.encode())
     return dict(turns=turns, stop=stop, correct=correct, difference=difference, verified=verified,
+                after_edit=after_edit, start_hash=start_hash,
                 delivered=correct and verified and stop == "complete")
+
+
+def profiles(count, after_edit):
+    if after_edit:
+        # The last edit falls on a rebase at groups 7 and 76 respectively.
+        short = "--checkpoint=2,1" if count == 6 else "--checkpoint=3,1"
+        return [(prefix + name, mode) for name, mode in
+                (("short", short), ("inline", "--long"), ("eight", "--checkpoint"))
+                for prefix in ("prior_", "")]
+    variants = [("inline", "--long"), ("two", "--checkpoint=2,1"),
+                ("three", "--checkpoint=3,1"), ("eight", "--checkpoint")]
+    if count == 75:
+        variants.append(("native", "--native"))
+    return [*variants, ("prior_four", "--checkpoint=4")]
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("count", type=int, choices=(6, 75))
     parser.add_argument("pair", type=int, choices=(0, 1))
+    parser.add_argument("--stage", choices=("resume", "verify"), default="resume")
     args = parser.parse_args()
     reader = load_reader(Path(os.environ["MU_LOCAL_GGUF"]), CONTEXT)
     if reader[1] != MODEL:
         raise ValueError("unexpected model")
-    variants = [("inline", "--long"), ("two", "--checkpoint=2,1"),
-                ("three", "--checkpoint=3,1"), ("eight", "--checkpoint")]
-    if args.count == 75:
-        variants.append(("native", "--native"))
-    # Reproduce the original 4/2 trial separately, including its tool declarations.
-    variants.append(("prior_four", "--checkpoint=4"))
+    after_edit = args.stage == "verify"
+    variants = profiles(args.count, after_edit)
+    starts = {}
     release = ("amber-27", "indigo-84")[args.pair]
     with Path("results/resume.jsonl").open("w") as log:
         for label, mode in (reversed(variants) if args.pair else variants):
-            binary = "upstream/build/mu-worker" if label == "prior_four" else "build/mu-worker"
-            row = trial(reader, binary, mode, release, args.count)
+            binary = "upstream/build/mu-worker" if label.startswith("prior_") else "build/mu-worker"
+            row = trial(reader, binary, mode, release, args.count, after_edit)
+            if starts.setdefault(mode, row["start_hash"]) != row["start_hash"]:
+                raise RuntimeError("mismatched control history or model configuration")
             row.update(inspection=args.count, pair=args.pair, variant=label, model=MODEL)
             print(json.dumps(row), file=log, flush=True)
             print(label, args.pair, row["correct"], row["verified"], row["stop"], flush=True)

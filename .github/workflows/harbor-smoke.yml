@@ -16,6 +16,7 @@ on:
           - continuity
           - execution
           - resume
+          - verify
   push:
     branches: [bench/cloud, bench/long-tasks-01]
     paths:
@@ -133,7 +134,7 @@ jobs:
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.suite && inputs.suite != 'regression') ||
       (github.ref_name == 'bench/long-tasks-01' && github.run_attempt == 1 &&
-       (github.event.created || (github.actor == 'husleng24' && github.event.before == '00b03e15a1f957ebb7670d070be6ad6f9db39694')))
+       (github.event.created || (github.actor == 'husleng24' && github.event.before == '0835aa41a8c9f4f4977fe28bd8045fbc80638f5f')))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -144,10 +145,10 @@ jobs:
           persist-credentials: false
       - id: plan
         env:
-          SUITE: ${{ inputs.suite || (github.event.created && 'paired') || 'mu-execute' }}
+          SUITE: ${{ inputs.suite || (github.event.created && 'paired') || 'verify' }}
         run: |
-          if [[ $SUITE == resume ]]; then
-            matrix='{"suite":["resume"],"task":["75-0","75-1","6-0","6-1"]}'
+          if [[ $SUITE == resume || $SUITE == verify ]]; then
+            matrix=$(printf '{"suite":["%s"],"task":["75-0","75-1","6-0","6-1"]}' "$SUITE")
           else
             matrix=$(python3 -B benchmarks/harbor/smoke.py "$SUITE")
           fi
@@ -176,9 +177,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ matrix.repository || github.repository }}
-          ref: ${{ matrix.ref || 'bdf8f98770ec9aef696ebc11fb3e353f6fd570d6' }}
+          ref: ${{ matrix.ref || (matrix.suite == 'verify' && '0835aa41a8c9f4f4977fe28bd8045fbc80638f5f') || 'bdf8f98770ec9aef696ebc11fb3e353f6fd570d6' }}
           path: upstream
-          sparse-checkout: ${{ matrix.suite != 'resume' && format('tasks/{0}', matrix.task) || '' }}
+          sparse-checkout: ${{ matrix.repository && format('tasks/{0}', matrix.task) || '' }}
           persist-credentials: false
       - name: Record capacity and install the leaderboard's Harbor version
         run: |
@@ -204,12 +205,12 @@ jobs:
           OMP_WAIT_POLICY: PASSIVE
         shell: bash
         run: |
-          if [[ $SUITE == resume ]]; then
+          if [[ $SUITE == resume || $SUITE == verify ]]; then
             (cd upstream && bash benchmarks/harbor/build-worker.sh)
             docker pull ubuntu:24.04
             docker image inspect --format '{{.Id}}' ubuntu:24.04 >> results/runner.txt
             sha256sum upstream/build/mu-worker >> results/runner.txt
-            python -B benchmarks/harbor/resume.py "${TASK%-*}" "${TASK#*-}"
+            python -B benchmarks/harbor/resume.py "${TASK%-*}" "${TASK#*-}" --stage "$SUITE"
           else
             python -B benchmarks/harbor/smoke.py "$SUITE" "$TASK"
           fi

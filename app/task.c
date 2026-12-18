@@ -257,7 +257,8 @@ const char *mu_task_policy(const mu_memory_options_t *memory)
     if (!memory) return TASK_POLICY ANSWER_POLICY;
     if (memory->mode == MU_MEMORY_DECISION || memory->mode == MU_MEMORY_CHECKPOINT) return RUN_POLICY
         " In mu_decision, states and events report observations as of source_revision. Later tool results may supersede them. "
-        "Unknown applicability leaves current inputs unverified. Use read_evidence for missing historical details.";
+        "Unknown applicability leaves current inputs unverified. Use read_evidence for missing historical details. "
+        "An applied edit supersedes earlier reads of that file. Verify the latest change without repeating it.";
     if (memory->mode != MU_MEMORY_ADAPTIVE) return RUN_POLICY;
     return RUN_POLICY
         " In a projection, derived_summary may encode mu_progress: the earlier public records in order, "

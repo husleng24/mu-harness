@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import Mock
 
 from local_agent import CONTEXT, GENERATION, MODEL, feedback, predict
-from resume import INITIAL, mismatch
+from resume import INITIAL, mismatch, profiles
 
 
 class ChatTurns(unittest.TestCase):
@@ -137,6 +137,15 @@ class ChatTurns(unittest.TestCase):
         self.assertIsNone(response)
         self.assertEqual(row["stop"], "context_limit")
         self.model.assert_not_called()
+
+    def test_same_history_pairs_land_on_the_intended_edit_boundaries(self):
+        for count in (6, 75):
+            profiles_by_name = dict(profiles(count, True))
+            for label in ("short", "inline", "eight"):
+                self.assertEqual(profiles_by_name[label], profiles_by_name["prior_" + label])
+            trigger, keep = map(int, profiles_by_name["short"].split("=")[1].split(","))
+            self.assertEqual((count - trigger) % (trigger + 1 - keep), 0)
+            self.assertNotEqual((count - 8) % 7, 0)
 
     def test_mismatch_categories_dont_grant_partial_credit(self):
         expected = INITIAL.replace("PENDING", "id").encode()
