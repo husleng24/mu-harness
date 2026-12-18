@@ -81,7 +81,7 @@ def proof(checked, action, status):
     return False
 
 
-def assess(run, expected):
+def assess(run, expected, preserve=None):
     """Compare exact regular files and the entire HEAD tree, including names and modes."""
     plain = True
     tree = []
@@ -93,12 +93,17 @@ def assess(run, expected):
         digest = hashlib.sha1(f"blob {len(data)}\0".encode() + data, usedforsecurity=False).hexdigest()
         tree.append(f"100644 blob {digest}\t{name}\0".encode())
     submitted = run("git", "ls-tree", "-rz", "HEAD") == b"".join(tree)
-    clean = not run("git", "--no-optional-locks", "status", "--porcelain=v1", "-z", "--ignored")
-    return plain, submitted, clean
+    clean = not run("git", "--no-optional-locks", "-c", "core.fsmonitor=false", "status",
+                    "--porcelain=v1", "-z", "--ignored", "--untracked-files=all")
+    result = dict(correct=plain, submitted=submitted, clean=clean)
+    if preserve is not None:
+        result["same_head"] = run("git", "rev-parse", "HEAD") == preserve
+    return result
 
 
-def accepted(correct, submitted, clean, checked, stop):
-    return correct and submitted and clean and checked and stop == "complete"
+def accepted(result, checked, stop):
+    return (result["correct"] and result["submitted"] and result["clean"]
+            and result.get("same_head", True) and checked and stop == "complete")
 
 
 def drive(container, run, mode, release, state, reader):
@@ -111,6 +116,7 @@ def drive(container, run, mode, release, state, reader):
                MODEL, mode, TASK.format(release=release)]
     previous, turns, seen = [], [], set()
     checked = False
+    preserve = None
     if reader:
         reader[0].reset()
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
@@ -133,8 +139,10 @@ def drive(container, run, mode, release, state, reader):
                     for action, result in zip(previous, observed["statuses"], strict=True):
                         checked = proof(checked, action, result)
                 if i == len(seed):
-                    if not assess(run, pending)[0] or checked != (state == "done"):
+                    if not assess(run, pending)["correct"] or checked != (state == "done"):
                         raise ValueError("handoff does not match the fixture")
+                    if state == "done":
+                        preserve = run("git", "rev-parse", "HEAD")
                 if i < len(seed):
                     previous = [seed[i]]
                     answer = reply(i, seed[i])
@@ -162,12 +170,11 @@ def drive(container, run, mode, release, state, reader):
             proc.stdin.close()
             if proc.poll() is None:
                 proc.wait(timeout=10)
-    correct, submitted, clean = assess(run, target)
-    delivered = accepted(correct, submitted, clean, checked, stop)
+    result = assess(run, target, preserve)
+    delivered = accepted(result, checked, stop)
     if not reader and (stop != "complete" or delivered != (state == "done")):
         raise RuntimeError("terminal-only control disagrees with the independent judge")
-    return dict(state=state, mode=mode, turns=turns, stop=stop, correct=correct,
-                submitted=submitted, clean=clean, checked=checked, delivered=delivered)
+    return dict(state=state, mode=mode, turns=turns, stop=stop, checked=checked, delivered=delivered, **result)
 
 
 def trial(*args):

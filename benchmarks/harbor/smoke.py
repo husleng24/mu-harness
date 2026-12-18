@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import tomllib
 
 # Harness Leaderboard v0.1.18 smoke sets. Image tags alone are mutable.
 TERMINAL = ("harbor-framework/terminal-bench-2-1", "d49e28f1e4ddd13d289e85a5f312a66750951932")
@@ -40,6 +39,8 @@ def plan(suite):
 
 
 def prepare(path, source, digest):
+    import tomllib
+
     from dirhash import dirhash
 
     if subprocess.check_output(["git", "-C", path, "rev-parse", "HEAD"], text=True).strip() != source[1]:
