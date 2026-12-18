@@ -172,6 +172,38 @@ def check_long_arguments(mode):
         print(mode, 'batch', row['chat_error'], 'dispatches', len(events), 'executed', total, 'steps', row['steps'])
 
 
+def check_search_ranges(binary, baseline=False):
+    """Follow only the ranges the tool suggested, deduplicating exact triples."""
+    code = "const base = 13\nfunc scale(x) {\n  return base * x\n}\nprint(scale(3))\n"
+    setup = batch(0, ('run_process', dict(cwd='.', argv=['sh', '-ec', 'mkdir src; truncate -s 524289 src/large'])),
+                  ('write_file', dict(path='src/code', content=code, overwrite=False)))
+    search = batch(1, *(('search_text', dict(directory='src', query=q)) for q in ('scale(', 'missing')))
+    done = dict(role='assistant', content='done')
+    *packets, row = exercise(binary, [setup, search, done], mode='--long')
+    assert row['outcomes'] == ['ok', 'replaced', 'partial', 'partial']
+    hits, miss = [json.loads(json.loads(m['content'])['output']) for m in packets[2]['messages'][-2:]]
+    assert [m['snippet'] for m in hits['matches']] == ['func scale(x) {', 'print(scale(3))']
+    assert not miss['matches']
+    ranges = dict.fromkeys((m['path'], m['offset'], m['length']) for m in hits['matches'])
+    reads = batch(2, *(('read_file', dict(path=p, offset=o, length=n)) for p, o, n in ranges))
+    listing = batch(3, ('find_paths', dict(directory='src', pattern='code')))
+    # Replay the same prefix in a fresh container, with those reads appended.
+    *again, row = exercise(binary, [setup, search, reads, listing, done], mode='--long')
+    assert packets == again[:3] and not row['tool_errors']
+    view = json.loads(again[-1]['messages'][-1]['content'])
+    outputs = [json.loads(r['output']) for r in view['records'] if r['kind'] == 'observation']
+    text = [r['content'] for r in outputs if 'content' in r]
+    events = json.loads(view['derived_summary'])['events']
+    details = [e['detail'] for e in events if e['tool'] == 'search_text']
+    if baseline:
+        assert details == ['complete=no'] * 2 and text == [m['snippet'] for m in hits['matches']]
+    else:
+        assert details == [f'complete=no matches={n} first_gap=file_limit' for n in (2, 0)]
+        assert text == [code]
+    print(binary, 'search', len(ranges), 'reads', sum(len(t.encode()) for t in text), 'bytes',
+          'body', code in text, 'distinct summaries', len(set(details)))
+
+
 def check_history(layout, mode, packets, replies):
     """Verify the exact native suffix, association and privacy at every boundary."""
     from os.path import commonprefix
@@ -753,6 +785,9 @@ if __name__ == '__main__':
         check_diagnostics(Path('build/mu-worker'))
         sys.exit(0)
     if sys.argv[1] == 'long':
+        check_search_ranges('build/mu-worker')
+        if len(sys.argv) == 3:
+            check_search_ranges(sys.argv[2], baseline=True)
         for mode in LONG_MODES:
             check_long_arguments(mode)
         check_long_prefix()

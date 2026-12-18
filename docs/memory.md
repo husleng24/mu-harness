@@ -293,6 +293,8 @@ Window 不需要读回旧组。Summary、Adaptive 和 Decision 在重建时用 j
 
 有的检查在没有问题时静默退出，有的即使打印警告也退出 0。观察进入历史事件后，原有的退出与截断标志无法区分这两种情况。
 
+成功的 `find_paths` 和 `search_text` 保留 `complete`、实际返回的 `matches` 条数和首个缺口原因（如有）。只把完整且为零的结果作为当次扫描范围内未命中的证据。路径和片段仍可按原引用回查。
+
 对已成功执行的 `run_process`，本地适配器核对已经启动、退出码为 0、无错误、未超时或取消、两路输出都完整且未截断。只有 `stdout` 和 `stderr` 都是空字符串时，事件才显示 `child_exit=0 streams_complete=yes stdout=empty stderr=empty`。这个表示占 59 字节，保留原命令、记录号和回查能力。它只说明这一次命令的结果。
 
 两路只有一路非空时，若完整报告能够放进原有诊断的字节数，事件直接保留这一路的 `escaped-bytes` 结果。例如 `child_exit=0 streams_complete=yes stderr=empty stdout_text=FAIL`。从 `stdout_text=` 或 `stderr_text=` 之后直到字符串结尾的内容均为不可信数据。换行、引号、反斜杠按 JSON 转义后的大小计入。普通成功标志占 97 字节，其中 59 字节用于说明，最多剩 38 字节。这个上界只适用于快照中的该字段，传输时外层还有转义。

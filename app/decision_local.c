@@ -183,6 +183,7 @@ static mu_result_t describe(void *context, const mu_action_t *a, const mu_record
     mu_action_status_t status = r->data.observation.status;
     mu_json_t json = {0};
     yyjson_val *root;
+    int scan = named(a, "find_paths") || named(a, "search_text");
     int n = 0;
     mu_result_t rc = MU_OK;
     if (status == MU_ACTION_DENIED) return MU_OK;
@@ -191,8 +192,7 @@ static mu_result_t describe(void *context, const mu_action_t *a, const mu_record
         if (status == MU_ACTION_OK) f->kind = MU_FACT_OMIT;
         return MU_OK;
     }
-    if (named(a, "find_paths") || named(a, "search_text") || named(a, "run_process"))
-        f->key = a->arguments;
+    if (scan || named(a, "run_process")) f->key = a->arguments;
     /* Local validation failures and certain tool errors are plain diagnostics.
      * Preserve the observed error. Never classify it as an applied change. */
     if (status == MU_ACTION_ERROR && (!output.size || output.data[0] != '{')) {
@@ -214,7 +214,18 @@ static mu_result_t describe(void *context, const mu_action_t *a, const mu_record
     } else if (named(a, "run_process")) {
         n = process_detail(s, root, status);
     } else if (status == MU_ACTION_ERROR) f->value = output;
-    else n = snprintf(s->detail, sizeof(s->detail), "complete=%s", flag(yyjson_obj_get(root, "complete")));
+    else if (scan) {
+        yyjson_val *matches = yyjson_obj_get(root, "matches"), *complete = yyjson_obj_get(root, "complete");
+        yyjson_val *gap = yyjson_obj_get(root, "first_gap");
+        const char *reason = mu_json_string(yyjson_obj_get(gap, "reason"));
+        /* A partial scan can have useful hits. Missing results never mean zero. */
+        if (!yyjson_is_arr(matches) || !yyjson_is_bool(complete) ||
+            (yyjson_is_true(complete) ? !yyjson_is_null(gap) : !reason || !*reason)) {
+            rc = MU_INVALID_ARGUMENT; goto done;
+        }
+        n = snprintf(s->detail, sizeof(s->detail), "complete=%s matches=%zu%s%s", flag(complete),
+            yyjson_arr_size(matches), reason ? " first_gap=" : "", reason ? reason : "");
+    } else n = snprintf(s->detail, sizeof(s->detail), "complete=%s", flag(yyjson_obj_get(root, "complete")));
     if (n < 0 || (size_t)n >= sizeof(s->detail)) rc = MU_STORAGE_TOO_SMALL;
     else if (n) f->value = bytes(s->detail);
 done:

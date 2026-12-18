@@ -276,10 +276,34 @@ static void check_process(const char *out, const char *err, int truncated, mu_ac
     }
 }
 
+static void check_scan(const char *tool, const char *args, const char *output, const char *expected)
+{
+    mu_local_decision_t local;
+    mu_action_t action = {1, bytes(tool), bytes(args)};
+    mu_record_t record = {.kind = MU_RECORD_OBSERVATION};
+    mu_fact_t fact = {0};
+    record.data.observation.status = MU_ACTION_OK;
+    record.data.observation.output = bytes(output);
+    CHECK(mu_local_decision_init(&local, NULL) == MU_OK);
+    CHECK(local.memory.describe(&local, &action, &record, &fact) == (expected ? MU_OK : MU_INVALID_ARGUMENT));
+    if (expected) CHECK(fact.kind == MU_FACT_EVENT && same(fact.key, args) && same(fact.value, expected));
+}
+
 int main(void)
 {
     const char *empty = "\"\"";
+    const char *query = "{\"directory\":\".\",\"query\":\"key\"}";
     const char *complete = "child_exit=0 error=none timed_out=no output_incomplete=no stdout_truncated=no stderr_truncated=no";
+    check_scan("find_paths", "{\"directory\":\".\",\"pattern\":\"*\"}",
+        "{\"complete\":true,\"matches\":[],\"first_gap\":null}", "complete=yes matches=0");
+    check_scan("search_text", query,
+        "{\"complete\":false,\"matches\":[],\"first_gap\":{\"reason\":\"file_limit\"}}",
+        "complete=no matches=0 first_gap=file_limit");
+    check_scan("search_text", query,
+        "{\"complete\":false,\"matches\":[{\"path\":\"a\"},{\"path\":\"b\"}],\"first_gap\":{\"reason\":\"entry_limit\"}}",
+        "complete=no matches=2 first_gap=entry_limit");
+    check_scan("search_text", query, "{\"complete\":true,\"first_gap\":null}", NULL);
+    check_scan("search_text", query, "{\"complete\":false,\"matches\":[],\"first_gap\":null}", NULL);
     check_process(empty, empty, 0, MU_ACTION_OK, "child_exit=0 streams_complete=yes stdout=empty stderr=empty");
     /* The absence of text is a fact only when both fields are empty strings. */
     check_process("null", empty, 0, MU_ACTION_OK, complete);

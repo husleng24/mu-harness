@@ -118,7 +118,7 @@ jobs:
           docker run --rm --network none ubuntu:24.04 sh -ec 'command -v cmp; command -v head'
           docker image inspect --format '{{.Id}}' ubuntu:24.04 >> results/runner.txt
           python3 -B benchmarks/harbor/check_long.py build/mu-worker --baseline control/build/mu-worker | tee results/worker.jsonl
-          python3 -B benchmarks/live/check_worker.py long | tee results/long-batches.txt
+          python3 -B benchmarks/live/check_worker.py long control/build/mu-worker | tee results/long-batches.txt
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
