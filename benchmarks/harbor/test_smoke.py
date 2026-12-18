@@ -1,4 +1,4 @@
-"""Test the pre-trial image pull separately from the agent and verifier."""
+"""Verify the image, comparison arms and archived readiness checks."""
 import gzip
 import json
 from pathlib import Path
@@ -32,6 +32,27 @@ class Prepare(unittest.TestCase):
                 expected += [("replay-nop", 0), ("replay-oracle", 1)]
                 self.assertEqual([r["applied"] for r in trials[2:]], [False, True])
             self.assertEqual([(r.get("replay", r["agent"]), r["rewards"]["reward"]) for r in trials], expected)
+
+    def test_worker_environment_in_the_three_preflight_images(self):
+        root = Path(__file__).parent
+        with gzip.open(root.parent / "live/evidence/50333142293.jsonl.gz", "rt") as log:
+            tasks = {r["probe"]["task"]: r["probe"]["checksum"] for r in map(json.loads, log)}
+        with gzip.open(root / "evidence/50347204228.jsonl.gz", "rt") as log:
+            rows = list(map(json.loads, log))
+        self.assertCountEqual([r["task"] for r in rows], [j["task"] for j in smoke.plan("environment")])
+        success = dict(error="none", launch_errno=0, exit_code=0)
+        for row in rows:
+            task = row["task"]
+            self.assertEqual(row["checksum"], tasks[task])
+            self.assertEqual(row["image"], "sha256:" + smoke.TASKS[task][1])
+            self.assertRegex(row["head"], r"^[0-9a-f]{40}$")
+            self.assertEqual(row["reference"], dict(git=128, test=0))
+            for arm in ("default", "path", "path_home"):
+                self.assertEqual(row[arm]["git"], dict(error="process_exit", launch_errno=0, exit_code=128))
+            self.assertEqual(row["fixture_git"], success)
+            self.assertEqual(row["default"]["test"], dict(error="launch", launch_errno=2, exit_code=127))
+            self.assertEqual(row["path"]["test"]["exit_code"], int(task == "tengo-destructuring-bindings"))
+            self.assertEqual(row["path_home"]["test"], success)
 
     def test_transfer_is_separate_from_the_six_model_tasks(self):
         extra = smoke.plan("transfer")

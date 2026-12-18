@@ -105,6 +105,23 @@ Git 服务两组的末次响应都要求调用 `run_process`。桥接层分别�
 
 [断网容器对照](https://github.com/husleng24/mu-harness/actions/runs/50345615660)每批执行两次相同的合成 `printf`，每次都截断标准输出。[测试](../live/check_worker.py)中的历史对照 `83fa393` 在 88 批后达到资源上限，新版在 94 批后达到同一上限。在 90 批后转为回查的独立样本中，新版的 176 条历史事件共用 63,052 字节的摘要，所有引用均对应原始观察，记录 4 的已捕获内容逐字节匹配。更长的样本仍明确停止。历史对照与新版还有其他差异，单个标准输出截断诊断从两项变为一项，直接节省 24 字节。此项实验不能还原正式运行时的输入或推断任务通过率。
 
+## 仓库镜像里的命令环境
+
+为什么单独看进程环境？在 [Tengo 镜像](https://github.com/datacurve-ai/deep-swe/blob/0b9fabbb63b9104d678fe965e1632f2dd9eaa2ea/tasks/tengo-destructuring-bindings/environment/Dockerfile)和 [Eicrud 镜像](https://github.com/datacurve-ai/deep-swe/blob/0b9fabbb63b9104d678fe965e1632f2dd9eaa2ea/tasks/eicrud-keyset-pagination-cursor/environment/Dockerfile)里，默认搜索路径含额外工具目录。三题的 [`run_process`](../../docs/tools.md#run_process) 都用固定的 `/usr/bin:/bin` 和语言变量。Tengo 正式试次两组各有一次启动失败。原命令没有保留。
+
+[首轮](https://github.com/husleng24/mu-harness/actions/runs/50346533326)误将 [Eicrud 的七位基准提交](https://github.com/datacurve-ai/deep-swe/blob/0b9fabbb63b9104d678fe965e1632f2dd9eaa2ea/tasks/eicrud-keyset-pagination-cursor/task.toml)当作完整提交号。修正后先在镜像内用 Git 唯一解析再与 HEAD 比较。[完整对照](https://github.com/husleng24/mu-harness/actions/runs/50347204228)核对任务校验和、镜像、基准提交。各组用独立断网容器。表中列出退出码。
+
+| 项目与命令 | 镜像原环境 | μ 默认 | μ 命令显式传 PATH | 再加 HOME |
+| --- | ---: | ---: | ---: | ---: |
+| HTTPX · `python -m pytest --version` | 0 | 127 | 0 | 0 |
+| Tengo · `go test -run '^$' .` | 0 | 127 | 1 | 0 |
+| Eicrud · `jest --version` | 0 | 127 | 0 | 0 |
+| 各容器的 Git 身份检查 | 128 | 128 | 128 | 128 |
+
+三次 127 都有 `launch_errno=2`。仅传 PATH 时 Tengo 能启动但命令仍然失败。只对 Git 身份查询显式提供合成作者和提交者，两类身份在三个容器中均能解析。没有改仓库、代写配置或创建提交。这里没有检验其他命令别名、实际项目测试或模型能否自行恢复。不能把既有试次的失败归给某个具体命令。
+
+以后做仓库对照应先列出两组都能复现的环境条件。若验证环境说明的效果，只向实验组提供经确认的容器内信息，单独记录命令能否执行、后续检查和补丁结果。不得让产品默认继承运行机的 PATH、HOME 或身份。[检查代码](check_environment.py)和[归档](evidence/50347204228.jsonl.gz)可分别经 `suite=environment` 和 `python3 -B -m unittest test_smoke` 在本目录复核。
+
 ## 迁移样题的判题检查
 
 [首次检查](https://github.com/husleng24/mu-harness/actions/runs/50336358595) 和 [固定镜像后的复跑](https://github.com/husleng24/mu-harness/actions/runs/50337103587)使用两项独立样题。两次导出的四条判题记录逐字节相同。未运行模型。
