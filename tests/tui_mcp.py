@@ -3,6 +3,7 @@
 from pathlib import Path
 import json
 import re
+import shutil
 import sys
 import tempfile
 
@@ -23,8 +24,7 @@ def start(t, accept):
 
 
 def service(mode="ok"):
-    return json.dumps({'name':'local','argv':[sys.executable,str(Path(__file__).resolve().with_name('mcp_server.py')), mode],
-                         'cwd':'.'})
+    return json.dumps({'name': 'local', 'argv': [sys.executable, 'mcp_server.py', mode], 'cwd': '.'})
 
 
 def exercise(work, home, saved):
@@ -113,6 +113,8 @@ if __name__ == "__main__":
         home = Path(tmp).resolve()
         work = home / 'work'
         work.mkdir()
+        # Keep the reviewed command independent of checkout path wrapping.
+        shutil.copy(Path(__file__).with_name('mcp_server.py'), work)
         if '--cli' in sys.argv:
             cli(work, home)
         else:
