@@ -239,6 +239,31 @@ def check_lookup_effects(binary, baseline=False):
     print(binary, 'lookup', row['outcomes'].count('replaced'), 'replacements', row['nonzero'], 'nonzero exits')
 
 
+def check_edit_failures(binary, baseline=False):
+    """Identical effects must not erase why the next exact edit needs to change."""
+    initial = batch(0, ('write_file', dict(path='sample', content='aba', overwrite=False)),
+                    *[('edit_file', dict(path='sample', old_text=old, new_text='private')) for old in ('c', 'a')])
+    read = ('read_file', dict(path='sample', offset=0, length=3))
+    for mode in ('--long', '--checkpoint'):
+        trigger = LONG_MODES[mode][0]
+        replies = [initial, *(batch(i, read) for i in range(1, trigger + 1)), dict(role='assistant', content='done')]
+        *packets, row = exercise(binary, replies, mode=mode)
+        assert row['outcomes'] == ['replaced', 'error', 'error'] + ['ok'] * trigger
+        failures = [json.loads(m['content']) for m in packets[1]['messages'][-2:]]
+        snapshot = json.loads(packets[-1]['messages'][-1]['content'])
+        events = json.loads(snapshot['derived_summary'])['events']
+        assert json.loads(snapshot['records'][-1]['output'])['content'] == 'aba'
+        assert len(events) == 3 and 'private' not in snapshot['derived_summary']
+        for failure, event, reason in zip(failures, events[1:], ('no_match', 'multiple_matches'), strict=True):
+            report = json.loads(failure['output'])
+            assert report['error'] == reason and report['change'] is None and report['applied'] is False
+            assert failure['status'] == event['status'] == 'error'
+            assert event.get('key') == (None if baseline else 'sample')
+            assert event['detail'] == 'applied=no durability_confirmed=no cleanup_pending=no' + (
+                '' if baseline else ' error=' + reason)
+        print(binary, mode, 'distinct edit failures', len({e['detail'] for e in events[1:]}))
+
+
 def check_edit_preview(binary, baseline=False):
     before = 'x' * 3000 + 'OLD' + 'z' * 2997
     replies = [batch(0, ('write_file', dict(path='sample', content=before, overwrite=False))),
@@ -848,7 +873,7 @@ if __name__ == '__main__':
         check_diagnostics(Path('build/mu-worker'))
         sys.exit(0)
     if sys.argv[1] == 'long':
-        for probe in (check_search_ranges, check_edit_preview, check_lookup_effects):
+        for probe in (check_search_ranges, check_edit_preview, check_edit_failures, check_lookup_effects):
             probe('build/mu-worker')
             if len(sys.argv) == 3:
                 probe(sys.argv[2], baseline=True)

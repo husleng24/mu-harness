@@ -132,11 +132,10 @@ jobs:
           if-no-files-found: error
 
   plan:
-    # Run the isolated delivery pair once from the measured search baseline.
+    # Only branch creation starts the paired experiment. Later pushes cannot repeat it.
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.suite && inputs.suite != 'regression') ||
-      (github.ref_name == 'bench/long-tasks-01' && github.run_attempt == 1 &&
-       (github.event.created || (github.actor == 'husleng24' && github.event.before == '25ccef65b9006f6110b16f110a0d70d084d5c663')))
+      (github.ref_name == 'bench/long-tasks-01' && github.event.created && github.run_attempt == 1)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -147,7 +146,7 @@ jobs:
           persist-credentials: false
       - id: plan
         env:
-          SUITE: ${{ inputs.suite || (github.event.created && 'paired') || 'delivery' }}
+          SUITE: ${{ inputs.suite || 'paired' }}
         run: |
           if [[ $SUITE == resume || $SUITE == verify ]]; then
             matrix=$(printf '{"suite":["%s"],"task":["75-0","75-1","6-0","6-1"]}' "$SUITE")

@@ -289,17 +289,23 @@ static void check_process(const char *out, const char *err, int truncated, mu_ac
     check_report(out, err, truncated, status, 0, status == MU_ACTION_OK ? "none" : "process_cleanup", expected);
 }
 
-static void check_scan(const char *tool, const char *args, const char *output, const char *expected)
+static void check_event(const char *tool, const char *args, mu_action_status_t status,
+                        const char *output, const char *key, const char *expected)
 {
     mu_local_decision_t local;
     mu_action_t action = {1, bytes(tool), bytes(args)};
     mu_record_t record = {.kind = MU_RECORD_OBSERVATION};
     mu_fact_t fact = {0};
-    record.data.observation.status = MU_ACTION_OK;
+    record.data.observation.status = status;
     record.data.observation.output = bytes(output);
     CHECK(mu_local_decision_init(&local, NULL) == MU_OK);
     CHECK(local.memory.describe(&local, &action, &record, &fact) == (expected ? MU_OK : MU_INVALID_ARGUMENT));
-    if (expected) CHECK(fact.kind == MU_FACT_EVENT && same(fact.key, args) && same(fact.value, expected));
+    if (expected) CHECK(fact.kind == MU_FACT_EVENT && same(fact.key, key) && same(fact.value, expected));
+}
+
+static void check_scan(const char *tool, const char *args, const char *output, const char *expected)
+{
+    check_event(tool, args, MU_ACTION_OK, output, args, expected);
 }
 
 int main(void)
@@ -308,6 +314,23 @@ int main(void)
     const char *query = "{\"directory\":\".\",\"file_pattern\":\"*\",\"query\":\"key\"}";
     const char *complete = "child_exit=0 error=none timed_out=no output_incomplete=no stdout_truncated=no stderr_truncated=no";
     const char *failure = "child_exit=7 error=process_exit timed_out=no output_incomplete=no stdout_truncated=no stderr_truncated=no";
+    const char *edit = "{\"path\":\"src/\\u03bc\",\"old_text\":\"private\",\"new_text\":\"replacement\"}";
+    check_event("edit_file", edit, MU_ACTION_ERROR,
+        "{\"error\":\"no_match\",\"cleanup_error\":\"none\",\"applied\":false,"
+        "\"durability_confirmed\":false,\"cleanup_pending\":false,\"change\":null}", "src/μ",
+        "applied=no durability_confirmed=no cleanup_pending=no error=no_match");
+    check_event("edit_file", edit, MU_ACTION_ERROR,
+        "{\"error\":\"multiple_matches\",\"cleanup_error\":\"none\",\"applied\":false,"
+        "\"durability_confirmed\":false,\"cleanup_pending\":false,\"change\":null}", "src/μ",
+        "applied=no durability_confirmed=no cleanup_pending=no error=multiple_matches");
+    check_event("write_file", "{\"path\":\"file\",\"content\":\"private\",\"overwrite\":true}", MU_ACTION_ERROR,
+        "{\"error\":\"replace\",\"cleanup_error\":\"temporary_cleanup\",\"applied\":null,"
+        "\"durability_confirmed\":false,\"cleanup_pending\":true,\"change\":{\"path\":\"file\"}}", "file",
+        "applied=unknown durability_confirmed=no cleanup_pending=yes error=replace cleanup_error=temporary_cleanup");
+    check_event("edit_file", edit, MU_ACTION_ERROR,
+        "{\"error\":\"directory_sync\",\"cleanup_error\":\"none\",\"applied\":true,"
+        "\"durability_confirmed\":false,\"cleanup_pending\":false,\"change\":{\"path\":\"src/μ\"}}", "src/μ",
+        "applied=yes durability_confirmed=no cleanup_pending=no error=directory_sync");
     check_scan("find_paths", "{\"directory\":\".\",\"pattern\":\"*\"}",
         "{\"complete\":true,\"matches\":[],\"first_gap\":null}", "complete=yes matches=0");
     check_scan("search_text", query,

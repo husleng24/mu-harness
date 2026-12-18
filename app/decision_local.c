@@ -127,6 +127,42 @@ done:
     return rc;
 }
 
+static mu_result_t mutation(mu_local_decision_t *s, const mu_action_t *a, yyjson_val *root, mu_fact_t *f)
+{
+    mu_json_t args = {0};
+    yyjson_val *target = yyjson_obj_get(root, "change");
+    const char *error = mu_json_string(yyjson_obj_get(root, "error"));
+    const char *cleanup = mu_json_string(yyjson_obj_get(root, "cleanup_error"));
+    const char *path;
+    mu_result_t rc = MU_INVALID_ARGUMENT;
+    int n;
+    /* A failed match has no change preview. Recover just the requested
+     * target. Only the observation can say whether it was replaced. */
+    if (yyjson_is_null(target)) {
+        if (!mu_json_read(&args, a->arguments.data, a->arguments.size, MU_LOCAL_ARGUMENT_CAP)) goto done;
+        target = yyjson_doc_get_root(args.doc);
+        if (!mu_json_object(target)) goto done;
+    }
+    path = mu_json_string(yyjson_obj_get(target, "path"));
+    if (!path || !error || !cleanup) goto done;
+    rc = MU_STORAGE_TOO_SMALL;
+    if (strlen(path) >= sizeof(s->key)) goto done;
+    strcpy(s->key, path);
+    if (!strcmp(error, "none")) error = "";
+    if (!strcmp(cleanup, "none")) cleanup = "";
+    n = snprintf(s->detail, sizeof(s->detail), "applied=%s durability_confirmed=%s cleanup_pending=%s%s%s%s%s",
+        flag(yyjson_obj_get(root, "applied")), flag(yyjson_obj_get(root, "durability_confirmed")),
+        flag(yyjson_obj_get(root, "cleanup_pending")), *error ? " error=" : "", error,
+        *cleanup ? " cleanup_error=" : "", cleanup);
+    if (n < 0 || (size_t)n >= sizeof(s->detail)) goto done;
+    f->key = bytes(s->key);
+    f->value = bytes(s->detail);
+    rc = MU_OK;
+done:
+    mu_json_close(&args);
+    return rc;
+}
+
 static int zero(yyjson_val *value)
 {
     return yyjson_is_uint(value) && yyjson_get_uint(value) == 0;
@@ -203,16 +239,8 @@ static mu_result_t describe(void *context, const mu_action_t *a, const mu_record
     if (!mu_json_read(&json, output.data, output.size, MU_LOCAL_OUTPUT_CAP) ||
         !mu_json_object(root = yyjson_doc_get_root(json.doc))) { rc = MU_INVALID_ARGUMENT; goto done; }
     if (named(a, "read_file") && status == MU_ACTION_OK) rc = range(s, a, root, f);
-    else if (named(a, "write_file") || named(a, "edit_file")) {
-        const char *path = mu_json_string(yyjson_obj_get(yyjson_obj_get(root, "change"), "path"));
-        if (path) {
-            if (strlen(path) >= sizeof(s->key)) { rc = MU_STORAGE_TOO_SMALL; goto done; }
-            strcpy(s->key, path); f->key = bytes(s->key);
-        }
-        n = snprintf(s->detail, sizeof(s->detail), "applied=%s durability_confirmed=%s cleanup_pending=%s",
-            flag(yyjson_obj_get(root, "applied")), flag(yyjson_obj_get(root, "durability_confirmed")),
-            flag(yyjson_obj_get(root, "cleanup_pending")));
-    } else if (command) {
+    else if (named(a, "write_file") || named(a, "edit_file")) rc = mutation(s, a, root, f);
+    else if (command) {
         n = process_detail(s, root, status);
     } else if (status == MU_ACTION_ERROR) f->value = output;
     else if (scan) {

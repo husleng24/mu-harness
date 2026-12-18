@@ -39,7 +39,7 @@ def rejection(text):
 
 
 def feedback(messages, turn, previous=None):
-    """Count consecutive range reads. Keep the expected path and offset out of logs."""
+    """Record bounded tool outcomes without disclosing arguments or file contents."""
     calls = turn["calls"]
     if messages[-1]["role"] == "user":
         results = json.loads(messages[-1]["content"])["records"][-len(calls):]
@@ -55,6 +55,8 @@ def feedback(messages, turn, previous=None):
     turn["statuses"] = [r["status"] for r in results]
     if calls in (["search_text"], ["find_paths"]):
         turn["scan"] = scan_result(results[0])
+    elif calls in (["edit_file"], ["write_file"]) and results[0]["status"] == "error":
+        turn["mutation"] = mutation_failure(results[0]["output"])
     elif calls == ["read_file"] and results[0]["status"] == "ok":
         output = json.loads(results[0]["output"])
         turn["read"] = dict(bytes=output["bytes"], more=output["more"])
@@ -62,6 +64,16 @@ def feedback(messages, turn, previous=None):
             turn["read"]["continued"] = previous == (output["path"], output["offset"])
         if output["more"]:
             return output["path"], output["offset"] + output["bytes"]
+
+
+def mutation_failure(output):
+    """Keep only known failure codes. A failed call may already have changed the file."""
+    known = ("no_match", "multiple_matches", "already_exists", "target_changed", "parent_directory",
+             "target_type_or_permissions", "binary_or_invalid_utf8", "file_capacity", "replace", "directory_sync")
+    # Validation diagnostics are plain text. Only the file tool returns an object.
+    result = json.loads(output) if output.startswith("{") else {}
+    error, applied = result.get("error"), result.get("applied")
+    return dict(error=error if error in known else "other", applied=applied if isinstance(applied, bool) else None)
 
 
 def scan_result(data):
