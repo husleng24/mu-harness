@@ -1,8 +1,9 @@
-name: Memory transfer preflight and one-shot Flash
+name: Native Responses memory preflight (no keys)
 
 on:
+  workflow_dispatch:
   push:
-    branches: [feat/p0-decision-feedback, bench/p0-flash-transfer-01]
+    branches: [bench/p0-flash-preflight]
 
 permissions:
   contents: read
@@ -21,14 +22,6 @@ jobs:
           bash benchmarks/decision/feedback/build.sh .
           git rev-parse HEAD > results/revision.txt
           python3 -I -B benchmarks/decision/flash_transfer.py --peer build/feedback_peer --out results
-      - name: One authorized run, no retries, at most 96 requests of at most 512 output tokens
-        if: >-
-          github.event.created && github.run_attempt == 1 &&
-          github.repository == 'husleng24/mu-harness' && github.actor == 'husleng24' &&
-          github.ref == 'refs/heads/bench/p0-flash-transfer-01'
-        env:
-          BENCH_MODEL_API_KEY: ${{ secrets.BENCH_MODEL_API_KEY }}
-        run: python3 -I -B benchmarks/decision/flash_transfer.py --peer build/feedback_peer --out results --live
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
