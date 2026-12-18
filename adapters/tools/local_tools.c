@@ -23,7 +23,7 @@ static const mu_tool_spec_t specifications[MU_LOCAL_COUNT] = {
       TEXT("Find non-hidden workspace files and directories. Use directory '.' for root, pattern '*' to list one level or '**/*.c' to search recursively. Only * is a wildcard. Check complete before claiming absence. Narrow the directory when partial."),
       TEXT("{\"type\":\"object\",\"properties\":{\"directory\":{\"type\":\"string\"},\"pattern\":{\"type\":\"string\"}},\"required\":[\"directory\",\"pattern\"],\"additionalProperties\":false}") },
     [MU_LOCAL_READ] = { TEXT("read_file"),
-      TEXT("Read a UTF-8 text byte range in the authorized workspace. Output reports more=true if another range remains."),
+      TEXT("Read up to length bytes of UTF-8 text in the authorized workspace. If more=true, continue at next_offset."),
       TEXT("{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"offset\":{\"type\":\"integer\",\"minimum\":0},\"length\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":4096}},\"required\":[\"path\",\"offset\",\"length\"],\"additionalProperties\":false}") },
     [MU_LOCAL_WRITE] = { TEXT("write_file"),
       TEXT("Create a UTF-8 text file; overwrite=true explicitly permits replacement. Relative workspace path. No directories are created. JSON result reports applied (null if uncertain), durability, cleanup, and bounded before/after previews; failure can occur AFTER replacement. Never automatically retry an uncertain mutation. Maximum file size 262144 bytes; JSON arguments at most 65536 bytes. Requires separate Host authorization."),

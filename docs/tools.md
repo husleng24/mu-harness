@@ -83,7 +83,7 @@ mu run --provider "$MU_PROVIDER" --model "$MU_MODEL" \
 
 ### read_evidence
 
-单任务 CLI 在 Decision 模式下提供该只读工具。传入当前视图的 `source_revision` 和一条列出的 `record`，取回那次观察的原始输出。它不读取当前文件，也不重做此前的操作。回查仍经 Host 校验和授权，成功不改变旧操作的结果。下一次模型请求会使旧引用过期。其他模式和多轮工作台不注册该工具。详见[证据寿命](memory.md#122-证据寿命与边界)。
+单任务 CLI 在 Decision 和 Checkpoint 模式下提供该只读工具。传入当前 `mu_decision` 的 `source_revision` 和一条列出的 `record`，取回那次观察的原始输出。它不读取当前文件，也不重做此前的操作。回查仍经 Host 校验和授权，成功不改变旧操作的结果。每个请求只使用自己的绑定，Checkpoint 在两次重建之间可将同一份历史快照绑定到新请求。其他模式和多轮工作台不注册该工具。详见[证据寿命](memory.md#122-证据寿命与边界)和[分段追加](memory.md#13-checkpoint-分段保留原生交互)。
 
 ### read_file
 
@@ -91,7 +91,9 @@ mu run --provider "$MU_PROVIDER" --model "$MU_MODEL" \
 {"path":"src/main.c","offset":0,"length":4096}
 ```
 
-偏移与长度按字节计。成功结果提供 `path/offset/bytes/more/content`。仅当 `more=true` 时附上 `next_offset`，即第一处未读字节。继续时将其作为下一次 `offset`，无需按字符数计算。不会隐式扩大 UTF-8 范围。恰好从文件末尾读取得到空内容和 `more=false`。下一次读取独立执行，文件变化后应重新定位。
+偏移与长度按字节计，`length` 是单次返回上限。成功结果提供 `path/offset/bytes/more/content`。仅当 `more=true` 时附上 `next_offset`，即 `offset + bytes`。若末尾切到 UTF-8 字符，至多留出 3 字节，下次从该字符开头续读。请用返回的偏移，按请求长度递增可能跳过字节。
+
+只额外探测至多一个字节，不返回该字节。已知的非法字节或末尾残缺字符会使本次读取失败，未读后文的编码要在后续读取中验证。恰好从文件末尾读取得到空内容和 `more=false`。下一次读取独立执行，文件变化后应重新定位。
 
 执行失败时，观察状态为 ERROR。输出为 JSON，`code` 标识原因，`error` 是供调用者阅读的说明，`cleanup_error` 保留独立的 `none`、`file_close` 或 `directory_close`。失败不返回路径、内容或部分结果。旧版普通错误为纯文本，关闭故障对象没有 `code`，读取旧记录时应保留原文并将分类视为未知。Host 在执行前拒绝授权或判定参数无效时仍返回原有观察。
 
@@ -100,7 +102,7 @@ mu run --provider "$MU_PROVIDER" --model "$MU_MODEL" \
 | `read_open` | 无法按授权范围打开普通单链接文件。不能据此判定路径一定不存在 |
 | `read_offset` | 偏移超过观察到的文件长度。仅此类错误携带 `size_bytes`，实际打开读取后才能返回长度 |
 | `read_nul` | 指定区间含 NUL。读取工具仅支持文本。其他操作仍需单独授权 |
-| `read_utf8` | 区间不是完整的 UTF-8。可能切断了字符，不能直接推断整个文件的编码 |
+| `read_utf8` | 起点在字符内部、非空范围放不下首个完整字符，或检测到非法 UTF-8。不能直接推断整个文件的编码 |
 | `read_changed` | 读取期间文件元数据发生变化，已有偏移可能失效 |
 | `read_cancelled`、`read_io`、`read_close`、`read_resource`、`read_arguments` | 分别为取消、读取或复核失败、关闭失败、结果资源不足、执行阶段解析参数失败 |
 

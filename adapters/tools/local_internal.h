@@ -43,7 +43,7 @@ int mu_local_text(const unsigned char *bytes, size_t size);
 /* Bytes of unchanged context on either side of a match or a large-file edit.
  * Both operations work on already validated UTF-8 and move cuts inward. */
 #define MU_SNIPPET_CONTEXT 64u
-static inline int mu_continuation(char c) { return ((unsigned char)c & 192u) == 128u; }
+static inline int mu_continuation(int c) { return ((unsigned char)c & 192u) == 128u; }
 /* Complete text snapshot of an inspected single-link regular file. Caller
  * owns inspected and supplies st_size+1 bytes. Only inaccessible/non-text
  * files can be skipped; changes, read and cleanup failures stop the scan. */

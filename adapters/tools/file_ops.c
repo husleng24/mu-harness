@@ -176,12 +176,44 @@ typedef struct {
     const char *code, *message;
 } read_failure_t;
 
+/* Validate up to limit bytes. If the file extends past the limit, the
+ * caller supplies one lookahead byte. A split scalar stays entirely in
+ * the next range. Reject known invalid input and zero progress. */
+static size_t text_prefix(const unsigned char *p, size_t limit, uint64_t extent)
+{
+    size_t i = 0;
+    while (i < limit) {
+        size_t start = i;
+        unsigned c = p[i++], remaining;
+        if (!c) return 0;
+        if (c < 0x80) continue;
+        if (c < 0xc2 || c > 0xf4) return 0;
+        remaining = c < 0xe0 ? 1u : c < 0xf0 ? 2u : 3u;
+        if (i > extent || remaining > extent - i) return 0;
+        /* The first continuation rules out overlong forms, surrogates
+         * and values beyond U+10FFFF, even if it is the lookahead byte. */
+        if ((c == 0xe0 && p[i] < 0xa0) || (c == 0xed && p[i] > 0x9f) ||
+            (c == 0xf0 && p[i] < 0x90) || (c == 0xf4 && p[i] > 0x8f)) return 0;
+        while (remaining--) {
+            if (!mu_continuation(p[i])) return 0;
+            if (i == limit) return start;
+            ++i;
+        }
+    }
+    return i;
+}
+
+int mu_local_text(const unsigned char *p, size_t n)
+{
+    return text_prefix(p, n, n) == n;
+}
+
 static int read_range(reader_t *r, const mu_request_t *request, const mu_cancel_t *cancel, mu_tool_output_t *out)
 {
     range_t range;
     struct stat before, after;
     unsigned char content[MU_READ_RANGE_CAP + 1u];
-    size_t used = 0, length, encoded_size;
+    size_t used = 0, limit, length, encoded_size;
     int fd = -1, readable;
     const char *cleanup = "none";
     char size_field[64] = "";
@@ -247,9 +279,10 @@ static int read_range(reader_t *r, const mu_request_t *request, const mu_cancel_
     failure = (read_failure_t){"read_close", "file close failed"};
     if (close(fd) != 0) { fd = -1; cleanup = "file_close"; goto done; }
     fd = -1;
-    length = used > range.length ? range.length : used;
-    if (!mu_local_text(content, length)) {
-        failure = memchr(content, 0, length) ?
+    limit = used > range.length ? range.length : used;
+    length = text_prefix(content, limit, used > limit ? (uint64_t)after.st_size - range.offset : limit);
+    if (limit && !length) {
+        failure = memchr(content, 0, limit) ?
             (read_failure_t){"read_nul", "Range contains NUL. For binary data use an authorized format-aware reader or report the limitation."} :
             (read_failure_t){"read_utf8", "Range is not valid UTF-8. Check both byte boundaries and the file encoding."};
         goto done;
@@ -367,28 +400,6 @@ int mu_local_same_file(const struct stat *a, const struct stat *b)
 #endif
 }
 
-/* Validate complete UTF-8 without allocating a JSON-sized copy of the file. */
-int mu_local_text(const unsigned char *p, size_t n)
-{
-    size_t i = 0;
-    while (i < n) {
-        uint32_t c = p[i++], minimum;
-        unsigned int remaining;
-        if (c == 0) return 0;
-        if (c < 128) continue;
-        if (c >= 194 && c <= 223) { remaining = 1; minimum = 128; c &= 31; }
-        else if (c >= 224 && c <= 239) { remaining = 2; minimum = 2048; c &= 15; }
-        else if (c >= 240 && c <= 244) { remaining = 3; minimum = 65536; c &= 7; }
-        else return 0;
-        if (remaining > n - i) return 0;
-        while (remaining--) {
-            if ((p[i] & 192) != 128) return 0;
-            c = (c << 6) | (p[i++] & 63u);
-        }
-        if (c < minimum || c > 1114111 || (c >= 55296 && c <= 57343)) return 0;
-    }
-    return 1;
-}
 static mu_text_result_t snapshot(int inspected, const struct stat *before, const mu_cancel_t *cancel,
     char *buffer, const char **error)
 {
