@@ -43,10 +43,12 @@ def observed(body):
     source = None
     if view:
         state = next(s for s in view["states"] if s["key"] == KEY)
-        if " text=" in state["last"]:
+        # Later reads of precisely the same range may supersede this state.
+        if " text=" in state["last"] and "release=PENDING\nregion=" in state["last"]:
             source = state["last"].split(" text=", 1)[1]
     for event in raw:
-        if event["status"] != "ok":
+        # A successful historical lookup can return a plain error message.
+        if event["status"] != "ok" or not event["output"].startswith("{"):
             continue
         data = json.loads(event["output"])
         if (data.get("path") == TARGET and data.get("offset") == 0 and

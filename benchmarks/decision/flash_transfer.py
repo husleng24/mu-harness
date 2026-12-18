@@ -1,6 +1,5 @@
-"""One bounded Flash comparison. The fixture peer never receives the API key."""
+"""Credential-free replay of the synthetic Flash request and response protocol."""
 import argparse
-import http.client
 import json
 import os
 from pathlib import Path
@@ -12,13 +11,12 @@ sys.path[:0] = [str(HERE), str(HERE.parent / "live")]
 from agent import reply, unique
 from feedback import BUDGET, REF, SEEDS, digest, require
 from paired import compact
-from runner import LIMIT as BODY_CAP, billable_usage, post
+from runner import LIMIT as BODY_CAP, billable_usage
 from transfer import CHECKS, LIMIT, POLICIES, REGIONS, TASK, block, observed, scripted
 from workspace import evidence
 
 MAX_REQUESTS = 96
 MODEL = "deepseek-flash"
-REF_NAME = "refs/heads/bench/p0-flash-transfer-01"
 TOOLS = {"read_evidence", "read_file", "write_file", "edit_file"}
 
 
@@ -63,9 +61,8 @@ def decode(raw, event):
 
 
 class Meter:
-    """Charge before a single non-redirecting POST. A transport failure halts the study."""
-    def __init__(self, send, log):
-        self.send = send
+    """Exercise the original attempt and usage ledger with synthetic responses only."""
+    def __init__(self, log):
         self.log = log
         self.used = 0
 
@@ -80,12 +77,10 @@ class Meter:
         print(compact(dict(attempt=self.used)), file=self.log, flush=True)
         start = time.monotonic()
         try:
-            status, raw = self.send(packet)
+            status, raw = fake(packet)
             event.update(status=status, seconds=round(time.monotonic() - start, 3))
             require(status == 200, f"Provider HTTP status {status}")
             return decode(raw, event)
-        except (OSError, http.client.HTTPException):
-            raise RuntimeError("Provider transport failed, no retry") from None
         finally:
             print(compact(event), file=self.log, flush=True)
 
@@ -114,36 +109,20 @@ def fake(packet):
 def main(args):
     require(len(REGIONS) * len(CHECKS) * len(POLICIES) * len(SEEDS) * BUDGET <= MAX_REQUESTS,
             "Expanded design exceeds authorization")
-    key = os.environ.pop("BENCH_MODEL_API_KEY", "").strip()
-    if args.live:
-        require(key and os.environ.get("GITHUB_REF") == REF_NAME and
-                os.environ.get("GITHUB_EVENT_NAME") == "push" and os.environ.get("GITHUB_RUN_ATTEMPT") == "1" and
-                os.environ.get("GITHUB_REPOSITORY") == "husleng24/mu-harness" and
-                os.environ.get("GITHUB_ACTOR") == "husleng24" and
-                os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted", "Unauthorized metered run")
-
-        def send(packet):
-            return post(key, packet, "codex")
-    else:
-        require(not key, "Preflight must be credential-free")
-        fake.turn = 100
-        send = fake
-    suffix = "flash" if args.live else "fixture"
-    with (args.out / f"usage-{suffix}.jsonl").open("x") as log, (args.out / f"trials-{suffix}.jsonl").open("x") as rows:
-        meter = Meter(send, log)
+    require(not os.environ.get("BENCH_MODEL_API_KEY"), "Preflight must be credential-free")
+    fake.turn = 100
+    with (args.out / "usage-fixture.jsonl").open("x") as log, (args.out / "trials-fixture.jsonl").open("x") as rows:
+        meter = Meter(log)
         for seed in SEEDS:
-            block(args.peer, MODEL if args.live else "native-fixture", seed, True, meter, rows)
-        if not args.live:
-            require(meter.used == 48, "Expected scripted completion with and without retrieval")
-    if not args.live:
-        trials = [json.loads(line) for line in (args.out / "trials-fixture.jsonl").read_text().splitlines()]
-        require(len(trials) == 24 and all(t["delivered"] for t in trials), "Native fixture did not deliver")
-    print(f"{suffix} requests={meter.used}/{MAX_REQUESTS}, output_cap={LIMIT}")
+            block(args.peer, "native-fixture", seed, True, meter, rows)
+        require(meter.used == 48, "Expected scripted completion with and without retrieval")
+    trials = [json.loads(line) for line in (args.out / "trials-fixture.jsonl").read_text().splitlines()]
+    require(len(trials) == 24 and all(t["delivered"] for t in trials), "Native fixture did not deliver")
+    print(f"fixture requests={meter.used}/{MAX_REQUESTS}, output_cap={LIMIT}")
 
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser()
     cli.add_argument("--peer", type=Path, required=True)
     cli.add_argument("--out", type=Path, required=True)
-    cli.add_argument("--live", action="store_true")
     main(cli.parse_args())
