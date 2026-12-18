@@ -143,6 +143,16 @@ class LongTrial(unittest.TestCase):
         self.assertIsNone(meter.request(self.packet))
         self.assertEqual((meter.stop, self.send.call_count), ('invalid_metering', 51))
 
+    def test_rereads_use_only_published_successes_and_visible_groups(self):
+        events = [dict(projected=t == 4) for t in range(1, 7)]
+        actions = [(1, 'read_file', 1, 'ok'), (1, 'read_file', 1, 'ok'),
+                   (1, 'read_file', 2, 'read_offset'), (2, 'read_file', 2, 'ok'),
+                   (3, 'write_file', 3, 'denied'), (4, 'read_file', 1, 'ok'),
+                   (4, 'run_process', 4, 'exit_nonzero'), (4, 'read_file', 2, 'ok'),
+                   (5, 'edit_file', 5, 'replaced'), (6, 'read_file', 1, 'ok')]
+        self.assertEqual(report.reread_metrics(events, actions),
+                         dict(read_ok=6, rereads=3, rereads_in_window=2, rereads_without_write_or_process=1))
+
     def test_historical_reads_cannot_reapply_old_effects(self):
         row = dict.fromkeys((*runner.TOOL_COUNTS, *runner.DIAGNOSTICS), 0)
         events = [dict(tools=[tool], call_groups=[n], repeated=0, projected=n == 4)

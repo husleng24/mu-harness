@@ -72,7 +72,8 @@ def inventory(task, client, record):
                   last_argument_issue=None, last_argument_index=None, last_argument_tool=None,
                   steps=None, proposed=None, executed=None, observations=None, tool_errors=None,
                   invalid=None, denied=None, truncated=None,
-                  repeated=None, projections=None, lookups=None,
+                  repeated=None, projections=None, lookups=None, read_ok=None, rereads=None,
+                  rereads_in_window=None, rereads_without_write_or_process=None,
                   replacements=None, first_replacement=None, last_replacement=None, returned_after=None, rerun_ok=None)
     # This is a bridge observation about the last HTTP response. The worker
     # alone determines if a batch was accepted and how many actions ran.
@@ -114,7 +115,8 @@ def inventory(task, client, record):
             result[field] = row[field]
         result.update(repeated=sum(e['repeated'] for e in events), projections=sum(e['projected'] for e in events),
                       lookups=sum(e['tools'].count('read_evidence') for e in events))
-        for field in ('replacements', 'first_replacement', 'last_replacement', 'returned_after', 'rerun_ok'):
+        for field in ('read_ok', 'rereads', 'rereads_in_window', 'rereads_without_write_or_process',
+                      'replacements', 'first_replacement', 'last_replacement', 'returned_after', 'rerun_ok'):
             result[field] = activity[field]
     elif row['valid'] and row['stop'] != 'cost_budget':
         raise ValueError('missing worker outcomes')

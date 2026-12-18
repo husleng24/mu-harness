@@ -366,6 +366,32 @@ def proposal_shapes(event, tool, allowed):
     return iter(shapes)
 
 
+def reread_metrics(events, actions):
+    """Count exact successful read proposals seen again in a later batch."""
+    previous = {}
+    first = 1
+    possible_writes = reads = repeated = visible = uninterrupted = 0
+    for turn, name, group, result in actions:
+        # Both long profiles retain two full groups at a rebuild and
+        # accumulate native observations until the next rebuild.
+        if events[turn - 1]['projected']:
+            first = turn - 2
+        if name in ('run_process', 'write_file', 'edit_file') and result not in ('invalid', 'denied'):
+            possible_writes += 1
+        if name != 'read_file' or result != 'ok':
+            continue
+        reads += 1
+        if group in previous:
+            last, before = previous[group]
+            if last < turn:
+                repeated += 1
+                visible += last >= first
+                uninterrupted += before == possible_writes
+        previous[group] = turn, possible_writes
+    return dict(read_ok=reads, rereads=repeated, rereads_in_window=visible,
+                rereads_without_write_or_process=uninterrupted)
+
+
 def activity_metrics(row):
     """Pair the published prefix with the worker-independent proposal order."""
     results = row.get('outcomes')
@@ -428,6 +454,7 @@ def activity_metrics(row):
     reruns = [r for i, g, r in commands if i > last and g in before]
     return dict(**(write_metrics(writes) if track_writes else {}),
                 **(read_metrics(read_calls) if track_reads else {}),
+                **(reread_metrics(row['events'], actions) if row['client'] in LONG else {}),
                 read_failures=len(reads) - reads.count('ok'),
                 **{tag: reads.count(tag) for tag in READ_ERRORS},
                 read_again=len({t for t, name, _ in executed if t - 1 in failures and name == 'read_file'}),
