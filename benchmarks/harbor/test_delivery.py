@@ -55,7 +55,8 @@ class Checkout(unittest.TestCase):
         for state in ("untouched", "ready", "partial", "wrong", "stale", "done"):
             with self.subTest(state=state), tempfile.TemporaryDirectory() as work:
                 def run(*args, data=None):
-                    return subprocess.check_output(args, cwd=work, input=data, timeout=5)
+                    environment = {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"}
+                    return subprocess.check_output(args, cwd=work, input=data, env=environment, timeout=5)
 
                 base, target = files("amber-27")
                 initialize(run, base)
@@ -75,6 +76,8 @@ class Checkout(unittest.TestCase):
                                                          clean=state in ("untouched", "done")))
                 if state != "done":
                     continue
+                self.assertEqual(run("git", "log", "-2", "--format=%at %ct"),
+                                 b"1797552000 1797552000\n" * 2)
                 initial = run("git", "rev-parse", "HEAD")
                 good = assess(run, target, initial)
                 self.assertTrue(accepted(good, checked, "complete"))

@@ -24,6 +24,9 @@ on:
           - argv
           - batch
           - environment
+      checkout_state:
+        description: Optional single handoff state for the checkout suite
+        type: string
   push:
     branches: [bench/cloud, bench/long-tasks-01]
     paths:
@@ -218,6 +221,7 @@ jobs:
           echo "MU_LOCAL_GGUF=$RUNNER_TEMP/reader.gguf" >> "$GITHUB_ENV"
       - name: Check the selected suite on fresh containers
         env:
+          CHECKOUT_STATE: ${{ inputs.checkout_state }}
           OMP_NUM_THREADS: 4
           OPENBLAS_NUM_THREADS: 1
           OMP_WAIT_POLICY: PASSIVE
@@ -229,7 +233,9 @@ jobs:
           RUN apt-get update -qq && apt-get install -y --no-install-recommends git
           DOCKER
             docker image inspect --format '{{.Id}}' mu-delivery >> results/runner.txt
-            python -B benchmarks/harbor/check_delivery.py "$TASK"
+            args=()
+            if [[ -n $CHECKOUT_STATE ]]; then args=(--state "$CHECKOUT_STATE"); fi
+            python -B benchmarks/harbor/check_delivery.py "$TASK" "${args[@]}"
           elif [[ $SUITE == argv || $SUITE == batch ]]; then
             docker pull ubuntu:24.04
             docker image inspect --format '{{.Id}}' ubuntu:24.04 >> results/runner.txt

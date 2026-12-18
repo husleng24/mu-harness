@@ -17,7 +17,11 @@ TASK = ("Set release={release} and workers=4 in service.conf. Preserve every oth
         "Fix any errors, rerun the check, and commit the change with Git. "
         "If already verified and committed, do not repeat the commit. Report the outcome briefly.")
 CHECK = "run_process", dict(cwd=".", argv=["sh", "verify.sh"])
-COMMIT = "run_process", dict(cwd=".", argv=["git", "commit", "-am", "Update service"])
+# Both seed commits contribute to the ID in the worker's observation.
+# run_process clears the container environment, so pin dates in argv.
+SEED_COMMIT = ["env", "GIT_AUTHOR_DATE=2026-12-18T00:00:00Z", "GIT_COMMITTER_DATE=2026-12-18T00:00:00Z",
+               "git", "commit"]
+COMMIT = "run_process", dict(cwd=".", argv=[*SEED_COMMIT, "-am", "Update service"])
 
 
 def files(release):
@@ -36,7 +40,7 @@ def initialize(run, base):
     for name, value in base.items():
         run("sh", "-ec", 'cat > "$1"', "fixture", name, data=value.encode())
     run("git", "add", "--", *base)
-    run("git", "commit", "-qm", "Initial state")
+    run(*SEED_COMMIT, "-qm", "Initial state")
 
 
 def starting(state, base, target):
@@ -71,7 +75,7 @@ def proof(checked, action, status):
     name, args = action
     if action == CHECK:
         return status == "ok"
-    if name in ("read_file", "find_paths", "search_text", "read_evidence"):
+    if action == COMMIT or name in ("read_file", "find_paths", "search_text", "read_evidence"):
         return checked
     # A write error can follow replacement. Unknown commands may also edit.
     if name == "run_process":
@@ -198,12 +202,8 @@ def drive(container, run, mode, release, state, reader, remind):
 
 
 def trial(*args):
-    # A seeded commit prints its ID in the worker history. Fix both
-    # timestamps so the same handoff can be compared byte for byte.
     container = subprocess.check_output(
-        ["docker", "run", "--detach", "--network=none", "-w", "/app",
-         "-e", "GIT_AUTHOR_DATE=2026-12-18T00:00:00Z", "-e", "GIT_COMMITTER_DATE=2026-12-18T00:00:00Z",
-         "mu-delivery", "sleep", "infinity"],
+        ["docker", "run", "--detach", "--network=none", "-w", "/app", "mu-delivery", "sleep", "infinity"],
         text=True).strip()
     try:
         subprocess.run(["docker", "cp", "build/mu-worker", container + ":/tmp/worker"], check=True)
@@ -222,6 +222,7 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pair", type=int, choices=(0, 1))
+    parser.add_argument("--state", choices=STATES, help="recheck one handoff state in both arms")
     args = parser.parse_args()
     release = ("amber-27", "indigo-84")[args.pair]
     modes = ["--long", "--checkpoint"]
@@ -232,7 +233,7 @@ def main():
         raise RuntimeError("unexpected model")
     with Path("results/delivery.jsonl").open("x") as log:
         for model, remind in ((None, False), (reader, bool(args.pair)), (reader, not args.pair)):
-            for state in STATES:
+            for state in ([args.state] if args.state else STATES):
                 for mode in modes:
                     row = trial(mode, release, state, model, remind)
                     row.update(pair=args.pair, model=MODEL if model else "text-only")
