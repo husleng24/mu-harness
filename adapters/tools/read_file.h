@@ -18,7 +18,9 @@
  * can silently round an offset. Workspace and relative paths are at most 1023
  * bytes. Reject dot components, symlinks, hardlinks, nonregular files, NUL/binary
  * or invalid UTF-8 ranges. The result reports path, offset, bytes, more and
- * content; one extra byte may be read to determine more, but is not returned.
+ * content. Only when more is true it also reports next_offset, the first
+ * unread byte (offset + bytes). One extra byte may be read to determine
+ * more but is not returned. Another read requires independent authorization.
  * An executed read failure returns ERROR and a JSON object. Inspect code,
  * not the diagnostic text in error. Only read_offset includes size_bytes
  * (observed file size, after opening for read). read_nul identifies a NUL

@@ -91,7 +91,7 @@ mu run --provider "$MU_PROVIDER" --model "$MU_MODEL" \
 {"path":"src/main.c","offset":0,"length":4096}
 ```
 
-偏移与长度按字节计。成功结果提供 `path/offset/bytes/more/content`，不会隐式扩大 UTF-8 范围。恰好从文件末尾读取得到空内容和 `more=false`。
+偏移与长度按字节计。成功结果提供 `path/offset/bytes/more/content`。仅当 `more=true` 时附上 `next_offset`，即第一处未读字节。继续时将其作为下一次 `offset`，无需按字符数计算。不会隐式扩大 UTF-8 范围。恰好从文件末尾读取得到空内容和 `more=false`。下一次读取独立执行，文件变化后应重新定位。
 
 执行失败时，观察状态为 ERROR。输出为 JSON，`code` 标识原因，`error` 是供调用者阅读的说明，`cleanup_error` 保留独立的 `none`、`file_close` 或 `directory_close`。失败不返回路径、内容或部分结果。旧版普通错误为纯文本，关闭故障对象没有 `code`，读取旧记录时应保留原文并将分类视为未知。Host 在执行前拒绝授权或判定参数无效时仍返回原有观察。
 

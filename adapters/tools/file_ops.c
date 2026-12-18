@@ -262,8 +262,9 @@ static int read_range(reader_t *r, const mu_request_t *request, const mu_cancel_
     if (!yyjson_mut_obj_add_str(doc, root, "path", range.path) ||
         !yyjson_mut_obj_add_uint(doc, root, "offset", range.offset) ||
         !yyjson_mut_obj_add_uint(doc, root, "bytes", length) ||
-        !yyjson_mut_obj_add_bool(doc, root, "more", used > range.length) ||
-        !yyjson_mut_obj_add_strn(doc, root, "content", (const char *)content, length)) goto done;
+        !yyjson_mut_obj_add_bool(doc, root, "more", used > length) ||
+        !yyjson_mut_obj_add_strn(doc, root, "content", (const char *)content, length) ||
+        (used > length && !yyjson_mut_obj_add_uint(doc, root, "next_offset", range.offset + length))) goto done;
     encoded = yyjson_mut_write_opts(doc, 0, &allocator, &encoded_size, NULL);
     if (!encoded || encoded_size > sizeof(r->output)) goto done;
     memcpy(r->output, encoded, encoded_size);

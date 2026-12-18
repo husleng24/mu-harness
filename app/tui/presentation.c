@@ -277,6 +277,8 @@ static int summary(display_t *d, yyjson_val *root)
     size_t count = yyjson_obj_size(root);
     yyjson_val *content = yyjson_obj_get(root, "content"), *change = yyjson_obj_get(root, "change");
     yyjson_val *matches = yyjson_obj_get(root, "matches"), *gap = yyjson_obj_get(root, "first_gap");
+    yyjson_val *next = yyjson_obj_get(root, "next_offset"), *more = yyjson_obj_get(root, "more");
+    yyjson_val *offset = yyjson_obj_get(root, "offset"), *bytes = yyjson_obj_get(root, "bytes");
     if (count == 10 && known_matches(matches) && yyjson_is_bool(yyjson_obj_get(root, "complete")) &&
         yyjson_is_uint(yyjson_obj_get(root, "scanned")) && yyjson_is_uint(yyjson_obj_get(root, "skipped")) &&
         yyjson_is_uint(yyjson_obj_get(root, "excluded")) && yyjson_is_bool(yyjson_obj_get(root, "entry_limit")) &&
@@ -296,12 +298,14 @@ static int summary(display_t *d, yyjson_val *root)
         return literal(d, yyjson_arr_size(matches) ? "\n  Matches folded   /tools full\n" : "\n");
     }
     if (count == 13) return process_summary(d, root);
-    if (count == 5 && yyjson_is_str(yyjson_obj_get(root, "path")) && yyjson_is_str(content) &&
-        yyjson_is_uint(yyjson_obj_get(root, "bytes")) && yyjson_is_uint(yyjson_obj_get(root, "offset")) &&
-        yyjson_is_bool(yyjson_obj_get(root, "more"))) {
-        return json_value(d, yyjson_obj_get(root, "path")) && literal(d, "   ") && json_value(d, yyjson_obj_get(root, "bytes")) &&
-            literal(d, " bytes at ") && json_value(d, yyjson_obj_get(root, "offset")) &&
-            literal(d, yyjson_is_true(yyjson_obj_get(root, "more")) ? "   more available\n" : "   end of file\n") && preview(d, content);
+    if (count == (next ? 6u : 5u) && yyjson_is_str(yyjson_obj_get(root, "path")) && yyjson_is_str(content) &&
+        yyjson_is_uint(bytes) && yyjson_is_uint(offset) && yyjson_is_bool(more) &&
+        (!next || (yyjson_is_true(more) && yyjson_is_uint(next) && yyjson_get_uint(next) > yyjson_get_uint(offset) &&
+                   yyjson_get_uint(next) - yyjson_get_uint(offset) == yyjson_get_uint(bytes)))) {
+        return json_value(d, yyjson_obj_get(root, "path")) && literal(d, "   ") && json_value(d, bytes) &&
+            literal(d, " bytes at ") && json_value(d, offset) &&
+            literal(d, yyjson_is_true(more) ? "   more available" : "   end of file") &&
+            (!next || (literal(d, " at ") && json_value(d, next))) && literal(d, "\n") && preview(d, content);
     }
     if (count == 6 && known_change(change) &&
         yyjson_is_true(yyjson_obj_get(root, "applied")) && yyjson_is_true(yyjson_obj_get(root, "durability_confirmed")) &&

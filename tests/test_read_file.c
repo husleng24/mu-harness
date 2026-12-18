@@ -41,6 +41,7 @@ static void read_failure(mu_tool_output_t out, const char *code, const char *hin
     CHECK(mu_json_object(root) && yyjson_equals_str(yyjson_obj_get(root, "code"), code));
     CHECK(yyjson_equals_str(yyjson_obj_get(root, "cleanup_error"), "none"));
     CHECK(!yyjson_obj_get(root, "content") && !yyjson_obj_get(root, "path"));
+    CHECK(!yyjson_obj_get(root, "next_offset"));
     message = mu_json_string(yyjson_obj_get(root, "error"));
     CHECK(message && strstr(message, hint));
     if (!strcmp(code, "read_offset")) CHECK(yyjson_get_uint(yyjson_obj_get(root, "size_bytes")) == 6);
@@ -88,12 +89,14 @@ int main(void)
     value = yyjson_doc_get_root(json.doc);
     CHECK(yyjson_equals_str(yyjson_obj_get(value, "content"), "bcd"));
     CHECK(yyjson_get_uint(yyjson_obj_get(value, "offset")) == 1 && yyjson_is_true(yyjson_obj_get(value, "more")));
+    CHECK(yyjson_get_uint(yyjson_obj_get(value, "next_offset")) == 4);
     mu_json_close(&json);
     out = execute(&tool, state, "{\"path\":\"f\",\"offset\":6,\"length\":3}", 0);
     CHECK(out.status == MU_ACTION_OK);
     CHECK(mu_json_read(&json, out.output.data, out.output.size, MU_READ_OUTPUT_CAP));
     CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_doc_get_root(json.doc), "content"), ""));
     CHECK(yyjson_is_false(yyjson_obj_get(yyjson_doc_get_root(json.doc), "more")));
+    CHECK(!yyjson_obj_get(yyjson_doc_get_root(json.doc), "next_offset"));
     mu_json_close(&json);
     read_failure(execute(&tool, state, "{\"path\":\"f\",\"offset\":7,\"length\":3}", 0),
                  "read_offset", "offset");
@@ -132,6 +135,18 @@ int main(void)
     read_failure(execute(&tool, state, "{\"path\":\"f\",\"offset\":1,\"length\":1}", 0),
                  "read_utf8", "UTF-8");
     CHECK(execute(&tool, state, "{\"path\":\"f\",\"offset\":0,\"length\":2}", 0).status == MU_ACTION_OK);
+    save(file, "中文!", 7);
+    out = execute(&tool, state, "{\"path\":\"f\",\"offset\":0,\"length\":6}", 0);
+    CHECK(out.status == MU_ACTION_OK && mu_json_read(&json, out.output.data, out.output.size, MU_READ_OUTPUT_CAP));
+    value = yyjson_doc_get_root(json.doc);
+    CHECK(yyjson_equals_str(yyjson_obj_get(value, "content"), "中文"));
+    CHECK(yyjson_get_uint(yyjson_obj_get(value, "next_offset")) == 6);
+    mu_json_close(&json);
+    out = execute(&tool, state, "{\"path\":\"f\",\"offset\":6,\"length\":1}", 0);
+    CHECK(out.status == MU_ACTION_OK && mu_json_read(&json, out.output.data, out.output.size, MU_READ_OUTPUT_CAP));
+    value = yyjson_doc_get_root(json.doc);
+    CHECK(yyjson_equals_str(yyjson_obj_get(value, "content"), "!") && !yyjson_obj_get(value, "next_offset"));
+    mu_json_close(&json);
     CHECK(snprintf(nested, sizeof(nested), "%s/sub", root) > 0 && mkdir(nested, 0700) == 0);
     CHECK(snprintf(other, sizeof(other), "%s/sub/quote", root) > 0);
     save(other, "\"\\\n", 3);

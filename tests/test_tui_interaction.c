@@ -190,6 +190,14 @@ static void presentation(void)
     used = 0; CHECK(!mu_tui_tool_present(NULL, 0, &used, &r, MU_TUI_TOOLS_FULL, MU_TUI_COMMITTED));
     present(out, 8192, &r, MU_TUI_TOOLS_RAW);
     CHECK(wcsstr(out, L"LAST_FACT\\n\\u001b") && !wcsstr(out, L"display folded"));
+    r.data.observation.output = bytes("{\"path\":\"file\",\"offset\":5,\"bytes\":3,\"more\":true,"
+        "\"content\":\"abc\",\"next_offset\":8}");
+    present(out, 8192, &r, MU_TUI_TOOLS_COMPACT);
+    CHECK(wcsstr(out, L"3 bytes at 5   more available at 8\n") && wcsstr(out, L"abc"));
+    r.data.observation.output = bytes("{\"path\":\"file\",\"offset\":5,\"bytes\":3,\"more\":true,"
+        "\"content\":\"abc\",\"next_offset\":7}");
+    present(out, 8192, &r, MU_TUI_TOOLS_COMPACT);
+    CHECK(wcsstr(out, L"\"next_offset\":7") && !wcsstr(out, L"more available"));
     r.data.observation.output = bytes(process);
     present(out, 8192, &r, MU_TUI_TOOLS_COMPACT);
     CHECK(wcsstr(out, L"ERROR   ") == out && wcsstr(out, L"\"exit_code\":0") && wcsstr(out, L"\"signal\":null"));

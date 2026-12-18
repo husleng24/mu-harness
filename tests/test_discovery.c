@@ -355,8 +355,10 @@ static void text_search(void)
         CHECK(yyjson_get_uint(yyjson_obj_get(r, "bytes")) == length);
         CHECK(!memcmp(mu_json_string(yyjson_obj_get(r, "content")), data + offset, length));
         if (!i) {
+            uint64_t next = yyjson_get_uint(yyjson_obj_get(r, "next_offset"));
             CHECK(yyjson_is_true(yyjson_obj_get(r, "more")));
-            CHECK(snprintf(range, sizeof(range), "{\"path\":\"wide\",\"offset\":%zu,\"length\":3}", offset + length) > 0);
+            CHECK(next == offset + length);
+            CHECK(snprintf(range, sizeof(range), "{\"path\":\"wide\",\"offset\":%zu,\"length\":3}", (size_t)next) > 0);
             r = invoke("read_file", range, NULL, MU_ACTION_OK);
             CHECK(yyjson_equals_str(yyjson_obj_get(r, "content"), "丁"));
         }
