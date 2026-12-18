@@ -35,6 +35,9 @@ typedef struct {
  * legacy function_call or media output.
  * Unknown message fields, malformed/truncated output and capacity exhaustion
  * produce FAILURE, never partial actions. Native IDs must be task-unique.
+ * A valid single assistant envelope with a recognized finish reason can
+ * report checked token usage even on FAILURE (including length stops).
+ * Missing or inconsistent counts leave usage unknown.
  * This protocol is not a claim that arbitrary OpenAI-compatible services work.
  * @param[in,out] configuration Non-NULL immutable config, validated by open.
  * @return Descriptor borrowing configuration. prepare owns output until

@@ -838,29 +838,67 @@ static void common_contract(int protocol, const char *workspace, const char *pat
 #endif
 }
 #ifdef MU_WITH_CHAT
+static void chat_failure_usage(const char *workspace, run_t *r)
+{
+    const struct { const char *id, *reason, *code; int total, known; } cases[] = {
+        {"r", "length", "length", 150, 1},
+        {"r", "length", "length", 149, 0},
+        {"", "length", "protocol", 150, 0},
+        {"r", "unknown", "protocol", 150, 0}
+    };
+    size_t i;
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        fixture_t f = fixture(2);
+        char wire[512];
+        mu_token_usage_t usage;
+        int n = snprintf(wire, sizeof(wire), "{\"id\":\"%s\",\"choices\":[{\"index\":0,\"finish_reason\":\"%s\","
+            "\"message\":{\"role\":\"assistant\",\"content\":\"private\"}}],"
+            "\"usage\":{\"prompt_tokens\":120,\"completion_tokens\":30,\"total_tokens\":%d}}",
+            cases[i].id, cases[i].reason, cases[i].total);
+        CHECK(n > 0 && (size_t)n < sizeof(wire));
+        f.wire = wire;
+        run(&f, workspace, 1, 8, sizeof(r->bytes), r);
+        CHECK(f.posts == 1 && r->result.finish == MU_MODEL_FAILURE && r->result.context.count == 2);
+        CHECK(strcmp(mu_chat_failure_code(r->records[1].data.decision.text), cases[i].code) == 0);
+        usage = r->records[1].data.decision.usage;
+        if (cases[i].known) CHECK(usage.known && usage.input == 120 && usage.output == 30);
+        else CHECK(!usage.known && !usage.input && !usage.output);
+    }
+}
 static void chat_batch_contract(const char *workspace, run_t *r)
 {
-    const char prefix[] = "{\"id\":\"r\",\"choices\":[{\"index\":0,\"finish_reason\":\"tool_calls\","
+    const char prefix[] = "{\"id\":\"r\",\"usage\":{\"prompt_tokens\":120,\"completion_tokens\":30,\"total_tokens\":150},"
+        "\"choices\":[{\"index\":0,\"finish_reason\":\"tool_calls\","
         "\"message\":{\"role\":\"assistant\",\"reasoning_content\":\"private\",\"tool_calls\":[" CHAT_CALL ",";
-    const char *second[] = {
-        CHAT_CALL,
-        "{\"id\":\"other\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"[]\"}}",
-        "{\"id\":\"other\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{}\"}}"
+    const struct { const char *second, *failure; } cases[] = {
+        {CHAT_CALL, "duplicate_id"},
+        {"{\"id\":\"other\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"[]\"}}", "arguments"},
+        /* Missing a comma inside the argument string, after an otherwise valid call. */
+        {"{\"id\":\"other\",\"type\":\"function\",\"function\":{\"name\":\"run_process\","
+         "\"arguments\":\"{\\\"argv\\\":[\\\"echo\\\" \\\"private\\\"],\\\"cwd\\\":\\\".\\\"}\"}}", "arguments"},
+        {"{\"id\":\"other\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{}\"}}", NULL}
     };
-    const char *codes[] = {"duplicate_id", "arguments"};
     size_t i;
-    for (i = 0; i < 3; ++i) {
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
         fixture_t f = fixture(2);
         char wire[1024];
-        int n = snprintf(wire, sizeof(wire), "%s%s]}}]}", prefix, second[i]);
+        mu_token_usage_t usage;
+        int n = snprintf(wire, sizeof(wire), "%s%s]}}]}", prefix, cases[i].second);
         CHECK(n > 0 && (size_t)n < sizeof(wire));
         f.wire = wire;
         run(&f, workspace, 3, 8, sizeof(r->bytes), r);
         CHECK(f.posts == 1 && r->result.has_finish);
-        if (i < 2) {
+        usage = r->records[1].data.decision.usage;
+        CHECK(usage.known && usage.input == 120 && usage.output == 30);
+        if (cases[i].failure) {
             CHECK(r->result.finish == MU_MODEL_FAILURE && !f.authorizations && r->result.context.count == 2);
             CHECK(r->records[1].data.decision.kind == MU_DECISION_FAILURE);
-            CHECK(strcmp(mu_chat_failure_code(r->records[1].data.decision.text), codes[i]) == 0);
+            CHECK(strcmp(mu_chat_failure_code(r->records[1].data.decision.text), cases[i].failure) == 0);
+            if (!strcmp(cases[i].failure, "arguments")) {
+                const char message[] = "Invalid tool JSON object. Entire batch rejected";
+                mu_bytes_t text = r->records[1].data.decision.text;
+                CHECK(text.size == sizeof(message) - 1 && !memcmp(text.data, message, text.size));
+            }
         } else {
             CHECK(r->result.finish == MU_BUDGET_EXHAUSTED && f.authorizations == 1 && r->result.context.count == 6);
             CHECK(r->records[4].data.observation.action_id == 1 && r->records[4].data.observation.status == MU_ACTION_OK);
@@ -1045,7 +1083,8 @@ int main(void)
     common_contract(1, workspace, path, r); lifecycle_contract(1, workspace); anthropic_protocol(workspace, r);
 #endif
 #ifdef MU_WITH_CHAT
-    common_contract(2, workspace, path, r); lifecycle_contract(2, workspace); chat_batch_contract(workspace, r);
+    common_contract(2, workspace, path, r); lifecycle_contract(2, workspace);
+    chat_batch_contract(workspace, r); chat_failure_usage(workspace, r);
 #endif
 #ifdef MU_WITH_GEMINI
     common_contract(3, workspace, path, r); lifecycle_contract(3, workspace);

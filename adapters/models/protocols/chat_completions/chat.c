@@ -28,7 +28,7 @@ static const struct { const char *code, *message; } errors[] = {
     [CHAT_FIELD] = {"unsupported_field", "Chat message contains an unsupported field"},
     [CHAT_DUPLICATE] = {"duplicate_id", "Chat tool call ID was reused"},
     [CHAT_ACTIONS] = {"action_limit", "Chat tool batch exceeds the action limit"},
-    [CHAT_ARGUMENTS] = {"arguments", "Chat tool arguments require a valid JSON object"},
+    [CHAT_ARGUMENTS] = {"arguments", "Invalid tool JSON object. Entire batch rejected"},
     [CHAT_OUTPUT] = {"output_capacity", "Chat decision exceeds byte capacity"},
     [CHAT_HISTORY] = {"history", "Chat native history could not be serialized within bounds"}
 };
@@ -124,18 +124,24 @@ static chat_error_t parse_output(chat_t *s, mu_json_writer_t *w, yyjson_mut_val 
 {
     mu_model_buffer_t buffer = {s->output, sizeof(s->output), 0};
     yyjson_val *choices = yyjson_obj_get(root, "choices"), *choice, *m, *calls, *call, *key, *value;
+    yyjson_val *usage;
     const char *visible, *refusal;
     size_t i, n, text_size;
-    int nonblank = 0, refused;
+    int nonblank = 0, refused, length;
     if (!mu_json_object(root) || yyjson_obj_get(root, "error") != NULL || !identifier(string(root, "id")) ||
         (yyjson_obj_get(root, "object") != NULL && !equal(root, "object", "chat.completion")) ||
         !yyjson_is_arr(choices) || yyjson_arr_size(choices) != 1) return CHAT_PROTOCOL;
     choice = yyjson_arr_get(choices, 0); m = yyjson_obj_get(choice, "message");
     if (!mu_json_object(choice) || !yyjson_is_uint(yyjson_obj_get(choice, "index")) ||
         yyjson_get_uint(yyjson_obj_get(choice, "index")) != 0 || !mu_json_object(m) || !equal(m, "role", "assistant")) return CHAT_PROTOCOL;
-    if (equal(choice, "finish_reason", "length")) return CHAT_LENGTH;
+    length = equal(choice, "finish_reason", "length");
     refused = equal(choice, "finish_reason", "content_filter") || equal(choice, "finish_reason", "sensitive");
-    if (!refused && !equal(choice, "finish_reason", "stop") && !equal(choice, "finish_reason", "tool_calls")) return CHAT_PROTOCOL;
+    if (!length && !refused && !equal(choice, "finish_reason", "stop") && !equal(choice, "finish_reason", "tool_calls")) return CHAT_PROTOCOL;
+    /* A recognized response can report usage even when its assistant
+     * payload is truncated or a later check rejects the whole batch. */
+    usage = yyjson_obj_get(root, "usage");
+    out->usage = mu_usage_checked(mu_usage_pair(usage, "prompt_tokens", "completion_tokens"), yyjson_obj_get(usage, "total_tokens"));
+    if (length) return CHAT_LENGTH;
     /* Whitelist message payload fields, not unrelated envelope telemetry. This
      * rejects unknown execution/media payloads instead of silently dropping them.
      */
@@ -204,7 +210,6 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
                    const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
 {
     chat_t *s = state;
-    yyjson_val *usage;
     mu_json_writer_t w = {0}; mu_json_t response = {0}; yyjson_mut_val *messages = NULL;
     const char *body;
     int capacity = 0;
@@ -238,8 +243,6 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
     if (!mu_json_write(&w, messages, s->history[1u - s->projection.current], sizeof(s->history[0]))) goto done;
     error = CHAT_INPUT;
     if (!mu_projection_stage(&s->projection, input, out)) goto done;
-    usage = yyjson_obj_get(yyjson_doc_get_root(response.doc), "usage");
-    out->usage = mu_usage_checked(mu_usage_pair(usage, "prompt_tokens", "completion_tokens"), yyjson_obj_get(usage, "total_tokens"));
     error = CHAT_OK;
 done:
     mu_json_close(&response);

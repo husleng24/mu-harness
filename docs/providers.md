@@ -49,6 +49,8 @@ Codex 的 `ultra` 和 `persistent` 涉及客户端策略，不作为普通请求
 
 **用量口径。** Codex 取完整响应 `usage.input_tokens`／`output_tokens`，Chat Completions 取 `usage.prompt_tokens`／`completion_tokens`，不重复加缓存或推理明细。Anthropic 的 `input_tokens` 另加 `cache_creation_input_tokens` 和 `cache_read_input_tokens`，输出为 `output_tokens`。Gemini 的 `usageMetadata` 输入为 `promptTokenCount`（已含缓存）加 `toolUsePromptTokenCount`，输出为 `candidatesTokenCount` 加 `thoughtsTokenCount`。两项主计数必须齐全；可选总数若存在，必须与合计相符。缺失、重复计数字段、矛盾或溢出时用量未知，不改变已解析的决策。
 
+Chat Completions 在确认响应标识、唯一选择、助手角色和受支持的停止原因后读取用量。即使因输出达到上限、调用 ID 重复或参数 JSON 错误而拒绝决策，已提交的失败记录也保留通过核对的用量。整批调用均不执行，不重试。响应外层无法确认时，用量未知。计量不参与授权或完成判定。
+
 工作台只按提供方和精确型号查本地参考窗口。Codex 用上述目录的 `context_window`，不用可选的 `max_context_window`；Anthropic、Kimi 中国站、DeepSeek、Gemini 参考本机 `@earendil-works/pi-ai` 1.10.0 对应提供方目录的 `contextWindow`。未核实的 GLM、豆包和目录外型号不估算剩余量。窗口只用于显示，不限制发送，也不承诺实际服务、账号或部署可用的容量。
 
 豆包接受调用者拥有权限的模型或推理接入点 ID；Gemini 必须是裸 ID，不含 `models/`、斜杠、查询、片段或 URL。目录、服务名和模型名不能互相替代。

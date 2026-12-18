@@ -156,33 +156,35 @@ def check_long_arguments(mode):
     read = ('read_file', dict(path='note', offset=0, length=2))
     prefix = [batch(0, write, read)] + [batch(i, read, read, read) for i in range(1, 74)]
     command = ('run_process', dict(cwd='.', argv=['cat', 'note']))
-    for broken in (False, True):
+    for issue, index in ((None, None), ('escape', 2), ('delimiter', 0)):
         last = batch(74, command, read, read)
         replies = prefix + [last]
-        if broken:
-            last['tool_calls'][2]['function']['arguments'] = r'{"path":"private-fixture\q"}'
+        if issue == 'escape':
+            last['tool_calls'][index]['function']['arguments'] = r'{"path":"private-fixture\q"}'
+        elif issue == 'delimiter':
+            last['tool_calls'][index]['function']['arguments'] = '{"argv":["echo" "private-fixture"],"cwd":"."}'
         else:
             replies.append(dict(role='assistant', content='done'))
         start = time.monotonic()
-        *packets, row = exercise('build/mu-worker', replies, int(broken), mode)
+        *packets, row = exercise('build/mu-worker', replies, int(issue is not None), mode)
         seconds = time.monotonic() - start
         events = replay(client, packets, replies)
-        assert len(events) == row['dispatches'] == (75 if broken else 76)
-        total = 221 if broken else 224
+        assert len(events) == row['dispatches'] == (75 if issue else 76)
+        total = 221 if issue else 224
         assert row['proposed'] == row['authorized'] == row['executed'] == row['observations'] == total
         assert row['steps'] == total + len(events) and row['outcomes'] == ['replaced'] + ['ok'] * (total - 1)
-        assert row['chat_error'] == ('arguments' if broken else 'none')
+        assert row['chat_error'] == ('arguments' if issue else 'none')
         assert 'private-fixture' not in json.dumps([row, events])
         if mode == LONG[client]:
             row.update(client=client, events=events, stop=mu_stop(row), error=None, seconds=seconds,
                        agent_ms=round(seconds * 1000))
             validate_candidate(row)
             assert activity_metrics(row)['replacements'] == 1
-        if broken:
-            assert events[-1]['argument_issue'] == 'escape' and events[-1]['argument_index'] == 2
+        if issue:
+            assert events[-1]['argument_issue'] == issue and events[-1]['argument_index'] == index
         else:
             assert all('argument_issue' not in event for event in events)
-        print(mode, 'batch', row['chat_error'], 'dispatches', len(events), 'executed', total, 'steps', row['steps'])
+        print(mode, 'batch', row['chat_error'], issue, 'dispatches', len(events), 'executed', total, 'steps', row['steps'])
 
 
 def check_search_ranges(binary, baseline=False):
