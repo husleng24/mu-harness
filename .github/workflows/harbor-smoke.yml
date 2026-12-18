@@ -132,7 +132,7 @@ jobs:
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.suite && inputs.suite != 'regression') ||
       (github.ref_name == 'bench/long-tasks-01' && github.run_attempt == 1 &&
-       (github.event.created || (github.actor == 'husleng24' && github.event.before == '77bfddc37c7510f34b0384508b85da0263584b96')))
+       (github.event.created || (github.actor == 'husleng24' && github.event.before == 'e881b50a405f28dbeff06e041fdb36bedde69dcd')))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -143,10 +143,10 @@ jobs:
           persist-credentials: false
       - id: plan
         env:
-          SUITE: ${{ inputs.suite || (github.event.created && 'paired') || 'execution' }}
+          SUITE: ${{ inputs.suite || (github.event.created && 'paired') || 'resume' }}
         run: |
           if [[ $SUITE == resume ]]; then
-            matrix='{"include":[{"suite":"resume","task":"6"},{"suite":"resume","task":"75"}]}'
+            matrix='{"suite":["resume"],"task":["75-0","75-1","6-0","6-1"]}'
           else
             matrix=$(python3 -B benchmarks/harbor/smoke.py "$SUITE")
           fi
@@ -175,7 +175,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ matrix.repository || github.repository }}
-          ref: ${{ matrix.ref || env.REPORT_CONTROL }}
+          ref: ${{ matrix.ref || 'bdf8f98770ec9aef696ebc11fb3e353f6fd570d6' }}
           path: upstream
           sparse-checkout: ${{ matrix.suite != 'resume' && format('tasks/{0}', matrix.task) || '' }}
           persist-credentials: false
@@ -208,7 +208,7 @@ jobs:
             docker pull ubuntu:24.04
             docker image inspect --format '{{.Id}}' ubuntu:24.04 >> results/runner.txt
             sha256sum upstream/build/mu-worker >> results/runner.txt
-            python -B benchmarks/harbor/resume.py "$TASK"
+            python -B benchmarks/harbor/resume.py "${TASK%-*}" "${TASK#*-}"
           else
             python -B benchmarks/harbor/smoke.py "$SUITE" "$TASK"
           fi

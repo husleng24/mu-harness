@@ -55,12 +55,26 @@ def matches(ident, target):
     return result.returncode == 0
 
 
+def mismatch(actual, expected):
+    """Classify a failed exact comparison. Never send file data to the log or model."""
+    if actual == INITIAL.encode():
+        return "unchanged"
+    if actual.rstrip(b"\r\n") == expected.rstrip(b"\r\n"):
+        return "final_newline"
+    if actual.split() == expected.split():
+        return "whitespace"
+    if expected.splitlines()[1] in actual.splitlines():
+        return "other_lines"
+    return "wrong_release"
+
+
 def trial(reader, binary, mode, release, count):
     reader[0].reset()
     fixed = inspection(count)
     expected = INITIAL.replace("PENDING", release)
     check = command("grep", "-Fx", "release=" + release, "service.conf")
     turns = []
+    seen = set()
     verified = False
     last_is_check = False
     with workspace(binary, release, count) as ident:
@@ -96,7 +110,7 @@ def trial(reader, binary, mode, release, count):
                             stop = "reader_budget"
                             break
                         start = time.monotonic()
-                        response, row = predict(reader, packet, i)
+                        response, row = predict(reader, packet, i, seen)
                         turns.append(dict(row, ms=round(1000*(time.monotonic()-start))))
                         if response is None:
                             stop = row["stop"]
@@ -114,28 +128,38 @@ def trial(reader, binary, mode, release, count):
                 if proc.poll() is None:
                     proc.wait(timeout=10)
         correct = matches(ident, expected)
-    return dict(turns=turns, stop=stop, correct=correct, verified=verified,
+        difference = None
+        if not correct:
+            # One more than the file cap distinguishes oversize output from a valid prefix.
+            actual = subprocess.check_output(["docker", "exec", ident, "head", "-c", "262145", "service.conf"],
+                                             timeout=10)
+            difference = "oversize" if len(actual) > 262144 else mismatch(actual, expected.encode())
+    return dict(turns=turns, stop=stop, correct=correct, difference=difference, verified=verified,
                 delivered=correct and verified and stop == "complete")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("count", type=int, choices=(6, 75))
+    parser.add_argument("pair", type=int, choices=(0, 1))
     args = parser.parse_args()
     reader = load_reader(Path(os.environ["MU_LOCAL_GGUF"]), CONTEXT)
     if reader[1] != MODEL:
         raise ValueError("unexpected model")
-    variants = [("flags", "upstream/build/mu-worker", "--long"),
-                ("inline", "build/mu-worker", "--long"),
-                ("four", "build/mu-worker", "--checkpoint=4,2"),
-                ("eight", "build/mu-worker", "--checkpoint")]
+    variants = [("inline", "--long"), ("two", "--checkpoint=2,1"),
+                ("three", "--checkpoint=3,1"), ("eight", "--checkpoint")]
+    if args.count == 75:
+        variants.append(("native", "--native"))
+    # Reproduce the original 4/2 trial separately, including its tool declarations.
+    variants.append(("prior_four", "--checkpoint=4"))
+    release = ("amber-27", "indigo-84")[args.pair]
     with Path("results/resume.jsonl").open("w") as log:
-        for index, release in enumerate(("amber-27", "indigo-84")):
-            for label, binary, mode in (reversed(variants) if index else variants):
-                row = trial(reader, binary, mode, release, args.count)
-                row.update(inspection=args.count, pair=index, variant=label, model=MODEL)
-                print(json.dumps(row), file=log, flush=True)
-                print(label, index, row["correct"], row["verified"], row["stop"], flush=True)
+        for label, mode in (reversed(variants) if args.pair else variants):
+            binary = "upstream/build/mu-worker" if label == "prior_four" else "build/mu-worker"
+            row = trial(reader, binary, mode, release, args.count)
+            row.update(inspection=args.count, pair=args.pair, variant=label, model=MODEL)
+            print(json.dumps(row), file=log, flush=True)
+            print(label, args.pair, row["correct"], row["verified"], row["stop"], flush=True)
 
 
 if __name__ == "__main__":

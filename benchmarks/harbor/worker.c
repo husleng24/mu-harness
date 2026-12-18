@@ -140,6 +140,7 @@ static int observe(void *ctx, const mu_context_t *delta)
 static mu_memory_options_t memory_profile(const char *profile)
 {
     if (!strcmp(profile, "--long")) return (mu_memory_options_t){MU_MEMORY_DECISION, 0, 2};
+    if (!strcmp(profile, "--native")) return (mu_memory_options_t){MU_MEMORY_DECISION, 0, LONG_REQUESTS};
     if (!strcmp(profile, "--checkpoint")) return (mu_memory_options_t){MU_MEMORY_CHECKPOINT, 8, 2};
     if (!strcmp(profile, "--checkpoint=4,2")) return (mu_memory_options_t){MU_MEMORY_CHECKPOINT, 4, 2};
     if (!strcmp(profile, "--checkpoint=3,1")) return (mu_memory_options_t){MU_MEMORY_CHECKPOINT, 3, 1};

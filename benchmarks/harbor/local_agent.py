@@ -14,6 +14,18 @@ CONTEXT = 32768
 GENERATION = 1024
 
 
+def decode_turn(text):
+    """Keep visible progress only for the Qwen template's full newline-delimited suffix."""
+    prefix, separator, _ = text.partition("\n<tool_call>\n")
+    if separator and prefix.strip() and "<" not in prefix and "```" not in prefix:
+        body = text[len(prefix) + 1:].rstrip()
+        # Require all frames to be contiguous. Never skip intervening text.
+        if body == "\n".join(f"<tool_call>\n{p}\n</tool_call>" for p in CALL.findall(body)):
+            return prefix, tool_calls(body)
+    calls = tool_calls(text)
+    return None if calls else text, calls
+
+
 def rejection(text):
     """Classify a rejected generation without keeping or executing any fragment."""
     if not CALL.search(text):
@@ -83,7 +95,7 @@ def predict(reader, packet, turn, seen=None):
     if choice["finish_reason"] != "stop":
         return None, dict(row, stop="generation_limit")
     try:
-        calls = tool_calls(choice["text"])
+        content, calls = decode_turn(choice["text"])
     except json.JSONDecodeError:
         return None, dict(row, stop="invalid_response", issue="json_syntax")
     except (ValueError, RecursionError):
@@ -93,8 +105,10 @@ def predict(reader, packet, turn, seen=None):
         previous = len(seen)
         seen.update(hashlib.sha256(json.dumps(c, sort_keys=True).encode()).digest() for c in calls)
         row["repeated"] = len(calls) - (len(seen) - previous)
-    message = dict(role="assistant", content=None if calls else choice["text"])
+    message = dict(role="assistant", content=content)
     if calls:
+        if content:
+            row["progress"] = True
         message["tool_calls"] = [
             dict(type="function", id=f"c{turn}_{i}",
                  function=dict(name=c["name"], arguments=json.dumps(c["arguments"])))

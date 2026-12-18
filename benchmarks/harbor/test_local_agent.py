@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import Mock
 
 from local_agent import CONTEXT, GENERATION, MODEL, feedback, predict
+from resume import INITIAL, mismatch
 
 
 class ChatTurns(unittest.TestCase):
@@ -44,6 +45,39 @@ class ChatTurns(unittest.TestCase):
             self.assertIsNone(response)
             self.assertEqual(row["stop"], expected)
         self.assertEqual(self.model.call_count, 2)
+
+    def test_qwen_visible_progress_and_calls_round_trip_together(self):
+        progress = "I will inspect both files."
+        calls = [dict(name="read_file", arguments=dict(path=path, offset=0, length=64))
+                 for path in ("first", "second")]
+        reply = progress + "".join(f"\n<tool_call>\n{json.dumps(c)}\n</tool_call>" for c in calls)
+        response, row = self.reply(reply)
+        self.assertIsNotNone(response)
+        message = response["choices"][0]["message"]
+        self.assertEqual(message["content"], progress)
+        self.assertEqual([c["id"] for c in message["tool_calls"]], ["c1_0", "c1_1"])
+        self.assertEqual(row["calls"], ["read_file", "read_file"])
+        self.assertNotIn(progress, json.dumps(row))
+        self.packet["messages"] = [message] + [dict(role="tool", tool_call_id=c["id"], content="ok")
+                                                for c in message["tool_calls"]]
+        self.reply("done")
+        previous = self.template.render.call_args.kwargs["messages"][0]
+        self.assertEqual(previous["content"], progress)
+        self.assertEqual([c["function"] for c in previous["tool_calls"]], calls)
+
+    def test_qwen_prefix_never_hides_a_broken_batch(self):
+        call = '\n<tool_call>\n{"name":"read_file","arguments":{}}\n</tool_call>'
+        for text in ("before" + call + " after", "before" + call + "\n<tool_call>\n{",
+                     "before" + call + "\n<tool_call>\n{}\n</tool_call>",
+                     "before" + call + "\n<tool_call>\n{bad}\n</tool_call>",
+                     "before" + call + '\n<tool_call>\n{"name":"x","arguments":{"x":1,"x":2}}\n</tool_call>',
+                     "before" + call + " text" + call, "<think>hidden</think>" + call,
+                     "before <tool_call>bad" + call, "```example" + call):
+            with self.subTest(text=text):
+                response, row = self.reply(text)
+                self.assertIsNone(response)
+                self.assertEqual(row["stop"], "invalid_response")
+                self.assertNotIn("calls", row)
 
     def test_rejected_output_has_only_a_category(self):
         call = '<tool_call>{"name":"read_file","arguments":{"path":"private"}}</tool_call>'
@@ -98,6 +132,14 @@ class ChatTurns(unittest.TestCase):
         self.assertIsNone(response)
         self.assertEqual(row["stop"], "context_limit")
         self.model.assert_not_called()
+
+    def test_mismatch_categories_dont_grant_partial_credit(self):
+        expected = INITIAL.replace("PENDING", "id").encode()
+        self.assertEqual(mismatch(INITIAL.encode(), expected), "unchanged")
+        self.assertEqual(mismatch(expected + b"\n", expected), "final_newline")
+        self.assertEqual(mismatch(expected.replace(b"\n", b"\n\n"), expected), "whitespace")
+        self.assertEqual(mismatch(b"release=id\n", expected), "other_lines")
+        self.assertEqual(mismatch(b"release=wrong\n", expected), "wrong_release")
 
 
 if __name__ == "__main__":
