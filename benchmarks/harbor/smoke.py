@@ -20,9 +20,9 @@ TASKS = {
 }
 AGENTS = {"mu-local": "local_agent:MuLocal", "mu-inspect": "local_agent:MuInspect",
           "mu-checkpoint": "local_agent:MuCheckpoint", "mu-execute": "local_agent:MuExecute",
-          "mu-budget": "local_agent:MuBudget"}
+          "mu-budget": "local_agent:MuBudget", "mu-deliver": "local_agent:MuDeliver"}
 PAIRS = {"continuity": ("mu-inspect", "mu-checkpoint"), "execution": ("mu-checkpoint", "mu-execute"),
-         "budget": ("mu-execute", "mu-budget")}
+         "budget": ("mu-execute", "mu-budget"), "delivery": ("mu-execute", "mu-deliver")}
 
 
 def plan(suite):

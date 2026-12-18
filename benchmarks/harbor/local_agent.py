@@ -70,7 +70,8 @@ def scan_result(data):
         return None
     output = json.loads(data["output"])
     return dict(matches=len(output["matches"]), scanned=output["scanned"], skipped=output["skipped"],
-                complete=output["complete"], reason=(output["first_gap"] or {}).get("reason"))
+                node_modules_pruned=output["node_modules_pruned"], complete=output["complete"],
+                reason=(output["first_gap"] or {}).get("reason"))
 
 
 def predict(reader, packet, turn, seen=None):
@@ -246,3 +247,15 @@ class MuBudget(MuExecute):
     @staticmethod
     def name():
         return "mu-budget"
+
+
+class MuDeliver(MuExecute):
+    """Clarify a requested delivery. The harness never stages or commits changes."""
+
+    guidance = MuExecute.guidance + (
+        " If the task requests a Git branch and commit, use run_process to create the branch before editing. "
+        "After testing, stage only your changes, commit them and check the result. Do not push.")
+
+    @staticmethod
+    def name():
+        return "mu-deliver"

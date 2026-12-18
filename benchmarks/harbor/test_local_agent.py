@@ -139,9 +139,9 @@ class ChatTurns(unittest.TestCase):
 
     def test_scan_diagnostics_exclude_content_in_both_views(self):
         output = dict(matches=[dict(path="sample")], scanned=25, skipped=1, complete=False,
-                      first_gap=dict(reason="file_limit", path="large"))
+                      node_modules_pruned=2, first_gap=dict(reason="file_limit", path="large"))
         obs = dict(kind="observation", status="ok", output=json.dumps(output))
-        expected = dict(matches=1, scanned=25, skipped=1, complete=False, reason="file_limit")
+        expected = dict(matches=1, scanned=25, skipped=1, complete=False, reason="file_limit", node_modules_pruned=2)
         for role, body in [("tool", obs), ("user", dict(records=[obs]))]:
             turn = dict(calls=["search_text"])
             feedback([dict(role=role, content=json.dumps(body))], turn)
