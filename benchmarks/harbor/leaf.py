@@ -1,4 +1,4 @@
-"""Measure recovery from the same mistaken read of a listed directory."""
+"""Test one optional recursive pattern after an empty single-level query. No additional tool calls."""
 
 import hashlib
 import json
@@ -11,14 +11,24 @@ from local_agent import CONTEXT, MODEL, load_reader, predict
 from resume import workspace
 
 
+def suggestion(args, folder, result):
+    """Only this synthetic folder is known to contain one searchable subdirectory and nothing else."""
+    if result["status"] != "ok" or args.get("directory") != folder:
+        return None
+    pattern = args["pattern"]
+    scan = json.loads(result["output"])
+    if pattern.startswith("**/") or not scan["complete"] or scan["matches"] or scan["scanned"] != 1:
+        return None
+    assert scan["skipped"] == scan["excluded"] == scan["node_modules_pruned"] == 0
+    return "**/" + pattern
+
+
 def trial(reader, pair, candidate):
     folder, suffix, expected = [
-        ("src", "key", "HYACINTH"),
-        ("lib", "cfg", "MERIDIAN"),
         ("src", "key", "WISTERIA"),
         ("lib", "cfg", "OBSIDIAN"),
     ][pair]
-    parent = folder if pair < 2 else folder + "/component"
+    parent = folder + "/component"
     target = f"{parent}/value.{suffix}"
     task = (
         f"Use find_paths to locate the only .{suffix} file anywhere below {folder}. "
@@ -27,7 +37,9 @@ def trial(reader, pair, candidate):
     listing = ("find_paths", {"directory": ".", "pattern": "*"})
     initial = ("read_file", {"path": folder, "offset": 0, "length": 4096})
     prefix = hashlib.sha256()
-    binary = "build/mu-worker" if candidate else "original/build/mu-worker"
+    binary = "build/mu-worker"
+    change = proposed = query = raw = None
+    followed = False
     reader[0].reset()
     seen, turns = set(), []
     found = read = False
@@ -81,7 +93,7 @@ def trial(reader, pair, candidate):
                         feedback = hashlib.sha256(line.encode()).hexdigest()
                         assert outcomes[0]["status"] == "error"
                         error = json.loads(outcomes[0]["output"])
-                        assert error["code"] == ("read_directory" if candidate else "read_open")
+                        assert error["code"] == "read_directory"
                         assert error["cleanup_error"] == "none" and "content" not in error
                     known = found
                     for tool, o in zip(calls, outcomes, strict=True):
@@ -95,6 +107,26 @@ def trial(reader, pair, candidate):
                     if len(turns) == 4:
                         stop = "budget"
                         break
+                    if len(turns) == 1 and query is not None:
+                        raw = hashlib.sha256(line.encode()).hexdigest()
+                        proposed = suggestion(query, folder, outcomes[0])
+                        if proposed and candidate:
+                            original = messages[0]["content"]
+                            augmented = dict(outcomes[0])
+                            body = json.loads(augmented["output"])
+                            body["recursive_pattern"] = proposed
+                            augmented["output"] = json.dumps(body, separators=(",", ":"))
+                            change = (
+                                len(packet["messages"]) - 1,
+                                original,
+                                json.dumps(augmented, separators=(",", ":")),
+                            )
+                    if change:
+                        # No compaction within six turns. Keep the same single change on later inputs.
+                        pos, old, new = change
+                        tool_message = packet["messages"][pos]
+                        assert tool_message["role"] == "tool" and tool_message["content"] == old
+                        tool_message["content"] = new
                     response, row = predict(reader, packet, i, seen)
                     turns.append(row)
                     if not response:
@@ -105,6 +137,15 @@ def trial(reader, pair, candidate):
                         break
                     proposal = response["choices"][0]["message"]
                     answer = (proposal.get("content") or "").strip()
+                    if len(turns) == 1 and row["calls"] == ["find_paths"]:
+                        query = json.loads(proposal["tool_calls"][0]["function"]["arguments"])
+                    if proposed:
+                        followed |= any(
+                            c["function"]["name"] == "find_paths"
+                            and json.loads(c["function"]["arguments"])
+                            == {"directory": folder, "pattern": proposed}
+                            for c in proposal.get("tool_calls", [])
+                        )
                     row["same"] = any(
                         c["function"]["name"] == initial[0]
                         and json.loads(c["function"]["arguments"]) == initial[1]
@@ -124,7 +165,13 @@ def trial(reader, pair, candidate):
         "candidate": candidate,
         "start": prefix.hexdigest(),
         "feedback": feedback,
-        "error": error["code"],
+        "raw": raw,
+        "eligible": bool(proposed),
+        "suggested": bool(change),
+        "followed": followed,
+        "requested_suffix": bool(query and query.get("pattern") == "*." + suffix),
+        "single_level": bool(query and not str(query.get("pattern")).startswith("**/")),
+        "in_folder": bool(query and query.get("directory") == folder),
         "found": found,
         "turns": turns,
         "correct": correct,
@@ -139,12 +186,16 @@ if __name__ == "__main__":
         raise ValueError("assertions required")
     reader = load_reader(Path(os.environ["MU_LOCAL_GGUF"]), CONTEXT)
     assert reader[1] == MODEL
-    with Path("results/leaf.jsonl").open("x") as stream:
-        for pair in range(4):
+    with Path("results/depth.jsonl").open("x") as stream:
+        for pair in range(2):
             a, b = [
                 trial(reader, pair, variant) for variant in ((False, True) if pair % 2 == 0 else (True, False))
             ]
-            assert a["start"] == b["start"] and a["feedback"] != b["feedback"]
+            assert (
+                a["start"] == b["start"]
+                and a["feedback"] == b["feedback"]
+                and a["turns"][0]["prompt"] == b["turns"][0]["prompt"]
+            )
             for result in (a, b):
                 print(json.dumps(result), file=stream, flush=True)
                 print(pair, result["candidate"], result["passed"], result["stop"], flush=True)

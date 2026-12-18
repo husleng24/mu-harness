@@ -132,11 +132,11 @@ jobs:
           if-no-files-found: error
 
   plan:
-    # Pair real directory failures and retest the affected task on the current worker.
+    # Compare the displayed scope of a zero-hit result in two isolated synthetic directory trees.
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.suite && inputs.suite != 'regression') ||
       (github.ref_name == 'bench/long-tasks-01' && github.run_attempt == 1 &&
-       (github.event.created || (github.actor == 'husleng24' && github.event.before == '4886dd9132d129015ba7d8fee3167af79d8fe973')))
+       (github.event.created || (github.actor == 'husleng24' && github.event.before == 'dddcbecd22422a4d24dd48018aa90ee6dbb520dc')))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -150,9 +150,7 @@ jobs:
           SUITE: ${{ inputs.suite || (github.event.created && 'paired') || 'recovery' }}
         run: |
           if [[ $SUITE == recovery ]]; then
-            matrix=$(python3 -B benchmarks/harbor/smoke.py mu-execute |
-              jq -ce '{include: [.include[] | select(.task == "httpx-streaming-json-iteration")]} |
-              select(.include | length == 1) | .include += [{"suite":"recovery","task":"directory-read"}]')
+            matrix='{"suite":["recovery"],"task":["depth"]}'
           elif [[ $SUITE == resume || $SUITE == verify ]]; then
             matrix=$(printf '{"suite":["%s"],"task":["75-0","75-1","6-0","6-1"]}' "$SUITE")
           else
@@ -188,12 +186,6 @@ jobs:
           path: upstream
           sparse-checkout: tasks/${{ matrix.task }}
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: matrix.suite == 'recovery'
-        with:
-          ref: 4886dd9132d129015ba7d8fee3167af79d8fe973
-          path: original
-          persist-credentials: false
       - name: Record capacity and install the leaderboard's Harbor version
         run: |
           bash benchmarks/harbor/hosted.sh
@@ -219,8 +211,6 @@ jobs:
         shell: bash
         run: |
           if [[ $SUITE == recovery ]]; then
-            (cd original && bash benchmarks/harbor/build-worker.sh)
-            sha256sum original/build/mu-worker >> results/runner.txt
             docker pull ubuntu:24.04
             docker image inspect --format '{{.Id}}' ubuntu:24.04 >> results/runner.txt
             timeout 1800 python -B benchmarks/harbor/leaf.py
