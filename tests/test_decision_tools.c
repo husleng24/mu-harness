@@ -332,6 +332,12 @@ int main(void)
     check_event("read_file", read, MU_ACTION_OK,
         "{\"path\":\"src\",\"offset\":2,\"bytes\":3,\"more\":false,\"next_offset\":5,\"content\":\"中\"}",
         NULL, NULL);
+    check_event("read_file", read, MU_ACTION_OK,
+        "{\"path\":\"src\",\"offset\":2,\"bytes\":0,\"more\":true,\"next_offset\":2,\"content\":\"\"}",
+        NULL, NULL);
+    check_event("read_file", "{\"path\":\"src\",\"offset\":18446744073709551615,\"length\":1}", MU_ACTION_OK,
+        "{\"path\":\"src\",\"offset\":18446744073709551615,\"bytes\":1,\"more\":true,"
+        "\"next_offset\":0,\"content\":\"a\"}", NULL, NULL);
     check_event("edit_file", edit, MU_ACTION_ERROR,
         "{\"error\":\"no_match\",\"cleanup_error\":\"none\",\"applied\":false,"
         "\"durability_confirmed\":false,\"cleanup_pending\":false,\"change\":null}", "src/μ",
