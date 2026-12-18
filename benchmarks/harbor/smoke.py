@@ -14,9 +14,10 @@ DEEP = ("datacurve-ai/deep-swe", "0b9fabbb63b9104d678fe965e1632f2dd9eaa2ea")
 TERMINAL_41 = ("harbor-framework/terminal-bench", "4070d6cef56a7d20cb5dc98d5e10ada88a6b9440")
 PRO_V2 = ("scaleapi/SWE-bench_Pro-os", "66f92766bba642462d4bbe5479e83f91f9211862")
 TRANSFER = {
-    "music-harmony": (TERMINAL_41, "tasks"),
+    "music-harmony": (TERMINAL_41, None),  # Upstream Dockerfile pins its base by digest.
     ("instance_internetarchive__openlibrary-0dc5b20fa186f9714f8a838178597e69f549d026"
-     "-v2d9a6c849c60ed19fd0858ce9e40b7cc8e097e59"): (PRO_V2, "v2/tasks"),
+     "-v2d9a6c849c60ed19fd0858ce9e40b7cc8e097e59"): (
+         PRO_V2, "0003189c04b4dd80352f9fd604e978c11299885b1519fc1732d3661d48e384a6"),
 }
 TASKS = {
     "configure-git-webserver": (TERMINAL, "ec4bd4a5223850005caf80b223cbd98adb8999dbc5326786169d7998db53b65f"),
@@ -33,20 +34,25 @@ PAIRS = {"continuity": ("mu-inspect", "mu-checkpoint"), "execution": ("mu-checkp
          "budget": ("mu-execute", "mu-budget"), "delivery": ("mu-execute", "mu-deliver")}
 
 
+def task_folder(source):
+    return "v2/tasks" if source == PRO_V2 else "tasks"
+
+
 def plan(suite):
-    if suite == "transfer":
-        return [dict(suite="controls", task=task, repository=repo, ref=ref, folder=folder)
-                for task, ((repo, ref), folder) in TRANSFER.items()]
     # The reader bridge requires an agent container without network access.
     jobs = []
-    for task, (source, _) in TASKS.items():
-        if suite == "paired":
+    tasks = TRANSFER if suite == "transfer" else TASKS
+    for task, (source, _) in tasks.items():
+        if suite in ("controls", "transfer"):
+            runs = ["controls"]
+        elif suite == "paired":
             runs = ("mu-local", "mu-inspect") if source == DEEP else ["controls"]
-        elif suite == "controls" or source == DEEP:
+        elif source == DEEP:
             runs = [suite]
         else:
             continue
-        jobs.extend(dict(suite=run, task=task, repository=source[0], ref=source[1]) for run in runs)
+        jobs.extend(dict(suite=run, task=task, repository=source[0], ref=source[1], folder=task_folder(source))
+                    for run in runs)
     return jobs
 
 
@@ -88,7 +94,7 @@ def prepare(path, source, digest):
         pull_image(image)
         actual = subprocess.check_output(["docker", "image", "inspect", "--format", "{{.Id}}", image], text=True)
         print(f"Task image: {actual.strip()}", flush=True)
-        if source != PRO_V2 and actual.strip() != "sha256:" + digest:
+        if actual.strip() != "sha256:" + digest:
             raise ValueError("task image changed")
     root = subprocess.check_output(["docker", "info", "--format", "{{.DockerRootDir}}"], text=True).strip()
     free = shutil.disk_usage(root).free // 2**20
@@ -143,22 +149,18 @@ def trial(path, name, checksum, agent):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("suite", choices=["controls", "paired", "transfer", *PAIRS, *AGENTS])
-    parser.add_argument("task", nargs="?", choices=[*TASKS, *TRANSFER], help="omit to print the GitHub job matrix")
+    tasks = TASKS | TRANSFER
+    parser.add_argument("task", nargs="?", choices=tasks, help="omit to print the GitHub job matrix")
     args = parser.parse_args()
     if not args.task:
         print(json.dumps(dict(include=plan(args.suite))))
         return
     if args.suite in ("paired", "transfer"):
         parser.error("select one participant or controls for an individual trial")
-    if args.task in TRANSFER:
-        source, folder = TRANSFER[args.task]
-        digest = None
-    else:
-        source, digest = TASKS[args.task]
-        folder = "tasks"
+    source, digest = tasks[args.task]
     if args.suite != "controls" and source != DEEP:
         parser.error("model evaluation requires a DeepSWE task")
-    path = Path("upstream", folder, args.task)
+    path = Path("upstream", task_folder(source), args.task)
     name, checksum = prepare(path, source, digest)
     for agent in ["nop", "oracle"]:
         trial(path, name, checksum, agent)
