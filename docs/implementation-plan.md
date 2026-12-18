@@ -2318,3 +2318,9 @@ SQLite 在原有尝试、观察、发布和终态事务内更新任务额度和�
 **实现。** [4740ef7](https://github.com/husleng24/mu-harness/commit/4740ef7) 只收紧历史进程诊断的编码。输出不完整、进程失败与两路截断仍能分别判断。缺一个标志时保留未知，原始报告和调用者的权限不变。没有调整历史容量，也没有在会话失败后自动恢复。详见[契约](memory.md#123-本地进程的短报告)。
 
 **验证。** [容器对照](../benchmarks/harbor/paired.md#历史容量的独立回归)把相同的两条截断命令反复加入历史，分别在 88 和 94 批后显式停止，新版在第 90 批后仍可回查最早的观察。另有 50 条合成任务记录、15 组批次检查和 4 项长历史 CTest。[Linux 六组](https://github.com/husleng24/mu-harness/actions/runs/50345605769)合计 496 项通过、无跳过。将无需 Linux 链接器包装的 decision_tools 纳入 macOS，Release 与 UBSan 各通过 53/53，单独 TUI 通过 30/30。
+
+## 71. 2026-12-19 配对结果与离线复核
+
+[正式记录](../benchmarks/harbor/paired.md#六题正式结果)含 12 个位置、573 次请求，约 4.81 元。两组均只通过投资组合。7 个无效位置仍占用费用，不补样。三道 DeepSWE 题每侧新增测试均为 0/213，原有测试均为 1704/1704。两次超量批次、三次会话资源停止、四次进程参数错误、一次长度停止需要分开处理。
+
+[原始记录](../benchmarks/live/evidence/50338355473.jsonl.gz)已去掉模型与工具正文。运行 `bash benchmarks/live/verify.sh` 可从脱敏记录重建 20 张表并逐字节比较。[仓库镜像](../benchmarks/harbor/paired.md#仓库镜像里的命令环境)和[参数保真度](../benchmarks/harbor/paired.md#补充参数说明能否防止失败)使用独立无密钥运行。正式对照没有接收这些实验里的提示、参数或环境改动。

@@ -1,0 +1,13 @@
+task,client,valid,stop,error,reward,attempts,priced,input,hit,output,known_cny,known_peak_cny,seconds,agent_ms,delivery,f2p_passed,p2p_passed,last_argument_issue,last_argument_index,last_argument_tool,steps,proposed,executed,observations,tool_errors,invalid,denied,truncated,repeated,projections,lookups,read_ok,rereads,rereads_in_window,rereads_without_write_or_process,replacements,first_replacement,last_replacement,returned_after,rerun_ok
+configure-git-webserver,mu-long,False,arguments,,0.0,28,28,173972,107008,34373,0.20659616,0.41319232,217.54,187888,,,,delimiter,0,run_process,61,33,33,33,3,0,0,15,0,25,0,0,0,0,0,0,0,0,0,0
+configure-git-webserver,mu-checkpoint,False,arguments,,0.0,4,4,13326,9472,3063,0.01629544,0.03259088,72.94,43367,,,,delimiter,0,run_process,8,4,4,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+portfolio-optimization,mu-checkpoint,True,complete,,1.0,8,8,70222,60800,3998,0.02663,0.05326,140.94,61724,,,,,,,22,14,14,14,1,0,0,1,0,0,0,5,0,0,0,2,3,3,1,0
+portfolio-optimization,mu-long,True,complete,,1.0,21,21,144883,52992,17511,0.16299484,0.32598968,306.14,232596,,,,,,,79,58,58,58,2,0,0,0,31,18,5,34,28,4,0,2,3,3,1,0
+rstan-to-pystan,mu-long,False,arguments,,0.0,59,59,685244,481536,36273,0.35843072,0.71686144,236.3,204466,,,,extra,0,run_process,160,101,91,101,32,10,0,20,19,56,0,12,10,0,0,0,0,0,0,0
+rstan-to-pystan,mu-checkpoint,False,arguments,,0.0,17,17,158259,130048,5712,0.05365996,0.10731992,116.37,81193,,,,escape,0,run_process,45,28,26,28,3,2,0,13,0,2,0,2,0,0,0,0,0,0,0,0
+httpx-streaming-json-iteration,mu-checkpoint,True,length,,0,51,51,1049480,893440,67403,0.4435208,0.8870416,352.86,309070,clean,0,1404,,,,218,167,162,167,6,5,0,99,10,6,0,23,1,0,0,0,0,0,0,0
+httpx-streaming-json-iteration,mu-long,False,session_resource,,0,89,89,1627389,1110272,31931,0.66704644,1.33409288,241.57,197589,clean,0,1404,,,,360,270,269,270,1,1,0,104,59,86,0,102,29,13,4,0,0,0,0,0
+tengo-destructuring-bindings,mu-long,False,session_resource,,0,100,100,2333738,1377664,42950,1.15542728,2.31085456,284.71,234975,clean,0,132,,,,485,384,384,384,4,0,0,87,199,97,0,161,140,14,3,0,0,0,0,0
+tengo-destructuring-bindings,mu-checkpoint,True,action_limit,,0,67,67,2102530,1705984,29706,0.54948968,1.09897936,221.32,168819,clean,0,132,,,,323,256,253,256,6,3,0,55,88,9,0,117,64,0,2,0,0,0,0,0
+eicrud-keyset-pagination-cursor,mu-checkpoint,False,session_resource,,0,65,65,1995610,1717888,41116,0.47654376,0.95308752,351.55,200723,clean,0,168,,,,321,255,254,255,4,1,0,154,18,8,0,48,9,0,0,0,0,0,0,0
+eicrud-keyset-pagination-cursor,mu-long,True,action_limit,,0,64,64,1261320,701184,29953,0.69397168,1.38794336,457.51,262611,clean,0,168,,,,330,266,264,266,4,2,0,104,105,61,0,80,40,4,1,0,0,0,0,0

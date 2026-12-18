@@ -54,6 +54,29 @@ class Argv(unittest.TestCase):
 
 
 class Delivery(unittest.TestCase):
+    def test_formal_run_matches_the_frozen_preflight_and_receipts(self):
+        evidence = Path(__file__).parent / 'evidence'
+        with gzip.open(evidence / '50333142293.jsonl.gz', 'rt') as log:
+            before = list(map(json.loads, log))
+        with gzip.open(evidence / '50338355473.jsonl.gz', 'rt') as log:
+            after = list(map(json.loads, log))
+        long_report.audit(before, preflight=True)
+        rows = long_report.audit(after)
+        self.assertEqual(before[0]['source'], '4af2ae05382bf9ea2fa1c6a7821cfd22397ded23')
+        self.assertEqual(after[0]['source'], 'e90bcba95aa25bcc423d8e652daa7bf7535823a4')
+        self.assertEqual(len(rows), 12)
+        for probe, trial, row in zip(before, after, rows):
+            self.assertEqual(probe['worker'], trial['worker'])
+            self.assertEqual(probe['probe']['events'][0]['initial_sha256'],
+                             trial['paid']['events'][0]['initial_sha256'])
+            self.assertEqual(row['priced'], row['attempts'])
+        self.assertEqual(sum(r['attempts'] for r in rows), 573)
+        self.assertEqual(round(sum(r['known_cny'] for r in rows), 8), 4.81060676)
+        self.assertEqual(round(sum(r['known_peak_cny'] for r in rows), 8), 9.62121352)
+        self.assertEqual(sum(r['valid'] for r in rows), 5)
+        self.assertCountEqual([r['client'] for r in rows if r['reward']], runner.LONG)
+        self.assertTrue(all(r['task'] == 'portfolio-optimization' for r in rows if r['reward']))
+
     def test_audit_binds_every_pair_to_one_build_and_initial_request(self):
         with gzip.open(Path(__file__).parent / 'evidence/50333142293.jsonl.gz', 'rt') as log:
             records = list(map(json.loads, log))
