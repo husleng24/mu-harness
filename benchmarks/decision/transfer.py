@@ -87,6 +87,8 @@ def first_input(body, case, region, pressure, policy, check, view, source):
 
 
 def actions(row, index):
+    if "native_actions" in row:
+        return row.pop("native_actions")
     if row.get("error") or "text" not in row:
         return ["invalid"]
     try:

@@ -3,7 +3,7 @@ name: Cross-model memory and feedback (hosted CPU, no keys)
 on:
   workflow_dispatch:
   push:
-    branches: [feat/p0-decision-feedback]
+    branches: [bench/p0-cpu-transfer]
     paths:
       - .github/workflows/memory-transfer.yml
       - benchmarks/decision/transfer.py

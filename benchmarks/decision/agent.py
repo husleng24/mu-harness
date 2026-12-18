@@ -96,7 +96,11 @@ def interact(command, respond, capture):
                 if error:
                     break
                 try:
-                    event = reply(row["text"], len(trace))
+                    # Native Responses providers already returned a complete
+                    # event. Preserve it for the adapter only, never the trace.
+                    event = row.pop("native_event", None)
+                    if event is None:
+                        event = reply(row["text"], len(trace))
                 except ValueError:
                     error = "invalid_response"
                     break

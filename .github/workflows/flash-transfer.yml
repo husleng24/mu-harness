@@ -1,0 +1,38 @@
+name: Memory transfer preflight and one-shot Flash
+
+on:
+  push:
+    branches: [feat/p0-decision-feedback, bench/p0-flash-transfer-01]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the same fixture-only peer and exercise native responses without credentials
+        run: |
+          mkdir results
+          bash benchmarks/decision/feedback/build.sh .
+          git rev-parse HEAD > results/revision.txt
+          python3 -I -B benchmarks/decision/flash_transfer.py --peer build/feedback_peer --out results
+      - name: One authorized run, no retries, at most 96 requests of at most 512 output tokens
+        if: >-
+          github.event.created && github.run_attempt == 1 &&
+          github.repository == 'husleng24/mu-harness' && github.actor == 'husleng24' &&
+          github.ref == 'refs/heads/bench/p0-flash-transfer-01'
+        env:
+          BENCH_MODEL_API_KEY: ${{ secrets.BENCH_MODEL_API_KEY }}
+        run: python3 -I -B benchmarks/decision/flash_transfer.py --peer build/feedback_peer --out results --live
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: flash-transfer-${{ github.run_attempt }}
+          path: results/
+          retention-days: 14
+          if-no-files-found: error
