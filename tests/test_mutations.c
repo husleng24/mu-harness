@@ -173,6 +173,23 @@ static void result(mu_tool_output_t out, mu_action_status_t status, int applied,
     CHECK(yyjson_equals_str(yyjson_obj_get(root, "error"), error));
     mu_json_close(&json);
 }
+static void check_preview(mu_tool_output_t out, size_t start, const char *before, size_t left,
+                          const char *after, size_t right)
+{
+    mu_json_t json = {0};
+    yyjson_val *change, *a, *b;
+    result(out, MU_ACTION_OK, 1, 1, "none");
+    CHECK(mu_json_read(&json, out.output.data, out.output.size, MU_LOCAL_OUTPUT_CAP));
+    change = yyjson_obj_get(yyjson_doc_get_root(json.doc), "change");
+    a = yyjson_obj_get(change, "before_preview"); b = yyjson_obj_get(change, "after_preview");
+    CHECK(yyjson_get_uint(yyjson_obj_get(change, "before_bytes")) == strlen(before));
+    CHECK(yyjson_get_uint(yyjson_obj_get(change, "after_bytes")) == strlen(after));
+    CHECK(yyjson_is_true(yyjson_obj_get(change, "preview_truncated")));
+    CHECK(yyjson_get_uint(yyjson_obj_get(change, "preview_offset")) == start);
+    CHECK(yyjson_get_len(a) == left && !memcmp(yyjson_get_str(a), before + start, left));
+    CHECK(yyjson_get_len(b) == right && !memcmp(yyjson_get_str(b), after + start, right));
+    mu_json_close(&json);
+}
 static size_t temporaries(const char *root)
 {
     DIR *directory = opendir(root);
@@ -432,6 +449,7 @@ int main(void)
     }
     {
         char *large = malloc(MU_LOCAL_FILE_CAP + 2u);
+        char changed[6003];
         CHECK(large != NULL); memset(large, 'a', MU_LOCAL_FILE_CAP + 1u); large[MU_LOCAL_FILE_CAP + 1u] = 0;
         save(path, large, MU_LOCAL_FILE_CAP + 1u);
         result(mutate(&tools, state, "f", NULL, "x", 1), MU_ACTION_ERROR, 0, 0, "file_capacity");
@@ -447,6 +465,22 @@ int main(void)
           change = yyjson_obj_get(yyjson_doc_get_root(json.doc), "change");
           CHECK(yyjson_is_true(yyjson_obj_get(change, "preview_truncated")));
           CHECK(yyjson_get_len(yyjson_obj_get(change, "after_preview")) == 2047); mu_json_close(&json); }
+        /* A late edit must be visible. Both naive 64-byte context edges
+         * land inside multibyte characters shared by the two versions. */
+        memset(large, 'x', 6000); large[6000] = 0;
+        memcpy(large + 2935, "甲", 3);
+        memcpy(large + 3000, "OLD", 3);
+        memcpy(large + 3066, "乙", 3);
+        save(path, large, 6000);
+        memcpy(changed, large, 6001); memcpy(changed + 3000, "NEW", 3);
+        check_preview(mutate(&tools, state, "f", "OLD", "NEW", 0), 2938, large, 128, changed, 128);
+        contents(path, changed);
+        memcpy(large, changed, 6000); memcpy(large + 6000, "!\n", 3);
+        check_preview(mutate(&tools, state, "f", NULL, large, 1), 5936, changed, 64, large, 66);
+        check_preview(mutate(&tools, state, "f", "!\n", "", 0), 5936, large, 66, changed, 64);
+        large[6000] = 0; large[0] = 'z';
+        check_preview(mutate(&tools, state, "f", NULL, large, 1), 0, changed, 65, large, 65);
+        contents(path, large);
         free(large);
     }
     sync_fault = 1; unlink_fault = 2;

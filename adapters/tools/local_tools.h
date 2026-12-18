@@ -162,12 +162,15 @@ mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scop
  * atomic compare-and-swap and does not protect the final check/rename interval.
  * Mutation JSON reports applied, durability_confirmed, cleanup_pending, the primary
  * error, a separate cleanup_error, and change (path, byte counts, before/after
- * prefixes, preview_truncated). applied describes target replacement, not all
+ * previews, preview_truncated). applied describes target replacement, not all
  * filesystem effects: true confirms replacement, false means no replacement by
  * this action, and null means EIO/interruption left the replacement outcome
  * uncertain. Never automatically retry an uncertain mutation. Error strings are
  * "none" on success. change describes prepared content, not proof of commit.
- * Prefixes are at most 2048 UTF-8-complete bytes each, not a patch or a workspace-wide diff.
+ * Each preview carries at most 2048 UTF-8-complete bytes. If either file
+ * exceeds that limit, both start near the first difference and may omit a
+ * common tail. preview_offset is the shared byte offset (zero if absent).
+ * A truncated preview cannot establish the full difference.
  * Failure/cancellation after replacement never claims unchanged or rolls back.
  * A failed temporary-file cleanup is retained for close; further mutations fail.
  *

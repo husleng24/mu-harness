@@ -262,6 +262,15 @@ static void presentation(void)
         "\"preview_truncated\":true,\"before_preview\":\"x\",\"after_preview\":\"y\"}}");
     present(out, 8192, &r, MU_TUI_TOOLS_FULL);
     CHECK(wcsstr(out, L"- x\n\\ No final LF\n+ y\n\\ Preview ends here\n"));
+    r.data.observation.output = bytes("{\"applied\":true,\"change\":{\"path\":\"file\",\"before_bytes\":5003,\"after_bytes\":5004,"
+        "\"preview_offset\":5000,\"preview_truncated\":true,\"before_preview\":\"old\",\"after_preview\":\"new\\n\"}}");
+    present(out, 8192, &r, MU_TUI_TOOLS_FULL);
+    CHECK(wcsstr(out, L"\"preview_offset\":5000") && wcsstr(out, L"Preview diff (truncated)"));
+    CHECK(wcsstr(out, L"- old\n\\ No final LF\n+ new\n") && !wcsstr(out, L"Preview ends here"));
+    r.data.observation.output = bytes("{\"applied\":true,\"change\":{\"path\":\"file\",\"before_bytes\":3,\"after_bytes\":4,"
+        "\"preview_offset\":5000,\"preview_truncated\":true,\"before_preview\":\"old\",\"after_preview\":\"new\\n\"}}");
+    present(out, 8192, &r, MU_TUI_TOOLS_FULL);
+    CHECK(!wcsstr(out, L"Preview diff") && wcsstr(out, L"\"preview_offset\":5000"));
     r.data.observation.output = bytes(mutation);
     present(out, 8192, &r, MU_TUI_TOOLS_COMPACT);
     CHECK(wcsstr(out, L"\"applied\":null") && wcsstr(out, L"\"durability_confirmed\":false"));

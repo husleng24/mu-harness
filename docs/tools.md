@@ -163,9 +163,11 @@ mu run --provider "$MU_PROVIDER" --model "$MU_MODEL" \
 | `error` | 首个操作错误；无错误为 `none` |
 | `cleanup_error` | 单独保留后续清理错误，避免覆盖原始失败 |
 | `cleanup_pending` | 临时文件清理仍由实例持有，后续修改拒绝，`close` 负责显式清理 |
-| `change` | 准备的前／后内容字节数与前缀预览；可能为 null。只有结合 `applied` 才能判断是否提交 |
+| `change` | 准备的前后内容字节数与预览，可能为 null。只有结合 `applied` 才能判断是否提交 |
 
-预览每侧最多 2048 个完整 UTF-8 字节，`preview_truncated` 明示省略，不截断实际写入数据。它不是可应用 patch，也不是任务累计差异。`applied=true` 后的同步／关闭／取消错误不能伪装成未修改；`applied=null` 不自动重试，须先核验实际文件。工具不会回滚已经发生的替换。
+两版都不超过 2048 字节时预览保留全文。否则先找不重叠的公共前缀和后缀，各保留靠近改动的至多 64 字节上下文。两侧预览从同一字节偏移 `preview_offset` 开始，省略该字段表示 0。每侧仍最多 2048 字节，边界向内对齐 UTF-8。任一侧省略字节时 `preview_truncated=true`，大段或分散修改可能只显示第一处。预览仅供核对本次修改，不截断实际写入数据。
+
+`applied=true` 后的同步、关闭或取消错误仍须处理。`applied=null` 时不自动重试，须先核验实际文件。工具不会回滚已经发生的替换。
 
 ### run_process
 

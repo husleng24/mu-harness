@@ -161,10 +161,6 @@ done:
     return ok;
 }
 
-/* Both boundaries move inward only through continuation bytes. The matched
- * literal itself starts and ends at code point boundaries in validated text. */
-static int continuation(char c) { return ((unsigned char)c & 192u) == 128u; }
-
 static const char *search(scan_t *s, size_t size)
 {
     const char *text = s->content;
@@ -182,20 +178,20 @@ static const char *search(scan_t *s, size_t size)
             ++cursor;
         }
         hit.line = line; hit.position = pos;
-        left = pos - start > 64 ? pos - 64 : start;
+        left = pos - start > MU_SNIPPET_CONTEXT ? pos - MU_SNIPPET_CONTEXT : start;
         right = pos + width;
-        while (right < size && right - (pos + width) < 64 && text[right] != '\n') ++right;
-        while (continuation(text[left])) ++left;
-        while (right < size && continuation(text[right])) --right;
+        while (right < size && right - (pos + width) < MU_SNIPPET_CONTEXT && text[right] != '\n') ++right;
+        while (mu_continuation(text[left])) ++left;
+        while (right < size && mu_continuation(text[right])) --right;
         hit.snippet = (mu_bytes_t){(const unsigned char *)text + left, right - left};
         /* Only the snippet travels with the search. Matches arrive in order,
          * so reuse the suggested read until a snippet extends past its end. */
         if (right > end) {
             hit.offset = pos > MU_READ_RANGE_CAP / 2 ? pos - MU_READ_RANGE_CAP / 2 : 0;
-            while (continuation(text[hit.offset])) ++hit.offset;
+            while (mu_continuation(text[hit.offset])) ++hit.offset;
             end = hit.offset + MU_READ_RANGE_CAP;
             if (end > size) end = size;
-            while (end < size && continuation(text[end])) --end;
+            while (end < size && mu_continuation(text[end])) --end;
             hit.length = end - hit.offset;
         }
         if (!append(s, 0, &hit)) return "cannot encode search result";

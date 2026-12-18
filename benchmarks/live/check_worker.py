@@ -206,6 +206,29 @@ def check_search_ranges(binary, baseline=False):
           'body', code in text, 'distinct summaries', len(set(details)))
 
 
+def check_edit_preview(binary, baseline=False):
+    before = 'x' * 3000 + 'OLD' + 'z' * 2997
+    replies = [batch(0, ('write_file', dict(path='sample', content=before, overwrite=False))),
+               batch(1, ('edit_file', dict(path='sample', old_text='OLD', new_text='NEW'))),
+               batch(2, ('read_file', dict(path='sample', offset=3000, length=3))),
+               dict(role='assistant', content='done')]
+    *packets, row = exercise(binary, replies, mode='--long')
+    assert row['outcomes'] == ['replaced', 'replaced', 'ok']
+    result = json.loads(packets[2]['messages'][-1]['content'])['output']
+    change = json.loads(result)['change']
+    observed = json.loads(packets[3]['messages'][-1]['content'])['records'][-1]
+    assert json.loads(observed['output'])['content'] == 'NEW'
+    assert change['preview_truncated'] and change['before_bytes'] == change['after_bytes'] == 6000
+    start = change.get('preview_offset', 0)
+    left, right = change['before_preview'], change['after_preview']
+    if baseline:
+        assert start == 0 and left == right == before[:2048]
+    else:
+        assert start == 2936 and left == before[start:3067] and right == left.replace('OLD', 'NEW')
+    print(binary, 'edit', len(result.encode()), 'observation bytes', len(left) + len(right), 'preview bytes',
+          'visible', left != right)
+
+
 def check_history(layout, mode, packets, replies):
     """Verify the exact native suffix, association and privacy at every boundary."""
     from os.path import commonprefix
@@ -790,9 +813,10 @@ if __name__ == '__main__':
         check_diagnostics(Path('build/mu-worker'))
         sys.exit(0)
     if sys.argv[1] == 'long':
-        check_search_ranges('build/mu-worker')
-        if len(sys.argv) == 3:
-            check_search_ranges(sys.argv[2], baseline=True)
+        for probe in (check_search_ranges, check_edit_preview):
+            probe('build/mu-worker')
+            if len(sys.argv) == 3:
+                probe(sys.argv[2], baseline=True)
         for mode in LONG_MODES:
             check_long_arguments(mode)
         check_long_prefix()
