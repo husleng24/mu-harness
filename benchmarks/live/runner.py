@@ -501,9 +501,11 @@ def responses_calls(reply):
 
 
 class Meter:
-    def __init__(self, send, client=None):
+    def __init__(self, send, client=None, *, initial=None, ledger=None):
         self.send = send
         self.client = client
+        self.initial = initial
+        self.ledger = ledger
         self.events = []
         self.stop = None
         self.seen = {}
@@ -584,10 +586,25 @@ class Meter:
         if self.client in LONG:
             if not self.events:
                 event['initial_sha256'] = hashlib.sha256(payload).hexdigest()
+                if self.initial is not None and self.initial != event['initial_sha256']:
+                    self.stop = 'initial_mismatch'
+                    return None
             event['projected'] = bool(self.events) and messages[-1]['role'] == 'user'
         if self.client in STUDIES['memory']:
             event['summary'] = 'tools' not in request
+        # Write ahead of the possible send. A missing receipt is an
+        # unresolved attempt even when the independent grader never exits.
+        if self.ledger is not None:
+            print(json.dumps(dict(attempt=len(self.events) + 1)), file=self.ledger, flush=True)
         self.events.append(event)
+        try:
+            return self.exchange(payload, event)
+        finally:
+            if self.ledger is not None:
+                print(json.dumps(dict(receipt=len(self.events), **event)), file=self.ledger, flush=True)
+
+    def exchange(self, payload, event):
+        codex = self.client == 'codex'
         start = time.monotonic()
         try:
             status, body = self.send(payload)
@@ -708,7 +725,7 @@ def serve(server, child, meter):
                 break
 
 
-def run_trial(task, sample, client, send):
+def run_trial(task, sample, client, send, *, initial=None, ledger=None):
     long_task = client in LONG
     terminal = long_task and task in TERMINAL_21
     if terminal:
@@ -718,7 +735,7 @@ def run_trial(task, sample, client, send):
     else:
         checksum_expected = (HOLDOUT if task in HOLDOUT else TASKS)[task]
     job = f'{client}-{sample}'
-    meter = Meter(send, client)
+    meter = Meter(send, client, initial=initial, ledger=ledger)
     print('Starting', task, job, flush=True)
     start = time.monotonic()
     with tempfile.TemporaryDirectory() as private, socket.socket(socket.AF_UNIX) as server:
@@ -729,8 +746,9 @@ def run_trial(task, sample, client, send):
                    PYTHONPATH=os.pathsep.join(str(Path('benchmarks', p).resolve()) for p in ('harbor', 'live')),
                    BENCH_SOCKET=addr, BENCH_CLIENT=client, BENCH_CHECKSUM=checksum_expected)
         folder = 'upstream/tasks' if long_task else 'tasks'
+        environment = 'live_agent:TerminalDocker' if terminal else 'docker'
         command = ['harbor', 'run', '--path', f'{folder}/{task}', '--agent', 'live_agent:Live',
-                   '-e', 'docker', '-n', '1', '-k', '1', '--max-retries', '0', '--no-force-build',
+                   '-e', environment, '-n', '1', '-k', '1', '--max-retries', '0', '--no-force-build',
                    '--job-name', job, '--delete', '--quiet']
         # The subprocess inherits neither the API secret nor GitHub's runner environment.
         with subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -762,6 +780,8 @@ def run_trial(task, sample, client, send):
                 'unexpected trial mount': 'mount',
                 'expected offline agent phase': 'network_policy',
                 'unexpected terminal network policy': 'network_policy',
+                'package allowlist missing': 'dependency_policy',
+                'dependency check failed': 'dependency_check',
                 'task differs from the controls': 'task_identity',
                 'unacceptable trial isolation': 'container_isolation',
             }.get((trial.get('exception_info') or {}).get('exception_message'), 'harbor')

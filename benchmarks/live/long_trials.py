@@ -1,5 +1,4 @@
 """One metered smoke trial per clean runner, after verifier and transport controls."""
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -66,6 +65,8 @@ def preflight_ok(task, client, row):
 
 def permitted(env, event):
     return (env.get('GITHUB_ACTIONS') == 'true' and env.get('GITHUB_RUN_ATTEMPT') == '1'
+            and env.get('GITHUB_RUN_NUMBER', '').isdecimal()
+            and env.get('GITHUB_RUN_NUMBER') == env.get('APPROVED_RUN_NUMBER')
             and env.get('GITHUB_EVENT_NAME') == 'push' and event.get('created') is True
             and env.get('GITHUB_REF') == event.get('ref') == REF
             and env.get('GITHUB_REPOSITORY') == REPOSITORY and env.get('GITHUB_ACTOR') == 'husleng24')
@@ -85,20 +86,6 @@ def completed(row):
             and row.get('chat_error') in ('none', 'length', 'output_capacity', 'action_limit'))
 
 
-def checked_transport(key, client, digest):
-    """Refuse a changed first request before it can leave the runner."""
-    first = True
-
-    def send(payload):
-        nonlocal first
-        if first and hashlib.sha256(payload).hexdigest() != digest:
-            raise ValueError('initial request changed after preflight')
-        first = False
-        return runner.post(key, payload, client)
-
-    return send
-
-
 def main():
     key = os.environ.pop('BENCH_MODEL_API_KEY', None)
     if sys.argv[1:] == ['plan'] and key is None:
@@ -113,8 +100,8 @@ def main():
     if mode == 'preflight':
         if key is not None:
             raise SystemExit('preflight must not receive a key')
-        with probe.open('x') as out:
-            row = runner.run_trial(task, 0, client, synthetic)
+        with probe.open('x') as out, (RESULTS / 'synthetic.jsonl').open('x') as ledger:
+            row = runner.run_trial(task, 0, client, synthetic, ledger=ledger)
             row.pop('peak_cny', None)
             json.dump(row, out)
         if not preflight_ok(task, client, row):
@@ -128,9 +115,9 @@ def main():
         raise SystemExit('failed preflight')
     if not key or not key.strip() or not key.isascii() or not key.isprintable():
         raise SystemExit('missing or invalid secret format')
-    send = checked_transport(key.strip(), client, preflight['events'][0]['initial_sha256'])
-    with (RESULTS / 'paid.json').open('x') as out:
-        row = runner.run_trial(task, 1, client, send)
+    with (RESULTS / 'paid.json').open('x') as out, (RESULTS / 'ledger.jsonl').open('x') as ledger:
+        row = runner.run_trial(task, 1, client, lambda data: runner.post(key.strip(), data, client),
+                               initial=preflight['events'][0]['initial_sha256'], ledger=ledger)
         row['valid'] = completed(row)
         json.dump(row, out)
     print(task, client, 'reward', row['reward'], 'stop', row['stop'], 'error', row['error'],

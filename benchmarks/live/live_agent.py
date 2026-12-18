@@ -6,9 +6,22 @@ from pathlib import Path
 import time
 
 from harbor.agents.base import BaseAgent
+from harbor.environments.docker.docker import DockerEnvironment
+from harbor.models.task.config import NetworkMode, NetworkPolicy
 from harbor.models.task.task import Task
 from mu_agent import docker_exec, read_delivery
 from runner import DEEP_SWE, LIMIT, LONG, TERMINAL_21, instruction_suffix, mu_stop, worker_command
+
+
+PACKAGES = NetworkPolicy(network_mode=NetworkMode.ALLOWLIST, allowed_hosts=[
+    'archive.ubuntu.com', 'security.ubuntu.com', 'pypi.org', 'files.pythonhosted.org'])
+
+
+class TerminalDocker(DockerEnvironment):
+    """Provision Harbor's phase controls without rewriting a public task or its digest."""
+
+    def __init__(self, *args, phase_network_policies=(), **kwargs):
+        super().__init__(*args, phase_network_policies=(*phase_network_policies, PACKAGES), **kwargs)
 
 
 async def docker(*args):
@@ -22,6 +35,23 @@ async def docker(*args):
 
 async def inspect(container):
     return json.loads(await docker('inspect', container))[0]
+
+
+async def check_dependencies(container):
+    # Check the installed proxy before any task commands or paid sends.
+    # Hosts see neither agent input nor task files. Test only HTTP headers.
+    await docker('exec', container, 'sh', '-ec', """
+        head_request() {
+            if command -v curl >/dev/null; then
+                curl -sI --max-time 10 "$1" >/dev/null
+            else
+                python3 -I -c 'import sys, urllib.request as r
+with r.urlopen(r.Request(sys.argv[1], method="HEAD"), timeout=10): pass' "$1"
+            fi
+        }
+        head_request https://pypi.org/
+        if head_request https://example.org/; then exit 1; fi
+    """)
 
 
 def check_mounts(state, trial):
@@ -63,12 +93,14 @@ class Live(BaseAgent):
             self.network = None
             mode = state['HostConfig']['NetworkMode']
             networks = state['NetworkSettings']['Networks']
-            if self.deep:
-                if mode != 'none' and not (mode.startswith('container:') and not networks):
-                    raise ValueError('unexpected Docker network namespace')
-                self.checkout = tuple(self.command)
-            elif not self.terminal or mode == 'host' or len(networks) != 1 or mode not in networks:
+            if mode != 'none' and not (mode.startswith('container:') and not networks):
                 raise ValueError('unexpected Docker network namespace')
+            if self.deep:
+                self.checkout = tuple(self.command)
+            elif not self.terminal or not mode.startswith('container:'):
+                raise ValueError('unexpected Docker network namespace')
+            else:
+                self.sidecar = mode.split(':', 1)[1]
         else:
             if state['Mounts']:
                 raise ValueError('unexpected trial mounts')
@@ -93,8 +125,28 @@ class Live(BaseAgent):
         # run. Check it before opening the meter or starting the worker.
         if self.deep and environment.network_policy.network_mode.value != 'no-network':
             raise ValueError('expected offline agent phase')
-        if self.terminal and environment.network_policy.network_mode.value != 'public':
+        if not self.terminal:
+            return await self.drive(instruction, context)
+        original = environment.network_policy
+        if original.network_mode != NetworkMode.PUBLIC:
             raise ValueError('unexpected terminal network policy')
+        # The verifier installs its own dependencies in this same container.
+        # Preserve its policy and the services started by the worker.
+        await environment.set_network_policy(PACKAGES)
+        try:
+            state = (await docker('exec', self.sidecar, 'network-policy', 'show')).decode().splitlines()
+            if (state[:1] != ['mode: controlled egress']
+                    or [line.split()[-1] for line in state[2:]] != PACKAGES.allowed_hosts):
+                raise ValueError('package allowlist missing')
+            try:
+                await check_dependencies(self.container)
+            except RuntimeError as error:
+                raise ValueError('dependency check failed') from error
+            await self.drive(instruction, context)
+        finally:
+            await environment.set_network_policy(original)
+
+    async def drive(self, instruction, context):
         started = time.monotonic()
         reader, writer = await asyncio.open_unix_connection(os.environ['BENCH_SOCKET'], limit=LIMIT + 1)
         prompt = instruction + instruction_suffix(self.name(), self.terminal)

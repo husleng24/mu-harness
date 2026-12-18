@@ -1,11 +1,12 @@
 """Exercise the long-task spending gates without network access or API keys."""
 import hashlib
+import io
 import json
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 import long_trials
 import runner
@@ -117,17 +118,30 @@ class LongTrial(unittest.TestCase):
             self.assertEqual(meter.stop, 'cost_budget')
             self.send.return_value = self.response(50, 30, 12)
 
-    @patch('runner.post')
-    def test_no_request_before_exact_task_binding(self, post):
+    def test_no_request_before_exact_task_binding(self):
         digest = hashlib.sha256(b'approved').hexdigest()
-        send = long_trials.checked_transport('fixture', 'mu-long', digest)
-        with self.assertRaises(ValueError):
-            send(b'changed')
-        post.assert_not_called()
-        send(b'approved')
-        post.assert_called_once_with('fixture', b'approved', 'mu-long')
-        send(b'with tool feedback')
-        self.assertEqual(post.call_count, 2)
+        log = io.StringIO()
+        meter = runner.Meter(self.send, 'mu-long', initial=digest, ledger=log)
+        self.assertIsNone(meter.request(self.packet))
+        self.assertEqual((meter.events, meter.stop, log.getvalue()), ([], 'initial_mismatch', ''))
+        self.send.assert_not_called()
+
+    def test_receipts_survive_transport_failure_without_retaining_content(self):
+        log = io.StringIO()
+        payload = json.dumps(self.meter.chat_request(self.packet), ensure_ascii=False).encode()
+
+        def send(data):
+            self.assertEqual(json.loads(log.getvalue().splitlines()[-1]), {'attempt': 1})
+            return self.send(data)
+        meter = runner.Meter(send, 'mu-long', initial=hashlib.sha256(payload).hexdigest(), ledger=log)
+        self.assertIsNotNone(meter.request(self.packet))
+        self.assertEqual(json.loads(log.getvalue().splitlines()[1]), {'receipt': 1, **meter.events[0]})
+        meter.send = Mock(side_effect=TimeoutError)
+        self.assertIsNone(meter.request(self.packet))
+        records = [json.loads(line) for line in log.getvalue().splitlines()]
+        self.assertEqual(records[2:], [{'attempt': 2}, {'receipt': 2, **meter.events[1]}])
+        self.assertNotIn('fixture', log.getvalue())
+        self.assertEqual(meter.stop, 'timeout')
 
     def test_terminal_controls_are_bound_to_the_exact_public_task(self):
         task, checksum = next(iter(runner.TERMINAL_21.items()))
@@ -166,9 +180,12 @@ class LongTrial(unittest.TestCase):
 
     def test_one_shot_ref_and_actor(self):
         env = dict(GITHUB_ACTIONS='true', GITHUB_RUN_ATTEMPT='1', GITHUB_ACTOR='husleng24',
+                   GITHUB_RUN_NUMBER='42', APPROVED_RUN_NUMBER='42',
                    GITHUB_EVENT_NAME='push', GITHUB_REPOSITORY=long_trials.REPOSITORY, GITHUB_REF=long_trials.REF)
         event = dict(created=True, ref=long_trials.REF)
         self.assertTrue(long_trials.permitted(env, event))
+        self.assertFalse(long_trials.permitted({}, event))
+        self.assertFalse(long_trials.permitted(dict(env, GITHUB_RUN_NUMBER='43'), event))
         for key in env:
             self.assertFalse(long_trials.permitted(dict(env, **{key: 'other'}), event))
         self.assertFalse(long_trials.permitted(env, dict(event, created=False)))
