@@ -137,16 +137,25 @@ static int observe(void *ctx, const mu_context_t *delta)
     return 0;
 }
 
+static mu_memory_options_t memory_profile(const char *profile)
+{
+    if (!strcmp(profile, "--long")) return (mu_memory_options_t){MU_MEMORY_DECISION, 0, 2};
+    if (!strcmp(profile, "--checkpoint")) return (mu_memory_options_t){MU_MEMORY_CHECKPOINT, 8, 2};
+    if (!strcmp(profile, "--checkpoint=4,2")) return (mu_memory_options_t){MU_MEMORY_CHECKPOINT, 4, 2};
+    if (!strcmp(profile, "--checkpoint=3,1")) return (mu_memory_options_t){MU_MEMORY_CHECKPOINT, 3, 1};
+    if (!strcmp(profile, "--checkpoint=2,1")) return (mu_memory_options_t){MU_MEMORY_CHECKPOINT, 2, 1};
+    return (mu_memory_options_t){0};
+}
+
 int main(int argc, char **argv)
 {
     const char *profile = argc == 5 ? argv[3] : "";
-    size_t trigger = !strcmp(profile, "--checkpoint") ? 8u : !strcmp(profile, "--checkpoint=4") ? 4u : 0u;
-    int extended = trigger || !strcmp(profile, "--long");
+    mu_memory_options_t memory = memory_profile(profile);
+    int extended = memory.mode != MU_MEMORY_KEEP;
     mu_local_decision_t decision;
     char workspace[1024];
     const char *error;
     mu_task_options_t options = mu_task_options_defaults();
-    mu_memory_options_t memory = {0};
     mu_session_config_t config = {0};
     mu_session_result_t result = {0};
     mu_task_t *task = NULL;
@@ -168,8 +177,6 @@ int main(int argc, char **argv)
     if (extended) {
         if (mu_local_decision_init(&decision, options.text) != MU_OK) return 1;
         options.scope.evidence = &decision.evidence;
-        /* Vary only the trigger, keeping the same two raw groups on rebuild. */
-        memory = (mu_memory_options_t){trigger ? MU_MEMORY_CHECKPOINT : MU_MEMORY_DECISION, trigger, 2};
         mu_task_decision_config(&config, &decision.memory);
     }
     counts.scope = options.scope;

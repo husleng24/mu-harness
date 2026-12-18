@@ -127,7 +127,7 @@ def main():
         raise ValueError("unexpected model")
     variants = [("flags", "upstream/build/mu-worker", "--long"),
                 ("inline", "build/mu-worker", "--long"),
-                ("four", "build/mu-worker", "--checkpoint=4"),
+                ("four", "build/mu-worker", "--checkpoint=4,2"),
                 ("eight", "build/mu-worker", "--checkpoint")]
     with Path("results/resume.jsonl").open("w") as log:
         for index, release in enumerate(("amber-27", "indigo-84")):

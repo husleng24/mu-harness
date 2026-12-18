@@ -9,7 +9,9 @@ import time
 from contextlib import contextmanager
 
 
-LONG_MODES = {'--long': 2, '--checkpoint=4': 4, '--checkpoint': 8}
+# Raw window before rebuild, groups retained, native turns out of 75.
+LONG_MODES = {'--long': (2, 2, 2), '--checkpoint=2,1': (2, 1, 38), '--checkpoint=3,1': (3, 1, 50),
+              '--checkpoint=4,2': (4, 2, 50), '--checkpoint': (8, 2, 64)}
 
 
 def serialize(messages):
@@ -208,12 +210,12 @@ def check_history(layout, mode, packets, replies):
     """Verify the exact native suffix, association and privacy at every boundary."""
     from os.path import commonprefix
 
-    interval = LONG_MODES[mode] - 1
-    start = native = shared = total = peak = 0
+    trigger, keep, expected = LONG_MODES[mode]
+    start = native = shared = total = peak = raw = 0
     previous = b''
     for turn, packet in enumerate(packets):
         messages = packet['messages']
-        if turn > 2 and (turn - 2) % interval == 0:
+        if turn > trigger and (turn - keep) % (trigger - keep + 1) == 0:
             start = turn
         assert messages[:2] == packets[0]['messages']
         assert ('read_evidence' in [t['function']['name'] for t in packet['tools']]) == bool(start)
@@ -223,7 +225,7 @@ def check_history(layout, mode, packets, replies):
             assert projection == packets[start]['messages'][2]
             content = json.loads(projection['content'])
             assert content['source_revision'] == 1 + sum(1 + 2*len(r['tool_calls']) for r in replies[:start])
-            assert sum(r['kind'] == 'decision' for r in content['records']) == 2
+            assert sum(r['kind'] == 'decision' for r in content['records']) == keep
         tail = iter(messages[3 if start else 2:])
         for reply in replies[start:turn]:
             assert next(tail) == reply
@@ -232,14 +234,15 @@ def check_history(layout, mode, packets, replies):
                 assert result['role'] == 'tool' and result['tool_call_id'] == call['id']
                 assert json.loads(result['content'])['status'] == 'ok'
         assert next(tail, None) is None
+        raw += turn - start + (keep if start else 0)
         native += int(turn > start)
         current = json.dumps(packet, ensure_ascii=False, separators=(',', ':')).encode()
         total += len(current)
         peak = max(peak, len(current))
         shared += len(commonprefix([previous, current]))
         previous = current
-    assert native == {'--long': 2, '--checkpoint=4': 50, '--checkpoint': 64}[mode]
-    print(json.dumps(dict(layout=layout, mode=mode, requests=len(packets), native=native,
+    assert native == expected
+    print(json.dumps(dict(layout=layout, mode=mode, requests=len(packets), native=native, raw=raw,
                           total=total, shared=shared, peak=peak, unshared=total-shared)))
 
 
@@ -280,7 +283,9 @@ def check_long_prefix():
         *packets, row = exercise('build/mu-worker', replies, mode='--long')
         assert len(packets) == 75 and row['executed'] == 221 and row['outcomes'] == ['ok'] * 221, row
         check_history(layout, '--long', packets, replies)
-        for mode in ('--checkpoint=4', '--checkpoint'):
+        for mode in LONG_MODES:
+            if mode == '--long':
+                continue
             *segmented, other = exercise('build/mu-worker', replies, mode=mode)
             assert other == row and len(segmented) == len(packets)
             assert segmented[:3] == packets[:3]

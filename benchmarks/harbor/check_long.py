@@ -168,12 +168,12 @@ def main():
     parser.add_argument("--image", default="ubuntu:24.04", help="local Docker image providing cmp and head")
     args = parser.parse_args()
     print(json.dumps(exercise(args.worker, args.image, 200, "left", "search")), flush=True)
-    for mode in ("long", "checkpoint"):
+    for mode in ("long", "checkpoint", "checkpoint=2,1", "checkpoint=3,1", "checkpoint=4,2"):
         for count, code, read in [(200, "left", read_file), (200, "right", read_file),
                                   (252, "left", read_file), (200, "left", head)]:
             print(json.dumps(exercise(args.worker, args.image, count, code, mode, read)), flush=True)
         for count, code in [(252, "left"), (252, "right"), (254, "left")]:
-            if args.baseline:
+            if args.baseline and mode in ("long", "checkpoint"):
                 print(json.dumps(exercise(args.baseline, args.image, count, code, mode, head, "lookup")), flush=True)
             print(json.dumps(exercise(args.worker, args.image, count, code, mode, head, "inline")), flush=True)
 

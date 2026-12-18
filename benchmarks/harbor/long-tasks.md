@@ -232,6 +232,10 @@ docker pull ubuntu:24.04
 python3 -B benchmarks/live/check_worker.py long
 ```
 
+将 `83fa393` 的独立 worker 路径作为 `long` 的第二个参数，还会在同一段源代码上对比跨行读取和历史检索结果。两个程序都按建议的 `path,offset,length` 去重，完整性由同一个超大文件造成的缺口检验。
+
+长度对照同时统计 `native`（有原生工具后缀的请求数）和 `raw`（各次输入中原始工具组数之和，包含视图内最近的组）。`--long` 每次保留两组，`--checkpoint=3,1` 在一、二、三组之间循环。75 次输入恰好都包含 147 组原始记录。`--checkpoint=2,1` 进一步减少原始组数。`--checkpoint=4,2` 和 `--checkpoint`（8、2）用于测量保留更多历史的代价。数字依次为触发上限与重建后保留组数。以上简写仅用于隔离评测程序。
+
 ### 工作区与提交差异
 
 三题的官方收集步骤比较任务基准与 `HEAD`，见 [HTTPX](https://github.com/datacurve-ai/deep-swe/blob/0b9fabbb63b9104d678fe965e1632f2dd9eaa2ea/tasks/httpx-streaming-json-iteration/task.toml)、[Tengo](https://github.com/datacurve-ai/deep-swe/blob/0b9fabbb63b9104d678fe965e1632f2dd9eaa2ea/tasks/tengo-destructuring-bindings/task.toml) 和 [Eicrud](https://github.com/datacurve-ai/deep-swe/blob/0b9fabbb63b9104d678fe965e1632f2dd9eaa2ea/tasks/eicrud-keyset-pagination-cursor/task.toml)。工作进程退出后，[只读检查](delivery.sh)在同一容器中比较两棵提交树，并用 Git 状态检测待提交变化，包括已暂存和未忽略的新文件。它不做提交、不刷新索引，也不导出路径、提交号或补丁。仅用来定位交付阶段，最终得分由独立判题器确定。
