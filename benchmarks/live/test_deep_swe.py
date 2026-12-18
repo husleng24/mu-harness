@@ -56,6 +56,21 @@ class LongTrial(unittest.TestCase):
             self.assertEqual(meter.stop, 'bad_request')
         self.send.assert_not_called()
 
+    def test_diagnose_first_bad_argument_without_changing_the_reply(self):
+        self.tools.append(dict(type='function', function=dict(name='read_evidence')))
+        status, body = self.response(50, 30, 12)
+        reply = json.loads(body)
+        calls = [dict(type='function', id=str(i), function=dict(name=name, arguments=arg))
+                 for i, (name, arg) in enumerate([('read_file', '{}'), ('read_evidence', '["private-marker"]'),
+                                                  ('run_process', '{')])]
+        reply['choices'][0] = dict(finish_reason='tool_calls', message=dict(role='assistant', tool_calls=calls))
+        self.send.return_value = status, json.dumps(reply).encode()
+        self.assertEqual(json.loads(self.meter.request(self.packet)), reply)
+        event, = self.meter.events
+        self.assertEqual((event['argument_issue'], event['argument_index']), ('not_object', 1))
+        self.assertNotIn('private-marker', json.dumps(event))
+        self.send.assert_called_once()
+
     def test_one_shot_ref_and_actor(self):
         env = dict(GITHUB_ACTIONS='true', GITHUB_RUN_ATTEMPT='1', GITHUB_ACTOR='husleng24',
                    GITHUB_EVENT_NAME='push', GITHUB_REPOSITORY=deep_swe.REPOSITORY, GITHUB_REF=deep_swe.REF)
@@ -87,3 +102,4 @@ class LongTrial(unittest.TestCase):
         self.assertFalse(deep_swe.completed(dict(row, error='UnexpectedVerifier')))
         self.assertFalse(deep_swe.completed(dict(row, dispatches=2)))
         self.assertFalse(deep_swe.completed(dict(row, steps=769)))
+        self.assertFalse(deep_swe.completed(dict(row, stop='model', chat_error='arguments')))

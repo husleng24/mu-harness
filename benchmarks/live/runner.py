@@ -641,7 +641,11 @@ class Meter:
                 allowed = TOOLS | {'read_evidence'} if self.client == 'mu-long' else TOOLS
                 name, digest = proposal(call, CODEX_NAMES if codex else allowed)
                 event['tools'].append(name)
-                if name in TOOL_RESULTS and self.client in STUDIES['parity'] and 'argument_issue' not in event:
+                # Label only the first observable issue. The Chat adapter
+                # remains responsible for accepting or rejecting the batch.
+                if ('argument_issue' not in event and
+                        ((self.client == 'mu-long' and name != 'other') or
+                         (self.client in STUDIES['parity'] and name in TOOL_RESULTS))):
                     issue = argument_issue(call['function'].get('arguments'))
                     if issue:
                         event.update(argument_issue=issue, argument_index=len(event['tools']) - 1)

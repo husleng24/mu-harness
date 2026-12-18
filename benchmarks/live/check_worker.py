@@ -20,8 +20,9 @@ def serialize(messages):
 
 @contextmanager
 def worker_container(binary, mode=None):
+    model = 'deepseek-ai/DeepSeek-V4.1-Flash' if mode == '--long' else 'fixture'
     ident = subprocess.check_output(['docker', 'create', '--network', 'none', '-i', '-w', '/tmp',
-                                     'ubuntu:24.04', '/tmp/worker', '--isolated-harbor', 'fixture',
+                                     'ubuntu:24.04', '/tmp/worker', '--isolated-harbor', model,
                                      *([mode] if mode else []), 'probe'], text=True).strip()
     try:
         subprocess.run(['docker', 'cp', str(binary), ident + ':/tmp/worker'], check=True)
@@ -138,6 +139,34 @@ def batch(turn, *calls):
     return dict(role='assistant', content=None, reasoning_content='private-fixture', tool_calls=[
         dict(id=f'call_{turn}_{i}', type='function', function=dict(name=name, arguments=json.dumps(args)))
         for i, (name, args) in enumerate(calls)])
+
+
+def check_long_arguments():
+    """Match the observed batch counts, never reconstruct private arguments."""
+    write = ('write_file', dict(path='note', content='ok', overwrite=False))
+    read = ('read_file', dict(path='note', offset=0, length=2))
+    prefix = [batch(0, write, read)] + [batch(i, read, read, read) for i in range(1, 74)]
+    command = ('run_process', dict(cwd='.', argv=['cat', 'note']))
+    for broken in (False, True):
+        last = batch(74, command, read, read)
+        replies = prefix + [last]
+        if broken:
+            last['tool_calls'][2]['function']['arguments'] = r'{"path":"private-fixture\q"}'
+        else:
+            replies.append(dict(role='assistant', content='done'))
+        *packets, row = exercise('build/mu-worker', replies, int(broken), '--long')
+        events = replay('mu-long', packets, replies)
+        assert len(events) == row['dispatches'] == (75 if broken else 76)
+        total = 221 if broken else 224
+        assert row['proposed'] == row['authorized'] == row['executed'] == row['observations'] == total
+        assert row['steps'] == total + len(events) and row['outcomes'] == ['replaced'] + ['ok'] * (total - 1)
+        assert row['chat_error'] == ('arguments' if broken else 'none')
+        assert 'private-fixture' not in json.dumps([row, events])
+        if broken:
+            assert events[-1]['argument_issue'] == 'escape' and events[-1]['argument_index'] == 2
+        else:
+            assert all('argument_issue' not in event for event in events)
+        print('long batch', row['chat_error'], 'dispatches', len(events), 'executed', total, 'steps', row['steps'])
 
 
 def check_feedback():
@@ -615,6 +644,9 @@ if __name__ == '__main__':
         raise SystemExit('Preflight requires assertions and no API key.')
     if sys.argv[1] == 'diagnostics':
         check_diagnostics(Path('build/mu-worker'))
+        sys.exit(0)
+    if sys.argv[1] == 'long':
+        check_long_arguments()
         sys.exit(0)
     control = check(Path('build/mu-worker'), 'run_process')
     if sys.argv[1] in ('output', 'position', 'search'):
