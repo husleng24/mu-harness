@@ -1,0 +1,106 @@
+name: Reconcile P0 evidence (public fixtures, no inference)
+on:
+  push:
+    branches: [bench/p0-audit-01]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  reconcile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 9dc96f3de80b48f1615a2dfaf526c11a1c7db9e2
+          path: control
+      - name: Rebuild the final peer, verify both revisions and exercise the native protocol without keys
+        run: |
+          mkdir checks results
+          git rev-parse HEAD > results/revision.txt
+          bash benchmarks/decision/feedback/build.sh . control
+          python3 -B benchmarks/decision/feedback.py --peer build/feedback_peer --control control/build/feedback_peer --out checks/pilot.jsonl
+          python3 -B benchmarks/decision/transfer.py --peer build/feedback_peer --seed 31 --out checks/transfer.jsonl
+          python3 -I -B benchmarks/decision/flash_transfer.py --peer build/feedback_peer --out checks
+      - name: Read pilot artifacts from run 50255664874
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50255664874
+          path: data/pilot
+          merge-multiple: true
+      - name: Read flash artifacts from run 50257811570
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50257811570
+          path: data/flash
+          merge-multiple: true
+      - name: Read flash-fields artifacts from run 50259443072
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50259443072
+          path: data/flash-fields
+          merge-multiple: true
+      - name: Read cross artifacts from run 50257204305
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50257204305
+          path: data/cross
+          merge-multiple: true
+      - name: Read the three missing cases without overwriting the interrupted job
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50275125058
+          name: three-missing-trials
+          path: data/cross
+      - name: Read fields artifacts from run 50259280468
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50259280468
+          path: data/fields
+          merge-multiple: true
+      - name: Read read artifacts from run 50259912961
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50259912961
+          path: data/read
+          merge-multiple: true
+      - name: Read lookup artifacts from run 50261939038
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50261939038
+          path: data/lookup
+          merge-multiple: true
+      - name: Require complete source data and compare with the recorded decisions
+        shell: bash
+        run: |
+          test "$(wc -l < data/cross/trials-14B-127.jsonl)" -eq 13
+          test "$(wc -l < data/cross/trials-14B-tail.jsonl)" -eq 3
+          echo 'f95852c18985e10aaaeaaf72914ad07cc23bb038323df0ff94e85180579dbb08  data/cross/trials-14B-127.jsonl' | sha256sum -c -
+          cp data/flash/trials-flash.jsonl data/cross/
+          python3 -B benchmarks/decision/feedback/score.py data/pilot | tee results/pilot.md
+          python3 -B benchmarks/decision/feedback/compare.py data/cross --with-flash | tee results/comparison.md
+          python3 -B benchmarks/decision/feedback/archived.py | tee results/checks.txt
+          for model in 0.6B 4B 14B; do
+            python3 -B benchmarks/decision/reader.py data/read/volatile.jsonl "checks/$model.json" --predictions data/read/choices-"$model"-*.jsonl > /dev/null
+            cmp "checks/$model.json" "data/read/$model.json"
+          done
+          cp data/read/counts.tsv results/
+          cat results/checks.txt results/pilot.md results/comparison.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: audited
+          path: results/
+          retention-days: 14
+          if-no-files-found: error
