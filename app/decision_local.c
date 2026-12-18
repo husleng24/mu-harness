@@ -112,7 +112,7 @@ static mu_result_t range(mu_local_decision_t *s, const mu_action_t *a, yyjson_va
         uint64_t start = yyjson_get_uint(offset);
         if (!count || !yyjson_is_uint(next) || start > UINT64_MAX - count ||
             yyjson_get_uint(next) != start + count) goto done;
-        n = snprintf(header, sizeof(header), "bytes=%zu more=yes next_offset=%" PRIu64, count, yyjson_get_uint(next));
+        n = snprintf(header, sizeof(header), "bytes=%zu next_offset=%" PRIu64, count, yyjson_get_uint(next));
     } else {
         if (next) goto done;
         n = snprintf(header, sizeof(header), "bytes=%zu more=no", count);

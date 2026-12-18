@@ -237,9 +237,9 @@ static void check_excerpt(const char *task, size_t offset, int more, const char 
     CHECK(fact.kind == MU_FACT_RESULT && fact.full_value.size && !fact.version.size);
     CHECK(expected ? same(fact.excerpt, expected) : !fact.excerpt.size);
     if (more) {
-        CHECK(snprintf(marker, sizeof(marker), "bytes=%zu more=yes next_offset=%zu see record", count, offset + count) > 0);
+        CHECK(snprintf(marker, sizeof(marker), "bytes=%zu next_offset=%zu see record", count, offset + count) > 0);
         CHECK(same(fact.value, marker));
-        CHECK(snprintf(marker, sizeof(marker), "bytes=%zu more=yes next_offset=%zu text=", count, offset + count) > 0);
+        CHECK(snprintf(marker, sizeof(marker), "bytes=%zu next_offset=%zu text=", count, offset + count) > 0);
         CHECK(fact.full_value.size == strlen(marker) + count && !memcmp(fact.full_value.data, marker, strlen(marker)));
     }
 }

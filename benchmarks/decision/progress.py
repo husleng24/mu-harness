@@ -55,7 +55,7 @@ def observations(body):
             key = re.fullmatch(r"read_file (.+) @(\d+)\+(\d+)", row["key"])
             if not key or row["record"] in suffix:
                 continue
-            if re.fullmatch(r"bytes=\d+ more=(?:yes next_offset=\d+|no) see record", row["last"]):
+            if re.fullmatch(r"bytes=\d+ (?:next_offset=\d+|more=no) see record", row["last"]):
                 missing[key.group(1)] = dict(source_revision=snapshot["source_revision"], record=row["record"])
             if key.groups()[1:] == ("0", "4096") and re.match(
                     r"bytes=\d+ more=no ", row["last"]):
