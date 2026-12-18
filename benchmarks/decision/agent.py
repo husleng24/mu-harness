@@ -57,17 +57,26 @@ def unique(pairs):
     return obj
 
 
+def tool_calls(text):
+    """Accept a complete batch or plain text. Never repair a malformed call."""
+    if "<tool_call>" not in text and "</tool_call>" not in text:
+        return []
+    if CALL.sub("", text).strip():
+        raise ValueError("Mixed or malformed calls")
+    calls = [json.loads(payload, object_pairs_hook=unique) for payload in CALL.findall(text)]
+    for c in calls:
+        if (not isinstance(c, dict) or set(c) != {"name", "arguments"} or
+                not isinstance(c["name"], str) or not isinstance(c["arguments"], dict)):
+            raise ValueError("Invalid call schema")
+    return calls
+
+
 def reply(text, turn):
     """Translate a complete tool batch or final message. No repair or retry."""
     output = []
-    if "<tool_call>" in text or "</tool_call>" in text:
-        if CALL.sub("", text).strip():
-            raise ValueError("Mixed or malformed calls")
-        for i, payload in enumerate(CALL.findall(text)):
-            c = json.loads(payload, object_pairs_hook=unique)
-            if (not isinstance(c, dict) or set(c) != {"name", "arguments"} or
-                    not isinstance(c["name"], str) or not isinstance(c["arguments"], dict)):
-                raise ValueError("Invalid call schema")
+    calls = tool_calls(text)
+    if calls:
+        for i, c in enumerate(calls):
             output.append(dict(type="function_call", id=f"i{turn}_{i}", call_id=f"c{turn}_{i}",
                                name=c["name"], arguments=compact(c["arguments"]), status="completed"))
     else:
@@ -80,8 +89,10 @@ def interact(command, respond, capture):
     """Run the same CLI transport for scripted and model-generated responses."""
     trace, final = [], []
     error = None
-    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE, text=True, encoding="utf-8") as proc:
+    # A long CLI trace can fill a stderr pipe before stdout reaches EOF.
+    with tempfile.TemporaryFile(mode="w+", encoding="utf-8") as log, subprocess.Popen(
+            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=log, text=True, encoding="utf-8") as proc:
         try:
             for line in proc.stdout:
                 if not line.startswith("request "):
@@ -103,8 +114,9 @@ def interact(command, respond, capture):
                 print("data: "+compact(event), file=proc.stdin, flush=True)
         finally:
             proc.stdin.close()
-        diagnostics = proc.stderr.read()
         rc = proc.wait(timeout=10)
+        log.seek(0)
+        diagnostics = log.read()
     return dict(trace=trace, error=error, answer="".join(final).strip(), exit=rc, diagnostic=diagnostics)
 
 
@@ -120,6 +132,23 @@ def replay(command, saved):
     return interact(command, respond, True)
 
 
+def local_response(model, template, body, fixed_read=None):
+    """Generate one response or measure the prompt for a prescribed read."""
+    prompt = render(template, body)
+    ids = model.tokenize(prompt.encode(), add_bos=False, special=True)
+    row = dict(prompt=hashlib.sha256(prompt.encode()).hexdigest(), input=len(ids))
+    if fixed_read is not None:
+        call = dict(name="read_file", arguments=fixed_read)
+        row.update(fixed=True, text="<tool_call>"+compact(call)+"</tool_call>")
+        return row, None
+    if len(ids) + 192 > model.n_ctx():
+        return row, "context_limit"
+    result = model(ids, temperature=0, max_tokens=192, repeat_penalty=1.0)
+    choice = result["choices"][0]
+    row.update(text=choice["text"], output=result["usage"]["completion_tokens"])
+    return row, None if choice["finish_reason"] == "stop" else "generation_limit"
+
+
 def execute(peer, work, mode, model, template, task=TASK, capture=False, fixed_reads=(), present=None,
             requests=None, keep_groups=None):
     model.reset()
@@ -127,19 +156,8 @@ def execute(peer, work, mode, model, template, task=TASK, capture=False, fixed_r
     def respond(body, turn):
         # A presentation probe may change the local reader's input only.
         # Capture the original CLI request and never modify the model's reply.
-        prompt = render(template, present(body) if present else body)
-        ids = model.tokenize(prompt.encode(), add_bos=False, special=True)
-        row = dict(prompt=hashlib.sha256(prompt.encode()).hexdigest(), input=len(ids))
-        if turn < len(fixed_reads):
-            call = dict(name="read_file", arguments=fixed_reads[turn])
-            row.update(fixed=True, text="<tool_call>"+compact(call)+"</tool_call>")
-            return row, None
-        if len(ids) + 192 > model.n_ctx():
-            return row, "context_limit"
-        result = model(ids, temperature=0, max_tokens=192, repeat_penalty=1.0)
-        choice = result["choices"][0]
-        row.update(text=choice["text"], output=result["usage"]["completion_tokens"])
-        return row, None if choice["finish_reason"] == "stop" else "generation_limit"
+        return local_response(model, template, present(body) if present else body,
+                              fixed_reads[turn] if turn < len(fixed_reads) else None)
 
     command = [peer, work, mode, task]
     if requests is not None:
@@ -178,9 +196,9 @@ def grade(result, files, expected):
     return valid_actions
 
 
-def load_reader(path):
+def load_reader(path, context=8192):
     from jinja2.sandbox import ImmutableSandboxedEnvironment
-    model, name = local_model(path, 8192)
+    model, name = local_model(path, context)
     template = ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True).from_string(
         model.metadata["tokenizer.chat_template"])
     return model, name, template

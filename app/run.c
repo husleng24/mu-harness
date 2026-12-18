@@ -219,7 +219,6 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
             return 1;
         }
         cli.task.scope.evidence = &decision.evidence;
-        config.decision = &decision.memory;
     }
     approval.scope = options->scope;
     approval.input = stdin; approval.output = stderr; approval.cancel = cancel; approval.timeout_ms = 300000;
@@ -283,7 +282,9 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         summary_provider = mu_provider_open(&selection, &summary_adapter, &error);
         if (summary_provider == NULL) { (void)say(stderr, error); (void)say(stderr, "\n"); goto done; }
     }
-    if (summary_provider || config.decision) {
+    if (cli.memory.mode == MU_MEMORY_DECISION) {
+        mu_task_decision_config(&config, &decision.memory);
+    } else if (summary_provider) {
         config.summary_bytes = SUMMARY_CAP;
         config.summary_input_bytes = SUMMARY_INPUT_CAP;
         config.json_workspace_bytes = SUMMARY_JSON_CAP;

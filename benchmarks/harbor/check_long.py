@@ -1,0 +1,153 @@
+"""Exercise the isolated Chat worker without a provider, network, or host mounts."""
+import argparse
+import hashlib
+import json
+from os.path import commonprefix
+from pathlib import Path
+import select
+import subprocess
+import tempfile
+
+MODEL = "deepseek-ai/DeepSeek-V4.1-Flash"
+TASK = ("Follow NEXT from first until END. Compare result with target. If the comparison fails, "
+        "recover the first CODE from historical evidence, replace unset in result and verify again.")
+COMPARE = ("run_process", dict(cwd=".", argv=["cmp", "result", "target"]))
+
+
+def read_file(path):
+    return "read_file", dict(path=path, offset=0, length=4096)
+
+
+def head(path):
+    return "run_process", dict(cwd=".", argv=["head", "-n", "2", path])
+
+
+def choose(messages, read):
+    """Make the next choice solely from this request, including the actual process exit."""
+    latest = messages[-1]
+    data = json.loads(latest["content"])
+    if "task" in data:
+        return read("first")
+    view = None
+    lookup = False
+    if latest["role"] == "user":
+        view = json.loads(data["derived_summary"])
+        lookup = data["records"][-2].get("name") == "read_evidence"
+        data = data["records"][-1]
+    out = json.loads(data["output"])
+    if out.get("exit_code") == 1 and out["error"] == "process_exit" and data["status"] == "error":
+        if read is head:
+            row, = (e for e in view["events"] if e["tool"] == "run_process" and
+                    e["status"] == "ok" and json.loads(e["key"]) == head("first")[1])
+        else:
+            row, = (s for s in view["states"] if s["key"] == "read_file first @0+4096")
+        return "read_evidence", dict(source_revision=view["source_revision"], record=row["record"])
+    if data["status"] != "ok":
+        raise ValueError("unexpected tool failure")
+    if "content" in out or out.get("stdout", "").startswith("NEXT="):
+        lines = (out["content"] if "content" in out else out["stdout"]).splitlines()
+        if lookup:
+            return "edit_file", dict(path="result", old_text="unset", new_text=lines[1][5:])
+        return COMPARE if lines[0] == "NEXT=END" else read(lines[0][5:])
+    if out.get("applied") is True:
+        return COMPARE
+    if out.get("exit_code") == 0 and out["error"] == "none":
+        return None
+    raise ValueError("unrecognized observation")
+
+
+def reply(turn, call):
+    message = dict(role="assistant", content="Verified." if call is None else None)
+    if call:
+        name, args = call
+        fn = dict(name=name, arguments=json.dumps(args))
+        message["tool_calls"] = [dict(type="function", id=f"c{turn}", function=fn)]
+    choice = dict(index=0, message=message, finish_reason="tool_calls" if call else "stop")
+    return json.dumps(dict(id=f"r{turn}", choices=[choice])) + "\n"
+
+
+def drive(container, extended, limit, read):
+    sizes = []
+    previous, shared = "", 0
+    with subprocess.Popen(["docker", "start", "-ai", container], text=True,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+        try:
+            while select.select([proc.stdout], [], [], 15)[0]:
+                line = proc.stdout.readline()
+                if not line:
+                    raise RuntimeError("worker returned no diagnostics")
+                packet = json.loads(line)
+                if "dispatches" in packet:
+                    return packet, proc.wait(timeout=10), sizes, shared
+                if (len(sizes) >= limit or packet["model"] != MODEL or
+                        packet.get("reasoning_effort") != ("high" if extended else None) or
+                        packet["max_tokens"] != 16384 or packet["stream"]):
+                    raise ValueError("unexpected model configuration or dispatch")
+                sizes.append(len(line.encode()) - 1)
+                shared += len(commonprefix([previous, line]).encode())
+                previous = line
+                call = choose(packet["messages"], read)
+                proc.stdin.write(reply(len(sizes), call))
+                proc.stdin.flush()
+            raise TimeoutError("no worker response")
+        finally:
+            proc.stdin.close()
+            if proc.poll() is None:
+                proc.kill()
+
+
+def exercise(binary, image, count, code, extended, read=read_file):
+    limit = 256 if extended else 20
+    complete = count + 5 <= limit
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        work = root / "in"
+        work.mkdir()
+        paths = ["first"] + [hashlib.sha256(f"{code}-{i}".encode()).hexdigest()[:10] for i in range(1, count)]
+        for path, nxt in zip(paths, paths[1:] + ["END"]):
+            value = code if path == "first" else path
+            (work / path).write_text(f"NEXT={nxt}\nCODE={value}\n".ljust(4096, "."))
+        (work / "target").write_text(code + "\n")
+        (work / "result").write_text("unset\n")
+        cmd = ["docker", "create", "--network=none", "-i", "-w", "/app", image,
+               "/tmp/mu-worker", "--isolated-harbor", MODEL, "--long" if extended else "--search", TASK]
+        container = subprocess.check_output(cmd, text=True).strip()
+        try:
+            subprocess.run(["docker", "cp", str(binary), container + ":/tmp/mu-worker"], check=True)
+            subprocess.run(["docker", "cp", str(work) + "/.", container + ":/app"], check=True)
+            packet, status, sizes, shared = drive(container, extended, limit, read)
+            subprocess.run(["docker", "cp", container + ":/app/result", root / "out"], check=True)
+        finally:
+            subprocess.run(["docker", "rm", "-f", container], check=True, stdout=subprocess.DEVNULL)
+
+        calls = count + 5 if complete else limit
+        actions = calls - int(complete)
+        outcomes = (["ok"] * count + ["exit_nonzero", "ok", "replaced", "ok"])[:actions]
+        expected = dict(dispatch_limit=limit, dispatches=calls, summary_dispatches=0,
+                        steps=2 * actions + 1, executed=actions, observations=actions, outcomes=outcomes,
+                        denied=0, invalid=0, cleanup_failed=0, observation_missing=0, chat_error="none",
+                        nonzero=outcomes.count("exit_nonzero"), tool_errors=outcomes.count("exit_nonzero"),
+                        session_error=0 if complete else 3, finish=0 if complete else -1)
+        wrong = [k for k, v in expected.items() if packet.get(k) != v]
+        result = (root / "out").read_text()
+        if (wrong or len(sizes) != calls or status != int(not complete) or
+                result != (code + "\n" if "replaced" in outcomes else "unset\n")):
+            raise RuntimeError(f"verification failed: {wrong}, status={status}, calls={len(sizes)}, result={result!r}")
+        return dict(files=count, profile="long" if extended else "search", variant=code, reader=read.__name__,
+                    dispatches=calls, steps=packet["steps"], completed=complete,
+                    request_bytes=sum(sizes), peak_request_bytes=max(sizes), shared_prefix_bytes=shared)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("worker", type=Path)
+    parser.add_argument("--image", default="ubuntu:24.04", help="local Docker image providing cmp and head")
+    args = parser.parse_args()
+    for count, code, extended in [(200, "left", False), (200, "left", True),
+                                   (200, "right", True), (252, "left", True)]:
+        print(json.dumps(exercise(args.worker, args.image, count, code, extended)), flush=True)
+    print(json.dumps(exercise(args.worker, args.image, 200, "left", True, head)), flush=True)
+
+
+if __name__ == "__main__":
+    main()

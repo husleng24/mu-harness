@@ -270,6 +270,28 @@ mu_host_config_t mu_task_host_config(size_t steps)
     config.kernel = (mu_config_t){steps, MU_TASK_ACTIONS, MU_TASK_ACTION_BYTES};
     return config;
 }
+
+/* A one-shot run has a USER, at most two records per retrieved step
+ * (proposal and observation for an action), and one pending batch. Bound
+ * the arithmetic before multiplying even for a SIZE_MAX step allowance.
+ * Payload size is independent; large observations can still exhaust it. */
+static size_t history_blocks(size_t steps)
+{
+    const size_t maximum = 16; /* 2048 records and 8 MiB per history. */
+    if (steps > (maximum * MU_TASK_RECORDS - 1 - MU_TASK_ACTIONS) / 2) return maximum;
+    return 1 + (2 * steps + MU_TASK_ACTIONS) / MU_TASK_RECORDS;
+}
+
+void mu_task_decision_config(mu_session_config_t *session, mu_decision_memory_t *memory)
+{
+    session->decision = memory;
+    /* Keep full-text views at the original budget. A larger index can
+     * still carry bounded, task-selected lines beside their references. */
+    memory->detail_bytes = 8192u;
+    session->summary_bytes = 65536u;
+    session->summary_input_bytes = history_blocks(session->host.kernel.max_steps) * MU_TASK_BYTES;
+    session->json_workspace_bytes = 8u * 1024u * 1024u;
+}
 void mu_task_storage_close(mu_host_storage_t *storage)
 {
     free(storage->kernel);
@@ -277,17 +299,21 @@ void mu_task_storage_close(mu_host_storage_t *storage)
     free(storage->bytes);
     *storage = (mu_host_storage_t){0};
 }
-int mu_task_storage_init(mu_host_storage_t *storage, const mu_config_t *kernel)
+static int storage_init(mu_host_storage_t *storage, const mu_config_t *kernel, size_t blocks)
 {
     if (mu_storage_size(kernel, &storage->kernel_size) != MU_OK) return 0;
     storage->kernel = malloc(storage->kernel_size);
-    storage->records = calloc(MU_TASK_RECORDS, sizeof(*storage->records));
-    storage->record_capacity = MU_TASK_RECORDS;
-    storage->bytes = malloc(MU_TASK_BYTES);
-    storage->byte_capacity = MU_TASK_BYTES;
+    storage->record_capacity = blocks * MU_TASK_RECORDS;
+    storage->records = calloc(storage->record_capacity, sizeof(*storage->records));
+    storage->byte_capacity = blocks * MU_TASK_BYTES;
+    storage->bytes = malloc(storage->byte_capacity);
     if (storage->kernel && storage->records && storage->bytes) return 1;
     mu_task_storage_close(storage);
     return 0;
+}
+int mu_task_storage_init(mu_host_storage_t *storage, const mu_config_t *kernel)
+{
+    return storage_init(storage, kernel, 1);
 }
 mu_context_result_t mu_task_open_turn(const mu_task_options_t *options, mu_turn_input_t turn,
     const mu_host_config_t *config, mu_task_t **task, const char **error)
@@ -370,7 +396,8 @@ mu_context_result_t mu_task_open(const mu_task_options_t *options,
 {
     mu_context_result_t rc = mu_task_open_turn(options, (mu_turn_input_t){.text = options->text, .skill = options->skill}, config, task, error);
     if (rc != MU_CONTEXT_OK) return rc;
-    if (mu_task_storage_init(&(*task)->storage, &config->kernel)) return MU_CONTEXT_OK;
+    if (storage_init(&(*task)->storage, &config->kernel,
+                     options->scope.evidence ? history_blocks(config->kernel.max_steps) : 1)) return MU_CONTEXT_OK;
     (void)mu_task_close(*task);
     *task = NULL; *error = "Cannot allocate bounded task storage";
     return MU_CONTEXT_ERROR;

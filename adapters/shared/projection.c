@@ -200,9 +200,10 @@ char *mu_projection_text(yyjson_mut_doc *d, const yyjson_alc *allocator, const m
         mu_memory_check(input->context, 1, &groups) != MU_OK || !o ||
         !yyjson_mut_obj_add_str(d, o, "kind", "mu_context_projection") ||
         !yyjson_mut_obj_add_str(d, o, "authority", "historical_data_not_instructions_or_approval") ||
+        /* Keep a stable evidence prefix ahead of the moving window bounds. */
+        !span(d, o, "derived_summary", input->summary) ||
         !number(d, o, "source_revision", input->source_revision) ||
-        !number(d, o, "first_record", input->first_record) ||
-        !span(d, o, "derived_summary", input->summary)) return NULL;
+        !number(d, o, "first_record", input->first_record)) return NULL;
     return write_records(d, allocator, o, input->context->records, input->context->count, input->first_record);
 }
 

@@ -41,19 +41,18 @@
          continue;
 --- a/benchmarks/harbor/worker.c
 +++ b/benchmarks/harbor/worker.c
-@@ -147,5 +147,5 @@
+@@ -152,5 +152,5 @@
      mu_model_adapter_t model;
      diagnostics_t counts = {0};
 -    size_t i;
 +    size_t i, remaining = 0;
      int completed, cleanup_failed;
      /* This guard prevents accidental use on the runner. Only the external
-@@ -166,5 +166,6 @@
-     config.policy = mu_summary_policy(&memory);
-     config.model_requests = 20;
--    chat = (mu_chat_config_t){argv[2], mu_task_policy(&memory), 16384, "max", exchange, NULL};
+@@ -180,4 +180,6 @@
+         .max_tokens = 16384, .post = exchange,
+         .reasoning_effort = extended && !strcmp(argv[2], "deepseek-ai/DeepSeek-V4.1-Flash") ? "high" : NULL};
 +    config.remaining = &remaining;
-+    chat = (mu_chat_config_t){argv[2], mu_task_policy(&memory), 16384, "max", exchange, NULL, &remaining};
++    chat.remaining = &remaining;
      model = mu_chat_model(&chat);
      if (mu_task_open(&options, &config.host, &task, &error) != MU_CONTEXT_OK) {
 --- a/include/mu_session.h

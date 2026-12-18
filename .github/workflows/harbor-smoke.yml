@@ -1,9 +1,19 @@
-name: Harbor client integration (no inference)
+name: Harbor integration and long tasks (no API keys)
 
 on:
   workflow_dispatch:
+    inputs:
+      suite:
+        description: Evaluation on disposable GitHub-hosted Linux runners
+        type: choice
+        default: regression
+        options:
+          - regression
+          - controls
+          - mu-local
+          - mu-inspect
   push:
-    branches: [bench/cloud]
+    branches: [bench/cloud, bench/long-tasks-01]
     paths:
       - .github/workflows/harbor-smoke.yml
       - 'benchmarks/harbor/**'
@@ -13,6 +23,7 @@ permissions:
 
 jobs:
   feedback:
+    if: github.event_name == 'push' || (inputs.suite || 'regression') == 'regression'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -62,3 +73,146 @@ jobs:
             jobs/*/*/verifier/reward.txt
           retention-days: 14
           if-no-files-found: warn
+
+  long:
+    if: github.ref_name != 'bench/cloud' && (inputs.suite || 'regression') == 'regression'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Record runner and build the CLI test transport
+        run: |
+          mkdir results
+          { git rev-parse HEAD; uname -a; nproc; free -m; df -h /; docker version; } | tee results/runner.txt
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev libssl-dev libsqlite3-dev libpng-dev zlib1g-dev
+          cmake -S . -B build-decision -DCMAKE_BUILD_TYPE=Release -DMU_BUILD_CODEX=ON -DMU_BUILD_STORE=ON
+          cmake --build build-decision --target decision_peer --parallel 3
+      - name: Check historical lookups, excerpts and budget stops in RAM and SQLite
+        run: |
+          ctest --test-dir build-decision --no-tests=error -R '^decision_long_' -V \
+            --output-junit "$PWD/results/decision.xml"
+      - name: Check independent file repair in containers without networking
+        shell: bash
+        run: |
+          bash benchmarks/harbor/build-worker.sh
+          docker pull ubuntu:24.04
+          docker image inspect --format '{{.Id}}' ubuntu:24.04 >> results/runner.txt
+          python3 -B benchmarks/harbor/check_long.py build/mu-worker | tee results/worker.jsonl
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: long-regression-${{ github.run_attempt }}
+          path: results/
+          retention-days: 14
+          if-no-files-found: error
+
+  plan:
+    # Only branch creation starts the paired experiment. Later pushes cannot repeat it.
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.suite && inputs.suite != 'regression') ||
+      (github.ref_name == 'bench/long-tasks-01' && github.event.created && github.run_attempt == 1)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: plan
+        env:
+          SUITE: ${{ inputs.suite || 'paired' }}
+        run: |
+          matrix=$(python3 -B benchmarks/harbor/smoke.py "$SUITE")
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  smoke:
+    needs: plan
+    name: ${{ matrix.suite }} / ${{ matrix.task }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      TASK: ${{ matrix.task }}
+      SUITE: ${{ matrix.suite }}
+      LITELLM_LOCAL_MODEL_COST_MAP: 'True'
+      HARBOR_DISABLE_TELEMETRY: '1'
+      DO_NOT_TRACK: '1'
+      HF_HUB_OFFLINE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ matrix.repository }}
+          ref: ${{ matrix.ref }}
+          path: upstream
+          sparse-checkout: tasks/${{ matrix.task }}
+          persist-credentials: false
+      - name: Record capacity and install the leaderboard's Harbor version
+        run: |
+          mkdir results
+          {
+            git rev-parse HEAD
+            git -C upstream rev-parse HEAD
+            nproc
+            free -m
+            df -h /
+            docker version
+            docker compose version
+            python3 --version
+          } | tee results/runner.txt
+          python3 -m venv "$RUNNER_TEMP/harbor"
+          "$RUNNER_TEMP/harbor/bin/pip" install -q 'harbor==0.24.0'
+          echo "$RUNNER_TEMP/harbor/bin" >> "$GITHUB_PATH"
+          echo "PYTHONPATH=$PWD/benchmarks/harbor:$PWD/benchmarks/decision" >> "$GITHUB_ENV"
+      - name: Check the MongoDB verifier's open file allowance
+        if: matrix.task == 'eicrud-keyset-pagination-cursor'
+        shell: bash
+        run: |
+          limit=$(docker run --rm --network none ubuntu:24.04 sh -c 'ulimit -n')
+          echo "Docker nofile=$limit" >> results/runner.txt
+          if [[ "$limit" != unlimited && "$limit" -lt 65536 ]]; then
+            config=/etc/docker/daemon.json
+            if sudo test -f "$config"; then sudo cat "$config"; else echo '{}'; fi |
+              jq '."default-ulimits".nofile = {"Name":"nofile","Soft":65536,"Hard":65536}' > "$RUNNER_TEMP/daemon.json"
+            sudo dockerd --validate --config-file="$RUNNER_TEMP/daemon.json"
+            sudo install -m 0644 "$RUNNER_TEMP/daemon.json" "$config"
+            sudo systemctl restart docker
+            docker run --rm --network none ubuntu:24.04 sh -c 'test "$(ulimit -n)" -ge 65536'
+          fi
+      - name: Build the worker and provision a pinned CPU model on the runner
+        if: matrix.suite != 'controls'
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: 3
+        run: |
+          bash benchmarks/harbor/build-worker.sh
+          sha256sum build/mu-worker >> results/runner.txt
+          python -B -m unittest discover -s benchmarks/harbor -p 'test_local_agent.py'
+          python -m pip install -q --no-cache-dir llama-cpp-python==0.3.16 'numpy==1.26.4' Jinja2==3.1.6
+          python -m pip check
+          curl -fsSL 'https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf' \
+            -o "$RUNNER_TEMP/reader.gguf"
+          echo "MU_LOCAL_GGUF=$RUNNER_TEMP/reader.gguf" >> "$GITHUB_ENV"
+      - name: Validate controls before any model trial
+        env:
+          OMP_NUM_THREADS: 4
+          OPENBLAS_NUM_THREADS: 1
+          OMP_WAIT_POLICY: PASSIVE
+        shell: bash
+        run: |
+          python -B benchmarks/harbor/smoke.py "$SUITE" "$TASK"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.suite }}-${{ matrix.task }}-${{ github.run_attempt }}
+          path: results/
+          retention-days: 14
+          if-no-files-found: error

@@ -196,6 +196,27 @@ static void boundaries(const char *root)
     CHECK(!t.close(owner));
 }
 
+static void decision_limits(void)
+{
+    mu_decision_memory_t memory = {0};
+    mu_session_config_t session = {.host = mu_task_host_config(8), .model_requests = 4};
+    mu_task_decision_config(&session, &memory);
+    CHECK(session.decision == &memory && memory.detail_bytes == 8192);
+    CHECK(session.summary_bytes == 65536 && session.summary_input_bytes == MU_TASK_BYTES);
+    CHECK(session.host.kernel.max_steps == 8 && session.model_requests == 4);
+    /* USER and eight pending proposals leave 119 slots for completed steps. */
+    session.host.kernel.max_steps = 59;
+    mu_task_decision_config(&session, &memory);
+    CHECK(session.summary_input_bytes == MU_TASK_BYTES);
+    session.host.kernel.max_steps = 60;
+    mu_task_decision_config(&session, &memory);
+    CHECK(session.summary_input_bytes == 2 * MU_TASK_BYTES);
+    session.host.kernel.max_steps = (size_t)-1;
+    mu_task_decision_config(&session, &memory);
+    CHECK(session.summary_input_bytes == 8u * 1024u * 1024u);
+    CHECK(session.host.kernel.max_steps == (size_t)-1 && session.model_requests == 4);
+}
+
 static void instructions(void)
 {
     mu_turn_input_t input = {0};
@@ -221,6 +242,7 @@ int main(void)
     mu_model_adapter_t m = {.configuration=&probe, .max_actions=3, .max_bytes=1024, .open=open_probe,
         .prepare=plan_actions, .commit=ok, .discard=discard, .close=ok};
     instructions();
+    decision_limits();
     CHECK(getcwd(saved, sizeof(saved)) && mkdtemp(root) && !chdir(root));
     CHECK(!mkdir("a",0700) && !mkdir("a/b",0700));
     put("AGENTS.md", "root");

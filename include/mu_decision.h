@@ -77,6 +77,11 @@ typedef struct {
     mu_result_t (*describe)(void *context, const mu_action_t *action,
                            const mu_record_t *observation, mu_fact_t *fact);
     const struct mu_decision_snapshot *private_snapshot; /**< Session-owned. Initialize to NULL, never edit. */
+    /** Optional byte limit for the entire view with full values. If those
+     * do not fit, the limit applies to the encoded cost of adding excerpts
+     * to the compact view. Every view must still fit summary_bytes. Zero
+     * uses summary_bytes for both checks. Recompile earlier callers. */
+    size_t detail_bytes;
 } mu_decision_memory_t;
 
 /** Time scope supplied by an application that knows the check being requested. */

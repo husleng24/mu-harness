@@ -9,8 +9,8 @@
 /** @file task.h
  * @brief Shared single-task assembly and bounded resource ownership for CLI/TUI.
  */
-#define MU_TASK_RECORDS 128u /**< Per-run record slots, including pending diagnostics. */
-#define MU_TASK_BYTES 524288u /**< Per-run public payload bytes. */
+#define MU_TASK_RECORDS 128u /**< Record slots per history block, including pending diagnostics. */
+#define MU_TASK_BYTES 524288u /**< Public payload bytes per history block. */
 #define MU_TASK_ACTION_BYTES 65536u /**< Per-batch action payload bytes. */
 #define MU_TASK_ACTIONS 8u /**< Maximum proposals in one application batch. */
 /** Effective application options; strings borrow their frontend owner or argv. */
@@ -101,7 +101,14 @@ const char *mu_task_child_policy(void);
 const char *mu_task_turn_policy(mu_turn_input_t first, int executing_plan);
 /** @return Zero-initialized policy with existing application execution limits. */
 mu_host_config_t mu_task_host_config(size_t steps);
-/** Allocate the application profile once per one-shot task or conversation.
+/** Bind an exclusive decision descriptor and set the one-shot view, history
+ * and encoding bounds, using the already configured host step allowance.
+ * Does not set the memory policy, tool scope or any execution budget.
+ * @param[in,out] session Non-NULL configuration before session startup.
+ * @param[in,out] memory Initialized descriptor, borrowed until session cleanup.
+ * Only its optional detail limit is changed. */
+void mu_task_decision_config(mu_session_config_t *session, mu_decision_memory_t *memory);
+/** Allocate a single history block and kernel storage for a conversation.
  * @param[out] storage Zero-initialized owner, still empty on failure.
  * @param[in] kernel Host kernel limits, borrowed for this call only.
  * @return Nonzero on success; release with mu_task_storage_close after all borrows end.

@@ -3,6 +3,7 @@
  * owns transport and credentials; the worker never receives a provider key. */
 #define _POSIX_C_SOURCE 200809L
 #include "models/protocols/chat_completions/chat.h"
+#include "decision_local.h"
 #include "task.h"
 #include "shared/json.h"
 #include "tools/local_tools.h"
@@ -28,11 +29,13 @@ static mu_http_result_t exchange(void *ctx, const char *body, const mu_cancel_t 
     return MU_HTTP_OK;
 }
 
-enum { STEP_LIMIT = 64 };
+/* The long profile allows two actions per model turn on average. The
+ * historical control retains its original independent limits. */
+enum { LONG_REQUESTS = 256, LONG_STEPS = 3 * LONG_REQUESTS };
 
 typedef struct {
     /* One published observation consumes one step. Never retain its payload. */
-    const char *outcomes[STEP_LIMIT];
+    const char *outcomes[LONG_STEPS];
     mu_local_scope_t scope;
     size_t proposed, validated, authorized, executed, observations, errors, denied, invalid;
     size_t truncated, nonzero, launch, timeouts, incomplete, signals, not_started, tool_cleanup;
@@ -118,7 +121,7 @@ static int observe(void *ctx, const mu_context_t *delta)
         if (r->kind == MU_RECORD_DECISION && r->data.decision.kind == MU_DECISION_FAILURE)
             counts->chat_error = mu_chat_failure_code(r->data.decision.text);
         if (r->kind != MU_RECORD_OBSERVATION) continue;
-        if (counts->observations >= STEP_LIMIT) return 1;
+        if (counts->observations >= LONG_STEPS) return 1;
         if (r->data.observation.status == MU_ACTION_ERROR) ++counts->errors;
         if (r->request_id != counts->validated_id) {
             ++counts->invalid;
@@ -136,6 +139,8 @@ static int observe(void *ctx, const mu_context_t *delta)
 
 int main(int argc, char **argv)
 {
+    int extended = argc == 5 && !strcmp(argv[3], "--long");
+    mu_local_decision_t decision;
     char workspace[1024];
     const char *error;
     mu_task_options_t options = mu_task_options_defaults();
@@ -150,22 +155,30 @@ int main(int argc, char **argv)
     int completed, cleanup_failed;
     /* This guard prevents accidental use on the runner. Only the external
      * orchestrator can ensure a fresh sandbox with no keys or host mounts. */
-    if ((argc != 4 && !(argc == 5 && !strcmp(argv[3], "--search"))) ||
+    if ((argc != 4 && !extended && !(argc == 5 && !strcmp(argv[3], "--search"))) ||
         strcmp(argv[1], "--isolated-harbor") || access("/.dockerenv", F_OK) ||
         !getcwd(workspace, sizeof(workspace)) || !strcmp(workspace, "/")) return 2;
     options.workspace = workspace;
     options.text = argv[argc - 1];
     options.scope.search = argc == 5;
     options.allow_read = options.scope.write = options.scope.exec = 1;
+    config.host = mu_task_host_config(extended ? LONG_STEPS : 64);
+    if (extended) {
+        if (mu_local_decision_init(&decision, options.text) != MU_OK) return 1;
+        options.scope.evidence = &decision.evidence;
+        memory = (mu_memory_options_t){MU_MEMORY_DECISION, 0, 2};
+        mu_task_decision_config(&config, &decision.memory);
+    }
     counts.scope = options.scope;
-    config.host = mu_task_host_config(STEP_LIMIT);
     config.host.authorization_context = &counts;
     config.host.observe = observe;
     config.host.observer_context = &counts;
     config.host.authorize_request = sandbox_policy;
     config.policy = mu_summary_policy(&memory);
-    config.model_requests = 20;
-    chat = (mu_chat_config_t){argv[2], mu_task_policy(&memory), 16384, "max", exchange, NULL};
+    config.model_requests = extended ? LONG_REQUESTS : 20;
+    chat = (mu_chat_config_t){.model = argv[2], .instructions = mu_task_policy(&memory),
+        .max_tokens = 16384, .post = exchange,
+        .reasoning_effort = extended && !strcmp(argv[2], "deepseek-ai/DeepSeek-V4.1-Flash") ? "high" : NULL};
     model = mu_chat_model(&chat);
     if (mu_task_open(&options, &config.host, &task, &error) != MU_CONTEXT_OK) {
         fprintf(stderr, "%s\n", error);

@@ -1,12 +1,10 @@
 diff --git a/benchmarks/harbor/worker.c b/benchmarks/harbor/worker.c
 --- a/benchmarks/harbor/worker.c
 +++ b/benchmarks/harbor/worker.c
-@@ -89,7 +89,7 @@ int main(int argc, char **argv)
-     config.host.authorize_request = sandbox_policy;
+@@ -177,5 +177,5 @@
      config.policy = mu_summary_policy(&memory);
-     config.model_requests = 20;
--    chat = (mu_chat_config_t){argv[2], mu_task_policy(&memory), 16384, "max", exchange, NULL};
-+    chat = (mu_chat_config_t){argv[2], mu_task_policy(NULL), 16384, "max", exchange, NULL};
-     model = mu_chat_model(&chat);
-     if (mu_task_open(&options, &config.host, &task, &error) != MU_CONTEXT_OK) {
-         fprintf(stderr, "%s\n", error);
+     config.model_requests = extended ? LONG_REQUESTS : 20;
+-    chat = (mu_chat_config_t){.model = argv[2], .instructions = mu_task_policy(&memory),
++    chat = (mu_chat_config_t){.model = argv[2], .instructions = mu_task_policy(NULL),
+         .max_tokens = 16384, .post = exchange,
+         .reasoning_effort = extended && !strcmp(argv[2], "deepseek-ai/DeepSeek-V4.1-Flash") ? "high" : NULL};

@@ -446,7 +446,7 @@ static int full_prepare(void *state, const mu_model_input_t *input, const mu_too
     return 0;
 }
 
-static size_t display_range(size_t limit, const char *expected, view_case_t view)
+static size_t display_limits(size_t limit, size_t detail, const char *expected, view_case_t view)
 {
     run_t r;
     char large[65537];
@@ -454,6 +454,7 @@ static size_t display_range(size_t limit, const char *expected, view_case_t view
     setup(&r, MU_MEMORY_DECISION, 3, 7);
     r.options.trigger_groups = 0; r.options.keep_groups = 1;
     r.config.summary_bytes = limit;
+    memory.detail_bytes = detail;
     r.config.decision = r.main.lookup = &memory;
     r.main.view = view;
     if (view == VIEW_LARGE_FULL || view == VIEW_LARGE_EXCERPT || view == VIEW_LARGE_SUFFIX) {
@@ -475,6 +476,11 @@ static size_t display_range(size_t limit, const char *expected, view_case_t view
     return r.main.progress_bytes;
 }
 
+static size_t display_range(size_t limit, const char *expected, view_case_t view)
+{
+    return display_limits(limit, 0, expected, view);
+}
+
 static size_t inline_range(size_t limit, const char *expected)
 {
     return display_range(limit, expected, VIEW_COMPLETE);
@@ -488,6 +494,10 @@ static void inline_budget(void)
     compact = inline_range(expanded-1, "7");
     CHECK(compact > 1 && compact < expanded && inline_range(compact, "7") == compact);
     inline_range(compact-1, NULL);
+    CHECK(display_limits(512, expanded, full, VIEW_COMPLETE) == expanded);
+    CHECK(display_limits(512, compact-1, "7", VIEW_COMPLETE) == compact);
+    CHECK(display_limits(compact, 512, "7", VIEW_COMPLETE) == compact);
+    display_limits(compact-1, 512, NULL, VIEW_COMPLETE);
     /* A one-byte miss after escaping must never leave a partial observation.
      * Scratch for the old range was already reused by the newer result. */
     expanded = display_range(512, "other unrelated text before result=\"7\"\n", VIEW_EXCERPT);
@@ -496,6 +506,12 @@ static void inline_budget(void)
         CHECK(compact < selected && selected < expanded);
         CHECK(display_range(selected, full, VIEW_EXCERPT) == selected);
         CHECK(display_range(selected-1, "7", VIEW_EXCERPT) == compact);
+        /* A growing index must not consume a selected line's own allowance.
+         * Both the encoded increment and the whole view have hard ceilings. */
+        CHECK(display_limits(512, selected-compact, full, VIEW_EXCERPT) == selected);
+        CHECK(display_limits(512, selected-compact-1, "7", VIEW_EXCERPT) == compact);
+        CHECK(display_limits(selected, selected-compact, full, VIEW_EXCERPT) == selected);
+        CHECK(display_limits(selected-1, selected-compact, "7", VIEW_EXCERPT) == compact);
         display_range(compact-1, NULL, VIEW_EXCERPT);
         CHECK(display_range(512, full, VIEW_LARGE_FULL) == selected);
         CHECK(display_range(512, "7", VIEW_LARGE_EXCERPT) == compact);
