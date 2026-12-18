@@ -103,8 +103,12 @@ def inventory(task, client, record):
     result['stop'] = report.stop_cause(row)
     # A cost stop, failed transport or killed worker cannot certify actions
     # from proposals. Leave these cells empty rather than implying zero.
-    if 'outcomes' in row and runner.finished(row):
-        report.validate_candidate(row)
+    # A resource failure between batches can still leave a complete
+    # diagnostic packet. The frozen completion rule above never scores it.
+    resource = (result['stop'] == 'session_resource' and not row['error'] and not row.get('cleanup_failed')
+                and not row.get('tool_cleanup') and not row.get('observation_missing'))
+    if 'outcomes' in row and (runner.finished(row) or resource):
+        report.validate_trace(row)
         activity = report.activity_metrics(row)
         for field in ('steps', 'proposed', 'executed', 'observations', 'tool_errors', 'invalid', 'denied', 'truncated'):
             result[field] = row[field]

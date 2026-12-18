@@ -210,6 +210,23 @@ class LongTrial(unittest.TestCase):
         with self.assertRaises(ValueError):
             long_report.receipts(ledger[:2], dict(events=[dict(event, input=10)]))
 
+    def test_failed_session_can_publish_a_complete_prefix_without_becoming_valid(self):
+        with gzip.open(Path(__file__).parent / 'evidence/50333142293.jsonl.gz', 'rt') as log:
+            probe = json.loads(next(log))['probe']
+        event = probe['events'][0]
+        row = dict(probe, sample=1, events=[event], stop='host', session_error=1, host_error=7, finish=-1,
+                   dispatches=1, valid=False, peak_cny=runner.peak_cny([event]))
+        record = dict(probe=probe, paid=row, ledger=[dict(attempt=1), dict(receipt=1, **event)])
+        result = long_report.inventory(row['task'], row['client'], record)
+        self.assertEqual((result['valid'], result['stop'], result['steps'], result['executed']),
+                         (False, 'session_resource', 3, 1))
+        self.assertFalse(runner.finished(row))
+        with self.assertRaises(ValueError):
+            report.validate_candidate(row)
+        for change in (dict(steps=2), dict(host_error=0), dict(finish=3), dict(outcomes=[]), dict(valid=True)):
+            with self.assertRaises(ValueError):
+                long_report.inventory(row['task'], row['client'], dict(record, paid=dict(row, **change)))
+
     def test_price_stop_keeps_score_and_cost_without_inventing_observations(self):
         task, digest = next(iter(runner.TERMINAL_21.items()))
         self.send.return_value = self.response(0, 5_000_000, 0)

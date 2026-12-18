@@ -226,22 +226,31 @@ def validate_keep(row):
 
 
 def validate_candidate(row):
-    """Check a worker with no auxiliary dispatches against the HTTP trace."""
+    """Scored cohorts still require a completed, admissible worker outcome."""
+    if not finished(row):
+        raise ValueError('unrankable stop or cleanup failure')
+    validate_trace(row)
+
+
+def validate_trace(row):
+    """Reconcile a published main worker trace independently of score eligibility."""
     validate_worker(row)
     validate_keep(row)
     events = row['events']
-    if (not finished(row) or row['summary_dispatches'] or row['last_request_id'] == 0
+    if (row['summary_dispatches'] or row['last_request_id'] == 0
             or type(row.get('seconds')) not in (int, float) or not math.isfinite(row['seconds']) or row['seconds'] < 0
             or type(row.get('agent_ms')) is not int or row['agent_ms'] < 0):
-        raise ValueError('unexpected worker, missing latency, unrankable stop or cleanup failure')
+        raise ValueError('unexpected worker or missing latency')
     # At a Host reservation failure, only a partially observed batch can
     # leave a tool request outstanding. A model reservation already consumed
     # a dispatch. Neither case can reach the corresponding external call.
     blocked = host_capacity(row)
     pending_tool = blocked and row['observations'] < row['proposed']
-    exhausted = row['session_error'] == 3
-    if ((exhausted and row['host_error'] != 7)
-            or row['steps'] != row['dispatches'] + row['observations'] + int(exhausted or pending_tool)
+    # Both a rejected dispatch reservation and a failed history rebuild
+    # consume the next model step, without a new dispatch or HTTP attempt.
+    aborted = row['session_error'] in (1, 3)
+    if ((aborted and (row['host_error'] != 7 or row['finish'] != -1))
+            or row['steps'] != row['dispatches'] + row['observations'] + int(aborted or pending_tool)
             or not row['validated'] == row['authorized'] == row['executed'] == row['observations'] - row['invalid']):
         raise ValueError('inconsistent Keep steps or unpublished execution')
     code = row.get('chat_error')
