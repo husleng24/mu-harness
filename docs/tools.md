@@ -163,6 +163,9 @@ mu run --provider "$MU_PROVIDER" --model "$MU_MODEL" \
 | `cleanup_error` | 单独保留后续清理错误，避免覆盖原始失败 |
 | `cleanup_pending` | 临时文件清理仍由实例持有，后续修改拒绝，`close` 负责显式清理 |
 | `change` | 准备的前／后内容字节数与前缀预览；可能为 null。只有结合 `applied` 才能判断是否提交 |
+| `first_two_match_offsets` | 仅 `multiple_matches` 返回前两个匹配的起始字节偏移。包含重叠，从 0 开始，在第二处即停止。不能据此推断总数 |
+| `matches_pinned_reference` | 仅显式启用[写入后的比较](task-usage.md#写入后的比较)且目标操作成功时提供，包含无需改动的情况。比较全部字节，预览截断不影响结果 |
+| `first_difference_byte` | 仅上述比较不相同时提供。从 0 开始，可能恰好是某一侧的 EOF |
 
 预览每侧最多 2048 个完整 UTF-8 字节，`preview_truncated` 明示省略，不截断实际写入数据。它不是可应用 patch，也不是任务累计差异。`applied=true` 后的同步／关闭／取消错误不能伪装成未修改；`applied=null` 不自动重试，须先核验实际文件。工具不会回滚已经发生的替换。
 

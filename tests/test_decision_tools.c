@@ -259,10 +259,46 @@ static void check_process(const char *out, const char *err, int truncated, mu_ac
     CHECK(same(fact.value, expected));
 }
 
+static void check_edit(mu_action_status_t status, const char *output, const char *expected)
+{
+    mu_local_decision_t local;
+    mu_action_t action = {1, bytes("edit_file"),
+        bytes("{\"path\":\"status\",\"old_text\":\"private source\",\"new_text\":\"private change\"}")};
+    mu_record_t record = {.kind = MU_RECORD_OBSERVATION};
+    mu_fact_t fact = {0};
+    record.data.observation.status = status;
+    record.data.observation.output = bytes(output);
+    CHECK(mu_local_decision_init(&local, NULL) == MU_OK);
+    CHECK(local.memory.describe(&local, &action, &record, &fact) == MU_OK);
+    CHECK(fact.kind == MU_FACT_EVENT && !fact.version.size && !fact.full_value.size);
+    if (!expected) CHECK(!fact.key.size && !fact.value.size);
+    else CHECK(same(fact.key, "status") && same(fact.value, expected));
+}
+
 int main(void)
 {
     const char *empty = "\"\"";
     const char *complete = "child_exit=0 error=none timed_out=no output_incomplete=no stdout_truncated=no stderr_truncated=no";
+    check_edit(MU_ACTION_DENIED, "denied", NULL);
+    check_edit(MU_ACTION_OK,
+        "{\"applied\":true,\"durability_confirmed\":true,\"cleanup_pending\":false,\"error\":\"none\","
+        "\"change\":{\"path\":\"status\"},\"matches_pinned_reference\":false,\"first_difference_byte\":0}",
+        "applied=yes durability_confirmed=yes cleanup_pending=no matches_pinned_reference=no first_difference_byte=0");
+    check_edit(MU_ACTION_OK,
+        "{\"applied\":false,\"durability_confirmed\":false,\"cleanup_pending\":false,\"error\":\"none\","
+        "\"change\":{\"path\":\"status\"},\"matches_pinned_reference\":true}",
+        "applied=no durability_confirmed=no cleanup_pending=no matches_pinned_reference=yes");
+    check_edit(MU_ACTION_ERROR,
+        "{\"applied\":false,\"durability_confirmed\":false,\"cleanup_pending\":false,\"error\":\"no_match\",\"change\":null}",
+        "applied=no durability_confirmed=no cleanup_pending=no error=no_match");
+    check_edit(MU_ACTION_ERROR,
+        "{\"applied\":false,\"durability_confirmed\":false,\"cleanup_pending\":false,\"error\":\"multiple_matches\","
+        "\"change\":null,\"first_two_match_offsets\":[0,9]}",
+        "applied=no durability_confirmed=no cleanup_pending=no error=multiple_matches first_two_match_offsets=0,9");
+    check_edit(MU_ACTION_ERROR,
+        "{\"applied\":null,\"durability_confirmed\":false,\"cleanup_pending\":false,\"error\":\"replace\","
+        "\"cleanup_error\":\"file_close\",\"change\":{\"path\":\"status\"}}",
+        "applied=unknown durability_confirmed=no cleanup_pending=no error=replace cleanup_error=file_close");
     check_process(empty, empty, 0, MU_ACTION_OK, "child_exit=0 streams_complete=yes stdout=empty stderr=empty");
     /* The absence of text is a fact only when both fields are empty strings. */
     check_process("null", empty, 0, MU_ACTION_OK, complete);

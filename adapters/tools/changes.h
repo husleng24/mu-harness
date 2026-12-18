@@ -33,6 +33,14 @@ const char *mu_changes_track(mu_changes_t *changes, const char *path);
 /** Select an exact comparison before work. The reference must already
  * exist. The output may be absent. Returns NULL or a static diagnostic. */
 const char *mu_changes_select(mu_changes_t *changes, const char *actual, const char *reference);
+/** Select as above and authorize one additional disclosure in this owner.
+ * Successful writes and exact edits of actual (including no-ops) may report
+ * whether their resulting bytes match the pinned baseline, and the common
+ * prefix length on mismatch. This can reveal reference information. Use
+ * only with explicit consent before opening the tools. A second selection
+ * fails without changing the first. Consent is not saved in a receipt.
+ * Returns NULL or a static diagnostic. No check verdict is recorded. */
+const char *mu_changes_select_feedback(mu_changes_t *changes, const char *actual, const char *reference);
 /** Compare a complete file with the baseline of a different reference file.
  * The first selection pins the reference. A changed reference never silently
  * becomes a new oracle. Requires read consent for both relative paths.

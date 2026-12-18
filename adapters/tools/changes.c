@@ -97,6 +97,32 @@ const char *mu_changes_select(mu_changes_t *s, const char *actual, const char *r
     if (!lookup(s, reference)->base.data) return "Reference absent from baseline";
     return mu_changes_track(s, actual);
 }
+const char *mu_changes_select_feedback(mu_changes_t *s, const char *actual, const char *reference)
+{
+    const char *error;
+    if (!s || s->feedback_actual) return "Cannot enable check feedback";
+    error = mu_changes_select(s, actual, reference);
+    if (error) return error;
+    s->feedback_actual = lookup(s, actual);
+    s->feedback_reference = lookup(s, reference);
+    return NULL;
+}
+static size_t common_prefix(const char *a, size_t size, image_t b)
+{
+    size_t i = 0;
+    while (i < size && i < b.size && a[i] == b.data[i]) ++i;
+    return i;
+}
+int mu_changes_feedback(const mu_changes_t *s, const char *path, const char *data, size_t size,
+                        int *matches, size_t *difference)
+{
+    image_t ref;
+    if (!s || !s->feedback_actual || strcmp(path, s->feedback_actual->path)) return 0;
+    ref = s->feedback_reference->base;
+    *difference = common_prefix(data, size, ref);
+    *matches = *difference == size && size == ref.size;
+    return 1;
+}
 static image_t latest(const file_t *file) { return file->count ? file->tip : file->base; }
 /* Every sample of an input is evidence for all checks that use it, even
  * when it was read as the reference of a different comparison. NULL means
@@ -343,6 +369,9 @@ const char *mu_changes_report(mu_changes_t *s, const char *path, int detail, cha
         mu_text_add(&out, "check snapshot=%s history=%s actual=", names[current], names[check->result]);
         mu_text_quote(&out, check->actual->path);
         mu_text_add(&out, " reference="); mu_text_quote(&out, check->reference->path);
+        if (current == MU_CHECK_FAIL)
+            mu_text_add(&out, " first_difference_byte=%zu",
+                        common_prefix(check->sample.data, check->sample.size, check->reference->base));
         mu_text_add(&out, " (exact bytes)\n");
     }
     free(buffer);

@@ -230,6 +230,24 @@ int main(void)
     o.allow_read = o.scope.write = 1;
     exercise(&o, &m, &probe);
     CHECK(!access("a/b/new", F_OK));
+    {
+        char *args[] = {"--model","m","--workspace",root,"--allow-read","--allow-write",
+                        "--requests","4","--check-feedback","--check","out","ref","--activity","--","fix"};
+        int count = (int)(sizeof(args)/sizeof(*args));
+        mu_run_options_t run;
+        CHECK(mu_task_options_parse(count, args, &run) && run.check_feedback && run.task.capture);
+        args[5] = "--allow-search";
+        CHECK(!mu_task_options_parse(count, args, &run));
+        args[5] = "--allow-write";
+        args[9] = "--"; args[10] = "fix";
+        CHECK(!mu_task_options_parse(11, args, &run));
+        args[9] = "--check"; args[10] = "out"; args[12] = "--plan";
+        CHECK(!mu_task_options_parse(count, args, &run));
+        args[12] = "--check-feedback";
+        CHECK(!mu_task_options_parse(count, args, &run));
+        args[12] = "--activity"; args[8] = "--diff";
+        CHECK(mu_task_options_parse(count, args, &run) && !run.check_feedback);
+    }
     boundaries(root);
     probe = (probe_t){0};
     o.scope.exec = o.jobs = o.plan = 1;

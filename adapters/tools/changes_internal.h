@@ -30,6 +30,7 @@ struct mu_changes {
     file_t files[PATHS];
     check_t tests[CHECKS];
     file_t *pending;
+    file_t *feedback_actual, *feedback_reference;
     image_t next;
     int untracked, gap;
     char git_base[MU_PROCESS_CAPTURE_CAP * 4u + 1u], git_last[MU_PROCESS_CAPTURE_CAP * 4u + 1u];

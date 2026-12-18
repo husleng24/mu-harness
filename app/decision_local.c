@@ -1,5 +1,6 @@
 #include "decision_local.h"
 #include "shared/json.h"
+#include "shared/text.h"
 #include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
@@ -144,6 +145,50 @@ static int silent_exit(yyjson_val *root, yyjson_val *code)
         yyjson_is_false(yyjson_obj_get(root, "stderr_truncated"));
 }
 
+/* A failed exact edit has no change preview. Keep the requested target and
+ * observed cause together, without copying proposed file contents into DM. */
+static mu_result_t mutation(mu_local_decision_t *s, const mu_action_t *a, mu_action_status_t status,
+                            yyjson_val *root, mu_fact_t *f)
+{
+    const char *path = mu_json_string(yyjson_obj_get(yyjson_obj_get(root, "change"), "path"));
+    const char *error = mu_json_string(yyjson_obj_get(root, "error"));
+    const char *cleanup = mu_json_string(yyjson_obj_get(root, "cleanup_error"));
+    yyjson_val *hits = yyjson_obj_get(root, "first_two_match_offsets");
+    yyjson_val *matches = yyjson_obj_get(root, "matches_pinned_reference");
+    yyjson_val *difference = yyjson_obj_get(root, "first_difference_byte");
+    mu_json_t args = {0};
+    mu_text_t detail = {s->detail, 0, sizeof(s->detail), 0};
+    if (!path && mu_json_read(&args, a->arguments.data, a->arguments.size, MU_LOCAL_ARGUMENT_CAP))
+        path = mu_json_string(yyjson_obj_get(yyjson_doc_get_root(args.doc), "path"));
+    if (!path) { mu_json_close(&args); return MU_INVALID_ARGUMENT; }
+    if (strlen(path) >= sizeof(s->key)) { mu_json_close(&args); return MU_STORAGE_TOO_SMALL; }
+    strcpy(s->key, path);
+    mu_json_close(&args);
+    mu_text_add(&detail, "applied=%s durability_confirmed=%s cleanup_pending=%s",
+        flag(yyjson_obj_get(root, "applied")), flag(yyjson_obj_get(root, "durability_confirmed")),
+        flag(yyjson_obj_get(root, "cleanup_pending")));
+    if (error && strcmp(error, "none")) mu_text_add(&detail, " error=%s", error);
+    if (cleanup && strcmp(cleanup, "none")) mu_text_add(&detail, " cleanup_error=%s", cleanup);
+    if (hits) {
+        yyjson_val *first = yyjson_arr_get(hits, 0), *second = yyjson_arr_get(hits, 1);
+        if (status != MU_ACTION_ERROR || !error || strcmp(error, "multiple_matches") || yyjson_arr_size(hits) != 2 ||
+            !yyjson_is_uint(first) || !yyjson_is_uint(second) || yyjson_get_uint(first) >= yyjson_get_uint(second) ||
+            yyjson_get_uint(second) >= MU_LOCAL_FILE_CAP) return MU_INVALID_ARGUMENT;
+        mu_text_add(&detail, " first_two_match_offsets=%" PRIu64 ",%" PRIu64,
+                    yyjson_get_uint(first), yyjson_get_uint(second));
+    }
+    if (matches || difference) {
+        if (status != MU_ACTION_OK || !yyjson_is_bool(matches) ||
+            (yyjson_is_true(matches) ? difference != NULL :
+             !yyjson_is_uint(difference) || yyjson_get_uint(difference) > MU_LOCAL_FILE_CAP)) return MU_INVALID_ARGUMENT;
+        mu_text_add(&detail, " matches_pinned_reference=%s", flag(matches));
+        if (difference) mu_text_add(&detail, " first_difference_byte=%" PRIu64, yyjson_get_uint(difference));
+    }
+    if (detail.failed) return MU_STORAGE_TOO_SMALL;
+    f->key = bytes(s->key); f->value = bytes(s->detail);
+    return MU_OK;
+}
+
 static mu_result_t describe(void *context, const mu_action_t *a, const mu_record_t *r, mu_fact_t *f)
 {
     mu_local_decision_t *s = context;
@@ -170,16 +215,8 @@ static mu_result_t describe(void *context, const mu_action_t *a, const mu_record
     if (!mu_json_read(&json, output.data, output.size, MU_LOCAL_OUTPUT_CAP) ||
         !mu_json_object(root = yyjson_doc_get_root(json.doc))) { rc = MU_INVALID_ARGUMENT; goto done; }
     if (named(a, "read_file") && status == MU_ACTION_OK) rc = range(s, a, root, f);
-    else if (named(a, "write_file") || named(a, "edit_file")) {
-        const char *path = mu_json_string(yyjson_obj_get(yyjson_obj_get(root, "change"), "path"));
-        if (path) {
-            if (strlen(path) >= sizeof(s->key)) { rc = MU_STORAGE_TOO_SMALL; goto done; }
-            strcpy(s->key, path); f->key = bytes(s->key);
-        }
-        n = snprintf(s->detail, sizeof(s->detail), "applied=%s durability_confirmed=%s cleanup_pending=%s",
-            flag(yyjson_obj_get(root, "applied")), flag(yyjson_obj_get(root, "durability_confirmed")),
-            flag(yyjson_obj_get(root, "cleanup_pending")));
-    } else if (named(a, "run_process")) {
+    else if (named(a, "write_file") || named(a, "edit_file")) rc = mutation(s, a, status, root, f);
+    else if (named(a, "run_process")) {
         yyjson_val *exit_code = yyjson_obj_get(root, "exit_code");
         const char *error;
         char code[32] = "unknown";

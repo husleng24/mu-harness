@@ -23,7 +23,7 @@ int mu_report_command(int argc, char **argv);
     "         [--allow-search] [--allow-write] [--allow-exec [--jobs] [--mcp JSON]] [--command-timeout-ms N (default 120000)]\n" \
     "         --requests N [--steps N] [--max-tokens N (not Codex)] [--activity]\n" \
     "         [--agents [--parallel 2] [--worktrees DIR [--include PATH]]] [--plan] [--skills] [--skills-dir /personal/directory] [--skill [project:|user:]NAME]\n" \
-    "         [--diff] [--track PATH] [--check ACTUAL REFERENCE]\n" \
+    "         [--diff] [--track PATH] [--check ACTUAL REFERENCE [--check-feedback]]\n" \
     "         [--memory keep|window|summary|adaptive|decision] [--memory-trigger-groups N] [--memory-keep-groups N]\n" \
     MU_RUN_STORE_OPTIONS \
     "         [--reasoning-effort LEVEL] -- TASK\n"

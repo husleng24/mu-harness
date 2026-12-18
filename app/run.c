@@ -275,7 +275,9 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         }
     }
     if ((cli.track && (error = mu_changes_track(mu_task_changes(task), cli.track))) ||
-        (cli.actual && (error = mu_changes_select(mu_task_changes(task), cli.actual, cli.reference)))) {
+        (cli.actual && (error = cli.check_feedback ?
+            mu_changes_select_feedback(mu_task_changes(task), cli.actual, cli.reference) :
+            mu_changes_select(mu_task_changes(task), cli.actual, cli.reference)))) {
         (void)say(stderr, error); (void)say(stderr, "\n"); goto done;
     }
     if (cli.memory.mode == MU_MEMORY_SUMMARY || cli.memory.mode == MU_MEMORY_ADAPTIVE) {

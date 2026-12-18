@@ -5,6 +5,7 @@
 #include "workspace.h"
 #include "local_internal.h"
 #include "shared/json.h"
+#include "shared/text.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
@@ -535,7 +536,7 @@ static uint32_t advance_prefix(const char *pattern, const uint32_t *prefix, uint
 }
 
 static const char *edit_text(const mutation_t *m, const char *old, size_t old_size,
-                             void *scratch, size_t *new_size, const mu_cancel_t *cancel)
+                             void *scratch, size_t *new_size, size_t hits[2], const mu_cancel_t *cancel)
 {
     enum { DIRECT_BYTES = 64 };
     const char *pattern = m->old_text;
@@ -556,7 +557,7 @@ static const char *edit_text(const mutation_t *m, const char *old, size_t old_si
             compared = 1;
             if (memcmp(old + start + head, pattern + head, length - head)) continue;
         }
-        if (position != old_size) return "multiple_matches";
+        if (position != old_size) { hits[0] = position; hits[1] = start; return "multiple_matches"; }
         position = start;
     }
     if (start <= old_size - length) {
@@ -573,7 +574,10 @@ static const char *edit_text(const mutation_t *m, const char *old, size_t old_si
             if (stopped(cancel)) return "cancelled";
             matched = advance_prefix(pattern, prefix, matched, old[i]);
             if (matched != length) continue;
-            if (position != old_size) return "multiple_matches";
+            if (position != old_size) {
+                hits[0] = position; hits[1] = i + 1 - length;
+                return "multiple_matches";
+            }
             position = i + 1 - length;
             matched = prefix[matched - 1]; /* Count overlapping occurrences. */
         }
@@ -632,6 +636,8 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
     int parent = -1, inspected = -1, fd = -1, temp = -1, exists = 0, applied = 0, durable = 0, n;
     struct stat before, after;
     size_t old_size = 0, new_size = 0, used = 0;
+    size_t hits[2] = {0};
+    mu_text_t receipt = {files->output, 0, sizeof(files->output), 0};
     *out = (mu_tool_output_t){ request->id, MU_ACTION_ERROR, {NULL, 0} };
     if (install) {
         m.path = install->path;
@@ -701,7 +707,7 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
         if (new_size > MU_LOCAL_FILE_CAP) goto done;
         memcpy(next, m.new_text, new_size);
     } else {
-        error = edit_text(&m, old, old_size, next, &new_size, cancel);
+        error = edit_text(&m, old, old_size, next, &new_size, hits, cancel);
         if (error) goto done;
     }
     next[new_size] = 0;
@@ -778,15 +784,28 @@ done:
     if (parent >= 0 && close(parent) != 0 && cleanup_error == NULL) cleanup_error = "directory_close";
     if (error == NULL) error = cleanup_error;
     if (changes) mu_changes_finish(changes, request->id, applied, durable, cleanup_error != NULL);
-    n = snprintf(files->output, sizeof(files->output),
-        "{\"applied\":%s,\"durability_confirmed\":%s,\"cleanup_pending\":%s,\"error\":\"%s\",\"cleanup_error\":\"%s\",\"change\":%s}",
+    mu_text_add(&receipt,
+        "{\"applied\":%s,\"durability_confirmed\":%s,\"cleanup_pending\":%s,\"error\":\"%s\",\"cleanup_error\":\"%s\"",
         applied < 0 ? "null" : applied ? "true" : "false", durable ? "true" : "false",
         files->pending_directory >= 0 ? "true" : "false", error == NULL ? "none" : error,
-        cleanup_error == NULL ? "none" : cleanup_error, change == NULL ? "null" : change);
+        cleanup_error == NULL ? "none" : cleanup_error);
+    /* Matching stops at the second distinct start. This is not a count. */
+    if (hits[1]) mu_text_add(&receipt, ",\"first_two_match_offsets\":[%zu,%zu]", hits[0], hits[1]);
+    /* Only successful mutations have a known result. This compares the
+     * prepared bytes, never certifies the live workspace or the final task. */
+    if (!error && !install) {
+        int matches;
+        size_t difference;
+        if (mu_changes_feedback(changes, m.path, next, new_size, &matches, &difference)) {
+            mu_text_add(&receipt, ",\"matches_pinned_reference\":%s", matches ? "true" : "false");
+            if (!matches) mu_text_add(&receipt, ",\"first_difference_byte\":%zu", difference);
+        }
+    }
+    mu_text_add(&receipt, ",\"change\":%s}", change == NULL ? "null" : change);
     free(change); free(next); free(old); mu_json_close(&m.json);
-    if (n < 0 || (size_t)n >= sizeof(files->output)) return 1;
+    if (receipt.failed) return 1;
     out->status = error == NULL ? MU_ACTION_OK : MU_ACTION_ERROR;
-    out->output = (mu_bytes_t){ (const unsigned char *)files->output, (size_t)n };
+    out->output = (mu_bytes_t){ (const unsigned char *)files->output, receipt.size };
     return 0;
 }
 

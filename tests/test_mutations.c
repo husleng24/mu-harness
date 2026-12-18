@@ -171,6 +171,19 @@ static void result(mu_tool_output_t out, mu_action_status_t status, int applied,
     CHECK(yyjson_is_bool(yyjson_obj_get(root, "applied")) && yyjson_get_bool(yyjson_obj_get(root, "applied")) == (applied != 0));
     CHECK(yyjson_get_bool(yyjson_obj_get(root, "durability_confirmed")) == (durable != 0));
     CHECK(yyjson_equals_str(yyjson_obj_get(root, "error"), error));
+    CHECK((yyjson_obj_get(root, "first_two_match_offsets") != NULL) == !strcmp(error, "multiple_matches"));
+    CHECK(!yyjson_obj_get(root, "matches_pinned_reference") && !yyjson_obj_get(root, "first_difference_byte"));
+    mu_json_close(&json);
+}
+static void ambiguous(mu_tool_output_t out, size_t first, size_t second)
+{
+    mu_json_t json = {0};
+    yyjson_val *offsets;
+    result(out, MU_ACTION_ERROR, 0, 0, "multiple_matches");
+    CHECK(mu_json_read(&json, out.output.data, out.output.size, MU_LOCAL_OUTPUT_CAP));
+    offsets = yyjson_obj_get(yyjson_doc_get_root(json.doc), "first_two_match_offsets");
+    CHECK(yyjson_arr_size(offsets) == 2 && yyjson_is_uint(yyjson_arr_get(offsets, 0)));
+    CHECK(yyjson_get_uint(yyjson_arr_get(offsets, 0)) == first && yyjson_get_uint(yyjson_arr_get(offsets, 1)) == second);
     mu_json_close(&json);
 }
 static size_t temporaries(const char *root)
@@ -320,7 +333,7 @@ int main(void)
             memset(text, 'a', length + 200); text[length + 200] = 0;
             memset(pattern, 'a', length); pattern[length] = 0;
             save(path, text, length + 200);
-            result(mutate(&tools, state, "f", pattern, "x", 1), MU_ACTION_ERROR, 0, 0, "multiple_matches");
+            ambiguous(mutate(&tools, state, "f", pattern, "x", 1), 0, 1);
             pattern[length - 1] = 'b';
             result(mutate(&tools, state, "f", pattern, "x", 1), MU_ACTION_ERROR, 0, 0, "no_match");
             cancel_queries = 0; cancel_at = 100;
@@ -338,9 +351,12 @@ int main(void)
         memset(pattern, 'a', 65); pattern[65] = 0;
         memset(text, 'a', 131); text[64] = 'b'; text[131] = 0;
         save(path, text, 131);
-        result(mutate(&tools, state, "f", pattern, "x", 1), MU_ACTION_ERROR, 0, 0, "multiple_matches");
+        ambiguous(mutate(&tools, state, "f", pattern, "x", 1), 65, 66);
         contents(path, text);
     }
+    save(path, "\xc3\xa9x-x-x", 7);
+    ambiguous(mutate(&tools, state, "f", "x", "y", 0), 2, 4);
+    contents(path, "\xc3\xa9x-x-x");
     save(path, "aaa", 3);
     result(mutate(&tools, state, "f", "aa", "x", 0), MU_ACTION_ERROR, 0, 0, "multiple_matches"); contents(path, "aaa");
     CHECK(symlink(path, link_path) == 0);

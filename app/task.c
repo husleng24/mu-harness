@@ -126,6 +126,7 @@ static int parse(int argc, char **argv, mu_task_options_t *out, mu_run_options_t
         else if (!o.mcp_config && !strcmp(argv[i], "--mcp") && i+1 < argc) o.mcp_config = argv[++i];
         else if (!o.jobs && !strcmp(argv[i], "--jobs")) o.jobs = 1;
         else if (run && !run->activity && strcmp(argv[i], "--activity") == 0) run->activity = 1;
+        else if (run && !run->check_feedback && !strcmp(argv[i], "--check-feedback")) run->check_feedback = 1;
         else if (run && !run->diff && strcmp(argv[i], "--diff") == 0) run->diff = o.capture = 1;
         else if (run && !run->track && strcmp(argv[i], "--track") == 0 && i + 1 < argc) {
             run->track = argv[++i]; o.capture = 1;
@@ -168,6 +169,7 @@ int mu_task_options_parse(int argc, char **argv, mu_run_options_t *out)
     if (((run.parent || run.task.snapshots) && !run.directory) ||
         (run.recall && (run.directory || run.task.scope.write || run.task.scope.exec))) return 0;
     if (run.task.plan) mu_task_restrict_plan(&run.task);
+    if (run.check_feedback && (!run.actual || !run.task.scope.write)) return 0;
     *out = run; return 1;
 }
 /* The provider may retain its instructions through a failed close. Compose

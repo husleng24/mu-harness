@@ -166,6 +166,11 @@ mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scop
  * this action, and null means EIO/interruption left the replacement outcome
  * uncertain. Never automatically retry an uncertain mutation. Error strings are
  * "none" on success. change describes prepared content, not proof of commit.
+ * An ambiguous edit includes first_two_match_offsets (zero-based byte
+ * positions, including overlaps). With mu_changes_select_feedback, successful
+ * mutations of the selected file also report matches_pinned_reference and,
+ * on mismatch, first_difference_byte (zero-based, possibly EOF). This refers
+ * only to the resulting bytes and the pinned reference, never a live verdict.
  * Prefixes are at most 2048 UTF-8-complete bytes each, not a patch or a workspace-wide diff.
  * Failure/cancellation after replacement never claims unchanged or rolls back.
  * A failed temporary-file cleanup is retained for close; further mutations fail.
