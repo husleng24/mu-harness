@@ -217,7 +217,9 @@ def check_edit_preview(binary, baseline=False):
     result = json.loads(packets[2]['messages'][-1]['content'])['output']
     change = json.loads(result)['change']
     observed = json.loads(packets[3]['messages'][-1]['content'])['records'][-1]
-    assert json.loads(observed['output'])['content'] == 'NEW'
+    read = json.loads(observed['output'])
+    assert read['content'] == 'NEW' and read['more']
+    assert read.get('next_offset') == (None if baseline else 3003)
     assert change['preview_truncated'] and change['before_bytes'] == change['after_bytes'] == 6000
     start = change.get('preview_offset', 0)
     left, right = change['before_preview'], change['after_preview']

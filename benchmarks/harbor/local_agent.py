@@ -38,8 +38,8 @@ def rejection(text):
     return "payload"
 
 
-def feedback(messages, turn):
-    """Account for the previous batch in either view. Never log its contents."""
+def feedback(messages, turn, previous=None):
+    """Count consecutive range reads. Keep the expected path and offset out of logs."""
     calls = turn["calls"]
     if messages[-1]["role"] == "user":
         results = json.loads(messages[-1]["content"])["records"][-len(calls):]
@@ -58,6 +58,10 @@ def feedback(messages, turn):
     elif calls == ["read_file"] and results[0]["status"] == "ok":
         output = json.loads(results[0]["output"])
         turn["read"] = dict(bytes=output["bytes"], more=output["more"])
+        if previous is not None:
+            turn["read"]["continued"] = previous == (output["path"], output["offset"])
+        if output["more"]:
+            return output["path"], output["offset"] + output["bytes"]
 
 
 def scan_result(data):
@@ -147,6 +151,7 @@ class MuLocal(MuFixture):
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, limit=262145)
         turns = []
         seen = set()
+        previous = None
         metadata = dict(model=MODEL, turns=turns, stop="interrupted")
         try:
             while line := await process.stdout.readline():
@@ -160,7 +165,7 @@ class MuLocal(MuFixture):
                 if len(turns) >= 256:
                     raise RuntimeError("unexpected extra dispatch")
                 if turns:
-                    feedback(packet["messages"], turns[-1])
+                    previous = feedback(packet["messages"], turns[-1], previous)
                 if self.guidance:
                     system = packet["messages"][0]
                     if system["role"] != "system":

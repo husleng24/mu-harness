@@ -92,18 +92,23 @@ class ChatTurns(unittest.TestCase):
 
     def test_repeated_proposals_and_read_size_without_arguments(self):
         seen = set()
+        previous = None
         for i, args in enumerate((dict(path="private", offset=0), dict(offset=0, path="private"),
-                                  dict(path="private", offset=6))):
+                                  dict(path="private", offset=7))):
             payload = json.dumps(dict(name="read_file", arguments=args))
             self.model.return_value = dict(choices=[dict(text=f"<tool_call>{payload}</tool_call>", finish_reason="stop")],
                                            usage=dict(completion_tokens=4))
             response, row = predict((self.model, MODEL, self.template), self.packet, i, seen)
             self.assertEqual(row["repeated"], int(i == 1))
             self.assertTrue(response["choices"][0]["message"]["tool_calls"])
-            body = dict(status="ok", output=json.dumps(dict(bytes=7, more=True, content="private")))
-            feedback([dict(role="tool", content=json.dumps(body))], row)
-            self.assertEqual(row["read"], {"bytes": 7, "more": True})
+            body = dict(status="ok", output=json.dumps(dict(**args, bytes=7, more=i < 2, content="private")))
+            previous = feedback([dict(role="tool", content=json.dumps(body))], row, previous)
+            expected = dict(bytes=7, more=i < 2)
+            if i:
+                expected["continued"] = i == 2
+            self.assertEqual(row["read"], expected)
             self.assertNotIn("private", json.dumps(row))
+        self.assertIsNone(previous)
 
     def test_scan_diagnostics_exclude_content_in_both_views(self):
         output = dict(matches=[dict(path="sample")], scanned=25, skipped=1, complete=False,
