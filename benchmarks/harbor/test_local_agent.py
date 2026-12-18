@@ -3,7 +3,7 @@ import json
 import unittest
 from unittest.mock import Mock
 
-from local_agent import CONTEXT, GENERATION, MODEL, predict, scan_result
+from local_agent import CONTEXT, GENERATION, MODEL, feedback, predict
 
 
 class ChatTurns(unittest.TestCase):
@@ -45,14 +45,36 @@ class ChatTurns(unittest.TestCase):
             self.assertEqual(row["stop"], expected)
         self.assertEqual(self.model.call_count, 2)
 
+    def test_rejected_output_has_only_a_category(self):
+        call = '<tool_call>{"name":"read_file","arguments":{"path":"private"}}</tool_call>'
+        for text, issue in [("summary\n" + call, "text_before_calls"), (call + " summary", "mixed_or_incomplete"),
+                            (call + "<tool_call>", "mixed_or_incomplete"), ("<tool_call>{", "tags"),
+                            (call + '<tool_call>{"key":0,"key":0}</tool_call>', "payload")]:
+            response, row = self.reply(text)
+            self.assertIsNone(response)
+            self.assertEqual(row["issue"], issue)
+            self.assertNotIn("private", json.dumps(row))
+
     def test_scan_diagnostics_exclude_content_in_both_views(self):
         output = dict(matches=[dict(path="sample")], scanned=25, skipped=1, complete=False,
                       first_gap=dict(reason="file_limit", path="large"))
-        obs = dict(status="ok", output=json.dumps(output))
+        obs = dict(kind="observation", status="ok", output=json.dumps(output))
         expected = dict(matches=1, scanned=25, skipped=1, complete=False, reason="file_limit")
-        self.assertEqual(scan_result(dict(role="tool", content=json.dumps(obs))), expected)
-        self.assertEqual(scan_result(dict(role="user", content=json.dumps(dict(records=[obs])))), expected)
-        self.assertIsNone(scan_result(dict(role="tool", content='{"status":"error","output":"unavailable"}')))
+        for role, body in [("tool", obs), ("user", dict(records=[obs]))]:
+            turn = dict(calls=["search_text"])
+            feedback([dict(role=role, content=json.dumps(body))], turn)
+            self.assertEqual(turn, dict(calls=["search_text"], statuses=["ok"], scan=expected))
+        turn = dict(calls=["search_text"])
+        feedback([dict(role="tool", content='{"status":"error","output":"unavailable"}')], turn)
+        self.assertIsNone(turn["scan"])
+
+    def test_multi_call_statuses_only(self):
+        turn = dict(calls=["read_evidence", "edit_file"])
+        messages = [dict(role="tool", content=json.dumps(dict(status=s, output="private"))) for s in ("ok", "denied")]
+        feedback(messages, turn)
+        self.assertEqual(turn, dict(calls=["read_evidence", "edit_file"], statuses=["ok", "denied"]))
+        with self.assertRaises(ValueError):
+            feedback(messages[:1], turn)
 
     def test_overflow_precedes_generation(self):
         self.model.tokenize.return_value = [1] * (CONTEXT - GENERATION + 1)

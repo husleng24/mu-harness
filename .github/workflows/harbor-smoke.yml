@@ -12,6 +12,7 @@ on:
           - controls
           - mu-local
           - mu-inspect
+          - continuity
   push:
     branches: [bench/cloud, bench/long-tasks-01]
     paths:
@@ -115,10 +116,11 @@ jobs:
           if-no-files-found: error
 
   plan:
-    # Only branch creation starts the paired experiment. Later pushes cannot repeat it.
+    # Pin the one-shot CPU comparison to its starting revision. No API credentials.
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.suite && inputs.suite != 'regression') ||
-      (github.ref_name == 'bench/long-tasks-01' && github.event.created && github.run_attempt == 1)
+      (github.ref_name == 'bench/long-tasks-01' && github.run_attempt == 1 &&
+       (github.event.created || (github.actor == 'husleng24' && github.event.before == '83fa393a02986b7556068a07978603c53b4dd6a4')))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -129,7 +131,7 @@ jobs:
           persist-credentials: false
       - id: plan
         env:
-          SUITE: ${{ inputs.suite || 'paired' }}
+          SUITE: ${{ inputs.suite || (github.event.created && 'paired') || 'continuity' }}
         run: |
           matrix=$(python3 -B benchmarks/harbor/smoke.py "$SUITE")
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"

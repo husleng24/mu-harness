@@ -18,7 +18,8 @@ TASKS = {
     "tengo-destructuring-bindings": (DEEP, "84f553981b0f496936ca1d2aaf251f0be7673c06e207e7845860b4b59a815fc1"),
     "eicrud-keyset-pagination-cursor": (DEEP, "6da49d54a4d87382e407d946b90ea01aeed111ca6a84c46bbdf58391b0cd2a79"),
 }
-AGENTS = {"mu-local": "local_agent:MuLocal", "mu-inspect": "local_agent:MuInspect"}
+AGENTS = {"mu-local": "local_agent:MuLocal", "mu-inspect": "local_agent:MuInspect",
+          "mu-checkpoint": "local_agent:MuCheckpoint"}
 
 
 def plan(suite):
@@ -26,7 +27,9 @@ def plan(suite):
     jobs = []
     for task, (source, _) in TASKS.items():
         if suite == "paired":
-            runs = AGENTS if source == DEEP else ["controls"]
+            runs = ("mu-local", "mu-inspect") if source == DEEP else ["controls"]
+        elif suite == "continuity":
+            runs = ["continuity"] if source == DEEP else []
         elif suite == "controls" or source == DEEP:
             runs = [suite]
         else:
@@ -103,7 +106,7 @@ def trial(path, name, checksum, agent):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("suite", choices=["controls", "paired", *AGENTS])
+    parser.add_argument("suite", choices=["controls", "paired", "continuity", *AGENTS])
     parser.add_argument("task", nargs="?", choices=TASKS, help="omit to print the GitHub job matrix")
     args = parser.parse_args()
     if not args.task:
@@ -112,13 +115,16 @@ def main():
     if args.suite == "paired":
         parser.error("paired creates a matrix, select one participant for an individual trial")
     source, digest = TASKS[args.task]
-    if args.suite in AGENTS and source != DEEP:
+    if args.suite != "controls" and source != DEEP:
         parser.error("model evaluation requires a DeepSWE task")
     path = Path("upstream/tasks") / args.task
     name, checksum = prepare(path, source, digest)
     for agent in ["nop", "oracle"]:
         trial(path, name, checksum, agent)
-    if args.suite in AGENTS:
+    if args.suite == "continuity":
+        for agent in ("mu-inspect", "mu-checkpoint"):
+            trial(path, name, checksum, agent)
+    elif args.suite in AGENTS:
         trial(path, name, checksum, args.suite)
 
 

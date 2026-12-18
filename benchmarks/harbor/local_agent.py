@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import time
 
-from agent import load_reader, tool_calls
+from agent import CALL, load_reader, tool_calls
 from mu_agent import MuFixture, docker_exec, read_delivery
 
 MODEL = "Qwen3-4B-Q4_K_M"
@@ -14,11 +14,39 @@ CONTEXT = 32768
 GENERATION = 1024
 
 
-def scan_result(last):
+def rejection(text):
+    """Classify a rejected generation without keeping or executing any fragment."""
+    if not CALL.search(text):
+        return "tags"
+    if CALL.sub("", text).strip():
+        prefix, _, _ = text.partition("<tool_call>")
+        if prefix.strip() and "</tool_call>" not in prefix and text.rstrip().endswith("</tool_call>"):
+            return "text_before_calls"
+        return "mixed_or_incomplete"
+    return "payload"
+
+
+def feedback(messages, turn):
+    """Account for the previous batch in either view. Never log its contents."""
+    calls = turn["calls"]
+    if messages[-1]["role"] == "user":
+        results = json.loads(messages[-1]["content"])["records"][-len(calls):]
+        if not all(r["kind"] == "observation" for r in results):
+            raise ValueError("missing projected observation")
+    else:
+        tail = messages[-len(calls):]
+        if not all(m["role"] == "tool" for m in tail):
+            raise ValueError("missing native observation")
+        results = [json.loads(m["content"]) for m in tail]
+    if len(results) != len(calls) or any(r["status"] not in ("ok", "error", "denied") for r in results):
+        raise ValueError("invalid tool status batch")
+    turn["statuses"] = [r["status"] for r in results]
+    if calls in (["search_text"], ["find_paths"]):
+        turn["scan"] = scan_result(results[0])
+
+
+def scan_result(data):
     """Keep counts and the first reported gap, never paths, snippets or queries."""
-    data = json.loads(last["content"])
-    if last["role"] == "user":
-        data = data["records"][-1]
     if data["status"] != "ok":
         return None
     output = json.loads(data["output"])
@@ -53,8 +81,8 @@ def predict(reader, packet, turn):
         return None, dict(row, stop="generation_limit")
     try:
         calls = tool_calls(choice["text"])
-    except ValueError:
-        return None, dict(row, stop="invalid_response")
+    except (ValueError, RecursionError):
+        return None, dict(row, stop="invalid_response", issue=rejection(choice["text"]))
     message = dict(role="assistant", content=None if calls else choice["text"])
     if calls:
         message["tool_calls"] = [
@@ -71,6 +99,7 @@ class MuLocal(MuFixture):
     """Use the fixture's static worker installation only. The model chooses every action."""
 
     guidance = ""
+    profile = "--long"
 
     @staticmethod
     def name():
@@ -90,7 +119,7 @@ class MuLocal(MuFixture):
             raise ValueError("use a task with agent networking disabled")
         command = await docker_exec(environment)
         process = await asyncio.create_subprocess_exec(
-            *command, "/tmp/mu-worker", "--isolated-harbor", MODEL, "--long", instruction,
+            *command, "/tmp/mu-worker", "--isolated-harbor", MODEL, self.profile, instruction,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, limit=262145)
         turns = []
         metadata = dict(model=MODEL, turns=turns, stop="interrupted")
@@ -105,8 +134,8 @@ class MuLocal(MuFixture):
                     return
                 if len(turns) >= 256:
                     raise RuntimeError("unexpected extra dispatch")
-                if turns and turns[-1].get("calls") in (["search_text"], ["find_paths"]):
-                    turns[-1]["scan"] = scan_result(packet["messages"][-1])
+                if turns:
+                    feedback(packet["messages"], turns[-1])
                 if self.guidance:
                     system = packet["messages"][0]
                     if system["role"] != "system":
@@ -143,3 +172,13 @@ class MuInspect(MuLocal):
     @staticmethod
     def name():
         return "mu-inspect"
+
+
+class MuCheckpoint(MuInspect):
+    """Only the memory policy differs from MuInspect."""
+
+    profile = "--checkpoint"
+
+    @staticmethod
+    def name():
+        return "mu-checkpoint"
