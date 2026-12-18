@@ -16,6 +16,29 @@ import runner
 
 
 class Argv(unittest.TestCase):
+    def test_only_an_exact_ordered_prefix_is_forwarded(self):
+        from argv_probe import matches, check_outputs
+        commands = [('a',), ('b',)]
+        calls = [dict(type='function', function=dict(name='run_process',
+                      arguments=json.dumps(dict(cwd='.', argv=['printf', '<%s>', value])))) for value in 'ab']
+        self.assertTrue(matches(calls, commands))
+        self.assertTrue(matches(calls[:1], commands))
+        for batch in ([], calls[::-1], calls[:1] * 2, calls + calls):
+            self.assertFalse(matches(batch, commands))
+
+        def observation(value):
+            output = dict(exit_code=0, stdout=f'<{value}>', stderr='', stdout_truncated=False,
+                          stderr_truncated=False, output_incomplete=False)
+            return dict(kind='observation', status='ok', output=json.dumps(output))
+
+        records = [observation('a'), observation('b')]
+        native = [dict(role='tool', content=json.dumps(r)) for r in records]
+        projected = [dict(role='user', content=json.dumps(dict(records=records)))]
+        for messages in (native, projected):
+            check_outputs(messages, commands)
+            with self.assertRaises(ValueError):
+                check_outputs(messages, commands[::-1])
+
     def test_offline_pairs_bind_success_to_an_executed_command(self):
         from argv_probe import CASES
         archive = Path(__file__).parents[1] / 'harbor/evidence/50343256740.jsonl.gz'
@@ -38,7 +61,7 @@ class Argv(unittest.TestCase):
         self.assertEqual([sum(r['executed'] for r in rows if r['hint'] == h) for h in (False, True)], [3, 5])
 
     def test_only_the_exact_fixture_can_run(self):
-        from argv_probe import exact
+        from argv_probe import matches
         values = ('a"b\\c\nd', 'two,items')
         args = dict(cwd='.', argv=['printf', '<%s>', *values])
 
@@ -46,11 +69,11 @@ class Argv(unittest.TestCase):
             return dict(type='function', function=dict(name=name, arguments=json.dumps(params)))
 
         expected = call('run_process', args)
-        self.assertTrue(exact([expected], values))
+        self.assertTrue(matches([expected], [values]))
         for calls in ([], [expected, expected], [call('other', args)], [call('run_process', dict(args, cwd='..'))],
                       [call('run_process', dict(args, extra=1))],
                       [call('run_process', dict(args, argv=['printf', '<%s>', r'a"b\c\nd', values[1]]))]):
-            self.assertFalse(exact(calls, values))
+            self.assertFalse(matches(calls, [values]))
 
 
 class Delivery(unittest.TestCase):

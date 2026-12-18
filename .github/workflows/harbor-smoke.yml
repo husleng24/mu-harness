@@ -22,6 +22,7 @@ on:
           - verify
           - checkout
           - argv
+          - batch
           - environment
   push:
     branches: [bench/cloud, bench/long-tasks-01]
@@ -156,6 +157,8 @@ jobs:
             matrix='{"suite":["checkout"],"task":["0","1"]}'
           elif [[ $SUITE == argv ]]; then
             matrix='{"suite":["argv"],"task":["printf"]}'
+          elif [[ $SUITE == batch ]]; then
+            matrix='{"suite":["batch"],"task":["8","9","10"]}'
           elif [[ $SUITE == resume || $SUITE == verify ]]; then
             matrix=$(printf '{"suite":["%s"],"task":["75-0","75-1","6-0","6-1"]}' "$SUITE")
           else
@@ -227,10 +230,12 @@ jobs:
           DOCKER
             docker image inspect --format '{{.Id}}' mu-delivery >> results/runner.txt
             python -B benchmarks/harbor/check_delivery.py "$TASK"
-          elif [[ $SUITE == argv ]]; then
+          elif [[ $SUITE == argv || $SUITE == batch ]]; then
             docker pull ubuntu:24.04
             docker image inspect --format '{{.Id}}' ubuntu:24.04 >> results/runner.txt
-            python -B benchmarks/live/argv_probe.py
+            args=()
+            if [[ $SUITE == batch ]]; then args=(--batch "$TASK"); fi
+            python -B benchmarks/live/argv_probe.py "${args[@]}"
           elif [[ $SUITE == resume || $SUITE == verify ]]; then
             docker pull ubuntu:24.04
             docker image inspect --format '{{.Id}}' ubuntu:24.04 >> results/runner.txt
