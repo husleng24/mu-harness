@@ -23,7 +23,9 @@ permissions:
 
 jobs:
   feedback:
-    if: github.event_name == 'push' || (inputs.suite || 'regression') == 'regression'
+    if: >-
+      (github.event_name == 'workflow_dispatch' && (inputs.suite || 'regression') == 'regression') ||
+      github.ref_name == 'bench/cloud' || github.event.created
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -99,6 +101,7 @@ jobs:
         run: |
           bash benchmarks/harbor/build-worker.sh
           docker pull ubuntu:24.04
+          docker run --rm --network none ubuntu:24.04 sh -ec 'command -v cmp; command -v head'
           docker image inspect --format '{{.Id}}' ubuntu:24.04 >> results/runner.txt
           python3 -B benchmarks/harbor/check_long.py build/mu-worker | tee results/worker.jsonl
       - if: always()

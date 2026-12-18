@@ -43,7 +43,9 @@ def choose(messages, read):
             row, = (s for s in view["states"] if s["key"] == "read_file first @0+4096")
         return "read_evidence", dict(source_revision=view["source_revision"], record=row["record"])
     if data["status"] != "ok":
-        raise ValueError("unexpected tool failure")
+        fields = ("error", "code", "started", "launch_errno", "exit_code", "signal", "applied")
+        detail = {k: out[k] for k in fields if k in out}
+        raise ValueError(f"unexpected {data['status']} at record {data.get('record')}: {detail}")
     if "content" in out or out.get("stdout", "").startswith("NEXT="):
         lines = (out["content"] if "content" in out else out["stdout"]).splitlines()
         if lookup:
