@@ -1,0 +1,107 @@
+name: Shared decision histories across CPU readers
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [bench/p0-readers-01]
+
+permissions:
+  contents: read
+
+jobs:
+  views:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Export one set of C views for all readers
+        run: |
+          cmake -S . -B build -DMU_BUILD_MEMORY=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target decision_replay --parallel 3
+          python3 -B benchmarks/decision/paired.py build/decision_replay volatile --output views
+          sha256sum views/volatile.jsonl
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: views
+          path: views/volatile.jsonl
+          retention-days: 14
+
+  read:
+    needs: views
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - {model: 0.6B, part: 0, parts: 1}
+          - {model: 4B, part: 0, parts: 2}
+          - {model: 4B, part: 1, parts: 2}
+          - {model: 14B, part: 0, parts: 4}
+          - {model: 14B, part: 1, parts: 4}
+          - {model: 14B, part: 2, parts: 4}
+          - {model: 14B, part: 3, parts: 4}
+    env:
+      MODEL: ${{ matrix.model }}
+      PART: ${{ matrix.part }}
+      PARTS: ${{ matrix.parts }}
+      OMP_NUM_THREADS: 4
+      OPENBLAS_NUM_THREADS: 1
+      OMP_WAIT_POLICY: PASSIVE
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: views
+      - name: Read all four rotations of each assigned history on one hosted CPU
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-venv
+          bash benchmarks/decision/feedback/provision.sh "$MODEL"
+          "$RUNNER_TEMP/reader/bin/python" -B benchmarks/decision/reader.py volatile.jsonl \
+            "choices-$MODEL-$PART.jsonl" --model "$RUNNER_TEMP/reader.gguf" --parts "$PARTS" --part "$PART"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: choices-${{ matrix.model }}-${{ matrix.part }}
+          path: choices-*.jsonl
+          retention-days: 14
+          if-no-files-found: error
+
+  score:
+    needs: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          merge-multiple: true
+          path: inputs
+      - name: Reject duplicate or missing predictions and score against the shared histories
+        run: |
+          mkdir results
+          for model in 0.6B 4B 14B; do
+            python3 -B benchmarks/decision/reader.py inputs/volatile.jsonl "results/$model.json" \
+              --predictions inputs/choices-"$model"-*.jsonl
+            jq -r '.model as $model | .stats | to_entries[] | [$model,.key,.value.correct,.value.diagnostics.all_rotations] | @tsv' \
+              "results/$model.json" >> results/counts.tsv
+          done
+          {
+            echo '## Correct out of 256, then all rotations correct out of 64'
+            echo '~~~'
+            cat results/counts.tsv
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reader-results
+          path: results/
+          retention-days: 14
+          if-no-files-found: error
