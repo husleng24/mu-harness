@@ -168,11 +168,11 @@ static int continuation(char c) { return ((unsigned char)c & 192u) == 128u; }
 static const char *search(scan_t *s, size_t size)
 {
     const char *text = s->content;
-    size_t width = strlen(s->query.pattern), line = 1, start = 0, cursor = 0;
+    size_t width = strlen(s->query.pattern), line = 1, start = 0, cursor = 0, end = 0;
+    hit_t hit = {0};
     while (cursor < size && !s->truncated) {
         const char *match;
-        size_t pos, left, right, end;
-        hit_t hit;
+        size_t pos, left, right;
         if (cancelled(s)) return "scan cancelled";
         match = memmem(text + cursor, size - cursor, s->query.pattern, width);
         if (!match) break;
@@ -181,20 +181,23 @@ static const char *search(scan_t *s, size_t size)
             if (text[cursor] == '\n') { ++line; start = cursor + 1; }
             ++cursor;
         }
-        /* Keep the current line, or a bounded window around a deep hit.
-         * The caller can continue from offset+length without splitting UTF-8. */
         hit.line = line; hit.position = pos;
-        hit.offset = pos - start > MU_READ_RANGE_CAP / 2 ? pos - MU_READ_RANGE_CAP / 2 : start;
-        while (continuation(text[hit.offset])) ++hit.offset;
-        end = pos + width;
-        while (end < size && end - hit.offset < MU_READ_RANGE_CAP && text[end] != '\n') ++end;
-        while (end < size && continuation(text[end])) --end;
-        hit.length = end - hit.offset;
         left = pos - start > 64 ? pos - 64 : start;
-        right = end - pos - width > 64 ? pos + width + 64 : end;
+        right = pos + width;
+        while (right < size && right - (pos + width) < 64 && text[right] != '\n') ++right;
         while (continuation(text[left])) ++left;
         while (right < size && continuation(text[right])) --right;
         hit.snippet = (mu_bytes_t){(const unsigned char *)text + left, right - left};
+        /* Only the snippet travels with the search. Matches arrive in order,
+         * so reuse the suggested read until a snippet extends past its end. */
+        if (right > end) {
+            hit.offset = pos > MU_READ_RANGE_CAP / 2 ? pos - MU_READ_RANGE_CAP / 2 : 0;
+            while (continuation(text[hit.offset])) ++hit.offset;
+            end = hit.offset + MU_READ_RANGE_CAP;
+            if (end > size) end = size;
+            while (end < size && continuation(text[end])) --end;
+            hit.length = end - hit.offset;
+        }
         if (!append(s, 0, &hit)) return "cannot encode search result";
         cursor = pos + 1; /* Include overlapping matches. A literal cannot contain LF. */
     }

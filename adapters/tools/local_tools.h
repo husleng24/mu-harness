@@ -122,7 +122,8 @@ typedef struct {
  * depth first, with path and type. search_text accepts {directory,query}
  * and looks for a case-sensitive single-line literal (1..256 UTF-8 bytes).
  * Matches include a one-based line, short snippet, absolute match_offset
- * and a UTF-8 safe offset/length range for read_file. Search checks at most
+ * and a UTF-8 safe offset/length range for read_file. Nearby hits can share
+ * a range spanning multiple lines. Search checks at most
  * 512 KiB per file and 8 MiB per call. Dot entries, links and special files are
  * excluded. Check complete before claiming absence. Scan and result limits,
  * inaccessible paths and changes are reported separately. A close failure

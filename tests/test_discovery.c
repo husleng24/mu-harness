@@ -268,6 +268,46 @@ static yyjson_val *search(const char *args)
     return invoke("search_text", args, NULL, MU_ACTION_OK);
 }
 
+static void read_matches(void)
+{
+    const char code[] = "const base = 13\nfunc scale(x) {\n  return base * x\n}\nprint(scale(3))\n";
+    char args[128], wide[8193];
+    size_t i;
+    yyjson_val *result, *rows;
+    put("sample", code);
+    result = search("{\"directory\":\".\",\"query\":\"scale(\"}");
+    rows = yyjson_obj_get(result, "matches");
+    CHECK(yyjson_arr_size(rows) == 2);
+    CHECK(!strcmp(field(result, 0, "snippet"), "func scale(x) {"));
+    CHECK(!strcmp(field(result, 1, "snippet"), "print(scale(3))"));
+    for (i = 0; i < 2; ++i) {
+        yyjson_val *item = yyjson_arr_get(rows, i);
+        size_t offset = (size_t)yyjson_get_uint(yyjson_obj_get(item, "offset"));
+        size_t length = (size_t)yyjson_get_uint(yyjson_obj_get(item, "length"));
+        CHECK(offset == 0 && length == sizeof(code) - 1);
+        CHECK(snprintf(args, sizeof(args), "{\"path\":\"%s\",\"offset\":%zu,\"length\":%zu}",
+                       field(result, i, "path"), offset, length) > 0);
+    }
+    result = invoke("read_file", args, NULL, MU_ACTION_OK);
+    CHECK(yyjson_equals_str(yyjson_obj_get(result, "content"), code));
+    CHECK(!unlink("sample"));
+    /* The second hit can reuse the first range. The third fits in it but
+     * its snippet crosses the boundary, so it needs a fresh window. */
+    memset(wide, 'x', sizeof(wide) - 1);
+    wide[sizeof(wide) - 1] = 0;
+    wide[3000] = wide[3100] = wide[5047] = 'Z';
+    put("sample", wide);
+    result = search("{\"directory\":\".\",\"query\":\"Z\"}");
+    rows = yyjson_obj_get(result, "matches");
+    CHECK(yyjson_arr_size(rows) == 3);
+    for (i = 0; i < 3; ++i) {
+        yyjson_val *item = yyjson_arr_get(rows, i);
+        CHECK(yyjson_get_uint(yyjson_obj_get(item, "offset")) == (i == 2 ? 2999 : 952));
+        CHECK(yyjson_get_uint(yyjson_obj_get(item, "length")) == 4096);
+    }
+    CHECK(!unlink("sample"));
+}
+
 static void text_search(void)
 {
     static const char needle[] = "{\"directory\":\".\",\"query\":\"中文\"}";
@@ -440,6 +480,7 @@ int main(void)
     completion(root);
     paths();
     limits();
+    read_matches();
     text_search();
     byte_limits();
     mu_json_close(&json);

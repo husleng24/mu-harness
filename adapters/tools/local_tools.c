@@ -17,7 +17,7 @@ static const mu_tool_spec_t specifications[MU_LOCAL_COUNT] = {
       TEXT("Copy source_revision and record from the latest mu_decision to read past output. Success means retrieval only. Preserve the original status."),
       TEXT("{\"type\":\"object\",\"properties\":{\"source_revision\":{\"type\":\"integer\",\"minimum\":1},\"record\":{\"type\":\"integer\",\"minimum\":1}},\"required\":[\"source_revision\",\"record\"],\"additionalProperties\":false}") },
     [MU_LOCAL_SEARCH] = { TEXT("search_text"),
-      TEXT("Search non-hidden workspace text files recursively, starting at directory '.' or a subdirectory. Use one case-sensitive literal query (1..256 UTF-8 bytes, no CR/LF). Matches give path, one-based line, snippet, absolute match_offset, and offset/length for read_file. If complete=false report the gap and narrow the search."),
+      TEXT("Search non-hidden text files under directory '.' or a subdirectory for one case-sensitive literal (1..256 UTF-8 bytes, no CR/LF). Hits give path, line, snippet and match_offset. Inspect nearby code with read_file(path, offset, length) once per distinct range. Partial results have usable hits. Check complete before claiming absence."),
       TEXT("{\"type\":\"object\",\"properties\":{\"directory\":{\"type\":\"string\"},\"query\":{\"type\":\"string\"}},\"required\":[\"directory\",\"query\"],\"additionalProperties\":false}") },
     [MU_LOCAL_FIND] = { TEXT("find_paths"),
       TEXT("Find non-hidden workspace files and directories. Use directory '.' for root, pattern '*' to list one level or '**/*.c' to search recursively. Only * is a wildcard. Check complete before claiming absence. Narrow the directory when partial."),
