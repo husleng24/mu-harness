@@ -4,7 +4,8 @@ set -euo pipefail
 mkdir results
 {
   git rev-parse HEAD
-  git -C upstream rev-parse HEAD
+  # Synthetic histories use only the worker and a disposable container.
+  if [[ -d upstream ]]; then git -C upstream rev-parse HEAD; fi
   nproc
   free -m
   df -h /
