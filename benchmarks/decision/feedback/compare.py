@@ -34,7 +34,8 @@ def load(folder, with_flash):
                     r["delivered"] == (r["exact"] and r["done"] and not r["exit"] and not r["error"]),
                     "Contradictory outcome")
             trials[key] = r
-    require(set(trials) == expected, f"Missing {len(expected - trials)} conditions")
+    missing = expected.difference(trials)
+    require(not missing, f"Missing {len(missing)} conditions")
     return trials
 
 
