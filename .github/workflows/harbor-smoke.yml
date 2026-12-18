@@ -132,11 +132,10 @@ jobs:
           if-no-files-found: error
 
   plan:
-    # Test an index of already displayed record IDs after a failed lookup on synthetic tasks.
+    # Only branch creation starts the paired experiment. Later pushes cannot repeat it.
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.suite && inputs.suite != 'regression') ||
-      (github.ref_name == 'bench/long-tasks-01' && github.run_attempt == 1 &&
-       (github.event.created || (github.actor == 'husleng24' && github.event.before == '5e75771e96da0c818d92864367b230072bd3824e')))
+      (github.ref_name == 'bench/long-tasks-01' && github.event.created && github.run_attempt == 1)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -147,11 +146,9 @@ jobs:
           persist-credentials: false
       - id: plan
         env:
-          SUITE: ${{ inputs.suite || (github.event.created && 'paired') || 'recovery' }}
+          SUITE: ${{ inputs.suite || 'paired' }}
         run: |
-          if [[ $SUITE == recovery ]]; then
-            matrix='{"suite":["recovery"],"task":["reference"]}'
-          elif [[ $SUITE == resume || $SUITE == verify ]]; then
+          if [[ $SUITE == resume || $SUITE == verify ]]; then
             matrix=$(printf '{"suite":["%s"],"task":["75-0","75-1","6-0","6-1"]}' "$SUITE")
           else
             matrix=$(python3 -B benchmarks/harbor/smoke.py "$SUITE")
@@ -210,11 +207,7 @@ jobs:
           OMP_WAIT_POLICY: PASSIVE
         shell: bash
         run: |
-          if [[ $SUITE == recovery ]]; then
-            docker pull ubuntu:24.04
-            docker image inspect --format '{{.Id}}' ubuntu:24.04 >> results/runner.txt
-            timeout 1800 python -B benchmarks/harbor/reference.py
-          elif [[ $SUITE == resume || $SUITE == verify ]]; then
+          if [[ $SUITE == resume || $SUITE == verify ]]; then
             docker pull ubuntu:24.04
             docker image inspect --format '{{.Id}}' ubuntu:24.04 >> results/runner.txt
             python -B benchmarks/harbor/resume.py "${TASK%-*}" "${TASK#*-}" --stage "$SUITE"

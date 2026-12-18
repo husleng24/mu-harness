@@ -2280,3 +2280,13 @@ SQLite 在原有尝试、观察、发布和终态事务内更新任务额度和�
 **付费边界。** [一次性试跑](../benchmarks/harbor/long-tasks.md#deepseek-flash-试跑)每题独立检查空操作、参考解、工具反馈和计量。仅 HTTPX 进入 DeepSeek Flash/high。75 次请求后因最后一批参数不合法停止，未重试，后两题跳过。新增测试 0/108，原有 1404/1404，按预定规则标记为无效。费用计入，未提交公开成绩。
 
 **定位与后续。** 前 74 轮有 63/221 个重复提议。新增合成对照确认第 75 轮合法调用全部执行，末项参数无效时整批拒绝。新增脱敏诊断和[只读交付检查](../benchmarks/harbor/long-tasks.md#工作区与提交差异)，区分工作区和提交差异。调整 Decision 中两个数组字段的编码次序，记录[混合工具对照和读取为主时的退化](../benchmarks/harbor/long-tasks.md#混合工具的公共前缀)。保留历史查询、配对、权限和错误契约。下一轮应测量从读取到可判题提交的进度，不能用动作数或字节前缀推算解题率。
+
+## 67. 2026-12-18 长任务历史、检索与验证
+
+**实现。** [Checkpoint](memory.md#13-checkpoint-分段保留原生交互)复用 Decision 的提取、编码和回查，按当前请求重新绑定，禁止将历史快照用于当前输入的复测判定。默认 Decision 不变。改动位于应用、工具和评测适配器，未改变微内核预算与授权。工具契约的变更见[检索与读取](tools.md#find_paths)。其中 `search_text` 新增必填的 `file_pattern`，原有不筛选文件名的调用须传 `*`。读取目录增加 `read_directory` 诊断，读取失败保留请求范围和错误。
+
+**验收。** [六种 Linux 配置](https://github.com/husleng24/mu-harness/actions/runs/50280336919)中 GCC Debug、Release、ASan/UBSan 和 Clang Debug 各 93 项，关闭 Store 为 68 项，关闭 TUI 为 56 项。合计 496 次执行，零失败、零跳过。[断网回归](https://github.com/husleng24/mu-harness/actions/runs/50280336906)核对 24 条 CLI 记录、50 条独立容器记录和 15 种窗口与输入组合，包括预算负例。两种记忆策略都能按历史偏移续读并区分两次失败的精确编辑。搜索目录接受前导 `./`，返回的规范路径可以直接交给 `read_file`。
+
+**评测链路。** [初次预检](https://github.com/husleng24/mu-harness/actions/runs/50267723421)和[目录诊断后的预检](https://github.com/husleng24/mu-harness/actions/runs/50280336808)均在三题上验证了空操作得 0、参考实现得 1、两次合成派发之间的工具回传及推理字段回放。合成派发组未改动仓库，原有测试每次均为 1704/1704。预检未调用付费模型。
+
+**外部结果。** [自主任务](../benchmarks/harbor/long-tasks.md#自主任务)记录每次试验用的程序、任务、提示、停止条件和交付状态。七轮三题实验和一次 HTTPX 单题复测共 34 次 Qwen 自主试验，32 次无 Git 差异，2 次只有待提交修改。两次写入后均未再调用工具。[最近的三题对照](../benchmarks/harbor/long-tasks.md#三题自主复测)两组均为 0/3，新增测试 0/213，原有测试 1704/1704。不得用单次命令退出状态或受控接手成绩代替自主解题。
