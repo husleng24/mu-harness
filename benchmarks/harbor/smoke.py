@@ -131,12 +131,16 @@ def summarize(data, name, checksum, agent, status):
     return dict(record, valid=valid)
 
 
-def trial(path, name, checksum, agent):
-    status = subprocess.run(["harbor", "run", "-p", path, "-a", AGENTS.get(agent, agent), "-e", "docker",
-                             "-n", "1", "-k", "1", "--max-retries", "0", "--job-name", agent,
+def run_harbor(path, job, agent, *options):
+    status = subprocess.run(["harbor", "run", "-p", path, "-a", agent, *options, "-e", "docker",
+                             "-n", "1", "-k", "1", "--max-retries", "0", "--job-name", job,
                              "--no-force-build", "--delete", "--quiet"], check=False)
-    result, = (Path("jobs") / agent).glob("*/result.json")
-    record = summarize(json.loads(result.read_text()), name, checksum, agent, status.returncode)
+    result, = (Path("jobs") / job).glob("*/result.json")
+    return result, status.returncode
+
+
+def publish(record):
+    name, agent = record["task"], record.get("replay", record["agent"])
     with Path("results/trials.jsonl").open("a") as log:
         print(json.dumps(record), file=log)
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as report:
@@ -144,6 +148,33 @@ def trial(path, name, checksum, agent):
         print(f"- {name} / {agent} — reward {reward}, valid {record['valid']}", file=report)
     if not record["valid"]:
         raise RuntimeError(f"invalid {agent} trial; do not score")
+
+
+def trial(path, name, checksum, agent):
+    result, status = run_harbor(path, agent, AGENTS.get(agent, agent))
+    publish(summarize(json.loads(result.read_text()), name, checksum, agent, status))
+
+
+def replay_control(path, name, checksum, control):
+    # Use the upstream replay agent in a fresh sandbox. Keep the public
+    # reference patch distinct from the model.patch of a real participant.
+    source = Path("jobs") / control
+    original, = source.glob("*/result.json")
+    patch = original.parent / "agent/reference.diff"
+    if control == "oracle":
+        patch.parent.mkdir(exist_ok=True)
+        shutil.copyfile(path / "solution/gold_patch.diff", patch)
+    job = "replay-" + control
+    result, status = run_harbor(path, job, "patch_replay:PatchReplayAgent", "-m", "replay",
+                                "--ak", f"source_job={source.resolve()}", "--ak", "patch_name=reference.diff")
+    record = summarize(json.loads(result.read_text()), name, checksum, "patch-replay-agent", status)
+    receipt = json.loads((result.parent / "agent/replay.json").read_text())
+    expected = control == "oracle"
+    applied = receipt.get("patch") == str(patch.resolve()) and receipt.get("apply_rc") == 0
+    record.update(replay=job, applied=applied)
+    record["valid"] &= (receipt["task"] == path.name and record["rewards"].get("reward") == int(expected)
+                        and (applied if expected else receipt["patch"] is None))
+    publish(record)
 
 
 def main():
@@ -164,6 +195,10 @@ def main():
     name, checksum = prepare(path, source, digest)
     for agent in ["nop", "oracle"]:
         trial(path, name, checksum, agent)
+    if source == PRO_V2:
+        os.environ["PYTHONPATH"] = str(Path("upstream/v2/tooling").resolve())
+        for control in ("nop", "oracle"):
+            replay_control(path, name, checksum, control)
     if args.suite != "controls":
         for agent in PAIRS.get(args.suite, (args.suite,)):
             trial(path, name, checksum, agent)

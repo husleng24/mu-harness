@@ -185,7 +185,9 @@ jobs:
           repository: ${{ matrix.repository }}
           ref: ${{ matrix.ref }}
           path: upstream
-          sparse-checkout: ${{ matrix.folder }}/${{ matrix.task }}
+          sparse-checkout: |
+            ${{ matrix.folder }}/${{ matrix.task }}
+            ${{ matrix.folder == 'v2/tasks' && 'v2/tooling' || '' }}
           persist-credentials: false
       - name: Record capacity and install the leaderboard's Harbor version
         run: |
