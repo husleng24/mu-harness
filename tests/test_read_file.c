@@ -122,6 +122,8 @@ int main(void)
         CHECK(close(watch) == 0);
     }
     CHECK(unlink(other) == 0 && symlink(root, other) == 0);
+    read_failure(execute(&tool, state, "{\"path\":\"link\",\"offset\":0,\"length\":3}", 0),
+                 "read_open", "regular");
     CHECK(execute(&tool, state, "{\"path\":\"link/f\",\"offset\":0,\"length\":3}", 0).status == MU_ACTION_ERROR);
     CHECK(tool.open(other, &bad) != 0 && bad == NULL);
     CHECK(unlink(other) == 0);
@@ -191,6 +193,10 @@ int main(void)
     CHECK(snprintf(nested, sizeof(nested), "%s/sub", root) > 0 && mkdir(nested, 0700) == 0);
     CHECK(snprintf(other, sizeof(other), "%s/sub/quote", root) > 0);
     save(other, "\"\\\n", 3);
+    read_failure(execute(&tool, state, "{\"path\":\"sub\",\"offset\":0,\"length\":3}", 0),
+                 "read_directory", "regular file");
+    read_failure(execute(&tool, state, "{\"path\":\"sub/quote/sub\",\"offset\":0,\"length\":3}", 0),
+                 "read_open", "regular");
     CHECK(execute(&tool, state, "{\"path\":\"sub/quote\",\"offset\":0,\"length\":3}", 0).status == MU_ACTION_OK);
     {
         unsigned char controls[MU_READ_RANGE_CAP];

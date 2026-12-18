@@ -239,29 +239,41 @@ def check_lookup_effects(binary, baseline=False):
     print(binary, 'lookup', row['outcomes'].count('replaced'), 'replacements', row['nonzero'], 'nonzero exits')
 
 
-def check_edit_failures(binary, baseline=False):
-    """Identical effects must not erase why the next exact edit needs to change."""
+def check_file_failures(binary, baseline=False):
+    """Preserve the failed attempt and the observed reason across a history cut."""
+    ranges = [dict(path=path, offset=start, length=3) for path, start in
+              [('folder', 0), ('absent', 0), ('absent', 3)]]
     initial = batch(0, ('write_file', dict(path='sample', content='aba', overwrite=False)),
-                    *[('edit_file', dict(path='sample', old_text=old, new_text='private')) for old in ('c', 'a')])
+                    *[('edit_file', dict(path='sample', old_text=old, new_text='private')) for old in ('c', 'a')],
+                    ('run_process', dict(cwd='.', argv=['mkdir', 'folder'])),
+                    *[('read_file', args) for args in ranges])
     read = ('read_file', dict(path='sample', offset=0, length=3))
     for mode in ('--long', '--checkpoint'):
         trigger = LONG_MODES[mode][0]
         replies = [initial, *(batch(i, read) for i in range(1, trigger + 1)), dict(role='assistant', content='done')]
         *packets, row = exercise(binary, replies, mode=mode)
-        assert row['outcomes'] == ['replaced', 'error', 'error'] + ['ok'] * trigger
-        failures = [json.loads(m['content']) for m in packets[1]['messages'][-2:]]
+        codes = ['read_open' if baseline else 'read_directory', 'read_open', 'read_open']
+        assert row['outcomes'] == ['replaced', 'error', 'error', 'ok', *codes] + ['ok'] * trigger
+        failures = [json.loads(m['content']) for m in packets[1]['messages'][-7:]]
         snapshot = json.loads(packets[-1]['messages'][-1]['content'])
         events = json.loads(snapshot['derived_summary'])['events']
         assert json.loads(snapshot['records'][-1]['output'])['content'] == 'aba'
-        assert len(events) == 3 and 'private' not in snapshot['derived_summary']
-        for failure, event, reason in zip(failures, events[1:], ('no_match', 'multiple_matches'), strict=True):
+        assert len(events) == 7 and 'private' not in snapshot['derived_summary']
+        for failure, event, reason in zip(failures[1:3], events[1:3], ('no_match', 'multiple_matches'), strict=True):
             report = json.loads(failure['output'])
             assert report['error'] == reason and report['change'] is None and report['applied'] is False
             assert failure['status'] == event['status'] == 'error'
             assert event.get('key') == (None if baseline else 'sample')
             assert event['detail'] == 'applied=no durability_confirmed=no cleanup_pending=no' + (
                 '' if baseline else ' error=' + reason)
-        print(binary, mode, 'distinct edit failures', len({e['detail'] for e in events[1:]}))
+        print(binary, mode, 'distinct edit failures', len({e['detail'] for e in events[1:3]}))
+        for failure, event, args, code in zip(failures[4:], events[4:], ranges, codes, strict=True):
+            report = json.loads(failure['output'])
+            assert report['code'] == code and report['cleanup_error'] == 'none'
+            assert not {'path', 'content', 'size_bytes', 'matches'}.intersection(report)
+            assert failure['status'] == event['status'] == 'error' and event['detail'] == failure['output']
+            assert event.get('key') == (None if baseline else 'read_file {path} @{offset}+{length}'.format(**args))
+        print(binary, mode, 'distinct failed reads', len({e.get('key') for e in events[4:]}))
 
 
 def check_continuation(mode):
@@ -898,7 +910,7 @@ if __name__ == '__main__':
         check_diagnostics(Path('build/mu-worker'))
         sys.exit(0)
     if sys.argv[1] == 'long':
-        for probe in (check_search_ranges, check_edit_preview, check_edit_failures, check_lookup_effects):
+        for probe in (check_search_ranges, check_edit_preview, check_file_failures, check_lookup_effects):
             probe('build/mu-worker')
             if len(sys.argv) == 3:
                 probe(sys.argv[2], baseline=True)

@@ -75,6 +75,7 @@ int mu_local_inspect(int parent, const char *name)
     char id[96];
     int n, fd;
     if (fstatat(parent, name, &before, AT_SYMLINK_NOFOLLOW)) return -1;
+    if (S_ISDIR(before.st_mode)) { errno = EISDIR; return MU_FILE_DIRECTORY; }
     if (!S_ISREG(before.st_mode) || before.st_nlink != 1) { errno = EINVAL; return -1; }
     n = snprintf(id, sizeof(id), "/.vol/%ju/%ju", (uintmax_t)before.st_dev, (uintmax_t)before.st_ino);
     if (n < 0 || (size_t)n >= sizeof(id)) { errno = EOVERFLOW; return -1; }
@@ -232,7 +233,16 @@ static int read_range(reader_t *r, const mu_request_t *request, const mu_cancel_
     fd = beneath(r->root, range.path, 0);
     if (fd == MU_FD_CLOSE_FAILED) cleanup = "directory_close";
     if (fd == MU_FILE_CLOSE_FAILED) cleanup = "file_close";
-    if (fd < 0 || fstat(fd, &before) != 0 || !S_ISREG(before.st_mode) || before.st_nlink != 1 || before.st_size < 0) goto done;
+    /* Use only the inspected leaf. A second path lookup could classify a
+     * replacement, or follow a link that the original request rejected. */
+    if (fd >= 0 && fstat(fd, &before) != 0) goto done;
+    if (fd == MU_FILE_DIRECTORY || (fd >= 0 && S_ISDIR(before.st_mode))) {
+        failure = (read_failure_t){"read_directory",
+            "This path is a directory. Choose a regular file. "
+            "If available, use find_paths with this directory and pattern * to list entries."};
+        goto done;
+    }
+    if (fd < 0 || !S_ISREG(before.st_mode) || before.st_nlink != 1 || before.st_size < 0) goto done;
 #ifdef __APPLE__
     failure = (read_failure_t){"read_open", "cannot duplicate inspected file"};
 #else

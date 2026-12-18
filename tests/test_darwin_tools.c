@@ -129,6 +129,11 @@ static void files(const mu_tool_adapter_t *tool, void *state, const char *root)
     CHECK(!unlink("file") && !mkfifo("file", 0600));
     run(tool, state, "read_file", read, 0, "read_open");
     CHECK(mu_workspace_read_text(root, NULL, "file", &cancel, text, sizeof(text), &size, NULL, &error) == MU_WORKSPACE_ERROR);
+    CHECK(!unlink("file") && !mkdir("file", 0700));
+    run(tool, state, "read_file", read, 0, "read_directory");
+    CHECK(!rmdir("file") && !symlink(".", "file"));
+    run(tool, state, "read_file", read, 0, "read_open");
+    CHECK(mu_workspace_read_text(root, NULL, "file", &cancel, text, sizeof(text), &size, NULL, &error) == MU_WORKSPACE_ERROR);
     CHECK(!unlink("file") && !unlink("target"));
 }
 

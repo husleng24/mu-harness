@@ -64,7 +64,7 @@ MEASURED_STUDIES = ('output', 'position', 'search', 'progress', 'path', 'reading
 MEASURED_CLIENTS = {client for study in MEASURED_STUDIES for client in STUDIES[study]} | {'mu-long'}
 TOOLS = {'read_file', 'edit_file', 'write_file', 'run_process', 'find_paths', 'search_text',
          'bash', 'read', 'edit', 'write'}
-READ_ERRORS = ('read_open', 'read_offset', 'read_nul', 'read_utf8', 'read_changed')
+READ_ERRORS = ('read_open', 'read_directory', 'read_offset', 'read_nul', 'read_utf8', 'read_changed')
 PRE_FORK_ERRORS = ('cwd_unavailable', 'process_setup')
 TOOL_RESULTS = {
     'read_file': ('ok', 'error', *READ_ERRORS),

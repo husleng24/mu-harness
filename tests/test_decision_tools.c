@@ -324,6 +324,13 @@ int main(void)
     const char *failure = "child_exit=7 error=process_exit timed_out=no output_incomplete=no stdout_truncated=no stderr_truncated=no";
     const char *edit = "{\"path\":\"src/\\u03bc\",\"old_text\":\"private\",\"new_text\":\"replacement\"}";
     const char *read = "{\"path\":\"src\",\"offset\":2,\"length\":4}";
+    const char *directory = "{\"code\":\"read_directory\",\"error\":\"directory\",\"cleanup_error\":\"none\"}";
+    const char *missing = "{\"code\":\"read_open\",\"error\":\"unavailable\",\"cleanup_error\":\"none\"}";
+    check_event("read_file", read, MU_ACTION_ERROR, directory, "read_file src @2+4", directory);
+    check_event("read_file", "{\"length\":4,\"offset\":2,\"path\":\"other\"}", MU_ACTION_ERROR,
+        missing, "read_file other @2+4", missing);
+    check_event("read_file", "{\"path\":\"other\",\"offset\":6,\"length\":4}", MU_ACTION_ERROR,
+        missing, "read_file other @6+4", missing);
     check_event("read_file", read, MU_ACTION_OK,
         "{\"path\":\"src\",\"offset\":2,\"bytes\":3,\"more\":true,\"next_offset\":6,\"content\":\"中\"}",
         NULL, NULL);

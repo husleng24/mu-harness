@@ -28,7 +28,9 @@
  * (observed file size, after opening for read). read_nul identifies a NUL
  * in the requested range. read_utf8 also covers starting inside a code
  * point or a nonempty range too short to return even the first code point.
- * Other codes are read_open, read_changed, read_cancelled, read_io,
+ * read_directory identifies an inspected directory at the requested leaf.
+ * It never enumerates entries. read_open does not establish absence.
+ * Other codes are read_changed, read_cancelled, read_io,
  * read_close, read_resource and read_arguments. cleanup_error is none,
  * file_close or directory_close, independent of the primary error.
  * No bytes of the range are returned on failure. Host validation and

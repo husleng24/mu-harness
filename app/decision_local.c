@@ -84,11 +84,12 @@ static mu_bytes_t excerpt(mu_local_decision_t *s, const char *content, size_t co
 
 /* Range identity comes from the local tool contract. No amount of repeated
  * reading proves the bytes have not changed since the last observation. */
-static mu_result_t range(mu_local_decision_t *s, const mu_action_t *a, yyjson_val *root, mu_fact_t *f)
+static mu_result_t range(mu_local_decision_t *s, const mu_action_t *a, const mu_record_t *r,
+                         yyjson_val *root, mu_fact_t *f)
 {
     mu_json_t args = {0};
-    yyjson_val *request, *length, *offset = yyjson_obj_get(root, "offset");
-    const char *path = mu_json_string(yyjson_obj_get(root, "path"));
+    yyjson_val *request, *length, *offset;
+    const char *path;
     const char *content = mu_json_string(yyjson_obj_get(root, "content"));
     yyjson_val *more = yyjson_obj_get(root, "more"), *size = yyjson_obj_get(root, "bytes");
     yyjson_val *next = yyjson_obj_get(root, "next_offset");
@@ -97,15 +98,28 @@ static mu_result_t range(mu_local_decision_t *s, const mu_action_t *a, yyjson_va
     int include;
     int n;
     mu_result_t rc = MU_INVALID_ARGUMENT;
-    if (!path || !content || !yyjson_is_uint(offset) || !yyjson_is_bool(more)) return MU_INVALID_ARGUMENT;
+    /* Failure outputs deliberately omit the path. Identify the attempted
+     * range from the request without turning an error into a file state. */
+    if (!mu_json_read(&args, a->arguments.data, a->arguments.size, MU_LOCAL_ARGUMENT_CAP)) goto done;
+    request = yyjson_doc_get_root(args.doc);
+    path = mu_json_string(yyjson_obj_get(request, "path"));
+    offset = yyjson_obj_get(request, "offset");
+    length = yyjson_obj_get(request, "length");
+    if (!mu_json_object(request) || !path || !yyjson_is_uint(offset) || !yyjson_is_uint(length)) goto done;
+    n = snprintf(s->key, sizeof(s->key), "read_file %s @%" PRIu64 "+%" PRIu64,
+        path, yyjson_get_uint(offset), yyjson_get_uint(length));
+    if (n < 0 || (size_t)n >= sizeof(s->key)) { rc = MU_STORAGE_TOO_SMALL; goto done; }
+    f->key = bytes(s->key);
+    if (r->data.observation.status == MU_ACTION_ERROR) {
+        f->value = r->data.observation.output;
+        rc = MU_OK;
+        goto done;
+    }
+    if (!content || !yyjson_is_bool(more) || !yyjson_equals_str(yyjson_obj_get(root, "path"), path) ||
+        !yyjson_equals(offset, yyjson_obj_get(root, "offset"))) goto done;
     count = strlen(content);
     if (count > MU_READ_RANGE_CAP || !yyjson_is_uint(size) || yyjson_get_uint(size) != count ||
-        !mu_json_read(&args, a->arguments.data, a->arguments.size, MU_LOCAL_ARGUMENT_CAP)) goto done;
-    request = yyjson_doc_get_root(args.doc);
-    length = yyjson_obj_get(request, "length");
-    if (!mu_json_object(request) || !yyjson_equals_str(yyjson_obj_get(request, "path"), path) ||
-        !yyjson_equals(offset, yyjson_obj_get(request, "offset")) ||
-        !yyjson_is_uint(length) || yyjson_get_uint(length) < yyjson_get_uint(size)) goto done;
+        yyjson_get_uint(length) < count) goto done;
     /* A UTF-8 range may end before its requested length. Keep the
      * observed continuation in both renderings without trusting a gap. */
     if (yyjson_is_true(more)) {
@@ -119,9 +133,6 @@ static mu_result_t range(mu_local_decision_t *s, const mu_action_t *a, yyjson_va
     }
     rc = MU_STORAGE_TOO_SMALL;
     if (n < 0 || (size_t)n >= sizeof(header)) goto done;
-    n = snprintf(s->key, sizeof(s->key), "read_file %s @%" PRIu64 "+%" PRIu64,
-        path, yyjson_get_uint(offset), yyjson_get_uint(length));
-    if (n < 0 || (size_t)n >= sizeof(s->key)) goto done;
     /* The compact value must stand on its own. Offer a longer rendering only
      * for whole ranges, leaving 64 bytes for the observed size and flags. */
     include = count <= sizeof(s->detail) - 64;
@@ -134,7 +145,7 @@ static mu_result_t range(mu_local_decision_t *s, const mu_action_t *a, yyjson_va
         f->full_value = bytes(s->range);
         f->excerpt = excerpt(s, content, count, yyjson_get_uint(offset), yyjson_is_true(more));
     }
-    f->kind = MU_FACT_RESULT; f->key = bytes(s->key); f->value = bytes(s->detail);
+    f->kind = MU_FACT_RESULT; f->value = bytes(s->detail);
     rc = MU_OK;
 done:
     mu_json_close(&args);
@@ -252,7 +263,7 @@ static mu_result_t describe(void *context, const mu_action_t *a, const mu_record
     }
     if (!mu_json_read(&json, output.data, output.size, MU_LOCAL_OUTPUT_CAP) ||
         !mu_json_object(root = yyjson_doc_get_root(json.doc))) { rc = MU_INVALID_ARGUMENT; goto done; }
-    if (named(a, "read_file") && status == MU_ACTION_OK) rc = range(s, a, root, f);
+    if (named(a, "read_file")) rc = range(s, a, r, root, f);
     else if (named(a, "write_file") || named(a, "edit_file")) rc = mutation(s, a, root, f);
     else if (command) {
         n = process_detail(s, root, status);

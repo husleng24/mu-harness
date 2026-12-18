@@ -62,7 +62,7 @@ static mu_host_authorization_t sandbox_policy(void *ctx, const mu_request_t *req
  * a durability error, so record the effect independently of success. */
 static const char *outcome(yyjson_val *root, mu_action_status_t status)
 {
-    const char *const reads[] = {"read_open", "read_offset", "read_nul", "read_utf8", "read_changed"};
+    const char *const reads[] = {"read_open", "read_directory", "read_offset", "read_nul", "read_utf8", "read_changed"};
     yyjson_val *applied = yyjson_obj_get(root, "applied");
     size_t i;
     if (yyjson_is_true(applied)) return status == MU_ACTION_OK ? "replaced" : "replaced_error";
