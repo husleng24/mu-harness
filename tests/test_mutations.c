@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "tools/local_tools.h"
+#include "tools/changes.h"
 #include "tools/read_file.h"
 #include "shared/json.h"
 #include "check.h"
@@ -401,16 +402,32 @@ int main(void)
     create_race = 1;
     result(mutate(&tools, state, "link", NULL, "mine", 0), MU_ACTION_ERROR, 0, 0, "replace"); contents(link_path, "other");
     CHECK(unlink(link_path) == 0);
-    uncertain_rename = 1;
-    out = mutate(&tools, state, "link", NULL, "committed-but-unconfirmed", 0);
     {
+        /* Even exact agreement with a proposed result says nothing about
+         * whether a rename whose acknowledgement was lost took effect. */
+        mu_workspace_id_t id;
+        mu_local_selection_t selection = {.config = config, .expected = &id};
+        mu_changes_t *changes;
+        mu_tool_adapter_t selected;
+        void *owner;
         mu_json_t json = {0}; yyjson_val *value;
+        CHECK(stat(root, &info) == 0);
+        id = (mu_workspace_id_t){info.st_dev, info.st_ino};
+        changes = mu_changes_open(root, &id);
+        CHECK(changes && !mu_changes_select_feedback(changes, "link", "f"));
+        selected = mu_local_select(&selection, (mu_local_scope_t){.write = 1, .changes = changes});
+        CHECK(!selected.open(selected.configuration, &owner));
+        uncertain_rename = 1;
+        out = mutate(&selected, owner, "link", NULL, "committed-but-unconfirmed", 0);
         CHECK(out.status == MU_ACTION_ERROR && mu_json_read(&json, out.output.data, out.output.size, MU_LOCAL_OUTPUT_CAP));
         value = yyjson_doc_get_root(json.doc);
         CHECK(yyjson_is_null(yyjson_obj_get(value, "applied")));
+        CHECK(!yyjson_obj_get(value, "matches_pinned_reference") && !yyjson_obj_get(value, "first_difference_byte"));
         CHECK(yyjson_equals_str(yyjson_obj_get(value, "error"), "replace"));
         CHECK(yyjson_is_false(yyjson_obj_get(value, "durability_confirmed")) && yyjson_is_false(yyjson_obj_get(value, "cleanup_pending")));
         mu_json_close(&json);
+        CHECK(!selected.close(owner));
+        mu_changes_close(changes);
     }
     contents(link_path, "committed-but-unconfirmed"); CHECK(unlink(link_path) == 0);
     {

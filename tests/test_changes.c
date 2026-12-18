@@ -116,8 +116,52 @@ static void compare_edits(const char *dir, mu_workspace_id_t id)
     shows(s, "snapshot=UNKNOWN");
     CHECK(!strstr(report, "first_difference_byte"));
     CHECK(!tools.close(owner));
+    /* Restoring file snapshots must not authorize new disclosures. */
+    {
+        mu_receipt_t r = {.known = 1};
+        unsigned char *data = NULL;
+        size_t size = 0;
+        mu_changes_bind(s, &r, 1);
+        CHECK(!r.save(s, &data, &size) && size);
+        mu_changes_close(s);
+        s = mu_changes_open(dir, &id);
+        CHECK(s && !r.restore(s, (mu_bytes_t){data, size}));
+        free(data);
+        mu_changes_resume(s, &r);
+        tools = mu_local_select(&selection, (mu_local_scope_t){.write = 1, .changes = s});
+        CHECK(!tools.open(tools.configuration, &owner));
+        feedback(write_text(&tools, owner, 1, shorter), MU_CHECK_UNCHECKED, 0);
+        CHECK(!tools.close(owner));
+    }
     mu_changes_close(s);
     CHECK(!unlink("file") && !unlink("other") && !unlink("oracle.txt"));
+}
+static void beyond_preview(const char *dir, mu_workspace_id_t id)
+{
+    char text[4098];
+    mu_local_selection_t selection = {.config = {dir, 5000}, .expected = &id};
+    mu_changes_t *s = mu_changes_open(dir, &id);
+    mu_tool_adapter_t tools = mu_local_select(&selection, (mu_local_scope_t){.write = 1, .changes = s});
+    void *owner;
+    mu_tool_output_t out;
+    memset(text, 'x', sizeof(text) - 2);
+    text[4096] = 'z'; text[4097] = 0;
+    put("oracle.txt", text);
+    text[4096] = 'y'; put("file", text);
+    CHECK(s && !mu_changes_select_feedback(s, "file", "oracle.txt"));
+    CHECK(!tools.open(tools.configuration, &owner));
+    out = mutate(&tools, owner, 1, "edit_file", "{\"path\":\"file\",\"old_text\":\"y\",\"new_text\":\"w\"}");
+    CHECK(out.status == MU_ACTION_OK);
+    feedback(out, MU_CHECK_FAIL, 4096);
+    CHECK(mu_changes_check(s, "file", "oracle.txt") == MU_CHECK_FAIL);
+    shows(s, "first_difference_byte=4096");
+    out = mutate(&tools, owner, 2, "edit_file", "{\"path\":\"file\",\"old_text\":\"w\",\"new_text\":\"z\"}");
+    CHECK(out.status == MU_ACTION_OK);
+    feedback(out, MU_CHECK_PASS, 0);
+    CHECK(mu_changes_check(s, "file", "oracle.txt") == MU_CHECK_PASS);
+    CHECK(!tools.close(owner));
+    mu_changes_close(s);
+    CHECK(!unlink("file") && !unlink("oracle.txt"));
 }
 int main(void)
 {
@@ -133,6 +177,7 @@ int main(void)
     CHECK(getcwd(saved, sizeof(saved)) && mkdtemp(dir) && !chdir(dir) && !stat(".", &st));
     id = (mu_workspace_id_t){st.st_dev, st.st_ino};
     compare_edits(dir, id);
+    beyond_preview(dir, id);
     s = mu_changes_open(dir, &id); CHECK(s);
     selection.config = (mu_local_tools_config_t){dir, 5000};
     selection.expected = &id;
