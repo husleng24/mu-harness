@@ -132,11 +132,11 @@ jobs:
           if-no-files-found: error
 
   plan:
-    # Run one keyless candidate on the three pinned tasks, once on this parent.
+    # Observe the first HTTPX read error only if all four inputs align.
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.suite && inputs.suite != 'regression') ||
       (github.ref_name == 'bench/long-tasks-01' && github.run_attempt == 1 &&
-       (github.event.created || (github.actor == 'husleng24' && github.event.before == '55ff3ca330d3bf7a98b1dfc87538ff9bb7908d25')))
+       (github.event.created || (github.actor == 'husleng24' && github.event.before == '223a03d4888d31e74dec89b6edce5f2aabcd71c2')))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -147,9 +147,12 @@ jobs:
           persist-credentials: false
       - id: plan
         env:
-          SUITE: ${{ inputs.suite || (github.event.created && 'paired') || 'mu-execute' }}
+          SUITE: ${{ inputs.suite || (github.event.created && 'paired') || 'open-probe' }}
         run: |
-          if [[ $SUITE == resume || $SUITE == verify ]]; then
+          if [[ $SUITE == open-probe ]]; then
+            matrix=$(python3 -B benchmarks/harbor/smoke.py mu-execute |
+              jq -ce '{include: [.include[] | select(.task == "httpx-streaming-json-iteration") | .suite = "open-probe"]} | select(.include | length == 1)')
+          elif [[ $SUITE == resume || $SUITE == verify ]]; then
             matrix=$(printf '{"suite":["%s"],"task":["75-0","75-1","6-0","6-1"]}' "$SUITE")
           else
             matrix=$(python3 -B benchmarks/harbor/smoke.py "$SUITE")
@@ -208,7 +211,9 @@ jobs:
           OMP_WAIT_POLICY: PASSIVE
         shell: bash
         run: |
-          if [[ $SUITE == resume || $SUITE == verify ]]; then
+          if [[ $SUITE == open-probe ]]; then
+            timeout 1200 python -B benchmarks/harbor/open_probe.py
+          elif [[ $SUITE == resume || $SUITE == verify ]]; then
             docker pull ubuntu:24.04
             docker image inspect --format '{{.Id}}' ubuntu:24.04 >> results/runner.txt
             python -B benchmarks/harbor/resume.py "${TASK%-*}" "${TASK#*-}" --stage "$SUITE"
