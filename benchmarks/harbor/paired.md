@@ -75,6 +75,18 @@ bash benchmarks/live/verify.sh
 
 [一次性工作流](https://github.com/husleng24/mu-harness/blob/e90bcba95aa25bcc423d8e652daa7bf7535823a4/.github/workflows/long-trials.yml)只有工作流文件与完整预检不同。[正式运行](https://github.com/husleng24/mu-harness/actions/runs/50338355473)限定为该工作流的第 4 次运行、第 1 次尝试，仍须在每台机器上重新预检。只有发送端所在的单一步骤接收模型密钥，不向 Harbor 子进程和任务容器传递。
 
+## 参数失败与用量
+
+Git 服务两组的末次响应都要求调用 `run_process`。桥接层分别在第 28 和第 4 次请求标记 `delimiter`，Chat 拒绝了整个末批。PyStan 候选第 17 次请求的末批有两个进程提议，第一项标记 `escape`，两个都未执行。三次停止原因为 `tool_calls`，分别输出 703、1613、415 token，均未达到 16,384 的上限。记录没有保存原文，无法确定具体出错字符。工具观察中出现的输出截断是另一项指标。
+
+报告中 `last_argument_*` 是桥接层对最后一次响应的诊断。下标从 0 开始，只标出第一个可识别的问题。`proposed` 是工作进程已经接受的调用数，整批拒绝的调用不计入。`executed` 是通过本地校验、授权后实际派发的调用数。判断一个试次能否计入有效结果，仍依照原工作进程与独立判题器的记录。
+
+[长任务断网回归](https://github.com/husleng24/mu-harness/actions/runs/50341079420)在 Decision 和四个 Checkpoint 配置中重放合成输入。第 75 批正常时累计执行 224 个动作。首项少分隔符或末项非法转义时均只执行前 221 个，且记录中没有原始参数。另有 [Host 用例](../../tests/test_models.c)覆盖有效前缀后出现非法对象、调用 ID 重复和合法 JSON 未通过工具校验的差别。
+
+在正式运行的产品版本中，Chat 适配器在解析动作后才保留用量，因而参数失败时丢失了该次决策的计数。评测桥接层独立登记每笔响应，用量没有因此丢失。[65a7b41](https://github.com/husleng24/mu-harness/commit/65a7b41) 将产品计量移到识别外层响应之后，失败时仍然拒绝整批。此次修复和正式运行使用不同版本，不能据此宣称解题率提高。
+
+按 [DeepSeek 的工具调用文档](https://api-docs.deepseek.com/zh-cn/guides/tool_calls/)，严格模式要求 Beta 端点以及所有函数开启 `strict`。它不接受[现有工具定义](../../adapters/tools/local_tools.c)中的 `edit_file.old_text.minLength` 和 `run_process.argv` 的 `minItems`、`maxItems`。这里仅核对了公开文档和本地定义，没有切换端点、删减约束或请求模型修补。后续可以单独验证[第 16 节的参数说明](../../docs/optimization-plan.md#16-进程参数的离线验证)，应同时核对合法执行次数和独立得分。
+
 ## 迁移样题的判题检查
 
 [首次检查](https://github.com/husleng24/mu-harness/actions/runs/50336358595) 和 [固定镜像后的复跑](https://github.com/husleng24/mu-harness/actions/runs/50337103587)使用两项独立样题。两次导出的四条判题记录逐字节相同。未运行模型。

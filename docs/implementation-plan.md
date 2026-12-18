@@ -2300,3 +2300,13 @@ SQLite 在原有尝试、观察、发布和终态事务内更新任务额度和�
 **交付。** [Git 接手首轮](https://github.com/husleng24/mu-harness/actions/runs/50329522475)中，20 次待办样本有 12 次文件正确，10 次同时通过指定检查，0 次交出正确提交树。另 4 次已完成样本和 24 次文本终答对照分开统计。任务明确要求提交，接手后由模型选择动作，评测器不补交付。
 
 **外部验收。** [完整预检](https://github.com/husleng24/mu-harness/actions/runs/50333142293)核对六个首请求摘要、12 个独立运行器的工作进程及 24 个判题对照。模型费用和异常试次按[配对报告](../benchmarks/harbor/paired.md)核算。另用 [Terminal-Bench 4.1 与 SWE-Bench Pro V2 对照](https://github.com/husleng24/mu-harness/actions/runs/50337453953)验证两道 CPU 样题和 Open Library 的独立补丁回放。这两题未调用模型。
+
+## 69. 2026-12-19 工具批次失败的计量与回归
+
+**问题。** [正式运行](../benchmarks/harbor/paired.md#参数失败与用量)中，完整 Chat 响应包含用量，但工具参数无效时决策提前返回。在旧适配器用真实 Host 注入 120 个输入和 30 个输出 token，失败记录把用量记为未知。评测侧逐笔计量没有依赖这个字段。
+
+**修改。** [65a7b41](https://github.com/husleng24/mu-harness/commit/65a7b41) 在 Chat 确认外层响应后取用量，仍由原解析器检查完整批次。调用 ID 重复、参数错误和生成长度停止均可保留有效计数。外层无效、总数不符时仍为未知。诊断明确整批未执行。没有修改内核、工具授权、请求上限和重试规则。回退该提交即恢复此前的 Chat 计量时机，不影响已保存的证据。
+
+**验证。** [Linux 六组](https://github.com/husleng24/mu-harness/actions/runs/50341067447)的六份 JUnit 记录合计 496 项通过，零失败、零跳过，含 GCC ASan 与 UBSan。[无密钥长任务](https://github.com/husleng24/mu-harness/actions/runs/50341079420)在五种配置下各测完整、首项分隔符错误和末项转义错误三种批次，执行数分别为 224、221、221。六题正式对照仍使用冻结的工作进程，修复版没有新增付费请求。
+
+**本机验收。** AppleClang 严格 C99 构建需要系统头文件声明 `getentropy`，以及在工作区身份边界显式转换带符号设备号。Store 测试使用规范目录，80 列布局测试固定短目录，历史预览测试等完整终端帧后逐字节比对。七个提供方、Store、TUI 全开，Release 和 Debug 加 `-fsanitize=undefined` 分别通过 52/52。默认、仅内核、仅 TUI 分别通过 4/4、1/1、29/29。本机 ASan 在运行时初始化时停滞，独立空程序也可复现，未取得本机 ASan 结果。

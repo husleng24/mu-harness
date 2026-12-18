@@ -264,6 +264,21 @@ class LongTrial(unittest.TestCase):
         self.assertNotIn('private-marker', json.dumps(event))
         self.send.assert_called_once()
 
+        # A receipt can identify a proposal, even without a final worker
+        # report. It cannot tell us that any of those actions ran.
+        event['utc'] = 1797091200
+        receipt = dict(receipt=1, **event)
+        record = dict(probe=dict(events=[event]), ledger=[dict(attempt=1), receipt], paid=None)
+        result = long_report.inventory(self.task, 'mu-long', record)
+        self.assertEqual((result['last_argument_issue'], result['last_argument_index'], result['last_argument_tool']),
+                         ('not_object', 1, 'read_evidence'))
+        self.assertIsNone(result['executed'])
+        for invalid in [dict(argument_index=i) for i in (-1, True, 3, None)] + [
+                dict(argument_issue='private-marker'), dict(tools=['read_file', 'private-marker'])]:
+            record['ledger'][1] = dict(receipt, **invalid)
+            with self.assertRaisesRegex(ValueError, 'argument'):
+                long_report.inventory(self.task, 'mu-long', record)
+
     def test_one_shot_ref_and_actor(self):
         env = dict(GITHUB_ACTIONS='true', GITHUB_RUN_ATTEMPT='1', GITHUB_ACTOR='husleng24',
                    GITHUB_RUN_NUMBER='42', APPROVED_RUN_NUMBER='42',

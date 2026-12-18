@@ -69,9 +69,22 @@ def inventory(task, client, record):
                   hit=sum(e['hit'] for e in priced), output=sum(e['output'] for e in priced),
                   known_cny=round(sum(map(report.amount, priced)), 8), known_peak_cny=runner.peak_cny(priced),
                   seconds=None, agent_ms=None, delivery=None, f2p_passed=None, p2p_passed=None,
-                  steps=None, observations=None, tool_errors=None, invalid=None, denied=None, truncated=None,
+                  last_argument_issue=None, last_argument_index=None, last_argument_tool=None,
+                  steps=None, proposed=None, executed=None, observations=None, tool_errors=None,
+                  invalid=None, denied=None, truncated=None,
                   repeated=None, projections=None, lookups=None,
                   replacements=None, first_replacement=None, last_replacement=None, returned_after=None, rerun_ok=None)
+    # This is a bridge observation about the last HTTP response. The worker
+    # alone determines if a batch was accepted and how many actions ran.
+    last = events[-1] if events else None
+    if last and ('argument_issue' in last or 'argument_index' in last):
+        tag, index, tools = last.get('argument_issue'), last.get('argument_index'), last.get('tools')
+        if (tag not in ('not_string', 'escape', 'control', 'unterminated', 'extra', 'delimiter',
+                        'syntax', 'unparsed', 'not_object')
+                or not isinstance(tools, list) or type(index) is not int or not 0 <= index < len(tools)
+                or not isinstance(tools[index], str) or tools[index] not in runner.TOOLS | {'read_evidence'}):
+            raise ValueError('inconsistent last argument diagnostic')
+        result.update(last_argument_issue=tag, last_argument_index=index, last_argument_tool=tools[index])
     if row is None:
         return result
     if ((row['task'], row['client'], row['sample'], row['checksum']) != (task, client, 1, probe['checksum'])
@@ -93,7 +106,7 @@ def inventory(task, client, record):
     if 'outcomes' in row and runner.finished(row):
         report.validate_candidate(row)
         activity = report.activity_metrics(row)
-        for field in ('steps', 'observations', 'tool_errors', 'invalid', 'denied', 'truncated'):
+        for field in ('steps', 'proposed', 'executed', 'observations', 'tool_errors', 'invalid', 'denied', 'truncated'):
             result[field] = row[field]
         result.update(repeated=sum(e['repeated'] for e in events), projections=sum(e['projected'] for e in events),
                       lookups=sum(e['tools'].count('read_evidence') for e in events))
