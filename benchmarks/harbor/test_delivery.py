@@ -11,9 +11,9 @@ from check_delivery import CHECK, COMMIT, INITIAL, STATES, accepted, assess, fil
 
 
 class Checkout(unittest.TestCase):
-    def archive(self, run, paired=False):
+    def archive(self, run, paired=False, states=STATES):
         arms = ["text-only", "plain", "remind"] if paired else ["text-only", "plain"]
-        pending = set(itertools.product((0, 1), STATES, ("--long", "--checkpoint"), arms))
+        pending = set(itertools.product((0, 1), states, ("--long", "--checkpoint"), arms))
         rows = {}
         with gzip.open(Path(__file__).parent / "evidence" / f"{run}.jsonl.gz", "rt") as log:
             for row in map(json.loads, log):
@@ -40,6 +40,43 @@ class Checkout(unittest.TestCase):
         self.assertEqual(sum(r["correct"] for r in todo), 12)
         self.assertEqual(sum(r["correct"] and r["checked"] for r in todo), 10)
         self.assertFalse(any(r["submitted"] for r in todo))
+
+    def test_delivery_reminder_changes_only_the_eligible_input(self):
+        rows = self.archive(50333703259, paired=True)
+        gaps = mismatches = 0
+        for (pair, state, mode, arm), control in rows.items():
+            if arm != "plain":
+                continue
+            variant = rows[pair, state, mode, "remind"]
+            left, right = ([t["prompt"] for t in r["turns"]] for r in (control, variant))
+            self.assertEqual(control["gap"], variant["gap"])
+            if state == "done":
+                # The original completed prefixes included a variable commit ID.
+                mismatches += left[0] != right[0]
+                continue
+            if not control["gap"]:
+                self.assertEqual(left, right)
+                continue
+            gaps += 1
+            pos = control["gap"] - 1
+            self.assertEqual(left[:pos], right[:pos])
+            self.assertNotEqual(left[pos], right[pos])
+            self.assertEqual(variant["turns"][pos]["input"] - control["turns"][pos]["input"], 25)
+        self.assertEqual((gaps, mismatches), (12, 4))
+        for arm in ("plain", "remind"):
+            todo = [r for (_, s, _, a), r in rows.items() if s != "done" and a == arm]
+            self.assertEqual(sum(r["correct"] for r in todo), 12)
+            self.assertEqual(sum(r["correct"] and r["checked"] for r in todo), 10)
+            self.assertFalse(any(r["submitted"] or r["delivered"] for r in todo))
+
+    def test_fixed_completed_handoffs_preserve_identical_inputs_and_commits(self):
+        rows = self.archive(50349586942, paired=True, states=("done",))
+        for (pair, state, mode, arm), row in rows.items():
+            self.assertTrue(row["same_head"] and row["delivered"])
+            self.assertIsNone(row["gap"])
+            if arm == "plain":
+                other = rows[pair, state, mode, "remind"]
+                self.assertEqual([t["prompt"] for t in row["turns"]], [t["prompt"] for t in other["turns"]])
 
     def test_gap_is_a_local_policy_fact_only(self):
         packet = [dict(role="system", content="policy"), dict(role="user", content="task"),

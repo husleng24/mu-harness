@@ -196,6 +196,8 @@ mu run --provider "$MU_PROVIDER" --model "$MU_MODEL" \
 
 正常结果包含 `started`（Linux 已 fork 或 Darwin 已创建子进程）、`launch_errno`、直接子进程的 `exit_code`／`signal`、超时／取消、输出／截断／不完整标志及 `error`。启动失败、非零退出或信号退出形成 ERROR 观察；早期参数、取消或结果内存失败可能是有界纯文本诊断。退出 0 仍不是用户任务成功证明。
 
+若终端里能用的命令返回 `error=launch` 和 `launch_errno=2`，先核对可执行文件位置、脚本解释器和搜索路径。可以在授权范围内指明已核实的程序路径。工具若依赖子命令或主目录，还可用 `env` 为这一次调用显式指定所需目录。不要把密钥放入参数，调用记录对会话可见。[三个公开仓库镜像的断网对照](../benchmarks/harbor/paired.md#仓库镜像里的命令环境)展示了可执行文件找不到、程序启动后退出非零和 Git 缺少身份三种情况。
+
 通过参数校验后，如果打开工作目录时确认路径不存在、非目录、指向符号链接、名称过长或访问被拒绝，`error` 为 `cwd_unavailable`。此时 `started=false`、`launch_errno=0`，不会退回工作区根目录执行。描述符耗尽或管道创建失败等准备错误保留 `process_setup`，关闭失败仍报告相应的 `_close` 错误。修改目录后的新提议仍须校验和授权。
 
 **Linux 平台要求**包括 `O_PATH` 与 `/proc/self/fd`，创建要求 `renameat2(RENAME_NOREPLACE)`；进程要求允许 `close_range(2)`（Linux 5.9+）以关闭其他继承描述符。缺失／被阻止时明确失败，不用软 fd 上限循环冒充“已关闭全部描述符”。
