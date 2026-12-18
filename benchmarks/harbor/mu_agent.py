@@ -31,6 +31,24 @@ async def docker_exec(env):
     return command + [container]
 
 
+async def read_delivery(command):
+    """Describe the final Git state, independently of the worker's tool names and the verifier."""
+    import tomllib
+
+    task, = Path('upstream/tasks').glob('*/task.toml')
+    base = tomllib.loads(task.read_text())['metadata']['base_commit_hash']
+    if not re.fullmatch('[0-9a-f]{7,40}', base):
+        raise ValueError('unexpected base commit')
+    script = Path(__file__).with_name('delivery.sh').read_text()
+    probe = await asyncio.create_subprocess_exec(
+        *command, 'bash', '-c', script, 'delivery', base,
+        stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    output, _ = await probe.communicate()
+    if probe.returncode or output not in (b'clean\n', b'pending\n', b'committed\n', b'both\n'):
+        return 'unknown'
+    return output.decode().strip()
+
+
 def feedback(request):
     """No answer table or private state: derive the edit only from the observed file."""
     results = [json.loads(m['content']) for m in request['messages'] if m['role'] == 'tool']

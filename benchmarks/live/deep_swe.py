@@ -30,6 +30,7 @@ def verify_controls(task, rows):
 def preflight_ok(task, row):
     return (not row['error'] and row['task'] == task and row['checksum'] == runner.DEEP_SWE[task][0]
             and row['client'] == CLIENT and row['sample'] == 0 and row['reward'] == 0
+            and row.get('delivery') in ('clean', 'pending')
             and row['f2p_passed'] == 0 and row['p2p_passed'] == runner.DEEP_SWE[task][2]
             and row['stop'] == 'complete' and row['dispatch_limit'] == 256 and row['dispatches'] == 2
             and row['outcomes'] == ['ok'] and len(row['events']) == 2 and row['events'][1]['reasoning_replays'] == 1

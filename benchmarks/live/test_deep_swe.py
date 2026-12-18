@@ -1,10 +1,50 @@
 """Exercise the long-task spending gates without network access or API keys."""
 import json
+from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 from unittest.mock import Mock
 
 import deep_swe
 import runner
+
+
+class Delivery(unittest.TestCase):
+    def test_snapshot_neither_commits_nor_discloses_paths(self):
+        script = Path(__file__).resolve().parents[1] / 'harbor' / 'delivery.sh'
+        with tempfile.TemporaryDirectory() as work:
+            def git(*args):
+                return subprocess.check_output(['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.org',
+                                                *args], cwd=work).strip().decode()
+
+            def state():
+                index = Path(work, '.git/index')
+                return git('rev-parse', 'HEAD'), index.read_bytes() if index.exists() else None
+
+            def check(expected):
+                before = state()
+                self.assertEqual(subprocess.check_output(['bash', script, base], cwd=work), expected + b'\n')
+                self.assertEqual(state(), before)
+
+            git('init', '-q')
+            git('commit', '--allow-empty', '-qm', 'base')
+            base = git('rev-parse', '--short', 'HEAD')
+            # An empty commit differs in identity but supplies no patch.
+            git('commit', '--allow-empty', '-qm', 'empty')
+            check(b'clean')
+            item = Path(work, 'private path')
+            item.write_text('first')
+            check(b'pending')
+            git('add', '--', item.name)
+            check(b'pending')
+            git('commit', '-qm', 'change')
+            check(b'committed')
+            item.write_text('second')
+            check(b'both')
+            failed = subprocess.run(['bash', script, 'bad-revision'], cwd=work, capture_output=True)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertEqual(failed.stdout, b'')
 
 
 class LongTrial(unittest.TestCase):

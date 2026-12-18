@@ -734,6 +734,8 @@ def run_trial(task, sample, client, send):
                reward=reward if reward in (0, 1) else None, stop=meter.stop or label(metadata.get('stop')),
                seconds=round(time.monotonic() - start, 2), events=meter.events)
     if long_task:
+        delivery = metadata.get('delivery')
+        row['delivery'] = delivery if delivery in ('clean', 'pending', 'committed', 'both') else 'unknown'
         if error and sample == 0:
             # A synthetic preflight may report the failed invariant. Never
             # export arbitrary exception text, even in a credential-free run.

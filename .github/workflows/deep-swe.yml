@@ -10,6 +10,8 @@ on:
       - benchmarks/live/runner.py
       - benchmarks/live/live_agent.py
       - benchmarks/harbor/hosted.sh
+      - benchmarks/harbor/delivery.sh
+      - benchmarks/harbor/mu_agent.py
 
 permissions:
   contents: read

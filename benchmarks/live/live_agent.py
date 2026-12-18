@@ -7,7 +7,7 @@ import time
 
 from harbor.agents.base import BaseAgent
 from harbor.models.task.task import Task
-from mu_agent import docker_exec
+from mu_agent import docker_exec, read_delivery
 from runner import LIMIT, instruction_suffix, mu_stop, worker_command
 
 
@@ -62,6 +62,7 @@ class Live(BaseAgent):
             raise ValueError('unacceptable trial isolation')
         if deep:
             self.network = None
+            self.checkout = tuple(self.command)
             check_offline_task(state, self.logs_dir.resolve().parent)
         else:
             if state['Mounts']:
@@ -116,9 +117,11 @@ class Live(BaseAgent):
                 process.kill()
                 await process.wait()
             metadata['agent_ms'] = round((time.monotonic() - started) * 1000)
-            context.metadata = metadata
             # Shared TB2 containers need network for the verifier installer.
             # DeepSWE collects a committed diff and grades it offline elsewhere.
+            if self.network is None:
+                metadata['delivery'] = await read_delivery(self.checkout)
+            context.metadata = metadata
             if self.network is not None:
                 await docker('restart', '-t', '0', self.container)
                 if self.network not in (await inspect(self.container))['NetworkSettings']['Networks']:

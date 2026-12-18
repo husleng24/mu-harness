@@ -7,7 +7,7 @@ from pathlib import Path
 import time
 
 from agent import load_reader, tool_calls
-from mu_agent import MuFixture, docker_exec
+from mu_agent import MuFixture, docker_exec, read_delivery
 
 MODEL = "Qwen3-4B-Q4_K_M"
 CONTEXT = 32768
@@ -123,13 +123,14 @@ class MuLocal(MuFixture):
                 await process.stdin.drain()
             raise RuntimeError("worker stopped without diagnostics")
         finally:
-            context.metadata = metadata
             context.n_input_tokens = sum(t["input"] for t in turns)
             context.n_output_tokens = sum(t["output"] for t in turns)
             process.stdin.close()
             if process.returncode is None:
                 process.kill()
                 await process.wait()
+            metadata["delivery"] = await read_delivery(command)
+            context.metadata = metadata
 
 
 class MuInspect(MuLocal):
