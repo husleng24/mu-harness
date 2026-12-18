@@ -4,9 +4,11 @@ import os
 from pathlib import Path
 import sys
 
-# The paid entry runs under /usr/bin/python3 -I, outside the Harbor venv.
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+# The isolated entry runs under /usr/bin/python3 -I, outside the Harbor venv.
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent / 'harbor')]
 import runner
+import smoke
 from preflight import synthetic
 
 REPOSITORY = 'husleng24/mu-harness'
@@ -17,8 +19,6 @@ RESULTS = Path('results')
 def plan():
     # Reuse the six pinned checkouts. Keep the transport's task digests
     # separate from the Docker image digests used by the control runner.
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'harbor'))
-    import smoke
     jobs = smoke.plan('controls')
     if (len(jobs) != 6 or {j['task'] for j in jobs} != runner.TERMINAL_21.keys() | runner.DEEP_SWE.keys()
             or len(runner.LONG) != 2):

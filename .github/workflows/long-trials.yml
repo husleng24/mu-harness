@@ -2,10 +2,6 @@ name: Paired Harbor transport checks (no API keys)
 
 on:
   workflow_dispatch:
-  push:
-    branches: [bench/agent-delivery-01]
-    paths:
-      - .github/workflows/long-trials.yml
 
 permissions:
   contents: read
