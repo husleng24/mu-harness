@@ -132,11 +132,11 @@ jobs:
           if-no-files-found: error
 
   plan:
-    # Keep all evidence intact and vary the position of the public record number.
+    # Run one keyless candidate on the three pinned tasks, once on this parent.
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.suite && inputs.suite != 'regression') ||
       (github.ref_name == 'bench/long-tasks-01' && github.run_attempt == 1 &&
-       (github.event.created || (github.actor == 'husleng24' && github.event.before == '865d24ce75a2f66de66c7c013fa42ab566fb66b9')))
+       (github.event.created || (github.actor == 'husleng24' && github.event.before == '55ff3ca330d3bf7a98b1dfc87538ff9bb7908d25')))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -147,11 +147,9 @@ jobs:
           persist-credentials: false
       - id: plan
         env:
-          SUITE: ${{ inputs.suite || (github.event.created && 'paired') || 'recovery' }}
+          SUITE: ${{ inputs.suite || (github.event.created && 'paired') || 'mu-execute' }}
         run: |
-          if [[ $SUITE == recovery ]]; then
-            matrix='{"suite":["recovery"],"task":["order"]}'
-          elif [[ $SUITE == resume || $SUITE == verify ]]; then
+          if [[ $SUITE == resume || $SUITE == verify ]]; then
             matrix=$(printf '{"suite":["%s"],"task":["75-0","75-1","6-0","6-1"]}' "$SUITE")
           else
             matrix=$(python3 -B benchmarks/harbor/smoke.py "$SUITE")
@@ -210,11 +208,7 @@ jobs:
           OMP_WAIT_POLICY: PASSIVE
         shell: bash
         run: |
-          if [[ $SUITE == recovery ]]; then
-            docker pull ubuntu:24.04
-            docker image inspect --format '{{.Id}}' ubuntu:24.04 >> results/runner.txt
-            timeout 1800 python -B benchmarks/harbor/recovery.py
-          elif [[ $SUITE == resume || $SUITE == verify ]]; then
+          if [[ $SUITE == resume || $SUITE == verify ]]; then
             docker pull ubuntu:24.04
             docker image inspect --format '{{.Id}}' ubuntu:24.04 >> results/runner.txt
             python -B benchmarks/harbor/resume.py "${TASK%-*}" "${TASK#*-}" --stage "$SUITE"
