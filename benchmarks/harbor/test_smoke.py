@@ -7,6 +7,16 @@ import smoke
 
 
 class Prepare(unittest.TestCase):
+    def test_transfer_is_separate_from_the_six_model_tasks(self):
+        extra = smoke.plan("transfer")
+        self.assertEqual(len(extra), 2)
+        self.assertEqual({job["suite"] for job in extra}, {"controls"})
+        self.assertEqual({job["folder"] for job in extra}, {"tasks", "v2/tasks"})
+        self.assertEqual(len(smoke.plan("controls")), 6)
+        self.assertTrue(smoke.TRANSFER.keys().isdisjoint(smoke.TASKS))
+        for suite in ("paired", "controls", *smoke.AGENTS, *smoke.PAIRS):
+            self.assertTrue(smoke.TRANSFER.keys().isdisjoint(j["task"] for j in smoke.plan(suite)))
+
     @patch("builtins.print")
     @patch("smoke.time.sleep")
     @patch("smoke.subprocess.run")

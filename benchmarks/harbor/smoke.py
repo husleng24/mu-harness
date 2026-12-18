@@ -10,6 +10,14 @@ import time
 # Harness Leaderboard v0.1.18 smoke sets. Image tags alone are mutable.
 TERMINAL = ("harbor-framework/terminal-bench-2-1", "d49e28f1e4ddd13d289e85a5f312a66750951932")
 DEEP = ("datacurve-ai/deep-swe", "0b9fabbb63b9104d678fe965e1632f2dd9eaa2ea")
+# Readiness checks only. Neither task belongs to the six paired positions.
+TERMINAL_41 = ("harbor-framework/terminal-bench", "4070d6cef56a7d20cb5dc98d5e10ada88a6b9440")
+PRO_V2 = ("scaleapi/SWE-bench_Pro-os", "66f92766bba642462d4bbe5479e83f91f9211862")
+TRANSFER = {
+    "music-harmony": (TERMINAL_41, "tasks"),
+    ("instance_internetarchive__openlibrary-0dc5b20fa186f9714f8a838178597e69f549d026"
+     "-v2d9a6c849c60ed19fd0858ce9e40b7cc8e097e59"): (PRO_V2, "v2/tasks"),
+}
 TASKS = {
     "configure-git-webserver": (TERMINAL, "ec4bd4a5223850005caf80b223cbd98adb8999dbc5326786169d7998db53b65f"),
     "portfolio-optimization": (TERMINAL, "b0ef263fdd85ca609faafead645c86c8a03f534178b3368e3eedc0a273b3fed9"),
@@ -26,6 +34,9 @@ PAIRS = {"continuity": ("mu-inspect", "mu-checkpoint"), "execution": ("mu-checkp
 
 
 def plan(suite):
+    if suite == "transfer":
+        return [dict(suite="controls", task=task, repository=repo, ref=ref, folder=folder)
+                for task, ((repo, ref), folder) in TRANSFER.items()]
     # The reader bridge requires an agent container without network access.
     jobs = []
     for task, (source, _) in TASKS.items():
@@ -66,15 +77,23 @@ def prepare(path, source, digest):
                            task["verifier"]["network_mode"] != "no-network" or
                            task["verifier"]["environment_mode"] != "separate"):
         raise ValueError("unexpected DeepSWE isolation")
-    image = env["docker_image"]
-    pull_image(image)
-    actual = subprocess.check_output(["docker", "image", "inspect", "--format", "{{.Id}}", image], text=True)
-    if actual.strip() != "sha256:" + digest:
-        raise ValueError("task image changed")
+    if source == TERMINAL_41:
+        # This task builds a digest-pinned Dockerfile from the upstream tree.
+        if env["gpus"] or "docker_image" in env or task["verifier"]["environment_mode"] != "separate":
+            raise ValueError("unexpected Terminal-Bench CPU task")
+    else:
+        if source == PRO_V2 and task["agent"]["network_mode"] != "no-network":
+            raise ValueError("unexpected agent network")
+        image = env["docker_image"]
+        pull_image(image)
+        actual = subprocess.check_output(["docker", "image", "inspect", "--format", "{{.Id}}", image], text=True)
+        print(f"Task image: {actual.strip()}", flush=True)
+        if source != PRO_V2 and actual.strip() != "sha256:" + digest:
+            raise ValueError("task image changed")
     root = subprocess.check_output(["docker", "info", "--format", "{{.DockerRootDir}}"], text=True).strip()
     free = shutil.disk_usage(root).free // 2**20
     required = env["storage_mb"]
-    print(f"Docker storage after image pull: {free} MiB available, {required} MiB requested", flush=True)
+    print(f"Docker storage: {free} MiB available, {required} MiB requested", flush=True)
     if free < required:
         raise RuntimeError("insufficient Docker storage; no trial started")
     return task["task"]["name"], dirhash(path, "sha256")
@@ -123,18 +142,23 @@ def trial(path, name, checksum, agent):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("suite", choices=["controls", "paired", *PAIRS, *AGENTS])
-    parser.add_argument("task", nargs="?", choices=TASKS, help="omit to print the GitHub job matrix")
+    parser.add_argument("suite", choices=["controls", "paired", "transfer", *PAIRS, *AGENTS])
+    parser.add_argument("task", nargs="?", choices=[*TASKS, *TRANSFER], help="omit to print the GitHub job matrix")
     args = parser.parse_args()
     if not args.task:
         print(json.dumps(dict(include=plan(args.suite))))
         return
-    if args.suite == "paired":
-        parser.error("paired creates a matrix, select one participant for an individual trial")
-    source, digest = TASKS[args.task]
+    if args.suite in ("paired", "transfer"):
+        parser.error("select one participant or controls for an individual trial")
+    if args.task in TRANSFER:
+        source, folder = TRANSFER[args.task]
+        digest = None
+    else:
+        source, digest = TASKS[args.task]
+        folder = "tasks"
     if args.suite != "controls" and source != DEEP:
         parser.error("model evaluation requires a DeepSWE task")
-    path = Path("upstream/tasks") / args.task
+    path = Path("upstream", folder, args.task)
     name, checksum = prepare(path, source, digest)
     for agent in ["nop", "oracle"]:
         trial(path, name, checksum, agent)
