@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import time
 
 from check_long import read_file, reply
 
@@ -106,16 +107,27 @@ def accepted(result, checked, stop):
             and result.get("same_head", True) and checked and stop == "complete")
 
 
-def drive(container, run, mode, release, state, reader):
+def note_gap(messages):
+    """One request-local fact for the explicit commit task. No expected file or grader data."""
+    system = messages[0]
+    if system["role"] != "system":
+        raise ValueError("missing worker policy")
+    system["content"] += ("\nThe requested verification command succeeded. Git HEAD is still at "
+                          "the starting commit. The task also asks you to commit the change.")
+
+
+def drive(container, run, mode, release, state, reader, remind):
     from local_agent import MODEL, feedback, predict
 
     base, target = files(release)
     initialize(run, base)
+    original = run("git", "rev-parse", "HEAD")
     seed, pending = starting(state, base, target)
     command = ["docker", "exec", "-i", container, "/tmp/worker", "--isolated-harbor",
                MODEL, mode, TASK.format(release=release)]
     previous, turns, seen = [], [], set()
     checked = False
+    gap = None
     preserve = None
     if reader:
         reader[0].reset()
@@ -154,8 +166,15 @@ def drive(container, run, mode, release, state, reader):
                     if len(turns) == 12:
                         stop = "reader_budget"
                         break
+                    # Observe both arms the same way. Only the first verified
+                    # but uncommitted decision can receive the extra fact.
+                    if checked and gap is None and run("git", "rev-parse", "HEAD") == original:
+                        gap = len(turns) + 1
+                        if remind:
+                            note_gap(packet["messages"])
+                    start = time.monotonic()
                     response, row = predict(reader, packet, i, seen)
-                    turns.append(row)
+                    turns.append(dict(row, ms=round(1000 * (time.monotonic() - start))))
                     if response is None:
                         stop = row["stop"]
                         break
@@ -174,12 +193,17 @@ def drive(container, run, mode, release, state, reader):
     delivered = accepted(result, checked, stop)
     if not reader and (stop != "complete" or delivered != (state == "done")):
         raise RuntimeError("terminal-only control disagrees with the independent judge")
-    return dict(state=state, mode=mode, turns=turns, stop=stop, checked=checked, delivered=delivered, **result)
+    return dict(state=state, mode=mode, turns=turns, stop=stop, checked=checked, delivered=delivered,
+                remind=remind, gap=gap, **result)
 
 
 def trial(*args):
+    # A seeded commit prints its ID in the worker history. Fix both
+    # timestamps so the same handoff can be compared byte for byte.
     container = subprocess.check_output(
-        ["docker", "run", "--detach", "--network=none", "-w", "/app", "mu-delivery", "sleep", "infinity"],
+        ["docker", "run", "--detach", "--network=none", "-w", "/app",
+         "-e", "GIT_AUTHOR_DATE=2026-12-18T00:00:00Z", "-e", "GIT_COMMITTER_DATE=2026-12-18T00:00:00Z",
+         "mu-delivery", "sleep", "infinity"],
         text=True).strip()
     try:
         subprocess.run(["docker", "cp", "build/mu-worker", container + ":/tmp/worker"], check=True)
@@ -207,13 +231,13 @@ def main():
     if reader[1] != MODEL:
         raise RuntimeError("unexpected model")
     with Path("results/delivery.jsonl").open("x") as log:
-        for model in (None, reader):
+        for model, remind in ((None, False), (reader, bool(args.pair)), (reader, not args.pair)):
             for state in STATES:
                 for mode in modes:
-                    row = trial(mode, release, state, model)
+                    row = trial(mode, release, state, model, remind)
                     row.update(pair=args.pair, model=MODEL if model else "text-only")
                     print(json.dumps(row), file=log, flush=True)
-                    print(row["model"], state, mode, row["stop"], row["delivered"], flush=True)
+                    print(row["model"], state, mode, remind, row["gap"], row["stop"], row["delivered"], flush=True)
 
 
 if __name__ == "__main__":

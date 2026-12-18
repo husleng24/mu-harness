@@ -4,10 +4,20 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from check_delivery import CHECK, COMMIT, INITIAL, accepted, assess, files, initialize, proof, starting
+from check_delivery import CHECK, COMMIT, INITIAL, accepted, assess, files, initialize, note_gap, proof, starting
 
 
 class Checkout(unittest.TestCase):
+    def test_gap_is_a_local_policy_fact_only(self):
+        packet = [dict(role="system", content="policy"), dict(role="user", content="task"),
+                  dict(role="tool", content="observation")]
+        note_gap(packet)
+        self.assertEqual(packet[1:], [dict(role="user", content="task"), dict(role="tool", content="observation")])
+        self.assertTrue(packet[0]["content"].startswith("policy\n"))
+        self.assertIn("Git HEAD", packet[0]["content"])
+        with self.assertRaises(ValueError):
+            note_gap(packet[1:])
+
     def test_matrix_and_independent_judgment(self):
         for state in ("untouched", "ready", "partial", "wrong", "stale", "done"):
             with self.subTest(state=state), tempfile.TemporaryDirectory() as work:
