@@ -63,6 +63,8 @@ def report(suite, agent, rows, smoke):
     passed = [int(r["calls"]) for r in successes if r["calls"]]
     print(json.dumps(dict(suite=suite, agent=agent, scored=len(rows), passes=len(successes), measured=len(calls),
                           smoke_passes={task: sum(r["task"] == task for r in successes) for task in smoke},
+                          smoke_success_calls={task: sorted(int(r["calls"]) for r in successes
+                                                           if r["task"] == task and r["calls"]) for task in smoke},
                           median=statistics.median(calls), p90=calls[math.ceil(.9 * len(calls)) - 1],
                           measured_passes=len(passed), pass_median=statistics.median(passed),
                           passes_over_20=sum(n > 20 for n in passed),

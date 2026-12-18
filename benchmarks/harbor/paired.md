@@ -9,14 +9,14 @@
 
 按 [Harness Leaderboard v0.1.18](https://huggingface.co/spaces/harness-hub/harness-leaderboard/blob/7c507ffbe0700ee599ac9b8658baa696bcccca1e/hlb/data/benchmarks.json) 的 smoke 子集选题。下表是[公开逐次记录](https://huggingface.co/buckets/harness-hub/harness-leaderboard/tree/results)中的通过次数，每格 3 次。模型标识均为 DeepSeek-V4.1-Flash / high。
 
-| 基准 | 任务 | Pi 1.2.0 | Codex 0.162.1 | Claude Code 2.1.300 |
-| --- | --- | ---: | ---: | ---: |
-| Terminal-Bench 2.1 | configure-git-webserver | 2 | 0 | 1 |
-| | portfolio-optimization | 3 | 3 | 3 |
-| | rstan-to-pystan | 3 | 3 | 3 |
-| DeepSWE v1.1 | httpx-streaming-json-iteration | 3 | 1 | 2 |
-| | tengo-destructuring-bindings | 1 | 2 | 3 |
-| | eicrud-keyset-pagination-cursor | 1 | 1 | 1 |
+| 基准 | 任务 | Pi 1.2.0 | Codex 0.162.1 | Claude Code 2.1.300 | 通过时的调用数，最小 / 中位 / 最大 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Terminal-Bench 2.1 | configure-git-webserver | 2 | 0 | 1 | 18 / 19 / 23 |
+| | portfolio-optimization | 3 | 3 | 3 | 13 / 16 / 24 |
+| | rstan-to-pystan | 3 | 3 | 3 | 26 / 39 / 47 |
+| DeepSWE v1.1 | httpx-streaming-json-iteration | 3 | 1 | 2 | 52 / 76.5 / 105 |
+| | tengo-destructuring-bindings | 1 | 2 | 3 | 98 / 139.5 / 168 |
+| | eicrud-keyset-pagination-cursor | 1 | 1 | 1 | 122 / 142 / 169 |
 
 参照使用不同服务商和执行环境，μ 走 DeepSeek 直连。μ 每格只跑 1 次，题目此前已用于检验环境和工具。此处只定位同题差异。不能将 6 题合成榜单分数，不能比较三次全过率，也不能据此更改默认配置。
 
@@ -25,7 +25,7 @@ python3 -B benchmarks/harbor/call_budget.py build-reference --fetch
 python3 -B benchmarks/harbor/call_budget.py build-reference
 ```
 
-[统计脚本](call_budget.py)固定清单及六份 CSV 的 SHA-256，核对 1,755 条已评分记录的任务、轮次、模型、档位和框架。每组的 `smoke_passes` 可复算上表。完整清单的通过数用 `passes`，计算调用次数分布的子集用 `measured_passes`。
+[统计脚本](call_budget.py)固定清单及六份 CSV 的 SHA-256，核对 1,755 条已评分记录的任务、轮次、模型、档位和框架。每组的 `smoke_passes` 给出通过次数。最右列来自 `pooled` 的 `smoke_success_calls`，三框架合计 54 次，36 次成功均有记录。外部调用数和 μ 的 HTTP 尝试计数口径不同，不能据此断定解题所需的最低轮次。完整清单的通过数用 `passes`，计算调用次数分布的子集用 `measured_passes`。
 
 ## 怎样判定交付
 
@@ -146,6 +146,18 @@ Git 服务两组的末次响应都要求调用 `run_process`。桥接层分别�
 | 追加说明 | 1 | 2 | 5 |
 
 分隔符、引号、嵌套对象两组都正确。普通文本和字面转义仅追加说明后正确。换行与混合字符均能解码但参数不符。两组都在反斜杠样本上出现语法错误。8 次不符合预期的生成均未执行。[归档](evidence/50343256740.jsonl.gz)可用[离线检查](../live/test_long_trials.py)复核。这个小实验支持进一步检验参数保真度，没有显示语法错误减少。未把提示加入产品。
+
+### 批次数量
+
+[8、9、10 项断网对照](https://github.com/husleng24/mu-harness/actions/runs/50349243014)每格只生成一次就结束了。追加系统说明后每次多 21 个输入 token。三对提示的模型输入摘要均有变化，输出条数均未改变。
+
+| 指定的独立命令 | 基线首批 / 已执行 | 说明上限后的首批 / 已执行 | 两侧检查结果 |
+| ---: | ---: | ---: | --- |
+| 8 | 8 / 8 | 8 / 8 | 每条命令都正常退出，输出和顺序完全匹配 |
+| 9 | 9 / 0 | 9 / 0 | 整批拒绝 |
+| 10 | 10 / 0 | 10 / 0 | 整批拒绝 |
+
+[归档](evidence/50349243014.jsonl.gz)中两组都是 1/3。Qwen 在指定任务上没有主动分批。按[计划](../../docs/optimization-plan.md#27-2026-12-19-批次上限是否需要提前说明)保留上限，未将说明加进产品提示。另在 [6cf136a](https://github.com/husleng24/mu-harness/commit/6cf136a) 将上限和整批拒绝写入应用可见的失败诊断。[协议测试](../../tests/test_chat_gemini.c)按适配器声明核对数值，拒绝 9、10 项时保留已知用量，公开动作数为零。
 
 ## 历史容量的独立回归
 

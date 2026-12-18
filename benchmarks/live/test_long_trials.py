@@ -39,13 +39,12 @@ class Argv(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_outputs(messages, commands[::-1])
 
-    def test_offline_pairs_bind_success_to_an_executed_command(self):
-        from argv_probe import CASES
-        archive = Path(__file__).parents[1] / 'harbor/evidence/50343256740.jsonl.gz'
+    def archive(self, run, cases):
+        archive = Path(__file__).parents[1] / 'harbor/evidence' / f'{run}.jsonl.gz'
         with gzip.open(archive, 'rt') as log:
             rows = list(map(json.loads, log))
-        self.assertEqual(len(rows), 2 * len(CASES))
-        for case in CASES:
+        self.assertEqual(len(rows), 2 * len(cases))
+        for case in cases:
             plain, hint = sorted((r for r in rows if r['case'] == case), key=lambda r: r['hint'])
             self.assertFalse(plain['hint'])
             self.assertTrue(hint['hint'])
@@ -53,12 +52,28 @@ class Argv(unittest.TestCase):
             self.assertNotEqual(plain['prompt'], hint['prompt'])
             for r in (plain, hint):
                 self.assertEqual(r['model'], 'Qwen3-4B-Q4_K_M')
-                self.assertEqual(r['executed'], int(r['exact']))
-                if case == 'backslashes':
-                    self.assertEqual((r['stop'], r['issue'], r['executed']), ('invalid_response', 'json_syntax', 0))
-                else:
-                    self.assertEqual(r['calls'], ['run_process'])
+        return rows
+
+    def test_offline_pairs_bind_success_to_an_executed_command(self):
+        from argv_probe import CASES
+        rows = self.archive(50343256740, CASES)
+        for r in rows:
+            self.assertEqual(r['executed'], int(r['exact']))
+            if r['case'] == 'backslashes':
+                self.assertEqual((r['stop'], r['issue'], r['executed']), ('invalid_response', 'json_syntax', 0))
+            else:
+                self.assertEqual(r['calls'], ['run_process'])
         self.assertEqual([sum(r['executed'] for r in rows if r['hint'] == h) for h in (False, True)], [3, 5])
+
+    def test_batch_limit_is_enforced_even_with_a_reminder(self):
+        widths = {f'batch-{n}': n for n in (8, 9, 10)}
+        for row in self.archive(50349243014, widths):
+            turn, = row['turns']
+            count = widths[row['case']]
+            self.assertEqual(turn['prompt'], row['prompt'])
+            self.assertEqual(turn['calls'], ['run_process'] * count)
+            self.assertEqual((row['exact'], row['executed'], row['chat_error']),
+                             (True, 8, 'none') if count == 8 else (False, 0, 'action_limit'))
 
     def test_only_the_exact_fixture_can_run(self):
         from argv_probe import matches
