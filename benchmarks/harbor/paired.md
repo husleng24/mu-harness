@@ -1,5 +1,7 @@
 # 从写入到交付的两组对照
 
+**结论。** [六题正式对照](#六题正式结果)中两组都只通过投资组合，另外五题至少一侧无效。[接手实验](#在检查通过后提醒一次)中，两组各有 10 次文件正确且检查有效，均没有提交正确结果。现有证据不足以更改默认记忆策略或增加交付提醒。[下一步](../../docs/optimization-plan.md#28-六题之后的优先级)先解决合法调用和仓库执行条件。
+
 2026-12-19，沿用 [2d948c1](https://github.com/husleng24/mu-harness/commit/2d948c183605b31adee3a1b7b8d7ebaa3362ee9e) 的单任务执行路径。按[预先登记的范围](../../docs/optimization-plan.md#24-2026-12-18-固定模型的两组交付实验)，先检查判题器、工具回传和交付证据，再看模型能否独立完成。两个实验回答不同的问题。
 
 - **受控接手。** 在合成 Git 仓库中给定不同起始状态。先看检查成功后是否仍会漏提交，再测试当场告知缺口的影响。检查命令、目标文件和是否要求提交都来自公开任务描述。
@@ -7,7 +9,7 @@
 
 ## 六题参照
 
-按 [Harness Leaderboard v0.1.18](https://huggingface.co/spaces/harness-hub/harness-leaderboard/blob/7c507ffbe0700ee599ac9b8658baa696bcccca1e/hlb/data/benchmarks.json) 的 smoke 子集选题。下表是[公开逐次记录](https://huggingface.co/buckets/harness-hub/harness-leaderboard/tree/results)中的通过次数，每格 3 次。模型标识均为 DeepSeek-V4.1-Flash / high。
+按 [Harness Leaderboard v0.1.18](https://huggingface.co/spaces/harness-hub/harness-leaderboard/blob/7c507ffbe0700ee599ac9b8658baa696bcccca1e/hlb/data/benchmarks.json) 的 smoke 子集选题。下表按[公开逐次记录](https://huggingface.co/buckets/harness-hub/harness-leaderboard/tree/results)统计，每个框架列给出每题 3 次尝试中的通过次数，末列合并三个框架的成功记录。模型标识均为 DeepSeek-V4.1-Flash / high。
 
 | 基准 | 任务 | Pi 1.2.0 | Codex 0.162.1 | Claude Code 2.1.300 | 通过时的调用数，最小 / 中位 / 最大 |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -130,6 +132,8 @@ bash benchmarks/live/verify.sh
 
 耗时取每侧全部 6 个 `agent_ms` 的中位数与最近秩 P95，后者在这里就是最大值。执行由容器策略批准，没有人工审批时间可供比较。按 [DeepSeek 当期价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)和回执时间估算共 4.81060676 元，高峰价折算 9.62121352 元，最高单个位置折算 2.31085456 元。金额包含失败和无效位置，未核对账单，Actions 另计。两组各有一次原始成功，因此每次成功摊入的全部费用等于各组总费用。候选总费用低 51.7%，同时存在更早失败、无效样本和更高的 P95。不能认定为等质量节省。
 
+[正式工作流](https://github.com/husleng24/mu-harness/actions/runs/50338355473)的 1 个计划作业和 12 个评测作业，从首个作业开始到最后一个结束共 51 分 16 秒。按各作业的开始和结束时间相加为 124 分 53 秒，含安装、预检与判题。该时长仅描述本次运行，不能直接推算 Actions 账单。
+
 用[脱敏记录](../live/evidence/50338355473.jsonl.gz)复算[逐次表](../live/long-trials.csv)，不需要模型、密钥或网络。
 
 ```sh
@@ -191,7 +195,7 @@ Git 服务两组的末次响应都要求调用 `run_process`。桥接层分别�
 | Eicrud · `jest --version` | 0 | 127 | 0 | 0 |
 | 各容器的 Git 身份检查 | 128 | 128 | 128 | 128 |
 
-三次 127 都有 `launch_errno=2`。仅传 PATH 时 Tengo 能启动但命令仍然失败。只对 Git 身份查询显式提供合成作者和提交者，两类身份在三个容器中均能解析。没有改仓库、代写配置或创建提交。这里没有检验其他命令别名、实际项目测试或模型能否自行恢复。不能把既有试次的失败归给某个具体命令。
+μ 默认环境下的三个项目命令均未启动，工作进程报告 `launch_errno=2` 和退出码 127。仅传 PATH 时 Tengo 能启动但命令仍然失败。只对 Git 身份查询显式提供合成作者和提交者，两类身份在三个容器中均能解析。没有改仓库、代写配置或创建提交。这里没有检验其他命令别名、实际项目测试或模型能否自行恢复。不能把既有试次的失败归给某个具体命令。
 
 以后做仓库对照应先列出两组都能复现的环境条件。若验证环境说明的效果，只向实验组提供经确认的容器内信息，单独记录命令能否执行、后续检查和补丁结果。不得让产品默认继承运行机的 PATH、HOME 或身份。[检查代码](check_environment.py)和[归档](evidence/50347204228.jsonl.gz)可分别经 `suite=environment` 和 `python3 -B -m unittest test_smoke` 在本目录复核。
 

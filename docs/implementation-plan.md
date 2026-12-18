@@ -1,5 +1,7 @@
 # mu-harness 实现计划：mukernel + adapters + host
 
+[第 71 节](#71-2026-12-19-配对结果与离线复核)记录六题实测和无效试次。[第 72 节](#72-2026-12-19-离线交付与工程验收)记录后续修复的独立验证。
+
 [优化计划](optimization-plan.md)涵盖工具反馈、只读审阅、工作台可靠性和任务验收。[第 39 节](#39-harness-优化实施与回顾)记录初次交付。[第 62 节](#62-2026-12-16-进程证据与会话存储)记录进程证据和工作台接续验收。早期阶段保留当时的结果和限制。
 
 - 状态：M0 离线所需契约已落实到公共头文件；M1 离线运行测试通过，公共契约注释经本轮修复与独立复核补齐。两类证据分别记录于第 10 节。
@@ -2324,3 +2326,13 @@ SQLite 在原有尝试、观察、发布和终态事务内更新任务额度和�
 [正式记录](../benchmarks/harbor/paired.md#六题正式结果)含 12 个位置、573 次请求，约 4.81 元。两组均只通过投资组合。7 个无效位置仍占用费用，不补样。三道 DeepSWE 题每侧新增测试均为 0/213，原有测试均为 1704/1704。两次超量批次、三次会话资源停止、四次进程参数错误、一次长度停止需要分开处理。
 
 [原始记录](../benchmarks/live/evidence/50338355473.jsonl.gz)已去掉模型与工具正文。运行 `bash benchmarks/live/verify.sh` 可从脱敏记录重建 20 张表并逐字节比较。[仓库镜像](../benchmarks/harbor/paired.md#仓库镜像里的命令环境)和[参数保真度](../benchmarks/harbor/paired.md#补充参数说明能否防止失败)使用独立无密钥运行。正式对照没有接收这些实验里的提示、参数或环境改动。
+
+## 72. 2026-12-19 离线交付与工程验收
+
+**交付检查。** [Git 接手实验](../benchmarks/harbor/paired.md#在检查通过后提醒一次)用本地 Qwen 在 20 对待办样本中比较一次提醒的作用。12 对确实触发提醒，两组各有 12 次文件正确、10 次检查仍有效、0 次交付。已完成的 4 对样本最初因提交日期不同导致请求不一致。[4d3648f](https://github.com/husleng24/mu-harness/commit/4d3648f) 固定两条合成提交的日期，单独重测后 4 对请求逐轮一致，均保持原提交。未增加默认提醒或自动提交。
+
+**批次数量。** [8、9、10 项对照](../benchmarks/harbor/paired.md#批次数量)两组实际执行数均为 8、0、0。[6cf136a](https://github.com/husleng24/mu-harness/commit/6cf136a) 仅在 Chat 失败诊断中说明上限和整批拒绝，保留已知用量。回退该提交可单独恢复旧提示，不影响动作校验。
+
+**独立回归。** [Harbor 容器](https://github.com/husleng24/mu-harness/actions/runs/50350211865)核对 4 项长历史 CTest、50 条工作进程记录和 15 组批次结果，复现第 70 节的资源边界。本机 macOS 全功能 Release 与 UBSan 各 53/53。Python 3.11、3.12 和 3.13 分别通过 108 项评测测试、11 项接手与预检测试，另在 Harbor 0.24.0 环境通过 26 项。工程回归不新增付费样本，不更新第 71 节的得分。
+
+**Linux 验收。** [最终矩阵](https://github.com/husleng24/mu-harness/actions/runs/50351905730)六份 JUnit 均对应 [ca54863](https://github.com/husleng24/mu-harness/commit/ca54863f02bd2b43ffd7798755add57b766fc3a4)。GCC Debug、Release、ASan/UBSan 和 Clang Debug 各 93 项，关闭 Store 和关闭 TUI 分别 68、56 项。合计 496 次测试执行，零失败、零跳过。Release 还从归档重建了全部结果表和中断清单，逐字节一致。
