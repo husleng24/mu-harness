@@ -206,6 +206,30 @@ def check_search_ranges(binary, baseline=False):
           'body', code in text, 'distinct summaries', len(set(details)))
 
 
+def check_lookup_effects(binary, baseline=False):
+    """Fetching an old failure or mutation must not count its effects again."""
+    read = ('read_file', dict(path='sample', offset=0, length=3))
+    replies = [batch(0, ('write_file', dict(path='sample', content='abc', overwrite=False)),
+                     ('run_process', dict(cwd='.', argv=['sh', '-c', 'echo expected >&2; exit 7']))),
+               batch(1, read), batch(2, read),
+               batch(3, *(('read_evidence', dict(source_revision=12, record=i)) for i in (4, 5))),
+               dict(role='assistant', content='done')]
+    *packets, row = exercise(binary, replies, mode='--long')
+    initial = [json.loads(m['content']) for m in packets[1]['messages'][-2:]]
+    snapshot = json.loads(packets[3]['messages'][-1]['content'])
+    events = json.loads(snapshot['derived_summary'])['events']
+    retrieved = json.loads(packets[4]['messages'][-1]['content'])['records'][-2:]
+    assert [v['status'] for v in initial] == ['ok', 'error']
+    assert [v['status'] for v in retrieved] == ['ok', 'ok']
+    assert [v['output'] for v in retrieved] == [v['output'] for v in initial]
+    assert [e['record'] for e in events] == [4, 5] and events[1]['status'] == 'error'
+    assert ('stderr_text=expected\n' in events[1]['detail']) == (not baseline)
+    assert row['executed'] == 6 and row['tool_errors'] == 1
+    assert row['nonzero'] == (2 if baseline else 1)
+    assert row['outcomes'] == ['replaced', 'exit_nonzero', 'ok', 'ok', 'replaced' if baseline else 'ok', 'ok']
+    print(binary, 'lookup', row['outcomes'].count('replaced'), 'replacements', row['nonzero'], 'nonzero exits')
+
+
 def check_edit_preview(binary, baseline=False):
     before = 'x' * 3000 + 'OLD' + 'z' * 2997
     replies = [batch(0, ('write_file', dict(path='sample', content=before, overwrite=False))),
@@ -815,7 +839,7 @@ if __name__ == '__main__':
         check_diagnostics(Path('build/mu-worker'))
         sys.exit(0)
     if sys.argv[1] == 'long':
-        for probe in (check_search_ranges, check_edit_preview):
+        for probe in (check_search_ranges, check_edit_preview, check_lookup_effects):
             probe('build/mu-worker')
             if len(sys.argv) == 3:
                 probe(sys.argv[2], baseline=True)

@@ -40,6 +40,7 @@ typedef struct {
     size_t proposed, validated, authorized, executed, observations, errors, denied, invalid;
     size_t truncated, nonzero, launch, timeouts, incomplete, signals, not_started, tool_cleanup;
     size_t steps, validated_id, committed_id;
+    int lookup;
     const char *chat_error;
 } diagnostics_t;
 
@@ -48,6 +49,7 @@ static mu_host_authorization_t sandbox_policy(void *ctx, const mu_request_t *req
     diagnostics_t *counts = ctx;
     ++counts->validated;
     counts->validated_id = request->id;
+    counts->lookup = mu_local_observed(request->data.action.action.name) == MU_LOCAL_EVIDENCE;
     if (mu_local_request(request->data.action.action.name, counts->scope) != MU_LOCAL_UNAVAILABLE) {
         ++counts->authorized;
         return MU_HOST_AUTH_ALLOW;
@@ -83,6 +85,9 @@ static const char *diagnose(diagnostics_t *counts, const mu_record_t *r)
     mu_json_t json = {0};
     mu_bytes_t output = r->data.observation.output;
     const char *result = "error";
+    /* A retrieved observation can describe an earlier write or nonzero
+     * exit. Its bytes say nothing about a new effect of this request. */
+    if (counts->lookup) return r->data.observation.status == MU_ACTION_OK ? "ok" : "error";
     if (mu_json_read(&json, output.data, output.size, MU_LOCAL_OUTPUT_CAP)) {
         yyjson_val *root = yyjson_doc_get_root(json.doc);
         const char *error = mu_json_string(yyjson_obj_get(root, "error"));

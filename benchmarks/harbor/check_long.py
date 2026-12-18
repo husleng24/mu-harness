@@ -22,6 +22,12 @@ def head(path):
     return "run_process", dict(cwd=".", argv=["head", "-n", "2", path])
 
 
+def diagnose(path):
+    if path != "first":
+        return head(path)
+    return "run_process", dict(cwd=".", argv=["sh", "-c", 'head -n 2 "$1" >&2 && exit 7', "check", path])
+
+
 def edit(report):
     # head returns two lines. A full read also includes the fixture's padding.
     first, code, padding = report.split("\n", 2)
@@ -45,15 +51,23 @@ def choose(messages, read, use_report):
     if out.get("exit_code") == 1 and out["error"] == "process_exit" and data["status"] == "error":
         snapshot = next(m for m in reversed(messages) if m["role"] == "user")
         view = json.loads(json.loads(snapshot["content"])["derived_summary"])
-        if read is head:
+        if read is read_file:
+            row, = (s for s in view["states"] if s["key"] == "read_file first @0+4096")
+        else:
+            status = "error" if read is diagnose else "ok"
             row, = (e for e in view["events"] if e["tool"] == "run_process" and
-                    e["status"] == "ok" and json.loads(e["key"]) == head("first")[1])
-            prefix = "child_exit=0 streams_complete=yes stderr=empty stdout_text="
+                    e["status"] == status and json.loads(e["key"]) == read("first")[1])
+            prefix = ("child_exit=7 error=process_exit streams_complete=yes stdout=empty stderr_text="
+                      if read is diagnose else "child_exit=0 streams_complete=yes stderr=empty stdout_text=")
             if use_report and row["detail"].startswith(prefix):
                 return edit(row["detail"][len(prefix):])
-        else:
-            row, = (s for s in view["states"] if s["key"] == "read_file first @0+4096")
         return "read_evidence", dict(source_revision=view["source_revision"], record=row["record"])
+    if read is diagnose and out.get("exit_code") == 7 and out["error"] == "process_exit":
+        if data["status"] != ("ok" if lookup else "error") or not out["stderr"].startswith("NEXT="):
+            raise ValueError("missing failure evidence")
+        if lookup:
+            return edit(out["stderr"])
+        return read(out["stderr"].splitlines()[0][5:])
     if data["status"] != "ok":
         fields = ("error", "code", "started", "launch_errno", "exit_code", "signal", "applied")
         detail = {k: out[k] for k in fields if k in out}
@@ -137,7 +151,7 @@ def exercise(binary, image, count, code, profile, read=read_file, report=None):
         try:
             subprocess.run(["docker", "cp", str(binary), container + ":/tmp/mu-worker"], check=True)
             subprocess.run(["docker", "cp", str(work) + "/.", container + ":/app"], check=True)
-            packet, status, sizes, shared = drive(container, extended, limit, read, report is not None)
+            packet, status, sizes, shared = drive(container, extended, limit, read, report in ("lookup", "inline"))
             subprocess.run(["docker", "cp", container + ":/app/result", root / "out"], check=True)
         finally:
             subprocess.run(["docker", "rm", "-f", container], check=True, stdout=subprocess.DEVNULL)
@@ -145,6 +159,8 @@ def exercise(binary, image, count, code, profile, read=read_file, report=None):
         calls = min(required, limit)
         actions = calls - int(complete)
         outcomes = (["ok"] * count + ["exit_nonzero"] + ["ok"] * lookup + ["replaced", "ok"])[:actions]
+        if read is diagnose:
+            outcomes[0] = "exit_nonzero"
         expected = dict(dispatch_limit=limit, dispatches=calls, summary_dispatches=0,
                         steps=2 * actions + 1, executed=actions, observations=actions, outcomes=outcomes,
                         denied=0, invalid=0, cleanup_failed=0, observation_missing=0, chat_error="none",
@@ -176,6 +192,12 @@ def main():
             if args.baseline and mode in ("long", "checkpoint"):
                 print(json.dumps(exercise(args.baseline, args.image, count, code, mode, head, "lookup")), flush=True)
             print(json.dumps(exercise(args.worker, args.image, count, code, mode, head, "inline")), flush=True)
+        if mode in ("long", "checkpoint"):
+            # Use one observer on both sides. Older workers count the same
+            # failed command again when the selector retrieves it.
+            for code in ("red", "sky"):
+                for route in ("forced_lookup", "inline"):
+                    print(json.dumps(exercise(args.worker, args.image, 252, code, mode, diagnose, route)), flush=True)
 
 
 if __name__ == "__main__":
