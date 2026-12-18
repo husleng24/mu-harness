@@ -110,8 +110,10 @@ def exercise(binary, image, count, code, extended, read=read_file):
             value = code if path == "first" else path
             (work / path).write_text(f"NEXT={nxt}\nCODE={value}\n".ljust(4096, "."))
         (work / "target").write_text(code + "\n")
-        (work / "result").write_text("unset\n")
+        # Create the editable target as the worker user. Files copied from a
+        # hosted runner can have a different owner inside the container.
         cmd = ["docker", "create", "--network=none", "-i", "-w", "/app", image,
+               "sh", "-ec", 'printf "%s\\n" unset >result; exec "$@"', "fixture",
                "/tmp/mu-worker", "--isolated-harbor", MODEL, "--long" if extended else "--search", TASK]
         container = subprocess.check_output(cmd, text=True).strip()
         try:
