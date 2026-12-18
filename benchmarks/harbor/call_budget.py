@@ -57,10 +57,12 @@ def scored(source, agent, suite, tasks):
     return rows
 
 
-def report(suite, agent, rows):
+def report(suite, agent, rows, smoke):
     calls = sorted(int(r["calls"]) for r in rows if r["calls"])
-    passed = [int(r["calls"]) for r in rows if r["verdict"] == "pass" and r["calls"]]
-    print(json.dumps(dict(suite=suite, agent=agent, scored=len(rows), measured=len(calls),
+    successes = [r for r in rows if r["verdict"] == "pass"]
+    passed = [int(r["calls"]) for r in successes if r["calls"]]
+    print(json.dumps(dict(suite=suite, agent=agent, scored=len(rows), passes=len(successes), measured=len(calls),
+                          smoke_passes={task: sum(r["task"] == task for r in successes) for task in smoke},
                           median=statistics.median(calls), p90=calls[math.ceil(.9 * len(calls)) - 1],
                           measured_passes=len(passed), pass_median=statistics.median(passed),
                           passes_over_20=sum(n > 20 for n in passed),
@@ -81,9 +83,9 @@ def main():
             path = f"results/{agent}/DeepSeek-V4.1-Flash_high/{suite}/trials.csv"
             source = load(args.directory / path, BUCKET + path + "?download=true", digest, args.fetch)
             rows = scored(source, agent, suite, config["subsets"]["full"])
-            report(suite, agent, rows)
+            report(suite, agent, rows, config["subsets"]["smoke"])
             all_rows.extend(rows)
-        report(suite, "pooled", all_rows)
+        report(suite, "pooled", all_rows, config["subsets"]["smoke"])
 
 
 if __name__ == "__main__":

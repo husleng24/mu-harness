@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock
 
+import long_report
 import long_trials
 import report
 import runner
@@ -111,6 +112,19 @@ class LongTrial(unittest.TestCase):
         self.assertIsNone(meter.request(self.packet))
         self.assertEqual((meter.stop, self.send.call_count), ('invalid_metering', 51))
 
+    def test_historical_reads_cannot_reapply_old_effects(self):
+        row = dict.fromkeys((*runner.TOOL_COUNTS, *runner.DIAGNOSTICS), 0)
+        events = [dict(tools=[tool], call_groups=[n], repeated=0, projected=n == 4)
+                  for n, tool in enumerate(('write_file', 'read_file', 'read_file', 'read_evidence'), 1)]
+        row.update(client='mu-long', events=events, observations=4, denied=0, tool_errors=0,
+                   outcomes=['replaced', 'ok', 'ok', 'ok'])
+        self.assertEqual(report.activity_metrics(row)['replacements'], 1)
+        with self.assertRaisesRegex(ValueError, 'outcome'):
+            report.activity_metrics(dict(row, outcomes=['replaced', 'ok', 'ok', 'replaced']))
+        events[3]['projected'] = False
+        with self.assertRaisesRegex(ValueError, 'undeclared'):
+            report.activity_metrics(row)
+
     def test_six_pairs_share_the_transport_and_differ_only_in_memory(self):
         self.assertEqual(len(runner.TERMINAL_21), 3)
         self.assertEqual(len(runner.DEEP_SWE), 3)
@@ -146,6 +160,43 @@ class LongTrial(unittest.TestCase):
         self.assertIsNone(meter.request(self.packet))
         self.assertEqual((meter.events, meter.stop, log.getvalue()), ([], 'initial_mismatch', ''))
         self.send.assert_not_called()
+
+    def test_attempts_survive_missing_worker_result_and_missing_receipt(self):
+        self.meter.request(self.packet)
+        event, = self.meter.events
+        event['utc'] = 1797091200
+        task = next(iter(runner.TERMINAL_21))
+        ledger = [dict(attempt=1), dict(receipt=1, **event), dict(attempt=2)]
+        record = dict(probe=dict(events=[event]), paid=None, ledger=ledger)
+        result = long_report.inventory(task, 'mu-long', record)
+        self.assertEqual((result['valid'], result['reward'], result['observations']), (False, None, None))
+        self.assertEqual((result['attempts'], result['priced'], result['known_peak_cny']), (2, 1, 0.000158))
+        for corrupted in (ledger[1:], ledger + [dict(receipt=1)], ledger[:2] * 2):
+            with self.assertRaises(ValueError):
+                long_report.receipts(corrupted, None)
+        with self.assertRaises(ValueError):
+            long_report.receipts(ledger, dict(events=[event]))
+        with self.assertRaises(ValueError):
+            long_report.receipts(ledger[:2], dict(events=[dict(event, input=10)]))
+
+    def test_price_stop_keeps_score_and_cost_without_inventing_observations(self):
+        task, digest = next(iter(runner.TERMINAL_21.items()))
+        self.send.return_value = self.response(0, 5_000_000, 0)
+        self.meter.request(self.packet)
+        event, = self.meter.events
+        event['utc'] = 1797091200
+        ledger = [dict(attempt=1), dict(receipt=1, **event)]
+        row = dict(task=task, client='mu-long', sample=1, checksum=digest, valid=True,
+                   events=[event], reward=0, error=None, stop='cost_budget', peak_cny=10)
+        record = dict(probe=dict(events=[event], checksum=digest), ledger=ledger, paid=row)
+        result = long_report.inventory(task, 'mu-long', record)
+        self.assertEqual((result['stop'], result['valid'], result['reward']), ('cost_budget', True, 0))
+        self.assertEqual((result['known_cny'], result['observations'], result['replacements']), (5, None, None))
+        extra = ledger + [dict(attempt=2), dict(receipt=2, **event)]
+        with self.assertRaisesRegex(ValueError, 'continued'):
+            long_report.inventory(task, 'mu-long', dict(record, paid=None, ledger=extra))
+        with self.assertRaisesRegex(ValueError, 'prompt'):
+            long_report.inventory(task, 'mu-long', dict(record, probe=dict(events=[dict(initial_sha256='other')])))
 
     def test_receipts_survive_transport_failure_without_retaining_content(self):
         log = io.StringIO()

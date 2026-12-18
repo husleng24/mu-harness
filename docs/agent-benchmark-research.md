@@ -61,4 +61,4 @@
 
 - 运行 `python3 -B benchmarks/harbor/call_budget.py build-benchmark-review/data --fetch` 核对清单和六份 CSV 的 SHA-256、题目和试次。表中通过数直接计数 `verdict=pass`，包含缺失调用数的已评分试次。脚本中的 `measured_passes` 另要求有调用数，不能直接作通过率的分子。
 - 在 `2d948c1` 执行 `bash benchmarks/live/verify.sh`，首处逐字节差异是 `compressor.csv` 表头。[报告器](../benchmarks/live/runner.py)在 `43a56c7` 增加了 `read_directory`。从归档重新生成 19 张表，10 张逐字节一致，另外 9 张仅新增该列，旧列内容全部一致。改动前的 `beace33` 可通过原校验。建议后续固定报表版本或单独迁移旧表，保留逐项断言。
-- 本次只分析历史记录和公开数据，未发起新的模型试次，未改动评测代码和产品代码。
+- 调研阶段只分析历史记录和公开数据。随后在 [123ea6c](https://github.com/husleng24/mu-harness/commit/123ea6c) 修复旧表回放。只有历史格式中不存在且整列为零的目录诊断才可省略，非零值强制保留。后续的[受控接手与公开样题对照](../benchmarks/harbor/paired.md)单列。
