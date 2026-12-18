@@ -1,0 +1,83 @@
+name: Complete three missing 14B continuations after the CPU job timeout
+on:
+  push:
+    branches: [bench/p0-replay-127]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  resume:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: e16e317bc283ecc17039b959007e15c8c7d5747b
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50257204305
+          name: transfer-14B-127-1
+          path: prior
+      - name: Require all thirteen recorded trials and the original peer and scripted checks
+        run: |
+          echo 'f95852c18985e10aaaeaaf72914ad07cc23bb038323df0ff94e85180579dbb08  prior/trials-14B-127.jsonl' | sha256sum -c -
+          test "$(wc -l < prior/trials-14B-127.jsonl)" -eq 13
+          mkdir results
+          bash benchmarks/decision/feedback/build.sh .
+          {
+            git rev-parse HEAD
+            sha256sum build/feedback_peer
+            python3 --version
+            lscpu
+          } > results/runner-14B-tail.txt
+          python3 -B benchmarks/decision/transfer.py --peer build/feedback_peer --seed 127 --out results/scripted-tail.jsonl
+      - name: Provision the same pinned Qwen3-14B reader
+        run: bash benchmarks/decision/feedback/provision.sh 14B
+      - name: Resume the original shuffled order at trial 14 without replacing any observation
+        run: |
+          "$RUNNER_TEMP/reader/bin/python" -B - <<'PY'
+          from itertools import product
+          import json, os, random, sys, tempfile
+          from pathlib import Path
+          sys.path.insert(0, "benchmarks/decision")
+          from transfer import REGIONS, POLICIES, CHECKS, LIMIT, trial, load_reader, infer, require, compact
+          seed = 127
+          schedule = []
+          for pressure in (False, True):
+              order = list(product(REGIONS, POLICIES, CHECKS))
+              random.Random(seed + 1000 * pressure).shuffle(order)
+              schedule.extend((pressure, *group) for group in order)
+          prior = [json.loads(line) for line in Path("prior/trials-14B-127.jsonl").read_text().splitlines()]
+          def key(r):
+              return r["pressure"], r["region"], r["policy"], r["check"]
+          require([key(r) for r in prior] == schedule[:13] and LIMIT == 512, "Different experiment")
+          starts = {key(r): r["steps"][0] for r in prior}
+          reader = load_reader(Path(os.environ["RUNNER_TEMP"])/"reader.gguf")
+          require(all(r["model"] == reader[1] and r["seed"] == seed for r in prior), "Mismatch")
+          def predict(body, turn_seed):
+              return infer(reader, body, turn_seed, LIMIT)
+          with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"], prefix="mu-feedback-") as tmp:
+              with Path("results/trials-14B-tail.jsonl").open("x") as out:
+                  for pressure, region, policy, check in schedule[len(prior):]:
+                      reader[0].reset()
+                      row = trial(Path(tmp), Path("build/feedback_peer"), region, pressure, policy, check, seed, predict)
+                      require(key(row) not in starts, "Repeated trial")
+                      starts[key(row)] = row["steps"][0]
+                      print(compact(dict(model=reader[1], **row)), file=out, flush=True)
+                      print(seed, region, policy, check, row["delivered"], flush=True)
+          require(len(starts) == 16, "Incomplete block")
+          for pressure in (False, True):
+              require(len({r["file"] for k, r in starts.items() if k[0] == pressure}) == 1, "Workspace changed")
+              for policy, check in product(POLICIES, CHECKS):
+                  frames = {starts[pressure, region, policy, check]["frame"] for region in REGIONS}
+                  require((len(frames)==1) == (pressure and policy=="decision" and check=="plain"), "Wrong handoff")
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: three-missing-trials
+          path: results/
+          retention-days: 14
+          if-no-files-found: error
