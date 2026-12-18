@@ -149,7 +149,7 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
 
 static void exercise(int allow)
 {
-    char root[] = "/tmp/mu-decision-tools-XXXXXX", path[128], actual[8];
+    char root[] = MU_TEST_TMP "/mu-decision-tools-XXXXXX", path[128], actual[8];
     fixture_t f = {.allow_edit = allow};
     mu_local_decision_t local;
     mu_local_evidence_t probe = {&f, checked_read};
@@ -244,6 +244,8 @@ static void check_excerpt(const char *task, size_t offset, int more, const char 
     }
 }
 
+enum { CUT_STDOUT = 1, CUT_STDERR = 2 };
+
 static void check_report(const char *out, const char *err, int truncated, mu_action_status_t status,
                          int code, const char *error, const char *expected)
 {
@@ -254,9 +256,9 @@ static void check_report(const char *out, const char *err, int truncated, mu_act
     mu_fact_t fact = {0};
     int n = snprintf(output, sizeof(output),
         "{\"started\":true,\"exit_code\":%d,\"signal\":0,\"launch_errno\":0,\"timed_out\":false,"
-        "\"cancelled\":false,\"output_incomplete\":false,\"stdout_truncated\":%s,\"stderr_truncated\":false,"
+        "\"cancelled\":false,\"output_incomplete\":false,\"stdout_truncated\":%s,\"stderr_truncated\":%s,"
         "\"encoding\":\"escaped-bytes\",\"stdout\":%s,\"stderr\":%s,\"error\":\"%s\"}",
-        code, truncated ? "true" : "false", out, err, error);
+        code, truncated & CUT_STDOUT ? "true" : "false", truncated & CUT_STDERR ? "true" : "false", out, err, error);
     CHECK(n > 0 && (size_t)n < sizeof(output));
     record.data.observation.status = status;
     record.data.observation.output = bytes(output);
@@ -396,10 +398,20 @@ int main(void)
     check_process("\"0123456789012345678901234567890123456\\\"\"", empty, 0, MU_ACTION_OK, complete);
     check_process("\"0123456789012345678901234567890123456\\\\\"", empty, 0, MU_ACTION_OK, complete);
     check_process("\"PASS\\u0000FAIL\"", empty, 0, MU_ACTION_OK, complete);
-    check_process("\"PASS\"", empty, 1, MU_ACTION_OK,
-        "child_exit=0 error=none timed_out=no output_incomplete=no stdout_truncated=yes stderr_truncated=no");
-    check_process(empty, empty, 1, MU_ACTION_OK,
-        "child_exit=0 error=none timed_out=no output_incomplete=no stdout_truncated=yes stderr_truncated=no");
+    check_process("\"PASS\"", empty, CUT_STDOUT, MU_ACTION_OK,
+        "child_exit=0 error=none timed_out=no output_incomplete=no truncated=stdout");
+    check_process(empty, empty, CUT_STDOUT, MU_ACTION_OK,
+        "child_exit=0 error=none timed_out=no output_incomplete=no truncated=stdout");
+    check_process(empty, "\"partial\"", CUT_STDERR, MU_ACTION_OK,
+        "child_exit=0 error=none timed_out=no output_incomplete=no truncated=stderr");
+    check_report("\"PASS\"", "\"partial\"", CUT_STDOUT | CUT_STDERR, MU_ACTION_ERROR, 7, "process_exit",
+        "child_exit=7 error=process_exit timed_out=no output_incomplete=no truncated=both");
+    check_event("run_process", "{}", MU_ACTION_ERROR,
+        "{\"error\":\"timeout\",\"timed_out\":true,\"stdout_truncated\":true,\"stderr_truncated\":false,"
+        "\"output_incomplete\":true}", "{}",
+        "child_exit=unknown error=timeout timed_out=yes output_incomplete=yes truncated=stdout");
+    check_event("run_process", "{}", MU_ACTION_ERROR, "{\"stderr_truncated\":true}", "{}",
+        "child_exit=unknown error=unknown timed_out=unknown output_incomplete=unknown stdout_truncated=unknown stderr_truncated=yes");
     check_process(empty, empty, 0, MU_ACTION_ERROR,
         "child_exit=0 error=process_cleanup timed_out=no output_incomplete=no stdout_truncated=no stderr_truncated=no");
     check_report(empty, "\"expected blue\\n\"", 0, MU_ACTION_ERROR, 7, "process_exit",

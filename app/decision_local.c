@@ -207,6 +207,15 @@ static int process_detail(mu_local_decision_t *s, yyjson_val *root, mu_action_st
     size_t cost;
     int n, length;
     if (yyjson_is_uint(exit_code)) (void)snprintf(code, sizeof(code), "%" PRIu64, yyjson_get_uint(exit_code));
+    /* Name the complete set of truncated streams only when both flags
+     * are known. Never inline a prefix as if it were the full output. */
+    if (yyjson_is_bool(out_cut) && yyjson_is_bool(err_cut) &&
+        (yyjson_is_true(out_cut) || yyjson_is_true(err_cut))) {
+        const char *cut = yyjson_is_false(out_cut) ? "stderr" : yyjson_is_false(err_cut) ? "stdout" : "both";
+        return snprintf(s->detail, sizeof(s->detail),
+            "child_exit=%s error=%s timed_out=%s output_incomplete=%s truncated=%s",
+            code, error ? error : "unknown", flag(timeout), flag(incomplete), cut);
+    }
     n = snprintf(s->detail, sizeof(s->detail),
         "child_exit=%s error=%s timed_out=%s output_incomplete=%s stdout_truncated=%s stderr_truncated=%s",
         code, error ? error : "unknown", flag(timeout), flag(incomplete), flag(out_cut), flag(err_cut));

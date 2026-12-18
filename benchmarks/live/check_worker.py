@@ -188,6 +188,34 @@ def check_long_arguments(mode):
         print(mode, 'batch', row['chat_error'], issue, 'dispatches', len(events), 'executed', total, 'steps', row['steps'])
 
 
+def check_stream_budget(binary, baseline=False):
+    """A smaller diagnostic must leave each captured observation addressable."""
+    command = ('run_process', dict(cwd='.', argv=['printf', '%s%02050d', 'x' * 145, '0']))
+    prefix = [batch(i, command, command) for i in range(100)]
+    # The same repeated command crosses the 64 KiB limit on both builds.
+    *packets, row = exercise(binary, prefix, 1, '--long')
+    stop = len(packets)
+    assert row['session_error'] == 1 and row['chat_error'] == 'none'
+    assert row['dispatches'] == stop and row['executed'] == row['truncated'] == 2 * stop
+    print(binary, 'truncated streams: resource stop after', stop, 'batches')
+    if baseline:
+        assert stop <= 90
+        return
+    assert 90 < stop < len(prefix)
+    lookup = batch(90, ('read_evidence', dict(source_revision=451, record=4)))
+    *packets, row = exercise(binary, prefix[:90] + [lookup, dict(role='assistant', content='done')], mode='--long')
+    original = json.loads(packets[1]['messages'][-2]['content'])['output']
+    assert json.loads(original)['stdout_truncated']
+    view = json.loads(packets[90]['messages'][-1]['content'])
+    events = json.loads(view['derived_summary'])['events']
+    assert [e['record'] for e in events] == [i * 5 + j for i in range(88) for j in (4, 5)]
+    assert all(e['detail'].endswith(' truncated=stdout') for e in events)
+    restored = json.loads(packets[91]['messages'][-1]['content'])['records'][-1]
+    assert restored['status'] == 'ok' and restored['output'] == original
+    assert row['truncated'] == 180 and row['executed'] == 181 and not row['tool_errors']
+    print(binary, 'truncated streams:', len(view['derived_summary'].encode()), 'bytes, restored record 4')
+
+
 def check_search_ranges(binary, baseline=False):
     """Follow only the ranges the tool suggested, deduplicating exact triples."""
     code = "const base = 13\nfunc scale(x) {\n  return base * x\n}\nprint(scale(3))\n"
@@ -924,7 +952,8 @@ if __name__ == '__main__':
         check_diagnostics(Path('build/mu-worker'))
         sys.exit(0)
     if sys.argv[1] == 'long':
-        for probe in (check_search_ranges, check_edit_preview, check_file_failures, check_lookup_effects):
+        for probe in (check_search_ranges, check_edit_preview, check_file_failures, check_lookup_effects,
+                      check_stream_budget):
             probe('build/mu-worker')
             if len(sys.argv) == 3:
                 probe(sys.argv[2], baseline=True)
