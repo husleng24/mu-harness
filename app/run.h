@@ -26,7 +26,8 @@ int mu_report_command(int argc, char **argv);
     "         [--diff] [--track PATH] [--check ACTUAL REFERENCE [--check-feedback]]\n" \
     "         [--memory keep|window|summary|adaptive|decision] [--memory-trigger-groups N] [--memory-keep-groups N]\n" \
     MU_RUN_STORE_OPTIONS \
-    "         [--reasoning-effort LEVEL] -- TASK\n"
+    "         [--reasoning-effort LEVEL] -- TASK\n" \
+    "  --check-feedback requires --allow-write and sends the match or first differing byte offset to the model.\n"
 
 /** Inspect a saved worktree batch. A selected transfer/removal requires
  * a fresh terminal confirmation. No model or task journal is opened.
@@ -51,6 +52,9 @@ int mu_tree_command(int argc, char **argv, const volatile sig_atomic_t *cancel);
  * --requests is required and limits main, summary and child dispatches together.
  * Default memory is decision with two raw groups and task-local read_evidence.
  * Use --memory keep for the full history without the lookup tool.
+ * --check compares two local files after the run. With --allow-write,
+ * --check-feedback also discloses per-write equality or the first difference
+ * offset against the pinned reference. Past observations may be retained.
  * Memory is volatile unless a store is explicitly selected; --recall is read-only.
  * --activity reports operation facts on stderr after the Host returns. A
  * reporting failure is visible even if the journal itself closed successfully.

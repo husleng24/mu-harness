@@ -4,6 +4,7 @@
 #include "shared/text.h"
 #include "tools/local_tools.h"
 #include <inttypes.h>
+#include <string.h>
 
 /* One rendering for the decision event and terminal activity. Only local
  * diagnostic identifiers and bounded positions belong here. The caller

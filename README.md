@@ -78,6 +78,8 @@ workspace=$(mktemp -d)
 
 Use `/plan GOAL` to investigate with read-only tools. Review the proposal, use `/plan accept` to select it, then `/plan start` to begin. Each write or command still needs approval. Use `/check ACTUAL REFERENCE` for an exact file comparison and `/checks` to see which results still apply.
 
+For a single `mu run`, add `--check ACTUAL REFERENCE` to verify the final bytes locally. With `--allow-write`, you can also opt into [`--check-feedback`](docs/task-usage.md#写入后的比较). After a successful write to ACTUAL the model learns whether the bytes match the pinned reference and where the first difference occurs. Repeated comparisons can reveal reference data. Keep this option off for sensitive files.
+
 Try the [offline walkthrough](docs/task-usage.md#离线走完一次任务) to plan a change, run two child tasks and resume after a restart. The [task guide](docs/task-usage.md) covers interactive processes, directory rules, Skills, a local stdio MCP server, child tasks and Git worktrees. Child tasks run serially by default when enabled. `--parallel 2` allows two at once under the same request limit. Worktrees share Git metadata and offer no sandbox.
 
 ### Continue a saved session
