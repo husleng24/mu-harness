@@ -9,7 +9,9 @@ permissions:
 jobs:
   compare:
     runs-on: ubuntu-24.04
-    timeout-minutes: 110
+    # On a slow 14B runner, 32 calls took 6,017 s. Allow 64 calls at
+    # that rate plus setup. Each trial still has four calls of 512 tokens.
+    timeout-minutes: ${{ matrix.model == '14B' && 210 || 110 }}
     strategy:
       fail-fast: false
       max-parallel: 4
