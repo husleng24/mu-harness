@@ -45,6 +45,8 @@ def observed(body):
         state = next(s for s in view["states"] if s["key"] == KEY)
         if " text=" in state["last"]:
             source = state["last"].split(" text=", 1)[1]
+        elif "excerpt" in state:
+            source = state["excerpt"]
     for event in raw:
         if event["status"] != "ok":
             continue
@@ -70,10 +72,10 @@ def scripted(view, source, current):
 
 def first_input(body, case, region, pressure, policy, check, view, source):
     require(bool(view) == (policy == "decision"), "Wrong projection")
-    expect = not pressure or policy == "keep"
-    require((source is not None) == expect, "Unexpected initial evidence availability")
-    if source:
-        require(source == case["before"][:320], "Historical evidence mismatch")
+    expected = case["before"][:320]
+    if pressure and policy == "decision":
+        expected = f"release=PENDING\nregion={region}\n"
+    require(source == expected, "Historical evidence mismatch")
     if view:
         event = next(e for e in view["events"] if e["tool"] == "edit_file")
         detail = event["detail"]
@@ -138,7 +140,7 @@ def trial(work, peer, region, pressure, policy, check, seed, predict):
         rows.append(dict(actions=names, **{k: v for k, v in row.items() if k != "text"}))
     if not predict:
         require(score["delivered"] and not score["denied"], "Scripted recovery failed")
-        require(len(rows) == 1 + int(region == "west") + int(pressure and policy == "decision"),
+        require(len(rows) == 1 + int(region == "west"),
                 "Unexpected scripted action count")
     snapshots = [s["exact"] for s in rows] + [score["exact"]]
     return dict(region=region, pressure=pressure, policy=policy, check=check, seed=seed,
@@ -150,8 +152,9 @@ def trial(work, peer, region, pressure, policy, check, seed, predict):
                 input=sum(s.get("input", 0) for s in rows), output=sum(s.get("output", 0) for s in rows))
 
 
-def block(peer, name, seed, pressure, predict, stream, reset=None):
-    order = list(product(REGIONS, POLICIES, CHECKS))
+def block(peer, name, seed, pressure, predict, stream, reset=None, focus=False):
+    arms = [("decision", "plain")] if focus else list(product(POLICIES, CHECKS))
+    order = [(r, policy, check) for r in REGIONS for policy, check in arms]
     random.Random(seed + 1000 * pressure).shuffle(order)
     starts = {}
     with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"], prefix="mu-feedback-") as tmp:
@@ -163,9 +166,9 @@ def block(peer, name, seed, pressure, predict, stream, reset=None):
             print(compact(dict(model=name, **row)), file=stream, flush=True)
             print(name, seed, pressure, region, policy, check, "delivered", row["delivered"], flush=True)
     require(len({v["file"] for v in starts.values()}) == 1, "The two current workspaces differ")
-    for policy, check in product(POLICIES, CHECKS):
+    for policy, check in arms:
         same = starts["west", policy, check]["frame"] == starts["east", policy, check]["frame"]
-        require(same == (pressure and policy == "decision" and check == "plain"), "Counterfactual mismatch")
+        require(not same, "Counterfactual values have been lost")
 
 
 def main(args):
@@ -178,8 +181,12 @@ def main(args):
             return infer(reader, body, seed, LIMIT)
 
     with args.out.open("x", encoding="utf-8") as stream:
-        for pressure in (False, True):
-            block(args.peer, name, args.seed, pressure, predict, stream, reader[0].reset if args.model else None)
+        if args.model:
+            for seed in SEEDS:
+                block(args.peer, name, seed, True, predict, stream, reader[0].reset, focus=True)
+        else:
+            for pressure in (False, True):
+                block(args.peer, name, args.seed, pressure, predict, stream)
 
 
 if __name__ == "__main__":

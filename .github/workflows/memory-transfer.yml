@@ -1,9 +1,9 @@
-name: Cross-model memory and feedback (hosted CPU, no keys)
+name: Named field evidence (hosted CPU, no keys)
 
 on:
   workflow_dispatch:
   push:
-    branches: [bench/p0-cpu-transfer]
+    branches: [bench/p0-field-lines]
     paths:
       - .github/workflows/memory-transfer.yml
       - benchmarks/decision/transfer.py
@@ -21,7 +21,7 @@ jobs:
       max-parallel: 4
       matrix:
         model: [14B, 4B]
-        seed: [31, 73, 127]
+        seed: [31]
     env:
       SEED: ${{ matrix.seed }}
       MODEL: ${{ matrix.model }}
@@ -45,7 +45,7 @@ jobs:
             --out "results/scripted-$MODEL-$SEED.jsonl"
       - name: Provision the pinned reader on the hosted runner
         run: bash benchmarks/decision/feedback/provision.sh "$MODEL"
-      - name: Run the same two counterfactuals under both memory policies
+      - name: Run the same two counterfactuals with named field evidence
         run: |
           "$RUNNER_TEMP/reader/bin/python" -B benchmarks/decision/transfer.py --peer build/feedback_peer \
             --seed "$SEED" --model "$RUNNER_TEMP/reader.gguf" --out "results/trials-$MODEL-$SEED.jsonl"

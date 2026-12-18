@@ -13,12 +13,16 @@ from agent import reply, unique
 from feedback import BUDGET, REF, SEEDS, digest, require
 from paired import compact
 from runner import LIMIT as BODY_CAP, billable_usage, post
-from transfer import CHECKS, LIMIT, POLICIES, REGIONS, TASK, block, observed, scripted
+from transfer import LIMIT, REGIONS, TASK, block, observed, scripted
 from workspace import evidence
 
-MAX_REQUESTS = 96
+# The first complete study already charged 77 requests. The pinned usage log
+# is checked again before dispatching a separate four-continuation study.
+PREVIOUS = 77
+PREVIOUS_SHA = "3716c9c33867ca0e6b22e1d72fc1a5f97a0e55740703f8d988bc424f5aaf2cf0"
+MAX_REQUESTS = 16
 MODEL = "deepseek-flash"
-REF_NAME = "refs/heads/bench/p0-flash-transfer-01"
+REF_NAME = "refs/heads/bench/p0-flash-fields-01"
 TOOLS = {"read_evidence", "read_file", "write_file", "edit_file"}
 
 
@@ -112,10 +116,14 @@ def fake(packet):
 
 
 def main(args):
-    require(len(REGIONS) * len(CHECKS) * len(POLICIES) * len(SEEDS) * BUDGET <= MAX_REQUESTS,
+    seeds = SEEDS[:2]
+    require(len(REGIONS) * len(seeds) * BUDGET <= MAX_REQUESTS and PREVIOUS + MAX_REQUESTS <= 96,
             "Expanded design exceeds authorization")
     key = os.environ.pop("BENCH_MODEL_API_KEY", "").strip()
     if args.live:
+        prior = Path("prior/usage-flash.jsonl").read_bytes()
+        require(digest(prior) == PREVIOUS_SHA and len(prior.splitlines()) == 2 * PREVIOUS,
+                "Unverified prior usage")
         require(key and os.environ.get("GITHUB_REF") == REF_NAME and
                 os.environ.get("GITHUB_EVENT_NAME") == "push" and os.environ.get("GITHUB_RUN_ATTEMPT") == "1" and
                 os.environ.get("GITHUB_REPOSITORY") == "husleng24/mu-harness" and
@@ -131,13 +139,13 @@ def main(args):
     suffix = "flash" if args.live else "fixture"
     with (args.out / f"usage-{suffix}.jsonl").open("x") as log, (args.out / f"trials-{suffix}.jsonl").open("x") as rows:
         meter = Meter(send, log)
-        for seed in SEEDS:
-            block(args.peer, MODEL if args.live else "native-fixture", seed, True, meter, rows)
+        for seed in seeds:
+            block(args.peer, MODEL if args.live else "native-fixture", seed, True, meter, rows, focus=True)
         if not args.live:
-            require(meter.used == 48, "Expected scripted completion with and without retrieval")
+            require(meter.used == 6, "Unexpected scripted actions")
     if not args.live:
         trials = [json.loads(line) for line in (args.out / "trials-fixture.jsonl").read_text().splitlines()]
-        require(len(trials) == 24 and all(t["delivered"] for t in trials), "Native fixture did not deliver")
+        require(len(trials) == 4 and all(t["delivered"] for t in trials), "Native fixture did not deliver")
     print(f"{suffix} requests={meter.used}/{MAX_REQUESTS}, output_cap={LIMIT}")
 
 

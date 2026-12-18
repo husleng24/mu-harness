@@ -1,31 +1,49 @@
-name: Native Responses memory preflight (no keys)
-
+name: Named field evidence preflight and bounded supplement
 on:
-  workflow_dispatch:
   push:
-    branches: [bench/p0-flash-preflight]
+    branches: [bench/p0-field-lines, bench/p0-flash-fields-01]
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build the same fixture-only peer and exercise native responses without credentials
+      - name: Exercise the two paired corrections with a synthetic provider, without credentials
         run: |
           mkdir results
           bash benchmarks/decision/feedback/build.sh .
           git rev-parse HEAD > results/revision.txt
           python3 -I -B benchmarks/decision/flash_transfer.py --peer build/feedback_peer --out results
+      - name: Retrieve the first study's usage record
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          run-id: 50257811570
+          name: flash-transfer-1
+          github-token: ${{ github.token }}
+          path: prior
+      - name: Check prior usage before the supplemental comparison
+        run: |
+          echo '3716c9c33867ca0e6b22e1d72fc1a5f97a0e55740703f8d988bc424f5aaf2cf0  prior/usage-flash.jsonl' | sha256sum -c -
+          jq -es 'map(select(.attempt))|map(.attempt)==[range(1;78)]' prior/usage-flash.jsonl
+      - name: One supplement with at most 16 additional requests, 77 already used
+        if: >-
+          github.event.created && github.run_attempt == 1 &&
+          github.repository == 'husleng24/mu-harness' && github.actor == 'husleng24' &&
+          github.ref == 'refs/heads/bench/p0-flash-fields-01'
+        env:
+          BENCH_MODEL_API_KEY: ${{ secrets.BENCH_MODEL_API_KEY }}
+        run: python3 -I -B benchmarks/decision/flash_transfer.py --peer build/feedback_peer --out results --live
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: flash-transfer-${{ github.run_attempt }}
+          name: named-fields-${{ github.run_attempt }}
           path: results/
           retention-days: 14
           if-no-files-found: error
