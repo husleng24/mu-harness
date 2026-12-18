@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import Mock
 
 import long_trials
+import report
 import runner
 
 
@@ -76,6 +77,26 @@ class LongTrial(unittest.TestCase):
         self.assertEqual(actual, dict(self.packet, model='deepseek-flash'))
         self.assertIsNone(self.meter.request(self.packet))
         self.assertEqual((self.meter.stop, self.send.call_count), ('budget', 256))
+
+    def test_projected_history_is_not_lost_or_double_counted(self):
+        for client, boundaries in [('mu-long', range(3, 18)), ('mu-checkpoint', (9, 16))]:
+            events = []
+            native = 0
+            for turn in range(18):
+                if turn in boundaries:
+                    native = 0
+                events.append(dict(model='deepseek-flash', finish='tool_calls', projected=turn in boundaries,
+                                   observations=native, tools=['read_file'] * 2, repeated=0, elapsed_ms=0, request_bytes=1))
+                native += 2
+            row = dict(client=client, events=events, observations=36)
+            self.assertEqual(report.accepted_calls(row, False), 36)
+            events[2]['observations'] -= 1
+            with self.assertRaises(ValueError):
+                report.accepted_calls(row, False)
+            events[2]['observations'] += 1
+            events[boundaries[-1]]['projected'] = False
+            with self.assertRaises(ValueError):
+                report.accepted_calls(row, False)
 
     def test_peak_threshold_and_missing_usage(self):
         self.send.return_value = self.response(0, 100000, 0)

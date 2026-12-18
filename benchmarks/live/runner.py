@@ -75,6 +75,7 @@ READ_ERRORS = ('read_open', 'read_directory', 'read_offset', 'read_nul', 'read_u
 PRE_FORK_ERRORS = ('cwd_unavailable', 'process_setup')
 TOOL_RESULTS = {
     'read_file': ('ok', 'error', *READ_ERRORS),
+    'read_evidence': ('ok', 'error'),
     'write_file': ('ok', 'error', 'replaced', 'replaced_error', 'uncertain'),
     'edit_file': ('ok', 'error', 'replaced', 'replaced_error', 'uncertain'),
     'run_process': ('ok', 'error', 'exit_nonzero', *PRE_FORK_ERRORS),
@@ -106,6 +107,10 @@ def request_limit(client):
     if client in LONG:
         return 256
     return 40 if client == 'mu-40' else 20
+
+
+def step_limit(client):
+    return 768 if client in LONG else 64
 
 
 def output_limit(client):
@@ -808,7 +813,7 @@ def run_trial(task, sample, client, send, *, initial=None, ledger=None):
     # terminal diagnostics. Preserve that interruption for the inventory.
     if client.startswith('mu') and client != 'mu-original' and (not meter.stop or 'outcomes' in metadata):
         outcomes = metadata.get('outcomes')
-        if (not isinstance(outcomes, list) or len(outcomes) > (768 if long_task else 64)
+        if (not isinstance(outcomes, list) or len(outcomes) > step_limit(client)
                 or len(outcomes) != row.get('observations')
                 or any(not isinstance(t, str) or t not in OUTCOMES for t in outcomes)):
             row['error'] = row['error'] or 'InvalidWorkerOutcomes'

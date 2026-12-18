@@ -148,6 +148,10 @@ def batch(turn, *calls):
 
 def check_long_arguments(mode):
     """Match the observed batch counts, never reconstruct private arguments."""
+    from report import activity_metrics, validate_candidate
+    from runner import LONG, mu_stop
+
+    client = 'mu-checkpoint' if mode == '--checkpoint' else 'mu-long'
     write = ('write_file', dict(path='note', content='ok', overwrite=False))
     read = ('read_file', dict(path='note', offset=0, length=2))
     prefix = [batch(0, write, read)] + [batch(i, read, read, read) for i in range(1, 74)]
@@ -159,14 +163,21 @@ def check_long_arguments(mode):
             last['tool_calls'][2]['function']['arguments'] = r'{"path":"private-fixture\q"}'
         else:
             replies.append(dict(role='assistant', content='done'))
+        start = time.monotonic()
         *packets, row = exercise('build/mu-worker', replies, int(broken), mode)
-        events = replay('mu-long', packets, replies)
+        seconds = time.monotonic() - start
+        events = replay(client, packets, replies)
         assert len(events) == row['dispatches'] == (75 if broken else 76)
         total = 221 if broken else 224
         assert row['proposed'] == row['authorized'] == row['executed'] == row['observations'] == total
         assert row['steps'] == total + len(events) and row['outcomes'] == ['replaced'] + ['ok'] * (total - 1)
         assert row['chat_error'] == ('arguments' if broken else 'none')
         assert 'private-fixture' not in json.dumps([row, events])
+        if mode == LONG[client]:
+            row.update(client=client, events=events, stop=mu_stop(row), error=None, seconds=seconds,
+                       agent_ms=round(seconds * 1000))
+            validate_candidate(row)
+            assert activity_metrics(row)['replacements'] == 1
         if broken:
             assert events[-1]['argument_issue'] == 'escape' and events[-1]['argument_index'] == 2
         else:

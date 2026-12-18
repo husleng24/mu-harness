@@ -9,11 +9,11 @@ from decimal import Decimal
 from pathlib import Path
 from statistics import median
 
-from runner import (AGENTS, CHAT_ERRORS, CHAT_MAX_ACTIONS, DIAGNOSTICS, FROZEN, MEASURED_STUDIES, OUTCOMES, READ_ERRORS,
+from runner import (AGENTS, CHAT_ERRORS, CHAT_MAX_ACTIONS, DIAGNOSTICS, FROZEN, LONG, MEASURED_STUDIES, OUTCOMES, READ_ERRORS,
                     READ_SHAPES, REFERENCE_ARMS, WRITE_CLIENTS, WRITE_SHAPES,
                     PRE_FORK_ERRORS, STUDIES, TOOL_RESULTS, tasks_for,
                     TOOL_COUNTS, billable_usage, finished, frozen_inventory, host_capacity, metered, mu_stop, output_limit, request_limit,
-                    reference_length, schedule, terminal_reply_matches, worker_tools)
+                    reference_length, schedule, step_limit, terminal_reply_matches, worker_tools)
 
 
 def amount(event):
@@ -195,7 +195,7 @@ def validate_worker(row):
     if (not row['executed'] <= row['authorized'] <= row['validated'] <= row['proposed']
             or row['invalid'] > row['tool_errors'] or row['tool_errors'] + row['denied'] > row['observations']
             or row['denied'] > row['validated'] - row['authorized'] or row['observations'] > row['proposed']
-            or not row['dispatches'] + row['observations'] <= row['steps'] <= 64
+            or not row['dispatches'] + row['observations'] <= row['steps'] <= step_limit(row.get('client'))
             or row['cleanup_failed'] > 1 or row['observation_missing'] > 1):
         raise ValueError('contradictory worker stages')
     published = row['observations'] - row['denied'] - row['invalid']
@@ -226,7 +226,7 @@ def validate_keep(row):
 
 
 def validate_candidate(row):
-    """Check a Keep trial against both actual worker stages and the HTTP trace."""
+    """Check a worker with no auxiliary dispatches against the HTTP trace."""
     validate_worker(row)
     validate_keep(row)
     events = row['events']
@@ -249,7 +249,7 @@ def validate_candidate(row):
                                                    code in ('input', 'request', 'request_capacity'))
     if ((code != 'none') != (row['stop'] == 'model')
             or row['dispatches'] != len(events) + int(before_send)
-            or row['finish'] == 4 and row['steps'] != 64):
+            or row['finish'] == 4 and row['steps'] != step_limit(row['client'])):
         raise ValueError('inconsistent stop reason or missing HTTP attempt')
     terminal_reply = row['finish'] in (0, 1, 3) and not before_send
     proposals = accepted_calls(row, terminal_reply)
@@ -259,21 +259,28 @@ def validate_candidate(row):
 
 
 def accepted_calls(row, terminal_reply):
-    """Count Keep batches from the HTTP trace, independently of the worker."""
+    """Count accepted batches, distinguishing history rebuilds from lost observations."""
     events = row['events']
-    proposals = 0
+    proposals = native = 0
     for i, event in enumerate(events):
+        if row['client'] in LONG:
+            # After rebuilding, the retained groups are in a user message.
+            # Only later batches appear as native tool messages.
+            rebuild = i >= 3 if row['client'] == 'mu-long' else i >= 9 and (i - 9) % 7 == 0
+            if event.get('projected') is not rebuild:
+                raise ValueError('unexpected history boundary')
+            if rebuild:
+                native = 0
         calls = event.get('tools')
         if (event.get('model') != 'deepseek-flash' or not isinstance(calls, list)
                 or any(not isinstance(name, str) for name in calls)
                 or any(type(event.get(k)) is not int or event[k] < 0
                        for k in ('repeated', 'observations', 'elapsed_ms', 'request_bytes'))
-                or event['repeated'] > len(calls) or event['observations'] != proposals
+                or event['repeated'] > len(calls) or event['observations'] != native
                 or event['observations'] > row['observations']
                 or not event['request_bytes']):
             raise ValueError('missing or inconsistent HTTP diagnostics or unexpected pricing model')
-        # Every subsequent request echoes the entire preceding batch. A
-        # terminal response can contain calls rejected as a unit by Chat.
+        # A terminal response can contain calls rejected as a unit by Chat.
         if terminal_reply and i == len(events) - 1:
             if not terminal_reply_matches(row['finish'], event):
                 raise ValueError('inconsistent terminal Chat reply')
@@ -284,6 +291,7 @@ def accepted_calls(row, terminal_reply):
         if event.get('finish') != 'tool_calls' or not 1 <= len(calls) <= CHAT_MAX_ACTIONS:
             raise ValueError('missing or oversized accepted batch')
         proposals += len(calls)
+        native += len(calls)
     return proposals
 
 
@@ -363,6 +371,8 @@ def activity_metrics(row):
     track_reads = row.get('study') in ('reading', 'parity')
     writes, read_calls = [], []
     for turn, event in enumerate(row['events'], 1):
+        if row['client'] in LONG and event['projected'] and 'read_evidence' not in declared:
+            declared.append('read_evidence')
         groups = event.get('call_groups')
         if not isinstance(groups, list) or len(groups) != len(event['tools']):
             raise ValueError('missing or inconsistent call groups')

@@ -82,7 +82,7 @@ def completed(row):
     if row['stop'] == 'cost_budget':
         return runner.peak_cny(events) >= 10
     return (row.get('dispatch_limit') == 256 and row.get('dispatches') == len(events)
-            and 0 < row.get('steps', 0) <= 768 and runner.finished(row)
+            and 0 < row.get('steps', 0) <= runner.step_limit(client) and runner.finished(row)
             and row.get('chat_error') in ('none', 'length', 'output_capacity', 'action_limit'))
 
 
