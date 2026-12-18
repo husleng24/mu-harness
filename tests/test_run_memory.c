@@ -92,7 +92,7 @@ static int decision_prepare(struct mu_provider *f, const mu_model_input_t *input
             value += sizeof(prefix)-1;
             CHECK(strlen(value) == 256 && strspn(value, "0") == 255 && (value[255] == '7' || value[255] == '9'));
         }
-        CHECK(yyjson_equals_str(yyjson_obj_get(second, "last"), "bytes=2 more=yes text=11"));
+        CHECK(yyjson_equals_str(yyjson_obj_get(second, "last"), "bytes=2 more=yes next_offset=4 text=11"));
         CHECK(yyjson_get_uint(yyjson_obj_get(second, "record")) == (uint64_t)(3 * (first_lookup - 1)));
         mu_json_close(&view);
         name = "read_evidence";

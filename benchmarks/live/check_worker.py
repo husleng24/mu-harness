@@ -264,6 +264,31 @@ def check_edit_failures(binary, baseline=False):
         print(binary, mode, 'distinct edit failures', len({e['detail'] for e in events[1:]}))
 
 
+def check_continuation(mode):
+    """Resume a split UTF-8 read using only the position retained outside the raw window."""
+    text = 'x' * 4095 + '中end'
+    write = ('write_file', dict(path='sample', content=text, overwrite=False))
+    read = ('read_file', dict(path='sample', offset=0, length=4096))
+    listing = ('find_paths', dict(directory='.', pattern='sample'))
+    prefix = [batch(0, write, read)] + [batch(i, listing) for i in range(1, LONG_MODES[mode][0] + 1)]
+    done = dict(role='assistant', content='done')
+    *packets, row = exercise('build/mu-worker', [*prefix, done], mode=mode)
+    first = json.loads(json.loads(packets[1]['messages'][-1]['content'])['output'])
+    projection = json.loads(packets[-1]['messages'][-1]['content'])
+    state, = json.loads(projection['derived_summary'])['states']
+    assert state['key'] == 'read_file sample @0+4096' and not row['tool_errors']
+    assert not any(r.get('record') == state['record'] for r in projection['records'])
+    offset = int(state['last'].split(' next_offset=')[1].split()[0])
+    assert offset == first['bytes'] == first['next_offset'] == 4095
+    resume = batch(len(prefix), ('read_file', dict(path='sample', offset=offset, length=4096)))
+    *again, row = exercise('build/mu-worker', [*prefix, resume, done], mode=mode)
+    assert packets == again[:-1] and not row['tool_errors']
+    result = json.loads(again[-1]['messages'][-1]['content'])
+    last = json.loads((result['records'][-1] if 'records' in result else result)['output'])
+    assert not last['more'] and 'next_offset' not in last and first['content'] + last['content'] == text
+    print(mode, 'resume at byte', offset, 'reconstructed', len(text.encode()), 'bytes')
+
+
 def check_edit_preview(binary, baseline=False):
     before = 'x' * 3000 + 'OLD' + 'z' * 2997
     replies = [batch(0, ('write_file', dict(path='sample', content=before, overwrite=False))),
@@ -877,6 +902,8 @@ if __name__ == '__main__':
             probe('build/mu-worker')
             if len(sys.argv) == 3:
                 probe(sys.argv[2], baseline=True)
+        for mode in ('--long', '--checkpoint'):
+            check_continuation(mode)
         for mode in LONG_MODES:
             check_long_arguments(mode)
         check_long_prefix()

@@ -91,6 +91,8 @@ static mu_result_t range(mu_local_decision_t *s, const mu_action_t *a, yyjson_va
     const char *path = mu_json_string(yyjson_obj_get(root, "path"));
     const char *content = mu_json_string(yyjson_obj_get(root, "content"));
     yyjson_val *more = yyjson_obj_get(root, "more"), *size = yyjson_obj_get(root, "bytes");
+    yyjson_val *next = yyjson_obj_get(root, "next_offset");
+    char header[64];
     size_t count;
     int include;
     int n;
@@ -104,18 +106,30 @@ static mu_result_t range(mu_local_decision_t *s, const mu_action_t *a, yyjson_va
     if (!mu_json_object(request) || !yyjson_equals_str(yyjson_obj_get(request, "path"), path) ||
         !yyjson_equals(offset, yyjson_obj_get(request, "offset")) ||
         !yyjson_is_uint(length) || yyjson_get_uint(length) < yyjson_get_uint(size)) goto done;
+    /* A UTF-8 range may end before its requested length. Keep the
+     * observed continuation in both renderings without trusting a gap. */
+    if (yyjson_is_true(more)) {
+        uint64_t start = yyjson_get_uint(offset);
+        if (!count || !yyjson_is_uint(next) || start > UINT64_MAX - count ||
+            yyjson_get_uint(next) != start + count) goto done;
+        n = snprintf(header, sizeof(header), "bytes=%zu more=yes next_offset=%" PRIu64, count, yyjson_get_uint(next));
+    } else {
+        if (next) goto done;
+        n = snprintf(header, sizeof(header), "bytes=%zu more=no", count);
+    }
     rc = MU_STORAGE_TOO_SMALL;
+    if (n < 0 || (size_t)n >= sizeof(header)) goto done;
     n = snprintf(s->key, sizeof(s->key), "read_file %s @%" PRIu64 "+%" PRIu64,
         path, yyjson_get_uint(offset), yyjson_get_uint(length));
     if (n < 0 || (size_t)n >= sizeof(s->key)) goto done;
     /* The compact value must stand on its own. Offer a longer rendering only
      * for whole ranges, leaving 64 bytes for the observed size and flags. */
     include = count <= sizeof(s->detail) - 64;
-    n = snprintf(s->detail, sizeof(s->detail), "bytes=%zu more=%s %s%s", count, flag(more),
+    n = snprintf(s->detail, sizeof(s->detail), "%s %s%s", header,
         include ? "text=" : "see record", include ? content : "");
     if (n < 0 || (size_t)n >= sizeof(s->detail)) goto done;
     if (!include) {
-        n = snprintf(s->range, sizeof(s->range), "bytes=%zu more=%s text=%s", count, flag(more), content);
+        n = snprintf(s->range, sizeof(s->range), "%s text=%s", header, content);
         if (n < 0 || (size_t)n >= sizeof(s->range)) goto done;
         f->full_value = bytes(s->range);
         f->excerpt = excerpt(s, content, count, yyjson_get_uint(offset), yyjson_is_true(more));

@@ -218,15 +218,17 @@ static void check_excerpt(const char *task, size_t offset, int more, const char 
         "other ignored\\n"
         "limit = 1\\n"
         "MAX_SIZE last";
-    char arguments[128], output[1024];
+    const size_t count = strlen("MAX_SIZE first\n") + 201 + strlen(source);
+    char arguments[128], output[1024], next[48] = "", marker[80];
     mu_local_decision_t local;
     mu_action_t action;
     mu_record_t record = {.kind = MU_RECORD_OBSERVATION};
     mu_fact_t fact = {0};
     CHECK(snprintf(arguments, sizeof(arguments), "{\"path\":\"a\",\"offset\":%zu,\"length\":4096}", offset) > 0);
+    if (more) CHECK(snprintf(next, sizeof(next), ",\"next_offset\":%zu", offset + count) > 0);
     CHECK(snprintf(output, sizeof(output),
-        "{\"path\":\"a\",\"offset\":%zu,\"bytes\":%zu,\"more\":%s,\"content\":\"MAX_SIZE first\\n%0200d\\n%s\"}",
-        offset, strlen("MAX_SIZE first\n") + 201 + strlen(source), more ? "true" : "false", 0, encoded) > 0);
+        "{\"path\":\"a\",\"offset\":%zu,\"bytes\":%zu,\"more\":%s%s,\"content\":\"MAX_SIZE first\\n%0200d\\n%s\"}",
+        offset, count, more ? "true" : "false", next, 0, encoded) > 0);
     action = (mu_action_t){1, bytes("read_file"), bytes(arguments)};
     record.data.observation.status = MU_ACTION_OK;
     record.data.observation.output = bytes(output);
@@ -234,6 +236,12 @@ static void check_excerpt(const char *task, size_t offset, int more, const char 
     CHECK(local.memory.describe(&local, &action, &record, &fact) == MU_OK);
     CHECK(fact.kind == MU_FACT_RESULT && fact.full_value.size && !fact.version.size);
     CHECK(expected ? same(fact.excerpt, expected) : !fact.excerpt.size);
+    if (more) {
+        CHECK(snprintf(marker, sizeof(marker), "bytes=%zu more=yes next_offset=%zu see record", count, offset + count) > 0);
+        CHECK(same(fact.value, marker));
+        CHECK(snprintf(marker, sizeof(marker), "bytes=%zu more=yes next_offset=%zu text=", count, offset + count) > 0);
+        CHECK(fact.full_value.size == strlen(marker) + count && !memcmp(fact.full_value.data, marker, strlen(marker)));
+    }
 }
 
 static void check_report(const char *out, const char *err, int truncated, mu_action_status_t status,
@@ -315,6 +323,15 @@ int main(void)
     const char *complete = "child_exit=0 error=none timed_out=no output_incomplete=no stdout_truncated=no stderr_truncated=no";
     const char *failure = "child_exit=7 error=process_exit timed_out=no output_incomplete=no stdout_truncated=no stderr_truncated=no";
     const char *edit = "{\"path\":\"src/\\u03bc\",\"old_text\":\"private\",\"new_text\":\"replacement\"}";
+    const char *read = "{\"path\":\"src\",\"offset\":2,\"length\":4}";
+    check_event("read_file", read, MU_ACTION_OK,
+        "{\"path\":\"src\",\"offset\":2,\"bytes\":3,\"more\":true,\"next_offset\":6,\"content\":\"中\"}",
+        NULL, NULL);
+    check_event("read_file", read, MU_ACTION_OK,
+        "{\"path\":\"src\",\"offset\":2,\"bytes\":3,\"more\":true,\"content\":\"中\"}", NULL, NULL);
+    check_event("read_file", read, MU_ACTION_OK,
+        "{\"path\":\"src\",\"offset\":2,\"bytes\":3,\"more\":false,\"next_offset\":5,\"content\":\"中\"}",
+        NULL, NULL);
     check_event("edit_file", edit, MU_ACTION_ERROR,
         "{\"error\":\"no_match\",\"cleanup_error\":\"none\",\"applied\":false,"
         "\"durability_confirmed\":false,\"cleanup_pending\":false,\"change\":null}", "src/μ",
