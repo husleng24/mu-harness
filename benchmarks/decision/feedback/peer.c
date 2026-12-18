@@ -30,7 +30,7 @@ int main(int argc, char **argv)
 {
     volatile sig_atomic_t cancel = 0;
     const char *tmp = getenv("RUNNER_TEMP");
-    char *args[18] = {"--model", "local", "--workspace", NULL, "--allow-read", "--allow-write",
+    char *args[20] = {"--model", "local", "--workspace", NULL, "--allow-read", "--allow-write",
                       "--requests", NULL, "--steps", "32", "--check", "service.ini", "reference.bin"};
     int n = 13;
     CHECK((argc == 5 || argc == 6) && tmp && *tmp && getenv("GITHUB_ACTIONS"));
@@ -39,7 +39,12 @@ int main(int argc, char **argv)
     args[3] = argv[1]; args[7] = argv[3];
     if (!strcmp(argv[2], "feedback")) args[n++] = "--check-feedback";
     else CHECK(!strcmp(argv[2], "plain"));
-    if (argc == 6) {
+    if (argc == 6 && !strcmp(argv[5], "raw")) {
+        /* Ten groups span the six setup and four free calls. Keep the
+         * production DM policy text and tools while retaining all records. */
+        args[n++] = "--memory"; args[n++] = "decision";
+        args[n++] = "--memory-keep-groups"; args[n++] = "10";
+    } else if (argc == 6) {
         CHECK(!strcmp(argv[5], "keep") || !strcmp(argv[5], "decision"));
         args[n++] = "--memory"; args[n++] = argv[5];
     }

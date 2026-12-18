@@ -43,7 +43,7 @@ def observed(body):
     source = None
     if view:
         state = next(s for s in view["states"] if s["key"] == KEY)
-        if " text=" in state["last"]:
+        if " text=" in state["last"] and "release=PENDING\nregion=" in state["last"]:
             source = state["last"].split(" text=", 1)[1]
     for event in raw:
         if event["status"] != "ok":

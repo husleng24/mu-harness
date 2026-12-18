@@ -1,0 +1,54 @@
+name: History size and lookup schema contrast (hosted CPU, no keys)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [bench/p0-lookup-contrast-01]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        model: [14B, 4B]
+        seed: [31, 73, 127]
+    env:
+      SEED: ${{ matrix.seed }}
+      MODEL: ${{ matrix.model }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require the original in both histories with or without an advertised lookup
+        run: |
+          mkdir results
+          bash benchmarks/decision/feedback/build.sh .
+          {
+            git rev-parse HEAD
+            sha256sum build/feedback_peer
+            python3 --version
+            lscpu
+            free -m
+            df -h /
+          } > "results/runner-$MODEL-$SEED.txt"
+          python3 -B benchmarks/decision/lookup.py --peer build/feedback_peer --seed "$SEED" \
+            --out "results/scripted-$MODEL-$SEED.jsonl"
+      - name: Provision the pinned reader on the hosted runner
+        run: bash benchmarks/decision/feedback/provision.sh "$MODEL"
+      - name: Compare history projection and lookup schema with the backend unchanged
+        run: |
+          "$RUNNER_TEMP/reader/bin/python" -B benchmarks/decision/lookup.py --peer build/feedback_peer \
+            --seed "$SEED" --model "$RUNNER_TEMP/reader.gguf" --out "results/trials-$MODEL-$SEED.jsonl"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: lookup-${{ matrix.model }}-${{ matrix.seed }}-${{ github.run_attempt }}
+          path: results/
+          retention-days: 14
+          if-no-files-found: error
