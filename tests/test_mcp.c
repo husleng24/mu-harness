@@ -114,7 +114,7 @@ int main(int argc, char **argv)
     server = argv[2];
     schemas();
     CHECK(getcwd(previous,sizeof(previous)) && mkdtemp(workspace) && !chdir(workspace) && !stat(".",&st));
-    id = (mu_workspace_id_t){st.st_dev,st.st_ino};
+    id = (mu_workspace_id_t){(uintmax_t)st.st_dev,st.st_ino};
     CHECK(!mu_mcp_open(workspace,&id,"{\"name\":\"bad\",\"argv\":[\"sh\"],\"cwd\":\"..\"}",100,&error));
     CHECK(access("trace",F_OK));
     s = launch("ok",NULL);

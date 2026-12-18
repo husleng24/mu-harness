@@ -160,7 +160,7 @@ static void boundaries(const char *root)
     char *large;
     void *owner;
     CHECK(!stat(".", &st));
-    id = (mu_workspace_id_t){st.st_dev, st.st_ino};
+    id = (mu_workspace_id_t){(uintmax_t)st.st_dev, st.st_ino};
     s.expected = &id;
     t = mu_local_select(&s, (mu_local_scope_t){.write=1, .exec=1});
     CHECK(t.guard && !t.open(t.configuration, &owner));

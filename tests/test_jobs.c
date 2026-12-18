@@ -127,7 +127,7 @@ int main(void)
     mu_job_status_t s;
     char stale[MU_JOB_HANDLE];
     CHECK(mkdtemp(root) && !stat(root, &st));
-    identity = (mu_workspace_id_t){st.st_dev, st.st_ino};
+    identity = (mu_workspace_id_t){(uintmax_t)st.st_dev, st.st_ino};
     jobs = mu_jobs_open(root, &identity, 4000);
     CHECK(jobs);
     CHECK(mu_jobs_start(jobs, bytes(sleep), &(mu_cancel_t){stopped, NULL}, job) && !job[0]);

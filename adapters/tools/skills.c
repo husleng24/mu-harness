@@ -177,7 +177,7 @@ static const char *scan(mu_skills_t *s, source_t *source, const mu_cancel_t *can
     if (fstat(fd, &st) || !(dir = fdopendir(fd))) {
         (void)close(fd); return "Cannot list selected skill directory";
     }
-    if (!*source->prefix) source->identity = (mu_workspace_id_t){st.st_dev, st.st_ino};
+    if (!*source->prefix) source->identity = (mu_workspace_id_t){(uintmax_t)st.st_dev, st.st_ino};
     for (;;) {
         struct dirent *entry;
         char data[SKILL_BYTES + 1], desc[DESCRIPTION + 1], *body;
