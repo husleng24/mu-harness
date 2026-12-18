@@ -15,6 +15,23 @@ import report
 import runner
 
 
+class Argv(unittest.TestCase):
+    def test_only_the_exact_fixture_can_run(self):
+        from argv_probe import exact
+        values = ('a"b\\c\nd', 'two,items')
+        args = dict(cwd='.', argv=['printf', '<%s>', *values])
+
+        def call(name, params):
+            return dict(type='function', function=dict(name=name, arguments=json.dumps(params)))
+
+        expected = call('run_process', args)
+        self.assertTrue(exact([expected], values))
+        for calls in ([], [expected, expected], [call('other', args)], [call('run_process', dict(args, cwd='..'))],
+                      [call('run_process', dict(args, extra=1))],
+                      [call('run_process', dict(args, argv=['printf', '<%s>', r'a"b\c\nd', values[1]]))]):
+            self.assertFalse(exact(calls, values))
+
+
 class Delivery(unittest.TestCase):
     def test_audit_binds_every_pair_to_one_build_and_initial_request(self):
         with gzip.open(Path(__file__).parent / 'evidence/50333142293.jsonl.gz', 'rt') as log:

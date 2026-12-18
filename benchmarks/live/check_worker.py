@@ -24,11 +24,12 @@ def serialize(messages):
 
 
 @contextmanager
-def worker_container(binary, mode=None):
-    model = 'deepseek-ai/DeepSeek-V4.1-Flash' if mode in LONG_MODES else 'fixture'
+def worker_container(binary, mode=None, *, task='probe', model=None):
+    if model is None:
+        model = 'deepseek-ai/DeepSeek-V4.1-Flash' if mode in LONG_MODES else 'fixture'
     ident = subprocess.check_output(['docker', 'create', '--network', 'none', '-i', '-w', '/tmp',
                                      'ubuntu:24.04', '/tmp/worker', '--isolated-harbor', model,
-                                     *([mode] if mode else []), 'probe'], text=True).strip()
+                                     *([mode] if mode else []), task], text=True).strip()
     try:
         subprocess.run(['docker', 'cp', str(binary), ident + ':/tmp/worker'], check=True)
         yield ident
