@@ -187,7 +187,7 @@ python3 -B benchmarks/decision/long_tasks.py build-decision/decision_peer --mode
 
 ### DeepSeek Flash 试跑
 
-[无密钥分支](../../.github/workflows/deep-swe.yml)仅做预检。[首次预检](https://github.com/husleng24/mu-harness/actions/runs/50230943383)在 HTTPX 对照通过后、第一次模型派发前失败。Harbor 0.24.0 在智能体运行阶段才应用任务的网络约束。安装阶段检查容器隔离与挂载，进入运行阶段再检查断网策略，确认后才打开模型通道并启动工作进程。[三题复核](https://github.com/husleng24/mu-harness/actions/runs/50231717769)通过。每题包含空操作、参考解及两次模拟响应，模拟响应要求中间实际执行 `pwd`，最后独立判题为 0。
+[无密钥分支](https://github.com/husleng24/mu-harness/blob/2d948c1/.github/workflows/deep-swe.yml)仅做预检。[首次预检](https://github.com/husleng24/mu-harness/actions/runs/50230943383)在 HTTPX 对照通过后、第一次模型派发前失败。Harbor 0.24.0 在智能体运行阶段才应用任务的网络约束。安装阶段检查容器隔离与挂载，进入运行阶段再检查断网策略，确认后才打开模型通道并启动工作进程。[三题复核](https://github.com/husleng24/mu-harness/actions/runs/50231717769)通过。每题包含空操作、参考解及两次模拟响应，模拟响应要求中间实际执行 `pwd`，最后独立判题为 0。
 
 [一次性分支](https://github.com/husleng24/mu-harness/blob/dd9956aeded7417c4054588e2c248612bac5cc4b/.github/workflows/deep-swe.yml)只接受指定仓库、操作者、分支首次创建的第一次运行。按 HTTPX、Tengo、Eicrud 串行，每题最多一次。每台运行器重新校验任务摘要、测试总数和三个对照。只有正式步骤中的父进程接收密钥，Harbor 子进程与任务容器不继承。产物只记录白名单计数、类别和试次内组号。无对话、原生推理、工具参数或密钥。试验没有向榜单提交成绩。
 

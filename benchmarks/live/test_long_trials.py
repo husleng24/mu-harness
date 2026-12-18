@@ -1,12 +1,13 @@
 """Exercise the long-task spending gates without network access or API keys."""
+import hashlib
 import json
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
-import deep_swe
+import long_trials
 import runner
 
 
@@ -88,6 +89,58 @@ class LongTrial(unittest.TestCase):
         self.assertIsNone(meter.request(self.packet))
         self.assertEqual((meter.stop, self.send.call_count), ('invalid_metering', 51))
 
+    def test_six_pairs_share_the_transport_and_differ_only_in_memory(self):
+        self.assertEqual(len(runner.TERMINAL_21), 3)
+        self.assertEqual(len(runner.DEEP_SWE), 3)
+        self.assertFalse(runner.TERMINAL_21.keys() & runner.DEEP_SWE.keys())
+        self.assertEqual(runner.LONG, {'mu-long': '--long', 'mu-checkpoint': '--checkpoint'})
+        jobs = long_trials.plan()
+        self.assertEqual(len(jobs), 12)
+        self.assertEqual({(job['task'], job['client']) for job in jobs},
+                         {(t, c) for t in (*runner.TERMINAL_21, *runner.DEEP_SWE) for c in runner.LONG})
+        self.assertEqual(sum(runner.request_limit(job['client']) for job in jobs), 3072)
+        for client, profile in runner.LONG.items():
+            self.assertEqual(runner.worker_command(client), ('mu-worker', [profile]))
+            self.assertEqual(runner.worker_tools(client), runner.worker_tools('mu-long'))
+            self.assertEqual((runner.request_limit(client), runner.output_limit(client)), (256, 16384))
+            for terminal in (True, False):
+                self.assertEqual(runner.instruction_suffix(client, terminal),
+                                 runner.instruction_suffix('mu-long', terminal))
+            self.assertNotIn('Git delivery', runner.instruction_suffix(client, True))
+            meter = runner.Meter(self.send, client)
+            self.assertIsNotNone(meter.request(self.packet))
+            self.assertEqual(json.loads(self.send.call_args.args[0]), dict(self.packet, model='deepseek-flash'))
+            self.assertFalse(meter.events[0]['projected'])
+            self.send.return_value = self.response(0, 5_000_000, 0)
+            self.assertIsNotNone(meter.request(self.packet))
+            self.assertIsNone(meter.request(self.packet))
+            self.assertEqual(meter.stop, 'cost_budget')
+            self.send.return_value = self.response(50, 30, 12)
+
+    @patch('runner.post')
+    def test_no_request_before_exact_task_binding(self, post):
+        digest = hashlib.sha256(b'approved').hexdigest()
+        send = long_trials.checked_transport('fixture', 'mu-long', digest)
+        with self.assertRaises(ValueError):
+            send(b'changed')
+        post.assert_not_called()
+        send(b'approved')
+        post.assert_called_once_with('fixture', b'approved', 'mu-long')
+        send(b'with tool feedback')
+        self.assertEqual(post.call_count, 2)
+
+    def test_terminal_controls_are_bound_to_the_exact_public_task(self):
+        task, checksum = next(iter(runner.TERMINAL_21.items()))
+        rows = [dict(valid=True, checksum=checksum, agent=name, task='terminal-bench/' + task,
+                     rewards=dict(reward=i)) for i, name in enumerate(('nop', 'oracle'))]
+        long_trials.verify_controls(task, rows)
+        for wrong in (dict(valid=False), dict(checksum='other'), dict(task='datacurve/' + task),
+                      dict(rewards=dict(reward=1)), dict(agent='oracle')):
+            with self.assertRaises(ValueError):
+                long_trials.verify_controls(task, [dict(rows[0], **wrong), rows[1]])
+        with self.assertRaises(ValueError):
+            long_trials.verify_controls(task, rows[::-1])
+
     def test_no_unapproved_configuration(self):
         for change in (dict(stream=True), dict(max_tokens=32768), dict(model='other'),
                        dict(reasoning_effort='max'), dict(tools=self.tools[::-1])):
@@ -113,13 +166,13 @@ class LongTrial(unittest.TestCase):
 
     def test_one_shot_ref_and_actor(self):
         env = dict(GITHUB_ACTIONS='true', GITHUB_RUN_ATTEMPT='1', GITHUB_ACTOR='husleng24',
-                   GITHUB_EVENT_NAME='push', GITHUB_REPOSITORY=deep_swe.REPOSITORY, GITHUB_REF=deep_swe.REF)
-        event = dict(created=True, ref=deep_swe.REF)
-        self.assertTrue(deep_swe.permitted(env, event))
+                   GITHUB_EVENT_NAME='push', GITHUB_REPOSITORY=long_trials.REPOSITORY, GITHUB_REF=long_trials.REF)
+        event = dict(created=True, ref=long_trials.REF)
+        self.assertTrue(long_trials.permitted(env, event))
         for key in env:
-            self.assertFalse(deep_swe.permitted(dict(env, **{key: 'other'}), event))
-        self.assertFalse(deep_swe.permitted(env, dict(event, created=False)))
-        self.assertFalse(deep_swe.permitted(env, dict(event, ref='refs/heads/bench/long-tasks-01')))
+            self.assertFalse(long_trials.permitted(dict(env, **{key: 'other'}), event))
+        self.assertFalse(long_trials.permitted(env, dict(event, created=False)))
+        self.assertFalse(long_trials.permitted(env, dict(event, ref='refs/heads/bench/long-tasks-01')))
 
     def test_failed_baseline_blocks_paid_trial(self):
         checksum, new, existing = runner.DEEP_SWE[self.task]
@@ -127,19 +180,19 @@ class LongTrial(unittest.TestCase):
                      rewards=dict(reward=i, f2p_total=new, f2p_passed=i * new,
                                   p2p_total=existing, p2p_passed=existing))
                 for i, name in enumerate(('nop', 'oracle'))]
-        deep_swe.verify_controls(self.task, rows)
+        long_trials.verify_controls(self.task, rows)
         rows[0]['rewards']['p2p_passed'] -= 1
         with self.assertRaises(ValueError):
-            deep_swe.verify_controls(self.task, rows)
+            long_trials.verify_controls(self.task, rows)
 
     def test_valid_zero_and_service_failure(self):
         self.meter.request(self.packet)
         row = dict(reward=0, stop='complete', events=self.meter.events, client='mu-long',
                    error=None, chat_error='none', dispatches=1, dispatch_limit=256, steps=1)
-        self.assertTrue(deep_swe.completed(row))
+        self.assertTrue(long_trials.completed(row))
         self.assertEqual(runner.peak_cny(row['events']), 0.000158)
-        self.assertFalse(deep_swe.completed(dict(row, stop='http_503')))
-        self.assertFalse(deep_swe.completed(dict(row, error='UnexpectedVerifier')))
-        self.assertFalse(deep_swe.completed(dict(row, dispatches=2)))
-        self.assertFalse(deep_swe.completed(dict(row, steps=769)))
-        self.assertFalse(deep_swe.completed(dict(row, stop='model', chat_error='arguments')))
+        self.assertFalse(long_trials.completed(dict(row, stop='http_503')))
+        self.assertFalse(long_trials.completed(dict(row, error='UnexpectedVerifier')))
+        self.assertFalse(long_trials.completed(dict(row, dispatches=2)))
+        self.assertFalse(long_trials.completed(dict(row, steps=769)))
+        self.assertFalse(long_trials.completed(dict(row, stop='model', chat_error='arguments')))

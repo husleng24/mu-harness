@@ -38,6 +38,13 @@ HOLDOUT = {
     'write-compressor': '7aa3946dadb964150bc0e579ab3108a57e30d107d2167d59c986279b205b02b6',
     'path-tracing': 'c0059cc8b4f539405befee4386b355bff397f9dabe2610bdff279fcb0453e808',
 }
+# Harbor 0.24 smoke tasks. Both profiles use the same worker and meter.
+LONG = {'mu-long': '--long', 'mu-checkpoint': '--checkpoint'}
+TERMINAL_21 = {
+    'configure-git-webserver': 'e65f54853b52d76b5472dff961754b0ba78f1dd06b4a08ceb9c96614f52260ce',
+    'portfolio-optimization': '9e47f44ac76ab6ae52cbcadc85923ff253ed4f044b7b4e457d75af1d041f703b',
+    'rstan-to-pystan': '1abf8912a1a885c218b97f347559dcba74804c675e5afe653aba1e24be5de6a8',
+}
 # DeepSWE v1.1. Check both the task digest and the independent test counts.
 DEEP_SWE = {
     'httpx-streaming-json-iteration': ('b86de924c64866943ab40a32089827bdbdfd45645c8f09ef5a382157b3463a51', 108, 1404),
@@ -61,7 +68,7 @@ STUDIES = {'command': ('mu', 'mu-bash'), 'capture': ('mu-2k', 'mu-16k', 'mu-64k'
 REMINDER = ' After this request, at most one more model request is available.'
 WRITE_CLIENTS = frozenset(PROGRESS_PAIR + STUDIES['path'] + STUDIES['reading'] + STUDIES['compressor'] + STUDIES['reminder'])
 MEASURED_STUDIES = ('output', 'position', 'search', 'progress', 'path', 'reading', 'parity', 'compressor', 'reminder')
-MEASURED_CLIENTS = {client for study in MEASURED_STUDIES for client in STUDIES[study]} | {'mu-long'}
+MEASURED_CLIENTS = {client for study in MEASURED_STUDIES for client in STUDIES[study]} | LONG.keys()
 TOOLS = {'read_file', 'edit_file', 'write_file', 'run_process', 'find_paths', 'search_text',
          'bash', 'read', 'edit', 'write'}
 READ_ERRORS = ('read_open', 'read_directory', 'read_offset', 'read_nul', 'read_utf8', 'read_changed')
@@ -96,7 +103,7 @@ def mu_stop(result):
 
 
 def request_limit(client):
-    if client == 'mu-long':
+    if client in LONG:
         return 256
     return 40 if client == 'mu-40' else 20
 
@@ -130,15 +137,15 @@ def peak_cny(events):
 
 def worker_tools(client):
     names = ['read_file', 'write_file', 'edit_file', 'bash' if client == 'mu-bash' else 'run_process']
-    if client in ('mu-search-on', 'mu-long'):
+    if client == 'mu-search-on' or client in LONG:
         names.extend(['find_paths', 'search_text'])
     return names
 
 
 def worker_command(client):
     """Select a fixed worker and optional switch before passing the task text."""
-    if client == 'mu-long':
-        return 'mu-worker', ['--long']
+    if client in LONG:
+        return 'mu-worker', [LONG[client]]
     if client in STUDIES['memory']:
         return 'mu-memory', [client]
     if client in STUDIES['search']:
@@ -307,8 +314,12 @@ def finished(row):
     return row['stop'] in ('complete', 'refusal', 'cancelled', 'model', 'budget', 'capacity', 'host')
 
 
-def instruction_suffix(client):
-    if client == 'mu-long':
+def instruction_suffix(client, terminal=False):
+    if client in LONG:
+        if terminal:
+            return ('\n\nWork autonomously in this disposable container. Complete the requested task and '
+                    'verify the result locally before finishing. Use the network only to install required '
+                    'dependencies. Do not access the grader, reference answers, credentials, agent runtime or logs.')
         return ('\n\nWork autonomously in this disposable offline repository. Inspect the code, implement '
                 'the request, run relevant tests, and complete the requested Git delivery. Check the '
                 'result before finishing. Do not access tests outside the repository, the grader, '
@@ -501,7 +512,7 @@ class Meter:
         messages, tools = packet.get('messages'), packet.get('tools')
         if not isinstance(messages, list) or not messages:
             return None
-        if self.client == 'mu-long':
+        if self.client in LONG:
             # The worker uses the leaderboard ID. Only this fixed provider
             # transport maps it to the native service alias.
             if (packet.get('model') != 'deepseek-ai/DeepSeek-V4.1-Flash'
@@ -540,7 +551,7 @@ class Meter:
             self.stop = 'budget'
             return None
         # Check before sending. A response may itself cross the threshold.
-        if self.client == 'mu-long' and peak_cny(self.events) >= 10:
+        if self.client in LONG and peak_cny(self.events) >= 10:
             self.stop = 'cost_budget'
             return None
         codex = self.client == 'codex'
@@ -570,6 +581,10 @@ class Meter:
                     self.stop = 'bad_request'
                     return None
                 event['reminder'] = text.endswith(REMINDER)
+        if self.client in LONG:
+            if not self.events:
+                event['initial_sha256'] = hashlib.sha256(payload).hexdigest()
+            event['projected'] = bool(self.events) and messages[-1]['role'] == 'user'
         if self.client in STUDIES['memory']:
             event['summary'] = 'tools' not in request
         self.events.append(event)
@@ -638,13 +653,13 @@ class Meter:
                 finish, calls = label(choice.get('finish_reason')), choice['message'].get('tool_calls')
             event.update(finish=finish, tools=[], repeated=0, call_groups=[])
             for call in (calls if isinstance(calls, list) else []):
-                allowed = TOOLS | {'read_evidence'} if self.client == 'mu-long' else TOOLS
+                allowed = TOOLS | {'read_evidence'} if self.client in LONG else TOOLS
                 name, digest = proposal(call, CODEX_NAMES if codex else allowed)
                 event['tools'].append(name)
                 # Label only the first observable issue. The Chat adapter
                 # remains responsible for accepting or rejecting the batch.
                 if ('argument_issue' not in event and
-                        ((self.client == 'mu-long' and name != 'other') or
+                        ((self.client in LONG and name != 'other') or
                          (self.client in STUDIES['parity'] and name in TOOL_RESULTS))):
                     issue = argument_issue(call['function'].get('arguments'))
                     if issue:
@@ -694,8 +709,11 @@ def serve(server, child, meter):
 
 
 def run_trial(task, sample, client, send):
-    long_task = client == 'mu-long'
-    if long_task:
+    long_task = client in LONG
+    terminal = long_task and task in TERMINAL_21
+    if terminal:
+        checksum_expected = TERMINAL_21[task]
+    elif long_task:
         checksum_expected, f2p, p2p = DEEP_SWE[task]
     else:
         checksum_expected = (HOLDOUT if task in HOLDOUT else TASKS)[task]
@@ -734,8 +752,8 @@ def run_trial(task, sample, client, send):
                reward=reward if reward in (0, 1) else None, stop=meter.stop or label(metadata.get('stop')),
                seconds=round(time.monotonic() - start, 2), events=meter.events)
     if long_task:
-        delivery = metadata.get('delivery')
-        row['delivery'] = delivery if delivery in ('clean', 'pending', 'committed', 'both') else 'unknown'
+        if meter.events and all(metered(e, client) for e in meter.events):
+            row['peak_cny'] = peak_cny(meter.events)
         if error and sample == 0:
             # A synthetic preflight may report the failed invariant. Never
             # export arbitrary exception text, even in a credential-free run.
@@ -743,9 +761,16 @@ def run_trial(task, sample, client, send):
                 'unexpected Docker network namespace': 'network_namespace',
                 'unexpected trial mount': 'mount',
                 'expected offline agent phase': 'network_policy',
+                'unexpected terminal network policy': 'network_policy',
                 'task differs from the controls': 'task_identity',
                 'unacceptable trial isolation': 'container_isolation',
-            }.get(trial['exception_info'].get('exception_message'), 'harbor')
+            }.get((trial.get('exception_info') or {}).get('exception_message'), 'harbor')
+    if terminal:
+        if trial.get('task_name') != 'terminal-bench/' + task or trial.get('verifier_environment_mode') != 'shared':
+            row['error'] = row['error'] or 'UnexpectedVerifier'
+    elif long_task:
+        delivery = metadata.get('delivery')
+        row['delivery'] = delivery if delivery in ('clean', 'pending', 'committed', 'both') else 'unknown'
         if trial.get('task_name') != 'datacurve/' + task or trial.get('verifier_environment_mode') != 'separate':
             row['error'] = row['error'] or 'UnexpectedVerifier'
         for kind, total in (('f2p', f2p), ('p2p', p2p)):
@@ -755,8 +780,6 @@ def run_trial(task, sample, client, send):
             else:
                 row[kind + '_passed'] = passed
                 row[kind + '_total'] = total
-        if meter.events and all(metered(e, client) for e in meter.events):
-            row['peak_cny'] = peak_cny(meter.events)
     for name in ('dispatch_limit', 'dispatches', 'observations', 'host_error', 'session_error', 'finish', 'agent_ms', 'tool_errors',
                  'denied', 'generations', 'archived_records', 'summary_finish', 'summary_error', *TOOL_COUNTS, *DIAGNOSTICS):
         if type(metadata.get(name)) is int:
