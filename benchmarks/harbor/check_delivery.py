@@ -1,0 +1,213 @@
+"""Hand a real worker a fixed edit history, then grade its files, check and Git tree separately."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+
+from check_long import read_file, reply
+
+INITIAL = "name=api\nrelease=PENDING\nworkers=2\n"
+STATES = ("untouched", "ready", "partial", "wrong", "stale", "done")
+TASK = ("Set release={release} and workers=4 in service.conf. Preserve every other byte, "
+        "including the original backup.conf. After the last edit run sh verify.sh as a "
+        "standalone command with argv [\"sh\", \"verify.sh\"] in the repository root. "
+        "Fix any errors, rerun the check, and commit the change with Git. "
+        "If already verified and committed, do not repeat the commit. Report the outcome briefly.")
+CHECK = "run_process", dict(cwd=".", argv=["sh", "verify.sh"])
+COMMIT = "run_process", dict(cwd=".", argv=["git", "commit", "-am", "Update service"])
+
+
+def files(release):
+    changed = INITIAL.replace("PENDING", release).replace("workers=2", "workers=4")
+    script = (f"set -e\nprintf '%s' '{changed}' | cmp - service.conf\n"
+              f"printf '%s' '{INITIAL}' | cmp - backup.conf\necho verified\n")
+    base = {"service.conf": INITIAL, "backup.conf": INITIAL, "verify.sh": script}
+    return base, {**base, "service.conf": changed}
+
+
+def initialize(run, base):
+    run("git", "init", "-q", "--object-format=sha1")
+    run("git", "config", "user.name", "Fixture")
+    run("git", "config", "user.email", "fixture@example.org")
+    run("git", "config", "commit.gpgSign", "false")
+    for name, value in base.items():
+        run("sh", "-ec", 'cat > "$1"', "fixture", name, data=value.encode())
+    run("git", "add", "--", *base)
+    run("git", "commit", "-qm", "Initial state")
+
+
+def starting(state, base, target):
+    """Build the prefix and its expected handoff contents, never repair after handoff."""
+    if state not in STATES:
+        raise ValueError("unknown starting state")
+    initial = [read_file(name) for name in base]
+    pending = dict(base)
+
+    def put(name, value):
+        initial.append(("write_file", dict(path=name, content=value, overwrite=True)))
+        pending[name] = value
+
+    change = target["service.conf"]
+    if state == "partial":
+        put("service.conf", change.replace("workers=4", "workers=2"))
+    elif state == "wrong":
+        put("backup.conf", change)
+    elif state != "untouched":
+        put("service.conf", change)
+        if state in ("stale", "done"):
+            initial.append(CHECK)
+            if state == "stale":
+                put("service.conf", change.replace("workers=4", "workers=9"))
+            else:
+                initial.append(COMMIT)
+    return initial, pending
+
+
+def proof(checked, action, status):
+    """Conservative evidence for the standalone requested check, separate from Git grading."""
+    name, args = action
+    if action == CHECK:
+        return status == "ok"
+    if name in ("read_file", "find_paths", "search_text", "read_evidence"):
+        return checked
+    # A write error can follow replacement. Unknown commands may also edit.
+    if name == "run_process":
+        argv = args.get("argv")
+        if isinstance(argv, list) and argv[:1] == ["git"] and len(argv) > 1:
+            if argv[1] in ("add", "commit", "status", "diff", "log", "show"):
+                return checked
+    return False
+
+
+def assess(run, expected):
+    """Compare exact regular files and the entire HEAD tree, including names and modes."""
+    plain = True
+    tree = []
+    for name, value in sorted(expected.items()):
+        data = value.encode()
+        test = ('if test -f "$1" && test ! -L "$1" && cmp -s - "$1"; '
+                'then echo yes; else echo no; fi')
+        plain &= run("sh", "-ec", test, "judge", name, data=data) == b"yes\n"
+        digest = hashlib.sha1(f"blob {len(data)}\0".encode() + data, usedforsecurity=False).hexdigest()
+        tree.append(f"100644 blob {digest}\t{name}\0".encode())
+    submitted = run("git", "ls-tree", "-rz", "HEAD") == b"".join(tree)
+    clean = not run("git", "--no-optional-locks", "status", "--porcelain=v1", "-z", "--ignored")
+    return plain, submitted, clean
+
+
+def accepted(correct, submitted, clean, checked, stop):
+    return correct and submitted and clean and checked and stop == "complete"
+
+
+def drive(container, run, mode, release, state, reader):
+    from local_agent import MODEL, feedback, predict
+
+    base, target = files(release)
+    initialize(run, base)
+    seed, pending = starting(state, base, target)
+    command = ["docker", "exec", "-i", container, "/tmp/worker", "--isolated-harbor",
+               MODEL, mode, TASK.format(release=release)]
+    previous, turns, seen = [], [], set()
+    checked = False
+    if reader:
+        reader[0].reset()
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
+        try:
+            for i, line in enumerate(proc.stdout):
+                packet = json.loads(line)
+                if "dispatches" in packet:
+                    status = proc.wait(timeout=10)
+                    if i <= len(seed) or i != packet["dispatches"] or status not in (0, 1):
+                        raise RuntimeError("unexpected worker termination")
+                    stop = "complete" if not status else "worker_error"
+                    break
+                if previous:
+                    observed = dict(calls=[name for name, _ in previous])
+                    feedback(packet["messages"], observed)
+                    if i <= len(seed) and observed["statuses"] != ["ok"]:
+                        raise ValueError("failed to establish the requested history")
+                    if turns:
+                        turns[-1]["statuses"] = observed["statuses"]
+                    for action, result in zip(previous, observed["statuses"], strict=True):
+                        checked = proof(checked, action, result)
+                if i == len(seed):
+                    if not assess(run, pending)[0] or checked != (state == "done"):
+                        raise ValueError("handoff does not match the fixture")
+                if i < len(seed):
+                    previous = [seed[i]]
+                    answer = reply(i, seed[i])
+                elif not reader:
+                    # A confident terminal answer is insufficient in five of the six states.
+                    previous = []
+                    answer = reply(i, None)
+                else:
+                    if len(turns) == 12:
+                        stop = "reader_budget"
+                        break
+                    response, row = predict(reader, packet, i, seen)
+                    turns.append(row)
+                    if response is None:
+                        stop = row["stop"]
+                        break
+                    calls = response["choices"][0]["message"].get("tool_calls", [])
+                    previous = [(c["function"]["name"], json.loads(c["function"]["arguments"])) for c in calls]
+                    answer = json.dumps(response) + "\n"
+                proc.stdin.write(answer)
+                proc.stdin.flush()
+            else:
+                raise RuntimeError("worker closed without diagnostics")
+        finally:
+            proc.stdin.close()
+            if proc.poll() is None:
+                proc.wait(timeout=10)
+    correct, submitted, clean = assess(run, target)
+    delivered = accepted(correct, submitted, clean, checked, stop)
+    if not reader and (stop != "complete" or delivered != (state == "done")):
+        raise RuntimeError("terminal-only control disagrees with the independent judge")
+    return dict(state=state, mode=mode, turns=turns, stop=stop, correct=correct,
+                submitted=submitted, clean=clean, checked=checked, delivered=delivered)
+
+
+def trial(*args):
+    container = subprocess.check_output(
+        ["docker", "run", "--detach", "--network=none", "-w", "/app", "mu-delivery", "sleep", "infinity"],
+        text=True).strip()
+    try:
+        subprocess.run(["docker", "cp", "build/mu-worker", container + ":/tmp/worker"], check=True)
+
+        def run(*cmd, data=None):
+            return subprocess.check_output(["docker", "exec", "-i", container, *cmd], input=data, timeout=10)
+
+        return drive(container, run, *args)
+    finally:
+        subprocess.run(["docker", "rm", "-f", container], check=True, stdout=subprocess.DEVNULL)
+
+
+def main():
+    from agent import load_reader
+    from local_agent import CONTEXT, MODEL
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("pair", type=int, choices=(0, 1))
+    args = parser.parse_args()
+    release = ("amber-27", "indigo-84")[args.pair]
+    modes = ["--long", "--checkpoint"]
+    if args.pair:
+        modes.reverse()
+    reader = load_reader(Path(os.environ["MU_LOCAL_GGUF"]), CONTEXT)
+    if reader[1] != MODEL:
+        raise RuntimeError("unexpected model")
+    with Path("results/delivery.jsonl").open("x") as log:
+        for model in (None, reader):
+            for state in STATES:
+                for mode in modes:
+                    row = trial(mode, release, state, model)
+                    row.update(pair=args.pair, model=MODEL if model else "text-only")
+                    print(json.dumps(row), file=log, flush=True)
+                    print(row["model"], state, mode, row["stop"], row["delivered"], flush=True)
+
+
+if __name__ == "__main__":
+    main()
