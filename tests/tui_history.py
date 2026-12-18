@@ -340,7 +340,9 @@ def long_history(home):
         shown = command(t, '/resume 1 14 14', 'Selected turns 14-14')
         assert 'RECALL_ME' not in shown, shown
         command(t, '/status', 'Session settings')
-        shown = command(t, '/resume 1', 'Selected turns')
+        # The heading can arrive several PTY reads before the end of the attachment.
+        t.send(b'/resume 1\r')
+        shown = frame(t, 45, 112, lambda s: 'Selected turns 13-14' in s and '"terminal"}]}' in s)
         assert 'Selected turns 13-14' in shown and '12 turns omitted except original task' in shown, shown
         assert 'RECALL_ME' in shown and 'NOW_DIFFERENT' not in shown, shown
         assert 'RUNNING' not in shown and 'COMPLETED   Run' not in shown, shown

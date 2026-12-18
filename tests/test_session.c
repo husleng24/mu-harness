@@ -1115,7 +1115,7 @@ int main(void)
 #ifdef MU_WITH_STORE
     cold_summary(); cold_window();
     {
-        char dir[] = "/tmp/mu-match-XXXXXX", work[] = "/tmp/mu-match-work-XXXXXX", path[128];
+        char dir[] = MU_TEST_TMP "/mu-match-XXXXXX", work[] = MU_TEST_TMP "/mu-match-work-XXXXXX", path[128];
         mu_store_t *s = NULL;
         mu_host_journal_t journal;
         size_t id;
