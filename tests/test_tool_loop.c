@@ -459,6 +459,32 @@ static void uncertain_report(void)
     CHECK(mu_activity_visit(&result, NULL, collect, report));
     CHECK(strstr(report, "applied=unknown") && strstr(report, "command_after_replacement=unknown"));
     CHECK(strstr(report, "path=\"a\\x0a\\x1b\\xe2\\x80\\xae\\x22\"") && !strstr(report, "SECRET"));
+    {
+        mu_record_t saved = records[2];
+        report[0] = 0;
+        records[2].data.observation.output = bytes("{\"applied\":false,\"durability_confirmed\":false,"
+            "\"cleanup_pending\":false,\"change\":null,\"error\":\"multiple_matches\",\"first_two_match_offsets\":[1,3]}");
+        CHECK(mu_activity_visit(&result, NULL, collect, report));
+        CHECK(strstr(report, "path=unknown error=multiple_matches first_two_match_offsets=1,3") && !strstr(report, "SECRET"));
+        report[0] = 0;
+        records[2].data.observation.status = MU_ACTION_OK;
+        records[2].data.observation.output = bytes("{\"applied\":true,\"durability_confirmed\":true,"
+            "\"cleanup_pending\":false,\"change\":{\"path\":\"out\",\"after_preview\":\"SECRET\"},"
+            "\"error\":\"none\",\"matches_pinned_reference\":false,\"first_difference_byte\":0}");
+        CHECK(mu_activity_visit(&result, NULL, collect, report));
+        CHECK(strstr(report, "path=\"out\" matches_pinned_reference=no first_difference_byte=0") && !strstr(report, "SECRET"));
+        CHECK(strstr(report, "independent_verification=unknown"));
+        report[0] = 0;
+        records[2].data.observation.status = MU_ACTION_ERROR;
+        CHECK(!mu_activity_visit(&result, NULL, collect, report));
+        records[2].data.observation.output = bytes("{\"applied\":false,\"durability_confirmed\":false,"
+            "\"cleanup_pending\":false,\"change\":null,\"error\":\"bad\\nSECRET\"}");
+        CHECK(!mu_activity_visit(&result, NULL, collect, report) && !strstr(report, "SECRET"));
+        records[2].data.observation.output = bytes("{\"applied\":false,\"durability_confirmed\":false,"
+            "\"cleanup_pending\":false,\"change\":null,\"error\":\"multiple_matches\",\"first_two_match_offsets\":[3,3]}");
+        CHECK(!mu_activity_visit(&result, NULL, collect, report));
+        records[2] = saved;
+    }
     records[2].data.observation.action_id = 4;
     CHECK(!mu_activity_visit(&result, NULL, collect, report));
     records[2].data.observation.action_id = 3; records[2].run_id = 2;

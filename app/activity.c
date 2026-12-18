@@ -1,4 +1,5 @@
 #include "activity.h"
+#include "mutation_detail.h"
 #include "task.h"
 #include "shared/json.h"
 #include <stdarg.h>
@@ -102,11 +103,12 @@ static int summary(report_t *s)
                 s->turn, s->replacement, s->command, code, after, s->rerun, repeat);
 }
 
-static int file_change(report_t *s, const char *label, yyjson_val *root, size_t id, int committed)
+static int file_change(report_t *s, const char *label, yyjson_val *root, const mu_record_t *record, int committed)
 {
     yyjson_val *applied = yyjson_obj_get(root, "applied"), *change = yyjson_obj_get(root, "change");
     yyjson_val *durable = yyjson_obj_get(root, "durability_confirmed"), *cleanup = yyjson_obj_get(root, "cleanup_pending");
-    char path[4096] = "unknown";
+    char path[4096] = "unknown", fields[256] = "";
+    mu_text_t detail = {fields, 0, sizeof(fields), 0};
     if (!mu_json_object(root) || (!yyjson_is_bool(applied) && !yyjson_is_null(applied)) ||
         !yyjson_is_bool(durable) || !yyjson_is_bool(cleanup) ||
         !(yyjson_is_null(change) || (mu_json_object(change) && quote_path(path, mu_json_string(yyjson_obj_get(change, "path")))))) {
@@ -114,12 +116,13 @@ static int file_change(report_t *s, const char *label, yyjson_val *root, size_t 
         return line(s, "%s applied=unknown evidence=unavailable\n", label);
     }
     if (committed) {
-        if (yyjson_is_true(applied)) s->replacement = id;
+        if (yyjson_is_true(applied)) s->replacement = record->request_id;
         if (yyjson_is_null(applied)) s->uncertain = 1;
     }
-    return line(s, "%s applied=%s durable=%s cleanup_pending=%s path=%s\n", label,
+    if (mu_mutation_detail(&detail, root, record->data.observation.status) != MU_OK) return 0;
+    return line(s, "%s applied=%s durable=%s cleanup_pending=%s path=%s%s\n", label,
         yyjson_is_null(applied) ? "unknown" : yyjson_is_true(applied) ? "yes" : "no",
-        yyjson_is_true(durable) ? "yes" : "no", yyjson_is_true(cleanup) ? "yes" : "no", path);
+        yyjson_is_true(durable) ? "yes" : "no", yyjson_is_true(cleanup) ? "yes" : "no", path, fields);
 }
 
 static int process(report_t *s, const char *label, yyjson_val *root, size_t id, int committed, command_t *command)
@@ -177,7 +180,7 @@ static int observation(report_t *s, const mu_record_t *r, int committed)
         return line(s, "%s\n", label);
     if (mu_json_read(&json, data.data, data.size, MU_LOCAL_OUTPUT_CAP)) root = yyjson_doc_get_root(json.doc);
     ok = op == MU_LOCAL_PROCESS ? process(s, label, root, r->request_id, committed, s->calls[i].command) :
-        file_change(s, label, root, r->request_id, committed);
+        file_change(s, label, root, r, committed);
     mu_json_close(&json);
     return ok;
 }

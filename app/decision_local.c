@@ -1,6 +1,6 @@
 #include "decision_local.h"
 #include "shared/json.h"
-#include "shared/text.h"
+#include "mutation_detail.h"
 #include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
@@ -151,11 +151,7 @@ static mu_result_t mutation(mu_local_decision_t *s, const mu_action_t *a, mu_act
                             yyjson_val *root, mu_fact_t *f)
 {
     const char *path = mu_json_string(yyjson_obj_get(yyjson_obj_get(root, "change"), "path"));
-    const char *error = mu_json_string(yyjson_obj_get(root, "error"));
-    const char *cleanup = mu_json_string(yyjson_obj_get(root, "cleanup_error"));
-    yyjson_val *hits = yyjson_obj_get(root, "first_two_match_offsets");
-    yyjson_val *matches = yyjson_obj_get(root, "matches_pinned_reference");
-    yyjson_val *difference = yyjson_obj_get(root, "first_difference_byte");
+    mu_result_t rc;
     mu_json_t args = {0};
     mu_text_t detail = {s->detail, 0, sizeof(s->detail), 0};
     if (!path && mu_json_read(&args, a->arguments.data, a->arguments.size, MU_LOCAL_ARGUMENT_CAP))
@@ -167,24 +163,8 @@ static mu_result_t mutation(mu_local_decision_t *s, const mu_action_t *a, mu_act
     mu_text_add(&detail, "applied=%s durability_confirmed=%s cleanup_pending=%s",
         flag(yyjson_obj_get(root, "applied")), flag(yyjson_obj_get(root, "durability_confirmed")),
         flag(yyjson_obj_get(root, "cleanup_pending")));
-    if (error && strcmp(error, "none")) mu_text_add(&detail, " error=%s", error);
-    if (cleanup && strcmp(cleanup, "none")) mu_text_add(&detail, " cleanup_error=%s", cleanup);
-    if (hits) {
-        yyjson_val *first = yyjson_arr_get(hits, 0), *second = yyjson_arr_get(hits, 1);
-        if (status != MU_ACTION_ERROR || !error || strcmp(error, "multiple_matches") || yyjson_arr_size(hits) != 2 ||
-            !yyjson_is_uint(first) || !yyjson_is_uint(second) || yyjson_get_uint(first) >= yyjson_get_uint(second) ||
-            yyjson_get_uint(second) >= MU_LOCAL_FILE_CAP) return MU_INVALID_ARGUMENT;
-        mu_text_add(&detail, " first_two_match_offsets=%" PRIu64 ",%" PRIu64,
-                    yyjson_get_uint(first), yyjson_get_uint(second));
-    }
-    if (matches || difference) {
-        if (status != MU_ACTION_OK || !yyjson_is_bool(matches) ||
-            (yyjson_is_true(matches) ? difference != NULL :
-             !yyjson_is_uint(difference) || yyjson_get_uint(difference) > MU_LOCAL_FILE_CAP)) return MU_INVALID_ARGUMENT;
-        mu_text_add(&detail, " matches_pinned_reference=%s", flag(matches));
-        if (difference) mu_text_add(&detail, " first_difference_byte=%" PRIu64, yyjson_get_uint(difference));
-    }
-    if (detail.failed) return MU_STORAGE_TOO_SMALL;
+    rc = mu_mutation_detail(&detail, root, status);
+    if (rc != MU_OK) return rc;
     f->key = bytes(s->key); f->value = bytes(s->detail);
     return MU_OK;
 }
