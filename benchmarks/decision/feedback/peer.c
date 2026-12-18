@@ -33,12 +33,16 @@ int main(int argc, char **argv)
     char *args[18] = {"--model", "local", "--workspace", NULL, "--allow-read", "--allow-write",
                       "--requests", NULL, "--steps", "32", "--check", "service.ini", "reference.bin"};
     int n = 13;
-    CHECK(argc == 5 && tmp && *tmp && getenv("GITHUB_ACTIONS"));
+    CHECK((argc == 5 || argc == 6) && tmp && *tmp && getenv("GITHUB_ACTIONS"));
     CHECK(!strncmp(argv[1], tmp, strlen(tmp)) && !strncmp(argv[1] + strlen(tmp), "/mu-feedback-", 13));
     CHECK(!strchr(argv[1] + strlen(tmp) + 1, '/'));
     args[3] = argv[1]; args[7] = argv[3];
     if (!strcmp(argv[2], "feedback")) args[n++] = "--check-feedback";
     else CHECK(!strcmp(argv[2], "plain"));
+    if (argc == 6) {
+        CHECK(!strcmp(argv[5], "keep") || !strcmp(argv[5], "decision"));
+        args[n++] = "--memory"; args[n++] = argv[5];
+    }
     args[n++] = "--"; args[n++] = argv[4];
     return mu_run_command(n, args, &cancel);
 }

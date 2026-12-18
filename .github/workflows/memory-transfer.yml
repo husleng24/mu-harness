@@ -1,0 +1,58 @@
+name: Cross-model memory and feedback (hosted CPU, no keys)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/p0-decision-feedback]
+    paths:
+      - .github/workflows/memory-transfer.yml
+      - benchmarks/decision/transfer.py
+      - benchmarks/decision/feedback/peer.c
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        model: [14B, 4B]
+        seed: [31, 73, 127]
+    env:
+      SEED: ${{ matrix.seed }}
+      MODEL: ${{ matrix.model }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check both original values, history sizes and feedback settings before loading weights
+        run: |
+          mkdir results
+          bash benchmarks/decision/feedback/build.sh .
+          {
+            git rev-parse HEAD
+            sha256sum build/feedback_peer
+            python3 --version
+            lscpu
+            free -m
+            df -h /
+          } > "results/runner-$MODEL-$SEED.txt"
+          python3 -B benchmarks/decision/transfer.py --peer build/feedback_peer --seed "$SEED" \
+            --out "results/scripted-$MODEL-$SEED.jsonl"
+      - name: Provision the pinned reader on the hosted runner
+        run: bash benchmarks/decision/feedback/provision.sh "$MODEL"
+      - name: Run the same two counterfactuals under both memory policies
+        run: |
+          "$RUNNER_TEMP/reader/bin/python" -B benchmarks/decision/transfer.py --peer build/feedback_peer \
+            --seed "$SEED" --model "$RUNNER_TEMP/reader.gguf" --out "results/trials-$MODEL-$SEED.jsonl"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: transfer-${{ matrix.model }}-${{ matrix.seed }}-${{ github.run_attempt }}
+          path: results/
+          retention-days: 14
+          if-no-files-found: error

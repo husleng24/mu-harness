@@ -3,7 +3,7 @@ name: Paired decision feedback (hosted CPU, no keys)
 on:
   workflow_dispatch:
   push:
-    branches: [feat/p0-decision-feedback]
+    branches: [bench/p0-edit-feedback]
     paths:
       - .github/workflows/decision-feedback.yml
       - benchmarks/decision/feedback.py
@@ -22,7 +22,6 @@ jobs:
         seed: [31, 73, 127]
     env:
       SEED: ${{ matrix.seed }}
-      CMAKE_BUILD_PARALLEL_LEVEL: 3
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,8 +33,7 @@ jobs:
           persist-credentials: false
       - name: Build the same fixture driver against both revisions
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev libssl-dev python3-venv
+          bash benchmarks/decision/feedback/build.sh . control
           mkdir results
           {
             git rev-parse HEAD
@@ -44,23 +42,13 @@ jobs:
             lscpu
             python3 --version
           } > "results/runner-$SEED.txt"
-          for tree in . control; do
-            cmake -S benchmarks/decision/feedback -B "$tree/build" -DCMAKE_BUILD_TYPE=Release -DMU_SOURCE="$(realpath "$tree")"
-            cmake --build "$tree/build" --target feedback_peer
-          done
           sha256sum build/feedback_peer control/build/feedback_peer >> "results/runner-$SEED.txt"
       - name: Verify paired inputs, denial, repairs and false completions before inference
         run: |
           python3 -B benchmarks/decision/feedback.py --peer build/feedback_peer --control control/build/feedback_peer \
             --seed "$SEED" --out "results/scripted-$SEED.jsonl"
       - name: Provision a pinned CPU reader on this hosted runner only
-        run: |
-          python3 -m venv "$RUNNER_TEMP/reader"
-          "$RUNNER_TEMP/reader/bin/python" -m pip install -q --no-cache-dir llama-cpp-python==0.3.16 numpy==1.26.4 Jinja2==3.1.6
-          "$RUNNER_TEMP/reader/bin/python" -m pip check
-          curl -fsSL 'https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf' \
-            -o "$RUNNER_TEMP/reader.gguf"
-          echo "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5  $RUNNER_TEMP/reader.gguf" | sha256sum -c -
+        run: bash benchmarks/decision/feedback/provision.sh 4B
       - name: Run randomized paired continuations with identical sampling budgets
         run: |
           "$RUNNER_TEMP/reader/bin/python" -B benchmarks/decision/feedback.py --seed "$SEED" \

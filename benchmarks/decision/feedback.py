@@ -141,15 +141,15 @@ def scripted(body, probe, step):
     return "DONE"
 
 
-def infer(reader, body, seed):
+def infer(reader, body, seed, limit=256):
     model, _, template = reader
     prompt = render(template, body)
     ids = model.tokenize(prompt.encode(), add_bos=False, special=True)
     row = dict(prompt=digest(prompt.encode()), input=len(ids), output=0)
-    if len(ids) + 256 > model.n_ctx():
+    if len(ids) + limit > model.n_ctx():
         return row, "context_limit"
     start = time.monotonic()
-    response = model(ids, max_tokens=256, temperature=0.6, top_p=0.95, top_k=20,
+    response = model(ids, max_tokens=limit, temperature=0.6, top_p=0.95, top_k=20,
                      repeat_penalty=1.0, seed=seed)
     choice = response["choices"][0]
     row.update(text=choice["text"], output=response["usage"]["completion_tokens"],
