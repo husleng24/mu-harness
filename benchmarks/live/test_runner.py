@@ -327,6 +327,16 @@ class TestReport(unittest.TestCase):
         with self.assertRaises(ValueError):
             report.activity_metrics(dict(timed_out, signals=1))
 
+    def test_published_tables_precede_directory_diagnostics(self):
+        row = dict.fromkeys((*runner.TOOL_COUNTS, *runner.DIAGNOSTICS), 0)
+        row.update(client='mu-output-16384', observations=1, denied=0, tool_errors=1,
+                   events=[dict(tools=['read_file'], call_groups=[1], repeated=0)])
+        old = report.activity_metrics(dict(row, outcomes=['read_open']))
+        new = report.activity_metrics(dict(row, outcomes=['read_directory']))
+        self.assertEqual((new['read_failures'], new['read_directory'], new['read_open']), (1, 1, 0))
+        self.assertNotIn('read_directory', report.csv_fields([old], 'output'))
+        self.assertIn('read_directory', report.csv_fields([old, new], 'output'))
+
     def test_pre_fork_errors_are_not_command_returns(self):
         event = dict(tools=['write_file', 'run_process'], call_groups=[1, 2], repeated=0)
         row = dict.fromkeys((*runner.TOOL_COUNTS, *runner.DIAGNOSTICS), 0)

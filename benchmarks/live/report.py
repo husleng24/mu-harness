@@ -589,6 +589,24 @@ def screen(control, candidate):
                 perfect_tasks=perfect, decision=verdict)
 
 
+def csv_fields(rows, study):
+    """Keep published layouts reproducible without dropping observed directory errors."""
+    fields = dict.fromkeys(key for row in rows for key in row)
+    # Earlier workers classified directory reads as open failures. Do not
+    # publish a separate zero count that their traces could not establish.
+    if not any(row.get('read_directory') for row in rows):
+        fields.pop('read_directory', None)
+    if study == 'progress':
+        for key in write_metrics([]):
+            if not key.startswith('invalid_write_'):
+                fields.pop(key, None)
+    if 'steps' not in fields:
+        fields.pop('last_calls', None)
+        if study not in ('budget', 'memory'):
+            fields.pop('stop_cause', None)
+    return fields
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--study', choices=STUDIES)
@@ -604,17 +622,7 @@ def main():
         rows = load(args.paths, args.study)
     name = (args.study or 'trials') + ('-inventory' if args.inventory else '')
     with open(name + '.csv', 'x', newline='') as file:
-        fields = dict.fromkeys(key for row in rows for key in row)
-        # Keep the console's evidence even for frozen CSVs predating these columns.
-        if args.study == 'progress':
-            for key in write_metrics([]):
-                if not key.startswith('invalid_write_'):
-                    fields.pop(key, None)
-        if 'steps' not in fields:
-            fields.pop('last_calls', None)
-            if args.study not in ('budget', 'memory'):
-                fields.pop('stop_cause', None)
-        writer = csv.DictWriter(file, fieldnames=fields, lineterminator='\n', extrasaction='ignore')
+        writer = csv.DictWriter(file, fieldnames=csv_fields(rows, args.study), lineterminator='\n', extrasaction='ignore')
         writer.writeheader()
         writer.writerows(rows)
     if args.inventory:

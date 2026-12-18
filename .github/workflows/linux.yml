@@ -9,6 +9,7 @@ on:
       - benchmarks/memory.py
       - benchmarks/memory-control.patch
       - 'benchmarks/decision/**'
+      - 'benchmarks/live/**'
       - CMakeLists.txt
       - 'app/**'
       - 'adapters/**'
@@ -69,6 +70,12 @@ jobs:
         run: |
           cmake --build build --parallel 3
           ctest --test-dir build --no-tests=error --output-on-failure --output-junit "$PWD/results/ctest.xml"
+      - name: Reproduce redacted benchmark tables and test the meter without credentials
+        if: matrix.build == 'Release'
+        run: |
+          (cd benchmarks/live && python3 -B -m unittest discover)
+          bash benchmarks/live/verify.sh > results/replay.txt
+          tail -1 results/replay.txt
       - name: Check out pre-refactor control
         if: matrix.build == 'Release'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
