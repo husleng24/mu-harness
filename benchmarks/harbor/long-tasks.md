@@ -145,11 +145,14 @@ python3 -B benchmarks/decision/long_tasks.py build-decision/decision_peer --mode
 | `mu-local` | 三道 DeepSWE 各在通过两项对照后运行一次原提示 |
 | `mu-inspect` | 同样的任务和对照，每题一次检查仓库提示 |
 | `continuity` | 三道 DeepSWE，一题一台运行器。两项对照通过后分别在新容器中用相同提示测试 Decision 和 Checkpoint |
+| `execution` | 同样的题目和对照，固定 Checkpoint 和工具。只改变无人值守任务的执行说明 |
 | `resume` | 在 6 轮和 75 轮真实工具交互后交给 Qwen，自主编辑和验证，各自一台运行器 |
 
 创建 `bench/long-tasks-01` 分支时触发一次配对。包括回归、三道 Terminal-Bench 对照、两组三道 DeepSWE，每个模型试次独占一台运行器并重新校验对照。单题无自动重试，正式题目最多三台并行。无模型服务密钥、计费 API 或对外提交成绩的步骤。
 
 `continuity` 固定 `MuInspect` 的任务提示、Qwen 权重、模板、工具、上下文与推理额度。`--long` 每次超过两组就重建，`--checkpoint` 超过八组才重建，两者保留最近两组原文。以独立判题的 reward 为主，另记交付差异、工具状态和拒绝类别。无效响应停止，不提取并执行残缺调用。首轮无密钥配对绑定 `83fa393` 后的单次推送。
+
+`execution` 的两组都使用可跨行的建议读取范围，`mu-execute` 在说明中强调纯文本会结束执行，以及定位后如何编辑、验证和交付。`repeated` 统计任务内同工具名、同参数的重复提议，忽略 JSON 对象键顺序，保留数组次序。它可能包括必要的复查，不用于跳过调用。单次成功的 `read_file` 记录实际字节数与是否还有后文。工具调用中的 JSON 语法错误单独计为 `json_syntax`。只公开计数和分类，不公开命令、路径、回复或参数摘要。
 
 公开仓库[标准运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)标称 4 vCPU、16 GB 内存、14 GB SSD，[单作业最长六小时](https://docs.github.com/en/actions/reference/limits)。[DeepSWE 样例](https://github.com/datacurve-ai/deep-swe/blob/0b9fabbb63b9104d678fe965e1632f2dd9eaa2ea/tasks/httpx-streaming-json-iteration/task.toml)要求 20480 MiB 存储。拉取镜像后按 Docker 所用文件系统实测剩余空间，达不到任务要求即报环境失败。保持原任务配置和判题约束。对照失败、模型桥接异常和实际得分为零分开记录。工作流成功表示评测有效，是否解题以 `trials.jsonl` 中的 `rewards.reward` 为准。
 

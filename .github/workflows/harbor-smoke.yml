@@ -13,6 +13,7 @@ on:
           - mu-local
           - mu-inspect
           - continuity
+          - execution
           - resume
   push:
     branches: [bench/cloud, bench/long-tasks-01]
@@ -131,7 +132,7 @@ jobs:
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.suite && inputs.suite != 'regression') ||
       (github.ref_name == 'bench/long-tasks-01' && github.run_attempt == 1 &&
-       (github.event.created || (github.actor == 'husleng24' && github.event.before == '93c47635cb8e70881ec0bc4c0a13ea7ba1776dc6')))
+       (github.event.created || (github.actor == 'husleng24' && github.event.before == '77bfddc37c7510f34b0384508b85da0263584b96')))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -142,7 +143,7 @@ jobs:
           persist-credentials: false
       - id: plan
         env:
-          SUITE: ${{ inputs.suite || (github.event.created && 'paired') || 'resume' }}
+          SUITE: ${{ inputs.suite || (github.event.created && 'paired') || 'execution' }}
         run: |
           if [[ $SUITE == resume ]]; then
             matrix='{"include":[{"suite":"resume","task":"6"},{"suite":"resume","task":"75"}]}'

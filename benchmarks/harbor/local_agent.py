@@ -43,6 +43,9 @@ def feedback(messages, turn):
     turn["statuses"] = [r["status"] for r in results]
     if calls in (["search_text"], ["find_paths"]):
         turn["scan"] = scan_result(results[0])
+    elif calls == ["read_file"] and results[0]["status"] == "ok":
+        output = json.loads(results[0]["output"])
+        turn["read"] = dict(bytes=output["bytes"], more=output["more"])
 
 
 def scan_result(data):
@@ -54,7 +57,7 @@ def scan_result(data):
                 complete=output["complete"], reason=(output["first_gap"] or {}).get("reason"))
 
 
-def predict(reader, packet, turn):
+def predict(reader, packet, turn, seen=None):
     """Translate native tool turns to the local template without changing tool results."""
     model, name, template = reader
     if (packet["model"] != name or packet["stream"] or "reasoning_effort" in packet or
@@ -81,8 +84,15 @@ def predict(reader, packet, turn):
         return None, dict(row, stop="generation_limit")
     try:
         calls = tool_calls(choice["text"])
+    except json.JSONDecodeError:
+        return None, dict(row, stop="invalid_response", issue="json_syntax")
     except (ValueError, RecursionError):
         return None, dict(row, stop="invalid_response", issue=rejection(choice["text"]))
+    if seen is not None:
+        # Count proposals only. Rechecking a changed file can be intentional.
+        previous = len(seen)
+        seen.update(hashlib.sha256(json.dumps(c, sort_keys=True).encode()).digest() for c in calls)
+        row["repeated"] = len(calls) - (len(seen) - previous)
     message = dict(role="assistant", content=None if calls else choice["text"])
     if calls:
         message["tool_calls"] = [
@@ -122,6 +132,7 @@ class MuLocal(MuFixture):
             *command, "/tmp/mu-worker", "--isolated-harbor", MODEL, self.profile, instruction,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, limit=262145)
         turns = []
+        seen = set()
         metadata = dict(model=MODEL, turns=turns, stop="interrupted")
         try:
             while line := await process.stdout.readline():
@@ -142,7 +153,7 @@ class MuLocal(MuFixture):
                         raise ValueError("missing worker policy")
                     system["content"] += self.guidance
                 start = time.monotonic()
-                response, row = await asyncio.to_thread(predict, self.reader, packet, len(turns))
+                response, row = await asyncio.to_thread(predict, self.reader, packet, len(turns), seen)
                 turns.append(dict(row, ms=round(1000 * (time.monotonic() - start))))
                 self.logger.info("mu turn %d %s", len(turns), json.dumps(turns[-1]))
                 if response is None:
@@ -182,3 +193,17 @@ class MuCheckpoint(MuInspect):
     @staticmethod
     def name():
         return "mu-checkpoint"
+
+
+class MuExecute(MuCheckpoint):
+    """Clarify what ends an unattended task without overriding a stop or approval."""
+
+    guidance = (" This is an unattended coding task. Inspect the repository with a tool first. "
+                "The Host handles approval. A text-only reply ends the run. "
+                "Use tool calls to apply changes, run checks and complete the requested delivery. "
+                "When you have located the relevant code, make a focused edit and test it. "
+                "Finish with the observed outcome or a concrete blocker.")
+
+    @staticmethod
+    def name():
+        return "mu-execute"

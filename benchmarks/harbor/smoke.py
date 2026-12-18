@@ -19,7 +19,8 @@ TASKS = {
     "eicrud-keyset-pagination-cursor": (DEEP, "6da49d54a4d87382e407d946b90ea01aeed111ca6a84c46bbdf58391b0cd2a79"),
 }
 AGENTS = {"mu-local": "local_agent:MuLocal", "mu-inspect": "local_agent:MuInspect",
-          "mu-checkpoint": "local_agent:MuCheckpoint"}
+          "mu-checkpoint": "local_agent:MuCheckpoint", "mu-execute": "local_agent:MuExecute"}
+PAIRS = {"continuity": ("mu-inspect", "mu-checkpoint"), "execution": ("mu-checkpoint", "mu-execute")}
 
 
 def plan(suite):
@@ -28,8 +29,6 @@ def plan(suite):
     for task, (source, _) in TASKS.items():
         if suite == "paired":
             runs = ("mu-local", "mu-inspect") if source == DEEP else ["controls"]
-        elif suite == "continuity":
-            runs = ["continuity"] if source == DEEP else []
         elif suite == "controls" or source == DEEP:
             runs = [suite]
         else:
@@ -106,7 +105,7 @@ def trial(path, name, checksum, agent):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("suite", choices=["controls", "paired", "continuity", *AGENTS])
+    parser.add_argument("suite", choices=["controls", "paired", *PAIRS, *AGENTS])
     parser.add_argument("task", nargs="?", choices=TASKS, help="omit to print the GitHub job matrix")
     args = parser.parse_args()
     if not args.task:
@@ -121,11 +120,9 @@ def main():
     name, checksum = prepare(path, source, digest)
     for agent in ["nop", "oracle"]:
         trial(path, name, checksum, agent)
-    if args.suite == "continuity":
-        for agent in ("mu-inspect", "mu-checkpoint"):
+    if args.suite != "controls":
+        for agent in PAIRS.get(args.suite, (args.suite,)):
             trial(path, name, checksum, agent)
-    elif args.suite in AGENTS:
-        trial(path, name, checksum, args.suite)
 
 
 if __name__ == "__main__":

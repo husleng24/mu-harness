@@ -49,10 +49,26 @@ class ChatTurns(unittest.TestCase):
         call = '<tool_call>{"name":"read_file","arguments":{"path":"private"}}</tool_call>'
         for text, issue in [("summary\n" + call, "text_before_calls"), (call + " summary", "mixed_or_incomplete"),
                             (call + "<tool_call>", "mixed_or_incomplete"), ("<tool_call>{", "tags"),
+                            (call + "<tool_call>{</tool_call>", "json_syntax"),
                             (call + '<tool_call>{"key":0,"key":0}</tool_call>', "payload")]:
             response, row = self.reply(text)
             self.assertIsNone(response)
             self.assertEqual(row["issue"], issue)
+            self.assertNotIn("private", json.dumps(row))
+
+    def test_repeated_proposals_and_read_size_without_arguments(self):
+        seen = set()
+        for i, args in enumerate((dict(path="private", offset=0), dict(offset=0, path="private"),
+                                  dict(path="private", offset=6))):
+            payload = json.dumps(dict(name="read_file", arguments=args))
+            self.model.return_value = dict(choices=[dict(text=f"<tool_call>{payload}</tool_call>", finish_reason="stop")],
+                                           usage=dict(completion_tokens=4))
+            response, row = predict((self.model, MODEL, self.template), self.packet, i, seen)
+            self.assertEqual(row["repeated"], int(i == 1))
+            self.assertTrue(response["choices"][0]["message"]["tool_calls"])
+            body = dict(status="ok", output=json.dumps(dict(bytes=7, more=True, content="private")))
+            feedback([dict(role="tool", content=json.dumps(body))], row)
+            self.assertEqual(row["read"], {"bytes": 7, "more": True})
             self.assertNotIn("private", json.dumps(row))
 
     def test_scan_diagnostics_exclude_content_in_both_views(self):
