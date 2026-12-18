@@ -1,6 +1,8 @@
 # 云端验收与 Harness 评测
 
-[长任务实验](harbor/long-tasks.md)按 Harness Leaderboard 的公开调用分布选取内部压力测试规模，记录 200 文件回查、容器内修复、云端 Qwen 配对和 [DeepSeek Flash 试跑](harbor/long-tasks.md#deepseek-flash-试跑)。HTTPX 参数解析中断单列，另两题未启动付费试次。旧版配对和付费入口继续使用各自的预算。
+**最新对照。** [Terminal-Bench 2.1 与 DeepSWE v1.1 六题](harbor/paired.md#六题正式结果)使用 DeepSeek Flash/high，各题分别运行 Decision 与 Checkpoint 8/2。两组都只通过投资组合。12 个位置中 7 个无效，只有一题的两次结果都有效。保留原默认配置。[逐次表](live/long-trials.csv)包含全部 573 笔请求的汇总，费用包含失败开销。运行 `bash benchmarks/live/verify.sh` 可离线核对所有已归档的 CSV。
+
+[评测选型与公开参照](../docs/agent-benchmark-research.md)解释这六题的用途。[长任务实验](harbor/long-tasks.md)按公开调用分布选取压力测试规模，记录 200 文件回查、容器内修复、云端 Qwen 配对和[此前的 DeepSeek Flash 试跑](harbor/long-tasks.md#deepseek-flash-试跑)。该次试跑止于 HTTPX 参数错误，与此次六题配对分开核算。
 
 问题是：在相同的任务、模型和预算下，哪些 Harness 设计能提高独立验收成功率或降低达成目标的成本？第 1～3 节不调用真实模型；第 4 节才测自主解题。
 
