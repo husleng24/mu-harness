@@ -22,6 +22,7 @@ on:
           - verify
           - checkout
           - argv
+          - environment
   push:
     branches: [bench/cloud, bench/long-tasks-01]
     paths:
@@ -196,20 +197,23 @@ jobs:
         run: |
           bash benchmarks/harbor/hosted.sh
           echo "PYTHONPATH=$PWD/benchmarks/harbor:$PWD/benchmarks/decision" >> "$GITHUB_ENV"
-      - name: Build the worker and provision a pinned CPU model on the runner
+      - name: Build and test the isolated worker
         if: matrix.suite != 'controls'
-        env:
-          CMAKE_BUILD_PARALLEL_LEVEL: 3
         run: |
           bash benchmarks/harbor/build-worker.sh
           sha256sum build/mu-worker >> results/runner.txt
           python -B -m unittest discover -s benchmarks/harbor
+      - name: Provision a pinned CPU model on the runner
+        if: matrix.suite != 'controls' && matrix.suite != 'environment'
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: 3
+        run: |
           python -m pip install -q --no-cache-dir llama-cpp-python==0.3.16 'numpy==1.26.4' Jinja2==3.1.6
           python -m pip check
           curl -fsSL 'https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf' \
             -o "$RUNNER_TEMP/reader.gguf"
           echo "MU_LOCAL_GGUF=$RUNNER_TEMP/reader.gguf" >> "$GITHUB_ENV"
-      - name: Check model delivery on fresh containers
+      - name: Check the selected suite on fresh containers
         env:
           OMP_NUM_THREADS: 4
           OPENBLAS_NUM_THREADS: 1

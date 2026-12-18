@@ -10,6 +10,15 @@ import smoke
 
 
 class Prepare(unittest.TestCase):
+    def test_environment_only_exercises_the_pinned_repositories(self):
+        from check_environment import CHECKS
+        jobs = smoke.plan("environment")
+        self.assertEqual({j["task"] for j in jobs}, set(CHECKS))
+        self.assertEqual(len(jobs), 3)
+        for job in jobs:
+            self.assertEqual((job["repository"], job["ref"]), smoke.DEEP)
+            self.assertEqual(job["suite"], "environment")
+
     def test_transfer_rewards_and_actual_patch_application(self):
         with gzip.open(Path(__file__).parent / "evidence/50337453953.jsonl.gz", "rt") as log:
             rows = list(map(json.loads, log))

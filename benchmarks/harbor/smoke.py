@@ -179,7 +179,7 @@ def replay_control(path, name, checksum, control):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("suite", choices=["controls", "paired", "transfer", *PAIRS, *AGENTS])
+    parser.add_argument("suite", choices=["controls", "paired", "transfer", "environment", *PAIRS, *AGENTS])
     tasks = TASKS | TRANSFER
     parser.add_argument("task", nargs="?", choices=tasks, help="omit to print the GitHub job matrix")
     args = parser.parse_args()
@@ -190,9 +190,13 @@ def main():
         parser.error("select one participant or controls for an individual trial")
     source, digest = tasks[args.task]
     if args.suite != "controls" and source != DEEP:
-        parser.error("model evaluation requires a DeepSWE task")
+        parser.error("this suite requires a DeepSWE task")
     path = Path("upstream", task_folder(source), args.task)
     name, checksum = prepare(path, source, digest)
+    if args.suite == "environment":
+        from check_environment import check
+        check(path, checksum, digest)
+        return
     for agent in ["nop", "oracle"]:
         trial(path, name, checksum, agent)
     if source == PRO_V2:
