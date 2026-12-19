@@ -21,7 +21,9 @@ class Checkout(unittest.TestCase):
         self.assertEqual(test_outcome(result(1, "mu-release=pending\n")), "failed")
         self.assertEqual(test_outcome(result(0, "mu-release=ready\n", "none")), "passed")
         for invalid in [result(0, "", "none"), result(1, "compile failed"), result(1, "mu-release=ready"),
-                        result(0, "mu-release=pending", "none"), result(127, ""), result(1, "", "timeout")]:
+                        result(0, "mu-release=pending", "none"), result(127, ""), result(1, "", "timeout"),
+                        result(1, "mu-release=ready\nmu-release=pending\n"), result(1, "not-mu-release=pending\n"),
+                        result(0, "mu-release=ready\nmu-release=ready\n", "none")]:
             with self.assertRaises(ValueError):
                 test_outcome(invalid)
 

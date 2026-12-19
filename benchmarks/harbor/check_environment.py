@@ -54,11 +54,12 @@ func TestMuRelease(t *testing.T) {
 def test_outcome(result):
     """A missing binary, a failed assertion and an unrelated test error are different."""
     state = result["error"], result["launch_errno"], result["exit_code"]
-    if state == ("launch", 2, 127):
+    markers = [line for line in result["stdout"].splitlines(keepends=True) if line.startswith("mu-release=")]
+    if state == ("launch", 2, 127) and not markers:
         return "unavailable"
-    if state == ("process_exit", 0, 1) and "mu-release=pending\n" in result["stdout"]:
+    if state == ("process_exit", 0, 1) and markers == ["mu-release=pending\n"]:
         return "failed"
-    if state == ("none", 0, 0) and "mu-release=ready\n" in result["stdout"]:
+    if state == ("none", 0, 0) and markers == ["mu-release=ready\n"]:
         return "passed"
     raise ValueError(f"unexpected project test outcome {state}")
 

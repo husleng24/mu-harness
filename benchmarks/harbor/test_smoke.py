@@ -34,11 +34,21 @@ class Prepare(unittest.TestCase):
             self.assertEqual([(r.get("replay", r["agent"]), r["rewards"]["reward"]) for r in trials], expected)
 
     def test_worker_environment_in_the_three_preflight_images(self):
+        from check_environment import verify_repositories
         root = Path(__file__).parent
         with gzip.open(root.parent / "live/evidence/50333142293.jsonl.gz", "rt") as log:
             tasks = {r["probe"]["task"]: r["probe"]["checksum"] for r in map(json.loads, log)}
         with gzip.open(root / "evidence/50347204228.jsonl.gz", "rt") as log:
             rows = list(map(json.loads, log))
+        with gzip.open(root / "evidence/50433832354.jsonl.gz", "rt") as log:
+            fresh = list(map(json.loads, log))
+        # The repository trial must retain every original image, commit and prerequisite.
+        for row in fresh:
+            outcomes = row.pop("repository")
+            verify_repositories(outcomes)
+            with self.assertRaises(ValueError):
+                verify_repositories(dict(outcomes, both=dict(outcomes["both"], submitted=False)))
+        self.assertCountEqual(fresh, rows)
         self.assertCountEqual([r["task"] for r in rows], [j["task"] for j in smoke.plan("environment")])
         success = dict(error="none", launch_errno=0, exit_code=0)
         for row in rows:

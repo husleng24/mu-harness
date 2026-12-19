@@ -114,6 +114,16 @@ class Argv(unittest.TestCase):
                 self.assertEqual(r['calls'], ['run_process'])
         self.assertEqual([sum(r['executed'] for r in rows if r['hint'] == h) for h in (False, True)], [3, 5])
 
+    def test_script_pairs_separate_decoding_matching_and_execution(self):
+        from argv_probe import SCRIPTS
+        rows = self.archive(50432756354, SCRIPTS)
+        for row in rows:
+            self.assertEqual(row['calls'], ['run_process'])
+            self.assertEqual((row['executed'], row['exact']), (int(row['argv_match']), row['argv_match']))
+        successes = {False: {'lines', 'json', 'heredoc'}, True: {'lines', 'json', 'heredoc', 'nested', 'path'}}
+        for hint, cases in successes.items():
+            self.assertEqual({r['case'] for r in rows if r['hint'] == hint and r['exact']}, cases)
+
     def test_batch_limit_is_enforced_even_with_a_reminder(self):
         widths = {f'batch-{n}': n for n in (8, 9, 10)}
         for row in self.archive(50349243014, widths):
