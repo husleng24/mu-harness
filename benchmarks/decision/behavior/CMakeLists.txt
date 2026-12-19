@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.16)
+project(mu_behavior_probe LANGUAGES C)
+
+# Build the disposable hosted policy separately from every production target.
+set(CMAKE_C_STANDARD 99)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+set(MU_BUILD_CODEX ON)
+set(MU_BUILD_TESTS OFF)
+set(MU_BUILD_EXAMPLE OFF)
+get_filename_component(root "../../.." ABSOLUTE)
+add_subdirectory("${root}" harness EXCLUDE_FROM_ALL)
+add_executable(behavior_peer policy.c ../peer.c "${root}/app/run.c" "${root}/app/agent_provider.c")
+target_compile_definitions(behavior_peer PRIVATE MU_PEER_TRANSPORT_ONLY)
+target_include_directories(behavior_peer PRIVATE "${root}/tests")
+target_link_libraries(behavior_peer PRIVATE mu_task mu_approval mu_codex)
+target_compile_options(behavior_peer PRIVATE -Wall -Wextra -Wpedantic -Werror)
+target_link_options(behavior_peer PRIVATE -Wl,--wrap=mu_cli_authorize)

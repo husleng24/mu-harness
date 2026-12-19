@@ -14,6 +14,7 @@ from paired import MODES, checked_action, compact, decode, evidence, supports_re
 WEIGHTS = {
     "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031": "Qwen3-0.6B-Q8_0",
     "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5": "Qwen3-4B-Q4_K_M",
+    "500a8806e85ee9c83f3ae08420295592451379b4f8cf2d0f41c15dffeb6b81f0": "Qwen3-14B-Q4_K_M",
 }
 CHOICES = ("report", "errors", "retest", "unknown")
 LETTERS = "ABCD"

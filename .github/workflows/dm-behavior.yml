@@ -1,0 +1,33 @@
+name: DM behavior checks (hosted CPU, no keys)
+
+on:
+  push:
+    branches: [bench/dm-behavior-01]
+    paths:
+      - '.github/workflows/dm-behavior.yml'
+      - 'benchmarks/decision/behavior/**'
+      - 'benchmarks/decision/peer.c'
+      - 'benchmarks/decision/reader.py'
+
+permissions:
+  contents: read
+
+jobs:
+  fixtures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash benchmarks/decision/behavior/build.sh
+      - name: Inspect real CLI requests on disposable workspaces
+        working-directory: benchmarks/decision
+        run: python3 -B -m behavior.inspect_inputs "$GITHUB_WORKSPACE/build-probe/behavior_peer" > "$RUNNER_TEMP/frames.txt"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: public-frames
+          path: ${{ runner.temp }}/frames.txt
+          if-no-files-found: error
+          retention-days: 14
