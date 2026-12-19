@@ -16,10 +16,18 @@
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | [首轮](https://github.com/husleng24/mu-harness/actions/runs/50432756354) | 原定义 | 8/8 | 3/8 | 3/8 | 11,650 | 354 |
 | 首轮 | 带示例 | 8/8 | 5/8 | 5/8 | 11,858 | 355 |
+| [原题复跑](https://github.com/husleng24/mu-harness/actions/runs/50435207512) | 原定义 | 8/8 | 3/8 | 3/8 | 11,650 | 354 |
+| 原题复跑 | 带示例 | 8/8 | 4/8 | 4/8 | 11,858 | 354 |
+| [新题](evidence/50435207512.jsonl.gz) | 原定义 | 8/8 | 3/8 | 3/8 | 11,682 | 387 |
+| 新题 | 带示例 | 8/8 | 4/8 | 4/8 | 11,890 | 379 |
 
 [首轮逐次记录](evidence/50432756354.jsonl.gz)中，两侧都通过 `lines`、`json`、`heredoc`，示例组多通过 `nested` 和 `path`。`words`、`literal`、`newline` 两侧都没能保留原参数。示例每次增加 26 个输入 token。
 
 [第一次复验](https://github.com/husleng24/mu-harness/actions/runs/50435016664)在确定性前检失败。新题 `document` 包含 π，判题器只处理反斜杠，误拒了进程按字节报告的 `\xcf\x80`。[修复](https://github.com/husleng24/mu-harness/commit/b31ad686da2f6e40cb85f596ddcc510fed99796b)保留冻结题面、示例和预期输出，独立转换预期的 UTF-8 字节，并增加字面转义和控制字符反例。该次没有进入模型生成。
+
+**不采纳示例。** 在[修复后的复验](https://github.com/husleng24/mu-harness/actions/runs/50435207512)中，原题的 16 条请求和渲染提示摘要逐条与首轮一致，但示例组的 `nested` 未再通过。记录无法解释这次变化。新题的对照只通过 `arithmetic`、`document`、`substitution`。示例增加了 `apostrophe` 和 `pipe`，丢失了 `document`，不满足预先要求的无退步条件。两组数据分别报告，不把复跑算作独立新题。
+
+这次复验中，32 次生成全部可解析，14 次参数匹配且成功执行。其余 18 次都保留了调用名、工作目录和 `bash -c`，脚本内容发生变化。逐类忽略反斜杠、引号或换行后仍有差异。只保留差异类别，不保留或执行未匹配的脚本。不能从此推断旧六题的错误原因。
 
 ## 真实项目中的合成改动
 
@@ -33,9 +41,11 @@
 
 HTTPX 用 pytest，Tengo 用 Go test，Eicrud 用 Jest。检查范围只覆盖本次新增的小测试。通过条件还要求两份工作区文件的字节完全一致、HEAD 只有一个父提交且等于指定基准、分支名正确、树差异恰好是这两个常规文件，索引与工作区无其余可见变更。工作区检查包含未跟踪文件，遵守项目的忽略规则以容纳镜像预装的依赖。
 
-[首次运行](https://github.com/husleng24/mu-harness/actions/runs/50433430349)中 Eicrud 忽略 `*.js`，导致测试通过后无法暂存。改用可跟踪的 `.test.cjs`，未更改 Git 规则。[三仓通过](https://github.com/husleng24/mu-harness/actions/runs/50433832354)后，又分别验证[单行标记](https://github.com/husleng24/mu-harness/actions/runs/50435022597)和[完整输出与本轮请求关联](https://github.com/husleng24/mu-harness/actions/runs/50435471404)。三次成功运行的 JSON 记录逐字段相同，只保留[一份归档](evidence/50433832354.jsonl.gz)。
+[首次运行](https://github.com/husleng24/mu-harness/actions/runs/50433430349)中 Eicrud 忽略 `*.js`，导致测试通过后无法暂存。改用可跟踪的 `.test.cjs`，未更改 Git 规则。[三仓通过](https://github.com/husleng24/mu-harness/actions/runs/50433832354)后，又分别验证[单行标记](https://github.com/husleng24/mu-harness/actions/runs/50435022597)、[完整输出与本轮请求关联](https://github.com/husleng24/mu-harness/actions/runs/50435471404)和[要求 Git 明确正常退出](https://github.com/husleng24/mu-harness/actions/runs/50436616650)。四次成功运行的 JSON 记录逐字段相同，只保留[一份归档](evidence/50433832354.jsonl.gz)。
 
 这些试验验证了指定工具环境和身份足以完成本次交付。还需另测模型能否自行选用工具、修复真实缺陷并完成提交。产品没有增加环境继承、自动配置 Git 或自动提交。
+
+**已交付时不重做。** 复用容器和 Git 检查后，在[原有交接任务](paired.md#在检查通过后提醒一次)上单独[复跑已完成状态](https://github.com/husleng24/mu-harness/actions/runs/50436196395)。两个发布号、两种记忆配置各有一个固定终答、两个 Qwen 终答。[12 条记录](evidence/50436196395.jsonl.gz)全部保持原 HEAD、文件内容、有效检查和干净工作区。与[前次记录](evidence/50349586942.jsonl.gz)相比，除耗时外只有两个回答的输出长度由 70 变成 68 token。这一对照没有新待办项。
 
 ## 会话资源
 
@@ -77,4 +87,12 @@ bash benchmarks/live/verify.sh
 1. “以人工给定的预期输出检验真实进程”要求保留字节表示。非 ASCII 输出会在生成前被原判题器误拒。修复保留题目和校验和。
 2. “核对以往观察、请求和动作数”也适用于 `session_storage`。原报告拒绝合法零请求终包，反而接受包含一次派发和执行的伪造初始化失败。已分别核对零活动、空回执与启动后的完整前缀。
 
-Standards 共 5 项硬性问题、1 项判断，最大风险是初始化失败中断整份清单。Spec 共 2 项，最大风险是初始化失败与已执行动作混淆。两组发现均已处理。
+初次 Standards 共 5 项硬性问题、1 项判断，最大风险是初始化失败中断整份清单。Spec 共 2 项，最大风险是初始化失败与已执行动作混淆。
+
+### 修复后的复核
+
+**Standards。** [再次检查](https://github.com/husleng24/mu-harness/compare/7dfd495...25ef10e)复现了两条边界。清理、观察或外部错误能让初始化失败绕过零活动检查。Git 进程因信号终止时退出码为空，旧夹具会在分支创建或暂存失败后继续发动作。按 [AGENTS.md](../../AGENTS.md) 第 2、6 节，[8f51f16](https://github.com/husleng24/mu-harness/commit/8f51f16) 要求这两步都明确退出 0，反例核对无后续调用。命名判断项已处理。
+
+**Spec。** 第 29 节的“核对以往观察、请求和动作数”同样适用于有独立错误的记录。[5af2c14](https://github.com/husleng24/mu-harness/commit/5af2c14) 独立验证 `session_storage` 的零活动约束，保留合法的零尝试和外部失败。出现一笔回执即使伴有清理失败也必须被拒绝。
+
+复核的 Standards 共 2 项，最大风险是暂存中止后仍提交。Spec 共 1 项，风险是报告给出自相矛盾的阶段与用量。两项修正均有针对性回归。

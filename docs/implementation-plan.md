@@ -2350,3 +2350,9 @@ SQLite 在原有尝试、观察、发布和终态事务内更新任务额度和�
 **云端回归。** [Linux 六组](https://github.com/husleng24/mu-harness/actions/runs/50435628039)对应 [eead957](https://github.com/husleng24/mu-harness/commit/eead95763bf52b25dc38b5640692320672c1e972)。核对 JUnit，GCC Debug、Release、ASan/UBSan 和 Clang Debug 各 93 项，关闭 Store 和关闭 TUI 各 68、56 项，合计 496 项，零失败、零跳过。Linux 的 `test_session` 通过链接器单独注入会话启动和恢复记录表的分配失败。无生产故障开关。`bash benchmarks/live/verify.sh` 逐字节复现 20 份历史表和中断清单。
 
 **回退。** 评测夹具与示例不进入 CLI。回退会话改动时同步恢复头文件、库和调用方并重新编译，无需迁移数据库或回放动作。新报告仍可读取省略阶段的历史记录。生产工具定义的调整须按第 9 节另行复验。
+
+**留出复验。** [32 条生成记录](../benchmarks/harbor/evidence/50435207512.jsonl.gz)中，原题重跑与新八题的两组完整通过数均为 3 和 4。留出题增两题、退一题，保留原工具定义。首次前检拒绝了正确的非 ASCII 输出，按进程字节转义契约修正判题后才生成，题目校验和不变。[三仓最终验证](https://github.com/husleng24/mu-harness/actions/runs/50436616650)包括本轮请求与观察核对，拒绝截断标记，Git 因信号终止后不再发起下一步。[已交付回归](https://github.com/husleng24/mu-harness/actions/runs/50436196395)的 12 条记录全部保持原提交。
+
+**离线复核。** 按[复核命令](../benchmarks/harbor/execution.md#复核)，Python 3.11、3.12、3.13 分别通过 114 项评测测试与 15 项仓库检查，另在 Harbor 0.24.0 环境通过 30 项。混合表只在有阶段信息时追加三列，全量历史文件不变。初始化失败必须核对零活动，即使外部判题或清理另有错误。没有执行新的上游自主解题或对外提交排行榜成绩。
+
+**最终验收。** [六组 Linux 验收](https://github.com/husleng24/mu-harness/actions/runs/50436694929)的全部 JUnit 均指向 [6103966](https://github.com/husleng24/mu-harness/commit/610396643f5b5222729a55cc8f3a07590c5d4f1d)，496 项零失败、零跳过。Release 另通过 114 项评测检查、15 项交付与预检检查，并复现旧表。与工作流固定的 `6ba1253` 对照，在同一题目、策略、存储方式与迭代上配对。1,600 条记忆基准样本形成 800 对，除版本名、耗时和进程峰值内存外其余字段一致。试题只有 5 道，重复测量不用于外推自主解题能力。
