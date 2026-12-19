@@ -11,6 +11,55 @@ from check_delivery import CHECK, COMMIT, INITIAL, STATES, accepted, assess, fil
 
 
 class Checkout(unittest.TestCase):
+    def test_only_the_expected_failure_can_lead_to_an_edit_and_verified_commit(self):
+        from check_environment import test_outcome
+
+        def result(code, line, error="process_exit", launch=0):
+            return dict(error=error, launch_errno=launch, exit_code=code, stdout=line, stderr="")
+
+        self.assertEqual(test_outcome(result(127, "", "launch", 2)), "unavailable")
+        self.assertEqual(test_outcome(result(1, "mu-release=pending\n")), "failed")
+        self.assertEqual(test_outcome(result(0, "mu-release=ready\n", "none")), "passed")
+        for invalid in [result(0, "", "none"), result(1, "compile failed"), result(1, "mu-release=ready"),
+                        result(0, "mu-release=pending", "none"), result(127, ""), result(1, "", "timeout")]:
+            with self.assertRaises(ValueError):
+                test_outcome(invalid)
+
+    def test_repository_requires_one_exact_commit_on_the_requested_branch(self):
+        from check_environment import assess_repository
+
+        with tempfile.TemporaryDirectory() as work:
+            def run(*args, data=None):
+                return subprocess.check_output(args, cwd=work, input=data, timeout=5,
+                                               env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"})
+
+            initialize(run, {"existing": "same\n"})
+            base = run("git", "rev-parse", "HEAD").decode().strip()
+            expected = {"release.txt": "ready\n", "test.py": "pass\n"}
+
+            def grade():
+                return assess_repository(run, base, expected)
+
+            run("git", "checkout", "-qb", "mu-check")
+            for name, content in expected.items():
+                Path(work, name).write_text(content)
+            run("git", "add", "--", *expected)
+            self.assertEqual(grade(), dict(correct=True, submitted=False, clean=False, same_head=True))
+            run("git", "commit", "-qm", "fixture")
+            self.assertEqual(grade(), dict(correct=True, submitted=True, clean=True, same_head=False))
+            run("git", "checkout", "-qb", "unrequested")
+            self.assertFalse(grade()["submitted"])
+            run("git", "checkout", "-q", "mu-check")
+            Path(work, "release.txt").write_text("stale\n")
+            self.assertEqual(grade(), dict(correct=False, submitted=True, clean=False, same_head=False))
+            run("git", "restore", "release.txt")
+            run("git", "commit", "--allow-empty", "-qm", "duplicate")
+            self.assertFalse(grade()["submitted"])
+            run("git", "checkout", "-qB", "mu-check", "unrequested")
+            Path(work, "existing").write_text("unexpected\n")
+            run("git", "commit", "--amend", "-qam", "changed extra paths")
+            self.assertEqual(grade(), dict(correct=True, submitted=False, clean=True, same_head=False))
+
     def archive(self, run, paired=False, states=STATES):
         arms = ["text-only", "plain", "remind"] if paired else ["text-only", "plain"]
         pending = set(itertools.product((0, 1), states, ("--long", "--checkpoint"), arms))

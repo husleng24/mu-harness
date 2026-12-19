@@ -85,8 +85,8 @@ def choose(messages, read, use_report):
     raise ValueError("unrecognized observation")
 
 
-def reply(turn, call):
-    message = dict(role="assistant", content="Verified." if call is None else None)
+def reply(turn, call, final="Verified."):
+    message = dict(role="assistant", content=final if call is None else None)
     if call:
         name, args = call
         fn = dict(name=name, arguments=json.dumps(args))

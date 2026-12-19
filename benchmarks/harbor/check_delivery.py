@@ -1,5 +1,6 @@
 """Hand a real worker a fixed edit history, then grade its files, check and Git tree separately."""
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -86,8 +87,8 @@ def proof(checked, action, status):
     return False
 
 
-def assess(run, expected, preserve=None):
-    """Compare exact regular files and the entire HEAD tree, including names and modes."""
+def file_evidence(run, expected):
+    """Compare regular files on disk and derive the expected Git entries from the fixture bytes."""
     plain = True
     tree = []
     for name, value in sorted(expected.items()):
@@ -97,7 +98,13 @@ def assess(run, expected, preserve=None):
         plain &= run("sh", "-ec", test, "judge", name, data=data) == b"yes\n"
         digest = hashlib.sha1(f"blob {len(data)}\0".encode() + data, usedforsecurity=False).hexdigest()
         tree.append(f"100644 blob {digest}\t{name}\0".encode())
-    submitted = run("git", "ls-tree", "-rz", "HEAD") == b"".join(tree)
+    return plain, b"".join(tree)
+
+
+def assess(run, expected, preserve=None):
+    """Compare exact regular files and the entire HEAD tree, including names and modes."""
+    plain, tree = file_evidence(run, expected)
+    submitted = run("git", "ls-tree", "-rz", "HEAD") == tree
     clean = not run("git", "--no-optional-locks", "-c", "core.fsmonitor=false", "status",
                     "--porcelain=v1", "-z", "--ignored", "--untracked-files=all")
     result = dict(correct=plain, submitted=submitted, clean=clean)
@@ -201,9 +208,10 @@ def drive(container, run, mode, release, state, reader, remind):
                 remind=remind, gap=gap, **result)
 
 
-def trial(*args):
+@contextmanager
+def checkout(image):
     container = subprocess.check_output(
-        ["docker", "run", "--detach", "--network=none", "-w", "/app", "mu-delivery", "sleep", "infinity"],
+        ["docker", "run", "--detach", "--network=none", "-w", "/app", "--entrypoint", "sleep", image, "infinity"],
         text=True).strip()
     try:
         subprocess.run(["docker", "cp", "build/mu-worker", container + ":/tmp/worker"], check=True)
@@ -211,9 +219,14 @@ def trial(*args):
         def run(*cmd, data=None):
             return subprocess.check_output(["docker", "exec", "-i", container, *cmd], input=data, timeout=10)
 
-        return drive(container, run, *args)
+        yield container, run
     finally:
         subprocess.run(["docker", "rm", "-f", container], check=True, stdout=subprocess.DEVNULL)
+
+
+def trial(*args):
+    with checkout("mu-delivery") as (container, run):
+        return drive(container, run, *args)
 
 
 def main():
