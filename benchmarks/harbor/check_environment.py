@@ -54,6 +54,8 @@ func TestMuRelease(t *testing.T) {
 def test_outcome(result):
     """A missing binary, a failed assertion and an unrelated test error are different."""
     state = result["error"], result["launch_errno"], result["exit_code"]
+    if result["stdout_truncated"] or result["output_incomplete"]:
+        raise ValueError("incomplete project test output")
     markers = [line for line in result["stdout"].splitlines(keepends=True) if line.startswith("mu-release=")]
     if state == ("launch", 2, 127) and not markers:
         return "unavailable"
@@ -78,6 +80,30 @@ def assess_repository(run, base, expected):
     return dict(correct=correct, submitted=submitted, clean=clean, same_head=head == base)
 
 
+def observation(message, turn, name, args):
+    """Match the tool result to this fixture turn, even for two identical test commands."""
+    data = json.loads(message["content"])
+    if message["role"] == "user":
+        proposed, data = data["records"][-2:]
+        # This fixture issues one decision followed by exactly one action per turn.
+        model = 2 * turn + 1
+        if (data["kind"] != "observation" or proposed["kind"] != "proposal_not_authorization"
+                or proposed["request"] != model or data["request"] != model + 1
+                or data["model_request"] != proposed["request"] or data["action"] != proposed["action"]
+                or proposed["name"] != name or json.loads(proposed["arguments"]) != args):
+            raise ValueError("mismatched projected observation")
+    elif message["role"] != "tool" or message["tool_call_id"] != f"c{turn}":
+        raise ValueError("mismatched tool response")
+    result = json.loads(data["output"])
+    if name == "run_process":
+        if (result["error"] not in ("none", "launch", "process_exit")
+                or data["status"] != ("ok" if result["error"] == "none" else "error")):
+            raise ValueError("unexpected process outcome")
+    elif data["status"] != "ok" or result["applied"] is not True:
+        raise ValueError("fixture mutation failed")
+    return result
+
+
 @contextmanager
 def worker(container, task):
     """One decision per real observation, including after a history rebuild."""
@@ -95,24 +121,8 @@ def worker(container, task):
             nonlocal turn
             proc.stdin.write(reply(turn, (name, args)))
             proc.stdin.flush()
-            message = receive()["messages"][-1]
-            data = json.loads(message["content"])
-            if message["role"] == "user":
-                proposed, data = data["records"][-2:]
-                if (data["kind"] != "observation" or proposed["kind"] != "proposal_not_authorization"
-                        or data["model_request"] != proposed["request"] or data["action"] != proposed["action"]
-                        or proposed["name"] != name or json.loads(proposed["arguments"]) != args):
-                    raise ValueError("mismatched projected observation")
-            elif message["role"] != "tool" or message["tool_call_id"] != f"c{turn}":
-                raise ValueError("mismatched tool response")
+            result = observation(receive()["messages"][-1], turn, name, args)
             turn += 1
-            result = json.loads(data["output"])
-            if name == "run_process":
-                if (result["error"] not in ("none", "launch", "process_exit")
-                        or data["status"] != ("ok" if result["error"] == "none" else "error")):
-                    raise ValueError("unexpected process outcome")
-            elif data["status"] != "ok" or result["applied"] is not True:
-                raise ValueError("fixture mutation failed")
             return result
 
         try:

@@ -11,15 +11,44 @@ from check_delivery import CHECK, COMMIT, INITIAL, STATES, accepted, assess, fil
 
 
 class Checkout(unittest.TestCase):
+    def test_an_earlier_projection_of_the_same_check_cannot_confirm_the_retest(self):
+        from check_environment import observation
+        name, args = CHECK
+        proposal = dict(kind="proposal_not_authorization", request=5, action=1,
+                        name=name, arguments=json.dumps(args))
+        output = dict(error="none", exit_code=0)
+        result = dict(kind="observation", request=6, model_request=5, action=1, status="ok",
+                      output=json.dumps(output))
+
+        def projected(**changes):
+            records = [proposal, dict(result, **changes)]
+            return dict(role="user", content=json.dumps(dict(records=records)))
+
+        self.assertEqual(observation(projected(), 2, name, args), output)
+        with self.assertRaises(ValueError):
+            observation(projected(), 4, name, args)
+        for change in (dict(model_request=3), dict(request=8), dict(action=2)):
+            with self.assertRaises(ValueError):
+                observation(projected(**change), 2, name, args)
+        native = dict(role="tool", tool_call_id="c0", content=json.dumps(result))
+        self.assertEqual(observation(native, 0, name, args), output)
+        with self.assertRaises(ValueError):
+            observation(native, 1, name, args)
+
     def test_only_the_expected_failure_can_lead_to_an_edit_and_verified_commit(self):
         from check_environment import test_outcome
 
         def result(code, line, error="process_exit", launch=0):
-            return dict(error=error, launch_errno=launch, exit_code=code, stdout=line, stderr="")
+            return dict(error=error, launch_errno=launch, exit_code=code, stdout=line, stderr="",
+                        stdout_truncated=False, output_incomplete=False)
 
         self.assertEqual(test_outcome(result(127, "", "launch", 2)), "unavailable")
         self.assertEqual(test_outcome(result(1, "mu-release=pending\n")), "failed")
         self.assertEqual(test_outcome(result(0, "mu-release=ready\n", "none")), "passed")
+        for item in (result(1, "mu-release=pending\n"), result(0, "mu-release=ready\n", "none")):
+            for flag in ("stdout_truncated", "output_incomplete"):
+                with self.assertRaises(ValueError):
+                    test_outcome(dict(item, **{flag: True}))
         for invalid in [result(0, "", "none"), result(1, "compile failed"), result(1, "mu-release=ready"),
                         result(0, "mu-release=pending", "none"), result(127, ""), result(1, "", "timeout"),
                         result(1, "mu-release=ready\nmu-release=pending\n"), result(1, "not-mu-release=pending\n"),
