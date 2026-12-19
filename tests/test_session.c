@@ -10,6 +10,20 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef MU_TEST_WRAP_CALLOC
+/* Fail just the selected record table, independent of other allocations. */
+static size_t fail_record_count;
+void *__real_calloc(size_t count, size_t size);
+void *__wrap_calloc(size_t count, size_t size)
+{
+    if (fail_record_count && count == fail_record_count && size == sizeof(mu_record_t)) {
+        fail_record_count = 0;
+        return NULL;
+    }
+    return __real_calloc(count, size);
+}
+#endif
+
 typedef enum {
     VIEW_COMPLETE, VIEW_CANCEL_PREPARE, VIEW_NO_KEY, VIEW_CANCEL_DESCRIBE,
     VIEW_NO_SPACE, VIEW_NO_DESCRIPTOR, VIEW_BYTE_SHORT, VIEW_NO_DISPATCH,
@@ -200,6 +214,9 @@ static void run(run_t *r)
     CHECK(r->result.has_main && r->result.main.context.records == r->records);
     CHECK(r->result.main_dispatches + r->result.summary_dispatches <= r->config.model_requests);
     CHECK(r->summary.executes == 0);
+    if (r->result.error != MU_SESSION_RESOURCE) {
+        CHECK(!r->result.resource.stage && !r->result.resource.limit_bytes && !r->result.resource.required_bytes);
+    }
 }
 
 /* Trigger after three groups, keeping the third outside the prefix. Only the
@@ -986,7 +1003,6 @@ static void adaptive(void)
         CHECK(r.result.resource.limit_bytes == required - 1 && r.result.resource.required_bytes == required);
         setup_adaptive(&r, limit-1, 5); r.config.summary_input_bytes = required; run(&r);
         CHECK(!r.result.error && r.summary.calls == 1 && r.result.main.finish == MU_COMPLETED);
-        CHECK(!r.result.resource.stage && !r.result.resource.limit_bytes && !r.result.resource.required_bytes);
     }
     setup_adaptive(&r, limit, 4); r.main.fault = 1; run(&r);
     CHECK(r.result.main.finish == MU_CANCELLED && !r.result.main.context_generation && r.main.discards == 1);
@@ -1043,7 +1059,9 @@ static mu_result_t project_after_window(void *config, const mu_context_t *source
     return rc;
 }
 
-static void cold_window(int restore)
+enum window_case { WINDOW_ONLY, RESTORE_LIMIT, RESTORE_ALLOCATION };
+
+static void cold_window(enum window_case scenario)
 {
     char dir[] = MU_TEST_TMP "/mu-window-cold-XXXXXX", work[] = MU_TEST_TMP "/mu-window-work-XXXXXX", path[128];
     mu_store_t *s = NULL;
@@ -1056,18 +1074,22 @@ static void cold_window(int restore)
     r.main.rounds = 48; r.config.host.kernel.max_steps = 97;
     r.main_model.prepare = rolling_prepare;
     r.storage.record_capacity = 12; r.storage.byte_capacity = 576;
-    if (restore) {
-        r.config.policy.plan = project_after_window;
-        r.config.json_workspace_bytes = 16 * sizeof(mu_record_t) - 1;
-    }
+    if (scenario != WINDOW_ONLY) r.config.policy.plan = project_after_window;
+    if (scenario == RESTORE_LIMIT) r.config.json_workspace_bytes = 16 * sizeof(mu_record_t) - 1;
     CHECK(!mu_store_open(dir, work, 1, &s) && !mu_store_start(s, 0, "task", "sample", &journal, &id));
     r.config.host.journal = &journal;
     run(&r);
-    if (restore) {
+    if (scenario != WINDOW_ONLY) {
         CHECK(r.result.error == MU_SESSION_RESOURCE && r.result.main.error == MU_HOST_ABORTED);
-        CHECK(r.result.resource.stage && !strcmp(r.result.resource.stage, "restore_records"));
-        CHECK(r.result.resource.limit_bytes == r.config.json_workspace_bytes);
-        CHECK(r.result.resource.required_bytes == 16 * sizeof(mu_record_t));
+        CHECK(r.result.resource.stage);
+        if (scenario == RESTORE_LIMIT) {
+            CHECK(!strcmp(r.result.resource.stage, "restore_records"));
+            CHECK(r.result.resource.limit_bytes == r.config.json_workspace_bytes);
+            CHECK(r.result.resource.required_bytes == 16 * sizeof(mu_record_t));
+        } else {
+            CHECK(!strcmp(r.result.resource.stage, "restore_storage"));
+            CHECK(!r.result.resource.limit_bytes && !r.result.resource.required_bytes);
+        }
         CHECK(r.main.calls == 5 && r.main.executes == 5 && !r.summary.calls);
         CHECK(r.result.main.archived_records == 6 && r.result.main.context.count == 10);
         CHECK(r.records[9].kind == MU_RECORD_OBSERVATION && r.records[9].request_id == 10);
@@ -1153,6 +1175,17 @@ int main(void)
     run_t r;
     size_t budget;
     int first, fault;
+#ifdef MU_TEST_WRAP_CALLOC
+    setup(&r, MU_MEMORY_SUMMARY, 4, 7);
+    fail_record_count = r.storage.record_capacity;
+    CHECK(mu_session_run(&r.config, &r.main_model, &r.summary_model, &r.tools, &r.storage,
+                         bytes("task"), &r.result) == MU_OK);
+    CHECK(!fail_record_count && r.result.error == MU_SESSION_RESOURCE && !r.result.has_main);
+    CHECK(r.result.resource.stage && !strcmp(r.result.resource.stage, "session_storage"));
+    CHECK(!r.result.resource.limit_bytes && !r.result.resource.required_bytes);
+    CHECK(!r.result.main_dispatches && !r.result.summary_dispatches);
+    CHECK(!r.main.calls && !r.main.executes && !r.summary.calls);
+#endif
     adaptive(); decision(); checkpoint(); inline_budget(); bounded_errors();
     recheck(NULL, &r, VIEW_COMPLETE, 1, "PASS", 5);
     recheck(NULL, &r, VIEW_COMPLETE, 0, "FAIL", 5);
@@ -1168,7 +1201,12 @@ int main(void)
     rollback(NULL, &r, 512, 7, MU_SESSION_OK);
     rollback(NULL, &r, r.main.progress_bytes-1, 7, MU_SESSION_RESOURCE);
 #ifdef MU_WITH_STORE
-    cold_summary(); cold_window(0); cold_window(1);
+    cold_summary(); cold_window(WINDOW_ONLY); cold_window(RESTORE_LIMIT);
+#ifdef MU_TEST_WRAP_CALLOC
+    fail_record_count = 16;
+    cold_window(RESTORE_ALLOCATION);
+    CHECK(!fail_record_count);
+#endif
     {
         char dir[] = MU_TEST_TMP "/mu-match-XXXXXX", work[] = MU_TEST_TMP "/mu-match-work-XXXXXX", path[128];
         mu_store_t *s = NULL;
