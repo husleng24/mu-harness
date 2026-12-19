@@ -63,12 +63,12 @@ def preflight_ok(task, client, row):
             and all(runner.metered(e, client) for e in events))
 
 
-def permitted(env, event):
+def permitted(env, event, *, ref=REF):
     return (env.get('GITHUB_ACTIONS') == 'true' and env.get('GITHUB_RUN_ATTEMPT') == '1'
             and env.get('GITHUB_RUN_NUMBER', '').isdecimal()
             and env.get('GITHUB_RUN_NUMBER') == env.get('APPROVED_RUN_NUMBER')
             and env.get('GITHUB_EVENT_NAME') == 'push' and event.get('created') is True
-            and env.get('GITHUB_REF') == event.get('ref') == REF
+            and env.get('GITHUB_REF') == event.get('ref') == ref
             and env.get('GITHUB_REPOSITORY') == REPOSITORY and env.get('GITHUB_ACTOR') == 'husleng24')
 
 

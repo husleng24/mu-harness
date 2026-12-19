@@ -527,7 +527,15 @@ def responses_calls(reply):
 
 
 class Meter:
-    def __init__(self, send, client=None, *, initial=None, ledger=None):
+    def __init__(self, send, client=None, *, initial=None, ledger=None, request_cap=None, peak_cap=10):
+        # A smaller study may tighten the transport budget without changing
+        # the worker profile. Never let a caller expand the frozen limits.
+        self.request_cap = request_limit(client) if request_cap is None else request_cap
+        self.peak_cap = peak_cap
+        if (type(self.request_cap) is not int or not 0 < self.request_cap <= request_limit(client)
+                or type(peak_cap) is not int or not 0 < peak_cap <= 10
+                or (client not in LONG and peak_cap != 10)):
+            raise ValueError('invalid transport budget')
         self.send = send
         self.client = client
         self.initial = initial
@@ -575,11 +583,11 @@ class Meter:
     def request(self, packet):
         if self.stop:
             return None
-        if len(self.events) >= request_limit(self.client):
+        if len(self.events) >= self.request_cap:
             self.stop = 'budget'
             return None
         # Check before sending. A response may itself cross the threshold.
-        if self.client in LONG and peak_cny(self.events) >= 10:
+        if self.client in LONG and peak_cny(self.events) >= self.peak_cap:
             self.stop = 'cost_budget'
             return None
         codex = self.client == 'codex'

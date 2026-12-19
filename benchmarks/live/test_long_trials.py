@@ -300,6 +300,21 @@ class LongTrial(unittest.TestCase):
         self.assertIsNone(self.meter.request(self.packet))
         self.assertEqual((self.meter.stop, self.send.call_count), ('budget', 256))
 
+    def test_synthetic_delivery_can_only_lower_the_long_trial_limits(self):
+        for cap, stop in [(32, 'budget'), (256, 'cost_budget')]:
+            self.send.reset_mock()
+            self.send.return_value = self.response(0, 15000, 0)
+            meter = runner.Meter(self.send, 'mu-checkpoint', request_cap=cap, peak_cap=1)
+            expected = min(cap, 34)
+            for _ in range(expected):
+                self.assertIsNotNone(meter.request(self.packet))
+            self.assertIsNone(meter.request(self.packet))
+            self.assertIsNone(meter.request(self.packet))
+            self.assertEqual((meter.stop, self.send.call_count), (stop, expected))
+        for kw in (dict(request_cap=257), dict(peak_cap=11), dict(request_cap=0), dict(peak_cap=float('nan'))):
+            with self.assertRaises(ValueError):
+                runner.Meter(self.send, 'mu-checkpoint', **kw)
+
     def test_projected_history_is_not_lost_or_double_counted(self):
         for client, boundaries in [('mu-long', range(3, 18)), ('mu-checkpoint', (9, 16))]:
             events = []

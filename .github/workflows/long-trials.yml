@@ -2,6 +2,12 @@ name: Paired Harbor transport checks (no API keys)
 
 on:
   workflow_dispatch:
+    inputs:
+      suite:
+        description: Verify the original Harbor tasks or only synthetic release fixtures
+        type: choice
+        default: harbor
+        options: [harbor, delivery]
 
 permissions:
   contents: read
@@ -23,10 +29,14 @@ jobs:
         with:
           persist-credentials: false
       - id: plan
+        env:
+          SUITE: ${{ inputs.suite }}
         run: |
           (cd benchmarks/live && python3 -B -m unittest discover)
-          (cd benchmarks/harbor && python3 -B -m unittest test_smoke)
-          matrix=$(/usr/bin/python3 -I benchmarks/live/long_trials.py plan)
+          (cd benchmarks/harbor && python3 -B -m unittest test_smoke test_delivery)
+          driver=long_trials
+          if [[ "$SUITE" == delivery ]]; then driver=delivery_trials; fi
+          matrix=$(/usr/bin/python3 -I "benchmarks/live/$driver.py" plan)
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
   trial:
@@ -50,17 +60,28 @@ jobs:
           repository: ${{ matrix.repository }}
           ref: ${{ matrix.ref }}
           path: upstream
-          sparse-checkout: tasks/${{ matrix.task }}
+          sparse-checkout: tasks/${{ matrix.task }}${{ matrix.suite == 'delivery' && '/task.toml' || '' }}
+          sparse-checkout-cone-mode: ${{ matrix.suite != 'delivery' }}
           persist-credentials: false
       - name: Build without credentials
         run: |
-          bash benchmarks/harbor/hosted.sh
+          if [[ "${{ matrix.suite }}" == delivery ]]; then
+            mkdir results
+            git rev-parse HEAD > results/runner.txt
+            git -C upstream rev-parse HEAD >> results/runner.txt
+          else
+            bash benchmarks/harbor/hosted.sh
+          fi
           bash benchmarks/harbor/build-worker.sh
           sha256sum build/mu-worker >> results/runner.txt
       - name: Verify baseline, official solution and synthetic tool feedback
+        if: matrix.suite == 'controls'
         run: |
           python -B benchmarks/harbor/smoke.py controls "$TASK"
           /usr/bin/python3 -I benchmarks/live/long_trials.py preflight "$TASK" "$CLIENT"
+      - name: Verify synthetic failure, fix, retest and delivery against a no-op
+        if: matrix.suite == 'delivery'
+        run: /usr/bin/python3 -I benchmarks/live/delivery_trials.py preflight "$TASK" "$CLIENT"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

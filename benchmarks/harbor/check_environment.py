@@ -16,6 +16,8 @@ CHECKS = {
 IDENTITY = ["sh", "-ec", "git var GIT_AUTHOR_IDENT >/dev/null && git var GIT_COMMITTER_IDENT >/dev/null"]
 ISOLATION = ["--network=none", "-w", "/app"]
 RELEASE = "mu_release.txt"
+COMMIT_ENV = ["env", "GIT_AUTHOR_NAME=Fixture", "GIT_AUTHOR_EMAIL=fixture@example.org",
+              "GIT_COMMITTER_NAME=Fixture", "GIT_COMMITTER_EMAIL=fixture@example.org"]
 PROJECTS = {
     "httpx-streaming-json-iteration": ("test_mu_release.py", r'''from pathlib import Path
 
@@ -226,15 +228,13 @@ def check(path, checksum, digest):
     for tag, prefix in (("default", []), ("path", tools[:2]), ("path_home", tools)):
         data[tag] = prerequisites(image, commands, prefix)
     # A synthetic identity for this command only. Do not touch config, refs or files.
-    identity = ["env", "GIT_AUTHOR_NAME=Fixture", "GIT_AUTHOR_EMAIL=fixture@example.org",
-                "GIT_COMMITTER_NAME=Fixture", "GIT_COMMITTER_EMAIL=fixture@example.org"]
-    data["fixture_git"] = prerequisites(image, {"git": IDENTITY}, identity)["git"]
+    data["fixture_git"] = prerequisites(image, {"git": IDENTITY}, COMMIT_ENV)["git"]
     if data["fixture_git"]["error"] != "none":
         raise ValueError("Git identity control failed")
     # All modifications, checks and commits go through the real worker. Only the
     # explicit project check and the commit can receive the per-command prefix.
     data["repository"] = {}
-    for arm, env, author in (("default", [], []), ("tools", tools, []), ("both", tools, identity)):
+    for arm, env, author in (("default", [], []), ("tools", tools, []), ("both", tools, COMMIT_ENV)):
         row = repository(image, head, PROJECTS[path.name], env, author)
         print(arm, row, flush=True)
         data["repository"][arm] = row
