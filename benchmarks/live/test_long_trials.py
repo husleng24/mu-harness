@@ -67,6 +67,14 @@ class Argv(unittest.TestCase):
         for changed in [messages(stdout='a"b\\n'), messages(stderr='extra'), messages(stdout_truncated=True)]:
             with self.assertRaises(ValueError):
                 check_outputs(changed, [command])
+        # The process wire distinguishes literal "\xHH" from the UTF-8 bytes it could denote.
+        text = 'π\\xcf\t\r\n\x01\x7f'
+        command = Command(['printf', '%s', text], text)
+        encoded = '\\xcf\\x80\\\\xcf\t\r\n\\x01\\x7f'
+        check_outputs(messages(stdout=encoded), [command])
+        for wrong in (command.stdout, encoded.upper(), encoded.replace('\\\\xcf', '\\xcf')):
+            with self.assertRaises(ValueError):
+                check_outputs(messages(stdout=wrong), [command])
 
     def test_rejected_script_diagnosis_is_bounded_and_never_changes_eligibility(self):
         from argv_probe import Command, matches, script_difference

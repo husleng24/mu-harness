@@ -107,6 +107,19 @@ def script_difference(calls, expected):
     return 'script'
 
 
+def escaped_bytes(text):
+    """Expected process wire representation, computed from the literal UTF-8 oracle."""
+    parts = []
+    for byte in text.encode('utf-8'):
+        if byte == ord('\\'):
+            parts.append('\\\\')
+        elif 32 <= byte < 127 or byte in b'\t\r\n':
+            parts.append(chr(byte))
+        else:
+            parts.append(f'\\x{byte:02x}')
+    return ''.join(parts)
+
+
 def check_outputs(messages, commands):
     if messages[-1]['role'] == 'user':
         rows = json.loads(messages[-1]['content'])['records'][-len(commands):]
@@ -119,11 +132,9 @@ def check_outputs(messages, commands):
         rows = [json.loads(m['content']) for m in tail]
     for row, command in zip(rows, commands, strict=True):
         output = json.loads(row['output'])
-        # The process adapter doubles backslashes in its escaped-byte representation.
-        expected = command.stdout.replace('\\', '\\\\')
         if (row['status'] != 'ok' or output['exit_code'] != 0 or output['output_incomplete']
                 or output['stdout_truncated'] or output['stderr_truncated']
-                or output['stdout'] != expected or output['stderr']):
+                or output['stdout'] != escaped_bytes(command.stdout) or output['stderr']):
             raise ValueError('process failed to preserve the arguments')
 
 
