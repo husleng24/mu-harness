@@ -151,7 +151,7 @@ def prerequisites(image, commands, prefix):
 
 def repair(call, project, tools, identity):
     test, source, argv = project
-    if call("run_process", cwd=".", argv=["git", "checkout", "-qb", "mu-check"])["exit_code"]:
+    if call("run_process", cwd=".", argv=["git", "checkout", "-qb", "mu-check"])["exit_code"] != 0:
         raise ValueError("could not create fixture branch")
     call("write_file", path=test, content=source, overwrite=False)
     call("write_file", path=RELEASE, content="pending\n", overwrite=False)
@@ -165,7 +165,7 @@ def repair(call, project, tools, identity):
     result["after"] = test_outcome(call("run_process", cwd=".", argv=tools + argv))
     if result["after"] != "passed":
         return result
-    if call("run_process", cwd=".", argv=["git", "add", "--", test, RELEASE])["exit_code"]:
+    if call("run_process", cwd=".", argv=["git", "add", "--", test, RELEASE])["exit_code"] != 0:
         raise ValueError("could not stage the tested files")
     commit = call("run_process", cwd=".", argv=identity + ["git", "commit", "-qm", "Verify release"])
     result["commit"] = commit["exit_code"]

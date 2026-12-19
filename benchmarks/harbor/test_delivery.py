@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 
 from check_delivery import CHECK, COMMIT, INITIAL, STATES, accepted, assess, files, initialize, note_gap, proof, starting
 
@@ -90,6 +91,21 @@ class Checkout(unittest.TestCase):
             Path(work, "existing").write_text("unexpected\n")
             run("git", "commit", "--amend", "-qam", "changed extra paths")
             self.assertEqual(grade(), dict(correct=True, submitted=False, clean=True, same_head=False))
+
+    def test_signal_stops_checkout_or_staging_before_any_further_action(self):
+        from check_environment import PROJECTS, repair
+
+        signal = dict(error="process_exit", exit_code=None, signal=15)
+        failed = dict(error="process_exit", exit_code=1, launch_errno=0, stdout="mu-release=pending\n",
+                      stdout_truncated=False, output_incomplete=False)
+        passed = dict(failed, error="none", exit_code=0, stdout="mu-release=ready\n")
+        before_add = [dict(exit_code=0), {}, {}, failed, {}, passed]
+        for step, prefix in (("checkout", []), ("add", before_add)):
+            call = Mock(side_effect=[*prefix, signal])
+            with self.assertRaises(ValueError):
+                repair(call, PROJECTS["httpx-streaming-json-iteration"], [], [])
+            self.assertEqual(call.call_args.kwargs["argv"][:2], ["git", step])
+            self.assertEqual(call.call_count, len(prefix) + 1)
 
     def archive(self, run, paired=False, states=STATES):
         arms = ["text-only", "plain", "remind"] if paired else ["text-only", "plain"]
