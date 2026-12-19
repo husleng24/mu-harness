@@ -98,3 +98,80 @@ jobs:
             results/*-127.jsonl
           retention-days: 14
           if-no-files-found: warn
+
+  follow:
+    needs: fixtures
+    if: github.repository == 'husleng24/mu-harness' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[hosted-follow]')
+    name: ${{ matrix.model }} / follow ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 335
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        part: [0, 1, 2]
+        model: [4B, 14B]
+    env:
+      SIZE: ${{ matrix.model }}
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the same peer and provision the same pinned reader
+        run: |
+          mkdir results
+          bash benchmarks/decision/behavior/build.sh
+          git rev-parse HEAD > "results/follow-$SIZE-$PART-revision.txt"
+          sha256sum build-probe/behavior_peer >> "results/follow-$SIZE-$PART-revision.txt"
+          bash benchmarks/decision/behavior/provision.sh "$SIZE"
+      - name: Test autonomous tasks, reminder timing or obsolete evidence
+        working-directory: benchmarks/decision
+        run: |
+          "$RUNNER_TEMP/reader/bin/python" -B -m behavior.follow "$GITHUB_WORKSPACE/build-probe/behavior_peer" \
+            "$GITHUB_WORKSPACE/results/follow-$SIZE-$PART.jsonl" --model "$RUNNER_TEMP/reader.gguf" \
+            --size "$SIZE" --index "$PART"
+      - name: Retain even unfinished outputs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: follow-${{ matrix.model }}-${{ matrix.part }}
+          path: results/
+          retention-days: 14
+          if-no-files-found: error
+
+  regression:
+    if: github.repository == 'husleng24/mu-harness' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[hosted-follow]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    env:
+      CC: clang
+      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+      LC_ALL: C.UTF-8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run CLI and memory regressions with sanitizers
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DMU_BUILD_CODEX=ON -DMU_BUILD_STORE=ON -DMU_ENABLE_SANITIZERS=ON
+          cmake --build build --parallel 3
+          ctest --test-dir build --output-on-failure --no-tests=error --output-junit "$RUNNER_TEMP/regression.xml"
+      - name: Check fixture peers under both sanitizers
+        run: |
+          cmake -S benchmarks/decision/behavior -B build-safe -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
+          cmake --build build-safe --target behavior_peer --parallel 3
+          cd benchmarks/decision
+          python3 -B -m behavior.checks "$GITHUB_WORKSPACE/build-safe/behavior_peer" "$RUNNER_TEMP/base-safe.jsonl"
+          python3 -B -m behavior.follow "$GITHUB_WORKSPACE/build-safe/behavior_peer" "$RUNNER_TEMP/follow-safe.jsonl"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sanitized
+          path: |
+            ${{ runner.temp }}/regression.xml
+            ${{ runner.temp }}/*-safe.jsonl
+          retention-days: 14
+          if-no-files-found: warn
