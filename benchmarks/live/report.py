@@ -247,7 +247,7 @@ def validate_trace(row):
     if row.get('resource', {}).get('stage') == 'session_storage':
         if (row['finish'] != -1 or row['host_error'] or row['chat_error'] != 'none'
                 or events or row.get('outcomes') != [] or row['dispatches'] or row['observations']
-                or any(row[name] for name in DIAGNOSTICS)):
+                or any(row[name] for name in DIAGNOSTICS if name != 'cleanup_failed')):
             raise ValueError('unexpected activity before Host startup')
         return
     if not row['last_request_id']:

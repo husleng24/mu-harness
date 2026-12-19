@@ -399,6 +399,10 @@ class LongTrial(unittest.TestCase):
         result = long_report.inventory(row['task'], row['client'], record)
         self.assertEqual((result['resource_stage'], result['attempts'], result['steps'], result['executed'],
                           result['valid']), ('session_storage', 0, 0, 0, False))
+        for change in (dict(cleanup_failed=1), dict(error='UnexpectedVerifier')):
+            interrupted = long_report.inventory(row['task'], row['client'], dict(record, paid=dict(row, **change)))
+            self.assertEqual((interrupted['resource_stage'], interrupted['attempts'], interrupted['valid']),
+                             ('session_storage', 0, False))
         missing = dict(row)
         del missing['outcomes']
         with self.assertRaises(ValueError):
@@ -425,8 +429,14 @@ class LongTrial(unittest.TestCase):
         result = long_report.inventory(row['task'], row['client'], record)
         self.assertEqual((result['resource_stage'], result['resource_limit_bytes'],
                           result['resource_required_bytes'], result['valid']), ('summary', 65536, 65537, False))
+        startup = dict(stage='session_storage', limit_bytes=0, required_bytes=0)
+        for change in (dict(cleanup_failed=1), dict(tool_cleanup=1), dict(observation_missing=1),
+                       dict(error='UnexpectedVerifier')):
+            forged = dict(row, resource=startup, **change)
+            with self.assertRaises(ValueError):
+                long_report.inventory(row['task'], row['client'], dict(record, paid=forged))
         for bad in (None, dict(detail, payload='hidden'), dict(detail, stage='hidden'),
-                    dict(stage='session_storage', limit_bytes=0, required_bytes=0),
+                    startup,
                     dict(detail, required_bytes=65536), dict(detail, limit_bytes=True),
                     dict(detail, required_bytes=2**64), dict(detail, stage='json_workspace')):
             with self.assertRaises(ValueError):
@@ -436,7 +446,8 @@ class LongTrial(unittest.TestCase):
         self.assertFalse(runner.finished(row))
         with self.assertRaises(ValueError):
             report.validate_candidate(row)
-        for change in (dict(steps=2), dict(host_error=0), dict(finish=3), dict(outcomes=[]), dict(valid=True)):
+        for change in (dict(steps=2), dict(host_error=0), dict(finish=3), dict(outcomes=[]), dict(valid=True),
+                       dict(stop='bridge', error='UnexpectedVerifier')):
             with self.assertRaises(ValueError):
                 long_report.inventory(row['task'], row['client'], dict(record, paid=dict(row, **change)))
 

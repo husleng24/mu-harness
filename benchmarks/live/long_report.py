@@ -103,6 +103,8 @@ def inventory(task, client, record):
         result[field] = row.get(field)
     result['stop'] = report.stop_cause(row)
     if detail := runner.resource_details(row):
+        if result['stop'] != 'session_resource':
+            raise ValueError('resource diagnosis for a different stop')
         result.update(resource_stage=detail['stage'], resource_limit_bytes=detail['limit_bytes'],
                       resource_required_bytes=detail['required_bytes'])
     # A cost stop, failed transport or killed worker cannot certify actions
@@ -111,8 +113,12 @@ def inventory(task, client, record):
     # diagnostic packet. The frozen completion rule above never scores it.
     resource = (result['stop'] == 'session_resource' and not row['error'] and not row.get('cleanup_failed')
                 and not row.get('tool_cleanup') and not row.get('observation_missing'))
-    if 'outcomes' in row and (runner.finished(row) or resource):
+    publish = 'outcomes' in row and (runner.finished(row) or resource)
+    # A separate verifier or cleanup failure can suppress the metrics, but
+    # cannot make a paid attempt compatible with pre-Host allocation failure.
+    if publish or (detail and detail['stage'] == 'session_storage'):
         report.validate_trace(row)
+    if publish:
         activity = report.activity_metrics(row)
         for field in ('steps', 'proposed', 'executed', 'observations', 'tool_errors', 'invalid', 'denied', 'truncated'):
             result[field] = row[field]
@@ -121,7 +127,7 @@ def inventory(task, client, record):
         for field in ('read_ok', 'rereads', 'rereads_in_window', 'rereads_without_write_or_process',
                       'replacements', 'first_replacement', 'last_replacement', 'returned_after', 'rerun_ok'):
             result[field] = activity[field]
-    elif (resource and 'resource' in row) or (row['valid'] and row['stop'] != 'cost_budget'):
+    elif (resource and detail) or (row['valid'] and row['stop'] != 'cost_budget'):
         raise ValueError('missing worker outcomes')
     return result
 
