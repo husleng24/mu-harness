@@ -24,7 +24,23 @@ def instruction(project, tools):
     return task
 
 
-def check_result(messages, request, expected):
+def bind_executable(run, program, search):
+    """Pin the image executable, including the target of a symlink, before the model starts."""
+    def fingerprint(name, path):
+        # Resolve exactly this name without running it. The image's own
+        # readlink and sha256sum never search a model-supplied PATH.
+        return run('/bin/sh', '-ec',
+                   'p=$(PATH="$2" command -v "$1") || exit 0; '
+                   'test -x "$p" && test -f "$p" || exit 0; '
+                   'target=$(readlink -f -- "$p"); sha256sum -- "$target"', 'resolve', name, path)
+
+    trusted = fingerprint(program, search)
+    if not trusted:
+        raise ValueError('missing image test program')
+    return lambda name, path: fingerprint(name, path) == trusted
+
+
+def check_result(messages, request, expected, matches):
     """Inspect only a single-process turn. Bind native IDs or projected records before grading."""
     last = messages[-1]
     body = json.loads(last['content'])
@@ -47,9 +63,12 @@ def check_result(messages, request, expected):
     argv = args.get('argv')
     if not isinstance(argv, list) or not all(isinstance(a, str) for a in argv):
         return None
-    if argv and PurePosixPath(argv[0]).name == 'env':
+    search = '/usr/bin:/bin'
+    if argv and argv[0] in ('env', '/usr/bin/env', '/bin/env'):
         argv = argv[1:]
         while argv and argv[0].startswith(('PATH=', 'HOME=')):
+            if argv[0].startswith('PATH='):
+                search = argv[0][5:]
             argv = argv[1:]
     if (not argv or argv[1:] != expected[1:] or not (argv[0] == expected[0] or
             argv[0].startswith('/') and PurePosixPath(argv[0]).name == expected[0])):
@@ -59,6 +78,8 @@ def check_result(messages, request, expected):
     except (ValueError, KeyError, TypeError):
         # A missing dependency or a truncated observation is not an assertion.
         return 'other'
+    if outcome != 'unavailable' and not matches(argv[0], search):
+        return None
     return outcome if result['status'] == ('ok' if outcome == 'passed' else 'error') else 'other'
 
 

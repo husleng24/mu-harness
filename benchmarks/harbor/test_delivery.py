@@ -41,13 +41,13 @@ class Checkout(unittest.TestCase):
 
         def result(code, line, error="process_exit", launch=0):
             return dict(error=error, launch_errno=launch, exit_code=code, stdout=line, stderr="",
-                        stdout_truncated=False, output_incomplete=False)
+                        stdout_truncated=False, stderr_truncated=False, output_incomplete=False)
 
         self.assertEqual(test_outcome(result(127, "", "launch", 2)), "unavailable")
         self.assertEqual(test_outcome(result(1, "mu-release=pending\n")), "failed")
         self.assertEqual(test_outcome(result(0, "mu-release=ready\n", "none")), "passed")
         for item in (result(1, "mu-release=pending\n"), result(0, "mu-release=ready\n", "none")):
-            for flag in ("stdout_truncated", "output_incomplete"):
+            for flag in ("stdout_truncated", "stderr_truncated", "output_incomplete"):
                 with self.assertRaises(ValueError):
                     test_outcome(dict(item, **{flag: True}))
         for invalid in [result(0, "", "none"), result(1, "compile failed"), result(1, "mu-release=ready"),
@@ -97,7 +97,7 @@ class Checkout(unittest.TestCase):
 
         signal = dict(error="process_exit", exit_code=None, signal=15)
         failed = dict(error="process_exit", exit_code=1, launch_errno=0, stdout="mu-release=pending\n",
-                      stdout_truncated=False, output_incomplete=False)
+                      stdout_truncated=False, stderr_truncated=False, output_incomplete=False)
         passed = dict(failed, error="none", exit_code=0, stdout="mu-release=ready\n")
         before_add = [dict(exit_code=0), {}, {}, failed, {}, passed]
         for step, prefix in (("checkout", []), ("add", before_add)):

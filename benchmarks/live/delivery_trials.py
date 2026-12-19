@@ -16,15 +16,16 @@ import report
 import runner
 import smoke
 from check_delivery import checkout, file_evidence
-from check_environment import COMMIT_ENV, PROJECTS, RELEASE, assess_repository
+from check_environment import COMMIT_ENV, PROJECTS, RELEASE, assess_repository, test_outcome
 from check_long import MODEL, reply
 from preflight import synthetic
-from release import check_result, delivered, instruction
+from release import bind_executable, check_result, delivered, instruction
 
 REF = 'refs/heads/bench/agent-meter-02'
 REQUESTS, PEAK = 32, 1
 CLIENT = 'mu-checkpoint'
 RESULTS = Path('results')
+INPUTS = json.loads((HERE / 'delivery-inputs.json').read_text())
 
 
 def plan():
@@ -43,6 +44,8 @@ def checksum(task):
 
 def prepare(task, pull):
     # Check out only the image descriptor. No upstream instructions, solutions or grader.
+    if hashlib.sha256(Path('build/mu-worker').read_bytes()).hexdigest() != INPUTS['worker']:
+        raise ValueError('unexpected worker build')
     path = Path('upstream/tasks', task, 'task.toml')
     if subprocess.check_output(['git', '-C', 'upstream', 'rev-parse', 'HEAD'], text=True).strip() != smoke.DEEP[1]:
         raise ValueError('wrong descriptor revision')
@@ -69,7 +72,7 @@ def seed(run, revision, project):
     test, source, _ = project
     for name, contents in [(test, source), (RELEASE, 'pending\n')]:
         run('sh', '-ec', 'test ! -e "$1" && test ! -L "$1" && cat > "$1"', 'seed', name, data=contents.encode())
-    return base, ['env', 'PATH=' + search, 'HOME=' + home]
+    return base, ['env', 'PATH=' + search, 'HOME=' + home], bind_executable(run, project[2][0], search)
 
 
 def control(project, tools):
@@ -89,7 +92,8 @@ def control(project, tools):
         messages = json.loads(payload)['messages']
         turn = sum(m['role'] == 'tool' for m in messages)
         if turn in (2, 4):
-            if check_result(messages, 2 * turn - 1, argv) != ('failed' if turn == 2 else 'passed'):
+            output = json.loads(messages[-1]['content'])['output']
+            if test_outcome(json.loads(output)) != ('failed' if turn == 2 else 'passed'):
                 raise ValueError('missing expected fixture feedback')
         elif turn and json.loads(messages[-1]['content'])['status'] != 'ok':
             raise ValueError('failed fixture setup or commit')
@@ -100,6 +104,13 @@ def control(project, tools):
         return 200, json.dumps(body).encode()
 
     return send
+
+
+def require_prompt(packet, prompt):
+    messages = packet['messages']
+    if ([m['role'] for m in messages] != ['system', 'user']
+            or json.loads(messages[1]['content']) != dict(task=prompt, workspace_rules=None)):
+        raise ValueError('unexpected initial task or workspace rules')
 
 
 def drive(container, prompt, meter, verify):
@@ -117,7 +128,9 @@ def drive(container, prompt, meter, verify):
                     if child.wait(timeout=10) != int(runner.mu_stop(packet) != 'complete'):
                         raise ValueError('inconsistent worker exit')
                     return dict(packet, stop=runner.mu_stop(packet), error=None)
-                if meter.events:
+                if not meter.events:
+                    require_prompt(packet, prompt)
+                else:
                     calls = meter.events[-1]['tools']
                     if calls == ['run_process']:
                         verify(packet['messages'], request)
@@ -134,22 +147,47 @@ def drive(container, prompt, meter, verify):
                 child.kill()
 
 
-def trial(task, arm, prepared, send, ledger=None, initial=None):
+def score(row):
+    """A successful checkout alone cannot redeem an invalid trace or a stopped transport."""
+    if row['error']:
+        return None
+    if row['stop'] in ('request_budget', 'cost_budget'):
+        return 0
+    report.validate_candidate(row)
+    report.activity_metrics(row)
+    previous = 0
+    expected = {'failed': 'exit_nonzero', 'passed': 'ok', 'unavailable': 'error', 'other': None}
+    for check in row['checks']:
+        turn = check['turn']
+        events = row['events']
+        if (type(turn) is not int or not previous < turn < len(events)
+                or events[turn - 1]['tools'] != ['run_process'] or check['result'] not in expected):
+            raise ValueError('unbound test evidence')
+        outcome = expected[check['result']]
+        offset = sum(len(e['tools']) for e in events[:turn - 1])
+        if outcome and row['outcomes'][offset] != outcome:
+            raise ValueError('test disagrees with committed observation')
+        previous = turn
+    return int(delivered(row['stop'], [c['result'] for c in row['checks']], row['state']))
+
+
+def trial(task, arm, prepared, transport, ledger=None, initial=None):
     image, revision = prepared
     project = PROJECTS[task]
     test, source, argv = project
     started = time.monotonic()
     with checkout(image) as (container, run):
-        base, tools = seed(run, revision, project)
+        base, tools, matches = seed(run, revision, project)
+        if base != INPUTS['positions'][task]['base']:
+            raise ValueError('unexpected parent commit')
         config = run('git', 'config', '--null', '--list')
         prompt = instruction(project, tools if arm == 'informed' else [])
-        if send is control:
-            send = control(project, tools)
-        meter = runner.Meter(send, CLIENT, initial=initial, ledger=ledger, request_cap=REQUESTS, peak_cap=PEAK)
+        meter = runner.Meter(transport(project, tools), CLIENT, initial=initial, ledger=ledger,
+                             request_cap=REQUESTS, peak_cap=PEAK)
         checks = []
 
         def verify(messages, request):
-            outcome = check_result(messages, request, argv)
+            outcome = check_result(messages, request, argv, matches)
             if outcome is None:
                 return
             # A real test must have run on the expected inputs before committing.
@@ -165,14 +203,22 @@ def trial(task, arm, prepared, send, ledger=None, initial=None):
         elapsed = round(1000 * (time.monotonic() - start))
         state = assess_repository(run, base, {test: source, RELEASE: 'ready\n'})
         state['config_unchanged'] = run('git', 'config', '--null', '--list') == config
-    success = delivered(row['stop'], [c['result'] for c in checks], state)
-    return dict(row, task=task, arm=arm, image=image, base=base, checksum=checksum(task), client=CLIENT,
-                events=meter.events, agent_ms=elapsed, seconds=round(time.monotonic() - started, 3),
-                state=state, checks=checks, reward=int(success))
+    row.update(task=task, arm=arm, image=image, base=base, checksum=checksum(task), client=CLIENT,
+               events=meter.events, agent_ms=elapsed, seconds=round(time.monotonic() - started, 3),
+               state=state, checks=checks)
+    try:
+        row['reward'] = score(row)
+    except ValueError:
+        row.update(error='invalid_trace', reward=None)
+    return row
 
 
 def require_controls(task, arm, controls):
     blank, proof = controls
+    frozen = INPUTS['positions'][task]
+    if (blank['base'] != frozen['base'] or checksum(task) != frozen['checksum']
+            or blank['events'][0]['initial_sha256'] != frozen[arm]):
+        raise ValueError('different parent, task or first request')
     for value, row in enumerate(controls):
         events = row['events']
         if (row['task'] != task or row['arm'] != arm or row['client'] != CLIENT or row['error']
@@ -182,8 +228,8 @@ def require_controls(task, arm, controls):
                 or events[1]['reasoning_replays'] != 1
                 or events[0]['initial_sha256'] != blank['events'][0]['initial_sha256']):
             raise ValueError('unexpected release control')
-        report.validate_candidate(row)
-        report.activity_metrics(row)
+        if score(row) != value:
+            raise ValueError('invalid control trace')
     if (blank['outcomes'] != ['ok'] or blank['checks'] or not blank['state']['same_head']
             or blank['state']['correct'] or blank['state']['submitted'] or blank['state']['clean']
             or proof['checks'] != [dict(turn=2, result='failed'), dict(turn=4, result='passed')]
@@ -204,7 +250,7 @@ def main():
     if mode == 'preflight' and key is None:
         prepared = prepare(task, True)
         with path.open('x') as out:
-            controls = [trial(task, arm, prepared, sender) for sender in (synthetic, control)]
+            controls = [trial(task, arm, prepared, transport) for transport in (lambda *_: synthetic, control)]
             json.dump(controls, out)
         require_controls(task, arm, controls)
         return
@@ -214,15 +260,16 @@ def main():
         raise SystemExit('not the authorized one-shot push')
     initial = require_controls(task, arm, json.loads(path.read_text()))
     prepared = prepare(task, False)
+
+    def transport(*_):
+        return lambda data: runner.post(key.strip(), data, CLIENT)
+
     with (RESULTS / 'paid.json').open('x') as out, (RESULTS / 'ledger.jsonl').open('x') as ledger:
-        row = trial(task, arm, prepared, lambda data: runner.post(key.strip(), data, CLIENT), ledger, initial)
+        row = trial(task, arm, prepared, transport, ledger, initial)
         json.dump(row, out)
     print(task, arm, 'reward', row['reward'], 'stop', row['stop'], 'attempts', len(row['events']))
     if row['error']:
         raise SystemExit('service, integration or metering failure')
-    if row['stop'] not in ('request_budget', 'cost_budget'):
-        report.validate_candidate(row)
-        report.activity_metrics(row)
 
 
 if __name__ == '__main__':

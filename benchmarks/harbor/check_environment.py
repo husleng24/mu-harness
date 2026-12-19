@@ -56,7 +56,7 @@ func TestMuRelease(t *testing.T) {
 def test_outcome(result):
     """A missing binary, a failed assertion and an unrelated test error are different."""
     state = result["error"], result["launch_errno"], result["exit_code"]
-    if result["stdout_truncated"] or result["output_incomplete"]:
+    if result["stdout_truncated"] or result["stderr_truncated"] or result["output_incomplete"]:
         raise ValueError("incomplete project test output")
     markers = [line for line in result["stdout"].splitlines(keepends=True) if line.startswith("mu-release=")]
     if state == ("launch", 2, 127) and not markers:

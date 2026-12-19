@@ -1,12 +1,15 @@
 """The delivery study never uses a network or a model credential in these tests."""
 import json
+from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 
 import delivery_trials as study
 import long_trials
 import runner
 from check_environment import COMMIT_ENV, PROJECTS
-from release import check_result, delivered, instruction
+from release import bind_executable, check_result, delivered, instruction
 
 
 class Delivery(unittest.TestCase):
@@ -21,6 +24,9 @@ class Delivery(unittest.TestCase):
                          {(t, arm) for t in runner.DEEP_SWE for arm in ('plain', 'informed')})
         self.assertEqual((study.REQUESTS, study.PEAK), (32, 1))
         for task, project in PROJECTS.items():
+            frozen = study.INPUTS['positions'][task]
+            self.assertEqual(study.checksum(task), frozen['checksum'])
+            self.assertNotEqual(frozen['plain'], frozen['informed'])
             plain = instruction(project, [])
             informed = instruction(project, self.prefix)
             self.assertTrue(informed.startswith(plain))
@@ -45,7 +51,7 @@ class Delivery(unittest.TestCase):
     def messages(self, argv, *, projected=False, wrong=False, truncated=False):
         args = json.dumps(dict(cwd='.', argv=argv))
         result = dict(error='none', launch_errno=0, exit_code=0, stdout='mu-release=ready\n',
-                      stdout_truncated=truncated, output_incomplete=False)
+                      stdout_truncated=truncated, stderr_truncated=False, output_incomplete=False)
         body = dict(status='ok', output=json.dumps(result))
         if projected:
             proposal = dict(kind='proposal_not_authorization', request=9, action=1,
@@ -59,12 +65,14 @@ class Delivery(unittest.TestCase):
     def test_match_only_the_current_standalone_test_and_complete_output(self):
         for projected in (True, False):
             def result(argv, **kw):
-                return check_result(self.messages(argv, projected=projected, **kw), 9, self.argv)
+                return check_result(self.messages(argv, projected=projected, **kw), 9, self.argv,
+                                    lambda name, path: not name.startswith('/tmp/') and path != '/tmp')
             self.assertEqual(result(self.prefix + self.argv), 'passed')
             self.assertEqual(result(self.argv), 'passed')
             self.assertEqual(result(['/opt/bin/' + self.argv[0], *self.argv[1:]]), 'passed')
-            for prefix in (['echo'], ['sh', '-c'], ['env', 'FAKE=yes']):
+            for prefix in (['echo'], ['sh', '-c'], ['env', 'FAKE=yes'], ['/tmp/env'], ['env', 'PATH=/tmp']):
                 self.assertIsNone(result(prefix + self.argv))
+            self.assertIsNone(result(['/tmp/' + self.argv[0], *self.argv[1:]]))
             self.assertEqual(result(self.argv, truncated=True), 'other')
             with self.assertRaises(ValueError):
                 result(self.argv, wrong=True)
@@ -78,3 +86,34 @@ class Delivery(unittest.TestCase):
         for key in state:
             self.assertFalse(delivered('complete', checks, dict(state, **{key: not state[key]})))
         self.assertFalse(delivered('cost_budget', checks, state))
+
+    def test_test_program_is_pinned_by_target_and_bytes_before_handoff(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            real, other = root / 'check', root / 'other' / 'check'
+            other.parent.mkdir()
+            for path in (real, other):
+                path.write_bytes(b'expected')
+                path.chmod(0o755)
+            matches = bind_executable(lambda *args: subprocess.check_output(args), 'check', temp)
+            self.assertTrue(matches('check', temp))
+            self.assertTrue(matches(str(real), '/usr/bin:/bin'))
+            self.assertFalse(matches('check', str(other.parent)))
+            self.assertFalse(matches(str(other), temp))
+            real.write_bytes(b'different')
+            self.assertFalse(matches('check', temp))
+
+    def test_first_message_cannot_include_repository_rules_or_a_different_task(self):
+        for change in ({'workspace_rules': {'content': 'unexpected'}}, {'task': 'unrelated'}, {'handoff': []}):
+            first = dict(task='fixture', workspace_rules=None)
+            first.update(change)
+            packet = dict(messages=[dict(role='system'), dict(role='user', content=json.dumps(first))])
+            with self.assertRaises(ValueError):
+                study.require_prompt(packet, 'fixture')
+
+    def test_a_cleanup_error_prevents_a_positive_reward(self):
+        row = dict(error=None, stop='complete', events=[{}], tool_cleanup=1,
+                   checks=[dict(result='failed'), dict(result='passed')],
+                   state=dict(correct=True, submitted=True, clean=True, same_head=False, config_unchanged=True))
+        with self.assertRaises(ValueError):
+            study.score(row)
