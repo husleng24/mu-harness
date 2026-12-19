@@ -162,7 +162,7 @@ jobs:
           elif [[ $SUITE == argv ]]; then
             matrix='{"suite":["argv"],"task":["printf"]}'
           elif [[ $SUITE == scripts ]]; then
-            matrix='{"suite":["scripts"],"task":["bash"]}'
+            matrix='{"suite":["scripts"],"task":["bash","holdout"]}'
           elif [[ $SUITE == batch ]]; then
             matrix='{"suite":["batch"],"task":["8","9","10"]}'
           elif [[ $SUITE == resume || $SUITE == verify ]]; then
@@ -246,7 +246,7 @@ jobs:
             if [[ $SUITE == batch ]]; then args=(--batch "$TASK"); fi
             if [[ $SUITE == scripts ]]; then
               python -B benchmarks/live/check_worker.py scripts | tee results/scripts.txt
-              args=(--scripts)
+              args=(--scripts "$TASK")
             fi
             python -B benchmarks/live/argv_probe.py "${args[@]}"
           elif [[ $SUITE == resume || $SUITE == verify ]]; then

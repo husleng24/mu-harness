@@ -17,10 +17,13 @@ import runner
 
 class Argv(unittest.TestCase):
     def test_multiline_control_and_example_differ_in_one_schema_field(self):
-        from argv_probe import examples
+        from argv_probe import SCRIPT_SETS, examples
         from tool_hints import HINTS
-        fixtures = list(examples(None, scripts=True))
-        self.assertEqual(len({name for _, name, *_ in fixtures}), 8)
+        self.assertEqual(set(SCRIPT_SETS), {'bash', 'holdout'})
+        fixtures = [item for group in SCRIPT_SETS for item in examples(None, group)]
+        self.assertEqual(len({name for _, name, *_ in fixtures}), 16)
+        self.assertEqual(len({task for _, _, task, *_ in fixtures}), 16)
+        self.assertTrue(all(len(cases) == 8 for cases in SCRIPT_SETS.values()))
         for _, _, task, (command,), add_example in fixtures:
             self.assertEqual(command.argv[:2], ['bash', '-c'])
             script = command.argv[2]
@@ -64,6 +67,22 @@ class Argv(unittest.TestCase):
         for changed in [messages(stdout='a"b\\n'), messages(stderr='extra'), messages(stdout_truncated=True)]:
             with self.assertRaises(ValueError):
                 check_outputs(changed, [command])
+
+    def test_rejected_script_diagnosis_is_bounded_and_never_changes_eligibility(self):
+        from argv_probe import Command, matches, script_difference
+        script = 'v="secret"\nprintf "%s" "$v"'
+        command = Command(['bash', '-c', script], 'secret')
+        for changed, reason in [(script.replace('"', '\\"'), 'backslashes'), (script.replace('"', "'"), 'quotes'),
+                                (script + '\n', 'line_breaks'), (script + 'other', 'script'),
+                                (script.replace('\n', r'\n'), 'script')]:
+            args = dict(cwd='.', argv=['bash', '-c', changed])
+            calls = [dict(type='function', function=dict(name='run_process', arguments=json.dumps(args)))]
+            self.assertEqual(script_difference(calls, script), reason)
+            self.assertFalse(matches(calls, [command]))
+        self.assertEqual(script_difference([], script), 'call')
+        args['cwd'] = 'secret'
+        calls[0]['function']['arguments'] = json.dumps(args)
+        self.assertEqual(script_difference(calls, script), 'envelope')
 
     def test_only_an_exact_ordered_prefix_is_forwarded(self):
         from argv_probe import matches, check_outputs, printf

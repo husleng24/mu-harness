@@ -149,22 +149,25 @@ def batch(turn, *calls):
 
 def check_scripts():
     """Known-good Chat arguments and three invalid tails use the same isolated worker."""
-    from argv_probe import check_outputs, examples
+    from argv_probe import SCRIPT_SETS, check_outputs, examples
 
-    commands = [command for _, _, _, (command,), _ in examples(None, scripts=True)]
-    calls = [('run_process', dict(cwd='.', argv=c.argv)) for c in commands]
-    *packets, row = exercise('build/mu-worker', [batch(0, *calls), dict(role='assistant', content='done')],
-                             mode='--long')
-    assert len(packets) == row['dispatches'] == 2
-    assert row['outcomes'] == ['ok'] * len(calls) and row['executed'] == len(calls)
-    check_outputs(packets[-1]['messages'], commands)
+    for group in SCRIPT_SETS:
+        commands = [command for _, _, _, (command,), _ in examples(None, group)]
+        calls = [('run_process', dict(cwd='.', argv=c.argv)) for c in commands]
+        *packets, row = exercise('build/mu-worker', [batch(0, *calls), dict(role='assistant', content='done')],
+                                 mode='--long')
+        assert len(packets) == row['dispatches'] == 2
+        assert row['outcomes'] == ['ok'] * len(calls) and row['executed'] == len(calls)
+        check_outputs(packets[-1]['messages'], commands)
+        print(group, len(commands), 'exact outputs')
     for invalid in (r'{"argv":["bash" "-c","true"],"cwd":"."}', r'{"argv":["\q"]}', '{}{}'):
-        message = batch(0, *calls[:2])
+        message = batch(0, ('run_process', dict(cwd='.', argv=['printf', 'first'])),
+                        ('run_process', dict(cwd='.', argv=['printf', 'second'])))
         message['tool_calls'][1]['function']['arguments'] = invalid
         _, row = exercise('build/mu-worker', [message], 1, '--long')
         assert row['dispatches'] == 1 and row['chat_error'] == 'arguments'
         assert row['proposed'] == row['validated'] == row['executed'] == row['observations'] == 0
-    print('scripts:', len(commands), 'exact outputs, all 3 malformed batches rejected before execution')
+    print('all 3 malformed batches rejected before execution')
 
 
 def check_long_arguments(mode):

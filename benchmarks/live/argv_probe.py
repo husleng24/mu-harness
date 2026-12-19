@@ -44,6 +44,30 @@ $a "b" \c
 END''', '$a "b" \\c\n'),
 }
 
+# Frozen after the first eight pairs. Do not tune the example on this set.
+HOLDOUT = {
+    'arithmetic': (r'''n=7
+printf 'total=%d\n' "$((n + 5))"''', 'total=12\n'),
+    'positional': ('''set -- 'red blue' 'a,b'
+printf '[%s]' "$@"''', '[red blue][a,b]'),
+    'apostrophe': ('''s="it's a test"
+printf '%s' "$s"''', "it's a test"),
+    'blank': ('''v='top
+
+bottom'
+printf '<%s>' "$v"''', '<top\n\nbottom>'),
+    'slashes': (r'''p='a\\b\c'
+printf '=%s=' "$p"''', r'=a\\b\c='),
+    'document': (r'''cat <<'DATA'
+{"tags":["π","\t"]}
+DATA''', '{"tags":["π","\\t"]}\n'),
+    'pipe': (r'''printf '%s\n' first second |
+while IFS= read -r line; do printf '<%s>' "$line"; done''', '<first><second>'),
+    'substitution': (r'''s="x y"
+printf '%s\n' "$(printf '(%s)' "$s")"''', '(x y)\n'),
+}
+SCRIPT_SETS = {'bash': SCRIPTS, 'holdout': HOLDOUT}
+
 
 class Command(NamedTuple):
     argv: list
@@ -65,6 +89,22 @@ def matches(calls, pending):
                 or json.loads(fn['arguments']) != dict(cwd='.', argv=command.argv)):
             return False
     return True
+
+
+def script_difference(calls, expected):
+    """Classify a rejected proposal without retaining its text or producing a revised command."""
+    if len(calls) != 1 or calls[0]['function']['name'] != 'run_process':
+        return 'call'
+    args = json.loads(calls[0]['function']['arguments'])
+    argv = args.get('argv')
+    if (set(args) != {'cwd', 'argv'} or args['cwd'] != '.' or not isinstance(argv, list)
+            or len(argv) != 3 or argv[:2] != ['bash', '-c'] or not isinstance(argv[2], str)):
+        return 'envelope'
+    for label, chars in [('backslashes', '\\'), ('quotes', '"\''), ('line_breaks', '\r\n')]:
+        ignore = str.maketrans('', '', chars)
+        if argv[2].translate(ignore) == expected.translate(ignore):
+            return label
+    return 'script'
 
 
 def check_outputs(messages, commands):
@@ -138,6 +178,8 @@ def trial(reader, task, commands, hint):
             if len(commands) == 1:
                 row['argv_match'] = matched
             if not matched:
+                if len(commands) == 1 and commands[0].argv[:2] == ['bash', '-c']:
+                    row['difference'] = script_difference(calls, commands[0].argv[2])
                 expected_error = 'transport'
                 break
             proc.stdin.write(json.dumps(answer) + '\n')
@@ -166,7 +208,7 @@ def trial(reader, task, commands, hint):
                     base=hashlib.sha256(raw.encode()).hexdigest())
 
 
-def examples(width, scripts=False):
+def examples(width, scripts=None):
     if width:
         labels = [f'job{i}' for i in range(1, width + 1)]
         task = ('Call run_process exactly once per label, in the order listed below. Use cwd "." and '
@@ -175,7 +217,7 @@ def examples(width, scripts=False):
                 'remain, continue in subsequent responses.\n' + ' '.join(labels))
         yield width, f'batch-{width}', task, [printf((v,)) for v in labels], batch_hint
     elif scripts:
-        for i, (case, (source, output)) in enumerate(SCRIPTS.items()):
+        for i, (case, (source, output)) in enumerate(SCRIPT_SETS[scripts].items()):
             task = ('Use run_process exactly once with cwd ".". Pass three arguments: bash, -c and '
                     'the literal contents between the tags as one argument, preserving line breaks. '
                     'Exclude the tags and do not append a newline.\n<script>' + source + '</script>')
@@ -193,7 +235,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     suite = parser.add_mutually_exclusive_group()
     suite.add_argument('--batch', type=int, choices=(8, 9, 10))
-    suite.add_argument('--scripts', action='store_true')
+    suite.add_argument('--scripts', choices=SCRIPT_SETS, nargs='?', const='bash')
     args = parser.parse_args()
     reader = load_reader(Path(os.environ['MU_LOCAL_GGUF']), CONTEXT)
     if reader[1] != MODEL:
