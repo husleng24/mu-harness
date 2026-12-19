@@ -2356,3 +2356,13 @@ SQLite 在原有尝试、观察、发布和终态事务内更新任务额度和�
 **离线复核。** 按[复核命令](../benchmarks/harbor/execution.md#复核)，Python 3.11、3.12、3.13 分别通过 114 项评测测试与 15 项仓库检查，另在 Harbor 0.24.0 环境通过 30 项。混合表只在有阶段信息时追加三列，全量历史文件不变。初始化失败必须核对零活动，即使外部判题或清理另有错误。没有执行新的上游自主解题或对外提交排行榜成绩。
 
 **最终验收。** [六组 Linux 验收](https://github.com/husleng24/mu-harness/actions/runs/50436694929)的全部 JUnit 均指向 [6103966](https://github.com/husleng24/mu-harness/commit/610396643f5b5222729a55cc8f3a07590c5d4f1d)，496 项零失败、零跳过。Release 另通过 114 项评测检查、15 项交付与预检检查，并复现旧表。与工作流固定的 `6ba1253` 对照，在同一题目、策略、存储方式与迭代上配对。1,600 条记忆基准样本形成 800 对，除版本名、耗时和进程峰值内存外其余字段一致。试题只有 5 道，重复测量不用于外推自主解题能力。
+
+## 74. 2026-12-19 真实模型的三仓合成交付
+
+按[第 30 节](optimization-plan.md#30-2026-12-19-三仓合成任务自主交付对照)完成六个位置。[预检](https://github.com/husleng24/mu-harness/actions/runs/50438765573)中空白对照 0/6，脚本正例 6/6。每次模型运行重建工作区。[真实模型](https://github.com/husleng24/mu-harness/actions/runs/50439143486)使用相同的工作进程和首轮输入摘要约束。基线、候选均交付 3/3，分别使用 41、27 次请求。68 次发送前登记与计量回执全部对应，按当时费率估算 0.10880056 元，另计 Actions。无重试，无新原题样本。
+
+[报告与离线复核](../benchmarks/harbor/autonomous.md)列出逐题成绩、时间分布、费用和评审修正。[归档读取](../benchmarks/live/trial_archive.py)共用运行机身份、账本及计价规则，原有和本轮试验保留各自的预检与评分逻辑。生产工具、工作进程、记忆、权限和 CLI 默认值均未变。回退时可分别移除无密钥的 `delivery` 入口与本轮报告，保留冻结输入和历史证据，无需迁移应用数据。
+
+[Linux 六组回归](https://github.com/husleng24/mu-harness/actions/runs/50439663981)针对 [12a71b4](https://github.com/husleng24/mu-harness/commit/12a71b475473bf16236efb5260cd18fd2f3defb9)。GCC Debug、Release、ASan/UBSan 和 Clang Debug 各 93 项，关闭 Store 和关闭 TUI 各 68、56 项。JUnit 共 496 项，无失败和跳过。Release 的 Python 3.10.12 通过 125 项评测检查、15 项交付与镜像检查和全部 21 张表的逐字节重放。离线记忆回归的 800 对样本剔除版本、用时和进程峰值内存后其余字段一致。
+
+[归档类型检查](https://github.com/husleng24/mu-harness/commit/c9934ca58c456a342a5f6fa24b6b5eb2a0ea0873)在 Linux 回归后完成。本机 Python 3.11、3.12、3.13 各通过 125 项评测测试和 15 项交付与镜像测试，Harbor 0.24.0 环境通过 30 项。`bash benchmarks/live/verify.sh` 再次复现全部 21 张表及中断清单。没有重跑付费试验。
