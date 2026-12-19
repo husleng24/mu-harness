@@ -5,9 +5,12 @@ import json
 from pathlib import Path
 import re
 import sys
+import zipfile
 
 PRIMARY = "9dcc096977c9a7d846c1b803c1fd49098b8ae8ef"
 FOLLOW = "3d2e10d097cf21be330080a344618a56b367fd61"
+REFRESH = "3f1b8ac4b28af19054890c74b3760ce73ea9176c"
+REPEATED = ("03", "04", "05", "07", "08", "09")
 BASE = ("keep", "checkpoint", "decision", "plain", "linked")
 EXTRA = ("remind-start", "remind-one", "remind-three")
 BLOCKS = (("01", "10"), ("02", "11"), ("03", "01r"), ("04", "02r"),
@@ -110,7 +113,7 @@ def evaluate(row, ref, model=True):
         actions, events = move["proposals"], move["receipts"]
         check(move["fixed"] is (i < 0), "Wrong phase")
         if i >= 0:
-            altered = (i == point(case, arm))
+            altered = arm == "refresh" or i == point(case, arm)
             check((move["frame"] != move["presented"]) == altered and bool(move["facts"]) == altered,
                   "Unexpected display change")
             check(move["exact"] is (move["workspace"] == ref["end_sha"]), "Wrong step state")
@@ -194,7 +197,7 @@ def load(root):
                         check(row["model"] == model and cell in expected, f"Wrong or duplicate cell {path} {cell}")
                         expected.remove(cell)
                         evaluate(row, refs[key(row)])
-                        data[model, *cell] = row
+                        data[(model, *cell)] = row
                         for s in row["steps"]:
                             prompt = (s["prompt"], s["input"])
                             check(prompts.setdefault((model, s["presented"]), prompt) == prompt,
@@ -204,8 +207,57 @@ def load(root):
                                       "Same request, different source facts")
                     check(not expected, f"Missing rows {path} {expected}")
     check(len(data) == 638, "Incomplete matrix")
-    print(f"Verified {len(data)} model rows and 264 scripted rows, {len(peers)} CLI binary hashes.")
+    check_refresh(root/"refresh", refs, data, peers)
+    check(len(data) == 710, "Incomplete follow-up")
+    print(f"Verified {len(data)} model rows and 276 scripted rows, {len(peers)} CLI binary hashes.")
     return data
+
+
+def check_refresh(root, refs, data, peers):
+    expected = {(c, s, "refresh") for c in REPEATED for s in "AB"}
+    scripts = list(rows(root/"public-frames"/"refresh-controls.jsonl"))
+    check(len(scripts) == len(expected) and set(map(key, scripts)) == expected, "Reminder controls")
+    reminders = {}
+    for row in scripts:
+        case, side, arm = key(row)
+        ref = refs[case, side, "linked"]
+        check(row["steps"][0] == ref["steps"][0] and row["passed"], "Reminder reference")
+        evaluate(row, ref, False)
+        for m in row["steps"][1:]:
+            check(reminders.setdefault((case, side), m["facts"]) == m["facts"], "Inconsistent reminder")
+    for size in ("4B", "14B"):
+        model = f"Qwen3-{size}-Q4_K_M"
+        for seed in (31, 73, 127):
+            name = f"refresh-{size}-{seed}"
+            base = root/name
+            rev, binary = (base/(name+"-revision.txt")).read_text().splitlines()
+            check(rev == REFRESH and HEX.fullmatch(binary.split()[0]), "Wrong reminder revision")
+            peers.add(binary.split()[0])
+            todo = expected.copy()
+            for row in rows(base/(name+".jsonl")):
+                check(key(row) in todo and row["model"] == model and row["seed"] == seed, "Reminder cell")
+                todo.remove(key(row))
+                case, side, arm = key(row)
+                evaluate(row, refs[case, side, "linked"])
+                other = data[model, seed, case, side, "linked"]
+                check(row["steps"][0]["prompt"] == other["steps"][0]["prompt"], "Unequal first prompt")
+                for m in row["steps"][1:]:
+                    check(reminders.setdefault((case, side), m["facts"]) == m["facts"], "Changed reminder")
+                data[model, seed, case, side, arm] = row
+            check(not todo, "Missing reminder trial")
+
+
+def archive(path):
+    """Check the portable copy using the same read-only path as the Actions download."""
+    with zipfile.ZipFile(path) as z:
+        check(len(z.namelist()) == len(set(z.namelist())), "Duplicate archive entry")
+        todo = set(z.namelist()) - {"SHA256SUMS"}
+        for line in z.read("SHA256SUMS").decode("ascii").splitlines():
+            digest, member = line.split("  ")
+            check(member in todo and sha256(z.read(member)).hexdigest() == digest, "Altered archive member")
+            todo.remove(member)
+        check(not todo, "Missing digest")
+        return load(zipfile.Path(z))
 
 
 def report(data):
@@ -225,6 +277,17 @@ def report(data):
                         paired[tuple(data[(*key0, arm)]["passed"] for arm in ("plain", "linked"))] += 1
             print(label, "both, plain only, linked only, neither:",
                   *(paired[k] for k in ((True, True),(True, False),(False, True),(False, False))))
+        for label, cases in (("diagnostic", REPEATED[:2]), ("replication", REPEATED[2:])):
+            effects = Counter()
+            for (m, seed, case, side, arm), r in data.items():
+                if m == model and case in cases and arm == "refresh":
+                    old = data[model, seed, case, side, "linked"]
+                    effects["rows"] += 1
+                    effects["matching first output"] += int(old["steps"][0]["response"] == r["steps"][0]["response"])
+                    effects["exposed"] += int(len(r["steps"]) > 1)
+                    effects["gain"] += int(r["passed"] and not old["passed"])
+                    effects["loss"] += int(old["passed"] and not r["passed"])
+            print(label, dict(effects))
 
 
 def reject_changes(root):
@@ -245,4 +308,8 @@ if __name__ == "__main__":
     if sys.argv[1] == "--controls":
         reject_changes(Path(sys.argv[2]))
     else:
-        report(load(Path(sys.argv[1])))
+        source = Path(sys.argv[1])
+        data = archive(source) if source.is_file() else load(source)
+        if len(sys.argv) > 2:
+            check(data == archive(Path(sys.argv[2])), "Archived trials differ from hosted records")
+        report(data)

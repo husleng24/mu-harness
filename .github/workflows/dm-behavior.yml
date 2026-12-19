@@ -169,11 +169,16 @@ jobs:
           github-token: ${{ github.token }}
           run-id: '50456655650'
           path: records/follow
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: '50459059905'
+          path: records/refresh
       - name: Verify the complete experiment and report all paired outcomes
         shell: bash
         run: |
           set -o pipefail
-          python3 -B benchmarks/decision/behavior/audit.py records | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 -B benchmarks/decision/behavior/audit.py records benchmarks/decision/behavior/records.zip | tee -a "$GITHUB_STEP_SUMMARY"
 
   follow:
     needs: fixtures
