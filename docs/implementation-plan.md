@@ -2336,3 +2336,17 @@ SQLite 在原有尝试、观察、发布和终态事务内更新任务额度和�
 **独立回归。** [Harbor 容器](https://github.com/husleng24/mu-harness/actions/runs/50350211865)核对 4 项长历史 CTest、50 条工作进程记录和 15 组批次结果，复现第 70 节的资源边界。本机 macOS 全功能 Release 与 UBSan 各 53/53。Python 3.11、3.12 和 3.13 分别通过 108 项评测测试、11 项接手与预检测试，另在 Harbor 0.24.0 环境通过 26 项。工程回归不新增付费样本，不更新第 71 节的得分。
 
 **Linux 验收。** [最终矩阵](https://github.com/husleng24/mu-harness/actions/runs/50351905730)六份 JUnit 均对应 [ca54863](https://github.com/husleng24/mu-harness/commit/ca54863f02bd2b43ffd7798755add57b766fc3a4)。GCC Debug、Release、ASan/UBSan 和 Clang Debug 各 93 项，关闭 Store 和关闭 TUI 分别 68、56 项。合计 496 次测试执行，零失败、零跳过。Release 还从归档重建了全部结果表和中断清单，逐字节一致。
+
+## 73. 2026-12-19 进程参数、仓库交付与资源停止
+
+**目标与范围。** [第 29 节](optimization-plan.md#29-2026-12-19-执行与交付的分项验收)的三个问题分别验证。[实验记录](../benchmarks/harbor/execution.md)列出判据、失败的运行、脱敏数据和两轮评审依据。使用独立分支 `feat/agent-execution-02`，从 `18afcfe` 开始。没有发出付费请求，六题有效性和费用保持原记录。
+
+**进程与交付。** [参数检查](../benchmarks/live/argv_probe.py)与[同一工作进程](../benchmarks/live/check_worker.py)逐项核对解码、参数、已执行数量和实际输出。首轮 Qwen3-4B-Q4_K_M 每组各生成 8 次，均能解析，完全正确从 3 次增至 5 次。示例只用于对照。[仓库检查](../benchmarks/harbor/check_environment.py)在三个固定镜像上分别复现缺工具、缺提交身份和完成交付。完整配置均能完成合成改动的失败复现、编辑、复测和一次显式提交。未放宽生产进程环境或授权。
+
+**会话。** [会话结果](../include/mu_session.h)末尾增加定长诊断，嵌入方需重新编译。工作区构建失败不推算所需大小，成功编码后才能确认摘要超限。CLI 和工作进程读取同一结果。[Harbor 回归](https://github.com/husleng24/mu-harness/actions/runs/50435623536)中确定性脚本 16/16，坏批次 3/3 零执行。重复截断命令在 94 批后止于 65,916 字节的必需摘要，原上限为 65,536 字节。旧会话缺少阶段数据，无法追认原因。历史选择与窗口大小未变。
+
+**本机回归。** 用 `cmake -S . -B build-full -G Ninja` 按[七提供方配置](../.github/workflows/linux.yml)打开 Store 和 TUI，执行 `cmake --build build-full --parallel 4` 与 `ctest --test-dir build-full --no-tests=error --output-on-failure`。macOS Release 和单独的 Debug UBSan 各 54/54。默认、仅内核、单开 Memory、单开工具、单开 TUI 分别为 4/4、1/1、5/5、13/13、31/31。`run_memory` 去除了对 Linux 临时路径的假设，增加 macOS 覆盖。ASan 在 Linux 验证。
+
+**云端回归。** [Linux 六组](https://github.com/husleng24/mu-harness/actions/runs/50435628039)对应 [eead957](https://github.com/husleng24/mu-harness/commit/eead95763bf52b25dc38b5640692320672c1e972)。核对 JUnit，GCC Debug、Release、ASan/UBSan 和 Clang Debug 各 93 项，关闭 Store 和关闭 TUI 各 68、56 项，合计 496 项，零失败、零跳过。Linux 的 `test_session` 通过链接器单独注入会话启动和恢复记录表的分配失败。无生产故障开关。`bash benchmarks/live/verify.sh` 逐字节复现 20 份历史表和中断清单。
+
+**回退。** 评测夹具与示例不进入 CLI。回退会话改动时同步恢复头文件、库和调用方并重新编译，无需迁移数据库或回放动作。新报告仍可读取省略阶段的历史记录。生产工具定义的调整须按第 9 节另行复验。
