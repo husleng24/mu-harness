@@ -361,6 +361,19 @@ class LongTrial(unittest.TestCase):
         result = long_report.inventory(row['task'], row['client'], record)
         self.assertEqual((result['valid'], result['stop'], result['steps'], result['executed']),
                          (False, 'session_resource', 3, 1))
+        self.assertNotIn('resource_stage', result)
+        detail = dict(stage='summary', limit_bytes=65536, required_bytes=65537)
+        row['resource'] = detail
+        result = long_report.inventory(row['task'], row['client'], record)
+        self.assertEqual((result['resource_stage'], result['resource_limit_bytes'],
+                          result['resource_required_bytes'], result['valid']), ('summary', 65536, 65537, False))
+        for bad in (None, dict(detail, payload='hidden'), dict(detail, stage='hidden'),
+                    dict(detail, required_bytes=65536), dict(detail, limit_bytes=True),
+                    dict(detail, required_bytes=2**64), dict(detail, stage='json_workspace')):
+            with self.assertRaises(ValueError):
+                long_report.inventory(row['task'], row['client'], dict(record, paid=dict(row, resource=bad)))
+        with self.assertRaises(ValueError):
+            report.validate_worker(dict(probe, resource=detail))
         self.assertFalse(runner.finished(row))
         with self.assertRaises(ValueError):
             report.validate_candidate(row)

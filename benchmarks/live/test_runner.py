@@ -210,6 +210,25 @@ class TestMeter(unittest.TestCase):
             order = [agent for t, _, agent in trials if t == task]
             self.assertEqual(set(order[::3]), {'pi', 'minimal', 'mu'})
 
+    def test_worker_resource_metadata_cannot_publish_arbitrary_text(self):
+        task = next(iter(runner.TASKS))
+        sample, client = next(iter(runner.schedule(task, 'output')))
+        detail = dict(stage='json_workspace', limit_bytes=8388608, required_bytes=0)
+        metadata = dict(stop='host', session_error=1, observations=0, outcomes=[], resource=detail)
+        trial = dict(task_checksum=runner.TASKS[task], agent_info=dict(name=client),
+                     verifier_result=dict(rewards=dict(reward=0)), agent_result=dict(metadata=metadata))
+        with patch('runner.subprocess.Popen') as child, patch('runner.serve'), \
+                patch('runner.Path.glob', return_value=[Path('trial')]), \
+                patch('runner.Path.read_text', side_effect=lambda: json.dumps(trial)), patch('sys.stdout', new=io.StringIO()):
+            child.return_value.__enter__.return_value.wait.return_value = 0
+            row = runner.run_trial(task, sample, client, None)
+            self.assertEqual(row['resource'], detail)
+            self.assertIsNone(row['error'])
+            metadata['resource'] = dict(detail, stage='private-fixture')
+            failed = runner.run_trial(task, sample, client, None)
+            self.assertEqual(failed['error'], 'InvalidWorkerResource')
+            self.assertNotIn('private-fixture', json.dumps(failed))
+
     def test_provider_stop_has_no_terminal_worker_packet(self):
         task = next(iter(runner.TASKS))
         sample, client = next(iter(runner.schedule(task, 'output')))

@@ -13,7 +13,7 @@ from runner import (AGENTS, CHAT_ERRORS, CHAT_MAX_ACTIONS, DIAGNOSTICS, FROZEN, 
                     READ_SHAPES, REFERENCE_ARMS, WRITE_CLIENTS, WRITE_SHAPES,
                     PRE_FORK_ERRORS, STUDIES, TOOL_RESULTS, tasks_for,
                     TOOL_COUNTS, billable_usage, finished, frozen_inventory, host_capacity, metered, mu_stop, output_limit, request_limit,
-                    reference_length, schedule, step_limit, terminal_reply_matches, worker_tools)
+                    reference_length, resource_details, schedule, step_limit, terminal_reply_matches, worker_tools)
 
 
 def amount(event):
@@ -185,6 +185,7 @@ def reconcile(study, records):
 
 def validate_worker(row):
     """Only new workers have a full set of independently measured stages."""
+    resource_details(row)
     fields = (*TOOL_COUNTS, *DIAGNOSTICS, 'observations', 'tool_errors', 'denied', 'dispatches', 'dispatch_limit')
     if any(type(row.get(k)) is not int or row[k] < 0 for k in fields):
         raise ValueError('missing or invalid worker diagnostics')

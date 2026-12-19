@@ -222,6 +222,12 @@ def check_stream_budget(binary, baseline=False):
         assert stop <= 90
         return
     assert 90 < stop < len(prefix)
+    detail = row['resource']
+    assert set(detail) == {'stage', 'limit_bytes', 'required_bytes'} and detail['stage'] == 'summary'
+    assert detail['limit_bytes'] == 65536 and detail['required_bytes'] > 65536
+    assert row['host_error'] == 7 and row['finish'] == -1 and not row['summary_dispatches']
+    assert row['observations'] == 2 * stop and len(row['outcomes']) == 2 * stop
+    print(binary, 'resource', detail)
     lookup = batch(90, ('read_evidence', dict(source_revision=451, record=4)))
     *packets, row = exercise(binary, prefix[:90] + [lookup, dict(role='assistant', content='done')], mode='--long')
     original = json.loads(packets[1]['messages'][-2]['content'])['output']
@@ -232,7 +238,7 @@ def check_stream_budget(binary, baseline=False):
     assert all(e['detail'].endswith(' truncated=stdout') for e in events)
     restored = json.loads(packets[91]['messages'][-1]['content'])['records'][-1]
     assert restored['status'] == 'ok' and restored['output'] == original
-    assert row['truncated'] == 180 and row['executed'] == 181 and not row['tool_errors']
+    assert row['truncated'] == 180 and row['executed'] == 181 and not row['tool_errors'] and 'resource' not in row
     print(binary, 'truncated streams:', len(view['derived_summary'].encode()), 'bytes, restored record 4')
 
 

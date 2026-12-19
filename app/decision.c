@@ -227,28 +227,38 @@ static int state(struct mu_decision_snapshot *view, const mu_record_t *records,
 
 /* A valid but oversized rendering is different from an encoding failure.
  * Keep the previous serialized bytes intact until a whole alternative fits. */
-static mu_session_error_t render(yyjson_alc *pool, yyjson_mut_val *root, size_t limit, mu_bytes_t *out)
+static mu_session_error_t render(yyjson_alc *pool, yyjson_mut_val *root, size_t limit,
+                                 mu_bytes_t *out, mu_session_resource_t *required)
 {
     yyjson_write_err error;
     size_t length;
     char *encoded = yyjson_mut_val_write_opts(root, 0, pool, &length, &error);
     if (!encoded) return error.code == YYJSON_WRITE_ERROR_INVALID_STRING ? MU_SESSION_POLICY : MU_SESSION_RESOURCE;
-    if (length > limit) pool->free(pool->ctx, encoded);
-    else *out = (mu_bytes_t){(const unsigned char *)encoded, length};
+    if (length <= limit) *out = (mu_bytes_t){(const unsigned char *)encoded, length};
+    else {
+        pool->free(pool->ctx, encoded);
+        /* Only the compact view must fit. Optional full text and excerpts
+         * may miss their independent display budget without failing a run. */
+        if (required) {
+            *required = (mu_session_resource_t){"summary", limit, length};
+            return MU_SESSION_RESOURCE;
+        }
+    }
     return MU_SESSION_OK;
 }
 
 static mu_session_error_t encode(struct mu_decision_snapshot *view, yyjson_mut_val *root, yyjson_mut_val *rows,
-                                  const state_t *states, size_t capacity, size_t limit, size_t cut, mu_bytes_t *summary)
+                                 size_t capacity, size_t limit, size_t cut, mu_bytes_t *summary,
+                                 mu_session_resource_t *resource)
 {
+    const state_t *states = view->states;
     yyjson_alc *pool = &view->writer.allocator;
     yyjson_mut_val *row;
     size_t i, count, remaining = limit;
     int expand = 0, selected = 0;
     mu_bytes_t compact = {0}, full_view = {0};
-    mu_session_error_t rc = render(pool, root, capacity, &compact);
+    mu_session_error_t rc = render(pool, root, capacity, &compact, resource);
     if (rc != MU_SESSION_OK) return rc;
-    if (!compact.size) return MU_SESSION_RESOURCE;
     *summary = compact;
 
     /* Include the raw suffix in the full-text budget. This avoids repeatedly
@@ -267,7 +277,7 @@ static mu_session_error_t encode(struct mu_decision_snapshot *view, yyjson_mut_v
             if (!yyjson_mut_set_strn(yyjson_mut_obj_get(row, "last"), full.text, full.size))
                 return MU_SESSION_POLICY;
         }
-        rc = render(pool, root, limit, &full_view);
+        rc = render(pool, root, limit, &full_view, NULL);
         if (rc != MU_SESSION_OK) return rc;
         if (full_view.size) { *summary = full_view; return MU_SESSION_OK; }
     }
@@ -293,12 +303,12 @@ static mu_session_error_t encode(struct mu_decision_snapshot *view, yyjson_mut_v
             return MU_SESSION_RESOURCE;
         selected = 1;
     }
-    return selected ? render(pool, root, limit, summary) : MU_SESSION_OK;
+    return selected ? render(pool, root, limit, summary, NULL) : MU_SESSION_OK;
 }
 
 mu_session_error_t mu_decision_build(struct mu_decision_snapshot *view,
     const mu_session_config_t *c, mu_memory_mode_t mode, const mu_context_t *source, size_t cut,
-    mu_bytes_t *summary)
+    mu_bytes_t *summary, mu_session_resource_t *resource)
 {
     const mu_record_t *records = source->records;
     const mu_decision_memory_t *memory = c->decision;
@@ -343,7 +353,10 @@ mu_session_error_t mu_decision_build(struct mu_decision_snapshot *view,
         if (records[i].kind != MU_RECORD_OBSERVATION) continue;
         a = &records[action++].data.action;
         rc = memory->describe(memory->context, a, &records[i], &f);
-        if (rc == MU_STORAGE_TOO_SMALL || rc == MU_SIZE_OVERFLOW) return MU_SESSION_RESOURCE;
+        if (rc == MU_STORAGE_TOO_SMALL || rc == MU_SIZE_OVERFLOW) {
+            *resource = (mu_session_resource_t){.stage = "describe"};
+            return MU_SESSION_RESOURCE;
+        }
         if (rc != MU_OK || !valid(&f, records[i].data.observation.status)) return MU_SESSION_POLICY;
         if (f.kind == MU_FACT_OMIT) continue;
         /* A frozen view cannot track changes in validity or revocation. */
@@ -364,7 +377,7 @@ mu_session_error_t mu_decision_build(struct mu_decision_snapshot *view,
         if (!state(view, records, &states[i], rows)) return MU_SESSION_RESOURCE;
     view->states = states;
     view->state_count = count;
-    return encode(view, root, rows, states, c->summary_bytes, detail, cut, summary);
+    return encode(view, root, rows, c->summary_bytes, detail, cut, summary, resource);
 }
 
 mu_result_t mu_decision_query(const mu_decision_memory_t *memory, const mu_request_t *request,

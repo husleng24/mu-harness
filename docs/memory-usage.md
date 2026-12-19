@@ -50,6 +50,8 @@ mu run --provider "${PROVIDER:?}" --model "${MODEL:?}" \
 
 诊断中 `main_dispatches`／`summary_dispatches` 是保守许可计数，`model_http_attempts` 是主辅实际 HTTP 合计，主辅 HTTP 状态分开报告。`memory_error` 为 `none|resource|policy|budget|summary|archive`；`none` 仍须检查主任务是否 COMPLETE，更不能代替外部目标核验。清理失败交还 owner；CLI 只做既有的最后一次显式 close，不恢复任务。
 
+当 `memory_error=resource` 时，标准错误另报一行。例如 `memory_resource=summary limit_bytes=65536 required_bytes=65537` 表示保留必需历史需要多 1 字节。计数为 0 表示没有可报告的值。遇到 `json_workspace` 时只有池上限可知，不能从中推算实际需求。见[会话资源错误](memory.md#会话资源错误)。
+
 仅构建离线会话测试，不链接网络传输：
 
 ```sh

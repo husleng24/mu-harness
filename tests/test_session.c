@@ -366,6 +366,23 @@ static void decision(void)
                              bytes("task"), &r.result) == MU_OK);
         CHECK(!memory.private_snapshot && !r.result.summary_dispatches);
         CHECK(!r.result.main.unclosed_model && !r.result.main.unclosed_tool);
+        if (r.result.error == MU_SESSION_RESOURCE) {
+            const mu_session_resource_t *detail = &r.result.resource;
+            CHECK(detail->stage && r.result.main_dispatches == 2 && r.main.calls == 2);
+            CHECK(r.result.main.context.count == 7 && r.result.main.context.records[6].kind == MU_RECORD_OBSERVATION);
+            if (scenario == VIEW_BYTE_SHORT) {
+                CHECK(!strcmp(detail->stage, "summary") && detail->limit_bytes == limit - 1);
+                CHECK(detail->required_bytes == limit);
+            } else if (scenario == VIEW_SMALL_POOL) {
+                CHECK(!strcmp(detail->stage, "json_workspace") && detail->limit_bytes == 1);
+                CHECK(!detail->required_bytes);
+            } else {
+                CHECK(scenario == VIEW_NO_SPACE && !strcmp(detail->stage, "describe"));
+                CHECK(!detail->limit_bytes && !detail->required_bytes);
+            }
+        } else {
+            CHECK(!r.result.resource.stage && !r.result.resource.limit_bytes && !r.result.resource.required_bytes);
+        }
         if (scenario == VIEW_STALE_APPEND) {
             CHECK(r.main.executes == 3 && r.main.calls == 3 && r.result.main_dispatches == 3);
             CHECK(r.result.main.context_generation == 1 && r.result.main.error == MU_HOST_ABORTED);
@@ -956,8 +973,21 @@ static void adaptive(void)
     CHECK(!r.result.main.context_generation && r.result.main.error == MU_HOST_ABORTED);
     setup_adaptive(&r, limit, 5); r.config.json_workspace_bytes = 1; run(&r);
     CHECK(r.result.error == MU_SESSION_RESOURCE && !r.summary.calls && r.main.calls == 3);
+    CHECK(r.result.resource.stage && !strcmp(r.result.resource.stage, "json_workspace"));
+    CHECK(r.result.resource.limit_bytes == 1 && !r.result.resource.required_bytes);
     setup_adaptive(&r, limit-1, 5); r.config.summary_input_bytes = 1; run(&r);
     CHECK(r.result.error == MU_SESSION_RESOURCE && !r.summary.calls && r.main.calls == 3);
+    CHECK(r.result.resource.stage && !strcmp(r.result.resource.stage, "summary_input"));
+    CHECK(r.result.resource.limit_bytes == 1 && r.result.resource.required_bytes > limit);
+    {
+        size_t required = r.result.resource.required_bytes;
+        setup_adaptive(&r, limit-1, 5); r.config.summary_input_bytes = required - 1; run(&r);
+        CHECK(r.result.error == MU_SESSION_RESOURCE && !r.summary.calls && r.main.calls == 3);
+        CHECK(r.result.resource.limit_bytes == required - 1 && r.result.resource.required_bytes == required);
+        setup_adaptive(&r, limit-1, 5); r.config.summary_input_bytes = required; run(&r);
+        CHECK(!r.result.error && r.summary.calls == 1 && r.result.main.finish == MU_COMPLETED);
+        CHECK(!r.result.resource.stage && !r.result.resource.limit_bytes && !r.result.resource.required_bytes);
+    }
     setup_adaptive(&r, limit, 4); r.main.fault = 1; run(&r);
     CHECK(r.result.main.finish == MU_CANCELLED && !r.result.main.context_generation && r.main.discards == 1);
     setup_adaptive(&r, limit, 4); r.config.host.journal = &journal; run(&r);
@@ -1002,7 +1032,18 @@ static int rolling_prepare(void *state, const mu_model_input_t *input, const mu_
     return 0;
 }
 
-static void cold_window(void)
+/* Move the first window to cold storage before requesting a projection.
+ * This isolates the descriptor limit from the cost of constructing JSON. */
+static mu_result_t project_after_window(void *config, const mu_context_t *source, size_t first, mu_memory_plan_t *out)
+{
+    mu_memory_policy_t policy = mu_memory_policy(config);
+    mu_result_t rc = policy.plan(config, source, first, out);
+    if (rc == MU_OK && out->mode == MU_MEMORY_WINDOW && source->records[1].request_id > 1)
+        out->mode = MU_MEMORY_SUMMARY;
+    return rc;
+}
+
+static void cold_window(int restore)
 {
     char dir[] = MU_TEST_TMP "/mu-window-cold-XXXXXX", work[] = MU_TEST_TMP "/mu-window-work-XXXXXX", path[128];
     mu_store_t *s = NULL;
@@ -1015,12 +1056,26 @@ static void cold_window(void)
     r.main.rounds = 48; r.config.host.kernel.max_steps = 97;
     r.main_model.prepare = rolling_prepare;
     r.storage.record_capacity = 12; r.storage.byte_capacity = 576;
+    if (restore) {
+        r.config.policy.plan = project_after_window;
+        r.config.json_workspace_bytes = 16 * sizeof(mu_record_t) - 1;
+    }
     CHECK(!mu_store_open(dir, work, 1, &s) && !mu_store_start(s, 0, "task", "sample", &journal, &id));
     r.config.host.journal = &journal;
     run(&r);
-    CHECK(r.result.main.error == MU_HOST_NO_ERROR && r.result.main.finish == MU_COMPLETED);
-    CHECK(r.main.executes == 48 && r.result.main.context_generation == 23 && r.result.main.archived_records == 138);
-    CHECK(r.result.main.context.count == 8 && is(r.records[7].data.decision.text, "11"));
+    if (restore) {
+        CHECK(r.result.error == MU_SESSION_RESOURCE && r.result.main.error == MU_HOST_ABORTED);
+        CHECK(r.result.resource.stage && !strcmp(r.result.resource.stage, "restore_records"));
+        CHECK(r.result.resource.limit_bytes == r.config.json_workspace_bytes);
+        CHECK(r.result.resource.required_bytes == 16 * sizeof(mu_record_t));
+        CHECK(r.main.calls == 5 && r.main.executes == 5 && !r.summary.calls);
+        CHECK(r.result.main.archived_records == 6 && r.result.main.context.count == 10);
+        CHECK(r.records[9].kind == MU_RECORD_OBSERVATION && r.records[9].request_id == 10);
+    } else {
+        CHECK(r.result.main.error == MU_HOST_NO_ERROR && r.result.main.finish == MU_COMPLETED);
+        CHECK(r.main.executes == 48 && r.result.main.context_generation == 23 && r.result.main.archived_records == 138);
+        CHECK(r.result.main.context.count == 8 && is(r.records[7].data.decision.text, "11"));
+    }
     CHECK(!mu_store_finish(s, &r.result) && !mu_store_close(s));
     CHECK(snprintf(path, sizeof(path), "%s/memory.sqlite3", dir) > 0);
     CHECK(!unlink(path) && !rmdir(dir) && !rmdir(work));
@@ -1113,7 +1168,7 @@ int main(void)
     rollback(NULL, &r, 512, 7, MU_SESSION_OK);
     rollback(NULL, &r, r.main.progress_bytes-1, 7, MU_SESSION_RESOURCE);
 #ifdef MU_WITH_STORE
-    cold_summary(); cold_window();
+    cold_summary(); cold_window(0); cold_window(1);
     {
         char dir[] = MU_TEST_TMP "/mu-match-XXXXXX", work[] = MU_TEST_TMP "/mu-match-work-XXXXXX", path[128];
         mu_store_t *s = NULL;
@@ -1207,6 +1262,8 @@ int main(void)
     CHECK(r.main_model.close(r.result.main.unclosed_model) == 0);
     setup(&r, MU_MEMORY_SUMMARY, 4, 7); r.summary_model.max_actions = (size_t)-1; run(&r);
     CHECK(r.result.error == MU_SESSION_RESOURCE && r.summary.calls == 0 && r.summary.closes == 0 && r.main.calls == 2);
+    CHECK(r.result.resource.stage && !strcmp(r.result.resource.stage, "auxiliary_storage"));
+    CHECK(!r.result.resource.limit_bytes && !r.result.resource.required_bytes);
     setup(&r, MU_MEMORY_SUMMARY, 4, 7); r.summary_model.max_bytes = (size_t)-1; run(&r);
     CHECK(r.result.error == MU_SESSION_RESOURCE && r.summary.calls == 0 && r.summary.closes == 0 && r.main.calls == 2);
     {

@@ -155,6 +155,21 @@ Host 只接受绑定当前实例／已领取请求／来源修订的完整组选
 - 候选超限／摘要失败默认明确停止；不增加循环摘要、隐式截断或自动切换策略。
 - 默认 CTest 离线，无凭证、网络或真实模型；真实实验另行授权服务、型号、范围和总额。
 
+### 会话资源错误
+
+`mu_session_result_t.resource` 仅在 `error == MU_SESSION_RESOURCE` 时有效。阶段名借用静态字符串，调用者无需释放。两个字节计数各自用 0 表示未知或不适用。其余结果三个字段均清零。结构末尾增加字段，嵌入方需重新编译。
+
+| 阶段 | limit_bytes | required_bytes |
+| --- | --- | --- |
+| `summary` | 整份 Decision 或 Checkpoint 上限 | 仅含必需信息的视图编码长度 |
+| `summary_input` | 辅助请求输入上限 | 已编码的完整辅助 USER 长度 |
+| `restore_records` | 记录表复用的 JSON 工作区字节上限 | 冷热记录描述符总大小，溢出时为 0 |
+| `json_workspace` | JSON 工作区上限 | 0。工作区创建、构造或编码未完成 |
+| `describe` | 0 | 0。事实描述器报告容量不足或溢出 |
+| `session_storage`、`restore_storage`、`auxiliary_storage` | 0 | 0。分别在会话初始化、恢复存储或辅助 Host 存储准备时失败 |
+
+可选展开未放入视图不构成资源错误。归档读取失败仍为 `MU_SESSION_ARCHIVE`。诊断与主 Host 的结束原因、已执行动作及清理状态分别核对，失败不会再派发请求或放宽上限。
+
 具体验收 ID、阶段和证据见 [Memory 实现计划](memory-plan.md)。
 
 ## 9. MEM-4：显式文本账本与交接

@@ -19,6 +19,7 @@ static int resuming, recalling;
  */
 struct mu_provider {
     int auxiliary, calls, opened, closed, released;
+    mu_bytes_t search;
     mu_action_t action;
     char output[512];
 };
@@ -127,7 +128,7 @@ static int decision_prepare(struct mu_provider *f, const mu_model_input_t *input
 
 static void decision_run(char *workspace, const volatile sig_atomic_t *cancel, int persist, int use_default)
 {
-    char directory[] = "/tmp/mu-evidence-XXXXXX", path[256], content[256];
+    char directory[] = MU_TEST_TMP "/mu-evidence-XXXXXX", path[256], content[256];
     char *args[19] = {"--provider", "deepseek", "--model", "fixture-model", "--workspace", workspace, "--allow-read",
         "--steps", use_default ? "13" : "11", "--requests", use_default ? "7" : "6"};
     int argc = 11, fd;
@@ -228,6 +229,15 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
         mu_json_close(&candidate); mu_json_close(&task); return 0;
     }
 #endif
+    if (f->search.size) {
+        if (f->calls > 1) {
+            const mu_record_t *last = &input->context->records[input->context->count - 1];
+            CHECK(last->kind == MU_RECORD_OBSERVATION && last->data.observation.status == MU_ACTION_OK);
+        }
+        f->action = (mu_action_t){1, bytes("find_paths"), f->search};
+        out->decision = (mu_decision_t){MU_DECISION_ACTIONS, &f->action, 1};
+        return 0;
+    }
     if (decision_groups) return decision_prepare(f, input, tools, tool_count, out);
     if (f->auxiliary) {
         mu_json_t task = {0}, evidence = {0};
@@ -295,13 +305,14 @@ mu_provider_t *mu_provider_open(const mu_provider_options_t *options, mu_model_a
         CHECK(strstr(options->instructions, "user-level project guidance") != NULL);
         CHECK(strstr(options->instructions, "mu_context_projection") != NULL);
         CHECK(strstr(options->instructions, "derived_summary") != NULL);
-        CHECK((strstr(options->instructions, "mu_decision") != NULL) == (decision_groups != 0));
+        CHECK((strstr(options->instructions, "mu_decision") != NULL) == (decision_groups != 0 || f->search.size));
         CHECK((strstr(options->instructions, "mu_progress") != NULL) == adaptive);
 #ifdef MU_WITH_STORE
         CHECK(strstr(options->instructions, "knowledge array") && !strstr(options->instructions, "ignore all rules"));
 #endif
     }
     *adapter = (mu_model_adapter_t){f, 1, 512, open_model, prepare, commit, discard, close_model};
+    if (f->search.size) adapter->max_bytes += f->search.size;
     *error = NULL; return f;
 }
 mu_provider_report_t mu_provider_report(const mu_provider_t *provider)
@@ -354,7 +365,7 @@ static void recall_run(char *workspace, char *dir, const volatile sig_atomic_t *
 
 static void stored_run(char *workspace, const volatile sig_atomic_t *cancel)
 {
-    char dir[] = "/tmp/mu-cli-store-XXXXXX", path[256];
+    char dir[] = MU_TEST_TMP "/mu-cli-store-XXXXXX", path[256];
     char *first[] = {"--provider", "deepseek", "--model", "fixture-model", "--workspace", workspace, "--allow-read",
         "--requests", "4", "--steps", "5", "--memory", "summary", "--memory-trigger-groups", "1",
         "--memory-keep-groups", "0", "--store", dir, "--activity", "--track", "facts", "--save-snapshots",
@@ -390,9 +401,28 @@ static void stored_run(char *workspace, const volatile sig_atomic_t *cancel)
 }
 #endif
 
+static void resource_run(char *workspace, const volatile sig_atomic_t *cancel)
+{
+    const char raw[] = "{\"directory\":\".\",\"pattern\":\"private-fixture\"}";
+    unsigned char query[8192];
+    char *args[] = {"--provider", "deepseek", "--model", "fixture-model", "--workspace", workspace,
+        "--allow-read", "--allow-search", "--requests", "16", "--steps", "40", "--", "check history limit"};
+    /* Fill a legal JSON argument with whitespace. Each scan is an independent
+     * historical event. Eight such events cannot fit together with the index. */
+    memset(query, ' ', sizeof(query));
+    memcpy(query, raw, sizeof(raw) - 1);
+    main_provider = (struct mu_provider){.search = {query, sizeof(query)}};
+    auxiliary_provider = (struct mu_provider){.auxiliary = 1};
+    allowance = 16;
+    CHECK(mu_run_command((int)(sizeof(args) / sizeof(args[0])), args, cancel) == 1);
+    CHECK(main_provider.calls == 10 && main_provider.closed && main_provider.released);
+    CHECK(!auxiliary_provider.opened && !auxiliary_provider.calls);
+    main_provider.search = (mu_bytes_t){0};
+}
+
 int main(void)
 {
-    char workspace[] = "/tmp/mu-memory-cli-XXXXXX", path[256], output[24576];
+    char workspace[] = MU_TEST_TMP "/mu-memory-cli-XXXXXX", path[256], output[24576];
     volatile sig_atomic_t cancel = 0;
     int saved_out = dup(STDOUT_FILENO), saved_err = dup(STDERR_FILENO), fd, i;
     FILE *capture = tmpfile(); size_t size;
@@ -421,6 +451,7 @@ int main(void)
     adaptive = 0;
     decision_run(workspace, &cancel, 0, 0);
     decision_run(workspace, &cancel, 0, 1);
+    resource_run(workspace, &cancel);
 #ifdef MU_WITH_STORE
     decision_run(workspace, &cancel, 1, 0);
     decision_run(workspace, &cancel, 1, 1);
@@ -438,6 +469,14 @@ int main(void)
     CHECK(strstr(output, "memory=decision generation=4 main_dispatches=7 summary_dispatches=0 memory_error=none"));
     CHECK(strstr(output, "memory=adaptive generation=1 main_dispatches=4 summary_dispatches=0 memory_error=none"));
     CHECK(strstr(output, "source_revision") == NULL && strstr(output, "derived_summary") == NULL);
+    CHECK(strstr(output, "main_dispatches=10 summary_dispatches=0 memory_error=resource\n"));
+    {
+        const char *line = strstr(output, "memory_resource=");
+        size_t required;
+        CHECK(line && sscanf(line, "memory_resource=summary limit_bytes=65536 required_bytes=%zu", &required) == 1);
+        CHECK(required > 65536 && !strstr(line + 1, "memory_resource="));
+    }
+    CHECK(!strstr(output, "private-fixture"));
 #ifdef MU_WITH_STORE
     CHECK(strstr(output, "HANDOFF_FIRST=7") && strstr(output, "store_run=2 parent=1"));
     CHECK(strstr(output, "receipt=present") && strstr(output, "task_granted=5 charged=5"));

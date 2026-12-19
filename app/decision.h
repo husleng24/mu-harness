@@ -16,9 +16,10 @@ struct mu_decision_snapshot {
 };
 
 /* Session has validated the complete source, including any restored records.
- * On success, summary borrows snapshot until copied into the candidate slot. */
+ * On success, summary borrows snapshot until copied into the candidate slot.
+ * Resource failures outside the JSON pool replace the caller's pool diagnostic. */
 mu_session_error_t mu_decision_build(struct mu_decision_snapshot *snapshot,
     const mu_session_config_t *config, mu_memory_mode_t mode, const mu_context_t *source, size_t cut,
-    mu_bytes_t *summary);
+    mu_bytes_t *summary, mu_session_resource_t *resource);
 
 #endif

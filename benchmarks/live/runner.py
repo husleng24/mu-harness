@@ -94,6 +94,27 @@ DIAGNOSTICS = ('summary_dispatches', 'proposed', 'validated', 'authorized', 'exe
                'steps', 'last_request_id')
 
 
+def resource_details(row):
+    """Allow only measured session diagnostics. Older workers omit this field."""
+    if 'resource' not in row:
+        return None
+    detail = row['resource']
+    if (type(row.get('session_error')) is not int or row['session_error'] != 1
+            or not isinstance(detail, dict) or set(detail) != {'stage', 'limit_bytes', 'required_bytes'}):
+        raise ValueError('unexpected resource diagnostic')
+    stage, limit, required = detail['stage'], detail['limit_bytes'], detail['required_bytes']
+    if any(type(n) is not int or not 0 <= n < 2**64 for n in (limit, required)):
+        raise ValueError('invalid byte count')
+    if stage in ('summary', 'summary_input', 'restore_records'):
+        if limit and (required > limit or (stage == 'restore_records' and not required)):
+            return detail
+    elif stage == 'json_workspace' and limit and not required:
+        return detail
+    elif stage in ('session_storage', 'restore_storage', 'auxiliary_storage', 'describe') and not (limit or required):
+        return detail
+    raise ValueError('unknown or contradictory resource diagnostic')
+
+
 def mu_stop(result):
     if result['session_error'] == 3:
         return 'budget'
@@ -809,6 +830,11 @@ def run_trial(task, sample, client, send, *, initial=None, ledger=None):
                  'denied', 'generations', 'archived_records', 'summary_finish', 'summary_error', *TOOL_COUNTS, *DIAGNOSTICS):
         if type(metadata.get(name)) is int:
             row[name] = metadata[name]
+    try:
+        if detail := resource_details(metadata):
+            row['resource'] = detail
+    except ValueError:
+        row['error'] = row['error'] or 'InvalidWorkerResource'
     # On a provider stop the bridge closes before a worker can publish
     # terminal diagnostics. Preserve that interruption for the inventory.
     if client.startswith('mu') and client != 'mu-original' and (not meter.stop or 'outcomes' in metadata):

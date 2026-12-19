@@ -30,6 +30,16 @@ typedef struct {
     mu_decision_memory_t *decision; /**< Exclusive descriptor for DECISION or CHECKPOINT. Otherwise NULL. */
 } mu_session_config_t;
 
+/** Payload-free diagnostic for MU_SESSION_RESOURCE. Cleared on all other
+ * outcomes. A workspace failure does not measure how much a larger pool
+ * would need. Counts are byte sizes, never estimates or retry instructions.
+ */
+typedef struct {
+    const char *stage;     /**< Process-lifetime diagnostic label, NULL when absent. */
+    size_t limit_bytes;    /**< Applicable configured limit, or zero if unavailable. */
+    size_t required_bytes; /**< Exact measured size if known, otherwise zero. */
+} mu_session_resource_t;
+
 /** Session outcome. Main history borrows caller storage. Auxiliary history is
  * transient and not returned; only its finish/error and retained model owner are
  * exposed. Close retained owners through the original supplied descriptors.
@@ -44,6 +54,7 @@ typedef struct {
     mu_finish_reason_t summary_finish; /**< Meaningful only when summary_has_finish is nonzero. */
     mu_host_error_t summary_error;  /**< Last auxiliary Host error, if any. */
     void *unclosed_summary;        /**< Native auxiliary model owner on close failure. */
+    mu_session_resource_t resource; /**< Reason for resource failure, independent of main history. */
 } mu_session_result_t;
 
 /** @brief Construct the built-in planner with bounded JSON evidence validation.

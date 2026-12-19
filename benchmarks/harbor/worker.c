@@ -214,7 +214,11 @@ int main(int argc, char **argv)
     if (mu_task_close(task)) cleanup_failed = 1;
     completed = !cleanup_failed && result.error == MU_SESSION_OK && result.has_main &&
                 result.main.kind == MU_HOST_KERNEL_FINISH && result.main.has_finish && result.main.finish == MU_COMPLETED;
-    if (fputs("{\"outcomes\":[", stdout) == EOF) return 1;
+    if (putchar('{') == EOF) return 1;
+    if (result.resource.stage &&
+        printf("\"resource\":{\"stage\":\"%s\",\"limit_bytes\":%zu,\"required_bytes\":%zu},",
+               result.resource.stage, result.resource.limit_bytes, result.resource.required_bytes) < 0) return 1;
+    if (fputs("\"outcomes\":[", stdout) == EOF) return 1;
     for (i = 0; i < counts.observations; ++i)
         if (printf("%s\"%s\"", i ? "," : "", counts.outcomes[i]) < 0) return 1;
     if (printf("],\"dispatch_limit\":%zu,\"dispatches\":%zu,\"summary_dispatches\":%zu,\"proposed\":%zu,\"validated\":%zu,"

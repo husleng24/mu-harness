@@ -102,6 +102,9 @@ def inventory(task, client, record):
     for field in ('valid', 'error', 'reward', 'seconds', 'agent_ms', 'delivery', 'f2p_passed', 'p2p_passed'):
         result[field] = row.get(field)
     result['stop'] = report.stop_cause(row)
+    if detail := runner.resource_details(row):
+        result.update(resource_stage=detail['stage'], resource_limit_bytes=detail['limit_bytes'],
+                      resource_required_bytes=detail['required_bytes'])
     # A cost stop, failed transport or killed worker cannot certify actions
     # from proposals. Leave these cells empty rather than implying zero.
     # A resource failure between batches can still leave a complete
@@ -163,7 +166,9 @@ def main():
     else:
         rows = audit(lines(args.source), args.preflight)
         if rows:
-            out = csv.DictWriter(sys.stdout, fieldnames=rows[0], lineterminator='\n')
+            # Preserve the exact historical header when no worker reported a stage.
+            columns = dict.fromkeys(k for row in rows for k in row)
+            out = csv.DictWriter(sys.stdout, fieldnames=columns, lineterminator='\n')
             out.writeheader()
             out.writerows(rows)
 

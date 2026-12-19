@@ -412,7 +412,13 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     if (!say(stderr, line) || rc != MU_OK) goto done;
     (void)snprintf(line, sizeof(line), "memory=%s generation=%zu main_dispatches=%zu summary_dispatches=%zu memory_error=%s\n",
                    cli.mode, run->context_generation, session.main_dispatches, session.summary_dispatches, memory_error(session.error));
-    if (!say(stderr, line) || !session.has_main) goto done;
+    if (!say(stderr, line)) goto done;
+    if (session.resource.stage) {
+        (void)snprintf(line, sizeof(line), "memory_resource=%s limit_bytes=%zu required_bytes=%zu\n",
+                       session.resource.stage, session.resource.limit_bytes, session.resource.required_bytes);
+        if (!say(stderr, line)) goto done;
+    }
+    if (!session.has_main) goto done;
     if (cli.activity && !mu_activity_visit(run, config.host.journal, activity_line, stderr)) {
         (void)say(stderr, "Activity report incomplete. Inspect recorded outcomes before proceeding.\n");
         report_incomplete = 1;

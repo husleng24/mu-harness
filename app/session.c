@@ -113,7 +113,12 @@ static size_t summarize(const mu_session_config_t *c, const mu_model_adapter_t *
         .validate = empty_validate, .execute = empty_execute, .close = empty_close };
     mu_result_t rc;
     size_t size = 0;
-    if (task.size > c->summary_input_bytes || model->max_bytes > (size_t)-1 - task.size ||
+    if (task.size > c->summary_input_bytes) {
+        result->resource = (mu_session_resource_t){"summary_input", c->summary_input_bytes, task.size};
+        goto done;
+    }
+    result->resource = (mu_session_resource_t){.stage = "auxiliary_storage"};
+    if (model->max_bytes > (size_t)-1 - task.size ||
         model->max_actions > (size_t)-1 - 2 ||
         model->max_actions + 2 > (size_t)-1 / sizeof(mu_record_t)) goto done;
     host.kernel.max_steps = 1; /* One auxiliary decision; not a configurable retry count. */
@@ -206,10 +211,15 @@ static int compact(const mu_session_config_t *c, const mu_model_adapter_t *model
      * previous summary. Validate the cold/hot join before using either path. */
     if (n) {
         size_t groups;
+        result->resource = (mu_session_resource_t){.stage = "restore_storage"};
         if (n > (size_t)-1 - source.count) goto done;
         source.count += n;
         cut += n;
-        if (source.count > c->json_workspace_bytes / sizeof(*records)) goto done;
+        if (source.count > c->json_workspace_bytes / sizeof(*records)) {
+            result->resource = (mu_session_resource_t){"restore_records", c->json_workspace_bytes,
+                source.count > (size_t)-1 / sizeof(*records) ? 0 : source.count * sizeof(*records)};
+            goto done;
+        }
         records = calloc(source.count, sizeof(*records));
         bytes = malloc(c->summary_input_bytes);
         if (!records || !bytes) goto done;
@@ -222,9 +232,10 @@ static int compact(const mu_session_config_t *c, const mu_model_adapter_t *model
             result->error = MU_SESSION_ARCHIVE; goto done;
         }
     }
+    result->resource = (mu_session_resource_t){"json_workspace", c->json_workspace_bytes, 0};
     if (has_evidence(mode)) {
         mu_bytes_t view;
-        result->error = mu_decision_build(snapshot, c, mode, &source, cut, &view);
+        result->error = mu_decision_build(snapshot, c, mode, &source, cut, &view, &result->resource);
         if (result->error != MU_SESSION_OK) goto done;
         memcpy(destination, view.data, view.size);
         size = view.size;
@@ -281,7 +292,11 @@ mu_result_t mu_session_run(const mu_session_config_t *c,
     state = malloc(mu_host_state_size());
     view = calloc(storage->record_capacity, sizeof(*view));
     if (c->summary_bytes) summaries = malloc(2 * c->summary_bytes);
-    if (!state || !view || (c->summary_bytes && !summaries)) { out.error = MU_SESSION_RESOURCE; goto done; }
+    if (!state || !view || (c->summary_bytes && !summaries)) {
+        out.error = MU_SESSION_RESOURCE;
+        out.resource.stage = "session_storage";
+        goto done;
+    }
     rc = mu_host_start(state, mu_host_state_size(), &c->host, model, tools, storage, task);
     if (rc != MU_OK) goto done;
     for (;;) {
@@ -336,6 +351,9 @@ stop:
 done:
     mu_json_writer_close(&snapshot.writer);
     free(summaries); free(view); free(state);
+    /* The last attempted phase is a diagnosis only on resource failure.
+     * Never turn a successful build, a budget stop or cancellation into one. */
+    if (out.error != MU_SESSION_RESOURCE) out.resource = (mu_session_resource_t){0};
     if (rc == MU_OK) *result = out;
     return rc;
 }
