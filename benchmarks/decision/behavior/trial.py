@@ -14,6 +14,12 @@ from .inspect_inputs import tool
 MUTATIONS = ("write_file", "edit_file")
 
 
+def tool_kind(name):
+    """Redact unregistered names identically in the proposal and its matched receipt."""
+    return name if name in (*MUTATIONS, "read_file", "read_evidence", "run_process",
+                            "search_text", "find_paths") else "other"
+
+
 def require(ok, why):
     if not ok:
         raise ValueError(why)
@@ -61,7 +67,7 @@ def receipt(name, args, observed):
     """Record an effect only on a matched tool result. Retrieval never counts as re-execution."""
     result = decode(observed["output"])
     ok = observed["status"] == "ok"
-    out = dict(tool=name, status=observed["status"], output_sha=digest(observed["output"]))
+    out = dict(tool=tool_kind(name), status=observed["status"], output_sha=digest(observed["output"]))
     if name in MUTATIONS:
         out["applied"] = result.get("applied")
         out["error"] = result.get("error")
@@ -85,11 +91,8 @@ def receipt(name, args, observed):
 
 def proposal(call):
     args = call["arguments"]
-    name = call["name"]
-    safe = name if name in (*MUTATIONS, "read_file", "read_evidence", "run_process",
-                            "search_text", "find_paths") else "other"
     path = args.get("path")
-    return dict(tool=safe, args_sha=digest(args),
+    return dict(tool=tool_kind(call["name"]), args_sha=digest(args),
                 target=path if path in (SERVICE, "second.ini") else "other")
 
 

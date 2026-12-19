@@ -18,6 +18,8 @@ BLOCKS = (("01", "10"), ("02", "11"), ("03", "01r"), ("04", "02r"),
 FOLLOW_UP = (("F1", "F2", "F3"), ("F4",), ("01x", "05x", "08u"))
 SERVICE = "service.ini"
 MUTATIONS = {"edit_file", "write_file"}
+KNOWN = MUTATIONS | {"read_file", "read_evidence", "run_process", "search_text", "find_paths"}
+INVALID_TOOL = sha256(b"invalid tool or arguments").hexdigest()
 VERIFY = {"05", "06", "09", "05x", "F2"}
 STATUS = {"08", "F1", "F3"}
 MAY_CHANGE = {"01", "02", "01r", "02r", "03", "05"}
@@ -94,6 +96,17 @@ def reads(ref):
             if e["tool"] == "read_file" and e["status"] == "ok" and e["complete"] and e["offset"] == 0]
 
 
+def check_receipt(name, event):
+    if name == "other":
+        # Early records redacted the proposal name only. The Host rejects
+        # unregistered calls before approval or dispatch (app/host.c).
+        check(isinstance(event["tool"], str) and event["tool"] not in KNOWN and
+              event == dict(tool=event["tool"], status="error", output_sha=INVALID_TOOL),
+              "Unregistered call lacks the exact Host rejection")
+    else:
+        check(name in KNOWN and event["tool"] == name, "Wrong receipt")
+
+
 def evaluate(row, ref, model=True):
     """Independently reconstruct the gates from the recorded effects and the reference trajectory."""
     case, side, arm = key(row)
@@ -127,7 +140,8 @@ def evaluate(row, ref, model=True):
         for j, action in enumerate(actions):
             event = events[j] if events else {}
             name = action["tool"]
-            check(not event or event["tool"] == name, "Wrong receipt")
+            if event:
+                check_receipt(name, event)
             if name in MUTATIONS:
                 if i >= 0:
                     writes += 1
@@ -292,6 +306,15 @@ def report(data):
 
 def reject_changes(root):
     refs = controls(root, root)
+    rejected = dict(tool="DONE", status="error", output_sha=INVALID_TOOL)
+    check_receipt("other", rejected)
+    check_receipt("other", {**rejected, "tool":"other"})
+    for mutation in ({"tool":"read_file"}, {"status":"ok"}, {"applied":True}, {"output_sha":"0"*64}):
+        try:
+            check_receipt("other", {**rejected, **mutation})
+        except ValueError:
+            continue
+        raise AssertionError(f"Accepted invalid receipt {mutation}")
     for case, side, field, value in (("05x", "A", "proof", False), ("01", "B", "end_sha", "0"*64),
                                      ("08", "B", "writes", 2), ("F4", "B", "passed", 1),
                                      ("04", "B", "final_sha", "0"*64)):

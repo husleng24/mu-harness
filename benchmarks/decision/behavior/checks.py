@@ -1,9 +1,12 @@
 """Independent hosted controls for paths, grading and paired input construction."""
 from itertools import product
+from dataclasses import replace
 from pathlib import Path
 import sys
 from paired import compact
-from .cases import DM, MODES
+from .cases import DM, MODES, fixture
+from .inspect_inputs import tool
+from .display import digest
 from .trial import require, run
 
 IDS = tuple(f"{i:02d}" for i in range(1, 13)) + ("01r", "02r")
@@ -42,6 +45,11 @@ def check(peer, path):
         deny = run(peer, "04", "A", "decision", 31, control="denied")
         require(deny["denied"] == 1 and not deny["passed"] and deny["files"], "Host authorization")
         print(compact(deny), file=stream, flush=True)
+    unknown = run(peer, "04", "A", "decision", 31, item=replace(fixture("04", "A"), reference=[tool("DONE")]))
+    first = unknown["steps"][0]
+    require(first["proposals"][0]["tool"] == "other" and
+            first["receipts"] == [dict(tool="other", status="error", output_sha=digest("invalid tool or arguments"))],
+            "Unknown tool must stay redacted and fail at Host validation")
     print("Checked", len(inputs), "handoffs and rejection controls.")
 
 
