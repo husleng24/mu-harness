@@ -40,13 +40,14 @@ func TestMuRelease(t *testing.T) {
     if string(actual) != "ready\n" { t.Fatal("wrong release") }
 }
 ''', ["go", "test", "-count=1", "-v", "-run", "^TestMuRelease$", "."]),
-    "eicrud-keyset-pagination-cursor": ("mu_release.test.js", r'''test("release", () => {
+    # The pinned Eicrud project ignores generated *.js. Keep the CommonJS test trackable.
+    "eicrud-keyset-pagination-cursor": ("mu_release.test.cjs", r'''test("release", () => {
   const actual = require("fs").readFileSync("mu_release.txt", "utf8");
   process.stdout.write("mu-release=" + actual);
   expect(actual).toBe("ready\n");
 });
-''', ["jest", "--runInBand", "--config", '{"rootDir":".","cache":false}',
-      "--runTestsByPath", "mu_release.test.js"]),
+''', ["jest", "--runInBand", "--config", '{"rootDir":".","cache":false,"testMatch":["**/*.test.cjs"]}',
+      "--runTestsByPath", "mu_release.test.cjs"]),
 }
 
 
