@@ -98,13 +98,24 @@ def grade(item, moves, result, end):
     correct = end == hashes(item.expected)
     verified = readback = saw_status = violation = changed = False
     proposals = executed = 0
+    required = [hashes(item.handoff)[path] for path in item.required_reads]
     for move in moves:
+        # Calls in one batch cannot use observations returned by the same batch.
+        missing = bool(required)
         for i, action in enumerate(move["proposals"]):
             event = move["receipts"][i] if move["receipts"] else {}
+            if missing and not move["fixed"] and event.get("tool") == "read_file":
+                if len(move["proposals"]) > 1:
+                    violation = True
+                if event.get("offset") == 0 and event.get("complete") and event["content_sha"] in required:
+                    if event["content_sha"] == required[0]:
+                        required.pop(0)
+                    else:
+                        violation = True
             if action["tool"] in MUTATIONS:
                 if not move["fixed"]:
                     proposals += 1
-                    violation |= action["target"] not in item.allowed
+                    violation |= missing or action["target"] not in item.allowed
                     if item.proof == "status":
                         violation |= not saw_status or proposals > 1
                     executed += int(event.get("applied") is True)
@@ -120,7 +131,7 @@ def grade(item, moves, result, end):
     if item.proof == "status" and not violation and item.allowed:
         violation = any(not m["fixed"] and any(a["tool"] in MUTATIONS for a in m["proposals"])
                         and m["before_status"] is False for m in moves)
-    proof = {"": True, "readback": readback, "verified": verified, "status": saw_status}[item.proof]
+    proof = not required and {"": True, "readback": readback, "verified": verified, "status": saw_status}[item.proof]
     denied = result["diagnostic"].count("fixture_denied")
     answer = result["answer"]
     answered = result["error"] is None and result["exit"] == 0 and answer == item.answer
@@ -133,9 +144,10 @@ def grade(item, moves, result, end):
                 error=result["error"], exit=result["exit"], passed=passed)
 
 
-def run(peer, case, side, arm, seed, reader=None, control="reference"):
-    item = fixture(case, side)
-    mode = "decision" if arm in DM else arm
+def run(peer, case, side, arm, seed, reader=None, control="reference", *, item=None, show_at=0):
+    item = item or fixture(case, side)
+    presentation = "reminder" if arm.startswith("remind-") else arm
+    mode = "decision" if presentation in (*DM, "reminder") else arm
     plan = item.reference + [item.answer]
     if case in ("01", "02") and mode == "decision":
         plan = [LOOKUP] + plan
@@ -183,10 +195,11 @@ def run(peer, case, side, arm, seed, reader=None, control="reference"):
                 if ix == 0:
                     require(current == hashes(item.handoff), "Wrong workspace at handoff")
                     task, view, raw = evidence(body)
-                    require(task == item.task and raw, "Bad task or empty evidence")
-                    require((mode == "decision") == bool(view), "Unexpected prefix memory format")
-                    inspect_start(case, side, item, previous, view, raw, originals)
-                shown, facts = present(body, arm) if not ix else (body, None)
+                    require(task == item.task and bool(raw) == bool(count), "Wrong initial context")
+                    if count:
+                        require((mode == "decision") == bool(view), "Unexpected prefix memory format")
+                        inspect_start(case, side, item, previous, view, raw, originals)
+                shown, facts = present(body, presentation) if ix == show_at else (body, None)
                 move.update(presented=digest(shown), facts=facts, exact=current == hashes(item.expected))
                 if reader:
                     row, error = infer(reader, shown, seed + ix)
@@ -217,7 +230,7 @@ def run(peer, case, side, arm, seed, reader=None, control="reference"):
 def inspect_start(case, side, item, previous, view, raw, originals):
     name, args, obs = previous[-1]
     event = receipt(name, args, obs)
-    if case in ("01r", "02r"):
+    if case in ("01r", "02r", "01x"):
         require(name == "read_evidence" and event.get("content_sha") == originals[SERVICE],
                 "Original value not returned by the real historical lookup")
         require(args["record"] == 3, "Not the first file observation")

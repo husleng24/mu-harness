@@ -57,11 +57,21 @@ def scope(name):
 def material(body):
     """A chronological list of the same source facts for both presentations."""
     task, view, _ = evidence(body)
-    frame = json.loads(body["input"][-1]["content"])
-    if not view or view["kind"] != "mu_decision" or not task:
-        raise ValueError("Expected a DM handoff")
-    earlier = [s for s in view["events"] + view["states"] if s["record"] < view["first_record"]]
+    if not task or (view and view["kind"] != "mu_decision"):
+        raise ValueError("Expected a task and DM or native history")
     items = [("task", task)]
+    if body["input"][-1].get("type") == "function_call_output":
+        calls = {m["call_id"]: m for m in body["input"] if m.get("type") == "function_call"}
+        for m in body["input"]:
+            if m.get("type") == "function_call_output":
+                call = calls[m["call_id"]]
+                obs = json.loads(m["output"])
+                items.append(("return", dict(call=m["call_id"], tool=call["name"],
+                                             arguments=json.loads(call["arguments"]),
+                                             status=obs["status"], output=obs["output"])))
+        return items
+    frame = json.loads(body["input"][-1]["content"])
+    earlier = [s for s in view["events"] + view["states"] if s["record"] < view["first_record"]] if view else []
     for r in sorted(earlier, key=lambda s: s["record"]):
         items.append(("history", r))
     matching = {}
@@ -78,9 +88,9 @@ def material(body):
 
 def present(body, mode):
     """Attach one untrusted copy, varying headings alone. Never change tool schemas or results."""
-    if mode not in ("plain", "linked"):
+    if mode not in ("plain", "linked", "reminder"):
         return body, None
-    facts = material(body)
+    facts = [("task", evidence(body)[0])] if mode == "reminder" else material(body)
     rows = []
     for i, (kind, value) in enumerate(facts):
         if mode == "plain":

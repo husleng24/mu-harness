@@ -30,6 +30,7 @@ class Case:
     proof: str = ""
     answer: str = "DONE"
     errors: tuple = ()
+    required_reads: tuple = ()
 
 
 def fixture(case, side):

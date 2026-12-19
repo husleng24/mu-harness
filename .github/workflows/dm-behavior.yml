@@ -27,6 +27,9 @@ jobs:
       - name: Check independent answers, files, side effects, paired evidence and limits
         working-directory: benchmarks/decision
         run: python3 -B -m behavior.checks "$GITHUB_WORKSPACE/build-probe/behavior_peer" "$RUNNER_TEMP/controls.jsonl"
+      - name: Check from-scratch tasks, reminder timing and reversals
+        working-directory: benchmarks/decision
+        run: python3 -B -m behavior.follow "$GITHUB_WORKSPACE/build-probe/behavior_peer" "$RUNNER_TEMP/follow-controls.jsonl"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -34,6 +37,7 @@ jobs:
           path: |
             ${{ runner.temp }}/frames.txt
             ${{ runner.temp }}/controls.jsonl
+            ${{ runner.temp }}/follow-controls.jsonl
           if-no-files-found: error
           retention-days: 14
 
