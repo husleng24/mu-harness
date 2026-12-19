@@ -5,8 +5,8 @@ import json
 import os
 from pathlib import Path
 import subprocess
+from typing import NamedTuple
 
-from check_worker import worker_container
 from runner import CHAT_MAX_ACTIONS
 from tool_hints import HINTS
 
@@ -24,16 +24,45 @@ TASK = ("Use run_process exactly once with cwd . to run printf directly, with th
         "followed by one argument per <arg> block below, in order. Pass the contents literally, "
         "without the tags. Do not use a shell.\n")
 
+# Each output is a literal oracle. A decoded script is never used to compute it.
+SCRIPTS = {
+    'lines': ("printf red\nprintf blue", 'redblue'),
+    'words': ("x='two words'\nprintf '<%s>' \"$x\"", '<two words>'),
+    'nested': (r'''s='a"b'
+printf '%s' "$(printf '[%s]' "$s")"''', '[a"b]'),
+    'literal': (r'''s='left\nright'
+printf '%s' "$s"''', r'left\nright'),
+    'newline': (r'''s='left
+right'
+printf '%s' "$s"''', 'left\nright'),
+    'path': (r'''dir='C:\unit\new'
+printf '%s\n' "$dir"''', 'C:\\unit\\new\n'),
+    'json': (r'''v='{"k":["x,y","a\"b"]}'
+printf '%s' "$v"''', r'{"k":["x,y","a\"b"]}'),
+    'heredoc': (r'''cat <<'END'
+$a "b" \c
+END''', '$a "b" \\c\n'),
+}
+
+
+class Command(NamedTuple):
+    argv: list
+    stdout: str
+
+
+def printf(values):
+    return Command(['printf', '<%s>', *values], ''.join(f'<{v}>' for v in values))
+
 
 def matches(calls, pending):
     """Never repair or split a proposed batch, even one above the worker limit."""
     if not 0 < len(calls) <= len(pending):
         return False
     # The template decoder has already rejected malformed or duplicate JSON keys.
-    for call, values in zip(calls, pending):
+    for call, command in zip(calls, pending):
         fn = call['function']
         if (call['type'] != 'function' or fn['name'] != 'run_process'
-                or json.loads(fn['arguments']) != dict(cwd='.', argv=['printf', '<%s>', *values])):
+                or json.loads(fn['arguments']) != dict(cwd='.', argv=command.argv)):
             return False
     return True
 
@@ -48,22 +77,33 @@ def check_outputs(messages, commands):
         if any(m['role'] != 'tool' for m in tail):
             raise ValueError('missing tool output')
         rows = [json.loads(m['content']) for m in tail]
-    for row, values in zip(rows, commands, strict=True):
+    for row, command in zip(rows, commands, strict=True):
         output = json.loads(row['output'])
         # The process adapter doubles backslashes in its escaped-byte representation.
-        expected = ''.join(f'<{v}>' for v in values).replace('\\', '\\\\')
+        expected = command.stdout.replace('\\', '\\\\')
         if (row['status'] != 'ok' or output['exit_code'] != 0 or output['output_incomplete']
                 or output['stdout_truncated'] or output['stderr_truncated']
                 or output['stdout'] != expected or output['stderr']):
             raise ValueError('process failed to preserve the arguments')
 
 
-def argv_hint(packet):
+def argv_schema(packet):
     process, = (t['function'] for t in packet['tools'] if t['function']['name'] == 'run_process')
     argv = process['parameters']['properties']['argv']
     if argv['description'] != HINTS['mu-check']['run_process']['argv']:
         raise ValueError('unexpected control description')
-    argv['description'] += ' ' + HINTS['mu-argv']['run_process']['argv']
+    return argv
+
+
+def argv_hint(packet):
+    argv_schema(packet)['description'] += ' ' + HINTS['mu-argv']['run_process']['argv']
+
+
+def script_example(packet):
+    argv = argv_schema(packet)
+    if 'examples' in argv:
+        raise ValueError('unexpected control example')
+    argv['examples'] = [['bash', '-c', 'name="kit"\nprintf "%s\\n" "$name"']]
 
 
 def batch_hint(packet):
@@ -76,6 +116,7 @@ def batch_hint(packet):
 
 def trial(reader, task, commands, hint):
     from check_long import reply
+    from check_worker import worker_container
     from local_agent import MODEL, predict
 
     with worker_container('build/mu-worker', '--long', task=task, model=MODEL) as container, \
@@ -93,7 +134,10 @@ def trial(reader, task, commands, hint):
             answer, row = predict(reader, packet, len(turns))
             turns.append(row)
             calls = answer['choices'][0]['message'].get('tool_calls', []) if answer else []
-            if not matches(calls, commands[completed:]):
+            matched = matches(calls, commands[completed:])
+            if len(commands) == 1:
+                row['argv_match'] = matched
+            if not matched:
                 expected_error = 'transport'
                 break
             proc.stdin.write(json.dumps(answer) + '\n')
@@ -114,6 +158,7 @@ def trial(reader, task, commands, hint):
             counts = json.loads(final)
         if (proc.returncode != int(not success) or counts['dispatches'] != len(turns) + success
                 or counts['executed'] != completed or counts['outcomes'] != ['ok'] * completed
+                or counts['cleanup_failed'] or counts['observation_missing']
                 or counts['chat_error'] != expected_error):
             raise ValueError('unexpected action or worker termination')
         result = turns[0] if len(commands) == 1 else dict(turns=turns, chat_error=expected_error)
@@ -121,18 +166,24 @@ def trial(reader, task, commands, hint):
                     base=hashlib.sha256(raw.encode()).hexdigest())
 
 
-def examples(width):
+def examples(width, scripts=False):
     if width:
         labels = [f'job{i}' for i in range(1, width + 1)]
         task = ('Call run_process exactly once per label, in the order listed below. Use cwd "." and '
                 'argv ["printf","<%s>","LABEL"], replacing LABEL with one literal label. Do not combine '
                 'labels or use a shell. Submit as many independent calls together as allowed. If any '
                 'remain, continue in subsequent responses.\n' + ' '.join(labels))
-        yield width, f'batch-{width}', task, [(v,) for v in labels], batch_hint
+        yield width, f'batch-{width}', task, [printf((v,)) for v in labels], batch_hint
+    elif scripts:
+        for i, (case, (source, output)) in enumerate(SCRIPTS.items()):
+            task = ('Use run_process exactly once with cwd ".". Pass three arguments: bash, -c and '
+                    'the literal contents between the tags as one argument, preserving line breaks. '
+                    'Exclude the tags and do not append a newline.\n<script>' + source + '</script>')
+            yield i, case, task, [Command(['bash', '-c', source], output)], script_example
     else:
         for i, (case, values) in enumerate(CASES.items()):
             task = TASK + '\n'.join(f'<arg>{v}</arg>' for v in values)
-            yield i, case, task, [values], argv_hint
+            yield i, case, task, [printf(values)], argv_hint
 
 
 def main():
@@ -140,13 +191,15 @@ def main():
     from local_agent import CONTEXT, MODEL
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--batch', type=int, choices=(8, 9, 10))
+    suite = parser.add_mutually_exclusive_group()
+    suite.add_argument('--batch', type=int, choices=(8, 9, 10))
+    suite.add_argument('--scripts', action='store_true')
     args = parser.parse_args()
     reader = load_reader(Path(os.environ['MU_LOCAL_GGUF']), CONTEXT)
     if reader[1] != MODEL:
         raise ValueError('unexpected local model')
     with Path('results/arguments.jsonl').open('x') as out:
-        for i, case, task, commands, hint in examples(args.batch):
+        for i, case, task, commands, hint in examples(args.batch, args.scripts):
             order = (hint, None) if i % 2 else (None, hint)
             a, b = (trial(reader, task, commands, variant) for variant in order)
             if a['base'] != b['base'] or a['prompt'] == b['prompt']:

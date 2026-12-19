@@ -22,6 +22,7 @@ on:
           - verify
           - checkout
           - argv
+          - scripts
           - batch
           - environment
       checkout_state:
@@ -160,6 +161,8 @@ jobs:
             matrix='{"suite":["checkout"],"task":["0","1"]}'
           elif [[ $SUITE == argv ]]; then
             matrix='{"suite":["argv"],"task":["printf"]}'
+          elif [[ $SUITE == scripts ]]; then
+            matrix='{"suite":["scripts"],"task":["bash"]}'
           elif [[ $SUITE == batch ]]; then
             matrix='{"suite":["batch"],"task":["8","9","10"]}'
           elif [[ $SUITE == resume || $SUITE == verify ]]; then
@@ -236,11 +239,15 @@ jobs:
             args=()
             if [[ -n $CHECKOUT_STATE ]]; then args=(--state "$CHECKOUT_STATE"); fi
             python -B benchmarks/harbor/check_delivery.py "$TASK" "${args[@]}"
-          elif [[ $SUITE == argv || $SUITE == batch ]]; then
+          elif [[ $SUITE == argv || $SUITE == batch || $SUITE == scripts ]]; then
             docker pull ubuntu:24.04
             docker image inspect --format '{{.Id}}' ubuntu:24.04 >> results/runner.txt
             args=()
             if [[ $SUITE == batch ]]; then args=(--batch "$TASK"); fi
+            if [[ $SUITE == scripts ]]; then
+              python -B benchmarks/live/check_worker.py scripts | tee results/scripts.txt
+              args=(--scripts)
+            fi
             python -B benchmarks/live/argv_probe.py "${args[@]}"
           elif [[ $SUITE == resume || $SUITE == verify ]]; then
             docker pull ubuntu:24.04

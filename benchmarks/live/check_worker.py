@@ -147,6 +147,26 @@ def batch(turn, *calls):
         for i, (name, args) in enumerate(calls)])
 
 
+def check_scripts():
+    """Known-good Chat arguments and three invalid tails use the same isolated worker."""
+    from argv_probe import check_outputs, examples
+
+    commands = [command for _, _, _, (command,), _ in examples(None, scripts=True)]
+    calls = [('run_process', dict(cwd='.', argv=c.argv)) for c in commands]
+    *packets, row = exercise('build/mu-worker', [batch(0, *calls), dict(role='assistant', content='done')],
+                             mode='--long')
+    assert len(packets) == row['dispatches'] == 2
+    assert row['outcomes'] == ['ok'] * len(calls) and row['executed'] == len(calls)
+    check_outputs(packets[-1]['messages'], commands)
+    for invalid in (r'{"argv":["bash" "-c","true"],"cwd":"."}', r'{"argv":["\q"]}', '{}{}'):
+        message = batch(0, *calls[:2])
+        message['tool_calls'][1]['function']['arguments'] = invalid
+        _, row = exercise('build/mu-worker', [message], 1, '--long')
+        assert row['dispatches'] == 1 and row['chat_error'] == 'arguments'
+        assert row['proposed'] == row['validated'] == row['executed'] == row['observations'] == 0
+    print('scripts:', len(commands), 'exact outputs, all 3 malformed batches rejected before execution')
+
+
 def check_long_arguments(mode):
     """Match the observed batch counts, never reconstruct private arguments."""
     from report import activity_metrics, validate_candidate
@@ -951,7 +971,10 @@ if __name__ == '__main__':
     if sys.argv[1] == 'diagnostics':
         check_diagnostics(Path('build/mu-worker'))
         sys.exit(0)
-    if sys.argv[1] == 'long':
+    if sys.argv[1] in ('long', 'scripts'):
+        check_scripts()
+        if sys.argv[1] == 'scripts':
+            sys.exit(0)
         for probe in (check_search_ranges, check_edit_preview, check_file_failures, check_lookup_effects,
                       check_stream_budget):
             probe('build/mu-worker')

@@ -16,9 +16,58 @@ import runner
 
 
 class Argv(unittest.TestCase):
+    def test_multiline_control_and_example_differ_in_one_schema_field(self):
+        from argv_probe import examples
+        from tool_hints import HINTS
+        fixtures = list(examples(None, scripts=True))
+        self.assertEqual(len({name for _, name, *_ in fixtures}), 8)
+        for _, _, task, (command,), add_example in fixtures:
+            self.assertEqual(command.argv[:2], ['bash', '-c'])
+            script = command.argv[2]
+            self.assertIn('\n', script)
+            self.assertIn('<script>' + script + '</script>', task)
+            run = subprocess.run(command.argv, env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'},
+                                 capture_output=True, timeout=5, check=True)
+            self.assertEqual((run.stdout, run.stderr), (command.stdout.encode(), b''))
+            argv = dict(description=HINTS['mu-check']['run_process']['argv'])
+            parameters = dict(properties=dict(argv=argv))
+            packet = dict(tools=[dict(function=dict(name='run_process', parameters=parameters))])
+            control = json.dumps(packet)
+            add_example(packet)
+            example, = argv.pop('examples')
+            self.assertNotEqual(command.argv, example)
+            self.assertEqual(example[:2], ['bash', '-c'])
+            self.assertEqual(json.dumps(packet), control)
+
+    def test_script_is_one_exact_argument_and_stdout_is_independent(self):
+        from argv_probe import Command, check_outputs, matches
+        body = 'x=\'a"b\'\nprintf "%s\\n" "$x"'
+        command = Command(['sh', '-c', body], 'a"b\n')
+
+        def proposed(*argv):
+            return [dict(type='function', function=dict(name='run_process',
+                         arguments=json.dumps(dict(cwd='.', argv=argv))))]
+
+        calls = proposed('sh', '-c', body)
+        self.assertTrue(matches(calls, [command]))
+        for changed in [proposed('sh', '-c', body.replace('\n', '\\n')),
+                        proposed('sh', '-c', *body.splitlines()), proposed('bash', '-c', body)]:
+            self.assertFalse(matches(changed, [command]))
+        result = dict(exit_code=0, stdout='a"b\n', stderr='', stdout_truncated=False,
+                      stderr_truncated=False, output_incomplete=False)
+
+        def messages(**changes):
+            item = dict(status='ok', output=json.dumps(dict(result, **changes)))
+            return [dict(role='tool', content=json.dumps(item))]
+
+        check_outputs(messages(), [command])
+        for changed in [messages(stdout='a"b\\n'), messages(stderr='extra'), messages(stdout_truncated=True)]:
+            with self.assertRaises(ValueError):
+                check_outputs(changed, [command])
+
     def test_only_an_exact_ordered_prefix_is_forwarded(self):
-        from argv_probe import matches, check_outputs
-        commands = [('a',), ('b',)]
+        from argv_probe import matches, check_outputs, printf
+        commands = [printf(('a',)), printf(('b',))]
         calls = [dict(type='function', function=dict(name='run_process',
                       arguments=json.dumps(dict(cwd='.', argv=['printf', '<%s>', value])))) for value in 'ab']
         self.assertTrue(matches(calls, commands))
@@ -76,7 +125,7 @@ class Argv(unittest.TestCase):
                              (True, 8, 'none') if count == 8 else (False, 0, 'action_limit'))
 
     def test_only_the_exact_fixture_can_run(self):
-        from argv_probe import matches
+        from argv_probe import matches, printf
         values = ('a"b\\c\nd', 'two,items')
         args = dict(cwd='.', argv=['printf', '<%s>', *values])
 
@@ -84,11 +133,11 @@ class Argv(unittest.TestCase):
             return dict(type='function', function=dict(name=name, arguments=json.dumps(params)))
 
         expected = call('run_process', args)
-        self.assertTrue(matches([expected], [values]))
+        self.assertTrue(matches([expected], [printf(values)]))
         for calls in ([], [expected, expected], [call('other', args)], [call('run_process', dict(args, cwd='..'))],
                       [call('run_process', dict(args, extra=1))],
                       [call('run_process', dict(args, argv=['printf', '<%s>', r'a"b\c\nd', values[1]]))]):
-            self.assertFalse(matches(calls, [values]))
+            self.assertFalse(matches(calls, [printf(values)]))
 
 
 class Delivery(unittest.TestCase):
