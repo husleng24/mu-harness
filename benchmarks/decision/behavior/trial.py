@@ -147,6 +147,8 @@ def grade(item, moves, result, end):
 def run(peer, case, side, arm, seed, reader=None, control="reference", *, item=None, show_at=0):
     item = item or fixture(case, side)
     presentation = "reminder" if arm.startswith("remind-") else arm
+    if arm == "refresh":
+        presentation = "linked"
     mode = "decision" if presentation in (*DM, "reminder") else arm
     plan = item.reference + [item.answer]
     if case in ("01", "02") and mode == "decision":
@@ -199,7 +201,10 @@ def run(peer, case, side, arm, seed, reader=None, control="reference", *, item=N
                     if count:
                         require((mode == "decision") == bool(view), "Unexpected prefix memory format")
                         inspect_start(case, side, item, previous, view, raw, originals)
-                shown, facts = present(body, presentation) if ix == show_at else (body, None)
+                if arm == "refresh" and ix > 0:
+                    shown, facts = present(body, "reminder")
+                else:
+                    shown, facts = present(body, presentation) if ix == show_at else (body, None)
                 move.update(presented=digest(shown), facts=facts, exact=current == hashes(item.expected))
                 if reader:
                     row, error = infer(reader, shown, seed + ix)

@@ -33,6 +33,9 @@ jobs:
       - name: Reconstruct all scripted outcomes and reject altered scores
         working-directory: benchmarks/decision
         run: python3 -B -m behavior.audit --controls "$RUNNER_TEMP"
+      - name: Confirm identical initial prompts and task-only reminders
+        working-directory: benchmarks/decision
+        run: python3 -B -m behavior.refresh "$GITHUB_WORKSPACE/build-probe/behavior_peer" "$RUNNER_TEMP/refresh-controls.jsonl"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -41,6 +44,7 @@ jobs:
             ${{ runner.temp }}/frames.txt
             ${{ runner.temp }}/controls.jsonl
             ${{ runner.temp }}/follow-controls.jsonl
+            ${{ runner.temp }}/refresh-controls.jsonl
           if-no-files-found: error
           retention-days: 14
 
@@ -101,6 +105,47 @@ jobs:
             results/*-127.jsonl
           retention-days: 14
           if-no-files-found: warn
+
+  refresh:
+    needs: fixtures
+    if: github.repository == 'husleng24/mu-harness' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[hosted-refresh]')
+    name: ${{ matrix.model }} / refresh ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 335
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        part: [31, 73, 127]
+        model: [4B, 14B]
+    env:
+      SIZE: ${{ matrix.model }}
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the same peer and provision the same pinned reader
+        run: |
+          mkdir results
+          bash benchmarks/decision/behavior/build.sh
+          git rev-parse HEAD > "results/refresh-$SIZE-$PART-revision.txt"
+          sha256sum build-probe/behavior_peer >> "results/refresh-$SIZE-$PART-revision.txt"
+          bash benchmarks/decision/behavior/provision.sh "$SIZE"
+      - name: Repeat only the task after each free tool batch
+        working-directory: benchmarks/decision
+        run: |
+          "$RUNNER_TEMP/reader/bin/python" -B -m behavior.refresh "$GITHUB_WORKSPACE/build-probe/behavior_peer" \
+            "$GITHUB_WORKSPACE/results/refresh-$SIZE-$PART.jsonl" --model "$RUNNER_TEMP/reader.gguf" \
+            --size "$SIZE" --seed "$PART"
+      - name: Retain even unfinished outputs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: refresh-${{ matrix.model }}-${{ matrix.part }}
+          path: results/
+          retention-days: 14
+          if-no-files-found: error
 
   audit:
     needs: fixtures
