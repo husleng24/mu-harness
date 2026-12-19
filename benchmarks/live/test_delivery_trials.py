@@ -168,7 +168,15 @@ class Delivery(unittest.TestCase):
         rows = audit(records)
         self.assertEqual(sum(r['attempts'] for r in rows), 68)
         self.assertTrue(all(r['priced'] == r['attempts'] and r['reward'] == 1 for r in rows))
-        for key, value in [('arm', 'informed'), ('reward', 0), ('tool_cleanup', 1), ('stop', 'cost_budget')]:
+        for bad in (dict(submitted='false'), dict(correct='False'), dict(attempts=500), dict(known_cny=0)):
+            for phase in ('paid', 'control'):
+                changed = copy.deepcopy(records[0])
+                row = changed['paid'] if phase == 'paid' else changed['controls'][1]
+                row['state'].update(bad)
+                with self.assertRaises(ValueError):
+                    audit([changed, *records[1:]])
+        for key, value in [('arm', 'informed'), ('reward', 0), ('reward', True),
+                           ('tool_cleanup', 1), ('stop', 'cost_budget')]:
             changed = dict(records[0], paid=dict(records[0]['paid'], **{key: value}))
             with self.assertRaises(ValueError):
                 audit([changed, *records[1:]])

@@ -151,6 +151,13 @@ def drive(container, prompt, meter, verify):
 
 def score(row):
     """A successful checkout alone cannot redeem an invalid trace or a stopped transport."""
+    # Reject stray columns before the report combines these facts with the
+    # independent ledger. Strings such as "false" would be truthy in Python.
+    state = row['state']
+    if (not isinstance(state, dict) or state.keys() != {'correct', 'submitted', 'clean', 'same_head', 'config_unchanged'}
+            or any(type(value) is not bool for value in state.values())
+            or row.get('reward') is not None and type(row['reward']) is not int):
+        raise ValueError('invalid repository facts or score')
     if row['error']:
         return None
     if row['stop'] in ('request_budget', 'cost_budget'):
@@ -170,7 +177,7 @@ def score(row):
         if outcome and row['outcomes'][offset] != outcome:
             raise ValueError('test disagrees with committed observation')
         previous = turn
-    return int(delivered(row['stop'], [c['result'] for c in row['checks']], row['state']))
+    return int(delivered(row['stop'], [c['result'] for c in row['checks']], state))
 
 
 def trial(task, arm, prepared, transport, ledger=None, initial=None):
