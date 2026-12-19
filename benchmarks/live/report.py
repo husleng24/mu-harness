@@ -238,10 +238,20 @@ def validate_trace(row):
     validate_worker(row)
     validate_keep(row)
     events = row['events']
-    if (row['summary_dispatches'] or row['last_request_id'] == 0
+    if (row['summary_dispatches']
             or type(row.get('seconds')) not in (int, float) or not math.isfinite(row['seconds']) or row['seconds'] < 0
             or type(row.get('agent_ms')) is not int or row['agent_ms'] < 0):
         raise ValueError('unexpected worker or missing latency')
+    # Only session allocation can fail before the first Host request.
+    # There is no aborted model step or accepted prefix to account for.
+    if row.get('resource', {}).get('stage') == 'session_storage':
+        if (row['finish'] != -1 or row['host_error'] or row['chat_error'] != 'none'
+                or events or row.get('outcomes') != [] or row['dispatches'] or row['observations']
+                or any(row[name] for name in DIAGNOSTICS)):
+            raise ValueError('unexpected activity before Host startup')
+        return
+    if not row['last_request_id']:
+        raise ValueError('missing worker request ID')
     # At a Host reservation failure, only a partially observed batch can
     # leave a tool request outstanding. A model reservation already consumed
     # a dispatch. Neither case can reach the corresponding external call.

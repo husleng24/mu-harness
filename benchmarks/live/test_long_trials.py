@@ -388,6 +388,27 @@ class LongTrial(unittest.TestCase):
         with self.assertRaises(ValueError):
             long_report.receipts(ledger[:2], dict(events=[dict(event, input=10)]))
 
+    def test_failed_session_before_host_start_has_no_requests_or_actions(self):
+        with gzip.open(Path(__file__).parent / 'evidence/50333142293.jsonl.gz', 'rt') as log:
+            probe = json.loads(next(log))['probe']
+        detail = dict(stage='session_storage', limit_bytes=0, required_bytes=0)
+        row = dict(probe, sample=1, valid=False, events=[], stop='host', session_error=1, finish=-1,
+                   dispatches=0, observations=0, outcomes=[], resource=detail)
+        row.update(dict.fromkeys(runner.DIAGNOSTICS, 0))
+        record = dict(probe=probe, paid=row, ledger=[])
+        result = long_report.inventory(row['task'], row['client'], record)
+        self.assertEqual((result['resource_stage'], result['attempts'], result['steps'], result['executed'],
+                          result['valid']), ('session_storage', 0, 0, 0, False))
+        missing = dict(row)
+        del missing['outcomes']
+        with self.assertRaises(ValueError):
+            long_report.inventory(row['task'], row['client'], dict(record, paid=missing))
+        for change in (dict(last_request_id=1), dict(steps=1), dict(proposed=1), dict(dispatches=1),
+                       dict(host_error=7), dict(finish=0), dict(outcomes=['ok']), dict(agent_ms=-1),
+                       dict(resource=dict(detail, stage='describe'))):
+            with self.assertRaises(ValueError):
+                long_report.inventory(row['task'], row['client'], dict(record, paid=dict(row, **change)))
+
     def test_failed_session_can_publish_a_complete_prefix_without_becoming_valid(self):
         with gzip.open(Path(__file__).parent / 'evidence/50333142293.jsonl.gz', 'rt') as log:
             probe = json.loads(next(log))['probe']
@@ -405,6 +426,7 @@ class LongTrial(unittest.TestCase):
         self.assertEqual((result['resource_stage'], result['resource_limit_bytes'],
                           result['resource_required_bytes'], result['valid']), ('summary', 65536, 65537, False))
         for bad in (None, dict(detail, payload='hidden'), dict(detail, stage='hidden'),
+                    dict(stage='session_storage', limit_bytes=0, required_bytes=0),
                     dict(detail, required_bytes=65536), dict(detail, limit_bytes=True),
                     dict(detail, required_bytes=2**64), dict(detail, stage='json_workspace')):
             with self.assertRaises(ValueError):

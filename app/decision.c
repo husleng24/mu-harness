@@ -228,7 +228,7 @@ static int state(struct mu_decision_snapshot *view, const mu_record_t *records,
 /* A valid but oversized rendering is different from an encoding failure.
  * Keep the previous serialized bytes intact until a whole alternative fits. */
 static mu_session_error_t render(yyjson_alc *pool, yyjson_mut_val *root, size_t limit,
-                                 mu_bytes_t *out, mu_session_resource_t *required)
+                                 mu_bytes_t *out, mu_session_resource_t *mandatory_diagnostic)
 {
     yyjson_write_err error;
     size_t length;
@@ -239,8 +239,8 @@ static mu_session_error_t render(yyjson_alc *pool, yyjson_mut_val *root, size_t 
         pool->free(pool->ctx, encoded);
         /* Only the compact view must fit. Optional full text and excerpts
          * may miss their independent display budget without failing a run. */
-        if (required) {
-            *required = (mu_session_resource_t){"summary", limit, length};
+        if (mandatory_diagnostic) {
+            *mandatory_diagnostic = (mu_session_resource_t){"summary", limit, length};
             return MU_SESSION_RESOURCE;
         }
     }

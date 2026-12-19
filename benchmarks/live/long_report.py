@@ -121,7 +121,7 @@ def inventory(task, client, record):
         for field in ('read_ok', 'rereads', 'rereads_in_window', 'rereads_without_write_or_process',
                       'replacements', 'first_replacement', 'last_replacement', 'returned_after', 'rerun_ok'):
             result[field] = activity[field]
-    elif row['valid'] and row['stop'] != 'cost_budget':
+    elif (resource and 'resource' in row) or (row['valid'] and row['stop'] != 'cost_budget'):
         raise ValueError('missing worker outcomes')
     return result
 

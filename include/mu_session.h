@@ -30,9 +30,15 @@ typedef struct {
     mu_decision_memory_t *decision; /**< Exclusive descriptor for DECISION or CHECKPOINT. Otherwise NULL. */
 } mu_session_config_t;
 
-/** Payload-free diagnostic for MU_SESSION_RESOURCE. Cleared on all other
- * outcomes. A workspace failure does not measure how much a larger pool
- * would need. Counts are byte sizes, never estimates or retry instructions.
+/** Payload-free diagnostic for MU_SESSION_RESOURCE, cleared on other outcomes.
+ * "summary" measures the mandatory Decision or Checkpoint encoding,
+ * "summary_input" the auxiliary USER input, and "restore_records" the combined
+ * cold and hot descriptor table. "json_workspace" reports the configured pool
+ * limit when construction or encoding failed, not a measured size requirement.
+ * "describe" identifies a fact descriptor failure. "session_storage" precedes
+ * Host startup, "restore_storage" prepares the combined history, and
+ * "auxiliary_storage" prepares the summary Host. These four have no byte counts.
+ * No diagnostic requests a retry or changes the main Host outcome.
  */
 typedef struct {
     const char *stage;     /**< Process-lifetime diagnostic label, NULL when absent. */
