@@ -1,0 +1,7 @@
+task,arm,reward,stop,error,attempts,priced,input,hit,output,known_cny,known_peak_cny,checks,correct,submitted,clean,same_head,config_unchanged,agent_ms,seconds,repeated,projections,steps,proposed,executed,observations,tool_errors,invalid,denied,truncated,nonzero,launch,timeouts
+httpx-streaming-json-iteration,plain,1,complete,,11,11,43259,38400,4436,0.023371,0.046742,3-unavailable|5-failed|7-passed,True,True,True,False,True,30072,31.115,2,1,24,13,13,13,3,0,0,0,2,1,0
+httpx-streaming-json-iteration,informed,1,complete,,9,9,38211,35328,3368,0.01706156,0.03412312,3-failed|5-passed,True,True,True,False,True,20235,20.904,2,0,20,11,11,11,1,0,0,0,1,0,0
+tengo-destructuring-bindings,informed,1,complete,,9,9,29773,27136,1646,0.00976372,0.01952744,3-failed|5-passed,True,True,True,False,True,14657,15.396,2,0,20,11,11,11,1,0,0,0,1,0,0
+tengo-destructuring-bindings,plain,1,complete,,13,13,46878,42496,4047,0.02141992,0.04283984,4-unavailable|5-failed|8-passed,True,True,True,False,True,34437,35.823,3,1,26,13,13,13,2,0,0,0,1,1,0
+eicrud-keyset-pagination-cursor,plain,1,complete,,17,17,72715,63616,4056,0.02659532,0.05319064,3-unavailable|8-failed|10-passed,True,True,True,False,True,26823,27.711,3,2,39,22,21,22,6,1,0,0,4,1,0
+eicrud-keyset-pagination-cursor,informed,1,complete,,9,9,32698,29952,1811,0.01058904,0.02117808,3-failed|5-passed,True,True,True,False,True,15647,16.428,2,0,20,11,11,11,1,0,0,0,1,0,0

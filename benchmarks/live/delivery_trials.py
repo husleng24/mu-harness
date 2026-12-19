@@ -7,7 +7,6 @@ import re
 import subprocess
 import sys
 import time
-import tomllib
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / 'harbor')]
@@ -43,6 +42,9 @@ def checksum(task):
 
 
 def prepare(task, pull):
+    # Only the Ubuntu 24.04 image setup needs TOML. Offline replay also runs on Python 3.10.
+    import tomllib
+
     # Check out only the image descriptor. No upstream instructions, solutions or grader.
     if hashlib.sha256(Path('build/mu-worker').read_bytes()).hexdigest() != INPUTS['worker']:
         raise ValueError('unexpected worker build')

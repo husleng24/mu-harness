@@ -1,4 +1,6 @@
 """The delivery study never uses a network or a model credential in these tests."""
+import copy
+import gzip
 import json
 from pathlib import Path
 import subprocess
@@ -117,3 +119,62 @@ class Delivery(unittest.TestCase):
                    state=dict(correct=True, submitted=True, clean=True, same_head=False, config_unchanged=True))
         with self.assertRaises(ValueError):
             study.score(row)
+
+    def test_spending_audit_counts_unresolved_sends_without_inventing_cost(self):
+        from delivery_report import attempts
+
+        def journal(n, miss):
+            values = []
+            for index in range(1, n + 1):
+                event = dict(receipt=index, model='deepseek-flash', input=miss, miss=miss, output=0, hit=0,
+                             max_tokens=16384, utc=1797651334, status=200)
+                if index == 1:
+                    event['initial_sha256'] = 'frozen'
+                values.extend([dict(attempt=index), event])
+            return values
+
+        row = attempts(journal(32, 10)[:-1], None, 'frozen')
+        self.assertEqual((row['attempts'], row['priced'], row['known_peak_cny']), (32, 31, 0.00062))
+        self.assertEqual(attempts(journal(5, 100000), None, 'frozen')['known_peak_cny'], 1)
+        for log in (journal(33, 10), journal(6, 100000), journal(2, 10)[1:]):
+            with self.assertRaises(ValueError):
+                attempts(log, None, 'frozen')
+        with self.assertRaises(ValueError):
+            attempts(journal(1, 10), None, 'different')
+
+    def test_six_preflights_match_the_frozen_worker_and_reject_unbound_evidence(self):
+        from delivery_report import audit
+        path = Path(__file__).parent / 'evidence/50438765573.jsonl.gz'
+        with gzip.open(path, 'rt') as source:
+            records = [json.loads(line) for line in source]
+        self.assertEqual(audit(records, True), [])
+        for bad in (records[:-1], records[::-1], [dict(records[0], ledger=[]), *records[1:]],
+                    [dict(records[0], worker='0' * 64), *records[1:]]):
+            with self.assertRaises(ValueError):
+                audit(bad, True)
+        proof = records[0]['controls'][1]
+        for change in (dict(turn=3), dict(turn=4), dict(result='passed'), dict(result='other')):
+            damaged = copy.deepcopy(proof)
+            damaged['checks'][0].update(change)
+            with self.assertRaises(ValueError):
+                study.require_controls(proof['task'], proof['arm'], [records[0]['controls'][0], damaged])
+
+    def test_every_paid_attempt_reconciles_with_the_synthetic_run(self):
+        from delivery_report import audit
+        path = Path(__file__).parent / 'evidence/50439143486.jsonl.gz'
+        with gzip.open(path, 'rt') as source:
+            records = [json.loads(line) for line in source]
+        self.assertEqual({r['source'] for r in records}, {'84668b02c558997701b637dd8040bcadf449cc55'})
+        rows = audit(records)
+        self.assertEqual(sum(r['attempts'] for r in rows), 68)
+        self.assertTrue(all(r['priced'] == r['attempts'] and r['reward'] == 1 for r in rows))
+        for key, value in [('arm', 'informed'), ('reward', 0), ('tool_cleanup', 1), ('stop', 'cost_budget')]:
+            changed = dict(records[0], paid=dict(records[0]['paid'], **{key: value}))
+            with self.assertRaises(ValueError):
+                audit([changed, *records[1:]])
+        for bad in (records[0]['ledger'][:-1], records[1]['ledger']):
+            with self.assertRaises(ValueError):
+                audit([dict(records[0], ledger=bad), *records[1:]])
+        partial = dict(records[0], ledger=records[0]['ledger'][:-1], paid=None)
+        result = audit([partial, *records[1:]])[0]
+        self.assertEqual((result['reward'], result['attempts'], result['priced']), (None, 11, 10))

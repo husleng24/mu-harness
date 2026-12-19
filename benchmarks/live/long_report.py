@@ -1,74 +1,25 @@
 """Audit paired Harbor artifacts offline. Keep every paid attempt, including incomplete positions."""
-import argparse
-import csv
 import json
-from pathlib import Path
 import re
-import sys
 
 import long_trials
 import report
 import runner
+from trial_archive import lines, publish, receipts, reconcile
 
 
-def lines(path):
-    return [json.loads(line) for line in path.read_text().splitlines()]
-
-
-def collect(folder, preflight):
-    """Copy only the runner identities, redacted controls, results and attempt journals."""
-    identity = (folder / 'runner.txt').read_text().splitlines()
-    worker, name = identity[-1].split()
-    if name != 'build/mu-worker':
-        raise ValueError('missing worker hash')
-    record = dict(source=identity[0], upstream=identity[1], worker=worker,
-                  controls=lines(folder / 'trials.jsonl'),
-                  probe=json.loads((folder / 'preflight.json').read_text()),
-                  synthetic=lines(folder / 'synthetic.jsonl'))
-    trial = folder / 'paid.json'
-    ledger = folder / 'ledger.jsonl'
-    if preflight:
-        if trial.exists() or ledger.exists():
-            raise ValueError('unexpected paid artifacts')
-    else:
-        record['paid'] = json.loads(trial.read_text()) if trial.exists() and trial.stat().st_size else None
-        record['ledger'] = lines(ledger) if ledger.exists() else []
-    return record
-
-
-def receipts(journal, row):
-    """A write-ahead attempt with no returned receipt counts against the cap."""
-    events = []
-    for index in range(0, len(journal), 2):
-        n = len(events) + 1
-        if journal[index] != {'attempt': n} or n > 256:
-            raise ValueError('missing, duplicate or excess attempt')
-        if index + 1 == len(journal):
-            events.append(None)
-        else:
-            event = dict(journal[index + 1])
-            if event.pop('receipt', None) != n:
-                raise ValueError('receipt for a different attempt')
-            events.append(event)
-    if row is not None and (None in events or events != row['events']):
-        raise ValueError('trial differs from the attempt journal')
-    return events
+def controls(folder):
+    return dict(controls=lines(folder / 'trials.jsonl'),
+                probe=json.loads((folder / 'preflight.json').read_text()),
+                synthetic=lines(folder / 'synthetic.jsonl'))
 
 
 def inventory(task, client, record):
     probe, row = record['probe'], record['paid']
-    events = receipts(record['ledger'], row)
     initial = probe['events'][0]['initial_sha256']
-    if events and events[0] is not None and events[0].get('initial_sha256') != initial:
-        raise ValueError('paid prompt differs from preflight')
-    if any(not e or not runner.metered(e, client) for e in events[:-1]) or runner.peak_cny(events[:-1]) >= 10:
-        raise ValueError('continued past the cost or metering stop')
-    priced = [e for e in events if e is not None and runner.metered(e, client)]
+    events, usage = reconcile(record['ledger'], row, initial, client, requests=runner.request_limit(client), peak=10)
     result = dict(task=task, client=client, valid=False, stop='missing_result', error=None, reward=None,
-                  attempts=len(events), priced=len(priced), input=sum(e['input'] for e in priced),
-                  hit=sum(e['hit'] for e in priced), output=sum(e['output'] for e in priced),
-                  known_cny=round(sum(map(report.amount, priced)), 8), known_peak_cny=runner.peak_cny(priced),
-                  seconds=None, agent_ms=None, delivery=None, f2p_passed=None, p2p_passed=None,
+                  **usage, seconds=None, agent_ms=None, delivery=None, f2p_passed=None, p2p_passed=None,
                   last_argument_issue=None, last_argument_index=None, last_argument_tool=None,
                   steps=None, proposed=None, executed=None, observations=None, tool_errors=None,
                   invalid=None, denied=None, truncated=None,
@@ -91,7 +42,7 @@ def inventory(task, client, record):
     if ((row['task'], row['client'], row['sample'], row['checksum']) != (task, client, 1, probe['checksum'])
             or row['valid'] is not long_trials.completed(row)
             or (row['valid'] and row['reward'] not in (0, 1))
-            or (events and len(priced) == len(events) and row.get('peak_cny') != result['known_peak_cny'])):
+            or (events and usage['priced'] == len(events) and row.get('peak_cny') != result['known_peak_cny'])):
         raise ValueError('unexpected task, score, completion or cost')
     if task in runner.DEEP_SWE and not row['error']:
         _, new, existing = runner.DEEP_SWE[task]
@@ -156,28 +107,5 @@ def audit(records, preflight=False):
     return results
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('source', type=Path, help='GitHub run download directory or saved JSONL')
-    parser.add_argument('--preflight', action='store_true', help='audit a credential-free run')
-    args = parser.parse_args()
-    if args.source.is_dir():
-        folders = [args.source / (j['task'] + '-' + j['client'] + '-1') for j in long_trials.plan()]
-        if set(folders) != set(args.source.iterdir()):
-            raise ValueError('unexpected or missing artifact')
-        records = [collect(p, args.preflight) for p in folders]
-        audit(records, args.preflight)
-        for record in records:
-            print(json.dumps(record, separators=(',', ':')))
-    else:
-        rows = audit(lines(args.source), args.preflight)
-        if rows:
-            # Preserve the exact historical header when no worker reported a stage.
-            columns = dict.fromkeys(k for row in rows for k in row)
-            out = csv.DictWriter(sys.stdout, fieldnames=columns, lineterminator='\n')
-            out.writeheader()
-            out.writerows(rows)
-
-
 if __name__ == '__main__':
-    main()
+    publish(long_trials.plan(), controls, audit)
