@@ -36,3 +36,61 @@ jobs:
             ${{ runner.temp }}/controls.jsonl
           if-no-files-found: error
           retention-days: 14
+
+  readers:
+    needs: fixtures
+    if: github.repository == 'husleng24/mu-harness' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[hosted-matrix]')
+    name: ${{ matrix.model }} / block ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 335
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6]
+        model: [4B, 14B]
+    env:
+      SIZE: ${{ matrix.model }}
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and record revision
+        run: |
+          mkdir results
+          bash benchmarks/decision/behavior/build.sh
+          git rev-parse HEAD > "results/$SIZE-$PART-revision.txt"
+          sha256sum build-probe/behavior_peer >> "results/$SIZE-$PART-revision.txt"
+      - name: Load the pinned CPU reader on this disposable hosted runner
+        run: bash benchmarks/decision/behavior/provision.sh "$SIZE"
+      - name: All five policy arms plus two post-retrieval controls
+        working-directory: benchmarks/decision
+        run: |
+          "$RUNNER_TEMP/reader/bin/python" -B -m behavior.execute "$GITHUB_WORKSPACE/build-probe/behavior_peer" \
+            "$RUNNER_TEMP/reader.gguf" "$SIZE" "$PART" 31 "$GITHUB_WORKSPACE/results/$SIZE-$PART-31.jsonl"
+      - name: Save first block
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: primary-${{ matrix.model }}-${{ matrix.part }}
+          path: results/
+          retention-days: 14
+          if-no-files-found: error
+      - name: Repeat the primary contrast under two more seeds
+        working-directory: benchmarks/decision
+        run: |
+          for seed in 73 127; do
+            "$RUNNER_TEMP/reader/bin/python" -B -m behavior.execute "$GITHUB_WORKSPACE/build-probe/behavior_peer" \
+              "$RUNNER_TEMP/reader.gguf" "$SIZE" "$PART" "$seed" "$GITHUB_WORKSPACE/results/$SIZE-$PART-$seed.jsonl"
+          done
+      - name: Save follow-ups
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: repeat-${{ matrix.model }}-${{ matrix.part }}
+          path: |
+            results/*-73.jsonl
+            results/*-127.jsonl
+          retention-days: 14
+          if-no-files-found: warn
