@@ -19,7 +19,13 @@ class Argv(unittest.TestCase):
     def test_multiline_control_and_example_differ_in_one_schema_field(self):
         from argv_probe import SCRIPT_SETS, examples
         from tool_hints import HINTS
-        self.assertEqual(set(SCRIPT_SETS), {'bash', 'holdout'})
+        frozen = {'bash': 'fb8d17ff949750346fc28aa6d0abe2c4fea0c984e26ae72ccecb483873f567e6',
+                  'holdout': '442a06f7567ad58653dfece6711e0b22b837cc834abece577483b8814df9c9c8'}
+        self.assertEqual(set(SCRIPT_SETS), set(frozen))
+        for group, digest in frozen.items():
+            items = [[label, task, cmd] for _, label, task, (cmd,), _ in examples(None, group)]
+            raw = json.dumps(items, separators=(',', ':')).encode()
+            self.assertEqual(hashlib.sha256(raw).hexdigest(), digest)
         fixtures = [item for group in SCRIPT_SETS for item in examples(None, group)]
         self.assertEqual(len({name for _, name, *_ in fixtures}), 16)
         self.assertEqual(len({task for _, _, task, *_ in fixtures}), 16)
@@ -142,14 +148,30 @@ class Argv(unittest.TestCase):
         self.assertEqual([sum(r['executed'] for r in rows if r['hint'] == h) for h in (False, True)], [3, 5])
 
     def test_script_pairs_separate_decoding_matching_and_execution(self):
-        from argv_probe import SCRIPTS
+        from argv_probe import HOLDOUT, SCRIPTS
         rows = self.archive(50432756354, SCRIPTS)
-        for row in rows:
+        repeat = self.archive(50435207512, SCRIPTS | HOLDOUT)
+        for row in rows + repeat:
             self.assertEqual(row['calls'], ['run_process'])
             self.assertEqual((row['executed'], row['exact']), (int(row['argv_match']), row['argv_match']))
         successes = {False: {'lines', 'json', 'heredoc'}, True: {'lines', 'json', 'heredoc', 'nested', 'path'}}
         for hint, cases in successes.items():
             self.assertEqual({r['case'] for r in rows if r['hint'] == hint and r['exact']}, cases)
+        for row in repeat:
+            self.assertEqual(row.get('difference'), None if row['exact'] else 'script')
+        # Even greedy generation changed one answer on a different runner.
+        changes = []
+        for old, new in zip(rows, repeat[:len(rows)], strict=True):
+            for field in ('case', 'hint', 'base', 'prompt', 'input'):
+                self.assertEqual(old[field], new[field])
+            if old['exact'] != new['exact']:
+                changes.append((new['case'], new['hint'], new['exact']))
+        self.assertEqual(changes, [('nested', True, False)])
+        control = {r['case'] for r in repeat if r['case'] in HOLDOUT and r['exact'] and not r['hint']}
+        variant = {r['case'] for r in repeat if r['case'] in HOLDOUT and r['exact'] and r['hint']}
+        self.assertEqual(control, {'arithmetic', 'document', 'substitution'})
+        self.assertEqual(variant - control, {'apostrophe', 'pipe'})
+        self.assertEqual(control - variant, {'document'})
 
     def test_batch_limit_is_enforced_even_with_a_reminder(self):
         widths = {f'batch-{n}': n for n in (8, 9, 10)}
