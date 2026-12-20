@@ -349,24 +349,56 @@ static void expire_latest(void)
     CHECK(sqlite3_changes(db) == 1 && sqlite3_close(db) == SQLITE_OK);
 }
 
-static void crashes(void)
+/* Reopening SQLite in a forked copy can crash inside macOS logging before
+ * the intended checkpoint. Carry only the counter and paths across exec. */
+enum { COUNTER_FD = 3 };
+
+static void crash_at(const char *self, int point)
+{
+    char step[] = {(char)('0' + point), 0};
+    int status;
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        if (point && dup2(effect_fd, COUNTER_FD) < 0) _exit(1);
+        execl(self, self, "--crash", step, directory, workspace, (char *)NULL);
+        _exit(1);
+    }
+    CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 70);
+}
+
+static void crash_child(int point)
+{
+    mu_history_t *h = open_history(0);
+    mu_receipt_t receipt = {0};
+    if (point) {
+        effect_fd = COUNTER_FD;
+        (void)run_one(h, NULL, point, 0);
+        _exit(1);
+    }
+    CHECK(run_one(h, NULL, 0, 1) == MU_HOST_NO_ERROR);
+    receipt.local_request = 9;
+    mu_history_track(h, &receipt);
+    CHECK(mu_history_reserve_local(h));
+    CHECK(!mu_history_shell_begin(h) && !mu_history_reserve_local(h));
+    _exit(70);
+}
+
+static void crashes(const char *self)
 {
     char path[] = MU_TEST_TMP "/mu-counter-XXXXXX";
     int point;
     effect_fd = mkstemp(path);
     CHECK(effect_fd >= 0 && !unlink(path));
     for (point = 1; point <= 8; ++point) {
-        int status;
         size_t turn;
         mu_history_t *h;
         mu_history_info_t info, saved;
         mu_receipt_t receipt = {0};
         mu_history_pending_t pending, wrong;
         off_t before = lseek(effect_fd, 0, SEEK_END);
-        pid_t pid = fork();
-        CHECK(pid >= 0);
-        if (!pid) { (void)run_one(open_history(0), NULL, point, 0); _exit(1); }
-        CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 70);
+        CHECK(before >= 0);
+        crash_at(self, point);
         h = open_history(0);
         CHECK(!mu_history_get(h, 0, &info));
         CHECK(info.turns == 1 && info.completed == (point == 8) && info.stopped == (point == 8));
@@ -431,25 +463,13 @@ static void crashes(void)
 
 /* An operator transfer is independent of model requests. A crash
  * after reservation must survive reopening, even without a process ID. */
-static void transfer_crash(void)
+static void transfer_crash(const char *self)
 {
-    pid_t pid = fork();
-    int status;
     mu_history_t *h;
     mu_history_info_t info;
     mu_history_pending_t pending;
     mu_receipt_t receipt = {0};
-    CHECK(pid >= 0);
-    if (!pid) {
-        h = open_history(0);
-        CHECK(run_one(h,NULL,0,1) == MU_HOST_NO_ERROR);
-        receipt.local_request = 9;
-        mu_history_track(h,&receipt);
-        CHECK(mu_history_reserve_local(h));
-        CHECK(!mu_history_shell_begin(h) && !mu_history_reserve_local(h));
-        _exit(70);
-    }
-    CHECK(waitpid(pid,&status,0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 70);
+    crash_at(self, 0);
     h = open_history(0);
     CHECK(!mu_history_get(h,0,&info) && !mu_history_receipt(h,info.ref,&receipt));
     CHECK(receipt.live == 1 && strstr(receipt.resources,"Worktree operation 9 unconfirmed"));
@@ -615,10 +635,16 @@ static void large_users(const char *path)
     free(data);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     struct stat st;
     char path[256];
+    if (argc > 1) {
+        CHECK(argc == 5 && !strcmp(argv[1], "--crash") && strlen(argv[2]) == 1);
+        CHECK(argv[2][0] >= '0' && argv[2][0] <= '8' && !stat(argv[4], &st));
+        scope = (mu_history_scope_t){argv[3], argv[4], {(uintmax_t)st.st_dev, st.st_ino}};
+        crash_child(argv[2][0] - '0');
+    }
     CHECK(mkdtemp(directory) && mkdtemp(workspace) && !stat(workspace, &st));
     scope = (mu_history_scope_t){directory, workspace, {(uintmax_t)st.st_dev, st.st_ino}};
     CHECK(snprintf(path, sizeof(path), "%s/sessions.sqlite3", directory) > 0);
@@ -629,8 +655,8 @@ int main(void)
     selection();
     competing_writers();
     mismatched_associations();
-    crashes();
-    transfer_crash();
+    crashes(argv[0]);
+    transfer_crash(argv[0]);
     disk_errors();
     CHECK(!unlink(path) && !rmdir(directory) && !rmdir(workspace));
     puts("history: durable turns, repeated IDs and steering passed");
