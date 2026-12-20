@@ -34,6 +34,8 @@ python3 -B "$src/long_report.py" 50338355473.jsonl > long-trials.csv
 python3 -B "$src/delivery_report.py" --preflight 50438765573.jsonl
 python3 -B "$src/delivery_report.py" 50439143486.jsonl > delivery-trials.csv
 python3 -B "$src/localization_report.py" --preflight 50609025736.jsonl
+python3 -B "$src/localization_report.py" --preflight 50609823494.jsonl
+python3 -B "$src/localization_report.py" 50610413944.jsonl > localization-trials.csv
 # Keep the verifier's three booleans separate from the runner's original events.
 python3 -B - "$src/evidence/49513801962-checks.jsonl" <<'PY'
 import json, sys

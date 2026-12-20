@@ -288,3 +288,69 @@ class Replay(unittest.TestCase):
         next(s for s in stale['progress'] if s['turn'] == 9)['tree'] = 'fixed'
         with self.assertRaises(ValueError):
             study.require_controls('blue-named', self.controls)
+
+    def synthetic_attempts(self):
+        from localization_report import LIVE_SOURCE
+        for record, mode in zip(self.records, ('fix', 'wrong', 'untested', 'stale'), strict=True):
+            row = copy.deepcopy(record['controls'][mode])
+            journal = []
+            for n, event in enumerate(row['events'], 1):
+                journal.extend([dict(attempt=n), dict(receipt=n, **event)])
+            record.update(source=LIVE_SOURCE, paid=row, ledger=journal)
+
+    def test_failed_positions_keep_their_own_price_and_last_observed_change(self):
+        from localization_report import audit
+        self.synthetic_attempts()
+        rows = audit(self.records)
+        self.assertEqual([row['reward'] for row in rows], [1, 0, 0, 0])
+        self.assertTrue(all(row['attempts'] == row['priced'] > 0 and row['known_cny'] > 0 for row in rows))
+        self.assertEqual([rows[0][key] for key in ('first_failed', 'first_change', 'first_fixed',
+                                                  'first_passed', 'first_commit')], [3, 7, 7, 8, 9])
+        self.assertIsNone(rows[0]['first_outside'])
+        self.assertEqual(rows[1]['first_outside'], 7)
+        self.assertIsNone(rows[1]['first_fixed'])
+        self.assertIsNone(rows[2]['first_passed'])
+        self.assertIn('9-action-base|10-action-fixed', rows[3]['progress'])
+        first = self.records[0]
+        first.update(paid=None, ledger=first['ledger'][:-1])
+        missing = audit(self.records)[0]
+        self.assertEqual((missing['stop'], missing['attempts'], missing['priced']), ('missing_result', 10, 9))
+        self.assertIsNone(missing['reward'])
+        self.assertNotIn('first_passed', missing)
+
+    def test_paid_replay_rejects_changed_fixtures_grades_usage_and_checkout_columns(self):
+        from localization_report import audit
+        self.synthetic_attempts()
+        record = self.records[0]
+        row = record['paid']
+        for delta in [dict(parent='a' * 40), dict(reward=0), dict(arm='blue-locate'), dict(reward=True),
+                      dict(state=dict(row['state'], attempts=500)), dict(stop='request_budget'),
+                      dict(progress=row['progress'][:-1])]:
+            with self.assertRaises(ValueError):
+                audit([dict(record, paid=dict(row, **delta)), *self.records[1:]])
+        for bad in [record['ledger'][1:], record['ledger'][:-1], self.records[2]['ledger']]:
+            with self.assertRaises(ValueError):
+                audit([dict(record, ledger=bad), *self.records[1:]])
+        with self.assertRaises(ValueError):
+            audit([dict(r, source='a' * 40) for r in self.records])
+        with self.assertRaises(ValueError):
+            audit(self.records, preflight=True)
+
+    def test_both_selectors_were_repaired_and_every_paid_send_is_metered(self):
+        from localization_report import audit
+        path = Path(__file__).parent / 'evidence/50610413944.jsonl.gz'
+        with gzip.open(path, 'rt') as source:
+            records = [json.loads(line) for line in source]
+        rows = audit(records)
+        self.assertEqual([row['attempts'] for row in rows], [10, 9, 8, 7])
+        self.assertTrue(all(r['attempts'] == r['priced'] and r['reward'] == 1 for r in rows))
+        self.assertAlmostEqual(sum(r['known_cny'] for r in rows), 0.052176, places=8)
+        self.assertAlmostEqual(sum(r['known_peak_cny'] for r in rows), 0.104352, places=8)
+        for row in rows:
+            self.assertIsNone(row['first_outside'])
+            self.assertEqual(row['first_change'], row['first_fixed'])
+            self.assertLess(row['first_failed'], row['first_fixed'])
+            self.assertLess(row['first_fixed'], row['first_passed'])
+            self.assertLess(row['first_passed'], row['first_commit'])
+            if row['arm'].endswith('-locate'):
+                self.assertEqual(row['first_fixed'], row['first_failed'] + 1)

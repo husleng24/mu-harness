@@ -11,14 +11,38 @@ def controls(folder):
     return dict(controls=json.loads((folder / 'preflight.json').read_text()))
 
 
-def attempts(journal, row, initial):
-    events, usage = reconcile(journal, row, initial, study.CLIENT, requests=study.REQUESTS, peak=study.PEAK)
+def attempts(journal, row, initial, *, requests=study.REQUESTS, peak=study.PEAK):
+    events, usage = reconcile(journal, row, initial, study.CLIENT, requests=requests, peak=peak)
     if row and not row['error']:
         if (not events or usage['priced'] != len(events)
-                or row['stop'] == 'cost_budget' and usage['known_peak_cny'] < study.PEAK
-                or row['stop'] == 'request_budget' and len(events) != study.REQUESTS):
+                or row['stop'] == 'cost_budget' and usage['known_peak_cny'] < peak
+                or row['stop'] == 'request_budget' and len(events) != requests):
             raise ValueError('unmetered result or inconsistent budget stop')
     return usage
+
+
+def result(record, blank, score, *, requests, peak):
+    """Publish the paid position only after matching its controls, receipts and independent score."""
+    paid = record['paid']
+    initial = blank['events'][0]['initial_sha256']
+    usage = attempts(record['ledger'], paid, initial, requests=requests, peak=peak)
+    row = dict(task=blank['task'], arm=blank['arm'], reward=None, stop='missing_result', error=None, **usage)
+    if paid is None:
+        return row
+    if (any(paid[key] != blank[key] for key in ('task', 'arm', 'client', 'base', 'image', 'checksum'))
+            or paid.get('parent') != blank.get('parent') or paid['reward'] != score(paid)):
+        raise ValueError('different task, arm, build or score')
+    row.update(reward=paid['reward'], error=paid['error'], stop=report.stop_cause(paid))
+    if 'checks' in blank:
+        row['checks'] = '|'.join(f"{c['turn']}-{c['result']}" for c in paid['checks'])
+    row.update(**paid['state'], agent_ms=paid['agent_ms'], seconds=paid['seconds'])
+    if paid['reward'] is not None and 'steps' in paid:
+        row.update(repeated=sum(e['repeated'] for e in paid['events']),
+                   projections=sum(e['projected'] for e in paid['events']))
+        for key in ('steps', 'proposed', 'executed', 'observations', 'tool_errors', 'invalid',
+                    'denied', 'truncated', 'nonzero', 'launch', 'timeouts'):
+            row[key] = paid[key]
+    return row
 
 
 def audit(records, preflight=False):
@@ -31,29 +55,12 @@ def audit(records, preflight=False):
         task, arm = job['task'], job['client']
         if record['worker'] != study.INPUTS['worker'] or record['upstream'] != job['ref']:
             raise ValueError('wrong worker or descriptor revision')
-        initial = study.require_controls(task, arm, record['controls'])
+        study.require_controls(task, arm, record['controls'])
         if preflight:
             if 'paid' in record or 'ledger' in record:
                 raise ValueError('unexpected paid data')
             continue
-        paid = record['paid']
-        usage = attempts(record['ledger'], paid, initial)
-        result = dict(task=task, arm=arm, reward=None, stop='missing_result', error=None, **usage)
-        rows.append(result)
-        if paid is None:
-            continue
-        if (any(paid[key] != record['controls'][0][key] for key in ('task', 'arm', 'client', 'base', 'image', 'checksum'))
-                or paid['reward'] != study.score(paid)):
-            raise ValueError('different task, arm, build or score')
-        result.update(reward=paid['reward'], error=paid['error'], stop=report.stop_cause(paid),
-                      checks='|'.join(f"{c['turn']}-{c['result']}" for c in paid['checks']),
-                      **paid['state'], agent_ms=paid['agent_ms'], seconds=paid['seconds'])
-        if paid['reward'] is not None and 'steps' in paid:
-            result.update(repeated=sum(e['repeated'] for e in paid['events']),
-                          projections=sum(e['projected'] for e in paid['events']))
-            for key in ('steps', 'proposed', 'executed', 'observations', 'tool_errors', 'invalid',
-                        'denied', 'truncated', 'nonzero', 'launch', 'timeouts'):
-                result[key] = paid[key]
+        rows.append(result(record, record['controls'][0], study.score, requests=study.REQUESTS, peak=study.PEAK))
     return rows
 
 
