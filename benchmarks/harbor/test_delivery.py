@@ -28,7 +28,8 @@ class Checkout(unittest.TestCase):
         self.assertEqual(observation(projected(), 2, name, args), output)
         with self.assertRaises(ValueError):
             observation(projected(), 4, name, args)
-        for change in (dict(model_request=3), dict(request=8), dict(action=2)):
+        for change in (dict(model_request=3), dict(request=8), dict(action=2),
+                       dict(model_request=5.0), dict(request=6.0), dict(action=True)):
             with self.assertRaises(ValueError):
                 observation(projected(**change), 2, name, args)
         native = dict(role="tool", tool_call_id="c0", content=json.dumps(result))

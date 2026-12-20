@@ -1,12 +1,13 @@
 """Compare process prerequisites in the original offline DeepSWE images, without a model."""
 from contextlib import contextmanager
 import json
-import select
 from pathlib import Path
 import subprocess
+import time
 
 from check_delivery import checkout, file_evidence
 from check_long import reply
+from worker_io import read_packet, require_projection
 
 CHECKS = {
     "httpx-streaming-json-iteration": ["python", "-m", "pytest", "--version"],
@@ -98,11 +99,8 @@ def observation(message, turn, name, args):
     if message["role"] == "user":
         proposed, data = data["records"][-2:]
         # This fixture issues one decision followed by exactly one action per turn.
-        model = 2 * turn + 1
-        if (data["kind"] != "observation" or proposed["kind"] != "proposal_not_authorization"
-                or proposed["request"] != model or data["request"] != model + 1
-                or data["model_request"] != proposed["request"] or data["action"] != proposed["action"]
-                or proposed["name"] != name or json.loads(proposed["arguments"]) != args):
+        require_projection(proposed, data, 2 * turn + 1)
+        if proposed["name"] != name or json.loads(proposed["arguments"]) != args:
             raise ValueError("mismatched projected observation")
     elif message["role"] != "tool" or message["tool_call_id"] != f"c{turn}":
         raise ValueError("mismatched tool response")
@@ -124,18 +122,16 @@ def observation(message, turn, name, args):
 def worker(container, task):
     """One decision per real observation, including after a history rebuild."""
     command = ["docker", "exec", "-i", container, "/tmp/worker", "--isolated-harbor", "fixture", "--long", task]
-    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         turn = 0
 
         def receive():
             # The worker enforces a 120 s process deadline. Allow time for cleanup and Docker I/O.
-            if not select.select([proc.stdout], [], [], 140)[0]:
-                raise TimeoutError("no response from the repository worker")
-            return json.loads(proc.stdout.readline())
+            return read_packet(proc.stdout, time.monotonic() + 140)
 
         def call(name, **args):
             nonlocal turn
-            proc.stdin.write(reply(turn, (name, args)))
+            proc.stdin.write(reply(turn, (name, args)).encode())
             proc.stdin.flush()
             result = observation(receive()["messages"][-1], turn, name, args)
             turn += 1
@@ -145,7 +141,7 @@ def worker(container, task):
             if json.loads(receive()["messages"][-1]["content"])["task"] != task:
                 raise ValueError("unexpected repository task")
             yield call
-            proc.stdin.write(reply(turn, None, "End of fixture."))
+            proc.stdin.write(reply(turn, None, "End of fixture.").encode())
             proc.stdin.flush()
             summary = receive()
             if (proc.wait(timeout=10) or summary["dispatches"] != turn + 1 or summary["executed"] != turn

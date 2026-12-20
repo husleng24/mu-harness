@@ -101,7 +101,9 @@ class Argv(unittest.TestCase):
 
         require_batch(projected(records), sent, 4)
         for index, delta in [(0, dict(request=1)), (1, dict(arguments='{}')), (2, dict(action=1)),
-                             (3, dict(model_request=1)), (3, dict(request=7)), (4, dict(action=1))]:
+                             (3, dict(model_request=1)), (3, dict(request=7)), (4, dict(action=1)),
+                             (0, dict(request=4.0)), (1, dict(request=4.0)), (1, dict(action=True)),
+                             (3, dict(model_request=4.0)), (3, dict(request=5.0)), (3, dict(action=True))]:
             rows = list(records)
             rows[index] = dict(rows[index], **delta)
             with self.assertRaises(ValueError):

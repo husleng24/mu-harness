@@ -3,6 +3,7 @@ import json
 from pathlib import PurePosixPath
 
 from check_environment import COMMIT_ENV, RELEASE, test_outcome
+from worker_io import require_projection
 
 
 def instruction(project, tools):
@@ -46,10 +47,7 @@ def process_result(messages, request):
     body = json.loads(last['content'])
     if last['role'] == 'user':
         proposal, result = body['records'][-2:]
-        if (proposal['kind'] != 'proposal_not_authorization' or proposal['request'] != request
-                or result['kind'] != 'observation' or result['model_request'] != request
-                or result['request'] != request + 1 or proposal['action'] != result['action']):
-            raise ValueError('wrong projected check')
+        require_projection(proposal, result, request)
     else:
         call, = messages[-2]['tool_calls']
         if last['role'] != 'tool' or messages[-2]['role'] != 'assistant' or last['tool_call_id'] != call['id']:

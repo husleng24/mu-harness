@@ -2,12 +2,14 @@
 import json
 import os
 from pathlib import Path
-import select
 import subprocess
 import sys
 import tempfile
 import time
 from contextlib import contextmanager
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'harbor'))
+from worker_io import read_packet, require_projection
 
 
 # Raw window before rebuild, groups retained, native turns out of 75.
@@ -166,15 +168,14 @@ def require_batch(messages, sent, request):
             raise ValueError('wrong native calls or observations')
         return
     rows = json.loads(messages[-1]['content'])['records'][-2*size-1:]
-    if len(rows) != 2*size+1 or rows[0]['kind'] != 'decision' or rows[0]['request'] != request:
+    if (len(rows) != 2*size+1 or rows[0]['kind'] != 'decision'
+            or type(rows[0]['request']) is not int or rows[0]['request'] != request):
         raise ValueError('missing projected decision')
     for i, call in enumerate(calls, 1):
         proposal, observation = rows[i], rows[size+i]
-        if (proposal['kind'] != 'proposal_not_authorization' or proposal['request'] != request
-                or proposal['action'] != i or proposal['name'] != call['function']['name']
-                or proposal['arguments'] != call['function']['arguments']
-                or observation['kind'] != 'observation' or observation['model_request'] != request
-                or observation['request'] != request+i or observation['action'] != i):
+        require_projection(proposal, observation, request, i)
+        if (proposal['name'] != call['function']['name']
+                or proposal['arguments'] != call['function']['arguments']):
             raise ValueError('wrong projected calls or observations')
 
 
@@ -197,20 +198,6 @@ def file_scripts(commands, send):
     check_sources(reads, files)
     results = run(2, [('run_process', dict(cwd='.', argv=['bash', p])) for p in files])
     check_outputs(results, commands)
-
-
-def read_packet(stream, deadline, limit):
-    """The worker waits for our answer between packets, even with a partial pipe read."""
-    line = bytearray()
-    while not line.endswith(b'\n'):
-        left = deadline - time.monotonic()
-        if left <= 0 or not select.select([stream], [], [], left)[0]:
-            raise TimeoutError('worker reply did not finish')
-        part = stream.read1(limit + 1 - len(line))
-        if not part or len(line) + len(part) > limit:
-            raise ValueError('missing or oversized worker reply')
-        line.extend(part)
-    return json.loads(line)
 
 
 def check_file_scripts(commands):
