@@ -47,7 +47,8 @@ class Argv(unittest.TestCase):
         from check_worker import file_scripts
         source = 'printf "test"\n'
         commands = [Command(['bash', '-c', source], 'test')]
-        for applied, content in [(False, source), (True, source.rstrip()), (True, source)]:
+        for applied, content, mismatch in [(False, source, False), (True, source.rstrip(), False),
+                                           (True, source, True), (True, source, False)]:
             seen = []
 
             def send(batch):
@@ -66,15 +67,62 @@ class Argv(unittest.TestCase):
                     value = dict(exit_code=0, stdout='test', stderr='', output_incomplete=False,
                                  stdout_truncated=False, stderr_truncated=False)
                 result = dict(status='ok', output=json.dumps(value))
-                return [dict(role='tool', tool_call_id=call['id'], content=json.dumps(result))]
+                call_id = 'old' if mismatch and len(seen) == 2 else call['id']
+                return [batch, dict(role='tool', tool_call_id=call_id, content=json.dumps(result))]
 
-            if applied and content == source:
+            if applied and content == source and not mismatch:
                 file_scripts(commands, send)
                 self.assertEqual(seen, ['write_file', 'read_file', 'run_process'])
             else:
                 with self.assertRaises(ValueError):
                     file_scripts(commands, send)
                 self.assertEqual(seen, ['write_file', 'read_file'] if applied else ['write_file'])
+
+    def test_worker_echo_must_bind_every_proposal_and_result_to_this_turn(self):
+        from check_worker import batch, require_batch
+        command = ('run_process', dict(argv=['bash', '-c', 'printf red\nprintf blue'], cwd='.'))
+        sent = batch(1, command, command)
+        calls = sent['tool_calls']
+        native = [sent, *[dict(role='tool', tool_call_id=c['id']) for c in calls]]
+        require_batch(native, sent, 4)
+        changed = batch(1, command, command)
+        changed['tool_calls'][0]['function']['arguments'] = json.dumps(
+            dict(argv=['bash', '-c', 'printf red\nprintf blue\n'], cwd='.'))
+        for bad in [[sent, native[2], native[1]], [changed, *native[1:]]]:
+            with self.assertRaises(ValueError):
+                require_batch(bad, sent, 4)
+        records = [dict(kind='decision', request=4)]
+        records += [dict(kind='proposal_not_authorization', request=4, action=i, **call['function'])
+                    for i, call in enumerate(calls, 1)]
+        records += [dict(kind='observation', model_request=4, request=4+i, action=i) for i in (1, 2)]
+
+        def projected(rows):
+            return [dict(role='user', content=json.dumps(dict(records=rows)))]
+
+        require_batch(projected(records), sent, 4)
+        for index, delta in [(0, dict(request=1)), (1, dict(arguments='{}')), (2, dict(action=1)),
+                             (3, dict(model_request=1)), (3, dict(request=7)), (4, dict(action=1))]:
+            rows = list(records)
+            rows[index] = dict(rows[index], **delta)
+            with self.assertRaises(ValueError):
+                require_batch(projected(rows), sent, 4)
+
+    def test_packet_deadline_includes_the_unterminated_tail_and_newline_cost(self):
+        import socket
+        import time
+        from check_worker import read_packet
+        writer, reader = socket.socketpair()
+        with writer, reader, reader.makefile('rb') as stream:
+            writer.sendall(b'123\n')
+            self.assertEqual(read_packet(stream, time.monotonic()+1, 4), 123)
+            writer.sendall(b'1234\n')
+            with self.assertRaises(ValueError):
+                read_packet(stream, time.monotonic()+1, 4)
+        writer, reader = socket.socketpair()
+        with writer, reader, reader.makefile('rb') as stream:
+            writer.sendall(b'{')
+            with self.assertRaises(TimeoutError):
+                read_packet(stream, time.monotonic()+0.02, 4)
 
     def test_multiline_control_and_example_differ_in_one_schema_field(self):
         from argv_probe import SCRIPT_SETS, examples

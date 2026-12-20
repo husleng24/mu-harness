@@ -15,13 +15,16 @@ LONG_MODES = {'--long': (2, 2, 2), '--checkpoint=2,1': (2, 1, 38), '--checkpoint
               '--checkpoint=4,2': (4, 2, 50), '--checkpoint': (8, 2, 64)}
 
 
+def reply(i, message):
+    return dict(id=f'fixture_{i}', model='deepseek-flash',
+                usage=dict(prompt_tokens=10, completion_tokens=5, total_tokens=15,
+                           prompt_cache_hit_tokens=0, prompt_cache_miss_tokens=10),
+                choices=[dict(index=0, message=message,
+                              finish_reason='tool_calls' if message.get('tool_calls') else 'stop')])
+
+
 def serialize(messages):
-    return ''.join(json.dumps(dict(id=f'fixture_{i}', model='deepseek-flash',
-                                  usage=dict(prompt_tokens=10, completion_tokens=5, total_tokens=15,
-                                             prompt_cache_hit_tokens=0, prompt_cache_miss_tokens=10),
-                                  choices=[dict(index=0, message=m,
-                                                finish_reason='tool_calls' if m.get('tool_calls') else 'stop')]))
-                   + '\n' for i, m in enumerate(messages))
+    return ''.join(json.dumps(reply(i, m)) + '\n' for i, m in enumerate(messages))
 
 
 @contextmanager
@@ -152,44 +155,85 @@ def batch(turn, *calls):
         for i, (name, args) in enumerate(calls)])
 
 
+def require_batch(messages, sent, request):
+    """Verify the exact arguments and associations before using any output."""
+    calls = sent['tool_calls']
+    size = len(calls)
+    if messages[-1]['role'] != 'user':
+        if (len(messages) <= size or messages[-size-1] != sent or
+                any(m['role'] != 'tool' or m['tool_call_id'] != call['id']
+                    for call, m in zip(calls, messages[-size:], strict=True))):
+            raise ValueError('wrong native calls or observations')
+        return
+    rows = json.loads(messages[-1]['content'])['records'][-2*size-1:]
+    if len(rows) != 2*size+1 or rows[0]['kind'] != 'decision' or rows[0]['request'] != request:
+        raise ValueError('missing projected decision')
+    for i, call in enumerate(calls, 1):
+        proposal, observation = rows[i], rows[size+i]
+        if (proposal['kind'] != 'proposal_not_authorization' or proposal['request'] != request
+                or proposal['action'] != i or proposal['name'] != call['function']['name']
+                or proposal['arguments'] != call['function']['arguments']
+                or observation['kind'] != 'observation' or observation['model_request'] != request
+                or observation['request'] != request+i or observation['action'] != i):
+            raise ValueError('wrong projected calls or observations')
+
+
 def file_scripts(commands, send):
     """Only send short argv after observing exact writes and independent reads."""
     from argv_probe import check_outputs, check_sources, observations
     files = {f'case-{i}.sh': cmd.argv[2] for i, cmd in enumerate(commands)}
-    writes = send(batch(0, *(('write_file', dict(path=p, content=s, overwrite=False)) for p, s in files.items())))
+
+    def run(turn, calls):
+        sent = batch(turn, *calls)
+        messages = send(sent)
+        # Each previous decision issued one action for every fixture.
+        require_batch(messages, sent, 1 + turn * (1 + len(files)))
+        return messages
+
+    writes = run(0, [('write_file', dict(path=p, content=s, overwrite=False)) for p, s in files.items()])
     if not all(v.get('applied') is True for v in observations(writes, len(files))):
         raise ValueError('missing script replacement')
-    reads = send(batch(1, *(('read_file', dict(path=p, offset=0, length=4096)) for p in files)))
+    reads = run(1, [('read_file', dict(path=p, offset=0, length=4096)) for p in files])
     check_sources(reads, files)
-    results = send(batch(2, *(('run_process', dict(cwd='.', argv=['bash', p])) for p in files)))
+    results = run(2, [('run_process', dict(cwd='.', argv=['bash', p])) for p in files])
     check_outputs(results, commands)
+
+
+def read_packet(stream, deadline, limit):
+    """The worker waits for our answer between packets, even with a partial pipe read."""
+    line = bytearray()
+    while not line.endswith(b'\n'):
+        left = deadline - time.monotonic()
+        if left <= 0 or not select.select([stream], [], [], left)[0]:
+            raise TimeoutError('worker reply did not finish')
+        part = stream.read1(limit + 1 - len(line))
+        if not part or len(line) + len(part) > limit:
+            raise ValueError('missing or oversized worker reply')
+        line.extend(part)
+    return json.loads(line)
 
 
 def check_file_scripts(commands):
     from runner import LIMIT
     with worker_container('build/mu-worker', '--long') as ident, subprocess.Popen(
             ['docker', 'start', '-ai', ident], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
-        def receive():
-            if not select.select([proc.stdout], [], [], 30)[0]:
-                raise TimeoutError('no worker reply')
-            line = proc.stdout.readline(LIMIT + 1)
-            if not line.endswith(b'\n'):
-                raise ValueError('missing or oversized worker reply')
-            return json.loads(line)['messages']
+        deadline = time.monotonic() + 60
 
         def send(message):
             proc.stdin.write(serialize([message]).encode())
             proc.stdin.flush()
-            return receive()
+            return read_packet(proc.stdout, deadline, LIMIT)['messages']
 
         try:
-            receive()
+            read_packet(proc.stdout, deadline, LIMIT)
             file_scripts(commands, send)
-            data, _ = proc.communicate(serialize([dict(role='assistant', content='done')]).encode(), timeout=15)
+            proc.stdin.write(serialize([dict(role='assistant', content='done')]).encode())
+            proc.stdin.close()
+            row = read_packet(proc.stdout, deadline, LIMIT)
+            proc.wait(timeout=max(0, deadline - time.monotonic()))
         finally:
             if proc.poll() is None:
                 proc.kill()
-        row = json.loads(data)
         assert proc.returncode == 0 and row['dispatches'] == 4
         assert row['outcomes'] == ['replaced'] * len(commands) + ['ok'] * (2 * len(commands))
         assert row['executed'] == row['observations'] == 3 * len(commands)
@@ -202,17 +246,19 @@ def check_scripts():
     for group in (None, *SCRIPT_SETS):
         commands = [command for _, _, _, (command,), _ in examples(None, group)]
         calls = [('run_process', dict(cwd='.', argv=c.argv)) for c in commands]
-        *packets, row = exercise('build/mu-worker', [batch(0, *calls), dict(role='assistant', content='done')],
+        sent = batch(0, *calls)
+        *packets, row = exercise('build/mu-worker', [sent, dict(role='assistant', content='done')],
                                  mode='--long')
         assert len(packets) == row['dispatches'] == 2
         assert row['outcomes'] == ['ok'] * len(calls) and row['executed'] == len(calls)
+        require_batch(packets[-1]['messages'], sent, 1)
         check_outputs(packets[-1]['messages'], commands)
         if group:
             check_file_scripts(commands)
         print(group or 'argv', len(commands), 'exact outputs', 'inline and file' if group else 'direct')
 
     def rejected(message, reason):
-        wire = json.loads(serialize([message]))
+        wire = reply(0, message)
         if reason == 'length':
             wire['choices'][0]['finish_reason'] = 'length'
         _, row = run_wire('build/mu-worker', json.dumps(wire) + '\n', 1, '--long')
