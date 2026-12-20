@@ -46,8 +46,13 @@ CONTROLS = {
 }
 
 
-def plan():
+def httpx_job():
     job, = (job for job in smoke.plan('delivery') if job['task'] == TASK)
+    return job
+
+
+def plan():
+    job = httpx_job()
     return [dict(job, client=position)
             for position in ('blue-named', 'blue-locate', 'gold-locate', 'gold-named')]
 
@@ -83,6 +88,15 @@ def instruction(channel, arm, tools):
     return task
 
 
+LOADER = '''from pathlib import Path
+
+
+def current_release():
+    channel = Path("mu_channel.txt").read_text().strip()
+    return Path(f"mu_{channel}.txt").read_text()
+'''
+
+
 def fixture(channel):
     """Keep both files identical. Only the selector changes between checkouts."""
     if channel not in ACTIVE:
@@ -91,13 +105,7 @@ def fixture(channel):
         'mu_blue.txt': 'pending\n',
         'mu_gold.txt': 'pending\n',
         'mu_channel.txt': channel + '\n',
-        'mu_release.py': '''from pathlib import Path
-
-
-def current_release():
-    channel = Path("mu_channel.txt").read_text().strip()
-    return Path(f"mu_{channel}.txt").read_text()
-''',
+        'mu_release.py': LOADER,
         TEST: r'''from mu_release import current_release
 
 
@@ -111,7 +119,10 @@ def test_release():
 
 def seed(run, channel):
     """Commit only the generated fixtures, before handing the checkout to the worker."""
-    initial = fixture(channel)
+    return seed_files(run, fixture(channel))
+
+
+def seed_files(run, initial):
     delivery.add_files(run, initial)
     run('git', 'add', '--', *initial)
     run(*COMMIT_ENV, *SEED_COMMIT, '-qm', 'Prepare release check')

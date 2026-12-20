@@ -169,14 +169,17 @@ def standalone_outcome(row, turn):
     return row['outcomes'][offset]
 
 
-def score(row):
-    """A successful checkout alone cannot redeem an invalid trace or a stopped transport."""
+def valid_state(state):
     # Reject stray columns before the report combines these facts with the
     # independent ledger. Strings such as "false" would be truthy in Python.
+    return (isinstance(state, dict) and state.keys() == {'correct', 'submitted', 'clean', 'same_head', 'config_unchanged'}
+            and all(type(value) is bool for value in state.values()))
+
+
+def score(row):
+    """A successful checkout alone cannot redeem an invalid trace or a stopped transport."""
     state = row['state']
-    if (not isinstance(state, dict) or state.keys() != {'correct', 'submitted', 'clean', 'same_head', 'config_unchanged'}
-            or any(type(value) is not bool for value in state.values())
-            or row.get('reward') is not None and type(row['reward']) is not int):
+    if not valid_state(state) or row.get('reward') is not None and type(row['reward']) is not int:
         raise ValueError('invalid repository facts or score')
     if row['error']:
         return None
