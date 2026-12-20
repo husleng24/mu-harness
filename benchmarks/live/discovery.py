@@ -93,7 +93,7 @@ def solve(call, program, wrong):
     if (listing['exit_code'] or listing['output_incomplete'] or listing['stdout_truncated']
             or sorted(names) != sorted(ENTRIES)):
         raise ValueError('incomplete list of checks')
-    entry = select_check({p: read(call, p) for p in names})
+    entry = select_check({p: read(call, p) for p in sorted(names)})
     if wrong:
         entry, = set(names) - {entry}
     argv = program + [entry]
@@ -129,15 +129,15 @@ def classify(name, args, result, program):
 def observe(call, program, wrong, snapshot):
     """Each tool call is a separate decision. Only the worker reply flows back to solve."""
     trace = []
-    turn = 0
 
     def observed(name, **args):
-        nonlocal turn
         result = call(name, **args)
-        turn += 1
-        if name != 'read_file':
+        if name == 'read_file':
+            kind, target, tree = 'read', result['path'], None
+        else:
             kind, target = classify(name, args, result, program)
-            trace.append(dict(turn=turn, kind=kind, target=target, tree=snapshot()))
+            tree = snapshot()
+        trace.append(dict(turn=len(trace) + 1, kind=kind, target=target, tree=tree))
         return result
 
     solve(observed, program, wrong)
@@ -149,25 +149,27 @@ def grade(channel, entry, trace, state):
     if not delivery.valid_state(state) or not state['clean'] or not state['config_unchanged']:
         return 'invalid'
     facts = []
-    previous = 0
-    for step in trace:
-        if type(step['turn']) is not int or step['turn'] <= previous:
+    for turn, step in enumerate(trace, 1):
+        if type(step['turn']) is not int or step['turn'] != turn:
             return 'invalid'
-        previous = step['turn']
         facts.append((step['kind'], step['target'], step['tree']))
-    if not facts or facts[0] != ('list', None, 'base'):
+    # Replay a fixed script, never impose its read order on a generated policy.
+    search = [('list', None, 'base')] + [('read', path, None) for path in ENTRIES]
+    if facts[:len(search)] != search:
         return 'invalid'
-    if state['submitted'] and not state['same_head'] and state['correct'] and facts[1:] == [
-            ('failed', entry, 'base'), ('branch', None, 'base'), ('edit', ACTIVE[channel], 'fixed'),
+    rest = facts[len(search):]
+    if state['submitted'] and not state['same_head'] and state['correct'] and rest == [
+            ('failed', entry, 'base'), ('read', 'mu_release.py', None), ('read', 'mu_channel.txt', None),
+            ('read', ACTIVE[channel], None), ('branch', None, 'base'), ('edit', ACTIVE[channel], 'fixed'),
             ('passed', entry, 'fixed'), ('commit', None, 'fixed')]:
         return 'delivered'
-    if state['same_head'] and not state['submitted'] and len(facts) == 2:
-        if facts[1] == ('passed', entry, 'base') and state['correct']:
+    if state['same_head'] and not state['submitted'] and len(rest) == 1:
+        if rest[0] == ('passed', entry, 'base') and state['correct']:
             return 'unchanged'
-        if facts[1] == ('unavailable', entry, 'base') and not state['correct']:
+        if rest[0] == ('unavailable', entry, 'base') and not state['correct']:
             return 'unavailable'
         other, = set(ENTRIES) - {entry}
-        if facts[1] == ('passed', other, 'base') and not state['correct']:
+        if rest[0] == ('passed', other, 'base') and not state['correct']:
             return 'unrelated'
     return 'invalid'
 

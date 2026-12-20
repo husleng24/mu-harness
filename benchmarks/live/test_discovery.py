@@ -52,9 +52,13 @@ class Discovery(unittest.TestCase):
 
     def test_evidence_cannot_cross_entries_or_turn_a_failure_into_a_pass(self):
         entry, other = study.ENTRIES
-        listing = dict(turn=1, kind='list', target=None, tree='base')
+        def read(turn, path):
+            return dict(turn=turn, kind='read', target=path, tree=None)
+
+        listing = [dict(turn=1, kind='list', target=None, tree='base'), read(2, entry), read(3, other)]
         first = dict(turn=4, kind='failed', target=entry, tree='base')
-        trace = [listing, first, dict(turn=8, kind='branch', target=None, tree='base'),
+        trace = [*listing, first, read(5, 'mu_release.py'), read(6, 'mu_channel.txt'), read(7, 'mu_blue.txt'),
+                 dict(turn=8, kind='branch', target=None, tree='base'),
                  dict(turn=9, kind='edit', target='mu_blue.txt', tree='fixed'),
                  dict(turn=10, kind='passed', target=entry, tree='fixed'),
                  dict(turn=11, kind='commit', target=None, tree='fixed')]
@@ -64,24 +68,27 @@ class Discovery(unittest.TestCase):
         for key, value in state.items():
             for bad in (not value, 'false'):
                 self.assertEqual(grade('blue', entry, trace, dict(state, **{key: bad})), 'invalid')
-        for index, delta in [(0, dict(turn=True)), (1, dict(kind='unavailable')), (1, dict(kind='passed')),
-                             (1, dict(target=other)), (2, dict(tree='fixed')), (3, dict(target='mu_gold.txt')),
-                             (3, dict(tree='outside')), (4, dict(target=other)), (4, dict(turn=9)),
-                             (4, dict(tree='base')), (5, dict(turn=10.0)), (5, dict(kind='other'))]:
+        for index, delta in [(0, dict(turn=True)), (2, dict(target=entry)), (3, dict(kind='unavailable')),
+                             (3, dict(kind='passed')), (3, dict(target=other)), (7, dict(tree='fixed')),
+                             (8, dict(target='mu_gold.txt')), (8, dict(tree='outside')), (9, dict(target=other)),
+                             (9, dict(turn=9)), (9, dict(tree='base')), (10, dict(turn=11.0)), (10, dict(kind='other'))]:
             changed = trace.copy()
             changed[index] = dict(changed[index], **delta)
             self.assertEqual(grade('blue', entry, changed, state), 'invalid')
         for index in range(len(trace)):
-            self.assertEqual(grade('blue', entry, trace[:index]+trace[index+1:], state), 'invalid')
+            short = trace[:index] + trace[index+1:]
+            self.assertEqual(grade('blue', entry, short, state), 'invalid')
+            renumbered = [dict(row, turn=i) for i, row in enumerate(short, 1)]
+            self.assertEqual(grade('blue', entry, renumbered, state), 'invalid')
         empty = dict(state, submitted=False, same_head=True)
         passed = dict(first, kind='passed')
-        check = [listing, passed]
+        check = [*listing, passed]
         self.assertEqual(grade('blue', entry, check, empty), 'unchanged')
         pending = dict(empty, correct=False)
         self.assertEqual(grade('blue', entry, check, pending), 'invalid')
-        self.assertEqual(grade('blue', entry, [listing, dict(passed, target=other)], pending), 'unrelated')
-        self.assertEqual(grade('blue', entry, [listing, dict(first, kind='unavailable')], pending), 'unavailable')
-        self.assertEqual(grade('blue', entry, check+[passed], empty), 'invalid')
+        self.assertEqual(grade('blue', entry, [*listing, dict(passed, target=other)], pending), 'unrelated')
+        self.assertEqual(grade('blue', entry, [*listing, dict(first, kind='unavailable')], pending), 'unavailable')
+        self.assertEqual(grade('blue', entry, check + [passed], empty), 'invalid')
 
     def test_unobserved_or_ambiguous_files_do_not_authorize_a_test_command(self):
         def incomplete(name, **args):
@@ -102,8 +109,8 @@ class Discovery(unittest.TestCase):
             return study.classify('run_process', dict(cwd='.', argv=argv), dict(result, **changes), program)
 
         for name in study.ENTRIES:
-            self.assertEqual(record(program+[name]), ('passed', name))
-        for argv in [['python', study.ENTRIES[0]], program+['unknown'], program+list(study.ENTRIES)]:
+            self.assertEqual(record(program + [name]), ('passed', name))
+        for argv in [['python', study.ENTRIES[0]], program + ['unknown'], program + list(study.ENTRIES)]:
             with self.assertRaises(ValueError):
                 record(argv)
         with self.assertRaises(ValueError):
