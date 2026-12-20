@@ -277,3 +277,14 @@ class Replay(unittest.TestCase):
         for wrong in [self.records[:-1], self.records[::-1]]:
             with self.assertRaises(ValueError):
                 cohort(wrong)
+
+    def test_control_repairs_need_confirmed_replacements_and_observed_reversal(self):
+        for mode, turn in [('fix', 7), ('stale', 9), ('stale', 10)]:
+            broken = copy.deepcopy(self.controls)
+            broken[mode]['outcomes'][turn - 1] = 'ok'
+            with self.assertRaises(ValueError):
+                study.require_controls('blue-named', broken)
+        stale = self.controls['stale']
+        next(s for s in stale['progress'] if s['turn'] == 9)['tree'] = 'fixed'
+        with self.assertRaises(ValueError):
+            study.require_controls('blue-named', self.controls)

@@ -161,6 +161,14 @@ def drive(container, prompt, meter, verify):
                 child.kill()
 
 
+def standalone_outcome(row, turn):
+    """Map a one-based turn to the committed observation after any earlier batches."""
+    if len(row['events'][turn - 1]['tools']) != 1:
+        raise ValueError('expected a single action')
+    offset = sum(len(event['tools']) for event in row['events'][:turn - 1])
+    return row['outcomes'][offset]
+
+
 def score(row):
     """A successful checkout alone cannot redeem an invalid trace or a stopped transport."""
     # Reject stray columns before the report combines these facts with the
@@ -185,8 +193,7 @@ def score(row):
                 or events[turn - 1]['tools'] != ['run_process'] or check['result'] not in expected):
             raise ValueError('unbound test evidence')
         outcome = expected[check['result']]
-        offset = sum(len(e['tools']) for e in events[:turn - 1])
-        if outcome and row['outcomes'][offset] != outcome:
+        if outcome and standalone_outcome(row, turn) != outcome:
             raise ValueError('test disagrees with committed observation')
         previous = turn
     return int(delivered(row['stop'], [c['result'] for c in row['checks']], state))

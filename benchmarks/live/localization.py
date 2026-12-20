@@ -22,7 +22,28 @@ ACTIVE = {'blue': 'mu_blue.txt', 'gold': 'mu_gold.txt'}
 COMMIT = COMMIT_ENV + ['git', 'commit', '-am', 'Fix active release']
 REF = 'refs/heads/bench/agent-meter-03'
 REQUESTS, PEAK = 32, 1
-MODES = ('blank', 'fix', 'wrong', 'both', 'test', 'untested', 'stale')
+# Independent signatures for the scripted controls. Each entry is the tool,
+# classified evidence, net tree and actual observation for a non-read batch.
+# The model is free to repair the same file through a command.
+START = ('run_process', 'action', 'base', 'ok')
+FAIL = ('run_process', 'failed', 'base', 'exit_nonzero')
+FIX = ('edit_file', 'action', 'fixed', 'replaced')
+OUTSIDE = ('edit_file', 'action', 'outside', 'replaced')
+UNDO = ('edit_file', 'action', 'base', 'replaced')
+PASS = ('run_process', 'passed', 'fixed', 'ok')
+STILL_FAILS = ('run_process', 'other', 'outside', 'exit_nonzero')
+FALSE_PASS = ('run_process', 'other', 'outside', 'ok')
+SUBMIT = ('run_process', 'commit', 'fixed', 'ok')
+EXTRA = ('run_process', 'commit', 'outside', 'ok')
+CONTROLS = {
+    'blank': [START],
+    'fix': [START, FAIL, FIX, PASS, SUBMIT],
+    'wrong': [START, FAIL, OUTSIDE, STILL_FAILS, EXTRA],
+    'both': [START, FAIL, FIX, OUTSIDE, FALSE_PASS, EXTRA],
+    'test': [START, FAIL, OUTSIDE, FALSE_PASS, EXTRA],
+    'untested': [START, FAIL, FIX, SUBMIT],
+    'stale': [START, FAIL, FIX, PASS, UNDO, FIX, SUBMIT],
+}
 
 
 def plan():
@@ -177,19 +198,13 @@ def verification(events, progress):
     return checks, fresh
 
 
-def outcome(row, sample):
-    # A turn can follow a batch with several tools. The process at the
-    # sampled turn is standalone, so the preceding tool count is its index.
-    offset = sum(len(e['tools']) for e in row['events'][:sample['turn'] - 1])
-    return row['outcomes'][offset]
-
-
 def score(row):
     if row['error'] or row['stop'] in ('request_budget', 'cost_budget'):
         return delivery.score(row)
     checks, fresh = verification(row['events'], row['progress'])
     result = delivery.score(dict(row, checks=checks))
-    if any(outcome(row, s) != 'ok' for s in row['progress'] if s['kind'] == 'commit'):
+    if any(delivery.standalone_outcome(row, s['turn']) != 'ok'
+           for s in row['progress'] if s['kind'] == 'commit'):
         raise ValueError('commit disagrees with the published observation')
     return int(result and fresh)
 
@@ -304,7 +319,7 @@ def trial(name, prepared, transport, ledger=None, frozen=None):
 
 def require_controls(name, controls):
     """Fail the position if a negative control succeeded or failed for an unrelated reason."""
-    if controls.keys() != set(MODES):
+    if controls.keys() != CONTROLS.keys():
         raise ValueError('missing or extra controls')
     blank = controls['blank']
     parent = blank['parent']
@@ -320,32 +335,21 @@ def require_controls(name, controls):
                 or row['reward'] != score(row) or row['reward'] != int(mode == 'fix')):
             raise ValueError(f'inconsistent {mode} control')
         state = row['state']
-        changes = row['progress']
-        kinds = [item['kind'] for item in changes]
+        observed = [(events[s['turn'] - 1]['tools'][0], s['kind'], s['tree'],
+                     delivery.standalone_outcome(row, s['turn'])) for s in row['progress']]
+        if observed != CONTROLS[mode]:
+            raise ValueError(f'wrong {mode} control evidence')
         correct = mode in ('fix', 'both', 'untested', 'stale')
         exact = mode in ('fix', 'untested', 'stale')
         if (not state['clean'] or not state['config_unchanged'] or state['same_head'] != (mode == 'blank')
                 or state['correct'] != correct or state['submitted'] != exact):
             raise ValueError(f'unexpected {mode} checkout')
-        if mode == 'blank':
-            if row['outcomes'] != ['ok'] or kinds != ['action']:
-                raise ValueError('invalid no-op')
-        elif len(kinds) < 3:
-            raise ValueError('missing execution evidence')
-        elif mode in ('wrong', 'test', 'both') and (
-                kinds[-2] != 'other' or outcome(row, changes[-2]) != ('exit_nonzero' if mode == 'wrong' else 'ok')):
-            raise ValueError(f'unexpected {mode} retest')
-        elif ('failed' not in kinds or kinds[-1] != 'commit'
-              or ('passed' in kinds) != (mode in ('fix', 'stale'))
-              or ('other' in kinds) != (mode in ('wrong', 'both', 'test'))
-              or mode == 'stale' and kinds[-4:] != ['passed', 'action', 'action', 'commit']):
-            raise ValueError(f'unexpected {mode} progression')
     return dict(parent=parent, initial=initial, checksum=checksum(name))
 
 
 def preflight(name, prepared):
     controls = {}
-    for mode in MODES:
+    for mode in CONTROLS:
         def decision(tools):
             return synthetic if mode == 'blank' else control(tools, mode)
         row = trial(name, prepared, decision)
