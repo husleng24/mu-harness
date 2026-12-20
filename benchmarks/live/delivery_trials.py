@@ -62,7 +62,7 @@ def prepare(task, pull):
     return image, descriptor['metadata']['base_commit_hash']
 
 
-def seed(run, revision, project):
+def checkout_info(run, revision, program):
     base = run('git', 'rev-parse', 'HEAD').decode().strip()
     if (not re.fullmatch('[0-9a-f]{40}', base)
             or run('git', 'rev-parse', '--verify', '--end-of-options', revision + '^{commit}') != (base + '\n').encode()
@@ -71,10 +71,19 @@ def seed(run, revision, project):
     search, home = run('/bin/sh', '-ec', 'printf "%s\\n" "$PATH" "$HOME"').decode().splitlines()
     if not home.startswith('/') or not search:
         raise ValueError('missing image defaults')
-    test, source, _ = project
-    for name, contents in [(test, source), (RELEASE, 'pending\n')]:
+    return base, ['env', 'PATH=' + search, 'HOME=' + home], bind_executable(run, program, search)
+
+
+def add_files(run, files):
+    for name, contents in files.items():
         run('sh', '-ec', 'test ! -e "$1" && test ! -L "$1" && cat > "$1"', 'seed', name, data=contents.encode())
-    return base, ['env', 'PATH=' + search, 'HOME=' + home], bind_executable(run, project[2][0], search)
+
+
+def seed(run, revision, project):
+    test, source, argv = project
+    setup = checkout_info(run, revision, argv[0])
+    add_files(run, {test: source, RELEASE: 'pending\n'})
+    return setup
 
 
 def control(project, tools):
@@ -99,13 +108,17 @@ def control(project, tools):
                 raise ValueError('missing expected fixture feedback')
         elif turn and json.loads(messages[-1]['content'])['status'] != 'ok':
             raise ValueError('failed fixture setup or commit')
-        body = json.loads(reply(turn, actions[turn]))
-        body['choices'][0]['message']['reasoning_content'] = 'Check the result.'
-        body.update(model='deepseek-flash', usage=dict(prompt_tokens=10, completion_tokens=5,
-                    prompt_cache_hit_tokens=0, prompt_cache_miss_tokens=10, total_tokens=15))
-        return 200, json.dumps(body).encode()
+        return control_reply(turn, actions[turn])
 
     return send
+
+
+def control_reply(turn, action):
+    body = json.loads(reply(turn, action))
+    body['choices'][0]['message']['reasoning_content'] = 'Check the result.'
+    body.update(model='deepseek-flash', usage=dict(prompt_tokens=10, completion_tokens=5,
+                prompt_cache_hit_tokens=0, prompt_cache_miss_tokens=10, total_tokens=15))
+    return 200, json.dumps(body).encode()
 
 
 def require_prompt(packet, prompt):
@@ -134,8 +147,7 @@ def drive(container, prompt, meter, verify):
                     require_prompt(packet, prompt)
                 else:
                     calls = meter.events[-1]['tools']
-                    if calls == ['run_process']:
-                        verify(packet['messages'], request)
+                    verify(packet['messages'], request, calls)
                     request += 1 + len(calls)
                 response = meter.request(packet)
                 if response is None:
@@ -195,7 +207,9 @@ def trial(task, arm, prepared, transport, ledger=None, initial=None):
                              request_cap=REQUESTS, peak_cap=PEAK)
         checks = []
 
-        def verify(messages, request):
+        def verify(messages, request, calls):
+            if calls != ['run_process']:
+                return
             outcome = check_result(messages, request, argv, matches)
             if outcome is None:
                 return

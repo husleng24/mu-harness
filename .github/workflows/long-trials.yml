@@ -4,10 +4,10 @@ on:
   workflow_dispatch:
     inputs:
       suite:
-        description: Verify the original Harbor tasks or only synthetic release fixtures
+        description: Verify the original Harbor tasks, synthetic release delivery or HTTPX localization
         type: choice
         default: harbor
-        options: [harbor, delivery]
+        options: [harbor, delivery, localization]
 
 permissions:
   contents: read
@@ -36,6 +36,7 @@ jobs:
           (cd benchmarks/harbor && python3 -B -m unittest test_smoke test_delivery)
           driver=long_trials
           if [[ "$SUITE" == delivery ]]; then driver=delivery_trials; fi
+          if [[ "$SUITE" == localization ]]; then driver=localization; fi
           matrix=$(/usr/bin/python3 -I "benchmarks/live/$driver.py" plan)
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
@@ -80,8 +81,11 @@ jobs:
           python -B benchmarks/harbor/smoke.py controls "$TASK"
           /usr/bin/python3 -I benchmarks/live/long_trials.py preflight "$TASK" "$CLIENT"
       - name: Verify synthetic failure, fix, retest and delivery against a no-op
-        if: matrix.suite == 'delivery'
+        if: matrix.suite == 'delivery' && inputs.suite == 'delivery'
         run: /usr/bin/python3 -I benchmarks/live/delivery_trials.py preflight "$TASK" "$CLIENT"
+      - name: Verify active-file selection and reject stale or out-of-scope work
+        if: matrix.suite == 'delivery' && inputs.suite == 'localization'
+        run: /usr/bin/python3 -I benchmarks/live/localization.py preflight "$TASK" "$CLIENT"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

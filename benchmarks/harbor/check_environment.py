@@ -101,6 +101,10 @@ def observation(message, turn, name, args):
         if (result["error"] not in ("none", "launch", "process_exit")
                 or data["status"] != ("ok" if result["error"] == "none" else "error")):
             raise ValueError("unexpected process outcome")
+    elif name == "read_file":
+        if (data["status"] != "ok" or result["path"] != args["path"]
+                or result["offset"] != 0 or result["more"] is not False):
+            raise ValueError("incomplete fixture input")
     elif data["status"] != "ok" or result["applied"] is not True:
         raise ValueError("fixture mutation failed")
     return result

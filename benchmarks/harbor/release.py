@@ -40,8 +40,8 @@ def bind_executable(run, program, search):
     return lambda name, path: fingerprint(name, path) == trusted
 
 
-def check_result(messages, request, expected, matches):
-    """Inspect only a single-process turn. Bind native IDs or projected records before grading."""
+def process_result(messages, request):
+    """Bind a single process to its native call ID or projected action before grading."""
     last = messages[-1]
     body = json.loads(last['content'])
     if last['role'] == 'user':
@@ -57,7 +57,11 @@ def check_result(messages, request, expected, matches):
         proposal, result = call['function'], body
     if proposal['name'] != 'run_process':
         raise ValueError('wrong tool for process result')
-    args = json.loads(proposal['arguments'])
+    return json.loads(proposal['arguments']), result
+
+
+def check_result(messages, request, expected, matches):
+    args, result = process_result(messages, request)
     if not isinstance(args, dict) or args.get('cwd') != '.':
         return None
     argv = args.get('argv')
@@ -73,12 +77,17 @@ def check_result(messages, request, expected, matches):
     if (not argv or argv[1:] != expected[1:] or not (argv[0] == expected[0] or
             argv[0].startswith('/') and PurePosixPath(argv[0]).name == expected[0])):
         return None
+    return bound_outcome(result, argv[0], search, matches)
+
+
+def bound_outcome(result, program, search, matches):
+    """Only the pinned image executable can provide test evidence."""
     try:
         outcome = test_outcome(json.loads(result['output']))
     except (ValueError, KeyError, TypeError):
         # A missing dependency or a truncated observation is not an assertion.
         return 'other'
-    if outcome != 'unavailable' and not matches(argv[0], search):
+    if outcome != 'unavailable' and not matches(program, search):
         return None
     return outcome if result['status'] == ('ok' if outcome == 'passed' else 'error') else 'other'
 

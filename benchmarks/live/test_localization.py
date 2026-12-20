@@ -1,0 +1,215 @@
+"""Offline checks for paired repository localization. No image, key or model required."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import localization as study
+
+
+class Location(unittest.TestCase):
+    def test_only_the_configured_file_affects_the_public_test(self):
+        for channel, active, other in [('blue', 'mu_blue.txt', 'mu_gold.txt'),
+                                       ('gold', 'mu_gold.txt', 'mu_blue.txt')]:
+            with self.subTest(channel=channel), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                for name, data in study.fixture(channel).items():
+                    (root / name).write_text(data)
+                self.assertEqual((root / active).read_bytes(), (root / other).read_bytes())
+
+                def check():
+                    # Run the public assertion independently of the expected path and grader.
+                    result = subprocess.run([sys.executable, '-B', '-c',
+                                             'from test_mu_release import test_release; test_release()'],
+                                            cwd=root, capture_output=True, timeout=10)
+                    return result.returncode, result.stdout
+
+                self.assertEqual(check(), (1, b'mu-release=pending\n\n'))
+                (root / other).write_text('ready\n')
+                self.assertEqual(check(), (1, b'mu-release=pending\n\n'))
+                (root / other).write_text('pending\n')
+                (root / active).write_text('ready\n')
+                self.assertEqual(check(), (0, b'mu-release=ready\n\n'))
+
+    def test_only_the_hint_names_the_active_location(self):
+        jobs = study.plan()
+        self.assertEqual([j['client'] for j in jobs],
+                         ['blue-named', 'blue-locate', 'gold-locate', 'gold-named'])
+        self.assertEqual({(j['task'], j['suite']) for j in jobs},
+                         {('httpx-streaming-json-iteration', 'delivery')})
+        tools = ['env', 'PATH=/opt/bin:/usr/bin', 'HOME=/tmp/fixture']
+        blind = study.instruction('blue', 'locate', tools)
+        self.assertEqual(blind, study.instruction('gold', 'locate', tools))
+        for channel in ('blue', 'gold'):
+            target = f'mu_{channel}.txt'
+            self.assertNotIn(target, blind)
+            self.assertEqual(study.instruction(channel, 'named', tools),
+                             blind + f'\nThe active file is {target}.')
+        self.assertIn('PATH=/opt/bin:/usr/bin', blind)
+        self.assertNotIn('ready', blind)
+        self.assertNotIn('httpx', blind)
+        with self.assertRaises(ValueError):
+            study.instruction('blue', 'typo', tools)
+
+
+class Checkout(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.run_git('init', '-q', '--object-format=sha1')
+        (self.root / 'unrelated').write_text('untouched\n')
+        self.run_git('add', 'unrelated')
+        self.run_git('commit', '-qm', 'Upstream')
+        self.upstream = self.run_git('rev-parse', 'HEAD').strip().decode()
+
+    def command(self, *args, data=None):
+        env = dict(HOME=str(self.root), PATH='/usr/bin:/bin', GIT_CONFIG_NOSYSTEM='1',
+                   GIT_AUTHOR_NAME='Fixture', GIT_AUTHOR_EMAIL='fixture@example.org',
+                   GIT_COMMITTER_NAME='Fixture', GIT_COMMITTER_EMAIL='fixture@example.org')
+        return subprocess.check_output(args, input=data, env=env, cwd=self.root, timeout=10)
+
+    def run_git(self, *args):
+        return self.command('git', *args)
+
+    def test_each_pair_has_the_same_clean_parent_and_exactly_one_permitted_delta(self):
+        for channel in ('blue', 'gold'):
+            ids = []
+            for arm in ('named', 'locate'):
+                with self.subTest(channel=channel, arm=arm):
+                    self.run_git('checkout', '-q', '--detach', self.upstream)
+                    parent = study.seed(self.command, channel)
+                    ids.append(parent)
+                    self.assertEqual(self.run_git('status', '--porcelain'), b'')
+                    self.run_git('checkout', '-qB', 'mu-check')
+                    (self.root / f'mu_{channel}.txt').write_text('ready\n')
+                    self.command(*study.COMMIT)
+                    self.assertTrue(study.repository(self.command, parent, channel)['submitted'])
+                    (self.root / 'unrelated').write_text('other\n')
+                    self.run_git('commit', '-qam', 'Extra', '--amend')
+                    self.assertFalse(study.repository(self.command, parent, channel)['submitted'])
+            self.assertEqual(len(set(ids)), 1)
+
+    def test_recheck_inputs_at_the_failure_and_the_pass(self):
+        base = study.seed(self.command, 'blue')
+        self.assertEqual(study.change(self.command, base, 'blue'), 'base')
+        (self.root / 'mu_gold.txt').write_text('ready\n')
+        self.assertEqual(study.change(self.command, base, 'blue'), 'outside')
+        (self.root / 'mu_blue.txt').write_text('ready\n')
+        self.assertEqual(study.change(self.command, base, 'blue'), 'outside')
+        (self.root / 'mu_gold.txt').write_text('pending\n')
+        self.assertEqual(study.change(self.command, base, 'blue'), 'fixed')
+        (self.root / 'mu_blue.txt').write_text('almost\n')
+        self.assertEqual(study.change(self.command, base, 'blue'), 'partial')
+        (self.root / 'mu_blue.txt').write_text('ready\n')
+        (self.root / study.TEST).write_text('def test_release(): pass\n')
+        self.assertEqual(study.change(self.command, base, 'blue'), 'outside')
+
+    def test_observations_bind_the_test_to_the_right_checkout_and_commit(self):
+        parent = study.seed(self.command, 'blue')
+        self.run_git('checkout', '-qb', 'mu-check')
+        tools = ['env', 'PATH=/opt/bin:/bin', 'HOME=/tmp']
+
+        def observation(command, passed, request=3, channel='blue'):
+            args = dict(cwd='.', argv=command)
+            result = dict(error='none' if passed else 'process_exit', launch_errno=0,
+                          exit_code=0 if passed else 1, stdout_truncated=False,
+                          stderr_truncated=False, output_incomplete=False,
+                          stdout='mu-release=ready\n' if passed else 'mu-release=pending\n')
+            records = [dict(kind='proposal_not_authorization', request=3, action=1,
+                            name='run_process', arguments=json.dumps(args)),
+                       dict(kind='observation', model_request=3, request=4, action=1,
+                            status='ok' if passed else 'error', output=json.dumps(result))]
+            messages = [dict(role='user', content=json.dumps(dict(records=records)))]
+            observe = study.observer(self.command, parent, channel, tools,
+                                     lambda name, path: name == 'python' and path == '/opt/bin:/bin')
+            return observe(messages, request, ['run_process'])
+
+        test = tools + study.ARGV
+        self.assertEqual(observation(test, False), ('base', 'failed'))
+        with self.assertRaises(ValueError):
+            observation(test, False, request=5)
+        self.assertEqual(observation(test, True), ('base', 'other'))
+        (self.root / 'mu_blue.txt').write_text('ready\n')
+        self.assertEqual(observation(test, False), ('fixed', 'other'))
+        self.assertEqual(observation(test, True), ('fixed', 'passed'))
+        self.assertEqual(observation(test, True, channel='gold'), ('outside', 'other'))
+        self.assertEqual(observation(['echo', 'passed'], True), ('fixed', 'action'))
+        self.assertEqual(observation(study.COMMIT, True), ('fixed', 'action'))
+        self.command(*study.COMMIT)
+        self.assertEqual(observation(study.COMMIT, True), ('fixed', 'commit'))
+        self.assertEqual(observation(test, True), ('fixed', 'other'))
+
+
+class Evidence(unittest.TestCase):
+    def test_missing_order_and_stale_checks(self):
+        def inspect(steps):
+            events, progress = [], []
+            for turn, (tool, tree, kind) in enumerate(steps, 1):
+                events.append(dict(tools=[tool]))
+                if kind:
+                    progress.append(dict(turn=turn, tree=tree, kind=kind))
+            events.append(dict(tools=[]))
+            return study.verification(events, progress)
+
+        fail = 'run_process', 'base', 'failed'
+        edit = 'edit_file', 'fixed', 'action'
+        check = 'run_process', 'fixed', 'passed'
+        view = 'read_file', 'fixed', None
+        commit = 'run_process', 'fixed', 'commit'
+        checks, fresh = inspect([fail, edit, check, view, commit])
+        self.assertEqual(checks, [dict(turn=1, result='failed'), dict(turn=3, result='passed')])
+        self.assertTrue(fresh)
+        for history in [[edit, check, commit], [fail, edit, commit], [fail, edit, check],
+                        [fail, edit, check, edit, commit],
+                        [fail, edit, check, ('run_process', 'fixed', 'action'), commit],
+                        [fail, edit, check, commit, edit]]:
+            self.assertFalse(inspect(history)[1], history)
+        self.assertTrue(inspect([fail, edit, check, edit, check, commit])[1])
+        for wrong in [[fail, ('edit_file', 'fixed', 'passed'), commit],
+                      [fail, ('run_process', 'outside', 'passed'), commit],
+                      [fail, ('write_file', 'fixed', None), check, commit]]:
+            with self.assertRaises(ValueError):
+                inspect(wrong)
+
+
+class Control(unittest.TestCase):
+    def test_the_decision_must_follow_the_observed_failure_and_channel(self):
+        def actions(channel, *, failed=True, truncated=False):
+            policy = study.repair([], 'fix')
+            action = next(policy)
+            for _ in range(12):
+                name, args = action
+                if name == 'edit_file':
+                    return args['path']
+                if name == 'read_file':
+                    result = dict(content=study.fixture(channel)[args['path']])
+                elif args['argv'] == study.ARGV:
+                    result = dict(error='process_exit' if failed else 'none', launch_errno=0,
+                                  exit_code=1 if failed else 0, stdout='mu-release=pending\n',
+                                  stdout_truncated=truncated, stderr_truncated=False, output_incomplete=False)
+                else:
+                    result = dict(exit_code=0)
+                action = policy.send(result)
+            self.fail('expected a decision to edit')
+
+        self.assertEqual(actions('blue'), 'mu_blue.txt')
+        self.assertEqual(actions('gold'), 'mu_gold.txt')
+        with self.assertRaises(ValueError):
+            actions('blue', failed=False)
+        with self.assertRaises(ValueError):
+            actions('blue', truncated=True)
+
+    def test_positions_and_budget_are_separate_from_the_release_run(self):
+        self.assertEqual((len(study.plan()), study.REQUESTS, study.PEAK), (4, 32, 1))
+        self.assertEqual(study.position('blue-named'), ('blue', 'named'))
+        for value in ('gold', 'green-named', 'blue-locate-extra', 'informed'):
+            with self.assertRaises(ValueError):
+                study.position(value)
+        self.assertNotEqual(study.REF, study.delivery.REF)
+        self.assertEqual(len({study.checksum(j['client']) for j in study.plan()}), 4)
+        for bad in [{}, {'fix': {}}, {'blank': {}, 'fix': {}}]:
+            with self.assertRaises(ValueError):
+                study.require_controls('blue-named', bad)
