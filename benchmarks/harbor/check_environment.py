@@ -68,17 +68,27 @@ def test_outcome(result):
     raise ValueError(f"unexpected project test outcome {state}")
 
 
+def git_prefix(run, expected_size, *args):
+    """Return at most one byte beyond a known comparison, even for a huge tree."""
+    # Drain the pipe so git can finish and pipefail can reveal a real Git error.
+    # An extra byte always makes an exact comparison fail.
+    return run("/bin/bash", "-eo", "pipefail", "-c",
+               'size=$1; shift; git --no-optional-locks "$@" | '
+               '{ head -c "$size"; cat >/dev/null; }', "compare", str(expected_size + 1), *args)
+
+
 def assess_repository(run, base, expected):
-    """Require the exact additions and no other delta to the pinned parent."""
+    """Require exactly the expected files and no other delta to the pinned parent."""
     correct, tree = file_evidence(run, expected)
     head, parents = run("git", "log", "-1", "--format=%H%n%P").decode().splitlines()
-    changed = run("git", "diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--")
+    paths = b"".join(name.encode() + b"\0" for name in sorted(expected))
+    changed = git_prefix(run, len(paths), "diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--")
     submitted = (parents == base and run("git", "rev-parse", "--abbrev-ref", "HEAD") == b"mu-check\n"
-                 and changed == b"".join(name.encode() + b"\0" for name in sorted(expected))
+                 and changed == paths
                  and run("git", "ls-tree", "-z", "HEAD", "--", *expected) == tree)
     # The original images can contain ignored dependencies such as node_modules.
-    clean = not run("git", "--no-optional-locks", "-c", "core.fsmonitor=false", "status",
-                    "--porcelain=v1", "-z", "--untracked-files=all")
+    clean = not git_prefix(run, 0, "-c", "core.fsmonitor=false", "status",
+                           "--porcelain=v1", "-z", "--untracked-files=all")
     return dict(correct=correct, submitted=submitted, clean=clean, same_head=head == base)
 
 

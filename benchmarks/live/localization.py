@@ -11,10 +11,10 @@ import delivery_trials as delivery
 import runner
 import smoke
 from check_delivery import SEED_COMMIT, checkout, file_evidence
-from check_environment import COMMIT_ENV, PROJECTS, assess_repository, observation, test_outcome
+from check_environment import COMMIT_ENV, PROJECTS, assess_repository, git_prefix, observation, test_outcome
 from check_long import read_file
 from preflight import synthetic
-from release import bound_outcome, process_result
+from release import match_test, process_result
 
 TASK = 'httpx-streaming-json-iteration'
 TEST, _, ARGV = PROJECTS[TASK]
@@ -34,7 +34,8 @@ def plan():
 def position(name):
     if name not in {j['client'] for j in plan()}:
         raise ValueError('unknown position')
-    return name.split('-')[0], name.split('-')[1]
+    channel, arm = name.split('-')
+    return channel, arm
 
 
 def checksum(name):
@@ -102,13 +103,13 @@ def repository(run, parent, channel):
 
 def change(run, parent, channel):
     """Sample the net delta after a whole batch, including edits made by commands."""
-    paths = run('git', '--no-optional-locks', 'diff', '--no-ext-diff', '--no-textconv',
-                '--no-renames', '--name-only', '-z', parent, '--')
-    if run('git', 'ls-files', '--others', '--exclude-standard', '-z'):
+    active = ACTIVE[channel]
+    paths = git_prefix(run, len(active) + 1, 'diff', '--no-ext-diff', '--no-textconv',
+                       '--no-renames', '--name-only', '-z', parent, '--')
+    if git_prefix(run, 0, 'ls-files', '--others', '--exclude-standard', '-z'):
         return 'outside'
     if not paths:
         return 'base'
-    active = ACTIVE[channel]
     if paths != active.encode() + b'\0':
         return 'outside'
     return 'fixed' if file_evidence(run, {active: 'ready\n'})[0] else 'partial'
@@ -117,7 +118,7 @@ def change(run, parent, channel):
 def observer(run, parent, channel, tools, matches):
     """Inspect only completed batches. No grader result becomes a model message."""
     initial = fixture(channel)
-    fixed = dict(initial, **{ACTIVE[channel]: 'ready\n'})
+    fixed = {**initial, ACTIVE[channel]: 'ready\n'}
 
     def observe(messages, request, calls):
         tree = change(run, parent, channel)
@@ -129,7 +130,7 @@ def observer(run, parent, channel, tools, matches):
             return tree, 'commit'
         if args != dict(cwd='.', argv=tools + ARGV):
             return tree, 'action'
-        outcome = bound_outcome(result, ARGV[0], tools[1].removeprefix('PATH='), matches)
+        outcome = match_test(args, result, ARGV, matches)
         if outcome in ('failed', 'passed'):
             expected = initial if outcome == 'failed' else fixed
             if (head != parent or tree != ('base' if outcome == 'failed' else 'fixed')
@@ -148,6 +149,8 @@ def verification(events, progress):
     """Require fresh evidence from the last two potentially mutating batches."""
     turns = [i for i, e in enumerate(events[:-1], 1) if needs_sample(e['tools'])]
     checks = []
+    test_groups = set()
+    commit_groups = set()
     for turn, sample in zip(turns, progress, strict=True):
         kind, tree = sample['kind'], sample['tree']
         if (sample.keys() != {'turn', 'kind', 'tree'} or type(sample['turn']) is not int
@@ -156,20 +159,39 @@ def verification(events, progress):
                 or kind != 'action' and events[turn - 1]['tools'] != ['run_process']
                 or kind == 'failed' and tree != 'base' or kind == 'passed' and tree != 'fixed'):
             raise ValueError('unbound localization evidence')
-        if kind not in ('action', 'commit'):
+        if kind == 'commit':
+            commit_groups.update(events[turn - 1]['call_groups'])
+        elif kind != 'action':
+            test_groups.update(events[turn - 1]['call_groups'])
             checks.append(dict(turn=turn, result=kind))
+    if len(test_groups) > 1 or commit_groups & test_groups:
+        raise ValueError('test and commit identities disagree')
     # An edit followed by a restoration does not revive an earlier pass.
-    fresh = (any(c['result'] == 'failed' for c in checks)
+    failed = next((s['turn'] for s in progress if s['kind'] == 'failed'), None)
+    changed = next((s['turn'] for s in progress if s['tree'] != 'base'), None)
+    fresh = (failed is not None and changed is not None and failed < changed
+             and all(s['tree'] != 'outside' for s in progress)
+             and any(s['kind'] == 'action' and s['tree'] == 'fixed' for s in progress[:-2])
              and [s['kind'] for s in progress[-2:]] == ['passed', 'commit']
-             and progress[-1]['tree'] == 'fixed')
+             and progress[-3]['tree'] == progress[-1]['tree'] == 'fixed')
     return checks, fresh
+
+
+def outcome(row, sample):
+    # A turn can follow a batch with several tools. The process at the
+    # sampled turn is standalone, so the preceding tool count is its index.
+    offset = sum(len(e['tools']) for e in row['events'][:sample['turn'] - 1])
+    return row['outcomes'][offset]
 
 
 def score(row):
     if row['error'] or row['stop'] in ('request_budget', 'cost_budget'):
         return delivery.score(row)
     checks, fresh = verification(row['events'], row['progress'])
-    return int(delivery.score(dict(row, checks=checks)) and fresh)
+    result = delivery.score(dict(row, checks=checks))
+    if any(outcome(row, s) != 'ok' for s in row['progress'] if s['kind'] == 'commit'):
+        raise ValueError('commit disagrees with the published observation')
+    return int(result and fresh)
 
 
 def repair(tools, mode):
@@ -240,7 +262,7 @@ def control(tools, mode):
     return send
 
 
-def trial(name, prepared, transport, ledger=None, initial=None):
+def trial(name, prepared, transport, ledger=None, frozen=None):
     """Replay a decision source on a fresh checkout through the regular metered worker."""
     channel, arm = position(name)
     image, revision = prepared
@@ -250,8 +272,11 @@ def trial(name, prepared, transport, ledger=None, initial=None):
         if base != delivery.INPUTS['positions'][TASK]['base']:
             raise ValueError('unexpected HTTPX base')
         parent = seed(run, channel)
+        if frozen and (parent != frozen['parent'] or checksum(name) != frozen['checksum']):
+            raise ValueError('input files or parent changed after preflight')
         config = run('git', 'config', '--null', '--list')
         prompt = instruction(channel, arm, tools)
+        initial = frozen['initial'] if frozen else None
         meter = runner.Meter(transport(tools), delivery.CLIENT, initial=initial, ledger=ledger,
                              request_cap=REQUESTS, peak_cap=PEAK)
         sample = observer(run, parent, channel, tools, matches)
@@ -266,7 +291,7 @@ def trial(name, prepared, transport, ledger=None, initial=None):
         row = delivery.drive(container, prompt, meter, verify)
         elapsed = round(1000 * (time.monotonic() - start))
         state = repository(run, parent, channel)
-        state['config_unchanged'] = run('git', 'config', '--null', '--list') == config
+        state['config_unchanged'] = git_prefix(run, len(config), 'config', '--null', '--list') == config
     row.update(task=TASK, arm=name, image=image, base=base, parent=parent, checksum=checksum(name),
                client=delivery.CLIENT, events=meter.events, agent_ms=elapsed,
                seconds=round(time.monotonic() - started, 3), state=state, progress=progress)
@@ -305,6 +330,11 @@ def require_controls(name, controls):
         if mode == 'blank':
             if row['outcomes'] != ['ok'] or kinds != ['action']:
                 raise ValueError('invalid no-op')
+        elif len(kinds) < 3:
+            raise ValueError('missing execution evidence')
+        elif mode in ('wrong', 'test', 'both') and (
+                kinds[-2] != 'other' or outcome(row, changes[-2]) != ('exit_nonzero' if mode == 'wrong' else 'ok')):
+            raise ValueError(f'unexpected {mode} retest')
         elif ('failed' not in kinds or kinds[-1] != 'commit'
               or ('passed' in kinds) != (mode in ('fix', 'stale'))
               or ('other' in kinds) != (mode in ('wrong', 'both', 'test'))

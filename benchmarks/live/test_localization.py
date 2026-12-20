@@ -1,4 +1,6 @@
 """Offline checks for paired repository localization. No image, key or model required."""
+import copy
+import gzip
 import json
 from pathlib import Path
 import subprocess
@@ -148,7 +150,7 @@ class Evidence(unittest.TestCase):
         def inspect(steps):
             events, progress = [], []
             for turn, (tool, tree, kind) in enumerate(steps, 1):
-                events.append(dict(tools=[tool]))
+                events.append(dict(tools=[tool], call_groups=[1 if kind == 'commit' else 2]))
                 if kind:
                     progress.append(dict(turn=turn, tree=tree, kind=kind))
             events.append(dict(tools=[]))
@@ -163,6 +165,9 @@ class Evidence(unittest.TestCase):
         self.assertEqual(checks, [dict(turn=1, result='failed'), dict(turn=3, result='passed')])
         self.assertTrue(fresh)
         for history in [[edit, check, commit], [fail, edit, commit], [fail, edit, check],
+                        [fail, check, commit],
+                        [edit, ('edit_file', 'base', 'action'), fail, edit, check, commit],
+                        [fail, ('edit_file', 'outside', 'action'), edit, check, commit],
                         [fail, edit, check, edit, commit],
                         [fail, edit, check, ('run_process', 'fixed', 'action'), commit],
                         [fail, edit, check, commit, edit]]:
@@ -173,6 +178,20 @@ class Evidence(unittest.TestCase):
                       [fail, ('write_file', 'fixed', None), check, commit]]:
             with self.assertRaises(ValueError):
                 inspect(wrong)
+
+    def test_aggregate_git_reads_bound_the_result_and_keep_git_errors_visible(self):
+        from check_environment import git_prefix
+        with tempfile.TemporaryDirectory() as tmp:
+            def command(*args):
+                return subprocess.check_output(args, cwd=tmp, stderr=subprocess.DEVNULL, timeout=10)
+
+            command('git', 'init', '-q')
+            for i in range(100):
+                (Path(tmp) / f'untracked-{i:03}').write_bytes(b'')
+            self.assertEqual(git_prefix(command, 0, 'ls-files', '--others'), b'u')
+            self.assertEqual(git_prefix(command, 2, 'ls-files', '--others'), b'unt')
+            with self.assertRaises(subprocess.CalledProcessError):
+                git_prefix(command, 0, 'diff', '--bad-option-12345')
 
 
 class Control(unittest.TestCase):
@@ -213,3 +232,48 @@ class Control(unittest.TestCase):
         for bad in [{}, {'fix': {}}, {'blank': {}, 'fix': {}}]:
             with self.assertRaises(ValueError):
                 study.require_controls('blue-named', bad)
+
+
+class Replay(unittest.TestCase):
+    def setUp(self):
+        path = Path(__file__).parent / 'evidence/50609025736.jsonl.gz'
+        with gzip.open(path, 'rt') as source:
+            self.records = [json.loads(line) for line in source]
+        self.controls = self.records[0]['controls']
+
+    def test_reject_a_failed_commit_or_an_unrelated_retest(self):
+        row = self.controls['fix']
+        self.assertEqual(study.score(row), 1)
+        wrong = copy.deepcopy(row)
+        wrong['outcomes'][-1] = 'exit_nonzero'
+        wrong['nonzero'] += 1
+        wrong['tool_errors'] += 1
+        with self.assertRaises(ValueError):
+            study.score(wrong)
+        unrelated = copy.deepcopy(row)
+        unrelated['events'][7]['call_groups'] = [1]
+        with self.assertRaises(ValueError):
+            study.score(unrelated)
+
+    def test_negative_controls_cannot_stand_in_for_each_other(self):
+        name = 'blue-named'
+        study.require_controls(name, self.controls)
+        for mode, replaced in [('wrong', 'test'), ('test', 'wrong'), ('fix', 'untested')]:
+            with self.assertRaises(ValueError):
+                study.require_controls(name, dict(self.controls, **{mode: self.controls[replaced]}))
+
+    def test_cross_position_identity_is_checked_before_inference(self):
+        from localization_report import cohort
+        frozen = cohort(self.records)
+        self.assertEqual(len(frozen), 4)
+        # Each modified control set still agrees internally.
+        for index, field in ((1, 'parent'), (2, 'initial_sha256')):
+            rows = copy.deepcopy(self.records)
+            for row in rows[index]['controls'].values():
+                value = row if field == 'parent' else row['events'][0]
+                value[field] = 'a' * len(value[field])
+            with self.assertRaises(ValueError):
+                cohort(rows)
+        for wrong in [self.records[:-1], self.records[::-1]]:
+            with self.assertRaises(ValueError):
+                cohort(wrong)
