@@ -1,25 +1,18 @@
-name: Paired Harbor transport checks (no API keys)
+name: HTTPX localization (one shot)
 
 on:
-  workflow_dispatch:
-    inputs:
-      suite:
-        description: Verify the original Harbor tasks, synthetic release delivery or HTTPX localization
-        type: choice
-        default: harbor
-        options: [harbor, delivery, localization]
+  push:
+    branches: [bench/agent-meter-03]
 
 permissions:
   contents: read
 
-env:
-  LITELLM_LOCAL_MODEL_COST_MAP: 'True'
-  HARBOR_DISABLE_TELEMETRY: '1'
-  DO_NOT_TRACK: '1'
-  HF_HUB_OFFLINE: '1'
-
 jobs:
   plan:
+    if: >-
+      github.repository == 'husleng24/mu-harness' && github.actor == 'husleng24' &&
+      github.event_name == 'push' && github.event.created && github.run_attempt == 1 &&
+      github.ref_name == 'bench/agent-meter-03' && github.run_number == 10
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -29,22 +22,21 @@ jobs:
         with:
           persist-credentials: false
       - id: plan
-        env:
-          SUITE: ${{ inputs.suite }}
         run: |
           (cd benchmarks/live && python3 -B -m unittest discover)
           (cd benchmarks/harbor && python3 -B -m unittest test_smoke test_delivery)
-          driver=long_trials
-          if [[ "$SUITE" == delivery ]]; then driver=delivery_trials; fi
-          if [[ "$SUITE" == localization ]]; then driver=localization; fi
-          matrix=$(/usr/bin/python3 -I "benchmarks/live/$driver.py" plan)
+          matrix=$(/usr/bin/python3 -I benchmarks/live/localization.py plan)
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
   trial:
+    if: >-
+      github.repository == 'husleng24/mu-harness' && github.actor == 'husleng24' &&
+      github.event_name == 'push' && github.event.created && github.run_attempt == 1 &&
+      github.ref_name == 'bench/agent-meter-03' && github.run_number == 10
     needs: plan
     name: ${{ matrix.task }} / ${{ matrix.client }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 350
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       max-parallel: 3
@@ -61,39 +53,32 @@ jobs:
           repository: ${{ matrix.repository }}
           ref: ${{ matrix.ref }}
           path: upstream
-          sparse-checkout: tasks/${{ matrix.task }}${{ matrix.suite == 'delivery' && '/task.toml' || '' }}
-          sparse-checkout-cone-mode: ${{ matrix.suite != 'delivery' }}
+          sparse-checkout: tasks/${{ matrix.task }}/task.toml
+          sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Build without credentials
         run: |
-          if [[ "${{ matrix.suite }}" == delivery ]]; then
-            mkdir results
-            git rev-parse HEAD > results/runner.txt
-            git -C upstream rev-parse HEAD >> results/runner.txt
-          else
-            bash benchmarks/harbor/hosted.sh
-          fi
+          mkdir results
+          git rev-parse HEAD > results/runner.txt
+          git -C upstream rev-parse HEAD >> results/runner.txt
           bash benchmarks/harbor/build-worker.sh
           sha256sum build/mu-worker >> results/runner.txt
-      - name: Verify baseline, official solution and synthetic tool feedback
-        if: matrix.suite == 'controls'
-        run: |
-          python -B benchmarks/harbor/smoke.py controls "$TASK"
-          /usr/bin/python3 -I benchmarks/live/long_trials.py preflight "$TASK" "$CLIENT"
-      - name: Verify synthetic failure, fix, retest and delivery against a no-op
-        if: matrix.suite == 'delivery' && inputs.suite == 'delivery'
-        run: /usr/bin/python3 -I benchmarks/live/delivery_trials.py preflight "$TASK" "$CLIENT"
-      - name: Verify active-file selection and reject stale or out-of-scope work
-        if: matrix.suite == 'delivery' && inputs.suite == 'localization'
+      - name: Verify all seven controls without credentials
         run: /usr/bin/python3 -I benchmarks/live/localization.py preflight "$TASK" "$CLIENT"
+      - name: Run one authorized synthetic position
+        if: success() && matrix.suite == 'delivery' && github.run_number == 10 && github.run_attempt == 1
+        env:
+          APPROVED_RUN_NUMBER: '10'
+          BENCH_MODEL_API_KEY: ${{ secrets.BENCH_MODEL_API_KEY }}
+        run: /usr/bin/python3 -I benchmarks/live/localization_once.py "$TASK" "$CLIENT"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.task }}-${{ matrix.client }}-${{ github.run_attempt }}
           path: |
             results/runner.txt
-            results/trials.jsonl
             results/preflight.json
-            results/synthetic.jsonl
+            results/paid.json
+            results/ledger.jsonl
           retention-days: 14
           if-no-files-found: warn
