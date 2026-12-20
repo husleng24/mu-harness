@@ -1,8 +1,10 @@
 # 云端验收与 Harness 评测
 
+[HTTPX 自主定位](harbor/localization.md)在相同的公开测试下交换生效配置。点名与未点名两组各交付 2/2，均用 17 次请求。去掉检查入口后的七组控制、长反馈和脚本参数测试仅使用确定性输入。另见[三仓合成交付](harbor/autonomous.md)。
+
 [六题后的分项验证](harbor/execution.md)分别核对多行脚本的参数与输出、三个真实仓库中的合成改动与提交、会话资源停止的实测字节数。含无密钥复核入口和负对照。这些结果不计入下方的自主解题分数。
 
-**最新对照。** [Terminal-Bench 2.1 与 DeepSWE v1.1 六题](harbor/paired.md#六题正式结果)使用 DeepSeek Flash/high，各题分别运行 Decision 与 Checkpoint 8/2。两组都只通过投资组合。12 个位置中 7 个无效，只有一题的两次结果都有效。保留原默认配置。[逐次表](live/long-trials.csv)包含全部 573 笔请求的汇总，费用包含失败开销。运行 `bash benchmarks/live/verify.sh` 可离线核对所有已归档的 CSV。
+**原题对照。** [Terminal-Bench 2.1 与 DeepSWE v1.1 六题](harbor/paired.md#六题正式结果)使用 DeepSeek Flash/high，各题分别运行 Decision 与 Checkpoint 8/2。两组都只通过投资组合。12 个位置中 7 个无效，只有一题的两次结果都有效。保留原默认配置。[逐次表](live/long-trials.csv)包含全部 573 笔请求的汇总，费用包含失败开销。运行 `bash benchmarks/live/verify.sh` 可离线核对所有已归档的 CSV。
 
 [评测选型与公开参照](../docs/agent-benchmark-research.md)解释这六题的用途。[长任务实验](harbor/long-tasks.md)按公开调用分布选取压力测试规模，记录 200 文件回查、容器内修复、云端 Qwen 配对和[此前的 DeepSeek Flash 试跑](harbor/long-tasks.md#deepseek-flash-试跑)。该次试跑止于 HTTPX 参数错误，与此次六题配对分开核算。
 

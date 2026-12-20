@@ -2366,3 +2366,15 @@ SQLite 在原有尝试、观察、发布和终态事务内更新任务额度和�
 [Linux 六组回归](https://github.com/husleng24/mu-harness/actions/runs/50439663981)针对 [12a71b4](https://github.com/husleng24/mu-harness/commit/12a71b475473bf16236efb5260cd18fd2f3defb9)。GCC Debug、Release、ASan/UBSan 和 Clang Debug 各 93 项，关闭 Store 和关闭 TUI 各 68、56 项。JUnit 共 496 项，无失败和跳过。Release 的 Python 3.10.12 通过 125 项评测检查、15 项交付与镜像检查和全部 21 张表的逐字节重放。离线记忆回归的 800 对样本剔除版本、用时和进程峰值内存后其余字段一致。
 
 [归档类型检查](https://github.com/husleng24/mu-harness/commit/c9934ca58c456a342a5f6fa24b6b5eb2a0ea0873)在 Linux 回归后完成。本机 Python 3.11、3.12、3.13 各通过 125 项评测测试和 15 项交付与镜像测试，Harbor 0.24.0 环境通过 30 项。`bash benchmarks/live/verify.sh` 再次复现全部 21 张表及中断清单。没有重跑付费试验。
+
+## 75. 2026-12-20 自主定位、长反馈与检查入口
+
+按[优化计划第 31、32 节](optimization-plan.md#31-2026-12-20-从公开失败定位到受影响的文件)从 `5f8fd31` 推进。[真实模型](https://github.com/husleng24/mu-harness/actions/runs/50610413944)只运行了 HTTPX 合成定位任务。点名和自主各 2/2，均为 17 次请求。四个位置都在首次变化时改对了文件，均有同条件复测和独立提交证据。授权上限 128 次，实发 34 次，全部有计量回执。估计 0.052176 元，按高峰折算 0.104352 元，Actions 另计。没有补样。定位不依赖点名的结论仅限这两对观察。
+
+[报告与逐次证据](../benchmarks/harbor/localization.md)记录判定、反例、评审与离线命令。[加严后的预检](https://github.com/husleng24/mu-harness/actions/runs/50614507530)通过 4 个正例、拒绝 24 个负例。[撤下入口提示](https://github.com/husleng24/mu-harness/actions/runs/50614778386)的固定脚本在四种组合均选对检查和文件。无关通过、初始正确和程序缺失均无修改。原有检查身份、Git 状态与计量规则继续共用，判题事实不送入下一次模型请求。
+
+[Harbor 回归](https://github.com/husleng24/mu-harness/actions/runs/50614511793)复验 50 条容器路径、直接参数和 16 份双路径脚本，七个无效批次零授权、零执行。[长反馈测试](../tests/test_long_feedback.c)走同一 Task 和 Host，11 个场景覆盖有效换代、缺失证据和两处预算边界。未提高摘要上限或自动开启作业。未变更微内核、应用、生产适配器或默认权限。回退评测可单独撤下两个无密钥入口，保留离线证据。没有产品数据迁移。
+
+本机原版 `history` 的子进程在预定崩溃点前偶发段错误，复现在 macOS 上 fork 后重新打开 SQLite 的系统日志路径。[测试修复](https://github.com/husleng24/mu-harness/commit/80c112825b28e889f9740f76d61be00b5ed313a0)让子进程立即重新执行测试程序，仍要求 8 个日志中断点及操作交接都按约定退出且副作用计数正确。独立工作树中 `history` 连续 75 次通过，存储回归 16/16。七提供方、Store 和 TUI 的 Release 与 ASan/UBSan 各 55/55。Python 3.11、3.12、3.13 各通过 152 项评测和 15 项镜像、交付检查，Harbor 0.24.0 环境 30 项通过。重放全部 22 张 CSV 和中断清单逐字节一致。
+
+[最终 Linux 验收](https://github.com/husleng24/mu-harness/actions/runs/50615112030)针对 [8089645](https://github.com/husleng24/mu-harness/commit/8089645d12085574fd6feb57435e59fcf5e15e84)。逐份核对六份 JUnit 与源提交。GCC Debug、Release、ASan/UBSan 和 Clang Debug 各 94 项，关闭 Store 和关闭 TUI 分别 69、57 项，合计 502 项，零失败、零跳过。Release 中的 Python 3.10.12 通过 152 项评测和 15 项交付、镜像检查，全表重放相符。与固定对照 `6ba1253` 配对的 800 组记忆记录，排除版本、耗时和进程峰值内存后其余字段一致。这些结果用于回归，不计入自主解题成绩。
