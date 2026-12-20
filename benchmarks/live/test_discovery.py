@@ -1,4 +1,7 @@
 """The fixture is public. Its selected entry and active data are never policy inputs."""
+import gzip
+import hashlib
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -6,6 +9,15 @@ import tempfile
 import unittest
 
 import discovery as study
+from delivery_trials import INPUTS
+from localization import COMMIT, TASK
+from smoke import TASKS
+
+
+def archived():
+    path = Path(__file__).resolve().parents[1] / 'harbor/evidence/50614778386.jsonl.gz'
+    with gzip.open(path, 'rt') as source:
+        return json.load(source)
 
 
 class Discovery(unittest.TestCase):
@@ -50,19 +62,35 @@ class Discovery(unittest.TestCase):
                 self.assertEqual(proc.stdout, study.OUTPUT.encode())
                 self.assertFalse(proc.stderr)
 
+    def test_frozen_worker_observed_the_expected_entry_and_first_delta_in_every_checkout(self):
+        record = archived()
+        self.assertEqual(set(record), {'source', 'upstream', 'worker', 'controls'})
+        self.assertEqual(record['source'], 'e8a25d5a2f703e817f91a97822762672b87d3961')
+        self.assertEqual(record['upstream'], study.plan()[0]['ref'])
+        self.assertEqual(record['worker'], INPUTS['worker'])
+        controls = record['controls']
+        self.assertEqual(controls['base'], INPUTS['positions'][TASK]['base'])
+        self.assertEqual(controls['image'], 'sha256:' + TASKS[TASK][1])
+        output = hashlib.sha256(study.escaped_bytes(study.OUTPUT).encode()).hexdigest()
+        success = dict(exit_code=0, stdout_sha256=output)
+        self.assertEqual(controls['python'], dict(source_sha256=hashlib.sha256(study.PYTHON.encode()).hexdigest(),
+                                                  file=success, inline=success))
+        rows = controls['checks']
+        self.assertEqual([(r['channel'], r['expected']) for r in rows], list(study.PAIRS) + [study.PAIRS[0]] * 3)
+        self.assertEqual([r['outcome'] for r in rows], ['delivered'] * 4 + ['unrelated', 'unchanged', 'unavailable'])
+        parents = [row['parent'] for row in rows]
+        self.assertEqual(len(set(parents)), 5)
+        self.assertEqual(parents[0], parents[4])
+        self.assertEqual(parents[0], parents[6])
+        for row in rows:
+            self.assertRegex(row['parent'], '^[a-f0-9]{40}$')
+            self.assertEqual(study.grade(row['channel'], row['expected'], row['trace'], row['state']), row['outcome'])
+
     def test_evidence_cannot_cross_entries_or_turn_a_failure_into_a_pass(self):
         entry, other = study.ENTRIES
-        def read(turn, path):
-            return dict(turn=turn, kind='read', target=path, tree=None)
-
-        listing = [dict(turn=1, kind='list', target=None, tree='base'), read(2, entry), read(3, other)]
-        first = dict(turn=4, kind='failed', target=entry, tree='base')
-        trace = [*listing, first, read(5, 'mu_release.py'), read(6, 'mu_channel.txt'), read(7, 'mu_blue.txt'),
-                 dict(turn=8, kind='branch', target=None, tree='base'),
-                 dict(turn=9, kind='edit', target='mu_blue.txt', tree='fixed'),
-                 dict(turn=10, kind='passed', target=entry, tree='fixed'),
-                 dict(turn=11, kind='commit', target=None, tree='fixed')]
-        state = dict(correct=True, clean=True, config_unchanged=True, submitted=True, same_head=False)
+        row = archived()['controls']['checks'][0]
+        trace, state = row['trace'], row['state']
+        listing, first = trace[:3], trace[3]
         grade = study.grade
         self.assertEqual(grade('blue', entry, trace, state), 'delivered')
         for key, value in state.items():
@@ -76,7 +104,7 @@ class Discovery(unittest.TestCase):
             changed[index] = dict(changed[index], **delta)
             self.assertEqual(grade('blue', entry, changed, state), 'invalid')
         for index in range(len(trace)):
-            short = trace[:index] + trace[index+1:]
+            short = trace[:index] + trace[index + 1:]
             self.assertEqual(grade('blue', entry, short, state), 'invalid')
             renumbered = [dict(row, turn=i) for i, row in enumerate(short, 1)]
             self.assertEqual(grade('blue', entry, renumbered, state), 'invalid')
@@ -114,6 +142,6 @@ class Discovery(unittest.TestCase):
             with self.assertRaises(ValueError):
                 record(argv)
         with self.assertRaises(ValueError):
-            record(study.localization.COMMIT, error='process_exit', exit_code=1)
+            record(COMMIT, error='process_exit', exit_code=1)
         with self.assertRaises(ValueError):
             study.classify('edit_file', dict(path='mu_gold.txt'), dict(applied=False), program)
