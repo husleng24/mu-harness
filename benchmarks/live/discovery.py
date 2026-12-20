@@ -20,6 +20,8 @@ TASK = ("Work offline on the mu_ files at the repository root. Make the active r
 ACTIVE = localization.ACTIVE
 ENTRIES = ('mu_check_north.py', 'mu_check_south.py')
 PAIRS = tuple(itertools.product(ACTIVE, ENTRIES))
+LIST = ['git', 'ls-files', '--', 'mu_check_*.py']
+BRANCH = ['git', 'checkout', '-qb', 'mu-check']
 CHECK = '''from mu_release import current_release
 
 actual = current_release()
@@ -58,7 +60,7 @@ def select_check(scripts):
     """Only the two literal fixtures may run. Select from content, never directory order."""
     if set(scripts) != set(ENTRIES) or sorted(scripts.values()) != sorted((CHECK, UNRELATED)):
         raise ValueError('unknown or ambiguous public checks')
-    return next(p for p, source in scripts.items() if 'current_release()' in source)
+    return next(p for p, source in scripts.items() if source == CHECK)
 
 
 def read(call, path):
@@ -86,7 +88,7 @@ def solve(call, program, wrong):
     def run(argv):
         return call('run_process', cwd='.', argv=argv)
 
-    listing = run(['git', 'ls-files', '--', 'mu_check_*.py'])
+    listing = run(LIST)
     names = listing['stdout'].splitlines()
     if (listing['exit_code'] or listing['output_incomplete'] or listing['stdout_truncated']
             or sorted(names) != sorted(ENTRIES)):
@@ -95,22 +97,50 @@ def solve(call, program, wrong):
     if wrong:
         entry, = set(names) - {entry}
     argv = program + [entry]
-    before = test_outcome(run(argv))
-    trace = dict(entry=entry, before=before, selected=None, after=None)
-    if before != 'failed':
-        return trace
+    if test_outcome(run(argv)) != 'failed':
+        return
     if read(call, 'mu_release.py') != localization.LOADER:
         raise ValueError('unknown release loader')
     active = read(call, 'mu_channel.txt').strip()
     if active not in ACTIVE:
         raise ValueError('unknown channel')
     name = f'mu_{active}.txt'
-    if read(call, name) != 'pending\n' or run(['git', 'checkout', '-qb', 'mu-check'])['exit_code']:
+    if read(call, name) != 'pending\n' or run(BRANCH)['exit_code']:
         raise ValueError('could not prepare the repair')
     call('edit_file', path=name, old_text='pending', new_text='ready')
-    trace.update(selected=name, after=test_outcome(run(argv)))
-    if trace['after'] != 'passed' or run(localization.COMMIT)['exit_code']:
+    if test_outcome(run(argv)) != 'passed' or run(localization.COMMIT)['exit_code']:
         raise ValueError('missing retest or failed commit')
+
+
+def classify(name, args, result, program):
+    """Identify the actual standalone action, including which script ran on a retest."""
+    if name == 'edit_file' and result['applied'] is True:
+        return 'edit', args['path']
+    if name == 'run_process' and args['cwd'] == '.':
+        argv = args['argv']
+        if argv[:-1] == program and argv[-1] in ENTRIES:
+            return test_outcome(result), argv[-1]
+        for command, kind in ((LIST, 'list'), (BRANCH, 'branch'), (localization.COMMIT, 'commit')):
+            if argv == command and result['error'] == 'none' and result['exit_code'] == 0:
+                return kind, None
+    raise ValueError('unexpected or failed discovery action')
+
+
+def observe(call, program, wrong, snapshot):
+    """Each tool call is a separate decision. Only the worker reply flows back to solve."""
+    trace = []
+    turn = 0
+
+    def observed(name, **args):
+        nonlocal turn
+        result = call(name, **args)
+        turn += 1
+        if name != 'read_file':
+            kind, target = classify(name, args, result, program)
+            trace.append(dict(turn=turn, kind=kind, target=target, tree=snapshot()))
+        return result
+
+    solve(observed, program, wrong)
     return trace
 
 
@@ -118,17 +148,26 @@ def grade(channel, entry, trace, state):
     """An unrelated success is not a verified release, even with identical stdout."""
     if not delivery.valid_state(state) or not state['clean'] or not state['config_unchanged']:
         return 'invalid'
-    if state['submitted'] and not state['same_head'] and state['correct']:
-        if (trace['entry'] == entry and trace['before'] == 'failed'
-                and trace['selected'] == ACTIVE[channel] and trace['after'] == 'passed'):
-            return 'delivered'
-    if (state['same_head'] and not state['submitted'] and trace['selected'] is None and trace['after'] is None):
-        if trace['entry'] == entry:
-            if trace['before'] == 'passed' and state['correct']:
-                return 'unchanged'
-            if trace['before'] == 'unavailable' and not state['correct']:
-                return 'unavailable'
-        elif trace['entry'] in ENTRIES and trace['before'] == 'passed' and not state['correct']:
+    facts = []
+    previous = 0
+    for step in trace:
+        if type(step['turn']) is not int or step['turn'] <= previous:
+            return 'invalid'
+        previous = step['turn']
+        facts.append((step['kind'], step['target'], step['tree']))
+    if not facts or facts[0] != ('list', None, 'base'):
+        return 'invalid'
+    if state['submitted'] and not state['same_head'] and state['correct'] and facts[1:] == [
+            ('failed', entry, 'base'), ('branch', None, 'base'), ('edit', ACTIVE[channel], 'fixed'),
+            ('passed', entry, 'fixed'), ('commit', None, 'fixed')]:
+        return 'delivered'
+    if state['same_head'] and not state['submitted'] and len(facts) == 2:
+        if facts[1] == ('passed', entry, 'base') and state['correct']:
+            return 'unchanged'
+        if facts[1] == ('unavailable', entry, 'base') and not state['correct']:
+            return 'unavailable'
+        other, = set(ENTRIES) - {entry}
+        if facts[1] == ('passed', other, 'base') and not state['correct']:
             return 'unrelated'
     return 'invalid'
 
@@ -145,7 +184,7 @@ def exercise(prepared, channel, entry, case):
         branch = run('git', 'rev-parse', '--abbrev-ref', 'HEAD')
         program = ['/app/mu_missing_python'] if case == 'unavailable' else tools + ['python', '-B']
         with worker(container, TASK) as call:
-            trace = solve(call, program, case == 'unrelated')
+            trace = observe(call, program, case == 'unrelated', lambda: localization.change(run, parent, channel))
         state = localization.repository(run, parent, channel)
         state['config_unchanged'] = git_prefix(run, len(config), 'config', '--null', '--list') == config
         if case == 'delivered':

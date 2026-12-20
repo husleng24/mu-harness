@@ -52,24 +52,36 @@ class Discovery(unittest.TestCase):
 
     def test_evidence_cannot_cross_entries_or_turn_a_failure_into_a_pass(self):
         entry, other = study.ENTRIES
-        trace = dict(entry=entry, selected='mu_blue.txt', before='failed', after='passed')
+        listing = dict(turn=1, kind='list', target=None, tree='base')
+        first = dict(turn=4, kind='failed', target=entry, tree='base')
+        trace = [listing, first, dict(turn=8, kind='branch', target=None, tree='base'),
+                 dict(turn=9, kind='edit', target='mu_blue.txt', tree='fixed'),
+                 dict(turn=10, kind='passed', target=entry, tree='fixed'),
+                 dict(turn=11, kind='commit', target=None, tree='fixed')]
         state = dict(correct=True, clean=True, config_unchanged=True, submitted=True, same_head=False)
         grade = study.grade
         self.assertEqual(grade('blue', entry, trace, state), 'delivered')
         for key, value in state.items():
             for bad in (not value, 'false'):
                 self.assertEqual(grade('blue', entry, trace, dict(state, **{key: bad})), 'invalid')
-        for change in [dict(before='unavailable'), dict(before='passed'), dict(after=None),
-                       dict(entry=other), dict(selected='mu_gold.txt')]:
-            self.assertEqual(grade('blue', entry, dict(trace, **change), state), 'invalid')
+        for index, delta in [(0, dict(turn=True)), (1, dict(kind='unavailable')), (1, dict(kind='passed')),
+                             (1, dict(target=other)), (2, dict(tree='fixed')), (3, dict(target='mu_gold.txt')),
+                             (3, dict(tree='outside')), (4, dict(target=other)), (4, dict(turn=9)),
+                             (4, dict(tree='base')), (5, dict(turn=10.0)), (5, dict(kind='other'))]:
+            changed = trace.copy()
+            changed[index] = dict(changed[index], **delta)
+            self.assertEqual(grade('blue', entry, changed, state), 'invalid')
+        for index in range(len(trace)):
+            self.assertEqual(grade('blue', entry, trace[:index]+trace[index+1:], state), 'invalid')
         empty = dict(state, submitted=False, same_head=True)
-        check = dict(entry=entry, selected=None, before='passed', after=None)
+        passed = dict(first, kind='passed')
+        check = [listing, passed]
         self.assertEqual(grade('blue', entry, check, empty), 'unchanged')
         pending = dict(empty, correct=False)
         self.assertEqual(grade('blue', entry, check, pending), 'invalid')
-        self.assertEqual(grade('blue', entry, dict(check, entry=other), pending), 'unrelated')
-        self.assertEqual(grade('blue', entry, dict(check, before='unavailable'), pending), 'unavailable')
-        self.assertEqual(grade('blue', entry, dict(check, after='passed'), empty), 'invalid')
+        self.assertEqual(grade('blue', entry, [listing, dict(passed, target=other)], pending), 'unrelated')
+        self.assertEqual(grade('blue', entry, [listing, dict(first, kind='unavailable')], pending), 'unavailable')
+        self.assertEqual(grade('blue', entry, check+[passed], empty), 'invalid')
 
     def test_unobserved_or_ambiguous_files_do_not_authorize_a_test_command(self):
         def incomplete(name, **args):
@@ -80,3 +92,21 @@ class Discovery(unittest.TestCase):
         with self.assertRaises(ValueError):
             study.solve(incomplete, ['python'], False)
         self.assertEqual([j['client'] for j in study.plan()], ['discovery'])
+
+    def test_trace_uses_the_executed_entry_and_only_successful_commands(self):
+        program = ['python', '-B']
+        result = dict(error='none', launch_errno=0, exit_code=0, stdout='mu-release=ready\n',
+                      stdout_truncated=False, stderr_truncated=False, output_incomplete=False)
+
+        def record(argv, **changes):
+            return study.classify('run_process', dict(cwd='.', argv=argv), dict(result, **changes), program)
+
+        for name in study.ENTRIES:
+            self.assertEqual(record(program+[name]), ('passed', name))
+        for argv in [['python', study.ENTRIES[0]], program+['unknown'], program+list(study.ENTRIES)]:
+            with self.assertRaises(ValueError):
+                record(argv)
+        with self.assertRaises(ValueError):
+            record(study.localization.COMMIT, error='process_exit', exit_code=1)
+        with self.assertRaises(ValueError):
+            study.classify('edit_file', dict(path='mu_gold.txt'), dict(applied=False), program)
