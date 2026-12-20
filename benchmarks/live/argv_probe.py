@@ -120,19 +120,33 @@ def escaped_bytes(text):
     return ''.join(parts)
 
 
-def check_outputs(messages, commands):
+def observations(messages, count):
     if messages[-1]['role'] == 'user':
-        rows = json.loads(messages[-1]['content'])['records'][-len(commands):]
+        rows = json.loads(messages[-1]['content'])['records'][-count:]
         if any(row['kind'] != 'observation' for row in rows):
             raise ValueError('missing projected output')
     else:
-        tail = messages[-len(commands):]
+        tail = messages[-count:]
         if any(m['role'] != 'tool' for m in tail):
             raise ValueError('missing tool output')
         rows = [json.loads(m['content']) for m in tail]
-    for row, command in zip(rows, commands, strict=True):
-        output = json.loads(row['output'])
-        if (row['status'] != 'ok' or output['exit_code'] != 0 or output['output_incomplete']
+    if len(rows) != count or any(r['status'] != 'ok' for r in rows):
+        raise ValueError('missing or failed tool observation')
+    return [json.loads(r['output']) for r in rows]
+
+
+def check_sources(messages, sources):
+    """Check the actual file bytes independently of the subsequent program output."""
+    for output, (path, text) in zip(observations(messages, len(sources)), sources.items(), strict=True):
+        if (output['path'] != path or type(output['offset']) is not int or output['offset'] != 0
+                or output['more'] is not False or type(output['bytes']) is not int
+                or output['bytes'] != len(text.encode()) or output['content'] != text):
+            raise ValueError('script file differs from the exact fixture')
+
+
+def check_outputs(messages, commands):
+    for output, command in zip(observations(messages, len(commands)), commands, strict=True):
+        if (output['exit_code'] != 0 or output['output_incomplete']
                 or output['stdout_truncated'] or output['stderr_truncated']
                 or output['stdout'] != escaped_bytes(command.stdout) or output['stderr']):
             raise ValueError('process failed to preserve the arguments')

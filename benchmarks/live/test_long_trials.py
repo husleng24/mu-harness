@@ -16,6 +16,66 @@ import runner
 
 
 class Argv(unittest.TestCase):
+    def test_short_argv_requires_the_original_file_contents_before_execution(self):
+        from argv_probe import check_sources
+        original = {'a.sh': 'printf "%s" "π"\n', 'b.sh': 'printf ok'}
+
+        def read(path, **changes):
+            text = original[path]
+            output = dict(path=path, offset=0, more=False, bytes=len(text.encode()), content=text)
+            return dict(kind='observation', status='ok', output=json.dumps(dict(output, **changes)))
+
+        for projected in (True, False):
+            def packet(rows):
+                if projected:
+                    return [dict(role='user', content=json.dumps(dict(records=rows)))]
+                return [dict(role='tool', content=json.dumps(row)) for row in rows]
+
+            first, second = map(read, original)
+            check_sources(packet([first, second]), original)
+            for bad in [read('a.sh', more=True), read('a.sh', offset=1), read('a.sh', bytes=1),
+                        read('a.sh', offset=False),
+                        read('a.sh', content=original['a.sh'].replace('\n', '\\n')),
+                        dict(first, status='error'), second]:
+                with self.assertRaises(ValueError):
+                    check_sources(packet([bad, second]), original)
+            with self.assertRaises(ValueError):
+                check_sources(packet([second]), original)
+
+    def test_unconfirmed_or_changed_script_never_gets_a_launch(self):
+        from argv_probe import Command
+        from check_worker import file_scripts
+        source = 'printf "test"\n'
+        commands = [Command(['bash', '-c', source], 'test')]
+        for applied, content in [(False, source), (True, source.rstrip()), (True, source)]:
+            seen = []
+
+            def send(batch):
+                call, = batch['tool_calls']
+                data = call['function']
+                seen.append(data['name'])
+                args = json.loads(data['arguments'])
+                if len(seen) == 1:
+                    self.assertEqual(args, dict(path='case-0.sh', content=source, overwrite=False))
+                    value = dict(applied=applied)
+                elif len(seen) == 2:
+                    self.assertEqual(args, dict(path='case-0.sh', offset=0, length=4096))
+                    value = dict(path=args['path'], offset=0, more=False, bytes=len(content), content=content)
+                else:
+                    self.assertEqual(args, dict(cwd='.', argv=['bash', 'case-0.sh']))
+                    value = dict(exit_code=0, stdout='test', stderr='', output_incomplete=False,
+                                 stdout_truncated=False, stderr_truncated=False)
+                result = dict(status='ok', output=json.dumps(value))
+                return [dict(role='tool', tool_call_id=call['id'], content=json.dumps(result))]
+
+            if applied and content == source:
+                file_scripts(commands, send)
+                self.assertEqual(seen, ['write_file', 'read_file', 'run_process'])
+            else:
+                with self.assertRaises(ValueError):
+                    file_scripts(commands, send)
+                self.assertEqual(seen, ['write_file', 'read_file'] if applied else ['write_file'])
+
     def test_multiline_control_and_example_differ_in_one_schema_field(self):
         from argv_probe import SCRIPT_SETS, examples
         from tool_hints import HINTS

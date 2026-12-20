@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import select
 import subprocess
 import sys
 import tempfile
@@ -38,8 +39,12 @@ def worker_container(binary, mode=None, *, task='probe', model=None):
 
 
 def exercise(binary, messages, expected_exit=0, mode=None):
+    return run_wire(binary, serialize(messages), expected_exit, mode)
+
+
+def run_wire(binary, wire, expected_exit, mode):
     with worker_container(binary, mode) as ident:
-        run = subprocess.run(['docker', 'start', '-ai', ident], input=serialize(messages), text=True, timeout=60,
+        run = subprocess.run(['docker', 'start', '-ai', ident], input=wire, text=True, timeout=60,
                              stdout=subprocess.PIPE)
         assert run.returncode == expected_exit, (binary, run.returncode)
         return [json.loads(line) for line in run.stdout.splitlines()]
@@ -147,11 +152,54 @@ def batch(turn, *calls):
         for i, (name, args) in enumerate(calls)])
 
 
+def file_scripts(commands, send):
+    """Only send short argv after observing exact writes and independent reads."""
+    from argv_probe import check_outputs, check_sources, observations
+    files = {f'case-{i}.sh': cmd.argv[2] for i, cmd in enumerate(commands)}
+    writes = send(batch(0, *(('write_file', dict(path=p, content=s, overwrite=False)) for p, s in files.items())))
+    if not all(v.get('applied') is True for v in observations(writes, len(files))):
+        raise ValueError('missing script replacement')
+    reads = send(batch(1, *(('read_file', dict(path=p, offset=0, length=4096)) for p in files)))
+    check_sources(reads, files)
+    results = send(batch(2, *(('run_process', dict(cwd='.', argv=['bash', p])) for p in files)))
+    check_outputs(results, commands)
+
+
+def check_file_scripts(commands):
+    from runner import LIMIT
+    with worker_container('build/mu-worker', '--long') as ident, subprocess.Popen(
+            ['docker', 'start', '-ai', ident], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+        def receive():
+            if not select.select([proc.stdout], [], [], 30)[0]:
+                raise TimeoutError('no worker reply')
+            line = proc.stdout.readline(LIMIT + 1)
+            if not line.endswith(b'\n'):
+                raise ValueError('missing or oversized worker reply')
+            return json.loads(line)['messages']
+
+        def send(message):
+            proc.stdin.write(serialize([message]).encode())
+            proc.stdin.flush()
+            return receive()
+
+        try:
+            receive()
+            file_scripts(commands, send)
+            data, _ = proc.communicate(serialize([dict(role='assistant', content='done')]).encode(), timeout=15)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+        row = json.loads(data)
+        assert proc.returncode == 0 and row['dispatches'] == 4
+        assert row['outcomes'] == ['replaced'] * len(commands) + ['ok'] * (2 * len(commands))
+        assert row['executed'] == row['observations'] == 3 * len(commands)
+
+
 def check_scripts():
-    """Known-good Chat arguments and three invalid tails use the same isolated worker."""
+    """Exercise both multiline representations and reject whole invalid Chat batches."""
     from argv_probe import SCRIPT_SETS, check_outputs, examples
 
-    for group in SCRIPT_SETS:
+    for group in (None, *SCRIPT_SETS):
         commands = [command for _, _, _, (command,), _ in examples(None, group)]
         calls = [('run_process', dict(cwd='.', argv=c.argv)) for c in commands]
         *packets, row = exercise('build/mu-worker', [batch(0, *calls), dict(role='assistant', content='done')],
@@ -159,15 +207,32 @@ def check_scripts():
         assert len(packets) == row['dispatches'] == 2
         assert row['outcomes'] == ['ok'] * len(calls) and row['executed'] == len(calls)
         check_outputs(packets[-1]['messages'], commands)
-        print(group, len(commands), 'exact outputs')
+        if group:
+            check_file_scripts(commands)
+        print(group or 'argv', len(commands), 'exact outputs', 'inline and file' if group else 'direct')
+
+    def rejected(message, reason):
+        wire = json.loads(serialize([message]))
+        if reason == 'length':
+            wire['choices'][0]['finish_reason'] = 'length'
+        _, row = run_wire('build/mu-worker', json.dumps(wire) + '\n', 1, '--long')
+        assert row['dispatches'] == 1 and row['chat_error'] == reason
+        assert row['proposed'] == row['validated'] == row['authorized'] == row['executed'] == row['observations'] == 0
+        assert row['outcomes'] == [] and row['steps'] == 1
+
+    first = ('write_file', dict(path='must-not-run', content='prefix', overwrite=False))
+    other = ('run_process', dict(cwd='.', argv=['printf', 'second']))
     for invalid in (r'{"argv":["bash" "-c","true"],"cwd":"."}', r'{"argv":["\q"]}', '{}{}'):
-        message = batch(0, ('run_process', dict(cwd='.', argv=['printf', 'first'])),
-                        ('run_process', dict(cwd='.', argv=['printf', 'second'])))
+        message = batch(0, first, other)
         message['tool_calls'][1]['function']['arguments'] = invalid
-        _, row = exercise('build/mu-worker', [message], 1, '--long')
-        assert row['dispatches'] == 1 and row['chat_error'] == 'arguments'
-        assert row['proposed'] == row['validated'] == row['executed'] == row['observations'] == 0
-    print('all 3 malformed batches rejected before execution')
+        rejected(message, 'arguments')
+    duplicate = batch(0, first, other)
+    duplicate['tool_calls'][1]['id'] = duplicate['tool_calls'][0]['id']
+    rejected(duplicate, 'duplicate_id')
+    rejected(batch(0, first, other), 'length')
+    for width in (9, 10):
+        rejected(batch(0, first, *[other] * (width - 1)), 'action_limit')
+    print('7 rejected Chat batches, no authorizations or executions')
 
 
 def check_long_arguments(mode):
