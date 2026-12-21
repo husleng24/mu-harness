@@ -23,6 +23,7 @@ ROLE_REV = "c6617b7f99bc329b94f58089a35b8a0482045399"
 METADATA_REV = "559b2acf1484476625b9bd897e8429d80c3e3385"
 RESUME_REV = "bbbda4e2c9463d0407886511ad3366126b358e03"
 INVENTORY_REV = "692fac51356b1700f1fa7a4b11da207f9022df36"
+ACQUISITION_REV = "6679dce25dbf0d34282b1acd4b17fbdc7e1645cc"
 MODELS = SIZES + ("Flash",)
 # Independent readings of the first markers in the pinned tree, in family order.
 MARKERS = {
@@ -239,6 +240,42 @@ def check_inventory(rows, size, block, corpus):
             yield result
 
 
+def acquisition_table(folder):
+    """The intervention changes the tool description before inference, never the score."""
+    for size in SIZES:
+        for family, (layout, training, targets) in FAMILIES.items():
+            stem = f"{size}-{family}"
+            data = folder / "tools" / ("acquisition-"+stem) / (stem+".jsonl")
+            expected = {(seed, condition) for seed in SEEDS for condition in ("original", "grammar")}
+            pairs = index(lines(data.read_bytes()), expected, lambda r: (r["seed"], r["variant"]))
+            for seed in SEEDS:
+                name = f"{stem}-{seed}"
+                old = lines((folder / "extra" / ("source-"+name) / (name+".jsonl")).read_bytes())[0]
+                original = old["steps"][0]["prompt"]
+                for condition in ("original", "grammar"):
+                    r = pairs[seed, condition]
+                    first = r["steps"][0]
+                    require(r["model"] == f"Qwen3-{size}-Q4_K_M" and r["revision"] == ACQUISITION_REV and
+                            r["tree"] == BASE and r["family"] == family and r["subjects"] == list(training) and
+                            r["source"] == old["source"] and first["initial"] == old["steps"][0]["initial"] and
+                            (first["prompt"] == original) == (condition == "original"), "different source baseline")
+                    require(r["seen"].keys() == r["accepted"].keys() <= set(training), "unsupported admission")
+                    ready = len(r["accepted"]) == 2
+                    require(r["ready"] == ready and r["next_candidate"] == (layout.format(targets[0]) if ready else None)
+                            and not r["candidate"], "missing or unexpected next candidate")
+                    for key, receipt in r["seen"].items():
+                        require(any(c["name"] == "read_file" and c["arguments"]["path"] == path(family, key) and
+                                    c["arguments"]["offset"] == 0 and o["status"] == "ok" and o["receipt"] == receipt
+                                    for s in r["steps"] for c, o in zip(s["calls"], s["results"])), "unseen example")
+                    invalid = sum("/" in c["arguments"]["pattern"].removeprefix("**/") for c in first["calls"]
+                                  if c["name"] == "find_paths" and isinstance(c["arguments"].get("pattern"), str))
+                    passed = ready and not r["exit"] and not r["error"] and r["answer"] == ",".join(MARKERS[family][:2])
+                    require(r["passed"] == passed, "different acquisition score")
+                    yield dict(model=size, family=family, seed=seed, condition=condition, invalid_patterns=invalid,
+                               tool_errors=sum(o["status"] == "error" for s in r["steps"] for o in s["results"]),
+                               accepted=len(r["accepted"]), ready=ready, passed=passed)
+
+
 def collect(folder, life_rev, corpus):
     _, main = read_records(folder / "records.zip")
     for (size, _, _, _), r in main.items():
@@ -417,6 +454,7 @@ if __name__ == "__main__":
     all_rows = list(collect(root, revision, inventory.sources(tree)))
     write_csv(root / "scores.csv", all_rows)
     write_csv(root / "contrasts.csv", list(contrasts(all_rows)))
+    write_csv(root / "acquisition.csv", list(acquisition_table(root)))
     for panel in ("keep", "decision", "acquire", "repo", "retained", "removed", "format", *REMINDERS, "delayed",
                   "history", "override", "inventory", "receipt", *MODES):
         for size in MODELS:

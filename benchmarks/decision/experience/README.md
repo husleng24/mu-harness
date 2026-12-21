@@ -159,10 +159,11 @@ cmake --build "$GITHUB_WORKSPACE/probe" --target receipt_peer --parallel 3
 python3 -B -m experience.receipts "$GITHUB_WORKSPACE/probe" "$STUDY/flash" "$STUDY/roles" --extra "$STUDY/extra"
 python3 -B -m experience.audit "$STUDY/records.zip" --bin "$GITHUB_WORKSPACE/probe"
 tmp=$(mktemp -d)
-cp -r "$STUDY/records.zip" "$STUDY/extra" "$STUDY/flash" "$STUDY/roles" "$STUDY/metadata" "$tmp/"
+cp -r "$STUDY/records.zip" "$STUDY/extra" "$STUDY/flash" "$STUDY/roles" "$STUDY/metadata" "$STUDY/tools" "$tmp/"
 python3 -B -m experience.review "$tmp" "$(cat "$STUDY/revision.txt")" "$CORPUS"
 cmp "$tmp/scores.csv" "$STUDY/scores.csv"
 cmp "$tmp/contrasts.csv" "$STUDY/contrasts.csv"
+cmp "$tmp/acquisition.csv" "$STUDY/acquisition.csv"
 ```
 
 `scores.csv` 的 panel 字段区分 keep、decision、acquire、repo、history、override、retained、removed、format 和 delayed。acquire 是历史采集，history 和 override 是第 13–18 组的沿用与改口，reused 表示重复计分，other 表示读到另一集合。retained、removed、format 和 delayed 未触发时沿用同一条主试验结果，不能当成新增推理。source 表示实际读到当前来源（源码题需覆盖标记），proof 表示所需取证完整，answered 为终答匹配，passed 为全部要求均满足。literal 和 repeated 是上面的补充诊断。空白字段表示不适用。
@@ -174,3 +175,5 @@ cmp "$tmp/contrasts.csv" "$STUDY/contrasts.csv"
 `experience.receipts` 只重放 text 的已记录回答，使用同一 CLI 和配置，装配时选择 `mu_codex_model_with_last_batch`。请求从 C 输出后只核对，禁止修改。逐轮比较完整 CLI 帧、动作、回执及最终判分，另对 Flash 的续答核对曾发给 API 的请求体摘要。Qwen 重放只检查进入模板前的 CLI 帧。此步骤无模型和密钥。
 
 `[source-study] [inventory-models]` 启动项目清单实验。inventory 代表原始轨迹，receipt 代表在换代时重复最新回执。项目规则条件为 project，原文召回为 recall。汇总从固定树重算初始文件、实际读到的字节前缀和预期文件集合的摘要，逐步核对修改前的读取及最终回读。triggered 表示原轨迹进入了换代，reused 表示未进入时沿用原结果。reported 仅检查两个字串，before 表示写入前已获得两份证据。
+
+`acquisition.csv` 单列 12 组工具说明配对。invalid_patterns 只统计首轮包含不允许斜线的模式，tool_errors 统计所有实际回传的错误，ready 表示两条示例已经形成候选，passed 为原采集任务严格交付。
