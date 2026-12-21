@@ -1,7 +1,7 @@
 name: Experience transfer (hosted CPU, no keys)
 on:
   push:
-    branches: [feat/experience-memory]
+    branches: [feat/experience-transfer]
 permissions:
   contents: read
 
@@ -63,5 +63,45 @@ jobs:
         with:
           name: controls
           path: ${{ runner.temp }}/controls.jsonl
+          retention-days: 14
+          if-no-files-found: warn
+
+  readers:
+    if: github.repository == 'husleng24/mu-harness' && contains(github.event.head_commit.message, '[experience-models]')
+    needs: controls
+    runs-on: ubuntu-24.04
+    timeout-minutes: 345
+    name: ${{ matrix.size }} / case ${{ matrix.index }}
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        index: [3, 1, 2, 9, 6, 4, 7, 10, 8, 5, 11, 12]
+        size: [14B, 4B]
+    env:
+      SIZE: ${{ matrix.size }}
+      CASE_INDEX: ${{ matrix.index }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the CLI and disposable transport
+        run: |
+          bash benchmarks/decision/experience/build.sh
+          mkdir results
+          git rev-parse HEAD > results/revision.txt
+          sha256sum probe/experience_peer probe/harness/mu >> results/revision.txt
+      - name: Provision and verify CPU weights
+        run: bash benchmarks/decision/experience/provision.sh "$SIZE"
+      - name: Compare paired evidence, actions and delivery on unseen targets
+        working-directory: benchmarks/decision
+        run: |
+          "$RUNNER_TEMP/reader/bin/python" -B -m experience.execute "$GITHUB_WORKSPACE/probe" \
+            "$RUNNER_TEMP/reader.gguf" "$SIZE" "$CASE_INDEX" "$GITHUB_WORKSPACE/results"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: transfer-${{ matrix.size }}-${{ matrix.index }}-${{ github.run_attempt }}
+          path: results/
           retention-days: 14
           if-no-files-found: warn
