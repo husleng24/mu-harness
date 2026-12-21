@@ -40,7 +40,7 @@ def instruction(family, subjects):
             f"to inspect the start of the file (offset 0, length 512 suffices). Return only {answer}.{order}")
 
 
-def episode(bin_dir, work, store, family, subjects, arm, admitted, seed, reader, replay, partial):
+def episode(bin_dir, work, store, family, subjects, arm, admitted, seed, reader, replay, partial, intervention=None):
     task = instruction(family, subjects)
     targets = {path(family, k): k for k in subjects}
     text = {p: (work / p).read_text() for p in targets}
@@ -83,7 +83,7 @@ def episode(bin_dir, work, store, family, subjects, arm, admitted, seed, reader,
         # Deliberately guess an exact answer without complete evidence in negative controls.
         plan = (reads[:-1] if partial and arm in ("store", "experience") else reads) + [expected]
     start = snapshot(work)
-    steps, result = drive(cmd, project, seed, reader, plan, replay)
+    steps, result = drive(cmd, project, seed, reader, plan, replay, intervention)
     require(snapshot(work) == start, "source modified")
     if mode == "experience":
         status = "candidate" if candidate else "insufficient"

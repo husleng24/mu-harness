@@ -244,6 +244,7 @@ jobs:
           for family in headers tests; do
             python3 -B -m experience.repository "$GITHUB_WORKSPACE/probe" "$GITHUB_WORKSPACE/corpus" \
               "$family" 31 "$RUNNER_TEMP/$family.jsonl"
+            python3 -B -m experience.acquisition "$GITHUB_WORKSPACE/probe" "$GITHUB_WORKSPACE/corpus" "$family"
           done
           wc -l "$RUNNER_TEMP/"{headers,tests}.jsonl
       - name: Check inventory tasks, independent acceptance and incomplete edits
@@ -295,6 +296,57 @@ jobs:
         with:
           name: inventory-${{ matrix.size }}-${{ matrix.block }}
           path: ${{ runner.temp }}/${{ matrix.size }}-${{ matrix.block }}.jsonl
+          retention-days: 30
+          if-no-files-found: warn
+
+  acquisition:
+    if: github.repository == 'husleng24/mu-harness' && contains(github.event.head_commit.message, '[acquisition-models]')
+    needs: source-controls
+    runs-on: ubuntu-24.04
+    timeout-minutes: 210
+    permissions:
+      contents: read
+      actions: read
+    name: Acquisition / ${{ matrix.size }} / ${{ matrix.family }}
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [headers, tests]
+        size: [14B, 4B]
+    env:
+      SIZE: ${{ matrix.size }}
+      FAMILY: ${{ matrix.family }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 2d948c183605b31adee3a1b7b8d7ebaa3362ee9e
+          path: corpus
+          sparse-checkout: |
+            include
+            tests
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: '50735450690'
+          pattern: source-${{ matrix.size }}-${{ matrix.family }}-*
+          path: previous
+      - run: bash benchmarks/decision/experience/build.sh
+      - run: bash benchmarks/decision/experience/provision.sh "$SIZE"
+      - name: Repeat source acquisition with identical tools and a different find_paths description
+        working-directory: benchmarks/decision
+        run: |
+          "$RUNNER_TEMP/reader/bin/python" -B -m experience.acquisition "$GITHUB_WORKSPACE/probe" \
+            "$GITHUB_WORKSPACE/corpus" "$FAMILY" --prior "$GITHUB_WORKSPACE/previous" \
+            --hosted "$RUNNER_TEMP/reader.gguf" "$RUNNER_TEMP/$SIZE-$FAMILY.jsonl"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: acquisition-${{ matrix.size }}-${{ matrix.family }}
+          path: ${{ runner.temp }}/${{ matrix.size }}-${{ matrix.family }}.jsonl
           retention-days: 30
           if-no-files-found: warn
 
