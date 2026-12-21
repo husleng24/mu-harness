@@ -246,6 +246,57 @@ jobs:
               "$family" 31 "$RUNNER_TEMP/$family.jsonl"
           done
           wc -l "$RUNNER_TEMP/"{headers,tests}.jsonl
+      - name: Check inventory tasks, independent acceptance and incomplete edits
+        run: |
+          cmake --build probe --target receipt_peer --parallel 3
+          cd benchmarks/decision
+          for block in 1 2 3 4; do
+            python3 -B -m experience.inventory "$GITHUB_WORKSPACE/probe" "$GITHUB_WORKSPACE/corpus" "$block"
+          done
+
+  inventory:
+    if: github.repository == 'husleng24/mu-harness' && contains(github.event.head_commit.message, '[inventory-models]')
+    needs: source-controls
+    runs-on: ubuntu-24.04
+    timeout-minutes: 310
+    name: Inventory / ${{ matrix.size }} / block ${{ matrix.block }}
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        block: [1, 2, 3, 4]
+        size: [14B, 4B]
+    env:
+      SIZE: ${{ matrix.size }}
+      BLOCK: ${{ matrix.block }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 2d948c183605b31adee3a1b7b8d7ebaa3362ee9e
+          path: corpus
+          sparse-checkout: |
+            include
+            tests
+      - run: |
+          bash benchmarks/decision/experience/build.sh
+          cmake --build probe --target receipt_peer --parallel 3
+      - run: bash benchmarks/decision/experience/provision.sh "$SIZE"
+      - name: Compare the default, an explicit text rule and inferred paths with readback
+        working-directory: benchmarks/decision
+        run: |
+          "$RUNNER_TEMP/reader/bin/python" -B -m experience.inventory "$GITHUB_WORKSPACE/probe" \
+            "$GITHUB_WORKSPACE/corpus" "$BLOCK" --hosted "$RUNNER_TEMP/reader.gguf" "$RUNNER_TEMP/$SIZE-$BLOCK.jsonl"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: inventory-${{ matrix.size }}-${{ matrix.block }}
+          path: ${{ runner.temp }}/${{ matrix.size }}-${{ matrix.block }}.jsonl
+          retention-days: 30
+          if-no-files-found: warn
 
   sources:
     if: github.repository == 'husleng24/mu-harness' && contains(github.event.head_commit.message, '[source-models]')
