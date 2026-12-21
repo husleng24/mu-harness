@@ -187,8 +187,10 @@ def check_inventory(rows, size, block, corpus):
         triggered = len(original["steps"]) > BOUNDARY
         require(triggered == (post is not None), "missing or extra receipt trial")
         if post:
+            # Scripted controls never invoke a model template.
+            fields = ("frame",) if size == "script" else ("frame", "prompt")
             require(original["steps"][:BOUNDARY] == post["steps"][:BOUNDARY] and
-                    original["steps"][BOUNDARY]["prompt"] != post["steps"][BOUNDARY]["prompt"],
+                    all(original["steps"][BOUNDARY][f] != post["steps"][BOUNDARY][f] for f in fields),
                     "different prefix or unchanged prompt")
         for panel, r in (("inventory", original), ("receipt", post or original)):
             require(r["initial"] == digest(dict(sorted(start.items()))) and
