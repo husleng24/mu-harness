@@ -8,6 +8,7 @@ SEEDS = (31, 73, 127)
 LIMIT = 256
 TARGET = "target.ini"
 ARMS = ("cold", "direct", "experience", "stale", "examples", "recall")
+DEFAULT_ARMS = ("cold", "experience", "stale")
 # Each group uses a distinct layout. The first eight have an optional index,
 # the last four identify the mandatory current path in the new instruction.
 DESIGNS = (

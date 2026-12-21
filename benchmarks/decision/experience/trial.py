@@ -107,10 +107,11 @@ def train(bin_dir, work, store, layout):
             path.rmdir()
 
 
-def present(body, task, arm):
+def present(body, task, arm, use_default):
     """Only the direct and two-example controls alter the reader's USER envelope."""
     items = body["input"]
     require(items[1].get("role") == "user", "unexpected CLI history layout")
+    require(("In mu_decision," in items[0]["content"]) == use_default, "wrong CLI instructions")
     user = json.loads(items[1]["content"])
     require(user["task"] == task.task and user["workspace_rules"] is None, "task changed")
     if arm in ("experience", "stale"):
@@ -205,21 +206,14 @@ def bind(previous, body):
         previous["results"].append(row)
 
 
-class NewRequest(Exception):
-    """The policy changed the next request. Stop before reusing its old response."""
-
-
-def drive(cmd, project, seed, reader, plan, replay, prefix=None):
+def drive(cmd, project, seed, reader, plan, replay):
     """Use one transport for scripted responses, live generation and offline replay."""
-    sources = sum(x is not None for x in (reader, plan, replay))
-    require(sources == 1 or (sources == 0 and prefix is not None), "one response source required")
+    require(sum(x is not None for x in (reader, plan, replay)) == 1, "one response source required")
     steps = []
-    reused = 0
     if reader:
         reader[0].reset()
 
     def respond(body, turn):
-        nonlocal reused
         if turn:
             bind(steps[-1], body)
         shown = project(body)
@@ -227,21 +221,14 @@ def drive(cmd, project, seed, reader, plan, replay, prefix=None):
         if not turn:
             row["initial"] = json.loads(shown["input"][1]["content"])
             row["tools"] = digest(shown["tools"])
-        saved = replay
-        if prefix is not None and reused == turn and turn < len(prefix["steps"]):
-            if prefix["steps"][turn]["frame"] == row["frame"]:
-                saved = prefix
-                reused += 1
-        if saved is not None:
-            original = saved["steps"][turn]
+        if reader:
+            response, error = infer(reader, shown, seed + turn)
+        elif replay is not None:
+            original = replay["steps"][turn]
             response = {k: original[k] for k in ("text", "prompt", "input", "output") if k in original}
             error = original["error"]
-        elif reader:
-            response, error = infer(reader, shown, seed + turn)
-        elif plan is not None:
-            response, error = dict(text=plan[turn]), None
         else:
-            raise NewRequest(turn)
+            response, error = dict(text=plan[turn]), None
         try:
             calls = tool_calls(response.get("text", "")) if not error else []
         except ValueError:
@@ -252,12 +239,10 @@ def drive(cmd, project, seed, reader, plan, replay, prefix=None):
 
     result = interact(cmd, respond, False)
     require(steps, "failed before inference: " + result["diagnostic"][-400:])
-    result["reused"] = reused
     return steps, result
 
 
-def run(bin_dir, work, stores, task, arm, seed, *, reader=None, plan=None, replay=None,
-        use_default=False, prefix=None):
+def run(bin_dir, work, stores, task, arm, seed, *, reader=None, plan=None, replay=None, use_default=False):
     use = "experience" if arm in ("experience", "stale", "missing", "revoked", "conflict") else (
         "recall" if arm == "recall" else "cold")
     store = stores[arm == "stale"]
@@ -268,17 +253,14 @@ def run(bin_dir, work, stores, task, arm, seed, *, reader=None, plan=None, repla
         cmd.append("default")
     put(work, task.files)
     require(snapshot(work) == hashes(task.files), "initial state")
-    steps, result = drive(cmd, lambda body: present(body, task, arm), seed, reader, plan, replay, prefix)
+    steps, result = drive(cmd, lambda body: present(body, task, arm, use_default), seed, reader, plan, replay)
     if use == "experience":
         notice = dict(missing="insufficient", revoked="insufficient", conflict="conflict").get(arm, "candidate")
         require("experience=" + notice + "\n" in result["diagnostic"], "unexpected learner status")
     end = snapshot(work)
     score = grade(task, steps, result, end)
-    row = dict(case=task.key, seed=seed, arm=arm, steps=steps, final=end, exit=result["exit"],
-               answer=result["answer"], error=result["error"], **score)
-    if prefix is not None:
-        row["reused"] = result["reused"]
-    return row
+    return dict(case=task.key, seed=seed, arm=arm, steps=steps, final=end, exit=result["exit"],
+                answer=result["answer"], error=result["error"], **score)
 
 
 def with_examples(bin_dir, task, callback):

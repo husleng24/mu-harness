@@ -66,6 +66,42 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+  defaults:
+    if: github.repository == 'husleng24/mu-harness' && contains(github.event.head_commit.message, '[experience-default]')
+    needs: controls
+    runs-on: ubuntu-24.04
+    timeout-minutes: 310
+    name: Default DM / ${{ matrix.size }} / block ${{ matrix.block }}
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        block: [1, 2, 3]
+        size: [14B, 4B]
+    env:
+      SIZE: ${{ matrix.size }}
+      BLOCK: ${{ matrix.block }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash benchmarks/decision/experience/build.sh
+      - run: bash benchmarks/decision/experience/provision.sh "$SIZE"
+      - name: Run fresh with the default CLI policy and replay every action
+        working-directory: benchmarks/decision
+        run: |
+          mkdir "$GITHUB_WORKSPACE/results"
+          "$RUNNER_TEMP/reader/bin/python" -B -m experience.execute "$GITHUB_WORKSPACE/probe" \
+            "$RUNNER_TEMP/reader.gguf" "$SIZE" "$BLOCK" "$((BLOCK+3))" "$((BLOCK+6))" "$((BLOCK+9))" \
+            "$GITHUB_WORKSPACE/results" --default
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: default-${{ matrix.size }}-${{ matrix.block }}
+          path: results/
+          retention-days: 14
+          if-no-files-found: warn
+
   source-controls:
     if: github.repository == 'husleng24/mu-harness' && contains(github.event.head_commit.message, '[source-study]')
     runs-on: ubuntu-24.04
