@@ -52,7 +52,7 @@ def acquire(args, corpus, seed, reader, explain_syntax, replay=None):
         ready = len(admitted) == 2
         require(probe["candidate"] == (layout.format(subject) if ready else None), "unexpected candidate")
         return dict(variant="grammar" if explain_syntax else "original", seed=seed, family=family, tree=BASE,
-                    accepted=admitted, ready=ready, candidate=probe["candidate"], **row)
+                    accepted=admitted, ready=ready, next_candidate=probe["candidate"], **row)
 
 
 def compare(args, reader, output):
