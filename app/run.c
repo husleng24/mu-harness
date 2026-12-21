@@ -334,7 +334,9 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         if (mu_mcp_record(approval.scope.mcp, &receipt) || mu_jobs_record(mu_task_jobs(task), &receipt))
             report_incomplete = 1;
 #ifdef MU_WITH_STORE
-        if (store && mu_store_checkpoint(store)) report_incomplete = 1;
+        /* A knowledge lease holds a directory lock, not an active run.
+         * Only the journal that funded this task owns its MCP receipt. */
+        if (cli.directory && mu_store_checkpoint(store)) report_incomplete = 1;
 #endif
         if (report_incomplete) (void)say(stderr, "Check MCP cleanup and task receipt.\n");
         if (*cancel) result = 130;

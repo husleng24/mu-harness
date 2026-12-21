@@ -24,7 +24,7 @@ mu run --model "${MODEL:?}" --workspace "$WORKSPACE" --allow-read --allow-search
 
 只有候选和固定来源说明会进入本次请求的 `knowledge` 数组，始终为 `verified:false`。不自动打开文件。样例不足或过期导致证据不够时报告 `experience=insufficient`，矛盾或无法归纳时报告 `experience=conflict`，这两种情况沿用原始任务。匹配时报告 `experience=candidate`。无权限、存储错误、非法目标或输出超限均在首次推理前停止。工作区布局改变时更新版本或撤销样例，程序无法自动知道未声明的变更。
 
-经验任务不保存历史，不与 `--store`、`--handoff` 或 `--recall` 同用。可另行指定写入或执行权限，仍须逐次审批。只读 `--recall` 的原文限制不变。
+经验任务不保存历史，不与 `--store`、`--handoff` 或 `--recall` 同用。可另行指定写入或执行权限，仍须逐次审批。MCP 服务启动与工具调用分别审批，本次任务的回执不写回旧日志。只读 `--recall` 的原文限制不变。
 
 ## 任务内记忆策略
 

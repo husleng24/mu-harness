@@ -175,10 +175,16 @@ static void experience_run(char *workspace, char *dir, const volatile sig_atomic
     char *forget[] = {"forget", dir, workspace, "history", "3", "--confirm"};
     char *args[] = {"--provider", "deepseek", "--model", "fixture-model", "--workspace", workspace, "--allow-read",
         "--requests", "2", "--experience", dir, "current", "v1", "--", "measure"};
+    char *incompatible[] = {"--model", "fixture-model", "--workspace", workspace, "--allow-read",
+        "--requests", "2", "--experience", dir, "current", "v1", "--store", dir, "--", "measure"};
+    char *two_sources[] = {"--model", "fixture-model", "--workspace", workspace, "--allow-read",
+        "--requests", "2", "--experience", dir, "current", "v1", "--recall", dir, "facts", "v1", "--", "measure"};
     const int argc = (int)(sizeof(args)/sizeof(args[0]));
     char path[256];
     int fd, i;
     decision_groups = 2; allowance = 2;
+    CHECK(mu_run_command((int)(sizeof(incompatible)/sizeof(*incompatible)), incompatible, cancel) == 2);
+    CHECK(mu_run_command((int)(sizeof(two_sources)/sizeof(*two_sources)), two_sources, cancel) == 2);
     CHECK(!mu_memory_command(3, enable, cancel));
     CHECK(!mu_memory_command(10, a, cancel) && !mu_memory_command(10, b, cancel));
     CHECK(!mu_memory_command(9, other, cancel));
