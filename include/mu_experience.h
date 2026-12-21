@@ -30,8 +30,9 @@ typedef struct {
  * strings only for this call. Subject tokens contain ASCII letters, digits,
  * underscores or hyphens, up to 128 bytes (the knowledge key limit).
  * A path of at most 1023 bytes must contain the subject exactly once as a
- * whole token separated by dots or slashes. Other path tokens use the same
- * alphabet. Repeated examples of one subject cannot establish a rule.
+ * whole identifier bounded by dots, slashes, underscores or path ends. Other
+ * path tokens use the same alphabet. Repeated examples of one subject cannot
+ * establish a rule.
  * @return Updated evidence status. Unsupported grammar or disagreement makes
  * CONFLICT permanent for this instance. INVALID (null or empty input) and
  * FULL do not modify it. Stop on either error, never learn from a partial set.

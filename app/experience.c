@@ -8,18 +8,21 @@ static int identifier(const char *s)
     return s && *s && strlen(s) <= 128 && !s[strspn(s, alphabet)];
 }
 
-/* A filename stem counts, a substring does not. Choosing even the first of
- * two occurrences would silently assume which part stays fixed. */
+/* In test_run_memory.c the subject may be run_memory. Match the entire
+ * supplied identifier before testing its boundaries. Multiple matches
+ * would silently assume which part stays fixed, so abstain instead. */
 static const char *slot(const char *path, const char *key, size_t length)
 {
     const char *p = path, *found = NULL;
     if (!identifier(key)) return NULL;
     while (*p) {
-        size_t n = strspn(p, alphabet);
+        size_t i, n = strspn(p, alphabet);
         if (!n) return NULL;
-        if (n == length && !memcmp(p, key, n)) {
+        for (i = 0; i + length <= n; ++i) {
+            if ((i && p[i-1] != '_') || (i + length < n && p[i + length] != '_') ||
+                memcmp(p + i, key, length)) continue;
             if (found) return NULL;
-            found = p;
+            found = p + i;
         }
         p += n;
         if (!*p) break;

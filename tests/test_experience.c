@@ -29,6 +29,21 @@ static void learn(void)
     CHECK(!strcmp(path, "alt/blue-sky_2.cfg"));
 }
 
+static void repository_names(void)
+{
+    mu_experience_t headers = {0}, tests = {0}, ambiguous = {0};
+    char path[96];
+    CHECK(mu_experience_add(&headers, "workspace_id", "include/mu_workspace_id.h") == MU_EXPERIENCE_INSUFFICIENT);
+    CHECK(mu_experience_add(&headers, "memory", "include/mu_memory.h") == MU_EXPERIENCE_MATCH);
+    CHECK(mu_experience_predict(&headers, "session", path, sizeof(path)) == MU_EXPERIENCE_MATCH);
+    CHECK(!strcmp(path, "include/mu_session.h"));
+    CHECK(mu_experience_add(&tests, "run", "tests/test_run.c") == MU_EXPERIENCE_INSUFFICIENT);
+    CHECK(mu_experience_add(&tests, "approval", "tests/test_approval.c") == MU_EXPERIENCE_MATCH);
+    CHECK(mu_experience_predict(&tests, "run_memory", path, sizeof(path)) == MU_EXPERIENCE_MATCH);
+    CHECK(!strcmp(path, "tests/test_run_memory.c"));
+    CHECK(mu_experience_add(&ambiguous, "test", "tests/test_test.c") == MU_EXPERIENCE_CONFLICT);
+}
+
 static void reject(void)
 {
     const char *cases[] = {"x/x.ini", "a/xx", "x-old.ini", "../x", "a/./x", "/x", "x//file", "x/", "x a"};
@@ -62,6 +77,7 @@ static void reject(void)
 int main(void)
 {
     learn();
+    repository_names();
     reject();
     return 0;
 }
