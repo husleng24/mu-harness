@@ -8,9 +8,9 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from agent import reply
 from paired import compact
-from experience.audit import independent_score
+from experience.audit import independent_score, lines
 from experience.cases import case, read
-from experience.flash import MAX_REQUESTS, MODEL, Meter, fixture, packet, verify
+from experience.flash import LIMIT, MAX_REQUESTS, MODEL, Meter, billable_usage, fixture, packet, verify
 from experience.trial import digest, latest, require, run, with_examples
 
 BOUNDARY = 3
@@ -64,10 +64,9 @@ def continuation(directory, work, stores, task, parent, condition, meter):
             return body, dict(native_event=event, error=None)
         items = exchange(body)
         if turn == BOUNDARY:
-            same = digest(body) == history[turn]["frame"]
-            require(same == (digest(packet(body, task).decode()) == history[turn]["prompt"]),
-                    "native and CLI input comparison disagree")
-            evidence.update(frame=digest(body), identical=same, batch=digest(items))
+            require(digest(body) == history[turn]["frame"] and
+                    digest(packet(body, task).decode()) == history[turn]["prompt"], "unmatched original projection")
+            evidence.update(frame=digest(body), batch=digest(items))
         extra = [dict(role="user", content=compact(items))] if condition == "text" else items
         return dict(body, input=body["input"] + extra), None
 
@@ -87,6 +86,40 @@ def continuation(directory, work, stores, task, parent, condition, meter):
     return dict(condition=condition, parent=digest(parent), origin=evidence, **row)
 
 
+def verify_continuations(original, out, model):
+    """Bind the two new outcomes to the untouched parent and the remaining paid allowance."""
+    parents = {digest(r): r for r in original if len(r["steps"]) > BOUNDARY}
+    expected = {(k, mode) for k in parents for mode in CONDITIONS}
+    events = lines((out / "usage.jsonl").read_bytes())
+    rows = lines((out / "trials.jsonl").read_bytes())
+    pairs = {}
+    cost = 0
+    for r in rows:
+        key, mode = r["parent"], r["condition"]
+        expected.remove((key, mode))
+        parent = parents[key]
+        require(r["model"] == model and r["case"] == parent["case"] and r["arm"] == parent["arm"] and
+                BOUNDARY < len(r["steps"]) <= 8, "incorrect trial attribution")
+        require(r["origin"]["frame"] == parent["steps"][BOUNDARY]["frame"] and
+                pairs.setdefault(key, r["origin"]) == r["origin"], "inconsistent fork")
+        independent_score(case(int(r["case"][:2]), r["case"][-1]), r)
+        for turn, step in enumerate(r["steps"]):
+            if turn < BOUNDARY:
+                before = parent["steps"][turn]
+                require(all(step[k] == before[k] for k in ("results", "calls")) and "prompt" not in step,
+                        "inconsistent prefix")
+                continue
+            attempt, event = events[2*cost:2*cost+2]
+            cost += 1
+            require(attempt == {"attempt": cost} and event["request"] == cost and event["status"] == 200 and
+                    (event["case"], event["arm"], event["turn"]) == (r["case"], r["arm"]+"/"+mode, turn) and
+                    event["cap"] == LIMIT and event["output"] <= LIMIT and billable_usage(event) and
+                    all(event[k] == step[k] for k in ("input", "output", "prompt")), "usage mismatch")
+    require(not expected and len(events) == 2*cost and
+            sum(len(r["steps"]) for r in original) + cost <= MAX_REQUESTS, "incomplete continuation ledger")
+    return rows
+
+
 def experiment(directory, source, out, transport=None):
     original = verify(source, MODEL)
     used = sum(len(r["steps"]) for r in original)
@@ -95,7 +128,6 @@ def experiment(directory, source, out, transport=None):
             used+len(eligible)*len(CONDITIONS)*(8-BOUNDARY) <= MAX_REQUESTS, "unexpected cohort or cost")
     prior = {s["prompt"] for r in original for s in r["steps"]}
     counts = {mode: 0 for mode in CONDITIONS}
-    matched = 0
 
     def send(data):
         require(len(meter.attempts) + used <= MAX_REQUESTS and digest(data.decode()) not in prior,
@@ -124,13 +156,11 @@ def experiment(directory, source, out, transport=None):
                         first["steps"][:BOUNDARY] == second["steps"][:BOUNDARY] and
                         first["steps"][BOUNDARY]["prompt"] != second["steps"][BOUNDARY]["prompt"],
                         "unmatched intervention")
-                return first["origin"]["identical"]
-
-            match = with_examples(directory, task, collect)
-            matched += int(match)
-            print(task.key, parent["arm"], "matched", match, "requests", len(meter.attempts), flush=True)
+            with_examples(directory, task, collect)
+            print(task.key, parent["arm"], "requests", len(meter.attempts), flush=True)
+    verify_continuations(original, out, MODEL if transport else "fixture")
     require(transport or len(meter.attempts) == 260, "unexpected scripted continuation length")
-    print("matching original projections", matched, "/", len(eligible), "delivered", counts)
+    print("matched", len(eligible), "delivered", counts, "cumulative requests", used + len(meter.attempts))
 
 
 if __name__ == "__main__":
