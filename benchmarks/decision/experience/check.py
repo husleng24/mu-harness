@@ -5,7 +5,7 @@ import sys
 
 from .cases import DEFAULT_ARMS, DESIGNS, EXAMPLES, TARGET, VERSION, case, read, tool
 from .lifetime import REMINDERS, branch, prefix
-from .review import continuation_pairs, paired_counts, synthetic
+from .review import continuation_pairs, index, paired_counts, synthetic
 from .trial import manage, require, run, with_examples
 
 
@@ -94,6 +94,15 @@ def controls(bin_dir, task, out):
 
 
 def count_controls():
+    tasks = {"L": 1, "R": 2}
+    require(index(["R", "L"], tasks, str) == {"L": "L", "R": "R"}, "failed to index task keys")
+    for rows in (["L"], ["L", "L"], ["L", "R", "extra"]):
+        try:
+            index(rows, tasks, str)
+        except ValueError:
+            continue
+        raise ValueError("accepted missing, duplicate or unexpected trial")
+
     # Same totals, different pairs. The baseline never succeeds on both
     # sides at the same seed, even though each side succeeds at least once.
     a = {("01A", 31): True, ("01B", 31): True, ("01A", 73): False, ("01B", 73): False}

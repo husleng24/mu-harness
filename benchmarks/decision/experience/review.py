@@ -34,6 +34,8 @@ MARKERS = {
 
 
 def index(rows, expected, key):
+    # Convention trials also associate each expected key with its task.
+    expected = set(expected)
     table = {}
     for row in rows:
         k = key(row)
