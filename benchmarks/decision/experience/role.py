@@ -51,6 +51,16 @@ def present(body, items, condition):
     return dict(body, input=body["input"] + extra)
 
 
+def recorded_calls(actions, turn):
+    # The service's opaque item IDs were discarded at export. Assign local
+    # IDs but retain the standard JSON encoding in the public CLI record.
+    text = "".join("<tool_call>"+compact(c)+"</tool_call>" for c in actions)
+    event = reply(text, turn+1)
+    for item, action in zip(event["response"]["output"], actions, strict=True):
+        item["arguments"] = json.dumps(action["arguments"])
+    return event
+
+
 def continuation(directory, work, stores, task, parent, condition, meter):
     evidence = {}
     history = parent["steps"]
@@ -66,15 +76,7 @@ def continuation(directory, work, stores, task, parent, condition, meter):
                     [(r["status"], digest(r["output"])) for _, r in batch] ==
                     [(r["status"], r["receipt"]) for r in step["results"]], "changed CLI receipt")
         if turn < BOUNDARY:
-            # The service's opaque item IDs were discarded at export. Assign
-            # local IDs and replay only the actual proposals against fresh files.
-            actions = history[turn]["calls"]
-            text = "".join("<tool_call>"+compact(c)+"</tool_call>" for c in actions)
-            event = reply(text, turn+1)
-            for item, action in zip(event["response"]["output"], actions, strict=True):
-                # The CLI preserves the original argument JSON inside its
-                # record, including the spaces in a standard JSON encoding.
-                item["arguments"] = json.dumps(action["arguments"])
+            event = recorded_calls(history[turn]["calls"], turn)
             return body, dict(native_event=event, error=None)
         items = exchange(body)
         if turn == BOUNDARY:

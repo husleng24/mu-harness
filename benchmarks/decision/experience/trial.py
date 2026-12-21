@@ -47,6 +47,10 @@ def latest(body):
     last = body["input"][-1]
     if last.get("role") == "user":
         envelope = json.loads(last["content"])
+        if isinstance(envelope, list):
+            # Score only the authoritative projection, never the repeated text.
+            require(len(body["input"]) == 4 and body["input"][-2]["role"] == "user", "unexpected user array")
+            envelope = json.loads(body["input"][-2]["content"])
         if envelope.get("kind") != "mu_context_projection":
             return []
         records = envelope["records"]
@@ -256,7 +260,7 @@ def drive(cmd, project, seed, reader, plan, replay, intervention=None):
 
 
 def run(bin_dir, work, stores, task, arm, seed, *, reader=None, plan=None, replay=None,
-        use_default=False, intervention=None):
+        use_default=False, intervention=None, repeat_batch=False):
     use = "experience" if arm in ("experience", "stale", "missing", "revoked", "conflict") else (
         "recall" if arm == "recall" else "cold")
     store = stores[arm == "stale"]
@@ -265,6 +269,8 @@ def run(bin_dir, work, stores, task, arm, seed, *, reader=None, plan=None, repla
                   task.kind == "edit")
     if use_default:
         cmd.append("default")
+    if repeat_batch:
+        cmd[0] = bin_dir / "receipt_peer"
     put(work, task.files)
     require(snapshot(work) == hashes(task.files), "initial state")
     steps, result = drive(cmd, lambda body: present(body, task, arm, use_default), seed, reader, plan, replay,

@@ -133,6 +133,8 @@ direct 和 examples 只在本地模型桥接处改变用户封套中的同一个
 ```sh
 (cd "$STUDY" && sha256sum --check SHA256SUMS)
 (cd "$GITHUB_WORKSPACE" && bash benchmarks/decision/experience/build.sh)
+cmake --build "$GITHUB_WORKSPACE/probe" --target receipt_peer --parallel 3
+python3 -B -m experience.receipts "$GITHUB_WORKSPACE/probe" "$STUDY/flash" "$STUDY/roles" --extra "$STUDY/extra"
 python3 -B -m experience.audit "$STUDY/records.zip" --bin "$GITHUB_WORKSPACE/probe"
 tmp=$(mktemp -d)
 cp -r "$STUDY/records.zip" "$STUDY/extra" "$STUDY/flash" "$STUDY/roles" "$STUDY/metadata" "$tmp/"
@@ -146,3 +148,5 @@ cmp "$tmp/contrasts.csv" "$STUDY/contrasts.csv"
 `contrasts.csv` 按模型、题目、侧别和种子对齐。gained 是仅 variant 成功，lost 是仅 baseline 成功。both 为均成功，neither 为均失败。只读或单种子的对照取共同题目。每个布局、种子为一组，width 为组内任务数。variant_all 和 baseline_all 分别要求同组任务全部完成。源码按头文件或测试文件分组。重复种子不会增加独立布局数。
 
 三个模型的原始计分在 decision。续答按进入重建的现场配对，text 和 native 分别用文本和原生格式重现最近一批工具回执，revision 只增加版本号，unchanged 是 Qwen 的无改动重新采样。Flash 的 revision 对照只覆盖原本耗尽步数的 24 条，因此相关差值也限于这 24 条。比较中的 all 表示跨 cold、experience 和 stale 汇总，匹配时仍区分这三个条件。某些布局只有一侧进入这一阶段，因而不报告整组指标。续答包含三轮既有的工具行动，实际计费只看 `flash/usage.jsonl`、`roles/usage.jsonl` 和 `metadata/usage.jsonl` 中的请求及结果。
+
+`experience.receipts` 只重放 text 的已记录回答，使用同一 CLI 和配置，装配时选择 `mu_codex_model_with_last_batch`。请求从 C 输出后只核对，禁止修改。逐轮比较完整 CLI 帧、动作、回执及最终判分，另对 Flash 的续答核对曾发给 API 的请求体摘要。Qwen 重放只检查进入模板前的 CLI 帧。此步骤无模型和密钥。

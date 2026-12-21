@@ -103,8 +103,10 @@ jobs:
           mkdir "$RUNNER_TEMP/check" "$RUNNER_TEMP/control"
           python3 -I -B benchmarks/decision/experience/role.py "$PWD/probe" "$PWD/previous" "$RUNNER_TEMP/check"
           python3 -I -B benchmarks/decision/experience/role.py "$PWD/probe" "$PWD/previous" "$RUNNER_TEMP/control" --roles "$PWD/roles"
+          cmake --build probe --target receipt_peer --parallel 3
           cd benchmarks/decision
           python3 -B -m experience.resume "$GITHUB_WORKSPACE/probe" "$GITHUB_WORKSPACE/defaults"
+          python3 -B -m experience.receipts "$GITHUB_WORKSPACE/probe" "$GITHUB_WORKSPACE/previous" "$GITHUB_WORKSPACE/roles"
 
   resume:
     if: github.repository == 'husleng24/mu-harness' && contains(github.event.head_commit.message, '[resume-models]')
@@ -422,6 +424,13 @@ jobs:
           run-id: '50751888620'
           pattern: resume-*
           path: study/extra
+      - name: Compare the opt-in C adapter with every measured text continuation
+        run: |
+          bash benchmarks/decision/experience/build.sh
+          cmake --build probe --target receipt_peer --parallel 3
+          cd benchmarks/decision
+          python3 -B -m experience.receipts "$GITHUB_WORKSPACE/probe" "$GITHUB_WORKSPACE/study/flash" \
+            "$GITHUB_WORKSPACE/study/roles" --extra "$GITHUB_WORKSPACE/study/extra"
       - name: Validate acquisition, transfer, convention changes and paired continuations
         working-directory: benchmarks/decision
         shell: bash

@@ -41,7 +41,11 @@ mu_provider_t *mu_provider_open(const mu_provider_options_t *options, mu_model_a
     CHECK(p && !strcmp(options->name, "codex") && !strcmp(options->model, "local"));
     p->config = (mu_codex_config_t){options->model, options->instructions, p, exchange, NULL, NULL};
     p->limit = options->requests;
+#ifdef MU_PEER_LAST_BATCH
+    *adapter = mu_codex_model_with_last_batch(&p->config);
+#else
     *adapter = mu_codex_model(&p->config);
+#endif
     *error = NULL;
     return p;
 }
