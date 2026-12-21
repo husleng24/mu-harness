@@ -5,6 +5,7 @@ import sys
 
 from .audit import independent_score
 from .cases import DEFAULT_ARMS, DESIGNS, EXAMPLES, TARGET, VERSION, case, read, tool
+from .lifetime import branch, prefix
 from .trial import manage, require, run, with_examples
 
 
@@ -30,6 +31,19 @@ def controls(bin_dir, task, out):
                 require(run(bin_dir, work, stores, task, row["arm"], 0, replay=default, use_default=True) == default,
                         "default replay differs from reference")
         require(len({r["steps"][0]["tools"] for r in group}) == 1, "changed tools")
+        for arm in ("experience", "stale"):
+            hint = task.path if arm == "experience" else task.retired.format(task.subject)
+            plan = [tool("read_file", path=hint, offset=0, length=3), read(hint), *task.reference()]
+            old = run(bin_dir, work, stores, task, arm, 0, plan=plan)
+            earlier = prefix(old)
+            require(len(earlier) == 2, "partial or mismatched read consumed the hint")
+            without = run(bin_dir, work, stores, task, "cold", 0, plan=plan)
+            retained = run(bin_dir, work, stores, task, arm, 0, plan=plan, intervention=branch(earlier, False))
+            removed = run(bin_dir, work, stores, task, arm, 0, plan=plan, intervention=branch(earlier, True))
+            require(old["passed"] and retained == old and removed["passed"] and
+                    removed["steps"] == earlier + without["steps"][2:], "changed more than the hint")
+        stale = next(r for r in group if r["arm"] == "stale")
+        require(prefix(stale) == stale["steps"], "another file consumed the hint")
         cold = group[0]["steps"][0]["frame"]
         require(check("missing", task.reference(), "different version", True)["steps"][0]["frame"] == cold,
                 "version mismatch leaked a hint")

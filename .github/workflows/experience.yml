@@ -206,6 +206,44 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+  lifetime:
+    if: github.repository == 'husleng24/mu-harness' && contains(github.event.head_commit.message, '[experience-lifetime]')
+    needs: audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 345
+    name: Hint duration / ${{ matrix.size }} / block ${{ matrix.block }}
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        block: [1, 2, 3, 4]
+        size: [14B, 4B]
+    env:
+      SIZE: ${{ matrix.size }}
+      BLOCK: ${{ matrix.block }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: replayed-study
+      - run: bash benchmarks/decision/experience/build.sh
+      - run: bash benchmarks/decision/experience/provision.sh "$SIZE"
+      - name: Regenerate paired continuations from the first complete candidate read
+        working-directory: benchmarks/decision
+        run: |
+          "$RUNNER_TEMP/reader/bin/python" -B -m experience.lifetime "$GITHUB_WORKSPACE/probe" \
+            "$RUNNER_TEMP/reader.gguf" "$GITHUB_WORKSPACE/records.zip" "$SIZE" "$BLOCK" \
+            "$RUNNER_TEMP/$SIZE-$BLOCK.jsonl"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lifetime-${{ matrix.size }}-${{ matrix.block }}
+          path: ${{ runner.temp }}/${{ matrix.size }}-${{ matrix.block }}.jsonl
+          retention-days: 14
+          if-no-files-found: warn
+
   readers:
     if: github.repository == 'husleng24/mu-harness' && contains(github.event.head_commit.message, '[experience-models]')
     needs: controls

@@ -206,7 +206,7 @@ def bind(previous, body):
         previous["results"].append(row)
 
 
-def drive(cmd, project, seed, reader, plan, replay):
+def drive(cmd, project, seed, reader, plan, replay, intervention=None):
     """Use one transport for scripted responses, live generation and offline replay."""
     require(sum(x is not None for x in (reader, plan, replay)) == 1, "one response source required")
     steps = []
@@ -217,16 +217,19 @@ def drive(cmd, project, seed, reader, plan, replay):
         if turn:
             bind(steps[-1], body)
         shown = project(body)
+        previous = None
+        if intervention is not None:
+            shown, previous = intervention(shown, turn)
         row = dict(frame=digest(shown), results=[])
         if not turn:
             row["initial"] = json.loads(shown["input"][1]["content"])
             row["tools"] = digest(shown["tools"])
-        if reader:
-            response, error = infer(reader, shown, seed + turn)
-        elif replay is not None:
-            original = replay["steps"][turn]
+        if previous is not None or replay is not None:
+            original = previous if previous is not None else replay["steps"][turn]
             response = {k: original[k] for k in ("text", "prompt", "input", "output") if k in original}
             error = original["error"]
+        elif reader:
+            response, error = infer(reader, shown, seed + turn)
         else:
             response, error = dict(text=plan[turn]), None
         try:
@@ -242,7 +245,8 @@ def drive(cmd, project, seed, reader, plan, replay):
     return steps, result
 
 
-def run(bin_dir, work, stores, task, arm, seed, *, reader=None, plan=None, replay=None, use_default=False):
+def run(bin_dir, work, stores, task, arm, seed, *, reader=None, plan=None, replay=None,
+        use_default=False, intervention=None):
     use = "experience" if arm in ("experience", "stale", "missing", "revoked", "conflict") else (
         "recall" if arm == "recall" else "cold")
     store = stores[arm == "stale"]
@@ -253,7 +257,8 @@ def run(bin_dir, work, stores, task, arm, seed, *, reader=None, plan=None, repla
         cmd.append("default")
     put(work, task.files)
     require(snapshot(work) == hashes(task.files), "initial state")
-    steps, result = drive(cmd, lambda body: present(body, task, arm, use_default), seed, reader, plan, replay)
+    steps, result = drive(cmd, lambda body: present(body, task, arm, use_default), seed, reader, plan, replay,
+                          intervention)
     if use == "experience":
         notice = dict(missing="insufficient", revoked="insufficient", conflict="conflict").get(arm, "candidate")
         require("experience=" + notice + "\n" in result["diagnostic"], "unexpected learner status")
