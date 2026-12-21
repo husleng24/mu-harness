@@ -11,12 +11,14 @@ from .convention import PAIRS, arms, evaluate, situation
 from .flash import MODEL, verify as verify_flash
 from .lifetime import BLOCKS, prefix, variants
 from .repository import BASE, CONDITIONS, FAMILIES, path
+from .role import verify_continuations
 from .trial import digest, require
 
 DM_REV = "02cca2c2fccafe2af406d1ebf6c8bd01bf20e3ee"
 SOURCE_REV = "6cd1da2fa329d0d40b786cf9a7db17e00015163c"
 CONVENTION_REV = "b94714158cc0b9a95ea6a18ab56030987158be77"
 FLASH_REV = "72ad7a010be87276ff70d6b3d95a88196d36fa43"
+ROLE_REV = "c6617b7f99bc329b94f58089a35b8a0482045399"
 MODELS = SIZES + ("Flash",)
 # Independent readings of the first markers in the pinned tree, in family order.
 MARKERS = {
@@ -148,10 +150,16 @@ def collect(folder, life_rev):
     flash = folder / "flash"
     require((flash / "revision.txt").read_text().splitlines()[0] == FLASH_REV, "wrong Flash build")
     native = {}
-    for r in verify_flash(flash, MODEL):
+    originals = verify_flash(flash, MODEL)
+    for r in originals:
         require(r["revision"] == FLASH_REV, "unexpected Flash trial")
         native[r["case"], r["arm"]] = r["steps"][0]["frame"]
         yield synthetic("decision", "Flash", r)
+    roles = folder / "roles"
+    require((roles / "revision.txt").read_text().splitlines()[0] == ROLE_REV, "wrong continuation build")
+    for r in verify_continuations(originals, roles, MODEL):
+        require(r["revision"] == ROLE_REV, "unexpected continuation")
+        yield synthetic(r["condition"], "Flash", r)
 
     def get(name, revision):
         file = extra / name
@@ -209,16 +217,21 @@ def paired_counts(left, right, width):
     # Single-seed and read-only comparisons have smaller matched sets.
     keys = left.keys() & right.keys()
     require(keys and len(keys) == min(len(left), len(right)), "unmatched comparison")
+    wins = sum(left[k] and not right[k] for k in keys)
+    losses = sum(not left[k] and right[k] for k in keys)
+    both = sum(left[k] and right[k] for k in keys)
+    result = dict(compared=len(keys), gained=wins, lost=losses, both=both, neither=len(keys)-wins-losses-both)
+    if width is None:
+        # A projection-triggered continuation need not reach both sides.
+        require(left.keys() == right.keys(), "unpaired continuation")
+        return result
     groups = {}
     for name, seed in keys:
         layout = name.split("/")[0] if "/" in name else name[:2]
         groups.setdefault((layout, seed), []).append((name, seed))
     require(all(len(g) == width for g in groups.values()), "incomplete comparison group")
-    wins = sum(left[k] and not right[k] for k in keys)
-    losses = sum(not left[k] and right[k] for k in keys)
-    both = sum(left[k] and right[k] for k in keys)
-    return dict(compared=len(keys), gained=wins, lost=losses, both=both, neither=len(keys)-wins-losses-both,
-                groups=len(groups), width=width, variant_all=sum(all(left[k] for k in g) for g in groups.values()),
+    return dict(result, groups=len(groups), width=width,
+                variant_all=sum(all(left[k] for k in g) for g in groups.values()),
                 baseline_all=sum(all(right[k] for k in g) for g in groups.values()))
 
 
@@ -243,8 +256,12 @@ def contrasts(rows):
             pairs += [(f"removed/{a}", f"retained/{a}") for a in ("experience", "stale")]
             pairs += [("format/experience", "retained/experience")]
             pairs += [(f"decision/{a}", f"keep/{a}") for a in DEFAULT_ARMS]
+        else:
+            pairs += [(f"native/{a}", f"text/{a}") for a in DEFAULT_ARMS]
         for variant, baseline in pairs:
             width = 4 if variant.startswith(("repo/", "history/")) else 2
+            if variant.startswith("native/"):
+                width = None
             yield dict(model=size, variant=variant, baseline=baseline,
                        **paired_counts(arms[variant], arms[baseline], width))
 
@@ -265,7 +282,7 @@ if __name__ == "__main__":
     write_csv(root / "scores.csv", all_rows)
     write_csv(root / "contrasts.csv", list(contrasts(all_rows)))
     for panel in ("keep", "decision", "acquire", "repo", "retained", "removed", "format", "delayed",
-                  "history", "override"):
+                  "history", "override", "text", "native"):
         for size in MODELS:
             group = [r for r in all_rows if r["panel"] == panel and r["model"] == size]
             for arm in sorted({r["arm"] for r in group}):

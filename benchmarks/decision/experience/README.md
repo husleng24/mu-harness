@@ -125,7 +125,7 @@ direct 和 examples 只在本地模型桥接处改变用户封套中的同一个
 (cd "$GITHUB_WORKSPACE" && bash benchmarks/decision/experience/build.sh)
 python3 -B -m experience.audit "$STUDY/records.zip" --bin "$GITHUB_WORKSPACE/probe"
 tmp=$(mktemp -d)
-cp -r "$STUDY/records.zip" "$STUDY/extra" "$STUDY/flash" "$tmp/"
+cp -r "$STUDY/records.zip" "$STUDY/extra" "$STUDY/flash" "$STUDY/roles" "$tmp/"
 python3 -B -m experience.review "$tmp" "$(cat "$STUDY/revision.txt")"
 cmp "$tmp/scores.csv" "$STUDY/scores.csv"
 cmp "$tmp/contrasts.csv" "$STUDY/contrasts.csv"
@@ -134,3 +134,5 @@ cmp "$tmp/contrasts.csv" "$STUDY/contrasts.csv"
 `scores.csv` 的 panel 字段区分 keep、decision、acquire、repo、history、override、retained、removed、format 和 delayed。acquire 是历史采集，history 和 override 是第 13–18 组的沿用与改口，reused 表示重复计分，other 表示读到另一集合。retained、removed、format 和 delayed 未触发时沿用同一条主试验结果，不能当成新增推理。source 表示实际读到当前来源（源码题需覆盖标记），proof 表示所需取证完整，answered 为终答匹配，passed 为全部要求均满足。literal 和 repeated 是上面的补充诊断。空白字段表示不适用。
 
 `contrasts.csv` 按模型、题目、侧别和种子对齐。gained 是仅 variant 成功，lost 是仅 baseline 成功。both 为均成功，neither 为均失败。只读或单种子的对照取共同题目。每个布局、种子为一组，width 为组内任务数。variant_all 和 baseline_all 分别要求同组任务全部完成。源码按头文件或测试文件分组。重复种子不会增加独立布局数。
+
+Flash 的原始计分在 decision，条件续答在 text、native。后两者逐一按进入重建的现场配对，有些布局仅一侧进入，所以不报告整组指标。续答包含三轮既有的工具行动，实际计费只看 `flash/usage.jsonl` 与 `roles/usage.jsonl` 中的请求及结果。
