@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import sys
 
+from .audit import independent_score
 from .cases import DESIGNS, EXAMPLES, TARGET, VERSION, case, read, tool
 from .trial import manage, require, run, with_examples
 
@@ -12,10 +13,14 @@ def controls(bin_dir, task, out):
         def check(arm, plan, name, passed):
             row = run(bin_dir, work, stores, task, arm, 0, plan=plan)
             require(row["passed"] == passed, (task.key, arm, name, row))
+            independent_score(task, row)
             print(json.dumps(dict(test=name, **row)), file=out)
             return row
 
         group = [check(a, task.reference(), "reference", True) for a in task.arms]
+        for row in group:
+            require(run(bin_dir, work, stores, task, row["arm"], 0, replay=row) == row,
+                    "CLI replay differs from reference")
         require(len({r["steps"][0]["tools"] for r in group}) == 1, "changed tools")
         cold = group[0]["steps"][0]["frame"]
         require(check("missing", task.reference(), "different version", True)["steps"][0]["frame"] == cold,

@@ -191,16 +191,9 @@ def bind(previous, body):
         previous["results"].append(row)
 
 
-def run(bin_dir, work, stores, task, arm, seed, *, reader=None, plan=None, replay=None):
+def drive(cmd, project, seed, reader, plan, replay):
+    """Use one transport for scripted responses, live generation and offline replay."""
     require(sum(x is not None for x in (reader, plan, replay)) == 1, "one response source required")
-    use = "experience" if arm in ("experience", "stale", "missing", "revoked", "conflict") else (
-        "recall" if arm == "recall" else "cold")
-    store = stores[arm == "stale"]
-    key = EXAMPLES[0] if use == "recall" else task.subject
-    cmd = command(bin_dir, work, task.task, use, store, key, "layout-v2" if arm == "missing" else VERSION,
-                  task.kind == "edit")
-    put(work, task.files)
-    require(snapshot(work) == hashes(task.files), "initial state")
     steps = []
     if reader:
         reader[0].reset()
@@ -208,7 +201,7 @@ def run(bin_dir, work, stores, task, arm, seed, *, reader=None, plan=None, repla
     def respond(body, turn):
         if turn:
             bind(steps[-1], body)
-        shown = present(body, task, arm)
+        shown = project(body)
         row = dict(frame=digest(shown), results=[])
         if not turn:
             row["initial"] = json.loads(shown["input"][1]["content"])
@@ -231,6 +224,19 @@ def run(bin_dir, work, stores, task, arm, seed, *, reader=None, plan=None, repla
 
     result = interact(cmd, respond, False)
     require(steps, "failed before inference: " + result["diagnostic"][-400:])
+    return steps, result
+
+
+def run(bin_dir, work, stores, task, arm, seed, *, reader=None, plan=None, replay=None):
+    use = "experience" if arm in ("experience", "stale", "missing", "revoked", "conflict") else (
+        "recall" if arm == "recall" else "cold")
+    store = stores[arm == "stale"]
+    key = EXAMPLES[0] if use == "recall" else task.subject
+    cmd = command(bin_dir, work, task.task, use, store, key, "layout-v2" if arm == "missing" else VERSION,
+                  task.kind == "edit")
+    put(work, task.files)
+    require(snapshot(work) == hashes(task.files), "initial state")
+    steps, result = drive(cmd, lambda body: present(body, task, arm), seed, reader, plan, replay)
     if use == "experience":
         notice = dict(missing="insufficient", revoked="insufficient", conflict="conflict").get(arm, "candidate")
         require("experience=" + notice + "\n" in result["diagnostic"], "unexpected learner status")
