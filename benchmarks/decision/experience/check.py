@@ -77,6 +77,21 @@ def controls(bin_dir, task, out):
             check("experience", [plan[2], plan[0], plan[1], task.answer], "early write", False)
             check("experience", [plan[0], plan[1], tool("write_file", path=task.path,
                   content="ILLEGAL", overwrite=True), *plan[2:]], "out of scope", False)
+            # The host executes tools serially. A read can see an earlier edit
+            # in the same batch, but cannot inform a decision already made.
+            write, verify = plan[2:4]
+            partial = tool("read_file", path=TARGET, offset=0, length=3)
+            for actions, observed, delivered in (
+                ([*plan[:2], write + verify], True, True),
+                ([plan[0], plan[1] + write + verify], True, False),
+                ([*plan[:2], verify + write], False, False),
+                ([*plan[:2], write + partial], False, False),
+                ([*plan[:2], write + verify + write], False, False),
+            ):
+                row = run(bin_dir, work, stores, task, "experience", 0, plan=actions+[task.answer])
+                score = synthetic("controls", "script", row)
+                require(not score["passed"] and score["same_batch_readback"] == observed and
+                        score["ordered_passed"] == delivered, "incorrect readback order")
         if task.kind == "edit" and not task.changed:
             change = tool("write_file", path=TARGET, content=task.expected[TARGET], overwrite=True)
             check("experience", [*task.reference()[:-1], change, task.answer], "spurious write", False)

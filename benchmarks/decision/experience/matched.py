@@ -103,7 +103,7 @@ def compare(binary, history, out, block=None, reader=None):
     require(count == (24 // BLOCKS if block else 24), "partial block")
 
 
-def summarize(root):
+def summarize(root, revision):
     expected = {}
     for block, group in groups(root / "shared-flash" / "forks.jsonl"):
         for ref in group:
@@ -115,7 +115,7 @@ def summarize(root):
             path = root / f"shared-{size}-{block}" / "rows.jsonl"
             for row in lines(path.read_bytes()):
                 ref = expected.pop((size, block, row["reference"]))
-                require(row["model"] == f"Qwen3-{size}-Q4_K_M" and row["revision"] == os.environ["GITHUB_SHA"]
+                require(row["model"] == f"Qwen3-{size}-Q4_K_M" and row["revision"] == revision
                         and row["seed"] == SEEDS[0] and BOUNDARY < len(row["steps"]) <= 8
                         and all(row[k] == ref[k] for k in ("condition", "case", "arm"))
                         and row["steps"][:BOUNDARY] == ref["steps"][:BOUNDARY]
@@ -136,7 +136,7 @@ if __name__ == "__main__":
     require(os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted" and
             not os.environ.get("BENCH_MODEL_API_KEY"), "hosted and credential free")
     if args.summary:
-        data = list(summarize(args.folder))
+        data = list(summarize(args.folder, os.environ["GITHUB_SHA"]))
         write_csv(args.folder / "matched.csv", data)
         for model in (*SIZES, "Flash"):
             for mode in MODES:

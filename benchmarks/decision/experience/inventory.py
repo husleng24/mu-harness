@@ -174,6 +174,8 @@ def execute(args, work, store, family, subject, edit, arm, reader, parent=None, 
             plan = plan[:-1]
         if negative == "early":
             plan = [plan[2], *plan[:2], *plan[3:]]
+        if negative == "same_batch":
+            plan = [*plan[:2], plan[2]+plan[3]]
         plan.append(f"Found {name} with {value}.")
     steps, result = drive(cmd, inspect, args.seed, reader, plan, replay, fork if parent or args.checkpoint else None)
     require(0 < len(steps) <= 8, "unexpected task length")
@@ -277,8 +279,14 @@ def block(args, reader, stream):
                         controls.append(sample)
                         require(original["passed"] and (not edit or post == dict(original, steps=post["steps"])),
                                 "incorrect positive control")
-                        for error in (("early", "missing", "unverified") if edit else ("missing",)):
-                            require(not execute(*params, None, negative=error)["passed"], "invalid success")
+                        for error in (("early", "missing", "unverified", "same_batch") if edit else ("missing",)):
+                            sample = execute(*params, None, negative=error)
+                            require(not sample["passed"], "invalid success")
+                            if edit:
+                                from .review import edit_order
+                                expected = original["steps"][3]["results"][0]["content"]
+                                require(edit_order(sample, expected)["ordered_passed"] == (error == "same_batch"),
+                                        "serial readback")
                     print(subject, edit, arm, original["passed"], post and post["passed"], flush=True)
     return controls
 

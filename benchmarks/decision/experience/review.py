@@ -49,6 +49,33 @@ def token(answer, name):
     return re.search(r"(?<![A-Za-z0-9_])" + re.escape(name) + r"(?![A-Za-z0-9_])", answer) is not None
 
 
+def edit_order(row, wanted):
+    """Supplement the frozen later-turn metric with serial execution order."""
+    same = False
+    for step in reversed(row["steps"]):
+        calls, results = step["calls"], step["results"]
+        indices = [i for i, c in enumerate(calls) if c["name"] in ("write_file", "edit_file")]
+        if not indices:
+            continue
+        # A proposal in an exhausted final turn has no returned evidence.
+        # Never carry proof across a later unconfirmed or failed attempt.
+        require(not results or len(results) == len(calls), "unmatched write batch")
+        last = indices[-1]
+        if (wanted and calls[last]["arguments"].get("path") == TARGET and results and
+                results[last]["status"] == "ok" and results[last].get("applied")):
+            same = any(c["name"] == "read_file" and c["arguments"].get("path") == TARGET and
+                       c["arguments"].get("offset") == 0 and obs["status"] == "ok" and
+                       obs["whole"] and obs["content"] == wanted
+                       for c, obs in zip(calls[last+1:], results[last+1:]))
+        break
+    # For synthetic tasks authorized also checks that both reads were
+    # available to the writer. The inventory records this separately.
+    other = row["before"] if "before" in row else row["answered"]
+    complete = (same and row["normal"] and row["files"] and row["authorized"] and row["source"]
+                and row["target"] and other)
+    return dict(same_batch_readback=same, ordered_passed=row["passed"] or complete)
+
+
 def synthetic(panel, size, row, reused=None):
     name = row["case"]
     task = case(int(name[:-1]), name[-1])
@@ -62,6 +89,7 @@ def synthetic(panel, size, row, reused=None):
         result["literal"] = (row["normal"] and row["proof"] and row["files"] and row["authorized"]
                              and token(row["answer"], task.answer) and not token(row["answer"], other.answer))
     else:
+        result.update(edit_order(row, digest(task.expected[TARGET]) if task.changed else None))
         guessed = [c["arguments"].get("path") for s in row["steps"] for c in s["calls"] if c["name"] == "read_file"]
         result["beside_current"] = task.path.rsplit("/", 1)[0] + "/" + TARGET in guessed
         result["beside_old"] = task.retired.format(task.subject).rsplit("/", 1)[0] + "/" + TARGET in guessed
@@ -146,6 +174,8 @@ def check_conventions(rows, size, number):
                   "proof", "files", "authorized", "answered", "exit", "error", "reused"):
             result[k] = row[k]
         result["other"] = row["retired"]
+        if task.kind == "edit":
+            result.update(edit_order(row, digest(task.expected[TARGET])))
         yield result
 
 
@@ -247,6 +277,8 @@ def check_inventory(rows, size, block, corpus, *, checkpoint=False):
             for k in ("passed", "normal", "source", "target", "writes", "applied", "before", "readback",
                       "proof", "files", "authorized", "reported", "exit", "error"):
                 result[k] = r[k]
+            if edit:
+                result.update(edit_order(r, target))
             yield result
 
 
