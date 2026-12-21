@@ -67,7 +67,14 @@ def continuation(directory, work, stores, task, parent, condition, meter):
             require(digest(body) == history[turn]["frame"] and
                     digest(packet(body, task).decode()) == history[turn]["prompt"], "unmatched original projection")
             evidence.update(frame=digest(body), batch=digest(items))
-        extra = [dict(role="user", content=compact(items))] if condition == "text" else items
+        if condition == "revision":
+            view = json.loads(body["input"][-1]["content"])
+            extra = [dict(role="user", content=compact(dict(source_revision=view["source_revision"])))]
+        elif condition == "text":
+            extra = [dict(role="user", content=compact(items))]
+        else:
+            require(condition == "native", "unknown presentation")
+            extra = items
         return dict(body, input=body["input"] + extra), None
 
     def reader(shown, turn):
@@ -86,13 +93,30 @@ def continuation(directory, work, stores, task, parent, condition, meter):
     return dict(condition=condition, parent=digest(parent), origin=evidence, **row)
 
 
-def verify_continuations(original, out, model):
-    """Bind the two new outcomes to the untouched parent and the remaining paid allowance."""
-    parents = {digest(r): r for r in original if len(r["steps"]) > BOUNDARY}
-    expected = {(k, mode) for k in parents for mode in CONDITIONS}
+def schedule(original, previous):
+    used = sum(len(r["steps"]) for r in original)
+    require(used == 315, "wrong original ledger")
+    if previous is None:
+        eligible = [r for r in original if len(r["steps"]) > BOUNDARY]
+        require(len(eligible) == 26, "incomplete projected cohort")
+        modes = CONDITIONS
+    else:
+        used += sum(len(r["steps"])-BOUNDARY for r in previous)
+        eligible = [r for r in original if len(r["steps"]) == 8 and r["exit"] and not r["error"]]
+        require(len(eligible) == 24 and used == 453, "wrong control cohort or ledger")
+        modes = ("revision",)
+    require(used+len(eligible)*len(modes)*(8-BOUNDARY) <= MAX_REQUESTS, "budget exceeded")
+    return eligible, modes, used
+
+
+def verify_continuations(original, out, model, previous=None):
+    """Bind new outcomes to the untouched parent and the remaining paid allowance."""
+    eligible, modes, used = schedule(original, previous)
+    parents = {digest(r): r for r in eligible}
+    expected = {(k, mode) for k in parents for mode in modes}
     events = lines((out / "usage.jsonl").read_bytes())
     rows = lines((out / "trials.jsonl").read_bytes())
-    pairs = {}
+    pairs = {r["parent"]: r["origin"] for r in previous or ()}
     cost = 0
     for r in rows:
         key, mode = r["parent"], r["condition"]
@@ -115,19 +139,16 @@ def verify_continuations(original, out, model):
                     (event["case"], event["arm"], event["turn"]) == (r["case"], r["arm"]+"/"+mode, turn) and
                     event["cap"] == LIMIT and event["output"] <= LIMIT and billable_usage(event) and
                     all(event[k] == step[k] for k in ("input", "output", "prompt")), "usage mismatch")
-    require(not expected and len(events) == 2*cost and
-            sum(len(r["steps"]) for r in original) + cost <= MAX_REQUESTS, "incomplete continuation ledger")
+    require(not expected and len(events) == 2*cost and used+cost <= MAX_REQUESTS, "incomplete continuation ledger")
     return rows
 
 
-def experiment(directory, source, out, transport=None):
+def experiment(directory, source, out, roles=None, transport=None):
     original = verify(source, MODEL)
-    used = sum(len(r["steps"]) for r in original)
-    eligible = [r for r in original if len(r["steps"]) > BOUNDARY]
-    require(used == 315 and len(eligible) == 26 and
-            used+len(eligible)*len(CONDITIONS)*(8-BOUNDARY) <= MAX_REQUESTS, "unexpected cohort or cost")
-    prior = {s["prompt"] for r in original for s in r["steps"]}
-    counts = {mode: 0 for mode in CONDITIONS}
+    previous = verify_continuations(original, roles, MODEL) if roles else None
+    eligible, modes, used = schedule(original, previous)
+    prior = {s["prompt"] for r in original+(previous or []) for s in r["steps"] if "prompt" in s}
+    counts = {mode: 0 for mode in modes}
 
     def send(data):
         require(len(meter.attempts) + used <= MAX_REQUESTS and digest(data.decode()) not in prior,
@@ -141,7 +162,7 @@ def experiment(directory, source, out, transport=None):
         meter = Meter(log, send)
         for index, parent in enumerate(eligible):
             task = case(int(parent["case"][:2]), parent["case"][-1])
-            order = CONDITIONS[::-1] if index % 2 else CONDITIONS
+            order = modes[::-1] if index % 2 else modes
 
             def collect(work, stores):
                 pair = []
@@ -151,15 +172,16 @@ def experiment(directory, source, out, transport=None):
                     counts[mode] += int(row["passed"])
                     print(compact(dict(model=MODEL if transport else "fixture", revision=os.environ["GITHUB_SHA"],
                                        **row)), file=stream, flush=True)
-                first, second = pair
-                require(first["origin"] == second["origin"] and
-                        first["steps"][:BOUNDARY] == second["steps"][:BOUNDARY] and
-                        first["steps"][BOUNDARY]["prompt"] != second["steps"][BOUNDARY]["prompt"],
-                        "unmatched intervention")
+                if len(pair) == 2:
+                    first, second = pair
+                    require(first["origin"] == second["origin"] and
+                            first["steps"][:BOUNDARY] == second["steps"][:BOUNDARY] and
+                            first["steps"][BOUNDARY]["prompt"] != second["steps"][BOUNDARY]["prompt"],
+                            "unmatched intervention")
             with_examples(directory, task, collect)
             print(task.key, parent["arm"], "requests", len(meter.attempts), flush=True)
-    verify_continuations(original, out, MODEL if transport else "fixture")
-    require(transport or len(meter.attempts) == 260, "unexpected scripted continuation length")
+    verify_continuations(original, out, MODEL if transport else "fixture", previous)
+    require(transport or len(meter.attempts) == (120 if roles else 260), "unexpected scripted continuation length")
     print("matched", len(eligible), "delivered", counts, "cumulative requests", used + len(meter.attempts))
 
 
@@ -168,7 +190,8 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path)
     parser.add_argument("source", type=Path)
     parser.add_argument("out", type=Path)
+    parser.add_argument("--roles", type=Path)
     args = parser.parse_args()
     require(os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted" and
             not os.environ.get("BENCH_MODEL_API_KEY"), "hosted preflight without credentials only")
-    experiment(args.directory, args.source, args.out)
+    experiment(args.directory, args.source, args.out, args.roles)

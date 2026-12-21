@@ -85,11 +85,18 @@ jobs:
           run-id: '50747522262'
           name: flash-experience
           path: previous
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: '50750203205'
+          name: flash-roles
+          path: roles
       - run: bash benchmarks/decision/experience/build.sh
       - name: Verify paired evidence and maximum continuation usage without credentials
         run: |
-          mkdir "$RUNNER_TEMP/check"
+          mkdir "$RUNNER_TEMP/check" "$RUNNER_TEMP/control"
           python3 -I -B benchmarks/decision/experience/role.py "$PWD/probe" "$PWD/previous" "$RUNNER_TEMP/check"
+          python3 -I -B benchmarks/decision/experience/role.py "$PWD/probe" "$PWD/previous" "$RUNNER_TEMP/control" --roles "$PWD/roles"
 
   conventions:
     if: github.repository == 'husleng24/mu-harness' && contains(github.event.head_commit.message, '[convention-models]')
