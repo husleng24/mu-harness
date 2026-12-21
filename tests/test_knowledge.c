@@ -137,7 +137,7 @@ static void test_notes(void)
 static void test_source(void)
 {
     mu_store_t *s = open_scope();
-    mu_knowledge_note_t note = {"sample", "tree-A", 0, NULL, 1, 2};
+    mu_knowledge_note_t note = {"sample", "tree-A", 150, NULL, 1, 2};
     report_t r = {0,0,0,"17"};
     CHECK(mu_knowledge_save(s, 3, 120, &note) == MU_KNOWLEDGE_INVALID);
     note.run = 2; note.record = 3;
@@ -146,6 +146,22 @@ static void test_source(void)
     CHECK(mu_knowledge_save(s, 3, 120, &note) == MU_KNOWLEDGE_INVALID);
     note.text = NULL;
     CHECK(mu_knowledge_save(s, 3, 120, &note) == MU_KNOWLEDGE_OK);
+    CHECK(mu_knowledge_examples(s, "read_file", "tree-A", 121, reject, NULL) == MU_KNOWLEDGE_OK);
+    CHECK(mu_knowledge_forget(s, 4, "sample") == MU_KNOWLEDGE_INVALID && !mu_store_close(s));
+    s = open_scope();
+    CHECK(mu_knowledge_examples(s, "lookup", "tree-A", 150, reject, NULL) == MU_KNOWLEDGE_OK);
+    CHECK(!mu_store_close(s));
+    s = open_scope();
+    CHECK(mu_knowledge_examples(s, "lookup", "tree-A", 119, reject, NULL) == MU_KNOWLEDGE_OK);
+    CHECK(!mu_store_close(s));
+    s = open_scope();
+    CHECK(mu_knowledge_examples(s, "lookup", "tree-A", 121, reject, NULL) == MU_KNOWLEDGE_ERROR);
+    CHECK(!mu_store_close(s));
+    s = open_scope();
+    CHECK(mu_knowledge_examples(s, "lookup", "tree-A", 121, collect, &r) == MU_KNOWLEDGE_OK && r.notes == 1);
+    CHECK(!mu_store_close(s));
+    r = (report_t){0,0,0,"17"};
+    s = open_scope();
     CHECK(mu_knowledge_recall(s, "sample", "tree-B", 121, collect, &r) == MU_KNOWLEDGE_MISSING);
     CHECK(mu_knowledge_recall(s, "sample", "tree-A", 121, collect, &r) == MU_KNOWLEDGE_OK && r.notes == 1);
     CHECK(!mu_store_close(s));
@@ -159,6 +175,9 @@ static void test_source(void)
     CHECK(mu_knowledge_save(s, 5, 121, &note) == MU_KNOWLEDGE_CONFLICT);
     CHECK(mu_knowledge_save(s, 6, 121, &note) == MU_KNOWLEDGE_INVALID);
     CHECK(mu_knowledge_recall(s, "sample", "tree-A", 121, collect, &r) == MU_KNOWLEDGE_MISSING);
+    CHECK(mu_knowledge_examples(s, "lookup", "tree-A", 121, reject, NULL) == MU_KNOWLEDGE_OK);
+    CHECK(!mu_store_close(s));
+    s = open_scope();
     r.expected = independent.text;
     CHECK(mu_knowledge_find(s, "v", "erase", 121, collect, &r) == MU_KNOWLEDGE_OK && r.notes == 2);
     CHECK(mu_knowledge_forget(s, 6, "independent") == MU_KNOWLEDGE_OK);

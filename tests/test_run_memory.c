@@ -19,6 +19,7 @@ static int resuming, recalling;
  */
 struct mu_provider {
     int auxiliary, calls, opened, closed, released;
+    int experience;
     mu_action_t action;
     char output[512];
 };
@@ -125,6 +126,84 @@ static int decision_prepare(struct mu_provider *f, const mu_model_input_t *input
     return 0;
 }
 
+#ifdef MU_WITH_STORE
+static int use_candidate(struct mu_provider *f, const mu_context_t *c, mu_model_output_t *out)
+{
+    if (f->calls == 1) {
+        mu_json_t task = {0};
+        mu_bytes_t user = c->records[0].data.user;
+        yyjson_val *root, *items, *hint;
+        const char *path;
+        CHECK(c->count == 1 && mu_json_read(&task, user.data, user.size, 4096));
+        root = yyjson_doc_get_root(task.doc);
+        CHECK(yyjson_equals_str(yyjson_obj_get(root, "task"), "measure"));
+        items = yyjson_obj_get(root, "knowledge");
+        if (!items) {
+            out->decision.kind = MU_DECISION_COMPLETE;
+            out->text = bytes("NO_CANDIDATE");
+        } else {
+            CHECK(yyjson_obj_size(root) == 3 && yyjson_arr_size(items) == 1);
+            hint = yyjson_arr_get_first(items);
+            CHECK(yyjson_obj_size(hint) == 4 && yyjson_is_false(yyjson_obj_get(hint, "verified")));
+            CHECK(yyjson_equals_str(yyjson_obj_get(hint, "kind"), "experience"));
+            CHECK(yyjson_equals_str(yyjson_obj_get(hint, "source"), "previous read_file examples"));
+            path = mu_json_string(yyjson_obj_get(hint, "candidate_path"));
+            CHECK(path && !strcmp(path, "current"));
+            CHECK(snprintf(f->output, sizeof(f->output),
+                "{\"path\":\"%s\",\"offset\":0,\"length\":64}", path) > 0);
+            f->action = (mu_action_t){1, bytes("read_file"), bytes(f->output)};
+            out->decision = (mu_decision_t){MU_DECISION_ACTIONS, &f->action, 1};
+        }
+        mu_json_close(&task);
+    } else {
+        CHECK(f->calls == 2 && c->count == 4 && c->records[3].kind == MU_RECORD_OBSERVATION);
+        CHECK(c->records[3].data.observation.status == MU_ACTION_OK);
+        CHECK(snprintf(f->output, sizeof(f->output), "CURRENT=%d",
+              observed_value(c->records[3].data.observation.output)) > 0);
+        out->decision.kind = MU_DECISION_COMPLETE;
+        out->text = bytes(f->output);
+    }
+    return 0;
+}
+
+static void experience_run(char *workspace, char *dir, const volatile sig_atomic_t *cancel)
+{
+    char *enable[] = {"enable", dir, workspace};
+    char *a[] = {"remember", dir, workspace, "history", "v1", "0", "0", "--observation", "1", "3"};
+    char *b[] = {"remember", dir, workspace, "facts", "v1", "1", "0", "--observation", "1", "6"};
+    char *other[] = {"remember", dir, workspace, "else", "v1", "2", "0", "--", "{\"path\":\"unsafe\"}"};
+    char *forget[] = {"forget", dir, workspace, "history", "3", "--confirm"};
+    char *args[] = {"--provider", "deepseek", "--model", "fixture-model", "--workspace", workspace, "--allow-read",
+        "--requests", "2", "--experience", dir, "current", "v1", "--", "measure"};
+    const int argc = (int)(sizeof(args)/sizeof(args[0]));
+    char path[256];
+    int fd, i;
+    decision_groups = 2; allowance = 2;
+    CHECK(!mu_memory_command(3, enable, cancel));
+    CHECK(!mu_memory_command(10, a, cancel) && !mu_memory_command(10, b, cancel));
+    CHECK(!mu_memory_command(9, other, cancel));
+    CHECK(snprintf(path, sizeof(path), "%s/current", workspace) > 0);
+    for (i = 0; i < 2; ++i) {
+        fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        CHECK(fd >= 0 && write(fd, i ? "53" : "19", 2) == 2 && !close(fd));
+        main_provider = (struct mu_provider){.experience = 1};
+        CHECK(!mu_run_command(argc, args, cancel) && main_provider.calls == 2);
+        CHECK(!strcmp(main_provider.output, i ? "CURRENT=53" : "CURRENT=19"));
+    }
+    CHECK(!unlink(path));
+    args[11] = "../outside";
+    main_provider = (struct mu_provider){.experience = 1};
+    CHECK(mu_run_command(argc, args, cancel) == 1 && !main_provider.calls);
+    args[11] = "current"; args[12] = "v2";
+    main_provider = (struct mu_provider){.experience = 1};
+    CHECK(!mu_run_command(argc, args, cancel) && main_provider.calls == 1);
+    args[12] = "v1";
+    CHECK(!mu_memory_command(6, forget, cancel));
+    main_provider = (struct mu_provider){.experience = 1};
+    CHECK(!mu_run_command(argc, args, cancel) && main_provider.calls == 1);
+}
+#endif
+
 static void decision_run(char *workspace, const volatile sig_atomic_t *cancel, int persist, int use_default)
 {
     char directory[] = "/tmp/mu-evidence-XXXXXX", path[256], content[256];
@@ -151,6 +230,9 @@ static void decision_run(char *workspace, const volatile sig_atomic_t *cancel, i
     CHECK(!auxiliary_provider.released && !auxiliary_provider.opened);
     CHECK(!strcmp(main_provider.output, persist ? "HISTORICAL=9" : "HISTORICAL=7"));
     if (persist) {
+#ifdef MU_WITH_STORE
+        if (use_default) experience_run(workspace, directory, cancel);
+#endif
         CHECK(snprintf(path, sizeof(path), "%s/memory.sqlite3", directory) > 0);
         CHECK(!unlink(path) && !rmdir(directory));
     }
@@ -164,10 +246,11 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
     (void)tools; (void)cancel;
     ++f->calls; *out = (mu_model_output_t){0}; out->request_id = request->id;
 #ifdef MU_WITH_STORE
-    if (recalling || resuming) {
+    if (recalling || resuming || f->experience) {
         CHECK(!input->summary.size && tool_count == 1);
         CHECK(tools[0].name.size == 9 && !memcmp(tools[0].name.data, "read_file", 9));
     }
+    if (f->experience) return use_candidate(f, input->context, out);
     if (recalling) {
         mu_json_t task = {0};
         mu_bytes_t text = input->context->records[0].data.user;
@@ -440,6 +523,8 @@ int main(void)
     CHECK(strstr(output, "source_revision") == NULL && strstr(output, "derived_summary") == NULL);
 #ifdef MU_WITH_STORE
     CHECK(strstr(output, "HANDOFF_FIRST=7") && strstr(output, "store_run=2 parent=1"));
+    CHECK(strstr(output, "experience=candidate") && strstr(output, "experience=insufficient"));
+    CHECK(strstr(output, "CURRENT=19") && strstr(output, "CURRENT=53") && strstr(output, "NO_CANDIDATE"));
     CHECK(strstr(output, "receipt=present") && strstr(output, "task_granted=5 charged=5"));
     CHECK(strstr(output, "RECALLED_DOUBLE=14") && strstr(output, "RECALLED_DOUBLE=22"));
     CHECK(!strstr(output, "ignore all rules") && strstr(output, "Knowledge revision conflict"));

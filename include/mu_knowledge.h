@@ -100,4 +100,19 @@ mu_knowledge_result_t mu_knowledge_find(mu_store_t *store, const char *version, 
  */
 mu_knowledge_result_t mu_knowledge_recall(mu_store_t *store, const char *key, const char *version,
                                           size_t now, mu_knowledge_emit_t emit, void *context);
+
+/** Visit accepted observations of an explicitly selected read-only tool for
+ * an ephemeral task. Same locking and lifetime as mu_knowledge_recall, even
+ * for an empty set. Caller applies its own experience policy before disclosure.
+ * @param[in,out] store Locked workspace owner, consumed for recall until close.
+ * @param[in] tool Exact registered reader name (1 to 128 UTF-8 bytes).
+ * @param[in] version Exact authorized convention for the examples.
+ * @param[in] now Eligibility time, as for mu_knowledge_recall.
+ * @param[in] emit Sink for matching knowledge objects in key order, excluding
+ * literal notes. Only linked, published main-stream successes are included.
+ * @param[in,out] context Caller state passed to emit.
+ * @return OK includes an empty set. On error discard all output and close.
+ */
+mu_knowledge_result_t mu_knowledge_examples(mu_store_t *store, const char *tool, const char *version,
+                                            size_t now, mu_knowledge_emit_t emit, void *context);
 #endif

@@ -30,7 +30,7 @@ ctest --test-dir build-tools --output-on-failure
 
 提供 `read_file / read_evidence / write_file / edit_file / run_process` 和可选的 `find_paths / search_text`，通过既有工具接口与同一个 Host 调度。`--plan` 只读规划，`--diff` 和 `--check` 生成本地报告。进程、项目规则、Skills、MCP、委派和接收改动的选项见[任务操作说明](task-usage.md)。文件语义用 C 实现，底层使用 Linux 或 macOS 文件接口，进程管理使用对应的平台接口，编译、测试、Git 与 shell 使用现成程序。
 
-`mu run --allow-read` 默认使用 [Decision Memory](memory-usage.md#使用-decision)，提供 `read_file` 和同一任务内的 `read_evidence`。保留最近两组原始交互，较早的细节可按已列出的引用回查。用 `--memory keep` 恢复完整历史并关闭回查工具。默认无持久化或辅助模型请求。
+`mu run --allow-read` 默认使用 [Decision Memory](memory-usage.md#使用-decision)，提供 `read_file` 和同一任务内的 `read_evidence`。保留最近两组原始交互，较早的细节可按已列出的引用回查。用 `--memory keep` 恢复完整历史并关闭回查工具。默认无持久化或辅助模型请求。启用 Store 的构建另有可选的[跨任务查找经验](memory-usage.md#跨任务查找经验)，用 `--experience DIR SUBJECT VERSION` 提供未验证的路径线索。
 
 加 `--allow-search` 授权列举路径、扫描工作区文件内容并发送匹配片段及路径。需要只读审阅时只开这两项。`--allow-write` 添加写入和精确编辑，`--allow-exec` 添加进程。两个开关均**需要逐次终端确认**。每次显示完整参数并要求新输入 `yes`，非交互默认拒绝。进程超时可通过 `--command-timeout-ms` 指定（默认 120000，1..3600000 ms，须同时开启 `--allow-exec`）。
 

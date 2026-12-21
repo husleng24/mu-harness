@@ -6,6 +6,26 @@
 
 TUI 默认保留内存历史，拒绝单任务参数 `--memory`、`--store`、`--handoff` 和 `--recall`。同时编译 TUI 和 Store 后，可通过 `/sessions` 单独启用[工作台会话记录与接续](session-management.md)。两种数据库各自独立。
 
+## 跨任务查找经验
+
+启用 Store 的 `mu run` 可以用 `--experience DIR SUBJECT VERSION` 从两个或更多已采纳的成功文件读取，推断新对象的候选路径。该实验入口独立于 `--memory`。详见[设计、依据与验证](experience.md)。不启用时不会查询经验。工作台不接受此参数。
+
+例如已使用 `--store` 记录了 `owners/iris.ini` 和 `owners/cedar.ini` 的成功读取。用 `mu memory export "$STORE"` 在本地核对主流的观察编号、路径、状态与发布标志。以下示例假设新启用知识集合，修订号为 0，两次观察在 Run 1 的记录 3、6。实际编号按导出结果填写。导出含完整日志，注意保密。
+
+```sh
+mu memory enable "$STORE" "$WORKSPACE"
+mu memory remember "$STORE" "$WORKSPACE" iris owners-v1 0 0 --observation 1 3
+mu memory remember "$STORE" "$WORKSPACE" cedar owners-v1 1 0 --observation 1 6
+mu run --model "${MODEL:?}" --workspace "$WORKSPACE" --allow-read --allow-search \
+  --requests 8 --experience "$STORE" moss owners-v1 -- '读取并报告 moss 的当前负责人。'
+```
+
+同一约定使用同一版本名。对象名作为集合的唯一键，不能在同一集合下同时保存同名对象的两份笔记。只接受 1 到 128 字节的 ASCII 字母、数字、下划线、连字符作为目标。路径由相同字符集的非空片段组成，以点或斜线分隔。每个样例的键必须恰好占据其中一个完整片段。至少两个不同对象的其余片段全都一致，才会得到 `owners/moss.ini` 这样的候选。输出上限与本地读取路径相同，为 1023 字节。
+
+只有候选和固定来源说明会进入本次请求的 `knowledge` 数组，始终为 `verified:false`。不自动打开文件。样例不足或过期导致证据不够时报告 `experience=insufficient`，矛盾或无法归纳时报告 `experience=conflict`，这两种情况沿用原始任务。匹配时报告 `experience=candidate`。无权限、存储错误、非法目标或输出超限均在首次推理前停止。工作区布局改变时更新版本或撤销样例，程序无法自动知道未声明的变更。
+
+经验任务不保存历史，不与 `--store`、`--handoff` 或 `--recall` 同用。可另行指定写入或执行权限，仍须逐次审批。只读 `--recall` 的原文限制不变。
+
 ## 任务内记忆策略
 
 `mu run` 默认使用 **Decision Memory**，保留最近两组原文。省略记忆参数、只写 `--memory decision` 和写 `--memory decision --memory-keep-groups 2` 效果相同。完成第三组后，下一轮请求会带上近期两组原文和从已提交观察重建的状态。默认仍不写盘，不调用摘要模型。

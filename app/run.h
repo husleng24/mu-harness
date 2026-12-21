@@ -13,7 +13,8 @@
  */
 int mu_report_command(int argc, char **argv);
 /** Store and handoff options compiled into this CLI. */
-#define MU_RUN_STORE_OPTIONS "         [--store /private/directory [--handoff LATEST_RUN] [--save-snapshots] | --recall DIR KEY VERSION]\n"
+#define MU_RUN_STORE_OPTIONS "         [--store /private/directory [--handoff LATEST_RUN] [--save-snapshots] |\n" \
+    "          --recall DIR KEY VERSION | --experience DIR SUBJECT VERSION]\n"
 #else
 /** No storage options in this build. */
 #define MU_RUN_STORE_OPTIONS ""

@@ -68,9 +68,10 @@ typedef struct {
     const char *mode; /**< Name of the selected policy for diagnostics. */
     const char *directory; /**< Explicit journal directory, or NULL. */
     size_t parent; /**< Handoff source; zero for a fresh task. */
-    const char *recall; /**< Explicit read-only knowledge directory, or NULL. */
-    const char *key; /**< Required for recall only. */
-    const char *version; /**< Exact recall version, not an inferred fallback. */
+    const char *recall; /**< Explicit knowledge source directory, or NULL. */
+    const char *key; /**< Single note key, or the target subject for experience. */
+    const char *version; /**< Exact applicability token, never inferred. */
+    int experience; /**< Infer one path instead of sending an existing note. */
     int activity; /**< Explicitly list operation metadata and observed file change paths on stderr. */
     int diff; /**< Include local text changes on stderr. */
     const char *track; /**< Optional selected baseline path before the first action. */

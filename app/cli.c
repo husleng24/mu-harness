@@ -85,6 +85,7 @@ static mu_posix_result_t usage(void)
 #ifdef MU_WITH_STORE
                "--store saves public task/tool text; --handoff sends selected history to the configured model in a new run.\n"
                "--recall sends one matching note to a read-only, non-persistent task; no fallback on a miss.\n"
+               "--experience suggests a path from accepted reads in one version. No automatic action or history save.\n"
 #endif
                "API keys if compiled: MU_KIMI_API_KEY, MU_GLM_API_KEY, MU_DEEPSEEK_API_KEY, MU_DOUBAO_API_KEY, MU_GEMINI_API_KEY.\n"
 #endif

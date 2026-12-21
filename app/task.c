@@ -98,7 +98,9 @@ static int parse(int argc, char **argv, mu_task_options_t *out, mu_run_options_t
             } else local.picker = 1;
         } else if (start && !local.preview && !local.picker &&
                    (!strcmp(argv[i], "-c") || !strcmp(argv[i], "--continue"))) local.preview = 1;
-        else if (run && strcmp(argv[i], "--recall") == 0 && argc - i > 3 && !run->recall) {
+        else if (run && (!strcmp(argv[i], "--recall") || !strcmp(argv[i], "--experience")) &&
+                 argc - i > 3 && !run->recall) {
+            run->experience = !strcmp(argv[i], "--experience");
             run->recall = argv[++i]; run->key = argv[++i]; run->version = argv[++i];
             if (run->recall[0] != '/' || !*run->key || !*run->version) return 0;
         } else if (run && strcmp(argv[i], "--store") == 0 && i + 1 < argc && !run->directory) {
@@ -167,7 +169,7 @@ int mu_task_options_parse(int argc, char **argv, mu_run_options_t *out)
     if (!parse(argc, argv, &run.task, &run, NULL) || !run.task.workspace || run.task.workspace[0] != '/' ||
         !run.task.allow_read || !run.task.model || !run.task.text || !run.task.requests) return 0;
     if (((run.parent || run.task.snapshots) && !run.directory) ||
-        (run.recall && (run.directory || run.task.scope.write || run.task.scope.exec))) return 0;
+        (run.recall && (run.directory || (!run.experience && (run.task.scope.write || run.task.scope.exec))))) return 0;
     if (run.task.plan) mu_task_restrict_plan(&run.task);
     *out = run; return 1;
 }

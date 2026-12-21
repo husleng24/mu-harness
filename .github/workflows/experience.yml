@@ -1,0 +1,45 @@
+name: Experience transfer (hosted CPU, no keys)
+on:
+  push:
+    branches: [feat/experience-memory]
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    if: github.repository == 'husleng24/mu-harness' && contains(github.event.head_commit.message, '[experience-check]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: sanitized, cc: clang, store: 'ON', san: 'ON'}
+          - {name: no-store, cc: gcc, store: 'OFF', san: 'OFF'}
+    name: Regression / ${{ matrix.name }}
+    env:
+      CC: ${{ matrix.cc }}
+      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+      LC_ALL: C.UTF-8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install development headers
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev libssl-dev libsqlite3-dev libpng-dev zlib1g-dev
+      - name: Build seven providers and run all offline tests
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DMU_ENABLE_SANITIZERS=${{ matrix.san }} \
+            -DMU_BUILD_STORE=${{ matrix.store }} -DMU_BUILD_TUI=ON -DMU_BUILD_CODEX=ON -DMU_BUILD_ANTHROPIC=ON \
+            -DMU_BUILD_DEEPSEEK=ON -DMU_BUILD_GEMINI=ON -DMU_BUILD_GLM=ON -DMU_BUILD_KIMI=ON -DMU_BUILD_DOUBAO=ON
+          cmake --build build --parallel 3
+          ctest --test-dir build --no-tests=error --output-on-failure --output-junit "$RUNNER_TEMP/regression.xml"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tests-${{ matrix.name }}
+          path: ${{ runner.temp }}/regression.xml
+          retention-days: 14

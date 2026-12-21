@@ -24,6 +24,18 @@ int mu_cli_handoff(mu_store_t *store, size_t parent, mu_task_context_t *task);
  */
 int mu_cli_recall(mu_store_t *store, const char *key, const char *version, mu_task_context_t *task);
 
+/** Infer a single unverified file location from approved read examples.
+ * @param[in,out] store Locked workspace owner retained through task cleanup.
+ * @param[in] subject Object identifier for the new task.
+ * @param[in] version Authorized convention shared by the examples.
+ * @param[in,out] task Fresh task. Only a match changes its USER envelope.
+ * @param[out] notice Static content-free diagnostic on success.
+ * @return Zero for a candidate or explicit abstention. Nonzero on invalid
+ * input, read or encoding failure. Discard the instance and do not dispatch.
+ */
+int mu_cli_experience(mu_store_t *store, const char *subject, const char *version,
+                      mu_task_context_t *task, const char **notice);
+
 /** @brief Perform one local management command without model or tool access.
  * @param[in] argc Argument count after the memory verb.
  * @param[in] argv Borrowed command arguments, serialized with all other CLI use.

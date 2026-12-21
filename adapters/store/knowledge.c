@@ -162,22 +162,34 @@ mu_knowledge_result_t mu_knowledge_keys(mu_store_t *s, mu_knowledge_emit_t emit,
     return deliver(prepare(s, "SELECT json_object('kind','key'," META ") FROM notes n ORDER BY key"), emit, context, 0);
 }
 
+typedef enum { SEARCH, RECALL, EXAMPLES } selection_t;
+
 static mu_knowledge_result_t select_notes(mu_store_t *s, const char *version, const char *query,
-                                          size_t now, mu_knowledge_emit_t emit, void *context, int exact)
+                                          size_t now, mu_knowledge_emit_t emit, void *context, selection_t selection)
 {
     sqlite3_stmt *q;
     if (!usable(s) || !s->knowledge || !emit || !label(version) || !label(query) || now > INT64_MAX)
         return MU_KNOWLEDGE_INVALID;
-    q = prepare(s, exact ? ELIGIBLE "AND n.key=?3" :
+    if (selection == RECALL) q = prepare(s, ELIGIBLE "AND n.key=?3");
+    else if (selection == SEARCH) q = prepare(s,
         ELIGIBLE "AND (instr(n.key,?3)>0 OR instr(coalesce(n.body,r.body),?3)>0) ORDER BY n.key");
+    else {
+        /* An output that looks like a file is insufficient. Match both the
+         * published proposal and its authorized read attempt, including batch ID. */
+        q = prepare(s, ELIGIBLE "AND n.body IS NULL AND EXISTS ("
+            "SELECT 1 FROM attempts a JOIN records p ON p.run=a.run AND p.stream=a.stream "
+            "AND p.request=a.model AND p.action=a.action AND p.kind='proposal' AND p.published=1 "
+            "WHERE a.run=r.run AND a.stream=0 AND a.request=r.request AND a.first_idx=r.idx "
+            "AND a.model=r.model AND a.action=r.action AND a.kind='read' AND p.name=?3) ORDER BY n.key");
+    }
     if (!q || !bind_string(q, 1, version) || !number(q, 2, now) || !bind_string(q, 3, query)) {
         sqlite3_finalize(q); return MU_KNOWLEDGE_ERROR;
     }
     /* The directory lock also excludes deletion while a model can still see
      * borrowed material. This same owner cannot persist its derived history. */
     mu_knowledge_result_t result;
-    if (exact) s->recalling = 1;
-    result = deliver(q, emit, context, exact);
+    if (selection != SEARCH) s->recalling = 1;
+    result = deliver(q, emit, context, selection == RECALL);
     if (result == MU_KNOWLEDGE_MISSING) s->recalling = 0;
     return result;
 }
@@ -185,11 +197,17 @@ static mu_knowledge_result_t select_notes(mu_store_t *s, const char *version, co
 mu_knowledge_result_t mu_knowledge_find(mu_store_t *s, const char *version, const char *query,
                                         size_t now, mu_knowledge_emit_t emit, void *context)
 {
-    return select_notes(s, version, query, now, emit, context, 0);
+    return select_notes(s, version, query, now, emit, context, SEARCH);
 }
 
 mu_knowledge_result_t mu_knowledge_recall(mu_store_t *s, const char *key, const char *version,
                                           size_t now, mu_knowledge_emit_t emit, void *context)
 {
-    return select_notes(s, version, key, now, emit, context, 1);
+    return select_notes(s, version, key, now, emit, context, RECALL);
+}
+
+mu_knowledge_result_t mu_knowledge_examples(mu_store_t *s, const char *tool, const char *version,
+                                            size_t now, mu_knowledge_emit_t emit, void *context)
+{
+    return select_notes(s, version, tool, now, emit, context, EXAMPLES);
 }

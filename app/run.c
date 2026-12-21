@@ -301,11 +301,16 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     }
 #ifdef MU_WITH_STORE
     if (cli.recall) {
+        const char *notice = NULL;
         if (mu_store_open_checked(cli.recall, options->workspace, &context->workspace_id, 0, &store) ||
-            mu_cli_recall(store, cli.key, cli.version, context)) {
-            (void)say(stderr, "Required knowledge unavailable. Check scope, lock, key, version and expiry. No inference sent.\n");
+            (cli.experience ? mu_cli_experience(store, cli.key, cli.version, context, &notice) :
+                              mu_cli_recall(store, cli.key, cli.version, context))) {
+            (void)say(stderr, cli.experience ?
+                "Experience unavailable. Check scope, lock, evidence, version and subject. No inference sent.\n" :
+                "Required knowledge unavailable. Check scope, lock, key, version and expiry. No inference sent.\n");
             goto done;
         }
+        if (notice && !say(stderr, notice)) goto done;
     } else if (cli.directory) {
         if (mu_store_start_classified(store, cli.parent, options->text, mu_local_is_reader, &journal, &run_id)) {
             (void)say(stderr, "Store or handoff refused. Check scope, private directory, lock, latest run and capacity. No inference sent.\n");

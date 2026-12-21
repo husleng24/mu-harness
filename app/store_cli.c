@@ -2,6 +2,7 @@
 #include "store_cli.h"
 #include "store/receipt.h"
 #include "mu_knowledge.h"
+#include "mu_experience.h"
 #include <time.h>
 #include "shared/json.h"
 #include "shared/posix_output.h"
@@ -40,7 +41,8 @@ static int now_seconds(size_t *out)
     return 1;
 }
 
-static int attach(mu_store_t *store, size_t parent, const char *key, const char *version, mu_task_context_t *task)
+static int attach(mu_store_t *store, size_t parent, const char *key, const char *version,
+                  const char *candidate, mu_task_context_t *task)
 {
     mu_json_t initial = {0};
     handoff_t h = {0};
@@ -51,7 +53,14 @@ static int attach(mu_store_t *store, size_t parent, const char *key, const char 
     h.doc = yyjson_doc_mut_copy(initial.doc, NULL);
     if (!h.doc || !(h.items = yyjson_mut_arr(h.doc)) ||
         !yyjson_mut_obj_add_val(h.doc, yyjson_mut_doc_get_root(h.doc), key ? "knowledge" : "handoff", h.items)) goto done;
-    if (key) {
+    if (candidate) {
+        yyjson_mut_val *hint = yyjson_mut_obj(h.doc);
+        if (!hint || !yyjson_mut_obj_add_str(h.doc, hint, "kind", "experience") ||
+            !yyjson_mut_obj_add_str(h.doc, hint, "source", "previous read_file examples") ||
+            !yyjson_mut_obj_add_bool(h.doc, hint, "verified", 0) ||
+            !yyjson_mut_obj_add_str(h.doc, hint, "candidate_path", candidate) ||
+            !yyjson_mut_arr_append(h.items, hint)) goto done;
+    } else if (key) {
         size_t now;
         if (!now_seconds(&now) || mu_knowledge_recall(store, key, version, now, append_item, &h) != MU_KNOWLEDGE_OK)
             goto done;
@@ -69,12 +78,55 @@ done:
 
 int mu_cli_handoff(mu_store_t *store, size_t parent, mu_task_context_t *task)
 {
-    return attach(store, parent, NULL, NULL, task);
+    return attach(store, parent, NULL, NULL, NULL, task);
 }
 
 int mu_cli_recall(mu_store_t *store, const char *key, const char *version, mu_task_context_t *task)
 {
-    return !key || attach(store, 0, key, version, task);
+    return !key || attach(store, 0, key, version, NULL, task);
+}
+
+static int learn_path(void *context, const char *line)
+{
+    mu_json_t note = {0}, output = {0};
+    yyjson_val *root;
+    const char *key, *text, *path;
+    mu_experience_result_t rc = MU_EXPERIENCE_INVALID;
+    if (!mu_json_read(&note, line, strlen(line), MU_CONTEXT_ATTACHMENT_CAP)) goto done;
+    root = yyjson_doc_get_root(note.doc);
+    key = mu_json_string(yyjson_obj_get(root, "key"));
+    text = mu_json_string(yyjson_obj_get(root, "text"));
+    if (!text || !mu_json_read(&output, text, strlen(text), 8192)) goto done;
+    root = yyjson_doc_get_root(output.doc);
+    if (!mu_json_object(root)) goto done;
+    path = mu_json_string(yyjson_obj_get(root, "path"));
+    /* Only the relation from the accepted key to its observed location
+     * survives this callback. Neither file contents nor old rules do. */
+    rc = mu_experience_add(context, key, path);
+done:
+    mu_json_close(&output);
+    mu_json_close(&note);
+    return rc == MU_EXPERIENCE_INVALID || rc == MU_EXPERIENCE_FULL;
+}
+
+int mu_cli_experience(mu_store_t *store, const char *subject, const char *version,
+                      mu_task_context_t *task, const char **notice)
+{
+    mu_experience_t memory = {0};
+    char path[sizeof(memory.sample)];
+    size_t now;
+    if (!notice || !task || !now_seconds(&now) ||
+        mu_knowledge_examples(store, "read_file", version, now, learn_path, &memory) != MU_KNOWLEDGE_OK)
+        return 1;
+    switch (mu_experience_predict(&memory, subject, path, sizeof(path))) {
+    case MU_EXPERIENCE_INSUFFICIENT: *notice = "experience=insufficient\n"; return 0;
+    case MU_EXPERIENCE_CONFLICT: *notice = "experience=conflict\n"; return 0;
+    case MU_EXPERIENCE_MATCH:
+        if (attach(store, 0, subject, version, path, task)) return 1;
+        *notice = "experience=candidate\n";
+        return 0;
+    default: return 1;
+    }
 }
 
 static int id(const char *p, size_t *out)
