@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from agent import reply
 from paired import compact
 from experience.audit import independent_score
 from experience.cases import case, read
@@ -53,8 +54,14 @@ def continuation(directory, work, stores, task, parent, condition, meter):
         if turn < BOUNDARY:
             # The service's opaque item IDs were discarded at export. Assign
             # local IDs and replay only the actual proposals against fresh files.
-            text = "".join("<tool_call>"+compact(c)+"</tool_call>" for c in history[turn]["calls"])
-            return body, dict(text=text, error=None)
+            actions = history[turn]["calls"]
+            text = "".join("<tool_call>"+compact(c)+"</tool_call>" for c in actions)
+            event = reply(text, turn+1)
+            for item, action in zip(event["response"]["output"], actions, strict=True):
+                # The CLI preserves the original argument JSON inside its
+                # record, including the spaces in a standard JSON encoding.
+                item["arguments"] = json.dumps(action["arguments"])
+            return body, dict(native_event=event, error=None)
         items = exchange(body)
         if turn == BOUNDARY:
             same = digest(body) == history[turn]["frame"]
