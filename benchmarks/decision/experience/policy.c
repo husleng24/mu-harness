@@ -28,12 +28,14 @@ int main(int argc, char **argv)
     const char *hosted = getenv("RUNNER_ENVIRONMENT");
     volatile sig_atomic_t cancel = 0;
     char *args[24] = {"--model", "local", "--workspace", NULL, "--allow-read", "--allow-search",
-                      "--requests", "8", "--steps", "48", "--memory", "keep"};
-    int n = 12;
-    CHECK(argc == 8 && temp && *temp && hosted && !strcmp(hosted, "github-hosted"));
+                      "--requests", "8", "--steps", "48"};
+    int n = 10;
+    CHECK((argc == 8 || argc == 9) && temp && *temp && hosted && !strcmp(hosted, "github-hosted"));
     CHECK(!strncmp(argv[1], temp, strlen(temp)) && !strncmp(argv[1] + strlen(temp), "/mu-exp-", 8));
     CHECK(!strchr(argv[1] + strlen(temp) + 1, '/'));
     args[3] = argv[1];
+    if (argc == 8) { args[n++] = "--memory"; args[n++] = "keep"; }
+    else CHECK(!strcmp(argv[8], "default"));
     if (!strcmp(argv[2], "edit")) args[n++] = "--allow-write";
     else CHECK(!strcmp(argv[2], "read"));
     if (!strcmp(argv[3], "store")) {

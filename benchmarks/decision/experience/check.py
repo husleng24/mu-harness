@@ -5,7 +5,7 @@ import sys
 
 from .audit import independent_score
 from .cases import DESIGNS, EXAMPLES, TARGET, VERSION, case, read, tool
-from .trial import manage, require, run, with_examples
+from .trial import NewRequest, manage, require, run, with_examples
 
 
 def controls(bin_dir, task, out):
@@ -21,6 +21,20 @@ def controls(bin_dir, task, out):
         for row in group:
             require(run(bin_dir, work, stores, task, row["arm"], 0, replay=row) == row,
                     "CLI replay differs from reference")
+            default = run(bin_dir, work, stores, task, row["arm"], 0, plan=task.reference(),
+                          use_default=True, prefix=row)
+            independent_score(task, default)
+            n = default["reused"]
+            require(default["passed"] and n == min(3, len(row["steps"])) and
+                    row["steps"][:n] == default["steps"][:n],
+                    f"unexpected default context boundary {task.key} {row['arm']} {n}")
+        try:
+            same = run(bin_dir, work, stores, task, "cold", 0, use_default=True, prefix=group[0])
+        except NewRequest as changed:
+            require(task.changed and changed.args == (3,), "stopped at wrong request")
+        else:
+            require(not task.changed and same.pop("reused") == len(same["steps"]) and same == group[0],
+                    "a fully shared trace changed")
         require(len({r["steps"][0]["tools"] for r in group}) == 1, "changed tools")
         cold = group[0]["steps"][0]["frame"]
         require(check("missing", task.reference(), "different version", True)["steps"][0]["frame"] == cold,
