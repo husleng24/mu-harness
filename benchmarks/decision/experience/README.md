@@ -166,7 +166,9 @@ direct 和 examples 只在本地模型桥接处改变用户封套中的同一个
 
 ## 证据复核
 
-[工作流](../../../.github/workflows/experience.yml)中 `[experience-study] [experience-default]` 从头测试默认策略。`[experience-audit]` 从固定主试验运行下载记录，按模型、布局、侧别、种子和条件核对完整性，逐条重放。额外指定 `[experience-lifetime]` 才会生成配对后续。汇总作业还要求指定版本的源码任务与默认策略记录全部可用。
+[工作流](../../../.github/workflows/experience.yml)中 `[experience-study] [experience-default]` 从头测试默认策略。`[experience-audit]` 从固定主试验运行下载记录，按模型、布局、侧别、种子和条件核对完整性，逐条重放。额外指定 `[experience-lifetime]` 才会生成配对后续。所有记录齐备后用 `[experience-review]` 单独复核本轮固定版本的产物，无需再次推理。revision.txt 是时机试验的版本，reviewer.txt 是汇总版本。
+
+[14B 第三组源码清单](https://github.com/husleng24/mu-harness/actions/runs/50755114790/job/156621209471)在 310 分钟时限内写出 17/21 条。用 `[source-study] [inventory-gap]` 针对这一组检查文件摘要并重放已保存的前缀。还原旧的原文召回记录时只恢复原采纳时间，其他字段、请求、动作和结果必须吻合。恢复时间只用于离线重放，不修改新推理输入。补测仅生成缺的 4 条，保留在 gap 目录，核对两个代码版本及全部配对键。
 
 托管工作区内解开 `checked-transfer-evidence` 后可从 `benchmarks/decision` 核对。以下命令假定 `STUDY` 为产物解开后的绝对路径，`GITHUB_WORKSPACE` 为当前签出位置，`CORPUS` 为单独签出的 2d948c183605b31adee3a1b7b8d7ebaa3362ee9e 目录，至少包含未修改的 include 与 tests。汇总重新生成到单独的临时目录，保留归档结果。
 
@@ -177,7 +179,7 @@ cmake --build "$GITHUB_WORKSPACE/probe" --target receipt_peer --parallel 3
 python3 -B -m experience.receipts "$GITHUB_WORKSPACE/probe" "$STUDY/flash" "$STUDY/roles" --extra "$STUDY/extra"
 python3 -B -m experience.audit "$STUDY/records.zip" --bin "$GITHUB_WORKSPACE/probe"
 tmp=$(mktemp -d)
-cp -r "$STUDY/records.zip" "$STUDY/extra" "$STUDY/flash" "$STUDY/roles" "$STUDY/metadata" "$STUDY/tools" "$tmp/"
+cp -r "$STUDY/records.zip" "$STUDY/extra" "$STUDY/flash" "$STUDY/roles" "$STUDY/metadata" "$STUDY/tools" "$STUDY/gap" "$tmp/"
 python3 -B -m experience.review "$tmp" "$(cat "$STUDY/revision.txt")" "$CORPUS"
 cmp "$tmp/scores.csv" "$STUDY/scores.csv"
 cmp "$tmp/contrasts.csv" "$STUDY/contrasts.csv"

@@ -23,6 +23,7 @@ ROLE_REV = "c6617b7f99bc329b94f58089a35b8a0482045399"
 METADATA_REV = "559b2acf1484476625b9bd897e8429d80c3e3385"
 RESUME_REV = "bbbda4e2c9463d0407886511ad3366126b358e03"
 INVENTORY_REV = "692fac51356b1700f1fa7a4b11da207f9022df36"
+GAP_REV = "0b06df8730081efed1f5f51acff246fa29ff111e"
 ACQUISITION_REV = "6679dce25dbf0d34282b1acd4b17fbdc7e1645cc"
 MODELS = SIZES + ("Flash",)
 # Independent readings of the first markers in the pinned tree, in family order.
@@ -319,7 +320,17 @@ def collect(folder, life_rev, corpus):
 
     for size in SIZES:
         for block in range(1, len(inventory.BLOCKS)+1):
-            rows = get(f"inventory-{size}-{block}/{size}-{block}.jsonl", INVENTORY_REV)
+            name = f"inventory-{size}-{block}/{size}-{block}.jsonl"
+            rows = get(name, INVENTORY_REV)
+            if size == "14B" and block == 3:
+                # A hosted timeout preserved 17 pairs. Keep their original
+                # bytes and attribution separate from the four new pairs.
+                require(len(rows) == 17 and sha((extra / name).read_bytes()) ==
+                        "691aec31fe16c01176e10149518004dd10a6a1b129a3d2bfd9e7e159662ee767", "changed prefix")
+                missing = lines((folder / "gap" / "14B-3.jsonl").read_bytes())
+                require(len(missing) == 4 and all(r["model"] == "Qwen3-14B-Q4_K_M" and r["revision"] == GAP_REV
+                        and r["subject"] == "projection" for r in missing), "unmatched inventory supplement")
+                rows.extend(missing)
             yield from check_inventory(rows, size, block, corpus)
         for number in PAIRS:
             rows = get(f"convention-{size}-{number}/{size}-{number}.jsonl", CONVENTION_REV)
