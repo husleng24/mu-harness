@@ -119,13 +119,19 @@ def metered(event, client):
             and event['output'] <= event['max_tokens'])
 
 
-def peak_cny(events):
-    """Flash list price on 2026-12-18 at peak rates, not an invoice.
+UNITS_PER_CNY = 100_000_000  # One millionth of a fen per unit.
+TRIAL_UNITS = 10 * UNITS_PER_CNY
+STUDY_UNITS = 60 * UNITS_PER_CNY
 
-    Rates are fen per million tokens. Accumulate integers before converting
-    to yuan. Only use events with valid, complete usage.
-    """
-    return sum(e['hit'] * 4 + e['miss'] * 200 + e['output'] * 800 for e in events) / 100_000_000
+
+def peak_units(events):
+    """Apply the Flash peak rates in fen per million tokens to complete, metered events."""
+    return sum(e['hit'] * 4 + e['miss'] * 200 + e['output'] * 800 for e in events)
+
+
+def peak_cny(events):
+    """Flash list price on 2026-12-18 at peak rates, not an invoice."""
+    return peak_units(events) / UNITS_PER_CNY
 
 
 def worker_tools(client):
@@ -135,10 +141,12 @@ def worker_tools(client):
     return names
 
 
-def worker_command(client):
+def worker_command(client, history=None):
     """Select a fixed worker and optional switch before passing the task text."""
+    if history is not None and (client != 'mu-long' or history not in ('decision', 'checkpoint')):
+        raise ValueError('unexpected history profile')
     if client == 'mu-long':
-        return 'mu-worker', ['--long']
+        return 'mu-worker', ['--checkpoint' if history == 'checkpoint' else '--long']
     if client in STUDIES['memory']:
         return 'mu-memory', [client]
     if client in STUDIES['search']:
@@ -490,7 +498,10 @@ def responses_calls(reply):
 
 
 class Meter:
-    def __init__(self, send, client=None):
+    def __init__(self, send, client=None, *, prior_units=0):
+        if type(prior_units) is not int or prior_units < 0 or (prior_units and client != 'mu-long'):
+            raise ValueError('invalid prior usage')
+        self.prior_units = prior_units
         self.send = send
         self.client = client
         self.events = []
@@ -540,7 +551,7 @@ class Meter:
             self.stop = 'budget'
             return None
         # Check before sending. A response may itself cross the threshold.
-        if self.client == 'mu-long' and peak_cny(self.events) >= 10:
+        if self.client == 'mu-long' and peak_units(self.events) >= min(TRIAL_UNITS, STUDY_UNITS - self.prior_units):
             self.stop = 'cost_budget'
             return None
         codex = self.client == 'codex'
@@ -693,14 +704,32 @@ def serve(server, child, meter):
                 break
 
 
-def run_trial(task, sample, client, send):
+def record_checkout(row, metadata):
+    """Join snapshots to actual HTTP attempts, without trusting strings from the worker."""
+    states = ('clean', 'pending', 'committed', 'both', 'unknown')
+    for key in ('delivery', 'tracked_final'):
+        value = metadata.get(key)
+        row[key] = value if value in states else 'unknown'
+    snapshots = metadata.get('tracked_before')
+    # A refusal before the HTTP attempt may leave one last, unbilled snapshot.
+    count = len(row['events'])
+    extra = int(row.get('stop') in ('budget', 'cost_budget', 'bad_request', 'capacity'))
+    if (not isinstance(snapshots, list) or not count <= len(snapshots) <= count + extra
+            or any(s not in states for s in snapshots)):
+        row['error'] = row['error'] or 'InvalidCheckoutTrace'
+        return
+    for event, state in zip(row['events'], snapshots):
+        event['tracked_before'] = state
+
+
+def run_trial(task, sample, client, send, *, history=None, prior_units=0):
     long_task = client == 'mu-long'
     if long_task:
         checksum_expected, f2p, p2p = DEEP_SWE[task]
     else:
         checksum_expected = (HOLDOUT if task in HOLDOUT else TASKS)[task]
     job = f'{client}-{sample}'
-    meter = Meter(send, client)
+    meter = Meter(send, client, prior_units=prior_units)
     print('Starting', task, job, flush=True)
     start = time.monotonic()
     with tempfile.TemporaryDirectory() as private, socket.socket(socket.AF_UNIX) as server:
@@ -710,6 +739,9 @@ def run_trial(task, sample, client, send):
         env = dict(HOME=private, PATH=os.environ['PATH'], LITELLM_LOCAL_MODEL_COST_MAP='True',
                    PYTHONPATH=os.pathsep.join(str(Path('benchmarks', p).resolve()) for p in ('harbor', 'live')),
                    BENCH_SOCKET=addr, BENCH_CLIENT=client, BENCH_CHECKSUM=checksum_expected)
+        if history is not None:
+            worker_command(client, history)
+            env['BENCH_HISTORY'] = history
         folder = 'upstream/tasks' if long_task else 'tasks'
         command = ['harbor', 'run', '--path', f'{folder}/{task}', '--agent', 'live_agent:Live',
                    '-e', 'docker', '-n', '1', '-k', '1', '--max-retries', '0', '--no-force-build',
@@ -734,8 +766,8 @@ def run_trial(task, sample, client, send):
                reward=reward if reward in (0, 1) else None, stop=meter.stop or label(metadata.get('stop')),
                seconds=round(time.monotonic() - start, 2), events=meter.events)
     if long_task:
-        delivery = metadata.get('delivery')
-        row['delivery'] = delivery if delivery in ('clean', 'pending', 'committed', 'both') else 'unknown'
+        row['history'] = history or 'decision'
+        record_checkout(row, metadata)
         if error and sample == 0:
             # A synthetic preflight may report the failed invariant. Never
             # export arbitrary exception text, even in a credential-free run.

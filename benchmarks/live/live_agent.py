@@ -72,7 +72,7 @@ class Live(BaseAgent):
             if (await inspect(self.container))['NetworkSettings']['Networks']:
                 raise ValueError('external network not disabled')
         if self.name().startswith('mu'):
-            worker, mode = worker_command(self.name())
+            worker, mode = worker_command(self.name(), os.environ.get('BENCH_HISTORY'))
             await docker('cp', f'build/{worker}', self.container + ':/tmp/mu-worker')
             model = 'deepseek-ai/DeepSeek-V4.1-Flash' if deep else 'deepseek-flash'
             self.command.extend(['/tmp/mu-worker', '--isolated-harbor', model, *mode])
@@ -94,6 +94,7 @@ class Live(BaseAgent):
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
             limit=LIMIT + 1)
         metadata = {'stop': 'bridge'}
+        snapshots = []
         try:
             while line := await process.stdout.readline():
                 packet = json.loads(line)
@@ -104,6 +105,10 @@ class Live(BaseAgent):
                     if await process.wait() and metadata['stop'] == 'complete':
                         metadata['stop'] = 'client_exit'
                     break
+                # The worker has finished the preceding batch and is now
+                # blocked on this request. Never add the probe to its input.
+                if self.network is None:
+                    snapshots.append(await read_delivery(self.checkout, tracked_only=True))
                 writer.write(line)
                 await writer.drain()
                 reply = await reader.readline()
@@ -120,6 +125,8 @@ class Live(BaseAgent):
             # Shared TB2 containers need network for the verifier installer.
             # DeepSWE collects a committed diff and grades it offline elsewhere.
             if self.network is None:
+                metadata['tracked_before'] = snapshots
+                metadata['tracked_final'] = await read_delivery(self.checkout, tracked_only=True)
                 metadata['delivery'] = await read_delivery(self.checkout)
             context.metadata = metadata
             if self.network is not None:

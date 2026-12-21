@@ -22,9 +22,11 @@ class Delivery(unittest.TestCase):
                 index = Path(work, '.git/index')
                 return git('rev-parse', 'HEAD'), index.read_bytes() if index.exists() else None
 
-            def check(expected):
+            def check(expected, tracked=None):
                 before = state()
                 self.assertEqual(subprocess.check_output(['bash', script, base], cwd=work), expected + b'\n')
+                self.assertEqual(subprocess.check_output(['bash', script, base, 'tracked'], cwd=work),
+                                 (tracked or expected) + b'\n')
                 self.assertEqual(state(), before)
 
             git('init', '-q')
@@ -35,13 +37,16 @@ class Delivery(unittest.TestCase):
             check(b'clean')
             item = Path(work, 'private path')
             item.write_text('first')
-            check(b'pending')
+            check(b'pending', b'clean')
             git('add', '--', item.name)
             check(b'pending')
             git('commit', '-qm', 'change')
             check(b'committed')
             item.write_text('second')
             check(b'both')
+            item.write_text('first')
+            Path(work, 'untracked file').write_text('private')
+            check(b'both', b'committed')
             failed = subprocess.run(['bash', script, 'bad-revision'], cwd=work, capture_output=True)
             self.assertNotEqual(failed.returncode, 0)
             self.assertEqual(failed.stdout, b'')
@@ -88,7 +93,50 @@ class LongTrial(unittest.TestCase):
         self.assertIsNone(meter.request(self.packet))
         self.assertEqual((meter.stop, self.send.call_count), ('invalid_metering', 51))
 
+    def test_shared_spending_bound_counts_the_last_response_once(self):
+        self.send.return_value = self.response(0, 100000, 0)
+        meter = runner.Meter(self.send, 'mu-long', prior_units=5980000001)
+        self.assertIsNotNone(meter.request(self.packet))
+        self.assertEqual(runner.peak_units(meter.events), 20000000)
+        for _ in range(2):
+            self.assertIsNone(meter.request(self.packet))
+        self.assertEqual((meter.stop, self.send.call_count), ('cost_budget', 1))
+        result = dict(events=meter.events, stop=meter.stop, error=None)
+        self.assertTrue(deep_swe.completed(result, prior_units=meter.prior_units))
+        self.assertFalse(deep_swe.completed(result))
+        self.assertFalse(deep_swe.completed(dict(result, events=2*meter.events), prior_units=meter.prior_units))
+        for prior in (6000000000, 6000000001):
+            self.assertIsNone(runner.Meter(self.send, 'mu-long', prior_units=prior).request(self.packet))
+        self.assertEqual(self.send.call_count, 1)
+        for prior in (-1, 0.5, None, True):
+            with self.assertRaises(ValueError):
+                runner.Meter(self.send, 'mu-long', prior_units=prior)
+
+    def test_observations_are_bound_to_the_dispatch_that_follows(self):
+        events = [{}, {}, {}, {}]
+        meta = dict(tracked_before=['clean', 'pending', 'committed', 'both'],
+                    tracked_final='committed', delivery='both')
+        row = dict(events=events, error=None)
+        runner.record_checkout(row, meta)
+        self.assertEqual([event['tracked_before'] for event in events], meta['tracked_before'])
+        self.assertEqual((row['tracked_final'], row['delivery']), ('committed', 'both'))
+        for invalid in (['clean'], ['clean']*5, ['clean', 'pending', 'private', 'committed'], {}, None):
+            trial = dict(events=[{} for _ in events], error=None)
+            runner.record_checkout(trial, dict(meta, tracked_before=invalid, delivery='private'))
+            self.assertEqual(trial['error'], 'InvalidCheckoutTrace')
+            self.assertNotIn('private', json.dumps(trial))
+        # The final unsent request probes the worktree but incurs no usage.
+        trial = dict(events=[{} for _ in events], error=None, stop='cost_budget')
+        runner.record_checkout(trial, dict(meta, tracked_before=meta['tracked_before']+['both']))
+        self.assertIsNone(trial['error'])
+        self.assertEqual(len(trial['events']), 4)
+
     def test_no_unapproved_configuration(self):
+        self.assertEqual(runner.worker_command('mu-long', 'decision'), runner.worker_command('mu-long'))
+        self.assertEqual(runner.worker_command('mu-long', 'checkpoint'), ('mu-worker', ['--checkpoint']))
+        for client, profile in (('mu-long', 'native'), ('mu', 'checkpoint'), ('mu-long', '')):
+            with self.assertRaises(ValueError):
+                runner.worker_command(client, profile)
         for change in (dict(stream=True), dict(max_tokens=32768), dict(model='other'),
                        dict(reasoning_effort='max'), dict(tools=self.tools[::-1])):
             meter = runner.Meter(self.send, 'mu-long')
