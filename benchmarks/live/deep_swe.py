@@ -11,8 +11,22 @@ from preflight import synthetic
 
 CLIENT = 'mu-long'
 REPOSITORY = 'husleng24/mu-harness'
-REF = 'refs/heads/bench/long-deepseek-01'
+REF = 'refs/heads/bench/long-70-deepseek-01'
 RESULTS = Path('results')
+SLOTS = [(letter + '_' + task.split('-')[0], task, mode)
+         for letter, mode in (('a', 'decision'), ('b', 'checkpoint')) for task in runner.DEEP_SWE]
+
+
+def schedule(job, task, ledger):
+    """Only the next job may use its predecessor's accumulated requests and peak units."""
+    parts = ledger.split(',')
+    if len(parts) != 3 or not all(0 < len(p) <= 12 and p.isascii() and p.isdigit() for p in parts):
+        raise ValueError('missing cumulative ledger')
+    index, calls, units = map(int, parts)
+    if (index >= len(SLOTS) or SLOTS[index][:2] != (job, task) or not index <= calls <= index*256
+            or (index == 0 and units != 0) or units >= runner.STUDY_UNITS):
+        raise ValueError('unexpected assignment or spent budget')
+    return index, calls, units, SLOTS[index][2]
 
 
 def verify_controls(task, rows):
@@ -67,13 +81,14 @@ def main():
     key = os.environ.pop('BENCH_MODEL_API_KEY', None)
     if mode not in ('preflight', 'paid') or task not in runner.DEEP_SWE:
         raise SystemExit('invalid selection')
+    index, calls, units, history = schedule(os.environ['GITHUB_JOB'], task, os.environ['PRIOR'])
     verify_controls(task, [json.loads(r) for r in (RESULTS / 'trials.jsonl').read_text().splitlines()])
     probe = RESULTS / 'preflight.json'
     if mode == 'preflight':
         if key is not None:
             raise SystemExit('preflight must not receive a key')
         with probe.open('x') as out:
-            row = runner.run_trial(task, 0, CLIENT, synthetic)
+            row = runner.run_trial(task, 0, CLIENT, synthetic, history=history)
             row.pop('peak_cny', None)
             json.dump(row, out)
         if not preflight_ok(task, row):
@@ -82,18 +97,37 @@ def main():
         return
     if not permitted(os.environ, json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())):
         raise SystemExit('not the authorized one-shot push')
-    if not preflight_ok(task, json.loads(probe.read_text())):
+    check = json.loads(probe.read_text())
+    if check.get('history') != history or not preflight_ok(task, check):
         raise SystemExit('failed preflight')
     if not key or not key.strip() or not key.isascii() or not key.isprintable():
         raise SystemExit('missing or invalid secret format')
     with (RESULTS / 'paid.json').open('x') as out:
-        row = runner.run_trial(task, 1, CLIENT, lambda payload: runner.post(key.strip(), payload, CLIENT))
-        row['valid'] = completed(row)
+        row = runner.run_trial(task, 1, CLIENT, lambda payload: runner.post(key.strip(), payload, CLIENT),
+                               history=history, prior_units=units)
+        row['prior_units'] = units
+        row['prior_calls'] = calls
+        row['slot'] = index
+        row['valid'] = completed(row, prior_units=units)
         json.dump(row, out)
     print(task, 'reward', row['reward'], 'stop', row['stop'], 'error', row['error'],
           'attempts', len(row['events']), 'peak CNY estimate', row.get('peak_cny'), flush=True)
-    if not row['valid']:
+    # A complete, independently graded, metered arguments rejection is an
+    # invalid run. Preserve it as such, without replaying the rejected batch.
+    rejected = (row.get('chat_error') == 'arguments' and row['stop'] == 'model'
+                and row.get('finish') == 3 and row.get('session_error') == row.get('host_error') == 0
+                and row.get('dispatches') == len(row['events']) and 0 < len(row['events']) <= 256
+                and row.get('dispatch_limit') == 256 and 0 < row.get('steps', 0) <= 768
+                and runner.finished(row) and all(runner.metered(e, CLIENT) for e in row['events'])
+                and runner.peak_units(row['events'][:-1]) < min(runner.TRIAL_UNITS, runner.STUDY_UNITS-units))
+    if not row['valid'] and not rejected:
         raise SystemExit('stopped on service, integration, metering or verifier failure')
+    calls += len(row['events'])
+    units += runner.peak_units(row['events'])
+    if calls > 1536 or (index < len(SLOTS)-1 and units >= runner.STUDY_UNITS):
+        raise SystemExit('no more spending permitted')
+    with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+        print(f'ledger={index+1},{calls},{units}', file=output)
 
 
 if __name__ == '__main__':
