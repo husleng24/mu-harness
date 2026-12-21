@@ -2,7 +2,7 @@ name: One paired DeepSWE Flash comparison
 
 on:
   push:
-    branches: [bench/long-70-deepseek-02]
+    branches: [bench/long-70-deepseek-03]
 
 permissions:
   contents: read
@@ -14,18 +14,18 @@ env:
   HF_HUB_OFFLINE: '1'
 
 jobs:
-  a_tengo:
+  b_eicrud:
     if: &first >-
       github.repository == 'husleng24/mu-harness' && github.actor == 'husleng24' &&
       github.run_attempt == 1 && github.event.created &&
-      github.ref == 'refs/heads/bench/long-70-deepseek-02'
+      github.ref == 'refs/heads/bench/long-70-deepseek-03'
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     outputs:
       ledger: ${{ steps.paid.outputs.ledger }}
     env:
-      TASK: tengo-destructuring-bindings
-      PRIOR: '1,89,134757896'
+      TASK: eicrud-keyset-pagination-cursor
+      PRIOR: '5,451,739889072'
     steps: &trial
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,7 +49,7 @@ jobs:
           /usr/bin/python3 -I benchmarks/live/deep_swe.py preflight "$TASK"
       - name: Run the funded slot in the credentialed parent only
         id: paid
-        if: github.event.created && github.run_attempt == 1 && github.ref == 'refs/heads/bench/long-70-deepseek-02'
+        if: github.event.created && github.run_attempt == 1 && github.ref == 'refs/heads/bench/long-70-deepseek-03'
         env:
           BENCH_MODEL_API_KEY: ${{ secrets.BENCH_MODEL_API_KEY }}
         run: /usr/bin/python3 -I benchmarks/live/deep_swe.py paid "$TASK"
@@ -64,51 +64,3 @@ jobs:
             results/paid.json
           retention-days: 14
           if-no-files-found: warn
-
-  a_eicrud:
-    needs: a_tengo
-    if: *first
-    runs-on: ubuntu-24.04
-    timeout-minutes: 350
-    outputs:
-      ledger: ${{ steps.paid.outputs.ledger }}
-    env:
-      TASK: eicrud-keyset-pagination-cursor
-      PRIOR: ${{ needs.a_tengo.outputs.ledger }}
-    steps: *trial
-
-  b_httpx:
-    needs: a_eicrud
-    if: *first
-    runs-on: ubuntu-24.04
-    timeout-minutes: 350
-    outputs:
-      ledger: ${{ steps.paid.outputs.ledger }}
-    env:
-      TASK: httpx-streaming-json-iteration
-      PRIOR: ${{ needs.a_eicrud.outputs.ledger }}
-    steps: *trial
-
-  b_tengo:
-    needs: b_httpx
-    if: *first
-    runs-on: ubuntu-24.04
-    timeout-minutes: 350
-    outputs:
-      ledger: ${{ steps.paid.outputs.ledger }}
-    env:
-      TASK: tengo-destructuring-bindings
-      PRIOR: ${{ needs.b_httpx.outputs.ledger }}
-    steps: *trial
-
-  b_eicrud:
-    needs: b_tengo
-    if: *first
-    runs-on: ubuntu-24.04
-    timeout-minutes: 350
-    outputs:
-      ledger: ${{ steps.paid.outputs.ledger }}
-    env:
-      TASK: eicrud-keyset-pagination-cursor
-      PRIOR: ${{ needs.b_tengo.outputs.ledger }}
-    steps: *trial

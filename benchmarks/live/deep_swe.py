@@ -11,9 +11,9 @@ from preflight import synthetic
 
 CLIENT = 'mu-long'
 REPOSITORY = 'husleng24/mu-harness'
-REF = 'refs/heads/bench/long-70-deepseek-02'
-# The first slot is spent and invalid in run 50766058484, artifact 17422932251.
-START = (1, 89, 134757896)
+REF = 'refs/heads/bench/long-70-deepseek-03'
+# Five positions were spent in runs 50766058484 and 50768133353. Only b_eicrud was skipped.
+START = (5, 451, 739889072)
 RESULTS = Path('results')
 SLOTS = [(letter + '_' + task.split('-')[0], task, mode)
          for letter, mode in (('a', 'decision'), ('b', 'checkpoint')) for task in runner.DEEP_SWE]
