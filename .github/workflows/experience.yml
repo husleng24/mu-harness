@@ -66,6 +66,79 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+  source-controls:
+    if: github.repository == 'husleng24/mu-harness' && contains(github.event.head_commit.message, '[source-study]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 2d948c183605b31adee3a1b7b8d7ebaa3362ee9e
+          path: corpus
+          sparse-checkout: |
+            include
+            tests
+      - run: bash benchmarks/decision/experience/build.sh
+      - name: Check verified examples, missing evidence and exceptions in both families
+        working-directory: benchmarks/decision
+        run: |
+          for family in headers tests; do
+            python3 -B -m experience.repository "$GITHUB_WORKSPACE/probe" "$GITHUB_WORKSPACE/corpus" \
+              "$family" 31 "$RUNNER_TEMP/$family.jsonl"
+          done
+          wc -l "$RUNNER_TEMP/"{headers,tests}.jsonl
+
+  sources:
+    if: github.repository == 'husleng24/mu-harness' && contains(github.event.head_commit.message, '[source-models]')
+    needs: source-controls
+    runs-on: ubuntu-24.04
+    timeout-minutes: 285
+    name: ${{ matrix.size }} / ${{ matrix.family }} / ${{ matrix.seed }}
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        seed: [31, 73, 127]
+        family: [headers, tests]
+        size: [14B, 4B]
+    env:
+      SIZE: ${{ matrix.size }}
+      FAMILY: ${{ matrix.family }}
+      SEED: ${{ matrix.seed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 2d948c183605b31adee3a1b7b8d7ebaa3362ee9e
+          path: corpus
+          sparse-checkout: |
+            include
+            tests
+      - run: bash benchmarks/decision/experience/build.sh
+      - run: bash benchmarks/decision/experience/provision.sh "$SIZE"
+      - name: Discover past sources, then switch tasks and verify each read
+        working-directory: benchmarks/decision
+        run: |
+          args=("$GITHUB_WORKSPACE/probe" "$GITHUB_WORKSPACE/corpus" "$FAMILY" "$SEED")
+          log="$RUNNER_TEMP/$SIZE-$FAMILY-$SEED.jsonl"
+          "$RUNNER_TEMP/reader/bin/python" -B -m experience.repository "${args[@]}" "$log" --model "$RUNNER_TEMP/reader.gguf"
+          python3 -B -m experience.repository "${args[@]}" "$RUNNER_TEMP/replay.jsonl" --replay "$log"
+          cmp "$log" "$RUNNER_TEMP/replay.jsonl"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: source-${{ matrix.size }}-${{ matrix.family }}-${{ matrix.seed }}
+          path: ${{ runner.temp }}/${{ matrix.size }}-${{ matrix.family }}-${{ matrix.seed }}.jsonl
+          retention-days: 14
+          if-no-files-found: warn
+
   audit:
     if: github.repository == 'husleng24/mu-harness' && contains(github.event.head_commit.message, '[experience-audit]')
     runs-on: ubuntu-24.04
