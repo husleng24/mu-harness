@@ -5,7 +5,7 @@ import sys
 
 from .cases import DEFAULT_ARMS, DESIGNS, EXAMPLES, TARGET, VERSION, case, read, tool
 from .lifetime import branch, prefix
-from .review import paired_counts, synthetic
+from .review import continuation_pairs, paired_counts, synthetic
 from .trial import manage, require, run, with_examples
 
 
@@ -95,6 +95,15 @@ def count_controls():
                                          width=2, variant_all=1, baseline_all=0), "wrong paired outcomes")
     require(paired_counts(a, {k: v for k, v in b.items() if k[1] == 31}, 2)["compared"] == 2,
             "single-seed comparison")
+    # Equal case and seed across different history conditions are distinct
+    # matches. The metadata control only covers the failed subset.
+    arms = {mode+"/"+arm: values for mode, values in
+            (("text", a), ("native", b), ("revision", {("01A", 31): False})) for arm in DEFAULT_ARMS}
+    rows = list(continuation_pairs("Flash", arms))
+    totals = {(r["variant"], r["baseline"]): r for r in rows if r["baseline"].endswith("/all")}
+    require(totals["text/all", "revision/all"]["compared"] == 3 and
+            totals["text/all", "revision/all"]["gained"] == 3 and
+            totals["native/all", "text/all"]["compared"] == 12, "wrong matched subset")
     try:
         paired_counts(a, b, 4)
     except ValueError:

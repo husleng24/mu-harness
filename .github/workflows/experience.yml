@@ -410,6 +410,18 @@ jobs:
           run-id: '50750203205'
           name: flash-roles
           path: study/roles
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: '50751503701'
+          name: flash-revision
+          path: study/metadata
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: '50751888620'
+          pattern: resume-*
+          path: study/extra
       - name: Validate acquisition, transfer, convention changes and paired continuations
         working-directory: benchmarks/decision
         shell: bash
@@ -417,7 +429,7 @@ jobs:
           git rev-parse HEAD > "$GITHUB_WORKSPACE/study/revision.txt"
           python3 -B -m experience.review "$GITHUB_WORKSPACE/study" | tee -a "$GITHUB_STEP_SUMMARY"
           cd "$GITHUB_WORKSPACE/study"
-          sha256sum records.zip revision.txt scores.csv contrasts.csv flash/* roles/* extra/*/*.jsonl > SHA256SUMS
+          sha256sum records.zip revision.txt scores.csv contrasts.csv flash/* roles/* metadata/* extra/*/*.jsonl > SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: checked-transfer-evidence

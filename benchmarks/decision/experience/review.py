@@ -11,14 +11,16 @@ from .convention import PAIRS, arms, evaluate, situation
 from .flash import MODEL, verify as verify_flash
 from .lifetime import BLOCKS, prefix, variants
 from .repository import BASE, CONDITIONS, FAMILIES, path
-from .resume import DM_REV
-from .role import verify_continuations
+from .resume import DM_REV, MODES
+from .role import BOUNDARY, CONDITIONS as PRESENTATIONS, verify_continuations
 from .trial import digest, require
 
 SOURCE_REV = "6cd1da2fa329d0d40b786cf9a7db17e00015163c"
 CONVENTION_REV = "b94714158cc0b9a95ea6a18ab56030987158be77"
 FLASH_REV = "72ad7a010be87276ff70d6b3d95a88196d36fa43"
 ROLE_REV = "c6617b7f99bc329b94f58089a35b8a0482045399"
+METADATA_REV = "559b2acf1484476625b9bd897e8429d80c3e3385"
+RESUME_REV = "bbbda4e2c9463d0407886511ad3366126b358e03"
 MODELS = SIZES + ("Flash",)
 # Independent readings of the first markers in the pinned tree, in family order.
 MARKERS = {
@@ -141,6 +143,23 @@ def check_conventions(rows, size, number):
         yield result
 
 
+def check_resumes(rows, size, parents):
+    expected = {(*k, mode) for k in parents for mode in MODES}
+    table = index(rows, expected, lambda r: (r["case"], r["seed"], r["arm"], r["condition"]))
+    for key, parent in parents.items():
+        prompts = set()
+        for mode in MODES:
+            r = table[(*key, mode)]
+            require(r["parent"] == digest(parent) and r["steps"][:BOUNDARY] == parent["steps"][:BOUNDARY]
+                    and BOUNDARY < len(r["steps"]) <= 8, "wrong Qwen continuation")
+            prompt = r["steps"][BOUNDARY]["prompt"]
+            require((prompt == parent["steps"][BOUNDARY]["prompt"]) == (mode == "unchanged"),
+                    "unexpected continuation input")
+            prompts.add(prompt)
+            yield synthetic(mode, size, r)
+        require(len(prompts) == len(MODES), "duplicate continuation prompt")
+
+
 def collect(folder, life_rev):
     _, main = read_records(folder / "records.zip")
     for (size, _, _, _), r in main.items():
@@ -157,8 +176,14 @@ def collect(folder, life_rev):
         yield synthetic("decision", "Flash", r)
     roles = folder / "roles"
     require((roles / "revision.txt").read_text().splitlines()[0] == ROLE_REV, "wrong continuation build")
-    for r in verify_continuations(originals, roles, MODEL):
+    responses = verify_continuations(originals, roles, MODEL)
+    for r in responses:
         require(r["revision"] == ROLE_REV, "unexpected continuation")
+        yield synthetic(r["condition"], "Flash", r)
+    metadata = folder / "metadata"
+    require((metadata / "revision.txt").read_text().splitlines()[0] == METADATA_REV, "wrong metadata build")
+    for r in verify_continuations(originals, metadata, MODEL, responses):
+        require(r["revision"] == METADATA_REV, "unexpected metadata control")
         yield synthetic(r["condition"], "Flash", r)
 
     def get(name, revision):
@@ -187,6 +212,10 @@ def collect(folder, life_rev):
                 require(row["policy"] == "decision" and a["tools"] == b["tools"] and a["initial"] == b["initial"]
                         and a["prompt"] != b["prompt"], "unexpected default input")
                 yield synthetic("decision", size, row)
+            parents = {k: p for k, p in default.items() if len(p["steps"]) > BOUNDARY}
+            if parents:
+                rows = get(f"resume-{size}-{i}/{size}-{i}.jsonl", RESUME_REV)
+                yield from check_resumes(rows, size, parents)
         for block in range(1, BLOCKS+1):
             rows = get(f"lifetime-{size}-{block}/{size}-{block}.jsonl", life_rev)
             expected = {(f"{i:02}{s}", seed, a) for i in range(block, len(DESIGNS)+1, BLOCKS)
@@ -235,6 +264,25 @@ def paired_counts(left, right, width):
                 baseline_all=sum(all(right[k] for k in g) for g in groups.values()))
 
 
+def continuation_pairs(size, arms):
+    pairs = [("native", "text")] + [(p, "revision") for p in PRESENTATIONS]
+    if size in SIZES:
+        pairs += [(p, "unchanged") for p in ("revision", *PRESENTATIONS)]
+    for variant, baseline in pairs:
+        pooled = {}, {}
+        for arm in DEFAULT_ARMS:
+            left, right = arms[f"{variant}/{arm}"], arms[f"{baseline}/{arm}"]
+            if size == "Flash" and baseline == "revision":
+                # This control was only run on originally exhausted histories.
+                left = {k: left[k] for k in right}
+            for results, group in zip((left, right), pooled):
+                group.update({(*k, arm): v for k, v in results.items()})
+            yield dict(model=size, variant=f"{variant}/{arm}", baseline=f"{baseline}/{arm}",
+                       **paired_counts(left, right, None))
+        yield dict(model=size, variant=variant+"/all", baseline=baseline+"/all",
+                   **paired_counts(*pooled, None))
+
+
 def contrasts(rows):
     """Pair outcomes, preserving the seed and requiring the whole layout for group success."""
     for size in MODELS:
@@ -256,12 +304,9 @@ def contrasts(rows):
             pairs += [(f"removed/{a}", f"retained/{a}") for a in ("experience", "stale")]
             pairs += [("format/experience", "retained/experience")]
             pairs += [(f"decision/{a}", f"keep/{a}") for a in DEFAULT_ARMS]
-        else:
-            pairs += [(f"native/{a}", f"text/{a}") for a in DEFAULT_ARMS]
+        yield from continuation_pairs(size, arms)
         for variant, baseline in pairs:
             width = 4 if variant.startswith(("repo/", "history/")) else 2
-            if variant.startswith("native/"):
-                width = None
             yield dict(model=size, variant=variant, baseline=baseline,
                        **paired_counts(arms[variant], arms[baseline], width))
 
@@ -282,7 +327,7 @@ if __name__ == "__main__":
     write_csv(root / "scores.csv", all_rows)
     write_csv(root / "contrasts.csv", list(contrasts(all_rows)))
     for panel in ("keep", "decision", "acquire", "repo", "retained", "removed", "format", "delayed",
-                  "history", "override", "text", "native"):
+                  "history", "override", *MODES):
         for size in MODELS:
             group = [r for r in all_rows if r["panel"] == panel and r["model"] == size]
             for arm in sorted({r["arm"] for r in group}):
