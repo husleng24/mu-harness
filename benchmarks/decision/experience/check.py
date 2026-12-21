@@ -40,10 +40,15 @@ def controls(bin_dir, task, out):
             earlier = prefix(old)
             require(len(earlier) == 2, "partial or mismatched read consumed the hint")
             without = run(bin_dir, work, stores, task, "cold", 0, plan=plan)
-            retained = run(bin_dir, work, stores, task, arm, 0, plan=plan, intervention=branch(earlier, False))
-            removed = run(bin_dir, work, stores, task, arm, 0, plan=plan, intervention=branch(earlier, True))
+            retained = run(bin_dir, work, stores, task, arm, 0, plan=plan, intervention=branch(earlier, "retained"))
+            removed = run(bin_dir, work, stores, task, arm, 0, plan=plan, intervention=branch(earlier, "removed"))
             require(old["passed"] and retained == old and removed["passed"] and
                     removed["steps"] == earlier + without["steps"][2:], "changed more than the hint")
+            if arm == "experience":
+                altered = run(bin_dir, work, stores, task, arm, 0, plan=plan, intervention=branch(earlier, "format"))
+                require(altered["passed"] and altered["steps"][:2] == earlier and
+                        altered["steps"][2]["frame"] not in (old["steps"][2]["frame"], removed["steps"][2]["frame"]),
+                        "format control changed the prefix or had no effect")
         stale = next(r for r in group if r["arm"] == "stale")
         require(prefix(stale) == stale["steps"], "another file consumed the hint")
         cold = group[0]["steps"][0]["frame"]

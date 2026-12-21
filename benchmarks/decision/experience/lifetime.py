@@ -25,8 +25,14 @@ def prefix(row):
     return steps
 
 
-def branch(earlier, remove, template=None):
-    """Both conditions execute identical past actions, then generate a completely fresh suffix."""
+def variants(seed, arm):
+    if seed == SEEDS[0] and arm == "experience":
+        return ("retained", "removed", "format")
+    return ("retained", "removed")
+
+
+def branch(earlier, variant, template=None):
+    """Execute identical past actions, then generate a completely fresh continuation."""
     def apply(body, turn):
         if turn < len(earlier):
             prior = earlier[turn]
@@ -34,9 +40,18 @@ def branch(earlier, remove, template=None):
             if template is not None:
                 require(digest(render(template, body)) == prior["prompt"], "different model prompt")
             return body, prior
-        if not remove:
+        if variant == "retained":
             return body, None
         shown = deepcopy(body)
+        if variant == "format":
+            policy = shown["input"][0]
+            guidance = " a concise final answer distinguishing actual changes, actual verification and unverified work."
+            old = "Give" + guidance
+            new = "Follow the user's explicit final answer format exactly. Otherwise, give" + guidance
+            require(policy["role"] == "developer" and policy["content"].count(old) == 1, "unexpected policy")
+            policy["content"] = policy["content"].replace(old, new)
+            return shown, None
+        require(variant == "removed", "unknown intervention")
         request = shown["input"][1]
         user = json.loads(request["content"])
         require(user.pop("knowledge") == earlier[0]["initial"]["knowledge"], "unexpected attachment")
@@ -53,11 +68,11 @@ def compare(args, reader, previous, task, work, stores, out):
             row = dict(case=task.key, seed=seed, arm=arm, model=reader[1], reused=len(earlier),
                        revision=os.environ["GITHUB_SHA"], original=digest(original))
             if len(earlier) < len(original["steps"]):
-                order = ("retained", "removed")
-                if (task.index+block+(task.side == "A")+(arm == "stale")) % 2:
-                    order = order[::-1]
+                order = variants(seed, arm)
+                start = (task.index+block+(task.side == "A")+(arm == "stale")) % len(order)
+                order = order[start:] + order[:start]
                 for variant in order:
-                    hook = branch(earlier, variant == "removed", reader[2])
+                    hook = branch(earlier, variant, reader[2])
                     result = run(args.bin, work, stores, task, arm, seed, reader=reader, intervention=hook)
                     require(result["steps"][:len(earlier)] == earlier, "observed history diverged")
                     independent_score(task, result)
@@ -68,6 +83,9 @@ def compare(args, reader, previous, task, work, stores, out):
                 a, b = (row[k]["steps"][i] for k in ("retained", "removed"))
                 require(a["frame"] == original["steps"][i]["frame"] and
                         a["prompt"] == original["steps"][i]["prompt"] != b["prompt"], "no contrast")
+                if "format" in row:
+                    require(row["format"]["steps"][i]["prompt"] not in (a["prompt"], b["prompt"]),
+                            "format intervention missing")
             print(json.dumps(row), file=out, flush=True)
             print(task.key, seed, arm, len(earlier), "retained" in row, flush=True)
 

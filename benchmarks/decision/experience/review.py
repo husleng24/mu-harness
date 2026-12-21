@@ -7,7 +7,7 @@ import sys
 
 from .audit import SIZES, independent_score, lines, read_records
 from .cases import DEFAULT_ARMS, DESIGNS, SEEDS, case
-from .lifetime import prefix
+from .lifetime import prefix, variants
 from .repository import BASE, CONDITIONS, FAMILIES, path
 from .trial import digest, require
 
@@ -85,10 +85,13 @@ def check_sources(rows, size, family, seed):
                 r["passed"] == (normal and proof and r["answer"] == correct), "source outcome")
         if arm == "experience" and not hint:
             require(r["steps"][0]["prompt"] == table[key, "cold"]["steps"][0]["prompt"], "failed abstention")
+        named = {marker for marker in labels.values() if re.search(
+            r"(?<![A-Za-z0-9_./-])" + re.escape(marker) + r"(?![A-Za-z0-9_/-])", r["answer"])}
         yield dict(panel="acquire" if old else "repo", model=size, case=family + "/" + key, arm=arm,
                    seed=seed, task=family, subject=",".join(keys), passed=r["passed"], normal=normal,
                    source=proof, proof=proof, answered=r["exact"], exit=r["exit"], error=r["error"],
-                   turns=len(r["steps"]), accepted=len(examples), candidate=bool(hint))
+                   turns=len(r["steps"]), accepted=len(examples), candidate=bool(hint),
+                   literal=normal and proof and named == {labels[k] for k in keys})
 
 
 def collect(folder, life_rev):
@@ -130,7 +133,9 @@ def collect(folder, life_rev):
                 earlier = prefix(original)
                 n = len(earlier)
                 require(pair["original"] == digest(original) and n == pair["reused"], "wrong parent")
-                for variant in ("retained", "removed"):
+                arms = variants(pair["seed"], pair["arm"])
+                require(("format" in pair) == ("format" in arms and n < len(original["steps"])), "format sample")
+                for variant in arms:
                     require((variant in pair) == (n < len(original["steps"])), "missing branch or spurious fork")
                     post = pair.get(variant, original)
                     require((post["case"], post["seed"], post["arm"]) == key and post["steps"][:n] == earlier,
@@ -152,7 +157,7 @@ if __name__ == "__main__":
         writer.writeheader()
         for row in all_rows:
             writer.writerow({k: int(v) if isinstance(v, bool) else v for k, v in row.items()})
-    for panel in ("keep", "decision", "acquire", "repo", "retained", "removed"):
+    for panel in ("keep", "decision", "acquire", "repo", "retained", "removed", "format"):
         for size in SIZES:
             group = [r for r in all_rows if r["panel"] == panel and r["model"] == size]
             for arm in sorted({r["arm"] for r in group}):
