@@ -556,6 +556,8 @@ static char *change_json(const char *path, const char *before, size_t before_siz
         !yyjson_mut_obj_add_strn(doc, root, "after_preview", after + start, b) ||
         !yyjson_mut_obj_add_bool(doc, root, "preview_truncated", a < before_size || b < after_size)) goto done;
     encoded = yyjson_mut_write_opts(doc, 0, &allocator, &n, NULL);
+    /* Reserve the envelope before any replacement. Fixed error names,
+     * booleans and the optional verdict with a 64-bit request fit together. */
     if (encoded == NULL || n > MU_LOCAL_OUTPUT_CAP - 256u) goto done;
     copy = malloc(n + 1);
     if (copy != NULL) memcpy(copy, encoded, n + 1);
@@ -666,7 +668,7 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
 {
     mutation_t m = {0};
     char path[PATH_CAP], *leaf, *slash, *old = NULL, *next = NULL, *change = NULL;
-    char temporary[64] = "";
+    char temporary[64] = "", feedback[96] = "";
     const char *error = "invalid_arguments", *cleanup_error = NULL;
     int parent = -1, inspected = -1, fd = -1, temp = -1, exists = 0, applied = 0, durable = 0, n;
     struct stat before, after;
@@ -817,11 +819,20 @@ done:
     if (parent >= 0 && close(parent) != 0 && cleanup_error == NULL) cleanup_error = "directory_close";
     if (error == NULL) error = cleanup_error;
     if (changes) mu_changes_finish(changes, request->id, applied, durable, cleanup_error != NULL);
+    if (changes && change && !install) {
+        const char *verdict = mu_changes_feedback(changes, m.path, applied, error != NULL, cancel);
+        if (verdict) {
+            n = snprintf(feedback, sizeof(feedback), ",\"check_snapshot\":{\"after_request\":%zu,\"verdict\":\"%s\"}",
+                         request->id, verdict);
+            if (n < 0 || (size_t)n >= sizeof(feedback)) { n = -1; goto release; }
+        }
+    }
     n = snprintf(files->output, sizeof(files->output),
-        "{\"applied\":%s,\"durability_confirmed\":%s,\"cleanup_pending\":%s,\"error\":\"%s\",\"cleanup_error\":\"%s\",\"change\":%s}",
+        "{\"applied\":%s,\"durability_confirmed\":%s,\"cleanup_pending\":%s,\"error\":\"%s\",\"cleanup_error\":\"%s\",\"change\":%s%s}",
         applied < 0 ? "null" : applied ? "true" : "false", durable ? "true" : "false",
         files->pending_directory >= 0 ? "true" : "false", error == NULL ? "none" : error,
-        cleanup_error == NULL ? "none" : cleanup_error, change == NULL ? "null" : change);
+        cleanup_error == NULL ? "none" : cleanup_error, change == NULL ? "null" : change, feedback);
+release:
     free(change); free(next); free(old); mu_json_close(&m.json);
     if (n < 0 || (size_t)n >= sizeof(files->output)) return 1;
     out->status = error == NULL ? MU_ACTION_OK : MU_ACTION_ERROR;

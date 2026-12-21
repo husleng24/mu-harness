@@ -11,6 +11,8 @@
 #define MU_LOCAL_FILE_CAP 262144u /**< Maximum existing/resulting text-file bytes for mutation. */
 #define MU_LOCAL_ARGUMENT_CAP 65536u /**< Maximum JSON argument bytes for write/edit/process. */
 #define MU_PROCESS_CAPTURE_CAP 2048u /**< Captured prefix bytes per output stream; excess is drained. */
+#define MU_PROCESS_FAILURE_TAIL_CAP 256u /**< Extra suffix bytes per overlong stream on a normal failed run_process. */
+#define MU_DIRECTORY_RULE_CAP 64u /**< Maximum distinct AGENTS.md sources tracked per task. */
 
 /** Caller-owned configuration, borrowed unchanged until successful adapter close. */
 typedef struct {
@@ -176,6 +178,12 @@ mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scop
  * this action, and null means EIO/interruption left the replacement outcome
  * uncertain. Never automatically retry an uncertain mutation. Error strings are
  * "none" on success. change describes prepared content, not proof of commit.
+ * When a selected collection explicitly binds a public comparison through
+ * mu_changes_select_feedback, a matching write or edit may also return
+ * check_snapshot. Its after_request identifies this action. Its verdict is
+ * pass or fail for a complete comparison, unknown for uncertain evidence,
+ * unchecked for an applied change without a check. Never carry a verdict
+ * forward to later edits. A successful no-op may recheck existing bytes.
  * Each preview carries at most 2048 UTF-8-complete bytes. If either file
  * exceeds that limit, both start near the first difference and may omit a
  * common tail. preview_offset is the shared byte offset (zero if absent).
@@ -204,7 +212,13 @@ mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scop
  * descriptor cleanup failure even alongside a launch_errno or a full stream
  * read. Printable ASCII and LF/CR/TAB are preserved,
  * backslashes doubled, other bytes rendered as \\xHH. Both streams are drained
- * concurrently after their capture limits. Nonzero exits/signals/start failures
+ * concurrently after their capture limits. stdout and stderr retain the first
+ * MU_PROCESS_CAPTURE_CAP bytes each. On a normal nonzero exit after complete
+ * drainage, each truncated stream also has stdout_tail or stderr_tail with
+ * separately escaped text (up to MU_PROCESS_FAILURE_TAIL_CAP original bytes)
+ * and omitted_bytes between prefix and suffix, possibly zero. The prefix
+ * truncation flag stays true even for a zero gap. No extra bytes on signals,
+ * timeouts, cancellation or incomplete capture. Nonzero exits/signals/start failures
  * are ERROR observations, not adapter failures. Early argument/cancellation/result
  * allocation failures may instead return bounded plain-text diagnostics.
  * Timeout/cancel sends TERM, then

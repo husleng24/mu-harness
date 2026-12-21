@@ -75,6 +75,7 @@ typedef struct {
     int diff; /**< Include local text changes on stderr. */
     const char *track; /**< Optional selected baseline path before the first action. */
     const char *actual, *reference; /**< Optional authorized result and pinned reference paths. */
+    int check_feedback; /**< Share snapshot verdicts for approved file operations on actual. */
 } mu_run_options_t;
 /** Parse a one-shot command without I/O. Requires absolute workspace, --allow-read,
  * model, task and explicit --requests shared by main and summary dispatches.

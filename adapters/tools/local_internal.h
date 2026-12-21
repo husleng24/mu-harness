@@ -29,6 +29,10 @@ void mu_changes_command(mu_changes_t *changes, size_t request, const mu_tool_out
 int mu_changes_prepare(mu_changes_t *changes, const char *path, const char *old, size_t old_size,
                        const char *next, size_t new_size);
 void mu_changes_finish(mu_changes_t *changes, size_t request, int applied, int durable, int cleanup);
+/* After finish, return a static snapshot verdict only for the selected
+ * public output. NULL leaves the observation unchanged. Never retry a write. */
+const char *mu_changes_feedback(mu_changes_t *changes, const char *path, int applied, int failed,
+                                const mu_cancel_t *cancel);
 /* Return an owned fd, -1 on lookup failure or MU_FD_CLOSE_FAILED on cleanup
  * failure. A single dot names the pinned root. Preserve openat errno on
  * lookup failure so the launcher can distinguish path and resource errors. */

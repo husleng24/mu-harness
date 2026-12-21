@@ -29,6 +29,7 @@ struct mu_changes {
     struct { size_t run, request, epoch; int returned, code; } command;
     file_t files[PATHS];
     check_t tests[CHECKS];
+    const file_t *feedback_actual, *feedback_reference;
     file_t *pending;
     image_t next;
     int untracked, gap;

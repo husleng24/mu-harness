@@ -40,6 +40,13 @@ static int text(mu_bytes_t s)
 
 static int valid(const mu_fact_t *f, mu_action_status_t status)
 {
+    size_t i;
+    if (f->source_count && (!f->sources || f->source_count > (size_t)-1 / sizeof(*f->sources) ||
+        status == MU_ACTION_DENIED || (f->kind != MU_FACT_EVENT && f->kind != MU_FACT_RESULT))) return 0;
+    for (i = 0; i < f->source_count; ++i) {
+        const mu_fact_source_t *source = &f->sources[i];
+        if (!source->name.size || !text(source->name) || !text(source->content)) return 0;
+    }
     if (!text(f->key) || !text(f->value) || (f->version.size && !f->version.data)) return 0;
     if (f->full_value.size && (f->kind != MU_FACT_RESULT || !f->value.size || !text(f->full_value))) return 0;
     if (f->excerpt.size && (!f->full_value.size || !text(f->excerpt))) return 0;
@@ -149,6 +156,30 @@ static int field(yyjson_mut_doc *d, yyjson_mut_val *row, const char *name, mu_by
     return !value.size || yyjson_mut_obj_add_strncpy(d, row, name, (const char *)value.data, value.size);
 }
 
+/* Fold documents separately from results. Newer raw observations suppress
+ * the older document too, but need no second copy in the summary. */
+static int update_sources(yyjson_mut_doc *d, yyjson_mut_val **map, const mu_fact_t *f, size_t record, size_t cut)
+{
+    size_t i;
+    for (i = 0; i < f->source_count; ++i) {
+        const mu_fact_source_t *s = &f->sources[i];
+        const char *name = (const char *)s->name.data;
+        yyjson_mut_val *key, *entry;
+        if (record >= cut) {
+            if (*map) (void)yyjson_mut_obj_remove_keyn(*map, name, s->name.size);
+            continue;
+        }
+        if (!*map && !(*map = yyjson_mut_obj(d))) return 0;
+        key = yyjson_mut_strncpy(d, name, s->name.size);
+        entry = yyjson_mut_obj(d);
+        if (!key || !entry || !yyjson_mut_obj_add_uint(d, entry, "observed_at", (uint64_t)record) ||
+            !(s->content.data ? yyjson_mut_obj_add_strncpy(d, entry, "content",
+                (const char *)s->content.data, s->content.size) : yyjson_mut_obj_add_null(d, entry, "content")) ||
+            !yyjson_mut_obj_put(*map, key, entry)) return 0;
+    }
+    return 1;
+}
+
 /* Only expose named observations, never proposals, superseded results or an
  * entire journal range. A non-NULL reference can point to a zero-byte output. */
 static int reference(struct mu_decision_snapshot *view, const mu_record_t *records,
@@ -238,6 +269,35 @@ static mu_session_error_t render(yyjson_alc *pool, yyjson_mut_val *root, size_t 
     return MU_SESSION_OK;
 }
 
+/* A source body may be larger than the detail budget on its own. Either
+ * show all of them or leave exact names for rereading. Never collapse a
+ * deletion, an empty file and a body withheld for size into one value. */
+static mu_session_error_t compact_view(mu_json_writer_t *writer, yyjson_mut_val *root, size_t capacity,
+                                       size_t limit, mu_bytes_t *out)
+{
+    yyjson_alc *pool = &writer->allocator;
+    yyjson_mut_val *map = yyjson_mut_obj_get(root, "sources"), *key, *entry;
+    mu_bytes_t bodies = {0};
+    mu_session_error_t rc;
+    size_t i, count;
+    if (map) {
+        rc = render(pool, map, limit, &bodies);
+        if (rc != MU_SESSION_OK) return rc;
+        if (bodies.size) {
+            pool->free(pool->ctx, (void *)bodies.data);
+            rc = render(pool, root, capacity, out);
+            if (rc != MU_SESSION_OK || out->size) return rc;
+        }
+        yyjson_mut_obj_foreach(map, i, count, key, entry) {
+            yyjson_mut_val *content = yyjson_mut_obj_get(entry, "content");
+            if (!yyjson_mut_is_str(content) || !yyjson_mut_get_len(content)) continue;
+            if (!yyjson_mut_obj_remove_key(entry, "content") ||
+                !yyjson_mut_obj_add_bool(writer->doc, entry, "omitted", 1)) return MU_SESSION_RESOURCE;
+        }
+    }
+    return render(pool, root, capacity, out);
+}
+
 static mu_session_error_t encode(struct mu_decision_snapshot *view, yyjson_mut_val *root, yyjson_mut_val *rows,
                                   const state_t *states, size_t capacity, size_t limit, size_t cut, mu_bytes_t *summary)
 {
@@ -246,7 +306,7 @@ static mu_session_error_t encode(struct mu_decision_snapshot *view, yyjson_mut_v
     size_t i, count, remaining = limit;
     int expand = 0, selected = 0;
     mu_bytes_t compact = {0}, full_view = {0};
-    mu_session_error_t rc = render(pool, root, capacity, &compact);
+    mu_session_error_t rc = compact_view(&view->writer, root, capacity, limit, &compact);
     if (rc != MU_SESSION_OK) return rc;
     if (!compact.size) return MU_SESSION_RESOURCE;
     *summary = compact;
@@ -307,7 +367,7 @@ mu_session_error_t mu_decision_build(struct mu_decision_snapshot *view,
     int have_inputs = 0;
     yyjson_alc *pool = &view->writer.allocator;
     yyjson_mut_doc *d;
-    yyjson_mut_val *root, *events, *rows;
+    yyjson_mut_val *root, *events, *rows, *sources = NULL;
     state_t *states;
     if (!detail || detail > c->summary_bytes) detail = c->summary_bytes;
     /* Each observation has a distinct preceding action. Even with one large
@@ -327,9 +387,7 @@ mu_session_error_t mu_decision_build(struct mu_decision_snapshot *view,
     if (!states || !view->references || !root || !events || !rows ||
         !yyjson_mut_obj_add_str(d, root, "kind", "mu_decision") ||
         !yyjson_mut_obj_add_val(d, root, "events", events) ||
-        !yyjson_mut_obj_add_val(d, root, "states", rows) ||
-        !yyjson_mut_obj_add_uint(d, root, "source_revision", (uint64_t)n) ||
-        !yyjson_mut_obj_add_uint(d, root, "first_record", (uint64_t)cut)) return MU_SESSION_RESOURCE;
+        !yyjson_mut_obj_add_val(d, root, "states", rows)) return MU_SESSION_RESOURCE;
     for (i = 0; i < n; ++i) view->references[i] = (mu_bytes_t){0};
 
     /* mu_memory_check already proved positional pairing, including unequal
@@ -345,6 +403,7 @@ mu_session_error_t mu_decision_build(struct mu_decision_snapshot *view,
         rc = memory->describe(memory->context, a, &records[i], &f);
         if (rc == MU_STORAGE_TOO_SMALL || rc == MU_SIZE_OVERFLOW) return MU_SESSION_RESOURCE;
         if (rc != MU_OK || !valid(&f, records[i].data.observation.status)) return MU_SESSION_POLICY;
+        if (f.source_count && !update_sources(d, &sources, &f, i, cut)) return MU_SESSION_RESOURCE;
         if (f.kind == MU_FACT_OMIT) continue;
         /* A frozen view cannot track changes in validity or revocation. */
         if (view->historical && (f.version.size || f.kind == MU_FACT_INPUT || f.kind == MU_FACT_REVOKE))
@@ -362,6 +421,9 @@ mu_session_error_t mu_decision_build(struct mu_decision_snapshot *view,
     }
     for (i = 0; i < count; ++i)
         if (!state(view, records, &states[i], rows)) return MU_SESSION_RESOURCE;
+    if ((sources && yyjson_mut_obj_size(sources) && !yyjson_mut_obj_add_val(d, root, "sources", sources)) ||
+        !yyjson_mut_obj_add_uint(d, root, "source_revision", (uint64_t)n) ||
+        !yyjson_mut_obj_add_uint(d, root, "first_record", (uint64_t)cut)) return MU_SESSION_RESOURCE;
     view->states = states;
     view->state_count = count;
     return encode(view, root, rows, states, c->summary_bytes, detail, cut, summary);

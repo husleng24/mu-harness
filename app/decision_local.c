@@ -1,5 +1,6 @@
 #include "decision_local.h"
 #include "shared/json.h"
+#include "tools/jobs.h"
 #include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
@@ -82,6 +83,64 @@ static mu_bytes_t excerpt(mu_local_decision_t *s, const char *content, size_t co
     return (mu_bytes_t){(const unsigned char *)s->lines, used};
 }
 
+static int keep_text(mu_local_decision_t *s, size_t *used, const char *text, mu_bytes_t *span)
+{
+    size_t length = strlen(text);
+    if (length >= sizeof(s->source_text) - *used) return 0;
+    memcpy(s->source_text + *used, text, length + 1);
+    *span = (mu_bytes_t){s->source_text + *used, length};
+    *used += length + 1;
+    return 1;
+}
+
+/* Rule changes occur only on the discovering read. Keep their identity
+ * independent of the file range, including when that read itself failed. */
+static mu_result_t sources(mu_local_decision_t *s, yyjson_val *changes, mu_fact_t *f)
+{
+    size_t i, count, used = 0;
+    yyjson_val *item;
+    if (!changes) return MU_OK;
+    if (!yyjson_arr_size(changes)) return MU_INVALID_ARGUMENT;
+    if (yyjson_arr_size(changes) > MU_DIRECTORY_RULE_CAP) return MU_STORAGE_TOO_SMALL;
+    yyjson_arr_foreach(changes, i, count, item) {
+        const char *name = mu_json_string(yyjson_obj_get(item, "source"));
+        yyjson_val *value = yyjson_obj_get(item, "content");
+        const char *body = mu_json_string(value);
+        if (!mu_json_object(item) || !name || !*name || (!body && !yyjson_is_null(value)))
+            return MU_INVALID_ARGUMENT;
+        s->sources[i].content = (mu_bytes_t){0};
+        if (!keep_text(s, &used, name, &s->sources[i].name) ||
+            (body && !keep_text(s, &used, body, &s->sources[i].content))) return MU_STORAGE_TOO_SMALL;
+    }
+    f->sources = s->sources;
+    f->source_count = yyjson_arr_size(changes);
+    return MU_OK;
+}
+
+/* Keeping the entire failed read as event text would reintroduce obsolete
+ * guidance on every rebuild. Preserve its other diagnostics and raw reference. */
+static mu_result_t read_error(mu_local_decision_t *s, yyjson_val *root, mu_fact_t *f)
+{
+    mu_json_writer_t writer = {0};
+    yyjson_mut_val *details;
+    yyjson_val *key, *value;
+    size_t i, count;
+    mu_result_t rc = MU_STORAGE_TOO_SMALL;
+    if (!mu_json_writer_open(&writer, MU_LOCAL_OUTPUT_CAP) || !(details = yyjson_mut_obj(writer.doc))) goto done;
+    yyjson_obj_foreach(root, i, count, key, value) {
+        if (yyjson_equals_str(key, "directory_rules")) continue;
+        if (!yyjson_mut_obj_add_val(writer.doc, details, yyjson_get_str(key),
+                                    yyjson_val_mut_copy(writer.doc, value))) goto done;
+    }
+    if (mu_json_write(&writer, details, s->range, sizeof(s->range))) {
+        f->value = bytes(s->range);
+        rc = MU_OK;
+    }
+done:
+    mu_json_writer_close(&writer);
+    return rc;
+}
+
 /* Range identity comes from the local tool contract. No amount of repeated
  * reading proves the bytes have not changed since the last observation. */
 static mu_result_t range(mu_local_decision_t *s, const mu_action_t *a, const mu_record_t *r,
@@ -110,11 +169,14 @@ static mu_result_t range(mu_local_decision_t *s, const mu_action_t *a, const mu_
         path, yyjson_get_uint(offset), yyjson_get_uint(length));
     if (n < 0 || (size_t)n >= sizeof(s->key)) { rc = MU_STORAGE_TOO_SMALL; goto done; }
     f->key = bytes(s->key);
+    rc = sources(s, yyjson_obj_get(root, "directory_rules"), f);
+    if (rc != MU_OK) goto done;
     if (r->data.observation.status == MU_ACTION_ERROR) {
-        f->value = r->data.observation.output;
-        rc = MU_OK;
+        if (f->source_count) rc = read_error(s, root, f);
+        else f->value = r->data.observation.output;
         goto done;
     }
+    rc = MU_INVALID_ARGUMENT;
     if (!content || !yyjson_is_bool(more) || !yyjson_equals_str(yyjson_obj_get(root, "path"), path) ||
         !yyjson_equals(offset, yyjson_obj_get(root, "offset"))) goto done;
     count = strlen(content);
@@ -152,10 +214,12 @@ done:
     return rc;
 }
 
-static mu_result_t mutation(mu_local_decision_t *s, const mu_action_t *a, yyjson_val *root, mu_fact_t *f)
+static mu_result_t mutation(mu_local_decision_t *s, const mu_action_t *a, const mu_record_t *r,
+                            yyjson_val *root, mu_fact_t *f)
 {
     mu_json_t args = {0};
     yyjson_val *target = yyjson_obj_get(root, "change");
+    yyjson_val *check = yyjson_obj_get(root, "check_snapshot");
     const char *error = mu_json_string(yyjson_obj_get(root, "error"));
     const char *cleanup = mu_json_string(yyjson_obj_get(root, "cleanup_error"));
     const char *path;
@@ -180,6 +244,21 @@ static mu_result_t mutation(mu_local_decision_t *s, const mu_action_t *a, yyjson
         flag(yyjson_obj_get(root, "cleanup_pending")), *error ? " error=" : "", error,
         *cleanup ? " cleanup_error=" : "", cleanup);
     if (n < 0 || (size_t)n >= sizeof(s->detail)) goto done;
+    if (check) {
+        yyjson_val *after = yyjson_obj_get(check, "after_request");
+        const char *verdict = mu_json_string(yyjson_obj_get(check, "verdict"));
+        size_t used = (size_t)n;
+        if (!mu_json_object(check) || !yyjson_is_uint(after) || yyjson_get_uint(after) != r->request_id ||
+            !r->request_id || !verdict || yyjson_is_null(yyjson_obj_get(root, "change")) ||
+            (strcmp(verdict, "unknown") && strcmp(verdict, "unchecked") &&
+             (r->data.observation.status != MU_ACTION_OK || (strcmp(verdict, "pass") && strcmp(verdict, "fail"))))) {
+            rc = MU_INVALID_ARGUMENT;
+            goto done;
+        }
+        n = snprintf(s->detail + used, sizeof(s->detail) - used, " check_after_request=%zu verdict=%s",
+                     r->request_id, verdict);
+        if (n < 0 || (size_t)n >= sizeof(s->detail) - used) goto done;
+    }
     f->key = bytes(s->key);
     f->value = bytes(s->detail);
     rc = MU_OK;
@@ -193,15 +272,16 @@ static int zero(yyjson_val *value)
     return yyjson_is_uint(value) && yyjson_get_uint(value) == 0;
 }
 
-/* A nonzero exit can carry the only explanation of a failed check.
- * Preserve the exit and error, spending at most the former flag budget.
- * A single nonempty stream owns the entire tail unambiguously. */
+/* Spend at most the original flag budget on inline output. On a normal
+ * failure with two streams, identify the omitted stdout explicitly so the
+ * complete stderr can still own the untrusted remainder of the string. */
 static int process_detail(mu_local_decision_t *s, yyjson_val *root, mu_action_status_t status)
 {
     yyjson_val *exit_code = yyjson_obj_get(root, "exit_code");
     yyjson_val *timeout = yyjson_obj_get(root, "timed_out"), *incomplete = yyjson_obj_get(root, "output_incomplete");
     yyjson_val *out_cut = yyjson_obj_get(root, "stdout_truncated"), *err_cut = yyjson_obj_get(root, "stderr_truncated");
     const char *error = mu_json_string(yyjson_obj_get(root, "error"));
+    const char *job = mu_json_string(yyjson_obj_get(root, "log_job"));
     const char *out, *err, *result, *streams, *body, *p;
     char code[32] = "unknown", prefix[sizeof(s->detail)];
     size_t cost;
@@ -210,7 +290,16 @@ static int process_detail(mu_local_decision_t *s, yyjson_val *root, mu_action_st
     n = snprintf(s->detail, sizeof(s->detail),
         "child_exit=%s error=%s timed_out=%s output_incomplete=%s stdout_truncated=%s stderr_truncated=%s",
         code, error ? error : "unknown", flag(timeout), flag(incomplete), flag(out_cut), flag(err_cut));
-    if (n < 0 || (size_t)n >= sizeof(s->detail) || !error || !yyjson_is_uint(exit_code) ||
+    if (n < 0 || (size_t)n >= sizeof(s->detail)) return n;
+    if ((yyjson_is_true(out_cut) || yyjson_is_true(err_cut)) && job && strlen(job) == MU_JOB_HANDLE - 1u &&
+        strspn(job, "0123456789abcdef") == MU_JOB_HANDLE - 1u) {
+        /* This is the historical handle only. The jobs owner still checks
+         * expiration at execution and the Host still requires approval. */
+        length = snprintf(s->detail + n, sizeof(s->detail) - (size_t)n,
+                          " log_job=%s expires=next_run_process", job);
+        return length < 0 ? length : n + length;
+    }
+    if (!error || !yyjson_is_uint(exit_code) ||
         !zero(yyjson_obj_get(root, "signal")) || !zero(yyjson_obj_get(root, "launch_errno")) ||
         !yyjson_is_true(yyjson_obj_get(root, "started")) ||
         !yyjson_is_false(yyjson_obj_get(root, "cancelled")) ||
@@ -222,12 +311,13 @@ static int process_detail(mu_local_decision_t *s, yyjson_val *root, mu_action_st
     else return n;
     out = mu_json_string(yyjson_obj_get(root, "stdout"));
     err = mu_json_string(yyjson_obj_get(root, "stderr"));
-    if (!out || !err || (*out && *err) ||
+    if (!out || !err || (*out && *err && status != MU_ACTION_ERROR) ||
         !yyjson_equals_str(yyjson_obj_get(root, "encoding"), "escaped-bytes")) return n;
-    streams = *out ? "stderr=empty stdout_text=" : *err ? "stdout=empty stderr_text=" : "stdout=empty stderr=empty";
+    streams = *out && *err ? "stdout=omitted stderr_text=" : *out ? "stderr=empty stdout_text=" :
+        *err ? "stdout=empty stderr_text=" : "stdout=empty stderr=empty";
     length = snprintf(prefix, sizeof(prefix), "child_exit=%s%s streams_complete=yes %s", code, result, streams);
     if (length < 0 || length > n) return n;
-    body = *out ? out : err;
+    body = *err ? err : out;
     cost = (size_t)length;
     for (p = body; *p; ++p) {
         /* escaped-bytes leaves only LF, CR and TAB as literal controls. */
@@ -264,7 +354,7 @@ static mu_result_t describe(void *context, const mu_action_t *a, const mu_record
     if (!mu_json_read(&json, output.data, output.size, MU_LOCAL_OUTPUT_CAP) ||
         !mu_json_object(root = yyjson_doc_get_root(json.doc))) { rc = MU_INVALID_ARGUMENT; goto done; }
     if (named(a, "read_file")) rc = range(s, a, r, root, f);
-    else if (named(a, "write_file") || named(a, "edit_file")) rc = mutation(s, a, root, f);
+    else if (named(a, "write_file") || named(a, "edit_file")) rc = mutation(s, a, r, root, f);
     else if (command) {
         n = process_detail(s, root, status);
     } else if (status == MU_ACTION_ERROR) f->value = output;
