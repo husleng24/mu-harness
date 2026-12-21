@@ -138,7 +138,7 @@ direct 和 examples 只在本地模型桥接处改变用户封套中的同一个
 
 [工作流](../../../.github/workflows/experience.yml)中 `[experience-study] [experience-default]` 从头测试默认策略。`[experience-audit]` 从固定主试验运行下载记录，按模型、布局、侧别、种子和条件核对完整性，逐条重放。额外指定 `[experience-lifetime]` 才会生成配对后续。汇总作业还要求指定版本的源码任务与默认策略记录全部可用。
 
-托管工作区内解开 `checked-transfer-evidence` 后可从 `benchmarks/decision` 核对。以下命令假定 `STUDY` 为产物解开后的绝对路径，`GITHUB_WORKSPACE` 为当前签出位置。汇总重新生成到单独的临时目录，保留归档结果。
+托管工作区内解开 `checked-transfer-evidence` 后可从 `benchmarks/decision` 核对。以下命令假定 `STUDY` 为产物解开后的绝对路径，`GITHUB_WORKSPACE` 为当前签出位置，`CORPUS` 为单独签出的 2d948c183605b31adee3a1b7b8d7ebaa3362ee9e 目录，至少包含未修改的 include 与 tests。汇总重新生成到单独的临时目录，保留归档结果。
 
 ```sh
 (cd "$STUDY" && sha256sum --check SHA256SUMS)
@@ -148,7 +148,7 @@ python3 -B -m experience.receipts "$GITHUB_WORKSPACE/probe" "$STUDY/flash" "$STU
 python3 -B -m experience.audit "$STUDY/records.zip" --bin "$GITHUB_WORKSPACE/probe"
 tmp=$(mktemp -d)
 cp -r "$STUDY/records.zip" "$STUDY/extra" "$STUDY/flash" "$STUDY/roles" "$STUDY/metadata" "$tmp/"
-python3 -B -m experience.review "$tmp" "$(cat "$STUDY/revision.txt")"
+python3 -B -m experience.review "$tmp" "$(cat "$STUDY/revision.txt")" "$CORPUS"
 cmp "$tmp/scores.csv" "$STUDY/scores.csv"
 cmp "$tmp/contrasts.csv" "$STUDY/contrasts.csv"
 ```
@@ -160,3 +160,5 @@ cmp "$tmp/contrasts.csv" "$STUDY/contrasts.csv"
 三个模型的原始计分在 decision。续答按进入重建的现场配对，text 和 native 分别用文本和原生格式重现最近一批工具回执，revision 只增加版本号，unchanged 是 Qwen 的无改动重新采样。Flash 的 revision 对照只覆盖原本耗尽步数的 24 条，因此相关差值也限于这 24 条。比较中的 all 表示跨 cold、experience 和 stale 汇总，匹配时仍区分这三个条件。某些布局只有一侧进入这一阶段，因而不报告整组指标。续答包含三轮既有的工具行动，实际计费只看 `flash/usage.jsonl`、`roles/usage.jsonl` 和 `metadata/usage.jsonl` 中的请求及结果。
 
 `experience.receipts` 只重放 text 的已记录回答，使用同一 CLI 和配置，装配时选择 `mu_codex_model_with_last_batch`。请求从 C 输出后只核对，禁止修改。逐轮比较完整 CLI 帧、动作、回执及最终判分，另对 Flash 的续答核对曾发给 API 的请求体摘要。Qwen 重放只检查进入模板前的 CLI 帧。此步骤无模型和密钥。
+
+`[source-study] [inventory-models]` 启动项目清单实验。inventory 代表原始轨迹，receipt 代表在换代时重复最新回执。项目规则条件为 project，原文召回为 recall。汇总从固定树重算初始文件、实际读到的字节前缀和预期文件集合的摘要，逐步核对修改前的读取及最终回读。triggered 表示原轨迹进入了换代，reused 表示未进入时沿用原结果。reported 仅检查两个字串，before 表示写入前已获得两份证据。

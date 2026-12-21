@@ -425,6 +425,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 2d948c183605b31adee3a1b7b8d7ebaa3362ee9e
+          path: corpus
+          sparse-checkout: |
+            include
+            tests
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: replayed-study
@@ -474,6 +482,12 @@ jobs:
           github-token: ${{ github.token }}
           run-id: '50751888620'
           pattern: resume-*
+          path: study/extra
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: '50755114790'
+          pattern: inventory-*
           path: study/extra
       - name: Compare the opt-in C adapter with every measured text continuation
         run: |

@@ -46,6 +46,13 @@ def mentions(answer, value):
     return re.search(r"(?<![\w./-])" + re.escape(value) + r"(?![\w/-]|\.\w)", answer) is not None
 
 
+def sources(root):
+    head = subprocess.check_output(["git", "-C", root, "rev-parse", "HEAD"], text=True)
+    require(head.strip() == BASE, "wrong checkout")
+    return {p.relative_to(root).as_posix(): p.read_bytes() for d in ("include", "tests")
+            for p in sorted((root / d).iterdir()) if p.is_file() and p.suffix in (".c", ".h")}
+
+
 def grade(steps, result, verified, name, value, edit, expected):
     """Order is by model request. Reads in a write batch cannot justify that write."""
     source, original, writes, applied, confirmed = [], [], [], [], []
@@ -169,21 +176,23 @@ def execute(args, work, store, family, subject, edit, arm, reader, parent=None, 
 def block(args, reader, stream):
     family, subjects = BLOCKS[args.block-1]
     training = FAMILIES[family][1]
+    corpus = sources(args.tree)
+    controls = []
     hidden = {path(kind, s) for kind, names in BLOCKS for s in names}
     with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"], prefix="mu-exp-") as root, \
             tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"], prefix="mu-store-") as directory:
         work, store = Path(root), Path(directory)
         for folder in ("include", "tests"):
             (work / folder).mkdir()
-            for p in (args.tree / folder).iterdir():
-                if p.is_file() and p.suffix in (".c", ".h") and folder+"/"+p.name not in hidden:
-                    (work / folder / p.name).write_bytes(p.read_bytes())
+        for name, data in corpus.items():
+            if name not in hidden:
+                (work / name).write_bytes(data)
         history = episode(args.bin, work, store, family, training, "store", {}, SEED, None, None, False)
         cli = args.bin / "harness/mu"
         require(history["passed"] and len(accept(cli, work, store, family, history)) == 2, "invalid history")
         manage(cli, "remember", store, work, "layout", family, "2", "0", "--", rule(family))
         for name in hidden:
-            (work / name).write_bytes((args.tree / name).read_bytes())
+            (work / name).write_bytes(corpus[name])
         for i, subject in enumerate(subjects):
             for edit in (False, True):
                 # Literal recall is read-only. Project guidance is available
@@ -200,17 +209,19 @@ def block(args, reader, stream):
 
                     original = compare()
                     post = compare(original) if len(original["steps"]) > BOUNDARY else None
+                    sample = dict(tree=BASE, seed=SEED, family=family, subject=subject, edit=edit, arm=arm,
+                                  history=history["seen"], original=original, post=post)
                     if reader:
-                        print(json.dumps(dict(model=reader[1], revision=os.environ["GITHUB_SHA"], tree=BASE,
-                                              seed=SEED, family=family, subject=subject, edit=edit, arm=arm,
-                                              history=history["seen"], original=original, post=post)),
-                              file=stream, flush=True)
+                        sample.update(model=reader[1], revision=os.environ["GITHUB_SHA"])
+                        print(json.dumps(sample), file=stream, flush=True)
                     else:
+                        controls.append(sample)
                         require(original["passed"] and (not edit or post == dict(original, steps=post["steps"])),
                                 "incorrect positive control")
                         for error in (("early", "missing", "unverified") if edit else ("missing",)):
                             require(not execute(*params, None, negative=error)["passed"], "invalid success")
                     print(subject, edit, arm, original["passed"], post and post["passed"], flush=True)
+    return controls
 
 
 if __name__ == "__main__":
@@ -221,12 +232,21 @@ if __name__ == "__main__":
     parser.add_argument("--hosted", nargs=2, metavar=("MODEL", "OUT"))
     arguments = parser.parse_args()
     require(os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted", "hosted only")
-    head = subprocess.check_output(["git", "-C", arguments.tree, "rev-parse", "HEAD"], text=True)
-    require(head.strip() == BASE, "wrong checkout")
     if arguments.hosted:
         model = load_reader(Path(arguments.hosted[0]))
         require(model[1] == "Qwen3-" + os.environ["SIZE"] + "-Q4_K_M", "wrong model")
         with Path(arguments.hosted[1]).open("x") as log:
             block(arguments, model, log)
     else:
-        block(arguments, None, None)
+        from .review import check_inventory
+        cases = block(arguments, None, None)
+        verified = list(check_inventory(cases, "script", arguments.block, sources(arguments.tree)))
+        require(len(verified) == 42 and all(r["passed"] for r in verified), "inventory audit")
+        # A matching terminal answer must not hide a changed workspace.
+        cases[0]["original"]["final"] = digest("other")
+        try:
+            list(check_inventory(cases, "script", arguments.block, sources(arguments.tree)))
+        except ValueError as exc:
+            require(str(exc) == "wrong tree outcome", "unrelated inventory audit failure")
+        else:
+            raise ValueError("accepted altered tree outcome")

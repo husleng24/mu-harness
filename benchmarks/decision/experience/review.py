@@ -5,12 +5,13 @@ from pathlib import Path
 import re
 import sys
 
-from .audit import SIZES, independent_score, lines, read_records
+from . import inventory
+from .audit import SIZES, independent_score, lines, read_records, sha
 from .cases import DEFAULT_ARMS, DESIGNS, SEEDS, TARGET, case
 from .convention import PAIRS, arms, evaluate, situation
 from .flash import MODEL, verify as verify_flash
 from .lifetime import BLOCKS, prefix, variants
-from .repository import BASE, CONDITIONS, FAMILIES, path
+from .repository import BASE, CONDITIONS, FAMILIES, marker, path
 from .resume import DM_REV, MODES
 from .role import BOUNDARY, CONDITIONS as PRESENTATIONS, verify_continuations
 from .trial import digest, require
@@ -21,6 +22,7 @@ FLASH_REV = "72ad7a010be87276ff70d6b3d95a88196d36fa43"
 ROLE_REV = "c6617b7f99bc329b94f58089a35b8a0482045399"
 METADATA_REV = "559b2acf1484476625b9bd897e8429d80c3e3385"
 RESUME_REV = "bbbda4e2c9463d0407886511ad3366126b358e03"
+INVENTORY_REV = "692fac51356b1700f1fa7a4b11da207f9022df36"
 MODELS = SIZES + ("Flash",)
 # Independent readings of the first markers in the pinned tree, in family order.
 MARKERS = {
@@ -160,7 +162,82 @@ def check_resumes(rows, size, parents):
         require(len(prompts) == len(MODES), "duplicate continuation prompt")
 
 
-def collect(folder, life_rev):
+def check_inventory(rows, size, block, corpus):
+    family, subjects = inventory.BLOCKS[block-1]
+    wanted = {(s, edit, a) for s in subjects for edit in (False, True)
+              for a in (*inventory.ARMS, "recall") if not edit or a != "recall"}
+    table = index(rows, wanted, lambda r: (r["subject"], r["edit"], r["arm"]))
+    files = {p: sha(b) for p, b in corpus.items()}
+    for (subject, edit, arm), sample in table.items():
+        require(sample["tree"] == BASE and sample["family"] == family and sample["seed"] == inventory.SEED and
+                sample["history"].keys() == set(FAMILIES[family][1]), "wrong inventory inputs")
+        name = path(family, subject)
+        hit = marker(family, corpus[name].decode())
+        value = hit.group(1)
+        start = files.copy()
+        if edit:
+            start[TARGET] = digest(inventory.START)
+        expected = start.copy()
+        if arm == "project":
+            expected["AGENTS.md"] = digest(inventory.rule(family))
+        target = digest(f"source={name}\nmarker={value}\ntracked=true\n")
+        if edit:
+            expected[TARGET] = target
+        original, post = sample["original"], sample["post"]
+        triggered = len(original["steps"]) > BOUNDARY
+        require(triggered == (post is not None), "missing or extra receipt trial")
+        if post:
+            require(original["steps"][:BOUNDARY] == post["steps"][:BOUNDARY] and
+                    original["steps"][BOUNDARY]["prompt"] != post["steps"][BOUNDARY]["prompt"],
+                    "different prefix or unchanged prompt")
+        for panel, r in (("inventory", original), ("receipt", post or original)):
+            require(r["initial"] == digest(dict(sorted(start.items()))) and
+                    r["files"] == (r["final"] == digest(dict(sorted(expected.items())))), "wrong tree outcome")
+            seen, reads, writes, applied, checked = set(), [], [], [], []
+            steps = r["steps"]
+            require(steps[0]["initial"]["task"] == inventory.instruction(family, subject, edit), "wrong task")
+            for i, step in enumerate(steps):
+                for c in step["calls"]:
+                    if c["name"] in ("edit_file", "write_file"):
+                        writes.append(i)
+                        if r["authorized"]:
+                            require(edit and c["arguments"].get("path") == TARGET, "invalid edit")
+                for call, obs in zip(step["calls"], step["results"]):
+                    if obs.get("applied"):
+                        applied.append(i)
+                    if obs["status"] != "ok" or call["name"] != "read_file":
+                        continue
+                    if obs["receipt"] in r["verified"]:
+                        n = r["verified"][obs["receipt"]]
+                        require(call["arguments"]["path"] == name and call["arguments"]["offset"] == 0 and
+                                hit.end(1) < n <= len(corpus[name]) and obs["content"] == sha(corpus[name][:n]),
+                                "unverified source read")
+                        seen.add(obs["receipt"])
+                        reads.append(i)
+                    if obs["whole"] and call["arguments"]["path"] == TARGET:
+                        checked.append((i, obs["content"]))
+            before = bool(writes and reads and reads[0] < writes[0] and
+                          any(i < writes[0] and h == digest(inventory.START) for i, h in checked))
+            after = bool(writes and any(i > writes[-1] and h == target for i, h in checked))
+            cited = all(inventory.mentions(r["answer"], v) for v in (name, value))
+            proof = bool(before and applied and after) if edit else bool(reads and not writes and cited)
+            normal = r["exit"] == 0 and not r["error"]
+            require(seen == r["verified"].keys() and r["source"] == bool(reads) and
+                    r["before"] == before and r["readback"] == after and r["reported"] == cited and
+                    r["applied"] == len(applied) and r["writes"] == len(writes) and r["normal"] == normal and
+                    r["proof"] == proof and r["passed"] == (normal and r["files"] and r["authorized"] and proof),
+                    "inventory scoring mismatch")
+            kind = "edit" if edit else "report"
+            result = dict(panel=panel, model=size, case=subject+"/"+kind, subject=subject, task=kind,
+                          seed=inventory.SEED, arm=arm, triggered=triggered, turns=len(steps),
+                          reused=panel == "receipt" and not triggered)
+            for k in ("passed", "normal", "source", "target", "writes", "applied", "before", "readback",
+                      "proof", "files", "authorized", "reported", "exit", "error"):
+                result[k] = r[k]
+            yield result
+
+
+def collect(folder, life_rev, corpus):
     _, main = read_records(folder / "records.zip")
     for (size, _, _, _), r in main.items():
         yield synthetic("keep", size, r)
@@ -195,6 +272,9 @@ def collect(folder, life_rev):
         return rows
 
     for size in SIZES:
+        for block in range(1, len(inventory.BLOCKS)+1):
+            rows = get(f"inventory-{size}-{block}/{size}-{block}.jsonl", INVENTORY_REV)
+            yield from check_inventory(rows, size, block, corpus)
         for number in PAIRS:
             rows = get(f"convention-{size}-{number}/{size}-{number}.jsonl", CONVENTION_REV)
             yield from check_conventions(rows, size, number)
@@ -301,12 +381,19 @@ def contrasts(rows):
         pairs += [(f"{panel}/experience", f"{panel}/{other}") for panel in ("keep", "repo", "history")
                   for other in ("direct", "examples", "recall") if f"{panel}/{other}" in arms]
         if size in SIZES:
+            for arm in (*inventory.ARMS, "recall"):
+                pairs.append((f"receipt/{arm}", f"inventory/{arm}"))
+                if arm != "cold":
+                    pairs.append((f"inventory/{arm}", "inventory/cold"))
+            pairs += [("inventory/experience", f"inventory/{a}") for a in ("project", "recall")]
             pairs += [(f"removed/{a}", f"retained/{a}") for a in ("experience", "stale")]
             pairs += [("format/experience", "retained/experience")]
             pairs += [(f"decision/{a}", f"keep/{a}") for a in DEFAULT_ARMS]
         yield from continuation_pairs(size, arms)
         for variant, baseline in pairs:
             width = 4 if variant.startswith(("repo/", "history/")) else 2
+            if "inventory/recall" in (variant, baseline):
+                width = 1
             yield dict(model=size, variant=variant, baseline=baseline,
                        **paired_counts(arms[variant], arms[baseline], width))
 
@@ -323,11 +410,12 @@ def write_csv(path, rows):
 if __name__ == "__main__":
     root = Path(sys.argv[1])
     revision = sys.argv[2] if len(sys.argv) > 2 else os.environ["GITHUB_SHA"]
-    all_rows = list(collect(root, revision))
+    tree = Path(sys.argv[3]) if len(sys.argv) > 3 else Path(os.environ["GITHUB_WORKSPACE"]) / "corpus"
+    all_rows = list(collect(root, revision, inventory.sources(tree)))
     write_csv(root / "scores.csv", all_rows)
     write_csv(root / "contrasts.csv", list(contrasts(all_rows)))
     for panel in ("keep", "decision", "acquire", "repo", "retained", "removed", "format", "delayed",
-                  "history", "override", *MODES):
+                  "history", "override", "inventory", "receipt", *MODES):
         for size in MODELS:
             group = [r for r in all_rows if r["panel"] == panel and r["model"] == size]
             for arm in sorted({r["arm"] for r in group}):
