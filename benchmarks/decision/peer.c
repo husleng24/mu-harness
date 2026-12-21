@@ -49,6 +49,7 @@ mu_provider_t *mu_provider_open(const mu_provider_options_t *options, mu_model_a
 mu_provider_report_t mu_provider_report(const mu_provider_t *p) { return p->report; }
 void mu_provider_close(mu_provider_t *p) { free(p); }
 
+#ifndef MU_PEER_TRANSPORT_ONLY
 int main(int argc, char **argv)
 {
     volatile sig_atomic_t cancel = 0;
@@ -76,3 +77,4 @@ int main(int argc, char **argv)
     args[n++] = "--"; args[n++] = argv[3];
     return mu_run_command(n, args, &cancel);
 }
+#endif
