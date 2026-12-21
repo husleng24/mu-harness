@@ -37,6 +37,20 @@ def exchange(body):
     return calls + outputs
 
 
+def present(body, items, condition):
+    if condition == "unchanged":
+        return body
+    if condition == "revision":
+        view = json.loads(body["input"][-1]["content"])
+        extra = [dict(role="user", content=compact(dict(source_revision=view["source_revision"])))]
+    elif condition == "text":
+        extra = [dict(role="user", content=compact(items))]
+    else:
+        require(condition == "native", "unknown presentation")
+        extra = items
+    return dict(body, input=body["input"] + extra)
+
+
 def continuation(directory, work, stores, task, parent, condition, meter):
     evidence = {}
     history = parent["steps"]
@@ -67,15 +81,7 @@ def continuation(directory, work, stores, task, parent, condition, meter):
             require(digest(body) == history[turn]["frame"] and
                     digest(packet(body, task).decode()) == history[turn]["prompt"], "unmatched original projection")
             evidence.update(frame=digest(body), batch=digest(items))
-        if condition == "revision":
-            view = json.loads(body["input"][-1]["content"])
-            extra = [dict(role="user", content=compact(dict(source_revision=view["source_revision"])))]
-        elif condition == "text":
-            extra = [dict(role="user", content=compact(items))]
-        else:
-            require(condition == "native", "unknown presentation")
-            extra = items
-        return dict(body, input=body["input"] + extra), None
+        return present(body, items, condition), None
 
     def reader(shown, turn):
         require(BOUNDARY <= turn < 8, "attempt outside continuation")

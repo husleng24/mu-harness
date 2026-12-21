@@ -11,10 +11,10 @@ from .convention import PAIRS, arms, evaluate, situation
 from .flash import MODEL, verify as verify_flash
 from .lifetime import BLOCKS, prefix, variants
 from .repository import BASE, CONDITIONS, FAMILIES, path
+from .resume import DM_REV
 from .role import verify_continuations
 from .trial import digest, require
 
-DM_REV = "02cca2c2fccafe2af406d1ebf6c8bd01bf20e3ee"
 SOURCE_REV = "6cd1da2fa329d0d40b786cf9a7db17e00015163c"
 CONVENTION_REV = "b94714158cc0b9a95ea6a18ab56030987158be77"
 FLASH_REV = "72ad7a010be87276ff70d6b3d95a88196d36fa43"
