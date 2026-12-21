@@ -1,0 +1,51 @@
+name: Flash control with one metadata message on the 24 stalled trajectories
+on:
+  push:
+    branches: [bench/experience-revision-01]
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  compare:
+    if: >-
+      github.event.created && github.run_attempt == 1 &&
+      github.repository == 'husleng24/mu-harness' && github.actor == 'husleng24' &&
+      github.ref == 'refs/heads/bench/experience-revision-01'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 48
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: '50747522262'
+          name: flash-experience
+          path: previous
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: '50750203205'
+          name: flash-roles
+          path: roles
+      - name: Check every original projection, receipt and cumulative ceiling without credentials
+        run: |
+          mkdir results "$RUNNER_TEMP/preflight"
+          bash benchmarks/decision/experience/build.sh
+          git rev-parse HEAD > results/revision.txt
+          sha256sum probe/experience_peer probe/harness/mu >> results/revision.txt
+          python3 -I -B benchmarks/decision/experience/role.py --roles "$PWD/roles" "$PWD/probe" "$PWD/previous" "$RUNNER_TEMP/preflight"
+      - name: Run the extra-message control, at most 120 extra requests and 573 in total
+        if: github.event.created && github.run_attempt == 1
+        env:
+          BENCH_MODEL_API_KEY: ${{ secrets.BENCH_MODEL_API_KEY }}
+        run: python3 -I -B benchmarks/decision/experience/role.py --roles "$PWD/roles" "$PWD/probe" "$PWD/previous" "$PWD/results" --live
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flash-revision
+          path: results/
+          retention-days: 30
+          if-no-files-found: error
