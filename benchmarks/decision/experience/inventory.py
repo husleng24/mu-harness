@@ -14,6 +14,7 @@ from .role import BOUNDARY, exchange, present
 from .trial import command, digest, drive, latest, manage, require, snapshot
 
 SEED = 191
+EDIT_SEED = 257
 BLOCKS = (
     ("headers", ("adapter", "memory", "session")),
     ("tests", ("auth_posix", "context", "http")),
@@ -84,7 +85,8 @@ def grade(steps, result, verified, name, value, edit, expected):
                 proof=proof, answer=result["answer"], exit=result["exit"], error=result["error"])
 
 
-def execute(args, work, store, family, subject, edit, arm, reader, parent=None, replay=None, negative=None):
+def execute(args, work, store, family, subject, edit, arm, reader, parent=None, replay=None, negative=None,
+            strategy="default"):
     task = instruction(family, subject, edit)
     name = path(family, subject)
     text = (work / name).read_text()
@@ -100,8 +102,8 @@ def execute(args, work, store, family, subject, edit, arm, reader, parent=None, 
     final = dict(start, **{TARGET: digest(expected)}) if edit else start
     key = "layout" if arm == "recall" else subject
     mode = "cold" if arm == "project" else arm
-    cmd = command(args.bin, work, task, mode, store, key, family, edit) + ["default"]
-    if parent:
+    cmd = command(args.bin, work, task, mode, store, key, family, edit) + [strategy]
+    if parent and not args.checkpoint:
         cmd[0] = args.bin / "receipt_peer"
     verified = {}
 
@@ -129,12 +131,23 @@ def execute(args, work, store, family, subject, edit, arm, reader, parent=None, 
         return body
 
     def fork(body, turn):
-        if turn < BOUNDARY:
+        if parent and turn < BOUNDARY:
             previous = parent["steps"][turn]
             require(previous["frame"] == digest(body), "different prefix")
             if reader:
                 require(digest(render(reader[2], body)) == previous["prompt"], "different rendered prefix")
             return body, previous
+        if args.checkpoint:
+            # Both arms are unmodified production requests. Inspect only
+            # after the first divergence, never append synthetic items.
+            if turn >= BOUNDARY:
+                if strategy == "checkpoint":
+                    require(body["input"][-1].get("type") == "function_call_output", "lost native results")
+                else:
+                    exchange(body)
+                if parent and turn == BOUNDARY:
+                    require(digest(body) != parent["steps"][turn]["frame"], "same fourth request")
+            return body, None
         base = dict(body, input=body["input"][:-1])
         require(present(base, exchange(base), "text") == body, "invalid repeated batch")
         if turn == BOUNDARY:
@@ -153,7 +166,7 @@ def execute(args, work, store, family, subject, edit, arm, reader, parent=None, 
         if negative == "early":
             plan = [plan[2], *plan[:2], *plan[3:]]
         plan.append(f"Found {name} with {value}.")
-    steps, result = drive(cmd, inspect, SEED, reader, plan, replay, fork if parent else None)
+    steps, result = drive(cmd, inspect, args.seed, reader, plan, replay, fork if parent or args.checkpoint else None)
     require(0 < len(steps) <= 8, "unexpected task length")
     if parent:
         require(steps[:BOUNDARY] == parent["steps"][:BOUNDARY] and len(steps) > BOUNDARY, "different receipts")
@@ -187,30 +200,45 @@ def block(args, reader, stream):
         for name, data in corpus.items():
             if name not in hidden:
                 (work / name).write_bytes(data)
-        history = episode(args.bin, work, store, family, training, "store", {}, SEED, None, None, False)
+        history = episode(args.bin, work, store, family, training, "store", {}, args.seed, None, None, False)
         cli = args.bin / "harness/mu"
         require(history["passed"] and len(accept(cli, work, store, family, history)) == 2, "invalid history")
         manage(cli, "remember", store, work, "layout", family, "2", "0", "--", rule(family))
         for name in hidden:
             (work / name).write_bytes(corpus[name])
         for i, subject in enumerate(subjects):
-            for edit in (False, True):
+            for edit in ((True,) if args.checkpoint else (False, True)):
                 # Literal recall is read-only. Project guidance is available
                 # to both tasks through the normal workspace rule loader.
                 arms = ARMS if edit else ARMS + ("recall",)
+                if args.checkpoint:
+                    arms = ("cold", "experience")
                 start = (i + edit + args.block) % len(arms)
                 for arm in arms[start:]+arms[:start]:
                     params = args, work, store, family, subject, edit, arm
 
-                    def compare(parent=None):
-                        row = execute(*params, reader, parent)
-                        require(execute(*params, None, parent, replay=row) == row, "different CLI replay")
+                    def compare(strategy, parent=None):
+                        row = execute(*params, reader, parent, strategy=strategy)
+                        require(execute(*params, None, parent, replay=row, strategy=strategy) == row,
+                                "different CLI replay")
                         return row
 
-                    original = compare()
-                    post = compare(original) if len(original["steps"]) > BOUNDARY else None
-                    sample = dict(tree=BASE, seed=SEED, family=family, subject=subject, edit=edit, arm=arm,
+                    first, second = "default", "checkpoint" if args.checkpoint else "default"
+                    if args.checkpoint and (i + args.block + (arm == "cold")) % 2:
+                        first, second = second, first
+                    original = compare(first)
+                    post = None
+                    if len(original["steps"]) > BOUNDARY:
+                        post = compare(second, original)
+                        if first == "checkpoint":
+                            original, post = post, original
+                    elif args.checkpoint:
+                        require(execute(*params, None, replay=original, strategy=second) == original,
+                                "divergence before rebuild")
+                    sample = dict(tree=BASE, seed=args.seed, family=family, subject=subject, edit=edit, arm=arm,
                                   history=history["seen"], original=original, post=post)
+                    if args.checkpoint:
+                        sample["first"] = first
                     if reader:
                         sample.update(model=reader[1], revision=os.environ["GITHUB_SHA"])
                         print(json.dumps(sample), file=stream, flush=True)
@@ -229,8 +257,10 @@ if __name__ == "__main__":
     parser.add_argument("bin", type=Path)
     parser.add_argument("tree", type=Path)
     parser.add_argument("block", type=int, choices=range(1, len(BLOCKS)+1))
+    parser.add_argument("--checkpoint", action="store_true")
     parser.add_argument("--hosted", nargs=2, metavar=("MODEL", "OUT"))
     arguments = parser.parse_args()
+    arguments.seed = EDIT_SEED if arguments.checkpoint else SEED
     require(os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted", "hosted only")
     if arguments.hosted:
         model = load_reader(Path(arguments.hosted[0]))
@@ -240,12 +270,16 @@ if __name__ == "__main__":
     else:
         from .review import check_inventory
         cases = block(arguments, None, None)
-        verified = list(check_inventory(cases, "script", arguments.block, sources(arguments.tree)))
-        require(len(verified) == 42 and all(r["passed"] for r in verified), "inventory audit")
+        def audit():
+            return list(check_inventory(cases, "script", arguments.block, sources(arguments.tree),
+                                        checkpoint=arguments.checkpoint))
+        verified = audit()
+        require(len(verified) == (12 if arguments.checkpoint else 42) and all(r["passed"] for r in verified),
+                "inventory audit")
         # A matching terminal answer must not hide a changed workspace.
         cases[0]["original"]["final"] = digest("other")
         try:
-            list(check_inventory(cases, "script", arguments.block, sources(arguments.tree)))
+            audit()
         except ValueError as exc:
             require(str(exc) == "wrong tree outcome", "unrelated inventory audit failure")
         else:

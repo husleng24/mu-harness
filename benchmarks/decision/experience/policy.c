@@ -35,6 +35,13 @@ int main(int argc, char **argv)
     CHECK(!strchr(argv[1] + strlen(temp) + 1, '/'));
     args[3] = argv[1];
     if (argc == 8) { args[n++] = "--memory"; args[n++] = "keep"; }
+    else if (!strcmp(argv[8], "checkpoint")) {
+        /* Reuse the documented 8/2 configuration to preserve native
+         * interaction through the eight requests of this comparison. */
+        args[n++] = "--memory"; args[n++] = "checkpoint";
+        args[n++] = "--memory-trigger-groups"; args[n++] = "8";
+        args[n++] = "--memory-keep-groups"; args[n++] = "2";
+    }
     else CHECK(!strcmp(argv[8], "default"));
     if (!strcmp(argv[2], "edit")) args[n++] = "--allow-write";
     else CHECK(!strcmp(argv[2], "read"));

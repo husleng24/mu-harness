@@ -337,10 +337,11 @@ jobs:
           cd benchmarks/decision
           for block in 1 2 3 4; do
             python3 -B -m experience.inventory "$GITHUB_WORKSPACE/probe" "$GITHUB_WORKSPACE/corpus" "$block"
+            python3 -B -m experience.inventory "$GITHUB_WORKSPACE/probe" "$GITHUB_WORKSPACE/corpus" "$block" --checkpoint
           done
 
   inventory:
-    if: github.repository == 'husleng24/mu-harness' && contains(github.event.head_commit.message, '[inventory-models]')
+    if: github.repository == 'husleng24/mu-harness' && (contains(github.event.head_commit.message, '[inventory-models]') || contains(github.event.head_commit.message, '[checkpoint-edits]'))
     needs: source-controls
     runs-on: ubuntu-24.04
     timeout-minutes: 310
@@ -354,6 +355,7 @@ jobs:
     env:
       SIZE: ${{ matrix.size }}
       BLOCK: ${{ matrix.block }}
+      STUDY: ${{ contains(github.event.head_commit.message, '[checkpoint-edits]') && 'edits' || 'inventory' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -370,18 +372,57 @@ jobs:
           bash benchmarks/decision/experience/build.sh
           cmake --build probe --target receipt_peer --parallel 3
       - run: bash benchmarks/decision/experience/provision.sh "$SIZE"
-      - name: Compare the default, an explicit text rule and inferred paths with readback
+      - name: Measure inventory delivery and verify actual changes and reads
         working-directory: benchmarks/decision
+        shell: bash
         run: |
+          options=()
+          if [[ "$STUDY" == edits ]]; then options+=(--checkpoint); fi
           "$RUNNER_TEMP/reader/bin/python" -B -m experience.inventory "$GITHUB_WORKSPACE/probe" \
-            "$GITHUB_WORKSPACE/corpus" "$BLOCK" --hosted "$RUNNER_TEMP/reader.gguf" "$RUNNER_TEMP/$SIZE-$BLOCK.jsonl"
+            "$GITHUB_WORKSPACE/corpus" "$BLOCK" "${options[@]}" --hosted "$RUNNER_TEMP/reader.gguf" "$RUNNER_TEMP/$SIZE-$BLOCK.jsonl"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: inventory-${{ matrix.size }}-${{ matrix.block }}
+          name: ${{ env.STUDY }}-${{ matrix.size }}-${{ matrix.block }}
           path: ${{ runner.temp }}/${{ matrix.size }}-${{ matrix.block }}.jsonl
           retention-days: 30
           if-no-files-found: warn
+
+  verify-edits:
+    needs: inventory
+    if: contains(github.event.head_commit.message, '[checkpoint-edits]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 2d948c183605b31adee3a1b7b8d7ebaa3362ee9e
+          path: corpus
+          sparse-checkout: |
+            include
+            tests
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: edits-*
+          path: edits
+      - name: Verify file bytes and paired prefixes
+        working-directory: benchmarks/decision
+        shell: bash
+        run: |
+          python3 -B -m experience.review "$GITHUB_WORKSPACE/edits" --edits | tee -a "$GITHUB_STEP_SUMMARY"
+          cd "$GITHUB_WORKSPACE/edits"
+          git rev-parse HEAD > revision.txt
+          sha256sum revision.txt edits.csv edits-*/*.jsonl > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: checked-edits
+          path: edits/
+          retention-days: 30
+          if-no-files-found: error
 
   acquisition:
     if: github.repository == 'husleng24/mu-harness' && contains(github.event.head_commit.message, '[acquisition-models]')

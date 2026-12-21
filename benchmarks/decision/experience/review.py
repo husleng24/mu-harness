@@ -163,15 +163,22 @@ def check_resumes(rows, size, parents):
         require(len(prompts) == len(MODES), "duplicate continuation prompt")
 
 
-def check_inventory(rows, size, block, corpus):
+def check_inventory(rows, size, block, corpus, *, checkpoint=False):
     family, subjects = inventory.BLOCKS[block-1]
     wanted = {(s, edit, a) for s in subjects for edit in (False, True)
               for a in (*inventory.ARMS, "recall") if not edit or a != "recall"}
+    if checkpoint:
+        wanted = {(s, True, a) for s in subjects for a in ("cold", "experience")}
+    seed = inventory.EDIT_SEED if checkpoint else inventory.SEED
+    panels = ("decision", "checkpoint") if checkpoint else ("inventory", "receipt")
     table = index(rows, wanted, lambda r: (r["subject"], r["edit"], r["arm"]))
     files = {p: sha(b) for p, b in corpus.items()}
     for (subject, edit, arm), sample in table.items():
-        require(sample["tree"] == BASE and sample["family"] == family and sample["seed"] == inventory.SEED and
+        require(sample["tree"] == BASE and sample["family"] == family and sample["seed"] == seed and
                 sample["history"].keys() == set(FAMILIES[family][1]), "wrong inventory inputs")
+        if checkpoint:
+            order = (subjects.index(subject) + block + (arm == "cold")) % 2
+            require(sample["first"] == ("checkpoint" if order else "default"), "wrong strategy order")
         name = path(family, subject)
         hit = marker(family, corpus[name].decode())
         value = hit.group(1)
@@ -193,7 +200,7 @@ def check_inventory(rows, size, block, corpus):
             require(original["steps"][:BOUNDARY] == post["steps"][:BOUNDARY] and
                     all(original["steps"][BOUNDARY][f] != post["steps"][BOUNDARY][f] for f in fields),
                     "different prefix or unchanged prompt")
-        for panel, r in (("inventory", original), ("receipt", post or original)):
+        for panel, r in zip(panels, (original, post or original)):
             require(r["initial"] == digest(dict(sorted(start.items()))) and
                     r["files"] == (r["final"] == digest(dict(sorted(expected.items())))), "wrong tree outcome")
             seen, reads, writes, applied, checked = set(), [], [], [], []
@@ -232,8 +239,8 @@ def check_inventory(rows, size, block, corpus):
                     "inventory scoring mismatch")
             kind = "edit" if edit else "report"
             result = dict(panel=panel, model=size, case=subject+"/"+kind, subject=subject, task=kind,
-                          seed=inventory.SEED, arm=arm, triggered=triggered, turns=len(steps),
-                          reused=panel == "receipt" and not triggered)
+                          seed=seed, arm=arm, triggered=triggered, turns=len(steps),
+                          reused=panel == panels[1] and not triggered)
             for k in ("passed", "normal", "source", "target", "writes", "applied", "before", "readback",
                       "proof", "files", "authorized", "reported", "exit", "error"):
                 result[k] = r[k]
@@ -447,8 +454,28 @@ def write_csv(path, rows):
             writer.writerow({k: int(v) if isinstance(v, bool) else v for k, v in row.items()})
 
 
+def edit_rows(root, corpus, revision):
+    for size in SIZES:
+        for block in range(1, len(inventory.BLOCKS)+1):
+            name = f"{size}-{block}"
+            rows = lines((root / f"edits-{name}" / f"{name}.jsonl").read_bytes())
+            require(all(r["model"] == f"Qwen3-{size}-Q4_K_M" and r["revision"] == revision for r in rows),
+                    "wrong checkpoint study")
+            yield from check_inventory(rows, size, block, corpus, checkpoint=True)
+
+
 if __name__ == "__main__":
     root = Path(sys.argv[1])
+    if sys.argv[2:] == ["--edits"]:
+        tree = inventory.sources(Path(os.environ["GITHUB_WORKSPACE"]) / "corpus")
+        rows = list(edit_rows(root, tree, os.environ["GITHUB_SHA"]))
+        write_csv(root / "edits.csv", rows)
+        for size in SIZES:
+            for arm in ("cold", "experience"):
+                for policy in ("decision", "checkpoint"):
+                    group = [r for r in rows if (r["model"], r["arm"], r["panel"]) == (size, arm, policy)]
+                    print(size, arm, policy, sum(r["passed"] for r in group), "/", len(group))
+        sys.exit(0)
     revision = sys.argv[2] if len(sys.argv) > 2 else os.environ["GITHUB_SHA"]
     tree = Path(sys.argv[3]) if len(sys.argv) > 3 else Path(os.environ["GITHUB_WORKSPACE"]) / "corpus"
     all_rows = list(collect(root, revision, inventory.sources(tree)))
