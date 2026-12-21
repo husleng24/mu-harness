@@ -58,6 +58,7 @@ jobs:
         run: |
           python3 -B -m experience.check "$GITHUB_WORKSPACE/probe" "$RUNNER_TEMP/controls.jsonl"
           wc -l "$RUNNER_TEMP/controls.jsonl"
+          python3 -I -B experience/flash.py "$GITHUB_WORKSPACE/probe"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -107,7 +107,9 @@ def interact(command, respond, capture):
                 if error:
                     break
                 try:
-                    event = reply(row["text"], len(trace))
+                    event = row.get("native_event")
+                    if event is None:
+                        event = reply(row["text"], len(trace))
                 except ValueError:
                     error = "invalid_response"
                     break

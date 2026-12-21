@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from agent import interact, render, tool_calls
+from agent import interact, render, tool_calls, unique
 from paired import compact
 from .cases import EXAMPLES, LIMIT, TARGET, VERSION, read
 
@@ -210,7 +210,7 @@ def drive(cmd, project, seed, reader, plan, replay, intervention=None):
     """Use one transport for scripted responses, live generation and offline replay."""
     require(sum(x is not None for x in (reader, plan, replay)) == 1, "one response source required")
     steps = []
-    if reader:
+    if reader and not callable(reader):
         reader[0].reset()
 
     def respond(body, turn):
@@ -226,19 +226,29 @@ def drive(cmd, project, seed, reader, plan, replay, intervention=None):
             row["tools"] = digest(shown["tools"])
         if previous is not None or replay is not None:
             original = previous if previous is not None else replay["steps"][turn]
-            response = {k: original[k] for k in ("text", "prompt", "input", "output") if k in original}
+            fields = ("text", "prompt", "input", "output", "native_event")
+            response = {k: original[k] for k in fields if k in original}
             error = original["error"]
+        elif callable(reader):
+            response, error = reader(shown, turn)
         elif reader:
             response, error = infer(reader, shown, seed + turn)
         else:
             response, error = dict(text=plan[turn]), None
         try:
-            calls = tool_calls(response.get("text", "")) if not error else []
+            if "native_event" in response:
+                # Observe the native calls for receipt matching. The adapter
+                # receives the event itself, never a rewritten tool proposal.
+                calls = [dict(name=item["name"], arguments=json.loads(item["arguments"], object_pairs_hook=unique))
+                         for item in response["native_event"]["response"]["output"]
+                         if item["type"] == "function_call"]
+            else:
+                calls = tool_calls(response.get("text", "")) if not error else []
         except ValueError:
             calls = []
         row.update(response, error=error, calls=calls)
         steps.append(row)
-        return {"text": response.get("text", "")}, error
+        return response, error
 
     result = interact(cmd, respond, False)
     require(steps, "failed before inference: " + result["diagnostic"][-400:])
