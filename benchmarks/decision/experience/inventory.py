@@ -7,7 +7,8 @@ import re
 import subprocess
 import tempfile
 
-from agent import load_reader, render
+from agent import load_reader, render, unique
+from paired import compact
 from .cases import TARGET, read, tool
 from .repository import BASE, FAMILIES, accept, episode, marker, path
 from .role import BOUNDARY, exchange, present
@@ -119,6 +120,14 @@ def execute(args, work, store, family, subject, edit, arm, reader, parent=None, 
             note, = user["knowledge"]
             require(note["key"] == key and note["version"] == family and note["source"] == "user" and
                     note["text"] == rule(family) and note["verified"] is False, "unexpected recalled rule")
+            if args.resume and replay:
+                # Only offline replay uses the archived admission time. A new
+                # Store has a new timestamp. Every other byte must still match.
+                saved, = replay["steps"][0]["initial"]["knowledge"]
+                require(reader is None and isinstance(note["accepted_at"], int) and
+                        dict(note, accepted_at=saved["accepted_at"]) == saved, "changed recalled rule")
+                note["accepted_at"] = saved["accepted_at"]
+                body["input"][1]["content"] = compact(user)
             expect["knowledge"] = [note]
         require(user == expect and "In mu_decision," in body["input"][0]["content"], "changed task or policy")
         for call, obs in latest(body):
@@ -191,6 +200,12 @@ def block(args, reader, stream):
     training = FAMILIES[family][1]
     corpus = sources(args.tree)
     controls = []
+    earlier = []
+    if args.resume:
+        require(not args.checkpoint, "unexpected checkpoint prefix")
+        earlier = [json.loads(line, object_pairs_hook=unique) for line in args.resume.read_bytes().splitlines()]
+        require(0 < len(earlier) < 7 * len(subjects), "expected a partial inventory block")
+        earlier.reverse()
     hidden = {path(kind, s) for kind, names in BLOCKS for s in names}
     with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"], prefix="mu-exp-") as root, \
             tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"], prefix="mu-store-") as directory:
@@ -216,6 +231,22 @@ def block(args, reader, stream):
                 start = (i + edit + args.block) % len(arms)
                 for arm in arms[start:]+arms[:start]:
                     params = args, work, store, family, subject, edit, arm
+                    if earlier:
+                        row = earlier.pop()
+                        require((row["subject"], row["edit"], row["arm"]) == (subject, edit, arm) and
+                                row["tree"] == BASE and row["seed"] == args.seed and row["family"] == family and
+                                row["history"] == history["seen"] and
+                                row["model"] == "Qwen3-" + os.environ["SIZE"] + "-Q4_K_M", "wrong inventory prefix")
+                        original = execute(*params, None, replay=row["original"])
+                        require(original == row["original"] and (len(original["steps"]) > BOUNDARY) ==
+                                (row["post"] is not None), "original replay mismatch")
+                        if row["post"] is not None:
+                            require(execute(*params, None, original, replay=row["post"]) == row["post"],
+                                    "continuation replay mismatch")
+                        print("replayed", subject, edit, arm, flush=True)
+                        continue
+                    if args.resume and reader is None:
+                        return
 
                     def compare(strategy, parent=None):
                         row = execute(*params, reader, parent, strategy=strategy)
@@ -258,6 +289,7 @@ if __name__ == "__main__":
     parser.add_argument("tree", type=Path)
     parser.add_argument("block", type=int, choices=range(1, len(BLOCKS)+1))
     parser.add_argument("--checkpoint", action="store_true")
+    parser.add_argument("--resume", type=Path, help="verify a complete prefix and emit only missing rows")
     parser.add_argument("--hosted", nargs=2, metavar=("MODEL", "OUT"))
     arguments = parser.parse_args()
     arguments.seed = EDIT_SEED if arguments.checkpoint else SEED
@@ -267,6 +299,8 @@ if __name__ == "__main__":
         require(model[1] == "Qwen3-" + os.environ["SIZE"] + "-Q4_K_M", "wrong model")
         with Path(arguments.hosted[1]).open("x") as log:
             block(arguments, model, log)
+    elif arguments.resume:
+        block(arguments, None, None)
     else:
         from .review import check_inventory
         cases = block(arguments, None, None)

@@ -341,8 +341,11 @@ jobs:
           done
 
   inventory:
-    if: github.repository == 'husleng24/mu-harness' && (contains(github.event.head_commit.message, '[inventory-models]') || contains(github.event.head_commit.message, '[checkpoint-edits]'))
+    if: github.repository == 'husleng24/mu-harness' && (contains(github.event.head_commit.message, '[inventory-models]') || contains(github.event.head_commit.message, '[checkpoint-edits]') || contains(github.event.head_commit.message, '[inventory-gap]'))
     needs: source-controls
+    permissions:
+      actions: read
+      contents: read
     runs-on: ubuntu-24.04
     timeout-minutes: 310
     name: Inventory / ${{ matrix.size }} / block ${{ matrix.block }}
@@ -350,12 +353,12 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        block: [1, 2, 3, 4]
-        size: [14B, 4B]
+        block: ${{ fromJSON(contains(github.event.head_commit.message, '[inventory-gap]') && '[3]' || '[1,2,3,4]') }}
+        size: ${{ fromJSON(contains(github.event.head_commit.message, '[inventory-gap]') && '["14B"]' || '["14B","4B"]') }}
     env:
       SIZE: ${{ matrix.size }}
       BLOCK: ${{ matrix.block }}
-      STUDY: ${{ contains(github.event.head_commit.message, '[checkpoint-edits]') && 'edits' || 'inventory' }}
+      STUDY: ${{ contains(github.event.head_commit.message, '[inventory-gap]') && 'gap' || contains(github.event.head_commit.message, '[checkpoint-edits]') && 'edits' || 'inventory' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -371,6 +374,20 @@ jobs:
       - run: |
           bash benchmarks/decision/experience/build.sh
           cmake --build probe --target receipt_peer --parallel 3
+      - if: env.STUDY == 'gap'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: '50755114790'
+          name: inventory-14B-3
+          path: prefix
+      - name: Verify every saved pair before loading a reader
+        if: env.STUDY == 'gap'
+        working-directory: benchmarks/decision
+        run: |
+          prefix="$GITHUB_WORKSPACE/prefix/$SIZE-$BLOCK.jsonl"
+          echo "691aec31fe16c01176e10149518004dd10a6a1b129a3d2bfd9e7e159662ee767  $prefix" | sha256sum -c -
+          python3 -B -m experience.inventory "$GITHUB_WORKSPACE/probe" "$GITHUB_WORKSPACE/corpus" "$BLOCK" --resume "$prefix"
       - run: bash benchmarks/decision/experience/provision.sh "$SIZE"
       - name: Measure inventory delivery and verify actual changes and reads
         working-directory: benchmarks/decision
@@ -378,8 +395,10 @@ jobs:
         run: |
           options=()
           if [[ "$STUDY" == edits ]]; then options+=(--checkpoint); fi
+          if [[ "$STUDY" == gap ]]; then options+=(--resume "$GITHUB_WORKSPACE/prefix/$SIZE-$BLOCK.jsonl"); fi
           "$RUNNER_TEMP/reader/bin/python" -B -m experience.inventory "$GITHUB_WORKSPACE/probe" \
             "$GITHUB_WORKSPACE/corpus" "$BLOCK" "${options[@]}" --hosted "$RUNNER_TEMP/reader.gguf" "$RUNNER_TEMP/$SIZE-$BLOCK.jsonl"
+          if [[ "$STUDY" == gap ]]; then test "$(wc -l < "$RUNNER_TEMP/$SIZE-$BLOCK.jsonl")" -eq 4; fi
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
