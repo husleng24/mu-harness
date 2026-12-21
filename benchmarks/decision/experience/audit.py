@@ -79,6 +79,7 @@ def lines(data):
 def verify(rows, controls):
     refs = {}
     require(len(controls) == 294, "control count")
+    require(len({(r["case"], r["arm"], r["test"]) for r in controls}) == len(controls), "duplicate control")
     for r in controls:
         task = case(int(r["case"][:-1]), r["case"][-1])
         independent_score(task, r)
@@ -161,7 +162,10 @@ def read_records(source):
             root = dirs[0]
             revision = root + "/revision.txt"
             expected.add(revision)
-            require(files[revision].decode().splitlines()[0] == REVISION, "wrong build")
+            build = files[revision].decode().splitlines()
+            require(len(build) == 3 and build[0] == REVISION and
+                    re.fullmatch("[a-f0-9]{64}  probe/experience_peer", build[1]) and
+                    re.fullmatch("[a-f0-9]{64}  probe/harness/mu", build[2]), "wrong build")
             for seed in SEEDS:
                 name = f"{root}/{size}-{i}-{seed}.jsonl"
                 expected.add(name)

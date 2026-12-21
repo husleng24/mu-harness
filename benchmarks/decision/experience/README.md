@@ -65,3 +65,21 @@ direct 和 examples 只在本地模型桥接处改变用户封套中的同一个
 1. 用主实验记录定位第一次实际完成且已回传的候选读取，要求路径完全相同、从头读到末尾、操作成功。这个触发器不知道新文件中的值、是否退休或正确答案。未命中时两组共用原始结局，单列数量。
 2. 每个命中点分别启动两次新的 CLI。只在两次的首段请求均与原轨迹逐轮相同的前提下复用首段回答，实际执行动作。核对完整请求、模型模板文本、回执与动作。匹配后两组都从下一轮重新推理，一组保留原封套，一组只从模型所见的用户封套中移除历史候选。真实回执、用户目标、系统指令、权限和后续工具均不变。两次在同一托管作业内轮换顺序。
 3. 仍以完整交付的配对挽回与损失为准。另看再次读取、目标读取、使用退休来源和精确终答。给出使用两个原始版本的总分母，另列触发分母，检查重新生成的保留组和主实验是否一致。干预只能解释成功读取之后的影响，不能消除首次选路已经造成的变化。
+
+## 证据复核
+
+[工作流](../../../.github/workflows/experience.yml)中 `[experience-study] [experience-default]` 从头测试默认策略。`[experience-audit]` 从固定主试验运行下载记录，按模型、布局、侧别、种子和条件核对完整性，逐条重放。额外指定 `[experience-lifetime]` 才会生成配对后续。汇总作业还要求指定版本的源码任务与默认策略记录全部可用。
+
+托管工作区内解开 `checked-transfer-evidence` 后可从 `benchmarks/decision` 核对。以下命令假定 `STUDY` 为产物解开后的绝对路径，`GITHUB_WORKSPACE` 为当前签出位置。汇总重新生成到单独的临时目录，保留归档结果。
+
+```sh
+(cd "$STUDY" && sha256sum --check SHA256SUMS)
+(cd "$GITHUB_WORKSPACE" && bash benchmarks/decision/experience/build.sh)
+python3 -B -m experience.audit "$STUDY/records.zip" --bin "$GITHUB_WORKSPACE/probe"
+tmp=$(mktemp -d)
+cp -r "$STUDY/records.zip" "$STUDY/extra" "$tmp/"
+python3 -B -m experience.review "$tmp" "$(cat "$STUDY/revision.txt")"
+cmp "$tmp/scores.csv" "$STUDY/scores.csv"
+```
+
+`scores.csv` 的 panel 字段区分 keep、decision、acquire、repo、retained 和 removed。acquire 是历史任务。retained 与 removed 未触发时沿用同一条主试验结果，不能当成新增推理。source 表示实际读到当前来源（源码题需覆盖标记），proof 表示所需取证完整，answered 为终答匹配，passed 为全部要求均满足。literal 和 repeated 是上面的补充诊断。空白字段表示不适用。

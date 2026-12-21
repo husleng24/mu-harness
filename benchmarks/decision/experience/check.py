@@ -3,9 +3,9 @@ import json
 from pathlib import Path
 import sys
 
-from .audit import independent_score
 from .cases import DEFAULT_ARMS, DESIGNS, EXAMPLES, TARGET, VERSION, case, read, tool
 from .lifetime import branch, prefix
+from .review import synthetic
 from .trial import manage, require, run, with_examples
 
 
@@ -14,7 +14,9 @@ def controls(bin_dir, task, out):
         def check(arm, plan, name, passed):
             row = run(bin_dir, work, stores, task, arm, 0, plan=plan)
             require(row["passed"] == passed, (task.key, arm, name, row))
-            independent_score(task, row)
+            score = synthetic("controls", "script", row)
+            if task.kind != "edit":
+                require(score["literal"] == passed, (task.key, arm, name, "literal diagnostic"))
             print(json.dumps(dict(test=name, **row)), file=out)
             return row
 
@@ -24,7 +26,7 @@ def controls(bin_dir, task, out):
                     "CLI replay differs from reference")
             if row["arm"] in DEFAULT_ARMS:
                 default = run(bin_dir, work, stores, task, row["arm"], 0, plan=task.reference(), use_default=True)
-                independent_score(task, default)
+                synthetic("controls", "script", default)
                 a, b = row["steps"][0], default["steps"][0]
                 require(default["passed"] and a["tools"] == b["tools"] and a["initial"] == b["initial"]
                         and a["frame"] != b["frame"], "unexpected default policy comparison")
