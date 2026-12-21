@@ -1,0 +1,38 @@
+name: One-shot Flash comparison on public synthetic tasks
+on:
+  push:
+    branches: [bench/experience-flash-01]
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    if: >-
+      github.event.created && github.run_attempt == 1 &&
+      github.repository == 'husleng24/mu-harness' && github.actor == 'husleng24' &&
+      github.ref == 'refs/heads/bench/experience-flash-01'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 95
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the fixture and replay 72 scripted controls without credentials
+        run: |
+          mkdir results
+          bash benchmarks/decision/experience/build.sh
+          git rev-parse HEAD > results/revision.txt
+          sha256sum probe/experience_peer probe/harness/mu >> results/revision.txt
+          python3 -I -B benchmarks/decision/experience/flash.py "$GITHUB_WORKSPACE/probe"
+      - name: Measure default DM with no attachment, the inferred source and an obsolete source
+        if: github.event.created && github.run_attempt == 1
+        env:
+          BENCH_MODEL_API_KEY: ${{ secrets.BENCH_MODEL_API_KEY }}
+        run: python3 -I -B benchmarks/decision/experience/flash.py "$GITHUB_WORKSPACE/probe" --live "$GITHUB_WORKSPACE/results"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flash-experience
+          path: results/
+          retention-days: 30
+          if-no-files-found: error

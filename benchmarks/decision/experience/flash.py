@@ -13,7 +13,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent), str(HERE.parents[1] / "live")]
 from agent import reply, unique
 from paired import compact
-from runner import LIMIT as BODY_CAP, billable_usage
+from runner import LIMIT as BODY_CAP, billable_usage, post
 from experience.cases import DEFAULT_ARMS, DESIGNS, LIMIT, case
 from experience.review import synthetic
 from experience.trial import require, run, with_examples
@@ -165,8 +165,20 @@ def verify(out, model):
 if __name__ == "__main__":
     parser = ArgumentParser()
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--live", type=Path)
     args = parser.parse_args()
     require(os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted", "hosted only")
-    require(not os.environ.get("BENCH_MODEL_API_KEY"), "preflight must run without credentials")
-    with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as tmp:
-        study(args.directory, Path(tmp))
+    # Child processes never inherit the transport credential.
+    key = os.environ.pop("BENCH_MODEL_API_KEY", "").strip()
+    if args.live:
+        require(key and os.environ.get("GITHUB_REF") == "refs/heads/bench/experience-flash-01" and
+                os.environ.get("GITHUB_EVENT_NAME") == "push" and os.environ.get("GITHUB_RUN_ATTEMPT") == "1" and
+                os.environ.get("GITHUB_REPOSITORY") == "husleng24/mu-harness" and
+                os.environ.get("GITHUB_ACTOR") == "husleng24" and
+                json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())["created"] is True,
+                "unauthorized metered run")
+        study(args.directory, args.live, lambda data: post(key, data, "codex"))
+    else:
+        require(not key, "preflight must run without credentials")
+        with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as tmp:
+            study(args.directory, Path(tmp))
