@@ -107,6 +107,90 @@ jobs:
           cd benchmarks/decision
           python3 -B -m experience.resume "$GITHUB_WORKSPACE/probe" "$GITHUB_WORKSPACE/defaults"
           python3 -B -m experience.receipts "$GITHUB_WORKSPACE/probe" "$GITHUB_WORKSPACE/previous" "$GITHUB_WORKSPACE/roles"
+      - if: contains(github.event.head_commit.message, '[shared-history]')
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: '50751503701'
+          name: flash-revision
+          path: metadata
+      - name: Match every fourth request before provisioning either reader
+        if: contains(github.event.head_commit.message, '[shared-history]')
+        working-directory: benchmarks/decision
+        run: python3 -B -m experience.matched "$RUNNER_TEMP/forks.jsonl" --prepare "$GITHUB_WORKSPACE"
+      - if: contains(github.event.head_commit.message, '[shared-history]')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shared-flash
+          path: ${{ runner.temp }}/forks.jsonl
+          retention-days: 14
+          if-no-files-found: error
+
+  shared:
+    if: github.repository == 'husleng24/mu-harness' && contains(github.event.head_commit.message, '[shared-history]')
+    needs: flash-controls
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    name: Shared history / ${{ matrix.size }} / block ${{ matrix.block }}
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        block: [1, 2, 3, 4]
+        size: [14B, 4B]
+    env:
+      SIZE: ${{ matrix.size }}
+      BLOCK: ${{ matrix.block }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: shared-flash
+      - run: |
+          bash benchmarks/decision/experience/build.sh
+          cmake --build probe --target receipt_peer --parallel 3
+          bash benchmarks/decision/experience/provision.sh "$SIZE"
+      - name: Continue from the identical Flash histories without provider calls
+        working-directory: benchmarks/decision
+        run: |
+          "$RUNNER_TEMP/reader/bin/python" -B -m experience.matched "$GITHUB_WORKSPACE/forks.jsonl" \
+            --reader "$RUNNER_TEMP/reader.gguf" "$SIZE" "$BLOCK" "$RUNNER_TEMP/rows.jsonl"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shared-${{ matrix.size }}-${{ matrix.block }}
+          path: ${{ runner.temp }}/rows.jsonl
+          retention-days: 14
+          if-no-files-found: warn
+
+  compare-shared:
+    needs: shared
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: shared-*
+          path: matched
+      - name: Verify identical actions, receipts and starting frames
+        working-directory: benchmarks/decision
+        shell: bash
+        run: |
+          python3 -B -m experience.matched "$GITHUB_WORKSPACE/matched" --summary | tee -a "$GITHUB_STEP_SUMMARY"
+          cd "$GITHUB_WORKSPACE/matched"
+          git rev-parse HEAD > revision.txt
+          sha256sum revision.txt matched.csv shared-*/*.jsonl > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: matched-histories
+          path: matched/
+          retention-days: 30
+          if-no-files-found: error
 
   resume:
     if: github.repository == 'husleng24/mu-harness' && contains(github.event.head_commit.message, '[resume-models]')

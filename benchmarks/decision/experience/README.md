@@ -89,6 +89,16 @@ direct 和 examples 只在本地模型桥接处改变用户封套中的同一个
 
 原始默认 DM 的 Qwen 试次共有 26 个现场进入首次上下文重建，14B 有 18 个，4B 有 8 个，都是第 03、06、10 组修改题。选取全部现场，先逐轮重放原始动作并检查首个分叉点的 CLI 请求和实际模型模板，再用原种子按轮次重新生成。四种接续分别是保持原样、只重复版本号、重复最新工具交换的文本、原生工具格式。各自多次请求时，每轮都基于最新实际回执呈现。主对照为两种工具回执各与版本号的完整交付差异，保留原样组用于检查跨工作机重新生成的波动。共 104 条接续，仍然只有三个布局。用 `[flash-roles] [resume-models]` 单独启动，托管预检和值得比较的真实现场均不使用服务密钥。
 
+### 从 Flash 完全相同的现场接手续答
+
+[各自生成前缀的 Qwen 实验](https://github.com/husleng24/mu-harness/actions/runs/50751888620)中，进入第四轮的全是修改题。14B 和 Flash 有 14 对相同题目和历史条件进入了版本号对照，只有 1 对前三轮调用序列相同。能否把 Flash 的结果迁移给另一个模型，仍受它们已经取得的证据影响。为此在观察上述结果后追加一项单独检验。
+
+固定此前所有 24 个版本号现场，10 个只读、14 个修改。重做前三轮真实操作，逐条比对 CLI 记录和回执。版本号、文本回执、原生工具交换三种条件都在第四轮核对原 CLI 帧及 Flash 请求体摘要。文本组直接使用 C 适配器，另外两组沿用之前的评测转换。只向 Qwen 提供当下的请求，不向它提供 Flash 后续选择和评分。模板、分词、采样和权重仍依模型而异。
+
+两个 Qwen 各按种子 31 加上从 0 开始的轮次重新生成 72 条接续，共 144 条。在同一现场轮换条件次序，至少核对第一次分叉的模板确实不同。分别报告两种回执相对版本号的完整交付挽回和损失，并分只读、修改看。原 Flash 的 72 个接续结果直接复用。此试验不能推算任何模型自主到达这些现场的概率。
+
+用 `[flash-roles] [shared-history]` 在 GitHub 托管环境先验证再运行。产物 `matched-histories` 中 `matched.csv` 有 216 个分数，`shared-flash` 中的 72 条是已测现场的副本，`shared-4B-*` 和 `shared-14B-*` 保存新接续。汇总与主试验归档分开，没有新增服务调用。
+
 ## 首两组产物之后追加的诊断
 
 4B 的第 03 组有读到来源却未触及目标的情况。第 09 组有确认来源并解释取值、但没有遵守精确返回要求的情况。保留全部原判分，另外检查以下现象。
@@ -166,7 +176,9 @@ cmp "$tmp/contrasts.csv" "$STUDY/contrasts.csv"
 cmp "$tmp/acquisition.csv" "$STUDY/acquisition.csv"
 ```
 
-`scores.csv` 的 panel 字段区分 keep、decision、acquire、repo、history、override、retained、removed、format 和 delayed。acquire 是历史采集，history 和 override 是第 13–18 组的沿用与改口，reused 表示重复计分，other 表示读到另一集合。retained、removed、format 和 delayed 未触发时沿用同一条主试验结果，不能当成新增推理。source 表示实际读到当前来源（源码题需覆盖标记），proof 表示所需取证完整，answered 为终答匹配，passed 为全部要求均满足。literal 和 repeated 是上面的补充诊断。空白字段表示不适用。
+`scores.csv` 用 panel 区分试验。keep 和 decision 为原始任务，acquire 和 repo 为源码采集和迁移，history 和 override 是第 13–18 组的沿用与改口。reused 表示重复计分，other 表示读到另一集合。时机试验 retained、removed、format、metadata、goal 和 delayed 在未触发时沿用同一条主试验结果，不能当成新增推理。source 表示实际读到当前来源（源码题需覆盖标记），proof 表示所需取证完整，answered 为终答匹配，passed 为全部要求均满足。literal 和 repeated 是上面的补充诊断。空白字段表示不适用。
+
+写入提案、测试审批与实际修改分别看待。`writes` 包括全部写入提案，`applied` 只计已回传实际修改的回执。临时工作区的[审批器](policy.c)允许编辑题写入根目录的 `target.ini`，不判断模型选的值和时机是否正确。合成任务的 `authorized` 还要求确有修改必要，且在发起写入前已分别读到正确来源和原始目标。项目清单题用 `authorized` 检查路径和授权范围，单独用 `before` 检查前置读取。因此在允许的路径上提前写入也可能计为失败。没有回执时不能仅凭提案断定文件已改变，最终目录的判定见 `files`。
 
 `contrasts.csv` 按模型、题目、侧别和种子对齐。gained 是仅 variant 成功，lost 是仅 baseline 成功。both 为均成功，neither 为均失败。只读或单种子的对照取共同题目。每个布局、种子为一组，width 为组内任务数。variant_all 和 baseline_all 分别要求同组任务全部完成。源码按头文件或测试文件分组。重复种子不会增加独立布局数。
 
