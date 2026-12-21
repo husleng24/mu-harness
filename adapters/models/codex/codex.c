@@ -14,6 +14,7 @@ typedef struct {
     const mu_codex_config_t *config;
     char history[2][MU_CODEX_JSON_CAP + 1u];
     mu_projection_t projection;
+    int repeat_last_batch;
     size_t next_calls;
     char call_ids[MU_CODEX_ACTIONS][MU_MODEL_ID_CAP], next_ids[MU_CODEX_ACTIONS][MU_MODEL_ID_CAP];
     char wire[MU_CODEX_WIRE_CAP], event[MU_CODEX_JSON_CAP + 1u];
@@ -40,6 +41,43 @@ static int message(yyjson_mut_doc *doc, yyjson_mut_val *input, const char *role,
         add(doc, item, "content", json_span(doc, span)) &&
         yyjson_mut_arr_append(input, item);
 }
+/* mu_projection_begin already validated the entire suffix. Stop at the
+ * last decision so no older group or derived summary can supply a result.
+ * Serialize into one string, outside the native call ID namespace. */
+static int last_batch(mu_json_writer_t *w, yyjson_mut_val *input, const mu_context_t *context)
+{
+    yyjson_mut_doc *doc = w->doc;
+    yyjson_mut_val *items;
+    const char *encoded;
+    size_t i = context->count, size;
+    if (i == 1) return 1;
+    while (i > 1 && context->records[i-1].kind != MU_RECORD_DECISION) --i;
+    items = yyjson_mut_arr(doc);
+    if (i == 1 || !items) return 0;
+    for (; i < context->count; ++i) {
+        const mu_record_t *r = &context->records[i];
+        int call = r->kind == MU_RECORD_ACTION;
+        size_t request = call ? r->request_id : r->data.observation.model_request_id;
+        size_t action = call ? r->data.action.id : r->data.observation.action_id;
+        char id[MU_MODEL_ID_CAP];
+        int length = snprintf(id, sizeof(id), "fc_mu_%zu_%zu", request, action);
+        yyjson_mut_val *item = yyjson_mut_obj(doc);
+        if (length < 0 || (size_t)length >= sizeof(id) || !item ||
+            !text(doc, item, "type", call ? "function_call" : "function_call_output") ||
+            (call && !text(doc, item, "id", id)) ||
+            !text(doc, item, "call_id", id + sizeof("fc_") - 1)) return 0;
+        if (call) {
+            if (!add(doc, item, "name", json_span(doc, r->data.action.name)) ||
+                !add(doc, item, "arguments", json_span(doc, r->data.action.arguments))) return 0;
+        } else {
+            const char *result = mu_projection_result_text(w, r);
+            if (!result || !text(doc, item, "output", result)) return 0;
+        }
+        if (!yyjson_mut_arr_append(items, item)) return 0;
+    }
+    encoded = yyjson_mut_val_write_opts(items, 0, &w->allocator, &size, NULL);
+    return encoded && message(doc, input, "user", (mu_bytes_t){(const unsigned char *)encoded, size});
+}
 static int build_input(codex_t *s, mu_json_writer_t *w, yyjson_mut_val **input,
                        const mu_model_input_t *model_input, size_t request_id)
 {
@@ -55,8 +93,10 @@ static int build_input(codex_t *s, mu_json_writer_t *w, yyjson_mut_val **input,
     }
     if (delta.user) {
         if (!message(doc, *input, "user", delta.user->data.user)) return 0;
-        return !delta.evidence || message(doc, *input, "user",
-            (mu_bytes_t){ (const unsigned char *)delta.evidence, strlen(delta.evidence) });
+        if (!delta.evidence) return 1;
+        if (!message(doc, *input, "user",
+            (mu_bytes_t){ (const unsigned char *)delta.evidence, strlen(delta.evidence) })) return 0;
+        return !s->repeat_last_batch || last_batch(w, *input, model_input->context);
     }
     for (i = 0; i < delta.observations.count; ++i) {
         const mu_record_t *r = &delta.observations.records[i];
@@ -521,5 +561,17 @@ mu_model_adapter_t mu_codex_model(mu_codex_config_t *configuration)
 {
     mu_model_adapter_t adapter = { configuration, MU_CODEX_ACTIONS, MU_CODEX_OUTPUT_CAP,
         open_model, prepare, commit, discard, close_model };
+    return adapter;
+}
+static int open_with_last_batch(void *configuration, void **state)
+{
+    if (open_model(configuration, state)) return 1;
+    ((codex_t *)*state)->repeat_last_batch = 1;
+    return 0;
+}
+mu_model_adapter_t mu_codex_model_with_last_batch(mu_codex_config_t *configuration)
+{
+    mu_model_adapter_t adapter = mu_codex_model(configuration);
+    adapter.open = open_with_last_batch;
     return adapter;
 }

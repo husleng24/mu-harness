@@ -12,7 +12,7 @@
 
 typedef struct {
     int protocol, fail, image;
-    enum { INITIAL, SUMMARY, APPEND_ORIGINAL, APPEND_REBUILT, EMPTY_SUFFIX, WINDOW, ADAPTIVE } mode;
+    enum { INITIAL, SUMMARY, APPEND_ORIGINAL, APPEND_REBUILT, EMPTY_SUFFIX, WINDOW, ADAPTIVE, LAST_BATCH } mode;
     size_t posts;
     mu_codex_config_t codex;
     mu_anthropic_config_t anthropic;
@@ -110,6 +110,21 @@ static mu_http_result_t post(void *configuration, const char *body, const mu_can
         if (f->mode == SUMMARY) CHECK(strstr(body, "FIRST_EVIDENCE") != NULL && strstr(body, "denied") != NULL);
         if (f->mode == EMPTY_SUFFIX) CHECK(!strstr(body, "next-report.json"));
         mu_json_close(&evidence);
+    } else if (f->mode == LAST_BATCH) {
+        yyjson_val *last = yyjson_arr_get(messages, 3);
+        const char *view = mu_json_string(yyjson_obj_get(yyjson_arr_get(messages, 2), "content"));
+        CHECK(f->protocol == 0 && yyjson_arr_size(messages) == 4);
+        CHECK(view && strstr(view, "mu_context_projection") && strstr(view, "FIRST_EVIDENCE") &&
+              strstr(view, "SECOND_EVIDENCE") && strstr(view, "DERIVED_MEMORY"));
+        CHECK(!strstr(body, "OLD_NATIVE") && !strstr(body, "OLD_CALL"));
+        CHECK(yyjson_equals_str(yyjson_obj_get(last, "role"), "user") && !yyjson_obj_get(last, "type"));
+        CHECK(yyjson_equals_str(yyjson_obj_get(last, "content"),
+            "[{\"type\":\"function_call\",\"id\":\"fc_mu_3_1\",\"call_id\":\"mu_3_1\",\"name\":\"sample\",\"arguments\":\"{}\"},"
+            "{\"type\":\"function_call\",\"id\":\"fc_mu_3_7\",\"call_id\":\"mu_3_7\",\"name\":\"next\",\"arguments\":\"{ }\"},"
+            "{\"type\":\"function_call_output\",\"call_id\":\"mu_3_1\","
+            "\"output\":\"{\\\"status\\\":\\\"error\\\",\\\"output\\\":\\\"SECOND_EVIDENCE\\\"}\"},"
+            "{\"type\":\"function_call_output\",\"call_id\":\"mu_3_7\","
+            "\"output\":\"{\\\"status\\\":\\\"denied\\\",\\\"output\\\":\\\"untrusted\\\"}\"}]"));
     } else if (f->mode == APPEND_ORIGINAL) {
         CHECK(strstr(body, "OLD_NATIVE") != NULL && strstr(body, "OLD_CALL") != NULL);
         CHECK(strstr(body, "FIRST_EVIDENCE") != NULL && strstr(body, "DERIVED_MEMORY") == NULL);
@@ -354,10 +369,57 @@ static void test(int protocol)
     out = prepare(&a, state, &input, 7); CHECK(out.decision.kind == MU_DECISION_ACTIONS); CHECK(a.commit(state) == 0);
     CHECK(a.close(state) == 0);
 }
+#ifdef MU_WITH_CODEX
+static void repeat_last_batch(void)
+{
+    fixture_t f = {0};
+    mu_codex_config_t config = {"model", "POLICY_ONLY", &f, post, NULL, NULL};
+    mu_model_adapter_t a = mu_codex_model_with_last_batch(&config);
+    mu_record_t r[12] = {{0}};
+    mu_context_t context = {r, 1};
+    mu_model_input_t input = {.context = &context};
+    void *state = NULL;
+    size_t n = MU_CODEX_JSON_CAP / 2;
+    unsigned char *large = malloc(n);
+    CHECK(large && a.open(a.configuration, &state) == 0);
+    r[0].kind = MU_RECORD_USER; r[0].data.user = bytes("ORIGINAL_TASK");
+    CHECK(prepare(&a, state, &input, 1).decision.kind == MU_DECISION_ACTIONS && !a.commit(state));
+    group(r + 1, 1, MU_ACTION_OK, "FIRST_EVIDENCE");
+    group(r + 4, 3, MU_ACTION_ERROR, "SECOND_EVIDENCE");
+    r[7] = r[6]; r[6] = r[5];
+    r[6].data.action = (mu_action_t){7, bytes("next"), bytes("{ }")};
+    r[8] = r[7]; r[8].request_id = 5; r[8].data.observation.status = MU_ACTION_DENIED;
+    context.count = 9;
+    input.generation = 1; input.first_record = 1; input.source_revision = 9;
+    input.summary = bytes("DERIVED_MEMORY"); f.mode = LAST_BATCH;
+    /* Mismatched results and a batch too large to repeat fail before
+     * transport. Discard leaves the committed generation unchanged. */
+    CHECK(prepare(&a, state, &input, 6).decision.kind == MU_DECISION_FAILURE && f.posts == 1);
+    a.discard(state);
+    r[8].data.observation.action_id = 7;
+    memset(large, 'x', n);
+    r[8].data.observation.output = (mu_bytes_t){large, n};
+    CHECK(prepare(&a, state, &input, 6).decision.kind == MU_DECISION_FAILURE && f.posts == 1);
+    a.discard(state);
+    r[8].data.observation.output = bytes("untrusted");
+    free(large);
+    CHECK(prepare(&a, state, &input, 6).decision.kind == MU_DECISION_ACTIONS && f.posts == 2);
+    a.discard(state);
+    CHECK(prepare(&a, state, &input, 6).decision.kind == MU_DECISION_ACTIONS && !a.commit(state));
+    group(r + 9, 6, MU_ACTION_OK, "NEXT");
+    context.count = input.source_revision = 12; f.mode = APPEND_REBUILT;
+    CHECK(prepare(&a, state, &input, 8).decision.kind == MU_DECISION_ACTIONS && !a.commit(state));
+    context.count = 1; input.generation = 2; input.first_record = 12; f.mode = EMPTY_SUFFIX;
+    CHECK(prepare(&a, state, &input, 10).decision.kind == MU_DECISION_ACTIONS && f.posts == 5);
+    a.discard(state);
+    CHECK(!a.close(state));
+}
+#endif
 int main(void)
 {
 #ifdef MU_WITH_CODEX
     test(0);
+    repeat_last_batch();
 #endif
 #ifdef MU_WITH_ANTHROPIC
     test(1);

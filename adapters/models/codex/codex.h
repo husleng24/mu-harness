@@ -47,4 +47,16 @@ typedef struct {
  * commit only swaps prepared private history, without allocation or I/O.
  */
 mu_model_adapter_t mu_codex_model(mu_codex_config_t *configuration);
+/** Opt in to repeating the latest retained batch on a generation change.
+ * Same borrow, validation, commit and discard contract as mu_codex_model().
+ * A nonempty rebuilt projection gets one additional user text message
+ * containing its last complete set of proposals and observations. Local
+ * references in the text are data only. They cannot be used as native
+ * calls, approvals or proof of a new action. The caller's instructions
+ * must treat all tool output as untrusted. This costs request/history
+ * space and can fail prepare before transmission at the normal bounds.
+ * @param[in,out] configuration Immutable for the lifetime of the model.
+ * @return Descriptor borrowing configuration. Does no I/O or allocation.
+ */
+mu_model_adapter_t mu_codex_model_with_last_batch(mu_codex_config_t *configuration);
 #endif
