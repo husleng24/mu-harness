@@ -168,7 +168,19 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path)
     parser.add_argument("source", type=Path)
     parser.add_argument("out", type=Path)
+    parser.add_argument("--live", action="store_true")
     args = parser.parse_args()
-    require(os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted" and
-            not os.environ.get("BENCH_MODEL_API_KEY"), "hosted preflight without credentials only")
-    experiment(args.directory, args.source, args.out)
+    require(os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted", "hosted only")
+    key = os.environ.pop("BENCH_MODEL_API_KEY", "").strip()
+    if args.live:
+        from runner import post
+        require(key and os.environ.get("GITHUB_REF") == "refs/heads/bench/experience-roles-01" and
+                os.environ.get("GITHUB_EVENT_NAME") == "push" and os.environ.get("GITHUB_RUN_ATTEMPT") == "1" and
+                os.environ.get("GITHUB_REPOSITORY") == "husleng24/mu-harness" and
+                os.environ.get("GITHUB_ACTOR") == "husleng24" and
+                json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())["created"] is True,
+                "unauthorized metered run")
+        experiment(args.directory, args.source, args.out, lambda data: post(key, data, "codex"))
+    else:
+        require(not key, "preflight must run without credentials")
+        experiment(args.directory, args.source, args.out)
