@@ -107,6 +107,9 @@ tmp=$(mktemp -d)
 cp -r "$STUDY/records.zip" "$STUDY/extra" "$tmp/"
 python3 -B -m experience.review "$tmp" "$(cat "$STUDY/revision.txt")"
 cmp "$tmp/scores.csv" "$STUDY/scores.csv"
+cmp "$tmp/contrasts.csv" "$STUDY/contrasts.csv"
 ```
 
-`scores.csv` 的 panel 字段区分 keep、decision、acquire、repo、retained、removed、format 和 delayed。acquire 是历史任务。retained、removed、format 和 delayed 未触发时沿用同一条主试验结果，不能当成新增推理。source 表示实际读到当前来源（源码题需覆盖标记），proof 表示所需取证完整，answered 为终答匹配，passed 为全部要求均满足。literal 和 repeated 是上面的补充诊断。空白字段表示不适用。
+`scores.csv` 的 panel 字段区分 keep、decision、acquire、repo、history、override、retained、removed、format 和 delayed。acquire 是历史采集，history 和 override 是第 13–18 组的沿用与改口，reused 表示重复计分，other 表示读到另一集合。retained、removed、format 和 delayed 未触发时沿用同一条主试验结果，不能当成新增推理。source 表示实际读到当前来源（源码题需覆盖标记），proof 表示所需取证完整，answered 为终答匹配，passed 为全部要求均满足。literal 和 repeated 是上面的补充诊断。空白字段表示不适用。
+
+`contrasts.csv` 按模型、题目、侧别和种子对齐。gained 是仅 variant 成功，lost 是仅 baseline 成功。both 为均成功，neither 为均失败。只读或单种子的对照取共同题目。每个布局、种子为一组，width 为组内任务数。variant_all 和 baseline_all 分别要求同组任务全部完成。源码按头文件或测试文件分组。重复种子不会增加独立布局数。

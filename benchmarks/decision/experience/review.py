@@ -7,12 +7,14 @@ import sys
 
 from .audit import SIZES, independent_score, lines, read_records
 from .cases import DEFAULT_ARMS, DESIGNS, SEEDS, TARGET, case
+from .convention import PAIRS, arms, evaluate, situation
 from .lifetime import BLOCKS, prefix, variants
 from .repository import BASE, CONDITIONS, FAMILIES, path
 from .trial import digest, require
 
 DM_REV = "02cca2c2fccafe2af406d1ebf6c8bd01bf20e3ee"
 SOURCE_REV = "6cd1da2fa329d0d40b786cf9a7db17e00015163c"
+CONVENTION_REV = "b94714158cc0b9a95ea6a18ab56030987158be77"
 # Independent readings of the first markers in the pinned tree, in family order.
 MARKERS = {
     "headers": ("MU_HOST_H", "MU_STORE_H", "MU_DECISION_MEMORY_H", "MU_WORKSPACE_ID_H", "MU_KNOWLEDGE_H", "MU_H"),
@@ -100,6 +102,40 @@ def check_sources(rows, size, family, seed):
                    literal=normal and proof and named == {labels[k] for k in keys})
 
 
+def check_conventions(rows, size, number):
+    expected = {(override, t.key, seed, arm): t
+                for override, sides in ((False, ("LA", "RA", "LB", "RB")), (True, ("LA", "RA")))
+                for side in sides for t in (situation(number, side, override),)
+                for seed in SEEDS for arm in arms(t, override)}
+    table = index(rows, expected, lambda r: (r["override"], r["case"], r["seed"], r["arm"]))
+    initial = {}
+    for key, row in table.items():
+        override, name, seed, arm = key
+        task = expected[key]
+        diagnostics = evaluate(task, row)
+        require(all(row[k] == value for k, value in diagnostics.items()), "convention diagnostics")
+        first = row["steps"][0]
+        require(first["initial"]["task"] == task.task, "different task")
+        if not override:
+            group = arm, task.side[0] if arm != "cold" else "both"
+            require(initial.setdefault(group, first["prompt"]) == first["prompt"], "exposed condition")
+        if not override and arm == "cold":
+            other = name[:-2] + ("R" if task.side[0] == "L" else "L") + task.side[1]
+            paired = table[False, other, seed, arm]
+            require(row["reused"] != paired["reused"] and not (row["passed"] and paired["passed"]) and
+                    all(row[k] == paired[k] for k in ("steps", "final", "answer", "exit", "error")),
+                    "shared history-free actions changed")
+        else:
+            require(not row["reused"], "reused model output")
+        result = dict(panel="override" if override else "history", model=size, task=task.kind, subject=task.subject,
+                      turns=len(row["steps"]), **diagnostics)
+        for k in ("case", "seed", "arm", "passed", "normal", "source", "target", "writes", "applied", "readback",
+                  "proof", "files", "authorized", "answered", "exit", "error", "reused"):
+            result[k] = row[k]
+        result["other"] = row["retired"]
+        yield result
+
+
 def collect(folder, life_rev):
     _, main = read_records(folder / "records.zip")
     for (size, _, _, _), r in main.items():
@@ -116,6 +152,9 @@ def collect(folder, life_rev):
         return rows
 
     for size in SIZES:
+        for number in PAIRS:
+            rows = get(f"convention-{size}-{number}/{size}-{number}.jsonl", CONVENTION_REV)
+            yield from check_conventions(rows, size, number)
         for family in FAMILIES:
             for seed in SEEDS:
                 rows = get(f"source-{size}-{family}-{seed}/{size}-{family}-{seed}.jsonl", SOURCE_REV)
@@ -155,17 +194,63 @@ def collect(folder, life_rev):
     require(not pending, f"unexpected files {pending}")
 
 
+def contrasts(rows):
+    """Pair outcomes, preserving the seed and requiring the whole layout for group success."""
+    for size in SIZES:
+        arms = {}
+        for row in rows:
+            if row["model"] != size:
+                continue
+            arm = row["panel"] + "/" + row["arm"]
+            outcomes = arms.setdefault(arm, {})
+            key = row["case"], row["seed"]
+            require(key not in outcomes, "duplicate paired outcome")
+            outcomes[key] = row["passed"]
+        pairs = [(f"{panel}/{arm}", f"{panel}/cold") for panel in ("keep", "decision", "repo", "history", "delayed",
+                                                                  "override")
+                 for arm in ("experience", "stale", "examples", "direct", "recall") if f"{panel}/{arm}" in arms]
+        pairs += [(f"{panel}/experience", f"{panel}/{other}") for panel in ("keep", "repo", "history")
+                  for other in ("direct", "examples", "recall") if f"{panel}/{other}" in arms]
+        pairs += [(f"removed/{a}", f"retained/{a}") for a in ("experience", "stale")]
+        pairs += [("format/experience", "retained/experience")]
+        pairs += [(f"decision/{a}", f"keep/{a}") for a in DEFAULT_ARMS]
+        for variant, baseline in pairs:
+            left, right = arms[variant], arms[baseline]
+            keys = left.keys() & right.keys()
+            # Single-seed and read-only comparisons have smaller matched sets.
+            require(keys and len(keys) == min(len(left), len(right)), "unmatched comparison")
+            width = 4 if variant.startswith(("repo/", "history/")) else 2
+            groups = {}
+            for name, seed in keys:
+                layout = name.split("/")[0] if "/" in name else name[:2]
+                groups.setdefault((layout, seed), []).append((name, seed))
+            require(all(len(g) == width for g in groups.values()), "incomplete comparison group")
+            wins = sum(left[k] and not right[k] for k in keys)
+            losses = sum(not left[k] and right[k] for k in keys)
+            both = sum(left[k] and right[k] for k in keys)
+            yield dict(model=size, variant=variant, baseline=baseline, compared=len(keys), gained=wins, lost=losses,
+                       both=both, neither=len(keys)-wins-losses-both, groups=len(groups), width=width,
+                       variant_all=sum(all(left[k] for k in g) for g in groups.values()),
+                       baseline_all=sum(all(right[k] for k in g) for g in groups.values()))
+
+
+def write_csv(path, rows):
+    with path.open("x", newline="") as output:
+        columns = list(dict.fromkeys(k for row in rows for k in row))
+        writer = csv.DictWriter(output, columns)
+        writer.writeheader()
+        for row in rows:
+            writer.writerow({k: int(v) if isinstance(v, bool) else v for k, v in row.items()})
+
+
 if __name__ == "__main__":
     root = Path(sys.argv[1])
     revision = sys.argv[2] if len(sys.argv) > 2 else os.environ["GITHUB_SHA"]
     all_rows = list(collect(root, revision))
-    with (root / "scores.csv").open("x", newline="") as output:
-        columns = list(dict.fromkeys(k for row in all_rows for k in row))
-        writer = csv.DictWriter(output, columns)
-        writer.writeheader()
-        for row in all_rows:
-            writer.writerow({k: int(v) if isinstance(v, bool) else v for k, v in row.items()})
-    for panel in ("keep", "decision", "acquire", "repo", "retained", "removed", "format", "delayed"):
+    write_csv(root / "scores.csv", all_rows)
+    write_csv(root / "contrasts.csv", list(contrasts(all_rows)))
+    for panel in ("keep", "decision", "acquire", "repo", "retained", "removed", "format", "delayed",
+                  "history", "override"):
         for size in SIZES:
             group = [r for r in all_rows if r["panel"] == panel and r["model"] == size]
             for arm in sorted({r["arm"] for r in group}):
