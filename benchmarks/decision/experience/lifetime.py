@@ -1,4 +1,4 @@
-"""Change only the hint lifetime or the output instruction after an observed tool result."""
+"""Test hint lifetime, output instructions and a one-time task reminder at a matched read."""
 import argparse
 from copy import deepcopy
 import json
@@ -12,6 +12,7 @@ from .cases import DEFAULT_ARMS, DESIGNS, SEEDS, case
 from .trial import digest, require, run, with_examples
 
 BLOCKS = 6
+REMINDERS = ("metadata", "goal")
 
 
 def prefix(row):
@@ -34,7 +35,7 @@ def variants(seed, arm):
         require(seed == SEEDS[0], "unexpected timing seed")
         return DEFAULT_ARMS
     if seed == SEEDS[0] and arm == "experience":
-        return ("retained", "removed", "format")
+        return ("retained", "removed", "format", *REMINDERS)
     return ("retained", "removed")
 
 
@@ -61,6 +62,19 @@ def branch(earlier, variant, template=None):
             return body, prior
         if variant in DEFAULT_ARMS or variant == "retained":
             return body, None
+        if variant in REMINDERS:
+            if turn != len(earlier):
+                return body, None
+            # Keep the existing cue and the whole action history. The
+            # last user message borrows only from the original task.
+            initial = json.loads(body["input"][1]["content"])
+            require(initial["workspace_rules"] is None and initial["task"] and
+                    set(initial) == {"task", "workspace_rules", "knowledge"}, "unexpected reminder source")
+            extra = dict(workspace_rules=None)
+            if variant == "goal":
+                extra["task"] = initial["task"]
+            msg = dict(role="user", content=compact(extra))
+            return dict(body, input=body["input"] + [msg]), None
         if variant == "format":
             shown = deepcopy(body)
             policy = shown["input"][0]
@@ -83,9 +97,15 @@ def compare(args, reader, previous, task, work, stores, out):
             row = dict(case=task.key, seed=seed, arm=arm, model=reader[1], reused=len(earlier),
                        revision=os.environ["GITHUB_SHA"], original=digest(original))
             if len(earlier) < len(original["steps"]):
-                order = variants(seed, arm)
-                start = (task.index+block+(task.side == "A")+(arm == "stale")) % len(order)
+                conditions = variants(seed, arm)
+                # Leave the previously specified rotation intact. Append
+                # the supplemental pair in alternating order.
+                order = tuple(v for v in conditions if v not in REMINDERS)
+                offset = task.index+block+(task.side == "A")+(arm == "stale")
+                start = offset % len(order)
                 order = order[start:] + order[:start]
+                if "goal" in conditions:
+                    order += REMINDERS if offset % 2 else REMINDERS[::-1]
                 for variant in order:
                     hook = branch(earlier, variant, reader[2])
                     use = variant if arm == "cold" else arm

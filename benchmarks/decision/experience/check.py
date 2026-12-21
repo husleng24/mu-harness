@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 
 from .cases import DEFAULT_ARMS, DESIGNS, EXAMPLES, TARGET, VERSION, case, read, tool
-from .lifetime import branch, prefix
+from .lifetime import REMINDERS, branch, prefix
 from .review import continuation_pairs, paired_counts, synthetic
 from .trial import manage, require, run, with_examples
 
@@ -49,6 +49,13 @@ def controls(bin_dir, task, out):
                 require(altered["passed"] and altered["steps"][:2] == earlier and
                         altered["steps"][2]["frame"] not in (old["steps"][2]["frame"], removed["steps"][2]["frame"]),
                         "format control changed the prefix or had no effect")
+                frames = {r["steps"][2]["frame"] for r in (old, removed, altered)}
+                for mode in REMINDERS:
+                    reminder = run(bin_dir, work, stores, task, arm, 0, plan=plan, intervention=branch(earlier, mode))
+                    require(reminder["passed"] and reminder["steps"][:2] == earlier and
+                            reminder["steps"][3:] == old["steps"][3:], "reminder persisted or changed past")
+                    frames.add(reminder["steps"][2]["frame"])
+                require(len(frames) == 5, "missing post-read contrast")
         stale = next(r for r in group if r["arm"] == "stale")
         require(prefix(stale) == stale["steps"], "another file consumed the hint")
         for row in group:

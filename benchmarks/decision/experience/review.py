@@ -10,7 +10,7 @@ from .audit import SIZES, independent_score, lines, read_records, sha
 from .cases import DEFAULT_ARMS, DESIGNS, SEEDS, TARGET, case
 from .convention import PAIRS, arms, evaluate, situation
 from .flash import MODEL, verify as verify_flash
-from .lifetime import BLOCKS, prefix, variants
+from .lifetime import BLOCKS, REMINDERS, prefix, variants
 from .repository import BASE, CONDITIONS, FAMILIES, marker, path
 from .resume import DM_REV, MODES
 from .role import BOUNDARY, CONDITIONS as PRESENTATIONS, verify_continuations
@@ -389,7 +389,8 @@ def contrasts(rows):
                     pairs.append((f"inventory/{arm}", "inventory/cold"))
             pairs += [("inventory/experience", f"inventory/{a}") for a in ("project", "recall")]
             pairs += [(f"removed/{a}", f"retained/{a}") for a in ("experience", "stale")]
-            pairs += [("format/experience", "retained/experience")]
+            pairs += [(f"{m}/experience", "retained/experience") for m in ("format", *REMINDERS)]
+            pairs += [("goal/experience", "metadata/experience")]
             pairs += [(f"decision/{a}", f"keep/{a}") for a in DEFAULT_ARMS]
         yield from continuation_pairs(size, arms)
         for variant, baseline in pairs:
@@ -416,7 +417,7 @@ if __name__ == "__main__":
     all_rows = list(collect(root, revision, inventory.sources(tree)))
     write_csv(root / "scores.csv", all_rows)
     write_csv(root / "contrasts.csv", list(contrasts(all_rows)))
-    for panel in ("keep", "decision", "acquire", "repo", "retained", "removed", "format", "delayed",
+    for panel in ("keep", "decision", "acquire", "repo", "retained", "removed", "format", *REMINDERS, "delayed",
                   "history", "override", "inventory", "receipt", *MODES):
         for size in MODELS:
             group = [r for r in all_rows if r["panel"] == panel and r["model"] == size]
