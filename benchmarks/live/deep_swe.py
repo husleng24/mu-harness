@@ -11,7 +11,9 @@ from preflight import synthetic
 
 CLIENT = 'mu-long'
 REPOSITORY = 'husleng24/mu-harness'
-REF = 'refs/heads/bench/long-70-deepseek-01'
+REF = 'refs/heads/bench/long-70-deepseek-02'
+# The first slot is spent and invalid in run 50766058484, artifact 17422932251.
+START = (1, 89, 134757896)
 RESULTS = Path('results')
 SLOTS = [(letter + '_' + task.split('-')[0], task, mode)
          for letter, mode in (('a', 'decision'), ('b', 'checkpoint')) for task in runner.DEEP_SWE]
@@ -23,8 +25,10 @@ def schedule(job, task, ledger):
     if len(parts) != 3 or not all(0 < len(p) <= 12 and p.isascii() and p.isdigit() for p in parts):
         raise ValueError('missing cumulative ledger')
     index, calls, units = map(int, parts)
-    if (index >= len(SLOTS) or SLOTS[index][:2] != (job, task) or not index <= calls <= index*256
-            or (index == 0 and units != 0) or units >= runner.STUDY_UNITS):
+    if (not START[0] <= index < len(SLOTS) or SLOTS[index][:2] != (job, task)
+            or (index == START[0] and (index, calls, units) != START)
+            or not index-START[0] <= calls-START[1] <= (index-START[0])*256
+            or not START[2] <= units < runner.STUDY_UNITS):
         raise ValueError('unexpected assignment or spent budget')
     return index, calls, units, SLOTS[index][2]
 
@@ -76,6 +80,21 @@ def completed(row, *, prior_units=0):
             and row.get('chat_error') in ('none', 'length', 'output_capacity', 'action_limit'))
 
 
+def local_resource_stop(row, prior_units):
+    """A terminal session resource failure consumes its slot, never a valid run."""
+    events = row['events']
+    return (row.get('error') is None and row['stop'] == 'host' and row.get('finish') == -1
+            and row.get('session_error') == 1 and row.get('host_error') == 7 and row.get('chat_error') == 'none'
+            and row.get('dispatch_limit') == 256 and row.get('dispatches') == len(events)
+            and 0 < len(events) <= 256 and row.get('summary_dispatches') == 0
+            and all(row.get(k) == 0 for k in ('cleanup_failed', 'tool_cleanup', 'observation_missing'))
+            and all(runner.metered(e, CLIENT) and e.get('finish') == 'tool_calls' and
+                    1 <= len(e.get('tools', ())) <= runner.CHAT_MAX_ACTIONS for e in events)
+            and row.get('proposed') == row.get('observations') == sum(len(e['tools']) for e in events)
+            and row.get('steps') == len(events) + row['observations'] + 1 <= 768
+            and runner.peak_units(events[:-1]) < min(runner.TRIAL_UNITS, runner.STUDY_UNITS-prior_units))
+
+
 def main():
     mode, task = sys.argv[1:]
     key = os.environ.pop('BENCH_MODEL_API_KEY', None)
@@ -120,7 +139,7 @@ def main():
                 and row.get('dispatch_limit') == 256 and 0 < row.get('steps', 0) <= 768
                 and runner.finished(row) and all(runner.metered(e, CLIENT) for e in row['events'])
                 and runner.peak_units(row['events'][:-1]) < min(runner.TRIAL_UNITS, runner.STUDY_UNITS-units))
-    if not row['valid'] and not rejected:
+    if not row['valid'] and not rejected and not local_resource_stop(row, units):
         raise SystemExit('stopped on service, integration, metering or verifier failure')
     calls += len(row['events'])
     units += runner.peak_units(row['events'])
