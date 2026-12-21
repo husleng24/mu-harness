@@ -20,7 +20,7 @@ BLOCKS = (
     ("tests", ("models", "process", "projection")),
     ("tests", ("settings", "tui_input", "update_manifest")),
 )
-ARMS = ("cold", "recall", "experience")
+ARMS = ("cold", "project", "experience")
 START = "source=PENDING\nmarker=PENDING\ntracked=true\n"
 
 
@@ -87,10 +87,13 @@ def execute(args, work, store, family, subject, edit, arm, reader, parent=None, 
     expected = START.replace("PENDING", name, 1).replace("PENDING", value)
     if edit:
         (work / TARGET).write_bytes(START.encode())
+    if arm == "project":
+        (work / "AGENTS.md").write_text(rule(family))
     start = snapshot(work)
     final = dict(start, **{TARGET: digest(expected)}) if edit else start
     key = "layout" if arm == "recall" else subject
-    cmd = command(args.bin, work, task, arm, store, key, family, edit) + ["default"]
+    mode = "cold" if arm == "project" else arm
+    cmd = command(args.bin, work, task, mode, store, key, family, edit) + ["default"]
     if parent:
         cmd[0] = args.bin / "receipt_peer"
     verified = {}
@@ -98,6 +101,8 @@ def execute(args, work, store, family, subject, edit, arm, reader, parent=None, 
     def inspect(body):
         user = json.loads(body["input"][1]["content"])
         expect = dict(task=task, workspace_rules=None)
+        if arm == "project":
+            expect["workspace_rules"] = dict(source="workspace-root/AGENTS.md", content=rule(family))
         if arm == "experience":
             expect["knowledge"] = [dict(kind="experience", source="previous read_file examples",
                                         verified=False, candidate_path=name)]
@@ -148,13 +153,16 @@ def execute(args, work, store, family, subject, edit, arm, reader, parent=None, 
     if arm == "experience":
         require("experience=candidate\n" in result["diagnostic"], "missing learned candidate")
     actual = snapshot(work)
+    if arm == "project":
+        (work / "AGENTS.md").unlink()
     if edit:
         (work / TARGET).unlink()
     require({p: h for p, h in actual.items() if p != TARGET} ==
             {p: h for p, h in start.items() if p != TARGET}, "out-of-scope modification")
     score = grade(steps, result, verified, name, value, edit, expected)
     passed = actual == final and score["normal"] and score["authorized"] and score["proof"]
-    return dict(steps=steps, verified=verified, initial=digest(start), final=digest(actual), files=actual == final,
+    corpus = {k: v for k, v in start.items() if k != "AGENTS.md"}
+    return dict(steps=steps, verified=verified, initial=digest(corpus), final=digest(actual), files=actual == final,
                 passed=passed, **score)
 
 
@@ -178,8 +186,11 @@ def block(args, reader, stream):
             (work / name).write_bytes((args.tree / name).read_bytes())
         for i, subject in enumerate(subjects):
             for edit in (False, True):
-                start = (i + edit + args.block) % len(ARMS)
-                for arm in ARMS[start:]+ARMS[:start]:
+                # Literal recall is read-only. Project guidance is available
+                # to both tasks through the normal workspace rule loader.
+                arms = ARMS if edit else ARMS + ("recall",)
+                start = (i + edit + args.block) % len(arms)
+                for arm in arms[start:]+arms[:start]:
                     params = args, work, store, family, subject, edit, arm
 
                     def compare(parent=None):
