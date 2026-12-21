@@ -14,6 +14,7 @@ case "$1" in
         ;;
     *) exit 2 ;;
 esac
+bash benchmarks/decision/experience/packages.sh python3-venv
 python3 -m venv "$RUNNER_TEMP/reader"
 export CMAKE_BUILD_PARALLEL_LEVEL=3
 "$RUNNER_TEMP/reader/bin/python" -m pip install -q --no-cache-dir llama-cpp-python==0.3.16 numpy==1.26.4 Jinja2==3.1.6

@@ -27,9 +27,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install development headers
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev libssl-dev libsqlite3-dev libpng-dev zlib1g-dev
+        run: bash benchmarks/decision/experience/packages.sh libcurl4-openssl-dev libssl-dev libsqlite3-dev libpng-dev zlib1g-dev
       - name: Build seven providers and run all offline tests
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DMU_ENABLE_SANITIZERS=${{ matrix.san }} \
