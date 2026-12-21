@@ -44,6 +44,32 @@ static void repository_names(void)
     CHECK(mu_experience_add(&ambiguous, "test", "tests/test_test.c") == MU_EXPERIENCE_CONFLICT);
 }
 
+static void agreement(void)
+{
+    const char *keys[] = {"store", "host", "workspace_id"};
+    const char *paths[] = {"include/mu_store.h", "include/mu_host.h", "include/mu_workspace_id.h"};
+    size_t i, step;
+    /* The collection visits keys in sorted order. No preferred example
+     * should be necessary, even when two subjects differ in length. */
+    for (i = 0; i < 3; ++i) {
+        for (step = 1; step <= 2; ++step) {
+            mu_experience_t m = {0};
+            char path[96];
+            size_t j;
+            for (j = 0; j < 3; ++j) {
+                size_t at = (i + j * step) % 3;
+                CHECK(mu_experience_add(&m, keys[at], paths[at]) ==
+                      (j ? MU_EXPERIENCE_MATCH : MU_EXPERIENCE_INSUFFICIENT));
+            }
+            CHECK(mu_experience_add(&m, keys[i], paths[i]) == MU_EXPERIENCE_MATCH);
+            CHECK(mu_experience_predict(&m, "adapter", path, sizeof(path)) == MU_EXPERIENCE_MATCH);
+            CHECK(!strcmp(path, "include/mu_adapter.h"));
+            CHECK(mu_experience_add(&m, keys[i], strchr(paths[i], '/') + 1) == MU_EXPERIENCE_CONFLICT);
+            CHECK(mu_experience_predict(&m, "adapter", path, sizeof(path)) == MU_EXPERIENCE_CONFLICT);
+        }
+    }
+}
+
 static void reject(void)
 {
     const char *cases[] = {"x/x.ini", "a/xx", "x-old.ini", "../x", "a/./x", "/x", "x//file", "x/", "x a"};
@@ -78,6 +104,7 @@ int main(void)
 {
     learn();
     repository_names();
+    agreement();
     reject();
     return 0;
 }

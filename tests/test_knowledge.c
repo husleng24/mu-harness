@@ -57,7 +57,7 @@ static void keys(mu_store_t *s, size_t revision, size_t count)
     CHECK(r.rows == count+1 && r.revision == revision && !r.notes);
 }
 
-static void source_run(size_t parent, int denied)
+static size_t source_run(size_t parent, int denied, const char *reader)
 {
     mu_store_t *s;
     mu_fake_fixture_t f;
@@ -72,7 +72,7 @@ static void source_run(size_t parent, int denied)
     mu_host_storage_t storage = {kernel, sizeof(kernel), records, 16, pool, sizeof(pool)};
     size_t id;
     CHECK(!mu_store_open(dir, workspace, !parent, &s));
-    CHECK(!mu_store_start(s, parent, "task", "lookup", &j, &id) && id == parent+1);
+    CHECK(!mu_store_start(s, parent, "task", reader, &j, &id));
     mu_fake_init(&f, 17); model = mu_fake_model(&f); tools = mu_fake_tools(&f);
     c.host.kernel = (mu_config_t){3, 3, 128}; c.host.journal = &j;
     c.host.authorize = denied ? NULL : mu_fake_authorize;
@@ -80,6 +80,7 @@ static void source_run(size_t parent, int denied)
     CHECK(mu_session_run(&c, &model, NULL, &tools, &storage, (mu_bytes_t){(const unsigned char *)"task",4}, &result) == MU_OK);
     CHECK(result.has_main && result.main.has_finish && result.main.finish == MU_COMPLETED);
     CHECK(!mu_store_finish(s, &result) && !mu_store_close(s));
+    return id;
 }
 
 static void test_notes(void)
@@ -201,13 +202,27 @@ static void test_capacity(void)
     CHECK(!mu_store_close(s));
 }
 
+static void test_unclassified_attempt(void)
+{
+    /* The same successful lookup is eligible as a note. Its name alone
+     * cannot qualify it as a read if this run did not classify it as one. */
+    mu_knowledge_note_t note = {"key-0", "tree-A", 0, NULL, source_run(0, 0, NULL), 3};
+    mu_store_t *s = open_scope();
+    CHECK(note.run > 2 && mu_knowledge_save(s, 72, 160, &note) == MU_KNOWLEDGE_OK);
+    CHECK(mu_knowledge_examples(s, "lookup", "tree-A", 161, reject, NULL) == MU_KNOWLEDGE_OK);
+    CHECK(!mu_store_close(s));
+}
+
 int main(void)
 {
     char path[256];
     sqlite3 *db = NULL;
     mu_store_t *s = NULL;
     CHECK(mkdtemp(dir) && mkdtemp(workspace));
-    source_run(0, 0); test_notes(); source_run(1, 1); test_source(); test_capacity();
+    CHECK(source_run(0, 0, "lookup") == 1);
+    test_notes();
+    CHECK(source_run(1, 1, "lookup") == 2);
+    test_source(); test_capacity(); test_unclassified_attempt();
     CHECK(snprintf(path, sizeof(path), "%s/memory.sqlite3", dir) > 0);
     CHECK(sqlite3_open(path, &db) == SQLITE_OK);
     CHECK(sqlite3_exec(db, "UPDATE collection SET owner=owner+1", NULL, NULL, NULL) == SQLITE_OK);
