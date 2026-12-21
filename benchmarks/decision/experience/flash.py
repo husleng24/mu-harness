@@ -1,10 +1,13 @@
 """Check native Responses and replay each public trial through the same CLI."""
 from argparse import ArgumentParser
 from hashlib import sha256
+import http.client
 import json
 import os
 from pathlib import Path
 import sys
+import tempfile
+import time
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent), str(HERE.parents[1] / "live")]
@@ -18,6 +21,7 @@ from experience.trial import require, run, with_examples
 MODEL = "deepseek-flash"
 TOOLS = {"find_paths", "search_text", "read_file", "read_evidence", "write_file", "edit_file"}
 INDICES = tuple(range(1, len(DESIGNS) + 1))
+MAX_REQUESTS = 576
 
 
 def packet(body, task):
@@ -74,25 +78,88 @@ def compare(directory, task, work, stores, arm, reader):
     return row, score
 
 
-def controls(directory):
+class Meter:
+    """Reserve each unique trial step once, before its single transport attempt."""
+    def __init__(self, log, send):
+        self.log = log
+        self.send = send
+        self.attempts = set()
+
+    def request(self, body, turn, task, arm):
+        data = packet(body, task)
+        key = task.key, arm, turn
+        require(0 <= turn < 8 and key not in self.attempts and len(self.attempts) < MAX_REQUESTS,
+                "request cap or duplicate attempt")
+        self.attempts.add(key)
+        event = dict(request=len(self.attempts), case=task.key, arm=arm, turn=turn, cap=LIMIT, bytes=len(data),
+                     prompt=sha256(data).hexdigest())
+        print(compact(dict(attempt=event["request"])), file=self.log, flush=True)
+        start = time.monotonic()
+        try:
+            if self.send is None:
+                status, raw = 200, fixture(task.reference()[turn], turn)
+            else:
+                status, raw = self.send(data)
+            event.update(status=status)
+            require(status == 200, f"Provider HTTP status {status}")
+            return decode(raw, event)
+        except (OSError, http.client.HTTPException):
+            raise RuntimeError("Provider transport failure, no retry") from None
+        finally:
+            event["seconds"] = round(time.monotonic() - start, 3)
+            print(compact(event), file=self.log, flush=True)
+
+
+def study(directory, out, send=None):
+    require(len(INDICES)*2*len(DEFAULT_ARMS)*8 == MAX_REQUESTS, "unexpected study size")
+    model = MODEL if send else "fixture"
+    starts, scores = {}, {}
+    with (out / "usage.jsonl").open("x") as log, (out / "trials.jsonl").open("x") as trials:
+        meter = Meter(log, send)
+        for index in INDICES:
+            for side in ("AB" if index % 2 else "BA"):
+                task = case(index, side)
+                offset = (index + int(side == "B")) % len(DEFAULT_ARMS)
+
+                def collect(work, stores):
+                    for arm in DEFAULT_ARMS[offset:] + DEFAULT_ARMS[:offset]:
+                        row, score = compare(directory, task, work, stores, arm,
+                                             lambda body, turn: meter.request(body, turn, task, arm))
+                        prompt = row["steps"][0]["prompt"]
+                        require(starts.setdefault((index, arm), prompt) == prompt, "unpaired initial request")
+                        require(send is not None or row["passed"], "failed reference")
+                        scores[task.key, arm] = score["passed"]
+                        print(compact(dict(model=model, policy="decision", revision=os.environ["GITHUB_SHA"],
+                                           **row)), file=trials, flush=True)
+
+                with_examples(directory, task, collect)
+                print(model, task.key, len(scores), len(meter.attempts), flush=True)
+    require(len(scores) == 72 and len(starts) == 36, "incomplete trial matrix")
+    verify(out, model)
+    if send is None:
+        require(len(meter.attempts) == 180, "unexpected fixture length")
+    print(model, "trials", len(scores), "requests", len(meter.attempts), "cap", LIMIT)
+
+
+def verify(out, model):
+    """Check the disk ledger against every request in the public trace."""
+    events = [json.loads(line, object_pairs_hook=unique) for line in (out / "usage.jsonl").read_text().splitlines()]
+    rows = [json.loads(line, object_pairs_hook=unique) for line in (out / "trials.jsonl").read_text().splitlines()]
+    expected = {(case(i, s).key, a) for i in INDICES for s in "AB" for a in DEFAULT_ARMS}
     count = 0
-    for index in INDICES:
-        for side in "AB":
-            task = case(index, side)
-
-            def scripted(body, turn):
-                data = packet(body, task)
-                event = dict(prompt=sha256(data).hexdigest())
-                return decode(fixture(task.reference()[turn], turn), event)
-
-            def check(work, stores):
-                for arm in DEFAULT_ARMS:
-                    row, _ = compare(directory, task, work, stores, arm, scripted)
-                    require(row["passed"], "failed reference")
-
-            with_examples(directory, task, check)
-            count += len(DEFAULT_ARMS)
-    print(f"Native fixture: {count} trials replayed, no API calls")
+    for row in rows:
+        key, arm = row["case"], row["arm"]
+        expected.remove((key, arm))
+        require(row["model"] == model and row["policy"] == "decision", "mixed cohort")
+        synthetic("decision", model, row)
+        for turn, step in enumerate(row["steps"]):
+            attempt, event = events[2*count:2*count+2]
+            count += 1
+            require(attempt == {"attempt": count} and event["request"] == count and event["status"] == 200 and
+                    (event["case"], event["arm"], event["turn"]) == (key, arm, turn) and
+                    event["cap"] == LIMIT and event["output"] <= LIMIT and billable_usage(event) and
+                    all(event[k] == step[k] for k in ("input", "output", "prompt")), "inconsistent request ledger")
+    require(not expected and len(events) == 2*count and count <= MAX_REQUESTS, "incomplete ledger")
 
 
 if __name__ == "__main__":
@@ -101,4 +168,5 @@ if __name__ == "__main__":
     args = parser.parse_args()
     require(os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted", "hosted only")
     require(not os.environ.get("BENCH_MODEL_API_KEY"), "preflight must run without credentials")
-    controls(args.directory)
+    with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as tmp:
+        study(args.directory, Path(tmp))
