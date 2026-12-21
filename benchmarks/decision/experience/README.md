@@ -1,5 +1,7 @@
 # 一段过去的操作经验能否帮新任务做对
 
+[结果报告](RESULTS.md)列出模型、任务和历史条件下的完整交付、挽回、损失以及失败案例。本文记录试验设计和复核方法。
+
 在首次真实模型试验前固定以下主试验设计。生产实现见 [Experience](../../../docs/experience.md)。仅使用 GitHub 托管的临时 Linux 工作区和公开文件。Qwen 试验不读取账户，不调用付费 API，不保存模型。普通构建、默认策略和工作台不含此测试授权器。
 
 ## 主要问题
@@ -170,7 +172,7 @@ direct 和 examples 只在本地模型桥接处改变用户封套中的同一个
 
 [14B 第三组源码清单](https://github.com/husleng24/mu-harness/actions/runs/50755114790/job/156621209471)在 310 分钟时限内写出 17/21 条。用 `[source-study] [inventory-gap]` 针对这一组检查文件摘要并重放已保存的前缀。还原旧的原文召回记录时只恢复原采纳时间，其他字段、请求、动作和结果必须吻合。恢复时间只用于离线重放，不修改新推理输入。补测仅生成缺的 4 条，保留在 gap 目录，核对两个代码版本及全部配对键。
 
-托管工作区内解开 `checked-transfer-evidence` 后可从 `benchmarks/decision` 核对。以下命令假定 `STUDY` 为产物解开后的绝对路径，`GITHUB_WORKSPACE` 为当前签出位置，`CORPUS` 为单独签出的 2d948c183605b31adee3a1b7b8d7ebaa3362ee9e 目录，至少包含未修改的 include 与 tests。汇总重新生成到单独的临时目录，保留归档结果。
+托管工作区内解开 `checked-transfer-evidence` 后可从 `benchmarks/decision` 核对。要逐字节重现原始列，使用归档中 `reviewer.txt` 的提交。以下命令假定 `STUDY` 为产物解开后的绝对路径，`GITHUB_WORKSPACE` 为该提交的签出位置，`CORPUS` 为单独签出的 2d948c183605b31adee3a1b7b8d7ebaa3362ee9e 目录，至少包含未修改的 include 与 tests。汇总重新生成到单独的临时目录，保留归档结果。
 
 ```sh
 (cd "$STUDY" && sha256sum --check SHA256SUMS)
@@ -199,3 +201,20 @@ cmp "$tmp/acquisition.csv" "$STUDY/acquisition.csv"
 `[source-study] [inventory-models]` 启动项目清单实验。inventory 代表原始轨迹，receipt 代表在换代时重复最新回执。项目规则条件为 project，原文召回为 recall。汇总从固定树重算初始文件、实际读到的字节前缀和预期文件集合的摘要，逐步核对修改前的读取及最终回读。triggered 表示原轨迹进入了换代，reused 表示未进入时沿用原结果。reported 仅检查两个字串，before 表示写入前已获得两份证据。
 
 `acquisition.csv` 单列 12 组工具说明配对。invalid_patterns 只统计首轮包含不允许斜线的模式，tool_errors 统计所有实际回传的错误，ready 表示两条示例已经形成候选，passed 为原采集任务严格交付。
+
+### 同批中先修改再回读
+
+原评分中的 `readback` 要求最后一次修改之后再由下一轮或更晚的一轮发起完整读取。检查清单题时发现，这个条件超过了用户指定的执行顺序。μ 的动作按顺序逐个执行并关联结果。模型事先无法看见同批的读取结果，所以修改前的取证仍须来自更早轮次。修改后的验证可以用同批内较晚的实际回执证明。
+
+原始 `passed`、`proof` 和 `readback` 一律保留。新版汇总为编辑题补充两列。`same_batch_readback` 要求最后一次修改提案确已生效，后面同一批中有从偏移 0 开始的目标读取，成功、完整且内容摘要等于预期。新的修改提案即使失败或没有返回，也会使早先的确认失效。`ordered_passed` 只容许这条额外的回读证据，其他条件仍全部适用。不要求改动时仍禁止写入。
+
+用 `[experience-order]` 在托管机核对已存的三个归档，无需模型和密钥。若手动复核，使用本次补充核对的代码，把 `checked-transfer-evidence`、`matched-histories` 和 `checked-edits` 分别解开到 `$ARCHIVES` 下的 study、matched、edits 子目录。在托管工作区的 `benchmarks/decision` 运行以下命令。
+
+```sh
+for dataset in study matched edits; do
+    (cd "$ARCHIVES/$dataset" && sha256sum --check SHA256SUMS) || exit 1
+done
+python3 -B -m experience.order "$ARCHIVES" "$CORPUS" "$RUNNER_TEMP/order.csv"
+```
+
+补充核对从原始记录重建每个评分，逐列与原表比对，再单列编辑题。`order.csv` 用 study 指明来自 scores、matched 或 edits，按 panel、model、case、seed、arm 与相应原表关联。跨表重复的试次不作为新的观察。
