@@ -14,8 +14,8 @@ sys.path[:0] = [str(HERE.parent), str(HERE.parents[1] / "live")]
 from agent import reply, unique
 from paired import compact
 from runner import LIMIT as BODY_CAP, billable_usage
+from experience.audit import independent_score
 from experience.cases import DEFAULT_ARMS, DESIGNS, LIMIT, case
-from experience.review import synthetic
 from experience.trial import require, run, with_examples
 
 MODEL = "deepseek-flash"
@@ -69,13 +69,13 @@ def compare(directory, task, work, stores, arm, reader):
     args = (directory, work, stores, task, arm, 0)
     row = run(*args, reader=reader, use_default=True)
     require(1 <= len(row["steps"]) <= 8, "request count")
-    score = synthetic("decision", MODEL, row)
+    independent_score(task, row)
     replay = run(*args, replay=row, use_default=True)
     require(replay == row, "native CLI replay mismatch")
     # Replay happens before export. Do not archive provider IDs or hidden fields.
     for step in row["steps"]:
         step.pop("native_event", None)
-    return row, score
+    return row
 
 
 class Meter:
@@ -123,12 +123,12 @@ def study(directory, out, send=None):
 
                 def collect(work, stores):
                     for arm in DEFAULT_ARMS[offset:] + DEFAULT_ARMS[:offset]:
-                        row, score = compare(directory, task, work, stores, arm,
-                                             lambda body, turn: meter.request(body, turn, task, arm))
+                        row = compare(directory, task, work, stores, arm,
+                                      lambda body, turn: meter.request(body, turn, task, arm))
                         prompt = row["steps"][0]["prompt"]
                         require(starts.setdefault((index, arm), prompt) == prompt, "unpaired initial request")
                         require(send is not None or row["passed"], "failed reference")
-                        scores[task.key, arm] = score["passed"]
+                        scores[task.key, arm] = row["passed"]
                         print(compact(dict(model=model, policy="decision", revision=os.environ["GITHUB_SHA"],
                                            **row)), file=trials, flush=True)
 
@@ -151,7 +151,8 @@ def verify(out, model):
         key, arm = row["case"], row["arm"]
         expected.remove((key, arm))
         require(row["model"] == model and row["policy"] == "decision", "mixed cohort")
-        synthetic("decision", model, row)
+        require(1 <= len(row["steps"]) <= 8 and row["seed"] == 0, "unexpected trial length or seed")
+        independent_score(case(int(key[:-1]), key[-1]), row)
         for turn, step in enumerate(row["steps"]):
             attempt, event = events[2*count:2*count+2]
             count += 1
@@ -160,6 +161,7 @@ def verify(out, model):
                     event["cap"] == LIMIT and event["output"] <= LIMIT and billable_usage(event) and
                     all(event[k] == step[k] for k in ("input", "output", "prompt")), "inconsistent request ledger")
     require(not expected and len(events) == 2*count and count <= MAX_REQUESTS, "incomplete ledger")
+    return rows
 
 
 if __name__ == "__main__":

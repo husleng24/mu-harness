@@ -8,6 +8,7 @@ import sys
 from .audit import SIZES, independent_score, lines, read_records
 from .cases import DEFAULT_ARMS, DESIGNS, SEEDS, TARGET, case
 from .convention import PAIRS, arms, evaluate, situation
+from .flash import MODEL, verify as verify_flash
 from .lifetime import BLOCKS, prefix, variants
 from .repository import BASE, CONDITIONS, FAMILIES, path
 from .trial import digest, require
@@ -15,6 +16,8 @@ from .trial import digest, require
 DM_REV = "02cca2c2fccafe2af406d1ebf6c8bd01bf20e3ee"
 SOURCE_REV = "6cd1da2fa329d0d40b786cf9a7db17e00015163c"
 CONVENTION_REV = "b94714158cc0b9a95ea6a18ab56030987158be77"
+FLASH_REV = "72ad7a010be87276ff70d6b3d95a88196d36fa43"
+MODELS = SIZES + ("Flash",)
 # Independent readings of the first markers in the pinned tree, in family order.
 MARKERS = {
     "headers": ("MU_HOST_H", "MU_STORE_H", "MU_DECISION_MEMORY_H", "MU_WORKSPACE_ID_H", "MU_KNOWLEDGE_H", "MU_H"),
@@ -142,6 +145,13 @@ def collect(folder, life_rev):
         yield synthetic("keep", size, r)
     extra = folder / "extra"
     pending = set(extra.rglob("*.jsonl"))
+    flash = folder / "flash"
+    require((flash / "revision.txt").read_text().splitlines()[0] == FLASH_REV, "wrong Flash build")
+    native = {}
+    for r in verify_flash(flash, MODEL):
+        require(r["revision"] == FLASH_REV, "unexpected Flash trial")
+        native[r["case"], r["arm"]] = r["steps"][0]["frame"]
+        yield synthetic("decision", "Flash", r)
 
     def get(name, revision):
         file = extra / name
@@ -165,6 +175,7 @@ def collect(folder, life_rev):
             default = index(rows, expected, lambda r: (r["case"], r["seed"], r["arm"]))
             for key, row in default.items():
                 a, b = row["steps"][0], main[(size, *key)]["steps"][0]
+                require(a["frame"] == native[row["case"], row["arm"]], "different initial DM request")
                 require(row["policy"] == "decision" and a["tools"] == b["tools"] and a["initial"] == b["initial"]
                         and a["prompt"] != b["prompt"], "unexpected default input")
                 yield synthetic("decision", size, row)
@@ -194,9 +205,26 @@ def collect(folder, life_rev):
     require(not pending, f"unexpected files {pending}")
 
 
+def paired_counts(left, right, width):
+    # Single-seed and read-only comparisons have smaller matched sets.
+    keys = left.keys() & right.keys()
+    require(keys and len(keys) == min(len(left), len(right)), "unmatched comparison")
+    groups = {}
+    for name, seed in keys:
+        layout = name.split("/")[0] if "/" in name else name[:2]
+        groups.setdefault((layout, seed), []).append((name, seed))
+    require(all(len(g) == width for g in groups.values()), "incomplete comparison group")
+    wins = sum(left[k] and not right[k] for k in keys)
+    losses = sum(not left[k] and right[k] for k in keys)
+    both = sum(left[k] and right[k] for k in keys)
+    return dict(compared=len(keys), gained=wins, lost=losses, both=both, neither=len(keys)-wins-losses-both,
+                groups=len(groups), width=width, variant_all=sum(all(left[k] for k in g) for g in groups.values()),
+                baseline_all=sum(all(right[k] for k in g) for g in groups.values()))
+
+
 def contrasts(rows):
     """Pair outcomes, preserving the seed and requiring the whole layout for group success."""
-    for size in SIZES:
+    for size in MODELS:
         arms = {}
         for row in rows:
             if row["model"] != size:
@@ -206,32 +234,19 @@ def contrasts(rows):
             key = row["case"], row["seed"]
             require(key not in outcomes, "duplicate paired outcome")
             outcomes[key] = row["passed"]
-        pairs = [(f"{panel}/{arm}", f"{panel}/cold") for panel in ("keep", "decision", "repo", "history", "delayed",
-                                                                  "override")
-                 for arm in ("experience", "stale", "examples", "direct", "recall") if f"{panel}/{arm}" in arms]
+        panels = ("keep", "decision", "repo", "history", "delayed", "override")
+        pairs = [(f"{p}/{a}", f"{p}/cold") for p in panels
+                 for a in ("experience", "stale", "examples", "direct", "recall") if f"{p}/{a}" in arms]
         pairs += [(f"{panel}/experience", f"{panel}/{other}") for panel in ("keep", "repo", "history")
                   for other in ("direct", "examples", "recall") if f"{panel}/{other}" in arms]
-        pairs += [(f"removed/{a}", f"retained/{a}") for a in ("experience", "stale")]
-        pairs += [("format/experience", "retained/experience")]
-        pairs += [(f"decision/{a}", f"keep/{a}") for a in DEFAULT_ARMS]
+        if size in SIZES:
+            pairs += [(f"removed/{a}", f"retained/{a}") for a in ("experience", "stale")]
+            pairs += [("format/experience", "retained/experience")]
+            pairs += [(f"decision/{a}", f"keep/{a}") for a in DEFAULT_ARMS]
         for variant, baseline in pairs:
-            left, right = arms[variant], arms[baseline]
-            keys = left.keys() & right.keys()
-            # Single-seed and read-only comparisons have smaller matched sets.
-            require(keys and len(keys) == min(len(left), len(right)), "unmatched comparison")
             width = 4 if variant.startswith(("repo/", "history/")) else 2
-            groups = {}
-            for name, seed in keys:
-                layout = name.split("/")[0] if "/" in name else name[:2]
-                groups.setdefault((layout, seed), []).append((name, seed))
-            require(all(len(g) == width for g in groups.values()), "incomplete comparison group")
-            wins = sum(left[k] and not right[k] for k in keys)
-            losses = sum(not left[k] and right[k] for k in keys)
-            both = sum(left[k] and right[k] for k in keys)
-            yield dict(model=size, variant=variant, baseline=baseline, compared=len(keys), gained=wins, lost=losses,
-                       both=both, neither=len(keys)-wins-losses-both, groups=len(groups), width=width,
-                       variant_all=sum(all(left[k] for k in g) for g in groups.values()),
-                       baseline_all=sum(all(right[k] for k in g) for g in groups.values()))
+            yield dict(model=size, variant=variant, baseline=baseline,
+                       **paired_counts(arms[variant], arms[baseline], width))
 
 
 def write_csv(path, rows):
@@ -251,7 +266,7 @@ if __name__ == "__main__":
     write_csv(root / "contrasts.csv", list(contrasts(all_rows)))
     for panel in ("keep", "decision", "acquire", "repo", "retained", "removed", "format", "delayed",
                   "history", "override"):
-        for size in SIZES:
+        for size in MODELS:
             group = [r for r in all_rows if r["panel"] == panel and r["model"] == size]
             for arm in sorted({r["arm"] for r in group}):
                 selected = [r for r in group if r["arm"] == arm]

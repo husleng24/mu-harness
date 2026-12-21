@@ -5,7 +5,7 @@ import sys
 
 from .cases import DEFAULT_ARMS, DESIGNS, EXAMPLES, TARGET, VERSION, case, read, tool
 from .lifetime import branch, prefix
-from .review import synthetic
+from .review import paired_counts, synthetic
 from .trial import manage, require, run, with_examples
 
 
@@ -86,7 +86,24 @@ def controls(bin_dir, task, out):
     with_examples(bin_dir, task, execute)
 
 
+def count_controls():
+    # Same totals, different pairs. The baseline never succeeds on both
+    # sides at the same seed, even though each side succeeds at least once.
+    a = {("01A", 31): True, ("01B", 31): True, ("01A", 73): False, ("01B", 73): False}
+    b = {("01B", 73): True, ("01A", 31): True, ("01B", 31): False, ("01A", 73): False}
+    require(paired_counts(a, b, 2) == dict(compared=4, gained=1, lost=1, both=1, neither=1, groups=2,
+                                         width=2, variant_all=1, baseline_all=0), "wrong paired outcomes")
+    require(paired_counts(a, {k: v for k, v in b.items() if k[1] == 31}, 2)["compared"] == 2,
+            "single-seed comparison")
+    try:
+        paired_counts(a, b, 4)
+    except ValueError:
+        return
+    raise ValueError("accepted incomplete groups")
+
+
 if __name__ == "__main__":
+    count_controls()
     with Path(sys.argv[2]).open("x") as stream:
         for i in range(1, len(DESIGNS) + 1):
             for side in "AB":

@@ -110,7 +110,7 @@ direct 和 examples 只在本地模型桥接处改变用户封套中的同一个
 (cd "$GITHUB_WORKSPACE" && bash benchmarks/decision/experience/build.sh)
 python3 -B -m experience.audit "$STUDY/records.zip" --bin "$GITHUB_WORKSPACE/probe"
 tmp=$(mktemp -d)
-cp -r "$STUDY/records.zip" "$STUDY/extra" "$tmp/"
+cp -r "$STUDY/records.zip" "$STUDY/extra" "$STUDY/flash" "$tmp/"
 python3 -B -m experience.review "$tmp" "$(cat "$STUDY/revision.txt")"
 cmp "$tmp/scores.csv" "$STUDY/scores.csv"
 cmp "$tmp/contrasts.csv" "$STUDY/contrasts.csv"
