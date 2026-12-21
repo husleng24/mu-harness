@@ -1,4 +1,4 @@
-"""Fork only after a complete read of the observed candidate, whether current or obsolete."""
+"""Change only the hint lifetime or the output instruction after an observed tool result."""
 import argparse
 from copy import deepcopy
 import json
@@ -8,13 +8,17 @@ from pathlib import Path
 from agent import load_reader, render
 from paired import compact
 from .audit import SIZES, independent_score, read_records
-from .cases import DESIGNS, SEEDS, case
+from .cases import DEFAULT_ARMS, DESIGNS, SEEDS, case
 from .trial import digest, require, run, with_examples
+
+BLOCKS = 6
 
 
 def prefix(row):
-    """Only the untrusted hint and matching published receipts determine the boundary."""
+    """Use one independent action batch, or the first complete read of the visible hint."""
     steps = row["steps"]
+    if row["arm"] == "cold":
+        return steps[:1]
     hint, = steps[0]["initial"]["knowledge"]
     for i, step in enumerate(steps):
         for call, result in zip(step["calls"], step["results"]):
@@ -26,24 +30,39 @@ def prefix(row):
 
 
 def variants(seed, arm):
+    if arm == "cold":
+        require(seed == SEEDS[0], "unexpected timing seed")
+        return DEFAULT_ARMS
     if seed == SEEDS[0] and arm == "experience":
         return ("retained", "removed", "format")
     return ("retained", "removed")
 
 
+def without_hint(body):
+    shown = deepcopy(body)
+    request = shown["input"][1]
+    user = json.loads(request["content"])
+    hint, = user.pop("knowledge")
+    require(hint["kind"] == "experience" and hint["verified"] is False, "unexpected attachment")
+    request["content"] = compact(user)
+    return shown
+
+
 def branch(earlier, variant, template=None):
     """Execute identical past actions, then generate a completely fresh continuation."""
     def apply(body, turn):
+        if variant in ("experience", "stale") and turn != 1:
+            body = without_hint(body)
         if turn < len(earlier):
             prior = earlier[turn]
             require(digest(body) == prior["frame"], "different CLI request before intervention")
             if template is not None:
                 require(digest(render(template, body)) == prior["prompt"], "different model prompt")
             return body, prior
-        if variant == "retained":
+        if variant in DEFAULT_ARMS or variant == "retained":
             return body, None
-        shown = deepcopy(body)
         if variant == "format":
+            shown = deepcopy(body)
             policy = shown["input"][0]
             guidance = " a concise final answer distinguishing actual changes, actual verification and unverified work."
             old = "Give" + guidance
@@ -52,17 +71,13 @@ def branch(earlier, variant, template=None):
             policy["content"] = policy["content"].replace(old, new)
             return shown, None
         require(variant == "removed", "unknown intervention")
-        request = shown["input"][1]
-        user = json.loads(request["content"])
-        require(user.pop("knowledge") == earlier[0]["initial"]["knowledge"], "unexpected attachment")
-        request["content"] = compact(user)
-        return shown, None
+        return without_hint(body), None
     return apply
 
 
 def compare(args, reader, previous, task, work, stores, out):
     for block, seed in enumerate(SEEDS):
-        for arm in ("experience", "stale"):
+        for arm in (DEFAULT_ARMS if block == 0 else ("experience", "stale")):
             original = previous[args.size, task.key, seed, arm]
             earlier = prefix(original)
             row = dict(case=task.key, seed=seed, arm=arm, model=reader[1], reused=len(earlier),
@@ -73,19 +88,18 @@ def compare(args, reader, previous, task, work, stores, out):
                 order = order[start:] + order[:start]
                 for variant in order:
                     hook = branch(earlier, variant, reader[2])
-                    result = run(args.bin, work, stores, task, arm, seed, reader=reader, intervention=hook)
+                    use = variant if arm == "cold" else arm
+                    result = run(args.bin, work, stores, task, use, seed, reader=reader, intervention=hook)
                     require(result["steps"][:len(earlier)] == earlier, "observed history diverged")
                     independent_score(task, result)
-                    check = run(args.bin, work, stores, task, arm, seed, replay=result, intervention=hook)
+                    check = run(args.bin, work, stores, task, use, seed, replay=result, intervention=hook)
                     require(check == result, "continuation replay failed")
                     row[variant] = result
                 i = len(earlier)
-                a, b = (row[k]["steps"][i] for k in ("retained", "removed"))
-                require(a["frame"] == original["steps"][i]["frame"] and
-                        a["prompt"] == original["steps"][i]["prompt"] != b["prompt"], "no contrast")
-                if "format" in row:
-                    require(row["format"]["steps"][i]["prompt"] not in (a["prompt"], b["prompt"]),
-                            "format intervention missing")
+                baseline = row["cold" if arm == "cold" else "retained"]["steps"][i]
+                require(baseline["frame"] == original["steps"][i]["frame"] and
+                        baseline["prompt"] == original["steps"][i]["prompt"], "changed control")
+                require(len({row[k]["steps"][i]["prompt"] for k in order}) == len(order), "missing contrast")
             print(json.dumps(row), file=out, flush=True)
             print(task.key, seed, arm, len(earlier), "retained" in row, flush=True)
 
@@ -96,7 +110,7 @@ def main():
     parser.add_argument("model", type=Path)
     parser.add_argument("original", type=Path)
     parser.add_argument("size", choices=SIZES)
-    parser.add_argument("block", type=int, choices=range(1, 5))
+    parser.add_argument("block", type=int, choices=range(1, BLOCKS+1))
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     require(os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted", "hosted only")
@@ -104,7 +118,7 @@ def main():
     reader = load_reader(args.model)
     require(reader[1] == f"Qwen3-{args.size}-Q4_K_M", "wrong model")
     with args.output.open("x") as out:
-        for index in range(args.block, len(DESIGNS)+1, 4):
+        for index in range(args.block, len(DESIGNS)+1, BLOCKS):
             for side in "AB":
                 task = case(index, side)
                 with_examples(args.bin, task, lambda work, stores:

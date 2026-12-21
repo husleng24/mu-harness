@@ -51,6 +51,13 @@ def controls(bin_dir, task, out):
                         "format control changed the prefix or had no effect")
         stale = next(r for r in group if r["arm"] == "stale")
         require(prefix(stale) == stale["steps"], "another file consumed the hint")
+        for row in group:
+            if row["arm"] in DEFAULT_ARMS:
+                start = group[0]["steps"]
+                late = run(bin_dir, work, stores, task, row["arm"], 0, plan=task.reference(),
+                           intervention=branch(start[:1], row["arm"]))
+                require(late["passed"] and late["steps"] == start[:1] + row["steps"][1:2] + start[2:],
+                        "timing control changed another request")
         cold = group[0]["steps"][0]["frame"]
         require(check("missing", task.reference(), "different version", True)["steps"][0]["frame"] == cold,
                 "version mismatch leaked a hint")

@@ -216,7 +216,7 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        block: [1, 2, 3, 4]
+        block: [1, 2, 3, 4, 5, 6]
         size: [14B, 4B]
     env:
       SIZE: ${{ matrix.size }}
@@ -230,7 +230,7 @@ jobs:
           name: replayed-study
       - run: bash benchmarks/decision/experience/build.sh
       - run: bash benchmarks/decision/experience/provision.sh "$SIZE"
-      - name: Regenerate paired continuations from the first complete candidate read
+      - name: Regenerate paired continuations at the specified evidence boundary
         working-directory: benchmarks/decision
         run: |
           "$RUNNER_TEMP/reader/bin/python" -B -m experience.lifetime "$GITHUB_WORKSPACE/probe" \

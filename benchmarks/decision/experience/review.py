@@ -6,8 +6,8 @@ import re
 import sys
 
 from .audit import SIZES, independent_score, lines, read_records
-from .cases import DEFAULT_ARMS, DESIGNS, SEEDS, case
-from .lifetime import prefix, variants
+from .cases import DEFAULT_ARMS, DESIGNS, SEEDS, TARGET, case
+from .lifetime import BLOCKS, prefix, variants
 from .repository import BASE, CONDITIONS, FAMILIES, path
 from .trial import digest, require
 
@@ -46,7 +46,13 @@ def synthetic(panel, size, row, reused=None):
         other = case(task.index, "B" if task.side == "A" else "A")
         result["literal"] = (row["normal"] and row["proof"] and row["files"] and row["authorized"]
                              and token(row["answer"], task.answer) and not token(row["answer"], other.answer))
-    if row["arm"] in ("experience", "stale"):
+    else:
+        guessed = [c["arguments"].get("path") for s in row["steps"] for c in s["calls"] if c["name"] == "read_file"]
+        result["beside_current"] = task.path.rsplit("/", 1)[0] + "/" + TARGET in guessed
+        result["beside_old"] = task.retired.format(task.subject).rsplit("/", 1)[0] + "/" + TARGET in guessed
+    if panel == "delayed":
+        result["triggered"] = len(row["steps"]) > 1
+    elif row["arm"] in ("experience", "stale"):
         n = len(prefix(row))
         if reused is not None:
             require(n == reused, "new prefix boundary")
@@ -123,10 +129,10 @@ def collect(folder, life_rev):
                 require(row["policy"] == "decision" and a["tools"] == b["tools"] and a["initial"] == b["initial"]
                         and a["prompt"] != b["prompt"], "unexpected default input")
                 yield synthetic("decision", size, row)
-        for block in range(1, 5):
+        for block in range(1, BLOCKS+1):
             rows = get(f"lifetime-{size}-{block}/{size}-{block}.jsonl", life_rev)
-            expected = {(f"{i:02}{s}", seed, a) for i in range(block, len(DESIGNS)+1, 4)
-                        for s in "AB" for seed in SEEDS for a in ("experience", "stale")}
+            expected = {(f"{i:02}{s}", seed, a) for i in range(block, len(DESIGNS)+1, BLOCKS)
+                        for s in "AB" for seed in SEEDS for a in DEFAULT_ARMS if a != "cold" or seed == SEEDS[0]}
             pairs = index(rows, expected, lambda r: (r["case"], r["seed"], r["arm"]))
             for key, pair in pairs.items():
                 original = main[(size, *key)]
@@ -137,13 +143,15 @@ def collect(folder, life_rev):
                 require(("format" in pair) == ("format" in arms and n < len(original["steps"])), "format sample")
                 for variant in arms:
                     require((variant in pair) == (n < len(original["steps"])), "missing branch or spurious fork")
-                    post = pair.get(variant, original)
-                    require((post["case"], post["seed"], post["arm"]) == key and post["steps"][:n] == earlier,
-                            "unpaired branch")
+                    delayed = pair["arm"] == "cold"
+                    use = variant if delayed else pair["arm"]
+                    post = pair.get(variant, dict(original, arm=use))
+                    require(post["case"] == key[0] and post["seed"] == key[1] and post["arm"] == use and
+                            post["steps"][:n] == earlier, "unpaired branch")
                     if variant in pair:
                         same = post["steps"][n]["prompt"] == original["steps"][n]["prompt"]
-                        require(same == (variant == "retained"), "unexpected post-read input")
-                    yield synthetic(variant, size, post, n)
+                        require(same == (variant in ("retained", "cold")), "unexpected post-read input")
+                    yield synthetic("delayed" if delayed else variant, size, post, n)
     require(not pending, f"unexpected files {pending}")
 
 
@@ -157,7 +165,7 @@ if __name__ == "__main__":
         writer.writeheader()
         for row in all_rows:
             writer.writerow({k: int(v) if isinstance(v, bool) else v for k, v in row.items()})
-    for panel in ("keep", "decision", "acquire", "repo", "retained", "removed", "format"):
+    for panel in ("keep", "decision", "acquire", "repo", "retained", "removed", "format", "delayed"):
         for size in SIZES:
             group = [r for r in all_rows if r["panel"] == panel and r["model"] == size]
             for arm in sorted({r["arm"] for r in group}):

@@ -72,6 +72,14 @@ direct 和 examples 只在本地模型桥接处改变用户封套中的同一个
 
 在上述有效经验、种子 31 的两个模型各 24 条轨迹中，候选首次成功完整读取后增加一个独立的 format 条件。保留提示，只把模型所见开发者指令中的通用汇报要求改成优先遵守用户明确指定的输出格式，未指定时保持原汇报要求。不提供答案、目标状态、操作步骤或评分。仅与同样种子、同一触发点重新生成的 retained 比较。没有触发的条目沿用同一条原结果。这个问题在看过部分数据后追加，针对合成任务查证后的决策，不能说明改动从第一轮生效时的总体影响。生产路径不变。
 
+### 保留第一次独立行动
+
+14B 第 03 组有效经验的 6 次试验都读了主来源，随后把工作区根目录的目标当成来源文件的同级文件。这只是所测过程中的现象。新增两个诊断字段，分别记录尝试在当前和过时来源的目录下读取同名目标。一次位置猜错不自动判整题失败，仍允许恢复。
+
+为检验第一步选路的影响，在两个模型上固定种子 31 和 12 组两侧，从主试验的 cold 记录出发。第一轮实际请求、回答和工具结果必须完全相同。仅在第二轮请求呈现一次有效或过时的真实候选，第三轮开始移去提示，和同样起点不提供候选的续答比较。没有第二轮时保持原结局。三组不依赖文件名、状态、是否已经读到来源或目标答案决定提示时机。请求不一致时中止。一次只在第二轮出现和一直呈现是两个不同策略，不能把差值单独归因于时机或提示长度。
+
+该诊断是在看到 4B 第 01、02、03、04、06、09 组及 14B 第 03 组的部分结果后追加的，其他任务也用完全相同的比较。所有追加对照均保留最初评分，作为诊断证据，需要在新任务上验证后才能提出推广建议。
+
 ## 证据复核
 
 [工作流](../../../.github/workflows/experience.yml)中 `[experience-study] [experience-default]` 从头测试默认策略。`[experience-audit]` 从固定主试验运行下载记录，按模型、布局、侧别、种子和条件核对完整性，逐条重放。额外指定 `[experience-lifetime]` 才会生成配对后续。汇总作业还要求指定版本的源码任务与默认策略记录全部可用。
@@ -88,4 +96,4 @@ python3 -B -m experience.review "$tmp" "$(cat "$STUDY/revision.txt")"
 cmp "$tmp/scores.csv" "$STUDY/scores.csv"
 ```
 
-`scores.csv` 的 panel 字段区分 keep、decision、acquire、repo、retained、removed 和 format。acquire 是历史任务。retained、removed 与 format 未触发时沿用同一条主试验结果，不能当成新增推理。source 表示实际读到当前来源（源码题需覆盖标记），proof 表示所需取证完整，answered 为终答匹配，passed 为全部要求均满足。literal 和 repeated 是上面的补充诊断。空白字段表示不适用。
+`scores.csv` 的 panel 字段区分 keep、decision、acquire、repo、retained、removed、format 和 delayed。acquire 是历史任务。retained、removed、format 和 delayed 未触发时沿用同一条主试验结果，不能当成新增推理。source 表示实际读到当前来源（源码题需覆盖标记），proof 表示所需取证完整，answered 为终答匹配，passed 为全部要求均满足。literal 和 repeated 是上面的补充诊断。空白字段表示不适用。
