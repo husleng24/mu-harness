@@ -1,16 +1,12 @@
-name: Coding delivery (offline checks or hosted Qwen)
+name: Final default vs main, second Qwen3-14B seed
 on:
-  workflow_dispatch:
-    inputs:
-      suite:
-        description: Offline controls, replay saved actions, or start new hosted Qwen trials
-        type: choice
-        default: controls
-        options: [controls, replay, paired]
+  push:
+    branches: ['bench/coding-verify-01']
 permissions:
   contents: read
 jobs:
   controls:
+    if: github.event.created && github.run_attempt == 1 && github.repository == 'husleng24/mu-harness' && github.actor == 'husleng24'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -22,39 +18,16 @@ jobs:
           ref: 2d948c183605b31adee3a1b7b8d7ebaa3362ee9e
           path: base
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        if: inputs.suite == 'replay'
-        with:
-          ref: c37c4935c19dc15d1822b114ba525baf20e70097
-          path: frozen
-          persist-credentials: false
-      - name: Check both CLIs in offline containers
-        env:
-          SUITE: ${{ inputs.suite }}
-        run: |
-          if [[ "$SUITE" == replay ]]; then
-            python3 -B benchmarks/coding/report.py | cmp - benchmarks/coding/paired.csv
-            python3 -B benchmarks/coding/report.py --checkpoint | cmp - benchmarks/coding/checkpoint.csv
-            bash benchmarks/coding/hosted.sh replay
-          else
-            bash benchmarks/coding/hosted.sh
-          fi
+      - run: bash benchmarks/coding/hosted.sh
   coding:
     needs: controls
-    if: inputs.suite == 'paired'
     strategy:
       fail-fast: false
       matrix:
-        size: ['4B', '14B', 'Coder14B']
+        size: ['14B']
         cases: ['pair 1 2', 'pair 3 4', 'pair 5 6', 'pair 7 8']
         include:
-          - {size: '14B', cases: 'checkpoint 1 2', group: 'checkpoint'}
-          - {size: '14B', cases: 'checkpoint 3 4', group: 'checkpoint'}
-          - {size: '14B', cases: 'checkpoint 5 6', group: 'checkpoint'}
-          - {size: '14B', cases: 'checkpoint 7 8', group: 'checkpoint'}
-          - {size: '4B', cases: 'resume', group: 'resume'}
           - {size: '14B', cases: 'resume', group: 'resume'}
-          - {size: 'Coder14B', cases: 'resume', group: 'resume'}
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:

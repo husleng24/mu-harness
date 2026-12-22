@@ -126,7 +126,7 @@ def generate(reader, body, step):
     if len(ids) + LIMIT > model.n_ctx():
         return row, "context_limit"
     value = model(ids, temperature=0.6, top_p=0.95, top_k=20, max_tokens=LIMIT,
-                  repeat_penalty=1.0, seed=31 + step)
+                  repeat_penalty=1.0, seed=1031 + step)
     choice = value["choices"][0]
     row.update(text=choice["text"], output=value["usage"]["completion_tokens"])
     return row, None if choice["finish_reason"] == "stop" else "generation_limit"
