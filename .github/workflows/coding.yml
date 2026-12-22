@@ -1,7 +1,7 @@
 name: Compare initial search guidance on four familiar and four unseen projects
 on:
   push:
-    branches: ['bench/coding-locate-01']
+    branches: ['bench/coding-locate-02']
 permissions:
   contents: read
 jobs:

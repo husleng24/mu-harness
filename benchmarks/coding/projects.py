@@ -1,5 +1,6 @@
 """Small public Python repair problems, with a separate unseen input set."""
 from dataclasses import dataclass
+from pathlib import Path
 
 CORE = "src/core.py"
 FORMAT = "src/format.py"
