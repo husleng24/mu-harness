@@ -56,6 +56,12 @@ static int attach(mu_store_t *store, size_t parent, const char *key, const char 
         if (!now_seconds(&now) || mu_knowledge_recall(store, key, version, now, append_item, &h) != MU_KNOWLEDGE_OK)
             goto done;
     } else if (mu_store_visit(store, MU_STORE_HANDOFF, parent, 0, append_item, &h)) goto done;
+    if (!key) {
+        /* End a handoff with the current request, after all historical text. */
+        yyjson_mut_val *root = yyjson_mut_doc_get_root(h.doc);
+        yyjson_mut_val *current = yyjson_mut_obj_remove_key(root, "task");
+        if (!current || !yyjson_mut_obj_add_val(h.doc, root, "task", current)) goto done;
+    }
     encoded = yyjson_mut_write(h.doc, 0, &size);
     if (!encoded) goto done;
     free((void *)task->input.data);

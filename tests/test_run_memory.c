@@ -205,6 +205,12 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
         CHECK(mu_json_read(&task, input_text.data, input_text.size, 8192));
         root = yyjson_doc_get_root(task.doc);
         CHECK(yyjson_equals_str(yyjson_obj_get(root, "task"), "continue"));
+        {
+            yyjson_val *key, *field;
+            yyjson_obj_foreach(root, i, count, key, field) {
+                if (i + 1 == count) CHECK(yyjson_equals_str(key, "task") && yyjson_equals_str(field, "continue"));
+            }
+        }
         CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_obj_get(root, "workspace_rules"), "content"), "new rule"));
         items = yyjson_obj_get(root, "handoff"); CHECK(yyjson_is_arr(items));
         yyjson_arr_foreach(items, i, count, item) {

@@ -8,6 +8,7 @@
 #include <signal.h>
 
 /** @brief Add explicitly selected historical data to a fresh CLI USER envelope.
+ * The current task is serialized last, after all historical fields.
  * @param[in,out] store Locked, workspace-bound store before starting a run.
  * @param[in] parent Latest run authorized for inclusion in this task.
  * @param[in,out] task Fresh task owner; replaces its input on success only.
