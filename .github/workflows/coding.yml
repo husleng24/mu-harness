@@ -1,7 +1,7 @@
 name: Coding delivery (hosted Qwen only)
 on:
   push:
-    branches: ['bench/coding-pair-01']
+    branches: ['bench/coding-factor-01']
 permissions:
   contents: read
 jobs:
@@ -15,7 +15,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 2d948c183605b31adee3a1b7b8d7ebaa3362ee9e
+          ref: a9ec57c4a15aa633ce12cab0743d0372d4aeb38b
           path: base
           persist-credentials: false
       - run: bash benchmarks/coding/hosted.sh
@@ -24,16 +24,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        size: ['4B', '14B', 'Coder14B']
+        size: ['14B']
         cases: ['pair 1 2', 'pair 3 4', 'pair 5 6', 'pair 7 8']
-        include:
-          - {size: '14B', cases: 'checkpoint 1 2', group: 'checkpoint'}
-          - {size: '14B', cases: 'checkpoint 3 4', group: 'checkpoint'}
-          - {size: '14B', cases: 'checkpoint 5 6', group: 'checkpoint'}
-          - {size: '14B', cases: 'checkpoint 7 8', group: 'checkpoint'}
-          - {size: '4B', cases: 'resume', group: 'resume'}
-          - {size: '14B', cases: 'resume', group: 'resume'}
-          - {size: 'Coder14B', cases: 'resume', group: 'resume'}
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:
@@ -42,7 +34,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 2d948c183605b31adee3a1b7b8d7ebaa3362ee9e
+          ref: a9ec57c4a15aa633ce12cab0743d0372d4aeb38b
           path: base
           persist-credentials: false
       - name: Build the same isolated peers
@@ -54,16 +46,12 @@ jobs:
           SIZE: ${{ matrix.size }}
           CASES: ${{ matrix.cases }}
         run: |
-          if [[ "$CASES" == resume ]]; then
-            "$RUNNER_TEMP/reader/bin/python" -B benchmarks/coding/continuation.py "$SIZE"
-          else
-            read -ra args <<< "$CASES"
-            "$RUNNER_TEMP/reader/bin/python" -B benchmarks/coding/run.py "$SIZE" "${args[@]}"
-          fi
+          read -ra args <<< "$CASES"
+          "$RUNNER_TEMP/reader/bin/python" -B benchmarks/coding/run.py "$SIZE" "${args[@]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: coding-${{ matrix.group || 'pair' }}-${{ matrix.size }}-${{ strategy.job-index }}
+          name: coding-factor-${{ matrix.size }}-${{ strategy.job-index }}
           path: results/
           retention-days: 14
           if-no-files-found: warn
