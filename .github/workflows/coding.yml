@@ -1,14 +1,18 @@
-name: Coding delivery (hosted Qwen only)
+name: Coding delivery (offline checks or hosted Qwen)
 on:
-  push:
-    branches: ['bench/coding-pair-01']
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Offline controls, replay saved actions, or start new hosted Qwen trials
+        type: choice
+        default: controls
+        options: [controls, replay, paired]
 permissions:
   contents: read
 jobs:
   controls:
-    if: github.event.created && github.run_attempt == 1 && github.repository == 'husleng24/mu-harness' && github.actor == 'husleng24'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -18,9 +22,26 @@ jobs:
           ref: 2d948c183605b31adee3a1b7b8d7ebaa3362ee9e
           path: base
           persist-credentials: false
-      - run: bash benchmarks/coding/hosted.sh
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: inputs.suite == 'replay'
+        with:
+          ref: c37c4935c19dc15d1822b114ba525baf20e70097
+          path: frozen
+          persist-credentials: false
+      - name: Check both CLIs in offline containers
+        env:
+          SUITE: ${{ inputs.suite }}
+        run: |
+          if [[ "$SUITE" == replay ]]; then
+            python3 -B benchmarks/coding/report.py | cmp - benchmarks/coding/paired.csv
+            python3 -B benchmarks/coding/report.py --checkpoint | cmp - benchmarks/coding/checkpoint.csv
+            bash benchmarks/coding/hosted.sh replay
+          else
+            bash benchmarks/coding/hosted.sh
+          fi
   coding:
     needs: controls
+    if: inputs.suite == 'paired'
     strategy:
       fail-fast: false
       matrix:

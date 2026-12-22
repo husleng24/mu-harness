@@ -33,7 +33,7 @@
 - 每对在同一作业交替先后次序，失败和中断计入分母。无效的设施故障单列。用 [report.py](report.py) 审核从同一次正式配对下载的 12 个归档。逐项核对主线、候选、模型、阶段、调用上限、活动记录和独立评分。输出每条原始试次的 SHA-256、拒绝和停止原因。报告只读归档，不会调用模型或执行项目。
 
 ```sh
-python3 -B benchmarks/coding/report.py /path/to/paired/coding-*.zip > paired.csv
+python3 -B benchmarks/coding/report.py /path/to/paired/coding-pair-*.zip > paired.csv
 ```
 
 统计中的 `checks` 指项目命令的观察数，包含审批拒绝，`executed_checks` 单独统计实际起过子进程的次数。只有最后修改后成功退出才计入 `verified`。带日志的运行若因待核对影响被阻止，保留 `blocked` 标记。若活动报告不完整，将依赖完整记录的定位、写入、命令及拒绝次数留空，该次不记为复验或交付成功。检测用例要求命令执行失败并归档后，两边都不执行后续写入，同时分别核实旧版提示记录不全和修复版可见先前退出码。
@@ -45,3 +45,22 @@ python3 -B benchmarks/coding/report.py /path/to/paired/coding-*.zip > paired.csv
 1. 主比较为八题、三种模型，两边均用默认 Decision Memory。配对评分使用文件名为 `coding-pair-*.zip` 的 12 个归档。逐型号列出前四题和留出四题。
 2. 开发期只有 Qwen3-14B 的 Checkpoint 试次比本型号默认模式多完成一题。另用 `--memory checkpoint --memory-trigger-groups 8 --memory-keep-groups 2` 在主线和候选各跑该型号的全部八题。四个 `coding-checkpoint-*.zip` 用 `report.py --checkpoint` 单独审计。两种记忆配置跨作业，不能将它们当成同一运行器内的配对。
 3. 三款模型独立验收 70 次脚本调用后的自主接续。三个 `coding-resume-*.zip` 单独报告，既不增加八题分母，也不把重复的题面和初始输入当作不同的独立样本。
+
+### 复核已发布的结果
+
+[工作流](../../.github/workflows/coding.yml)只提供手动入口。GitHub 在默认分支包含该工作流后才显示手动入口。默认 `controls` 在禁网容器验证缺陷、参考修复、被拒操作、过时验证和中断接手，不安装模型。`replay` 还分别检出原主线和冻结候选，读回公开合成题的历史提案，在全新工作区用相同 CLI、授权和独立验收重新执行。选 `paired` 才会在托管机取用权重产生新答案，这个选项会启动 19 个推理作业。任务代码和提案均视为不可信数据，只在临时容器运行。
+
+[report.py](report.py) 默认只读收录的压缩记录。以下命令核对表格是否可由证据还原，不启动 CLI、项目、容器或模型。
+
+```sh
+python3 -B benchmarks/coding/report.py | cmp - benchmarks/coding/paired.csv
+python3 -B benchmarks/coding/report.py --checkpoint | cmp - benchmarks/coding/checkpoint.csv
+```
+
+重放覆盖正式配对中的 48 条默认记录、16 条 Checkpoint 记录和 18 条接续记录。每次接续都先重新执行 70 步脚本，按场景保留或撤回修改，核对归档数量、初始接续输入及开发者指引摘要。随后按原来每个阶段的停止点回放。上下文或输出上限在解析之前停止，格式错误须在解析器中再次被拒。分别核对提交的观察、写入范围、实际命令、CLI 退出、终答、公开及隐藏用例和交付结论。重放无法证明模型还会作出同样决策。表格的记录摘要覆盖原始单行 JSON 和末尾换行。平台归档有保留期限，因此仓库保留公开试次记录。
+
+### 失败后的动作
+
+逐题表还用 `outcome` 标明最先缺少的证据，便于定位。判定顺序为活动记录缺失、没有解析出的工具调用、未实际修改、文件独立验收不通过、无修改后有效复验、发生授权拒绝、未正常结束、完成交付。每次只进一个类别。例如 `no_tool_call` 既可能是纯文本方案，也可能是调用格式错误。具体原因需结合 `stop`、操作和原始记录判断。改动是否正确、是否得到成功命令回执、是否有拒绝各自有独立字段。
+
+开发中观察到测试指出差异后直接结束的情况，因此额外报告三列诊断，不更改事前的严格交付判据。`failed_checks` 只统计确实启动、正常返回非零、无信号、超时或取消的项目检查。`acted_after_failure` 与 `wrote_after_failure` 分别表示首次此类失败后，来自后续模型请求的工具观察和生效的文件修改。同一批次内早已提出的动作不能证明看到了检查结果。无此类失败或记录不全时，后两项留空。

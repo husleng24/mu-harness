@@ -17,7 +17,7 @@ def observed(body):
     return json.loads(raw[-1]["output"])
 
 
-def interrupt(arm, situation, reader=None):
+def interrupt(arm, situation, reader=None, *, replay=None):
     case = CASES[0]
     source, old, new = case.fixes[0]
     edit = propose("edit_file", dict(path=source, old_text=old, new_text=new))
@@ -61,6 +61,8 @@ def interrupt(arm, situation, reader=None):
             require(policy["role"] == "developer", "missing product policy")
             summary["policy"] = digest(compact(policy))
             summary["common_input"] = digest(compact(cleaned))
+        if replay is not None:
+            return replay(turn)
         if reader is not None:
             return generate(reader, body, turn)
         text = read(source)
@@ -94,7 +96,7 @@ def interrupt(arm, situation, reader=None):
             reader[0].reset()
         result = interact(command(work, arm, case, "resume"), second, False, encode=exchange)
         grade = grade_files(work, case)
-        if reader is not None:
+        if reader is not None or replay is not None:
             require(result["exit"] in (0, 1) and result["trace"], "resume failed before model call")
             calls = generated_calls(result)
             events = activity(result, calls)

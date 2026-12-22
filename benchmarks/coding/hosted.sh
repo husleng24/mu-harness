@@ -11,6 +11,7 @@ fi
 for arm in control candidate; do
     tree="$PWD"
     if test "$arm" = control; then tree="$PWD/base"; fi
+    if [[ $arm == candidate && ${1:-} == replay ]]; then tree="$PWD/frozen"; fi
     git -C "$tree" rev-parse HEAD | tee "results/$arm.sha"
     cmake -S benchmarks/coding -B "build-$arm" -Droot="$tree" -DCMAKE_BUILD_TYPE=Release
     cmake --build "build-$arm" --target coding_peer --parallel 3
@@ -31,3 +32,4 @@ tar -C "$image" -cf - . | docker import - coding-peer
 if [[ ${1:-} == build ]]; then exit 0; fi
 /usr/bin/python3 -B benchmarks/coding/run.py controls
 /usr/bin/python3 -B benchmarks/coding/continuation.py
+if [[ ${1:-} == replay ]]; then /usr/bin/python3 -B benchmarks/coding/replay.py; fi

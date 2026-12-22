@@ -1,0 +1,5 @@
+model,case,arm,git,memory,original,fixed,generated,same_proposals,writes,correct,verified,denials,normal,passed,sha256
+Qwen3-4B-Q4_K_M,7,control,c37c4935c19dc15d1822b114ba525baf20e70097,decision,c07806d63fab10abfa1faeb9c821820876d05898344ffcbdd4aeec18de7d5f9c,5,9,7,0,0,0,0,0,0,115522a954ed3797634c729fb40522fd9e4455652fbe2cf815109956a0137b9b
+Qwen3-4B-Q4_K_M,7,candidate,e1e3cb75eb660ec1c1dac92a3db254119eafdd37,decision,c07806d63fab10abfa1faeb9c821820876d05898344ffcbdd4aeec18de7d5f9c,5,3,2,0,0,0,0,1,0,c0f3e560f1dbc053b3c83521067edbd3180968a36d08a9d55aadb83c72b9c0b5
+Qwen3-14B-Q4_K_M,6,control,c37c4935c19dc15d1822b114ba525baf20e70097,checkpoint,ad7ba9dc885d824df20bdf8675e5a384eb51447ad1c318a47dfdf46043a86353,4,3,0,1,0,0,0,1,0,3b242853bee708f0da4f31eedba77928ed7d6c2277bcb46afdfcf28847deb83f
+Qwen3-14B-Q4_K_M,6,candidate,e1e3cb75eb660ec1c1dac92a3db254119eafdd37,checkpoint,ad7ba9dc885d824df20bdf8675e5a384eb51447ad1c318a47dfdf46043a86353,4,3,0,1,0,0,0,1,0,6a89942dd5db53bbcae7458a39ec13e07d3acf21208819361a4af177762b44d1
