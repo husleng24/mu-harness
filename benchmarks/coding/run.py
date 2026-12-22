@@ -202,7 +202,7 @@ def trial(arm, index, reader=None, plan=None, memory="decision"):
                     handoff = json.loads(body["input"][1]["content"])["handoff"]
                     require(handoff[0]["original_goal"].endswith(case.description), "lost original goal")
                 if callable(plan):
-                    return plan(phase, turn)
+                    return plan(phase, turn, body)
                 if plan is not None:
                     return {"text": plan[phase][turn]}, None
                 return generate(reader, body, turn + (2 if phase == "resume" else 0))

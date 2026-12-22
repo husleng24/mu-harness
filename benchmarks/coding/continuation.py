@@ -62,7 +62,7 @@ def interrupt(arm, situation, reader=None, *, replay=None):
             summary["policy"] = digest(compact(policy))
             summary["common_input"] = digest(compact(cleaned))
         if replay is not None:
-            return replay(turn)
+            return replay(turn, body)
         if reader is not None:
             return generate(reader, body, turn)
         text = read(source)
