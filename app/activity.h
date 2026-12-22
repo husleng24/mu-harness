@@ -20,4 +20,18 @@
  */
 int mu_activity_visit(const mu_host_result_t *result, const mu_host_journal_t *journal,
                       int (*emit)(void *context, const char *line), void *context);
+/** Review the last turn's committed replacements and normal command exits.
+ * Follows mu_activity_visit's input, callback and failure contracts. An
+ * optional full report uses the same pass. Supply at least one output.
+ * @param[in] result Finished application Host result.
+ * @param[in] journal Borrowed original journal for archived records.
+ * @param[in] emit Optional report callback, NULL for just a notice.
+ * @param[in,out] context Caller data for emit, ignored without a callback.
+ * @param[out] notice Optional pointer to static newline-terminated text for
+ * a replacement without a subsequent last normal exit of zero, or incomplete
+ * evidence after a known replacement. NULL text never proves verification.
+ * @return Nonzero on success. Failure leaves *notice unchanged.
+ */
+int mu_activity_review(const mu_host_result_t *result, const mu_host_journal_t *journal,
+                       int (*emit)(void *context, const char *line), void *context, const char **notice);
 #endif

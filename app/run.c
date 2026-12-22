@@ -173,6 +173,7 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
 {
     mu_run_options_t cli;
     const mu_task_options_t *options = &cli.task;
+    const char *verification_notice = NULL;
     const char *error;
     size_t i, http_attempts, previous_http, child_http;
     mu_receipt_t receipt = {0};
@@ -184,7 +185,7 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     mu_session_config_t config = {0};
     mu_local_decision_t decision;
     mu_session_result_t session = {0};
-    int result = 1, report_incomplete = 0;
+    int result = 1, report_incomplete = 0, review_changes;
     char line[256];
     mu_provider_t *provider = NULL, *summary_provider = NULL;
     mu_task_t *task = NULL;
@@ -413,9 +414,15 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     (void)snprintf(line, sizeof(line), "memory=%s generation=%zu main_dispatches=%zu summary_dispatches=%zu memory_error=%s\n",
                    cli.mode, run->context_generation, session.main_dispatches, session.summary_dispatches, memory_error(session.error));
     if (!say(stderr, line) || !session.has_main) goto done;
-    if (cli.activity && !mu_activity_visit(run, config.host.journal, activity_line, stderr)) {
-        (void)say(stderr, "Activity report incomplete. Inspect recorded outcomes before proceeding.\n");
-        report_incomplete = 1;
+    review_changes = options->scope.write && run->kind == MU_HOST_KERNEL_FINISH && run->has_finish &&
+        run->finish == MU_COMPLETED && session.error == MU_SESSION_OK;
+    if ((cli.activity || review_changes) &&
+        !mu_activity_review(run, config.host.journal, cli.activity ? activity_line : NULL, stderr,
+                            review_changes ? &verification_notice : NULL)) {
+        if (cli.activity) {
+            (void)say(stderr, "Activity report incomplete. Inspect recorded outcomes before proceeding.\n");
+            report_incomplete = 1;
+        } else verification_notice = "Verification evidence unavailable. Inspect the main task's changes and checks.\n";
     }
     /* Diagnostic logs expose metadata, not native reasoning, credentials, task
      * text, arguments or file contents. Approval prompts separately display the
@@ -451,6 +458,7 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         const mu_record_t *last = &run->context.records[run->context.count - 1];
         if (last->kind == MU_RECORD_DECISION && !answer(last->data.decision.text)) goto done;
     }
+    if (verification_notice && !say(stderr, verification_notice)) goto done;
     if (run->kind == MU_HOST_KERNEL_FINISH && run->has_finish) {
         if (run->finish == MU_COMPLETED && session.error == MU_SESSION_OK && !report_incomplete) result = 0;
         else if (run->finish == MU_CANCELLED) result = 130;

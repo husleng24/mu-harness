@@ -61,6 +61,9 @@ int mu_tree_command(int argc, char **argv, const volatile sig_atomic_t *cancel);
  * Memory is volatile unless a store is explicitly selected; --recall is read-only.
  * --activity reports operation facts on stderr after the Host returns. A
  * reporting failure is visible even if the journal itself closed successfully.
+ * Completed write-enabled runs also warn on stderr when the main task's
+ * committed file replacements lack a subsequent last normal run_process
+ * exit of zero or evidence is unavailable. This never certifies a test.
  * --allow-search adds workspace path discovery and text search to --allow-read.
  * --allow-write/--allow-exec enable per-action foreground terminal confirmation,
  * not blanket authorization. Noninteractive actions are denied. Confirmation I/O

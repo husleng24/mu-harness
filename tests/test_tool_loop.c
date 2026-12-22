@@ -394,31 +394,43 @@ static int reject_line(void *context, const char *line)
     return 0;
 }
 
-static void archived_report(mu_host_result_t result, const char *expected)
+static void archived_report(mu_host_result_t result, const char *expected, const char *expected_notice)
 {
     archive_t archive = {.source = result.context, .next = 1};
     mu_host_journal_t journal = {.context = &archive, .read = read_archive};
+    const char *notice = "not produced";
     char report[8192] = "";
     size_t lines = 0;
     result.archived_records = result.context.count - 1;
     result.context.count = 1;
-    CHECK(mu_activity_visit(&result, &journal, collect, report));
+    CHECK(mu_activity_review(&result, &journal, collect, report, &notice));
     CHECK(!strcmp(report, expected) && archive.next == archive.source.count);
+    CHECK(expected_notice ? notice && !strcmp(notice, expected_notice) : !notice);
     CHECK(archive.calls == (result.archived_records + 7) / 8);
     archive.next = 1; archive.calls = 0;
     CHECK(!mu_activity_visit(&result, &journal, reject_line, &lines));
     CHECK(lines == 1 && archive.calls == 1);
     archive.next = 1; archive.calls = 0; archive.missing = 9;
     report[0] = 0;
-    CHECK(!mu_activity_visit(&result, &journal, collect, report));
+    notice = "unavailable";
+    CHECK(!mu_activity_review(&result, &journal, collect, report, &notice));
+    CHECK(!strcmp(notice, "unavailable"));
     CHECK(archive.calls == 2 && *report && strlen(report) < strlen(expected));
+    archive.next = 1; archive.calls = 0;
+    CHECK(!mu_activity_review(&result, &journal, NULL, NULL, &notice));
+    CHECK(!strcmp(notice, "unavailable") && archive.calls == 2);
 }
 
 static void check_report(const mu_host_result_t *result, repair_t scenario)
 {
     char report[8192] = "";
+    const char *notice = "not produced";
     CHECK(mu_activity_visit(result, NULL, collect, report));
-    if (result->context.count > 9) archived_report(*result, report);
+    CHECK(mu_activity_review(result, NULL, NULL, NULL, &notice));
+    if (result->context.count > 9) archived_report(*result, report, notice);
+    if (result->has_finish && result->finish == MU_MODEL_FAILURE)
+        CHECK(notice && strstr(notice, "no recorded normal"));
+    else CHECK(!notice);
     CHECK(!strstr(report, "USER_CHANGE") && !strstr(report, "untracked") && !strstr(report, "VALUE="));
     CHECK(!strstr(report, "path=\"check\"") && !strstr(report, "VERIFIED="));
     if (scenario == SOURCE_ONLY || scenario == INEFFECTIVE) {
@@ -474,6 +486,54 @@ static void uncertain_report(void)
     CHECK(mu_activity_visit(&result, NULL, collect, report) && strstr(report, "request=2 executed=1 observation=missing"));
     result.archived_records = 1;
     CHECK(!mu_activity_visit(&result, NULL, collect, report));
+}
+
+static void verification_notice(void)
+{
+    const char *notice = "not produced";
+    mu_record_t records[8] = {0};
+    mu_host_result_t result = {.context = {records, 3}};
+    records[0].kind = MU_RECORD_USER;
+    records[1].kind = MU_RECORD_ACTION; records[1].request_id = 1;
+    records[1].data.action = (mu_action_t){1, bytes("write_file"), bytes("SECRET")};
+    records[2].kind = MU_RECORD_OBSERVATION; records[2].request_id = 2;
+    records[2].data.observation.model_request_id = records[2].data.observation.action_id = 1;
+    records[2].data.observation.status = MU_ACTION_OK;
+    records[2].data.observation.output = bytes("{\"applied\":false,\"durability_confirmed\":false,"
+        "\"cleanup_pending\":false,\"change\":null}");
+    CHECK(!mu_activity_review(&result, NULL, NULL, NULL, NULL));
+    CHECK(mu_activity_review(&result, NULL, NULL, NULL, &notice) && !notice);
+    records[2].data.observation.output = bytes("{\"applied\":true,\"durability_confirmed\":true,"
+        "\"cleanup_pending\":false,\"change\":{\"path\":\"SECRET\"}}");
+    CHECK(mu_activity_review(&result, NULL, NULL, NULL, &notice));
+    CHECK(notice && strstr(notice, "no recorded normal") && !strstr(notice, "SECRET"));
+    records[3].kind = MU_RECORD_ACTION; records[3].request_id = 3;
+    records[3].data.action = (mu_action_t){1, bytes("run_process"), bytes("SECRET")};
+    records[4].kind = MU_RECORD_OBSERVATION; records[4].request_id = 4;
+    records[4].data.observation.model_request_id = 3; records[4].data.observation.action_id = 1;
+    records[4].data.observation.status = MU_ACTION_DENIED;
+    result.context.count = 5;
+    CHECK(mu_activity_review(&result, NULL, NULL, NULL, &notice) && notice && strstr(notice, "no recorded normal"));
+    records[4].data.observation.status = MU_ACTION_ERROR;
+    records[4].data.observation.output = bytes("{}");
+    CHECK(mu_activity_review(&result, NULL, NULL, NULL, &notice) && notice && strstr(notice, "incomplete"));
+    records[4].data.observation.output = bytes("{\"started\":true,\"exit_code\":0,\"timed_out\":true,"
+        "\"signal\":0,\"launch_errno\":0,\"cancelled\":false,\"error\":\"timeout\"}");
+    CHECK(mu_activity_review(&result, NULL, NULL, NULL, &notice) && notice && strstr(notice, "no recorded normal"));
+    records[4].data.observation.output = bytes("{\"started\":true,\"exit_code\":1,\"timed_out\":false,"
+        "\"signal\":0,\"launch_errno\":0,\"cancelled\":false,\"error\":\"process_exit\"}");
+    CHECK(mu_activity_review(&result, NULL, NULL, NULL, &notice) && notice && strstr(notice, "nonzero"));
+    records[4].data.observation.status = MU_ACTION_OK;
+    records[4].data.observation.output = bytes("{\"started\":true,\"exit_code\":0,\"timed_out\":false,"
+        "\"signal\":0,\"launch_errno\":0,\"cancelled\":false,\"error\":\"none\"}");
+    CHECK(mu_activity_review(&result, NULL, NULL, NULL, &notice) && !notice);
+    records[5] = records[1]; records[5].request_id = 5;
+    records[6] = records[2]; records[6].request_id = 6; records[6].data.observation.model_request_id = 5;
+    result.context.count = 7;
+    CHECK(mu_activity_review(&result, NULL, NULL, NULL, &notice) && notice && strstr(notice, "no recorded normal"));
+    records[7].kind = MU_RECORD_USER; records[7].run_id = 1;
+    result.context.count = 8;
+    CHECK(mu_activity_review(&result, NULL, NULL, NULL, &notice) && !notice);
 }
 
 static void launch_report(void)
@@ -1329,6 +1389,7 @@ int main(void)
 #endif
     long_log();
     uncertain_report();
+    verification_notice();
     launch_report();
     run_case(7, FAILED_SYNC, DIRECT, 0);
     run_case(7, NORMAL, FAILURE_CONTEXT, 2);

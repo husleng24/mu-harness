@@ -64,6 +64,7 @@ static int line(report_t *s, const char *format, ...)
     char text[5120];
     int n;
     va_list args;
+    if (!s->emit) return 1;
     va_start(args, format);
     n = vsnprintf(text, sizeof(text), format, args);
     va_end(args);
@@ -193,7 +194,7 @@ static int record(report_t *s, const mu_record_t *r, int committed)
         if (s->model != r->request_id) { s->model = r->request_id; s->count = 0; }
         if (s->count == MU_TASK_ACTIONS || s->turn != r->run_id) return 0;
         s->calls[s->count].id = r->data.action.id;
-        s->calls[s->count].command = op == MU_LOCAL_PROCESS ? identity(s, r->data.action.arguments) : NULL;
+        s->calls[s->count].command = s->emit && op == MU_LOCAL_PROCESS ? identity(s, r->data.action.arguments) : NULL;
         s->calls[s->count++].op = op;
         if (op == MU_LOCAL_UNAVAILABLE) name = (mu_bytes_t){(const unsigned char *)"unknown", 7};
         return line(s, "activity turn=%zu %s model=%zu action=%zu tool=%.*s\n", s->turn,
@@ -243,11 +244,32 @@ static int visit(report_t *s, const mu_host_result_t *r, const mu_host_journal_t
         s->turn, r->request_id, r->tool_executed);
 }
 
+/* The contents of a command and the model's final text are not proof of
+ * verification. Report only missing or adverse evidence from this turn. */
+static const char *verification_notice(const report_t *s)
+{
+    if (!s->replacement) return NULL;
+    if (s->uncertain)
+        return "Verification unconfirmed. The main task's file or command evidence is incomplete.\n";
+    if (s->command <= s->replacement)
+        return "Verification unconfirmed. The main task has no recorded normal run_process exit after its last file replacement.\n";
+    if (s->exit_code)
+        return "Verification unconfirmed. The last normal run_process exit after the main task's file replacement was nonzero.\n";
+    return NULL;
+}
+
+int mu_activity_review(const mu_host_result_t *r, const mu_host_journal_t *journal,
+                       int (*emit)(void *, const char *), void *context, const char **notice)
+{
+    report_t s = {.emit = emit, .context = context};
+    int ok = r && (emit || notice) && visit(&s, r, journal);
+    free(s.keys);
+    if (ok && notice) *notice = verification_notice(&s);
+    return ok;
+}
+
 int mu_activity_visit(const mu_host_result_t *r, const mu_host_journal_t *journal,
                       int (*emit)(void *, const char *), void *context)
 {
-    report_t s = {.emit = emit, .context = context};
-    int ok = r && emit && visit(&s, r, journal);
-    free(s.keys);
-    return ok;
+    return mu_activity_review(r, journal, emit, context, NULL);
 }
