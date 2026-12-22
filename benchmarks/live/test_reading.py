@@ -18,15 +18,15 @@ class Reading(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'unexpected verification hint'):
             tool_hints.render(source, 'mu-worker')
         with self.assertRaisesRegex(ValueError, 'unexpected verification hint'):
-            tool_hints.render(tool_hints.render(source, 'mu-argv'), 'mu-worker')
+            tool_hints.render(tool_hints.render(source, 'mu-shell'), 'mu-worker')
         for client, expected in (
                 ('mu-read-path', {'read_file': {'path'}}),
                 ('mu-read-range', {'read_file': {'offset', 'length'}}),
                 ('mu-files', {'read_file': {'offset', 'length', 'path'}, 'write_file': {'path'},
-                              'edit_file': {'path', 'old_text'}}),
-                ('mu-argv', {'run_process': {'argv'}}),
-                ('mu-check', {'run_process': {'argv'}}),
-                ('mu-extra', {'run_process': {'argv', 'cwd'}, 'search_text': {'directory', 'query'},
+                              'apply_edits': {'path', 'edits'}}),
+                ('mu-shell', {'bash': {'command'}}),
+                ('mu-check', {'bash': {'command'}}),
+                ('mu-extra', {'bash': {'command', 'cwd'}, 'search_text': {'directory', 'query'},
                               'find_paths': {'directory', 'pattern'}})):
             self.assertEqual({k: set(v) for k, v in tool_hints.HINTS[client].items()}, expected)
             candidate = tool_hints.render(source, client)
@@ -34,7 +34,7 @@ class Reading(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'already described'):
                 tool_hints.render(candidate, client)
         self.assertNotIn('mu-extra', runner.MEASURED_CLIENTS)
-        self.assertNotIn('mu-argv', runner.MEASURED_CLIENTS)
+        self.assertNotIn('mu-shell', runner.MEASURED_CLIENTS)
         self.assertEqual([s for s, arms in runner.STUDIES.items() if 'mu-check' in arms], ['compressor'])
 
     def test_same_turn_is_not_recovery(self):
@@ -69,7 +69,8 @@ class Reading(unittest.TestCase):
                 (dict(path='/a', length=0), 'absolute_path'), (dict(extra=True), 'fields'),
                 (dict(offset=False), 'offset_type'), (dict(offset='0'), 'offset_type'),
                 (dict(offset=-1), 'offset_range'), (dict(offset=2**63), 'offset_range'),
-                (dict(length=0), 'length_range'), (dict(length=4097), 'length_range'),
+                (dict(length=0), 'length_range'), (dict(length=4097), 'other'),
+                (dict(length=24576), 'other'), (dict(length=24577), 'length_range'),
                 (dict(length=1.0), 'length_type'), (dict(length=True), 'length_type'),
                 (dict(path='a\0b'), 'unparsed'), (dict(path='\ud800'), 'unparsed')]:
             self.assertEqual(runner.read_shape(json.dumps(dict(base, **change))), expected, change)

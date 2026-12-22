@@ -35,24 +35,24 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
     const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
 {
     static const char write_args[] = "{\"path\":\"created\",\"content\":\"not approved\",\"overwrite\":false}";
-    static const char process_args[] = "{\"argv\":[\"touch\",\"executed\"],\"cwd\":\".\"}";
+    static const char process_args[] = "{\"command\":\"touch executed\",\"cwd\":\".\"}";
     static const char search_args[] = "{\"directory\":\".\",\"file_pattern\":\"*\",\"query\":\"RULE_MARKER\"}";
     static const mu_action_t search = {1, {(const unsigned char *)"search_text", 11},
         {(const unsigned char *)search_args, sizeof(search_args) - 1}};
     static const mu_action_t actions[ACTIONS] = {
         {1, {(const unsigned char *)"write_file", 10}, {(const unsigned char *)write_args, sizeof(write_args) - 1}},
-        {2, {(const unsigned char *)"run_process", 11}, {(const unsigned char *)process_args, sizeof(process_args) - 1}},
+        {2, {(const unsigned char *)"bash", 4}, {(const unsigned char *)process_args, sizeof(process_args) - 1}},
         {3, {(const unsigned char *)"write_file", 10}, {(const unsigned char *)"{}", 2}},
-        {4, {(const unsigned char *)"run_process", 11}, {(const unsigned char *)"{}", 2}},
+        {4, {(const unsigned char *)"bash", 4}, {(const unsigned char *)"{}", 2}},
         {5, {(const unsigned char *)"unknown", 7}, {(const unsigned char *)"{}", 2}}
     };
     const mu_context_t *context = input->context;
     struct mu_provider *f = state; size_t i, observed = 0;
-    const char *expected[7] = {"read_file"};
+    const char *expected[8] = {"read_file"};
     size_t count = 1;
     (void)cancel;
-    if (f->actions & 1) { expected[count++] = "write_file"; expected[count++] = "edit_file"; }
-    if (f->actions & 2) expected[count++] = "run_process";
+    if (f->actions & 1) { expected[count++] = "write_file"; expected[count++] = "apply_edits"; }
+    if (f->actions & 2) { expected[count++] = "bash"; expected[count++] = "read_job"; }
     if (f->actions & 4) { expected[count++] = "find_paths"; expected[count++] = "search_text"; }
     if (!f->keep && input->summary.size) expected[count++] = "read_evidence";
     CHECK(tool_count == count);
@@ -177,6 +177,15 @@ int main(void)
     broken_tty = 0;
     CHECK(run(workspace, 1, 1, 1) == 130 && fixture.prepares == 1 && fixture.commits == 0 && fixture.discards == 1);
     CHECK(access(created, F_OK) != 0 && access(executed, F_OK) != 0);
+    {
+        char *feedback[] = {"--model", "fixture-model", "--workspace", workspace, "--allow-read",
+            "--allow-write", "--requests", "2", "--check", "created", "AGENTS.md", "--check-feedback", "--", "task"};
+        fixture = (struct mu_provider){.rules=1, .actions=1, .interrupt=1};
+        cancel_flag = 0;
+        CHECK(mu_run_command((int)(sizeof(feedback)/sizeof(*feedback)), feedback, &cancel_flag) == 130);
+        CHECK(fixture.prepares == 1 && fixture.commits == 0 && fixture.discards == 1);
+        CHECK(access(created, F_OK) != 0);
+    }
     memset(large, 'x', MU_CONTEXT_RULES_CAP + 1u);
     fd = open(path, O_WRONLY | O_TRUNC); CHECK(fd >= 0);
     CHECK(write(fd, large, MU_CONTEXT_RULES_CAP + 1u) == (ssize_t)(MU_CONTEXT_RULES_CAP + 1u) && close(fd) == 0);

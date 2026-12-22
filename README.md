@@ -21,6 +21,8 @@ Your application chooses the model, supplies the tools and decides which actions
 - **Application-defined permissions.** The [host](include/mu_host.h) validates tool calls and applies your policy. Allow search and reading while denying edits and commands.
 - **One execution loop.** Test tool feedback offline with a deterministic model. Switch to a live provider using the same host and [adapter interfaces](include/mu_adapter.h).
 
+With write permission, `apply_edits` checks up to eight replacements against one original file. A conflict leaves the file unchanged. With execution permission, the model can propose a `bash` script with `pipefail`. Review each script for access outside the workspace. If output was truncated, approve a `read_job` page before the next script runs. See the [tool contracts](docs/tools.md) and [offline comparisons](docs/coding-tools.md).
+
 ## Architecture
 
 ```mermaid
@@ -121,6 +123,7 @@ The detailed guides are in Chinese. The [public C headers](include/) document th
 - [Build options, embedding and tests](docs/build.md) · [Design](docs/design.md)
 - [Terminal workbench](docs/workbench.md) · [CLI and provider setup](docs/cli.md) · [Tools and permissions](docs/tools.md)
 - [Memory and task handoff](docs/memory-usage.md) · [Benchmarks](benchmarks/README.md) · [Implementation history](docs/implementation-plan.md)
+- [Research progress](docs/research-progress.md) · [Paired trial records](benchmarks/decision/evidence/128/README.md)
 
 ## License
 

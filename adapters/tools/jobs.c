@@ -44,12 +44,17 @@ static const char cleanup[] = "Process cleanup not confirmed. Retain owner for c
 static void lock(mu_job_t *job) { if (pthread_mutex_lock(&job->lock)) abort(); }
 static void unlock(mu_job_t *job) { if (pthread_mutex_unlock(&job->lock)) abort(); }
 
+mu_jobs_t *mu_jobs_log_open(void)
+{
+    return calloc(1, sizeof(mu_jobs_t));
+}
+
 mu_jobs_t *mu_jobs_open(const char *workspace, const mu_workspace_id_t *id, uint64_t timeout_ms)
 {
     mu_jobs_t *jobs;
     if (!workspace || workspace[0] != '/' || strlen(workspace) >= MU_WORKSPACE_PATH_CAP ||
         !id || !timeout_ms || timeout_ms > 3600000) return NULL;
-    jobs = calloc(1, sizeof(*jobs));
+    jobs = mu_jobs_log_open();
     if (jobs) {
         strcpy(jobs->workspace, workspace);
         jobs->identity = *id;
@@ -87,6 +92,11 @@ static mu_job_t *create(mu_jobs_t *jobs, mu_bytes_t args)
 }
 
 const char *mu_job_handle(const mu_job_t *job) { return job->id; }
+
+int mu_job_exceeds_prefix(const mu_job_t *job)
+{
+    return job->status.next[0] > MU_PROCESS_CAPTURE_CAP || job->status.next[1] > MU_PROCESS_CAPTURE_CAP;
+}
 
 void mu_job_launched(mu_job_t *job, uint64_t deadline)
 {
@@ -207,7 +217,7 @@ const char *mu_jobs_start(mu_jobs_t *jobs, mu_bytes_t args, const mu_cancel_t *c
     size_t i;
     if (!id) return stale;
     id[0] = 0;
-    if (!jobs || !cancel || !args.data || mu_process_validate_start(&action, &pty))
+    if (!jobs || !jobs->workspace[0] || !cancel || !args.data || mu_process_validate_start(&action, &pty))
         return "Invalid start_process arguments";
     if (cancel->requested && cancel->requested(cancel->context)) return "Cancelled before launch";
     for (i = 0; i < MU_JOB_SLOTS && jobs->slots[i]; ++i) {}
@@ -245,7 +255,7 @@ const char *mu_jobs_read(mu_jobs_t *jobs, const char *id, int stream, uint64_t o
 {
     mu_job_t **slot = find(jobs, id), *job;
     size_t at, n;
-    uint64_t end, oldest;
+    uint64_t end;
     if (!slot || !data || !first || !size || !s || (stream != 0 && stream != 1)) return stale;
     job = *slot;
     lock(job);
@@ -255,10 +265,7 @@ const char *mu_jobs_read(mu_jobs_t *jobs, const char *id, int stream, uint64_t o
         unlock(job);
         return s->pty && stream ? "PTY merges stderr into stdout" : "Offset beyond current stream end";
     }
-    oldest = end > MU_JOB_LOG ? end - MU_JOB_LOG : 0;
-    *first = offset < oldest ? oldest : offset;
-    *size = (size_t)(end - *first);
-    if (*size > cap) *size = cap;
+    *size = mu_job_slice(offset, end, cap, first);
     at = (size_t)(*first % MU_JOB_LOG);
     n = *size < MU_JOB_LOG - at ? *size : MU_JOB_LOG - at;
     memcpy(data, job->logs[stream] + at, n);
@@ -361,6 +368,7 @@ int mu_jobs_foreground(mu_jobs_t *jobs, mu_process_t *p, mu_files_t *files,
     rc = mu_process_execute(p, files, request, cancel, out);
     p->job = NULL;
     job->status.done = 1;
+    if (!mu_job_exceeds_prefix(job) && dispose(slot)) return 1;
     return rc;
 }
 

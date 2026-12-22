@@ -1,0 +1,93 @@
+{
+  "work-release/ctest": {
+    "tests": 112,
+    "passed": 112,
+    "failed": [],
+    "seconds": {
+      "decision_observations_sqlite": 2.71566,
+      "decision_long_sqlite": 12.0927,
+      "decision_long_checkpoint_sqlite": 11.0927
+    }
+  },
+  "work-sanitizer/ctest": {
+    "tests": 112,
+    "passed": 112,
+    "failed": [],
+    "seconds": {
+      "decision_observations_sqlite": 5.03023,
+      "decision_long_sqlite": 29.6791,
+      "decision_long_checkpoint_sqlite": 29.8558
+    }
+  },
+  "post-release": {
+    "tests": 112,
+    "passed": 112,
+    "failed": [],
+    "seconds": {
+      "decision_observations_sqlite": 2.523,
+      "decision_long_sqlite": 15.3094,
+      "decision_long_checkpoint_sqlite": 15.9157
+    }
+  },
+  "post-sanitizer": {
+    "tests": 112,
+    "passed": 110,
+    "failed": [
+      "decision_observations_sqlite",
+      "decision_long_sqlite"
+    ],
+    "seconds": {
+      "decision_observations_sqlite": 60.0395,
+      "decision_long_sqlite": 90.1183,
+      "decision_long_checkpoint_sqlite": 85.5005
+    }
+  },
+  "same88-tmp": {
+    "tests": 1,
+    "passed": 0,
+    "failed": [
+      "decision_observations_sqlite"
+    ],
+    "seconds": {
+      "decision_observations_sqlite": 60.0449
+    }
+  },
+  "same88-ram": {
+    "tests": 1,
+    "passed": 1,
+    "failed": [],
+    "seconds": {
+      "decision_observations_sqlite": 6.29711
+    }
+  },
+  "ram3": {
+    "tests": 3,
+    "passed": 3,
+    "failed": [],
+    "seconds": {
+      "decision_observations_sqlite": 6.5649,
+      "decision_long_sqlite": 43.2155,
+      "decision_long_checkpoint_sqlite": 22.9804
+    }
+  },
+  "tmp3": {
+    "tests": 3,
+    "passed": 3,
+    "failed": [],
+    "seconds": {
+      "decision_observations_sqlite": 11.1893,
+      "decision_long_sqlite": 47.6417,
+      "decision_long_checkpoint_sqlite": 21.7069
+    }
+  },
+  "repeat-sanitizer": {
+    "tests": 112,
+    "passed": 112,
+    "failed": [],
+    "seconds": {
+      "decision_observations_sqlite": 5.04501,
+      "decision_long_sqlite": 31.3789,
+      "decision_long_checkpoint_sqlite": 33.4677
+    }
+  }
+}

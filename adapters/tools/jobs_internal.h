@@ -3,10 +3,23 @@
 #include "jobs.h"
 #include "local_internal.h"
 
-/* The collector is the only caller that touches the process or its descriptors.
- * A NULL job is the legacy synchronous path with no extra retention. */
+/* Both the live reader and a historical receipt must describe the same
+ * sample. The caller has already checked that offset does not exceed end. */
+static inline size_t mu_job_slice(uint64_t offset, uint64_t end, size_t cap, uint64_t *first)
+{
+    uint64_t oldest = end > MU_JOB_LOG ? end - MU_JOB_LOG : 0;
+    *first = offset < oldest ? oldest : offset;
+    return end - *first > cap ? cap : (size_t)(end - *first);
+}
+
+/* The collector is the only caller that touches the process or its descriptors. */
 int mu_process_validate_start(const mu_action_t *action, int *pty);
+/* Private foreground-only log. No workspace or background launch rights.
+ * The local collection owns it through mu_jobs_close. */
+mu_jobs_t *mu_jobs_log_open(void);
 const char *mu_job_handle(const mu_job_t *job);
+/* Only the foreground collector calls this after draining its pipes. */
+int mu_job_exceeds_prefix(const mu_job_t *job);
 void mu_job_launched(mu_job_t *job, uint64_t deadline);
 void mu_job_append(mu_job_t *job, int stream, const unsigned char *bytes, size_t size);
 int mu_job_flush(mu_job_t *job, int *fd);

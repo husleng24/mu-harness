@@ -79,6 +79,39 @@ def resume_in_memory(root):
         term.close()
 
 
+def coding_tools(root):
+    file = root / 'config'
+    file.write_text('a=0\nb=0\n')
+    term = Terminal(root, dimensions=(45, 115))
+    try:
+        term.send(b'tool apply_edits {"path":"config","edits":[{"old_text":"a=0","new_text":"a=1"},'
+                  b'{"old_text":"b=0","new_text":"b=2"}]}\r')
+        ticket = term.approval()
+        show(term, 'apply_edits', 'config', 'b=2')
+        assert file.read_text() == 'a=0\nb=0\n'
+        term.send(ticket + b'\r')
+        show(term, 'COMPLETED   Run 1')
+        assert file.read_text() == 'a=1\nb=2\n'
+        mark = len(term.data)
+        term.send(b'tool bash {"cwd":".","command":"touch unapproved"}\r')
+        term.approval(2, mark)
+        show(term, 'bash', 'touch unapproved', '/bin/bash with pipefail', 'outside the workspace')
+        term.command('no', 'REFUSED   Run 2')
+        term.command('tool bash {"command":"touch unapproved","cwd":"."}', 'Session stopped')
+        assert not (root / 'unapproved').exists()
+        term.command('\x15/new', 'New empty session')
+        mark = len(term.data)
+        term.send(b'tool bash {"command":"grep ^b= config | wc -l","cwd":"."}\r')
+        term.send(term.approval(3, mark) + b'\r')
+        show(term, 'COMPLETED   Run 3')
+        term.send(b'/activity\r')
+        show(term, 'child_exit=0', 'tool=bash')
+        term.send(b'/quit\r')
+        term.finish()
+    finally:
+        term.close()
+
+
 def git_review(root):
     def git(*args):
         subprocess.run(['git', *args], cwd=root, check=True, capture_output=True)
@@ -109,5 +142,6 @@ if __name__ == '__main__':
     with tempfile.TemporaryDirectory(prefix='mu-project-pty-') as tmp:
         reports(Path(tmp))
         resume_in_memory(Path(tmp))
+        coding_tools(Path(tmp))
         git_review(Path(tmp))
     print('project: live snapshots and review passed')

@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 
 from paired import compact
-from reader import local_model
+from reader import WEIGHTS, local_model
 
 MODES = ("keep", "window", "adaptive", "decision")
 TASK = ("Start at start.txt. Read the three files in the chain, following NEXT until END. "
@@ -42,6 +42,9 @@ def render(template, body):
                 messages.append(dict(role="assistant", content="", tool_calls=[]))
             call = dict(name=item["name"], arguments=json.loads(item["arguments"]))
             messages[-1]["tool_calls"].append(dict(type="function", function=call))
+        elif item.get("type") == "message" and item.get("phase") == "commentary":
+            messages.append(dict(role="assistant", content="".join(p["text"] for p in item["content"]),
+                                 tool_calls=[]))
         else:
             role = item["role"]
             messages.append(dict(role="system" if role == "developer" else role, content=item["content"]))
@@ -71,9 +74,19 @@ def tool_calls(text):
     return calls
 
 
-def reply(text, turn):
-    """Translate a complete tool batch or final message. No repair or retry."""
+def reply(text, turn, commentary=False):
+    """Translate a complete batch or final text. Optionally preserve Qwen's assistant prefix."""
     output = []
+    start = text.find("<tool_call>")
+    if commentary and start > 0 and text[start-1] == "\n" and text[:start].strip():
+        # The Qwen template puts one newline between content and tool calls.
+        # A trailing explanation, malformed batch or stray tag still fails.
+        prefix = text[:start-1]
+        if "</tool_call>" in prefix:
+            raise ValueError("Unpaired tool tag")
+        output.append(dict(type="message", id=f"m{turn}", role="assistant", phase="commentary",
+                           status="completed", content=[dict(type="output_text", text=prefix)]))
+        text = text[start:]
     calls = tool_calls(text)
     if calls:
         for i, c in enumerate(calls):
@@ -85,7 +98,11 @@ def reply(text, turn):
     return dict(type="response.completed", response=dict(id=f"r{turn}", status="completed", output=output))
 
 
-def interact(command, respond, capture):
+def responses_line(text, turn):
+    return "data: "+compact(reply(text, turn))
+
+
+def interact(command, respond, capture, encode=responses_line):
     """Run the same CLI transport for scripted and model-generated responses."""
     trace, final = [], []
     error = None
@@ -107,11 +124,11 @@ def interact(command, respond, capture):
                 if error:
                     break
                 try:
-                    event = reply(row["text"], len(trace))
+                    packet = encode(row["text"], len(trace))
                 except ValueError:
                     error = "invalid_response"
                     break
-                print("data: "+compact(event), file=proc.stdin, flush=True)
+                print(packet, file=proc.stdin, flush=True)
         finally:
             proc.stdin.close()
         rc = proc.wait(timeout=10)
@@ -196,9 +213,9 @@ def grade(result, files, expected):
     return valid_actions
 
 
-def load_reader(path, context=8192):
+def load_reader(path, context=8192, *, weights=WEIGHTS):
     from jinja2.sandbox import ImmutableSandboxedEnvironment
-    model, name = local_model(path, context)
+    model, name = local_model(path, context, weights=weights)
     template = ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True).from_string(
         model.metadata["tokenizer.chat_template"])
     return model, name, template

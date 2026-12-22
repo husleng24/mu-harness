@@ -165,8 +165,8 @@ static int request(display_t *d, const mu_action_t *action, int reviewing)
     mu_bytes_t args = action->arguments;
     const char *folded = reviewing ? "   display folded   See review below\n" : "   display folded   /tools full\n";
     int ok;
-    /* JSON-quote paths and argv elements. A space in a filename must not
-     * look like an argument separator, and argv is not a shell command. */
+    /* Preserve the distinction between literal paths, the exact Bash
+     * script and its starting directory, including embedded newlines. */
     if (!mu_json_read(&json, args.data, args.size, MU_TASK_BYTES)) goto fallback;
     root = yyjson_doc_get_root(json.doc);
     if (!mu_json_object(root)) goto fallback;
@@ -177,17 +177,18 @@ static int request(display_t *d, const mu_action_t *action, int reviewing)
         ok = literal(d, "Read  ") && json_value(d, path) && literal(d, "   offset ") &&
             json_value(d, yyjson_obj_get(root, "offset")) && literal(d, "   limit ") &&
             json_value(d, yyjson_obj_get(root, "length")) && literal(d, "\n");
-    } else if (named(action->name, "run_process") && yyjson_obj_size(root) == 2 &&
-        yyjson_is_arr(yyjson_obj_get(root, "argv")) && yyjson_is_str(yyjson_obj_get(root, "cwd")) && args.size <= PREVIEW_SCALARS) {
-        ok = literal(d, "Run  ") && json_value(d, yyjson_obj_get(root, "argv")) &&
+    } else if (named(action->name, "bash") && yyjson_obj_size(root) == 2 &&
+        yyjson_is_str(yyjson_obj_get(root, "command")) && yyjson_is_str(yyjson_obj_get(root, "cwd")) &&
+        args.size <= PREVIEW_SCALARS) {
+        ok = literal(d, "Bash (pipefail)  ") && json_value(d, yyjson_obj_get(root, "command")) &&
             literal(d, "   in ") && json_value(d, yyjson_obj_get(root, "cwd")) && literal(d, "\n");
+    } else if (named(action->name, "apply_edits") && yyjson_obj_size(root) == 2 && yyjson_is_str(path) &&
+        yyjson_is_arr(yyjson_obj_get(root, "edits"))) {
+        ok = literal(d, "Apply edits  ") && json_value(d, path) && literal(d, folded);
     } else if (named(action->name, "write_file") && yyjson_is_str(path) && yyjson_obj_size(root) == 3 &&
         yyjson_is_str(content) && yyjson_is_bool(yyjson_obj_get(root, "overwrite"))) {
         ok = literal(d, yyjson_is_true(yyjson_obj_get(root, "overwrite")) ? "Write  " : "Create  ") &&
             json_value(d, path) && literal(d, folded);
-    } else if (named(action->name, "edit_file") && yyjson_is_str(path) && yyjson_obj_size(root) == 3 &&
-        yyjson_is_str(yyjson_obj_get(root, "old_text")) && yyjson_is_str(yyjson_obj_get(root, "new_text"))) {
-        ok = literal(d, "Edit  ") && json_value(d, path) && literal(d, folded);
     } else goto fallback;
     mu_json_close(&json); return ok;
 fallback:
@@ -199,8 +200,11 @@ static int preview(display_t *d, yyjson_val *value)
 {
     return body(d, (mu_bytes_t){(const unsigned char *)yyjson_get_str(value), yyjson_get_len(value)});
 }
-static int known_stream(yyjson_val *value, yyjson_val *truncated)
+static int known_stream(yyjson_val *value, yyjson_val *truncated, yyjson_val *suffix)
 {
+    if (suffix) return yyjson_is_str(value) && yyjson_is_true(truncated) && mu_json_object(suffix) &&
+        yyjson_obj_size(suffix) == 2 && yyjson_is_str(yyjson_obj_get(suffix, "text")) &&
+        yyjson_is_uint(yyjson_obj_get(suffix, "omitted_bytes"));
     return yyjson_is_str(value) || (yyjson_is_true(truncated) && mu_json_object(value) && yyjson_obj_size(value) == 3 &&
         yyjson_is_str(yyjson_obj_get(value, "head")) && yyjson_is_str(yyjson_obj_get(value, "tail")) &&
         yyjson_is_uint(yyjson_obj_get(value, "omitted_bytes")) && yyjson_get_uint(yyjson_obj_get(value, "omitted_bytes")) > 0);
@@ -221,13 +225,15 @@ static int preview_tail(display_t *d, yyjson_val *tail)
     }
     return (!at || literal(d, "  … display folded   /tools full\n")) && body(d, (mu_bytes_t){text + at, end - at});
 }
-static int preview_stream(display_t *d, yyjson_val *value)
+static int preview_stream(display_t *d, yyjson_val *value, yyjson_val *suffix)
 {
-    yyjson_val *head, *tail;
-    if (yyjson_is_str(value)) return !yyjson_get_len(value) || preview(d, value);
-    head = yyjson_obj_get(value, "head"); tail = yyjson_obj_get(value, "tail");
+    yyjson_val *head, *tail, *gap;
+    if (!suffix && yyjson_is_str(value)) return !yyjson_get_len(value) || preview(d, value);
+    head = suffix ? value : yyjson_obj_get(value, "head");
+    tail = suffix ? yyjson_obj_get(suffix, "text") : yyjson_obj_get(value, "tail");
+    gap = yyjson_obj_get(suffix ? suffix : value, "omitted_bytes");
     return (!yyjson_get_len(head) || preview(d, head)) &&
-        literal(d, "  … ") && json_value(d, yyjson_obj_get(value, "omitted_bytes")) && literal(d, " bytes omitted\n") &&
+        literal(d, "  … ") && json_value(d, gap) && literal(d, " bytes omitted\n") &&
         (!yyjson_get_len(tail) || preview_tail(d, tail));
 }
 static int process_summary(display_t *d, yyjson_val *root)
@@ -238,10 +244,16 @@ static int process_summary(display_t *d, yyjson_val *root)
     yyjson_val *timeout = yyjson_obj_get(root, "timed_out"), *cancelled = yyjson_obj_get(root, "cancelled");
     yyjson_val *incomplete = yyjson_obj_get(root, "output_incomplete");
     yyjson_val *short_out = yyjson_obj_get(root, "stdout_truncated"), *short_err = yyjson_obj_get(root, "stderr_truncated");
+    yyjson_val *out_tail = yyjson_obj_get(root, "stdout_tail"), *err_tail = yyjson_obj_get(root, "stderr_tail");
+    yyjson_val *job = yyjson_obj_get(root, "log_job");
+    if ((job && !mu_json_string(job)) ||
+        yyjson_obj_size(root) != 13u + (out_tail ? 1u : 0u) + (err_tail ? 1u : 0u) + (job ? 1u : 0u))
+        return object(d, root, NULL);
     if (!yyjson_is_true(yyjson_obj_get(root, "started")) || !yyjson_is_uint(launch) || yyjson_get_uint(launch) != 0 ||
         !(yyjson_is_int(code) || yyjson_is_null(code)) || !yyjson_is_uint(signal) || !yyjson_is_str(error) ||
         !yyjson_is_bool(timeout) || !yyjson_is_bool(cancelled) || !yyjson_is_bool(incomplete) ||
-        !yyjson_is_bool(short_out) || !yyjson_is_bool(short_err) || !known_stream(out, short_out) || !known_stream(err, short_err) ||
+        !yyjson_is_bool(short_out) || !yyjson_is_bool(short_err) ||
+        !known_stream(out, short_out, out_tail) || !known_stream(err, short_err, err_tail) ||
         !yyjson_equals_str(yyjson_obj_get(root, "encoding"), "escaped-bytes")) return object(d, root, NULL);
     if (!literal(d, "exit ") || !json_value(d, code) || !literal(d, "   signal ") || !json_value(d, signal)) return 0;
     if (yyjson_is_true(timeout) && !literal(d, "   timed out")) return 0;
@@ -251,8 +263,9 @@ static int process_summary(display_t *d, yyjson_val *root)
     if (!literal(d, yyjson_is_true(incomplete) ? "   output incomplete" : "   captured")) return 0;
     if (yyjson_is_true(short_out) && !literal(d, "   stdout truncated")) return 0;
     if (yyjson_is_true(short_err) && !literal(d, "   stderr truncated")) return 0;
-    return literal(d, " (escaped-bytes)\n") && preview_stream(d, out) &&
-        (yyjson_equals_str(err, "") || (literal(d, "  stderr\n") && preview_stream(d, err)));
+    if (job && (!literal(d, "   log ") || !json_value(d, job))) return 0;
+    return literal(d, " (escaped-bytes)\n") && preview_stream(d, out, out_tail) &&
+        ((!err_tail && yyjson_equals_str(err, "")) || (literal(d, "  stderr\n") && preview_stream(d, err, err_tail)));
 }
 static int known_matches(yyjson_val *rows)
 {
@@ -299,7 +312,7 @@ static int summary(display_t *d, yyjson_val *root)
         }
         return literal(d, yyjson_arr_size(matches) ? "\n  Matches folded   /tools full\n" : "\n");
     }
-    if (count == 13) return process_summary(d, root);
+    if (count >= 13 && count <= 16) return process_summary(d, root);
     if (count == (next ? 6u : 5u) && yyjson_is_str(yyjson_obj_get(root, "path")) && yyjson_is_str(content) &&
         yyjson_is_uint(bytes) && yyjson_is_uint(offset) && yyjson_is_bool(more) &&
         (!next || (yyjson_is_true(more) && yyjson_is_uint(next) && yyjson_get_uint(next) > yyjson_get_uint(offset) &&

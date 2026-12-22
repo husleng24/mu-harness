@@ -230,8 +230,9 @@ static mu_host_authorization_t child_authorize(void *context, const mu_request_t
     const mu_action_t *a = &request->data.action.action;
     mu_local_operation_t op = mu_local_request(a->name, c->options.scope);
     if (op == MU_LOCAL_READ) return MU_HOST_AUTH_ALLOW;
-    if (!c->writing || c->uncertain || c->effect ||
-        (op != MU_LOCAL_WRITE && op != MU_LOCAL_EDIT && op != MU_LOCAL_PROCESS)) return MU_HOST_AUTH_DENY;
+    if (!c->writing || c->effect || (c->uncertain && op != MU_LOCAL_LOG) ||
+        (op != MU_LOCAL_WRITE && op != MU_LOCAL_EDIT && op != MU_LOCAL_PROCESS && op != MU_LOCAL_LOG))
+        return MU_HOST_AUTH_DENY;
     if (a->name.size > sizeof(c->bytes) || a->arguments.size > sizeof(c->bytes)-a->name.size)
         return MU_HOST_AUTH_ERROR;
     c->proposal = *request;
@@ -246,7 +247,7 @@ static mu_host_authorization_t child_authorize(void *context, const mu_request_t
     if (p->cancelled) c->reply = MU_HOST_AUTH_DENY;
     c->waiting = 0;
     unlock(p);
-    if (c->reply == MU_HOST_AUTH_ALLOW) c->effect = request->id;
+    if (c->reply == MU_HOST_AUTH_ALLOW && op != MU_LOCAL_LOG) c->effect = request->id;
     return c->reply;
 }
 

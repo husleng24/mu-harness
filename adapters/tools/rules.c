@@ -5,7 +5,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define RULES 64u
 #define RULE_TEXT 16384u
 #define RULE_TOTAL 131072u
 #define RULE_FILE "AGENTS.md"
@@ -18,7 +17,7 @@ struct mu_rules {
     const char *workspace;
     const mu_workspace_id_t *identity;
     size_t count, bytes;
-    version_t entries[RULES];
+    version_t entries[MU_DIRECTORY_RULE_CAP];
 };
 static char *copy(const char *value)
 {
@@ -69,7 +68,7 @@ typedef struct {
     yyjson_mut_doc *doc;
     yyjson_mut_val *items;
     size_t count, additions, bytes, fresh;
-    version_t list[RULES];
+    version_t list[MU_DIRECTORY_RULE_CAP];
 } updates_t;
 
 static const char *check_path(mu_rules_t *r, const char *path, size_t model,
@@ -97,7 +96,7 @@ static const char *check_path(mu_rules_t *r, const char *path, size_t model,
     }
     if (!updates)
         return "New or changed AGENTS.md. Use read_file on the target or its directory's AGENTS.md, then reconsider.";
-    if (updates->count == RULES || (!current && ++updates->additions > RULES - r->count) ||
+    if (updates->count == MU_DIRECTORY_RULE_CAP || (!current && ++updates->additions > MU_DIRECTORY_RULE_CAP - r->count) ||
         size > RULE_TEXT - updates->fresh) return limit;
     updates->bytes -= old ? strlen(old) : 0;
     if (size > RULE_TOTAL - updates->bytes) return limit;
@@ -136,7 +135,7 @@ static const char *inspect(mu_rules_t *r, mu_local_operation_t op, const mu_requ
             if (*at && *at != '/') continue;
             if (!*at && !command) break;
             prefix = (size_t)(at - target);
-            if (++depth >= RULES || prefix + 1 + sizeof(RULE_FILE) > sizeof(path)) {
+            if (++depth >= MU_DIRECTORY_RULE_CAP || prefix + 1 + sizeof(RULE_FILE) > sizeof(path)) {
                 error = "Directory rule path or depth exceeds capacity";
                 break;
             }
@@ -159,25 +158,35 @@ const char *mu_rules_check(mu_rules_t *r, mu_local_operation_t op, const mu_requ
     return inspect(r, op, req, cancel, NULL);
 }
 
-void mu_rules_read(mu_rules_t *r, const mu_request_t *req, const mu_cancel_t *cancel,
-                   char *buffer, mu_tool_output_t *output)
+int mu_rules_read(mu_rules_t *r, mu_files_t *files, const mu_request_t *req,
+                  const mu_cancel_t *cancel, char *buffer, mu_tool_output_t *output)
 {
     static const char field[] = ",\"directory_rules\":";
     updates_t pending = {0};
     char *json = NULL;
     const char *error = "Cannot encode directory guidance";
-    size_t i, n, used = output->output.size;
-    if (!r) return;
+    size_t i, n = 0, used, reserved = 0;
+    int rc = 0;
+    if (!r) return mu_files_read(files, req, cancel, 0, output);
     pending.bytes = r->bytes;
     pending.doc = yyjson_mut_doc_new(NULL);
     if (!pending.doc || !(pending.items = yyjson_mut_arr(pending.doc))) goto done;
     error = inspect(r, MU_LOCAL_READ, req, cancel, &pending);
-    if (error || !pending.count) goto done;
+    if (error) goto done;
+    if (pending.count) {
+        json = yyjson_mut_val_write(pending.items, 0, &n);
+        if (!json || n > MU_LOCAL_OUTPUT_CAP - (sizeof(field) - 1)) {
+            error = "Cannot fit directory guidance. Shorten or split AGENTS.md and read again.";
+            goto done;
+        }
+        reserved = n + sizeof(field) - 1;
+    }
+    rc = mu_files_read(files, req, cancel, reserved, output);
+    if (rc || !pending.count) goto done;
+    used = output->output.size;
     /* Both success and errors are internal JSON objects. Keep the existing
      * fields intact; install new versions only after the whole result fits. */
-    json = yyjson_mut_val_write(pending.items, 0, &n);
-    if (!json || !used || output->output.data[used - 1] != '}' ||
-        n + sizeof(field) - 1 + used > MU_LOCAL_OUTPUT_CAP) {
+    if (!used || output->output.data[used - 1] != '}' || used > MU_LOCAL_OUTPUT_CAP - reserved) {
         error = "Directory rules and read result exceed capacity. Request a smaller range.";
         goto done;
     }
@@ -197,10 +206,12 @@ void mu_rules_read(mu_rules_t *r, const mu_request_t *req, const mu_cancel_t *ca
     pending.count = 0;
 done:
     if (error) {
+        output->request_id = req->id;
         output->status = MU_ACTION_ERROR;
         output->output = (mu_bytes_t){(const unsigned char *)error, strlen(error)};
     }
     for (i = 0; i < pending.count; ++i) release(&pending.list[i]);
     free(json);
     yyjson_mut_doc_free(pending.doc);
+    return rc;
 }

@@ -127,6 +127,7 @@ static int parse(int argc, char **argv, mu_task_options_t *out, mu_run_options_t
         else if (!o.mcp_config && !strcmp(argv[i], "--mcp") && i+1 < argc) o.mcp_config = argv[++i];
         else if (!o.jobs && !strcmp(argv[i], "--jobs")) o.jobs = 1;
         else if (run && !run->activity && strcmp(argv[i], "--activity") == 0) run->activity = 1;
+        else if (run && !run->check_feedback && !strcmp(argv[i], "--check-feedback")) run->check_feedback = 1;
         else if (run && !run->diff && strcmp(argv[i], "--diff") == 0) run->diff = o.capture = 1;
         else if (run && !run->track && strcmp(argv[i], "--track") == 0 && i + 1 < argc) {
             run->track = argv[++i]; o.capture = 1;
@@ -169,6 +170,7 @@ int mu_task_options_parse(int argc, char **argv, mu_run_options_t *out)
     if (((run.parent || run.task.snapshots) && !run.directory) ||
         (run.recall && (run.directory || run.task.scope.write || run.task.scope.exec))) return 0;
     if (run.task.plan) mu_task_restrict_plan(&run.task);
+    if (run.check_feedback && (!run.actual || !run.task.scope.write)) return 0;
     *out = run; return 1;
 }
 /* The provider may retain its instructions through a failed close. Compose
@@ -256,8 +258,9 @@ const char *mu_task_policy(const mu_memory_options_t *memory)
 {
     if (!memory) return TASK_POLICY ANSWER_POLICY;
     if (memory->mode == MU_MEMORY_DECISION || memory->mode == MU_MEMORY_CHECKPOINT) return RUN_POLICY
-        " In mu_decision, states and events report observations as of source_revision. Later tool results may supersede them. "
-        "Unknown applicability leaves current inputs unverified. Use read_evidence for missing historical details.";
+        " mu_decision records observations at source_revision, including directory_rules by path in sources. "
+        "Later updates prevail. Unknown applicability means unverified. "
+        "Use read_evidence for missing historical details.";
     if (memory->mode != MU_MEMORY_ADAPTIVE) return RUN_POLICY;
     return RUN_POLICY
         " In a projection, derived_summary may encode mu_progress: the earlier public records in order, "
@@ -345,7 +348,8 @@ mu_context_result_t mu_task_open_turn(const mu_task_options_t *options, mu_turn_
             (void)mu_task_close(t); return MU_CONTEXT_ERROR;
         }
     }
-    t->local.config = (mu_local_tools_config_t){options->workspace, options->command_timeout_ms};
+    t->local.workspace = options->workspace;
+    t->local.process_timeout_ms = options->command_timeout_ms;
     t->local.expected = &t->context.workspace_id;
     t->local.directory_rules = 1;
     t->local.root_rules = t->context.root_rules;

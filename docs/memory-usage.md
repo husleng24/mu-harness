@@ -48,6 +48,8 @@ mu run --provider "${PROVIDER:?}" --model "${MODEL:?}" \
 
 视图大小含来源 JSON，提供方请求的外层转义另计。临时 JSON 写入池最多 8 MiB，模型和工具私有内存另计。库调用者通过 `mu_session_config_t` 设置上限。未启用 `--store` 时压缩不回收事实存储。必需证据或原始历史超限会明确停止。
 
+必需索引装不下时，重复事件可以用 `key_from_record` 指向同一视图中同工具的相同键。每次的状态与输出按它自己的 `record` 区分。若仍因索引超限停止，`memory_error=resource` 后会报告 `rejected_index_bytes` 和 `summary_limit_bytes`。缺少这两个值时，单凭资源错误无法确定超限的是索引。
+
 诊断中 `main_dispatches`／`summary_dispatches` 是保守许可计数，`model_http_attempts` 是主辅实际 HTTP 合计，主辅 HTTP 状态分开报告。`memory_error` 为 `none|resource|policy|budget|summary|archive`；`none` 仍须检查主任务是否 COMPLETE，更不能代替外部目标核验。清理失败交还 owner；CLI 只做既有的最后一次显式 close，不恢复任务。
 
 仅构建离线会话测试，不链接网络传输：
@@ -74,6 +76,7 @@ mu run --provider "${PROVIDER:?}" --model "${MODEL:?}" \
 
 - 同一路径、偏移和请求长度只展示最新成功读到的内容。实际读取不超过 192 字节时保留整个片段。更长时保留字节数和出处。在[同一预算](memory.md#122-证据寿命与边界)内能完整展示时，离开原文窗口的长范围也会带上正文。若看到 `see record`，可回查当时的输出。按 `next_offset` 续读。`more=no` 表示当时已到末尾。请求末尾若落在一个 UTF-8 字符中，实际读取长度可能更短。需要当前文件就重新读取。
 - 在任务中点名时，可以写 `` 检查 `maxWorkers` 与 MAX_JOBS 的定义 ``。长范围无法一并完整显示时，DM 会尝试在旧观察旁加上 `excerpt`。它收集原任务反引号里的 ASCII 标识符及带下划线的多字符标识符，按大小写匹配，显示命中的完整行。没有命中、整组摘录超限或行在范围边界被截断时，仍可按记录回查。摘录可能跳过其他行。涉及条件分支、上下文或当前状态时请核对原文或重新读取。
+- 目录规则随读取独立更新。重读相同文件不再消除规则。摘要的 `sources` 按完整路径标明最近观察，`null` 表示删除，`omitted:true` 表示正文放不下，可重新读取该路径。`observed_at` 只标明出处。更晚的原文更新优先，详见[证据寿命与边界](memory.md#122-证据寿命与边界)。
 - `find_paths` 和 `search_text` 的历史事件区分完整性和返回条数。例如 `complete=no matches=2 first_gap=entry_limit` 表示已找到两条结果，目录项上限使扫描不完整。可回查原始命中，不能据此排除其他匹配。
 - 旧命令标明 `stdout=empty stderr=empty` 时可以确认那次检查没有输出。`stdout_text=` 或 `stderr_text=` 之后直到末尾是那一路的完整短报告。失败的检查也可能有短报告，仍须看 `status`、退出码和错误类型。其他情况可回查对应观察。只有修改之后的匹配检查才能说明这次修改的验证情况。
 - 工具列表从首份 Decision 摘要出现的那次请求开始声明 `read_evidence`。任务说明仍可能提到这个名字。没有公开的修订号和记录号时，主动提出的回查会失败。它接收最新 `mu_decision` 里的 `source_revision` 和一条已列出的观察 `record`。例如 `{"source_revision":7,"record":3}` 只有在本次视图列出这条引用时才可用。它返回当时的工具输出。回查成功不能证明原操作成功。遇到早期失败或拒绝，保留该状态。

@@ -4,6 +4,7 @@
 #include "shared/json.h"
 #include "shared/posix_output.h"
 #include "check.h"
+#include "bash_fixture.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -96,7 +97,6 @@ pid_t __wrap_waitpid(pid_t pid, int *status, int options)
     if (fail_wait) { errno = EIO; return -1; }
     return __real_waitpid(pid, status, options);
 }
-extern char **environ;
 static mu_bytes_t bytes(const char *s) { return (mu_bytes_t){(const unsigned char *)s, strlen(s)}; }
 static void send_bytes(int fd, const void *data, size_t size)
 {
@@ -114,7 +114,7 @@ static int fixture(int argc, char **argv)
         char out[1024], err[1024]; size_t i;
         memset(out, 'O', sizeof(out)); memset(err, 'E', sizeof(err));
         for (i = 0; i < 128; ++i) { send_bytes(1, out, sizeof(out)); send_bytes(2, err, sizeof(err)); }
-    } else if (strcmp(mode, "sequence") == 0) {
+    } else if (strcmp(mode, "sequence") == 0 || strcmp(mode, "failed-sequence") == 0) {
         unsigned char data[137];
         size_t offset = 0, total;
         CHECK(argc == 4);
@@ -126,6 +126,7 @@ static int fixture(int argc, char **argv)
             memset(data, 1, n); send_bytes(2, data, n);
             offset += n;
         }
+        if (!strcmp(mode, "failed-sequence")) return 7;
     } else if (strcmp(mode, "failure") == 0) {
         send_bytes(1, "output\n", 7); send_bytes(2, "error\n", 6); return 7;
     } else if (strcmp(mode, "bytes") == 0) {
@@ -139,11 +140,10 @@ static int fixture(int argc, char **argv)
     } else if (strcmp(mode, "literal") == 0) {
         CHECK(argc == 4); send_bytes(1, argv[3], strlen(argv[3]));
     } else if (strcmp(mode, "environment") == 0) {
-        size_t i = 0; char cwd[1024], ch;
+        char cwd[1024], ch;
         CHECK(argc == 5 && getenv("MU_TOOL_TEST_SECRET") == NULL);
         CHECK(strcmp(getenv("PATH"), "/usr/bin:/bin") == 0 && strcmp(getenv("LANG"), "C") == 0 && strcmp(getenv("LC_ALL"), "C") == 0);
-        while (environ[i]) ++i;
-        CHECK(i == 3 && fcntl(atoi(argv[3]), F_GETFD) == -1 && errno == EBADF);
+        CHECK(fcntl(atoi(argv[3]), F_GETFD) == -1 && errno == EBADF);
         CHECK(read(0, &ch, 1) == 0 && getpgrp() == getpid());
         CHECK(getcwd(cwd, sizeof(cwd)) != NULL && strcmp(cwd, argv[4]) == 0);
         send_bytes(1, "isolated-inheritance", 20);
@@ -170,25 +170,13 @@ static int fixture(int argc, char **argv)
     } else return 99;
     return 0;
 }
-static char *arguments(const char *cwd, const char *const *argv)
-{
-    yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
-    yyjson_mut_val *root, *list;
-    char *result; size_t i;
-    CHECK(doc != NULL && (root = yyjson_mut_obj(doc)) != NULL && (list = yyjson_mut_arr(doc)) != NULL);
-    yyjson_mut_doc_set_root(doc, root);
-    CHECK(yyjson_mut_obj_add_str(doc, root, "cwd", cwd) && yyjson_mut_obj_add_val(doc, root, "argv", list));
-    for (i = 0; argv[i] != NULL; ++i) CHECK(yyjson_mut_arr_add_str(doc, list, argv[i]));
-    result = yyjson_mut_write(doc, 0, NULL); CHECK(result != NULL); yyjson_mut_doc_free(doc);
-    return result;
-}
 static int invoke(mu_tool_adapter_t *tools, void *state, const char *cwd, const char *const *argv,
                   mu_cancel_t cancel, mu_tool_output_t *out)
 {
-    char *args = arguments(cwd, argv);
+    char *args = fixture_command(cwd, argv);
     mu_request_t request = {0}; int rc;
     request.kind = MU_ACTION_REQUEST; request.id = 123;
-    request.data.action.action = (mu_action_t){1, bytes("run_process"), bytes(args)};
+    request.data.action.action = (mu_action_t){1, bytes("bash"), bytes(args)};
     CHECK(tools->validate(state, &request.data.action.action) == 0);
     rc = tools->execute(state, &request, &cancel, out);
     free(args);
@@ -210,7 +198,8 @@ static void check_pre_fork_error(mu_tool_adapter_t *tools, void *state, const ch
     yyjson_val *value;
     CHECK(invoke(tools, state, cwd, create, (mu_cancel_t){0}, &out) == 0);
     value = decode(&json, out, MU_ACTION_ERROR);
-    CHECK(yyjson_obj_size(value) == 13 && yyjson_is_false(yyjson_obj_get(value, "started")));
+    CHECK(yyjson_obj_size(value) == 13 && !yyjson_obj_get(value, "log_job") &&
+          yyjson_is_false(yyjson_obj_get(value, "started")));
     CHECK(yyjson_is_null(yyjson_obj_get(value, "exit_code")) &&
           yyjson_is_uint(yyjson_obj_get(value, "launch_errno")) &&
           yyjson_get_uint(yyjson_obj_get(value, "launch_errno")) == 0);
@@ -271,6 +260,12 @@ static void user_shell(const char *workspace)
     CHECK(yyjson_equals_str(yyjson_obj_get(value, "stderr"), "warning"));
     CHECK(yyjson_get_sint(yyjson_obj_get(value, "exit_code")) == 7 && !mu_shell_close(owner));
     mu_json_close(&json);
+    CHECK(!mu_shell_run(&config, "printf '%3000s' .; exit 1", &none, &owner, &report));
+    CHECK(mu_json_read(&json, report.data, report.size, MU_LOCAL_OUTPUT_CAP));
+    value = yyjson_doc_get_root(json.doc);
+    CHECK(yyjson_is_true(yyjson_obj_get(value, "stdout_truncated")) && !yyjson_obj_get(value, "stdout_tail"));
+    CHECK(!mu_shell_close(owner));
+    mu_json_close(&json);
     CHECK(snprintf(path, sizeof(path), "%s/shell-ready", workspace) > 0);
     /* An external touch can be adopted by this test's subreaper if the
      * shell is cancelled before it reaps the child. Publish in the shell. */
@@ -290,11 +285,73 @@ static void user_shell(const char *workspace)
     CHECK(!mu_shell_close(owner));
     CHECK(waitpid(-1, &status, WNOHANG) == -1 && errno == ECHILD);
 }
+static void coding_shell(const char *workspace, const char *nested)
+{
+    mu_local_selection_t selection = {.workspace = workspace, .process_timeout_ms = 2000};
+    mu_local_scope_t scope = {.exec=1};
+    mu_tool_adapter_t tools = mu_local_select(&selection, scope);
+    const char *invalid[] = {
+        "{\"cwd\":\".\",\"command\":\"\"}", "{\"cwd\":\".\",\"command\":\"true\\u0000ignored\"}",
+        "{\"cwd\":\".\",\"argv\":[\"true\"]}", "{\"command\":\"true\"}",
+        "{\"cwd\":\".\",\"command\":\"true\",\"extra\":1}", "{\"cwd\":\"..\",\"command\":\"true\"}",
+        "{\"cwd\":\".\",\"command\":\"true\",\"command\":\"false\"}"
+    };
+    mu_request_t r = {.kind=MU_ACTION_REQUEST, .id=10};
+    mu_tool_output_t out;
+    mu_json_t json = {0};
+    mu_cancel_t none = {0};
+    char path[1200];
+    yyjson_val *v;
+    size_t i;
+    void *state;
+    CHECK(!tools.open(tools.configuration, &state));
+    CHECK(mu_local_observed(bytes("bash")) == MU_LOCAL_PROCESS);
+    CHECK(mu_local_request(bytes("bash"), scope) == MU_LOCAL_PROCESS);
+    CHECK(mu_local_request(bytes("run_process"), scope) == MU_LOCAL_UNAVAILABLE);
+    CHECK(mu_local_request(bytes("read_job"), scope) == MU_LOCAL_LOG);
+    CHECK(mu_local_request(bytes("start_process"), scope) == MU_LOCAL_UNAVAILABLE);
+    CHECK(mu_local_request(bytes("send_job_input"), scope) == MU_LOCAL_UNAVAILABLE);
+    CHECK(mu_local_request(bytes("stop_job"), scope) == MU_LOCAL_UNAVAILABLE);
+    CHECK(mu_local_request(bytes("read_job"), (mu_local_scope_t){.write=1}) == MU_LOCAL_UNAVAILABLE);
+    CHECK(tools.validate(state, &(mu_action_t){1,bytes("run_process"),bytes(invalid[2])}));
+    for (i = 0; i < sizeof(invalid)/sizeof(*invalid); ++i)
+        CHECK(tools.validate(state, &(mu_action_t){1,bytes("bash"),bytes(invalid[i])}));
+    r.data.action.action = (mu_action_t){1, bytes("bash"),
+        bytes("{\"cwd\":\"sub\",\"command\":\"[[ -n $BASH_VERSION && -z $MU_TOOL_TEST_SECRET ]] && "
+              "! read line && printf '%s' \\\"$PWD\\\"\\n(exit 17) | cat\"}")};
+    CHECK(!tools.validate(state, &r.data.action.action));
+    CHECK(!tools.execute(state, &r, &none, &out) && out.request_id == r.id);
+    v = decode(&json, out, MU_ACTION_ERROR);
+    CHECK(yyjson_get_int(yyjson_obj_get(v, "exit_code")) == 17);
+    CHECK(yyjson_equals_str(yyjson_obj_get(v, "stdout"), nested));
+    CHECK(yyjson_equals_str(yyjson_obj_get(v, "error"), "process_exit"));
+    ++r.id;
+    r.data.action.action.arguments = bytes("{\"cwd\":\".\",\"command\":\"-x; printf '%s' 'a; $b'\"}");
+    CHECK(!tools.execute(state, &r, &none, &out));
+    v = decode(&json, out, MU_ACTION_OK);
+    CHECK(yyjson_equals_str(yyjson_obj_get(v, "stdout"), "a; $b"));
+    ++r.id;
+    CHECK(snprintf(path, sizeof(path), "%s/bash-ready", workspace) > 0);
+    r.data.action.action.arguments = bytes("{\"cwd\":\".\",\"command\":\": > bash-ready; exec sleep 10\"}");
+    CHECK(!tools.execute(state, &r, &(mu_cancel_t){cancel_ready,path}, &out));
+    v = decode(&json, out, MU_ACTION_ERROR);
+    CHECK(yyjson_is_true(yyjson_obj_get(v, "cancelled")) && !unlink(path));
+    CHECK(!tools.close(state));
+    selection.process_timeout_ms = 120;
+    CHECK(!tools.open(tools.configuration, &state));
+    r.data.action.action.arguments = bytes("{\"cwd\":\".\",\"command\":\"exec sleep 10\"}");
+    CHECK(!tools.execute(state, &r, &none, &out));
+    v = decode(&json, out, MU_ACTION_ERROR);
+    CHECK(yyjson_is_true(yyjson_obj_get(v, "timed_out")));
+    mu_json_close(&json);
+    CHECK(!tools.close(state));
+}
+
 int main(int argc, char **argv)
 {
     char self[1024], root[] = "/tmp/mu-process-XXXXXX", nested[1100], path[1100], fd_text[32];
     char *absolute;
-    mu_local_tools_config_t config;
+    mu_local_selection_t config = {0};
     mu_tool_adapter_t tools;
     void *state = NULL;
     mu_tool_output_t out;
@@ -305,10 +362,10 @@ int main(int argc, char **argv)
     int fd, inherited, status;
     uint64_t before;
     size_t i;
-    const char *invalid[] = {"{}", "{\"argv\":[],\"cwd\":\".\"}", "{\"argv\":[\"\"],\"cwd\":\".\"}",
-        "{\"argv\":[1],\"cwd\":\".\"}", "{\"argv\":[\"echo\"],\"cwd\":\"../\"}",
-        "{\"argv\":[\"echo\"],\"cwd\":\"/tmp\"}", "{\"argv\":[\"echo\"],\"cwd\":\".\",\"env\":{}}",
-        "{\"argv\":[\"echo\",\"a\\u0000b\"],\"cwd\":\".\"}"};
+    const char *invalid[] = {"{}", "{\"command\":[],\"cwd\":\".\"}", "{\"command\":null,\"cwd\":\".\"}",
+        "{\"command\":1,\"cwd\":\".\"}", "{\"command\":\"echo\",\"cwd\":\"../\"}",
+        "{\"command\":\"echo\",\"cwd\":\"/tmp\"}", "{\"command\":\"echo\",\"cwd\":\".\",\"env\":{}}",
+        "{\"command\":\"echo a\\u0000b\",\"cwd\":\".\"}", "{\"command\":\"echo\",\"cwd\":false}"};
     if (argc >= 3 && strcmp(argv[1], "--fixture") == 0) return fixture(argc, argv);
     /* realpath has no caller-size parameter. Its allocation form avoids passing
      * a tool-sized buffer where libc requires space for PATH_MAX bytes. */
@@ -324,10 +381,13 @@ int main(int argc, char **argv)
     CHECK(snprintf(fd_text, sizeof(fd_text), "%d", inherited) > 0);
     CHECK(setenv("MU_TOOL_TEST_SECRET", "synthetic-not-a-credential", 1) == 0);
     user_shell(root);
-    config = (mu_local_tools_config_t){root, 2000}; tools = mu_local_tools(&config);
+    coding_shell(root, nested);
+    config.workspace = root;
+    config.process_timeout_ms = 2000;
+    tools = mu_local_select(&config, (mu_local_scope_t){.write = 1, .exec = 1});
     CHECK(tools.open(tools.configuration, &state) == 0);
     for (i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
-        mu_action_t action = {1, bytes("run_process"), bytes(invalid[i])}; CHECK(tools.validate(state, &action) != 0);
+        mu_action_t action = {1, bytes("bash"), bytes(invalid[i])}; CHECK(tools.validate(state, &action) != 0);
     }
     command[0] = self; command[1] = "--fixture"; command[2] = "environment";
     command[3] = fd_text; command[4] = nested; command[5] = NULL;
@@ -356,7 +416,7 @@ int main(int argc, char **argv)
 #endif
     CHECK(yyjson_is_false(yyjson_obj_get(value, "output_incomplete")));
     {
-        const size_t lengths[] = {2047, 2048, 2049, 4097, 14719};
+        const size_t lengths[] = {2047, 2048, 2049, 2304, 2305, 4097, 14719};
         char length[32];
         command[2] = "sequence"; command[3] = length; command[4] = NULL;
         for (i = 0; i < sizeof(lengths) / sizeof(lengths[0]); ++i) {
@@ -364,11 +424,34 @@ int main(int argc, char **argv)
             CHECK(snprintf(length, sizeof(length), "%zu", lengths[i]) > 0);
             CHECK(invoke(&tools, state, ".", command, no_cancel, &out) == 0);
             value = decode(&json, out, MU_ACTION_OK);
-            CHECK(yyjson_obj_size(value) == 13 && yyjson_is_false(yyjson_obj_get(value, "output_incomplete")));
+            CHECK(yyjson_obj_size(value) == (truncated ? 14u : 13u) &&
+                  yyjson_is_false(yyjson_obj_get(value, "output_incomplete")));
+            if (truncated) CHECK(yyjson_get_len(yyjson_obj_get(value, "log_job")) == 16);
+            else CHECK(!yyjson_obj_get(value, "log_job"));
             CHECK(yyjson_get_bool(yyjson_obj_get(value, "stdout_truncated")) == truncated);
             CHECK(yyjson_get_bool(yyjson_obj_get(value, "stderr_truncated")) == truncated);
             check_sequence(yyjson_obj_get(value, "stdout"), lengths[i], 0);
             check_sequence(yyjson_obj_get(value, "stderr"), lengths[i], 1);
+#ifndef MU_EXPERIMENT_HEAD_BYTES
+            {
+                size_t j, extra = truncated ? lengths[i] - MU_PROCESS_CAPTURE_CAP : 0;
+                size_t tail = extra < 256 ? extra : 256;
+                command[2] = "failed-sequence";
+                CHECK(invoke(&tools, state, ".", command, no_cancel, &out) == 0);
+                value = decode(&json, out, MU_ACTION_ERROR);
+                CHECK(yyjson_get_int(yyjson_obj_get(value, "exit_code")) == 7);
+                for (j = 0; j < 2; ++j) {
+                    yyjson_val *part = yyjson_obj_get(value, j ? "stderr_tail" : "stdout_tail");
+                    check_sequence(yyjson_obj_get(value, j ? "stderr" : "stdout"), lengths[i], (int)j);
+                    CHECK(yyjson_get_bool(yyjson_obj_get(value, j ? "stderr_truncated" : "stdout_truncated")) == truncated);
+                    if (!truncated) { CHECK(!part); continue; }
+                    CHECK(yyjson_obj_size(part) == 2 && yyjson_is_uint(yyjson_obj_get(part, "omitted_bytes")));
+                    CHECK(yyjson_get_uint(yyjson_obj_get(part, "omitted_bytes")) == extra - tail);
+                    check_piece(yyjson_obj_get(part, "text"), lengths[i] - tail, tail, (int)j);
+                }
+                command[2] = "sequence";
+            }
+#endif
         }
         command[3] = NULL;
     }
@@ -395,12 +478,19 @@ int main(int argc, char **argv)
     CHECK(yyjson_is_null(yyjson_obj_get(value, "exit_code")) && yyjson_get_int(yyjson_obj_get(value, "signal")) == SIGTERM);
     command[0] = "mu-nonexistent-executable-for-test"; command[1] = NULL;
     CHECK(invoke(&tools, state, ".", command, no_cancel, &out) == 0);
-    value = decode(&json, out, MU_ACTION_ERROR); CHECK(yyjson_get_int(yyjson_obj_get(value, "launch_errno")) == ENOENT);
+    value = decode(&json, out, MU_ACTION_ERROR);
+    CHECK(yyjson_get_int(yyjson_obj_get(value, "launch_errno")) == 0 &&
+          yyjson_get_int(yyjson_obj_get(value, "exit_code")) == 127);
+    missing_bash = 1;
+    CHECK(invoke(&tools, state, ".", command, no_cancel, &out) == 0);
+    value = decode(&json, out, MU_ACTION_ERROR);
+    CHECK(yyjson_get_int(yyjson_obj_get(value, "launch_errno")) == ENOENT);
     fail_pipe = 3; /* The launch report closes alongside a real exec error. */
     CHECK(invoke(&tools, state, ".", command, no_cancel, &out) == 0);
     value = decode(&json, out, MU_ACTION_ERROR);
     CHECK(yyjson_get_int(yyjson_obj_get(value, "launch_errno")) == ENOENT &&
           yyjson_equals_str(yyjson_obj_get(value, "error"), "report_close"));
+    missing_bash = 0;
     command[0] = "printf"; command[1] = "%s"; command[2] = "PATH-lookup"; command[3] = NULL;
     CHECK(invoke(&tools, state, ".", command, no_cancel, &out) == 0);
     value = decode(&json, out, MU_ACTION_OK); CHECK(yyjson_equals_str(yyjson_obj_get(value, "stdout"), "PATH-lookup"));
@@ -494,6 +584,6 @@ int main(int argc, char **argv)
     mu_json_close(&json);
     CHECK(close(inherited) == 0 && snprintf(path, sizeof(path), "%s/inherited", root) > 0 && unlink(path) == 0);
     CHECK(rmdir(nested) == 0 && rmdir(root) == 0);
-    puts("process: argv, environment/fds, dual-stream draining, signals, deadlines, descendants and retained cleanup passed");
+    puts("process: Bash, environment/fds, dual-stream draining, signals, deadlines, descendants and retained cleanup passed");
     return 0;
 }

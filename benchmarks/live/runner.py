@@ -62,15 +62,17 @@ REMINDER = ' After this request, at most one more model request is available.'
 WRITE_CLIENTS = frozenset(PROGRESS_PAIR + STUDIES['path'] + STUDIES['reading'] + STUDIES['compressor'] + STUDIES['reminder'])
 MEASURED_STUDIES = ('output', 'position', 'search', 'progress', 'path', 'reading', 'parity', 'compressor', 'reminder')
 MEASURED_CLIENTS = {client for study in MEASURED_STUDIES for client in STUDIES[study]} | {'mu-long'}
-TOOLS = {'read_file', 'edit_file', 'write_file', 'run_process', 'find_paths', 'search_text',
+TOOLS = {'read_file', 'apply_edits', 'write_file', 'read_job', 'find_paths', 'search_text',
          'bash', 'read', 'edit', 'write'}
 READ_ERRORS = ('read_open', 'read_directory', 'read_offset', 'read_nul', 'read_utf8', 'read_changed')
 PRE_FORK_ERRORS = ('cwd_unavailable', 'process_setup')
 TOOL_RESULTS = {
     'read_file': ('ok', 'error', *READ_ERRORS),
+    'read_evidence': ('ok', 'error'),
     'write_file': ('ok', 'error', 'replaced', 'replaced_error', 'uncertain'),
-    'edit_file': ('ok', 'error', 'replaced', 'replaced_error', 'uncertain'),
-    'run_process': ('ok', 'error', 'exit_nonzero', *PRE_FORK_ERRORS),
+    'apply_edits': ('ok', 'error', 'replaced', 'replaced_error', 'uncertain'),
+    'bash': ('ok', 'error', 'exit_nonzero', *PRE_FORK_ERRORS),
+    'read_job': ('ok', 'error'),
     'find_paths': ('ok', 'error', 'partial'),
     'search_text': ('ok', 'error', 'partial'),
 }
@@ -84,6 +86,9 @@ TOOL_COUNTS = ('invalid', 'truncated', 'nonzero', 'launch', 'timeouts')
 DIAGNOSTICS = ('summary_dispatches', 'proposed', 'validated', 'authorized', 'executed', 'incomplete',
                'signals', 'not_started', 'tool_cleanup', 'cleanup_failed', 'observation_missing',
                'steps', 'last_request_id')
+WORKER_COUNTS = ('dispatch_limit', 'dispatches', 'observations', 'host_error', 'session_error', 'finish',
+                 'tool_errors', 'denied', 'generations', 'archived_records', 'summary_finish', 'summary_error',
+                 *TOOL_COUNTS, *DIAGNOSTICS)
 
 
 def mu_stop(result):
@@ -99,6 +104,11 @@ def request_limit(client):
     if client == 'mu-long':
         return 256
     return 40 if client == 'mu-40' else 20
+
+
+def step_limit(client):
+    """Match the worker's independent bound on model decisions plus observations."""
+    return 768 if client == 'mu-long' else 64
 
 
 def output_limit(client):
@@ -119,26 +129,34 @@ def metered(event, client):
             and event['output'] <= event['max_tokens'])
 
 
-def peak_cny(events):
-    """Flash list price on 2026-12-18 at peak rates, not an invoice.
+UNITS_PER_CNY = 100_000_000  # One millionth of a fen per unit.
+TRIAL_UNITS = 10 * UNITS_PER_CNY
+STUDY_UNITS = 60 * UNITS_PER_CNY
 
-    Rates are fen per million tokens. Accumulate integers before converting
-    to yuan. Only use events with valid, complete usage.
-    """
-    return sum(e['hit'] * 4 + e['miss'] * 200 + e['output'] * 800 for e in events) / 100_000_000
+
+def peak_units(events):
+    """Apply the Flash peak rates in fen per million tokens to complete, metered events."""
+    return sum(e['hit'] * 4 + e['miss'] * 200 + e['output'] * 800 for e in events)
+
+
+def peak_cny(events):
+    """Flash list price on 2026-12-18 at peak rates, not an invoice."""
+    return peak_units(events) / UNITS_PER_CNY
 
 
 def worker_tools(client):
-    names = ['read_file', 'write_file', 'edit_file', 'bash' if client == 'mu-bash' else 'run_process']
+    names = ['read_file', 'write_file', 'apply_edits', 'bash', 'read_job']
     if client in ('mu-search-on', 'mu-long'):
         names.extend(['find_paths', 'search_text'])
     return names
 
 
-def worker_command(client):
+def worker_command(client, history=None):
     """Select a fixed worker and optional switch before passing the task text."""
+    if history is not None and (client != 'mu-long' or history not in ('decision', 'checkpoint')):
+        raise ValueError('unexpected history profile')
     if client == 'mu-long':
-        return 'mu-worker', ['--long']
+        return 'mu-worker', ['--checkpoint' if history == 'checkpoint' else '--long']
     if client in STUDIES['memory']:
         return 'mu-memory', [client]
     if client in STUDIES['search']:
@@ -375,7 +393,7 @@ def read_shape(raw):
         return 'absolute_path'
     if any(part in ('', '.', '..') for part in path.split('/')):
         return 'path_component'
-    for field, minimum, maximum in (('offset', 0, 2**63 - 1), ('length', 1, 4096)):
+    for field, minimum, maximum in (('offset', 0, 2**63 - 1), ('length', 1, 24576)):
         if type(args[field]) is not int:
             return field + '_type'
         if not minimum <= args[field] <= maximum:
@@ -424,16 +442,16 @@ def proposal(call, allowed=TOOLS):
     name = function.get('name') if isinstance(function, dict) else None
     if not isinstance(name, str) or name not in allowed:
         name = 'other'  # A length stop may include an incomplete call.
-    if name == 'run_process' and len(function) == 2 and isinstance(function.get('arguments'), str):
-        # A command is its cwd and ordered argv. JSON whitespace and key
+    if name == 'bash' and len(function) == 2 and isinstance(function.get('arguments'), str):
+        # A command is its cwd and exact script. JSON whitespace and key
         # order must not hide a rerun. Never repair an incomplete proposal.
         try:
             args = json.loads(function['arguments'], object_pairs_hook=lambda pairs: dict(pairs) if len(pairs) == 2 else None)
         except (ValueError, RecursionError):
             args = None
-        if (isinstance(args, dict) and args.keys() == {'cwd', 'argv'} and isinstance(args['cwd'], str)
-                and isinstance(args['argv'], list) and all(isinstance(a, str) for a in args['argv'])):
-            command = json.dumps([args['cwd'], args['argv']]).encode()
+        if (isinstance(args, dict) and args.keys() == {'cwd', 'command'} and isinstance(args['cwd'], str)
+                and isinstance(args['command'], str)):
+            command = json.dumps([args['cwd'], args['command']]).encode()
             return name, hashlib.sha256(b'command:' + command).digest()
     return name, hashlib.sha256(json.dumps(function, sort_keys=True).encode()).digest()
 
@@ -490,7 +508,10 @@ def responses_calls(reply):
 
 
 class Meter:
-    def __init__(self, send, client=None):
+    def __init__(self, send, client=None, *, prior_units=0):
+        if type(prior_units) is not int or prior_units < 0 or (prior_units and client != 'mu-long'):
+            raise ValueError('invalid prior usage')
+        self.prior_units = prior_units
         self.send = send
         self.client = client
         self.events = []
@@ -540,7 +561,7 @@ class Meter:
             self.stop = 'budget'
             return None
         # Check before sending. A response may itself cross the threshold.
-        if self.client == 'mu-long' and peak_cny(self.events) >= 10:
+        if self.client == 'mu-long' and peak_units(self.events) >= min(TRIAL_UNITS, STUDY_UNITS - self.prior_units):
             self.stop = 'cost_budget'
             return None
         codex = self.client == 'codex'
@@ -693,14 +714,79 @@ def serve(server, child, meter):
                 break
 
 
-def run_trial(task, sample, client, send):
+def measured_index_failure(stop, metadata):
+    """The fixed long profile has a 64 KiB index and an 8 MiB encoding pool."""
+    size = metadata.get('rejected_index_bytes')
+    return (type(size) is int and 65536 < size <= 8 * 1024 * 1024 and stop == 'host'
+            and metadata.get('session_error') == 1 and metadata.get('host_error') == 7
+            and metadata.get('finish') == -1)
+
+
+def recorded_process(row):
+    """Read archived argv receipts separately from newly produced Bash receipts."""
+    if 'tool_contract' not in row:
+        return 'run_process'
+    if row['tool_contract'] != 'bash':
+        raise ValueError('unknown tool contract')
+    return 'bash'
+
+
+def valid_process_streams(row, streams):
+    """Check each flagged pair against proposal order and committed outcomes before export."""
+    tools = [name for event in row['events'] for name in event['tools']]
+    outcomes = row['outcomes']
+    if (row['client'] != 'mu-long' or not isinstance(streams, list)
+            or type(row.get('truncated')) is not int
+            or len(streams) != row['truncated'] or len(streams) > len(outcomes)):
+        return False
+    previous = -1
+    for entry in streams:
+        if not isinstance(entry, list) or len(entry) != 3:
+            return False
+        index, stdout, stderr = entry
+        if (type(index) is not int or not previous < index < min(len(outcomes), len(tools))
+                or tools[index] != recorded_process(row) or outcomes[index] not in ('ok', 'exit_nonzero', 'error')):
+            return False
+        # The standard long worker publishes a suffix on every truncated
+        # stream of a normal nonzero exit, and only on such an exit.
+        kinds = ('clear', 'adjacent', 'gap') if outcomes[index] == 'exit_nonzero' else ('clear', 'prefix')
+        if stdout not in kinds or stderr not in kinds or stdout == stderr == 'clear':
+            return False
+        previous = index
+    return True
+
+
+def record_long_trace(row, metadata):
+    """Join snapshots to actual HTTP attempts, without trusting strings from the worker."""
+    states = ('clean', 'pending', 'committed', 'both', 'unknown')
+    for key in ('delivery', 'tracked_final'):
+        value = metadata.get(key)
+        row[key] = value if value in states else 'unknown'
+    snapshots = metadata.get('tracked_before')
+    # A refusal before the HTTP attempt may leave one last, unbilled snapshot.
+    count = len(row['events'])
+    extra = int(row.get('stop') in ('budget', 'cost_budget', 'bad_request', 'capacity'))
+    if (not isinstance(snapshots, list) or not count <= len(snapshots) <= count + extra
+            or any(s not in states for s in snapshots)):
+        row['error'] = row['error'] or 'InvalidCheckoutTrace'
+        return
+    for event, state in zip(row['events'], snapshots):
+        event['tracked_before'] = state
+    if 'rejected_index_bytes' in metadata:
+        if not measured_index_failure(row.get('stop'), metadata):
+            row['error'] = row['error'] or 'InvalidIndexMeasurement'
+        else:
+            row['rejected_index_bytes'] = metadata['rejected_index_bytes']
+
+
+def run_trial(task, sample, client, send, *, history=None, prior_units=0):
     long_task = client == 'mu-long'
     if long_task:
         checksum_expected, f2p, p2p = DEEP_SWE[task]
     else:
         checksum_expected = (HOLDOUT if task in HOLDOUT else TASKS)[task]
     job = f'{client}-{sample}'
-    meter = Meter(send, client)
+    meter = Meter(send, client, prior_units=prior_units)
     print('Starting', task, job, flush=True)
     start = time.monotonic()
     with tempfile.TemporaryDirectory() as private, socket.socket(socket.AF_UNIX) as server:
@@ -710,6 +796,9 @@ def run_trial(task, sample, client, send):
         env = dict(HOME=private, PATH=os.environ['PATH'], LITELLM_LOCAL_MODEL_COST_MAP='True',
                    PYTHONPATH=os.pathsep.join(str(Path('benchmarks', p).resolve()) for p in ('harbor', 'live')),
                    BENCH_SOCKET=addr, BENCH_CLIENT=client, BENCH_CHECKSUM=checksum_expected)
+        if history is not None:
+            worker_command(client, history)
+            env['BENCH_HISTORY'] = history
         folder = 'upstream/tasks' if long_task else 'tasks'
         command = ['harbor', 'run', '--path', f'{folder}/{task}', '--agent', 'live_agent:Live',
                    '-e', 'docker', '-n', '1', '-k', '1', '--max-retries', '0', '--no-force-build',
@@ -733,9 +822,11 @@ def run_trial(task, sample, client, send):
     row = dict(task=task, sample=sample, client=client, checksum=checksum, error=error,
                reward=reward if reward in (0, 1) else None, stop=meter.stop or label(metadata.get('stop')),
                seconds=round(time.monotonic() - start, 2), events=meter.events)
+    if client.startswith('mu'):
+        row['tool_contract'] = 'bash'
     if long_task:
-        delivery = metadata.get('delivery')
-        row['delivery'] = delivery if delivery in ('clean', 'pending', 'committed', 'both') else 'unknown'
+        row['history'] = history or 'decision'
+        record_long_trace(row, metadata)
         if error and sample == 0:
             # A synthetic preflight may report the failed invariant. Never
             # export arbitrary exception text, even in a credential-free run.
@@ -757,20 +848,25 @@ def run_trial(task, sample, client, send):
                 row[kind + '_total'] = total
         if meter.events and all(metered(e, client) for e in meter.events):
             row['peak_cny'] = peak_cny(meter.events)
-    for name in ('dispatch_limit', 'dispatches', 'observations', 'host_error', 'session_error', 'finish', 'agent_ms', 'tool_errors',
-                 'denied', 'generations', 'archived_records', 'summary_finish', 'summary_error', *TOOL_COUNTS, *DIAGNOSTICS):
+    for name in ('agent_ms', *WORKER_COUNTS):
         if type(metadata.get(name)) is int:
             row[name] = metadata[name]
     # On a provider stop the bridge closes before a worker can publish
     # terminal diagnostics. Preserve that interruption for the inventory.
     if client.startswith('mu') and client != 'mu-original' and (not meter.stop or 'outcomes' in metadata):
         outcomes = metadata.get('outcomes')
-        if (not isinstance(outcomes, list) or len(outcomes) > (768 if long_task else 64)
+        if (not isinstance(outcomes, list) or len(outcomes) > step_limit(client)
                 or len(outcomes) != row.get('observations')
                 or any(not isinstance(t, str) or t not in OUTCOMES for t in outcomes)):
             row['error'] = row['error'] or 'InvalidWorkerOutcomes'
         else:
             row['outcomes'] = outcomes
+            if 'process_streams' in metadata:
+                streams = metadata['process_streams']
+                if valid_process_streams(row, streams):
+                    row['process_streams'] = streams
+                else:
+                    row['error'] = row['error'] or 'InvalidWorkerStreams'
     if metadata.get('chat_error') == 'none' or metadata.get('chat_error') in CHAT_ERRORS:
         row['chat_error'] = metadata['chat_error']
     return row

@@ -1,5 +1,35 @@
 # Decision 记忆实验
 
+## 编码工具对照
+
+在 Linux 仓库根目录使用下列命令。需要 Bash、Git、Python 3 和[构建依赖](../../docs/build.md)。`decision_peer` 运行生产 CLI 和 Host，使用本地脚本响应 Chat 请求，不需要模型、网络或密钥。
+
+```sh
+build=$(mktemp -d)
+cmake -S . -B "$build" -DCMAKE_BUILD_TYPE=Release \
+    -DMU_BUILD_CODEX=ON -DMU_BUILD_DEEPSEEK=ON -DMU_BUILD_STORE=ON
+cmake --build "$build" --target decision_peer --parallel 4
+ctest --test-dir "$build" --output-on-failure --no-tests=error \
+    -R '^decision_(coding_tools|process_prefix|foreground_history(_sqlite)?|job_history(_sqlite)?|command_scope)$'
+python3 -B benchmarks/decision/coding_trials.py "$build/decision_peer" >"$build/pairs.jsonl"
+python3 -B benchmarks/decision/coding_trials.py "$build/decision_peer" --drift >"$build/drift.jsonl"
+wc -l "$build/pairs.jsonl" "$build/drift.jsonl"
+```
+
+`pairs.jsonl` 有 30 条，按项目、方向和策略记录每次交付。`drift.jsonl` 有 20 条，在首次编辑提案产生后改动用户备注或第二个目标。它包含预期无法完成的对照，直接核对 `revision`、`success` 和 `intact`，不能把脚本退出码当成交付率。可用 `--arms grouped batch` 只运行指定策略。工作区按试次重新创建，结果仅含项目、方向、策略、计数和判题布尔值。`read_first` 只承认在首个修改提案之前，通过实际工具反馈完整收到的原始目标报告。只读空页、部分原文，或在同一决策里先读后改都不能通过。
+
+这两个入口只测当前实现。第 126 节冻结版的对照、分母和限制见[编码工具分工与实测](../../docs/coding-tools.md)。评测模型是否能自己找出入口、选对工具并完成交付，另按下面的自主任务执行。
+
+## 其他实验
+
+[从一次交付反推工具设计](../../docs/tool-delivery-research.md)对照从第一步开始的陌生仓库任务、给定相同动作的重放和固定的历史读取。三种结果使用不同分母。
+
+[依据是否仍然有效](evidence.md)交换订单、撤去当前材料或在审批时改动文件。分别检验模型的单次判断、决定前实际收到的内容、用户批准的对象和最终工作区。包含无需权重的确定性回归入口。
+
+[自主修复验收](delivery.md)从首次模型决策开始，在交换配置的仓库里检查最终文件、有效动作和最后一次修改后的复测。脚本化的判题对照单列。
+
+[根据项目事实选择行动](selection.md)使用另一组配对仓库，分别测自主交付和四个已知状态下的下一次决策。可以核对模型是在找说明、选目标、改文件还是复验时偏离了任务。
+
 [长任务回归](../harbor/long-tasks.md)覆盖 200 次联动读取、删除首文件后的回查、两种存储和额度不足。在可选的本地模型实验里，先看模型是否找回原文，再看它能否交付正确答案。
 
 要验证两件事。**哪些信息还能支持正确的下一步？模型是否真的用到了它们？** 前一项用程序、实际文件和来源校验，后一项用独立的本地模型。每一项的分母和成本口径不同。这里记录 2026-12-15 在 Linux x86_64、GCC 11.4 Release 下的实测。原有[库存回归](../memory.py)保留独立对照。
@@ -213,6 +243,59 @@ python3 -B benchmarks/decision/agent.py "$out/agent.json" --predictions "$out/ta
 ```
 
 `MODEL` 是本地 GGUF 文件。推理可按 `--parts N --part I` 分片，I 从 0 到 N−1，每片使用不同文件，计分时在 `--predictions` 后传所有分片。本次选择题各用了 4 片，自主任务的 0.6B、4B 分别为 4、2 片。分片影响前缀复用，浮点舍入也可能因机器而变。不需要模型即可用原始 JSONL 重新评分。
+
+## 从陌生工作区开始
+
+[work_trial.py](work_trial.py) 给模型一个用户任务和初始 Git 工作区。两套项目各有两个版本，只交换决定答案的项目数据。第一套要改启用项的保留时间并留下未暂存修改，第二套要改启用项的开门时间、复验后提交并留下干净工作树。模型不知道文件路径和命令。允许读、查找、修改候选数据、运行未被改过的项目脚本和有限的只读命令。第二套额外允许 Git 暂存和提交。授权同时允许两个候选文件，判题目标不参与审批。
+
+Linux 上使用空临时目录、普通用户和 Git。以下确定性检查走 `decision_peer`、实际 Chat 编解码、Host 和逐次终端审批，无需网络与模型。脚本使用 Python 断言，请勿用 `-O`。测试程序代答批准仅限这些临时工作区。
+
+```sh
+cmake -S . -B build-work -DCMAKE_BUILD_TYPE=Release -DMU_BUILD_CODEX=ON -DMU_BUILD_DEEPSEEK=ON -DMU_BUILD_STORE=ON
+cmake --build build-work --target decision_peer --parallel 4
+ctest --test-dir build-work --output-on-failure -R '^decision_(process_prefix|job_history(_sqlite)?|work_trial|route_trial)$'
+```
+
+- [process_history.py](process_history.py) 在无作业日志时交换 stdout 的最后一个字节。首次取到的观察和 71 组后回查的原文相等。检查成功命令的 2048 字节边界、非零退出的末段和当前文件的保留、删除或替换。回查无法补出未采集的内容。
+- [job_history.py](job_history.py) 分别批准两页，在交换末字节的同时交换两路读取顺序。另测拒绝、过期和 71 次干扰后的回查。判别流名只能使用当前索引，不能查测试记录里的操作顺序。内存和 SQLite 各测 Decision、Checkpoint。
+- [test_work_trial.py](test_work_trial.py) 校验正确修复、错误修改、遗漏复验、错误的提交状态和中断。检查命令必须在最终真实修改之后通过，提交必须在复验之后。判分复核完整文件、审批、命令回执和真实 Git 状态，不能用最后一句话获得通过。
+
+自主开发组另需[本地模型的运行环境](#复跑)。本入口和下一节的长任务都接受 [Qwen3-4B-Instruct-2507 的 Q4_K_M](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/tree/a06e946bb6b655725eafa393f4a9745d460374c9)。模型文件按 SHA-256 校验。每题 8192 上下文、384 输出、最多 20 次请求和 64 步。命令期限 5 秒，Checkpoint 的触发组数和保留组数分别为 8、2。每题从头开始，`--case 0` 到 `--case 3` 可单独选题。
+
+```sh
+python3 -B benchmarks/decision/work_trial.py build-work/decision_peer "$MODEL" --profile checkpoint > build-work/work.jsonl
+```
+
+每行记录一个已返回的试验位置。`first_read`、`first_correct`、`last_pass` 和 `commit` 是动作请求号，0 表示没有观察到对应事件。`first_read` 仅按相应路径的读取或获准的 `cat` 成功计，不保证模型理解了内容。`first_correct` 从相邻工作树确定第一次实际改对。`repeats` 统计同名且参数相同的再次提议，也可能包括必要的复验。`success` 只认最终交付。`inputs` 和 `outputs` 是本地模型推理计数，超上下文停止时包括该次已构造的输入。`seconds` 是试验经过时间。外部中断时可能连结果行也没有，须另按已启动位置记失败和缺失用量。
+
+## 从零开始的两条货运线路
+
+[route_trial.py](route_trial.py) 生成两个真实 Git 工作区。两边有相同的 68 个站点文件，只有 `published` 中的起点不同。模型须根据项目文档、费率表和每站指明的下一站确定在用线路，改完它的 34 个费率。审批允许修改任一线路的站点。整棵文件树、未提交且未暂存、最后一次实际改动后的检查通过和正常结束同时满足才能通过。误改另一线路或请求越权不能得分。模型不会收到解答集。
+
+`decision_route_trial` 在两侧各跑十种固定控制，包括批量读取、第一次检查失败、漏改最后一站、改错线路、未复验、未产生差异的重复写入、复验后回退再恢复、误提交和生成中断。顺序正例的 73 个请求与 10 次重建用于验证判分。它们不计入自主交付。
+
+本地模型沿用上一节的 GGUF，使用 Checkpoint 8/2，32,768 令牌上下文、每请求最多 768 输出、112 请求、384 步。运行会创建临时 Git 仓库，由测试程序按明确清单批准操作。模型通过本地测试传输接入，不需要付费密钥。使用普通用户，不要在脚本外为模型放开命令权限。
+
+```sh
+python3 -B benchmarks/decision/route_trial.py build-work/decision_peer "$MODEL" > build-work/routes.jsonl
+```
+
+每行对应一次运行。可用 `--case 0` 或 `--case 1` 分开运行。`progress` 记录每次可核实的写入、正确站点数与净变化。`rebuilds` 记录实际观察到的不同快照版本。`success` 表示完整交付。验证长程能力还要求同一次成功至少发出 32 个自主模型请求，跨多次重建，另列至少 64 次的结果。提前正确完成仍是交付成功，禁止为凑次数插入无关操作。两个版本都成功才算通过整对。缺失位置与中断单列。
+
+## 复核同题互换事实后的首次分歧
+
+[trial_report.py](trial_report.py) 离线比较上面两个入口产生的记录。一次只比较同一题组、模型、程序、历史模式和预算。可以把各个 `--case` 输出的文件一并传入，同一位置出现两次会报错。命令不需要模型或密钥。
+
+```sh
+python3 -B benchmarks/decision/trial_report.py work build-work/work.jsonl
+python3 -B benchmarks/decision/trial_report.py route build-work/routes.jsonl
+```
+
+每对的 `first_body` 比较 CLI 请求，`first_prompt` 比较实际生成时用的模板输入，`first_reply` 比较生成文本。正数表示首次不同的模型轮次，从 1 开始。0 表示两个完整的非空序列等长且相同。`null` 表示无法判定，包括只取得相同前缀、缺少一边、没有发生生成等。超上下文的请求有渲染摘要，未进入生成。达到输出上限时可能有不完整文本。文本变化可以只涉及说明，不能单独证明动作不同。提交后的 Git 输出也可能仅因创建时间不同而改变。
+
+`trace` 保留三类摘要和计数，不保存模型原文或参数。对照 `steps` 中的操作与 `success` 判断交付。`decoded` 按有输出令牌的回调计数，`decoded_rebuilds` 仅在长题中计入产生了输出的新快照轮次。`successes_32` 和 `successes_64` 同时要求交付成功、达到相应次数且至少两次重建。`complete_pairs` 只计两个版本都成功的题对。
+
+`planned` 是预定位置数。缺少记录时列出 `missing` 并以状态 1 退出。缺失可能源于中断或未启动，需从试验登记核对。`recorded_usage` 只累计已返回的记录。汇总器核对工作区指纹、调用计数与成绩的必要条件。动作轮次必须对应有输出的生成。成功记录必须有对应的修改和复验回执，要求提交时还要有更晚的提交回执。线路题逐项核对修改进度、首次正确和最终站数。成绩和事件相互矛盾或漏掉必需字段时以状态 2 退出。它不重新执行模型或复原事后已删除的 Git 工作区，不能单独证明记录来自真实采样。
 
 ## 结论
 

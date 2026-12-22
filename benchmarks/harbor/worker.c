@@ -36,11 +36,12 @@ enum { LONG_REQUESTS = 256, LONG_STEPS = 3 * LONG_REQUESTS };
 typedef struct {
     /* One published observation consumes one step. Never retain its payload. */
     const char *outcomes[LONG_STEPS];
+    struct { size_t index; const char *out, *err; } streams[LONG_STEPS];
     mu_local_scope_t scope;
     size_t proposed, validated, authorized, executed, observations, errors, denied, invalid;
     size_t truncated, nonzero, launch, timeouts, incomplete, signals, not_started, tool_cleanup;
     size_t steps, validated_id, committed_id;
-    int lookup;
+    mu_local_operation_t operation;
     const char *chat_error;
 } diagnostics_t;
 
@@ -49,7 +50,7 @@ static mu_host_authorization_t sandbox_policy(void *ctx, const mu_request_t *req
     diagnostics_t *counts = ctx;
     ++counts->validated;
     counts->validated_id = request->id;
-    counts->lookup = mu_local_observed(request->data.action.action.name) == MU_LOCAL_EVIDENCE;
+    counts->operation = mu_local_observed(request->data.action.action.name);
     if (mu_local_request(request->data.action.action.name, counts->scope) != MU_LOCAL_UNAVAILABLE) {
         ++counts->authorized;
         return MU_HOST_AUTH_ALLOW;
@@ -80,6 +81,16 @@ static const char *outcome(yyjson_val *root, mu_action_status_t status)
     return "error";
 }
 
+/* "clear" says only that the truncation flag is off. A killed process
+ * can still have incomplete output. Never inspect stream contents. */
+static const char *coverage(yyjson_val *root, const char *flag, const char *tail)
+{
+    yyjson_val *suffix = yyjson_obj_get(root, tail);
+    if (!yyjson_is_true(yyjson_obj_get(root, flag))) return "clear";
+    if (!suffix) return "prefix";
+    return yyjson_get_uint(yyjson_obj_get(suffix, "omitted_bytes")) ? "gap" : "adjacent";
+}
+
 static const char *diagnose(diagnostics_t *counts, const mu_record_t *r)
 {
     mu_json_t json = {0};
@@ -87,14 +98,21 @@ static const char *diagnose(diagnostics_t *counts, const mu_record_t *r)
     const char *result = "error";
     /* A retrieved observation can describe an earlier write or nonzero
      * exit. Its bytes say nothing about a new effect of this request. */
-    if (counts->lookup) return r->data.observation.status == MU_ACTION_OK ? "ok" : "error";
+    if (counts->operation == MU_LOCAL_EVIDENCE || counts->operation == MU_LOCAL_LOG)
+        return r->data.observation.status == MU_ACTION_OK ? "ok" : "error";
     if (mu_json_read(&json, output.data, output.size, MU_LOCAL_OUTPUT_CAP)) {
         yyjson_val *root = yyjson_doc_get_root(json.doc);
         const char *error = mu_json_string(yyjson_obj_get(root, "error"));
         yyjson_val *cleanup = yyjson_obj_get(root, "cleanup_error");
         result = outcome(root, r->data.observation.status);
-        if (yyjson_is_true(yyjson_obj_get(root, "stdout_truncated")) ||
-            yyjson_is_true(yyjson_obj_get(root, "stderr_truncated"))) ++counts->truncated;
+        if (counts->operation == MU_LOCAL_PROCESS &&
+            (yyjson_is_true(yyjson_obj_get(root, "stdout_truncated")) ||
+             yyjson_is_true(yyjson_obj_get(root, "stderr_truncated")))) {
+            size_t i = counts->truncated++;
+            counts->streams[i].index = counts->observations;
+            counts->streams[i].out = coverage(root, "stdout_truncated", "stdout_tail");
+            counts->streams[i].err = coverage(root, "stderr_truncated", "stderr_tail");
+        }
         if (yyjson_is_true(yyjson_obj_get(root, "output_incomplete"))) ++counts->incomplete;
         if (yyjson_is_true(yyjson_obj_get(root, "timed_out"))) ++counts->timeouts;
         if (yyjson_get_int(yyjson_obj_get(root, "signal"))) ++counts->signals;
@@ -136,7 +154,8 @@ static int observe(void *ctx, const mu_context_t *delta)
             counts->outcomes[counts->observations++] = "denied";
         } else {
             ++counts->executed;
-            counts->outcomes[counts->observations++] = diagnose(counts, r);
+            counts->outcomes[counts->observations] = diagnose(counts, r);
+            ++counts->observations;
         }
     }
     return 0;
@@ -214,7 +233,17 @@ int main(int argc, char **argv)
     if (mu_task_close(task)) cleanup_failed = 1;
     completed = !cleanup_failed && result.error == MU_SESSION_OK && result.has_main &&
                 result.main.kind == MU_HOST_KERNEL_FINISH && result.main.has_finish && result.main.finish == MU_COMPLETED;
-    if (fputs("{\"outcomes\":[", stdout) == EOF) return 1;
+    if (putchar('{') == EOF) return 1;
+    if (counts.scope.evidence) {
+        if (fputs("\"process_streams\":[", stdout) == EOF) return 1;
+        for (i = 0; i < counts.truncated; ++i)
+            if (printf("%s[%zu,\"%s\",\"%s\"]", i ? "," : "", counts.streams[i].index,
+                       counts.streams[i].out, counts.streams[i].err) < 0) return 1;
+        if (fputs("],", stdout) == EOF) return 1;
+    }
+    if (result.rejected_index_bytes &&
+        printf("\"rejected_index_bytes\":%zu,", result.rejected_index_bytes) < 0) return 1;
+    if (fputs("\"outcomes\":[", stdout) == EOF) return 1;
     for (i = 0; i < counts.observations; ++i)
         if (printf("%s\"%s\"", i ? "," : "", counts.outcomes[i]) < 0) return 1;
     if (printf("],\"dispatch_limit\":%zu,\"dispatches\":%zu,\"summary_dispatches\":%zu,\"proposed\":%zu,\"validated\":%zu,"

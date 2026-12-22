@@ -1,0 +1,50 @@
+[
+  {
+    "job": "a_eicrud",
+    "run": "50768133353",
+    "commit": "afcd16c03e150b529f39ad9a0633e904733ab504",
+    "artifact": 17424469428,
+    "sha256": "6628e56f7bfe1476a5536e1393e7be5e3ac4e307f3eb7f3535b246ba58758035",
+    "size": 6950
+  },
+  {
+    "job": "a_httpx",
+    "run": "50766058484",
+    "commit": "b96ce2b15f4f7e823566022e9e03d021d6a6643f",
+    "artifact": 17422932251,
+    "sha256": "7c4efe4dfde673a0616c3f5bb5514612382b1b0d7f7c9246561ead46c3589d31",
+    "size": 6730
+  },
+  {
+    "job": "a_tengo",
+    "run": "50768133353",
+    "commit": "afcd16c03e150b529f39ad9a0633e904733ab504",
+    "artifact": 17423667368,
+    "sha256": "a2a93a91b1ebf8c52ecaad490d1cc21abf9a3ceef4c2564f1c6719b4cf24fee6",
+    "size": 7359
+  },
+  {
+    "job": "b_eicrud",
+    "run": "50776251148",
+    "commit": "0202d46c07a4cb2179376052aa8ab8cf17a24090",
+    "artifact": 17426784129,
+    "sha256": "2dcb86d5e356fe13b0ec5538072036a10d7ac725e95f9c98b6f7256a32b928b5",
+    "size": 6907
+  },
+  {
+    "job": "b_httpx",
+    "run": "50768133353",
+    "commit": "afcd16c03e150b529f39ad9a0633e904733ab504",
+    "artifact": 17424449963,
+    "sha256": "0f3b76590caf4162a10243ffe5a64a32664a13aa8379676508705601c1ad2290",
+    "size": 6993
+  },
+  {
+    "job": "b_tengo",
+    "run": "50768133353",
+    "commit": "afcd16c03e150b529f39ad9a0633e904733ab504",
+    "artifact": 17425548793,
+    "sha256": "6045ddfc459fa29949a690f18184176fbd4003ac564e3345e9eae69c14209196",
+    "size": 6292
+  }
+]

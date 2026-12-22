@@ -5,13 +5,14 @@ import json
 from os.path import commonprefix
 from pathlib import Path
 import select
+import shlex
 import subprocess
 import tempfile
 
 MODEL = "deepseek-ai/DeepSeek-V4.1-Flash"
 TASK = ("Follow NEXT from first until END. Compare result with target. If the comparison fails, "
         "recover the first CODE from historical evidence, replace unset in result and verify again.")
-COMPARE = ("run_process", dict(cwd=".", argv=["cmp", "result", "target"]))
+COMPARE = ("bash", dict(cwd=".", command="cmp result target"))
 
 
 def read_file(path):
@@ -19,13 +20,13 @@ def read_file(path):
 
 
 def head(path):
-    return "run_process", dict(cwd=".", argv=["head", "-n", "2", path])
+    return "bash", dict(cwd=".", command=shlex.join(["head", "-n", "2", path]))
 
 
 def diagnose(path):
     if path != "first":
         return head(path)
-    return "run_process", dict(cwd=".", argv=["sh", "-c", 'head -n 2 "$1" >&2 && exit 7', "check", path])
+    return "bash", dict(cwd=".", command="head -n 2 first >&2 && exit 7")
 
 
 def edit(report):
@@ -33,7 +34,7 @@ def edit(report):
     first, code, padding = report.split("\n", 2)
     if not first.startswith("NEXT=") or not code.startswith("CODE=") or padding.strip("."):
         raise ValueError("unexpected report")
-    return "edit_file", dict(path="result", old_text="unset", new_text=code[5:])
+    return "apply_edits", dict(path="result", edits=[dict(old_text="unset", new_text=code[5:])])
 
 
 def choose(messages, read, use_report):
@@ -55,7 +56,7 @@ def choose(messages, read, use_report):
             row, = (s for s in view["states"] if s["key"] == "read_file first @0+4096")
         else:
             status = "error" if read is diagnose else "ok"
-            row, = (e for e in view["events"] if e["tool"] == "run_process" and
+            row, = (e for e in view["events"] if e["tool"] == "bash" and
                     e["status"] == status and json.loads(e["key"]) == read("first")[1])
             prefix = ("child_exit=7 error=process_exit streams_complete=yes stdout=empty stderr_text="
                       if read is diagnose else "child_exit=0 streams_complete=yes stderr=empty stdout_text=")
@@ -95,10 +96,10 @@ def reply(turn, call):
     return json.dumps(dict(id=f"r{turn}", choices=[choice])) + "\n"
 
 
-def drive(container, extended, limit, read, use_report):
+def drive(command, extended, limit, read, use_report):
     sizes = []
     previous, shared = "", 0
-    with subprocess.Popen(["docker", "start", "-ai", container], text=True,
+    with subprocess.Popen(command, text=True,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         try:
             while select.select([proc.stdout], [], [], 15)[0]:
@@ -128,8 +129,7 @@ def drive(container, extended, limit, read, use_report):
 def exercise(binary, image, count, code, profile, read=read_file, report=None):
     extended = profile != "search"
     limit = 256 if extended else 20
-    # The expected route is private to the verifier. Both binaries receive
-    # exactly the same task, budget and selector for the report comparison.
+    # Keep the executable and action menu fixed. Only the reader's use of the summary varies.
     lookup = report != "inline"
     required = count + 4 + int(lookup)
     complete = required <= limit
@@ -151,7 +151,8 @@ def exercise(binary, image, count, code, profile, read=read_file, report=None):
         try:
             subprocess.run(["docker", "cp", str(binary), container + ":/tmp/mu-worker"], check=True)
             subprocess.run(["docker", "cp", str(work) + "/.", container + ":/app"], check=True)
-            packet, status, sizes, shared = drive(container, extended, limit, read, report in ("lookup", "inline"))
+            packet, status, sizes, shared = drive(
+                ["docker", "start", "-ai", container], extended, limit, read, report == "inline")
             subprocess.run(["docker", "cp", container + ":/app/result", root / "out"], check=True)
         finally:
             subprocess.run(["docker", "rm", "-f", container], check=True, stdout=subprocess.DEVNULL)
@@ -180,8 +181,7 @@ def exercise(binary, image, count, code, profile, read=read_file, report=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("worker", type=Path)
-    parser.add_argument("--baseline", type=Path, help="also run the report comparison on the flags-only worker")
-    parser.add_argument("--image", default="ubuntu:24.04", help="local Docker image providing cmp and head")
+    parser.add_argument("--image", default="ubuntu:24.04", help="local Docker image providing /bin/bash, cmp and head")
     args = parser.parse_args()
     print(json.dumps(exercise(args.worker, args.image, 200, "left", "search")), flush=True)
     for mode in ("long", "checkpoint", "checkpoint=2,1", "checkpoint=3,1", "checkpoint=4,2"):
@@ -189,12 +189,11 @@ def main():
                                   (252, "left", read_file), (200, "left", head)]:
             print(json.dumps(exercise(args.worker, args.image, count, code, mode, read)), flush=True)
         for count, code in [(252, "left"), (252, "right"), (254, "left")]:
-            if args.baseline and mode in ("long", "checkpoint"):
-                print(json.dumps(exercise(args.baseline, args.image, count, code, mode, head, "lookup")), flush=True)
+            if mode in ("long", "checkpoint"):
+                print(json.dumps(exercise(args.worker, args.image, count, code, mode, head, "forced_lookup")), flush=True)
             print(json.dumps(exercise(args.worker, args.image, count, code, mode, head, "inline")), flush=True)
         if mode in ("long", "checkpoint"):
-            # Use one observer on both sides. Older workers count the same
-            # failed command again when the selector retrieves it.
+            # A lookup must not count the original failure a second time.
             for code in ("red", "sky"):
                 for route in ("forced_lookup", "inline"):
                     print(json.dumps(exercise(args.worker, args.image, 252, code, mode, diagnose, route)), flush=True)

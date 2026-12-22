@@ -1,0 +1,4 @@
+{"version":"128","case":"file","offers_background":false,"offers_log":false,"pages":1,"file_bytes":9598,"requests":2,"approvals":0}
+{"version":"128","case":"pipeline","offers_background":false,"offers_log":true,"argument_bytes":35,"proposal_bytes":86,"child_exit":1,"requests":2,"approvals":1}
+{"version":"128","case":"log","offers_background":false,"offers_log":true,"argument_bytes":32,"proposal_bytes":83,"recovered":true,"requests":3,"approvals":2}
+{"version":"128","case":"log_jobs","offers_background":true,"offers_log":true,"argument_bytes":32,"proposal_bytes":83,"recovered":true,"requests":3,"approvals":2}

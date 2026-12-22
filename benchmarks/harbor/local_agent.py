@@ -55,7 +55,7 @@ def feedback(messages, turn, previous=None):
     turn["statuses"] = [r["status"] for r in results]
     if calls in (["search_text"], ["find_paths"]):
         turn["scan"] = scan_result(results[0])
-    elif calls in (["edit_file"], ["write_file"]) and results[0]["status"] == "error":
+    elif calls in (["apply_edits"], ["write_file"]) and results[0]["status"] == "error":
         turn["mutation"] = mutation_failure(results[0]["output"])
     elif calls == ["read_file"] and results[0]["status"] == "ok":
         output = json.loads(results[0]["output"])
@@ -282,7 +282,7 @@ class MuDeliver(MuExecute):
     """Clarify a requested delivery. The harness never stages or commits changes."""
 
     guidance = MuExecute.guidance + (
-        " If the task requests a Git branch and commit, use run_process to create the branch before editing. "
+        " If the task requests a Git branch and commit, use bash to create the branch before editing. "
         "After testing, stage only your changes, commit them and check the result. Do not push.")
 
     @staticmethod

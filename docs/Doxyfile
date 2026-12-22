@@ -9,7 +9,7 @@ INPUT                  = include app/auth_store.h app/run.h app/provider.h app/c
                          adapters/models/kimi/kimi_http.h adapters/models/glm/glm_http.h \
                          adapters/models/deepseek/deepseek_http.h adapters/models/doubao/doubao_http.h \
                          adapters/models/gemini/gemini.h adapters/models/gemini/gemini_http.h \
-                         adapters/tools/read_file.h adapters/tools/local_tools.h adapters/tools/workspace.h \
+                         adapters/tools/local_tools.h adapters/tools/workspace.h \
                          adapters/shared/json.h adapters/shared/http.h adapters/shared/posix_output.h \
                          adapters/shared/projection.h
 FILE_PATTERNS          = *.h

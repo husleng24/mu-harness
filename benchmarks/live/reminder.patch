@@ -33,22 +33,22 @@
  /** Construct a common adapter without allocation or I/O.
 --- a/app/session.c
 +++ b/app/session.c
-@@ -308,4 +308,5 @@
+@@ -318,4 +318,5 @@
          }
          if (!dispatch(c, &out, 0)) goto stop;
 +        if (c->remaining) *c->remaining = c->model_requests - out.main_dispatches - out.summary_dispatches;
-         if (plan.mode == MU_MEMORY_DECISION) c->decision->private_snapshot = &snapshot;
-         continue;
+         if (snapshot.writer.memory) {
+             snapshot.model = event.data.model.request_id;
 --- a/benchmarks/harbor/worker.c
 +++ b/benchmarks/harbor/worker.c
-@@ -152,5 +152,5 @@
+@@ -169,5 +169,5 @@
      mu_model_adapter_t model;
      diagnostics_t counts = {0};
 -    size_t i;
 +    size_t i, remaining = 0;
      int completed, cleanup_failed;
      /* This guard prevents accidental use on the runner. Only the external
-@@ -180,4 +180,6 @@
+@@ -196,4 +196,6 @@
          .max_tokens = 16384, .post = exchange,
          .reasoning_effort = extended && !strcmp(argv[2], "deepseek-ai/DeepSeek-V4.1-Flash") ? "high" : NULL};
 +    config.remaining = &remaining;
@@ -59,31 +59,31 @@
 +++ b/include/mu_session.h
 @@ -29,4 +29,5 @@
      size_t json_workspace_bytes; /**< Fixed encoding pool including any decision reference copies. */
-     mu_decision_memory_t *decision; /**< Exclusive descriptor for DECISION. Otherwise NULL. Zero-init and recompile. */
+     mu_decision_memory_t *decision; /**< Exclusive descriptor for DECISION or CHECKPOINT. Otherwise NULL. */
 +    size_t *remaining; /**< Optional borrowed output updated after each main reservation. */
  } mu_session_config_t;
 
 --- a/tests/test_session.c
 +++ b/tests/test_session.c
-@@ -28,4 +28,5 @@
+@@ -32,4 +32,5 @@
      mu_decision_memory_t *lookup;
      size_t revision, selected;
 +    size_t remaining;
      mu_action_t action;
-     char output[512];
-@@ -189,4 +190,5 @@
+     mu_fact_source_t source;
+@@ -193,4 +194,5 @@
      r->config.policy = mu_summary_policy(&r->options);
      r->config.model_requests = budget;
 +    r->config.remaining = &r->main.remaining;
      r->config.summary_bytes = 512; r->config.summary_input_bytes = 4096; r->config.json_workspace_bytes = 65536;
      r->storage = (mu_host_storage_t){r->kernel, sizeof(r->kernel), r->records, 32, r->bytes, sizeof(r->bytes)};
-@@ -847,4 +849,5 @@
+@@ -1166,4 +1168,5 @@
      CHECK(r.result.summary_has_finish && r.result.summary_finish == MU_COMPLETED);
      CHECK(r.result.main_dispatches == 3 && r.result.summary_dispatches == 1);
 +    CHECK(r.main.remaining == 0);
      CHECK(r.main.calls == 3 && r.summary.calls == 1 && r.main.executes == 2);
      CHECK(r.result.main.context_generation == 1 && r.result.main.context.count == 9);
-@@ -851,4 +854,7 @@
+@@ -1170,4 +1173,7 @@
      CHECK(r.records[8].kind == MU_RECORD_ACTION && r.records[8].request_id == 5);
 
 +    setup(&r, MU_MEMORY_SUMMARY, 5, 7); run(&r);

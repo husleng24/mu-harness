@@ -69,6 +69,14 @@ tool delegate {"tasks":[{"goal":"read answer","deliverable":"evidence","mode":"r
 
 一次性 `mu run` 可以增加 `--track PATH`、`--check ACTUAL REFERENCE`、`--diff` 和 `--activity`。前两项在首次模型分派前选定，检查在 Run 返回后执行。报告发往标准错误，终答仍发往标准输出。检查失败、无法确认或报告不完整时返回非零。单独使用 `--activity` 不采集额外文件。
 
+### 公开检查反馈
+
+默认的 `--check ACTUAL REFERENCE` 在运行结束后本地比较。若希望模型在任务中根据公开检查结果继续修复，可以给同一条 `mu run` 命令加上 `--allow-write --check result.txt examples/expected.txt --check-feedback`。仍须指定工作区、读取许可、模型、请求预算和任务。每次写入单独审批。计划模式不允许开启反馈。
+
+批准的 `write_file` 或 `apply_edits` 正常处理所选目标后，工具把当时的完整内容与启动时固定的参照比较，内容相同的写入也可复验。比如 `"check_snapshot":{"after_request":2,"verdict":"fail"}` 表示第 2 号请求之后两份内容不同。`pass` 只证明该快照相等。参照变化、读取不全或替换结果不确定时只能报 `unknown`。已替换但因同步失败或取消等原因没有比较时为 `unchecked`。拒绝、其他路径、匹配失败及命令不会提供比较结果。模型能否继续取决于现有运行状态和剩余额度。
+
+终验仍独立读取文件。先前的通过不保证后续版本正确。反馈本身不发送参考路径、正文或差异，但读取权限覆盖工作区，比较也会泄露相等与否。只选择可公开的参照，隐藏验收材料应留在工作区之外。开启存储时回执可进入历史，恢复历史不会恢复反馈许可。
+
 ## 预算、恢复和本地报告
 
 工作台的 `/limits REQUESTS STEPS` 设置新任务的请求总量和每个 Run 的内核步数。`/status` 分别显示本实例 HTTP 尝试和根任务额度。一次分派最多发出一次 HTTP 请求。中断后，已持久登记的分派和无法结算的预留仍占额度。HTTP 数量只累计已确认的部分。请求次数不限制 token 数量或金额。离线 `--demo` 不收费、不消耗 HTTP 额度。启用子任务的演示从计划开始限制模拟分派次数，与模型任务使用相同的追加和确认流程。
@@ -88,7 +96,9 @@ tool delegate {"tasks":[{"goal":"read answer","deliverable":"evidence","mode":"r
 
 ## 进程、交互和日志
 
-工作台在第一条任务之前用 `/jobs enable`，也可以启动时传入 `--jobs`。需要工作区读取和命令执行权限。CLI 同时指定 `--allow-exec --jobs`。超时沿用 `--command-timeout-ms`，默认 120000 毫秒，最长 3600000 毫秒，每个进程从启动起独立计时。每次模型发出的启动、输入、停止和日志发送都要确认。普通 `run_process` 仍为前台执行，开启作业后可从输出中的 `log_job` 查看最近一次前台命令的长日志。
+`--allow-exec` 允许模型提出前台 `bash` 请求。脚本按 `pipefail` 执行，能访问起始目录之外。若标准输出或错误流被截断，模型可用 `log_job` 申请逐页回查，有效期至下一条前台命令或工具实例关闭。每页独立批准。工具分工、精确编辑与例子见[编码工具](coding-tools.md)。
+
+需要后台或交互进程时，工作台在第一条任务之前用 `/jobs enable`，也可以启动时传入 `--jobs`。需要工作区读取和命令执行权限。CLI 同时指定 `--allow-exec --jobs`。超时沿用 `--command-timeout-ms`，默认 120000 毫秒，最长 3600000 毫秒，每个进程从启动起独立计时。每次模型发出的启动、输入、停止和日志发送都要确认。`start_process` 接收 `argv`、`cwd` 和 `pty`，明确区分普通管道和 PTY。
 
 ```text
 /jobs start cat

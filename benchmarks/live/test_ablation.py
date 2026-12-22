@@ -3,6 +3,11 @@ import collections
 import contextlib
 import io
 import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -11,6 +16,29 @@ import runner
 
 
 class Ablation(unittest.TestCase):
+    def test_experiment_patches_apply_to_the_worker_control(self):
+        here = Path(__file__).resolve().parent
+        source = here.parents[1]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            variants = sorted(here.glob('*.patch'))
+            self.assertTrue(variants)
+            # Match build-pair.sh without invoking Docker or touching the checkout.
+            paths = {line[6:] for variant in variants for line in variant.read_text().splitlines()
+                     if line.startswith('--- a/')}
+            for path in paths:
+                self.assertFalse(Path(path).is_absolute() or '..' in Path(path).parts)
+                (root/path).parent.mkdir(exist_ok=True, parents=True)
+                shutil.copyfile(source/path, root/path)
+            tools = 'adapters/tools/local_tools.c'
+            original = (source/tools).read_bytes()
+            control = subprocess.check_output([sys.executable, '-B', here/'tool_hints.py', 'mu-worker'],
+                                              input=original)
+            for variant in variants:
+                with self.subTest(variant=variant.name):
+                    (root/tools).write_bytes(original if variant.stem == 'reminder' else control)
+                    subprocess.run(['git', 'apply', '--no-index', '--check', variant], cwd=root, check=True)
+
     def test_screen_on_paired_tasks_including_failed_trial_costs(self):
         def rows(counts, cost):
             # Charge only the failed attempts so dropping them would change the verdict.
@@ -210,7 +238,7 @@ class Ablation(unittest.TestCase):
         self.assertEqual(sum(map(runner.request_limit, slots)), 1800)
         packet = dict(messages=[dict(role='user', content='test')], tools=[
             dict(type='function', function=dict(name=name))
-            for name in ('read_file', 'write_file', 'edit_file', 'run_process')])
+            for name in ('read_file', 'write_file', 'apply_edits', 'bash', 'read_job')])
         response = json.dumps(dict(choices=[dict(message={}, finish_reason='stop')])).encode()
         for client, limit in (('mu', 20), ('mu-20', 20), ('mu-40', 40)):
             meter = runner.Meter(lambda _: (200, response), client)
@@ -259,7 +287,7 @@ class Ablation(unittest.TestCase):
             return 200, json.dumps(dict(choices=[dict(message={}, finish_reason='stop')])).encode()
         main = dict(messages=[dict(role='user', content='task')], tools=[
             dict(type='function', function=dict(name=n))
-            for n in ('read_file', 'write_file', 'edit_file', 'run_process')])
+            for n in ('read_file', 'write_file', 'apply_edits', 'bash', 'read_job')])
         helper = dict(messages=[dict(role='system', content='Summarize historical evidence for a continuing task. You have no tools.'),
                                 dict(role='user', content='private-evidence')])
         for client, n, request in [('mu-keep', 5, helper), ('mu-adaptive', 4, helper),

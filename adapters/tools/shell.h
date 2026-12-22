@@ -15,7 +15,7 @@ typedef struct {
 /** Execute an already authorized, nonempty UTF-8 script (at most
  * MU_LOCAL_ARGUMENT_CAP bytes) as /bin/sh -c in the workspace root.
  * Same process group, environment, null stdin, output and deadlines as
- * run_process. This can change files and access the network. No isolation.
+ * the foreground bash tool. This can change files and access the network. No isolation.
  * All arguments are non-NULL, disjoint and borrowed for this synchronous
  * call. The caller provides exclusive access to both output slots.
  * @return NULL for a complete process report, including nonzero exits,

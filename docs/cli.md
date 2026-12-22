@@ -28,7 +28,7 @@ cmake --build build-tools -j2
 ctest --test-dir build-tools --output-on-failure
 ```
 
-提供 `read_file / read_evidence / write_file / edit_file / run_process` 和可选的 `find_paths / search_text`，通过既有工具接口与同一个 Host 调度。`--plan` 只读规划，`--diff` 和 `--check` 生成本地报告。进程、项目规则、Skills、MCP、委派和接收改动的选项见[任务操作说明](task-usage.md)。文件语义用 C 实现，底层使用 Linux 或 macOS 文件接口，进程管理使用对应的平台接口，编译、测试、Git 与 shell 使用现成程序。
+[编码工具](coding-tools.md)按授权提供 `read_file / read_evidence / write_file / apply_edits / bash / read_job` 和可选的 `find_paths / search_text`，通过既有工具接口与同一个 Host 调度。`--plan` 只读规划，`--diff` 和 `--check` 生成本地报告。进程、项目规则、Skills、MCP、委派和接收改动的选项见[任务操作说明](task-usage.md)。文件语义用 C 实现，底层使用 Linux 或 macOS 文件接口，进程管理使用对应的平台接口，编译、测试、Git 与 shell 使用现成程序。
 
 `mu run --allow-read` 默认使用 [Decision Memory](memory-usage.md#使用-decision)，提供 `read_file` 和同一任务内的 `read_evidence`。保留最近两组原始交互，较早的细节可按已列出的引用回查。用 `--memory keep` 恢复完整历史并关闭回查工具。默认无持久化或辅助模型请求。
 
@@ -47,6 +47,8 @@ mu run --provider "$MU_PROVIDER" --model "$MU_MODEL" \
 用 `mu run --activity`（另需原任务参数）或在工作台完成后输入 `/activity`，按回合核对动作号、已替换路径、持久化和命令退出。CLI 显式开启后会在 stderr 显示变更路径，请妥善处理日志。审批提示和操作清单使用相同的请求号。命令可能间接改动其他文件，程序无法凭退出码判定是否执行了有关测试。见[操作清单](tools.md#操作清单)。
 
 完整参数、结果、容量、平台条件与使用入口见 [Linux 本地工具](tools.md)。离线修复测试以 Fake 和 Codex＋假传输分别装配同一个 Host：先观察真实 C 测试失败，再修改、复测，最后用工作区外固定 oracle 独立核验；不把它当作真实模型编码成功。
+
+`mu run --check ACTUAL REFERENCE` 默认只在本地终验。若参照可公开，可同时传入 `--allow-write --check-feedback`，让模型在获批的目标文件操作后看到当次比较结论。审批、终验和预算保持独立。见[公开检查反馈](task-usage.md#公开检查反馈)。
 
 ## 工作区根规则
 
@@ -154,7 +156,7 @@ ctest --test-dir build-codex --output-on-failure
 | 解析／构造内存 | 读取按有界输入计算 yyjson pool；每次 prepare 的 writer 固定 8 MiB，无隐式增长 |
 | 单决策 | 最多 8 个动作；文本、名称、参数合计 64 KiB；原生 ID 最多 127 字节 |
 | 工作区与文件路径 | 1023 字节；逐组件打开且不跟随符号链接 |
-| 单次文件范围 | 最多 4096 字节，额外探测至多 1 字节判断字符边界和 more。观察容量 32 KiB，覆盖 JSON 最坏转义 |
+| 单次文件范围 | 请求 1 至 24,576 字节，额外探测至多 1 字节。转义、目录规则或 UTF-8 边界会缩短页面。以 `next_offset` 续读，观察总量最多 32 KiB |
 | 公共历史 | 基础容量为 128 条记录和 512 KiB。单任务 Decision 根据 `--steps` 一次分配 1 至 16 倍基础容量，见[记忆容量](memory-usage.md#单任务容量)。原始任务与根规则各最多 16 KiB，JSON 封套占同一历史预算。预留失败时不派发 |
 | JSON 对象 | 被解释的协议对象最多 64 个唯一键，以限制重复键检查成本；未知普通元数据不作为执行授权 |
 

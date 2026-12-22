@@ -46,7 +46,7 @@ def main(root):
     workspace.mkdir()
     code = workspace / "code"
     code.write_text("before")
-    test = run(root, "RECONCILE-test", ["--allow-write", "--allow-exec"], [b"run_process", b"edit_file"], 1)
+    test = run(root, "RECONCILE-test", ["--allow-write", "--allow-exec"], [b"bash", b"apply_edits"], 1)
     assert code.read_text() == "before"
     assert b"unresolved_effect run=1 request=2 state=published_error" in test, test[-1200:]
     assert b"blocked_request=4" in test and b"mu memory review" in test and b"--reconciled" in test
@@ -68,9 +68,9 @@ def main(root):
     assert sum(row.get("unresolved", 0) for row in manage("inspect")) == 1 and code.read_text() == "before"
     manage("review", "1", "2", "--reconciled")
     assert not any(row.get("unresolved") for row in manage("inspect"))
-    denied = run(root, "RECONCILE-fix", ["--handoff", "3", "--allow-write"], [b"edit_file"], 1, refuse=True)
+    denied = run(root, "RECONCILE-fix", ["--handoff", "3", "--allow-write"], [b"apply_edits"], 1, refuse=True)
     assert b"status=denied" in denied and code.read_text() == "before"
-    fix = run(root, "RECONCILE-fix", ["--handoff", "4", "--allow-write"], [b"edit_file"], 0)
+    fix = run(root, "RECONCILE-fix", ["--handoff", "4", "--allow-write"], [b"apply_edits"], 0)
     assert b"Evidence checked" in fix and b"unresolved_effect" not in fix and code.read_text() == "after"
 
 

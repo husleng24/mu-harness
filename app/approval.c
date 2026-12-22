@@ -49,10 +49,10 @@ static mu_host_authorization_t review(const mu_approval_t *policy, const mu_requ
         heading = "\nProposed write_file (complete replacement requires overwrite=true):\n";
         break;
     case MU_LOCAL_EDIT:
-        heading = "\nProposed edit_file (exact old_text -> new_text):\n";
+        heading = "\nProposed apply_edits (all exact replacements on one original file):\n";
         break;
     case MU_LOCAL_PROCESS:
-        heading = "\nProposed run_process (NOT a sandbox; commands may access outside the workspace):\n";
+        heading = "\nProposed bash (/bin/bash with pipefail, NOT a sandbox, may access outside the workspace):\n";
         break;
     case MU_LOCAL_START: heading = "\nProposed start_process (background, no sandbox, PTY may echo):\n"; break;
     case MU_LOCAL_INPUT: heading = "\nProposed send_job_input (may execute commands; never include secrets):\n"; break;

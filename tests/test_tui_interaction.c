@@ -227,6 +227,18 @@ static void presentation(void)
     CHECK(wcsstr(out, L"  | begin\n") && wcsstr(out, L"  | end\n") && !wcsstr(out, L"display folded"));
     present(out, 8192, &r, MU_TUI_TOOLS_FULL);
     CHECK(wcsstr(out, L"\"omitted_bytes\":90") && wcsstr(out, L"\"tail\":\"end\""));
+    r.data.observation.output = bytes("{\"started\":true,\"exit_code\":3,\"signal\":0,\"launch_errno\":0,\"timed_out\":false,"
+        "\"cancelled\":false,\"output_incomplete\":false,\"stdout_truncated\":true,\"stderr_truncated\":true,"
+        "\"encoding\":\"escaped-bytes\",\"stdout\":\"opening\",\"stderr\":\"checking\","
+        "\"stdout_tail\":{\"omitted_bytes\":0,\"text\":\"finished\"},"
+        "\"stderr_tail\":{\"omitted_bytes\":72,\"text\":\"FAILED\"},\"log_job\":\"0123456789abcdef\",\"error\":\"process_exit\"}");
+    present(out, 8192, &r, MU_TUI_TOOLS_COMPACT);
+    CHECK(wcsstr(out, L"exit 3") && wcsstr(out, L"stdout truncated") && wcsstr(out, L"stderr truncated"));
+    CHECK(wcsstr(out, L"log \"0123456789abcdef\""));
+    CHECK(wcsstr(out, L"  | opening\n") && wcsstr(out, L"  | finished\n") && wcsstr(out, L"72 bytes omitted"));
+    CHECK(wcsstr(out, L"  | checking\n") && wcsstr(out, L"  | FAILED\n"));
+    present(out, 8192, &r, MU_TUI_TOOLS_FULL);
+    CHECK(wcsstr(out, L"\"omitted_bytes\":72") && wcsstr(out, L"\"text\":\"FAILED\""));
     {
         char log[2048];
         int length = snprintf(log, sizeof(log), "{\"started\":true,\"exit_code\":2,\"signal\":0,\"launch_errno\":0,"
@@ -312,8 +324,18 @@ static void presentation(void)
     present(out, 8192, &r, MU_TUI_TOOLS_COMPACT); CHECK(wcsstr(out, L"(empty)"));
     r.data.observation.output = (mu_bytes_t){(const unsigned char *)"x", MU_TASK_BYTES + 1u};
     used = 0; CHECK(!mu_tui_tool_present(out, 8192, &used, &r, MU_TUI_TOOLS_FULL, MU_TUI_COMMITTED) && used == 0);
-    r.kind = MU_RECORD_ACTION; r.data.action.id = 3; r.data.action.name = bytes("edit_file"); r.data.action.arguments = bytes(mutation);
-    present(out, 8192, &r, MU_TUI_TOOLS_RAW); CHECK(wcsstr(out, L"[proposed turn=7 model=2 action=3] edit_file"));
+    r.kind = MU_RECORD_ACTION; r.data.action.id = 3; r.data.action.name = bytes("apply_edits"); r.data.action.arguments = bytes(mutation);
+    present(out, 8192, &r, MU_TUI_TOOLS_RAW); CHECK(wcsstr(out, L"[proposed turn=7 model=2 action=3] apply_edits"));
+    r.data.action.name = bytes("apply_edits");
+    r.data.action.arguments = bytes("{\"path\":\"theme.css\",\"edits\":[{\"old_text\":\"old\",\"new_text\":\"new\"}]}");
+    present(out, 8192, &r, MU_TUI_TOOLS_COMPACT);
+    CHECK(wcsstr(out, L"Apply edits") && wcsstr(out, L"theme.css") && !wcsstr(out, L"old_text"));
+    present(out, 8192, &r, MU_TUI_TOOLS_RAW);
+    CHECK(wcsstr(out, L"old_text") && wcsstr(out, L"new_text"));
+    r.data.action.name = bytes("bash");
+    r.data.action.arguments = bytes("{\"command\":\"false | cat\",\"cwd\":\"src\"}");
+    present(out, 8192, &r, MU_TUI_TOOLS_COMPACT);
+    CHECK(wcsstr(out, L"Bash (pipefail)") && wcsstr(out, L"false | cat") && wcsstr(out, L"src"));
 }
 static void presentation_capacity(void)
 {

@@ -1,5 +1,7 @@
 # mu-harness 的生产级记忆：调研与设计建议
 
+2026-12-15 的[后续调研](agent-memory-survey.md)对照了 Pi、Codex、Hermes 和 Claude 的做法，补充了现有实现的[离线复测与历史费用复算](agent-memory-evidence.md)。本文保留立项时的基线与提案。
+
 - 状态：**研究时的提案记录，不是已实现能力或 production 验收结论。** 后续用户已批准按 [Memory 蓝图](memory.md) 和 [实施计划](memory-plan.md) 分阶段实施；以下研究仍以所列代码基线为准。
 - 代码基线：`fa24dbc`；调研日期：2026-12-11。
 - 边界：不改变 `mukernel + adapters + host` 的架构，不把编码 CLI 当成全部用途，不引入第二个 Agent 循环。
