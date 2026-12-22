@@ -201,7 +201,12 @@ def check_search_ranges(binary, baseline=False):
     if baseline:
         assert details == ['complete=no'] * 2 and text == [m['snippet'] for m in hits['matches']]
     else:
-        assert details == [f'complete=no matches={n} first_gap=file_limit' for n in (2, 0)]
+        # Only src/code was small enough to search. An incomplete miss must
+        # retain the gap instead of advising that the keyword is absent.
+        assert hits['files_searched'] == miss['files_searched'] == 1
+        assert 'hint' not in hits and 'hint' not in miss
+        assert details == ['complete=no matches=2 first_gap=file_limit',
+                           'complete=no matches=0 files_searched=1 first_gap=file_limit']
         assert text == [code]
         scoped = batch(1, *(('search_text', dict(directory='src', query=q, file_pattern='co*'))
                             for q in ('scale(', 'missing')))
@@ -209,6 +214,8 @@ def check_search_ranges(binary, baseline=False):
         assert stats['outcomes'] == ['ok', 'replaced', 'ok', 'ok']
         results = [json.loads(json.loads(m['content'])['output']) for m in narrow[2]['messages'][-2:]]
         assert all(r['complete'] and not r['skipped'] and not r['first_gap'] for r in results)
+        assert all(r['files_searched'] == 1 for r in results)
+        assert 'hint' not in results[0] and 'literal' in results[1]['hint']
         assert [r['matches'] for r in results] == [hits['matches'], miss['matches']]
         print(binary, 'scoped search', [len(r['matches']) for r in results], 'both complete')
     print(binary, 'search', len(ranges), 'reads', sum(len(t.encode()) for t in text), 'bytes',
