@@ -107,11 +107,16 @@ int mu_store_pending(mu_store_t *store, mu_store_pending_t *pending);
 typedef enum {
     MU_STORE_INSPECT,  /**< Run summaries and attempt states; no payloads. */
     MU_STORE_EXPORT,   /**< All journal records including unaccepted evidence, not knowledge notes. */
-    MU_STORE_HANDOFF,  /**< Original/current goals, latest group, summary and open effects. */
+    MU_STORE_HANDOFF,  /**< Goals, latest group, earlier effect reference, summary and open effects. */
     MU_STORE_ARTIFACT  /**< One captured observation, addressed by main record index. */
 } mu_store_view_t;
 
 /** @brief Stream text without transferring ownership. No Host may be running.
+ * HANDOFF may include one prior_effect_ok reference (run, request, record,
+ * name) to the last published successful main-stream non-reader attempt
+ * before the selected group. It carries no arguments or output. This is a
+ * historical tool status only, never authorization, proof of current state
+ * or confirmation that the user's task was completed.
  * @param[in,out] store Locked owner. HANDOFF requires a matching workspace.
  * @param[in] view Selects the data disclosed. No model calls or automatic recall.
  * @param[in] run Latest parent for HANDOFF, source for ARTIFACT, otherwise zero.
