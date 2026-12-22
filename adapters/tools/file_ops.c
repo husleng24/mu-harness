@@ -229,7 +229,9 @@ static int read_range(reader_t *r, const mu_request_t *request, const mu_cancel_
     failure = (read_failure_t){"read_cancelled", "Read cancelled."};
     if (stopped(cancel)) goto done;
     failure = (read_failure_t){"read_open",
-        "Check the relative path. Only regular, single-link files inside the workspace are readable."};
+        "Check the relative path. Only regular, single-link files inside the workspace are readable. "
+        "If available, use find_paths with directory '.' and pattern '*' for root entries "
+        "or '**/NAME' for a basename. Use the returned path directly."};
     fd = beneath(r->root, range.path, 0);
     if (fd == MU_FD_CLOSE_FAILED) cleanup = "directory_close";
     if (fd == MU_FILE_CLOSE_FAILED) cleanup = "file_close";

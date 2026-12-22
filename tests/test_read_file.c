@@ -104,6 +104,8 @@ int main(void)
                  "read_cancelled", "cancelled");
     read_failure(execute(&tool, state, "{\"path\":\"absent\",\"offset\":0,\"length\":3}", 0),
                  "read_open", "regular");
+    read_failure(execute(&tool, state, "{\"path\":\"unknown\",\"offset\":0,\"length\":3}", 0),
+                 "read_open", "find_paths");
     CHECK(snprintf(other, sizeof(other), "%s/link", root) > 0);
     CHECK(symlink(file, other) == 0);
     read_failure(execute(&tool, state, "{\"path\":\"link\",\"offset\":0,\"length\":3}", 0),

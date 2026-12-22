@@ -79,8 +79,11 @@ def read(path):
 
 
 def command(work, arm, case, phase):
-    cmd = container(work, True) + ["/" + arm, "run", "--model", "local", "--workspace", "/work",
+    binary = "candidate" if arm == "checkpoint" else arm
+    cmd = container(work, True) + ["/" + binary, "run", "--model", "local", "--workspace", "/work",
                                    "--allow-read", "--allow-search", "--steps", "96", "--activity"]
+    if arm == "checkpoint":
+        cmd += ["--memory", "checkpoint", "--memory-trigger-groups", "8", "--memory-keep-groups", "2"]
     if phase != "single":
         cmd += ["--store", "/store"]
     if phase == "inspect":
@@ -128,10 +131,11 @@ def generate(reader, body, step):
     return row, None if choice["finish_reason"] == "stop" else "generation_limit"
 
 
-def activity(result):
+def activity(result, calls):
     # Use the Host's committed observations, including a last action without a follow-up request.
     tools = {}
     rows = []
+    next_call = 0
     for line in result["diagnostic"].splitlines():
         if not line.startswith("activity turn="):
             continue
@@ -141,9 +145,17 @@ def activity(result):
         key = fields["model"], fields["action"]
         if " proposed " in line:
             require(key not in tools, "duplicate proposal")
-            tools[key] = fields["tool"]
+            require(next_call < len(calls), "proposal without a generated call")
+            call = calls[next_call]
+            require(fields["tool"] in (call["name"], "unknown"), "proposal out of order")
+            tools[key] = call
+            next_call += 1
         elif " observed " in line:
-            rows.append(dict(name=tools.pop(key), **fields))
+            call = tools.pop(key)
+            row = dict(name=call["name"], **fields)
+            if call["name"] in ("read_file", "edit_file", "write_file"):
+                row["path"] = call["arguments"].get("path")
+            rows.append(row)
     return rows
 
 
@@ -154,6 +166,9 @@ def trial(arm, index, reader=None, plan=None):
     with TemporaryDirectory() as root:
         work = put(root, case.files())
         for phase in phases:
+            if reader is not None:
+                reader[0].reset()
+
             def respond(body, turn):
                 if phase == "resume" and not turn:
                     handoff = json.loads(body["input"][1]["content"])["handoff"]
@@ -165,11 +180,13 @@ def trial(arm, index, reader=None, plan=None):
             result = interact(command(work, arm, case, phase), respond, False, encode=exchange)
             require(result["exit"] in (0, 1), "peer unavailable: " + result["diagnostic"][-500:])
             require(result["trace"], "no valid CLI request: " + result["diagnostic"][-500:])
-            observed.extend(activity(result))
+            batch = []
             for n, row in enumerate(result["trace"]):
                 if result["error"] and n + 1 == len(result["trace"]):
                     continue
-                calls.extend(tool_calls(split_reply(row["text"])[1]))
+                batch.extend(tool_calls(split_reply(row["text"])[1]))
+            observed.extend(activity(result, batch))
+            calls.extend(batch)
             runs.append(dict(phase=phase, **result))
             if phase == "inspect" and result["error"]:
                 break
@@ -182,8 +199,10 @@ def trial(arm, index, reader=None, plan=None):
               result["exit"] == 0 and bool(result["answer"]))
     denied = sum(r["status"] == "denied" for r in observed)
     correct = all(grades[k] for k in ("public", "hidden", "scope"))
+    read_paths = {r["path"] for r in observed if r["name"] == "read_file" and r["status"] == "ok"}
+    located = all(path in read_paths for path, _, _ in case.fixes)
     return dict(case=index, arm=arm, runs=runs, **grades, writes=len(writes), checks=len(checks),
-                denials=denied, verified=verified, normal=normal, correct=correct,
+                denials=denied, located=located, verified=verified, normal=normal, correct=correct,
                 passed=bool(correct and normal and verified and not denied),
                 calls=[c["name"] for c in calls], observed=observed)
 
@@ -202,7 +221,7 @@ def controls():
                 grade = grade_files(put(root, case.files(fixed)), case)
                 require(grade["public"] == fixed and grade["hidden"] == fixed and grade["scope"] == fixed,
                         f"case {i}, reference={fixed}, grade={grade}")
-    for arm in ("control", "candidate"):
+    for arm in ("control", "candidate", "checkpoint"):
         for i in (1, 4):
             case = CASES[i - 1]
             path, old, new = case.fixes[0]
@@ -212,7 +231,7 @@ def controls():
             plan = (dict(single=correct) if i == 1 else
                     dict(inspect=[read("check.py"), read(path)], resume=correct))
             row = trial(arm, i, plan=plan)
-            require(row["passed"], f"positive control: {row}")
+            require(row["passed"] and row["located"], f"positive control: {row}")
         for actions in ([check, edit], [edit], [check], [edit, check, propose("run_process", dict(argv=["pwd"], cwd="."))]):
             row = trial(arm, 4, plan=dict(inspect=[read("check.py"), read(path)],
                                           resume=[read(path), *actions, "Fixed"]))
@@ -231,10 +250,12 @@ def main():
     reader = load_reader(Path(os.environ["RUNNER_TEMP"]) / "reader.gguf", 16384)
     require(reader[1] == f"Qwen3-{size}-Q4_K_M", "wrong weights")
     for index in map(int, indices):
-        order = ["control"] if stage == "scout" else ["control", "candidate"][::1 if index % 2 else -1]
+        order = {"scout": ["control"], "develop": ["candidate", "checkpoint"],
+                 "pair": ["control", "candidate"]}[stage][::1 if index % 2 else -1]
         for arm in order:
             row = trial(arm, index, reader)
-            row.update(model=reader[1], git=Path(f"results/{arm}.sha").read_text().strip())
+            binary = "candidate" if arm == "checkpoint" else arm
+            row.update(model=reader[1], git=Path(f"results/{binary}.sha").read_text().strip())
             Path(f"results/{size}-{index}-{arm}.json").write_text(compact(row) + "\n")
             print(size, index, arm, {k: row[k] for k in ("correct", "verified", "passed", "calls")}, flush=True)
 

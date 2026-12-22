@@ -41,7 +41,7 @@ def render(template, body):
             if messages[-1]["role"] != "assistant":
                 messages.append(dict(role="assistant", content="", tool_calls=[]))
             call = dict(name=item["name"], arguments=json.loads(item["arguments"]))
-            messages[-1]["tool_calls"].append(dict(type="function", function=call))
+            messages[-1].setdefault("tool_calls", []).append(dict(type="function", function=call))
         else:
             role = item["role"]
             messages.append(dict(role="system" if role == "developer" else role, content=item["content"]))
