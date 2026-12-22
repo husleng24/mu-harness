@@ -323,7 +323,7 @@ def main():
     size, stage, *indices = sys.argv[1:]
     reader = hosted_reader(size)
     for index in map(int, indices):
-        require(stage == "shape" and index in (1, 2, 3, 4), "development only")
+        require(stage == "shape" and index in (5, 6, 7, 8), "held-out tasks only")
         order = ["checkpoint", "object"][::1 if index % 2 else -1]
         traces = []
         for arm in order:
