@@ -1,0 +1,1 @@
+Fragmented status repaint: all original PTY assertions passed

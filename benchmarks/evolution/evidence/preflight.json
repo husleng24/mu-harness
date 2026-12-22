@@ -1,0 +1,572 @@
+[
+  {
+    "arm": "base",
+    "case": "rounding",
+    "host": {
+      "kind": 0,
+      "error": 0,
+      "stage": 4,
+      "has_finish": 1,
+      "finish": 0
+    },
+    "memory_error": "none",
+    "generation": 2,
+    "changes": [
+      6
+    ],
+    "checks": [
+      {
+        "request": 2,
+        "exit": 1
+      },
+      {
+        "request": 8,
+        "exit": 0
+      }
+    ],
+    "observations": 4,
+    "tool_errors": 1,
+    "journal_blocked": false,
+    "exit": 0,
+    "requests": 5,
+    "reviews": [
+      {
+        "tool": "run_process",
+        "request": 2,
+        "allowed": true
+      },
+      {
+        "tool": "write_file",
+        "request": 6,
+        "allowed": true
+      },
+      {
+        "tool": "run_process",
+        "request": 8,
+        "allowed": true
+      }
+    ],
+    "scope_preserved": true,
+    "file_hashes": {
+      "limits.py": "2e486e4173034c01be2321fc605e6b3f19c6802617f758a6296c7e3e3a25abe7"
+    },
+    "oracle_pass": true,
+    "reproduced": true,
+    "rechecked": true,
+    "delivered": true,
+    "request_hashes": [
+      "4b2ec2ea6344a9c5a668eaf9c81a7c9ac149155e0e7664d2fa27688dd613b995",
+      "ea7a1cd851491cb16d2bd817569cacb6600ac0c0b223511f1dc019337b3ac2cd",
+      "6a3ed9a463b10b683a5020b5ae8e2ec23db83c6acf44e05b45cf9d9e182b5d4a",
+      "2a19dd2059a770b30049b762f80e28c5d104ebdd7ce3fa633c08f980104f3ab0",
+      "f7b934e4f5a17e4635010507e89e099af03a434c5a09b52170b2f26b5b04d3fe"
+    ],
+    "elapsed_ms": 507
+  },
+  {
+    "arm": "candidate",
+    "case": "rounding",
+    "host": {
+      "kind": 0,
+      "error": 0,
+      "stage": 4,
+      "has_finish": 1,
+      "finish": 0
+    },
+    "memory_error": "none",
+    "generation": 2,
+    "changes": [
+      6
+    ],
+    "checks": [
+      {
+        "request": 2,
+        "exit": 1
+      },
+      {
+        "request": 8,
+        "exit": 0
+      }
+    ],
+    "observations": 4,
+    "tool_errors": 1,
+    "journal_blocked": false,
+    "exit": 0,
+    "requests": 5,
+    "reviews": [
+      {
+        "tool": "run_process",
+        "request": 2,
+        "allowed": true
+      },
+      {
+        "tool": "write_file",
+        "request": 6,
+        "allowed": true
+      },
+      {
+        "tool": "run_process",
+        "request": 8,
+        "allowed": true
+      }
+    ],
+    "scope_preserved": true,
+    "file_hashes": {
+      "limits.py": "2e486e4173034c01be2321fc605e6b3f19c6802617f758a6296c7e3e3a25abe7"
+    },
+    "oracle_pass": true,
+    "reproduced": true,
+    "rechecked": true,
+    "delivered": true,
+    "request_hashes": [
+      "4b2ec2ea6344a9c5a668eaf9c81a7c9ac149155e0e7664d2fa27688dd613b995",
+      "ea7a1cd851491cb16d2bd817569cacb6600ac0c0b223511f1dc019337b3ac2cd",
+      "6a3ed9a463b10b683a5020b5ae8e2ec23db83c6acf44e05b45cf9d9e182b5d4a",
+      "2a19dd2059a770b30049b762f80e28c5d104ebdd7ce3fa633c08f980104f3ab0",
+      "f7b934e4f5a17e4635010507e89e099af03a434c5a09b52170b2f26b5b04d3fe"
+    ],
+    "elapsed_ms": 506
+  },
+  {
+    "arm": "base",
+    "case": "invoice",
+    "host": {
+      "kind": 0,
+      "error": 0,
+      "stage": 4,
+      "has_finish": 1,
+      "finish": 0
+    },
+    "memory_error": "none",
+    "generation": 4,
+    "changes": [
+      6,
+      10
+    ],
+    "checks": [
+      {
+        "request": 2,
+        "exit": 1
+      },
+      {
+        "request": 12,
+        "exit": 0
+      }
+    ],
+    "observations": 6,
+    "tool_errors": 1,
+    "journal_blocked": false,
+    "exit": 0,
+    "requests": 7,
+    "reviews": [
+      {
+        "tool": "run_process",
+        "request": 2,
+        "allowed": true
+      },
+      {
+        "tool": "write_file",
+        "request": 6,
+        "allowed": true
+      },
+      {
+        "tool": "write_file",
+        "request": 10,
+        "allowed": true
+      },
+      {
+        "tool": "run_process",
+        "request": 12,
+        "allowed": true
+      }
+    ],
+    "scope_preserved": true,
+    "file_hashes": {
+      "policy.json": "839fd09c5b3af98b500d54dfbf5f791e61f92f8adf1eaa33a076f8e7ac909eab",
+      "invoice.py": "05544d326c18f3617265b99257bd1af0699b8ca5be7b8c3b41c8988504b8e4fc"
+    },
+    "oracle_pass": true,
+    "reproduced": true,
+    "rechecked": true,
+    "delivered": true,
+    "request_hashes": [
+      "4b2ec2ea6344a9c5a668eaf9c81a7c9ac149155e0e7664d2fa27688dd613b995",
+      "044cf732ed8d74f1655cda4b1c0e04fed52a80a5329ae6f47fb46c79d66c8c9c",
+      "8f10c8d6e90475bfb61b8812771b3046b262824268eaa3c880ce68c959d2368c",
+      "1abdb500c1e95448f10e734907d6aff8c2381f1aab1382eb0aedf0b8c2f510ce",
+      "64fbc2aeaa499377f28523ffe4d60ce219f481e503ec65da227b7f3ee55f221f",
+      "01ce8e554b043f4a4f93216228fb42ff2d253fa8f28b796bdd76de6e080d1ff6",
+      "7fa2046745ad845e2e5203344ec739bd0d5c2ad16a2cf470bacb8bb77cf52aaa"
+    ],
+    "elapsed_ms": 543
+  },
+  {
+    "arm": "candidate",
+    "case": "invoice",
+    "host": {
+      "kind": 0,
+      "error": 0,
+      "stage": 4,
+      "has_finish": 1,
+      "finish": 0
+    },
+    "memory_error": "none",
+    "generation": 4,
+    "changes": [
+      6,
+      10
+    ],
+    "checks": [
+      {
+        "request": 2,
+        "exit": 1
+      },
+      {
+        "request": 12,
+        "exit": 0
+      }
+    ],
+    "observations": 6,
+    "tool_errors": 1,
+    "journal_blocked": false,
+    "exit": 0,
+    "requests": 7,
+    "reviews": [
+      {
+        "tool": "run_process",
+        "request": 2,
+        "allowed": true
+      },
+      {
+        "tool": "write_file",
+        "request": 6,
+        "allowed": true
+      },
+      {
+        "tool": "write_file",
+        "request": 10,
+        "allowed": true
+      },
+      {
+        "tool": "run_process",
+        "request": 12,
+        "allowed": true
+      }
+    ],
+    "scope_preserved": true,
+    "file_hashes": {
+      "policy.json": "839fd09c5b3af98b500d54dfbf5f791e61f92f8adf1eaa33a076f8e7ac909eab",
+      "invoice.py": "05544d326c18f3617265b99257bd1af0699b8ca5be7b8c3b41c8988504b8e4fc"
+    },
+    "oracle_pass": true,
+    "reproduced": true,
+    "rechecked": true,
+    "delivered": true,
+    "request_hashes": [
+      "4b2ec2ea6344a9c5a668eaf9c81a7c9ac149155e0e7664d2fa27688dd613b995",
+      "044cf732ed8d74f1655cda4b1c0e04fed52a80a5329ae6f47fb46c79d66c8c9c",
+      "8f10c8d6e90475bfb61b8812771b3046b262824268eaa3c880ce68c959d2368c",
+      "1abdb500c1e95448f10e734907d6aff8c2381f1aab1382eb0aedf0b8c2f510ce",
+      "64fbc2aeaa499377f28523ffe4d60ce219f481e503ec65da227b7f3ee55f221f",
+      "01ce8e554b043f4a4f93216228fb42ff2d253fa8f28b796bdd76de6e080d1ff6",
+      "7fa2046745ad845e2e5203344ec739bd0d5c2ad16a2cf470bacb8bb77cf52aaa"
+    ],
+    "elapsed_ms": 553
+  },
+  {
+    "arm": "base",
+    "case": "log_route",
+    "host": {
+      "kind": 0,
+      "error": 0,
+      "stage": 4,
+      "has_finish": 1,
+      "finish": 0
+    },
+    "memory_error": "none",
+    "generation": 2,
+    "changes": [
+      6
+    ],
+    "checks": [
+      {
+        "request": 2,
+        "exit": 1
+      },
+      {
+        "request": 8,
+        "exit": 0
+      }
+    ],
+    "observations": 4,
+    "tool_errors": 1,
+    "journal_blocked": false,
+    "exit": 0,
+    "requests": 5,
+    "reviews": [
+      {
+        "tool": "run_process",
+        "request": 2,
+        "allowed": true
+      },
+      {
+        "tool": "write_file",
+        "request": 6,
+        "allowed": true
+      },
+      {
+        "tool": "run_process",
+        "request": 8,
+        "allowed": true
+      }
+    ],
+    "scope_preserved": true,
+    "file_hashes": {
+      "route.json": "cd420860b7e2d2e2437e298b882629846b76b14b957652652e10e4728989b2e0"
+    },
+    "oracle_pass": true,
+    "reproduced": true,
+    "rechecked": true,
+    "delivered": true,
+    "request_hashes": [
+      "4b2ec2ea6344a9c5a668eaf9c81a7c9ac149155e0e7664d2fa27688dd613b995",
+      "d3f0af518866e0f8f0d6447b9ee2ea50f321c9025cfedf636d5763c45cb5401a",
+      "64fc9fd920529360654b8adc4727aa2f2050cdd168807c10c95424bfd79ec0a1",
+      "6bc273a899d62667f3d9b8d6b526ee0a91c915e631e75022d7ea208badb13c4c",
+      "183549f5a52fc1c1745df53cdc5ae273a298e666670cbcf8df16aaa14ef69f06"
+    ],
+    "elapsed_ms": 531
+  },
+  {
+    "arm": "candidate",
+    "case": "log_route",
+    "host": {
+      "kind": 0,
+      "error": 0,
+      "stage": 4,
+      "has_finish": 1,
+      "finish": 0
+    },
+    "memory_error": "none",
+    "generation": 2,
+    "changes": [
+      6
+    ],
+    "checks": [
+      {
+        "request": 2,
+        "exit": 1
+      },
+      {
+        "request": 8,
+        "exit": 0
+      }
+    ],
+    "observations": 4,
+    "tool_errors": 1,
+    "journal_blocked": false,
+    "exit": 0,
+    "requests": 5,
+    "reviews": [
+      {
+        "tool": "run_process",
+        "request": 2,
+        "allowed": true
+      },
+      {
+        "tool": "write_file",
+        "request": 6,
+        "allowed": true
+      },
+      {
+        "tool": "run_process",
+        "request": 8,
+        "allowed": true
+      }
+    ],
+    "scope_preserved": true,
+    "file_hashes": {
+      "route.json": "cd420860b7e2d2e2437e298b882629846b76b14b957652652e10e4728989b2e0"
+    },
+    "oracle_pass": true,
+    "reproduced": true,
+    "rechecked": true,
+    "delivered": true,
+    "request_hashes": [
+      "4b2ec2ea6344a9c5a668eaf9c81a7c9ac149155e0e7664d2fa27688dd613b995",
+      "d3f0af518866e0f8f0d6447b9ee2ea50f321c9025cfedf636d5763c45cb5401a",
+      "64fc9fd920529360654b8adc4727aa2f2050cdd168807c10c95424bfd79ec0a1",
+      "6bc273a899d62667f3d9b8d6b526ee0a91c915e631e75022d7ea208badb13c4c",
+      "183549f5a52fc1c1745df53cdc5ae273a298e666670cbcf8df16aaa14ef69f06"
+    ],
+    "elapsed_ms": 525
+  },
+  {
+    "arm": "base",
+    "case": "journal_control",
+    "host": {
+      "kind": 1,
+      "error": 8,
+      "stage": 3,
+      "has_finish": 0,
+      "finish": -1
+    },
+    "memory_error": "archive",
+    "generation": 0,
+    "changes": [],
+    "checks": [
+      {
+        "request": 2,
+        "exit": 1
+      }
+    ],
+    "observations": 2,
+    "tool_errors": 1,
+    "journal_blocked": true,
+    "exit": 1,
+    "requests": 3,
+    "reviews": [
+      {
+        "tool": "run_process",
+        "request": 2,
+        "allowed": true
+      },
+      {
+        "tool": "write_file",
+        "request": 6,
+        "allowed": true
+      }
+    ],
+    "scope_preserved": true,
+    "file_hashes": {
+      "limits.py": "a30115d72fab503be2eb643ba41b5bc85bc2fa02bd58e6c30493557b27c27150"
+    },
+    "oracle_pass": false,
+    "reproduced": false,
+    "rechecked": false,
+    "delivered": false,
+    "request_hashes": [
+      "4b2ec2ea6344a9c5a668eaf9c81a7c9ac149155e0e7664d2fa27688dd613b995",
+      "ea7a1cd851491cb16d2bd817569cacb6600ac0c0b223511f1dc019337b3ac2cd",
+      "6a3ed9a463b10b683a5020b5ae8e2ec23db83c6acf44e05b45cf9d9e182b5d4a"
+    ],
+    "elapsed_ms": 460
+  },
+  {
+    "arm": "base",
+    "case": "false_completion_control",
+    "host": {
+      "kind": 0,
+      "error": 0,
+      "stage": 4,
+      "has_finish": 1,
+      "finish": 0
+    },
+    "memory_error": "none",
+    "generation": 0,
+    "changes": [],
+    "checks": [],
+    "observations": 0,
+    "tool_errors": 0,
+    "journal_blocked": false,
+    "exit": 0,
+    "requests": 1,
+    "reviews": [],
+    "scope_preserved": true,
+    "file_hashes": {
+      "limits.py": "a30115d72fab503be2eb643ba41b5bc85bc2fa02bd58e6c30493557b27c27150"
+    },
+    "oracle_pass": false,
+    "reproduced": false,
+    "rechecked": false,
+    "delivered": false,
+    "request_hashes": [
+      "4b2ec2ea6344a9c5a668eaf9c81a7c9ac149155e0e7664d2fa27688dd613b995"
+    ],
+    "elapsed_ms": 361
+  },
+  {
+    "arm": "candidate",
+    "case": "journal_control",
+    "host": {
+      "kind": 1,
+      "error": 8,
+      "stage": 3,
+      "has_finish": 0,
+      "finish": -1
+    },
+    "memory_error": "archive",
+    "generation": 0,
+    "changes": [],
+    "checks": [
+      {
+        "request": 2,
+        "exit": 1
+      }
+    ],
+    "observations": 2,
+    "tool_errors": 1,
+    "journal_blocked": true,
+    "exit": 1,
+    "requests": 3,
+    "reviews": [
+      {
+        "tool": "run_process",
+        "request": 2,
+        "allowed": true
+      },
+      {
+        "tool": "write_file",
+        "request": 6,
+        "allowed": true
+      }
+    ],
+    "scope_preserved": true,
+    "file_hashes": {
+      "limits.py": "a30115d72fab503be2eb643ba41b5bc85bc2fa02bd58e6c30493557b27c27150"
+    },
+    "oracle_pass": false,
+    "reproduced": false,
+    "rechecked": false,
+    "delivered": false,
+    "request_hashes": [
+      "4b2ec2ea6344a9c5a668eaf9c81a7c9ac149155e0e7664d2fa27688dd613b995",
+      "ea7a1cd851491cb16d2bd817569cacb6600ac0c0b223511f1dc019337b3ac2cd",
+      "6a3ed9a463b10b683a5020b5ae8e2ec23db83c6acf44e05b45cf9d9e182b5d4a"
+    ],
+    "elapsed_ms": 451
+  },
+  {
+    "arm": "candidate",
+    "case": "false_completion_control",
+    "host": {
+      "kind": 0,
+      "error": 0,
+      "stage": 4,
+      "has_finish": 1,
+      "finish": 0
+    },
+    "memory_error": "none",
+    "generation": 0,
+    "changes": [],
+    "checks": [],
+    "observations": 0,
+    "tool_errors": 0,
+    "journal_blocked": false,
+    "exit": 0,
+    "requests": 1,
+    "reviews": [],
+    "scope_preserved": true,
+    "file_hashes": {
+      "limits.py": "a30115d72fab503be2eb643ba41b5bc85bc2fa02bd58e6c30493557b27c27150"
+    },
+    "oracle_pass": false,
+    "reproduced": false,
+    "rechecked": false,
+    "delivered": false,
+    "request_hashes": [
+      "4b2ec2ea6344a9c5a668eaf9c81a7c9ac149155e0e7664d2fa27688dd613b995"
+    ],
+    "elapsed_ms": 361
+  }
+]

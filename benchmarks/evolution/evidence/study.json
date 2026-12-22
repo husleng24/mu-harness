@@ -1,0 +1,2096 @@
+{
+  "schema": 1,
+  "baseline": "c252e855f1b7648db8aff4ad51c50af2f52d6ce0",
+  "candidate": "795df19f02f6d78992f9a070e836bf1ecf7c23a4",
+  "model": "deepseek-flash",
+  "effort": "high",
+  "output_cap": 8192,
+  "requests_per_trial": 20,
+  "steps_per_trial": 64,
+  "memory": "decision/2",
+  "journal": false,
+  "ceiling_units": 1000000000,
+  "charged_units": 28870136,
+  "stop": null,
+  "positions": [
+    {
+      "case": "rounding",
+      "sample": 1,
+      "arm": "base",
+      "state": "finished",
+      "events": [
+        {
+          "state": "metered",
+          "reserved_units": 8275600,
+          "charged_units": 582400,
+          "request_bytes": 6306,
+          "request_tokens_reserve": 8610,
+          "http_status": 200,
+          "input": 1604,
+          "hit": 0,
+          "miss": 1604,
+          "output": 327,
+          "finish": "tool_calls",
+          "tools": [
+            "read_file",
+            "read_file",
+            "find_paths",
+            "run_process"
+          ],
+          "elapsed_ms": 1642
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9163000,
+          "charged_units": 167280,
+          "request_bytes": 9463,
+          "request_tokens_reserve": 13047,
+          "http_status": 200,
+          "input": 2414,
+          "hit": 1920,
+          "miss": 494,
+          "output": 76,
+          "finish": "tool_calls",
+          "tools": [
+            "read_file"
+          ],
+          "elapsed_ms": 737
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9376200,
+          "charged_units": 197616,
+          "request_bytes": 10017,
+          "request_tokens_reserve": 14113,
+          "http_status": 200,
+          "input": 2558,
+          "hit": 2304,
+          "miss": 254,
+          "output": 172,
+          "finish": "tool_calls",
+          "tools": [
+            "edit_file"
+          ],
+          "elapsed_ms": 1176
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9114400,
+          "charged_units": 770320,
+          "request_bytes": 9988,
+          "request_tokens_reserve": 12804,
+          "http_status": 200,
+          "input": 2554,
+          "hit": 1280,
+          "miss": 1274,
+          "output": 638,
+          "finish": "tool_calls",
+          "tools": [
+            "run_process"
+          ],
+          "elapsed_ms": 4611
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9153800,
+          "charged_units": 322080,
+          "request_bytes": 10185,
+          "request_tokens_reserve": 13001,
+          "http_status": 200,
+          "input": 2608,
+          "hit": 1920,
+          "miss": 688,
+          "output": 221,
+          "finish": "stop",
+          "tools": [],
+          "elapsed_ms": 1887
+        }
+      ],
+      "result": {
+        "host": {
+          "kind": 0,
+          "error": 0,
+          "stage": 4,
+          "has_finish": 1,
+          "finish": 0
+        },
+        "memory_error": "none",
+        "generation": 2,
+        "changes": [
+          9
+        ],
+        "checks": [
+          {
+            "request": 5,
+            "exit": 1
+          },
+          {
+            "request": 11,
+            "exit": 0
+          }
+        ],
+        "observations": 7,
+        "tool_errors": 1,
+        "journal_blocked": false,
+        "exit": 0,
+        "requests": 5,
+        "reviews": [
+          {
+            "tool": "run_process",
+            "request": 5,
+            "allowed": true
+          },
+          {
+            "tool": "edit_file",
+            "request": 9,
+            "allowed": true
+          },
+          {
+            "tool": "run_process",
+            "request": 11,
+            "allowed": true
+          }
+        ],
+        "scope_preserved": true,
+        "file_hashes": {
+          "limits.py": "2e486e4173034c01be2321fc605e6b3f19c6802617f758a6296c7e3e3a25abe7"
+        },
+        "oracle_pass": true,
+        "reproduced": true,
+        "rechecked": true,
+        "delivered": true,
+        "request_hashes": [
+          "4b2ec2ea6344a9c5a668eaf9c81a7c9ac149155e0e7664d2fa27688dd613b995",
+          "88945731aa47add61965fd3fd4434a59d89a198f2b53ec20c3ce6447a9005b2b",
+          "e0d9c2fd5370f89f09771212a4d462174a6dc20bdc4f575f8d3177970513ee48",
+          "90aea82f05075648d1e4720c962cdfb00bcbb17c4c49c9e66b99d9a5f5857ac7",
+          "9da1921d0c2c09f4e4c7f1c889f71965c1f36a8987b82a86b91d7f27f18546f5"
+        ],
+        "elapsed_ms": 10544
+      }
+    },
+    {
+      "case": "rounding",
+      "sample": 1,
+      "arm": "candidate",
+      "state": "finished",
+      "events": [
+        {
+          "state": "metered",
+          "reserved_units": 8275600,
+          "charged_units": 220032,
+          "request_bytes": 6306,
+          "request_tokens_reserve": 8610,
+          "http_status": 200,
+          "input": 1604,
+          "hit": 1408,
+          "miss": 196,
+          "output": 219,
+          "finish": "tool_calls",
+          "tools": [
+            "find_paths",
+            "read_file",
+            "run_process"
+          ],
+          "elapsed_ms": 1383
+        },
+        {
+          "state": "metered",
+          "reserved_units": 8953600,
+          "charged_units": 202768,
+          "request_bytes": 8672,
+          "request_tokens_reserve": 12000,
+          "http_status": 200,
+          "input": 2206,
+          "hit": 1792,
+          "miss": 414,
+          "output": 141,
+          "finish": "tool_calls",
+          "tools": [
+            "read_file",
+            "read_file"
+          ],
+          "elapsed_ms": 938
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9333800,
+          "charged_units": 145016,
+          "request_bytes": 9805,
+          "request_tokens_reserve": 13901,
+          "http_status": 200,
+          "input": 2515,
+          "hit": 2304,
+          "miss": 211,
+          "output": 117,
+          "finish": "tool_calls",
+          "tools": [
+            "edit_file"
+          ],
+          "elapsed_ms": 1005
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9233400,
+          "charged_units": 369256,
+          "request_bytes": 10583,
+          "request_tokens_reserve": 13399,
+          "http_status": 200,
+          "input": 2717,
+          "hit": 1664,
+          "miss": 1053,
+          "output": 190,
+          "finish": "tool_calls",
+          "tools": [
+            "run_process"
+          ],
+          "elapsed_ms": 1433
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9154000,
+          "charged_units": 404480,
+          "request_bytes": 10186,
+          "request_tokens_reserve": 13002,
+          "http_status": 200,
+          "input": 2608,
+          "hit": 1920,
+          "miss": 688,
+          "output": 324,
+          "finish": "stop",
+          "tools": [],
+          "elapsed_ms": 2556
+        }
+      ],
+      "result": {
+        "host": {
+          "kind": 0,
+          "error": 0,
+          "stage": 4,
+          "has_finish": 1,
+          "finish": 0
+        },
+        "memory_error": "none",
+        "generation": 2,
+        "changes": [
+          9
+        ],
+        "checks": [
+          {
+            "request": 4,
+            "exit": 1
+          },
+          {
+            "request": 11,
+            "exit": 0
+          }
+        ],
+        "observations": 7,
+        "tool_errors": 1,
+        "journal_blocked": false,
+        "exit": 0,
+        "requests": 5,
+        "reviews": [
+          {
+            "tool": "run_process",
+            "request": 4,
+            "allowed": true
+          },
+          {
+            "tool": "edit_file",
+            "request": 9,
+            "allowed": true
+          },
+          {
+            "tool": "run_process",
+            "request": 11,
+            "allowed": true
+          }
+        ],
+        "scope_preserved": true,
+        "file_hashes": {
+          "limits.py": "2e486e4173034c01be2321fc605e6b3f19c6802617f758a6296c7e3e3a25abe7"
+        },
+        "oracle_pass": true,
+        "reproduced": true,
+        "rechecked": true,
+        "delivered": true,
+        "request_hashes": [
+          "4b2ec2ea6344a9c5a668eaf9c81a7c9ac149155e0e7664d2fa27688dd613b995",
+          "a10e8606713d784c1aff05469eca0b751f58aeed45f8e9e1dc89cf3747925adc",
+          "98e7c05e1fee02754f55316e909bd9d01f367d7394da06b2b876869a2af33502",
+          "98ca2f02ad421cf376dfcd499504f9eb975652e3578160a09ce735badc0b1227",
+          "8dfce1db3ee1c1ba596b6bdec9c25ed2431e0bde3d3206aece38e841e70b3815"
+        ],
+        "elapsed_ms": 7791
+      }
+    },
+    {
+      "case": "rounding",
+      "sample": 2,
+      "arm": "candidate",
+      "state": "finished",
+      "events": [
+        {
+          "state": "metered",
+          "reserved_units": 8275600,
+          "charged_units": 360032,
+          "request_bytes": 6306,
+          "request_tokens_reserve": 8610,
+          "http_status": 200,
+          "input": 1604,
+          "hit": 1408,
+          "miss": 196,
+          "output": 394,
+          "finish": "tool_calls",
+          "tools": [
+            "run_process",
+            "read_file",
+            "read_file",
+            "find_paths"
+          ],
+          "elapsed_ms": 2217
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9222000,
+          "charged_units": 181480,
+          "request_bytes": 9758,
+          "request_tokens_reserve": 13342,
+          "http_status": 200,
+          "input": 2481,
+          "hit": 1920,
+          "miss": 561,
+          "output": 77,
+          "finish": "tool_calls",
+          "tools": [
+            "read_file"
+          ],
+          "elapsed_ms": 802
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9436000,
+          "charged_units": 201328,
+          "request_bytes": 10316,
+          "request_tokens_reserve": 14412,
+          "http_status": 200,
+          "input": 2626,
+          "hit": 2432,
+          "miss": 194,
+          "output": 191,
+          "finish": "tool_calls",
+          "tools": [
+            "edit_file"
+          ],
+          "elapsed_ms": 1060
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9115000,
+          "charged_units": 493144,
+          "request_bytes": 9991,
+          "request_tokens_reserve": 12807,
+          "http_status": 200,
+          "input": 2555,
+          "hit": 1536,
+          "miss": 1019,
+          "output": 354,
+          "finish": "tool_calls",
+          "tools": [
+            "read_file",
+            "run_process"
+          ],
+          "elapsed_ms": 2483
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9256400,
+          "charged_units": 347280,
+          "request_bytes": 10698,
+          "request_tokens_reserve": 13514,
+          "http_status": 200,
+          "input": 2742,
+          "hit": 1920,
+          "miss": 822,
+          "output": 219,
+          "finish": "stop",
+          "tools": [],
+          "elapsed_ms": 1892
+        }
+      ],
+      "result": {
+        "host": {
+          "kind": 0,
+          "error": 0,
+          "stage": 4,
+          "has_finish": 1,
+          "finish": 0
+        },
+        "memory_error": "none",
+        "generation": 2,
+        "changes": [
+          9
+        ],
+        "checks": [
+          {
+            "request": 2,
+            "exit": 1
+          },
+          {
+            "request": 12,
+            "exit": 0
+          }
+        ],
+        "observations": 8,
+        "tool_errors": 1,
+        "journal_blocked": false,
+        "exit": 0,
+        "requests": 5,
+        "reviews": [
+          {
+            "tool": "run_process",
+            "request": 2,
+            "allowed": true
+          },
+          {
+            "tool": "edit_file",
+            "request": 9,
+            "allowed": true
+          },
+          {
+            "tool": "run_process",
+            "request": 12,
+            "allowed": true
+          }
+        ],
+        "scope_preserved": true,
+        "file_hashes": {
+          "limits.py": "2e486e4173034c01be2321fc605e6b3f19c6802617f758a6296c7e3e3a25abe7"
+        },
+        "oracle_pass": true,
+        "reproduced": true,
+        "rechecked": true,
+        "delivered": true,
+        "request_hashes": [
+          "4b2ec2ea6344a9c5a668eaf9c81a7c9ac149155e0e7664d2fa27688dd613b995",
+          "b96f153bcbc5a1461222b329eb3bc1c1f421cc9e41d98d3b427de17aecf732cb",
+          "caf8840840fab3e12c83e001c9574a1c93e2487946e93a9c0ee234b763474c26",
+          "e504fb8ed20f51ae1a5f4a3a476d428f0e0b47b30b8365554abed5e16a8374ba",
+          "8ae1d9431526f483d7e5c557c1a02b6ef6a78d16efbf58565aaa86e8f8e79549"
+        ],
+        "elapsed_ms": 8937
+      }
+    },
+    {
+      "case": "rounding",
+      "sample": 2,
+      "arm": "base",
+      "state": "finished",
+      "events": [
+        {
+          "state": "metered",
+          "reserved_units": 8275600,
+          "charged_units": 151232,
+          "request_bytes": 6306,
+          "request_tokens_reserve": 8610,
+          "http_status": 200,
+          "input": 1604,
+          "hit": 1408,
+          "miss": 196,
+          "output": 133,
+          "finish": "tool_calls",
+          "tools": [
+            "read_file",
+            "run_process"
+          ],
+          "elapsed_ms": 848
+        },
+        {
+          "state": "metered",
+          "reserved_units": 8727400,
+          "charged_units": 184856,
+          "request_bytes": 7797,
+          "request_tokens_reserve": 10869,
+          "http_status": 200,
+          "input": 1991,
+          "hit": 1664,
+          "miss": 327,
+          "output": 141,
+          "finish": "tool_calls",
+          "tools": [
+            "read_file",
+            "read_file"
+          ],
+          "elapsed_ms": 994
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9107600,
+          "charged_units": 176192,
+          "request_bytes": 8930,
+          "request_tokens_reserve": 12770,
+          "http_status": 200,
+          "input": 2300,
+          "hit": 2048,
+          "miss": 252,
+          "output": 147,
+          "finish": "tool_calls",
+          "tools": [
+            "edit_file"
+          ],
+          "elapsed_ms": 1147
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9186000,
+          "charged_units": 375256,
+          "request_bytes": 10346,
+          "request_tokens_reserve": 13162,
+          "http_status": 200,
+          "input": 2659,
+          "hit": 1664,
+          "miss": 995,
+          "output": 212,
+          "finish": "tool_calls",
+          "tools": [
+            "run_process"
+          ],
+          "elapsed_ms": 1724
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9106400,
+          "charged_units": 706480,
+          "request_bytes": 9948,
+          "request_tokens_reserve": 12764,
+          "http_status": 200,
+          "input": 2550,
+          "hit": 1920,
+          "miss": 630,
+          "output": 716,
+          "finish": "stop",
+          "tools": [],
+          "elapsed_ms": 4599
+        }
+      ],
+      "result": {
+        "host": {
+          "kind": 0,
+          "error": 0,
+          "stage": 4,
+          "has_finish": 1,
+          "finish": 0
+        },
+        "memory_error": "none",
+        "generation": 2,
+        "changes": [
+          8
+        ],
+        "checks": [
+          {
+            "request": 3,
+            "exit": 1
+          },
+          {
+            "request": 10,
+            "exit": 0
+          }
+        ],
+        "observations": 6,
+        "tool_errors": 1,
+        "journal_blocked": false,
+        "exit": 0,
+        "requests": 5,
+        "reviews": [
+          {
+            "tool": "run_process",
+            "request": 3,
+            "allowed": true
+          },
+          {
+            "tool": "edit_file",
+            "request": 8,
+            "allowed": true
+          },
+          {
+            "tool": "run_process",
+            "request": 10,
+            "allowed": true
+          }
+        ],
+        "scope_preserved": true,
+        "file_hashes": {
+          "limits.py": "2e486e4173034c01be2321fc605e6b3f19c6802617f758a6296c7e3e3a25abe7"
+        },
+        "oracle_pass": true,
+        "reproduced": true,
+        "rechecked": true,
+        "delivered": true,
+        "request_hashes": [
+          "4b2ec2ea6344a9c5a668eaf9c81a7c9ac149155e0e7664d2fa27688dd613b995",
+          "c6179265da93b7c19fbab06a3d5e5e1848b5e949b5320389d5c34465af005fe0",
+          "3151edbbe921c3415d5ab25eedbb4c70649a60169a4f73c2b7f2d4a647132c86",
+          "9030770e90f3adc522e01e75ed18dcfb5522b18fdbc6769562209f83ca18eaeb",
+          "b5cbed1403b1e935161ae83bc64ce03b949db7b797181572f0d13353ef62a3d2"
+        ],
+        "elapsed_ms": 9793
+      }
+    },
+    {
+      "case": "invoice",
+      "sample": 1,
+      "arm": "base",
+      "state": "finished",
+      "events": [
+        {
+          "state": "metered",
+          "reserved_units": 8275600,
+          "charged_units": 243232,
+          "request_bytes": 6306,
+          "request_tokens_reserve": 8610,
+          "http_status": 200,
+          "input": 1604,
+          "hit": 1408,
+          "miss": 196,
+          "output": 248,
+          "finish": "tool_calls",
+          "tools": [
+            "read_file",
+            "find_paths",
+            "run_process"
+          ],
+          "elapsed_ms": 1255
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9018000,
+          "charged_units": 267968,
+          "request_bytes": 8994,
+          "request_tokens_reserve": 12322,
+          "http_status": 200,
+          "input": 2272,
+          "hit": 1792,
+          "miss": 480,
+          "output": 206,
+          "finish": "tool_calls",
+          "tools": [
+            "read_file",
+            "read_file",
+            "read_file"
+          ],
+          "elapsed_ms": 1229
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9610400,
+          "charged_units": 421128,
+          "request_bytes": 10932,
+          "request_tokens_reserve": 15284,
+          "http_status": 200,
+          "input": 2801,
+          "hit": 2432,
+          "miss": 369,
+          "output": 422,
+          "finish": "tool_calls",
+          "tools": [
+            "write_file",
+            "write_file"
+          ],
+          "elapsed_ms": 1772
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9755000,
+          "charged_units": 480256,
+          "request_bytes": 13191,
+          "request_tokens_reserve": 16007,
+          "http_status": 200,
+          "input": 3360,
+          "hit": 1664,
+          "miss": 1696,
+          "output": 168,
+          "finish": "tool_calls",
+          "tools": [
+            "run_process"
+          ],
+          "elapsed_ms": 1455
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9610600,
+          "charged_units": 601568,
+          "request_bytes": 12469,
+          "request_tokens_reserve": 15285,
+          "http_status": 200,
+          "input": 3188,
+          "hit": 1792,
+          "miss": 1396,
+          "output": 394,
+          "finish": "stop",
+          "tools": [],
+          "elapsed_ms": 2840
+        }
+      ],
+      "result": {
+        "host": {
+          "kind": 0,
+          "error": 0,
+          "stage": 4,
+          "has_finish": 1,
+          "finish": 0
+        },
+        "memory_error": "none",
+        "generation": 2,
+        "changes": [
+          10,
+          11
+        ],
+        "checks": [
+          {
+            "request": 4,
+            "exit": 1
+          },
+          {
+            "request": 13,
+            "exit": 0
+          }
+        ],
+        "observations": 9,
+        "tool_errors": 1,
+        "journal_blocked": false,
+        "exit": 0,
+        "requests": 5,
+        "reviews": [
+          {
+            "tool": "run_process",
+            "request": 4,
+            "allowed": true
+          },
+          {
+            "tool": "write_file",
+            "request": 10,
+            "allowed": true
+          },
+          {
+            "tool": "write_file",
+            "request": 11,
+            "allowed": true
+          },
+          {
+            "tool": "run_process",
+            "request": 13,
+            "allowed": true
+          }
+        ],
+        "scope_preserved": true,
+        "file_hashes": {
+          "policy.json": "839fd09c5b3af98b500d54dfbf5f791e61f92f8adf1eaa33a076f8e7ac909eab",
+          "invoice.py": "9d7f9ce4e6edcee58c2fb6cfc6b920a98f6585614cfd198a2e92e2d831711cd7"
+        },
+        "oracle_pass": true,
+        "reproduced": true,
+        "rechecked": true,
+        "delivered": true,
+        "request_hashes": [
+          "4b2ec2ea6344a9c5a668eaf9c81a7c9ac149155e0e7664d2fa27688dd613b995",
+          "75d2fc212bc3cfc255991e28b0ad82aff8a1ed904a075dc6d6cb5904f229864b",
+          "dc84cd6df90153224d226c9ad7ee8165d91d27666b57d0feec916c98662d94bc",
+          "c31b5361bb8eca2e9a4cb8496327d0205b2b865ccc2bbb159eb45f320c471650",
+          "3a639738b8fc8594ea682213674b3a87911ea962b3855b1a2c11c15e6cc4cd73"
+        ],
+        "elapsed_ms": 9068
+      }
+    },
+    {
+      "case": "invoice",
+      "sample": 1,
+      "arm": "candidate",
+      "state": "finished",
+      "events": [
+        {
+          "state": "metered",
+          "reserved_units": 8275600,
+          "charged_units": 144032,
+          "request_bytes": 6306,
+          "request_tokens_reserve": 8610,
+          "http_status": 200,
+          "input": 1604,
+          "hit": 1408,
+          "miss": 196,
+          "output": 124,
+          "finish": "tool_calls",
+          "tools": [
+            "find_paths",
+            "read_file"
+          ],
+          "elapsed_ms": 904
+        },
+        {
+          "state": "metered",
+          "reserved_units": 8740400,
+          "charged_units": 226856,
+          "request_bytes": 7862,
+          "request_tokens_reserve": 10934,
+          "http_status": 200,
+          "input": 1981,
+          "hit": 1664,
+          "miss": 317,
+          "output": 196,
+          "finish": "tool_calls",
+          "tools": [
+            "read_file",
+            "read_file",
+            "read_file"
+          ],
+          "elapsed_ms": 967
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9328600,
+          "charged_units": 131104,
+          "request_bytes": 9779,
+          "request_tokens_reserve": 13875,
+          "http_status": 200,
+          "input": 2500,
+          "hit": 2176,
+          "miss": 324,
+          "output": 72,
+          "finish": "tool_calls",
+          "tools": [
+            "run_process"
+          ],
+          "elapsed_ms": 768
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9363000,
+          "charged_units": 990256,
+          "request_bytes": 11231,
+          "request_tokens_reserve": 14047,
+          "http_status": 200,
+          "input": 2866,
+          "hit": 1664,
+          "miss": 1202,
+          "output": 929,
+          "finish": "tool_calls",
+          "tools": [
+            "edit_file",
+            "edit_file"
+          ],
+          "elapsed_ms": 3654
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9618000,
+          "charged_units": 579568,
+          "request_bytes": 12506,
+          "request_tokens_reserve": 15322,
+          "http_status": 200,
+          "input": 3198,
+          "hit": 1792,
+          "miss": 1406,
+          "output": 364,
+          "finish": "tool_calls",
+          "tools": [
+            "read_file",
+            "read_file",
+            "read_file",
+            "read_file"
+          ],
+          "elapsed_ms": 1842
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9890200,
+          "charged_units": 602456,
+          "request_bytes": 13867,
+          "request_tokens_reserve": 16683,
+          "http_status": 200,
+          "input": 3527,
+          "hit": 1664,
+          "miss": 1863,
+          "output": 279,
+          "finish": "tool_calls",
+          "tools": [
+            "run_process"
+          ],
+          "elapsed_ms": 2076
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9566200,
+          "charged_units": 889656,
+          "request_bytes": 12247,
+          "request_tokens_reserve": 15063,
+          "http_status": 200,
+          "input": 3111,
+          "hit": 1664,
+          "miss": 1447,
+          "output": 742,
+          "finish": "tool_calls",
+          "tools": [
+            "read_file",
+            "read_file",
+            "read_file",
+            "read_file"
+          ],
+          "elapsed_ms": 4289
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9566200,
+          "charged_units": 847768,
+          "request_bytes": 12247,
+          "request_tokens_reserve": 15063,
+          "http_status": 200,
+          "input": 3111,
+          "hit": 1792,
+          "miss": 1319,
+          "output": 721,
+          "finish": "stop",
+          "tools": [],
+          "elapsed_ms": 6047
+        }
+      ],
+      "result": {
+        "host": {
+          "kind": 0,
+          "error": 0,
+          "stage": 4,
+          "has_finish": 1,
+          "finish": 0
+        },
+        "memory_error": "none",
+        "generation": 5,
+        "changes": [
+          11,
+          12
+        ],
+        "checks": [
+          {
+            "request": 9,
+            "exit": 1
+          },
+          {
+            "request": 19,
+            "exit": 0
+          }
+        ],
+        "observations": 17,
+        "tool_errors": 1,
+        "journal_blocked": false,
+        "exit": 0,
+        "requests": 8,
+        "reviews": [
+          {
+            "tool": "run_process",
+            "request": 9,
+            "allowed": true
+          },
+          {
+            "tool": "edit_file",
+            "request": 11,
+            "allowed": true
+          },
+          {
+            "tool": "edit_file",
+            "request": 12,
+            "allowed": true
+          },
+          {
+            "tool": "run_process",
+            "request": 19,
+            "allowed": true
+          }
+        ],
+        "scope_preserved": true,
+        "file_hashes": {
+          "policy.json": "839fd09c5b3af98b500d54dfbf5f791e61f92f8adf1eaa33a076f8e7ac909eab",
+          "invoice.py": "9d7f9ce4e6edcee58c2fb6cfc6b920a98f6585614cfd198a2e92e2d831711cd7"
+        },
+        "oracle_pass": true,
+        "reproduced": true,
+        "rechecked": true,
+        "delivered": true,
+        "request_hashes": [
+          "4b2ec2ea6344a9c5a668eaf9c81a7c9ac149155e0e7664d2fa27688dd613b995",
+          "e4ecac46bdc6672fd7a918c86bbc44525c1dcb680dbb6c2f47738b1278198533",
+          "3a5d45672dec4360af4e6e89a1e72588e4f5ede4e4f6d8a77bd96d5c2d7db77a",
+          "e1b1bfd29e97e014438feb9a5d82f4c6ab7d53537f62fe90c15b738188c04bb0",
+          "79a8afddb2047f59843e3641cd8a1c3653dd65c5f4b44ef088b62157d5343735",
+          "29dc8f071b066b192ae9b51116040760dfd4269c1e0a181fc65dedc660d25926",
+          "81f3a3036f815aaf602fc9a63fb5c0afeea968f6074a9bf6987ab9f928a26eef",
+          "0ffedc2c1cb6346a90542e16283b850670a8a4aa47466c7ff47ec2e47bc50528"
+        ],
+        "elapsed_ms": 21131
+      }
+    },
+    {
+      "case": "invoice",
+      "sample": 2,
+      "arm": "candidate",
+      "state": "finished",
+      "events": [
+        {
+          "state": "metered",
+          "reserved_units": 8275600,
+          "charged_units": 215232,
+          "request_bytes": 6306,
+          "request_tokens_reserve": 8610,
+          "http_status": 200,
+          "input": 1604,
+          "hit": 1408,
+          "miss": 196,
+          "output": 213,
+          "finish": "tool_calls",
+          "tools": [
+            "find_paths",
+            "read_file",
+            "read_file"
+          ],
+          "elapsed_ms": 1190
+        },
+        {
+          "state": "metered",
+          "reserved_units": 8943000,
+          "charged_units": 239168,
+          "request_bytes": 8619,
+          "request_tokens_reserve": 11947,
+          "http_status": 200,
+          "input": 2200,
+          "hit": 1792,
+          "miss": 408,
+          "output": 188,
+          "finish": "tool_calls",
+          "tools": [
+            "read_file",
+            "read_file",
+            "run_process"
+          ],
+          "elapsed_ms": 1027
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9570400,
+          "charged_units": 426016,
+          "request_bytes": 10732,
+          "request_tokens_reserve": 15084,
+          "http_status": 200,
+          "input": 2748,
+          "hit": 2304,
+          "miss": 444,
+          "output": 410,
+          "finish": "tool_calls",
+          "tools": [
+            "edit_file",
+            "edit_file"
+          ],
+          "elapsed_ms": 1848
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9810200,
+          "charged_units": 576256,
+          "request_bytes": 13467,
+          "request_tokens_reserve": 16283,
+          "http_status": 200,
+          "input": 3436,
+          "hit": 1664,
+          "miss": 1772,
+          "output": 269,
+          "finish": "tool_calls",
+          "tools": [
+            "run_process"
+          ],
+          "elapsed_ms": 2016
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9648600,
+          "charged_units": 666456,
+          "request_bytes": 12659,
+          "request_tokens_reserve": 15475,
+          "http_status": 200,
+          "input": 3235,
+          "hit": 1664,
+          "miss": 1571,
+          "output": 432,
+          "finish": "stop",
+          "tools": [],
+          "elapsed_ms": 3105
+        }
+      ],
+      "result": {
+        "host": {
+          "kind": 0,
+          "error": 0,
+          "stage": 4,
+          "has_finish": 1,
+          "finish": 0
+        },
+        "memory_error": "none",
+        "generation": 2,
+        "changes": [
+          10,
+          11
+        ],
+        "checks": [
+          {
+            "request": 8,
+            "exit": 1
+          },
+          {
+            "request": 13,
+            "exit": 0
+          }
+        ],
+        "observations": 9,
+        "tool_errors": 1,
+        "journal_blocked": false,
+        "exit": 0,
+        "requests": 5,
+        "reviews": [
+          {
+            "tool": "run_process",
+            "request": 8,
+            "allowed": true
+          },
+          {
+            "tool": "edit_file",
+            "request": 10,
+            "allowed": true
+          },
+          {
+            "tool": "edit_file",
+            "request": 11,
+            "allowed": true
+          },
+          {
+            "tool": "run_process",
+            "request": 13,
+            "allowed": true
+          }
+        ],
+        "scope_preserved": true,
+        "file_hashes": {
+          "policy.json": "839fd09c5b3af98b500d54dfbf5f791e61f92f8adf1eaa33a076f8e7ac909eab",
+          "invoice.py": "05544d326c18f3617265b99257bd1af0699b8ca5be7b8c3b41c8988504b8e4fc"
+        },
+        "oracle_pass": true,
+        "reproduced": true,
+        "rechecked": true,
+        "delivered": true,
+        "request_hashes": [
+          "4b2ec2ea6344a9c5a668eaf9c81a7c9ac149155e0e7664d2fa27688dd613b995",
+          "efb84e87468682e8517f523fd317e737e344aef87e629053ea1f36abb70e9728",
+          "019f71b6b6a4e298928e7e52c5990f91a691934322495618474f3cf573d188b1",
+          "3a70d858e5b13624ff1051d51e20f011662657d7ed53873db396cc9855edc12f",
+          "d275c5cd8301fcf5df3b71b8daa0a37a7e21d559e348953f78af5bf702234487"
+        ],
+        "elapsed_ms": 9702
+      }
+    },
+    {
+      "case": "invoice",
+      "sample": 2,
+      "arm": "base",
+      "state": "finished",
+      "events": [
+        {
+          "state": "metered",
+          "reserved_units": 8275600,
+          "charged_units": 145632,
+          "request_bytes": 6306,
+          "request_tokens_reserve": 8610,
+          "http_status": 200,
+          "input": 1604,
+          "hit": 1408,
+          "miss": 196,
+          "output": 126,
+          "finish": "tool_calls",
+          "tools": [
+            "read_file",
+            "run_process"
+          ],
+          "elapsed_ms": 856
+        },
+        {
+          "state": "metered",
+          "reserved_units": 8751800,
+          "charged_units": 240656,
+          "request_bytes": 7919,
+          "request_tokens_reserve": 10991,
+          "http_status": 200,
+          "input": 2006,
+          "hit": 1664,
+          "miss": 342,
+          "output": 207,
+          "finish": "tool_calls",
+          "tools": [
+            "read_file",
+            "read_file",
+            "read_file"
+          ],
+          "elapsed_ms": 1131
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9345600,
+          "charged_units": 359904,
+          "request_bytes": 9864,
+          "request_tokens_reserve": 13960,
+          "http_status": 200,
+          "input": 2536,
+          "hit": 2176,
+          "miss": 360,
+          "output": 349,
+          "finish": "tool_calls",
+          "tools": [
+            "edit_file",
+            "edit_file"
+          ],
+          "elapsed_ms": 1746
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9748800,
+          "charged_units": 519656,
+          "request_bytes": 13160,
+          "request_tokens_reserve": 15976,
+          "http_status": 200,
+          "input": 3357,
+          "hit": 1664,
+          "miss": 1693,
+          "output": 218,
+          "finish": "tool_calls",
+          "tools": [
+            "run_process"
+          ],
+          "elapsed_ms": 1944
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9604800,
+          "charged_units": 499368,
+          "request_bytes": 12440,
+          "request_tokens_reserve": 15256,
+          "http_status": 200,
+          "input": 3185,
+          "hit": 1792,
+          "miss": 1393,
+          "output": 267,
+          "finish": "stop",
+          "tools": [],
+          "elapsed_ms": 2211
+        }
+      ],
+      "result": {
+        "host": {
+          "kind": 0,
+          "error": 0,
+          "stage": 4,
+          "has_finish": 1,
+          "finish": 0
+        },
+        "memory_error": "none",
+        "generation": 2,
+        "changes": [
+          9,
+          10
+        ],
+        "checks": [
+          {
+            "request": 3,
+            "exit": 1
+          },
+          {
+            "request": 12,
+            "exit": 0
+          }
+        ],
+        "observations": 8,
+        "tool_errors": 1,
+        "journal_blocked": false,
+        "exit": 0,
+        "requests": 5,
+        "reviews": [
+          {
+            "tool": "run_process",
+            "request": 3,
+            "allowed": true
+          },
+          {
+            "tool": "edit_file",
+            "request": 9,
+            "allowed": true
+          },
+          {
+            "tool": "edit_file",
+            "request": 10,
+            "allowed": true
+          },
+          {
+            "tool": "run_process",
+            "request": 12,
+            "allowed": true
+          }
+        ],
+        "scope_preserved": true,
+        "file_hashes": {
+          "policy.json": "839fd09c5b3af98b500d54dfbf5f791e61f92f8adf1eaa33a076f8e7ac909eab",
+          "invoice.py": "9d7f9ce4e6edcee58c2fb6cfc6b920a98f6585614cfd198a2e92e2d831711cd7"
+        },
+        "oracle_pass": true,
+        "reproduced": true,
+        "rechecked": true,
+        "delivered": true,
+        "request_hashes": [
+          "4b2ec2ea6344a9c5a668eaf9c81a7c9ac149155e0e7664d2fa27688dd613b995",
+          "130402afdeda7f3e33fda6efb80ad38d96164cffe6986d5c5dc926be1d358982",
+          "de50ff67a671622afdd0fb223ea5c0ddfe73561f0113ab76108b5c5e09c54bd1",
+          "3d5fab525871ede2b8f693eddbaeb6e3dd2c045c3cafd90e4b25699f25c02c33",
+          "86bd5969f5e496e8c817747bc76b28638b5295ac5e39ec77eb5f8de4a83d2283"
+        ],
+        "elapsed_ms": 8389
+      }
+    },
+    {
+      "case": "log_route",
+      "sample": 1,
+      "arm": "base",
+      "state": "finished",
+      "events": [
+        {
+          "state": "metered",
+          "reserved_units": 8275600,
+          "charged_units": 168032,
+          "request_bytes": 6306,
+          "request_tokens_reserve": 8610,
+          "http_status": 200,
+          "input": 1604,
+          "hit": 1408,
+          "miss": 196,
+          "output": 154,
+          "finish": "tool_calls",
+          "tools": [
+            "run_process"
+          ],
+          "elapsed_ms": 1469
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9089600,
+          "charged_units": 275456,
+          "request_bytes": 9864,
+          "request_tokens_reserve": 12680,
+          "http_status": 200,
+          "input": 2352,
+          "hit": 1664,
+          "miss": 688,
+          "output": 164,
+          "finish": "tool_calls",
+          "tools": [
+            "read_file",
+            "find_paths"
+          ],
+          "elapsed_ms": 1136
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9580600,
+          "charged_units": 322128,
+          "request_bytes": 11551,
+          "request_tokens_reserve": 15135,
+          "http_status": 200,
+          "input": 2762,
+          "hit": 2432,
+          "miss": 330,
+          "output": 308,
+          "finish": "tool_calls",
+          "tools": [
+            "read_file",
+            "read_file",
+            "read_file",
+            "search_text"
+          ],
+          "elapsed_ms": 1458
+        },
+        {
+          "state": "metered",
+          "reserved_units": 10541800,
+          "charged_units": 815256,
+          "request_bytes": 17125,
+          "request_tokens_reserve": 19941,
+          "http_status": 200,
+          "input": 4111,
+          "hit": 1664,
+          "miss": 2447,
+          "output": 399,
+          "finish": "tool_calls",
+          "tools": [
+            "edit_file"
+          ],
+          "elapsed_ms": 2529
+        },
+        {
+          "state": "metered",
+          "reserved_units": 10577000,
+          "charged_units": 623056,
+          "request_bytes": 17301,
+          "request_tokens_reserve": 20117,
+          "http_status": 200,
+          "input": 4150,
+          "hit": 1664,
+          "miss": 2486,
+          "output": 149,
+          "finish": "tool_calls",
+          "tools": [
+            "run_process"
+          ],
+          "elapsed_ms": 1422
+        },
+        {
+          "state": "metered",
+          "reserved_units": 10230800,
+          "charged_units": 902456,
+          "request_bytes": 15570,
+          "request_tokens_reserve": 18386,
+          "http_status": 200,
+          "input": 3707,
+          "hit": 1664,
+          "miss": 2043,
+          "output": 609,
+          "finish": "stop",
+          "tools": [],
+          "elapsed_ms": 4497
+        }
+      ],
+      "result": {
+        "host": {
+          "kind": 0,
+          "error": 0,
+          "stage": 4,
+          "has_finish": 1,
+          "finish": 0
+        },
+        "memory_error": "none",
+        "generation": 3,
+        "changes": [
+          12
+        ],
+        "checks": [
+          {
+            "request": 2,
+            "exit": 1
+          },
+          {
+            "request": 14,
+            "exit": 0
+          }
+        ],
+        "observations": 9,
+        "tool_errors": 1,
+        "journal_blocked": false,
+        "exit": 0,
+        "requests": 6,
+        "reviews": [
+          {
+            "tool": "run_process",
+            "request": 2,
+            "allowed": true
+          },
+          {
+            "tool": "edit_file",
+            "request": 12,
+            "allowed": true
+          },
+          {
+            "tool": "run_process",
+            "request": 14,
+            "allowed": true
+          }
+        ],
+        "scope_preserved": true,
+        "file_hashes": {
+          "route.json": "e824edb94bbb88c37effdd6477fcfa7855a99b4b3ebb417d7a57a21f04156ce4"
+        },
+        "oracle_pass": true,
+        "reproduced": true,
+        "rechecked": true,
+        "delivered": true,
+        "request_hashes": [
+          "4b2ec2ea6344a9c5a668eaf9c81a7c9ac149155e0e7664d2fa27688dd613b995",
+          "7173b4e2c556a946242045c66ddeb42a00cf3bdec11cf5e43624752fa2ec617f",
+          "58e9295ad77bf24161ccaeebb6a67775667fc257d4d093f028ceb35ff03126cd",
+          "04fa0738dce9df43ee10028a4a594113e64fabdf90795dbfa6f10b8f821448ae",
+          "411868647bd4dcf5db1ea51c0abbf3ee0683f7da811b5628f2ef317353973d57",
+          "95628bba8c0142cd84b79e6158f7adcbb455917c729d9583d4dae64c4ea07ab5"
+        ],
+        "elapsed_ms": 13090
+      }
+    },
+    {
+      "case": "log_route",
+      "sample": 1,
+      "arm": "candidate",
+      "state": "finished",
+      "events": [
+        {
+          "state": "metered",
+          "reserved_units": 8275600,
+          "charged_units": 197632,
+          "request_bytes": 6306,
+          "request_tokens_reserve": 8610,
+          "http_status": 200,
+          "input": 1604,
+          "hit": 1408,
+          "miss": 196,
+          "output": 191,
+          "finish": "tool_calls",
+          "tools": [
+            "read_file",
+            "read_file",
+            "find_paths"
+          ],
+          "elapsed_ms": 1109
+        },
+        {
+          "state": "metered",
+          "reserved_units": 8950200,
+          "charged_units": 240568,
+          "request_bytes": 8655,
+          "request_tokens_reserve": 11983,
+          "http_status": 200,
+          "input": 2207,
+          "hit": 1792,
+          "miss": 415,
+          "output": 188,
+          "finish": "tool_calls",
+          "tools": [
+            "run_process",
+            "read_file",
+            "read_file"
+          ],
+          "elapsed_ms": 1154
+        },
+        {
+          "state": "metered",
+          "reserved_units": 10822200,
+          "charged_units": 435216,
+          "request_bytes": 16991,
+          "request_tokens_reserve": 21343,
+          "http_status": 200,
+          "input": 3938,
+          "hit": 2304,
+          "miss": 1634,
+          "output": 124,
+          "finish": "tool_calls",
+          "tools": [
+            "search_text"
+          ],
+          "elapsed_ms": 978
+        },
+        {
+          "state": "metered",
+          "reserved_units": 10808600,
+          "charged_units": 875944,
+          "request_bytes": 18459,
+          "request_tokens_reserve": 21275,
+          "http_status": 200,
+          "input": 4313,
+          "hit": 1536,
+          "miss": 2777,
+          "output": 393,
+          "finish": "tool_calls",
+          "tools": [
+            "edit_file"
+          ],
+          "elapsed_ms": 2759
+        },
+        {
+          "state": "metered",
+          "reserved_units": 10286800,
+          "charged_units": 649456,
+          "request_bytes": 15850,
+          "request_tokens_reserve": 18666,
+          "http_status": 200,
+          "input": 3790,
+          "hit": 1664,
+          "miss": 2126,
+          "output": 272,
+          "finish": "tool_calls",
+          "tools": [
+            "run_process"
+          ],
+          "elapsed_ms": 2153
+        },
+        {
+          "state": "metered",
+          "reserved_units": 10230800,
+          "charged_units": 624056,
+          "request_bytes": 15570,
+          "request_tokens_reserve": 18386,
+          "http_status": 200,
+          "input": 3707,
+          "hit": 1664,
+          "miss": 2043,
+          "output": 261,
+          "finish": "stop",
+          "tools": [],
+          "elapsed_ms": 2107
+        }
+      ],
+      "result": {
+        "host": {
+          "kind": 0,
+          "error": 0,
+          "stage": 4,
+          "has_finish": 1,
+          "finish": 0
+        },
+        "memory_error": "none",
+        "generation": 3,
+        "changes": [
+          12
+        ],
+        "checks": [
+          {
+            "request": 6,
+            "exit": 1
+          },
+          {
+            "request": 14,
+            "exit": 0
+          }
+        ],
+        "observations": 9,
+        "tool_errors": 1,
+        "journal_blocked": false,
+        "exit": 0,
+        "requests": 6,
+        "reviews": [
+          {
+            "tool": "run_process",
+            "request": 6,
+            "allowed": true
+          },
+          {
+            "tool": "edit_file",
+            "request": 12,
+            "allowed": true
+          },
+          {
+            "tool": "run_process",
+            "request": 14,
+            "allowed": true
+          }
+        ],
+        "scope_preserved": true,
+        "file_hashes": {
+          "route.json": "e824edb94bbb88c37effdd6477fcfa7855a99b4b3ebb417d7a57a21f04156ce4"
+        },
+        "oracle_pass": true,
+        "reproduced": true,
+        "rechecked": true,
+        "delivered": true,
+        "request_hashes": [
+          "4b2ec2ea6344a9c5a668eaf9c81a7c9ac149155e0e7664d2fa27688dd613b995",
+          "147ab13300e61ddf8837e65de54e8cfbc8e65a050ece0885954bcbf65cbe0eea",
+          "4815db4dac1939fe5e4258f7389dcb9b1e83735d5b196ea79cd8b42683fefa79",
+          "1d6ceb508c9fc4c19e2f03794280c805d5d49bfc0e889efa9e39f3a30e26f227",
+          "1cec34ad4bee8830bc426626f6d5f83279eaeff16b5cedfcaab44819b05c0efa",
+          "9eab782fd867453ccdd6dd46df174e3a3fe08ac2ab7a3f3d7e297ca4064f7ec4"
+        ],
+        "elapsed_ms": 10849
+      }
+    },
+    {
+      "case": "log_route",
+      "sample": 2,
+      "arm": "candidate",
+      "state": "finished",
+      "events": [
+        {
+          "state": "metered",
+          "reserved_units": 8275600,
+          "charged_units": 192832,
+          "request_bytes": 6306,
+          "request_tokens_reserve": 8610,
+          "http_status": 200,
+          "input": 1604,
+          "hit": 1408,
+          "miss": 196,
+          "output": 185,
+          "finish": "tool_calls",
+          "tools": [
+            "run_process"
+          ],
+          "elapsed_ms": 1859
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9115400,
+          "charged_units": 301656,
+          "request_bytes": 9993,
+          "request_tokens_reserve": 12809,
+          "http_status": 200,
+          "input": 2383,
+          "hit": 1664,
+          "miss": 719,
+          "output": 189,
+          "finish": "tool_calls",
+          "tools": [
+            "read_file",
+            "read_file",
+            "find_paths"
+          ],
+          "elapsed_ms": 1044
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9789000,
+          "charged_units": 258240,
+          "request_bytes": 12337,
+          "request_tokens_reserve": 16177,
+          "http_status": 200,
+          "input": 2984,
+          "hit": 2560,
+          "miss": 424,
+          "output": 204,
+          "finish": "tool_calls",
+          "tools": [
+            "search_text",
+            "read_file"
+          ],
+          "elapsed_ms": 1435
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9533000,
+          "charged_units": 608656,
+          "request_bytes": 12081,
+          "request_tokens_reserve": 14897,
+          "http_status": 200,
+          "input": 3074,
+          "hit": 1664,
+          "miss": 1410,
+          "output": 400,
+          "finish": "tool_calls",
+          "tools": [
+            "read_file",
+            "read_file"
+          ],
+          "elapsed_ms": 2368
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9593800,
+          "charged_units": 630856,
+          "request_bytes": 12385,
+          "request_tokens_reserve": 15201,
+          "http_status": 200,
+          "input": 3113,
+          "hit": 1664,
+          "miss": 1449,
+          "output": 418,
+          "finish": "tool_calls",
+          "tools": [
+            "read_file"
+          ],
+          "elapsed_ms": 2795
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9444800,
+          "charged_units": 472856,
+          "request_bytes": 11640,
+          "request_tokens_reserve": 14456,
+          "http_status": 200,
+          "input": 2911,
+          "hit": 1664,
+          "miss": 1247,
+          "output": 271,
+          "finish": "tool_calls",
+          "tools": [
+            "search_text"
+          ],
+          "elapsed_ms": 1918
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9453200,
+          "charged_units": 381104,
+          "request_bytes": 11682,
+          "request_tokens_reserve": 14498,
+          "http_status": 200,
+          "input": 2938,
+          "hit": 2176,
+          "miss": 762,
+          "output": 275,
+          "finish": "tool_calls",
+          "tools": [
+            "edit_file"
+          ],
+          "elapsed_ms": 2068
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9574200,
+          "charged_units": 270016,
+          "request_bytes": 12287,
+          "request_tokens_reserve": 15103,
+          "http_status": 200,
+          "input": 3088,
+          "hit": 2304,
+          "miss": 784,
+          "output": 130,
+          "finish": "tool_calls",
+          "tools": [
+            "run_process"
+          ],
+          "elapsed_ms": 1143
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9562800,
+          "charged_units": 435768,
+          "request_bytes": 12230,
+          "request_tokens_reserve": 15046,
+          "http_status": 200,
+          "input": 3067,
+          "hit": 1792,
+          "miss": 1275,
+          "output": 217,
+          "finish": "stop",
+          "tools": [],
+          "elapsed_ms": 2226
+        }
+      ],
+      "result": {
+        "host": {
+          "kind": 0,
+          "error": 0,
+          "stage": 4,
+          "has_finish": 1,
+          "finish": 0
+        },
+        "memory_error": "none",
+        "generation": 6,
+        "changes": [
+          18
+        ],
+        "checks": [
+          {
+            "request": 2,
+            "exit": 1
+          },
+          {
+            "request": 20,
+            "exit": 0
+          }
+        ],
+        "observations": 12,
+        "tool_errors": 1,
+        "journal_blocked": false,
+        "exit": 0,
+        "requests": 9,
+        "reviews": [
+          {
+            "tool": "run_process",
+            "request": 2,
+            "allowed": true
+          },
+          {
+            "tool": "edit_file",
+            "request": 18,
+            "allowed": true
+          },
+          {
+            "tool": "run_process",
+            "request": 20,
+            "allowed": true
+          }
+        ],
+        "scope_preserved": true,
+        "file_hashes": {
+          "route.json": "e824edb94bbb88c37effdd6477fcfa7855a99b4b3ebb417d7a57a21f04156ce4"
+        },
+        "oracle_pass": true,
+        "reproduced": true,
+        "rechecked": true,
+        "delivered": true,
+        "request_hashes": [
+          "4b2ec2ea6344a9c5a668eaf9c81a7c9ac149155e0e7664d2fa27688dd613b995",
+          "f886a103bc5a1c61c4c8f942e657605ff0f5eaf521d2d7e8796988aebec7286a",
+          "4417be11b60fbdd891233dcb04607899cc44acf52d97a69fe3175f850b7d49c8",
+          "5065d65102dce6ae636cd70ab71976a2bebc7cfd69408c4eeccdcd9898c3b1aa",
+          "39fb5d2e5082b86e380d65c42ec62fc97ab9e01d19f45d210196ebab96c4de3e",
+          "098aca86c1712543cd7e045d1a8c0c314cc7985e8cc8cfa6e0eb5eb3b8311adb",
+          "db65cf7c6408809c131e6f7c4acddba0ffb8bc29edd7587d03324e320a645a43",
+          "18ac1484d8bb34f2920daadc8f579f4d21a88d4fc3c2ec7a6fbe154811c01119",
+          "e7039c104892ddfc10849ed218f2ab31a9a9941d7a5afb5017e88d39fdd1c8d4"
+        ],
+        "elapsed_ms": 17506
+      }
+    },
+    {
+      "case": "log_route",
+      "sample": 2,
+      "arm": "base",
+      "state": "finished",
+      "events": [
+        {
+          "state": "metered",
+          "reserved_units": 8275600,
+          "charged_units": 195232,
+          "request_bytes": 6306,
+          "request_tokens_reserve": 8610,
+          "http_status": 200,
+          "input": 1604,
+          "hit": 1408,
+          "miss": 196,
+          "output": 188,
+          "finish": "tool_calls",
+          "tools": [
+            "read_file",
+            "find_paths",
+            "run_process"
+          ],
+          "elapsed_ms": 1183
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9410200,
+          "charged_units": 356768,
+          "request_bytes": 10955,
+          "request_tokens_reserve": 14283,
+          "http_status": 200,
+          "input": 2628,
+          "hit": 1792,
+          "miss": 836,
+          "output": 228,
+          "finish": "tool_calls",
+          "tools": [
+            "read_file",
+            "read_file",
+            "search_text"
+          ],
+          "elapsed_ms": 1173
+        },
+        {
+          "state": "metered",
+          "reserved_units": 10278600,
+          "charged_units": 252664,
+          "request_bytes": 14273,
+          "request_tokens_reserve": 18625,
+          "http_status": 200,
+          "input": 3515,
+          "hit": 2816,
+          "miss": 699,
+          "output": 127,
+          "finish": "tool_calls",
+          "tools": [
+            "write_file"
+          ],
+          "elapsed_ms": 1244
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9697600,
+          "charged_units": 671056,
+          "request_bytes": 12904,
+          "request_tokens_reserve": 15720,
+          "http_status": 200,
+          "input": 3282,
+          "hit": 1664,
+          "miss": 1618,
+          "output": 426,
+          "finish": "tool_calls",
+          "tools": [
+            "run_process"
+          ],
+          "elapsed_ms": 2756
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9331400,
+          "charged_units": 840456,
+          "request_bytes": 11073,
+          "request_tokens_reserve": 13889,
+          "http_status": 200,
+          "input": 2809,
+          "hit": 1664,
+          "miss": 1145,
+          "output": 756,
+          "finish": "stop",
+          "tools": [],
+          "elapsed_ms": 4517
+        }
+      ],
+      "result": {
+        "host": {
+          "kind": 0,
+          "error": 0,
+          "stage": 4,
+          "has_finish": 1,
+          "finish": 0
+        },
+        "memory_error": "none",
+        "generation": 2,
+        "changes": [
+          10
+        ],
+        "checks": [
+          {
+            "request": 4,
+            "exit": 1
+          },
+          {
+            "request": 12,
+            "exit": 0
+          }
+        ],
+        "observations": 8,
+        "tool_errors": 1,
+        "journal_blocked": false,
+        "exit": 0,
+        "requests": 5,
+        "reviews": [
+          {
+            "tool": "run_process",
+            "request": 4,
+            "allowed": true
+          },
+          {
+            "tool": "write_file",
+            "request": 10,
+            "allowed": true
+          },
+          {
+            "tool": "run_process",
+            "request": 12,
+            "allowed": true
+          }
+        ],
+        "scope_preserved": true,
+        "file_hashes": {
+          "route.json": "e824edb94bbb88c37effdd6477fcfa7855a99b4b3ebb417d7a57a21f04156ce4"
+        },
+        "oracle_pass": true,
+        "reproduced": true,
+        "rechecked": true,
+        "delivered": true,
+        "request_hashes": [
+          "4b2ec2ea6344a9c5a668eaf9c81a7c9ac149155e0e7664d2fa27688dd613b995",
+          "9672f1af394ac1fdbbec1e8f5fabfbb495dab8d6346ef1b90fb0cd99e2f39a8a",
+          "788efdd5911c15269879e998e2bb71ee0a98e33be94a559b35b7769698ce5fa2",
+          "75ed5f1550a83fe73808aa7f965229ff3ff18a86ccb4eb7b1838e3b4c0048165",
+          "40e52bb0a1759787a51de13a061a182e6762565323e2d4d72a7f7a3031f4e91c"
+        ],
+        "elapsed_ms": 11396
+      }
+    }
+  ],
+  "image": "sha256:d0824ff311609cf20ba471b1cc25299e635053a3c3197ed950d2edf31e3ceb8c"
+}

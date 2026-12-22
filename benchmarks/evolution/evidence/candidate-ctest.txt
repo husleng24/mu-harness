@@ -1,0 +1,38 @@
+Internal ctest changing into directory: /home/runner/work/_temp/e0/candidate
+Test project /home/runner/work/_temp/e0/candidate
+      Start   4: mukernel
+ 1/16 Test   #4: mukernel .........................   Passed    0.00 sec
+      Start   8: models
+ 2/16 Test   #8: models ...........................   Passed    0.22 sec
+      Start   9: projection
+ 3/16 Test   #9: projection .......................   Passed    0.00 sec
+      Start  11: chat_gemini
+ 4/16 Test  #11: chat_gemini ......................   Passed    0.01 sec
+      Start  14: task
+ 5/16 Test  #14: task .............................   Passed    0.08 sec
+      Start  15: run_describe
+ 6/16 Test  #15: run_describe .....................   Passed    0.13 sec
+      Start  26: run
+ 7/16 Test  #26: run ..............................   Passed    0.00 sec
+      Start  27: run_memory
+ 8/16 Test  #27: run_memory .......................   Passed    0.18 sec
+      Start  30: tool_loop
+ 9/16 Test  #30: tool_loop ........................   Passed    3.66 sec
+      Start  32: tui_setup
+10/16 Test  #32: tui_setup ........................   Passed    0.01 sec
+      Start  64: tui_login
+11/16 Test  #64: tui_login ........................   Passed    1.75 sec
+      Start  65: tui_entry
+12/16 Test  #65: tui_entry ........................   Passed    0.68 sec
+      Start  67: repair_baseline
+13/16 Test  #67: repair_baseline ..................   Passed    1.71 sec
+      Start  68: repair_baseline_chat
+14/16 Test  #68: repair_baseline_chat .............   Passed    1.71 sec
+      Start 106: host
+15/16 Test #106: host .............................   Passed    0.00 sec
+      Start 108: host_boundary
+16/16 Test #108: host_boundary ....................   Passed    0.00 sec
+
+100% tests passed, 0 tests failed out of 16
+
+Total Test time (real) =  10.14 sec
