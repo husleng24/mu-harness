@@ -10,6 +10,7 @@
 #include "tools/mcp.h"
 #include "tools/worktrees.h"
 #include "decision_local.h"
+#include "shared/json.h"
 #ifdef MU_WITH_STORE
 #include "store_cli.h"
 #include "store/receipt.h"
@@ -169,6 +170,66 @@ static mu_host_authorization_t authorize_run(void *context, const mu_request_t *
     return mu_cli_authorize(context, request);
 }
 
+/* This is a parsed configuration, not a promise that a provider, journal or
+ * dynamic tool can open. In particular, do not consult credentials or roots
+ * just to print it. Keep task text and local paths out of this diagnostic. */
+static int describe(const mu_run_options_t *cli)
+{
+    const mu_task_options_t *o = &cli->task;
+    int evidence = cli->memory.mode == MU_MEMORY_DECISION || cli->memory.mode == MU_MEMORY_CHECKPOINT;
+    mu_task_capacity_t capacity = mu_task_capacity(o->steps, evidence);
+    mu_json_writer_t writer = {0};
+    yyjson_mut_doc *d;
+    yyjson_mut_val *root, *memory, *history, *tools;
+    char *encoded;
+    int ok = 0;
+    if (!mu_json_writer_open(&writer, 65536u)) return 1;
+    d = writer.doc;
+    root = yyjson_mut_obj(d);
+    if (!root || !(memory = yyjson_mut_obj_add_obj(d, root, "memory")) ||
+        !(history = yyjson_mut_obj_add_obj(d, root, "public_history")) ||
+        !(tools = yyjson_mut_obj_add_obj(d, root, "tool_selection")) ||
+        !yyjson_mut_obj_add_uint(d, root, "schema", 1) ||
+        !yyjson_mut_obj_add_str(d, root, "entrypoint", "run") ||
+        !yyjson_mut_obj_add_bool(d, root, "runtime_validated", 0) ||
+        !yyjson_mut_obj_add_str(d, root, "provider", o->provider) ||
+        !yyjson_mut_obj_add_str(d, root, "model", o->model) ||
+        !(o->effort ? yyjson_mut_obj_add_str(d, root, "reasoning_effort", o->effort) :
+                     yyjson_mut_obj_add_null(d, root, "reasoning_effort")) ||
+        !(o->max_tokens ? yyjson_mut_obj_add_uint(d, root, "max_output_tokens", o->max_tokens) :
+                         yyjson_mut_obj_add_null(d, root, "max_output_tokens")) ||
+        !yyjson_mut_obj_add_uint(d, root, "configured_requests", o->requests) ||
+        !yyjson_mut_obj_add_uint(d, root, "steps_per_run", o->steps) ||
+        !yyjson_mut_obj_add_uint(d, root, "actions_per_batch", MU_TASK_ACTIONS) ||
+        !yyjson_mut_obj_add_uint(d, root, "action_bytes", MU_TASK_ACTION_BYTES) ||
+        !yyjson_mut_obj_add_uint(d, root, "command_timeout_ms", o->command_timeout_ms) ||
+        !yyjson_mut_obj_add_bool(d, root, "plan", o->plan != 0) ||
+        !yyjson_mut_obj_add_bool(d, root, "journal_selected", cli->directory != NULL) ||
+        !yyjson_mut_obj_add_bool(d, root, "handoff_selected", cli->parent != 0) ||
+        !yyjson_mut_obj_add_str(d, root, "effect_approval", "per_action_terminal") ||
+        !yyjson_mut_obj_add_bool(d, root, "sandbox", 0) ||
+        !yyjson_mut_obj_add_str(d, memory, "policy", cli->mode) ||
+        !yyjson_mut_obj_add_uint(d, memory, "trigger_groups", cli->memory.trigger_groups) ||
+        !yyjson_mut_obj_add_uint(d, memory, "keep_groups", cli->memory.keep_groups) ||
+        !yyjson_mut_obj_add_bool(d, memory, "lookup_after_projection", evidence) ||
+        !yyjson_mut_obj_add_uint(d, history, "records", capacity.records) ||
+        !yyjson_mut_obj_add_uint(d, history, "bytes", capacity.bytes) ||
+        !yyjson_mut_obj_add_bool(d, tools, "read", o->allow_read != 0) ||
+        !yyjson_mut_obj_add_bool(d, tools, "search", o->scope.search != 0) ||
+        !yyjson_mut_obj_add_bool(d, tools, "write", o->scope.write != 0) ||
+        !yyjson_mut_obj_add_bool(d, tools, "exec", o->scope.exec != 0) ||
+        !yyjson_mut_obj_add_bool(d, tools, "jobs", o->jobs != 0) ||
+        !yyjson_mut_obj_add_bool(d, tools, "skills", o->scope.project_skills || o->scope.skills_dir) ||
+        !yyjson_mut_obj_add_bool(d, tools, "mcp", o->mcp_config != NULL) ||
+        !yyjson_mut_obj_add_uint(d, tools, "child_parallelism", (unsigned)o->parallel)) goto done;
+    encoded = yyjson_mut_val_write_opts(root, 0, &writer.allocator, NULL, NULL);
+    if (encoded) ok = say(stdout, encoded) && say(stdout, "\n");
+done:
+    mu_json_writer_close(&writer);
+    if (!ok) (void)say(stderr, "Cannot describe parsed configuration\n");
+    return ok ? 0 : 1;
+}
+
 int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
 {
     mu_run_options_t cli;
@@ -210,6 +271,7 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         return 2;
     }
     if (*cancel) return 130;
+    if (cli.describe) return describe(&cli);
     cli.task.receipt = &receipt;
     config.host = mu_task_host_config(options->steps);
     if (cli.memory.mode == MU_MEMORY_DECISION || cli.memory.mode == MU_MEMORY_CHECKPOINT) {

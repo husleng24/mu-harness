@@ -21,7 +21,7 @@ int mu_report_command(int argc, char **argv);
 /** Usage lines shared by global help and run argument diagnostics. */
 #define MU_RUN_OPTIONS \
     "         [--allow-search] [--allow-write] [--allow-exec [--jobs] [--mcp JSON]] [--command-timeout-ms N (default 120000)]\n" \
-    "         --requests N [--steps N] [--max-tokens N (not Codex)] [--activity]\n" \
+    "         --requests N [--steps N] [--max-tokens N (not Codex)] [--activity] [--describe]\n" \
     "         [--agents [--parallel 2] [--worktrees DIR [--include PATH]]] [--plan] [--skills] [--skills-dir /personal/directory] [--skill [project:|user:]NAME]\n" \
     "         [--diff] [--track PATH] [--check ACTUAL REFERENCE [--check-feedback]]\n" \
     "         [--memory keep|window|summary|adaptive|decision|checkpoint] [--memory-trigger-groups N] [--memory-keep-groups N]\n" \
@@ -30,6 +30,7 @@ int mu_report_command(int argc, char **argv);
 
 /** Shared constraints for one-shot verification and memory options. */
 #define MU_RUN_HELP \
+    "--describe prints parsed configuration as JSON and exits without opening task resources or checking credentials.\n" \
     "--check-feedback requires --allow-write. Share only snapshot verdicts after approved edits of ACTUAL.\n" \
     "Default memory is decision with 2 recent groups and read_evidence. Set --memory-keep-groups N (N >= 1) without a trigger.\n" \
     "Use --memory keep for full history. Window and summary require trigger > keep >= 0.\n" \
@@ -50,12 +51,16 @@ int mu_tree_command(int argc, char **argv, const volatile sig_atomic_t *cancel);
  * @param[in] argv Readable vector, borrowed until return; referenced strings must
  * remain valid until process exit because incomplete cleanup may retain configuration.
  * @param[in] cancel Caller flag, valid until return; handlers only set it.
- * @return 0 for protocol completion with requested reports and checks successful,
+ * @return 0 for --describe output or protocol completion with requested reports and checks successful,
  * 130 for cancellation, 2 for usage error,
  * otherwise 1. Completion is not proof that the user's goal was met.
  * Caller initializes curl and signal policy first. Codex credentials come from
  * mu's private store; other services use their explicit MU_<SERVICE>_API_KEY
  * environment, plus optional MU_ANTHROPIC_WORKSPACE_ID for Anthropic.
+ * --describe accepts the same task options but only prints their parsed
+ * configuration as one JSON line. It never opens a provider, workspace, journal
+ * or tool. Runtime availability, native protocol capacity and model defaults
+ * are not validated; no task text or local path is included in the report.
  * --requests is required and limits main, summary and child dispatches together.
  * Default memory is decision with two raw groups and task-local read_evidence.
  * Use --memory keep for the full history without the lookup tool.

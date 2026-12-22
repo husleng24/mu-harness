@@ -106,6 +106,11 @@ int main(void)
     CHECK(s.options.requests == 4 && s.options.steps == 8 && mu_tui_setup_ready(&s) != NULL);
     CHECK(mu_tui_setup_describe(&s, text, sizeof(text)) && strstr(text, "Read/send: this process") != NULL);
     CHECK(!mu_tui_setup_describe(&s, text, 2));
+    CHECK(mu_tui_setup_command(&s, "/status", 1, &handled));
+    CHECK(mu_tui_setup_describe(&s, text, sizeof(text)));
+    CHECK(strstr(text, "native append; no automatic compaction"));
+    CHECK(strstr(text, "128 records / 524288 bytes (public, shared across turns)"));
+    CHECK(strstr(text, "8 actions / 65536 name/argument bytes"));
     CHECK(access(directory, F_OK) != 0);
     CHECK(setenv("MU_CONFIG_DIR", "relative", 1) == 0);
     CHECK(mu_tui_setup_init(&s, 0, NULL) != NULL);

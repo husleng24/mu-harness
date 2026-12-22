@@ -41,6 +41,18 @@ typedef struct {
     void *meter; /**< Provider instance for measuring HTTP calls after a turn. */
     size_t (*attempts)(void *meter); /**< Optional, cumulative count on this instance only. */
 } mu_task_options_t;
+/** Public history allocation limits, not native protocol or model token capacity. */
+typedef struct {
+    size_t records; /**< Record slots, including pending diagnostics. */
+    size_t bytes; /**< Payload bytes, including pending diagnostics. */
+} mu_task_capacity_t;
+/** Describe the same bounded public history allocation used by task creation.
+ * @param[in] steps Kernel step allowance; even SIZE_MAX is bounded safely.
+ * @param[in] evidence Nonzero for a one-shot task with historical lookup.
+ * Use zero for append-only conversations and one-shot tasks without lookup.
+ * @return Allocation limits. Does not allocate, perform I/O or validate a model.
+ */
+mu_task_capacity_t mu_task_capacity(size_t steps, int evidence);
 /** @return Shared defaults; no request allowance, workspace, task, model or permissions. */
 mu_task_options_t mu_task_options_defaults(void);
 /** Apply explicit arguments to initialized defaults without I/O. Missing model,
@@ -71,6 +83,7 @@ typedef struct {
     const char *recall; /**< Explicit read-only knowledge directory, or NULL. */
     const char *key; /**< Required for recall only. */
     const char *version; /**< Exact recall version, not an inferred fallback. */
+    int describe; /**< Describe parsed configuration only; never open task resources. */
     int activity; /**< Explicitly list operation metadata and observed file change paths on stderr. */
     int diff; /**< Include local text changes on stderr. */
     const char *track; /**< Optional selected baseline path before the first action. */

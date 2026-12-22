@@ -482,6 +482,22 @@ static void decision_limits(void)
     mu_task_decision_config(&session, &memory);
     CHECK(session.summary_input_bytes == 8u * 1024u * 1024u);
     CHECK(session.host.kernel.max_steps == (size_t)-1 && session.model_requests == 4);
+    {
+        const size_t steps[] = {0, 8, 59, 60, 64, 1019, 1020, (size_t)-1};
+        const size_t blocks[] = {1, 1, 1, 2, 2, 16, 16, 16};
+        size_t i;
+        for (i = 0; i < sizeof(steps)/sizeof(*steps); ++i) {
+            mu_task_capacity_t full = mu_task_capacity(steps[i], 1);
+            mu_task_capacity_t append = mu_task_capacity(steps[i], 0);
+            mu_host_storage_t storage = {0};
+            mu_host_config_t config = mu_task_host_config(steps[i]);
+            CHECK(full.records == blocks[i] * MU_TASK_RECORDS && full.bytes == blocks[i] * MU_TASK_BYTES);
+            CHECK(append.records == MU_TASK_RECORDS && append.bytes == MU_TASK_BYTES);
+            CHECK(mu_task_storage_init(&storage, &config.kernel));
+            CHECK(storage.record_capacity == append.records && storage.byte_capacity == append.bytes);
+            mu_task_storage_close(&storage);
+        }
+    }
 }
 
 static void instructions(void)

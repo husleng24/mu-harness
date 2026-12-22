@@ -126,6 +126,7 @@ static int parse(int argc, char **argv, mu_task_options_t *out, mu_run_options_t
         }
         else if (!o.mcp_config && !strcmp(argv[i], "--mcp") && i+1 < argc) o.mcp_config = argv[++i];
         else if (!o.jobs && !strcmp(argv[i], "--jobs")) o.jobs = 1;
+        else if (run && !run->describe && !strcmp(argv[i], "--describe")) run->describe = 1;
         else if (run && !run->activity && strcmp(argv[i], "--activity") == 0) run->activity = 1;
         else if (run && !run->check_feedback && !strcmp(argv[i], "--check-feedback")) run->check_feedback = 1;
         else if (run && !run->diff && strcmp(argv[i], "--diff") == 0) run->diff = o.capture = 1;
@@ -286,6 +287,12 @@ static size_t history_blocks(size_t steps)
     return 1 + (2 * steps + MU_TASK_ACTIONS) / MU_TASK_RECORDS;
 }
 
+mu_task_capacity_t mu_task_capacity(size_t steps, int evidence)
+{
+    size_t blocks = evidence ? history_blocks(steps) : 1;
+    return (mu_task_capacity_t){blocks * MU_TASK_RECORDS, blocks * MU_TASK_BYTES};
+}
+
 void mu_task_decision_config(mu_session_config_t *session, mu_decision_memory_t *memory)
 {
     session->decision = memory;
@@ -303,13 +310,14 @@ void mu_task_storage_close(mu_host_storage_t *storage)
     free(storage->bytes);
     *storage = (mu_host_storage_t){0};
 }
-static int storage_init(mu_host_storage_t *storage, const mu_config_t *kernel, size_t blocks)
+static int storage_init(mu_host_storage_t *storage, const mu_config_t *kernel, int evidence)
 {
+    mu_task_capacity_t capacity = mu_task_capacity(kernel->max_steps, evidence);
     if (mu_storage_size(kernel, &storage->kernel_size) != MU_OK) return 0;
     storage->kernel = malloc(storage->kernel_size);
-    storage->record_capacity = blocks * MU_TASK_RECORDS;
+    storage->record_capacity = capacity.records;
     storage->records = calloc(storage->record_capacity, sizeof(*storage->records));
-    storage->byte_capacity = blocks * MU_TASK_BYTES;
+    storage->byte_capacity = capacity.bytes;
     storage->bytes = malloc(storage->byte_capacity);
     if (storage->kernel && storage->records && storage->bytes) return 1;
     mu_task_storage_close(storage);
@@ -317,7 +325,7 @@ static int storage_init(mu_host_storage_t *storage, const mu_config_t *kernel, s
 }
 int mu_task_storage_init(mu_host_storage_t *storage, const mu_config_t *kernel)
 {
-    return storage_init(storage, kernel, 1);
+    return storage_init(storage, kernel, 0);
 }
 mu_context_result_t mu_task_open_turn(const mu_task_options_t *options, mu_turn_input_t turn,
     const mu_host_config_t *config, mu_task_t **task, const char **error)
@@ -400,8 +408,7 @@ mu_context_result_t mu_task_open(const mu_task_options_t *options,
 {
     mu_context_result_t rc = mu_task_open_turn(options, (mu_turn_input_t){.text = options->text, .skill = options->skill}, config, task, error);
     if (rc != MU_CONTEXT_OK) return rc;
-    if (storage_init(&(*task)->storage, &config->kernel,
-                     options->scope.evidence ? history_blocks(config->kernel.max_steps) : 1)) return MU_CONTEXT_OK;
+    if (storage_init(&(*task)->storage, &config->kernel, options->scope.evidence != NULL)) return MU_CONTEXT_OK;
     (void)mu_task_close(*task);
     *task = NULL; *error = "Cannot allocate bounded task storage";
     return MU_CONTEXT_ERROR;

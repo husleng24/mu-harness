@@ -268,11 +268,16 @@ int mu_tui_setup_describe(const mu_tui_setup_t *s, char *text, size_t capacity)
             "Every change or command requires approval. This is not a sandbox.\n",
             s->demo ? "the offline demo (no network)" : s->options.provider);
     } else if (s->panel == MU_TUI_STATUS_PANEL) {
+        mu_task_capacity_t history = mu_task_capacity(s->options.steps, 0);
         n = snprintf(text + used, capacity - used,
-            "\nSettings    %s%s\nPriority    CLI overrides saved settings, then defaults\n"
+            "Context     native append; no automatic compaction\n"
+            "History     %zu records / %zu bytes (public, shared across turns)\n"
+            "Batch       %u actions / %u name/argument bytes\n"
+            "Settings    %s%s\nPriority    CLI overrides saved settings, then defaults\n"
             "Credentials checked only on submit, not verified here\n"
             "Output cap  %zu (0 = default)   timeout: %llu ms\n"
             "\n/limits REQUESTS STEPS    /settings save    /permissions\n",
+            history.records, history.bytes, MU_TASK_ACTIONS, MU_TASK_ACTION_BYTES,
             s->demo ? "disabled for demo" : s->directory,
             s->loaded ? " (loaded/saved; explicit CLI may override)" : " (no saved defaults loaded)",
             s->options.max_tokens, (unsigned long long)s->options.command_timeout_ms);

@@ -42,6 +42,8 @@ def startup_and_consent(workspace, home):
             assert not (home / ".mu").exists(), "startup wrote user data"
             terminal.send(b"/status\r")
             terminal.wait(b"Session settings")
+            terminal.wait(b"native append; no automatic compaction")
+            terminal.wait(b"128 records / 524288 bytes")
             assert b"Read/send: this process" in terminal.data
             no_open(monitor)
             terminal.send(b"/quit\r")
