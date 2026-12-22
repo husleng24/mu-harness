@@ -148,6 +148,273 @@ static void exercise(mu_task_options_t *options, const mu_model_adapter_t *model
     mu_task_storage_close(&storage);
 }
 
+static int cancelled(void *state) { (void)state; return 1; }
+
+typedef enum { CANCEL_AT_REVIEW, USER_SAVE, SAVE_AFTER_REVIEW } save_time_t;
+typedef struct {
+    save_time_t when;
+    mu_action_t action;
+    int models, approvals, attempts, stop;
+} writer_t;
+
+static int propose_overwrite(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools, size_t count,
+    const mu_request_t *r, const mu_cancel_t *cancel, mu_model_output_t *out)
+{
+    writer_t *w = state;
+    (void)tools; (void)count; (void)cancel;
+    *out = (mu_model_output_t){.request_id=r->id};
+    if (!w->models++) {
+        w->action = (mu_action_t){1,bytes("write_file"),bytes("{\"path\":\"note\",\"content\":\"mine\",\"overwrite\":true}")};
+        out->decision = (mu_decision_t){MU_DECISION_ACTIONS, &w->action, 1};
+    } else {
+        CHECK(w->models == 2 && w->when != CANCEL_AT_REVIEW);
+        (void)from_end(input->context, 1, w->when == USER_SAVE ? MU_ACTION_DENIED : MU_ACTION_ERROR);
+        out->decision = (mu_decision_t){.kind=MU_DECISION_COMPLETE};
+        out->text = bytes("no change");
+    }
+    return 0;
+}
+static mu_host_authorization_t approve_overwrite(void *state, const mu_request_t *r)
+{
+    writer_t *w = state;
+    CHECK(r->id == 2 && !w->approvals++);
+    if (w->when == USER_SAVE) put("note", "user");
+    w->stop = w->when == CANCEL_AT_REVIEW;
+    return MU_HOST_AUTH_ALLOW;
+}
+static int after_review(void *state, const mu_journal_entry_t *entry)
+{
+    writer_t *w = state;
+    if (entry->phase == MU_JOURNAL_ATTEMPT && entry->request->kind == MU_ACTION_REQUEST) {
+        CHECK(w->when == SAVE_AFTER_REVIEW && entry->request->id == 2 && !w->attempts++);
+        put("note", "user");
+    }
+    return 0;
+}
+static int should_stop(void *state) { return ((writer_t *)state)->stop; }
+
+static void overwrite_lifecycle(const char *root)
+{
+    writer_t writer = {0};
+    mu_local_selection_t s = {.config={root, 5000}};
+    mu_tool_adapter_t t = mu_local_select(&s, (mu_local_scope_t){.write=1});
+    mu_model_adapter_t model = {&writer, 1, 1024, open_probe, propose_overwrite, ok, discard, ok};
+    mu_host_storage_t storage = {0};
+    mu_host_journal_t journal = {.context=&writer, .write=after_review};
+    mu_host_config_t config = mu_task_host_config(5);
+    config.authorization_context = &writer;
+    config.authorize_request = approve_overwrite;
+    config.cancel = (mu_cancel_t){should_stop, &writer};
+    config.journal = &journal;
+    CHECK(mu_task_storage_init(&storage, &config.kernel));
+    for (save_time_t n = CANCEL_AT_REVIEW; n <= SAVE_AFTER_REVIEW; ++n) {
+        mu_host_result_t result;
+        char text[12] = {0};
+        FILE *f;
+        writer = (writer_t){.when=n};
+        put("note", "base");
+        CHECK(mu_host_run(&config, &model, &t, &storage, bytes("write"), &result) == MU_OK);
+        CHECK(result.error == MU_HOST_NO_ERROR && result.has_finish);
+        CHECK(result.finish == (writer.stop ? MU_CANCELLED : MU_COMPLETED));
+        CHECK(writer.models == (writer.stop ? 1 : 2) && writer.approvals == 1);
+        CHECK(writer.attempts == (n == SAVE_AFTER_REVIEW));
+        f = fopen("note", "rb");
+        CHECK(f && fread(text, 1, sizeof(text), f) == 4 && !fclose(f));
+        CHECK(!strcmp(text, writer.stop ? "base" : "user") && !unlink("note"));
+    }
+    mu_task_storage_close(&storage);
+}
+
+static void overwrite_limits(const char *root)
+{
+    mu_local_selection_t s = {.config={root, 5000}};
+    mu_tool_adapter_t t = mu_local_select(&s, (mu_local_scope_t){.write=1});
+    mu_request_t r = {.kind=MU_ACTION_REQUEST, .id=2};
+    mu_cancel_t cancel = {0};
+    mu_tool_output_t out;
+    mu_json_t json = {0};
+    char *data = malloc(MU_LOCAL_FILE_CAP + 2u);
+    char name[64] = "initial", previous[64], args[160];
+    size_t n;
+    void *owner;
+    FILE *f;
+    CHECK(data && t.guard && !t.open(t.configuration, &owner));
+    memset(data, 'x', MU_LOCAL_FILE_CAP);
+    data[MU_LOCAL_FILE_CAP] = '!';
+    data[MU_LOCAL_FILE_CAP+1] = 0;
+    put(name, data);
+    r.data.action.action = (mu_action_t){1,bytes("write_file"),
+        bytes("{\"path\":\"initial\",\"content\":\"mine\",\"overwrite\":true}")};
+    CHECK(t.guard(owner, &r, &cancel).size);
+    data[MU_LOCAL_FILE_CAP] = 0;
+    data[MU_LOCAL_FILE_CAP-1] = '!';
+    put(name, data);
+    free(data);
+    ++r.id;
+    CHECK(!t.guard(owner, &r, &cancel).size);
+    /* A fresh owner can still review an unchanged, partially read file
+     * as long as there is no earlier conflict or retirement. */
+    ++r.id;
+    r.data.action.action = (mu_action_t){1,bytes("read_file"),
+        bytes("{\"path\":\"initial\",\"offset\":0,\"length\":4096}")};
+    CHECK(!t.execute(owner, &r, &cancel, &out) && out.status == MU_ACTION_OK);
+    ++r.id;
+    r.data.action.action = (mu_action_t){1,bytes("write_file"),
+        bytes("{\"path\":\"initial\",\"content\":\"mine\",\"overwrite\":true}")};
+    CHECK(!t.guard(owner, &r, &cancel).size && !t.guard(owner, &r, &cancel).size);
+    /* Keep the disk footprint constant. Each distinct observed path
+     * consumes at least the actual range, plus its private metadata. */
+    for (n = 0; n <= MU_LOCAL_VERSION_CAP / 4096u; ++n) {
+        strcpy(previous, name);
+        snprintf(name, sizeof(name), "item-%zu", n);
+        CHECK(!rename(previous, name));
+        snprintf(args, sizeof(args), "{\"path\":\"%s\",\"offset\":0,\"length\":4096}", name);
+        ++r.id;
+        r.data.action.action = (mu_action_t){1,bytes("read_file"),bytes(args)};
+        CHECK(!t.execute(owner, &r, &cancel, &out) && out.status == MU_ACTION_OK);
+    }
+    /* An unknown path may be a retired conflict. A short read cannot
+     * restore its eligibility. A full read across pages can. */
+    snprintf(args, sizeof(args), "{\"path\":\"%s\",\"content\":\"fresh\",\"overwrite\":true}", name);
+    ++r.id;
+    r.data.action.action = (mu_action_t){1,bytes("write_file"),bytes(args)};
+    CHECK(t.guard(owner, &r, &cancel).size);
+    for (n = 4096u; n < MU_LOCAL_FILE_CAP; n += 4096u) {
+        snprintf(args, sizeof(args), "{\"path\":\"%s\",\"offset\":%zu,\"length\":4096}", name, n);
+        ++r.id;
+        r.data.action.action = (mu_action_t){1,bytes("read_file"),bytes(args)};
+        CHECK(!t.execute(owner, &r, &cancel, &out) && out.status == MU_ACTION_OK);
+    }
+    ++r.id;
+    snprintf(args, sizeof(args), "{\"path\":\"%s\",\"content\":\"fresh\",\"overwrite\":true}", name);
+    r.data.action.action = (mu_action_t){1,bytes("write_file"),bytes(args)};
+    CHECK(!t.guard(owner, &r, &cancel).size && !t.guard(owner, &r, &cancel).size);
+    CHECK(!rename(name, "item-0"));
+    ++r.id;
+    r.data.action.action.arguments = bytes("{\"path\":\"item-0\",\"content\":\"stale\",\"overwrite\":true}");
+    CHECK(t.guard(owner, &r, &cancel).size);
+    ++r.id;
+    r.data.action.action = (mu_action_t){1,bytes("read_file"),
+        bytes("{\"path\":\"item-0\",\"offset\":0,\"length\":4096}")};
+    CHECK(!t.execute(owner, &r, &cancel, &out) && out.status == MU_ACTION_OK);
+    ++r.id;
+    r.data.action.action = (mu_action_t){1,bytes("edit_file"),
+        bytes("{\"path\":\"item-0\",\"old_text\":\"!\",\"new_text\":\"?\"}")};
+    CHECK(!t.execute(owner, &r, &cancel, &out) && out.status == MU_ACTION_OK);
+    CHECK(mu_json_read(&json, out.output.data, out.output.size, MU_LOCAL_OUTPUT_CAP));
+    CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_doc_get_root(json.doc), "error"), "none"));
+    CHECK(yyjson_is_true(yyjson_obj_get(yyjson_doc_get_root(json.doc), "applied")));
+    mu_json_close(&json);
+    f = fopen("item-0","rb");
+    CHECK(f && !fseek(f, -1, SEEK_END) && fgetc(f) == '?' && !fclose(f));
+    ++r.id;
+    r.data.action.action = (mu_action_t){1,bytes("write_file"),
+        bytes("{\"path\":\"item-0\",\"content\":\"fresh\",\"overwrite\":true}")};
+    CHECK(t.guard(owner, &r, &cancel).size);
+    for (n = 0; n < MU_LOCAL_FILE_CAP; n += 4096u) {
+        snprintf(args, sizeof(args), "{\"path\":\"item-0\",\"offset\":%zu,\"length\":4096}", n);
+        ++r.id;
+        r.data.action.action = (mu_action_t){1,bytes("read_file"),bytes(args)};
+        CHECK(!t.execute(owner, &r, &cancel, &out) && out.status == MU_ACTION_OK);
+    }
+    ++r.id;
+    r.data.action.action = (mu_action_t){1,bytes("write_file"),
+        bytes("{\"path\":\"item-0\",\"content\":\"fresh\",\"overwrite\":true}")};
+    CHECK(!t.guard(owner, &r, &cancel).size && !t.guard(owner, &r, &cancel).size);
+    CHECK(!t.execute(owner, &r, &cancel, &out) && out.status == MU_ACTION_OK);
+    CHECK(!unlink("item-0") && !t.close(owner));
+}
+
+static void observe_target(mu_tool_adapter_t *t, void *owner, mu_request_t *r, mu_action_status_t status)
+{
+    mu_action_t write = r->data.action.action;
+    mu_tool_output_t out;
+    ++r->id;
+    ++r->data.action.model_request_id;
+    r->data.action.action = (mu_action_t){1,bytes("read_file"),
+        bytes("{\"path\":\"dir/target\",\"offset\":0,\"length\":4096}")};
+    CHECK(!t->execute(owner, r, &(mu_cancel_t){0}, &out) && out.status == status);
+    r->data.action.action = write;
+    ++r->id;
+    ++r->data.action.model_request_id;
+}
+
+/* The two guard calls straddle authorization. Mutate the actual directory
+ * between them and after the second call, before dispatch. */
+static void overwrite_review(const char *root)
+{
+    mu_local_selection_t s = {.config={root, 5000}};
+    mu_tool_adapter_t t = mu_local_select(&s, (mu_local_scope_t){.write=1});
+    mu_request_t r = {.kind=MU_ACTION_REQUEST, .id=2};
+    mu_cancel_t cancel = {0};
+    mu_tool_output_t out;
+    void *owner;
+    char text[16] = {0};
+    FILE *f;
+    r.data.action.model_request_id = 1;
+    r.data.action.action = (mu_action_t){1,bytes("write_file"),
+        bytes("{\"path\":\"dir/target\",\"content\":\"mine\",\"overwrite\":true}")};
+    CHECK(t.guard && !t.open(t.configuration, &owner));
+    CHECK(!mkdir("dir",0700) && !t.validate(owner, &r.data.action.action));
+    CHECK(!t.guard(owner, &r, &cancel).size);
+    CHECK(!rename("dir", "previous") && !mkdir("dir",0700));
+    CHECK(t.guard(owner, &r, &cancel).size && !rmdir("previous"));
+    ++r.id;
+    CHECK(!t.guard(owner, &r, &cancel).size);
+    put("dir/target", "other");
+    CHECK(t.guard(owner, &r, &cancel).size);
+    ++r.id;
+    CHECK(t.guard(owner, &r, &cancel).size);
+    observe_target(&t, owner, &r, MU_ACTION_OK);
+    CHECK(!t.guard(owner, &r, &cancel).size);
+    CHECK(!chmod("dir/target", 0600) && !chmod("dir/target", 0640));
+    CHECK(t.guard(owner, &r, &cancel).size);
+    observe_target(&t, owner, &r, MU_ACTION_OK);
+    CHECK(!t.guard(owner, &r, &cancel).size);
+    CHECK(!unlink("dir/target") && t.guard(owner, &r, &cancel).size);
+    ++r.id;
+    CHECK(!symlink("../AGENTS.md", "dir/target"));
+    CHECK(t.guard(owner, &r, &cancel).size && !unlink("dir/target"));
+    observe_target(&t, owner, &r, MU_ACTION_ERROR);
+    for (int mismatch = 0; mismatch < 3; ++mismatch) {
+        mu_request_t other;
+        ++r.id;
+        CHECK(!t.guard(owner, &r, &cancel).size);
+        other = r;
+        if (mismatch == 0) ++other.data.action.model_request_id;
+        if (mismatch == 1) ++other.data.action.action.id;
+        if (mismatch == 2) other.data.action.action.arguments =
+            bytes("{\"path\":\"dir/target\",\"content\":\"edit\",\"overwrite\":true}");
+        CHECK(t.guard(owner, &other, &cancel).size);
+        CHECK(!t.execute(owner, &r, &cancel, &out) && out.status == MU_ACTION_ERROR);
+        CHECK(access("dir/target", F_OK) != 0);
+    }
+    ++r.id;
+    put("dir/target", "start");
+    observe_target(&t, owner, &r, MU_ACTION_OK);
+    CHECK(!t.guard(owner, &r, &cancel).size);
+    CHECK(t.guard(owner, &r, &(mu_cancel_t){cancelled, NULL}).size);
+    ++r.id;
+    CHECK(!t.guard(owner, &r, &cancel).size && !t.guard(owner, &r, &cancel).size);
+    put("dir/target", "later");
+    CHECK(!t.execute(owner, &r, &cancel, &out) && out.status == MU_ACTION_ERROR);
+    CHECK(out.request_id == r.id && out.output.size > 0);
+    f = fopen("dir/target", "rb");
+    CHECK(f && fread(text, 1, sizeof(text), f) == 5 && !fclose(f) && !strcmp(text, "later"));
+    ++r.id;
+    CHECK(t.guard(owner, &r, &cancel).size);
+    observe_target(&t, owner, &r, MU_ACTION_OK);
+    CHECK(!t.guard(owner, &r, &cancel).size && !t.guard(owner, &r, &cancel).size);
+    ++r.id;
+    CHECK(!t.execute(owner, &r, &cancel, &out) && out.status == MU_ACTION_ERROR);
+    CHECK(!t.close(owner));
+    t = mu_local_select(&s, (mu_local_scope_t){.exec=1});
+    CHECK(!t.open(t.configuration, &owner));
+    CHECK(!unlink("dir/target") && !rmdir("dir"));
+    CHECK(!t.guard || !t.guard(owner, &r, &cancel).size);
+    CHECK(!t.close(owner));
+}
+
 static void boundaries(const char *root)
 {
     mu_local_selection_t s = {.config={root, 5000}, .directory_rules=1, .root_rules="root"};
@@ -251,6 +518,9 @@ int main(void)
     CHECK(getcwd(saved, sizeof(saved)) && mkdtemp(root) && !chdir(root));
     CHECK(!mkdir("a",0700) && !mkdir("a/b",0700));
     put("AGENTS.md", "root");
+    overwrite_review(root);
+    overwrite_lifecycle(root);
+    overwrite_limits(root);
     put("a/AGENTS.md", "outer");
     put("a/b/AGENTS.md", "nearest");
     o.workspace = root;

@@ -44,6 +44,11 @@ typedef struct {
     mu_finish_reason_t summary_finish; /**< Meaningful only when summary_has_finish is nonzero. */
     mu_host_error_t summary_error;  /**< Last auxiliary Host error, if any. */
     void *unclosed_summary;        /**< Native auxiliary model owner on close failure. */
+    /** Byte length of the final mandatory DECISION or CHECKPOINT index if
+     * successfully encoded but too large for summary_bytes (MU_SESSION_RESOURCE).
+     * Zero on success, optional detail omission and all other failures.
+     * Recompile users of earlier result layouts. */
+    size_t rejected_index_bytes;
 } mu_session_result_t;
 
 /** @brief Construct the built-in planner with bounded JSON evidence validation.
@@ -80,6 +85,10 @@ const char *mu_session_summary_instructions(void);
  * original observations, with an unmodified suffix of at least one group.
  * mu_decision evidence is untrusted data. Record references are scoped to the
  * originating model request. The workspace remains live through its tool batch.
+ * In an otherwise oversized DECISION or CHECKPOINT index, an event may
+ * replace its key with key_from_record. Read only the key from that earlier
+ * same-tool event in this summary. The earlier key is always explicit.
+ * Status, detail and observation lookup still belong to each event's own record.
  * Do not share the descriptor across concurrent runs, or reuse its references.
  * After DECISION, a custom planner must rebuild or replace the view at the
  * next model boundary. KEEP would retain stale state and is a policy error.

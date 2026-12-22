@@ -71,14 +71,17 @@ static void interact(mu_jobs_t *jobs)
     CHECK(n == 5 && !memcmp(data, "line\n", 5));
     CHECK(!mu_jobs_start(jobs, bytes(pty), &cancel, job));
     CHECK(mu_jobs_input(jobs, job, bytes(""), 1));
-    CHECK(!mu_jobs_input(jobs, job, bytes("abcd\n"), 0));
+    /* The receipt includes hexadecimal handles. Use a marker that cannot
+     * occur in a legitimate handle when checking that input stays private. */
+    CHECK(!mu_jobs_input(jobs, job, bytes("PTY_INPUT\n"), 0));
     s = settled(jobs);
     CHECK(s.pty && s.launched && s.code == 0 && !s.incomplete && !s.timeout);
     CHECK(mu_jobs_read(jobs, job, 1, 0, data, MU_JOB_LOG, &first, &n, &s));
     CHECK(!mu_jobs_read(jobs, job, 0, 0, data, MU_JOB_LOG, &first, &n, &s));
     data[n] = 0;
-    CHECK(strstr((char *)data, "received=abcd"));
-    CHECK(!mu_jobs_record(jobs, &receipt) && !receipt.live && !strstr(receipt.resources, "abcd"));
+    CHECK(strstr((char *)data, "received=PTY_INPUT"));
+    CHECK(!mu_jobs_record(jobs, &receipt) && !receipt.live && strstr(receipt.resources, job));
+    CHECK(!strstr(receipt.resources, "PTY_INPUT") && !strstr(receipt.resources, "received="));
 }
 
 static void foreground(mu_jobs_t *jobs)
@@ -88,6 +91,9 @@ static void foreground(mu_jobs_t *jobs)
     mu_local_scope_t scope = {.exec = 1, .jobs = jobs};
     mu_request_t r = {.id = 2, .kind = MU_ACTION_REQUEST};
     mu_tool_output_t out;
+    mu_job_page_t page = {.start = 7};
+    unsigned char saved[MU_LOCAL_OUTPUT_CAP];
+    mu_bytes_t receipt;
     mu_json_t json = {0};
     char text[256];
     const char *id;
@@ -103,6 +109,11 @@ static void foreground(mu_jobs_t *jobs)
     value = yyjson_doc_get_root(json.doc);
     id = mu_json_string(yyjson_obj_get(value, "log_job"));
     CHECK(id && yyjson_is_true(yyjson_obj_get(value, "stderr_truncated")));
+#ifndef MU_EXPERIMENT_HEAD_BYTES
+    CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_obj_get(value, "stderr_tail"), "text"),
+                            "\\x00FAIL_AFTER_PREFIX\n"));
+    CHECK(!yyjson_obj_get(value, "stdout_tail"));
+#endif
     CHECK(snprintf(text, sizeof(text), "{\"job\":\"%s\",\"stream\":\"stderr\",\"offset\":2049,\"limit\":100}", id) > 0);
     mu_json_close(&json);
     r.id = 4;
@@ -112,10 +123,32 @@ static void foreground(mu_jobs_t *jobs)
     CHECK(!adapter.execute(owner, &r, &cancel, &out) && out.status == MU_ACTION_OK);
     CHECK(mu_json_read(&json, out.output.data, out.output.size, MU_LOCAL_OUTPUT_CAP));
     value = yyjson_doc_get_root(json.doc);
+    CHECK(yyjson_equals_str(yyjson_obj_get(value, "stream"), "stderr"));
     CHECK(strstr(mu_json_string(yyjson_obj_get(value, "escaped_bytes")), "FAIL_AFTER_PREFIX"));
     CHECK(yyjson_get_uint(yyjson_obj_get(value, "exit_code")) == 1);
     mu_json_close(&json);
+    CHECK(out.output.size <= sizeof(saved));
+    memcpy(saved, out.output.data, out.output.size);
+    receipt = (mu_bytes_t){saved, out.output.size};
+    /* A retained byte sample does not extend the foreground job's lifetime. */
+    r.id = 6;
+    r.data.action.action = (mu_action_t){1, bytes("run_process"), bytes("{\"argv\":[\"true\"],\"cwd\":\".\"}")};
+    CHECK(!adapter.execute(owner, &r, &cancel, &out) && out.status == MU_ACTION_OK);
+    r.id = 8;
+    r.data.action.action = (mu_action_t){1, bytes("read_job"), bytes(text)};
+    CHECK(!adapter.execute(owner, &r, &cancel, &out) && out.status == MU_ACTION_ERROR);
+    CHECK(out.output.size == strlen("Unknown or expired job handle") &&
+          !memcmp(out.output.data, "Unknown or expired job handle", out.output.size));
     CHECK(!adapter.close(owner));
+    CHECK(mu_job_page_decode(bytes(text), receipt, NULL));
+    CHECK(mu_job_page_decode(bytes("{}"), receipt, &page) && page.start == 7);
+    CHECK(mu_job_page_decode(bytes(text), bytes("{}"), &page) && page.start == 7);
+    CHECK(!mu_job_page_decode(bytes(text), receipt, &page));
+    memset(saved, 0, sizeof(saved));
+    CHECK(strlen(page.job) == MU_JOB_HANDLE - 1 && strstr(text, page.job));
+    CHECK(page.stream == 1 && !page.pty && !page.incomplete);
+    CHECK(page.offset == 2049 && page.start == page.offset && page.next == page.end);
+    CHECK(page.end - page.start == strlen("FAIL_AFTER_PREFIX\n"));
 }
 static int stopped(void *context) { (void)context; return 1; }
 int main(void)

@@ -52,6 +52,10 @@ static int tool_validate(void *state, const mu_action_t *action)
 {
     fixture_t *f = state; return f->delegate.validate(f->delegate_state, action);
 }
+static mu_bytes_t tool_guard(void *state, const mu_request_t *request, const mu_cancel_t *cancel)
+{
+    fixture_t *f = state; return f->delegate.guard(f->delegate_state, request, cancel);
+}
 static int tool_execute(void *state, const mu_request_t *request, const mu_cancel_t *cancel, mu_tool_output_t *out)
 {
     fixture_t *f = state; int rc;
@@ -74,6 +78,7 @@ static mu_tool_adapter_t observed_tools(fixture_t *f, mu_tool_adapter_t delegate
     delegate.configuration = f;
     delegate.open = tool_open; delegate.validate = tool_validate;
     delegate.execute = tool_execute; delegate.close = tool_close;
+    if (delegate.guard) delegate.guard = tool_guard;
     return delegate;
 }
 static const mu_record_t *observation(const mu_context_t *context, size_t from_end)

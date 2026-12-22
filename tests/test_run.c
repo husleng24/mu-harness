@@ -177,6 +177,15 @@ int main(void)
     broken_tty = 0;
     CHECK(run(workspace, 1, 1, 1) == 130 && fixture.prepares == 1 && fixture.commits == 0 && fixture.discards == 1);
     CHECK(access(created, F_OK) != 0 && access(executed, F_OK) != 0);
+    {
+        char *feedback[] = {"--model", "fixture-model", "--workspace", workspace, "--allow-read",
+            "--allow-write", "--requests", "2", "--check", "created", "AGENTS.md", "--check-feedback", "--", "task"};
+        fixture = (struct mu_provider){.rules=1, .actions=1, .interrupt=1};
+        cancel_flag = 0;
+        CHECK(mu_run_command((int)(sizeof(feedback)/sizeof(*feedback)), feedback, &cancel_flag) == 130);
+        CHECK(fixture.prepares == 1 && fixture.commits == 0 && fixture.discards == 1);
+        CHECK(access(created, F_OK) != 0);
+    }
     memset(large, 'x', MU_CONTEXT_RULES_CAP + 1u);
     fd = open(path, O_WRONLY | O_TRUNC); CHECK(fd >= 0);
     CHECK(write(fd, large, MU_CONTEXT_RULES_CAP + 1u) == (ssize_t)(MU_CONTEXT_RULES_CAP + 1u) && close(fd) == 0);

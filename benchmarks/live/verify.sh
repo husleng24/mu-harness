@@ -1,5 +1,5 @@
 #!/bin/bash
-# Rebuild all published CSVs from redacted GitHub run metadata. No network or key.
+# Rebuild published tables and the long-task ledger offline. No network or key.
 set -euo pipefail
 src=$(cd "$(dirname "$0")" && pwd)
 scratch=$(mktemp -d)
@@ -9,7 +9,8 @@ for archive in "$src"/evidence/*.jsonl.gz; do
   name=${archive##*/}
   gzip -dc "$archive" > "${name%.gz}"
 done
-report() { python3 -B "$src/report.py" "$@"; }
+python=${1:-python3}
+report() { "$python" -B "$src/report.py" "$@"; }
 report 48996013523.jsonl 48997499044.jsonl
 report --study command 49059279745.jsonl
 report --study capture --inventory 49063836504.jsonl
@@ -30,7 +31,7 @@ report --study parity 49455086940.jsonl 49476191060.jsonl
 report --study compressor 49513801962.jsonl
 report --study reminder 49769986022.jsonl
 # Keep the verifier's three booleans separate from the runner's original events.
-python3 -B - "$src/evidence/49513801962-checks.jsonl" <<'PY'
+"$python" -B - "$src/evidence/49513801962-checks.jsonl" <<'PY'
 import json, sys
 from pathlib import Path
 trials = Path('49513801962.jsonl').read_text().splitlines()
@@ -48,4 +49,25 @@ PY
 for csv in "$src"/*.csv; do
   cmp "$csv" "${csv##*/}"
 done
-echo 'All trial tables and interruption inventories match.'
+long="$src/evidence/long-70"
+"$python" -B - "$long" <<'PY'
+import hashlib, json, sys
+from pathlib import Path
+from zipfile import ZipFile
+directory = Path(sys.argv[1])
+entries = json.loads((directory / 'artifacts.json').read_text())
+files = {p.stem: p for p in directory.glob('*.zip')}
+if len(files) != len(entries) or set(files) != {item['job'] for item in entries}:
+    raise SystemExit('Incomplete long-task artifact inventory')
+for item in entries:
+    path = files[item['job']]
+    if path.stat().st_size != item['size'] or hashlib.sha256(path.read_bytes()).hexdigest() != item['sha256']:
+        raise SystemExit('Long-task artifact digest mismatch')
+    with ZipFile(path) as archive:
+        head, suite = archive.read('runner.txt').decode().splitlines()[:2]
+        if head != item['commit'] or suite != '0b9fabbb63b9104d678fe965e1632f2dd9eaa2ea':
+            raise SystemExit('Long-task revision mismatch')
+PY
+"$python" -B "$src/deep_report.py" "$long"/*.zip > long.json
+cmp "$long/summary.json" long.json
+echo 'All trial tables, interruption inventories and long-task receipts match.'

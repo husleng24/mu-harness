@@ -48,6 +48,8 @@ mu run --provider "$MU_PROVIDER" --model "$MU_MODEL" \
 
 完整参数、结果、容量、平台条件与使用入口见 [Linux 本地工具](tools.md)。离线修复测试以 Fake 和 Codex＋假传输分别装配同一个 Host：先观察真实 C 测试失败，再修改、复测，最后用工作区外固定 oracle 独立核验；不把它当作真实模型编码成功。
 
+`mu run --check ACTUAL REFERENCE` 默认只在本地终验。若参照可公开，可同时传入 `--allow-write --check-feedback`，让模型在获批的目标文件操作后看到当次比较结论。审批、终验和预算保持独立。见[公开检查反馈](task-usage.md#公开检查反馈)。
+
 ## 工作区根规则
 
 文本 CLI 的 `--allow-read` 和 TUI 默认开启的读取／发送权限都包括在任务开始时读取并发送工作区根 `AGENTS.md`，包括只读任务。初始快照来自工作区根。`read_file` 还会读取目标沿途的 `AGENTS.md`，以 `directory_rules` 传达新增、变更和移除的规则，参见[项目规则](task-usage.md#项目规则)。不查找工作区以外的父级规则，不展开文件引用，不自动加载其他源码或 `.env`。

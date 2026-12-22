@@ -3,6 +3,11 @@ import collections
 import contextlib
 import io
 import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -11,6 +16,29 @@ import runner
 
 
 class Ablation(unittest.TestCase):
+    def test_experiment_patches_apply_to_the_worker_control(self):
+        here = Path(__file__).resolve().parent
+        source = here.parents[1]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            variants = sorted(here.glob('*.patch'))
+            self.assertTrue(variants)
+            # Match build-pair.sh without invoking Docker or touching the checkout.
+            paths = {line[6:] for variant in variants for line in variant.read_text().splitlines()
+                     if line.startswith('--- a/')}
+            for path in paths:
+                self.assertFalse(Path(path).is_absolute() or '..' in Path(path).parts)
+                (root/path).parent.mkdir(exist_ok=True, parents=True)
+                shutil.copyfile(source/path, root/path)
+            tools = 'adapters/tools/local_tools.c'
+            original = (source/tools).read_bytes()
+            control = subprocess.check_output([sys.executable, '-B', here/'tool_hints.py', 'mu-worker'],
+                                              input=original)
+            for variant in variants:
+                with self.subTest(variant=variant.name):
+                    (root/tools).write_bytes(original if variant.stem == 'reminder' else control)
+                    subprocess.run(['git', 'apply', '--no-index', '--check', variant], cwd=root, check=True)
+
     def test_screen_on_paired_tasks_including_failed_trial_costs(self):
         def rows(counts, cost):
             # Charge only the failed attempts so dropping them would change the verdict.

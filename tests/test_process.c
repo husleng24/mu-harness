@@ -114,7 +114,7 @@ static int fixture(int argc, char **argv)
         char out[1024], err[1024]; size_t i;
         memset(out, 'O', sizeof(out)); memset(err, 'E', sizeof(err));
         for (i = 0; i < 128; ++i) { send_bytes(1, out, sizeof(out)); send_bytes(2, err, sizeof(err)); }
-    } else if (strcmp(mode, "sequence") == 0) {
+    } else if (strcmp(mode, "sequence") == 0 || strcmp(mode, "failed-sequence") == 0) {
         unsigned char data[137];
         size_t offset = 0, total;
         CHECK(argc == 4);
@@ -126,6 +126,7 @@ static int fixture(int argc, char **argv)
             memset(data, 1, n); send_bytes(2, data, n);
             offset += n;
         }
+        if (!strcmp(mode, "failed-sequence")) return 7;
     } else if (strcmp(mode, "failure") == 0) {
         send_bytes(1, "output\n", 7); send_bytes(2, "error\n", 6); return 7;
     } else if (strcmp(mode, "bytes") == 0) {
@@ -271,6 +272,12 @@ static void user_shell(const char *workspace)
     CHECK(yyjson_equals_str(yyjson_obj_get(value, "stderr"), "warning"));
     CHECK(yyjson_get_sint(yyjson_obj_get(value, "exit_code")) == 7 && !mu_shell_close(owner));
     mu_json_close(&json);
+    CHECK(!mu_shell_run(&config, "printf '%3000s' .; exit 1", &none, &owner, &report));
+    CHECK(mu_json_read(&json, report.data, report.size, MU_LOCAL_OUTPUT_CAP));
+    value = yyjson_doc_get_root(json.doc);
+    CHECK(yyjson_is_true(yyjson_obj_get(value, "stdout_truncated")) && !yyjson_obj_get(value, "stdout_tail"));
+    CHECK(!mu_shell_close(owner));
+    mu_json_close(&json);
     CHECK(snprintf(path, sizeof(path), "%s/shell-ready", workspace) > 0);
     /* An external touch can be adopted by this test's subreaper if the
      * shell is cancelled before it reaps the child. Publish in the shell. */
@@ -356,7 +363,7 @@ int main(int argc, char **argv)
 #endif
     CHECK(yyjson_is_false(yyjson_obj_get(value, "output_incomplete")));
     {
-        const size_t lengths[] = {2047, 2048, 2049, 4097, 14719};
+        const size_t lengths[] = {2047, 2048, 2049, 2304, 2305, 4097, 14719};
         char length[32];
         command[2] = "sequence"; command[3] = length; command[4] = NULL;
         for (i = 0; i < sizeof(lengths) / sizeof(lengths[0]); ++i) {
@@ -369,6 +376,26 @@ int main(int argc, char **argv)
             CHECK(yyjson_get_bool(yyjson_obj_get(value, "stderr_truncated")) == truncated);
             check_sequence(yyjson_obj_get(value, "stdout"), lengths[i], 0);
             check_sequence(yyjson_obj_get(value, "stderr"), lengths[i], 1);
+#ifndef MU_EXPERIMENT_HEAD_BYTES
+            {
+                size_t j, extra = truncated ? lengths[i] - MU_PROCESS_CAPTURE_CAP : 0;
+                size_t tail = extra < 256 ? extra : 256;
+                command[2] = "failed-sequence";
+                CHECK(invoke(&tools, state, ".", command, no_cancel, &out) == 0);
+                value = decode(&json, out, MU_ACTION_ERROR);
+                CHECK(yyjson_get_int(yyjson_obj_get(value, "exit_code")) == 7);
+                for (j = 0; j < 2; ++j) {
+                    yyjson_val *part = yyjson_obj_get(value, j ? "stderr_tail" : "stdout_tail");
+                    check_sequence(yyjson_obj_get(value, j ? "stderr" : "stdout"), lengths[i], (int)j);
+                    CHECK(yyjson_get_bool(yyjson_obj_get(value, j ? "stderr_truncated" : "stdout_truncated")) == truncated);
+                    if (!truncated) { CHECK(!part); continue; }
+                    CHECK(yyjson_obj_size(part) == 2 && yyjson_is_uint(yyjson_obj_get(part, "omitted_bytes")));
+                    CHECK(yyjson_get_uint(yyjson_obj_get(part, "omitted_bytes")) == extra - tail);
+                    check_piece(yyjson_obj_get(part, "text"), lengths[i] - tail, tail, (int)j);
+                }
+                command[2] = "sequence";
+            }
+#endif
         }
         command[3] = NULL;
     }

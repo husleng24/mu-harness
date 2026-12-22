@@ -225,6 +225,7 @@ static int compact(const mu_session_config_t *c, const mu_model_adapter_t *model
     if (has_evidence(mode)) {
         mu_bytes_t view;
         result->error = mu_decision_build(snapshot, c, mode, &source, cut, &view);
+        result->rejected_index_bytes = snapshot->rejected_index_bytes;
         if (result->error != MU_SESSION_OK) goto done;
         memcpy(destination, view.data, view.size);
         size = view.size;

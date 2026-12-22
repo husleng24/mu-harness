@@ -302,6 +302,29 @@ class TestMeter(unittest.TestCase):
 
 
 class TestReport(unittest.TestCase):
+    def test_truncated_streams_belong_to_actual_processes(self):
+        event = dict(tools=['read_file', 'run_process', 'run_process'], call_groups=[1, 2, 3], repeated=0)
+        row = dict.fromkeys((*runner.TOOL_COUNTS, *runner.DIAGNOSTICS), 0)
+        row.update(client='mu-long', events=[event], observations=3, truncated=2, nonzero=1, denied=0,
+                   tool_errors=1, outcomes=['ok', 'ok', 'exit_nonzero'])
+        report.activity_metrics(row)  # Old rows cannot recover the stream split.
+        good = [[1, 'prefix', 'clear'], [2, 'adjacent', 'gap']]
+        report.activity_metrics(dict(row, process_streams=good))
+        for bad in (None, {}, good[:1], good[::-1], [good[0]]*2, [good[0]+['text'], good[1]],
+                    [good[0], [2, 'prefix', 'gap']],
+                    *([[i, a, b], good[1]] for i, a, b in (
+                        (0, 'prefix', 'clear'), (True, 'prefix', 'clear'), (-1, 'prefix', 'clear'),
+                        (3, 'prefix', 'clear'), (1, 'clear', 'clear'), (1, 'private', 'clear'),
+                        (1, 'clear', {}), (1, 'adjacent', 'clear'), (1, 'clear', 'gap')))):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, 'process streams'):
+                report.activity_metrics(dict(row, process_streams=bad))
+        rejected = dict(row, outcomes=['ok', 'invalid', 'exit_nonzero'], invalid=1, tool_errors=2,
+                        truncated=1, process_streams=[good[0]])
+        with self.assertRaisesRegex(ValueError, 'process streams'):
+            report.activity_metrics(rejected)
+        self.assertFalse(runner.valid_process_streams(dict(row, truncated=True), [good[0]]))
+        self.assertFalse(runner.valid_process_streams(dict(row, outcomes=['ok', 'ok', 'error']), good))
+
     def test_pre_fork_diagnostics_do_not_imply_a_launch_attempt(self):
         event = dict(tools=['run_process'], call_groups=[1], repeated=0)
         row = dict.fromkeys((*runner.TOOL_COUNTS, *runner.DIAGNOSTICS), 0)
@@ -326,6 +349,16 @@ class TestReport(unittest.TestCase):
         self.assertEqual(report.activity_metrics(timed_out)['returned_after'], 0)
         with self.assertRaises(ValueError):
             report.activity_metrics(dict(timed_out, signals=1))
+
+    def test_published_tables_precede_directory_diagnostics(self):
+        row = dict.fromkeys((*runner.TOOL_COUNTS, *runner.DIAGNOSTICS), 0)
+        row.update(client='mu-output-16384', observations=1, denied=0, tool_errors=1,
+                   events=[dict(tools=['read_file'], call_groups=[1], repeated=0)])
+        old = report.activity_metrics(dict(row, outcomes=['read_open']))
+        new = report.activity_metrics(dict(row, outcomes=['read_directory']))
+        self.assertEqual((new['read_failures'], new['read_directory'], new['read_open']), (1, 1, 0))
+        self.assertNotIn('read_directory', report.csv_fields([old], 'output'))
+        self.assertIn('read_directory', report.csv_fields([old, new], 'output'))
 
     def test_pre_fork_errors_are_not_command_returns(self):
         event = dict(tools=['write_file', 'run_process'], call_groups=[1, 2], repeated=0)
@@ -454,6 +487,8 @@ class TestReport(unittest.TestCase):
                 self.assertAlmostEqual(price(14, hour, minute), 0.00851 * rate)
         self.assertAlmostEqual(price(13, 6, 0), 0.00851)
         self.assertAlmostEqual(price(15, 6, 0), 0.01702)
+        self.assertAlmostEqual(price(21, 9, 59), 0.01702)
+        self.assertAlmostEqual(price(21, 10, 0), 0.00851)
         with self.assertRaisesRegex(ValueError, 'holidays'):
             price(16, 6, 0)
 

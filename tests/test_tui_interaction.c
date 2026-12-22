@@ -227,6 +227,17 @@ static void presentation(void)
     CHECK(wcsstr(out, L"  | begin\n") && wcsstr(out, L"  | end\n") && !wcsstr(out, L"display folded"));
     present(out, 8192, &r, MU_TUI_TOOLS_FULL);
     CHECK(wcsstr(out, L"\"omitted_bytes\":90") && wcsstr(out, L"\"tail\":\"end\""));
+    r.data.observation.output = bytes("{\"started\":true,\"exit_code\":3,\"signal\":0,\"launch_errno\":0,\"timed_out\":false,"
+        "\"cancelled\":false,\"output_incomplete\":false,\"stdout_truncated\":true,\"stderr_truncated\":true,"
+        "\"encoding\":\"escaped-bytes\",\"stdout\":\"opening\",\"stderr\":\"checking\","
+        "\"stdout_tail\":{\"omitted_bytes\":0,\"text\":\"finished\"},"
+        "\"stderr_tail\":{\"omitted_bytes\":72,\"text\":\"FAILED\"},\"error\":\"process_exit\"}");
+    present(out, 8192, &r, MU_TUI_TOOLS_COMPACT);
+    CHECK(wcsstr(out, L"exit 3") && wcsstr(out, L"stdout truncated") && wcsstr(out, L"stderr truncated"));
+    CHECK(wcsstr(out, L"  | opening\n") && wcsstr(out, L"  | finished\n") && wcsstr(out, L"72 bytes omitted"));
+    CHECK(wcsstr(out, L"  | checking\n") && wcsstr(out, L"  | FAILED\n"));
+    present(out, 8192, &r, MU_TUI_TOOLS_FULL);
+    CHECK(wcsstr(out, L"\"omitted_bytes\":72") && wcsstr(out, L"\"text\":\"FAILED\""));
     {
         char log[2048];
         int length = snprintf(log, sizeof(log), "{\"started\":true,\"exit_code\":2,\"signal\":0,\"launch_errno\":0,"

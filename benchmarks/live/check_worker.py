@@ -124,7 +124,9 @@ def check(binary, command, cap=2048, head=None):
     expected = '0' * 69999 + '1'
     if head is None:
         assert actual['stderr'] == expected[:cap]
+        assert actual['stderr_tail'] == dict(text=expected[-256:], omitted_bytes=len(expected) - cap - 256)
     else:
+        assert 'stderr_tail' not in actual
         assert actual['stderr'] == dict(head=expected[:head], omitted_bytes=len(expected) - cap,
                                         tail=expected[len(expected) - (cap - head):])
     assert all(m['status'] == 'error' for m in observations)
@@ -213,6 +215,25 @@ def check_search_ranges(binary, baseline=False):
         print(binary, 'scoped search', [len(r['matches']) for r in results], 'both complete')
     print(binary, 'search', len(ranges), 'reads', sum(len(t.encode()) for t in text), 'bytes',
           'body', code in text, 'distinct summaries', len(set(details)))
+
+
+def check_streams(binary):
+    """Published indices include earlier invalid actions and exclude historical lookups."""
+    def command(script):
+        return 'run_process', dict(cwd='.', argv=['sh', '-c', script])
+
+    noise = command('true')
+    replies = [batch(0, ('run_process', {}), command("printf '%02049d' 1"),
+                     command("printf '%02049d' 2; printf '%02400d' 3 >&2; exit 7")),
+               batch(1, noise), batch(2, noise),
+               batch(3, ('read_evidence', dict(source_revision=14, record=7))),
+               dict(role='assistant', content='done')]
+    *packets, row = exercise(binary, replies, mode='--long')
+    first = json.loads(packets[1]['messages'][-1]['content'])
+    retrieved = json.loads(packets[4]['messages'][-1]['content'])['records'][-1]
+    assert first['status'] == 'error' and retrieved['status'] == 'ok' and first['output'] == retrieved['output']
+    assert row['outcomes'] == ['invalid', 'ok', 'exit_nonzero', 'ok', 'ok', 'ok']
+    assert row['truncated'] == 2 and row['process_streams'] == [[1, 'prefix', 'clear'], [2, 'adjacent', 'gap']]
 
 
 def check_lookup_effects(binary, baseline=False):
@@ -910,6 +931,7 @@ if __name__ == '__main__':
         check_diagnostics(Path('build/mu-worker'))
         sys.exit(0)
     if sys.argv[1] == 'long':
+        check_streams('build/mu-worker')
         for probe in (check_search_ranges, check_edit_preview, check_file_failures, check_lookup_effects):
             probe('build/mu-worker')
             if len(sys.argv) == 3:

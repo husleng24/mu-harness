@@ -114,7 +114,7 @@ def trials(source, scope="full", suite=None):
             yield pos % size, row, order, shift, prompt, hashlib.sha256(prompt.encode()).hexdigest()
 
 
-def local_model(path, context):
+def local_model(path, context, *, weights=WEIGHTS):
     import llama_cpp
     if llama_cpp.__version__ != "0.3.16":
         raise ValueError("Use llama-cpp-python 0.3.16")
@@ -122,11 +122,11 @@ def local_model(path, context):
     with path.open("rb") as stream:
         for data in iter(lambda: stream.read(1024 * 1024), b""):
             h.update(data)
-    if h.hexdigest() not in WEIGHTS:
+    if h.hexdigest() not in weights:
         raise ValueError("Expected one of the pinned Qwen3 weights")
     model = llama_cpp.Llama(model_path=str(path), n_gpu_layers=0, seed=31, n_ctx=context,
                             n_threads=4, n_threads_batch=4, n_ubatch=512, n_batch=512, verbose=False)
-    return model, WEIGHTS[h.hexdigest()]
+    return model, weights[h.hexdigest()]
 
 
 def option_scorer(model, letters):

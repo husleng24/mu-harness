@@ -1,5 +1,5 @@
 #!/bin/bash
-# Observe a disposable DeepSWE checkout after the worker exits. Do not
+# Observe a disposable DeepSWE checkout between requests or after exit. Do not
 # refresh the index, change Git configuration or export any paths.
 set -euo pipefail
 repo=(git --no-optional-locks -c safe.directory="$PWD" -c core.fsmonitor=false)
@@ -9,7 +9,14 @@ else
   [[ $? == 1 ]] || exit 2
   committed=yes
 fi
-pending=$("${repo[@]}" status --porcelain=v1 -z --untracked-files=normal | wc -c)
+# A generated cache can leave the checkout pending for every subsequent
+# turn. Track staged and tracked files separately at model boundaries.
+case ${2-normal} in
+  normal) untracked=normal ;;
+  tracked) untracked=no ;;
+  *) exit 2 ;;
+esac
+pending=$("${repo[@]}" status --porcelain=v1 -z --untracked-files="$untracked" | wc -c)
 if [[ "$committed" == yes ]]; then
   if (( pending )); then echo both; else echo committed; fi
 else

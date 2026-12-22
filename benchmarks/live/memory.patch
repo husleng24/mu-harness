@@ -1,16 +1,31 @@
 --- a/benchmarks/harbor/worker.c
 +++ b/benchmarks/harbor/worker.c
-@@ -140,15 +140,15 @@
+@@ -143,29 +143,17 @@
+ }
+
+-static mu_memory_options_t memory_profile(const char *profile)
+-{
+-    if (!strcmp(profile, "--long")) return (mu_memory_options_t){MU_MEMORY_DECISION, 0, 2};
+-    if (!strcmp(profile, "--native")) return (mu_memory_options_t){MU_MEMORY_DECISION, 0, LONG_REQUESTS};
+-    if (!strcmp(profile, "--checkpoint")) return (mu_memory_options_t){MU_MEMORY_CHECKPOINT, 8, 2};
+-    if (!strcmp(profile, "--checkpoint=4,2")) return (mu_memory_options_t){MU_MEMORY_CHECKPOINT, 4, 2};
+-    if (!strcmp(profile, "--checkpoint=3,1")) return (mu_memory_options_t){MU_MEMORY_CHECKPOINT, 3, 1};
+-    if (!strcmp(profile, "--checkpoint=2,1")) return (mu_memory_options_t){MU_MEMORY_CHECKPOINT, 2, 1};
+-    return (mu_memory_options_t){0};
+-}
+-
  int main(int argc, char **argv)
  {
--    int extended = argc == 5 && !strcmp(argv[3], "--long");
+-    const char *profile = argc == 5 ? argv[3] : "";
+-    mu_memory_options_t memory = memory_profile(profile);
+-    int extended = memory.mode != MU_MEMORY_KEEP;
 -    mu_local_decision_t decision;
      char workspace[1024];
      const char *error;
      mu_task_options_t options = mu_task_options_defaults();
 +    /* Both arms get the same projection instructions before any selection. */
 +    const mu_memory_options_t adaptive = {MU_MEMORY_ADAPTIVE, 4, 1};
-     mu_memory_options_t memory = {0};
++    mu_memory_options_t memory = {0};
      mu_session_config_t config = {0};
      mu_session_result_t result = {0};
      mu_task_t *task = NULL;
@@ -20,10 +35,10 @@
 +    mu_model_adapter_t model, summary;
      diagnostics_t counts = {0};
      size_t i;
-@@ -156,19 +156,13 @@
+@@ -173,18 +161,13 @@
      /* This guard prevents accidental use on the runner. Only the external
       * orchestrator can ensure a fresh sandbox with no keys or host mounts. */
--    if ((argc != 4 && !extended && !(argc == 5 && !strcmp(argv[3], "--search"))) ||
+-    if ((argc != 4 && !extended && strcmp(profile, "--search")) ||
 -        strcmp(argv[1], "--isolated-harbor") || access("/.dockerenv", F_OK) ||
 +    if (argc != 5 || strcmp(argv[1], "--isolated-harbor") || access("/.dockerenv", F_OK) ||
          !getcwd(workspace, sizeof(workspace)) || !strcmp(workspace, "/")) return 2;
@@ -38,14 +53,13 @@
 -    if (extended) {
 -        if (mu_local_decision_init(&decision, options.text) != MU_OK) return 1;
 -        options.scope.evidence = &decision.evidence;
--        memory = (mu_memory_options_t){MU_MEMORY_DECISION, 0, 2};
 -        mu_task_decision_config(&config, &decision.memory);
 -    }
      counts.scope = options.scope;
 +    config.host = mu_task_host_config(64);
      config.host.authorization_context = &counts;
      config.host.observe = observe;
-@@ -176,14 +170,20 @@
+@@ -192,14 +175,20 @@
      config.host.authorize_request = sandbox_policy;
      config.policy = mu_summary_policy(&memory);
 -    config.model_requests = extended ? LONG_REQUESTS : 20;
@@ -71,7 +85,7 @@
 +    if (mu_task_run(task, &config, &model, memory.mode == MU_MEMORY_ADAPTIVE ? &summary : NULL, &result) != MU_OK) {
          (void)mu_task_close(task);
          return 1;
-@@ -202,5 +202,6 @@
+@@ -218,5 +207,6 @@
      for (i = 0; i < counts.observations; ++i)
          if (printf("%s\"%s\"", i ? "," : "", counts.outcomes[i]) < 0) return 1;
 -    if (printf("],\"dispatch_limit\":%zu,\"dispatches\":%zu,\"summary_dispatches\":%zu,\"proposed\":%zu,\"validated\":%zu,"
@@ -79,7 +93,7 @@
 +               "\"dispatch_limit\":%zu,\"dispatches\":%zu,\"summary_dispatches\":%zu,\"proposed\":%zu,\"validated\":%zu,"
                 "\"authorized\":%zu,\"executed\":%zu,\"observations\":%zu,\"tool_errors\":%zu,\"denied\":%zu,"
                 "\"invalid\":%zu,\"truncated\":%zu,\"nonzero\":%zu,\"launch\":%zu,\"timeouts\":%zu,"
-@@ -208,4 +209,6 @@
+@@ -224,4 +214,6 @@
                 "\"incomplete\":%zu,\"signals\":%zu,\"cleanup_failed\":%d,\"observation_missing\":%d,"
                 "\"last_request_id\":%zu,\"chat_error\":\"%s\",\"session_error\":%d,\"host_error\":%d,\"finish\":%d}\n",
 +               result.main.context_generation, result.main.archived_records,

@@ -20,6 +20,8 @@ static void write_text(mu_tool_adapter_t *t, void *state, size_t id, const char 
     mu_tool_output_t out;
     r.data.action.action = (mu_action_t){1, bytes("write_file"), bytes(args)};
     CHECK(!t->validate(state, &r.data.action.action));
+    CHECK(t->guard && !t->guard(state, &r, &(mu_cancel_t){0}).size);
+    CHECK(!t->guard(state, &r, &(mu_cancel_t){0}).size);
     CHECK(!t->execute(state, &r, &(mu_cancel_t){0}, &out));
     CHECK(out.request_id == id && out.status == MU_ACTION_OK);
 }

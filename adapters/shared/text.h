@@ -18,13 +18,17 @@ static inline void mu_text_add(mu_text_t *out, const char *fmt, ...)
     if (n < 0 || (size_t)n >= out->capacity - out->size) out->failed = 1;
     else out->size += (size_t)n;
 }
+static inline int mu_text_needs_escape(unsigned char c)
+{
+    return c < ' ' || c >= 127 || c == '\\' || c == '"';
+}
 static inline void mu_text_escape(mu_text_t *out, const char *data, size_t size)
 {
     static const char hex[] = "0123456789abcdef";
     size_t i;
     for (i = 0; i < size && !out->failed; ++i) {
         unsigned char c = (unsigned char)data[i];
-        int escape = c < ' ' || c >= 127 || c == '\\' || c == '"';
+        int escape = mu_text_needs_escape(c);
         if (out->capacity - out->size <= (escape ? 4u : 1u)) { out->failed = 1; break; }
         if (escape) {
             out->data[out->size++] = '\\';
