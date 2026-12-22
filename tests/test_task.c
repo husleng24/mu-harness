@@ -96,11 +96,11 @@ static int plan_actions(void *state, const mu_model_input_t *input, const mu_too
 static int violate(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools, size_t count,
                    const mu_request_t *r, const mu_cancel_t *cancel, mu_model_output_t *out)
 {
-    static const char *names[] = {"write_file", "edit_file", "run_process", "start_process", "send_job_input",
+    static const char *names[] = {"write_file", "apply_edits", "bash", "start_process", "send_job_input",
                                   "mcp_local_send", "delegate", "unknown_tool"};
     static const char *args[] = {"{\"path\":\"forbidden\",\"content\":\"BAD\",\"overwrite\":false}",
-        "{\"path\":\"AGENTS.md\",\"old_text\":\"root\",\"new_text\":\"BAD\"}",
-        "{\"argv\":[\"touch\",\"forbidden\"],\"cwd\":\".\"}",
+        "{\"path\":\"AGENTS.md\",\"edits\":[{\"old_text\":\"root\",\"new_text\":\"BAD\"}]}",
+        "{\"command\":\"touch forbidden\",\"cwd\":\".\"}",
         "{\"argv\":[\"touch\",\"forbidden\"],\"cwd\":\".\",\"pty\":false}",
         "{\"job\":\"1111111111111111\",\"text\":\"BAD\",\"eof\":true}", "{}", "{}", "{}"};
     probe_t *p = state;
@@ -196,7 +196,7 @@ static int should_stop(void *state) { return ((writer_t *)state)->stop; }
 static void overwrite_lifecycle(const char *root)
 {
     writer_t writer = {0};
-    mu_local_selection_t s = {.config={root, 5000}};
+    mu_local_selection_t s = {.workspace = root, .process_timeout_ms = 5000};
     mu_tool_adapter_t t = mu_local_select(&s, (mu_local_scope_t){.write=1});
     mu_model_adapter_t model = {&writer, 1, 1024, open_probe, propose_overwrite, ok, discard, ok};
     mu_host_storage_t storage = {0};
@@ -227,7 +227,7 @@ static void overwrite_lifecycle(const char *root)
 
 static void overwrite_limits(const char *root)
 {
-    mu_local_selection_t s = {.config={root, 5000}};
+    mu_local_selection_t s = {.workspace = root, .process_timeout_ms = 5000};
     mu_tool_adapter_t t = mu_local_select(&s, (mu_local_scope_t){.write=1});
     mu_request_t r = {.kind=MU_ACTION_REQUEST, .id=2};
     mu_cancel_t cancel = {0};
@@ -298,8 +298,8 @@ static void overwrite_limits(const char *root)
         bytes("{\"path\":\"item-0\",\"offset\":0,\"length\":4096}")};
     CHECK(!t.execute(owner, &r, &cancel, &out) && out.status == MU_ACTION_OK);
     ++r.id;
-    r.data.action.action = (mu_action_t){1,bytes("edit_file"),
-        bytes("{\"path\":\"item-0\",\"old_text\":\"!\",\"new_text\":\"?\"}")};
+    r.data.action.action = (mu_action_t){1,bytes("apply_edits"),
+        bytes("{\"path\":\"item-0\",\"edits\":[{\"old_text\":\"!\",\"new_text\":\"?\"}]}")};
     CHECK(!t.execute(owner, &r, &cancel, &out) && out.status == MU_ACTION_OK);
     CHECK(mu_json_read(&json, out.output.data, out.output.size, MU_LOCAL_OUTPUT_CAP));
     CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_doc_get_root(json.doc), "error"), "none"));
@@ -343,7 +343,7 @@ static void observe_target(mu_tool_adapter_t *t, void *owner, mu_request_t *r, m
  * between them and after the second call, before dispatch. */
 static void overwrite_review(const char *root)
 {
-    mu_local_selection_t s = {.config={root, 5000}};
+    mu_local_selection_t s = {.workspace = root, .process_timeout_ms = 5000};
     mu_tool_adapter_t t = mu_local_select(&s, (mu_local_scope_t){.write=1});
     mu_request_t r = {.kind=MU_ACTION_REQUEST, .id=2};
     mu_cancel_t cancel = {0};
@@ -417,7 +417,7 @@ static void overwrite_review(const char *root)
 
 static void boundaries(const char *root)
 {
-    mu_local_selection_t s = {.config={root, 5000}, .directory_rules=1, .root_rules="root"};
+    mu_local_selection_t s = {.workspace = root, .process_timeout_ms = 5000, .directory_rules=1, .root_rules="root"};
     mu_tool_adapter_t t;
     struct stat st;
     mu_workspace_id_t id;
@@ -429,10 +429,15 @@ static void boundaries(const char *root)
     CHECK(!stat(".", &st));
     id = (mu_workspace_id_t){st.st_dev, st.st_ino};
     s.expected = &id;
-    t = mu_local_select(&s, (mu_local_scope_t){.write=1, .exec=1});
+    t = mu_local_select(&s, (mu_local_scope_t){.write=1,.exec=1});
     CHECK(t.guard && !t.open(t.configuration, &owner));
     r.data.action.model_request_id = 1;
-    r.data.action.action = (mu_action_t){1,bytes("run_process"),bytes("{\"argv\":[\"true\"],\"cwd\":\"a/b\"}")};
+    r.data.action.action = (mu_action_t){1,bytes("bash"),bytes("{\"command\":\"true\",\"cwd\":\"a/b\"}")};
+    CHECK(!t.validate(owner, &r.data.action.action) && t.guard(owner, &r, &cancel).size);
+    r.data.action.action = (mu_action_t){1,bytes("apply_edits"),
+        bytes("{\"path\":\"a/b/new\",\"edits\":[{\"old_text\":\"abc\",\"new_text\":\"def\"}]}")};
+    CHECK(!t.validate(owner, &r.data.action.action) && t.guard(owner, &r, &cancel).size);
+    r.data.action.action = (mu_action_t){1,bytes("bash"),bytes("{\"command\":\"true\",\"cwd\":\"a/b\"}")};
     CHECK(t.guard(owner, &r, &cancel).size);
     CHECK(!unlink("a/b/AGENTS.md") && !unlink("a/AGENTS.md"));
     CHECK(!t.guard(owner, &r, &cancel).size);
@@ -538,6 +543,8 @@ int main(void)
         mu_run_options_t run;
         CHECK(mu_task_options_parse((int)(sizeof(argv)/sizeof(*argv)), argv, &run));
         CHECK(run.task.plan && !run.task.scope.write && !run.task.scope.exec && !run.task.jobs);
+        argv[7] = "--coding-tools";
+        CHECK(!mu_task_options_parse((int)(sizeof(argv)/sizeof(*argv)), argv, &run));
     }
     CHECK(!unlink("AGENTS.md") && !unlink("a/b/new") && !rmdir("a/b") && !rmdir("a"));
     CHECK(!chdir(saved) && !rmdir(root));

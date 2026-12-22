@@ -87,7 +87,7 @@ static void interact(mu_jobs_t *jobs)
 static void foreground(mu_jobs_t *jobs)
 {
     mu_tool_adapter_t adapter;
-    mu_local_selection_t selection = {.config = {root, 5000}, .expected = &identity};
+    mu_local_selection_t selection = {.workspace = root, .process_timeout_ms = 5000, .expected = &identity};
     mu_local_scope_t scope = {.exec = 1, .jobs = jobs};
     mu_request_t r = {.id = 2, .kind = MU_ACTION_REQUEST};
     mu_tool_output_t out;
@@ -99,10 +99,23 @@ static void foreground(mu_jobs_t *jobs)
     const char *id;
     yyjson_val *value;
     void *owner;
+    size_t i;
+    const char *invalid[] = {
+        "{}", "{\"argv\":[],\"cwd\":\".\",\"pty\":false}", "{\"argv\":[\"\"],\"cwd\":\".\",\"pty\":false}",
+        "{\"argv\":[1],\"cwd\":\".\",\"pty\":false}", "{\"argv\":[\"echo\"],\"cwd\":\"../\",\"pty\":false}",
+        "{\"argv\":[\"echo\"],\"cwd\":\"/tmp\",\"pty\":false}",
+        "{\"argv\":[\"echo\"],\"cwd\":\".\",\"env\":{},\"pty\":true}",
+        "{\"argv\":[\"echo\",\"a\\u0000b\"],\"cwd\":\".\",\"pty\":true}",
+        "{\"argv\":[\"echo\"],\"cwd\":\".\"}", "{\"command\":\"echo\",\"cwd\":\".\",\"pty\":false}"
+    };
     adapter = mu_local_select(&selection, scope);
     CHECK(!adapter.open(adapter.configuration, &owner));
-    r.data.action.action = (mu_action_t){1, bytes("run_process"), bytes("{\"argv\":[\"sh\",\"-c\","
-        "\"head -c 2049 /dev/zero >&2; echo FAIL_AFTER_PREFIX >&2; exit 1\"],\"cwd\":\".\"}")};
+    for (i = 0; i < sizeof(invalid)/sizeof(*invalid); ++i) {
+        mu_action_t action = {1, bytes("start_process"), bytes(invalid[i])};
+        CHECK(adapter.validate(owner, &action));
+    }
+    r.data.action.action = (mu_action_t){1, bytes("bash"), bytes("{\"command\":"
+        "\"head -c 2049 /dev/zero >&2; echo FAIL_AFTER_PREFIX >&2; exit 1\",\"cwd\":\".\"}")};
     CHECK(!adapter.validate(owner, &r.data.action.action));
     CHECK(!adapter.execute(owner, &r, &cancel, &out) && out.status == MU_ACTION_ERROR);
     CHECK(mu_json_read(&json, out.output.data, out.output.size, MU_LOCAL_OUTPUT_CAP));
@@ -132,7 +145,7 @@ static void foreground(mu_jobs_t *jobs)
     receipt = (mu_bytes_t){saved, out.output.size};
     /* A retained byte sample does not extend the foreground job's lifetime. */
     r.id = 6;
-    r.data.action.action = (mu_action_t){1, bytes("run_process"), bytes("{\"argv\":[\"true\"],\"cwd\":\".\"}")};
+    r.data.action.action = (mu_action_t){1, bytes("bash"), bytes("{\"command\":\"true\",\"cwd\":\".\"}")};
     CHECK(!adapter.execute(owner, &r, &cancel, &out) && out.status == MU_ACTION_OK);
     r.id = 8;
     r.data.action.action = (mu_action_t){1, bytes("read_job"), bytes(text)};

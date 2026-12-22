@@ -337,6 +337,8 @@ static int transcript(mu_tui_page_t *p, const mu_tui_view_t *v)
         if (s->expands && !literal(p, "Beyond the listed plan scope. Review additional file or external effects above.\n"))
             return 0;
         if (op == MU_LOCAL_MCP && !literal(p, "Sends these parameters to the named service. May have external effects.\n")) return 0;
+        if (op == MU_LOCAL_PROCESS &&
+            !literal(p, "Runs /bin/bash with pipefail. This script can access files outside the workspace.\n")) return 0;
         if (op == MU_LOCAL_LOG && !literal(p, "Sends log bytes, including possible PTY echo, to the model.\n")) return 0;
         if ((op == MU_LOCAL_START || op == MU_LOCAL_INPUT) &&
             !literal(p, "Can execute commands. PTY may echo. Do not enter secrets.\n")) return 0;

@@ -1,6 +1,6 @@
 #ifndef MU_RULES_H
 #define MU_RULES_H
-#include "local_tools.h"
+#include "local_internal.h"
 
 /** @file rules.h
  * @brief Per-Run directory guidance, read only with workspace consent.
@@ -16,10 +16,11 @@ void mu_rules_close(mu_rules_t *rules);
  * denial otherwise. No tool execution, approval or version advancement. */
 const char *mu_rules_check(mu_rules_t *rules, mu_local_operation_t op, const mu_request_t *request,
                            const mu_cancel_t *cancel);
-/** Add newly observed rule versions to an internal read_file JSON object,
- * including a missing target. On error replace output with a diagnostic
- * and leave all versions unchanged. buffer provides MU_LOCAL_OUTPUT_CAP
- * bytes borrowed until the next call. Serialized with check and close. */
-void mu_rules_read(mu_rules_t *rules, const mu_request_t *request, const mu_cancel_t *cancel,
-                   char *buffer, mu_tool_output_t *output);
+/** Read once with space reserved for the complete set of new rules.
+ * A missing target can still return guidance. A guidance error replaces
+ * the result without publishing rule changes. buffer holds MU_LOCAL_OUTPUT_CAP
+ * bytes borrowed until the next call. Serialized with check and close.
+ * Return nonzero if no observation could be prepared. */
+int mu_rules_read(mu_rules_t *rules, mu_files_t *files, const mu_request_t *request,
+                  const mu_cancel_t *cancel, char *buffer, mu_tool_output_t *output);
 #endif

@@ -28,7 +28,7 @@ cmake --build build-tools -j2
 ctest --test-dir build-tools --output-on-failure
 ```
 
-提供 `read_file / read_evidence / write_file / edit_file / run_process` 和可选的 `find_paths / search_text`，通过既有工具接口与同一个 Host 调度。`--plan` 只读规划，`--diff` 和 `--check` 生成本地报告。进程、项目规则、Skills、MCP、委派和接收改动的选项见[任务操作说明](task-usage.md)。文件语义用 C 实现，底层使用 Linux 或 macOS 文件接口，进程管理使用对应的平台接口，编译、测试、Git 与 shell 使用现成程序。
+[编码工具](coding-tools.md)按授权提供 `read_file / read_evidence / write_file / apply_edits / bash / read_job` 和可选的 `find_paths / search_text`，通过既有工具接口与同一个 Host 调度。`--plan` 只读规划，`--diff` 和 `--check` 生成本地报告。进程、项目规则、Skills、MCP、委派和接收改动的选项见[任务操作说明](task-usage.md)。文件语义用 C 实现，底层使用 Linux 或 macOS 文件接口，进程管理使用对应的平台接口，编译、测试、Git 与 shell 使用现成程序。
 
 `mu run --allow-read` 默认使用 [Decision Memory](memory-usage.md#使用-decision)，提供 `read_file` 和同一任务内的 `read_evidence`。保留最近两组原始交互，较早的细节可按已列出的引用回查。用 `--memory keep` 恢复完整历史并关闭回查工具。默认无持久化或辅助模型请求。
 
@@ -156,7 +156,7 @@ ctest --test-dir build-codex --output-on-failure
 | 解析／构造内存 | 读取按有界输入计算 yyjson pool；每次 prepare 的 writer 固定 8 MiB，无隐式增长 |
 | 单决策 | 最多 8 个动作；文本、名称、参数合计 64 KiB；原生 ID 最多 127 字节 |
 | 工作区与文件路径 | 1023 字节；逐组件打开且不跟随符号链接 |
-| 单次文件范围 | 最多 4096 字节，额外探测至多 1 字节判断字符边界和 more。观察容量 32 KiB，覆盖 JSON 最坏转义 |
+| 单次文件范围 | 请求 1 至 24,576 字节，额外探测至多 1 字节。转义、目录规则或 UTF-8 边界会缩短页面。以 `next_offset` 续读，观察总量最多 32 KiB |
 | 公共历史 | 基础容量为 128 条记录和 512 KiB。单任务 Decision 根据 `--steps` 一次分配 1 至 16 倍基础容量，见[记忆容量](memory-usage.md#单任务容量)。原始任务与根规则各最多 16 KiB，JSON 封套占同一历史预算。预留失败时不派发 |
 | JSON 对象 | 被解释的协议对象最多 64 个唯一键，以限制重复键检查成本；未知普通元数据不作为执行授权 |
 

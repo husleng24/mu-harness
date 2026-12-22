@@ -30,6 +30,7 @@ int mu_report_command(int argc, char **argv);
 
 /** Shared constraints for one-shot verification and memory options. */
 #define MU_RUN_HELP \
+    "--allow-write enables write_file and apply_edits. --allow-exec enables Bash with pipefail and the latest log (64 KiB per stream). Review each change, script and read_job page separately.\n" \
     "--check-feedback requires --allow-write. Share only snapshot verdicts after approved edits of ACTUAL.\n" \
     "Default memory is decision with 2 recent groups and read_evidence. Set --memory-keep-groups N (N >= 1) without a trigger.\n" \
     "Use --memory keep for full history. Window and summary require trigger > keep >= 0.\n" \
@@ -62,7 +63,7 @@ int mu_tree_command(int argc, char **argv, const volatile sig_atomic_t *cancel);
  * Memory is volatile unless a store is explicitly selected; --recall is read-only.
  * --check performs a local final comparison. With --check-feedback and
  * --allow-write the model may also receive the snapshot verdict after an
- * approved write_file or edit_file of ACTUAL. Do not use private answers.
+ * approved file mutation of ACTUAL. Do not use private answers.
  * --activity reports operation facts on stderr after the Host returns. A
  * reporting failure is visible even if the journal itself closed successfully.
  * --allow-search adds workspace path discovery and text search to --allow-read.

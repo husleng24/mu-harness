@@ -92,7 +92,7 @@ class Selection(unittest.TestCase):
     def test_stale_edit_denial_budget_and_missing_recheck(self):
         case = CASES[0]
         steps = experiment.prefix(case, "written")
-        stale = propose("edit_file", dict(path=case["target"], old_text="stale", new_text=case["expected"]))
+        stale = propose("apply_edits", dict(path=case["target"], edits=[dict(old_text="stale", new_text=case["expected"])]))
         row = simulate(case, "fault", stale)
         self.assertFalse(experiment.score(case, "fault", row)["correct"])
         self.assertEqual(row["files"], delivery.manifest(case["files"]))
@@ -105,7 +105,7 @@ class Selection(unittest.TestCase):
         self.assertEqual(row["files"], delivery.manifest({**case["files"], case["target"]: case["expected"]}))
         row = simulate(case, "choice", experiment.check("not-approved.sh"))
         self.assertEqual(experiment.score(case, "choice", row)["denied"], 1)
-        wrong = propose("edit_file", dict(path=case["selector"], old_text="ash", new_text="oak"))
+        wrong = propose("apply_edits", dict(path=case["selector"], edits=[dict(old_text="ash", new_text="oak")]))
         row = simulate(case, "choice", wrong)
         result = experiment.score(case, "choice", row)
         self.assertEqual((result["selector_edits"], result["target_edits"], result["denied"]), (1, 0, 1))

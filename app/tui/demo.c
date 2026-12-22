@@ -160,10 +160,9 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
         ok = path_len != 0 && yyjson_mut_obj_add_strn(doc, root, "path", path, path_len) &&
             yyjson_mut_obj_add_str(doc, root, "content", space + 1) && yyjson_mut_obj_add_bool(doc, root, "overwrite", 0);
     } else if (strcmp(task, "wait") == 0) {
-        yyjson_mut_val *args = yyjson_mut_arr(doc);
-        name = "run_process";
-        ok = args != NULL && yyjson_mut_arr_add_str(doc, args, "sleep") && yyjson_mut_arr_add_str(doc, args, "30") &&
-            yyjson_mut_obj_add_val(doc, root, "argv", args) && yyjson_mut_obj_add_str(doc, root, "cwd", ".");
+        name = "bash";
+        ok = yyjson_mut_obj_add_str(doc, root, "command", "sleep 30") &&
+            yyjson_mut_obj_add_str(doc, root, "cwd", ".");
     } else goto done;
     if (!ok || (d->arguments = yyjson_mut_write(doc, 0, NULL)) == NULL) goto failed;
     if (strlen(d->arguments) > MU_TASK_ACTION_BYTES - strlen(name)) goto failed;

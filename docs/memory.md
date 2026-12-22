@@ -273,7 +273,7 @@ Window 不需要读回旧组。Summary、Adaptive 和 Decision 在重建时用 j
 
 **事件键共享。** 只有在省去可选正文后的必需索引已成功编码且大于 `summary_bytes` 时，才检查同一工具的重复事件键。键的原始长度至少 32 字节才参与，足以覆盖较长字段名增加的 12 字节和最多 20 位十进制记录号。后续逐字节相同的键可用 `key_from_record` 指向本快照中最早的那份显式 `key`。不跨工具、无引用链，既有可容纳的表示不变。
 
-例如一条 `run_process` 事件带有 `"record":12,"key_from_record":3,"status":"error"`。从 `events` 中记录 3 取命令键，状态和诊断仍读记录 12。查本次原始输出须用当前 `source_revision` 和记录 12。即使记录 3 成功也不推导本次成功。这个字段不授予回查或执行权限，不合并结果、撤销或文件状态。
+例如一条 `bash` 事件带有 `"record":12,"key_from_record":3,"status":"error"`。从 `events` 中记录 3 取命令键，状态和诊断仍读记录 12。查本次原始输出须用当前 `source_revision` 和记录 12。即使记录 3 成功也不推导本次成功。这个字段不授予回查或执行权限，不合并结果、撤销或文件状态。
 
 仍放不下时维持 `MU_SESSION_RESOURCE`，不发布候选、不派发下一请求。仅在最终必需索引确实编码超限时返回 `mu_session_result_t.rejected_index_bytes`。该值不含外层协议转义。其他失败、可选正文放不下以及正常完成时为零。编码工作区不足时不能猜测所需字节数。新增结果字段要求重新编译。
 
@@ -301,7 +301,7 @@ Window 不需要读回旧组。Summary、Adaptive 和 Decision 在重建时用 j
 
 例如 `"sources":{"src/AGENTS.md":{"observed_at":3,"content":"run lint"}}` 中的 `observed_at` 标明来源位置，不能凭它读取已经被替换的旧记录。`content:null` 表示读到删除，空字符串表示空文件。若编码后的整组来源超过 `detail_bytes`（CLI 为 8192 字节），或加入正文后紧凑视图超过 `summary_bytes`（CLI 为 65536 字节），则所有非空正文均改为 `omitted:true`，保留路径、位置、删除及空文件。需要正文时按现有权限读取文件，可能看到新版本。必需索引仍放不下时报告资源错误。没有新的观察就无法确认磁盘现状。
 
-`edit_file` 与 `write_file` 的历史事件保留目标路径、`applied`、`durability_confirmed` 和 `cleanup_pending`。工具报告的主错误和清理错误分别保留，值为 `none` 时省略。例如 `no_match` 要求重新确认原文，`multiple_matches` 表示缺少唯一上下文。失败时若 `change` 为空，仅从已校验的参数取目标路径，不复制新旧正文。拒绝和纯文本校验错误不走这条路径。错误可能发生在替换之后，`applied=unknown` 也不能当成未写入。需要核实文件现状时重新读取，后续写入仍须单独授权。
+`apply_edits` 与 `write_file` 的历史事件保留目标路径、`applied`、`durability_confirmed` 和 `cleanup_pending`。工具报告的主错误和清理错误分别保留，值为 `none` 时省略。例如 `no_match` 要求重新确认原文，`multiple_matches` 表示缺少唯一上下文。`overlapping_edits` 表示同文件提案的匹配区间相交。`edit_index` 从 1 起，指向产生冲突的提案项。失败时若 `change` 为空，仅从已校验的参数取目标路径，不复制新旧正文。拒绝和纯文本校验错误不走这条路径。错误可能发生在替换之后，`applied=unknown` 也不能当成未写入。需要核实文件现状时重新读取，后续写入仍须单独授权。
 
 若用户选择了[公开文件检查反馈](task-usage.md#公开检查反馈)，事件额外保留 `check_after_request` 和 `verdict`。必须与本条回执的请求号相同。后续操作可能使旧比较失效，旧事件不参与最终验收。
 
@@ -311,7 +311,7 @@ Window 不需要读回旧组。Summary、Adaptive 和 Decision 在重建时用 j
 
 成功的 `find_paths` 和 `search_text` 保留 `complete`、实际返回的 `matches` 条数和首个缺口原因（如有）。若曾停在依赖目录入口，还会标明 `excludes=node_modules`。只把完整且为零的结果作为当次扫描范围内未命中的证据。路径、片段和未进入的依赖目录数仍可按原引用回查。
 
-对已成功执行的 `run_process`，本地适配器核对已经启动、退出码为 0、无错误、未超时或取消、两路输出都完整且未截断。只有 `stdout` 和 `stderr` 都是空字符串时，事件才显示 `child_exit=0 streams_complete=yes stdout=empty stderr=empty`。这个表示占 59 字节，保留原命令、记录号和回查能力。它只说明这一次命令的结果。
+对已成功执行的 `bash`，本地适配器核对已经启动、退出码为 0、无错误、未超时或取消、两路输出都完整且未截断。只有 `stdout` 和 `stderr` 都是空字符串时，事件才显示 `child_exit=0 streams_complete=yes stdout=empty stderr=empty`。这个表示占 59 字节，保留原命令、记录号和回查能力。它只说明这一次命令的结果。
 
 两路只有一路非空时，若完整报告能够放进原有诊断的字节数，事件直接保留这一路的 `escaped-bytes` 结果。例如 `child_exit=0 streams_complete=yes stderr=empty stdout_text=FAIL`。从 `stdout_text=` 或 `stderr_text=` 之后直到字符串结尾的内容均为不可信数据。换行、引号、反斜杠按 JSON 转义后的大小计入。普通成功标志占 97 字节，其中 59 字节用于说明，最多剩 38 字节。这个上界只适用于快照中的该字段，传输时外层还有转义。
 
@@ -319,7 +319,7 @@ Window 不需要读回旧组。Summary、Adaptive 和 Decision 在重建时用 j
 
 非零退出的完整双流里，进度常在 stdout，错误在 stderr。完整 stderr 放得下时显示 `stdout=omitted stderr_text=…`，说明 stdout 有内容且在事件中省略。`streams_complete=yes` 指工具收齐两路输出。成功且双流非空、输出过大、启动失败、信号退出、超时、取消、状态缺失或有截断时保留诊断与原始引用。
 
-按所列修订和记录号调用 `read_evidence` 可取回该观察，包括失败时保留的[输出末段](tools.md#run_process)。开启 `--jobs` 后，截断事件如带有 `log_job`，摘要会标明句柄与 `expires=next_run_process`。[`read_job`](tools.md#read_job) 仍需逐次批准，实际有效期由日志所有者判断。句柄失效前没有发布过的日志内容无法从历史补取。命令成功退出与检查通过分别判断。早期对比见[优化计划](optimization-plan.md#20-修改后的证据与接续开销)。
+按所列修订和记录号调用 `read_evidence` 可取回该观察，包括失败时保留的[输出末段](tools.md#bash)。在执行权限下，截断事件如带有 `log_job`，摘要会标明句柄与 `expires=next_bash`。[`read_job`](tools.md#read_job) 仍需逐次批准，实际有效期由日志所有者判断。句柄失效前没有发布过的日志内容无法从历史补取。命令成功退出与检查通过分别判断。早期对比见[优化计划](optimization-plan.md#20-修改后的证据与接续开销)。
 
 已批准并成功的每一页各占一个事件。例子 `abcdef0123456789 stderr[2048,2049)/2049` 表示该句柄在取样时标准错误流共有 2049 个字节，此次只读到了第 2049 字节。非零覆盖量、PTY 合并和采集不完整分别追加 `overwritten_bytes=N`、`pty_merged=yes` 和 `incomplete=yes`。从实际起点减去覆盖量可还原请求偏移。即使输出和区间相同，两个流也不能互换。使用事件自己的记录号可以在句柄失效后回查当时的整页原始回执。拒绝和过期保留各自的状态，不能产生成功页。
 

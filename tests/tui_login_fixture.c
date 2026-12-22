@@ -189,7 +189,7 @@ static int reconcile(const char *body, size_t calls, char *response, size_t capa
         int a = yyjson_equals_str(yyjson_obj_get(root,"task"), "RECONCILE-a");
         CHECK(a || yyjson_equals_str(yyjson_obj_get(root,"task"), "RECONCILE-b"));
         CHECK(!strstr(body,"RECONCILE-agents") && !strstr(body,"RECONCILE-crash") &&
-            !strstr(body,"\"name\":\"delegate\"") && !strstr(body,"\"name\":\"run_process\""));
+            !strstr(body,"\"name\":\"delegate\"") && !strstr(body,"\"name\":\"bash\""));
         if (!calls) {
             name = "read_file";
             args = a ? "{\"path\":\"a\",\"offset\":0,\"length\":16}" : "{\"path\":\"b\",\"offset\":0,\"length\":16}";
@@ -202,10 +202,10 @@ static int reconcile(const char *body, size_t calls, char *response, size_t capa
             "RESPONSE_realwirerealwire"));
     } else if (yyjson_equals_str(yyjson_obj_get(root, "task"), "RECONCILE-test")) {
         if (!calls) {
-            name = "run_process"; args = "{\"argv\":[\"sh\",\"-c\",\"printf x >> attempts; exit 1\"],\"cwd\":\".\"}";
+            name = "bash"; args = "{\"command\":\"printf x >> attempts; exit 1\",\"cwd\":\".\"}";
         } else {
             CHECK(yyjson_get_uint(yyjson_obj_get(output, "exit_code")) == 1);
-            name = "edit_file";
+            name = "apply_edits";
         }
     } else if (yyjson_equals_str(yyjson_obj_get(root, "task"), "RECONCILE-select")) {
         CHECK(!yyjson_obj_get(root, "handoff") && strstr(body, "OLD-RULE"));
@@ -214,7 +214,7 @@ static int reconcile(const char *body, size_t calls, char *response, size_t capa
     } else if (yyjson_equals_str(yyjson_obj_get(root, "task"), "RECONCILE-use")) {
         yyjson_val *array = yyjson_obj_get(root, "handoff"), *item = yyjson_arr_get_first(array);
         CHECK(yyjson_arr_size(array) == 1 && !strstr(body, "OLD-RULE") && !strstr(body, "RECONCILE-select"));
-        CHECK(!strstr(body, "write_file") && !strstr(body, "run_process") && strstr(body, "NEW-RULE"));
+        CHECK(!strstr(body, "write_file") && !strstr(body, "bash") && strstr(body, "NEW-RULE"));
         CHECK(yyjson_get_uint(yyjson_obj_get(item, "turn")) == 1 && yyjson_get_uint(yyjson_obj_get(item, "request")) == 2);
         CHECK(yyjson_equals_str(yyjson_obj_get(item, "tool"), "read_file") && strstr(body, "public-fact"));
         if (!calls) { name = "read_file"; args = "{\"path\":\"fact\",\"offset\":0,\"length\":16}"; }
@@ -227,13 +227,13 @@ static int reconcile(const char *body, size_t calls, char *response, size_t capa
         else CHECK(yyjson_equals_str(yyjson_obj_get(output, "content"), "x"));
     } else {
         CHECK(yyjson_equals_str(yyjson_obj_get(root, "task"), "RECONCILE-fix"));
-        if (!calls) name = "edit_file";
+        if (!calls) name = "apply_edits";
         else CHECK(yyjson_is_true(yyjson_obj_get(output, "applied")));
     }
     if (name) {
         yyjson_mut_val value = {0};
         char *encoded;
-        if (!args) args = "{\"path\":\"code\",\"old_text\":\"before\",\"new_text\":\"after\"}";
+        if (!args) args = "{\"path\":\"code\",\"edits\":[{\"old_text\":\"before\",\"new_text\":\"after\"}]}";
         CHECK(yyjson_mut_set_strn(&value, args, strlen(args)));
         encoded = yyjson_mut_val_write(&value, 0, NULL);
         CHECK(encoded);
@@ -458,7 +458,7 @@ mu_http_result_t __wrap_mu_http_post(mu_http_state_t *state, const char *url,
     CHECK(strstr(body, "check fixture") && !strstr(body, "PRIVATE_MANUAL_CODE") && !strstr(body, "TEST-CODE"));
     CHECK(strstr(body, "\"model\":\"gpt-6.3-astra\"") && strstr(body, "\"reasoning\":{\"effort\":\"high\"}"));
     CHECK(!strstr(body, "reasoning_effort"));
-    CHECK(strstr(body, "write_file") && strstr(body, "edit_file") && strstr(body, "run_process"));
+    CHECK(strstr(body, "write_file") && strstr(body, "apply_edits") && strstr(body, "bash"));
     CHECK(!strstr(body, "input_tokens") && !strstr(body, "output_tokens"));
     n = snprintf(response, capacity,
         "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"r%zu\",\"status\":\"completed\","

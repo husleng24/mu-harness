@@ -1,5 +1,7 @@
 # mu-harness (μ)
 
+With write permission, `apply_edits` checks up to eight replacements against one original file. A conflict leaves the file unchanged. With execution permission, the model can propose a `bash` script with `pipefail`. Review each script for access outside the workspace. If output was truncated, approve a `read_job` page before the next script runs. See the [tool contracts](docs/tools.md) and [offline comparisons](docs/coding-tools.md).
+
 **A minimal agent harness in C99.**
 
 English · [简体中文](README_zh.md) · [Why μ?](#why-μ) · [Architecture](#architecture) · [Quick start](#quick-start) · [Documentation](#documentation)

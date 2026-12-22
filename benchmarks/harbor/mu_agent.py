@@ -60,10 +60,10 @@ def feedback(request):
     elif len(outputs) == 1:
         old = outputs[0]['content']
         new = f'{int(old) + 1}\n'
-        calls = [('edit_file', dict(path='value.txt', old_text=old, new_text=new)),
+        calls = [('apply_edits', dict(path='value.txt', edits=[dict(old_text=old, new_text=new)])),
                  ('write_file', dict(path='report.txt', content=new, overwrite=False))]
     elif len(outputs) == 3 and outputs[1]['applied'] and outputs[2]['applied']:
-        calls = [('run_process', dict(cwd='.', argv=['cmp', 'value.txt', 'report.txt']))]
+        calls = [('bash', dict(cwd='.', command='cmp value.txt report.txt'))]
     elif len(outputs) == 4 and outputs[-1]['exit_code'] == 0:
         calls = []
     else:

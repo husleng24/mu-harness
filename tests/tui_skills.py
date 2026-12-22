@@ -16,7 +16,7 @@ def skill(parent, name, body, catalog=None):
     base.mkdir(parents=True)
     (base / "SKILL.md").write_text("---\nname: " + name + "\ndescription: " +
         (catalog or '"guide for ' + name + '"') +
-        "\nallowed-tools: run_process\n---\n" + body)
+        "\nallowed-tools: bash\n---\n" + body)
     return base
 
 

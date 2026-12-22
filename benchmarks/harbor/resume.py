@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import time
 
@@ -22,7 +23,7 @@ LIMIT = 4
 
 
 def command(*argv):
-    return "run_process", dict(cwd=".", argv=list(argv))
+    return "bash", dict(cwd=".", command=shlex.join(argv))
 
 
 def inspection(count):
@@ -72,7 +73,7 @@ def trial(reader, mode, release, count, after_edit):
     reader[0].reset()
     fixed = inspection(count)
     if after_edit:
-        fixed.append(("edit_file", dict(path="service.conf", old_text="PENDING", new_text=release)))
+        fixed.append(("apply_edits", dict(path="service.conf", edits=[dict(old_text="PENDING", new_text=release)])))
     expected = INITIAL.replace("PENDING", release)
     check = command("grep", "-Fx", "release=" + release, "service.conf")
     turns = []

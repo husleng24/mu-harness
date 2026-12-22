@@ -3,6 +3,7 @@
 #include "mu_session.h"
 #include "shared/json.h"
 #include "check.h"
+#include "bash_fixture.h"
 #include "task.h"
 #include "activity.h"
 #include "decimal.h"
@@ -38,8 +39,8 @@ static int cancelled(void *context) { return ((fixture_t *)context)->cancel; }
 static int authorize(void *context, const mu_action_t *action)
 {
     fixture_t *f = context; ++f->authorizations;
-    if (name_is(action->name, "run_process")) return !f->deny_exec;
-    if (name_is(action->name, "write_file") || name_is(action->name, "edit_file")) return !f->deny_write;
+    if (name_is(action->name, "bash")) return !f->deny_exec;
+    if (name_is(action->name, "write_file") || name_is(action->name, "apply_edits")) return !f->deny_write;
     return mu_local_is_reader(action->name);
 }
 static int tool_open(void *context, void **state)
@@ -59,10 +60,10 @@ static mu_bytes_t tool_guard(void *state, const mu_request_t *request, const mu_
 static int tool_execute(void *state, const mu_request_t *request, const mu_cancel_t *cancel, mu_tool_output_t *out)
 {
     fixture_t *f = state; int rc;
-    if (name_is(request->data.action.action.name, "run_process")) ++f->processes;
-    if (name_is(request->data.action.action.name, "write_file") || name_is(request->data.action.action.name, "edit_file")) ++f->mutations;
+    if (name_is(request->data.action.action.name, "bash")) ++f->processes;
+    if (name_is(request->data.action.action.name, "write_file") || name_is(request->data.action.action.name, "apply_edits")) ++f->mutations;
     rc = f->delegate.execute(f->delegate_state, request, cancel, out);
-    if (f->cancel_after_edit && name_is(request->data.action.action.name, "edit_file")) f->cancel = 1;
+    if (f->cancel_after_edit && name_is(request->data.action.action.name, "apply_edits")) f->cancel = 1;
     return rc;
 }
 static int tool_close(void *state)
@@ -138,7 +139,7 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
     char expected[80];
     size_t count = 0;
     (void)cancel;
-    CHECK(tool_count == 4 && name_is(tools[0].name, "read_file") && name_is(tools[3].name, "run_process"));
+    CHECK(tool_count == 5 && name_is(tools[0].name, "read_file") && name_is(tools[3].name, "bash"));
     if (input->generation) {
         /* The first retained batch includes both the compile and failed check. */
         CHECK(input->generation == 1 && input->first_record == 4 && context->count >= 6);
@@ -174,8 +175,8 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
         }
         mu_json_close(&json);
         if (number < 0) return 0;
-        action(f, 0, "run_process", f->compile);
-        action(f, 1, "run_process", "{\"argv\":[\"./check\"],\"cwd\":\".\"}"); count = 2;
+        action(f, 0, "bash", f->compile);
+        action(f, 1, "bash", "{\"command\":\"./check\",\"cwd\":\".\"}"); count = 2;
     } else if (f->phase == 2) {
         if (observation(context, 0)->data.observation.status == MU_ACTION_DENIED) {
             out->decision.kind = MU_DECISION_REFUSE; return 0;
@@ -183,21 +184,21 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
         CHECK(snprintf(expected, sizeof(expected), "got=%d expected=%d\n", f->value, f->value + f->increment) > 0);
         if (!process_result(observation(context, 1), 0, "") || !process_result(observation(context, 0), 1, expected)) return 0;
         CHECK(snprintf(f->arguments[0], sizeof(f->arguments[0]),
-            "{\"path\":\"calc.c\",\"old_text\":\"return %d;\",\"new_text\":\"return %d;\"}", f->value, f->value + f->increment + f->ineffective) > 0);
+            "{\"path\":\"calc.c\",\"edits\":[{\"old_text\":\"return %d;\",\"new_text\":\"return %d;\"}]}", f->value, f->value + f->increment + f->ineffective) > 0);
         CHECK(snprintf(f->arguments[1], sizeof(f->arguments[1]),
             "{\"path\":\"note.txt\",\"content\":\"VALUE=%d\\n\",\"overwrite\":false}", f->value + f->increment) > 0);
-        action(f, 0, "edit_file", f->arguments[0]); count = 1;
+        action(f, 0, "apply_edits", f->arguments[0]); count = 1;
         if (!f->source_only) { action(f, 1, "write_file", f->arguments[1]); count = 2; }
     } else if (f->phase == 3) {
         if (observation(context, 0)->data.observation.status == MU_ACTION_DENIED) {
             out->decision.kind = MU_DECISION_REFUSE; return 0;
         }
         if ((!f->source_only && !applied(observation(context, 1))) || !applied(observation(context, 0))) return 0;
-        action(f, 0, "run_process", f->compile);
-        action(f, 1, "run_process", "{\"cwd\":\".\", \"argv\":[\"./check\"]}"); count = 2;
+        action(f, 0, "bash", f->compile);
+        action(f, 1, "bash", "{\"cwd\":\".\",\"command\":\"./check\"}"); count = 2;
     } else if (f->source_only && f->phase == 4) {
         /* A later unrelated zero exit cannot replace the result of ./check. */
-        action(f, 0, "run_process", "{\"cwd\":\".\",\"argv\":[\"true\"]}"); count = 1;
+        action(f, 0, "bash", "{\"cwd\":\".\",\"command\":\"true\"}"); count = 1;
     } else {
         size_t last = f->source_only ? 1u : 0u;
         CHECK(snprintf(expected, sizeof(expected), "got=%d expected=%d\n", f->value + f->increment, f->value + f->increment) > 0);
@@ -455,7 +456,7 @@ static void uncertain_report(void)
     mu_host_result_t result = {.context = {records, 3}};
     records[0].kind = MU_RECORD_USER;
     records[1].kind = MU_RECORD_ACTION; records[1].request_id = 1;
-    records[1].data.action = (mu_action_t){3, bytes("edit_file"), bytes("SECRET")};
+    records[1].data.action = (mu_action_t){3, bytes("apply_edits"), bytes("SECRET")};
     records[2].kind = MU_RECORD_OBSERVATION; records[2].request_id = 2;
     records[2].data.observation.model_request_id = 1; records[2].data.observation.action_id = 3;
     records[2].data.observation.status = MU_ACTION_ERROR;
@@ -484,9 +485,9 @@ static void uncertain_report(void)
 static void launch_report(void)
 {
     char root[] = "/tmp/mu-launch-XXXXXX";
-    const char *args[] = {"{\"argv\":[\"./missing\"],\"cwd\":\".\"}", "{\"argv\":[\"sh\",\"-c\",\"exit 127\"],\"cwd\":\".\"}"};
-    mu_local_tools_config_t local = {root, 5000};
-    mu_tool_adapter_t tools = mu_local_tools(&local);
+    const char *args[] = {"{\"command\":\"./missing\",\"cwd\":\".\"}", "{\"command\":\"exit 127\",\"cwd\":\".\"}"};
+    mu_local_selection_t local = {.workspace = root, .process_timeout_ms = 5000};
+    mu_tool_adapter_t tools = mu_local_select(&local, (mu_local_scope_t){.write = 1, .exec = 1});
     void *state;
     size_t i;
     CHECK(mkdtemp(root) && !tools.open(tools.configuration, &state));
@@ -499,7 +500,8 @@ static void launch_report(void)
         char report[8192] = "";
         records[0].kind = MU_RECORD_USER;
         records[1].kind = MU_RECORD_ACTION; records[1].request_id = 1;
-        records[1].data.action = (mu_action_t){1, bytes("run_process"), bytes(args[i])};
+        missing_bash = !i;
+        records[1].data.action = (mu_action_t){1, bytes("bash"), bytes(args[i])};
         request.data.action.action = records[1].data.action;
         CHECK(!tools.validate(state, &request.data.action.action) && !tools.execute(state, &request, &cancel, &output));
         records[2].kind = MU_RECORD_OBSERVATION; records[2].request_id = output.request_id;
@@ -526,7 +528,7 @@ static void run_case(int input, repair_t scenario, int route, int rules_incremen
     mu_model_adapter_t remote;
 #endif
     fixture_t f = {0};
-    mu_local_tools_config_t local;
+    mu_local_selection_t local = {0};
     mu_tool_adapter_t tools;
     mu_model_adapter_t model;
     mu_host_config_t config = {
@@ -557,19 +559,17 @@ static void run_case(int input, repair_t scenario, int route, int rules_incremen
         "Increase the observed return value by one, record it in note.txt, and verify using the fixed external test",
         &config.cancel, &task, &error) == MU_CONTEXT_OK);
     {
-        yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL); yyjson_mut_val *object, *list; char *encoded;
-        const char *args[] = {MU_TEST_CC, "-std=c99", "-Wall", "-Wextra", "-Werror", "calc.c", oracle, "-o", "check"};
-        CHECK(doc != NULL && (object = yyjson_mut_obj(doc)) != NULL && (list = yyjson_mut_arr(doc)) != NULL);
-        yyjson_mut_doc_set_root(doc, object);
-        CHECK(yyjson_mut_obj_add_val(doc, object, "argv", list) && yyjson_mut_obj_add_str(doc, object, "cwd", "."));
-        for (i = 0; i < sizeof(args) / sizeof(args[0]); ++i) CHECK(yyjson_mut_arr_add_str(doc, list, args[i]));
-        encoded = yyjson_mut_write(doc, 0, NULL); CHECK(encoded != NULL && strlen(encoded) < sizeof(f.compile));
-        strcpy(f.compile, encoded); free(encoded); yyjson_mut_doc_free(doc);
+        const char *args[] = {MU_TEST_CC, "-std=c99", "-Wall", "-Wextra", "-Werror", "calc.c", oracle, "-o", "check", NULL};
+        char *encoded = fixture_command(".", args);
+        CHECK(strlen(encoded) < sizeof(f.compile));
+        strcpy(f.compile, encoded);
+        free(encoded);
     }
     f.deny_write = deny_write; f.deny_exec = deny_exec; f.cancel_after_edit = cancel_after_edit;
     f.source_only = source_only; f.ineffective = scenario == INEFFECTIVE;
-    local = (mu_local_tools_config_t){workspace, 5000};
-    tools = observed_tools(&f, mu_local_tools(&local));
+    local.workspace = workspace;
+    local.process_timeout_ms = 5000;
+    tools = observed_tools(&f, mu_local_select(&local, (mu_local_scope_t){.write = 1, .exec = 1}));
     model = (mu_model_adapter_t){&f, 2, 8192, model_open, prepare, commit, discard, model_close};
     if (route == NATIVE) {
 #ifdef MU_WITH_CODEX
@@ -653,7 +653,7 @@ static int log_decision(void *state, const mu_model_input_t *input, const mu_too
     (void)tools; (void)tool_count; (void)cancel;
     begin_decision(f, request, out);
     if (!last) {
-        action(f, 0, "run_process", "{\"argv\":[\"sh\",\"-c\",\"cat build.log >&2; exit 9\"],\"cwd\":\".\"}");
+        action(f, 0, "bash", "{\"command\":\"cat build.log >&2; exit 9\",\"cwd\":\".\"}");
     } else if (f->phase == 1) {
         yyjson_val *stream, *pieces[2];
         char file[16], terminator;
@@ -694,8 +694,8 @@ static void long_log(void)
     const char *targets[] = {"alpha", "bravo"}, *contents[] = {"first cause", "second cause"};
     const size_t positions[] = {0, 1016, 2040, 4096, 8176};
     size_t i, j;
-    mu_local_tools_config_t local = {root, 5000};
-    mu_tool_adapter_t tools = mu_local_tools(&local);
+    mu_local_selection_t local = {.workspace = root, .process_timeout_ms = 5000};
+    mu_tool_adapter_t tools = mu_local_select(&local, (mu_local_scope_t){.write = 1, .exec = 1});
     CHECK(mkdtemp(root));
     for (j = 0; j < 2; ++j) {
         CHECK(snprintf(path, sizeof(path), "%s/%s", root, targets[j]) > 0);
@@ -820,7 +820,7 @@ static void exercise(const char *workspace, int route, mu_local_scope_t scope,
                   const mu_request_t *, const mu_cancel_t *, mu_model_output_t *), expectation_t expected)
 {
     fixture_t f = {.deny_write = !scope.write, .deny_exec = !scope.exec};
-    mu_local_selection_t local = {.config = {workspace, 10000}};
+    mu_local_selection_t local = {.workspace = workspace, .process_timeout_ms = 10000};
     mu_tool_adapter_t tools = observed_tools(&f, mu_local_select(&local, scope));
     mu_host_config_t config = {.kernel = {8, 2, 8192}, .authorize = authorize, .authorization_context = &f};
     mu_model_adapter_t model = {&f, 2, 8192, model_open, decide, commit, discard, model_close};
@@ -875,7 +875,7 @@ static int recover_read(void *state, const mu_model_input_t *input, const mu_too
     } else {
         CHECK(parse_observation(last, &json, MU_ACTION_ERROR));
         root = yyjson_doc_get_root(json.doc); code = yyjson_obj_get(root, "code");
-        for (i = 0; i < count && !name_is(tools[i].name, "run_process"); ++i) {}
+        for (i = 0; i < count && !name_is(tools[i].name, "bash"); ++i) {}
         if (f->phase == 1 && yyjson_equals_str(code, "read_offset")) {
             uint64_t size = yyjson_get_uint(yyjson_obj_get(root, "size_bytes"));
             CHECK(yyjson_is_uint(yyjson_obj_get(root, "size_bytes")) && size < 4);
@@ -890,7 +890,7 @@ static int recover_read(void *state, const mu_model_input_t *input, const mu_too
         } else if (f->phase == 1 && yyjson_equals_str(code, "read_utf8")) {
             action(f, 0, "read_file", "{\"path\":\"sample\",\"offset\":4,\"length\":2}");
         } else if (f->phase == 1 && yyjson_equals_str(code, "read_nul") && i < count) {
-            action(f, 0, "run_process", "{\"cwd\":\".\",\"argv\":[\"wc\",\"-c\",\"sample\"]}");
+            action(f, 0, "bash", "{\"cwd\":\".\",\"command\":\"wc -c sample\"}");
         } else {
             out->decision = (mu_decision_t){.kind = MU_DECISION_REFUSE};
             if (yyjson_equals_str(code, "read_open")) out->text = bytes("Cannot open file");
@@ -915,7 +915,7 @@ static int correct_read(void *state, const mu_model_input_t *input, const mu_too
     begin_decision(f, request, out);
     if (!last) {
         action(f, 0, "read_file", "{\"path\":\"/sample\",\"offset\":0,\"length\":1}");
-        action(f, 1, "read_file", "{\"path\":\"sample\",\"offset\":0,\"length\":4097}");
+        action(f, 1, "read_file", "{\"path\":\"sample\",\"offset\":0,\"length\":24577}");
         out->decision = (mu_decision_t){MU_DECISION_ACTIONS, f->actions, 2};
     } else if (f->phase == 1) {
         size_t i;
@@ -977,11 +977,11 @@ static int locate_directory(void *state, const mu_model_input_t *input, const mu
     mu_json_t json = {0};
     yyjson_val *root;
     (void)cancel;
-    CHECK(count && name_is(tools[count - 1].name, "run_process"));
+    CHECK(count >= 2 && name_is(tools[count - 2].name, "bash") && name_is(tools[count - 1].name, "read_job"));
     begin_decision(f, request, out);
     out->decision = (mu_decision_t){MU_DECISION_ACTIONS, f->actions, 1};
     if (!last) {
-        action(f, 0, "run_process", "{\"cwd\":\"sub\",\"argv\":[\"pwd\"]}");
+        action(f, 0, "bash", "{\"cwd\":\"sub\",\"command\":\"pwd\"}");
     } else if (last->data.observation.status == MU_ACTION_OK) {
         const char *text;
         CHECK(process_result(last, 0, NULL) && parse_observation(last, &json, MU_ACTION_OK));
@@ -994,7 +994,7 @@ static int locate_directory(void *state, const mu_model_input_t *input, const mu
         root = yyjson_doc_get_root(json.doc);
         CHECK(yyjson_is_false(yyjson_obj_get(root, "started")));
         if (yyjson_equals_str(yyjson_obj_get(root, "error"), "cwd_unavailable")) {
-            action(f, 0, "run_process", "{\"cwd\":\".\",\"argv\":[\"pwd\"]}");
+            action(f, 0, "bash", "{\"cwd\":\".\",\"command\":\"pwd\"}");
         } else {
             CHECK(yyjson_equals_str(yyjson_obj_get(root, "error"), "process_setup"));
             out->decision = (mu_decision_t){.kind = MU_DECISION_REFUSE};
@@ -1130,7 +1130,7 @@ static int repair_sources(void *state, const mu_model_input_t *input, const mu_t
     const mu_record_t *last = observation(context, 0);
     size_t i, n = 0;
     (void)cancel;
-    CHECK(tool_count == 4 && name_is(tools[3].name, "run_process"));
+    CHECK(tool_count == 5 && name_is(tools[3].name, "bash"));
     begin_decision(f, request, out);
     out->decision.kind = MU_DECISION_REFUSE; out->text = bytes("NOT VERIFIED");
     if (f->phase == 1) {
@@ -1144,8 +1144,8 @@ static int repair_sources(void *state, const mu_model_input_t *input, const mu_t
         mu_json_close(&json);
         for (i = 0; i < 2; ++i) if (got[i] != 9) {
             CHECK(snprintf(f->arguments[n], sizeof(f->arguments[n]),
-                "{\"path\":\"%c.c\",\"old_text\":\"return %d;\",\"new_text\":\"return 9;\"}", "ab"[i], got[i]) > 0);
-            action(f, n, "edit_file", f->arguments[n]); ++n;
+                "{\"path\":\"%c.c\",\"edits\":[{\"old_text\":\"return %d;\",\"new_text\":\"return 9;\"}]}", "ab"[i], got[i]) > 0);
+            action(f, n, "apply_edits", f->arguments[n]); ++n;
         }
         if (!n) return 0;
         f->next_value = (int)n;
@@ -1156,8 +1156,8 @@ static int repair_sources(void *state, const mu_model_input_t *input, const mu_t
     } else {
         if (f->phase == 2)
             for (i = 0; i < (size_t)f->value; ++i) if (!applied(observation(context, i))) return 0;
-        action(f, 0, "run_process", f->phase ? "{\"cwd\":\".\", \"argv\":[\"sh\",\"check\"]}" :
-                                             "{\"argv\":[\"sh\",\"check\"],\"cwd\":\".\"}");
+        action(f, 0, "bash", f->phase ? "{\"cwd\":\".\",\"command\":\"sh check\"}" :
+                                             "{\"command\":\"sh check\",\"cwd\":\".\"}");
         n = 1;
     }
     out->text = (mu_bytes_t){0};

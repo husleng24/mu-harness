@@ -17,8 +17,10 @@ def describe(commit):
     if commit:
         forms.append(" ".join(ADD)+" <. or editable file>")
         forms.extend(" ".join(prefix)+" <nonblank message>" for prefix in COMMIT_FORMS)
-    return ("run_process policy for this task. Only cwd '"+CWD+"' and these argv forms may be reviewed. "
-            "Each invocation needs separate approval. Angle brackets denote one argument. "
+    return ("Bash policy for this task. Only cwd '"+CWD+"' and the commands below may be reviewed. "
+            "Each invocation needs separate approval. Use one space between words. "
+            "Use single quotes for a message with spaces. No shell expressions or extra commands. "
+            "Angle brackets denote one argument. "
             "Square brackets are optional and ... allows repetition.\n- "+"\n- ".join(forms))
 
 
@@ -29,8 +31,8 @@ def commit_command(argv):
 
 def classify(scope, root, args):
     """Return fixed labels only. Recheck the script at review time, never from the description."""
-    argv = args.get("argv")
-    if not isinstance(argv, list) or not argv or not all(isinstance(s, str) for s in argv):
+    argv = delivery.command_words(args)
+    if not argv:
         return "unknown", "arguments"
     cmd = tuple(argv)
     name = cmd[0]

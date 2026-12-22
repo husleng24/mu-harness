@@ -56,12 +56,12 @@ def cancellation(home):
     t = Terminal(work, arguments=['--demo','--worktrees',str(area),'--requests','7'],
                  home=home, dimensions=(45,112))
     try:
-        cmd = dict(argv=['/bin/sh','-c','echo $$ > marker; exec sleep 30'], cwd='.')
-        _, shown = batch(t,1,task('tool run_process '+json.dumps(cmd),'write'),
+        cmd = dict(command='echo $$ > marker; exec sleep 30', cwd='.')
+        _, shown = batch(t,1,task('tool bash '+json.dumps(cmd),'write'),
                          task('write late unexpected','write'))
         assert 'slots=1' in shown
         first,second = re.findall(r'id=([a-f0-9]{16}-[12])',shown)
-        shown = screen(t,'Checkout ','Child '+first,'run_process','yes 1:')
+        shown = screen(t,'Checkout ','Child '+first,'bash','yes 1:')
         t.send(re.search(r'yes 1:\d+ [a-f0-9]{16}',shown)[0].encode()+b'\r')
         marker = area/first/'marker'
         deadline = time.monotonic()+6

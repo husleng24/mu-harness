@@ -221,6 +221,7 @@ static mu_result_t mutation(mu_local_decision_t *s, const mu_action_t *a, const 
     mu_json_t args = {0};
     yyjson_val *target = yyjson_obj_get(root, "change");
     yyjson_val *check = yyjson_obj_get(root, "check_snapshot");
+    yyjson_val *index = yyjson_obj_get(root, "edit_index");
     const char *error = mu_json_string(yyjson_obj_get(root, "error"));
     const char *cleanup = mu_json_string(yyjson_obj_get(root, "cleanup_error"));
     const char *path;
@@ -245,7 +246,17 @@ static mu_result_t mutation(mu_local_decision_t *s, const mu_action_t *a, const 
         flag(yyjson_obj_get(root, "cleanup_pending")), *error ? " error=" : "", error,
         *cleanup ? " cleanup_error=" : "", cleanup);
     if (n < 0 || (size_t)n >= sizeof(s->detail)) goto done;
-    if (check) {
+    if (index) {
+        size_t used = (size_t)n;
+        if (!named(a, "apply_edits") || !yyjson_is_null(yyjson_obj_get(root, "change")) || check ||
+            r->data.observation.status != MU_ACTION_ERROR || !yyjson_is_uint(index) ||
+            !yyjson_get_uint(index) || yyjson_get_uint(index) > yyjson_arr_size(yyjson_obj_get(target, "edits"))) {
+            rc = MU_INVALID_ARGUMENT;
+            goto done;
+        }
+        n = snprintf(s->detail + used, sizeof(s->detail) - used, " edit_index=%" PRIu64, yyjson_get_uint(index));
+        if (n < 0 || (size_t)n >= sizeof(s->detail) - used) goto done;
+    } else if (check) {
         yyjson_val *after = yyjson_obj_get(check, "after_request");
         const char *verdict = mu_json_string(yyjson_obj_get(check, "verdict"));
         size_t used = (size_t)n;
@@ -318,7 +329,7 @@ static int process_detail(mu_local_decision_t *s, yyjson_val *root, mu_action_st
         /* This is the historical handle only. The jobs owner still checks
          * expiration at execution and the Host still requires approval. */
         length = snprintf(s->detail + n, sizeof(s->detail) - (size_t)n,
-                          " log_job=%s expires=next_run_process", job);
+                          " log_job=%s expires=next_bash", job);
         return length < 0 ? length : n + length;
     }
     if (!error || !yyjson_is_uint(exit_code) ||
@@ -357,7 +368,8 @@ static mu_result_t describe(void *context, const mu_action_t *a, const mu_record
     mu_action_status_t status = r->data.observation.status;
     mu_json_t json = {0};
     yyjson_val *root;
-    int scan = named(a, "find_paths") || named(a, "search_text"), command = named(a, "run_process");
+    int scan = named(a, "find_paths") || named(a, "search_text");
+    int command = named(a, "bash");
     int n = 0;
     mu_result_t rc = MU_OK;
     if (status == MU_ACTION_DENIED) return MU_OK;
@@ -377,7 +389,8 @@ static mu_result_t describe(void *context, const mu_action_t *a, const mu_record
     if (!mu_json_read(&json, output.data, output.size, MU_LOCAL_OUTPUT_CAP) ||
         !mu_json_object(root = yyjson_doc_get_root(json.doc))) { rc = MU_INVALID_ARGUMENT; goto done; }
     if (named(a, "read_file")) rc = range(s, a, r, root, f);
-    else if (named(a, "write_file") || named(a, "edit_file")) rc = mutation(s, a, r, root, f);
+    else if (named(a, "write_file") || named(a, "apply_edits"))
+        rc = mutation(s, a, r, root, f);
     else if (command) {
         n = process_detail(s, root, status);
     } else if (status == MU_ACTION_ERROR) f->value = output;

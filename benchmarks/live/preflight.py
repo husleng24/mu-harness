@@ -29,10 +29,10 @@ def synthetic(payload):
     results = [m['content'] for m in request['messages'] if m['role'] == 'tool']
     message = dict(role='assistant', content=None, reasoning_content='Check working directory.')
     if not results:
-        if any(t['function']['name'] == 'run_process' for t in request['tools']):
-            name, args = 'run_process', {'argv': ['pwd'], 'cwd': '.'}
-        else:
-            name, args = 'bash', {'command': 'pwd'}
+        bash, = [t['function'] for t in request['tools'] if t['function']['name'] == 'bash']
+        name, args = 'bash', {'command': 'pwd'}
+        if 'cwd' in bash.get('parameters', {}).get('properties', {}):
+            args['cwd'] = '.'
         message['tool_calls'] = [dict(id='call_0', type='function',
                                       function=dict(name=name, arguments=json.dumps(args)))]
     elif len(results) == 1 and '/app' in str(results[0]):

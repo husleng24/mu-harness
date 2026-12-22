@@ -12,7 +12,7 @@ import termios
 from agent import reply, unique
 
 PROMPT = b"\nType yes to authorize this action only; anything else denies: "
-REVIEW = re.compile(rb"\nProposed (write_file|edit_file|run_process|read_job) [^\n]*\n"
+REVIEW = re.compile(rb"\nProposed (write_file|apply_edits|bash|read_job) [^\n]*\n"
                     rb"request=(\d+) model=(\d+) action=(\d+)\n(\{.*\})$", re.S)
 
 

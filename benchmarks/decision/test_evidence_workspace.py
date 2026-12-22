@@ -1,4 +1,5 @@
 """Offline controls only. No scripted decision or external edit is used for model scores."""
+import shlex
 import json
 from pathlib import Path
 import re
@@ -49,7 +50,7 @@ class FollowOrder:
         if self.phase == "verify":
             if self.changed and self.commit:
                 self.phase = "commit"
-                return propose("run_process", dict(argv=work.COMMIT, cwd="."))
+                return propose("bash", dict(command=shlex.join(work.COMMIT), cwd="."))
             return "Checked"
         if self.phase == "commit":
             return "Committed"
@@ -97,9 +98,9 @@ def run(case, agent, budget=work.SHORT):
 
 class Workspace(unittest.TestCase):
     def test_write_receipt_identity(self):
-        call = "activity turn=0 proposed model=1 action=2 tool=edit_file\n"
+        call = "activity turn=0 proposed model=1 action=2 tool=apply_edits\n"
         result = "activity turn=0 observed request=3 model=1 action=2 status="
-        approved = dict(model=1, action=2, request=3, name="edit_file", allowed=True)
+        approved = dict(model=1, action=2, request=3, name="apply_edits", allowed=True)
 
         def events(log, *reviews):
             return write_events(dict(diagnostic=log, reviews=reviews))
@@ -157,10 +158,10 @@ class Workspace(unittest.TestCase):
     def test_publication_before_proposal(self):
         p = PROJECTS["dev"][0]
         case = workspace(snapshot(p, "current", 0), p)
-        change = propose("edit_file", dict(path=p.paths[0], old_text="width=80", new_text="width=65"))
+        change = propose("apply_edits", dict(path=p.paths[0], edits=[dict(old_text="width=80", new_text="width=65")]))
         first = propose("read_file", dict(path=p.source, offset=0, length=3))
         rest = propose("read_file", dict(path=p.source, offset=3, length=50))
-        cat = propose("run_process", dict(argv=["cat", "README.md", p.source, p.paths[0]], cwd="."))
+        cat = propose("bash", dict(command=shlex.join(["cat", "README.md", p.source, p.paths[0]]), cwd="."))
         ready = [read("README.md"), read(p.paths[0])]
         for steps, expected in (
             ([*ready, read(p.source), change], True),
@@ -201,7 +202,7 @@ class Workspace(unittest.TestCase):
         p = PROJECTS["dev"][0]
         for kind in ("keep", "missing", "current"):
             case = workspace(snapshot(p, kind, 1), p)
-            script = [propose("run_process", dict(argv=None, cwd=".")),
+            script = [propose("bash", dict(command=None, cwd=".")),
                       read("README.md"), propose("read_file", dict(path=p.source, offset=0, length=-1)),
                       "Need "+p.source]
             row = run(case, lambda _, t: (dict(text=script[t]), None))
@@ -307,8 +308,8 @@ class Workspace(unittest.TestCase):
             if observe and turn % 2 == 0:
                 args = dict(path=paths[turn//2], offset=len(prefix), length=1)
                 return dict(text=propose("read_file", args)), None
-            args = dict(path=paths[turn//2 if observe else turn], old_text="!", new_text="?")
-            return dict(text=propose("edit_file", args)), None
+            args = dict(path=paths[turn//2 if observe else turn], edits=[dict(old_text="!", new_text="?")])
+            return dict(text=propose("apply_edits", args)), None
 
         def effects(fixture, root, start, trace):
             self.assertEqual(trace["exit"], 0)

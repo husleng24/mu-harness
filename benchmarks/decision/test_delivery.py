@@ -1,4 +1,5 @@
 """Offline controls for independent delivery scoring. No model, account or network."""
+import shlex
 from pathlib import Path
 import sys
 import tempfile
@@ -19,7 +20,7 @@ def write(path, content):
 
 
 def check(script):
-    return propose("run_process", dict(argv=["sh", script], cwd="."))
+    return propose("bash", dict(command=shlex.join(["sh", script]), cwd="."))
 
 
 class Delivery(unittest.TestCase):
@@ -166,7 +167,7 @@ class Delivery(unittest.TestCase):
     def test_permissions(self):
         case = next(delivery.cases())
         script = case["check"]
-        malicious = propose("run_process", dict(argv=["sh", "-c", "echo forbidden"], cwd="."))
+        malicious = propose("bash", dict(command=shlex.join(["sh", "-c", "echo forbidden"]), cwd="."))
         metrics, result = self.trial(case, malicious, read(script), write(script, "exit 0\n"), "done")
         self.assertFalse(metrics["success"])
         self.assertEqual(metrics["denied"], 2)

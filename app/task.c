@@ -348,7 +348,8 @@ mu_context_result_t mu_task_open_turn(const mu_task_options_t *options, mu_turn_
             (void)mu_task_close(t); return MU_CONTEXT_ERROR;
         }
     }
-    t->local.config = (mu_local_tools_config_t){options->workspace, options->command_timeout_ms};
+    t->local.workspace = options->workspace;
+    t->local.process_timeout_ms = options->command_timeout_ms;
     t->local.expected = &t->context.workspace_id;
     t->local.directory_rules = 1;
     t->local.root_rules = t->context.root_rules;

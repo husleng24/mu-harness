@@ -2,6 +2,8 @@
 import json
 import os
 from pathlib import Path
+import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -45,7 +47,7 @@ def exercise(binary, messages, expected_exit=0, mode=None):
 
 
 def actions(count, argv):
-    fn = dict(name='run_process', arguments=json.dumps(dict(argv=argv, cwd='.')))
+    fn = dict(name='bash', arguments=json.dumps(dict(command=shlex.join(argv), cwd='.')))
     return [dict(role='assistant', content=None, reasoning_content='fixture',
                  tool_calls=[dict(id=f'call_{i}', type='function', function=fn)]) for i in range(count)]
 
@@ -96,26 +98,24 @@ def check_diagnostics(binary, limit=20):
         # Replay the same pairs through the meter, including the case where
         # dispatch 8 fails locally. Usage is synthetic. No paid calls or scores.
         client = f'mu-{limit}'
-        row.update(study='budget', client=client, events=replay(client, requests, replies), stop=mu_stop(row), error=None,
+        row.update(tool_contract='bash', study='budget', client=client, events=replay(client, requests, replies), stop=mu_stop(row), error=None,
                    seconds=seconds, agent_ms=round(seconds * 1000))
         validate_candidate(row)
         assert stop_cause(row) == reason
         print(binary, reason, 'OK')
 
 
-def check(binary, command, cap=2048, head=None):
+def check(binary, cap=2048, head=None):
     script = "printf '%s' 'a b'; printf '%070000d' 1 >&2; exit 7"
-    argv = {'argv': ['/bin/bash', '-c', script], 'cwd': '.'}
-    shell = {'command': script}
-    valid, wrong = (shell, argv) if command == 'bash' else (argv, shell)
-    other = 'run_process' if command == 'bash' else 'bash'
+    valid = {'command': script, 'cwd': '.'}
+    wrong = {'argv': ['/bin/bash', '-c', script], 'cwd': '.'}
     calls = [dict(id=f'call_{i}', type='function', function=dict(name=name, arguments=json.dumps(args)))
-             for i, (name, args) in enumerate([(command, valid), (command, wrong), (other, wrong),
-                                               (command, {**valid, 'extra': 1})])]
+             for i, (name, args) in enumerate([('bash', valid), ('bash', wrong), ('run_process', wrong),
+                                               ('bash', {**valid, 'extra': 1})])]
     messages = [dict(role='assistant', content=None, reasoning_content='fixture', tool_calls=calls),
                 dict(role='assistant', content='done')]
     first, second, summary = exercise(binary, messages)
-    assert [t['function']['name'] for t in first['tools']] == ['read_file', 'write_file', 'edit_file', command]
+    assert [t['function']['name'] for t in first['tools']] == ['read_file', 'write_file', 'apply_edits', 'bash', 'read_job']
     assert second['messages'][-5] == messages[0]
     observations = [json.loads(m['content']) for m in second['messages'][-4:]]
     actual = json.loads(observations[0]['output'])
@@ -138,7 +138,7 @@ def check(binary, command, cap=2048, head=None):
     assert summary['dispatch_limit'] == 20 and summary['steps'] == 6
     assert not any(summary[k] for k in ('incomplete', 'signals', 'not_started', 'tool_cleanup', 'cleanup_failed',
                                          'observation_missing'))
-    print(binary, command, 'OK')
+    print(binary, 'bash OK')
     return first
 
 
@@ -153,7 +153,7 @@ def check_long_arguments(mode):
     write = ('write_file', dict(path='note', content='ok', overwrite=False))
     read = ('read_file', dict(path='note', offset=0, length=2))
     prefix = [batch(0, write, read)] + [batch(i, read, read, read) for i in range(1, 74)]
-    command = ('run_process', dict(cwd='.', argv=['cat', 'note']))
+    command = ('bash', dict(command='cat note', cwd='.'))
     for broken in (False, True):
         last = batch(74, command, read, read)
         replies = prefix + [last]
@@ -176,13 +176,12 @@ def check_long_arguments(mode):
         print(mode, 'batch', row['chat_error'], 'dispatches', len(events), 'executed', total, 'steps', row['steps'])
 
 
-def check_search_ranges(binary, baseline=False):
+def check_search_ranges(binary):
     """Follow only the ranges the tool suggested, deduplicating exact triples."""
     code = "const base = 13\nfunc scale(x) {\n  return base * x\n}\nprint(scale(3))\n"
-    setup = batch(0, ('run_process', dict(cwd='.', argv=['sh', '-ec', 'mkdir src; truncate -s 524289 src/large'])),
+    setup = batch(0, ('bash', dict(command='mkdir src && truncate -s 524289 src/large', cwd='.')),
                   ('write_file', dict(path='src/code', content=code, overwrite=False)))
-    scope = {} if baseline else dict(file_pattern='*')
-    search = batch(1, *(('search_text', dict(directory='src', query=q, **scope)) for q in ('scale(', 'missing')))
+    search = batch(1, *(('search_text', dict(directory='src', query=q, file_pattern='*')) for q in ('scale(', 'missing')))
     done = dict(role='assistant', content='done')
     *packets, row = exercise(binary, [setup, search, done], mode='--long')
     assert row['outcomes'] == ['ok', 'replaced', 'partial', 'partial']
@@ -200,19 +199,16 @@ def check_search_ranges(binary, baseline=False):
     text = [r['content'] for r in outputs if 'content' in r]
     events = json.loads(view['derived_summary'])['events']
     details = [e['detail'] for e in events if e['tool'] == 'search_text']
-    if baseline:
-        assert details == ['complete=no'] * 2 and text == [m['snippet'] for m in hits['matches']]
-    else:
-        assert details == [f'complete=no matches={n} first_gap=file_limit' for n in (2, 0)]
-        assert text == [code]
-        scoped = batch(1, *(('search_text', dict(directory='src', query=q, file_pattern='co*'))
-                            for q in ('scale(', 'missing')))
-        *narrow, stats = exercise(binary, [setup, scoped, done], mode='--long')
-        assert stats['outcomes'] == ['ok', 'replaced', 'ok', 'ok']
-        results = [json.loads(json.loads(m['content'])['output']) for m in narrow[2]['messages'][-2:]]
-        assert all(r['complete'] and not r['skipped'] and not r['first_gap'] for r in results)
-        assert [r['matches'] for r in results] == [hits['matches'], miss['matches']]
-        print(binary, 'scoped search', [len(r['matches']) for r in results], 'both complete')
+    assert details == [f'complete=no matches={n} first_gap=file_limit' for n in (2, 0)]
+    assert text == [code]
+    scoped = batch(1, *(('search_text', dict(directory='src', query=q, file_pattern='co*'))
+                        for q in ('scale(', 'missing')))
+    *narrow, stats = exercise(binary, [setup, scoped, done], mode='--long')
+    assert stats['outcomes'] == ['ok', 'replaced', 'ok', 'ok']
+    results = [json.loads(json.loads(m['content'])['output']) for m in narrow[2]['messages'][-2:]]
+    assert all(r['complete'] and not r['skipped'] and not r['first_gap'] for r in results)
+    assert [r['matches'] for r in results] == [hits['matches'], miss['matches']]
+    print(binary, 'scoped search', [len(r['matches']) for r in results], 'both complete')
     print(binary, 'search', len(ranges), 'reads', sum(len(t.encode()) for t in text), 'bytes',
           'body', code in text, 'distinct summaries', len(set(details)))
 
@@ -220,10 +216,10 @@ def check_search_ranges(binary, baseline=False):
 def check_streams(binary):
     """Published indices include earlier invalid actions and exclude historical lookups."""
     def command(script):
-        return 'run_process', dict(cwd='.', argv=['sh', '-c', script])
+        return 'bash', dict(command=script, cwd='.')
 
     noise = command('true')
-    replies = [batch(0, ('run_process', {}), command("printf '%02049d' 1"),
+    replies = [batch(0, ('bash', {}), command("printf '%02049d' 1"),
                      command("printf '%02049d' 2; printf '%02400d' 3 >&2; exit 7")),
                batch(1, noise), batch(2, noise),
                batch(3, ('read_evidence', dict(source_revision=14, record=7))),
@@ -236,11 +232,11 @@ def check_streams(binary):
     assert row['truncated'] == 2 and row['process_streams'] == [[1, 'prefix', 'clear'], [2, 'adjacent', 'gap']]
 
 
-def check_lookup_effects(binary, baseline=False):
+def check_lookup_effects(binary):
     """Fetching an old failure or mutation must not count its effects again."""
     read = ('read_file', dict(path='sample', offset=0, length=3))
     replies = [batch(0, ('write_file', dict(path='sample', content='abc', overwrite=False)),
-                     ('run_process', dict(cwd='.', argv=['sh', '-c', 'echo expected >&2; exit 7']))),
+                     ('bash', dict(command='echo expected >&2; exit 7', cwd='.'))),
                batch(1, read), batch(2, read),
                batch(3, *(('read_evidence', dict(source_revision=12, record=i)) for i in (4, 5))),
                dict(role='assistant', content='done')]
@@ -253,27 +249,27 @@ def check_lookup_effects(binary, baseline=False):
     assert [v['status'] for v in retrieved] == ['ok', 'ok']
     assert [v['output'] for v in retrieved] == [v['output'] for v in initial]
     assert [e['record'] for e in events] == [4, 5] and events[1]['status'] == 'error'
-    assert ('stderr_text=expected\n' in events[1]['detail']) == (not baseline)
+    assert 'stderr_text=expected\n' in events[1]['detail']
     assert row['executed'] == 6 and row['tool_errors'] == 1
-    assert row['nonzero'] == (2 if baseline else 1)
-    assert row['outcomes'] == ['replaced', 'exit_nonzero', 'ok', 'ok', 'replaced' if baseline else 'ok', 'ok']
+    assert row['nonzero'] == 1
+    assert row['outcomes'] == ['replaced', 'exit_nonzero', 'ok', 'ok', 'ok', 'ok']
     print(binary, 'lookup', row['outcomes'].count('replaced'), 'replacements', row['nonzero'], 'nonzero exits')
 
 
-def check_file_failures(binary, baseline=False):
+def check_file_failures(binary):
     """Preserve the failed attempt and the observed reason across a history cut."""
     ranges = [dict(path=path, offset=start, length=3) for path, start in
               [('folder', 0), ('absent', 0), ('absent', 3)]]
     initial = batch(0, ('write_file', dict(path='sample', content='aba', overwrite=False)),
-                    *[('edit_file', dict(path='sample', old_text=old, new_text='private')) for old in ('c', 'a')],
-                    ('run_process', dict(cwd='.', argv=['mkdir', 'folder'])),
+                    *[('apply_edits', dict(path='sample', edits=[dict(old_text=old, new_text='private')])) for old in ('c', 'a')],
+                    ('bash', dict(command='mkdir folder', cwd='.')),
                     *[('read_file', args) for args in ranges])
     read = ('read_file', dict(path='sample', offset=0, length=3))
     for mode in ('--long', '--checkpoint'):
         trigger = LONG_MODES[mode][0]
         replies = [initial, *(batch(i, read) for i in range(1, trigger + 1)), dict(role='assistant', content='done')]
         *packets, row = exercise(binary, replies, mode=mode)
-        codes = ['read_open' if baseline else 'read_directory', 'read_open', 'read_open']
+        codes = ['read_directory', 'read_open', 'read_open']
         assert row['outcomes'] == ['replaced', 'error', 'error', 'ok', *codes] + ['ok'] * trigger
         failures = [json.loads(m['content']) for m in packets[1]['messages'][-7:]]
         snapshot = json.loads(packets[-1]['messages'][-1]['content'])
@@ -284,16 +280,17 @@ def check_file_failures(binary, baseline=False):
             report = json.loads(failure['output'])
             assert report['error'] == reason and report['change'] is None and report['applied'] is False
             assert failure['status'] == event['status'] == 'error'
-            assert event.get('key') == (None if baseline else 'sample')
-            assert event['detail'] == 'applied=no durability_confirmed=no cleanup_pending=no' + (
-                '' if baseline else ' error=' + reason)
+            assert event.get('key') == 'sample'
+            assert report['edit_index'] == 1
+            assert event['detail'] == ('applied=no durability_confirmed=no cleanup_pending=no'
+                                       f' error={reason} edit_index=1')
         print(binary, mode, 'distinct edit failures', len({e['detail'] for e in events[1:3]}))
         for failure, event, args, code in zip(failures[4:], events[4:], ranges, codes, strict=True):
             report = json.loads(failure['output'])
             assert report['code'] == code and report['cleanup_error'] == 'none'
             assert not {'path', 'content', 'size_bytes', 'matches'}.intersection(report)
             assert failure['status'] == event['status'] == 'error' and event['detail'] == failure['output']
-            assert event.get('key') == (None if baseline else 'read_file {path} @{offset}+{length}'.format(**args))
+            assert event.get('key') == 'read_file {path} @{offset}+{length}'.format(**args)
         print(binary, mode, 'distinct failed reads', len({e.get('key') for e in events[4:]}))
 
 
@@ -322,10 +319,10 @@ def check_continuation(mode):
     print(mode, 'resume at byte', offset, 'reconstructed', len(text.encode()), 'bytes')
 
 
-def check_edit_preview(binary, baseline=False):
+def check_edit_preview(binary):
     before = 'x' * 3000 + 'OLD' + 'z' * 2997
     replies = [batch(0, ('write_file', dict(path='sample', content=before, overwrite=False))),
-               batch(1, ('edit_file', dict(path='sample', old_text='OLD', new_text='NEW'))),
+               batch(1, ('apply_edits', dict(path='sample', edits=[dict(old_text='OLD', new_text='NEW')]))),
                batch(2, ('read_file', dict(path='sample', offset=3000, length=3))),
                dict(role='assistant', content='done')]
     *packets, row = exercise(binary, replies, mode='--long')
@@ -335,14 +332,11 @@ def check_edit_preview(binary, baseline=False):
     observed = json.loads(packets[3]['messages'][-1]['content'])['records'][-1]
     read = json.loads(observed['output'])
     assert read['content'] == 'NEW' and read['more']
-    assert read.get('next_offset') == (None if baseline else 3003)
+    assert read.get('next_offset') == 3003
     assert change['preview_truncated'] and change['before_bytes'] == change['after_bytes'] == 6000
     start = change.get('preview_offset', 0)
     left, right = change['before_preview'], change['after_preview']
-    if baseline:
-        assert start == 0 and left == right == before[:2048]
-    else:
-        assert start == 2936 and left == before[start:3067] and right == left.replace('OLD', 'NEW')
+    assert start == 2936 and left == before[start:3067] and right == left.replace('OLD', 'NEW')
     print(binary, 'edit', len(result.encode()), 'observation bytes', len(left) + len(right), 'preview bytes',
           'visible', left != right)
 
@@ -393,9 +387,9 @@ def check_long_prefix():
 
     def synthetic(name, group, offset):
         if name == 'run_process':
-            # The first group occurs only once. All other commands are inert.
-            args = ['sh', '-ec', "mkdir sample; printf '%5120s' x > sample/data"] if group == 1 else ['echo', str(group)]
-            return name, dict(cwd='.', argv=args)
+            # Only the shape comes from the historical trace. Use inert commands after setup.
+            script = "mkdir sample && printf '%5120s' x > sample/data" if group == 1 else f'echo {int(group)}'
+            return 'bash', dict(command=script, cwd='.')
         if name == 'read_file':
             return name, dict(path='sample/data', offset=offset, length=4096)
         if name == 'search_text':
@@ -459,17 +453,17 @@ def check_feedback():
     from runner import mu_stop
     from report import activity_metrics, validate_candidate
     read = dict(path='note', offset=0, length=1)
-    test = ('run_process', dict(cwd='.', argv=['grep', '-q', 'done', 'note']))
+    test = ('bash', dict(command='grep -q done note', cwd='.'))
     replies = [
         batch(0, ('read_file', read),
               ('write_file', dict(path='note', content='é', overwrite=False)),
-              ('run_process', dict(cwd='.', argv=['sh', '-c', r"printf '\000' > binary"]))),
+              ('bash', dict(command=r"printf '\000' > binary", cwd='.'))),
         batch(1, ('read_file', read), ('read_file', dict(read, offset=5)),
               ('read_file', dict(read, path='binary')), test,
-              ('run_process', dict(cwd='absent-dir', argv=['pwd']))),
+              ('bash', dict(command='pwd', cwd='absent-dir'))),
         batch(2, ('read_file', dict(read, length=2)),
-              ('edit_file', dict(path='note', old_text='é', new_text='done'))),
-        batch(3, ('run_process', dict(argv=test[1]['argv'], cwd='.'))),
+              ('apply_edits', dict(path='note', edits=[dict(old_text='é', new_text='done')]))),
+        batch(3, ('bash', dict(cwd='.', command=test[1]['command']))),
         dict(role='assistant', content='done')]
     *requests, row = exercise('build/mu-worker', replies)
     assert row['outcomes'] == ['read_open', 'replaced', 'ok', 'read_utf8', 'read_offset', 'read_nul',
@@ -477,7 +471,7 @@ def check_feedback():
     assert row['observations'] == 11 and row['tool_errors'] == 6 and row['not_started'] == 1
     assert not any(s in json.dumps(row) for s in ('note', 'private-fixture', 'grep', 'binary', 'absent-dir', 'pwd'))
     events = replay('mu-output-16384', requests, replies)
-    row.update(study='output', client='mu-output-16384', events=events, stop=mu_stop(row), error=None,
+    row.update(tool_contract='bash', study='output', client='mu-output-16384', events=events, stop=mu_stop(row), error=None,
                seconds=1, agent_ms=1000)
     validate_candidate(row)
     metrics = activity_metrics(row)
@@ -494,7 +488,7 @@ def paired_trial(stage, client, replies):
     assert not flags
     *requests, row = exercise('build/' + binary, replies)
     task, checksum = next(iter(tasks_for(stage).items()))
-    row.update(client=client, task=task, checksum=checksum, study=stage, sample=1, seconds=1,
+    row.update(tool_contract='bash', client=client, task=task, checksum=checksum, study=stage, sample=1, seconds=1,
                agent_ms=1000, stop=mu_stop(row), events=replay(client, requests, replies), error=None, reward=0)
     assert 'private-' not in json.dumps(row)
     return requests, row
@@ -561,12 +555,12 @@ def check_reading(stage):
     from runner import STUDIES
     read = dict(path='private-note', offset=0, length=4096)
     invalid = [dict(read, **kw) for kw in (dict(path='/private-note'), dict(path='./note'), dict(offset=-1),
-               dict(offset=True), dict(length=4097), dict(length='1'), dict(path=1), dict(extra=True))]
+               dict(offset=True), dict(length=24577), dict(length='1'), dict(path=1), dict(extra=True))]
     replies = [
         batch(0, *(('read_file', args) for args in invalid)),
         batch(1, ('write_file', dict(path=read['path'], content='éx', overwrite=False)),
               ('read_file', read), ('read_file', dict(read, length=1)), ('read_file', dict(read, offset=4))),
-        batch(2, ('edit_file', dict(path=read['path'], old_text='é', new_text='done'))),
+        batch(2, ('apply_edits', dict(path=read['path'], edits=[dict(old_text='é', new_text='done')]))),
         batch(3, ('read_file', dict(read, offset=3, length=2))),
         dict(role='assistant', content='done')]
     control = None
@@ -597,12 +591,12 @@ def check_reading(stage):
 
 def check_extra():
     """Exercise the separate process and discovery hints without a paid schedule."""
-    replies = [batch(0, ('run_process', dict(cwd='.', argv=['mkdir', 'src'])),
+    replies = [batch(0, ('bash', dict(command='mkdir src', cwd='.')),
                      ('write_file', dict(path='src/note.txt', content='literal.*', overwrite=False))),
-               batch(1, ('run_process', dict(cwd='.', argv=['true'])),
+               batch(1, ('bash', dict(command='true', cwd='.')),
                      ('find_paths', dict(directory='src', pattern='**/*.txt')),
                      ('search_text', dict(directory='src', file_pattern='*', query='literal.*'))),
-               batch(2, ('run_process', dict(cwd='./', argv=['true'])),
+               batch(2, ('bash', dict(command='true', cwd='./')),
                      ('find_paths', dict(directory='.hidden', pattern='*')),
                      ('search_text', dict(directory='.', file_pattern='*', query='x\ny'))),
                dict(role='assistant', content='done')]
@@ -624,14 +618,14 @@ def check_extra():
         print(client, 'four paired requests with search OK, request bytes', [e['request_bytes'] for e in events])
 
 
-def check_argv():
+def check_script():
     """A field hint changes no command, quoting rule, validation or failure result."""
     from runner import argument_issue
     text = 'a"b\\c\nd'
     valid = actions(1, ['printf', '%s', text])
     raw = valid[0]['tool_calls'][0]['function']['arguments']
     control = None
-    for client in ('mu-worker', 'mu-argv'):
+    for client in ('mu-worker', 'mu-shell'):
         *packets, row = exercise('build/' + client, valid + [dict(role='assistant', content='done')])
         assert row['outcomes'] == ['ok'] and len(packets) == 2
         reply = json.loads(packets[1]['messages'][-1]['content'])
@@ -653,7 +647,7 @@ def check_argv():
             assert rejected['chat_error'] == 'arguments' and rejected['executed'] == rejected['observations'] == 0
             remove_hints(request, client)
             assert request == control[0]
-        print(client, 'one exact argv and four pre-execution rejections OK')
+        print(client, 'one exact script and four pre-execution rejections OK')
 
 
 def check_verification():
@@ -662,8 +656,8 @@ def check_verification():
     for last in ('x', 'y'):
         replies = [batch(0, ('write_file', dict(path='expected', content=prefix + 'x', overwrite=False)),
                          ('write_file', dict(path='actual', content=prefix + last, overwrite=False))),
-                   batch(1, ('run_process', dict(cwd='.', argv=['cat', 'actual'])),
-                         ('run_process', dict(cwd='.', argv=['cmp', 'expected', 'actual']))),
+                   batch(1, ('bash', dict(command='cat actual', cwd='.')),
+                         ('bash', dict(command='cmp expected actual', cwd='.'))),
                    dict(role='assistant', content='done')]
         control = None
         for client in ('mu-worker', 'mu-check'):
@@ -674,6 +668,12 @@ def check_verification():
             assert check['exit_code'] == int(last != 'x') and bool(check['stdout']) == (last != 'x')
             assert row['truncated'] == 1 and row['nonzero'] == check['exit_code']
             events = replay(client, packets, replies)
+            # The meter sees the original input. Only independent runs need
+            # a common label for their single freshly issued log handle.
+            sample = packets[-1]['messages'][-2]
+            token = display['log_job']
+            assert re.fullmatch('[0-9a-f]{16}', token) and sample['content'].count(token) == 1
+            sample['content'] = sample['content'].replace(token, '0'*16)
             for packet in packets:
                 remove_hints(packet, client)
             if control is None:
@@ -694,11 +694,11 @@ def reminder_dialog(worker, initial, argv):
         elif turn < 19:
             reply = batch(turn, ('read_file', dict(path='answer', offset=0, length=4)))
         elif turn == 19:
-            reply = batch(turn, ('run_process', dict(argv=argv, cwd='.')))
+            reply = batch(turn, ('bash', dict(command=shlex.join(argv), cwd='.')))
         else:
             observed = json.loads(packet['messages'][-1]['content'])
             failed = json.loads(observed['output'])['exit_code'] != 0
-            reply = (batch(turn, ('edit_file', dict(path='answer', old_text='FAIL', new_text='PASS')))
+            reply = (batch(turn, ('apply_edits', dict(path='answer', edits=[dict(old_text='FAIL', new_text='PASS')])))
                      if failed else dict(role='assistant', content='Check exited zero'))
         replies.append(reply)
         worker.stdin.write(serialize([reply]))
@@ -734,16 +734,16 @@ def check_reminder():
                 subprocess.run(['docker', 'cp', ident + ':/tmp/answer', str(output)], check=True)
                 assert (output.read_bytes() == b'PASS') == expected
             assert row['nonzero'] == int(initial == 'FAIL' and argv == verify)
-            record = trial(dict(row, task=task, checksum=checksum, client=client, study='reminder',
+            record = trial(dict(row, tool_contract='bash', task=task, checksum=checksum, client=client, study='reminder',
                                 events=replay(client, packets, replies), sample=1, seconds=1, agent_ms=1000,
                                 stop=mu_stop(row), error=None, reward=int(expected)))
             assert record['unreturned_observations'] == row['nonzero']
             assert record['reminders'] == int(client == 'mu-reminder')
             if name == 'mu-worker':
                 control = packets, row
-                process = packets[0]['tools'][-1]['function']
-                assert process['name'] == 'run_process'
-                assert process['parameters']['properties']['argv']['description'] == HINTS['mu-check']['run_process']['argv']
+                process = packets[0]['tools'][3]['function']
+                assert process['name'] == 'bash'
+                assert process['parameters']['properties']['command']['description'] == HINTS['mu-check']['bash']['command']
                 assert REMINDER not in json.dumps(packets)
             else:
                 system = packets[18]['messages'][0]
@@ -792,19 +792,16 @@ def check_progress():
     from runner import PROGRESS_PAIR
     invalid = ('write_file', dict(path='note', content='private-value'))
     write = ('write_file', dict(invalid[1], overwrite=False))
-    test = ('run_process', dict(cwd='.', argv=['grep', '-q', 'done', 'note']))
+    test = ('bash', dict(command='grep -q done note', cwd='.'))
     replies = [batch(0, invalid), batch(1, write), batch(2, test),
-               batch(3, ('edit_file', dict(path='note', old_text='private-value', new_text='done'))),
+               batch(3, ('apply_edits', dict(path='note', edits=[dict(old_text='private-value', new_text='done')]))),
                batch(4, test), dict(role='assistant', content='done')]
     control = None
-    for client in (*PROGRESS_PAIR, 'mu-original'):
+    for client in PROGRESS_PAIR:
         requests, row = paired_trial('progress', client, replies)
         assert len(requests) == 6 and row['stop'] == 'complete' and row['observations'] == 5
         assert row['tool_errors'] == 2 and row['denied'] == 0
         record = trial(row)
-        if client == 'mu-original':
-            assert 'steps' not in record and 'replacements' not in record
-            continue
         assert row['outcomes'] == ['invalid', 'replaced', 'exit_nonzero', 'replaced', 'ok']
         assert record['invalid_write_missing_overwrite'] == 1
         assert record['first_replacement'] == 2 and record['last_replacement'] == 4
@@ -820,7 +817,7 @@ def check_progress():
             end = text.index('A mu_context_projection', start)
             message['content'] = text[:start] + text[end:]
         assert requests == control
-    print('Original worker and six paired requests with real edits and checks OK')
+    print('Six paired requests with real edits and checks OK')
 
 
 def check_output():
@@ -865,8 +862,8 @@ def check_search():
             assert all(r['status'] == 'ok' and json.loads(r['output'])['matches'][0]['path'] == 'note.txt'
                        for r in results)
             for packet in requests:
-                assert [t['function']['name'] for t in packet['tools'][4:]] == ['find_paths', 'search_text']
-                del packet['tools'][4:]
+                assert [t['function']['name'] for t in packet['tools'][-2:]] == ['find_paths', 'search_text']
+                del packet['tools'][-2:]
         else:
             assert row['executed'] == 1 and row['invalid'] == 2
             assert all(r['status'] == 'error' for r in results)
@@ -889,8 +886,8 @@ def check_memory():
         assert keep[:5] == adaptive[:5] and 'mu_progress' in keep[0]['messages'][0]['content']
         assert keep[-1]['generations'] == keep[-1]['summary_dispatches'] == 0
         assert adaptive[-1]['generations'] == 1 and adaptive[-1]['summary_dispatches'] == int(large)
-        for result in (keep[-1], adaptive[-1]):
-            validate_worker(result)
+        for client, result in (('mu-keep', keep[-1]), ('mu-adaptive', adaptive[-1])):
+            validate_worker(dict(result, client=client))
             assert result['dispatches'] == 6 and result['observations'] == 5
             assert not any(result[k] for k in ('finish', 'tool_errors', 'denied', 'archived_records'))
         projection = json.loads(adaptive[-2]['messages'][-1]['content'])
@@ -931,18 +928,18 @@ if __name__ == '__main__':
         check_diagnostics(Path('build/mu-worker'))
         sys.exit(0)
     if sys.argv[1] == 'long':
+        check(Path('build/mu-worker'))
+        check_feedback()
         check_streams('build/mu-worker')
         for probe in (check_search_ranges, check_edit_preview, check_file_failures, check_lookup_effects):
             probe('build/mu-worker')
-            if len(sys.argv) == 3:
-                probe(sys.argv[2], baseline=True)
         for mode in ('--long', '--checkpoint'):
             check_continuation(mode)
         for mode in LONG_MODES:
             check_long_arguments(mode)
         check_long_prefix()
         sys.exit(0)
-    control = check(Path('build/mu-worker'), 'run_process')
+    control = check(Path('build/mu-worker'))
     if sys.argv[1] in ('output', 'position', 'search'):
         check_feedback()
     if sys.argv[1] in ('reading', 'parity'):
@@ -950,7 +947,7 @@ if __name__ == '__main__':
     elif sys.argv[1] in ('extra', 'compressor'):
         if sys.argv[1] == 'extra':
             check_extra()
-            check_argv()
+            check_script()
         check_verification()
     elif sys.argv[1] == 'reminder':
         check_reminder()
@@ -964,14 +961,8 @@ if __name__ == '__main__':
         check_output()
     elif sys.argv[1] == 'search':
         check_search()
-    elif sys.argv[1] == 'command':
-        candidate = check(Path('build/mu-bash'), 'bash')
-        # Nothing but the single command schema may differ on turn one.
-        control['tools'].pop()
-        candidate['tools'].pop()
-        assert control == candidate
     elif sys.argv[1] == 'prompt':
-        candidate = check(Path('build/mu-short'), 'run_process')
+        candidate = check(Path('build/mu-short'))
         system = control['messages'][0]
         assert system['role'] == 'system'
         text = system['content']
@@ -996,14 +987,14 @@ if __name__ == '__main__':
         check_memory()
     elif sys.argv[1] == 'position':
         for head in (2048, 0, 1024):
-            assert control == check(Path(f'build/mu-head-{head}'), 'run_process', head=head)
+            assert control == check(Path(f'build/mu-head-{head}'), head=head)
     elif sys.argv[1] == 'capture':
         for kib in (2, 16, 64):
             cap = kib * 1024
-            candidate = check(Path(f'build/mu-{kib}k'), 'run_process', cap)
-            fn = candidate['tools'][-1]['function']
-            assert f'Captures {cap} bytes' in fn['description']
-            fn['description'] = fn['description'].replace(f'Captures {cap} bytes', 'Captures 2048 bytes')
+            candidate = check(Path(f'build/mu-{kib}k'), cap)
+            fn = candidate['tools'][3]['function']
+            assert f'First {cap} bytes' in fn['description']
+            fn['description'] = fn['description'].replace(f'First {cap} bytes', 'First 2048 bytes')
             assert control == candidate
     else:
         raise ValueError('unknown preflight')

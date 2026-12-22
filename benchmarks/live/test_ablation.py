@@ -238,7 +238,7 @@ class Ablation(unittest.TestCase):
         self.assertEqual(sum(map(runner.request_limit, slots)), 1800)
         packet = dict(messages=[dict(role='user', content='test')], tools=[
             dict(type='function', function=dict(name=name))
-            for name in ('read_file', 'write_file', 'edit_file', 'run_process')])
+            for name in ('read_file', 'write_file', 'apply_edits', 'bash', 'read_job')])
         response = json.dumps(dict(choices=[dict(message={}, finish_reason='stop')])).encode()
         for client, limit in (('mu', 20), ('mu-20', 20), ('mu-40', 40)):
             meter = runner.Meter(lambda _: (200, response), client)
@@ -287,7 +287,7 @@ class Ablation(unittest.TestCase):
             return 200, json.dumps(dict(choices=[dict(message={}, finish_reason='stop')])).encode()
         main = dict(messages=[dict(role='user', content='task')], tools=[
             dict(type='function', function=dict(name=n))
-            for n in ('read_file', 'write_file', 'edit_file', 'run_process')])
+            for n in ('read_file', 'write_file', 'apply_edits', 'bash', 'read_job')])
         helper = dict(messages=[dict(role='system', content='Summarize historical evidence for a continuing task. You have no tools.'),
                                 dict(role='user', content='private-evidence')])
         for client, n, request in [('mu-keep', 5, helper), ('mu-adaptive', 4, helper),

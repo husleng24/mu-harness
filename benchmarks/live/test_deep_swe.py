@@ -57,7 +57,7 @@ class LongTrial(unittest.TestCase):
     def setUp(self):
         self.task = next(iter(runner.DEEP_SWE))
         self.tools = [dict(type='function', function=dict(name=n)) for n in
-                      ('read_file', 'write_file', 'edit_file', 'run_process', 'find_paths', 'search_text')]
+                      ('read_file', 'write_file', 'apply_edits', 'bash', 'read_job', 'find_paths', 'search_text')]
         self.packet = dict(model='deepseek-ai/DeepSeek-V4.1-Flash', max_tokens=16384, stream=False,
                            messages=[dict(role='user', content='fixture')], reasoning_effort='high',
                            tools=self.tools, tool_choice='auto')

@@ -36,8 +36,8 @@ static mu_result_t checked_read(void *context, const mu_request_t *request,
 static int authorize(void *context, const mu_action_t *a)
 {
     fixture_t *f = context;
-    if (same(a->name, "edit_file")) { ++f->edits; return f->allow_edit; }
-    if (same(a->name, "run_process")) { ++f->checks; return 1; }
+    if (same(a->name, "apply_edits")) { ++f->edits; return f->allow_edit; }
+    if (same(a->name, "bash")) { ++f->checks; return 1; }
     if (same(a->name, "read_evidence")) {
         ++f->lookups;
         return a->id != 4;
@@ -49,26 +49,27 @@ static int authorize(void *context, const mu_action_t *a)
 static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools, size_t count,
                    const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
 {
-    static const char command[] = "{\"argv\":[\"grep\",\"-x\",\"new\",\"status\"],\"cwd\":\".\"}";
+    static const char command[] = "{\"command\":\"grep -x new status\",\"cwd\":\".\"}";
     fixture_t *f = state;
     mu_action_t *a = f->batch;
     const mu_context_t *context = input->context;
     const mu_record_t *last = context->records + context->count - 1;
     (void)cancel;
-    CHECK(count == (input->summary.size ? 5u : 4u) && context->records[0].kind == MU_RECORD_USER);
+    CHECK(count == (input->summary.size ? 6u : 5u) && context->records[0].kind == MU_RECORD_USER);
     CHECK(same(tools[0].name, "read_file") && same(tools[1].name, "write_file"));
-    CHECK(same(tools[2].name, "edit_file") && same(tools[3].name, "run_process"));
-    if (input->summary.size) CHECK(same(tools[4].name, "read_evidence"));
+    CHECK(same(tools[2].name, "apply_edits") && same(tools[3].name, "bash"));
+    CHECK(same(tools[4].name, "read_job"));
+    if (input->summary.size) CHECK(same(tools[5].name, "read_evidence"));
     *out = (mu_model_output_t){.request_id = request->id};
     out->decision = (mu_decision_t){MU_DECISION_ACTIONS, a, 2};
     ++f->calls;
     if (f->calls == 1) {
         a[0] = (mu_action_t){1, bytes("read_file"), bytes("{\"path\":\"status\",\"offset\":0,\"length\":8}")};
-        a[1] = (mu_action_t){2, bytes("run_process"), bytes(command)};
+        a[1] = (mu_action_t){2, bytes("bash"), bytes(command)};
     } else if (f->calls == 2) {
         CHECK(last->kind == MU_RECORD_OBSERVATION && last->data.observation.status == MU_ACTION_ERROR);
-        a[0] = (mu_action_t){1, bytes("edit_file"),
-            bytes("{\"path\":\"status\",\"old_text\":\"old\",\"new_text\":\"new\"}")};
+        a[0] = (mu_action_t){1, bytes("apply_edits"),
+            bytes("{\"path\":\"status\",\"edits\":[{\"old_text\":\"old\",\"new_text\":\"new\"}]}")};
         a[1] = (mu_action_t){2, bytes("read_file"), bytes("{\"length\":8,\"offset\":0,\"path\":\"status\"}")};
     } else if (f->calls == 3) {
         mu_json_t json = {0};
@@ -117,13 +118,13 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
         root = yyjson_doc_get_root(json.doc); events = yyjson_obj_get(root, "events");
         CHECK(yyjson_arr_size(events) == 2);
         edit = yyjson_arr_get(events, 1);
-        CHECK(yyjson_equals_str(yyjson_obj_get(edit, "tool"), "edit_file"));
+        CHECK(yyjson_equals_str(yyjson_obj_get(edit, "tool"), "apply_edits"));
         if (!strcmp(content, "new\n")) {
             const char *detail = mu_json_string(yyjson_obj_get(edit, "detail"));
             CHECK(yyjson_equals_str(yyjson_obj_get(edit, "status"), "ok"));
             CHECK(detail && strstr(detail, "applied=yes "));
             /* This new proposal requires a fresh, independent authorization. */
-            a[0] = (mu_action_t){1, bytes("run_process"), bytes(command)};
+            a[0] = (mu_action_t){1, bytes("bash"), bytes(command)};
             out->decision.count = 1;
         } else {
             CHECK(!strcmp(content, "old\n") && yyjson_equals_str(yyjson_obj_get(edit, "status"), "denied"));
@@ -153,7 +154,7 @@ static void exercise(int allow)
     fixture_t f = {.allow_edit = allow};
     mu_local_decision_t local;
     mu_local_evidence_t probe = {&f, checked_read};
-    mu_local_selection_t selection = {.config = {root, 3000}};
+    mu_local_selection_t selection = {.workspace = root, .process_timeout_ms = 3000};
     mu_local_scope_t scope = {.write = 1, .exec = 1};
     mu_memory_options_t options = {MU_MEMORY_DECISION, 0, 1};
     mu_session_config_t config = {0};
@@ -180,7 +181,7 @@ static void exercise(int allow)
         subset.exec = 0;
         tools = mu_local_select(&selection, subset);
         CHECK(tools.tool_count == 5 && tools.hidden_count == 1 && tools.summary_only_count == 1);
-        CHECK(same(tools.tools[3].name, "read_evidence") && same(tools.tools[4].name, "run_process"));
+        CHECK(same(tools.tools[3].name, "read_evidence") && same(tools.tools[4].name, "bash"));
     }
     tools = mu_local_select(&selection, scope);
     CHECK(!tools.hidden_count && tools.summary_only_count == 1);
@@ -249,7 +250,7 @@ static void check_report(const char *out, const char *err, int truncated, mu_act
 {
     char output[1024];
     mu_local_decision_t local;
-    mu_action_t action = {1, bytes("run_process"), bytes("{\"cwd\":\".\",\"argv\":[\"check\"]}")};
+    mu_action_t action = {1, bytes("bash"), bytes("{\"cwd\":\".\",\"command\":\"check\"}")};
     mu_record_t record = {.kind = MU_RECORD_OBSERVATION};
     mu_fact_t fact = {0};
     int n = snprintf(output, sizeof(output),
@@ -412,11 +413,19 @@ int main(void)
     const char *query = "{\"directory\":\".\",\"file_pattern\":\"*\",\"query\":\"key\"}";
     const char *complete = "child_exit=0 error=none timed_out=no output_incomplete=no stdout_truncated=no stderr_truncated=no";
     const char *failure = "child_exit=7 error=process_exit timed_out=no output_incomplete=no stdout_truncated=no stderr_truncated=no";
-    const char *edit = "{\"path\":\"src/\\u03bc\",\"old_text\":\"private\",\"new_text\":\"replacement\"}";
+    const char *edit = "{\"path\":\"src/\\u03bc\",\"edits\":[{\"old_text\":\"private\",\"new_text\":\"replacement\"}]}";
+    const char *batch = "{\"path\":\"file\",\"edits\":[{\"old_text\":\"A\",\"new_text\":\"B\"}]}";
     const char *read = "{\"path\":\"src\",\"offset\":2,\"length\":4}";
     const char *directory = "{\"code\":\"read_directory\",\"error\":\"directory\",\"cleanup_error\":\"none\"}";
     const char *missing = "{\"code\":\"read_open\",\"error\":\"unavailable\",\"cleanup_error\":\"none\"}";
     check_log_pages();
+    check_event("apply_edits", batch, MU_ACTION_ERROR,
+        "{\"error\":\"no_match\",\"cleanup_error\":\"none\",\"applied\":false,\"edit_index\":1,"
+        "\"durability_confirmed\":false,\"cleanup_pending\":false,\"change\":null}", "file",
+        "applied=no durability_confirmed=no cleanup_pending=no error=no_match edit_index=1");
+    check_event("apply_edits", batch, MU_ACTION_ERROR,
+        "{\"error\":\"no_match\",\"cleanup_error\":\"none\",\"applied\":false,\"edit_index\":2,"
+        "\"durability_confirmed\":false,\"cleanup_pending\":false,\"change\":null}", NULL, NULL);
     check_event("read_file", read, MU_ACTION_ERROR, directory, "read_file src @2+4", directory);
     check_event("read_file", "{\"length\":4,\"offset\":2,\"path\":\"other\"}", MU_ACTION_ERROR,
         missing, "read_file other @2+4", missing);
@@ -436,11 +445,11 @@ int main(void)
     check_event("read_file", "{\"path\":\"src\",\"offset\":18446744073709551615,\"length\":1}", MU_ACTION_OK,
         "{\"path\":\"src\",\"offset\":18446744073709551615,\"bytes\":1,\"more\":true,"
         "\"next_offset\":0,\"content\":\"a\"}", NULL, NULL);
-    check_event("edit_file", edit, MU_ACTION_ERROR,
+    check_event("apply_edits", edit, MU_ACTION_ERROR,
         "{\"error\":\"no_match\",\"cleanup_error\":\"none\",\"applied\":false,"
         "\"durability_confirmed\":false,\"cleanup_pending\":false,\"change\":null}", "src/μ",
         "applied=no durability_confirmed=no cleanup_pending=no error=no_match");
-    check_event("edit_file", edit, MU_ACTION_ERROR,
+    check_event("apply_edits", edit, MU_ACTION_ERROR,
         "{\"error\":\"multiple_matches\",\"cleanup_error\":\"none\",\"applied\":false,"
         "\"durability_confirmed\":false,\"cleanup_pending\":false,\"change\":null}", "src/μ",
         "applied=no durability_confirmed=no cleanup_pending=no error=multiple_matches");
@@ -448,19 +457,19 @@ int main(void)
         "{\"error\":\"replace\",\"cleanup_error\":\"temporary_cleanup\",\"applied\":null,"
         "\"durability_confirmed\":false,\"cleanup_pending\":true,\"change\":{\"path\":\"file\"}}", "file",
         "applied=unknown durability_confirmed=no cleanup_pending=yes error=replace cleanup_error=temporary_cleanup");
-    check_event("edit_file", edit, MU_ACTION_ERROR,
+    check_event("apply_edits", edit, MU_ACTION_ERROR,
         "{\"error\":\"directory_sync\",\"cleanup_error\":\"none\",\"applied\":true,"
         "\"durability_confirmed\":false,\"cleanup_pending\":false,\"change\":{\"path\":\"src/μ\"}}", "src/μ",
         "applied=yes durability_confirmed=no cleanup_pending=no error=directory_sync");
-    check_event("edit_file", edit, MU_ACTION_ERROR,
+    check_event("apply_edits", edit, MU_ACTION_ERROR,
         "{\"error\":\"directory_sync\",\"cleanup_error\":\"none\",\"applied\":true,"
         "\"durability_confirmed\":false,\"cleanup_pending\":false,\"change\":{\"path\":\"src/μ\"},"
         "\"check_snapshot\":{\"after_request\":7,\"verdict\":\"unchecked\"}}", "src/μ",
         "applied=yes durability_confirmed=no cleanup_pending=no error=directory_sync check_after_request=7 verdict=unchecked");
-    check_event("edit_file", edit, MU_ACTION_ERROR,
+    check_event("apply_edits", edit, MU_ACTION_ERROR,
         "{\"error\":\"directory_sync\",\"cleanup_error\":\"none\",\"applied\":true,"
         "\"change\":{\"path\":\"src/μ\"},\"check_snapshot\":{\"after_request\":7,\"verdict\":\"pass\"}}", NULL, NULL);
-    check_event("edit_file", edit, MU_ACTION_OK,
+    check_event("apply_edits", edit, MU_ACTION_OK,
         "{\"error\":\"none\",\"cleanup_error\":\"none\",\"applied\":true,"
         "\"change\":{\"path\":\"src/μ\"},\"check_snapshot\":{\"after_request\":6,\"verdict\":\"pass\"}}", NULL, NULL);
     check_scan("find_paths", "{\"directory\":\".\",\"pattern\":\"*\"}",

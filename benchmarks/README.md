@@ -1,5 +1,7 @@
 # 云端验收与 Harness 评测
 
+当前编码工具的[离线复测](decision/README.md#编码工具对照)和[分项结果](../docs/coding-tools.md)单独列出。下文的模型成绩使用各次实验固定的工具版本，其中 `run_process` 和 `edit_file` 是历史接口。
+
 [长任务实验](harbor/long-tasks.md)按 Harness Leaderboard 的公开调用分布选取内部压力测试规模，记录 200 文件回查、容器内修复、云端 Qwen 配对和 [DeepSeek Flash 试跑](harbor/long-tasks.md#deepseek-flash-试跑)。HTTPX 参数解析中断单列，另两题未启动付费试次。旧版配对和付费入口继续使用各自的预算。
 
 问题是：在相同的任务、模型和预算下，哪些 Harness 设计能提高独立验收成功率或降低达成目标的成本？第 1～3 节不调用真实模型；第 4 节才测自主解题。
@@ -12,7 +14,7 @@
 
 [十道新题的五组复验](live/experiments.md#22-五组独立复验结果)中，当前 μ 通过 14/30，Pi 16/30，官方 Codex CLI 11/30，写入路径版 11/30，文件组合版 10/30。均使用 DeepSeek Flash/max。两项候选没能复现旧题收益，保留原默认值。[逐次评分](live/parity.csv)与[优化过程](../docs/optimization-log.md)可独立复核。
 
-[压缩器单题对照](live/experiments.md#23-压缩器单题对照)只在 `run_process.argv` 增加直接验证结果的提示。提示版通过 3/3，当前 μ 通过 1/3，合计 63 次请求，估算模型费 0.6749 元。这次对照仅作定向诊断。随后[正式工具](../docs/tools.md#run_process)采用了这条说明，未改变进程行为。
+[压缩器单题对照](live/experiments.md#23-压缩器单题对照)只在 `run_process.argv` 增加直接验证结果的提示。提示版通过 3/3，当前 μ 通过 1/3，合计 63 次请求，估算模型费 0.6749 元。这次对照仅作定向诊断。当时只更新了命令说明。现在的 [Bash 接口](../docs/tools.md#bash)保留了这条验证提示。
 
 历史配对使用当时的工具声明。在一次性副本里运行 `bash benchmarks/live/build-pair.sh compressor` 会重建原对照 `build/mu-worker` 与提示版 `build/mu-check`，并用 Docker 做离线回放。单独运行 `bash benchmarks/harbor/build-worker.sh` 生成的是当前默认版。仅核对历史成绩请使用上面的 `verify.sh`。
 

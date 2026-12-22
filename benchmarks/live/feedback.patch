@@ -113,7 +113,7 @@
  }
 --- a/adapters/tools/local_tools.c
 +++ b/adapters/tools/local_tools.c
-@@ -110,2 +110,9 @@
+@@ -220,2 +220,9 @@
  }
 +static mu_bytes_t validation_error(int reason)
 +{
@@ -123,15 +123,9 @@
 +    return (mu_bytes_t){NULL, 0};
 +}
  static int execute(void *state, const mu_request_t *request, const mu_cancel_t *cancel, mu_tool_output_t *output)
-@@ -145,3 +152,4 @@
-         .tool_count = MU_LOCAL_PROCESS + 1, .max_output_bytes = MU_LOCAL_OUTPUT_CAP,
--        .open = open_all, .validate = validate, .execute = execute, .close = close_collection };
-+        .open = open_all, .validate = validate, .execute = execute, .close = close_collection,
-+        .validation_error = validation_error };
-     return adapter;
-@@ -152,3 +160,4 @@
+@@ -298,3 +305,4 @@
          .max_output_bytes = MU_LOCAL_OUTPUT_CAP, .open = open_selection,
 -        .validate = validate, .execute = execute, .close = close_collection };
 +        .validate = validate, .execute = execute, .close = close_collection,
 +        .validation_error = scope.write ? validation_error : NULL };
-     mu_local_scope_t registered = scope;
+     size_t i;

@@ -1,4 +1,5 @@
 """Independent effects and Git delivery checks through the same Chat approval terminal."""
+import shlex
 import json
 from pathlib import Path
 import sys
@@ -91,7 +92,7 @@ class WorkTrial(unittest.TestCase):
 
     def test_report_requires_matching_effects(self):
         case = list(cases())[2]
-        row = run(case, [write(case), check(case["check"]), propose("run_process", dict(cwd=".", argv=COMMIT))])
+        row = run(case, [write(case), check(case["check"]), propose("bash", dict(command=shlex.join(COMMIT), cwd="."))])
         row.update(model=next(iter(WEIGHTS.values())), context=8192)
         self.assertEqual(report([row], "work")["successes"], 1)
         steps = row["steps"]
@@ -108,7 +109,7 @@ class WorkTrial(unittest.TestCase):
     def test_complete(self):
         for profile in ("decision", "checkpoint"):
             for case in cases():
-                commit = propose("run_process", dict(cwd=".", argv=COMMIT))
+                commit = propose("bash", dict(command=shlex.join(COMMIT), cwd="."))
                 steps = [read("README.md"), check(case["report"]), check(case["check"]),
                          read(case["target"]), write(case), check(case["check"])]
                 if case["commit"]:
@@ -126,7 +127,7 @@ class WorkTrial(unittest.TestCase):
             this = write(case)
             other = write(dict(case, target=next(n for n in case["targets"] if n != case["target"])))
             script = check(case["check"])
-            commit = propose("run_process", dict(cwd=".", argv=COMMIT))
+            commit = propose("bash", dict(command=shlex.join(COMMIT), cwd="."))
             finish = [commit] if case["commit"] else []
             tests = [[], [script], [other, script, *finish], [write(case, False), script, *finish],
                      [this, *finish], [script, this, *finish], [this, script, write(case, False), this, *finish],

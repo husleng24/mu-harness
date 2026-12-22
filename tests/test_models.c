@@ -4,7 +4,6 @@
 #include "models/protocols/chat_completions/chat.h"
 #include "models/gemini/gemini.h"
 #include "mu_host.h"
-#include "tools/read_file.h"
 #include "tools/local_tools.h"
 #include "shared/json.h"
 #include "check.h"
@@ -80,14 +79,14 @@ static int observation(fixture_t *f, yyjson_val *item, const char *key, const ch
     yyjson_val *root;
     int number = 0;
     CHECK(yyjson_equals_str(yyjson_obj_get(item, f->anthropic ? "tool_use_id" : f->chat ? "tool_call_id" : "call_id"), expected_id));
-    CHECK(value != NULL && mu_json_read(&outer, value, strlen(value), MU_READ_OUTPUT_CAP * 2u));
+    CHECK(value != NULL && mu_json_read(&outer, value, strlen(value), MU_LOCAL_OUTPUT_CAP * 2u));
     root = yyjson_doc_get_root(outer.doc);
     CHECK(yyjson_equals_str(yyjson_obj_get(root, "status"), f->expected_status == 0 ? "ok" : f->expected_status == 1 ? "denied" : "error"));
     if (f->anthropic) CHECK(yyjson_get_bool(yyjson_obj_get(item, "is_error")) == (f->expected_status != 0));
     if (f->expected_output) CHECK(yyjson_equals_str(yyjson_obj_get(root, "output"), f->expected_output));
     if (f->expected_status == 0) {
         value = mu_json_string(yyjson_obj_get(root, "output"));
-        CHECK(value != NULL && mu_json_read(&inner, value, strlen(value), MU_READ_OUTPUT_CAP));
+        CHECK(value != NULL && mu_json_read(&inner, value, strlen(value), MU_LOCAL_OUTPUT_CAP));
         value = mu_json_string(yyjson_obj_get(yyjson_doc_get_root(inner.doc), "content"));
         CHECK(value != NULL); number = atoi(value);
     }
@@ -119,7 +118,7 @@ static int resume_evidence(fixture_t *f, yyjson_val *messages, const char *wire)
     item = yyjson_arr_get(records, 3);
     CHECK(yyjson_equals_str(yyjson_obj_get(item, "kind"), "observation"));
     text = mu_json_string(yyjson_obj_get(item, "body"));
-    CHECK(text && mu_json_read(&report, text, strlen(text), MU_READ_OUTPUT_CAP));
+    CHECK(text && mu_json_read(&report, text, strlen(text), MU_LOCAL_OUTPUT_CAP));
     content = mu_json_string(yyjson_obj_get(yyjson_doc_get_root(report.doc), "content"));
     CHECK(content);
     number = atoi(content);
@@ -147,18 +146,21 @@ static mu_http_result_t post(void *context, const char *body, const mu_cancel_t 
         CHECK(yyjson_arr_size(tools) == 1);
         tools = yyjson_obj_get(yyjson_arr_get(tools, 0), "functionDeclarations");
     }
-    CHECK(yyjson_arr_size(tools) == 1u + (f->scope.write ? 2u : 0u) + (f->scope.exec ? 1u : 0u) + (f->scope.search ? 2u : 0u));
+    CHECK(yyjson_arr_size(tools) == 1u + (f->scope.write ? 2u : 0u) + (f->scope.exec ? 2u : 0u) +
+          (f->scope.search ? 2u : 0u));
     if (!f->schema) {
         mu_local_selection_t descriptions = {0};
-        mu_tool_adapter_t local = mu_local_select(&descriptions, (mu_local_scope_t){.write = 1, .exec = 1, .search = 1});
+        mu_tool_adapter_t local = mu_local_select(&descriptions, (mu_local_scope_t){
+            .write = 1, .exec = 1, .search = 1});
         size_t position = 0;
         for (i = 0; i < local.tool_count; ++i) {
             mu_json_t expected = {0};
             yyjson_val *entry, *schema;
             const char *name;
-            if ((i == MU_LOCAL_WRITE || i == MU_LOCAL_EDIT) && !f->scope.write) continue;
-            if (i == MU_LOCAL_PROCESS && !f->scope.exec) continue;
-            if ((i == MU_LOCAL_FIND || i == MU_LOCAL_SEARCH) && !f->scope.search) continue;
+            mu_local_operation_t op = mu_local_observed(local.tools[i].name);
+            if ((op == MU_LOCAL_WRITE || op == MU_LOCAL_EDIT) && !f->scope.write) continue;
+            if ((op == MU_LOCAL_PROCESS || op == MU_LOCAL_LOG) && !f->scope.exec) continue;
+            if ((op == MU_LOCAL_FIND || op == MU_LOCAL_SEARCH) && !f->scope.search) continue;
             entry = yyjson_arr_get(tools, position++);
             if (f->chat) entry = yyjson_obj_get(entry, "function");
             name = mu_json_string(yyjson_obj_get(entry, "name"));
@@ -166,9 +168,8 @@ static mu_http_result_t post(void *context, const char *body, const mu_cancel_t 
             CHECK(mu_json_read(&expected, local.tools[i].parameters_schema.data, local.tools[i].parameters_schema.size, 8192));
             schema = yyjson_obj_get(entry, f->anthropic ? "input_schema" : f->gemini ? "parametersJsonSchema" : "parameters");
             CHECK(yyjson_equals(yyjson_doc_get_root(expected.doc), schema));
-            if (i == MU_LOCAL_PROCESS)
-                CHECK(yyjson_equals_str(yyjson_ptr_get(schema, "/properties/argv/description"),
-                    "For checks, test the requested result directly. Report mismatches briefly and exit nonzero."));
+            if (op == MU_LOCAL_PROCESS)
+                CHECK(yyjson_equals_str(yyjson_ptr_get(schema, "/properties/command/type"), "string"));
             mu_json_close(&expected);
         }
         CHECK(position == yyjson_arr_size(tools));
@@ -221,7 +222,7 @@ static mu_http_result_t post(void *context, const char *body, const mu_cancel_t 
             if (f->expected_output) CHECK(yyjson_equals_str(yyjson_obj_get(result, "output"), f->expected_output));
             if (f->expected_status == 0) {
                 value = mu_json_string(yyjson_obj_get(result, "output"));
-                CHECK(value != NULL && mu_json_read(&inner, value, strlen(value), MU_READ_OUTPUT_CAP));
+                CHECK(value != NULL && mu_json_read(&inner, value, strlen(value), MU_LOCAL_OUTPUT_CAP));
                 value = mu_json_string(yyjson_obj_get(yyjson_doc_get_root(inner.doc), "content"));
                 CHECK(value != NULL); number = atoi(value); mu_json_close(&inner);
                 CHECK(yyjson_obj_get(result, "error") == NULL);
@@ -450,7 +451,7 @@ static int observe_public(void *context, const mu_context_t *records)
 static void run(fixture_t *f, const char *workspace, size_t steps, size_t actions, size_t byte_capacity, run_t *r)
 {
     mu_model_adapter_t adapter = model(f);
-    mu_local_selection_t local = {.config = {workspace, 2000}};
+    mu_local_selection_t local = {.workspace = workspace, .process_timeout_ms = 2000};
     mu_tool_adapter_t tools = mu_local_select(&local, f->scope);
     mu_host_config_t config = {
         .kernel = {steps, actions, MU_TASK_ACTION_BYTES}, .cancel = {cancelled, f},
@@ -477,7 +478,7 @@ static void context_projection(int protocol, const char *workspace, run_t *r)
             strcpy(task, "Read f and add one");
         } else {
             /* Verify both exact caps at their worst JSON escaping expansion,
-             * including the second native encoding and four tool schemas. */
+             * including the second native encoding and five tool schemas. */
             memset(rules, 1, MU_CONTEXT_RULES_CAP); rules[MU_CONTEXT_RULES_CAP] = 0;
             memset(task, 2, MU_CONTEXT_TASK_CAP); task[MU_CONTEXT_TASK_CAP] = 0;
         }
@@ -502,7 +503,7 @@ static void session_contract(int protocol, const char *workspace, run_t *r, mu_l
 {
     fixture_t f = fixture(protocol);
     mu_model_adapter_t adapter;
-    mu_local_selection_t local = {.config = {workspace, 2000}};
+    mu_local_selection_t local = {.workspace = workspace, .process_timeout_ms = 2000};
     mu_tool_adapter_t tools = mu_local_select(&local, scope);
     mu_host_session_t session = {0};
     mu_host_storage_t storage = {r->kernel, sizeof(r->kernel), r->records, 128, r->bytes, sizeof(r->bytes)};
@@ -551,7 +552,8 @@ static void steering_contract(int protocol, const char *workspace, run_t *r, int
 {
     fixture_t f = fixture(protocol);
     mu_model_adapter_t adapter;
-    mu_tool_adapter_t tools = mu_read_file_tools(workspace);
+    mu_local_selection_t readers = {.workspace = workspace};
+    mu_tool_adapter_t tools = mu_local_select(&readers, (mu_local_scope_t){0});
     mu_host_session_t session = {0};
     mu_host_storage_t storage = {r->kernel, sizeof(r->kernel), r->records, 128, r->bytes, sizeof(r->bytes)};
     mu_host_config_t config = {.kernel = {3, 8, 65536}, .authorize = authorize, .authorization_context = &f,
@@ -584,7 +586,8 @@ static void image_budget(int protocol, const char *workspace, run_t *r)
 {
     fixture_t f = fixture(protocol);
     mu_model_adapter_t adapter;
-    mu_tool_adapter_t tools = mu_read_file_tools(workspace);
+    mu_local_selection_t readers = {.workspace = workspace};
+    mu_tool_adapter_t tools = mu_local_select(&readers, (mu_local_scope_t){0});
     mu_host_session_t session = {0};
     mu_host_storage_t storage = {r->kernel, sizeof(r->kernel), r->records, 128, r->bytes, sizeof(r->bytes)};
     mu_host_config_t config = {.kernel = {3, 8, 65536}};
@@ -778,7 +781,8 @@ static void common_contract(int protocol, const char *workspace, const char *pat
     steering_contract(protocol, workspace, r, 0);
     steering_contract(protocol, workspace, r, 1);
     for (i = 0; i < 8; ++i)
-        session_contract(protocol, workspace, r, (mu_local_scope_t){.write = !!(i & 1), .exec = !!(i & 2), .search = !!(i & 4)});
+        session_contract(protocol, workspace, r, (mu_local_scope_t){
+            .write = !!(i & 1), .exec = !!(i & 2), .search = !!(i & 4)});
     context_projection(protocol, workspace, r);
 #ifdef MU_WITH_STORE
     resume_contract(protocol, workspace, 0);
@@ -873,7 +877,8 @@ static void lifecycle_contract(int protocol, const char *workspace)
 {
     fixture_t f = fixture(protocol);
     mu_model_adapter_t adapter = model(&f);
-    mu_tool_adapter_t tools = mu_read_file_tools(workspace);
+    mu_local_selection_t readers = {.workspace = workspace};
+    mu_tool_adapter_t tools = mu_local_select(&readers, (mu_local_scope_t){0});
     mu_record_t records[5] = {{0}};
     mu_context_t source = { records, 1 };
     mu_model_input_t context = { .context = &source };

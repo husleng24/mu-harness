@@ -62,7 +62,7 @@ REMINDER = ' After this request, at most one more model request is available.'
 WRITE_CLIENTS = frozenset(PROGRESS_PAIR + STUDIES['path'] + STUDIES['reading'] + STUDIES['compressor'] + STUDIES['reminder'])
 MEASURED_STUDIES = ('output', 'position', 'search', 'progress', 'path', 'reading', 'parity', 'compressor', 'reminder')
 MEASURED_CLIENTS = {client for study in MEASURED_STUDIES for client in STUDIES[study]} | {'mu-long'}
-TOOLS = {'read_file', 'edit_file', 'write_file', 'run_process', 'find_paths', 'search_text',
+TOOLS = {'read_file', 'apply_edits', 'write_file', 'read_job', 'find_paths', 'search_text',
          'bash', 'read', 'edit', 'write'}
 READ_ERRORS = ('read_open', 'read_directory', 'read_offset', 'read_nul', 'read_utf8', 'read_changed')
 PRE_FORK_ERRORS = ('cwd_unavailable', 'process_setup')
@@ -70,8 +70,9 @@ TOOL_RESULTS = {
     'read_file': ('ok', 'error', *READ_ERRORS),
     'read_evidence': ('ok', 'error'),
     'write_file': ('ok', 'error', 'replaced', 'replaced_error', 'uncertain'),
-    'edit_file': ('ok', 'error', 'replaced', 'replaced_error', 'uncertain'),
-    'run_process': ('ok', 'error', 'exit_nonzero', *PRE_FORK_ERRORS),
+    'apply_edits': ('ok', 'error', 'replaced', 'replaced_error', 'uncertain'),
+    'bash': ('ok', 'error', 'exit_nonzero', *PRE_FORK_ERRORS),
+    'read_job': ('ok', 'error'),
     'find_paths': ('ok', 'error', 'partial'),
     'search_text': ('ok', 'error', 'partial'),
 }
@@ -144,7 +145,7 @@ def peak_cny(events):
 
 
 def worker_tools(client):
-    names = ['read_file', 'write_file', 'edit_file', 'bash' if client == 'mu-bash' else 'run_process']
+    names = ['read_file', 'write_file', 'apply_edits', 'bash', 'read_job']
     if client in ('mu-search-on', 'mu-long'):
         names.extend(['find_paths', 'search_text'])
     return names
@@ -392,7 +393,7 @@ def read_shape(raw):
         return 'absolute_path'
     if any(part in ('', '.', '..') for part in path.split('/')):
         return 'path_component'
-    for field, minimum, maximum in (('offset', 0, 2**63 - 1), ('length', 1, 4096)):
+    for field, minimum, maximum in (('offset', 0, 2**63 - 1), ('length', 1, 24576)):
         if type(args[field]) is not int:
             return field + '_type'
         if not minimum <= args[field] <= maximum:
@@ -441,16 +442,16 @@ def proposal(call, allowed=TOOLS):
     name = function.get('name') if isinstance(function, dict) else None
     if not isinstance(name, str) or name not in allowed:
         name = 'other'  # A length stop may include an incomplete call.
-    if name == 'run_process' and len(function) == 2 and isinstance(function.get('arguments'), str):
-        # A command is its cwd and ordered argv. JSON whitespace and key
+    if name == 'bash' and len(function) == 2 and isinstance(function.get('arguments'), str):
+        # A command is its cwd and exact script. JSON whitespace and key
         # order must not hide a rerun. Never repair an incomplete proposal.
         try:
             args = json.loads(function['arguments'], object_pairs_hook=lambda pairs: dict(pairs) if len(pairs) == 2 else None)
         except (ValueError, RecursionError):
             args = None
-        if (isinstance(args, dict) and args.keys() == {'cwd', 'argv'} and isinstance(args['cwd'], str)
-                and isinstance(args['argv'], list) and all(isinstance(a, str) for a in args['argv'])):
-            command = json.dumps([args['cwd'], args['argv']]).encode()
+        if (isinstance(args, dict) and args.keys() == {'cwd', 'command'} and isinstance(args['cwd'], str)
+                and isinstance(args['command'], str)):
+            command = json.dumps([args['cwd'], args['command']]).encode()
             return name, hashlib.sha256(b'command:' + command).digest()
     return name, hashlib.sha256(json.dumps(function, sort_keys=True).encode()).digest()
 
@@ -721,6 +722,15 @@ def measured_index_failure(stop, metadata):
             and metadata.get('finish') == -1)
 
 
+def recorded_process(row):
+    """Read archived argv receipts separately from newly produced Bash receipts."""
+    if 'tool_contract' not in row:
+        return 'run_process'
+    if row['tool_contract'] != 'bash':
+        raise ValueError('unknown tool contract')
+    return 'bash'
+
+
 def valid_process_streams(row, streams):
     """Check each flagged pair against proposal order and committed outcomes before export."""
     tools = [name for event in row['events'] for name in event['tools']]
@@ -735,7 +745,7 @@ def valid_process_streams(row, streams):
             return False
         index, stdout, stderr = entry
         if (type(index) is not int or not previous < index < min(len(outcomes), len(tools))
-                or tools[index] != 'run_process' or outcomes[index] not in ('ok', 'exit_nonzero', 'error')):
+                or tools[index] != recorded_process(row) or outcomes[index] not in ('ok', 'exit_nonzero', 'error')):
             return False
         # The standard long worker publishes a suffix on every truncated
         # stream of a normal nonzero exit, and only on such an exit.
@@ -812,6 +822,8 @@ def run_trial(task, sample, client, send, *, history=None, prior_units=0):
     row = dict(task=task, sample=sample, client=client, checksum=checksum, error=error,
                reward=reward if reward in (0, 1) else None, stop=meter.stop or label(metadata.get('stop')),
                seconds=round(time.monotonic() - start, 2), events=meter.events)
+    if client.startswith('mu'):
+        row['tool_contract'] = 'bash'
     if long_task:
         row['history'] = history or 'decision'
         record_long_trace(row, metadata)

@@ -158,25 +158,35 @@ const char *mu_rules_check(mu_rules_t *r, mu_local_operation_t op, const mu_requ
     return inspect(r, op, req, cancel, NULL);
 }
 
-void mu_rules_read(mu_rules_t *r, const mu_request_t *req, const mu_cancel_t *cancel,
-                   char *buffer, mu_tool_output_t *output)
+int mu_rules_read(mu_rules_t *r, mu_files_t *files, const mu_request_t *req,
+                  const mu_cancel_t *cancel, char *buffer, mu_tool_output_t *output)
 {
     static const char field[] = ",\"directory_rules\":";
     updates_t pending = {0};
     char *json = NULL;
     const char *error = "Cannot encode directory guidance";
-    size_t i, n, used = output->output.size;
-    if (!r) return;
+    size_t i, n = 0, used, reserved = 0;
+    int rc = 0;
+    if (!r) return mu_files_read(files, req, cancel, 0, output);
     pending.bytes = r->bytes;
     pending.doc = yyjson_mut_doc_new(NULL);
     if (!pending.doc || !(pending.items = yyjson_mut_arr(pending.doc))) goto done;
     error = inspect(r, MU_LOCAL_READ, req, cancel, &pending);
-    if (error || !pending.count) goto done;
+    if (error) goto done;
+    if (pending.count) {
+        json = yyjson_mut_val_write(pending.items, 0, &n);
+        if (!json || n > MU_LOCAL_OUTPUT_CAP - (sizeof(field) - 1)) {
+            error = "Cannot fit directory guidance. Shorten or split AGENTS.md and read again.";
+            goto done;
+        }
+        reserved = n + sizeof(field) - 1;
+    }
+    rc = mu_files_read(files, req, cancel, reserved, output);
+    if (rc || !pending.count) goto done;
+    used = output->output.size;
     /* Both success and errors are internal JSON objects. Keep the existing
      * fields intact; install new versions only after the whole result fits. */
-    json = yyjson_mut_val_write(pending.items, 0, &n);
-    if (!json || !used || output->output.data[used - 1] != '}' ||
-        n + sizeof(field) - 1 + used > MU_LOCAL_OUTPUT_CAP) {
+    if (!used || output->output.data[used - 1] != '}' || used > MU_LOCAL_OUTPUT_CAP - reserved) {
         error = "Directory rules and read result exceed capacity. Request a smaller range.";
         goto done;
     }
@@ -196,10 +206,12 @@ void mu_rules_read(mu_rules_t *r, const mu_request_t *req, const mu_cancel_t *ca
     pending.count = 0;
 done:
     if (error) {
+        output->request_id = req->id;
         output->status = MU_ACTION_ERROR;
         output->output = (mu_bytes_t){(const unsigned char *)error, strlen(error)};
     }
     for (i = 0; i < pending.count; ++i) release(&pending.list[i]);
     free(json);
     yyjson_mut_doc_free(pending.doc);
+    return rc;
 }

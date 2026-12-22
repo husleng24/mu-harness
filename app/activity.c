@@ -23,38 +23,38 @@ typedef struct {
     int uncertain, exit_code, rerun_exit;
 } report_t;
 
-/* Compare cwd and the ordered string array, ignoring JSON spelling and
+/* Compare cwd and the decoded script, ignoring JSON spelling and
  * object member order. Keep at most one hot pool of distinct commands,
  * including archived ones. Unknown identity must never imply a rerun. */
 static command_t *identity(report_t *s, mu_bytes_t args)
 {
     mu_json_t json = {0};
-    yyjson_val *root, *argv;
-    const char *cwd;
+    yyjson_val *root;
+    const char *cwd, *command;
     size_t i, dir, size;
-    char *encoded = NULL;
     command_t *match = NULL;
     if (!mu_json_read(&json, args.data, args.size, MU_LOCAL_ARGUMENT_CAP)) goto done;
     root = yyjson_doc_get_root(json.doc);
-    cwd = mu_json_string(yyjson_obj_get(root, "cwd")); argv = yyjson_obj_get(root, "argv");
-    if (!mu_json_object(root) || yyjson_obj_size(root) != 2 || !cwd || !yyjson_is_arr(argv)) goto done;
+    cwd = mu_json_string(yyjson_obj_get(root, "cwd"));
+    if (!mu_json_object(root) || yyjson_obj_size(root) != 2 || !cwd) goto done;
+    command = mu_json_string(yyjson_obj_get(root, "command"));
+    if (!command || !*command) goto done;
     dir = strlen(cwd) + 1;
-    encoded = yyjson_val_write(argv, 0, &size);
-    if (!encoded || size > MU_TASK_BYTES - dir) goto done;
+    size = strlen(command);
+    if (dir > MU_TASK_BYTES || size > MU_TASK_BYTES - dir) goto done;
     for (i = 0; i < s->ncommands; ++i) {
         command_t *key = &s->commands[i];
         if (key->length == dir + size && !memcmp(s->keys + key->offset, cwd, dir) &&
-            !memcmp(s->keys + key->offset + dir, encoded, size)) { match = key; goto done; }
+            !memcmp(s->keys + key->offset + dir, command, size)) { match = key; goto done; }
     }
     if (s->ncommands == MU_TASK_RECORDS || dir + size > MU_TASK_BYTES - s->used) goto done;
     if (!s->keys && !(s->keys = malloc(MU_TASK_BYTES))) goto done;
     memcpy(s->keys + s->used, cwd, dir);
-    memcpy(s->keys + s->used + dir, encoded, size);
+    memcpy(s->keys + s->used + dir, command, size);
     match = &s->commands[s->ncommands++];
     *match = (command_t){s->used, dir + size, 0};
     s->used += dir + size;
 done:
-    free(encoded);
     mu_json_close(&json);
     return match;
 }
@@ -138,7 +138,7 @@ static int process(report_t *s, const char *label, yyjson_val *root, size_t id, 
     if (yyjson_is_uint(code)) (void)snprintf(exit_text, sizeof(exit_text), "%u", (unsigned)yyjson_get_uint(code));
     if (command) (void)snprintf(previous, sizeof(previous), "%zu", command->request);
     /* A failed exec also forks a child, which can exit 127. Only a normal
-     * command return can be associated with a prior return of the same argv. */
+     * command return can be associated with a prior return of the same script and cwd. */
     if (committed && yyjson_is_true(started) && !yyjson_get_uint(launch) && yyjson_is_uint(code) &&
         !yyjson_get_uint(signal) && yyjson_is_false(timeout) && yyjson_is_false(cancel) &&
         (yyjson_equals_str(error, "none") || yyjson_equals_str(error, "process_exit"))) {

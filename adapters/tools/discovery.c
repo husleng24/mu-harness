@@ -1,7 +1,6 @@
 #define _GNU_SOURCE
 #define _FILE_OFFSET_BITS 64
 #include "local_internal.h"
-#include "read_file.h"
 #include "workspace.h"
 #include "shared/json.h"
 #include <dirent.h>
@@ -15,6 +14,8 @@
 /* A single entry budget bounds all directory sorts combined, including
  * hidden names. Keep the working set off the caller's stack. */
 #define ENTRY_LIMIT 4096u
+/* Keep hits local even when a read could return much more context. */
+#define MATCH_WINDOW 4096u
 #define DEPTH_LIMIT 16u
 #define FILE_LIMIT (512u * 1024u)
 #define READ_LIMIT (8u * 1024u * 1024u)
@@ -194,9 +195,9 @@ static const char *search(scan_t *s, size_t size)
         /* Only the snippet travels with the search. Matches arrive in order,
          * so reuse the suggested read until a snippet extends past its end. */
         if (right > end) {
-            hit.offset = pos > MU_READ_RANGE_CAP / 2 ? pos - MU_READ_RANGE_CAP / 2 : 0;
+            hit.offset = pos > MATCH_WINDOW / 2 ? pos - MATCH_WINDOW / 2 : 0;
             while (mu_continuation(text[hit.offset])) ++hit.offset;
-            end = hit.offset + MU_READ_RANGE_CAP;
+            end = hit.offset + MATCH_WINDOW;
             if (end > size) end = size;
             while (end < size && mu_continuation(text[end])) --end;
             hit.length = end - hit.offset;

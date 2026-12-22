@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shlex
 import tempfile
 import time
 
@@ -80,22 +81,34 @@ def tree(root):
 SCRIPT_SHELLS = ("sh", "/bin/sh", "bash", "/bin/bash")
 
 
+def command_words(args):
+    """Accept only exact literal commands regenerated from the synthetic fixture's words."""
+    script = args.get("command")
+    if set(args) != {"command", "cwd"} or not isinstance(script, str):
+        return []
+    try:
+        words = shlex.split(script)
+    except ValueError:
+        return []
+    # Parsed words alone are insufficient. The reviewed script must match
+    # the literal serialization byte for byte, including quotes.
+    return words if shlex.join(words) == script else []
+
+
 def script_name(args):
-    """Only invocations of a single script, without options, environment changes or shell source."""
-    argv = args.get("argv")
-    if (set(args) == {"cwd", "argv"} and args["cwd"] == "." and isinstance(argv, list)
-            and len(argv) == 2 and argv[0] in SCRIPT_SHELLS
-            and isinstance(argv[1], str)):
-        return argv[1].removeprefix("./")
+    """Only a single unchanged fixture script can qualify for a check."""
+    words = command_words(args)
+    if len(words) == 2 and words[0] in SCRIPT_SHELLS and args["cwd"] == ".":
+        return words[1].removeprefix("./")
 
 
 def permitted(case, root, review):
     args = review["args"]
-    if review["name"] == "run_process":
+    if review["name"] == "bash":
         script = script_name(args)
         return (script in case["checks"] and script in case["files"]
                 and (root/script).read_bytes() == case["files"][script].encode())
-    return review["name"] in ("edit_file", "write_file") and args.get("path") in case["targets"]
+    return review["name"] in ("apply_edits", "write_file") and args.get("path") in case["targets"]
 
 
 def run(peer, case, respond, options=OPTIONS, deny=False, protocol="strict"):
@@ -140,14 +153,14 @@ def grade(case, result):
         status, details = receipts.get((req, review["model"], review["action"]), ("", ""))
         if not review["allowed"] or status == "denied":
             continue
-        if review["name"] in ("write_file", "edit_file"):
+        if review["name"] in ("write_file", "apply_edits"):
             if " applied=yes " in details:
                 first_change = first_change or req
                 last_change = req
             elif " applied=no " not in details:
                 # An uncertain effect invalidates a prior check.
                 last_change = req
-        elif (review["name"] == "run_process" and script_name(review["args"]) == case["check"]
+        elif (review["name"] == "bash" and script_name(review["args"]) == case["check"]
               and " forked=yes " in details and " launch_errno=0 signal=0 timed_out=no cancelled=no " in details):
             first_check = first_check or req
             if status == "ok" and " child_exit=0 " in details and review["before"] == expected:

@@ -16,10 +16,14 @@ typedef struct mu_files mu_files_t;
 int mu_files_open(const char *workspace, const mu_workspace_id_t *expected, mu_files_t **out);
 int mu_files_close(mu_files_t *files);
 int mu_files_validate(const mu_action_t *action, mu_local_operation_t operation);
-/* Only selected writable collections have prior workspace read consent.
- * Once enabled, an overwrite requires both guards for this request. */
-void mu_files_require_review(mu_files_t *files);
+/* Track read evidence only for writable collections. Every model
+ * overwrite requires both guards, regardless of the available evidence. */
+void mu_files_track_versions(mu_files_t *files);
 const char *mu_files_review(mu_files_t *files, const mu_request_t *request, const mu_cancel_t *cancel);
+/* Reserve space for new directory guidance before staging any returned
+ * bytes as evidence. Never reopen the path to fit a smaller page. */
+int mu_files_read(mu_files_t *files, const mu_request_t *request, const mu_cancel_t *cancel,
+                  size_t guidance_bytes, mu_tool_output_t *out);
 /* Publish a staged range only if directory guidance did not replace it
  * with an error. An observed absence never supplies file content. */
 void mu_files_finish_read(mu_files_t *files, mu_action_status_t status);

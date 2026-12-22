@@ -1,7 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "models/codex/codex.h"
 #include "models/codex/codex_http.h"
-#include "tools/read_file.h"
+#include "tools/local_tools.h"
 #include "mu_host.h"
 #include "shared/json.h"
 #include "check.h"
@@ -84,13 +84,13 @@ static mu_http_result_t post(void *context, const char *body, const mu_cancel_t 
                 mu_json_t outer = {0}, inner = {0};
                 const char *text = mu_json_string(yyjson_obj_get(item, "output"));
                 CHECK(yyjson_equals_str(yyjson_obj_get(item, "call_id"), f->outputs == 0 ? "native_call_one" : "native_call_two"));
-                CHECK(text != NULL && mu_json_read(&outer, text, strlen(text), MU_READ_OUTPUT_CAP * 2u));
+                CHECK(text != NULL && mu_json_read(&outer, text, strlen(text), MU_LOCAL_OUTPUT_CAP * 2u));
                 if (f->feedback == 2) {
                     CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_doc_get_root(outer.doc), "status"), "error"));
                 } else if (f->allow) {
                     CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_doc_get_root(outer.doc), "status"), "ok"));
                     text = mu_json_string(yyjson_obj_get(yyjson_doc_get_root(outer.doc), "output"));
-                    CHECK(text != NULL && mu_json_read(&inner, text, strlen(text), MU_READ_OUTPUT_CAP));
+                    CHECK(text != NULL && mu_json_read(&inner, text, strlen(text), MU_LOCAL_OUTPUT_CAP));
                     text = mu_json_string(yyjson_obj_get(yyjson_doc_get_root(inner.doc), "content"));
                     CHECK(text != NULL); number = atoi(text);
                 } else CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_doc_get_root(outer.doc), "status"), "denied"));
@@ -153,7 +153,8 @@ static void run(fixture_t *f, const char *workspace, size_t steps, size_t action
     mu_codex_config_t model_config = {"test-model", "Read facts before answering", f,
         f->chunk ? NULL : post, f->effort, f->chunk ? &stream : NULL};
     mu_model_adapter_t model = mu_codex_model(&model_config);
-    mu_tool_adapter_t tool = mu_read_file_tools(workspace);
+    mu_local_selection_t readers = {.workspace = workspace};
+    mu_tool_adapter_t tool = mu_local_select(&readers, (mu_local_scope_t){0});
     mu_host_config_t config = {
         .kernel = {steps, actions, MU_CODEX_OUTPUT_CAP}, .cancel = {cancelled, f},
         .authorize = authorize, .authorization_context = f

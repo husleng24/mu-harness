@@ -96,7 +96,7 @@ static void files(const mu_tool_adapter_t *tool, void *state, const char *root)
     mu_cancel_t cancel = {0};
     const char *error;
     const char *create = "{\"path\":\"file\",\"content\":\"alpha\",\"overwrite\":false}";
-    const char *edit = "{\"path\":\"file\",\"old_text\":\"alpha\",\"new_text\":\"beta\"}";
+    const char *edit = "{\"path\":\"file\",\"edits\":[{\"old_text\":\"alpha\",\"new_text\":\"beta\"}]}";
     const char *read = "{\"path\":\"file\",\"offset\":0,\"length\":20}";
     create_competitor = 1;
     run(tool, state, "write_file", create, 0, "\"applied\":false");
@@ -117,9 +117,9 @@ static void files(const mu_tool_adapter_t *tool, void *state, const char *root)
     run(tool, state, "read_file", read, 1, "\"content\":\"alpha\"");
     run(tool, state, "search_text", "{\"directory\":\".\",\"file_pattern\":\"*\",\"query\":\"alpha\"}", 1, "\"path\":\"file\"");
     CHECK(!setxattr("file", "org.mu.test", "x", 1, 0, XATTR_CREATE));
-    run(tool, state, "edit_file", edit, 0, "extended_attributes_unsupported");
+    run(tool, state, "apply_edits", edit, 0, "extended_attributes_unsupported");
     CHECK(!removexattr("file", "org.mu.test", 0));
-    run(tool, state, "edit_file", edit, 1, "\"applied\":true");
+    run(tool, state, "apply_edits", edit, 1, "\"applied\":true");
     CHECK(mu_workspace_read_text(root, NULL, "file", &cancel, text, sizeof(text), &size, NULL, &error) == MU_WORKSPACE_OK);
     CHECK(size == 4 && !strcmp(text, "beta"));
     CHECK(!link("file", "alias"));
@@ -157,17 +157,17 @@ static void processes(const mu_tool_adapter_t *tool, void *state, const char *ex
     limit.rlim_cur = 96;
     CHECK(!setrlimit(RLIMIT_NOFILE, &limit));
     CHECK(!mkdir("sub", 0700) && !symlink(exe, "sub/helper"));
-    n = snprintf(input, sizeof(input), "{\"argv\":[\"./helper\",\"%d\"],\"cwd\":\"sub\"}", high);
+    n = snprintf(input, sizeof(input), "{\"command\":\"exec ./helper %d\",\"cwd\":\"sub\"}", high);
     CHECK(n > 0 && (size_t)n < sizeof(input));
-    run(tool, state, "run_process", input, 1, "clean child");
+    run(tool, state, "bash", input, 1, "clean child");
     CHECK(!setrlimit(RLIMIT_NOFILE, &saved) && !close(high));
     CHECK(!unlink("sub/child") && !unlink("sub/helper") && !rmdir("sub"));
-    run(tool, state, "run_process", "{\"argv\":[\"./absent\"],\"cwd\":\".\"}", 0, "\"launch_errno\":2");
-    run(tool, state, "run_process", "{\"argv\":[\"sleep\",\"10\"],\"cwd\":\".\"}", 0, "\"timed_out\":true");
+    run(tool, state, "bash", "{\"command\":\"./absent\",\"cwd\":\".\"}", 0, "\"exit_code\":127");
+    run(tool, state, "bash", "{\"command\":\"sleep 10\",\"cwd\":\".\"}", 0, "\"timed_out\":true");
     /* Require group escalation. A direct-child-only kill leaves the sleeping
      * descendant behind with the output pipes open. */
-    invoke(tool, state, "run_process",
-           "{\"argv\":[\"sh\",\"-c\",\"trap '' TERM; sleep 5 & echo $! >child; touch ready; wait\"],\"cwd\":\".\"}",
+    invoke(tool, state, "bash",
+           "{\"command\":\"trap '' TERM; sleep 5 & echo $! >child; touch ready; wait\",\"cwd\":\".\"}",
            0, "\"cancelled\":true", (mu_cancel_t){started, NULL});
     record = fopen("child", "r");
     CHECK(record && fscanf(record, "%d", &descendant) == 1 && descendant > 1 && !fclose(record));
@@ -180,7 +180,7 @@ static void processes(const mu_tool_adapter_t *tool, void *state, const char *ex
 int main(int argc, char **argv)
 {
     char directory[] = "mu-darwin-XXXXXX", root[PATH_MAX], exe[PATH_MAX];
-    mu_local_selection_t selection = {.config = {root, 1000}};
+    mu_local_selection_t selection = {.workspace = root, .process_timeout_ms = 1000};
     mu_tool_adapter_t tool = mu_local_select(&selection, (mu_local_scope_t){.write=1, .exec=1, .search=1});
     void *state = NULL;
     if (argc == 2) {

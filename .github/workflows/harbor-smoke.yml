@@ -29,9 +29,6 @@ on:
 permissions:
   contents: read
 
-env:
-  REPORT_CONTROL: 83fa393a02986b7556068a07978603c53b4dd6a4
-
 jobs:
   feedback:
     if: >-
@@ -107,22 +104,15 @@ jobs:
         run: |
           ctest --test-dir build-decision --no-tests=error --test-output-size-passed 8192 -R '^decision_long_' -V \
             --output-junit "$PWD/results/decision.xml"
-      - name: Check out the historical worker without inline process reports
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ env.REPORT_CONTROL }}
-          path: control
-          persist-credentials: false
       - name: Check independent file repair in containers without networking
         shell: bash
         run: |
           bash benchmarks/harbor/build-worker.sh
-          (cd control && bash benchmarks/harbor/build-worker.sh)
           docker pull ubuntu:24.04
-          docker run --rm --network none ubuntu:24.04 sh -ec 'command -v cmp; command -v head'
+          docker run --rm --network none ubuntu:24.04 sh -ec 'test -x /bin/bash; command -v cmp; command -v head'
           docker image inspect --format '{{.Id}}' ubuntu:24.04 >> results/runner.txt
-          python3 -B benchmarks/harbor/check_long.py build/mu-worker --baseline control/build/mu-worker | tee results/worker.jsonl
-          python3 -B benchmarks/live/check_worker.py long control/build/mu-worker | tee results/long-batches.txt
+          python3 -B benchmarks/harbor/check_long.py build/mu-worker | tee results/worker.jsonl
+          python3 -B benchmarks/live/check_worker.py long | tee results/long-batches.txt
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

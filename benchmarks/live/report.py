@@ -13,7 +13,7 @@ from runner import (AGENTS, CHAT_ERRORS, CHAT_MAX_ACTIONS, DIAGNOSTICS, FROZEN, 
                     READ_SHAPES, REFERENCE_ARMS, WRITE_CLIENTS, WRITE_SHAPES,
                     PRE_FORK_ERRORS, STUDIES, TOOL_RESULTS, tasks_for,
                     TOOL_COUNTS, billable_usage, finished, frozen_inventory, host_capacity, metered, mu_stop, output_limit, request_limit,
-                    reference_length, schedule, step_limit, terminal_reply_matches, valid_process_streams, worker_tools)
+                    recorded_process, reference_length, schedule, step_limit, terminal_reply_matches, valid_process_streams, worker_tools)
 
 
 def amount(event):
@@ -306,7 +306,7 @@ def accepted_calls(row, terminal_reply):
 
 def validate_process_counts(row, executed):
     """Reconcile overlapping counters with the published process outcomes."""
-    results = Counter(r for _, name, r in executed if name == 'run_process')
+    results = Counter(r for _, name, r in executed if name == recorded_process(row))
     # Older workers published only aggregate counts. Allow every assignment
     # of opaque errors consistent with the observed stages of the launcher.
     opaque = results['error']
@@ -375,6 +375,11 @@ def activity_metrics(row):
             or sum(t not in ('ok', 'partial', 'replaced', 'denied') for t in results) != row['tool_errors']):
         raise ValueError('inconsistent committed outcomes')
     declared = worker_tools(row['client'])
+    receipts = TOOL_RESULTS
+    if recorded_process(row) == 'run_process':
+        # Published evidence records the original menu. Never send these declarations to a model.
+        declared = ['read_file', 'write_file', 'edit_file', 'run_process'] + declared[5:]
+        receipts = dict(TOOL_RESULTS, edit_file=TOOL_RESULTS['apply_edits'], run_process=TOOL_RESULTS['bash'])
     if row['client'] == 'mu-long':
         declared.append('read_evidence')
     seen, actions = {}, []
@@ -405,7 +410,7 @@ def activity_metrics(row):
                 read_calls.append((turn, next(read_shapes), result))
             if result != 'invalid' and name not in declared:
                 raise ValueError('undeclared tool passed validation')
-            if result not in ('invalid', 'denied') and result not in TOOL_RESULTS.get(name, ()):
+            if result not in ('invalid', 'denied') and result not in receipts.get(name, ()):
                 raise ValueError('outcome cannot belong to this tool')
             actions.append((turn, name, group, result))
         if event['repeated'] != repeated:
@@ -424,7 +429,7 @@ def activity_metrics(row):
     reads = [r for _, name, r in executed if name == 'read_file']
     changes = [i for i, r in enumerate(results) if r in ('replaced', 'replaced_error')]
     commands = [(i, g, r) for i, (_, name, g, r) in enumerate(actions)
-                if name == 'run_process' and r in ('ok', 'exit_nonzero')]
+                if name == recorded_process(row) and r in ('ok', 'exit_nonzero')]
     last = changes[-1] if changes else len(actions)
     before = {g for i, g, _ in commands if i < last}
     reruns = [r for i, g, r in commands if i > last and g in before]
@@ -433,7 +438,7 @@ def activity_metrics(row):
                 read_failures=len(reads) - reads.count('ok'),
                 **{tag: reads.count(tag) for tag in READ_ERRORS},
                 read_again=len({t for t, name, _ in executed if t - 1 in failures and name == 'read_file'}),
-                process_next=len({t for t, name, _ in executed if t - 1 in failures and name == 'run_process'}),
+                process_next=len({t for t, name, _ in executed if t - 1 in failures and name == recorded_process(row)}),
                 discovery=sum(name in ('find_paths', 'search_text') for _, name, _ in executed),
                 partial=results.count('partial'),
                 replacements=len(changes), uncertain=results.count('uncertain'),

@@ -47,9 +47,9 @@ class Observations(unittest.TestCase):
             return dict(text=step(view) if callable(step) else step), None
 
         def authorize(review):
-            if permit and review["name"] in ("write_file", "edit_file") and review["args"]["path"] == "src/data":
+            if permit and review["name"] in ("write_file", "apply_edits") and review["args"]["path"] == "src/data":
                 return permit(review)
-            return (command is not None and review["name"] == "run_process"
+            return (command is not None and review["name"] == "bash"
                     and review["args"] == command)
 
         args = [str(PEER), "run", "--model", "local", "--workspace", str(self.root),
@@ -151,7 +151,7 @@ class Observations(unittest.TestCase):
         tail = propose("read_file", dict(path="src/data", offset=4, length=4))
         gap = propose("read_file", dict(path="src/data", offset=7, length=1))
         eof = propose("read_file", dict(path="src/data", offset=8, length=1))
-        edit = propose("edit_file", dict(path="src/data", old_text="a=1", new_text="a=2"))
+        edit = propose("apply_edits", dict(path="src/data", edits=[dict(old_text="a=1", new_text="a=2")]))
         for setup in ([item], [head], [write(old)], [edit]):
             for first, second in ((head, tail), (tail, head)):
                 with self.subTest(setup=setup, order=first):
@@ -249,10 +249,10 @@ class Observations(unittest.TestCase):
     def test_edit_preserves_user_text(self):
         target = self.root/"src/data"
         target.write_text("a=1\nb=1\n")
-        edit = propose("edit_file", dict(path="src/data", old_text="a=1", new_text="a=2"))
+        edit = propose("apply_edits", dict(path="src/data", edits=[dict(old_text="a=1", new_text="a=2")]))
 
         def permit(review):
-            self.assertEqual(review["name"], "edit_file")
+            self.assertEqual(review["name"], "apply_edits")
             target.write_text("a=1\nb=2\n")
             return True
 
@@ -269,8 +269,8 @@ class Observations(unittest.TestCase):
     def test_edit_does_not_refresh_stale_evidence(self):
         target = self.root/"src/data"
         item = read("src/data")
-        edit = propose("edit_file", dict(path="src/data", old_text="a=1", new_text="a=2"))
-        again = propose("edit_file", dict(path="src/data", old_text="a=2", new_text="a=3"))
+        edit = propose("apply_edits", dict(path="src/data", edits=[dict(old_text="a=1", new_text="a=2")]))
+        again = propose("apply_edits", dict(path="src/data", edits=[dict(old_text="a=2", new_text="a=3")]))
         for size in (0, 2600):
             for prior in ("absent", "stale", "unseen", "current"):
                 with self.subTest(size=size, prior=prior):
@@ -299,13 +299,13 @@ class Observations(unittest.TestCase):
                     updated = json.loads(history[-2][1]["output"])["content"]
                     self.assertEqual(history[-3][1]["status"], "ok" if prior == "current" else "denied")
                     self.assertEqual(updated, saved if prior == "current" else saved.replace("a=1", "a=3"))
-                    self.assertEqual(approved, ["edit_file"]*2 + ["write_file"]*(2 if prior == "current" else 1))
+                    self.assertEqual(approved, ["apply_edits"]*2 + ["write_file"]*(2 if prior == "current" else 1))
                     self.assertEqual(history[-1][1]["status"], "ok")
                     self.assertEqual(target.read_text(), saved)
 
     def test_full_proposal_survives_edit(self):
         target = self.root/"src/data"
-        edit = propose("edit_file", dict(path="src/data", old_text="old", new_text="new"))
+        edit = propose("apply_edits", dict(path="src/data", edits=[dict(old_text="old", new_text="new")]))
         allow = lambda _: True
         history = self.session([write("old"), edit, write("final")], permit=allow)
         self.assertEqual([r[1]["status"] for r in history[1:]], ["ok", "ok", "ok"])
@@ -390,14 +390,19 @@ class Observations(unittest.TestCase):
 
     def test_explicit_omission(self):
         self.rule.write_text('"'*5100)
-        history = self.session([read("src/data")]*3+[read("src/AGENTS.md")])
+        history = self.session([read("src/data")]*3+[read("src/AGENTS.md"),
+            propose("read_file", dict(path="src/AGENTS.md", offset=3072, length=4096))])
         entry = history[3][0]["sources"]["src/AGENTS.md"]
         self.assertEqual(entry, dict(observed_at=3, omitted=True))
-        self.assertEqual(json.loads(history[4][1]["output"])["content"], '"'*4096)
+        first, last = [json.loads(item[1]["output"]) for item in history[4:6]]
+        self.assertEqual(first["next_offset"], 3072)
+        self.assertEqual(last["offset"], first["next_offset"])
+        self.assertFalse(last["more"])
+        self.assertEqual(first["content"]+last["content"], '"'*5100)
 
     def test_failure_diagnostics(self):
-        command = dict(cwd=".", argv=["sh", "check.sh"])
-        steps = [propose("run_process", command)]+[read("src/data")]*3+[lookup]
+        command = dict(cwd=".", command="sh check.sh")
+        steps = [propose("bash", command)]+[read("src/data")]*3+[lookup]
         for long in (False, True):
             for marker in ("FAIL_AT_BLUE", "FAIL_AT_GOLD"):
                 with self.subTest(long=long, marker=marker):
@@ -419,17 +424,14 @@ class Observations(unittest.TestCase):
                     self.assertIn(marker, history[-1][1]["output"])
 
     def test_log_reference_is_historical(self):
-        command = dict(cwd=".", argv=["sh", "check.sh"])
+        command = dict(cwd=".", command="sh check.sh")
         (self.root/"check.sh").write_text("printf '%5000s' .\necho end\nexit 7\n")
-        steps = [propose("run_process", command)]+[read("src/data")]*3
+        steps = [propose("bash", command)]+[read("src/data")]*3
         for enabled in (False, True):
             history = self.session(steps, command=command, jobs=enabled)
             raw = json.loads(history[1][1]["output"])
             detail = history[-1][0]["events"][0]["detail"]
-            if enabled:
-                self.assertIn(f'log_job={raw["log_job"]} expires=next_run_process', detail)
-            else:
-                self.assertNotIn("log_job", detail)
+            self.assertIn(f'log_job={raw["log_job"]} expires=next_bash', detail)
 
 
 if __name__ == "__main__":

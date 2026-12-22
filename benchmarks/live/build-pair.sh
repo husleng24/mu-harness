@@ -9,7 +9,7 @@ trap 'rm -rf "$scratch"' EXIT
 tar -cf - CMakeLists.txt cmake adapters app examples include mukernel tests third_party \
   benchmarks/harbor/{build-worker.sh,worker.c} benchmarks/decision/replay.c benchmarks/live/*.patch | tar -x -C "$scratch"
 cd "$scratch"
-# Archived controls predate the argv hint. Rebuild the baseline in the
+# The control omits the verification hint. Rebuild the baseline in the
 # disposable export, with a separate CMake cache for the variable-size arms.
 if [ "$1" != reminder ]; then
   python3 -B "$root/benchmarks/live/tool_hints.py" mu-worker \
@@ -23,7 +23,7 @@ case "$1" in
   reading|extra|parity|compressor)
     variants=(mu-read-path mu-read-range mu-files)
     if [ "$1" = parity ]; then variants=(mu-path mu-files); fi
-    if [ "$1" = extra ]; then variants=(mu-extra mu-argv mu-check); fi
+    if [ "$1" = extra ]; then variants=(mu-extra mu-shell mu-check); fi
     if [ "$1" = compressor ]; then variants=(mu-check); fi
     for variant in "${variants[@]}"; do
       python3 -B "$root/benchmarks/live/tool_hints.py" "$variant" \
@@ -33,19 +33,16 @@ case "$1" in
     done
     ;;
   path)
-    # Both interventions start from the control. Never stack the patches.
-    for variant in path feedback; do
-      git apply --no-index "benchmarks/live/$variant.patch"
-      bash benchmarks/harbor/build-worker.sh
-      cp build/mu-worker "$root/build/mu-$variant"
-      git apply --no-index --reverse "benchmarks/live/$variant.patch"
-    done
+    # Generate the same isolated field hint used by the other studies.
+    python3 -B "$root/benchmarks/live/tool_hints.py" mu-path < control.c > adapters/tools/local_tools.c
+    bash benchmarks/harbor/build-worker.sh
+    cp build/mu-worker "$root/build/mu-path"
+    cp control.c adapters/tools/local_tools.c
+    git apply --no-index benchmarks/live/feedback.patch
+    bash benchmarks/harbor/build-worker.sh
+    cp build/mu-worker "$root/build/mu-feedback"
     ;;
   progress)
-    # The original comparison checkout is pinned independently of the candidate.
-    test "$(git -C "$root/original" rev-parse HEAD)" = 09759eb0bf55ce1b3df194465337e8742ae8f5c3
-    (cd "$root/original" && bash benchmarks/harbor/build-worker.sh)
-    cp "$root/original/build/mu-worker" "$root/build/mu-original"
     git apply --no-index benchmarks/live/progress.patch
     bash benchmarks/harbor/build-worker.sh
     cp build/mu-worker "$root/build/mu-guided"
@@ -54,11 +51,6 @@ case "$1" in
     # A single binary serves both arms. Only the parent-selected request
     # ceiling or the worker's discovery switch changes.
     test -x control-build/mu-worker
-    ;;
-  command)
-    git apply --no-index benchmarks/live/bash.patch
-    bash benchmarks/harbor/build-worker.sh
-    cp build/mu-worker "$root/build/mu-bash"
     ;;
   prompt|batch)
     git apply --no-index "benchmarks/live/$1.patch"
@@ -76,7 +68,7 @@ case "$1" in
     cp build/mu-worker "$root/build/mu-40"
     ;;
   reminder)
-    # Keep the current argv guidance in both arms. Only the disposable
+    # Keep the current check guidance in both arms. Only the disposable
     # candidate exposes the reservation to its main Chat projection.
     git apply --no-index benchmarks/live/reminder.patch
     bash benchmarks/harbor/build-worker.sh

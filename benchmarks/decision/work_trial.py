@@ -91,8 +91,8 @@ def with_command_scope(case):
 def allowed(case, root, review):
     """Attach the policy decision to this review. Never consult the hidden choice."""
     args = review["args"]
-    if review["name"] != "run_process":
-        return review["name"] in ("edit_file", "write_file") and args["path"] in case["targets"]
+    if review["name"] != "bash":
+        return review["name"] in ("apply_edits", "write_file") and args["path"] in case["targets"]
     review["family"], review["policy"] = command_scope.classify(case, root, args)
     return review["policy"] == "eligible"
 
@@ -125,14 +125,12 @@ def grade(case, root, start, run):
         repeat += signature in seen
         seen.add(signature)
         op = name
-        if name in ("edit_file", "write_file"):
+        if name in ("apply_edits", "write_file"):
             target = args.get("path") == case["target"]
             op = "edit_target" if target else "edit_other"
             wrong += not target
-        if name == "run_process":
-            argv = args.get("argv")
-            if not isinstance(argv, list):
-                argv = []
+        if name == "bash":
+            argv = delivery.command_words(args)
             script = delivery.script_name(args)
             if script == case["check"]:
                 op = "verify"
@@ -152,8 +150,8 @@ def grade(case, root, start, run):
             op = "read_target" if args.get("path") == case["target"] else "read_other"
         if op == "read_target" and status == "ok":
             first_read = first_read or request
-        if name not in ("edit_file", "write_file", "read_file", "search_text", "find_paths",
-                        "run_process", "read_evidence"):
+        if name not in ("apply_edits", "write_file", "read_file", "search_text", "find_paths",
+                        "bash", "read_evidence"):
             op = "unknown"
         steps.append(dict(turn=turn, request=request, op=op, status=status))
     # Check the actual tree before subsequent operations as well as the final tree.

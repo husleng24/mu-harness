@@ -19,7 +19,7 @@ class TestMeter(unittest.TestCase):
     def test_discovery_requires_the_selected_arm_and_both_declarations(self):
         for client, extra in [('mu-search-off', []), ('mu-search-on', ['find_paths', 'search_text']),
                               ('mu-output-32768', []), ('mu-head-0', [])]:
-            expected = ['read_file', 'write_file', 'edit_file', 'run_process'] + extra
+            expected = ['read_file', 'write_file', 'apply_edits', 'bash', 'read_job'] + extra
             for names in (expected, expected[:-1], expected + ['find_paths'], expected[::-1]):
                 meter = runner.Meter(lambda _: (200, json.dumps(self.reply).encode()), client)
                 tools = [dict(type='function', function=dict(name=n)) for n in names]
@@ -45,8 +45,8 @@ class TestMeter(unittest.TestCase):
         reply['finish_reason'] = 'tool_calls'
         meter = runner.Meter(lambda _: (200, json.dumps(self.reply).encode()), 'mu-output-16384')
         tools = [dict(type='function', function=dict(name=n))
-                 for n in ('read_file', 'write_file', 'edit_file', 'run_process')]
-        for names in (['run_process', 'read_file'], ['edit_file'], ['run_process', 'run_process']):
+                 for n in ('read_file', 'write_file', 'apply_edits', 'bash', 'read_job')]
+        for names in (['bash', 'read_file'], ['apply_edits'], ['bash', 'bash']):
             reply['message']['tool_calls'] = [
                 dict(function=dict(name=n, arguments='private-args'), id=str(i)) for i, n in enumerate(names)]
             self.assertIsNotNone(meter.request(dict(self.body, tools=tools)))
@@ -60,7 +60,7 @@ class TestMeter(unittest.TestCase):
             payloads.append(json.loads(body))
             return 200, json.dumps(self.reply).encode()
         tools = [dict(type='function', function=dict(name=n))
-                 for n in ('read_file', 'write_file', 'edit_file', 'run_process')]
+                 for n in ('read_file', 'write_file', 'apply_edits', 'bash', 'read_job')]
         for client, expected in (('mu-output-16384', 16384), ('mu-output-32768', 32768)):
             meter = runner.Meter(send, client)
             for _ in range(20):
@@ -72,20 +72,21 @@ class TestMeter(unittest.TestCase):
         self.assertEqual(len(payloads), 40)
         self.assertEqual(payloads[:20], payloads[20:])
 
-    def test_command_identity_is_cwd_and_ordered_argv_without_changing_reply(self):
+    def test_command_identity_is_cwd_and_exact_script_without_changing_reply(self):
         reply = self.reply['choices'][0]
         reply['finish_reason'] = 'tool_calls'
         meter = runner.Meter(lambda _: (200, json.dumps(self.reply).encode()), 'mu-output-16384')
         tools = [dict(type='function', function=dict(name=n))
-                 for n in ('read_file', 'write_file', 'edit_file', 'run_process')]
-        commands = ['{"cwd":".","argv":["test","private"]}', '{ "argv": ["test", "private"], "cwd": "." }',
-                    '{"argv":["private","test"],"cwd":"."}', '{"argv":["test","private"],"cwd":"sub"}']
-        reply['message']['tool_calls'] = [dict(function=dict(name='run_process', arguments=a),
+                 for n in ('read_file', 'write_file', 'apply_edits', 'bash', 'read_job')]
+        commands = ['{"cwd":".","command":"test private"}', '{ "command": "test private", "cwd": "." }',
+                    '{"command":"private test","cwd":"."}', '{"command":"test private","cwd":"sub"}',
+                    '{"command":"test  private","cwd":"."}']
+        reply['message']['tool_calls'] = [dict(function=dict(name='bash', arguments=a),
                                                 id=str(i)) for i, a in enumerate(commands)]
         self.assertEqual(json.loads(meter.request(dict(self.body, tools=tools))), self.reply)
-        self.assertEqual(meter.events[0]['call_groups'], [1, 1, 2, 3])
-        for malformed in ('{"cwd":".","argv":[],"argv":["test","private"]}', json.loads(commands[0])):
-            reply['message']['tool_calls'] = [dict(function=dict(name='run_process', arguments=malformed), id='bad')]
+        self.assertEqual(meter.events[0]['call_groups'], [1, 1, 2, 3, 4])
+        for malformed in ('{"cwd":".","command":"","command":"test private"}', json.loads(commands[0])):
+            reply['message']['tool_calls'] = [dict(function=dict(name='bash', arguments=malformed), id='bad')]
             self.assertEqual(json.loads(meter.request(dict(self.body, tools=tools))), self.reply)
             self.assertNotEqual(meter.events[-1]['call_groups'], [1])
         self.assertNotIn('private', json.dumps(meter.events))
@@ -103,7 +104,7 @@ class TestMeter(unittest.TestCase):
 
     def test_only_named_dispatch_candidate_can_call_after_twenty(self):
         tools = [dict(type='function', function=dict(name=n))
-                 for n in ('read_file', 'write_file', 'edit_file', 'run_process')]
+                 for n in ('read_file', 'write_file', 'apply_edits', 'bash', 'read_job')]
         for client, cap in [('mu', 20), ('mu-head-1024', 20), ('mu-20', 20), ('mu-40', 40)]:
             meter = runner.Meter(lambda _: (200, json.dumps(self.reply).encode()), client)
             for _ in range(cap):
@@ -302,6 +303,22 @@ class TestMeter(unittest.TestCase):
 
 
 class TestReport(unittest.TestCase):
+    def test_live_log_read_is_not_a_second_exit(self):
+        event = dict(tools=['apply_edits', 'bash', 'read_job'], call_groups=[1, 2, 3], repeated=0)
+        row = dict.fromkeys((*runner.TOOL_COUNTS, *runner.DIAGNOSTICS), 0)
+        row.update(client='mu-long', tool_contract='bash', events=[event], observations=3, truncated=1,
+                   process_streams=[[1, 'gap', 'clear']], nonzero=1, denied=0,
+                   tool_errors=1, outcomes=['replaced', 'exit_nonzero', 'ok'])
+        report.activity_metrics(row)
+        for changes in (dict(tool_contract='unknown'), dict(nonzero=2),
+                        dict(process_streams=[[2, 'prefix', 'clear']]),
+                        dict(events=[dict(event, tools=['apply_edits', 'run_process', 'read_job'])])):
+            with self.assertRaises(ValueError):
+                report.activity_metrics(dict(row, **changes))
+        del row['tool_contract']
+        with self.assertRaises(ValueError):
+            report.activity_metrics(row)
+
     def test_truncated_streams_belong_to_actual_processes(self):
         event = dict(tools=['read_file', 'run_process', 'run_process'], call_groups=[1, 2, 3], repeated=0)
         row = dict.fromkeys((*runner.TOOL_COUNTS, *runner.DIAGNOSTICS), 0)

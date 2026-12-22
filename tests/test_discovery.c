@@ -516,7 +516,7 @@ static void root_identity(const char *root)
 {
     struct stat st;
     mu_workspace_id_t expected, wrong;
-    mu_local_selection_t selection = {.config = {root, 1000}};
+    mu_local_selection_t selection = {.workspace = root, .process_timeout_ms = 1000};
     mu_workspace_paths_t names;
     mu_cancel_t cancel = {0};
     unsigned mask;
@@ -543,7 +543,7 @@ static void root_identity(const char *root)
 int main(void)
 {
     char root[] = "/tmp/mu-discovery-XXXXXX";
-    mu_local_selection_t local = {.config = {root, 0}};
+    mu_local_selection_t local = {.workspace = root, .process_timeout_ms = 0};
     CHECK(mkdtemp(root) && !chdir(root));
     root_identity(root);
     tools = mu_local_select(&local, (mu_local_scope_t){.search = 1});

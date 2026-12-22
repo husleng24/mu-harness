@@ -15,7 +15,7 @@ def write(text, path="result"):
 
 
 def edit(old, new):
-    return propose("edit_file", dict(path="result", old_text=old, new_text=new))
+    return propose("apply_edits", dict(path="result", edits=[dict(old_text=old, new_text=new)]))
 
 
 def read():
@@ -39,7 +39,7 @@ class CheckFeedback(unittest.TestCase):
         command.extend(["--check", "result", "fixture.ref", *extra, "--", "Prepare the result."])
 
         def approve(review):
-            return (not deny and review["name"] in ("write_file", "edit_file")
+            return (not deny and review["name"] in ("write_file", "apply_edits")
                     and review["args"].get("path") in ("result", "notes"))
 
         return interact(command, respond, approve, capture=True)

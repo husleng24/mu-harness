@@ -1,5 +1,7 @@
 # mu 单变量实验
 
+本文保存旧版实验。`verify.sh` 继续按原始凭据复算。历史命令变体与早期对照程序只适用于当时的代码版本。当前编码工具使用[一套协议](../../docs/coding-tools.md)，新工作进程的结果标记 `tool_contract=bash`。隔离构建的其他变体检验当前行为，无法复现旧模型的选择。
+
 **单变量对照**按每轮同批新样本独立筛选。前五轮共 330 次有效评分，保留 `run_process`、每流 2 KiB、原系统说明、评测用 20 次请求和 Keep。新增实验的版本与条件见[第 10 节](#10-三轮独立对照的共同条件)。只有完整、可核账的轮次列入下表。未达标只能说明证据不足以替换对照。
 
 | 唯一变量 | 同期对照：通过 / 元每成功 | 候选：通过 / 元每成功 | 候选按题胜 / 平 / 负 |
@@ -372,7 +374,7 @@ done
 
 ## 16. 写入路径的离线对照
 
-[过程稿和逐轮请求大小](../../docs/optimization-log.md) · [复验步骤](../../docs/implementation-plan.md#43-写入路径的两项离线试验) · [参数说明](path.patch) · [拒绝反馈](feedback.patch)
+[过程稿和逐轮请求大小](../../docs/optimization-log.md) · [复验步骤](../../docs/implementation-plan.md#43-写入路径的两项离线试验) · [参数说明](https://github.com/husleng24/mu-harness/blob/2d948c183605b31adee3a1b7b8d7ebaa3362ee9e/benchmarks/live/path.patch) · [拒绝反馈](feedback.patch)
 
 `path` 试验的三组为 `mu-current`、`mu-path`、`mu-feedback`。分别用当前版、只改路径字段说明、只改绝对写入拒绝信息。候选补丁独立应用。每题三次中每组轮流占据第一、第二、第三个位置。独立评分、模型设置和限制沿用第 15 节。以下先记录预检，真实试次的评分见[第 17 节](#17-写入路径三组真实对照)。
 

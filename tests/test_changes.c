@@ -67,7 +67,8 @@ int main(void)
     CHECK(getcwd(saved, sizeof(saved)) && mkdtemp(dir) && !chdir(dir) && !stat(".", &st));
     id = (mu_workspace_id_t){st.st_dev, st.st_ino};
     s = mu_changes_open(dir, &id); CHECK(s);
-    selection.config = (mu_local_tools_config_t){dir, 5000};
+    selection.workspace = dir;
+    selection.process_timeout_ms = 5000;
     selection.expected = &id;
     tools = mu_local_select(&selection, (mu_local_scope_t){.write = 1, .exec = 1, .changes = s});
     CHECK(!tools.open(tools.configuration, &owner));
@@ -99,8 +100,8 @@ int main(void)
     {
         mu_request_t r = {.id = 9, .kind = MU_ACTION_REQUEST};
         mu_tool_output_t out;
-        r.data.action.action = (mu_action_t){1, bytes("run_process"),
-            bytes("{\"cwd\":\".\",\"argv\":[\"/bin/sh\",\"-c\",\"cmp ref out && printf 'other' > dependency\"]}")};
+        r.data.action.action = (mu_action_t){1, bytes("bash"),
+            bytes("{\"cwd\":\".\",\"command\":\"cmp ref out && printf 'other' > dependency\"}")};
         CHECK(!tools.validate(owner, &r.data.action.action));
         CHECK(!tools.execute(owner, &r, &(mu_cancel_t){0}, &out) && out.status == MU_ACTION_OK);
         CHECK(!unlink("dependency"));

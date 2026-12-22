@@ -109,7 +109,7 @@ int main(void)
     policy.scope.write = 1; policy.scope.exec = 1; policy.cancel = &cancel;
     CHECK(policy.input != NULL && policy.output != NULL);
     CHECK(authorize(&policy, action) == MU_HOST_AUTH_DENY);
-    action.name = bytes("run_process"); action.arguments = bytes("{\"argv\":[\"true\"],\"cwd\":\".\"}");
+    action.name = bytes("bash"); action.arguments = bytes("{\"command\":\"true\",\"cwd\":\".\"}");
     CHECK(authorize(&policy, action) == MU_HOST_AUTH_DENY);
     policy.timeout_ms = 0; CHECK(authorize(&policy, action) == MU_HOST_AUTH_ERROR);
     policy.timeout_ms = 100;

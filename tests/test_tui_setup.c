@@ -90,6 +90,11 @@ int main(void)
     CHECK(getcwd(old, sizeof(old)) != NULL && mkdtemp(root) != NULL && chdir(root) == 0);
     CHECK(setenv("HOME", root, 1) == 0 && unsetenv("MU_CONFIG_DIR") == 0);
     workspace_binding();
+    {
+        CHECK(!mu_tui_setup_init(&s, 1, demo));
+        CHECK(mu_tui_setup_command(&s, "/permissions none", 1, &handled));
+        CHECK(!s.options.allow_read && !s.options.scope.exec && !s.options.scope.write);
+    }
     CHECK(snprintf(directory, sizeof(directory), "%s/.mu", root) > 0);
     CHECK(snprintf(path, sizeof(path), "%s/settings.json", directory) > 0);
     CHECK(mu_tui_setup_init(&s, 0, NULL) == NULL);

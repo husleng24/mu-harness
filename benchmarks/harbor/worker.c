@@ -98,7 +98,8 @@ static const char *diagnose(diagnostics_t *counts, const mu_record_t *r)
     const char *result = "error";
     /* A retrieved observation can describe an earlier write or nonzero
      * exit. Its bytes say nothing about a new effect of this request. */
-    if (counts->operation == MU_LOCAL_EVIDENCE) return r->data.observation.status == MU_ACTION_OK ? "ok" : "error";
+    if (counts->operation == MU_LOCAL_EVIDENCE || counts->operation == MU_LOCAL_LOG)
+        return r->data.observation.status == MU_ACTION_OK ? "ok" : "error";
     if (mu_json_read(&json, output.data, output.size, MU_LOCAL_OUTPUT_CAP)) {
         yyjson_val *root = yyjson_doc_get_root(json.doc);
         const char *error = mu_json_string(yyjson_obj_get(root, "error"));

@@ -1,7 +1,6 @@
 #define _GNU_SOURCE
 #include "tools/local_tools.h"
 #include "tools/changes.h"
-#include "tools/read_file.h"
 #include "shared/json.h"
 #include "check.h"
 #include <dirent.h>
@@ -135,8 +134,11 @@ static char *arguments(const char *path, const char *before, const char *after, 
     yyjson_mut_doc_set_root(doc, root);
     CHECK(yyjson_mut_obj_add_str(doc, root, "path", path));
     if (before != NULL) {
-        CHECK(yyjson_mut_obj_add_str(doc, root, "old_text", before));
-        CHECK(yyjson_mut_obj_add_str(doc, root, "new_text", after));
+        yyjson_mut_val *edits = yyjson_mut_arr(doc), *item = yyjson_mut_obj(doc);
+        CHECK(edits && item && yyjson_mut_obj_add_val(doc, root, "edits", edits));
+        CHECK(yyjson_mut_arr_add_val(edits, item));
+        CHECK(yyjson_mut_obj_add_str(doc, item, "old_text", before));
+        CHECK(yyjson_mut_obj_add_str(doc, item, "new_text", after));
     } else {
         CHECK(yyjson_mut_obj_add_str(doc, root, "content", after));
         CHECK(yyjson_mut_obj_add_bool(doc, root, "overwrite", overwrite != 0));
@@ -161,9 +163,11 @@ static mu_tool_output_t invoke(mu_tool_adapter_t *tools, void *state, const char
     request.data.action.action = (mu_action_t){1, bytes(name), bytes(args)};
     CHECK(tools->validate(state, &request.data.action.action) == 0);
     if (tools->guard) {
-        CHECK(!tools->guard(state, &request, &cancel).size);
-        CHECK(!tools->guard(state, &request, &cancel).size);
+        mu_cancel_t active = {0};
+        CHECK(!tools->guard(state, &request, &active).size);
+        CHECK(!tools->guard(state, &request, &active).size);
     }
+    /* Inject execution cancellation only after both review checks passed. */
     CHECK(tools->execute(state, &request, &cancel, &out) == 0);
     CHECK(out.request_id == 91 && out.output.size <= tools->max_output_bytes);
     return out;
@@ -171,7 +175,7 @@ static mu_tool_output_t invoke(mu_tool_adapter_t *tools, void *state, const char
 static mu_tool_output_t mutate(mu_tool_adapter_t *tools, void *state, const char *path, const char *before, const char *after, int overwrite)
 {
     char *args = arguments(path, before, after, overwrite);
-    mu_tool_output_t out = invoke(tools, state, before == NULL ? "write_file" : "edit_file", args, 0);
+    mu_tool_output_t out = invoke(tools, state, before == NULL ? "write_file" : "apply_edits", args, 0);
     free(args);
     return out;
 }
@@ -186,6 +190,29 @@ static void result(mu_tool_output_t out, mu_action_status_t status, int applied,
     CHECK(yyjson_equals_str(yyjson_obj_get(root, "error"), error));
     mu_json_close(&json);
 }
+/* Refused overwrites do not reach installation. Check both the review
+ * and the same target checks exercised independently by exact edits. */
+static void unsafe_target(mu_tool_adapter_t *tools, void *state, const char *path, const char *reason)
+{
+    mu_request_t r = {.kind = MU_ACTION_REQUEST, .id = 92};
+    mu_cancel_t active = {0};
+    mu_tool_output_t out;
+    char *args = arguments(path, NULL, "x", 1);
+    r.data.action.action = (mu_action_t){1, bytes("write_file"), bytes(args)};
+    CHECK(!tools->validate(state, &r.data.action.action));
+    CHECK(tools->guard(state, &r, &active).size);
+    CHECK(!tools->execute(state, &r, &active, &out));
+    result(out, MU_ACTION_ERROR, 0, 0, "missing_write_review");
+    free(args);
+    result(mutate(tools, state, path, "aaa", "x", 1), MU_ACTION_ERROR, 0, 0, reason);
+}
+
+static void observe_fixture(mu_tool_adapter_t *tools, void *state)
+{
+    mu_tool_output_t out = invoke(tools, state, "read_file", "{\"path\":\"f\",\"offset\":0,\"length\":24576}", 0);
+    CHECK(out.status == MU_ACTION_OK);
+}
+
 static void check_preview(mu_tool_output_t out, size_t start, const char *before, size_t left,
                           const char *after, size_t right)
 {
@@ -215,7 +242,7 @@ static size_t temporaries(const char *root)
 }
 static void discovery_cleanup(const char *root)
 {
-    mu_local_selection_t selection = {.config = {root, 0}};
+    mu_local_selection_t selection = {.workspace = root, .process_timeout_ms = 0};
     mu_tool_adapter_t tools = mu_local_select(&selection, (mu_local_scope_t){.search = 1});
     mu_tool_output_t out;
     mu_json_t json = {0};
@@ -254,7 +281,7 @@ static void feedback(const char *root, const char *path, const char *reference)
     struct stat info;
     mu_workspace_id_t id;
     mu_changes_t *changes;
-    mu_local_selection_t selection = {.config = {root, 2000}};
+    mu_local_selection_t selection = {.workspace = root, .process_timeout_ms = 2000};
     mu_tool_adapter_t tools;
     mu_tool_output_t out;
     void *state;
@@ -314,7 +341,7 @@ static void feedback(const char *root, const char *path, const char *reference)
 
 static void review_allocations(const char *root, const char *path)
 {
-    mu_local_selection_t selection = {.config = {root, 2000}};
+    mu_local_selection_t selection = {.workspace = root, .process_timeout_ms = 2000};
     mu_tool_adapter_t tools = mu_local_select(&selection, (mu_local_scope_t){.write = 1});
     mu_request_t r = {.kind=MU_ACTION_REQUEST, .id=2};
     mu_action_t read = {1, bytes("read_file"), bytes("{\"path\":\"f\",\"offset\":0,\"length\":10}")};
@@ -400,10 +427,118 @@ static void review_allocations(const char *root, const char *path)
     CHECK(!unlink(path));
 }
 
+static void batch_edits(const char *root, const char *path)
+{
+    mu_local_selection_t selection = {.workspace = root, .process_timeout_ms = 2000};
+    mu_local_scope_t scope = {.write=1};
+    mu_tool_adapter_t tools = mu_local_select(&selection, scope);
+    const char *name = "apply_edits";
+    const char *invalid[] = {
+        "{\"path\":\"f\",\"edits\":[]}",
+        "{\"path\":\"f\",\"edits\":[1]}",
+        "{\"path\":\"f\",\"edits\":[{\"old_text\":\"\",\"new_text\":\"n\"}]}",
+        "{\"path\":\"f\",\"edits\":[{\"old_text\":\"a\",\"old_text\":\"b\"}]}",
+        "{\"path\":\"f\",\"edits\":[{\"old_text\":\"a\",\"new_text\":\"b\",\"x\":1}]}",
+        "{\"path\":\"f\",\"edits\":[{\"old_text\":\"a\",\"new_text\":\"\\u0000\"}]}",
+        "{\"path\":\"f\",\"old_text\":\"abc\",\"new_text\":\"abc\"}",
+        "{\"path\":\"f\",\"edits\":[{\"old_text\":\"a\",\"new_text\":\"b\"},null]}"
+    };
+    const char *conflicts[][3] = {
+        {"miss", "x", "no_match"},
+        {"aa", "x", "multiple_matches"},
+        {"ba", "ab", "overlapping_edits"},
+        {"ab", "ba", "overlapping_edits"},
+        {"abc", "abc", "overlapping_edits"}
+    };
+    const char *pairs = "{\"path\":\"f\",\"edits\":[{\"old_text\":\"cd\",\"new_text\":\"!\"},"
+        "{\"old_text\":\"ab\",\"new_text\":\"cd\"},{\"old_text\":\"ef\",\"new_text\":\"\"}]}";
+    void *state = NULL;
+    mu_tool_output_t out;
+    size_t i;
+    CHECK(!tools.open(tools.configuration, &state));
+    CHECK(mu_local_request(bytes(name), scope) == MU_LOCAL_EDIT);
+    CHECK(mu_local_request(bytes("edit_file"), scope) == MU_LOCAL_UNAVAILABLE);
+    CHECK(mu_local_observed(bytes(name)) == MU_LOCAL_EDIT);
+    CHECK(tools.validate(state, &(mu_action_t){1, bytes("edit_file"), bytes(invalid[6])}));
+    for (i = 0; i < sizeof(invalid)/sizeof(*invalid); ++i)
+        CHECK(tools.validate(state, &(mu_action_t){1, bytes(name), bytes(invalid[i])}));
+    {
+        const char *order = "527406138";
+        char args[512] = "{\"path\":\"f\",\"edits\":[";
+        size_t used = strlen(args);
+        save(path, "012345678", 9);
+        for (i = 0; i < 9; ++i) {
+            int n = snprintf(args+used, sizeof(args)-used, "%s{\"old_text\":\"%c\",\"new_text\":\"%c\"}]}",
+                             i ? "," : "", order[i], "ABCDEFGHI"[order[i]-'0']);
+            CHECK(n > 2 && (size_t)n < sizeof(args)-used);
+            used += (size_t)n-2;
+            if (i == 7) {
+                result(invoke(&tools, state, name, args, 0), MU_ACTION_OK, 1, 1, "none");
+                contents(path, "ABCDEFGH8");
+            }
+        }
+        CHECK(tools.validate(state, &(mu_action_t){1, bytes(name), bytes(args)}));
+        contents(path, "ABCDEFGH8");
+    }
+    for (i = 0; i < sizeof(conflicts)/sizeof(*conflicts); ++i) {
+        char args[192];
+        struct stat before, after;
+        mu_json_t json = {0};
+        int n = snprintf(args, sizeof(args), "{\"path\":\"f\",\"edits\":[{\"old_text\":\"%s\",\"new_text\":\"N\"},"
+                         "{\"old_text\":\"%s\",\"new_text\":\"M\"}]}", conflicts[i][1], conflicts[i][0]);
+        CHECK(n > 0 && (size_t)n < sizeof(args));
+        save(path, "abaaa", 5);
+        if (i < 2) save(path, "axyzaaa", 7);
+        if (i == 4) save(path, "abcde", 5);
+        CHECK(!stat(path, &before));
+        out = invoke(&tools, state, name, args, 0);
+        result(out, MU_ACTION_ERROR, 0, 0, conflicts[i][2]);
+        CHECK(mu_json_read(&json, out.output.data, out.output.size, MU_LOCAL_OUTPUT_CAP));
+        CHECK(yyjson_get_uint(yyjson_obj_get(yyjson_doc_get_root(json.doc), "edit_index")) == 2);
+        mu_json_close(&json);
+        CHECK(!stat(path, &after) && before.st_ino == after.st_ino && !temporaries(root));
+        contents(path, i < 2 ? "axyzaaa" : i == 4 ? "abcde" : "abaaa");
+    }
+    save(path, "abcdef", 6);
+    result(invoke(&tools, state, name, pairs, 1), MU_ACTION_ERROR, 0, 0, "cancelled");
+    contents(path, "abcdef");
+    write_fault = 1;
+    result(invoke(&tools, state, name, pairs, 0), MU_ACTION_ERROR, 0, 0, "write");
+    contents(path, "abcdef");
+    change_on_sync = path;
+    result(invoke(&tools, state, name, pairs, 0), MU_ACTION_ERROR, 0, 0, "target_changed");
+    contents(path, "external\n");
+    save(path, "abcdef", 6);
+    sync_fault = 2;
+    result(invoke(&tools, state, name, pairs, 0), MU_ACTION_ERROR, 1, 0, "directory_sync");
+    contents(path, "cd!");
+    /* At the size limit, order must not force an intermediate oversized image. */
+    {
+        char *full = malloc(MU_LOCAL_FILE_CAP);
+        struct stat st;
+        int fd;
+        CHECK(full);
+        memset(full, 'X', MU_LOCAL_FILE_CAP);
+        full[0] = 'a'; full[MU_LOCAL_FILE_CAP-1] = 'z';
+        save(path, full, MU_LOCAL_FILE_CAP);
+        result(invoke(&tools, state, name, "{\"path\":\"f\",\"edits\":[{\"old_text\":\"a\",\"new_text\":\"xy\"}]}",
+                      0), MU_ACTION_ERROR, 0, 0, "file_capacity");
+        result(invoke(&tools, state, name, "{\"path\":\"f\",\"edits\":[{\"old_text\":\"a\",\"new_text\":\"xy\"},"
+                      "{\"old_text\":\"z\",\"new_text\":\"\"}]}", 0), MU_ACTION_OK, 1, 1, "none");
+        CHECK(!stat(path, &st) && st.st_size == MU_LOCAL_FILE_CAP);
+        fd = open(path, O_RDONLY);
+        CHECK(fd >= 0 && read(fd, full, MU_LOCAL_FILE_CAP) == MU_LOCAL_FILE_CAP && !close(fd));
+        CHECK(!memcmp(full, "xy", 2));
+        for (i = 2; i < MU_LOCAL_FILE_CAP; ++i) CHECK(full[i] == 'X');
+        free(full);
+    }
+    CHECK(!tools.close(state) && !unlink(path) && !temporaries(root));
+}
+
 int main(void)
 {
     char root[] = "/tmp/mu-mutations-XXXXXX", path[256], link_path[256];
-    mu_local_tools_config_t config;
+    mu_local_selection_t config = {0};
     mu_tool_adapter_t tools, read_only;
     void *state = NULL, *reader = NULL, *bad = (void *)1;
     mu_tool_output_t out;
@@ -418,8 +553,11 @@ int main(void)
     CHECK(snprintf(path, sizeof(path), "%s/f", root) > 0 && snprintf(link_path, sizeof(link_path), "%s/link", root) > 0);
     feedback(root, path, link_path);
     review_allocations(root, path);
-    config = (mu_local_tools_config_t){root, 2000}; tools = mu_local_tools(&config);
-    CHECK(tools.tool_count == 4 && tools.open(tools.configuration, &state) == 0 && state != NULL);
+    batch_edits(root, path);
+    config.workspace = root;
+    config.process_timeout_ms = 2000;
+    tools = mu_local_select(&config, (mu_local_scope_t){.write = 1, .exec = 1});
+    CHECK(tools.tool_count == 5 && tools.open(tools.configuration, &state) == 0 && state != NULL);
     for (i = 0; i < tools.tool_count; ++i) {
         mu_json_t json = {0}; size_t j;
         CHECK(mu_json_read(&json, tools.tools[i].parameters_schema.data, tools.tools[i].parameters_schema.size, 8192));
@@ -440,7 +578,8 @@ int main(void)
             CHECK(tools.validate(state, &action) != 0); free(args);
         }
     }
-    read_only = mu_read_file_tools(root);
+    mu_local_selection_t readers = {.workspace = root};
+    read_only = mu_local_select(&readers, (mu_local_scope_t){0});
     CHECK(read_only.open(read_only.configuration, &reader) == 0);
     { mu_action_t action = {1, bytes("write_file"), bytes("{}")} ; CHECK(read_only.validate(reader, &action) != 0); }
     CHECK(read_only.close(reader) == 0);
@@ -540,23 +679,32 @@ int main(void)
     save(path, "aaa", 3);
     result(mutate(&tools, state, "f", "aa", "x", 0), MU_ACTION_ERROR, 0, 0, "multiple_matches"); contents(path, "aaa");
     CHECK(symlink(path, link_path) == 0);
-    CHECK(mutate(&tools, state, "link", NULL, "x", 1).status == MU_ACTION_ERROR); contents(path, "aaa");
+    unsafe_target(&tools, state, "link", "target_type_or_permissions"); contents(path, "aaa");
     CHECK(unlink(link_path) == 0 && link(path, link_path) == 0);
-    CHECK(mutate(&tools, state, "f", NULL, "x", 1).status == MU_ACTION_ERROR);
+    unsafe_target(&tools, state, "f", "target_type_or_permissions");
     CHECK(unlink(link_path) == 0 && mkfifo(link_path, 0600) == 0);
-    CHECK(mutate(&tools, state, "link", NULL, "x", 1).status == MU_ACTION_ERROR);
+    unsafe_target(&tools, state, "link", "target_type_or_permissions");
     CHECK(unlink(link_path) == 0 && symlink(root, link_path) == 0);
-    CHECK(mutate(&tools, state, "link/f", NULL, "x", 1).status == MU_ACTION_ERROR); CHECK(unlink(link_path) == 0);
+    unsafe_target(&tools, state, "link/f", "parent_directory"); CHECK(unlink(link_path) == 0);
     CHECK(chmod(path, 0400) == 0);
-    CHECK(mutate(&tools, state, "f", NULL, "x", 1).status == MU_ACTION_ERROR); CHECK(chmod(path, 0600) == 0);
+    observe_fixture(&tools, state);
+    result(mutate(&tools, state, "f", NULL, "x", 1), MU_ACTION_ERROR, 0, 0, "target_type_or_permissions");
+    CHECK(chmod(path, 0600) == 0);
     CHECK(setxattr(path, "user.mu-test", "x", 1, 0) == 0);
+    observe_fixture(&tools, state);
     result(mutate(&tools, state, "f", NULL, "x", 1), MU_ACTION_ERROR, 0, 0, "extended_attributes_unsupported");
     CHECK(removexattr(path, "user.mu-test") == 0);
-    save(path, "a\0b", 3);
-    result(mutate(&tools, state, "f", NULL, "x", 1), MU_ACTION_ERROR, 0, 0, "binary_or_invalid_utf8");
-    save(path, "\xc0\x80", 2);
-    CHECK(mutate(&tools, state, "f", NULL, "x", 1).status == MU_ACTION_ERROR);
+    /* In a fresh task even the first approved replacement of an invalid
+     * target must fail on the descriptor used for installation. */
+    for (i = 0; i < 2; ++i) {
+        void *fresh = NULL;
+        save(path, i ? "\xc0\x80" : "a\0b", i ? 2 : 3);
+        CHECK(!tools.open(tools.configuration, &fresh));
+        result(mutate(&tools, fresh, "f", NULL, "x", 1), MU_ACTION_ERROR, 0, 0, "binary_or_invalid_utf8");
+        CHECK(!tools.close(fresh));
+    }
     save(path, "old", 3);
+    observe_fixture(&tools, state);
     {
         char *args = arguments("f", NULL, "new", 1);
         result(invoke(&tools, state, "write_file", args, 1), MU_ACTION_ERROR, 0, 0, "cancelled"); free(args);
@@ -572,6 +720,7 @@ int main(void)
     result(mutate(&tools, state, "f", NULL, "failed", 1), MU_ACTION_ERROR, 0, 0, "temporary_close"); contents(path, "complete");
     change_on_sync = path;
     result(mutate(&tools, state, "f", NULL, "lost-update", 1), MU_ACTION_ERROR, 0, 0, "target_changed"); contents(path, "external\n");
+    observe_fixture(&tools, state);
     sync_fault = 2;
     result(mutate(&tools, state, "f", NULL, "applied", 1), MU_ACTION_ERROR, 1, 0, "directory_sync"); contents(path, "applied");
     cancel_after_sync = 1;
@@ -618,6 +767,7 @@ int main(void)
         for (index = 0; index < 4; ++index) acl[16 + index] = (unsigned char)(uid >> (index * 8));
         save(path, "before-acl", 10); CHECK(chmod(path, 0660) == 0 && listxattr(path, NULL, 0) == 0);
         CHECK(setxattr(root, "system.posix_acl_default", acl, sizeof(acl), 0) == 0);
+        observe_fixture(&tools, state);
         write_fault = 1;
         result(mutate(&tools, state, "f", NULL, "forbidden", 1), MU_ACTION_ERROR, 0, 0, "temporary_attributes");
         CHECK(write_fault == 1); write_fault = 0;
@@ -631,12 +781,13 @@ int main(void)
         char changed[6003];
         CHECK(large != NULL); memset(large, 'a', MU_LOCAL_FILE_CAP + 1u); large[MU_LOCAL_FILE_CAP + 1u] = 0;
         save(path, large, MU_LOCAL_FILE_CAP + 1u);
-        result(mutate(&tools, state, "f", NULL, "x", 1), MU_ACTION_ERROR, 0, 0, "file_capacity");
+        unsafe_target(&tools, state, "f", "file_capacity");
         CHECK(stat(path, &info) == 0 && info.st_size == (off_t)(MU_LOCAL_FILE_CAP + 1u));
         large[0] = 'b'; save(path, large, MU_LOCAL_FILE_CAP);
         result(mutate(&tools, state, "f", "b", "bb", 0), MU_ACTION_ERROR, 0, 0, "file_capacity");
         memset(large, 'a', 2047); large[2047] = (char)0xc3; large[2048] = (char)0xa9; large[3000] = 0;
         save(path, "old", 3);
+        observe_fixture(&tools, state);
         out = mutate(&tools, state, "f", NULL, large, 1);
         result(out, MU_ACTION_OK, 1, 1, "none");
         { mu_json_t json = {0}; yyjson_val *change;
@@ -651,6 +802,7 @@ int main(void)
         memcpy(large + 3000, "OLD", 3);
         memcpy(large + 3066, "乙", 3);
         save(path, large, 6000);
+        observe_fixture(&tools, state);
         memcpy(changed, large, 6001); memcpy(changed + 3000, "NEW", 3);
         check_preview(mutate(&tools, state, "f", "OLD", "NEW", 0), 2938, large, 128, changed, 128);
         contents(path, changed);

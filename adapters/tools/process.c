@@ -63,9 +63,19 @@ static int parse_command(const mu_action_t *action, command_t *command, int *pty
         if (!yyjson_is_bool(terminal)) return 0;
         *pty = yyjson_get_bool(terminal);
     }
-    if (!mu_json_object(root) || yyjson_obj_size(root) != (pty ? 3u : 2u) || !yyjson_is_arr(argv) ||
+    if (!mu_json_object(root) || yyjson_obj_size(root) != (pty ? 3u : 2u) ||
         command->cwd == NULL || strlen(command->cwd) >= 1024 ||
         (strcmp(command->cwd, ".") != 0 && !mu_local_path(command->cwd))) return 0;
+    if (!pty) {
+        const char *script = mu_json_string(yyjson_obj_get(root, "command"));
+        /* Keep the reviewed bytes in a single argument, including newlines
+         * and leading dashes. Only this foreground declaration selects Bash. */
+        char *args[] = {"/bin/bash", "--noprofile", "--norc", "-o", "pipefail", "-c", "--", (char *)script, NULL};
+        if (!script || !*script) return 0;
+        memcpy(command->argv, args, sizeof(args));
+        return 1;
+    }
+    if (!yyjson_is_arr(argv)) return 0;
     count = yyjson_arr_size(argv);
     if (count == 0 || count > 64) return 0;
     for (i = 0; i < count; ++i) {
@@ -85,7 +95,7 @@ int mu_process_validate(const mu_action_t *action)
 int mu_process_validate_start(const mu_action_t *action, int *pty)
 {
     command_t command = {0};
-    int ok = parse_command(action, &command, pty);
+    int ok = pty && parse_command(action, &command, pty);
     mu_json_close(&command.json);
     return ok ? 0 : 1;
 }
@@ -596,6 +606,10 @@ done:
                                   stderr_capture.omitted || stderr_capture.size > MU_PROCESS_CAPTURE_CAP);
         publish_stream(root, "stdout", "stdout_tail", &stdout_capture, stdout_text, failure);
         publish_stream(root, "stderr", "stderr_tail", &stderr_capture, stderr_text, failure);
+        /* Short commands already returned every captured byte. A random
+         * handle would change the next model request without adding evidence. */
+        if (foreground_tool && process->job && !mu_job_exceeds_prefix(process->job))
+            (void)yyjson_mut_obj_remove_key(root, "log_job");
         (void)yyjson_mut_set_str(yyjson_mut_obj_get(root, "error"), error == NULL ? "none" : error);
         encoded = yyjson_mut_write_opts(doc, 0, &allocator, &n, NULL);
         if (encoded == NULL || n > sizeof(process->output)) cleanup_failed = 1;

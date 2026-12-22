@@ -94,11 +94,11 @@ def score(case, root, start, run):
         failures += status == "error"
         path = args.get("path")
         # Keep names only from the known menu. Never emit proposed arguments or text.
-        op = name if name in ("read_file", "edit_file", "write_file", "find_paths", "search_text",
-                              "run_process", "read_evidence") else "other"
+        op = name if name in ("read_file", "apply_edits", "write_file", "find_paths", "search_text",
+                              "bash", "read_evidence") else "other"
         if name == "read_file" and status == "ok" and path in case["targets"]:
             visited.add(path)
-        if name in ("edit_file", "write_file"):
+        if name in ("apply_edits", "write_file"):
             wrong += not isinstance(path, str) or path not in active
             if request in before and (before[request] != after[request] or " applied=yes " in details):
                 last_change = request
@@ -107,8 +107,8 @@ def score(case, root, start, run):
                     first = request
                 progress.append(dict(turn=turn, request=request, correct=count, delta=count-previous))
                 previous = count
-        if name == "run_process" and isinstance(args.get("argv"), list):
-            argv = args["argv"]
+        if name == "bash":
+            argv = work.delivery.command_words(args)
             script = work.delivery.script_name(args)
             if script == case["check"]:
                 op = "check"

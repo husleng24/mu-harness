@@ -1,5 +1,27 @@
 # Decision 记忆实验
 
+## 编码工具对照
+
+在 Linux 仓库根目录使用下列命令。需要 Bash、Git、Python 3 和[构建依赖](../../docs/build.md)。`decision_peer` 运行生产 CLI 和 Host，使用本地脚本响应 Chat 请求，不需要模型、网络或密钥。
+
+```sh
+build=$(mktemp -d)
+cmake -S . -B "$build" -DCMAKE_BUILD_TYPE=Release \
+    -DMU_BUILD_CODEX=ON -DMU_BUILD_DEEPSEEK=ON -DMU_BUILD_STORE=ON
+cmake --build "$build" --target decision_peer --parallel 4
+ctest --test-dir "$build" --output-on-failure --no-tests=error \
+    -R '^decision_(coding_tools|process_prefix|foreground_history(_sqlite)?|job_history(_sqlite)?|command_scope)$'
+python3 -B benchmarks/decision/coding_trials.py "$build/decision_peer" >"$build/pairs.jsonl"
+python3 -B benchmarks/decision/coding_trials.py "$build/decision_peer" --drift >"$build/drift.jsonl"
+wc -l "$build/pairs.jsonl" "$build/drift.jsonl"
+```
+
+`pairs.jsonl` 有 30 条，按项目、方向和策略记录每次交付。`drift.jsonl` 有 20 条，在首次编辑提案产生后改动用户备注或第二个目标。它包含预期无法完成的对照，直接核对 `revision`、`success` 和 `intact`，不能把脚本退出码当成交付率。可用 `--arms grouped batch` 只运行指定策略。工作区按试次重新创建，结果仅含项目、方向、策略、计数和判题布尔值。`read_first` 只承认在首个修改提案之前，通过实际工具反馈完整收到的原始目标报告。只读空页、部分原文，或在同一决策里先读后改都不能通过。
+
+这两个入口只测当前实现。第 126 节冻结版的对照、分母和限制见[编码工具分工与实测](../../docs/coding-tools.md)。评测模型是否能自己找出入口、选对工具并完成交付，另按下面的自主任务执行。
+
+## 其他实验
+
 [从一次交付反推工具设计](../../docs/tool-delivery-research.md)对照从第一步开始的陌生仓库任务、给定相同动作的重放和固定的历史读取。三种结果使用不同分母。
 
 [依据是否仍然有效](evidence.md)交换订单、撤去当前材料或在审批时改动文件。分别检验模型的单次判断、决定前实际收到的内容、用户批准的对象和最终工作区。包含无需权重的确定性回归入口。

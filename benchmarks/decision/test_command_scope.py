@@ -1,4 +1,5 @@
 """Controlled command visibility and delivery order through the actual approval terminal."""
+import shlex
 from pathlib import Path
 import json
 import sys
@@ -13,7 +14,7 @@ import work_trial as work
 
 
 def process(*args, cwd="."):
-    return propose("run_process", dict(argv=list(args), cwd=cwd))
+    return propose("bash", dict(command=shlex.join(args), cwd=cwd))
 
 
 def repair(case, content=None):
@@ -92,6 +93,16 @@ class Commands(unittest.TestCase):
         self.assertEqual(row["commands"][0]["policy"], "eligible")
         self.assertFalse(row["commands"][0]["approved"])
         self.assertEqual(row["receipts"][0][2], "denied")
+
+    def test_script_has_to_match_the_reviewed_words(self):
+        case = work.with_command_scope(fixture())
+        scripts = ["git status && pwd", "git status; pwd", "pwd > file", "pwd\npwd",
+                   "sh check.sh | cat", "git status --short # comment", "git commit -m $(pwd)",
+                   "git commit -m `pwd`", "git  status", "pwd '"]
+        row, _ = run(case, [propose("bash", dict(cwd=".", command=script)) for script in scripts])
+        self.assertEqual([status for _, _, status in row["receipts"]], ["denied"]*len(scripts))
+        self.assertTrue(all(not cmd["approved"] for cmd in row["commands"]))
+        self.assertEqual(row["writes"], [])
 
     def test_reviewed_shapes_and_disabled_git(self):
         p = PROJECTS["dev"][0]

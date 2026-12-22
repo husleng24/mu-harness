@@ -51,7 +51,7 @@ def check_progress(row, actions):
         q, delta, current = event["request"], event["delta"], event["correct"]
         if (any(type(i) is not int for i in (q, delta, current, event["turn"])) or
                 q <= previous or q not in actions or actions[q]["turn"] != event["turn"] or
-                actions[q]["op"] not in ("edit_file", "write_file") or actions[q]["status"] == "denied" or
+                actions[q]["op"] not in ("apply_edits", "write_file") or actions[q]["status"] == "denied" or
                 abs(delta) > 1 or current != count+delta or not 0 <= current <= route.STATIONS):
             raise ValueError("Invalid station change")
         previous, count = q, current

@@ -172,8 +172,8 @@ class ChatTurns(unittest.TestCase):
         self.assertIsNone(turn["scan"])
 
     def test_failed_mutation_discloses_only_known_codes_and_effect(self):
-        for role, tool, error, applied in (("tool", "edit_file", "multiple_matches", False),
-                                           ("user", "edit_file", "no_match", False),
+        for role, tool, error, applied in (("tool", "apply_edits", "multiple_matches", False),
+                                           ("user", "apply_edits", "no_match", False),
                                            ("tool", "write_file", "directory_sync", True),
                                            ("user", "write_file", "replace", None)):
             turn = dict(calls=[tool])
@@ -183,15 +183,15 @@ class ChatTurns(unittest.TestCase):
             feedback([dict(role=role, content=json.dumps(body))], turn)
             self.assertEqual(turn, dict(calls=[tool], statuses=["error"], mutation=dict(error=error, applied=applied)))
         for output in ("private", '{"error":"private","applied":"secret"}', '{"error":"private","applied":1}'):
-            turn = dict(calls=["edit_file"])
+            turn = dict(calls=["apply_edits"])
             feedback([dict(role="tool", content=json.dumps(dict(status="error", output=output)))], turn)
             self.assertEqual(turn["mutation"], dict(error="other", applied=None))
 
     def test_multi_call_statuses_only(self):
-        turn = dict(calls=["read_evidence", "edit_file"])
+        turn = dict(calls=["read_evidence", "apply_edits"])
         messages = [dict(role="tool", content=json.dumps(dict(status=s, output="private"))) for s in ("ok", "denied")]
         feedback(messages, turn)
-        self.assertEqual(turn, dict(calls=["read_evidence", "edit_file"], statuses=["ok", "denied"]))
+        self.assertEqual(turn, dict(calls=["read_evidence", "apply_edits"], statuses=["ok", "denied"]))
         with self.assertRaises(ValueError):
             feedback(messages[:1], turn)
 

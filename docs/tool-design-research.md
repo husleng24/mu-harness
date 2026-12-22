@@ -1,5 +1,7 @@
 # mu-harness 工具设计调研
 
+2026-12-22 补记　本文保留调研时的接口与判断。当前设计见[编码工具分工与实测](coding-tools.md)，调用方以[本地工具契约](tools.md)为准。
+
 2026-12-21 补记　[从一次交付反推工具设计](tool-delivery-research.md)记录后续的实测、未通过的假设和采用决定。下文保留原调研时点和建议。
 
 2026-12-13，mu 基线 `1514051`。本文是调研和建议，现行契约见[设计第 9 节](design.md#92-本地工具集合)和[本地工具说明](tools.md)。下文区分上游默认配置、特定版本示例和仓库评测实际启用的配置。
@@ -45,7 +47,7 @@ Pi 针对不同任务保留不同的证据。[v1.10.0 的 read](https://github.c
 
 ## mu 的现有证据
 
-[本地四工具](../adapters/tools/local_tools.c#L9-L22)用 `read_file`、`write_file`、`edit_file`、`run_process` 表达范围读取、显式覆盖、唯一匹配替换和进程执行。后者可显式调用 Bash。[命令结果](tools.md#run_process)分别保留标准输出和标准错误的前 2,048 字节，[测试](../tests/test_process.c#L181-L186)检查双流截断和捕获上限。若测试失败摘要位于长日志末尾，当前观察可能只含开头，截断标记无法补回摘要。
+[本地四工具](https://github.com/husleng24/mu-harness/blob/2d948c183605b31adee3a1b7b8d7ebaa3362ee9e/adapters/tools/local_tools.c#L25-L37)用 `read_file`、`write_file`、`edit_file`、`run_process` 表达范围读取、显式覆盖、唯一匹配替换和进程执行。后者可显式调用 Bash。[命令结果](https://github.com/husleng24/mu-harness/blob/2d948c183605b31adee3a1b7b8d7ebaa3362ee9e/docs/tools.md#run_process)分别保留标准输出和标准错误的前 2,048 字节，[测试](../tests/test_process.c#L181-L186)检查双流截断和捕获上限。若测试失败摘要位于长日志末尾，当前观察可能只含开头，截断标记无法补回摘要。
 
 | 已做的比较 | 结果与判断边界 |
 | --- | --- |
@@ -73,7 +75,7 @@ Pi 针对不同任务保留不同的证据。[v1.10.0 的 read](https://github.c
 | 未给路径的只读仓库审阅 | `read_file`，先加 `find_paths`，再评估 `search_text` | 不申请通用命令执行权，能定位定义及引用并给出可核对位置 |
 | 可申请写入和执行的编码任务 | 保留现有四工具作对照，分别测试加检索的收益 | 独立验收结果、每成功费用、重复查询和实际人工确认次数 |
 
-`find_paths` 按相对目录和模式返回有界路径列表，单层匹配覆盖列目录。`search_text` 按内容命中，返回路径、行号、短片段和可直接用于 [`read_file`](../adapters/tools/read_file.h#L11-L29) 的 UTF-8 有效字节范围。必须区分零命中、部分扫描、结果截断和读取失败。明确扫描预算与取消行为，沿用工作区和链接限制，不能简单把模型生成的命令标成只读。路径未知的测试要包含重名文件、非 ASCII 内容、不可读文件和超出扫描预算的目录。
+`find_paths` 按相对目录和模式返回有界路径列表，单层匹配覆盖列目录。`search_text` 按内容命中，返回路径、行号、短片段和可直接用于 [`read_file`](https://github.com/husleng24/mu-harness/blob/2d948c183605b31adee3a1b7b8d7ebaa3362ee9e/adapters/tools/read_file.h#L11-L29) 的 UTF-8 有效字节范围。必须区分零命中、部分扫描、结果截断和读取失败。明确扫描预算与取消行为，沿用工作区和链接限制，不能简单把模型生成的命令标成只读。路径未知的测试要包含重名文件、非 ASCII 内容、不可读文件和超出扫描预算的目录。
 
 这些是新能力提案。现行设计将搜索交给已有程序。实施前要明确允许枚举和发送哪些路径及内容，保持原只读构造器的契约。除两处入口的授权策略外，[CLI 日志装配](../app/run.c#L129-L136)和[存储接口](../include/mu_store.h#L27-L40)当前只信任一个只读名称。若直接注册新工具，[SQLite](../adapters/store/sqlite.c#L229-L236)会按可能产生副作用的动作处理，遇到未决副作用时也会阻止检索。应由可信装配提供一致的只读分类，验证未决状态下检索仍可用且修改仍被阻止。
 

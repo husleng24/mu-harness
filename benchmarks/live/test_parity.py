@@ -171,7 +171,7 @@ class Parity(unittest.TestCase):
                            ('[]', 'not_object'), (None, 'not_string'), ('{"x":1,"x":2}', 'unparsed')]:
             reply = json.loads(preflight.synthetic(json.dumps(request))[1])
             calls = reply['choices'][0]['message']['tool_calls']
-            calls.append(dict(id='private-call', type='function', function=dict(name='run_process', arguments=raw)))
+            calls.append(dict(id='private-call', type='function', function=dict(name='bash', arguments=raw)))
             meter = runner.Meter(lambda _: (200, json.dumps(reply).encode()), client)
             self.assertEqual(json.loads(meter.request(request)), reply)
             self.assertEqual(meter.events[0]['argument_issue'], issue)

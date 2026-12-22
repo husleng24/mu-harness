@@ -10,16 +10,16 @@ from paired import compact
 from repository import propose
 from terminal import interact
 
-RUN = dict(cwd=".", argv=["sh", "emit.sh"])
-REPLACE = dict(cwd=".", argv=["true"])
+RUN = dict(cwd=".", command="sh emit.sh")
+REPLACE = dict(cwd=".", command="true")
 SCRIPT = "cat one\ncat two >&2\n"
 
 
 def select_page(view, stream):
     """Decide using only the current public index, never the scripted order of reads."""
-    commands = [e for e in view["events"] if e["tool"] == "run_process"]
+    commands = [e for e in view["events"] if e["tool"] == "bash"]
     assert len(commands) == 2
-    source = re.search(r" log_job=([0-9a-f]{16}) expires=next_run_process", commands[0]["detail"])
+    source = re.search(r" log_job=([0-9a-f]{16}) expires=next_bash", commands[0]["detail"])
     assert source
     pages = [e for e in view["events"] if e["tool"] == "read_job"]
     assert [e["status"] for e in pages] == ["ok", "ok", "denied", "error"]
@@ -29,7 +29,7 @@ def select_page(view, stream):
     return propose("read_evidence", dict(source_revision=view["source_revision"], record=page["record"]))
 
 
-def exercise(peer, mode, store, swap):
+def exercise(peer, mode, store, swap, jobs):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp, "work")
         root.mkdir()
@@ -49,7 +49,7 @@ def exercise(peer, mode, store, swap):
 
         def approve(review):
             args = review["args"]
-            if review["name"] == "run_process":
+            if review["name"] == "bash":
                 return args in (RUN, REPLACE) and (root/"emit.sh").read_text() == SCRIPT
             return review["name"] == "read_job" and args in [query(s) for s in streams]
 
@@ -75,7 +75,7 @@ def exercise(peer, mode, store, swap):
                     assert page["start"] == 2048 and page["next"] == page["end"] == 2049
                     pages[streams[turn-2]] = output
                 elif turn == 5:
-                    assert json.loads(output)["log_job"] != handle
+                    assert "log_job" not in json.loads(output)
                 elif turn == 6:
                     assert output == "Unknown or expired job handle"
                 elif 7 <= turn <= 77:
@@ -85,13 +85,13 @@ def exercise(peer, mode, store, swap):
                     retrieved.append(output)
 
             if turn == 0:
-                answer = propose("run_process", RUN)
+                answer = propose("bash", RUN)
             elif turn in (1, 2):
                 answer = propose("read_job", query(streams[turn-1]))
             elif turn == 3:
                 answer = propose("read_job", query("stdout", 0))
             elif turn == 4:
-                answer = propose("run_process", REPLACE)
+                answer = propose("bash", REPLACE)
             elif turn == 5:
                 answer = propose("read_job", query("stdout"))
             elif turn < 77:
@@ -107,11 +107,13 @@ def exercise(peer, mode, store, swap):
             return dict(text=answer), None
 
         args = [str(peer), "run", "--provider", "deepseek", "--model", "local",
-                "--workspace", str(root), "--allow-read", "--allow-exec", "--jobs", "--steps", "180",
+                "--workspace", str(root), "--allow-read", "--allow-exec", "--steps", "180",
                 "--requests", "80", "--command-timeout-ms", "5000", "--reasoning-effort", "high",
                 "--max-tokens", "1024", "--memory", mode]
         if mode == "checkpoint":
             args += ["--memory-trigger-groups", "8", "--memory-keep-groups", "2"]
+        if jobs:
+            args.append("--jobs")
         if store:
             path = Path(tmp, "store")
             path.mkdir(mode=0o700)
@@ -131,8 +133,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("peer", type=Path)
     parser.add_argument("--store", action="store_true")
+    parser.add_argument("--jobs", action="store_true")
     args = parser.parse_args()
     for profile in ("decision", "checkpoint"):
         for reverse in (False, True):
-            exercise(args.peer.resolve(), profile, args.store, reverse)
+            exercise(args.peer.resolve(), profile, args.store, reverse, args.jobs)
         print(profile, "recovered both approved log streams after 71 groups")

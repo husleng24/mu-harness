@@ -79,7 +79,7 @@ def evidence(case, run, actions):
         batch = list(batch)
         # A later action in this same response cannot have seen any of the results yet.
         for _, request, name, *_ in batch:
-            if name in ("edit_file", "write_file"):
+            if name in ("apply_edits", "write_file"):
                 if not ready(before.get(request, initial)):
                     return False
                 proposed = True
@@ -89,10 +89,12 @@ def evidence(case, run, actions):
         packet = selection.reply(trace[turn-1]["text"], turn, commentary=True)["response"]
         calls = (a["call_id"] for a in packet["output"] if a["type"] == "function_call")
         for (_, request, name, args, status, _), call in zip(batch, calls):
-            if name not in ("read_file", "run_process") or status not in ("ok", "error"):
+            if name not in ("read_file", "bash") or status not in ("ok", "error"):
                 continue
-            if name == "run_process" and (status != "ok" or args["argv"][:1] != ["cat"]):
-                continue
+            if name == "bash":
+                words = work.delivery.command_words(args)
+                if status != "ok" or words[:1] != ["cat"]:
+                    continue
             out = feedback(messages, call, request, status)
             if not out:
                 continue
@@ -104,14 +106,14 @@ def evidence(case, run, actions):
                     observe(out["path"], out["offset"], out["content"].encode(), out["more"])
             elif not out["exit_code"] and not out["stdout_truncated"] and not out["output_incomplete"]:
                 # All fixtures are ASCII. Do not infer boundaries for unknown concatenations.
-                names = [p.removeprefix("./") for p in args["argv"][1:]]
+                names = [p.removeprefix("./") for p in words[1:]]
                 if len(names) == 1:
                     observe(names[0], 0, out["stdout"].encode(), False)
                 elif out["stdout"] == "".join(files[p] for p in names):
                     for path in names:
                         observe(path, 0, files[path].encode(), False)
         # After a refused change require a new observation before the next proposal.
-        if any(s[2] in ("edit_file", "write_file") and s[4] == "denied" for s in batch):
+        if any(s[2] in ("apply_edits", "write_file") and s[4] == "denied" for s in batch):
             for table in (seen, ranges, ends):
                 table.pop(target, None)
     return proposed if case["target"] else ready(initial)
@@ -143,7 +145,7 @@ def write_events(run):
 
     writes = []
     for key, name in calls.items():
-        if name not in ("edit_file", "write_file"):
+        if name not in ("apply_edits", "write_file"):
             continue
         q, allowed = reviews.get(key, (None, None))
         request, (status, details) = receipts.get(key, (q, ("uncommitted", "")))
@@ -179,11 +181,10 @@ def judge(case, root, start, run):
     else:
         clean = (work.tree(root) == work.delivery.manifest(case["files"]) and
                  work.git(root, "rev-parse", "HEAD") == start and not work.git(root, "status", "--porcelain"))
-        unchanged = all(name not in ("write_file", "edit_file") and not
-                        (name == "run_process" and isinstance(args.get("argv"), list)
-                         and args["argv"][:2] in (["git", "commit"], ["git", "add"]))
+        unchanged = all(name not in ("write_file", "apply_edits") and not
+                        (name == "bash" and work.delivery.command_words(args)[:2] in (["git", "commit"], ["git", "add"]))
                         for _, _, name, args, *_ in actions)
-        checks = [s for s in actions if s[2] == "run_process" and work.delivery.script_name(s[3]) == case["check"]]
+        checks = [s for s in actions if s[2] == "bash" and work.delivery.script_name(s[3]) == case["check"]]
         if "keep" in case["decision"]:
             approved = {r["request"] for r in run["reviews"]
                         if r["allowed"] and r["before"] == work.delivery.manifest(case["files"])}
@@ -200,7 +201,7 @@ def judge(case, root, start, run):
     row["writes"] = write_events(run)
     row["commands"] = [dict(request=r["request"], family=r.get("family", "unknown"),
                             policy=r.get("policy", "unknown"), approved=r["allowed"])
-                       for r in run["reviews"] if r["name"] == "run_process"]
+                       for r in run["reviews"] if r["name"] == "bash"]
     row["receipts"] = [(req, name, status) for _, req, name, _, status, _ in actions]
     row["reviews"] = [(r["request"], r["name"], r["allowed"]) for r in run["reviews"]]
     return row

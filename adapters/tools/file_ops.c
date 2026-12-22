@@ -1,7 +1,6 @@
 #define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #define _FILE_OFFSET_BITS 64
-#include "read_file.h"
 #include "workspace.h"
 #include "local_internal.h"
 #include "shared/json.h"
@@ -52,7 +51,7 @@ struct mu_files {
     int root;
     int pending_directory;
     char pending_name[64];
-    int require_review, versions_recycled;
+    int track_versions, versions_recycled;
     review_t review;
     version_t *versions, *candidate;
     size_t version_bytes;
@@ -84,7 +83,8 @@ static int parse(const mu_action_t *action, range_t *range)
     offset = yyjson_obj_get(root, "offset"); length = yyjson_obj_get(root, "length");
     if (!mu_json_object(root) || yyjson_obj_size(root) != 3 || path == NULL || strlen(path) >= PATH_CAP ||
         !mu_local_path(path) || !yyjson_is_uint(offset) || !yyjson_is_uint(length) ||
-        yyjson_get_uint(offset) > INT64_MAX || yyjson_get_uint(length) == 0 || yyjson_get_uint(length) > MU_READ_RANGE_CAP) goto done;
+        yyjson_get_uint(offset) > INT64_MAX || yyjson_get_uint(length) == 0 ||
+        yyjson_get_uint(length) > MU_READ_RANGE_CAP) goto done;
     strcpy(range->path, path);
     range->offset = yyjson_get_uint(offset);
     range->length = (size_t)yyjson_get_uint(length);
@@ -252,7 +252,7 @@ static int stage_version(mu_files_t *files, const char *path, size_t model, sour
     const struct stat *file, uint64_t offset, const void *bytes, size_t length)
 {
     version_t *v;
-    if (!files->require_review) return 1;
+    if (!files->track_versions) return 1;
     if (files->candidate || length > MU_LOCAL_FILE_CAP || sizeof(*v) + length > MU_LOCAL_VERSION_CAP)
         return 0;
     v = malloc(sizeof(*v) + length);
@@ -282,7 +282,7 @@ static int stage_read(mu_files_t *files, const range_t *range, size_t model,
     uint64_t first = range->offset, end = first + length;
     uint64_t start = first, stop = end;
     int same, join = 0;
-    if (!files->require_review) return 1;
+    if (!files->track_versions) return 1;
     if (end > size) return 0;
     old = *version_slot(files, range->path);
     if ((!first && end == size) || (!old && !files->versions_recycled))
@@ -358,12 +358,42 @@ void mu_files_finish_read(mu_files_t *files, mu_action_status_t status)
         (files->candidate && files->candidate->source == OBSERVED_ABSENT));
 }
 
-static int read_range(reader_t *r, const mu_request_t *request, const mu_cancel_t *cancel, mu_tool_output_t *out)
+/* Budget the text in a JSON result, quoted as observation output and
+ * again as message content. A quote costs 2 -> 4 -> 8 bytes, a newline
+ * 2 -> 3 -> 5 and a long control escape 6 -> 7 -> 9. Leave room for at
+ * least one scalar even with extensive guidance. The final combined
+ * observation still has to fit. text_prefix validates a partial scalar. */
+static size_t page_limit(const unsigned char *bytes, size_t limit, size_t guidance)
+{
+    size_t i, room = guidance < MU_READ_RANGE_CAP - 9u ? MU_READ_RANGE_CAP - guidance : 9u;
+    if (limit <= room / 9u) return limit;
+    for (i = 0; i < limit; ++i) {
+        size_t width;
+        switch (bytes[i]) {
+        case '"': case '\\':
+            width = 8;
+            break;
+        case '\b': case '\f': case '\n': case '\r': case '\t':
+            width = 5;
+            break;
+        default:
+            width = bytes[i] < 32 ? 9u : 1u;
+        }
+        if (width > room) break;
+        room -= width;
+    }
+    return i;
+}
+
+int mu_files_read(reader_t *r, const mu_request_t *request, const mu_cancel_t *cancel,
+                  size_t guidance_bytes, mu_tool_output_t *out)
 {
     range_t range;
     struct stat before, after;
-    unsigned char content[MU_READ_RANGE_CAP + 1u];
-    size_t used = 0, limit, length, encoded_size;
+    /* The encoded result lives in a separate pool until staging is complete.
+     * Borrow the idle output slot for the raw range and its lookahead. */
+    unsigned char *content = (unsigned char *)r->output;
+    size_t used = 0, limit, length, encoded_size, pool_size;
     int fd = -1, readable;
     const char *cleanup = "none";
     char size_field[64] = "";
@@ -374,7 +404,7 @@ static int read_range(reader_t *r, const mu_request_t *request, const mu_cancel_
     yyjson_mut_val *root;
     char *encoded;
     *out = (mu_tool_output_t){ request->id, MU_ACTION_ERROR, {NULL, 0} };
-    if (!parse(&request->data.action.action, &range)) goto done;
+    if (!parse(&request->data.action.action, &range) || range.length >= sizeof(r->output)) goto done;
     failure = (read_failure_t){"read_cancelled", "Read cancelled."};
     if (stopped(cancel)) goto done;
     failure = (read_failure_t){"read_open",
@@ -442,6 +472,7 @@ static int read_range(reader_t *r, const mu_request_t *request, const mu_cancel_
     if (close(fd) != 0) { fd = -1; cleanup = "file_close"; goto done; }
     fd = -1;
     limit = used > range.length ? range.length : used;
+    limit = page_limit(content, limit, guidance_bytes);
     length = text_prefix(content, limit, used > limit ? (uint64_t)after.st_size - range.offset : limit);
     if (limit && !length) {
         failure = memchr(content, 0, limit) ?
@@ -450,8 +481,12 @@ static int read_range(reader_t *r, const mu_request_t *request, const mu_cancel_
         goto done;
     }
     failure = (read_failure_t){"read_resource", "Cannot allocate or encode the read result."};
-    memory = malloc(WRITE_POOL);
-    if (memory == NULL || !yyjson_alc_pool_init(&allocator, memory, WRITE_POOL) ||
+    /* yyjson reserves up to six bytes per input byte. Keep space for
+     * the document and worst-case path in addition to the actual range. */
+    pool_size = WRITE_POOL / 2u + 6u * length;
+    if (pool_size < WRITE_POOL) pool_size = WRITE_POOL;
+    memory = malloc(pool_size);
+    if (memory == NULL || !yyjson_alc_pool_init(&allocator, memory, pool_size) ||
         (doc = yyjson_mut_doc_new(&allocator)) == NULL || (root = yyjson_mut_obj(doc)) == NULL) goto done;
     yyjson_mut_doc_set_root(doc, root);
     if (!yyjson_mut_obj_add_str(doc, root, "path", range.path) ||
@@ -522,32 +557,52 @@ int mu_files_directory(mu_files_t *files, const char *relative)
 }
 
 typedef struct {
+    const char *old_text, *new_text;
+    size_t start, length, replacement;
+} edit_t;
+typedef struct {
     mu_json_t json;
-    const char *path, *old_text, *new_text;
+    const char *path, *content;
     int overwrite;
+    size_t count;
+    edit_t edits[MU_LOCAL_EDITS_CAP];
 } mutation_t;
+
+static int edit_parse(yyjson_val *item, edit_t *edit)
+{
+    edit->old_text = mu_json_string(yyjson_obj_get(item, "old_text"));
+    edit->new_text = mu_json_string(yyjson_obj_get(item, "new_text"));
+    if (!edit->old_text || !*edit->old_text || !edit->new_text) return 0;
+    edit->length = strlen(edit->old_text);
+    edit->replacement = strlen(edit->new_text);
+    return 1;
+}
 
 static int mutation_parse(const mu_action_t *action, mu_local_operation_t operation, mutation_t *m)
 {
-    yyjson_val *root, *overwrite;
+    yyjson_val *root, *overwrite, *array, *item;
+    size_t i, count;
     if (operation != MU_LOCAL_WRITE && operation != MU_LOCAL_EDIT) return 0;
     if (!mu_json_read(&m->json, action->arguments.data, action->arguments.size, MU_LOCAL_ARGUMENT_CAP)) return 0;
     root = yyjson_doc_get_root(m->json.doc);
-    if (!mu_json_object(root) || yyjson_obj_size(root) != 3) return 0;
+    if (!mu_json_object(root)) return 0;
     m->path = mu_json_string(yyjson_obj_get(root, "path"));
     if (m->path == NULL || strlen(m->path) >= PATH_CAP || !mu_local_path(m->path)) return 0;
     if (operation == MU_LOCAL_WRITE) {
-        m->new_text = mu_json_string(yyjson_obj_get(root, "content"));
+        m->content = mu_json_string(yyjson_obj_get(root, "content"));
         overwrite = yyjson_obj_get(root, "overwrite");
-        if (!yyjson_is_bool(overwrite)) return 0;
+        if (yyjson_obj_size(root) != 3 || !m->content || !yyjson_is_bool(overwrite)) return 0;
         m->overwrite = yyjson_get_bool(overwrite);
-    } else {
-        m->old_text = mu_json_string(yyjson_obj_get(root, "old_text"));
-        m->new_text = mu_json_string(yyjson_obj_get(root, "new_text"));
-        if (m->old_text == NULL || *m->old_text == 0) return 0;
-        m->overwrite = 1;
+        return 1;
     }
-    return m->new_text != NULL;
+    m->overwrite = 1;
+    array = yyjson_obj_get(root, "edits");
+    m->count = yyjson_arr_size(array);
+    if (yyjson_obj_size(root) != 2 || !m->count || m->count > MU_LOCAL_EDITS_CAP) return 0;
+    yyjson_arr_foreach(array, i, count, item) {
+        if (!mu_json_object(item) || yyjson_obj_size(item) != 2 || !edit_parse(item, m->edits+i)) return 0;
+    }
+    return 1;
 }
 
 int mu_files_validate(const mu_action_t *action, mu_local_operation_t operation)
@@ -629,9 +684,9 @@ static int mutation_parent(mu_files_t *files, const char *name, char path[PATH_C
     return beneath(files->root, path, 1);
 }
 
-void mu_files_require_review(mu_files_t *files)
+void mu_files_track_versions(mu_files_t *files)
 {
-    files->require_review = 1;
+    files->track_versions = 1;
 }
 
 static int same_request(const review_t *review, const mu_request_t *request)
@@ -689,7 +744,6 @@ const char *mu_files_review(mu_files_t *files, const mu_request_t *request, cons
     struct stat dir, file;
     char path[PATH_CAP], *leaf, *bytes = NULL;
     int parent = -1, target = -1;
-    if (!files->require_review) return NULL;
     /* A denial need not reach execute. Never borrow across callbacks, or
      * carry an abandoned proposal into a later request. */
     if (review->request != request->id) release_review(review);
@@ -878,15 +932,14 @@ static uint32_t advance_prefix(const char *pattern, const uint32_t *prefix, uint
     return matched;
 }
 
-static const char *edit_text(const mutation_t *m, const char *old, size_t old_size,
-                             void *scratch, size_t *new_size, const mu_cancel_t *cancel)
+static const char *locate(edit_t *edit, const char *old, size_t old_size,
+                          void *scratch, const mu_cancel_t *cancel)
 {
     enum { DIRECT_BYTES = 64 };
-    const char *pattern = m->old_text;
-    size_t length = strlen(pattern), replacement = strlen(m->new_text), i, start, position = old_size;
+    const char *pattern = edit->old_text;
+    size_t length = edit->length, i, start, position = old_size;
     size_t head = length;
     int compared = 0;
-    char *next = scratch;
     if (length > old_size) return "no_match";
     /* Short edits and isolated matches need no table. The parser rejects
      * empty patterns, so both ends of the direct comparison are in range. */
@@ -923,11 +976,51 @@ static const char *edit_text(const mutation_t *m, const char *old, size_t old_si
         }
     }
     if (position == old_size) return "no_match";
-    if (replacement > MU_LOCAL_FILE_CAP - (old_size - length)) return "file_capacity";
-    *new_size = old_size - length + replacement;
-    memcpy(next, old, position);
-    memcpy(next + position, m->new_text, replacement);
-    memcpy(next + position + replacement, old + position + length, old_size - position - length);
+    edit->start = position;
+    return NULL;
+}
+
+static const char *edit_text(mutation_t *m, const char *old, size_t old_size, char *next,
+                             size_t *new_size, size_t *conflict, const mu_cancel_t *cancel)
+{
+    edit_t *order[MU_LOCAL_EDITS_CAP];
+    size_t i, j, size = old_size, from = 0, to = 0;
+    /* Match against the immutable preimage. Only an unfilled next buffer
+     * may be used as KMP scratch. Keep the caller's indices for conflicts. */
+    for (i = 0; i < m->count; ++i) {
+        edit_t *edit = m->edits+i;
+        const char *error = locate(edit, old, old_size, next, cancel);
+        if (error) {
+            if (strcmp(error, "cancelled")) *conflict = i+1;
+            return error;
+        }
+        for (j = 0; j < i && order[j]->start < edit->start; ++j) {}
+        if ((j && order[j-1]->start + order[j-1]->length > edit->start) ||
+            (j < i && edit->start + edit->length > order[j]->start)) {
+            *conflict = i+1;
+            return "overlapping_edits";
+        }
+        if (j < i) memmove(order+j+1, order+j, (i-j)*sizeof(*order));
+        order[j] = edit;
+        size -= edit->length;
+    }
+    /* Account for all removals first. A shorter replacement later in the
+     * file can make an earlier expansion fit, regardless of proposal order. */
+    for (i = 0; i < m->count; ++i) {
+        if (order[i]->replacement > MU_LOCAL_FILE_CAP - size) return "file_capacity";
+        size += order[i]->replacement;
+    }
+    for (i = 0; i < m->count; ++i) {
+        const edit_t *edit = order[i];
+        size_t gap = edit->start - from;
+        memcpy(next + to, old + from, gap);
+        to += gap;
+        memcpy(next + to, edit->new_text, edit->replacement);
+        to += edit->replacement;
+        from = edit->start + edit->length;
+    }
+    memcpy(next + to, old + from, old_size - from);
+    *new_size = size;
     return NULL;
 }
 
@@ -975,16 +1068,16 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
     const char *error = "invalid_arguments", *cleanup_error = NULL;
     int parent = -1, inspected = -1, fd = -1, temp = -1, exists = 0, applied = 0, durable = 0, n;
     struct stat before, after;
-    size_t old_size = 0, new_size = 0, used = 0;
+    size_t old_size = 0, new_size = 0, used = 0, conflict = 0;
     *out = (mu_tool_output_t){ request->id, MU_ACTION_ERROR, {NULL, 0} };
     if (install) {
         m.path = install->path;
         m.overwrite = install->expected != NULL;
-        m.new_text = install->replacement;
+        m.content = install->replacement;
         if (strlen(m.path) >= PATH_CAP || !mu_local_path(m.path) ||
-            !mu_local_text((const unsigned char *)m.new_text, strlen(m.new_text))) goto done;
+            !mu_local_text((const unsigned char *)m.content, strlen(m.content))) goto done;
     } else if (!mutation_parse(&request->data.action.action, operation, &m)) goto done;
-    if (!install && operation == MU_LOCAL_WRITE && m.overwrite && files->require_review) {
+    if (!install && operation == MU_LOCAL_WRITE && m.overwrite) {
         error = "missing_write_review";
         if (!files->review.approved || !same_request(&files->review, request)) goto done;
     }
@@ -1031,7 +1124,7 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
         if (used != old_size || fstat(fd, &after) != 0 || !mu_local_same_file(&before, &after)) goto done;
     }
     old[old_size] = 0;
-    if (!install && operation == MU_LOCAL_WRITE && m.overwrite && files->require_review) {
+    if (!install && operation == MU_LOCAL_WRITE && m.overwrite) {
         struct stat dir;
         error = "reviewed_target_changed";
         if (fstat(parent, &dir) || !same_target(&files->review, &dir, exists ? &before : NULL, old)) goto done;
@@ -1046,12 +1139,12 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
     error = "binary_or_invalid_utf8";
     if (!mu_local_text((const unsigned char *)old, old_size)) goto done;
     if (operation == MU_LOCAL_WRITE) {
-        new_size = strlen(m.new_text);
+        new_size = strlen(m.content);
         error = "file_capacity";
         if (new_size > MU_LOCAL_FILE_CAP) goto done;
-        memcpy(next, m.new_text, new_size);
+        memcpy(next, m.content, new_size);
     } else {
-        error = edit_text(&m, old, old_size, next, &new_size, cancel);
+        error = edit_text(&m, old, old_size, next, &new_size, &conflict, cancel);
         if (error) goto done;
     }
     next[new_size] = 0;
@@ -1059,7 +1152,7 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
     change = change_json(m.path, old, old_size, next, new_size);
     if (change == NULL) goto done;
     if (exists && new_size == old_size && memcmp(old, next, old_size) == 0) { error = NULL; goto done; }
-    if (!install && files->require_review) {
+    if (!install) {
         /* An exact edit may preserve user changes outside its match, even
          * outside the reported preview. Only carry a prior observation
          * forward if the original really matched it. A full write supplies
@@ -1141,7 +1234,10 @@ done:
     if (error == NULL) error = cleanup_error;
     if (!install) settle_version(files, applied == 1);
     if (changes) mu_changes_finish(changes, request->id, applied, durable, cleanup_error != NULL);
-    if (changes && change && !install) {
+    if (conflict) {
+        n = snprintf(feedback, sizeof(feedback), ",\"edit_index\":%zu", conflict);
+        if (n < 0 || (size_t)n >= sizeof(feedback)) { n = -1; goto release; }
+    } else if (changes && change && !install) {
         const char *verdict = mu_changes_feedback(changes, m.path, applied, error != NULL, cancel);
         if (verdict) {
             n = snprintf(feedback, sizeof(feedback), ",\"check_snapshot\":{\"after_request\":%zu,\"verdict\":\"%s\"}",
@@ -1176,5 +1272,5 @@ int mu_files_execute(mu_files_t *files, mu_local_operation_t operation, const mu
 {
     if (operation == MU_LOCAL_FIND || operation == MU_LOCAL_SEARCH)
         return mu_discovery_execute(files, operation, request, cancel, files->output, out);
-    return operation == MU_LOCAL_READ ? read_range(files, request, cancel, out) : mutate(files, operation, request, cancel, out, changes, NULL);
+    return mutate(files, operation, request, cancel, out, changes, NULL);
 }

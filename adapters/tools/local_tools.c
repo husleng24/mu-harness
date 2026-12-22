@@ -4,13 +4,11 @@
 #include "skills.h"
 #include "mcp.h"
 #include "jobs_internal.h"
-#include "read_file.h"
 #include "shared/json.h"
 #include <stdlib.h>
 #include <string.h>
 
-/* One metadata table is the name authority for both advertisement and routing.
- * A fixed collection needs neither runtime registration nor nested adapters. */
+/* Registration and lookup share one declaration per operation. */
 #define TEXT(s) { (const unsigned char *)(s), sizeof(s) - 1u }
 static const mu_tool_spec_t specifications[MU_LOCAL_COUNT] = {
     [MU_LOCAL_EVIDENCE] = { TEXT("read_evidence"),
@@ -23,22 +21,22 @@ static const mu_tool_spec_t specifications[MU_LOCAL_COUNT] = {
       TEXT("Find non-hidden files and directories. Use directory '.' for root, pattern '*' to list one level or '**/*.c' to recurse. Only * is a wildcard. Recursion stops at node_modules unless targeted directly. Narrow the directory when incomplete."),
       TEXT("{\"type\":\"object\",\"properties\":{\"directory\":{\"type\":\"string\"},\"pattern\":{\"type\":\"string\"}},\"required\":[\"directory\",\"pattern\"],\"additionalProperties\":false}") },
     [MU_LOCAL_READ] = { TEXT("read_file"),
-      TEXT("Read up to length bytes of UTF-8 text in the authorized workspace. If more=true, continue at next_offset."),
-      TEXT("{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"offset\":{\"type\":\"integer\",\"minimum\":0},\"length\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":4096}},\"required\":[\"path\",\"offset\",\"length\"],\"additionalProperties\":false}") },
+      TEXT("Read UTF-8 at byte offset 0 or later. Length is a ceiling. If more, follow next_offset."),
+      TEXT("{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"offset\":{\"type\":\"integer\",\"minimum\":0},\"length\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":24576}},\"required\":[\"path\",\"offset\",\"length\"],\"additionalProperties\":false}") },
     [MU_LOCAL_WRITE] = { TEXT("write_file"),
-      TEXT("Create a UTF-8 text file; overwrite=true explicitly permits replacement. Relative workspace path. No directories are created. JSON result reports applied (null if uncertain), durability, cleanup, and bounded before/after previews; failure can occur AFTER replacement. Never automatically retry an uncertain mutation. Maximum file size 262144 bytes; JSON arguments at most 65536 bytes. Requires separate Host authorization."),
+      TEXT("Create or fully replace (overwrite=true). Relative UTF-8 files up to 262144 bytes, JSON up to 65536. Existing parent. Changes need approval. Check applied, durability and cleanup even on error. Never retry uncertain writes blindly."),
       TEXT("{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"},\"overwrite\":{\"type\":\"boolean\"}},\"required\":[\"path\",\"content\",\"overwrite\"],\"additionalProperties\":false}") },
-    [MU_LOCAL_EDIT] = { TEXT("edit_file"),
-      TEXT("Replace one unique exact old_text match with new_text in an existing UTF-8 file. Zero/multiple matches, including overlapping matches, do not modify it. Relative workspace path; no fuzzy matching or automatic full rewrite. Same file/argument limits and result semantics as write_file. Requires separate Host authorization."),
-      TEXT("{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"old_text\":{\"type\":\"string\",\"minLength\":1},\"new_text\":{\"type\":\"string\"}},\"required\":[\"path\",\"old_text\",\"new_text\"],\"additionalProperties\":false}") },
-    [MU_LOCAL_PROCESS] = { TEXT("run_process"),
-      TEXT("Run argv directly, cwd '.' or a relative workspace directory. Use bash for shell syntax. No terminal input or background services. Only PATH=/usr/bin:/bin, LANG=C, LC_ALL=C. Host sets deadline. Captures 2048 bytes per stream, drains excess. Nonzero exits may add up to 256 tail bytes. Reports exit/signal, timeout, cancellation and truncation. escaped-bytes: doubles backslashes, \\xHH for non-ASCII/control except LF/CR/TAB. NOT a sandbox; needs separate Host approval."),
-      TEXT("{\"type\":\"object\",\"properties\":{\"argv\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":64,\"items\":{\"type\":\"string\"},\"description\":\"For checks, test the requested result directly. Report mismatches briefly and exit nonzero.\"},\"cwd\":{\"type\":\"string\"}},\"required\":[\"argv\",\"cwd\"],\"additionalProperties\":false}") },
+    [MU_LOCAL_EDIT] = { TEXT("apply_edits"),
+      TEXT("Replace unique, disjoint old_text matches in the SAME original. A conflict blocks all edits. Same limits and receipts as write_file."),
+      TEXT("{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"edits\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":8,\"items\":{\"type\":\"object\",\"properties\":{\"old_text\":{\"type\":\"string\",\"minLength\":1},\"new_text\":{\"type\":\"string\"}},\"required\":[\"old_text\",\"new_text\"],\"additionalProperties\":false}}},\"required\":[\"path\",\"edits\"],\"additionalProperties\":false}") },
+    [MU_LOCAL_PROCESS] = { TEXT("bash"),
+      TEXT("Bash with pipefail in . or a relative cwd. Approval per script. No sandbox, stdin or services. PATH=/usr/bin:/bin, locale C. Check exit. First 2048 bytes per stream, possible failure tail. Escaped bytes use \\\\ and \\xHH. If truncated, use read_job before the next bash."),
+      TEXT("{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\",\"minLength\":1,\"description\":\"For checks, test the requested result directly. Report mismatches briefly and exit nonzero.\"},\"cwd\":{\"type\":\"string\"}},\"required\":[\"command\",\"cwd\"],\"additionalProperties\":false}") },
     [MU_LOCAL_START] = { TEXT("start_process"),
       TEXT("Start an approved argv in a task process group with a deadline. cwd is . or a relative directory. Set pty only for real terminal use. PTY merges output and can echo. Startup is not readiness or test success. Never pass secrets."),
       TEXT("{\"type\":\"object\",\"properties\":{\"argv\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":64,\"items\":{\"type\":\"string\"}},\"cwd\":{\"type\":\"string\"},\"pty\":{\"type\":\"boolean\"}},\"required\":[\"argv\",\"cwd\",\"pty\"],\"additionalProperties\":false}") },
     [MU_LOCAL_LOG] = { TEXT("read_job"),
-      TEXT("Read a job log by byte offset and check launch, exit and cleanup. Use stdout for PTY. User confirmation is required before sending logs. Covers background jobs and only the last foreground log_job."),
+      TEXT("Read the latest log_job or a background job by byte offset. Last 65536 bytes per stream. Use stdout for PTY. Approval per page."),
       TEXT("{\"type\":\"object\",\"properties\":{\"job\":{\"type\":\"string\",\"minLength\":16,\"maxLength\":16},\"stream\":{\"type\":\"string\",\"enum\":[\"stdout\",\"stderr\"]},\"offset\":{\"type\":\"integer\",\"minimum\":0},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":4096}},\"required\":[\"job\",\"stream\",\"offset\",\"limit\"],\"additionalProperties\":false}") },
     [MU_LOCAL_INPUT] = { TEXT("send_job_input"),
       TEXT("Queue text for a running job. Include line endings explicitly. eof closes a pipe after the text. PTYs cannot half-close. Requires confirmation. Never enter secrets."),
@@ -60,72 +58,49 @@ typedef struct {
     mu_rules_t *rules;
     mu_skills_t *catalog;
     mu_process_t process;
-    mu_local_scope_t registered;
+    mu_local_scope_t scope;
+    mu_jobs_t *logs;
 } local_t;
 
-static int open_collection(const mu_local_tools_config_t *config, const mu_workspace_id_t *expected,
-                           mu_local_scope_t registered, void **state)
-{
-    local_t *local;
-    size_t i, j;
-    *state = NULL;
-    if (registered.delegate && (!registered.delegate->validate || !registered.delegate->check ||
-        !registered.delegate->submit)) return 1;
-    if (!config || (registered.evidence && !registered.evidence->read) || ((registered.write || registered.exec) &&
-        (!config->process_timeout_ms || config->process_timeout_ms > 3600000))) return 1;
-    for (i = 0; i < MU_LOCAL_COUNT; ++i) for (j = 0; j < i; ++j)
-        if (specifications[i].name.size == specifications[j].name.size &&
-            memcmp(specifications[i].name.data, specifications[j].name.data, specifications[i].name.size) == 0) return 1;
-    if (!mu_changes_enter(registered.changes)) return 1;
-    local = calloc(1, sizeof(*local));
-    if (local == NULL) return 1;
-    local->process.pid = -1;
-    local->process.timeout_ms = config->process_timeout_ms;
-    local->registered = registered;
-    /* Process resources are absent during open. Failure of the sole file owner
-     * cannot strand another adapter whose close might itself fail. */
-    if (mu_files_open(config->workspace, expected, &local->files)) { free(local); return 1; }
-    *state = local;
-    return 0;
-}
-static int open_read(void *configuration, void **state)
-{
-    const mu_local_tools_config_t config = {configuration, 0};
-    return open_collection(&config, NULL, (mu_local_scope_t){0}, state);
-}
-static int open_all(void *configuration, void **state)
-{
-    return open_collection(configuration, NULL, (mu_local_scope_t){.write = 1, .exec = 1}, state);
-}
-static void register_effects(mu_local_scope_t *scope)
-{
-    /* The hidden sibling of an effect can be validated and denied, but
-     * is not a grant to inspect a proposed write target before approval. */
-    if (!scope->exec) scope->mcp = NULL;
-    scope->write = scope->exec = scope->write || scope->exec;
-}
 static int open_selection(void *configuration, void **state)
 {
     const mu_local_selection_t *s = configuration;
-    mu_local_scope_t registered = s->private_registered;
-    mu_rules_t *r = NULL;
-    if ((s->private_registered.project_skills || s->private_registered.skills_dir) && !s->catalog) {
-        *state = NULL;
-        return 1;
+    mu_local_scope_t grants;
+    local_t *local;
+    size_t i, j;
+    *state = NULL;
+    if (!s || !s->workspace) return 1;
+    grants = s->private_registered;
+    if ((grants.project_skills || grants.skills_dir) && !s->catalog) return 1;
+    if (grants.delegate && (!grants.delegate->validate || !grants.delegate->check ||
+        !grants.delegate->submit)) return 1;
+    if (grants.evidence && !grants.evidence->read) return 1;
+    if (grants.exec && (!s->process_timeout_ms || s->process_timeout_ms > 3600000)) return 1;
+    for (i = 0; i < MU_LOCAL_COUNT; ++i) for (j = 0; j < i; ++j) {
+        mu_bytes_t a = specifications[i].name, b = specifications[j].name;
+        if (a.size == b.size && !memcmp(a.data, b.data, a.size)) return 1;
     }
-    if (s->directory_rules && !(r = mu_rules_open(s->config.workspace, s->expected, s->root_rules))) {
-        *state = NULL;
-        return 1;
-    }
-    register_effects(&registered);
-    if (open_collection(&s->config, s->expected, registered, state)) {
-        mu_rules_close(r);
-        return 1;
-    }
-    ((local_t *)*state)->rules = r;
-    ((local_t *)*state)->catalog = s->catalog;
-    if (s->private_registered.write) mu_files_require_review(((local_t *)*state)->files);
+    local = calloc(1, sizeof(*local));
+    if (!local) return 1;
+    local->process.pid = -1;
+    local->process.timeout_ms = s->process_timeout_ms;
+    local->scope = grants;
+    local->catalog = s->catalog;
+    local->logs = grants.jobs;
+    if (s->directory_rules && !(local->rules = mu_rules_open(s->workspace, s->expected, s->root_rules))) goto fail;
+    if (!mu_changes_enter(grants.changes)) goto fail;
+    if (grants.exec && !local->logs && !(local->logs = mu_jobs_log_open())) goto fail;
+    /* Open the directory last. Before that, owned resources are memory
+     * only and a failed open cannot leave a pending descriptor close. */
+    if (mu_files_open(s->workspace, s->expected, &local->files)) goto fail;
+    if (grants.write) mu_files_track_versions(local->files);
+    *state = local;
     return 0;
+fail:
+    if (!grants.jobs) (void)mu_jobs_close(local->logs);
+    mu_rules_close(local->rules);
+    free(local);
+    return 1;
 }
 static int enabled(mu_local_operation_t op, mu_local_scope_t scope)
 {
@@ -137,22 +112,30 @@ static int enabled(mu_local_operation_t op, mu_local_scope_t scope)
     case MU_LOCAL_SEARCH: return scope.search;
     case MU_LOCAL_WRITE:
     case MU_LOCAL_EDIT: return scope.write;
-    case MU_LOCAL_PROCESS: return scope.exec;
+    case MU_LOCAL_PROCESS:
+    case MU_LOCAL_LOG: return scope.exec;
     case MU_LOCAL_START:
-    case MU_LOCAL_LOG:
     case MU_LOCAL_INPUT:
     case MU_LOCAL_STOP: return scope.exec && scope.jobs;
     case MU_LOCAL_EVIDENCE: return scope.evidence != NULL;
     default: return 0;
     }
 }
+/* Disabled siblings are known to validation only. Expanding exec in the
+ * actual scope would also register log access, MCP or background operations. */
+static int hidden(mu_local_operation_t op, mu_local_scope_t scope)
+{
+    if (op == MU_LOCAL_PROCESS) return scope.write && !scope.exec;
+    return (op == MU_LOCAL_EDIT || op == MU_LOCAL_WRITE) && scope.exec && !scope.write;
+}
 static mu_local_operation_t operation_named(mu_bytes_t name)
 {
     size_t i;
     if (name.data == NULL) return MU_LOCAL_UNAVAILABLE;
-    for (i = 0; i < MU_LOCAL_COUNT; ++i)
-        if (name.size == specifications[i].name.size && !memcmp(name.data, specifications[i].name.data, name.size))
-            return (mu_local_operation_t)i;
+    for (i = 0; i < MU_LOCAL_COUNT; ++i) {
+        mu_bytes_t key = specifications[i].name;
+        if (name.size == key.size && !memcmp(name.data, key.data, name.size)) return (mu_local_operation_t)i;
+    }
     return MU_LOCAL_UNAVAILABLE;
 }
 mu_local_operation_t mu_local_observed(mu_bytes_t name)
@@ -184,7 +167,7 @@ mu_local_operation_t mu_local_request(mu_bytes_t name, mu_local_scope_t scope)
 }
 int mu_local_is_reader(mu_bytes_t name)
 {
-    mu_local_operation_t op = operation_named(name);
+    mu_local_operation_t op = mu_local_observed(name);
     return reader(op) || op == MU_LOCAL_LOG;
 }
 static int evidence_args(mu_bytes_t args, size_t *revision, size_t *record)
@@ -206,29 +189,31 @@ static int evidence_args(mu_bytes_t args, size_t *revision, size_t *record)
 static int validate(void *state, const mu_action_t *action)
 {
     local_t *local = state;
-    mu_local_operation_t operation = identify(action->name, local->registered);
-    if (operation == MU_LOCAL_UNAVAILABLE) return 1;
+    mu_local_operation_t operation = identify(action->name, local->scope);
+    if (operation == MU_LOCAL_UNAVAILABLE) {
+        operation = operation_named(action->name);
+        if (!hidden(operation, local->scope)) return 1;
+    }
     if (operation == MU_LOCAL_DELEGATE) {
-        mu_delegation_t *queue = local->registered.delegate;
+        mu_delegation_t *queue = local->scope.delegate;
         return queue->validate(queue->owner, action->arguments);
     }
-    if (operation == MU_LOCAL_MCP) return mu_mcp_validate(local->registered.mcp, action);
+    if (operation == MU_LOCAL_MCP) return mu_mcp_validate(local->scope.mcp, action);
     if (operation == MU_LOCAL_SKILL) return mu_skills_validate(action);
-    if (operation >= MU_LOCAL_START && operation <= MU_LOCAL_STOP) return mu_jobs_validate(operation, action);
+    if (operation >= MU_LOCAL_LOG && operation <= MU_LOCAL_STOP) return mu_jobs_validate(operation, action);
     if (operation == MU_LOCAL_EVIDENCE) {
         size_t revision, record;
         return !evidence_args(action->arguments, &revision, &record);
     }
-    return operation == MU_LOCAL_PROCESS ? mu_process_validate(action) :
-        mu_files_validate(action, operation);
+    return operation == MU_LOCAL_PROCESS ? mu_process_validate(action) : mu_files_validate(action, operation);
 }
 static mu_bytes_t guard(void *state, const mu_request_t *request, const mu_cancel_t *cancel)
 {
     local_t *local = state;
-    mu_local_operation_t op = identify(request->data.action.action.name, local->registered);
-    mu_delegation_t *queue = local->registered.delegate;
+    mu_local_operation_t op = identify(request->data.action.action.name, local->scope);
+    mu_delegation_t *queue = local->scope.delegate;
     const char *reason = op == MU_LOCAL_DELEGATE ? queue->check(queue->owner) :
-        op == MU_LOCAL_MCP ? mu_mcp_guard(local->registered.mcp) :
+        op == MU_LOCAL_MCP ? mu_mcp_guard(local->scope.mcp) :
         mu_rules_check(local->rules, op, request, cancel);
     if (!reason && op == MU_LOCAL_WRITE) reason = mu_files_review(local->files, request, cancel);
     return reason ? (mu_bytes_t){(const unsigned char *)reason, strlen(reason)} : (mu_bytes_t){0};
@@ -236,10 +221,10 @@ static mu_bytes_t guard(void *state, const mu_request_t *request, const mu_cance
 static int execute(void *state, const mu_request_t *request, const mu_cancel_t *cancel, mu_tool_output_t *output)
 {
     local_t *local = state;
-    mu_local_operation_t operation = identify(request->data.action.action.name, local->registered);
+    mu_local_operation_t operation = identify(request->data.action.action.name, local->scope);
     if (operation == MU_LOCAL_EVIDENCE) {
         static const unsigned char error[] = "evidence unavailable in this decision";
-        const mu_local_evidence_t *e = local->registered.evidence;
+        const mu_local_evidence_t *e = local->scope.evidence;
         mu_bytes_t bytes = {0};
         size_t revision, record;
         *output = (mu_tool_output_t){request->id, MU_ACTION_ERROR, {error, sizeof(error) - 1}};
@@ -259,21 +244,21 @@ static int execute(void *state, const mu_request_t *request, const mu_cancel_t *
         *output = (mu_tool_output_t){request->id, MU_ACTION_ERROR, {error, sizeof(error) - 1}};
         return 0;
     }
-    if (operation >= MU_LOCAL_START && operation <= MU_LOCAL_STOP) {
+    if (operation >= MU_LOCAL_LOG && operation <= MU_LOCAL_STOP) {
         int rc;
-        if (operation != MU_LOCAL_LOG) mu_changes_untracked(local->registered.changes);
-        rc = mu_jobs_execute(local->registered.jobs, operation, request, cancel, local->process.output, output);
-        return mu_jobs_record(local->registered.jobs, local->registered.receipt) || rc;
+        if (operation != MU_LOCAL_LOG) mu_changes_untracked(local->scope.changes);
+        rc = mu_jobs_execute(local->logs, operation, request, cancel, local->process.output, output);
+        return mu_jobs_record(local->scope.jobs, local->scope.receipt) || rc;
     }
     if (operation == MU_LOCAL_DELEGATE) {
-        mu_delegation_t *queue = local->registered.delegate;
+        mu_delegation_t *queue = local->scope.delegate;
         return queue->submit(queue->owner, request, cancel, output);
     }
     if (operation == MU_LOCAL_MCP) {
-        mu_changes_untracked(local->registered.changes);
-        mu_mcp_call(local->registered.mcp, request, cancel, local->process.output, output);
-        return mu_mcp_record(local->registered.mcp, local->registered.receipt) ||
-            mu_jobs_record(local->registered.jobs, local->registered.receipt);
+        mu_changes_untracked(local->scope.changes);
+        mu_mcp_call(local->scope.mcp, request, cancel, local->process.output, output);
+        return mu_mcp_record(local->scope.mcp, local->scope.receipt) ||
+            mu_jobs_record(local->scope.jobs, local->scope.receipt);
     }
     if (operation == MU_LOCAL_SKILL) {
         mu_skills_execute(local->catalog, request, cancel, local->process.output, output);
@@ -281,19 +266,17 @@ static int execute(void *state, const mu_request_t *request, const mu_cancel_t *
     }
     if (operation == MU_LOCAL_PROCESS) {
         int rc;
-        mu_changes_untracked(local->registered.changes);
-        rc = local->registered.jobs ?
-            mu_jobs_foreground(local->registered.jobs, &local->process, local->files, request, cancel, output) :
-            mu_process_execute(&local->process, local->files, request, cancel, output);
-        mu_changes_command(local->registered.changes, request->id, rc ? NULL : output);
+        mu_changes_untracked(local->scope.changes);
+        rc = mu_jobs_foreground(local->logs, &local->process, local->files, request, cancel, output);
+        mu_changes_command(local->scope.changes, request->id, rc ? NULL : output);
         return rc;
     }
-    if (mu_files_execute(local->files, operation, request, cancel, output, local->registered.changes)) return 1;
     if (operation == MU_LOCAL_READ) {
-        mu_rules_read(local->rules, request, cancel, local->process.output, output);
-        mu_files_finish_read(local->files, output->status);
+        int rc = mu_rules_read(local->rules, local->files, request, cancel, local->process.output, output);
+        mu_files_finish_read(local->files, rc ? MU_ACTION_ERROR : output->status);
+        return rc;
     }
-    return 0;
+    return mu_files_execute(local->files, operation, request, cancel, output, local->scope.changes);
 }
 static int close_collection(void *state)
 {
@@ -304,42 +287,27 @@ static int close_collection(void *state)
         else local->files = NULL;
     }
     if (failed) return 1;
+    if (!local->scope.jobs && mu_jobs_close(local->logs)) return 1;
     mu_rules_close(local->rules);
     free(local);
     return 0;
-}
-mu_tool_adapter_t mu_read_file_tools(const char *workspace)
-{
-    mu_tool_adapter_t adapter = { .configuration = (void *)workspace, .tools = specifications,
-        .tool_count = 1, .max_output_bytes = MU_READ_OUTPUT_CAP,
-        .open = open_read, .validate = validate, .execute = execute, .close = close_collection };
-    return adapter;
-}
-mu_tool_adapter_t mu_local_tools(const mu_local_tools_config_t *configuration)
-{
-    mu_tool_adapter_t adapter = { .configuration = (void *)configuration, .tools = specifications,
-        .tool_count = MU_LOCAL_PROCESS + 1, .max_output_bytes = MU_LOCAL_OUTPUT_CAP,
-        .open = open_all, .validate = validate, .execute = execute, .close = close_collection };
-    return adapter;
 }
 mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scope_t scope)
 {
     mu_tool_adapter_t adapter = { .configuration = selection, .tools = selection->private_specs,
         .max_output_bytes = MU_LOCAL_OUTPUT_CAP, .open = open_selection,
         .validate = validate, .execute = execute, .close = close_collection };
-    mu_local_scope_t registered = scope;
     size_t i;
 
     /* Effects share one validation surface. Disabled effects follow the
      * visible prefix, while discovery outside the grant is never registered. */
-    register_effects(&registered);
-    if (scope.write || selection->directory_rules || registered.mcp || registered.delegate) adapter.guard = guard;
+    if (scope.write || selection->directory_rules || (scope.exec && scope.mcp) || scope.delegate) adapter.guard = guard;
     selection->private_registered = scope;
     for (i = 0; i < MU_LOCAL_COUNT; ++i)
         if (i != MU_LOCAL_EVIDENCE && enabled((mu_local_operation_t)i, scope))
             selection->private_specs[adapter.tool_count++] = specifications[i];
-    if (registered.mcp)
-        adapter.tool_count += mu_mcp_specs(registered.mcp, selection->private_specs + adapter.tool_count);
+    if (scope.exec && scope.mcp)
+        adapter.tool_count += mu_mcp_specs(scope.mcp, selection->private_specs + adapter.tool_count);
     /* A lookup has no public revision or record until a summary exists.
      * Put it just before the permanently hidden entries. */
     if (scope.evidence) {
@@ -347,7 +315,7 @@ mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scop
         adapter.summary_only_count = 1;
     }
     for (i = 0; i < MU_LOCAL_COUNT; ++i)
-        if (enabled((mu_local_operation_t)i, registered) && !enabled((mu_local_operation_t)i, scope)) {
+        if (hidden((mu_local_operation_t)i, scope)) {
             selection->private_specs[adapter.tool_count++] = specifications[i];
             ++adapter.hidden_count;
         }

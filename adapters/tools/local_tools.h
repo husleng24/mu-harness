@@ -8,25 +8,22 @@
  * @brief Linux and macOS file and foreground-process tools using the common Host contract.
  */
 #define MU_LOCAL_OUTPUT_CAP 32768u /**< Maximum encoded observation bytes per action. */
+#define MU_READ_RANGE_CAP 24576u /**< Requested bytes and quoted text budget per read_file page. */
 #define MU_LOCAL_FILE_CAP 262144u /**< Maximum existing/resulting text-file bytes for mutation. */
 #define MU_LOCAL_ARGUMENT_CAP 65536u /**< Maximum JSON argument bytes for write/edit/process. */
 #define MU_PROCESS_CAPTURE_CAP 2048u /**< Captured prefix bytes per output stream; excess is drained. */
-#define MU_PROCESS_FAILURE_TAIL_CAP 256u /**< Extra suffix bytes per overlong stream on a normal failed run_process. */
+#define MU_PROCESS_FAILURE_TAIL_CAP 256u /**< Extra suffix bytes per overlong stream on a normal failed command. */
+#define MU_LOCAL_EDITS_CAP 8u /**< Maximum exact replacements in one apply_edits proposal. */
 #define MU_DIRECTORY_RULE_CAP 64u /**< Maximum distinct AGENTS.md sources tracked per task. */
 #define MU_LOCAL_VERSION_CAP (8u * 1024u * 1024u) /**< Bytes for task-local overwrite evidence, including records. */
-
-/** Caller-owned configuration, borrowed unchanged until successful adapter close. */
-typedef struct {
-    const char *workspace; /**< Existing absolute directory, 1..1023 bytes; no links/dot components or trailing slash. */
-    uint64_t process_timeout_ms; /**< Per-command monotonic deadline, 1..3600000 milliseconds, excluding bounded cleanup. */
-} mu_local_tools_config_t;
 
 /** Classify local requests without parsing arguments or granting permission. */
 typedef enum {
     MU_LOCAL_MCP = -2, /**< One frozen external tool. Always requires authorization. */
     MU_LOCAL_UNAVAILABLE = -1, /**< Unknown or disabled in the supplied scope. */
-    MU_LOCAL_READ, MU_LOCAL_WRITE, MU_LOCAL_EDIT, MU_LOCAL_PROCESS, MU_LOCAL_FIND, MU_LOCAL_SEARCH,
-    MU_LOCAL_EVIDENCE, MU_LOCAL_START, MU_LOCAL_LOG, MU_LOCAL_INPUT, MU_LOCAL_STOP, MU_LOCAL_SKILL, MU_LOCAL_DELEGATE, MU_LOCAL_COUNT
+    MU_LOCAL_READ, MU_LOCAL_WRITE, MU_LOCAL_EDIT, MU_LOCAL_PROCESS, MU_LOCAL_LOG,
+    MU_LOCAL_START, MU_LOCAL_INPUT, MU_LOCAL_STOP, MU_LOCAL_FIND, MU_LOCAL_SEARCH,
+    MU_LOCAL_EVIDENCE, MU_LOCAL_SKILL, MU_LOCAL_DELEGATE, MU_LOCAL_COUNT
 } mu_local_operation_t;
 
 /** Report a known built-in name, or the syntax of a namespaced MCP name,
@@ -97,17 +94,18 @@ int mu_local_is_reader(mu_bytes_t name);
 
 /** Zero-initialize before configuring one task's ordered, borrowed declarations. */
 typedef struct {
-    mu_local_tools_config_t config; /**< Initialize before selection. */
+    const char *workspace; /**< Existing absolute directory, 1..1023 bytes; no links/dot components or trailing slash. */
+    uint64_t process_timeout_ms; /**< With exec, 1..3600000 ms per command, excluding bounded cleanup. */
     const mu_workspace_id_t *expected; /**< Optional identity to require at open, borrowed through close. */
     mu_skills_t *catalog; /**< Required for enabled skill tools. Borrow through successful close. */
     int directory_rules; /**< With read consent, attach new AGENTS.md versions and guard writes and process cwd. */
     const char *root_rules; /**< If enabled, root text already sent or NULL for absent. Borrow through close. */
-    mu_local_scope_t private_registered; /**< Original grants before hidden registration. Written by mu_local_select only. */
+    mu_local_scope_t private_registered; /**< Selected grants and syntax. Written by mu_local_select only. */
     mu_tool_spec_t private_specs[MU_LOCAL_COUNT + MU_MCP_TOOLS]; /**< Written by mu_local_select only. */
 } mu_local_selection_t;
 
 /** Select the task's declarations after obtaining workspace read consent.
- * With no optional permissions this exposes only the original read_file.
+ * With no optional permissions this exposes only read_file.
  * Opening the adapter rejects a mismatched identity for every permission set.
  * Enabling write or exec registers both types of effects, so disabled
  * proposals can be denied. Search tools are registered only with consent.
@@ -117,7 +115,13 @@ typedef struct {
  * positive integers. Success reports a lookup
  * only, not a new execution or the original observation's status.
  * Recheck scope in the authorization callback. A process timeout is needed
- * only when registering the effects.
+ * only when granting exec.
+ *
+ * With exec, retain a truncated foreground log until another
+ * foreground command or close. Each read_job page requires its own
+ * MU_LOCAL_LOG approval. Only an explicit jobs owner enables background
+ * operations and can retain logs beyond close. No grant authorizes an individual
+ * effect. Check actual scope with mu_local_request in the Host callback.
  *
  * With scope.write, a write_file with overwrite=true requires both Host
  * guard calls. The first checks for drift from any prior basis
@@ -131,7 +135,7 @@ typedef struct {
  * to execution. It never counts as a model observation. A direct read
  * records file metadata and the actual bytes returned. Inspected absence
  * requires continued absence. An applied write_file supplies its full
- * image. An edit_file carries forward a direct or known replacement basis
+ * image. An exact edit carries forward a direct or known replacement basis
  * only if its actual preimage matched it. An earlier action in the same
  * model batch cannot supply a fresh basis for overwrite.
  *
@@ -169,23 +173,52 @@ typedef struct {
  * discards matches and returns an error JSON object with cleanup_error set
  * to file_close or directory_close. Other scan errors are plain diagnostics.
  * See docs/tools.md.
- * @param[in,out] selection Keep unchanged at a stable address through close.
- * @param[in] scope Frozen choices for one task.
- * @return Descriptor borrowing selection. No allocation or I/O.
- */
-mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scope_t scope);
-
-/** Construct read_file, write_file, edit_file and run_process without allocation or I/O.
- * Metadata is immutable static storage. open owns one workspace directory; execute
- * alone creates mutation/process effects, after Host authorization. validate only
- * parses arguments. All operations are synchronous and serialized per instance.
- * See read_file.h for the range and read failure contracts.
- * Unlike mu_local_select this descriptor has no prior read grant for
- * reviewing overwrites. Its file checks begin at execution.
  *
+ * @par Direct file reads
+ * Adapter calls are serialized per instance. Opening owns the workspace
+ * directory. Validation parses arguments and never runs the operation.
+ * read_file arguments are exactly path (relative UTF-8 string), offset (0..INT64_MAX),
+ * and length (1..24576 bytes). Numeric arguments must be unsigned JSON integer
+ * literals, not signed, fractional or exponent forms; no floating conversion
+ * can silently round an offset. Workspace and relative paths are at most 1023
+ * bytes. Reject dot components, symlinks, hardlinks, nonregular files, NUL/binary
+ * or invalid UTF-8. The result reports path, offset, bytes, more and content.
+ * Length is a ceiling. The page can be shorter to fit quoted content in a
+ * model message or leave room for directory guidance. A split final code
+ * point is left for the next read.
+ * Only when more is true it also reports next_offset, the first unread byte
+ * (offset + bytes). One lookahead byte may be read to check the boundary
+ * and more. Only the returned text is validated in full. Another read
+ * requires independent authorization.
+ * An executed read failure returns ERROR and a JSON object. Inspect code,
+ * not the diagnostic text in error. Only read_offset includes size_bytes
+ * (observed file size, after opening for read). read_nul identifies a NUL
+ * in the inspected prefix. read_utf8 also covers starting inside a code
+ * point or a nonempty range too short to return even the first code point.
+ * read_directory identifies an inspected directory at the requested leaf.
+ * It never enumerates entries. read_open does not establish absence.
+ * Other codes are read_changed, read_cancelled, read_io,
+ * read_close, read_resource and read_arguments. cleanup_error is none,
+ * file_close or directory_close, independent of the primary error.
+ * No bytes of the range are returned on failure. Host validation and
+ * authorization failures do not execute this tool. Old records may contain
+ * plain text or a close diagnostic without code.
+ * Directory descriptors anchor traversal. Linux uses O_PATH and /proc/self/fd.
+ * macOS inspects without following links, opens only regular files by volume
+ * and file ID via /.vol and rechecks the binding. Unsupported volumes fail
+ * without reopening the mutable name or reading a FIFO/device.
+ * This is not a sandbox against the
+ * same UID, privileged writers, directory relocation or malicious filesystems.
+ * Cancellation is cooperative between syscalls, not preemption of blocked FS I/O.
+ *
+ * @par File changes
  * write_file accepts exactly {path,content,overwrite}; false requires absence,
- * true permits creation or replacement. edit_file accepts {path,old_text,new_text};
- * the nonempty old_text must match exactly once, counting overlapping matches.
+ * true permits creation or replacement. apply_edits takes {path,edits}
+ * with 1..8 {old_text,new_text} pairs. Each nonempty old_text must match
+ * exactly once in the same original, counting overlapping occurrences.
+ * Empty old strings and overlapping edit ranges are rejected. A matching
+ * conflict reports the one-based edit_index and blocks the whole change.
+ * One approval and receipt cover a single replacement of this file.
  * Arguments are strict UTF-8 JSON, without duplicate keys or embedded NUL. Paths
  * are relative, at most 1023 bytes, with no empty/dot components or symlinks.
  * Mutations accept only bounded NUL-free UTF-8 regular single-link files. Existing
@@ -221,17 +254,21 @@ mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scop
  * Failure/cancellation after replacement never claims unchanged or rolls back.
  * A failed temporary-file cleanup is retained for close; further mutations fail.
  *
- * run_process accepts exactly {argv,cwd}; argv has 1..64 strings, the first is
- * nonempty and at most 1023 bytes; other arguments may be empty. cwd is "." or
- * a relative directory under the workspace, at most 1023 bytes. No implicit
- * shell, terminal input or background services. Programs without a slash are
- * searched only in /usr/bin then /bin. The environment is exactly PATH=/usr/bin:/bin,
- * LANG=C and LC_ALL=C. Linux uses close_range(2) before exec (Linux 5.9+ and
+ * @par Foreground commands and logs
+ * bash accepts exactly {command,cwd}. A nonempty script is passed as one
+ * argument to /bin/bash --noprofile --norc -o pipefail -c -- SCRIPT.
+ * cwd is "." or a relative workspace directory of at most 1023 bytes.
+ * The launcher supplies only PATH=/usr/bin:/bin, LANG=C and LC_ALL=C. Linux uses close_range(2) before exec (Linux 5.9+ and
  * syscall permission required). macOS uses posix_spawn with a descriptor
  * allowlist. Unsupported launch mechanisms fail before running the program. This
  * prevents default environment/descriptor inheritance, NOT same-UID access to
  * other files, processes, credentials or the network; execution is NOT sandboxed.
  *
+ * Only when either stream is truncated, log_job identifies the latest
+ * foreground log with a 65536-byte tail per stream.
+ * A read_job request takes {job,stream,offset,limit} and needs separate
+ * approval. Offsets refer to raw bytes. Each page has 1..4096 requested
+ * bytes. Replacement or close expires the handle. Reading never reruns it.
  * Process JSON reports started (a child was created, NOT proof of exec), launch_errno
  * when reported by the launcher, exit_code (direct child, null if unavailable), signal, timed_out,
  * cancelled, output_incomplete, stdout_truncated, stderr_truncated, stdout, stderr,
@@ -266,8 +303,9 @@ mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scop
  * borrows follow mu_tool_output_t. Failed close retains the configuration and
  * instance for explicit cleanup, never further execution. File access requires
  * procfs on Linux or volume-relative file ID lookup via /.vol on macOS.
- * @param[in] configuration Borrowed configuration, including workspace; NULL is rejected by open.
- * @return Descriptor with required callbacks; invalid configuration fails in open.
+ * @param[in,out] selection Non-NULL. Keep unchanged at a stable address through close.
+ * @param[in] scope Frozen choices for one task.
+ * @return Descriptor borrowing selection. No allocation or I/O.
  */
-mu_tool_adapter_t mu_local_tools(const mu_local_tools_config_t *configuration);
+mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scope_t scope);
 #endif

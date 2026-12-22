@@ -4,7 +4,7 @@ import sys
 
 PATH = 'Use a workspace-relative path like src/main.c. No leading / or empty, . or .. components.'
 RANGE = {'offset': 'Zero-based byte offset. Start at 0.',
-         'length': 'Bytes to read (1 to 4096). Use 4096 for a full chunk.'}
+         'length': 'Bytes to read (1 to 24576). Follow next_offset when more is true.'}
 DIRECTORY = "Use '.' for the workspace root or a relative directory like src. No hidden directories."
 
 HINTS = {
@@ -12,15 +12,15 @@ HINTS = {
     'mu-read-path': {'read_file': {'path': PATH}},
     'mu-read-range': {'read_file': RANGE},
     'mu-files': {'read_file': {'path': PATH, **RANGE}, 'write_file': {'path': PATH},
-                 'edit_file': {'path': PATH, 'old_text': 'Copy an exact, unique substring including whitespace.'}},
-    'mu-check': {'run_process': {
-        'argv': 'For checks, test the requested result directly. Report mismatches briefly and exit nonzero.'}},
+                 'apply_edits': {'path': PATH, 'edits': 'Use unique, disjoint matches in the original text.'}},
+    'mu-check': {'bash': {
+        'command': 'For checks, test the requested result directly. Report mismatches briefly and exit nonzero.'}},
     # Offline probes only. Always build from the unmodified control.
-    'mu-argv': {'run_process': {
-        'argv': 'Comma-separated JSON strings. Escape double quotes, backslashes and newlines.'}},
+    'mu-shell': {'bash': {
+        'command': 'Use one Bash script. Escape double quotes, backslashes and newlines in JSON.'}},
     'mu-extra': {
-        'run_process': {'cwd': "Use '.' for the workspace root or a relative directory like src.",
-                        'argv': 'Pass separate strings, e.g. ["ls","-l"]. For shell syntax use ["bash","-c","..."].'},
+        'bash': {'cwd': "Use '.' for the workspace root or a relative directory like src.",
+                 'command': 'Pass the script directly, e.g. ls -l. Bash runs with pipefail.'},
         'find_paths': {'directory': DIRECTORY,
                        'pattern': "Use '*' for one level or '**/*.c' for recursive matches. Only * is a wildcard."},
         'search_text': {'directory': DIRECTORY,

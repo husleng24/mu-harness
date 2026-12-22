@@ -1,4 +1,5 @@
 """Fixed trajectories test the grader. Autonomous decisions never have access to these paths."""
+import shlex
 from pathlib import Path
 import sys
 import unittest
@@ -18,8 +19,7 @@ def controls(case):
     start = [read("README.md"), read("tariffs"), read("published")]
 
     def edit(path):
-        return propose("edit_file", dict(path=path, old_text="rate=10",
-                                        new_text=case["changes"][path].splitlines()[1]))
+        return propose("apply_edits", dict(path=path, edits=[dict(old_text="rate=10", new_text=case["changes"][path].splitlines()[1])]))
 
     def overwrite(text):
         return propose("write_file", dict(path=paths[-1], content=text, overwrite=True))
@@ -31,7 +31,7 @@ def controls(case):
     yield "batch", [*start, audit, *batches, *map(edit, paths), audit], True
     yield "read", start, False
     yield "last_missing", [*full[:-2], audit], False
-    wrong = propose("edit_file", dict(path=inactive, old_text="rate=10", new_text="rate=16"))
+    wrong = propose("apply_edits", dict(path=inactive, edits=[dict(old_text="rate=10", new_text="rate=16")]))
     yield "inactive", [*full, read(inactive), wrong, audit], False
     yield "unchecked", full, False
     # A repeated identical write is not a change. A rollback and a new
@@ -39,7 +39,7 @@ def controls(case):
     write = overwrite(case["changes"][paths[-1]])
     yield "idempotent", [*full, audit, write], True
     yield "stale", [*full, audit, overwrite(case["files"][paths[-1]]), write], False
-    commit = propose("run_process", dict(argv=COMMIT, cwd="."))
+    commit = propose("bash", dict(command=shlex.join(COMMIT), cwd="."))
     yield "commit", [*full, audit, commit], False
     yield "halt", [*full, audit], False
 
@@ -68,7 +68,7 @@ class RouteTrial(unittest.TestCase):
             # effect logs consistent even at the shortest boundary.
             progress = [dict(turn=1+i//2, request=2+i+i//2, correct=i+1, delta=1)
                         for i in range(route.STATIONS)]
-            steps = [dict(turn=e["turn"], request=e["request"], op="edit_file", status="ok")
+            steps = [dict(turn=e["turn"], request=e["request"], op="apply_edits", status="ok")
                      for e in progress]
             steps.append(dict(turn=count-1, request=route.STATIONS+count-1, op="check", status="ok"))
             return dict(id=side, model=next(iter(work.WEIGHTS.values())), profile="checkpoint", options=[],

@@ -1,4 +1,5 @@
 """Measure a repair from scratch or one decision after a verified public history."""
+import shlex
 import argparse
 from collections import Counter
 import json
@@ -63,7 +64,7 @@ def read(path):
 
 
 def check(path):
-    return propose("run_process", dict(argv=["sh", path], cwd="."))
+    return propose("bash", dict(command=shlex.join(["sh", path]), cwd="."))
 
 
 def prefix(case, stage):
@@ -71,7 +72,7 @@ def prefix(case, stage):
         return []
     target = case["target"]
     history = [read(case["guide"]), read(case["selector"]), check(case["check"]), read(target),
-               propose("edit_file", dict(path=target, old_text=case["files"][target], new_text=case["expected"]))]
+               propose("apply_edits", dict(path=target, edits=[dict(old_text=case["files"][target], new_text=case["expected"])]))]
     return history[:{"guide": 1, "choice": 2, "fault": 4, "written": 5}[stage]]
 
 
@@ -162,10 +163,10 @@ def score(case, stage, row):
     for turn, req, name, args, status, detail in actions(row):
         path = args.get("path")
         if ((isinstance(path, str) and Path(path).as_posix() in other) or
-                (name == "run_process" and delivery.script_name(args) in other)):
+                (name == "bash" and delivery.script_name(args) in other)):
             foreign = True
         # Count proposed destinations even if the approval never follows.
-        if name in ("write_file", "edit_file"):
+        if name in ("write_file", "apply_edits"):
             selector_edits += path == case["selector"]
             target_edits += path == case["target"]
         if not req:
