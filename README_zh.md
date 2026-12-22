@@ -1,7 +1,5 @@
 # mu-harness（μ）
 
-写入权限下，`apply_edits` 一次核对同一文件的 1 至 8 处替换，匹配冲突会阻止整组修改。执行权限下，模型可以提出启用 `pipefail` 的 `bash` 脚本。逐次批准时请核对脚本是否会访问工作区外。若输出截断，可在下一条脚本执行前单独批准 `read_job` 取回所需页。详见[工具契约](docs/tools.md)和[离线对照](docs/coding-tools.md)。
-
 **用 C99 编写的极简 Agent 框架。**
 
 [English](README.md) · 简体中文 · [为什么用 μ？](#为什么用-μ) · [架构](#架构) · [快速上手](#快速上手) · [文档](#文档)
@@ -22,6 +20,8 @@
 - **资源预算明确。** 应用可以限制步数、动作数和参数大小。宿主在执行工具前先为结果预留空间。
 - **应用掌握执行权。** [宿主](include/mu_host.h)逐次校验工具调用并检查授权。代码审阅时可只开放检索和读取。
 - **共用执行流程。** 离线测试与真实模型共用宿主和[适配器接口](include/mu_adapter.h)，可以离线验证工具反馈如何影响下一次决策。
+
+写入权限下，`apply_edits` 一次核对同一文件的 1 至 8 处替换，匹配冲突会阻止整组修改。执行权限下，模型可以提出启用 `pipefail` 的 `bash` 脚本。逐次批准时请核对脚本是否会访问工作区外。若输出截断，可在下一条脚本执行前单独批准 `read_job` 取回所需页。详见[工具契约](docs/tools.md)和[离线对照](docs/coding-tools.md)。
 
 ## 架构
 
@@ -121,6 +121,7 @@ cmake --build build-codex -j4
 - [构建、嵌入与测试](docs/build.md) · [架构设计](docs/design.md) · [公共 C 接口](include/)
 - [终端工作台](docs/workbench.md) · [命令行与模型配置](docs/cli.md) · [工具与权限](docs/tools.md)
 - [记忆与任务交接](docs/memory-usage.md) · [基准评测](benchmarks/README.md) · [实施记录](docs/implementation-plan.md)
+- [研究进度](docs/research-progress.md) · [配对记录与复现](benchmarks/decision/evidence/128/README.md)
 
 ## 许可证
 

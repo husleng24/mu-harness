@@ -1,0 +1,6 @@
+{"version":"126","case":"file","offers_background":false,"offers_log":false,"pages":3,"file_bytes":9598,"requests":4,"approvals":0}
+{"version":"126","case":"pipeline","offers_background":false,"offers_log":false,"argument_bytes":95,"proposal_bytes":153,"child_exit":1,"requests":2,"approvals":1}
+{"version":"126","case":"log","offers_background":false,"offers_log":false,"argument_bytes":33,"proposal_bytes":91,"recovered":false,"requests":2,"approvals":1}
+{"version":"126","case":"log_jobs","offers_background":true,"offers_log":true,"argument_bytes":33,"proposal_bytes":91,"recovered":true,"requests":3,"approvals":2}
+{"version":"126","case":"unchecked","offers_background":false,"offers_log":false,"argument_bytes":51,"proposal_bytes":109,"child_exit":0,"requests":2,"approvals":1}
+{"version":"126","case":"minimal","offers_background":false,"offers_log":false,"argument_bytes":67,"proposal_bytes":125,"child_exit":1,"requests":2,"approvals":1}

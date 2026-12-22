@@ -1,0 +1,62 @@
+--- a/coding_trials.py
++++ b/coding_trials.py
+@@ -1,7 +1,8 @@
+-"""Offline paired workspaces. A deterministic client consumes real Chat observations."""
++"""Frozen section 126 comparison only. Use the baseline CLI and baseline Python helpers."""
+ import argparse
+ import json
+ from pathlib import Path
+ import re
++import shlex
+ import tempfile
+
+@@ -19,6 +20,6 @@
+ CHECK = "sh check.sh | grep -E '^validated$'"
+ COMMIT = "git commit -qm 'Refresh active summary' -- reports"
+-MUTATIONS = ("write_file", "apply_edits")
+-ARMS = ("small", "batch", "span", "rewrite", "grouped")
++MUTATIONS = ("write_file", "edit_file")
++ARMS = ("batch", "span", "rewrite")
+ INVOICE = r"""set -eu
+ for source in ledger/*.tsv; do
+@@ -79,5 +80,6 @@
+
+ def command(script):
+-    return "bash", dict(cwd=".", command=script)
++    shell = ["/bin/bash", "--noprofile", "--norc", "-o", "pipefail", "-c", "--"]
++    return "run_process", dict(cwd=".", argv=shell+[script] if script == CHECK else shlex.split(script))
+
+
+@@ -97,6 +99,4 @@
+ def edits(path, original, pairs, arm):
+     changes = [dict(old_text=old, new_text=new) for old, new in pairs]
+-    if arm in ("grouped", "small"):
+-        return [("apply_edits", dict(path=path, edits=changes))]
+     if arm in ("span", "rewrite"):
+         if arm == "span":
+@@ -108,13 +108,11 @@
+             original = original.replace(old, new)
+         if arm == "span":
+-            return [("apply_edits", dict(path=path, edits=[dict(old_text=before, new_text=original)]))]
++            return [("edit_file", dict(path=path, old_text=before, new_text=original))]
+         return [("write_file", dict(path=path, content=original, overwrite=True))]
+-    return [("apply_edits", dict(path=path, edits=[change])) for change in changes]
++    return [("edit_file", dict(path=path, **change)) for change in changes]
+
+
+ def solve(task, arm, page):
+     """One stateful reader. No fixture object, filesystem, approval state or grader input."""
+-    if arm == "small":
+-        page = 4096
+     active = (yield from read("active", page)).strip()
+     if "theme" in task:
+@@ -320,8 +318,6 @@
+                 result = trial(args.peer.resolve(), project, side, arm, revise=change)
+                 print(compact(result), flush=True)
+-                if not change or (arm == "grouped" and change == "note"):
++                if not change:
+                     failed |= not result["success"]
+-                elif arm == "grouped":
+-                    failed |= not result["intact"] or result["success"]
+     if failed:
+         raise SystemExit("Unsuccessful workspace. Keep all attempted positions.")
