@@ -1,0 +1,75 @@
+--- a/adapters/tools/process.c
++++ b/adapters/tools/process.c
+@@ -629,7 +629,7 @@
+     /* The last reserved field proves both streams and all diagnostics exist.
+      * A shell transcript or an internal capture keeps its original byte scope. */
+     if (root != NULL && yyjson_mut_obj_get(root, "error")) {
+-        size_t limit = foreground_tool && !SEGMENTED ? 2048u : MU_PROCESS_CAPTURE_CAP;
++        size_t limit = foreground_tool && mu_job_may_expand(process->job) && !SEGMENTED ? 2048u : MU_PROCESS_CAPTURE_CAP;
+         size_t out_spare, err_spare, out_size, err_size;
+         int out_cut, err_cut, unicode = 0;
+         size_t room = 2u * HALF_COST;
+@@ -671,6 +671,8 @@
+         /* Short commands already returned every captured byte. A random
+          * handle would change the next model request without adding evidence. */
+         if (foreground_tool && process->job) {
++            if (out_size > MU_PROCESS_CAPTURE_CAP || err_size > MU_PROCESS_CAPTURE_CAP)
++                mu_job_expanded(process->job);
+             if (out_cut || err_cut) mu_job_retain_log(process->job);
+             else (void)yyjson_mut_obj_remove_key(root, "log_job");
+         }
+--- a/adapters/tools/jobs.c
++++ b/adapters/tools/jobs.c
+@@ -24,6 +24,7 @@
+     uint64_t deadline;
+     unsigned char logs[2][MU_JOB_LOG];
+     int retain_log;
++    int may_expand, expanded;
+     unsigned char input[MU_JOB_INPUT];
+     size_t offset;
+     /* Only the collector accesses these fields until join. It never
+@@ -34,6 +35,7 @@
+ };
+
+ struct mu_jobs {
++    size_t last_expansion;
+     char workspace[MU_WORKSPACE_PATH_CAP];
+     mu_workspace_id_t identity;
+     uint64_t timeout_ms;
+@@ -97,6 +99,14 @@
+ void mu_job_retain_log(mu_job_t *job)
+ {
+     job->retain_log = 1;
++}
++int mu_job_may_expand(const mu_job_t *job)
++{
++    return job && job->may_expand;
++}
++void mu_job_expanded(mu_job_t *job)
++{
++    job->expanded = 1;
+ }
+
+ void mu_job_launched(mu_job_t *job, uint64_t deadline)
+@@ -366,7 +376,9 @@
+     if (dispose(slot) || !(job = create(jobs, (mu_bytes_t){0}))) return 1;
+     *slot = job;
+     p->job = job; job->status.closed = 1;
++    job->may_expand = jobs->last_expansion != request->data.action.model_request_id;
+     rc = mu_process_execute(p, files, request, cancel, out);
++    if (job->expanded) jobs->last_expansion = request->data.action.model_request_id;
+     p->job = NULL;
+     job->status.done = 1;
+     if (!job->retain_log && dispose(slot)) return 1;
+--- a/adapters/tools/jobs_internal.h
++++ b/adapters/tools/jobs_internal.h
+@@ -20,6 +20,9 @@
+ const char *mu_job_handle(const mu_job_t *job);
+ /* Only the foreground collector can publish an incomplete output page. */
+ void mu_job_retain_log(mu_job_t *job);
++/* The study owns one foreground job collection per run. */
++int mu_job_may_expand(const mu_job_t *job);
++void mu_job_expanded(mu_job_t *job);
+ void mu_job_launched(mu_job_t *job, uint64_t deadline);
+ void mu_job_append(mu_job_t *job, int stream, const unsigned char *bytes, size_t size);
+ int mu_job_flush(mu_job_t *job, int *fd);

@@ -1,0 +1,68 @@
+--- a/adapters/tools/process.c
++++ b/adapters/tools/process.c
+@@ -394,6 +394,23 @@
+     }
+     if (spare) *spare = i == ceiling || i == capture->size ? budget : 0;
+     return i;
++}
++/* This trial only switches representation for fully captured multilingual
++ * text. All partial or invalid streams retain the byte-oriented receipt. */
++static int fits_text(const capture_t *s, size_t limit, size_t *space, int *unicode)
++{
++    size_t i;
++    if (s->omitted || s->size > limit || !mu_local_text(s->bytes, s->size)) return 0;
++    for (i = 0; i < s->size; i++) {
++        unsigned char ch = s->bytes[i];
++        size_t charge;
++        if (ch < 32 && ch != '\n' && ch != '\t' && ch != '\r') return 0;
++        charge = ch == '"' || ch == '\\' || ch < 32 ? 2u : 1u;
++        if (charge > *space) return 0;
++        *space -= charge;
++        if (ch >= 128) *unicode = 1;
++    }
++    return 1;
+ }
+ static void publish_stream(yyjson_mut_val *root, const char *key, const char *suffix,
+                            const capture_t *capture, char *text, int failure, size_t prefix)
+@@ -614,13 +631,21 @@
+     if (root != NULL && yyjson_mut_obj_get(root, "error")) {
+         size_t limit = foreground_tool && !SEGMENTED ? 2048u : MU_PROCESS_CAPTURE_CAP;
+         size_t out_spare, err_spare, out_size, err_size;
+-        int out_cut, err_cut;
++        int out_cut, err_cut, unicode = 0;
++        size_t room = 2u * HALF_COST;
++        int text = foreground_tool && !SEGMENTED && !incomplete &&
++            fits_text(&stdout_capture, limit, &room, &unicode) &&
++            fits_text(&stderr_capture, limit, &room, &unicode) && unicode;
+         int failure = foreground_tool && started && !timed_out && !cancelled && !incomplete && !launch_errno &&
+             status >= 0 && WIFEXITED(status) && WEXITSTATUS(status) && error && !strcmp(error, "process_exit");
+         out_size = fit_prefix(&stdout_capture, limit, HALF_COST, &out_spare);
+         err_size = fit_prefix(&stderr_capture, limit, HALF_COST, &err_spare);
+         if (err_spare && !out_spare) out_size = fit_prefix(&stdout_capture, limit, HALF_COST + err_spare, NULL);
+         if (out_spare && !err_spare) err_size = fit_prefix(&stderr_capture, limit, HALF_COST + out_spare, NULL);
++        if (text) {
++            out_size = stdout_capture.size;
++            err_size = stderr_capture.size;
++        }
+         out_cut = stdout_capture.omitted || stdout_capture.size > out_size;
+         err_cut = stderr_capture.omitted || stderr_capture.size > err_size;
+         (void)yyjson_mut_set_bool(yyjson_mut_obj_get(root, "started"), started != 0);
+@@ -633,8 +658,16 @@
+         (void)yyjson_mut_set_bool(yyjson_mut_obj_get(root, "output_incomplete"), incomplete != 0);
+         (void)yyjson_mut_set_bool(yyjson_mut_obj_get(root, "stdout_truncated"), out_cut);
+         (void)yyjson_mut_set_bool(yyjson_mut_obj_get(root, "stderr_truncated"), err_cut);
+-        publish_stream(root, "stdout", "stdout_tail", &stdout_capture, stdout_text, failure, out_size);
+-        publish_stream(root, "stderr", "stderr_tail", &stderr_capture, stderr_text, failure, err_size);
++        if (text) {
++            (void)yyjson_mut_set_str(yyjson_mut_obj_get(root, "encoding"), "utf-8");
++            (void)yyjson_mut_set_strn(yyjson_mut_obj_get(root, "stdout"), (const char *)stdout_capture.bytes, stdout_capture.size);
++            (void)yyjson_mut_set_strn(yyjson_mut_obj_get(root, "stderr"), (const char *)stderr_capture.bytes, stderr_capture.size);
++            (void)yyjson_mut_obj_remove_key(root, "stdout_tail");
++            (void)yyjson_mut_obj_remove_key(root, "stderr_tail");
++        } else {
++            publish_stream(root, "stdout", "stdout_tail", &stdout_capture, stdout_text, failure, out_size);
++            publish_stream(root, "stderr", "stderr_tail", &stderr_capture, stderr_text, failure, err_size);
++        }
+         /* Short commands already returned every captured byte. A random
+          * handle would change the next model request without adding evidence. */
+         if (foreground_tool && process->job) {

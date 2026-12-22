@@ -1,0 +1,196 @@
+--- a/adapters/tools/process.c
++++ b/adapters/tools/process.c
+@@ -39,13 +39,14 @@
+ enum { HEAD_BYTES = MU_PROCESS_CAPTURE_CAP, CAPTURE_BYTES = HEAD_BYTES + MU_PROCESS_FAILURE_TAIL_CAP, SEGMENTED = 0 };
+ #endif
+
++enum { PAGE_LIMIT = 16384, HALF_COST = MU_PROCESS_CAPTURE_CAP * 5 };
+ typedef struct {
+     mu_json_t json;
+     char *argv[65];
+     const char *cwd;
+ } command_t;
+ typedef struct {
+-    unsigned char bytes[CAPTURE_BYTES];
++    unsigned char bytes[SEGMENTED ? CAPTURE_BYTES : PAGE_LIMIT + MU_PROCESS_FAILURE_TAIL_CAP];
+     size_t size;
+     uint64_t omitted;
+ } capture_t;
+@@ -313,7 +314,7 @@
+ static int drain(int *fd, capture_t *capture, mu_process_t *process, int stream)
+ {
+     unsigned char buffer[4096];
+-    size_t keep, extra, tail = sizeof(capture->bytes) - HEAD_BYTES;
++    size_t keep, extra, tail = SEGMENTED ? CAPTURE_BYTES - HEAD_BYTES : MU_PROCESS_FAILURE_TAIL_CAP;
+     ssize_t count = read(*fd, buffer, sizeof(buffer));
+     if (count < 0 && errno == EIO && process->pty) count = 0;
+     if (count < 0) return errno == EINTR || errno == EAGAIN ? 0 : 1;
+@@ -333,12 +334,13 @@
+     capture->size += keep;
+     extra = (size_t)count - keep;
+     if (!extra) return 0;
+-    if (UINT64_MAX - capture->omitted < extra) return 1;
++    if (UINT64_MAX - capture->omitted < capture->size ||
++        UINT64_MAX - capture->omitted - capture->size < extra) return 1;
+     capture->omitted += extra;
+     /* Until the first overflow the entire stream fits. Afterwards only the
+      * suffix moves, and each extra byte displaces exactly one previous byte. */
+     if (tail) {
+-        unsigned char *suffix = capture->bytes + HEAD_BYTES;
++        unsigned char *suffix = capture->bytes + sizeof(capture->bytes) - tail;
+         if (extra >= tail) memcpy(suffix, buffer + (size_t)count - tail, tail);
+         else {
+             memmove(suffix, suffix + extra, tail - extra);
+@@ -377,30 +379,49 @@
+         yyjson_mut_obj_add_uint(doc, stream, "omitted_bytes", UINT64_MAX) &&
+         yyjson_mut_obj_add_str(doc, stream, SEGMENTED ? "tail" : "text", text + 4u * HEAD_BYTES);
+ }
++/* Count bytes after escaping raw bytes and then encoding the observation as
++ * JSON. One stream may spend the unused part of the other's old reservation. */
++static size_t fit_prefix(const capture_t *capture, size_t ceiling, size_t budget, size_t *spare)
++{
++    size_t i = 0;
++    while (i < capture->size && i < ceiling) {
++        unsigned char c = capture->bytes[i];
++        size_t cost = c == '\\' ? 4u : c == '"' || c == '\r' || c == '\n' || c == '\t' ? 2u :
++                      c >= 32 && c < 127 ? 1u : 5u;
++        if (cost > budget) break;
++        budget -= cost;
++        ++i;
++    }
++    if (spare) *spare = i == ceiling || i == capture->size ? budget : 0;
++    return i;
++}
+ static void publish_stream(yyjson_mut_val *root, const char *key, const char *suffix,
+-                           const capture_t *capture, char *text, int failure)
++                           const capture_t *capture, char *text, int failure, size_t prefix)
+ {
+     yyjson_mut_val *stream = yyjson_mut_obj_get(root, key);
+-    size_t head, tail, prefix = HEAD_BYTES;
++    size_t head, tail, start;
+     if (SEGMENTED && !capture->omitted) {
+         (void)yyjson_mut_set_strn(stream, text, escaped(capture->bytes, capture->size, text));
+         return;
+     }
+     /* Escape separately, so a gap cannot splice two unrelated lines or
+      * bisect a byte escape. Both strings share the preflighted scratch area. */
++    if (SEGMENTED) prefix = HEAD_BYTES;
+     if (prefix > capture->size) prefix = capture->size;
+     head = escaped(capture->bytes, prefix, text);
+     if (SEGMENTED) (void)yyjson_mut_set_strn(yyjson_mut_obj_get(stream, "head"), text, head);
+     else {
+         (void)yyjson_mut_set_strn(stream, text, head);
+-        if (!failure || capture->size <= HEAD_BYTES) {
++        if (!failure || capture->size <= prefix) {
+             (void)yyjson_mut_obj_remove_key(root, suffix);
+             return;
+         }
+         stream = yyjson_mut_obj_get(root, suffix);
+     }
+-    tail = escaped(capture->bytes + HEAD_BYTES, capture->size - HEAD_BYTES, text + head);
+-    (void)yyjson_mut_set_uint(yyjson_mut_obj_get(stream, "omitted_bytes"), capture->omitted);
++    start = !SEGMENTED && capture->size - prefix > MU_PROCESS_FAILURE_TAIL_CAP ?
++            capture->size - MU_PROCESS_FAILURE_TAIL_CAP : prefix;
++    tail = escaped(capture->bytes + start, capture->size - start, text + head);
++    (void)yyjson_mut_set_uint(yyjson_mut_obj_get(stream, "omitted_bytes"), capture->omitted + (start - prefix));
+     (void)yyjson_mut_set_strn(yyjson_mut_obj_get(stream, SEGMENTED ? "tail" : "text"), text + head, tail);
+ }
+
+@@ -421,7 +442,8 @@
+     int eof_wait_ms = 1;
+     unsigned char launch_bytes[sizeof(int)];
+     size_t launch_size = 0, n = 0;
+-    char first[1040], second[1040], stdout_text[CAPTURE_BYTES * 4u + 1u], stderr_text[CAPTURE_BYTES * 4u + 1u];
++    enum { TEXT_CAP = 2 * HALF_COST + 4 * MU_PROCESS_FAILURE_TAIL_CAP + 1 };
++    char first[1040], second[1040], stdout_text[TEXT_CAP], stderr_text[TEXT_CAP];
+     const char *program, *fallback = NULL, *error = "cancelled";
+     uint64_t now, deadline = 0, stop_at = 0, cleanup_deadline = 0;
+     void *memory = NULL;
+@@ -590,8 +612,17 @@
+     /* The last reserved field proves both streams and all diagnostics exist.
+      * A shell transcript or an internal capture keeps its original byte scope. */
+     if (root != NULL && yyjson_mut_obj_get(root, "error")) {
++        size_t limit = foreground_tool && !SEGMENTED ? 2048u : MU_PROCESS_CAPTURE_CAP;
++        size_t out_spare, err_spare, out_size, err_size;
++        int out_cut, err_cut;
+         int failure = foreground_tool && started && !timed_out && !cancelled && !incomplete && !launch_errno &&
+             status >= 0 && WIFEXITED(status) && WEXITSTATUS(status) && error && !strcmp(error, "process_exit");
++        out_size = fit_prefix(&stdout_capture, limit, HALF_COST, &out_spare);
++        err_size = fit_prefix(&stderr_capture, limit, HALF_COST, &err_spare);
++        if (err_spare && !out_spare) out_size = fit_prefix(&stdout_capture, limit, HALF_COST + err_spare, NULL);
++        if (out_spare && !err_spare) err_size = fit_prefix(&stderr_capture, limit, HALF_COST + out_spare, NULL);
++        out_cut = stdout_capture.omitted || stdout_capture.size > out_size;
++        err_cut = stderr_capture.omitted || stderr_capture.size > err_size;
+         (void)yyjson_mut_set_bool(yyjson_mut_obj_get(root, "started"), started != 0);
+         if (status >= 0 && WIFEXITED(status)) (void)yyjson_mut_set_int(yyjson_mut_obj_get(root, "exit_code"), WEXITSTATUS(status));
+         else (void)yyjson_mut_set_null(yyjson_mut_obj_get(root, "exit_code"));
+@@ -600,16 +631,16 @@
+         (void)yyjson_mut_set_bool(yyjson_mut_obj_get(root, "timed_out"), timed_out != 0);
+         (void)yyjson_mut_set_bool(yyjson_mut_obj_get(root, "cancelled"), cancelled != 0);
+         (void)yyjson_mut_set_bool(yyjson_mut_obj_get(root, "output_incomplete"), incomplete != 0);
+-        (void)yyjson_mut_set_bool(yyjson_mut_obj_get(root, "stdout_truncated"),
+-                                  stdout_capture.omitted || stdout_capture.size > MU_PROCESS_CAPTURE_CAP);
+-        (void)yyjson_mut_set_bool(yyjson_mut_obj_get(root, "stderr_truncated"),
+-                                  stderr_capture.omitted || stderr_capture.size > MU_PROCESS_CAPTURE_CAP);
+-        publish_stream(root, "stdout", "stdout_tail", &stdout_capture, stdout_text, failure);
+-        publish_stream(root, "stderr", "stderr_tail", &stderr_capture, stderr_text, failure);
++        (void)yyjson_mut_set_bool(yyjson_mut_obj_get(root, "stdout_truncated"), out_cut);
++        (void)yyjson_mut_set_bool(yyjson_mut_obj_get(root, "stderr_truncated"), err_cut);
++        publish_stream(root, "stdout", "stdout_tail", &stdout_capture, stdout_text, failure, out_size);
++        publish_stream(root, "stderr", "stderr_tail", &stderr_capture, stderr_text, failure, err_size);
+         /* Short commands already returned every captured byte. A random
+          * handle would change the next model request without adding evidence. */
+-        if (foreground_tool && process->job && !mu_job_exceeds_prefix(process->job))
+-            (void)yyjson_mut_obj_remove_key(root, "log_job");
++        if (foreground_tool && process->job) {
++            if (out_cut || err_cut) mu_job_retain_log(process->job);
++            else (void)yyjson_mut_obj_remove_key(root, "log_job");
++        }
+         (void)yyjson_mut_set_str(yyjson_mut_obj_get(root, "error"), error == NULL ? "none" : error);
+         encoded = yyjson_mut_write_opts(doc, 0, &allocator, &n, NULL);
+         if (encoded == NULL || n > sizeof(process->output)) cleanup_failed = 1;
+--- a/adapters/tools/jobs.c
++++ b/adapters/tools/jobs.c
+@@ -23,6 +23,7 @@
+     mu_job_status_t status;
+     uint64_t deadline;
+     unsigned char logs[2][MU_JOB_LOG];
++    int retain_log;
+     unsigned char input[MU_JOB_INPUT];
+     size_t offset;
+     /* Only the collector accesses these fields until join. It never
+@@ -93,9 +94,9 @@
+
+ const char *mu_job_handle(const mu_job_t *job) { return job->id; }
+
+-int mu_job_exceeds_prefix(const mu_job_t *job)
+-{
+-    return job->status.next[0] > MU_PROCESS_CAPTURE_CAP || job->status.next[1] > MU_PROCESS_CAPTURE_CAP;
++void mu_job_retain_log(mu_job_t *job)
++{
++    job->retain_log = 1;
+ }
+
+ void mu_job_launched(mu_job_t *job, uint64_t deadline)
+@@ -368,7 +369,7 @@
+     rc = mu_process_execute(p, files, request, cancel, out);
+     p->job = NULL;
+     job->status.done = 1;
+-    if (!mu_job_exceeds_prefix(job) && dispose(slot)) return 1;
++    if (!job->retain_log && dispose(slot)) return 1;
+     return rc;
+ }
+
+--- a/adapters/tools/jobs_internal.h
++++ b/adapters/tools/jobs_internal.h
+@@ -18,8 +18,8 @@
+  * The local collection owns it through mu_jobs_close. */
+ mu_jobs_t *mu_jobs_log_open(void);
+ const char *mu_job_handle(const mu_job_t *job);
+-/* Only the foreground collector calls this after draining its pipes. */
+-int mu_job_exceeds_prefix(const mu_job_t *job);
++/* Only the foreground collector can publish an incomplete output page. */
++void mu_job_retain_log(mu_job_t *job);
+ void mu_job_launched(mu_job_t *job, uint64_t deadline);
+ void mu_job_append(mu_job_t *job, int stream, const unsigned char *bytes, size_t size);
+ int mu_job_flush(mu_job_t *job, int *fd);

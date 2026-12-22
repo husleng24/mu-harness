@@ -1,0 +1,18 @@
+{"probe":"read_only","tools":["read_file","find_paths","search_text"],"received_nested_rules":true,"approvals":0}
+{"probe":"shell_discovery","available":["git","find","grep","sed","awk","cat","head","tail","jq","python3","patch"],"tracked_count":3,"tree_count":4,"literal_hits":1,"regex_hits":2,"miss_and_error":[1,2],"received_nested_rules":false,"explicit_rules_read":true}
+{"probe":"exclusive_create","outcomes":["ok","error","ok"],"unchanged":true,"approvals":3}
+{"probe":"vanished_source","profile":"script","captured":2048,"handle_returned":true,"can_page":true,"retrieved_tail":true}
+{"probe":"vanished_source","profile":"only","captured":2048,"handle_returned":true,"can_page":false,"retrieved_tail":false}
+{"probe":"text_history","matched":5,"kinds":["run","user","observation","observation","proposal"],"verified_records":[[1,3,"Accent amber\n"],[1,6,"Accent blue\n"]],"obtained_exact_artifacts":true,"unexecuted_proposal_excluded":true}
+{"probe":"knowledge","key":"accent","accepted":"v2","version_filtered":true,"content_verified":false,"stale_write_rejected":true,"other_key_intact":true,"explicit_cli_found_via_shell":true,"recall_read_only":true,"recall_and_exec_rejected":true}
+{"probe":"live_history","arm":"live_lookup","missing_raw_before_query":true,"exact_original":true,"final_status":"ok","approvals":4}
+{"probe":"live_history","arm":"shell_only","missing_raw_before_query":true,"exact_original":false,"final_status":"error","approvals":5}
+{"probe":"live_history","arm":"shell_view","missing_raw_before_query":true,"exact_original":true,"final_status":"ok","approvals":5}
+{"probe":"live_history","arm":"modified_view","missing_raw_before_query":true,"exact_original":false,"final_status":"ok","approvals":5}
+{"probe":"stale_overwrite","arm":"native","user_edit_kept":true,"status":"denied","approvals":0}
+{"probe":"stale_overwrite","arm":"redirect","user_edit_kept":false,"status":"ok","approvals":2}
+{"probe":"stale_overwrite","arm":"checked","user_edit_kept":true,"status":"error","approvals":2}
+{"probe":"whole_file","arm":"read_file","bytes":9018,"actions":1,"approvals":0,"request_bytes":24180,"requests":2}
+{"probe":"whole_file","arm":"dd","bytes":9018,"actions":5,"approvals":5,"request_bytes":79848,"requests":6}
+{"probe":"one_line","arm":"search_text","returned":"1802:FLAG=violet","actions":1,"approvals":0,"request_bytes":8291,"requests":2}
+{"probe":"one_line","arm":"grep","returned":"1802:FLAG=violet","actions":1,"approvals":1,"request_bytes":6415,"requests":2}

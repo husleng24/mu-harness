@@ -20,6 +20,14 @@ wc -l "$build/pairs.jsonl" "$build/drift.jsonl"
 
 这两个入口只测当前实现。第 126 节冻结版的对照、分母和限制见[编码工具分工与实测](../../docs/coding-tools.md)。评测模型是否能自己找出入口、选对工具并完成交付，另按下面的自主任务执行。
 
+### 单 Bash、文本记忆和输出容量
+
+[第 129 节报告](evidence/129/README.md)比较就地计算、缩减工具清单、修改冲突、记忆来源和八种输出策略。它从 `70ed602` 导出临时副本，使用真实 CLI、Git 和固定决策器。110 条交付记录复用 6 个工作区，包含预期失败。运行条件、各文件分母和比对方法见[离线重放](evidence/129/reproduce.md)。
+
+```bash
+bash benchmarks/decision/evidence/129/run.sh "$PWD"
+```
+
 ## 其他实验
 
 [从一次交付反推工具设计](../../docs/tool-delivery-research.md)对照从第一步开始的陌生仓库任务、给定相同动作的重放和固定的历史读取。三种结果使用不同分母。
