@@ -1,0 +1,56 @@
+name: One-shot Flash command scope comparison
+
+on:
+  push:
+    branches: [bench/flash-scope-125-01]
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic:
+    if: >-
+      github.repository == 'husleng24/mu-harness' && github.actor == 'husleng24' &&
+      github.ref_name == 'bench/flash-scope-125-01' && github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the experiment and run unmetered controls
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev libssl-dev libsqlite3-dev libpng-dev zlib1g-dev
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMU_BUILD_CODEX=ON -DMU_BUILD_DEEPSEEK=ON -DMU_BUILD_STORE=ON
+          cmake --build build --parallel 4 --target decision_peer
+          /usr/bin/python3 -B benchmarks/decision/test_evidence_workspace.py build/decision_peer
+          /usr/bin/python3 -B benchmarks/decision/test_command_scope.py build/decision_peer
+          /usr/bin/python3 -I -B benchmarks/flash/test125.py build/decision_peer
+          /usr/bin/python3 -I -B benchmarks/flash/run125.py manifest | cmp - benchmarks/flash/inputs.jsonl
+          mkdir evidence-output
+          git rev-parse HEAD > evidence-output/revision.txt
+          sha256sum build/decision_peer | cut -d ' ' -f 1 > evidence-output/peer.txt
+          sha256sum benchmarks/flash/inputs.jsonl > evidence-output/manifest.txt
+          git diff --exit-code --quiet
+      - name: Meter one pass over the authorized synthetic inputs
+        if: github.event.created && github.run_attempt == 1 && github.ref == 'refs/heads/bench/flash-scope-125-01'
+        env:
+          BENCH_MODEL_API_KEY: ${{ secrets.BENCH_MODEL_API_KEY }}
+          TRIAL_CREATED: ${{ github.event.created }}
+        run: |
+          ulimit -c 0
+          /usr/bin/python3 -I -B benchmarks/flash/run125.py paid build/decision_peer evidence-output
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flash-scope-redacted-${{ github.run_attempt }}
+          path: |
+            evidence-output/revision.txt
+            evidence-output/peer.txt
+            evidence-output/manifest.txt
+            evidence-output/redacted/*.jsonl
+            evidence-output/redacted/summary.json
+          retention-days: 14
+          if-no-files-found: warn

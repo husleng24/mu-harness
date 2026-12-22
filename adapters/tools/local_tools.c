@@ -32,7 +32,7 @@ static const mu_tool_spec_t specifications[MU_LOCAL_COUNT] = {
       TEXT("Replace one unique exact old_text match with new_text in an existing UTF-8 file. Zero/multiple matches, including overlapping matches, do not modify it. Relative workspace path; no fuzzy matching or automatic full rewrite. Same file/argument limits and result semantics as write_file. Requires separate Host authorization."),
       TEXT("{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"old_text\":{\"type\":\"string\",\"minLength\":1},\"new_text\":{\"type\":\"string\"}},\"required\":[\"path\",\"old_text\",\"new_text\"],\"additionalProperties\":false}") },
     [MU_LOCAL_PROCESS] = { TEXT("run_process"),
-      TEXT("Run argv without an implicit shell, with cwd '.' or a relative workspace directory. No terminal input or background services. PATH=/usr/bin:/bin, LANG=C, LC_ALL=C only. Explicitly call bash for shell syntax. Host sets deadline. Captures 2048 bytes per stream, drains excess, and reports exit/signal, timeout, cancellation and truncation. Output encoding is escaped-bytes: backslashes doubled, non-ASCII/control bytes as \\xHH except LF/CR/TAB. NOT a sandbox; requires separate Host authorization."),
+      TEXT("Run argv directly, cwd '.' or a relative workspace directory. Use bash for shell syntax. No terminal input or background services. Only PATH=/usr/bin:/bin, LANG=C, LC_ALL=C. Host sets deadline. Captures 2048 bytes per stream, drains excess. Nonzero exits may add up to 256 tail bytes. Reports exit/signal, timeout, cancellation and truncation. escaped-bytes: doubles backslashes, \\xHH for non-ASCII/control except LF/CR/TAB. NOT a sandbox; needs separate Host approval."),
       TEXT("{\"type\":\"object\",\"properties\":{\"argv\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":64,\"items\":{\"type\":\"string\"},\"description\":\"For checks, test the requested result directly. Report mismatches briefly and exit nonzero.\"},\"cwd\":{\"type\":\"string\"}},\"required\":[\"argv\",\"cwd\"],\"additionalProperties\":false}") },
     [MU_LOCAL_START] = { TEXT("start_process"),
       TEXT("Start an approved argv in a task process group with a deadline. cwd is . or a relative directory. Set pty only for real terminal use. PTY merges output and can echo. Startup is not readiness or test success. Never pass secrets."),
@@ -97,9 +97,17 @@ static int open_all(void *configuration, void **state)
 {
     return open_collection(configuration, NULL, (mu_local_scope_t){.write = 1, .exec = 1}, state);
 }
+static void register_effects(mu_local_scope_t *scope)
+{
+    /* The hidden sibling of an effect can be validated and denied, but
+     * is not a grant to inspect a proposed write target before approval. */
+    if (!scope->exec) scope->mcp = NULL;
+    scope->write = scope->exec = scope->write || scope->exec;
+}
 static int open_selection(void *configuration, void **state)
 {
     const mu_local_selection_t *s = configuration;
+    mu_local_scope_t registered = s->private_registered;
     mu_rules_t *r = NULL;
     if ((s->private_registered.project_skills || s->private_registered.skills_dir) && !s->catalog) {
         *state = NULL;
@@ -109,12 +117,14 @@ static int open_selection(void *configuration, void **state)
         *state = NULL;
         return 1;
     }
-    if (open_collection(&s->config, s->expected, s->private_registered, state)) {
+    register_effects(&registered);
+    if (open_collection(&s->config, s->expected, registered, state)) {
         mu_rules_close(r);
         return 1;
     }
     ((local_t *)*state)->rules = r;
     ((local_t *)*state)->catalog = s->catalog;
+    if (s->private_registered.write) mu_files_require_review(((local_t *)*state)->files);
     return 0;
 }
 static int enabled(mu_local_operation_t op, mu_local_scope_t scope)
@@ -220,6 +230,7 @@ static mu_bytes_t guard(void *state, const mu_request_t *request, const mu_cance
     const char *reason = op == MU_LOCAL_DELEGATE ? queue->check(queue->owner) :
         op == MU_LOCAL_MCP ? mu_mcp_guard(local->registered.mcp) :
         mu_rules_check(local->rules, op, request, cancel);
+    if (!reason && op == MU_LOCAL_WRITE) reason = mu_files_review(local->files, request, cancel);
     return reason ? (mu_bytes_t){(const unsigned char *)reason, strlen(reason)} : (mu_bytes_t){0};
 }
 static int execute(void *state, const mu_request_t *request, const mu_cancel_t *cancel, mu_tool_output_t *output)
@@ -278,8 +289,10 @@ static int execute(void *state, const mu_request_t *request, const mu_cancel_t *
         return rc;
     }
     if (mu_files_execute(local->files, operation, request, cancel, output, local->registered.changes)) return 1;
-    if (operation == MU_LOCAL_READ)
+    if (operation == MU_LOCAL_READ) {
         mu_rules_read(local->rules, request, cancel, local->process.output, output);
+        mu_files_finish_read(local->files, output->status);
+    }
     return 0;
 }
 static int close_collection(void *state)
@@ -319,10 +332,9 @@ mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scop
 
     /* Effects share one validation surface. Disabled effects follow the
      * visible prefix, while discovery outside the grant is never registered. */
-    registered.write = registered.exec = scope.write || scope.exec;
-    if (!scope.exec) registered.mcp = NULL;
-    if (selection->directory_rules || registered.mcp || registered.delegate) adapter.guard = guard;
-    selection->private_registered = registered;
+    register_effects(&registered);
+    if (scope.write || selection->directory_rules || registered.mcp || registered.delegate) adapter.guard = guard;
+    selection->private_registered = scope;
     for (i = 0; i < MU_LOCAL_COUNT; ++i)
         if (i != MU_LOCAL_EVIDENCE && enabled((mu_local_operation_t)i, scope))
             selection->private_specs[adapter.tool_count++] = specifications[i];

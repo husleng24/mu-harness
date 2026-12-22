@@ -11,6 +11,9 @@
 #define MU_LOCAL_FILE_CAP 262144u /**< Maximum existing/resulting text-file bytes for mutation. */
 #define MU_LOCAL_ARGUMENT_CAP 65536u /**< Maximum JSON argument bytes for write/edit/process. */
 #define MU_PROCESS_CAPTURE_CAP 2048u /**< Captured prefix bytes per output stream; excess is drained. */
+#define MU_PROCESS_FAILURE_TAIL_CAP 256u /**< Extra suffix bytes per overlong stream on a normal failed run_process. */
+#define MU_DIRECTORY_RULE_CAP 64u /**< Maximum distinct AGENTS.md sources tracked per task. */
+#define MU_LOCAL_VERSION_CAP (8u * 1024u * 1024u) /**< Bytes for task-local overwrite evidence, including records. */
 
 /** Caller-owned configuration, borrowed unchanged until successful adapter close. */
 typedef struct {
@@ -99,7 +102,7 @@ typedef struct {
     mu_skills_t *catalog; /**< Required for enabled skill tools. Borrow through successful close. */
     int directory_rules; /**< With read consent, attach new AGENTS.md versions and guard writes and process cwd. */
     const char *root_rules; /**< If enabled, root text already sent or NULL for absent. Borrow through close. */
-    mu_local_scope_t private_registered; /**< Written by mu_local_select only. */
+    mu_local_scope_t private_registered; /**< Original grants before hidden registration. Written by mu_local_select only. */
     mu_tool_spec_t private_specs[MU_LOCAL_COUNT + MU_MCP_TOOLS]; /**< Written by mu_local_select only. */
 } mu_local_selection_t;
 
@@ -115,6 +118,33 @@ typedef struct {
  * only, not a new execution or the original observation's status.
  * Recheck scope in the authorization callback. A process timeout is needed
  * only when registering the effects.
+ *
+ * With scope.write, a write_file with overwrite=true requires both Host
+ * guard calls. The first checks for drift from any prior basis
+ * of this path, if any, and pins the parent identity, target identity and
+ * bytes (or absence). The second checks the same request and target after
+ * approval. Failure denies dispatch. Execute compares again on its actual
+ * replacement path. Neither check reserves the path against later writers.
+ * An adapter wrapper must delegate guard with the correct private state.
+ *
+ * An initial review constrains later overwrites even if it did not lead
+ * to execution. It never counts as a model observation. A direct read
+ * records file metadata and the actual bytes returned. Inspected absence
+ * requires continued absence. An applied write_file supplies its full
+ * image. An edit_file carries forward a direct or known replacement basis
+ * only if its actual preimage matched it. An earlier action in the same
+ * model batch cannot supply a fresh basis for overwrite.
+ *
+ * After drift or an edit without a matching basis, replacing an existing
+ * file requires direct reads covering the entire new version. Adjacent and
+ * consistently overlapping ranges of one version join in either order.
+ * Gaps restart coverage. A partial read cannot relax a known full image.
+ * Retrieval of old observations does not refresh a file. Older versions
+ * beyond MU_LOCAL_VERSION_CAP are retired in observation order. After that
+ * an untracked overwrite also requires a complete read. One candidate
+ * version, at most one file plus metadata, can be staged separately. All
+ * review data is local to this owner and released by close. No new tool
+ * fields or permission to send the inspected bytes are implied.
  *
  * find_paths takes {directory,pattern}. Directory is "." or a non-hidden
  * workspace-relative directory. Both discovery tools accept leading "./"
@@ -150,6 +180,8 @@ mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scop
  * alone creates mutation/process effects, after Host authorization. validate only
  * parses arguments. All operations are synchronous and serialized per instance.
  * See read_file.h for the range and read failure contracts.
+ * Unlike mu_local_select this descriptor has no prior read grant for
+ * reviewing overwrites. Its file checks begin at execution.
  *
  * write_file accepts exactly {path,content,overwrite}; false requires absence,
  * true permits creation or replacement. edit_file accepts {path,old_text,new_text};
@@ -176,6 +208,12 @@ mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scop
  * this action, and null means EIO/interruption left the replacement outcome
  * uncertain. Never automatically retry an uncertain mutation. Error strings are
  * "none" on success. change describes prepared content, not proof of commit.
+ * When a selected collection explicitly binds a public comparison through
+ * mu_changes_select_feedback, a matching write or edit may also return
+ * check_snapshot. Its after_request identifies this action. Its verdict is
+ * pass or fail for a complete comparison, unknown for uncertain evidence,
+ * unchecked for an applied change without a check. Never carry a verdict
+ * forward to later edits. A successful no-op may recheck existing bytes.
  * Each preview carries at most 2048 UTF-8-complete bytes. If either file
  * exceeds that limit, both start near the first difference and may omit a
  * common tail. preview_offset is the shared byte offset (zero if absent).
@@ -204,7 +242,13 @@ mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scop
  * descriptor cleanup failure even alongside a launch_errno or a full stream
  * read. Printable ASCII and LF/CR/TAB are preserved,
  * backslashes doubled, other bytes rendered as \\xHH. Both streams are drained
- * concurrently after their capture limits. Nonzero exits/signals/start failures
+ * concurrently after their capture limits. stdout and stderr retain the first
+ * MU_PROCESS_CAPTURE_CAP bytes each. On a normal nonzero exit after complete
+ * drainage, each truncated stream also has stdout_tail or stderr_tail with
+ * separately escaped text (up to MU_PROCESS_FAILURE_TAIL_CAP original bytes)
+ * and omitted_bytes between prefix and suffix, possibly zero. The prefix
+ * truncation flag stays true even for a zero gap. No extra bytes on signals,
+ * timeouts, cancellation or incomplete capture. Nonzero exits/signals/start failures
  * are ERROR observations, not adapter failures. Early argument/cancellation/result
  * allocation failures may instead return bounded plain-text diagnostics.
  * Timeout/cancel sends TERM, then

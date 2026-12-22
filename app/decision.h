@@ -9,6 +9,7 @@
 struct mu_decision_snapshot {
     mu_json_writer_t writer;
     size_t model, revision;
+    size_t rejected_index_bytes;
     int historical;
     mu_bytes_t *references;
     const struct mu_decision_state *states;

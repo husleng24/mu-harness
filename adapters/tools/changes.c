@@ -63,12 +63,13 @@ static file_t *remember(mu_changes_t *s, const char *path, const char *data, siz
     ++s->count;
     return file;
 }
-static const char *read_image(mu_changes_t *s, const char *path, char *buffer, image_t *img)
+static const char *read_image(mu_changes_t *s, const char *path, char *buffer, image_t *img,
+                              const mu_cancel_t *cancel)
 {
     const char *error;
     mu_workspace_result_t rc;
     *img = (image_t){0};
-    rc = mu_workspace_read_bytes(s->workspace, &s->id, path, &(mu_cancel_t){0},
+    rc = mu_workspace_read_bytes(s->workspace, &s->id, path, cancel,
         buffer, MU_LOCAL_FILE_CAP + 1u, &img->size, NULL, &error);
     if (rc == MU_WORKSPACE_OK) img->data = buffer;
     else if (rc != MU_WORKSPACE_MISSING) return error ? error : "Cannot inspect file";
@@ -83,7 +84,7 @@ const char *mu_changes_track(mu_changes_t *s, const char *path)
     if (lookup(s, path)) return NULL;
     buffer = malloc(MU_LOCAL_FILE_CAP + 1u);
     if (!buffer) return "Cannot allocate baseline";
-    error = read_image(s, path, buffer, &img);
+    error = read_image(s, path, buffer, &img, &(mu_cancel_t){0});
     if (!error && !remember(s, path, img.data, img.size, 1)) error = "Baseline capacity exhausted";
     free(buffer);
     return error;
@@ -96,6 +97,18 @@ const char *mu_changes_select(mu_changes_t *s, const char *actual, const char *r
     if (error) return error;
     if (!lookup(s, reference)->base.data) return "Reference absent from baseline";
     return mu_changes_track(s, actual);
+}
+const char *mu_changes_select_feedback(mu_changes_t *s, const char *actual, const char *reference)
+{
+    const char *error;
+    if (!s || s->pending || s->feedback_actual) return "Select a single feedback pair before the run";
+    error = mu_changes_select(s, actual, reference);
+    if (error) return error;
+    /* Stable entries hold the paths copied at selection. A proposal never
+     * chooses a new comparison or replaces the pinned reference. */
+    s->feedback_actual = lookup(s, actual);
+    s->feedback_reference = lookup(s, reference);
+    return NULL;
 }
 static image_t latest(const file_t *file) { return file->count ? file->tip : file->base; }
 /* Every sample of an input is evidence for all checks that use it, even
@@ -118,9 +131,10 @@ static void observe(mu_changes_t *s, file_t *f, const image_t *img, mu_report_st
         }
     }
 }
-static const char *inspect(mu_changes_t *s, file_t *f, char *buffer, image_t *img, mu_report_status_t *status)
+static const char *inspect(mu_changes_t *s, file_t *f, char *buffer, image_t *img, mu_report_status_t *status,
+                           const mu_cancel_t *cancel)
 {
-    const char *error = read_image(s, f->path, buffer, img);
+    const char *error = read_image(s, f->path, buffer, img, cancel);
     if (error && status) status->incomplete = 1;
     observe(s, f, error ? NULL : img, status);
     return error;
@@ -209,7 +223,7 @@ const char *mu_changes_git(mu_changes_t *s, const char *report)
     mu_json_close(&doc);
     return s->git_gap ? "Git status unavailable or incomplete. Inspect /shell" : NULL;
 }
-mu_check_t mu_changes_check(mu_changes_t *s, const char *actual, const char *reference)
+static mu_check_t compare(mu_changes_t *s, const char *actual, const char *reference, const mu_cancel_t *cancel)
 {
     size_t i;
     check_t *c;
@@ -228,14 +242,31 @@ mu_check_t mu_changes_check(mu_changes_t *s, const char *actual, const char *ref
     c->uncertain = 1;
     buffer = malloc(MU_LOCAL_FILE_CAP + 1u);
     if (buffer && s->clock != (size_t)-1 && c->reference->base.data &&
-        !inspect(s, c->reference, buffer, &data, NULL) && same(data, c->reference->base) &&
-        !inspect(s, c->actual, buffer, &data, NULL) && data.data && mu_changes_copy(s, &c->sample, data.data, data.size)) {
+        !inspect(s, c->reference, buffer, &data, NULL, cancel) && same(data, c->reference->base) &&
+        !inspect(s, c->actual, buffer, &data, NULL, cancel) && data.data && mu_changes_copy(s, &c->sample, data.data, data.size)) {
         c->tested = ++s->clock;
         c->uncertain = 0;
         c->result = same(c->sample, c->reference->base) ? MU_CHECK_PASS : MU_CHECK_FAIL;
     }
     free(buffer);
     return c->uncertain ? MU_CHECK_UNKNOWN : c->result;
+}
+mu_check_t mu_changes_check(mu_changes_t *s, const char *actual, const char *reference)
+{
+    return compare(s, actual, reference, &(mu_cancel_t){0});
+}
+const char *mu_changes_feedback(mu_changes_t *s, const char *path, int applied, int failed,
+                                const mu_cancel_t *cancel)
+{
+    mu_check_t verdict;
+    if (!s || !s->feedback_actual || strcmp(path, s->feedback_actual->path)) return NULL;
+    /* Record the mutation first. Neither an uncertain replacement nor a
+     * cleanup error can be turned into a successful edit by a comparison. */
+    if (applied < 0) return "unknown";
+    if (failed || (cancel->requested && cancel->requested(cancel->context)))
+        return applied ? "unchecked" : NULL;
+    verdict = compare(s, path, s->feedback_reference->path, cancel);
+    return verdict == MU_CHECK_PASS ? "pass" : verdict == MU_CHECK_FAIL ? "fail" : "unknown";
 }
 static mu_check_t applicable(const check_t *c)
 {
@@ -319,7 +350,7 @@ const char *mu_changes_report(mu_changes_t *s, const char *path, int detail, cha
         int show = !path || !strcmp(path, f->path);
         int equal;
         if (!show && !needed[i]) continue;
-        error = inspect(s, f, buffer, &now, status);
+        error = inspect(s, f, buffer, &now, status, &(mu_cancel_t){0});
         if (!show) continue;
         equal = !error && same(f->base, now);
         mu_text_quote(&out, f->path);

@@ -22,6 +22,8 @@ typedef struct {
     char detail[256]; /**< Private metadata including optional inline text. */
     char range[MU_READ_RANGE_CAP + 64]; /**< One complete range with its size and continuation flag. */
     char lines[MU_READ_RANGE_CAP]; /**< Whole matching lines, a subset of one range. */
+    mu_fact_source_t sources[MU_DIRECTORY_RULE_CAP]; /**< Distinct rule updates in one observation. */
+    unsigned char source_text[MU_LOCAL_OUTPUT_CAP]; /**< Decoded names and bodies outlive the JSON parser. */
 } mu_local_decision_t;
 
 /** Bind both descriptors in an unused owner. No allocation, authorization or

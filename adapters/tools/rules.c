@@ -5,7 +5,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define RULES 64u
 #define RULE_TEXT 16384u
 #define RULE_TOTAL 131072u
 #define RULE_FILE "AGENTS.md"
@@ -18,7 +17,7 @@ struct mu_rules {
     const char *workspace;
     const mu_workspace_id_t *identity;
     size_t count, bytes;
-    version_t entries[RULES];
+    version_t entries[MU_DIRECTORY_RULE_CAP];
 };
 static char *copy(const char *value)
 {
@@ -69,7 +68,7 @@ typedef struct {
     yyjson_mut_doc *doc;
     yyjson_mut_val *items;
     size_t count, additions, bytes, fresh;
-    version_t list[RULES];
+    version_t list[MU_DIRECTORY_RULE_CAP];
 } updates_t;
 
 static const char *check_path(mu_rules_t *r, const char *path, size_t model,
@@ -97,7 +96,7 @@ static const char *check_path(mu_rules_t *r, const char *path, size_t model,
     }
     if (!updates)
         return "New or changed AGENTS.md. Use read_file on the target or its directory's AGENTS.md, then reconsider.";
-    if (updates->count == RULES || (!current && ++updates->additions > RULES - r->count) ||
+    if (updates->count == MU_DIRECTORY_RULE_CAP || (!current && ++updates->additions > MU_DIRECTORY_RULE_CAP - r->count) ||
         size > RULE_TEXT - updates->fresh) return limit;
     updates->bytes -= old ? strlen(old) : 0;
     if (size > RULE_TOTAL - updates->bytes) return limit;
@@ -136,7 +135,7 @@ static const char *inspect(mu_rules_t *r, mu_local_operation_t op, const mu_requ
             if (*at && *at != '/') continue;
             if (!*at && !command) break;
             prefix = (size_t)(at - target);
-            if (++depth >= RULES || prefix + 1 + sizeof(RULE_FILE) > sizeof(path)) {
+            if (++depth >= MU_DIRECTORY_RULE_CAP || prefix + 1 + sizeof(RULE_FILE) > sizeof(path)) {
                 error = "Directory rule path or depth exceeds capacity";
                 break;
             }

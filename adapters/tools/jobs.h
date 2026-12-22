@@ -18,6 +18,29 @@ typedef struct {
     size_t pending; /**< Input bytes still queued. */
     const char *error; /**< Static diagnostic, NULL if none. Never a readiness signal. */
 } mu_job_status_t;
+
+/** Immutable location of bytes in one successful read_job observation.
+ * All positions count original bytes on a single stream, before escaping. */
+typedef struct {
+    char job[MU_JOB_HANDLE]; /**< Historical ID. Does not grant access to a job. */
+    int stream; /**< 0 for stdout, 1 for stderr. */
+    int pty, incomplete; /**< Merged PTY and incomplete capture are independent. */
+    uint64_t offset, start; /**< Requested offset and actual first byte after eviction. */
+    uint64_t next, end; /**< Exclusive page end and stream end at the sample. */
+} mu_job_page_t;
+
+/** Check and locate a previously accepted read_job page without live job access.
+ * The caller establishes request identity and success. This checks the page
+ * fields against the arguments and each other, not the command's exit status.
+ * @param[in] arguments Borrowed original read_job arguments, JSON.
+ * @param[in] receipt Borrowed corresponding tool output, JSON.
+ * @param[out] page Separate caller storage. Contains a value copy on success.
+ * @return Zero on success. Nonzero on invalid, missing or inconsistent inputs
+ * or insufficient parsing resources. On failure page is unchanged. Independent
+ * calls may overlap. No I/O, authorization, retention or cursor advancement.
+ */
+int mu_job_page_decode(mu_bytes_t arguments, mu_bytes_t receipt, mu_job_page_t *page);
+
 /** Copy the workspace, identity and deadline. No child or thread is created.
  * Returns NULL on invalid configuration or allocation failure. */
 mu_jobs_t *mu_jobs_open(const char *workspace, const mu_workspace_id_t *identity, uint64_t timeout_ms);
