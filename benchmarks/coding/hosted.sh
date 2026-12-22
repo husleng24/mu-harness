@@ -9,7 +9,7 @@ if ! dpkg -s libcurl4-openssl-dev libssl-dev libsqlite3-dev zlib1g-dev python3-v
     sudo apt-get "${src[@]}" install -y --no-install-recommends libcurl4-openssl-dev libssl-dev libsqlite3-dev zlib1g-dev python3-venv
 fi
 for arm in control candidate; do
-    tree="$PWD"
+    tree="$PWD/frozen"
     if test "$arm" = control; then tree="$PWD/base"; fi
     git -C "$tree" rev-parse HEAD | tee "results/$arm.sha"
     cmake -S benchmarks/coding -B "build-$arm" -Droot="$tree" -DCMAKE_BUILD_TYPE=Release

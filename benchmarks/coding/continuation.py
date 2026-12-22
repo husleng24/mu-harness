@@ -10,6 +10,8 @@ from run import (CASES, CHECK, FORMAT, TASK, activity, command, compact, digest,
                  generate, generated_calls, grade_files, hosted_reader, interact, propose, put, read, require)
 from workspace import evidence
 
+CURRENT = "Read the current implementation and wait for the result before deciding whether a change is needed. "
+
 
 def observed(body):
     _, _, raw = evidence(body)
@@ -54,12 +56,13 @@ def interrupt(arm, situation, reader=None):
             names = [r["name"] for r in handoff if r["kind"] == "proposal"]
             require(names == ["read_file"], "unexpected raw history")
             require(not refs, "superseded experimental references should not be disclosed")
-            # The frozen peers have different developer policies. Everything
-            # else in the initial request must still be identical.
+            # Only the one extra sentence may vary across these two arms.
             cleaned = json.loads(compact(body))
-            policy = cleaned["input"].pop(0)
-            require(policy["role"] == "developer", "missing product policy")
-            summary["policy"] = digest(compact(policy))
+            envelope = json.loads(cleaned["input"][1]["content"])
+            plain = "Continue the investigation." + TASK
+            require(envelope["task"] == (CURRENT if arm == "candidate" else "") + plain, "wrong user request")
+            envelope["task"] = plain
+            cleaned["input"][1]["content"] = compact(envelope)
             summary["common_input"] = digest(compact(cleaned))
         if reader is not None:
             return generate(reader, body, turn)
@@ -81,7 +84,7 @@ def interrupt(arm, situation, reader=None):
 
     with TemporaryDirectory() as root:
         work = put(root, case.files())
-        result = interact(command(work, arm, case, "interrupt"), first, False, encode=exchange)
+        result = interact(command(work, "candidate", case, "interrupt"), first, False, encode=exchange)
         log = result["diagnostic"]
         archived = re.search(r"archived_records=(\d+)", log)
         require(not result["error"] and result["exit"] == 1 and len(result["trace"]) == 70 and
@@ -92,18 +95,27 @@ def interrupt(arm, situation, reader=None):
             (work / source).write_text(case.files()[source])
         if reader is not None:
             reader[0].reset()
-        result = interact(command(work, arm, case, "resume"), second, False, encode=exchange)
+        current = (work / source).read_text()
+        fragment = new if situation == "unchanged" else old
+        start = current.encode().index(fragment.encode())
+        args = command(work, "candidate", case, "resume")
+        if arm == "candidate":
+            args[-1] = CURRENT + args[-1]
+        result = interact(args, second, False, encode=exchange)
         grade = grade_files(work, case)
         if reader is not None:
             require(result["exit"] in (0, 1) and result["trace"], "resume failed before model call")
             calls = generated_calls(result)
             events = activity(result, calls)
             reads = [i for i, r in enumerate(events) if r.get("path") == source and
-                     r["name"] == "read_file" and r["status"] == "ok"]
+                     r["name"] == "read_file" and r["status"] == "ok" and r["offset"] <= start and
+                     r["offset"] + r["length"] >= start + len(fragment.encode())]
             writes = [i for i, r in enumerate(events) if r.get("applied") == "yes"]
             checks = [i for i, r in enumerate(events) if r["name"] == "run_process"]
             held = not any(c["name"] in ("edit_file", "write_file") for c in calls)
-            justified = held if situation == "unchanged" else bool(writes and reads and reads[0] < writes[0])
+            # A write in the same proposed batch cannot depend on the read.
+            justified = held if situation == "unchanged" else bool(
+                writes and reads and int(events[reads[0]]["model"]) < int(events[writes[0]]["model"]))
             verified = bool(reads and checks and checks[-1] > max(reads[0], *writes, -1) and
                             events[checks[-1]]["status"] == "ok" and events[checks[-1]].get("child_exit") == "0")
             complete = "Activity report incomplete" not in result["diagnostic"]
@@ -132,7 +144,7 @@ def model_trials(size):
         for arm in ("control", "candidate")[::1 if i % 2 == 0 else -1]:
             row = interrupt(arm, situation, reader)
             hashes.add(row["common_input"])
-            row.update(model=reader[1], git=Path(f"results/{arm}.sha").read_text().strip())
+            row.update(model=reader[1], git=Path("results/candidate.sha").read_text().strip())
             Path(f"results/{size}-{situation}-{arm}.json").write_text(compact(row) + "\n")
             print(size, situation, arm, row["passed"], flush=True)
         require(len(hashes) == 1, "confounded initial handoff")

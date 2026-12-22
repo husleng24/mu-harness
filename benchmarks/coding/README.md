@@ -45,3 +45,11 @@ python3 -B benchmarks/coding/report.py /path/to/paired/coding-*.zip > paired.csv
 1. 主比较为八题、三种模型，两边均用默认 Decision Memory。配对评分使用文件名为 `coding-pair-*.zip` 的 12 个归档。逐型号列出前四题和留出四题。
 2. 开发期只有 Qwen3-14B 的 Checkpoint 试次比本型号默认模式多完成一题。另用 `--memory checkpoint --memory-trigger-groups 8 --memory-keep-groups 2` 在主线和候选各跑该型号的全部八题。四个 `coding-checkpoint-*.zip` 用 `report.py --checkpoint` 单独审计。两种记忆配置跨作业，不能将它们当成同一运行器内的配对。
 3. 三款模型独立验收 70 次脚本调用后的自主接续。三个 `coding-resume-*.zip` 单独报告，既不增加八题分母，也不把重复的题面和初始输入当作不同的独立样本。
+
+### 独立的接手请求对照
+
+两个条件都从 c37c493 取得同一个程序，并留在默认模式。额外条件只在这次用户任务前添加一句话。
+
+> Read the current implementation and wait for the result before deciding whether a change is needed.
+
+移除这句话后，核对输入、工具、策略和选入历史相同。不发送题号、预期修改、文件名或当前状态。每台托管机各跑一款 Qwen，交替两边的先后次序。每个场景的初始 70 个请求依然是脚本。首次阅读必须覆盖相关代码，修复要由看到返回内容之后的一次模型请求提出。旧版本协议的单轮里先提阅读再提修改不符合这个更严条件。只检验用户怎样交接已中断的工作，不改变二进制、新增权限或并入主评测。
