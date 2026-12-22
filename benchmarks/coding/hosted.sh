@@ -29,3 +29,4 @@ ldd "$image/control" "$image/candidate" /usr/bin/python3 | awk '/^[[:space:]]*\/
     sort -u | xargs -r cp -L --parents -t "$image"
 tar -C "$image" -cf - . | docker import - coding-peer
 /usr/bin/python3 -B benchmarks/coding/run.py controls
+/usr/bin/python3 -B benchmarks/coding/continuation.py

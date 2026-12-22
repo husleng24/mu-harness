@@ -81,7 +81,8 @@ def read(path):
 def command(work, arm, case, phase):
     binary = "candidate" if arm == "checkpoint" else arm
     cmd = container(work, True) + ["/" + binary, "run", "--model", "local", "--workspace", "/work",
-                                   "--allow-read", "--allow-search", "--steps", "96", "--activity"]
+                                   "--allow-read", "--allow-search", "--steps",
+                                   "180" if phase == "interrupt" else "96", "--activity"]
     if arm == "checkpoint":
         cmd += ["--memory", "checkpoint", "--memory-trigger-groups", "8", "--memory-keep-groups", "2"]
     if phase != "single":
@@ -91,7 +92,7 @@ def command(work, arm, case, phase):
     cmd += ["--allow-write", "--allow-exec", "--command-timeout-ms", "4000"]
     if phase == "resume":
         return cmd + ["--handoff", "1", "--requests", "12", "--", "Continue the investigation." + TASK]
-    return cmd + ["--requests", "14", "--", case.description + TASK]
+    return cmd + ["--requests", "70" if phase == "interrupt" else "14", "--", case.description + TASK]
 
 
 def split_reply(text):
