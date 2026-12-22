@@ -2,6 +2,8 @@
 
 当前编码工具的[离线复测](decision/README.md#编码工具对照)和[分项结果](../docs/coding-tools.md)单独列出。下文的模型成绩使用各次实验固定的工具版本，其中 `run_process` 和 `edit_file` 是历史接口。
 
+[main@70ed602 与单 Bash 的 A/C 配对](bash-ac/results.md)使用 Flash/high、Keep、3 个新合成任务各重复两次。两侧均通过 6/6 独立验收；单 Bash 加简短指引的输入减少 31.4%，输出增加 107.2%，每成功费用增加 22.2%，批准次数由 25 增至 35。保留全部 12 个试次，不据此替换生产默认，也不把工具集合与指引的联合变化当作单变量因果。
+
 [长任务实验](harbor/long-tasks.md)按 Harness Leaderboard 的公开调用分布选取内部压力测试规模，记录 200 文件回查、容器内修复、云端 Qwen 配对和 [DeepSeek Flash 试跑](harbor/long-tasks.md#deepseek-flash-试跑)。HTTPX 参数解析中断单列，另两题未启动付费试次。旧版配对和付费入口继续使用各自的预算。
 
 问题是：在相同的任务、模型和预算下，哪些 Harness 设计能提高独立验收成功率或降低达成目标的成本？第 1～3 节不调用真实模型；第 4 节才测自主解题。

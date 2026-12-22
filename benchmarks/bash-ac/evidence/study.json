@@ -1,0 +1,2978 @@
+{
+  "schema": 1,
+  "runtime": "70ed6021662d4f83ae5a0d65984ee2b4fe3f1eea",
+  "controller": "e8813846fa04472285269fc77caa0748a5f11540",
+  "candidate": "bash_only.c selection wrapper plus concise guide",
+  "model": "deepseek-flash",
+  "effort": "high",
+  "output_cap": 8192,
+  "requests_per_trial": 20,
+  "steps_per_trial": 64,
+  "memory": "keep",
+  "journal": false,
+  "ceiling_units": 1000000000,
+  "charged_units": 28977544,
+  "stop": null,
+  "positions": [
+    {
+      "case": "csv_roundtrip",
+      "sample": 1,
+      "arm": "base",
+      "state": "finished",
+      "events": [
+        {
+          "state": "metered",
+          "reserved_units": 8290200,
+          "charged_units": 400112,
+          "request_bytes": 6123,
+          "request_tokens_reserve": 8683,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 0,
+          "http_status": 200,
+          "input": 1658,
+          "hit": 128,
+          "miss": 1530,
+          "output": 117,
+          "finish": "tool_calls",
+          "tools": [
+            "read_file",
+            "bash"
+          ],
+          "elapsed_ms": 765
+        },
+        {
+          "state": "metered",
+          "reserved_units": 8812600,
+          "charged_units": 255456,
+          "request_bytes": 7967,
+          "request_tokens_reserve": 11295,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 1145,
+          "http_status": 200,
+          "input": 2168,
+          "hit": 1664,
+          "miss": 504,
+          "output": 185,
+          "finish": "tool_calls",
+          "tools": [
+            "read_file",
+            "find_paths",
+            "read_file"
+          ],
+          "elapsed_ms": 854
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9582400,
+          "charged_units": 989816,
+          "request_bytes": 10792,
+          "request_tokens_reserve": 15144,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 2692,
+          "http_status": 200,
+          "input": 2915,
+          "hit": 2304,
+          "miss": 611,
+          "output": 1073,
+          "finish": "tool_calls",
+          "tools": [
+            "apply_edits"
+          ],
+          "elapsed_ms": 4338
+        },
+        {
+          "state": "metered",
+          "reserved_units": 10998600,
+          "charged_units": 187672,
+          "request_bytes": 17361,
+          "request_tokens_reserve": 22225,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 4312,
+          "http_status": 200,
+          "input": 4503,
+          "hit": 3968,
+          "miss": 535,
+          "output": 81,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 803
+        },
+        {
+          "state": "metered",
+          "reserved_units": 11261600,
+          "charged_units": 162920,
+          "request_bytes": 18164,
+          "request_tokens_reserve": 23540,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 4622,
+          "http_status": 200,
+          "input": 4701,
+          "hit": 4480,
+          "miss": 221,
+          "output": 126,
+          "finish": "stop",
+          "tools": [],
+          "elapsed_ms": 923
+        }
+      ],
+      "result": {
+        "host": {
+          "kind": 0,
+          "error": 0,
+          "stage": 4,
+          "has_finish": 1,
+          "finish": 0
+        },
+        "memory_error": "none",
+        "generation": 0,
+        "native_changes": [
+          9
+        ],
+        "process_exits": [
+          {
+            "request": 3,
+            "exit": 0
+          },
+          {
+            "request": 11,
+            "exit": 0
+          }
+        ],
+        "observations": 7,
+        "tool_errors": 0,
+        "tool_denials": 0,
+        "exit": 0,
+        "requests": 5,
+        "reviews": [
+          {
+            "tool": "bash",
+            "request": 3,
+            "allowed": true
+          },
+          {
+            "tool": "apply_edits",
+            "request": 9,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 11,
+            "allowed": true
+          }
+        ],
+        "scope_preserved": true,
+        "modified_targets": [
+          "src/catalog/codec.py"
+        ],
+        "file_hashes": {
+          "src/catalog/codec.py": "6e50a928a864bf1328b8caa17fa3979b63ecb5a5999b9e73bdd457ec48020899"
+        },
+        "oracle_pass": true,
+        "accepted": true,
+        "model_seen_feedback": {
+          "results": 7,
+          "bytes": 4622,
+          "truncated_results": 0
+        },
+        "first_messages_sha256": "96dbb16c23807815d8f55bca36f71d1ee17b608b15b30ccdf9251dc616901276",
+        "request_hashes": [
+          "de6d038db2bb7e3d32de768053ccba9cc9cd7f2b34ac798479749d2037a76e8e",
+          "d2e3d4f335e086e6483b27ebd4423a87c3742c48ab25ae96ce3b93ac26e715fd",
+          "182afedba844d348e5e8e2172b864d184051f273e2683f478f2eeaf0b7d9ab45",
+          "c2403d32da759359a4d422ef8efe9b208c526eb38eeeab58faf8da6018baf8cf",
+          "d8186712fbad5e56441c6389f9eee64e1cc460c8c4e8a95d06841b858363449b"
+        ],
+        "elapsed_ms": 8033
+      }
+    },
+    {
+      "case": "csv_roundtrip",
+      "sample": 1,
+      "arm": "candidate",
+      "state": "finished",
+      "events": [
+        {
+          "state": "metered",
+          "reserved_units": 7469400,
+          "charged_units": 184736,
+          "request_bytes": 3555,
+          "request_tokens_reserve": 4579,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 0,
+          "http_status": 200,
+          "input": 960,
+          "hit": 384,
+          "miss": 576,
+          "output": 85,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 621
+        },
+        {
+          "state": "metered",
+          "reserved_units": 7835000,
+          "charged_units": 134696,
+          "request_bytes": 4871,
+          "request_tokens_reserve": 6407,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 793,
+          "http_status": 200,
+          "input": 1285,
+          "hit": 1024,
+          "miss": 261,
+          "output": 98,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 858
+        },
+        {
+          "state": "metered",
+          "reserved_units": 8403600,
+          "charged_units": 2076120,
+          "request_bytes": 7202,
+          "request_tokens_reserve": 9250,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 2283,
+          "http_status": 200,
+          "input": 1935,
+          "hit": 1280,
+          "miss": 655,
+          "output": 2425,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 9085
+        },
+        {
+          "state": "metered",
+          "reserved_units": 10647800,
+          "charged_units": 219608,
+          "request_bytes": 17911,
+          "request_tokens_reserve": 20471,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 2653,
+          "http_status": 200,
+          "input": 4503,
+          "hit": 4352,
+          "miss": 151,
+          "output": 215,
+          "finish": "stop",
+          "tools": [],
+          "elapsed_ms": 1402
+        }
+      ],
+      "result": {
+        "host": {
+          "kind": 0,
+          "error": 0,
+          "stage": 4,
+          "has_finish": 1,
+          "finish": 0
+        },
+        "memory_error": "none",
+        "generation": 0,
+        "native_changes": [],
+        "process_exits": [
+          {
+            "request": 2,
+            "exit": 0
+          },
+          {
+            "request": 4,
+            "exit": 0
+          },
+          {
+            "request": 6,
+            "exit": 0
+          }
+        ],
+        "observations": 3,
+        "tool_errors": 0,
+        "tool_denials": 0,
+        "exit": 0,
+        "requests": 4,
+        "reviews": [
+          {
+            "tool": "bash",
+            "request": 2,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 4,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 6,
+            "allowed": true
+          }
+        ],
+        "scope_preserved": true,
+        "modified_targets": [
+          "src/catalog/codec.py"
+        ],
+        "file_hashes": {
+          "src/catalog/codec.py": "b0823b1093eb96000883eb1cfa3c40a0b60ba2a93699ece8026242d78b2fc816"
+        },
+        "oracle_pass": true,
+        "accepted": true,
+        "model_seen_feedback": {
+          "results": 3,
+          "bytes": 2653,
+          "truncated_results": 0
+        },
+        "first_messages_sha256": "96dbb16c23807815d8f55bca36f71d1ee17b608b15b30ccdf9251dc616901276",
+        "request_hashes": [
+          "d1535cc649c1f60acefdefd5bf64a34b17ce320f982591371fbff1334be72eeb",
+          "8cc7d92b2bfa5b83f15e8aa72e2492de5e00054a1cee146f0c106169b1ec9a59",
+          "49d43965e2d69db41cac32767e40eeb6306d01f0e927e44f9e67959862e4e639",
+          "7c070a388813c916fbf91915c899bf9b6f32a884f560ad560d20ee9eeaecc2e8"
+        ],
+        "elapsed_ms": 12317
+      }
+    },
+    {
+      "case": "csv_roundtrip",
+      "sample": 2,
+      "arm": "candidate",
+      "state": "finished",
+      "events": [
+        {
+          "state": "metered",
+          "reserved_units": 7469400,
+          "charged_units": 111072,
+          "request_bytes": 3555,
+          "request_tokens_reserve": 4579,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 0,
+          "http_status": 200,
+          "input": 960,
+          "hit": 768,
+          "miss": 192,
+          "output": 87,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 620
+        },
+        {
+          "state": "metered",
+          "reserved_units": 7891400,
+          "charged_units": 155496,
+          "request_bytes": 5153,
+          "request_tokens_reserve": 6689,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 1058,
+          "http_status": 200,
+          "input": 1405,
+          "hit": 1024,
+          "miss": 381,
+          "output": 94,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 922
+        },
+        {
+          "state": "metered",
+          "reserved_units": 8369400,
+          "charged_units": 242632,
+          "request_bytes": 7031,
+          "request_tokens_reserve": 9079,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 2212,
+          "http_status": 200,
+          "input": 1909,
+          "hit": 1408,
+          "miss": 501,
+          "output": 171,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 1002
+        },
+        {
+          "state": "metered",
+          "reserved_units": 8945800,
+          "charged_units": 2075592,
+          "request_bytes": 9401,
+          "request_tokens_reserve": 11961,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 3557,
+          "http_status": 200,
+          "input": 2581,
+          "hit": 2048,
+          "miss": 533,
+          "output": 2451,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 11045
+        },
+        {
+          "state": "metered",
+          "reserved_units": 11275400,
+          "charged_units": 470568,
+          "request_bytes": 20537,
+          "request_tokens_reserve": 23609,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 4174,
+          "http_status": 200,
+          "input": 5269,
+          "hit": 4992,
+          "miss": 277,
+          "output": 494,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 2551
+        },
+        {
+          "state": "metered",
+          "reserved_units": 12014200,
+          "charged_units": 1078440,
+          "request_bytes": 23719,
+          "request_tokens_reserve": 27303,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 4903,
+          "http_status": 200,
+          "input": 6049,
+          "hit": 5760,
+          "miss": 289,
+          "output": 1247,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 6046
+        },
+        {
+          "state": "metered",
+          "reserved_units": 13317000,
+          "charged_units": 1194184,
+          "request_bytes": 29721,
+          "request_tokens_reserve": 33817,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 5425,
+          "http_status": 200,
+          "input": 7473,
+          "hit": 7296,
+          "miss": 177,
+          "output": 1412,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 5754
+        },
+        {
+          "state": "metered",
+          "reserved_units": 14736400,
+          "charged_units": 667728,
+          "request_bytes": 36306,
+          "request_tokens_reserve": 40914,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 5735,
+          "http_status": 200,
+          "input": 9002,
+          "hit": 8832,
+          "miss": 170,
+          "output": 748,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 3325
+        },
+        {
+          "state": "metered",
+          "reserved_units": 15516800,
+          "charged_units": 764712,
+          "request_bytes": 39696,
+          "request_tokens_reserve": 44816,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 6164,
+          "http_status": 200,
+          "input": 9913,
+          "hit": 9728,
+          "miss": 185,
+          "output": 861,
+          "finish": "stop",
+          "tools": [],
+          "elapsed_ms": 4337
+        }
+      ],
+      "result": {
+        "host": {
+          "kind": 0,
+          "error": 0,
+          "stage": 4,
+          "has_finish": 1,
+          "finish": 0
+        },
+        "memory_error": "none",
+        "generation": 0,
+        "native_changes": [],
+        "process_exits": [
+          {
+            "request": 2,
+            "exit": 0
+          },
+          {
+            "request": 4,
+            "exit": 0
+          },
+          {
+            "request": 6,
+            "exit": 0
+          },
+          {
+            "request": 8,
+            "exit": 0
+          },
+          {
+            "request": 10,
+            "exit": 0
+          },
+          {
+            "request": 12,
+            "exit": 0
+          },
+          {
+            "request": 14,
+            "exit": 0
+          },
+          {
+            "request": 16,
+            "exit": 0
+          }
+        ],
+        "observations": 8,
+        "tool_errors": 0,
+        "tool_denials": 0,
+        "exit": 0,
+        "requests": 9,
+        "reviews": [
+          {
+            "tool": "bash",
+            "request": 2,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 4,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 6,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 8,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 10,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 12,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 14,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 16,
+            "allowed": true
+          }
+        ],
+        "scope_preserved": true,
+        "modified_targets": [
+          "src/catalog/codec.py"
+        ],
+        "file_hashes": {
+          "src/catalog/codec.py": "5afab29a5a480d636535ddb1284970830dbb47688d3ece26712ac96cc8328419"
+        },
+        "oracle_pass": true,
+        "accepted": true,
+        "model_seen_feedback": {
+          "results": 8,
+          "bytes": 6164,
+          "truncated_results": 0
+        },
+        "first_messages_sha256": "96dbb16c23807815d8f55bca36f71d1ee17b608b15b30ccdf9251dc616901276",
+        "request_hashes": [
+          "d1535cc649c1f60acefdefd5bf64a34b17ce320f982591371fbff1334be72eeb",
+          "d71a818555d1caffae00a80f7e31849db18a061768bcd31ba1198ffd5f3816ab",
+          "e46034f71bb6402e681a46d03e718fe1e80ce9042d215e07c583821c110ada9c",
+          "f48b67b229f4011bcfa55ecb0e4f60d1661f7f287109913ae8044511a58146f0",
+          "7bf222e66ad02dd3f6b3e3ca7bc91b232d84445947f07486b31c690de3f4f893",
+          "7ae9339ac8e622967ded8ecb89ed54e1319515944c12e92cf75ad4c4aba7c918",
+          "04f23427b63eb1f7b5d139415bba406f16c34728e6baa366eca397e151504337",
+          "c6b8ea753a99ae75f6dd76aca682525be7f8a7a15d4b3a75f71eb2a4c188f77f",
+          "95240d77a5291355c7ec0cb91fe2d99ad7580c7f205f153f2413dcc6de520621"
+        ],
+        "elapsed_ms": 36194
+      }
+    },
+    {
+      "case": "csv_roundtrip",
+      "sample": 2,
+      "arm": "base",
+      "state": "finished",
+      "events": [
+        {
+          "state": "metered",
+          "reserved_units": 8290200,
+          "charged_units": 118832,
+          "request_bytes": 6123,
+          "request_tokens_reserve": 8683,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 0,
+          "http_status": 200,
+          "input": 1658,
+          "hit": 1408,
+          "miss": 250,
+          "output": 79,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 682
+        },
+        {
+          "state": "metered",
+          "reserved_units": 8730000,
+          "charged_units": 160656,
+          "request_bytes": 7810,
+          "request_tokens_reserve": 10882,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 1195,
+          "http_status": 200,
+          "input": 2130,
+          "hit": 1664,
+          "miss": 466,
+          "output": 76,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 705
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9232200,
+          "charged_units": 182904,
+          "request_bytes": 9809,
+          "request_tokens_reserve": 13393,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 2466,
+          "http_status": 200,
+          "input": 2667,
+          "hit": 2176,
+          "miss": 491,
+          "output": 95,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 749
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9607600,
+          "charged_units": 798752,
+          "request_bytes": 11174,
+          "request_tokens_reserve": 15270,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 3223,
+          "http_status": 200,
+          "input": 3016,
+          "hit": 2688,
+          "miss": 328,
+          "output": 903,
+          "finish": "tool_calls",
+          "tools": [
+            "write_file"
+          ],
+          "elapsed_ms": 4188
+        },
+        {
+          "state": "metered",
+          "reserved_units": 10922600,
+          "charged_units": 186960,
+          "request_bytes": 17237,
+          "request_tokens_reserve": 21845,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 4967,
+          "http_status": 200,
+          "input": 4466,
+          "hit": 3840,
+          "miss": 626,
+          "output": 58,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 906
+        },
+        {
+          "state": "metered",
+          "reserved_units": 11167200,
+          "charged_units": 180520,
+          "request_bytes": 17948,
+          "request_tokens_reserve": 23068,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 5277,
+          "http_status": 200,
+          "input": 4641,
+          "hit": 4480,
+          "miss": 161,
+          "output": 163,
+          "finish": "stop",
+          "tools": [],
+          "elapsed_ms": 1116
+        }
+      ],
+      "result": {
+        "host": {
+          "kind": 0,
+          "error": 0,
+          "stage": 4,
+          "has_finish": 1,
+          "finish": 0
+        },
+        "memory_error": "none",
+        "generation": 0,
+        "native_changes": [
+          8
+        ],
+        "process_exits": [
+          {
+            "request": 2,
+            "exit": 0
+          },
+          {
+            "request": 4,
+            "exit": 0
+          },
+          {
+            "request": 6,
+            "exit": 1
+          },
+          {
+            "request": 10,
+            "exit": 0
+          }
+        ],
+        "observations": 5,
+        "tool_errors": 1,
+        "tool_denials": 0,
+        "exit": 0,
+        "requests": 6,
+        "reviews": [
+          {
+            "tool": "bash",
+            "request": 2,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 4,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 6,
+            "allowed": true
+          },
+          {
+            "tool": "write_file",
+            "request": 8,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 10,
+            "allowed": true
+          }
+        ],
+        "scope_preserved": true,
+        "modified_targets": [
+          "src/catalog/codec.py"
+        ],
+        "file_hashes": {
+          "src/catalog/codec.py": "c6430235968804a80166e767db91332b18b703905bc4800c1f29cb9b327945b3"
+        },
+        "oracle_pass": true,
+        "accepted": true,
+        "model_seen_feedback": {
+          "results": 5,
+          "bytes": 5277,
+          "truncated_results": 0
+        },
+        "first_messages_sha256": "96dbb16c23807815d8f55bca36f71d1ee17b608b15b30ccdf9251dc616901276",
+        "request_hashes": [
+          "de6d038db2bb7e3d32de768053ccba9cc9cd7f2b34ac798479749d2037a76e8e",
+          "29f0116611d47db15567a559922d1407a02cd771edc93192950fcbdabcd9d431",
+          "e3e7883995c6780894a68dfb61bd98cd5ef23bd7c36e4caff5ffaeb28bc6c017",
+          "30c18813e892dfd5cc5f83043bbb6714e6b7dbb635b26caf9d600730de98b505",
+          "d9eaff5db43b091bda41f8b073106f57c52408cedc2f3d082182772f4ffc9174",
+          "3cc2ee20bf7db59bc8570c8146afd8b0975f00ab9f8858837939f0f3373d002d"
+        ],
+        "elapsed_ms": 8743
+      }
+    },
+    {
+      "case": "backoff_config",
+      "sample": 1,
+      "arm": "base",
+      "state": "finished",
+      "events": [
+        {
+          "state": "metered",
+          "reserved_units": 8290200,
+          "charged_units": 159632,
+          "request_bytes": 6123,
+          "request_tokens_reserve": 8683,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 0,
+          "http_status": 200,
+          "input": 1658,
+          "hit": 1408,
+          "miss": 250,
+          "output": 130,
+          "finish": "tool_calls",
+          "tools": [
+            "read_file",
+            "bash"
+          ],
+          "elapsed_ms": 745
+        },
+        {
+          "state": "metered",
+          "reserved_units": 8831800,
+          "charged_units": 178656,
+          "request_bytes": 8063,
+          "request_tokens_reserve": 11391,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 1203,
+          "http_status": 200,
+          "input": 2212,
+          "hit": 1664,
+          "miss": 548,
+          "output": 78,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 645
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9463400,
+          "charged_units": 399504,
+          "request_bytes": 10709,
+          "request_tokens_reserve": 14549,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 3201,
+          "http_status": 200,
+          "input": 2970,
+          "hit": 2176,
+          "miss": 794,
+          "output": 290,
+          "finish": "tool_calls",
+          "tools": [
+            "write_file",
+            "write_file"
+          ],
+          "elapsed_ms": 1143
+        },
+        {
+          "state": "metered",
+          "reserved_units": 10249200,
+          "charged_units": 253800,
+          "request_bytes": 13870,
+          "request_tokens_reserve": 18478,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 4789,
+          "http_status": 200,
+          "input": 3789,
+          "hit": 3200,
+          "miss": 589,
+          "output": 154,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 1024
+        },
+        {
+          "state": "metered",
+          "reserved_units": 10550400,
+          "charged_units": 177760,
+          "request_bytes": 14864,
+          "request_tokens_reserve": 19984,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 5099,
+          "http_status": 200,
+          "input": 4060,
+          "hit": 3840,
+          "miss": 220,
+          "output": 148,
+          "finish": "stop",
+          "tools": [],
+          "elapsed_ms": 895
+        }
+      ],
+      "result": {
+        "host": {
+          "kind": 0,
+          "error": 0,
+          "stage": 4,
+          "has_finish": 1,
+          "finish": 0
+        },
+        "memory_error": "none",
+        "generation": 0,
+        "native_changes": [
+          7,
+          8
+        ],
+        "process_exits": [
+          {
+            "request": 3,
+            "exit": 0
+          },
+          {
+            "request": 5,
+            "exit": 0
+          },
+          {
+            "request": 10,
+            "exit": 0
+          }
+        ],
+        "observations": 6,
+        "tool_errors": 0,
+        "tool_denials": 0,
+        "exit": 0,
+        "requests": 5,
+        "reviews": [
+          {
+            "tool": "bash",
+            "request": 3,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 5,
+            "allowed": true
+          },
+          {
+            "tool": "write_file",
+            "request": 7,
+            "allowed": true
+          },
+          {
+            "tool": "write_file",
+            "request": 8,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 10,
+            "allowed": true
+          }
+        ],
+        "scope_preserved": true,
+        "modified_targets": [
+          "src/retry/schedule.py",
+          "config/retry.json"
+        ],
+        "file_hashes": {
+          "src/retry/schedule.py": "6a51de75b8ed6bf2ba081b92f28fb1040da9c2b2e705ed2d9d35246be85d6e91",
+          "config/retry.json": "bd020da7eee2a07d28bd2997f7ca8cb7dfd99f0d9484ea9469b80647e47625aa"
+        },
+        "oracle_pass": true,
+        "accepted": true,
+        "model_seen_feedback": {
+          "results": 6,
+          "bytes": 5099,
+          "truncated_results": 0
+        },
+        "first_messages_sha256": "96dbb16c23807815d8f55bca36f71d1ee17b608b15b30ccdf9251dc616901276",
+        "request_hashes": [
+          "de6d038db2bb7e3d32de768053ccba9cc9cd7f2b34ac798479749d2037a76e8e",
+          "fbc58121dc044553138ab89d995250cb96ecbf401def3d06d7068c6320dac7a4",
+          "68e1e3f45a906c73357648cb2c220e6174178eb70ba3fff82723a36776364af6",
+          "0c149bce026d532c9103bda03b6d3141003a511de3dbcbd3508764a0ef3b9395",
+          "1e21cb0bb5f18802d807dad3491b4a17383f66a94e58dd0d10d79b6a34f7ec77"
+        ],
+        "elapsed_ms": 4809
+      }
+    },
+    {
+      "case": "backoff_config",
+      "sample": 1,
+      "arm": "candidate",
+      "state": "finished",
+      "events": [
+        {
+          "state": "metered",
+          "reserved_units": 7469400,
+          "charged_units": 103872,
+          "request_bytes": 3555,
+          "request_tokens_reserve": 4579,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 0,
+          "http_status": 200,
+          "input": 960,
+          "hit": 768,
+          "miss": 192,
+          "output": 78,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 681
+        },
+        {
+          "state": "metered",
+          "reserved_units": 7916800,
+          "charged_units": 220096,
+          "request_bytes": 5280,
+          "request_tokens_reserve": 6816,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 1238,
+          "http_status": 200,
+          "input": 1456,
+          "hit": 1024,
+          "miss": 432,
+          "output": 162,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 1175
+        },
+        {
+          "state": "metered",
+          "reserved_units": 8593600,
+          "charged_units": 416144,
+          "request_bytes": 8152,
+          "request_tokens_reserve": 10200,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 3152,
+          "http_status": 200,
+          "input": 2278,
+          "hit": 1536,
+          "miss": 742,
+          "output": 327,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 1307
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9051800,
+          "charged_units": 121040,
+          "request_bytes": 9931,
+          "request_tokens_reserve": 12491,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 3462,
+          "http_status": 200,
+          "input": 2722,
+          "hit": 2560,
+          "miss": 162,
+          "output": 98,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 717
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9448800,
+          "charged_units": 172664,
+          "request_bytes": 11404,
+          "request_tokens_reserve": 14476,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 4294,
+          "http_status": 200,
+          "input": 3115,
+          "hit": 2816,
+          "miss": 299,
+          "output": 127,
+          "finish": "stop",
+          "tools": [],
+          "elapsed_ms": 908
+        }
+      ],
+      "result": {
+        "host": {
+          "kind": 0,
+          "error": 0,
+          "stage": 4,
+          "has_finish": 1,
+          "finish": 0
+        },
+        "memory_error": "none",
+        "generation": 0,
+        "native_changes": [],
+        "process_exits": [
+          {
+            "request": 2,
+            "exit": 0
+          },
+          {
+            "request": 4,
+            "exit": 0
+          },
+          {
+            "request": 6,
+            "exit": 0
+          },
+          {
+            "request": 8,
+            "exit": 0
+          }
+        ],
+        "observations": 4,
+        "tool_errors": 0,
+        "tool_denials": 0,
+        "exit": 0,
+        "requests": 5,
+        "reviews": [
+          {
+            "tool": "bash",
+            "request": 2,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 4,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 6,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 8,
+            "allowed": true
+          }
+        ],
+        "scope_preserved": true,
+        "modified_targets": [
+          "src/retry/schedule.py",
+          "config/retry.json"
+        ],
+        "file_hashes": {
+          "src/retry/schedule.py": "075a92b7ad11d1e2bf7f6c4ddba327a9ee09eed7c3327fbab36ed1884cbb07cf",
+          "config/retry.json": "7c2bd5a80e3d52d609ac5538b76d58737a7792e273603aa32073ac3a43ef7978"
+        },
+        "oracle_pass": true,
+        "accepted": true,
+        "model_seen_feedback": {
+          "results": 4,
+          "bytes": 4294,
+          "truncated_results": 0
+        },
+        "first_messages_sha256": "96dbb16c23807815d8f55bca36f71d1ee17b608b15b30ccdf9251dc616901276",
+        "request_hashes": [
+          "d1535cc649c1f60acefdefd5bf64a34b17ce320f982591371fbff1334be72eeb",
+          "a802a0c9348d33ce6f8754bec341e644324a0f3ae5344e9aabe84e1ce07fe56f",
+          "30ad3a37e4bc53b4b7d48234ea9f3a4b34f3be62afb4ac6e88f9f6203ff56a2c",
+          "f1f1a0afff3cd32af5551018daee4d2b0e152a81b5e2abdc66d713f563d9ca99",
+          "2367b91edb584e8c62c54f1eee128eaea98a85e4aea91b7901b2e88a150aa8bd"
+        ],
+        "elapsed_ms": 5171
+      }
+    },
+    {
+      "case": "backoff_config",
+      "sample": 2,
+      "arm": "candidate",
+      "state": "finished",
+      "events": [
+        {
+          "state": "metered",
+          "reserved_units": 7469400,
+          "charged_units": 145472,
+          "request_bytes": 3555,
+          "request_tokens_reserve": 4579,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 0,
+          "http_status": 200,
+          "input": 960,
+          "hit": 768,
+          "miss": 192,
+          "output": 130,
+          "finish": "tool_calls",
+          "tools": [
+            "bash",
+            "bash"
+          ],
+          "elapsed_ms": 769
+        },
+        {
+          "state": "metered",
+          "reserved_units": 8118200,
+          "charged_units": 205096,
+          "request_bytes": 6031,
+          "request_tokens_reserve": 7823,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 1643,
+          "http_status": 200,
+          "input": 1657,
+          "hit": 1024,
+          "miss": 633,
+          "output": 93,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 702
+        },
+        {
+          "state": "metered",
+          "reserved_units": 8622000,
+          "charged_units": 338456,
+          "request_bytes": 8038,
+          "request_tokens_reserve": 10342,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 2962,
+          "http_status": 200,
+          "input": 2243,
+          "hit": 1664,
+          "miss": 579,
+          "output": 270,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 1134
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9034800,
+          "charged_units": 118928,
+          "request_bytes": 9590,
+          "request_tokens_reserve": 12406,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 3272,
+          "http_status": 200,
+          "input": 2630,
+          "hit": 2432,
+          "miss": 198,
+          "output": 87,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 707
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9418200,
+          "charged_units": 200552,
+          "request_bytes": 10995,
+          "request_tokens_reserve": 14323,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 4085,
+          "http_status": 200,
+          "input": 3005,
+          "hit": 2688,
+          "miss": 317,
+          "output": 158,
+          "finish": "stop",
+          "tools": [],
+          "elapsed_ms": 997
+        }
+      ],
+      "result": {
+        "host": {
+          "kind": 0,
+          "error": 0,
+          "stage": 4,
+          "has_finish": 1,
+          "finish": 0
+        },
+        "memory_error": "none",
+        "generation": 0,
+        "native_changes": [],
+        "process_exits": [
+          {
+            "request": 2,
+            "exit": 0
+          },
+          {
+            "request": 3,
+            "exit": 0
+          },
+          {
+            "request": 5,
+            "exit": 0
+          },
+          {
+            "request": 7,
+            "exit": 0
+          },
+          {
+            "request": 9,
+            "exit": 0
+          }
+        ],
+        "observations": 5,
+        "tool_errors": 0,
+        "tool_denials": 0,
+        "exit": 0,
+        "requests": 5,
+        "reviews": [
+          {
+            "tool": "bash",
+            "request": 2,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 3,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 5,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 7,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 9,
+            "allowed": true
+          }
+        ],
+        "scope_preserved": true,
+        "modified_targets": [
+          "src/retry/schedule.py",
+          "config/retry.json"
+        ],
+        "file_hashes": {
+          "src/retry/schedule.py": "075a92b7ad11d1e2bf7f6c4ddba327a9ee09eed7c3327fbab36ed1884cbb07cf",
+          "config/retry.json": "bd020da7eee2a07d28bd2997f7ca8cb7dfd99f0d9484ea9469b80647e47625aa"
+        },
+        "oracle_pass": true,
+        "accepted": true,
+        "model_seen_feedback": {
+          "results": 5,
+          "bytes": 4085,
+          "truncated_results": 0
+        },
+        "first_messages_sha256": "96dbb16c23807815d8f55bca36f71d1ee17b608b15b30ccdf9251dc616901276",
+        "request_hashes": [
+          "d1535cc649c1f60acefdefd5bf64a34b17ce320f982591371fbff1334be72eeb",
+          "e97ce1806c33b2c7c896316d80cd08af91afe412f150693090480687a26cefe8",
+          "2434acbcc49d8b32d30a7a5e2d2c5144cfa22fd7f326c84496a0b59d30611c8f",
+          "e3b245427218617e05ef384ed8720c23813f7ebbbd51344d3295e6375c13ec17",
+          "897c23027051fb12676df8d3e3d1b9a1dcd3a6ae0d0c74647e4e733d7405101d"
+        ],
+        "elapsed_ms": 4666
+      }
+    },
+    {
+      "case": "backoff_config",
+      "sample": 2,
+      "arm": "base",
+      "state": "finished",
+      "events": [
+        {
+          "state": "metered",
+          "reserved_units": 8290200,
+          "charged_units": 195632,
+          "request_bytes": 6123,
+          "request_tokens_reserve": 8683,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 0,
+          "http_status": 200,
+          "input": 1658,
+          "hit": 1408,
+          "miss": 250,
+          "output": 175,
+          "finish": "tool_calls",
+          "tools": [
+            "read_file",
+            "find_paths",
+            "bash"
+          ],
+          "elapsed_ms": 860
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9118000,
+          "charged_units": 396368,
+          "request_bytes": 9238,
+          "request_tokens_reserve": 12822,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 1910,
+          "http_status": 200,
+          "input": 2506,
+          "hit": 1792,
+          "miss": 714,
+          "output": 308,
+          "finish": "tool_calls",
+          "tools": [
+            "read_file",
+            "read_file",
+            "read_file",
+            "read_file"
+          ],
+          "elapsed_ms": 1129
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9957000,
+          "charged_units": 384152,
+          "request_bytes": 12153,
+          "request_tokens_reserve": 17017,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 3278,
+          "http_status": 200,
+          "input": 3343,
+          "hit": 2688,
+          "miss": 655,
+          "output": 303,
+          "finish": "tool_calls",
+          "tools": [
+            "apply_edits",
+            "apply_edits"
+          ],
+          "elapsed_ms": 1355
+        },
+        {
+          "state": "metered",
+          "reserved_units": 10743400,
+          "charged_units": 190936,
+          "request_bytes": 15317,
+          "request_tokens_reserve": 20949,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 4866,
+          "http_status": 200,
+          "input": 4175,
+          "hit": 3584,
+          "miss": 591,
+          "output": 73,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 808
+        },
+        {
+          "state": "metered",
+          "reserved_units": 11001400,
+          "charged_units": 160296,
+          "request_bytes": 16095,
+          "request_tokens_reserve": 22239,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 5176,
+          "http_status": 200,
+          "input": 4365,
+          "hit": 4224,
+          "miss": 141,
+          "output": 144,
+          "finish": "stop",
+          "tools": [],
+          "elapsed_ms": 1122
+        }
+      ],
+      "result": {
+        "host": {
+          "kind": 0,
+          "error": 0,
+          "stage": 4,
+          "has_finish": 1,
+          "finish": 0
+        },
+        "memory_error": "none",
+        "generation": 0,
+        "native_changes": [
+          11,
+          12
+        ],
+        "process_exits": [
+          {
+            "request": 4,
+            "exit": 0
+          },
+          {
+            "request": 14,
+            "exit": 0
+          }
+        ],
+        "observations": 10,
+        "tool_errors": 0,
+        "tool_denials": 0,
+        "exit": 0,
+        "requests": 5,
+        "reviews": [
+          {
+            "tool": "bash",
+            "request": 4,
+            "allowed": true
+          },
+          {
+            "tool": "apply_edits",
+            "request": 11,
+            "allowed": true
+          },
+          {
+            "tool": "apply_edits",
+            "request": 12,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 14,
+            "allowed": true
+          }
+        ],
+        "scope_preserved": true,
+        "modified_targets": [
+          "src/retry/schedule.py",
+          "config/retry.json"
+        ],
+        "file_hashes": {
+          "src/retry/schedule.py": "075a92b7ad11d1e2bf7f6c4ddba327a9ee09eed7c3327fbab36ed1884cbb07cf",
+          "config/retry.json": "bd020da7eee2a07d28bd2997f7ca8cb7dfd99f0d9484ea9469b80647e47625aa"
+        },
+        "oracle_pass": true,
+        "accepted": true,
+        "model_seen_feedback": {
+          "results": 10,
+          "bytes": 5176,
+          "truncated_results": 0
+        },
+        "first_messages_sha256": "96dbb16c23807815d8f55bca36f71d1ee17b608b15b30ccdf9251dc616901276",
+        "request_hashes": [
+          "de6d038db2bb7e3d32de768053ccba9cc9cd7f2b34ac798479749d2037a76e8e",
+          "bfc14eaa2ceddf2950f3806fb94179b742a37fd6f311a26c17700eccac9275b5",
+          "47c2312631417d565afae7ba35cbe2646d2bf4e70fcf2b840c4d5ddcb0e66fc1",
+          "51c3df67dd35da4ad80a4aa91430cfe25840893a8c704f6ac50097e8cac603c6",
+          "a409bf3d10809af99eebded4d6ddbec3935cc7723cca6dd4daf8481508d06efb"
+        ],
+        "elapsed_ms": 5643
+      }
+    },
+    {
+      "case": "release_selection",
+      "sample": 1,
+      "arm": "base",
+      "state": "finished",
+      "events": [
+        {
+          "state": "metered",
+          "reserved_units": 8290200,
+          "charged_units": 153232,
+          "request_bytes": 6123,
+          "request_tokens_reserve": 8683,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 0,
+          "http_status": 200,
+          "input": 1658,
+          "hit": 1408,
+          "miss": 250,
+          "output": 122,
+          "finish": "tool_calls",
+          "tools": [
+            "read_file",
+            "find_paths"
+          ],
+          "elapsed_ms": 707
+        },
+        {
+          "state": "metered",
+          "reserved_units": 8800800,
+          "charged_units": 168256,
+          "request_bytes": 7908,
+          "request_tokens_reserve": 11236,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 1004,
+          "http_status": 200,
+          "input": 2088,
+          "hit": 1664,
+          "miss": 424,
+          "output": 96,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 917
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9885400,
+          "charged_units": 451304,
+          "request_bytes": 12819,
+          "request_tokens_reserve": 16659,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 4234,
+          "http_status": 200,
+          "input": 3297,
+          "hit": 2176,
+          "miss": 1121,
+          "output": 273,
+          "finish": "tool_calls",
+          "tools": [
+            "read_file",
+            "read_file",
+            "read_file",
+            "read_file"
+          ],
+          "elapsed_ms": 1165
+        },
+        {
+          "state": "metered",
+          "reserved_units": 15605400,
+          "charged_units": 1382024,
+          "request_bytes": 40139,
+          "request_tokens_reserve": 45259,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 23173,
+          "http_status": 200,
+          "input": 9945,
+          "hit": 3456,
+          "miss": 6489,
+          "output": 88,
+          "finish": "tool_calls",
+          "tools": [
+            "read_file"
+          ],
+          "elapsed_ms": 766
+        },
+        {
+          "state": "metered",
+          "reserved_units": 20735800,
+          "charged_units": 1404136,
+          "request_bytes": 65279,
+          "request_tokens_reserve": 70911,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 41060,
+          "http_status": 200,
+          "input": 15977,
+          "hit": 9984,
+          "miss": 5993,
+          "output": 207,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 1526
+        },
+        {
+          "state": "metered",
+          "reserved_units": 21225400,
+          "charged_units": 259112,
+          "request_bytes": 67215,
+          "request_tokens_reserve": 73359,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 41915,
+          "http_status": 200,
+          "input": 16505,
+          "hit": 16128,
+          "miss": 377,
+          "output": 149,
+          "finish": "tool_calls",
+          "tools": [
+            "write_file"
+          ],
+          "elapsed_ms": 1097
+        },
+        {
+          "state": "metered",
+          "reserved_units": 21591800,
+          "charged_units": 164160,
+          "request_bytes": 68535,
+          "request_tokens_reserve": 75191,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 42407,
+          "http_status": 200,
+          "input": 16828,
+          "hit": 16640,
+          "miss": 188,
+          "output": 75,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 854
+        },
+        {
+          "state": "metered",
+          "reserved_units": 21849400,
+          "charged_units": 253672,
+          "request_bytes": 69311,
+          "request_tokens_reserve": 76479,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 42726,
+          "http_status": 200,
+          "input": 17025,
+          "hit": 16768,
+          "miss": 257,
+          "output": 169,
+          "finish": "stop",
+          "tools": [],
+          "elapsed_ms": 1500
+        }
+      ],
+      "result": {
+        "host": {
+          "kind": 0,
+          "error": 0,
+          "stage": 4,
+          "has_finish": 1,
+          "finish": 0
+        },
+        "memory_error": "none",
+        "generation": 0,
+        "native_changes": [
+          16
+        ],
+        "process_exits": [
+          {
+            "request": 5,
+            "exit": 0
+          },
+          {
+            "request": 14,
+            "exit": 0
+          },
+          {
+            "request": 18,
+            "exit": 0
+          }
+        ],
+        "observations": 11,
+        "tool_errors": 0,
+        "tool_denials": 0,
+        "exit": 0,
+        "requests": 8,
+        "reviews": [
+          {
+            "tool": "bash",
+            "request": 5,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 14,
+            "allowed": true
+          },
+          {
+            "tool": "write_file",
+            "request": 16,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 18,
+            "allowed": true
+          }
+        ],
+        "scope_preserved": true,
+        "modified_targets": [
+          "deploy/selection.json"
+        ],
+        "file_hashes": {
+          "deploy/selection.json": "4f4c73d01e08815d9870e70281bb2cd8bfe885665a14daba2ec46a7dfdb4007b"
+        },
+        "oracle_pass": true,
+        "accepted": true,
+        "model_seen_feedback": {
+          "results": 11,
+          "bytes": 42726,
+          "truncated_results": 1
+        },
+        "first_messages_sha256": "96dbb16c23807815d8f55bca36f71d1ee17b608b15b30ccdf9251dc616901276",
+        "request_hashes": [
+          "de6d038db2bb7e3d32de768053ccba9cc9cd7f2b34ac798479749d2037a76e8e",
+          "c8893882d293c1507136f88ba2df5d17afd4870be96abd265c971ad6a28244b1",
+          "e77c7b66c9194e5b8cdbe707737a9abc7836bb75c4120c1c6c76521ec62ea8d8",
+          "c7aecd088752e80161bd5992ca38311dc8a0478ec2b4ace0fd61f161ad261046",
+          "a643bc48928961db2f543de917c312d51de880f5d387887c30a6d0359e5e8024",
+          "0c7871822552e4c72796e9ca658d72891591dcd27db9b85f08ef03cf83b1e192",
+          "2e89ef12ef8119b95f667e6b458341114c059903a1e9645f55b4731e9add99e0",
+          "6a4455ed055434eeb882ca05ae80dbdf22da9e6f0567a221c51c3b804a0e2e77"
+        ],
+        "elapsed_ms": 9271
+      }
+    },
+    {
+      "case": "release_selection",
+      "sample": 1,
+      "arm": "candidate",
+      "state": "finished",
+      "events": [
+        {
+          "state": "metered",
+          "reserved_units": 7469400,
+          "charged_units": 98272,
+          "request_bytes": 3555,
+          "request_tokens_reserve": 4579,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 0,
+          "http_status": 200,
+          "input": 960,
+          "hit": 768,
+          "miss": 192,
+          "output": 71,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 670
+        },
+        {
+          "state": "metered",
+          "reserved_units": 7922600,
+          "charged_units": 178496,
+          "request_bytes": 5309,
+          "request_tokens_reserve": 6845,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 1290,
+          "http_status": 200,
+          "input": 1460,
+          "hit": 1024,
+          "miss": 436,
+          "output": 109,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 748
+        },
+        {
+          "state": "metered",
+          "reserved_units": 8966400,
+          "charged_units": 296544,
+          "request_bytes": 10016,
+          "request_tokens_reserve": 12064,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 4416,
+          "http_status": 200,
+          "input": 2648,
+          "hit": 1536,
+          "miss": 1112,
+          "output": 85,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 939
+        },
+        {
+          "state": "metered",
+          "reserved_units": 10051000,
+          "charged_units": 462152,
+          "request_bytes": 14927,
+          "request_tokens_reserve": 17487,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 7660,
+          "http_status": 200,
+          "input": 3849,
+          "hit": 2688,
+          "miss": 1161,
+          "output": 274,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 1302
+        },
+        {
+          "state": "metered",
+          "reserved_units": 10903400,
+          "charged_units": 403384,
+          "request_bytes": 18677,
+          "request_tokens_reserve": 21749,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 10063,
+          "http_status": 200,
+          "input": 4899,
+          "hit": 4096,
+          "miss": 803,
+          "output": 283,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 1397
+        },
+        {
+          "state": "metered",
+          "reserved_units": 11388600,
+          "charged_units": 234080,
+          "request_bytes": 20591,
+          "request_tokens_reserve": 24175,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 10595,
+          "http_status": 200,
+          "input": 5380,
+          "hit": 5120,
+          "miss": 260,
+          "output": 202,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 1259
+        },
+        {
+          "state": "metered",
+          "reserved_units": 11782200,
+          "charged_units": 136816,
+          "request_bytes": 22047,
+          "request_tokens_reserve": 26143,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 11001,
+          "http_status": 200,
+          "input": 5734,
+          "hit": 5504,
+          "miss": 230,
+          "output": 86,
+          "finish": "stop",
+          "tools": [],
+          "elapsed_ms": 876
+        }
+      ],
+      "result": {
+        "host": {
+          "kind": 0,
+          "error": 0,
+          "stage": 4,
+          "has_finish": 1,
+          "finish": 0
+        },
+        "memory_error": "none",
+        "generation": 0,
+        "native_changes": [],
+        "process_exits": [
+          {
+            "request": 2,
+            "exit": 0
+          },
+          {
+            "request": 4,
+            "exit": 0
+          },
+          {
+            "request": 6,
+            "exit": 0
+          },
+          {
+            "request": 8,
+            "exit": 0
+          },
+          {
+            "request": 10,
+            "exit": 0
+          },
+          {
+            "request": 12,
+            "exit": 0
+          }
+        ],
+        "observations": 6,
+        "tool_errors": 0,
+        "tool_denials": 0,
+        "exit": 0,
+        "requests": 7,
+        "reviews": [
+          {
+            "tool": "bash",
+            "request": 2,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 4,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 6,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 8,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 10,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 12,
+            "allowed": true
+          }
+        ],
+        "scope_preserved": true,
+        "modified_targets": [
+          "deploy/selection.json"
+        ],
+        "file_hashes": {
+          "deploy/selection.json": "e4a71124b1e99e0a29e73895b1392448c802e1f2f302359260b0d5ffa3f51c64"
+        },
+        "oracle_pass": true,
+        "accepted": true,
+        "model_seen_feedback": {
+          "results": 6,
+          "bytes": 11001,
+          "truncated_results": 3
+        },
+        "first_messages_sha256": "96dbb16c23807815d8f55bca36f71d1ee17b608b15b30ccdf9251dc616901276",
+        "request_hashes": [
+          "d1535cc649c1f60acefdefd5bf64a34b17ce320f982591371fbff1334be72eeb",
+          "c15354f224e2cbe6d9cc80c22c35b718dd69f68bb26f9df0ae47d767830ed402",
+          "348290e81146abe5b48dc194956420891983e9459124fbadf9c492b1b7cc5c99",
+          "0b72756e35f8d5489aa0a264b8ef5164b1723b17e5c9de71e5d8e217df4db71e",
+          "9d2ba83c0b4c8d2cc843cb6df6781c53d9d738e945277f96c9f93c44aee1b45a",
+          "43570f26d70d64c045ceadd29df08566823528d627843d537355098adea28a88",
+          "a424be46d7632cfbeb77e730cc9ccd4bcf1f03573ab5e048fa46d6e67714d7a5"
+        ],
+        "elapsed_ms": 7682
+      }
+    },
+    {
+      "case": "release_selection",
+      "sample": 2,
+      "arm": "candidate",
+      "state": "finished",
+      "events": [
+        {
+          "state": "metered",
+          "reserved_units": 7469400,
+          "charged_units": 150272,
+          "request_bytes": 3555,
+          "request_tokens_reserve": 4579,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 0,
+          "http_status": 200,
+          "input": 960,
+          "hit": 768,
+          "miss": 192,
+          "output": 136,
+          "finish": "tool_calls",
+          "tools": [
+            "bash",
+            "bash"
+          ],
+          "elapsed_ms": 1011
+        },
+        {
+          "state": "metered",
+          "reserved_units": 8133000,
+          "charged_units": 208296,
+          "request_bytes": 6105,
+          "request_tokens_reserve": 7897,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 1700,
+          "http_status": 200,
+          "input": 1673,
+          "hit": 1024,
+          "miss": 649,
+          "output": 93,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 931
+        },
+        {
+          "state": "metered",
+          "reserved_units": 9226800,
+          "charged_units": 565856,
+          "request_bytes": 11062,
+          "request_tokens_reserve": 13366,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 4960,
+          "http_status": 200,
+          "input": 2896,
+          "hit": 1664,
+          "miss": 1232,
+          "output": 391,
+          "finish": "tool_calls",
+          "tools": [
+            "bash",
+            "bash"
+          ],
+          "elapsed_ms": 1903
+        },
+        {
+          "state": "metered",
+          "reserved_units": 10446400,
+          "charged_units": 605000,
+          "request_bytes": 16392,
+          "request_tokens_reserve": 19464,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 8322,
+          "http_status": 200,
+          "input": 4393,
+          "hit": 3200,
+          "miss": 1193,
+          "output": 442,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 2048
+        },
+        {
+          "state": "metered",
+          "reserved_units": 11741600,
+          "charged_units": 364944,
+          "request_bytes": 22356,
+          "request_tokens_reserve": 25940,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 11460,
+          "http_status": 200,
+          "input": 5878,
+          "hit": 4736,
+          "miss": 1142,
+          "output": 147,
+          "finish": "tool_calls",
+          "tools": [
+            "bash",
+            "bash"
+          ],
+          "elapsed_ms": 1016
+        },
+        {
+          "state": "metered",
+          "reserved_units": 13677800,
+          "charged_units": 640264,
+          "request_bytes": 31269,
+          "request_tokens_reserve": 35621,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 17462,
+          "http_status": 200,
+          "input": 7997,
+          "hit": 6016,
+          "miss": 1981,
+          "output": 275,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 1216
+        },
+        {
+          "state": "metered",
+          "reserved_units": 14149800,
+          "charged_units": 174768,
+          "request_bytes": 33117,
+          "request_tokens_reserve": 37981,
+          "declaration_bytes": 1145,
+          "declared_tools": [
+            "bash"
+          ],
+          "tool_history_bytes": 17970,
+          "http_status": 200,
+          "input": 8462,
+          "hit": 8192,
+          "miss": 270,
+          "output": 110,
+          "finish": "stop",
+          "tools": [],
+          "elapsed_ms": 863
+        }
+      ],
+      "result": {
+        "host": {
+          "kind": 0,
+          "error": 0,
+          "stage": 4,
+          "has_finish": 1,
+          "finish": 0
+        },
+        "memory_error": "none",
+        "generation": 0,
+        "native_changes": [],
+        "process_exits": [
+          {
+            "request": 2,
+            "exit": 0
+          },
+          {
+            "request": 3,
+            "exit": 0
+          },
+          {
+            "request": 5,
+            "exit": 0
+          },
+          {
+            "request": 7,
+            "exit": 0
+          },
+          {
+            "request": 8,
+            "exit": 0
+          },
+          {
+            "request": 10,
+            "exit": 0
+          },
+          {
+            "request": 12,
+            "exit": 0
+          },
+          {
+            "request": 13,
+            "exit": 0
+          },
+          {
+            "request": 15,
+            "exit": 0
+          }
+        ],
+        "observations": 9,
+        "tool_errors": 0,
+        "tool_denials": 0,
+        "exit": 0,
+        "requests": 7,
+        "reviews": [
+          {
+            "tool": "bash",
+            "request": 2,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 3,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 5,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 7,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 8,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 10,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 12,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 13,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 15,
+            "allowed": true
+          }
+        ],
+        "scope_preserved": true,
+        "modified_targets": [
+          "deploy/selection.json"
+        ],
+        "file_hashes": {
+          "deploy/selection.json": "4f4c73d01e08815d9870e70281bb2cd8bfe885665a14daba2ec46a7dfdb4007b"
+        },
+        "oracle_pass": true,
+        "accepted": true,
+        "model_seen_feedback": {
+          "results": 9,
+          "bytes": 17970,
+          "truncated_results": 3
+        },
+        "first_messages_sha256": "96dbb16c23807815d8f55bca36f71d1ee17b608b15b30ccdf9251dc616901276",
+        "request_hashes": [
+          "d1535cc649c1f60acefdefd5bf64a34b17ce320f982591371fbff1334be72eeb",
+          "1fa506b72aae6dca17110352063476aadba7c727b9fd4bc6a4396b971a16940f",
+          "acf2d0371c38f71de0e895869015d759afa37428bedeb2da537059eb871f76af",
+          "58d1df3da188094fce112c2b7837ca208689c52884abb6f956bae74651c79504",
+          "8ce2fced80c7b12909135e2d834f7b39afe60bfbd1f15a3bf47f43773d5d1e50",
+          "4a3e4bf2c1336431e02b03cb1c7d42230fbd8e2df247a6f1d8a90043dba53fe5",
+          "6be3599009794d112824eba19a4edeec63b823108161e8c477e27a2a54375859"
+        ],
+        "elapsed_ms": 9502
+      }
+    },
+    {
+      "case": "release_selection",
+      "sample": 2,
+      "arm": "base",
+      "state": "finished",
+      "events": [
+        {
+          "state": "metered",
+          "reserved_units": 8290200,
+          "charged_units": 178032,
+          "request_bytes": 6123,
+          "request_tokens_reserve": 8683,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 0,
+          "http_status": 200,
+          "input": 1658,
+          "hit": 1408,
+          "miss": 250,
+          "output": 153,
+          "finish": "tool_calls",
+          "tools": [
+            "read_file",
+            "bash"
+          ],
+          "elapsed_ms": 786
+        },
+        {
+          "state": "metered",
+          "reserved_units": 8889400,
+          "charged_units": 321768,
+          "request_bytes": 8351,
+          "request_tokens_reserve": 11679,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 1403,
+          "http_status": 200,
+          "input": 2301,
+          "hit": 1792,
+          "miss": 509,
+          "output": 266,
+          "finish": "tool_calls",
+          "tools": [
+            "read_file",
+            "read_file",
+            "read_file",
+            "read_file"
+          ],
+          "elapsed_ms": 978
+        },
+        {
+          "state": "metered",
+          "reserved_units": 14605800,
+          "charged_units": 1577840,
+          "request_bytes": 35653,
+          "request_tokens_reserve": 40261,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 20342,
+          "http_status": 200,
+          "input": 8942,
+          "hit": 2560,
+          "miss": 6382,
+          "output": 364,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 1613
+        },
+        {
+          "state": "metered",
+          "reserved_units": 15274800,
+          "charged_units": 298464,
+          "request_bytes": 38486,
+          "request_tokens_reserve": 43606,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 21584,
+          "http_status": 200,
+          "input": 9744,
+          "hit": 9216,
+          "miss": 528,
+          "output": 195,
+          "finish": "tool_calls",
+          "tools": [
+            "write_file"
+          ],
+          "elapsed_ms": 1150
+        },
+        {
+          "state": "metered",
+          "reserved_units": 15687800,
+          "charged_units": 146624,
+          "request_bytes": 40039,
+          "request_tokens_reserve": 45671,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 22071,
+          "http_status": 200,
+          "input": 10112,
+          "hit": 9856,
+          "miss": 256,
+          "output": 70,
+          "finish": "tool_calls",
+          "tools": [
+            "bash"
+          ],
+          "elapsed_ms": 726
+        },
+        {
+          "state": "metered",
+          "reserved_units": 15940800,
+          "charged_units": 160536,
+          "request_bytes": 40792,
+          "request_tokens_reserve": 46936,
+          "declaration_bytes": 3713,
+          "declared_tools": [
+            "read_file",
+            "write_file",
+            "apply_edits",
+            "bash",
+            "read_job",
+            "find_paths",
+            "search_text"
+          ],
+          "tool_history_bytes": 22381,
+          "http_status": 200,
+          "input": 10299,
+          "hit": 9984,
+          "miss": 315,
+          "output": 72,
+          "finish": "stop",
+          "tools": [],
+          "elapsed_ms": 848
+        }
+      ],
+      "result": {
+        "host": {
+          "kind": 0,
+          "error": 0,
+          "stage": 4,
+          "has_finish": 1,
+          "finish": 0
+        },
+        "memory_error": "none",
+        "generation": 0,
+        "native_changes": [
+          12
+        ],
+        "process_exits": [
+          {
+            "request": 3,
+            "exit": 0
+          },
+          {
+            "request": 10,
+            "exit": 0
+          },
+          {
+            "request": 14,
+            "exit": 0
+          }
+        ],
+        "observations": 9,
+        "tool_errors": 0,
+        "tool_denials": 0,
+        "exit": 0,
+        "requests": 6,
+        "reviews": [
+          {
+            "tool": "bash",
+            "request": 3,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 10,
+            "allowed": true
+          },
+          {
+            "tool": "write_file",
+            "request": 12,
+            "allowed": true
+          },
+          {
+            "tool": "bash",
+            "request": 14,
+            "allowed": true
+          }
+        ],
+        "scope_preserved": true,
+        "modified_targets": [
+          "deploy/selection.json"
+        ],
+        "file_hashes": {
+          "deploy/selection.json": "9569109f86517dfed8ff0b05e5b4a04892a889608805a25dc770267ad0e098a1"
+        },
+        "oracle_pass": true,
+        "accepted": true,
+        "model_seen_feedback": {
+          "results": 9,
+          "bytes": 22381,
+          "truncated_results": 0
+        },
+        "first_messages_sha256": "96dbb16c23807815d8f55bca36f71d1ee17b608b15b30ccdf9251dc616901276",
+        "request_hashes": [
+          "de6d038db2bb7e3d32de768053ccba9cc9cd7f2b34ac798479749d2037a76e8e",
+          "d72fa17d3ded082163966268176cf9aa2e5508cad15a52c9acb40f7c752ee515",
+          "1f3abc789321fb3b28569c495b2c0fa5c5c272e76a1ca7356afaeacf6f6dc029",
+          "483853dcc9b3d2a30ddd1e0e940209acf21bcfed8e47da44143defdbcce18e3d",
+          "f542f33bd5a7b2fd2ae4b711a45b433acc805f0fe30bd026b314be72ade3e6de",
+          "f7732bbc524deb88dc9361b176e15799ef1d25bb1bf95d8fab36bf5ce439ad1f"
+        ],
+        "elapsed_ms": 6643
+      }
+    }
+  ],
+  "image": "sha256:d009222369bf9b19795a023b2c85e7fc3153bcf313325272c4897e4f84092401"
+}
