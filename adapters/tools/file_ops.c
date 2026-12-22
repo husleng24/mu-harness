@@ -23,10 +23,39 @@
 #define WRITE_POOL 131072u
 #define PREVIEW_CAP 2048u
 
+typedef struct {
+    size_t request, model, action;
+    unsigned char *arguments;
+    size_t argument_size;
+    mu_workspace_id_t directory;
+    struct stat file;
+    char *bytes; /* NULL denotes absence, distinct from an empty file. */
+    int approved;
+} review_t;
+
+typedef enum { OBSERVED_ABSENT, OBSERVED_RANGE, REVIEWED, REPLACED, NEEDS_READ } source_t;
+typedef struct version {
+    struct version *next;
+    char path[PATH_CAP];
+    source_t source;
+    size_t model, length, read_version;
+    struct stat file;
+    /* The contiguous span inspected at one file identity. A review pins
+     * the whole original but is never a model read. For a replacement
+     * keep the proposed image as well: a short read must not let a
+     * different, unseen suffix pass the guard. */
+    uint64_t first, end;
+    char bytes[];
+} version_t;
+
 struct mu_files {
     int root;
     int pending_directory;
     char pending_name[64];
+    int require_review, versions_recycled, declare_inputs;
+    review_t review;
+    version_t *versions, *candidate;
+    size_t version_bytes;
     char output[MU_LOCAL_OUTPUT_CAP];
 };
 typedef struct mu_files reader_t;
@@ -209,12 +238,133 @@ int mu_local_text(const unsigned char *p, size_t n)
     return text_prefix(p, n, n) == n;
 }
 
+static version_t **version_slot(mu_files_t *files, const char *path)
+{
+    version_t **slot = &files->versions;
+    while (*slot && strcmp((*slot)->path, path)) slot = &(*slot)->next;
+    return slot;
+}
+
+/* A partial read authorizes no extra I/O. Keep only its actual range and
+ * descriptor metadata. For our own confirmed replacements we already have
+ * every resulting byte, without another racy lookup after rename. */
+static int stage_version(mu_files_t *files, const char *path, size_t model, source_t source,
+    const struct stat *file, uint64_t offset, const void *bytes, size_t length)
+{
+    version_t *v;
+    if (!files->require_review) return 1;
+    if (files->candidate || length > MU_LOCAL_FILE_CAP || sizeof(*v) + length > MU_LOCAL_VERSION_CAP)
+        return 0;
+    v = malloc(sizeof(*v) + length);
+    if (!v) return 0;
+    strcpy(v->path, path);
+    v->source = source;
+    v->read_version = 0;
+    v->model = model;
+    if (file) v->file = *file;
+    v->first = offset;
+    v->end = offset + (source == OBSERVED_RANGE || source == REVIEWED ? length : 0);
+    v->length = length;
+    if (length && bytes) memcpy(v->bytes, bytes, length);
+    files->candidate = v;
+    return 1;
+}
+
+/* A read can establish a first observation, confirm an existing basis,
+ * or supply part of a new one. After drift only a full, consistent span
+ * can replace the old basis. This is private accounting; never read ahead
+ * on disk to fill a gap in the model's actual observations. */
+static int stage_read(mu_files_t *files, const range_t *range, size_t model,
+    const struct stat *file, const unsigned char *bytes, size_t length)
+{
+    const version_t *old;
+    const char *prior = NULL;
+    uint64_t size = (uint64_t)file->st_size;
+    uint64_t first = range->offset, end = first + length;
+    uint64_t start = first, stop = end;
+    int same, join = 0;
+    if (!files->require_review) return 1;
+    if (end > size) return 0;
+    old = *version_slot(files, range->path);
+    if ((!first && end == size) || (!old && !files->versions_recycled))
+        return stage_version(files, range->path, model, OBSERVED_RANGE, file, first, bytes, length);
+
+    same = old && (old->source == OBSERVED_RANGE || old->source == REVIEWED || old->first < old->end)
+        && mu_local_same_file(&old->file, file);
+    if (same && old->first < old->end && first <= old->end && end >= old->first) {
+        uint64_t from = old->first > first ? old->first : first;
+        uint64_t to = old->end < end ? old->end : end;
+        prior = old->bytes + (old->source == REPLACED ? (size_t)old->first : 0);
+        if (to > from && memcmp(prior + (size_t)(from - old->first), bytes + (size_t)(from - first),
+                                (size_t)(to - from))) {
+            same = 0;
+        } else if (size <= MU_LOCAL_FILE_CAP) {
+            if (old->first < start) start = old->first;
+            if (old->end > stop) stop = old->end;
+            join = 1;
+        }
+    }
+    if (old && old->source == REPLACED && size == old->length &&
+        (!length || !memcmp(old->bytes + (size_t)first, bytes, length))) {
+        /* All reread bytes still agree with the known image. Keep that
+         * image until a complete fresh span supersedes it. */
+        source_t source = !start && stop == size ? OBSERVED_RANGE : REPLACED;
+        if (!stage_version(files, range->path, model, source, file, 0, old->bytes, old->length)) return 0;
+    } else {
+        source_t source = (!start && stop == size) ||
+            (same && (old->source == OBSERVED_RANGE || old->source == REVIEWED)) ? OBSERVED_RANGE : NEEDS_READ;
+        if (!stage_version(files, range->path, model, source, file, start, NULL, (size_t)(stop - start))) return 0;
+        if (join) memcpy(files->candidate->bytes + (size_t)(old->first - start), prior,
+                         (size_t)(old->end - old->first));
+        if (length) memcpy(files->candidate->bytes + (size_t)(first - start), bytes, length);
+    }
+    files->candidate->first = start;
+    files->candidate->end = stop;
+    return 1;
+}
+
+static void discard_version(mu_files_t *files, version_t **slot)
+{
+    version_t *old = *slot;
+    *slot = old->next;
+    files->version_bytes -= sizeof(*old) + old->length;
+    free(old);
+}
+
+static void settle_version(mu_files_t *files, int publish)
+{
+    version_t *v = files->candidate;
+    if (!v) return;
+    files->candidate = NULL;
+    if (publish) {
+        version_t **slot = version_slot(files, v->path);
+        if (*slot) discard_version(files, slot);
+        while (*slot) slot = &(*slot)->next;
+        v->next = NULL;
+        *slot = v;
+        files->version_bytes += sizeof(*v) + v->length;
+        /* Only an overwrite relies on this history. Keep reads and exact
+         * edits available under pressure, but never treat a missing entry
+         * as a first encounter after any eviction. */
+        while (files->version_bytes > MU_LOCAL_VERSION_CAP) {
+            discard_version(files, &files->versions);
+            files->versions_recycled = 1;
+        }
+    } else free(v);
+}
+
+void mu_files_finish_read(mu_files_t *files, mu_action_status_t status)
+{
+    settle_version(files, status == MU_ACTION_OK ||
+        (files->candidate && files->candidate->source == OBSERVED_ABSENT));
+}
+
 static int read_range(reader_t *r, const mu_request_t *request, const mu_cancel_t *cancel, mu_tool_output_t *out)
 {
     range_t range;
     struct stat before, after;
     unsigned char content[MU_READ_RANGE_CAP + 1u];
-    size_t used = 0, limit, length, encoded_size;
+    size_t used = 0, limit, length, encoded_size, read_version = 0;
     int fd = -1, readable;
     const char *cleanup = "none";
     char size_field[64] = "";
@@ -231,6 +381,9 @@ static int read_range(reader_t *r, const mu_request_t *request, const mu_cancel_
     failure = (read_failure_t){"read_open",
         "Check the relative path. Only regular, single-link files inside the workspace are readable."};
     fd = beneath(r->root, range.path, 0);
+    if (fd == -1 && errno == ENOENT && !stage_version(r, range.path, request->data.action.model_request_id,
+        OBSERVED_ABSENT, NULL, 0, NULL, 0))
+        failure = (read_failure_t){"read_resource", "Cannot retain the absent write target."};
     if (fd == MU_FD_CLOSE_FAILED) cleanup = "directory_close";
     if (fd == MU_FILE_CLOSE_FAILED) cleanup = "file_close";
     /* Use only the inspected leaf. A second path lookup could classify a
@@ -297,6 +450,15 @@ static int read_range(reader_t *r, const mu_request_t *request, const mu_cancel_
             (read_failure_t){"read_utf8", "Range is not valid UTF-8. Check both byte boundaries and the file encoding."};
         goto done;
     }
+    /* Do not revoke an earlier observation merely by confirming the same
+     * file a second time. After replacement or eviction never revive an ID. */
+    if (r->declare_inputs && !range.offset && length == (uint64_t)after.st_size) {
+        const version_t *prior = *version_slot(r, range.path);
+        read_version = request->id;
+        if (prior && prior->source == OBSERVED_RANGE && prior->read_version && prior->length == length &&
+            mu_local_same_file(&prior->file, &after) && (!length || !memcmp(prior->bytes, content, length)))
+            read_version = prior->read_version;
+    }
     failure = (read_failure_t){"read_resource", "Cannot allocate or encode the read result."};
     memory = malloc(WRITE_POOL);
     if (memory == NULL || !yyjson_alc_pool_init(&allocator, memory, WRITE_POOL) ||
@@ -305,11 +467,17 @@ static int read_range(reader_t *r, const mu_request_t *request, const mu_cancel_
     if (!yyjson_mut_obj_add_str(doc, root, "path", range.path) ||
         !yyjson_mut_obj_add_uint(doc, root, "offset", range.offset) ||
         !yyjson_mut_obj_add_uint(doc, root, "bytes", length) ||
+        (read_version && !yyjson_mut_obj_add_uint(doc, root, "read_version", read_version)) ||
         !yyjson_mut_obj_add_bool(doc, root, "more", used > length) ||
         !yyjson_mut_obj_add_strn(doc, root, "content", (const char *)content, length) ||
         (used > length && !yyjson_mut_obj_add_uint(doc, root, "next_offset", range.offset + length))) goto done;
     encoded = yyjson_mut_write_opts(doc, 0, &allocator, &encoded_size, NULL);
     if (!encoded || encoded_size > sizeof(r->output)) goto done;
+    if (!stage_read(r, &range, request->data.action.model_request_id, &after, content, length)) {
+        failure = (read_failure_t){"read_resource", "Cannot retain the read version for overwrite review."};
+        goto done;
+    }
+    if (r->candidate) r->candidate->read_version = read_version;
     memcpy(r->output, encoded, encoded_size);
     out->status = MU_ACTION_OK;
     out->output = (mu_bytes_t){ (const unsigned char *)r->output, encoded_size };
@@ -328,8 +496,17 @@ done:
     }
     return 0;
 }
+static void release_review(review_t *review)
+{
+    free(review->arguments);
+    free(review->bytes);
+    *review = (review_t){0};
+}
 int mu_files_close(mu_files_t *r)
 {
+    release_review(&r->review);
+    settle_version(r, 0);
+    while (r->versions) discard_version(r, &r->versions);
     if (r->pending_directory >= 0) {
         int rc;
         if (r->pending_name[0] != 0 && unlinkat(r->pending_directory, r->pending_name, 0) != 0 && errno != ENOENT) return 1;
@@ -360,17 +537,37 @@ typedef struct {
     mu_json_t json;
     const char *path, *old_text, *new_text;
     int overwrite;
+    size_t input_count;
+    struct { const char *path; size_t version; } inputs[MU_LOCAL_OUTPUT_CAP / MU_READ_RANGE_CAP];
 } mutation_t;
 
-static int mutation_parse(const mu_action_t *action, mu_local_operation_t operation, mutation_t *m)
+static int mutation_parse(mu_files_t *files, const mu_action_t *action, mu_local_operation_t operation, mutation_t *m)
 {
     yyjson_val *root, *overwrite;
     if (operation != MU_LOCAL_WRITE && operation != MU_LOCAL_EDIT) return 0;
     if (!mu_json_read(&m->json, action->arguments.data, action->arguments.size, MU_LOCAL_ARGUMENT_CAP)) return 0;
     root = yyjson_doc_get_root(m->json.doc);
-    if (!mu_json_object(root) || yyjson_obj_size(root) != 3) return 0;
+    if (!mu_json_object(root) || yyjson_obj_size(root) != (files->declare_inputs ? 4u : 3u)) return 0;
     m->path = mu_json_string(yyjson_obj_get(root, "path"));
     if (m->path == NULL || strlen(m->path) >= PATH_CAP || !mu_local_path(m->path)) return 0;
+    if (files->declare_inputs) {
+        yyjson_val *list = yyjson_obj_get(root, "depends_on"), *item;
+        size_t i, n;
+        if (!yyjson_is_arr(list) || yyjson_arr_size(list) > sizeof(m->inputs)/sizeof(*m->inputs)) return 0;
+        yyjson_arr_foreach(list, i, n, item) {
+            const char *path;
+            yyjson_val *id;
+            if (!mu_json_object(item) || yyjson_obj_size(item) != 2) return 0;
+            id = yyjson_obj_get(item, "read_version");
+            if (!yyjson_is_uint(id) || !yyjson_get_uint(id) || yyjson_get_uint(id) > (size_t)-1) return 0;
+            path = mu_json_string(yyjson_obj_get(item, "path"));
+            if (!path || strlen(path) >= PATH_CAP || !mu_local_path(path) || !strcmp(path, m->path)) return 0;
+            for (size_t j = 0; j < i; ++j) if (!strcmp(path, m->inputs[j].path)) return 0;
+            m->inputs[i].path = path;
+            m->inputs[i].version = (size_t)yyjson_get_uint(id);
+            ++m->input_count;
+        }
+    }
     if (operation == MU_LOCAL_WRITE) {
         m->new_text = mu_json_string(yyjson_obj_get(root, "content"));
         overwrite = yyjson_obj_get(root, "overwrite");
@@ -385,14 +582,14 @@ static int mutation_parse(const mu_action_t *action, mu_local_operation_t operat
     return m->new_text != NULL;
 }
 
-int mu_files_validate(const mu_action_t *action, mu_local_operation_t operation)
+int mu_files_validate(mu_files_t *files, const mu_action_t *action, mu_local_operation_t operation)
 {
     mutation_t m = {0};
     range_t range;
     int valid;
     if (operation == MU_LOCAL_READ) return parse(action, &range) ? 0 : 1;
     if (operation == MU_LOCAL_FIND || operation == MU_LOCAL_SEARCH) return mu_discovery_validate(operation, action);
-    valid = mutation_parse(action, operation, &m);
+    valid = mutation_parse(files, action, operation, &m);
     mu_json_close(&m.json);
     return valid ? 0 : 1;
 }
@@ -448,6 +645,179 @@ done:
     if (fd >= 0 && close(fd) != 0) { result = MU_TEXT_CLOSE_FAILED; *error = "Workspace file close failed"; }
     if (result == MU_TEXT_OK) buffer[used] = 0;
     return result;
+}
+
+static int mutation_parent(mu_files_t *files, const char *name, char path[PATH_CAP], char **leaf)
+{
+    char *slash;
+    strcpy(path, name);
+    slash = strrchr(path, '/');
+    if (!slash) {
+        *leaf = path;
+        return fcntl(files->root, F_DUPFD_CLOEXEC, 3);
+    }
+    *slash = 0;
+    *leaf = slash + 1;
+    return beneath(files->root, path, 1);
+}
+
+void mu_files_require_review(mu_files_t *files, int declare_inputs)
+{
+    files->require_review = 1;
+    files->declare_inputs = declare_inputs;
+}
+
+static int same_request(const review_t *review, const mu_request_t *request)
+{
+    const mu_action_t *a = &request->data.action.action;
+    return review->arguments && review->request == request->id &&
+        review->model == request->data.action.model_request_id && review->action == a->id &&
+        review->argument_size == a->arguments.size &&
+        !memcmp(review->arguments, a->arguments.data, a->arguments.size);
+}
+
+static int same_target(const review_t *review, const struct stat *dir, const struct stat *file, const char *bytes)
+{
+    if (review->directory.device != (uintmax_t)dir->st_dev || review->directory.inode != (uintmax_t)dir->st_ino)
+        return 0;
+    if (!file || !review->bytes) return !file && !review->bytes;
+    return mu_local_same_file(&review->file, file) && !memcmp(review->bytes, bytes, (size_t)file->st_size);
+}
+
+static int version_matches(const version_t *v, const struct stat *file, const char *bytes)
+{
+    size_t offset = 0;
+    if (!v || v->source == NEEDS_READ) return 0;
+    if (v->source == OBSERVED_ABSENT) return !file;
+    if (!file) return 0;
+    if (v->source == OBSERVED_RANGE || v->source == REVIEWED) {
+        if (!mu_local_same_file(&v->file, file) || v->first > (uint64_t)file->st_size ||
+            v->length > (uint64_t)file->st_size - v->first) return 0;
+        offset = (size_t)v->first;
+    } else if ((uint64_t)file->st_size != v->length) return 0;
+    return !v->length || !memcmp(v->bytes, bytes + offset, v->length);
+}
+
+static const char *check_version(mu_files_t *files, const char *path, size_t model,
+                                 const struct stat *file, const char *bytes)
+{
+    static const char changed[] = "Write target changed since observation. Read the entire file before proposing an overwrite.";
+    const version_t *v = *version_slot(files, path);
+    if (!v) return files->versions_recycled ?
+        "Earlier write evidence exceeded capacity. Read the entire file before proposing an overwrite." : NULL;
+    if (model && v->model == model)
+        return "An earlier action in this batch observed or changed this target. Review its result before overwriting.";
+    if (v->source == NEEDS_READ)
+        return "Unverified file contents. Read the entire file before proposing an overwrite.";
+    return version_matches(v, file, bytes) ? NULL : changed;
+}
+
+/* A dependency must name an existing complete observation. In particular,
+ * this is never permission to inspect an arbitrary additional file. */
+static const char *check_inputs(mu_files_t *files, const mutation_t *m, size_t model, const mu_cancel_t *cancel)
+{
+    char bytes[MU_READ_RANGE_CAP + 1u];
+    for (size_t i = 0; i < m->input_count; ++i) {
+        const version_t *v = *version_slot(files, m->inputs[i].path);
+        const char *error = "A declared input changed. Read it again and reconsider the proposal.";
+        struct stat now;
+        int fd;
+        if (!v || v->source != OBSERVED_RANGE || !model || v->model == model ||
+            v->first != 0 || v->length > MU_READ_RANGE_CAP || (uint64_t)v->file.st_size != v->length)
+            return "Each declared input requires an earlier complete read_file in this task.";
+        if (v->read_version != m->inputs[i].version)
+            return "A declared input version is outdated or mismatched. Read it again before deciding.";
+        if (stopped(cancel)) return "Input review cancelled";
+        fd = beneath(files->root, v->path, 0);
+        if (fd == MU_FILE_CLOSE_FAILED || fd == MU_FD_CLOSE_FAILED) return "Input review close failed";
+        if (fd < 0) return "Cannot inspect declared input";
+        if (!fstat(fd, &now) && mu_local_same_file(&v->file, &now)) {
+            if (snapshot(fd, &now, cancel, bytes, &error) == MU_TEXT_OK)
+                error = v->length && memcmp(bytes, v->bytes, v->length) ? "The declared input bytes changed." : NULL;
+        }
+        if (close(fd)) return "Input review close failed";
+        if (error) return error;
+    }
+    return NULL;
+}
+
+const char *mu_files_review(mu_files_t *files, mu_local_operation_t operation, const mu_request_t *request, const mu_cancel_t *cancel)
+{
+    static const char changed[] = "Write target changed during approval. Read the entire file before proposing an overwrite.";
+    const char *error = "Cannot inspect the write target for approval";
+    const mu_action_t *action = &request->data.action.action;
+    review_t *review = &files->review;
+    mutation_t m = {0};
+    struct stat dir, file;
+    char path[PATH_CAP], *leaf, *bytes = NULL;
+    int parent = -1, target = -1, pin = 0;
+    if (!files->require_review) return NULL;
+    /* A denial need not reach execute. Never borrow across callbacks, or
+     * carry an abandoned proposal into a later request. */
+    if (review->request != request->id) release_review(review);
+    if (!mutation_parse(files, action, operation, &m)) goto done;
+    pin = operation == MU_LOCAL_WRITE && m.overwrite;
+    error = check_inputs(files, &m, request->data.action.model_request_id, cancel);
+    if (error || (!pin && !m.input_count)) goto done;
+    if (!pin) goto bind;
+    error = "Cannot inspect the write target for approval";
+    if (stopped(cancel)) { error = "Write review cancelled"; goto done; }
+    parent = mutation_parent(files, m.path, path, &leaf);
+    if (parent == MU_FD_CLOSE_FAILED) error = "Write review directory close failed";
+    if (parent < 0 || fstat(parent, &dir)) goto done;
+    target = mu_local_inspect(parent, leaf);
+    if (target < 0) {
+        if (target == MU_FILE_CLOSE_FAILED) { error = "Write review file close failed"; goto done; }
+        if (errno != ENOENT) goto done;
+    } else {
+        if (fstat(target, &file) || !S_ISREG(file.st_mode) || file.st_nlink != 1 || file.st_size < 0) goto done;
+        error = "Write review file exceeds capacity";
+        if ((uint64_t)file.st_size > MU_LOCAL_FILE_CAP) goto done;
+        error = "Cannot allocate write review";
+        if (!(bytes = malloc((size_t)file.st_size + 1))) goto done;
+        if (snapshot(target, &file, cancel, bytes, &error) != MU_TEXT_OK) goto done;
+    }
+bind:
+    if (review->arguments) {
+        error = changed;
+        if (review->approved || !same_request(review, request) ||
+            (pin && !same_target(review, &dir, bytes ? &file : NULL, bytes))) goto done;
+        review->approved = 1;
+    } else {
+        unsigned char *arguments;
+        if (pin) error = check_version(files, m.path, request->data.action.model_request_id,
+                              bytes ? &file : NULL, bytes);
+        if (error) goto done;
+        arguments = malloc(action->arguments.size);
+        error = "Cannot allocate write review";
+        if (!arguments) goto done;
+        memcpy(arguments, action->arguments.data, action->arguments.size);
+        review->arguments = arguments;
+        /* A first, blind approval is still bound to the inspected file.
+         * Keep this constraint beyond rejection or a failed install. It
+         * gives no new read result to the model or a subsequent edit. */
+        if (pin && !*version_slot(files, m.path)) {
+            if (!stage_version(files, m.path, 0, bytes ? REVIEWED : OBSERVED_ABSENT,
+                               bytes ? &file : NULL, 0, bytes, bytes ? (size_t)file.st_size : 0)) goto done;
+            settle_version(files, 1);
+        }
+        review->argument_size = action->arguments.size;
+        review->request = request->id;
+        review->model = request->data.action.model_request_id;
+        review->action = action->id;
+        if (pin) review->directory = (mu_workspace_id_t){dir.st_dev, dir.st_ino};
+        if (bytes) review->file = file;
+        review->bytes = bytes;
+        bytes = NULL;
+    }
+    error = NULL;
+done:
+    if (target >= 0 && close(target)) error = "Write review file close failed";
+    if (parent >= 0 && close(parent)) error = "Write review directory close failed";
+    if (error || (!pin && !m.input_count)) release_review(review);
+    free(bytes);
+    mu_json_close(&m.json);
+    return error;
 }
 
 mu_text_result_t mu_local_snapshot(int inspected, const struct stat *before, const mu_cancel_t *cancel,
@@ -556,6 +926,8 @@ static char *change_json(const char *path, const char *before, size_t before_siz
         !yyjson_mut_obj_add_strn(doc, root, "after_preview", after + start, b) ||
         !yyjson_mut_obj_add_bool(doc, root, "preview_truncated", a < before_size || b < after_size)) goto done;
     encoded = yyjson_mut_write_opts(doc, 0, &allocator, &n, NULL);
+    /* Reserve the envelope before any replacement. Fixed error names,
+     * booleans and the optional verdict with a 64-bit request fit together. */
     if (encoded == NULL || n > MU_LOCAL_OUTPUT_CAP - 256u) goto done;
     copy = malloc(n + 1);
     if (copy != NULL) memcpy(copy, encoded, n + 1);
@@ -665,8 +1037,8 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
                    const mu_install_t *install)
 {
     mutation_t m = {0};
-    char path[PATH_CAP], *leaf, *slash, *old = NULL, *next = NULL, *change = NULL;
-    char temporary[64] = "";
+    char path[PATH_CAP], *leaf, *old = NULL, *next = NULL, *change = NULL;
+    char temporary[64] = "", feedback[96] = "";
     const char *error = "invalid_arguments", *cleanup_error = NULL;
     int parent = -1, inspected = -1, fd = -1, temp = -1, exists = 0, applied = 0, durable = 0, n;
     struct stat before, after;
@@ -678,7 +1050,11 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
         m.new_text = install->replacement;
         if (strlen(m.path) >= PATH_CAP || !mu_local_path(m.path) ||
             !mu_local_text((const unsigned char *)m.new_text, strlen(m.new_text))) goto done;
-    } else if (!mutation_parse(&request->data.action.action, operation, &m)) goto done;
+    } else if (!mutation_parse(files, &request->data.action.action, operation, &m)) goto done;
+    if (!install && files->require_review && (m.input_count || (operation == MU_LOCAL_WRITE && m.overwrite))) {
+        error = "missing_write_review";
+        if (!files->review.approved || !same_request(&files->review, request)) goto done;
+    }
     error = "previous_temporary_cleanup_pending";
     if (files->pending_directory >= 0) goto done;
     error = "cancelled";
@@ -686,10 +1062,7 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
     error = "allocation";
     old = malloc(MU_LOCAL_FILE_CAP + 1u); next = malloc(MU_LOCAL_FILE_CAP + 1u);
     if (old == NULL || next == NULL) goto done;
-    strcpy(path, m.path);
-    slash = strrchr(path, '/');
-    if (slash != NULL) { *slash = 0; leaf = slash + 1; parent = beneath(files->root, path, 1); }
-    else { leaf = path; parent = fcntl(files->root, F_DUPFD_CLOEXEC, 3); }
+    parent = mutation_parent(files, m.path, path, &leaf);
     error = "parent_directory";
     if (parent == MU_FD_CLOSE_FAILED) cleanup_error = "directory_close";
     if (parent < 0) goto done;
@@ -725,6 +1098,11 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
         if (used != old_size || fstat(fd, &after) != 0 || !mu_local_same_file(&before, &after)) goto done;
     }
     old[old_size] = 0;
+    if (!install && operation == MU_LOCAL_WRITE && m.overwrite && files->require_review) {
+        struct stat dir;
+        error = "reviewed_target_changed";
+        if (fstat(parent, &dir) || !same_target(&files->review, &dir, exists ? &before : NULL, old)) goto done;
+    }
     /* Recheck the reviewed preimage on the very descriptor used by the
      * replacement path. A separate preflight read cannot establish this. */
     if (install && install->expected &&
@@ -748,6 +1126,18 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
     change = change_json(m.path, old, old_size, next, new_size);
     if (change == NULL) goto done;
     if (exists && new_size == old_size && memcmp(old, next, old_size) == 0) { error = NULL; goto done; }
+    if (!install && files->require_review) {
+        /* An exact edit may preserve user changes outside its match, even
+         * outside the reported preview. Only carry a prior observation
+         * forward if the original really matched it. A full write supplies
+         * the whole replacement itself. */
+        const version_t *prior = *version_slot(files, m.path);
+        int known = operation == MU_LOCAL_WRITE ||
+            (prior && prior->source != REVIEWED && version_matches(prior, &before, old));
+        error = "write_version_capacity";
+        if (!stage_version(files, m.path, request->data.action.model_request_id,
+                           known ? REPLACED : NEEDS_READ, NULL, 0, next, known ? new_size : 0)) goto done;
+    }
     error = "change_report_capacity";
     if (changes && !mu_changes_prepare(changes, m.path, exists ? old : NULL, old_size, next, new_size)) goto done;
     error = "cancelled";
@@ -777,6 +1167,8 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
     if (n != 0) goto done;
     error = "cancelled";
     if (stopped(cancel)) goto done;
+    error = "declared_input_recheck_failed";
+    if (check_inputs(files, &m, request->data.action.model_request_id, cancel)) goto done;
     error = "target_changed";
     if (exists) {
         if (fstat(fd, &after) != 0 || !mu_local_same_file(&before, &after) ||
@@ -816,12 +1208,23 @@ done:
     if (inspected >= 0 && close(inspected) != 0 && cleanup_error == NULL) cleanup_error = "file_close";
     if (parent >= 0 && close(parent) != 0 && cleanup_error == NULL) cleanup_error = "directory_close";
     if (error == NULL) error = cleanup_error;
+    if (!install) settle_version(files, applied == 1);
     if (changes) mu_changes_finish(changes, request->id, applied, durable, cleanup_error != NULL);
+    if (changes && change && !install) {
+        const char *verdict = mu_changes_feedback(changes, m.path, applied, error != NULL, cancel);
+        if (verdict) {
+            n = snprintf(feedback, sizeof(feedback), ",\"check_snapshot\":{\"after_request\":%zu,\"verdict\":\"%s\"}",
+                         request->id, verdict);
+            if (n < 0 || (size_t)n >= sizeof(feedback)) { n = -1; goto release; }
+        }
+    }
     n = snprintf(files->output, sizeof(files->output),
-        "{\"applied\":%s,\"durability_confirmed\":%s,\"cleanup_pending\":%s,\"error\":\"%s\",\"cleanup_error\":\"%s\",\"change\":%s}",
+        "{\"applied\":%s,\"durability_confirmed\":%s,\"cleanup_pending\":%s,\"error\":\"%s\",\"cleanup_error\":\"%s\",\"change\":%s%s}",
         applied < 0 ? "null" : applied ? "true" : "false", durable ? "true" : "false",
         files->pending_directory >= 0 ? "true" : "false", error == NULL ? "none" : error,
-        cleanup_error == NULL ? "none" : cleanup_error, change == NULL ? "null" : change);
+        cleanup_error == NULL ? "none" : cleanup_error, change == NULL ? "null" : change, feedback);
+release:
+    if (!install) release_review(&files->review);
     free(change); free(next); free(old); mu_json_close(&m.json);
     if (n < 0 || (size_t)n >= sizeof(files->output)) return 1;
     out->status = error == NULL ? MU_ACTION_OK : MU_ACTION_ERROR;

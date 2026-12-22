@@ -15,7 +15,14 @@ enum { MU_FD_CLOSE_FAILED = -2, MU_FILE_CLOSE_FAILED = -3, MU_FILE_DIRECTORY = -
 typedef struct mu_files mu_files_t;
 int mu_files_open(const char *workspace, const mu_workspace_id_t *expected, mu_files_t **out);
 int mu_files_close(mu_files_t *files);
-int mu_files_validate(const mu_action_t *action, mu_local_operation_t operation);
+int mu_files_validate(mu_files_t *files, const mu_action_t *action, mu_local_operation_t operation);
+/* Only selected writable collections have prior workspace read consent.
+ * Once enabled, an overwrite requires both guards for this request. */
+void mu_files_require_review(mu_files_t *files, int declare_inputs);
+const char *mu_files_review(mu_files_t *files, mu_local_operation_t operation, const mu_request_t *request, const mu_cancel_t *cancel);
+/* Publish a staged range only if directory guidance did not replace it
+ * with an error. An observed absence never supplies file content. */
+void mu_files_finish_read(mu_files_t *files, mu_action_status_t status);
 int mu_files_execute(mu_files_t *files, mu_local_operation_t operation, const mu_request_t *request,
                      const mu_cancel_t *cancel, mu_tool_output_t *out, mu_changes_t *changes);
 /* Locally approved text transfer. NULL expected requires an absent target.
@@ -29,6 +36,10 @@ void mu_changes_command(mu_changes_t *changes, size_t request, const mu_tool_out
 int mu_changes_prepare(mu_changes_t *changes, const char *path, const char *old, size_t old_size,
                        const char *next, size_t new_size);
 void mu_changes_finish(mu_changes_t *changes, size_t request, int applied, int durable, int cleanup);
+/* After finish, return a static snapshot verdict only for the selected
+ * public output. NULL leaves the observation unchanged. Never retry a write. */
+const char *mu_changes_feedback(mu_changes_t *changes, const char *path, int applied, int failed,
+                                const mu_cancel_t *cancel);
 /* Return an owned fd, -1 on lookup failure or MU_FD_CLOSE_FAILED on cleanup
  * failure. A single dot names the pinned root. Preserve openat errno on
  * lookup failure so the launcher can distinguish path and resource errors. */

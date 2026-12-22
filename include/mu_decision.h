@@ -16,6 +16,14 @@ typedef enum {
     MU_FACT_OMIT    /**< Successful observation outside the requested scope or a lookup itself. */
 } mu_fact_kind_t;
 
+/** A separate, publicly observed document. Its last observation is displayed
+ * by exact source name independently of the primary fact. These are historical
+ * data only. No version proof, read permission or authority follows from them. */
+typedef struct {
+    mu_bytes_t name; /**< Nonempty UTF-8 identifier within this task, without NUL. */
+    mu_bytes_t content; /**< UTF-8 without NUL. NULL with size 0 means removed. A present empty file has non-NULL data. */
+} mu_fact_source_t;
+
 /** One borrowed description. Keys are exact, nonempty UTF-8 strings identifying
  * the object AND check scope. Values are public UTF-8 data. No embedded NUL.
  * Versions are for RESULT, INPUT and explicitly scoped errors only.
@@ -42,8 +50,13 @@ typedef enum {
  * All excerpts for that view must fit together after encoding. They are
  * partial, historical display data only, never a proof of applicability.
  * Neither rendering changes version matching or mu_decision_query.
- * Leave optional spans empty when unavailable. Recompile users of earlier
- * layouts for the trailing excerpt field.
+ * A RESULT or EVENT may also carry sources actually observed by this action,
+ * even when the primary operation failed. Denied actions cannot supply them.
+ * A later update, including one in the raw suffix, replaces that name only.
+ * A summary may omit document bodies as a group to fit its display budget.
+ * The observation index is provenance, never an extra lookup reference.
+ * Sources and their spans borrow like value. Leave unused fields zeroed.
+ * Recompile users of earlier layouts for the trailing source fields.
  */
 typedef struct {
     mu_fact_kind_t kind; /**< Zero is the conservative independent event. */
@@ -52,6 +65,8 @@ typedef struct {
     mu_bytes_t version;  /**< Opaque comparison bytes, never serialized as a field. */
     mu_bytes_t full_value; /**< Optional UTF-8 display text for RESULT only. */
     mu_bytes_t excerpt;    /**< Optional public UTF-8 selection from full_value, borrowed like value. */
+    const mu_fact_source_t *sources; /**< Optional ordered source updates, valid for source_count entries. */
+    size_t source_count; /**< Zero when no separate source was observed. */
 } mu_fact_t;
 
 struct mu_decision_snapshot;
@@ -77,10 +92,12 @@ typedef struct {
     mu_result_t (*describe)(void *context, const mu_action_t *action,
                            const mu_record_t *observation, mu_fact_t *fact);
     const struct mu_decision_snapshot *private_snapshot; /**< Session-owned. Initialize to NULL, never edit. */
-    /** Optional byte limit for the entire view with full values. If those
-     * do not fit, the limit applies to the encoded cost of adding excerpts
-     * to the compact view. Every view must still fit summary_bytes. Zero
-     * uses summary_bytes for both checks. Recompile earlier callers. */
+    /** Optional byte limit for the encoded source map with document bodies
+     * and, independently, the entire view with full values. On overflow
+     * the source index remains and nonempty bodies are marked omitted.
+     * When full values do not fit, this limit also bounds the encoded cost
+     * of adding excerpts to the compact view. Every view must still fit
+     * summary_bytes. Zero uses summary_bytes. Recompile earlier callers. */
     size_t detail_bytes;
 } mu_decision_memory_t;
 

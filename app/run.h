@@ -23,13 +23,14 @@ int mu_report_command(int argc, char **argv);
     "         [--allow-search] [--allow-write] [--allow-exec [--jobs] [--mcp JSON]] [--command-timeout-ms N (default 120000)]\n" \
     "         --requests N [--steps N] [--max-tokens N (not Codex)] [--activity]\n" \
     "         [--agents [--parallel 2] [--worktrees DIR [--include PATH]]] [--plan] [--skills] [--skills-dir /personal/directory] [--skill [project:|user:]NAME]\n" \
-    "         [--diff] [--track PATH] [--check ACTUAL REFERENCE]\n" \
+    "         [--diff] [--track PATH] [--check ACTUAL REFERENCE [--check-feedback]]\n" \
     "         [--memory keep|window|summary|adaptive|decision|checkpoint] [--memory-trigger-groups N] [--memory-keep-groups N]\n" \
     MU_RUN_STORE_OPTIONS \
     "         [--reasoning-effort LEVEL] -- TASK\n"
 
-/** Shared constraints for the one-shot memory options. */
-#define MU_RUN_MEMORY_HELP \
+/** Shared constraints for one-shot verification and memory options. */
+#define MU_RUN_HELP \
+    "--check-feedback requires --allow-write. Share only snapshot verdicts after approved edits of ACTUAL.\n" \
     "Default memory is decision with 2 recent groups and read_evidence. Set --memory-keep-groups N (N >= 1) without a trigger.\n" \
     "Use --memory keep for full history. Window and summary require trigger > keep >= 0.\n" \
     "Checkpoint and adaptive require trigger > keep >= 1. Checkpoint appends turns between historical snapshots.\n" \
@@ -59,6 +60,9 @@ int mu_tree_command(int argc, char **argv, const volatile sig_atomic_t *cancel);
  * Default memory is decision with two raw groups and task-local read_evidence.
  * Use --memory keep for the full history without the lookup tool.
  * Memory is volatile unless a store is explicitly selected; --recall is read-only.
+ * --check performs a local final comparison. With --check-feedback and
+ * --allow-write the model may also receive the snapshot verdict after an
+ * approved write_file or edit_file of ACTUAL. Do not use private answers.
  * --activity reports operation facts on stderr after the Host returns. A
  * reporting failure is visible even if the journal itself closed successfully.
  * --allow-search adds workspace path discovery and text search to --allow-read.

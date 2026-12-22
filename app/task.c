@@ -68,6 +68,7 @@ static int parse(int argc, char **argv, mu_task_options_t *out, mu_run_options_t
     for (i = 0; i < argc; ++i) {
         if (strcmp(argv[i], "--allow-read") == 0) o.allow_read = 1;
         else if (strcmp(argv[i], "--allow-search") == 0 && !search) { o.scope.search = 1; search = 1; }
+        else if (run && !strcmp(argv[i], "--declare-inputs") && !o.scope.declare_inputs) o.scope.declare_inputs = 1;
         else if (strcmp(argv[i], "--allow-write") == 0 && !write) { o.scope.write = 1; write = 1; }
         else if (strcmp(argv[i], "--allow-exec") == 0 && !exec) { o.scope.exec = 1; exec = 1; }
         else if (strcmp(argv[i], "--command-timeout-ms") == 0 && i + 1 < argc && timeout == 0) { if (!bounded(argv[++i], 1, 3600000, &timeout)) return 0; }
@@ -127,6 +128,7 @@ static int parse(int argc, char **argv, mu_task_options_t *out, mu_run_options_t
         else if (!o.mcp_config && !strcmp(argv[i], "--mcp") && i+1 < argc) o.mcp_config = argv[++i];
         else if (!o.jobs && !strcmp(argv[i], "--jobs")) o.jobs = 1;
         else if (run && !run->activity && strcmp(argv[i], "--activity") == 0) run->activity = 1;
+        else if (run && !run->check_feedback && !strcmp(argv[i], "--check-feedback")) run->check_feedback = 1;
         else if (run && !run->diff && strcmp(argv[i], "--diff") == 0) run->diff = o.capture = 1;
         else if (run && !run->track && strcmp(argv[i], "--track") == 0 && i + 1 < argc) {
             run->track = argv[++i]; o.capture = 1;
@@ -137,6 +139,7 @@ static int parse(int argc, char **argv, mu_task_options_t *out, mu_run_options_t
         else if (strcmp(argv[i], "--") == 0 && argc - i == 2) { o.text = argv[++i]; break; }
         else return 0;
     }
+    if (o.scope.declare_inputs && (!o.allow_read || !o.scope.write)) return 0;
     if (o.include_path && (!o.worktrees || !*o.include_path || *o.include_path == '/')) return 0;
     if (o.worktrees && (*o.worktrees != '/' || !o.worktrees[1] || !o.allow_read || !o.scope.write || !o.scope.exec)) return 0;
     if (!o.parallel && (agents || o.worktrees)) o.parallel = 1;
@@ -169,6 +172,7 @@ int mu_task_options_parse(int argc, char **argv, mu_run_options_t *out)
     if (((run.parent || run.task.snapshots) && !run.directory) ||
         (run.recall && (run.directory || run.task.scope.write || run.task.scope.exec))) return 0;
     if (run.task.plan) mu_task_restrict_plan(&run.task);
+    if (run.check_feedback && (!run.actual || !run.task.scope.write)) return 0;
     *out = run; return 1;
 }
 /* The provider may retain its instructions through a failed close. Compose
@@ -256,8 +260,9 @@ const char *mu_task_policy(const mu_memory_options_t *memory)
 {
     if (!memory) return TASK_POLICY ANSWER_POLICY;
     if (memory->mode == MU_MEMORY_DECISION || memory->mode == MU_MEMORY_CHECKPOINT) return RUN_POLICY
-        " In mu_decision, states and events report observations as of source_revision. Later tool results may supersede them. "
-        "Unknown applicability leaves current inputs unverified. Use read_evidence for missing historical details.";
+        " mu_decision records observations at source_revision, including directory_rules by path in sources. "
+        "Later updates prevail. Unknown applicability means unverified. "
+        "Use read_evidence for missing historical details.";
     if (memory->mode != MU_MEMORY_ADAPTIVE) return RUN_POLICY;
     return RUN_POLICY
         " In a projection, derived_summary may encode mu_progress: the earlier public records in order, "

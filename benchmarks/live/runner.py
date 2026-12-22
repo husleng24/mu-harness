@@ -119,13 +119,17 @@ def metered(event, client):
             and event['output'] <= event['max_tokens'])
 
 
-def peak_cny(events):
-    """Flash list price on 2026-12-18 at peak rates, not an invoice.
+UNITS_PER_CNY = 100_000_000
 
-    Rates are fen per million tokens. Accumulate integers before converting
-    to yuan. Only use events with valid, complete usage.
-    """
-    return sum(e['hit'] * 4 + e['miss'] * 200 + e['output'] * 800 for e in events) / 100_000_000
+
+def peak_units(events):
+    """Apply the Flash peak rates in fen per million tokens to complete, metered events."""
+    return sum(e['hit'] * 4 + e['miss'] * 200 + e['output'] * 800 for e in events)
+
+
+def peak_cny(events):
+    """Flash list price on 2026-12-18 at peak rates, not an invoice."""
+    return peak_units(events) / UNITS_PER_CNY
 
 
 def worker_tools(client):
