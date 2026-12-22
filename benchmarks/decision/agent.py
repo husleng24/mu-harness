@@ -85,7 +85,7 @@ def reply(text, turn):
     return dict(type="response.completed", response=dict(id=f"r{turn}", status="completed", output=output))
 
 
-def interact(command, respond, capture):
+def interact(command, respond, capture, *, encode=reply):
     """Run the same CLI transport for scripted and model-generated responses."""
     trace, final = [], []
     error = None
@@ -107,7 +107,7 @@ def interact(command, respond, capture):
                 if error:
                     break
                 try:
-                    event = reply(row["text"], len(trace))
+                    event = encode(row["text"], len(trace))
                 except ValueError:
                     error = "invalid_response"
                     break

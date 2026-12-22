@@ -1,7 +1,7 @@
 name: Coding delivery (hosted Qwen only)
 on:
   push:
-    branches: ['bench/coding-scout-01', 'bench/coding-pair-01']
+    branches: ['bench/coding-scout-02', 'bench/coding-pair-01']
 permissions:
   contents: read
 jobs:

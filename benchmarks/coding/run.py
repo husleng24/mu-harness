@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from projects import CASES, CORE, FORMAT, TASK
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "decision"))
-from agent import interact, load_reader, render, tool_calls
+from agent import interact, load_reader, render, reply, tool_calls
 from paired import compact
 from reader import WEIGHTS
 
@@ -80,20 +80,42 @@ def read(path):
 
 def command(work, arm, case, phase):
     cmd = container(work, True) + ["/" + arm, "run", "--model", "local", "--workspace", "/work",
-                                   "--allow-read", "--allow-search", "--steps", "96", "--activity",
-                                   "--command-timeout-ms", "4000"]
+                                   "--allow-read", "--allow-search", "--steps", "96", "--activity"]
     if phase != "single":
         cmd += ["--store", "/store"]
     if phase == "inspect":
         return cmd + ["--requests", "2", "--", "Investigate this issue for a handoff. " + case.description]
-    cmd += ["--allow-write", "--allow-exec"]
+    cmd += ["--allow-write", "--allow-exec", "--command-timeout-ms", "4000"]
     if phase == "resume":
         return cmd + ["--handoff", "1", "--requests", "12", "--", "Continue the investigation." + TASK]
     return cmd + ["--requests", "14", "--", case.description + TASK]
 
 
+def split_reply(text):
+    # Qwen may emit progress followed by a complete batch on a fresh line.
+    head, tag, body = text.partition("<tool_call>")
+    if not tag or not head.strip():
+        return "", text
+    if "</tool_call>" in head or not head.endswith("\n"):
+        raise ValueError("malformed commentary boundary")
+    return head, tag + body
+
+
+def exchange(text, turn):
+    head, body = split_reply(text)
+    response = reply(body, turn)
+    if head:
+        response["response"]["output"].insert(0, dict(
+            type="message", id=f"a{turn}", role="assistant", phase="commentary", status="completed",
+            content=[dict(type="output_text", text=head)]))
+    return response
+
+
 def generate(reader, body, step):
     model, _, template = reader
+    for item in body["input"]:
+        if item.get("phase") == "commentary" and isinstance(item["content"], list):
+            item["content"] = "".join(part["text"] for part in item["content"])
     prompt = render(template, body)
     ids = model.tokenize(prompt.encode(), add_bos=False, special=True)
     row = dict(input=len(ids), prompt=digest(prompt), output=0, text="")
@@ -140,14 +162,14 @@ def trial(arm, index, reader=None, plan=None):
                     return {"text": plan[phase][turn]}, None
                 return generate(reader, body, turn + (2 if phase == "resume" else 0))
 
-            result = interact(command(work, arm, case, phase), respond, False)
+            result = interact(command(work, arm, case, phase), respond, False, encode=exchange)
             require(result["exit"] in (0, 1), "peer unavailable: " + result["diagnostic"][-500:])
             require(result["trace"], "no valid CLI request: " + result["diagnostic"][-500:])
             observed.extend(activity(result))
             for n, row in enumerate(result["trace"]):
                 if result["error"] and n + 1 == len(result["trace"]):
                     continue
-                calls.extend(tool_calls(row["text"]))
+                calls.extend(tool_calls(split_reply(row["text"])[1]))
             runs.append(dict(phase=phase, **result))
             if phase == "inspect" and result["error"]:
                 break
@@ -167,6 +189,13 @@ def trial(arm, index, reader=None, plan=None):
 
 
 def controls():
+    for invalid in ("text " + read(CORE), read(CORE) + " suffix", read(CORE) + " text " + read(CORE),
+                    "progress\n<tool_call>{}", "</tool_call>\n" + read(CORE)):
+        try:
+            exchange(invalid, 1)
+        except ValueError:
+            continue
+        raise ValueError("malformed batch accepted")
     for i, case in enumerate(CASES, 1):
         for fixed in (False, True):
             with TemporaryDirectory() as root:
@@ -179,7 +208,7 @@ def controls():
             path, old, new = case.fixes[0]
             edit = propose("edit_file", dict(path=path, old_text=old, new_text=new))
             check = propose("run_process", CHECK)
-            correct = [read(path), edit, check, "Fixed and verified"]
+            correct = ["Inspecting the implementation.\n" + read(path), edit, check, "Fixed and verified"]
             plan = (dict(single=correct) if i == 1 else
                     dict(inspect=[read("check.py"), read(path)], resume=correct))
             row = trial(arm, i, plan=plan)
