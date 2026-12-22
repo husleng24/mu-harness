@@ -6,9 +6,8 @@
 static int project_check(yyjson_val *root)
 {
     yyjson_val *argv = yyjson_obj_get(root, "argv");
-    size_t n = yyjson_arr_size(argv);
     return yyjson_equals_str(yyjson_obj_get(root, "cwd"), ".") &&
-        (n == 2 || (n == 3 && yyjson_equals_str(yyjson_arr_get(argv, 1), "-B"))) &&
+        yyjson_arr_size(argv) == 3 && yyjson_equals_str(yyjson_arr_get(argv, 1), "-B") &&
         yyjson_equals_str(yyjson_arr_get_first(argv), "python3") &&
         yyjson_equals_str(yyjson_arr_get_last(argv), "check.py");
 }

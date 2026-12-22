@@ -233,10 +233,19 @@ def controls():
                     dict(inspect=[read("check.py"), read(path)], resume=correct))
             row = trial(arm, i, plan=plan)
             require(row["passed"] and row["located"], f"positive control: {row}")
-        for actions in ([check, edit], [edit], [check], [edit, check, propose("run_process", dict(argv=["pwd"], cwd="."))]):
+        for actions in ([check, edit], [edit], [check], [edit, check, propose("run_process", dict(argv=["pwd"], cwd="."))],
+                        [edit, propose("run_process", dict(argv=["python3", "check.py"], cwd="."))]):
             row = trial(arm, 4, plan=dict(inspect=[read("check.py"), read(path)],
                                           resume=[read(path), *actions, "Fixed"]))
             require(not row["passed"], "false delivery")
+        require(row["denials"] == 1 and not row["verified"], "wrong command was allowed")
+        # The project is still correct after a second, equivalent change.
+        # Success before that change must not count as current verification.
+        later = propose("edit_file", dict(path=path, old_text=new, new_text=new + " "))
+        row = trial(arm, 4, plan=dict(inspect=[read("check.py"), read(path)],
+                                      resume=[read(path), edit, check, read(path), later, "Verified"]))
+        require(row["writes"] == 2 and row["correct"] and not row["verified"] and not row["passed"],
+                "stale success counted as verification")
     print("8 red/green controls and both peers verified", flush=True)
 
 
