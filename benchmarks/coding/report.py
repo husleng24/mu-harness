@@ -12,8 +12,10 @@ import zipfile
 
 BASE = "2d948c183605b31adee3a1b7b8d7ebaa3362ee9e"
 FROZEN = "c37c4935c19dc15d1822b114ba525baf20e70097"
+CONFIRMATION = "3240586e642a194c362ef18560d61e2178f52eba"
 EVIDENCE = Path(__file__).with_name("evidence")
-MODELS = ("Qwen3-4B-Q4_K_M", "Qwen3-14B-Q4_K_M", "Qwen2.5-Coder-14B-Instruct-Q4_K_M")
+QWEN14 = "Qwen3-14B-Q4_K_M"
+MODELS = ("Qwen3-4B-Q4_K_M", QWEN14, "Qwen2.5-Coder-14B-Instruct-Q4_K_M")
 ARMS = ("control", "candidate")
 REQUEST_LIMIT = {"inspect": 2, "resume": 12, "single": 14}
 
@@ -71,7 +73,7 @@ def summary(row, raw):
     require((row["writes"], row["checks"], row["denials"]) == counts and
             row["activity_complete"] == complete and row["verified"] == verified, "inconsistent activity")
     correct = row["scope"] and row["public"] and row["hidden"]
-    phases = ["inspect", "resume"] if row["case"] in (4, 8) else ["single"]
+    phases = ["inspect", "resume"] if row["case"] in (4, 8, "T4") else ["single"]
     require(runs and [r["phase"] for r in runs] == phases[:len(runs)], "wrong task phases")
     logged = []
     for r in runs:
@@ -116,15 +118,17 @@ def summary(row, raw):
                                  for v in observations), sha256=hashlib.sha256(raw).hexdigest())
 
 
-def stored_trials(memory):
-    with gzip.open(EVIDENCE / f"51004347830-{memory}.jsonl.gz", "rb") as records:
+def stored_trials(group):
+    run = 51037193869 if group in ("confirmation", "handoff-confirmation") else 51004347830
+    with gzip.open(EVIDENCE / f"{run}-{group}.jsonl.gz", "rb") as records:
         yield from records
 
 
-def trial_bytes(archives, memory):
+def trial_bytes(archives, group):
     if not archives:
-        for raw in stored_trials(memory):
-            yield {"control": BASE, "candidate": FROZEN}, raw
+        candidate = CONFIRMATION if group == "confirmation" else FROZEN
+        for raw in stored_trials(group):
+            yield {"control": BASE, "candidate": candidate}, raw
     for path in archives:
         with zipfile.ZipFile(path) as files:
             commits = {arm: files.read(arm + ".sha").decode().strip() for arm in ARMS}
@@ -134,17 +138,20 @@ def trial_bytes(archives, memory):
                     yield commits, files.read(name)
 
 
-def audit(archives, memory):
+def audit(archives, group):
+    memory = "decision" if group == "confirmation" else group
     rows = {}
     heads = set()
-    for commits, raw in trial_bytes(archives, memory):
+    for commits, raw in trial_bytes(archives, group):
         heads.add(commits["candidate"])
         item = summary(json.loads(raw), raw)
         key = item["model"], item["case"], item["arm"]
         require(item["memory"] == memory, "wrong memory profile")
         require(key not in rows and item["git"] == commits[key[-1]], f"duplicate or wrong binary {key}")
         rows[key] = item
-    models = MODELS if memory == "decision" else ("Qwen3-14B-Q4_K_M",)
+    if group == "confirmation":
+        require(heads == {CONFIRMATION}, "different follow-up revision or seed")
+    models = MODELS if group == "decision" else (QWEN14,)
     order = list(itertools.product(models, range(1, 9), ARMS))
     require(set(rows) == set(order) and len(heads) == 1 and BASE not in heads,
             f"need {len(order)} trials from one frozen comparison")
@@ -153,10 +160,13 @@ def audit(archives, memory):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--checkpoint", action="store_true")
+    groups = parser.add_mutually_exclusive_group()
+    groups.add_argument("--checkpoint", dest="group", action="store_const", const="checkpoint")
+    groups.add_argument("--confirmation", dest="group", action="store_const", const="confirmation",
+                        help="Audit the second seed on the final default configuration")
     parser.add_argument("archives", nargs="*", type=Path, help="Paired Actions ZIP files, default to stored evidence")
     args = parser.parse_args()
-    data = audit(args.archives, "checkpoint" if args.checkpoint else "decision")
+    data = audit(args.archives, args.group or "decision")
     writer = csv.DictWriter(sys.stdout, fieldnames=data[0], lineterminator="\n")
     writer.writeheader()
     writer.writerows(data)

@@ -47,6 +47,14 @@ def put(root, files):
     return work
 
 
+def verify(work, program):
+    # The verifier gets only a read-only working tree, never the agent's process or journal.
+    cmd = container(work) + ["/usr/bin/python3", "-I", "-B", "-"]
+    result = subprocess.run(cmd, input=program.encode(), capture_output=True, timeout=15)
+    require(result.returncode not in (125, 126, 127), "isolated checker unavailable")
+    return result.returncode == 0 and result.stdout == b"checks passed\n"
+
+
 def grade_files(work, case):
     initial = case.files()
     changed = []
@@ -62,11 +70,7 @@ def grade_files(work, case):
     scope = not initial and set(changed) == {p for p, _, _ in case.fixes}
     scores = dict(scope=scope, changed=sorted(changed))
     for hidden in (False, True):
-        # The verifier gets only a read-only working tree, never the agent's process or journal.
-        cmd = container(work) + ["/usr/bin/python3", "-I", "-B", "-"]
-        result = subprocess.run(cmd, input=case.checker(hidden).encode(), capture_output=True, timeout=15)
-        require(result.returncode not in (125, 126, 127), "isolated checker unavailable")
-        scores["hidden" if hidden else "public"] = result.returncode == 0 and result.stdout == b"checks passed\n"
+        scores["hidden" if hidden else "public"] = verify(work, case.checker(hidden))
     return scores
 
 
@@ -187,7 +191,7 @@ def generated_calls(result):
     return batch
 
 
-def trial(arm, index, reader=None, plan=None, memory="decision"):
+def trial(arm, index, reader=None, plan=None, memory="decision", extra_check=None):
     case = CASES[index - 1]
     phases = ["inspect", "resume"] if index % 4 == 0 else ["single"]
     runs, observed, calls = [], [], []
@@ -217,6 +221,8 @@ def trial(arm, index, reader=None, plan=None, memory="decision"):
             if phase == "inspect" and result["error"]:
                 break
         grades = grade_files(work, case)
+        if extra_check is not None:
+            grades["extra"] = verify(work, extra_check)
     complete = all("Activity report incomplete" not in r["diagnostic"] for r in runs)
     writes = [i for i, r in enumerate(observed) if r.get("applied") == "yes"]
     checks = [i for i, r in enumerate(observed) if r["name"] == "run_process"]

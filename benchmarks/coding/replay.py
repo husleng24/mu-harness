@@ -3,10 +3,12 @@ import itertools
 import json
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from continuation import interrupt
-from report import ARMS, BASE, FROZEN, MODELS, audit, stored_trials
-from run import require, trial
+from extended import program
+from report import ARMS, BASE, CONFIRMATION, FROZEN, MODELS, QWEN14, audit, stored_trials
+from run import CASES, put, require, trial, verify
 
 
 def recorded(stage, turn):
@@ -30,23 +32,41 @@ def replay(saved):
     def plan(phase, turn):
         return recorded(stages[phase], turn)
 
-    actual = trial(saved["arm"], saved["case"], plan=plan, memory=saved["memory"])
+    extra = program(saved["case"]) if saved["correct"] else None
+    actual = trial(saved["arm"], saved["case"], plan=plan, memory=saved["memory"], extra_check=extra)
     for key in ("observed", "calls", "activity_complete", "located", "writes", "checks", "denials",
                 "changed", "scope", "public", "hidden", "normal", "correct", "verified", "passed"):
         require(actual[key] == saved[key], f"changed {key} for {identity}")
     require(len(actual["runs"]) == len(stages), f"changed phases for {identity}")
     for run in actual["runs"]:
         compare(run, stages[run["phase"]], identity)
+    # New inputs cannot change historical grades. Report exceptions separately.
+    if saved["correct"]:
+        print("Additional checks", *identity, actual["extra"], flush=True)
+        return actual["extra"]
+    return None
 
 
-def handoffs():
+def extra_controls():
+    for index, case in enumerate(CASES, 1):
+        for fixed in (False, True):
+            with TemporaryDirectory() as root:
+                work = put(root, case.files(fixed))
+                require(verify(work, program(index)) == fixed, f"invalid additional checker for {index}")
+    print("Additional checks rejected all eight defects and accepted all eight fixes", flush=True)
+
+
+def handoffs(candidate):
     scenarios = ("unchanged", "reverted", "reverted_after_check")
-    todo = set(itertools.product(MODELS, scenarios, ARMS))
-    for line in stored_trials("handoff-frozen"):
+    models = MODELS if candidate == FROZEN else (QWEN14,)
+    todo = set(itertools.product(models, scenarios, ARMS))
+    count = len(todo)
+    group = "handoff-frozen" if candidate == FROZEN else "handoff-confirmation"
+    for line in stored_trials(group):
         saved = json.loads(line)
         arm = saved["arm"]
         identity = (saved["model"], saved["situation"], arm)
-        require(identity in todo and saved["git"] == (BASE if arm == "control" else FROZEN),
+        require(identity in todo and saved["git"] == (BASE if arm == "control" else candidate),
                 f"unexpected handoff {identity}")
         todo.remove(identity)
         # Rebuild the prefix and the interrupted workspace in fresh processes.
@@ -56,17 +76,20 @@ def handoffs():
         for key, value in actual.items():
             require(saved[key] == value, f"changed {key} for {identity}")
     require(not todo, f"missing handoffs {todo}")
-    print("18 interrupted workspaces, handoffs and grades reproduced", flush=True)
+    print(f"{count} interrupted workspaces, handoffs and grades reproduced", flush=True)
 
 
 if __name__ == "__main__":
     require(os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("RUNNER_ENVIRONMENT") == "github-hosted",
             "hosted only")
-    for arm, revision in (("control", BASE), ("candidate", FROZEN)):
-        require(Path(f"results/{arm}.sha").read_text().strip() == revision, "wrong source checkout")
-    for profile in ("decision", "checkpoint"):
+    candidate = Path("results/candidate.sha").read_text().strip()
+    require(Path("results/control.sha").read_text().strip() == BASE and candidate in (FROZEN, CONFIRMATION),
+            "wrong source checkout")
+    profiles = ("decision", "checkpoint") if candidate == FROZEN else ("confirmation",)
+    extra_controls()
+    for profile in profiles:
         rows = audit([], profile)
-        for line in stored_trials(profile):
-            replay(json.loads(line))
+        checks = [replay(json.loads(line)) for line in stored_trials(profile)]
+        print(f"{profile}: additional checks passed {checks.count(True)}/{len(checks) - checks.count(None)}")
         print(f"{profile}: {len(rows)} action sequences, exit states and grades reproduced", flush=True)
-    handoffs()
+    handoffs(candidate)

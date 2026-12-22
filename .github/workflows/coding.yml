@@ -13,6 +13,11 @@ jobs:
   controls:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # Both recorded peers are pinned. Other suites build the selected ref once.
+        revision: ${{ fromJSON(inputs.suite == 'replay' && '["c37c4935c19dc15d1822b114ba525baf20e70097","3240586e642a194c362ef18560d61e2178f52eba"]' || '["current"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -25,7 +30,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: inputs.suite == 'replay'
         with:
-          ref: c37c4935c19dc15d1822b114ba525baf20e70097
+          ref: ${{ matrix.revision }}
           path: frozen
           persist-credentials: false
       - name: Check both CLIs in offline containers
@@ -33,11 +38,14 @@ jobs:
           SUITE: ${{ inputs.suite }}
         run: |
           if [[ "$SUITE" == replay ]]; then
+            python3 -B benchmarks/coding/check_records.py
             python3 -B benchmarks/coding/report.py | cmp - benchmarks/coding/paired.csv
             python3 -B benchmarks/coding/report.py --checkpoint | cmp - benchmarks/coding/checkpoint.csv
+            python3 -B benchmarks/coding/report.py --confirmation | cmp - benchmarks/coding/confirmation.csv
             bash benchmarks/coding/hosted.sh replay
           else
             bash benchmarks/coding/hosted.sh
+            python3 -B benchmarks/coding/check_notices.py
           fi
   coding:
     needs: controls

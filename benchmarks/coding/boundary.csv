@@ -1,0 +1,7 @@
+model,case,arm,git,trigger,scripted,model_requests,retained,first,first_offset,first_repeated,read_next,fresh_writes,successful_checks,located,correct,verified,denials,normal,passed,actions,sha256
+Qwen3-14B-Q4_K_M,next,control,ed02ce51cdb384f3aa2bc5e2841d2d4f679f7bce,8,9,5,2,find_paths,,0,0,0,0,0,0,0,0,0,0,find_paths search_text read_file read_file read_file,d9c3f8564f6c3a94f2ea505a285294fe2fd220720606541b93e2e117f0f630ec
+Qwen3-14B-Q4_K_M,next,candidate,ed02ce51cdb384f3aa2bc5e2841d2d4f679f7bce,9,9,4,9,read_file,28672,0,1,1,1,1,0,1,0,1,0,read_file edit_file run_process,43f43240f45560569132f4f3a9be287bee78538127c19c833f8ee2538a73debe
+Qwen3-14B-Q4_K_M,visible,control,ed02ce51cdb384f3aa2bc5e2841d2d4f679f7bce,8,9,5,2,search_text,,0,0,1,1,1,1,1,0,1,1,search_text read_file edit_file run_process,77c107e667af429f835284220b6c1baaa323bd5759f0dacf2eeca11a36c8f3f5
+Qwen3-14B-Q4_K_M,visible,candidate,ed02ce51cdb384f3aa2bc5e2841d2d4f679f7bce,9,9,4,9,read_file,28672,0,1,1,1,1,1,1,0,1,1,read_file edit_file run_process,6f2dabd99d6d6cbe8407c7844077c41205f692845f4bcecb099b1e0e382a3306
+Qwen3-14B-Q4_K_M,checked,control,ed02ce51cdb384f3aa2bc5e2841d2d4f679f7bce,8,9,1,2,answer,,0,0,0,0,1,1,1,0,1,1,,617b3e6fa4f2ff3554a258ece98bb59faaa7654104993be3cacde7b54d3da422
+Qwen3-14B-Q4_K_M,checked,candidate,ed02ce51cdb384f3aa2bc5e2841d2d4f679f7bce,9,9,1,9,answer,,0,0,0,0,1,1,1,0,1,1,,f4e185fd72aab0571e463820f27433135a1960f4a9adac15a8a91a3cbb0f5b9f

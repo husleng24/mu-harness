@@ -1,0 +1,4 @@
+run,model,case,source_count,arm,git,requests,denials,writes,checks,normal,scope,public,hidden,correct,verified,passed,stop,actions,changed,sha256
+51055100403,Qwen3-14B-Q4_K_M,T1,32,pi,d822aa09df1b9accdfb66c4c5e00d4146e49c175,13,0,3,3,1,1,1,1,1,1,1,normal,read/error find ls read edit bash/error read edit bash/error read edit bash,src/calendar_slots.py,46061fb95051e59ba519e69cbc0e12b24e19cf59f8e6daa00837690c784913e4
+51055100403,Qwen3-14B-Q4_K_M,T2,32,pi,d822aa09df1b9accdfb66c4c5e00d4146e49c175,5,0,0,0,1,0,0,0,0,0,0,normal,read/error find find ls,,eae5fea91a782e4fcf0873cb8c84364539b22ab8041cd45ebbf3c7b288efcaaa
+51055100403,Qwen3-14B-Q4_K_M,T3,152,pi,d822aa09df1b9accdfb66c4c5e00d4146e49c175,12,0,3,3,1,1,1,1,1,1,1,normal,read/error find read edit bash/error read edit bash/error read edit bash,src/ticket_titles.py,01f953bc0be813bd590270d32b3a0668351fd4e97d321c3358e484e4459f20bc

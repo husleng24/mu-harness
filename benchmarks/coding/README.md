@@ -1,5 +1,7 @@
 # 从缺陷报告到修改后复验
 
+[结果、逐题得失和限制](RESULTS.md) · [默认配置复测](confirmation.csv) · [新项目](transfer.csv) · [实际仓库](repositories.csv)
+
 基线为 [2d948c1](https://github.com/husleng24/mu-harness/commit/2d948c183605b31adee3a1b7b8d7ebaa3362ee9e)。只在 GitHub 托管的标准 Linux 运行器上做无密钥实验。先用 1–4 题诊断。冻结候选后用 1–8 题配对，其中 5–8 题只用于检验。交替运行先后次序。各题各条件各模型一次。任务总计 8 个小型 Python 项目，功能为人工构造，每组包括单文件、多文件和分两次启动的交接。不同模型的结果单列。
 
 模型从题面和根规则开始，自己查找实现、修改代码、调用项目检查并作答。无任务路径、正确编辑或参考答案注入。第 4、8 题先给同一模型 2 次只读的定位机会，再通过 SQLite 和真实 `--handoff` 在新进程中接手。其余题一轮任务 14 次。接续阶段 12 次。早停、拒绝、错误、未用额度和中断均保留。接续题只检验短暂中断，不代表百轮长程表现。另用确定性测试验证长序列边界。
@@ -46,21 +48,63 @@ python3 -B benchmarks/coding/report.py /path/to/paired/coding-pair-*.zip > paire
 2. 开发期只有 Qwen3-14B 的 Checkpoint 试次比本型号默认模式多完成一题。另用 `--memory checkpoint --memory-trigger-groups 8 --memory-keep-groups 2` 在主线和候选各跑该型号的全部八题。四个 `coding-checkpoint-*.zip` 用 `report.py --checkpoint` 单独审计。两种记忆配置跨作业，不能将它们当成同一运行器内的配对。
 3. 三款模型独立验收 70 次脚本调用后的自主接续。三个 `coding-resume-*.zip` 单独报告，既不增加八题分母，也不把重复的题面和初始输入当作不同的独立样本。
 
+### 交付分支的独立复测
+
+显式交接改回原指引后，按[复测方案](https://github.com/husleng24/mu-harness/blob/3240586e642a194c362ef18560d61e2178f52eba/benchmarks/coding/VERIFY.md)用同一个 14B 模型对比主线与最终默认配置。两边每步使用 1031 加步号作为第二套种子。相同八题与三个中断状态均保留完整对照。与第一次评分分开列出，不能把同一题的两次成绩当作新题。复测版与 [495fe08](https://github.com/husleng24/mu-harness/commit/495fe083c8c843268ff85e557738cc600ea6f54d) 的产品源码相同。模型试次结束后，分支在终答后增加了命令证据提示。提示只通过离线用例验证。
+
+### 新项目的独立检验
+
+[四个新项目](https://github.com/husleng24/mu-harness/blob/8a9937d3130411e0e6d0ba33e1864756fb101186/benchmarks/coding/TRANSFER.md)使用不同题面和路径，沿用命令、授权流程、默认记忆和独立验收。T1、T2 的 `src` 各有 32 个模块，T3、T4 各 152 个。授权夹具只允许修改 `src` 下已有的单层 Python 文件，包含与任务无关的模块。逐项比较所有文件，改到无关模块仍不算成功。工作区和验收实现保存在[实验分支](https://github.com/husleng24/mu-harness/tree/8a9937d3130411e0e6d0ba33e1864756fb101186/benchmarks/coding)。只将评分和公开记录带回本分支，避免改变首轮工作区。
+
+[Pi 的事后对照](https://github.com/husleng24/mu-harness/blob/d822aa09df1b9accdfb66c4c5e00d4146e49c175/benchmarks/coding/PI-TRANSFER.md)只取上述 T1 到 T3。保持相同检查命令、工具授权范围、模型和独立验收，使用 Pi 原生工具与 Chat 传输。逐次比对编辑前后源码字节，另列[结果](pi-transfer.csv)。
+
 ### 复核已发布的结果
 
-[工作流](../../.github/workflows/coding.yml)只提供手动入口。GitHub 在默认分支包含该工作流后才显示手动入口。默认 `controls` 在禁网容器验证缺陷、参考修复、被拒操作、过时验证和中断接手，不安装模型。`replay` 还分别检出原主线和冻结候选，读回公开合成题的历史提案，在全新工作区用相同 CLI、授权和独立验收重新执行。选 `paired` 才会在托管机取用权重产生新答案，这个选项会启动 19 个推理作业。任务代码和提案均视为不可信数据，只在临时容器运行。
+[工作流](../../.github/workflows/coding.yml)只提供手动入口。GitHub 在默认分支包含该工作流后才显示手动入口。默认 `controls` 在禁网容器验证缺陷、参考修复、被拒操作、过时验证和中断接手，不安装模型。它还在当前 CLI 上[核对八题终端提示](check_notices.py)，同一批历史提案分别开关 `--activity`。`replay` 还分两组检出原主线及各自的冻结版本，读回公开合成题的历史提案，在全新工作区用相同 CLI、授权和独立验收重新执行。选 `paired` 才会在托管机取用权重产生新答案，这个选项会启动 19 个推理作业。任务代码和提案均视为不可信数据，只在临时容器运行。
 
 [report.py](report.py) 默认只读收录的压缩记录。以下命令核对表格是否可由证据还原，不启动 CLI、项目、容器或模型。
 
 ```sh
+python3 -B benchmarks/coding/check_records.py
 python3 -B benchmarks/coding/report.py | cmp - benchmarks/coding/paired.csv
 python3 -B benchmarks/coding/report.py --checkpoint | cmp - benchmarks/coding/checkpoint.csv
+python3 -B benchmarks/coding/report.py --confirmation | cmp - benchmarks/coding/confirmation.csv
 ```
 
-重放覆盖正式配对中的 48 条默认记录、16 条 Checkpoint 记录和 18 条接续记录。每次接续都先重新执行 70 步脚本，按场景保留或撤回修改，核对归档数量、初始接续输入及开发者指引摘要。随后按原来每个阶段的停止点回放。上下文或输出上限在解析之前停止，格式错误须在解析器中再次被拒。分别核对提交的观察、写入范围、实际命令、CLI 退出、终答、公开及隐藏用例和交付结论。重放无法证明模型还会作出同样决策。表格的记录摘要覆盖原始单行 JSON 和末尾换行。平台归档有保留期限，因此仓库保留公开试次记录。
+重放覆盖正式配对中的 48 条默认记录、16 条 Checkpoint 记录和 18 条接续记录，以及第二次配对的 16 条默认和 6 条接续记录。每次接续都先重新执行 70 步脚本，按场景保留或撤回修改，核对归档数量、初始接续输入及开发者指引摘要。随后按原来每个阶段的停止点回放。上下文或输出上限在解析之前停止，格式错误须在解析器中再次被拒。分别核对提交的观察、写入范围、实际命令、CLI 退出、终答、公开及隐藏用例和交付结论。重放无法证明模型还会作出同样决策。表格的记录摘要覆盖原始单行 JSON 和末尾换行。平台归档有保留期限，因此仓库保留公开试次记录。
+
+历史记录的原始验收保持不变。`replay` 另用[扩展用例](extended.py)在只读容器检查原始配对和复测里独立验收正确的补丁。八个原始缺陷都必须被识别，八个参考修复都必须通过。额外用例覆盖零、相邻边界、相同时间戳、空白和 Unicode、较大的整数等，包含与原例相同的输入。此项在评分后才设计，不计入严格交付，也不能据此断言穷尽所有情况。
 
 ### 失败后的动作
 
 逐题表还用 `outcome` 标明最先缺少的证据，便于定位。判定顺序为活动记录缺失、没有解析出的工具调用、未实际修改、文件独立验收不通过、无修改后有效复验、发生授权拒绝、未正常结束、完成交付。每次只进一个类别。例如 `no_tool_call` 既可能是纯文本方案，也可能是调用格式错误。具体原因需结合 `stop`、操作和原始记录判断。改动是否正确、是否得到成功命令回执、是否有拒绝各自有独立字段。
 
 开发中观察到测试指出差异后直接结束的情况，因此额外报告三列诊断，不更改事前的严格交付判据。`failed_checks` 只统计确实启动、正常返回非零、无信号、超时或取消的项目检查。`acted_after_failure` 与 `wrote_after_failure` 分别表示首次此类失败后，来自后续模型请求的工具观察和生效的文件修改。同一批次内早已提出的动作不能证明看到了检查结果。无此类失败或记录不全时，后两项留空。
+
+### 怎样追溯一条评分
+
+[结果和限制](RESULTS.md)分开列出正式评价、直接对照和探索性诊断。每个 CSV 的 `sha256` 对应 [evidence](evidence/) 中一行公开记录的原始字节，含末尾换行。表内的 `control`、`candidate` 只在本组内定义。实验分支的对照未必是主线，核对 `git`、工作流和分组说明后再比较。托管机保存的合成项目记录包含模型返回的公开文字、工具提案以及诊断，真实仓库只存评分、汇总和受限的操作元数据。
+
+```sh
+python3 -B benchmarks/coding/check_records.py
+```
+
+该命令在表格与记录间逐一核对摘要、模型、题号及主要评分，并检查真实项目是否有配套的无操作和参考修复对照。它不启动模型或执行任何项目代码。用以下方式可以从指定评分读取原始资料。例如查看第 6 题收到非零检查结果后采取了哪些动作。
+
+```sh
+python3 -B - <<'PY'
+import csv, gzip, hashlib, json
+from pathlib import Path
+root = Path("benchmarks/coding")
+with (root / "checkpoint.csv").open(encoding="utf-8") as source:
+    item = next(r for r in csv.DictReader(source) if r["case"] == "6" and r["arm"] == "candidate")
+with gzip.open(root / "evidence/51004347830-checkpoint.jsonl.gz", "rb") as records:
+    trial = next(json.loads(s) for s in records if hashlib.sha256(s).hexdigest() == item["sha256"])
+for op in trial["observed"]:
+    print(op["model"], op["name"], op.get("path", ""), op["status"], op.get("applied", ""), op.get("child_exit", ""))
+PY
+```
+
+[实仓表](repositories.csv)中的 `valid=0` 表示评测器明确拒绝给这次试验计分。工作区即使已经有单独的判题输出，也保留 `error` 并把有效分数留空。读取、提案等只统计可见部分。`checkpoint_turns` 和 `checkpoint_find` 只用于固定 Checkpoint 8/2 的 14B 对照。每次一个完整动作组，按规则推算第 10、17、24 等次请求对应重新组织历史后的首次选择。两列分别是这些请求的数量以及其中选择路径查找的次数。
+
+为避免把同一题多次计算成新任务，协议拆分、输出表示、保留前缀的恢复、接续指引和实仓测评都单独报告。每张表的分母只用于该表，不能直接相加。

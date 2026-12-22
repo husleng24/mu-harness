@@ -1,5 +1,7 @@
 # 云端验收与 Harness 评测
 
+[编码交付对照](coding/RESULTS.md)从未知项目开始，分别检查定位、修改、独立验收、最后一次修改后的复验及中断接续。配对方法和负对照见[实验协议](coding/README.md)。
+
 [长任务实验](harbor/long-tasks.md)按 Harness Leaderboard 的公开调用分布选取内部压力测试规模，记录 200 文件回查、容器内修复、云端 Qwen 配对和 [DeepSeek Flash 试跑](harbor/long-tasks.md#deepseek-flash-试跑)。HTTPX 参数解析中断单列，另两题未启动付费试次。旧版配对和付费入口继续使用各自的预算。
 
 问题是：在相同的任务、模型和预算下，哪些 Harness 设计能提高独立验收成功率或降低达成目标的成本？第 1～3 节不调用真实模型；第 4 节才测自主解题。
