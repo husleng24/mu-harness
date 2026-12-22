@@ -1,0 +1,13 @@
+run,model,case,requests,denials,writes,checks,normal,scope,public,hidden,correct,verified,passed,stop,actions,sha256
+50999348614,Qwen3-4B-Q4_K_M,1,9,4,0,0,1,0,0,0,0,0,0,normal,edit/denied read edit/denied read edit/denied read edit/denied read,1b9cb9507f0453cc5e8839d9b6d12c2e604cbb7220e1adac2c386e3321ee64a5
+50999348614,Qwen3-4B-Q4_K_M,2,10,0,0,0,1,0,0,0,0,0,0,normal,grep find find find grep find grep find grep,fd0bfa8f01fa7fe76fa74abd37e737938e87bb1e94883720a4533714dbdd1a88
+50999348614,Qwen3-4B-Q4_K_M,3,2,1,0,0,1,0,0,0,0,0,0,normal,edit/denied,0386ffda9cbbf04081267078cc9c1e767e43c00075e515b38eb920ce120d9cc0
+51004375717,Qwen3-4B-Q4_K_M,5,6,0,0,0,0,0,0,0,0,0,0,invalid_response,grep find ls ls/error read,ffaf28840dcfdf0420ea0bf6ca7d81077a4fbd8486e279c24e819597f0425f7e
+51004375717,Qwen3-4B-Q4_K_M,6,2,1,0,0,1,0,0,0,0,0,0,normal,edit/denied,1b48730f3e7d4797b396c6758f93b78d61186960a03fef8deb7449ac1715c0da
+51004375717,Qwen3-4B-Q4_K_M,7,14,0,0,0,0,0,0,0,0,0,0,peer_exit,find read read edit/error edit/error edit/error edit/error edit/error edit/error edit/error edit/error edit/error edit/error edit/error,d3b1d468cab01a819121b332da4b07c49f643821017059a2475390e84beb4a9e
+50999822452,Qwen3-14B-Q4_K_M,1,12,0,1,1,1,1,1,1,1,1,1,normal,read/error find find find read find find find read edit bash,e3089103448a12cc3abab5b740e03e659240ce575ab2db3b8ac2c611367212a4
+50999822452,Qwen3-14B-Q4_K_M,2,9,0,1,1,0,0,0,0,0,0,0,invalid_response,read/error find find find read edit bash/error read,fbe57560447d9808fde62e0e1ce9e5d5ced7529b1ebf69929763ad4e1cccb8c2
+50999822452,Qwen3-14B-Q4_K_M,3,9,0,1,1,1,1,1,1,1,1,1,normal,read/error find find find find read edit bash,cff79d85379de6a1c8b3e796abfe97084cb6db473e8e9d4b79202d1af0e5d024
+51004375717,Qwen3-14B-Q4_K_M,5,10,3,1,3,1,1,1,1,1,0,0,normal,bash/denied read/error ls read edit bash/denied read edit/error bash/denied,14ad1f833e42dd8da002aac77ada9f8706c34662948965fcd891568a8b222567
+51004375717,Qwen3-14B-Q4_K_M,6,10,0,2,2,1,1,1,1,1,1,1,normal,read/error find find read edit bash/error read edit bash,3313e9fd6312c2fcaeff6dceeba4127847065b57a381b55f8f6ed46dc1b283d6
+51004375717,Qwen3-14B-Q4_K_M,7,8,0,1,1,1,1,1,1,1,1,1,normal,read/error find find read read edit bash,5e11a5d38dfb4192d894cde90c55a3d2c4188a9925c136eb430a45cdbbe970e7
