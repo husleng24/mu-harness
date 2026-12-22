@@ -35,3 +35,5 @@
 ```sh
 python3 -B benchmarks/coding/report.py /path/to/paired/coding-*.zip > paired.csv
 ```
+
+统计中的 `checks` 指项目命令的观察数，包含审批拒绝，`executed_checks` 单独统计实际起过子进程的次数。只有最后修改后成功退出才计入 `verified`。带日志的运行若因待核对影响被阻止，保留 `blocked` 标记。若活动报告不完整，将依赖完整记录的定位、写入、命令及拒绝次数留空，该次不记为复验或交付成功。检测用例要求命令执行失败并归档后，两边都不执行后续写入，同时分别核实旧版提示记录不全和修复版可见先前退出码。

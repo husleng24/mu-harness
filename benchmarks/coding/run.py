@@ -215,17 +215,21 @@ def trial(arm, index, reader=None, plan=None):
             if phase == "inspect" and result["error"]:
                 break
         grades = grade_files(work, case)
+    complete = all("Activity report incomplete" not in r["diagnostic"] for r in runs)
     writes = [i for i, r in enumerate(observed) if r.get("applied") == "yes"]
     checks = [i for i, r in enumerate(observed) if r["name"] == "run_process"]
-    verified = bool(writes and checks and checks[-1] > writes[-1] and
+    verified = bool(complete and writes and checks and checks[-1] > writes[-1] and
                     observed[checks[-1]]["status"] == "ok" and observed[checks[-1]].get("child_exit") == "0")
     normal = (runs[-1]["phase"] == phases[-1] and not result["error"] and
               result["exit"] == 0 and bool(result["answer"]))
     denied = sum(r["status"] == "denied" for r in observed)
     correct = all(grades[k] for k in ("public", "hidden", "scope"))
     located = inspected_sources(case, observed)
-    return dict(case=index, arm=arm, runs=runs, **grades, writes=len(writes), checks=len(checks),
-                denials=denied, located=located, verified=verified, normal=normal, correct=correct,
+    # The tail of a failed journal is not evidence of zero prior actions.
+    return dict(case=index, arm=arm, runs=runs, **grades, activity_complete=complete,
+                writes=len(writes) if complete else None, checks=len(checks) if complete else None,
+                denials=denied if complete else None, located=located if complete else None,
+                verified=verified, normal=normal, correct=correct,
                 passed=bool(correct and normal and verified and not denied),
                 calls=[c["name"] for c in calls], observed=observed)
 
@@ -274,6 +278,23 @@ def controls():
                                       resume=[read(path), edit, check, read(path), later, "Verified"]))
         require(row["writes"] == 2 and row["correct"] and not row["verified"] and not row["passed"],
                 "stale success counted as verification")
+        if arm in ("control", "candidate"):
+            # Trigger a history cut before a later edit is blocked. The early
+            # project check failed, so neither peer may execute that edit.
+            plan = dict(inspect=[read("check.py"), read(path)],
+                        resume=[check, read(path), read("check.py"), edit])
+            row = trial(arm, 4, plan=plan)
+            log = row["runs"][-1]["diagnostic"]
+            require("archived_records=3 " in log and "blocked_request=8" in log and
+                    "state=published_error" in log and not row["changed"] and not row["passed"],
+                    "missing block or unexpected mutation")
+            if arm == "candidate":
+                require(row["activity_complete"] and row["checks"] == 1 and row["writes"] == 0 and
+                        any(e.get("child_exit") == "1" and e["status"] == "error" for e in row["observed"]),
+                        "lost archived check")
+            else:
+                require(not row["activity_complete"] and row["checks"] is None and row["writes"] is None,
+                        "missing history counted as no actions")
     print("8 red/green controls and both peers verified", flush=True)
 
 

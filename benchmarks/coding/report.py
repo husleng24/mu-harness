@@ -23,11 +23,14 @@ def summary(row, raw):
     edits = [i for i, v in enumerate(observations) if v.get("applied") == "yes"]
     checks = [i for i, v in enumerate(observations) if v["name"] == "run_process"]
     denied = sum(v["status"] == "denied" for v in observations)
-    verified = bool(edits and checks and checks[-1] > edits[-1] and
+    complete = all("Activity report incomplete" not in r["diagnostic"] for r in runs)
+    blocked = any("blocked_request=" in r["diagnostic"] for r in runs)
+    verified = bool(complete and edits and checks and checks[-1] > edits[-1] and
                     observations[checks[-1]]["status"] == "ok" and
                     observations[checks[-1]].get("child_exit") == "0")
-    require(row["writes"] == len(edits) and row["checks"] == len(checks) and row["denials"] == denied and
-            row["verified"] == verified, "inconsistent activity")
+    counts = (len(edits), len(checks), denied) if complete else (None, None, None)
+    require((row["writes"], row["checks"], row["denials"]) == counts and
+            row["activity_complete"] == complete and row["verified"] == verified, "inconsistent activity")
     correct = row["scope"] and row["public"] and row["hidden"]
     phases = ["inspect", "resume"] if row["case"] in (4, 8) else ["single"]
     require(runs and [r["phase"] for r in runs] == phases[:len(runs)], "wrong task phases")
@@ -40,11 +43,13 @@ def summary(row, raw):
     require(0 < len(trace) <= 14 and all(t["output"] <= 1024 for t in trace), "allowance mismatch")
     return dict(model=row["model"], case=row["case"], arm=row["arm"], git=row["git"],
                 requests=len(trace), input_tokens=sum(t["input"] for t in trace),
-                output_tokens=sum(t["output"] for t in trace), located=int(row["located"]),
-                writes=len(edits), checks=len(checks), denials=denied, scope=int(row["scope"]),
+                output_tokens=sum(t["output"] for t in trace), activity_complete=int(complete), blocked=int(blocked),
+                located=int(row["located"]) if complete else None, writes=counts[0], checks=counts[1],
+                executed_checks=sum(v.get("forked") == "yes" for v in observations) if complete else None,
+                denials=counts[2], scope=int(row["scope"]),
                 public=int(row["public"]), hidden=int(row["hidden"]), correct=int(correct),
                 verified=int(verified), normal=int(normal), passed=int(passed),
-                stop=runs[-1]["error"] or ("normal" if normal else "peer_exit"),
+                stop=runs[-1]["error"] or ("blocked" if blocked else "normal" if normal else "peer_exit"),
                 actions=" ".join(v["name"] + ("" if v["status"] == "ok" else "/" + v["status"])
                                  for v in observations), sha256=hashlib.sha256(raw).hexdigest())
 
