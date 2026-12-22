@@ -232,6 +232,8 @@ static void handoff_instructions(void)
         text = mu_task_run_policy(&cli);
         CHECK(!strcmp(text, mu_task_policy(&cli.memory)));
         CHECK(strstr(text, "If paths are unknown") && strstr(text, "after the last change"));
+        CHECK(strstr(text, "test or check script named by the project") &&
+              strstr(text, "distinctive word") && strstr(text, "short search_text literal"));
         cli.parent = 1;
         text = mu_task_run_policy(&cli);
         CHECK(!strstr(text, "If paths are unknown") && strstr(text, "If the evidence answers the task"));

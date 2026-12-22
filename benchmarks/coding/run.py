@@ -126,7 +126,7 @@ def generate(reader, body, step):
     if len(ids) + LIMIT > model.n_ctx():
         return row, "context_limit"
     value = model(ids, temperature=0.6, top_p=0.95, top_k=20, max_tokens=LIMIT,
-                  repeat_penalty=1.0, seed=31 + step)
+                  repeat_penalty=1.0, seed=1031 + step)
     choice = value["choices"][0]
     row.update(text=choice["text"], output=value["usage"]["completion_tokens"])
     return row, None if choice["finish_reason"] == "stop" else "generation_limit"
@@ -290,14 +290,34 @@ def controls():
             require("archived_records=3 " in log and "blocked_request=8" in log and
                     "state=published_error" in log and not row["changed"] and not row["passed"],
                     "missing block or unexpected mutation")
-            if arm == "candidate":
+            # Both new binaries include archived diagnostics. Keep the old
+            # missing-history assertion for the original main checkout.
+            if arm == "candidate" or Path("results/control.sha").read_text().strip() == "5e3dd6b0047aa539ed0909f1cbc6a47c743d45c6":
                 require(row["activity_complete"] and row["checks"] == 1 and row["writes"] == 0 and
                         any(e.get("child_exit") == "1" and e["status"] == "error" for e in row["observed"]),
                         "lost archived check")
             else:
                 require(not row["activity_complete"] and row["checks"] is None and row["writes"] is None,
                         "missing history counted as no actions")
-    print("8 red/green controls and both peers verified", flush=True)
+    for i in range(9, 17):
+        case = CASES[i-1]
+        if case.modules > 128:
+            prefix = sorted(p for p in case.files() if p.startswith("src/"))[:128]
+            require(not any(p in prefix for p in case.paths), "targets should require narrowing a broad listing")
+        for arm in ("control", "candidate"):
+            correct = []
+            for path, old, new in case.fixes:
+                correct.extend([read(path), propose("edit_file", dict(path=path, old_text=old, new_text=new))])
+            correct.extend([check, "Fixed and verified"])
+            plan = dict(single=correct) if i % 4 else dict(inspect=[read("check.py"), read(path)], resume=correct)
+            row = trial(arm, i, plan=plan)
+            require(row["passed"] and row["located"], f"project control {i}: {row}")
+            with TemporaryDirectory() as root:
+                work = put(root, case.files(True))
+                (work / "src/account_index.py").write_text("# unexpected change\n")
+                grades = grade_files(work, case)
+                require(grades["public"] and grades["hidden"] and not grades["scope"], "missed unrelated edit")
+    print("16 red/green, scope and CLI controls passed", flush=True)
 
 
 def hosted_reader(size):
@@ -327,11 +347,11 @@ def main():
     reader = hosted_reader(size)
     memory = "checkpoint" if stage == "checkpoint" else "decision"
     for index in map(int, indices):
-        require(1 <= index <= len(CASES), "unknown task")
+        require(9 <= index <= 16, "unknown task")
         order = ["control", "candidate"][::1 if index % 2 else -1]
         for arm in order:
             row = trial(arm, index, reader, memory=memory)
-            row.update(model=reader[1], memory=memory, git=Path(f"results/{arm}.sha").read_text().strip())
+            row.update(case=(f"T{index - 8}" if index <= 12 else f"H{index - 12}"), source_count=CASES[index-1].modules, model=reader[1], memory=memory, git=Path(f"results/{arm}.sha").read_text().strip())
             Path(f"results/{size}-{index}-{arm}.json").write_text(compact(row) + "\n")
             print(size, index, arm, {k: row[k] for k in ("correct", "verified", "passed", "calls")}, flush=True)
 

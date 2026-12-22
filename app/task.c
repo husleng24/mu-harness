@@ -211,8 +211,10 @@ int mu_task_options_parse(int argc, char **argv, mu_run_options_t *out)
     "A plan alone never authorizes an action. "
 #define FRESH_POLICY \
     "When the task asks for code changes, use tools to deliver the fix. " \
-    "If paths are unknown and find_paths is available, start with directory '.' and pattern '**/*' " \
-    "or a narrower pattern. Use read_file on the implementation at the returned paths before editing. " \
+    "If paths are unknown, first use read_file on a test or check script named by the project. " \
+    "Follow observed paths and symbols to the implementation. If search is available, use one distinctive " \
+    "word in a find_paths pattern (directory '.', pattern '**/*WORD*') or a short search_text literal. " \
+    "Use read_file on likely returned paths before editing. After a miss, try a different clue. " \
     "In edit_file prefer a short unique substring within one line. Include more context only if needed. " \
     "An applied=true edit already changed the file. Do not repeat it. " \
     "Run the requested project check after the last change if authorized. " \
