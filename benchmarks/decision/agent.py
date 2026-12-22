@@ -112,8 +112,13 @@ def interact(command, respond, capture, *, encode=reply):
                     error = "invalid_response"
                     break
                 print("data: "+compact(event), file=proc.stdin, flush=True)
+        except BrokenPipeError:
+            error = "peer_closed"
         finally:
-            proc.stdin.close()
+            try:
+                proc.stdin.close()
+            except BrokenPipeError:
+                error = "peer_closed"
         rc = proc.wait(timeout=10)
         log.seek(0)
         diagnostics = log.read()

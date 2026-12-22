@@ -43,6 +43,8 @@ def trial(index, reader=None, plan=None):
 
     def decide(body, turn):
         require(turn < 14 and body["model"] == "local", "invalid dispatch")
+        if reader:
+            print("project", index, "request", turn + 1, flush=True)
         if turn == 0:
             require(set(t["function"]["name"] for t in body["tools"]) ==
                     {"read", "edit", "write", "find", "ls", "grep", "bash"}, "missing native tool")
@@ -59,6 +61,7 @@ def trial(index, reader=None, plan=None):
         cmd = base[:-1] + ["--tmpfs", "/tmp:rw,noexec,nosuid,nodev,mode=1777,size=64m", "-e", "HOME=/tmp",
                             "coding-peer", "/usr/bin/node", "/ref/peer.mjs", case.description + TASK]
         result = interact(cmd, decide, False, encode=adapt)
+        require(result["error"] != "peer_closed", "client closed before reply: " + result["diagnostic"][-1800:])
         require(result["trace"] and result["exit"] in (0, 1), result["diagnostic"][-2500:])
         grade = grade_files(work, case)
     events = [json.loads(line.removeprefix("audit ")) for line in result["diagnostic"].splitlines()

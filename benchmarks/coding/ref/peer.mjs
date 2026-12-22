@@ -16,6 +16,7 @@ const server = http.createServer(async (req, res) => {
         return;
     }
     busy = true;
+    let keepalive;
     try {
         let body = '';
         req.setEncoding('utf8');
@@ -24,6 +25,13 @@ const server = http.createServer(async (req, res) => {
             if (Buffer.byteLength(body) > 1048576) throw Error('request limit');
         }
         const raw = JSON.parse(body);
+        // Initial prompt evaluation on hosted CPUs can outlive a local
+        // HTTP idle timer. SSE comments carry no completion or tool data.
+        if (raw.stream) {
+            res.writeHead(200, {'Content-Type': 'text/event-stream'});
+            res.write(': waiting\n\n');
+            keepalive = setInterval(() => res.write(': waiting\n\n'), 10000);
+        }
         count++;
         process.stdout.write('request ' + JSON.stringify(raw) + '\n');
         const {value, done} = await responses.next();
@@ -34,7 +42,6 @@ const server = http.createServer(async (req, res) => {
         const envelope = {id: 'r' + count, model: raw.model, created: 1};
         if (raw.stream) {
             message.tool_calls?.forEach((c, i) => c.index = i);
-            res.writeHead(200, {'Content-Type': 'text/event-stream'});
             for (const choice of [{index: 0, delta: message, finish_reason: null},
                                   {index: 0, delta: {}, finish_reason}]) {
                 res.write('data: ' + JSON.stringify({...envelope, object: 'chat.completion.chunk',
@@ -47,8 +54,9 @@ const server = http.createServer(async (req, res) => {
         }
     } catch (e) {
         stop = true;
-        res.writeHead(400).end();
-    } finally { busy = false; }
+        if (!res.headersSent) res.writeHead(400);
+        res.end();
+    } finally { clearInterval(keepalive); busy = false; }
 });
 server.listen(0, '127.0.0.1');
 await once(server, 'listening');
