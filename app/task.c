@@ -260,18 +260,34 @@ const char *mu_task_turn_policy(mu_turn_input_t first, int executing_plan)
             TURN_POLICY RESUME_POLICY ANSWER_POLICY;
     return executing_plan ? TURN_POLICY EXECUTE_POLICY ANSWER_POLICY : TURN_POLICY ANSWER_POLICY;
 }
+#define DECISION_POLICY \
+    " In mu_decision, states and events report observations as of source_revision. Later tool results may supersede them. " \
+    "Unknown applicability leaves current inputs unverified. Use read_evidence for missing historical details."
+#define PROGRESS_POLICY \
+    " In a projection, derived_summary may encode mu_progress: the earlier public records in order, " \
+    "before the recent records. Use both to track completed work and outstanding evidence. " \
+    "Do not restart from the beginning. Recheck when evidence is missing, conflicting or stale; " \
+    "identical repeat observations alone do not establish new progress."
+#define RECHECK_POLICY \
+    " When continuing a fix, read the current implementation and wait for the result. " \
+    "Compare its behavior with the requested outcome. If already correct, leave the code unchanged. " \
+    "Otherwise fix only the remaining mismatch. In either case run the requested check if authorized."
+static const char *run_policy(const mu_memory_options_t *memory, int recheck)
+{
+    if (memory->mode == MU_MEMORY_DECISION || memory->mode == MU_MEMORY_CHECKPOINT)
+        return recheck ? RUN_POLICY DECISION_POLICY RECHECK_POLICY : RUN_POLICY DECISION_POLICY;
+    if (memory->mode == MU_MEMORY_ADAPTIVE)
+        return recheck ? RUN_POLICY PROGRESS_POLICY RECHECK_POLICY : RUN_POLICY PROGRESS_POLICY;
+    return recheck ? RUN_POLICY RECHECK_POLICY : RUN_POLICY;
+}
 const char *mu_task_policy(const mu_memory_options_t *memory)
 {
-    if (!memory) return TASK_POLICY ANSWER_POLICY;
-    if (memory->mode == MU_MEMORY_DECISION || memory->mode == MU_MEMORY_CHECKPOINT) return RUN_POLICY
-        " In mu_decision, states and events report observations as of source_revision. Later tool results may supersede them. "
-        "Unknown applicability leaves current inputs unverified. Use read_evidence for missing historical details.";
-    if (memory->mode != MU_MEMORY_ADAPTIVE) return RUN_POLICY;
-    return RUN_POLICY
-        " In a projection, derived_summary may encode mu_progress: the earlier public records in order, "
-        "before the recent records. Use both to track completed work and outstanding evidence. "
-        "Do not restart from the beginning. Recheck when evidence is missing, conflicting or stale; "
-        "identical repeat observations alone do not establish new progress.";
+    return memory ? run_policy(memory, 0) : TASK_POLICY ANSWER_POLICY;
+}
+const char *mu_task_run_policy(const mu_run_options_t *options)
+{
+    if (options->task.plan) return mu_task_plan_policy();
+    return run_policy(&options->memory, options->parent && options->task.scope.write);
 }
 mu_host_config_t mu_task_host_config(size_t steps)
 {

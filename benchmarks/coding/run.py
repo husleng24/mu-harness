@@ -288,13 +288,10 @@ def controls():
             require("archived_records=3 " in log and "blocked_request=8" in log and
                     "state=published_error" in log and not row["changed"] and not row["passed"],
                     "missing block or unexpected mutation")
-            if arm == "candidate":
-                require(row["activity_complete"] and row["checks"] == 1 and row["writes"] == 0 and
-                        any(e.get("child_exit") == "1" and e["status"] == "error" for e in row["observed"]),
-                        "lost archived check")
-            else:
-                require(not row["activity_complete"] and row["checks"] is None and row["writes"] is None,
-                        "missing history counted as no actions")
+            # Both peers now include the blocked-activity fix.
+            require(row["activity_complete"] and row["checks"] == 1 and row["writes"] == 0 and
+                    any(e.get("child_exit") == "1" and e["status"] == "error" for e in row["observed"]),
+                    "lost archived check")
     print("8 red/green controls and both peers verified", flush=True)
 
 

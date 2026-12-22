@@ -94,6 +94,10 @@ const char *mu_task_plan_policy(void);
  * @return Static trusted application instructions, never workspace rules.
  */
 const char *mu_task_policy(const mu_memory_options_t *memory);
+/** Select static one-shot instructions for non-null parsed options. Plans
+ * stay read-only. A writable handoff asks for a fresh check of current
+ * behavior without introducing new tool permissions. */
+const char *mu_task_run_policy(const mu_run_options_t *options);
 /** @return Static instructions for one explicitly assigned child. */
 const char *mu_task_child_policy(void);
 /** @return Static workbench instructions for in-turn user updates, optional

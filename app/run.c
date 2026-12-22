@@ -222,7 +222,7 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     }
     approval.scope = options->scope;
     approval.input = stdin; approval.output = stderr; approval.cancel = cancel; approval.timeout_ms = 300000;
-    selection = (mu_provider_options_t){options->provider, options->model, options->plan ? mu_task_plan_policy() : mu_task_policy(&cli.memory),
+    selection = (mu_provider_options_t){options->provider, options->model, mu_task_run_policy(&cli),
         options->requests, (uint32_t)options->max_tokens, options->effort, NULL, NULL};
     provider = mu_provider_open(&selection, &adapter, &error);
     if (provider == NULL) { (void)say(stderr, error); (void)say(stderr, "\n"); goto done; }

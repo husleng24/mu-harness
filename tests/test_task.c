@@ -225,6 +225,20 @@ static void instructions(void)
     const char *policy = mu_task_policy(NULL);
     const char *child = mu_task_child_policy();
     const char *run = mu_task_policy(&memory);
+    {
+        mu_run_options_t cli = {0};
+        cli.memory = memory;
+        cli.task.scope.write = 1;
+        CHECK(!strcmp(mu_task_run_policy(&cli), run));
+        cli.parent = 1;
+        CHECK(strstr(mu_task_run_policy(&cli), "already correct"));
+        CHECK(strstr(mu_task_run_policy(&cli), "read_evidence"));
+        cli.task.plan = 1;
+        CHECK(!strcmp(mu_task_run_policy(&cli), mu_task_plan_policy()));
+        cli.task.plan = 0;
+        cli.task.scope.write = 0;
+        CHECK(!strcmp(mu_task_run_policy(&cli), run));
+    }
     CHECK(strstr(run, "read_evidence") && strstr(run, "Continue from the last observation"));
     CHECK(strstr(run, "if authorized") && strstr(run, "after the last change"));
     CHECK(strstr(run, "If paths are unknown") && strstr(run, "returned paths"));
