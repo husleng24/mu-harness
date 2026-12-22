@@ -113,6 +113,7 @@ mu run --provider "$PROVIDER" --model "$MODEL" --workspace "$WORKSPACE" \
 - 同一次交接还可能包含 `prior_effect_ok`。它指出上一任务最后一批动作之前，最近一次具有已发布成功回执的主流程非只读操作。只带工具名和运行、请求、记录编号。可用上面的 `mu memory artifact` 在本地查看对应记录。检查当前文件，再决定是否需要编辑和验证。
 - `--save-snapshots` 单独允许保存选取文件的明文。使用 `mu report DIR --workspace /absolute/path --allow-read` 在本地复核当前文件和先前检查。未确认的进程资源需要先行核对，见[预算、恢复和本地报告](task-usage.md#预算恢复和本地报告)。
 - 如果 `mu run --store` 的测试命令非零退出，日志会把它当作待核对的潜在副作用。现在 CLI 会列出原 `run`、动作 `request`、`state` 和本轮受阻的 `blocked_request`（若有）。`no_observation` 表示没有已记录结果，`unpublished` 表示结果尚未确认提交，`published_error` 表示已发布失败。仍可使用只读工具核对。先执行 `mu memory inspect "$STORE"`，检查实际文件和命令影响。仅核实后，按原始编号执行 `mu memory review "$STORE" "$RUN" "$REQUEST" --reconciled`。该命令只解除这一条阻断，不能撤销影响。后续任务仍要重新批准修改和执行。
+- 配合 `--activity`，操作被阻止后仍能核对本次已经发布的早期检查和退出码，包括已归档的部分。若报告明确提示记录不全，缺失项不能算作零次执行。
 - `inspect` 只输出元数据。`finish:null` 表示未确认终态；`observed` 表示有关联输出；`published:0` 表示未确认提交，不是可重放请求。`artifact` 的两个编号是 run 和主历史观察下标，不是请求 ID；只返回当时采集的文本，保留工具本来的截断标记。`export` 包括未提交证据，`stream=0` 是主任务，正数是独立辅助任务。
 - `unresolved:1` 表示可能有副作用但没有已提交的成功观察。即使有失败输出，也保守冻结后续写入和命令，仍允许授权的只读核对。人工核实后才可执行 `mu memory review DIR RUN REQUEST --reconciled`；这只记录已核对，不代表旧动作成功，不授权或重试动作。`mu memory delete DIR LATEST_RUN --confirm` 逻辑删除**整条任务链**（包括工件、摘要及未解决记录），不清除导出、备份或远端数据，不等于物理擦除。
 - 只有成功换代后才回收已持久化的旧组。诊断标记 `archived_records`，详细历史用 `export`。`keep` 不回收，`checkpoint` 在两次换代之间只追加。摘要和决策视图从原始记录重建。超过冷读或编码上限会停止。数据库主文件最多 16 MiB。回滚日志、文件系统空间、SQLite 内存和外部导出另计。文件权限和锁无法隔离同 UID 的写入者。

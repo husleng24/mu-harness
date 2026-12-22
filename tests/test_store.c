@@ -272,11 +272,21 @@ static void test_crashes(void)
         CHECK(pending.observed == (i == 2 || i == 3));
         if (report.unknown) {
             mu_session_result_t result;
+            mu_record_t prefix[3];
+            unsigned char payload[256];
             size_t previous = id;
             mu_fake_init(&f, 7);
             result = run(s, previous, &id, 0);
             CHECK(result.main.error == MU_HOST_JOURNAL && !f.tool_stats.executed && f.model_stats.prepared == 1);
+            CHECK(actual.read(actual.context, 1, 2, prefix, payload, sizeof(payload)));
             CHECK(mu_store_finish(s, &result));
+            /* Only the published decision and proposal belong to this run.
+             * Neither a blocked call nor the parent's outcome can fill row 3. */
+            CHECK(!actual.read(actual.context, 1, 2, prefix, payload, sizeof(payload)));
+            CHECK(prefix[0].kind == MU_RECORD_DECISION && prefix[0].request_id == 1);
+            CHECK(prefix[1].kind == MU_RECORD_ACTION && prefix[1].request_id == 1 && prefix[1].data.action.id == 1);
+            CHECK(actual.read(actual.context, 1, 3, prefix, payload, sizeof(payload)));
+            CHECK(actual.read(actual.context, 1, 2, prefix, payload, 0));
             CHECK(!mu_store_pending(s, &pending) && pending.run == previous && pending.request == 2);
             CHECK(pending.blocked_request == 2 && pending.observed == (i >= 2) && !mu_store_close(s));
             s = open_store(1);
@@ -473,7 +483,13 @@ static void test_disk_failures(void)
         mu_fake_init(&f, 7);
         result = run(s, 0, &id, 0);
         CHECK(hits == 1 && result.main.error == MU_HOST_JOURNAL && f.model_stats.prepared == 1);
-        CHECK(mu_store_finish(s, &result) && mu_store_pending(s, &pending) && !mu_store_close(s));
+        CHECK(mu_store_finish(s, &result) && mu_store_pending(s, &pending));
+        {
+            mu_record_t prefix[2];
+            unsigned char payload[256];
+            CHECK(actual.read(actual.context, 1, 2, prefix, payload, sizeof(payload)));
+        }
+        CHECK(!mu_store_close(s));
         s = open_store(1);
         CHECK(!mu_store_pending(s, &pending) && pending.run == (arm == 5 ? 0 : id));
         CHECK(pending.request == (arm == 5 ? 0u : 2u) && pending.observed == (arm == 7));
