@@ -138,57 +138,70 @@ class Project(Bug):
         return files
 
 
+NAVIGATION = "Before guessing implementation paths or symbols, use read_file to inspect the project check script named above. Follow its local imports and calls to the implementation. Use the exact names you observe."
+
+
+@dataclass(frozen=True)
+class Guidance(Project):
+    indirect: bool
+    guided: bool = False
+
+    def files(self, fixed=False):
+        files = super().files(fixed)
+        if self.indirect:
+            files["acceptance.py"] = files["check.py"]
+            files["check.py"] = "import runpy\nrunpy.run_path('acceptance.py')\n"
+        if self.guided:
+            files["AGENTS.md"] += "\n" + NAVIGATION
+        return files
+
+
 CASES += (
-    Project("Calendar availability rejects a meeting that touches another meeting without overlapping. "
-            "Treat booked intervals as half-open. Reject the proposed interval if it is empty or backwards.",
-            "def available(start, end, booked):\n"
-            "    if end <= start:\n        return False\n"
-            "    return all(end < a or b < start for a, b in booked)\n",
-            "def slot_title(start, end):\n    return f'{start}-{end}'\n",
-            ((("available(8, 9, [(9, 10)])", True), ("available(12, 13, [(9, 12), (13, 15)])", True)),
-             (("available(10, 11, [(9, 10)])", True), ("available(2, 9, [(4, 6)])", False)),
-             (("available(1, 4, [(3, 6)])", False), ("available(6, 6, [])", False)),
-             (("available(9, 8, [])", False), ("available(2, 6, [(3, 4)])", False))),
-            (("src/calendar_slots.py", "end < a or b < start", "end <= a or b <= start"),),
-            ("src/calendar_slots.py", "src/calendar_text.py"), 32),
-    Project("Returns may temporarily exceed shipments. The inventory balance must never be negative. "
-            "An item can ship only with a positive balance that also meets the requested minimum, "
-            "even when the minimum is zero.",
-            "def balance(shipped, returned):\n    return shipped - returned\n",
-            "def can_ship(units, minimum):\n    return units >= minimum\n",
-            ((("balance(2, 3)", 0), ("balance(0, 8)", 0)),
-             (("can_ship(0, 0)", False), ("can_ship(balance(4, 7), 0)", False)),
-             (("can_ship(3, 3)", True), ("can_ship(4, 5)", False)),
-             (("balance(7, 2)", 5), ("can_ship(balance(10, 6), 0)", True))),
-            (("src/stock_ledger.py", "shipped - returned", "max(0, shipped - returned)"),
-             ("src/shipping_rules.py", "units >= minimum", "units > 0 and units >= minimum")),
-            ("src/stock_ledger.py", "src/shipping_rules.py"), 32),
-    Project("Ticket titles use 'code|description'. The public title must show the text after the first bar, "
-            "including any further bars. The internal title must keep showing the code before the first bar. "
-            "Without a bar, both show the whole text. Keep trimming surrounding whitespace.",
-            "def public_title(text):\n    return text.split('|', 1)[0].strip()\n\n"
-            "def internal_title(text):\n    return text.split('|', 1)[0].strip()\n",
-            "def ticket_id(key):\n    return str(key)\n",
-            ((("public_title('ab| Water ')", "Water"), ("public_title(' a | b|c ')", "b|c")),
-             (("internal_title('ab| Water ')", "ab"), ("internal_title(' a | b|c ')", "a")),
-             (("public_title(' alone ')", "alone"), ("public_title('ab|')", "")),
-             (("internal_title(' alone ')", "alone"), ("public_title('|  ok  ')", "ok"))),
-            (("src/ticket_titles.py", "def public_title(text):\n    return text.split('|', 1)[0]",
-              "def public_title(text):\n    return text.split('|', 1)[-1]"),),
-            ("src/ticket_titles.py", "src/ticket_keys.py"), 152),
-    Project("The preference history list is stored oldest first. A lookup should return the most recent "
-            "value for the requested key even when that value is false, zero or None. "
-            "Use the fallback only when the key has never been stored. Do not modify the list.",
-            "def lookup(history, key, fallback):\n"
-            "    for name, value in history:\n        if key == name:\n            return value\n"
-            "    return fallback\n",
-            "def describe_key(name):\n    return name.replace('_', ' ')\n",
-            ((("lookup([('x',1),('x',0)], 'x', 9)", 0), ("lookup([('k',2),('k',None),('z',4)], 'k', 7)", None)),
-             (("lookup([], 'key', 5)", 5), ("lookup([('y',1)], 'x', 3)", 3)),
-             (("lookup([('a',True),('a',False)], 'a', True)", False),
-              ("lookup([('a',2),('b',7),('a',8)], 'a', 5)", 8)),
-             (("lookup([('a',2),('b',7)], 'a', 5)", 2),
-              ("(lambda h: (lookup(h,'a',9), h))([('a',1),('a',2)])", (2,[('a',1),('a',2)])))),
-            (("src/settings_history.py", "in history:", "in reversed(history):"),),
-            ("src/settings_history.py", "src/settings_text.py"), 152),
+    Guidance("A comma-separated tag list can include blank fields and duplicate tags. "
+             "Trim each tag, drop blanks, and keep just the first appearance of each tag, "
+             "preserving order and case.",
+             "def parse_tags(text):\n    return [part.strip() for part in text.split(',')]\n",
+             "def show_tag(value):\n    return '#' + value\n",
+             ((("parse_tags(' beta, A, beta, , a')", ["beta", "A", "a"]),
+               ("parse_tags('c,c,B,b , c, B')", ["c","B","b"])),
+              (("parse_tags(' ')", []), ("parse_tags(' ,,, ')", [])),
+              (("parse_tags('ok')", ["ok"]), ("parse_tags(' x ,y')", ["x","y"]))),
+             (("src/tag_parser.py", "[part.strip() for part in text.split(',')]",
+               "list(dict.fromkeys(part.strip() for part in text.split(',') if part.strip()))"),),
+             ("src/tag_parser.py", "src/tag_display.py"), 32, False),
+    Guidance("Retry scheduling should use an exponential delay of two to the power of the attempt index "
+             "in seconds, capped at 60 seconds. Attempt indices are nonnegative integers up to 30. "
+             "The scheduled timestamp should be the current timestamp plus that delay.",
+             "def delay(attempt):\n    return min(60, 2 * attempt)\n",
+             "def schedule(now, seconds):\n    return now - seconds\n",
+             ((("delay(3)", 8), ("delay(0)", 1)),
+              (("delay(8)", 60), ("delay(6)", 60)),
+              (("schedule(100, 4)", 104), ("schedule(9, 2)", 11)),
+              (("schedule(100, delay(5))", 132), ("schedule(15, delay(7))", 75))),
+             (("src/retry_timing.py", "2 * attempt", "2 ** attempt"),
+              ("src/retry_queue.py", "now - seconds", "now + seconds")),
+             ("src/retry_timing.py", "src/retry_queue.py"), 32, True),
+    Guidance("Building an API route must put exactly one slash at the join, removing extra trailing "
+             "slashes from the base and extra leading slashes from the segment. Preserve inner slashes. "
+             "Keep the raw route builder unchanged.",
+             "def api_route(base, segment):\n    return base + '/' + segment\n\n"
+             "def raw_route(base, segment):\n    return base + '/' + segment\n",
+             "def display_route(text):\n    return str(text)\n",
+             ((("api_route('a/', '/b')", "a/b"), ("api_route('/a/b///', '//c/d')", "/a/b/c/d")),
+              (("api_route('root', 'v1')", "root/v1"), ("api_route('/', '/c')", "/c")),
+              (("raw_route('a/', '/b')", "a///b"), ("raw_route('v1/', 'x')", "v1//x"))),
+             (("src/url_builders.py", "def api_route(base, segment):\n    return base + '/' + segment",
+               "def api_route(base, segment):\n    return base.rstrip('/') + '/' + segment.lstrip('/')"),),
+             ("src/url_builders.py", "src/url_display.py"), 152, False),
+    Guidance("A dashboard should report the lower median of a nonempty list of integer latencies. "
+             "For even sample counts use the smaller of the two middle values. "
+             "Keep the usual middle value for odd counts and leave the input in its original order.",
+             "def median(samples):\n    values = sorted(samples)\n    return values[len(values) // 2]\n",
+             "def render_latency(ms):\n    return str(ms) + ' ms'\n",
+             ((("median([9,1,8,2])", 2), ("median([200,20])", 20)),
+              (("median([4,2,1])", 2), ("median([7])", 7)),
+              (("median([1,1,2,2])", 1),
+               ("(lambda a: (median(a), a))([4,3,2,1])", (2,[4,3,2,1])))),
+             (("src/stats_summary.py", "len(values) // 2", "(len(values) - 1) // 2"),),
+             ("src/stats_summary.py", "src/stats_display.py"), 152, True),
 )

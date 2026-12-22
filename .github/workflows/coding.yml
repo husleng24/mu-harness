@@ -1,7 +1,7 @@
-name: Four unseen projects at 32 and 152 source files, main vs final
+name: Project check as an entry point on four fresh projects
 on:
   push:
-    branches: ['bench/coding-transfer-01']
+    branches: ['bench/coding-project-rule-01']
 permissions:
   contents: read
 jobs:
@@ -51,7 +51,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: coding-transfer-${{ matrix.size }}-${{ strategy.job-index }}
+          name: coding-guide-${{ matrix.size }}-${{ strategy.job-index }}
           path: results/
           retention-days: 14
           if-no-files-found: warn

@@ -9,7 +9,8 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from projects import CASES, CORE, FORMAT, TASK
+from projects import CASES, CORE, FORMAT, TASK, NAVIGATION
+from dataclasses import replace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "decision"))
 from agent import interact, load_reader, render, reply, tool_calls
@@ -189,6 +190,11 @@ def generated_calls(result):
 
 def trial(arm, index, reader=None, plan=None, memory="decision"):
     case = CASES[index - 1]
+    binary = arm
+    if index >= 9:
+        # Both sides use the very same binary and isolated source layout.
+        binary = "candidate"
+        case = replace(case, guided=(arm == "candidate"))
     phases = ["inspect", "resume"] if index % 4 == 0 else ["single"]
     runs, observed, calls = [], [], []
     with TemporaryDirectory() as root:
@@ -207,7 +213,7 @@ def trial(arm, index, reader=None, plan=None, memory="decision"):
                     return {"text": plan[phase][turn]}, None
                 return generate(reader, body, turn + (2 if phase == "resume" else 0))
 
-            result = interact(command(work, arm, case, phase, memory), respond, False, encode=exchange)
+            result = interact(command(work, binary, case, phase, memory), respond, False, encode=exchange)
             require(result["exit"] in (0, 1), "peer unavailable: " + result["diagnostic"][-500:])
             require(result["trace"], "no valid CLI request: " + result["diagnostic"][-500:])
             batch = generated_calls(result)
@@ -299,6 +305,8 @@ def controls():
                         "missing history counted as no actions")
     for i in range(9, 13):
         case = CASES[i-1]
+        a, b = case.files(), replace(case, guided=True).files()
+        require(b.pop("AGENTS.md") == a.pop("AGENTS.md") + "\n" + NAVIGATION and a == b, "input drift")
         if case.modules > 128:
             prefix = sorted(p for p in case.files() if p.startswith("src/"))[:128]
             require(not any(p in prefix for p in case.paths), "targets should require narrowing a broad listing")
@@ -349,7 +357,10 @@ def main():
         order = ["control", "candidate"][::1 if index % 2 else -1]
         for arm in order:
             row = trial(arm, index, reader, memory=memory)
-            row.update(case=f"T{index - 8}", source_count=CASES[index-1].modules, model=reader[1], memory=memory, git=Path(f"results/{arm}.sha").read_text().strip())
+            case = CASES[index-1]
+            row.update(case=f"G{index - 8}", source_count=case.modules, indirect=case.indirect,
+                       rules=replace(case, guided=(arm == "candidate")).files()["AGENTS.md"],
+                       model=reader[1], memory=memory, git=Path("results/candidate.sha").read_text().strip())
             Path(f"results/{size}-{index}-{arm}.json").write_text(compact(row) + "\n")
             print(size, index, arm, {k: row[k] for k in ("correct", "verified", "passed", "calls")}, flush=True)
 
