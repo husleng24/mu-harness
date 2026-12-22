@@ -81,9 +81,15 @@ def scan_result(data):
     if data["status"] != "ok":
         return None
     output = json.loads(data["output"])
-    return dict(matches=len(output["matches"]), scanned=output["scanned"], skipped=output["skipped"],
-                node_modules_pruned=output["node_modules_pruned"], complete=output["complete"],
-                reason=(output["first_gap"] or {}).get("reason"))
+    result = dict(matches=len(output["matches"]), scanned=output["scanned"], skipped=output["skipped"],
+                  node_modules_pruned=output["node_modules_pruned"], complete=output["complete"],
+                  reason=(output["first_gap"] or {}).get("reason"))
+    if "files_searched" in output:
+        count = output["files_searched"]
+        if type(count) is not int or not 0 <= count <= output["scanned"]:
+            raise ValueError("invalid file count")
+        result["files_searched"] = count
+    return result
 
 
 def evidence_reference(messages, args):

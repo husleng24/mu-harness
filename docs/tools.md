@@ -124,6 +124,8 @@ mu run --provider "$MU_PROVIDER" --model "$MU_MODEL" \
 
 ### search_text
 
+`scanned` 统计遍历到的目录项，`files_searched` 只统计已经取得可用文本并进入字面匹配的文件。空文本也算一个，多处命中仍只算一个。完整搜索未命中时，`hint` 帮助区分没有可检索文件和已有文件但未找到该字面串。前者应检查起始目录与文件名过滤条件，后者可缩短关键词或转读源码。不完整搜索保留缺口信息，不根据计数推断不存在。
+
 ```json
 {"directory":".","query":"mu_host_run(","file_pattern":"*.c"}
 ```

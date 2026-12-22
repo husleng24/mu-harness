@@ -125,8 +125,11 @@ typedef struct {
  * depth first, with path and type. search_text takes {directory,query,file_pattern}.
  * It recursively searches for a case-sensitive single-line literal (1..256 UTF-8
  * bytes) in files matching the basename pattern (1..256 bytes, no slash, *
- * matches all). Only matching files consume the content budget. Directory and
- * entry limits always apply. Both recursive tools stop at directories
+ * matches all). Only matching files consume the content budget. The scanned
+ * entry count includes filtered names. files_searched counts usable text
+ * snapshots actually searched, including empty files, once per file. A
+ * complete miss includes a hint distinguishing these cases. Scan limits
+ * always apply. Both recursive tools stop at directories
  * named node_modules. find_paths can match the directory itself. The
  * node_modules_pruned count reports these boundaries. Set directory to the
  * desired dependency subtree to search it.

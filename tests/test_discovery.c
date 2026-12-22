@@ -308,7 +308,18 @@ static void dependency_roots(void)
     CHECK(!strcmp(field(r, 0, "path"), "node_modules-old/own.ts"));
     CHECK(yyjson_get_uint(yyjson_obj_get(r, "node_modules_pruned")) == 2);
     CHECK(yyjson_get_uint(yyjson_obj_get(r, "scanned")) == 5);
+    CHECK(yyjson_get_uint(yyjson_obj_get(r, "files_searched")) == 1);
+    CHECK(!yyjson_obj_get(r, "hint"));
+    r = search("{\"directory\":\".\",\"query\":\"absent\",\"file_pattern\":\"*.py\"}");
+    CHECK(yyjson_is_str(yyjson_obj_get(r, "hint")) && strstr(yyjson_get_str(yyjson_obj_get(r, "hint")), "file_pattern"));
+    CHECK(yyjson_is_uint(yyjson_obj_get(r, "files_searched")) && !yyjson_get_uint(yyjson_obj_get(r, "files_searched")));
+    CHECK(!yyjson_arr_size(yyjson_obj_get(r, "matches")) && yyjson_is_true(yyjson_obj_get(r, "complete")));
+    r = search("{\"directory\":\".\",\"query\":\"absent\",\"file_pattern\":\"*.ts\"}");
+    CHECK(yyjson_is_str(yyjson_obj_get(r, "hint")) && strstr(yyjson_get_str(yyjson_obj_get(r, "hint")), "literal"));
+    CHECK(yyjson_get_uint(yyjson_obj_get(r, "files_searched")) == 1);
+    CHECK(!yyjson_arr_size(yyjson_obj_get(r, "matches")) && yyjson_is_true(yyjson_obj_get(r, "complete")));
     r = find("{\"directory\":\".\",\"pattern\":\"**/node_modules\"}");
+    CHECK(!yyjson_obj_get(r, "files_searched"));
     CHECK(yyjson_is_true(yyjson_obj_get(r, "complete")) && yyjson_arr_size(yyjson_obj_get(r, "matches")) == 2);
     CHECK(yyjson_get_uint(yyjson_obj_get(r, "node_modules_pruned")) == 2);
     CHECK(read(watch, events, sizeof(events)) < 0 && errno == EAGAIN && !close(watch));
@@ -331,6 +342,7 @@ static void read_matches(void)
     yyjson_val *result, *rows;
     put("sample", code);
     result = search("{\"directory\":\".\",\"file_pattern\":\"*\",\"query\":\"scale(\"}");
+    CHECK(yyjson_get_uint(yyjson_obj_get(result, "files_searched")) == 1);
     rows = yyjson_obj_get(result, "matches");
     CHECK(yyjson_arr_size(rows) == 2);
     CHECK(!strcmp(field(result, 0, "snippet"), "func scale(x) {"));
@@ -500,9 +512,13 @@ static void byte_limits(void)
     CHECK(!unlink("oversized"));
     put_bytes("binary", "absent\0", 7);
     r = search(args);
+    CHECK(!yyjson_obj_get(r, "hint"));
+    CHECK(yyjson_is_uint(yyjson_obj_get(r, "files_searched")) && !yyjson_get_uint(yyjson_obj_get(r, "files_searched")));
     CHECK(yyjson_is_false(yyjson_obj_get(r, "complete")) && !yyjson_arr_size(yyjson_obj_get(r, "matches")));
     CHECK(!unlink("binary"));
     put("empty", "");
+    r = search(args);
+    CHECK(yyjson_get_uint(yyjson_obj_get(r, "files_searched")) == 1);
     for (i = 0; i < 16; ++i) {
         CHECK(snprintf(name, sizeof(name), "%zu", i) > 0);
         put_bytes(name, text, limit);
@@ -512,6 +528,7 @@ static void byte_limits(void)
     put("last", "absent");
     r = search(args);
     CHECK(yyjson_is_false(yyjson_obj_get(r, "complete")) && yyjson_is_true(yyjson_obj_get(r, "byte_limit")));
+    CHECK(yyjson_get_uint(yyjson_obj_get(r, "files_searched")) == 17 && !yyjson_obj_get(r, "hint"));
     CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_obj_get(r, "first_gap"), "path"), "last"));
     CHECK(!yyjson_arr_size(yyjson_obj_get(r, "matches")));
     r = search("{\"directory\":\".\",\"query\":\"absent\",\"file_pattern\":\"last\"}");

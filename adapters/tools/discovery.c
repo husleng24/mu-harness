@@ -33,7 +33,7 @@ typedef struct {
     size_t used, matches, scanned, skipped, excluded, pruned, names;
     int entry_limit, depth_limit, truncated;
     char *content;
-    size_t charged;
+    size_t charged, searched;
     int byte_limit;
     char path[MU_WORKSPACE_PATH_CAP];
     char gap_path[MU_WORKSPACE_PATH_CAP];
@@ -240,6 +240,9 @@ static const char *search_file(scan_t *s, int parent, const char *name, const st
     if (rc != MU_TEXT_OK) return error;
     if (fstatat(parent, name, &current, AT_SYMLINK_NOFOLLOW)) return "cannot recheck file during scan";
     if (!mu_local_same_file(st, &current)) return "file changed during scan";
+    /* Entries include directories and filtered names. Only a usable text
+     * snapshot can establish that this file was actually searched. */
+    ++s->searched;
     return search(s, (size_t)st->st_size);
 }
 
@@ -393,10 +396,22 @@ done:
 
 static int finish(scan_t *s)
 {
-    int n = snprintf(s->output + s->used, TRAILER,
-        "],\"complete\":%s,\"scanned\":%zu,\"excluded\":%zu,\"skipped\":%zu,\"node_modules_pruned\":%zu,"
+    char files[48] = "";
+    const char *hint = "";
+    int n;
+    if (s->query.literal[0]) {
+        n = snprintf(files, sizeof(files), ",\"files_searched\":%zu", s->searched);
+        if (n < 0 || (size_t)n >= sizeof(files)) return 0;
+        if (!s->gap_reason && !s->matches) {
+            hint = s->searched ?
+                ",\"hint\":\"No exact match. Try a shorter case-sensitive literal or read a likely source file.\"" :
+                ",\"hint\":\"No text files searched. Check directory or use file_pattern '*'.\"";
+        }
+    }
+    n = snprintf(s->output + s->used, TRAILER,
+        "],\"complete\":%s,\"scanned\":%zu%s%s,\"excluded\":%zu,\"skipped\":%zu,\"node_modules_pruned\":%zu,"
         "\"entry_limit\":%s,\"depth_limit\":%s,\"byte_limit\":%s,\"truncated\":%s,\"first_gap\":",
-        s->gap_reason ? "false" : "true", s->scanned, s->excluded, s->skipped, s->pruned,
+        s->gap_reason ? "false" : "true", s->scanned, files, hint, s->excluded, s->skipped, s->pruned,
         s->entry_limit ? "true" : "false", s->depth_limit ? "true" : "false",
         s->byte_limit ? "true" : "false", s->truncated ? "true" : "false");
     if (n < 0 || (size_t)n >= TRAILER - 5) return 0;

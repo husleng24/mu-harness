@@ -288,14 +288,28 @@ static mu_result_t describe(void *context, const mu_action_t *a, const mu_record
         yyjson_val *matches = yyjson_obj_get(root, "matches"), *complete = yyjson_obj_get(root, "complete");
         yyjson_val *gap = yyjson_obj_get(root, "first_gap");
         yyjson_val *pruned = yyjson_obj_get(root, "node_modules_pruned");
+        yyjson_val *files = yyjson_obj_get(root, "files_searched"), *entries = yyjson_obj_get(root, "scanned");
+        char scope[48] = "";
         const char *reason = mu_json_string(yyjson_obj_get(gap, "reason"));
         /* A partial scan can have useful hits. Missing results never mean zero. */
         if (!yyjson_is_arr(matches) || !yyjson_is_bool(complete) || (pruned && !yyjson_is_uint(pruned)) ||
             (yyjson_is_true(complete) ? !yyjson_is_null(gap) : !reason || !*reason)) {
             rc = MU_INVALID_ARGUMENT; goto done;
         }
-        n = snprintf(s->detail, sizeof(s->detail), "complete=%s matches=%zu%s%s%s", flag(complete),
-            yyjson_arr_size(matches), reason ? " first_gap=" : "", reason ? reason : "",
+        if (files) {
+            if (!named(a, "search_text") || !yyjson_is_uint(files) || !yyjson_is_uint(entries) ||
+                yyjson_get_uint(files) > yyjson_get_uint(entries) || (zero(files) && yyjson_arr_size(matches))) {
+                rc = MU_INVALID_ARGUMENT; goto done;
+            }
+            /* A hit already proves the filter selected some text. The count
+             * matters when deciding what to change after a miss. */
+            if (!yyjson_arr_size(matches)) {
+                n = snprintf(scope, sizeof(scope), " files_searched=%" PRIu64, yyjson_get_uint(files));
+                if (n < 0 || (size_t)n >= sizeof(scope)) { rc = MU_STORAGE_TOO_SMALL; goto done; }
+            }
+        }
+        n = snprintf(s->detail, sizeof(s->detail), "complete=%s matches=%zu%s%s%s%s", flag(complete),
+            yyjson_arr_size(matches), scope, reason ? " first_gap=" : "", reason ? reason : "",
             yyjson_get_uint(pruned) ? " excludes=node_modules" : "");
     } else n = snprintf(s->detail, sizeof(s->detail), "complete=%s", flag(yyjson_obj_get(root, "complete")));
     if (n < 0 || (size_t)n >= sizeof(s->detail)) rc = MU_STORAGE_TOO_SMALL;
