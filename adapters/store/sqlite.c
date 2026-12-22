@@ -671,7 +671,6 @@ int mu_store_finish(mu_store_t *s, const mu_session_result_t *result)
 #define RECORDS "SELECT json_object('kind',kind,'run',run,'stream',stream,'record',idx,'request',request," \
     "'generation',generation,'published',published,'decision',decision,'model_request',model,'action',action," \
     "'status',status,'name',name,'body',body) FROM records "
-#define LAST_GROUP "coalesce((SELECT max(idx) FROM records WHERE run=?1 AND stream=0 AND decision=0),1)"
 
 typedef struct {
     mu_store_t *store;
@@ -718,19 +717,10 @@ int mu_store_visit(mu_store_t *s, mu_store_view_t view, size_t run, size_t recor
         return !*s->scope || !run || record || !latest(s, run) ||
             !rows(&r, "SELECT json_object(" RUN_FIELDS ",'goal',goal,'original_goal',(SELECT goal FROM runs WHERE parent=0),"
                       "'coverage','last action group and terminal decision only; may be incomplete') FROM runs WHERE id=?") ||
-            /* The current summary can predate a change followed by a read.
-             * Identify one earlier success without copying arguments or output.
-             * A review, local refusal or staged observation cannot create it. */
-            !rows(&r, "SELECT json_object('kind','prior_effect_ok','run',a.run,'request',a.request,"
-                      "'record',a.first_idx,'name',p.name) FROM (SELECT a.* FROM attempts a JOIN records o ON "
-                      "o.run=a.run AND o.stream=0 AND o.idx=a.first_idx AND o.request=a.request AND o.model=a.model "
-                      "AND o.action=a.action AND o.kind='observation' AND o.published=1 AND o.status='ok' "
-                      "WHERE a.run=?1 AND a.stream=0 AND a.kind='effect' AND a.first_idx<" LAST_GROUP
-                      " ORDER BY a.request DESC LIMIT 1) a JOIN records p ON p.run=a.run AND p.stream=0 AND "
-                      "p.request=a.model AND p.action=a.action AND p.kind='proposal' AND p.published=1") ||
-            !rows(&r, ATTEMPTS "WHERE (" UNRESOLVED ") OR (run=?1 AND stream=0 AND first_idx>=" LAST_GROUP
-                      ") ORDER BY run,request") ||
-            !rows(&r, RECORDS "WHERE run=?1 AND stream=0 AND idx>=" LAST_GROUP " ORDER BY idx") ||
+            !rows(&r, ATTEMPTS "WHERE (" UNRESOLVED ") OR (run=?1 AND stream=0 AND first_idx>=coalesce("
+                      "(SELECT max(idx) FROM records WHERE run=?1 AND stream=0 AND decision=0),1)) ORDER BY run,request") ||
+            !rows(&r, RECORDS "WHERE run=?1 AND stream=0 AND idx>=coalesce((SELECT max(idx) FROM records WHERE "
+                      "run=?1 AND stream=0 AND decision=0),1) ORDER BY idx") ||
             !rows(&r, SUMMARIES "AND id=?");
     }
     return 1;

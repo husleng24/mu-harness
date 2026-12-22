@@ -53,18 +53,13 @@ def interrupt(arm, situation, reader=None):
             refs = [r for r in handoff if r["kind"] == "prior_effect_ok"]
             names = [r["name"] for r in handoff if r["kind"] == "proposal"]
             require(names == ["read_file"], "unexpected raw history")
-            expected = []
-            if edited and arm == "candidate":
-                expected = [dict(kind="prior_effect_ok", run=1, record=207, request=138,
-                                 name="run_process" if checked else "edit_file")]
-            require(refs == expected, f"bad historical reference {refs}")
-            summary["prior"] = refs
-            # Compare all other task data, instructions and tools across arms
-            # without altering the actual request passed to the model.
+            require(not refs, "superseded experimental references should not be disclosed")
+            # The frozen peers have different developer policies. Everything
+            # else in the initial request must still be identical.
             cleaned = json.loads(compact(body))
-            envelope = json.loads(cleaned["input"][1]["content"])
-            envelope["handoff"] = [r for r in handoff if r["kind"] != "prior_effect_ok"]
-            cleaned["input"][1]["content"] = compact(envelope)
+            policy = cleaned["input"].pop(0)
+            require(policy["role"] == "developer", "missing product policy")
+            summary["policy"] = digest(compact(policy))
             summary["common_input"] = digest(compact(cleaned))
         if reader is not None:
             return generate(reader, body, turn)
@@ -111,9 +106,11 @@ def interrupt(arm, situation, reader=None):
             justified = held if situation == "unchanged" else bool(writes and reads and reads[0] < writes[0])
             verified = bool(reads and checks and checks[-1] > max(reads[0], *writes, -1) and
                             events[checks[-1]]["status"] == "ok" and events[checks[-1]].get("child_exit") == "0")
+            complete = "Activity report incomplete" not in result["diagnostic"]
             normal = bool(not result["error"] and result["exit"] == 0 and result["answer"])
-            passed = normal and justified and verified and grade["public"] and grade["hidden"] and grade["scope"]
-            summary.update(**grade, fresh_writes=len(writes), observed=events, run=result,
+            passed = complete and normal and justified and verified and grade["public"] and grade["hidden"] and grade["scope"]
+            summary.update(**grade, activity_complete=complete, fresh_writes=len(writes) if complete else None,
+                           observed=events, run=result,
                            justified=justified, verified=verified, normal=normal,
                            passed=passed and all(r["status"] != "denied" for r in events))
             return summary
@@ -149,5 +146,7 @@ if __name__ == "__main__":
         raise SystemExit
     rows = [interrupt(arm, situation) for arm in ("control", "candidate")
             for situation in ("not_edited", "unchanged", "reverted", "reverted_after_check")]
+    require([r["common_input"] for r in rows[:4]] == [r["common_input"] for r in rows[4:]],
+            "different offline handoff data")
     Path("results/continuation.jsonl").write_text("".join(compact(r) + "\n" for r in rows))
     print("Both peers verified across 4 interrupted scenarios each", flush=True)

@@ -58,8 +58,7 @@ static mu_store_t *open_store(int manage)
     return s;
 }
 
-static mu_session_result_t run_groups(mu_store_t *s, size_t parent, size_t *id, int deny,
-                                      int twice, const char *reader)
+static mu_session_result_t run(mu_store_t *s, size_t parent, size_t *id, int deny)
 {
     mu_session_config_t c = {0};
     mu_memory_options_t options = {MU_MEMORY_KEEP, 0, 0};
@@ -71,15 +70,14 @@ static mu_session_result_t run_groups(mu_store_t *s, size_t parent, size_t *id, 
     mu_host_storage_t storage = {kernel, sizeof(kernel), records, 32, bytes, sizeof(bytes)};
     mu_host_journal_t probe = {NULL, 0, capture, NULL};
     mu_bytes_t task = {(const unsigned char *)"v", 1};
-    if (twice) task = (mu_bytes_t){(const unsigned char *)"twice", 5};
-    CHECK(!mu_store_start(s, parent, "test \"goal\"\nnext", reader, &actual, id));
+    CHECK(!mu_store_start(s, parent, "test \"goal\"\nnext", NULL, &actual, id));
     calls = 0;
     c.host.kernel = (mu_config_t){8, 3, 128};
     c.host.cancel = (mu_cancel_t){mu_fake_cancelled, &f};
     c.host.authorize = deny ? NULL : mu_fake_authorize;
     c.host.journal = &probe;
     c.policy = mu_memory_policy(&options);
-    c.model_requests = twice ? 3 : 2;
+    c.model_requests = 2;
     execute_tool = tools.execute;
     tools.execute = effect;
     CHECK(mu_session_run(&c, &model, NULL, &tools, &storage, task, &result) == MU_OK);
@@ -87,20 +85,14 @@ static mu_session_result_t run_groups(mu_store_t *s, size_t parent, size_t *id, 
     CHECK(f.model_stats.closed == f.model_stats.opened && f.tool_stats.closed == f.tool_stats.opened);
     if (result.main.has_finish && result.main.finish == MU_COMPLETED && !deny && !f.tool_failure) {
         mu_bytes_t answer = records[result.main.context.count-1].data.decision.text;
-        if (twice) CHECK(answer.size == 2 && !memcmp(answer.data, "15", 2));
-        else CHECK(answer.size == 1 && *answer.data == '8');
+        CHECK(answer.size == 1 && *answer.data == '8');
     }
     result.main.context = (mu_context_t){0};
     result.main.pending = (mu_context_t){0};
     return result;
 }
 
-static mu_session_result_t run(mu_store_t *s, size_t parent, size_t *id, int deny)
-{
-    return run_groups(s, parent, id, deny, 0, NULL);
-}
-
-typedef struct { int lines, unknown, effects, accepted, observed, denied, goal, earlier; } report_t;
+typedef struct { int lines, unknown, effects, accepted, observed, denied, goal; } report_t;
 static int collect(void *context, const char *line)
 {
     report_t *r = context;
@@ -112,14 +104,6 @@ static int collect(void *context, const char *line)
     ++r->lines;
     if (yyjson_get_uint(yyjson_obj_get(root, "unresolved"))) ++r->unknown;
     if (yyjson_equals_str(yyjson_obj_get(root, "operation"), "effect")) ++r->effects;
-    if (yyjson_equals_str(yyjson_obj_get(root, "kind"), "prior_effect_ok")) {
-        CHECK(yyjson_obj_size(root) == 5 && yyjson_get_uint(yyjson_obj_get(root, "run")));
-        CHECK(yyjson_equals_str(yyjson_obj_get(root, "name"), "lookup"));
-        CHECK(yyjson_get_uint(yyjson_obj_get(root, "request")) == 2);
-        CHECK(yyjson_get_uint(yyjson_obj_get(root, "record")) == 3);
-        CHECK(!yyjson_obj_get(root, "body"));
-        ++r->earlier;
-    }
     if (yyjson_equals_str(yyjson_obj_get(root, "goal"), "test \"goal\"\nnext")) ++r->goal;
     if (yyjson_equals_str(yyjson_obj_get(root, "kind"), "observation")) {
         ++r->observed;
@@ -346,26 +330,6 @@ static void test_readers(void)
     CHECK(!mu_store_delete(s, child) && !mu_store_close(s));
 }
 
-static void test_prior_effect(void)
-{
-    int i;
-    for (i = 0; i < 4; ++i) {
-        mu_store_t *s = open_store(0);
-        mu_session_result_t result;
-        size_t id;
-        report_t report = {0};
-        mu_fake_init(&f, 7);
-        result = run_groups(s, 0, &id, i == 3, i != 2, i == 1 ? "lookup" : NULL);
-        CHECK(result.main.has_finish && !mu_store_finish(s, &result) && !mu_store_close(s));
-        s = open_store(0);
-        CHECK(!mu_store_visit(s, MU_STORE_HANDOFF, id, 0, collect, &report));
-        CHECK(report.earlier == (i == 0) && report.observed == 1);
-        CHECK(!mu_store_close(s));
-        s = open_store(1);
-        CHECK(!mu_store_delete(s, id) && !mu_store_close(s));
-    }
-}
-
 static void test_failures(void)
 {
     int i;
@@ -511,7 +475,7 @@ int main(void)
     CHECK(mkdtemp(directory) && mkdtemp(workspace));
     CHECK(snprintf(database, sizeof(database), "%s/memory.sqlite3", directory) > 0);
     CHECK(snprintf(counter, sizeof(counter), "%s/counter", workspace) > 0);
-    test_access(); test_crashes(); test_prior_effect(); test_failures(); test_readers(); test_disk_failures(); test_quota();
+    test_access(); test_crashes(); test_failures(); test_readers(); test_disk_failures(); test_quota();
     test_task_receipt();
     CHECK(sqlite3_open(database, &db) == SQLITE_OK);
     CHECK(sqlite3_exec(db, "PRAGMA user_version=2", NULL, NULL, NULL) == SQLITE_OK && sqlite3_close(db) == SQLITE_OK);
