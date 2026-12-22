@@ -1,23 +1,19 @@
 name: Coding delivery (offline checks or hosted Qwen)
 on:
-  workflow_dispatch:
-    inputs:
-      suite:
-        description: Offline controls, replay saved actions, or start new hosted Qwen trials
-        type: choice
-        default: controls
-        options: [controls, replay, paired]
+  push:
+    branches: ['bench/coding-replay-02']
 permissions:
   contents: read
 jobs:
   controls:
+    if: github.event.created && github.run_attempt == 1 && github.actor == 'husleng24' && github.repository == 'husleng24/mu-harness'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         # Both recorded peers are pinned. Other suites build the selected ref once.
-        revision: ${{ fromJSON(inputs.suite == 'replay' && '["c37c4935c19dc15d1822b114ba525baf20e70097","3240586e642a194c362ef18560d61e2178f52eba"]' || '["current"]') }}
+        revision: ${{ fromJSON(true && '["c37c4935c19dc15d1822b114ba525baf20e70097","3240586e642a194c362ef18560d61e2178f52eba"]' || '["current"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -28,14 +24,13 @@ jobs:
           path: base
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        if: inputs.suite == 'replay'
         with:
           ref: ${{ matrix.revision }}
           path: frozen
           persist-credentials: false
       - name: Check both CLIs in offline containers
         env:
-          SUITE: ${{ inputs.suite }}
+          SUITE: replay
         run: |
           if [[ "$SUITE" == replay ]]; then
             python3 -B benchmarks/coding/check_records.py
@@ -47,24 +42,37 @@ jobs:
             bash benchmarks/coding/hosted.sh
             python3 -B benchmarks/coding/check_notices.py
           fi
-  coding:
-    needs: controls
-    if: inputs.suite == 'paired'
+  supplement:
+    if: github.event.created && github.run_attempt == 1 && github.actor == 'husleng24' && github.repository == 'husleng24/mu-harness'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        size: ['4B', '14B', 'Coder14B']
-        cases: ['pair 1 2', 'pair 3 4', 'pair 5 6', 'pair 7 8']
-        include:
-          - {size: '14B', cases: 'checkpoint 1 2', group: 'checkpoint'}
-          - {size: '14B', cases: 'checkpoint 3 4', group: 'checkpoint'}
-          - {size: '14B', cases: 'checkpoint 5 6', group: 'checkpoint'}
-          - {size: '14B', cases: 'checkpoint 7 8', group: 'checkpoint'}
-          - {size: '4B', cases: 'resume', group: 'resume'}
-          - {size: '14B', cases: 'resume', group: 'resume'}
-          - {size: 'Coder14B', cases: 'resume', group: 'resume'}
+        revision: [d822aa09df1b9accdfb66c4c5e00d4146e49c175, 8a9937d3130411e0e6d0ba33e1864756fb101186, ed02ce51cdb384f3aa2bc5e2841d2d4f679f7bce]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.revision }}
+          path: study
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 2d948c183605b31adee3a1b7b8d7ebaa3362ee9e
+          path: study/base
+          persist-credentials: false
+      - name: Verify controls and replay fresh workspaces on the original CLI
+        working-directory: study
+        run: |
+          bash benchmarks/coding/hosted.sh
+          python3 -B ../supplement.py
+  notices:
+    if: github.event.created && github.run_attempt == 1 && github.actor == 'husleng24' && github.repository == 'husleng24/mu-harness'
     runs-on: ubuntu-24.04
-    timeout-minutes: 300
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -74,25 +82,57 @@ jobs:
           ref: 2d948c183605b31adee3a1b7b8d7ebaa3362ee9e
           path: base
           persist-credentials: false
-      - name: Build the same isolated peers
-        run: bash benchmarks/coding/hosted.sh build
-      - name: Verify weights
-        run: bash benchmarks/coding/provision.sh ${{ matrix.size }}
-      - name: Run only on public fixtures without network in project containers
-        env:
-          SIZE: ${{ matrix.size }}
-          CASES: ${{ matrix.cases }}
+      - name: Reproduce the final paired candidate with and without a full activity report
         run: |
-          if [[ "$CASES" == resume ]]; then
-            "$RUNNER_TEMP/reader/bin/python" -B benchmarks/coding/continuation.py "$SIZE"
-          else
-            read -ra args <<< "$CASES"
-            "$RUNNER_TEMP/reader/bin/python" -B benchmarks/coding/run.py "$SIZE" "${args[@]}"
-          fi
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always()
+          bash benchmarks/coding/hosted.sh
+          python3 -B benchmarks/coding/check_notices.py
+  previous:
+    if: github.event.created && github.run_attempt == 1 && github.actor == 'husleng24' && github.repository == 'husleng24/mu-harness'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          name: coding-${{ matrix.group || 'pair' }}-${{ matrix.size }}-${{ strategy.job-index }}
-          path: results/
-          retention-days: 14
-          if-no-files-found: warn
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 3240586e642a194c362ef18560d61e2178f52eba
+          path: base
+          persist-credentials: false
+      - name: Compare complete serialized model inputs before and after adding the notice
+        run: |
+          bash benchmarks/coding/hosted.sh build
+          python3 -B - <<'PY'
+          import hashlib
+          import json
+          import sys
+          sys.path.insert(0, "benchmarks/coding")
+          from check_notices import check
+          from replay import compare, recorded
+          from report import stored_trials
+          from run import CASES, TemporaryDirectory, command, exchange, interact, put, require
+
+          total = 0
+          for raw in stored_trials("confirmation"):
+              saved = json.loads(raw)
+              if saved["arm"] != "candidate":
+                  continue
+              index = saved["case"]
+              case = CASES[index - 1]
+              current, files = check(saved, True)
+              before = []
+              with TemporaryDirectory() as root:
+                  work = put(root, case.files())
+                  for stage in saved["runs"]:
+                      old = interact(command(work, "control", case, stage["phase"]),
+                                     lambda body, n: recorded(stage, n), True, encode=exchange)
+                      compare(old, stage, index)
+                      require("Verification " not in old["diagnostic"], "unexpected warning on old binary")
+                      before.extend(t["request"] for t in old["trace"])
+                  require(before == current, f"changed model input {index}")
+                  require({k: hashlib.sha256((work / k).read_bytes()).digest() for k in case.files()} == files,
+                          f"changed files {index}")
+              total += len(before)
+          require(total == 44, "wrong request count")
+          print(total, "identical client requests and eight identical final workspaces before and after the warning")
+          PY
