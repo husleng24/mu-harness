@@ -1,141 +1,12 @@
-name: Harbor integration and long tasks (no API keys)
-
+name: Frozen DeepSWE comparison on public hosted Qwen3 14B
 on:
-  workflow_dispatch:
-    inputs:
-      suite:
-        description: Evaluation on disposable GitHub-hosted Linux runners
-        type: choice
-        default: regression
-        options:
-          - regression
-          - controls
-          - mu-local
-          - mu-inspect
-          - mu-execute
-          - continuity
-          - execution
-          - budget
-          - delivery
-          - resume
-          - verify
   push:
-    branches: [bench/cloud, bench/long-tasks-01]
-    paths:
-      - .github/workflows/harbor-smoke.yml
-      - 'benchmarks/harbor/**'
-      - benchmarks/live/check_worker.py
-
+    branches: [bench/coding-harbor-14b]
 permissions:
   contents: read
-
-env:
-  REPORT_CONTROL: 83fa393a02986b7556068a07978603c53b4dd6a4
-
 jobs:
-  feedback:
-    if: >-
-      (github.event_name == 'workflow_dispatch' && (inputs.suite || 'regression') == 'regression') ||
-      github.ref_name == 'bench/cloud' || github.event.created
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Build separate static worker, without HTTP credentials or CLI changes
-        run: bash benchmarks/harbor/build-worker.sh
-      - name: Install Harbor on the hosted VM
-        run: |
-          python3 -m venv "$RUNNER_TEMP/harbor"
-          "$RUNNER_TEMP/harbor/bin/pip" install -q 'harbor==0.28.0'
-          echo "$RUNNER_TEMP/harbor/bin" >> "$GITHUB_PATH"
-      - name: Verify actual tool feedback and independent file checks
-        env:
-          PYTHONPATH: ${{ github.workspace }}/benchmarks/harbor
-          LITELLM_LOCAL_MODEL_COST_MAP: 'True'
-        run: |
-          for client in nop mu_agent:MuFixture mu_agent:MinimalFixture mu_agent:PiFixture; do
-            harbor run -p benchmarks/harbor/tasks/feedback -a "$client" -e docker \
-              -n 1 -k 1 --max-retries 0 --job-name "${client##*:}" --delete --quiet
-          done
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-          expected = {'nop': 0, 'mu-fixture': 1, 'minimal-fixture': 1, 'pi-fixture': 1}
-          checksums = set()
-          for path in Path('jobs').glob('*/*/result.json'):
-              trial = json.loads(path.read_text())
-              if trial.get('exception_info'):
-                  raise RuntimeError(trial['exception_info']['exception_message'])
-              name = trial['agent_info']['name']
-              checksums.add(trial['task_checksum'])
-              print(name, (trial.get('agent_result') or {}).get('metadata'), trial['verifier_result'])
-              if trial['verifier_result']['rewards']['reward'] != expected.pop(name):
-                  raise RuntimeError('Independent verification failed')
-          if expected or len(checksums) != 1:
-              raise RuntimeError('Missing trials or inconsistent tasks')
-          PY
-      - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: mu-feedback-${{ github.run_attempt }}
-          path: |
-            jobs/*/*/result.json
-            jobs/*/*/exception.txt
-            jobs/*/*/verifier/reward.txt
-          retention-days: 14
-          if-no-files-found: warn
-
-  long:
-    if: github.ref_name != 'bench/cloud' && (inputs.suite || 'regression') == 'regression'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Record runner and build the CLI test transport
-        run: |
-          mkdir results
-          { git rev-parse HEAD; uname -a; nproc; free -m; df -h /; docker version; } | tee results/runner.txt
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev libssl-dev libsqlite3-dev libpng-dev zlib1g-dev
-          cmake -S . -B build-decision -DCMAKE_BUILD_TYPE=Release -DMU_BUILD_CODEX=ON -DMU_BUILD_STORE=ON
-          cmake --build build-decision --target decision_peer --parallel 3
-      - name: Check historical lookups, excerpts and budget stops in RAM and SQLite
-        run: |
-          ctest --test-dir build-decision --no-tests=error --test-output-size-passed 8192 -R '^decision_long_' -V \
-            --output-junit "$PWD/results/decision.xml"
-      - name: Check out the historical worker without inline process reports
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ env.REPORT_CONTROL }}
-          path: control
-          persist-credentials: false
-      - name: Check independent file repair in containers without networking
-        shell: bash
-        run: |
-          bash benchmarks/harbor/build-worker.sh
-          (cd control && bash benchmarks/harbor/build-worker.sh)
-          docker pull ubuntu:24.04
-          docker run --rm --network none ubuntu:24.04 sh -ec 'command -v cmp; command -v head'
-          docker image inspect --format '{{.Id}}' ubuntu:24.04 >> results/runner.txt
-          python3 -B benchmarks/harbor/check_long.py build/mu-worker --baseline control/build/mu-worker | tee results/worker.jsonl
-          python3 -B benchmarks/live/check_worker.py long control/build/mu-worker | tee results/long-batches.txt
-      - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: long-regression-${{ github.run_attempt }}
-          path: results/
-          retention-days: 14
-          if-no-files-found: error
-
   plan:
-    # Only branch creation starts the paired experiment. Later pushes cannot repeat it.
-    if: >-
-      (github.event_name == 'workflow_dispatch' && inputs.suite && inputs.suite != 'regression') ||
-      (github.ref_name == 'bench/long-tasks-01' && github.event.created && github.run_attempt == 1)
+    if: github.event.created && github.run_attempt == 1 && github.repository == 'husleng24/mu-harness' && github.actor == 'husleng24'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -145,24 +16,19 @@ jobs:
         with:
           persist-credentials: false
       - id: plan
-        env:
-          SUITE: ${{ inputs.suite || 'paired' }}
         run: |
-          if [[ $SUITE == resume || $SUITE == verify ]]; then
-            matrix=$(printf '{"suite":["%s"],"task":["75-0","75-1","6-0","6-1"]}' "$SUITE")
-          else
-            matrix=$(python3 -B benchmarks/harbor/smoke.py "$SUITE")
-          fi
+          matrix=$(python3 -B benchmarks/harbor/smoke.py mu-execute |
+            jq -c '{include: [.include[] as $task | ("base", "candidate") as $side | $task + {side: $side}]}')
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
   smoke:
     needs: plan
-    name: ${{ matrix.suite }} / ${{ matrix.task }}
+    name: ${{ matrix.side }} / ${{ matrix.task }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 6
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
       TASK: ${{ matrix.task }}
@@ -183,6 +49,11 @@ jobs:
           path: upstream
           sparse-checkout: tasks/${{ matrix.task }}
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.side == 'base' && '2d948c183605b31adee3a1b7b8d7ebaa3362ee9e' || 'c37c4935c19dc15d1822b114ba525baf20e70097' }}
+          path: worker-tree
+          persist-credentials: false
       - name: Record capacity and install the leaderboard's Harbor version
         run: |
           bash benchmarks/harbor/hosted.sh
@@ -192,13 +63,16 @@ jobs:
         env:
           CMAKE_BUILD_PARALLEL_LEVEL: 3
         run: |
-          bash benchmarks/harbor/build-worker.sh
+          git -C worker-tree rev-parse HEAD > results/source.txt
+          (cd worker-tree && bash benchmarks/harbor/build-worker.sh)
+          mkdir -p build
+          cp worker-tree/build/mu-worker build/mu-worker
           sha256sum build/mu-worker >> results/runner.txt
           python -B -m unittest discover -s benchmarks/harbor -p 'test_local_agent.py'
           python -m pip install -q --no-cache-dir llama-cpp-python==0.3.16 'numpy==1.26.4' Jinja2==3.1.6
           python -m pip check
-          curl -fsSL 'https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf' \
-            -o "$RUNNER_TEMP/reader.gguf"
+          curl -fsSL --retry 3 --retry-delay 3 --max-time 900 'https://huggingface.co/Qwen/Qwen3-14B-GGUF/resolve/530227a7d994db8eca5ab5ced2fb692b614357fd/Qwen3-14B-Q4_K_M.gguf' -o "$RUNNER_TEMP/reader.gguf"
+          echo "500a8806e85ee9c83f3ae08420295592451379b4f8cf2d0f41c15dffeb6b81f0  $RUNNER_TEMP/reader.gguf" | sha256sum -c -
           echo "MU_LOCAL_GGUF=$RUNNER_TEMP/reader.gguf" >> "$GITHUB_ENV"
       - name: Check model delivery on fresh containers
         env:
@@ -207,17 +81,11 @@ jobs:
           OMP_WAIT_POLICY: PASSIVE
         shell: bash
         run: |
-          if [[ $SUITE == resume || $SUITE == verify ]]; then
-            docker pull ubuntu:24.04
-            docker image inspect --format '{{.Id}}' ubuntu:24.04 >> results/runner.txt
-            python -B benchmarks/harbor/resume.py "${TASK%-*}" "${TASK#*-}" --stage "$SUITE"
-          else
-            python -B benchmarks/harbor/smoke.py "$SUITE" "$TASK"
-          fi
+          python -B benchmarks/harbor/smoke.py "$SUITE" "$TASK"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.suite }}-${{ matrix.task }}-${{ github.run_attempt }}
+          name: ${{ matrix.side }}-${{ matrix.task }}-${{ github.run_attempt }}
           path: results/
           retention-days: 14
           if-no-files-found: error

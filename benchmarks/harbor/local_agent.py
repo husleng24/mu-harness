@@ -7,10 +7,13 @@ from pathlib import Path
 import time
 
 from agent import CALL, load_reader, tool_calls
+from reader import WEIGHTS
 from mu_agent import MuFixture, docker_exec, read_delivery
 
-MODEL = "Qwen3-4B-Q4_K_M"
-CONTEXT = 32768
+MODEL = "Qwen3-14B-Q4_K_M"
+WEIGHTS["500a8806e85ee9c83f3ae08420295592451379b4f8cf2d0f41c15dffeb6b81f0"] = MODEL
+# Leave room on the 16 GiB runner for the isolated agent container.
+CONTEXT = 16384
 GENERATION = 1024
 
 
