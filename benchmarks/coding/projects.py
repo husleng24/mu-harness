@@ -104,3 +104,91 @@ CASES = (
          (("refund(-4)", -2), ("refund(0)", 0))),
         ((CORE, "cents // 2", "cents // 2 if cents >= 0 else -((-cents) // 2)"),)),
 )
+
+
+
+@dataclass(frozen=True)
+class Project(Bug):
+    paths: tuple
+    modules: int
+
+    def checker(self, hidden=False):
+        return super().checker(hidden).replace(CORE, self.paths[0]).replace(FORMAT, self.paths[1])
+
+    def files(self, fixed=False):
+        # Plausible but unrelated helpers share vocabulary with each other.
+        groups = ("account", "audit", "booking", "catalog", "channel", "delivery", "event", "fee",
+                  "invoice", "member", "notification", "order", "payment", "quote", "receipt")
+        names = ("cache", "event", "history", "index", "label", "line", "query", "report", "rule", "view")
+        files = {}
+        for group in groups[:(self.modules - 2) // len(names)]:
+            for name in names:
+                key = f"{group}_{name}"
+                files[f"src/{key}.py"] = (f"def active_{key}(records):\n"
+                                          "    return [r for r in records if r.get('active')]\n\n"
+                                          f"def {key}_ids(records):\n"
+                                          f"    return [r['id'] for r in active_{key}(records)]\n")
+        files.update(dict(zip(self.paths, (self.core, self.display))))
+        assert len(files) == self.modules and len(set(self.paths)) == 2
+        files.update({"AGENTS.md": RULES, "check.py": self.checker()})
+        if fixed:
+            for path, old, new in self.fixes:
+                assert files[path].count(old) == 1
+                files[path] = files[path].replace(old, new)
+        return files
+
+
+CASES += (
+    Project("Calendar availability rejects a meeting that touches another meeting without overlapping. "
+            "Treat booked intervals as half-open. Reject the proposed interval if it is empty or backwards.",
+            "def available(start, end, booked):\n"
+            "    if end <= start:\n        return False\n"
+            "    return all(end < a or b < start for a, b in booked)\n",
+            "def slot_title(start, end):\n    return f'{start}-{end}'\n",
+            ((("available(8, 9, [(9, 10)])", True), ("available(12, 13, [(9, 12), (13, 15)])", True)),
+             (("available(10, 11, [(9, 10)])", True), ("available(2, 9, [(4, 6)])", False)),
+             (("available(1, 4, [(3, 6)])", False), ("available(6, 6, [])", False)),
+             (("available(9, 8, [])", False), ("available(2, 6, [(3, 4)])", False))),
+            (("src/calendar_slots.py", "end < a or b < start", "end <= a or b <= start"),),
+            ("src/calendar_slots.py", "src/calendar_text.py"), 32),
+    Project("Returns may temporarily exceed shipments. The inventory balance must never be negative. "
+            "An item can ship only with a positive balance that also meets the requested minimum, "
+            "even when the minimum is zero.",
+            "def balance(shipped, returned):\n    return shipped - returned\n",
+            "def can_ship(units, minimum):\n    return units >= minimum\n",
+            ((("balance(2, 3)", 0), ("balance(0, 8)", 0)),
+             (("can_ship(0, 0)", False), ("can_ship(balance(4, 7), 0)", False)),
+             (("can_ship(3, 3)", True), ("can_ship(4, 5)", False)),
+             (("balance(7, 2)", 5), ("can_ship(balance(10, 6), 0)", True))),
+            (("src/stock_ledger.py", "shipped - returned", "max(0, shipped - returned)"),
+             ("src/shipping_rules.py", "units >= minimum", "units > 0 and units >= minimum")),
+            ("src/stock_ledger.py", "src/shipping_rules.py"), 32),
+    Project("Ticket titles use 'code|description'. The public title must show the text after the first bar, "
+            "including any further bars. The internal title must keep showing the code before the first bar. "
+            "Without a bar, both show the whole text. Keep trimming surrounding whitespace.",
+            "def public_title(text):\n    return text.split('|', 1)[0].strip()\n\n"
+            "def internal_title(text):\n    return text.split('|', 1)[0].strip()\n",
+            "def ticket_id(key):\n    return str(key)\n",
+            ((("public_title('ab| Water ')", "Water"), ("public_title(' a | b|c ')", "b|c")),
+             (("internal_title('ab| Water ')", "ab"), ("internal_title(' a | b|c ')", "a")),
+             (("public_title(' alone ')", "alone"), ("public_title('ab|')", "")),
+             (("internal_title(' alone ')", "alone"), ("public_title('|  ok  ')", "ok"))),
+            (("src/ticket_titles.py", "def public_title(text):\n    return text.split('|', 1)[0]",
+              "def public_title(text):\n    return text.split('|', 1)[-1]"),),
+            ("src/ticket_titles.py", "src/ticket_keys.py"), 152),
+    Project("The preference history list is stored oldest first. A lookup should return the most recent "
+            "value for the requested key even when that value is false, zero or None. "
+            "Use the fallback only when the key has never been stored. Do not modify the list.",
+            "def lookup(history, key, fallback):\n"
+            "    for name, value in history:\n        if key == name:\n            return value\n"
+            "    return fallback\n",
+            "def describe_key(name):\n    return name.replace('_', ' ')\n",
+            ((("lookup([('x',1),('x',0)], 'x', 9)", 0), ("lookup([('k',2),('k',None),('z',4)], 'k', 7)", None)),
+             (("lookup([], 'key', 5)", 5), ("lookup([('y',1)], 'x', 3)", 3)),
+             (("lookup([('a',True),('a',False)], 'a', True)", False),
+              ("lookup([('a',2),('b',7),('a',8)], 'a', 5)", 8)),
+             (("lookup([('a',2),('b',7)], 'a', 5)", 2),
+              ("(lambda h: (lookup(h,'a',9), h))([('a',1),('a',2)])", (2,[('a',1),('a',2)])))),
+            (("src/settings_history.py", "in history:", "in reversed(history):"),),
+            ("src/settings_history.py", "src/settings_text.py"), 152),
+)

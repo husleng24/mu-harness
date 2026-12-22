@@ -297,7 +297,25 @@ def controls():
             else:
                 require(not row["activity_complete"] and row["checks"] is None and row["writes"] is None,
                         "missing history counted as no actions")
-    print("8 red/green controls and both peers verified", flush=True)
+    for i in range(9, 13):
+        case = CASES[i-1]
+        if case.modules > 128:
+            prefix = sorted(p for p in case.files() if p.startswith("src/"))[:128]
+            require(not any(p in prefix for p in case.paths), "targets should require narrowing a broad listing")
+        for arm in ("control", "candidate"):
+            correct = []
+            for path, old, new in case.fixes:
+                correct.extend([read(path), propose("edit_file", dict(path=path, old_text=old, new_text=new))])
+            correct.extend([check, "Fixed and verified"])
+            plan = dict(single=correct) if i != 12 else dict(inspect=[read("check.py"), read(path)], resume=correct)
+            row = trial(arm, i, plan=plan)
+            require(row["passed"] and row["located"], f"project control {i}: {row}")
+            with TemporaryDirectory() as root:
+                work = put(root, case.files(True))
+                (work / "src/account_index.py").write_text("# unexpected change\n")
+                grades = grade_files(work, case)
+                require(grades["public"] and grades["hidden"] and not grades["scope"], "missed unrelated edit")
+    print("12 red/green, scope and CLI controls passed", flush=True)
 
 
 def hosted_reader(size):
@@ -327,11 +345,11 @@ def main():
     reader = hosted_reader(size)
     memory = "checkpoint" if stage == "checkpoint" else "decision"
     for index in map(int, indices):
-        require(1 <= index <= len(CASES), "unknown task")
+        require(9 <= index <= 12, "unknown task")
         order = ["control", "candidate"][::1 if index % 2 else -1]
         for arm in order:
             row = trial(arm, index, reader, memory=memory)
-            row.update(model=reader[1], memory=memory, git=Path(f"results/{arm}.sha").read_text().strip())
+            row.update(case=f"T{index - 8}", source_count=CASES[index-1].modules, model=reader[1], memory=memory, git=Path(f"results/{arm}.sha").read_text().strip())
             Path(f"results/{size}-{index}-{arm}.json").write_text(compact(row) + "\n")
             print(size, index, arm, {k: row[k] for k in ("correct", "verified", "passed", "calls")}, flush=True)
 

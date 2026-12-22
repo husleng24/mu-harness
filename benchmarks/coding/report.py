@@ -71,7 +71,7 @@ def summary(row, raw):
     require((row["writes"], row["checks"], row["denials"]) == counts and
             row["activity_complete"] == complete and row["verified"] == verified, "inconsistent activity")
     correct = row["scope"] and row["public"] and row["hidden"]
-    phases = ["inspect", "resume"] if row["case"] in (4, 8) else ["single"]
+    phases = ["inspect", "resume"] if row["case"] in (4, 8, "T4") else ["single"]
     require(runs and [r["phase"] for r in runs] == phases[:len(runs)], "wrong task phases")
     logged = []
     for r in runs:
