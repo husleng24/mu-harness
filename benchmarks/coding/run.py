@@ -125,7 +125,7 @@ def generate(reader, body, step):
     row = dict(input=len(ids), prompt=digest(prompt), output=0, text="")
     if len(ids) + LIMIT > model.n_ctx():
         return row, "context_limit"
-    value = model(ids, temperature=0.6, top_p=0.95, top_k=20, max_tokens=LIMIT,
+    value = model(ids, temperature=0.0, max_tokens=LIMIT,
                   repeat_penalty=1.0, seed=1031 + step)
     choice = value["choices"][0]
     row.update(text=choice["text"], output=value["usage"]["completion_tokens"])
@@ -187,7 +187,7 @@ def generated_calls(result):
     return batch
 
 
-def trial(arm, index, reader=None, plan=None, memory="decision"):
+def trial(arm, index, reader=None, plan=None, memory="decision", probe=None):
     case = CASES[index - 1]
     phases = ["inspect", "resume"] if index % 4 == 0 else ["single"]
     runs, observed, calls = [], [], []
@@ -207,7 +207,10 @@ def trial(arm, index, reader=None, plan=None, memory="decision"):
                     return {"text": plan[phase][turn]}, None
                 return generate(reader, body, turn + (2 if phase == "resume" else 0))
 
-            result = interact(command(work, arm, case, phase, memory), respond, False, encode=exchange)
+            cmd = command(work, "checkpoint" if probe else arm, case, phase, memory)
+            if probe and arm == "candidate":
+                cmd[cmd.index("--memory-trigger-groups") + 1] = "9"
+            result = interact(cmd, probe or respond, False, encode=exchange)
             require(result["exit"] in (0, 1), "peer unavailable: " + result["diagnostic"][-500:])
             require(result["trace"], "no valid CLI request: " + result["diagnostic"][-500:])
             batch = generated_calls(result)
