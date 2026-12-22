@@ -1,7 +1,7 @@
-name: Four unseen projects at 32 and 152 source files, main vs final
+name: Same three single-launch transfer tasks with Pi and Qwen3-14B
 on:
   push:
-    branches: ['bench/coding-transfer-01']
+    branches: ['bench/coding-pi-transfer-01']
 permissions:
   contents: read
 jobs:
@@ -25,7 +25,7 @@ jobs:
       fail-fast: false
       matrix:
         size: ['14B']
-        cases: ['pair 9', 'pair 10', 'pair 11', 'pair 12']
+        cases: ['9', '10', '11']
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:
@@ -47,11 +47,11 @@ jobs:
           CASES: ${{ matrix.cases }}
         run: |
           read -ra args <<< "$CASES"
-          "$RUNNER_TEMP/reader/bin/python" -B benchmarks/coding/run.py "$SIZE" "${args[@]}"
+          "$RUNNER_TEMP/reader/bin/python" -B benchmarks/coding/reference.py "$SIZE" "${args[@]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: coding-transfer-${{ matrix.size }}-${{ strategy.job-index }}
+          name: coding-pitransfer-${{ matrix.size }}-${{ strategy.job-index }}
           path: results/
           retention-days: 14
           if-no-files-found: warn
