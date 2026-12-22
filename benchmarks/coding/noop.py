@@ -33,8 +33,9 @@ def clean_request(body, arm):
 
 def execute(arm, i, reader):
     case = CASES[i - 1]
-    prefix = PREFIX["text"] if i == 3 else [
-        read(CORE), propose("edit_file", dict(path=CORE, old_text=case.core, new_text=case.core))]
+    original = PREFIX[str(i)]
+    prefix = original["text"]
+    require(not reader or reader[1] == original["model"], "wrong model")
     prompts = []
     if reader is None:
         answers = [read(path) for path, _, _ in case.fixes if path != CORE]
@@ -51,16 +52,16 @@ def execute(arm, i, reader):
             return {"text": answers[turn-len(prefix)]}, None
         return generate(reader, body, turn)
 
-    row = trial(arm, i, reader, plan=step)
+    row = trial(arm, i, reader, plan=step, memory=original["memory"])
     run, = row["runs"]
     n = len(prefix)
     require(len(prompts) == n + 1 and len(run["trace"]) > n, "unreached check")
-    if i == 3 and reader and arm == "control" and reader[1] == "Qwen3-4B-Q4_K_M":
-        require(run["trace"][n]["prompt"] == PREFIX["prompt"], "original issue did not reproduce")
+    if reader and arm == "control":
+        require(run["trace"][n]["prompt"] == original["prompt"], "original prompt did not reproduce")
     later = [c for c in generated_calls(run)[n:] if c["name"] == "edit_file"]
     repeats = sum("new_text" in c["arguments"] and c["arguments"].get("old_text") == c["arguments"]["new_text"]
                   for c in later)
-    row.update(memory="decision", git=Path(f"results/{arm}.sha").read_text().strip(),
+    row.update(memory=original["memory"], original=original["sha256"], git=Path(f"results/{arm}.sha").read_text().strip(),
                common=prompts, fixed=n, identical=repeats)
     return row
 
@@ -71,9 +72,9 @@ if __name__ == "__main__":
     size = sys.argv[1]
     reader = hosted_reader(size) if size != "controls" else None
     for i in map(int, sys.argv[2:]):
-        require(i in (3, 9, 10, 11), "unknown task")
+        require(i in (6, 7), "unknown task")
         prompts = set()
-        for arm in ("control", "candidate")[::1 if i in (3, 10) else -1]:
+        for arm in ("control", "candidate")[::1 if i == 6 else -1]:
             row = execute(arm, i, reader)
             prompts.add(tuple(row["common"]))
             if reader:

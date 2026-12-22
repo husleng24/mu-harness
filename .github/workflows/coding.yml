@@ -1,7 +1,7 @@
 name: Coding delivery (hosted Qwen only)
 on:
   push:
-    branches: ['bench/coding-noop-01']
+    branches: ['bench/coding-noop-regression-01']
 permissions:
   contents: read
 jobs:
@@ -19,14 +19,15 @@ jobs:
           path: base
           persist-credentials: false
       - run: bash benchmarks/coding/hosted.sh
-      - run: /usr/bin/python3 -B benchmarks/coding/noop.py controls 3 9 10 11
+      - run: /usr/bin/python3 -B benchmarks/coding/noop.py controls 6 7
   coding:
     needs: controls
     strategy:
       fail-fast: false
       matrix:
-        size: ['4B', '14B']
-        cases: ['3 9', '10 11']
+        include:
+          - {size: '14B', cases: '6'}
+          - {size: '4B', cases: '7'}
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:

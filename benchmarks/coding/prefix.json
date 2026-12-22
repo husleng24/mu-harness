@@ -1,9 +1,27 @@
 {
-  "text": [
-    "<tool_call>\n{\"name\": \"find_paths\", \"arguments\": {\"directory\": \".\", \"pattern\": \"**/*\"}}\n</tool_call>",
-    "<tool_call>\n{\"name\": \"read_file\", \"arguments\": {\"path\": \"src/core.py\", \"offset\": 0, \"length\": 4096}}\n</tool_call>",
-    "<tool_call>\n{\"name\": \"edit_file\", \"arguments\": {\"new_text\": \"def preview(old, new):\\\\n    return new if new[0] >= old[0] else old\\\\n\\\\ndef export(old, new):\\\\n    return new if new[0] >= old[0] else old\\\\n\", \"old_text\": \"def preview(old, new):\\\\n    return new if new[0] >= old[0] else old\\\\n\\\\ndef export(old, new):\\\\n    return new if new[0] >= old[0] else old\\\\n\", \"path\": \"src/core.py\"}}\n</tool_call>",
-    "<tool_call>\n{\"name\": \"edit_file\", \"arguments\": {\"new_text\": \"def preview(old, new):\\n    return new if new[0] >= old[0] else old\\n\\ndef export(old, new):\\n    return new if new[0] >= old[0] else old\", \"old_text\": \"def preview(old, new):\\n    return new if new[0] >= old[0] else old\\n\\ndef export(old, new):\\n    return new if new[0] >= old[0] else old\", \"path\": \"src/core.py\"}}\n</tool_call>"
-  ],
-  "prompt": "604519ab8543f3bf55c99e149b1fe6f00763dbe6aeef62d2bf07da9c66b24c80"
+  "6": {
+    "memory": "checkpoint",
+    "model": "Qwen3-14B-Q4_K_M",
+    "sha256": "ad7ba9dc885d824df20bdf8675e5a384eb51447ad1c318a47dfdf46043a86353",
+    "text": [
+      "<tool_call>\n{\"name\": \"find_paths\", \"arguments\": {\"directory\": \"src\", \"pattern\": \"**/*.py\"}}\n</tool_call>",
+      "<tool_call>\n{\"name\": \"read_file\", \"arguments\": {\"path\": \"src/core.py\", \"offset\": 0, \"length\": 4096}}\n</tool_call>",
+      "<tool_call>\n{\"name\": \"read_file\", \"arguments\": {\"length\": 4096, \"offset\": 0, \"path\": \"src/format.py\"}}\n</tool_call>",
+      "<tool_call>\n{\"name\": \"edit_file\", \"arguments\": {\"new_text\": \"def clean(name):\\n    return name.strip().lower()\", \"old_text\": \"def clean(name):\\n    return name.strip().lower()\", \"path\": \"src/core.py\"}}\n</tool_call>"
+    ],
+    "prompt": "6379d7ec5b8a7fc30dfb4f7b975459644f7f768359c093ebd79183f7f6fd4cb1"
+  },
+  "7": {
+    "memory": "decision",
+    "model": "Qwen3-4B-Q4_K_M",
+    "sha256": "c07806d63fab10abfa1faeb9c821820876d05898344ffcbdd4aeec18de7d5f9c",
+    "text": [
+      "<tool_call>\n{\"name\": \"find_paths\", \"arguments\": {\"directory\": \".\", \"pattern\": \"**/*\"}}\n</tool_call>",
+      "<tool_call>\n{\"name\": \"read_file\", \"arguments\": {\"path\": \"src/core.py\", \"offset\": 0, \"length\": 4096}}\n</tool_call>",
+      "<tool_call>\n{\"name\": \"read_file\", \"arguments\": {\"length\": 4096, \"offset\": 0, \"path\": \"src/format.py\"}}\n</tool_call>",
+      "<tool_call>\n{\"name\": \"edit_file\", \"arguments\": {\"path\": \"src/format.py\", \"old_text\": \"def warning(n):\\\\n    return str(n) if n >= 0 else ''\\\\n\\\\ndef summary(n):\\\\n    return str(n) if n >= 0\\\"\", \"new_text\": \"def warning(n):\\\\n    return str(n) if n >= 0 else ''\\\\n\\\\ndef summary(n):\\\\n    return str(n) if n >= 0 else ''\\\\n\"}}\n</tool_call>",
+      "<tool_call>\n{\"name\": \"edit_file\", \"arguments\": {\"path\": \"src/format.py\", \"old_text\": \"def warning(n):\\n    return str(n) if n >= 0 else ''\\n\\ndef summary(n):\\n    return str(n) if n >= 0 else ''\", \"new_text\": \"def warning(n):\\n    return str(n) if n >= 0 else ''\\n\\ndef summary(n):\\n    return str(n) if n >= 0 else ''\"}}\n</tool_call>"
+    ],
+    "prompt": "40a553e79974805375ae0595f9b619956885547858e8c93fe011d03abd5bdfda"
+  }
 }
