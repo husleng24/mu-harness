@@ -264,8 +264,13 @@ def check_file_failures(binary, baseline=False):
             assert report['error'] == reason and report['change'] is None and report['applied'] is False
             assert failure['status'] == event['status'] == 'error'
             assert event.get('key') == (None if baseline else 'sample')
-            assert event['detail'] == 'applied=no durability_confirmed=no cleanup_pending=no' + (
-                '' if baseline else ' error=' + reason)
+            detail = 'applied=no durability_confirmed=no cleanup_pending=no' + ('' if baseline else ' error=' + reason)
+            if not baseline and reason == 'multiple_matches':
+                assert report['first_match_offsets'] == [0, 2]
+                detail += ' first_match_offsets=[0,2]'
+            else:
+                assert 'first_match_offsets' not in report
+            assert event['detail'] == detail
         print(binary, mode, 'distinct edit failures', len({e['detail'] for e in events[1:3]}))
         for failure, event, args, code in zip(failures[4:], events[4:], ranges, codes, strict=True):
             report = json.loads(failure['output'])
