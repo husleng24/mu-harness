@@ -79,11 +79,11 @@ def read(path):
 
 
 def command(work, arm, case, phase):
-    binary = "candidate" if arm == "checkpoint" else arm
+    binary = "candidate" if arm in ("checkpoint", "object") else arm
     cmd = container(work, True) + ["/" + binary, "run", "--model", "local", "--workspace", "/work",
                                    "--allow-read", "--allow-search", "--steps",
                                    "180" if phase == "interrupt" else "96", "--activity"]
-    if arm == "checkpoint":
+    if arm in ("checkpoint", "object"):
         cmd += ["--memory", "checkpoint", "--memory-trigger-groups", "8", "--memory-keep-groups", "2"]
     if phase != "single":
         cmd += ["--store", "/store"]
@@ -115,14 +115,35 @@ def exchange(text, turn):
     return response
 
 
-def generate(reader, body, step):
+def present(body, structured):
+    # Experimental model-side presentation only. Keep the exact inner JSON
+    # bytes, the status, the envelope and all association IDs. Do not alter
+    # DM, project files, tool arguments, errors or published observations.
+    count = 0
+    for item in body["input"]:
+        if item.get("type") != "function_call_output":
+            continue
+        value = json.loads(item["output"])
+        if value["status"] != "ok" or not value["output"].startswith("{"):
+            continue
+        inner = json.loads(value["output"])
+        require(isinstance(inner, dict) and set(value) == {"status", "output"}, "unexpected envelope")
+        if structured:
+            item["output"] = '{"status":"ok","output":' + value["output"] + '}'
+            require(json.loads(item["output"]) == dict(status="ok", output=inner), "lossy output")
+        count += 1
+    return count
+
+
+def generate(reader, body, step, structured=False):
     model, _, template = reader
+    eligible = present(body, structured)
     for item in body["input"]:
         if item.get("phase") == "commentary" and isinstance(item["content"], list):
             item["content"] = "".join(part["text"] for part in item["content"])
     prompt = render(template, body)
     ids = model.tokenize(prompt.encode(), add_bos=False, special=True)
-    row = dict(input=len(ids), prompt=digest(prompt), output=0, text="")
+    row = dict(input=len(ids), prompt=digest(prompt), output=0, text="", eligible=eligible)
     if len(ids) + LIMIT > model.n_ctx():
         return row, "context_limit"
     value = model(ids, temperature=0.6, top_p=0.95, top_k=20, max_tokens=LIMIT,
@@ -203,7 +224,7 @@ def trial(arm, index, reader=None, plan=None):
                     require(handoff[0]["original_goal"].endswith(case.description), "lost original goal")
                 if plan is not None:
                     return {"text": plan[phase][turn]}, None
-                return generate(reader, body, turn + (2 if phase == "resume" else 0))
+                return generate(reader, body, turn + (2 if phase == "resume" else 0), arm == "object")
 
             result = interact(command(work, arm, case, phase), respond, False, encode=exchange)
             require(result["exit"] in (0, 1), "peer unavailable: " + result["diagnostic"][-500:])
@@ -231,6 +252,13 @@ def trial(arm, index, reader=None, plan=None):
 
 
 def controls():
+    inner = compact({"path": "foo", "content": "first\nsecond\\n\""})
+    item = dict(type="function_call_output", output=compact(dict(status="ok", output=inner)))
+    denied = dict(type="function_call_output", output=compact(dict(status="denied", output="{}")))
+    body = dict(input=[item, denied])
+    require(present(body, False) == 1 and json.loads(item["output"])["output"] == inner, "bad baseline")
+    require(present(body, True) == 1 and json.loads(item["output"])["output"] == json.loads(inner) and
+            json.loads(denied["output"])["output"] == "{}", "bad object")
     first = CASES[0]
     short = dict(name="read_file", status="ok", path=CORE, offset=0, length=1)
     whole = dict(short, length=4096)
@@ -295,14 +323,20 @@ def main():
     size, stage, *indices = sys.argv[1:]
     reader = hosted_reader(size)
     for index in map(int, indices):
-        order = {"scout": ["control"], "develop": ["candidate", "checkpoint"],
-                 "pair": ["control", "candidate"]}[stage][::1 if index % 2 else -1]
+        require(stage == "shape" and index in (1, 2, 3, 4), "development only")
+        order = ["checkpoint", "object"][::1 if index % 2 else -1]
+        traces = []
         for arm in order:
             row = trial(arm, index, reader)
-            binary = "candidate" if arm == "checkpoint" else arm
+            binary = "candidate"
+            traces.append([t for run in row["runs"] for t in run["trace"]])
             row.update(model=reader[1], git=Path(f"results/{binary}.sha").read_text().strip())
             Path(f"results/{size}-{index}-{arm}.json").write_text(compact(row) + "\n")
             print(size, index, arm, {k: row[k] for k in ("correct", "verified", "passed", "calls")}, flush=True)
+        for left, right in zip(*traces):
+            if left["eligible"] or right["eligible"]:
+                break
+            require(left["prompt"] == right["prompt"], "confounded prompts before structured tool output")
 
 
 if __name__ == "__main__":
