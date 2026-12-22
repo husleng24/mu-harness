@@ -22,6 +22,10 @@ def adapt(text, turn):
 def prompt(body, template):
     messages = body["messages"]
     for m in messages:
+        # Chat permits a null body on a tool-only assistant turn. The Qwen
+        # template expects the empty string, as in the existing Harbor peer.
+        if m.get("tool_calls") and m.get("content") is None:
+            m["content"] = ""
         if isinstance(m.get("content"), list):
             require(all(t["type"] == "text" for t in m["content"]), "non-text project")
             m["content"] = "".join(t["text"] for t in m["content"])

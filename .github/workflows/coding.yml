@@ -1,7 +1,7 @@
 name: Offline reference for coding tasks
 on:
   push:
-    branches: ['bench/coding-pi-dev', 'bench/coding-pi-held']
+    branches: ['bench/coding-pi-4b2', 'bench/coding-pi-14b2', 'bench/coding-pi-held']
 permissions:
   contents: read
 jobs:
@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        size: ['4B', '14B']
+        size: ${{ fromJSON(contains(github.ref_name, 'held') && '["4B","14B"]' || contains(github.ref_name, '14b2') && '["14B"]' || '["4B"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
