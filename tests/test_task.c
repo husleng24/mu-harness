@@ -228,7 +228,8 @@ static void instructions(void)
     CHECK(strstr(run, "read_evidence") && strstr(run, "Continue from the last observation"));
     CHECK(strstr(run, "if authorized") && strstr(run, "after the last change"));
     CHECK(strstr(run, "If paths are unknown") && strstr(run, "returned paths"));
-    CHECK(!strstr(mu_task_plan_policy(), "Use edit_file"));
+    CHECK(strstr(run, "In edit_file") && !strstr(mu_task_plan_policy(), "In edit_file"));
+    CHECK(!strstr(child, "In edit_file") && !strstr(policy, "In edit_file") && !strstr(turn, "In edit_file"));
     memory = (mu_memory_options_t){MU_MEMORY_CHECKPOINT, 8, 2};
     CHECK(!strcmp(run, mu_task_policy(&memory)));
     CHECK(strstr(policy, "directory_rules") && strstr(policy, "Host approval"));
