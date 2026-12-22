@@ -28,5 +28,6 @@ cp -a "/usr/lib/$python" "$image/usr/lib/"
 ldd "$image/control" "$image/candidate" /usr/bin/python3 | awk '/^[[:space:]]*\// && !/:$/ {print $1} / => \// {print $3}' |
     sort -u | xargs -r cp -L --parents -t "$image"
 tar -C "$image" -cf - . | docker import - coding-peer
+if [[ ${1:-} == build ]]; then exit 0; fi
 /usr/bin/python3 -B benchmarks/coding/run.py controls
 /usr/bin/python3 -B benchmarks/coding/continuation.py

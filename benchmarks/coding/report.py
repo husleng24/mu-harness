@@ -41,7 +41,7 @@ def summary(row, raw):
     require((row["correct"], row["normal"], row["passed"]) == (correct, normal, passed), "inconsistent delivery")
     trace = [t for r in runs for t in r["trace"]]
     require(0 < len(trace) <= 14 and all(t["output"] <= 1024 for t in trace), "allowance mismatch")
-    return dict(model=row["model"], case=row["case"], arm=row["arm"], git=row["git"],
+    return dict(model=row["model"], memory=row["memory"], case=row["case"], arm=row["arm"], git=row["git"],
                 requests=len(trace), input_tokens=sum(t["input"] for t in trace),
                 output_tokens=sum(t["output"] for t in trace), activity_complete=int(complete), blocked=int(blocked),
                 located=int(row["located"]) if complete else None, writes=counts[0], checks=counts[1],
@@ -54,7 +54,7 @@ def summary(row, raw):
                                  for v in observations), sha256=hashlib.sha256(raw).hexdigest())
 
 
-def audit(archives):
+def audit(archives, memory):
     rows = {}
     heads = set()
     for path in archives:
@@ -68,16 +68,19 @@ def audit(archives):
                 raw = files.read(name)
                 item = summary(json.loads(raw), raw)
                 key = item["model"], item["case"], item["arm"]
+                require(item["memory"] == memory, "wrong memory profile")
                 require(key not in rows and item["git"] == commits[key[-1]], f"duplicate or wrong binary {key}")
                 rows[key] = item
-    order = list(itertools.product(MODELS, range(1, 9), ARMS))
+    models = MODELS if memory == "decision" else ("Qwen3-14B-Q4_K_M",)
+    order = list(itertools.product(models, range(1, 9), ARMS))
     require(set(rows) == set(order) and len(heads) == 1 and BASE not in heads,
             f"need {len(order)} trials from one frozen comparison")
     return [rows[key] for key in order]
 
 
 if __name__ == "__main__":
-    data = audit(map(Path, sys.argv[1:]))
+    checkpoint = sys.argv[1:2] == ["--checkpoint"]
+    data = audit(map(Path, sys.argv[2 if checkpoint else 1:]), "checkpoint" if checkpoint else "decision")
     writer = csv.DictWriter(sys.stdout, fieldnames=data[0], lineterminator="\n")
     writer.writeheader()
     writer.writerows(data)

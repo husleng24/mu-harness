@@ -78,12 +78,12 @@ def read(path):
     return propose("read_file", dict(path=path, offset=0, length=4096))
 
 
-def command(work, arm, case, phase):
+def command(work, arm, case, phase, memory="decision"):
     binary = "candidate" if arm == "checkpoint" else arm
     cmd = container(work, True) + ["/" + binary, "run", "--model", "local", "--workspace", "/work",
                                    "--allow-read", "--allow-search", "--steps",
                                    "180" if phase == "interrupt" else "96", "--activity"]
-    if arm == "checkpoint":
+    if arm == "checkpoint" or memory == "checkpoint":
         cmd += ["--memory", "checkpoint", "--memory-trigger-groups", "8", "--memory-keep-groups", "2"]
     if phase != "single":
         cmd += ["--store", "/store"]
@@ -187,7 +187,7 @@ def generated_calls(result):
     return batch
 
 
-def trial(arm, index, reader=None, plan=None):
+def trial(arm, index, reader=None, plan=None, memory="decision"):
     case = CASES[index - 1]
     phases = ["inspect", "resume"] if index % 4 == 0 else ["single"]
     runs, observed, calls = [], [], []
@@ -205,7 +205,7 @@ def trial(arm, index, reader=None, plan=None):
                     return {"text": plan[phase][turn]}, None
                 return generate(reader, body, turn + (2 if phase == "resume" else 0))
 
-            result = interact(command(work, arm, case, phase), respond, False, encode=exchange)
+            result = interact(command(work, arm, case, phase, memory), respond, False, encode=exchange)
             require(result["exit"] in (0, 1), "peer unavailable: " + result["diagnostic"][-500:])
             require(result["trace"], "no valid CLI request: " + result["diagnostic"][-500:])
             batch = generated_calls(result)
@@ -321,15 +321,15 @@ def main():
         controls()
         return
     size, stage, *indices = sys.argv[1:]
-    require(size != "Coder14B" or stage == "pair", "held-out model")
+    require(stage == "pair" or (stage == "checkpoint" and size == "14B"), "unregistered comparison")
     reader = hosted_reader(size)
+    memory = "checkpoint" if stage == "checkpoint" else "decision"
     for index in map(int, indices):
-        order = {"scout": ["control"], "develop": ["candidate", "checkpoint"],
-                 "pair": ["control", "candidate"]}[stage][::1 if index % 2 else -1]
+        require(1 <= index <= len(CASES), "unknown task")
+        order = ["control", "candidate"][::1 if index % 2 else -1]
         for arm in order:
-            row = trial(arm, index, reader)
-            binary = "candidate" if arm == "checkpoint" else arm
-            row.update(model=reader[1], git=Path(f"results/{binary}.sha").read_text().strip())
+            row = trial(arm, index, reader, memory=memory)
+            row.update(model=reader[1], memory=memory, git=Path(f"results/{arm}.sha").read_text().strip())
             Path(f"results/{size}-{index}-{arm}.json").write_text(compact(row) + "\n")
             print(size, index, arm, {k: row[k] for k in ("correct", "verified", "passed", "calls")}, flush=True)
 
