@@ -160,6 +160,15 @@ def activity(result, calls):
     return rows
 
 
+def generated_calls(result):
+    batch = []
+    for n, row in enumerate(result["trace"]):
+        if result["error"] and n + 1 == len(result["trace"]):
+            continue
+        batch.extend(tool_calls(split_reply(row["text"])[1]))
+    return batch
+
+
 def trial(arm, index, reader=None, plan=None):
     case = CASES[index - 1]
     phases = ["inspect", "resume"] if index % 4 == 0 else ["single"]
@@ -181,11 +190,7 @@ def trial(arm, index, reader=None, plan=None):
             result = interact(command(work, arm, case, phase), respond, False, encode=exchange)
             require(result["exit"] in (0, 1), "peer unavailable: " + result["diagnostic"][-500:])
             require(result["trace"], "no valid CLI request: " + result["diagnostic"][-500:])
-            batch = []
-            for n, row in enumerate(result["trace"]):
-                if result["error"] and n + 1 == len(result["trace"]):
-                    continue
-                batch.extend(tool_calls(split_reply(row["text"])[1]))
+            batch = generated_calls(result)
             observed.extend(activity(result, batch))
             calls.extend(batch)
             runs.append(dict(phase=phase, **result))
@@ -249,6 +254,15 @@ def controls():
     print("8 red/green controls and both peers verified", flush=True)
 
 
+def hosted_reader(size):
+    require(os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("RUNNER_ENVIRONMENT") == "github-hosted",
+            "hosted only")
+    WEIGHTS["500a8806e85ee9c83f3ae08420295592451379b4f8cf2d0f41c15dffeb6b81f0"] = "Qwen3-14B-Q4_K_M"
+    reader = load_reader(Path(os.environ["RUNNER_TEMP"]) / "reader.gguf", 16384)
+    require(reader[1] == f"Qwen3-{size}-Q4_K_M", "wrong weights")
+    return reader
+
+
 def main():
     require(os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("RUNNER_ENVIRONMENT") == "github-hosted",
             "hosted only")
@@ -256,9 +270,7 @@ def main():
         controls()
         return
     size, stage, *indices = sys.argv[1:]
-    WEIGHTS["500a8806e85ee9c83f3ae08420295592451379b4f8cf2d0f41c15dffeb6b81f0"] = "Qwen3-14B-Q4_K_M"
-    reader = load_reader(Path(os.environ["RUNNER_TEMP"]) / "reader.gguf", 16384)
-    require(reader[1] == f"Qwen3-{size}-Q4_K_M", "wrong weights")
+    reader = hosted_reader(size)
     for index in map(int, indices):
         order = {"scout": ["control"], "develop": ["candidate", "checkpoint"],
                  "pair": ["control", "candidate"]}[stage][::1 if index % 2 else -1]
