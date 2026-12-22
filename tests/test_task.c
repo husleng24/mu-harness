@@ -217,6 +217,35 @@ static void decision_limits(void)
     CHECK(session.host.kernel.max_steps == (size_t)-1 && session.model_requests == 4);
 }
 
+static void handoff_instructions(void)
+{
+    const mu_memory_mode_t modes[] = {
+        MU_MEMORY_KEEP, MU_MEMORY_WINDOW, MU_MEMORY_SUMMARY,
+        MU_MEMORY_ADAPTIVE, MU_MEMORY_DECISION, MU_MEMORY_CHECKPOINT
+    };
+    size_t i;
+    for (i = 0; i < sizeof(modes) / sizeof(modes[0]); ++i) {
+        mu_run_options_t cli = {0};
+        const char *text;
+        cli.memory.mode = modes[i];
+        cli.task.scope.write = 1;
+        text = mu_task_run_policy(&cli);
+        CHECK(!strcmp(text, mu_task_policy(&cli.memory)));
+        CHECK(strstr(text, "If paths are unknown") && strstr(text, "after the last change"));
+        cli.parent = 1;
+        text = mu_task_run_policy(&cli);
+        CHECK(!strstr(text, "If paths are unknown") && strstr(text, "If the evidence answers the task"));
+        CHECK(strstr(text, "verify current state") && strstr(text, "Host approval"));
+        CHECK((strstr(text, "read_evidence") != NULL) ==
+              (modes[i] == MU_MEMORY_CHECKPOINT || modes[i] == MU_MEMORY_DECISION));
+        CHECK((strstr(text, "mu_progress") != NULL) == (modes[i] == MU_MEMORY_ADAPTIVE));
+        cli.task.scope.write = 0;
+        CHECK(!strcmp(text, mu_task_run_policy(&cli)));
+        cli.task.plan = 1;
+        CHECK(!strcmp(mu_task_run_policy(&cli), mu_task_plan_policy()));
+    }
+}
+
 static void instructions(void)
 {
     mu_turn_input_t input = {0};
@@ -251,6 +280,7 @@ int main(void)
     mu_model_adapter_t m = {.configuration=&probe, .max_actions=3, .max_bytes=1024, .open=open_probe,
         .prepare=plan_actions, .commit=ok, .discard=discard, .close=ok};
     instructions();
+    handoff_instructions();
     decision_limits();
     CHECK(getcwd(saved, sizeof(saved)) && mkdtemp(root) && !chdir(root));
     CHECK(!mkdir("a",0700) && !mkdir("a/b",0700));

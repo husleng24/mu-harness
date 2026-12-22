@@ -90,10 +90,14 @@ int mu_task_options_parse(int argc, char **argv, mu_run_options_t *out);
 void mu_task_restrict_plan(mu_task_options_t *options);
 /** Static policy for a read-only plan, with its result schema. */
 const char *mu_task_plan_policy(void);
-/** @param[in] memory One-shot context options, or NULL for an append-only conversation.
+/** @param[in] memory Fresh one-shot context options, or NULL for an append-only conversation.
  * @return Static trusted application instructions, never workspace rules.
  */
 const char *mu_task_policy(const mu_memory_options_t *memory);
+/** Select static one-shot instructions for non-null parsed options. Plans
+ * stay read-only. Explicit handoff uses the existing continuation policy
+ * without adding the directions for starting a fresh repair. */
+const char *mu_task_run_policy(const mu_run_options_t *options);
 /** @return Static instructions for one explicitly assigned child. */
 const char *mu_task_child_policy(void);
 /** @return Static workbench instructions for in-turn user updates, optional
