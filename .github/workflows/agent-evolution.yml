@@ -2,7 +2,7 @@ name: E0 Flash paired acceptance
 
 on:
   push:
-    branches: [bench/agent-evolution-flash-01, bench/agent-evolution-flash-spend-01]
+    branches: [bench/agent-evolution-flash-01, bench/agent-evolution-flash-spend-02]
 
 permissions:
   contents: read
@@ -41,7 +41,7 @@ jobs:
       - name: Check isolation, identical requests, verdicts and journal blocking without a key
         run: python3 -I benchmarks/evolution/suite.py preflight "$RUNNER_TEMP/e0/results/preflight.json"
       - name: Execute the authorized first and only paid batch
-        if: github.ref_name == 'bench/agent-evolution-flash-spend-01' && github.event.created && github.run_attempt == 1
+        if: github.ref_name == 'bench/agent-evolution-flash-spend-02' && github.event.created && github.run_attempt == 1
         env:
           BENCH_MODEL_API_KEY: ${{ secrets.BENCH_MODEL_API_KEY }}
         run: python3 -I benchmarks/evolution/suite.py live "$RUNNER_TEMP/e0/results/study.json"

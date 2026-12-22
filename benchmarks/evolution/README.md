@@ -25,7 +25,11 @@ API key 只存在 runner 父进程，立即从继承环境移除，不写文件�
 ## 两阶段启动
 
 1. `bench/agent-evolution-flash-01` 仅构建及离线验收，永不注入 key。两侧定向 CTest；每题阴性／参考解阳性；六次实际修复；新旧全部请求逐一相同；两侧各有日志阻断与虚假完成对照。
-2. 只有上述预检成功后，创建一次性 `bench/agent-evolution-flash-spend-01` 指向已验证提交。付费步骤同时要求该分支刚创建、run_attempt=1。普通推送及 Actions rerun 都不能再次付费。
+2. 只有上述预检成功后，创建一次性 `bench/agent-evolution-flash-spend-02` 指向已验证提交。付费步骤同时要求该分支刚创建、run_attempt=1。普通推送及 Actions rerun 都不能再次付费。
+
+首次无密钥 run [51001692393](https://github.com/husleng24/mu-harness/actions/runs/51001692393) 全部通过。原 `spend-01` 的 run [51002228327](https://github.com/husleng24/mu-harness/actions/runs/51002228327) 在重复的离线 CTest 阶段遇到 `tui_login` 失败，付费步骤被跳过；没有 `study.json`，没有 HTTP 或模型费用，12 个付费位置均未启动。
+
+定位发现是测试只等 HTTP 行出现便读取整页断言，PTY 读可能停在重绘的一半。强制将读分成 64 字节后，旧版和候选都能复现；继续读取，两侧的 token 说明和计数都存在。`pty-wait.patch` 给两侧应用相同的测试等待修正：等齐原断言所需字段，不删除断言、不改超时或产品源码。此修正后重新无密钥预检，`spend-02` 仅承接尚未启动的原 12 个付费位置，不增加预算或重跑已开始的模型试次。两侧运行源码版本仍固定为上面的提交。
 
 本机复现无密钥测试：
 

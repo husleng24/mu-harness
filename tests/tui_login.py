@@ -127,7 +127,10 @@ def exhausted_session(root, binary):
         page = frame(term, 42, 100, lambda s: 'Request limit reached' in s and composer(s)[1] == ['my draft'])
         assert 'COMPLETED   Run 2' in page and 'Q1/4 paused' in page and 'Run 3' not in page
         term.send(b'\x15/status\r')
-        page = frame(term, 42, 100, lambda s: 'HTTP attempts: 2/2' in s)
+        # A PTY read can end halfway through the repaint. Wait for every
+        # required field, not just the earlier HTTP line of a partial frame.
+        page = frame(term, 42, 100, lambda s: 'HTTP attempts: 2/2' in s and
+                     'In / Out = session totals' in s and '3700' in s)
         assert 'In / Out = session totals' in page and '3700' in page
         term.send(b'\x10')
         frame(term, 42, 100, lambda s: composer(s)[1] == ['check again'])

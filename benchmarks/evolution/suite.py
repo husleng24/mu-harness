@@ -166,7 +166,7 @@ def schedule():
 
 
 def live(output):
-    if (os.environ.get("GITHUB_REF_NAME") != "bench/agent-evolution-flash-spend-01" or
+    if (os.environ.get("GITHUB_REF_NAME") != "bench/agent-evolution-flash-spend-02" or
         os.environ.get("GITHUB_RUN_ATTEMPT") != "1" or os.environ.get("GITHUB_REPOSITORY") != "husleng24/mu-harness"):
         raise ValueError("Not the authorized first hosted run")
     key = os.environ.pop("BENCH_MODEL_API_KEY", "")

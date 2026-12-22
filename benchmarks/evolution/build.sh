@@ -9,6 +9,9 @@ mkdir -p "$out/image" "$out/results"
 for arm in base candidate; do
   source=$base
   if [ "$arm" = candidate ]; then source=$candidate; fi
+  # Apply the same PTY test synchronization correction to both snapshots.
+  # Production runtime sources and all assertions remain unchanged.
+  git -C "$source" apply "$suite/pty-wait.patch"
   python3 - "$source/CMakeLists.txt" "$suite/bridge.c" <<'PY'
 from pathlib import Path
 import sys
@@ -24,6 +27,8 @@ PY
   ctest --test-dir "$out/$arm" --output-on-failure \
     -R '^(mukernel|host|host_boundary|models|projection|chat_gemini|task|run|run_memory|run_describe|tool_loop|tui_setup|tui_entry|tui_login|repair_baseline(_chat)?)$' \
     | tee "$out/results/$arm-ctest.txt"
+  python3 -B "$suite/pty_probe.py" "$out/$arm/mu" "$out/$arm/test_tui_login" "$source/tests" \
+    | tee "$out/results/$arm-pty-fragment.txt"
   cp "$out/$arm/evolution_peer" "$out/image/$arm"
 done
 python3 -B - "$suite" "$out/image/cases.json" <<'PY'
