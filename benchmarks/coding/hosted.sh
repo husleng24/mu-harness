@@ -27,6 +27,8 @@ cp -L /usr/bin/python3 "$image/usr/bin/"
 cp -a "/usr/lib/$python" "$image/usr/lib/"
 ldd "$image/control" "$image/candidate" /usr/bin/python3 | awk '/^[[:space:]]*\// && !/:$/ {print $1} / => \// {print $3}' |
     sort -u | xargs -r cp -L --parents -t "$image"
+bash benchmarks/coding/ref/stage.sh "$image"
 tar -C "$image" -cf - . | docker import - coding-peer
 /usr/bin/python3 -B benchmarks/coding/run.py controls
 /usr/bin/python3 -B benchmarks/coding/continuation.py
+/usr/bin/python3 -B benchmarks/coding/reference.py controls

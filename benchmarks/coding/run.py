@@ -121,6 +121,10 @@ def generate(reader, body, step):
         if item.get("phase") == "commentary" and isinstance(item["content"], list):
             item["content"] = "".join(part["text"] for part in item["content"])
     prompt = render(template, body)
+    return complete(model, prompt, step)
+
+
+def complete(model, prompt, step):
     ids = model.tokenize(prompt.encode(), add_bos=False, special=True)
     row = dict(input=len(ids), prompt=digest(prompt), output=0, text="")
     if len(ids) + LIMIT > model.n_ctx():
