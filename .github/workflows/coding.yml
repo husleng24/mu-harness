@@ -1,7 +1,7 @@
 name: Coding delivery (hosted Qwen only)
 on:
   push:
-    branches: ['bench/coding-dev-02', 'bench/coding-pair-01']
+    branches: ['bench/coding-order-01']
 permissions:
   contents: read
 jobs:
@@ -11,7 +11,6 @@ jobs:
       fail-fast: false
       matrix:
         size: ['4B', '14B']
-        cases: ${{ fromJSON(contains(github.ref_name, 'dev-') && '["1 2","3 4"]' || '["1 2","3 4","5 6","7 8"]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:
@@ -20,7 +19,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 2d948c183605b31adee3a1b7b8d7ebaa3362ee9e
+          ref: 6aad070db4e11434660ce36de315808492ef412c
           path: base
           persist-credentials: false
       - name: Check all broken and reference projects and both peers
@@ -30,11 +29,8 @@ jobs:
       - name: Run only on public fixtures without network in project containers
         env:
           SIZE: ${{ matrix.size }}
-          CASES: ${{ matrix.cases }}
-          STAGE: ${{ contains(github.ref_name, 'dev-') && 'develop' || 'pair' }}
         run: |
-          read -ra ids <<< "$CASES"
-          "$RUNNER_TEMP/reader/bin/python" -B benchmarks/coding/run.py "$SIZE" "$STAGE" "${ids[@]}"
+          "$RUNNER_TEMP/reader/bin/python" -B benchmarks/coding/continuation.py "$SIZE"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:

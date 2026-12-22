@@ -54,17 +54,19 @@ def interrupt(arm, situation, reader=None):
             names = [r["name"] for r in handoff if r["kind"] == "proposal"]
             require(names == ["read_file"], "unexpected raw history")
             expected = []
-            if edited and arm == "candidate":
+            if edited:
                 expected = [dict(kind="prior_effect_ok", run=1, record=207, request=138,
                                  name="run_process" if checked else "edit_file")]
             require(refs == expected, f"bad historical reference {refs}")
             summary["prior"] = refs
-            # Compare all other task data, instructions and tools across arms
+            # Compare all task data, instructions and tools across arms
             # without altering the actual request passed to the model.
             cleaned = json.loads(compact(body))
             envelope = json.loads(cleaned["input"][1]["content"])
-            envelope["handoff"] = [r for r in handoff if r["kind"] != "prior_effect_ok"]
-            cleaned["input"][1]["content"] = compact(envelope)
+            summary["fields"] = list(envelope)
+            require(summary["fields"][-1] == ("task" if arm == "candidate" else "handoff"),
+                    "unexpected handoff field order")
+            cleaned["input"][1]["content"] = compact(dict(sorted(envelope.items())))
             summary["common_input"] = digest(compact(cleaned))
         if reader is not None:
             return generate(reader, body, turn)
@@ -149,5 +151,7 @@ if __name__ == "__main__":
         raise SystemExit
     rows = [interrupt(arm, situation) for arm in ("control", "candidate")
             for situation in ("not_edited", "unchanged", "reverted", "reverted_after_check")]
+    require([r["common_input"] for r in rows[:4]] == [r["common_input"] for r in rows[4:]],
+            "confounded offline handoff")
     Path("results/continuation.jsonl").write_text("".join(compact(r) + "\n" for r in rows))
     print("Both peers verified across 4 interrupted scenarios each", flush=True)
