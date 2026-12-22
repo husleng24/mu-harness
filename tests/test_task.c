@@ -231,13 +231,14 @@ static void instructions(void)
         cli.task.scope.write = 1;
         CHECK(!strcmp(mu_task_run_policy(&cli), run));
         cli.parent = 1;
-        CHECK(strstr(mu_task_run_policy(&cli), "already correct"));
+        CHECK(strstr(mu_task_run_policy(&cli), "If the evidence answers the task"));
+        CHECK(!strstr(mu_task_run_policy(&cli), "If paths are unknown"));
         CHECK(strstr(mu_task_run_policy(&cli), "read_evidence"));
         cli.task.plan = 1;
         CHECK(!strcmp(mu_task_run_policy(&cli), mu_task_plan_policy()));
         cli.task.plan = 0;
         cli.task.scope.write = 0;
-        CHECK(!strcmp(mu_task_run_policy(&cli), run));
+        CHECK(strstr(mu_task_run_policy(&cli), "If the evidence answers the task"));
     }
     CHECK(strstr(run, "read_evidence") && strstr(run, "Continue from the last observation"));
     CHECK(strstr(run, "if authorized") && strstr(run, "after the last change"));

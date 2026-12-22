@@ -63,6 +63,9 @@ def interrupt(arm, index, situation, reader=None):
             policy = cleaned["input"].pop(0)
             require(policy["role"] == "developer", "missing product policy")
             summary["policy"] = digest(compact(policy))
+            if arm == "candidate":
+                require(summary["policy"] == "fef643544a8a2fd297ff6a26528f1b47b3c38536c485f8302ad75a411a91765a",
+                        "previous handoff instructions were not preserved")
             summary["common_input"] = digest(compact(cleaned))
         if reader is not None:
             return generate(reader, body, turn)
@@ -174,12 +177,12 @@ if __name__ == "__main__":
     require(assess(batch, batch, CORE, 17, 4, "reverted") == (True, 1, False, True), "same batch")
     require(not assess(batch, batch, CORE, 127, 4, "reverted")[0], "partial read")
     require(not assess([event, check], batch, CORE, 17, 4, "unchanged")[2], "uncommitted proposal")
-    rows = [interrupt(arm, index, situation) for arm in ("control", "candidate") for index in (3, 5, 7)
+    rows = [interrupt(arm, index, situation) for arm in ("control", "candidate") for index in (1, 3, 5, 7)
             for situation in ("not_edited", "unchanged", "reverted", "reverted_after_check")]
-    for a,b in zip(rows[:12], rows[12:]):
+    for a,b in zip(rows[:16], rows[16:]):
         require(a["initial"] == b["initial"] and a["common_input"] == b["common_input"]
                 and a["policy"] != b["policy"], "different offline handoff data")
     for base in range(0, len(rows), 4):
         require(rows[base+1]["common_input"] == rows[base+2]["common_input"], "state leaked")
     Path("results/continuation.jsonl").write_text("".join(compact(r) + "\n" for r in rows))
-    print("Both peers verified across 3 tasks with 4 interrupted scenarios each", flush=True)
+    print("Both peers verified across 4 tasks with 4 interrupted scenarios each", flush=True)
