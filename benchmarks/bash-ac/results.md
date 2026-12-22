@@ -4,7 +4,7 @@
 
 ## 执行与冻结
 
-- 生产源码：`70ed6021662d4f83ae5a0d65984ee2b4fe3f1eea`。
+- 生产源码：`70ed6021662d4f83ae5a0d65984ee2b4fe3f1eea`，是本轮启动时的最新 main。收尾时 main 经并行工作前进到 `7deb49d954198afbae72bb345ea0539ad62867e6`；核对差异仅为文档和离线研究文件，运行代码未变。本轮没有覆盖该更新，继续以冻结提交标识证据。
 - 实验控制器：`e8813846fa04472285269fc77caa0748a5f11540`。两侧共享生产库；C 仅在实验可执行文件包装工具注册及声明。
 - [无密钥预检 51069568333](https://github.com/husleng24/mu-harness/actions/runs/51069568333)：通过，付费步骤跳过。
 - [真实模型批次 51070091480](https://github.com/husleng24/mu-harness/actions/runs/51070091480)：首次运行，通过。付费阶段为 UTC 13:32:41–13:34:40。
@@ -70,4 +70,4 @@ python3 -B -m unittest discover -s benchmarks/bash-ac -p 'test_*.py'
 python3 -B benchmarks/bash-ac/audit.py benchmarks/bash-ac/evidence/study.json
 ```
 
-**采用判断：当前证据不支持把 main 的专用工具直接删掉。** 单 Bash 确实缩小了声明和输入，也在部分任务上更便宜，但本批整体没有实现更低的成功成本或审批负担。候选仅保留为实验变体；本批结束，不追加调参、组别或付费位置。原工作区和 main 未修改。
+**采用判断：当前证据不支持把 main 的专用工具直接删掉。** 单 Bash 确实缩小了声明和输入，也在部分任务上更便宜，但本批整体没有实现更低的成功成本或审批负担。候选仅保留为实验变体；本批结束，不追加调参、组别或付费位置。本轮操作未修改原工作区或 main，也未覆盖并行更新。
