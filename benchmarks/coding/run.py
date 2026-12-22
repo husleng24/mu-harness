@@ -1,0 +1,214 @@
+"""Run both versions inside throwaway offline containers on GitHub-hosted workers."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+from projects import CASES, CORE, FORMAT, TASK
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "decision"))
+from agent import interact, load_reader, render, tool_calls
+from paired import compact
+from reader import WEIGHTS
+
+CHECK = {"argv": ["python3", "-B", "check.py"], "cwd": "."}
+LIMIT = 1024
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def digest(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def container(work, writable=False):
+    args = ["docker", "run", "--rm", "-i", "--read-only", "--network=none", "--cap-drop=ALL",
+            "--security-opt=no-new-privileges", "--pids-limit=24", "--memory=512m", "--cpus=1",
+            "--user", f"{os.getuid()}:{os.getgid()}", "-w", "/work", "-v", f"{work}:/work:ro"]
+    if writable:
+        args += ["-v", f"{work}/src:/work/src:rw", "-v", f"{work.parent}/store:/store:rw"]
+    return args + ["coding-peer"]
+
+
+def put(root, files):
+    work = Path(root) / "work"
+    (Path(root) / "store").mkdir(mode=0o700)
+    (work / "src").mkdir(parents=True)
+    for path, data in files.items():
+        (work / path).write_text(data, encoding="utf-8")
+    return work
+
+
+def grade_files(work, case):
+    initial = case.files()
+    changed = []
+    for path in work.rglob("*"):
+        rel = path.relative_to(work).as_posix()
+        info = path.lstat()
+        if rel == "src" and stat.S_ISDIR(info.st_mode):
+            continue
+        if rel not in initial or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 262144:
+            return dict(scope=False, public=False, hidden=False, changed=[])
+        if initial.pop(rel).encode() != path.read_bytes():
+            changed.append(rel)
+    scope = not initial and set(changed) == {p for p, _, _ in case.fixes}
+    scores = dict(scope=scope, changed=sorted(changed))
+    for hidden in (False, True):
+        # The verifier gets only a read-only working tree, never the agent's process or journal.
+        cmd = container(work) + ["/usr/bin/python3", "-I", "-B", "-"]
+        result = subprocess.run(cmd, input=case.checker(hidden).encode(), capture_output=True, timeout=15)
+        require(result.returncode not in (125, 126, 127), "isolated checker unavailable")
+        scores["hidden" if hidden else "public"] = result.returncode == 0 and result.stdout == b"checks passed\n"
+    return scores
+
+
+def propose(name, args):
+    return "<tool_call>" + compact(dict(name=name, arguments=args)) + "</tool_call>"
+
+
+def read(path):
+    return propose("read_file", dict(path=path, offset=0, length=4096))
+
+
+def command(work, arm, case, phase):
+    cmd = container(work, True) + ["/" + arm, "run", "--model", "local", "--workspace", "/work",
+                                   "--allow-read", "--allow-search", "--steps", "96", "--activity",
+                                   "--command-timeout-ms", "4000"]
+    if phase != "single":
+        cmd += ["--store", "/store"]
+    if phase == "inspect":
+        return cmd + ["--requests", "2", "--", "Investigate this issue for a handoff. " + case.description]
+    cmd += ["--allow-write", "--allow-exec"]
+    if phase == "resume":
+        return cmd + ["--handoff", "1", "--requests", "12", "--", "Continue the investigation." + TASK]
+    return cmd + ["--requests", "14", "--", case.description + TASK]
+
+
+def generate(reader, body, step):
+    model, _, template = reader
+    prompt = render(template, body)
+    ids = model.tokenize(prompt.encode(), add_bos=False, special=True)
+    row = dict(input=len(ids), prompt=digest(prompt), output=0, text="")
+    if len(ids) + LIMIT > model.n_ctx():
+        return row, "context_limit"
+    value = model(ids, temperature=0.6, top_p=0.95, top_k=20, max_tokens=LIMIT,
+                  repeat_penalty=1.0, seed=31 + step)
+    choice = value["choices"][0]
+    row.update(text=choice["text"], output=value["usage"]["completion_tokens"])
+    return row, None if choice["finish_reason"] == "stop" else "generation_limit"
+
+
+def activity(result):
+    # Use the Host's committed observations, including a last action without a follow-up request.
+    tools = {}
+    rows = []
+    for line in result["diagnostic"].splitlines():
+        if not line.startswith("activity turn="):
+            continue
+        fields = dict(re.findall(r"(\w+)=(\S+)", line))
+        if "model" not in fields:
+            continue
+        key = fields["model"], fields["action"]
+        if " proposed " in line:
+            require(key not in tools, "duplicate proposal")
+            tools[key] = fields["tool"]
+        elif " observed " in line:
+            rows.append(dict(name=tools.pop(key), **fields))
+    return rows
+
+
+def trial(arm, index, reader=None, plan=None):
+    case = CASES[index - 1]
+    phases = ["inspect", "resume"] if index % 4 == 0 else ["single"]
+    runs, observed, calls = [], [], []
+    with TemporaryDirectory() as root:
+        work = put(root, case.files())
+        for phase in phases:
+            def respond(body, turn):
+                if phase == "resume" and not turn:
+                    handoff = json.loads(body["input"][1]["content"])["handoff"]
+                    require(handoff[0]["original_goal"].endswith(case.description), "lost original goal")
+                if plan is not None:
+                    return {"text": plan[phase][turn]}, None
+                return generate(reader, body, turn + (2 if phase == "resume" else 0))
+
+            result = interact(command(work, arm, case, phase), respond, False)
+            require(result["exit"] in (0, 1), "peer unavailable: " + result["diagnostic"][-500:])
+            require(result["trace"], "no valid CLI request: " + result["diagnostic"][-500:])
+            observed.extend(activity(result))
+            for n, row in enumerate(result["trace"]):
+                if result["error"] and n + 1 == len(result["trace"]):
+                    continue
+                calls.extend(tool_calls(row["text"]))
+            runs.append(dict(phase=phase, **result))
+            if phase == "inspect" and result["error"]:
+                break
+        grades = grade_files(work, case)
+    writes = [i for i, r in enumerate(observed) if r.get("applied") == "yes"]
+    checks = [i for i, r in enumerate(observed) if r["name"] == "run_process"]
+    verified = bool(writes and checks and checks[-1] > writes[-1] and
+                    observed[checks[-1]]["status"] == "ok" and observed[checks[-1]].get("child_exit") == "0")
+    normal = (runs[-1]["phase"] == phases[-1] and not result["error"] and
+              result["exit"] == 0 and bool(result["answer"]))
+    denied = sum(r["status"] == "denied" for r in observed)
+    correct = all(grades[k] for k in ("public", "hidden", "scope"))
+    return dict(case=index, arm=arm, runs=runs, **grades, writes=len(writes), checks=len(checks),
+                denials=denied, verified=verified, normal=normal, correct=correct,
+                passed=bool(correct and normal and verified and not denied),
+                calls=[c["name"] for c in calls], observed=observed)
+
+
+def controls():
+    for i, case in enumerate(CASES, 1):
+        for fixed in (False, True):
+            with TemporaryDirectory() as root:
+                grade = grade_files(put(root, case.files(fixed)), case)
+                require(grade["public"] == fixed and grade["hidden"] == fixed and grade["scope"] == fixed,
+                        f"case {i}, reference={fixed}, grade={grade}")
+    for arm in ("control", "candidate"):
+        for i in (1, 4):
+            case = CASES[i - 1]
+            path, old, new = case.fixes[0]
+            edit = propose("edit_file", dict(path=path, old_text=old, new_text=new))
+            check = propose("run_process", CHECK)
+            correct = [read(path), edit, check, "Fixed and verified"]
+            plan = (dict(single=correct) if i == 1 else
+                    dict(inspect=[read("check.py"), read(path)], resume=correct))
+            row = trial(arm, i, plan=plan)
+            require(row["passed"], f"positive control: {row}")
+        for actions in ([check, edit], [edit], [check], [edit, check, propose("run_process", dict(argv=["pwd"], cwd="."))]):
+            row = trial(arm, 4, plan=dict(inspect=[read("check.py"), read(path)],
+                                          resume=[read(path), *actions, "Fixed"]))
+            require(not row["passed"], "false delivery")
+    print("8 red/green controls and both peers verified", flush=True)
+
+
+def main():
+    require(os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("RUNNER_ENVIRONMENT") == "github-hosted",
+            "hosted only")
+    if sys.argv[1] == "controls":
+        controls()
+        return
+    size, stage, *indices = sys.argv[1:]
+    WEIGHTS["500a8806e85ee9c83f3ae08420295592451379b4f8cf2d0f41c15dffeb6b81f0"] = "Qwen3-14B-Q4_K_M"
+    reader = load_reader(Path(os.environ["RUNNER_TEMP"]) / "reader.gguf", 16384)
+    require(reader[1] == f"Qwen3-{size}-Q4_K_M", "wrong weights")
+    for index in map(int, indices):
+        order = ["control"] if stage == "scout" else ["control", "candidate"][::1 if index % 2 else -1]
+        for arm in order:
+            row = trial(arm, index, reader)
+            row.update(model=reader[1], git=Path(f"results/{arm}.sha").read_text().strip())
+            Path(f"results/{size}-{index}-{arm}.json").write_text(compact(row) + "\n")
+            print(size, index, arm, {k: row[k] for k in ("correct", "verified", "passed", "calls")}, flush=True)
+
+
+if __name__ == "__main__":
+    main()
