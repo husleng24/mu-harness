@@ -156,8 +156,26 @@ def activity(result, calls):
             row = dict(name=call["name"], **fields)
             if call["name"] in ("read_file", "edit_file", "write_file"):
                 row["path"] = call["arguments"].get("path")
+            if call["name"] == "read_file" and row["status"] == "ok":
+                row.update(offset=call["arguments"]["offset"], length=call["arguments"]["length"])
             rows.append(row)
     return rows
+
+
+def inspected_sources(case, observed):
+    # Diagnostic only. The independent grader never requires a particular
+    # reference spelling or an edit at the same location as the oracle.
+    files = case.files()
+    required = {path: (files[path].encode().index(old.encode()), len(old.encode())) for path, old, _ in case.fixes}
+    for r in observed:
+        path = r.get("path")
+        if r.get("applied") == "yes" and path in required:
+            return False
+        if r["name"] == "read_file" and r["status"] == "ok" and path in required:
+            start, count = required[path]
+            if r["offset"] <= start and r["offset"] + r["length"] >= start + count:
+                del required[path]
+    return not required
 
 
 def generated_calls(result):
@@ -205,8 +223,7 @@ def trial(arm, index, reader=None, plan=None):
               result["exit"] == 0 and bool(result["answer"]))
     denied = sum(r["status"] == "denied" for r in observed)
     correct = all(grades[k] for k in ("public", "hidden", "scope"))
-    read_paths = {r["path"] for r in observed if r["name"] == "read_file" and r["status"] == "ok"}
-    located = all(path in read_paths for path, _, _ in case.fixes)
+    located = inspected_sources(case, observed)
     return dict(case=index, arm=arm, runs=runs, **grades, writes=len(writes), checks=len(checks),
                 denials=denied, located=located, verified=verified, normal=normal, correct=correct,
                 passed=bool(correct and normal and verified and not denied),
@@ -214,6 +231,12 @@ def trial(arm, index, reader=None, plan=None):
 
 
 def controls():
+    first = CASES[0]
+    short = dict(name="read_file", status="ok", path=CORE, offset=0, length=1)
+    whole = dict(short, length=4096)
+    changed = dict(name="edit_file", path=CORE, applied="yes")
+    require(not inspected_sources(first, [short, changed, whole]), "late or partial inspection credited")
+    require(inspected_sources(first, [whole, changed]), "source inspection missed")
     for invalid in ("text " + read(CORE), read(CORE) + " suffix", read(CORE) + " text " + read(CORE),
                     "progress\n<tool_call>{}", "</tool_call>\n" + read(CORE)):
         try:
