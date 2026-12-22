@@ -17,7 +17,7 @@ typedef struct {
 } fixture_t;
 
 static mu_bytes_t bytes(const char *s) { return (mu_bytes_t){(const unsigned char *)s, strlen(s)}; }
-static int same(mu_bytes_t b, const char *s) { return b.size == strlen(s) && !memcmp(b.data, s, b.size); }
+static int same(mu_bytes_t b, const char *s) { return b.size == strlen(s) && (!b.size || !memcmp(b.data, s, b.size)); }
 static int open_state(void *config, void **state) { *state = config; return 0; }
 static int ok(void *state) { (void)state; return 0; }
 static void discard(void *state) { (void)state; }
@@ -302,7 +302,7 @@ static void check_event(const char *tool, const char *args, mu_action_status_t s
 {
     mu_local_decision_t local;
     mu_action_t action = {1, bytes(tool), bytes(args)};
-    mu_record_t record = {.kind = MU_RECORD_OBSERVATION};
+    mu_record_t record = {.kind = MU_RECORD_OBSERVATION, .request_id = 7};
     mu_fact_t fact = {0};
     record.data.observation.status = status;
     record.data.observation.output = bytes(output);
@@ -316,6 +316,96 @@ static void check_scan(const char *tool, const char *args, const char *output, c
     check_event(tool, args, MU_ACTION_OK, output, args, expected);
 }
 
+static void check_log_pages(void)
+{
+    const char *out = "{\"job\":\"abcdef0123456789\",\"offset\":2,\"stream\":\"stdout\",\"limit\":4}";
+    const char *err = "{\"limit\":4,\"stream\":\"stderr\",\"offset\":2,\"job\":\"abcdef0123456789\"}";
+    const char *page = "{\"job\":\"abcdef0123456789\",\"stream\":\"stdout\",\"offset_requested\":2,\"overwritten_bytes\":3,"
+        "\"start\":5,\"next\":9,\"end\":65541,\"escaped_bytes\":\"data\",\"pty_merged\":false,\"incomplete\":false}";
+    const char *other = "{\"job\":\"abcdef0123456789\",\"stream\":\"stderr\",\"offset_requested\":2,\"overwritten_bytes\":3,"
+        "\"start\":5,\"next\":9,\"end\":65541,\"escaped_bytes\":\"data\",\"pty_merged\":false,\"incomplete\":false}";
+    const char *merged = "{\"job\":\"abcdef0123456789\",\"stream\":\"stdout\",\"offset_requested\":2,\"overwritten_bytes\":0,"
+        "\"start\":2,\"next\":2,\"end\":2,\"escaped_bytes\":\"\",\"pty_merged\":true,\"incomplete\":true}";
+    /* Even identical bytes on the two streams represent two independent observations. */
+    check_event("read_job", out, MU_ACTION_OK, page, "",
+        "abcdef0123456789 stdout[5,9)/65541 overwritten_bytes=3");
+    check_event("read_job", err, MU_ACTION_OK, other, "",
+        "abcdef0123456789 stderr[5,9)/65541 overwritten_bytes=3");
+    /* Only count the bytes that were actually returned. Escape sequences
+     * represent a single byte, including a byte whose value is zero. */
+    check_event("read_job", out, MU_ACTION_OK,
+        "{\"job\":\"abcdef0123456789\",\"stream\":\"stdout\",\"offset_requested\":2,\"overwritten_bytes\":3,"
+        "\"start\":5,\"next\":9,\"end\":65541,\"escaped_bytes\":\"\",\"pty_merged\":false,\"incomplete\":false}",
+        NULL, NULL);
+    check_event("read_job", out, MU_ACTION_OK,
+        "{\"job\":\"abcdef0123456789\",\"stream\":\"stdout\",\"offset_requested\":2,\"overwritten_bytes\":3,"
+        "\"start\":5,\"next\":9,\"end\":65541,\"escaped_bytes\":\"\\\\x00\\\\xff\\\\x22\\\\x5c\","
+        "\"pty_merged\":false,\"incomplete\":false}",
+        "", "abcdef0123456789 stdout[5,9)/65541 overwritten_bytes=3");
+    check_event("read_job", out, MU_ACTION_OK,
+        "{\"job\":\"abcdef0123456789\",\"stream\":\"stdout\",\"offset_requested\":2,\"overwritten_bytes\":3,"
+        "\"start\":5,\"next\":9,\"end\":65541,\"escaped_bytes\":\"abc\\\\x0\",\"pty_merged\":false,\"incomplete\":false}",
+        NULL, NULL);
+    check_event("read_job", out, MU_ACTION_OK,
+        "{\"job\":\"abcdef0123456789\",\"stream\":\"stdout\",\"offset_requested\":2,\"overwritten_bytes\":3,"
+        "\"start\":5,\"next\":9,\"end\":65541,\"escaped_bytes\":\"abc\\\\xgg\",\"pty_merged\":false,\"incomplete\":false}",
+        NULL, NULL);
+    check_event("read_job", out, MU_ACTION_OK,
+        "{\"job\":\"abcdef0123456789\",\"stream\":\"stdout\",\"offset_requested\":2,\"overwritten_bytes\":3,"
+        "\"start\":5,\"next\":9,\"end\":65541,\"escaped_bytes\":\"abc\\n\",\"pty_merged\":false,\"incomplete\":false}",
+        NULL, NULL);
+    /* Internal consistency is insufficient if a page claims a gap before
+     * the ring fills, or skips bytes still available within the limit. */
+    check_event("read_job", out, MU_ACTION_OK,
+        "{\"job\":\"abcdef0123456789\",\"stream\":\"stdout\",\"offset_requested\":2,\"overwritten_bytes\":3,"
+        "\"start\":5,\"next\":9,\"end\":9,\"escaped_bytes\":\"data\",\"pty_merged\":false,\"incomplete\":false}",
+        NULL, NULL);
+    check_event("read_job", out, MU_ACTION_OK,
+        "{\"job\":\"abcdef0123456789\",\"stream\":\"stdout\",\"offset_requested\":2,\"overwritten_bytes\":0,"
+        "\"start\":2,\"next\":3,\"end\":6,\"escaped_bytes\":\"d\",\"pty_merged\":false,\"incomplete\":false}",
+        NULL, NULL);
+    check_event("read_job", "{\"job\":\"abcdef0123456789\",\"offset\":2,\"stream\":\"stdout\",\"limit\":4097}",
+        MU_ACTION_OK, merged, NULL, NULL);
+    check_event("read_job", out, MU_ACTION_OK, other, NULL, NULL);
+    check_event("read_job", err, MU_ACTION_OK, page, NULL, NULL);
+    check_event("read_job", out, MU_ACTION_OK,
+        "{\"job\":\"abcdef0123456789\",\"offset_requested\":2,\"overwritten_bytes\":3,"
+        "\"start\":5,\"next\":9,\"end\":65541,\"escaped_bytes\":\"data\",\"pty_merged\":false,\"incomplete\":false}",
+        NULL, NULL);
+    check_event("read_job", out, MU_ACTION_OK, merged, "",
+        "abcdef0123456789 stdout[2,2)/2 pty_merged=yes incomplete=yes");
+    check_event("read_job", err, MU_ACTION_OK, merged, NULL, NULL);
+    check_event("read_job", err, MU_ACTION_OK,
+        "{\"job\":\"abcdef0123456789\",\"stream\":\"stderr\",\"offset_requested\":2,\"overwritten_bytes\":0,"
+        "\"start\":2,\"next\":2,\"end\":2,\"escaped_bytes\":\"\",\"pty_merged\":true,\"incomplete\":true}",
+        NULL, NULL);
+    check_event("read_job",
+        "{\"job\":\"abcdef0123456789\",\"stream\":\"stdout\",\"offset\":18446744073709551615,\"limit\":1}",
+        MU_ACTION_OK, "{\"job\":\"abcdef0123456789\",\"stream\":\"stdout\",\"offset_requested\":18446744073709551615,"
+        "\"overwritten_bytes\":0,\"start\":18446744073709551615,\"next\":18446744073709551615,"
+        "\"end\":18446744073709551615,\"escaped_bytes\":\"\",\"pty_merged\":false,\"incomplete\":false}",
+        "", "abcdef0123456789 stdout[18446744073709551615,18446744073709551615)/18446744073709551615");
+    check_event("read_job", err, MU_ACTION_DENIED, "", "", "");
+    check_event("read_job", out, MU_ACTION_ERROR, "Unknown or expired job handle", "", "Unknown or expired job handle");
+    check_event("read_job", "{\"job\":\"abcdef0123456788\",\"offset\":2,\"stream\":\"stdout\",\"limit\":4}",
+        MU_ACTION_OK, page, NULL, NULL);
+    check_event("read_job", "{\"job\":\"abcdef0123456789\",\"offset\":3,\"stream\":\"stdout\",\"limit\":4}",
+        MU_ACTION_OK, page, NULL, NULL);
+    check_event("read_job", "{\"job\":\"abcdef0123456789\",\"offset\":2,\"stream\":\"stdout\",\"limit\":3}",
+        MU_ACTION_OK, page, NULL, NULL);
+    check_event("read_job", "{\"job\":\"abcdef0123456789\",\"offset\":2,\"stream\":\"combined\",\"limit\":4}",
+        MU_ACTION_OK, page, NULL, NULL);
+    check_event("read_job", out, MU_ACTION_OK, "{}", NULL, NULL);
+    check_event("read_job", out, MU_ACTION_OK,
+        "{\"job\":\"abcdef0123456789\",\"stream\":\"stdout\",\"offset_requested\":2,\"overwritten_bytes\":0,"
+        "\"start\":5,\"next\":9,\"end\":12,\"escaped_bytes\":\"data\",\"pty_merged\":false,\"incomplete\":false}",
+        NULL, NULL);
+    check_event("read_job", out, MU_ACTION_OK,
+        "{\"job\":\"abcdef0123456789\",\"stream\":\"stdout\",\"offset_requested\":2,\"overwritten_bytes\":3,"
+        "\"start\":5,\"next\":9,\"end\":8,\"escaped_bytes\":\"data\",\"pty_merged\":false,\"incomplete\":false}",
+        NULL, NULL);
+}
+
 int main(void)
 {
     const char *empty = "\"\"";
@@ -326,6 +416,7 @@ int main(void)
     const char *read = "{\"path\":\"src\",\"offset\":2,\"length\":4}";
     const char *directory = "{\"code\":\"read_directory\",\"error\":\"directory\",\"cleanup_error\":\"none\"}";
     const char *missing = "{\"code\":\"read_open\",\"error\":\"unavailable\",\"cleanup_error\":\"none\"}";
+    check_log_pages();
     check_event("read_file", read, MU_ACTION_ERROR, directory, "read_file src @2+4", directory);
     check_event("read_file", "{\"length\":4,\"offset\":2,\"path\":\"other\"}", MU_ACTION_ERROR,
         missing, "read_file other @2+4", missing);
@@ -361,6 +452,17 @@ int main(void)
         "{\"error\":\"directory_sync\",\"cleanup_error\":\"none\",\"applied\":true,"
         "\"durability_confirmed\":false,\"cleanup_pending\":false,\"change\":{\"path\":\"src/μ\"}}", "src/μ",
         "applied=yes durability_confirmed=no cleanup_pending=no error=directory_sync");
+    check_event("edit_file", edit, MU_ACTION_ERROR,
+        "{\"error\":\"directory_sync\",\"cleanup_error\":\"none\",\"applied\":true,"
+        "\"durability_confirmed\":false,\"cleanup_pending\":false,\"change\":{\"path\":\"src/μ\"},"
+        "\"check_snapshot\":{\"after_request\":7,\"verdict\":\"unchecked\"}}", "src/μ",
+        "applied=yes durability_confirmed=no cleanup_pending=no error=directory_sync check_after_request=7 verdict=unchecked");
+    check_event("edit_file", edit, MU_ACTION_ERROR,
+        "{\"error\":\"directory_sync\",\"cleanup_error\":\"none\",\"applied\":true,"
+        "\"change\":{\"path\":\"src/μ\"},\"check_snapshot\":{\"after_request\":7,\"verdict\":\"pass\"}}", NULL, NULL);
+    check_event("edit_file", edit, MU_ACTION_OK,
+        "{\"error\":\"none\",\"cleanup_error\":\"none\",\"applied\":true,"
+        "\"change\":{\"path\":\"src/μ\"},\"check_snapshot\":{\"after_request\":6,\"verdict\":\"pass\"}}", NULL, NULL);
     check_scan("find_paths", "{\"directory\":\".\",\"pattern\":\"*\"}",
         "{\"complete\":true,\"matches\":[],\"first_gap\":null}", "complete=yes matches=0");
     check_scan("search_text", query,
@@ -407,7 +509,13 @@ int main(void)
     check_report("\"0123456789012345678901234\\n\"", empty, 0, MU_ACTION_ERROR, 255, "process_exit",
         "child_exit=255 error=process_exit streams_complete=yes stderr=empty stdout_text=0123456789012345678901234\n");
     check_report(empty, "\"01234567890123456789012345\\n\"", 0, MU_ACTION_ERROR, 7, "process_exit", failure);
-    check_report("\"stdout\"", "\"stderr\"", 0, MU_ACTION_ERROR, 7, "process_exit", failure);
+    check_report("\"stdout\"", "\"stderr\"", 0, MU_ACTION_ERROR, 7, "process_exit",
+        "child_exit=7 error=process_exit streams_complete=yes stdout=omitted stderr_text=stderr");
+    check_report("\"unrelated\"", "\"FAIL_AT_BLUE\\n\"", 0, MU_ACTION_ERROR, 7, "process_exit",
+        "child_exit=7 error=process_exit streams_complete=yes stdout=omitted stderr_text=FAIL_AT_BLUE\n");
+    check_report("\"stdout\"", "\"01234567890123456789012345\\n\"", 0, MU_ACTION_ERROR, 7, "process_exit", failure);
+    check_report("\"stdout\"", "\"stderr\"", 1, MU_ACTION_ERROR, 7, "process_exit",
+        "child_exit=7 error=process_exit timed_out=no output_incomplete=no stdout_truncated=yes stderr_truncated=no");
     check_report(empty, "\"stderr\"", 0, MU_ACTION_OK, 7, "process_exit", failure);
     check_report(empty, "\"stderr\"", 0, MU_ACTION_ERROR, 0, "process_exit",
         "child_exit=0 error=process_exit timed_out=no output_incomplete=no stdout_truncated=no stderr_truncated=no");

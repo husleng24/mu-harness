@@ -81,7 +81,7 @@ static mu_posix_result_t usage(void)
                "--activity lists operation IDs, observed change paths and command exits on stderr after the task.\n"
                "Omitted --provider selects codex; unavailable providers fail without fallback.\n"
                "--requests is required and shared by main/summary tasks. No retries. Memory is volatile by default.\n"
-               MU_RUN_MEMORY_HELP
+               MU_RUN_HELP
 #ifdef MU_WITH_STORE
                "--store saves public task/tool text; --handoff sends selected history to the configured model in a new run.\n"
                "--recall sends one matching note to a read-only, non-persistent task; no fallback on a miss.\n"

@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "tools/local_tools.h"
+#include "tools/changes.h"
 #include "tools/read_file.h"
 #include "shared/json.h"
 #include "check.h"
@@ -18,12 +19,20 @@ static int sync_fault, write_fault, short_write, close_fault, unlink_fault, crea
 static int directory_close_fault, closed_directory, read_close_fault, reopen_fault;
 static int grow_on_reopen;
 static size_t cancel_queries, cancel_at;
+static size_t fail_allocation;
 static const char *change_on_sync;
+void *__real_malloc(size_t size);
 ssize_t __real_write(int fd, const void *data, size_t size);
 int __real_fsync(int fd);
 int __real_close(int fd);
 int __real_unlinkat(int fd, const char *path, int flags);
 int __real_renameat2(int a, const char *old, int b, const char *next, unsigned int flags);
+
+void *__wrap_malloc(size_t size)
+{
+    if (fail_allocation && !--fail_allocation) return NULL;
+    return __real_malloc(size);
+}
 
 ssize_t __wrap_write(int fd, const void *data, size_t size)
 {
@@ -151,6 +160,10 @@ static mu_tool_output_t invoke(mu_tool_adapter_t *tools, void *state, const char
     request.kind = MU_ACTION_REQUEST; request.id = 91;
     request.data.action.action = (mu_action_t){1, bytes(name), bytes(args)};
     CHECK(tools->validate(state, &request.data.action.action) == 0);
+    if (tools->guard) {
+        CHECK(!tools->guard(state, &request, &cancel).size);
+        CHECK(!tools->guard(state, &request, &cancel).size);
+    }
     CHECK(tools->execute(state, &request, &cancel, &out) == 0);
     CHECK(out.request_id == 91 && out.output.size <= tools->max_output_bytes);
     return out;
@@ -223,6 +236,170 @@ static void discovery_cleanup(const char *root)
     mu_json_close(&json);
     CHECK(!tools.close(state));
 }
+static void snapshot(mu_tool_output_t out, const char *expected)
+{
+    mu_json_t json = {0};
+    yyjson_val *check;
+    CHECK(mu_json_read(&json, out.output.data, out.output.size, MU_LOCAL_OUTPUT_CAP));
+    check = yyjson_obj_get(yyjson_doc_get_root(json.doc), "check_snapshot");
+    if (expected) {
+        CHECK(yyjson_obj_size(check) == 2 && yyjson_get_uint(yyjson_obj_get(check, "after_request")) == 91);
+        CHECK(yyjson_equals_str(yyjson_obj_get(check, "verdict"), expected));
+    } else CHECK(!check);
+    mu_json_close(&json);
+}
+
+static void feedback(const char *root, const char *path, const char *reference)
+{
+    struct stat info;
+    mu_workspace_id_t id;
+    mu_changes_t *changes;
+    mu_local_selection_t selection = {.config = {root, 2000}};
+    mu_tool_adapter_t tools;
+    mu_tool_output_t out;
+    void *state;
+    CHECK(!stat(root, &info));
+    id = (mu_workspace_id_t){info.st_dev, info.st_ino};
+    save(reference, "good", 4);
+    changes = mu_changes_open(root, &id);
+    CHECK(changes && mu_changes_select_feedback(changes, "f", "f"));
+    CHECK(!mu_changes_select_feedback(changes, "f", "link"));
+    CHECK(mu_changes_select_feedback(changes, "different", "link"));
+    selection.expected = &id;
+    tools = mu_local_select(&selection, (mu_local_scope_t){.write = 1, .changes = changes});
+    CHECK(!tools.open(tools.configuration, &state));
+    uncertain_rename = 1;
+    out = mutate(&tools, state, "f", NULL, "good", 0);
+    CHECK(out.status == MU_ACTION_ERROR);
+    snapshot(out, "unknown");
+    contents(path, "good");
+    out = mutate(&tools, state, "f", NULL, "good", 1);
+    result(out, MU_ACTION_OK, 0, 0, "none");
+    snapshot(out, "pass");
+    sync_fault = 2;
+    out = mutate(&tools, state, "f", NULL, "bad", 1);
+    result(out, MU_ACTION_ERROR, 1, 0, "directory_sync");
+    snapshot(out, "unchecked");
+    cancel_after_sync = 1;
+    out = mutate(&tools, state, "f", NULL, "good", 1);
+    result(out, MU_ACTION_ERROR, 1, 1, "cancelled_after_replace");
+    snapshot(out, "unchecked");
+    cancelled_flag = 0;
+    out = mutate(&tools, state, "f", "absent", "replacement", 1);
+    result(out, MU_ACTION_ERROR, 0, 0, "no_match");
+    snapshot(out, NULL);
+    CHECK(!tools.close(state));
+    /* Saving the report must not carry the disclosure permission forward. */
+    {
+        mu_receipt_t receipt = {.known = 1};
+        unsigned char *data = NULL;
+        size_t size = 0;
+        mu_changes_bind(changes, &receipt, 1);
+        CHECK(!receipt.save(changes, &data, &size) && size);
+        mu_changes_close(changes);
+        changes = mu_changes_open(root, &id);
+        CHECK(changes && !receipt.restore(changes, (mu_bytes_t){data, size}));
+        free(data);
+        mu_changes_resume(changes, &receipt);
+        tools = mu_local_select(&selection, (mu_local_scope_t){.write = 1, .changes = changes});
+        CHECK(!tools.open(tools.configuration, &state));
+        out = mutate(&tools, state, "f", NULL, "next", 1);
+        result(out, MU_ACTION_OK, 1, 1, "none");
+        snapshot(out, NULL);
+        CHECK(!tools.close(state));
+    }
+    mu_changes_close(changes);
+    CHECK(!unlink(path) && !unlink(reference));
+}
+
+static void review_allocations(const char *root, const char *path)
+{
+    mu_local_selection_t selection = {.config = {root, 2000}};
+    mu_tool_adapter_t tools = mu_local_select(&selection, (mu_local_scope_t){.write = 1});
+    mu_request_t r = {.kind=MU_ACTION_REQUEST, .id=2};
+    mu_action_t read = {1, bytes("read_file"), bytes("{\"path\":\"f\",\"offset\":0,\"length\":10}")};
+    mu_action_t write = {1, bytes("write_file"), bytes("{\"path\":\"f\",\"content\":\"mine\",\"overwrite\":true}")};
+    mu_cancel_t cancel = {0};
+    mu_tool_output_t out;
+    void *owner;
+    int read_fault = 0, version_fault = 0;
+    save(path, "base", 4);
+    /* The first review has to retain an independent constraint even
+     * before any model read. Start with a fresh owner at each fault. */
+    r.data.action.action = write;
+    for (size_t i = 1; ; ++i) {
+        mu_bytes_t denial;
+        CHECK(!tools.open(tools.configuration, &owner));
+        fail_allocation = i;
+        denial = tools.guard(owner, &r, &cancel);
+        if (fail_allocation) {
+            fail_allocation = 0;
+            CHECK(!denial.size && !tools.close(owner));
+            break;
+        }
+        CHECK(denial.size && !tools.execute(owner, &r, &cancel, &out));
+        result(out, MU_ACTION_ERROR, 0, 0, "missing_write_review");
+        contents(path, "base");
+        CHECK(!tools.close(owner));
+    }
+    CHECK(!tools.open(tools.configuration, &owner));
+    r.data.action.action = read;
+    CHECK(!tools.execute(owner, &r, &cancel, &out) && out.status == MU_ACTION_OK);
+    save(path, "user", 4);
+    /* Walk the allocation sites without depending on their order. A failed
+     * observation must neither replace nor erase the original evidence. */
+    for (size_t i = 1; ; ++i) {
+        r.data.action.action = read;
+        ++r.id;
+        fail_allocation = i;
+        CHECK(!tools.execute(owner, &r, &cancel, &out));
+        if (fail_allocation) {
+            fail_allocation = 0;
+            CHECK(out.status == MU_ACTION_OK);
+            break;
+        }
+        CHECK(out.status == MU_ACTION_ERROR);
+        if (memmem(out.output.data, out.output.size, "Cannot retain", sizeof("Cannot retain")-1)) read_fault = 1;
+        r.data.action.action = write;
+        ++r.id;
+        CHECK(tools.guard(owner, &r, &cancel).size);
+    }
+    CHECK(read_fault);
+    r.data.action.action = write;
+    for (size_t i = 1; ; ++i) {
+        mu_bytes_t denial;
+        ++r.id;
+        fail_allocation = i;
+        denial = tools.guard(owner, &r, &cancel);
+        if (!denial.size) denial = tools.guard(owner, &r, &cancel);
+        if (fail_allocation) {
+            fail_allocation = 0;
+            CHECK(!denial.size);
+            break;
+        }
+        CHECK(denial.size && !tools.execute(owner, &r, &cancel, &out));
+        result(out, MU_ACTION_ERROR, 0, 0, "missing_write_review");
+    }
+    for (size_t i = 1; ; ++i) {
+        ++r.id;
+        CHECK(!tools.guard(owner, &r, &cancel).size && !tools.guard(owner, &r, &cancel).size);
+        fail_allocation = i;
+        CHECK(!tools.execute(owner, &r, &cancel, &out));
+        if (fail_allocation) {
+            fail_allocation = 0;
+            result(out, MU_ACTION_OK, 1, 1, "none");
+            break;
+        }
+        CHECK(out.status == MU_ACTION_ERROR);
+        contents(path, "user");
+        if (memmem(out.output.data, out.output.size, "write_version_capacity", sizeof("write_version_capacity")-1))
+            version_fault = 1;
+    }
+    CHECK(version_fault && !tools.close(owner));
+    contents(path, "mine");
+    CHECK(!unlink(path));
+}
+
 int main(void)
 {
     char root[] = "/tmp/mu-mutations-XXXXXX", path[256], link_path[256];
@@ -239,6 +416,8 @@ int main(void)
         "{\"path\":\"f\",\"content\":\"\\u0000\",\"overwrite\":false}"};
     CHECK(mkdtemp(root) != NULL);
     CHECK(snprintf(path, sizeof(path), "%s/f", root) > 0 && snprintf(link_path, sizeof(link_path), "%s/link", root) > 0);
+    feedback(root, path, link_path);
+    review_allocations(root, path);
     config = (mu_local_tools_config_t){root, 2000}; tools = mu_local_tools(&config);
     CHECK(tools.tool_count == 4 && tools.open(tools.configuration, &state) == 0 && state != NULL);
     for (i = 0; i < tools.tool_count; ++i) {

@@ -31,11 +31,13 @@ def preflight_ok(task, row):
     return (not row['error'] and row['task'] == task and row['checksum'] == runner.DEEP_SWE[task][0]
             and row['client'] == CLIENT and row['sample'] == 0 and row['reward'] == 0
             and row.get('delivery') in ('clean', 'pending')
+            and row.get('tracked_final') in ('clean', 'pending')
             and row['f2p_passed'] == 0 and row['p2p_passed'] == runner.DEEP_SWE[task][2]
             and row['stop'] == 'complete' and row['dispatch_limit'] == 256 and row['dispatches'] == 2
             and row['outcomes'] == ['ok'] and len(row['events']) == 2 and row['events'][1]['reasoning_replays'] == 1
             and row['events'][1]['observations'] == 1 and runner.finished(row)
-            and all(runner.metered(e, CLIENT) for e in row['events']))
+            and all(e.get('tracked_before') == row['tracked_final'] and runner.metered(e, CLIENT)
+                    for e in row['events']))
 
 
 def permitted(env, event):
@@ -45,17 +47,19 @@ def permitted(env, event):
             and env.get('GITHUB_REPOSITORY') == REPOSITORY and env.get('GITHUB_ACTOR') == 'husleng24')
 
 
-def completed(row):
+def completed(row, *, prior_units=0):
     events = row['events']
+    threshold = min(runner.TRIAL_UNITS, runner.STUDY_UNITS - prior_units)
     if (row['error'] or not events or len(events) > runner.request_limit(CLIENT)
             or not all(runner.metered(e, CLIENT) for e in events)
-            or runner.peak_cny(events[:-1]) >= 10):
+            or runner.peak_units(events[:-1]) >= threshold):
         return False
     # A price stop closes the transport before a terminal worker packet.
     if row['stop'] == 'cost_budget':
-        return runner.peak_cny(events) >= 10
+        terminal = (*runner.WORKER_COUNTS, 'outcomes', 'process_streams', 'chat_error')
+        return runner.peak_units(events) >= threshold and not any(k in row for k in terminal)
     return (row.get('dispatch_limit') == 256 and row.get('dispatches') == len(events)
-            and 0 < row.get('steps', 0) <= 768 and runner.finished(row)
+            and 0 < row.get('steps', 0) <= runner.step_limit(CLIENT) and runner.finished(row)
             and row.get('chat_error') in ('none', 'length', 'output_capacity', 'action_limit'))
 
 

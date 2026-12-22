@@ -202,7 +202,7 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
                   MU_RUN_OPTIONS
                   "--reasoning-effort applies to Codex and DeepSeek. See --help for compiled providers.\n"
                   "--requests limits main, summary and child dispatches and HTTP attempts. No automatic retries.\n"
-                  MU_RUN_MEMORY_HELP
+                  MU_RUN_HELP
                   "Summaries use the same provider and model without tools.\n"
                   "Memory is volatile by default. Write and exec flags enable per-action terminal prompts. "
                   "Noninteractive actions are denied. --allow-read also authorizes loading and sending workspace-root "
@@ -272,8 +272,13 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
             (void)say(stderr, "Cannot bind child tasks. No inference sent.\n"); goto done;
         }
     }
-    if ((cli.track && (error = mu_changes_track(mu_task_changes(task), cli.track))) ||
-        (cli.actual && (error = mu_changes_select(mu_task_changes(task), cli.actual, cli.reference)))) {
+    error = cli.track ? mu_changes_track(mu_task_changes(task), cli.track) : NULL;
+    if (!error && cli.actual) {
+        error = cli.check_feedback ?
+            mu_changes_select_feedback(mu_task_changes(task), cli.actual, cli.reference) :
+            mu_changes_select(mu_task_changes(task), cli.actual, cli.reference);
+    }
+    if (error) {
         (void)say(stderr, error); (void)say(stderr, "\n"); goto done;
     }
     if (cli.memory.mode == MU_MEMORY_SUMMARY || cli.memory.mode == MU_MEMORY_ADAPTIVE) {
@@ -413,6 +418,11 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     (void)snprintf(line, sizeof(line), "memory=%s generation=%zu main_dispatches=%zu summary_dispatches=%zu memory_error=%s\n",
                    cli.mode, run->context_generation, session.main_dispatches, session.summary_dispatches, memory_error(session.error));
     if (!say(stderr, line) || !session.has_main) goto done;
+    if (session.rejected_index_bytes) {
+        (void)snprintf(line, sizeof(line), "rejected_index_bytes=%zu summary_limit_bytes=%zu\n",
+                       session.rejected_index_bytes, config.summary_bytes);
+        if (!say(stderr, line)) goto done;
+    }
     if (cli.activity && !mu_activity_visit(run, config.host.journal, activity_line, stderr)) {
         (void)say(stderr, "Activity report incomplete. Inspect recorded outcomes before proceeding.\n");
         report_incomplete = 1;

@@ -245,7 +245,7 @@ const char *mu_jobs_read(mu_jobs_t *jobs, const char *id, int stream, uint64_t o
 {
     mu_job_t **slot = find(jobs, id), *job;
     size_t at, n;
-    uint64_t end, oldest;
+    uint64_t end;
     if (!slot || !data || !first || !size || !s || (stream != 0 && stream != 1)) return stale;
     job = *slot;
     lock(job);
@@ -255,10 +255,7 @@ const char *mu_jobs_read(mu_jobs_t *jobs, const char *id, int stream, uint64_t o
         unlock(job);
         return s->pty && stream ? "PTY merges stderr into stdout" : "Offset beyond current stream end";
     }
-    oldest = end > MU_JOB_LOG ? end - MU_JOB_LOG : 0;
-    *first = offset < oldest ? oldest : offset;
-    *size = (size_t)(end - *first);
-    if (*size > cap) *size = cap;
+    *size = mu_job_slice(offset, end, cap, first);
     at = (size_t)(*first % MU_JOB_LOG);
     n = *size < MU_JOB_LOG - at ? *size : MU_JOB_LOG - at;
     memcpy(data, job->logs[stream] + at, n);

@@ -16,6 +16,7 @@ typedef enum {
     VIEW_SMALL_POOL, VIEW_EXACT_FIT, VIEW_DENIED, VIEW_ERROR, VIEW_BAD_ENCODING,
     VIEW_BAD_OMISSION, VIEW_HIDE_ERROR, VIEW_BAD_FULL, VIEW_EVENT_FULL,
     VIEW_ONLY_FULL, VIEW_EXCERPT_ONLY, VIEW_EXCERPT_NUL,
+    VIEW_SOURCE_MISSING, VIEW_SOURCE_NAME, VIEW_SOURCE_NUL, VIEW_SOURCE_DENIED,
     VIEW_VERSIONED_OK, VIEW_VERSIONED_DENIAL, VIEW_UNKEYED_ERROR, VIEW_STALE_APPEND,
     VIEW_EXCERPT, VIEW_LARGE_FULL, VIEW_LARGE_EXCERPT, VIEW_LARGE_SUFFIX,
     VIEW_DENIED_LOOKUP, VIEW_KNOWN_ERROR, VIEW_STALE_ERROR, VIEW_ERROR_REFERENCE,
@@ -31,6 +32,7 @@ typedef struct {
     mu_decision_memory_t *lookup;
     size_t revision, selected;
     mu_action_t action;
+    mu_fact_source_t source;
     char output[512];
     char *large;
 } fixture_t;
@@ -296,6 +298,14 @@ static mu_result_t sample_fact(void *context, const mu_action_t *action,
         fact->value = bytes("");
         fact->full_value = bytes("extra");
     }
+    if (f->view >= VIEW_SOURCE_MISSING && f->view <= VIEW_SOURCE_DENIED) {
+        if (f->view == VIEW_SOURCE_DENIED) *fact = (mu_fact_t){.kind = MU_FACT_EVENT};
+        f->source.name = bytes(f->view == VIEW_SOURCE_NAME ? "" : "document");
+        f->source.content = f->view == VIEW_SOURCE_NUL ?
+            (mu_bytes_t){(const unsigned char *)"x\0y", 3} : bytes("public");
+        fact->sources = f->view == VIEW_SOURCE_MISSING ? NULL : &f->source;
+        fact->source_count = 1;
+    }
     return MU_OK;
 }
 
@@ -352,7 +362,7 @@ static void decision(void)
     size_t limit = 512;
     for (scenario = VIEW_COMPLETE; scenario <= VIEW_STALE_APPEND; ++scenario) {
         mu_decision_memory_t memory = {.describe = sample_fact, .context = &r.main};
-        int denied = scenario == VIEW_DENIED || scenario == VIEW_VERSIONED_DENIAL;
+        int denied = scenario == VIEW_DENIED || scenario == VIEW_VERSIONED_DENIAL || scenario == VIEW_SOURCE_DENIED;
         setup(&r, MU_MEMORY_DECISION, scenario == VIEW_NO_DISPATCH ? 2u : 4u, 7);
         r.options.trigger_groups = 0; r.options.keep_groups = 1;
         r.config.decision = scenario == VIEW_NO_DESCRIPTOR ? NULL : &memory;
@@ -366,6 +376,7 @@ static void decision(void)
                              bytes("task"), &r.result) == MU_OK);
         CHECK(!memory.private_snapshot && !r.result.summary_dispatches);
         CHECK(!r.result.main.unclosed_model && !r.result.main.unclosed_tool);
+        CHECK(r.result.rejected_index_bytes == (scenario == VIEW_BYTE_SHORT ? limit : 0));
         if (scenario == VIEW_STALE_APPEND) {
             CHECK(r.main.executes == 3 && r.main.calls == 3 && r.result.main_dispatches == 3);
             CHECK(r.result.main.context_generation == 1 && r.result.main.error == MU_HOST_ABORTED);
@@ -473,6 +484,7 @@ static size_t display_limits(size_t limit, size_t detail, const char *expected, 
         CHECK(!r.result.error && !r.result.main.error && r.result.main.finish == MU_COMPLETED);
         CHECK(is(r.records[7].data.decision.text, expected));
     }
+    if (expected) CHECK(r.result.rejected_index_bytes == 0);
     return r.main.progress_bytes;
 }
 
@@ -517,6 +529,125 @@ static void inline_budget(void)
         CHECK(display_range(512, "7", VIEW_LARGE_EXCERPT) == compact);
         CHECK(display_range(512, full, VIEW_LARGE_SUFFIX) == selected);
     }
+}
+
+static const char repeated_key[] = "a long command with \"quotes\" and a newline\nvariant A";
+static const char distinct_key[] = "a long command with \"quotes\" and a newline\nvariant B";
+
+static int event_validate(void *state, const mu_action_t *action)
+{
+    (void)state;
+    return !is(action->name, "sample") && !is(action->name, "verify");
+}
+
+static mu_result_t event_fact(void *context, const mu_action_t *action, const mu_record_t *r, mu_fact_t *fact)
+{
+    (void)context;
+    if (is(action->arguments, "lookup") || is(action->arguments, "suffix")) fact->kind = MU_FACT_OMIT;
+    else {
+        fact->key = bytes(is(action->arguments, "other") ? distinct_key : repeated_key);
+        fact->value = r->data.observation.output;
+    }
+    return MU_OK;
+}
+
+static int event_execute(void *state, const mu_request_t *request, const mu_cancel_t *cancel, mu_tool_output_t *out)
+{
+    fixture_t *f = state;
+    mu_bytes_t data;
+    if (!is(request->data.action.action.arguments, "lookup")) return execute(state, request, cancel, out);
+    ++f->executes;
+    CHECK(mu_decision_resolve(f->lookup, request, 19, 3, &data) == MU_OK && is(data, "7"));
+    CHECK(mu_decision_resolve(f->lookup, request, 19, 9, &data) == MU_OK && is(data, "11"));
+    CHECK(mu_decision_resolve(f->lookup, request, 19, 12, &data) == MU_OK && is(data, "11"));
+    CHECK(mu_decision_resolve(f->lookup, request, 16, 9, &data) == MU_REQUEST_MISMATCH);
+    CHECK(mu_decision_resolve(f->lookup, request, 19, 18, &data) == MU_REQUEST_MISMATCH);
+    CHECK(is(data, "11"));
+    memcpy(f->output, data.data, data.size);
+    *out = (mu_tool_output_t){request->id, MU_ACTION_OK, {(const unsigned char *)f->output, data.size}};
+    return 0;
+}
+
+static int event_prepare(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools,
+                         size_t count, const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
+{
+    static const char *const calls[] = {"first", "other", "failed", "again", "again", "suffix", "lookup"};
+    fixture_t *f = state;
+    size_t turn = (size_t)f->calls++;
+    (void)tools; (void)count; (void)cancel;
+    *out = (mu_model_output_t){.request_id = request->id};
+    if (turn == 6) {
+        mu_json_t json = {0};
+        yyjson_val *events, *row;
+        size_t i, n;
+        CHECK(mu_json_read(&json, input->summary.data, input->summary.size, 1024));
+        events = yyjson_obj_get(yyjson_doc_get_root(json.doc), "events");
+        CHECK(yyjson_arr_size(events) == 5);
+        yyjson_arr_foreach(events, i, n, row) {
+            yyjson_val *key = yyjson_obj_get(row, "key"), *link = yyjson_obj_get(row, "key_from_record");
+            CHECK(yyjson_get_uint(yyjson_obj_get(row, "record")) == 3 * (i + 1));
+            CHECK(yyjson_equals_str(yyjson_obj_get(row, "tool"), i == 4 ? "verify" : "sample"));
+            CHECK(yyjson_equals_str(yyjson_obj_get(row, "detail"), i ? "11" : "7"));
+            CHECK(yyjson_equals_str(yyjson_obj_get(row, "status"), i == 2 ? "error" : "ok"));
+            if (link) {
+                CHECK(!key && (i == 2 || i == 3) && yyjson_get_uint(link) == 3);
+                ++f->selected;
+            } else CHECK(yyjson_equals_str(key, i == 1 ? distinct_key : repeated_key));
+        }
+        f->progress_bytes = input->summary.size;
+        mu_json_close(&json);
+    }
+    if (turn == 7) {
+        mu_bytes_t last = input->context->records[input->context->count - 1].data.observation.output;
+        CHECK(snprintf(f->output, sizeof(f->output), "%d", number(last)) > 0);
+        out->decision.kind = MU_DECISION_COMPLETE;
+        out->text = bytes(f->output);
+    } else {
+        CHECK(turn < sizeof(calls) / sizeof(*calls));
+        f->view = turn == 2 ? VIEW_ERROR : VIEW_COMPLETE;
+        f->action = (mu_action_t){1, bytes(turn == 4 ? "verify" : "sample"), bytes(calls[turn])};
+        out->decision = (mu_decision_t){MU_DECISION_ACTIONS, &f->action, 1};
+    }
+    return 0;
+}
+
+static size_t event_run(mu_memory_mode_t mode, size_t limit, int links)
+{
+    run_t r;
+    mu_decision_memory_t memory = {.describe = event_fact};
+    const mu_tool_spec_t specs[] = {{.name = bytes("sample")}, {.name = bytes("verify")}};
+    setup(&r, mode, 8, 7);
+    r.options.keep_groups = 1;
+    r.options.trigger_groups = mode == MU_MEMORY_CHECKPOINT ? 5 : 0;
+    r.config.host.kernel.max_steps = 15;
+    r.config.decision = r.main.lookup = &memory;
+    r.config.summary_bytes = limit;
+    r.tools.tools = specs;
+    r.tools.tool_count = 2;
+    r.tools.validate = event_validate;
+    r.tools.execute = event_execute;
+    r.main_model.prepare = event_prepare;
+    run(&r);
+    CHECK(!memory.private_snapshot && !r.result.summary_dispatches);
+    if (links < 0) {
+        CHECK(r.result.error == MU_SESSION_RESOURCE && r.result.main.error == MU_HOST_ABORTED);
+        CHECK(r.main.calls == 6 && r.main.executes == 6);
+        CHECK(r.result.rejected_index_bytes == limit + 1);
+    } else {
+        CHECK(!r.result.rejected_index_bytes);
+        CHECK(!r.result.error && !r.result.main.error && r.result.main.finish == MU_COMPLETED);
+        CHECK(r.main.selected == (size_t)links && is(r.records[22].data.decision.text, "11"));
+    }
+    return r.main.progress_bytes;
+}
+
+static void event_budget(mu_memory_mode_t mode)
+{
+    size_t full = event_run(mode, 1024, 0), compact;
+    CHECK(full && event_run(mode, full, 0) == full);
+    compact = event_run(mode, full - 1, 2);
+    CHECK(compact && compact < full && event_run(mode, compact, 2) == compact);
+    event_run(mode, compact - 1, -1);
 }
 
 /* Old A, replacement A, B, C, back to A. The newest A requires a
@@ -1099,6 +1230,8 @@ int main(void)
     size_t budget;
     int first, fault;
     adaptive(); decision(); checkpoint(); inline_budget(); bounded_errors();
+    event_budget(MU_MEMORY_DECISION);
+    event_budget(MU_MEMORY_CHECKPOINT);
     recheck(NULL, &r, VIEW_COMPLETE, 1, "PASS", 5);
     recheck(NULL, &r, VIEW_COMPLETE, 0, "FAIL", 5);
     recheck(NULL, &r, VIEW_DENIED_LOOKUP, 1, "UNKNOWN", 4);

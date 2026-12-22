@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+enum { PAGE_BYTES = 4096 };
+
 typedef struct {
     mu_json_t json;
     const char *id, *text;
@@ -37,7 +39,7 @@ static int parse(mu_local_operation_t op, const mu_action_t *a, args_t *args)
     if (!yyjson_is_uint(value)) return 0;
     args->offset = yyjson_get_uint(value);
     value = yyjson_obj_get(root, "limit");
-    if (!yyjson_is_uint(value) || !yyjson_get_uint(value) || yyjson_get_uint(value) > 4096) return 0;
+    if (!yyjson_is_uint(value) || !yyjson_get_uint(value) || yyjson_get_uint(value) > PAGE_BYTES) return 0;
     args->limit = (size_t)yyjson_get_uint(value);
     return 1;
 }
@@ -49,6 +51,76 @@ int mu_jobs_validate(mu_local_operation_t op, const mu_action_t *a)
     return !ok;
 }
 
+/* Count original bytes, not the length of the JSON string or its printable
+ * representation. The encoder never emits a bare backslash or raw control. */
+static int page_bytes(const char *text, size_t size)
+{
+    static const char hex[] = "0123456789abcdef";
+    size_t i;
+    if (!text) return 0;
+    for (i = 0; i < size; ++i) {
+        const char *hi, *lo;
+        if (*text != '\\') {
+            if (mu_text_needs_escape((unsigned char)*text)) return 0;
+            ++text;
+            continue;
+        }
+        if (text[1] != 'x' || !text[2] || !text[3] ||
+            !(hi = strchr(hex, text[2])) || !(lo = strchr(hex, text[3])) ||
+            !mu_text_needs_escape((unsigned char)((hi - hex) * 16 + (lo - hex)))) return 0;
+        text += 4;
+    }
+    return !*text;
+}
+
+static int position(yyjson_val *root, const char *name, uint64_t expected)
+{
+    yyjson_val *value = yyjson_obj_get(root, name);
+    return yyjson_is_uint(value) && yyjson_get_uint(value) == expected;
+}
+
+int mu_job_page_decode(mu_bytes_t arguments, mu_bytes_t receipt, mu_job_page_t *page)
+{
+    mu_action_t action = {.arguments = arguments};
+    args_t args = {0};
+    mu_json_t result = {0};
+    mu_job_page_t p = {0};
+    yyjson_val *root, *end, *pty, *incomplete;
+    size_t size;
+    int failed = 1;
+    if (!page || !parse(MU_LOCAL_LOG, &action, &args) ||
+        !mu_json_read(&result, receipt.data, receipt.size, MU_LOCAL_OUTPUT_CAP)) goto done;
+    root = yyjson_doc_get_root(result.doc);
+    end = yyjson_obj_get(root, "end");
+    pty = yyjson_obj_get(root, "pty_merged");
+    incomplete = yyjson_obj_get(root, "incomplete");
+    if (!mu_json_object(root) || !yyjson_is_uint(end) || !yyjson_is_bool(pty) ||
+        !yyjson_is_bool(incomplete) || (yyjson_is_true(pty) && args.stream) ||
+        !yyjson_equals_str(yyjson_obj_get(root, "job"), args.id) ||
+        !yyjson_equals_str(yyjson_obj_get(root, "stream"), args.stream ? "stderr" : "stdout")) goto done;
+
+    /* Reconstruct the slice at the sampled end. A running producer may
+     * already have overwritten it, and an expired job has no live state. */
+    p.end = yyjson_get_uint(end);
+    p.offset = args.offset;
+    if (p.offset > p.end) goto done;
+    size = mu_job_slice(p.offset, p.end, args.limit, &p.start);
+    p.next = p.start + size;
+    if (!position(root, "offset_requested", p.offset) || !position(root, "start", p.start) ||
+        !position(root, "next", p.next) || !position(root, "overwritten_bytes", p.start - p.offset) ||
+        !page_bytes(mu_json_string(yyjson_obj_get(root, "escaped_bytes")), size)) goto done;
+    memcpy(p.job, args.id, sizeof(p.job));
+    p.stream = args.stream;
+    p.pty = yyjson_is_true(pty);
+    p.incomplete = yyjson_is_true(incomplete);
+    *page = p;
+    failed = 0;
+done:
+    mu_json_close(&result);
+    mu_json_close(&args.json);
+    return failed;
+}
+
 static int encode(const args_t *args, const mu_job_status_t *s, const unsigned char *data, size_t size,
     uint64_t first, char *buffer, mu_bytes_t *span)
 {
@@ -56,7 +128,7 @@ static int encode(const args_t *args, const mu_job_status_t *s, const unsigned c
     yyjson_mut_val *root = yyjson_mut_obj(doc);
     size_t n;
     char *json;
-    char escaped[4 * 4096 + 1] = "";
+    char escaped[4 * PAGE_BYTES + 1] = "";
     int ok = 0;
     if (!root || !yyjson_mut_obj_add_str(doc, root, "job", args->id) ||
         !yyjson_mut_obj_add_bool(doc, root, "launched", s->launched != 0) ||
@@ -77,7 +149,9 @@ static int encode(const args_t *args, const mu_job_status_t *s, const unsigned c
     if (args->limit) {
         mu_text_t text = {escaped, 0, sizeof(escaped), 0};
         mu_text_escape(&text, (const char *)data, size);
-        if (text.failed || !yyjson_mut_obj_add_uint(doc, root, "offset_requested", args->offset) ||
+        /* The page can outlive the job and be retrieved without its call. */
+        if (text.failed || !yyjson_mut_obj_add_str(doc, root, "stream", args->stream ? "stderr" : "stdout") ||
+            !yyjson_mut_obj_add_uint(doc, root, "offset_requested", args->offset) ||
             !yyjson_mut_obj_add_uint(doc, root, "overwritten_bytes", first - args->offset) ||
             !yyjson_mut_obj_add_uint(doc, root, "start", first) ||
             !yyjson_mut_obj_add_uint(doc, root, "next", first + size) ||
@@ -101,7 +175,7 @@ int mu_jobs_execute(mu_jobs_t *jobs, mu_local_operation_t op, const mu_request_t
     const mu_cancel_t *cancel, char *buffer, mu_tool_output_t *out)
 {
     args_t args = {0};
-    unsigned char data[4096];
+    unsigned char data[PAGE_BYTES];
     char id[MU_JOB_HANDLE];
     mu_job_status_t status;
     uint64_t first = 0;

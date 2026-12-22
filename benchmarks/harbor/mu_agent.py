@@ -31,8 +31,8 @@ async def docker_exec(env):
     return command + [container]
 
 
-async def read_delivery(command):
-    """Describe the final Git state, independently of the worker's tool names and the verifier."""
+async def read_delivery(command, *, tracked_only=False):
+    """Observe Git at rest between model calls or on exit, without exporting paths."""
     import tomllib
 
     task, = Path('upstream/tasks').glob('*/task.toml')
@@ -41,7 +41,7 @@ async def read_delivery(command):
         raise ValueError('unexpected base commit')
     script = Path(__file__).with_name('delivery.sh').read_text()
     probe = await asyncio.create_subprocess_exec(
-        *command, 'bash', '-c', script, 'delivery', base,
+        *command, 'bash', '-c', script, 'delivery', base, 'tracked' if tracked_only else 'normal',
         stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
     output, _ = await probe.communicate()
     if probe.returncode or output not in (b'clean\n', b'pending\n', b'committed\n', b'both\n'):
