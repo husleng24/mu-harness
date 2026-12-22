@@ -121,6 +121,7 @@ The detailed guides are in Chinese. The [public C headers](include/) document th
 - [Build options, embedding and tests](docs/build.md) · [Design](docs/design.md)
 - [Terminal workbench](docs/workbench.md) · [CLI and provider setup](docs/cli.md) · [Tools and permissions](docs/tools.md)
 - [Memory and task handoff](docs/memory-usage.md) · [Benchmarks](benchmarks/README.md) · [Implementation history](docs/implementation-plan.md)
+- [Coding agent study and findings](docs/coding-delivery.md)
 
 ## License
 

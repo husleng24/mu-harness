@@ -58,6 +58,8 @@ python3 -B benchmarks/coding/report.py /path/to/paired/coding-pair-*.zip > paire
 
 [Pi 的事后对照](https://github.com/husleng24/mu-harness/blob/d822aa09df1b9accdfb66c4c5e00d4146e49c175/benchmarks/coding/PI-TRANSFER.md)只取上述 T1 到 T3。保持相同检查命令、工具授权范围、模型和独立验收，使用 Pi 原生工具与 Chat 传输。逐次比对编辑前后源码字节，另列[结果](pi-transfer.csv)。
 
+2026-12-22 停止时，[项目规则组](https://github.com/husleng24/mu-harness/actions/runs/51050781350)和[启动指引组](https://github.com/husleng24/mu-harness/actions/runs/51059786587)均为取消状态。仅收录结束前成功完成的配对。参见[三对记录和未完成清单](RESULTS.md#停止时的定位实验)。[单列的 CSV](partial/pairs.csv) 与[压缩原始记录](partial/records.jsonl.gz)顺序一致，`sha256` 覆盖每行 JSON 和末尾换行。独立保存的六行不在正式表格、脚本审计和离线重放计数内。
+
 ### 复核已发布的结果
 
 [工作流](../../.github/workflows/coding.yml)只提供手动入口。GitHub 在默认分支包含该工作流后才显示手动入口。默认 `controls` 在禁网容器验证缺陷、参考修复、被拒操作、过时验证和中断接手，不安装模型。它还在当前 CLI 上[核对八题终端提示](check_notices.py)，同一批历史提案分别开关 `--activity`。`replay` 还分两组检出原主线及各自的冻结版本，读回公开合成题的历史提案，在全新工作区用相同 CLI、授权和独立验收重新执行。选 `paired` 才会在托管机取用权重产生新答案，这个选项会启动 19 个推理作业。任务代码和提案均视为不可信数据，只在临时容器运行。
