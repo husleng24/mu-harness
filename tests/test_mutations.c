@@ -341,7 +341,16 @@ int main(void)
     result(mutate(&tools, state, "f", "two", "three", 0), MU_ACTION_OK, 1, 1, "none");
     contents(path, "one\nthree\n"); CHECK(stat(path, &info) == 0 && (info.st_mode & 0777) == 0750);
     original = info;
-    result(mutate(&tools, state, "f", "three", "three", 0), MU_ACTION_OK, 0, 0, "none");
+    {
+        mu_json_t doc = {0};
+        const char *hint;
+        out = mutate(&tools, state, "f", "three", "three", 0);
+        result(out, MU_ACTION_OK, 0, 0, "none");
+        CHECK(mu_json_read(&doc, out.output.data, out.output.size, MU_LOCAL_OUTPUT_CAP));
+        hint = mu_json_string(yyjson_obj_get(yyjson_doc_get_root(doc.doc), "hint"));
+        CHECK(hint && strstr(hint, "old_text and new_text are identical"));
+        mu_json_close(&doc);
+    }
     CHECK(stat(path, &info) == 0 && info.st_ino == original.st_ino);
     result(mutate(&tools, state, "f", "absent", "x", 0), MU_ACTION_ERROR, 0, 0, "no_match");
     {

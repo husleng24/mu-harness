@@ -1,0 +1,9 @@
+{
+  "text": [
+    "<tool_call>\n{\"name\": \"find_paths\", \"arguments\": {\"directory\": \".\", \"pattern\": \"**/*\"}}\n</tool_call>",
+    "<tool_call>\n{\"name\": \"read_file\", \"arguments\": {\"path\": \"src/core.py\", \"offset\": 0, \"length\": 4096}}\n</tool_call>",
+    "<tool_call>\n{\"name\": \"edit_file\", \"arguments\": {\"new_text\": \"def preview(old, new):\\\\n    return new if new[0] >= old[0] else old\\\\n\\\\ndef export(old, new):\\\\n    return new if new[0] >= old[0] else old\\\\n\", \"old_text\": \"def preview(old, new):\\\\n    return new if new[0] >= old[0] else old\\\\n\\\\ndef export(old, new):\\\\n    return new if new[0] >= old[0] else old\\\\n\", \"path\": \"src/core.py\"}}\n</tool_call>",
+    "<tool_call>\n{\"name\": \"edit_file\", \"arguments\": {\"new_text\": \"def preview(old, new):\\n    return new if new[0] >= old[0] else old\\n\\ndef export(old, new):\\n    return new if new[0] >= old[0] else old\", \"old_text\": \"def preview(old, new):\\n    return new if new[0] >= old[0] else old\\n\\ndef export(old, new):\\n    return new if new[0] >= old[0] else old\", \"path\": \"src/core.py\"}}\n</tool_call>"
+  ],
+  "prompt": "604519ab8543f3bf55c99e149b1fe6f00763dbe6aeef62d2bf07da9c66b24c80"
+}

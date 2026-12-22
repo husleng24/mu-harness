@@ -768,7 +768,14 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
     error = "result_capacity";
     change = change_json(m.path, old, old_size, next, new_size);
     if (change == NULL) goto done;
-    if (exists && new_size == old_size && memcmp(old, next, old_size) == 0) { error = NULL; goto done; }
+    if (exists && new_size == old_size && memcmp(old, next, old_size) == 0) {
+        /* Only a unique match can establish that this was a successful
+         * no-op. A mismatched or ambiguous proposal keeps its own error. */
+        if (operation == MU_LOCAL_EDIT)
+            detail = ",\"hint\":\"No change. old_text and new_text are identical.\"";
+        error = NULL;
+        goto done;
+    }
     error = "change_report_capacity";
     if (changes && !mu_changes_prepare(changes, m.path, exists ? old : NULL, old_size, next, new_size)) goto done;
     error = "cancelled";

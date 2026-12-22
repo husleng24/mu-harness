@@ -201,6 +201,8 @@ def trial(arm, index, reader=None, plan=None, memory="decision"):
                 if phase == "resume" and not turn:
                     handoff = json.loads(body["input"][1]["content"])["handoff"]
                     require(handoff[0]["original_goal"].endswith(case.description), "lost original goal")
+                if callable(plan):
+                    return plan(body, turn)
                 if plan is not None:
                     return {"text": plan[phase][turn]}, None
                 return generate(reader, body, turn + (2 if phase == "resume" else 0))
@@ -288,14 +290,11 @@ def controls():
             require("archived_records=3 " in log and "blocked_request=8" in log and
                     "state=published_error" in log and not row["changed"] and not row["passed"],
                     "missing block or unexpected mutation")
-            if arm == "candidate":
-                require(row["activity_complete"] and row["checks"] == 1 and row["writes"] == 0 and
-                        any(e.get("child_exit") == "1" and e["status"] == "error" for e in row["observed"]),
-                        "lost archived check")
-            else:
-                require(not row["activity_complete"] and row["checks"] is None and row["writes"] is None,
-                        "missing history counted as no actions")
-    print("8 red/green controls and both peers verified", flush=True)
+            # Both peers now include the blocked-activity fix.
+            require(row["activity_complete"] and row["checks"] == 1 and row["writes"] == 0 and
+                    any(e.get("child_exit") == "1" and e["status"] == "error" for e in row["observed"]),
+                    "lost archived check")
+    print(len(CASES), "red/green controls and both peers verified", flush=True)
 
 
 def hosted_reader(size):
