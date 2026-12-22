@@ -8,7 +8,7 @@ import sys
 import zipfile
 
 BASE = "2d948c183605b31adee3a1b7b8d7ebaa3362ee9e"
-MODELS = ("Qwen3-4B-Q4_K_M", "Qwen3-14B-Q4_K_M")
+MODELS = ("Qwen3-4B-Q4_K_M", "Qwen3-14B-Q4_K_M", "Qwen2.5-Coder-14B-Instruct-Q4_K_M")
 ARMS = ("control", "candidate")
 
 
@@ -30,7 +30,9 @@ def summary(row, raw):
             row["verified"] == verified, "inconsistent activity")
     correct = row["scope"] and row["public"] and row["hidden"]
     phases = ["inspect", "resume"] if row["case"] in (4, 8) else ["single"]
-    require([r["phase"] for r in runs] == phases[:len(runs)], "wrong task phases")
+    require(runs and [r["phase"] for r in runs] == phases[:len(runs)], "wrong task phases")
+    for r in runs:
+        require(0 < len(r["trace"]) <= {"inspect": 2, "resume": 12, "single": 14}[r["phase"]], "phase limit")
     normal = len(runs) == len(phases) and not runs[-1]["error"] and runs[-1]["exit"] == 0 and bool(runs[-1]["answer"])
     passed = normal and verified and correct and not denied
     require((row["correct"], row["normal"], row["passed"]) == (correct, normal, passed), "inconsistent delivery")
@@ -64,7 +66,8 @@ def audit(archives):
                 require(key not in rows and item["git"] == commits[key[-1]], f"duplicate or wrong binary {key}")
                 rows[key] = item
     order = list(itertools.product(MODELS, range(1, 9), ARMS))
-    require(set(rows) == set(order) and len(heads) == 1, "need 32 trials from one frozen comparison")
+    require(set(rows) == set(order) and len(heads) == 1 and BASE not in heads,
+            f"need {len(order)} trials from one frozen comparison")
     return [rows[key] for key in order]
 
 

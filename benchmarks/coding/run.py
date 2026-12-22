@@ -281,8 +281,15 @@ def hosted_reader(size):
     require(os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("RUNNER_ENVIRONMENT") == "github-hosted",
             "hosted only")
     WEIGHTS["500a8806e85ee9c83f3ae08420295592451379b4f8cf2d0f41c15dffeb6b81f0"] = "Qwen3-14B-Q4_K_M"
+    coder = "Qwen2.5-Coder-14B-Instruct-Q4_K_M"
+    WEIGHTS["c1e659736d89ac1065fb495330fb824d94001974a4bfa78e7270e43476a8d940"] = coder
     reader = load_reader(Path(os.environ["RUNNER_TEMP"]) / "reader.gguf", 16384)
-    require(reader[1] == f"Qwen3-{size}-Q4_K_M", "wrong weights")
+    expected = coder if size == "Coder14B" else f"Qwen3-{size}-Q4_K_M"
+    require(reader[1] == expected, "wrong weights")
+    # A template that ignores its tools would silently compare text-only runs.
+    probe = render(reader[2], dict(input=[dict(role="developer", content="Rules"), dict(role="user", content="Task")],
+                                   tools=[dict(name="sentinel_tool", description="Read", parameters={"type": "object"})]))
+    require("sentinel_tool" in probe and "<tool_call>" in probe, "missing tool template")
     return reader
 
 
@@ -293,6 +300,7 @@ def main():
         controls()
         return
     size, stage, *indices = sys.argv[1:]
+    require(size != "Coder14B" or stage == "pair", "held-out model")
     reader = hosted_reader(size)
     for index in map(int, indices):
         order = {"scout": ["control"], "develop": ["candidate", "checkpoint"],
