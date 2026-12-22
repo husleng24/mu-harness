@@ -156,6 +156,7 @@ static mu_result_t mutation(mu_local_decision_t *s, const mu_action_t *a, yyjson
 {
     mu_json_t args = {0};
     yyjson_val *target = yyjson_obj_get(root, "change");
+    yyjson_val *hits = yyjson_obj_get(root, "first_match_offsets");
     const char *error = mu_json_string(yyjson_obj_get(root, "error"));
     const char *cleanup = mu_json_string(yyjson_obj_get(root, "cleanup_error"));
     const char *path;
@@ -180,6 +181,21 @@ static mu_result_t mutation(mu_local_decision_t *s, const mu_action_t *a, yyjson
         flag(yyjson_obj_get(root, "cleanup_pending")), *error ? " error=" : "", error,
         *cleanup ? " cleanup_error=" : "", cleanup);
     if (n < 0 || (size_t)n >= sizeof(s->detail)) goto done;
+    if (hits) {
+        /* A previous version of the tool reported only the error. Never
+         * infer offsets from an attempted edit or a different file version. */
+        yyjson_val *first = yyjson_arr_get_first(hits), *second = yyjson_arr_get_last(hits);
+        size_t room = sizeof(s->detail) - (size_t)n;
+        rc = MU_INVALID_ARGUMENT;
+        if (!named(a, "edit_file") || strcmp(error, "multiple_matches") ||
+            !yyjson_is_false(yyjson_obj_get(root, "applied")) || !yyjson_is_null(yyjson_obj_get(root, "change")) ||
+            yyjson_arr_size(hits) != 2 || !yyjson_is_uint(first) || !yyjson_is_uint(second) ||
+            yyjson_get_uint(first) >= yyjson_get_uint(second) || yyjson_get_uint(second) >= MU_LOCAL_FILE_CAP) goto done;
+        rc = MU_STORAGE_TOO_SMALL;
+        n = snprintf(s->detail + n, room, " first_match_offsets=[%" PRIu64 ",%" PRIu64 "]",
+                     yyjson_get_uint(first), yyjson_get_uint(second));
+        if (n < 0 || (size_t)n >= room) goto done;
+    }
     f->key = bytes(s->key);
     f->value = bytes(s->detail);
     rc = MU_OK;

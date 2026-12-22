@@ -353,6 +353,17 @@ int main(void)
         "{\"error\":\"multiple_matches\",\"cleanup_error\":\"none\",\"applied\":false,"
         "\"durability_confirmed\":false,\"cleanup_pending\":false,\"change\":null}", "src/μ",
         "applied=no durability_confirmed=no cleanup_pending=no error=multiple_matches");
+    check_event("edit_file", edit, MU_ACTION_ERROR,
+        "{\"error\":\"multiple_matches\",\"cleanup_error\":\"none\",\"applied\":false,"
+        "\"durability_confirmed\":false,\"cleanup_pending\":false,\"change\":null,"
+        "\"first_match_offsets\":[0,14]}", "src/μ",
+        "applied=no durability_confirmed=no cleanup_pending=no error=multiple_matches first_match_offsets=[0,14]");
+    check_event("edit_file", edit, MU_ACTION_ERROR,
+        "{\"error\":\"multiple_matches\",\"cleanup_error\":\"none\",\"applied\":false,"
+        "\"change\":null,\"first_match_offsets\":[1,1]}", NULL, NULL);
+    check_event("edit_file", edit, MU_ACTION_ERROR,
+        "{\"error\":\"no_match\",\"cleanup_error\":\"none\",\"applied\":false,"
+        "\"change\":null,\"first_match_offsets\":[1,3]}", NULL, NULL);
     check_event("write_file", "{\"path\":\"file\",\"content\":\"private\",\"overwrite\":true}", MU_ACTION_ERROR,
         "{\"error\":\"replace\",\"cleanup_error\":\"temporary_cleanup\",\"applied\":null,"
         "\"durability_confirmed\":false,\"cleanup_pending\":true,\"change\":{\"path\":\"file\"}}", "file",

@@ -154,6 +154,8 @@ mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scop
  * write_file accepts exactly {path,content,overwrite}; false requires absence,
  * true permits creation or replacement. edit_file accepts {path,old_text,new_text};
  * the nonempty old_text must match exactly once, counting overlapping matches.
+ * On multiple_matches, first_match_offsets lists the first two zero-based
+ * byte starts in the inspected version. No text is changed or selected.
  * Arguments are strict UTF-8 JSON, without duplicate keys or embedded NUL. Paths
  * are relative, at most 1023 bytes, with no empty/dot components or symlinks.
  * Mutations accept only bounded NUL-free UTF-8 regular single-link files. Existing

@@ -171,6 +171,22 @@ static void result(mu_tool_output_t out, mu_action_status_t status, int applied,
     CHECK(yyjson_is_bool(yyjson_obj_get(root, "applied")) && yyjson_get_bool(yyjson_obj_get(root, "applied")) == (applied != 0));
     CHECK(yyjson_get_bool(yyjson_obj_get(root, "durability_confirmed")) == (durable != 0));
     CHECK(yyjson_equals_str(yyjson_obj_get(root, "error"), error));
+    CHECK((yyjson_obj_get(root, "first_match_offsets") != NULL) == !strcmp(error, "multiple_matches"));
+    mu_json_close(&json);
+}
+static void ambiguous(mu_tool_output_t out, size_t first, size_t second)
+{
+    mu_json_t json = {0};
+    yyjson_val *root, *matches, *left, *right;
+    result(out, MU_ACTION_ERROR, 0, 0, "multiple_matches");
+    CHECK(mu_json_read(&json, out.output.data, out.output.size, MU_LOCAL_OUTPUT_CAP));
+    root = yyjson_doc_get_root(json.doc);
+    CHECK(yyjson_is_null(yyjson_obj_get(root, "change")));
+    matches = yyjson_obj_get(root, "first_match_offsets");
+    CHECK(yyjson_arr_size(matches) == 2);
+    left = yyjson_arr_get_first(matches); right = yyjson_arr_get_last(matches);
+    CHECK(yyjson_is_uint(left) && yyjson_get_uint(left) == first);
+    CHECK(yyjson_is_uint(right) && yyjson_get_uint(right) == second);
     mu_json_close(&json);
 }
 static void check_preview(mu_tool_output_t out, size_t start, const char *before, size_t left,
@@ -337,7 +353,7 @@ int main(void)
             memset(text, 'a', length + 200); text[length + 200] = 0;
             memset(pattern, 'a', length); pattern[length] = 0;
             save(path, text, length + 200);
-            result(mutate(&tools, state, "f", pattern, "x", 1), MU_ACTION_ERROR, 0, 0, "multiple_matches");
+            ambiguous(mutate(&tools, state, "f", pattern, "x", 1), 0, 1);
             pattern[length - 1] = 'b';
             result(mutate(&tools, state, "f", pattern, "x", 1), MU_ACTION_ERROR, 0, 0, "no_match");
             cancel_queries = 0; cancel_at = 100;
@@ -355,8 +371,16 @@ int main(void)
         memset(pattern, 'a', 65); pattern[65] = 0;
         memset(text, 'a', 131); text[64] = 'b'; text[131] = 0;
         save(path, text, 131);
-        result(mutate(&tools, state, "f", pattern, "x", 1), MU_ACTION_ERROR, 0, 0, "multiple_matches");
+        ambiguous(mutate(&tools, state, "f", pattern, "x", 1), 65, 66);
         contents(path, text);
+    }
+    {
+        const char sample[] = "μfirst=x\nsecond=x\nthird=x\n";
+        save(path, sample, sizeof(sample) - 1);
+        ambiguous(mutate(&tools, state, "f", "=x", "=y", 0), 7, 16);
+        contents(path, sample);
+        result(mutate(&tools, state, "f", "second=x", "second=y", 0), MU_ACTION_OK, 1, 1, "none");
+        contents(path, "μfirst=x\nsecond=y\nthird=x\n");
     }
     save(path, "aaa", 3);
     result(mutate(&tools, state, "f", "aa", "x", 0), MU_ACTION_ERROR, 0, 0, "multiple_matches"); contents(path, "aaa");

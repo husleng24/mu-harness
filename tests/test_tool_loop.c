@@ -1117,6 +1117,58 @@ static int propose_relative_write(void *state, const mu_model_input_t *input, co
     return 0;
 }
 
+/* The target and the other occurrence can trade places. Use the reported
+ * offsets to read both keys before proposing a separate, unique edit. */
+static int narrow_edit(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools, size_t tool_count,
+    const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
+{
+    fixture_t *f = state;
+    const mu_record_t *last = observation(input->context, 0);
+    mu_json_t json = {0};
+    size_t i, matches = 0;
+    (void)cancel;
+    CHECK(tool_count == 3 && name_is(tools[2].name, "edit_file"));
+    begin_decision(f, request, out);
+    out->decision = (mu_decision_t){MU_DECISION_ACTIONS, f->actions, 1};
+    if (!last) {
+        action(f, 0, "edit_file", "{\"path\":\"flags\",\"old_text\":\"=0\",\"new_text\":\"=1\"}");
+    } else if (f->phase == 1) {
+        yyjson_val *hits;
+        CHECK(parse_observation(last, &json, MU_ACTION_ERROR));
+        hits = yyjson_obj_get(yyjson_doc_get_root(json.doc), "first_match_offsets");
+        CHECK(yyjson_arr_size(hits) == 2);
+        for (i = 0; i < 2; ++i) {
+            size_t offset = (size_t)yyjson_get_uint(yyjson_arr_get(hits, i));
+            CHECK(offset >= 4 && offset < MU_LOCAL_FILE_CAP);
+            CHECK(snprintf(f->arguments[i], sizeof(f->arguments[i]),
+                "{\"path\":\"flags\",\"offset\":%zu,\"length\":6}", offset - 4) > 0);
+            action(f, i, "read_file", f->arguments[i]);
+        }
+        out->decision = (mu_decision_t){MU_DECISION_ACTIONS, f->actions, 2};
+        mu_json_close(&json);
+    } else {
+        if (f->phase == 2) {
+            for (i = 0; i < 2; ++i) {
+                CHECK(parse_observation(observation(input->context, i), &json, MU_ACTION_OK));
+                matches += yyjson_equals_str(yyjson_obj_get(yyjson_doc_get_root(json.doc), "content"), "live=0");
+                mu_json_close(&json);
+            }
+            if (matches == 1) {
+                action(f, 0, "edit_file", "{\"path\":\"flags\",\"old_text\":\"live=0\",\"new_text\":\"live=1\"}");
+                return 0;
+            }
+        }
+        if (f->phase == 3 && applied(last)) {
+            out->decision = (mu_decision_t){.kind = MU_DECISION_COMPLETE};
+            out->text = bytes("EDITED");
+        } else {
+            out->decision = (mu_decision_t){.kind = MU_DECISION_REFUSE};
+            out->text = bytes("AMBIGUOUS");
+        }
+    }
+    return 0;
+}
+
 static int repair_sources(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools, size_t tool_count,
     const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
 {
@@ -1204,6 +1256,16 @@ static void independent_tasks(int route)
     size_t i;
     CHECK(here >= 0 && mkdtemp(root) && !chdir(root) && !mkdir("work", 0700));
     CHECK(!chdir("work") && getcwd(workspace, sizeof(workspace)));
+    for (i = 0; i < 3; ++i) {
+        const char *initial[] = {"test=0\nlive=0\n", "live=0\ntest=0\n", "live=0\nlive=0\n"};
+        const char *expected[] = {"test=0\nlive=1\n", "live=1\ntest=0\n", "live=0\nlive=0\n"};
+        save("flags", initial[i]);
+        exercise(workspace, route, (mu_local_scope_t){.write = 1}, narrow_edit,
+            (expectation_t){"Enable live", i == 2 ? "AMBIGUOUS" : "EDITED",
+                            i == 2 ? MU_REFUSED : MU_COMPLETED, 2, i == 2 ? 1 : 2, 0, NULL});
+        equal_file("flags", expected[i]);
+        CHECK(!unlink("flags"));
+    }
     {
         char absolute[256];
         int n = snprintf(absolute, sizeof(absolute), "{\"path\":\"%s/note\",\"content\":\"new\",\"overwrite\":false}", workspace);
