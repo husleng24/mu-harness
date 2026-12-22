@@ -1,0 +1,49 @@
+name: Bash-only A-C Flash comparison
+
+on:
+  push:
+    branches: [bench/bash-only-ac-01, bench/bash-only-ac-spend-01]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bash-only-ac-flash
+  cancel-in-progress: false
+
+jobs:
+  comparison:
+    if: github.repository == 'husleng24/mu-harness' && github.actor == 'husleng24'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 70ed6021662d4f83ae5a0d65984ee2b4fe3f1eea
+          path: source-runtime
+          persist-credentials: false
+      - name: Install build dependencies without credentials
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcurl4-openssl-dev libssl-dev libsqlite3-dev
+      - name: Validate controller and build the two executables
+        run: |
+          python3 -B -m unittest discover -s benchmarks/bash-ac -p 'test_*.py'
+          bash benchmarks/bash-ac/build.sh source-runtime "$RUNNER_TEMP/ac"
+      - name: Validate real tools, registry, isolation and independent verdicts without a key
+        run: python3 -I benchmarks/bash-ac/suite.py preflight "$RUNNER_TEMP/ac/results/preflight.json"
+      - name: Execute the authorized first and only paid batch
+        if: github.ref_name == 'bench/bash-only-ac-spend-01' && github.event.created && github.run_attempt == 1
+        env:
+          BENCH_MODEL_API_KEY: ${{ secrets.BENCH_MODEL_API_KEY }}
+        run: python3 -I benchmarks/bash-ac/suite.py live "$RUNNER_TEMP/ac/results/study.json"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bash-ac-flash-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ac/results/
+          retention-days: 14
+          if-no-files-found: warn
