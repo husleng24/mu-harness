@@ -384,6 +384,22 @@ int main(void)
     }
     save(path, "aaa", 3);
     result(mutate(&tools, state, "f", "aa", "x", 0), MU_ACTION_ERROR, 0, 0, "multiple_matches"); contents(path, "aaa");
+    {
+        mu_json_t json = {0};
+        mu_tool_output_t missed;
+        save(path, "one\ntwo", 7);
+        missed = mutate(&tools, state, "f", "one\\ntwo", "other", 0);
+        result(missed, MU_ACTION_ERROR, 0, 0, "no_match");
+        CHECK(mu_json_read(&json, missed.output.data, missed.output.size, MU_LOCAL_OUTPUT_CAP));
+        CHECK(yyjson_is_str(yyjson_obj_get(yyjson_doc_get_root(json.doc), "hint")));
+        CHECK(strstr(mu_json_string(yyjson_obj_get(yyjson_doc_get_root(json.doc), "hint")), "literal backslash"));
+        mu_json_close(&json);
+        contents(path, "one\ntwo");
+        result(mutate(&tools, state, "f", "one\ntwo", "one\\ntwo", 0), MU_ACTION_OK, 1, 1, "none");
+        contents(path, "one\\ntwo");
+        result(mutate(&tools, state, "f", "one\\ntwo", "aaa", 0), MU_ACTION_OK, 1, 1, "none");
+        contents(path, "aaa");
+    }
     CHECK(symlink(path, link_path) == 0);
     CHECK(mutate(&tools, state, "link", NULL, "x", 1).status == MU_ACTION_ERROR); contents(path, "aaa");
     CHECK(unlink(link_path) == 0 && link(path, link_path) == 0);

@@ -164,7 +164,9 @@ static void paths(void)
         "{\"directory\":\"a/../b\",\"pattern\":\"*\"}", "{\"directory\":\".git\",\"pattern\":\"*\"}",
         "{\"directory\":\"\",\"pattern\":\"*\"}", "{\"directory\":\".//tmp\",\"pattern\":\"*\"}",
         "{\"directory\":\"./../b\",\"pattern\":\"*\"}", "{\"directory\":\"./.git\",\"pattern\":\"*\"}",
-        "{\"directory\":\"./a/./b\",\"pattern\":\"*\"}", "{\"directory\":\"./a/\",\"pattern\":\"*\"}",
+        "{\"directory\":\"./a/./b\",\"pattern\":\"*\"}", "{\"directory\":\"./a//\",\"pattern\":\"*\"}",
+        "{\"directory\":\"/\",\"pattern\":\"*\"}", "{\"directory\":\"./a//b/\",\"pattern\":\"*\"}",
+        "{\"directory\":\"./.git/\",\"pattern\":\"*\"}", "{\"directory\":\"a/../\",\"pattern\":\"*\"}",
         "{\"directory\":\".\",\"pattern\":\"a/b\"}", "{\"directory\":\".\",\"pattern\":\"\"}",
         "{\"directory\":\".\",\"pattern\":\"*\",\"pattern\":\"*\"}", "{\"directory\":\".\",\"pattern\":\"*\",\"x\":1}"
     };
@@ -199,6 +201,12 @@ static void paths(void)
     discover_then_read(sources, "a");
     discover_then_read("{\"directory\":\"./\",\"pattern\":\"**/*.c\"}", "a");
     discover_then_read("{\"directory\":\"./z\",\"pattern\":\"*.c\"}", "z");
+    discover_then_read("{\"directory\":\"./a/\",\"pattern\":\"*\"}", "a");
+    discover_then_read("{\"directory\":\"z/\",\"pattern\":\"**/*.c\"}", "z");
+    r = invoke("search_text", "{\"directory\":\"././z/\",\"query\":\"z\",\"file_pattern\":\"*.c\"}", NULL, MU_ACTION_OK);
+    CHECK(!strcmp(field(r, 0, "path"), "z/unit.c"));
+    (void)invoke("find_paths", "{\"directory\":\"outside/\",\"pattern\":\"*\"}", NULL, MU_ACTION_ERROR);
+    (void)invoke("find_paths", "{\"directory\":\"shortcut/\",\"pattern\":\"*\"}", NULL, MU_ACTION_ERROR);
     (void)invoke("find_paths", "{\"directory\":\"./outside\",\"pattern\":\"*\"}", NULL, MU_ACTION_ERROR);
     CHECK(!rename("a", "b"));
     r = find(sources);
@@ -366,6 +374,7 @@ static void text_search(void)
         "{\"directory\":\".\",\"query\":\"x\",\"file_pattern\":null}",
         "{\"directory\":\".\",\"query\":\"x\",\"file_pattern\":\"\"}",
         "{\"directory\":\".\",\"query\":\"x\",\"file_pattern\":\"dir/*.c\"}",
+        "{\"directory\":\"a//\",\"query\":\"x\",\"file_pattern\":\"*.c\"}",
         "{\"directory\":\".\",\"query\":\"x\",\"file_pattern\":\"*\\u0000.c\"}",
         "{\"directory\":\".\",\"query\":\"x\",\"file_pattern\":\"*.c\",\"other\":false}"
     };

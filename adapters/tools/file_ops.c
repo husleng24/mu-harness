@@ -676,6 +676,7 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
     mutation_t m = {0};
     char path[PATH_CAP], *leaf, *slash, *old = NULL, *next = NULL, *change = NULL;
     char temporary[64] = "", offsets[80] = "";
+    const char *detail = "";
     const char *error = "invalid_arguments", *cleanup_error = NULL;
     int parent = -1, inspected = -1, fd = -1, temp = -1, exists = 0, applied = 0, durable = 0, n;
     struct stat before, after;
@@ -753,7 +754,13 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
         error = edit_text(&m, old, old_size, next, &new_size, conflict, cancel);
         if (conflict[1]) {
             n = snprintf(offsets, sizeof(offsets), ",\"first_match_offsets\":[%zu,%zu]", conflict[0], conflict[1]);
-            if (n < 0 || (size_t)n >= sizeof(offsets)) { offsets[0] = 0; error = "result_capacity"; }
+            if (n < 0 || (size_t)n >= sizeof(offsets)) error = "result_capacity";
+            else detail = offsets;
+        } else if (error && !strcmp(error, "no_match") && strstr(m.old_text, "\\n")) {
+            /* Report the decoded argument. A literal can be intentional in
+             * source code, so never unescape it again or try a second edit. */
+            detail = ",\"hint\":\"old_text contains a literal backslash followed by n. "
+                     "For a line break, escape it once in JSON. Try a unique fragment within one line.\"";
         }
         if (error) goto done;
     }
@@ -835,7 +842,7 @@ done:
         "{\"applied\":%s,\"durability_confirmed\":%s,\"cleanup_pending\":%s,\"error\":\"%s\",\"cleanup_error\":\"%s\"%s,\"change\":%s}",
         applied < 0 ? "null" : applied ? "true" : "false", durable ? "true" : "false",
         files->pending_directory >= 0 ? "true" : "false", error == NULL ? "none" : error,
-        cleanup_error == NULL ? "none" : cleanup_error, offsets, change == NULL ? "null" : change);
+        cleanup_error == NULL ? "none" : cleanup_error, detail, change == NULL ? "null" : change);
     free(change); free(next); free(old); mu_json_close(&m.json);
     if (n < 0 || (size_t)n >= sizeof(files->output)) return 1;
     out->status = error == NULL ? MU_ACTION_OK : MU_ACTION_ERROR;

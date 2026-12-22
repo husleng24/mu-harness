@@ -118,7 +118,8 @@ typedef struct {
  *
  * find_paths takes {directory,pattern}. Directory is "." or a non-hidden
  * workspace-relative directory. Both discovery tools accept leading "./"
- * components within the 1023-byte directory limit and omit them from results.
+ * components and one trailing slash within the 1023-byte directory limit.
+ * Returned paths omit both. Absolute paths and empty components are invalid.
  * A basename pattern uses * for any substring.
  * A leading double-star followed by slash enables recursion. Results are byte-sorted per directory,
  * depth first, with path and type. search_text takes {directory,query,file_pattern}.
@@ -154,6 +155,8 @@ mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scop
  * write_file accepts exactly {path,content,overwrite}; false requires absence,
  * true permits creation or replacement. edit_file accepts {path,old_text,new_text};
  * the nonempty old_text must match exactly once, counting overlapping matches.
+ * On no_match a hint can flag a literal backslash followed by n in the
+ * decoded old_text. Neither argument is ever unescaped a second time.
  * On multiple_matches, first_match_offsets lists the first two zero-based
  * byte starts in the inspected version. No text is changed or selected.
  * Arguments are strict UTF-8 JSON, without duplicate keys or embedded NUL. Paths
