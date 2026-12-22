@@ -1,43 +1,31 @@
-name: Coding delivery (hosted Qwen only)
+name: Verify hosted code model tool declarations without tasks
 on:
   push:
-    branches: ['bench/coding-pair-01']
+    branches: ['bench/coding-template-01']
 permissions:
   contents: read
 jobs:
-  coding:
+  template:
     if: github.event.created && github.run_attempt == 1 && github.repository == 'husleng24/mu-harness' && github.actor == 'husleng24'
-    strategy:
-      fail-fast: false
-      matrix:
-        size: ['4B', '14B', 'Coder14B']
-        cases: ['1 2', '3 4', '5 6', '7 8']
     runs-on: ubuntu-24.04
-    timeout-minutes: 300
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: 2d948c183605b31adee3a1b7b8d7ebaa3362ee9e
-          path: base
-          persist-credentials: false
-      - name: Check all broken and reference projects and both peers
-        run: bash benchmarks/coding/hosted.sh
-      - name: Verify weights
-        run: bash benchmarks/coding/provision.sh ${{ matrix.size }}
-      - name: Run only on public fixtures without network in project containers
-        env:
-          SIZE: ${{ matrix.size }}
-          CASES: ${{ matrix.cases }}
+      - name: Verify the pinned weights
+        run: bash benchmarks/coding/provision.sh Coder14B
+      - name: Render without inference
         run: |
-          read -ra ids <<< "$CASES"
-          "$RUNNER_TEMP/reader/bin/python" -B benchmarks/coding/run.py "$SIZE" pair "${ids[@]}"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always()
-        with:
-          name: coding-${{ matrix.size }}-${{ strategy.job-index }}
-          path: results/
-          retention-days: 14
-          if-no-files-found: warn
+          cd benchmarks/coding
+          "$RUNNER_TEMP/reader/bin/python" -B - <<'PY'
+          from run import hosted_reader, render
+          model, name, template = hosted_reader("Coder14B")
+          body = dict(input=[dict(role="developer", content="Use rules."),dict(role="user", content="Task"),
+                            dict(type="function_call", name="example", arguments="{}"),
+                            dict(type="function_call_output", output="observed")],
+                      tools=[dict(name="example",description="x",parameters={"type":"object"})])
+          value = render(template, body)
+          assert all(k in value for k in ("Use rules.", "Task", "example", "observed", "<tool_call>"))
+          print(name, len(value), model.n_ctx())
+          PY
