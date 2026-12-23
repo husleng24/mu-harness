@@ -358,6 +358,90 @@ class Observations(unittest.TestCase):
         self.assertNotIn("parent", json.dumps(history[3][0]))
         self.assertNotIn("closest", json.dumps(history[3][0]))
 
+    def test_command_rule_refusals(self):
+        command = dict(cwd="src/sub", command="printf 'run\\n' >> executions; cat data")
+        call = propose("bash", command)
+        root = self.root/"AGENTS.md"
+        nested = self.root/"src/sub/AGENTS.md"
+        executed = self.root/"src/sub/executions"
+        for checkpoint in (False, True):
+            root.write_text("startup")
+            self.rule.write_text("old parent")
+            nested.write_text("old nearest")
+            executed.unlink(missing_ok=True)
+
+            def change(turn):
+                if turn == 0:
+                    root.write_text("old root")
+                if turn == 3:
+                    root.write_text("latest root")
+                    self.rule.write_text("")
+                    nested.unlink()
+
+            history = self.session([call]*7+[lookup], checkpoint=checkpoint,
+                                   before=change, command=command)
+            self.assertEqual([row[1]["status"] for row in history[1:]],
+                             ["denied", "ok", "ok", "denied", "ok", "ok", "ok", "ok"])
+            first = json.loads(history[1][1]["output"])
+            self.assertEqual(first["error"], "directory_rules_changed")
+            self.assertFalse(first["executed"])
+            self.assertEqual(first["directory_rules"], [dict(source="AGENTS.md", content="old root"),
+                dict(source="src/AGENTS.md", content="old parent"),
+                dict(source="src/sub/AGENTS.md", content="old nearest")])
+            view = history[-2][0]
+            self.assertEqual(view["sources"], {
+                "AGENTS.md": dict(content="latest root", observed_at=12),
+                "src/AGENTS.md": dict(content="", observed_at=12),
+                "src/sub/AGENTS.md": dict(content=None, observed_at=12)})
+            denials = [event for event in view["events"] if event["status"] == "denied"]
+            self.assertEqual([event["record"] for event in denials], [3, 12])
+            self.assertNotIn("old root", json.dumps(view))
+            self.assertNotIn("old parent", json.dumps(view))
+            self.assertNotIn("old nearest", json.dumps(view))
+            self.assertEqual(json.loads(history[-1][1]["output"]), first)
+            self.assertEqual(executed.read_text(), "run\n"*5)
+
+    def test_command_rule_batch_is_not_authorized(self):
+        self.rule.write_text("inspect before acting")
+        command = dict(cwd="src", command="printf 'run\\n' >> executions")
+        call = propose("bash", command)
+        executed = self.root/"src/executions"
+
+        def check(turn):
+            if turn == 1:
+                self.assertFalse(executed.exists())
+
+        history = self.session([call+call, call, call], before=check, command=command)
+        self.assertEqual(history[1][1]["status"], "denied")
+        denials = [event for event in history[-1][0]["events"] if event["status"] == "denied"]
+        # Both proposals precede the two observations in a single batch.
+        self.assertEqual([event["record"] for event in denials], [4, 5])
+        self.assertEqual(executed.read_text(), "run\n"*2)
+
+    def test_rules_do_not_refresh_file_evidence(self):
+        target = self.root/"src/data"
+        command = dict(cwd="src", command="cat data")
+        call = propose("bash", command)
+        approvals = []
+
+        def change(turn):
+            if turn == 1:
+                target.write_text("user change")
+                self.rule.write_text("new guidance")
+
+        def permit(review):
+            approvals.append(review["args"]["content"])
+            return True
+
+        steps = [read("src/data"), call, call, write("stale"), read("src/data"), write("fresh")]
+        history = self.session(steps, before=change, command=command, permit=permit)
+        self.assertEqual([row[1]["status"] for row in history[1:]],
+                         ["ok", "denied", "ok", "denied", "ok", "ok"])
+        self.assertEqual(json.loads(history[3][1]["output"])["stdout"], "user change")
+        self.assertEqual(json.loads(history[5][1]["output"])["content"], "user change")
+        self.assertEqual(approvals, ["fresh"])
+        self.assertEqual(target.read_text(), "fresh")
+
     def test_read_error_and_denial(self):
         self.rule.write_text("observed during error")
         denied = propose("write_file", dict(path="src/data", content="unapproved", overwrite=True))
@@ -419,9 +503,43 @@ class Observations(unittest.TestCase):
                         self.assertTrue(raw["stderr_tail"]["text"].endswith(marker+"\n"))
                         self.assertIn("stderr_truncated=yes", event["detail"])
                     else:
-                        self.assertIn("stdout=omitted stderr_text="+marker+"\n", event["detail"])
+                        self.assertIn("stdout=omitted stderr_utf8="+marker+"\n", event["detail"])
                     self.assertEqual(history[-1][1]["status"], "ok")
                     self.assertIn(marker, history[-1][1]["output"])
+
+    def test_utf8_command_history(self):
+        text = '中文 μ "quote" \\x41\n'
+        command = dict(cwd=".", command="cat source.txt; exit 7")
+        source = self.root/"source.txt"
+        steps = [propose("bash", command)]+[read("src/data")]*3+[lookup]
+        for checkpoint in (False, True):
+            source.write_text(text, encoding="utf-8")
+
+            def remove_source(turn):
+                if turn == 1:
+                    source.unlink()
+
+            history = self.session(steps, checkpoint=checkpoint, before=remove_source, command=command)
+            raw = json.loads(history[1][1]["output"])
+            self.assertEqual((raw["encoding"], raw["stdout"], raw["stderr"], raw["exit_code"]),
+                             ("utf-8", text, "", 7))
+            event, = history[-2][0]["events"]
+            self.assertEqual(event["status"], "error")
+            self.assertIn("stdout_utf8="+text, event["detail"])
+            self.assertEqual(history[-1][1]["status"], "ok")
+            self.assertEqual(json.loads(history[-1][1]["output"]), raw)
+            self.assertFalse(source.exists())
+
+    def test_local_text_pipeline(self):
+        source = self.root/"source 资料.txt"
+        for values in ((2, 5), (4, 9)):
+            source.write_text(f"value={values[0]}\nignore=1000\nvalue={values[1]}\n", encoding="utf-8")
+            command = dict(cwd=".", command="awk -F= '/^value=/{s+=$2} END {printf \"合计=%d\\n\",s}' 'source 资料.txt'")
+            history = self.session([propose("bash", command)], command=command)
+            raw = json.loads(history[-1][1]["output"])
+            self.assertEqual(raw["encoding"], "utf-8")
+            self.assertEqual(raw["stdout"], f"合计={sum(values)}\n")
+            self.assertEqual((raw["exit_code"], raw["stderr"]), (0, ""))
 
     def test_log_reference_is_historical(self):
         command = dict(cwd=".", command="sh check.sh")

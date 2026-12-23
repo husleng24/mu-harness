@@ -218,6 +218,20 @@ static void presentation(void)
     CHECK(wcsstr(out, L"ERROR   exit 0   signal 0") == out && wcsstr(out, L"timed out") && wcsstr(out, L"cancelled"));
     CHECK(wcsstr(out, L"output incomplete") && wcsstr(out, L"stdout truncated") && wcsstr(out, L"stderr truncated"));
     CHECK(wcsstr(out, L"cleanup") && wcsstr(out, L"  | \\x1b[31m\n") && wcsstr(out, L"  | FAIL\n"));
+    r.data.observation.output = bytes("{\"started\":true,\"exit_code\":7,\"signal\":0,\"launch_errno\":0,\"timed_out\":false,"
+        "\"cancelled\":false,\"output_incomplete\":false,\"stdout_truncated\":false,\"stderr_truncated\":false,"
+        "\"encoding\":\"utf-8\",\"stdout\":\"中文 μ \\\\x41\\n\\u202e\",\"stderr\":\"失败\",\"error\":\"process_exit\"}");
+    present(out, 8192, &r, MU_TUI_TOOLS_COMPACT);
+    CHECK(wcsstr(out, L"ERROR   exit 7") == out && wcsstr(out, L"(utf-8)"));
+    CHECK(wcsstr(out, L"  | 中文 μ \\x41\n") && wcsstr(out, L"\\u202e") && wcsstr(out, L"  | 失败\n"));
+    CHECK(!wcsstr(out, L"中文 μ A") && !wcsstr(out, L"escaped-bytes"));
+    present(out, 8192, &r, MU_TUI_TOOLS_FULL);
+    CHECK(wcsstr(out, L"\"encoding\":\"utf-8\"") && wcsstr(out, L"中文 μ \\x41"));
+    r.data.observation.output = bytes("{\"started\":true,\"exit_code\":0,\"signal\":0,\"launch_errno\":0,\"timed_out\":false,"
+        "\"cancelled\":false,\"output_incomplete\":false,\"stdout_truncated\":true,\"stderr_truncated\":false,"
+        "\"encoding\":\"utf-8\",\"stdout\":\"中文\",\"stderr\":\"\",\"error\":\"none\"}");
+    present(out, 8192, &r, MU_TUI_TOOLS_COMPACT);
+    CHECK(wcsstr(out, L"\"stdout_truncated\":true") && !wcsstr(out, L"captured"));
     r.data.observation.output = bytes("{\"started\":true,\"exit_code\":3,\"signal\":0,\"launch_errno\":0,\"timed_out\":false,"
         "\"cancelled\":false,\"output_incomplete\":false,\"stdout_truncated\":false,\"stderr_truncated\":true,"
         "\"encoding\":\"escaped-bytes\",\"stdout\":\"\",\"stderr\":{\"head\":\"begin\",\"omitted_bytes\":90,\"tail\":\"end\"},"

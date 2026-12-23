@@ -94,8 +94,8 @@ static int keep_text(mu_local_decision_t *s, size_t *used, const char *text, mu_
     return 1;
 }
 
-/* Rule changes occur only on the discovering read. Keep their identity
- * independent of the file range, including when that read itself failed. */
+/* Reads and refusals may publish observed rules. Keep their identity
+ * independent of the primary operation and its success or refusal. */
 static mu_result_t sources(mu_local_decision_t *s, yyjson_val *changes, mu_fact_t *f)
 {
     size_t i, count, used = 0;
@@ -118,9 +118,9 @@ static mu_result_t sources(mu_local_decision_t *s, yyjson_val *changes, mu_fact_
     return MU_OK;
 }
 
-/* Keeping the entire failed read as event text would reintroduce obsolete
- * guidance on every rebuild. Preserve its other diagnostics and raw reference. */
-static mu_result_t read_error(mu_local_decision_t *s, yyjson_val *root, mu_fact_t *f)
+/* Keeping rules in event text would reintroduce obsolete guidance on every
+ * rebuild. Preserve other diagnostics and the complete raw reference. */
+static mu_result_t rule_diagnostic(mu_local_decision_t *s, yyjson_val *root, mu_fact_t *f)
 {
     mu_json_writer_t writer = {0};
     yyjson_mut_val *details;
@@ -173,7 +173,7 @@ static mu_result_t range(mu_local_decision_t *s, const mu_action_t *a, const mu_
     rc = sources(s, yyjson_obj_get(root, "directory_rules"), f);
     if (rc != MU_OK) goto done;
     if (r->data.observation.status == MU_ACTION_ERROR) {
-        if (f->source_count) rc = read_error(s, root, f);
+        if (f->source_count) rc = rule_diagnostic(s, root, f);
         else f->value = r->data.observation.output;
         goto done;
     }
@@ -319,7 +319,7 @@ static int process_detail(mu_local_decision_t *s, yyjson_val *root, mu_action_st
     const char *out, *err, *result, *streams, *body, *p;
     char code[32] = "unknown", prefix[sizeof(s->detail)];
     size_t cost;
-    int n, length;
+    int n, length, utf8 = yyjson_equals_str(yyjson_obj_get(root, "encoding"), "utf-8");
     if (yyjson_is_uint(exit_code)) (void)snprintf(code, sizeof(code), "%" PRIu64, yyjson_get_uint(exit_code));
     n = snprintf(s->detail, sizeof(s->detail),
         "child_exit=%s error=%s timed_out=%s output_incomplete=%s stdout_truncated=%s stderr_truncated=%s",
@@ -345,16 +345,19 @@ static int process_detail(mu_local_decision_t *s, yyjson_val *root, mu_action_st
     out = mu_json_string(yyjson_obj_get(root, "stdout"));
     err = mu_json_string(yyjson_obj_get(root, "stderr"));
     if (!out || !err || (*out && *err && status != MU_ACTION_ERROR) ||
-        !yyjson_equals_str(yyjson_obj_get(root, "encoding"), "escaped-bytes")) return n;
-    streams = *out && *err ? "stdout=omitted stderr_text=" : *out ? "stderr=empty stdout_text=" :
-        *err ? "stdout=empty stderr_text=" : "stdout=empty stderr=empty";
+        (!utf8 && !yyjson_equals_str(yyjson_obj_get(root, "encoding"), "escaped-bytes"))) return n;
+    /* Equal-length labels preserve the existing detail budget and distinguish
+     * literal UTF-8 from the historical escaped-byte representation. */
+    streams = *out && *err ? (utf8 ? "stdout=omitted stderr_utf8=" : "stdout=omitted stderr_text=") :
+        *out ? (utf8 ? "stderr=empty stdout_utf8=" : "stderr=empty stdout_text=") :
+        *err ? (utf8 ? "stdout=empty stderr_utf8=" : "stdout=empty stderr_text=") : "stdout=empty stderr=empty";
     length = snprintf(prefix, sizeof(prefix), "child_exit=%s%s streams_complete=yes %s", code, result, streams);
     if (length < 0 || length > n) return n;
     body = *err ? err : out;
     cost = (size_t)length;
     for (p = body; *p; ++p) {
-        /* escaped-bytes leaves only LF, CR and TAB as literal controls. */
-        if ((unsigned char)*p < 0x20 && *p != '\n' && *p != '\r' && *p != '\t') return n;
+        /* Both representations permit only LF, CR and TAB as ASCII controls. */
+        if ((unsigned char)*p == 0x7f || ((unsigned char)*p < 0x20 && *p != '\n' && *p != '\r' && *p != '\t')) return n;
         cost += (unsigned char)*p < 0x20 || *p == '"' || *p == '\\' ? 2u : 1u;
         if (cost > (size_t)n) return n;
     }
@@ -372,7 +375,22 @@ static mu_result_t describe(void *context, const mu_action_t *a, const mu_record
     int command = named(a, "bash");
     int n = 0;
     mu_result_t rc = MU_OK;
-    if (status == MU_ACTION_DENIED) return MU_OK;
+    if (status == MU_ACTION_DENIED) {
+        /* Only local guarded operations can carry these trusted reads. A
+         * script's stdout or an unrelated refusal cannot create sources. */
+        if ((!command && !named(a, "write_file") && !named(a, "apply_edits") && !named(a, "start_process")) ||
+            !output.size || output.data[0] != '{') return MU_OK;
+        if (!mu_json_read(&json, output.data, output.size, MU_LOCAL_OUTPUT_CAP)) goto done;
+        root = yyjson_doc_get_root(json.doc);
+        if (mu_json_object(root) && yyjson_equals_str(yyjson_obj_get(root, "error"), "directory_rules_changed")) {
+            if (!yyjson_is_false(yyjson_obj_get(root, "executed"))) rc = MU_INVALID_ARGUMENT;
+            else {
+                rc = sources(s, yyjson_obj_get(root, "directory_rules"), f);
+                if (rc == MU_OK) rc = f->source_count ? rule_diagnostic(s, root, f) : MU_INVALID_ARGUMENT;
+            }
+        }
+        goto done;
+    }
     if (named(a, "read_evidence")) {
         /* A lookup never reintroduces its historical body as a new result. */
         if (status == MU_ACTION_OK) f->kind = MU_FACT_OMIT;

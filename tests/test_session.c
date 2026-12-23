@@ -16,7 +16,7 @@ typedef enum {
     VIEW_SMALL_POOL, VIEW_EXACT_FIT, VIEW_DENIED, VIEW_ERROR, VIEW_BAD_ENCODING,
     VIEW_BAD_OMISSION, VIEW_HIDE_ERROR, VIEW_BAD_FULL, VIEW_EVENT_FULL,
     VIEW_ONLY_FULL, VIEW_EXCERPT_ONLY, VIEW_EXCERPT_NUL,
-    VIEW_SOURCE_MISSING, VIEW_SOURCE_NAME, VIEW_SOURCE_NUL, VIEW_SOURCE_DENIED,
+    VIEW_SOURCE_MISSING, VIEW_SOURCE_NAME, VIEW_SOURCE_NUL, VIEW_SOURCE_DENIED_STATE,
     VIEW_VERSIONED_OK, VIEW_VERSIONED_DENIAL, VIEW_UNKEYED_ERROR, VIEW_STALE_APPEND,
     VIEW_EXCERPT, VIEW_LARGE_FULL, VIEW_LARGE_EXCERPT, VIEW_LARGE_SUFFIX,
     VIEW_DENIED_LOOKUP, VIEW_KNOWN_ERROR, VIEW_STALE_ERROR, VIEW_ERROR_REFERENCE,
@@ -298,8 +298,8 @@ static mu_result_t sample_fact(void *context, const mu_action_t *action,
         fact->value = bytes("");
         fact->full_value = bytes("extra");
     }
-    if (f->view >= VIEW_SOURCE_MISSING && f->view <= VIEW_SOURCE_DENIED) {
-        if (f->view == VIEW_SOURCE_DENIED) *fact = (mu_fact_t){.kind = MU_FACT_EVENT};
+    if (f->view >= VIEW_SOURCE_MISSING && f->view <= VIEW_SOURCE_DENIED_STATE) {
+        /* Sources do not allow a denied action to become a RESULT. */
         f->source.name = bytes(f->view == VIEW_SOURCE_NAME ? "" : "document");
         f->source.content = f->view == VIEW_SOURCE_NUL ?
             (mu_bytes_t){(const unsigned char *)"x\0y", 3} : bytes("public");
@@ -362,7 +362,7 @@ static void decision(void)
     size_t limit = 512;
     for (scenario = VIEW_COMPLETE; scenario <= VIEW_STALE_APPEND; ++scenario) {
         mu_decision_memory_t memory = {.describe = sample_fact, .context = &r.main};
-        int denied = scenario == VIEW_DENIED || scenario == VIEW_VERSIONED_DENIAL || scenario == VIEW_SOURCE_DENIED;
+        int denied = scenario == VIEW_DENIED || scenario == VIEW_VERSIONED_DENIAL || scenario == VIEW_SOURCE_DENIED_STATE;
         setup(&r, MU_MEMORY_DECISION, scenario == VIEW_NO_DISPATCH ? 2u : 4u, 7);
         r.options.trigger_groups = 0; r.options.keep_groups = 1;
         r.config.decision = scenario == VIEW_NO_DESCRIPTOR ? NULL : &memory;

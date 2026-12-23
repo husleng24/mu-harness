@@ -68,6 +68,7 @@ typedef struct {
     yyjson_mut_doc *doc;
     yyjson_mut_val *items;
     size_t count, additions, bytes, fresh;
+    int same_batch;
     version_t list[MU_DIRECTORY_RULE_CAP];
 } updates_t;
 
@@ -90,12 +91,9 @@ static const char *check_path(mu_rules_t *r, const char *path, size_t model,
     if (content == old || (old && content && !strcmp(content, old))) {
         /* Reading in an action batch cannot teach the model that issued
          * that same batch. Only a later decision can see the observation. */
-        if (!updates && current && current->model == model)
-            return "Read the new directory rules in the previous observation before proposing this action again.";
+        if (current && current->model == model) updates->same_batch = 1;
         return NULL;
     }
-    if (!updates)
-        return "New or changed AGENTS.md. Use read_file on the target or its directory's AGENTS.md, then reconsider.";
     if (updates->count == MU_DIRECTORY_RULE_CAP || (!current && ++updates->additions > MU_DIRECTORY_RULE_CAP - r->count) ||
         size > RULE_TEXT - updates->fresh) return limit;
     updates->bytes -= old ? strlen(old) : 0;
@@ -150,12 +148,64 @@ done:
     return error;
 }
 
-const char *mu_rules_check(mu_rules_t *r, mu_local_operation_t op, const mu_request_t *req,
-                           const mu_cancel_t *cancel)
+static void commit(mu_rules_t *r, updates_t *pending)
 {
+    size_t i;
+    for (i = 0; i < pending->count; ++i) {
+        version_t *entry = find(r, pending->list[i].path);
+        if (entry) release(entry);
+        else entry = &r->entries[r->count++];
+        *entry = pending->list[i];
+    }
+    r->bytes = pending->bytes;
+    pending->count = 0;
+}
+static void close_updates(updates_t *pending)
+{
+    size_t i;
+    for (i = 0; i < pending->count; ++i) release(&pending->list[i]);
+    yyjson_mut_doc_free(pending->doc);
+}
+
+const char *mu_rules_check(mu_rules_t *r, mu_local_operation_t op, const mu_request_t *req,
+                           const mu_cancel_t *cancel, char *buffer)
+{
+    static const char prefix[] = "{\"error\":\"directory_rules_changed\",\"executed\":false,"
+        "\"message\":\"Directory rules changed. Reconsider this action in a later decision.\",\"directory_rules\":";
+    updates_t pending = {0};
+    const char *error = "Cannot prepare directory rules";
+    char *json = NULL;
+    size_t n = 0;
     if (!r || (op != MU_LOCAL_WRITE && op != MU_LOCAL_EDIT && op != MU_LOCAL_PROCESS && op != MU_LOCAL_START))
         return NULL;
-    return inspect(r, op, req, cancel, NULL);
+    pending.bytes = r->bytes;
+    pending.doc = yyjson_mut_doc_new(NULL);
+    if (!pending.doc || !(pending.items = yyjson_mut_arr(pending.doc))) goto done;
+    error = inspect(r, op, req, cancel, &pending);
+    if (error) goto done;
+    if (!pending.count) {
+        if (pending.same_batch)
+            error = "Read the new directory rules in the previous observation before proposing this action again.";
+        goto done;
+    }
+    json = yyjson_mut_val_write(pending.items, 0, &n);
+    if (!json || n > MU_LOCAL_OUTPUT_CAP - sizeof(prefix) - 1) {
+        error = "Cannot fit directory guidance. Shorten or split AGENTS.md and reconsider.";
+        goto done;
+    }
+    memcpy(buffer, prefix, sizeof(prefix) - 1);
+    memcpy(buffer + sizeof(prefix) - 1, json, n);
+    buffer[sizeof(prefix) - 1 + n] = '}';
+    buffer[sizeof(prefix) + n] = 0;
+    /* The host already reserved this refusal. Publish only after the entire
+     * scope fits, and keep its originating batch blocked. If observation
+     * publication fails, the host closes this instance rather than resuming. */
+    commit(r, &pending);
+    error = buffer;
+done:
+    free(json);
+    close_updates(&pending);
+    return error;
 }
 
 int mu_rules_read(mu_rules_t *r, mu_files_t *files, const mu_request_t *req,
@@ -165,7 +215,7 @@ int mu_rules_read(mu_rules_t *r, mu_files_t *files, const mu_request_t *req,
     updates_t pending = {0};
     char *json = NULL;
     const char *error = "Cannot encode directory guidance";
-    size_t i, n = 0, used, reserved = 0;
+    size_t n = 0, used, reserved = 0;
     int rc = 0;
     if (!r) return mu_files_read(files, req, cancel, 0, output);
     pending.bytes = r->bytes;
@@ -196,22 +246,14 @@ int mu_rules_read(mu_rules_t *r, mu_files_t *files, const mu_request_t *req,
     memcpy(buffer + used - 1, json, n);
     buffer[used + n - 1] = '}';
     output->output = (mu_bytes_t){(unsigned char *)buffer, used + n};
-    for (i = 0; i < pending.count; ++i) {
-        version_t *entry = find(r, pending.list[i].path);
-        if (entry) release(entry);
-        else entry = &r->entries[r->count++];
-        *entry = pending.list[i];
-    }
-    r->bytes = pending.bytes;
-    pending.count = 0;
+    commit(r, &pending);
 done:
     if (error) {
         output->request_id = req->id;
         output->status = MU_ACTION_ERROR;
         output->output = (mu_bytes_t){(const unsigned char *)error, strlen(error)};
     }
-    for (i = 0; i < pending.count; ++i) release(&pending.list[i]);
     free(json);
-    yyjson_mut_doc_free(pending.doc);
+    close_updates(&pending);
     return rc;
 }

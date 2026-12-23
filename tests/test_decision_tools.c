@@ -245,8 +245,8 @@ static void check_excerpt(const char *task, size_t offset, int more, const char 
     }
 }
 
-static void check_report(const char *out, const char *err, int truncated, mu_action_status_t status,
-                         int code, const char *error, const char *expected)
+static void check_encoded_report(const char *out, const char *err, int truncated, mu_action_status_t status,
+                                 int code, const char *error, const char *encoding, const char *expected)
 {
     char output[1024];
     mu_local_decision_t local;
@@ -256,8 +256,8 @@ static void check_report(const char *out, const char *err, int truncated, mu_act
     int n = snprintf(output, sizeof(output),
         "{\"started\":true,\"exit_code\":%d,\"signal\":0,\"launch_errno\":0,\"timed_out\":false,"
         "\"cancelled\":false,\"output_incomplete\":false,\"stdout_truncated\":%s,\"stderr_truncated\":false,"
-        "\"encoding\":\"escaped-bytes\",\"stdout\":%s,\"stderr\":%s,\"error\":\"%s\"}",
-        code, truncated ? "true" : "false", out, err, error);
+        "\"encoding\":\"%s\",\"stdout\":%s,\"stderr\":%s,\"error\":\"%s\"}",
+        code, truncated ? "true" : "false", encoding, out, err, error);
     CHECK(n > 0 && (size_t)n < sizeof(output));
     record.data.observation.status = status;
     record.data.observation.output = bytes(output);
@@ -290,6 +290,19 @@ static void check_report(const char *out, const char *err, int truncated, mu_act
             *key = fields[i][0];
         }
     }
+}
+
+static void check_report(const char *out, const char *err, int truncated, mu_action_status_t status,
+                         int code, const char *error, const char *expected)
+{
+    char direct[1024], *label;
+    check_encoded_report(out, err, truncated, status, code, error, "escaped-bytes", expected);
+    CHECK(strlen(expected) < sizeof(direct));
+    strcpy(direct, expected);
+    label = strstr(direct, "stdout_text=");
+    if (!label) label = strstr(direct, "stderr_text=");
+    if (label) memcpy(label + 7, "utf8", 4);
+    check_encoded_report(out, err, truncated, status, code, error, "utf-8", direct);
 }
 
 static void check_process(const char *out, const char *err, int truncated, mu_action_status_t status,
@@ -407,8 +420,57 @@ static void check_log_pages(void)
         NULL, NULL);
 }
 
+static void rule_refusals(void)
+{
+    static const char *const tools[] = {"bash", "start_process", "write_file", "apply_edits"};
+    static const char *const invalid[] = {
+        "{\"error\":\"directory_rules_changed\",\"executed\":true,\"directory_rules\":[{\"source\":\"a/AGENTS.md\",\"content\":\"text\"}]}",
+        "{\"error\":\"directory_rules_changed\",\"directory_rules\":[{\"source\":\"a/AGENTS.md\",\"content\":\"text\"}]}",
+        "{\"error\":\"directory_rules_changed\",\"executed\":false}",
+        "{\"error\":\"directory_rules_changed\",\"executed\":false,\"directory_rules\":[]}",
+        "{\"error\":\"directory_rules_changed\",\"executed\":false,\"directory_rules\":[{\"source\":\"\",\"content\":\"text\"}]}"
+    };
+    const char *report = "{\"error\":\"directory_rules_changed\",\"executed\":false,\"directory_rules\":["
+        "{\"source\":\"a/AGENTS.md\",\"content\":\"text\"},{\"source\":\"b/AGENTS.md\",\"content\":null}]}";
+    mu_local_decision_t local;
+    mu_action_t action = {1, bytes("bash"), bytes("{}")};
+    mu_record_t record = {.kind=MU_RECORD_OBSERVATION};
+    mu_fact_t fact;
+    size_t i;
+    CHECK(mu_local_decision_init(&local, NULL) == MU_OK);
+    record.data.observation.status = MU_ACTION_DENIED;
+    record.data.observation.output = bytes(report);
+    for (i = 0; i < sizeof(tools)/sizeof(*tools); ++i) {
+        action.name = bytes(tools[i]); fact = (mu_fact_t){0};
+        CHECK(local.memory.describe(&local, &action, &record, &fact) == MU_OK);
+        CHECK(fact.kind == MU_FACT_EVENT && !fact.key.size && !fact.version.size && !fact.full_value.size);
+        CHECK(fact.source_count == 2 && same(fact.sources[0].name, "a/AGENTS.md") &&
+              same(fact.sources[0].content, "text") && same(fact.sources[1].name, "b/AGENTS.md") &&
+              !fact.sources[1].content.data && !fact.sources[1].content.size);
+        CHECK(same(fact.value, "{\"error\":\"directory_rules_changed\",\"executed\":false}"));
+    }
+    action.name = bytes("read_job"); fact = (mu_fact_t){0};
+    CHECK(local.memory.describe(&local, &action, &record, &fact) == MU_OK && !fact.source_count);
+    action.name = bytes("bash");
+    for (i = 0; i < sizeof(invalid)/sizeof(*invalid); ++i) {
+        record.data.observation.output = bytes(invalid[i]); fact = (mu_fact_t){0};
+        CHECK(local.memory.describe(&local, &action, &record, &fact) == MU_INVALID_ARGUMENT);
+    }
+    record.data.observation.output = bytes("{\"error\":\"another_refusal\",\"directory_rules\":[{\"source\":\"a\",\"content\":\"ignored\"}]}");
+    fact = (mu_fact_t){0};
+    CHECK(local.memory.describe(&local, &action, &record, &fact) == MU_OK && !fact.source_count);
+    record.data.observation.output = bytes("{unfinished refusal"); fact = (mu_fact_t){0};
+    CHECK(local.memory.describe(&local, &action, &record, &fact) == MU_OK && !fact.source_count);
+    record.data.observation.output = bytes("permission denied"); fact = (mu_fact_t){0};
+    CHECK(local.memory.describe(&local, &action, &record, &fact) == MU_OK && !fact.source_count);
+    record.data.observation.status = MU_ACTION_ERROR;
+    record.data.observation.output = bytes(report); fact = (mu_fact_t){0};
+    CHECK(local.memory.describe(&local, &action, &record, &fact) == MU_OK && !fact.source_count);
+}
+
 int main(void)
 {
+    rule_refusals();
     const char *empty = "\"\"";
     const char *query = "{\"directory\":\".\",\"file_pattern\":\"*\",\"query\":\"key\"}";
     const char *complete = "child_exit=0 error=none timed_out=no output_incomplete=no stdout_truncated=no stderr_truncated=no";
@@ -488,6 +550,11 @@ int main(void)
     check_scan("search_text", query,
         "{\"complete\":true,\"matches\":[],\"node_modules_pruned\":\"2\",\"first_gap\":null}", NULL);
     check_process(empty, empty, 0, MU_ACTION_OK, "child_exit=0 streams_complete=yes stdout=empty stderr=empty");
+    check_encoded_report("\"中\\\\x41\\n\"", empty, 0, MU_ACTION_OK, 0, "none", "utf-8",
+        "child_exit=0 streams_complete=yes stderr=empty stdout_utf8=中\\x41\n");
+    check_encoded_report(empty, "\"失败\\n\"", 0, MU_ACTION_ERROR, 7, "process_exit", "utf-8",
+        "child_exit=7 error=process_exit streams_complete=yes stdout=empty stderr_utf8=失败\n");
+    check_encoded_report("\"PASS\"", empty, 0, MU_ACTION_OK, 0, "none", "unknown", complete);
     /* The absence of text is a fact only when both fields are empty strings. */
     check_process("null", empty, 0, MU_ACTION_OK, complete);
     check_process(empty, "null", 0, MU_ACTION_OK, complete);

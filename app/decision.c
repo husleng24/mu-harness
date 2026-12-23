@@ -42,7 +42,7 @@ static int valid(const mu_fact_t *f, mu_action_status_t status)
 {
     size_t i;
     if (f->source_count && (!f->sources || f->source_count > (size_t)-1 / sizeof(*f->sources) ||
-        status == MU_ACTION_DENIED || (f->kind != MU_FACT_EVENT && f->kind != MU_FACT_RESULT))) return 0;
+        (f->kind != MU_FACT_EVENT && f->kind != MU_FACT_RESULT))) return 0;
     for (i = 0; i < f->source_count; ++i) {
         const mu_fact_source_t *source = &f->sources[i];
         if (!source->name.size || !text(source->name) || !text(source->content)) return 0;

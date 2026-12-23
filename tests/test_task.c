@@ -29,9 +29,10 @@ static const mu_record_t *from_end(const mu_context_t *context, size_t n, mu_act
     CHECK(r->kind == MU_RECORD_OBSERVATION && r->data.observation.status == expected);
     return r;
 }
-static void expect_rules(const mu_context_t *context, size_t offset, size_t count, const char *last)
+static void expect_rules(const mu_context_t *context, size_t offset, mu_action_status_t status,
+                         size_t count, const char *last)
 {
-    mu_bytes_t raw = from_end(context, offset, MU_ACTION_ERROR)->data.observation.output;
+    mu_bytes_t raw = from_end(context, offset, status)->data.observation.output;
     mu_json_t json = {0};
     yyjson_val *rules, *entry;
     CHECK(mu_json_read(&json, raw.data, raw.size, MU_LOCAL_OUTPUT_CAP));
@@ -56,32 +57,23 @@ static int plan_actions(void *state, const mu_model_input_t *input, const mu_too
     *out = (mu_model_output_t){.request_id=r->id,.decision={MU_DECISION_ACTIONS, p->actions, 1}};
     switch (p->round++) {
     case 0:
-        p->actions[0] = write;
+        p->actions[0] = read; p->actions[1] = write;
+        out->decision.count = 2;
         break;
     case 1:
         CHECK(!p->approvals);
-        (void)from_end(ctx, 1, MU_ACTION_DENIED);
-        p->actions[0] = read; p->actions[1] = write;
-        out->decision.count = 2;
-        break;
-    case 2:
-        CHECK(!p->approvals);
-        expect_rules(ctx, 2, 2, "nearest");
+        expect_rules(ctx, 2, MU_ACTION_ERROR, 2, "nearest");
         (void)from_end(ctx, 1, MU_ACTION_DENIED);
         p->actions[0] = write;
         break;
-    case 3:
+    case 2:
         CHECK(p->approvals == 1 && access("a/b/new", F_OK));
-        (void)from_end(ctx, 1, MU_ACTION_DENIED);
-        p->actions[0] = read;
-        break;
-    case 4:
-        expect_rules(ctx, 1, 1, "changed during approval");
+        expect_rules(ctx, 1, MU_ACTION_DENIED, 1, "changed during approval");
         p->actions[0] = read; p->actions[1] = write;
         out->decision.count = 2;
         break;
-    case 5:
-        expect_rules(ctx, 2, 0, NULL);
+    case 3:
+        expect_rules(ctx, 2, MU_ACTION_ERROR, 0, NULL);
         (void)from_end(ctx, 1, MU_ACTION_OK);
         CHECK(p->approvals == 2);
         out->decision = (mu_decision_t){.kind = MU_DECISION_COMPLETE};
@@ -440,11 +432,15 @@ static void boundaries(const char *root)
     r.data.action.action = (mu_action_t){1,bytes("bash"),bytes("{\"command\":\"true\",\"cwd\":\"a/b\"}")};
     CHECK(t.guard(owner, &r, &cancel).size);
     CHECK(!unlink("a/b/AGENTS.md") && !unlink("a/AGENTS.md"));
+    CHECK(t.guard(owner, &r, &cancel).size);
+    ++r.data.action.model_request_id;
     CHECK(!t.guard(owner, &r, &cancel).size);
     CHECK(!unlink("AGENTS.md") && t.guard(owner, &r, &cancel).size);
     put("AGENTS.md", "root");
     CHECK(!symlink("../AGENTS.md", "a/AGENTS.md") && t.guard(owner, &r, &cancel).size);
-    CHECK(!unlink("a/AGENTS.md"));
+    CHECK(!unlink("a/AGENTS.md") && t.guard(owner, &r, &cancel).size);
+    ++r.data.action.model_request_id;
+    CHECK(!t.guard(owner, &r, &cancel).size);
     large = malloc(16385);
     CHECK(large);
     memset(large, 'x', 16384); large[16384] = 0;

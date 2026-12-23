@@ -292,7 +292,10 @@ typedef struct {
      * @param[in] cancel Borrowed cancellation query, possibly without callback.
      * @return Empty span to proceed. Otherwise a public denial reason
      * borrowed until the next callback, within max_output_bytes. Host
-     * records DENIED without dispatch. Invalid spans fail the adapter.
+     * records DENIED without dispatch. A reason may include already authorized
+     * reads, never evidence of execution. Host reserves it before this call;
+     * if publication fails, the run ends without further execution. Invalid
+     * spans fail the adapter.
      */
     mu_bytes_t (*guard)(void *state, const mu_request_t *request, const mu_cancel_t *cancel);
 } mu_tool_adapter_t;

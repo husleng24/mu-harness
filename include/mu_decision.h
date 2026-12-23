@@ -50,8 +50,10 @@ typedef struct {
  * All excerpts for that view must fit together after encoding. They are
  * partial, historical display data only, never a proof of applicability.
  * Neither rendering changes version matching or mu_decision_query.
- * A RESULT or EVENT may also carry sources actually observed by this action,
- * even when the primary operation failed. Denied actions cannot supply them.
+ * A RESULT or EVENT may also carry sources actually observed while handling
+ * this request, even when the primary operation failed. A denied EVENT may
+ * carry data read by an authorized guard, never inferred from the proposal.
+ * This does not establish execution, file state or permission for the action.
  * A later update, including one in the raw suffix, replaces that name only.
  * A summary may omit document bodies as a group to fit its display budget.
  * The observation index is provenance, never an extra lookup reference.

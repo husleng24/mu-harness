@@ -30,7 +30,7 @@ static const mu_tool_spec_t specifications[MU_LOCAL_COUNT] = {
       TEXT("Replace unique, disjoint old_text matches in the SAME original. A conflict blocks all edits. Same limits and receipts as write_file."),
       TEXT("{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"edits\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":8,\"items\":{\"type\":\"object\",\"properties\":{\"old_text\":{\"type\":\"string\",\"minLength\":1},\"new_text\":{\"type\":\"string\"}},\"required\":[\"old_text\",\"new_text\"],\"additionalProperties\":false}}},\"required\":[\"path\",\"edits\"],\"additionalProperties\":false}") },
     [MU_LOCAL_PROCESS] = { TEXT("bash"),
-      TEXT("Bash with pipefail in . or a relative cwd. Approval per script. No sandbox, stdin or services. PATH=/usr/bin:/bin, locale C. Check exit. First 2048 bytes per stream, possible failure tail. Escaped bytes use \\\\ and \\xHH. If truncated, use read_job before the next bash."),
+      TEXT("Bash with pipefail in . or a relative cwd. Approval per script. No sandbox, stdin or services. PATH=/usr/bin:/bin, locale C. Use installed programs to search, read and edit; filter and compute locally. Check applicable nested AGENTS.md, target context and old values before edits; preserve unrelated changes and verify afterward. Do not assume optional programs or GNU-only flags. Check exit. First 2048 bytes per stream, possible failure tail. Complete text uses encoding=utf-8; otherwise escaped-bytes uses \\\\ and \\xHH. Never unescape utf-8 text. If truncated, use read_job before the next bash."),
       TEXT("{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\",\"minLength\":1,\"description\":\"For checks, test the requested result directly. Report mismatches briefly and exit nonzero.\"},\"cwd\":{\"type\":\"string\"}},\"required\":[\"command\",\"cwd\"],\"additionalProperties\":false}") },
     [MU_LOCAL_START] = { TEXT("start_process"),
       TEXT("Start an approved argv in a task process group with a deadline. cwd is . or a relative directory. Set pty only for real terminal use. PTY merges output and can echo. Startup is not readiness or test success. Never pass secrets."),
@@ -214,7 +214,7 @@ static mu_bytes_t guard(void *state, const mu_request_t *request, const mu_cance
     mu_delegation_t *queue = local->scope.delegate;
     const char *reason = op == MU_LOCAL_DELEGATE ? queue->check(queue->owner) :
         op == MU_LOCAL_MCP ? mu_mcp_guard(local->scope.mcp) :
-        mu_rules_check(local->rules, op, request, cancel);
+        mu_rules_check(local->rules, op, request, cancel, local->process.output);
     if (!reason && op == MU_LOCAL_WRITE) reason = mu_files_review(local->files, request, cancel);
     return reason ? (mu_bytes_t){(const unsigned char *)reason, strlen(reason)} : (mu_bytes_t){0};
 }

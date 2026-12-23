@@ -246,6 +246,7 @@ static int process_summary(display_t *d, yyjson_val *root)
     yyjson_val *short_out = yyjson_obj_get(root, "stdout_truncated"), *short_err = yyjson_obj_get(root, "stderr_truncated");
     yyjson_val *out_tail = yyjson_obj_get(root, "stdout_tail"), *err_tail = yyjson_obj_get(root, "stderr_tail");
     yyjson_val *job = yyjson_obj_get(root, "log_job");
+    int utf8 = yyjson_equals_str(yyjson_obj_get(root, "encoding"), "utf-8");
     if ((job && !mu_json_string(job)) ||
         yyjson_obj_size(root) != 13u + (out_tail ? 1u : 0u) + (err_tail ? 1u : 0u) + (job ? 1u : 0u))
         return object(d, root, NULL);
@@ -254,7 +255,11 @@ static int process_summary(display_t *d, yyjson_val *root)
         !yyjson_is_bool(timeout) || !yyjson_is_bool(cancelled) || !yyjson_is_bool(incomplete) ||
         !yyjson_is_bool(short_out) || !yyjson_is_bool(short_err) ||
         !known_stream(out, short_out, out_tail) || !known_stream(err, short_err, err_tail) ||
-        !yyjson_equals_str(yyjson_obj_get(root, "encoding"), "escaped-bytes")) return object(d, root, NULL);
+        (!utf8 && !yyjson_equals_str(yyjson_obj_get(root, "encoding"), "escaped-bytes"))) return object(d, root, NULL);
+    /* UTF-8 is only a complete-stream representation. Unknown combinations
+     * retain their full JSON instead of entering the byte-oriented tail view. */
+    if (utf8 && (!yyjson_is_str(out) || !yyjson_is_str(err) || out_tail || err_tail ||
+        yyjson_is_true(short_out) || yyjson_is_true(short_err) || yyjson_is_true(incomplete))) return object(d, root, NULL);
     if (!literal(d, "exit ") || !json_value(d, code) || !literal(d, "   signal ") || !json_value(d, signal)) return 0;
     if (yyjson_is_true(timeout) && !literal(d, "   timed out")) return 0;
     if (yyjson_is_true(cancelled) && !literal(d, "   cancelled")) return 0;
@@ -264,7 +269,7 @@ static int process_summary(display_t *d, yyjson_val *root)
     if (yyjson_is_true(short_out) && !literal(d, "   stdout truncated")) return 0;
     if (yyjson_is_true(short_err) && !literal(d, "   stderr truncated")) return 0;
     if (job && (!literal(d, "   log ") || !json_value(d, job))) return 0;
-    return literal(d, " (escaped-bytes)\n") && preview_stream(d, out, out_tail) &&
+    return literal(d, utf8 ? " (utf-8)\n" : " (escaped-bytes)\n") && preview_stream(d, out, out_tail) &&
         ((!err_tail && yyjson_equals_str(err, "")) || (literal(d, "  stderr\n") && preview_stream(d, err, err_tail)));
 }
 static int known_matches(yyjson_val *rows)

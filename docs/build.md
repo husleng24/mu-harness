@@ -124,6 +124,20 @@ ctest --test-dir build-full --output-on-failure \
 python3 -B benchmarks/task.py build-full/mu
 ```
 
+命令文本表示与历史回查可在完整构建后单独复测。`process_text` 使用真实 `cat` 检查双流、UTF-8／字节表示和原始容量边界；观察测试通过真实 CLI、审批和本地传输检查 `awk` 汇总及内存／SQLite 回查，不请求在线模型。
+
+```sh
+ctest --test-dir build-full --output-on-failure \
+  -R '^(process_text|process|decision_tools|run|tui_interaction|decision_observations|decision_observations_sqlite)$'
+```
+
+目录规则独立送达可复测 `rules`、`task`、`session`、`decision_tools` 与两种 `decision_observations`。覆盖没有 `read_file` 调用的命令闭环、同批拒绝、审批期间变化、规则删除与空文件、容量失败不发布版本，以及拒绝历史的来源更新与回查。
+
+```sh
+ctest --test-dir build-full --output-on-failure \
+  -R '^(rules|task|session|decision_tools|decision_observations|decision_observations_sqlite)$'
+```
+
 ASan／UBSan（需要工具链支持）：
 
 ```sh

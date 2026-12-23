@@ -12,10 +12,15 @@ mu_rules_t *mu_rules_open(const char *workspace, const mu_workspace_id_t *identi
 /** Release all rule versions. NULL accepted. */
 void mu_rules_close(mu_rules_t *rules);
 /** Read authorized rule paths from root to the proposal's parent or cwd.
- * Returns NULL if no unseen change blocks this operation, a public static
- * denial otherwise. No tool execution, approval or version advancement. */
+ * Return NULL to proceed, otherwise a NUL-terminated public refusal (static
+ * or in buffer). Newly observed versions are published together in the
+ * refusal only after its complete JSON fits. They block the originating
+ * model batch, not later decisions. Errors publish no partial updates.
+ * No tool execution or approval. buffer holds MU_LOCAL_OUTPUT_CAP bytes,
+ * borrowed until the next callback. The host must reserve observation space
+ * before calling; a publication failure must end this instance's run. */
 const char *mu_rules_check(mu_rules_t *rules, mu_local_operation_t op, const mu_request_t *request,
-                           const mu_cancel_t *cancel);
+                           const mu_cancel_t *cancel, char *buffer);
 /** Read once with space reserved for the complete set of new rules.
  * A missing target can still return guidance. A guidance error replaces
  * the result without publishing rule changes. buffer holds MU_LOCAL_OUTPUT_CAP

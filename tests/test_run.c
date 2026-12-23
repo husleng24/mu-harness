@@ -56,8 +56,14 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
     if (f->actions & 4) { expected[count++] = "find_paths"; expected[count++] = "search_text"; }
     if (!f->keep && input->summary.size) expected[count++] = "read_evidence";
     CHECK(tool_count == count);
-    for (i = 0; i < count; ++i)
+    for (i = 0; i < count; ++i) {
+        const char *description = (const char *)tools[i].description.data;
         CHECK(tools[i].name.size == strlen(expected[i]) && !memcmp(tools[i].name.data, expected[i], tools[i].name.size));
+        if (!strcmp(expected[i], "bash")) {
+            CHECK(strstr(description, "installed programs") && strstr(description, "filter and compute locally"));
+            CHECK(strstr(description, "Approval per script") && strstr(description, "GNU-only"));
+        } else CHECK(!strstr(description, "filter and compute locally"));
+    }
     CHECK(context->count > 0 && context->records[0].kind == MU_RECORD_USER);
     {
         mu_json_t json = {0}; yyjson_val *root, *project;
@@ -112,6 +118,7 @@ mu_provider_t *mu_provider_open(const mu_provider_options_t *options, mu_model_a
     CHECK(strcmp(options->model, "fixture-model") == 0 && options->requests == 2);
     CHECK((strstr(options->instructions, "mu_decision") != NULL) == !fixture.keep);
     CHECK(strstr(options->instructions, "RULE_MARKER") == NULL && strstr(options->instructions, "user-level project guidance") != NULL);
+    CHECK(!strstr(options->instructions, "filter and compute locally"));
     *adapter = (mu_model_adapter_t){&fixture, ACTIONS, 4096, model_open, prepare, commit, discard, model_close};
     *error = NULL; return &fixture;
 }

@@ -360,6 +360,20 @@ static size_t escaped(const unsigned char *bytes, size_t size, char *text)
     text[n] = 0;
     return n;
 }
+/* Text is an alternative representation, not a larger capture allowance.
+ * Both streams must qualify; partial or binary output keeps byte coordinates
+ * and the existing reversible escapes. JSON quoting alone handles text. */
+static int complete_text(const capture_t *capture)
+{
+    size_t i;
+    if (capture->omitted || capture->size > MU_PROCESS_CAPTURE_CAP ||
+        !mu_local_text(capture->bytes, capture->size)) return 0;
+    for (i = 0; i < capture->size; ++i) {
+        unsigned char ch = capture->bytes[i];
+        if (ch == 127 || (ch < 32 && ch != '\n' && ch != '\r' && ch != '\t')) return 0;
+    }
+    return 1;
+}
 static int reserve_stream(yyjson_mut_doc *doc, yyjson_mut_val *root, const char *key, const char *suffix, char *text)
 {
     size_t i;
@@ -590,8 +604,11 @@ done:
     /* The last reserved field proves both streams and all diagnostics exist.
      * A shell transcript or an internal capture keeps its original byte scope. */
     if (root != NULL && yyjson_mut_obj_get(root, "error")) {
-        int failure = foreground_tool && started && !timed_out && !cancelled && !incomplete && !launch_errno &&
-            status >= 0 && WIFEXITED(status) && WEXITSTATUS(status) && error && !strcmp(error, "process_exit");
+        int normal = started && !timed_out && !cancelled && !incomplete && !launch_errno &&
+            status >= 0 && WIFEXITED(status) && (!error || !strcmp(error, "process_exit"));
+        int failure = foreground_tool && normal && WEXITSTATUS(status) && error;
+        int text = foreground_tool && !SEGMENTED && normal &&
+            complete_text(&stdout_capture) && complete_text(&stderr_capture);
         (void)yyjson_mut_set_bool(yyjson_mut_obj_get(root, "started"), started != 0);
         if (status >= 0 && WIFEXITED(status)) (void)yyjson_mut_set_int(yyjson_mut_obj_get(root, "exit_code"), WEXITSTATUS(status));
         else (void)yyjson_mut_set_null(yyjson_mut_obj_get(root, "exit_code"));
@@ -604,8 +621,20 @@ done:
                                   stdout_capture.omitted || stdout_capture.size > MU_PROCESS_CAPTURE_CAP);
         (void)yyjson_mut_set_bool(yyjson_mut_obj_get(root, "stderr_truncated"),
                                   stderr_capture.omitted || stderr_capture.size > MU_PROCESS_CAPTURE_CAP);
-        publish_stream(root, "stdout", "stdout_tail", &stdout_capture, stdout_text, failure);
-        publish_stream(root, "stderr", "stderr_tail", &stderr_capture, stderr_text, failure);
+        if (text) {
+            /* The escaped-byte preflight bounds this smaller encoding too.
+             * Capture arrays remain live through the final JSON write. */
+            (void)yyjson_mut_set_str(yyjson_mut_obj_get(root, "encoding"), "utf-8");
+            (void)yyjson_mut_set_strn(yyjson_mut_obj_get(root, "stdout"),
+                                    (const char *)stdout_capture.bytes, stdout_capture.size);
+            (void)yyjson_mut_set_strn(yyjson_mut_obj_get(root, "stderr"),
+                                    (const char *)stderr_capture.bytes, stderr_capture.size);
+            (void)yyjson_mut_obj_remove_key(root, "stdout_tail");
+            (void)yyjson_mut_obj_remove_key(root, "stderr_tail");
+        } else {
+            publish_stream(root, "stdout", "stdout_tail", &stdout_capture, stdout_text, failure);
+            publish_stream(root, "stderr", "stderr_tail", &stderr_capture, stderr_text, failure);
+        }
         /* Short commands already returned every captured byte. A random
          * handle would change the next model request without adding evidence. */
         if (foreground_tool && process->job && !mu_job_exceeds_prefix(process->job))

@@ -98,7 +98,7 @@ typedef struct {
     uint64_t process_timeout_ms; /**< With exec, 1..3600000 ms per command, excluding bounded cleanup. */
     const mu_workspace_id_t *expected; /**< Optional identity to require at open, borrowed through close. */
     mu_skills_t *catalog; /**< Required for enabled skill tools. Borrow through successful close. */
-    int directory_rules; /**< With read consent, attach new AGENTS.md versions and guard writes and process cwd. */
+    int directory_rules; /**< With read consent, publish new AGENTS.md versions in reads or guard refusals; block the discovering batch. */
     const char *root_rules; /**< If enabled, root text already sent or NULL for absent. Borrow through close. */
     mu_local_scope_t private_registered; /**< Selected grants and syntax. Written by mu_local_select only. */
     mu_tool_spec_t private_specs[MU_LOCAL_COUNT + MU_MCP_TOOLS]; /**< Written by mu_local_select only. */
@@ -272,12 +272,19 @@ typedef struct {
  * Process JSON reports started (a child was created, NOT proof of exec), launch_errno
  * when reported by the launcher, exit_code (direct child, null if unavailable), signal, timed_out,
  * cancelled, output_incomplete, stdout_truncated, stderr_truncated, stdout, stderr,
- * error and encoding="escaped-bytes". Before launch, cwd_unavailable reports a
+ * error and encoding. A normal foreground Bash exit (including nonzero)
+ * with complete, untruncated UTF-8 streams uses encoding="utf-8" when neither
+ * stream contains DEL or ASCII controls other than LF/CR/TAB. After JSON
+ * decoding, stdout/stderr are the exact original text; never interpret their
+ * literal backslashes as byte escapes. All other reports use "escaped-bytes".
+ * Capture limits and observation status do not depend on encoding. User shell,
+ * background collection and log pages retain their byte representation.
+ * Before launch, cwd_unavailable reports a
  * missing, invalid or inaccessible directory during lookup. Setup failures
  * such as pipe exhaustion remain process_setup. No other directory is tried.
  * An error ending in "_close" records a
  * descriptor cleanup failure even alongside a launch_errno or a full stream
- * read. Printable ASCII and LF/CR/TAB are preserved,
+ * read. In escaped-bytes, printable ASCII and LF/CR/TAB are preserved,
  * backslashes doubled, other bytes rendered as \\xHH. Both streams are drained
  * concurrently after their capture limits. stdout and stderr retain the first
  * MU_PROCESS_CAPTURE_CAP bytes each. On a normal nonzero exit after complete
