@@ -1,14 +1,12 @@
 """One serialized hosted batch; credentials never enter the agent container."""
 import argparse
 import hashlib
-import io
 import json
 import os
 from pathlib import Path
 import select
 import subprocess
 import sys
-import tarfile
 import tempfile
 import time
 
@@ -49,8 +47,13 @@ class Lines:
 
 
 def snapshot(name, env):
-    # Never extract an agent-controlled tar into the runner filesystem.
-    process = subprocess.Popen(["docker", "cp", name+":/work/.", "-"], env=env,
+    # Docker archive APIs do not expose this tmpfs. After the CLI exits, only
+    # the bridge may remain; a detached model process makes grading invalid.
+    top = subprocess.check_output(["docker", "top", name, "-eo", "pid"], env=env, timeout=15)
+    if len(top.decode().splitlines()) != 2:
+        raise ValueError("Uncollected processes remain")
+    code = Path(__file__).with_name("snapshot.py").read_text()
+    process = subprocess.Popen(["docker", "exec", name, "/usr/bin/python3", "-I", "-c", code, "/work"], env=env,
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     try:
         raw = process.stdout.read(2*CAP+1)
@@ -62,18 +65,9 @@ def snapshot(name, env):
         process.stdout.close()
         if process.poll() is None:
             process.kill(); process.wait()
-    files = {}
-    with tarfile.open(fileobj=io.BytesIO(raw)) as archive:
-        for member in archive:
-            path = member.name
-            while path.startswith("./"):
-                path = path[2:]
-            if member.isdir():
-                continue
-            if (not member.isfile() or not path or path.startswith("/") or ".." in path.split("/")
-                    or path in files or member.size > 262144 or len(files) >= 64):
-                raise ValueError("Non-regular or excessive workspace")
-            files[path] = archive.extractfile(member).read().decode("utf-8")
+    files = json.loads(raw, object_pairs_hook=unique)
+    if not isinstance(files, dict) or any(not isinstance(k, str) or not isinstance(v, str) for k, v in files.items()):
+        raise ValueError("Invalid workspace collection")
     return files
 
 
@@ -87,6 +81,7 @@ def trial(case, arm, meter, record, image=IMAGE):
             return subprocess.check_output(["docker", *args], env=env, timeout=30).decode().strip()
 
         child = None
+        phase = "create"
         try:
             docker("create", "--name", name, "--pull", "never", "-i", "--network", "none", "--read-only",
                    "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "64",
@@ -94,6 +89,7 @@ def trial(case, arm, meter, record, image=IMAGE):
                    "--tmpfs", "/work:rw,exec,uid=65534,gid=65534,size=8m",
                    "--tmpfs", "/tmp:rw,exec,uid=65534,gid=65534,size=16m",
                    "--env", "HOME=/tmp", "--env", "PATH=/usr/bin:/bin", image)
+            phase = "inspect"
             config = json.loads(docker("inspect", name))[0]
             host = config["HostConfig"]
             if (host["NetworkMode"] != "none" or not host["ReadonlyRootfs"] or host["Privileged"]
@@ -103,6 +99,7 @@ def trial(case, arm, meter, record, image=IMAGE):
                 raise ValueError("Container contract mismatch")
             record(dict(kind="trial_start", case=case, arm=arm, image=config["Image"],
                         fixture_sha256=hashlib.sha256(compact(data["files"]).encode()).hexdigest()))
+            phase = "transport"
             child = subprocess.Popen(["docker", "start", "-ai", name], env=env, stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
@@ -117,7 +114,7 @@ def trial(case, arm, meter, record, image=IMAGE):
                     response = meter.request(event["body"], case, arm)
                     send(dict(response=response) if response is not None else dict(stop=True))
                 elif event["kind"] == "result":
-                    docker("pause", name)
+                    phase = "snapshot"
                     files = snapshot(name, env)
                     result = event["result"]
                     complete = completed(result)
@@ -125,12 +122,15 @@ def trial(case, arm, meter, record, image=IMAGE):
                     record(dict(kind="trial_result", case=case, arm=arm, **verdict, complete=complete,
                                 concurrent_edit=event["changed"], result=result, files=files,
                                 file_sha256={p: hashlib.sha256(v.encode()).hexdigest() for p, v in files.items()}))
-                    docker("unpause", name); send(dict(finish=True))
+                    send(dict(finish=True))
                     if child.wait(timeout=10):
                         raise ValueError("Worker cleanup failed")
                     return verdict
                 else:
                     raise ValueError("Worker bridge failed")
+        except Exception as exc:
+            record(dict(kind="trial_error", case=case, arm=arm, phase=phase, error=type(exc).__name__))
+            raise
         finally:
             subprocess.run(["docker", "rm", "-f", name], env=env, stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL, timeout=30, check=False)
@@ -226,7 +226,7 @@ def main():
             delivered += int(verdict["delivered"])
             if args.mode == "preflight" and not verdict["delivered"]:
                 raise ValueError("Positive control failed")
-        record(dict(kind="study_end", attempts=meter.attempts, units=meter.units, stop=meter.stop,
+        record(dict(kind="study_end", attempts=meter.attempts, known_units=meter.units, stop=meter.stop,
                     delivered=delivered))
         if meter.stop:
             raise SystemExit(1)

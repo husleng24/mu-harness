@@ -54,6 +54,9 @@ def summarize(rows, mode="paid"):
     for key, result in results.items():
         if result["complete"] != completed(result["result"]):
             raise ValueError("Changed completion status")
+        linked = [a for a in attempts.values() if (a["case"], a["arm"]) == key]
+        if result["complete"] and (not linked or any("units" not in usage.get(a["attempt"], {}) for a in linked)):
+            raise ValueError("Completion has unmetered requests")
         for field, value in grade(key[0], result["files"], result["concurrent_edit"], result["complete"]).items():
             if result[field] != value:
                 raise ValueError("Changed delivery grade")
@@ -67,11 +70,15 @@ def summarize(rows, mode="paid"):
                 raise ValueError("Per-trial request overrun")
         undeclared_cases = {u["case"] for u in measured if u.get("undeclared")}
         reviews = [v for r in finished for v in r["result"]["reviews"]]
+        unknown = sum("units" not in usage.get(a["attempt"], {}) for a in requests)
+        known_cost = sum(u.get("units", 0) for u in measured)/UNITS_PER_CNY
         summary.append(dict(arm=arm, started=sum(a == arm for case, a in starts), finished=len(finished),
+            ungraded=sum(a == arm for case, a in starts)-len(finished),
+            not_started=[case for case, a in schedule() if a == arm and (case, a) not in starts],
             delivered=sum(r["delivered"] for r in finished),
             delivered_without_undeclared=sum(r["delivered"] and r["case"] not in undeclared_cases for r in finished),
-            requests=len(requests), unknown_usage=sum("units" not in usage.get(a["attempt"], {}) for a in requests),
-            peak_estimate_cny=sum(u.get("units", 0) for u in measured)/UNITS_PER_CNY,
+            requests=len(requests), unknown_usage=unknown,
+            peak_estimate_cny=None if unknown else known_cost, known_peak_estimate_cny=known_cost,
             request_bytes=sum(a["request_bytes"] for a in requests),
             undeclared_calls=sum(len(u.get("undeclared", [])) for u in measured),
             approvals=sum(v["allowed"] for v in reviews), review_bytes=sum(len(compact(v["args"]).encode()) for v in reviews),

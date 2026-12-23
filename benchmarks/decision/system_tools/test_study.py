@@ -9,6 +9,7 @@ from fixtures import fixture, grade, schedule
 from meter import COST_LIMIT, MODEL, Meter
 from run import Journal
 from report import summarize
+from snapshot import collect
 
 
 def body(arm="base"):
@@ -140,6 +141,27 @@ class Study(unittest.TestCase):
         with self.assertRaises(ValueError): summarize(bad)
         bad = copy.deepcopy(rows); bad[0]["mode"] = "preflight"
         with self.assertRaises(ValueError): summarize(bad)
+
+    def test_unknown_usage_is_not_zero_cost(self):
+        rows = [dict(mode="paid", kind="trial_start", case="cafe-east", arm="base"),
+                dict(mode="paid", kind="attempt", attempt=1, case="cafe-east", arm="base", turn=1,
+                     request_bytes=1, common_input_sha256="control")]
+        result = summarize(rows)[0]
+        self.assertEqual(result["unknown_usage"], 1)
+        self.assertIsNone(result["peak_estimate_cny"])
+        self.assertEqual(result["ungraded"], 1)
+
+    def test_workspace_collection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for path, text in fixture("cafe-east")["expected"].items():
+                dest = root/path; dest.parent.mkdir(parents=True, exist_ok=True); dest.write_text(text)
+            self.assertEqual(collect(root), fixture("cafe-east")["expected"])
+            (root/"extra").symlink_to("selection.txt")
+            with self.assertRaises(ValueError): collect(root)
+            (root/"extra").unlink()
+            (root/"extra").write_bytes(b"x"*262145)
+            with self.assertRaises(ValueError): collect(root)
 
     def test_journal_is_exclusive(self):
         with tempfile.TemporaryDirectory() as directory:
