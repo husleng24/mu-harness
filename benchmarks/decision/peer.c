@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 /* Local transport for the optional agent probe. Use the production run command,
  * protocol adapters and registered readers. No network or account lookup. */
 #include "check.h"
@@ -8,6 +9,8 @@
 #include "provider.h"
 #include "run.h"
 #include <limits.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <string.h>
 
 struct mu_provider {
@@ -17,6 +20,7 @@ struct mu_provider {
 #endif
     mu_provider_report_t report;
     size_t limit;
+    FILE *input;
 };
 
 /* Each request is a single JSON line. The peer sends one complete SSE event
@@ -32,7 +36,7 @@ static mu_http_result_t exchange(void *state, const char *body, const mu_cancel_
     p->report.status = 0;
     if (capacity < 3 || capacity > INT_MAX) return MU_HTTP_CAPACITY;
     if (printf("request %s\n", body) < 0 || fflush(stdout) ||
-        !fgets(response, (int)capacity - 1, stdin)) return MU_HTTP_ERROR;
+        !fgets(response, (int)capacity - 1, p->input)) return MU_HTTP_ERROR;
     n = strlen(response);
     if (!n || response[n-1] != '\n') return MU_HTTP_CAPACITY;
     if (p->config.model) response[n++] = '\n'; /* End the SSE event. */
@@ -46,6 +50,18 @@ mu_provider_t *mu_provider_open(const mu_provider_options_t *options, mu_model_a
 {
     mu_provider_t *p = calloc(1, sizeof(*p));
     CHECK(p && !strcmp(options->model, "local"));
+    p->input = stdin;
+    if (getenv("MU_PEER_RESPONSE_FD")) {
+        const char *value = getenv("MU_PEER_RESPONSE_FD");
+        char *end;
+        long fd;
+        errno = 0;
+        fd = strtol(value, &end, 10);
+        CHECK(!errno && end != value && !*end && fd >= 3 && fd <= INT_MAX);
+        CHECK(!fcntl((int)fd, F_SETFD, FD_CLOEXEC));
+        p->input = fdopen((int)fd, "r");
+        CHECK(p->input);
+    }
     p->limit = options->requests;
 #ifdef MU_WITH_CHAT
     if (!strcmp(options->name, "deepseek")) {
@@ -64,7 +80,11 @@ mu_provider_t *mu_provider_open(const mu_provider_options_t *options, mu_model_a
 }
 
 mu_provider_report_t mu_provider_report(const mu_provider_t *p) { return p->report; }
-void mu_provider_close(mu_provider_t *p) { free(p); }
+void mu_provider_close(mu_provider_t *p)
+{
+    if (p && p->input != stdin) CHECK(!fclose(p->input));
+    free(p);
+}
 
 int main(int argc, char **argv)
 {

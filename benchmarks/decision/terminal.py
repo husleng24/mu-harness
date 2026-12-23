@@ -47,21 +47,35 @@ def chat_packet(response):
     return json.dumps(dict(id=response["id"], choices=[choice]), ensure_ascii=False, separators=(",", ":"))
 
 
-def interact(command, respond, authorize, capture=False, commentary=False, chat=False):
-    """Share the terminal between local model input and real per-action approvals."""
+def interact(command, respond, authorize, capture=False, commentary=False, chat=False, raw_chat=False):
+    """Share the terminal between model transport and real per-action approvals.
+
+    raw_chat accepts complete Chat response bytes in step['wire']; it never
+    stores those bytes in trace. A separate response pipe avoids the terminal's
+    4096-byte line ceiling while preserving canonical per-action approval.
+    """
+    if raw_chat and (not chat or capture or commentary):
+        raise ValueError("Raw Chat requires uncaptured native transport")
     master, slave = pty.openpty()
     flags = termios.tcgetattr(slave)
     flags[3] &= ~termios.ECHO
     flags[1] &= ~termios.OPOST
     termios.tcsetattr(slave, termios.TCSANOW, flags)
+    response_read, response_write = os.pipe() if raw_chat else (None, None)
+    environment = dict(os.environ, MU_PEER_RESPONSE_FD=str(response_read)) if raw_chat else None
     try:
         child = subprocess.Popen(command, stdin=slave, stderr=slave, stdout=subprocess.PIPE,
-                                 preexec_fn=foreground)
+                                 preexec_fn=foreground, env=environment,
+                                 pass_fds=(response_read,) if raw_chat else ())
     except BaseException:
         os.close(master)
+        if response_write is not None:
+            os.close(response_write)
         raise
     finally:
         os.close(slave)
+        if response_read is not None:
+            os.close(response_read)
     trace, reviews, answer = [], [], []
     diagnostics, buffer = bytearray(), bytearray()
     start, error, final = 0, None, False
@@ -101,8 +115,15 @@ def interact(command, respond, authorize, capture=False, commentary=False, chat=
                     step, error = respond(body, len(trace))
                     if capture:
                         step["request"] = body
+                    wire = step.pop("wire", None) if raw_chat else None
                     trace.append(step)
-                    if not error:
+                    if raw_chat and not error:
+                        packet = json.loads(wire, object_pairs_hook=unique)
+                        final = packet["choices"][0]["finish_reason"] != "tool_calls"
+                        payload = json.dumps(packet, ensure_ascii=False, separators=(",", ":")).encode()+b"\n"
+                        if len(payload) >= 1048576:
+                            error = "response_capacity"
+                    elif not error:
                         try:
                             event = reply(step["text"], len(trace), commentary=commentary)
                             final = event["response"]["output"][-1]["type"] == "message"
@@ -114,14 +135,24 @@ def interact(command, respond, authorize, capture=False, commentary=False, chat=
                             error = "invalid_response"
                     # Canonical input has a 4096-byte line limit. End the stream
                     # explicitly on generation errors instead of truncating a call.
+                    if error and raw_chat:
+                        os.close(response_write)
+                        response_write = None
+                        continue
                     packet = b"\x04" if error else payload
-                    if os.write(master, packet) != len(packet):
-                        raise OSError("Short terminal write")
+                    sent = 0
+                    while sent < len(packet):
+                        n = os.write(response_write if raw_chat else master, packet[sent:])
+                        if n <= 0:
+                            raise OSError("Short terminal write")
+                        sent += n
         code = child.wait(timeout=5)
         return dict(trace=trace, reviews=reviews, exit=code, error=error,
                     answer="\n".join(answer+[buffer.decode()]).strip(), diagnostic=diagnostics.decode())
     finally:
         os.close(master)
+        if response_write is not None:
+            os.close(response_write)
         child.stdout.close()
         if child.poll() is None:
             child.kill()
