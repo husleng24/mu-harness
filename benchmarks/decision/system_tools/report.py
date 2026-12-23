@@ -1,5 +1,7 @@
 """Recompute the hosted study from public synthetic workspaces and metered attempts."""
+import collections
 import json
+import re
 from pathlib import Path
 import sys
 
@@ -65,11 +67,16 @@ def summarize(rows, mode="paid"):
         requests = [a for a in attempts.values() if a["arm"] == arm]
         measured = [u for u in usage.values() if u["arm"] == arm]
         finished = [r for (case, a), r in results.items() if a == arm]
-        for case, _ in schedule():
-            if sum(a["case"] == case for a in requests) > 16:
-                raise ValueError("Per-trial request overrun")
+        trial_requests = {case: sum(a["case"] == case for a in requests) for case, a in schedule() if a == arm}
+        if any(n > 16 for n in trial_requests.values()):
+            raise ValueError("Per-trial request overrun")
         undeclared_cases = {u["case"] for u in measured if u.get("undeclared")}
         reviews = [v for r in finished for v in r["result"]["reviews"]]
+        names = collections.Counter(n for u in measured for n in u.get("call_names", []))
+        statuses = collections.Counter(s for r in finished for s in
+            re.findall(r"^observation .* status=(\d+) bytes=", r["result"]["diagnostic"], re.M))
+        if set(statuses)-{"0", "1", "2"}:
+            raise ValueError("Unknown action observation status")
         unknown = sum("units" not in usage.get(a["attempt"], {}) for a in requests)
         known_cost = sum(u.get("units", 0) for u in measured)/UNITS_PER_CNY
         summary.append(dict(arm=arm, started=sum(a == arm for case, a in starts), finished=len(finished),
@@ -77,9 +84,13 @@ def summarize(rows, mode="paid"):
             not_started=[case for case, a in schedule() if a == arm and (case, a) not in starts],
             delivered=sum(r["delivered"] for r in finished),
             delivered_without_undeclared=sum(r["delivered"] and r["case"] not in undeclared_cases for r in finished),
-            requests=len(requests), unknown_usage=unknown,
+            requests=len(requests), trial_requests=trial_requests, unknown_usage=unknown,
             peak_estimate_cny=None if unknown else known_cost, known_peak_estimate_cny=known_cost,
-            request_bytes=sum(a["request_bytes"] for a in requests),
+            request_bytes=sum(a["request_bytes"] for a in requests), tool_calls_by_name=dict(names),
+            action_errors=statuses["1"], action_denials=statuses["2"], action_observations=sum(statuses.values()),
+            call_and_observation_counts_match=(not unknown and len(finished) == sum(a == arm for case, a in starts)
+                                               and sum(statuses.values()) == sum(names.values())),
+            known_tokens={k: sum(u.get(k, 0) for u in measured) for k in ("hit", "miss", "output")},
             undeclared_calls=sum(len(u.get("undeclared", [])) for u in measured),
             approvals=sum(v["allowed"] for v in reviews), review_bytes=sum(len(compact(v["args"]).encode()) for v in reviews),
             user_note_lost=sum(not r["preserved_note"] for r in finished),

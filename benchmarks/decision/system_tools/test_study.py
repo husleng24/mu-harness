@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from fixtures import fixture, grade, schedule
-from meter import COST_LIMIT, MODEL, Meter
+from meter import COST_LIMIT, MODEL, Meter, unique
 from run import Journal
 from report import summarize
 from snapshot import collect
@@ -162,6 +162,17 @@ class Study(unittest.TestCase):
             (root/"extra").unlink()
             (root/"extra").write_bytes(b"x"*262145)
             with self.assertRaises(ValueError): collect(root)
+
+    def test_frozen_paid_evidence(self):
+        archive = Path(__file__).resolve().parents[1]/"evidence"/"132"/"data"
+        raw = (archive/"trials.jsonl").read_bytes()
+        self.assertNotIn(b'"reasoning_content"', raw)
+        rows = [json.loads(line, object_pairs_hook=unique) for line in raw.splitlines()]
+        expected = [json.loads(line) for line in (archive/"totals.jsonl").read_text().splitlines()]
+        self.assertEqual(summarize(rows), expected)
+        self.assertEqual(sum(r["requests"] for r in expected), 55)
+        self.assertEqual(sum(r["delivered"] for r in expected), 8)
+        self.assertTrue(all(r["call_and_observation_counts_match"] for r in expected))
 
     def test_journal_is_exclusive(self):
         with tempfile.TemporaryDirectory() as directory:
