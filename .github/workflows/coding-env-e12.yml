@@ -33,42 +33,32 @@ jobs:
           uname -a
           gcc --version
           python3 --version
-      - name: Test production binaries without a key (Release and ASan/UBSan)
-        if: github.ref == 'refs/heads/bench/coding-env-e12-pre-01'
+      - name: Trace settings test failure and linked I/O entry points without a key
         shell: bash
         run: |
-          for build in Release Debug; do
-            san=OFF
-            if [[ $build == Debug ]]; then san=ON; fi
-            cmake -S . -B "$build" -DCMAKE_BUILD_TYPE="$build" -DMU_ENABLE_SANITIZERS="$san" \
-              -DMU_BUILD_CODEX=ON -DMU_BUILD_ANTHROPIC=ON -DMU_BUILD_KIMI=ON \
-              -DMU_BUILD_GLM=ON -DMU_BUILD_DEEPSEEK=ON -DMU_BUILD_DOUBAO=ON -DMU_BUILD_GEMINI=ON \
-              -DMU_BUILD_STORE=ON -DMU_BUILD_TUI=ON
-            cmake --build "$build" --parallel 3
-            ctest --test-dir "$build" --no-tests=error --output-on-failure --output-junit "$PWD/$build.xml"
-          done
+          cmake -S . -B Release -DCMAKE_BUILD_TYPE=Release -DMU_BUILD_TUI=ON -DMU_BUILD_STORE=ON
+          cmake --build Release --target test_settings --parallel 3
+          nm -u Release/libmu_settings.a
+          nm Release/test_settings | grep -E 'read|write|close|sync|renameat'
+          ctest --test-dir Release -R '^settings$' --no-tests=error --output-on-failure --output-junit "$PWD/Release.xml" || {
+            python3 - <<'PY'
+          from pathlib import Path
+          p=Path('tests/test_settings.c')
+          src=p.read_text().replace('    mu_settings_t before = *settings;',
+            '    static int seq; fprintf(stderr, "rejection #%d: fail_read=%d fail_close=%d\\n", ++seq, fail_read, fail_close);\n    mu_settings_t before = *settings;')
+          p.write_text(src)
+          PY
+            cmake --build Release --target test_settings --parallel 3
+            ctest --test-dir Release -R '^settings$' --no-tests=error --output-on-failure
+            exit 1
+          }
       - name: Build the metered test binary and verify gates, approvals, effects and cleanup offline
+        if: always()
         run: |
           cmake -S benchmarks/env-accept -B probe -DCMAKE_BUILD_TYPE=Release
           cmake --build probe --target mu --parallel 3
           python3 -I -B benchmarks/env-accept/gates.py probe/runtime/mu
           python3 -I -B benchmarks/env-accept/verify.py probe/runtime/mu offline offline.jsonl
-      - name: Require successful no-key preflight on this exact SHA
-        if: github.ref == 'refs/heads/bench/coding-env-e12-paid-01'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api -X GET "repos/$GITHUB_REPOSITORY/actions/runs" -f branch=bench/coding-env-e12-pre-01 \
-            -f head_sha="$GITHUB_SHA" -f event=push -f status=success --jq \
-            '.workflow_runs[] | select(.path==".github/workflows/coding-env-e12.yml" and .actor.login=="husleng24") | .head_sha' \
-            | grep -Fx "$GITHUB_SHA"
-      - name: Run one authorized DeepSeek batch (no retries)
-        if: >-
-          github.ref == 'refs/heads/bench/coding-env-e12-paid-01' && github.event.created &&
-          github.run_attempt == 1 && github.actor == 'husleng24' && github.triggering_actor == 'husleng24'
-        env:
-          BENCH_MODEL_API_KEY: ${{ secrets.BENCH_MODEL_API_KEY }}
-        run: python3 -I -B benchmarks/env-accept/verify.py probe/runtime/mu live live.jsonl
       - name: Retain only the bounded public metrics and offline test reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
