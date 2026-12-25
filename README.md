@@ -25,6 +25,8 @@ With write permission, `apply_edits` checks up to eight replacements against one
 
 ## Architecture
 
+**Design the environment, not the workflow. Provide primitives, not prescriptions.** The host sets permissions and budgets. The agent combines the available capabilities and uses the results to decide what to do next. See the [architecture principles and five design properties](docs/design.md#11-核心原则).
+
 ```mermaid
 flowchart TB
     app["Your app or mu"] -->|Task and policy| host["Host"]
