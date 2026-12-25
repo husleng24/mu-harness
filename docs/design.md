@@ -4,7 +4,7 @@
 
 This document defines the responsibilities and guarantees that span modules. See the [public headers](../include/) for exact C calling contracts, [extension boundaries](#9-extension-boundaries) for the specifications of individual capabilities, and the [implementation plan](implementation-plan.md) for milestones, acceptance evidence, and historical limitations.
 
-[Principles](#2-architectural-principles) · [Dependencies](#4-architecture-and-dependencies) · [Execution](#5-execution-model) · [Commit protocol](#62-commit-protocol) · [Failures](#72-error-categories) · [Security](#8-execution-environment-and-security) · [Review](#10-architecture-decision-criteria)
+[Principles](#2-architectural-principles) · [Concepts](#3-core-concepts) · [Dependencies](#4-architecture-and-dependencies) · [Execution](#5-execution-model) · [Commit protocol](#62-commit-protocol) · [Failures](#72-error-categories) · [Security](#8-execution-environment-and-security) · [Review](#10-architecture-decision-criteria)
 
 <a name="1-定位与设计哲学"></a>
 
@@ -22,7 +22,7 @@ Use `mu-harness` for the project, `mu` for the CLI, and `mukernel` for the micro
 
 ## 2. Architectural principles
 
-The environment includes the capabilities an application makes available, the context an agent can see, the limits on execution, and the evidence returned. These principles apply to the whole system, not just the tools advertised to a model.
+These principles apply to the whole system, from context selection to execution and verification, not just to the tools advertised to a model.
 
 1. **Environment first.** Reuse authorized programs, libraries, and services when they meet the contract. Adding a project utility should not require a new branch in the Host or a change to the model protocol.
 2. **Primitives over enumeration.** Offer composable ways to execute, observe, and control work. Combine deterministic steps, but preserve decision points that require judgment, new authority, or confirmation of irreversible effects.
@@ -45,12 +45,19 @@ These properties are shared across layers. They do not require every tool to imp
 
 ## 3. Core concepts
 
-| Concept | Responsibility |
-| --- | --- |
-| **Context** | Supply the task, relevant history, and observations available for the next decision. A selected view need not contain the entire history. |
-| **Policy** | Decide what to do next. A language model, rule, local program, or test double can implement a policy. A model is not the whole agent. |
-| **Action** | Request use of an external capability, such as a file operation or service call. A request does not establish permission or execution. |
-| **Runner** | Advance the decision and feedback loop using an explicit state machine. A runner is not a thread, a service, or a mandatory blocking loop. |
+Use these questions to trace an interaction. The concepts do not require a separate module, type, or interface for each one.
+
+| Concept | Question | Meaning in μ |
+| --- | --- | --- |
+| **Environment** | Where does the agent operate? | The resources, information, interfaces, and constraints that determine what the agent can see and do. |
+| **Capability** | What does the environment support? | An ability such as reading a file or executing a program. Support does not grant permission to use it. |
+| **Context** | What can inform the next decision? | The task and selected history, including observations. The policy need not see every record. |
+| **Policy** | How is the next step chosen? | A rule, local program, language model, or test double that maps context to a decision. A model is not the whole agent. |
+| **Decision** | What did the policy choose? | A proposal for one or more actions, a declaration of completion, a refusal, or a report of failure. |
+| **Action** | What exactly was requested? | A specific request to use a capability. A proposal proves neither authorization nor execution. |
+| **Observation** | What feedback did the request produce? | A bounded report tied to the action request. It can report a local rejection without execution or the result of an attempt. |
+| **Evidence** | What supports or contradicts a claim? | Information traceable to its source and scope, such as a test log for a particular revision. An observation can include evidence or point to it. |
+| **Runner** | What advances the loop? | The mechanism that uses an explicit state machine to coordinate decisions, actions, and feedback. It need not be a thread, service, or blocking loop. |
 
 ```text
 Context → Policy → Decision ──┬── Finish
@@ -58,7 +65,11 @@ Context → Policy → Decision ──┬── Finish
    └────────────────────────────────────────────┘
 ```
 
-A policy can finish without tools. When it requests actions, actual observations, including failures and denials, inform the next decision. Planning is a policy choice. Memory selects or preserves context. Skills organize capabilities. Applications compose workflows and multiple agents without introducing a planner, workflow language, or scheduler into the kernel.
+A policy can finish without requesting any actions. Otherwise, committed observations, including failures and denials, can inform the next decision.
+
+In a model protocol, a **tool** is an interface for requesting actions. A tool call conveys a proposal; a tool result conveys an observation. Tools and capabilities do not correspond one to one. For example, `read_file` and `bash` can both read a file, but `bash` can also modify it. Permission to read the file does not authorize a shell command.
+
+Planning is a policy choice. Memory selects or preserves context. Skills organize capabilities. Applications compose workflows and multiple agents without introducing a planner, workflow language, or scheduler into the kernel.
 
 A **Run** is one kernel instance from initialization through termination or abandonment. A **session** can retain committed history and a model instance across Runs. An application **task** can span Runs and instances while retaining its workspace, goal, and shared allowance. Keep these scopes distinct when correlating results or accounting for resources.
 
@@ -100,10 +111,10 @@ The Host owns dispatch order, normalized public records, authorization checks, a
 | Adapter | Input → output | Private responsibility |
 | --- | --- | --- |
 | Model | Selected committed context, tool descriptions, and request → complete decision or explicit failure | Native messages, reasoning associations, signatures, call ID mappings, and the staged protocol projection |
-| Tool | Validated, authorized action and request → bounded observation of success or failure | Operation semantics, resource handles, and evidence of effects |
+| Action (`mu_tool_adapter_t`) | Validated, authorized action request → bounded execution result | Operation semantics, resource handles, and evidence of effects |
 | Platform or transport | I/O request, limits, deadline, and cancellation query → data and explicit status | Platform calls, connections, and handles |
 
-[Model and tool adapters](../include/mu_adapter.h) use separate function tables and opaque state. Model calls follow `open → prepare → commit/discard → close`. Tools follow `open → validate → execute → close` with Host authorization and optional precondition checks before execution. Opening an adapter grants no action permission. A model adapter can use a transport but cannot dispatch tools.
+[Model and action adapters](../include/mu_adapter.h) use separate function tables and opaque state. Model calls follow `open → prepare → commit/discard → close`. The action adapter follows `open → validate → execute → close` with Host authorization and optional precondition checks before execution. The Host forms observations from execution results or local rejections. Opening an adapter grants no action permission. A model adapter can use a transport but cannot dispatch actions.
 
 Fake and live providers use the same Host and tools. Replacing a provider changes wiring and adapters, not the kernel, generic loop, or tool implementation. This does not imply live provider switching, private history migration, or automatic failover.
 
