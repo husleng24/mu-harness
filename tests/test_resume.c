@@ -1,6 +1,8 @@
 #define _XOPEN_SOURCE 700
 #include "check.h"
 #include "conversation.h"
+#include "coding_env.h"
+#include "tools/jobs.h"
 #include "fake_adapters.h"
 #include "resume.h"
 #include "shared/json.h"
@@ -149,6 +151,77 @@ static int cancel_second(void *context, size_t run, const mu_journal_entry_t *e)
     return rc;
 }
 
+static int fail_final_snapshot(void *context, unsigned char **data, size_t *size)
+{
+    size_t *writes = context;
+    *data = NULL; *size = 0;
+    return ++*writes > 1; /* Accept USER, fail the terminal receipt. */
+}
+
+/* An idle writer can advance the receipt without publishing a new USER.
+ * It must not adopt, reattach to, or claim to have stopped the live job. */
+static mu_history_ref_t mark_uncertain(const mu_history_scope_t *scope, mu_history_ref_t ref)
+{
+    mu_history_t *other;
+    mu_turn_journal_t journal;
+    mu_receipt_t update = {0};
+    CHECK(!mu_history_open(scope, NULL, &other));
+    CHECK(!mu_history_bind(other, &ref, "offline", "demo", NULL, &journal));
+    CHECK(!mu_history_receipt(other, ref, &update) && update.live == 1 && !update.uncertain);
+    update.uncertain = 1;
+    mu_history_track(other, &update);
+    CHECK(!mu_history_save(other));
+    ref = mu_history_position(other).ref;
+    CHECK(!mu_history_close(other));
+    return ref;
+}
+
+static void failed_receipt(mu_task_options_t options, mu_history_t *history,
+                           const mu_history_scope_t *scope, int stale)
+{
+    static const unsigned char command[] = "{\"argv\":[\"sleep\",\"30\"],\"cwd\":\".\",\"pty\":false}";
+    size_t writes = 0;
+    mu_receipt_t receipt = {.context=&writes, .save=stale ? NULL : fail_final_snapshot};
+    mu_coding_env_t env = {0};
+    mu_model_adapter_t model = mu_tui_demo_model();
+    mu_host_config_t config = mu_task_host_config(options.steps);
+    mu_host_result_t result;
+    mu_conversation_t *s;
+    mu_history_info_t info;
+    mu_history_pending_t pending;
+    char job[MU_JOB_HANDLE];
+    const char *error;
+    options.scope.exec = options.jobs = 1;
+    options.receipt = &receipt;
+    CHECK(!mu_coding_env_bind(&env, &options, options.workspace_id, &options.scope));
+    CHECK(!mu_jobs_start(env.jobs, (mu_bytes_t){command, sizeof(command)-1}, &config.cancel, job));
+    CHECK(!mu_coding_env_record(NULL, env.jobs, &receipt) && receipt.live == 1);
+    s = mu_conversation_open_saved(&options, &model, history, NULL, &error);
+    CHECK(s && mu_conversation_run(s, (mu_turn_input_t){.text="hello"}, &config, &result, &error)
+          == MU_CONVERSATION_RESULT);
+    CHECK(result.has_finish && result.finish == MU_COMPLETED && !result.error);
+    if (stale) {
+        mu_history_ref_t prior = mu_history_position(history).ref;
+        mu_history_ref_t newer = mark_uncertain(scope, prior);
+        mu_receipt_t saved = {0};
+        mu_turn_input_t invalid = {.text="not submitted", .source=MU_INPUT_HANDOFF};
+        CHECK(newer.revision > prior.revision && !error && receipt.live == 1);
+        CHECK(mu_conversation_run(s, invalid, &config, &result, &error) == MU_CONVERSATION_ERROR);
+        CHECK(error && strstr(error, "Cannot save task status"));
+        CHECK(mu_history_position(history).ref.revision == prior.revision);
+        CHECK(!mu_history_receipt(history, newer, &saved) && saved.live == 1 && saved.uncertain);
+    } else CHECK(error && writes == 2);
+    CHECK(!mu_conversation_ready(s));
+    CHECK(!receipt.live && strstr(receipt.resources, job) && strstr(receipt.resources, "cleanup=done"));
+    CHECK(!mu_conversation_close(s) && !mu_coding_env_close(&env));
+    /* A locally confirmed stop cannot repair the failed transaction. */
+    CHECK(!mu_history_pending(history, &pending) && pending.ref.session && !pending.request);
+    CHECK(!mu_history_get(history, pending.ref.session, &info) && info.turns == 1);
+    CHECK(info.stopped == stale && info.completed == stale);
+    CHECK(!mu_history_review(history, pending));
+    CHECK(!mu_history_get(history, pending.ref.session, &info) && !mu_history_delete(history, info.ref));
+}
+
 static void interrupted_batch(mu_history_t *history, mu_resume_t *preview)
 {
     batch_t b;
@@ -288,6 +361,8 @@ int main(void)
     CHECK(calls == 4);
     observation_suffix(&options, history, preview);
     corrected_suffix(options, history, preview);
+    failed_receipt(options, history, &scope, 0);
+    failed_receipt(options, history, &scope, 1);
     interrupted_batch(history, preview);
     page_limit(&options, scope, model);
     free(preview);

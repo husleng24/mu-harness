@@ -301,7 +301,7 @@ The [TUI](tui.md) renders committed snapshots, not mutable Host storage. Keep dr
 
 ### 9.7 Jobs and external services
 
-Long-lived work requires an explicit owner, bounded observation, cancellation, and cleanup. Process startup is not readiness. A log handle can expire; a historical observation neither extends its life nor grants access to another page. Treat service startup, discovery, and each call as separate decisions. Saved state does not authorize reconnection or disclosure. See [processes, skills, and MCP](task-usage.md).
+Long-lived work requires an explicit owner, bounded observation, cancellation, and cleanup. The coding application owns task resources independently of any one Run. A fresh adapter borrows the resources in scope; closing that adapter does not end the task. If a conversation cannot continue, stop its processes even when the next Run failed to start. Process startup is not readiness. A log handle can expire; a historical observation neither extends its life nor grants access to another page. Treat service startup, discovery, and each call as separate decisions. Saved state does not authorize reconnection or disclosure. See [processes, skills, and MCP](task-usage.md).
 
 <a name="98-memory-扩展边界"></a>
 

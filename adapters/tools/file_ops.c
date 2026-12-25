@@ -792,7 +792,7 @@ const char *mu_files_review(mu_files_t *files, const mu_request_t *request, cons
         review->request = request->id;
         review->model = request->data.action.model_request_id;
         review->action = action->id;
-        review->directory = (mu_workspace_id_t){dir.st_dev, dir.st_ino};
+        review->directory = (mu_workspace_id_t){(uintmax_t)dir.st_dev, dir.st_ino};
         if (bytes) review->file = file;
         review->bytes = bytes;
         bytes = NULL;

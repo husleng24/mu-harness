@@ -2,9 +2,7 @@
 #include "agents.h"
 #include "decimal.h"
 #include "tools/local_tools.h"
-#include "tools/changes.h"
-#include "tools/jobs.h"
-#include "tools/mcp.h"
+#include "coding_env.h"
 #include "tools/skills.h"
 #include <stdlib.h>
 #include <string.h>
@@ -16,9 +14,7 @@ struct mu_task {
     mu_local_selection_t local;
     mu_tool_adapter_t tools;
     mu_model_adapter_t model;
-    mu_changes_t *changes;
-    mu_jobs_t *jobs;
-    mu_mcp_t *mcp;
+    mu_coding_env_t env;
     mu_local_scope_t scope;
     void *unclosed_tool, *unclosed_model;
     int used, planning;
@@ -353,47 +349,23 @@ mu_context_result_t mu_task_open_turn(const mu_task_options_t *options, mu_turn_
     t->local.expected = &t->context.workspace_id;
     t->local.directory_rules = 1;
     t->local.root_rules = t->context.root_rules;
-    {
-        mu_local_scope_t scope = options->scope;
-        scope.receipt = options->receipt;
-        if (scope.project_skills || scope.skills_dir) {
-            char *json = NULL;
-            *error = mu_skills_open(options->workspace, t->local.expected, scope, &config->cancel, &t->local.catalog);
-            if (!*error) *error = mu_skills_context(t->local.catalog, turn.skill, &config->cancel, &json);
-            if (!*error && !mu_task_context_add(&t->context, "skills", json)) *error = "Skill context too large";
-            free(json);
-            if (*error) {
-                (void)mu_task_close(t);
-                return config->cancel.requested && config->cancel.requested(config->cancel.context) ?
-                    MU_CONTEXT_CANCELLED : MU_CONTEXT_ERROR;
-            }
-        } else if (turn.skill) {
-            *error = "No skill directory enabled";
-            (void)mu_task_close(t); return MU_CONTEXT_ERROR;
+    if (options->scope.project_skills || options->scope.skills_dir) {
+        char *json = NULL;
+        *error = mu_skills_open(options->workspace, t->local.expected, options->scope, &config->cancel, &t->local.catalog);
+        if (!*error) *error = mu_skills_context(t->local.catalog, turn.skill, &config->cancel, &json);
+        if (!*error && !mu_task_context_add(&t->context, "skills", json)) *error = "Skill context too large";
+        free(json);
+        if (*error) {
+            (void)mu_task_close(t);
+            return config->cancel.requested && config->cancel.requested(config->cancel.context) ?
+                MU_CONTEXT_CANCELLED : MU_CONTEXT_ERROR;
         }
-        if (options->capture && !scope.changes) {
-            t->changes = mu_changes_open(options->workspace, t->local.expected);
-            if (!t->changes) {
-                *error = "Cannot create task report";
-                (void)mu_task_close(t); return MU_CONTEXT_ERROR;
-            }
-            scope.changes = t->changes;
-        }
-        if (options->jobs && scope.exec && !scope.jobs) {
-            t->jobs = mu_jobs_open(options->workspace, t->local.expected, options->command_timeout_ms);
-            if (!t->jobs) {
-                *error = "Cannot initialize job service";
-                (void)mu_task_close(t); return MU_CONTEXT_ERROR;
-            }
-            scope.jobs = t->jobs;
-        }
-        if (options->mcp_config && scope.exec && !scope.mcp) {
-            t->mcp = mu_mcp_open(options->workspace, t->local.expected, options->mcp_config, options->command_timeout_ms, error);
-            if (!t->mcp) { (void)mu_task_close(t); return MU_CONTEXT_ERROR; }
-            scope.mcp = t->mcp;
-        }
-        t->scope = scope;
+    } else if (turn.skill) {
+        *error = "No skill directory enabled";
+        (void)mu_task_close(t); return MU_CONTEXT_ERROR;
     }
+    *error = mu_coding_env_bind(&t->env, options, t->local.expected, &t->scope);
+    if (*error) { (void)mu_task_close(t); return MU_CONTEXT_ERROR; }
     *task = t; *error = NULL; return MU_CONTEXT_OK;
 }
 mu_context_result_t mu_task_open(const mu_task_options_t *options,
@@ -408,10 +380,10 @@ mu_context_result_t mu_task_open(const mu_task_options_t *options,
     return MU_CONTEXT_ERROR;
 }
 mu_task_context_t *mu_task_context(mu_task_t *task) { return &task->context; }
-mu_changes_t *mu_task_changes(mu_task_t *task) { return task->changes; }
+mu_changes_t *mu_task_changes(mu_task_t *task) { return task->env.changes; }
 const char *mu_task_warnings(mu_task_t *task) { return mu_skills_warnings(task->local.catalog); }
-mu_jobs_t *mu_task_jobs(mu_task_t *task) { return task->jobs; }
-mu_mcp_t *mu_task_mcp(mu_task_t *task) { return task->mcp; }
+mu_jobs_t *mu_task_jobs(mu_task_t *task) { return task->env.jobs; }
+mu_mcp_t *mu_task_mcp(mu_task_t *task) { return task->env.mcp; }
 int mu_task_attach_agents(mu_task_t *task, mu_delegation_t *queue)
 {
     if (task->used || !task->storage.kernel || task->planning || task->scope.delegate || !queue) return 1;
@@ -453,12 +425,9 @@ int mu_task_close(mu_task_t *task)
     if (task->unclosed_tool && task->tools.close(task->unclosed_tool) == 0) task->unclosed_tool = NULL;
     if (task->unclosed_model && task->model.close(task->unclosed_model) == 0) task->unclosed_model = NULL;
     if (task->unclosed_tool || task->unclosed_model) return 1;
-    if (mu_mcp_close(task->mcp)) return 1;
-    task->mcp = NULL;
-    if (mu_jobs_close(task->jobs)) return 1;
+    if (mu_coding_env_close(&task->env)) return 1;
     mu_skills_close(task->local.catalog);
     mu_task_context_close(&task->context);
-    mu_changes_close(task->changes);
     mu_task_storage_close(&task->storage);
     free(task);
     return 0;

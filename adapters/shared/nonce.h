@@ -2,9 +2,7 @@
 #define MU_NONCE_H
 #include <stdint.h>
 #include <unistd.h>
-#ifndef __APPLE__
 #include <sys/random.h>
-#endif
 
 /** Obtain a short opaque local identifier. Zero means no value was
  * produced. Callers still check their own live namespace for collisions. */

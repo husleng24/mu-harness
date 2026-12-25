@@ -6,7 +6,7 @@
 #include "approval.h"
 #include "activity.h"
 #include "tools/changes.h"
-#include "tools/jobs.h"
+#include "coding_env.h"
 #include "tools/mcp.h"
 #include "tools/worktrees.h"
 #include "decision_local.h"
@@ -67,7 +67,7 @@ int mu_report_command(int argc, char **argv)
     if ((argc != 4 && argc != 5) || strcmp(argv[1], "--workspace") || argv[2][0] != '/' ||
         strcmp(argv[3], "--allow-read")) return 2;
     if (stat(argv[2], &st) || !S_ISDIR(st.st_mode)) return 1;
-    id = (mu_workspace_id_t){st.st_dev, st.st_ino};
+    id = (mu_workspace_id_t){(uintmax_t)st.st_dev, st.st_ino};
     if (mu_store_open_checked(argv[0], argv[2], &id, 0, &store)) return 1;
     s = mu_changes_open(argv[2], &id);
     text = malloc(MU_CONTEXT_ATTACHMENT_CAP);
@@ -329,10 +329,8 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         if (!error && !say(stderr, info)) error = "Cannot display MCP discovery";
         if (error) {
             (void)say(stderr, error); (void)say(stderr, "\nMCP unavailable. No inference sent.\n");
-            if (mu_mcp_stop(approval.scope.mcp)) report_incomplete = 1;
-        }
-        if (mu_mcp_record(approval.scope.mcp, &receipt) || mu_jobs_record(mu_task_jobs(task), &receipt))
-            report_incomplete = 1;
+            if (mu_coding_env_stop(approval.scope.mcp, approval.scope.jobs, &receipt)) report_incomplete = 1;
+        } else if (mu_coding_env_record(approval.scope.mcp, approval.scope.jobs, &receipt)) report_incomplete = 1;
 #ifdef MU_WITH_STORE
         if (store && mu_store_checkpoint(store)) report_incomplete = 1;
 #endif
@@ -348,11 +346,9 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         if (children && (!say(stderr, "Child batch (unverified)\n") || !say(stderr,children) || !say(stderr,"\n")))
             report_incomplete = 1;
     }
-    if (mu_task_jobs(task) || approval.scope.mcp) {
-        if (mu_mcp_stop(approval.scope.mcp)) report_incomplete = 1;
-        if (mu_jobs_stop_all(mu_task_jobs(task))) report_incomplete = 1;
-        if (mu_mcp_record(approval.scope.mcp, &receipt)) report_incomplete = 1;
-        if (mu_jobs_record(mu_task_jobs(task), &receipt) || !say(stderr, receipt.resources)) report_incomplete = 1;
+    if (approval.scope.jobs || approval.scope.mcp) {
+        if (mu_coding_env_stop(approval.scope.mcp, approval.scope.jobs, &receipt)) report_incomplete = 1;
+        if (!say(stderr, receipt.resources)) report_incomplete = 1;
     }
     if (mu_task_changes(task) && !*cancel) {
         mu_report_status_t status = {0};

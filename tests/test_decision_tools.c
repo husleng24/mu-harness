@@ -150,7 +150,7 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
 
 static void exercise(int allow)
 {
-    char root[] = "/tmp/mu-decision-tools-XXXXXX", path[128], actual[8];
+    char root[] = MU_TEST_TMP "/mu-decision-tools-XXXXXX", path[128], actual[8];
     fixture_t f = {.allow_edit = allow};
     mu_local_decision_t local;
     mu_local_evidence_t probe = {&f, checked_read};

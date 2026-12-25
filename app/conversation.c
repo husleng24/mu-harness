@@ -1,7 +1,6 @@
 #include "conversation.h"
 #include "agents.h"
-#include "tools/jobs.h"
-#include "tools/mcp.h"
+#include "coding_env.h"
 #include <stdlib.h>
 
 struct mu_conversation {
@@ -80,7 +79,7 @@ static int reserve_dispatch(void *context)
     ++b->charged;
     return 1;
 }
-mu_conversation_result_t mu_conversation_run(mu_conversation_t *s, mu_turn_input_t input,
+static mu_conversation_result_t run_turn(mu_conversation_t *s, mu_turn_input_t input,
     const mu_host_config_t *config, mu_host_result_t *result, const char **error)
 {
     mu_task_t *task = NULL;
@@ -88,10 +87,8 @@ mu_conversation_result_t mu_conversation_run(mu_conversation_t *s, mu_turn_input
     int durable = 0;
     mu_context_result_t opened;
     mu_result_t rc;
-    *error = "Session stopped; use /new. No task was replayed";
-    if (!mu_conversation_ready(s)) return MU_CONVERSATION_ERROR;
     if (input.source == MU_INPUT_HANDOFF && mu_conversation_context(s).count) {
-        s->failed = 1; *error = "Handoff requires a fresh session"; return MU_CONVERSATION_ERROR;
+        *error = "Handoff requires a fresh session"; return MU_CONVERSATION_ERROR;
     }
 #ifdef MU_WITH_STORE
     durable = s->history != NULL;
@@ -104,7 +101,6 @@ mu_conversation_result_t mu_conversation_run(mu_conversation_t *s, mu_turn_input
     opened = mu_task_open_turn(&s->options, input, &host, &task, error);
     if (opened != MU_CONTEXT_OK) {
         mu_agents_end(s->options.scope.delegate);
-        s->failed = 1;
         return opened == MU_CONTEXT_CANCELLED ? MU_CONVERSATION_CANCELLED : MU_CONVERSATION_ERROR;
     }
     rc = mu_task_run_session(task, &s->host, result);
@@ -115,41 +111,73 @@ mu_conversation_result_t mu_conversation_run(mu_conversation_t *s, mu_turn_input
         size_t calls = s->options.attempts(s->options.meter);
         if (b->http > b->charged || calls < s->attempts || calls - s->attempts > b->charged - b->http) {
             *error = "Inconsistent model attempt count. Stop and inspect the task";
-            s->failed = 1;
         } else {
             b->http += calls - s->attempts;
             s->attempts = calls;
         }
     }
     if (mu_task_close(task) != 0) {
-        s->retained = task; s->failed = 1;
+        s->retained = task;
         *error = "Session task cleanup incomplete; owner retained";
     }
     if (rc != MU_OK) {
-        s->failed = 1; *error = "Session Host API failed"; return MU_CONVERSATION_ERROR;
+        *error = "Session Host API failed"; return MU_CONVERSATION_ERROR;
     }
-    if (s->options.scope.jobs || s->options.scope.mcp) {
-        mu_jobs_t *jobs = s->options.scope.jobs;
-        mu_mcp_t *mcp = s->options.scope.mcp;
-        int failed = 0;
-        if (!mu_conversation_ready(s)) {
-            if (mu_mcp_stop(mcp)) failed = 1;
-            if (mu_jobs_stop_all(jobs)) failed = 1;
-        }
-        if (mu_mcp_record(mcp, s->options.receipt) || mu_jobs_record(jobs, s->options.receipt) || failed) {
-            s->failed = 1; *error = "Cannot confirm job cleanup or status";
-        }
+    return MU_CONVERSATION_RESULT;
+}
+
+mu_conversation_result_t mu_conversation_run(mu_conversation_t *s, mu_turn_input_t input,
+    const mu_host_config_t *config, mu_host_result_t *result, const char **error)
+{
+    const mu_local_scope_t *scope;
+    mu_conversation_result_t outcome;
+    mu_receipt_t *receipt;
+    const char *problem = NULL;
+#ifdef MU_WITH_STORE
+    size_t turns, live;
+#endif
+    *error = "Session stopped; use /new. No task was replayed";
+    if (!mu_conversation_ready(s)) return MU_CONVERSATION_ERROR;
+    scope = &s->options.scope;
+    receipt = s->options.receipt;
+#ifdef MU_WITH_STORE
+    turns = s->history ? mu_history_position(s->history).turns : 0;
+    live = receipt ? receipt->live : 0;
+#endif
+    outcome = run_turn(s, input, config, result, error);
+    s->failed = outcome != MU_CONVERSATION_RESULT || *error != NULL;
+
+    /* The task can already have live processes when a follow-up fails to
+     * load its context. Settle them before publishing the final receipt. */
+    if (mu_conversation_ready(s) && mu_coding_env_record(scope->mcp, scope->jobs, receipt)) {
+        s->failed = 1;
+        problem = "Cannot collect process status";
     }
+    if (!mu_conversation_ready(s) && mu_coding_env_stop(scope->mcp, scope->jobs, receipt))
+        problem = "Cannot confirm process cleanup or status; inspect task resources";
 #ifdef MU_WITH_STORE
     if (s->history) {
-        const char *diagnostic = mu_history_finish(s->history, result);
+        const char *diagnostic = outcome == MU_CONVERSATION_RESULT ? mu_history_finish(s->history, result) : NULL;
+        /* Without a new USER there is no turn writer. Update the previous
+         * task at its checked revision, never invent a turn or a finish. */
+        if (!diagnostic && !problem && turns && receipt && live != receipt->live &&
+            mu_history_position(s->history).turns == turns)
+            diagnostic = mu_history_save(s->history);
         if (diagnostic) {
-            s->failed = 1;
-            if (!*error) *error = diagnostic;
+            /* Finalization can itself freeze an otherwise successful Run.
+             * Stop locally, but never retry a failed journal write. */
+            if (mu_conversation_ready(s) && mu_coding_env_stop(scope->mcp, scope->jobs, receipt))
+                problem = "History write failed and process cleanup is unconfirmed";
+            if (!problem) problem = diagnostic;
         }
     }
 #endif
-    return MU_CONVERSATION_RESULT;
+    if (problem) {
+        s->failed = 1;
+        *error = problem;
+        if (outcome != MU_CONVERSATION_RESULT) return MU_CONVERSATION_ERROR;
+    }
+    return outcome;
 }
 int mu_conversation_ready(const mu_conversation_t *s)
 {

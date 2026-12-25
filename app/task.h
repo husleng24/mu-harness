@@ -28,7 +28,7 @@ typedef struct {
     uint64_t command_timeout_ms; /**< Positive process deadline in milliseconds. */
     mu_local_scope_t scope; /**< Optional tools for this task, never persisted. */
     int allow_read; /**< Frontend read/rule-send consent; not persisted in settings. */
-    int capture; /**< Request an owned one-shot change report; conversations supply their own. */
+    int capture; /**< Request a change report unless already supplied by the task owner. */
     int snapshots; /**< Explicit local file snapshot storage consent for this invocation. */
     int plan; /**< Read-only planning, no process, service or delegation capability. */
     const mu_plan_t *approved; /**< Frozen guidance only. Borrow through the final session close. */

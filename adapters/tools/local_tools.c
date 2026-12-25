@@ -121,14 +121,15 @@ static int enabled(mu_local_operation_t op, mu_local_scope_t scope)
     default: return 0;
     }
 }
-/* Disabled siblings are known to validation only. Expanding exec in the
- * actual scope would also register log access, MCP or background operations. */
-static int hidden(mu_local_operation_t op, mu_local_scope_t scope)
+/* File changes and foreground commands share a validation surface. A valid
+ * but disabled proposal can be denied without enabling logs or services. */
+static int registered_builtin(mu_local_operation_t op, mu_local_scope_t scope)
 {
-    if (op == MU_LOCAL_PROCESS) return scope.write && !scope.exec;
-    return (op == MU_LOCAL_EDIT || op == MU_LOCAL_WRITE) && scope.exec && !scope.write;
+    if (op == MU_LOCAL_WRITE || op == MU_LOCAL_EDIT || op == MU_LOCAL_PROCESS)
+        return scope.write || scope.exec;
+    return enabled(op, scope);
 }
-static mu_local_operation_t operation_named(mu_bytes_t name)
+static mu_local_operation_t builtin_named(mu_bytes_t name)
 {
     size_t i;
     if (name.data == NULL) return MU_LOCAL_UNAVAILABLE;
@@ -142,7 +143,7 @@ mu_local_operation_t mu_local_observed(mu_bytes_t name)
 {
     size_t i;
     if (!name.data || name.size < 9 || name.size > 64 || memcmp(name.data,"mcp__",5))
-        return operation_named(name);
+        return builtin_named(name);
     for (i=5; i<name.size; ++i) {
         unsigned char c = name.data[i];
         if (!(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') &&
@@ -150,11 +151,15 @@ mu_local_operation_t mu_local_observed(mu_bytes_t name)
     }
     return MU_LOCAL_MCP;
 }
-static mu_local_operation_t identify(mu_bytes_t name, mu_local_scope_t scope)
+static mu_local_operation_t resolve_name(mu_bytes_t name, mu_local_scope_t scope)
 {
-    mu_local_operation_t op = operation_named(name);
     if (scope.exec && mu_mcp_has(scope.mcp, name)) return MU_LOCAL_MCP;
-    return enabled(op, scope) ? op : MU_LOCAL_UNAVAILABLE;
+    return builtin_named(name);
+}
+static mu_local_operation_t scoped_operation(mu_bytes_t name, mu_local_scope_t scope)
+{
+    mu_local_operation_t op = resolve_name(name, scope);
+    return (op == MU_LOCAL_MCP || enabled(op, scope)) ? op : MU_LOCAL_UNAVAILABLE;
 }
 static int reader(mu_local_operation_t op)
 {
@@ -162,7 +167,7 @@ static int reader(mu_local_operation_t op)
 }
 mu_local_operation_t mu_local_request(mu_bytes_t name, mu_local_scope_t scope)
 {
-    mu_local_operation_t op = identify(name, scope);
+    mu_local_operation_t op = scoped_operation(name, scope);
     return reader(op) ? MU_LOCAL_READ : op;
 }
 int mu_local_is_reader(mu_bytes_t name)
@@ -189,16 +194,13 @@ static int evidence_args(mu_bytes_t args, size_t *revision, size_t *record)
 static int validate(void *state, const mu_action_t *action)
 {
     local_t *local = state;
-    mu_local_operation_t operation = identify(action->name, local->scope);
-    if (operation == MU_LOCAL_UNAVAILABLE) {
-        operation = operation_named(action->name);
-        if (!hidden(operation, local->scope)) return 1;
-    }
+    mu_local_operation_t operation = resolve_name(action->name, local->scope);
+    if (operation == MU_LOCAL_MCP) return mu_mcp_validate(local->scope.mcp, action);
+    if (!registered_builtin(operation, local->scope)) return 1;
     if (operation == MU_LOCAL_DELEGATE) {
         mu_delegation_t *queue = local->scope.delegate;
         return queue->validate(queue->owner, action->arguments);
     }
-    if (operation == MU_LOCAL_MCP) return mu_mcp_validate(local->scope.mcp, action);
     if (operation == MU_LOCAL_SKILL) return mu_skills_validate(action);
     if (operation >= MU_LOCAL_LOG && operation <= MU_LOCAL_STOP) return mu_jobs_validate(operation, action);
     if (operation == MU_LOCAL_EVIDENCE) {
@@ -210,7 +212,7 @@ static int validate(void *state, const mu_action_t *action)
 static mu_bytes_t guard(void *state, const mu_request_t *request, const mu_cancel_t *cancel)
 {
     local_t *local = state;
-    mu_local_operation_t op = identify(request->data.action.action.name, local->scope);
+    mu_local_operation_t op = scoped_operation(request->data.action.action.name, local->scope);
     mu_delegation_t *queue = local->scope.delegate;
     const char *reason = op == MU_LOCAL_DELEGATE ? queue->check(queue->owner) :
         op == MU_LOCAL_MCP ? mu_mcp_guard(local->scope.mcp) :
@@ -221,7 +223,7 @@ static mu_bytes_t guard(void *state, const mu_request_t *request, const mu_cance
 static int execute(void *state, const mu_request_t *request, const mu_cancel_t *cancel, mu_tool_output_t *output)
 {
     local_t *local = state;
-    mu_local_operation_t operation = identify(request->data.action.action.name, local->scope);
+    mu_local_operation_t operation = scoped_operation(request->data.action.action.name, local->scope);
     if (operation == MU_LOCAL_EVIDENCE) {
         static const unsigned char error[] = "evidence unavailable in this decision";
         const mu_local_evidence_t *e = local->scope.evidence;
@@ -299,8 +301,7 @@ mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scop
         .validate = validate, .execute = execute, .close = close_collection };
     size_t i;
 
-    /* Effects share one validation surface. Disabled effects follow the
-     * visible prefix, while discovery outside the grant is never registered. */
+    /* Visibility is a projection of the registry, not a validation rule. */
     if (scope.write || selection->directory_rules || (scope.exec && scope.mcp) || scope.delegate) adapter.guard = guard;
     selection->private_registered = scope;
     for (i = 0; i < MU_LOCAL_COUNT; ++i)
@@ -314,10 +315,12 @@ mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scop
         selection->private_specs[adapter.tool_count++] = specifications[MU_LOCAL_EVIDENCE];
         adapter.summary_only_count = 1;
     }
-    for (i = 0; i < MU_LOCAL_COUNT; ++i)
-        if (hidden((mu_local_operation_t)i, scope)) {
+    for (i = 0; i < MU_LOCAL_COUNT; ++i) {
+        mu_local_operation_t op = (mu_local_operation_t)i;
+        if (registered_builtin(op, scope) && !enabled(op, scope)) {
             selection->private_specs[adapter.tool_count++] = specifications[i];
             ++adapter.hidden_count;
         }
+    }
     return adapter;
 }
