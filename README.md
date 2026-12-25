@@ -25,7 +25,7 @@ With write permission, `apply_edits` checks up to eight replacements against one
 
 ## Architecture
 
-**Design the environment, not the workflow. Provide primitives, not prescriptions.** The host sets permissions and budgets. The agent combines the available capabilities and uses the results to decide what to do next. See the [architecture principles and five design properties](docs/design.md#11-核心原则).
+**Design the environment, not the workflow. Provide primitives, not prescriptions.** The host sets permissions and budgets. The agent combines the available capabilities and uses the results to decide what to do next. See the [architecture principles and five design properties](docs/design.md#2-architectural-principles).
 
 ```mermaid
 flowchart TB
@@ -120,7 +120,7 @@ Choose which adapters to compile, then select a provider at runtime. See the [pr
 
 ## Documentation
 
-The detailed guides are in Chinese. The [public C headers](include/) document the API in English.
+The architecture and [public C headers](include/) are in English. Most module guides are in Chinese.
 
 - [Build options, embedding and tests](docs/build.md) · [Design](docs/design.md)
 - [Terminal workbench](docs/workbench.md) · [CLI and provider setup](docs/cli.md) · [Tools and permissions](docs/tools.md)

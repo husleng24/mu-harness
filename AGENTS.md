@@ -1,64 +1,79 @@
-# AGENTS.md — mu-harness 实施与评审准则
+# AGENTS.md — Implementation and review guidelines for mu-harness
 
-本文件约束 AI 在本仓库中的设计、实现、测试和评审。目标是正确完成任务，降低系统整体的理解、修改和验证成本。
+These rules govern AI-assisted design, implementation, testing, and review in this repository. Complete the task correctly while making the system as a whole easier to understand, change, and verify.
 
-开始前检查仓库状态，阅读 [设计文档](docs/design.md)、[实现计划](docs/implementation-plan.md) 及相关代码和测试。设计文档负责架构、命名与功能契约，计划负责阶段与验收，本文件负责实施准则；不重复维护规格，不把目录或 API 草案当成已有实现。
+Before starting, check the repository status, read this file and the [architecture](docs/design.md), then inspect the relevant code and tests. Follow the [module references](docs/design.md#9-extension-boundaries) and public headers for the specific contracts involved. Consult only the relevant sections of the [implementation plan](docs/implementation-plan.md) when you need a milestone, acceptance criteria, or the reasoning behind a past decision.
 
-## 1. 必须从第一性原理出发
+Keep each rule in one authoritative place. This file guides implementation; the architecture defines cross-module responsibilities and invariants. Keep local behavior in module specifications, C calling contracts in headers, and past results in the plan. Do not mistake a proposal or historical result for the current implementation.
 
-设计、实现和评审必须从目标、事实与约束推导方案，不能仅凭既有代码、框架惯例或“最佳实践”作决定。涉及架构变更时，按[环境优先的架构原则与五项基本属性](docs/design.md#11-核心原则)检查受影响的任务路径，并按[设计判断标准](docs/design.md#12-后续设计的判断标准)说明职责归属与验证依据。
+## 1. Reason from first principles
 
-1. **明确问题与完成证据。** 说明用户需求、输入输出、正常流程和结束条件，先定义什么结果算完成，再决定模块和机制。
-2. **区分事实、约束与假设。** 语言规则、已确认契约、可证明的失败路径和可复现实验都是依据；未经验证的假设必须标明。既有设计可以质疑，但不能擅自绕过明确要求。
-3. **推导最小充分方案。** 新增接口、抽象、依赖、配置、限制或恢复分支前，说明具体问题及为何不能通过修正主线或更简单的方案解决。“安全”“灵活”“以后可能需要”本身不是理由。
-4. **用证据检验取舍。** 给出验证方法，检查正常流程和相关边界。性能修改先明确目标与测量方法；未经测量，不宣称更快或更省内存。
+Derive decisions from goals, facts, and constraints. Existing code, framework conventions, and “best practices” are not sufficient reasons on their own.
 
-论证与影响相称，不强制长篇报告；涉及架构、公共契约或新机制时，必须在实施前说明依据、取舍和验证方式。遇到契约无法消除的关键歧义，先提出最小建议并请求确认。
+1. **Define the problem and the evidence of completion.** Identify the user need, inputs, outputs, normal flow, and stopping conditions. Decide what would count as success before choosing modules or mechanisms.
+2. **Separate facts, constraints, and assumptions.** Language rules, confirmed contracts, demonstrable failure paths, and reproducible experiments are evidence. Label unverified assumptions. Question existing designs when appropriate, but do not bypass explicit requirements.
+3. **Find the simplest sufficient solution.** Before adding an interface, abstraction, dependency, setting, limit, or recovery path, explain the concrete problem and why fixing the main path or using a simpler solution would not suffice. Appeals to safety, flexibility, or future needs alone are not enough.
+4. **Test the trade-offs.** Describe how to verify the normal path and relevant boundaries. Define the goal and measurement method before optimizing. Do not claim speed or memory improvements without measurements.
 
-## 2. 基础契约不能延期
+Keep the explanation proportional to the impact. Before implementing an architectural change, a public contract change, or a new mechanism, state the reasoning, trade-offs, and verification plan. If the contracts leave a critical ambiguity unresolved, propose the smallest clarification and ask for confirmation.
 
-以下要求必须随相关实现一起满足，不能以“先跑通”为由推迟，也不能以性能或简洁为由削弱。具体语义以设计文档为准。
+### Environment first
 
-- **架构与可移植性。** 使用 C99 可移植子集；`mukernel` 零第三方依赖，只负责状态推进、请求关联、生命周期和必要预算。内核不隐式分配堆内存、不创建线程、不使用全局可变状态、不执行外部 I/O 或模型／动作回调。模型协议、工具、上下文策略、重试和平台能力留在宿主或适配层。
-- **内存安全。** 检查长度、容量和整数溢出，遵守 C 的对象访问与对齐规则，明确所有权和缓冲区生命周期；不依赖未定义行为。
-- **状态正确性。** 请求与结果必须匹配；重复、错配、迟到或不适用于当前状态的事件不能错误推进状态。取消或终止后不再发出新的模型或动作请求。
-- **资源有界。** 遵守内存、队列和步数预算；资源不足按契约显式失败，不静默截断、丢弃数据或无限增长。
-- **错误可见。** 区分接口误用、外部执行失败和不可继续的运行错误；不吞错、伪造成功或通过隐式恢复掩盖缺陷。协议完成不等于用户目标已经实现。
-- **权限明确。** 模型输出不是执行授权，宿主执行前必须校验和授权。取消不等于撤销已发生的副作用，微内核不等于安全沙箱。
+**Design the environment, not the workflow. Provide primitives, not prescriptions.**
 
-## 3. Clean Code 与深模块：降低调用者负担
+- Reuse capabilities already available in the authorized environment when they meet the contract.
+- Offer composable primitives instead of enumerating every operation.
+- Compute near the data. Do not make the model shuttle intermediate results between calls.
+- Provide traceable evidence. Distinguish what ran, what changed, and whether the user's goal was met.
+- Enforce limits in the execution environment. Do not rely on the model to obey a prompt.
+- Justify every new tool, interface, or mechanism. A particular tool count is not a goal.
 
-不机械套用“小函数、少参数、多分层”；正确性、清晰契约和整体复杂度优先于局部形式整洁。
+When designing or reviewing changes, follow the affected task through the system. Check [programmability, observability, enforceable constraints, verifiability, and recoverability](docs/design.md#2-architectural-principles). Use the [design review criteria](docs/design.md#10-architecture-decision-criteria) to explain which layer owns the change and how to verify it.
 
-- **代码直接表达语义。** 命名、类型和控制流应准确反映职责与状态，减少隐含约定和非法字段组合；不以长注释弥补混乱结构，不用宏体系模拟对象框架。
-- **接口表达意图，契约明确行为。** 接口表达职责范围内的语义，而非内部步骤；命令表达请求，结果报告事实。明确前置条件、输入输出、错误是否改变状态、所有权、有效期、并发和副作用，不混淆“请求”“接受”“执行”和“完成”。
-- **用小的概念接口封装复杂性。** 调用者应依靠公开契约即可正确使用，无须了解内部布局、算法或协议。模块深度不按函数数量或代码行数衡量；少量入口若带有大量模式、标志和隐含顺序，仍可能很浅。隐藏实现知识，不隐藏必要的失败与生命周期约束。
-- **职责内聚，语义有唯一权威。** 状态、请求关联、预算和完成语义不跨层重复定义；宿主不重算内核状态、不解释提供方协议。模块维护自身不变量，不要求调用者逐处修补；深模块不等于把无关职责塞进一个大模块。
-- **只抽象真实共性与变化点。** 抽取应封装规则、隔离变化或简化调用；不增加无意义转发层，不因代码形似强行共用接口，不为假设中的扩展预建框架。新增内核能力前，先证明它不能自然地由宿主或适配器承担。
-- **从调用方式反向评审。** 先写最小调用流程或测试，检查是否泄漏内部知识、重复规则或要求手工协调私有步骤。必要的跨模块顺序须有契约，内部步骤仍由各模块封装；优先修正职责与所有权，不用包装层遮盖耦合。
+## 2. Meet foundational contracts from the start
 
-## 4. 实施顺序：最小闭环优先
+Meet these requirements as part of the relevant implementation. Do not defer them to get a demo running or weaken them for speed or simplicity. The design defines the exact semantics.
 
-1. **先建立可验证主线。** 明确“上下文 → 决策 → 动作 → 结果反馈 → 再次决策 → 完成”的输入输出、状态和各层责任。用 Fake 决策器与动作先完成离线闭环，结果反馈必须实际影响后续决策，不能预设最终成功。
-2. **通过同一条真实执行路径验证。** Fake 与真实模型使用同一适配契约和通用 Host，不为测试另写一套循环。OpenAI 是首版真实接入主线，编码 CLI 是参考应用，不是架构中心；提供方差异只留在装配和适配器内。
-3. **定位原因，再增加机制。** 用可复现测试记录输入事件、输出请求、请求标识、状态变化和失败位置，先区分状态机、上下文、协议、动作执行或已有约束的问题。不得先堆叠重试、降级或恢复系统，再通过放宽限制、增加例外或吞错让主线运行。配置值需说明单位、用途、来源和适用范围。
-4. **复测问题并回归主线。** 每次修改围绕一个可验证目标。新机制若引入错误拒绝、重复执行、停滞或更多跨层协调，先修正职责和状态模型，不继续叠加补丁。
+- **Architecture and portability.** Use a portable subset of C99. `mukernel` has no third-party dependencies. It only advances state, correlates requests with results, manages lifecycles, and enforces essential budgets. It must not implicitly allocate heap memory, create threads, use global mutable state, perform external I/O, or invoke model or action callbacks. Keep model protocols, tools, context policy, retries, and platform capabilities in the host or adapters.
+- **Memory safety.** Check lengths, capacities, and integer overflow. Respect C object access and alignment rules. Make ownership and buffer lifetimes explicit. Never rely on undefined behavior.
+- **State correctness.** Match results to requests. Duplicate, mismatched, late, or out-of-phase events must not incorrectly advance state. Issue no new model or action requests after cancellation or termination.
+- **Bounded resources.** Respect memory, queue, and step budgets. Report exhaustion explicitly as the contract requires. Never silently truncate or drop data, or allow unbounded growth.
+- **Visible errors.** Distinguish API misuse, external execution failures, and fatal runtime errors. Do not swallow errors, fabricate success, or hide defects with implicit recovery. Protocol completion does not prove that the user's goal was met.
+- **Explicit authority.** Model output is not authorization. The host must validate and authorize actions before execution. Cancellation does not undo side effects. A microkernel is not a sandbox.
 
-测试可以先于或伴随实现；主线优先不等于只测正常路径。基础契约、语言规则和已知风险本身就是依据，无须等待线上事故才处理。
+## 3. Use clean code and deep modules to reduce the caller's burden
 
-## 5. 注释说明契约与原因
+Favor correctness, clear contracts, and low overall complexity over mechanical rules about function size, parameter counts, or layers.
 
-- **所有代码注释使用英文。** 包括源码、头文件、测试、构建文件、脚本和文档代码示例中的 Doxygen、块注释、行尾注释、TODO/FIXME 及目录示例注释。Markdown 正文、用户文本和测试数据不受此限制。
-- **公共接口用 Doxygen 描述契约。** 以调用者只读头文件即可正确使用为标准，记录第 3 节要求的必要语义，不堆叠空洞模板，不在声明和实现中复制同一份接口说明。
-- **核心实现用局部叙述解释原因。** 借鉴 Literate Programming，说明非显然的处理顺序、取舍和不变量，尤其是状态转换、取消、预算、内存和协议转换。简单代码不逐行复述；逻辑变更同步更新注释，不用注释承诺未经测试的不变量。
+- **Express meaning in code.** Use names, types, and control flow that reflect responsibilities and state. Minimize implicit conventions and invalid field combinations. Do not use long comments to compensate for confusing structure, or a macro system to simulate an object framework.
+- **Express intent in interfaces and behavior in contracts.** Expose what a module does, not its internal steps. Commands request work; results report facts. Specify preconditions, inputs, outputs, state changes on error, ownership, validity, concurrency, and side effects. Distinguish requesting, accepting, executing, and completing an operation.
+- **Hide complexity behind a small conceptual interface.** Callers should need only the public contract, not internal layouts, algorithms, or protocols. Neither function counts nor line counts measure module depth. Even a few entry points can be shallow if they require many modes, flags, or implicit sequences. Hide implementation details, not necessary failure or lifetime constraints.
+- **Keep responsibilities cohesive and give each fact one authority.** Do not redefine state, request correlation, budgets, or completion across layers. The host does not recompute kernel state or interpret provider protocols. Modules maintain their own invariants instead of making callers repair them. A deep module does not collect unrelated responsibilities.
+- **Abstract only real commonality and variation.** Extract code to encapsulate a rule, isolate change, or simplify use. Avoid empty forwarding layers, forced sharing based on superficial similarity, and frameworks for hypothetical extensions. Before adding a kernel capability, show why the host or an adapter cannot naturally own it.
+- **Review from the call site.** Start with a minimal calling sequence or test. Look for leaked internal knowledge, duplicated rules, or manual coordination of private steps. Specify necessary cross-module ordering in contracts and keep internal sequencing private. Fix responsibilities and ownership before adding wrappers that mask coupling.
 
-不要求注释密度，不引入文学化编程工具链；Doxygen 文档生成可选，不得成为构建或运行依赖。
+## 4. Start with the smallest complete loop
 
-## 6. 验证、评审与交付
+1. **Establish a verifiable path.** Define the inputs, outputs, state, and responsibilities for context → decision → action → feedback → next decision → completion. First close the loop offline with a Fake policy and actions. Feedback must affect the next decision; never script the final success.
+2. **Use the same execution path.** Fake and real models share one adapter contract and the generic Host. Do not build a separate test loop. OpenAI is the first live integration; the coding CLI is a reference application, not the center of the architecture. Keep provider differences in wiring and adapters.
+3. **Find the cause before adding mechanisms.** Use reproducible tests to record input events, output requests, IDs, state changes, and the point of failure. Determine whether the cause lies in the state machine, context, protocol, action execution, or an existing constraint. Do not pile on retries, fallbacks, or recovery, then relax limits, add exceptions, or suppress errors to make the main path work. Document each setting's units, purpose, source, and scope.
+4. **Retest the original failure case and rerun the main path.** Give each change one verifiable goal. If it introduces false rejections, duplicate execution, stalls, or more cross-layer coordination, fix the responsibilities and state model before adding more patches.
 
-- **验证实际行为。** 内核和 Fake 驱动的 Host 测试使用确定性输入，不依赖网络、密钥或真实模型。行为变更补充测试，修复缺陷尽可能先构造能暴露旧问题的回归用例；覆盖设计验收及相关错误、取消、容量和生命周期边界，核心不变量必须有测试。
-- **不削弱证据制造成功。** 不删除有效断言、跳过失败用例或无依据放宽限制。若测试错误，先说明与哪条契约冲突，再修正。
-- **使用真实验证入口。** 使用仓库实际提供的构建与测试命令；C 实现在工具链支持时启用编译警告及内存／未定义行为检查。区分确定性测试、真实模型实验和未验证环境，不把文档推演或可行性探针当作实现验证。
-- **按结果与复杂度评审。** 先检查主线与用户目标，再检查基础契约、职责边界与调用者负担，最后判断额外机制和优化是否必要。接口数、函数长度、测试数量和抽象层数不能代替这些判断。
-- **控制修改范围。** 保护用户改动，不夹带无关重构、格式化、依赖或构建迁移，不照搬参考项目。行为或接口变化时同步设计、注释与测试；草案可按证据调整，改变已确认的架构或公共契约须明确提出，不能静默发生或只改文档来合理化缺陷。
-- **如实交付。** 简述改动、依据、实际执行的命令与结果、风险和未验证项；无法验证时说明原因。仅修改文档时不声称完成代码验证。构建和使用命令在入口建立后维护于 README 或模块文档，不在此复制。
+Write tests before or alongside implementation. Prioritizing the main path does not mean testing only success. Foundational contracts, language rules, and known risks are sufficient reasons to act before a production incident.
+
+## 5. Use comments to explain contracts and reasoning
+
+- **Write all code comments in English.** This includes Doxygen, block and end-of-line comments, TODO/FIXME notes, and annotations in directory examples across source files, headers, tests, build files, scripts, and documentation code samples. This rule does not apply to Markdown prose, user text, or test data.
+- **Document public contracts with Doxygen.** A caller should be able to use the API correctly from the header alone. Cover the relevant semantics from section 3. Avoid empty templates and do not duplicate the same interface description in the declaration and implementation.
+- **Explain non-obvious decisions near the implementation.** Borrow from literate programming to explain ordering, trade-offs, and invariants, especially for state transitions, cancellation, budgets, memory, and protocol conversion. Do not narrate simple code line by line. Update comments with the logic and do not promise untested invariants.
+
+There is no comment quota. Do not introduce a literate programming toolchain. Doxygen generation is optional and must not become a build or runtime dependency.
+
+## 6. Verify, review, and deliver
+
+- **Verify actual behavior.** Use deterministic inputs for kernel and Fake-driven Host tests, without a network, credentials, or live models. Test behavior changes. For defects, first write a regression case that exposes the old failure whenever possible. Cover design acceptance criteria and relevant error, cancellation, capacity, and lifecycle boundaries. Test all core invariants.
+- **Never weaken evidence to manufacture success.** Do not remove valid assertions, skip failing cases, or relax limits without justification. If a test is wrong, explain which contract it contradicts before correcting it.
+- **Use real verification entry points.** Run the repository's actual build and test commands. Enable compiler warnings and memory and undefined-behavior checks for C when supported. Distinguish deterministic tests, live model experiments, and unverified environments. A design walkthrough or feasibility probe is not implementation verification.
+- **Review outcomes and complexity.** Check the main path and the user's goal first, then foundational contracts, responsibility boundaries, and caller burden. Finally, decide whether added mechanisms or optimizations are justified. Interface counts, function length, test counts, and abstraction layers cannot answer those questions.
+- **Control scope.** Protect user changes. Avoid unrelated refactoring, formatting, dependencies, and build migrations. Do not copy reference projects wholesale. Update the relevant specification, comments, and tests with behavioral or interface changes. Change the architecture document when a cross-module decision changes. Revise drafts based on evidence, but explicitly propose changes to confirmed architecture or public contracts. Never change them silently or rewrite documentation to excuse a defect.
+- **Report accurately.** Summarize changes, rationale, commands actually run, results, risks, and unverified items. Explain why any verification was not possible. Do not claim code verification for documentation-only work. Once build and usage commands exist, maintain them in the README or module documentation, not here.

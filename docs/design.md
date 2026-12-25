@@ -1,830 +1,327 @@
-# mu-harness 设计文档
+# mu-harness architecture
 
-> **μ — A minimal agent harness in C**
->
-> 内核负责推进，宿主负责执行；机制保持稳定，策略留给外部。
+> **Design the environment, not the workflow. Provide primitives, not prescriptions.**
 
-- 状态：M1 离线主线与 M2 首个真实只读闭环已通过；Anthropic、Kimi、GLM、DeepSeek、豆包和 Gemini 与 Codex 共用既有接口、Host 和只读工具，已完成离线验证；Codex 与 DeepSeek V4.1 Flash／max 已有真实只读闭环证据，其他五家仍仅离线验证。M3 的四工具、逐次授权和根 `AGENTS.md` 加载已实现；Fake 与 Codex＋假传输已通过同一真实 C 修复离线闭环。随后 DeepSeek `deepseek-flash`＋max 已通过真实 C 修复、外部 oracle 和 CLI 在途 HTTPS Ctrl-C 验收，M3／M4 当前 Linux 验收完成（计划第 19 节）；随后 Codex TUI 真实修复闭环也通过（计划第 23 节）；不宣称其他服务账号、跨平台或 TUI 整体生产验收均已通过。
-- 实现语言：C。
-- 目标版本：v0.1。
-- 公共 C 类型和调用契约维护于 `include/` 头文件；当前不承诺稳定 ABI。
+This document defines the responsibilities and guarantees that span modules. See the [public headers](../include/) for exact C calling contracts, [extension boundaries](#9-extension-boundaries) for the specifications of individual capabilities, and the [implementation plan](implementation-plan.md) for milestones, acceptance evidence, and historical limitations.
 
-配套文档：
+[Principles](#2-architectural-principles) · [Dependencies](#4-architecture-and-dependencies) · [Execution](#5-execution-model) · [Commit protocol](#62-commit-protocol) · [Failures](#72-error-categories) · [Security](#8-execution-environment-and-security) · [Review](#10-architecture-decision-criteria)
 
-- [首版参考应用：OpenAI adapter + CLI](openai-agent.md)：用第一个真实模型适配器验证完整 Agent 闭环，不将框架绑定到 OpenAI。
-- [实现计划](implementation-plan.md)：从 mukernel 与适配契约到真实 Agent 闭环的阶段与验收标准。
-- [模型提供方扩展](providers.md)：现有统一接口、CLI 装配及各服务／原生协议的边界。
-- [本地工具](tools.md)：静态工具的装配、授权、参数、结果与资源边界。
-- [从一次交付反推工具设计](tool-delivery-research.md)记录工具、历史和真实工作区的对照结果及采用边界。
-- [TUI 会话工作台](tui.md)：有界多轮、应用与终端边界、提交观察契约和阶段验收。跨进程接续见[会话管理](session-management.md)。
-- [Memory 蓝图](memory.md)：已批准分阶段实施的存储／策略／视图及模型辅助压缩边界；当前进展见 [Memory 计划](memory-plan.md)，不将目标当成已实现能力。
-- [版本提示与命令行升级](update-design.md)说明 Linux 和 macOS 两个 CLI 的构建身份、启动检查和显式升级。正式发行待验收，参考 [Codex 与 Pi 调研](update-research.md)。
+<a name="1-定位与设计哲学"></a>
 
-## 1. 定位与设计哲学
+## 1. Purpose and design philosophy
 
-mu-harness（μ）是一个以 C 实现、采用微内核架构的极简 Agent Harness。
+**mu-harness (μ) is a minimal agent harness in C.** It gives an agent an environment in which to devise, execute, and verify a solution within explicit permissions and budgets. The application defines the user's goal, acceptance criteria, and mandatory constraints. The agent chooses how to proceed from the evidence it receives.
 
-它不是把所有 Agent 功能做小，而是只保留让 Agent 运转的最小机制。模型协议、工具实现、存储和界面可以复杂，但这些复杂度不应进入内核。
+The kernel advances state. The host performs the work. A user may require a plan, a particular test, or approval before a change. The application enforces those requirements without turning one project's workflow into the generic execution algorithm.
 
-> **设计环境，而不是预设工作流；提供原语，而不是规定解决方法。**
->
-> Design the environment, not the workflow. Provide primitives, not prescriptions.
+The coding CLI is a reference application, not the definition of an agent. OpenAI is the first live integration, not an architectural dependency. The same kernel can serve an editor, server, or embedded application. The kernel requires a compatible C compiler, sufficient storage, and standard memory operations or verified equivalents. A complete application also needs a host that supplies its external capabilities.
 
-μ 为 Agent 提供一个能在授权和预算内自主构造、执行和验证解决方案的环境。应用明确用户目标、验收条件和不能越过的边界；决策器根据观察选择下一步。任务要求的顺序和审批仍须遵守，但某个应用的解题步骤不应固化在通用 Host 或 `mukernel` 中。
+Use `mu-harness` for the project, `mu` for the CLI, and `mukernel` for the microkernel module. Use ASCII in identifiers and paths, `mu_` for the public C API, `MU_` for project constants, macros, environment variables, and build options, and `μ` for the logo. Preserve third-party names. The public API does not imply a stable ABI.
 
-### 1.1 核心原则
+<a name="11-核心原则"></a>
 
-#### 环境优先的架构原则
+## 2. Architectural principles
 
-这里的环境包括宿主提供的能力、可见的上下文、执行约束和结果反馈。以下原则适用于整个框架，不限定操作系统、命令语言或工具数量。
+The environment includes the capabilities an application makes available, the context an agent can see, the limits on execution, and the evidence returned. These principles apply to the whole system, not just the tools advertised to a model.
 
-1. **环境优先（Environment First）**：先看获准的环境已有何种程序、库和服务。能满足契约就复用，让项目扩充能力时不必逐项修改通用执行循环或模型协议。
-2. **提供原语，不穷举操作（Primitives over Enumeration）**：围绕执行、观察和控制提供可组合的能力。确定性步骤可以合并；需要新判断、变更授权范围或确认不可逆影响时，保留相应的决策点。
-3. **让计算靠近数据（Computation near Data）**：在获准访问数据的环境内完成筛选、聚合和转换。只把下一步判断所需的有界证据交给决策器，不让模型逐条搬运中间数据。
-4. **证据优先于输出（Evidence over Output）**：把观察关联到具体请求和输入，区分执行结果、实际影响与目标验收。上下文、用户界面和恢复流程按各自权限使用同一份事实，不把摘要或终答当作执行凭证。
-5. **约束执行环境（Constrain the Environment）**：宿主校验和授权决定动作能否开始，平台负责强制限制运行中可访问的资源。提示词、工具名称和命令文本检查不能代替隔离；不能保证的边界必须明示。
-6. **新增接口须证明价值（Earn Every Tool）**：新增工具、宿主接口或内核机制前，说明现有组合缺少哪项权限边界、生命周期管理或结果保证，或用对照证据说明新方案能降低完成任务的成本。入口多少本身不是目标。
+1. **Environment first.** Reuse authorized programs, libraries, and services when they meet the contract. Adding a project utility should not require a new branch in the Host or a change to the model protocol.
+2. **Primitives over enumeration.** Offer composable ways to execute, observe, and control work. Combine deterministic steps, but preserve decision points that require judgment, new authority, or confirmation of irreversible effects.
+3. **Computation near data.** Filter, aggregate, and transform data where access is authorized. Return bounded evidence for the next decision rather than passing every intermediate value through the model.
+4. **Evidence over output.** Tie observations to requests and inputs. Distinguish what ran, what changed, and whether the user's goal was met. Context, presentation, and recovery draw on the same facts within their respective permissions.
+5. **Constrain the environment.** Authorization decides whether an operation may start. The execution environment must enforce any promised restrictions while it runs. State what cannot be enforced.
+6. **Earn every tool.** Justify each new interface or mechanism by a missing guarantee or a measured improvement in completing the task. Neither a single shell nor a fixed catalog is a design goal.
 
-#### 工具与执行环境的五项基本属性
+### Five properties to check on a real task
 
-这些属性由各层共同保证。评审时沿一次真实任务检查相关边界，不要求每个工具各自实现一套运行时，也不假定所有宿主都提供 Shell、沙箱或持久化。
-
-| 属性 | 设计与评审问题 |
+| Property | Question for the design |
 | --- | --- |
-| **可编程性** | Agent 能否按任务组合已有能力、根据反馈调整方法？若允许生成临时程序，能否在同一授权范围内验证和复用它，而不自动获得安装、持久化或共享权限？ |
-| **可观测性** | 能否区分提议、拒绝、已尝试和已确认的结果？输出截断或证据过期时，能否指出缺口，并在获准且仍有记录时查阅原始证据，而不重做动作？ |
-| **可约束性** | 谁在何处强制执行权限与资源上限？组合操作、子进程和委派是否仍受相应约束？无法提供所需限制时，能否在执行前明确拒绝？ |
-| **可验证性** | 能否依据用户的验收条件独立核对实际结果？输入改变后，能否区分历史通过、尚未复测和当前无法确认，而不以进程退出码或协议完成代替验收？ |
-| **可恢复性** | 执行后、确认前中断，谁负责清理资源、核对未决影响？接续时能否复核现场、权限和剩余预算，不盲目重放动作？无法安全接续时能否明确停止并说明原因？ |
+| **Programmability** | Can the agent combine capabilities and adapt to feedback? If it can create a temporary program, can it test and reuse it without implicitly gaining installation, persistence, or sharing rights? |
+| **Observability** | Can a caller distinguish a proposal, denial, attempt, and confirmed result? Can it identify missing output and inspect retained evidence without repeating the work? |
+| **Enforceable constraints** | Who enforces permissions and resource limits for composed operations, children, and delegates? Can the host refuse before execution if a required limit is unavailable? |
+| **Verifiability** | Can someone independently check the outcome against the user's criteria for the actual inputs, distinguishing a current result from a historical pass or an unknown? |
+| **Recoverability** | If execution stops before confirmation, who owns cleanup and reconciliation? Can the task resume with checked state, permissions, and budget, or stop explicitly without replaying effects? |
 
-#### 微内核的设计约束
+These properties are shared across layers. They do not require every tool to implement a runtime or every host to provide a shell, persistence, or a sandbox.
 
-1. **极简**：没有真实需求，不增加抽象、依赖或子系统。
-2. **高效**：内存有界、控制流明确，不隐式创建线程或执行 I/O。
-3. **可移植**：内核不依赖操作系统，由宿主提供外部能力。
-4. **机制与策略分离**：内核推进状态；模型选择、授权、重试和上下文管理由外部决定。
-5. **显式优于隐式**：所有权、资源限制、生命周期和失败路径必须可见。
-6. **可独立测试**：不用网络、模型或文件系统，也能完整测试内核。
+## 3. Core concepts
 
-“极简”不等于省略错误处理；“高效”不等于以隐式共享状态或不安全的内存操作换取速度。
-
-### 1.2 可移植性的准确承诺
-
-> 内核只要求兼容的 C 编译器和足够内存；外部能力由宿主提供。
-
-不承诺完整 Agent 可以无条件运行于字面意义上的“任何环境”。网络访问、本地模型推理、文件操作等能力仍然取决于具体宿主。
-
-同一个内核可以被用于命令行、服务端、编辑器、WebAssembly 或嵌入式宿主；这些平台的适配代码不进入内核。
-
-### 1.3 命名定稿：mu-harness / mu / μ / mukernel
-
-| 用途 | 名称 |
+| Concept | Responsibility |
 | --- | --- |
-| 项目／仓库 | `mu-harness` |
-| CLI 命令 | `mu` |
-| Logo | `μ`（希腊小写字母 mu） |
-| 微内核模块 | `mukernel` |
-| 公共 C API 前缀 | `mu_` |
-| 项目常量、宏、环境变量与构建选项前缀 | `MU_` |
-
-mu-harness 采用 **microkernel（微内核）架构**，执行内核命名为 **`mukernel`**。名称由 mu（μ，在此表示 micro／微）与 kernel（内核）组成，明确对应“微内核”。这是项目的模块命名，不是 microkernel 的通用缩写。
-
-`mukernel` 只保留 Agent 执行不可缺少的状态、请求/事件、生命周期与必要预算，把模型协议、工具、传输和平台能力放在外部适配器中。“微”描述最小职责与依赖边界，不是通过省略正确性契约来追求代码行数，也不是实现一个操作系统内核。
-
-项目名、CLI 命令和内核模块名各有用途，不混用。代码、目录与命令使用 ASCII 命名；Logo 固定为单个 `μ`，不将 Unicode 符号混入程序标识与路径。第三方约定的名称（例如 `OPENAI_API_KEY`）保持原样。中文叙述中的“内核”均指 mukernel。
-
-本节确定命名，不代表仓库／包名可用性及 `mu` 命令冲突已经核查，也不冻结仍处于草案阶段的 API/ABI。
-
-### 1.4 框架目标与首版验证主线
-
-架构关系为 **`mu-harness = mukernel + adapters + host`**，不依赖特定提供方或应用类型。
-
-OpenAI 是首版真实模型接入与端到端验收的主线，不是架构中心。编码 CLI 是首个参考应用，用来验证读文件、执行动作和反馈决策的闭环，不把 mu-harness 的用途限定为编码 Agent。
-
-M2 先实现一个真实提供方和必要的 Fake 测试适配器，经同一契约与通用宿主完成闭环。随后按同一扩展点加入 Anthropic Messages、四家 Chat Completions 和 Gemini generateContent，不新增模型抽象层；不同提供方的真实接入证据分别验收。
-
-## 2. Agent 的四个核心概念
-
-| 概念 | 职责 | 回答的问题 |
-| --- | --- | --- |
-| Context：上下文 | 提供任务、历史交互和执行结果 | 现在知道什么？ |
-| Policy：决策器 | 根据上下文决定下一步 | 接下来做什么？ |
-| Action：动作 | 表示可以执行的能力 | 能做什么？ |
-| Runner：执行器 | 推进决策、执行与反馈循环 | 如何持续运行？ |
-
-基本循环：
+| **Context** | Supply the task, relevant history, and observations available for the next decision. A selected view need not contain the entire history. |
+| **Policy** | Decide what to do next. A language model, rule, local program, or test double can implement a policy. A model is not the whole agent. |
+| **Action** | Request use of an external capability, such as a file operation or service call. A request does not establish permission or execution. |
+| **Runner** | Advance the decision and feedback loop using an explicit state machine. A runner is not a thread, a service, or a mandatory blocking loop. |
 
 ```text
-Context → Policy → Decision
-                     ├── Finish → 结束
-                     └── Action → Observation → 更新 Context ──┐
-   ▲                                                          │
-   └──────────────────────────────────────────────────────────┘
+Context → Policy → Decision ──┬── Finish
+   ▲                          └── Action → Observation
+   └────────────────────────────────────────────┘
 ```
 
-### 2.1 Context
+A policy can finish without tools. When it requests actions, actual observations, including failures and denials, inform the next decision. Planning is a policy choice. Memory selects or preserves context. Skills organize capabilities. Applications compose workflows and multiple agents without introducing a planner, workflow language, or scheduler into the kernel.
 
-上下文包含用户任务、历史消息、动作调用与结果，以及决策所需的其他信息。
+A **Run** is one kernel instance from initialization through termination or abandonment. A **session** can retain committed history and a model instance across Runs. An application **task** can span Runs and instances while retaining its workspace, goal, and shared allowance. Keep these scopes distinct when correlating results or accounting for resources.
 
-上下文在概念上属于 Agent，但其完整存储不必位于 mukernel 中。宿主管理规范化的任务、交互和动作结果，mukernel 仅保留推进执行所需的控制状态。
+<a name="3-架构与依赖方向"></a>
 
-模型适配器拥有提供方专属的会话状态与协议历史投影；宿主控制其生命周期和资源预算，但不解释其中的原生消息字段。具体所有权见第 3 节。
+## 4. Architecture and dependencies
 
-历史持久化、检索、摘要、裁剪及模型 token 预算属于外部上下文策略。
+**`mu-harness = mukernel + adapters + host`**. Application wiring chooses concrete adapters and policies. The generic Host depends on the kernel API and adapter contracts. It takes requests from the kernel, invokes adapters, and feeds normalized events back. The kernel never calls the Host or an adapter.
 
-### 2.2 Policy
+<a name="11-目录结构与扩展归属"></a>
 
-决策器通常由大语言模型实现，也可以是规则、本地程序或测试桩。
-
-模型只是决策器的一种实现，不等同于 Agent。第一版对外请求可使用 `MODEL_REQUEST` 这一易理解的名称，但内核不得依赖某一家模型服务或模型实现方式。
-
-### 2.3 Action
-
-动作表示外部可执行的能力。工具调用是其主要形式，例如读取文件、运行命令、搜索或调用服务。
-
-内核表达动作请求，不实现动作，也不直接持有操作系统权限。没有可用动作时，决策器仍可直接完成任务。
-
-### 2.4 Runner
-
-执行器是一个显式状态机实例，不是内置线程、后台服务或必须阻塞运行的循环。
-
-Agent 实例无需对应庞大的对象体系。宿主反复取出请求、执行请求并反馈事件，即可驱动一个实例。
-
-### 2.5 不作为独立核心概念的功能
-
-- **Memory**：短期记忆属于上下文；长期记忆通过存储或动作扩展提供。
-- **Planner**：规划属于决策策略，不预置独立规划子系统。
-- **Skill**：属于上层能力组织与适配。
-- **Workflow**：属于宿主编排，不向内核引入工作流语言。
-- **多 Agent**：通过组合多个实例实现，不预置代理间调度系统。
-
-这些功能可以存在，但不能仅因为常见于其他框架，就成为 mu-harness 内核的一部分。
-
-## 3. 架构与依赖方向
-
-```text
-Host：CLI / 服务 / 编辑器 / 嵌入式应用
-负责装配、上下文生命周期、权限与外部执行调度
-    │
-    ├── mukernel
-    │   状态机、请求/事件、关联、生命周期、预算
-    │
-    └── adapters
-        ├── 模型：Fake / Codex Responses / Anthropic Messages / Chat Completions / Gemini
-        ├── 工具：读取、写入、编辑、执行
-        └── 平台/传输：POSIX、libcurl 等具体实现
-```
-
-宿主取得 mukernel 请求后，通过适配契约执行外部操作，再向 mukernel 反馈标准化事件。**mukernel 不调用适配器，也不依赖宿主、提供方协议或平台库。**
-
-宿主的装配入口可以选择具体适配器并提供配置；通用执行流程只能依赖 mukernel API 和适配契约，不能按 OpenAI 或其他提供方编写分支。模型适配器可以使用可替换的传输实现，但不得直接调度工具。
-
-这里的“微内核”描述职责和依赖边界，不意味着操作系统式微内核、进程隔离或动态插件加载。
-
-### 3.1 最小适配契约
-
-适配层从第一版起就是实际边界，而不只是预留目录。契约以以下输入、输出和状态所有权为基线，具体 C 结构与签名见 [mu_adapter.h](../include/mu_adapter.h)：
-
-| 适配类别 | 输入 | 输出 | 自身拥有的状态 |
-| --- | --- | --- | --- |
-| 模型适配器 | 任务指令、规范化上下文/新增记录、可用工具描述及请求关联信息 | 完成或动作批次等标准化决策，或明确失败 | 提供方会话状态、协议历史投影、原生调用标识映射 |
-| 工具适配器 | 宿主已授权的动作、参数及关联信息 | 规范化成功/失败结果与执行证据 | 本次操作所需的文件、进程等资源 |
-| 平台/传输适配 | 外层模块提出的 I/O 请求及容量、超时、取消要求 | 数据与明确的完成/失败状态 | 连接、句柄等平台资源 |
-
-模型和工具适配契约至少明确：初始化与销毁、输入输出、请求关联、缓冲区所有权、错误表达和取消行为。工具描述表达能力与参数要求，不暴露提供方专属的外层请求结构；必要的标准 schema 可以作为数据使用，不另建 DSL。
-
-M1 使用普通 C 函数、静态链接和模型／工具各自的小函数表。模型通过 `open → prepare → commit/discard → close` 管理不透明状态；工具通过 `open → validate → execute → close` 管理本次任务资源。模型输出声明 `max_actions` 和 `max_bytes` 上界，工具声明 `max_output_bytes`；Host 据此预留公共记录空间，而不是在副作用发生后才尝试分配。普通外部失败返回规范化失败决策／观察；回调无法形成合法有界结果才报告宿主失败。
-
-参考 Host 采用同步调用。适配器可查询同一取消标志，但返回后不能留下继续借用调用输入的后台操作；取消查询一旦为真，直到任务结束保持为真。工具在取消时仍应形成有界观察，Host 只把它作为诊断交还。`close` 失败时不释放不透明实例，Host 把句柄交回调用者，由调用者在释放相关配置／资源前显式清理。这不承诺异步调度或进程取消已经实现。
-
-账号认证属于具体提供方／应用装配边界，不是内核事件或 Agent 动作。M2 的 Codex 登录在运行任务之前完成，凭证由 mu 独立持有；浏览器、设备轮询、刷新及文件存储不进入通用 Host。当前认证命令不调度模型或工具，不能作为闭环完成证据。
-
-不同类别不强行共用一个万能接口；平台/传输只抽取实际需要的边界，不预建完整跨平台框架或插件注册系统。
-
-### 3.2 上下文与私有状态的所有权
-
-- **宿主**是规范化任务、动作与观察记录的权威来源，负责其生命周期与应用策略。
-- **模型适配器**是提供方私有协议状态的权威来源，负责原生输出项、推理关联信息及提供方 ID 映射。由公共记录生成的协议历史只是投影，不能成为另一套可独立修改的任务历史。
-- 宿主可以持有适配器的不透明状态句柄，并配置容量、创建和销毁实例，但不读取私有字段或自行拼装提供方请求。
-- **mukernel**只拥有执行控制状态，不保存完整会话历史，也不解释模型协议或工具业务数据。
-- 公共记录、适配器状态和 mukernel 不能在不一致时继续运行。不能用隐式重试补偿失败，也不能把尚未接受的结果当成已提交历史。
-
-本节是跨模块提交顺序的权威定义。**预留**只保证容量，**暂存**只准备待接受的数据，二者都不改变已提交历史；**接受**指 `mu_feed` 返回 `MU_OK` 并推进内核；**提交**才使公共记录和适配器私有状态生效。接受也可能确定预算或容量耗尽的终止结果，不代表一定产生下一次外部请求。
-
-1. Host 为任务输入预留并暂存公共记录。处理外部请求时，先检查当前请求和权限，并依据有界输出契约为必需结果预留容量；预留失败时不得执行动作，按第 7.2 节报告宿主失败。
-2. 模型适配器完整验证响应，暂存标准化决策及私有状态变更；Host 暂存对应公共记录。动作的成功、失败或权限拒绝都暂存为观察；只有已授权的动作才实际调用工具。各模块自行封装分配、协议和暂存细节，不要求 Host 操作私有字段。
-3. Host 通过 `mu_feed` 投递对应的 `USER_INPUT`、`MODEL_RESULT` 或 `ACTION_RESULT`。正常调度中预期应被接受的事件遭拒时，丢弃暂存状态、报告宿主失败；已取消请求的迟到结果不再投递，按第 7.3 节处理。
-4. 只有事件被接受，Host 和模型适配器（如有暂存变更）才提交。提交只完成预先准备好的本地变更，不再分配内存、执行 I/O 或引入新的可失败验证。在接受与提交之间不取出下一请求，也不处理新的取消事件；信号只通知宿主，在该有界局部段前后串行处理。
-5. 若发现可检测的提交保证违反，或动作执行后结果无法正确关联，按第 7.2 节保留诊断并报告宿主失败；不回滚已推进的内核，不伪造已提交历史，不重放动作。
-
-这是一段局部提交协议，不是通用事务系统。普通模型或工具失败只要能形成、记录并提交合法结果，仍按模型／动作结果处理，不一概升级为宿主失败。
-
-公共记录的前端观察发生在上述提交完成之后，不插入接受与提交之间。可选同步观察回调只接收本次新增的已提交记录；其失败是独立的 Host 观察阶段失败，不能回滚提交、伪造取消或领取尚未取出的 FINISH。未提交诊断和清理结果仍由运行返回值交还，不作为正常历史通知。具体契约见 [TUI 第 3 节](tui.md#3-先建立的-host-观察契约t1) 和 `mu_host.h`；内核与模型协议不因此增加 UI 事件。
-
-### 3.3 可替换性验收
-
-- Fake、Codex、Anthropic、四家 Chat 服务和 Gemini 经过同一条通用宿主执行路径，区别仅在装配、配置和适配器内部。
-- 更换模型提供方不修改 mukernel、通用执行流程或工具实现；移植平台不要求修改 mukernel。
-- mukernel、离线宿主测试可在不编译 OpenAI/libcurl 的情况下独立运行。
-- 选择发生在任务开始前；不承诺运行中切换模型、跨提供方迁移私有会话或自动故障转移。新增服务的离线契约通过不代表真实账号／模型已验证。
-
-### 3.4 多提供方的最小充分实现
-
-`mu_model_adapter_t` 是唯一模型扩展接口，各实现自行定义配置类型。提供方／服务决定端点与身份，协议决定消息和完成语义，具体模型／模式决定参数和能力；不把名称或“兼容 OpenAI”当作可替换证据。
-
-`app/provider.c` 只拥有被选择服务的配置、凭证和传输诊断，返回现有 descriptor；它在读取凭证前按服务和型号校验原生参数。`app/catalog.c` 提供本地型号建议和可覆盖的思考档位，供选择器、用户设置和装配共用。Codex 与 DeepSeek 的 `--reasoning-effort` 映射见[提供方文档](providers.md#2-当前装配)，不是跨提供方能力承诺。`app/run.c` 与 `app/tui/` 分别负责文本与交互入口；共享 `app/task.c` 配置应用预算、工具与存储，由 `app/context.c` 准备初始用户上下文后调用 Host。只有装配认识服务名称，通用循环不认识厂商。各协议的原生历史、签名、流事件与 ID 映射留在适配器，工具参数 schema 不携带厂商请求外壳。
-
-四个原生协议在 `adapters/shared/json.c` 共用有界 JSON 读写，在 `adapters/shared/projection.c` 共用代际、历史游标和观察关联检查。追加时只接受新回合的 USER 或与上一批调用一一对应的完整观察；重建时直接从公共证据编码，不拼接上一代的私有历史。原生消息格式、调用 ID 映射、签名和结果顺序仍由各协议处理。只有提交才切换历史和游标。
-
-第二个协议暴露的实际共性是单次有界 HTTPS 执行及 CLI／认证输出，不是万能会话引擎：前者位于 `adapters/shared/http.c`，后者位于 `adapters/shared/posix_output.c`；端点与认证头仍由各服务绑定。没有为未来品牌建立空实现、插件注册或通用凭证结构。后续五家扩展在实际协议一致处共享 `models/protocols/chat_completions/`，服务目录保留固定端点／身份绑定；Gemini 的 generateContent 独立实现。共享 API-key 头构造只封装安全复制／清理，不选择服务或发现凭证。原生 reasoning／加密块／thought signatures 留在各协议私有历史，不进入公共上下文。具体支持模式、资源限制和共同契约测试见 [providers.md](providers.md)。
-
-## 4. mukernel 职责
-
-内核只负责：
-
-1. 维护执行状态和终止状态。
-2. 表达下一步需要外部执行的请求。
-3. 接收标准化结果，验证其与当前请求的关联，并推进状态。
-4. 执行必要的资源约束，包括步数预算和内部容量检查。
-
-可以将内核理解为：
-
-```text
-当前状态 + 输入事件 → 新状态 + 待执行请求
-```
-
-内核不直接执行副作用：不发起 HTTP 请求、不执行 shell、不读写文件、不读取时钟，也不创建线程。
-
-宿主负责事件循环；内核不要求宿主采用特定的同步或异步框架。
-
-## 5. 事件与请求协议
-
-### 5.1 输入事件
-
-第一版只需要以下事件类别：
-
-| 事件 | 含义 |
-| --- | --- |
-| `USER_INPUT` | 开始一次任务 |
-| `MODEL_RESULT` | 标准化决策结果或决策请求失败 |
-| `ACTION_RESULT` | 动作执行结果或动作失败 |
-| `CANCEL` | 请求取消当前任务 |
-
-`MODEL_RESULT` 不是原始 HTTP 响应。模型适配器负责协议解析，并生成内核理解的决策结构。
-
-一次成功决策应明确表示以下一种情况：
-
-- 完成任务，可附带最终输出。
-- 请求一个或多个动作，可附带文本内容。
-
-仅包含文本的最终回答可以由适配器转换为完成决策。空决策或结构不合法的结果必须得到明确处理，不能导致隐式无限循环。
-
-### 5.2 输出请求
-
-| 请求 | 含义 |
-| --- | --- |
-| `MODEL_REQUEST` | 请求宿主基于当前上下文进行决策 |
-| `ACTION_REQUEST` | 请求宿主执行指定动作 |
-| `FINISH` | 通知宿主任务结束及结束原因 |
-
-`FINISH` 原因至少区分 `COMPLETED`、`REFUSED`、`CANCELLED`、`MODEL_FAILURE`、`BUDGET_EXHAUSTED`、`CAPACITY_EXHAUSTED` 和 `RUNTIME_ERROR`。内核完成/拒绝/取消等任务结果不替代宿主对用户目标的验证。
-
-请求及其结果必须能够通过实例内唯一的请求标识关联。首版请求 ID 使用 `size_t`，从非零值开始；每实例的有限步数预算和溢出检查保证任务内不复用 ID。提供方的工具调用标识由适配层映射，不应直接决定内核协议。
-
-每个外部请求只被取出一次。重复、错配或不适用于当前阶段的结果必须被拒绝，且不能推进状态。**终止决定与通知领取分离**：生成 `FINISH` 时即确定不可改写的结束原因，使待发和在途外部请求失效；此后不再接受事件。`FINISH` 只通知已确定的结果，不等待外部响应，也不计模型／动作步数。取出通知只改变其领取状态，不能重新决定任务结局。
-
-公共状态仍使用四个值：初始化后和等待结果时均为 `MU_WAITING`；有外部请求或终止通知待领取时为 `MU_READY`；取出 `FINISH` 后为 `MU_DONE` 或 `MU_ERROR`。下表的阶段用于说明调用合法性，不要求增加公共状态枚举；宿主不得根据粗粒度状态自行推算下一请求。
-
-| 当前阶段 | 输入/调用（参数合法） | 结果 |
-| --- | --- | --- |
-| 初始化后，尚未开始任务 | `USER_INPUT` | 接受后生成 `MODEL_REQUEST`，或按预算确定终止；状态为 `MU_READY` |
-| 初始化后，尚未开始任务 | `mu_next` / `CANCEL` | 分别返回 `MU_NO_REQUEST` / `MU_INVALID_STATE`；不改变状态 |
-| 外部请求待领取 | `mu_next` | 取出一次，进入等待该请求结果的 `MU_WAITING` |
-| 等待模型结果 | 匹配的 `MODEL_RESULT` | 接受后生成动作请求或确定终止；状态为 `MU_READY` |
-| 等待动作结果 | 匹配的 `ACTION_RESULT` | 接受后生成下一动作／模型请求，或按预算确定终止；状态为 `MU_READY` |
-| 等待外部结果 | `mu_next` | 返回 `MU_NO_REQUEST`；不改变状态 |
-| 已开始且尚未确定终止，包括外部请求待领取时 | `CANCEL` | 接受并确定 `CANCELLED`，仅留下终止通知；状态为 `MU_READY` |
-| 终止通知待领取 | 任意事件，包括再次 `CANCEL` 或迟到结果 | 返回 `MU_INVALID_STATE`；保留原原因及同一份通知 |
-| 终止通知待领取 | `mu_next` | 返回一次 `FINISH`；进入 `MU_DONE` 或 `MU_ERROR` |
-| 终止通知已领取 | 任意事件或 `mu_next` | 返回 `MU_INVALID_STATE`；不改变状态 |
-
-成功取出请求或通知返回 `MU_OK`；`mu_get_status` 在所有已初始化阶段都可查询且不消费通知。`COMPLETED`、`REFUSED`、`CANCELLED` 的通知领取后为 `MU_DONE`，其余第 5.2 节列出的失败原因对应 `MU_ERROR`。这不代表用户目标已被验证。其他状态不适用或请求 ID 错配按调用错误拒绝，不改变实例；内核预算／容量耗尽则是有效事件导致的终止结果，不能混作参数错误。
-
-取消与完成以串行 `mu_feed` 调用的接受顺序决定，先确定的终止结果不被后续事件覆盖；领取通知的早晚不影响原因。宿主自身无法继续运行时使用第 7.2 节的宿主结果，不伪造内核 `FINISH`。
-
-### 5.3 宿主最小调用样例
-
-以下是 [app/host.c](../app/host.c) 的内部调用序列，已由 [离线示例](../examples/minimal.c) 和 [Host 测试](../tests/test_host.c) 落实。应用只需装配适配器、提供存储并调用 `mu_host_run`，不自行协调适配器私有步骤。本流程使用第 3.2 节的提交协议，不另定义一套规则。假设容量足够，步数预算至少允许三次外部请求；Fake 工具从测试 fixture 返回值 `v`，Fake 模型先请求取值，再根据实际观察输出 `v + 1`。
-
-| 步骤 | Host 调用与模块责任 | 可观察结果 |
-| --- | --- | --- |
-| 1 | `mu_storage_size` 计算容量，调用者提供存储，`mu_init` 初始化 | `MU_WAITING`，无请求；初始化失败则不开始任务 |
-| 2 | 预留并暂存用户任务，`mu_feed` 投递 `USER_INPUT`；接受后提交任务记录 | `MU_READY` |
-| 3 | `mu_next` 取得 `MODEL_REQUEST`，示例 ID 为 1；预留决策记录容量后，经模型适配契约准备并暂存取值决策 | `MU_WAITING`；私有协议仍由适配器封装 |
-| 4 | Host 暂存标准化决策，`mu_feed` 投递 ID 1 的 `MODEL_RESULT`；接受后提交公共记录及适配器暂存变更 | `MU_READY`，尚未执行工具 |
-| 5 | `mu_next` 取得 `ACTION_REQUEST`，示例 ID 为 2；Host 校验、授权并预留结果空间，再调用 Fake 工具一次 | `MU_WAITING`；得到真实的 fixture 值 `v` |
-| 6 | 暂存观察，`mu_feed` 投递 ID 2 的 `ACTION_RESULT`；接受后提交观察记录 | `MU_READY` |
-| 7 | `mu_next` 取得 ID 3 的 `MODEL_REQUEST`；预留决策记录容量，适配器使用已提交观察准备完成决策；Host 暂存后投递匹配的 `MODEL_RESULT`，接受后提交记录与私有状态 | `MU_READY`，`COMPLETED` 已确定，回答为 `v + 1` |
-| 8 | `mu_next` 领取 `FINISH`，Host 清理外部资源并返回内核结束结果 | `MU_DONE`；同一实例不再驱动 |
-
-把 fixture 从 `v = 7` 换成 `v = 9`，预期最终回答从 8 变成 10；这些数值只是确定性测试数据，不是配置默认值。直接完成、普通工具失败和用户取消复用同一 Host，并由对应事件和第 5.2 节规则决定分支。
-
-若步骤 5 预留失败，不调用工具、不编造 `ACTION_RESULT`，直接返回宿主失败；若步骤 6 预期应被接受的结果事件遭拒，未提交观察只作为副作用诊断交还，不进入后续决策。具体类型及调用契约见 [mu.h](../include/mu.h)、[mu_adapter.h](../include/mu_adapter.h) 和 [mu_host.h](../include/mu_host.h)。评审重点是 Host 只编排公开操作，不重算内核状态、不读写适配器私有字段，也不依赖某家提供方。
-
-### 5.4 串行执行基线
-
-v0.1 每个实例最多有一个外部请求在途。
-
-如果一次决策包含多个动作，按顺序执行，并在这些动作均有结果后请求下一次决策。待执行动作数量与动作数据总字节数均必须有配置容量上限；先检查动作数量上限，再以溢出检查累计数据长度，完整预检后才复制/提交批次。有效模型决策超限时，不部分提交动作批次，直接生成带 `CAPACITY_EXHAUSTED` 原因的 `FINISH`；这属于运行终止，不是 API 参数拒绝。
-
-内核不处理并行动作、运行中插入 USER_INPUT、任务恢复或复杂调度。会话可在完整动作批次后的模型边界接受补充指令，见第 9 节。
-
-## 6. C API
-
-公共 API 将调用错误与 Agent 运行状态分开，并把调用者内存视为 byte-storage arena。
-
-| 头文件 | 公开边界 |
-| --- | --- |
-| [mu.h](../include/mu.h) | `mu_storage_size`、`mu_init`、`mu_feed`、`mu_next`、`mu_get_status`；控制事件、请求和预算类型 |
-| [mu_adapter.h](../include/mu_adapter.h) | 模型／工具函数表、规范化历史、能力描述、取消查询 |
-| [mu_host.h](../include/mu_host.h) | `mu_host_run`、模型边界驱动、`mu_host_session_*`；调用者存储、会话生命周期、授权策略和独立宿主结果 |
-| [mu_memory.h](../include/mu_memory.h)、[mu_session.h](../include/mu_session.h) | 单任务完整组校验、上下文选择和主辅调度 |
-| [mu_store.h](../include/mu_store.h)、[mu_knowledge.h](../include/mu_knowledge.h) | 可选的单任务文本日志、交接与显式知识召回 |
-
-完整类型、参数约束、所有权和错误不变性维护于公共头文件的 Doxygen 契约，不在本文重复类型定义。当前不承诺稳定 ABI。每次调用显式接收存储指针及长度；`mu_storage_size` 按配置计算字节数并检查溢出。调用结果与运行状态分离，状态及终止通知语义统一见第 5.2 节。
-
-M1 的具体表达如下：
-
-- `mu_config_t` 指定 `max_steps`、`max_actions`、`action_bytes`，单位分别为外部请求次数、单批动作数、单批名称与参数的总字节数；零值合法，没有隐含默认预算。请求在 `mu_next` 领取时计步，待领取请求被取消不消耗步数；完整批次校验和容量判定先于下一动作的步数判定。
-- `mu_bytes_t` 使用指针加长度，非空数据要求有效指针。内核事件不携带任务文本、观察正文或最终回答；这些保存在 Host 的 `mu_record_t` 中。模型和动作结果事件只含控制决策／状态及请求关联信息。
-- `mu_action_t.id` 在同一批次内非零且唯一；整个任务使用 `(model_request_id, action.id)` 关联规范化动作。动作请求还拥有独立、任务内不复用的内核请求 ID。提供方原生标识不进入这些字段。会话公共记录增加 `run_id`：从 1 单调递增，旧单任务入口为 0；跨 Run 用 `(run_id, request_id)` 和 `(run_id, model_request_id, action.id)` 关联，内核不承担 Session 身份。
-- `mu_host_run` 自身也不分配堆内存：调用者提供独立的 kernel arena、正确对齐的记录数组和字节池。接受前仅写未提交区域；模型私有提交成功后，Host 才发布记录计数。调用者只读取结果视图，不维护内部提交计数。
-- 模型输出上界是记录预留契约，不是内核批次执行容量。即使实际输出较小，只要声明的最坏情况不能预留，本次外部请求就不执行；禁止在模型调用或动作副作用后才赌剩余空间足够。
-- `MU_RUNTIME_ERROR` 保留为内核不可继续错误原因；当前实现没有在合法调用路径上产生该原因的额外失败来源，不把宿主错误或任意损坏的 arena 冒充此分支。
-
-当前实现选择 byte-arena：调用者提供生命周期内有效的 `unsigned char` 字节数组，而非任意已有对象的地址。mukernel 只通过字符访问和 `memcpy` 读写对象表示，不把 arena 转换为内部结构体指针；内部临时对象使用正常的自动存储期，arena 中只保存有界值与偏移，不保存指针。因此 arena 不要求额外对齐，也不依赖非标准 placement construction。不得用 VLA 或变长栈数组绕开容量预算。
-
-这是一项设计选择，不是 C99 与零隐式堆分配的唯一推论。调用者持有具有正确类型和对齐的状态对象也能满足这些基础约束，但需要公开类型布局或另行约定对象存储接口。当前选择 byte-arena 是为了保持调用者持有存储、隐藏内部布局并支持字节子区域；代价是内部显式复制、偏移和长度管理，不宣称性能更优。M0 评审实际调用负担，M1 用完整内核及生命周期测试验证；单独的 `memcpy` 探针不能证明整个方案正确或更简单。若实现证据不支持该选择，应修订草案，而不是叠加兼容包装。
-
-### 6.1 接口约束
-
-- 初始化由调用者提供内存，内核不隐式申请堆内存。
-- 每个实例独立，不使用全局可变状态。
-- 同一实例的调用必须串行；不同实例可以由宿主并发驱动。
-- API 不等待外部 I/O，也不在内部执行模型或动作回调。
-- 终止后不再产生新的模型或动作请求。
-- 第一版一个实例运行一个任务；复用内存前由宿主处理好旧任务的外部资源。
-
-### 6.2 所有权与数据生命周期
-
-- 字符串和二进制数据使用指针与长度，不假设一定以 NUL 结尾。
-- `mu_feed` 不保留调用方输入缓冲区的借用指针；需要继续使用的控制信息复制到实例内存中。
-- 大块上下文由宿主持有，不要求全部复制到内核。若使用引用标识，其目标生命周期由宿主管理。
-- `mu_next` 输出中的内核借用数据，默认只保证有效至下一次可能修改实例的调用；异步使用前宿主需要复制或取得明确的持有权。
-- 调用者提供的同一字节存储必须在实例使用期间保持有效，不得移动、释放、复用或自行改写实例字节；实现不要求该区域满足内部结构体的对齐。
-
-### 6.3 存储长度的分阶段检查
-
-调用者必须提供有效指针和真实的可访问长度；后续状态操作以成功初始化且未被调用者改写的实例为前提，不承诺检测任意无效指针或恢复损坏内存。
-
-- `mu_init` 从外部配置计算所需容量并检查溢出。长度不足返回 `MU_STORAGE_TOO_SMALL`，不读写实例、不创建部分状态；尺寸溢出返回 `MU_SIZE_OVERFLOW`。
-- `mu_feed`、`mu_next` 和 `mu_get_status` 先检查能否容纳固定头部；不足时返回 `MU_STORAGE_TOO_SMALL`，不读取任何实例字节。
-- 固定头部范围足够后，才通过安全的字节访问读取必要容量元数据，按有溢出检查的规则确定总长度和各区域范围。总长度不足仍返回 `MU_STORAGE_TOO_SMALL`，允许已读取头部，但不得访问后续数据或改变实例。
-- 总长度满足后，对具体区域的访问仍须先验证其范围，不能仅凭总长度足够就信任偏移计算。头部布局和检查步骤属于内核实现，调用者无须读取头部或重复这些规则。
-
-M1 必须分别验证初始化容量不足、后续调用长度短于头部、头部足够但总容量不足，以及完整容量的正常路径；不能用一次初始化检查代替后续调用边界验证。
-
-## 7. 资源、错误与取消
-
-### 7.1 有界资源
-
-- 内核不得隐式无限增长缓冲区或队列。
-- 初始化时调用者存储小于配置所需容量，返回 `MU_STORAGE_TOO_SMALL` 且不创建实例；尺寸计算溢出返回 `MU_SIZE_OVERFLOW`。
-- 接受的模型决策超出动作数量或总数据容量时，不部分执行批次，进入明确的容量耗尽终止并输出 `FINISH`。
-- 不静默截断动作参数，不静默丢弃上下文或结果。
-- v0.1 必须支持有限的步数预算：每发出一次模型请求或动作请求计一步；预算耗尽后不得再发出外部请求。
-- 上下文长度、token、费用和墙钟时间预算由宿主或适配层控制。
-
-### 7.2 错误分类
-
-错误的来源与接口是否接受必须分开：
-
-1. **接口使用错误**：错误状态、结果标识不匹配等。内核拒绝调用，不改变实例。Host 预期应被接受的正常结果事件遭拒时，报告宿主失败，不自动重试；但第 5.2 节明确定义的取消拒绝属于预期分支，不因此升级为宿主失败；若已有终止通知，仍领取原结果。
-2. **可表达的外部失败**：工具失败或权限拒绝作为 `ACTION_RESULT` 供后续决策使用；模型调用或协议失败作为 `MODEL_RESULT` 失败，由内核确定 `MODEL_FAILURE`。它们不是 API 拒绝，也不自动等于宿主失败。
-3. **内核运行终止**：内核预算／容量耗尽生成对应 `FINISH`；`RUNTIME_ERROR` 只用于内核自身检测到且仍能安全生成通知的不可继续错误，不用于代称宿主失败。
-4. **宿主不可继续失败**：初始化失败、公共记录预留失败、无法形成合法可提交结果、提交保证被违反、观察交付失败、授权通道故障或清理失败等，由宿主报告，不伪造成 `CANCEL` 或普通工具结果。
-
-宿主向调用者返回的运行结果分为两类，具体 C 表达见 [mu_host_result_t](../include/mu_host.h)：
-
-| 宿主结果 | 含义与证据 |
-| --- | --- |
-| 内核结束 | 已领取内核 `FINISH` 并完成必要清理，原样携带结束原因；可能是完成、拒绝、取消或内核失败，不一概表示成功 |
-| 宿主失败 | 携带失败阶段、原因、关联请求（若有）与副作用证据；若此前已领取 `FINISH`，可附带该事实，但不能改写内核原因或掩盖清理失败 |
-
-宿主失败时停止调度，不再对该实例调用 `mu_feed` 或 `mu_next`；丢弃未提交状态，按适配契约中止在途操作、处理迟到结果并清理资源。内核可以停留在最后一个有效状态，无须额外生成 `FINISH`，更不能直接改写 arena 来制造终止。该实例不再用于执行任务；清理失败时仍须报告，并明确尚未释放资源的所有权，不能声称清理成功。外部资源及借用结束前不得释放或复用其仍在使用的存储。
-
-最小失败结果必须能在普通上下文空间耗尽时返回，不依赖继续分配或写入已满的记录区。结果携带首个失败的阶段、错误类别、内核错误码、请求 ID 和是否已调用工具；清理失败另通过未释放句柄体现，不掩盖原错误。已经取得的合法有界副作用证据须在释放其存储前交还调用者；`context` 只含已提交历史，`pending` 是未提交诊断，二者均借用调用者存储，不能把诊断作为下一轮决策的历史。若工具违反有界输出契约或无法形成观察，Host 显式设置 `observation_missing`，保留请求与执行事实并停止，而不声称保存了无法容纳的载荷，也不静默截断为成功结果。选择独立宿主结果，是因为 Host 已拥有外部资源和运行生命周期；不为此给内核增加通用终止事件、回滚或恢复协议。
-
-网络重试、退避和限流不由内核实现；首版参考 Host 不自动重试。后续增加重试须由外层明确限制次数与时间，内核步数预算不能替代这些限制。
-
-### 7.3 取消
-
-仅在任务已开始且尚未确定终止时接受 `CANCEL`；接受后确定 `CANCELLED`，取消待发外部请求并使在途请求失效，仅保留一次 `FINISH`。初始阶段、终止通知待领取及已领取阶段均拒绝取消，详见第 5.2 节；不能以用户再次取消为由覆盖已有完成或失败原因。
-
-取消内核任务不等于撤销副作用。Host 中止在途外部操作，已取消请求的迟到结果不再提交；其中的副作用信息作为诊断保留，不进入后续决策。正常取消沿内核结束路径返回；若外部清理本身失败，则按第 7.2 节报告宿主失败，而非伪造内核状态。
-
-## 8. 可移植性与实现约束
-
-以 C99 的可移植子集为基线，内核零第三方依赖：
-
-- 不依赖 POSIX、socket、线程、动态库、文件系统或平台时钟。
-- 不依赖 HTTP、TLS、JSON 等第三方库。
-- 不假设指针宽度、字节序、结构体填充或结构体磁盘布局。
-- 不将内部结构体直接作为持久化或网络协议格式。
-- 长度和容量运算必须检查溢出。
-- 不通过隐藏线程、隐式回调或全局单例推进任务。
-
-JSON 的编解码放在适配层。工具参数可以作为带长度的透明数据传递；内核只理解路由和生命周期所需的信息。
-
-无堆分配不自动等于完全 freestanding。若目标环境没有标准内存操作函数，需要提供相应的最小兼容实现，并通过该环境的编译与测试验证可用性。
-
-## 9. 扩展边界
-
-| 功能 | 归属 |
-| --- | --- |
-| OpenAI、Anthropic、本地模型协议 | 模型适配器 |
-| HTTP、TLS、重试、限流 | 传输与适配层 |
-| shell、文件、搜索、RPC | 动作实现 |
-| 工具授权、人工确认 | 宿主执行前的检查 |
-| 上下文摘要、裁剪、token 预算 | 上下文策略 |
-| 数据库存储、向量检索 | 存储或动作扩展 |
-| Skill、MCP | 上层适配 |
-| 多 Agent 协作 | 宿主组合多个实例 |
-| 终端 UI、流式展示、日志 | 前端或宿主 |
-
-首版单任务 CLI 不做增量展示或流式动作执行；后续 TUI 按 [独立蓝图](tui.md) 分阶段开发，已提交记录观察与模型 token 增量不是同一能力。具体提供方可使用 SSE 等流式传输，但须由适配层在有界资源内接收完整结果并验证后一次性交付；不得因收到部分工具参数而提前执行动作。后续展示方式不改变这一提交边界。
-
-[Codex 公开文本预览](providers.md#3-原生协议与支持范围)在同一次传输中附加只读观察，协议解析和筛选留在适配器，临时显示独立于 Host 的提交观察。不为流式展示增加内核事件或请求。
-
-失败原因由掌握事实的模块给出。[进程工具](tools.md#bash)在打开工作目录时区分路径访问错误和资源故障，不能自行换目录运行。Chat 适配器在[请求编码](providers.md#3-原生协议与支持范围)完成后比较字节数。发送前超限仍计本次调度和对应的内核步，HTTP 尝试数不增加。两者保留原有结果结构，诊断不会触发重试或转移授权。
-
-### 9.1 安全边界
-
-微内核不是安全沙箱。与宿主同进程运行的工具，仍然拥有该进程的权限。
-
-宿主必须把模型产生的动作请求视为不可信输入，在执行前进行工具解析、参数校验和权限检查。真正的隔离依赖操作系统、独立进程、容器或其他运行时。
-
-### 9.2 本地工具集合
-
-`mu_tool_adapter_t` 包含声明数组和生命周期、校验、执行回调。Linux 与 macOS 共用 `mu_local_select`。没有额外权限时仅声明 `read_file`，写入添加 `write_file` 与 `apply_edits`，执行添加 `bash` 与 `read_job`。明确提供作业所有者并允许执行才有后台控制。名称表同时用于模型描述和执行路由。模型协议与内核不解释本地工具名。
-
-工具适配器可在末尾设置可选的 `guard`。原有参数校验无法区分同批观察，也不能复核审阅期间发生的变化。Host 在参数通过后、授权之前检查，放行后在写入尝试前再次检查。仅可读取已有授权的输入。非空原因形成未派发的拒绝观察，越界输出按适配失败处理。旧描述符需重新编译，零初始化沿用原行为。内核接口不变。
-
-仅限 `find_paths` 和 `search_text` 的起始目录允许前导 `./`。先检查输入长度，再去掉这个前缀，按原规则验证剩余目录。返回路径可直接交给文件工具，文件读写和进程工作目录的契约不变。
-
-`find_paths` 与 `search_text` 递归时都停在 `node_modules` 目录入口并报告数量。查找依赖时显式指定起始目录。`search_text` 只读取名称符合 `file_pattern` 的文件。使用 `*` 搜索所有允许的文件。每条命中只发送所在行的短片段，相邻命中可共用跨行读取范围。部分扫描中已返回的命中可用，缺失结论只适用于完整扫描的范围。范围和限额见[文本搜索](tools.md#search_text)。
-
-[文件读取](tools.md#read_file)按字节限制单次返回量。若末尾切到 UTF-8 字符，返回此前的完整字符和第一处未读偏移 `next_offset`。非空范围无法前进时明确失败。已确认末项是目录时返回 `read_directory`，不枚举子项。结构化读取错误在本地历史中按请求范围区分，不更新文件状态。每次读取仍需独立授权，复查同一范围也会重新读取。
-
-工具描述表在任务内不变，`mu_tool_adapter_t.tool_count` 是注册数。最后 `hidden_count` 项始终不进入模型声明。紧邻它们之前的 `summary_only_count` 项只在本轮模型输入有非空派生摘要时展示。两项均为零时全部展示。两段合计不能超过注册数，非法配置在执行任何回调前拒绝。Host 每轮只计算可见前缀长度，不解析摘要、不检查工具名。完整描述借用至关闭成功，嵌入方需按新布局重编。
-
-Host 对提议始终按完整注册表校验，授权策略再独立复核申请范围。Linux 任务按写入、执行、检索范围从同一张静态表装配声明，CLI 与工作台共用操作分类。每个工作台会话固定一份权限，未获读及发送许可时在读取规则前停止。检索授权独立、默认关闭。目录遍历沿用文件适配器的描述符、路径及观察预算。Store 只在 Host 批准后按可信装配分类只读尝试，未知类型仍受未决副作用限制。 Store 还在任务结束后提供只读的未决状态和受阻请求号，CLI 据此提示人工核对，不自行推断执行结果或重试。
-
-文件模块统一拥有工作区目录和文件提交语义，进程模块在获准动作中创建资源。集合初始化不依次打开任意子适配器，避免部分初始化失败时无法同时满足“open 失败释放资源”和“close 失败保留句柄”的问题。关闭失败保留集合所有权，不恢复执行。
-
-文件工具在执行失败时提供[有界的读取错误分类](tools.md#read_file)，把主错误、可核对的区间信息和关闭故障分开。模型可据此修正请求或报告能力不足。观察本身不触发重试、扩读或切换到执行工具。诊断统计和评测归入评测装配，通用 Host 保持既有授权与发布顺序。
-
-实现采用分层复用：精确读取／写入／编辑的语义由工具代码维护，文件系统和进程机制使用 Linux 或 macOS 平台接口；已获检索授权的路径发现和字面搜索复用有界遍历及文件快照，向精确读取提供 UTF-8 字节区间。编译、测试、Git、其他命令行搜索及 shell 使用现成程序。内核、Host 和模型协议不理解这些业务。
-
-`read_file` 以字节定位，正文最多 24 KiB。实际页长受转义、目录规则和 UTF-8 边界约束，仍有内容时提供 `next_offset`。`write_file` 需明确提出覆盖。`apply_edits` 把同文件 1 至 8 处替换作为一个提案。先在同一份原文中核对每个旧串都唯一且区间互不重叠，再准备结果并至多替换一次。匹配冲突时保留原文件并报告提案中的序号。提交前检查可发现的目标变化，但 rename 不是对不配合并发写入者的原子 CAS。结果区分未替换、确认替换和 I/O／中断后的不确定结果，后续同步／清理失败可见，不自动重试或回滚。工具预览不是整个任务的差异证明。
-
-**整文件覆盖的前提。** 对已取得工作区读取许可并显式启用写入的 `mu_local_select` 实例，`overwrite=true` 表达整文件创建或替换意图。已有的同路径直接观察与当前对象冲突时，必须重新取证。授权前固定父目录身份、目标缺失或文件身份及原文，批准后按同一提案复核，执行时再用实际打开的目标复核。读取只能建立事实，不能授权。同一模型批次内的前一个动作不能为已经生成的覆盖提案提供新依据。目录规则、用户审批、文件版本各有独立条件。精确编辑只约束提案指定的旧文本，其余内容以现状为准。独占创建始终要求目标不存在。
-
-版本记录由文件工具实例持有，独立于模型历史的表示。每条路径保留一个覆盖前提以及同一版本实际读到的连续范围。首次审阅固定的原文只约束后续覆盖，不能充当模型的读数。整文件写入提供全部新内容。精确编辑可能保留模型没看到的用户改动，只有实际原文与已有的直接依据相符时才把依据延续到编辑后的内容。不能从回查、命令或模型叙述推断当前原文。
-
-已发布的记录最多占用 8 MiB，先淘汰最早记录。旧依据失效、编辑保留了无法核对的内容或回收后路径情况不明时，要替换现存文件必须直接读齐同一版本的全文。局部重读只能补足实际返回的范围。已确认缺失的路径只允许在仍然缺失时创建。其他操作按各自前提执行。范围与限制见[文件工具](tools.md#write_file)。文件状态、业务有效期和授权均留在微内核之外。
-
-`bash` 的 `command` 说明建议模型直接检验任务目标，在不匹配时简报差异并返回非零状态。该建议仅影响模型看到的工具声明，宿主不解析检查意图、不改写命令，也不据退出码判定任务完成。
-
-前台脚本和相对工作目录都要逐次审阅。获准后将完整脚本作为一个参数传给 `/bin/bash --noprofile --norc -o pipefail -c --`。后台作业以 `argv` 与 PTY 选项启动，宿主自用进程直接传参。宿主限制期限、进程组生命周期、管道排空和回收。环境过滤和审批不构成沙箱。脚本可以访问初始目录之外的资源。
-
-任一流截断时，观察给出 `log_job`。同一所有者只保留最近一条前台命令的日志，每流末尾最多 64 KiB。`read_job` 逐页审批，`read_evidence` 只回查已发布的历史记录。命令退出、拿到日志、完成用户目标各有独立的证据。
-
-参考 CLI 写入／执行逐次确认，注册、配置开关和参数校验都不等于授权；非交互拒绝。CLI 与 TUI 都使用 `authorize_request`；确认 I/O 失败报告 `MU_HOST_AUTHORIZATION` 并停止本轮，不写入拒绝观察，也不伪造 `MU_CANCELLED`。没有自动批准策略。任务可显式管理后台作业和一个本地 MCP 服务，目录规则按访问路径读取。具体调用契约见头文件，操作入口与边界见 [tools.md](tools.md)。
-
-可选 TUI 是有界会话工作台（VT 背压、真实修复及连续追问已验证，人工终端等整体生产验收仍待补，见实施计划第 22–25 节），沿用逐次授权策略，但不在非 canonical 模式下调用 `mu_cli_authorize`。Host 的 `authorize_request` 与旧 `authorize` 互斥。UI 响应绑定应用 Run／内核请求 ID，Host 仍检查执行前取消。TUI 和文本 CLI 的任务装配共用 `app/task.c`，终端界面依赖由 `MU_BUILD_TUI` 引入。可选的本地工具及任务装配使用 POSIX 线程，内核和通用 Host 不链接线程库。具体输入、恢复与会话限制见 [TUI 设计](tui.md)。
-
-### 9.3 根工作区规则与初始上下文
-
-规则加载是编码应用的任务开始策略，不是内核、通用 Host、模型适配器或工具集合的隐式行为。文本 CLI 的 `--allow-read` 和 TUI 默认开启的读取／发送权限都涵盖工作区文件读取及向所选服务发送根 `AGENTS.md`。应用在服务配置就绪后、第一次模型调用前读取一次；不扫描父目录和无关子目录，不解释 include、变量或其他文件引用。每次 `read_file` 检查目标沿途的规则。新版本按根到近邻的顺序附在工具观察的 `directory_rules`，`content=null` 表示删除，近处规则优先。同一决策不能依据本批刚发现的规则写入。文件写入和已知的进程工作目录在审批前后复核。任意命令的实际访问范围无法从工作目录推断，具体限制见[任务操作说明](task-usage.md)。
-
-`app/context.c` 通过 [`mu_workspace_read_text`](../adapters/tools/workspace.h) 传入可选的[工作区身份](tools.md#工作区身份)，复用 `file_ops.c` 的逐组件目录检查和 inode 检查，完整读取普通单链接文件；拒绝符号链接、FIFO、目录等对象。只把有效工作区内的文件不存在视为正常缺失；工作区不存在、无权限、读取／关闭错误、可检测的读取期间变化、NUL、非法 UTF-8 或超限均在推理前失败，不静默忽略或截断。空文件有效且与缺失区分；Linux close 错误不重试已消耗的 fd，清理失败优先于取消／缺失。取消在系统调用间查询，不能抢占阻塞文件系统。
-
-规则与原始任务各最多 16384 字节（不含终止 NUL）。规则采用与现有任务同量级的小型文本预算，而非整个仓库或任意模型的最大上下文承诺；完整读取另外保留一个字节探测超限。编码使用固定 512 KiB 池，结果上限为两份输入各六倍 JSON 最坏转义加 256 字节结构余量；Host／模型既有容量不扩大，后续历史超限仍明确失败。这是启动输入准备，不占模型／动作步数，也不伪造工具观察。
-
-初始 `MU_RECORD_USER` 始终是应用生成的 JSON 封套：
-
-```json
-{"task":"原始用户任务","workspace_rules":{"source":"workspace-root/AGENTS.md","content":"完整规则文本"}}
-```
-
-文件缺失时 `workspace_rules` 为 `null`。`task` 字符串值完整保留原始任务，即使它本身是 JSON，也不会被误认成应用封套。规则仅作为 user 级项目指导，冲突时服从应用策略和显式任务；不拼入 system/developer，不修改工具注册、预算、Host 授权、确认结果或凭证范围。各模型适配器按已有 USER 投影原样传递，应用策略通过独立 instructions 提供。JSON 转义提供结构边界，不保证模型不受提示注入影响；权限必须由执行代码落实，不靠提示词保证秘密隔离。
-
-加载结果拥有一份只读输入，使用完毕后显式释放，失败不留资源。启动诊断仅显示存在性、固定来源和字节数。启用保存时，根规则正文进入 USER 记录，按路径读到的规则可能进入工具观察。快照不锁定文件或工作区目录，也不保证随后的工具打开与外部目录替换竞争时仍指向同一目录；调用者须协调外部写入及目录移动。这些边界均不是同 UID／恶意文件系统沙箱。库嵌入方可以不使用该 CLI 策略；直接构造工具或调用 Host 不会自动读取规则。
-
-### 9.4 交互入口与配置
-
-含 TUI 的应用构建默认由 `mu` 打开当前目录的工作台，`mu tui` 复用同一路径；`mu run` 保留独立、显式的单任务命令，不读取交互用户设置。共享任务选项解析允许 TUI 先进入未配置状态，各前端在执行前检查其所需条件；这不改变 Host、内核或适配契约。
-
-`app/settings.{c,h}` 只管理有界、用户所有的模型、可选思考档位和请求／步数默认值，不管理凭证或权限；`app/tui/setup.{c,h}` 负责当前目录、配置优先级、首次引导和本次读取许可。显式提交前不装配 provider、不加载根规则、不发推理；模型不可用不回退，非 TTY 不隐式转为执行。命令行覆盖不自动保存，项目配置不能给自己授权。配置变更必须在所有 worker／provider owner 清理后进行，防止改写其借用字符串；保留原逐动作确认和非沙箱边界。`app/tui/picker` 暂存候选，最终确认才由 setup 一次应用提供方、型号和思考档位；取消不变更选择或许可。具体契约见 [TUI 第 10 节](tui.md#10-默认交互入口与用户设置)和[第 17 节](tui.md#17-模型与思考档位选择)。项目许可不会写入配置。可选的本地会话保存与接续见[第 9.8 节](#98-memory-扩展边界)。
-
-TUI 默认开启读取、发送、写入和执行。提交任务后才读取规则或发起推理；写入和执行仍须逐次确认。首次选型保留当前权限，不因初始服务标签不同而关闭读取，也不覆盖手动撤销。已有型号改用另一提供方时撤销读取／发送许可。`mu run` 不继承交互默认值，仍须显式 `--allow-read`，写入／执行还须各自的开关和逐次确认。
-
-`/login` 在选中 Codex 且无活会话时提供方式选择。确认后，前端暂时将同一终端切为不回显的行输入，应用入口执行与 `mu auth login` 共享的同步认证及私有凭证替换。认证结束即恢复编辑，不把回调地址、令牌或设备码写入对话，不授予任务权限。其他提供方保留各自的环境变量指引。见 [TUI 第 16 节](tui.md#16-工作台内的-codex-登录)。
-
-### 9.5 有界会话与单 Run 的分离
-
-`mu_host_session_t` 由调用者零初始化并提供既有三块存储。`init` 只绑定模型描述符和存储，不做 I/O；`run` 与 `mu_host_run` 共用同一内部执行函数，重置单任务内核，追加新 USER，并仅在首次 Run 打开模型。每回合工具独立打开／关闭，模型实例及原生历史直到 `session_close` 才释放。Host 是公共提交游标与 Run 序号的唯一权威；应用通过 `ready` 和 `context` 查询，不手动维护计数。描述符及模型配置持续有效、不可变，操作同步串行、不重入、不复制活 owner；观察回调只接收新增已提交记录。
-
-第一版只允许领取正常 `COMPLETED` 且清理成功后追问；其他结果冻结会话，保留公共事实与 pending 诊断，要求显式新会话。不补造未完成工具结果、不重放动作、不以重开模型伪装恢复。关闭失败保留 owner 和外部配置，只能显式清理。单任务 CLI 仍在本次调用完成后关闭模型；两种生命周期不混用，底层内核契约未改变。
-
-**会话内补充指令。** `mu_host_config_t` 新增可空的 `steer` 和 `steering_context`。仅在 `mu_host_session_run` 中配合支持该记录的模型启用，单任务和可暂停入口明确拒绝。旧装配须重编译，配置完整清零。只有内核在整批观察已提交后实际发出的下一个 MODEL_REQUEST 才有这个输入点。首次请求、审批中、批内和无后续请求时不会取输入。调用方在该点同步提供零或一条指令。空输入保留下一次机会。Host 每回合最多采纳一条，之后不再调用。没有新内核事件、请求或步数。
-
-工作台通过会话通道绑定当前 provider 和预览目标。worker 在两次同步模型调用之间读 provider 的实际尝试数。上一批耗尽服务额度时返回空输入，保留本地原文。模型适配器仍报告原始额度错误。界面线程在完成快照发布后才读取该计数。未绑定 provider 的离线入口没有这一层判断。
-
-Host 保留完整模型输出预留，按现有记录与字节上限复制新输入，发布独立的 `MU_RECORD_STEERING`，以 Run 和目标模型请求号关联。观察者在 prepare 之前看到它，含义仅为用户输入已进入本地上下文。取消发生在采纳前时不发布，发布后取消或观察者失败时保留记录并停止派发。补充指令不启动新 Run、不改变工具选择或授权、不参与单任务日志或压缩。它不能跨越授权、恢复缺少的观察或代替正式的工具结果。
-
-四类适配器先校验结果属于上一决策的同一批次。每个动作恰有一条观察，观察的请求号互不重复且在前后两次模型请求号之间。只在结果后接受同回合、同目标请求的一条非空补充指令。Codex 与 Chat Completions 在所有工具结果后追加用户消息。Anthropic 与 Gemini 在同一用户消息的全部结果块之后追加文本块。由各自原生历史保留这次输入。[工作台](tui.md#25-在当前回合补充指令)分别展示已采纳的指令、尚未采纳的原文和待办，只有明确提交才提供给当前 Run。
-
-四种原生协议在无待完成工具调用时接受一条更大 `run_id` 的 USER，完整延续原生消息及私有 reasoning／签名，工具观察需同时匹配 Run 与请求／动作。原生实例只在当前进程内延续。用户可以显式选择已保存的公开记录，在新实例的首条 USER 中引用。私有推理、签名、审批和未执行的调用不能从公开文本恢复。新增记录字段和会话类型要求调用者重编译、完整初始化，不承诺旧 ABI。
-
-`app/conversation.{c,h}` 负责交互会话的有界存储与 task 生命周期。单次任务和交互会话共用 `app/task.c` 的存储分配与释放逻辑，各自持有独立的存储。会话只在初始化时将存储绑定到 Host；每次显式用户提交仅重新快照根规则、装配工具与策略，不再向 task 传递第二份存储描述。worker 一次执行一个 Run，完成并 join 后才允许后续 worker；新镜像先复制静止的公共前缀，再接收新增观察，UI 不并发读取 Host 存储。UI 的进程内授权 Run 代号不在 `/new` 后复用；记录中的 `run_id` 是会话内序号，显示为 `turn`，不混用这两个作用域。
-
-工作台的公共历史／镜像各限 128 records、512 KiB，原生历史保留原协议上限。`--requests` 为根任务提供请求总量。追问、规划、执行和明确接续共享余额，切换实例不会重置。追加量在确认后计入。HTTP 尝试按实例和任务分别报告。`--steps` 对每个 Run 生效。默认仍 4 请求／8 步，`/limits REQUESTS STEPS` 复用既有参数校验，只有无会话 owner 时可改。所有资源故障显式可见，没有静默压缩、截断、自动重试或实验专用分支。确定性协议／Host／worker／PTY 和单独授权真实验收见计划第 25 节。
-
-### 9.6 前端编辑与展示的边界
-
-`app/tui/editor` 独占[组合标记边界](tui.md#24-组合字符编辑)和逻辑行／词导航；终端只布局绘制，不把上下方向键当会话翻页。`app/tui/recall` 持有最近 16 个已启动 worker 的输入副本及一次浏览前的草稿，既不是 Host 历史，也不是任务队列：回忆本身不提交，须显式 Enter 提交草稿或明确执行排队命令。独立存储使启动后在上下文装配阶段失败的输入也能回忆，无须从模型历史反推 UI 接受事实；最多 256 KiB UTF-8 输入数据，加固定索引、终止符和一份原草稿。不记录审批、命令或启动前被拒绝的输入，不写盘；`/new` 清空，滚动窗口不裁剪模型上下文。
-
-`app/tui/presentation` 只将不可变工具记录投影为 compact/full/raw 视图。完整保留元数据，已知文本字段可明确折叠；未知载荷／解析不可用时保留完整原文，错误与容量失败不伪造成功。格式化不重新读取文件、不调工具、不解释结果为授权或任务成功，进程 escaped-bytes 不再次解码。等待授权仍由 UI 独立显示完整原始参数和新鲜挑战，不使用折叠摘要代替审批依据。具体按键、容量与验收边界见 [TUI 第 12 节](tui.md#12-t4编辑输入回忆与工具视图)。不增加内核／Host／协议接口、线程或第二套执行循环。
-
-`app/activity` 是只读的应用层投影。CLI 在任务之后按需读取已提交的主记录及其归档前缀。归档按连续区间读取，批量取决于应用暂存区和单条记录的最大字节数。读失败时丢弃本批，输出回调拒绝时立即停止，两种情况都报告清单不完整。工作台使用结束后的不可变快照。每个 USER 重置回合统计，按回合、模型请求和批内动作标识关联。提议、观察和未提交诊断分别展示，命令退出不能替代独立验收。具体范围见[操作清单](tools.md#操作清单)。
-
-用户显式发起的 Shell 与模型动作共享适配层的进程组、资源限制、报告编码和清理机制，入口分开。用户 Shell 无内核请求号。会话的一条 USER 最多携带一种显式附件。文本报告按来源编码为历史交接数组或 `user_shell` 进程报告。后者只包含结果，按不可信数据处理，不增加 ACTION 或 OBSERVATION。单次 CLI 的指令和模型工具契约不变。
-
-工作台的[Markdown 和变更预览](tui.md#21-原文与变更预览)只投影已提交的公开文本和工具报告。文件适配器在替换前按共同字节偏移准备两侧预览，大文件优先展示第一处变化。单次变更按原观察的预览字节比较，区分省略的前文和未展示的末尾。截断、持久化和清理事实独立显示，不读取磁盘或推断任务成功。
-
-工作台[路径补全](tui.md#20-本地路径补全)只使用当前读许可，在用户按键时列举一个目录。与 `find_paths` 共用工具适配器的目录扫描和预算，返回由调用方持有的有界名字列表。无需模型搜索授权，不创建动作或修改历史。
-
-工作台 `/handoff` 以[单条公开工具结果](tui.md#19-一条公开结果的交接)为单位。`app/tui/handoff` 独立持有经请求关联核对的不可变预览。选择和发送分开，发送只允许在清理旧会话后的首条 USER 中进行，沿原有装配、根规则加载和授权路径执行。另行同意保存的文本沿用有版本用户笔记，不能据此恢复会话或批准动作。保存时通过 `mu_store_open_checked` 将选定的目录身份与 Store 建立作用域所用的同一份 stat 结果核对。单任务日志与召回使用读取根规则的目录身份。检查在创建或打开数据库前完成，保留原 `mu_store_open` 的按路径入口和现有数据库格式。主辅流、内核状态和日志格式不变。
-
-`app/tui/view` 将已发布快照、当前设置和待办投影为有界页面。正文与可信角色标记分开；标记只由记录类型和 UI 状态生成，不能由文本中的换行、符号或控制序列生成。`terminal` 按显示列布局，负责输入区高度、固定标记栏、窄屏提示、逐行样式与差异绘制；不解析模型或工具协议。UI 控制审批输入重置和挑战发布顺序；页脚提示和输入占位文字不进入编辑器。命令候选来自 UI 的静态表，与命令执行分离；只在普通编辑状态显示和选择，临时覆盖正文、不写历史。见 [TUI 第 14 节](tui.md#14-工作台视觉层次与验收标准)和[第 15 节](tui.md#15-斜杠命令选择)。
-
-模型适配器从完整响应提取可选 `mu_token_usage_t`，Host 将 `mu_model_output_t.usage` 按值随 `mu_record_t` 的 DECISION 提交。计数不是内核预算，不影响动作或状态推进；接口使用方须重编译并完整初始化。页面从已提交镜像计算最近上下文与会话累计量，不按每帧、每次观察或工具数量重复累加。窗口只用于估算剩余量，见 [TUI 第 18 节](tui.md#18-常驻用量与交互权限默认值)。
-
-**会话图片输入。** 用户选中的截图必须在首次推理时到达模型。工作台在本地读取和校验后把它作为独立的草稿附件。此操作不注册工具，不授予模型读取剪贴板、选择路径或执行动作的权限。图片按 USER 级不可信输入处理。公开封套仅额外记录 `png_bytes`，不含文件名、路径或图像载荷。任何用户文字都不能生成私有附件引用。
-
-`mu_host_config_t` 和 `mu_model_input_t` 各在末尾增加可空的 `mu_bytes_t user_attachment`，调用方需重新编译并将未用字段清零。调用方在同步 `mu_host_session_run` 期间保持字节不可变。Host 仅在新 USER 的首次模型准备时借出，不解析格式。单任务、暂停式入口拒绝非空值。模型适配器须支持约定格式或明确失败，不能忽略。应用层对这一入口仅接受已校验的静态 PNG。
-
-模型适配器在私有投影中以原生消息位置关联图片。准备时暂存，提交时与对应历史一起发布，丢弃或关闭时释放。工具反馈与追问重用同一个会话。仅序列化请求时展开图像块，避免大图挤占文本历史和后续回答的预算。新一代公开投影无法还原原图时明确失败。图片不进入日志、回忆、交接或内核。详见[交互及读取边界](tui.md#26-手动附加一张-png)和[协议与容量](providers.md#会话图片输入)。
-
-### 9.7 待办与已提交历史的分离
-
-`app/tui/queue` 是 UI 线程持有的 4 项 FIFO。只有明确的 `/queue add TEXT` 可以安排自动追问；普通输入、回忆、粘贴和审批不能隐式排队。预先安排的文字还不是 USER 记录，不在 Host、提供方原生上下文或回忆里。UI 只在旧 Run 正常可继续、没有取消或故障且输入空闲时派发，沿用手动提交的装配和 worker 启动路径。旧线程先 join，新线程同步复制输入并成功启动才移除队首、记入回忆；不引入第二条 Agent 循环。根规则仍在实际运行时快照，授权及会话请求预算不变。
-
-`MU_KEY_IDLE` 表示一次没有待解码字节的安静轮询，不是对未来按键的保证；部分输入、中断、粘贴、过小窗口、草稿及浏览回忆均阻止自动推进。新出现的工具拒绝即使随后模型正常结束也暂停既有待办，但不改 Host 完成事实；Run 失败、取消、启动失败及 `/new` 也暂停。暂停保留未启动项，不隐式重试或跨会话转发。逐项恢复只还原草稿。会话结束后若必须重置，先 `/new` 再从队列或暂存指令取回，避免清空唯一副本。首个 worker 启动失败时回收空会话和借用的配置，之后可重新选择首条输入的策略。后续启动失败仍保留已完成回合。清显示、清待办、清会话和退出各自独立。具体命令与验收见 [TUI 第 13 节](tui.md#13-t4有界-follow-up-队列)。
-
-### 9.8 Memory 扩展边界
-
-依据[多轮接入评审](memory-plan.md#16-多轮持久化与上下文选择评审)，[工作台会话管理](session-management.md)将跨进程的持久会话与单个 `mu_conversation_t` 的生命周期分开。工作区默认关闭记录。只有用户同意后才创建独立的 `sessions.sqlite3`。`memory.sqlite3` v1/v2 和用户笔记保持原有语义。
-
-重复接续时，历史附件可能占据大部分存储。新建的工作台会话库使用 v2，在 Store 内逐条无损压缩较大的后续 USER，读取时先还原完整文本。每条记录独立可读，删除、过期、修订、发布与预览依然使用原有事务和索引。既有 v1 库继续按原格式读写。版本选择、大小界限和失败行为见[会话管理](session-management.md#保存范围与成本)。
-
-应用选择回合范围和正文视图。单条浏览取完整公开正文，接续只取 USER 与 STEERING 中的任务字符串。Store 在生成行 JSON 之前完成提取，避免先转义整个旧附件再由应用解析、复制和丢弃。两种读取校验同一修订和连续记录号。旧规则和附件不会随任务正文再次发送。
-
-工作区的保存开关以会话库为准。空闲工作台在查看状态、浏览和预览时同步更新开关与提示，运行中只显示上次确认的信息。关闭已有集合的保存须由存储事务确认。提交前发现设置变化或实例不匹配时保留草稿并暂停队列，已打开的实例不能中途改变记录方式。
-
-`mu_host_session_init_logged` 将 `mu_turn_journal_t` 绑定到整个内存实例。Host 仍负责派发前尝试、外部观察和本地发布后的同步日志时序。多轮写入器同时收到实例内 `run_id`，以持久回合隔离重复的请求号，按已确认位置换算绝对记录号。首条 USER 的发布事务创建会话或核对所选修订并创建回合。已采纳的 STEERING 独立发布。`mu_conversation_run` 在回合清理后记录终态并释放锁。存储失败停止后续派发，内存位置和已确认的磁盘位置独立报告。`mu_host_session_t` 扩展要求嵌入方重新编译。
-
-`app/resume.c` 用已发布的完整回合构造有上限的历史附件，标出缺失观察和未决影响。全量超限时，存储层可在同一修订内定位最近一条已发布的主流工具观察。应用层按[范围选择规则](session-management.md#实现边界)尝试保留该回合及其后的全部回合，避免孤立引用已被后续修改影响的验证结果。预览、选择和撤销均在本地完成。确认后回收旧 worker 和模型实例，新实例以当前指令、当前根规则和明确选定的历史证据开始。旧附件不会递归转发。保存、接续、核对未决操作和授权新工具是独立的决定，均不重放历史调用。
-
-`app/session.c` 的 `mu_session_run` 负责单次 `mu run` 的上下文选择，不是跨回合的 `mu_host_session_run`。前者通过模型边界改变 `mu_model_input_t.generation`，完整组校验要求所有记录与初始 USER 的 `run_id` 一致，包括将被移走的前缀。后者按回合递增 `run_id`，保持代际 0，不自动压缩。单任务日志没有跨 USER 的请求标识，故 `mu_host_session_run` 在接受前拒绝非空的 `mu_host_config_t.journal`。
-
-单任务同时使用日志和观察回调时，Host 在本地提交后先尝试持久发布，再向观察者提供已提交批次，最后才允许回收前缀。日志写入失败不抹除本地事实，观察回调仍接收这一批，但不代表日志已落盘。任一故障均阻止后续调度，首个错误保留；拒绝执行不生成工具尝试日志。
-
-后续 Memory 实施保持 Store 管事实、Context Policy 管选择、Host 管时序、模型 adapter 管原生投影、mukernel 管推进。策略返回上下文候选或摘要计划，不直接调用模型、修改权限或驱动内核。模型辅助摘要在主 Host 交回控制后，用同一 Host 实现和独立实例运行；主内核等待原请求，辅助 COMPLETE 不作为主任务结果。摘要诊断保留最后一次实际返回的辅助 Host 结果；本地压缩或派发前的额度、资源失败不会清空它。
-
-功能、视图代际、存储、提交、保留与权限契约维护于 [Memory 蓝图](memory.md)；验收及已完成范围维护于 [Memory 计划](memory-plan.md)。这不改变 v0.1 历史验收，也不增加内核事件、内置数据库或工作流语言。当前 MEM-1 已实现 `mu_host_start/advance/abort` 的保留实例与模型前边界，`mu_host_run` 复用同一引擎自动通过边界；实际契约见 `mu_host.h`。后续任务内切片新增显式 `mu_model_input_t`、受约束的 `mu_host_set_context`、完整组选择及 `mu_session_run`：事实记录仍完整保留，模型视图可换代；摘要使用独立的无工具 Host。`prepare` 输入类型已演化，原回调实现需要迁移。CLI 的 `--requests` 改为必填、主辅合计的保守调度上限；无隐藏尝试次数、重试或换模型。MEM-4 进一步提供可选 `mu_host_config_t.journal`：Host 负责尝试、观察和本地提交后的持久发布时序，不执行 SQL。Host 默认保留完整的已提交记录，模型可见内容由策略选择。选择 `journal.read` 后，显式报告回收数量及热后缀，可按绝对编号回查。可选 SQLite 负责有界的公开文本、请求和交接记录。MEM-5 在同一可选 Store 中增加由用户显式接纳、按作用域／版本／时间限制的文本知识。独立新任务只按明确授权召回，不把历史变为可信指令；不增加内核事件、模型写入工具或自动检索。范围及证据见 Memory 蓝图与计划第 9、10 节。
-
-显式 Adaptive 策略保留最近完整组，旧组的公开记录优先以有来源的进度文本进入视图，确实超过候选容量时才使用已授权的模型摘要。沿用同一候选、发布和请求额度契约，不改变默认策略或内核；详见 [Memory 蓝图](memory.md) 第 11 节。
-
-单任务 `mu run` 默认使用 Decision 策略，保留最近两个完整组，在原有模型前边界重算带来源的状态。`--memory keep` 恢复完整历史。多轮工作台仍使用独立的追加式会话。作用域、版本依据及观察解释由应用显式提供，引用仅可取回同一任务中已提交的观察。依然由 Host 校验与授权动作。见 [Memory 蓝图第 12 节](memory.md#12-decision-单任务决策视图)。
-
-显式 [Checkpoint](memory.md#13-checkpoint-分段保留原生交互) 把历史快照和当前请求的回查资格分开。段内由原协议追加完整工具交互，换段从已提交记录重建，私有推理和调用标识不跨段。只支持无版本、不可撤销的历史观察。需逐轮判断输入是否变化的调用方使用 Decision。
-
-单任务应用按步骤上限预分配 Decision 的历史空间，完整来源、必需证据与可选正文分别计量。扩大索引不能提高实际请求次数，也不能授权更多工具。投影将变化的修订号放在衍生证据之后，便于复用未变的请求前缀。引用仍以本次模型请求和完整来源为准。具体边界见[单任务容量](memory-usage.md#单任务容量)。
-
-同一命令可能在不同时间观察到不同结果。Decision 和 Checkpoint 的紧凑索引超限时，只允许[共享同一工具的相同事件键](memory.md#122-证据寿命与边界)，每次执行仍有独立状态与依据。最终索引成功编码但超限时，`mu_session_result_t` 末尾的 `rejected_index_bytes` 记录实测大小。现有二进制调用方须重新编译。策略、授权和错误码不变。
-
-一次观察可能同时报告读取范围和独立更新的来源。两次读同一范围时，新内容只替代该范围的旧值。为避免覆盖只附送一次的规则，`mu_fact_t` 尾部增加可选的 `sources` 与 `source_count`，原有清零初始化有效，使用者需重编。Decision 和 Checkpoint 从已提交观察按来源保留最近版本，作用域由来源路径决定。实际读到的删除、空文件和因容量省略的正文分别表示。优先使用后续原文中的更新，未重新观测到的磁盘变化保持未知。来源的观察位置不授予回查整条旧记录的资格。规则校验与授权仍由工具和宿主负责。
-
-本地进程的历史事件在正常退出且两路输出确实完整时，按原诊断的字节预算保留空流或一路完整短报告。非零退出且双流非空时优先保留完整短 stderr，标明省略 stdout，仍标明失败与具体退出码。其他情况保留诊断和原始观察引用。对已收齐的普通非零退出，在 32768 字节原观察上限内保留每流原有 2048 字节前缀，另给超限流最多 256 字节的末段与中间缺失的原始字节数。该窗口用于一条短诊断，沿用已有首尾采集逻辑，在启动前按最坏转义大小预检。末段不能证明中间内容，超限标志不清除。进程退出码、输出内容与任务验收分别判断，见[进程证据](memory.md#123-本地进程的短报告)。
-
-前台或后台进程产生的日志可随时间增长、被覆盖或失效。每次成功的[日志页](tools.md#read_job)在产生时记录句柄、流、取样范围与缺口。单任务的历史投影核对已提交的请求与回执，按原记录号保留各次观察的来源与区间。相同参数的两次取样也各自独立。索引不复制日志正文。取回历史原文与申请另一页使用不同的授权和资源，历史不能延长活跃句柄的寿命。
-
-本地文件变更的历史事件区分目标、错误与实际效果。没有变更预览时只从已校验的提案取得目标路径。替换结果、持久化与清理状态只来自工具观察。失败事件保留具体原因，不触发自动重试。
-
-单任务 CLI 的 `--check ACTUAL REFERENCE` 在开始前固定参照，结束后独立比较文件。默认结果只进本地报告。用户可在允许写入时另选 `--check-feedback`，授权在已批准的文件工具操作完成后，随 ACTUAL 的回执给出 `check_snapshot`。一次比较只说明该次请求后的文件快照。沿用变更跟踪的固定参照与完整字节比较，不回送参考路径、正文或差异。快照按请求标注，后续操作不能沿用此前的通过，无法建立完整比较时只报告未知或未复验。普通命令没有这种目标绑定。用户授权的反馈不增加调用额度，也不让已终止的运行继续。隐藏验收文件应放在模型可读工作区之外。
-
-要求修改后复测的应用在主模型 `prepare` 中按[最近一次输入之后](memory.md#125-修改后的复测)查询。Decision 根据同一作用域内的观察顺序和完整输入指纹选择证据，回退前的同版结果不能证明重新执行。已绑定版本的错误仍是错误事件。检查规则、输入覆盖范围和最终判定属于应用。这个查询不改变模型可见投影，不追加命令，也不授予回读权限。
-
-### 9.9 任务执行、验证与恢复
-
-[任务设计](task-execution.md)是 v0.1 之后获准的应用层扩展。以下新契约按[实施记录](implementation-plan.md#64-任务执行验证与恢复)逐项生效。单个内核实例仍串行，内核不接触文件、线程、权限或进程。任务可以跨多个 Run，工作区身份、授权范围和请求预算由应用持有。执行中的调用参数只在回调内借用，长寿命资源必须复制所需状态。
-
-本地变更报告把首次写入前的工作区、已观察的替换和当前净差异分开。明确的检查只对有依据的输入快照给出结论。无完整覆盖的进程退出只报告历史事实。接续采用新的模型实例，不能据旧日志自动重试动作、恢复授权或声称当前输入仍已验证。原有单任务和会话日志继续维护各自的发布边界。
-
-Host 有两个可选检查点。`mu_tool_adapter_t.guard` 在授权前和授权后检查当前规则或有效清单。失败时不登记执行尝试。`mu_host_config_t.reserve_model` 使用 `budget_context`，在容量检查后、主模型或辅助模型的 ATTEMPT 前检查任务额度。额度不足以 `MU_HOST_BUDGET` 停止，不生成模型决策。应用在内存中扣减或在已有日志的尝试事务中扣减，每次分派只记一次。无 HTTP 的本地模型错误也可能消耗分派额度。两个回调均同步执行，不负责实际调度外部工作。未启用时保持原路径。外部 C 调用者需完整零初始化配置及适配器，重新编译。
-
-只读计划使用相同的 Host 和只读工具清单，提案通过格式校验才可供确认。认可锁定修订，另行启动后才创建执行实例。技能目录由用户显式选择，正文按需读取。项目规则、技能、计划和历史不具有授权效力。持久化仅携带只读计划的修订号及公开交互记录，重启后须重新确认。操作顺序见[计划模式](task-usage.md#plan-mode)。
-
-应用可按任务显式选择一个本地 stdio MCP 服务。程序启动、发现和每次调用分开处理。只在 Run 之外刷新服务定义。工具适配器对远端名称加命名空间，保留并验证可表达的输入契约。进程、协议、请求号和诊断归适配器与应用层，Host 仍处理普通工具请求、逐次授权及观察。保存的资源状态不构成重连或外发许可。具体协议与限制见[操作说明](task-usage.md#单个本地-mcp-服务)。
-
-应用层可选择一次委派一到两个相互独立的子任务。调度线程在父 Host 外创建，各自驱动独立 Host。工具回调只移交已批准的请求并等待结果，不重入 Host。父线程拥有确认通道、存储写入和总预算，子任务的上下文、用户输入、模型、工具和取消查询独立，不继承父对话、进程、MCP 或委派能力。父任务只接收有界报告。保留每个子任务的失败与缺口，主工作区验证另行判定。
-
-只读子任务共享已授权工作区。写任务需要选择私有目录并核准固定 Git 提交及可选的整文件改动。审批前复制动作参数，父线程串行展示各子任务的身份和具体请求。工作树由应用层持有，退出保留现场。用户按路径接收前复核登记信息、选择时的主文件和子文件、其他子任务是否改动同一路径。文件层在替换所用描述符上复核原文，复用已有的落盘回执和检查失效规则。工作树隔离目录和索引，不隔离系统访问。详见[工作树操作说明](task-usage.md#独立工作树与接收改动)。
-
-[任务记录](../adapters/store/receipt.h)绑定单任务日志链或工作台会话，借用期覆盖相应的日志写入。未建立任务记录的独立日志可继续单独使用。已有任务记录的链必须在最新父回合上调用 `mu_store_fund`。工作台在对应修订上用 `mu_history_receipt` 读取，再用 `mu_history_track` 绑定。缺少原记录或累计授权、消耗、已确认 HTTP 次数倒退时，写入失败，回滚当前事务。旧写入程序不能维护这份记录。
-
-## 10. v0.1 范围
-
-### 10.1 必须完成
-
-- 一个可独立编译的 C 微内核 mukernel。
-- 显式状态机、请求标识与结果匹配。
-- 调用者提供内存、有界容量和步数预算。
-- 串行动作执行、取消、终止及错误路径。
-- 最小模型与工具适配契约，以及不需要网络的 Fake 适配器测试。
-- 一个共用执行流程的最小宿主与示例，验证完整运行链路。
-- 首个真实 OpenAI 模型适配器与编码 CLI 参考应用，按配套计划单独验证，不改变框架定位。
-
-验收链路：
-
-```text
-用户输入
-→ 决策器请求一个动作
-→ 宿主执行动作
-→ 反馈动作结果
-→ 再次决策
-→ 完成任务
-```
-
-至少覆盖以下测试：
-
-- 直接完成，不调用工具。
-- 单个动作与多个串行动作。
-- 工具失败、工具拒绝与模型失败。
-- 错配、重复和迟到结果。
-- 初始阶段拒绝取消，活动阶段接受取消；通知待领取时拒绝重复取消和迟到结果，领取前后结束原因均不改变。
-- 内存或容量耗尽、步数预算耗尽；固定头部与总容量的分阶段检查不会越界或改变被拒绝的实例。
-- Host 预留失败时不执行动作，正常结果事件遭拒或发生可检测的提交违约时不继续推进；宿主失败不伪造 `FINISH`、不重放动作且保留副作用证据。
-- 多个实例之间互不影响。
-- Fake 与真实模型适配器可通过装配替换，通用执行流程与工具实现无提供方分支。
-- 不编译 OpenAI 与传输依赖时，mukernel 和离线宿主闭环仍可构建运行。
-
-### 10.2 暂不实现
-
-- 动态插件加载和插件市场。
-- 通用工作流 DSL。
-- 内置向量数据库或复杂记忆系统。
-- 多 Agent 调度和并行动作。
-- 内置线程池、异步运行时或 HTTP 客户端。
-- 提供方专属消息结构进入内核。
-- 持久化恢复与稳定的跨版本序列化格式。
-
-## 11. 目录结构与扩展归属
+### 4.1 Module layout
 
 ```text
 mu-harness/
-├── include/
-│   ├── mu.h                  # Public mukernel API
-│   ├── mu_adapter.h          # Host/adapter contract; not a mukernel dependency
-│   ├── mu_host.h             # Caller storage, authorization and host outcomes
-│   ├── mu_memory.h           # Complete-group policy and validation
-│   ├── mu_session.h          # Single-task context coordination
-│   ├── mu_store.h            # Optional text journals and handoff
-│   └── mu_knowledge.h        # Explicit scoped knowledge
-├── mukernel/
-│   └── mu.c                  # Microkernel state machine
-├── adapters/
-│   ├── models/
-│   │   ├── fields.h                   # Private field checks and bounded output copies
-│   │   ├── usage.h                    # Optional token accounting
-│   │   ├── codex/
-│   │   │   ├── codex.{c,h}           # Responses projection and native history
-│   │   │   ├── codex_http.{c,h}      # Codex endpoint and credential headers
-│   │   │   ├── auth.{c,h}            # Independent Codex authentication protocol
-│   │   │   └── auth_posix.{c,h}      # Codex authentication platform I/O
-│   │   ├── anthropic/
-│   │   │   ├── anthropic.{c,h}       # Messages projection and native history
-│   │   │   └── anthropic_http.{c,h}  # Anthropic endpoint and credential headers
-│   │   ├── protocols/chat_completions/
-│   │   │   └── chat.{c,h}            # Shared native Chat projection for four services
-│   │   ├── kimi/kimi_http.{c,h}      # Moonshot China endpoint and identity binding
-│   │   ├── glm/glm_http.{c,h}        # BigModel general API endpoint and identity
-│   │   ├── deepseek/deepseek_http.{c,h} # Official DeepSeek endpoint and identity
-│   │   ├── doubao/doubao_http.{c,h}  # Volcengine Ark Beijing endpoint and identity
-│   │   └── gemini/
-│   │       ├── gemini.{c,h}          # Native generateContent projection and signatures
-│   │       └── gemini_http.{c,h}     # Developer API key and validated model URL
-│   ├── tools/
-│   │   ├── workspace.h               # Bounded whole-text snapshots for applications
-│   │   ├── local_tools.{c,h}         # Static collection and common adapter construction
-│   │   ├── local_internal.h         # Private file/process ownership boundary
-│   │   ├── file_ops.c               # Shared directory, reads and file mutations
-│   │   └── process.c                # Bounded foreground process lifecycle
-│   ├── store/                        # SQLite text journal and knowledge
-│   └── shared/
-│       ├── projection.{c,h}          # Model projection validation and encoding
-│       ├── http.{c,h}                # Bounded inference HTTPS execution
-│       ├── json.{c,h}                # Bounded JSON helpers
-│       └── posix_output.{c,h}        # Deadline-bounded CLI/authentication output
-├── app/
-│   ├── host.c                # Provider-independent execution flow
-│   ├── cli.c                 # Command routing and process signal policy
-│   ├── provider.c            # Selected service configuration ownership
-│   ├── catalog.{c,h}         # Local model suggestions and native effort options
-│   ├── auth_store.{c,h}      # CLI-owned Codex credential storage
-│   ├── approval.{c,h}        # Per-action terminal authorization policy
-│   ├── context.{c,h}         # Root-rule snapshot and initial USER envelope
-│   ├── run.c                 # One-shot CLI policy and metadata output
-│   ├── task.{c,h}            # Shared options, task resources and Host invocation
-│   ├── conversation.{c,h}    # Bounded interactive history and per-Run task lifecycle
-│   ├── memory.c              # Complete-group checks and selection
-│   ├── session.c             # Single-task Memory coordinator
-│   ├── store_cli.{c,h}       # Explicit journal and knowledge operations
-│   ├── settings.{c,h}        # Bounded user defaults; no credentials or grants
-│   └── tui/                  # Optional bounded-session interactive frontend
-│       ├── tui.{c,h}         # UI policy, commands and request-bound approval
-│       ├── setup.{c,h}       # Startup, model selection and per-process consent
-│       ├── picker.{c,h}      # Pending model and reasoning-level choices
-│       ├── view.{c,h}        # Safe transcript, trusted roles and contextual hints
-│       ├── terminal.{c,h}    # Private bounded VT render/restore backend
-│       ├── input.{c,h}       # Fixed-capacity VT/UTF-8 input decoder
-│       ├── worker.{c,h}      # One Host thread and bounded immutable snapshots
-│       ├── editor.{c,h}      # Bounded scalar editor and safe display text
-│       ├── recall.{c,h}      # UI-only recent inputs and saved draft
-│       ├── queue.{c,h}       # Bounded pending follow-ups, not committed history
-│       ├── presentation.{c,h} # Read-only compact/full/raw tool projections
-│       └── demo.{c,h}        # Explicit offline model using actual local tools
-├── examples/
-│   └── minimal.c             # Minimal offline driver
-├── tests/
-│   ├── test_mukernel.c
-│   ├── fake_adapters.c       # Test implementations of the same contracts
-│   └── test_host.c
-└── docs/
-    ├── design.md
-    ├── openai-agent.md
-    ├── providers.md
-    ├── tools.md
-    └── implementation-plan.md
+├── include/       # Public C contracts
+├── mukernel/      # Execution state machine
+├── adapters/      # Models, tools, storage, transport, platform mechanisms
+├── app/           # Generic Host, application wiring, CLI and TUI
+├── examples/      # Integration examples
+├── tests/         # Contract and integration tests
+└── docs/          # Architecture and module specifications
 ```
 
-这是当前主要职责的目录概览，`{c,h}` 表示同名源码与头文件，省略部分装配头文件与专项测试。模型接入、工具和已验证的共享机制分别归类；目录不是新的接口或链接层级。Codex 认证虽与其模型实现同目录，仍由独立构建目标控制，`mu_auth` 目标不依赖推理或 Host，Anthropic-only 不引入 Codex 认证。
+A directory is not a new abstraction or link dependency. Keep provider-specific code in model adapters, independent of tools. Share a protocol only where the semantics agree. Extract mechanisms into `adapters/shared/` only after real reuse; do not put endpoint selection, credential policy, or agent scheduling there. See [provider boundaries](providers.md) and [build and embedding](build.md) for concrete modules and targets.
 
-- `models/` 按具体接入实现组织。增加同协议的模型型号通常只增加配置／必要参数校验，不按型号复制目录；不同原生协议建立自己的模块，直接实现 `mu_model_adapter_t`。
-- `tools/` 不依赖厂商实现；`shared/` 只放多个模块实际共用的机制，不放提供方选择、端点、凭证策略或 Agent 调度。本轮四家实际复用 Chat Completions 后才建立协议模块，不预建其他品牌／协议空目录。
-- `app/provider.c` 保持 CLI 装配入口，`app/auth_store.c` 保持 CLI 的 Codex 凭证存储；不把文件迁移变成万能凭证库或新的 Provider 函数表。
-- 模块头文件与实现相邻。同目录内部可使用短头文件名；跨目录引用使用相对 `adapters/` 搜索根的限定路径，例如 `models/codex/codex.h`、`shared/json.h`，不把每个叶目录都加入搜索路径来掩盖同名冲突。
-- `tests/test_models.c` 保持共同契约入口；厂商专项测试仍独立，不复制 Host 循环。目录分组本身不要求新子库或逐目录 CMake 文件；本轮新增目标只服务于实际提供方独立启用及协议复用，不引入插件注册。
+<a name="4-mukernel-职责"></a>
 
-`MU_BUILD_TOOLS` 可独立构建，无需模型、认证或 HTTPS 依赖。应用加载根规则，经用户同意读取后，统一用 `mu_local_select` 按权限装配。只读调用使用空的附加权限集合。计划第 18、19 节记录的是当时四工具版本的 DeepSeek 实测。最新入口的验收范围见[研究进度](research-progress.md)。
+### 4.2 Kernel and host
 
-TUI 的 `app/`／`adapters/terminal/` 判断标准见 [TUI 第 2 节](tui.md#2-架构与职责)。当前终端后端是前端私有模块；模型进程与用户 Shell 共用进程回收，未实现的交互会话持久化和独立终端适配器不预先加入目录。先提取实际共用职责，不仅靠移动文件制造隔离。
+`mukernel` owns only control state, request correlation, the Run lifecycle, and essential capacity and step checks. Its transition is **current state + input event → next state + pending request**. It does not own task text, history, credentials, operating system permissions, or application success criteria.
 
-### 面向编码任务的工具选择
+Use a portable subset of C99 with no third-party kernel dependencies. The kernel performs no implicit heap allocation, external I/O, clock reads, thread creation, or model or action callbacks. It has no global mutable state. It must be possible to build and test it using only events and requests, without an operating system service, model, or network.
 
-[编码工具分工与实测](coding-tools.md)记录了选择依据、反例和成本。[第 128 节](implementation-plan.md#128-用单一工具契约替换双入口)确定正式入口。历史成绩按原条件复算。新程序只有一份声明与参数契约。
+The Host owns dispatch order, normalized public records, authorization checks, and cleanup. It does not infer the next request from a status value, edit kernel storage, or parse provider messages. Applications supply configuration, storage, policies, and any longer-lived resource owners. The generic loop has no provider or tool-name branches.
 
-## 12. 后续设计的判断标准
+### 4.3 Adapter contracts
 
-评审架构变更时，先按[核心原则](#11-核心原则)从用户目标反推所需能力和完成证据，再判断缺口属于环境、适配器、宿主策略还是内核机制。与现有最简单的可行方案比较，先核对授权范围和实际交付结果，再比较失败成本、资源消耗与人工介入。
+| Adapter | Input → output | Private responsibility |
+| --- | --- | --- |
+| Model | Selected committed context, tool descriptions, and request → complete decision or explicit failure | Native messages, reasoning associations, signatures, call ID mappings, and the staged protocol projection |
+| Tool | Validated, authorized action and request → bounded observation of success or failure | Operation semantics, resource handles, and evidence of effects |
+| Platform or transport | I/O request, limits, deadline, and cancellation query → data and explicit status | Platform calls, connections, and handles |
 
-例如，测试失败后，若上下文换代丢失了关键断言，先检查结果采集、证据保留和上下文选择，而不是为每个测试框架增加调用入口。用不同的失败样本验证后续决策确实随证据改变，再独立检查修改后的行为。若用户只授权只读调查，就不能为复现失败而擅自执行项目代码。
+[Model and tool adapters](../include/mu_adapter.h) use separate function tables and opaque state. Model calls follow `open → prepare → commit/discard → close`. Tools follow `open → validate → execute → close` with Host authorization and optional precondition checks before execution. Opening an adapter grants no action permission. A model adapter can use a transport but cannot dispatch tools.
 
-新增功能进入内核前，必须回答：
+Fake and live providers use the same Host and tools. Replacing a provider changes wiring and adapters, not the kernel, generic loop, or tool implementation. This does not imply live provider switching, private history migration, or automatic failover.
 
-1. 不放进内核，是否仍能通过宿主或适配器正确实现？
-2. 它是跨平台的执行机制，还是某类应用的策略？
-3. 是否增加内核依赖、隐式分配、全局状态或难以限制的资源使用？
-4. 是否能用纯事件与请求测试覆盖正常和失败路径？
-5. 是否有实际用例证明当前接口无法满足，而不是只为预想需求增加抽象？
+## 5. Execution model
 
-如果功能可以在内核之外自然实现，默认不进入内核。
+### 5.1 Events and requests
 
-最终基线：
+`mu_init` starts an instance waiting for input. `mu_feed` submits one event. `mu_next` retrieves one pending request or terminal notification. `mu_get_status` is read-only. The [kernel API](../include/mu.h) defines argument validation and exact result codes. The table uses event and request names without the `MU_` prefix.
 
-> **概念上：Context、Policy、Action、Runner。**
->
-> **实现上：一个显式状态机，加上事件输入与请求输出。**
+| Phase | Operation | Result |
+| --- | --- | --- |
+| Initialized, not started | `USER_INPUT` | Start once. Queue `MODEL_REQUEST` or determine termination under the budget. |
+| Initialized, not started | `CANCEL` | Return `MU_INVALID_STATE` without changing the instance. |
+| External request pending | `mu_next` | Return the request once, charge one step, and wait for its matching result. |
+| Waiting for a model | `MODEL_RESULT` | Accept a complete normalized decision. Queue the first action or determine termination. |
+| Waiting for an action | `ACTION_RESULT` | Accept the matching status. Queue the next action or, after the batch, the next model request, subject to the budget. |
+| Waiting for input or a result | `mu_next` | Return `MU_NO_REQUEST` without changing state. |
+| Started, not yet terminal | `CANCEL` | Invalidate pending and in-flight requests and leave only `FINISH` with reason `CANCELLED`. |
+| Terminal notification pending | `mu_next` | Return `FINISH` once. Its reason is already immutable. |
+| Terminal notification pending or taken | Any event | Return `MU_INVALID_STATE` without changing the outcome. |
+| Terminal notification taken | `mu_next` | Return `MU_INVALID_STATE`. |
+
+`MU_WAITING` covers initial input and outstanding results. `MU_READY` means a request or notification is available. Taking `FINISH` leaves `MU_DONE` for `COMPLETED`, `REFUSED`, or `CANCELLED`, and `MU_ERROR` for `MODEL_FAILURE`, `BUDGET_EXHAUSTED`, `CAPACITY_EXHAUSTED`, or `RUNTIME_ERROR`. No terminal state emits more work.
+
+### 5.2 Correlation and serial execution
+
+One Run has at most one external request in flight. Each retrieved model or action request has an increasing, nonzero `size_t` ID that is never reused in the Run. Each result must match the outstanding request's kind and ID. Reject mismatched, duplicate, late, and out-of-phase results without advancing. `USER_INPUT`, `CANCEL`, and `FINISH` use ID zero. `FINISH` expects no reply and costs no step.
+
+A model decision completes, refuses, reports failure, or proposes a nonempty batch of actions. Validate the entire response before dispatch. Partial tool arguments, streamed text, and empty or malformed decisions never start work. The kernel checks the action count before accessing the array, then validates the batch and accumulates name and argument bytes with overflow checks before copying it. Capacity and validation checks precede the next step check. An oversized batch terminates with `CAPACITY_EXHAUSTED` without issuing any of its actions.
+
+Execute an admitted batch in order. Tool success, error, and denial can all advance to the next action. No fresh decision intervenes within a batch. An earlier action cannot retroactively supply the rationale for an already generated proposal. Check each action independently at execution time. The batch is not a transaction: stopping midway does not undo earlier effects.
+
+An action ID is nonzero and unique **within its batch**. Identify a proposal by `(model_request_id, action.id)` and its observation by the action request ID plus the originating proposal. Across Runs, include `run_id` in both keys. The one-shot Host uses zero; session Runs start at one and increase. Provider-native call IDs stay private. Persistent stores must also distinguish sessions, turns, and auxiliary streams where IDs can repeat.
+
+<a name="53-宿主最小调用样例"></a>
+
+### 5.3 A complete feedback loop
+
+The [minimal example](../examples/minimal.c) supplies storage, authorization, and Fake adapters to `mu_host_run`. The application does not coordinate private adapter steps. The [Host test](../tests/test_host.c) exercises the same path:
+
+| Retrieved request | Work performed by the Host | Observable result |
+| --- | --- | --- |
+| `MODEL_REQUEST` 1 | Prepare a decision from the initial USER record. | A proposal to call `lookup`, not an execution. |
+| `ACTION_REQUEST` 2 | Reserve result space, validate, authorize, and call the tool once. | An observation containing the actual fixture value `v`. |
+| `MODEL_REQUEST` 3 | Prepare a decision using the committed observation. | The answer `v + 1` and a fixed `COMPLETED` outcome. |
+| `FINISH` | Retrieve the outcome, clean up, and return the Host result. | A terminal reason and a separate cleanup result. |
+
+Changing the fixture from 7 to 9 changes the answer from 8 to 10. This demonstrates feedback, not a hard-coded final answer. If reservation fails at request 2, the tool must not run. If the tool runs but its result is rejected, retain diagnostic evidence, stop, and never replay the call.
+
+### 5.4 Pausing at a model boundary
+
+The blocking and pausable drivers share one engine. `mu_host_start` and `mu_host_advance` let the application coordinate context outside callbacks. At a model boundary the Host has retrieved and charged the request, but has not yet called `prepare`. Advancing again continues that request once; it is not polling. Use `mu_host_set_context` for a proposed view, never edit returned records. Drive to `STOPPED` or explicitly abandon the Host with `mu_host_abort`. A pause is neither a new Run nor a persistent checkpoint.
+
+## 6. Ownership and lifecycle
+
+### 6.1 Storage and borrows
+
+The caller supplies three disjoint storage regions to the [Host](../include/mu_host.h): a kernel byte arena, an aligned `mu_record_t` array, and a payload byte pool. The Host does not allocate heap storage for the execution loop. Adapters and applications own their resources separately. Serialize calls on one instance; independent instances can run concurrently. Callbacks are synchronous and must not reenter the same Host.
+
+The kernel arena is a stationary `unsigned char` array, not an arbitrary object cast to an internal structure. Access representations through character operations and `memcpy`. Store bounded values and offsets, not pointers. This hides the layout without extra alignment requirements, at the cost of explicit copies and bounds checks. Never assume pointer width, padding, byte order, or a persistent in-memory layout.
+
+- Compute capacity with `mu_storage_size`. Check arithmetic for overflow. Never bypass the budget with variable-length stack arrays. Initialization rejects short storage without creating partial state. Subsequent calls check that the fixed header fits before reading it, then check the total size and each region before access. The caller supplies real accessible lengths and must not move, edit, free, or reuse live storage.
+- Use pointer-length spans, not implicit NUL termination. `mu_feed` copies retained control data. Action spans from `mu_next` expire at the next feed, retrieval, or initialization. Copy them before retaining them longer.
+- Do not retain callback input borrows. The Host copies model output before commit or discard and tool output before the next tool callback or close. A longer-lived job owns the data it needs. Keep descriptors and borrowed configuration valid and immutable through successful close.
+- Result views borrow caller storage. Release or copy them before reuse, the next admitted session Run, or session close, as applicable. Do not copy a live session or suspended Host.
+
+<a name="32-上下文与私有状态的所有权"></a>
+
+### 6.2 Commit protocol
+
+The kernel owns control state, the Host owns committed public history, and the model adapter owns its native projection. None may independently rewrite another's facts. The following order is authoritative for task input and model and action results:
+
+1. **Reservation.** Before `prepare`, reserve the declared worst-case decision and action records and bytes. Before validating or authorizing an action, reserve room for its bounded result, including a local rejection. If capacity is insufficient, stop before dispatch. Reservation changes no history.
+2. **Staging.** Copy user input, a complete normalized decision and its proposals, or an observation into uncommitted space. The model adapter stages its own changes privately. An operation may already have affected the outside world; staging is not proof that its result was accepted.
+3. **Acceptance.** Feed the corresponding `USER_INPUT`, `MODEL_RESULT`, or `ACTION_RESULT`. Only `MU_OK` advances the kernel. Acceptance may determine a terminal budget or capacity outcome. Unexpected rejection stops the Host; discard uncommitted model state and preserve available diagnostics.
+4. **Commit.** After acceptance, commit any prepared model state, then publish the local record cursors. This bounded segment must not allocate, perform I/O, introduce fallible validation, take another request, or handle a new cancellation. A detected commit violation stops the Host without rolling back the advanced kernel or fabricating public history.
+
+Discard must handle partial or failed preparation. It releases staged resources, not external effects. A valid failure decision or tool error uses the same acceptance and commit path as any other result.
+
+### 6.3 Publication and cleanup
+
+Local commit, durable publication, and delivery to an observer are distinct. With journaling enabled, `ATTEMPT` precedes external work and is not proof that it ran. `OBSERVED` records an associated staged result, not acceptance. Local validation and permission rejections do not create tool attempts.
+
+After local commit, attempt `PUBLISHED` when journaling is enabled. Then offer the new committed batch to the optional synchronous observer, even if durable publication failed. Reclaim an eligible archived prefix only after both configured steps succeed. Either failure stops scheduling. Preserve the first error and the local commit; never retry delivery or claim an unretrieved `FINISH`. Observers do not receive private protocol state, pending diagnostics, or the final cleanup result.
+
+An unsuccessful `open` releases partial resources. At the end of each owner's lifetime, discard outstanding preparation and close its resources. A failed `close` leaves a valid handle for explicit cleanup only. Return or retain that owner as specified by the API. Keep its configuration and backing storage alive until cleanup succeeds. Never resume work through a failed owner.
+
+## 7. Resources, errors, and cancellation
+
+### 7.1 Independent budgets
+
+| Owner | Limit and accounting rule |
+| --- | --- |
+| Kernel | `max_steps` counts retrieved model and action requests. Cancelling an untaken request costs no step. If the next request would exceed the budget, issue only `FINISH` with `BUDGET_EXHAUSTED`. `max_actions` and `action_bytes` bound one batch. Zero is legal; no hidden defaults. |
+| Host | Reserve record and payload capacity using the adapter's `max_actions`, `max_bytes`, and `max_output_bytes`. These bounds are independent of how many actions the kernel will admit. |
+| Application | Set task-wide model allowances, context and storage limits, and any cost or time budgets. A dispatch, an HTTP attempt, and reported token usage are different facts. |
+| Adapters and platform | Enforce declared input, output, time, and resource limits. Bound buffers and queues. Report partial coverage explicitly; never silently truncate arguments or discard required evidence. |
+
+The optional `reserve_model` check runs after local capacity checks and before a model attempt. Refusal stops the Host with `MU_HOST_BUDGET`, not a model decision. Charge a dispatch at most once, even when it produces no HTTP request. Share the task allowance across participating Runs, auxiliary models, and delegates. Starting a fresh kernel does not replenish it.
+
+<a name="72-错误分类"></a>
+
+### 7.2 Error categories
+
+| Category | Required behavior |
+| --- | --- |
+| API misuse | Reject an invalid call, wrong phase, or mismatched ID without modifying the kernel instance. A malformed batch or arithmetic overflow is not capacity exhaustion. |
+| Representable external failure | Return a tool error or denial as an observation. A model or protocol failure becomes a failed decision and `MODEL_FAILURE`. Neither is automatically a Host failure. |
+| Kernel termination | Deliver the immutable `FINISH` reason. Budget and capacity exhaustion are valid terminal outcomes. `RUNTIME_ERROR` is reserved for a kernel failure the kernel can still report safely. |
+| Host failure | Stop scheduling on initialization, reservation, correlation, adapter contract, authorization channel, commit, journal, observer, or cleanup failure. Do not synthesize an action result, cancellation, or kernel finish to conceal it. |
+
+Inspect the Host result separately from the API return. A kernel finish result requires retrieval of `FINISH` and successful required cleanup. A Host failure can coexist with an already retrieved terminal reason. Report both without overwriting the first failure stage, error, kernel code, request identity, or evidence of tool invocation.
+
+The minimal failure report must fit even when history is full. `context` contains committed records; `pending` contains uncommitted diagnostics, never resumable history. If an executed tool cannot supply a valid bounded observation, set `observation_missing`. Neither a missing observation nor failure proves absence of effects. No automatic retry is part of the reference loop.
+
+<a name="73-取消"></a>
+
+### 7.3 Cancellation
+
+The first accepted event to determine a terminal outcome wins. Determining the outcome and taking its notification are separate operations. Cancellation after a terminal decision is an expected rejection, not a Host failure. Take the original notification if it is still pending.
+
+Signals notify the host; they do not manipulate kernel state. Cancellation is cooperative and sticky. The Host polls at safe boundaries, including after approval. Adapters cooperate to stop in-flight work, clean up, and report unresolved effects. Cancellation cannot preempt an arbitrary blocking system call. Never feed a late result for a cancelled request. Preserve available side-effect evidence as diagnostics only. Cancellation is not rollback.
+
+When the Host itself cannot continue, abandon that instance and report failure. Do not drive it again or edit its arena to manufacture termination. Cleanup failures remain visible even after cancellation.
+
+## 8. Execution environment and security
+
+**Model output is an untrusted proposal.** An advertised capability, a valid schema, a plan, a previous approval, and an observation are not permission to execute. The host must enforce authority in code, not in prompts.
+
+For each action, after reserving result space:
+
+1. Resolve the name against the registered tool set and validate arguments without producing action effects. Unknown tools and invalid arguments do not execute.
+2. Check any applicable preconditions using only already authorized inputs. Ask the configured authorization policy about this specific request. Without an authorizer, deny execution. Bind interactive replies to both the application Run and kernel request ID.
+3. Recheck cancellation and applicable preconditions after approval. A changed target may invalidate the proposal. Denial is an observation; a broken approval channel is a Host failure. Approval does not guarantee execution.
+4. Only then may the Host dispatch the tool once. Report known effects separately from attempted work, persistence, and cleanup. A failed write may already have replaced a file.
+
+**Approval is not isolation.** An in-process tool has the process's privileges. A shell can access resources outside its initial working directory. A filtered environment, process group, Git worktree, or command allowlist is not a sandbox. Use a platform boundary that enforces the required file, network, identity, and resource restrictions, or decline work that depends on unavailable guarantees. Do not grant arbitrary execution to satisfy a read-only request.
+
+**Verification is independent.** Separate the proposal, execution result, observed changes, and acceptance of the user's goal. A zero exit code or `COMPLETED` proves neither a particular change nor a passing check on current inputs. Bind evidence to the checked object, scope, inputs, and time or order required by the task. Distinguish a historical match from an actual retest after a change. Report unknown, stale, partial, or unchecked results explicitly.
+
+<a name="9-扩展边界"></a>
+
+## 9. Extension boundaries
+
+Keep the following boundaries stable. Follow the linked specifications for current options, formats, limits, and platform behavior.
+
+### 9.1 Models and transports
+
+A service binds endpoint and identity. A protocol defines messages and completion semantics. A model and mode determine available parameters. Authentication, credentials, HTTP, TLS, and any bounded retry policy stay outside the kernel. Authentication is not an agent action or evidence of a working loop. See [providers](providers.md) and the [OpenAI reference application](openai-agent.md).
+
+<a name="92-本地工具集合"></a>
+
+### 9.2 Tool sets and discovery
+
+Registration, visibility, and authorization are independent. The registry is immutable during a Run. The Host advertises a prefix: hidden entries never appear and summary-only entries appear only with a nonempty derived summary. Validate even unsolicited proposals against the full registry. A visible lookup tool does not make a reference valid.
+
+Use existing programs for general computation. Keep dedicated operations where they provide distinct permissions, precise mutation preconditions, or verifiable receipts. A partial scan cannot establish absence outside its coverage. Inspect retained evidence rather than repeat an effect to recover output. See [local tool contracts](tools.md) and [coding tool trade-offs](coding-tools.md).
+
+<a name="93-根工作区规则与初始上下文"></a>
+
+### 9.3 Workspace rules and initial context
+
+The coding application, not the kernel, generic Host, or model adapter, loads root `AGENTS.md` with read-and-send consent before inference. It preserves the original task as a string and supplies sourced rules or explicit absence in the USER envelope. An empty file differs from absence. Unsafe, invalid, unreadable, oversized, or incomplete snapshots fail explicitly. A snapshot is not a lock against external writers or directory replacement.
+
+Path-specific observations can update or remove guidance. Nearer rules take precedence within project guidance. Preserve independently observed sources when replacing a file range. Recheck applicable rules before and after approval. Rules never override trusted policy or the explicit task, expand permissions, or authorize access to secrets. See [initial input and limits](../app/context.h), [CLI consent](cli.md), and [directory rules](task-usage.md).
+
+<a name="94-交互入口与配置"></a>
+
+### 9.4 Application entry points
+
+The [text CLI](cli.md) and [workbench](workbench.md) share task setup and Host execution, not implicit permissions. Keep settings, credentials, user consent, and per-action approval separate. Do not silently switch providers or turn an interactive failure into unattended execution. Authentication and [updates](update-design.md) are explicit application operations outside the agent loop.
+
+<a name="95-有界会话与单-run-的分离"></a>
+
+### 9.5 Sessions and steering
+
+`mu_host_run` closes the one-shot model. `mu_host_session_run` starts a fresh kernel and tools per Run but retains the native model instance and append-only public history until session close. Only a retrieved `COMPLETED` with successful cleanup permits a follow-up. Other outcomes freeze the owner for cleanup. Do not reopen a model and call that native continuation.
+
+A follow-up USER requires a higher `run_id` and no pending tool calls. Before the next decision in a Run, append exactly one correlated observation per proposal in the preceding batch. An opted-in session may accept at most one `STEERING` instruction per Run, after a complete committed batch and only for an actual next model request. Publish it separately before preparation. It adds no step, Run, or authorization. Local publication does not prove provider delivery. See the [session API](../include/mu_host.h) and [native projections](providers.md).
+
+### 9.6 Frontends
+
+The [TUI](tui.md) renders committed snapshots, not mutable Host storage. Keep drafts, recall, and queued work out of history until submission. A preview is not a commit. Generate trusted role markers from state, never from rendered text. Approval requires the actual proposal, not an abbreviated display. Explicit user shell reports and private attachments are user inputs, not model actions or grants. Private attachment bytes stay out of public records and journals. An adapter that cannot handle them must fail explicitly.
+
+### 9.7 Jobs and external services
+
+Long-lived work requires an explicit owner, bounded observation, cancellation, and cleanup. Process startup is not readiness. A log handle can expire; a historical observation neither extends its life nor grants access to another page. Treat service startup, discovery, and each call as separate decisions. Saved state does not authorize reconnection or disclosure. See [processes, skills, and MCP](task-usage.md).
+
+<a name="98-memory-扩展边界"></a>
+
+### 9.8 Memory and persistence
+
+The Store preserves published facts, [context policy](../include/mu_memory.h) selects evidence, the Host orders publication, and model adapters project native history. Summaries are derived, untrusted evidence. Each [evidence reference](../include/mu_decision.h) is scoped to a task, revision, and allowed records. A lookup neither re-executes the action nor proves that the result still applies.
+
+Unlike a multi-turn session, the [single-task coordinator](../include/mu_session.h) `mu_session_run` can select a new view at a model boundary. Keep the original USER and complete correlated groups. Within one generation the existing prefix and summary are immutable. Rebuild the next generation from committed sources, never a partial old prefix, private reasoning, or fabricated native calls. Activate the candidate only with a successfully committed nonfailure decision. Auxiliary summarization uses a separate instance; its completion never advances the primary kernel.
+
+Single-task and multi-turn journals have different identities and cannot be substituted. Saving, selecting, and sending history require separate decisions. Resume in a new instance with current instructions, permissions, and budget. Reconcile uncertain effects before continuing. Never reconstruct private state, replay old calls, or infer authorization from public history. See [Memory](memory.md), [policy usage](memory-usage.md), and [session management](session-management.md).
+
+<a name="99-任务执行验证与恢复"></a>
+
+### 9.9 Task execution and delegation
+
+The application owns the task budget, workspace identity, and final verification. Plan acceptance fixes a revision, not permission to execute. Delegates run independent Hosts with explicit inputs, authority, and cancellation. The parent coordinates approvals and shared accounting. A child report is evidence, not acceptance of changes in the main workspace. Recheck selected changes and verify the integrated result. See [task design](task-execution.md) and [task operations](task-usage.md).
+
+<a name="12-后续设计的判断标准"></a>
+
+## 10. Architecture decision criteria
+
+Start with a real task. State the required outcome, the evidence that would establish it, and the authority needed. Trace the simplest existing path before adding a mechanism. Compare alternatives under equivalent permissions and budgets. Check independent delivery and failure behavior first, then resource use, repeatability, and human effort.
+
+For example, if a failed test's assertion disappears after a context rebuild, determine whether it was captured, retained, and selected. Recover the evidence where possible rather than adding a wrapper for every test runner. Vary the failure to prove that the next decision changes, then check the repaired behavior independently. A read-only investigation must not run project code without permission.
+
+Before expanding `mukernel`, answer all five questions:
+
+1. What concrete task cannot be implemented correctly through the existing Host or adapters?
+2. Is the missing behavior a portable execution mechanism rather than application policy?
+3. Which module should own the invariant, and can callers use it without coordinating private steps?
+4. Can memory, execution, and failure paths remain bounded without new kernel dependencies or hidden state?
+5. Can event and request tests demonstrate success, rejection, exhaustion, cancellation, and isolation between instances?
+
+If a capability fits naturally outside the kernel, keep it there. Verify cross-module behavior through the [kernel tests](../tests/test_mukernel.c), [Host tests](../tests/test_host.c), [boundary tests](../tests/test_host_boundary.c), and the same adapters used by applications. See [build and test instructions](build.md). Record measurements and milestone results separately from architectural guarantees.

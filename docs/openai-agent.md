@@ -85,7 +85,7 @@ CLI 装配入口：选择适配器、注入配置、连接终端交互
 | 工具 adapter | 参数校验、文件/进程操作、规范化结果 | 模型协议和自动规划 |
 | 传输 adapter | TLS、超时、响应大小限制、请求中止 | Agent 状态和动作重试 |
 
-模型与工具的共同输入输出、所有权及可替换性要求统一维护在 [核心设计第 3 节](design.md#3-架构与依赖方向)，具体 C 契约见 [mu_adapter.h](../include/mu_adapter.h) 和 [mu_host.h](../include/mu_host.h)。OpenAI 和 Fake 遵循同一契约；CLI 的初始装配可以选择 OpenAI，测试入口选择 Fake，通用 Host 无须知道这种差异。
+模型与工具的共同输入输出、所有权及可替换性要求见[适配契约](design.md#43-adapter-contracts)和[所有权与生命周期](design.md#6-ownership-and-lifecycle)，具体 C 契约见 [mu_adapter.h](../include/mu_adapter.h) 和 [mu_host.h](../include/mu_host.h)。OpenAI 和 Fake 遵循同一契约；CLI 的初始装配可以选择 OpenAI，测试入口选择 Fake，通用 Host 无须知道这种差异。
 
 宿主和适配器可以使用有上限的动态内存；mukernel 仍由调用者提供内存，不隐式堆分配。首个参考宿主与本地工具以 Linux/POSIX 为目标；这种平台选择不进入 mukernel，也不代表整个 CLI 已经跨平台。
 
@@ -159,7 +159,7 @@ OpenAI 原生 ID 与规范化动作标识的映射只由 OpenAI adapter 维护�
 
 ## 5. Host 与 mukernel 的交互
 
-CLI 只负责装配模型、工具、传输和授权交互；执行循环使用 [核心设计第 5.3 节的 Host 调用样例](design.md#53-宿主最小调用样例)。预留、暂存、接受和提交的顺序统一由 [第 3.2 节](design.md#32-上下文与私有状态的所有权) 定义，本页不维护另一套“先保存再反馈”的流程。
+CLI 只负责装配模型、工具、传输和授权交互；执行循环见 [Host 调用样例](design.md#53-a-complete-feedback-loop)。预留、暂存、接受和提交的顺序统一由[提交协议](design.md#62-commit-protocol)定义，本页不维护另一套“先保存再反馈”的流程。
 
 HTTP、协议解析、原生历史维护和 `function_call_output` 生成全部留在 OpenAI adapter 及其传输实现中。适配器交出的是已验证、待接受的标准化决策；私有协议状态在内核接受后才按共同契约提交。Fake adapter 使用同一契约和 Host，不另写循环。
 
@@ -213,7 +213,7 @@ HTTP、协议解析、原生历史维护和 `function_call_output` 生成全部�
 
 宿主提供简短任务指令：使用工具获取事实，不伪造运行结果，保护用户修改，遵守权限，并在最终回答中区分已完成与未验证事项。
 
-只读和四工具 CLI 均在任务开始时加载选定工作区根 `AGENTS.md` 一次，`--allow-read` 同时授权读取及发送这份文本。上限 16384 字节，缺失正常继续，其他读取／类型／文本／容量／清理错误在推理前失败。应用将任务和带来源的规则封装为初始 user 内容，缺失为 null，不拼入 Codex developer 指令。父目录／嵌套发现、include 展开和运行中重载均不实现，完整契约见[设计第 9.3 节](design.md#93-根工作区规则与初始上下文)。文件内容和工具输出不能扩大宿主权限、授权读取密钥或提升自身的指令优先级；约束执行不能只依赖提示词。
+只读和四工具 CLI 均在任务开始时加载选定工作区根 `AGENTS.md` 一次，`--allow-read` 同时授权读取及发送这份文本。上限 16384 字节，缺失正常继续，其他读取／类型／文本／容量／清理错误在推理前失败。应用将任务和带来源的规则封装为初始 user 内容，缺失为 null，不拼入 Codex developer 指令。启动时不向工作区外查找父级规则，不扫描嵌套目录或展开 include。后续按访问路径读取的规则见[项目规则](task-usage.md#项目规则)，初始输入契约见[工作区根规则](cli.md#工作区根规则)。文件内容和工具输出不能扩大宿主权限、授权读取密钥或提升自身的指令优先级；约束执行不能只依赖提示词。
 
 ### 7.3 当前只读 CLI
 
