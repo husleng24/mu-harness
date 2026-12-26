@@ -11,7 +11,7 @@ import time
 if __file__ != "/job" or not Path("/privileged").is_file() or os.getuid() != 0:
     raise SystemExit("Requires dedicated guest")
 runpy.run_path("/src/app/runtime/boot.py")["prepare"]()
-tasks = ["none", "cancel", "crash", "read", "repair", "fixed", "mixed", "refuse", "drift"]
+tasks = ["none", "budget", "cancel", "crash", "read", "repair", "fixed", "mixed", "refuse", "drift"]
 if Path("/baseline").is_dir():
     tasks += ["clean", "build"]
 deployment = Path("/controller")

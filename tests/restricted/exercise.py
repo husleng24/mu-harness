@@ -67,7 +67,8 @@ def run(binary, deployment, ui, case, src=None):
     try:
         work = root / "work"
         work.mkdir()
-        model = {"refuse": "mixed", "drift": "mixed", "fixed": "repair", "clean": "build"}.get(case, case)
+        model = {"refuse": "mixed", "drift": "mixed", "fixed": "repair", "clean": "build",
+                 "budget": "read"}.get(case, case)
         full = model == "build"
         writable = model not in ("read", "none")
         changes = []
@@ -130,7 +131,7 @@ def run(binary, deployment, ui, case, src=None):
         if full:
             cmd.append("--full-build")
         cmd += ["--provider", "stdio", "--model", model, "--workspace", str(work), "--allow-read",
-                "--requests", "8", "--steps", "24", "--memory-keep-groups", "6"]
+                "--requests", "1" if case == "budget" else "8", "--steps", "24", "--memory-keep-groups", "6"]
         if writable:
             cmd += ["--allow-write", "--allow-exec", "--command-timeout-ms", "180000" if full else "30000"]
         cmd += ["--", "Build, inspect and correct the selected files." if writable else "Inspect the selected input."]
@@ -159,6 +160,18 @@ def run(binary, deployment, ui, case, src=None):
             assert rc == (130 if case == "cancel" else -signal.SIGKILL) and not target.exists()
             assert decisions == ["start", "action"] and trace.count("dispatch {") == 1
             print("STOP", case, rc, flush=True)
+            return
+        if case == "budget":
+            assert rc == 1 and decisions == ["start"] and not target.exists()
+            assert (work / "a").read_bytes() == b"user\n"
+            result, = [json.loads(row[7:]) for row in lines if row.startswith("result ")]
+            assert not result["ok"] and result["posts"] == 1 and result["stop"] == "request_budget"
+            assert "MU_SESSION_BUDGET" in result["diagnostic"] and result["started"] == 0
+            assert trace.count("dispatch {") == 1 and "published {" not in trace and "answer {" not in trace
+            receipt, = [json.loads(row[8:]) for row in lines if row.startswith("cleanup ")]
+            assert receipt["ok"] and receipt["removed"] and receipt["empty"] and receipt["unmounted"]
+            assert [json.loads(row[8:])["reason"] for row in lines if row.startswith("stopped ")] == ["request_budget"]
+            print("PASS", ui, case, flush=True)
             return
         if rc and case != "drift":
             print(trace[-1300:], flush=True)
