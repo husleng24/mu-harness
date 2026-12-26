@@ -1,0 +1,78 @@
+name: E5 isolated interface comparison
+
+on:
+  push:
+    branches: ['bench/coding-env-e5-pre-01', 'bench/coding-env-e5-paid-01']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: coding-env-e5-01
+  cancel-in-progress: false
+
+jobs:
+  compare:
+    if: github.repository == 'husleng24/mu-harness' && github.actor == 'husleng24' && !github.event.deleted
+    runs-on: macos-26
+    timeout-minutes: 18
+    env:
+      LC_ALL: C
+      OPENSSL_ROOT_DIR: /opt/homebrew/opt/openssl@3
+      STUDY: benchmarks/decision/interfaces
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the selected platform and production release without credentials
+        run: |
+          git rev-parse HEAD
+          sw_vers
+          uname -m
+          python3 --version
+          cc --version
+          test -x /usr/bin/sandbox-exec
+          cmake -S . -B production -DCMAKE_BUILD_TYPE=Release -DMU_BUILD_CODEX=ON -DMU_BUILD_DEEPSEEK=ON
+          cmake --build production --parallel 3
+          ctest --test-dir production --no-tests=error --output-on-failure -j2 --output-junit "$PWD/tests.xml"
+      - name: Fixed decisions, restricted actions, independent checks and dry metering
+        run: |
+          cmake -S "$STUDY" -B probe -DCMAKE_BUILD_TYPE=Release
+          cmake --build probe --target mu --parallel 3
+          python3 -I -B "$STUDY/test_trial.py" probe/runtime/mu -v
+          python3 -I -B "$STUDY/trial.py" probe/runtime/mu offline.jsonl
+          python3 -I -B "$STUDY/report.py" offline offline.jsonl
+          python3 -I -B "$STUDY/gates.py" probe/runtime/mu offline.jsonl
+      - name: Require successful no-key preflight on this exact commit and a unique paid run
+        if: github.ref == 'refs/heads/bench/coding-env-e5-paid-01'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/actions/workflows/coding-env-e5.yml/runs"
+          gh api -X GET "$api" -f branch=bench/coding-env-e5-pre-01 -f head_sha="$GITHUB_SHA" \
+            -f event=push -f status=success --jq '.workflow_runs[] | select(.actor.login=="husleng24") | .head_sha' \
+            | grep -Fx "$GITHUB_SHA"
+          test "$(gh api -X GET "$api" -f branch=bench/coding-env-e5-paid-01 --jq '.total_count')" = 1
+      - name: Run the single authorized metered comparison without retries
+        if: >-
+          github.ref == 'refs/heads/bench/coding-env-e5-paid-01' && github.event.created &&
+          github.run_attempt == 1 && github.actor == 'husleng24' && github.triggering_actor == 'husleng24'
+        env:
+          BENCH_MODEL_API_KEY: ${{ secrets.BENCH_MODEL_API_KEY }}
+        run: python3 -I -B "$STUDY/live.py" probe/runtime/mu offline.jsonl paid.jsonl
+      - name: Reconcile all positions and charges without credentials
+        if: github.ref == 'refs/heads/bench/coding-env-e5-paid-01'
+        run: python3 -I -B "$STUDY/report.py" paid paid.jsonl
+      - name: Redacted metrics and production test report only
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: interfaces-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            tests.xml
+            offline.jsonl
+            paid.jsonl
+          retention-days: 14
+          if-no-files-found: warn
