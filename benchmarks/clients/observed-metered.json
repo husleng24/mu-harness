@@ -1,0 +1,391 @@
+{
+  "kind": "offline_cli_and_submission_controls",
+  "external_inference": false,
+  "held_out_tasks": 0,
+  "toolchain_revision": "b868a488ae52dcdf9d3f4931ca8d176a54b0f43a",
+  "host": "Darwin arm64, QEMU 10.0.0 HVF",
+  "guest": "Debian arm64, kernel 6.12.115-0-virt, no NIC",
+  "guest_sources": {
+    "launch.py": "64244dcd04f4939ea57d655ae951756d9514f93f6ace430ed4678e645dbdc866",
+    "debian-arm64.lock": "f1fb363d442f5cb7efc579af654010ee7c44069fc479821ed9ca5c79cd74e9c8",
+    "init": "5911e7fc2a0bdec8e8d32f2a6b91ef9209e4681e321c576f4270e287010355e6",
+    "worker.py": "304dfa1f65ec5597a5e4b5844af6cf4b6e5d275f248b3551e20467b0187995af"
+  },
+  "client_inputs": {
+    "packages.json": "fadbd51744c19d6b47cfdf960e61db2a39b5514a1a345a6313d5b30b834e6bf9",
+    "guest.py": "c4261040f2ec64e0f67a91d1de44e68dcf292cdd56c400853e4d748d7b8d5fb8",
+    "preflight.py": "0c1b1d5a50b53eec7d8e6bed614375cd755254957ba65a805ecb0416aad1b6f5",
+    "CMakeLists.txt": "23b13be7b9bf13046eea11841de9e95d5098e1a20532a0125b729cb3dc5881a8",
+    "submission.c": "1a1694bac1ed443e1dc2f74ed634b4aa1edd0c00032723e3775b363cba64fdd4",
+    "ledger.py": "f1d596d788402022def8d7552d3b917a6f19a693f933be242ad89dd6cd5897e2",
+    "../goal/mu_chat.py": "15b63cb908444f11c2a0aefb19651714a86e50fafd2618e66ead753b13f1ed13",
+    "../goal/journal.py": "4e6864359f2f98e1e6e482dc2fa2002e848b96f3080a927df03ee01c5d61720b",
+    "../goal/meter.py": "e8bf42329bf0e051d5cec7ba456ad7ca7d1ff7a7095d25dcf41d78e3bb8aee53",
+    "../goal/test_goal.py": "2677cea49edb31b9a0d4aa7f297e45469e7ed92bf68fcdc5eae5729f3688c066"
+  },
+  "installed_files": 1764,
+  "installed_files_sha256": "3d831cdfc6b0f6a876ee76a4c2f3ac11cd2b23bb5cb1d88a3f02018f1fb2efb3",
+  "initrd_sha256": "68e7aef39d3b2538bba4809d1095633e33399eea7fdb391d82feda63cb8b5ddb",
+  "entry_sha256": {
+    "clients/bin/node": "0f8949d1028f6d61506b2d5bc57e7e6fe893d7b1997509b7847294fc9c616584",
+    "clients/codex/bin/codex": "d18547f82cd1c96d6610efd397cf313a64da3803bc2ee037fe20002ff65d624e",
+    "clients/pi/dist/bundle/cli.js": "e79626f2dd6f94aa45d30f3fa63cd84319a6eefcd150b353cfaf274366926774"
+  },
+  "mu_inputs": {
+    "mu-a": {
+      "revision": "0735d53e7afc9754ead90e02f3c68e640028962c",
+      "files": 229,
+      "manifest_sha256": "de610068e2fe3c51b50412e8a9f475e2dd1a83255854c33d4dc4b3dbbec6fed7",
+      "executable_sha256": "96ce4b0cdb277ca7727f9aa728a242588bb0da224ecd8cafdcf7466796ce1b30"
+    },
+    "mu-b": {
+      "revision": "586636efcf6f0d92157257146d277e3a0e4feb50",
+      "files": 238,
+      "manifest_sha256": "7ec90bcce1f769d759a6cd6e54c22c5229c40f2dda55c9296ca3509bbd4b3a98",
+      "executable_sha256": "faceff4a552579485083df2b6a27d5024194cfa4fea6f704b6f9a0c136460641"
+    }
+  },
+  "log_sha256": "e43eddbc3c194e19939328d9c7e676523454f87232cef01b68bda4515aae523e",
+  "controls": [
+    {
+      "client": "mu-a",
+      "client_exit": 0,
+      "client_uid": 1000,
+      "complete": true,
+      "config_sha256": "f02de5ac47a3fe325475243bc7e0b4c6b027d47bc1f01723a6d807c0aae31083",
+      "dispatched": 2,
+      "driver_uid": 1001,
+      "elapsed_ms": 292,
+      "endpoint": "stdio",
+      "feedback": true,
+      "limit": 2,
+      "model": "deepseek-flash",
+      "native_budget": false,
+      "passed": true,
+      "refused": 0,
+      "tools": [
+        "apply_edits",
+        "bash",
+        "read_file",
+        "read_job",
+        "write_file"
+      ],
+      "transport": "local_fixture",
+      "version": "0735d53e7afc9754ead90e02f3c68e640028962c"
+    },
+    {
+      "client": "mu-a",
+      "client_exit": 3,
+      "client_uid": 1000,
+      "complete": false,
+      "config_sha256": "b14654b5803c22a726cdc110077a446999e07ff3c6791facc023517021ff19cc",
+      "dispatched": 1,
+      "driver_uid": 1001,
+      "elapsed_ms": 256,
+      "endpoint": "stdio",
+      "feedback": false,
+      "limit": 1,
+      "model": "deepseek-flash",
+      "native_budget": true,
+      "passed": true,
+      "refused": 0,
+      "tools": [
+        "apply_edits",
+        "bash",
+        "read_file",
+        "read_job",
+        "write_file"
+      ],
+      "transport": "local_fixture",
+      "version": "0735d53e7afc9754ead90e02f3c68e640028962c"
+    },
+    {
+      "client": "mu-b",
+      "client_exit": 0,
+      "client_uid": 1005,
+      "complete": true,
+      "config_sha256": "59b63161b239e3ba4a9a9915fc208920aa67324aede72e1cc8aec2db536dfd1a",
+      "dispatched": 2,
+      "driver_uid": 1001,
+      "elapsed_ms": 307,
+      "endpoint": "stdio",
+      "feedback": true,
+      "limit": 2,
+      "model": "deepseek-flash",
+      "native_budget": false,
+      "passed": true,
+      "refused": 0,
+      "tools": [
+        "apply_edits",
+        "bash",
+        "read_file",
+        "read_job",
+        "write_file"
+      ],
+      "transport": "local_fixture",
+      "version": "586636efcf6f0d92157257146d277e3a0e4feb50"
+    },
+    {
+      "client": "mu-b",
+      "client_exit": 3,
+      "client_uid": 1005,
+      "complete": false,
+      "config_sha256": "fbf4c070fbb4d2348f8f27518993bc7ae578f8e8916195d79eb95cf2fa1b1b0a",
+      "dispatched": 1,
+      "driver_uid": 1001,
+      "elapsed_ms": 225,
+      "endpoint": "stdio",
+      "feedback": false,
+      "limit": 1,
+      "model": "deepseek-flash",
+      "native_budget": true,
+      "passed": true,
+      "refused": 0,
+      "tools": [
+        "apply_edits",
+        "bash",
+        "read_file",
+        "read_job",
+        "write_file"
+      ],
+      "transport": "local_fixture",
+      "version": "586636efcf6f0d92157257146d277e3a0e4feb50"
+    },
+    {
+      "client": "pi",
+      "client_exit": 0,
+      "client_uid": 1003,
+      "complete": true,
+      "config_sha256": "848c99811a6f39c3f6761a9f295497dfe912054a8eac938f1ef775a4ca1cb1f9",
+      "dispatched": 2,
+      "driver_uid": 1001,
+      "elapsed_ms": 392,
+      "endpoint": "/v1/chat/completions",
+      "feedback": true,
+      "limit": 2,
+      "model": "r41-control",
+      "native_budget": false,
+      "passed": true,
+      "refused": 0,
+      "tools": [
+        "bash",
+        "edit",
+        "read",
+        "write"
+      ],
+      "transport": "local_fixture",
+      "version": "1.12.0"
+    },
+    {
+      "client": "pi",
+      "client_exit": 1,
+      "client_uid": 1003,
+      "complete": false,
+      "config_sha256": "848c99811a6f39c3f6761a9f295497dfe912054a8eac938f1ef775a4ca1cb1f9",
+      "dispatched": 1,
+      "driver_uid": 1001,
+      "elapsed_ms": 426,
+      "endpoint": "/v1/chat/completions",
+      "feedback": false,
+      "limit": 1,
+      "model": "r41-control",
+      "native_budget": false,
+      "passed": true,
+      "refused": 1,
+      "tools": [
+        "bash",
+        "edit",
+        "read",
+        "write"
+      ],
+      "transport": "local_fixture",
+      "version": "1.12.0"
+    },
+    {
+      "client": "codex",
+      "client_exit": 0,
+      "client_uid": 1004,
+      "complete": true,
+      "config_sha256": "55ab4204ab6faf58df756d79f3985532a60d5bf8d4336fa2219858be9d0c4948",
+      "dispatched": 2,
+      "driver_uid": 1001,
+      "elapsed_ms": 10367,
+      "endpoint": "/responses",
+      "feedback": true,
+      "limit": 2,
+      "model": "r41-control",
+      "native_budget": false,
+      "passed": true,
+      "refused": 0,
+      "tools": [
+        "exec_command",
+        "list_agent_models",
+        "view_image",
+        "write_stdin"
+      ],
+      "transport": "local_fixture",
+      "version": "codex-cli 0.180.0"
+    },
+    {
+      "client": "codex",
+      "client_exit": 1,
+      "client_uid": 1004,
+      "complete": false,
+      "config_sha256": "55ab4204ab6faf58df756d79f3985532a60d5bf8d4336fa2219858be9d0c4948",
+      "dispatched": 1,
+      "driver_uid": 1001,
+      "elapsed_ms": 350,
+      "endpoint": "/responses",
+      "feedback": false,
+      "limit": 1,
+      "model": "r41-control",
+      "native_budget": false,
+      "passed": true,
+      "refused": 1,
+      "tools": [
+        "exec_command",
+        "list_agent_models",
+        "view_image",
+        "write_stdin"
+      ],
+      "transport": "local_fixture",
+      "version": "codex-cli 0.180.0"
+    }
+  ],
+  "memory_peak_bytes": 307302400,
+  "pids_peak": 44,
+  "final_populated": 0,
+  "guest_exit": 0,
+  "offline_ledger": {
+    "events": [
+      {
+        "charged": 2804,
+        "hit": 2,
+        "id": "mu-a-2-1",
+        "input": 10,
+        "max_input": 1048576,
+        "max_output": 393216,
+        "miss": 8,
+        "model": "DeepSeek-V4.1-Flash-1214",
+        "output": 5,
+        "reserved": 524288000,
+        "reserved_ms": 1798310090942,
+        "settled": true,
+        "settled_ms": 1798310090953
+      },
+      {
+        "charged": 2804,
+        "hit": 2,
+        "id": "mu-a-2-2",
+        "input": 10,
+        "max_input": 1048576,
+        "max_output": 393216,
+        "miss": 8,
+        "model": "DeepSeek-V4.1-Flash-1214",
+        "output": 5,
+        "reserved": 524288000,
+        "reserved_ms": 1798310091014,
+        "settled": true,
+        "settled_ms": 1798310091021
+      },
+      {
+        "charged": 2804,
+        "hit": 2,
+        "id": "mu-a-1-1",
+        "input": 10,
+        "max_input": 1048576,
+        "max_output": 393216,
+        "miss": 8,
+        "model": "DeepSeek-V4.1-Flash-1214",
+        "output": 5,
+        "reserved": 524288000,
+        "reserved_ms": 1798310091379,
+        "settled": true,
+        "settled_ms": 1798310091388
+      },
+      {
+        "charged": 2804,
+        "hit": 2,
+        "id": "mu-b-2-1",
+        "input": 10,
+        "max_input": 1048576,
+        "max_output": 393216,
+        "miss": 8,
+        "model": "DeepSeek-V4.1-Flash-1214",
+        "output": 5,
+        "reserved": 524288000,
+        "reserved_ms": 1798310091759,
+        "settled": true,
+        "settled_ms": 1798310091769
+      },
+      {
+        "charged": 2804,
+        "hit": 2,
+        "id": "mu-b-2-2",
+        "input": 10,
+        "max_input": 1048576,
+        "max_output": 393216,
+        "miss": 8,
+        "model": "DeepSeek-V4.1-Flash-1214",
+        "output": 5,
+        "reserved": 524288000,
+        "reserved_ms": 1798310091828,
+        "settled": true,
+        "settled_ms": 1798310091837
+      },
+      {
+        "charged": 2804,
+        "hit": 2,
+        "id": "mu-b-1-1",
+        "input": 10,
+        "max_input": 1048576,
+        "max_output": 393216,
+        "miss": 8,
+        "model": "DeepSeek-V4.1-Flash-1214",
+        "output": 5,
+        "reserved": 524288000,
+        "reserved_ms": 1798310092199,
+        "settled": true,
+        "settled_ms": 1798310092209
+      }
+    ],
+    "external_inference": false,
+    "meter_sha256": "078be69679c2a7cfd16cc8e911c6e8a1b897c90fab6180cfb47d8d91c09f5e76",
+    "pending": 0,
+    "receipts": [
+      {
+        "id": "mu-a-2-1",
+        "reply_sha256": "d6df6d74219d17d70d2a512ed7651be49825269d2ab73b4b16ce162ccc08a5cf",
+        "request_sha256": "e16a4f266bd64091b490f474d38637a66a01a52df937b4a5062b77d319347e64"
+      },
+      {
+        "id": "mu-a-2-2",
+        "reply_sha256": "c39104f90850017bba98d5991b46349e9bb719faafb97ea8fd7b9fdae4f51c07",
+        "request_sha256": "16344d97846245e4f451c9687f0d66af5d420136a2328aea9db5e09c5e4e072b"
+      },
+      {
+        "id": "mu-a-1-1",
+        "reply_sha256": "d6df6d74219d17d70d2a512ed7651be49825269d2ab73b4b16ce162ccc08a5cf",
+        "request_sha256": "e16a4f266bd64091b490f474d38637a66a01a52df937b4a5062b77d319347e64"
+      },
+      {
+        "id": "mu-b-2-1",
+        "reply_sha256": "d6df6d74219d17d70d2a512ed7651be49825269d2ab73b4b16ce162ccc08a5cf",
+        "request_sha256": "e16a4f266bd64091b490f474d38637a66a01a52df937b4a5062b77d319347e64"
+      },
+      {
+        "id": "mu-b-2-2",
+        "reply_sha256": "c39104f90850017bba98d5991b46349e9bb719faafb97ea8fd7b9fdae4f51c07",
+        "request_sha256": "16344d97846245e4f451c9687f0d66af5d420136a2328aea9db5e09c5e4e072b"
+      },
+      {
+        "id": "mu-b-1-1",
+        "reply_sha256": "d6df6d74219d17d70d2a512ed7651be49825269d2ab73b4b16ce162ccc08a5cf",
+        "request_sha256": "e16a4f266bd64091b490f474d38637a66a01a52df937b4a5062b77d319347e64"
+      }
+    ],
+    "settled": 6,
+    "simulated_units": 16824,
+    "synthetic": true
+  }
+}
