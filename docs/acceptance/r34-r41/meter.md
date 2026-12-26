@@ -1,6 +1,6 @@
 # R34–R41 单次模型请求的计量与放行
 
-[计量模块](../../../benchmarks/goal/meter.py)只连接受信驱动提供的两个回调与[本地账本](../../../benchmarks/goal/journal.py)。它没有网络客户端、付款操作、登录或环境变量读取逻辑。当前验证只用了临时 SQLite 数据库、合成报文和内存回调。此结果不能证明真实模型、判题器、账户或平台已准入。
+[计量模块](../../../benchmarks/goal/meter.py)只连接受信驱动提供的两个回调与[本地账本](../../../benchmarks/goal/journal.py)。它没有网络客户端、付款操作、登录或环境变量读取逻辑。[固定 HTTPS 传输](../../../benchmarks/goal/transport.py)在计量模块之外提供。验证只用了临时 SQLite 数据库、合成报文、本地进程间通信和模拟 HTTPS 套接字。此结果不能证明真实模型、判题器、账户或平台已准入。
 
 ## 离线复验
 
@@ -8,6 +8,7 @@
 
 ```sh
 python3 -B benchmarks/goal/test_meter.py
+python3 -B -W error::ResourceWarning benchmarks/goal/test_transport.py
 python3 -B benchmarks/test_verify_goal.py
 ```
 
@@ -15,20 +16,26 @@ python3 -B benchmarks/test_verify_goal.py
 
 ## 驱动接入
 
-下例说明函数边界。book 是已按[证据契约](schema.md)冻结并打开的唯一账本。每次试次或计费控制只使用一个 Meter，位置来自清单。只有受信驱动持有 book、preflight 和 send_once，客户端与项目进程无法自行签发准入结果。
+下例仅说明受信驱动的函数边界。book 是已按[证据契约](schema.md)冻结并打开的唯一账本。每次试次或计费控制只使用一个 Meter，位置来自清单。只有受信驱动持有 book、preflight 和 send_once，客户端与项目进程无法自行签发准入结果。
 
 ```python
-from benchmarks.goal.meter import Meter
+from benchmarks.goal.transport import deepseek_meter
 
-gate = Meter(book, position, protocol, preflight, send_once)
+gate = deepseek_meter(book, position, protocol, preflight, key)
 reply_bytes = gate.exchange(request_id, body_bytes)
 ```
 
 1. 使用[本轮授权记录](approval.json)原始字节的 SHA-256 作为 policy.authorization_sha256。policy.model 记录冻结的实际版本，policy.effort、rates、reserve_rates 与获准条件一致，window 为已核验的连续服务时段。API 请求使用记录中的 api_model。仅看到服务别名不能证明实际版本。
 2. protocol 取 chat 或 responses。body_bytes 是已由适配器准备好的单条非流式上游 JSON 请求，只含协议数据。传输层的认证与请求头不进入这个接口。Chat 须明确 reasoning_effort 和 max_tokens，Responses 须给出 reasoning.effort 与 max_output_tokens。客户端如需流式界面，只能在完整响应核销并放行后重新封装。
 3. preflight(position, protocol, request_id, body_sha256) 按当前平台和本次请求独立复核授权。返回映射中的 position、protocol、id、body_sha256 与实参相同，plan_sha256、model、effort、service 与冻结条件相同。authorized、isolated、grader_ready、price_current 须均为真。input_bound 是可靠的输入 token 上界。deadline_ms 为从试次原始起点计算的 UTC Unix 毫秒截止，不能晚于服务时段结束。未验证数据披露范围、真实模型版本、单价、隔离、独立判题或计量上界时不得给出肯定标记。身份与权限的核实由受信驱动完成，计量模块只核对绑定关系。
-4. 按本轮批准的输入、输出最坏上界和高档单价持久预留 524288000 个单位，即 ¥5.24288。任何一个上界无法强制时不得派发。send_once(protocol, body_bytes, deadline_ms) 只允许对已指定服务发送一次，负责强制超时、报文容量和传输权限，禁用重试和重定向。它返回 HTTP 状态整数和未改写的响应体 bytes。只有受信进程持有传输能力。
+4. 按本轮批准的输入、输出最坏上界和高档单价持久预留 524288000 个单位，即 ¥5.24288。任何一个上界无法强制时不得派发。send_once(protocol, body_bytes, deadline_ms) 只允许对已指定服务发送一次，负责强制超时、报文容量和传输权限，禁用重试和重定向。HTTP 200 时返回状态整数和未改写的响应体 bytes，其他状态返回原状态和空字节串。只有受信进程持有传输能力。
 5. Chat 使用 prompt_tokens、completion_tokens、prompt_cache_hit_tokens 和 prompt_cache_miss_tokens。Responses 使用 input_tokens、output_tokens 和 input_tokens_details.cached_tokens，未命中量由输入减命中得到。若有 total_tokens 则须等于输入加输出。输出含推理消耗，不叠加明细。按已冻结的低档单价和响应计量计算费用并核销。账本仅保留核对所需的计量字段，试次材料使用 verify_goal.meter_digest 复算对应摘要。服务端账单仍需独立核对。
 6. 只有响应完整、模型一致、核销成功且仍在期限内才返回原始响应体。调用方继续做完整的协议、动作和授权检查。响应因长度中断等原因不可用，但计量明确时仍先核销。HTTP 错误、未知用量、身份变化、超过预留硬上界或跨窗会阻止放行。收到 Stopped 或进程中断后停止该试次，先从 book.status() 核对未决请求和余额。禁止以新账本、重复发送或把未知费用记零来继续。
 
-此处没有对外调用入口。正式接入仍依赖独立判题环境、受信预检、现有账户可用性和限时传输实现。任何一项缺失均不得派发。
+## 受信传输的边界
+
+- 沿用[既有基准](../../../benchmarks/live/runner.py)中的 HTTPS 主机 `api.deepseek.com`。`chat` 只发往 `/chat/completions`，`responses` 只发往 `/responses`。两者均为单个非流式 POST。每次新建 TLS 连接，用系统信任根校验证书与主机名。不读取代理配置，不跟随重定向，不重发，也不转换协议。历史路径不能证明本轮服务仍提供同一模型或当前协议可用。
+- 仅供可信、支持 Python `spawn` 的 POSIX 驱动使用。驱动在受保护的主入口内构造计量器，通过 `exchange` 调用。固定的服务标识为 `DeepSeek`，别名为 `deepseek-flash`。凭据由受信驱动提供，格式遵循 [MU_HTTP_KEY_CAP](../../../adapters/shared/http.h)。该模块没有登录、环境变量取密钥或独立命令行入口。传输子进程属于同一信任域，继承驱动环境，驱动须自行隔离项目并控制环境。模块通过匿名本地套接字传递密钥和请求正文，不将这些数据写入命令行或环境变量。子进程不打印传输异常、头部或正文。
+- 原始请求和解码 HTTP 分块后的响应各至多 1 MiB。HTTP 200 只接受有效的单一 Content-Length 或 chunked，拒绝压缩、歧义和长度不足。驱动预检必须先检查请求字节数，传输仍会复核。若到传输阶段才发现超限，原预留会保留，须查账。字节限制与 token 上限分别执行。
+- 以给定 UTC 毫秒截止和初始剩余时长对应的单调时钟截止中较早者计时。驱动在超时时终止并回收子进程。子进程另有独立定时器，覆盖域名解析、TLS 握手和分段读取。超时停止本地等待，并不能撤销服务端已收到的请求。进程启动、调度和回收仍可能耗时，逾期不放行。
+- 已离线覆盖两条路径的封包和核销、重定向与限流、单次写入失败、长度边界、半包、服务或预检不符、时钟变化、进程超时和输出隐私。未执行真实网络、证书链、令牌、费用或正式试次验证。正式接入仍要求有效的独立判题环境、受信预检、现有账户及服务时段确认。
