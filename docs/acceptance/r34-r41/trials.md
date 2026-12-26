@@ -1,34 +1,49 @@
 # R34–R41 自主试次准备
 
-本轮目前只有资料核对和本地机制测试。未启动真实任务、未访问账户或账单、未预留费用。脚本不会发出模型请求，也不会通过预检取得权限。验收格式见[证据说明](schema.md)。
+本轮已做资料核对、保留题初选封存和本地机制测试。未启动真实任务、未访问账户或账单、未预留费用。脚本不会发出模型请求，也不会通过预检取得权限。验收格式见[证据说明](schema.md)。
 
 ## 已核对的公开输入
 
-[公开归档](https://codeload.github.com/datacurve-ai/deep-swe/tar.gz/0b9fabbb63b9104d678fe965e1632f2dd9eaa2ea)对应 [smoke.py](../../../benchmarks/harbor/smoke.py) 固定的 DeepSWE v1.1 提交。实取 3,824,406 字节。检查脚本只在内存读取固定摘要的归档，不解包或运行其中的程序。除三道 D 外只机械汇总任务元数据，保留题的题意、测试、参考解和标识不进入公开材料。
+[公开归档](https://codeload.github.com/datacurve-ai/deep-swe/tar.gz/0b9fabbb63b9104d678fe965e1632f2dd9eaa2ea)对应 [smoke.py](../../../benchmarks/harbor/smoke.py) 固定的 DeepSWE v1.1 提交。实取 3,824,406 字节。检查脚本只在内存读取固定摘要的归档，不解包或运行其中的程序。保留题资格由单独的封存脚本机械筛选。题意、测试、参考解和标识不进入公开材料。
 
 ```sh
 python3 -B benchmarks/goal/inventory.py "$ARCHIVE"
-python3 -B benchmarks/goal/test_goal.py
+python3 -B -m unittest discover -s benchmarks/goal
 python3 -B benchmarks/test_verify_goal.py
 python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41
 ```
 
-[核对结果](../../../benchmarks/goal/source.json)包括 113 题、92 个仓库 URL、106 项功能请求、4 项缺陷和 3 项增强。D 三题均属功能请求。D 以外仅有 3 个含缺陷题的不同仓库。上游类别无法单独证明跨文件缺陷和长链定位资格。尚需独立准备者核对类别、历史使用及授权，不能据此认定 V 和 T 已充足。
+[核对结果](../../../benchmarks/goal/source.json)包括 113 题、92 个仓库 URL、106 项功能请求、4 项缺陷和 3 项增强。D 三题均属功能请求。D 以外仅有 3 个含缺陷题的不同仓库。按下述固定口径筛出 6 个互异且与 D 不重叠的仓库，已封存初选位置。正式试验所需的输入、授权、独立判题和客户端仍待核验。
 
-每个任务声明 Linux、2 CPU、8192 MiB 内存、20480 MiB 存储、执行和判题禁网、独立判题环境。D 三题的 agent 和 verifier 时限分别是 10800 秒和 1800 秒。对三张 D 镜像的公共 ECR 清单执行匿名只读 GET 均返回 HTTP 401，未取得层大小或实际配置摘要，未拉取镜像。20480 MiB 是环境存储要求，镜像本身另需空间。准备方须先核对镜像配置摘要、CPU 架构、镜像可用后的实际剩余空间、内存、进程和打开文件限制。[历史环境说明](../../../benchmarks/harbor/long-tasks.md)还记录了 Eicrud 因打开文件上限导致原有测试失败的情况。
+每个任务声明 Linux、2 CPU、8192 MiB 内存、20480 MiB 存储、执行和判题禁网、独立判题环境。D 三题的 agent 和 verifier 时限分别是 10800 秒和 1800 秒。对三张 D 镜像的公共 ECR 清单执行匿名只读 GET 均返回 HTTP 401，未取得层大小或实际配置摘要，未拉取镜像。20480 MiB 是环境存储要求，镜像本身另需空间。本机未找到标准匿名镜像仓库客户端。D 的 Dockerfile 未钉死 CPU 架构，Eicrud 中 amd64、arm64 仅为软件源支持范围。不能从客机架构或软件源推断实际镜像可运行的平台。准备方须先核对镜像配置摘要、CPU 架构、镜像可用后的实际剩余空间、内存、进程和打开文件限制。[历史环境说明](../../../benchmarks/harbor/long-tasks.md)还记录了 Eicrud 因打开文件上限导致原有测试失败的情况。
 
 D 的 prompt_sha256 取 instruction.md 原始字节，start_sha256 取 metadata.base_commit_hash 字符串的规范 JSON 摘要。verifier_sha256 取二元数组的规范摘要，第一项是 task.toml 中 verifier 对象的规范摘要，第二项是 tests/ 下文件相对路径到原始字节摘要的映射。镜像摘要来自既有固定值，仍需与实际 Linux 镜像核对。任务 checksum 沿用 Harbor dirhash，独立于归档摘要和镜像摘要。尚无真实输入快照，不能用起点提交代填 input_sha256。
 
-## 封存
+## 保留题初选和复核
+
+[holdout.py](../../../benchmarks/goal/holdout.py) 按上游类别和参考补丁做静态筛选，不读取保留题判据。程序只输出[封存摘要](../../../benchmarks/goal/holdout.json)。这一步核对了六个位置的资格与顺序。manifest 中 V/T 的完整条目留空，等独立准备方取得实测材料后再补。
+
+- 多文件缺陷要求上游 bugfix 且涉及至少两个实现文件。排除测试、示例、文档、生成代码及依赖目录。功能题要求上游 feature_request 且涉及实现文件。
+- 长链定位优先从 feature_request 和 enhancement 中分出。在三个不同的实现文件中，新代码须有连续两段跨文件符号引用，目标符号在变更中仅有一个声明文件，路径须跨目录。这是可复查的文本条件，不能据此断言实际定位难度。
+- 排除 D 和本地既有历史中出现过对应任务 ID、仓库 URL 或完整镜像名的仓库。对初选时本地所有 Git 引用可达的对象原始字节做匹配。只覆盖本地可见历史，不覆盖未登记的试验、压缩文件内部或远端独有记录。有新的已使用证据须报告冲突。
+- 以清单种子和稳定 ID 排序，按 V、T 各三种类别建立不同仓库的一对一匹配。初选时用新的私有目录独占保存两组映射、两份独立随机盲化值和当时的 Git 引用。目录权限 0700，文件权限 0400。各项公开摘要绑定归档、所属组的盲化值、位置和私有记录。相同锁定材料可重复核对。只给调优方公开摘要，禁止把私有目录提交、打包或挂到项目执行环境中。克隆仓库不包含该目录，换机须由准备方单独保管和迁移原件，不得重抽。
+
+独立准备方执行以下只读复核。它使用原始历史快照重新选择并核对全部六项，不展示身份、补丁或判题内容。
+
+```sh
+python3 -B benchmarks/goal/holdout.py --check docs/acceptance/r34-r41/manifest.json "$ARCHIVE" "$PRIVATE_LOCK"
+```
+
+## 取得独立授权和材料后冻结完整题单
 
 独立准备者使用经授权的本地材料，按版本固定的完整 task 目录重新计算 dirhash，核对原始镜像、起点、实际工作树、题意、判题器、测试数和交付条件。输入是一份受保护的本地 JSON 证明清单，程序不替代其来源核验。
 
 - source 和 revision 分别为 `datacurve-ai/deep-swe` 与 `0b9fabbb63b9104d678fe965e1632f2dd9eaa2ea`。authorization_sha256 绑定本地任务材料的使用范围，不代表模型授权。
-- tasks 数组每项给出 id、稳定 repository 标识、approved 和 used 布尔值。包含曾用于调试的仓库记录。所有获准项给出与 [manifest.json](manifest.json) 中 D 相同的任务字段，包括全部已核验摘要。D 之外另填 category，取 multi_file_bug、feature 或 long_chain。原仓库别名须在输入阶段统一。
-- [seal.py](../../../benchmarks/goal/seal.py) 从固定种子与稳定 ID 计算排序，以互不重叠的仓库完成六个位置的匹配。相同输入重排不改变题单。排除 D 或曾用仓库，缺项、摘要漂移或重复材料均停止。输出目录必须尚不存在。
+- tasks 数组每项给出 id、稳定 repository 标识、approved 和 used 布尔值。包含曾用于调试的仓库记录。所有获准项给出与 [manifest.json](manifest.json) 中 D 相同的任务字段，包括全部已核验摘要。D 之外另填 category，取 multi_file_bug、feature 或 long_chain。D 使用清单中的标识，V/T 授权回执使用去除 https:// 与末尾 .git 和斜杠的小写仓库 URL。历史别名须在输入阶段统一。
+- [seal.py](../../../benchmarks/goal/seal.py) 固定使用原选定的六个位置。即使授权回执后来多了其他可选题，也不得换题。缺项、资格或摘要漂移、重复材料均停止。输出目录必须尚不存在。
 
 ```sh
-python3 -B benchmarks/goal/seal.py docs/acceptance/r34-r41/manifest.json "$PRIVATE_CATALOG" "$NEW_PRIVATE_DIR"
+python3 -B benchmarks/goal/seal.py --locked "$PRIVATE_LOCK" docs/acceptance/r34-r41/manifest.json "$PRIVATE_CATALOG" "$NEW_PRIVATE_DIR"
 ```
 
 D.json、V.json、T.json 由独立准备者保管。草稿 manifest.json 以摘要代替 V/T 名称和仓库，assignment_sha256 绑定原始记录与材料授权。摘要可用于复核，不能代替访问控制。调优期间只给实施者展示整体摘要。冻结相应版本后才由准备者解封、复核同题同条件的空操作和参考解，并为公开判分记录使用同一匿名标识。未取得实验授权前保留 policy 和 plan_sha256 为空。

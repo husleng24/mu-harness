@@ -38,7 +38,7 @@ def choose(pool, seed, occupied):
     return [selected[i] for i in range(6)]
 
 
-def prepare(manifest, catalog):
+def prepare(manifest, catalog, fixed=None):
     """Return a redacted draft and private assignments. No file or authority changes."""
     draft = copy.deepcopy(manifest)
     v.registration(draft, [])
@@ -76,8 +76,17 @@ def prepare(manifest, catalog):
                   and all(task[k] == x for k, x in base.items() if x is not None),
                   'missing or changed diagnostic task')
         private[key] = task
-    pool = [t for t in entries.values() if t['approved'] and t['repository'] not in excluded]
-    private.update(zip(v.TASKS[3:], choose(pool, draft['seed'], excluded)))
+    if fixed is None:
+        pool = [t for t in entries.values() if t['approved'] and t['repository'] not in excluded]
+        private.update(zip(v.TASKS[3:], choose(pool, draft['seed'], excluded)))
+    else:
+        v.require(set(fixed) == set(v.TASKS[3:]), 'incomplete sealed mapping')
+        for key, frozen in fixed.items():
+            task = entries.get(frozen['id'])
+            v.require(task and task['approved'] and task['repository'] not in excluded
+                      and task['repository'] == frozen['repository'] and task['category'] == frozen['category'],
+                      'sealed task unavailable or ineligible')
+            private[key] = task
     fields = ('id', 'repository', 'checksum', 'delivery', 'f2p_total', 'p2p_total', *v.TASK_DIGESTS)
     for key, task in private.items():
         public = {k: task[k] for k in fields}
@@ -104,9 +113,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('manifest', 'catalog', 'destination'):
         parser.add_argument(name, type=Path)
+    parser.add_argument('--locked', required=True, type=Path, help='Independent private assignment directory')
     args = parser.parse_args()
+    from goal.holdout import locked
     try:
-        draft, assignments = prepare(v.parse(args.manifest.read_bytes()), v.parse(args.catalog.read_bytes()))
+        manifest = v.parse(args.manifest.read_bytes())
+        expected = v.parse(Path(__file__).with_name('holdout.json').read_bytes())
+        fixed = locked(args.locked, manifest['seed'], expected)
+        draft, assignments = prepare(manifest, v.parse(args.catalog.read_bytes()), fixed)
         write(args.destination, draft, assignments)
     except (KeyError, TypeError, ValueError, OSError) as exc:
         parser.error(str(exc))

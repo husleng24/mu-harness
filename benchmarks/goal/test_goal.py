@@ -88,6 +88,21 @@ class PreparationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             seal.prepare(m, cat)
 
+    def test_registered_slots_do_not_redraw_on_catalog_changes(self):
+        m, cat = sample()
+        _, selected = seal.prepare(m, cat)
+        fixed = {k: t for k, t in selected.items() if k[0] in 'VT'}
+        cat['tasks'].append(dict(cat['tasks'][3], id='new', repository='different', checksum='e'*64))
+        _, unchanged = seal.prepare(m, cat, fixed)
+        self.assertEqual(unchanged, selected)
+        for change in [dict(approved=False), dict(used=True), dict(repository='mismatch'),
+                       dict(category='long_chain'), dict(id='unavailable')]:
+            tampered = copy.deepcopy(cat)
+            row = next(t for t in tampered['tasks'] if t['id'] == fixed['V1']['id'])
+            row.update(change)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                seal.prepare(m, tampered, fixed)
+
     def test_exclude_entire_seen_repository(self):
         m, cat = sample()
         cat['tasks'].append(dict(cat['tasks'][3], id='other', used=True))
