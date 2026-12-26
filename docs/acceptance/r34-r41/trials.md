@@ -125,3 +125,39 @@ python3 -B benchmarks/goal/grade.py "$name" check "$private/nop.log" "$private/o
 ```
 
 控制只检查判题器。空操作的 Git 差异必须为空。参考解在单独克隆内提交，按 task.toml 指定起点收集二进制差异，在原始干净副本执行随题的 test.sh。对照核对起点和 Git 树相同，再交给原 verify_controls 核验测试计数。真实尝试只允许收集客户端实际提交，禁止借用此参考解路径。当前没有正式任务工作区身份或三端同条件执行证明。
+
+### 私有准备方核对九套公开镜像
+
+沿用[独立准备入口](preparation.md)。在旧目录外建立私有缓存或使用上文已经验证的 D 专用缓存。按首次封存的 tips.json 复算[历史使用集合](../../../benchmarks/goal/holdout.py)。以下 HISTORY 位于独立准备方的私有目录，命令只写仓库历史而不输出任何名称。不要公开 CACHE 的目录内容。每次填入实际 D 的工作盘和镜像摘要后，重新计算 PIN 并保留前一值。它绑定当前草稿，原选择不会被替换。
+
+```sh
+set -eu
+umask 077
+manifest=docs/acceptance/r34-r41/manifest.json
+python3 -B benchmarks/goal/holdout.py --check "$manifest" "$ARCHIVE" "$PRIVATE_LOCK"
+python3 -B - "$ARCHIVE" "$PRIVATE_LOCK" "$HISTORY" <<'PY'
+import json, sys
+from pathlib import Path
+sys.path.insert(0, 'benchmarks/goal')
+import holdout
+tasks = holdout.inputs(Path(sys.argv[1]))
+tips = json.loads((Path(sys.argv[2]) / 'tips.json').read_bytes())
+used = holdout.seen_repositories(tasks, holdout.history(tips))
+used |= {tasks[n]['repository'] for n in holdout.v.D}
+with Path(sys.argv[3]).open('x') as out:
+    json.dump(dict(used_repositories=sorted(used)), out)
+PY
+set -- "$manifest" "$ARCHIVE" "$PRIVATE_LOCK" "$HISTORY"
+pin=$(python3 -B benchmarks/goal/blind.py pin "$@")
+set -- "$@" "$pin" "$CACHE" "$CRANE"
+python3 -B benchmarks/goal/registry.py "$@"
+```
+
+最后一条仅在首次登记时执行。它从已授权的公开镜像库取得 manifest 和 config，使用空 HOME，核对来源、架构、层清单和摘要，独占创建 index.json。后续用首次返回的 index_sha256 复验，不重新选取标签。下载前检查镜像增量与 20,480 MiB 可用容量。下载仅允许存在于固定清单的层，逐层检查压缩和还原摘要。
+
+```sh
+python3 -B benchmarks/goal/registry.py "$@" --index "$INDEX_SHA256"
+python3 -B benchmarks/goal/registry.py "$@" --index "$INDEX_SHA256" --download
+```
+
+2026-12-27 按原历史核实 3 个已用仓库，6 个保留仓库的封存索引未变。D1 已登记时 PIN 为 `02d6acfe3471c474a47efefdae91540dd86a8209299f8f3293cf989805daf5b2`，D2 后为 `986d77006b25c03dc6724aabbfaff6332836737437d4cc12bc3a5a3042af2152`。9 套描述符全部为 Linux amd64，索引 SHA-256 为 `b147341f4640f0e5b47526600b4fb405434c4db0e727eb4098e729883a5e756f`，64 个不同压缩层合计 3,599,033,549 字节。D 以外还缺 2,246,685,869 字节。首次完整下载所需 23,721,522,349 字节，当时可用 15,332,519,936 字节，退出 1，未开始新层下载。元数据通过并不代表工作盘已齐、环境已获准、计量开始或保留题已解封。
