@@ -23,3 +23,13 @@
 ### R35 入口反例与装配
 
 用 A 的 `mu run --runtime restricted --deployment /no-image --manifest /no-inputs --provider stdio --model controlled --workspace /missing --allow-read --requests 1 -- inspect` 仅收到通用用法。新增显式受限入口需要在模型打开前验证选择，关闭额外服务，绝不转回默认执行。部署目录由操作员直接指定，属于受信软件，禁止从项目读取部署命令。部署组件使用系统 Python 3 处理文件清单、离线 Linux 客机生命周期和通道。C 端重用选项、终端审批与 Submission，保持普通运行无此依赖。受限首版使用显式 stdio 模型传输，模型驱动在客机外，可对同一 Chat 协议注入确定性反馈，测试不需要凭据。候选、核验、批准和导出各有独立结果。
+
+### A · 一次性 Linux 客机实测
+
+通过 [客机配方](guest.md)分别以 `--suite baseline`、`tools`、`store`、`environment` 运行，传入固定的 `--revision 0735d53e7afc9754ead90e02f3c68e640028962c` 和受信工具链包。四组均使用 `--runtime-inputs`。aarch64 Linux 6.12.115、glibc 2.41、GCC 14.2、CMake 3.31.6、Python 3.13.5，只有 lo。非特权进程 UID 1000，无附加组，NoNewPrivs=1。[名称、镜像摘要、控制结果](evidence/a-linux.json)按 CTest JSON 清单、JUnit 状态和运行输出核对。Release 121/121，三组检查 33/33、48/48、3/3，未跳过，示例和两种根探针通过。短题、长题、Chat、历史与单元检查结果符合与 macOS 相同的预期。四次关机前均为 populated 0。A 的版本字段使用 Linux `mu`、客机 source manifest 和 CONFIGURE 行选项（以 LF 结束）的 SHA-256。
+
+完整树 614 项共 8,605,435 字节，候选构建所需目录加根清单 562 项共 6,857,829 字节。一次观测构建耗时 47 秒，构建目录 42,963,867 字节、1,850 个 inode。整套含离线控制运行 235 秒，客机组峰值 291,958,784 字节、24 个进程或线程。仅代表这次完整客机测量，未证明受限候选通过。
+
+### R36 配额选择
+
+旧 32 MiB 的盘放不下单份构建，30 秒不足以完成一次编译。显式 build 配置需要同时容纳两份源码、两份约 43 MB 的构建和临时文件，采用 160 MiB、8192 个 inode、4 CPU、768 MiB 内存、64 个进程或线程、禁交换和最多 180 秒的单次构建期限。内存留给编译峰值、双份暂存和编译波动。独立客机全测另计。准入和每次启动都校验同一配置。旧租约和默认清单不变，不接受两套限额的拼接。
