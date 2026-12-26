@@ -175,9 +175,9 @@
       "config_sha256": "ee72014740e96f3c62df44d0306baed08f10736322fcc29d8e8a25a95b06ec97"
     },
     "B": {
-      "commit": "956b9a2a83d845ae8edc532108af265c4a3a1aa5",
-      "source_sha256": "1a1d51ceee0ae89bec73536ca8c0dbf2c313099f1373633966295780eb3217fd",
-      "binary_sha256": "33e536a8d96a25007699affe3795e572c97e8ce72a8bad8234d4ea868d9bc9a9",
+      "commit": "586636efcf6f0d92157257146d277e3a0e4feb50",
+      "source_sha256": "1ada0741b5ae5b03411bd771698fe6b0950bd2fbfd47ac9ece02dbddbd2fec80",
+      "binary_sha256": "1f0ab780c0fdda310617e2b2c5fd38df9c0cd4da67c185bf9619a057b70e74db",
       "config_sha256": "ee72014740e96f3c62df44d0306baed08f10736322fcc29d8e8a25a95b06ec97"
     },
     "C": null,
@@ -409,5 +409,18 @@
   "approval": {
     "artifact": "approval.json",
     "sha256": "3a77d6bc5049a91252347431371f3303b6ec9287abfc25b40c8ce6ae46cbb591"
-  }
+  },
+  "engineering_history": [
+    {
+      "version": "B",
+      "identity": {
+        "commit": "956b9a2a83d845ae8edc532108af265c4a3a1aa5",
+        "source_sha256": "1a1d51ceee0ae89bec73536ca8c0dbf2c313099f1373633966295780eb3217fd",
+        "binary_sha256": "33e536a8d96a25007699affe3795e572c97e8ce72a8bad8234d4ea868d9bc9a9",
+        "config_sha256": "ee72014740e96f3c62df44d0306baed08f10736322fcc29d8e8a25a95b06ec97"
+      },
+      "evidence_commit": "eeae784aec51cca8f1f3df9501aaee7b13084b0c",
+      "superseded_before_first_trial": true
+    }
+  ]
 }

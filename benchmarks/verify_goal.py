@@ -348,7 +348,7 @@ def entry_cases():
     repair = ['start'] + ['action']*3 + ['verification', 'export']
     linux = dict(none=(1,start,0,'none'), read=(2,start,0,'none'), repair=(4,repair,0,'staged'),
                  fixed=(2,action,0,'none'), crash=(1,action,-9,'crash'))
-    both = dict(mixed=(3,review,0,'staged'), refuse=(3,review,0,'refused'), drift=(3,review,1,'drift'),
+    both = dict(budget=(1,start,1,'request_budget'), mixed=(3,review,0,'staged'), refuse=(3,review,0,'refused'), drift=(3,review,1,'drift'),
                 cancel=(1,action,130,'cancel'), clean=(2,action+['verification'],0,'unchanged'),
                 build=(5,repair,0,'staged'))
     return {f'{platform}-{entry}-{name}': expected
@@ -367,10 +367,6 @@ def cleanup(receipt, started=1, code=0, reason='exited'):
 
 def check_entries(entries, inputs):
     cases, expected = entries['cases'], entry_cases()
-    if any(k.endswith('-budget') for k in cases):
-        for platform in ('linux', 'darwin'):
-            for entry in ('run', 'tui'):
-                expected[f'{platform}-{entry}-budget'] = (1, ['start'], 1, 'request_budget')
     require(set(cases) == set(expected), 'missing or extra restricted case')
     require(set(entries['logs']) == {'linux'} | {k for k in cases if k.startswith('darwin-')}, 'entry logs')
     for value in entries['logs'].values():
@@ -471,7 +467,8 @@ def check_independent(m, independent, logs):
     matched = {r['log_sha256']: names(r['matched']) for r in independent['candidate_logs']}
     require(len(matched) == len(independent['candidate_logs']) and
             matched[logs['linux']] == ['run build','run clean','tui build','tui clean']
-            and all('run '+case in matched[logs['darwin-run-'+case]] for case in ('clean','build')),
+            and all(ui+' '+case in matched[logs['darwin-'+ui+'-'+case]]
+                    for ui in ('run','tui') for case in ('clean','build')),
             'unlinked guest execution logs')
 
 

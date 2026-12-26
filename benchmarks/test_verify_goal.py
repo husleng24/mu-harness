@@ -145,8 +145,8 @@ class VerifierTests(unittest.TestCase):
             source = {'build':'defect', 'drift':'mixed', 'refuse':'mixed'}.get(scenario,scenario)
             row = dict(requests=count, prompts=prompts, exit=code, outcome=outcome, input_sha256=digest(source),
                        files=562 if scenario in ('clean','build') else 4 if source=='mixed' else 1)
-            if not code:
-                row['cleanup'] = receipt()
+            if not code or scenario == 'budget':
+                row['cleanup'] = receipt(code=code)
             if outcome == 'staged':
                 row['patch_sha256'] = digest('patch'+source)
             if scenario == 'build':
@@ -157,7 +157,8 @@ class VerifierTests(unittest.TestCase):
         linked['b-entries.json'] = dict(commit=commit, logs=logs, cases=records)
         linked['independent.json']['candidate_logs'] = [
             dict(log_sha256=logs['linux'], matched=['run clean','run build','tui clean','tui build']),
-            *[dict(log_sha256=logs['darwin-run-'+mode], matched=['run '+mode]) for mode in ('clean','build')]]
+            *[dict(log_sha256=logs['darwin-'+ui+'-'+mode], matched=[ui+' '+mode])
+              for ui in ('run','tui') for mode in ('clean','build')]]
         suites = {k: dict(log_sha256=digest(k+'log'), initrd_sha256=digest(k+'rd'), populated=0, exit=0)
                   for k in ('repository','repository-store','supervisor')}
         for group in ('repository', 'repository-store'):
@@ -511,6 +512,7 @@ class VerifierTests(unittest.TestCase):
                 ('b-matrix.json', lambda o:o.update(commit=digest('wrong')[:40])),
                 ('b-matrix.json', lambda o:o['platforms']['linux']['details']['release'].update(binary_sha256=digest('wrong'))),
                 ('b-entries.json', lambda o:o['cases'].pop('darwin-run-cancel')),
+                ('b-entries.json', lambda o:o['cases'].pop('linux-tui-budget')),
                 ('b-entries.json', lambda o:o['cases']['darwin-tui-build'].update(prompts=['start'])),
                 ('b-entries.json', lambda o:o['cases']['linux-tui-crash'].update(exit=0)),
                 ('b-entries.json', lambda o:o['cases']['linux-run-clean']['cleanup'].update(empty=False)),

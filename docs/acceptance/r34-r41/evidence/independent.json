@@ -470,7 +470,7 @@
   },
   "candidate_logs": [
     {
-      "log_sha256": "baca9a6375d369caad50501277a84451eb4a9f3bfa59416c45ca647da3e57f48",
+      "log_sha256": "08e0c14d26cf9293b47a971453dd58acb7accf5f20f27b289df62a17da4d48da",
       "matched": [
         "run clean",
         "run build",
@@ -479,15 +479,27 @@
       ]
     },
     {
-      "log_sha256": "631783fe2c055c7210da0971e3b9b8de6b4a37492e688df9e50a4d0c9010e73f",
+      "log_sha256": "45863e5ba9a9074f225d048f4ab70a916215004a653e6c3e1fd3c6e6c30eac2d",
       "matched": [
         "run clean"
       ]
     },
     {
-      "log_sha256": "32e91b2f95139b95097f26caa4bdf4308e2a4d395958e774ae5319d14e2d4400",
+      "log_sha256": "cf50823849bc96e106d555f4cbc9a346f94482300c623411decbdb6ecc3ab32f",
       "matched": [
         "run build"
+      ]
+    },
+    {
+      "log_sha256": "18e92da1c11e804e16ad8d177d1adc6a0c62067a2139ae508f83a3246de6f51c",
+      "matched": [
+        "tui clean"
+      ]
+    },
+    {
+      "log_sha256": "aeb646bdd5be824ba2598090e809e915db918d96292adf1f25ce61e926bfe545",
+      "matched": [
+        "tui build"
       ]
     }
   ]

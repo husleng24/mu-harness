@@ -50,7 +50,7 @@
 
 ## 集成版本 B 与平台清单
 
-产品固定在 956b9a2a83d845ae8edc532108af265c4a3a1aa5。[两平台清单](evidence/b-matrix.json)按第 5 节从各自干净目录复测。Linux 用[客机配方](guest.md)的 baseline 套件，macOS 从该提交 git archive 后使用新 TMPDIR。Linux 123/123，macOS 67/67。两边都增加 restricted_entry 与 restricted_draft，macOS 另有 restricted_transport，没有遗漏 A 的测试。两边离线短题、各 24 个长控制、Chat 压力与 106 项无凭据单测符合预期。Linux 的二进制与配置按 A 相同方式取摘要。工程验证含本地确定性模型，不算自主解题，亦未替代 F 的回归。
+首个集成产品为 956b9a2a83d845ae8edc532108af265c4a3a1aa5。复核后 B 更新为 586636efcf6f0d92157257146d277e3a0e4feb50。[两平台清单](evidence/b-matrix.json)按第 5 节从各自干净目录复测。Linux 用[客机配方](guest.md)的 baseline 套件，macOS 从该提交 git archive 后使用新 TMPDIR。Linux 123/123，macOS 67/67。两边都增加 restricted_entry 与 restricted_draft，macOS 另有 restricted_transport，没有遗漏 A 的测试。两边离线短题、各 24 个长控制、Chat 压力与 106 项无凭据单测符合预期。Linux 的二进制与配置按 A 相同方式取摘要。工程验证含本地确定性模型，不算自主解题，亦未替代 F 的回归。
 
 ## R35–R38 集成验收
 
@@ -58,21 +58,21 @@
 
 | 阶段 | 主要观测 | 证据 |
 |---|---|---|
-| R35 | Linux 两种入口各 11 次。读和无动作均未进行写入，修复后重启无额外修改。取消 130 和崩溃 -9 均只发出一次请求。每次结束核对租约与 cgroup 不存在，最终监听路径已删除。故障夹具另验不匹配身份、部分准备、无效选择、断连、超时、卸载失败及拒绝再借用。 | [路径及回收](evidence/b-entries.json)、[专用故障](evidence/b-guest-suites.json) |
+| R35 | Linux 两种入口各 12 次。读和无动作均未进行写入，修复后重启无额外修改。取消 130 和崩溃 -9 均只发出一次请求。每次结束核对租约与 cgroup 不存在，最终监听路径已删除。故障夹具另验不匹配身份、部分准备、无效选择、断连、超时、卸载失败及拒绝再借用。 | [路径及回收](evidence/b-entries.json)、[专用故障](evidence/b-guest-suites.json) |
 | R36 | 两端各两种入口对干净版核验后无补丁，对旧缺陷在自定义根复现失败，读取后修复、复测，再从冻结副本用新 scratch 构建。5 次派发、3 次动作确认、核验与导出各一次。补丁重建的 562 项与独立客机输入一致。 | [独立判据](independent.md)、[实际清单](evidence/independent.json) |
 | R37 | 四次混合补丁均修改两项、新增空文件、删除、重命名，保留未提交行和无末尾换行。对同基线先 git apply --check 再应用，逐项比对。导出本身不应用、不提交。拒绝时关闭，审批后源漂移则停止。Store 关闭和启用分别 66、72 个用例，含原 42 文件对照、冲突、链接、越界、取消和回执丢失。 | [交付](evidence/b-r37.json)、[故障清单](evidence/b-guest-suites.json) |
-| R38 | macOS 两入口各 6 个真实部署场景。与 Linux 交叉比较批准顺序、判定、输入和补丁。另用原生 restricted_transport 注入缺客机、启动故障、断线及过期回复，确认无派发或发布。 | [两端对照](evidence/b-entries.json)、[原生回归](evidence/b-matrix.json) |
+| R38 | macOS 两入口各 7 个真实部署场景。与 Linux 交叉比较批准顺序、判定、输入和补丁。另用原生 restricted_transport 注入缺客机、启动故障、断线及过期回复，确认无派发或发布。 | [两端对照](evidence/b-entries.json)、[原生回归](evidence/b-matrix.json) |
 
 原判据在含用户行的修复版中重复添加该行，原始 120/121 仍保留。独立客机仅替换外部 environment_pair 的期望计算，源码和被测二进制相同，复验 121/121，0 跳过。工程判定采用该有明确反证并修正的判据。短任务无独立核验时，结束记录中核验 started=0、code=-1，不据此推断模型是否执行过命令。取消及漂移的通道已关闭时不编造清理回执，Linux 用外部目录和组状态核对，macOS 用客机进程终止、私有临时镜像消失和下一次全新启动核对。
 
 ### 复验入口
 
-先按[构建说明](guest.md)准备工具链目录。按[独立复验](independent.md)生成 result.json。按[受限部署](../../restricted.md)设置 rev 为 956b9a2 的完整提交、A、b、d、control 和 source，执行 Linux 命令并将标准输出存为 linux.log。b 必须来自同一提交的全配置原生 Release。
+先按[构建说明](guest.md)准备工具链目录。按[独立复验](independent.md)生成 result.json。按[受限部署](../../restricted.md)设置 rev 为 586636e 的完整提交、A、b、d、control 和 source，执行 Linux 命令并将标准输出存为 linux.log。b 必须来自同一提交的全配置原生 Release。
 
 ```sh
 set -eu
 for ui in run tui; do
-  for task in mixed build clean refuse drift cancel; do
+  for task in budget mixed build clean refuse drift cancel; do
     python3 -B tests/restricted/exercise.py "$b/mu" "$d/control" "$ui" "$task" \
       --source "$d/source" >"$d/macB-$ui-$task.log"
   done
@@ -97,3 +97,11 @@ python3 -B tests/guest/launch.py --inputs "$INPUTS" --runtime-inputs "$RUNTIME" 
 ### D1 实测判题
 
 使用 [amd64 专用客机](amd64.md) 和[复验步骤](trials.md)运行 HTTPX。两次独立启动读同一份 969,659,392 字节只读盘。空操作的差异为空，得分 0，原有测试 1404/1404，新增 0/108。参考解的实际 Git 提交差异非空，得分 1，原有 1404/1404，新增 108/108。两次控制各自的 HEAD、Git 树、输入盘、判题器、差异、客机摘要与退出状态见[原始计数](evidence/a-d1.json)。没有模型调用，不能计入 A 的正确率。准入使用原 smoke 的镜像拉取后 20,480 MiB 宿主可用空间条件。判题时 6 GiB tmpfs 在 8192 MiB 客机内使用，未验证任务客户端自身的 20 GiB 工作盘。D2 初次准备时可用容量低于要求，启动前停止，未占用首试。
+
+### 修正后的正式工程版
+
+旧版记录可用 `git show eeae784:docs/acceptance/r34-r41/results.jsonl` 复核。正式 B 取 586636efcf6f0d92157257146d277e3a0e4feb50。由于没有任何已派发的首试，更新工程身份没有消耗试次。提前回收、工作进程错误与实际清理结果现在各自呈现。单次请求预算用例先复现错误，再在四个真实入口确认仅派发一次，均返回 1，报告 request_budget，清理回执完整，没有发布。仅启用 CLI 的帮助与非 UTF-8 终端错误也已修正。
+
+重新核对 Linux 24 个场景和 macOS 14 个场景。两平台 CLI 与 TUI 均复现完整构建、混合补丁、拒绝、取消、源漂移和预算停止。独立客机的输入未变，重新比对四份前端重建和干净版摘要。新一轮 Release 清单、完整离线控制、66/72 两套专用仓库用例及监督故障复验均通过。另按第 5 节在 macOS 对正式 B 开启 Debug ASan/UBSan，三组分别通过 21、32、3 项，实查链接与未定义符号。正式 F 尚未选定。
+
+[独立准备方的离线入口](preparation.md)只负责核对材料。A 与 956b9a2 的传输对照仍是先前实测，不能充作新版或 F 的真实模型试次。

@@ -1,9 +1,9 @@
 {
-  "commit": "956b9a2a83d845ae8edc532108af265c4a3a1aa5",
+  "commit": "586636efcf6f0d92157257146d277e3a0e4feb50",
   "suites": {
     "repository": {
-      "log_sha256": "e909d619f67744a48e439f022ecd21a32a98bc57002643f5954df5536533bf8d",
-      "initrd_sha256": "e7e858e9eeb2d282bd924f159871f4b877038a3efcd24bf00933309953176dec",
+      "log_sha256": "46d66dab2cadc23030a676d57aa7532d300054597c7c55ac05e1b0b98235c00a",
+      "initrd_sha256": "6c0ef2647da1a6929d6b1d3cb0c9a71027797ecabe43d4517f81cb08a50e84cb",
       "passed": [
         "bad-disk",
         "bad-limit",
@@ -82,8 +82,8 @@
       ]
     },
     "repository-store": {
-      "log_sha256": "4bda98fb515847c00b25df5766b1648ea696fbc8ea1aa2cbd453c0da1a2af0fb",
-      "initrd_sha256": "4c26abbb6bbacdcaa8e7e4dd3b2a8d73d6ce2b4fc6646e59433d3d89d5042f6f",
+      "log_sha256": "86c5bad68b51152a62aa8bf331daedb0929be3d30b86033b5ea49a51e74ca048",
+      "initrd_sha256": "50b97211208927c5454e90bfa2b8c74ed23aff05d4661b4cf0254ce7c1f34188",
       "passed": [
         "bad-disk",
         "bad-limit",
@@ -168,8 +168,8 @@
       ]
     },
     "supervisor": {
-      "log_sha256": "2f6396c8f1f76d0fdbb1a93eea7bcd52c36c10991f2edbe84ddecc3da02eb559",
-      "initrd_sha256": "a5d0c8b96309c6c23ec7e94eeb01bd8e4ad80074f063295448dc55f6bb1b4e34",
+      "log_sha256": "d6ab16553061b1d6ae418502c64e749934466f4541b580a1a2e5f762530ac31e",
+      "initrd_sha256": "128f78578e2b89cdac3d6b983679cf897d87586cc1b7de53e6e5df92b4988d9c",
       "passed": [
         "supervisor dedicated guest"
       ],
@@ -197,7 +197,7 @@
           "unmounted": true,
           "pids_peak": 2,
           "memory_peak": 1835008,
-          "cpu_usec": 2397,
+          "cpu_usec": 1238,
           "exit": 0,
           "ok": true,
           "errors": [],
@@ -210,8 +210,8 @@
           "removed": true,
           "unmounted": true,
           "pids_peak": 2,
-          "memory_peak": 1847296,
-          "cpu_usec": 1690,
+          "memory_peak": 1835008,
+          "cpu_usec": 1478,
           "exit": 7,
           "ok": true,
           "errors": [],
@@ -224,8 +224,8 @@
           "removed": true,
           "unmounted": true,
           "pids_peak": 2,
-          "memory_peak": 1847296,
-          "cpu_usec": 3941,
+          "memory_peak": 1835008,
+          "cpu_usec": 1465,
           "exit": -9,
           "ok": true,
           "errors": [],
@@ -239,7 +239,7 @@
           "unmounted": true,
           "pids_peak": 2,
           "memory_peak": 1847296,
-          "cpu_usec": 3075,
+          "cpu_usec": 1402,
           "exit": 0,
           "ok": true,
           "errors": [],
@@ -250,8 +250,8 @@
     }
   },
   "deployment": {
-    "darwin_initrd_sha256": "d77e55289268f4cec19a4f23eb7dd03c0324ba52ebd635f521f8594cf516e0c1",
-    "linux_initrd_sha256": "8a1d86ebb7924a3b085c200381c45c91cc7938a31f70d3c2a61acd2bb1b31aad",
+    "darwin_initrd_sha256": "a95034b8c409463ace01264369aae69a427b67861e3f6a748a687b74668414bb",
+    "linux_initrd_sha256": "e7a6967c42f61867e0244428f0f1bca01f75cca2392662593ce954c5ed6ae98e",
     "kernel_sha256": "ee66670649107e2efe319a436c9b9caf84b093d471f73577d54292e5c081b80b"
   }
 }
