@@ -138,7 +138,8 @@ static const char *configure(mu_submission_t *s)
     if (!t->text || !*t->text || !t->requests || !t->steps || !t->allow_read ||
         t->scope.evidence || t->scope.jobs || t->scope.mcp || t->scope.delegate || t->scope.changes ||
         t->scope.receipt || t->receipt ||
-        (o->repository ? (t->runtime || t->workspace || t->workspace_id || !mu_task_repository_scope(t))
+        (o->repository ? (t->runtime || t->workspace || t->workspace_id ||
+                          !mu_task_repository_deadline(t, o->repository->full_build))
                        : !mu_task_candidate_scope(t)) ||
         (o->recall && (!o->key || !o->version || o->directory || t->scope.write || t->scope.exec)) ||
         ((o->parent || t->snapshots) && !o->directory) ||

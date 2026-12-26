@@ -1007,6 +1007,82 @@ static void mixed(mu_repository_config_t config, const char *mode)
     CHECK(mu_repository_publish(repo, &running, &effect) && !effect.applied && !mu_repository_close(repo));
 }
 
+/* One binary dependency at the raw limit, 64 extra empty inputs and one
+ * editable text file. A late byte differs without changing text or length. */
+static void build_cases(mu_repository_config_t config, const char *mode)
+{
+    mu_repository_input_t files[66] = {{"blob", 0}, {"input", 1}};
+    char names[64][16];
+    size_t i;
+    mu_repository_t *repo = NULL;
+    const mu_repository_path_t *operations;
+    const char *why, *patch;
+    const char *check[] = {"/bin/sh", "-ec", "test $(wc -c < blob) -eq 1048576; cat input", NULL};
+    mu_environment_config_t cfg = {.write = 1, .timeout_ms = 5000};
+    mu_environment_t *env;
+    mu_execution_t facts;
+    mu_replacement_t effect;
+    int edit = !strcmp(mode, "build-edit") || !strcmp(mode, "build-drift");
+    for (i = 0; i < 64; ++i) {
+        CHECK(snprintf(names[i], sizeof(names[i]), "empty/%zu", i) > 0);
+        files[i + 2].path = names[i];
+    }
+    config.full_build = 1;
+    config.files = files;
+    config.count = sizeof(files)/sizeof(*files);
+    config.version_bytes = 1048576 + 6;
+    if (!strcmp(mode, "build-total")) --config.version_bytes;
+    if (!strcmp(mode, "build-oversize")) ++config.version_bytes;
+    if (!strcmp(mode, "build-text")) files[0].editable = 1;
+    if (!strcmp(mode, "build-clean")) {
+        policy_t p = {.idle=1};
+        mu_run_options_t o = mu_run_options_defaults();
+        mu_submission_policy_t policy = {.context=&p, .authorize=review_command, .cancel={cancelled, &p}};
+        mu_agent_model_t model = {.adapter={&p, 2, 4096, open_policy, prepare, commit, discard, done}};
+        mu_submission_t *owner = NULL;
+        config.version_bytes = 0;
+        o.repository = &config;
+        o.task.text = "Validate the unchanged build.";
+        o.task.allow_read = o.task.require_runtime = 1;
+        o.task.requests = 2;
+        o.task.command_timeout_ms = 180001;
+        why = mu_submission_open(&o, &policy, &owner);
+        CHECK(why && !strcmp(why, "Invalid coding submission") && !mu_submission_close(&owner));
+        o.task.command_timeout_ms = 180000;
+        CHECK(!mu_submission_open(&o, &policy, &owner));
+        CHECK(!mu_submission_run(owner, &model, NULL) && mu_submission_result(owner)->ready);
+        CHECK(!mu_submission_review_repository(&owner, check, "start\n", &facts, &patch, &repo));
+        CHECK(!owner && repo && !patch && facts.started && !facts.code);
+        CHECK(!mu_repository_operations(repo, &operations) && !operations);
+        CHECK(mu_repository_publish(repo, &running, &effect) && !effect.applied && !mu_repository_close(repo));
+        return;
+    }
+    why = mu_repository_open(&config, &running, &repo);
+    if (!strcmp(mode, "build-total") || !strcmp(mode, "build-oversize") ||
+        !strcmp(mode, "build-text") || !strcmp(mode, "build-missing")) {
+        CHECK(why && !strcmp(why, "Cannot capture repository inputs") && !mu_repository_close(repo));
+        return;
+    }
+    if (why) fprintf(stderr, "build admission: %s\n", why);
+    CHECK(!why && (cfg.runtime = mu_repository_candidate(repo, &cfg.workspace, &cfg.identity)));
+    env = mu_environment_open(&cfg);
+    CHECK(env);
+    if (edit) shell(env, "echo fixed >input");
+    if (!strcmp(mode, "build-binary")) shell(env, "printf X | dd of=blob seek=1 bs=1 conv=notrunc 2>/dev/null");
+    CHECK(!mu_environment_close(env));
+    why = mu_repository_review(repo, check, edit ? "fixed\n" : "start\n", &running, &facts, &patch);
+    if (!strcmp(mode, "build-binary")) {
+        CHECK(why && !patch && !facts.started);
+    } else if (edit) {
+        CHECK(!why && patch && facts.started && !facts.code);
+        CHECK(mu_repository_operations(repo, &operations) == 1 && !strcmp(operations[0].before, "input"));
+        CHECK(!mu_repository_reconcile(config.destination, &config.destination_id, "review", patch, &running));
+        if (!strcmp(mode, "build-drift")) append(config.source, "blob", "x");
+        else CHECK(!mu_repository_publish(repo, &running, &effect) && effect.applied == 1 && effect.durable);
+    } else CHECK(0);
+    CHECK(mu_repository_publish(repo, &running, &effect) && !effect.applied && !mu_repository_close(repo));
+}
+
 /* Keep the version limit independent of how many files are empty. */
 static void patch_edges(mu_repository_config_t config, const char *mode)
 {
@@ -1104,6 +1180,10 @@ int main(int argc, char **argv)
         .destination = argv[5], .destination_id = identity(argv[5]), .patch = "changes.patch",
         .slot = argv[3], .group = argv[2], .files = files, .count = sizeof(files) / sizeof(*files)
     };
+    if (!strncmp(mode, "build-", 6)) {
+        build_cases(config, mode);
+        return 0;
+    }
     if (!strncmp(mode, "mixed", 5)) {
         mixed(config, mode);
         return 0;

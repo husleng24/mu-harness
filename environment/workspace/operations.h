@@ -25,6 +25,12 @@ int mu_workspace_conflict(const char *a, const char *b);
 /* Check an absent target under an identified source root. Inspect ancestor
  * names only, rejecting case aliases and inaccessible or linked parents. */
 int mu_workspace_vacant(const char *root, const mu_workspace_id_t *id, const char *path, const mu_cancel_t *cancel);
+/* Trusted copy only, unopened destination in an unrestricted private
+ * bootstrap view. Exclusive creation; identical sync and cleanup facts as
+ * mu_environment_replace. Never expose to actions or use for export. */
+#define MU_WORKSPACE_DEPENDENCY_CAP (1024u * 1024u)
+mu_replacement_t mu_workspace_seed(mu_environment_t *env, const char *path, const char *data, size_t size,
+    const mu_cancel_t *cancel);
 /* Create missing private ancestors during trusted bootstrap, never via a
  * restricted action view. Nonzero on success; failures can leave directories. */
 int mu_workspace_parents(mu_environment_t *env, const char *path);

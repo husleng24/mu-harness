@@ -13,8 +13,8 @@
  */
 typedef struct mu_repository mu_repository_t;
 typedef struct {
-    const char *path; /**< Existing NUL-free UTF-8 file, one link. Relative path under 256 bytes,
-        1..12 components of ASCII letters, digits, '_', '.', '-'; no leading dots or hyphens. */
+    const char *path; /**< Existing single-link file, UTF-8 text unless a full-build dependency.
+        Relative path under 256 bytes, 1..12 components of ASCII letters, digits, '_', '.', '-'; no leading dots or hyphens. */
     int editable; /**< Content changes allowed, independently of path authority. */
 } mu_repository_input_t;
 /** A pair of relative paths. NULL before denotes creation, NULL after
@@ -28,17 +28,24 @@ typedef struct {
     mu_workspace_id_t source_id, destination_id; /**< Identities confirmed by the caller. */
     const char *slot, *group; /**< Provisioned tmpfs and cgroup per docs/repository-runtime.md. */
     const mu_repository_input_t *files; /**< Explicit read and copy consent, not inferred from Git. */
-    size_t count; /**< 1..64. Each input and its replacement must fit MU_LOCAL_FILE_CAP. */
+    size_t count; /**< 1..64 normally. Each text file must fit MU_LOCAL_FILE_CAP. */
     size_t version_bytes; /**< Total file bytes per version, excluding terminators.
-        Zero selects 65,536. Explicit limits are 1..524,288. Applies independently
-        to source and candidate. Does not increase the patch or file limits. */
+        Normally zero selects 65,536 and explicit limits are 1..524,288.
+        Applies independently to source and candidate. Does not increase
+        the patch or file limits. */
     const mu_repository_path_t *transitions; /**< Optional allowed path changes.
         Each before must be a distinct input. Each after must be absent and
         distinct from all inputs and other destinations. Forbid ambiguous
         case spellings and file/directory prefix conflicts. Authorizes
         checking source parent names for collisions, never copying siblings. */
     size_t transition_count; /**< Zero preserves fixed paths and legacy patch
-        format. Inputs plus non-NULL destinations must fit the 64-path limit. */
+        format. Inputs plus non-NULL destinations must fit the profile limit. */
+    int full_build; /**< Set to 1 only for a dedicated full build lease.
+        Allows up to 1024 paths and 16 MiB per version (zero version_bytes
+        selects this maximum). Inputs with neither editable nor a path
+        transition may contain arbitrary bytes up to 1 MiB each. Any
+        difference to these dependencies invalidates the candidate. Text
+        input, patch and model limits are unchanged. Default 0. */
 } mu_repository_config_t;
 /** Borrow immutable config and strings through close. Capture the authorized
  * inputs, create the working copy and admit both leases without launching a
@@ -58,6 +65,9 @@ mu_runtime_t *mu_repository_candidate(mu_repository_t *owner, const char **works
  * complete output. Inspect facts even on failure. At most once per owner.
  * Success lends a complete unified patch (at most MU_LOCAL_FILE_CAP bytes)
  * through close. Only authorized 0600 candidate files are supported.\n * Path changes use Git extended headers (regular, non-executable files).
+ * The verifier deadline is 30 s normally, 180 s for full builds. Only
+ * full builds can verify an unchanged candidate. In that case success sets
+ * *patch to NULL, and the owner cannot publish.
  * Review as untrusted text together with the configured target. Keep an
  * independent approved copy for reconciliation. Refuse by closing the owner. */
 const char *mu_repository_review(mu_repository_t *owner, const char *const *argv, const char *expected,

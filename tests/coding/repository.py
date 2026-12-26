@@ -250,12 +250,48 @@ new file mode 100644
     print('PASS', case, flush=True)
 
 
+BUILD = ('build-clean', 'build-edit', 'build-drift', 'build-binary', 'build-missing',
+         'build-total', 'build-text', 'build-oversize')
+
+
+def build_case(exe, group, slot, case, src, dst):
+    blob = b'\0\xff' * 524288 + (b'!' if case == 'build-oversize' else b'')
+    (src/'blob').write_bytes(blob)
+    (src/'input').write_bytes(b'start\n')
+    (src/'empty').mkdir()
+    for i in range(63 if case == 'build-missing' else 64):
+        (src/'empty'/str(i)).touch()
+    work = slot/case
+    work.mkdir()
+    for sub in ('workspace', 'scratch', 'frozen', 'check'):
+        (work/sub).mkdir(mode=0o700)
+    approved = b'--- a/input\n+++ b/input\n@@ -1,1 +1,1 @@\n-start\n+fixed\n'
+    (dst/'review').write_bytes(approved)
+    sp.run([exe, case, group, work, src, dst], check=True)
+    assert (src/'blob').read_bytes() == blob + (b'x' if case == 'build-drift' else b'')
+    assert (src/'input').read_bytes() == b'start\n'
+    if case in ('build-clean', 'build-edit', 'build-drift'):
+        for sub in ('workspace', 'frozen'):
+            assert (work/sub/'blob').read_bytes() == blob
+            assert len(list((work/sub/'empty').iterdir())) == 64
+            assert (work/sub/'input').read_bytes() == (b'start\n' if case == 'build-clean' else b'fixed\n')
+    patch = dst/'changes.patch'
+    if case == 'build-edit':
+        assert patch.read_bytes() == approved
+    else:
+        assert not patch.exists()
+    shutil.rmtree(work)
+    print('PASS', case, flush=True)
+
+
 def run_case(exe, group, slot, case):
     with tempfile.TemporaryDirectory(prefix='mu-case-') as folder:
         root = Path(folder)
         src, dst = root/'source', root/'delivery'
         src.mkdir()
         dst.mkdir()
+        if case in BUILD:
+            return build_case(exe, group, slot, case, src, dst)
         if case in MIXED:
             return mixed_case(exe, group, slot, case, src, dst)
         if case in ('self-fix','self-fixed'):
@@ -397,9 +433,13 @@ def provision(exe, store):
                 os.chown(slot,GUEST,GUEST)
                 for case in ('bad-disk','bad-limit','not-leaf','no-join','controls','deny','two','one','forged',
                              'tamper','extra','mode','refuse','drift','source','conflict','cancel-after','unknown',
-                             'sync','cleanup','decision-default','decision-deny') + SIZES + OWNED + MIXED + (RECORDED if store else ()) + ('self-fix','self-fixed'):
+                             'sync','cleanup','decision-default','decision-deny') + SIZES + OWNED + MIXED + (RECORDED if store else ()) + ('self-fix','self-fixed') + BUILD:
                     if case=='bad-limit':
                         sp.run(['mount','-o','remount,size=32m,nodev,nosuid',slot],check=True)
+                    if case == BUILD[0]:
+                        (group/'cpu.max').write_text('400000 100000')
+                        (group/'memory.max').write_text('805306368')
+                        sp.run(['mount', '-o', 'remount,size=160m,nr_inodes=8192,nodev,nosuid', slot], check=True)
                     if case=='not-leaf':
                         (group/'child').mkdir()
                     (group/'pids.max').write_text('max' if case=='bad-limit' else '64')

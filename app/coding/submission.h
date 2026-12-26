@@ -104,7 +104,9 @@ const char *mu_submission_accept(mu_submission_t *owner, char *receipt, size_t c
  * submission. Supply separately authorized argv and private expected stdout
  * as in mu_repository_review. All arguments and output slots are required.
  * Consumes the submission and invalidates all result borrows. On success,
- * *owner is NULL and *review owns both leases and the borrowed *patch.
+ * *owner is NULL and *review owns both leases and any borrowed *patch.
+ * Successful full builds with no changes have NULL *patch. Close the
+ * returned review without publishing in that case.
  * Require separate approval of the exact patch and target before calling
  * mu_repository_publish; always mu_repository_close the review. On error
  * inspect facts, then only mu_submission_close the retained owner. No

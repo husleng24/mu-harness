@@ -119,7 +119,7 @@ done:
     return error;
 }
 
-const char *mu_target_publish(mu_environment_t *env, mu_target_t *t,
+static const char *publish_bytes(mu_environment_t *env, mu_target_t *t,
     const char *next, size_t size, const mu_cancel_t *cancel)
 {
     const char *error;
@@ -127,7 +127,6 @@ const char *mu_target_publish(mu_environment_t *env, mu_target_t *t,
     size_t used;
     char temporary[64] = "";
     struct stat after;
-    if (size > MU_LOCAL_FILE_CAP || !mu_local_text((const unsigned char *)next, size)) return "invalid_arguments";
     if (t->exists && size == t->size && !memcmp(t->old, next, size)) return NULL;
     error = "cancelled";
     if (stopped(cancel)) goto done;
@@ -194,6 +193,25 @@ done:
         if (t->result.cleanup_error == NULL) t->result.cleanup_error = "temporary_cleanup";
     }
     return error;
+}
+
+const char *mu_target_publish(mu_environment_t *env, mu_target_t *t,
+    const char *next, size_t size, const mu_cancel_t *cancel)
+{
+    if (size > MU_LOCAL_FILE_CAP || !mu_local_text((const unsigned char *)next, size)) return "invalid_arguments";
+    return publish_bytes(env, t, next, size, cancel);
+}
+
+mu_replacement_t mu_workspace_seed(mu_environment_t *env, const char *path, const char *data, size_t size,
+    const mu_cancel_t *cancel)
+{
+    mu_target_t target;
+    const char *error;
+    if (!env || env->stage || env->runtime || !data || !cancel || size > MU_WORKSPACE_DEPENDENCY_CAP)
+        return (mu_replacement_t){.error="invalid_arguments"};
+    error = mu_target_open(env, &target, path, 1, 0, cancel);
+    if (!error) error = publish_bytes(env, &target, data, size, cancel);
+    return mu_target_finish(env, &target, error);
 }
 
 mu_replacement_t mu_target_finish(mu_environment_t *env, mu_target_t *t, const char *error)

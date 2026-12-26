@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "../check.h"
 #include "repository.h"
+#include "workspace/operations.h"
 #include <stdint.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -73,6 +74,73 @@ static void path_limits(const char *root, const char *src, const char *dst)
     CHECK(mu_repository_open(&config, &cancel, &owner) && !owner);
 }
 
+/* The larger profile has separate ceilings. It must never expand a
+ * zero-initialized caller's ability to read files or request a build. */
+static void full_limits(const char *root, const char *src, const char *dst)
+{
+    const size_t limit = 16u * 1024u * 1024u;
+    mu_repository_input_t *files = calloc(1024, sizeof(*files));
+    char (*names)[16] = calloc(1024, sizeof(*names));
+    mu_repository_config_t config = {
+        .source = src, .destination = dst, .patch = "changes.patch", .slot = root,
+        .group = root, .files = files, .count = 1024
+    };
+    const mu_cancel_t cancel = {0};
+    mu_repository_t *owner = NULL;
+    size_t i;
+    CHECK(files && names);
+    for (i = 0; i < 1024; ++i) {
+        CHECK(snprintf(names[i], sizeof(names[i]), "file%zu", i) > 0);
+        files[i].path = names[i];
+    }
+    config.destination_id.inode = 1;
+    CHECK(mu_repository_open(&config, &cancel, &owner) && !owner);
+    config.full_build = 1;
+    config.version_bytes = limit;
+    CHECK(strstr(mu_repository_open(&config, &cancel, &owner), "separate repository slot"));
+    CHECK(owner && !mu_repository_close(owner));
+    config.version_bytes = limit + 1;
+    CHECK(mu_repository_open(&config, &cancel, &owner) && !owner);
+    config.version_bytes = 0;
+    config.count = 1025;
+    CHECK(mu_repository_open(&config, &cancel, &owner) && !owner);
+    config.count = 1;
+    config.full_build = -1;
+    CHECK(mu_repository_open(&config, &cancel, &owner) && !owner);
+    free(names);
+    free(files);
+}
+
+/* Bootstrap may copy a read-only dependency larger than an action file,
+ * including bytes past NUL. Neither model edits nor exports get this API. */
+static void raw_inputs(const char *work)
+{
+    const size_t limit = MU_WORKSPACE_DEPENDENCY_CAP;
+    char *input = malloc(limit + 1), *actual = malloc(limit + 1);
+    mu_environment_t *env = mu_environment_open(&(mu_environment_config_t){.workspace=work, .write=1});
+    mu_replacement_t r;
+    const mu_cancel_t cancel = {0};
+    size_t n;
+    const char *why;
+    CHECK(env && input && actual);
+    memset(input, 0xff, limit + 1);
+    input[0] = 0;
+    r = mu_workspace_seed(env, "binary", input, limit + 1, &cancel);
+    CHECK(r.error && !r.applied);
+    r = mu_workspace_seed(env, "binary", input, limit, &cancel);
+    CHECK(!r.error && !r.cleanup_error && r.applied == 1 && r.durable);
+    r = mu_workspace_seed(env, "binary", "replacement", 11, &cancel);
+    CHECK(r.error && !r.applied);
+    CHECK(mu_workspace_read_bytes(work, NULL, "binary", &cancel, actual, limit + 1, &n, NULL, &why) ==
+          MU_WORKSPACE_OK && n == limit && !memcmp(actual, input, limit));
+    CHECK(mu_workspace_read_text(work, NULL, "binary", &cancel, actual, limit + 1, &n, NULL, &why) ==
+          MU_WORKSPACE_ERROR);
+    CHECK(!mu_environment_close(env));
+    free(input);
+    free(actual);
+    CHECK(!unlink("work/binary"));
+}
+
 /* No model, Host, action adapter, launcher or privileged fixture. */
 int main(void)
 {
@@ -89,6 +157,8 @@ int main(void)
           snprintf(scratch, sizeof(scratch), "%s/scratch", root) > 0);
     version_limits(root, work, scratch);
     path_limits(root, work, scratch);
+    full_limits(root, work, scratch);
+    raw_inputs(work);
     CHECK(!mu_runtime_open(work, scratch, root, 0, &reason) && reason &&
           strstr(reason, "no unrestricted fallback"));
     CHECK(mu_repository_reconcile(root, &id, "out", "approved", &cancel) && access("out", F_OK));
