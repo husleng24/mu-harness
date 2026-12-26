@@ -33,8 +33,16 @@ python3 -B benchmarks/diagnosis/diagnose.py "$TRACE_A" "$TRACE_B" \
   --left-evidence "$TRIAL_A" --right-evidence "$TRIAL_B"
 ```
 
-- 正式输入的 kind 为 autonomous，task 为 D1、D2 或 D3，version 为 A 或 B。scope_sha256 与 [试次材料](schema.md) 的 plan_sha256 相同。试次文件的 trace_sha256 按原始文件字节核对。turns 依次对应已发送请求，event_id 与既有计量 events 的 id 逐个相等。诊断器不预留、核销、重试、修改账本或授予权限。
+- 正式输入的 kind 为 autonomous，source 为 live，task 为 D1、D2 或 D3，version 为 A 或 B。scope_sha256 与 [试次材料](schema.md) 的 plan_sha256 相同。trial、version_sha256、ledger_sha256 必须与该次正式材料的同名字段一致。试次中的 trace_sha256 按完整轨迹 JSON 对象的规范摘要核对。turns 依次对应已发送请求，event_id 与既有计量 events 的 id 逐个相等。诊断器不预留、核销、重试、修改账本或授予权限。
 - 每条 turn 保存公开的模型 request 号、event_id、bytes、输入和响应的 input_sha256、response_sha256 及 calls。跨版本比较的摘要只包括模型可见内容和实际输出，排除传输级随机标识。调用项用本轮 action 号和 tool_id 关联 proposal_sha256、单独的 observation 请求号、status 与 output_bytes。状态为 ok、error 或 denied。缺少可靠结果时填 unknown 和空 observation。直接在后续请求里核对到完整输出时另记 shown_request 与 visible_output_sha256。对已核对的文件版本变化提供 before_sha256 和 after_sha256，对实际发起的复测提供 retest_sha256。无法确认是否在最后改动后复测时输出 null。
 - facts 按观察和后续模型请求给出 observation、request、proof_sha256 及可验证的 captured、retained、shown、used。各字段只在有原始记录、投影、实际报文或事前规定的行为判据时才填布尔值，未知留空。按首个已证伪环节区分未捕获、已淘汰、未展示、已展示但未采用。可查到历史引用不代表具体事实已展示。动作被拒、证据不足或无法证明模型行为时保留 unknown。
 - stop 记录 kind、request、dispatches、attempts、finish、memory_error、host_api、host_error。只在明确匹配本地 Chat 容量诊断及 error_sha256 时归为 request_capacity。明确的记忆预算耗尽记 memory_budget，完成记 complete，其余填 other。delivery 未核验时为 null。已有独立证据时填写 required、outcome、proof_sha256，区分 verified、missing、denied、unconfirmed 和 unavailable。单纯未观察到提交不足以判定遗漏。
 - 比较按位置找首个可观测差别，保留双方请求号、最后决策、最后观察和可核验版本。真实研究仍需按 D 的三题分别核对差异、失败前可继续的位置及反证。首次可见差别本身不支持因果结论。只在 B 与 A 的同条件原始记录齐备后，才按目标判定正式 R39。
+
+## 与正式总检关联
+
+按 D1、D2、D3 顺序，为每题的 A 和 B 各保存一份脱敏轨迹到 evidence 目录。每份文件只含本次 JSON 对象，不写模型正文、原始工具输出或秘密。按[规范摘要](schema.md)计算整份轨迹的 trace_sha256 并写入自主试次后，再用上面的双输入命令生成对应 comparison。文件缩进和换行不影响轨迹摘要。试次文件本身仍由 results.jsonl 的原始字节摘要绑定。
+
+总检仅选取已完成身份、独立判题、派发和账本核验的有效试次。正常失败进入比较。经证明的 external_invalid 原记录仍计费用，只有批准后的同位置有效替代可进入比较。不得将合成压力样例用作这六个位置。动作被拒绝时允许未执行，不能因为没有执行就将拒绝改成模拟观察。
+
+[总检](../../../benchmarks/verify_goal.py) 按每题原始事件顺序复核整份 comparison。没有可证实的差别时 first_difference 为 null。明确的 complete、request_capacity、memory_budget 必须与试次相符，其他停止原因在轨迹中编码为 other，在诊断中保持 unknown。交付未取得明确证据时填 null，不能由未知推断交付失败。每题另存 counterevidence_sha256，绑定可复查的反证材料。反证原件及最小实验中是否确实只改变一个因素仍由独立执行者复核。

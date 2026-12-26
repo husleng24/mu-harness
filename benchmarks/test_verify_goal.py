@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 import verify_goal as goal
+from diagnosis import diagnose
 
 
 def digest(value):
@@ -85,8 +86,17 @@ class VerifierTests(unittest.TestCase):
         (self.root / 'evidence').mkdir()
         for name in ('progress.md', 'report.md'):
             (self.root / name).write_text('[machine summary](summary.json)')
-        self.manifest = json.loads((Path(__file__).resolve().parents[1] /
-                                    'docs/acceptance/r34-r41/manifest.json').read_text())
+        # Never read a real assignment, version receipt or study result.
+        tasks = dict.fromkeys(goal.TASKS)
+        for i, (name, (checksum, new, old)) in enumerate(goal.D.items(), 1):
+            tasks['D'+str(i)] = dict(id=name, checksum=checksum, f2p_total=new, p2p_total=old,
+                                     delivery='commit', repository=name, **dict.fromkeys(goal.TASK_DIGESTS))
+        versions = dict.fromkeys(goal.ENTRY)
+        versions['A'] = dict(commit=goal.A, config_sha256=None, source_sha256=None, binary_sha256=None)
+        self.manifest = dict(schema=1, seed='unit-test', versions=versions, tasks=tasks,
+                             inventory={k:dict.fromkeys(suites) for k, suites in goal.SUITES.items()},
+                             order=list(goal.ORDER), controls=json.loads(encode(goal.CONTROLS)), amendments=[],
+                             policy=None, plan_sha256=None)
         self.rows = []
 
     def flush(self):
@@ -234,13 +244,119 @@ class VerifierTests(unittest.TestCase):
                 job_sha256=digest('review'), log_sha256=digest('grader'), rewards=artifact['rewards'],
                 patch_sha256=artifact['diff_sha256'], input_sha256=assignment['input_sha256'],
                 verifier_sha256=assignment['verifier_sha256'])
+            if stage in ('R34', 'R39'):
+                request.update(edits=0, retested=False)
+                artifact.update(verified=False, delivery='none', diff_sha256=digest(''))
+                for field in ('git_commit', 'delivered_sha256', 'commit_receipt'):
+                    del artifact[field]
+                if task == 'D3' and version == 'B':
+                    artifact['stop'] = 'timeout'
             self.trials[position] = self.record('trial', stage, version, 'linux', task, artifact)
         def phase(row):
             if row['kind'] == 'trial':
                 return {'R34':1, 'R39':3, 'R40':6, 'R41':8}[row['stage']]
             return {'R34':0, 'R39':4, 'R40':5, 'R41':7}.get(row['stage'], 2)
         self.rows.sort(key=phase)
+        self.diagnosis = next(row for row in self.rows if row['stage']=='R39' and row['kind']=='control')
+        self.pair_traces()
+
+    def pair_traces(self):
+        control = self.read(self.diagnosis)
+        pairs = control['details']['diagnosis']['rows'] = []
+        for task in ('D1', 'D2', 'D3'):
+            traces, trials, paths = [], [], {}
+            for stage, version in (('R34','A'), ('R39','B')):
+                row = self.trials[f'{stage}/{task}/{version}']
+                data = self.read(row)
+                turn = dict(request=1, event_id=data['events'][0]['id'], bytes=512, calls=[],
+                            input_sha256=digest(task+version if task == 'D1' else task), response_sha256=digest('reply'))
+                stop = dict(kind='complete' if data['stop']=='complete' else 'other',
+                            request=1, attempts=1, dispatches=1, finish=0, memory_error='none', host_error=0, host_api=0)
+                trace = dict(kind='autonomous', source='live', trial=data['trial'], task=task, version=version,
+                             scope_sha256=data['plan_sha256'], version_sha256=data['version_sha256'],
+                             ledger_sha256=data['ledger_sha256'], turns=[turn], facts=[], delivery=None, stop=stop)
+                paths[version] = f"evidence/trace-{task}-{version}-{data['trial']}.json"
+                (self.root/paths[version]).write_text(json.dumps(trace, indent=2)+'\n')
+                data['trace_sha256'] = digest(encode(trace))
+                self.replace(row, data)
+                traces.append(trace)
+                trials.append(data)
+            pairs.append(dict(task=task, traces=paths, comparison=diagnose.compare(*traces, *trials),
+                              counterevidence_sha256=digest('counter'+task)))
+        self.replace(self.diagnosis, control)
+
+    def test_formal_diagnosis_comparison_is_recomputed(self):
+        self.populate()
+        summary = goal.verify(self.root)['summary']
+        a, b, c = summary['diagnosis']
+        self.assertEqual(a['comparison']['first_difference']['field'], 'input')
+        self.assertIsNone(b['comparison']['first_difference'])
+        self.assertEqual(c['comparison']['right']['stop'], 'unknown')
+        self.assertEqual(c['comparison']['left']['delivery'], 'unknown')
+        self.assertEqual(c['counterevidence_sha256'], digest('counterD3'))
+        for mutate in [lambda rows: rows.pop(), lambda rows: rows.reverse(),
+                       lambda rows: rows[0].pop('counterevidence_sha256'),
+                       lambda rows: rows[0]['comparison'].update(first_difference=None),
+                       lambda rows: rows[0]['comparison']['first_difference'].update(turn=True),
+                       lambda rows: rows[2]['comparison']['right'].update(stop='memory_budget'),
+                       lambda rows: rows[0]['traces'].update(B=rows[1]['traces']['B'])]:
+            data = self.read(self.diagnosis)
+            original = self.read(self.diagnosis)
+            mutate(data['details']['diagnosis']['rows'])
+            self.replace(self.diagnosis, data)
+            with self.assertRaises(ValueError):
+                goal.verify(self.root)
+            self.replace(self.diagnosis, original)
+
+    def test_diagnostic_trace_cannot_be_relabelled_or_unlinked(self):
+        self.populate()
+        path = self.root/'evidence/trace-D1-A-1.json'
+        row = self.trials['R34/D1/A']
+        original = self.read(row)
+        raw = path.read_bytes()
+        path.write_text('{}')
+        with self.assertRaises(ValueError):
+            goal.verify(self.root)
+        for change in [dict(kind='synthetic'), dict(source='replay'), dict(fake=True), dict(trial=2),
+                       dict(version='B'), dict(version_sha256=digest('other')), dict(ledger_sha256=digest('other')),
+                       dict(task='D2'), dict(scope_sha256=digest('plan')), dict(turns=[]),
+                       dict(delivery=dict(outcome='verified', proof_sha256=digest('bad'), required='commit'))]:
+            trace = dict(json.loads(raw), **change)
+            path.write_text(encode(trace))
+            self.replace(row, dict(original, trace_sha256=digest(encode(trace))))
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                goal.verify(self.root)
+        for change in [dict(event_id='foreign'), dict(mocked=True)]:
+            trace = json.loads(raw)
+            trace['turns'][0].update(change)
+            path.write_text(encode(trace))
+            self.replace(row, dict(original, trace_sha256=digest(encode(trace))))
+            with self.assertRaises(ValueError):
+                goal.verify(self.root)
+
+    def test_diagnosis_uses_approved_replacement_only(self):
+        self.populate()
+        position = 'R34/D1/A'
+        row = self.trials[position]
+        original = self.read(row)
+        retry = dict(original, trial=2, events=[dict(original['events'][0], id='replacement')],
+                     trace_sha256=digest('new trace'))
+        retry['ledger_sha256'] = meter_sha(retry['events'])
+        self.replace(row, dict(original, stop='external_invalid', fault_proof_sha256=digest('external')))
+        self.manifest['amendments'].append(dict(position=position, original_sha256=row['sha256'],
+            plan_sha256=self.manifest['plan_sha256'], authorization_sha256=digest('approved')))
+        replacement = self.record('trial', 'R34', 'A', 'linux', 'D1', retry, 2)
+        replacement['replaces_sha256'] = row['sha256']
+        self.rows.insert(self.rows.index(row)+1, self.rows.pop())
         self.flush()
+        with self.assertRaises(ValueError):
+            goal.verify(self.root)
+        self.trials[position] = replacement
+        self.pair_traces()
+        summary = goal.verify(self.root)['summary']
+        self.assertEqual(summary['diagnosis'][0]['trials'], dict(A=2, B=1))
+        self.assertEqual(summary['first_only']['valid'], 23)
+        self.assertEqual(summary['total_requests'], 25)
 
     def test_partial_is_not_success(self):
         self.flush()
@@ -397,6 +513,7 @@ class VerifierTests(unittest.TestCase):
         self.manifest['plan_sha256'] = goal.plan_digest(self.manifest)
         for row in self.trials.values():
             self.replace(row, dict(self.read(row), plan_sha256=self.manifest['plan_sha256']))
+        self.pair_traces()
         with self.assertRaisesRegex(ValueError, 'over budget'):
             goal.verify(self.root)
 

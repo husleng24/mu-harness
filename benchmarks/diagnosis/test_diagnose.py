@@ -2,7 +2,7 @@
 from copy import deepcopy
 import unittest
 
-from diagnose import analyze, compare, digest
+from diagnose import analyze, compare, digest, object_digest
 
 
 def example():
@@ -113,12 +113,22 @@ class Diagnosis(unittest.TestCase):
             analyze(row)
 
     def test_autonomous_matches_existing_accounting_ids(self):
-        row = dict(example(), kind='autonomous', version='A', task='D1')
+        identity = dict(kind='autonomous', source='live', version='A', task='D1', trial=1,
+                        version_sha256='d'*64, ledger_sha256='b'*64)
+        row = dict(example(), **identity)
+        row['turns'][0]['calls'][0].update(status='denied', dispatched=False)
         with self.assertRaises(ValueError):
             analyze(row)
-        artifact = dict(kind='autonomous', source='live', version='A', task='D1', stop='complete',
+        artifact = dict(identity, stop='complete', trace_sha256=object_digest(row),
                         plan_sha256=row['scope_sha256'], events=[dict(id='req-1'),dict(id='req-2')])
         self.assertEqual(analyze(row, artifact)['last_decision'], 3)
+        for change in (dict(trial=2), dict(trace_sha256='0'*64), dict(stop='external_invalid')):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                analyze(row, dict(artifact, **change))
+        row['turns'][0]['calls'][0]['simulated'] = True
+        with self.assertRaises(ValueError):
+            analyze(row, dict(artifact, trace_sha256=object_digest(row)))
+        del row['turns'][0]['calls'][0]['simulated']
         with self.assertRaises(ValueError):
             analyze(row, dict(artifact, stop='timeout'))
         artifact['events'].reverse()

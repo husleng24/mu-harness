@@ -326,12 +326,16 @@ RECEIPTS = [('wrong', 125, 'selection_failed'), ('small', 0, 'exited'), ('build'
             ('small', -9, 'deadline'), ('build', 0, 'exited')]
 
 
-def artifact(root, relative, expected):
+def evidence_bytes(root, relative):
     path = root / relative
     require(re.fullmatch(r'evidence/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.json', relative)
             and not path.is_symlink() and not path.parent.is_symlink() and path.is_file(),
             'missing or unsafe evidence path')
-    raw = path.read_bytes()
+    return path.read_bytes()
+
+
+def artifact(root, relative, expected):
+    raw = evidence_bytes(root, relative)
     require(sha(raw) == expected, 'artifact digest mismatch: '+relative)
     return parse(raw)
 
@@ -525,9 +529,13 @@ def meter_digest(events):
     return object_digest([{k: event[k] for k in METER_FIELDS+optional if k in event} for event in events])
 
 
+def recorded(data):
+    return (data.get('source', 'live') == 'live'
+            and not any(data.get(k) for k in ('mocked', 'replay', 'simulated', 'synthetic', 'fake')))
+
+
 def live(data):
-    return (data.get('source', 'live') == 'live' and data.get('dispatched', True) is True and
-            not any(data.get(k) for k in ('mocked', 'replay', 'simulated', 'synthetic', 'fake')))
+    return recorded(data) and data.get('dispatched', True) is True
 
 
 def account(events, policy, ledger):
@@ -699,6 +707,35 @@ def verify(root):
         raise ValueError(f'invalid structure or missing field: {exc}') from exc
 
 
+def diagnosis_rows(root, item, trials, files):
+    # The standalone comparator also imports the common JSON/identity checks.
+    from diagnosis import diagnose
+
+    rows = item['rows']
+    require([r['task'] for r in rows] == TASKS[:3], 'incomplete or reordered diagnosis')
+    result = []
+    for row in rows:
+        task, paths = row['task'], row['traces']
+        require(set(paths) == {'A', 'B'}, 'unexpected diagnostic arms')
+        fingerprint(row['counterevidence_sha256'])
+        traces, pair = [], {}
+        for version in 'AB':
+            trial = trials[task, version]
+            path = paths[version]
+            require(path not in files, 'duplicate diagnostic evidence')
+            files.add(path)
+            trace = parse(evidence_bytes(root, path))
+            require(trace['kind'] == 'autonomous' and trial['task'] == task, 'not an autonomous comparison')
+            traces.append(trace)
+            pair[version] = trial
+        comparison = diagnose.compare(*traces, pair['A'], pair['B'])
+        require(canonical(comparison) == canonical(row['comparison']), 'incorrect R39 diagnosis')
+        result.append(dict(task=task, trials={k: t['trial'] for k, t in pair.items()},
+                           trace_sha256={k: t['trace_sha256'] for k, t in pair.items()},
+                           counterevidence_sha256=row['counterevidence_sha256'], comparison=comparison))
+    return result
+
+
 def control_order(name, attempts, checks):
     # Only formal research controls have prerequisites. Offline engineering
     # evidence can be collected in parallel before the first model dispatch.
@@ -730,6 +767,7 @@ def before_trial(stage, task, checks):
 def evaluate(root):
     m = parse((root / 'manifest.json').read_bytes())
     missing, checks, attempts = [], {}, {}
+    diagnostic_trials, comparisons = {}, None
     ledger = dict(units=0, requests=set(), traces=set())
     registration(m, missing)
     keys, files = set(), set()
@@ -783,6 +821,8 @@ def evaluate(root):
                 if version != 'work':
                     control_order(name, attempts, checks)
                 check_control(m, group, name, item)
+                if proof == 'R39/B/linux/diagnosis':
+                    comparisons = diagnosis_rows(root, item, diagnostic_trials, files)
                 checks[proof] = item
             continue
         position = '/'.join([stage, task, version])
@@ -797,7 +837,11 @@ def evaluate(root):
                     and revisions.get(position) == original[position] == row['replaces_sha256'],
                     'unapproved replacement or retry')
         grader = before_trial(stage, task, checks)
-        attempts.setdefault(position, []).append(score(m, row, data, ledger, grader))
+        scored = score(m, row, data, ledger, grader)
+        attempts.setdefault(position, []).append(scored)
+        # Count failures, exclude proven external faults, retain approved substitutes.
+        if stage in ('R34', 'R39') and scored['success'] is not None:
+            diagnostic_trials[task, version] = data
     for key, linked in revisions.items():
         require(original.get(key) == linked and attempts[key][0]['success'] is None,
                 'replacement does not identify a proven invalid attempt')
@@ -805,6 +849,8 @@ def evaluate(root):
         missing.extend(group+'/'+name for name in controls if group+'/'+name not in checks)
     missing.extend(k for k in ORDER if k not in attempts or attempts[k][-1]['success'] is None)
     summary = summarize(attempts, checks, ledger)
+    if comparisons is not None:
+        summary['diagnosis'] = comparisons
     summary.update(manifest_sha256=object_digest(m), results_sha256=sha(records))
     for name in ('progress.md', 'report.md'):
         if not (root / name).is_file() or not (root / name).read_text().strip():

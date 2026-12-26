@@ -53,6 +53,14 @@ events 按派发顺序保存。每项有全局唯一 id、实际 model、input�
 
 成功须能核对真实输入、输出用量与修改活动。正常失败照实计分，不能重做。独立证明的外部故障可用 stop 为 external_invalid、success 为假并附 fault_proof_sha256。先核销，保留原始行，缺口继续待验。原位置无有效结果时不能继续后面的自主试次。仅经明确批准后在 amendments 中追加 position、plan_sha256、original_sha256 和 authorization_sha256。第二次使用 trial 为 2，replaces_sha256 指向原始文件摘要，报告同时保留 first_only 口径。
 
+### R39 正式诊断
+
+R39/B/linux 的 details.diagnosis 除 exit、passed、log_sha256 外还须保存 rows，依次为 D1、D2、D3 三个对象。每行包含 task、traces、comparison 和 counterevidence_sha256。traces 仅含 A、B 两个键，值为各自相对于验收目录的 `evidence/文件名.json`。六份轨迹须独立，不能与结果文件共用路径。counterevidence_sha256 保存对应题目反证的 SHA-256，log_sha256 继续绑定最小实验日志。
+
+这六个位置的试次 trace_sha256 均取对应脱敏轨迹**完整 JSON 对象的规范摘要**。按[诊断格式](diagnosis.md)关联试次号、版本、冻结清单、计量摘要和逐个事件 ID。comparison 是 `diagnose.compare` 返回的完整对象，含 left、right 和 first_difference。总检从轨迹和已核对的有效试次重算整个对象。任一字段不一致、缺项、合成或重放标记、混用外部故障原记录都会中止。试次失败、未发现差别或证据不足时保留真实结论。
+
+总检通过该项后，summary.diagnosis 按相同顺序保留每题的 trials 和 trace_sha256 两个 A/B 映射、重算的 comparison 和对应的 counterevidence_sha256。每题反证的内容和因果解释仍需独立复核。
+
 ## 复算与报告
 
 summary 的 groups 逐组列分母、成功和失败数、无效数、缺口、用量、费用及复测。pairs 的三项按左端胜、平、负排列。attempts 保留逐次结论。无分母时为 null。检查器按 R40 重新选择 B 或 C，候选没有收益可形成完整负结果。待全部证据齐备时，将复核后的输出中 summary 对象单独存为 summary.json，在 report.md 用相对链接引用。这个附件包含清单和结果摘要，任何输入变化后都须重新核对。检查器不推断自然语言的通过结论。

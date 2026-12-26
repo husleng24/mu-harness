@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from verify_goal import fingerprint, integer, label, parse, require
+from verify_goal import fingerprint, integer, label, live, object_digest, parse, recorded, require
 
 CAPACITY = b'Chat request exceeds byte capacity before transmission'
 
@@ -54,18 +54,40 @@ def termination(stop, turns, last_request):
     return kind
 
 
+def linked(trace, artifact):
+    # The raw trial and its version and meter were checked by the goal verifier.
+    require(artifact and artifact['kind'] == 'autonomous' and trace['source'] == artifact['source'] == 'live'
+            and live(artifact) and live(trace) and artifact['stop'] != 'external_invalid'
+            and artifact['trace_sha256'] == object_digest(trace)
+            and integer(trace['trial'], 1) == artifact['trial']
+            and all(trace[k] == artifact[k] for k in ('version', 'task', 'version_sha256', 'ledger_sha256'))
+            and artifact['plan_sha256'] == trace['scope_sha256']
+            and [e['id'] for e in artifact['events']] == [t['event_id'] for t in trace['turns']],
+            'missing or inconsistent trial link')
+    for field in ('version_sha256', 'ledger_sha256'):
+        fingerprint(trace[field])
+    terminal = artifact['stop']
+    if terminal not in ('complete', 'request_capacity', 'memory_budget'):
+        terminal = 'other'
+    # A denied proposal is real even when its tool never ran.
+    require(trace['stop']['kind'] == terminal and recorded(trace['stop'])
+            and all(live(turn) and all(recorded(call) for call in turn['calls']) for turn in trace['turns'])
+            and all(recorded(fact) for fact in trace['facts']), 'simulated trace or conflicting stop')
+    proof = trace['delivery']
+    if proof:
+        require(recorded(proof) and proof['required'] == 'commit', 'unexpected diagnostic delivery')
+        if proof.get('proof_sha256'):
+            require((proof['outcome'] == 'verified') == (artifact['verified'] and artifact['delivery'] == 'commit'),
+                    'delivery conflicts with independent verification')
+
+
 def analyze(trace, artifact=None):
     turns = trace['turns']
     label(trace['task'])
     fingerprint(trace['scope_sha256'])
     require(type(turns) is list and trace['kind'] in ('synthetic', 'autonomous'), 'untyped trace')
     if trace['kind'] == 'autonomous':
-        require(artifact and artifact['kind'] == 'autonomous' and artifact['source'] == 'live'
-                and artifact['task'] == trace['task'] and artifact['version'] == trace['version']
-                and artifact['plan_sha256'] == trace['scope_sha256']
-                and (trace['stop']['kind'] == 'other' or artifact['stop'] == trace['stop']['kind'])
-                and [e['id'] for e in artifact['events']] == [t['event_id'] for t in turns],
-                'missing or inconsistent trial link')
+        linked(trace, artifact)
     else:
         require(artifact is None, 'synthetic observations cannot be attached to a live trial')
     requests, events, observations = set(), set(), {}
@@ -163,9 +185,10 @@ def compare(left, right, left_artifact=None, right_artifact=None):
 def load(trace, evidence):
     raw = trace.read_bytes()
     artifact = parse(evidence.read_bytes()) if evidence else None
+    trace = parse(raw)
     if artifact is not None:
-        require(artifact['trace_sha256'] == digest(raw), 'trace digest mismatch')
-    return parse(raw), artifact
+        require(artifact['trace_sha256'] == object_digest(trace), 'trace digest mismatch')
+    return trace, artifact
 
 
 if __name__ == '__main__':
