@@ -8,6 +8,7 @@
 
 ```sh
 python3 -B benchmarks/goal/test_meter.py
+python3 -B benchmarks/goal/test_mu_chat.py
 python3 -B -W error::ResourceWarning benchmarks/goal/test_transport.py
 python3 -B benchmarks/test_verify_goal.py
 ```
@@ -31,6 +32,22 @@ reply_bytes = gate.exchange(request_id, body_bytes)
 4. 按本轮批准的输入、输出最坏上界和高档单价持久预留 524288000 个单位，即 ¥5.24288。任何一个上界无法强制时不得派发。send_once(protocol, body_bytes, deadline_ms) 只允许对已指定服务发送一次，负责强制超时、报文容量和传输权限，禁用重试和重定向。HTTP 200 时返回状态整数和未改写的响应体 bytes，其他状态返回原状态和空字节串。只有受信进程持有传输能力。
 5. Chat 使用 prompt_tokens、completion_tokens、prompt_cache_hit_tokens 和 prompt_cache_miss_tokens。Responses 使用 input_tokens、output_tokens 和 input_tokens_details.cached_tokens，未命中量由输入减命中得到。若有 total_tokens 则须等于输入加输出。输出含推理消耗，不叠加明细。按已冻结的低档单价和响应计量计算费用并核销。账本仅保留核对所需的计量字段，试次材料使用 verify_goal.meter_digest 复算对应摘要。服务端账单仍需独立核对。
 6. 只有响应完整、模型一致、核销成功且仍在期限内才返回原始响应体。调用方继续做完整的协议、动作和授权检查。响应因长度中断等原因不可用，但计量明确时仍先核销。HTTP 错误、未知用量、身份变化、超过预留硬上界或跨窗会阻止放行。收到 Stopped 或进程中断后停止该试次，先从 book.status() 核对未决请求和余额。禁止以新账本、重复发送或把未知费用记零来继续。
+
+## 无头 μ 的 Chat 接入
+
+[MuChat](../../../benchmarks/goal/mu_chat.py) 供受信驱动绑定一个文本编码试次。创建上文的 `gate` 时选择 `protocol="chat"`，每个试次只创建一次绑定。每次收到原生 `post` 的请求时，仅通过绑定调用计量器一次。
+
+```python
+from benchmarks.goal.mu_chat import MuChat
+
+client = MuChat(gate, model="deepseek-flash", max_tokens=4096)
+reply_bytes = client.exchange(request_id, body_bytes)
+```
+
+- [原生 Chat 适配器](../../../adapters/models/protocols/chat_completions/chat.c)须在创建时显式配置 `reasoning_effort="high"` 和同一模型及输出上限。4096 是离线控制的客户端配置。实测值须与已冻结的客户端配置一致且在批准上限内。绑定不会改写别名、补齐缺失的推理设置或调节额度。
+- `body_bytes` 是不含外层帧头与分隔符的原始 UTF-8 JSON。允许的顶层字段为 `model`、`max_tokens`、`stream=false`、`messages`、`reasoning_effort`、`tools` 和 `tool_choice="auto"`。原生请求省略 `thinking`、采样和并行开关，计量器接受这一形状。绑定不代填这些字段。按 [Chat 容量](../../../adapters/models/protocols/chat_completions/chat.h)限制文本请求至 262144 字节，返回体至 1048576 字节。请求不符时在预检和预留前停止。
+- 把核销后的原始响应体及其长度交还同一次 `post`。原生适配器负责继续检查响应标识、单个 `index=0` 的 choice 和工具调用。动作由原有宿主审批执行。下一次 `post` 使用新请求标识和原生适配器生成的完整历史。绑定不重建对话，不改动推理文本、函数参数字符串、调用标识或工具观察文本。任何错误即停止本试次。
+- 本页的两轮测试在临时账本上用合成请求、合成响应和合成观察检查原文、预检摘要、预留、核销与失败边界。它不运行项目动作，也不证明实际模型身份、工具执行或任务完成。客户端执行证据另见[客户端控制](clients.md)。
 
 ## 受信传输的边界
 
