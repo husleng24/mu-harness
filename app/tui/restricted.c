@@ -110,33 +110,43 @@ static int edit(mu_terminal_t *terminal, draft_t *draft, size_t capacity, const 
 }
 
 int mu_tui_restricted_draft(const char *initial, char *text, size_t capacity,
-                            const volatile sig_atomic_t *cancel)
+                            const volatile sig_atomic_t *cancel, const char **error)
 {
-    const char *error, *encoding;
+    const char *encoding;
     mu_terminal_t *terminal;
     draft_t *draft = NULL;
     locale_t locale, prior;
     int result = -1;
+    *error = "Invalid restricted task editor arguments";
     if (!text || capacity < 2 || !cancel) return -1;
+    *error = NULL;
     if (*cancel) return 0;
+    *error = "Restricted task editor requires a UTF-8 locale";
     locale = newlocale(LC_CTYPE_MASK, "", (locale_t)0);
     if (!locale) return -1;
     prior = uselocale(locale);
     if (!prior) goto done;
     encoding = nl_langinfo(CODESET);
     if (strcasecmp(encoding, "UTF-8") && strcasecmp(encoding, "UTF8")) goto done;
+    *error = "Cannot initialize restricted task draft";
     draft = calloc(1, sizeof(*draft));
     if (!draft || (initial && !mu_tui_editor_set(&draft->input, initial))) goto done;
-    terminal = mu_terminal_open(cancel, &error);
+    terminal = mu_terminal_open(cancel, error);
     if (!terminal) {
-        if (!error) result = 0;
+        if (!*error) result = 0;
         goto done;
     }
     result = edit(terminal, draft, capacity, cancel);
-    if (!mu_terminal_close(terminal)) result = -1;
+    if (result < 0) *error = "Cannot read or display restricted task";
+    if (!mu_terminal_close(terminal)) {
+        *error = "Cannot restore terminal after restricted task";
+        result = -1;
+    }
 done:
-    if (prior && !uselocale(prior)) result = -1;
-    else freelocale(locale);
+    if (prior && !uselocale(prior)) {
+        *error = "Cannot restore locale after restricted task";
+        result = -1;
+    } else freelocale(locale);
     if (result == 1 && *cancel) result = 0;
     if (result == 1) memcpy(text, draft->encoded, draft->input.bytes + 1);
     free(draft);

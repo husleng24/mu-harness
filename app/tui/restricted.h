@@ -8,7 +8,8 @@
  * until return. On success (1), write a nonempty NUL-terminated task into
  * text, capacity in bytes including NUL. Leave text unchanged on cancel
  * (0) or failure (-1), including failed terminal restoration. No other
- * terminal owner may be active during the call. */
+ * terminal owner may be active during the call. Supply a non-NULL error
+ * slot for a static diagnostic on failure or NULL otherwise. */
 int mu_tui_restricted_draft(const char *initial, char *text, size_t capacity,
-                            const volatile sig_atomic_t *cancel);
+                            const volatile sig_atomic_t *cancel, const char **error);
 #endif

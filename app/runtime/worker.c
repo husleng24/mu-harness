@@ -157,6 +157,44 @@ end:
     return rc;
 }
 
+/* NULL from mu_submission_run means the application dispatched. Report the
+ * terminal facts before closing the owner, without copying any private history.
+ * The relay carries these bounded diagnostics separately from cleanup. */
+static const char *failure(const mu_submission_result_t *r)
+{
+    const mu_session_result_t *session = &r->session;
+    const mu_host_result_t *host = &session->main;
+    if (!r->dispatched) return "not_dispatched";
+    if (r->api != MU_OK) {
+        fprintf(stderr, "api=%d\n", (int)r->api);
+        return "api_failure";
+    }
+    fprintf(stderr, "session_error=%d dispatches=%zu has_main=%d\n",
+            (int)session->error, session->main_dispatches, session->has_main);
+    if (session->has_main)
+        fprintf(stderr, "host_kind=%d host_error=%d stage=%d kernel_error=%d finish=%d "
+                "request=%zu tool_executed=%d observation_missing=%d\n",
+                (int)host->kind, (int)host->error, (int)host->stage, (int)host->kernel_error,
+                host->has_finish ? (int)host->finish : -1, host->request_id,
+                host->tool_executed, host->observation_missing);
+    if (session->error == MU_SESSION_BUDGET) {
+        fputs("MU_SESSION_BUDGET request limit reached\n", stderr);
+        return "request_budget";
+    }
+    if (session->error != MU_SESSION_OK || !session->has_main) return "session_failure";
+    if (host->error || !host->has_finish) return "host_failure";
+    switch (host->finish) {
+    case MU_REFUSED: return "model_refused";
+    case MU_CANCELLED: return "cancelled";
+    case MU_MODEL_FAILURE: return "model_failure";
+    case MU_BUDGET_EXHAUSTED: return "step_budget";
+    case MU_CAPACITY_EXHAUSTED: return "capacity_exhausted";
+    case MU_RUNTIME_ERROR: return "runtime_error";
+    case MU_COMPLETED: return "submission_incomplete";
+    }
+    return "unknown_finish";
+}
+
 static int report(link_t *link, const mu_submission_result_t *r)
 {
     const mu_host_result_t *run = &r->session.main;
@@ -165,7 +203,7 @@ static int report(link_t *link, const mu_submission_result_t *r)
     yyjson_mut_val *object;
     const char *data, *ack;
     int ok = 0;
-    if (!r->ready || !run->context.count) return 0;
+    if (!run->context.count) return 0;
     last = &run->context.records[run->context.count - 1];
     if (last->kind != MU_RECORD_DECISION || !mu_json_writer_open(&writer, 1048576)) goto out;
     object = yyjson_mut_obj(writer.doc);
@@ -193,7 +231,8 @@ static int run(mu_run_options_t *options, link_t *link, yyjson_val *config)
     yyjson_val *argv = yyjson_obj_get(config, "verify");
     const char *expected = mu_json_string(yyjson_obj_get(config, "expected"));
     const char *args[MU_PROGRAM_ARGS + 1] = {0}, *patch = NULL;
-    const char *error = "invalid verification", *outcome = "none";
+    const char *error = "invalid verification", *outcome = "none", *stop = NULL;
+    const mu_submission_result_t *submission;
     size_t i, count = yyjson_arr_size(argv);
     int result = 1;
     mu_host_authorization_t approved;
@@ -201,14 +240,22 @@ static int run(mu_run_options_t *options, link_t *link, yyjson_val *config)
     for (i = 0; i < count; ++i)
         if (!(args[i] = mu_json_string(yyjson_arr_get(argv, i)))) goto out;
     error = mu_submission_open(options, &policy, &task);
-    if (error) goto out;
+    if (error) { stop = "submission_rejected"; goto out; }
     link->scope = mu_submission_result(task)->scope;
     error = mu_submission_run(task, &model, NULL);
-    if (error || !report(link, mu_submission_result(task))) goto out;
+    if (error) { stop = "dispatch_rejected"; goto out; }
+    submission = mu_submission_result(task);
+    if (!submission->ready) { stop = failure(submission); goto out; }
+    if (!report(link, submission)) { stop = "answer_failed"; goto out; }
     if (!count) { result = 0; goto out; }
-    if (confirm(link, "verify", "{}") != MU_HOST_AUTH_ALLOW) { outcome = "not_verified"; goto out; }
+    approved = confirm(link, "verify", "{}");
+    if (approved != MU_HOST_AUTH_ALLOW) {
+        outcome = "not_verified";
+        stop = approved == MU_HOST_AUTH_DENY ? "verification_declined" : "approval_failed";
+        goto out;
+    }
     error = mu_submission_review_repository(&task, args, expected, &facts, &patch, &review);
-    if (error) goto out;
+    if (error) { stop = "verification_failed"; goto out; }
     if (!patch) { outcome = "unchanged"; result = 0; goto out; }
     approved = offer(link, review, patch);
     if (approved == MU_HOST_AUTH_DENY) { outcome = "refused"; result = 0; goto out; }
@@ -218,13 +265,20 @@ static int run(mu_run_options_t *options, link_t *link, yyjson_val *config)
         if (!error && effect.applied == 1 && effect.durable) {
             outcome = "staged";
             result = 0;
-        }
-    }
+        } else stop = "staging_failed";
+    } else stop = "approval_failed";
 out:
-    if (mu_submission_close(&task) || mu_repository_close(review)) result = 1;
     if (error) fprintf(stderr, "%s\n", error);
-    if (printf("%zu finish {\"ok\":%s,\"outcome\":\"%s\",\"posts\":%zu,\"started\":%d,\"code\":%d}\n",
-               link->seq + 1, result ? "false" : "true", outcome, link->posts, facts.started, facts.code) < 0 ||
+    error = mu_submission_close(&task);
+    if (error || mu_repository_close(review)) {
+        fprintf(stderr, "%s\n", error ? error : "Repository cleanup incomplete");
+        if (!stop) stop = "worker_cleanup_failed";
+        result = 1;
+    }
+    if (result && !stop) stop = "worker_failure";
+    if (printf("%zu finish {\"ok\":%s,\"outcome\":\"%s\",\"posts\":%zu,\"started\":%d,\"code\":%d%s%s%s}\n",
+               link->seq + 1, result ? "false" : "true", outcome, link->posts, facts.started, facts.code,
+               stop ? ",\"stop\":\"" : "", stop ? stop : "", stop ? "\"" : "") < 0 ||
         fflush(stdout)) return 1;
     return result;
 }

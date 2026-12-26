@@ -1,4 +1,5 @@
 """Edit one restricted task before any controller contact or approval."""
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -7,14 +8,18 @@ sys.dont_write_bytecode = True
 from tui_pty import Terminal
 
 
-def open_editor(root, initial=None, dimensions=(30, 100)):
+def arguments(root, initial=None):
     args = ["tui", "--runtime", "restricted", "--deployment", str(root),
             "--manifest", str(root / "inputs.json"), "--provider", "stdio",
             "--model", "fixture", "--workspace", str(root / "work"),
             "--allow-read", "--requests", "1"]
     if initial is not None:
         args += ["--", initial]
-    return Terminal(root / "work", ready=False, arguments=args, dimensions=dimensions)
+    return args
+
+
+def open_editor(root, initial=None, dimensions=(30, 100)):
+    return Terminal(root / "work", ready=False, arguments=arguments(root, initial), dimensions=dimensions)
 
 
 def check():
@@ -30,6 +35,13 @@ def check():
             "if sys.stdin.readline() != 'no\\n': raise SystemExit(1)\n"
             "print('!declined\\n=closed', flush=True)\n")
         task = root / "task"
+        bad_locale = subprocess.run([sys.argv[1], *arguments(root)], env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+                                    capture_output=True, timeout=5)
+        assert bad_locale.returncode == 1 and b"UTF-8" in bad_locale.stderr, bad_locale
+        assert not task.exists()
+        help_text = subprocess.check_output([sys.argv[1], "--help"], stderr=subprocess.STDOUT,
+                                            env={"PATH": "/usr/bin:/bin"}, timeout=5)
+        assert b"mu tui --runtime restricted" in help_text
         ui = open_editor(root)
         try:
             ui.wait(b"Restricted task")

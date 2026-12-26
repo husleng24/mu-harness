@@ -1,4 +1,5 @@
 """Host-side protocol and export checks. Never run a project program on the host."""
+import io
 import json
 from pathlib import Path
 import shutil
@@ -28,6 +29,36 @@ class Boundary(unittest.TestCase):
         (self.source/"main").write_text("initial")
         self.target = self.root/"out.patch"
         self.spec = dict(build=False, files=[["main", True]], changes=[], verify=["/bin/true"], expected="")
+
+    def test_terminal_receipts(self):
+        nonce = "f" * 32
+        start = b"MU1\nREADY\n"
+        request = f'{nonce} 1 model {{"model":"fixture"}}\n'.encode()
+        task = dict(model="fixture", requests=1)
+        flags = dict(ok=True, empty=True, unmounted=True, removed=True, errors=[], started=1)
+        stopped = dict(ok=False, outcome="none", posts=1, started=0, code=-1, diagnostic="")
+        for reason, prefix, result, facts in (
+            ("prepare_failed", b"MU1\n", None, dict(flags, reason="prepare_failed", started=0, exit=125)),
+            ("deadline", start + request, None, dict(flags, reason="deadline", exit=-9)),
+            ("request_budget", start + request, dict(stopped, stop="request_budget"),
+             dict(flags, reason="exited", exit=1)),
+            ("model_refused", start + request, dict(stopped, stop="model_refused"),
+             dict(flags, reason="exited", exit=1)),
+            ("cleanup failed", start + request, dict(stopped, stop="request_budget"),
+             dict(flags, reason="exited", exit=1, ok=False, removed=False, errors=["workspace"])),
+        ):
+            with self.subTest(reason=reason), patch.object(client.secrets, "token_hex", return_value=nonce), \
+                    patch.object(client, "upload"), patch.object(client, "model", return_value=b"{}"), \
+                    patch.object(client, "notify") as audit:
+                if result:
+                    prefix += f"{nonce} 2 finish ".encode() + client.encoded(result) + b"\n"
+                wire = io.BytesIO(prefix + b"CLEAN " + client.encoded(facts) + b"\n")
+                with self.assertRaisesRegex(client.Stopped, reason):
+                    client.execute(wire, io.BytesIO(), task, self.spec, [], self.target, None)
+                audit.assert_called_with("cleanup", **facts)
+                if result:
+                    audit.assert_any_call("result", **result)
+                self.assertFalse(self.target.exists())
 
     def test_unavailable_inputs(self):
         client.snapshot(self.source, self.spec, self.target)

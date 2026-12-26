@@ -33,6 +33,8 @@ mu run --runtime restricted --deployment "$DEPLOYMENT" --manifest "$MANIFEST" \
 
 `--provider stdio` 指向部署目录下由操作员提供的受信 `model` 可执行程序。每次派发新建进程，标准输入为一条 Chat Completions JSON 加 LF 并关闭，标准输出只允许一个完整的非流式 Chat 回复加 LF，至多 1 MiB，成功时退出 0。不透传用户环境变量和密钥。操作员负责在项目和客机之外绑定真实模型传输、身份及费用限制。默认 Decision 保留两组，支持显式选择 `--memory-keep-groups`。`--requests` 约束派发次数，不能代替计费账本。
 
+任务结果与回收结果分别报告。请求额度耗尽时，`result` 和 `stopped` 中的原因是 `request_budget`，步骤耗尽为 `step_budget`，模型拒绝为 `model_refused`。`cleanup.ok` 只表示回收是否成功。准备失败或租约到期可能先收到 `cleanup`，此时展示监督进程的原因并停止，不会导出。未收到回执时不能推定已回收。
+
 ## 核验与导出
 
 1. 将程序输出和模型答复视为未验证信息。单独批准核验命令。无核验及目标时只能结束，不交付。
@@ -75,4 +77,4 @@ python3 -B tests/restricted/exercise.py "$b/mu" "$d/control" run mixed
 python3 -B tests/restricted/exercise.py "$b/mu" "$d/control" tui build --source "$d/source"
 ```
 
-工作台允许省略 `-- TASK` 后输入草稿。Enter 进入审阅，Esc 取消。编辑器关闭后才在同一前台终端请求逐项确认。该入口无自动登录、自动升级、后台任务或跨轮租约。CLI 和工作台自检均使用真正的终端和离线传输，不能计为付费试次。
+一次性工作台需要 UTF-8 区域设置，允许省略 `-- TASK` 后输入草稿。Enter 进入审阅，Esc 取消。编辑器关闭后才在同一前台终端请求逐项确认。该入口无自动登录、自动升级、后台任务或跨轮租约。CLI 和工作台自检均使用真正的终端和离线传输，不能计为付费试次。

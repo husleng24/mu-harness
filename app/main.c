@@ -74,8 +74,11 @@ static mu_posix_result_t usage(void)
                "  mu run [--provider NAME] --model ID --workspace /directory --allow-read\n"
                MU_RUN_OPTIONS
 #ifdef MU_WITH_RESTRICTED
-               "  mu run|tui --runtime restricted --deployment /trusted/dir --manifest /inputs.json [--full-build]\n"
+               "  mu run --runtime restricted --deployment /trusted/dir --manifest /inputs.json [--full-build]\n"
                "    --provider stdio --model ID --workspace /directory --allow-read --requests N [options] -- TASK\n"
+#ifdef MU_WITH_TUI
+               "  mu tui --runtime restricted (same options, optional -- TASK to prefill the editor)\n"
+#endif
                "    Operator-installed Linux guest required. Never retries locally. See docs/restricted.md.\n"
 #endif
                "  mu tree DIR --workspace /directory --allow-read --allow-exec [--allow-write (apply ID PATH | remove ID)]\n"

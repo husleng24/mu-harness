@@ -139,7 +139,12 @@ int mu_repository_command(int argc, char **argv, int tui, const volatile sig_ato
     }
 #ifdef MU_WITH_TUI
     if (tui) {
-        int accepted = mu_tui_restricted_draft(t->text, text, sizeof(text), cancel);
+        const char *error;
+        int accepted = mu_tui_restricted_draft(t->text, text, sizeof(text), cancel, &error);
+        if (error) {
+            (void)show(error);
+            (void)show("\n");
+        }
         if (accepted <= 0) return accepted ? 1 : 130;
         t->text = text;
     }

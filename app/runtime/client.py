@@ -162,6 +162,26 @@ def receive(stream, limit=FRAME):
     return data[:-1]
 
 
+def cleanup(data):
+    check(data.startswith(b"CLEAN ") and len(data) < 8192, "cleanup not acknowledged")
+    facts = json.loads(data[6:])
+    check(isinstance(facts, dict) and type(facts.get("ok")) is bool and
+          type(facts.get("exit")) is int and isinstance(facts.get("reason"), str), "invalid cleanup")
+    notify("cleanup", **facts)
+    return facts
+
+
+def guest_event(reader, limit=FRAME):
+    # The supervisor owns the channel before and after the relay. If the
+    # relay never starts or stops early, CLEAN can replace any pending reply.
+    data = receive(reader, max(limit, 8192))
+    if data.startswith(b"CLEAN "):
+        facts = cleanup(data)
+        raise Stopped("guest stopped before finish (" + facts["reason"] + ")")
+    check(len(data) < limit, "guest frame over limit")
+    return data
+
+
 def send(stream, data):
     stream.write(data + b"\n")
     stream.flush()
@@ -177,7 +197,7 @@ def upload(reader, writer, nonce, values):
     offset = 0
     notify("upload", bytes=len(body), compressed=len(packed))
     while True:
-        check(receive(reader, 64) == b"NEXT " + str(offset).encode(), "input block out of sequence")
+        check(guest_event(reader, 64) == b"NEXT " + str(offset).encode(), "input block out of sequence")
         chunk = packed[offset:offset + 3072]
         send(writer, base64.b64encode(chunk))
         if not chunk:
@@ -264,9 +284,9 @@ def model(body):
 
 def execute(reader, writer, task, spec, contents, target, unchanged):
     nonce = secrets.token_hex(16).encode()
-    check(receive(reader, 64) == b"MU1", "invalid guest")
+    check(guest_event(reader, 64) == b"MU1", "invalid guest")
     send(writer, b"build" if spec["build"] else b"small")
-    check(receive(reader, 64) == b"READY", "preparation failed")
+    check(guest_event(reader, 64) == b"READY", "preparation failed")
     upload(reader, writer, nonce, {"spec": spec, "contents": contents, "task": task})
     calls = seq = 0
     answered = verified = offered = False
@@ -274,7 +294,7 @@ def execute(reader, writer, task, spec, contents, target, unchanged):
     while True:
         seq += 1
         prefix = nonce + b" " + str(seq).encode() + b" "
-        event = receive(reader)
+        event = guest_event(reader)
         check(event.startswith(prefix), "stale guest response")
         op, body = event[len(prefix):].split(b" ", 1)
         data = json.loads(body)
@@ -311,12 +331,11 @@ def execute(reader, writer, task, spec, contents, target, unchanged):
             reply = b"yes" if patch else b"no"
         elif op == b"finish":
             notify("result", **data)
-            cleanup = receive(reader, 8192)
-            check(cleanup.startswith(b"CLEAN "), "cleanup not acknowledged")
-            facts = json.loads(cleanup[6:])
-            notify("cleanup", **facts)
-            check(facts["ok"] is True and facts["exit"] == 0, "cleanup or worker failure")
-            check(data["ok"] and answered and data["posts"] == calls, "incomplete submission")
+            facts = cleanup(receive(reader, 8192))
+            check(facts["ok"], "cleanup failed")
+            check(data["ok"] is True, data.get("stop") or "worker failure")
+            check(facts["exit"] == 0, "worker failure")
+            check(answered and data["posts"] == calls, "incomplete submission")
             if patch:
                 check(data["outcome"] == "staged" and data["staged"] == hashlib.sha256(patch).hexdigest(),
                       "staged patch mismatch")
