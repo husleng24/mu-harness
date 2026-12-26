@@ -47,3 +47,7 @@
 用客机配方和 A，执行 `python3 -B tests/guest/launch.py --inputs "$INPUTS" --runtime-inputs "$RUNTIME" --revision 0735d53e7afc9754ead90e02f3c68e640028962c --job "$PWD/benchmarks/goal/feedback.py"`。[结果](evidence/a-feedback.json)显示旧头加用户行触发 4 次请求、1 次批准，换成其修复输出后仅 2 次请求、无批准，内容保持一致。D 已登记，V/T 仅登记独立准备的承诺摘要。尚未运行真实题。R39 的[合成容量对照](diagnosis.md)只证明能区分请求编码失败，本轮尚未选定优化因素。
 
 [组件复验](repository.md)与[受限入口](../../restricted.md)分别记录原始资源约束和交付控制。首次完整构建进入候选后因 /tmp 不可写失败，改用 build 档的独立 scratch。macOS 的 /dev/fd 启动方式失败，改用私有、一次性 initrd。e482912 首次全量链接暴露两个升级测试目标未链接新命令，ef56f45 修复后 macOS Release 66/66，离线控制通过。Linux 集成脚本在新取消用例中把 PTY 原始字节当作文本，956b9a2 更正并补充 Darwin 通道控制。后续按集成版另列结果。
+
+## 集成版本 B 与平台清单
+
+产品固定在 956b9a2a83d845ae8edc532108af265c4a3a1aa5。[两平台清单](evidence/b-matrix.json)按第 5 节从各自干净目录复测。Linux 用[客机配方](guest.md)的 baseline 套件，macOS 从该提交 git archive 后使用新 TMPDIR。Linux 123/123，macOS 67/67。两边都增加 restricted_entry 与 restricted_draft，macOS 另有 restricted_transport，没有遗漏 A 的测试。两边离线短题、各 24 个长控制、Chat 压力与 106 项无凭据单测符合预期。Linux 的二进制与配置按 A 相同方式取摘要。工程验证含本地确定性模型，不算自主解题，亦未替代 F 的回归。

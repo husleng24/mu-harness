@@ -70,3 +70,27 @@ D.json、V.json、T.json 由独立准备者保管。草稿 manifest.json 以摘�
 [官方价目](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)于当日复核。使用 deepseek-flash（DeepSeek-V4.1-Flash-1214，high），只在预先确定的空闲时段内运行。同一请求按 1,048,576 输入和 393,216 输出、全未命中峰值费率最多预留 ¥5.24288。按服务实际返回的命中、未命中与输出计量核销。模型身份、费率或隔离发生变化，预留不足，超时未决或计费不明时停止，不把预留当作已核销。未使用完的总额也不保证能预留下一个请求。
 
 当前无已启动的正式请求。首次检查发现控制进程不可见 MU_DEEPSEEK_API_KEY，仅检查变量存在性。保留的 policy 和 plan_sha256 空值表示输入和实际窗口尚不齐全，不能从授权摘要直接启动试验。
+
+## D 镜像的只读预检
+
+按 [go-containerregistry v0.20.6](https://github.com/google/go-containerregistry/releases/tag/v0.20.6) 的公开 SHA-256 校验 Darwin arm64 压缩包，使用其中的 crane。首次请求超时，续传后归档摘要为 `ae30b28498de3e1ac51a37042eab46116ec70d86aa9d10431a1fbde35b9918b9`。以下 CRANE 为已校验程序的绝对路径，CACHE 是新建的私有目录，不能使用已有登录配置。仅下载三道公开 D，V 和 T 继续封存。
+
+```sh
+set -eu
+export CACHE CRANE
+python3 -I - <<'PY'
+from pathlib import Path
+import json, os, subprocess
+root = Path(os.environ['CACHE'])
+for name, spec in json.load(open('benchmarks/goal/source.json'))['diagnostic'].items():
+    for command in ('manifest','config'):
+        raw = subprocess.check_output([os.environ['CRANE'], command, spec['image']],
+            env={'PATH':'/bin:/usr/bin','HOME':str(root)})
+        (root / (name+'-'+command+'.json')).write_bytes(raw)
+PY
+python3 -B benchmarks/goal/images.py "$CACHE" --metadata
+python3 -B benchmarks/goal/images.py "$CACHE" --public-crane "$CRANE"
+python3 -B benchmarks/goal/images.py "$CACHE"
+```
+
+[描述符核对](evidence/diagnostic-configs.json)匹配现有 Docker Image ID。三套镜像均为 linux/amd64，共 42 个不同压缩层，合计 1,352,347,680 字节。完整预检还须校验每层压缩内容、长度及解压摘要。架构与工程验收的 arm64 不同，另需专用客机与同条件的判题预检。仅配置摘要吻合不能授权进入首试。

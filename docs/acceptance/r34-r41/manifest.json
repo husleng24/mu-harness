@@ -174,7 +174,12 @@
       "source_sha256": "adca24dd1c994a20b1b6cd49be04506d7f4deacda1c3513025979d056a1405da",
       "config_sha256": "ee72014740e96f3c62df44d0306baed08f10736322fcc29d8e8a25a95b06ec97"
     },
-    "B": null,
+    "B": {
+      "commit": "956b9a2a83d845ae8edc532108af265c4a3a1aa5",
+      "source_sha256": "1a1d51ceee0ae89bec73536ca8c0dbf2c313099f1373633966295780eb3217fd",
+      "binary_sha256": "33e536a8d96a25007699affe3795e572c97e8ce72a8bad8234d4ea868d9bc9a9",
+      "config_sha256": "ee72014740e96f3c62df44d0306baed08f10736322fcc29d8e8a25a95b06ec97"
+    },
     "C": null,
     "F": null,
     "Pi": null,
