@@ -97,7 +97,7 @@ python3 -B benchmarks/goal/images.py "$CACHE"
 
 ### 实际下载与目录校验
 
-42 个共享层全部通过压缩和解压双摘要检查，[统计](evidence/d-images.json)含 4,389,805,056 字节未压缩层。D 三项的 dirhash 与原有预登记 checksum 逐一匹配。只把数据当作文件，宿主不执行归档程序。使用临时 venv 安装以下 PyPI wheel，未在产品中新增依赖。
+42 个共享层全部通过压缩和解压双摘要检查，[统计](evidence/d-images.json)含 4,389,805,056 字节未压缩层。D 三项的 dirhash 与原有预登记 checksum 逐一匹配。只把数据当作文件，宿主不执行归档程序。首次独立校验在临时 venv 中使用以下 PyPI wheel。三题均与 catalog.checksum 的内存计算结果相同，已改用同一份内存校验，不再要求安装这些包。
 
 | wheel | SHA-256 |
 |---|---|
@@ -108,7 +108,7 @@ python3 -B benchmarks/goal/images.py "$CACHE"
 
 ### D 判题控制
 
-使用[专用 amd64 客机](amd64.md)，按 D 登记次序逐题构建。下面 PY 是安装上述工具的 Python 3.12 绝对路径，INPUTS_AMD64 是该客机的依赖目录。CACHE、CRANE 与 ARCHIVE 见上文。工作目录必须私有，job 内含判题材料，禁止提交。根文件系统来自已校验的 layer，经 crane export 从本地标准输入展开，QEMU 载入只读盘，客机配置 2 vCPU、8192 MiB、只有回环，判题上限 1800 秒。每组从同一个盘重新启动。仅受信装配以客机 root 准备资源。工作负载在 nosuid 挂载内以 UID/GID 1000 运行，不能获得串口或管理通道。没有与模型的数据交换。
+使用[专用 amd64 客机](amd64.md)，按 D 登记次序逐题构建。下面 INPUTS_AMD64 是该客机的依赖目录。CACHE、CRANE 与 ARCHIVE 见上文。工作目录必须私有，job 内含判题材料，禁止提交。根文件系统来自已校验的 layer，经 crane export 从本地标准输入展开，QEMU 载入只读盘，客机配置 2 vCPU、8192 MiB、只有回环，判题上限 1800 秒。每组从同一个盘重新启动。仅受信装配以客机 root 准备资源。工作负载在 nosuid 挂载内以 UID/GID 1000 运行，不能获得串口或管理通道。没有与模型的数据交换。
 
 ```sh
 set -eu
@@ -117,7 +117,7 @@ private=$(mktemp -d)
 name=httpx-streaming-json-iteration
 python3 -B benchmarks/goal/rootfs.py "$CACHE" "$name" "$CRANE" "$private/input.disk" >"$private/disk.json"
 for mode in nop oracle; do
-  "$PY" -B benchmarks/goal/grade.py "$name" "$mode" "$CACHE" "$ARCHIVE" --job "$private/$mode.job"
+  python3 -B benchmarks/goal/grade.py "$name" "$mode" "$CACHE" "$ARCHIVE" --job "$private/$mode.job"
   python3 -B tests/guest/amd64/boot.py --inputs "$INPUTS_AMD64" --disk "$private/input.disk" \
     --job "$private/$mode.job" --memory 8192 --cpus 2 --timeout 1800 >"$private/$mode.log" 2>&1
 done

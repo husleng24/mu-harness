@@ -42,7 +42,6 @@ def selected(path, names):
         raw = stream.read(3824407)
     v.require(len(raw) <= 3824406 and v.sha(raw) == inventory.ARCHIVE, 'archive digest mismatch')
     tasks = {name: {} for name in names}
-    v.require(len(tasks) == len(v.TASKS), 'duplicate assignment')
     with tarfile.open(fileobj=io.BytesIO(raw), mode='r:gz') as source:
         for item in source:
             parts = item.name.split('/')
@@ -123,6 +122,7 @@ def prepare(manifest, archive, locked, materials, cache):
     v.registration(manifest, [])
     fixed = holdout.locked(locked, manifest['seed'], v.parse(INDEX.read_bytes()))
     names = {s: fixed[s]['id'] if s in fixed else manifest['tasks'][s]['id'] for s in v.TASKS}
+    v.require(len(set(names.values())) == len(v.TASKS), 'duplicate assignment')
     files = selected(archive, names.values())
     used = proof['used_repositories']
     v.require(type(used) is list, 'missing repository history')

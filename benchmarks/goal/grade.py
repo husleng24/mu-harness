@@ -1,41 +1,22 @@
 """Prepare and check one D control. The host never executes an archived program."""
 import argparse
 import base64
-import io
 import json
 from pathlib import Path
 import re
 import shlex
-import tarfile
-import tempfile
 import tomllib
 
 import images
-import inventory
+import catalog
 from goal.seal import v
 
 
 def material(archive, task):
     """Only selected D files may leave the pinned task archive."""
-    from dirhash import dirhash
-
-    raw = archive.read_bytes()
-    v.require(v.sha(raw) == inventory.ARCHIVE and task in v.D, "unregistered input")
-    prefix = f"deep-swe-{inventory.smoke.DEEP[1]}/tasks/{task}/"
-    files = {}
-    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as source, tempfile.TemporaryDirectory() as tmp:
-        for info in source:
-            if not info.name.startswith(prefix) or info.isdir():
-                continue
-            path = info.name[len(prefix):]
-            v.require(info.isfile() and re.fullmatch(r"[\w./-]+", path) and path not in files
-                      and not path.startswith("/") and ".." not in path, "invalid task member")
-            data = source.extractfile(info).read()
-            files[path] = data
-            target = Path(tmp)/path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data)
-        v.require(dirhash(tmp, "sha256") == v.D[task][0], "task directory mismatch")
+    v.require(task in v.D, "unregistered diagnostic")
+    files = catalog.selected(archive, [task])[task]
+    v.require(catalog.checksum(files) == v.D[task][0], "task directory mismatch")
     return files
 
 
