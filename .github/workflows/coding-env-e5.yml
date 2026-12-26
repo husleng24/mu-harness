@@ -9,17 +9,17 @@ permissions:
   actions: read
 
 concurrency:
-  group: coding-env-e5-01
+  group: coding-env-e5-intel-01
   cancel-in-progress: false
 
 jobs:
   compare:
     if: github.repository == 'husleng24/mu-harness' && github.actor == 'husleng24' && !github.event.deleted
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 18
     env:
       LC_ALL: C
-      OPENSSL_ROOT_DIR: /opt/homebrew/opt/openssl@3
+      OPENSSL_ROOT_DIR: /usr/local/opt/openssl@3
       STUDY: benchmarks/decision/interfaces
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
