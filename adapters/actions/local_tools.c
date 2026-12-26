@@ -98,8 +98,9 @@ static int open_selection(void *configuration, void **state)
     *state = NULL;
     if (!s || !s->workspace) return 1;
     grants = s->private_registered;
-    if (s->runtime && (s->stage || !grants.exec || !grants.write || grants.mcp || grants.delegate ||
-        grants.project_skills || grants.skills_dir || grants.evidence || mu_jobs_background(grants.jobs))) return 1;
+    if (s->runtime && (s->stage || (!!grants.exec != !!grants.write) || grants.mcp || grants.delegate ||
+        grants.project_skills || grants.skills_dir || mu_jobs_background(grants.jobs) ||
+        (grants.evidence && (grants.evidence != &s->private_history || !s->environment)))) return 1;
     if (s->stage && (!mu_stage_matches(s->stage, s->workspace, s->expected) ||
         !grants.exec || grants.mcp || grants.delegate || grants.project_skills || grants.skills_dir ||
         mu_jobs_background(grants.jobs))) return 1;
@@ -119,7 +120,7 @@ static int open_selection(void *configuration, void **state)
     local->scope = grants;
     local->catalog = s->catalog;
     local->logs = grants.jobs;
-    if (s->directory_rules && !(local->rules = mu_rules_open(s->workspace, s->expected, s->root_rules))) goto fail;
+    if (s->directory_rules && !(local->rules = mu_rules_open(s->workspace, s->expected, s->root_rules, s->rule_view))) goto fail;
     if (!(local->files = mu_files_create())) goto fail;
     if (grants.exec && !local->logs && (s->environment || !(local->logs = mu_jobs_log_open()))) goto fail;
     config = (mu_environment_config_t){.workspace=s->workspace, .identity=s->expected, .write=grants.write,

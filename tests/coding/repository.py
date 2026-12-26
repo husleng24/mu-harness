@@ -10,7 +10,9 @@ import tempfile
 SOURCES = ('app/decimal.h', 'environment/evidence/range.h', 'environment/evidence/log.h',
            'include/mu_cancel.h', 'include/mu_workspace_id.h')
 GUEST = 1000
-RECORDED = ('recorded', 'publish-fault', 'launch-fault', 'edit-fault')
+SIZES = ('edges','oversized','large','large-over','large-grow','file-over','patch-over','large-drift')
+OWNED = ('owned-close','owned-publish','owned-discard','owned-read','owned-idle','owned-cancel','owned-deny','owned-bad-check')
+RECORDED = ('owned-store','decision-store', 'recorded', 'publish-fault', 'launch-fault', 'edit-fault')
 MAKE = '''check: /scratch/main.o /scratch/range.o
 \tcc $^ -o /scratch/check
 \t/scratch/check
@@ -39,12 +41,116 @@ int ranges(void) { return mu_job_length(2,6,7)==4; }
 '''
 
 
+# Explicit standalone inputs. Never discover extra permissions from the checkout.
+STANDALONE = """
+AGENTS.md
+CMakeLists.txt
+app/coding/repository.c
+app/coding/repository.h
+cmake/update.cmake
+environment/environment.c
+environment/environment.h
+environment/evidence/collector.h
+environment/evidence/disclosure.c
+environment/evidence/jobs.c
+environment/evidence/log.h
+environment/evidence/range.h
+environment/execution/layout.h
+environment/execution/process.c
+environment/internal.h
+environment/platform/clock.c
+environment/platform/clock.h
+environment/platform/nonce.h
+environment/platform/repository.c
+environment/platform/restriction.c
+environment/runtime.h
+environment/workspace/content.h
+environment/workspace/discovery.c
+environment/workspace/discovery.h
+environment/workspace/edit.c
+environment/workspace/operations.h
+environment/workspace/snapshot.c
+environment/workspace/snapshot.h
+environment/workspace/stage.c
+environment/workspace/stage.h
+environment/workspace/target.c
+environment/workspace/target.h
+environment/workspace/tree.c
+include/mu.h
+include/mu_bytes.h
+include/mu_cancel.h
+include/mu_workspace_id.h
+mukernel/mu.c
+tests/check.h
+tests/coding/test_repository_guard.c
+tests/environment/test_environment.c
+tests/test_mukernel.c
+""".split()
+
+
+def self_build(exe, group, slot, case, src, dst):
+    header = 'tests/check.h'
+    old = Path('tests/coding/fixtures/check-a5a4389.h').read_bytes()
+    blob = sp.check_output(['git','hash-object','--stdin'], input=old).strip()
+    assert blob == b'49f4b6cf683effd69f05357330804bafa64ef3b5'
+    for name in STANDALONE:
+        (src/name).parent.mkdir(exist_ok=True, parents=True)
+        shutil.copyfile(name, src/name)
+    user = '/* Local fixture customization. */\n'
+    target = user + (src/header).read_text()
+    if case == 'self-fix':
+        (src/header).write_bytes(old)
+    sp.run(['git', 'init', '-q', src], check=True)
+    sp.run(['git', 'add', '.'], cwd=src, check=True)
+    (src/header).write_text(user + (src/header).read_text())
+    before = {name: (src/name).read_bytes() for name in STANDALONE}
+    assert user.encode() in sp.check_output(['git', 'diff', '--', header], cwd=src)
+    work = slot/case
+    work.mkdir()
+    for sub in ('workspace','scratch','frozen','check'):
+        (work/sub).mkdir(mode=0o700)
+    approved = ''
+    if case == 'self-fix':
+        # Review the complete changed block as one replacement. A minimal diff
+        # would represent this as two disjoint insertions instead.
+        original = before[header].decode().splitlines(True)
+        fixed = target.splitlines(True)
+        start = original.index('#ifdef __APPLE__\n')
+        end = original.index('#endif\n', start)
+        assert fixed == original[:start] + ['#ifndef MU_TEST_TMP\n'] + original[start:end] + ['#endif\n'] + original[end:]
+        approved = f'--- a/{header}\n+++ b/{header}\n@@ -1,{len(original)} +1,{len(fixed)} @@\n'
+        for sign, lines in [(' ',original[:start]), ('-',original[start:end]),
+                            ('+',fixed[start:end+2]), (' ',original[end:])]:
+            approved += ''.join(sign+line for line in lines)
+    (dst/'review').write_text(approved)
+    print(case, len(before), sum(map(len,before.values())), 'patch', len(approved.encode()), flush=True)
+    sp.run([exe.with_name('test_self_build'), case, group, work, src, dst, *STANDALONE], check=True)
+    assert all((src/name).read_bytes() == original for name,original in before.items())
+    assert (dst/'review').read_text() == approved
+    patch = dst/'changes.patch'
+    if case == 'self-fix':
+        assert approved and patch.read_text() == approved
+        other = src.parent/'other'
+        shutil.copytree(src, other, ignore=shutil.ignore_patterns('.git'))
+        sp.run(['git', 'apply', '--check', patch], cwd=other, check=True)
+        sp.run(['git', 'apply', patch], cwd=other, check=True)
+        assert (other/header).read_text() == target
+        assert all((other/name).read_bytes() == (work/'frozen'/name).read_bytes() for name in STANDALONE)
+    else:
+        assert not approved and not patch.exists()
+        assert all((work/'workspace'/name).read_bytes() == original for name,original in before.items())
+    shutil.rmtree(work)
+    print('PASS', case, flush=True)
+
+
 def run_case(exe, group, slot, case):
     with tempfile.TemporaryDirectory(prefix='mu-case-') as folder:
         root = Path(folder)
         src, dst = root/'source', root/'delivery'
         src.mkdir()
         dst.mkdir()
+        if case in ('self-fix','self-fixed'):
+            return self_build(exe, group, slot, case, src, dst)
         for name in SOURCES:
             (src/name).parent.mkdir(exist_ok=True, parents=True)
             shutil.copyfile(name, src/name)
@@ -56,11 +162,16 @@ def run_case(exe, group, slot, case):
         decimal.write_text(decimal.read_text().replace("*p < '0'", "*p <= '0'"))
         if case != 'one':
             ranges.write_text(ranges.read_text().replace('(end - start)', '(end - start + 1)'))
-        if case in ('edges', 'oversized'):
+        if case in SIZES:
             (src/'blank').write_bytes(b'')
             (src/'remove').write_bytes(b'hi\n')
             (src/'last').write_bytes(b'old')
-            (src/'pad').write_bytes(b'x' * (65536 - 6 + (case=='oversized')))
+            if case in ('edges', 'oversized'):
+                (src/'pad').write_bytes(b'x' * (65536 - 6 + (case=='oversized')))
+            else:
+                (src/'pad').write_bytes(b'x' * (262144 + (case=='file-over')))
+                (src/'second').write_bytes(b'y' * (262144 - 6 + (case=='large-over') - (case=='file-over')))
+                (src/'empty').touch()
         def git(*args):
             return sp.check_output(['git', '-C', src, *args])
         git('init', '-q')
@@ -81,7 +192,7 @@ def run_case(exe, group, slot, case):
             fixed=(user_line if p==SOURCES[0] else '') + Path(p).read_text()
             approved+=''.join(difflib.unified_diff((src/p).read_text().splitlines(True),
                                 fixed.splitlines(True),'a/'+p,'b/'+p,n=1000))
-        if case=='edges':
+        if case in ('edges','large','large-drift'):
             approved=('--- a/blank\n+++ b/blank\n@@ -0,0 +1,1 @@\n+hi\n'
                       '--- a/remove\n+++ b/remove\n@@ -1,1 +0,0 @@\n-hi\n'
                       '--- a/last\n+++ b/last\n@@ -1,1 +1,1 @@\n-old\n\\ No newline at end of file\n'
@@ -104,14 +215,14 @@ def run_case(exe, group, slot, case):
                     'SELECT a.kind,a.reviewed,r.status,r.published,r.body FROM attempts a JOIN records r '
                     'ON r.run=a.run AND r.stream=a.stream AND r.idx=a.first_idx AND r.request=a.request '
                     'WHERE a.run=1 AND a.stream=0 AND a.request=2').fetchone()
-                assert kind == ('confined' if case in ('recorded','edit-fault') else 'effect') and reviewed == 0
+                assert kind == ('confined' if case in ('recorded','decision-store','owned-store','edit-fault') else 'effect') and reviewed == 0
                 assert status == 'error' and published == (case!='publish-fault')
-                assert db.execute('SELECT uncertain FROM task_state').fetchone() == (int(case!='recorded'),)
+                assert db.execute('SELECT uncertain FROM task_state').fetchone() == (int(case not in ('recorded','decision-store','owned-store')),)
                 if case!='launch-fault':
                     assert json.loads(body)['exit_code']==2 and json.loads(body)['stdout_truncated']
-                if case=='recorded':
+                if case in ('recorded','decision-store','owned-store'):
                     assert db.execute("SELECT request FROM attempts WHERE kind='confined'").fetchall()==[(2,)]
-                    assert db.execute('SELECT granted,charged,held,http FROM task_state').fetchone()==(8,7,0,0)
+                    assert db.execute('SELECT granted,charged,held,http FROM task_state').fetchone()==(8,7+(case!='recorded'),0,0)
                 if case=='edit-fault':
                     assert db.execute('SELECT request,kind,reviewed FROM attempts WHERE request>=11').fetchall()==[(11,'effect',0)]
                     status, published, result = db.execute('SELECT status,published,body FROM records WHERE request=11').fetchone()
@@ -129,7 +240,7 @@ def run_case(exe, group, slot, case):
         assert all((src/p).read_bytes()==data for p,data in files.items())
         patch = dst/'changes.patch'
         assert not list(dst.glob('.mu-write-*'))
-        if case in ('two', 'one', 'recorded', 'cancel-after', 'unknown', 'sync', 'edges'):
+        if case in ('two', 'one', 'recorded', 'decision-default', 'decision-store', 'cancel-after', 'unknown', 'sync', 'edges', 'large', 'owned-publish', 'owned-store'):
             if case in ('unknown', 'sync', 'cancel-after'):
                 sp.run([exe, 'reconcile', dst, f'{dest_identity.st_dev}:{dest_identity.st_ino}'], check=True)
             assert patch.read_text()==approved
@@ -137,8 +248,8 @@ def run_case(exe, group, slot, case):
             other = root/'local-copy'
             shutil.copytree(src, other, ignore=shutil.ignore_patterns('.git'))
             sp.run(['git','apply',patch],cwd=other,check=True)
-            if case=='edges':
-                selected=('blank', 'remove', 'last', 'pad')
+            if case in ('edges','large'):
+                selected=('blank', 'remove', 'last', 'pad') + (('second','empty') if case=='large' else ())
                 assert [(other/p).read_bytes() for p in selected[:3]] == [b'hi\n', b'', b'new']
             else:
                 selected=[p for p in files if str(p)!='private']
@@ -177,7 +288,7 @@ def provision(exe, store):
                 os.chown(slot,GUEST,GUEST)
                 for case in ('bad-disk','bad-limit','not-leaf','no-join','controls','deny','two','one','forged',
                              'tamper','extra','mode','refuse','drift','source','conflict','cancel-after','unknown',
-                             'sync','cleanup','edges','oversized') + (RECORDED if store else ()):
+                             'sync','cleanup','decision-default','decision-deny') + SIZES + OWNED + (RECORDED if store else ()) + ('self-fix','self-fixed'):
                     if case=='bad-limit':
                         sp.run(['mount','-o','remount,size=32m,nodev,nosuid',slot],check=True)
                     if case=='not-leaf':
@@ -185,7 +296,7 @@ def provision(exe, store):
                     (group/'pids.max').write_text('max' if case=='bad-limit' else '64')
                     os.chown(parent/'cgroup.procs',0 if case in ('no-join','launch-fault') else GUEST,GUEST)
                     sp.run(['setpriv','--nnp',sys.executable,'-IB',__file__,'--case',exe,group,slot,case],
-                           check=True, user=GUEST,group=GUEST,extra_groups=[],timeout=60,
+                           check=True, user=GUEST,group=GUEST,extra_groups=[],timeout=120 if case.startswith('self-') else 60,
                            env={'PATH':'/usr/bin:/bin','HOME':'/nonexistent','LC_ALL':'C','PRIVATE_TOKEN':'not-for-candidates'})
                     assert (group/'cgroup.events').read_text().startswith('populated 0\n')
                     if case=='not-leaf':

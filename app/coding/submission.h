@@ -1,6 +1,7 @@
 #ifndef MU_SUBMISSION_H
 #define MU_SUBMISSION_H
 #include "agents.h"
+#include "repository.h"
 #include "mu_store.h"
 
 /** @file submission.h
@@ -26,6 +27,10 @@ typedef struct {
     const char *track; /**< Optional selected baseline before the first action. */
     const char *actual, *reference; /**< Required comparison pair or both NULL. */
     int check_feedback; /**< Share snapshot verdicts for approved operations on actual. */
+    const mu_repository_config_t *repository; /**< Optional trusted one-shot deployment. Borrow unchanged through
+        submission and any subsequent review owner. Leave task.workspace, workspace_id and runtime NULL.
+        Supplies a manifest, not permissions. Require read consent and a 1..30000 ms command deadline.
+        Grant neither write nor exec for read-only work, both for command execution. */
 } mu_run_options_t;
 
 /** Callbacks are synchronous; never reenter or retain callback arguments.
@@ -81,7 +86,7 @@ const char *mu_submission_instructions(const mu_run_options_t *options);
  * non-NULL owner. On failure inspect diagnostics only; never dispatch. */
 const char *mu_submission_open(const mu_run_options_t *options, const mu_submission_policy_t *policy,
                                mu_submission_t **owner);
-/** Borrow metadata through the next operation or close. No I/O. */
+/** Borrow metadata until the next operation or close. NULL once review or close begins. No I/O. */
 const mu_submission_result_t *mu_submission_result(const mu_submission_t *owner);
 /** Dispatch at most once, settle services, account for attempts, check selected
  * evidence and finish the journal even on an unsuccessful Host outcome. Supply
@@ -95,6 +100,18 @@ const char *mu_submission_run(mu_submission_t *owner, const mu_agent_model_t *mo
  * receipt holds MU_LOCAL_OUTPUT_CAP+1 bytes. On diagnostic inspect any returned
  * untrusted receipt; never retry an uncertain publication. */
 const char *mu_submission_accept(mu_submission_t *owner, char *receipt, size_t capacity);
+/** Start independent checking after inspecting a ready, repository-backed
+ * submission. Supply separately authorized argv and private expected stdout
+ * as in mu_repository_review. All arguments and output slots are required.
+ * Consumes the submission and invalidates all result borrows. On success,
+ * *owner is NULL and *review owns both leases and the borrowed *patch.
+ * Require separate approval of the exact patch and target before calling
+ * mu_repository_publish; always mu_repository_close the review. On error
+ * inspect facts, then only mu_submission_close the retained owner. No
+ * publication, retry or fallback. Uses the original cancellation policy. */
+const char *mu_submission_review_repository(mu_submission_t **owner, const char *const *argv,
+    const char *expected, mu_execution_t *facts, const char **patch, mu_repository_t **review);
+
 /** Close a possibly partial owner and set it to NULL on release. A diagnostic
  * may report a failed final Store close even after release. If still non-NULL,
  * retain all configuration and retry cleanup only, never the work. */

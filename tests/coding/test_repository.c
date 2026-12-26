@@ -2,8 +2,8 @@
 #include "../check.h"
 #include "repository.h"
 #include "task.h"
-#ifdef MU_WITH_STORE
 #include "submission.h"
+#ifdef MU_WITH_STORE
 #include "workspace/target.h"
 #endif
 #include "shared/json.h"
@@ -18,6 +18,17 @@
 static mu_cancel_t running;
 /* Inject missing acknowledgements, never synthesize log or patch bytes. */
 static int incomplete, lost_receipt, fail_sync, fail_cleanup, fail_reap;
+static int fail_close;
+int __real_mu_environment_close(mu_environment_t *env);
+int __wrap_mu_environment_close(mu_environment_t *env)
+{
+    if (env && fail_close) {
+        fail_close = 0;
+        return 1;
+    }
+    return __real_mu_environment_close(env);
+}
+
 pid_t __real_waitpid(pid_t pid, int *status, int options);
 
 pid_t __wrap_waitpid(pid_t pid, int *status, int options)
@@ -167,6 +178,18 @@ static void controls(mu_environment_config_t cfg, const char *group)
     size_t n;
     selection(cfg, 0);
     selection(cfg, 1);
+    {
+        mu_environment_config_t reader = cfg;
+        reader.timeout_ms = 0;
+        CHECK(reader.write && !mu_environment_open(&reader));
+        reader.write = 0;
+        reader.logs = mu_jobs_log_open();
+        CHECK(reader.logs && !mu_environment_open(&reader) && !mu_jobs_close(reader.logs));
+        reader.logs = NULL;
+        env = mu_environment_open(&reader);
+        CHECK(env && !mu_environment_run(env, ".", (const char *const[]){"true", NULL}, &running, &r));
+        CHECK(!r.started && r.error && !strcmp(r.error, "execution_disabled") && !mu_environment_close(env));
+    }
     /* Reject a lease that stopped satisfying admission after open. */
     env = mu_environment_open(&cfg);
     CHECK(env && !chmod(cfg.workspace, 0755));
@@ -275,6 +298,10 @@ static void controls(mu_environment_config_t cfg, const char *group)
  * the targets and number of edits from the retained diagnostic, not argv. */
 typedef struct {
     int phase, changed, next, approvals, deny, denied, launch_fault;
+    int decision, refuse_lookup, read_only, idle, cancel;
+    size_t previous;
+    char failure[MU_LOCAL_OUTPUT_CAP];
+    size_t failure_size;
     mu_action_t actions[2];
     char args[2][512], log[MU_JOB_HANDLE];
 } policy_t;
@@ -336,7 +363,28 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
     size_t i;
     int n;
     (void)cancel;
-    CHECK(count == 5 && equal(tools[3].name, "bash"));
+    if (p->read_only || p->idle) {
+        CHECK(count == 1 && equal(tools[0].name, "read_file"));
+        *out = (mu_model_output_t){.request_id = req->id};
+        if (!p->idle && !p->phase) {
+            p->actions[0] = (mu_action_t){1, bytes("read_file"),
+                bytes("{\"path\":\"app/decimal.h\",\"offset\":0,\"length\":2048}")};
+            out->decision = (mu_decision_t){MU_DECISION_ACTIONS, p->actions, 1};
+        } else {
+            if (!p->idle) {
+                v = observation(ctx, 1, &j, MU_ACTION_OK);
+                s = mu_json_string(yyjson_obj_get(v, "content"));
+                CHECK(s && strstr(s, "Uncommitted user change"));
+                mu_json_close(&j);
+            }
+            out->decision = (mu_decision_t){.kind = MU_DECISION_COMPLETE};
+            out->text = bytes("No edits requested.");
+        }
+        return 0;
+    }
+    CHECK(count == (input->summary.size ? 6u : 5u) && equal(tools[3].name, "bash"));
+    CHECK(!!input->summary.size == (p->decision && p->phase > 2));
+    if (input->summary.size) CHECK(equal(tools[5].name, "read_evidence"));
     *out = (mu_model_output_t){.request_id = req->id, .decision = {MU_DECISION_ACTIONS, p->actions, 1}};
     switch (p->phase) {
     case 0:
@@ -356,6 +404,12 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
               yyjson_is_true(yyjson_obj_get(v, "stdout_truncated")) &&
               !strstr(mu_json_string(yyjson_obj_get(v, "stdout")), "FAIL"));
         strcpy(p->log, s);
+        if (p->decision) {
+            mu_bytes_t original = ctx->records[ctx->count - 1].data.observation.output;
+            CHECK(original.size && original.size <= sizeof(p->failure));
+            memcpy(p->failure, original.data, original.size);
+            p->failure_size = original.size;
+        }
         n = snprintf(p->args[0], 512, "{\"job\":\"%s\",\"stream\":\"stdout\",\"offset\":0,\"limit\":1}", s);
         CHECK(n > 0 && n < 512);
         p->actions[0] = (mu_action_t){1, bytes("read_job"), bytes(p->args[0])};
@@ -414,14 +468,57 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
                   yyjson_is_true(yyjson_obj_get(v, "durability_confirmed")));
             mu_json_close(&j);
         }
+        p->previous = input->source_revision;
         p->actions[0] = (mu_action_t){1, bytes("bash"), bytes(retest)};
         break;
     case 6:
         v = observation(ctx, 1, &j, MU_ACTION_OK);
         CHECK(yyjson_equals_str(yyjson_obj_get(v, "stdout"), "PASS public\n") &&
               yyjson_get_int(yyjson_obj_get(v, "exit_code")) == 0);
+        if (p->decision) {
+            yyjson_val *row;
+            uint64_t record;
+            mu_json_close(&j);
+            CHECK(mu_json_read(&j, input->summary.data, input->summary.size, 65536));
+            v = yyjson_doc_get_root(j.doc);
+            CHECK(yyjson_equals_str(yyjson_obj_get(v, "kind"), "mu_decision") &&
+                  yyjson_get_uint(yyjson_obj_get(v, "source_revision")) == input->source_revision);
+            row = yyjson_arr_get_first(yyjson_obj_get(v, "events"));
+            CHECK(yyjson_equals_str(yyjson_obj_get(row, "tool"), "bash") &&
+                  yyjson_equals_str(yyjson_obj_get(row, "status"), "error"));
+            record = yyjson_get_uint(yyjson_obj_get(row, "record"));
+            CHECK(record && record < p->previous && p->previous < input->source_revision);
+            out->decision.count = 2;
+            for (i = 0; i < 2; ++i) {
+                n = snprintf(p->args[i], sizeof(p->args[i]), "{\"source_revision\":%zu,\"record\":%" PRIu64 "}",
+                             i ? input->source_revision : p->previous, record);
+                CHECK(n > 0 && (size_t)n < sizeof(p->args[i]));
+                p->actions[i] = (mu_action_t){i + 1, bytes("read_evidence"), bytes(p->args[i])};
+            }
+            break;
+        }
         out->decision = (mu_decision_t){.kind = MU_DECISION_COMPLETE};
         out->text = bytes("Public checks passed; independent verification pending.");
+        break;
+    case 7: {
+        const mu_record_t *last = &ctx->records[ctx->count - 1];
+        mu_bytes_t result;
+        CHECK(p->decision && ctx->count > 2 && last[-1].kind == MU_RECORD_OBSERVATION &&
+              last[-1].data.observation.status == MU_ACTION_ERROR &&
+              equal(last[-1].data.observation.output, "evidence unavailable in this decision"));
+        CHECK(last->kind == MU_RECORD_OBSERVATION);
+        if (p->refuse_lookup) {
+            CHECK(last->data.observation.status == MU_ACTION_DENIED);
+            out->decision = (mu_decision_t){.kind = MU_DECISION_REFUSE};
+            out->text = bytes("Historical lookup denied.");
+            break;
+        }
+        result = last->data.observation.output;
+        CHECK(last->data.observation.status == MU_ACTION_OK && result.size == p->failure_size &&
+              !memcmp(result.data, p->failure, result.size));
+        out->decision = (mu_decision_t){.kind = MU_DECISION_COMPLETE};
+        out->text = bytes("Original failure confirmed after successful retest.");
+    }
         break;
     default:
         CHECK(0);
@@ -450,6 +547,10 @@ static int approve(void *ctx, const mu_action_t *a)
             ++p->denied;
             allowed = 0;
         }
+    } else if (equal(a->name, "read_evidence")) {
+        CHECK(p->decision && p->phase == 7 && !span && a->id > 0 && a->id <= 2);
+        allowed = !p->refuse_lookup || a->id != 2;
+        if (!allowed) ++p->denied;
     } else if (equal(a->name, "read_job"))
         allowed = yyjson_equals_str(yyjson_obj_get(root, "job"), p->log);
     else if (equal(a->name, "read_file") || equal(a->name, "apply_edits"))
@@ -528,11 +629,81 @@ int __wrap_mu_db_receipt_write(mu_store_t *s, size_t task, const mu_journal_entr
     return ok;
 }
 
+#endif
+
 static mu_host_authorization_t review_command(void *context, const mu_request_t *request)
 {
     return approve(context, &request->data.action.action) ? MU_HOST_AUTH_ALLOW : MU_HOST_AUTH_DENY;
 }
 
+static mu_result_t external_read(void *context, const mu_request_t *request, size_t revision,
+                                 size_t record, mu_bytes_t *output)
+{
+    (void)context; (void)request; (void)revision; (void)record; (void)output;
+    CHECK(0);
+    return MU_INVALID_STATE;
+}
+
+static void reject_external_history(mu_run_options_t o, const mu_submission_policy_t *policy)
+{
+    mu_local_evidence_t external = {.read = external_read};
+    mu_host_config_t config = mu_task_host_config(o.task.steps);
+    mu_local_selection_t selection = {.workspace = o.task.workspace, .expected = o.task.workspace_id,
+        .process_timeout_ms = o.task.command_timeout_ms, .runtime = o.task.runtime};
+    mu_workspace_id_t wrong = *o.task.workspace_id;
+    mu_tool_adapter_t tools;
+    mu_task_t *task;
+    mu_submission_t *owner = NULL;
+    const char *error;
+    void *state = NULL;
+    o.task.scope.evidence = &external;
+    CHECK(mu_submission_open(&o, policy, &owner) && !mu_submission_close(&owner));
+    CHECK(mu_task_open(&o.task, &config, &task, &error) == MU_CONTEXT_ERROR && !task);
+    tools = mu_local_select(&selection, o.task.scope);
+    CHECK(tools.open(tools.configuration, &state) && !state);
+    o.task.scope.evidence = NULL;
+    ++wrong.inode;
+    o.task.workspace_id = &wrong;
+    CHECK(mu_submission_open(&o, policy, &owner) && !mu_submission_close(&owner));
+}
+
+static int decision_task(mu_environment_config_t cfg, const char *directory, int refuse)
+{
+    policy_t p = {.decision = 1, .refuse_lookup = refuse};
+    mu_run_options_t o = mu_run_options_defaults();
+    mu_submission_policy_t policy = {.context = &p, .authorize = review_command};
+    mu_agent_model_t model = {.adapter = {&p, 2, 4096, open_policy, prepare, commit, discard, done}};
+    mu_submission_t *owner = NULL;
+    const mu_submission_result_t *r;
+    const char *error;
+    o.task.workspace = cfg.workspace;
+    o.task.workspace_id = cfg.identity;
+    o.task.runtime = cfg.runtime;
+    o.task.text = "Fix decimal and retained-range boundaries; preserve user edits.";
+    o.task.allow_read = o.task.scope.exec = o.task.scope.write = 1;
+    o.task.steps = 24;
+    o.task.requests = 8;
+    o.directory = directory;
+    o.task.require_runtime = 1;
+    CHECK(o.task.command_timeout_ms == 120000 && mu_submission_open(&o, &policy, &owner));
+    CHECK(!mu_submission_close(&owner));
+    o.task.command_timeout_ms = cfg.timeout_ms;
+    reject_external_history(o, &policy);
+    error = mu_submission_open(&o, &policy, &owner);
+    if (error) fprintf(stderr, "decision admission: %s\n", error);
+    CHECK(!error && !p.phase && !p.approvals && mu_submission_result(owner)->scope.evidence);
+    CHECK(!mu_submission_run(owner, &model, NULL));
+    r = mu_submission_result(owner);
+    CHECK(r->api == MU_OK && r->session.has_main && !r->settlement && r->session.main.has_finish);
+    CHECK(!r->archive_error && !r->pending_unknown && !r->pending.run && r->run == (size_t)!!directory);
+    CHECK(r->ready == !refuse && r->session.main.finish == (refuse ? MU_REFUSED : MU_COMPLETED));
+    CHECK(p.phase == 8 && p.changed == 2 && p.approvals == 10 - refuse && p.denied == refuse);
+    CHECK(r->receipt->budget.charged == 8 && !mu_budget_left(r->receipt->budget));
+    CHECK(!mu_submission_close(&owner));
+    return !refuse;
+}
+
+#ifdef MU_WITH_STORE
 static int recorded(mu_environment_config_t cfg, const char *mode, const char *directory, const char *slot)
 {
     policy_t p = {.launch_fault = !strcmp(mode, "launch-fault")};
@@ -602,6 +773,89 @@ static int recorded(mu_environment_config_t cfg, const char *mode, const char *d
 }
 #endif
 
+static int cancelled(void *context)
+{
+    return ((policy_t *)context)->cancel;
+}
+
+static void owned_task(const mu_repository_config_t *config, const char *mode, const char *directory,
+                       const char *const *verify, const char *expected)
+{
+    policy_t p = {.decision = 1, .read_only = !strcmp(mode, "owned-read"), .idle = !strcmp(mode, "owned-idle"),
+                  .refuse_lookup = !strcmp(mode, "owned-deny")};
+    mu_run_options_t o = mu_run_options_defaults();
+    mu_submission_policy_t policy = {.context = &p, .authorize = review_command, .cancel = {cancelled, &p}};
+    mu_agent_model_t model = {.adapter = {&p, 2, 4096, open_policy, prepare, commit, discard, done}};
+    mu_submission_t *owner = NULL;
+    mu_repository_t *review = NULL;
+    const mu_submission_result_t *r;
+    mu_execution_t facts;
+    mu_replacement_t effect;
+    const char *patch, *why;
+    int wrong_expectation = !strcmp(mode, "owned-bad-check");
+    o.repository = config;
+    o.task.text = p.idle ? "Finish without actions." : p.read_only ? "Read the user line." :
+        "Fix decimal and retained-range boundaries; preserve user edits.";
+    o.task.allow_read = o.task.require_runtime = 1;
+    o.task.steps = 24;
+    o.task.requests = 8;
+    o.directory = directory;
+    o.task.command_timeout_ms = 10000;
+    o.task.scope.exec = 1;
+    CHECK(mu_submission_open(&o, &policy, &owner) && !mu_submission_close(&owner));
+    o.task.scope.write = 1;
+    o.task.workspace = config->source;
+    CHECK(mu_submission_open(&o, &policy, &owner) && !mu_submission_close(&owner));
+    o.task.workspace = NULL;
+    o.task.skill = "outside";
+    why = mu_submission_open(&o, &policy, &owner);
+    CHECK(why && !strcmp(why, "Invalid coding submission") && !mu_submission_close(&owner));
+    o.task.skill = NULL;
+    o.task.scope.exec = o.task.scope.write = 0;
+    o.check_feedback = 1;
+    o.actual = paths[0];
+    o.reference = paths[1];
+    why = mu_submission_open(&o, &policy, &owner);
+    CHECK(why && !strcmp(why, "Incompatible task requirements") && !mu_submission_close(&owner));
+    o.check_feedback = 0;
+    o.actual = o.reference = NULL;
+    o.task.scope.exec = o.task.scope.write = !p.read_only && !p.idle;
+    CHECK(!mu_submission_open(&o, &policy, &owner) && !p.phase && !p.approvals);
+    CHECK(!mu_submission_run(owner, &model, NULL));
+    r = mu_submission_result(owner);
+    CHECK(r->api == MU_OK && !r->archive_error && r->ready == !p.refuse_lookup && !r->settlement);
+    if (p.read_only || p.idle) {
+        CHECK(!r->scope.exec && !r->scope.write && !r->scope.jobs && p.approvals == p.read_only);
+        CHECK(p.phase == 1 + p.read_only && !mu_submission_close(&owner));
+        return;
+    }
+    CHECK(r->run == (size_t)!!directory && p.phase == 8 && p.changed == 2);
+    if (!strcmp(mode, "owned-close")) {
+        fail_close = 1;
+        CHECK(mu_submission_close(&owner) && !fail_close && owner && !mu_submission_result(owner));
+        CHECK(mu_submission_review_repository(&owner, verify, expected, &facts, &patch, &review));
+        CHECK(!facts.started && !review && !patch && !mu_submission_close(&owner));
+        return;
+    }
+    if (!strcmp(mode, "owned-discard")) {
+        CHECK(!mu_submission_close(&owner));
+        return;
+    }
+    p.cancel = !strcmp(mode, "owned-cancel");
+    why = mu_submission_review_repository(&owner, verify, wrong_expectation ? "wrong" : expected, &facts, &patch, &review);
+    if (p.cancel || p.refuse_lookup || wrong_expectation) {
+        CHECK(why && !review && !patch && facts.started == wrong_expectation && owner && !mu_submission_result(owner));
+        CHECK(mu_submission_review_repository(&owner, verify, expected, &facts, &patch, &review));
+        CHECK(!facts.started && !review && !patch && !mu_submission_close(&owner));
+        return;
+    }
+    CHECK(!why && !owner && review && patch && facts.started && !facts.code);
+    CHECK(!mu_repository_reconcile(config->destination, &config->destination_id, "review", patch, &running));
+    CHECK(!mu_repository_publish(review, &running, &effect) && effect.applied == 1 && effect.durable);
+    CHECK(mu_repository_publish(review, &running, &effect) && !effect.applied);
+    CHECK(!mu_repository_close(review));
+}
+
 static void append(const char *root, const char *name, const char *text)
 {
     char path[2048];
@@ -612,9 +866,11 @@ static void append(const char *root, const char *name, const char *text)
 }
 
 /* Keep the version limit independent of how many files are empty. */
-static void patch_edges(mu_repository_config_t config, int oversized)
+static void patch_edges(mu_repository_config_t config, const char *mode)
 {
-    static const mu_repository_input_t files[] = {{"blank", 1}, {"remove", 1}, {"last", 1}, {"pad", 0}};
+    mu_repository_input_t files[] = {{"blank", 1}, {"remove", 1}, {"last", 1}, {"pad", 0},
+                                     {"second", 0}, {"empty", 0}};
+    int large = strcmp(mode, "edges") && strcmp(mode, "oversized");
     const char *check[] = {"/bin/sh", "-ec", "test ! -s remove; cat blank last", NULL};
     const char *why, *patch;
     mu_repository_t *repo;
@@ -623,9 +879,11 @@ static void patch_edges(mu_repository_config_t config, int oversized)
     mu_execution_t facts;
     mu_replacement_t result;
     config.files = files;
-    config.count = sizeof(files) / sizeof(*files);
+    config.count = large ? sizeof(files) / sizeof(*files) : 4;
+    if (large) config.version_bytes = 524288;
+    if (!strcmp(mode, "patch-over")) files[3].editable = 1;
     why = mu_repository_open(&config, &running, &repo);
-    if (oversized) {
+    if (!strcmp(mode, "oversized") || !strcmp(mode, "large-over") || !strcmp(mode, "file-over")) {
         CHECK(why && !strcmp(why, "Cannot capture repository inputs") && !mu_repository_close(repo));
         return;
     }
@@ -633,10 +891,20 @@ static void patch_edges(mu_repository_config_t config, int oversized)
     env = mu_environment_open(&cfg);
     CHECK(env);
     shell(env, "echo hi >blank; : >remove; printf new >last");
+    if (!strcmp(mode, "large-grow")) shell(env, "printf x >>last");
+    if (!strcmp(mode, "patch-over")) shell(env, "printf y | dd of=pad conv=notrunc 2>/dev/null");
     CHECK(!mu_environment_close(env));
+    if (!strcmp(mode, "large-grow") || !strcmp(mode, "patch-over")) {
+        CHECK(mu_repository_review(repo, check, "hi\nnew", &running, &facts, &patch) && !facts.started && !patch);
+        CHECK(mu_repository_publish(repo, &running, &result) && !result.applied && !mu_repository_close(repo));
+        return;
+    }
     CHECK(!mu_repository_review(repo, check, "hi\nnew", &running, &facts, &patch));
     CHECK(!mu_repository_reconcile(config.destination, &config.destination_id, "review", patch, &running));
-    CHECK(!mu_repository_publish(repo, &running, &result) && result.applied == 1 && result.durable);
+    if (!strcmp(mode, "large-drift")) {
+        append(cfg.workspace, "empty", "x");
+        CHECK(mu_repository_publish(repo, &running, &result) && !result.applied);
+    } else CHECK(!mu_repository_publish(repo, &running, &result) && result.applied == 1 && result.durable);
     CHECK(!mu_repository_close(repo));
 }
 
@@ -694,8 +962,13 @@ int main(int argc, char **argv)
         .destination = argv[5], .destination_id = identity(argv[5]), .patch = "changes.patch",
         .slot = argv[3], .group = argv[2], .files = files, .count = sizeof(files) / sizeof(*files)
     };
-    if (!strcmp(mode, "edges") || !strcmp(mode, "oversized")) {
-        patch_edges(config, !strcmp(mode, "oversized"));
+    if (!strncmp(mode, "owned-", 6)) {
+        owned_task(&config, mode, argc == 7 ? argv[6] : NULL, verify, expected);
+        return 0;
+    }
+    if (!strcmp(mode, "edges") || !strcmp(mode, "oversized") || !strncmp(mode, "large", 5) ||
+        !strcmp(mode, "file-over") || !strcmp(mode, "patch-over")) {
+        patch_edges(config, mode);
         return 0;
     }
     why = mu_repository_open(&config, &running, &repo);
@@ -725,6 +998,12 @@ int main(int argc, char **argv)
         CHECK(!mu_repository_close(repo));
         return 0;
     }
+    if (!strncmp(mode, "decision-", 9)) {
+        if (!decision_task(cfg, argc == 7 ? argv[6] : NULL, !strcmp(mode, "decision-deny"))) {
+            CHECK(!mu_repository_close(repo));
+            return 0;
+        }
+    } else
 #ifdef MU_WITH_STORE
     if (argc == 7) {
         if (!recorded(cfg, mode, argv[6], config.slot)) {

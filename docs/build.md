@@ -91,7 +91,7 @@ ctest --test-dir build-env -R '^(environment|repository_guard)$' --no-tests=erro
 
 [独立 MCP](../adapters/mcp/mcp.h) 在显式启动后用 `mu_mcp_methods`、`mu_mcp_accepts` 和 `mu_mcp_invoke` 发现、校验、调用。结果区分 RPC 失败与服务返回的 `isError`。动作投影 `mu_mcp_specs`、`mu_mcp_validate`、`mu_mcp_call` 改由 `actions/local_tools.h` 和 `mu_tools` 提供。字节跨度由 `mu_bytes.h` 定义，`mu.h` 仍导出原类型。
 
-`MU_BUILD_ENVIRONMENT=ON` 同时提供独立的 [`mu_repository`](../app/coding/repository.h)，仅链接 `mu_environment`。`repository_guard` 验证缺少后端时的拒绝与只读核对，**不运行特权配置或仓库命令**。受限仓库的真实编译、Fake 任务与故障注入需要另建一次性 Linux 客机，见[专用验收入口](repository-runtime.md#离线验收)。这些结构的调用方须零初始化并重新编译；普通 CLI 不自动选择仓库模式。
+`MU_BUILD_ENVIRONMENT=ON` 同时提供独立的 [`mu_repository`](../app/coding/repository.h)，仅链接 `mu_environment`。`repository_guard` 验证缺少后端时的拒绝与只读核对，**不运行特权配置或仓库命令**。受限仓库的真实编译、Fake 任务与故障注入需要另建一次性 Linux 客机，见[专用验收入口](repository-runtime.md#离线验收)。这些结构的调用方须零初始化并重新编译；普通 CLI 不自动选择仓库模式。受信部署可以通过 [Submission 管理清单与独立审阅](repository-runtime.md#由一次性提交管理仓库)。
 
 任务执行扩展在 [`mu_tool_adapter_t`](../include/mu_adapter.h) 末尾增加可选 `guard`，在 [`mu_host_config_t`](../include/mu_host.h) 末尾增加 `reserve_model` 和 `budget_context`。拒绝分派时报告 `MU_HOST_BUDGET`。所有调用方需完整零初始化并重新编译。未设置新回调时沿用原有派发，`mukernel` 的公开接口和依赖保持不变。
 

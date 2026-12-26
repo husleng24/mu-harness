@@ -22,7 +22,10 @@ typedef struct {
     mu_workspace_id_t source_id, destination_id; /**< Identities confirmed by the caller. */
     const char *slot, *group; /**< Provisioned tmpfs and cgroup per docs/repository-runtime.md. */
     const mu_repository_input_t *files; /**< Explicit read and copy consent, not inferred from Git. */
-    size_t count; /**< 1..64. At most 64 KiB total per version. */
+    size_t count; /**< 1..64. Each input and its replacement must fit MU_LOCAL_FILE_CAP. */
+    size_t version_bytes; /**< Total file bytes per version, excluding terminators.
+        Zero selects 65,536. Explicit limits are 1..524,288. Applies independently
+        to source and candidate. Does not increase the patch or file limits. */
 } mu_repository_config_t;
 /** Borrow immutable config and strings through close. Capture the authorized
  * inputs, create the working copy and admit both leases without launching a

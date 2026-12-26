@@ -153,6 +153,10 @@ static void trial(int store, int failing, int deny, size_t limit)
     o.task.allow_read = o.task.scope.exec = o.task.scope.write = 1;
     o.task.steps = 18; o.task.requests = limit;
     CHECK(o.memory.mode == MU_MEMORY_DECISION && o.memory.keep_groups == 2 && !o.memory.trigger_groups);
+    o.task.require_runtime = 1;
+    CHECK(mu_submission_open(&o, &p, &owner) && !t.calls && !t.launches);
+    CHECK(!mu_submission_result(owner)->dispatched && !mu_submission_close(&owner));
+    o.task.require_runtime = 0;
     o.memory.mode = MU_MEMORY_CHECKPOINT;
     o.task.mcp_config = "{\"name\":\"local\",\"argv\":[\"false\"],\"cwd\":\".\"}";
     CHECK(mu_submission_open(&o, &p, &owner) && !t.launches && !t.calls);

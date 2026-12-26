@@ -11,7 +11,12 @@ static const char *inspect(mu_rules_t *rules, mu_local_operation_t op, const mu_
     const char *error = "Cannot verify the proposed rule scope";
     int command = op == MU_LOCAL_PROCESS || op == MU_LOCAL_START;
     if (mu_json_read(&json, args.data, args.size, MU_LOCAL_ARGUMENT_CAP)) {
-        const char *target = mu_json_string(yyjson_obj_get(yyjson_doc_get_root(json.doc), command ? "cwd" : "path"));
+        yyjson_val *root = yyjson_doc_get_root(json.doc);
+        const char *target = mu_json_string(yyjson_obj_get(root, command ? "cwd" : "path"));
+        if (updates && !yyjson_get_uint(yyjson_obj_get(root, "offset"))) {
+            uint64_t length = yyjson_get_uint(yyjson_obj_get(root, "length"));
+            if (length <= MU_READ_RANGE_CAP) updates->read_prefix = (size_t)length;
+        }
         error = mu_rules_inspect(rules, target, command, req->data.action.model_request_id, cancel, updates);
     }
     mu_json_close(&json);

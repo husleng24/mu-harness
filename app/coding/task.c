@@ -2,6 +2,7 @@
 #include "agents.h"
 #include "actions/local_tools.h"
 #include "coding_env.h"
+#include "decision_local.h"
 #include "context/skills.h"
 #include "workspace/changes.h"
 #include <stdio.h>
@@ -13,6 +14,8 @@ struct mu_task {
     mu_host_storage_t storage;
     mu_task_context_t context;
     mu_local_selection_t local;
+    mu_memory_policy_t policy;
+    mu_rule_view_t rules;
     mu_tool_adapter_t tools;
     mu_model_adapter_t model;
     mu_coding_env_t env;
@@ -30,15 +33,22 @@ mu_task_options_t mu_task_options_defaults(void)
 }
 /* Both CLI parsing and direct task construction must reject a restricted
  * request that would also expose an unrestricted execution path. */
+int mu_task_repository_scope(const mu_task_options_t *o)
+{
+    const mu_candidate_config_t *c = &o->candidate;
+    return !c->output && !c->destination && !c->reference && o->allow_read &&
+        (!!o->scope.exec == !!o->scope.write) &&
+        !o->plan && !o->jobs && !o->scope.jobs && !o->scope.mcp && !o->mcp_config && !o->scope.delegate &&
+        !o->parallel && !o->worktrees && !o->include_path && !o->skill && !o->scope.project_skills && !o->scope.skills_dir &&
+        !o->scope.evidence && !o->scope.changes &&
+        o->command_timeout_ms && o->command_timeout_ms <= 30000;
+}
 int mu_task_candidate_scope(const mu_task_options_t *o)
 {
     const mu_candidate_config_t *c = &o->candidate;
-    if (o->runtime) return !c->output && !c->destination && !c->reference && o->allow_read && o->scope.exec && o->scope.write &&
-        !o->plan && !o->jobs && !o->scope.jobs && !o->scope.mcp && !o->mcp_config && !o->scope.delegate &&
-        !o->parallel && !o->worktrees && !o->include_path && !o->scope.project_skills && !o->scope.skills_dir &&
-        !o->scope.evidence && !o->scope.changes &&
-        o->command_timeout_ms && o->command_timeout_ms <= 30000 &&
-        mu_runtime_matches(o->runtime, o->workspace, o->workspace_id, 1);
+    if (o->require_runtime && !o->runtime) return 0;
+    if (o->runtime) return mu_task_repository_scope(o) &&
+        mu_runtime_matches(o->runtime, o->workspace, o->workspace_id, o->scope.write);
     if (!c->output) return !c->destination && !c->reference;
     if (!mu_candidate_valid(c) || (c->destination && !o->scope.write)) return 0;
     return o->scope.exec && !o->plan && !o->jobs && !o->scope.jobs && !o->scope.mcp &&
@@ -205,7 +215,7 @@ static mu_context_result_t prepare_task(const mu_task_options_t *options, mu_tur
     if (!options->allow_read) { *error = "Workspace read/send consent required"; return MU_CONTEXT_ERROR; }
     if (config->user_attachment.size) { *error = "Supply attachments through the turn"; return MU_CONTEXT_ERROR; }
     if (!mu_task_candidate_scope(options)) {
-        *error = options->runtime ? "Incompatible repository task options" : "Incompatible isolated output options";
+        *error = (options->runtime || options->require_runtime) ? "Incompatible repository task options" : "Incompatible isolated output options";
         return MU_CONTEXT_ERROR;
     }
     *error = "Cannot allocate task resources";
@@ -275,9 +285,9 @@ failed:
 mu_context_result_t mu_task_open_turn(const mu_task_options_t *options, mu_turn_input_t turn,
     const mu_host_config_t *config, mu_task_t **task, const char **error)
 {
-    if (options->candidate.output || options->runtime) {
+    if (options->candidate.output || options->runtime || options->require_runtime) {
         *task = NULL;
-        *error = options->runtime ? "Repository runtime requires a one-shot task" : "Isolated output requires a one-shot task";
+        *error = (options->runtime || options->require_runtime) ? "Repository runtime requires a one-shot task" : "Isolated output requires a one-shot task";
         return MU_CONTEXT_ERROR;
     }
     {
@@ -290,15 +300,28 @@ mu_context_result_t mu_task_open_turn(const mu_task_options_t *options, mu_turn_
 mu_context_result_t mu_task_open(const mu_task_options_t *options,
     const mu_host_config_t *config, mu_task_t **task, const char **error)
 {
+    return mu_task_open_bound(options, config, NULL, task, error);
+}
+mu_context_result_t mu_task_open_bound(const mu_task_options_t *options,
+    const mu_host_config_t *config, mu_decision_memory_t *memory, mu_task_t **task, const char **error)
+{
     mu_task_t *t;
     mu_turn_input_t turn = {.text = options->text, .skill = options->skill};
     mu_context_result_t rc;
     *task = NULL;
+    if (memory && (options->scope.evidence || options->plan || memory->private_snapshot || !memory->describe)) {
+        *error = "Incompatible task history";
+        return MU_CONTEXT_ERROR;
+    }
     rc = prepare_task(options, turn, config, &t, error);
     if (rc != MU_CONTEXT_OK) return rc;
     rc = MU_CONTEXT_ERROR;
+    if (memory) {
+        t->local.private_history = mu_local_decision_reader(memory);
+        t->scope.evidence = &t->local.private_history;
+    }
     if (!storage_init(&t->storage, &config->kernel,
-                      options->scope.evidence ? history_blocks(config->kernel.max_steps) : 1)) {
+                      t->scope.evidence ? history_blocks(config->kernel.max_steps) : 1)) {
         *error = "Cannot allocate bounded task storage";
         goto failed;
     }
@@ -401,6 +424,39 @@ static int same_policy(const mu_host_config_t *a, const mu_host_config_t *b)
         a->reserve_model == b->reserve_model && a->budget_context == b->budget_context &&
         (!a->journal || a->journal == b->journal);
 }
+static int rule_shown(const void *context, size_t model, const char *path, const char *text)
+{
+    mu_bytes_t name = {(const unsigned char *)path, strlen(path)};
+    mu_bytes_t body = {(const unsigned char *)text, text ? strlen(text) : 0};
+    return mu_decision_source_visible(context, model, name, body);
+}
+
+/* Observe the selected raw suffix without retaining record pointers or
+ * counting groups again. An invalid plan never reaches an action. */
+static mu_result_t select_context(void *context, const mu_context_t *source, size_t first, mu_memory_plan_t *plan)
+{
+    mu_task_t *task = context;
+    mu_memory_policy_t *policy = &task->policy;
+    mu_result_t rc = policy->plan(policy->configuration, source, first, plan);
+    if (rc == MU_OK) {
+        size_t cut = plan->first_record;
+        /* Adaptive carries every output in mu_progress unless an auxiliary
+         * result replaces it below. Keep preserves that representation. */
+        if (plan->mode != MU_MEMORY_KEEP) task->rules.complete_prefix = plan->mode == MU_MEMORY_ADAPTIVE;
+        task->rules.first_model = cut && cut < source->count ? source->records[cut].request_id : SIZE_MAX;
+    }
+    return rc;
+}
+
+static mu_result_t finish_summary(void *context, const mu_context_t *source, const mu_memory_plan_t *plan,
+                                  mu_bytes_t candidate, mu_bytes_t *summary)
+{
+    mu_task_t *task = context;
+    mu_memory_policy_t *policy = &task->policy;
+    task->rules.complete_prefix = 0;
+    return policy->finish(policy->configuration, source, plan, candidate, summary);
+}
+
 mu_result_t mu_task_run(mu_task_t *task, const mu_session_config_t *config,
     const mu_model_adapter_t *model, const mu_model_adapter_t *summary, mu_session_result_t *result)
 {
@@ -408,9 +464,17 @@ mu_result_t mu_task_run(mu_task_t *task, const mu_session_config_t *config,
     mu_session_config_t run;
     if (task->used || !task->storage.kernel || task->settlement) return MU_INVALID_STATE;
     if (!config || !model || !result || !same_policy(&task->config, &config->host)) return MU_INVALID_ARGUMENT;
+    if (task->local.private_history.read && (config->decision != task->local.private_history.context ||
+        config->decision->private_snapshot)) return MU_INVALID_ARGUMENT;
     run = *config;
     run.host = task->config;
     run.host.journal = config->host.journal;
+    if (run.policy.plan) {
+        task->policy = run.policy;
+        run.policy = (mu_memory_policy_t){task, select_context, task->policy.finish ? finish_summary : NULL};
+        task->rules = (mu_rule_view_t){.first_model = SIZE_MAX, .context = run.decision, .shown = rule_shown};
+        task->local.rule_view = &task->rules;
+    }
     begin_run(task);
     task->model = *model;
     mu_agents_begin(task->scope.delegate, &run.host, run.host.journal != NULL);

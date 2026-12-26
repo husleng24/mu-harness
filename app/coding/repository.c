@@ -1,15 +1,16 @@
 #define _POSIX_C_SOURCE 200809L
 #include "repository.h"
 #include "workspace/operations.h"
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
-enum { FILES = 64, BYTES = 65536, DEPTH = 12, NAME = 256 };
+enum { FILES = 64, DEFAULT_BYTES = 65536, MAX_BYTES = 524288, DEPTH = 12, NAME = 256 };
 
 typedef struct {
-    char bytes[BYTES + FILES];
+    char *bytes;
     const char *text[FILES];
 } version_t;
 
@@ -24,8 +25,10 @@ struct mu_repository {
     mu_runtime_t *candidate, *verifier;
     mu_environment_t *active;
     int admitted, sealed, reviewed;
+    size_t version_bytes;
     version_t base, checked;
     char patch[MU_LOCAL_FILE_CAP + 1];
+    char snapshots[];
 };
 
 static int valid_name(const char *path)
@@ -64,26 +67,37 @@ static int child(root_t *root, const char *slot, const char *name)
 
 static int contents(const root_t *root, const mu_repository_config_t *c)
 {
-    const char *paths[FILES];
+    const char *paths[FILES] = {0};
     size_t i, count = c ? c->count : 0;
     for (i = 0; i < count; ++i) paths[i] = c->files[i].path;
     return mu_workspace_exact(root->path, &root->id, paths, count);
 }
 
-static int sample(const mu_repository_config_t *c, const char *root, const mu_workspace_id_t *id, version_t *out,
+static size_t read_capacity(size_t remaining)
+{
+    return (remaining < MU_LOCAL_FILE_CAP ? remaining : MU_LOCAL_FILE_CAP) + 1;
+}
+
+static int sample(const mu_repository_t *r, const char *root, const mu_workspace_id_t *id, version_t *out,
                   const version_t *expected, const mu_cancel_t *cancel)
 {
-    size_t i, used = 0;
+    const mu_repository_config_t *c = r->config;
+    size_t i, remaining = r->version_bytes;
+    char *text = out->bytes;
     for (i = 0; i < c->count; ++i) {
         size_t n;
         const char *why;
-        char *text = out->bytes + used + i;
-        if (mu_workspace_read_text(root, id, c->files[i].path, cancel, text, BYTES - used + 1, &n, NULL, &why) !=
-                MU_WORKSPACE_OK ||
-            (expected && strcmp(text, expected->text[i])))
+        if (mu_workspace_read_text(root, id, c->files[i].path, cancel, text, read_capacity(remaining),
+                                   &n, NULL, &why) != MU_WORKSPACE_OK)
             return 0;
-        out->text[i] = text;
-        used += n;
+        remaining -= n;
+        if (expected) {
+            /* Rechecks reuse the same file buffer for the entire manifest. */
+            if (strcmp(text, expected->text[i])) return 0;
+        } else {
+            out->text[i] = text;
+            text += n + 1;
+        }
     }
     return 1;
 }
@@ -124,23 +138,32 @@ const char *mu_repository_open(const mu_repository_config_t *c, const mu_cancel_
 {
     mu_repository_t *r;
     root_t scratch, check;
-    size_t i, j;
+    size_t i, j, limit, stride;
     const char *error;
     *owner = NULL;
     if (!c || !cancel || !c->slot || !c->source || !c->destination || !c->files || !c->count || c->count > FILES ||
         nested(c->source, c->destination) || nested(c->destination, c->source) || nested(c->source, c->slot) ||
         nested(c->destination, c->slot) || !valid_name(c->patch) || strchr(c->patch, '/') ||
-        same(c->source_id, c->destination_id))
+        same(c->source_id, c->destination_id) || c->version_bytes > MAX_BYTES)
         return "Invalid repository selection";
     for (i = 0; i < c->count; ++i) {
         if (!valid_name(c->files[i].path)) return "Invalid repository input";
         for (j = 0; j < i; ++j)
             if (!strcmp(c->files[i].path, c->files[j].path)) return "Duplicate repository input";
     }
-    r = calloc(1, sizeof(*r));
+    /* Each version needs a terminator per file, even when the last file is
+     * empty and the preceding files consumed the entire byte allowance. */
+    limit = c->version_bytes ? c->version_bytes : DEFAULT_BYTES;
+    if (limit > SIZE_MAX - c->count) return "Invalid repository capacity";
+    stride = limit + c->count;
+    if (stride > (SIZE_MAX - sizeof(*r)) / 2) return "Invalid repository capacity";
+    r = calloc(1, sizeof(*r) + 2 * stride);
     if (!r) return "Cannot reserve repository snapshots";
     *owner = r;
     r->config = c;
+    r->version_bytes = limit;
+    r->base.bytes = r->snapshots;
+    r->checked.bytes = r->snapshots + stride;
     if (!child(&r->work, c->slot, "workspace") || !child(&r->frozen, c->slot, "frozen") ||
         !child(&scratch, c->slot, "scratch") || !child(&check, c->slot, "check") ||
         r->work.id.device == c->source_id.device || r->work.id.device == c->destination_id.device ||
@@ -155,7 +178,7 @@ const char *mu_repository_open(const mu_repository_config_t *c, const mu_cancel_
         !contents(&check, NULL))
         return "Require fresh repository directories";
     if (!absent(c, cancel)) return "Patch target exists or is inaccessible";
-    if (!sample(c, c->source, &c->source_id, &r->base, NULL, cancel) || !populate(r, &r->work, &r->base, cancel))
+    if (!sample(r, c->source, &c->source_id, &r->base, NULL, cancel) || !populate(r, &r->work, &r->base, cancel))
         return "Cannot capture repository inputs";
     r->admitted = 1;
     return NULL;
@@ -237,12 +260,12 @@ static int difference(mu_repository_t *r)
 static int unchanged(mu_repository_t *r, const mu_cancel_t *cancel)
 {
     const mu_repository_config_t *c = r->config;
-    version_t *v = malloc(sizeof(*v));
-    int ok = v && contents(&r->work, c) && contents(&r->frozen, c) &&
-             sample(c, c->source, &c->source_id, v, &r->base, cancel) &&
-             sample(c, r->work.path, &r->work.id, v, &r->checked, cancel) &&
-             sample(c, r->frozen.path, &r->frozen.id, v, &r->checked, cancel);
-    free(v);
+    version_t v = {.bytes = malloc(read_capacity(r->version_bytes))};
+    int ok = v.bytes && contents(&r->work, c) && contents(&r->frozen, c) &&
+             sample(r, c->source, &c->source_id, &v, &r->base, cancel) &&
+             sample(r, r->work.path, &r->work.id, &v, &r->checked, cancel) &&
+             sample(r, r->frozen.path, &r->frozen.id, &v, &r->checked, cancel);
+    free(v.bytes);
     return ok;
 }
 
@@ -256,7 +279,7 @@ const char *mu_repository_review(mu_repository_t *r, const char *const *argv, co
         return "No repository review available";
     r->sealed = 1;
     if (!contents(&r->work, r->config) ||
-        !sample(r->config, r->work.path, &r->work.id, &r->checked, NULL, cancel) || !difference(r))
+        !sample(r, r->work.path, &r->work.id, &r->checked, NULL, cancel) || !difference(r))
         return "Empty, unsupported or unauthorized repository difference";
     if (!populate(r, &r->frozen, &r->checked, cancel) || !unchanged(r, cancel))
         return "Cannot freeze repository version";

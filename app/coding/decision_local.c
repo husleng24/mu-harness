@@ -426,6 +426,11 @@ static mu_result_t read_record(void *context, const mu_request_t *request, size_
     return mu_decision_resolve(context, request, revision, record, output);
 }
 
+mu_local_evidence_t mu_local_decision_reader(mu_decision_memory_t *memory)
+{
+    return (mu_local_evidence_t){memory, read_record};
+}
+
 mu_result_t mu_local_decision_init(mu_local_decision_t *owner, const char *task)
 {
     const char *p = task;
@@ -454,6 +459,6 @@ mu_result_t mu_local_decision_init(mu_local_decision_t *owner, const char *task)
         ++owner->names;
     }
     owner->memory = (mu_decision_memory_t){.context = owner, .describe = describe};
-    owner->evidence = (mu_local_evidence_t){&owner->memory, read_record};
+    owner->evidence = mu_local_decision_reader(&owner->memory);
     return MU_OK;
 }

@@ -463,6 +463,7 @@ mu_session_error_t mu_decision_build(struct mu_decision_snapshot *view,
     if ((sources && yyjson_mut_obj_size(sources) && !yyjson_mut_obj_add_val(d, root, "sources", sources)) ||
         !yyjson_mut_obj_add_uint(d, root, "source_revision", (uint64_t)n) ||
         !yyjson_mut_obj_add_uint(d, root, "first_record", (uint64_t)cut)) return MU_SESSION_RESOURCE;
+    view->sources = sources;
     view->states = states;
     view->state_count = count;
     return encode(view, root, rows, states, c->summary_bytes, detail, cut, summary);
@@ -489,6 +490,19 @@ mu_result_t mu_decision_query(const mu_decision_memory_t *memory, const mu_reque
     selected.source_revision = view->revision;
     *output = selected;
     return MU_OK;
+}
+
+int mu_decision_source_visible(const mu_decision_memory_t *memory, size_t model_id,
+                               mu_bytes_t name, mu_bytes_t content)
+{
+    const struct mu_decision_snapshot *view = memory ? memory->private_snapshot : NULL;
+    yyjson_mut_val *row, *body;
+    if (!view || !view->sources || !model_id || model_id != view->model ||
+        !name.size || !text(name) || !text(content)) return 0;
+    row = yyjson_mut_obj_getn(view->sources, (const char *)name.data, name.size);
+    body = yyjson_mut_obj_get(row, "content");
+    return content.data ? yyjson_mut_equals_strn(body, (const char *)content.data, content.size)
+                        : yyjson_mut_is_null(body);
 }
 
 mu_result_t mu_decision_resolve(const mu_decision_memory_t *memory, const mu_request_t *request,

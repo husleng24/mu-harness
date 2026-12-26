@@ -388,6 +388,48 @@ class Observations(unittest.TestCase):
         self.assertNotIn("old directive", json.dumps(view))
         self.assertIn("error", view["events"][0]["detail"])
 
+    def test_rule_visibility_across_pages(self):
+        target = self.root/"src/data"
+        page = propose("read_file", dict(path="src/data", offset=1, length=1))
+        edit = propose("apply_edits", dict(path="src/data", edits=[dict(old_text="same", new_text="edited")]))
+        for rule, changed in (("short", False), ("g"*16384, False), ("g"*16384, True)):
+            with self.subTest(length=len(rule), changed=changed):
+                target.write_text("same")
+                self.rule.write_text(rule)
+                approved = []
+
+                def before(turn):
+                    if changed and turn == 4:
+                        self.rule.write_text("updated")
+
+                def permit(review):
+                    approved.append(review["name"])
+                    return True
+
+                omitted = len(rule) > 8192
+                refresh = omitted and not changed
+                steps = [read("src/data", 1)]+[read("other/data")]*3+[page, edit]
+                if refresh:
+                    steps.extend([read("src/data"), edit])
+                history = self.session(steps, checkpoint=True, before=before, permit=permit)
+                prior = history[4][0]["sources"]["src/AGENTS.md"]
+                self.assertEqual(prior, dict(observed_at=3, omitted=True) if omitted else
+                                 dict(observed_at=3, content=rule))
+                result = json.loads(history[5][1]["output"])
+                self.assertEqual((result["offset"], result["content"]), (1, "a"))
+                if changed:
+                    self.assertEqual(result["directory_rules"], [dict(source="src/AGENTS.md", content="updated")])
+                else:
+                    self.assertNotIn("directory_rules", result)
+                if refresh:
+                    self.assertEqual(history[6][1]["status"], "denied")
+                    self.assertIn("offset 0", history[6][1]["output"])
+                    reread = json.loads(history[7][1]["output"])
+                    self.assertEqual(reread["directory_rules"], [dict(source="src/AGENTS.md", content=rule)])
+                self.assertEqual(approved, ["apply_edits"])
+                self.assertEqual(history[-1][1]["status"], "ok")
+                self.assertEqual(target.read_text(), "edited")
+
     def test_explicit_omission(self):
         self.rule.write_text('"'*5100)
         history = self.session([read("src/data")]*3+[read("src/AGENTS.md"),

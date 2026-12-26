@@ -108,6 +108,8 @@ typedef struct {
     mu_local_scope_t private_registered; /**< Selected grants and syntax. Written by mu_local_select only. */
     mu_tool_spec_t private_specs[MU_LOCAL_COUNT + MU_MCP_TOOLS]; /**< Written by mu_local_select only. */
     mu_runtime_t *runtime; /**< Optional exclusive Linux lease. No services or background execution. */
+    mu_local_evidence_t private_history; /**< Reserved for the coding task's bound session. Leave zero in standalone use. */
+    const mu_rule_view_t *rule_view; /**< Optional task-owned retention boundary, borrowed through close. */
 } mu_local_selection_t;
 
 /** Select the task's declarations after obtaining workspace read consent.
@@ -130,8 +132,10 @@ typedef struct {
  * enables job controls. No grant authorizes an individual effect.
  * Check actual scope with mu_local_request in the Host callback.
  *
- * A repository lease requires write and exec, foreground only, cwd ".",
- * no service, skills, history evidence or delegates. Only this selection
+ * A repository lease requires both write and exec or neither. Foreground only, cwd ".",
+ * no service, skills, external history or delegates. Only the coding task
+ * can bind its own one-shot history. Standalone callers leave evidence NULL.
+ * Only this selection
  * extends bash with optional evidence {job,stream,offset,length}. Approval
  * must cover the exact span as well as the program. The result records
  * sampled coverage and preparation, not proof of consumption or verification.
@@ -199,6 +203,10 @@ typedef struct {
  * Length is a ceiling. The page can be shorter to fit quoted content in a
  * model message or leave room for directory guidance. A split final code
  * point is left for the next read.
+ * With directory rules, changes are included at any offset. When unchanged
+ * guidance left the active input, read the affected target at offset zero
+ * to refresh it. A partial request for the guidance file itself or a later
+ * page does not refresh unchanged guidance.
  * Only when more is true it also reports next_offset, the first unread byte
  * (offset + bytes). One lookahead byte may be read to check the boundary
  * and more. Only the returned text is validated in full. Another read

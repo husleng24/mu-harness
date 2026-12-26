@@ -14,6 +14,16 @@ typedef struct {
     mu_mcp_t *mcp; /**< Optional service configuration, not launch authority. */
 } mu_coding_env_t;
 
+/** Validate the requested authority and deadline before copying inputs.
+ * Does not admit a lease or check a workspace identity. */
+int mu_task_repository_scope(const mu_task_options_t *options);
+
+/** Internal one-shot admission for Submission. As mu_task_open, optionally
+ * bind the fresh decision descriptor used by mu_task_run. No external
+ * resolver. Borrow the descriptor at a stable address through task close. */
+mu_context_result_t mu_task_open_bound(const mu_task_options_t *options,
+    const mu_host_config_t *config, mu_decision_memory_t *memory, mu_task_t **task, const char **error);
+
 /** Prepare missing resources for the selected workspace, without starting
  * processes. Requires read consent. Without exec the returned scope exposes
  * neither logs, jobs nor MCP, even if already owned. Retaining foreground

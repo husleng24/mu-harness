@@ -35,4 +35,8 @@ typedef struct {
  */
 mu_result_t mu_local_decision_init(mu_local_decision_t *owner, const char *task);
 
+/** Construct the built-in reader for exactly this session descriptor.
+ * No authority, snapshot or callback is imported. Borrow memory until close. */
+mu_local_evidence_t mu_local_decision_reader(mu_decision_memory_t *memory);
+
 #endif

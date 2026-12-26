@@ -18,11 +18,12 @@ struct mu_submission {
     mu_session_config_t config;
     mu_local_decision_t decision;
     mu_task_t *task;
+    mu_repository_t *repository;
     mu_receipt_t receipt;
     mu_model_adapter_t summary;
     mu_submission_result_t result;
     char *report, *preview;
-    int prepared;
+    int prepared, sealed;
 #ifdef MU_WITH_STORE
     mu_store_t *store;
     mu_host_journal_t journal;
@@ -136,20 +137,20 @@ static const char *configure(mu_submission_t *s)
     mu_session_config_t *c = &s->config;
     if (!t->text || !*t->text || !t->requests || !t->steps || !t->allow_read ||
         t->scope.evidence || t->scope.jobs || t->scope.mcp || t->scope.delegate || t->scope.changes ||
-        t->scope.receipt || t->receipt || !mu_task_candidate_scope(t) ||
+        t->scope.receipt || t->receipt ||
+        (o->repository ? (t->runtime || t->workspace || t->workspace_id || !mu_task_repository_scope(t))
+                       : !mu_task_candidate_scope(t)) ||
         (o->recall && (!o->key || !o->version || o->directory || t->scope.write || t->scope.exec)) ||
         ((o->parent || t->snapshots) && !o->directory) ||
         (t->candidate.output && (o->directory || o->recall)) ||
-        (t->runtime && (o->recall || o->parent)) || !mu_memory_options_valid(&o->memory))
+        ((o->repository || t->runtime) && (o->recall || o->parent)) || !mu_memory_options_valid(&o->memory))
         return "Invalid coding submission";
 #ifndef MU_WITH_STORE
     if (o->directory || o->recall) return "History unavailable in this build";
 #endif
-    if (t->runtime && o->directory && !mu_runtime_external(t->runtime, o->directory))
-        return "Repository journal must be outside the lease and toolchain";
     if (t->plan) mu_task_restrict_plan(t);
     if ((t->parallel && (!s->policy.child || !s->policy.review_child)) ||
-        ((t->jobs || t->mcp_config) && !t->scope.exec) || (o->check_feedback && !o->actual) ||
+        ((t->jobs || t->mcp_config) && !t->scope.exec) || (o->check_feedback && (!o->actual || !t->scope.write)) ||
         (!o->actual != !o->reference)) return "Incompatible task requirements";
     t->capture = t->capture || o->diff || o->track || o->actual || t->snapshots;
     t->receipt = &s->receipt;
@@ -162,7 +163,6 @@ static const char *configure(mu_submission_t *s)
     c->model_requests = t->requests;
     if (o->memory.mode == MU_MEMORY_DECISION || o->memory.mode == MU_MEMORY_CHECKPOINT) {
         if (mu_local_decision_init(&s->decision, t->text) != MU_OK) return "Cannot bind decision memory to this task.";
-        if (!t->plan) t->scope.evidence = &s->decision.evidence;
         mu_task_decision_config(c, &s->decision.memory);
     } else if (o->memory.mode == MU_MEMORY_SUMMARY || o->memory.mode == MU_MEMORY_ADAPTIVE) {
         /* Application byte limits, independent of the dispatch allowance. */
@@ -190,7 +190,25 @@ const char *mu_submission_open(const mu_run_options_t *options, const mu_submiss
     o = &s->selection;
     error = configure(s);
     if (error) return error;
-    opened = mu_task_open(&o->task, &s->config.host, &s->task, &error);
+    if (o->repository) {
+        mu_task_options_t *t = &o->task;
+        t->require_runtime = 1;
+        if (stopped(s)) {
+            s->result.cancelled = 1;
+            return "Submission cancelled before repository preparation";
+        }
+        error = mu_repository_open(o->repository, &s->policy.cancel, &s->repository);
+        if (error) {
+            s->result.cancelled = stopped(s);
+            return error;
+        }
+        t->runtime = mu_repository_candidate(s->repository, &t->workspace, &t->workspace_id);
+        if (!t->runtime) return "Cannot bind repository candidate";
+    }
+    if (o->task.runtime && o->directory && !mu_runtime_external(o->task.runtime, o->directory))
+        return "Repository journal must be outside the lease and toolchain";
+    opened = mu_task_open_bound(&o->task, &s->config.host, o->task.plan ? NULL : s->config.decision,
+                                &s->task, &error);
     if (opened != MU_CONTEXT_OK) {
         s->result.cancelled = opened == MU_CONTEXT_CANCELLED;
         return error ? error : "Task context unavailable";
@@ -200,6 +218,7 @@ const char *mu_submission_open(const mu_run_options_t *options, const mu_submiss
                                           mu_task_warnings(s->task))) return "Cannot display workspace metadata";
     scope = &s->result.scope;
     *scope = o->task.scope;
+    if (!o->task.plan && s->config.decision) scope->evidence = &s->decision.evidence;
     scope->jobs = mu_task_jobs(s->task);
     scope->mcp = mu_task_mcp(s->task);
     scope->changes = mu_task_changes(s->task);
@@ -224,7 +243,7 @@ const char *mu_submission_open(const mu_run_options_t *options, const mu_submiss
     return NULL;
 }
 
-const mu_submission_result_t *mu_submission_result(const mu_submission_t *s) { return &s->result; }
+const mu_submission_result_t *mu_submission_result(const mu_submission_t *s) { return s->sealed ? NULL : &s->result; }
 
 static const char *begin(mu_submission_t *s)
 {
@@ -357,11 +376,10 @@ const char *mu_submission_accept(mu_submission_t *s, char *receipt, size_t capac
     return mu_candidate_accept(mu_task_candidate(s->task), &s->policy.cancel, receipt, capacity);
 }
 
-const char *mu_submission_close(mu_submission_t **owner)
+/* The Task borrows the candidate through close. End that borrow and
+ * finish the private journal before sealing the version for a verifier. */
+static const char *release_task(mu_submission_t *s)
 {
-    mu_submission_t *s = *owner;
-    const char *error = NULL;
-    if (!s) return NULL;
     s->prepared = 0;
     s->result.preview = NULL;
     if (s->result.session.unclosed_summary && s->summary.close(s->result.session.unclosed_summary))
@@ -370,12 +388,59 @@ const char *mu_submission_close(mu_submission_t **owner)
     if (mu_task_close(s->task)) return "Task cleanup remains incomplete";
     s->task = NULL;
     if (mu_agents_close(s->result.scope.delegate)) return "Child cleanup incomplete";
+    s->result.scope.delegate = NULL;
 #ifdef MU_WITH_STORE
-    if (mu_store_close(s->store)) error = "Store cleanup failed; verify persisted state.";
+    if (s->store) {
+        int failed = mu_store_close(s->store);
+        s->store = NULL;
+        if (failed) return "Store cleanup failed; verify persisted state.";
+    }
 #endif
+    return NULL;
+}
+
+static void dispose(mu_submission_t **owner)
+{
+    mu_submission_t *s = *owner;
     free(s->preview);
     free(s->report);
     free(s);
     *owner = NULL;
+}
+
+const char *mu_submission_review_repository(mu_submission_t **owner, const char *const *argv,
+    const char *expected, mu_execution_t *facts, const char **patch, mu_repository_t **review)
+{
+    mu_submission_t *s = *owner;
+    const char *error;
+    *review = NULL;
+    *patch = NULL;
+    *facts = (mu_execution_t){.code = -1, .error = "not_executed"};
+    if (!s || s->sealed) return "No submission available for review";
+    s->sealed = 1;
+    s->prepared = 0;
+    s->result.preview = NULL;
+    if (!s->repository || !s->result.ready || !argv || !argv[0] || !expected)
+        return "Require a ready repository submission and independent check";
+    error = release_task(s);
+    if (error) return error;
+    if (stopped(s)) return "Repository review cancelled";
+    error = mu_repository_review(s->repository, argv, expected, &s->policy.cancel, facts, patch);
+    if (error) return error;
+    *review = s->repository;
+    dispose(owner);
+    return NULL;
+}
+
+const char *mu_submission_close(mu_submission_t **owner)
+{
+    mu_submission_t *s = *owner;
+    const char *error;
+    if (!s) return NULL;
+    s->sealed = 1;
+    error = release_task(s);
+    if (s->task || s->result.scope.delegate || s->result.session.unclosed_summary) return error;
+    if (mu_repository_close(s->repository)) return error ? error : "Repository cleanup incomplete";
+    dispose(owner);
     return error;
 }

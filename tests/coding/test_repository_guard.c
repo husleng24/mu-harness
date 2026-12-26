@@ -1,9 +1,43 @@
 #define _POSIX_C_SOURCE 200809L
 #include "../check.h"
 #include "repository.h"
+#include <stdint.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+/* A missing slot distinguishes a valid budget from a selection rejected
+ * before any directory access. No deployment resources are required. */
+static void version_limits(const char *root, const char *src, const char *dst)
+{
+    const size_t limits[] = {0, 1, 65536, 65537, 524288, 524289, SIZE_MAX};
+    const mu_repository_input_t file = {.path = "input"};
+    char slot[512];
+    struct stat st;
+    size_t i;
+    mu_repository_config_t config = {
+        .source = src, .destination = dst, .patch = "changes.patch", .slot = slot,
+        .group = root, .files = &file, .count = 1
+    };
+    int n = snprintf(slot, sizeof(slot), "%s/missing", root);
+    CHECK(n > 0 && (size_t)n < sizeof(slot));
+    CHECK(!stat(src, &st));
+    config.source_id = (mu_workspace_id_t){(uintmax_t)st.st_dev, st.st_ino};
+    CHECK(!stat(dst, &st));
+    config.destination_id = (mu_workspace_id_t){(uintmax_t)st.st_dev, st.st_ino};
+    for (i = 0; i < sizeof(limits) / sizeof(*limits); ++i) {
+        mu_repository_t *owner = NULL;
+        const char *why;
+        config.version_bytes = limits[i];
+        why = mu_repository_open(&config, &(mu_cancel_t){0}, &owner);
+        CHECK(why);
+        if (limits[i] > 524288)
+            CHECK(!owner && strstr(why, "Invalid repository"));
+        else
+            CHECK(strstr(why, "separate repository slot"));
+        CHECK(!mu_repository_close(owner));
+    }
+}
 
 /* No model, Host, action adapter, launcher or privileged fixture. */
 int main(void)
@@ -19,6 +53,7 @@ int main(void)
     CHECK(!mkdir("work", 0700) && !mkdir("scratch", 0700));
     CHECK(snprintf(work, sizeof(work), "%s/work", root) > 0 &&
           snprintf(scratch, sizeof(scratch), "%s/scratch", root) > 0);
+    version_limits(root, work, scratch);
     CHECK(!mu_runtime_open(work, scratch, root, 0, &reason) && reason &&
           strstr(reason, "no unrestricted fallback"));
     CHECK(mu_repository_reconcile(root, &id, "out", "approved", &cancel) && access("out", F_OK));

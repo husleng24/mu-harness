@@ -156,6 +156,21 @@ typedef struct {
 mu_result_t mu_decision_query(const mu_decision_memory_t *memory, const mu_request_t *request,
                               mu_bytes_t key, mu_evidence_time_t when, mu_decision_evidence_t *output);
 
+/** @brief Check an exact source in the active Decision or Checkpoint summary.
+ * Pure, allocation-free comparison in the session's synchronous model or action
+ * callback. This tests presentation only, never disk freshness or permission.
+ * @param[in] memory Same task's live descriptor.
+ * @param[in] model_id Host model request ID for this decision.
+ * @param[in] name Nonempty exact source name, without embedded NUL.
+ * @param[in] content Exact NUL-free text. NULL data with zero size selects
+ * a deletion, distinct from an empty string. Borrow both spans for this call.
+ * @return Nonzero only for a matching, fully displayed source. Returns zero
+ * for invalid arguments, stale requests, missing or omitted sources, and
+ * sources only present in the raw suffix. A Checkpoint is historical.
+ */
+int mu_decision_source_visible(const mu_decision_memory_t *memory, size_t model_id,
+                               mu_bytes_t name, mu_bytes_t content);
+
 /** @brief Resolve one displayed observation in an already authorized tool call.
  * This is a read of past bytes only. It grants no permission and performs no
  * I/O or allocation. A successful lookup does not change the original status.

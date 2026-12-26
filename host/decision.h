@@ -12,6 +12,7 @@ struct mu_decision_snapshot {
     size_t rejected_index_bytes;
     int historical;
     mu_bytes_t *references;
+    yyjson_mut_val *sources; /* Final rendered map in the same writer pool. */
     const struct mu_decision_state *states;
     size_t state_count;
 };
