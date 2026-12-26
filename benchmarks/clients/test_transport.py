@@ -2,8 +2,9 @@
 import base64
 import hashlib
 import io
+import json
 import unittest
-from guest import Control
+from guest import BUILD, CLIENTS, DRIVER, Control
 from preflight import verify
 
 
@@ -46,6 +47,37 @@ class Transport(unittest.TestCase):
             with self.assertRaises(OverflowError):
                 c.reply(request)
             self.assertEqual(c.dispatched, 2)
+
+    def test_separate_roles(self):
+        self.assertEqual(set(CLIENTS), {"mu-a", "mu-956", "pi", "codex"})
+        roles = [DRIVER, BUILD, *CLIENTS.values()]
+        self.assertEqual(len(roles), len(set(roles)))
+        self.assertNotIn(0, roles)
+        with self.assertRaises(ValueError):
+            Control("other", 2, "proof-value")
+
+    def test_submission(self):
+        for name in ("mu-a", "mu-956"):
+            c = Control(name, 2, "proof-value")
+            with self.assertRaises(ValueError):
+                c.reply(chat())
+            request = dict(chat(), stream=False)
+            first = json.loads(c.reply(request))["choices"][0]
+            self.assertEqual(first["finish_reason"], "tool_calls")
+            call, = first["message"]["tool_calls"]
+            self.assertEqual(call["function"]["name"], "bash")
+            arguments = json.loads(call["function"]["arguments"])
+            self.assertEqual(arguments["cwd"], ".")
+            self.assertIn("test ! -r /driver-private/marker", arguments["command"])
+            self.assertIn("cat proof", arguments["command"])
+            self.assertNotIn("proof-value", arguments["command"])
+            request["messages"].append(dict(role="tool", tool_call_id="wrong", content="proof-value"))
+            with self.assertRaises(ValueError):
+                c.reply(request)
+            request["messages"][-1]["tool_call_id"] = call["id"]
+            final = json.loads(c.reply(request))["choices"][0]
+            self.assertEqual(final["finish_reason"], "stop")
+            self.assertEqual(final["message"]["content"], "control-complete")
 
     def test_preconditions(self):
         c = Control("pi", 1, "proof-value")

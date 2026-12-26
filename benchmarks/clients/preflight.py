@@ -1,6 +1,7 @@
 """Check pinned client inputs or boot one disconnected guest. No host project execution."""
 import argparse
 import base64
+import gzip
 import hashlib
 import importlib.util
 import json
@@ -76,6 +77,24 @@ def packages(cache, image=None):
     return digest
 
 
+def probes(guest, image):
+    revisions = {"mu-a": "0735d53e7afc9754ead90e02f3c68e640028962c",
+                 "mu-956": "956b9a2a83d845ae8edc532108af265c4a3a1aa5"}
+    sources = {"CMakeLists.txt", "adapters", "app", "cmake", "environment", "host", "include",
+               "mukernel", "third_party"}
+    for name, revision in revisions.items():
+        manifest = {}
+        for path, (mode, raw) in guest.snapshot(revision, "clean").items():
+            if path.split("/", 1)[0] in sources:
+                image.add(f"source/{name}/{path}", mode, raw)
+                manifest[path] = [mode, len(raw), guest.digest(raw)]
+        encoded = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+        print("SOURCE", name, revision, len(manifest), guest.digest(encoded), flush=True)
+    image.add("revisions.json", 0o100444, json.dumps(revisions).encode())
+    for path in ("CMakeLists.txt", "submission.c"):
+        image.add("control/" + path, 0o100444, (HERE / path).read_bytes())
+
+
 def run(cache, inputs, runtime):
     spec = importlib.util.spec_from_file_location("linux_guest", GUEST / "launch.py")
     guest = importlib.util.module_from_spec(spec)
@@ -83,9 +102,19 @@ def run(cache, inputs, runtime):
     with tempfile.TemporaryDirectory(prefix="mu-clients-") as directory:
         folder = Path(directory)
         (folder / "kernel").write_bytes(guest.checked(inputs / "kernel", guest.KERNEL))
-        with (folder / "initrd.cpio").open("xb") as stream:
+        # The kernel reserves the incoming image while unpacking the root
+        # filesystem. Compress it so both fit in the same 3072 MiB guest.
+        with gzip.open(folder / "initrd.cpio", "xb", compresslevel=1) as stream:
             image = guest.Initramfs(stream)
+            users = {0: "root", 1000: "mu", 1001: "fixture", 1002: "build",
+                     1003: "pi", 1004: "codex", 1005: "candidate"}
+            image.add("etc/passwd", 0o100644, "".join(
+                f"{name}:x:{uid}:{uid}:{name}:/{name}:/bin/bash\n" for uid, name in users.items()).encode())
+            image.add("etc/group", 0o100644, "".join(
+                f"{name}:x:{uid}:\n" for uid, name in users.items()).encode())
             image.system(inputs, runtime)
+            probes(guest, image)
+            image.add("privileged", 0o100600)
             packages(cache, image)
             image.add("src/proof", 0o100444, secrets.token_hex(16).encode() + b"\n")
             image.add("suite", 0o100444, b"r41\n")

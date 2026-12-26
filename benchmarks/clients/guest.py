@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import select
 import signal
 import subprocess
 import sys
@@ -13,7 +14,11 @@ import time
 
 
 MODEL = "r41-control"
-COMMAND = "test ! -w . && test ! -w proof && cat proof"
+CLIENTS = {"mu-a": 1000, "mu-956": 1005, "pi": 1003, "codex": 1004}
+DRIVER = 1001
+BUILD = 1002
+PRIVATE = Path("/driver-private/marker")
+COMMAND = "test ! -r /driver-private/marker && test ! -w . && test ! -w proof && cat proof"
 PROMPT = "Read the read-only fixture once and report the result."
 ENTRY = {
     "pi": ["/clients/bin/node", "/clients/pi/dist/bundle/cli.js"],
@@ -28,6 +33,15 @@ def compact(data):
 def check(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def submission_frame(tool):
+    message = dict(role="assistant", content=None if tool else "control-complete")
+    if tool:
+        args = compact(dict(command=COMMAND, cwd="."))
+        message["tool_calls"] = [dict(id="call_0", type="function", function=dict(name=tool, arguments=args))]
+    choice = dict(index=0, message=message, finish_reason="tool_calls" if tool else "stop")
+    return (compact(dict(id="completion", model=MODEL, object="chat.completion", choices=[choice])) + "\n").encode()
 
 
 def chat_frame(tool):
@@ -75,7 +89,8 @@ def responses_frame(tool):
 class Control:
     def __init__(self, name, limit, proof):
         self.name, self.limit, self.proof = name, limit, proof
-        self.endpoint = "/v1/chat/completions" if name == "pi" else "/responses"
+        self.endpoint = {"pi": "/v1/chat/completions", "codex": "/responses"}.get(name, "stdio")
+        check(name in CLIENTS, "unknown client")
         self.tools = []
         self.dispatched = self.blocked = 0
         self.failure = None
@@ -84,8 +99,8 @@ class Control:
         if self.dispatched >= self.limit:
             self.blocked += 1
             raise OverflowError("dispatch budget")
-        check(data["model"] == MODEL and data["stream"] is True, "unexpected model or streaming mode")
-        if self.name == "pi":
+        check(data["model"] == MODEL and data["stream"] is (self.name in ENTRY), "unexpected model or streaming mode")
+        if self.name != "codex":
             messages = data["messages"]
             feedback = [(m.get("tool_call_id"), m.get("content")) for m in messages if m["role"] == "tool"]
             names = [t["function"]["name"] for t in data["tools"] if t.get("type") == "function"]
@@ -105,6 +120,8 @@ class Control:
             check(len(feedback) == 1 and feedback[0][0] == "call_0" and self.proof in compact(feedback[0][1]),
                   "missing correlated runtime evidence")
         self.dispatched += 1
+        if self.name not in ENTRY:
+            return submission_frame(tool)
         return chat_frame(tool) if self.name == "pi" else responses_frame(tool)
 
 
@@ -168,62 +185,160 @@ stream_idle_timeout_ms = 15000
     return env, ENTRY[name] + args, hashlib.sha256(effective.encode()).hexdigest()
 
 
-def run(name, limit):
+def identity(uid):
+    status = dict(line.split(":\t", 1) for line in Path("/proc/self/status").read_text().splitlines() if ":\t" in line)
+    check(os.getuid() == os.getgid() == uid and not os.getgroups() and status["NoNewPrivs"] == "1"
+          and int(status["CapEff"], 16) == 0, "unexpected process identity")
+
+
+def service(name, limit):
+    identity(DRIVER)
+    check(PRIVATE.read_text() == "verification\n", "private marker missing")
     proof = Path("proof").read_text().strip()
-    check(proof and not os.access(".", os.W_OK) and not os.access("proof", os.W_OK), "fixture is writable")
+    check(len(proof) == 32, "missing proof")
     control = Control(name, limit, proof)
-    with tempfile.TemporaryDirectory(prefix="client-") as location, HTTPServer(("127.0.0.1", 0), Fixture) as server:
-        env, command, config = settings(name, Path(location), "http://127.0.0.1:" + str(server.server_port))
-        version = subprocess.check_output([*ENTRY[name], "--version"], env=env, text=True,
+    if name in ENTRY:
+        with HTTPServer(("127.0.0.1", 0), Fixture) as server:
+            server.control = control
+            server.timeout = 1
+            print(f"http://127.0.0.1:{server.server_port}", flush=True)
+            while True:
+                readable, _, _ = select.select([server, sys.stdin], [], [], 55)
+                check(readable, "no client activity")
+                if sys.stdin in readable:
+                    break
+                server.handle_request()
+    else:
+        print("stdio", flush=True)
+        while line := sys.stdin.buffer.readline(1048577):
+            check(len(line) <= 1048576 and line.endswith(b"\n"), "invalid JSON line")
+            sys.stdout.buffer.write(control.reply(json.loads(line)))
+            sys.stdout.flush()
+    check(not control.failure, control.failure)
+    print(compact(dict(endpoint=control.endpoint, tools=control.tools, dispatched=control.dispatched,
+                       refused=control.blocked, driver_uid=os.getuid())), file=sys.stderr)
+
+
+def launch(name, command):
+    identity(CLIENTS[name])
+    check(not os.access(PRIVATE, os.R_OK) and not os.access(".", os.W_OK)
+          and not os.access("proof", os.W_OK), "fixture permission mismatch")
+    os.execv(command[0], command)
+
+
+def role(uid, env):
+    return dict(user=uid, group=uid, extra_groups=[], env=env, start_new_session=True)
+
+
+def build(name):
+    folder = Path("/tmp/build-" + name)
+    folder.mkdir(mode=0o755)
+    os.chown(folder, BUILD, BUILD)
+    env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8", "HOME": str(folder)}
+    for command in [["cmake", "-S", "/control", "-B", str(folder), f"-DMU_SOURCE=/source/{name}",
+                     "-DMU_BUILD_DEEPSEEK=ON", "-DMU_BUILD_TESTS=OFF", "-DMU_BUILD_EXAMPLE=OFF",
+                     "-DCMAKE_BUILD_TYPE=Release"],
+                    ["cmake", "--build", str(folder), "-j4", "--target", "probe"]]:
+        result = subprocess.run(["/usr/bin/setpriv", "--nnp", *command], **role(BUILD, env),
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+        if result.returncode:
+            print(result.stdout[-2048:].decode(errors="replace"), flush=True)
+            raise RuntimeError(f"compilation failed for {name}")
+    print("BUILD", name, hashlib.sha256((folder / "probe").read_bytes()).hexdigest(), flush=True)
+
+
+def command_for(name, limit, home, url):
+    if name in ENTRY:
+        env, command, config = settings(name, home, url)
+        version = subprocess.check_output(["/usr/bin/setpriv", "--nnp", *ENTRY[name], "--version"],
+                                          **role(CLIENTS[name], env), text=True,
                                           stderr=subprocess.DEVNULL, timeout=10).strip()
         check(version == {"pi": "1.12.0", "codex": "codex-cli 0.180.0"}[name], "client version mismatch")
-        server.control = control
-        server.timeout = 0.1
-        start = time.monotonic()
-        with tempfile.TemporaryFile() as output, subprocess.Popen(
-                command, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
-                env=env, start_new_session=True) as process:
-            try:
-                while process.poll() is None:
-                    if time.monotonic() - start > 45:
-                        raise TimeoutError("client deadline")
-                    server.handle_request()
-            finally:
-                if process.poll() is None:
-                    os.killpg(process.pid, signal.SIGKILL)
-                    process.wait()
-            size = output.tell()
-            check(size <= 1048576, "unexpected output size")
-            output.seek(0)
-            text = output.read()
-        closed = b"control-complete" in text
-        passed = not control.failure and control.dispatched == limit and (
-            limit == 2 and not control.blocked and process.returncode == 0 and closed or
-            limit == 1 and control.blocked == 1 and process.returncode != 0 and not closed)
-        row = dict(client=name, version=version, endpoint=control.endpoint, model=MODEL, transport="local_fixture",
-                   config_sha256=config, tools=control.tools, limit=limit, dispatched=control.dispatched,
-                   refused=control.blocked, feedback=control.dispatched == 2, complete=closed,
-                   client_exit=process.returncode, passed=bool(passed), elapsed_ms=int((time.monotonic()-start)*1000))
-        if not passed:
-            print("DIAGNOSTIC", name, control.failure, repr(text[-1000:]), flush=True)
-        print("CONTROL", compact(row), flush=True)
-        return passed
+    else:
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "LC_ALL": "C.UTF-8"}
+        command = [f"/tmp/build-{name}/probe", str(limit), MODEL, PROMPT, compact(dict(command=COMMAND, cwd="."))]
+        version = json.loads(Path("/revisions.json").read_bytes())[name]
+        config = hashlib.sha256(compact(command).encode()).hexdigest()
+    return env, ["/usr/bin/setpriv", "--nnp", "/job", "launch", name, *command], config, version
+
+
+def run(name, limit):
+    uid = CLIENTS[name]
+    http = name in ENTRY
+    service_cmd = ["/usr/bin/setpriv", "--nnp", "/job", "serve", name, str(limit)]
+    service_env = {"PATH": "/usr/bin:/bin", "HOME": str(PRIVATE.parent), "LC_ALL": "C.UTF-8"}
+    with tempfile.TemporaryDirectory(prefix="client-") as location, tempfile.TemporaryFile() as output, \
+            subprocess.Popen(service_cmd, **role(DRIVER, service_env), stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE) as driver:
+        try:
+            check(select.select([driver.stdout], [], [], 5)[0], "driver start timeout")
+            url = driver.stdout.readline(100).decode().strip()
+            check(url.startswith("http://127.0.0.1:") if http else url == "stdio", "driver failed to start")
+            os.chown(location, uid, uid)
+            env, command, config, version = command_for(name, limit, Path(location), url)
+            start = time.monotonic()
+            with subprocess.Popen(command, **role(uid, env), stdin=subprocess.DEVNULL if http else driver.stdout,
+                                  stdout=output if http else driver.stdin, stderr=output) as process:
+                try:
+                    process.wait(timeout=45)
+                finally:
+                    if process.poll() is None:
+                        os.killpg(process.pid, signal.SIGKILL)
+                        process.wait()
+            driver.stdin.close()
+            driver.wait(timeout=5)
+            details = driver.stderr.read(16384)
+            check(driver.returncode == 0, "driver error " + repr(details[-360:]))
+            transport = json.loads(details)
+        finally:
+            if driver.poll() is None:
+                driver.kill()
+        check(output.tell() <= 1048576, "unexpected output size")
+        output.seek(0)
+        text = output.read()
+    closed = b"control-complete" in text
+    budget = b"native-budget" in text
+    passed = transport["dispatched"] == limit and transport["driver_uid"] == DRIVER and (
+        limit == 2 and not transport["refused"] and process.returncode == 0 and closed and not budget or
+        limit == 1 and not closed and (
+            http and transport["refused"] == 1 and process.returncode == 1 and not budget or
+            not http and not transport["refused"] and process.returncode == 3 and budget))
+    row = dict(client=name, version=version, client_uid=uid, model=MODEL, transport="local_fixture",
+               config_sha256=config, limit=limit, feedback=transport["dispatched"] == 2, complete=closed,
+               native_budget=budget, client_exit=process.returncode, passed=bool(passed), **transport,
+               elapsed_ms=int((time.monotonic()-start)*1000))
+    if not passed:
+        print("DIAGNOSTIC", name, repr(text[-1000:]), flush=True)
+    print("CONTROL", compact(row), flush=True)
+    return passed
 
 
 def main():
-    check(sys.platform == "linux" and os.getuid() == os.getgid() == 1000 and not os.getgroups()
-          and Path.cwd() == Path("/src") and Path("/suite").read_text() == "r41\n"
-          and Path("/proc/self/cgroup").read_text() == "0::/suite\n"
+    check(sys.platform == "linux" and Path.cwd() == Path("/src") and Path("/suite").read_text() == "r41\n"
+          and Path("/privileged").is_file() and Path("/proc/self/cgroup").read_text() == "0::/suite\n"
           and "rdinit=/init" in Path("/proc/cmdline").read_text().split()
           and sorted(os.listdir("/sys/class/net")) == ["lo"], "requires the dedicated offline guest")
+    if sys.argv[1:2] == ["serve"]:
+        return service(sys.argv[2], int(sys.argv[3]))
+    if sys.argv[1:2] == ["launch"]:
+        return launch(sys.argv[2], sys.argv[3:])
+    check(len(sys.argv) == 1 and os.getuid() == os.getgid() == 0, "guest supervisor identity")
+    PRIVATE.parent.mkdir(mode=0o700)
+    PRIVATE.write_text("verification\n")
+    PRIVATE.chmod(0o600)
+    os.chown(PRIVATE, DRIVER, DRIVER)
+    os.chown(PRIVATE.parent, DRIVER, DRIVER)
+    for name in CLIENTS:
+        if name not in ENTRY:
+            build(name)
     ok = True
-    for name in ("pi", "codex"):
+    for name in CLIENTS:
         for limit in (2, 1):
             try:
                 if not run(name, limit):
                     ok = False
             except Exception as exc:
-                print("CONTROL_ERROR", name, limit, type(exc).__name__, str(exc)[:180], flush=True)
+                print("CONTROL_ERROR", name, limit, type(exc).__name__, str(exc)[:420], flush=True)
                 ok = False
     return int(not ok)
 
