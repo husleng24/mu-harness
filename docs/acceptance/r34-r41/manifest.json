@@ -36,8 +36,8 @@
       "p2p_total": 168,
       "delivery": "commit",
       "start_sha256": "28fbd04218ea94f21e4df3c523931744c445e3bf5ceee8659963c9d880849ca6",
-      "image_sha256": null,
-      "input_sha256": null,
+      "image_sha256": "6da49d54a4d87382e407d946b90ea01aeed111ca6a84c46bbdf58391b0cd2a79",
+      "input_sha256": "8a261adfd2b43fb067db945dcd2a7efb97ee3f8cc92e48a9b9e33a5f4e4422fd",
       "verifier_sha256": "d3c8becf4c159fcadd18754ec95c46bd5b70f443869eb2b5f5e69a105c9b272f",
       "prompt_sha256": "7c2af7789aa9e8a722136303a6c97d0f44ee8f7732e4f63af93e57c041fdb821"
     },

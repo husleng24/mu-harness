@@ -204,7 +204,7 @@ def rewards(task, scores):
     return scores['reward'] == 1 and all(scores[k+'_passed'] == task[k+'_total'] for k in ('f2p', 'p2p'))
 
 
-def check_control(m, group, name, item, *, rebuilt=False):
+def check_control(m, group, name, item, *, rebuilt=False, rejected=False):
     stage, version, platform = group.split('/')
     if name in CTEST:
         passed = names(item['passed'])
@@ -258,14 +258,18 @@ def check_control(m, group, name, item, *, rebuilt=False):
         task = m['tasks'][name[-2:]]
         require(item['verifier_sha256'] == task['verifier_sha256'] and task['verifier_sha256']
                 and len(item['rows']) == 2, 'missing verifier controls')
+        calibrated = True
         for i, row in enumerate(item['rows']):
             scores = row['rewards']
             require(row['task'] == 'datacurve/'+task['id'] and row['checksum'] == task['checksum']
-                    and row['valid'] is True and row['agent'] == ('nop', 'oracle')[i]
-                    and rewards(task, scores) == bool(i) and scores['reward'] == i
-                    and scores['p2p_passed'] == task['p2p_total'] and scores['f2p_passed'] == i*task['f2p_total'],
-                    'incorrect nop/oracle')
-        if name.startswith('grade_D'):
+                    and row['valid'] is True and row['agent'] == ('nop', 'oracle')[i],
+                    'wrong grader control')
+            passed = rewards(task, scores)
+            calibrated &= (passed == bool(i) and scores['reward'] == i
+                           and scores['p2p_passed'] == task['p2p_total']
+                           and scores['f2p_passed'] == i*task['f2p_total'])
+        require(calibrated != rejected, 'incorrect nop/oracle')
+        if not rejected and name.startswith('grade_D'):
             deep_swe.verify_controls(task['id'], item['rows'])
         if task['delivery'] == 'commit':
             disk, identity = item['disk'], item['identity']
@@ -767,6 +771,7 @@ def before_trial(stage, task, checks):
 def evaluate(root):
     m = parse((root / 'manifest.json').read_bytes())
     missing, checks, attempts = [], {}, {}
+    rejected_graders = []
     diagnostic_trials, comparisons = {}, None
     ledger = dict(units=0, requests=set(), traces=set())
     registration(m, missing)
@@ -816,8 +821,18 @@ def evaluate(root):
                 account(data['events'], m['policy'], ledger)
             for name, passed in data['checks'].items():
                 proof = group+'/'+name
-                require(passed is True and proof not in checks, 'failed or duplicate control '+proof)
                 item = data['details'][name]
+                if passed is False and group == 'R34/A/linux' and name.startswith('grade_D'):
+                    # Keep a complete failed calibration without granting a
+                    # prerequisite or substituting for a paid attempt.
+                    require(not attempts and proof not in checks and name == task
+                            and list(data['checks']) == [name] and 'events' not in data,
+                            'misplaced failed grader control')
+                    check_control(m, group, name, item, rejected=True)
+                    rejected_graders.append(dict(control=proof, artifact_sha256=row['sha256'],
+                                                 counts=[run['rewards'] for run in item['rows']]))
+                    continue
+                require(passed is True and proof not in checks, 'failed or duplicate control '+proof)
                 if version != 'work':
                     control_order(name, attempts, checks)
                 check_control(m, group, name, item)
@@ -849,6 +864,8 @@ def evaluate(root):
         missing.extend(group+'/'+name for name in controls if group+'/'+name not in checks)
     missing.extend(k for k in ORDER if k not in attempts or attempts[k][-1]['success'] is None)
     summary = summarize(attempts, checks, ledger)
+    if rejected_graders:
+        summary['rejected_graders'] = rejected_graders
     if comparisons is not None:
         summary['diagnosis'] = comparisons
     summary.update(manifest_sha256=object_digest(m), results_sha256=sha(records))

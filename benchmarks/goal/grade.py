@@ -230,7 +230,10 @@ if __name__ == "__main__":
     cli.add_argument("a", type=Path, help="Cache or nop log")
     cli.add_argument("b", type=Path, help="Archive or oracle log")
     cli.add_argument("--job", type=Path, help="New private output path")
+    cli.add_argument("--diagnose", action="store_true", help="Collect redacted symptoms after scoring an offline control")
     args = cli.parse_args()
+    if args.diagnose and args.mode != "nop":
+        cli.error("Diagnostics are restricted to an offline nop")
     if args.mode == "check":
         rows = [parse(p.read_bytes(), args.name, c) for p, c in ((args.a, "nop"), (args.b, "oracle"))]
         v.require(all(rows[0][k] == rows[1][k] for k in ("head", "tree")), "different baselines")
@@ -238,5 +241,11 @@ if __name__ == "__main__":
         print(json.dumps(dict(rows=rows), indent=2))
     else:
         v.require(args.job and args.job.parent.stat().st_mode & 0o077 == 0, "private working directory required")
+        program = job(args.a, args.b, args.name, args.mode)
+        if args.diagnose:
+            # Deliberately outside the measured program. This post-mortem job
+            # cannot be substituted for either of the pinned grader controls.
+            program += put("tests/summary.py", Path(__file__).with_name("grader_diagnostics.py").read_bytes()).encode()
+            program += b"inside /bin/bash -eu -c 'exec python3 -IB /tests/summary.py' 2>/run/summary-errors\n"
         with args.job.open("xb") as output:
-            output.write(job(args.a, args.b, args.name, args.mode))
+            output.write(program)

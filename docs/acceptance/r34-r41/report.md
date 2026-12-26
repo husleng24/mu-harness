@@ -123,3 +123,9 @@ python3 -B tests/guest/launch.py --inputs "$INPUTS" --runtime-inputs "$RUNTIME" 
 第二次空操作在 MONGO_LOG=ready 之后仍为 VERIFIER_EXIT=1、GUEST_EXIT=1，没有完整评分。脚本 `42afabeca5fc3def34b1fd267623bae41c6fd9e39b8bd3ab50d1c751a77f6a9d`，启动 `ccf9cef4b557899e09f4d76c7d952c96c4cbe3a1c0d2b7affd1498c556f91597`，日志 `b42711e05d13aabffec79b3758181905074618478ee7b570891d6a8e438dc6c3`。单独给日志文件写权限的方案作废。
 
 再次在专用客机复用 a1bb7e5 的初始化与 inside 降权入口，不装入判题与参考材料。`mongod --version` 退出 0。运行题库规定的 `mongod --bind_ip 127.0.0.1 --dbpath /data/db --logpath /var/log/mongod.log`，预建文件时 mongod 以 1 退出，明确报告 FileRenameFailed，代码 37。启动时轮换已有文件需要目录内的重命名权限。唯一改动是在只读来源的日志路径上覆盖一份独立空目录，命令为 `mount -t tmpfs -o mode=700,uid=1000,gid=1000,nodev,noexec,nosuid,size=32m tmpfs /mnt/var/log`。再次执行相同服务命令，原回环端口就绪，正常关闭返回 0。对照脚本 `fb91e9d7b45fd3f62952706fd66447c6935711a0cd817629c430198824588e75`，日志 `da62b9e74974c49337697e5945f792f1a38d5c68c9c7ff57de86986bfe1ec934`。两次失败均在设施准备期间，无正式请求及计分。
+
+#### 仍未通过的 Eicrud 控制
+
+两次均使用 `NOFILE=65536` 和客机专用空日志目录，均观察到 MongoDB 成功监听及 GUEST_EXIT=0、VERIFIER_EXIT=0。[完整计数](evidence/a-d3-rejected.json)显示空操作原有 94/168、新增 0/14，得分 0。参考解原有 161/168、新增 14/14，得分 0。原 `deep_swe.verify_controls` 拒绝，检查命令返回 1。两组同一盘、起点和原始树，未延长时限、删题、排除测试或代为修复项目。登记输入盘后，九题预锁 PIN 更新为 `02e973ee098e1e4fd9383b3ece4fe247e9e0b53c3c0371dbba2aaa1d9de6f8aa`。工作盘身份可以复用，成绩不能放行。
+
+定位时仅在空操作命令后增加 `--diagnose`，在评分结束后由客机内的非特权进程读取不超过 8 MiB 的报告，按固定类别输出错误计数。过大、不支持的报告或读取失败返回 null。不导出测试名、报错内容或原始日志，不把诊断脚本替代原控制。

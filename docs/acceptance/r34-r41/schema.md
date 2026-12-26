@@ -81,3 +81,7 @@ proof = grade.commit_receipt(raw, cache, archive, name, delivery, bundle, identi
 ```
 
 两次调用之间用新客机、已核验的任务只读盘和 program 得到 raw。只有独立判题机含原判据。客机在另一个干净克隆中核对 bundle 的依赖、唯一 HEAD、祖先、最终树与实际二进制差异，不执行客户分支的程序来采集交付物，不创建提交。原始判题脚本仍在未变更的原始副本中运行。回执按同一份交付重新生成启动脚本摘要并核对退出状态、初始身份、差异和成绩。证据检查不能替执行方证明原始文件来源。当前实现的客机生成器只覆盖 D，尚未对真实客户端运行。离线回归用 `python3 -B benchmarks/goal/test_commits.py` 和 `python3 -B benchmarks/test_verify_goal.py`。
+
+### 未通过的设施控制
+
+正式派发前的 D 判题控制若完整返回但计数未满足登记条件，用单独的 control 行和独立的 trial 序号保留原始两组事实。其 task 是检查名，checks 仅包含该名称及 false，不含 events。检查器同样核对来源、镜像、身份、启动、退出、两项计数范围和差异，并要求至少有一项登记判据确实失败。它把原始计数及证据摘要加入 rejected_graders，保留对应的缺项，不允许进入真实首试。不能把合格对照标成失败。修正设施后另记一对独立实测，不能覆盖原记录。没有产生分数的启动失败只在报告保留诊断和摘要。

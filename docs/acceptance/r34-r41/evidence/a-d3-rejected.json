@@ -1,0 +1,85 @@
+{
+  "platform": "linux",
+  "commit": "0735d53e7afc9754ead90e02f3c68e640028962c",
+  "checks": {
+    "grade_D3": false
+  },
+  "details": {
+    "grade_D3": {
+      "rows": [
+        {
+          "task": "datacurve/eicrud-keyset-pagination-cursor",
+          "agent": "nop",
+          "checksum": "c9dee74d5be2329d28522df54e959c834b1a221c08905f55c1a402831d489de1",
+          "valid": true,
+          "rewards": {
+            "reward": 0,
+            "p2p_passed": 94,
+            "p2p_total": 168,
+            "f2p_passed": 0,
+            "f2p_total": 14
+          },
+          "head": "68dafce500a85227b996d8fcab466d7a0c88809e",
+          "tree": "37fce9c392a1ee93ff556365c8053b3b1abe470d",
+          "patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "log_sha256": "9df4f6098ccbf327ca6ee1501f8811b6c4a5097ad53f68990d09319df3f2fd44",
+          "job_sha256": "9c6accdce735be09f337e91e74bc3261c3912e094cf44ac1f00e64ac54017dc9",
+          "initrd_sha256": "f9351c278ca1ce3f0c1091437501e432a3f43d233429e4787518431057313b41",
+          "cpu": 2,
+          "memory_mib": 8192,
+          "guest_exit": 0,
+          "nofile": 65536,
+          "mongo_log": true,
+          "mongo_ready": true
+        },
+        {
+          "task": "datacurve/eicrud-keyset-pagination-cursor",
+          "agent": "oracle",
+          "checksum": "c9dee74d5be2329d28522df54e959c834b1a221c08905f55c1a402831d489de1",
+          "valid": true,
+          "rewards": {
+            "reward": 0,
+            "p2p_passed": 161,
+            "p2p_total": 168,
+            "f2p_passed": 14,
+            "f2p_total": 14
+          },
+          "head": "68dafce500a85227b996d8fcab466d7a0c88809e",
+          "tree": "37fce9c392a1ee93ff556365c8053b3b1abe470d",
+          "patch_sha256": "5a8a630ce8f26bb30d19c252e21ccb556d58c4d58773a9013d9ed295156849ff",
+          "log_sha256": "8cb1273250606e38ae28bc9dab19fe94a8d09c7926252e02fe05fd315e7b9b0d",
+          "job_sha256": "e6fe000b58e12c7d38c2ed15b03fad1ca9f773e734f91cefd9095ba9fed5199e",
+          "initrd_sha256": "0f34e0cd0de142fcb0893044853321e76a4e1a97cc17affe3a6dff614219f79b",
+          "cpu": 2,
+          "memory_mib": 8192,
+          "guest_exit": 0,
+          "nofile": 65536,
+          "mongo_log": true,
+          "mongo_ready": true
+        }
+      ],
+      "verifier_sha256": "d3c8becf4c159fcadd18754ec95c46bd5b70f443869eb2b5f5e69a105c9b272f",
+      "identity": {
+        "clean": true,
+        "head": "68dafce500a85227b996d8fcab466d7a0c88809e",
+        "tree": "37fce9c392a1ee93ff556365c8053b3b1abe470d",
+        "disk_sha256": "8a261adfd2b43fb067db945dcd2a7efb97ee3f8cc92e48a9b9e33a5f4e4422fd"
+      },
+      "disk": {
+        "config_sha256": "6da49d54a4d87382e407d946b90ea01aeed111ca6a84c46bbdf58391b0cd2a79",
+        "disk_sha256": "8a261adfd2b43fb067db945dcd2a7efb97ee3f8cc92e48a9b9e33a5f4e4422fd",
+        "bytes": 1295144960
+      },
+      "origin": {
+        "id": "eicrud-keyset-pagination-cursor",
+        "repository": "github.com/eicrud/eicrud",
+        "image": "public.ecr.aws/d3j8x8q7/swe-bench-202605:kh79vgnwnp3wfz0b63ft8zbs81822re8-v1.1",
+        "head": "68dafce500a85227b996d8fcab466d7a0c88809e",
+        "tree": "37fce9c392a1ee93ff556365c8053b3b1abe470d",
+        "f2p_total": 14,
+        "p2p_total": 168
+      },
+      "method": "independent offline grader"
+    }
+  }
+}

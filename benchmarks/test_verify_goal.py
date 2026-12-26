@@ -440,6 +440,29 @@ class VerifierTests(unittest.TestCase):
                 goal.verify(self.root)
             self.manifest[key] = original
 
+    def test_failed_calibration_cannot_admit_a_trial(self):
+        self.populate()
+        proof = control('grade_D3', self.manifest, 'linux', 'A')
+        proof['rows'][0]['rewards']['p2p_passed'] -= 1
+        row = self.record('control', 'R34', 'A', 'linux', 'grade_D3',
+                          dict(checks=dict(grade_D3=False), details=dict(grade_D3=proof)))
+        self.rows = [row]
+        self.flush()
+        result = goal.verify(self.root)
+        self.assertIn('R34/A/linux/grade_D3', result['missing'])
+        self.assertEqual(result['summary']['rejected_graders'][0]['counts'][0]['p2p_passed'], 167)
+        self.assertEqual(result['summary']['started'], 0)
+        data = self.read(row)
+        data['checks']['grade_D3'] = True
+        self.replace(row, data)
+        with self.assertRaises(ValueError):
+            goal.verify(self.root)
+        data['checks']['grade_D3'] = False
+        data['details']['grade_D3']['rows'][0]['rewards']['p2p_passed'] += 1
+        self.replace(row, data)
+        with self.assertRaises(ValueError):
+            goal.verify(self.root)
+
     def test_empty_or_misleading_evidence(self):
         self.populate()
         row = next(row for row in self.rows if row['stage'] == 'R34' and row['platform'] == 'linux')
