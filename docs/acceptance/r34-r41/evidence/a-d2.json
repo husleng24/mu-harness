@@ -1,0 +1,79 @@
+{
+  "platform": "linux",
+  "commit": "0735d53e7afc9754ead90e02f3c68e640028962c",
+  "checks": {
+    "grade_D2": true
+  },
+  "details": {
+    "grade_D2": {
+      "rows": [
+        {
+          "task": "datacurve/tengo-destructuring-bindings",
+          "agent": "nop",
+          "checksum": "0c5c1991caca12c037432a85f568fb89c03b55c701b16d4ad3651bca5fa11035",
+          "valid": true,
+          "rewards": {
+            "reward": 0,
+            "p2p_passed": 132,
+            "p2p_total": 132,
+            "f2p_passed": 0,
+            "f2p_total": 91
+          },
+          "head": "3cad0da7a51b1206c6f01e3f4fbb44b976d5275c",
+          "tree": "a8c6a82ceb4186b06c83b26a3a505bc5488c8063",
+          "patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "log_sha256": "e5691abb3c949e3a84b4c402bf506de4b21dd852433ecff5d8a1b62c0f68c404",
+          "job_sha256": "cf7a5dfb3b857a38f244f0140d1f197184546f3e0b90987f00c65057cc8da774",
+          "initrd_sha256": "ba4e715fcfdbb474f1250be1341e308eae08159f658be26b95861b55147b2cc9",
+          "cpu": 2,
+          "memory_mib": 8192,
+          "guest_exit": 0
+        },
+        {
+          "task": "datacurve/tengo-destructuring-bindings",
+          "agent": "oracle",
+          "checksum": "0c5c1991caca12c037432a85f568fb89c03b55c701b16d4ad3651bca5fa11035",
+          "valid": true,
+          "rewards": {
+            "reward": 1,
+            "p2p_passed": 132,
+            "p2p_total": 132,
+            "f2p_passed": 91,
+            "f2p_total": 91
+          },
+          "head": "3cad0da7a51b1206c6f01e3f4fbb44b976d5275c",
+          "tree": "a8c6a82ceb4186b06c83b26a3a505bc5488c8063",
+          "patch_sha256": "08cf4d836fe88494799ff94b277601572c0ce41851945fb16bde3283308aae9c",
+          "log_sha256": "a989a77a2a8d45433c5030c3a5ef2a7f99b5aefc72257db80f42d97b81512d2a",
+          "job_sha256": "f715af44b05adc3a15690c1a738d0966f6b4e26b64da48fe48b23345fd98c23a",
+          "initrd_sha256": "c7c03adc67ae7856d92f7ce21fd90664aa02f00f7116d728021859070338f359",
+          "cpu": 2,
+          "memory_mib": 8192,
+          "guest_exit": 0
+        }
+      ],
+      "verifier_sha256": "09d672f7ad026c27023f244774c3eafce4142a53e04a3694a813527798a5a90c",
+      "identity": {
+        "clean": true,
+        "head": "3cad0da7a51b1206c6f01e3f4fbb44b976d5275c",
+        "tree": "a8c6a82ceb4186b06c83b26a3a505bc5488c8063",
+        "disk_sha256": "19157d1e9d9acb09d9983bb0035b1fad896754a64970ad409101e59391ec2051"
+      },
+      "disk": {
+        "config_sha256": "84f553981b0f496936ca1d2aaf251f0be7673c06e207e7845860b4b59a815fc1",
+        "disk_sha256": "19157d1e9d9acb09d9983bb0035b1fad896754a64970ad409101e59391ec2051",
+        "bytes": 834466816
+      },
+      "origin": {
+        "id": "tengo-destructuring-bindings",
+        "repository": "github.com/d5/tengo",
+        "image": "public.ecr.aws/d3j8x8q7/swe-bench-202605:kh7ajwvesks1d5kkpeqx7y79sd8238zn-v1.1",
+        "head": "3cad0da7a51b1206c6f01e3f4fbb44b976d5275c",
+        "tree": "a8c6a82ceb4186b06c83b26a3a505bc5488c8063",
+        "f2p_total": 91,
+        "p2p_total": 132
+      },
+      "method": "independent offline grader"
+    }
+  }
+}
