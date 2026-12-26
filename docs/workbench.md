@@ -8,6 +8,10 @@
 
 支持 Linux 和实验性的 macOS。需要 POSIX threads、UTF-8 locale 和同一前台输入／输出 TTY。构建需要带简化读写接口的 libpng 1.6 和 zlib 开发文件（Debian／Ubuntu 可安装 `libpng-dev`），测试另需 Python 3。私有 VT 后端接受 `xterm-kitty`、`xterm`、`screen`、`tmux` 以及后三者的 `-256color` TERM，拒绝其他声明。不再依赖 ncurses／pkg-config，也不自动安装或降级。视口上限 256 行、512 列且不超过 32768 cells；超过明确失败。TERM 声明的 PTY 测试不等于实际终端／复用器的人工体验验收。
 
+## 单次受限任务
+
+用 [`mu tui --runtime restricted`](restricted.md) 提供部署、清单和授权。编辑一次任务后按 Enter 进入审阅，按 Esc 取消。此模式关闭时回收独立资源，不把工作区或租约带入其他会话。
+
 ## 离线演示
 
 ```sh

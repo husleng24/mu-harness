@@ -86,6 +86,8 @@ workspace=$(mktemp -d)
 
 可用[离线示例](docs/task-usage.md#离线走完一次任务)试跑计划、执行、双子任务和重启接续。[任务操作说明](docs/task-usage.md)介绍交互进程、目录规则、Skills、本地 stdio MCP、子任务和 Git 工作树。子任务启用后默认串行，`--parallel 2` 允许两个并发，共享同一份请求额度。工作树共享 Git 元数据，不提供沙箱隔离。
 
+在预装后端的 Linux 客机或装有离线客机镜像的 macOS 上，可用 `mu run --runtime restricted` 或 `mu tui --runtime restricted` 启动[一次性仓库任务](docs/restricted.md)，检查核验结果并单独批准补丁导出。
+
 macOS 小型单文件任务可用 `mu run --isolated-output NAME` 在私有候选区执行，只允许写指定文件。可选的 `--deliver-new` 另行确认并复核交付文件。[实验模式](docs/cli.md#受限单文件任务)禁止联网和派生进程，不提供内存总量上限。
 
 ### 继续之前的会话

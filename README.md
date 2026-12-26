@@ -86,6 +86,8 @@ Use `/plan GOAL` to investigate with read-only tools. Review the proposal, use `
 
 Try the [offline walkthrough](docs/task-usage.md#离线走完一次任务) to plan a change, run two child tasks and resume after a restart. The [task guide](docs/task-usage.md) covers interactive processes, directory rules, Skills, a local stdio MCP server, child tasks and Git worktrees. Child tasks run serially by default when enabled. `--parallel 2` allows two at once under the same request limit. Worktrees share Git metadata and offer no sandbox.
 
+Use [restricted repository tasks](docs/restricted.md) with `mu run --runtime restricted` or `mu tui --runtime restricted` on a provisioned Linux guest or a macOS host with the offline Linux image. Review the verified patch and approve export separately.
+
 For a small, single-file task on macOS, `mu run --isolated-output NAME` restricts the script to a private stage and one writable file. Optional `--deliver-new` requires a separate review and checks the published bytes. This [experimental mode](docs/cli.md#受限单文件任务) blocks network access and forking but has no memory cap.
 
 ### Continue a saved session
