@@ -65,7 +65,7 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
 }
 typedef struct {
     mu_action_t action;
-    int prepares, approvals, reads, cancel_before, cancel_after, observed, fail_observer;
+    int prepares, approvals, reads, cancel_before, cancel_after, observed, fail_observer, resumed;
     char marker[256];
 } effect_t;
 static int cancel_effect(void *context)
@@ -101,7 +101,11 @@ static int propose_effect(void *state, const mu_model_input_t *input, const mu_t
     (void)tools; (void)n; (void)cancel;
     *out = (mu_model_output_t){.request_id=request->id,.decision={MU_DECISION_ACTIONS,&e->action,1}};
     ++e->prepares;
-    if (last->kind == MU_RECORD_USER && last->run_id == 1) {
+    if (e->resumed && last->kind == MU_RECORD_OBSERVATION) {
+        CHECK(last->data.observation.status == MU_ACTION_DENIED);
+        out->decision = (mu_decision_t){.kind=MU_DECISION_COMPLETE};
+        out->text = text("review interrupted effect");
+    } else if (last->kind == MU_RECORD_USER && last->run_id == 1) {
         e->action = (mu_action_t){1,text("bash"),text("{\"cwd\":\".\",\"command\":\"printf X >> marker; exit 1\"}")};
     } else if (last->kind == MU_RECORD_OBSERVATION && last->run_id == 1 && last->request_id == 2) {
         CHECK(last->data.observation.status == MU_ACTION_ERROR);
@@ -138,6 +142,10 @@ static void effect_trial(const char *root, int external, enum interruption stop)
     CHECK(snprintf(e.marker,sizeof(e.marker),"%s/marker",root) > 0);
     o.workspace = root; o.allow_read = o.scope.exec = 1; o.steps = 12;
     if (external) o.receipt = &receipt;
+    if (external && stop == AFTER) {
+        o.requests = 3;
+        CHECK(mu_conversation_prepare(&o, 1, NULL, &o));
+    }
     host.authorization_context = &e;
     if (external) {
         host.authorize_request = allow_effect;
@@ -163,6 +171,22 @@ static void effect_trial(const char *root, int external, enum interruption stop)
     CHECK(!mu_conversation_effects(s,&blocked) && blocked == (stop != BEFORE));
     if (external) CHECK(receipt.local_request == (stop == BEFORE ? 0u : 2u) && receipt.local_run == (stop == BEFORE ? 0u : 1u));
     CHECK(!mu_conversation_close(s));
+    if (external && stop == AFTER) {
+        /* A new native instance cannot erase the failed command, acquire
+         * more dispatches from requests, or replay a historical proposal. */
+        mu_task_options_t instance = {0};
+        e.cancel_after = 0; e.resumed = 1;
+        CHECK(receipt.budget.charged == 1 && !receipt.budget.http);
+        CHECK(mu_conversation_prepare(&o, 1, NULL, &instance) && instance.requests == 2);
+        s = mu_conversation_open(&instance, &model, &error);
+        CHECK(s && !error && !mu_conversation_context(s).count && e.prepares == 1);
+        CHECK(!mu_conversation_effects(s, &blocked) && blocked);
+        CHECK(mu_conversation_run(s, input, &host, &r, &error) == MU_CONVERSATION_RESULT && !error);
+        CHECK(r.has_finish && r.finish == MU_COMPLETED && mu_conversation_blocked(s) == MU_REVIEW_LOCAL);
+        CHECK(e.prepares == 3 && e.approvals == 1 && e.observed == 1 && receipt.local_request == 2);
+        CHECK(!mu_conversation_close(s) && !mu_conversation_prepare(&o, 1, NULL, &instance));
+        CHECK(receipt.budget.granted == 3 && receipt.budget.charged == 3 && !receipt.budget.http);
+    }
     if (stop == BEFORE) CHECK(access(e.marker,F_OK));
     else {
         FILE *f = fopen(e.marker,"r");
@@ -240,6 +264,13 @@ int main(void)
         task.receipt = &funded;
         task.parallel = 1;
         task.requests = 3;
+        funded.known = 1;
+        CHECK(!mu_conversation_prepare(&task, 1, NULL, &instance) && !funded.budget.granted);
+        funded.known = 0;
+        task.require_runtime = 1;
+        CHECK(!mu_conversation_prepare(&task, 1, NULL, &instance) && !funded.budget.granted);
+        CHECK(!mu_conversation_open(&task, &model, &error) && error);
+        task.require_runtime = 0;
         CHECK(mu_conversation_prepare(&task, 0, NULL, &instance));
         CHECK(instance.plan && !instance.parallel && !instance.scope.exec && funded.budget.granted == 3);
         funded.planning = 0;

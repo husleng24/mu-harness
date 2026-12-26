@@ -218,8 +218,152 @@ static void failed_receipt(mu_task_options_t options, mu_history_t *history,
     CHECK(!mu_history_pending(history, &pending) && pending.ref.session && !pending.request);
     CHECK(!mu_history_get(history, pending.ref.session, &info) && info.turns == 1);
     CHECK(info.stopped == stale && info.completed == stale);
+    /* The old process stopped locally, but the writer did not confirm it.
+     * A new conversation cannot claim the previous owner's resources. */
+    {
+        mu_receipt_t restored = {0};
+        options.scope = (mu_local_scope_t){0};
+        options.jobs = 0;
+        options.receipt = &restored;
+        CHECK(!mu_history_receipt(history, info.ref, &restored) && restored.live == 1);
+        CHECK(!mu_conversation_open_saved(&options, &model, history, &info.ref, &error) && error);
+        restored.live = 0;
+        CHECK(!mu_conversation_open_saved(&options, &model, history, &info.ref, &error) && error);
+        CHECK(!mu_history_check(history, info.ref));
+    }
     CHECK(!mu_history_review(history, pending));
     CHECK(!mu_history_get(history, pending.ref.session, &info) && !mu_history_delete(history, info.ref));
+}
+
+static int interrupted_after_write(void *path)
+{
+    struct stat st;
+    return !stat(path, &st) && st.st_size > 0;
+}
+
+static int authorize_once(void *context, const mu_action_t *action)
+{
+    int *approvals = context;
+    if (mu_local_is_reader(action->name)) return 1;
+    return ++*approvals == 1;
+}
+
+/* Close the old history and provider. Establish that the next instance
+ * receives one historical USER, never a native call to replay. */
+static void restart(mu_task_options_t task, const mu_history_scope_t *scope, mu_resume_t *preview)
+{
+    static const char write[] = "tool bash {\"command\":\"printf X >> marker\",\"cwd\":\".\"}";
+    mu_model_adapter_t model = mu_tui_demo_model();
+    mu_host_config_t config = mu_task_host_config(task.steps);
+    mu_turn_input_t input = {.text = write};
+    mu_host_result_t result;
+    mu_history_t *history;
+    mu_history_info_t info;
+    mu_history_pending_t pending;
+    mu_receipt_t original = {.budget={.granted=4, .held=1}}, loaded = {0};
+    mu_task_options_t options;
+    mu_conversation_t *session;
+    const char *error;
+    int approvals = 0, blocked;
+    char path[256];
+    FILE *file;
+    int n = snprintf(path, sizeof(path), "%s/marker", task.workspace);
+    CHECK(n > 0 && (size_t)n < sizeof(path));
+    config.authorize = authorize_once;
+    config.authorization_context = &approvals;
+    config.cancel = (mu_cancel_t){interrupted_after_write, path};
+    task.scope.exec = 1;
+    task.receipt = &original;
+    CHECK(!mu_history_open(scope, NULL, &history));
+    CHECK(mu_conversation_prepare(&task, 1, NULL, &options) && options.requests == 3);
+    session = mu_conversation_open_saved(&options, &model, history, NULL, &error);
+    CHECK(session && !error && mu_conversation_run(session, input, &config, &result, &error) == MU_CONVERSATION_RESULT);
+    CHECK(!error && result.has_finish && result.finish == MU_CANCELLED && result.tool_executed);
+    CHECK(!mu_conversation_ready(session) && approvals == 1 && original.budget.charged == 1);
+    CHECK(!mu_conversation_close(session) && !mu_history_close(history));
+
+    CHECK(!mu_history_open(scope, NULL, &history) && !mu_resume_select(history, 0, 0, 0, 0, preview));
+    CHECK(preview->source.turns == 1 && strstr(preview->json, "\"state\":\"unpublished\""));
+    CHECK(!mu_history_receipt(history, preview->source.ref, &loaded) && loaded.known && loaded.uncertain);
+    CHECK(!loaded.budget.held && loaded.budget.charged == 2 && !loaded.budget.http);
+    CHECK(!mu_history_pending(history, &pending) && pending.turn == 1 && pending.request == 2);
+    CHECK(pending.observed && !pending.published);
+    /* Even a valid selection cannot transfer an outstanding reservation
+     * back to the caller's allowance by restoring an earlier receipt. */
+    original.budget.held = 0;
+    CHECK(!mu_conversation_open_saved(&options, &model, history, &preview->source.ref, &error) && error);
+    CHECK(!mu_history_check(history, preview->source.ref));
+    task.receipt = &loaded;
+    task.requests = 99;
+    CHECK(mu_conversation_prepare(&task, 1, NULL, &options) && options.requests == 2);
+    session = mu_conversation_open_saved(&options, &model, history, &preview->source.ref, &error);
+    CHECK(session && !error && !mu_conversation_context(session).count);
+    CHECK(!mu_conversation_effects(session, &blocked) && blocked);
+    config.cancel = (mu_cancel_t){0};
+    input = (mu_turn_input_t){.text=write,.source=MU_INPUT_HANDOFF,.attachment=preview->json};
+    CHECK(mu_conversation_run(session, input, &config, &result, &error) == MU_CONVERSATION_RESULT && !error);
+    CHECK(result.has_finish && result.finish == MU_REFUSED && approvals == 1);
+    CHECK(mu_conversation_blocked(session) == MU_REVIEW_HISTORY && !mu_conversation_close(session));
+    CHECK(!mu_conversation_prepare(&task, 1, NULL, &options) && loaded.budget.charged == 4);
+    CHECK(mu_history_review(history, pending) && !mu_history_pending(history, &pending));
+    file = fopen(path, "r");
+    CHECK(file && fgetc(file) == 'X' && fgetc(file) == EOF && !ferror(file) && !fclose(file));
+    CHECK(!mu_history_review(history, pending) && !mu_history_get(history, 0, &info) && info.turns == 2);
+    CHECK(!mu_history_receipt(history, info.ref, &loaded) && !mu_budget_left(loaded.budget));
+    CHECK(mu_budget_add(&loaded.budget, 2) && mu_conversation_prepare(&task, 1, NULL, &options));
+    CHECK(options.requests == 2);
+    session = mu_conversation_open_saved(&options, &model, history, &info.ref, &error);
+    CHECK(session && !mu_conversation_effects(session, &blocked) && !blocked);
+    CHECK(mu_conversation_run(session, (mu_turn_input_t){.text="read marker"}, &config, &result, &error)
+          == MU_CONVERSATION_RESULT && !error);
+    CHECK(result.has_finish && result.finish == MU_COMPLETED && approvals == 1);
+    {
+        mu_json_t read_result = {0};
+        const mu_record_t *observation;
+        CHECK(result.context.count == 5);
+        observation = &result.context.records[3];
+        CHECK(observation->kind == MU_RECORD_OBSERVATION && observation->data.observation.status == MU_ACTION_OK);
+        CHECK(mu_json_read(&read_result, observation->data.observation.output.data, observation->data.observation.output.size,
+                           MU_LOCAL_OUTPUT_CAP));
+        CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_doc_get_root(read_result.doc), "content"), "X"));
+        mu_json_close(&read_result);
+    }
+    CHECK(!mu_conversation_close(session) && !mu_history_get(history, 0, &info) && info.turns == 3);
+    CHECK(!mu_history_receipt(history, info.ref, &loaded) && loaded.budget.charged == 6 && !loaded.budget.http);
+    CHECK(!mu_history_delete(history, info.ref) && !mu_history_close(history) && !unlink(path));
+}
+
+static void resume_plan(mu_task_options_t task, mu_history_t *history)
+{
+    mu_model_adapter_t model = mu_tui_demo_model();
+    mu_receipt_t receipt = {.planning=2};
+    mu_plan_t plan = {0};
+    mu_context_t records;
+    mu_task_options_t instance;
+    mu_conversation_t *session;
+    mu_history_ref_t ref;
+    const char *error;
+    task.receipt = &receipt;
+    task.scope.write = 1;
+    CHECK(mu_conversation_prepare(&task, 0, NULL, &instance) && instance.plan && !instance.scope.write);
+    session = mu_conversation_open_saved(&instance, &model, history, NULL, &error);
+    CHECK(session);
+    CHECK(mu_plan_begin(&plan, "write output proposed", 1));
+    turn(session, plan.goal, 1);
+    records = mu_conversation_context(session);
+    CHECK(!mu_plan_capture(&plan, &records) && !mu_plan_accept(&plan));
+    CHECK(!mu_conversation_close(session));
+    ref = mu_history_position(history).ref;
+    CHECK(!mu_history_receipt(history, ref, &receipt) && receipt.planning == 2);
+    receipt.planning = 0;
+    CHECK(!mu_conversation_open_saved(&task, &model, history, &ref, &error) && error);
+    instance.approved = &plan;
+    CHECK(!mu_conversation_open_saved(&instance, &model, history, &ref, &error) && error);
+    task.approved = &plan;
+    session = mu_conversation_open_saved(&task, &model, history, &ref, &error);
+    CHECK(session && !mu_conversation_close(session));
+    mu_plan_clear(&plan);
+    CHECK(!mu_history_check(history, ref) && !mu_history_delete(history, ref));
 }
 
 static void interrupted_batch(mu_history_t *history, mu_resume_t *preview)
@@ -326,6 +470,23 @@ int main(void)
     scope = (mu_history_scope_t){directory, workspace, {(uintmax_t)st.st_dev, st.st_ino}};
     CHECK(!mu_history_open(&scope, &limits, &history));
     options.workspace = workspace; options.workspace_id = &scope.identity; options.allow_read = 1;
+    {
+        mu_task_options_t other = options;
+        char alternate[] = MU_TEST_TMP "/mu-another-XXXXXX", previous[256];
+        int n = snprintf(previous, sizeof(previous), "%s-old", workspace);
+        CHECK(n > 0 && (size_t)n < sizeof(previous) && mkdtemp(alternate));
+        mu_workspace_id_t wrong = scope.identity;
+        ++wrong.inode;
+        other.workspace_id = &wrong;
+        CHECK(!mu_conversation_open_saved(&other, &model, history, NULL, &error) && error);
+        other.workspace = alternate;
+        other.workspace_id = NULL;
+        CHECK(!mu_conversation_open_saved(&other, &model, history, NULL, &error) && error);
+        CHECK(!rmdir(alternate) && !rename(workspace, previous) && !mkdir(workspace, 0700));
+        other.workspace = workspace;
+        CHECK(!mu_conversation_open_saved(&other, &model, history, NULL, &error) && error);
+        CHECK(!rmdir(workspace) && !rename(previous, workspace));
+    }
     memset(answer, 'z', sizeof(answer));
     model.max_bytes = sizeof(answer);
     model.prepare = prepare;
@@ -361,6 +522,8 @@ int main(void)
     CHECK(calls == 4);
     observation_suffix(&options, history, preview);
     corrected_suffix(options, history, preview);
+    resume_plan(options, history);
+    restart(options, &scope, preview);
     failed_receipt(options, history, &scope, 0);
     failed_receipt(options, history, &scope, 1);
     interrupted_batch(history, preview);

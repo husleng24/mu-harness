@@ -149,6 +149,15 @@ const char *mu_history_open(const mu_history_scope_t *scope, const mu_history_li
     return NULL;
 }
 
+const mu_workspace_id_t *mu_history_workspace(const mu_history_t *h, const char *workspace,
+                                              const mu_workspace_id_t *expected)
+{
+    if (!h || !workspace || strcmp(workspace, h->scope.workspace)) return NULL;
+    if (expected && (expected->device != h->scope.identity.device ||
+                     expected->inode != h->scope.identity.inode)) return NULL;
+    return &h->scope.identity;
+}
+
 int mu_history_close(mu_history_t *h)
 {
     int error;

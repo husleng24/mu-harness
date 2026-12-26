@@ -65,6 +65,12 @@ typedef struct {
  * On failure leaves the destination unchanged. */
 const char *mu_history_open(const mu_history_scope_t *scope, const mu_history_limits_t *create,
                             mu_history_t **out);
+/** Return the collection's pinned directory identity only for the same
+ * canonical workspace and (if supplied) expected identity. Borrow through
+ * history close. No I/O or grant. The caller must still check the actual
+ * root against this identity when opening its workspace. NULL on mismatch. */
+const mu_workspace_id_t *mu_history_workspace(const mu_history_t *history, const char *workspace,
+                                              const mu_workspace_id_t *expected);
 /** Consume the owner, even on cleanup failure. NULL succeeds. An interrupted
  * turn has no synthesized terminal diagnostic. Close the Host first. */
 int mu_history_close(mu_history_t *history);

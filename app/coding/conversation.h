@@ -24,14 +24,23 @@ typedef struct {
 /** Derive an instance selection from a workbench's already authorized task.
  * Requires a task receipt. Seed a fresh metered task from requests once; an
  * offline task without delegation or an existing grant remains unmetered.
+ * A known offline receipt requires an explicit grant before metered work.
  * A pending plan without an explicitly accepted revision loses effect grants.
  * The accepted plan supplies guidance, never permissions. Returns zero if
- * exhausted, leaving both outputs unchanged. No provider or workspace I/O. */
+ * exhausted, no receipt is provided or a one-shot lease is supplied or
+ * required, leaving both outputs unchanged. No provider or workspace I/O. */
 int mu_conversation_prepare(const mu_task_options_t *task, int metered, const mu_plan_t *accepted,
                             mu_task_options_t *instance);
 /** Like mu_conversation_open with explicit history or delegation bindings.
  * No history support means any requested history is rejected. The session
- * closes any delegation queue it creates, never a borrowed queue. */
+ * closes any delegation queue it creates, never a borrowed queue.
+ * A selected history requires the same workspace path and pinned identity.
+ * Before binding a revision, reconcile unconfirmed resources and load its
+ * receipt with mu_history_receipt if present. Only an explicitly authorized
+ * grant may be added. Keep recovered charges, including unsettled holds,
+ * and known attempt counts. Continue an outstanding plan read-only at its
+ * current or a newer revision, or supply its explicitly accepted revision.
+ * Failure creates no turn or model request. */
 mu_conversation_t *mu_conversation_start(const mu_task_options_t *options, const mu_model_adapter_t *model,
     const mu_conversation_binding_t *binding, const char **error);
 /** Sample idle workbench resources and checkpoint a changed live count or
@@ -56,7 +65,7 @@ mu_conversation_t *mu_conversation_open(const mu_task_options_t *options,
 /** Open a new model lifetime with an explicitly selected history. A NULL
  * revision starts a new saved session. Selection may read local metadata but
  * only USER publication creates a turn. Borrows the exclusive history through
- * successful close. All other ownership rules follow mu_conversation_open. */
+ * successful close. Workspace and receipt checks follow mu_conversation_start. */
 mu_conversation_t *mu_conversation_open_saved(const mu_task_options_t *options,
     const mu_model_adapter_t *model, mu_history_t *history, const mu_history_ref_t *revision,
     const char **error);

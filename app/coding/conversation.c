@@ -27,10 +27,11 @@ int mu_conversation_prepare(const mu_task_options_t *task, int metered, const mu
 {
     mu_task_options_t o = *task;
     mu_budget_t budget;
-    if (!o.receipt) return 0;
+    if (!o.receipt || o.runtime || o.require_runtime) return 0;
     budget = o.receipt->budget;
     /* Funding belongs to the task, even if planning removes delegation. */
     if (metered || o.parallel || budget.granted) {
+        if (!budget.granted && o.receipt->known) return 0;
         if (!budget.granted) budget.granted = o.requests;
         o.requests = mu_budget_left(budget);
         if (!o.requests) return 0;
@@ -47,10 +48,6 @@ static mu_conversation_t *open_conversation(const mu_task_options_t *options,
     mu_conversation_t *s;
     mu_host_config_t config = mu_task_host_config(options->steps);
     int root;
-    if (!options->allow_read) { *error = "Workspace read/send consent required"; return NULL; }
-    if (options->runtime || options->candidate.output || !mu_task_candidate_scope(options)) {
-        *error = "Restricted candidates require a one-shot task"; return NULL;
-    }
     *error = "Cannot allocate bounded session storage";
     s = calloc(1, sizeof(*s));
     if (s == NULL) return NULL;
@@ -74,6 +71,31 @@ static mu_conversation_t *open_conversation(const mu_task_options_t *options,
     }
     *error = NULL; return s;
 }
+#ifdef MU_WITH_STORE
+/* A tracked live count is exempt from the pending-job check only for
+ * resources actually owned by this instance. Check the saved revision
+ * before attaching a new owner or accepting a larger grant. */
+static const char *resume_receipt(mu_history_t *history, mu_history_ref_t revision, const mu_task_options_t *options)
+{
+    const mu_receipt_t *receipt = options->receipt;
+    mu_receipt_t saved = {0};
+    const char *error = mu_history_receipt(history, revision, &saved);
+    if (error) return error;
+    if (saved.live) return "Reconcile unconfirmed resources before resuming";
+    if (!saved.known) return NULL;
+    if (!receipt || !receipt->known || receipt->budget.granted < saved.budget.granted ||
+        receipt->budget.charged != saved.budget.charged || receipt->budget.held ||
+        receipt->budget.http != saved.budget.http)
+        return "Reload the task receipt at the selected revision before resuming";
+    if (saved.planning) {
+        int revising = options->plan && receipt->planning >= saved.planning;
+        int starting = !options->plan && options->approved && options->approved->accepted &&
+            options->approved->revision == saved.planning;
+        if (!revising && !starting) return "Resume the read-only plan or confirm its selected revision";
+    }
+    return NULL;
+}
+#endif
 mu_conversation_t *mu_conversation_start(const mu_task_options_t *options, const mu_model_adapter_t *model,
     const mu_conversation_binding_t *binding, const char **error)
 {
@@ -81,10 +103,23 @@ mu_conversation_t *mu_conversation_start(const mu_task_options_t *options, const
     mu_conversation_t *s;
 #ifdef MU_WITH_STORE
     mu_turn_journal_t journal;
+    mu_task_options_t selected;
 #endif
+    if (!options->allow_read) { *error = "Workspace read/send consent required"; return NULL; }
+    if (options->runtime || options->require_runtime || options->candidate.output || !mu_task_candidate_scope(options)) {
+        *error = "Restricted candidates require a one-shot task"; return NULL;
+    }
     if (binding->revision && !binding->history) { *error = "Missing selected history"; return NULL; }
     if (binding->history) {
 #ifdef MU_WITH_STORE
+        selected = *options;
+        selected.workspace_id = mu_history_workspace(binding->history, options->workspace, options->workspace_id);
+        if (!selected.workspace_id) { *error = "History and task workspace differ"; return NULL; }
+        options = &selected;
+        if (binding->revision) {
+            *error = resume_receipt(binding->history, *binding->revision, options);
+            if (*error) return NULL;
+        }
         *error = mu_history_bind(binding->history, binding->revision, options->model ? options->provider : "offline",
             options->model ? options->model : "demo", mu_local_is_reader, &journal);
         if (*error) return NULL;
