@@ -9,72 +9,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* History and notes are explicitly selected USER fields. Do not import old
- * task envelopes, tool registrations, model configuration or authorizations. */
-typedef struct {
-    yyjson_mut_doc *doc;
-    yyjson_mut_val *items;
-    size_t used;
-} handoff_t;
-
-static int append_item(void *context, const char *json)
-{
-    handoff_t *h = context;
-    size_t n = strlen(json);
-    mu_json_t item = {0};
-    yyjson_mut_val *copy;
-    if (n >= MU_CONTEXT_ATTACHMENT_CAP - h->used) return 1;
-    if (!mu_json_read(&item, json, n, MU_CONTEXT_ATTACHMENT_CAP)) { mu_json_close(&item); return 1; }
-    copy = yyjson_val_mut_copy(h->doc, yyjson_doc_get_root(item.doc));
-    mu_json_close(&item);
-    if (!copy || !yyjson_mut_arr_append(h->items, copy)) return 1;
-    h->used += n + 1;
-    return 0;
-}
-
 static int now_seconds(size_t *out)
 {
     time_t now = time(NULL);
     if (now < 0 || (uintmax_t)now > SIZE_MAX) return 0;
     *out = (size_t)now;
     return 1;
-}
-
-static int attach(mu_store_t *store, size_t parent, const char *key, const char *version, mu_task_context_t *task)
-{
-    mu_json_t initial = {0};
-    handoff_t h = {0};
-    char *encoded;
-    size_t size;
-    int error = 1;
-    if (!mu_json_read(&initial, task->input.data, task->input.size, task->input.size)) goto done;
-    h.doc = yyjson_doc_mut_copy(initial.doc, NULL);
-    if (!h.doc || !(h.items = yyjson_mut_arr(h.doc)) ||
-        !yyjson_mut_obj_add_val(h.doc, yyjson_mut_doc_get_root(h.doc), key ? "knowledge" : "handoff", h.items)) goto done;
-    if (key) {
-        size_t now;
-        if (!now_seconds(&now) || mu_knowledge_recall(store, key, version, now, append_item, &h) != MU_KNOWLEDGE_OK)
-            goto done;
-    } else if (mu_store_visit(store, MU_STORE_HANDOFF, parent, 0, append_item, &h)) goto done;
-    encoded = yyjson_mut_write(h.doc, 0, &size);
-    if (!encoded) goto done;
-    free((void *)task->input.data);
-    task->input = (mu_bytes_t){(unsigned char *)encoded, size};
-    error = 0;
-done:
-    if (h.doc) yyjson_mut_doc_free(h.doc);
-    mu_json_close(&initial);
-    return error;
-}
-
-int mu_cli_handoff(mu_store_t *store, size_t parent, mu_task_context_t *task)
-{
-    return attach(store, parent, NULL, NULL, task);
-}
-
-int mu_cli_recall(mu_store_t *store, const char *key, const char *version, mu_task_context_t *task)
-{
-    return !key || attach(store, 0, key, version, task);
 }
 
 static int id(const char *p, size_t *out)

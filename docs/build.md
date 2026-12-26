@@ -83,6 +83,8 @@ ctest --test-dir build-env -R '^(environment|repository_guard)$' --no-tests=erro
 
 `MU_BUILD_TOOLS=ON` 同时提供可分别链接的 `mu_mcp`（服务）、`mu_git`（Git 协议）、`mu_guidance`（规则与技能）、`mu_verification`（核对与快照）、`mu_candidate`（受限输出与交付）、`mu_worktrees`（工作树管理）。服务、核验和交付不链接 `mu_tools`；参考 `test_mcp`、`test_verification` 和 `test_delivery`。路径发现改用 `workspace/discovery.h`，任务报告、工作树和本地交付分别用 `workspace/changes.h`、`workspace/worktrees.h`、`workspace/transfer.h`。
 
+保留默认 `MU_BUILD_HOST=ON` 并启用 `MU_BUILD_TOOLS=ON` 即可嵌入编码应用，无需 CLI、TUI、模型服务或网络。一次性任务链接 [`mu_submission`](../app/coding/submission.h)：`mu_run_options_defaults` → 填入获准范围、任务和预算 → `mu_submission_open` → `mu_submission_run` → 检查 `mu_submission_result` → 如需交付另行确认 → `mu_submission_close`。失败也要关闭非空所有者。跨轮会话链接 [`mu_conversation`](../app/coding/conversation.h)。参考 [submission](../tests/coding/test_submission.c) 和 [conversation](../tests/coding/test_conversation.c)；`ctest --test-dir build -R '^(submission|conversation|run|run_memory)$' --no-tests=error --output-on-failure`。持久化须另行编译 Store 和明确选择，启用 Store 不等于同意记录。
+
 普通 C 调用方链接 `mu_environment`，从 [`environment.h`](../environment/environment.h) 进入。[独立示例测试](../tests/environment/test_environment.c) 演示条件写、按 argv 运行项目程序、用保留日志核验一次执行和显式关闭。未启用执行的环境不会启动程序；普通执行继承操作系统权限，关闭原生写入并不能限制程序写入。受限模式必须借用已准入的 Darwin [`mu_stage_t`](../environment/workspace/stage.h) 或 Linux [`mu_runtime_t`](../environment/runtime.h)，不能用普通工作目录代替。`mu_environment_run` 返回 0 只表示可以检查结果；非零退出、超时、输出不完整和清理失败不是同一件事。
 
 `MU_BUILD_ENVIRONMENT=ON` 同时提供独立的 [`mu_repository`](../app/coding/repository.h)，仅链接 `mu_environment`。`repository_guard` 验证缺少后端时的拒绝与只读核对，**不运行特权配置或仓库命令**。受限仓库的真实编译、Fake 任务与故障注入需要另建一次性 Linux 客机，见[专用验收入口](repository-runtime.md#离线验收)。这些结构的调用方须零初始化并重新编译；普通 CLI 不自动选择仓库模式。

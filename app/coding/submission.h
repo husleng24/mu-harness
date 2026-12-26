@@ -1,0 +1,98 @@
+#ifndef MU_SUBMISSION_H
+#define MU_SUBMISSION_H
+#include "agents.h"
+#include "mu_store.h"
+
+/** @file submission.h
+ * @brief One-shot coding application. No terminal, credential or transport dependency.
+ */
+/** Explicit task selection. Use mu_run_options_defaults(), then supply text,
+ * workspace, read consent, steps and a positive dispatch grant. The application
+ * owns the scope's services, receipt, delegation, reports and memory binding;
+ * do not supply external owners. No persistence or delivery by default. */
+typedef struct {
+    mu_task_options_t task;
+    mu_memory_options_t memory; /**< One-task context policy and complete-group limits. */
+    const char *mode; /**< Optional display name; never used to select policy. */
+    const char *directory; /**< Explicit journal directory, or NULL. */
+    size_t parent; /**< Handoff source; zero for a fresh task. */
+    const char *recall; /**< Explicit read-only knowledge directory, or NULL. */
+    const char *key, *version; /**< Required exact note selection for recall only. */
+    int activity; /**< Frontend requests local operation metadata. */
+    int diff; /**< Include local text changes in the report. */
+    const char *track; /**< Optional selected baseline before the first action. */
+    const char *actual, *reference; /**< Required comparison pair or both NULL. */
+    int check_feedback; /**< Share snapshot verdicts for approved operations on actual. */
+} mu_run_options_t;
+
+/** Callbacks are synchronous; never reenter or retain callback arguments.
+ * No scheduling on missing consent. context is also the child approval context. */
+typedef struct {
+    void *context;
+    mu_cancel_t cancel;
+    mu_host_authorization_t (*authorize)(void *context, const mu_request_t *request);
+    mu_agent_factory_t child;
+    mu_agent_review_t review_child;
+    /** Optional root metadata notification before opening any journal. Zero stops preparation. */
+    int (*loaded)(void *context, int present, size_t bytes, const char *warnings);
+    /** Required to launch a configured service. Discovery is not call approval. */
+    mu_host_authorization_t (*launch)(void *context, const char *command);
+    /** Optional local discovery display. Zero stops the service before inference. */
+    int (*discovered)(void *context, const char *info);
+} mu_submission_policy_t;
+
+typedef struct mu_submission mu_submission_t; /**< Exclusive, single-use owner. */
+/** Independent facts. No Host result before dispatch; no approval implied by
+ * a preview. All pointers (including retained adapter states) belong to the
+ * submission. Do not close or modify them. Inspect only between calls. */
+typedef struct {
+    mu_local_scope_t scope; /**< Frozen approval scope; not authorization. */
+    const mu_receipt_t *receipt;
+    const char *summary_instructions; /**< NULL means no auxiliary model. */
+    const char *isolated_output; /**< Sole writable leaf for the Darwin candidate, otherwise NULL. */
+    int dispatched;
+    mu_result_t api;
+    mu_session_result_t session; /**< Meaningful when dispatched and api == MU_OK. */
+    size_t summary_limit, child_http, http; /**< Byte bound, child attempts and total known attempts. */
+    size_t run; /**< Persistent run ID or zero. */
+    const mu_host_journal_t *journal; /**< Borrow for read-only activity inspection after finish. */
+    int archive_error, pending_unknown;
+    mu_store_pending_t pending;
+    const char *children, *report, *settlement, *check_error;
+    int incomplete, cancelled; /**< Required inspection missing or cancelled, not an inferred rollback. */
+    int ready; /**< Protocol and selected gates passed. Does not imply goal success or delivery. */
+    const char *preview; /**< Complete local preview requiring separate approval, or NULL. */
+} mu_submission_result_t;
+
+/** Same selection as the default CLI (Decision, two recent groups). No
+ * workspace, task, grant, service, credential access or implicit approval. */
+mu_run_options_t mu_run_options_defaults(void);
+/** Select static main model instructions without opening a workspace or
+ * journal. Bind a provider to the same immutable selection before open. */
+const char *mu_submission_instructions(const mu_run_options_t *options);
+/** Prepare once without inference or service launch. Copy options and policy;
+ * borrow immutable strings and callback state through successful close. The
+ * loaded callback may report root metadata before a subsequent failure.
+ * Returns NULL on success or a static diagnostic. On *any* return close a
+ * non-NULL owner. On failure inspect diagnostics only; never dispatch. */
+const char *mu_submission_open(const mu_run_options_t *options, const mu_submission_policy_t *policy,
+                               mu_submission_t **owner);
+/** Borrow metadata through the next operation or close. No I/O. */
+const mu_submission_result_t *mu_submission_result(const mu_submission_t *owner);
+/** Dispatch at most once, settle services, account for attempts, check selected
+ * evidence and finish the journal even on an unsuccessful Host outcome. Supply
+ * fresh model bindings; provide a summary iff requested. Owners and release
+ * remain with the caller until successful close. Optional attempts callbacks
+ * report totals for this submission only. A diagnostic means no dispatch;
+ * otherwise inspect the result, including API, cleanup and persistence facts. */
+const char *mu_submission_run(mu_submission_t *owner, const mu_agent_model_t *model,
+                              const mu_agent_model_t *summary);
+/** After separate operator approval of the exact preview only. Consume once;
+ * receipt holds MU_LOCAL_OUTPUT_CAP+1 bytes. On diagnostic inspect any returned
+ * untrusted receipt; never retry an uncertain publication. */
+const char *mu_submission_accept(mu_submission_t *owner, char *receipt, size_t capacity);
+/** Close a possibly partial owner and set it to NULL on release. A diagnostic
+ * may report a failed final Store close even after release. If still non-NULL,
+ * retain all configuration and retry cleanup only, never the work. */
+const char *mu_submission_close(mu_submission_t **owner);
+#endif

@@ -1,6 +1,6 @@
 #ifndef MU_OPTIONS_H
 #define MU_OPTIONS_H
-#include "task.h"
+#include "submission.h"
 /** @file options.h
  * @brief Frontend argument parsing for single tasks and workbench startup.
  */
@@ -22,22 +22,6 @@ typedef struct {
  * Store-free builds reject selection flags. Both outputs are unchanged on
  * failure. The initial draft is always text, even when it resembles a flag. */
 int mu_task_options_start(int argc, char **argv, mu_task_options_t *options, mu_task_start_t *start);
-/** CLI-only extensions. No interactive settings or ambient grants are consulted. */
-typedef struct {
-    mu_task_options_t task; /**< Common task options; strings borrow argv or static defaults. */
-    mu_memory_options_t memory; /**< One-task context policy and complete-group limits. */
-    const char *mode; /**< Name of the selected policy for diagnostics. */
-    const char *directory; /**< Explicit journal directory, or NULL. */
-    size_t parent; /**< Handoff source; zero for a fresh task. */
-    const char *recall; /**< Explicit read-only knowledge directory, or NULL. */
-    const char *key; /**< Required for recall only. */
-    const char *version; /**< Exact recall version, not an inferred fallback. */
-    int activity; /**< Explicitly list operation metadata and observed file change paths on stderr. */
-    int diff; /**< Include local text changes on stderr. */
-    const char *track; /**< Optional selected baseline path before the first action. */
-    const char *actual, *reference; /**< Optional authorized result and pinned reference paths. */
-    int check_feedback; /**< Share snapshot verdicts for approved file operations on actual. */
-} mu_run_options_t;
 /** Parse a one-shot command without I/O. Requires absolute workspace, --allow-read,
  * model, task and explicit --requests shared by main and summary dispatches.
  * Omitted --memory selects decision. Decision retains two complete groups

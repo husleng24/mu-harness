@@ -12,22 +12,23 @@ static int bounded(const char *value, size_t minimum, size_t limit, size_t *out)
 static int select_memory(mu_run_options_t *run, int keep_set)
 {
     mu_memory_options_t *m = &run->memory;
-    if (!run->mode) run->mode = "decision";
+    mu_run_options_t defaults = mu_run_options_defaults();
+    if (!run->mode) run->mode = defaults.mode;
     if (!strcmp(run->mode, "keep")) return !keep_set && !m->trigger_groups;
     if (!strcmp(run->mode, "decision")) {
         m->mode = MU_MEMORY_DECISION;
         /* Preserve two recent steps of a tool chain before the first rebuild.
          * An explicit zero remains invalid, even when --memory is omitted. */
-        if (!keep_set) m->keep_groups = 2;
-        return m->keep_groups && !m->trigger_groups;
+        if (!keep_set) m->keep_groups = defaults.memory.keep_groups;
+        return mu_memory_options_valid(m);
     }
-    if (!keep_set || m->trigger_groups <= m->keep_groups) return 0;
+    if (!keep_set) return 0;
     if (!strcmp(run->mode, "window")) m->mode = MU_MEMORY_WINDOW;
     else if (!strcmp(run->mode, "summary")) m->mode = MU_MEMORY_SUMMARY;
-    else if (!strcmp(run->mode, "adaptive") && m->keep_groups) m->mode = MU_MEMORY_ADAPTIVE;
-    else if (!strcmp(run->mode, "checkpoint") && m->keep_groups) m->mode = MU_MEMORY_CHECKPOINT;
+    else if (!strcmp(run->mode, "adaptive")) m->mode = MU_MEMORY_ADAPTIVE;
+    else if (!strcmp(run->mode, "checkpoint")) m->mode = MU_MEMORY_CHECKPOINT;
     else return 0;
-    return 1;
+    return mu_memory_options_valid(m);
 }
 /* Only a one-shot command has a Memory policy and explicit dispatch budget.
  * The workbench overlays its own bounded, possibly saved, session limits. */

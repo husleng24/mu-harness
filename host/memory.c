@@ -64,8 +64,9 @@ mu_result_t mu_memory_check(const mu_context_t *source, size_t first_record, siz
     return MU_OK;
 }
 
-static int valid_options(const mu_memory_options_t *options)
+int mu_memory_options_valid(const mu_memory_options_t *options)
 {
+    if (!options) return 0;
     switch (options->mode) {
     case MU_MEMORY_KEEP: return 1;
     case MU_MEMORY_DECISION: return options->keep_groups && !options->trigger_groups;
@@ -83,7 +84,7 @@ static mu_result_t plan(void *configuration, const mu_context_t *source, size_t 
     mu_memory_plan_t next = { MU_MEMORY_KEEP, first_record };
     size_t current, trigger;
     mu_result_t rc;
-    if (!options || !out || !valid_options(options)) return MU_INVALID_ARGUMENT;
+    if (!out || !mu_memory_options_valid(options)) return MU_INVALID_ARGUMENT;
     rc = mu_memory_check(source, first_record, &current);
     if (rc != MU_OK) return rc;
     trigger = options->mode == MU_MEMORY_DECISION ? options->keep_groups : options->trigger_groups;

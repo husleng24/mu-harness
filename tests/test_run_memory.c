@@ -127,7 +127,7 @@ static int decision_prepare(struct mu_provider *f, const mu_model_input_t *input
 
 static void decision_run(char *workspace, const volatile sig_atomic_t *cancel, int persist, int use_default)
 {
-    char directory[] = "/tmp/mu-evidence-XXXXXX", path[256], content[256];
+    char directory[] = MU_TEST_TMP "/mu-evidence-XXXXXX", path[256], content[256];
     char *args[19] = {"--provider", "deepseek", "--model", "fixture-model", "--workspace", workspace, "--allow-read",
         "--steps", use_default ? "13" : "11", "--requests", use_default ? "7" : "6"};
     int argc = 11, fd;
@@ -354,7 +354,7 @@ static void recall_run(char *workspace, char *dir, const volatile sig_atomic_t *
 
 static void stored_run(char *workspace, const volatile sig_atomic_t *cancel)
 {
-    char dir[] = "/tmp/mu-cli-store-XXXXXX", path[256];
+    char dir[] = MU_TEST_TMP "/mu-cli-store-XXXXXX", path[256];
     char *first[] = {"--provider", "deepseek", "--model", "fixture-model", "--workspace", workspace, "--allow-read",
         "--requests", "4", "--steps", "5", "--memory", "summary", "--memory-trigger-groups", "1",
         "--memory-keep-groups", "0", "--store", dir, "--activity", "--track", "facts", "--save-snapshots",
@@ -392,7 +392,7 @@ static void stored_run(char *workspace, const volatile sig_atomic_t *cancel)
 
 int main(void)
 {
-    char workspace[] = "/tmp/mu-memory-cli-XXXXXX", path[256], output[24576];
+    char workspace[] = MU_TEST_TMP "/mu-memory-cli-XXXXXX", path[256], output[24576];
     volatile sig_atomic_t cancel = 0;
     int saved_out = dup(STDOUT_FILENO), saved_err = dup(STDERR_FILENO), fd, i;
     FILE *capture = tmpfile(); size_t size;
