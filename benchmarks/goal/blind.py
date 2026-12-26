@@ -46,11 +46,7 @@ def checked(manifest, archive, locked, history, expected, cache, index_sha256):
     return draft, fixed, tasks, approval, v.parse(raw)
 
 
-def assemble(cache, index, crane, store, slot, info):
-    private(store)
-    target = store/slot
-    if target.exists() or target.is_symlink():
-        raise FileExistsError('occupied slot')
+def descriptor(cache, index, info):
     name = info['row']['id']
     raw = (cache/(name+'-manifest.json')).read_bytes()
     manifest = v.parse(raw)
@@ -60,7 +56,16 @@ def assemble(cache, index, crane, store, slot, info):
     v.require(info.get('expected_config', config) == config, 'image differs from frozen task')
     if name in v.D:
         v.require(config == smoke.TASKS[name][1], 'diagnostic image drift')
-    task = dict(image=info['image'], manifest_sha256=v.sha(raw), expected_image_sha256=config)
+    return dict(image=info['image'], manifest_sha256=v.sha(raw), expected_image_sha256=config)
+
+
+def assemble(cache, index, crane, store, slot, info):
+    private(store)
+    target = store/slot
+    if target.exists() or target.is_symlink():
+        raise FileExistsError('occupied slot')
+    task = descriptor(cache, index, info)
+    name = info['row']['id']
     with tempfile.TemporaryDirectory(dir=store) as tmp:
         folder = Path(tmp)
         disk = rootfs.export(cache, name, crane, folder/'input.disk', task=task)
@@ -149,25 +154,15 @@ def reproduce(cache, index, crane, store, slot, info, disk, original, reserve):
     path = folder/'input.disk'
     catalog.check_disk(path, disk)
     v.require(disk == v.parse((folder/'disk.json').read_bytes()), 'changed disk receipt')
-    v.require(shutil.disk_usage(store).free >= reserve+disk['bytes'], 'insufficient rebuild space')
-    with tempfile.TemporaryDirectory(dir=store) as temp:
-        rebuilt = assemble(cache, index, crane, Path(temp), slot, info)
-        other = Path(temp)/slot/'input.disk'
-        v.require(other.is_file() and not other.is_symlink() and not path.samefile(other),
-                  'expected an independent disk')
-        compared = 0
-        with path.open('rb') as left, other.open('rb') as right:
-            while True:
-                a, b = left.read(1024*1024), right.read(1024*1024)
-                if a != b or not a:
-                    identical = not a and not b and compared == disk['bytes']
-                    break
-                compared += len(a)
-        record = dict(rebuilt=rebuilt, compared_bytes=compared, identical=identical and disk == rebuilt,
-                      receipts=receipts(folder))
-        with (folder/'rebuild.json').open('x') as out:
-            out.write(v.canonical(record))
-        v.require(record['identical'] and shutil.disk_usage(store).free >= reserve, 'unverified reproduction')
+    v.require(shutil.disk_usage(store).free >= reserve, 'insufficient rebuild space')
+    task = descriptor(cache, index, info)
+    record = rootfs.rebuild(cache, info['row']['id'], crane, path, task=task)
+    record['identical'] = (record['identical'] and record['compared_bytes'] == disk['bytes']
+                           and record['rebuilt'] == disk)
+    record['receipts'] = receipts(folder)
+    with (folder/'rebuild.json').open('x') as out:
+        out.write(v.canonical(record))
+    v.require(record['identical'] and shutil.disk_usage(store).free >= reserve, 'unverified reproduction')
     # Never remove a substituted file, even if it has the same bytes.
     current = path.lstat()
     v.require(os.path.samestat(original, current) and current.st_ctime_ns == original.st_ctime_ns
@@ -191,7 +186,7 @@ def freeze(manifest, archive, locked, history, expected, cache, index_sha256, cr
         path = store/slot/'input.disk'
         if discard_reproducible_disks:
             original = path.lstat()
-            v.require(shutil.disk_usage(store).free >= reserve+disk['bytes'], 'insufficient rebuild space')
+            v.require(shutil.disk_usage(store).free >= reserve, 'insufficient rebuild space')
         head, tree = observe(probe, path, disk)
         v.require(head.startswith(info['base']), 'wrong baseline')
         if discard_reproducible_disks:

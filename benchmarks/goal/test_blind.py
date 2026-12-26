@@ -1,9 +1,11 @@
 """End-to-end preparation from synthetic private inputs. No network or guest."""
 from contextlib import redirect_stderr, redirect_stdout
 import io
+import os
 import re
 import subprocess
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from test_catalog import SyntheticInputs, write
@@ -115,7 +117,10 @@ class Blind(SyntheticInputs, unittest.TestCase):
         def one_at_a_time(path, job):
             self.assertEqual(list(self.store.rglob('input.disk')), [path])
             return self.probe(path, job)
-        with patch.object(blind.rootfs, 'export', wraps=blind.rootfs.export) as runs:
+        with patch.object(blind.rootfs, 'pack', wraps=blind.rootfs.pack) as runs, patch(
+                'shutil.disk_usage') as space:
+            # Exactly the reserve remains. The second generation must not write a second disk.
+            space.return_value.free = 20480*1024**2
             result = self.compact(one_at_a_time)
             self.assertEqual(runs.call_count, 18)
         frozen = self.store/'draft/manifest.json'
@@ -183,21 +188,110 @@ class Blind(SyntheticInputs, unittest.TestCase):
         self.assertFalse(any(self.store.iterdir()))
 
     def test_byte_comparison_not_just_export_receipts(self):
-        original, runs = blind.rootfs.export, []
-        def mismatch(cache, name, crane, disk, **kw):
-            result = original(cache, name, crane, disk, **kw)
-            runs.append(result)
-            if len(runs) == 2:
-                disk.chmod(0o600)
-                disk.write_bytes(b'x'*result['bytes'])
-                disk.chmod(0o400)
+        compare = blind.rootfs.compare_stream
+        def forged(stream, original):
+            disk = original.read()
+            changed = bytes([disk[0] ^ 1])+disk[1:]
+            result = compare(stream, io.BytesIO(changed))
+            self.assertEqual(result['disk_sha256'], v.sha(disk))
+            self.assertFalse(result['identical'])
             return result
-        with patch.object(blind.rootfs, 'export', side_effect=mismatch), self.assertRaises(ValueError):
+        with patch.object(blind.rootfs, 'compare_stream', side_effect=forged), self.assertRaises(ValueError):
             self.compact()
-        self.assertEqual(len(runs), 2)
-        self.assertEqual(runs[0], runs[1])
         self.assertTrue((self.store/'D1/input.disk').exists())
         self.assertFalse((self.store/'draft').exists())
+
+    def test_exact_bytes_length_padding_and_digest(self):
+        class ShortReads(io.BytesIO):
+            def read(self, size):
+                if size < 1 or size > 1024*1024:
+                    raise AssertionError('unbounded read')
+                return super().read(min(size, 113))
+
+        for size in (1, 511, 512, 513, 1050500):
+            raw = b'x'*size
+            full = raw+bytes(-size%512)
+            for original in (full, full[:-1], full+b'x', full[:-1]+b'y', full+bytes(512)):
+                with self.subTest(size=size, original=len(original)):
+                    result = blind.rootfs.compare_stream(ShortReads(raw), io.BytesIO(original))
+                    self.assertEqual(result['identical'], original == full)
+                    self.assertEqual(result['disk_sha256'], v.sha(full))
+                    self.assertEqual(result['bytes'], len(full))
+                    self.assertEqual(result['padding_bytes'], len(full)-size)
+        with self.assertRaises(ValueError):
+            blind.rootfs.compare_stream(io.BytesIO(), io.BytesIO())
+
+    def test_independent_digest_required_even_after_exact_comparison(self):
+        compare = blind.rootfs.compare_stream
+        def stale(stream, original):
+            return dict(compare(stream, original), disk_sha256='b'*64)
+        with patch.object(blind.rootfs, 'compare_stream', side_effect=stale), self.assertRaises(ValueError):
+            self.compact()
+        self.assertTrue((self.store/'D1/input.disk').is_file())
+        self.assertFalse((self.store/'draft').exists())
+
+    def test_export_exit_failure_after_complete_output(self):
+        def nonzero(path, job):
+            self.crane.write_text('#!/bin/sh\ncat; exit 4\n')
+            return self.probe(path, job)
+        with self.assertRaises(ValueError):
+            self.compact(nonzero)
+        self.assertTrue((self.store/'D1/input.disk').is_file())
+        self.assertFalse((self.store/'draft').exists())
+
+    def test_compressor_exit_failure_after_complete_output(self):
+        broken = self.root/'gzip-failure'
+        broken.write_text('#!/bin/sh\n/usr/bin/gzip "$@"\nexit 9\n')
+        broken.chmod(0o700)
+        start = subprocess.Popen
+        def launch(command, **kwargs):
+            if command[0] == '/usr/bin/gzip' and kwargs['stdout'] == subprocess.PIPE:
+                command = [broken, *command[1:]]
+            return start(command, **kwargs)
+        with patch('subprocess.Popen', side_effect=launch), self.assertRaisesRegex(ValueError, 'compression'):
+            self.compact()
+        self.assertTrue((self.store/'D1/input.disk').is_file())
+        self.assertFalse((self.store/'draft').exists())
+
+    def test_space_dips_while_rebuilding(self):
+        compare = blind.rootfs.compare_stream
+        with patch('shutil.disk_usage') as space:
+            space.return_value.free = 20480*1024**2
+            def drop(stream, original):
+                result = compare(stream, original)
+                space.return_value.free -= 1
+                return result
+            with patch.object(blind.rootfs, 'compare_stream', side_effect=drop), self.assertRaises(ValueError):
+                self.compact()
+        self.assertTrue((self.store/'D1/input.disk').is_file())
+        self.assertFalse((self.store/'draft').exists())
+
+    def test_stalled_export_is_stopped(self):
+        def stalled(path, job):
+            self.crane.write_text('#!/bin/sh\nexec sleep 20\n')
+            return self.probe(path, job)
+        with patch.object(blind.rootfs, 'STREAM_SECONDS', 0.25), self.assertRaises((ValueError, TimeoutError)):
+            self.compact(stalled)
+        self.assertTrue((self.store/'D1/input.disk').is_file())
+        self.assertFalse((self.store/'draft').exists())
+
+    def test_bidirectional_pipeline_above_pipe_capacity(self):
+        # The producer writes incompressible output before reading a large input.
+        self.bin_file = self.root/'fixture'
+        self.bin_file.write_bytes(os.urandom(2*1024*1024))
+        self.crane.write_text('#!/bin/sh\ncat "' + str(self.bin_file) + '"\ncat\n')
+        folder = self.store/'test'
+        folder.mkdir(mode=0o700)
+        task = dict(image='fake', expected_image_sha256='0'*64, manifest_sha256='a'*64)
+        def large(cache, name, task, stream):
+            stream.write(self.bin_file.read_bytes())
+        disk = folder/'input.disk'
+        with patch.object(blind.rootfs, 'pack', side_effect=large), patch.object(blind.rootfs, 'STREAM_SECONDS', 5):
+            first = blind.rootfs.export(self.root, 'test', self.crane, disk, task=task)
+            result = blind.rootfs.rebuild(self.root, 'test', self.crane, disk, task=task)
+        self.assertEqual(result['rebuilt'], first)
+        self.assertTrue(result['identical'])
+        self.assertEqual(list(folder.iterdir()), [disk])
 
     def test_never_delete_a_replacement_disk(self):
         def replace(disk, job):
@@ -211,9 +305,9 @@ class Blind(SyntheticInputs, unittest.TestCase):
         self.assertTrue((self.store/'D1/input.disk').exists())
         self.assertFalse((self.store/'draft').exists())
 
-    def test_space_reserve_for_second_copy(self):
+    def test_space_falls_below_reserve_after_export(self):
         with patch('shutil.disk_usage') as space:
-            space.return_value.free = 20480*1024**2
+            space.side_effect = [SimpleNamespace(free=20480*1024**2-n) for n in (0, 1)]
             with self.assertRaises(ValueError):
                 self.compact()
         self.assertTrue((self.store/'D1/input.disk').exists())
