@@ -51,6 +51,10 @@ python3 -B benchmarks/decision/test_candidate.py "$build/decision_peer" -v
 
 [单任务测试](test_candidate.py)覆盖脚本和原生写入边界、执行限制设置失败、已有文件保护、输入和参照变化、独立审批与交付读回。[Darwin 测试](../../tests/test_darwin_tools.c)在系统调用边界注入竞争创建、写后变化、同步失败和取消。[CLI 退出码测试](../../tests/test_run.c)区分正常完成、检查失败和取消时跳过检查。保证范围见[受限候选区与交付](../../docs/tools.md#受限候选区与交付)。
 
+### 受限环境中的接口对照
+
+[E5 复测入口](interfaces/README.md)只改变实验二进制注册的动作，在相同单文件权限下分别使用 `bash`、加 `read_file`、再加 `apply_edits`。先固定相同的 Bash 调用序列测声明开销，再让决策器使用可用的原生动作。判题分别检查实际交付和模型收到的修改前依据、修改后读回。离线运行与[结果复算](interfaces/report.py)均不需要凭据；不改变生产 CLI 的工具集。
+
 ### 单 Bash、文本记忆和输出容量
 
 [第 129 节报告](evidence/129/README.md)比较就地计算、缩减工具清单、修改冲突、记忆来源和八种输出策略。它从 `70ed602` 导出临时副本，使用真实 CLI、Git 和固定决策器。110 条交付记录复用 6 个工作区，包含预期失败。运行条件、各文件分母和比对方法见[离线重放](evidence/129/reproduce.md)。

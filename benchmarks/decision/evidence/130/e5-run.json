@@ -1,0 +1,20 @@
+{
+  "repository": "husleng24/mu-harness",
+  "run_id": 51884562738,
+  "job_id": 160411591945,
+  "head_sha": "bfe975aff9e0cd85e61067a4c1c7ecb0550ac937",
+  "head_branch": "bench/coding-env-e5-paid-01",
+  "run_attempt": 1,
+  "conclusion": "cancelled",
+  "job_started_at": "2026-12-26T02:33:15Z",
+  "meter_step_started_at": "2026-12-26T02:34:45Z",
+  "job_completed_at": "2026-12-26T02:56:16Z",
+  "annotation": "The job has exceeded the maximum execution time of 18m0s",
+  "artifacts_returned": 0,
+  "run_log_entries_returned": 0,
+  "job_log_http_status": 404,
+  "model_http_attempts": null,
+  "usage": null,
+  "estimated_cny": null,
+  "verdicts": null
+}

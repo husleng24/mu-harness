@@ -1,0 +1,4 @@
+{"kind": "offline_fault", "paid": false, "sha": "1846235680a8531c3963f3fb8d1972f8a3bd05e2"}
+{"binary": "c89f0860a9a366182df3284f1700bbeb71bbf4bc020ded45ca3dced63b0573e9", "effort": "low", "kind": "batch", "limit": 24, "max_tokens": 2048, "model": "deepseek-flash", "order": ["bash", "read", "edit", "edit", "read", "bash"], "sample": 47, "sha": "1846235680a8531c3963f3fb8d1972f8a3bd05e2"}
+{"arm": "bash", "base_sha": "084a2c106a8735c0fae8ed433c243c60a357d2868f45b29d6be862404498f8e0", "kind": "attempt", "number": 1, "position": 1, "request_bytes": 3089, "request_sha": "b51a313f1c8c5e1b3bba0e3246ac2863903fa8c829e644c9ba2ca47493e2f766", "specs": {"bash": "bbcb052df621483b3a62ce8b61fabaab73c70cc42f10f98b629915faf2bfde55"}}
+{"kind": "synthetic_sink", "size": 3089, "started": 1798254105}
