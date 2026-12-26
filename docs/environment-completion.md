@@ -2,6 +2,8 @@
 
 **R23–R32 已完成离线验收。** R33 同题预演与真实对照均通过。参见[本轮验收记录](#本轮验收记录)及[DeepSeek 配对结果](environment-pair.md)。
 
+第四轮从 [R34–R41 目标与验收计划](r34-r41-goal.md)继续，使用 [Codex Goal 启动提示词](r34-r41-prompt.md)。
+
 此前由 `15d756e` 记录目标，R17 设计 `21f2090`，R18 入口统一至 `820083b`，R19 独立调用 `e72097f`，R20 证据关联 `bdd8c41`。R21 `8999b15` 统一会话未决处理，`ddef9d6` 修复 Darwin 输入管道。R22 `a5a4389` 完成 C 阶段离线验收。基线 `220df30`，分支 `refactor/environment-first`，工作树 `../mu-environment`。承接[第一轮](refactor-impl-plan.md)和[第二轮](environment-boundaries.md)。续做先核对工作树、提交、[工程规范](../AGENTS.md)、[架构](design.md)、当前阶段、相关模块契约和实际调用者。先写设计和停止条件，再实施，随提交更新本页。历史成绩不算本轮验收。
 
 ## 目标和不可替代的边界
