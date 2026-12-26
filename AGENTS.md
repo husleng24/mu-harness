@@ -2,9 +2,9 @@
 
 These rules govern AI-assisted design, implementation, testing, and review in this repository. Complete the task correctly while making the system as a whole easier to understand, change, and verify.
 
-Before starting, check the repository status, read this file and the [architecture](docs/design.md), then inspect the relevant code and tests. Follow the [module references](docs/design.md#9-extension-boundaries) and public headers for the specific contracts involved. Consult only the relevant sections of the [implementation plan](docs/implementation-plan.md) when you need a milestone, acceptance criteria, or the reasoning behind a past decision.
+Before starting, check the repository status, read this file and the [architecture](docs/design.md), then inspect the relevant code and tests. Follow the [module references](docs/design.md#9-extension-boundaries) and public headers for the specific contracts involved. For the Environment First refactor, follow the current stage of the [refactor plan](docs/refactor-impl-plan.md). Consult the [historical plan](docs/implementation-plan.md) only for a specific past decision or result.
 
-Keep each rule in one authoritative place. This file guides implementation; the architecture defines cross-module responsibilities and invariants. Keep local behavior in module specifications, C calling contracts in headers, and past results in the plan. Do not mistake a proposal or historical result for the current implementation.
+Keep each rule in one authoritative place. This file guides implementation; the architecture defines cross-module responsibilities and invariants. Keep local behavior in module specifications, C calling contracts in headers, and stage-specific results in the applicable plan. Do not mistake a proposal or historical result for the current implementation.
 
 ## 1. Reason from first principles
 

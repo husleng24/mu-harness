@@ -77,7 +77,7 @@ A **Run** is one kernel instance from initialization through termination or aban
 
 ## 4. Architecture and dependencies
 
-**`mu-harness = mukernel + adapters + host`**. Application wiring chooses concrete adapters and policies. The generic Host depends on the kernel API and adapter contracts. It takes requests from the kernel, invokes adapters, and feeds normalized events back. The kernel never calls the Host or an adapter.
+An application composes the Host, adapters, and the authorized environment. It chooses concrete adapters and policies. The generic Host depends on the kernel API and adapter contracts. It takes requests from the kernel, invokes adapters, and feeds normalized events back. The kernel never calls the Host or an adapter.
 
 <a name="11-目录结构与扩展归属"></a>
 
@@ -87,12 +87,16 @@ A **Run** is one kernel instance from initialization through termination or aban
 mu-harness/
 ├── include/       # Public C contracts
 ├── mukernel/      # Execution state machine
-├── adapters/      # Models, tools, storage, transport, platform mechanisms
-├── app/           # Generic Host, application wiring, CLI and TUI
+├── host/          # Generic Host and optional context coordinators
+├── environment/   # Local workspace, execution, evidence and OS constraints
+├── adapters/      # Model, action, service and storage protocols
+├── app/           # Coding application, process entry, CLI and TUI
 ├── examples/      # Integration examples
 ├── tests/         # Contract and integration tests
 └── docs/          # Architecture and module specifications
 ```
+
+The CLI and TUI submit tasks to the coding application. It owns task resources, lends scoped access to action adapters, and decides how to verify and deliver results. The Host dispatches through adapter contracts; it neither creates the local environment nor knows its operations. An action adapter translates between requests and environment operations. Local callers can use those operations without a model, kernel requests, adapter callbacks, or tool JSON. Only an authorized caller may supply the resources for an operation. Execution facts do not grant further access.
 
 A directory is not a new abstraction or link dependency. Keep provider-specific code in model adapters, independent of tools. Share a protocol only where the semantics agree. Extract mechanisms into `adapters/shared/` only after real reuse; do not put endpoint selection, credential policy, or agent scheduling there. See [provider boundaries](providers.md) and [build and embedding](build.md) for concrete modules and targets.
 
@@ -111,7 +115,7 @@ The Host owns dispatch order, normalized public records, authorization checks, a
 | Adapter | Input → output | Private responsibility |
 | --- | --- | --- |
 | Model | Selected committed context, tool descriptions, and request → complete decision or explicit failure | Native messages, reasoning associations, signatures, call ID mappings, and the staged protocol projection |
-| Action (`mu_tool_adapter_t`) | Validated, authorized action request → bounded execution result | Operation semantics, resource handles, and evidence of effects |
+| Action (`mu_tool_adapter_t`) | Validated, authorized action request → bounded execution result | Action validation, binding to scoped operations, and result encoding |
 | Platform or transport | I/O request, limits, deadline, and cancellation query → data and explicit status | Platform calls, connections, and handles |
 
 [Model and action adapters](../include/mu_adapter.h) use separate function tables and opaque state. Model calls follow `open → prepare → commit/discard → close`. The action adapter follows `open → validate → execute → close` with Host authorization and optional precondition checks before execution. The Host forms observations from execution results or local rejections. Opening an adapter grants no action permission. A model adapter can use a transport but cannot dispatch actions.
