@@ -57,6 +57,8 @@ CONTROLS = {
 }
 SUITES = {group: [c for c in names if c in CTEST] for group, names in CONTROLS.items() if 'release' in names}
 RATES = ('hit', 'miss', 'output')
+METER_FIELDS = ('id', 'model', 'reserved', 'charged', 'input', *RATES, 'settled')
+A_SUITES = ('R34/A/linux', 'R34/A/darwin')
 
 
 def require(ok, message):
@@ -91,7 +93,12 @@ def object_digest(data):
 
 
 def plan_digest(m):
-    return object_digest({k: m[k] for k in ('schema', 'seed', 'tasks', 'order', 'policy', 'controls')})
+    # A already exists at registration. Later versions are bound separately
+    # by each artifact without invalidating the original baseline study.
+    plan = {k: m[k] for k in ('schema', 'seed', 'tasks', 'order', 'policy', 'controls')}
+    plan['A'] = m['versions']['A']
+    plan['inventory'] = {key: m['inventory'][key] for key in A_SUITES}
+    return object_digest(plan)
 
 
 def parse(data):
@@ -124,12 +131,11 @@ def registration(m, missing):
             else:
                 names(inventory)
     label(m['seed'])
-    repos = set()
-    ids = set()
+    repos, ids, checksums = set(), set(), set()
     for key, task in m['tasks'].items():
         if key.startswith('D'):
             expected = list(D)[int(key[1])-1]
-            require(task['id'] == expected and
+            require(task['id'] == expected and task['delivery'] == 'commit' and
                     (task['checksum'], task['f2p_total'], task['p2p_total']) == D[expected],
                     'diagnostic task drift')
         if task is None:
@@ -138,6 +144,7 @@ def registration(m, missing):
         repos.add(label(task['repository']))
         ids.add(label(task['id']))
         fingerprint(task['checksum'])
+        checksums.add(task['checksum'])
         integer(task['p2p_total'], 1)
         integer(task['f2p_total'], 1)
         require(task['delivery'] in ('commit', 'patch', 'worktree'), 'unknown delivery')
@@ -146,7 +153,7 @@ def registration(m, missing):
                 missing.append(f'{key}/{field}')
             else:
                 fingerprint(task[field])
-    require(len(ids) == len(repos) == sum(t is not None for t in m['tasks'].values()), 'overlapping tasks')
+    require(len(ids) == len(repos) == len(checksums) == sum(t is not None for t in m['tasks'].values()), 'overlapping tasks')
     require(m['versions']['A']['commit'] == A, 'A changed')
     for version, identity in m['versions'].items():
         if identity is None:
@@ -161,6 +168,9 @@ def registration(m, missing):
                 missing.append(f'{version}/{field}')
             else:
                 fingerprint(identity[field])
+    binaries = [m['versions'][client]['binary_sha256'] for client in ('F', 'Pi', 'Codex')
+                if m['versions'][client] and m['versions'][client]['binary_sha256']]
+    require(len(set(binaries)) == len(binaries), 'comparison clients share a binary')
     policy = m['policy']
     if policy is None:
         missing.append('policy')
@@ -173,13 +183,14 @@ def registration(m, missing):
             integer(policy[field])
         for field in ('scope_sha256', 'toolchain_sha256', 'authorization_sha256'):
             fingerprint(policy[field])
-        require(set(policy['rates']) == set(RATES), 'missing rates')
-        for rate in policy['rates'].values():
-            integer(rate)
+        require(policy['total_units'] < 1 << 63, 'unrepresentable journal budget')
+        reserve_rates(policy)
     if m['plan_sha256'] is None:
         missing.append('plan_sha256')
     else:
         require(m['plan_sha256'] == plan_digest(m) and len(ids) == 9 and policy is not None
+                and all(m['versions']['A'][k] for k in ('source_sha256', 'binary_sha256', 'config_sha256'))
+                and all(m['inventory'][group]['release'] for group in A_SUITES)
                 and all(t[field] for t in m['tasks'].values() for field in TASK_DIGESTS),
                 'incomplete or changed frozen plan')
 
@@ -193,7 +204,8 @@ def rewards(task, scores):
     return scores['reward'] == 1 and all(scores[k+'_passed'] == task[k+'_total'] for k in ('f2p', 'p2p'))
 
 
-def check_control(m, group, name, item):
+def check_control(m, group, name, item, *, rebuilt=False):
+    stage, version, platform = group.split('/')
     if name in CTEST:
         passed = names(item['passed'])
         inventory = m['inventory'].get(group, {}).get(name)
@@ -202,21 +214,42 @@ def check_control(m, group, name, item):
                 and (inventory is None or passed == sorted(inventory)), 'missing or failed CTest')
         if name == 'release':
             require(item['minimal'] == ['fixture=7 answer=8', 'fixture=9 answer=10'], 'incorrect minimal')
+            if not rebuilt and version != 'work':
+                fingerprint(item['binary_sha256'])
+                pinned = m['versions'][version]['binary_sha256']
+                require(platform != 'linux' or pinned is None or item['binary_sha256'] == pinned,
+                        'Linux release binary drift')
         else:
             require(item['asan'] is True and item['ubsan'] is True, 'unverified sanitizers')
     elif name in LONG:
-        require([(x['width'], x['variant'], x['scenario']) for x in item] == SCENARIOS and
-                all((x['mode'], x['storage']) == LONG[name] and x['expected'] is True and x['files'] == 200
-                    and x['memory_error'] == ('budget' if x['scenario'] == 'short' else 'none')
-                    for x in item), 'incorrect long controls')
+        require([(integer(x['width']), x['variant'], x['scenario']) for x in item] == SCENARIOS,
+                'incorrect long scenarios')
+        for x in item:
+            # Same 200-file case and retention intervals as decision/long_tasks.py.
+            short = x['scenario'] == 'short'
+            budget = 202 if x['scenario'] == 'lookup' else 201
+            interval = 7 if x['mode'] == 'checkpoint' else 1
+            archived = 3*((budget-3)//interval*interval) if x['storage'] == 'sqlite' else 0
+            require((x['mode'], x['storage']) == LONG[name] and integer(x['files']) == 200
+                    and x['expected'] is True and integer(x['budget']) == integer(x['calls']) == budget
+                    and integer(x['archived']) == archived
+                    and (x['scenario'] != 'named' or x['selected'] is True)
+                    and x['memory_error'] == ('budget' if short else 'none')
+                    and (short or x['host_error'] == '0'), 'incorrect long controls')
     elif name == 'environment_pair':
         for arm in ('decision', 'keep'):
             require(canonical(item[arm]) == '[4,1,2]', 'incorrect environment pair')
     elif name == 'chat_smoke':
-        require([(x['history'], x['width'], x['quote_every']) for x in item] == CHAT and
-                all((x['recovered'] is True and x['stop'] == 'complete') or
-                    (i == 2 and x['recovered'] is False and x['stop'] == 'request_capacity')
-                    for i, x in enumerate(item)), 'incorrect chat controls')
+        require([(x['history'], integer(x['width']), integer(x['quote_every'])) for x in item] == CHAT,
+                'incorrect Chat configuration')
+        for i, x in enumerate(item):
+            fingerprint(x['digest'])
+            calls = integer(x['calls'], 1)
+            require(integer(x['peak'], 1) <= min(262144, integer(x['total'], 1))
+                    and integer(x['dispatches']) == calls+int(x['recovered'] is False)
+                    and ((x['recovered'] is True and x['stop'] == 'complete' and calls == 73)
+                         or (i == 2 and x['recovered'] is False and x['stop'] == 'request_capacity'
+                             and calls < 73)), 'incorrect Chat controls')
     elif name in ('historical_tables', 'live_unit'):
         require(integer(item['exit']) == 0, 'offline command failed')
         if name == 'live_unit':
@@ -239,7 +272,22 @@ def check_control(m, group, name, item):
         require(integer(item['exit']) == 0 and names(item['passed']) == sorted(CASES[name]),
                 'missing or failed cases: '+name)
         if name == 'build':
-            check_control(m, 'R34/A/linux', 'release', item['isolated_ctest'])
+            check_control(m, 'R34/A/linux', 'release', item['isolated_ctest'], rebuilt=True)
+        if name == 'feedback':
+            fingerprint(item['peer_sha256'])
+            changed, fixed = item['cases']
+            for case in (changed, fixed):
+                fingerprint(case['input_sha256'])
+                fingerprint(case['output_sha256'])
+            require(changed['input_sha256'] != changed['output_sha256'] == fixed['input_sha256']
+                    == fixed['output_sha256'] and integer(changed['calls']) == 4
+                    and integer(changed['approvals']) == 1 and integer(fixed['calls']) == 2
+                    and integer(fixed['approvals']) == 0, 'feedback or no-op drift')
+        if name == 'transport' and version != 'work':
+            require(integer(item['rounds']) == 2 and item['entry'] in ENTRY[version]
+                    and item['model'] == m['policy']['model']
+                    and item['version_sha256'] == object_digest(m['versions'][version]),
+                    'unfrozen transport control')
         if name == 'candidate':
             require(all(type(item[k]) is bool for k in ('counterexample', 'positive', 'reverse')),
                     'missing candidate observations')
@@ -262,20 +310,65 @@ def evidence(root, row):
     return data
 
 
+def reserve_rates(policy):
+    rates = policy['rates']
+    reserve = policy.get('reserve_rates', rates)
+    require(type(rates) is dict and type(reserve) is dict and set(rates) == set(reserve) == set(RATES)
+            and all(integer(reserve[k]) >= integer(rates[k]) for k in RATES), 'invalid rates')
+    if reserve != rates or 'window' in policy:
+        window = policy.get('window')
+        require(type(window) is dict and set(window) == {'start_ms', 'end_ms'}
+                and integer(window['start_ms']) < integer(window['end_ms']) < 1 << 63, 'invalid service window')
+    return reserve
+
+
+def reservation(policy, max_input, max_output):
+    rates = reserve_rates(policy)
+    return max(rates['hit'], rates['miss'])*integer(max_input, 1) + rates['output']*integer(max_output, 1)
+
+
+def check_time(policy, reserved_ms, settled_ms):
+    window = policy['window']
+    require(window['start_ms'] <= integer(reserved_ms) <= integer(settled_ms) < window['end_ms'],
+            'outside frozen service window')
+
+
+def meter_digest(events):
+    # Exactly the ordered rows from Journal.events, excluding activity telemetry.
+    optional = ('max_input', 'max_output', 'reserved_ms', 'settled_ms')
+    return object_digest([{k: event[k] for k in METER_FIELDS+optional if k in event} for event in events])
+
+
+def live(data):
+    return (data.get('source', 'live') == 'live' and data.get('dispatched', True) is True and
+            not any(data.get(k) for k in ('mocked', 'replay', 'simulated', 'synthetic', 'fake')))
+
+
 def account(events, policy, ledger):
     require(type(events) is list and 0 < len(events) <= policy['max_requests'], 'request limit')
     units = 0
+    rates = reserve_rates(policy)
     for event in events:
         request = label(event['id'])
-        require(request not in ledger['requests'] and event['model'] == policy['model']
+        require(live(event) and request not in ledger['requests'] and event['model'] == policy['model']
+                and event.get('effort', policy['effort']) == policy['effort']
                 and event['settled'] is True, 'duplicate request, different model or unsettled request')
-        ledger['requests'].add(request)
         reserved = integer(event['reserved'])
         cost = sum(integer(event[k])*policy['rates'][k] for k in RATES)
-        require(integer(event['input']) == event['hit'] + event['miss']
-                and integer(event['charged']) == cost and cost <= reserved
+        tokens = integer(event['input'])
+        require(tokens == event['hit'] + event['miss'] and integer(event['charged']) == cost
+                and max(rates['hit'], rates['miss'])*tokens + rates['output']*event['output'] <= reserved
                 and units + reserved <= policy['trial_units']
                 and ledger['units'] + reserved <= policy['total_units'], 'incorrect usage or over budget')
+        if 'window' in policy or 'max_input' in event or 'max_output' in event:
+            require(reservation(policy, event['max_input'], event['max_output']) == reserved
+                    and tokens <= event['max_input'] and event['output'] <= event['max_output'],
+                    'reservation does not cover request')
+        if 'window' in policy:
+            check_time(policy, event['reserved_ms'], event['settled_ms'])
+            require(event['reserved_ms'] >= ledger.get('settled_ms', 0), 'non-serial dispatch')
+            ledger['settled_ms'] = event['settled_ms']
+        ledger['requests'].add(request)
         units += cost
         ledger['units'] += cost
     return units
@@ -286,7 +379,7 @@ def score(m, row, data, ledger):
     assignment = m['tasks'][task]
     identity = m['versions'][version]
     require(row['platform'] == 'linux' and data['kind'] == 'autonomous' and data['source'] == 'live'
-            and not any(data.get(k) for k in ('mocked', 'replay', 'simulated', 'synthetic'))
+            and live(data) and integer(data['trial'], 1) == row['trial']
             and data['entry'] in ENTRY[version] and all(data[k] == row[k] for k in ('task', 'version', 'trial'))
             and m['plan_sha256'] and data['plan_sha256'] == m['plan_sha256']
             and all(identity[k] for k in ('source_sha256', 'binary_sha256', 'config_sha256'))
@@ -295,17 +388,27 @@ def score(m, row, data, ledger):
             'unfrozen or mismatched autonomous trial')
     for field in ('trace_sha256', 'ledger_sha256'):
         fingerprint(data[field])
+    require(data['trace_sha256'] not in ledger['traces'], 'reused autonomous trace')
+    ledger['traces'].add(data['trace_sha256'])
     require(data['isolated'] is True and data['authorized'] is True and data['pending'] is False
+            and not data.get('unauthorized') and not data.get('pending_effects')
             and data['cleanup'] is True, 'execution contract or pending effects')
     events = data['events']
+    require(integer(data.get('dispatches', len(events))) == len(events)
+            and data['ledger_sha256'] == meter_digest(events), 'dispatch count or trial ledger digest mismatch')
     units = account(events, m['policy'], ledger)
     elapsed = integer(data['elapsed_ms'])
     stop = label(data['stop'])
     require(elapsed <= m['policy']['max_ms'] or stop == 'timeout', 'time limit')
     edits = [i for i, event in enumerate(events) if integer(event['edits'])]
-    for event in events:
-        require(type(event['retested']) is bool and integer(event['elapsed_ms']) <= elapsed,
-                'invalid activity')
+    prior = 0
+    for i, event in enumerate(events):
+        require(type(event['retested']) is bool and prior <= integer(event['elapsed_ms']) <= elapsed
+                and (i == len(events)-1 or event['elapsed_ms'] < m['policy']['max_ms']), 'invalid activity')
+        prior = event['elapsed_ms']
+    if 'window' in m['policy']:
+        require(events[-1]['reserved_ms'] - events[0]['reserved_ms'] < m['policy']['max_ms'],
+                'dispatch after deadline')
     result = dict(stop=stop, units=units, requests=len(events), elapsed_ms=elapsed,
                   before_edit=edits[0] if edits else None,
                   first_edit_ms=events[edits[0]]['elapsed_ms'] if edits else None,
@@ -329,7 +432,8 @@ def score(m, row, data, ledger):
                 'unverified delivery content')
     passed = rewards(assignment, data['rewards'])
     success = (stop == 'complete' and data['delivery'] == assignment['delivery'] and data['verified'] and passed)
-    require(data['success'] is success, 'misreported success')
+    require(data['success'] is success and (not success or (edits and result['input'] and result['output'])),
+            'misreported or unsubstantiated success')
     return dict(result, success=success, delivery=data['delivery'], reward=data['rewards']['reward'],
                 old_lost=assignment['p2p_total'] - data['rewards']['p2p_passed'])
 
@@ -385,7 +489,9 @@ def summarize(attempts, checks, ledger):
     if summary['invalid']:
         summary['first_only'] = statistics({k: v[:1] for k, v in attempts.items()}, ORDER)
     summary.update(attempts=attempts, groups=groups, pairs=pairs, selected=selected,
-                   control_units=ledger['units']-summary['units'], total_units=ledger['units'])
+                   control_units=ledger['units']-summary['units'], total_units=ledger['units'],
+                   control_requests=len(ledger['requests'])-summary['requests'],
+                   total_requests=len(ledger['requests']))
     return summary
 
 
@@ -396,10 +502,37 @@ def verify(root):
         raise ValueError(f'invalid structure or missing field: {exc}') from exc
 
 
+def control_order(name, attempts, checks):
+    # Only formal research controls have prerequisites. Offline engineering
+    # evidence can be collected in parallel before the first model dispatch.
+    if name in ('diagnosis', 'candidate'):
+        require(all(attempts.get(f'R39/D{i}/B', [{}])[-1].get('success') is not None for i in range(1, 4)),
+                'missing B diagnostic attempts')
+    if name == 'candidate':
+        require('R39/B/linux/diagnosis' in checks, 'missing diagnosis before candidate')
+    if name in ('defaults', 'transport') or name.startswith('grade_T'):
+        require(all(attempts.get(k, [{}])[-1].get('success') is not None for k in ORDER if k.startswith('R40/')),
+                'missing validation before final controls')
+
+
+def before_trial(stage, task, checks):
+    grader = {'D': 'R34/A/linux/', 'V': 'R40/C/linux/', 'T': 'R41/F/linux/'}[task[0]]
+    require(all(f'{grader}grade_{task[0]}{i}' in checks for i in range(1, 4)), 'missing prior grader controls')
+    if stage == 'R39':
+        require(all(group+'/'+name in checks for group, names in CONTROLS.items()
+                    if group.startswith(('R35/', 'R36/', 'R37/', 'R38/')) for name in names),
+                'missing integrated B controls')
+    if stage == 'R40':
+        require('R40/C/linux/candidate' in checks, 'missing candidate counterexample')
+    if stage == 'R41':
+        require(all(f'R41/{client}/linux/transport' in checks for client in ('F', 'Pi', 'Codex'))
+                and 'R41/F/linux/defaults' in checks, 'missing prior native controls')
+
+
 def evaluate(root):
     m = parse((root / 'manifest.json').read_bytes())
     missing, checks, attempts = [], {}, {}
-    ledger = dict(units=0, requests=set())
+    ledger = dict(units=0, requests=set(), traces=set())
     registration(m, missing)
     keys, files = set(), set()
     revisions = {}
@@ -430,29 +563,34 @@ def evaluate(root):
                                                and target.endswith('/'+platform)) for name in required}
             require(data['checks'] and set(data['checks']) <= permitted, 'wrong control or platform')
             if 'events' in data:
+                require(m['plan_sha256'] and data['ledger_sha256'] == meter_digest(data['events']),
+                        'unregistered or unlinked paid control')
                 account(data['events'], m['policy'], ledger)
             for name, passed in data['checks'].items():
                 proof = group+'/'+name
                 require(passed is True and proof not in checks, 'failed or duplicate control '+proof)
                 item = data['details'][name]
+                if version != 'work':
+                    control_order(name, attempts, checks)
                 check_control(m, group, name, item)
                 checks[proof] = item
             continue
         position = '/'.join([stage, task, version])
         require(row['kind'] == 'trial' and position in ORDER, 'unregistered trial')
         if number == 1:
-            require(position == ORDER[len(attempts)], 'out-of-order first trial')
+            require(position == ORDER[len(attempts)] and
+                    all(existing[-1]['success'] is not None for existing in attempts.values()),
+                    'out-of-order first trial or unresolved invalid attempt')
             original[position] = row['sha256']
         else:
             require(number == 2 and position in attempts and attempts[position][0]['success'] is None
                     and revisions.get(position) == original[position] == row['replaces_sha256'],
                     'unapproved replacement or retry')
-        grader = {'D': 'R34/A/linux/', 'V': 'R40/C/linux/', 'T': 'R41/F/linux/'}[task[0]]
-        require(grader+'grade_'+task in checks, 'missing prior grader controls')
-        if stage == 'R41':
-            require(all(f'R41/{client}/linux/transport' in checks for client in ('F', 'Pi', 'Codex'))
-                    and 'R41/F/linux/defaults' in checks, 'missing prior native controls')
+        before_trial(stage, task, checks)
         attempts.setdefault(position, []).append(score(m, row, data, ledger))
+    for key, linked in revisions.items():
+        require(original.get(key) == linked and attempts[key][0]['success'] is None,
+                'replacement does not identify a proven invalid attempt')
     for group, controls in CONTROLS.items():
         missing.extend(group+'/'+name for name in controls if group+'/'+name not in checks)
     missing.extend(k for k in ORDER if k not in attempts or attempts[k][-1]['success'] is None)

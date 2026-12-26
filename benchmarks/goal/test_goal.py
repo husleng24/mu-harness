@@ -141,6 +141,60 @@ class JournalTests(unittest.TestCase):
         self.manifest = experiment()
         self.book = journal.create(self.folder, self.manifest)
 
+    def windowed(self):
+        folder = self.folder / 'windowed'
+        folder.mkdir(mode=0o700)
+        m = experiment()
+        m['policy'].update(rates=dict(hit=2, miss=100, output=400),
+                           reserve_rates=dict(hit=4, miss=200, output=800),
+                           window=dict(start_ms=1000, end_ms=2000),
+                           total_units=4000, trial_units=4000)
+        m['plan_sha256'] = v.plan_digest(m)
+        return folder, m, journal.create(folder, m)
+
+    def test_windowed_high_hold_low_settlement_and_restart(self):
+        folder, m, book = self.windowed()
+        with patch('goal.journal.time.time_ns', return_value=999_000_000):
+            with self.assertRaises(ValueError):
+                book.reserve(FIRST, 'before', 10, 2)
+        with patch('goal.journal.time.time_ns', return_value=1_000_000_000):
+            self.assertEqual(book.reserve(FIRST, 'ok', 10, 2), 3600)
+        self.assertEqual(book.status()['remaining'], 400)
+        restored = journal.Journal(folder, m)
+        with patch('goal.journal.time.time_ns', return_value=1_200_000_000):
+            with self.assertRaises(ValueError):
+                restored.reconcile('ok', **dict(USAGE, charged=1004))
+            event = restored.reconcile('ok', **dict(USAGE, charged=502))
+        self.assertEqual(restored.status()['remaining'], 3498)
+        self.assertEqual(event, dict(USAGE, charged=502, reserved=3600, settled=True, id='ok',
+                                     max_input=10, max_output=2, reserved_ms=1000, settled_ms=1200))
+        self.assertEqual(v.account([event], m['policy'], dict(units=0,requests=set())), 502)
+        self.assertEqual(v.meter_digest([dict(event, edits=1)]), v.object_digest(book.events(FIRST)))
+        with patch('goal.journal.time.time_ns', return_value=1_100_000_000):
+            with self.assertRaises(ValueError):
+                restored.reserve(FIRST, 'rollback', 2, 1)
+        with patch('goal.journal.time.time_ns', return_value=2_000_000_000):
+            with self.assertRaises(ValueError):
+                restored.reserve(FIRST, 'late', 2, 1)
+
+    def test_window_closes_while_reservation_is_written(self):
+        _, _, book = self.windowed()
+        with patch('goal.journal.time.time_ns', side_effect=[1_999_000_000, 2_000_000_000]):
+            with self.assertRaisesRegex(ValueError, 'service window'):
+                book.reserve(FIRST, 'at-limit', 10, 2)
+        self.assertEqual(book.status()['pending'], 'at-limit')
+
+    def test_unknown_window_keeps_the_high_hold(self):
+        folder, m, book = self.windowed()
+        with patch('goal.journal.time.time_ns', return_value=1_999_000_000):
+            book.reserve(FIRST, 'last', 10, 2)
+        for clock in [2_000_000_000, 1_998_000_000]:
+            with patch('goal.journal.time.time_ns', return_value=clock):
+                with self.assertRaises(ValueError):
+                    book.reconcile('last', **dict(USAGE, charged=502))
+        self.assertEqual(journal.Journal(folder, m).status(), dict(
+            charged=0, reserved=3600, pending='last', remaining=400))
+
     def test_pending_survives_restart_and_usage_reconciles(self):
         self.assertEqual(self.book.reserve(FIRST, 'req', 3, 2), 12)
         other = journal.Journal(self.folder, self.manifest)

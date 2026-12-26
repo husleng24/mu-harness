@@ -35,7 +35,7 @@ def create(folder, manifest):
             PRIMARY KEY(position, trial))''')
         db.execute('''CREATE TABLE requests (
             id TEXT PRIMARY KEY, position TEXT, trial INTEGER, reserved INTEGER,
-            max_input INTEGER, max_output INTEGER, charged INTEGER, event TEXT)''')
+            max_input INTEGER, max_output INTEGER, charged INTEGER, event TEXT, reserved_ms INTEGER)''')
     return book
 
 
@@ -91,11 +91,10 @@ class Journal:
         with self.transaction() as db:
             return self._balance(db)
 
-    def _open(self, db, position, trial):
+    def _open(self, db, position, trial, now):
         v.require(position in v.ORDER or position in CONTROLS, 'unknown assignment')
         key = (position, trial)
         v.integer(trial, 1)
-        now = time.time_ns() // 1_000_000
         active = db.execute('SELECT position,trial,started_ms FROM attempts WHERE artifact IS NULL').fetchall()
         if active:
             v.require(len(active) == 1 and active[0][:2] == key, 'finish prior attempt first')
@@ -116,9 +115,7 @@ class Journal:
     def reserve(self, position, request_id, max_input, max_output, *, trial=1):
         """Return held units only after COMMIT. Bounds must be enforced by the transport."""
         v.label(request_id)
-        rates = self.policy['rates']
-        held = (max(rates['hit'], rates['miss'])*v.integer(max_input, 1)
-                + rates['output']*v.integer(max_output, 1))
+        held = v.reservation(self.policy, max_input, max_output)
         v.require(max_input <= LIMIT and max_output <= LIMIT, 'unsupported token bound')
         with self.transaction() as db:
             balance = self._balance(db)
@@ -126,13 +123,24 @@ class Journal:
             v.require(held <= balance['remaining'], 'study budget')
             v.require(not db.execute('SELECT 1 FROM requests WHERE id=?', (request_id,)).fetchone(),
                       'duplicate request id')
-            self._open(db, position, trial)
+            now = time.time_ns() // 1_000_000
+            if 'window' in self.policy:
+                v.check_time(self.policy, now, now)
+                last = db.execute('SELECT event FROM requests ORDER BY rowid DESC LIMIT 1').fetchone()
+                v.require(not last or now >= v.parse(last[0])['settled_ms'], 'clock moved backwards')
+            self._open(db, position, trial, now)
             count, spent = db.execute('''SELECT COUNT(*), COALESCE(SUM(charged),0) FROM requests
                                          WHERE position=? AND trial=?''', (position, trial)).fetchone()
             v.require(count < self.policy['max_requests'] and spent+held <= self.policy['trial_units'],
                       'attempt budget')
-            db.execute('INSERT INTO requests VALUES (?,?,?,?,?,?,NULL,NULL)',
+            db.execute('INSERT INTO requests(id,position,trial,reserved,max_input,max_output) VALUES (?,?,?,?,?,?)',
                        (request_id, position, trial, held, max_input, max_output))
+            if 'window' in self.policy:
+                db.execute('UPDATE requests SET reserved_ms=? WHERE id=?', (now, request_id))
+        if 'window' in self.policy:
+            # A durable write can straddle the deadline. Do not return a permit
+            # for such a request or silently erase its pending reservation.
+            v.check_time(self.policy, now, time.time_ns() // 1_000_000)
         return held
 
     def reconcile(self, request_id, *, input, hit, miss, output, charged, model):
@@ -143,6 +151,10 @@ class Journal:
             v.require(row and input <= row[1] and output <= row[2], 'unknown request or exceeded maximum')
             event = dict(id=request_id, input=input, hit=hit, miss=miss, output=output,
                          charged=charged, model=model, reserved=row[0], settled=True)
+            if 'window' in self.policy:
+                reserved_ms, = db.execute('SELECT reserved_ms FROM requests WHERE id=?', (request_id,)).fetchone()
+                event.update(max_input=row[1], max_output=row[2], reserved_ms=reserved_ms,
+                             settled_ms=time.time_ns() // 1_000_000)
             v.account([event], self.policy, dict(units=0, requests=set()))
             db.execute('UPDATE requests SET charged=?,event=? WHERE id=?',
                        (charged, v.canonical(event), request_id))

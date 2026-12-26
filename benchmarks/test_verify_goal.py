@@ -16,6 +16,11 @@ def encode(data):
     return json.dumps(data, sort_keys=True, separators=(',', ':'))
 
 
+def meter_sha(events):
+    fields = ('id','model','reserved','charged','input','hit','miss','output','settled')
+    return digest(encode([{k: e[k] for k in fields} for e in events]))
+
+
 def grade(task, passed):
     return dict(reward=int(passed), f2p_total=task['f2p_total'], p2p_total=task['p2p_total'],
                 f2p_passed=task['f2p_total'] if passed else 0, p2p_passed=task['p2p_total'])
@@ -24,14 +29,20 @@ def grade(task, passed):
 def control(name, manifest, platform, version):
     if name in goal.CTEST:
         return dict(total=1, passed=['smoke'], exit=0, skipped=[], arch='arm64', asan=True,
+                    binary_sha256=manifest['versions'][version]['binary_sha256'],
                     ubsan=True, minimal=['fixture=7 answer=8', 'fixture=9 answer=10'])
     if name in goal.LONG:
         mode, storage = goal.LONG[name]
         return [dict(mode=mode, storage=storage, width=w, variant=v, scenario=s, files=200,
-                     expected=True, memory_error='budget' if s == 'short' else 'none')
+                     expected=True, memory_error='budget' if s == 'short' else 'none',
+                     budget=202 if s == 'lookup' else 201, calls=202 if s == 'lookup' else 201,
+                     host_error='7' if s == 'short' else '0', selected=True,
+                     archived=(588 if mode == 'checkpoint' else 597 if s == 'lookup' else 594)
+                     if storage == 'sqlite' else 0)
                 for w, v, s in goal.SCENARIOS]
     if name == 'chat_smoke':
-        return [dict(history=h, width=w, quote_every=q, recovered=True, stop='complete')
+        return [dict(history=h, width=w, quote_every=q, recovered=True, stop='complete',
+                     calls=73, dispatches=73, peak=5000, total=9000, digest=digest(h+str(w)))
                 for h, w, q in goal.CHAT]
     if name == 'environment_pair':
         return dict(decision=[4, 1, 2], keep=[4, 1, 2])
@@ -44,6 +55,13 @@ def control(name, manifest, platform, version):
                  agent=agent, rewards=grade(task, passed))
             for passed, agent in enumerate(('nop', 'oracle'))])
     result = dict(exit=0, passed=goal.CASES[name], log_sha256=digest(name + platform + version))
+    if name == 'feedback':
+        result.update(peer_sha256=digest('peer'), cases=[
+            dict(input_sha256=digest('before'), output_sha256=digest('after'), calls=4, approvals=1),
+            dict(input_sha256=digest('after'), output_sha256=digest('after'), calls=2, approvals=0)])
+    if name == 'transport':
+        result.update(entry=goal.ENTRY[version][0], rounds=2, model=manifest['policy']['model'],
+                      version_sha256=digest(encode(manifest['versions'][version])))
     if name == 'build':
         result['isolated_ctest'] = control('release', manifest, 'linux', 'A')
     if name == 'candidate':
@@ -133,8 +151,13 @@ class VerifierTests(unittest.TestCase):
                             delivery='commit', verified=True, independent=True,
                             git_commit=digest('commit')[:40], delivered_sha256=digest('diff'),
                             rewards=grade(assignment, passed), success=passed, elapsed_ms=10,
-                            trace_sha256=digest(position), ledger_sha256=digest('ledger'+position))
+                            trace_sha256=digest(position), ledger_sha256=meter_sha([request]))
             self.trials[position] = self.record('trial', stage, version, 'linux', task, artifact)
+        def phase(row):
+            if row['kind'] == 'trial':
+                return {'R34':1, 'R39':3, 'R40':6, 'R41':8}[row['stage']]
+            return {'R34':0, 'R39':4, 'R40':5, 'R41':7}.get(row['stage'], 2)
+        self.rows.sort(key=phase)
         self.flush()
 
     def test_partial_is_not_success(self):
@@ -226,7 +249,13 @@ class VerifierTests(unittest.TestCase):
                              ('release', lambda x: x.update(passed=['other'])),
                              ('release', lambda x: x.update(skipped=['smoke'])),
                              ('release', lambda x: x.update(minimal=[])),
+                             ('release', lambda x: x.update(binary_sha256=digest('wrong'))),
+                             ('long_ram', lambda x: x[0].update(calls=1)),
+                             ('long_sqlite', lambda x: x[4].update(selected=False)),
+                             ('checkpoint_sqlite', lambda x: x[0].update(archived=0)),
+                             ('chat_smoke', lambda x: x[1].update(dispatches=0)),
                              ('long_ram', lambda x: x.pop()),
+                             ('feedback', lambda x: x['cases'][1].update(approvals=1)),
                              ('checkpoint_sqlite', lambda x: x[0].update(expected=False)),
                              ('chat_smoke', lambda x: x[0].update(recovered=False)),
                              ('grade_D1', lambda x: x['rows'][0]['rewards'].update(reward=1))]:
@@ -242,7 +271,8 @@ class VerifierTests(unittest.TestCase):
         self.populate()
         row = self.rows[-1]
         artifact = self.read(row)
-        retry = dict(artifact, trial=2, events=[dict(artifact['events'][0], id='retry')])
+        retry = dict(artifact, trial=2, trace_sha256=digest('retry'), events=[dict(artifact['events'][0], id='retry')])
+        retry['ledger_sha256'] = meter_sha(retry['events'])
         replacement = self.record('trial', row['stage'], row['version'], 'linux', row['task'], retry, 2)
         with self.assertRaisesRegex(ValueError, 'replacement'):
             goal.verify(self.root)
@@ -270,8 +300,11 @@ class VerifierTests(unittest.TestCase):
         row = self.rows[0]
         data = self.read(row)
         data.update(events=[dict(self.read(self.rows[-1])['events'][0], id='control')])
+        data['ledger_sha256'] = meter_sha(data['events'])
         self.replace(row, data)
         summary = goal.verify(self.root)['summary']
+        self.assertEqual(summary['control_requests'], 1)
+        self.assertEqual(summary['total_requests'], 25)
         self.assertEqual(summary['control_units'], 8)
         self.assertEqual(summary['total_units'], 25 * 8)
         self.manifest['policy']['total_units'] = 25 * 8
@@ -285,9 +318,102 @@ class VerifierTests(unittest.TestCase):
         self.populate()
         row = next(r for r in self.rows if r['stage'] == 'R34' and r['platform'] == 'darwin')
         data = self.read(row)
-        data['details']['chat_smoke'][2].update(recovered=False, stop='request_capacity')
+        data['details']['chat_smoke'][2].update(recovered=False, stop='request_capacity', calls=14, dispatches=15)
         self.replace(row, data)
         self.assertEqual(goal.verify(self.root)['missing'], ['summary.json'])
+
+    def test_unlinked_and_fake_event_cannot_be_counted_as_live(self):
+        self.populate()
+        row = self.trials['R34/D1/A']
+        original = self.read(row)
+        for change in [dict(ledger_sha256=digest('not-linked')), dict(dispatched=False), dict(trial=True),
+                       dict(unauthorized=True), dict(pending_effects=True), dict(dispatches=0),
+                       dict(trace_sha256=self.read(self.trials['R34/D2/A'])['trace_sha256'])]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.replace(row, dict(original, **change))
+                goal.verify(self.root)
+        for change in [dict(dispatched=False), dict(source='synthetic'), dict(mocked=True),
+                       dict(effort='low'), dict(reserved=8), dict(max_input=1, max_output=1)]:
+            events = [dict(original['events'][0], **change)]
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.replace(row, dict(original, events=events, ledger_sha256=meter_sha(events)))
+                goal.verify(self.root)
+
+    def test_windowed_rates_and_reservation_proof(self):
+        self.populate()
+        m = self.manifest
+        m['policy'].update(reserve_rates=dict(hit=2, miss=4, output=6),
+                           window=dict(start_ms=1000, end_ms=2000))
+        m['plan_sha256'] = goal.plan_digest(m)
+        goal.registration(m, [])
+        event = dict(id='req', input=3, hit=1, miss=2, output=1, charged=8, reserved=18,
+                     max_input=3, max_output=1, reserved_ms=1000, settled_ms=1999,
+                     settled=True, model='unit-test')
+        self.assertEqual(goal.account([event], m['policy'], dict(units=0, requests=set())), 8)
+        for change in [dict(reserved_ms=999), dict(settled_ms=2000), dict(reserved=17),
+                       dict(reserved_ms=1900, settled_ms=1800), dict(max_output=2)]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                goal.account([dict(event, **change)], m['policy'], dict(units=0, requests=set()))
+        for change in [dict(window=None), dict(window=dict(start_ms=0, end_ms=0)),
+                       dict(reserve_rates=dict(hit=0, miss=4, output=6))]:
+            altered = dict(m, policy=dict(m['policy'], **change))
+            altered['plan_sha256'] = goal.plan_digest(altered)
+            with self.assertRaises(ValueError):
+                goal.registration(altered, [])
+
+    def test_live_success_requires_observed_usage_and_edit(self):
+        self.populate(gains=True)
+        row = self.trials['R40/V1/C']
+        data = self.read(row)
+        for change in [dict(edits=0), dict(output=0, charged=5), dict(input=0, hit=0, miss=0, charged=3)]:
+            events = [dict(data['events'][0], **change)]
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.replace(row, dict(data, events=events, ledger_sha256=meter_sha(events)))
+                goal.verify(self.root)
+
+    def test_event_timing(self):
+        self.populate()
+        row = self.trials['R41/T1/F']
+        original = self.read(row)
+        event = original['events'][0]
+        events = [dict(event, elapsed_ms=8), dict(event, id='later', elapsed_ms=3)]
+        self.replace(row, dict(original, events=events, ledger_sha256=meter_sha(events)))
+        with self.assertRaises(ValueError):
+            goal.verify(self.root)
+
+    def test_grader_transport_and_stage_precedence(self):
+        self.populate()
+        original = list(self.rows)
+        for stage in ('R39','R40','R41'):
+            row = next(r for r in original if r['stage'] == stage and r['kind'] == 'control')
+            self.rows = [row]+[r for r in original if r != row]
+            self.flush()
+            with self.subTest(stage=stage), self.assertRaises(ValueError):
+                goal.verify(self.root)
+        self.rows = original
+        row = next(r for r in self.rows if r['version'] == 'Pi' and r['kind'] == 'control')
+        data = self.read(row)
+        data['details']['transport']['entry'] = 'proxy'
+        self.replace(row, data)
+        with self.assertRaises(ValueError):
+            goal.verify(self.root)
+
+    def test_external_invalid_stops_later_attempts(self):
+        self.populate()
+        row = self.trials['R34/D1/A']
+        self.replace(row, dict(self.read(row), stop='external_invalid', fault_proof_sha256=digest('host')))
+        with self.assertRaises(ValueError):
+            goal.verify(self.root)
+
+    def test_frozen_inputs_and_identity(self):
+        self.populate()
+        m = self.manifest
+        original = goal.plan_digest(m)
+        m['versions']['A']['source_sha256'] = digest('changed')
+        self.assertNotEqual(goal.plan_digest(m), original)
+        m['versions']['A']['source_sha256'] = digest('Asource')
+        m['inventory']['R34/A/linux']['release'].append('omitted')
+        self.assertNotEqual(goal.plan_digest(m), original)
 
     def test_paths_and_duplicate_json_keys(self):
         self.populate()
