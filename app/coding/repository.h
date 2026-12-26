@@ -15,8 +15,14 @@ typedef struct mu_repository mu_repository_t;
 typedef struct {
     const char *path; /**< Existing NUL-free UTF-8 file, one link. Relative path under 256 bytes,
         1..12 components of ASCII letters, digits, '_', '.', '-'; no leading dots or hyphens. */
-    int editable; /**< May appear in the patch. Not a sandbox write restriction. */
+    int editable; /**< Content changes allowed, independently of path authority. */
 } mu_repository_input_t;
+/** A pair of relative paths. NULL before denotes creation, NULL after
+ * deletion. Distinct non-NULL names specify an explicit rename. The input's
+ * editable flag controls whether a rename may also change its content. */
+typedef struct {
+    const char *before, *after;
+} mu_repository_path_t;
 typedef struct {
     const char *source, *destination, *patch; /**< Separate roots and absent leaf (same name rules as path). */
     mu_workspace_id_t source_id, destination_id; /**< Identities confirmed by the caller. */
@@ -26,6 +32,13 @@ typedef struct {
     size_t version_bytes; /**< Total file bytes per version, excluding terminators.
         Zero selects 65,536. Explicit limits are 1..524,288. Applies independently
         to source and candidate. Does not increase the patch or file limits. */
+    const mu_repository_path_t *transitions; /**< Optional allowed path changes.
+        Each before must be a distinct input. Each after must be absent and
+        distinct from all inputs and other destinations. Forbid ambiguous
+        case spellings and file/directory prefix conflicts. Authorizes
+        checking source parent names for collisions, never copying siblings. */
+    size_t transition_count; /**< Zero preserves fixed paths and legacy patch
+        format. Inputs plus non-NULL destinations must fit the 64-path limit. */
 } mu_repository_config_t;
 /** Borrow immutable config and strings through close. Capture the authorized
  * inputs, create the working copy and admit both leases without launching a
@@ -44,11 +57,16 @@ mu_runtime_t *mu_repository_candidate(mu_repository_t *owner, const char **works
  * (at most MU_PROCESS_CAPTURE_CAP bytes); require exit zero, empty stderr and
  * complete output. Inspect facts even on failure. At most once per owner.
  * Success lends a complete unified patch (at most MU_LOCAL_FILE_CAP bytes)
- * through close. Only listed, existing 0600 candidate files are supported.
+ * through close. Only authorized 0600 candidate files are supported.\n * Path changes use Git extended headers (regular, non-executable files).
  * Review as untrusted text together with the configured target. Keep an
  * independent approved copy for reconciliation. Refuse by closing the owner. */
 const char *mu_repository_review(mu_repository_t *owner, const char *const *argv, const char *expected,
     const mu_cancel_t *cancel, mu_execution_t *facts, const char **patch);
+/** Lend the exact operations of a successful review through close, in patch
+ * order (input order followed by creations in transition order). An edit
+ * has equal names. Return zero and set *operations to NULL before success.
+ * Review together with the patch and target before approving publication. */
+size_t mu_repository_operations(const mu_repository_t *owner, const mu_repository_path_t **operations);
 /** Call only on fresh approval of the exact review and target. Consumes
  * approval even on failure. Rechecks source and candidate; create-only, no
  * automatic retry. Inspect publication facts even if readback fails. A NULL

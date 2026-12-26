@@ -19,6 +19,12 @@ int mu_workspace_root(const char *workspace, const mu_workspace_id_t *expected, 
  * single links) and their ancestors. No hidden-name or discovery exclusions.
  * Return nonzero on a complete match; count zero requires an empty tree. */
 int mu_workspace_exact(const char *root, const mu_workspace_id_t *id, const char *const *paths, size_t count);
+/* Conflicting ASCII paths have identical names, a file used as a
+ * directory, or a common component with two case spellings. */
+int mu_workspace_conflict(const char *a, const char *b);
+/* Check an absent target under an identified source root. Inspect ancestor
+ * names only, rejecting case aliases and inaccessible or linked parents. */
+int mu_workspace_vacant(const char *root, const mu_workspace_id_t *id, const char *path, const mu_cancel_t *cancel);
 /* Create missing private ancestors during trusted bootstrap, never via a
  * restricted action view. Nonzero on success; failures can leave directories. */
 int mu_workspace_parents(mu_environment_t *env, const char *path);

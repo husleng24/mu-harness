@@ -85,3 +85,64 @@ int mu_workspace_parents(mu_environment_t *env, const char *path)
     }
     return !close(fd) && ok;
 }
+
+static int ascii_lower(int c)
+{
+    return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
+}
+
+/* Compare common components without depending on the ambient locale. */
+int mu_workspace_conflict(const char *a, const char *b)
+{
+    for (;;) {
+        int alias = 0;
+        while (*a && *a != '/' && *b && *b != '/') {
+            if (ascii_lower(*a) != ascii_lower(*b)) return 0;
+            if (*a++ != *b++) alias = 1;
+        }
+        if ((*a && *a != '/') || (*b && *b != '/')) return 0;
+        if (alias || !*a || !*b) return 1;
+        ++a;
+        ++b;
+    }
+}
+
+int mu_workspace_vacant(const char *root, const mu_workspace_id_t *id, const char *path, const mu_cancel_t *cancel)
+{
+    char copy[MU_WORKSPACE_PATH_CAP], *part;
+    int fd;
+    if (!cancel || !path || strlen(path) >= sizeof(copy) || !mu_local_path(path)) return 0;
+    part = strcpy(copy, path);
+    fd = mu_workspace_root(root, id, NULL);
+    while (fd >= 0) {
+        int found = 0, ok = 0;
+        char *slash = strchr(part, '/');
+        DIR *dir = fdopendir(fd);
+        if (!dir) {
+            (void)close(fd);
+            return 0;
+        }
+        if (slash) *slash = 0;
+        while (!cancel->requested || !cancel->requested(cancel->context)) {
+            struct dirent *entry;
+            errno = 0;
+            entry = readdir(dir);
+            if (!entry) {
+                ok = !errno;
+                break;
+            }
+            if (!mu_workspace_conflict(part, entry->d_name)) continue;
+            if (!slash || strcmp(part, entry->d_name)) break;
+            found = 1;
+        }
+        if (ok && found)
+            fd = openat(fd, part, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        if (closedir(dir)) {
+            if (ok && found && fd >= 0) (void)close(fd);
+            return 0;
+        }
+        if (!ok || !found) return ok;
+        part = slash + 1;
+    }
+    return 0;
+}

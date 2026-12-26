@@ -11,7 +11,7 @@ enum { FILES = 64, DEFAULT_BYTES = 65536, MAX_BYTES = 524288, DEPTH = 12, NAME =
 
 typedef struct {
     char *bytes;
-    const char *text[FILES];
+    const char **text;
 } version_t;
 
 typedef struct {
@@ -25,7 +25,9 @@ struct mu_repository {
     mu_runtime_t *candidate, *verifier;
     mu_environment_t *active;
     int admitted, sealed, reviewed;
-    size_t version_bytes;
+    size_t version_bytes, count, operation_count;
+    const char **paths, **visible;
+    mu_repository_path_t *operations;
     version_t base, checked;
     char patch[MU_LOCAL_FILE_CAP + 1];
     char snapshots[];
@@ -65,12 +67,49 @@ static int child(root_t *root, const char *slot, const char *name)
     return fd >= 0 && !close(fd);
 }
 
-static int contents(const root_t *root, const mu_repository_config_t *c)
+/* Validate the complete set before looking at the filesystem. In particular,
+ * an absent target cannot alias an input, even one slated for removal. */
+static size_t path_count(const mu_repository_config_t *c)
 {
-    const char *paths[FILES] = {0};
-    size_t i, count = c ? c->count : 0;
-    for (i = 0; i < count; ++i) paths[i] = c->files[i].path;
-    return mu_workspace_exact(root->path, &root->id, paths, count);
+    size_t i, j, count = c->count;
+    if (c->transition_count > FILES || (c->transition_count && !c->transitions)) return 0;
+    for (i = 0; i < c->count; ++i) {
+        const char *name = c->files[i].path;
+        if (!valid_name(name)) return 0;
+        for (j = 0; j < i; ++j) {
+            const char *other = c->files[j].path;
+            if (c->transition_count ? mu_workspace_conflict(name, other) : !strcmp(name, other)) return 0;
+        }
+    }
+    for (i = 0; i < c->transition_count; ++i) {
+        const char *src = c->transitions[i].before, *dst = c->transitions[i].after;
+        if (!src && !dst) return 0;
+        if (src) {
+            for (j = 0; j < c->count && strcmp(src, c->files[j].path); ++j) {}
+            if (j == c->count) return 0;
+        }
+        if (dst) {
+            if (!valid_name(dst) || count == FILES) return 0;
+            ++count;
+            for (j = 0; j < c->count; ++j)
+                if (mu_workspace_conflict(dst, c->files[j].path)) return 0;
+        }
+        for (j = 0; j < i; ++j) {
+            const mu_repository_path_t *prior = &c->transitions[j];
+            if ((src && prior->before && !strcmp(src, prior->before)) ||
+                (dst && prior->after && mu_workspace_conflict(dst, prior->after))) return 0;
+        }
+    }
+    return count;
+}
+
+static int contents(const root_t *root, mu_repository_t *r, const version_t *v)
+{
+    size_t i, count = 0;
+    if (!v) return mu_workspace_exact(root->path, &root->id, NULL, 0);
+    for (i = 0; i < r->count; ++i)
+        if (v->text[i]) r->visible[count++] = r->paths[i];
+    return mu_workspace_exact(root->path, &root->id, r->visible, count);
 }
 
 static size_t read_capacity(size_t remaining)
@@ -78,24 +117,33 @@ static size_t read_capacity(size_t remaining)
     return (remaining < MU_LOCAL_FILE_CAP ? remaining : MU_LOCAL_FILE_CAP) + 1;
 }
 
-static int sample(const mu_repository_t *r, const char *root, const mu_workspace_id_t *id, version_t *out,
-                  const version_t *expected, const mu_cancel_t *cancel)
+/* NULL denotes absence. Empty files still have a distinct terminator in
+ * the version buffer. Rechecks reuse one scratch buffer across all paths. */
+static int sample(const mu_repository_t *r, const char *root, const mu_workspace_id_t *id, version_t *v,
+                  char *scratch, const mu_cancel_t *cancel)
 {
-    const mu_repository_config_t *c = r->config;
     size_t i, remaining = r->version_bytes;
-    char *text = out->bytes;
-    for (i = 0; i < c->count; ++i) {
+    char *text = scratch ? scratch : v->bytes;
+    for (i = 0; i < r->count; ++i) {
         size_t n;
         const char *why;
-        if (mu_workspace_read_text(root, id, c->files[i].path, cancel, text, read_capacity(remaining),
-                                   &n, NULL, &why) != MU_WORKSPACE_OK)
-            return 0;
+        mu_workspace_result_t status;
+        if (v == &r->base && i >= r->config->count) {
+            if (!mu_workspace_vacant(root, id, r->paths[i], cancel)) return 0;
+            continue;
+        }
+        status = mu_workspace_read_text(root, id, r->paths[i], cancel, text, read_capacity(remaining),
+                                        &n, NULL, &why);
+        if (status == MU_WORKSPACE_MISSING && v != &r->base) {
+            if (scratch && v->text[i]) return 0;
+            continue;
+        }
+        if (status != MU_WORKSPACE_OK) return 0;
         remaining -= n;
-        if (expected) {
-            /* Rechecks reuse the same file buffer for the entire manifest. */
-            if (strcmp(text, expected->text[i])) return 0;
+        if (scratch) {
+            if (!v->text[i] || strcmp(text, v->text[i])) return 0;
         } else {
-            out->text[i] = text;
+            v->text[i] = text;
             text += n + 1;
         }
     }
@@ -115,14 +163,15 @@ static int populate(mu_repository_t *r, const root_t *root, const version_t *v, 
     r->active =
         mu_environment_open(&(mu_environment_config_t){.workspace = root->path, .identity = &root->id, .write = 1});
     if (!r->active) return 0;
-    for (i = 0; i < r->config->count; ++i) {
-        const char *path = r->config->files[i].path;
+    for (i = 0; i < r->count; ++i) {
+        const char *path = r->paths[i];
         mu_replacement_t result;
+        if (!v->text[i]) continue;
         if (!mu_workspace_parents(r->active, path)) return 0;
         result = mu_environment_replace(r->active, path, NULL, v->text[i], cancel);
         if (result.error || result.cleanup_error || !result.durable || result.applied != 1) return 0;
     }
-    return !release(r) && contents(root, r->config);
+    return !release(r) && contents(root, r, v);
 }
 
 static int absent(const mu_repository_config_t *c, const mu_cancel_t *cancel)
@@ -138,7 +187,7 @@ const char *mu_repository_open(const mu_repository_config_t *c, const mu_cancel_
 {
     mu_repository_t *r;
     root_t scratch, check;
-    size_t i, j, limit, stride;
+    size_t i, count, limit, stride;
     const char *error;
     *owner = NULL;
     if (!c || !cancel || !c->slot || !c->source || !c->destination || !c->files || !c->count || c->count > FILES ||
@@ -146,22 +195,29 @@ const char *mu_repository_open(const mu_repository_config_t *c, const mu_cancel_
         nested(c->destination, c->slot) || !valid_name(c->patch) || strchr(c->patch, '/') ||
         same(c->source_id, c->destination_id) || c->version_bytes > MAX_BYTES)
         return "Invalid repository selection";
-    for (i = 0; i < c->count; ++i) {
-        if (!valid_name(c->files[i].path)) return "Invalid repository input";
-        for (j = 0; j < i; ++j)
-            if (!strcmp(c->files[i].path, c->files[j].path)) return "Duplicate repository input";
-    }
+    count = path_count(c);
+    if (!count) return "Invalid repository input or path change";
     /* Each version needs a terminator per file, even when the last file is
      * empty and the preceding files consumed the entire byte allowance. */
     limit = c->version_bytes ? c->version_bytes : DEFAULT_BYTES;
-    if (limit > SIZE_MAX - c->count) return "Invalid repository capacity";
-    stride = limit + c->count;
-    if (stride > (SIZE_MAX - sizeof(*r)) / 2) return "Invalid repository capacity";
+    if (limit > SIZE_MAX - count) return "Invalid repository capacity";
+    stride = limit + count;
+    if (stride > (SIZE_MAX - sizeof(*r)) / 2 || count > SIZE_MAX / (4 * sizeof(*r->paths)))
+        return "Invalid repository capacity";
     r = calloc(1, sizeof(*r) + 2 * stride);
     if (!r) return "Cannot reserve repository snapshots";
     *owner = r;
     r->config = c;
     r->version_bytes = limit;
+    r->paths = calloc(4 * count, sizeof(*r->paths));
+    r->operations = calloc(count, sizeof(*r->operations));
+    if (!r->paths || !r->operations) return "Cannot reserve repository manifest";
+    r->visible = r->paths + count;
+    r->base.text = r->visible + count;
+    r->checked.text = r->base.text + count;
+    for (i = 0; i < c->count; ++i) r->paths[r->count++] = c->files[i].path;
+    for (i = 0; i < c->transition_count; ++i)
+        if (c->transitions[i].after) r->paths[r->count++] = c->transitions[i].after;
     r->base.bytes = r->snapshots;
     r->checked.bytes = r->snapshots + stride;
     if (!child(&r->work, c->slot, "workspace") || !child(&r->frozen, c->slot, "frozen") ||
@@ -174,8 +230,8 @@ const char *mu_repository_open(const mu_repository_config_t *c, const mu_cancel_
     if (!r->candidate) return error;
     r->verifier = mu_runtime_open(r->frozen.path, check.path, c->group, 1, &error);
     if (!r->verifier) return error;
-    if (!contents(&r->work, NULL) || !contents(&r->frozen, NULL) || !contents(&scratch, NULL) ||
-        !contents(&check, NULL))
+    if (!contents(&r->work, NULL, NULL) || !contents(&r->frozen, NULL, NULL) || !contents(&scratch, NULL, NULL) ||
+        !contents(&check, NULL, NULL))
         return "Require fresh repository directories";
     if (!absent(c, cancel)) return "Patch target exists or is inaccessible";
     if (!sample(r, c->source, &c->source_id, &r->base, NULL, cancel) || !populate(r, &r->work, &r->base, cancel))
@@ -228,44 +284,103 @@ static int image(char *patch, size_t *used, char sign, const char *s, size_t len
     return 1;
 }
 
-static int difference(mu_repository_t *r)
+/* Structural operations need Git headers even when the files are empty
+ * or have identical content. Use them on all sections of a mixed patch. */
+static int emit(mu_repository_t *r, size_t *used, const mu_repository_path_t *op, const char *a, const char *b)
 {
-    size_t i, used = 0;
-    for (i = 0; i < r->config->count; ++i) {
-        const mu_repository_input_t *file = &r->config->files[i];
+    const char *from = op->before, *to = op->after;
+    size_t j, left = 0, right = 0, old = strlen(a), current = strlen(b);
+    int n;
+    if (r->config->transition_count) {
+        n = snprintf(r->patch + *used, sizeof(r->patch) - *used, "diff --git a/%s b/%s\n",
+                     from ? from : to, to ? to : from);
+        if (n <= 0 || (size_t)n >= sizeof(r->patch) - *used) return 0;
+        *used += (size_t)n;
+        if (!from || !to || strcmp(from, to)) {
+            if (!from || !to)
+                n = snprintf(r->patch + *used, sizeof(r->patch) - *used, "%s file mode 100644\n",
+                             from ? "deleted" : "new");
+            else
+                n = snprintf(r->patch + *used, sizeof(r->patch) - *used, "%srename from %s\nrename to %s\n",
+                             !strcmp(a, b) ? "similarity index 100%\n" : "", from, to);
+            if (n <= 0 || (size_t)n >= sizeof(r->patch) - *used) return 0;
+            *used += (size_t)n;
+            if (!strcmp(a, b)) return 1;
+        }
+    }
+    n = snprintf(r->patch + *used, sizeof(r->patch) - *used, "--- %s%s\n+++ %s%s\n@@ -%d,%zu +%d,%zu @@\n",
+                 from ? "a/" : "", from ? from : "/dev/null", to ? "b/" : "", to ? to : "/dev/null",
+                 !!*a, lines(a), !!*b, lines(b));
+    if (n <= 0 || (size_t)n >= sizeof(r->patch) - *used) return 0;
+    *used += (size_t)n;
+    /* Keep common complete lines as context, not apparent mutations.
+     * The middle is one replacement, even for separated edits. */
+    for (j = 0; j < old && j < current && a[j] == b[j]; ++j)
+        if (a[j] == '\n') left = j + 1;
+    for (j = 1; j <= old - left && j <= current - left && a[old - j] == b[current - j]; ++j)
+        if ((old - j == left || a[old - j - 1] == '\n') && (current - j == left || b[current - j - 1] == '\n'))
+            right = j;
+    return image(r->patch, used, ' ', a, left) && image(r->patch, used, '-', a + left, old - left - right) &&
+           image(r->patch, used, '+', b + left, current - left - right) &&
+           image(r->patch, used, ' ', a + old - right, right);
+}
+
+static int difference(mu_repository_t *r, size_t *count)
+{
+    const mu_repository_config_t *c = r->config;
+    size_t i, j, used = 0, dst = c->count;
+    for (i = 0; i < c->count; ++i) {
+        const mu_repository_input_t *file = &c->files[i];
         const char *a = r->base.text[i], *b = r->checked.text[i];
-        int n;
-        size_t j, left = 0, right = 0, old = strlen(a), current = strlen(b);
-        if (!strcmp(a, b)) continue;
-        if (!file->editable) return 0;
-        n = snprintf(r->patch + used, sizeof(r->patch) - used, "--- a/%s\n+++ b/%s\n@@ -%d,%zu +%d,%zu @@\n",
-                     file->path, file->path, !!*a, lines(a), !!*b, lines(b));
-        if (n <= 0 || (size_t)n >= sizeof(r->patch) - used) return 0;
-        used += (size_t)n;
-        /* Keep common complete lines as context, not apparent mutations.
-         * The middle is one replacement, even for separated edits. */
-        for (j = 0; j < old && j < current && a[j] == b[j]; ++j)
-            if (a[j] == '\n') left = j + 1;
-        for (j = 1; j <= old - left && j <= current - left && a[old - j] == b[current - j]; ++j)
-            if ((old - j == left || a[old - j - 1] == '\n') && (current - j == left || b[current - j - 1] == '\n'))
-                right = j;
-        if (!image(r->patch, &used, ' ', a, left) || !image(r->patch, &used, '-', a + left, old - left - right) ||
-            !image(r->patch, &used, '+', b + left, current - left - right) ||
-            !image(r->patch, &used, ' ', a + old - right, right))
-            return 0;
+        mu_repository_path_t op = {file->path, file->path};
+        if (!b) {
+            for (j = 0; j < c->transition_count; ++j) {
+                op = c->transitions[j];
+                if (op.before && !strcmp(op.before, file->path)) break;
+            }
+            if (j == c->transition_count) return 0;
+            if (op.after) {
+                for (j = c->count; j < r->count && strcmp(r->paths[j], op.after); ++j) {}
+                if (j == r->count || !(b = r->checked.text[j])) return 0;
+            }
+        } else if (!strcmp(a, b)) continue;
+        if (b && !file->editable && strcmp(a, b)) return 0;
+        if (!emit(r, &used, &op, a, b ? b : "")) return 0;
+        r->operations[(*count)++] = op;
+    }
+    for (i = 0; i < c->transition_count; ++i) {
+        const mu_repository_path_t *op = &c->transitions[i];
+        const char *b;
+        if (!op->after) continue;
+        b = r->checked.text[dst++];
+        if (!b) continue;
+        if (op->before) {
+            /* An authorized rename cannot be used to create a copy. */
+            for (j = 0; j < c->count; ++j)
+                if (!strcmp(op->before, r->paths[j]) && r->checked.text[j]) return 0;
+            continue;
+        }
+        if (!emit(r, &used, op, "", b)) return 0;
+        r->operations[(*count)++] = *op;
     }
     return used != 0;
+}
+
+size_t mu_repository_operations(const mu_repository_t *r, const mu_repository_path_t **operations)
+{
+    *operations = r && r->operation_count ? r->operations : NULL;
+    return r ? r->operation_count : 0;
 }
 
 static int unchanged(mu_repository_t *r, const mu_cancel_t *cancel)
 {
     const mu_repository_config_t *c = r->config;
-    version_t v = {.bytes = malloc(read_capacity(r->version_bytes))};
-    int ok = v.bytes && contents(&r->work, c) && contents(&r->frozen, c) &&
-             sample(r, c->source, &c->source_id, &v, &r->base, cancel) &&
-             sample(r, r->work.path, &r->work.id, &v, &r->checked, cancel) &&
-             sample(r, r->frozen.path, &r->frozen.id, &v, &r->checked, cancel);
-    free(v.bytes);
+    char *scratch = malloc(read_capacity(r->version_bytes));
+    int ok = scratch && contents(&r->work, r, &r->checked) && contents(&r->frozen, r, &r->checked) &&
+             sample(r, c->source, &c->source_id, &r->base, scratch, cancel) &&
+             sample(r, r->work.path, &r->work.id, &r->checked, scratch, cancel) &&
+             sample(r, r->frozen.path, &r->frozen.id, &r->checked, scratch, cancel);
+    free(scratch);
     return ok;
 }
 
@@ -273,13 +388,14 @@ const char *mu_repository_review(mu_repository_t *r, const char *const *argv, co
                                  const mu_cancel_t *cancel, mu_execution_t *facts, const char **patch)
 {
     int failed;
+    size_t operations = 0;
     *patch = NULL;
     *facts = (mu_execution_t){.code = -1, .error = "not_executed"};
     if (!r || !r->admitted || r->sealed || !cancel || !expected || strlen(expected) > MU_PROCESS_CAPTURE_CAP)
         return "No repository review available";
     r->sealed = 1;
-    if (!contents(&r->work, r->config) ||
-        !sample(r, r->work.path, &r->work.id, &r->checked, NULL, cancel) || !difference(r))
+    if (!sample(r, r->work.path, &r->work.id, &r->checked, NULL, cancel) ||
+        !contents(&r->work, r, &r->checked) || !difference(r, &operations))
         return "Empty, unsupported or unauthorized repository difference";
     if (!populate(r, &r->frozen, &r->checked, cancel) || !unchanged(r, cancel))
         return "Cannot freeze repository version";
@@ -294,6 +410,7 @@ const char *mu_repository_review(mu_repository_t *r, const char *const *argv, co
         return "Independent repository check failed";
     if (!unchanged(r, cancel) || !absent(r->config, cancel)) return "Repository or destination changed";
     r->reviewed = 1;
+    r->operation_count = operations;
     *patch = r->patch;
     return NULL;
 }
@@ -338,6 +455,8 @@ int mu_repository_close(mu_repository_t *r)
     if (release(r) || mu_runtime_close(r->verifier)) return 1;
     r->verifier = NULL;
     if (mu_runtime_close(r->candidate)) return 1;
+    free(r->operations);
+    free(r->paths);
     free(r);
     return 0;
 }

@@ -143,12 +143,121 @@ def self_build(exe, group, slot, case, src, dst):
     print('PASS', case, flush=True)
 
 
+MIXED = ('mixed', 'mixed-refuse', 'mixed-cancel', 'mixed-drift', 'mixed-source',
+         'mixed-frozen', 'mixed-conflict', 'mixed-unknown', 'mixed-bad-occupied',
+         'mixed-bad-case', 'mixed-bad-prefix', 'mixed-bad-extra', 'mixed-bad-remove',
+         'mixed-bad-link', 'mixed-bad-half', 'mixed-bad-copy', 'mixed-bad-edit', 'mixed-bad-limit')
+
+
+def mixed_case(exe, group, slot, case, src, dst):
+    before = {'one': b'', 'two': b'two\n', 'gone': b'bye\n', 'old': b'move',
+              'draft': b'prev', 'empty': b'', 'keep': b'keep\n', 'private': b'private'}
+    if case == 'mixed-bad-occupied':
+        before['renamed'] = b''
+    if case == 'mixed-bad-case':
+        before['ADDED'] = b'not a directory'
+    if case == 'mixed-bad-prefix':
+        before['added'] = b'not a directory'
+    for name, value in before.items():
+        (src/name).write_bytes(value)
+    sp.run(['git', 'init', '-q', src], check=True)
+    sp.run(['git', 'add', '.'], cwd=src, check=True)
+    before['one'] = b'user\n'
+    (src/'one').write_bytes(before['one'])
+    assert b'+user' in sp.check_output(['git', 'diff', '--', 'one'], cwd=src)
+    work = slot/case
+    work.mkdir()
+    for sub in ('workspace', 'scratch', 'frozen', 'check'):
+        (work/sub).mkdir(mode=0o700)
+    approved = r"""diff --git a/one b/one
+--- a/one
++++ b/one
+@@ -1,1 +1,2 @@
+ user
++changed
+diff --git a/old b/renamed
+similarity index 100%
+rename from old
+rename to renamed
+diff --git a/two b/two
+--- a/two
++++ b/two
+@@ -1,1 +1,1 @@
+-two
++edited
+\ No newline at end of file
+diff --git a/gone b/gone
+deleted file mode 100644
+--- a/gone
++++ /dev/null
+@@ -1,1 +0,0 @@
+-bye
+diff --git a/draft b/final
+rename from draft
+rename to final
+--- a/draft
++++ b/final
+@@ -1,1 +1,1 @@
+-prev
+\ No newline at end of file
++last
+\ No newline at end of file
+diff --git a/empty b/empty
+deleted file mode 100644
+diff --git a/added/blank b/added/blank
+new file mode 100644
+diff --git a/added/new b/added/new
+new file mode 100644
+--- /dev/null
++++ b/added/new
+@@ -0,0 +1,1 @@
++tail
+\ No newline at end of file
+"""
+    (dst/'review').write_text(approved)
+    identity = dst.stat()
+    sp.run([exe, case, group, work, src, dst], check=True)
+
+    def contents(root):
+        return {str(p.relative_to(root)): p.read_bytes() for p in root.rglob('*')
+                if p.is_file() and '.git' not in p.parts}
+
+    if case == 'mixed-source':
+        before['renamed'] = b'user'
+    assert contents(src) == before
+    patch = dst/'changes.patch'
+    assert (dst/'review').read_text() == approved
+    if case in ('mixed', 'mixed-unknown'):
+        assert patch.read_text() == approved
+        if case == 'mixed-unknown':
+            prior = patch.stat()
+            sp.run([exe, 'reconcile', dst, f'{identity.st_dev}:{identity.st_ino}'], check=True)
+            assert patch.stat().st_ino == prior.st_ino and patch.stat().st_mtime_ns == prior.st_mtime_ns
+        after = {'one': b'user\nchanged\n', 'two': b'edited', 'renamed': b'move',
+                 'final': b'last', 'added/blank': b'', 'added/new': b'tail', 'keep': b'keep\n'}
+        assert contents(work/'frozen') == after == contents(work/'workspace')
+        other = src.parent/'other'
+        shutil.copytree(src, other)
+        sp.run(['git', 'apply', '--check', patch], cwd=other, check=True)
+        sp.run(['git', 'apply', patch], cwd=other, check=True)
+        assert contents(other) == dict(after, private=before['private'])
+        assert sp.check_output(['git', 'ls-files', '-s'], cwd=other) == sp.check_output(['git', 'ls-files', '-s'], cwd=src)
+    elif case == 'mixed-conflict':
+        assert patch.read_bytes() == b'user'
+    else:
+        assert not patch.exists()
+    shutil.rmtree(work)
+    print('PASS', case, flush=True)
+
+
 def run_case(exe, group, slot, case):
     with tempfile.TemporaryDirectory(prefix='mu-case-') as folder:
         root = Path(folder)
         src, dst = root/'source', root/'delivery'
         src.mkdir()
         dst.mkdir()
+        if case in MIXED:
+            return mixed_case(exe, group, slot, case, src, dst)
         if case in ('self-fix','self-fixed'):
             return self_build(exe, group, slot, case, src, dst)
         for name in SOURCES:
@@ -288,7 +397,7 @@ def provision(exe, store):
                 os.chown(slot,GUEST,GUEST)
                 for case in ('bad-disk','bad-limit','not-leaf','no-join','controls','deny','two','one','forged',
                              'tamper','extra','mode','refuse','drift','source','conflict','cancel-after','unknown',
-                             'sync','cleanup','decision-default','decision-deny') + SIZES + OWNED + (RECORDED if store else ()) + ('self-fix','self-fixed'):
+                             'sync','cleanup','decision-default','decision-deny') + SIZES + OWNED + MIXED + (RECORDED if store else ()) + ('self-fix','self-fixed'):
                     if case=='bad-limit':
                         sp.run(['mount','-o','remount,size=32m,nodev,nosuid',slot],check=True)
                     if case=='not-leaf':

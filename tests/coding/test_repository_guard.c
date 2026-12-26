@@ -39,6 +39,40 @@ static void version_limits(const char *root, const char *src, const char *dst)
     }
 }
 
+/* Reject inconsistent authority before touching the missing slot. */
+static void path_limits(const char *root, const char *src, const char *dst)
+{
+    const mu_repository_input_t files[] = {{"input", 0}, {"dir/file", 1}};
+    const mu_repository_path_t invalid[] = {
+        {NULL, NULL}, {"outside", NULL}, {"input", "input"}, {NULL, "input"},
+        {NULL, "DIR/other"}, {NULL, "dir"}, {NULL, "dir/file/child"}, {"input", "../target"},
+        {NULL, "New/data"}, {NULL, "new/data"}, {NULL, "new"}, {NULL, "new/data/sub"}
+    };
+    mu_repository_path_t entries[] = {{NULL, "new/data"}, {"input", "other"}};
+    mu_repository_config_t config = {
+        .source = src, .destination = dst, .patch = "changes.patch", .slot = root,
+        .group = root, .files = files, .count = 2, .transitions = entries, .transition_count = 2
+    };
+    mu_repository_t *owner = NULL;
+    const mu_cancel_t cancel = {0};
+    size_t i;
+    config.destination_id.inode = 1;
+    CHECK(strstr(mu_repository_open(&config, &cancel, &owner), "separate repository slot"));
+    CHECK(owner && !mu_repository_close(owner));
+    for (i = 0; i < sizeof(invalid)/sizeof(*invalid); ++i) {
+        entries[1] = invalid[i];
+        CHECK(mu_repository_open(&config, &cancel, &owner) && !owner);
+    }
+    entries[0] = (mu_repository_path_t){"input", "other"};
+    entries[1] = (mu_repository_path_t){"input", NULL};
+    CHECK(mu_repository_open(&config, &cancel, &owner) && !owner);
+    config.transition_count = SIZE_MAX;
+    CHECK(mu_repository_open(&config, &cancel, &owner) && !owner);
+    config.transition_count = 1;
+    config.transitions = NULL;
+    CHECK(mu_repository_open(&config, &cancel, &owner) && !owner);
+}
+
 /* No model, Host, action adapter, launcher or privileged fixture. */
 int main(void)
 {
@@ -54,6 +88,7 @@ int main(void)
     CHECK(snprintf(work, sizeof(work), "%s/work", root) > 0 &&
           snprintf(scratch, sizeof(scratch), "%s/scratch", root) > 0);
     version_limits(root, work, scratch);
+    path_limits(root, work, scratch);
     CHECK(!mu_runtime_open(work, scratch, root, 0, &reason) && reason &&
           strstr(reason, "no unrestricted fallback"));
     CHECK(mu_repository_reconcile(root, &id, "out", "approved", &cancel) && access("out", F_OK));

@@ -865,6 +865,148 @@ static void append(const char *root, const char *name, const char *text)
     CHECK(f && fputs(text, f) >= 0 && !fclose(f));
 }
 
+static const char read_one[] = "{\"path\":\"one\",\"offset\":0,\"length\":128}";
+static const char change[] =
+    "{\"cwd\":\".\",\"command\":\"set -e; umask 077; echo changed >> one; printf edited > two; "
+    "mkdir added; : > added/blank; printf tail > added/new; rm gone empty; mv old renamed; "
+    "mv draft final; printf last > final; cat one\"}";
+
+static int mixed_prepare(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools, size_t count,
+                         const mu_request_t *req, const mu_cancel_t *cancel, mu_model_output_t *out)
+{
+    policy_t *p = state;
+    mu_json_t j = {0};
+    yyjson_val *v;
+    (void)cancel;
+    CHECK(count == 5 && equal(tools[0].name, "read_file") && equal(tools[3].name, "bash"));
+    *out = (mu_model_output_t){.request_id = req->id, .decision = {MU_DECISION_ACTIONS, p->actions, 1}};
+    if (!p->phase) {
+        p->actions[0] = (mu_action_t){1, bytes("read_file"), bytes(read_one)};
+        return 0;
+    }
+    v = observation(input->context, 1, &j, MU_ACTION_OK);
+    if (p->phase == 1) {
+        CHECK(yyjson_equals_str(yyjson_obj_get(v, "content"), "user\n"));
+        p->actions[0] = (mu_action_t){1, bytes("bash"), bytes(change)};
+    } else {
+        CHECK(p->phase == 2 && yyjson_get_int(yyjson_obj_get(v, "exit_code")) == 0 &&
+              yyjson_equals_str(yyjson_obj_get(v, "stdout"), "user\nchanged\n"));
+        out->decision = (mu_decision_t){.kind = MU_DECISION_COMPLETE};
+        out->text = bytes("User line retained. Ready for review.");
+    }
+    mu_json_close(&j);
+    return 0;
+}
+
+static mu_host_authorization_t mixed_approve(void *context, const mu_request_t *req)
+{
+    const mu_action_t *a = &req->data.action.action;
+    policy_t *p = context;
+    if (p->approvals++ == 0)
+        CHECK(equal(a->name, "read_file") && equal(a->arguments, read_one));
+    else
+        CHECK(p->approvals == 2 && equal(a->name, "bash") && equal(a->arguments, change));
+    return MU_HOST_AUTH_ALLOW;
+}
+
+static int name_matches(const char *a, const char *b)
+{
+    return a && b ? !strcmp(a, b) : a == b;
+}
+
+static void mixed(mu_repository_config_t config, const char *mode)
+{
+    const mu_repository_input_t files[] = {{"one", 1}, {"old", 0}, {"two", 1}, {"gone", 0},
+                                            {"draft", 1}, {"empty", 0}, {"keep", 0}};
+    const mu_repository_path_t paths_allowed[] = {
+        {"old", "renamed"}, {"gone", NULL}, {"empty", NULL}, {"draft", "final"},
+        {NULL, "added/blank"}, {NULL, "added/new"}, {NULL, "unused"}
+    };
+    const mu_repository_path_t expected[] = {
+        {"one", "one"}, {"old", "renamed"}, {"two", "two"}, {"gone", NULL},
+        {"draft", "final"}, {"empty", NULL}, {NULL, "added/blank"}, {NULL, "added/new"}
+    };
+    const char *check[] = {"/bin/sh", "-ec", "test ! -e gone; test ! -e old; test ! -e empty; "
+        "test ! -e draft; test ! -e private; test -f added/blank; test ! -s added/blank; "
+        "cat one two renamed final added/new keep", NULL};
+    const char *stdout_text = "user\nchanged\neditedmovelasttailkeep\n";
+    const char *patch, *why;
+    const mu_repository_path_t *ops;
+    size_t i;
+    mu_repository_t *repo = NULL;
+    mu_execution_t facts;
+    mu_replacement_t effect;
+    policy_t p = {0};
+    mu_run_options_t o = mu_run_options_defaults();
+    mu_submission_policy_t policy = {.context = &p, .authorize = mixed_approve, .cancel = {cancelled, &p}};
+    mu_agent_model_t model = {.adapter = {&p, 2, 4096, open_policy, mixed_prepare, commit, discard, done}};
+    mu_submission_t *owner = NULL;
+    config.files = files;
+    config.count = sizeof(files)/sizeof(*files);
+    config.transitions = paths_allowed;
+    config.transition_count = sizeof(paths_allowed)/sizeof(*paths_allowed);
+    config.version_bytes = 36;
+    if (!strncmp(mode, "mixed-bad-", 10)) {
+        mu_environment_config_t cfg = {.write = 1, .timeout_ms = 5000};
+        mu_environment_t *env;
+        const char *fault = mode + 10;
+        why = mu_repository_open(&config, &running, &repo);
+        if (!strcmp(fault, "occupied") || !strcmp(fault, "case") || !strcmp(fault, "prefix")) {
+            CHECK(why && !mu_repository_close(repo));
+            return;
+        }
+        CHECK(!why && (cfg.runtime = mu_repository_candidate(repo, &cfg.workspace, &cfg.identity)));
+        env = mu_environment_open(&cfg);
+        CHECK(env);
+        if (!strcmp(fault, "link")) shell(env, "ln -s keep unused");
+        else if (!strcmp(fault, "extra")) shell(env, "umask 077; : > private");
+        else if (!strcmp(fault, "remove")) shell(env, "rm keep");
+        else if (!strcmp(fault, "half")) shell(env, "rm old");
+        else if (!strcmp(fault, "copy")) shell(env, "cp old renamed");
+        else if (!strcmp(fault, "edit")) shell(env, "mv old renamed; echo x > renamed");
+        else if (!strcmp(fault, "limit")) shell(env, "umask 077; printf 123456789012 > unused");
+        else CHECK(0);
+        CHECK(!mu_environment_close(env));
+        CHECK(mu_repository_review(repo, check, stdout_text, &running, &facts, &patch) && !facts.started && !patch);
+        CHECK(!mu_repository_operations(repo, &ops) && !ops);
+        CHECK(mu_repository_publish(repo, &running, &effect) && !effect.applied && !mu_repository_close(repo));
+        return;
+    }
+    o.repository = &config;
+    o.task.workspace = NULL;
+    o.task.text = "Update one and two, move old and draft, retire gone and empty and add two files.";
+    o.task.allow_read = o.task.require_runtime = o.task.scope.exec = o.task.scope.write = 1;
+    o.task.steps = 16;
+    o.task.requests = 5;
+    o.task.command_timeout_ms = 10000;
+    why = mu_submission_open(&o, &policy, &owner);
+    if (why) fprintf(stderr, "mixed open: %s\n", why);
+    CHECK(!why);
+    CHECK(!mu_submission_run(owner, &model, NULL) && mu_submission_result(owner)->ready && p.approvals == 2);
+    why = mu_submission_review_repository(&owner, check, stdout_text, &facts, &patch, &repo);
+    if (why) fprintf(stderr, "mixed review: %s\n", why);
+    CHECK(!why && !owner && repo && patch && facts.started && !facts.code);
+    CHECK(!mu_repository_reconcile(config.destination, &config.destination_id, "review", patch, &running));
+    CHECK(mu_repository_operations(repo, &ops) == sizeof(expected)/sizeof(*expected));
+    for (i = 0; i < sizeof(expected)/sizeof(*expected); ++i)
+        CHECK(name_matches(ops[i].before, expected[i].before) && name_matches(ops[i].after, expected[i].after));
+    if (!strcmp(mode, "mixed-refuse")) {
+        CHECK(!mu_repository_close(repo));
+        return;
+    }
+    if (!strcmp(mode, "mixed-source")) append(config.source, "renamed", "user");
+    if (!strcmp(mode, "mixed-drift")) append(config.slot, "workspace/added/blank", "x");
+    if (!strcmp(mode, "mixed-frozen")) append(config.slot, "frozen/renamed", "x");
+    if (!strcmp(mode, "mixed-conflict")) append(config.destination, config.patch, "user");
+    p.cancel = !strcmp(mode, "mixed-cancel");
+    lost_receipt = !strcmp(mode, "mixed-unknown");
+    why = mu_repository_publish(repo, &policy.cancel, &effect);
+    if (!strcmp(mode, "mixed")) CHECK(!why && effect.applied == 1 && effect.durable);
+    else if (lost_receipt) CHECK(why && effect.applied == -1 && effect.error);
+    else CHECK(why && !effect.applied);
+    CHECK(mu_repository_publish(repo, &running, &effect) && !effect.applied && !mu_repository_close(repo));
+}
+
 /* Keep the version limit independent of how many files are empty. */
 static void patch_edges(mu_repository_config_t config, const char *mode)
 {
@@ -962,6 +1104,10 @@ int main(int argc, char **argv)
         .destination = argv[5], .destination_id = identity(argv[5]), .patch = "changes.patch",
         .slot = argv[3], .group = argv[2], .files = files, .count = sizeof(files) / sizeof(*files)
     };
+    if (!strncmp(mode, "mixed", 5)) {
+        mixed(config, mode);
+        return 0;
+    }
     if (!strncmp(mode, "owned-", 6)) {
         owned_task(&config, mode, argc == 7 ? argv[6] : NULL, verify, expected);
         return 0;
