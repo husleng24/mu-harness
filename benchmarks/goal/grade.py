@@ -120,6 +120,14 @@ echo NOFILE=65536
 test ! -L /mnt/etc
 test ! -L /mnt/etc/hosts
 cp /etc/hosts /mnt/etc/hosts
+test -d /mnt/var
+test ! -L /mnt/var
+test -d /mnt/var/log
+test ! -L /mnt/var/log
+test ! -e /mnt/var/log/mongod.log
+test ! -L /mnt/var/log/mongod.log
+(umask 077 && touch /mnt/var/log/mongod.log)
+chown 1000:1000 /mnt/var/log/mongod.log
 """
     for leaf in ("config.json", "grader.py", "test.patch", "test.sh"):
         program += put("tests/"+leaf, files["tests/"+leaf])
@@ -134,6 +142,17 @@ cp /etc/hosts /mnt/etc/hosts
     env -i HOME=/root {env} /usr/sbin/chroot --userspec=1000:1000 --groups= /mnt "$@"
 }}
 """
+    if name == "eicrud-keyset-pagination-cursor":
+        program += r'''inside /bin/bash -eu -c '
+test ! -w /var/log
+test -w /var/log/mongod.log
+test -w /data/db
+test "$(ulimit -n)" = 65536
+command -v mongod >/dev/null
+command -v nc >/dev/null
+'
+echo MONGO_LOG=ready
+'''
     program += r'''inside /bin/bash -eu -c '
 test "$(id -u)" = 1000
 cd /app
@@ -171,7 +190,16 @@ rc=0
 inside /bin/bash /tests/test.sh >/run/grade 2>&1 || rc=$?
 echo VERIFIER_EXIT=$rc
 sha256sum /run/grade
-test "$rc" = 0
+'''
+    if name == "eicrud-keyset-pagination-cursor":
+        program += r'''if test -s /mnt/var/log/mongod.log; then
+    echo MONGO_LOG=written
+fi
+if grep -q 'Waiting for connections' /mnt/var/log/mongod.log; then
+    echo MONGO_LISTENING=yes
+fi
+'''
+    program += r'''test "$rc" = 0
 test -f /mnt/logs/verifier/reward.json
 test ! -L /mnt/logs/verifier/reward.json
 test "$(wc -c </mnt/logs/verifier/reward.json)" -le 4096

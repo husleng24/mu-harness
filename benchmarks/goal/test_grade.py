@@ -4,6 +4,9 @@ import io
 import json
 import tarfile
 import unittest
+from pathlib import Path
+import tempfile
+from unittest.mock import patch
 
 import grade
 import rootfs
@@ -41,6 +44,27 @@ class Grade(unittest.TestCase):
         for data in (raw.replace(b"a"*40, b"a"*7), raw+raw):
             with self.assertRaises(ValueError):
                 grade.parse(data, self.task, "oracle")
+
+    def test_db_uses_a_private_log_before_the_verifier(self):
+        name = "eicrud-keyset-pagination-cursor"
+        image = json.loads(grade.images.SOURCE.read_bytes())["diagnostic"][name]["image"]
+        command = ("cd /app && mkdir -p /logs/artifacts && git config --global --add safe.directory /app "
+                   "&& git diff --binary 1234567 HEAD > /logs/artifacts/model.patch")
+        files = {"task.toml": (f'[environment]\ndocker_image="{image}"\n'
+                               f'[[verifier.collect]]\ncommand="{command}"\n').encode()}
+        files.update({"tests/"+leaf: b"" for leaf in ("config.json", "grader.py", "test.patch", "test.sh")})
+        with tempfile.TemporaryDirectory() as folder, patch.object(grade.images, 'catalog'), \
+                patch.object(grade, 'material', return_value=files):
+            cache = Path(folder)
+            (cache/(name+"-config.json")).write_text('{"config":{"Env":[]}}')
+            program = grade.job(cache, None, name, "nop").decode()
+        stages = ["ulimit -n 65536", "test ! -L /mnt/var/log/mongod.log", "umask 077",
+                  "chown 1000:1000 /mnt/var/log/mongod.log", "test ! -w /var/log",
+                  "test -w /var/log/mongod.log", "test -w /data/db", "MONGO_LOG=ready",
+                  "inside /bin/bash /tests/test.sh"]
+        offsets = [program.index(k) for k in stages]
+        self.assertEqual(offsets, sorted(offsets))
+        self.assertNotIn("chown -R 1000:1000 /mnt/var", program)
 
     def test_tar_members_are_data(self):
         buf = io.BytesIO()
