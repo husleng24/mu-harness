@@ -1,0 +1,124 @@
+name: Environment First binary search acceptance
+
+on:
+  push:
+    branches: ['bench/mu-refactor-pre-*', 'bench/mu-refactor-live-01']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: mu-refactor-repair-01
+  cancel-in-progress: false
+
+env:
+  LC_ALL: C.UTF-8
+  ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+  UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+
+jobs:
+  production:
+    if: startsWith(github.ref, 'refs/heads/bench/mu-refactor-pre-')
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [Release, Debug]
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build production with seven providers and run all offline tests
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev libssl-dev libsqlite3-dev libpng-dev zlib1g-dev procps
+          gcc --version
+          git rev-parse HEAD
+          san=OFF
+          if [[ '${{ matrix.build }}' == Debug ]]; then san=ON; fi
+          cmake -S . -B full -DCMAKE_BUILD_TYPE=${{ matrix.build }} -DMU_ENABLE_SANITIZERS="$san" \
+            -DMU_BUILD_CODEX=ON -DMU_BUILD_ANTHROPIC=ON -DMU_BUILD_KIMI=ON \
+            -DMU_BUILD_GLM=ON -DMU_BUILD_DEEPSEEK=ON -DMU_BUILD_DOUBAO=ON -DMU_BUILD_GEMINI=ON \
+            -DMU_BUILD_STORE=ON -DMU_BUILD_TUI=ON
+          cmake --build full --parallel 3
+          ctest --test-dir full --no-tests=error --output-on-failure -j2 --output-junit "$PWD/${{ matrix.build }}.xml"
+      - name: Check standalone C environment without a Host
+        run: |
+          cmake -S . -B env -DCMAKE_BUILD_TYPE=${{ matrix.build }} -DMU_BUILD_HOST=OFF -DMU_BUILD_ENVIRONMENT=ON
+          cmake --build env --target test_environment --parallel 3
+          grep '^/' env/CMakeFiles/test_environment.dir/link.txt
+          ctest --test-dir env -R '^environment$' --no-tests=error --output-on-failure
+      - name: Build static benchmark worker and verify offline transforms
+        if: matrix.build == 'Release'
+        run: |
+          bash benchmarks/harbor/build-worker.sh
+          python3 -B -m unittest discover -s benchmarks/live -p 'test_*.py'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ${{ matrix.build }}-${{ github.run_id }}
+          path: ${{ matrix.build }}.xml
+          retention-days: 14
+          if-no-files-found: warn
+
+  task:
+    if: >-
+      github.repository == 'husleng24/mu-harness' && github.actor == 'husleng24' &&
+      github.triggering_actor == 'husleng24' && github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build test transport and rehearse the complete task without a key
+        timeout-minutes: 6
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev libssl-dev libsqlite3-dev zlib1g-dev
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cmake -S benchmarks/refactor -B probe -DCMAKE_BUILD_TYPE=Release
+          cmake --build probe --target mu --parallel 3
+          python3 -IB benchmarks/refactor/verify.py probe/runtime/mu offline offline.jsonl
+          python3 -IB benchmarks/refactor/judge.py offline.jsonl offline | tee offline.json
+          python3 -IB benchmarks/refactor/gates.py probe/runtime/mu offline.jsonl
+      - name: Require the first live branch creation and all three preflight jobs on the exact SHA
+        if: github.ref == 'refs/heads/bench/mu-refactor-live-01'
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          test "$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/runs" -f branch=bench/mu-refactor-live-01 --jq .total_count)" = 1
+          run=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/runs" -f head_sha="$GITHUB_SHA" -f status=success -f event=push --jq \
+            '.workflow_runs[] | select(.path==".github/workflows/refactor-coding.yml" and .actor.login=="husleng24" and (.head_branch|startswith("bench/mu-refactor-pre-")) and .run_attempt==1) | .id')
+          test -n "$run"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" --jq \
+            '[.jobs[]|select(.conclusion=="success")|.name]|sort|join(",")' | grep -Fx 'production (Debug),production (Release),task'
+          echo "Preflight run: $run"
+      - name: Meter the single repair (no retries)
+        if: github.ref == 'refs/heads/bench/mu-refactor-live-01' && github.run_attempt == 1 && github.event.created
+        timeout-minutes: 5
+        env:
+          BENCH_MODEL_API_KEY: ${{ secrets.BENCH_MODEL_API_KEY }}
+        run: exec python3 -IB benchmarks/refactor/verify.py probe/runtime/mu live live.jsonl
+      - name: Independently check accounting, original tests and private delivery without the key
+        if: always() && github.ref == 'refs/heads/bench/mu-refactor-live-01'
+        timeout-minutes: 1
+        shell: bash
+        run: python3 -IB benchmarks/refactor/judge.py live.jsonl live | tee live.json
+      - name: Upload only the allowlisted ledgers and verdicts, even after a metering failure
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: repair-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            offline.jsonl
+            offline.json
+            live.jsonl
+            live.json
+          retention-days: 14
+          if-no-files-found: error
