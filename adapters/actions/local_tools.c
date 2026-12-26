@@ -56,6 +56,7 @@ static const mu_tool_spec_t specifications[MU_LOCAL_COUNT] = {
 #undef TEXT
 
 typedef struct {
+    mu_environment_t *environment, *owned;
     mu_files_t *files;
     mu_rules_t *rules;
     mu_skills_t *catalog;
@@ -69,6 +70,7 @@ static int open_selection(void *configuration, void **state)
 {
     const mu_local_selection_t *s = configuration;
     mu_local_scope_t grants;
+    mu_environment_config_t config;
     local_t *local;
     size_t i, j;
     *state = NULL;
@@ -93,18 +95,20 @@ static int open_selection(void *configuration, void **state)
     local->catalog = s->catalog;
     local->logs = grants.jobs;
     if (s->directory_rules && !(local->rules = mu_rules_open(s->workspace, s->expected, s->root_rules))) goto fail;
+    if (!(local->files = mu_files_create())) goto fail;
+    if (grants.exec && !local->logs && (s->environment || !(local->logs = mu_jobs_log_open()))) goto fail;
+    config = (mu_environment_config_t){.workspace=s->workspace, .identity=s->expected, .write=grants.write,
+        .timeout_ms=grants.exec ? s->process_timeout_ms : 0, .logs=local->logs, .stage=s->stage};
+    if (s->environment && !mu_environment_matches(s->environment, &config)) goto fail;
     if (!mu_changes_enter(grants.changes)) goto fail;
-    if (grants.exec && !local->logs && !(local->logs = mu_jobs_log_open())) goto fail;
-    /* Open the directory last. Before that, owned resources are memory
-     * only and a failed open cannot leave a pending descriptor close. */
-    if (mu_files_open(&(mu_environment_config_t){
-            .workspace=s->workspace, .identity=s->expected, .write=grants.write,
-            .timeout_ms=grants.exec ? s->process_timeout_ms : 0, .logs=local->logs,
-            .stage=s->stage}, &local->files)) goto fail;
-    if (grants.write) mu_files_track_versions(local->files, s->stage ? mu_stage_output(s->stage) : NULL);
+    /* Standalone callers may omit an owner. No fallible setup follows open. */
+    if (!s->environment && !(local->owned = mu_environment_open(&config))) goto fail;
+    local->environment = s->environment ? s->environment : local->owned;
+    mu_files_bind(local->files, local->environment, grants.write, s->stage ? mu_stage_output(s->stage) : NULL);
     *state = local;
     return 0;
 fail:
+    mu_files_close(local->files);
     if (!grants.jobs) (void)mu_jobs_close(local->logs);
     mu_rules_close(local->rules);
     free(local);
@@ -281,7 +285,7 @@ static int execute(void *state, const mu_request_t *request, const mu_cancel_t *
     if (operation == MU_LOCAL_PROCESS) {
         int rc;
         mu_changes_untracked(local->scope.changes);
-        rc = mu_process_execute(mu_files_environment(local->files), request, cancel, local->output, output);
+        rc = mu_process_execute(local->environment, request, cancel, local->output, output);
         mu_changes_command(local->scope.changes, request->id, rc ? NULL : output);
         return rc;
     }
@@ -295,8 +299,10 @@ static int execute(void *state, const mu_request_t *request, const mu_cancel_t *
 static int close_collection(void *state)
 {
     local_t *local = state;
-    if (local->files && mu_files_close(local->files)) return 1;
+    mu_files_close(local->files);
     local->files = NULL;
+    if (mu_environment_close(local->owned)) return 1;
+    local->owned = NULL;
     if (!local->scope.jobs && mu_jobs_close(local->logs)) return 1;
     mu_rules_close(local->rules);
     free(local);

@@ -25,6 +25,19 @@ mu_environment_t *mu_environment_open(const mu_environment_config_t *config)
     return env;
 }
 
+int mu_environment_matches(const mu_environment_t *env, const mu_environment_config_t *config)
+{
+    mu_workspace_id_t id;
+    struct stat st;
+    int root;
+    if (!env || !config || !config->workspace || env->write != config->write || env->stage != config->stage ||
+        env->logs != config->logs || env->process.timeout_ms != config->timeout_ms ||
+        (env->stage && !mu_stage_matches(env->stage, config->workspace, config->identity))) return 0;
+    root = mu_workspace_root(config->workspace, config->identity, &id);
+    return root >= 0 && !close(root) && !fstat(env->root, &st) &&
+        (uintmax_t)st.st_dev == id.device && st.st_ino == id.inode;
+}
+
 int mu_environment_close(mu_environment_t *env)
 {
     int rc;

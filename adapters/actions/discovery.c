@@ -413,13 +413,13 @@ static int finish(scan_t *s)
     return 1;
 }
 
-static const char *scan(scan_t *s, mu_files_t *files)
+static const char *scan(scan_t *s, mu_environment_t *env)
 {
     const char *error;
     struct stat before, after;
     int fd;
     if (cancelled(s)) return "scan cancelled";
-    fd = mu_files_directory(files, s->query.directory);
+    fd = mu_workspace_directory(env, s->query.directory);
     if (fd == MU_FD_CLOSE_FAILED) return directory_close_failure(s);
     if (fd < 0) return "cannot open workspace directory";
     if (fstat(fd, &before)) return close(fd) ? directory_close_failure(s) : "cannot inspect workspace directory";
@@ -428,7 +428,7 @@ static const char *scan(scan_t *s, mu_files_t *files)
     if (error) return error;
     /* Moving an ancestor need not change the scanned inode itself. */
     if (*s->path) {
-        fd = mu_files_directory(files, s->path);
+        fd = mu_workspace_directory(env, s->path);
         if (fd == MU_FD_CLOSE_FAILED) return directory_close_failure(s);
         if (fd < 0 || fstat(fd, &after) || !mu_local_same_file(&before, &after))
             error = "start directory changed during scan";
@@ -442,7 +442,7 @@ const char *mu_workspace_complete(const char *workspace, const mu_workspace_id_t
     const mu_cancel_t *cancel, mu_workspace_paths_t *paths)
 {
     const char *slash = strrchr(prefix, '/'), *name = slash ? slash + 1 : prefix;
-    mu_files_t *files = NULL;
+    mu_environment_t *env;
     scan_t *s = NULL;
     const char *error = "Invalid path prefix";
     paths->count = 0; paths->partial = 0;
@@ -455,12 +455,13 @@ const char *mu_workspace_complete(const char *workspace, const mu_workspace_id_t
     else strcpy(s->query.directory, ".");
     if (!directory_valid(s->query.directory)) goto done;
     strcpy(s->query.pattern, name);
-    if (mu_files_open(&(mu_environment_config_t){.workspace=workspace, .identity=expected}, &files)) { error = "Cannot open workspace for completion"; goto done; }
-    error = scan(s, files);
-    if (mu_files_close(files)) {
+    env = mu_environment_open(&(mu_environment_config_t){.workspace=workspace, .identity=expected});
+    if (!env) { error = "Cannot open workspace for completion"; goto done; }
+    error = scan(s, env);
+    if (mu_environment_close(env)) {
         /* No pending mutation is possible here. Release the consumed root's
          * owner, but keep its first close error visible. */
-        (void)mu_files_close(files);
+        (void)mu_environment_close(env);
         error = "Workspace close failed";
     }
     paths->partial = s->gap_reason != NULL;
@@ -470,7 +471,7 @@ done:
     return error;
 }
 
-int mu_discovery_execute(mu_files_t *files, mu_local_operation_t op, const mu_request_t *request, const mu_cancel_t *cancel,
+int mu_discovery_execute(mu_environment_t *env, mu_local_operation_t op, const mu_request_t *request, const mu_cancel_t *cancel,
                          char output[MU_LOCAL_OUTPUT_CAP], mu_tool_output_t *out)
 {
     static const char header[] = "{\"matches\":[";
@@ -483,7 +484,7 @@ int mu_discovery_execute(mu_files_t *files, mu_local_operation_t op, const mu_re
     if (!parse(op, &request->data.action.action, &s->query)) goto done;
     if (s->query.literal[0] && !(s->content = malloc(FILE_LIMIT + 1))) { error = "cannot allocate search buffer"; goto done; }
     memcpy(output, header, sizeof(header) - 1); s->used = sizeof(header) - 1;
-    error = scan(s, files);
+    error = scan(s, env);
     if (error) goto done;
     if (!finish(s)) { error = "cannot encode scan result"; goto done; }
     out->status = MU_ACTION_OK;

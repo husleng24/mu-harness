@@ -36,6 +36,10 @@ typedef struct {
  * Callers also check drift at approval and publication boundaries.
  * Unsupported restrictions fail closed. */
 mu_environment_t *mu_environment_open(const mu_environment_config_t *config);
+/** Check a proposed exclusive borrow against this owner's actual root,
+ * native grants, deadline, logs and restriction. Reopen the named root to
+ * reject a stale binding. Nonzero means an exact match, not authorization. */
+int mu_environment_matches(const mu_environment_t *env, const mu_environment_config_t *config);
 /** Close after outstanding calls. NULL succeeds. Nonzero retains the owner
  * for cleanup only. The caller releases any borrowed log owner separately. */
 int mu_environment_close(mu_environment_t *env);

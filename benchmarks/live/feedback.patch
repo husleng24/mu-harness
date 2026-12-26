@@ -91,7 +91,7 @@
 --- a/adapters/actions/local_internal.h
 +++ b/adapters/actions/local_internal.h
 @@ -17,2 +17,4 @@
- int mu_files_close(mu_files_t *files);
+ void mu_files_close(mu_files_t *files);
 +/* Other validators return 1 for ordinary rejection. */
 +enum { MU_LOCAL_ABSOLUTE_WRITE = 2 };
  int mu_files_validate(const mu_files_t *files, const mu_action_t *action, mu_local_operation_t operation);

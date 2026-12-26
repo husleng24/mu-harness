@@ -541,6 +541,15 @@ static void boundaries(const char *root)
     CHECK(!stat(".", &st));
     id = (mu_workspace_id_t){(uintmax_t)st.st_dev, st.st_ino};
     s.expected = &id;
+    s.environment = mu_environment_open(&(mu_environment_config_t){.workspace=root, .identity=&id});
+    CHECK(s.environment);
+    t = mu_local_select(&s, (mu_local_scope_t){.write=1});
+    CHECK(t.open(t.configuration, &owner) && !owner);
+    t = mu_local_select(&s, (mu_local_scope_t){0});
+    CHECK(!t.open(t.configuration, &owner) && !t.close(owner));
+    CHECK(mu_environment_matches(s.environment, &(mu_environment_config_t){.workspace=root, .identity=&id}));
+    CHECK(!mu_environment_close(s.environment));
+    s.environment = NULL;
     t = mu_local_select(&s, (mu_local_scope_t){.write=1,.exec=1});
     CHECK(t.guard && !t.open(t.configuration, &owner));
     r.data.action.model_request_id = 1;

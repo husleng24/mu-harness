@@ -97,6 +97,8 @@ typedef struct {
     int directory_rules; /**< With read consent, attach new AGENTS.md versions and guard writes and process cwd. */
     const char *root_rules; /**< If enabled, root text already sent or NULL for absent. Borrow through close. */
     mu_stage_t *stage; /**< Borrow the matching stage through close. Never supply publication authority here. */
+    mu_environment_t *environment; /**< Exclusive per-Run borrow. Must match root, stage, flags, deadline and logs.
+        With exec supply scope.jobs for these logs. NULL opens a private owner for standalone adapters. */
     mu_local_scope_t private_registered; /**< Selected grants and syntax. Written by mu_local_select only. */
     mu_tool_spec_t private_specs[MU_LOCAL_COUNT + MU_MCP_TOOLS]; /**< Written by mu_local_select only. */
 } mu_local_selection_t;

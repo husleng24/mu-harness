@@ -6,17 +6,13 @@
 
 #include "workspace/operations.h"
 
-/* Zero means success, except mu_files_directory returns an owned fd or a negative value.
- * Failed open leaves NULL. Failed close retains the owner for close only;
- * execution must never resume after a partial close. Outputs borrow the owner. */
+/* Allocate review storage before acquiring any private root. Bind once,
+ * exclusively borrowing the environment. Closing never releases that borrow's owner. */
 typedef struct mu_files mu_files_t;
-int mu_files_open(const mu_environment_config_t *config, mu_files_t **out);
-mu_environment_t *mu_files_environment(mu_files_t *files);
-int mu_files_close(mu_files_t *files);
+mu_files_t *mu_files_create(void);
+void mu_files_bind(mu_files_t *files, mu_environment_t *env, int write, const char *only_output);
+void mu_files_close(mu_files_t *files);
 int mu_files_validate(const mu_files_t *files, const mu_action_t *action, mu_local_operation_t operation);
-/* Track read evidence only for writable collections. Every model
- * overwrite requires both guards, regardless of the available evidence. */
-void mu_files_track_versions(mu_files_t *files, const char *only_output);
 const char *mu_files_review(mu_files_t *files, const mu_request_t *request, const mu_cancel_t *cancel);
 /* Reserve space for new directory guidance before staging any returned
  * bytes as evidence. Never reopen the path to fit a smaller page. */
@@ -37,15 +33,11 @@ void mu_changes_finish(mu_changes_t *changes, size_t request, int applied, int d
  * public output. NULL leaves the observation unchanged. Never retry a write. */
 const char *mu_changes_feedback(mu_changes_t *changes, const char *path, int applied, int failed,
                                 const mu_cancel_t *cancel);
-/* Return an owned fd, -1 on lookup failure or MU_FD_CLOSE_FAILED on cleanup
- * failure. A single dot names the pinned root. Preserve openat errno on
- * lookup failure so the launcher can distinguish path and resource errors. */
-int mu_files_directory(mu_files_t *files, const char *relative);
 /* Bytes of unchanged context on either side of a match or a large-file edit.
  * Both operations work on already validated UTF-8 and move cuts inward. */
 #define MU_SNIPPET_CONTEXT 64u
 int mu_discovery_validate(mu_local_operation_t op, const mu_action_t *action);
-int mu_discovery_execute(mu_files_t *files, mu_local_operation_t op, const mu_request_t *request,
+int mu_discovery_execute(mu_environment_t *env, mu_local_operation_t op, const mu_request_t *request,
     const mu_cancel_t *cancel, char output[MU_LOCAL_OUTPUT_CAP], mu_tool_output_t *out);
 
 int mu_process_validate(int restricted, const mu_action_t *action);

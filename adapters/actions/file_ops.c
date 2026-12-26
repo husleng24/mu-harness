@@ -77,17 +77,7 @@ done:
     mu_json_close(&json);
     return ok;
 }
-int mu_files_open(const mu_environment_config_t *config, mu_files_t **state)
-{
-    mu_files_t *files = calloc(1, sizeof(*files));
-    *state = NULL;
-    if (!files) return 1;
-    files->env = mu_environment_open(config);
-    if (!files->env) { free(files); return 1; }
-    *state = files;
-    return 0;
-}
-mu_environment_t *mu_files_environment(mu_files_t *files) { return files->env; }
+mu_files_t *mu_files_create(void) { return calloc(1, sizeof(mu_files_t)); }
 static int stopped(const mu_cancel_t *cancel)
 {
     return cancel->requested != NULL && cancel->requested(cancel->context);
@@ -383,18 +373,13 @@ static void release_review(review_t *review)
     free(review->bytes);
     *review = (review_t){0};
 }
-int mu_files_close(mu_files_t *r)
+void mu_files_close(mu_files_t *r)
 {
+    if (!r) return;
     release_review(&r->review);
     settle_version(r, 0);
     while (r->versions) discard_version(r, &r->versions);
-    if (mu_environment_close(r->env)) return 1;
     free(r);
-    return 0;
-}
-int mu_files_directory(mu_files_t *files, const char *relative)
-{
-    return mu_workspace_directory(files->env, relative);
 }
 
 typedef struct {
@@ -458,9 +443,10 @@ int mu_files_validate(const mu_files_t *files, const mu_action_t *action, mu_loc
     return valid ? 0 : 1;
 }
 
-void mu_files_track_versions(mu_files_t *files, const char *only_output)
+void mu_files_bind(mu_files_t *files, mu_environment_t *env, int write, const char *only_output)
 {
-    files->track_versions = 1;
+    files->env = env;
+    files->track_versions = write;
     files->only_output = only_output;
 }
 
@@ -860,6 +846,6 @@ int mu_files_execute(mu_files_t *files, mu_local_operation_t operation, const mu
                      const mu_cancel_t *cancel, mu_tool_output_t *out, mu_changes_t *changes)
 {
     if (operation == MU_LOCAL_FIND || operation == MU_LOCAL_SEARCH)
-        return mu_discovery_execute(files, operation, request, cancel, files->output, out);
+        return mu_discovery_execute(files->env, operation, request, cancel, files->output, out);
     return mutate(files, operation, request, cancel, out, changes);
 }

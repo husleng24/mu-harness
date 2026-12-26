@@ -238,13 +238,41 @@ static mu_context_result_t prepare_task(const mu_task_options_t *options, mu_tur
     if (*error) { (void)mu_task_close(t); return MU_CONTEXT_ERROR; }
     *task = t; *error = NULL; return MU_CONTEXT_OK;
 }
+/* Bind the exact view for this Run, never the publisher or a wider view
+ * left over from another turn. Acquire the descriptor last. */
+static mu_context_result_t open_view(mu_task_t *t, mu_task_t **out, const char **error)
+{
+    mu_local_selection_t *s = &t->local;
+    if (t->scope.exec && !t->scope.jobs) {
+        /* A narrower turn cannot use the parent's background inventory. */
+        t->env.jobs = mu_jobs_log_open();
+        if (!t->env.jobs) goto failed;
+        t->scope.jobs = t->env.jobs;
+    }
+    s->environment = mu_environment_open(&(mu_environment_config_t){
+        .workspace=s->workspace, .identity=s->expected, .write=t->scope.write,
+        .timeout_ms=t->scope.exec ? s->process_timeout_ms : 0,
+        .logs=t->scope.jobs, .stage=s->stage});
+    if (!s->environment) goto failed;
+    *out = t;
+    return MU_CONTEXT_OK;
+failed:
+    *error = "Cannot bind task environment";
+    (void)mu_task_close(t);
+    return MU_CONTEXT_ERROR;
+}
 mu_context_result_t mu_task_open_turn(const mu_task_options_t *options, mu_turn_input_t turn,
     const mu_host_config_t *config, mu_task_t **task, const char **error)
 {
     if (options->candidate.output) {
         *task = NULL; *error = "Isolated output requires a one-shot task"; return MU_CONTEXT_ERROR;
     }
-    return prepare_task(options, turn, config, task, error);
+    {
+        mu_task_t *t;
+        mu_context_result_t rc = prepare_task(options, turn, config, &t, error);
+        *task = NULL;
+        return rc == MU_CONTEXT_OK ? open_view(t, task, error) : rc;
+    }
 }
 mu_context_result_t mu_task_open(const mu_task_options_t *options,
     const mu_host_config_t *config, mu_task_t **task, const char **error)
@@ -263,9 +291,8 @@ mu_context_result_t mu_task_open(const mu_task_options_t *options,
     }
     if (options->candidate.output) {
         char note[512];
-        /* mu_task_candidate_scope validated the ASCII leaf. Reserve Context before
-         * acquiring the lease so no fallible setup follows a successful open.
-         * Neither the delivery path nor the oracle belongs in Context. */
+        /* Reserve Context before acquiring the lease. Neither the delivery
+         * path nor the oracle belongs in Context or the execution view. */
         int n = snprintf(note, sizeof(note), "{\"isolated_output\":\"%s\",\"other_files\":\"read_only\","
             "\"delivery\":\"outside_model_authority\"}", options->candidate.output);
         if (n < 0 || (size_t)n >= sizeof(note) || !mu_task_context_add(&t->context, "candidate", note)) {
@@ -279,8 +306,7 @@ mu_context_result_t mu_task_open(const mu_task_options_t *options,
         }
         t->local.stage = mu_candidate_stage(t->candidate);
     }
-    *task = t;
-    return MU_CONTEXT_OK;
+    return open_view(t, task, error);
 failed:
     (void)mu_task_close(t);
     return rc;
@@ -386,6 +412,8 @@ int mu_task_close(mu_task_t *task)
     if (task->unclosed_tool && task->tools.close(task->unclosed_tool) == 0) task->unclosed_tool = NULL;
     if (task->unclosed_model && task->model.close(task->unclosed_model) == 0) task->unclosed_model = NULL;
     if (task->unclosed_tool || task->unclosed_model) return 1;
+    if (mu_environment_close(task->local.environment)) return 1;
+    task->local.environment = NULL;
     if (mu_coding_env_close(&task->env) || mu_candidate_close(task->candidate)) return 1;
     mu_skills_close(task->local.catalog);
     mu_task_context_close(&task->context);
