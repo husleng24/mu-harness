@@ -10,7 +10,7 @@ mu_environment_t *mu_environment_open(const mu_environment_config_t *config)
 {
     mu_environment_t *env;
     if (!config || !config->workspace || config->timeout_ms > 3600000 ||
-        (config->runtime && (config->stage || config->timeout_ms > 30000 ||
+        (config->runtime && (config->stage || config->timeout_ms > (mu_runtime_build(config->runtime) ? 180000u : 30000u) ||
             (!config->timeout_ms && (config->write || config->logs)) ||
             mu_jobs_background(config->logs) ||
             !mu_runtime_matches(config->runtime, config->workspace, config->identity, config->write))) ||

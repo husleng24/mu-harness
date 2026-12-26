@@ -17,6 +17,9 @@ typedef struct {
 /** Validate the requested authority and deadline before copying inputs.
  * Does not admit a lease or check a workspace identity. */
 int mu_task_repository_scope(const mu_task_options_t *options);
+/** Same pre-admission check with an explicit manifest profile before a
+ * lease exists. A bound lease is independently checked on task open. */
+int mu_task_repository_deadline(const mu_task_options_t *options, int full_build);
 
 /** Internal one-shot admission for Submission. As mu_task_open, optionally
  * bind the fresh decision descriptor used by mu_task_run. No external

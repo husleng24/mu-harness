@@ -24,6 +24,13 @@ typedef struct mu_runtime mu_runtime_t;
  * command must independently pass the enforcing launcher. */
 mu_runtime_t *mu_runtime_open(const char *workspace, const char *scratch, const char *group,
     int readonly, const char **error);
+/** As mu_runtime_open with the explicit full-build limits (160 MiB,
+ * 8192 inodes, memory.max=805306368, cpu.max="400000 100000").
+ * Unchanged user, filesystem, swap, pids, and cleanup requirements. */
+mu_runtime_t *mu_runtime_open_build(const char *workspace, const char *scratch, const char *group,
+    int readonly, const char **error);
+/** Nonzero for a lease admitted under the full-build limits. NULL is false. */
+int mu_runtime_build(const mu_runtime_t *runtime);
 /** Nonzero for the original workspace binding and allowed native write flag.
  * No execution, installation or grant. Serialized with all other operations. */
 int mu_runtime_matches(const mu_runtime_t *runtime, const char *workspace,

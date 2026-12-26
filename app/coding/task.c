@@ -33,7 +33,7 @@ mu_task_options_t mu_task_options_defaults(void)
 }
 /* Both CLI parsing and direct task construction must reject a restricted
  * request that would also expose an unrestricted execution path. */
-int mu_task_repository_scope(const mu_task_options_t *o)
+int mu_task_repository_deadline(const mu_task_options_t *o, int full_build)
 {
     const mu_candidate_config_t *c = &o->candidate;
     return !c->output && !c->destination && !c->reference && o->allow_read &&
@@ -41,7 +41,11 @@ int mu_task_repository_scope(const mu_task_options_t *o)
         !o->plan && !o->jobs && !o->scope.jobs && !o->scope.mcp && !o->mcp_config && !o->scope.delegate &&
         !o->parallel && !o->worktrees && !o->include_path && !o->skill && !o->scope.project_skills && !o->scope.skills_dir &&
         !o->scope.evidence && !o->scope.changes &&
-        o->command_timeout_ms && o->command_timeout_ms <= 30000;
+        o->command_timeout_ms && o->command_timeout_ms <= (full_build ? 180000u : 30000u);
+}
+int mu_task_repository_scope(const mu_task_options_t *o)
+{
+    return mu_task_repository_deadline(o, mu_runtime_build(o->runtime));
 }
 int mu_task_candidate_scope(const mu_task_options_t *o)
 {

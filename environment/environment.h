@@ -26,7 +26,7 @@ typedef struct {
     uint64_t timeout_ms; /**< Zero disables execution. Otherwise 1..3600000 per command. */
     mu_jobs_t *logs; /**< Optional retained foreground evidence. Borrow exclusively through close. */
     mu_stage_t *stage; /**< Optional admitted restricted stage. Borrow exclusively through close. */
-    mu_runtime_t *runtime; /**< Alternative Linux lease. Exclusive, pinned identity. 1..30000 ms foreground only, or zero for read-only without logs. */
+    mu_runtime_t *runtime; /**< Alternative Linux lease. Exclusive, pinned identity. 1..30000 ms (full build 1..180000) foreground only, or zero for read-only without logs. */
 } mu_environment_config_t;
 
 /** Open an owner or return NULL without starting work. Configuration strings
