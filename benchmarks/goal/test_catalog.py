@@ -21,7 +21,7 @@ def change(path, **changes):
     write(path, dict(v.parse(path.read_bytes()), **changes))
 
 
-class Catalog(unittest.TestCase):
+class SyntheticInputs:
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -117,6 +117,8 @@ command = "cd /app && mkdir -p /logs/artifacts && git config --global --add safe
             self.assignments[slot] = dict(id=name, repository=repo, upstream=kind,
                                           image=image, category=seal.CATEGORIES[index % 3])
 
+
+class Catalog(SyntheticInputs, unittest.TestCase):
     def test_read_only_conversion_and_seal(self):
         before = set(self.root.rglob('*'))
         result, summary = catalog.prepare(*self.args)

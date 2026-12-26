@@ -1,5 +1,6 @@
-"""Flatten one verified diagnostic image into a read-only disk. No container daemon."""
+"""Flatten one verified local image into a read-only disk. No container daemon."""
 import argparse
+import hashlib
 import io
 import json
 import os
@@ -9,7 +10,10 @@ import subprocess
 import tarfile
 import tempfile
 
-import images
+if __package__:
+    from . import images
+else:
+    import images
 
 
 def member(stream, name, data):
@@ -19,9 +23,16 @@ def member(stream, name, data):
 
 
 def pack(cache, name, task, stream):
-    _, layers = images.catalog(cache, {name: task})
+    configs, layers = images.catalog(cache, {name: task})
     config = (cache/(name+"-config.json")).read_bytes()
-    manifest = json.loads((cache/(name+"-manifest.json")).read_bytes())
+    binding = configs[name]
+    if "manifest_sha256" in task:
+        images.require(binding["manifest_sha256"] == task["manifest_sha256"]
+                       and binding["architecture"] == "amd64", "unexpected private image")
+    raw = (cache/(name+"-manifest.json")).read_bytes()
+    images.require(hashlib.sha256(raw).hexdigest() == binding["manifest_sha256"]
+                   and hashlib.sha256(config).hexdigest() == binding["config_sha256"], "changed descriptor")
+    manifest = json.loads(raw)
     ordered = [entry["digest"][7:] for entry in manifest["layers"]]
     with tarfile.open(fileobj=stream, mode="w|", bufsize=1024*1024) as archive:
         meta = [dict(Config="config.json", RepoTags=[task["image"]], Layers=ordered)]
@@ -36,18 +47,20 @@ def pack(cache, name, task, stream):
                 archive.addfile(item, data)
 
 
-def export(cache, name, crane, disk):
+def export(cache, name, crane, disk, *, task=None):
     source = json.loads(images.SOURCE.read_bytes())
-    task = source["diagnostic"][name]
+    if task is None:
+        task = source["diagnostic"][name]
     images.require(crane.is_absolute() and crane.is_file(), "absolute crane path required")
-    images.require(shutil.disk_usage(cache).free >= source["storage_mb"] * 1024**2, "image storage")
+    images.require(shutil.disk_usage(disk.parent).free >= source["storage_mb"] * 1024**2, "image storage")
+    stderr = subprocess.DEVNULL if "manifest_sha256" in task else None
     with tempfile.TemporaryDirectory(dir=disk.parent) as tmp:
         result = Path(tmp)/"rootfs"
         env = dict(PATH="/bin:/usr/bin", HOME=tmp, TMPDIR=tmp)
         with result.open("xb") as target, subprocess.Popen(["/usr/bin/gzip", "-1", "-n"],
-                stdin=subprocess.PIPE, stdout=target, env=env) as compressor:
+                stdin=subprocess.PIPE, stdout=target, stderr=stderr, env=env) as compressor:
             with subprocess.Popen([crane, "export", "-", "-"], env=env,
-                                  stdin=subprocess.PIPE, stdout=compressor.stdin) as child:
+                                  stdin=subprocess.PIPE, stdout=compressor.stdin, stderr=stderr) as child:
                 compressor.stdin.close()
                 pack(cache, name, task, child.stdin)
                 child.stdin.close()

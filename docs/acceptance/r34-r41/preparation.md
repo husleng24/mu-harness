@@ -2,7 +2,36 @@
 
 [seal.py](../../../benchmarks/goal/seal.py) 接受已经核验的 catalog，单独调用时不读取归档、镜像和工作盘。[catalog.py](../../../benchmarks/goal/catalog.py) 在内存中构造 catalog 并调用同一个 `seal.prepare`。默认只输出题数与 `tasks_sha256`。仅独立准备方可在隔离的私有目录内运行。不得向实施者、候选程序或模型开放归档、缓存、回执、映射和目录明文。
 
-## 需要的现有事实
+## 按位置预锁与装盘
+
+新准备工作使用 [blind.py](../../../benchmarks/goal/blind.py)。预锁不需要镜像、已有试次或客机。独立脚本核对原始六个封存承诺、D 清单、归档和统一授权，按原位置计算题意、判题器、目录、起点和两类测例总数。HISTORY 为准备方私有的 JSON 对象，`used_repositories` 列出已知调试仓库和历史别名。新增冲突直接停止，不重新选题。命令只显示绑定两组原私有盲化值的整体承诺。由准备方保留首次输出，后续核对不得以重新生成的值替代。
+
+```sh
+set -eu
+umask 077
+manifest=docs/acceptance/r34-r41/manifest.json
+set -- "$manifest" "$ARCHIVE" "$PRIVATE_LOCK" "$HISTORY"
+python3 -B benchmarks/goal/blind.py pin "$@"
+```
+
+按位置导出需已有受信本地镜像缓存和校验过的 crane 绝对路径。受信归档程序可在私有进程中用 `blind.registered(*paths)` 核对第一个返回值等于 PIN，再从第四个返回值按位置取 `item['row']['id']` 和 `item['image']`。仅供内部查找，禁止打印。CACHE 使用下文文件布局。获取工具须在取得镜像描述符时保留 `CACHE/index.json`，以完整镜像名为键，对应原始 manifest 文件 SHA-256 小写十六进制。INDEX_SHA256 从独立保存的获取记录取得。事后手填映射或仅对当前文件取摘要无法证明原始标签来源。本工具无获取或登录路径。
+
+```sh
+store=$(mktemp -d)
+python3 -B benchmarks/goal/blind.py export "$@" "$PIN" "$CACHE" "$INDEX_SHA256" "$CRANE" "$store" V1
+```
+
+导出只显示位置。缓存须在核验期间保持只读。原始镜像名、配置、架构和压缩层通过检查后，crane 仅从标准输入读取本地镜像。新位置目录包含 input.disk 与 disk.json，重复位置拒绝覆盖。单位置装盘不能证明实际工作区初态。
+
+### 独立脚本生成草稿
+
+受信准备脚本在私有进程内调用 `blind.freeze(manifest, archive, locked, history, pin, cache, index_sha256, crane, store, probe)`。路径参数用 pathlib.Path，两个摘要用字符串。store 必须是当前用户的空私有目录。此路径重新装盘，拒绝导入旧手填回执。九个位置的工作盘均保留，分配足够存储后再执行。发生失败时保留已产生的私有材料，使用新目录恢复核验。
+
+`probe(disk_path, job_bytes)` 由独立准备方的受信驱动提供。它必须给每盘使用全新[离线 amd64 客机](amd64.md)，将第二个参数的原始字节作为唯一任务，不把任务放到宿主执行。使用 2 vCPU 和 8192 MiB，限制时长，仅在启动程序通过独立退出通道核验并成功退出后返回完整标准输出字节。驱动必须私有保存诊断，禁止透传任何异常或原始输出。脚本不构造客机连接，不装入判题材料或执行参考解。缺少受信观测端时停留在预锁和导出阶段。
+
+每次观测绑定新的随机值、JOB 和整盘摘要。核对只读设备、网络、干净状态、完整 HEAD 与 Git 树，最后重新读取全部盘。私有目录保留 probe.job 与 probe.log。只在全部完成后调用 seal.prepare 并写入 draft，外部只接收题数和整体摘要。回调属于信任边界，解析器无法证明伪造回调的真实性。此草稿仍没有 plan_sha256，不能启动正式请求。实际控制、相应版本冻结与解封顺序保持不变。
+
+## 既有独立回执的只读复核
 
 沿用[本轮授权](approval.json)和[原封存索引](../../../benchmarks/goal/holdout.json)。按[准备说明](trials.md)先核对本地归档和原始历史，取得独立的实测材料，不重抽。输入保持只读且核验期间没有并行写入者。
 
@@ -11,9 +40,9 @@
 - `MATERIALS/materials.json` 是一次独立准备回执。记录 `authorization_sha256` 与 `archive_sha256`，取本轮 approval.json 和原归档文件的原始字节摘要。另有 `used_repositories` 数组，纳入已知调试仓库和历史别名。保留题与其中任一重复即停止。回执的 `tasks` 对象须覆盖 D1 至 T3 九个位置。每项仅填实测 `id`、`repository`、`image`、`head`、`tree`、`f2p_total`、`p2p_total`。仓库用去除 https://、末尾斜杠和 .git 的小写路径，D 也要含主机与组织。镜像用完整上游名。两类测例数须与 tests/config.json 的两个 node_ids 数组长度相符。
 - 每个位置如 `MATERIALS/D1/` 下保存 [rootfs.py](../../../benchmarks/goal/rootfs.py) 格式的 `disk.json`、完整只读 `input.disk` 和独立启动核验的 `identity.json`。disk.json 保存 `config_sha256`、`disk_sha256` 和 `bytes`。identity.json 记录所挂只读盘的 `disk_sha256`、干净初态 `clean: true`、完整 40 位 `head` 和 `tree`。独立读取的 HEAD 和树须与准备回执一致，HEAD 还须匹配任务及测试配置的起点。Eicrud 的归档起点仅 7 位。对整盘重新计算 SHA-256 作为 input_sha256，原盘需保留至复验结束。
 
-独立准备方负责确认来源、装盘过程和客机实测记录真实对应。工具不运行项目程序，无法从两个相同的自填值证明这些事实。现有 rootfs.py 的导出命令仅覆盖公开 D。V/T 仍须独立装盘并取得同格式回执，不能借用 D 的材料。这里不执行判题控制或解封。
+独立准备方负责确认来源、装盘过程和客机实测记录真实对应。工具不运行项目程序，无法从两个相同的自填值证明这些事实。rootfs.py 的直接命令仅覆盖公开 D。V/T 使用上面的独立装盘路径，不能借用 D 的材料。这里不执行判题控制或解封。
 
-## 执行与交接
+### 已有回执的执行与交接
 
 使用 Python 3.11 或以上。默认路径不创建文件。下列第一条命令成功后，独立准备方才可按需导出给 seal.py。重定向使用私有临时目录中新建的普通文件。工具拒绝向终端、管道、其他人可访问或非空的文件输出明文。
 
@@ -31,4 +60,4 @@ python3 -B benchmarks/goal/seal.py --locked "$PRIVATE_LOCK" "$manifest" "$work/c
 
 两次公开摘要必须完全相同。缺项、授权不匹配、测例或工作盘变化均须停止。直接向 seal.py 传手填文件跳过了此核验。产物仅是候选草稿，不设置 plan_sha256，不授权模型请求。后续仍需独立核验环境、控制和版本，按原有顺序解封。
 
-离线回归命令为 `python3 -B -m unittest discover -s benchmarks/goal -p test_catalog.py`。仅使用合成材料，未据此读取或验证真实 V/T。
+离线回归命令为 `python3 -B -m unittest discover -s benchmarks/goal -p test_blind.py` 和 `python3 -B -m unittest discover -s benchmarks/goal -p test_catalog.py`。仅使用合成归档、镜像流、导出程序和观测，未据此读取或验证真实 V/T，未运行客机。
