@@ -18,7 +18,7 @@
 - 本轮[授权](approval.json)总上限 ¥30，已用 ¥0，余额 ¥30。派发、预留、待核销、未决交付均为 0。R33 不沿用。当前进程、登录 shell 和 launchd 都未提供 MU_DEEPSEEK_API_KEY，仅检查是否存在。未建立正式请求账本。未推送，未创建远端工作流。
 - 受限入口 B 为 586636e，双平台共 38 个真实场景通过。A、B、Pi、Codex 的合成模型传输再验 8/8。新增 μ 原生传输 6 次模拟预留和核销，全部相符。已核对[客户端提交采集](collection.md)和独立重建，未计入实测。当前产品路径和正式客户评测的边界见[报告](report.md)与[传输记录](clients.md)。
 - [九套镜像](evidence/registry.json)的 64 个不同层均完成双摘要校验。[九题工作盘复核](evidence/observations.json)9/9。首次第 7 项因同时保留两份盘空间不足中止，30611a0 改为完整流式比对并从空目录复验成功。V/T 继续密封，准备方保留私有草稿，公开清单只登记总摘要。
-- [D1](evidence/a-d1.json) 和 [D2](evidence/a-d2.json) 空操作、参考解均为 0/1，旧测试 1404/1404 与 132/132。[D3](evidence/a-d3-rejected.json)解决 MongoDB 日志轮换后仍为 0/0，旧测试分别为 94/168、161/168。[追加诊断](evidence/d3-diagnostic.json)为 167/168、155/168，最后一次发现 13 项超时。保留原始时限和计数，不替换首试。当前 Mac 的 x86 模拟器仅支持 TCG，显式 KVM 已验证拒绝，未验证正向。
+- [D1](evidence/a-d1.json) 和 [D2](evidence/a-d2.json) 空操作、参考解均为 0/1，旧测试 1404/1404 与 132/132。[D3](evidence/a-d3-rejected.json)解决 MongoDB 日志轮换后仍为 0/0，旧测试分别为 94/168、161/168。[追加诊断](evidence/d3-diagnostic.json)为 167/168、155/168，最后一次发现 13 项超时。保留原始时限和计数，不替换首试。当前 Mac 的 x86 模拟器仅支持 TCG，显式 KVM 已验证拒绝，未验证正向。[显式工作盘](amd64.md)已在 TCG 合成夹具确认初始可用 20 GiB，11 项启动检查通过，尚未验证完整题库任务挂载。
 - 总检查返回 1，PARTIAL。24 个首试均缺失。没有可做采纳判断的候选，不得从旧失败推断当前原因。所有工作按路径本地提交，没有接管其他工作树的变更。
 
 先执行 `git status --short --branch`、`git worktree list`、`git rev-parse HEAD`，再核对受保护的审批、试次与待定请求。下一条安全命令为 `python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41`。实际继续需要稳定的专用 x86_64 执行条件，优先验证[原生 Linux KVM 入口](amd64.md)。重新证明原判题及所有端的同条件项目隔离、工作盘、生产传输、身份和时限。核实本地账户可用性、费率和服务窗口，再固定正式计划与唯一账本。任何条件不足不得开始派发。

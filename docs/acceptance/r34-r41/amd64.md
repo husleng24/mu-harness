@@ -66,3 +66,18 @@ python3 -B tests/guest/amd64/boot.py --inputs "$inputs" --disk "$disk" \
 显式要求 KVM 只设置 `-accel kvm -cpu host`，没有第二种加速器。非 Linux x86_64 会在打包前停止。设备、能力或启动失败也必须终止。保留 ACCEL_REQUEST=kvm 和独立退出回执。默认 TCG 的命令在加盘与不加盘时均和 2ed1182 相同。Mac 原生执行 --kvm 返回 1，未启动，不能据此推断 KVM 可用。`python3 -B tests/guest/test_amd64.py` 的三项测试只核对参数和拒绝，不访问 KVM。
 
 若实际更换执行平台，须在首个请求前登记新平台、固定工具链、policy.accelerator 和计划摘要，并在同一平台重新核对判题、各端权限、预算和完整客户端工作区。保留本次失败，不跨平台拼接合格记录。总检查要求每对判题、已核验提交和冻结策略的加速器一致。早期只支持 TCG 的日志按 tcg 解释。密封准备方读盘核对身份继续沿用 TCG，不对保留题运行判题或模型。
+## 显式的一次性工作盘
+
+只读镜像盘无法容纳用户工作区写入。已有判题启动脚本在 RAM 中展开镜像，继续增大 tmpfs 会消耗声明的 8192 MiB 内存。新增可选 `--work-inputs`，只对同时给出 `--disk` 和 `--job` 的专用启动生效。没有选项时保持原链路。该项为 R34 预检，尚未给正式试次放行。
+
+另备目录 `$extra`，按 [work.lock](../../../tests/guest/amd64/work.lock) 取得同一 Alpine 3.22.8 的 [modloop-virt](https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/netboot-3.22.8/modloop-virt) 及锁中七个 [Alpine v3.22 main x86_64](https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/) 包，按原文件名保存。沿用上面的 `$inputs`。不在宿主安装或运行这些工具。启动器复核全部新增文件的 SHA-256。下载校验范围同前，未另验发行签名。
+
+~~~sh
+python3 -B -m unittest discover -s tests/guest
+python3 -B tests/guest/amd64/check.py --inputs "$inputs" --work-inputs "$extra"
+~~~
+
+- [启动器](../../../tests/guest/amd64/boot.py)只会以排他创建的临时文件作为 vdb。vda 为既有只读输入，vdc 为只读模块盘。固定内核的原始 initramfs 只有所需的块设备及 squashfs 驱动，ext4 相关模块由同版本 vdc 提供。实测未加载 crc32c_generic 时内核仍注册 ext4，挂载却失败，无法把注册作为可用证据。
+- [准备脚本](../../../tests/guest/amd64/work.sh)只在客机内格式化新盘。初测 20 GiB 的盘仅有 20,447,800 KiB 可用。改用 21 GiB 原始盘并在首次挂载后按实际元数据开销预留多余块。再挂载，普通用户可用 5,242,880 个 4096 字节块，恰为 20,480 MiB。空工作目录为 `/work/project`，UID/GID 1000。目录写入及日后的项目文件会占用这份额度。宿主创建的是稀疏盘，检查当时可用空间大于等于整盘大小，不表示宿主物理空间已锁定。
+- [合成检查](../../../tests/guest/amd64/work-smoke.sh)在 2 vCPU 与 8192 MiB 的无网卡 TCG 客机中复核 UID、非特权容量、大小写、硬链接、符号链接、权限、重命名、卸载与只读重挂后的字节。首轮读取和链接检查一致，最后的 Shell `test ! -w` 因原文件的所有者写位仍存在而失败，回收成功，客机退出 1。改为验证实际挂载为 ro、同一身份追加写失败且复读字节未变。没有放宽写入约束。
+- 扩展的 check.py 保留原 6 组，另验缺少先决条件、模块摘要不符、作业退出 17 后卸载回收、作业中途超时、全新启动与正常复读。11 组均通过。正常和失败作业单独检查作业码、卸载和独立退出回执。超时测试要求确认进入作业且无回收或完成回执，只确认宿主销毁临时目录。首次失败和复验见[原始计数及摘要](evidence/workspace.json)。这只证明合成工作盘。原题判题仍使用原入口。正式执行还需核对项目初态与工作盘映射、可信驱动和项目进程的分离、实际主机容量及判题稳定性。

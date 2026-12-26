@@ -1,4 +1,7 @@
 """Command construction only. No virtualization, network or project actions."""
+import json
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -21,6 +24,34 @@ class Backend(unittest.TestCase):
         self.assertEqual(args[args.index("-cpu")+1], "host")
         self.assertEqual(args[args.index("-nic")+1], "none")
         self.assertNotIn("tcg", " ".join(args))
+
+    def test_scratch_has_exactly_one_writable_device(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(boot.shutil, "disk_usage") as usage:
+            usage.return_value.free = 21*1024**3
+            temp = Path(d)
+            payload = temp / "image,input"
+            payload.write_bytes(bytes(512))
+            (temp / "modloop-virt").write_bytes(bytes(512))
+            args = boot.command(8192, 2, payload)
+            original = args.copy()
+            boot.add_workspace(args, temp)
+            self.assertEqual(args[:len(original)], original)
+            devices = [json.loads(args[i+1]) for i, flag in enumerate(args) if flag == "-blockdev"]
+            self.assertEqual([dev["node-name"] for dev in devices], ["payload", "scratch", "modules"])
+            self.assertEqual([dev["read-only"] for dev in devices], [True, False, True])
+            for dev in devices:
+                self.assertEqual(dev["file"]["read-only"], dev["read-only"])
+            self.assertEqual(payload.read_bytes(), bytes(512))
+            self.assertEqual(Path(devices[1]["file"]["filename"]).stat().st_size, 21*1024**3)
+            with self.assertRaises(FileExistsError):
+                boot.add_workspace(original, temp)
+
+    def test_insufficient_host_space(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(boot.shutil, "disk_usage") as usage:
+            usage.return_value.free = 21*1024**3-1
+            with self.assertRaisesRegex(ValueError, "space"):
+                boot.add_workspace([], Path(d))
+            self.assertFalse(list(Path(d).iterdir()))
 
     def test_wrong_platform(self):
         for system, machine in [("Darwin", "arm64"), ("Linux", "aarch64"), ("Darwin", "x86_64")]:
