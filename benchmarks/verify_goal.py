@@ -1,0 +1,486 @@
+"""Read-only R34–R41 evidence verifier. See docs/acceptance/r34-r41/schema.md."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import sys
+
+from live import deep_swe
+
+A = '0735d53e7afc9754ead90e02f3c68e640028962c'
+D = deep_swe.runner.DEEP_SWE
+ENTRY = {v: ['mu run', 'mu_submission_open/run'] for v in 'ABCF'}
+ENTRY.update(Pi=['pi'], Codex=['codex'])
+TASKS = [f'{group}{n}' for group in 'DVT' for n in range(1, 4)]
+TASK_DIGESTS = ['start_sha256', 'image_sha256', 'input_sha256', 'verifier_sha256', 'prompt_sha256']
+ORDER = ([f'{stage}/D{n}/{version}' for stage, version in [('R34', 'A'), ('R39', 'B'), ('R40', 'C')]
+          for n in range(1, 4)] +
+         [f'R40/V{n}/{v}' for n, versions in enumerate(['BC', 'CB', 'BC'], 1) for v in versions] +
+         [f'R41/T{n}/{v}' for n in range(1, 4)
+          for v in (['F', 'Pi', 'Codex']*2)[n-1:n+2]])
+CTEST = ['release', 'asan_tools', 'asan_store', 'asan_standalone']
+LONG = {f'{prefix}_{storage}': (mode, storage) for storage in ['ram', 'sqlite']
+        for prefix, mode in [('long', 'decision'), ('checkpoint', 'checkpoint')]}
+SCENARIOS = [(64, 'left', 'lookup'), (4096, 'left', 'lookup'), (4096, 'right', 'lookup'),
+             (4096, 'left', 'short'), (4096, 'AMBER', 'named'), (4096, 'IVORY', 'named')]
+CHAT = [('8/2', 1024, 0), ('3/1', 4096, 4), ('8/2', 4096, 4)]
+OFFLINE = ['environment_pair', *LONG, 'chat_smoke', 'historical_tables', 'live_unit']
+CASES = {
+    'feedback': ['observation_changes_action', 'no_extra_edit'],
+    'lifecycle': ['cli', 'tui', 'read', 'no_action', 'repair', 'restart', 'partial_prepare',
+                  'no_lease', 'identity', 'incompatible', 'cancel', 'crash', 'close_failure',
+                  'cleanup', 'no_reuse', 'conversation', 'no_store'],
+    'build': ['clean', 'old_header_fails', 'fixed', 'user_line', 'cli', 'minimal', 'default_root',
+              'custom_root', 'fresh_rebuild', 'isolated_ctest', 'no_diff', 'item_bound',
+              'total_bound', 'missing_dependency', 'source_drift'],
+    'patch': ['modify_two', 'create', 'delete', 'rename', 'empty', 'no_newline', 'apply_check',
+              'apply', 'compare_frozen', 'preserve_user', 'existing', 'prefix', 'case', 'scope',
+              'link', 'limit', 'drift', 'reject', 'cancel', 'lost_receipt', 'no_replay'],
+    'guest': ['cli', 'tui', 'linux_parity', 'missing_guest', 'start_failure', 'disconnect',
+              'stale_reply', 'cancel', 'host_drift', 'restart', 'no_host_execution', 'darwin_native'],
+    'diagnosis': ['D1', 'D2', 'D3', 'failure_reproduced', 'counterfactual'],
+    'candidate': ['one_factor', 'counterexample_measured', 'positive_measured', 'reverse_measured'],
+    'defaults': ['no_override', 'effective_config', 'actions', 'decisive_case'],
+    'transport': ['two_rounds', 'model', 'tool_feedback', 'authority', 'budget'],
+    'repository': ['store', 'no_store', '42_file_pair', 'faults', 'cleanup', 'interruption'],
+}
+CONTROLS = {
+    'R34/A/linux': ['release', *OFFLINE, 'feedback', 'grade_D1', 'grade_D2', 'grade_D3'],
+    'R34/A/darwin': ['release', *OFFLINE],
+    'R35/B/linux': ['lifecycle'], 'R36/B/linux': ['build'], 'R37/B/linux': ['patch'],
+    'R38/B/darwin': ['guest', 'build', 'patch'], 'R39/B/linux': ['diagnosis'],
+    'R40/C/linux': ['candidate', 'grade_V1', 'grade_V2', 'grade_V3'],
+    'R41/F/linux': [*CTEST, *OFFLINE, 'repository', 'defaults', 'transport', 'grade_T1', 'grade_T2', 'grade_T3'],
+    'R41/F/darwin': [*CTEST, *OFFLINE],
+    'R41/Pi/linux': ['transport'], 'R41/Codex/linux': ['transport'],
+}
+SUITES = {group: [c for c in names if c in CTEST] for group, names in CONTROLS.items() if 'release' in names}
+RATES = ('hit', 'miss', 'output')
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def integer(value, minimum=0):
+    require(type(value) is int and value >= minimum, 'invalid nonnegative count')
+    return value
+
+
+def label(value):
+    require(type(value) is str and value.strip(), 'missing identity')
+    return value
+
+
+def fingerprint(value, length=64):
+    require(re.fullmatch('[0-9a-f]{%d}' % length, label(value)), 'invalid fingerprint')
+
+
+def canonical(obj):
+    return json.dumps(obj, sort_keys=True, separators=(',', ':'), allow_nan=False)
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def object_digest(data):
+    return sha(canonical(data).encode())
+
+
+def plan_digest(m):
+    return object_digest({k: m[k] for k in ('schema', 'seed', 'tasks', 'order', 'policy', 'controls')})
+
+
+def parse(data):
+    def unique(pairs):
+        obj = dict(pairs)
+        require(len(pairs) == len(obj), 'duplicate JSON key')
+        return obj
+    value = json.loads(data, object_pairs_hook=unique)
+    require(type(value) is dict, 'expected JSON object')
+    canonical(value)  # Reject non-finite numbers, even inside metadata.
+    return value
+
+
+def names(items):
+    require(type(items) is list and items and len(set(map(label, items))) == len(items), 'invalid test list')
+    return sorted(items)
+
+
+def registration(m, missing):
+    require(integer(m['schema']) == 1 and m['order'] == ORDER and m['controls'] == CONTROLS,
+            'changed plan or required controls')
+    require(set(m['tasks']) == set(TASKS) and set(m['versions']) == set(ENTRY), 'changed assignment')
+    require(set(m['inventory']) == set(SUITES), 'missing suite')
+    for group, suites in SUITES.items():
+        require(set(m['inventory'][group]) == set(suites), 'missing CTest configuration')
+        for suite in suites:
+            inventory = m['inventory'][group][suite]
+            if inventory is None:
+                missing.append(f'inventory/{group}/{suite}')
+            else:
+                names(inventory)
+    label(m['seed'])
+    repos = set()
+    ids = set()
+    for key, task in m['tasks'].items():
+        if key.startswith('D'):
+            expected = list(D)[int(key[1])-1]
+            require(task['id'] == expected and
+                    (task['checksum'], task['f2p_total'], task['p2p_total']) == D[expected],
+                    'diagnostic task drift')
+        if task is None:
+            missing.append(key)
+            continue
+        repos.add(label(task['repository']))
+        ids.add(label(task['id']))
+        fingerprint(task['checksum'])
+        integer(task['p2p_total'], 1)
+        integer(task['f2p_total'], 1)
+        require(task['delivery'] in ('commit', 'patch', 'worktree'), 'unknown delivery')
+        for field in TASK_DIGESTS:
+            if task[field] is None:
+                missing.append(f'{key}/{field}')
+            else:
+                fingerprint(task[field])
+    require(len(ids) == len(repos) == sum(t is not None for t in m['tasks'].values()), 'overlapping tasks')
+    require(m['versions']['A']['commit'] == A, 'A changed')
+    for version, identity in m['versions'].items():
+        if identity is None:
+            missing.append(f'version/{version}')
+            continue
+        fingerprint(identity['commit'], 40)
+        if version in ('Pi', 'Codex'):
+            require(identity['origin'] == 'official', 'non-native comparison')
+            label(identity['release'])
+        for field in ('source_sha256', 'binary_sha256', 'config_sha256'):
+            if identity[field] is None:
+                missing.append(f'{version}/{field}')
+            else:
+                fingerprint(identity[field])
+    policy = m['policy']
+    if policy is None:
+        missing.append('policy')
+    else:
+        for field in ('model', 'effort', 'service', 'network'):
+            label(policy[field])
+        for field in ('cpu', 'memory_bytes', 'max_requests', 'max_ms'):
+            integer(policy[field], 1)
+        for field in ('trial_units', 'total_units'):
+            integer(policy[field])
+        for field in ('scope_sha256', 'toolchain_sha256', 'authorization_sha256'):
+            fingerprint(policy[field])
+        require(set(policy['rates']) == set(RATES), 'missing rates')
+        for rate in policy['rates'].values():
+            integer(rate)
+    if m['plan_sha256'] is None:
+        missing.append('plan_sha256')
+    else:
+        require(m['plan_sha256'] == plan_digest(m) and len(ids) == 9 and policy is not None
+                and all(t[field] for t in m['tasks'].values() for field in TASK_DIGESTS),
+                'incomplete or changed frozen plan')
+
+
+def rewards(task, scores):
+    for prefix in ('p2p', 'f2p'):
+        total = task[prefix+'_total']
+        require(integer(scores[prefix+'_total']) == total and integer(scores[prefix+'_passed']) <= total,
+                'wrong verifier counts')
+    require(integer(scores['reward']) <= 1, 'invalid reward')
+    return scores['reward'] == 1 and all(scores[k+'_passed'] == task[k+'_total'] for k in ('f2p', 'p2p'))
+
+
+def check_control(m, group, name, item):
+    if name in CTEST:
+        passed = names(item['passed'])
+        inventory = m['inventory'].get(group, {}).get(name)
+        label(item['arch'])
+        require(integer(item['exit']) == 0 and integer(item['total']) == len(passed) and item['skipped'] == []
+                and (inventory is None or passed == sorted(inventory)), 'missing or failed CTest')
+        if name == 'release':
+            require(item['minimal'] == ['fixture=7 answer=8', 'fixture=9 answer=10'], 'incorrect minimal')
+        else:
+            require(item['asan'] is True and item['ubsan'] is True, 'unverified sanitizers')
+    elif name in LONG:
+        require([(x['width'], x['variant'], x['scenario']) for x in item] == SCENARIOS and
+                all((x['mode'], x['storage']) == LONG[name] and x['expected'] is True and x['files'] == 200
+                    and x['memory_error'] == ('budget' if x['scenario'] == 'short' else 'none')
+                    for x in item), 'incorrect long controls')
+    elif name == 'environment_pair':
+        for arm in ('decision', 'keep'):
+            require(canonical(item[arm]) == '[4,1,2]', 'incorrect environment pair')
+    elif name == 'chat_smoke':
+        require([(x['history'], x['width'], x['quote_every']) for x in item] == CHAT and
+                all((x['recovered'] is True and x['stop'] == 'complete') or
+                    (i == 2 and x['recovered'] is False and x['stop'] == 'request_capacity')
+                    for i, x in enumerate(item)), 'incorrect chat controls')
+    elif name in ('historical_tables', 'live_unit'):
+        require(integer(item['exit']) == 0, 'offline command failed')
+        if name == 'live_unit':
+            integer(item['total'], 1)
+    elif name.startswith('grade_'):
+        task = m['tasks'][name[-2:]]
+        require(item['verifier_sha256'] == task['verifier_sha256'] and task['verifier_sha256']
+                and len(item['rows']) == 2, 'missing verifier controls')
+        for i, row in enumerate(item['rows']):
+            scores = row['rewards']
+            require(row['task'] == 'datacurve/'+task['id'] and row['checksum'] == task['checksum']
+                    and row['valid'] is True and row['agent'] == ('nop', 'oracle')[i]
+                    and rewards(task, scores) == bool(i) and scores['reward'] == i
+                    and scores['p2p_passed'] == task['p2p_total'] and scores['f2p_passed'] == i*task['f2p_total'],
+                    'incorrect nop/oracle')
+        if name.startswith('grade_D'):
+            deep_swe.verify_controls(task['id'], item['rows'])
+    else:
+        fingerprint(item['log_sha256'])
+        require(integer(item['exit']) == 0 and names(item['passed']) == sorted(CASES[name]),
+                'missing or failed cases: '+name)
+        if name == 'build':
+            check_control(m, 'R34/A/linux', 'release', item['isolated_ctest'])
+        if name == 'candidate':
+            require(all(type(item[k]) is bool for k in ('counterexample', 'positive', 'reverse')),
+                    'missing candidate observations')
+        if name == 'defaults':
+            require(item['overrides'] == [] and item['selected'] in ('B', 'C')
+                    and item['effective_sha256'] == m['versions']['F']['config_sha256']
+                    == m['versions'][item['selected']]['config_sha256'], 'invalid defaults')
+
+
+def evidence(root, row):
+    relative = row['artifact']
+    path = root / relative
+    require(re.fullmatch(r'evidence/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.json', relative)
+            and not path.is_symlink() and not path.parent.is_symlink() and path.is_file(),
+            'missing or unsafe evidence path')
+    raw = path.read_bytes()
+    require(sha(raw) == row['sha256'], 'artifact digest mismatch: '+relative)
+    data = parse(raw)
+    require(all(data[k] == row[k] for k in ('platform', 'commit')), 'relabeled evidence')
+    return data
+
+
+def account(events, policy, ledger):
+    require(type(events) is list and 0 < len(events) <= policy['max_requests'], 'request limit')
+    units = 0
+    for event in events:
+        request = label(event['id'])
+        require(request not in ledger['requests'] and event['model'] == policy['model']
+                and event['settled'] is True, 'duplicate request, different model or unsettled request')
+        ledger['requests'].add(request)
+        reserved = integer(event['reserved'])
+        cost = sum(integer(event[k])*policy['rates'][k] for k in RATES)
+        require(integer(event['input']) == event['hit'] + event['miss']
+                and integer(event['charged']) == cost and cost <= reserved
+                and units + reserved <= policy['trial_units']
+                and ledger['units'] + reserved <= policy['total_units'], 'incorrect usage or over budget')
+        units += cost
+        ledger['units'] += cost
+    return units
+
+
+def score(m, row, data, ledger):
+    task, version = row['task'], row['version']
+    assignment = m['tasks'][task]
+    identity = m['versions'][version]
+    require(row['platform'] == 'linux' and data['kind'] == 'autonomous' and data['source'] == 'live'
+            and not any(data.get(k) for k in ('mocked', 'replay', 'simulated', 'synthetic'))
+            and data['entry'] in ENTRY[version] and all(data[k] == row[k] for k in ('task', 'version', 'trial'))
+            and m['plan_sha256'] and data['plan_sha256'] == m['plan_sha256']
+            and all(identity[k] for k in ('source_sha256', 'binary_sha256', 'config_sha256'))
+            and data['version_sha256'] == object_digest(identity)
+            and all(data[k] == assignment[k] for k in ('input_sha256', 'verifier_sha256')),
+            'unfrozen or mismatched autonomous trial')
+    for field in ('trace_sha256', 'ledger_sha256'):
+        fingerprint(data[field])
+    require(data['isolated'] is True and data['authorized'] is True and data['pending'] is False
+            and data['cleanup'] is True, 'execution contract or pending effects')
+    events = data['events']
+    units = account(events, m['policy'], ledger)
+    elapsed = integer(data['elapsed_ms'])
+    stop = label(data['stop'])
+    require(elapsed <= m['policy']['max_ms'] or stop == 'timeout', 'time limit')
+    edits = [i for i, event in enumerate(events) if integer(event['edits'])]
+    for event in events:
+        require(type(event['retested']) is bool and integer(event['elapsed_ms']) <= elapsed,
+                'invalid activity')
+    result = dict(stop=stop, units=units, requests=len(events), elapsed_ms=elapsed,
+                  before_edit=edits[0] if edits else None,
+                  first_edit_ms=events[edits[0]]['elapsed_ms'] if edits else None,
+                  retested=any(e['retested'] for e in events[edits[-1]:]) if edits else None,
+                  **{k: sum(integer(e[k]) for e in events) for k in (*RATES, 'input', 'repeated', 'approvals')})
+    if stop == 'external_invalid':
+        fingerprint(data['fault_proof_sha256'])
+        require(data['success'] is False, 'invalid trial marked successful')
+        return dict(result, success=None)
+    fingerprint(data['diff_sha256'])
+    require(data['independent'] is True and type(data['verified']) is bool
+            and data['delivery'] in ('none', 'commit', 'patch', 'worktree'), 'unverified execution')
+    if data['delivery'] == 'commit':
+        fingerprint(data['git_commit'], 40)
+    if data['delivery'] == 'patch' and data['verified']:
+        require(data['apply_check'] is True and data['applied'] is True, 'patch not independently applied')
+    if data['delivery'] == 'worktree' and data['verified']:
+        require(data['history_unchanged'] is True, 'worktree history changed')
+    if data['verified']:
+        require(data['delivery'] != 'none' and data['delivered_sha256'] == data['diff_sha256'],
+                'unverified delivery content')
+    passed = rewards(assignment, data['rewards'])
+    success = (stop == 'complete' and data['delivery'] == assignment['delivery'] and data['verified'] and passed)
+    require(data['success'] is success, 'misreported success')
+    return dict(result, success=success, delivery=data['delivery'], reward=data['rewards']['reward'],
+                old_lost=assignment['p2p_total'] - data['rewards']['p2p_passed'])
+
+
+def statistics(attempts, positions):
+    rows = [item for key in positions for item in attempts.get(key, [])]
+    successes = sum(r['success'] is True for r in rows)
+    failures = sum(r['success'] is False for r in rows)
+    units = sum(r['units'] for r in rows)
+    valid = successes + failures
+    changed = [r for r in rows if r['retested'] is not None]
+    return dict(planned=len(positions), started=len(rows), valid=valid, missing=len(positions)-valid,
+                invalid=len(rows)-valid, failures=failures, successes=successes,
+                success_rate=successes/valid if valid else None, units=units,
+                units_per_success=units/successes if successes else None,
+                retest_rate=sum(r['retested'] for r in changed)/len(changed) if changed else None,
+                context_interruptions=sum(r['stop'] in ('request_capacity', 'context_capacity') for r in rows),
+                old_lost=sum(r.get('old_lost', 0) for r in rows),
+                **{k: sum(r[k] for r in rows) for k in ('requests', 'input', *RATES, 'elapsed_ms',
+                                                         'repeated', 'approvals')})
+
+
+def summarize(attempts, checks, ledger):
+    groups = {}
+    outcomes = {}
+    for key in ORDER:
+        stage, task, version = key.split('/')
+        groups.setdefault(task[0]+':'+version, []).append(key)
+        if key in attempts:
+            outcomes[task, version] = attempts[key][-1]['success']
+    groups = {k: statistics(attempts, v) for k, v in groups.items()}
+    pairs = {}
+    for group, left, right in [('D', 'B', 'A'), ('D', 'C', 'B'), ('V', 'C', 'B'),
+                               ('T', 'F', 'Pi'), ('T', 'F', 'Codex')]:
+        diffs = []
+        for n in range(1, 4):
+            a, b = (outcomes.get((group+str(n), arm)) for arm in (left, right))
+            if a is not None and b is not None:
+                diffs.append(int(a)-int(b))
+        pairs[f'{group}:{left}/{right}'] = [diffs.count(i) for i in (1, 0, -1)]
+    selected = None
+    candidate = checks.get('R40/C/linux/candidate')
+    if candidate and all(groups[k]['valid'] == 3 for k in ('D:B', 'D:C', 'V:B', 'V:C')):
+        b, c = groups['V:B'], groups['V:C']
+        adopt = (all(candidate[k] for k in ('counterexample', 'positive', 'reverse'))
+                 and not pairs['D:C/B'][2] and not pairs['V:C/B'][2] and pairs['V:C/B'][0]
+                 and not groups['D:C']['old_lost'] and not c['old_lost']
+                 and c['units']*b['successes'] <= b['units']*c['successes'])
+        selected = 'C' if adopt else 'B'
+        defaults = checks.get('R41/F/linux/defaults')
+        require(not defaults or defaults['selected'] == selected, 'incorrect default behavior')
+    summary = statistics(attempts, ORDER)
+    if summary['invalid']:
+        summary['first_only'] = statistics({k: v[:1] for k, v in attempts.items()}, ORDER)
+    summary.update(attempts=attempts, groups=groups, pairs=pairs, selected=selected,
+                   control_units=ledger['units']-summary['units'], total_units=ledger['units'])
+    return summary
+
+
+def verify(root):
+    try:
+        return evaluate(Path(root))
+    except (KeyError, TypeError, IndexError, AttributeError, OverflowError, RecursionError) as exc:
+        raise ValueError(f'invalid structure or missing field: {exc}') from exc
+
+
+def evaluate(root):
+    m = parse((root / 'manifest.json').read_bytes())
+    missing, checks, attempts = [], {}, {}
+    ledger = dict(units=0, requests=set())
+    registration(m, missing)
+    keys, files = set(), set()
+    revisions = {}
+    for amendment in m['amendments']:
+        key = amendment['position']
+        fingerprint(amendment['authorization_sha256'])
+        fingerprint(amendment['original_sha256'])
+        require(key in ORDER and key not in revisions and amendment['plan_sha256'] == m['plan_sha256'],
+                'invalid replacement amendment')
+        revisions[key] = amendment['original_sha256']
+    original = {}
+    records = (root / 'results.jsonl').read_bytes()
+    for line in records.splitlines():
+        row = parse(line)
+        stage, task, version, platform = (label(row[k]) for k in ('stage', 'task', 'version', 'platform'))
+        number = integer(row['trial'], 1)
+        key = (stage, task, version, platform, number)
+        require(key not in keys and row['artifact'] not in files, 'duplicate record or artifact')
+        keys.add(key)
+        files.add(row['artifact'])
+        fingerprint(row['commit'], 40)
+        require(version == 'work' or m['versions'][version]['commit'] == row['commit'], 'version drift')
+        group = '/'.join([stage, version, platform])
+        data = evidence(root, row)
+        if row['kind'] == 'control':
+            permitted = {name for target, required in CONTROLS.items()
+                         if target == group or (version == 'work' and target.startswith(stage+'/')
+                                               and target.endswith('/'+platform)) for name in required}
+            require(data['checks'] and set(data['checks']) <= permitted, 'wrong control or platform')
+            if 'events' in data:
+                account(data['events'], m['policy'], ledger)
+            for name, passed in data['checks'].items():
+                proof = group+'/'+name
+                require(passed is True and proof not in checks, 'failed or duplicate control '+proof)
+                item = data['details'][name]
+                check_control(m, group, name, item)
+                checks[proof] = item
+            continue
+        position = '/'.join([stage, task, version])
+        require(row['kind'] == 'trial' and position in ORDER, 'unregistered trial')
+        if number == 1:
+            require(position == ORDER[len(attempts)], 'out-of-order first trial')
+            original[position] = row['sha256']
+        else:
+            require(number == 2 and position in attempts and attempts[position][0]['success'] is None
+                    and revisions.get(position) == original[position] == row['replaces_sha256'],
+                    'unapproved replacement or retry')
+        grader = {'D': 'R34/A/linux/', 'V': 'R40/C/linux/', 'T': 'R41/F/linux/'}[task[0]]
+        require(grader+'grade_'+task in checks, 'missing prior grader controls')
+        if stage == 'R41':
+            require(all(f'R41/{client}/linux/transport' in checks for client in ('F', 'Pi', 'Codex'))
+                    and 'R41/F/linux/defaults' in checks, 'missing prior native controls')
+        attempts.setdefault(position, []).append(score(m, row, data, ledger))
+    for group, controls in CONTROLS.items():
+        missing.extend(group+'/'+name for name in controls if group+'/'+name not in checks)
+    missing.extend(k for k in ORDER if k not in attempts or attempts[k][-1]['success'] is None)
+    summary = summarize(attempts, checks, ledger)
+    summary.update(manifest_sha256=object_digest(m), results_sha256=sha(records))
+    for name in ('progress.md', 'report.md'):
+        if not (root / name).is_file() or not (root / name).read_text().strip():
+            missing.append(name)
+    if not (root / 'summary.json').is_file():
+        missing.append('summary.json')
+    else:
+        require(canonical(parse((root / 'summary.json').read_bytes())) == canonical(summary),
+                'report summary differs from recomputed evidence')
+        require('](summary.json)' in (root / 'report.md').read_text(), 'unlinked summary')
+    return dict(status='PARTIAL' if missing else 'PASS', missing=missing, summary=summary)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('directory', type=Path)
+    try:
+        result = verify(parser.parse_args().directory)
+    except (OSError, ValueError) as exc:
+        print(canonical(dict(status='INVALID', error=str(exc))), file=sys.stderr)
+        return 2
+    print(canonical(result))
+    return int(bool(result['missing']))
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -1,0 +1,269 @@
+{
+  "schema": 1,
+  "seed": "mu-r34-r41-v1",
+  "tasks": {
+    "D1": {
+      "id": "httpx-streaming-json-iteration",
+      "repository": "httpx",
+      "checksum": "b86de924c64866943ab40a32089827bdbdfd45645c8f09ef5a382157b3463a51",
+      "f2p_total": 108,
+      "p2p_total": 1404,
+      "delivery": "commit",
+      "start_sha256": null,
+      "image_sha256": null,
+      "input_sha256": null,
+      "verifier_sha256": null,
+      "prompt_sha256": null
+    },
+    "D2": {
+      "id": "tengo-destructuring-bindings",
+      "repository": "tengo",
+      "checksum": "0c5c1991caca12c037432a85f568fb89c03b55c701b16d4ad3651bca5fa11035",
+      "f2p_total": 91,
+      "p2p_total": 132,
+      "delivery": "commit",
+      "start_sha256": null,
+      "image_sha256": null,
+      "input_sha256": null,
+      "verifier_sha256": null,
+      "prompt_sha256": null
+    },
+    "D3": {
+      "id": "eicrud-keyset-pagination-cursor",
+      "repository": "eicrud",
+      "checksum": "c9dee74d5be2329d28522df54e959c834b1a221c08905f55c1a402831d489de1",
+      "f2p_total": 14,
+      "p2p_total": 168,
+      "delivery": "commit",
+      "start_sha256": null,
+      "image_sha256": null,
+      "input_sha256": null,
+      "verifier_sha256": null,
+      "prompt_sha256": null
+    },
+    "V1": null,
+    "V2": null,
+    "V3": null,
+    "T1": null,
+    "T2": null,
+    "T3": null
+  },
+  "policy": null,
+  "order": [
+    "R34/D1/A",
+    "R34/D2/A",
+    "R34/D3/A",
+    "R39/D1/B",
+    "R39/D2/B",
+    "R39/D3/B",
+    "R40/D1/C",
+    "R40/D2/C",
+    "R40/D3/C",
+    "R40/V1/B",
+    "R40/V1/C",
+    "R40/V2/C",
+    "R40/V2/B",
+    "R40/V3/B",
+    "R40/V3/C",
+    "R41/T1/F",
+    "R41/T1/Pi",
+    "R41/T1/Codex",
+    "R41/T2/Pi",
+    "R41/T2/Codex",
+    "R41/T2/F",
+    "R41/T3/Codex",
+    "R41/T3/F",
+    "R41/T3/Pi"
+  ],
+  "controls": {
+    "R34/A/linux": [
+      "release",
+      "environment_pair",
+      "long_ram",
+      "checkpoint_ram",
+      "long_sqlite",
+      "checkpoint_sqlite",
+      "chat_smoke",
+      "historical_tables",
+      "live_unit",
+      "feedback",
+      "grade_D1",
+      "grade_D2",
+      "grade_D3"
+    ],
+    "R34/A/darwin": [
+      "release",
+      "environment_pair",
+      "long_ram",
+      "checkpoint_ram",
+      "long_sqlite",
+      "checkpoint_sqlite",
+      "chat_smoke",
+      "historical_tables",
+      "live_unit"
+    ],
+    "R35/B/linux": [
+      "lifecycle"
+    ],
+    "R36/B/linux": [
+      "build"
+    ],
+    "R37/B/linux": [
+      "patch"
+    ],
+    "R38/B/darwin": [
+      "guest",
+      "build",
+      "patch"
+    ],
+    "R39/B/linux": [
+      "diagnosis"
+    ],
+    "R40/C/linux": [
+      "candidate",
+      "grade_V1",
+      "grade_V2",
+      "grade_V3"
+    ],
+    "R41/F/linux": [
+      "release",
+      "asan_tools",
+      "asan_store",
+      "asan_standalone",
+      "environment_pair",
+      "long_ram",
+      "checkpoint_ram",
+      "long_sqlite",
+      "checkpoint_sqlite",
+      "chat_smoke",
+      "historical_tables",
+      "live_unit",
+      "repository",
+      "defaults",
+      "transport",
+      "grade_T1",
+      "grade_T2",
+      "grade_T3"
+    ],
+    "R41/F/darwin": [
+      "release",
+      "asan_tools",
+      "asan_store",
+      "asan_standalone",
+      "environment_pair",
+      "long_ram",
+      "checkpoint_ram",
+      "long_sqlite",
+      "checkpoint_sqlite",
+      "chat_smoke",
+      "historical_tables",
+      "live_unit"
+    ],
+    "R41/Pi/linux": [
+      "transport"
+    ],
+    "R41/Codex/linux": [
+      "transport"
+    ]
+  },
+  "plan_sha256": null,
+  "versions": {
+    "A": {
+      "commit": "0735d53e7afc9754ead90e02f3c68e640028962c",
+      "binary_sha256": null,
+      "source_sha256": null,
+      "config_sha256": null
+    },
+    "B": null,
+    "C": null,
+    "F": null,
+    "Pi": null,
+    "Codex": null
+  },
+  "inventory": {
+    "R34/A/linux": {
+      "release": null
+    },
+    "R34/A/darwin": {
+      "release": [
+        "environment",
+        "repository_guard",
+        "update_manifest",
+        "update_http",
+        "update_install",
+        "update_cli",
+        "installed_cli",
+        "mukernel",
+        "auth",
+        "codex",
+        "models",
+        "projection",
+        "chat_gemini",
+        "cli",
+        "agents",
+        "task",
+        "conversation",
+        "run",
+        "run_memory",
+        "submission",
+        "decision_tools",
+        "candidate_cli",
+        "environment_pair",
+        "worktrees",
+        "mcp_actions",
+        "mcp",
+        "verification",
+        "delivery",
+        "jobs",
+        "darwin_tools",
+        "tui",
+        "tui_input",
+        "tui_queue",
+        "tui_session",
+        "tui_project",
+        "tui_shell",
+        "tui_images",
+        "tui_interaction_pty",
+        "tui_layout",
+        "tui_menu",
+        "resume",
+        "tui_plan",
+        "tui_skills",
+        "tui_jobs",
+        "tui_mcp",
+        "tui_agents",
+        "tui_history",
+        "tui_trees",
+        "tui_models",
+        "tui_darwin_login",
+        "history",
+        "knowledge",
+        "eval_keep_volatile",
+        "eval_keep_sqlite",
+        "eval_window_volatile",
+        "eval_window_sqlite",
+        "eval_summary_volatile",
+        "eval_summary_sqlite",
+        "eval_adaptive_volatile",
+        "eval_adaptive_sqlite",
+        "session",
+        "host",
+        "memory",
+        "host_boundary"
+      ]
+    },
+    "R41/F/linux": {
+      "release": null,
+      "asan_tools": null,
+      "asan_store": null,
+      "asan_standalone": null
+    },
+    "R41/F/darwin": {
+      "release": null,
+      "asan_tools": null,
+      "asan_store": null,
+      "asan_standalone": null
+    }
+  },
+  "amendments": []
+}
