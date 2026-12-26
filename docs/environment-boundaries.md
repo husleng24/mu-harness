@@ -1,6 +1,6 @@
 # Environment First 第二轮：从独立执行到独立任务能力
 
-**本次目标：完成 A 和 B（R6–R16），不止于边界拆分。进度：A 已完成本地验收；下一步 R12。** 基线 `9da2f50`，工作树 `../mu-environment`，分支 `refactor/environment-first`。本页承接[第一轮 R0–R5](refactor-impl-plan.md)，不改其结论。续做先核对 `git status -sb`、提交、[工程约定](../AGENTS.md)、[架构](design.md)及本页当前阶段，再读涉及的头文件、调用者和测试。不以聊天摘要、目录名、旧分数或目标描述代替当前实现。进度和文末验收记录随提交更新；新证据推翻方案时写明调整理由。
+**本次目标：完成 A 和 B（R6–R16），不止于边界拆分。进度：A 已完成本地验收；R12 已定，进入 R13–R16。** 基线 `9da2f50`，工作树 `../mu-environment`，分支 `refactor/environment-first`。本页承接[第一轮 R0–R5](refactor-impl-plan.md)，不改其结论。续做先核对 `git status -sb`、提交、[工程约定](../AGENTS.md)、[架构](design.md)及本页当前阶段，再读涉及的头文件、调用者和测试。不以聊天摘要、目录名、旧分数或目标描述代替当前实现。进度和文末验收记录随提交更新；新证据推翻方案时写明调整理由。
 
 ## R6：系统契约与验收问题
 
@@ -57,3 +57,4 @@ environment                    -> workspace, execution, evidence, platform -> OS
 - R8：`app/coding/task.c` 分别为单次和会话建立每轮视图，独立动作调用保留私有环境。拒绝不匹配的借用，文件审阅不再拥有环境，进程、Skills 和路径补全不再向文件动作取环境。Release 关键用例 14/14，离线基准 Python 106/106。
 - R9–R10：服务用原生启动和输入，发现用环境的扫描/覆盖接口，规则和技能策略、变更/快照、交付、工作树和 Git 分离。命令报告和 Git 刷新取 `mu_execution_t`，不从动作 JSON 还原。核对四个可执行文件实际链接：均无 `mu_tools`、Host、内核和模型；环境和核验无 JSON。原 MCP 动作套件保留为 `mcp_actions`。修复容量实验变换路径，未改历史结果。
 - R11：Darwin arm64 七模型 Release 59/59，ASan/UBSan（Store TUI、无 Store TUI、工具、最小、独立环境、内核、Store）55/55、44/44、17/17、4/4、2/2、1/1、16/16。`benchmarks/live` 106/106，`decision_peer` 候选 9、编码 11、命令 8、观察有/无 Store 各 17、进程及跨 71 组日志检查通过；E5 离线控制 8、固定位置 12，R5 复核 4，原失败仍在。无网 Alpine 3.22 ARM64 虚拟机 Release 抽查环境、任务、两种 MCP、核验、交付、发现、变更 8/8。musl 不提供 glibc 的 `renameat2` 和 `openat64` 符号，改用同一独占创建系统调用和实际的 `openat` 故障注入。不是 Linux 全矩阵或静态 worker 验收。
+- R12：[仓库运行时契约](repository-runtime.md)。无网 QEMU/HVF Alpine ARM64 预探针：非 root、独立用户命名空间及只读根下 `cc` 编译运行通过，写 `/extra` 被拒绝，内核提供 cgroup v2 资源控制器。这只是选型证据，不是隔离验收。
