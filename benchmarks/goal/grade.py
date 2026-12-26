@@ -229,6 +229,20 @@ def parse(raw, task, control):
                 accelerator="kvm" if requests else "tcg")
 
 
+def calibration_row(raw, name, mode, job):
+    """Only a fresh control using the pinned grader can contribute to recalibration."""
+    row = parse(raw, name, mode)
+    expected = [f"JOB {job['job_sha256']} MEMORY_MIB 8192 CPUS 2".encode()]
+    if row["accelerator"] == "kvm":
+        expected.append(b"ACCEL_REQUEST=kvm")
+    expected.append(f"INITRD {job['initrd_sha256']}".encode())
+    lines = raw.splitlines()
+    headers = [line for line in lines if line.startswith((b"JOB ", b"INITRD ", b"ACCEL_REQUEST="))]
+    v.require(headers == lines[:len(expected)] == expected, "unregistered calibration job or boot image")
+    return dict(row, job_sha256=job["job_sha256"], initrd_sha256=job["initrd_sha256"],
+                memory_mib=8192, cpu=2, guest_exit=0)
+
+
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("name", choices=list(v.D))
@@ -241,7 +255,11 @@ if __name__ == "__main__":
     if args.diagnose and args.mode != "nop":
         cli.error("Diagnostics are restricted to an offline nop")
     if args.mode == "check":
-        rows = [parse(p.read_bytes(), args.name, c) for p, c in ((args.a, "nop"), (args.b, "oracle"))]
+        manifest = Path(__file__).resolve().parents[2] / "docs/acceptance/r34-r41/manifest.json"
+        pins = v.parse(manifest.read_bytes())["diagnostic_calibration"]["tasks"]
+        jobs = pins["grade_D"+str(list(v.D).index(args.name)+1)]["jobs"]
+        rows = [calibration_row(p.read_bytes(), args.name, c, jobs[c])
+                for p, c in ((args.a, "nop"), (args.b, "oracle"))]
         v.require(all(rows[0][k] == rows[1][k] for k in ("head", "tree", "accelerator")), "different baselines")
         v.deep_swe.verify_controls(args.name, rows)
         print(json.dumps(dict(rows=rows), indent=2))

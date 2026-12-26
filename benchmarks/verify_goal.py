@@ -96,8 +96,9 @@ def plan_digest(m):
     # A already exists at registration. Later versions are bound separately
     # by each artifact without invalidating the original baseline study.
     plan = {k: m[k] for k in ('schema', 'seed', 'tasks', 'order', 'policy', 'controls')}
-    if 'sealed_preparation' in m:
-        plan['sealed_preparation'] = m['sealed_preparation']
+    for key in ('sealed_preparation', 'diagnostic_calibration', 'approval'):
+        if key in m:
+            plan[key] = m[key]
     plan['A'] = m['versions']['A']
     plan['inventory'] = {key: m['inventory'][key] for key in A_SUITES}
     return object_digest(plan)
@@ -174,6 +175,26 @@ def registration(m, missing):
         fingerprint(receipt['sha256'])
         if len(ids) == len(TASKS):
             require(receipt['tasks_sha256'] == object_digest(m['tasks']), 'sealed assignments drifted')
+    if 'holdout_commitments' in m:
+        require('approval' in m, 'missing round approval')
+    if 'approval' in m or 'diagnostic_calibration' in m:
+        require('diagnostic_calibration' in m, 'missing diagnostic calibration')
+        calibration = m['diagnostic_calibration']
+        if m['policy'] is not None:
+            require(m['policy'].get('accelerator') in ('tcg', 'kvm'), 'missing grader accelerator')
+        fingerprint(calibration['revision'], 40)
+        require(set(calibration['tasks']) == {k for k in CONTROLS['R34/A/linux'] if k.startswith('grade_D')},
+                'incomplete diagnostic calibration')
+        hashes = set()
+        for pin in calibration['tasks'].values():
+            label(pin['artifact'])
+            fingerprint(pin['sha256'])
+            require(set(pin['jobs']) == {'nop', 'oracle'}, 'missing diagnostic program')
+            for job in pin['jobs'].values():
+                for key in ('job_sha256', 'initrd_sha256'):
+                    fingerprint(job[key])
+                    require(job[key] not in hashes, 'duplicate diagnostic program')
+                    hashes.add(job[key])
     require(m['versions']['A']['commit'] == A, 'A changed')
     for version, identity in m['versions'].items():
         if identity is None:
@@ -806,13 +827,55 @@ def before_trial(stage, task, checks):
     return checks[grader+'grade_'+task]
 
 
+def calibration_history(m, pin, row, item, history, logs):
+    # Only the original TCG pair is exempt from the new platform choice.
+    # Rebuilding a job deterministically reproduces its initramfs, not its run log.
+    name = row['task']
+    runs = item['rows']
+    archived = row['trial'] == 1
+    if archived:
+        require(all(row[k] == pin[k] for k in ('artifact', 'sha256'))
+                and all(run.get('accelerator', 'tcg') == 'tcg' for run in runs),
+                'original calibration changed')
+        history[name] = (1, item)
+    else:
+        require(name in history and row['trial'] == history[name][0]+1, 'missing earlier calibration')
+        original = history[name][1]
+        require(all(item[k] == original[k] for k in ('identity', 'disk'))
+                and [r['patch_sha256'] for r in runs] == [r['patch_sha256'] for r in original['rows']],
+                'changed calibration baseline or reference patch')
+        history[name] = (row['trial'], original)
+    for run in runs:
+        job = pin['jobs'][run['agent']]
+        if archived:
+            require(all(run[k] != job[k] for k in ('job_sha256', 'initrd_sha256')), 'stale program pin')
+        else:
+            require(all(run[k] == job[k] for k in ('job_sha256', 'initrd_sha256'))
+                    and run['accelerator'] in ('tcg', 'kvm')
+                    and (not m['policy'] or run['accelerator'] == m['policy']['accelerator']),
+                    'different calibration program or platform')
+        require(run['log_sha256'] not in logs, 'reused calibration log')
+        logs.add(run['log_sha256'])
+    return archived
+
+
 def evaluate(root):
     m = parse((root / 'manifest.json').read_bytes())
     missing, checks, attempts = [], {}, {}
-    rejected_graders = []
+    rejected_graders, superseded_graders = [], []
+    pins = m.get('diagnostic_calibration', {}).get('tasks', {})
+    history, logs = {}, set()
+    accelerator = None
     diagnostic_trials, comparisons = {}, None
     ledger = dict(units=0, requests=set(), traces=set())
     registration(m, missing)
+    approval = root / 'approval.json'
+    if 'approval' in m or approval.exists():
+        receipt = m.get('approval', {})
+        require(receipt.get('artifact') == approval.name and approval.is_file() and not approval.is_symlink()
+                and sha(approval.read_bytes()) == receipt['sha256']
+                and (not m['policy'] or m['policy']['authorization_sha256'] == receipt['sha256']),
+                'missing or mismatched round approval')
     keys, files = set(), set()
     if 'sealed_preparation' in m:
         receipt = m['sealed_preparation']
@@ -871,16 +934,22 @@ def evaluate(root):
             for name, passed in data['checks'].items():
                 proof = group+'/'+name
                 item = data['details'][name]
-                if passed is False and group == 'R34/A/linux' and name.startswith('grade_D'):
-                    # Keep a complete failed calibration without granting a
-                    # prerequisite or substituting for a paid attempt.
-                    require(not attempts and proof not in checks and name == task
+                if group == 'R34/A/linux' and name.startswith('grade_D') and (name in pins or passed is False):
+                    require(not attempts and proof not in checks and name == task and type(passed) is bool
                             and list(data['checks']) == [name] and 'events' not in data,
-                            'misplaced failed grader control')
-                    check_control(m, group, name, item, rejected=True)
-                    rejected_graders.append(dict(control=proof, artifact_sha256=row['sha256'],
-                                                 counts=[run['rewards'] for run in item['rows']]))
-                    continue
+                            'misplaced grader control')
+                    archived = name in pins and calibration_history(m, pins[name], row, item, history, logs)
+                    if not archived and passed:
+                        platform_used = item['rows'][0]['accelerator']
+                        require(accelerator in (None, platform_used), 'mixed diagnostic platforms')
+                        accelerator = platform_used
+                    if archived or not passed:
+                        settings = dict(m, policy={'accelerator': 'tcg'}) if archived else m
+                        check_control(settings, group, name, item, rejected=not passed)
+                        retained = superseded_graders if passed else rejected_graders
+                        retained.append(dict(control=proof, artifact_sha256=row['sha256'],
+                                             counts=[run['rewards'] for run in item['rows']]))
+                        continue
                 require(passed is True and proof not in checks, 'failed or duplicate control '+proof)
                 if version != 'work':
                     control_order(name, attempts, checks)
@@ -906,6 +975,7 @@ def evaluate(root):
         # Count failures, exclude proven external faults, retain approved substitutes.
         if stage in ('R34', 'R39') and scored['success'] is not None:
             diagnostic_trials[task, version] = data
+    require(set(history) == set(pins), 'missing original calibration')
     for key, linked in revisions.items():
         require(original.get(key) == linked and attempts[key][0]['success'] is None,
                 'replacement does not identify a proven invalid attempt')
@@ -915,6 +985,8 @@ def evaluate(root):
     summary = summarize(attempts, checks, ledger)
     if rejected_graders:
         summary['rejected_graders'] = rejected_graders
+    if superseded_graders:
+        summary['superseded_graders'] = superseded_graders
     if comparisons is not None:
         summary['diagnosis'] = comparisons
     summary.update(manifest_sha256=object_digest(m), results_sha256=sha(records))

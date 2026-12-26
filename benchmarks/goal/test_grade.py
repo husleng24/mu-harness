@@ -39,6 +39,23 @@ class Grade(unittest.TestCase):
             with self.assertRaises(ValueError):
                 grade.parse(prefix+raw, self.task, "nop")
 
+    def test_measured_program_and_boot_are_required_for_check(self):
+        job = dict(job_sha256="c"*64, initrd_sha256="d"*64)
+        for accel in ("tcg", "kvm"):
+            start = f"JOB {job['job_sha256']} MEMORY_MIB 8192 CPUS 2\n".encode()
+            if accel == "kvm":
+                start += b"ACCEL_REQUEST=kvm\n"
+            start += f"INITRD {job['initrd_sha256']}\n".encode()
+            raw = start+self.receipt("nop")
+            row = grade.calibration_row(raw, self.task, "nop", job)
+            self.assertEqual(row["accelerator"], accel)
+            self.assertEqual(row["log_sha256"], grade.v.sha(raw))
+            self.assertEqual((row["cpu"], row["memory_mib"], row["guest_exit"]), (2, 8192, 0))
+            for stale in (self.receipt("nop"), start+raw, raw.replace(b"8192", b"2048"),
+                          raw.replace(b"c"*64, b"e"*64), raw.replace(b"d"*64, b"e"*64)):
+                with self.assertRaises(ValueError):
+                    grade.calibration_row(stale, self.task, "nop", job)
+
     def test_stale_control(self):
         with self.assertRaisesRegex(ValueError, "unexpected control"):
             grade.parse(self.receipt("nop"), self.task, "oracle")

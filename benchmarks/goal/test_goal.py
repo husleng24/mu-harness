@@ -117,7 +117,8 @@ class PreparationTests(unittest.TestCase):
 def experiment():
     manifest, catalog = sample()
     manifest, _ = seal.prepare(manifest, catalog)
-    manifest['policy'] = dict(model='local-test', service='synthetic', effort='high', network='offline',
+    manifest['policy'] = dict(model='local-test', service='synthetic', effort='high',
+                              network='offline', accelerator='tcg',
                               scope_sha256='a'*64, authorization_sha256='b'*64, toolchain_sha256='c'*64,
                               max_ms=60000, max_requests=2, trial_units=20, total_units=22,
                               rates=dict(hit=1, miss=2, output=3), cpu=2, memory_bytes=1024)

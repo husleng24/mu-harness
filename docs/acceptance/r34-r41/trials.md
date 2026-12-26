@@ -106,9 +106,42 @@ python3 -B benchmarks/goal/images.py "$CACHE"
 | attrs 26.1.0 | c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309 |
 | pathspec 1.1.1 | a00ce642f577bf7f473932318056212bc4f8bfdf53128c78bbd5af0b9b20b189 |
 
+### 判题输入复核
+
+从目标树按上文准备的本地缓存、固定题库和[客机输入](amd64.md)重建 D 的六个判题程序与 initramfs。只比较摘要，临时文件在私有目录中自动移除。此步骤没有启动客机，也没有运行题目。
+
+```sh
+set -eu
+umask 077
+python3 -B - "$CACHE" "$ARCHIVE" "$INPUTS_AMD64" <<'PY'
+from pathlib import Path
+import sys, tempfile
+sys.path[:0] = ['benchmarks/goal', 'tests/guest/amd64']
+import boot, grade
+cache, archive, inputs = map(Path, sys.argv[1:])
+root = Path('docs/acceptance/r34-r41')
+v = grade.v
+m = v.parse((root/'manifest.json').read_bytes())
+v.registration(m, [])
+for key, pin in m['diagnostic_calibration']['tasks'].items():
+    prior = v.artifact(root, pin['artifact'], pin['sha256'])['details'][key]
+    name = m['tasks'][key[-2:]]['id']
+    for mode, job in pin['jobs'].items():
+        program = grade.job(cache, archive, name, mode)
+        v.require(v.sha(program) == job['job_sha256'], 'grader drift')
+        with tempfile.TemporaryDirectory() as tmp:
+            boot.pack(Path(tmp), inputs, program, prior['disk']['bytes']//512, False)
+            image = (Path(tmp)/'initrd.cpio').read_bytes()
+            v.require(v.sha(image) == job['initrd_sha256'], 'boot image drift')
+        print(key, mode, 'verified inputs')
+PY
+```
+
 ### D 判题控制
 
 使用[专用 amd64 客机](amd64.md)，按 D 登记次序逐题构建。下面 INPUTS_AMD64 是该客机的依赖目录。CACHE、CRANE 与 ARCHIVE 见上文。工作目录必须私有，job 内含判题材料，禁止提交。根文件系统来自已校验的 layer，经 crane export 从本地标准输入展开，QEMU 载入只读盘，客机配置 2 vCPU、8192 MiB、只有回环，判题上限 1800 秒。每组从同一个盘重新启动。仅受信装配以客机 root 准备资源。工作负载在 nosuid 挂载内以 UID/GID 1000 运行，不能获得串口或管理通道。没有与模型的数据交换。
+
+下列命令适用于下一次在[专用 x86_64 KVM 环境](amd64.md)上的冷启动复核。原 TCG 历史执行时无 --kvm。指定 KVM 失败即停止。三题分别用新目录，以清单 D1 至 D3 的 id 设置 name。派发前还需逐项核对磁盘摘要、起点、客机回执、权限和正式计划。
 
 ```sh
 set -eu
@@ -118,13 +151,13 @@ name=httpx-streaming-json-iteration
 python3 -B benchmarks/goal/rootfs.py "$CACHE" "$name" "$CRANE" "$private/input.disk" >"$private/disk.json"
 for mode in nop oracle; do
   python3 -B benchmarks/goal/grade.py "$name" "$mode" "$CACHE" "$ARCHIVE" --job "$private/$mode.job"
-  python3 -B tests/guest/amd64/boot.py --inputs "$INPUTS_AMD64" --disk "$private/input.disk" \
+  python3 -B tests/guest/amd64/boot.py --kvm --inputs "$INPUTS_AMD64" --disk "$private/input.disk" \
     --job "$private/$mode.job" --memory 8192 --cpus 2 --timeout 1800 >"$private/$mode.log" 2>&1
 done
 python3 -B benchmarks/goal/grade.py "$name" check "$private/nop.log" "$private/oracle.log"
 ```
 
-控制只检查判题器。空操作的 Git 差异必须为空。参考解在单独克隆内提交，按 task.toml 指定起点收集二进制差异，在原始干净副本执行随题的 test.sh。对照核对起点和 Git 树相同，再交给原 verify_controls 核验测试计数。真实尝试只允许收集客户端实际提交，禁止借用此参考解路径。当前没有正式任务工作区身份或三端同条件执行证明。
+check 会按清单核对日志首部的程序摘要、启动镜像、CPU 和内存。旧日志不能用于当前校准。控制只检查判题器。空操作的 Git 差异必须为空。参考解在单独克隆内提交，按 task.toml 指定起点收集二进制差异，在原始干净副本执行随题的 test.sh。对照核对起点和 Git 树相同，再交给原 verify_controls 核验测试计数。真实尝试只允许收集客户端实际提交，禁止借用此参考解路径。当前没有正式任务工作区身份或三端同条件执行证明。
 
 ### 私有准备方核对九套公开镜像
 

@@ -13,9 +13,9 @@ python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41
 
 [manifest.json](manifest.json) 的 `null` 表示尚未取得或冻结，不能推断为授权或零费用。D 的题目摘要和两类测试数量来自 [DEEP_SWE](../../../benchmarks/live/runner.py)。V、T 必须各补三道未参与调试、仓库互异的真实任务。记录稳定 ID、仓库标识、任务 checksum、新增和原有测试数、交付类型，以及起点、镜像、含获准用户变更的输入、独立判题器、题意各自的 SHA-256。保留题使用脱敏标识，实际材料由独立准备者保管。顺序按 `order` 的 24 个位置，V 轮换 B/C，T 轮换首位。
 
-`policy` 记录真实模型版本 model、推理强度 effort、服务条件 service、网络条件 network、CPU 数 cpu、内存字节 memory_bytes、每次的请求数 max_requests 与毫秒 max_ms、每次和全轮费用上限 trial_units、total_units。scope_sha256、toolchain_sha256、authorization_sha256 分别绑定授权策略、工具链、当轮明确授权。rates 给出 hit、miss、output 单个 token 费率。所有费用用整数，1 单位为 0.00000001 元。不得将本文件用作授权来源。
+`policy` 记录真实模型版本 model、推理强度 effort、服务条件 service、网络条件 network、客机加速器 accelerator（tcg 或 kvm）、CPU 数 cpu、内存字节 memory_bytes、每次的请求数 max_requests 与毫秒 max_ms、每次和全轮费用上限 trial_units、total_units。scope_sha256、toolchain_sha256、authorization_sha256 分别绑定授权策略、工具链、当轮明确授权。rates 给出 hit、miss、output 单个 token 费率。所有费用用整数，1 单位为 0.00000001 元。不得将本文件用作授权来源。
 
-首次自主请求前对完整清单调用 [plan_digest](../../../benchmarks/verify_goal.py)，冻结为 plan_sha256。参与摘要的对象包括 schema、seed、tasks、order、policy、controls，另以 A 绑定 versions.A、以 inventory 绑定 A 的 linux 和 darwin 两份发现清单。对象摘要按 Python `json.dumps(obj, sort_keys=True, separators=(',', ':'), allow_nan=False)` 默认 ASCII 转义后编码为 UTF-8。所有摘要为小写十六进制。版本、测试清单及明确批准的修订可分阶段追加，保留原始提交。inventory 按平台和构建配置用独立的 CTest 发现清单填入测试名，不从通过数反推。
+首次自主请求前对完整清单调用 [plan_digest](../../../benchmarks/verify_goal.py)，冻结为 plan_sha256。参与摘要的对象包括 schema、seed、tasks、order、policy、controls、sealed_preparation、diagnostic_calibration、approval，另以 A 绑定 versions.A、以 inventory 绑定 A 的 linux 和 darwin 两份发现清单。对象摘要按 Python `json.dumps(obj, sort_keys=True, separators=(',', ':'), allow_nan=False)` 默认 ASCII 转义后编码为 UTF-8。所有摘要为小写十六进制。版本、测试清单及明确批准的修订可分阶段追加，保留原始提交。inventory 按平台和构建配置用独立的 CTest 发现清单填入测试名，不从通过数反推。
 
 ### 发行验证与试次程序
 
@@ -38,7 +38,7 @@ python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41
 
 ## 控制
 
-[results.jsonl](results.jsonl) 每行一个对象，以 stage、task、version、platform、trial 唯一定位。kind 为 control 或 trial。另填 commit、artifact 和 sha256。artifact 必须是本目录下单层 `evidence/*.json` 普通文件。sha256 按文件原始字节计算。文件内重复 platform 和 commit 以核实归属。控制可分行，名称不得重复，开发中 version 为 work 的记录不抵正式验收。脱敏产物只保留必要事实，原始材料在受保护位置复核。
+[results.jsonl](results.jsonl) 每行一个对象，以 stage、task、version、platform、trial 唯一定位。kind 为 control 或 trial。另填 commit、artifact 和 sha256。artifact 必须是本目录下单层 `evidence/*.json` 普通文件。sha256 按文件原始字节计算。文件内重复 platform 和 commit 以核实归属。控制可分行，同一有效控制不得重复，D 的历史与失败校准按下文单列，开发中 version 为 work 的记录不抵正式验收。脱敏产物只保留必要事实，原始材料在受保护位置复核。
 
 控制文件以 checks 标记要验收的名称，以 details 按名称给出实测数据。必需项见清单 controls。仅有布尔通过标记无效。
 
@@ -54,7 +54,7 @@ python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41
 四份控制文件都以 related_sha256 绑定同一组 [B 构建矩阵](evidence/b-matrix.json)、[入口记录](evidence/b-entries.json)、[客机套件](evidence/b-guest-suites.json)和[独立复验](evidence/independent.json)。按 evidence 目录下这四个固定文件名记录原始字节摘要。各细项 log_sha256 对应入口记录文件。单独改变引用、替换文件或仅重写通过标记都不足以通过复核。
 
 - 矩阵、入口、套件指向同一个 B 提交。Linux Release 二进制对应 B 的 release.binary_sha256。独立复验的 mu_sha256 对应 A 的 release.binary_sha256。按平台从 A 发现清单加上受限入口的新测试，并重算无凭据控制。
-- 核对 Linux 的 11 个场景与 macOS 的 6 个场景各经 CLI 和工作台执行，共 34 条。逐项核对请求数、批准顺序、退出码、结果、输入和补丁。正常关闭须有启动、进程组为空、已卸载、已移除和无清理错误的回执。实际执行命令的用例还需有资源统计。发生源漂移、取消或进程被杀的入口没有肯定回执，不从退出码推断已回收，另核客机监督方与套件结果。
+- 核对 Linux 的 12 个场景与 macOS 的 7 个场景各经 CLI 和工作台执行，共 38 条，含两端预算耗尽。逐项核对请求数、批准顺序、退出码、结果、输入和补丁。正常关闭须有启动、进程组为空、已卸载、已移除和无清理错误的回执。实际执行命令的用例还需有资源统计。发生源漂移、取消或进程被杀的入口没有肯定回执，不从退出码推断已回收，另核客机监督方与套件结果。
 - 核对 Store 开关、42 文件双输入、关键故障用例和监督方的无效请求、退出失败、超时及再次启动。各套件须退出成功且无残留进程。
 - 干净输入和缺陷输入分别与两平台运行记录对应。四个构建修复用例应用补丁后的 rebuilt_sha256 均须等于独立 fixed 输入。原始失败记录保留核对，最终隔离 CTest 绑定 reviewed 日志、fixed 输入和 A 的 Linux 发现清单。R36 与 R38 的 isolated_ctest 须与独立文件逐项一致。
 
@@ -81,6 +81,16 @@ summary 的 groups 逐组列分母、成功和失败数、无效数、缺口、�
 ### D 判题的独立输入
 
 grade_D1 至 grade_D3 的 disk 和 identity 分别记录只读盘摘要、字节数、配置摘要，以及从干净副本读出的 HEAD 和 Git 树。检查器把它们与冻结输入核对，两次控制必须使用相同 HEAD 和树，各有独立的 job、启动镜像、日志与补丁摘要。空操作的补丁必须为空。验证器检查 2 个 vCPU、8192 MiB 和客机退出状态，再结合原判分要求核对。每次启动的真实来源和原始记录仍由执行者复核。
+
+### 判题程序变化后的重新校准
+
+本轮已有封存题单和[预算批准记录](approval.json)。总检核对批准文件、清单的 approval 及已登记策略中的 authorization_sha256 三者一致。核对摘要无法代替派发前的账户、费率、时段和权限检查。
+
+690aad6 收紧了 Git 工作树检查。清单 diagnostic_calibration 记录程序来源 revision、三份原始文件的路径及摘要、六个新程序和启动镜像的摘要。[重建命令](trials.md#判题输入复核)不执行题目。历史与新控制均只使用 R34/A/linux 的单题 control 行，task 等于检查名且不含计费事件。
+
+- 原 trial 1 的 TCG 材料按原始事实复核，不得删除或改写。D1、D2 原有的通过记录列入 superseded_graders，D3 原失败列入 rejected_graders。三者都不计入首试前置条件。
+- 每题从 trial 2 顺序追加。核对新程序、启动镜像和明确的 accelerator，原盘、起点、树及参考补丁必须相同。新日志不可复用。相同输入会生成相同的启动镜像，独立启动仍需另验原始记录。三题的有效平台必须一致，即使 policy 尚未冻结。
+- 新的失败控制继续保留。三题各有一对当前程序的合格校准后，方可满足 D 的判题前提。控制序号独立于付费试次，不能借重新校准替换正式结果。
 
 ### 独立核对客户端提交
 
