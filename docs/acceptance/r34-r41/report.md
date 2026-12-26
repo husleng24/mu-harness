@@ -51,3 +51,41 @@
 ## 集成版本 B 与平台清单
 
 产品固定在 956b9a2a83d845ae8edc532108af265c4a3a1aa5。[两平台清单](evidence/b-matrix.json)按第 5 节从各自干净目录复测。Linux 用[客机配方](guest.md)的 baseline 套件，macOS 从该提交 git archive 后使用新 TMPDIR。Linux 123/123，macOS 67/67。两边都增加 restricted_entry 与 restricted_draft，macOS 另有 restricted_transport，没有遗漏 A 的测试。两边离线短题、各 24 个长控制、Chat 压力与 106 项无凭据单测符合预期。Linux 的二进制与配置按 A 相同方式取摘要。工程验证含本地确定性模型，不算自主解题，亦未替代 F 的回归。
+
+## R35–R38 集成验收
+
+用同一个 B 运行[受限任务](../../restricted.md)。专用 Linux 客机使用 UID 1000 的普通命令行和前台工作台，真实终端、逐项请求审批、离线决策。macOS 原生客户端在 arm64 上由 QEMU 启动同一组 Linux 组件。部署程序、输入、二进制、启动镜像和回收事实分别保留。完整 Linux Release 的 123 项与受限任务内重建 A 的 121 项分开统计。
+
+| 阶段 | 主要观测 | 证据 |
+|---|---|---|
+| R35 | Linux 两种入口各 11 次。读和无动作均未进行写入，修复后重启无额外修改。取消 130 和崩溃 -9 均只发出一次请求。每次结束核对租约与 cgroup 不存在，最终监听路径已删除。故障夹具另验不匹配身份、部分准备、无效选择、断连、超时、卸载失败及拒绝再借用。 | [路径及回收](evidence/b-entries.json)、[专用故障](evidence/b-guest-suites.json) |
+| R36 | 两端各两种入口对干净版核验后无补丁，对旧缺陷在自定义根复现失败，读取后修复、复测，再从冻结副本用新 scratch 构建。5 次派发、3 次动作确认、核验与导出各一次。补丁重建的 562 项与独立客机输入一致。 | [独立判据](independent.md)、[实际清单](evidence/independent.json) |
+| R37 | 四次混合补丁均修改两项、新增空文件、删除、重命名，保留未提交行和无末尾换行。对同基线先 git apply --check 再应用，逐项比对。导出本身不应用、不提交。拒绝时关闭，审批后源漂移则停止。Store 关闭和启用分别 66、72 个用例，含原 42 文件对照、冲突、链接、越界、取消和回执丢失。 | [交付](evidence/b-r37.json)、[故障清单](evidence/b-guest-suites.json) |
+| R38 | macOS 两入口各 6 个真实部署场景。与 Linux 交叉比较批准顺序、判定、输入和补丁。另用原生 restricted_transport 注入缺客机、启动故障、断线及过期回复，确认无派发或发布。 | [两端对照](evidence/b-entries.json)、[原生回归](evidence/b-matrix.json) |
+
+原判据在含用户行的修复版中重复添加该行，原始 120/121 仍保留。独立客机仅替换外部 environment_pair 的期望计算，源码和被测二进制相同，复验 121/121，0 跳过。工程判定采用该有明确反证并修正的判据。短任务无独立核验时，结束记录中核验 started=0、code=-1，不据此推断模型是否执行过命令。取消及漂移的通道已关闭时不编造清理回执，Linux 用外部目录和组状态核对，macOS 用客机进程终止、私有临时镜像消失和下一次全新启动核对。
+
+### 复验入口
+
+先按[构建说明](guest.md)准备工具链目录。按[独立复验](independent.md)生成 result.json。按[受限部署](../../restricted.md)设置 rev 为 956b9a2 的完整提交、A、b、d、control 和 source，执行 Linux 命令并将标准输出存为 linux.log。b 必须来自同一提交的全配置原生 Release。
+
+```sh
+set -eu
+for ui in run tui; do
+  for task in mixed build clean refuse drift cancel; do
+    python3 -B tests/restricted/exercise.py "$b/mu" "$d/control" "$ui" "$task" \
+      --source "$d/source" >"$d/macB-$ui-$task.log"
+  done
+done
+python3 -B tests/restricted/compare.py "$rev" "$d/linux.log" "$d" "$d/result.json"
+for suite in baseline repository repository-store; do
+  python3 -B tests/guest/launch.py --revision "$rev" --inputs "$INPUTS" \
+    --runtime-inputs "$RUNTIME" --suite "$suite" --timeout 920
+done
+python3 -B tests/guest/launch.py --inputs "$INPUTS" --runtime-inputs "$RUNTIME" \
+  --revision "$rev" --job tests/guest/supervisor.py --guest-root --timeout 120
+```
+
+## 研究线的限制
+
+[授权及启动条件](trials.md)、[计量控制](meter.md)、[客户端反馈](clients.md)。目前预登记 24，启动 0，有效 0，缺 24，实付与预留均为零。无法计算成功率、每成功成本或胜平负。没有真实偏差归因或候选采纳决定。

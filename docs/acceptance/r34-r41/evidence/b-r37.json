@@ -1,0 +1,42 @@
+{
+  "platform": "linux",
+  "commit": "956b9a2a83d845ae8edc532108af265c4a3a1aa5",
+  "checks": {
+    "patch": true
+  },
+  "details": {
+    "patch": {
+      "passed": [
+        "modify_two",
+        "create",
+        "delete",
+        "rename",
+        "empty",
+        "no_newline",
+        "apply_check",
+        "apply",
+        "compare_frozen",
+        "preserve_user",
+        "existing",
+        "prefix",
+        "case",
+        "scope",
+        "link",
+        "limit",
+        "drift",
+        "reject",
+        "cancel",
+        "lost_receipt",
+        "no_replay"
+      ],
+      "exit": 0,
+      "log_sha256": "d4d76d75446e26f424125d42be2ef278569eaa747b2eb15ee871d8a20d29575f"
+    }
+  },
+  "related_sha256": {
+    "b-matrix.json": "7c28a6acf551bb9e72afae9ec74ed76801973d0a06da8c05ce43fad881bbb836",
+    "b-entries.json": "d4d76d75446e26f424125d42be2ef278569eaa747b2eb15ee871d8a20d29575f",
+    "b-guest-suites.json": "07b3edcb39ed24adeb8f299818396ea45109da1520853a835a0a74a0133563b9",
+    "independent.json": "6d1fe14c30bb87fa4bb6c8baa40487d2afca47b47f17ac3a7c4d7e81fba09c32"
+  }
+}

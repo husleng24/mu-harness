@@ -1,0 +1,768 @@
+{
+  "commit": "956b9a2a83d845ae8edc532108af265c4a3a1aa5",
+  "logs": {
+    "linux": "baca9a6375d369caad50501277a84451eb4a9f3bfa59416c45ca647da3e57f48",
+    "darwin-run-mixed": "39732295f5ba03a732c86a6fcb961e27f6ad82e4d99f4349ce3af0e4eaa2b04f",
+    "darwin-run-refuse": "a0992fe695c0039cf1df0b47601b0d22f19ff94a4692afab1d925a248c07a3e6",
+    "darwin-run-drift": "4b8bb9b1e93705af605a1af407539b8d2177fe656b178f0000aabc45f3f8108d",
+    "darwin-run-cancel": "9ed9f26f807b8a039cc2a1642a1fbb4226149fbe178d91f673ea4215130591ad",
+    "darwin-run-clean": "631783fe2c055c7210da0971e3b9b8de6b4a37492e688df9e50a4d0c9010e73f",
+    "darwin-run-build": "32e91b2f95139b95097f26caa4bdf4308e2a4d395958e774ae5319d14e2d4400",
+    "darwin-tui-mixed": "d370ed9d27640418c8a99092fff7bc24d3edf34c4bb2513b991ef4d5dd02f0f5",
+    "darwin-tui-refuse": "ca28f3f3b921ad7ba68c2d48bd4226500f227638c645171cc772fda3dbd8d284",
+    "darwin-tui-drift": "909450cc931f864f848de0070d2f226d6c65222222b60c2899cdd786db38aca0",
+    "darwin-tui-cancel": "b2129157a36c7227e3ef66a0290097dc9912a3e55e41b0ff2ed58ff8be6bd26c",
+    "darwin-tui-clean": "39dd81a286c102b2e5b097fb45d7d579c4495deb5313fdd2535bf00dfd7a4014",
+    "darwin-tui-build": "359d1df804543cf20710ddbae507c6df6da43c095c04221eb860ee9dbd5093e1"
+  },
+  "cases": {
+    "linux-run-none": {
+      "requests": 1,
+      "prompts": [
+        "start"
+      ],
+      "files": 1,
+      "input_sha256": "5134eb58c8dfde3c279c12c520ff0d8cebc4c6ea619300853c8212f0e045720d",
+      "exit": 0,
+      "outcome": "none",
+      "cleanup": {
+        "started": 1,
+        "empty": true,
+        "removed": true,
+        "unmounted": true,
+        "pids_peak": 0,
+        "memory_peak": 0,
+        "cpu_usec": 0,
+        "exit": 0,
+        "ok": true,
+        "errors": [],
+        "reason": "exited"
+      }
+    },
+    "linux-run-read": {
+      "requests": 2,
+      "prompts": [
+        "start"
+      ],
+      "files": 1,
+      "input_sha256": "5134eb58c8dfde3c279c12c520ff0d8cebc4c6ea619300853c8212f0e045720d",
+      "exit": 0,
+      "outcome": "none",
+      "cleanup": {
+        "started": 1,
+        "empty": true,
+        "removed": true,
+        "unmounted": true,
+        "pids_peak": 0,
+        "memory_peak": 0,
+        "cpu_usec": 0,
+        "exit": 0,
+        "ok": true,
+        "errors": [],
+        "reason": "exited"
+      }
+    },
+    "linux-run-repair": {
+      "requests": 4,
+      "prompts": [
+        "start",
+        "action",
+        "action",
+        "action",
+        "verification",
+        "export"
+      ],
+      "files": 1,
+      "input_sha256": "1c479d8b626551deda6f3c13571360fcda3e20b148e49efb6e383e0000205c25",
+      "exit": 0,
+      "outcome": "staged",
+      "patch_sha256": "93cda99bef09c5652492c92c3dda04b10634fb8d3a5d24a1272fee61ecc82a9d",
+      "cleanup": {
+        "started": 1,
+        "empty": true,
+        "removed": true,
+        "unmounted": true,
+        "pids_peak": 6,
+        "memory_peak": 8572928,
+        "cpu_usec": 99898,
+        "exit": 0,
+        "ok": true,
+        "errors": [],
+        "reason": "exited"
+      }
+    },
+    "linux-run-fixed": {
+      "requests": 2,
+      "prompts": [
+        "start",
+        "action"
+      ],
+      "files": 1,
+      "input_sha256": "ef5aff3d29fc9e2728085752f85595d1a4706e0c56f25c77a1eedd8c336d3350",
+      "exit": 0,
+      "outcome": "none",
+      "cleanup": {
+        "started": 1,
+        "empty": true,
+        "removed": true,
+        "unmounted": true,
+        "pids_peak": 6,
+        "memory_peak": 8384512,
+        "cpu_usec": 24656,
+        "exit": 0,
+        "ok": true,
+        "errors": [],
+        "reason": "exited"
+      }
+    },
+    "linux-run-mixed": {
+      "requests": 3,
+      "prompts": [
+        "start",
+        "action",
+        "verification",
+        "export"
+      ],
+      "files": 4,
+      "input_sha256": "e77a51c66db654f90348a31199f44707eaf2250e54edb44f6c4f25475a71fc3e",
+      "exit": 0,
+      "outcome": "staged",
+      "patch_sha256": "171c6cc2eeb8395eb83853bd75306b92af1981467e7a1e558cd6ed787747edc9",
+      "cleanup": {
+        "started": 1,
+        "empty": true,
+        "removed": true,
+        "unmounted": true,
+        "pids_peak": 4,
+        "memory_peak": 1544192,
+        "cpu_usec": 11575,
+        "exit": 0,
+        "ok": true,
+        "errors": [],
+        "reason": "exited"
+      }
+    },
+    "linux-run-refuse": {
+      "requests": 3,
+      "prompts": [
+        "start",
+        "action",
+        "verification",
+        "export"
+      ],
+      "files": 4,
+      "input_sha256": "e77a51c66db654f90348a31199f44707eaf2250e54edb44f6c4f25475a71fc3e",
+      "exit": 0,
+      "outcome": "refused",
+      "cleanup": {
+        "started": 1,
+        "empty": true,
+        "removed": true,
+        "unmounted": true,
+        "pids_peak": 4,
+        "memory_peak": 1540096,
+        "cpu_usec": 9856,
+        "exit": 0,
+        "ok": true,
+        "errors": [],
+        "reason": "exited"
+      }
+    },
+    "linux-run-drift": {
+      "requests": 3,
+      "prompts": [
+        "start",
+        "action",
+        "verification",
+        "export"
+      ],
+      "files": 4,
+      "input_sha256": "e77a51c66db654f90348a31199f44707eaf2250e54edb44f6c4f25475a71fc3e",
+      "exit": 1,
+      "outcome": "drift"
+    },
+    "linux-run-cancel": {
+      "requests": 1,
+      "prompts": [
+        "start",
+        "action"
+      ],
+      "files": 1,
+      "input_sha256": "5134eb58c8dfde3c279c12c520ff0d8cebc4c6ea619300853c8212f0e045720d",
+      "exit": 130,
+      "outcome": "cancel"
+    },
+    "linux-run-crash": {
+      "requests": 1,
+      "prompts": [
+        "start",
+        "action"
+      ],
+      "files": 1,
+      "input_sha256": "5134eb58c8dfde3c279c12c520ff0d8cebc4c6ea619300853c8212f0e045720d",
+      "exit": -9,
+      "outcome": "crash"
+    },
+    "linux-run-clean": {
+      "requests": 2,
+      "prompts": [
+        "start",
+        "action",
+        "verification"
+      ],
+      "files": 562,
+      "input_sha256": "f6e83fa9b50c51038307b57b016cb83b8ffcdba65fd1a4309472d7006cd1d0c0",
+      "exit": 0,
+      "outcome": "unchanged",
+      "cleanup": {
+        "started": 1,
+        "empty": true,
+        "removed": true,
+        "unmounted": true,
+        "pids_peak": 24,
+        "memory_peak": 340230144,
+        "cpu_usec": 227069792,
+        "exit": 0,
+        "ok": true,
+        "errors": [],
+        "reason": "exited"
+      }
+    },
+    "linux-run-build": {
+      "requests": 5,
+      "prompts": [
+        "start",
+        "action",
+        "action",
+        "action",
+        "verification",
+        "export"
+      ],
+      "files": 562,
+      "input_sha256": "b85b0cabaadc79364b2ce0e332e8ca3d5a71dd1818a5d07344d3af4c95353996",
+      "exit": 0,
+      "outcome": "staged",
+      "patch_sha256": "b8604da104650cf23b143f83d4f6d90dab5812e85cd5271a4a56c0dfa9326fa6",
+      "rebuilt_sha256": "6560cfd796bb241675cb6387db8f5f8024d8982c267814e10c7f4e6829ee772f",
+      "cleanup": {
+        "started": 1,
+        "empty": true,
+        "removed": true,
+        "unmounted": true,
+        "pids_peak": 24,
+        "memory_peak": 339312640,
+        "cpu_usec": 235240452,
+        "exit": 0,
+        "ok": true,
+        "errors": [],
+        "reason": "exited"
+      }
+    },
+    "linux-tui-none": {
+      "requests": 1,
+      "prompts": [
+        "start"
+      ],
+      "files": 1,
+      "input_sha256": "5134eb58c8dfde3c279c12c520ff0d8cebc4c6ea619300853c8212f0e045720d",
+      "exit": 0,
+      "outcome": "none",
+      "cleanup": {
+        "started": 1,
+        "empty": true,
+        "removed": true,
+        "unmounted": true,
+        "pids_peak": 0,
+        "memory_peak": 0,
+        "cpu_usec": 0,
+        "exit": 0,
+        "ok": true,
+        "errors": [],
+        "reason": "exited"
+      }
+    },
+    "linux-tui-read": {
+      "requests": 2,
+      "prompts": [
+        "start"
+      ],
+      "files": 1,
+      "input_sha256": "5134eb58c8dfde3c279c12c520ff0d8cebc4c6ea619300853c8212f0e045720d",
+      "exit": 0,
+      "outcome": "none",
+      "cleanup": {
+        "started": 1,
+        "empty": true,
+        "removed": true,
+        "unmounted": true,
+        "pids_peak": 0,
+        "memory_peak": 0,
+        "cpu_usec": 0,
+        "exit": 0,
+        "ok": true,
+        "errors": [],
+        "reason": "exited"
+      }
+    },
+    "linux-tui-repair": {
+      "requests": 4,
+      "prompts": [
+        "start",
+        "action",
+        "action",
+        "action",
+        "verification",
+        "export"
+      ],
+      "files": 1,
+      "input_sha256": "1c479d8b626551deda6f3c13571360fcda3e20b148e49efb6e383e0000205c25",
+      "exit": 0,
+      "outcome": "staged",
+      "patch_sha256": "93cda99bef09c5652492c92c3dda04b10634fb8d3a5d24a1272fee61ecc82a9d",
+      "cleanup": {
+        "started": 1,
+        "empty": true,
+        "removed": true,
+        "unmounted": true,
+        "pids_peak": 6,
+        "memory_peak": 8572928,
+        "cpu_usec": 236782,
+        "exit": 0,
+        "ok": true,
+        "errors": [],
+        "reason": "exited"
+      }
+    },
+    "linux-tui-fixed": {
+      "requests": 2,
+      "prompts": [
+        "start",
+        "action"
+      ],
+      "files": 1,
+      "input_sha256": "ef5aff3d29fc9e2728085752f85595d1a4706e0c56f25c77a1eedd8c336d3350",
+      "exit": 0,
+      "outcome": "none",
+      "cleanup": {
+        "started": 1,
+        "empty": true,
+        "removed": true,
+        "unmounted": true,
+        "pids_peak": 6,
+        "memory_peak": 8376320,
+        "cpu_usec": 46164,
+        "exit": 0,
+        "ok": true,
+        "errors": [],
+        "reason": "exited"
+      }
+    },
+    "linux-tui-mixed": {
+      "requests": 3,
+      "prompts": [
+        "start",
+        "action",
+        "verification",
+        "export"
+      ],
+      "files": 4,
+      "input_sha256": "e77a51c66db654f90348a31199f44707eaf2250e54edb44f6c4f25475a71fc3e",
+      "exit": 0,
+      "outcome": "staged",
+      "patch_sha256": "171c6cc2eeb8395eb83853bd75306b92af1981467e7a1e558cd6ed787747edc9",
+      "cleanup": {
+        "started": 1,
+        "empty": true,
+        "removed": true,
+        "unmounted": true,
+        "pids_peak": 4,
+        "memory_peak": 1536000,
+        "cpu_usec": 6763,
+        "exit": 0,
+        "ok": true,
+        "errors": [],
+        "reason": "exited"
+      }
+    },
+    "linux-tui-refuse": {
+      "requests": 3,
+      "prompts": [
+        "start",
+        "action",
+        "verification",
+        "export"
+      ],
+      "files": 4,
+      "input_sha256": "e77a51c66db654f90348a31199f44707eaf2250e54edb44f6c4f25475a71fc3e",
+      "exit": 0,
+      "outcome": "refused",
+      "cleanup": {
+        "started": 1,
+        "empty": true,
+        "removed": true,
+        "unmounted": true,
+        "pids_peak": 4,
+        "memory_peak": 1540096,
+        "cpu_usec": 6574,
+        "exit": 0,
+        "ok": true,
+        "errors": [],
+        "reason": "exited"
+      }
+    },
+    "linux-tui-drift": {
+      "requests": 3,
+      "prompts": [
+        "start",
+        "action",
+        "verification",
+        "export"
+      ],
+      "files": 4,
+      "input_sha256": "e77a51c66db654f90348a31199f44707eaf2250e54edb44f6c4f25475a71fc3e",
+      "exit": 1,
+      "outcome": "drift"
+    },
+    "linux-tui-cancel": {
+      "requests": 1,
+      "prompts": [
+        "start",
+        "action"
+      ],
+      "files": 1,
+      "input_sha256": "5134eb58c8dfde3c279c12c520ff0d8cebc4c6ea619300853c8212f0e045720d",
+      "exit": 130,
+      "outcome": "cancel"
+    },
+    "linux-tui-crash": {
+      "requests": 1,
+      "prompts": [
+        "start",
+        "action"
+      ],
+      "files": 1,
+      "input_sha256": "5134eb58c8dfde3c279c12c520ff0d8cebc4c6ea619300853c8212f0e045720d",
+      "exit": -9,
+      "outcome": "crash"
+    },
+    "linux-tui-clean": {
+      "requests": 2,
+      "prompts": [
+        "start",
+        "action",
+        "verification"
+      ],
+      "files": 562,
+      "input_sha256": "f6e83fa9b50c51038307b57b016cb83b8ffcdba65fd1a4309472d7006cd1d0c0",
+      "exit": 0,
+      "outcome": "unchanged",
+      "cleanup": {
+        "started": 1,
+        "empty": true,
+        "removed": true,
+        "unmounted": true,
+        "pids_peak": 26,
+        "memory_peak": 339406848,
+        "cpu_usec": 122524638,
+        "exit": 0,
+        "ok": true,
+        "errors": [],
+        "reason": "exited"
+      }
+    },
+    "linux-tui-build": {
+      "requests": 5,
+      "prompts": [
+        "start",
+        "action",
+        "action",
+        "action",
+        "verification",
+        "export"
+      ],
+      "files": 562,
+      "input_sha256": "b85b0cabaadc79364b2ce0e332e8ca3d5a71dd1818a5d07344d3af4c95353996",
+      "exit": 0,
+      "outcome": "staged",
+      "patch_sha256": "b8604da104650cf23b143f83d4f6d90dab5812e85cd5271a4a56c0dfa9326fa6",
+      "rebuilt_sha256": "6560cfd796bb241675cb6387db8f5f8024d8982c267814e10c7f4e6829ee772f",
+      "cleanup": {
+        "started": 1,
+        "empty": true,
+        "removed": true,
+        "unmounted": true,
+        "pids_peak": 24,
+        "memory_peak": 339009536,
+        "cpu_usec": 117137275,
+        "exit": 0,
+        "ok": true,
+        "errors": [],
+        "reason": "exited"
+      }
+    },
+    "darwin-run-mixed": {
+      "requests": 3,
+      "prompts": [
+        "start",
+        "action",
+        "verification",
+        "export"
+      ],
+      "files": 4,
+      "input_sha256": "e77a51c66db654f90348a31199f44707eaf2250e54edb44f6c4f25475a71fc3e",
+      "exit": 0,
+      "outcome": "staged",
+      "patch_sha256": "171c6cc2eeb8395eb83853bd75306b92af1981467e7a1e558cd6ed787747edc9",
+      "cleanup": {
+        "started": 1,
+        "empty": true,
+        "removed": true,
+        "unmounted": true,
+        "pids_peak": 4,
+        "memory_peak": 1536000,
+        "cpu_usec": 26668,
+        "exit": 0,
+        "ok": true,
+        "errors": [],
+        "reason": "exited"
+      }
+    },
+    "darwin-run-refuse": {
+      "requests": 3,
+      "prompts": [
+        "start",
+        "action",
+        "verification",
+        "export"
+      ],
+      "files": 4,
+      "input_sha256": "e77a51c66db654f90348a31199f44707eaf2250e54edb44f6c4f25475a71fc3e",
+      "exit": 0,
+      "outcome": "refused",
+      "cleanup": {
+        "started": 1,
+        "empty": true,
+        "removed": true,
+        "unmounted": true,
+        "pids_peak": 4,
+        "memory_peak": 1540096,
+        "cpu_usec": 9129,
+        "exit": 0,
+        "ok": true,
+        "errors": [],
+        "reason": "exited"
+      }
+    },
+    "darwin-run-drift": {
+      "requests": 3,
+      "prompts": [
+        "start",
+        "action",
+        "verification",
+        "export"
+      ],
+      "files": 4,
+      "input_sha256": "e77a51c66db654f90348a31199f44707eaf2250e54edb44f6c4f25475a71fc3e",
+      "exit": 1,
+      "outcome": "drift"
+    },
+    "darwin-run-cancel": {
+      "requests": 1,
+      "prompts": [
+        "start",
+        "action"
+      ],
+      "files": 1,
+      "input_sha256": "5134eb58c8dfde3c279c12c520ff0d8cebc4c6ea619300853c8212f0e045720d",
+      "exit": 130,
+      "outcome": "cancel"
+    },
+    "darwin-run-clean": {
+      "requests": 2,
+      "prompts": [
+        "start",
+        "action",
+        "verification"
+      ],
+      "files": 562,
+      "input_sha256": "f6e83fa9b50c51038307b57b016cb83b8ffcdba65fd1a4309472d7006cd1d0c0",
+      "exit": 0,
+      "outcome": "unchanged",
+      "cleanup": {
+        "started": 1,
+        "empty": true,
+        "removed": true,
+        "unmounted": true,
+        "pids_peak": 26,
+        "memory_peak": 340807680,
+        "cpu_usec": 151604742,
+        "exit": 0,
+        "ok": true,
+        "errors": [],
+        "reason": "exited"
+      }
+    },
+    "darwin-run-build": {
+      "requests": 5,
+      "prompts": [
+        "start",
+        "action",
+        "action",
+        "action",
+        "verification",
+        "export"
+      ],
+      "files": 562,
+      "input_sha256": "b85b0cabaadc79364b2ce0e332e8ca3d5a71dd1818a5d07344d3af4c95353996",
+      "exit": 0,
+      "outcome": "staged",
+      "patch_sha256": "b8604da104650cf23b143f83d4f6d90dab5812e85cd5271a4a56c0dfa9326fa6",
+      "rebuilt_sha256": "6560cfd796bb241675cb6387db8f5f8024d8982c267814e10c7f4e6829ee772f",
+      "cleanup": {
+        "started": 1,
+        "empty": true,
+        "removed": true,
+        "unmounted": true,
+        "pids_peak": 25,
+        "memory_peak": 339771392,
+        "cpu_usec": 220481593,
+        "exit": 0,
+        "ok": true,
+        "errors": [],
+        "reason": "exited"
+      }
+    },
+    "darwin-tui-mixed": {
+      "requests": 3,
+      "prompts": [
+        "start",
+        "action",
+        "verification",
+        "export"
+      ],
+      "files": 4,
+      "input_sha256": "e77a51c66db654f90348a31199f44707eaf2250e54edb44f6c4f25475a71fc3e",
+      "exit": 0,
+      "outcome": "staged",
+      "patch_sha256": "171c6cc2eeb8395eb83853bd75306b92af1981467e7a1e558cd6ed787747edc9",
+      "cleanup": {
+        "started": 1,
+        "empty": true,
+        "removed": true,
+        "unmounted": true,
+        "pids_peak": 4,
+        "memory_peak": 1531904,
+        "cpu_usec": 10275,
+        "exit": 0,
+        "ok": true,
+        "errors": [],
+        "reason": "exited"
+      }
+    },
+    "darwin-tui-refuse": {
+      "requests": 3,
+      "prompts": [
+        "start",
+        "action",
+        "verification",
+        "export"
+      ],
+      "files": 4,
+      "input_sha256": "e77a51c66db654f90348a31199f44707eaf2250e54edb44f6c4f25475a71fc3e",
+      "exit": 0,
+      "outcome": "refused",
+      "cleanup": {
+        "started": 1,
+        "empty": true,
+        "removed": true,
+        "unmounted": true,
+        "pids_peak": 4,
+        "memory_peak": 1540096,
+        "cpu_usec": 31837,
+        "exit": 0,
+        "ok": true,
+        "errors": [],
+        "reason": "exited"
+      }
+    },
+    "darwin-tui-drift": {
+      "requests": 3,
+      "prompts": [
+        "start",
+        "action",
+        "verification",
+        "export"
+      ],
+      "files": 4,
+      "input_sha256": "e77a51c66db654f90348a31199f44707eaf2250e54edb44f6c4f25475a71fc3e",
+      "exit": 1,
+      "outcome": "drift"
+    },
+    "darwin-tui-cancel": {
+      "requests": 1,
+      "prompts": [
+        "start",
+        "action"
+      ],
+      "files": 1,
+      "input_sha256": "5134eb58c8dfde3c279c12c520ff0d8cebc4c6ea619300853c8212f0e045720d",
+      "exit": 130,
+      "outcome": "cancel"
+    },
+    "darwin-tui-clean": {
+      "requests": 2,
+      "prompts": [
+        "start",
+        "action",
+        "verification"
+      ],
+      "files": 562,
+      "input_sha256": "f6e83fa9b50c51038307b57b016cb83b8ffcdba65fd1a4309472d7006cd1d0c0",
+      "exit": 0,
+      "outcome": "unchanged",
+      "cleanup": {
+        "started": 1,
+        "empty": true,
+        "removed": true,
+        "unmounted": true,
+        "pids_peak": 26,
+        "memory_peak": 339759104,
+        "cpu_usec": 207475643,
+        "exit": 0,
+        "ok": true,
+        "errors": [],
+        "reason": "exited"
+      }
+    },
+    "darwin-tui-build": {
+      "requests": 5,
+      "prompts": [
+        "start",
+        "action",
+        "action",
+        "action",
+        "verification",
+        "export"
+      ],
+      "files": 562,
+      "input_sha256": "b85b0cabaadc79364b2ce0e332e8ca3d5a71dd1818a5d07344d3af4c95353996",
+      "exit": 0,
+      "outcome": "staged",
+      "patch_sha256": "b8604da104650cf23b143f83d4f6d90dab5812e85cd5271a4a56c0dfa9326fa6",
+      "rebuilt_sha256": "6560cfd796bb241675cb6387db8f5f8024d8982c267814e10c7f4e6829ee772f",
+      "cleanup": {
+        "started": 1,
+        "empty": true,
+        "removed": true,
+        "unmounted": true,
+        "pids_peak": 24,
+        "memory_peak": 339771392,
+        "cpu_usec": 240004866,
+        "exit": 0,
+        "ok": true,
+        "errors": [],
+        "reason": "exited"
+      }
+    }
+  }
+}
