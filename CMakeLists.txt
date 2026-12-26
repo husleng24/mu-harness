@@ -473,7 +473,9 @@ if(MU_BUILD_TESTS)
             set_property(TARGET decision_peer PROPERTY EXCLUDE_FROM_ALL FALSE)
             add_test(NAME candidate_cli COMMAND ${Python3_EXECUTABLE} -B
                 ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/decision/test_candidate.py $<TARGET_FILE:decision_peer>)
-            set_tests_properties(candidate_cli PROPERTIES TIMEOUT 60)
+            add_test(NAME environment_pair COMMAND ${Python3_EXECUTABLE} -B
+                ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/decision/environment_pair.py $<TARGET_FILE:decision_peer>)
+            set_tests_properties(candidate_cli environment_pair PROPERTIES TIMEOUT 60)
         endif()
         find_program(MU_TEST_GIT git PATHS /usr/bin /bin NO_DEFAULT_PATH)
         if(MU_TEST_GIT)

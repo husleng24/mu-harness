@@ -65,7 +65,7 @@ cmake --build build-full --parallel 4
 ctest --test-dir build-full --output-on-failure
 ```
 
-上述 `mu` 仍为源码版。全组合的 `update_cli` 会在临时 HOME 里用两个独立测试 CLI、公开测试向量和本地传输模拟发布。单跑更新用例可用 `ctest --test-dir build-full -R '^update_' --output-on-failure`。测试目标不进入安装规则。
+上述 `mu` 仍为源码版。全组合的 `update_cli` 会在临时 HOME 里用两个独立测试 CLI、公开测试向量和本地传输模拟发布。单跑更新用例可用 `ctest --test-dir build-full -R '^update_' --output-on-failure`。测试目标不进入安装规则。全组合中的 `ctest --test-dir build-full -R '^environment_pair$' --no-tests=error --output-on-failure` 用本地 Chat 测试端点运行 [Decision 和 Keep 同题预演](environment-pair.md)，需要 PATH 中的 `cc`，不使用在线模型。
 
 发行构建在独立构建目录中使用相同组合，另传 `-DMU_UPDATE_PUBLIC_KEY=<64个小写十六进制字符>`，内容为 Ed25519 的 32 字节原始公钥。Linux 目标为 x86_64 glibc，候选预检使用 glibc 2.34 起提供的文件描述符关闭操作。macOS 还需 `-DCMAKE_OSX_ARCHITECTURES='arm64;x86_64'`、双架构依赖和 `-DMU_UPDATE_APPLE_TEAM_ID=<10位团队标识>`。构建标识本身不证明发布者身份。
 

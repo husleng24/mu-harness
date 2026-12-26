@@ -64,9 +64,8 @@ def interact(command, respond, authorize, capture=False, commentary=False, chat=
     # VEOF after a nonempty chunk releases it to fgets without inserting
     # a newline. The peer still receives one complete model response line.
     darwin = sys.platform == 'darwin'
-    if darwin:
-        chunk = os.fpathconf(slave, 'PC_MAX_CANON') - 1
-        eof = flags[6][termios.VEOF]
+    chunk = os.fpathconf(slave, 'PC_MAX_CANON') - 1
+    eof = flags[6][termios.VEOF]
     try:
         child = subprocess.Popen(command, stdin=slave, stderr=slave, stdout=subprocess.PIPE,
                                  preexec_fn=foreground)
@@ -114,21 +113,29 @@ def interact(command, respond, authorize, capture=False, commentary=False, chat=
                     step, error = respond(body, len(trace))
                     if capture:
                         step["request"] = body
+                    native = chat and "completion" in step
                     trace.append(step)
                     if not error:
                         try:
-                            event = reply(step["text"], len(trace), commentary=commentary)
-                            final = event["response"]["output"][-1]["type"] == "message"
-                            line = chat_packet(event["response"]) if chat else "data: "+json.dumps(event, separators=(",", ":"))
+                            if native:
+                                # Keep native IDs and private fields in the adapter, never in the trace.
+                                completion = step.pop("completion")
+                                choice, = completion["choices"]
+                                final = choice["finish_reason"] != "tool_calls"
+                                line = json.dumps(completion, separators=(",", ":"), allow_nan=False)
+                            else:
+                                event = reply(step["text"], len(trace), commentary=commentary)
+                                final = event["response"]["output"][-1]["type"] == "message"
+                                line = chat_packet(event["response"]) if chat else "data: "+json.dumps(event, separators=(",", ":"))
                             payload = (line+"\n").encode()
-                            if len(payload) > 4096:
+                            if len(payload) > (1048576 - 2 if native else 4096):
                                 error = "terminal_limit"
                         except ValueError:
                             error = "invalid_response"
-                    # Keep the 4096-byte fixture bound on both platforms.
+                    # Leave room for the peer's fgets terminator and spare byte.
                     # End the stream on errors instead of truncating a call.
                     packet = b"\x04" if error else payload
-                    if darwin and not error and len(packet) > chunk + 1:
+                    if (darwin or native) and not error and len(packet) > chunk + 1:
                         packet = eof.join(packet[i:i+chunk] for i in range(0, len(packet), chunk))
                     if os.write(master, packet) != len(packet):
                         raise OSError("Short terminal write")
