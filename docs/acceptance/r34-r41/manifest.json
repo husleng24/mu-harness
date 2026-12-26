@@ -9,11 +9,11 @@
       "f2p_total": 108,
       "p2p_total": 1404,
       "delivery": "commit",
-      "start_sha256": null,
+      "start_sha256": "f12cedc05e1060f283419988e7eb69bf48a7a47f05b11d5e92970e4865c97109",
       "image_sha256": null,
       "input_sha256": null,
-      "verifier_sha256": null,
-      "prompt_sha256": null
+      "verifier_sha256": "6a7815dbe3c2ac38984b3dcdddcf490a5fb5dad3ae0d235b358d543d14c02d48",
+      "prompt_sha256": "8b9cf46588b87c532be947e1ab102f1bf3241ad01133f5ca6c461dc7f7ecd9e6"
     },
     "D2": {
       "id": "tengo-destructuring-bindings",
@@ -22,11 +22,11 @@
       "f2p_total": 91,
       "p2p_total": 132,
       "delivery": "commit",
-      "start_sha256": null,
+      "start_sha256": "aa98d098bfeb6fbea5f929c53cd2458467e525efc2bbe529b3b203babbb20694",
       "image_sha256": null,
       "input_sha256": null,
-      "verifier_sha256": null,
-      "prompt_sha256": null
+      "verifier_sha256": "09d672f7ad026c27023f244774c3eafce4142a53e04a3694a813527798a5a90c",
+      "prompt_sha256": "66ced56f884faf74366007249bf85d4c4a510347aac5697621dcc6a626c274ce"
     },
     "D3": {
       "id": "eicrud-keyset-pagination-cursor",
@@ -35,11 +35,11 @@
       "f2p_total": 14,
       "p2p_total": 168,
       "delivery": "commit",
-      "start_sha256": null,
+      "start_sha256": "28fbd04218ea94f21e4df3c523931744c445e3bf5ceee8659963c9d880849ca6",
       "image_sha256": null,
       "input_sha256": null,
-      "verifier_sha256": null,
-      "prompt_sha256": null
+      "verifier_sha256": "d3c8becf4c159fcadd18754ec95c46bd5b70f443869eb2b5f5e69a105c9b272f",
+      "prompt_sha256": "7c2af7789aa9e8a722136303a6c97d0f44ee8f7732e4f63af93e57c041fdb821"
     },
     "V1": null,
     "V2": null,

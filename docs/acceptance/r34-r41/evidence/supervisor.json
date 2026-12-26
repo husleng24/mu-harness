@@ -1,0 +1,78 @@
+{
+  "commit": "75e5cb3740499e3e89825c8e0945a1c92ed37768",
+  "raw_sha256": "2e1bfd1936689583426c306b77108afe6ef6fa34978e4a6ba66466617f8855cd",
+  "platform": "linux",
+  "initrd": "b4cabc703dae7b14da8e895a01e89c2b6973ef9833e6e8e4ce65769e33ed7a04",
+  "cases": [
+    {
+      "profile": "wrong",
+      "started": 0,
+      "empty": true,
+      "removed": true,
+      "unmounted": true,
+      "pids_peak": null,
+      "memory_peak": null,
+      "cpu_usec": null,
+      "exit": 125,
+      "ok": true,
+      "errors": [],
+      "reason": "selection_failed"
+    },
+    {
+      "profile": "small",
+      "started": 1,
+      "empty": true,
+      "removed": true,
+      "unmounted": true,
+      "pids_peak": 2,
+      "memory_peak": 1847296,
+      "cpu_usec": 2667,
+      "exit": 0,
+      "ok": true,
+      "errors": [],
+      "reason": "exited"
+    },
+    {
+      "profile": "build",
+      "started": 1,
+      "empty": true,
+      "removed": true,
+      "unmounted": true,
+      "pids_peak": 2,
+      "memory_peak": 1847296,
+      "cpu_usec": 2849,
+      "exit": 7,
+      "ok": true,
+      "errors": [],
+      "reason": "exited"
+    },
+    {
+      "profile": "small",
+      "started": 1,
+      "empty": true,
+      "removed": true,
+      "unmounted": true,
+      "pids_peak": 2,
+      "memory_peak": 1847296,
+      "cpu_usec": 5498,
+      "exit": -9,
+      "ok": true,
+      "errors": [],
+      "reason": "deadline"
+    },
+    {
+      "profile": "build",
+      "started": 1,
+      "empty": true,
+      "removed": true,
+      "unmounted": true,
+      "pids_peak": 2,
+      "memory_peak": 1835008,
+      "cpu_usec": 2782,
+      "exit": 0,
+      "ok": true,
+      "errors": [],
+      "reason": "exited"
+    }
+  ]
+}
