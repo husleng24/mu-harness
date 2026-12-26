@@ -10,6 +10,7 @@ struct mu_conversation {
     mu_task_options_t options;
     mu_workspace_id_t identity;
     mu_coding_env_t owned;
+    mu_delegation_t *children;
     mu_host_storage_t storage;
     mu_host_session_t host;
     mu_task_t *retained;
@@ -19,6 +20,25 @@ struct mu_conversation {
 #endif
     int failed;
 };
+int mu_conversation_prepare(const mu_task_options_t *task, int metered, const mu_plan_t *accepted,
+                            mu_task_options_t *instance)
+{
+    mu_task_options_t o = *task;
+    mu_budget_t budget;
+    if (!o.receipt) return 0;
+    budget = o.receipt->budget;
+    /* Funding belongs to the task, even if planning removes delegation. */
+    if (metered || o.parallel || budget.granted) {
+        if (!budget.granted) budget.granted = o.requests;
+        o.requests = mu_budget_left(budget);
+        if (!o.requests) return 0;
+    }
+    if (o.plan || (o.receipt->planning && !accepted)) mu_task_restrict_plan(&o);
+    else o.approved = accepted;
+    o.receipt->budget = budget;
+    *instance = o;
+    return 1;
+}
 static mu_conversation_t *open_conversation(const mu_task_options_t *options,
     const mu_model_adapter_t *model, const mu_turn_journal_t *journal, const char **error)
 {
@@ -52,27 +72,70 @@ static mu_conversation_t *open_conversation(const mu_task_options_t *options,
     }
     *error = NULL; return s;
 }
+mu_conversation_t *mu_conversation_start(const mu_task_options_t *options, const mu_model_adapter_t *model,
+    const mu_conversation_binding_t *binding, const char **error)
+{
+    mu_turn_journal_t *writer = NULL;
+    mu_conversation_t *s;
+#ifdef MU_WITH_STORE
+    mu_turn_journal_t journal;
+#endif
+    if (binding->revision && !binding->history) { *error = "Missing selected history"; return NULL; }
+    if (binding->history) {
+#ifdef MU_WITH_STORE
+        *error = mu_history_bind(binding->history, binding->revision, options->model ? options->provider : "offline",
+            options->model ? options->model : "demo", mu_local_is_reader, &journal);
+        if (*error) return NULL;
+        writer = &journal;
+#else
+        *error = "History unavailable in this build";
+        return NULL;
+#endif
+    }
+    s = open_conversation(options, model, writer, error);
+    if (!s) return NULL;
+    if (s->options.parallel && !s->options.scope.delegate) {
+        s->children = mu_agents_open(&s->options, &s->identity, binding->child, binding->review, error);
+        if (!s->children) { (void)mu_conversation_close(s); return NULL; }
+        s->options.scope.delegate = s->children;
+    }
+#ifdef MU_WITH_STORE
+    s->history = binding->history;
+    if (s->history) mu_history_track(s->history, options->receipt);
+#endif
+    return s;
+}
 mu_conversation_t *mu_conversation_open(const mu_task_options_t *options,
     const mu_model_adapter_t *model, const char **error)
 {
-    return open_conversation(options, model, NULL, error);
+    return mu_conversation_start(options, model, &(mu_conversation_binding_t){0}, error);
+}
+const char *mu_conversation_sync(mu_conversation_t *s, const mu_coding_env_t *env,
+    mu_receipt_t *receipt, int force, int *saved)
+{
+    size_t previous = receipt->live;
+    *saved = 0;
+    if (s && s->options.receipt != receipt) return "Mismatched session receipt";
+    if (mu_coding_env_record(env->mcp, env->jobs, receipt)) return "Cannot collect process status";
+#ifdef MU_WITH_STORE
+    if ((force || previous != receipt->live) && s && s->history && mu_history_position(s->history).ref.session) {
+        const char *error = mu_history_save(s->history);
+        if (error) return error;
+        *saved = 1;
+    }
+#else
+    (void)force; (void)previous;
+#endif
+    return NULL;
 }
 #ifdef MU_WITH_STORE
 mu_conversation_t *mu_conversation_open_saved(const mu_task_options_t *options,
     const mu_model_adapter_t *model, mu_history_t *history, const mu_history_ref_t *revision,
     const char **error)
 {
-    mu_turn_journal_t journal;
-    mu_conversation_t *s;
-    *error = mu_history_bind(history, revision, options->model ? options->provider : "offline",
-        options->model ? options->model : "demo", mu_local_is_reader, &journal);
-    if (*error) return NULL;
-    s = open_conversation(options, model, &journal, error);
-    if (s) {
-        s->history = history;
-        mu_history_track(history, options->receipt);
-    }
-    return s;
+    mu_conversation_binding_t binding = {.history=history, .revision=revision};
+    if (!history) { *error = "Missing selected history"; return NULL; }
+    return mu_conversation_start(options, model, &binding, error);
 }
 int mu_conversation_recording(const mu_conversation_t *s)
 {
@@ -229,7 +292,9 @@ int mu_conversation_close(mu_conversation_t *s)
     }
     if (mu_task_close(s->retained) != 0) return 1;
     s->retained = NULL;
-    if (mu_host_session_close(&s->host) != 0 || mu_coding_env_close(&s->owned)) return 1;
+    if (mu_host_session_close(&s->host) != 0 || mu_agents_close(s->children)) return 1;
+    s->children = NULL;
+    if (mu_coding_env_close(&s->owned)) return 1;
 #ifdef MU_WITH_STORE
     if (s->history) mu_history_track(s->history, NULL);
 #endif

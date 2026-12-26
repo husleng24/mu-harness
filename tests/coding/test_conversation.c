@@ -92,6 +92,23 @@ int main(void)
     CHECK(mu_conversation_run(s, input, &host, &result, &error) == MU_CONVERSATION_ERROR);
     CHECK(error && p.calls == 4 && !mu_conversation_ready(s) && !mu_conversation_close(s));
     CHECK(!rmdir(root) && !rename(moved, root));
+    {
+        mu_task_options_t task = o, instance = {0};
+        mu_receipt_t funded = {.planning=1};
+        mu_conversation_binding_t invalid = {.revision=&(mu_history_ref_t){0}};
+        task.receipt = &funded;
+        task.parallel = 1;
+        task.requests = 3;
+        CHECK(mu_conversation_prepare(&task, 0, NULL, &instance));
+        CHECK(instance.plan && !instance.parallel && !instance.scope.exec && funded.budget.granted == 3);
+        funded.planning = 0;
+        funded.budget.charged = 2;
+        CHECK(mu_conversation_prepare(&task, 1, NULL, &instance) && instance.requests == 1 && instance.parallel);
+        CHECK(!mu_conversation_start(&instance, &model, &invalid, &error) && error);
+        CHECK(!mu_conversation_open(&instance, &model, &error) && error);
+        funded.budget.charged = 3;
+        CHECK(!mu_conversation_prepare(&task, 1, NULL, &instance) && instance.requests == 1 && funded.budget.granted == 3);
+    }
     o.jobs = o.plan = 1;
     s = mu_conversation_open(&o, &model, &error);
     CHECK(s && !mu_conversation_options(s)->scope.exec && !mu_conversation_options(s)->scope.jobs);

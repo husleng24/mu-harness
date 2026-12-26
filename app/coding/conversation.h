@@ -1,6 +1,8 @@
 #ifndef MU_CONVERSATION_H
 #define MU_CONVERSATION_H
-#include "task.h"
+#include "agents.h"
+#include "coding_env.h"
+#include "store/history.h"
 /** @file conversation.h
  * @brief Application-owned bounded conversation; no second Agent loop.
  */
@@ -11,6 +13,33 @@ typedef enum {
     MU_CONVERSATION_CANCELLED, /**< Cancelled before Host execution; no new decision. */
     MU_CONVERSATION_ERROR /**< Assembly/API failure without a Host result; diagnostic set. */
 } mu_conversation_result_t;
+/** Optional bindings for one model lifetime. A revision requires a history;
+ * a child factory and reviewer are required for owned delegation only. */
+typedef struct {
+    mu_history_t *history; /**< Exclusive borrow through close. No implicit selection. */
+    const mu_history_ref_t *revision; /**< Selected fence, borrowed through start only. */
+    mu_agent_factory_t child; /**< Constructs a fresh adapter per approved assignment. */
+    mu_agent_review_t review; /**< Uses the authorization context of each Run. */
+} mu_conversation_binding_t;
+/** Derive an instance selection from a workbench's already authorized task.
+ * Requires a task receipt. Seed a fresh metered task from requests once; an
+ * offline task without delegation or an existing grant remains unmetered.
+ * A pending plan without an explicitly accepted revision loses effect grants.
+ * The accepted plan supplies guidance, never permissions. Returns zero if
+ * exhausted, leaving both outputs unchanged. No provider or workspace I/O. */
+int mu_conversation_prepare(const mu_task_options_t *task, int metered, const mu_plan_t *accepted,
+                            mu_task_options_t *instance);
+/** Like mu_conversation_open with explicit history or delegation bindings.
+ * No history support means any requested history is rejected. The session
+ * closes any delegation queue it creates, never a borrowed queue. */
+mu_conversation_t *mu_conversation_start(const mu_task_options_t *options, const mu_model_adapter_t *model,
+    const mu_conversation_binding_t *binding, const char **error);
+/** Sample idle workbench resources and checkpoint a changed live count or
+ * an explicitly requested local update at the bound revision. Pass NULL before
+ * starting a session. The receipt must be the one bound to the session. On
+ * success saved indicates a revision advance. Never creates a USER or retries. */
+const char *mu_conversation_sync(mu_conversation_t *session, const mu_coding_env_t *env,
+    mu_receipt_t *receipt, int force, int *saved);
 /** Allocate existing bounded storage, without model/credential/tool/rule I/O.
  * Requires read/send consent. Pins the opened workspace identity, checks any
  * supplied identity, narrows planning grants and prepares cross-Run resources.
@@ -24,7 +53,6 @@ typedef enum {
 mu_conversation_t *mu_conversation_open(const mu_task_options_t *options,
     const mu_model_adapter_t *model, const char **error);
 #ifdef MU_WITH_STORE
-#include "store/history.h"
 /** Open a new model lifetime with an explicitly selected history. A NULL
  * revision starts a new saved session. Selection may read local metadata but
  * only USER publication creates a turn. Borrows the exclusive history through

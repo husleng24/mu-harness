@@ -142,7 +142,6 @@ static int close_session(ui_t *ui)
 {
     if (mu_conversation_close(ui->session) != 0) return 1;
     ui->session = NULL;
-    if (mu_agents_close(ui->setup.options.scope.delegate)) return 1;
     ui->setup.options.scope.delegate = NULL;
     ui->images = 0;
 #ifdef MU_WITH_RUN
@@ -156,18 +155,12 @@ static int close_session(ui_t *ui)
  * volatile continuation, but retire all handles before replacing the task. */
 static const char *sync_jobs(ui_t *ui, int force)
 {
-    size_t previous = ui->receipt.live;
-    if (mu_coding_env_record(ui->env.mcp, ui->env.jobs, &ui->receipt))
-        return "Cannot collect process status";
+    int saved;
+    const char *error = mu_conversation_sync(ui->session, &ui->env, &ui->receipt, force, &saved);
 #ifdef MU_WITH_STORE
-    if ((force || ui->receipt.live != previous) && mu_conversation_recording(ui->session) && ui->sessions.saved) {
-        const char *error = mu_history_save(ui->sessions.store);
-        return error ? error : mu_tui_sessions_status(&ui->sessions, 1);
-    }
-#else
-    (void)previous; (void)force;
+    if (saved) return mu_tui_sessions_status(&ui->sessions, 1);
 #endif
-    return NULL;
+    return error;
 }
 static int close_task(ui_t *ui)
 {
@@ -1233,8 +1226,7 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
             message = inspect_task(ui, &report);
 #ifdef MU_WITH_STORE
             if (report.updated && options->snapshots && mu_conversation_recording(ui->session) && ui->sessions.saved) {
-                const char *problem = mu_history_save(ui->sessions.store);
-                if (!problem) problem = mu_tui_sessions_status(&ui->sessions, 1);
+                const char *problem = sync_jobs(ui, 1);
                 if (problem) message = problem;
                 else if (ui->receipt.gap) message = "Snapshots exceed 1 MiB. Saved coverage incomplete";
             }
@@ -1430,18 +1422,13 @@ submit:
         if (opening) {
             mu_model_adapter_t model = {0};
             mu_task_options_t runtime;
+            mu_conversation_binding_t binding = {.child=demo_agent, .review=mu_tui_confirm_agent};
+            const mu_plan_t *selected_plan = starting || ui->plan.executing ? &ui->plan : NULL;
             message = bind_environment(ui);
             if (message) { mu_tui_queue_pause(&ui->queue); continue; }
-            runtime = *options;
-            /* Funding belongs to the task. Removing delegation in a read-only
-             * plan must not remove the demo's shared dispatch allowance. */
-            if (!ui->setup.demo || runtime.parallel || ui->receipt.budget.granted) {
-                if (!ui->receipt.budget.granted) ui->receipt.budget.granted = runtime.requests;
-                runtime.requests = mu_budget_left(ui->receipt.budget);
-                if (!runtime.requests) { message = no_requests; continue; }
+            if (!mu_conversation_prepare(options, !ui->setup.demo, selected_plan, &runtime)) {
+                message = no_requests; continue;
             }
-            if (ui->receipt.planning && !starting) mu_task_restrict_plan(&runtime);
-            else if (starting || ui->plan.executing) runtime.approved = &ui->plan;
             if (ui->setup.demo) model = mu_tui_demo_model();
 #ifdef MU_WITH_RUN
             else {
@@ -1454,27 +1441,18 @@ submit:
                 ui->channel.report = mu_provider_report;
                 runtime.meter = &ui->channel;
                 runtime.attempts = attempts_used;
+                binding.child = mu_agent_provider_open;
             }
 #endif
-            if (runtime.parallel) {
-                mu_agent_factory_t factory = demo_agent;
-#ifdef MU_WITH_RUN
-                if (!ui->setup.demo) factory = mu_agent_provider_open;
-#endif
-                runtime.scope.delegate = mu_agents_open(&runtime, &ui->setup.identity, factory, mu_tui_confirm_agent, &error);
-                if (!runtime.scope.delegate) {
-                    if (close_session(ui)) goto session_failed;
-                    message = error; error = NULL; continue;
-                }
-                ui->setup.options.scope.delegate = runtime.scope.delegate;
-            }
 #ifdef MU_WITH_STORE
-            if (selected || ui->sessions.enabled)
-                ui->session = mu_conversation_open_saved(&runtime, &model, ui->sessions.store,
-                    starting && ui->accepted_ref.session ? &ui->accepted_ref : selected, &error);
-            else
+            if (selected || ui->sessions.enabled) {
+                binding.history = ui->sessions.store;
+                binding.revision = starting && ui->accepted_ref.session ? &ui->accepted_ref : selected;
+                if (!binding.history) { error = "Missing selected history"; goto failed; }
+            }
 #endif
-                ui->session = mu_conversation_open(&runtime, &model, &error);
+            ui->session = mu_conversation_start(&runtime, &model, &binding, &error);
+            if (ui->session) ui->setup.options.scope.delegate = mu_conversation_options(ui->session)->scope.delegate;
         }
         if (*cancel) { result = 130; break; }
         if (starting) {
