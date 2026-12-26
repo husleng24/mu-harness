@@ -28,6 +28,11 @@ mu_runtime_t *mu_runtime_open(const char *workspace, const char *scratch, const 
  * No execution, installation or grant. Serialized with all other operations. */
 int mu_runtime_matches(const mu_runtime_t *runtime, const char *workspace,
     const mu_workspace_id_t *identity, int write);
+/** Check an existing absolute directory before placing private data there.
+ * Nonzero only outside the lease filesystem and toolchain mounts. No files
+ * created. Requires stable canonical paths, no aliases or extra mounts, as
+ * for admission. This does not check ownership or grant read/write access. */
+int mu_runtime_external(const mu_runtime_t *runtime, const char *directory);
 /** Release after the environment closes. NULL accepted. Nonzero retains the
  * owner for cleanup only. Deployment is responsible for teardown after crash. */
 int mu_runtime_close(mu_runtime_t *runtime);

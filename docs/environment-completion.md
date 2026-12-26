@@ -1,6 +1,6 @@
 # Environment First 第三轮：以架构真正完成为目标
 
-**进度：目标 `15d756e`，R17 设计 `21f2090`，R18 入口统一至 `820083b`，R19 独立调用 `e72097f`，R20 证据关联 `bdd8c41`。R21 已统一会话未决处理，`ddef9d6` 修复 Darwin 输入管道。** 基线 `220df30`，分支 `refactor/environment-first`，工作树 `../mu-environment`。承接[第一轮](refactor-impl-plan.md)和[第二轮](environment-boundaries.md)。续做先核对工作树、提交、[工程规范](../AGENTS.md)、[架构](design.md)、当前阶段、相关模块契约和实际调用者。先写设计和停止条件，再实施，随提交更新本页。历史成绩不算本轮验收。
+**进度：目标 `15d756e`，R17 设计 `21f2090`，R18 入口统一至 `820083b`，R19 独立调用 `e72097f`，R20 证据关联 `bdd8c41`。R21 `8999b15` 统一会话未决处理，`ddef9d6` 修复 Darwin 输入管道。** 基线 `220df30`，分支 `refactor/environment-first`，工作树 `../mu-environment`。承接[第一轮](refactor-impl-plan.md)和[第二轮](environment-boundaries.md)。续做先核对工作树、提交、[工程规范](../AGENTS.md)、[架构](design.md)、当前阶段、相关模块契约和实际调用者。先写设计和停止条件，再实施，随提交更新本页。历史成绩不算本轮验收。
 
 ## 目标和不可替代的边界
 
@@ -69,6 +69,21 @@
 Darwin 无前端 sanitizer 全量运行的 `task` 被 SIGPIPE 终止，单独重复 12 次未再触发。该测试会向启动即退出的 `false` 发送 MCP 握手。先用独立 Environment 消费者让子进程关闭 stdin，输出标志后保持存活，再排队写入。若 collector 线程屏蔽信号仍让嵌入进程退出，在 Darwin 只对该输入写端使用 `F_SETNOSIGPIPE`；设置失败则启动前停止。不能更改宿主进程全局信号策略，不能假称写入成功。验证未送达字节、`stdin_write`、清理和原 MCP、任务及 Linux 对照。
 
 - 独立 `test_environment` 首次即被 SIGPIPE 终止。改为只设置该写端后，收到 4 字节仍未送达和 `stdin_write`，进程已回收。Darwin Host OFF ASan/UBSan 10/10、tools 21/21，`task` 和 `environment` 各连续 15 次通过；Alpine ARM64 非特权相关 13/13，仓库控制 22/22。此次夹具能证明故障机制，不声称取得原 `task` 崩溃时的调用栈。
+
+### R22 · 受限失败仍是失败，但不等于外部效果未知
+
+- 验收对象是带真实 SQLite 的一次性 `mu_submission`。先复用 R16 同一个 Fake、项目和审批，证明现状拒绝这组配置；允许新建外部账本后，再确认首次构建失败会阻断下一次命令。只开放已准入 Linux 仓库租约、无父历史的组合；保留显式期限和本轮的 Keep 对照，默认 Decision 以及部署接入由 D 处理。保存是额外授权，账本必须在专用盘和可见工具链之外；不允许把可丢弃候选当作可接续原工作区，不恢复租约。无 Store 构建不得默默丢弃请求。
+- 实测首次提交返回 `Invalid coding submission`。只检查 journal 与 workspace 不嵌套不足以排除同级 scratch，应用也不应维护第二份工具链挂载配置。由 `mu_runtime_external` 查询专用盘与可见挂载之外的目录；可信部署仍须排除别名、并发写入与嵌套挂载。此检查在创建账本前完成。
+- 现有错误状态不能描述程序能影响的范围。由 Environment 在明确的 Linux 租约内、启动者正常非零退出、无启动错误、无信号、无取消/超时、输出已排空且证据关闭、进程回收和 cgroup 清空均已确认时给出原生事实。保留原命令、日志覆盖与 `MU_ACTION_ERROR`。这不证明项目命令实际运行、不证明没改候选或临时区，也不是核验、人工核对或交付。未授权变化仍使审阅失败。不能根据命令名、模型、观察正文或审批免除阻断。
+- 通过现有任务回执传递仅本次调用的请求号，ATTEMPT 清空旧值，仍先记 `effect` 和未决；OBSERVED 不解除。只在同一个主流错误观察的 PUBLISHED 事务内核对 Run、请求、提案、位置及原始结果，把对应尝试记为 `confined`，`reviewed=0`。不改表结构、旧谓词、通用 Host 和普通执行。崩溃或发布失败留下原未决；其他请求、未回收、启动失败和原生写入未知一律不能借用这项事实。受限提交若仍有待核对效果，不提供已就绪结论。
+- 用客机内普通 `mu_submission` 运行真实失败→授权取证→编辑→重测，再独立核验和应用补丁。另测不合规账本、发布事务回滚、启动失败、重新打开管理连接和旧普通命令阻断。若无法证明范围或关联，停止而非按成功处理。Linux 离线库使用客机镜像原有 SQLite 和 zlib 动态库、仅传入本机公开 C 头文件，不挂载宿主目录；实施前相关 CTest 17/17，R16 控制 22/22。
+
+- 第二次对照仅放行配置并检查账本位置，复现 `phase=3 host=8 pending=2 blocked=6`。按原生事实关联后，首次客机对照 `recorded`、`publish-fault`、`launch-fault` 通过。单任务原逻辑能对没有暂存行的本地拒绝直接插入 PUBLISHED，不能用来核对受限失败；改复用已有的逐字段 `store_record` 匹配完整 OBSERVED，再核对 ATTEMPT。追加旧标签、无暂存、错请求、改正文、错提案和错流六个负控制。
+
+- 复查发现只在 `submission` 拒绝 `runtime + parent` 不能防止拿掉租约、在候选尚存时按普通工作区重新打开。同一候选在已有数据库上 `create=1` 也不保证新建。增加 Store 的一次性创建契约 `mu_store_create_disposable`：持锁后要求数据库原本不存在，沿用 `runs.scope` 保存带类别的工作区身份，普通路径永不匹配；允许管理连接查看、核对和删除，不能把账本接成普通任务或从历史恢复执行。只有这种 owner 能结算 `confined`，复用已有完整的提案→尝试→暂存→发布关联检查，不新增表或第二个日志。用同目录无租约重开、旧空库、没有对应提案、普通 owner 的错误标签和首个编辑已生效但丢失应答作反例；任何歧义都应保留阻断。
+
+- 验收：旧代码实测 `mu_store_open_checked(directory, cfg.workspace, cfg.identity, 0, &store)` 意外成功，现即使原目录尚在也拒绝。单任务可丢弃账本和保存会话共用 `turn_delta` 的逐字段关联；普通账本沿用原路径。9 个 Store 控制覆盖无提案、旧标签、无暂存、错请求、改正文、错提案、错流、错位置、普通 owner，另验已有空库。无表结构变化，管理连接的未决查询和核对仍按原谓词。
+- Linux 客机带 SQLite：相关 Release CTest 17/17、仓库 26/26。`recorded` 的首次构建 exit 2、stdout 截断原样保留，请求 2 是唯一 `confined`，`published=1,reviewed=0`；7/8 次决策、8 次审批、2 处修复，实测复查、独立核验、导出、应用和冻结字节核对通过。`publish-fault` 回滚后原观察未发布；`launch-fault` 迁组失败，Host 即使完成仍不就绪；`edit-fault` 的第 11 号替换已实际生效但应答丢失，`applied=null`，第 12 号即使获批也未执行，重开仍有未决，三例都没有交付。未启用 Store：相关 13/13、仓库 22/22。Darwin ASan/UBSan 独立 10/10、tools 21/21、Codex + TUI 无/有 Store 48/48、59/59，七模型 Release 63/63。C 阶段离线验收至此；不是完整 Linux 矩阵、真实模型或仓库自举。
 
 ## 顺序和证据
 

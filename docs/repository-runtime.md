@@ -1,6 +1,6 @@
-# 仓库执行边界（R12–R16）
+# 仓库执行边界
 
-本轮交付是可嵌入的 C 接口和离线仓库验收，不是给普通 `mu run` 打开新权限。与 Darwin 单文件候选区互斥。按[本轮计划](environment-boundaries.md)分别判定执行、观察、核验和交付。运行时契约始于 R12，以下含实施细节与验收入口；实测范围见该计划末尾。
+可嵌入的仓库执行接口不为普通 `mu run` 增加权限，与 Darwin 单文件候选区互斥。分别判定执行、观察、核验和交付。验收记录见[第二轮 R12–R16](environment-boundaries.md)及[第三轮](environment-completion.md)。
 
 ## 适用环境与信任
 
@@ -36,6 +36,10 @@
 3. 结束所有借用后，单独授权 `mu_repository_review` 的检查 argv。检查可见候选，不得在命令中传凭据或私有预期。应用要求退出 0、完整 stdout 与私有期望逐字节一致（至多 2048 字节）、无 stderr。检查的有效性取决于调用者设计的判据。审阅补丁时按不可信文本安全展示，另存完整批准字节、目标目录身份和文件名。
 4. 拒绝时直接关闭；确认后才能调用一次 `mu_repository_publish`。检查诊断和 `mu_replacement_t`：`applied=1/0/-1` 分别表示已生效、未替换、未知，`durable` 表示两次同步均获确认，不代表存储介质永久可靠。失败时不得自动重试。`mu_repository_reconcile` 不依赖原进程或 owner，只核对当前目标，不证明原作者、原回执或持久性。`mu_repository_close` 失败保留 owner 仅供清理。最后由部署方销毁资源。
 
+**带账本的单次提交。** 同一租约也可交给 [Submission](../app/coding/submission.h)。显式选择 Keep、1..30000 ms、授权和额度；可选全新私有 `directory`，须在专用盘、工具链、原仓库和交付目录之外。`mu_runtime_external` 在创建账本前检查专用盘和工具链，部署方仍须隔开其余目录和别名。不能导入父历史或笔记。关闭提交后才进入独立审阅。[账本](../adapters/store/receipt.h)独占创建，绑定可丢弃候选的实际身份；开始记录后即使原目录仍在，也只能按管理连接打开，不能交接、恢复租约或授权。
+
+`confined_failure` 仅表示受限启动者正常非零退出，未发生启动错误、取消、超时、信号退出、管道缺口或清理失败；不证明项目命令执行或候选未变。保留字节的截断与排空失败不同。此事实连同匹配且已持久发布的错误观察才允许[账本](memory.md#91-执行顺序)继续；披露、编辑和重测仍分别审批。未决写入和外部发布无此例外。
+
 **按范围处理日志。** 普通 `read_job` 的[留存规则](tools.md#read_job)不变。仓库 `bash` 可另带下面的 `evidence`，原生接口为 `mu_environment_analyze`。授权必须覆盖整个程序、同任务日志、流和精确字节范围；不能从读取一页推导披露权限。
 
 ```json
@@ -53,5 +57,7 @@ cmake -S . -B /tmp/build -DMU_BUILD_TOOLS=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build /tmp/build --target test_repository --parallel 4
 python3 -IB tests/coding/repository.py --disposable-vm /tmp/build/test_repository
 ```
+
+要同时验证持久发布，在同一客机条件下安装 SQLite ≥3.37（含 JSON）、zlib 开发文件和 Python sqlite3，配置时另加 `-DMU_BUILD_STORE=ON` 并重新构建 `test_repository`，最后一条测试命令末尾加 `--store`。额外验证真实构建失败后继续、事务回滚、启动失败与文件替换应答丢失，检查重开后的原始状态和补丁。此参数仅供客机验收脚本选择附加测试，不是应用模式。
 
 [夹具](../tests/coding/repository.py)把本项目十进制解析、日志范围计算和依赖头文件复制到有 Git 历史、未提交用户行和可复现回归的临时 C 项目。[Fake 策略与控制](../tests/coding/test_repository.c)使用真实进程和普通任务入口，失败行埋在长输出中，复用诊断程序定位；改变输入后修复决定必须变化。审批预期由夹具按实际基线独立生成。补丁须能在另一份基线上应用并复现冻结版本。拒绝、漂移、伪造结果、资源故障、取消和未知效果分别判断，实测与注入范围见[验收记录](environment-boundaries.md#验收记录)。这不是完整仓库构建或真实模型实验。

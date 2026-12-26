@@ -28,6 +28,7 @@ int mu_db_receipt_load(mu_store_t *s, size_t task, mu_receipt_t *out)
     size_t uncertain, gap;
     *b = (mu_budget_t){0};
     out->known = out->uncertain = 0;
+    out->confined_request = 0;
     out->gap = 1; out->live = out->planning = 0; out->resources[0] = 0;
     if (!s->receipts) return 1;
     q = prepare(s, "SELECT granted,charged,held,http,live,uncertain,gap,snapshot,resources,planning FROM task_state WHERE task=?");
@@ -135,6 +136,20 @@ int mu_db_review_jobs(mu_store_t *s, size_t task)
     return changed(s, q, q && number(q, 1, task), 1);
 }
 
+/* The single-task writer has matched the entire staged observation. Keep
+ * its attempt effectful until this same publication transaction commits. */
+static int confined(mu_store_t *s, const mu_journal_entry_t *e)
+{
+    const mu_record_t *r = e->records.records;
+    sqlite3_stmt *q;
+    if (!s->disposable || e->stream || !e->first || r->request_id != s->receipt->confined_request ||
+        r->data.observation.status != MU_ACTION_ERROR) return 0;
+    q = prepare(s, "UPDATE attempts SET kind='confined' WHERE run=?1 AND stream=0 AND request=?2 "
+        "AND first_idx=?3 AND model=?4 AND action=?5 AND kind='effect' AND reviewed=0");
+    return changed(s, q, q && number(q, 1, s->run) && number(q, 2, r->request_id) && number(q, 3, e->first) &&
+        number(q, 4, r->data.observation.model_request_id) && number(q, 5, r->data.observation.action_id), 1);
+}
+
 int mu_db_receipt_write(mu_store_t *s, size_t task, const mu_journal_entry_t *e)
 {
     mu_receipt_t *r = s->receipt;
@@ -149,6 +164,7 @@ int mu_db_receipt_write(mu_store_t *s, size_t task, const mu_journal_entry_t *e)
         return sqlite3_finalize(q) == SQLITE_OK && ok;
     }
     if (e && e->phase == MU_JOURNAL_ATTEMPT) {
+        r->confined_request = 0;
         if (e->request->kind == MU_MODEL_REQUEST) {
             if (!r->budget.granted) return 1;
             if (!mu_budget_left(r->budget)) return 0;
@@ -163,7 +179,10 @@ int mu_db_receipt_write(mu_store_t *s, size_t task, const mu_journal_entry_t *e)
         const mu_record_t *record = e->records.records;
         if (record->kind != MU_RECORD_OBSERVATION) return 1;
         if (e->phase == MU_JOURNAL_PUBLISHED) {
-            if (record->data.observation.status != MU_ACTION_OK || !r->uncertain) return 1;
+            if (r->confined_request) {
+                if (!r->uncertain || !confined(s, e)) return 0;
+                r->confined_request = 0;
+            } else if (record->data.observation.status != MU_ACTION_OK || !r->uncertain) return 1;
             /* Reads following an interrupted effect must not clear it. */
             sqlite3_stmt *q = prepare(s, "SELECT EXISTS(SELECT 1 FROM attempts a WHERE " UNRESOLVED ")");
             int ok = q && sqlite3_step(q) == SQLITE_ROW;

@@ -91,8 +91,10 @@ static const char *load_history(mu_submission_t *s, mu_task_context_t *context)
             return "Required knowledge unavailable. Check scope, lock, key, version and expiry. No inference sent.";
     } else if (o->directory) {
         mu_changes_bind(mu_task_changes(s->task), r, o->task.snapshots);
-        if (mu_store_open_checked(o->directory, o->task.workspace, &context->workspace_id, !o->parent, &s->store) ||
-            (o->parent && attach(s->store, o, context)) || mu_store_fund(s->store, o->parent, o->task.requests, r))
+        int failed = o->task.runtime ?
+            mu_store_create_disposable(o->directory, o->task.workspace, &context->workspace_id, &s->store) :
+            mu_store_open_checked(o->directory, o->task.workspace, &context->workspace_id, !o->parent, &s->store);
+        if (failed || (o->parent && attach(s->store, o, context)) || mu_store_fund(s->store, o->parent, o->task.requests, r))
             return store_error;
         if (r->planning && !o->task.plan)
             return "Read-only plan. Continue with --plan or start a separate task. No inference sent.";
@@ -138,11 +140,13 @@ static const char *configure(mu_submission_t *s)
         (o->recall && (!o->key || !o->version || o->directory || t->scope.write || t->scope.exec)) ||
         ((o->parent || t->snapshots) && !o->directory) ||
         (t->candidate.output && (o->directory || o->recall)) ||
-        (t->runtime && (o->recall || o->directory)) || !mu_memory_options_valid(&o->memory))
+        (t->runtime && (o->recall || o->parent)) || !mu_memory_options_valid(&o->memory))
         return "Invalid coding submission";
 #ifndef MU_WITH_STORE
     if (o->directory || o->recall) return "History unavailable in this build";
 #endif
+    if (t->runtime && o->directory && !mu_runtime_external(t->runtime, o->directory))
+        return "Repository journal must be outside the lease and toolchain";
     if (t->plan) mu_task_restrict_plan(t);
     if ((t->parallel && (!s->policy.child || !s->policy.review_child)) ||
         ((t->jobs || t->mcp_config) && !t->scope.exec) || (o->check_feedback && !o->actual) ||
@@ -332,7 +336,7 @@ const char *mu_submission_run(mu_submission_t *s, const mu_agent_model_t *model,
     if (r->api != MU_OK || !r->session.has_main || run->kind != MU_HOST_KERNEL_FINISH || !run->has_finish) return NULL;
     if (run->finish == MU_CANCELLED) r->cancelled = 1;
     if (run->finish != MU_COMPLETED || r->session.error != MU_SESSION_OK || r->archive_error ||
-        r->pending_unknown || r->incomplete || r->cancelled) return NULL;
+        r->pending_unknown || (s->selection.task.runtime && r->pending.run) || r->incomplete || r->cancelled) return NULL;
     candidate = mu_task_candidate(s->task);
     if (candidate) {
         if (stopped(s)) { r->cancelled = 1; return NULL; }

@@ -10,6 +10,7 @@ import tempfile
 SOURCES = ('app/decimal.h', 'environment/evidence/range.h', 'environment/evidence/log.h',
            'include/mu_cancel.h', 'include/mu_workspace_id.h')
 GUEST = 1000
+RECORDED = ('recorded', 'publish-fault', 'launch-fault', 'edit-fault')
 MAKE = '''check: /scratch/main.o /scratch/range.o
 \tcc $^ -o /scratch/check
 \t/scratch/check
@@ -87,7 +88,38 @@ def run_case(exe, group, slot, case):
                       '+new\n\\ No newline at end of file\n')
         dest_identity = dst.stat()
         (dst/'review').write_text(approved)
-        sp.run([exe, case, group, work, src, dst], check=True)
+        args = [exe, case, group, work, src, dst]
+        if case in RECORDED:
+            journal = root/'journal'
+            journal.mkdir(mode=0o700)
+            args.append(journal)
+        sp.run(args, check=True)
+        if case in RECORDED:
+            import json
+            import sqlite3
+            assert not (work/'scratch'/'memory.sqlite3').exists()
+            db = sqlite3.connect(f'file:{journal}/memory.sqlite3?mode=ro', uri=True)
+            try:
+                kind, reviewed, status, published, body = db.execute(
+                    'SELECT a.kind,a.reviewed,r.status,r.published,r.body FROM attempts a JOIN records r '
+                    'ON r.run=a.run AND r.stream=a.stream AND r.idx=a.first_idx AND r.request=a.request '
+                    'WHERE a.run=1 AND a.stream=0 AND a.request=2').fetchone()
+                assert kind == ('confined' if case in ('recorded','edit-fault') else 'effect') and reviewed == 0
+                assert status == 'error' and published == (case!='publish-fault')
+                assert db.execute('SELECT uncertain FROM task_state').fetchone() == (int(case!='recorded'),)
+                if case!='launch-fault':
+                    assert json.loads(body)['exit_code']==2 and json.loads(body)['stdout_truncated']
+                if case=='recorded':
+                    assert db.execute("SELECT request FROM attempts WHERE kind='confined'").fetchall()==[(2,)]
+                    assert db.execute('SELECT granted,charged,held,http FROM task_state').fetchone()==(8,7,0,0)
+                if case=='edit-fault':
+                    assert db.execute('SELECT request,kind,reviewed FROM attempts WHERE request>=11').fetchall()==[(11,'effect',0)]
+                    status, published, result = db.execute('SELECT status,published,body FROM records WHERE request=11').fetchone()
+                    assert status=='error' and published and json.loads(result)['applied'] is None
+                    assert (work/'workspace'/SOURCES[0]).read_text()==user_line+Path(SOURCES[0]).read_text()
+                    assert (work/'workspace'/SOURCES[1]).read_bytes()==ranges.read_bytes()
+            finally:
+                db.close()
         if case=='source':
             # The independent writer's change must survive the rejection.
             files[Path(SOURCES[0])] += b'later'
@@ -97,7 +129,7 @@ def run_case(exe, group, slot, case):
         assert all((src/p).read_bytes()==data for p,data in files.items())
         patch = dst/'changes.patch'
         assert not list(dst.glob('.mu-write-*'))
-        if case in ('two', 'one', 'cancel-after', 'unknown', 'sync', 'edges'):
+        if case in ('two', 'one', 'recorded', 'cancel-after', 'unknown', 'sync', 'edges'):
             if case in ('unknown', 'sync', 'cancel-after'):
                 sp.run([exe, 'reconcile', dst, f'{dest_identity.st_dev}:{dest_identity.st_ino}'], check=True)
             assert patch.read_text()==approved
@@ -122,7 +154,7 @@ def run_case(exe, group, slot, case):
         print('PASS', case, flush=True)
 
 
-def provision(exe):
+def provision(exe, store):
     # Only trusted guest setup runs as root. All repository operations and
     # namespace installation run as an unprivileged, dedicated test identity.
     base=Path('/sys/fs/cgroup')
@@ -145,13 +177,13 @@ def provision(exe):
                 os.chown(slot,GUEST,GUEST)
                 for case in ('bad-disk','bad-limit','not-leaf','no-join','controls','deny','two','one','forged',
                              'tamper','extra','mode','refuse','drift','source','conflict','cancel-after','unknown',
-                             'sync','cleanup','edges','oversized'):
+                             'sync','cleanup','edges','oversized') + (RECORDED if store else ()):
                     if case=='bad-limit':
                         sp.run(['mount','-o','remount,size=32m,nodev,nosuid',slot],check=True)
                     if case=='not-leaf':
                         (group/'child').mkdir()
                     (group/'pids.max').write_text('max' if case=='bad-limit' else '64')
-                    os.chown(parent/'cgroup.procs',0 if case=='no-join' else GUEST,GUEST)
+                    os.chown(parent/'cgroup.procs',0 if case in ('no-join','launch-fault') else GUEST,GUEST)
                     sp.run(['setpriv','--nnp',sys.executable,'-IB',__file__,'--case',exe,group,slot,case],
                            check=True, user=GUEST,group=GUEST,extra_groups=[],timeout=60,
                            env={'PATH':'/usr/bin:/bin','HOME':'/nonexistent','LC_ALL':'C','PRIVATE_TOKEN':'not-for-candidates'})
@@ -176,8 +208,8 @@ def provision(exe):
 if __name__=='__main__':
     if not __debug__:
         raise SystemExit('Do not disable test assertions')
-    if len(sys.argv)==3 and sys.argv[1]=='--disposable-vm' and os.getuid()==0:
-        provision(Path(sys.argv[2]).resolve(strict=True))
+    if len(sys.argv)>=3 and sys.argv[1]=='--disposable-vm' and sys.argv[3:] in ([], ['--store']) and os.getuid()==0:
+        provision(Path(sys.argv[2]).resolve(strict=True), bool(sys.argv[3:]))
     elif len(sys.argv)==6 and sys.argv[1]=='--case' and os.getuid()==GUEST:
         run_case(Path(sys.argv[2]),Path(sys.argv[3]),Path(sys.argv[4]),sys.argv[5])
     else:

@@ -499,6 +499,11 @@ if(MU_BUILD_TESTS)
             # Explicit invocation requires a disposable delegated Linux machine.
             add_executable(test_repository EXCLUDE_FROM_ALL tests/coding/test_repository.c)
             target_link_libraries(test_repository PRIVATE mu_task mu_repository)
+            if(MU_BUILD_STORE)
+                target_compile_definitions(test_repository PRIVATE MU_WITH_STORE)
+                target_link_libraries(test_repository PRIVATE mu_submission mu_store)
+                target_link_options(test_repository PRIVATE -Wl,--wrap=mu_db_receipt_write -Wl,--wrap=mu_target_finish)
+            endif()
             target_link_options(test_repository PRIVATE -Wl,--wrap=mu_jobs_read -Wl,--wrap=mu_environment_replace
                 -Wl,--wrap=fsync -Wl,--wrap=unlinkat -Wl,--wrap=waitpid)
         endif()

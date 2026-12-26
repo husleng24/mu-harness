@@ -90,6 +90,9 @@ typedef struct {
     char log[MU_JOB_HANDLE]; /**< Optional retained execution; empty without a published log. */
     const char *error; /**< NULL only on an observed successful command. */
     mu_disclosure_t disclosure; /**< Zero without an explicit source selection. */
+    int confined_failure; /**< Repository launcher exited normally with a nonzero code, the pipes
+        were drained, and group and launcher cleanup were confirmed. The command may have
+        changed the candidate and scratch. Neither proof of project execution nor success. */
 } mu_execution_t;
 /** Validate a relative working directory and NULL-terminated program
  * arguments without I/O. On success return nonzero and write the copied

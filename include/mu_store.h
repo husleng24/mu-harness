@@ -20,6 +20,8 @@ typedef struct mu_store mu_store_t; /**< Opaque owner, including the nonblocking
  * @param[out] store Empty destination. On success close exactly once after use.
  * @return Failure on unsafe paths, scope mismatch, lock, version, size or I/O errors.
  * Opening may recover a hot journal, never executes an interrupted request.
+ * A disposable run cannot be reopened with a workspace, even the original.
+ * Use NULL for management (inspection, export, review or deletion) only.
  * A v2 knowledge collection also checks its bound UID and workspace on open.
  * Newly created journals use v1; only explicit mu_knowledge_enable upgrades them.
  */

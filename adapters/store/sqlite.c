@@ -215,8 +215,11 @@ static int workspace_scope(mu_store_t *s, const char *dir, const char *workspace
     int n = -1;
     if (workspace[0] == '/' && path && strcmp(path, "/") && !nested(path, dir) && !nested(dir, path) &&
         !stat(path, &st) && S_ISDIR(st.st_mode) &&
-        (!expected || ((uintmax_t)st.st_dev == expected->device && st.st_ino == expected->inode)))
-        n = snprintf(s->scope, sizeof(s->scope), "%ju:%ju:%s", (uintmax_t)st.st_dev, (uintmax_t)st.st_ino, path);
+        (!expected || ((uintmax_t)st.st_dev == expected->device && st.st_ino == expected->inode))) {
+        /* Even the original directory must never match a resumable scope. */
+        n = snprintf(s->scope, sizeof(s->scope), "%s%ju:%ju:%s", s->disposable ? "disposable:" : "",
+                     (uintmax_t)st.st_dev, (uintmax_t)st.st_ino, path);
+    }
     free(path);
     return n > 0 && (size_t)n < sizeof(s->scope);
 }
@@ -238,7 +241,8 @@ static int initialize(mu_store_t *s, const char *directory, int create, int *fre
     char file[PATH_MAX], journal[40], wal[40], shm[40];
     int n = snprintf(file, sizeof(file), "%s/%s", directory, name), dir = s->directory;
     *fresh = absent(dir, name);
-    if (n < 0 || (size_t)n >= sizeof(file) || snprintf(wal, sizeof(wal), "%s-wal", name) < 0 ||
+    if ((s->disposable && !*fresh) || n < 0 || (size_t)n >= sizeof(file) ||
+        snprintf(wal, sizeof(wal), "%s-wal", name) < 0 ||
         snprintf(shm, sizeof(shm), "%s-shm", name) < 0 ||
         snprintf(journal, sizeof(journal), "%s-journal", name) < 0 ||
         !absent(dir, wal) || !absent(dir, shm) || !private_file(dir, journal, 1, pages)) return 0;
@@ -276,20 +280,33 @@ static int initialize(mu_store_t *s, const char *directory, int create, int *fre
 /* An empty history database returns with the schema transaction open.
  * Its owner adds the workspace binding and limits in the same commit. */
 mu_store_t *mu_db_open(const char *directory, const char *workspace, const mu_workspace_id_t *expected,
-                        int create, int multi, int *fresh)
+                        int create, mu_db_kind_t kind, int *fresh)
 {
     mu_store_t *s;
-    if (!directory || directory[0] != '/' || ((create || expected || multi) && !workspace)) return NULL;
+    if (!directory || directory[0] != '/' || ((create || expected || kind != MU_DB_TASK) && !workspace)) return NULL;
     s = calloc(1, sizeof(*s));
     if (!s) return NULL;
     s->directory = -1;
-    s->multi = multi;
+    s->multi = kind == MU_DB_HISTORY;
+    s->disposable = kind == MU_DB_DISPOSABLE;
     if (!lock_directory(s, directory) || (workspace && !workspace_scope(s, directory, workspace, expected)) ||
         !initialize(s, directory, create, fresh)) {
         (void)mu_store_close(s);
         return NULL;
     }
     return s;
+}
+
+int mu_store_create_disposable(const char *directory, const char *workspace,
+                               const mu_workspace_id_t *identity, mu_store_t **store)
+{
+    int fresh;
+    mu_store_t *s;
+    if (!identity || !store) return 1;
+    s = mu_db_open(directory, workspace, identity, 1, MU_DB_DISPOSABLE, &fresh);
+    if (!s) return 1;
+    *store = s;
+    return 0;
 }
 
 int mu_store_open(const char *directory, const char *workspace, int create, mu_store_t **store)
@@ -304,7 +321,7 @@ int mu_store_open_checked(const char *directory, const char *workspace, const mu
     sqlite3_int64 version;
     int fresh;
     if (!store) return 1;
-    s = mu_db_open(directory, workspace, expected, create, 0, &fresh);
+    s = mu_db_open(directory, workspace, expected, create, MU_DB_TASK, &fresh);
     if (!s) return 1;
     if (!scalar(s, "PRAGMA user_version", &version)) goto fail;
     if (version == 2) {
@@ -482,7 +499,7 @@ static int turn_delta(mu_store_t *s, const mu_journal_entry_t *e, size_t *insert
         }
         if (sqlite3_finalize(q) != SQLITE_OK || !ok) return 0;
     }
-    if (publish) *inserted = 0;
+    if (publish && inserted) *inserted = 0;
     for (i = 0; i < e->records.count; ++i) if (!store_record(s, e, i, publish)) return 0;
     return 1;
 }
@@ -492,7 +509,9 @@ int mu_db_record_delta(mu_store_t *s, const mu_journal_entry_t *e, size_t *inser
     size_t i;
     sqlite3_stmt *q;
     if (inserted) *inserted = e->phase == MU_JOURNAL_ATTEMPT ? 1 : e->records.count;
-    if (s->multi) return inserted && turn_delta(s, e, inserted);
+    /* Disposable runs also require an exact published proposal, attempt and
+     * staged payload before the receipt can settle a confined failure. */
+    if (s->multi || s->disposable) return turn_delta(s, e, inserted);
     if (e->phase == MU_JOURNAL_ATTEMPT) return attempt(s, e);
     if (e->phase == MU_JOURNAL_PUBLISHED && e->first) {
         const mu_record_t *r = e->records.records;
@@ -517,6 +536,7 @@ int mu_db_record_delta(mu_store_t *s, const mu_journal_entry_t *e, size_t *inser
 static int write_entry(void *context, const mu_journal_entry_t *e)
 {
     mu_store_t *s = context;
+    int uncertain = s->receipt && s->receipt->uncertain;
     if (!s->active || s->failed) return 1;
     if (!execute(s, "BEGIN IMMEDIATE")) { s->failed = 1; return 1; }
     /* Auxiliary COMPLETE precedes policy validation. Hand off only the exact
@@ -527,7 +547,11 @@ static int write_entry(void *context, const mu_journal_entry_t *e)
         ok = changed(s, q, q && number(q, 1, e->generation) && (!e->summary.size || mu_db_payload(q, 2, e->summary)) &&
                      number(q, 3, s->run) && number(q, 4, s->generation), 1);
     }
-    if (!mu_db_commit(s, ok)) return 1;
+    if (!mu_db_commit(s, ok)) {
+        /* A computed receipt cannot certify a publication that failed. */
+        if (uncertain) s->receipt->uncertain = 1;
+        return 1;
+    }
     if (!e->stream) s->generation = e->generation;
     return 0;
 }

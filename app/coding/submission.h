@@ -9,7 +9,10 @@
 /** Explicit task selection. Use mu_run_options_defaults(), then supply text,
  * workspace, read consent, steps and a positive dispatch grant. The application
  * owns the scope's services, receipt, delegation, reports and memory binding;
- * do not supply external owners. No persistence or delivery by default. */
+ * do not supply external owners. No persistence or delivery by default.
+ * A repository lease may use a fresh journal outside the lease filesystem
+ * and toolchain, never a parent or recall. Its scope is the disposable
+ * candidate, not the source tree. No automatic continuation or export. */
 typedef struct {
     mu_task_options_t task;
     mu_memory_options_t memory; /**< One-task context policy and complete-group limits. */

@@ -110,7 +110,7 @@ static mu_store_t *acquire(mu_history_t *h, const mu_history_limits_t *create)
     int fresh, ok;
     size_t enabled = 0, version = 0;
     if (h->writer) return NULL;
-    s = mu_db_open(scope->directory, scope->workspace, &scope->identity, create != NULL, 1, &fresh);
+    s = mu_db_open(scope->directory, scope->workspace, &scope->identity, create != NULL, MU_DB_HISTORY, &fresh);
     if (!s) return NULL;
     if (fresh != (create != NULL) || (fresh && !setup(s, create))) goto fail;
     q = prepare(s, "SELECT identity,enabled,sessions,records,mib,days,(SELECT user_version FROM pragma_user_version) "

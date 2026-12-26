@@ -115,6 +115,26 @@ int mu_runtime_matches(const mu_runtime_t *r, const char *workspace, const mu_wo
            same(&r->root, id) && (!write || !r->readonly);
 }
 
+#define BIN_ROOT "/bin"
+#define LIB_ROOT "/lib"
+#define USR_ROOT "/usr"
+
+int mu_runtime_external(const mu_runtime_t *r, const char *directory)
+{
+    static const char *const mounts[] = {BIN_ROOT, LIB_ROOT, USR_ROOT};
+    mu_workspace_id_t id;
+    size_t i;
+    int fd;
+    if (!r || r->pending || r->group < 0) return 0;
+    fd = mu_workspace_root(directory, NULL, &id);
+    if (fd < 0 || close(fd) || id.device == r->root.device) return 0;
+    for (i = 0; i < sizeof(mounts) / sizeof(*mounts); ++i) {
+        size_t n = strlen(mounts[i]);
+        if (!strncmp(directory, mounts[i], n) && (!directory[n] || directory[n] == '/')) return 0;
+    }
+    return 1;
+}
+
 const char *mu_runtime_prepare(mu_runtime_t *r, mu_command_t *c)
 {
     /* Start with a new root. Only these mounts exist. In particular no
@@ -124,8 +144,8 @@ const char *mu_runtime_prepare(mu_runtime_t *r, mu_command_t *c)
         "--disable-userns", "--assert-userns-disabled", "--new-session", "--die-with-parent",
         "--cap-drop", "ALL", "--clearenv",
         "--setenv", "PATH", "/usr/bin:/bin", "--setenv", "LC_ALL", "C", "--setenv", "TMPDIR", "/scratch",
-        "--ro-bind", "/usr", "/runtime", "--symlink", "runtime", "/usr",
-        "--ro-bind", "/lib", "/lib", "--ro-bind", "/bin", "/bin",
+        "--ro-bind", USR_ROOT, "/runtime", "--symlink", "runtime", USR_ROOT,
+        "--ro-bind", LIB_ROOT, LIB_ROOT, "--ro-bind", BIN_ROOT, BIN_ROOT,
         "--dev-bind", "/dev/null", "/dev/null",
         r->readonly ? "--ro-bind" : "--bind", r->workspace, "/workspace",
         "--bind", r->scratch, "/scratch", "--chdir", "/workspace"
@@ -212,6 +232,13 @@ int mu_runtime_matches(const mu_runtime_t *r, const char *workspace, const mu_wo
     (void)workspace;
     (void)id;
     (void)write;
+    return 0;
+}
+
+int mu_runtime_external(const mu_runtime_t *r, const char *directory)
+{
+    (void)r;
+    (void)directory;
     return 0;
 }
 

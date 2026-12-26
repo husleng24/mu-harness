@@ -291,6 +291,75 @@ static int start_action(size_t id, const char *name)
     return actual.write(actual.context, &e);
 }
 
+/* Store-only fault injection. Real enforcement is exercised separately by
+ * the disposable repository fixture, not by these synthetic journal calls. */
+static void test_confined_mismatch(void)
+{
+    enum { NO_PROPOSAL, STALE, MISSING, REQUEST, PAYLOAD, PROPOSAL, STREAM, POSITION, ORDINARY, CASES };
+    struct stat st;
+    mu_workspace_id_t id;
+    int i;
+    CHECK(!stat(workspace, &st));
+    id = (mu_workspace_id_t){(uintmax_t)st.st_dev, st.st_ino};
+    for (i = 0; i < CASES; ++i) {
+        char dir[] = "/tmp/mu-disposable-XXXXXX", file[128];
+        mu_store_t *s = NULL;
+        mu_receipt_t receipt = {0};
+        mu_store_pending_t pending;
+        mu_request_t req = {.kind=MU_MODEL_REQUEST, .id=1};
+        mu_journal_entry_t e = {.phase=MU_JOURNAL_ATTEMPT, .request=&req, .first=1, .max_records=2, .max_bytes=128};
+        mu_record_t batch[2] = {{.kind=MU_RECORD_DECISION, .request_id=1}, {.kind=MU_RECORD_ACTION, .request_id=1}};
+        mu_record_t row = {.kind=MU_RECORD_OBSERVATION, .request_id=2};
+        size_t run_id;
+        CHECK(mkdtemp(dir) && snprintf(file, sizeof(file), "%s/memory.sqlite3", dir) > 0);
+        if (i == ORDINARY) {
+            CHECK(!mu_store_open(dir, workspace, 1, &s) && !mu_store_close(s));
+            CHECK(mu_store_create_disposable(dir, workspace, &id, &s));
+            CHECK(!mu_store_open(dir, workspace, 0, &s));
+        } else CHECK(!mu_store_create_disposable(dir, workspace, &id, &s));
+        CHECK(!mu_store_fund(s, 0, 1, &receipt));
+        CHECK(!mu_store_start(s, 0, "mismatch", NULL, &actual, &run_id));
+        if (i == NO_PROPOSAL) {
+            CHECK(start_action(2, "effect") && !receipt.uncertain && !mu_store_close(s));
+            CHECK(!mu_store_open(dir, NULL, 0, &s) && !mu_store_pending(s, &pending) && !pending.run);
+            CHECK(!mu_store_close(s) && !unlink(file) && !rmdir(dir));
+            continue;
+        }
+        CHECK(!actual.write(actual.context, &e));
+        batch[0].data.decision.kind = MU_DECISION_ACTIONS;
+        batch[1].data.action = (mu_action_t){1, {(const unsigned char *)"effect",6}, {NULL,0}};
+        e = (mu_journal_entry_t){.phase=MU_JOURNAL_OBSERVED, .first=1, .records={batch,2}};
+        CHECK(!actual.write(actual.context, &e));
+        e.phase = MU_JOURNAL_PUBLISHED;
+        CHECK(!actual.write(actual.context, &e));
+        req = (mu_request_t){.kind=MU_ACTION_REQUEST, .id=2};
+        req.data.action.model_request_id = 1;
+        req.data.action.action = batch[1].data.action;
+        e = (mu_journal_entry_t){.phase=MU_JOURNAL_ATTEMPT, .request=&req, .first=3, .max_records=1, .max_bytes=128};
+        receipt.confined_request = 2;
+        CHECK(!actual.write(actual.context, &e) && !receipt.confined_request && receipt.uncertain);
+        row.data.observation.model_request_id = 1;
+        row.data.observation.action_id = 1;
+        row.data.observation.status = MU_ACTION_ERROR;
+        row.data.observation.output = (mu_bytes_t){(const unsigned char *)"process_exit",12};
+        e = (mu_journal_entry_t){.phase=MU_JOURNAL_OBSERVED, .first=3, .records={&row,1}};
+        if (i != STALE) receipt.confined_request = i == REQUEST ? 3 : 2;
+        if (i != MISSING) CHECK(!actual.write(actual.context, &e));
+        e.phase = MU_JOURNAL_PUBLISHED;
+        if (i == PAYLOAD) --row.data.observation.output.size;
+        if (i == PROPOSAL) ++row.data.observation.action_id;
+        if (i == STREAM) e.stream = 1;
+        if (i == POSITION) e.first = 0;
+        CHECK((actual.write(actual.context, &e) != 0) == (i != STALE));
+        CHECK(receipt.uncertain && !mu_store_close(s));
+        CHECK(!mu_store_open(dir, NULL, 0, &s) && !mu_store_pending(s, &pending));
+        CHECK(pending.run == run_id && pending.request == 2);
+        CHECK(pending.observed == (i != MISSING) && pending.published == (i == STALE));
+        CHECK(!mu_store_review(s, run_id, 2) && !mu_store_delete(s, run_id) && !mu_store_close(s));
+        CHECK(!unlink(file) && !rmdir(dir));
+    }
+}
+
 static void test_readers(void)
 {
     mu_store_t *s = open_store(0);
@@ -461,6 +530,7 @@ int main(void)
     CHECK(snprintf(counter, sizeof(counter), "%s/counter", workspace) > 0);
     test_access(); test_crashes(); test_failures(); test_readers(); test_disk_failures(); test_quota();
     test_task_receipt();
+    test_confined_mismatch();
     CHECK(sqlite3_open(database, &db) == SQLITE_OK);
     CHECK(sqlite3_exec(db, "PRAGMA user_version=2", NULL, NULL, NULL) == SQLITE_OK && sqlite3_close(db) == SQLITE_OK);
     CHECK(mu_store_open(directory, NULL, 0, &s));

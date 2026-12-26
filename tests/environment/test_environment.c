@@ -238,6 +238,7 @@ int main(void)
     CHECK(!mu_environment_run(env, "..", argv, &cancel, &result) && result.error && !result.started);
     CHECK(!mu_environment_run(env, ".", argv, &cancel, &result));
     CHECK(result.started && result.code == 7 && result.error && *result.log && !result.incomplete);
+    CHECK(!result.confined_failure);
     CHECK(result.streams[0].omitted && !memcmp(result.streams[0].bytes, "01234", 5));
     strcpy(log, result.log);
     {

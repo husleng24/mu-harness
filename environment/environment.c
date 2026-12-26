@@ -105,6 +105,12 @@ static int execute(mu_environment_t *env, const mu_log_span_t *source, const cha
     }
     rc = env->logs ? mu_foreground(env, &command, cancel, result) : mu_process_run(env, &command, cancel, result);
     if (command.evidence && close(command.evidence)) rc = 1;
+    /* Only the outer call knows whether log retention, evidence descriptors
+     * and the enforcing launcher all settled. Prefix truncation is not a
+     * drain failure. A plain host process never earns this classification. */
+    result->confined_failure = !rc && env->runtime && result->started && result->code > 0 &&
+        !result->signal && !result->launch_errno && !result->cancelled && !result->timed_out &&
+        !result->incomplete && result->error && !strcmp(result->error, "process_exit");
     return rc;
 }
 

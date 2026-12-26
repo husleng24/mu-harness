@@ -2,6 +2,10 @@
 #include "../check.h"
 #include "repository.h"
 #include "task.h"
+#ifdef MU_WITH_STORE
+#include "submission.h"
+#include "workspace/target.h"
+#endif
 #include "shared/json.h"
 #include "platform/clock.h"
 #include <errno.h>
@@ -167,7 +171,7 @@ static void controls(mu_environment_config_t cfg, const char *group)
     env = mu_environment_open(&cfg);
     CHECK(env && !chmod(cfg.workspace, 0755));
     CHECK(!mu_environment_run(env, ".", (const char *const[]){"true", NULL}, &running, &r));
-    CHECK(!r.started && r.error && strstr(r.error, "no unrestricted fallback"));
+    CHECK(!r.started && !r.confined_failure && r.error && strstr(r.error, "no unrestricted fallback"));
     CHECK(!chmod(cfg.workspace, 0700) && !mu_environment_close(env));
     CHECK(!mu_runtime_open(cfg.workspace, cfg.workspace, group, 0, &why) && why);
     CHECK(!mu_runtime_open(cfg.workspace, "/tmp/invalid", "/tmp", 0, &why) && why);
@@ -245,19 +249,23 @@ static void controls(mu_environment_config_t cfg, const char *group)
     span.offset = 0;
     CHECK(!mu_environment_analyze(env, &span, ".", read, &running, &r) && r.error && !r.started);
     CHECK(r.disclosure.sampled && !r.disclosure.end && !r.disclosure.prepared);
+    CHECK(!mu_environment_run(env, ".", (const char *const[]){"sh", "-c", "echo X >/scratch/tag; exit 7", NULL},
+                              &running, &r) && r.code == 7 && r.confined_failure && r.error);
+    shell(env, "test $(cat /scratch/tag) = X");
     deadline = mu_posix_now_ms() + 150;
-    CHECK(!mu_environment_run(env, ".", loop, &(mu_cancel_t){stop, &deadline}, &r) && r.started && r.cancelled);
+    CHECK(!mu_environment_run(env, ".", loop, &(mu_cancel_t){stop, &deadline}, &r) && r.started && r.cancelled &&
+          !r.confined_failure);
     CHECK(!mu_environment_close(env) && !mu_jobs_close(cfg.logs));
     cfg.timeout_ms = 150;
     cfg.logs = NULL;
     env = mu_environment_open(&cfg);
     CHECK(env && !mu_environment_run(env, ".", loop, &running, &r) && r.started && r.timed_out &&
-          !mu_environment_close(env));
+          !r.confined_failure && !mu_environment_close(env));
     cfg.timeout_ms = 10000;
     env = mu_environment_open(&cfg);
     fail_reap = 1;
     CHECK(env && mu_environment_run(env, ".", (const char *const[]){"true", NULL}, &running, &r));
-    CHECK(r.started && r.error && mu_environment_close(env));
+    CHECK(r.started && r.error && !r.confined_failure && mu_environment_close(env));
     CHECK(!mu_runtime_matches(cfg.runtime, cfg.workspace, cfg.identity, 1));
     fail_reap = 0;
     CHECK(!mu_environment_close(env) && mu_runtime_matches(cfg.runtime, cfg.workspace, cfg.identity, 1));
@@ -266,7 +274,7 @@ static void controls(mu_environment_config_t cfg, const char *group)
 /* This offline policy sees only the normal model context. Determine both
  * the targets and number of edits from the retained diagnostic, not argv. */
 typedef struct {
-    int phase, changed, next, approvals, deny, denied;
+    int phase, changed, next, approvals, deny, denied, launch_fault;
     mu_action_t actions[2];
     char args[2][512], log[MU_JOB_HANDLE];
 } policy_t;
@@ -336,6 +344,12 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
         break;
     case 1:
         v = observation(ctx, 1, &j, MU_ACTION_ERROR);
+        if (p->launch_fault) {
+            CHECK(yyjson_get_int(yyjson_obj_get(v, "launch_errno")) != 0);
+            out->decision = (mu_decision_t){.kind = MU_DECISION_COMPLETE};
+            out->text = bytes("Launcher failed. No verification.");
+            break;
+        }
         s = mu_json_string(yyjson_obj_get(v, "log_job"));
         if (!s) fprintf(stderr, "initial command: %s\n", mu_json_string(yyjson_obj_get(v, "stderr")));
         CHECK(s && strlen(s) == 16 && yyjson_get_int(yyjson_obj_get(v, "exit_code")) == 2 &&
@@ -484,6 +498,110 @@ static void repair(mu_environment_config_t cfg, int expected)
     CHECK(!mu_task_close(task));
 }
 
+#ifdef MU_WITH_STORE
+/* Report a lost acknowledgement only after the actual edit. The second
+ * edit in the batch must never be dispatched, even with approval. */
+static int lose_edit;
+mu_replacement_t __real_mu_target_finish(mu_environment_t *, mu_target_t *, const char *);
+mu_replacement_t __wrap_mu_target_finish(mu_environment_t *env, mu_target_t *target, const char *error)
+{
+    mu_replacement_t result = __real_mu_target_finish(env, target, error);
+    if (lose_edit) {
+        CHECK(result.applied == 1 && result.durable);
+        lose_edit = 0;
+        return (mu_replacement_t){.applied = -1, .error = "acknowledgement lost"};
+    }
+    return result;
+}
+
+/* Fail after the real publication writes, before the transaction commits. */
+static int rollback;
+int __real_mu_db_receipt_write(mu_store_t *, size_t, const mu_journal_entry_t *);
+int __wrap_mu_db_receipt_write(mu_store_t *s, size_t task, const mu_journal_entry_t *e)
+{
+    int ok = __real_mu_db_receipt_write(s, task, e);
+    if (ok && rollback && e && e->phase == MU_JOURNAL_PUBLISHED &&
+        e->records.records[0].kind == MU_RECORD_OBSERVATION) {
+        rollback = 0;
+        return 0;
+    }
+    return ok;
+}
+
+static mu_host_authorization_t review_command(void *context, const mu_request_t *request)
+{
+    return approve(context, &request->data.action.action) ? MU_HOST_AUTH_ALLOW : MU_HOST_AUTH_DENY;
+}
+
+static int recorded(mu_environment_config_t cfg, const char *mode, const char *directory, const char *slot)
+{
+    policy_t p = {.launch_fault = !strcmp(mode, "launch-fault")};
+    mu_run_options_t o = mu_run_options_defaults();
+    mu_submission_policy_t policy = {.context = &p, .authorize = review_command};
+    mu_agent_model_t model = {.adapter = {&p, 2, 4096, open_policy, prepare, commit, discard, done}};
+    mu_submission_t *owner = NULL;
+    const mu_submission_result_t *r;
+    mu_store_t *store;
+    mu_store_pending_t pending;
+    char scratch[2048];
+    const char *error;
+    int success = !strcmp(mode, "recorded"), unknown = !strcmp(mode, "edit-fault");
+    rollback = !strcmp(mode, "publish-fault");
+    o.task.workspace = cfg.workspace;
+    o.task.workspace_id = cfg.identity;
+    o.task.runtime = cfg.runtime;
+    o.task.text = "Fix decimal and retained-range boundaries; preserve user edits.";
+    o.task.allow_read = o.task.scope.exec = o.task.scope.write = 1;
+    o.task.steps = 24;
+    o.task.requests = 8;
+    o.task.command_timeout_ms = cfg.timeout_ms;
+    o.memory = (mu_memory_options_t){.mode = MU_MEMORY_KEEP};
+    CHECK(snprintf(scratch, sizeof(scratch), "%s/scratch", slot) > 0);
+    CHECK(mu_runtime_external(cfg.runtime, directory) && !mu_runtime_external(cfg.runtime, "/usr/bin") &&
+          !mu_runtime_external(cfg.runtime, scratch) && !mu_runtime_external(cfg.runtime, cfg.workspace));
+    o.directory = scratch;
+    CHECK(mu_submission_open(&o, &policy, &owner) && !mu_submission_close(&owner));
+    o.directory = directory;
+    o.parent = 1;
+    CHECK(mu_submission_open(&o, &policy, &owner) && !mu_submission_close(&owner));
+    o.parent = 0;
+    error = mu_submission_open(&o, &policy, &owner);
+    if (error) fprintf(stderr, "recorded admission: %s\n", error);
+    lose_edit = unknown;
+    CHECK(!error && !p.phase && !p.approvals && !mu_submission_run(owner, &model, NULL));
+    r = mu_submission_result(owner);
+    CHECK(r->api == MU_OK && r->run == 1 && r->session.has_main && !r->settlement);
+    if (success) {
+        if (!r->ready) fprintf(stderr, "phase=%d host=%d pending=%zu blocked=%zu\n", p.phase,
+                               r->session.main.error, r->pending.request, r->pending.blocked_request);
+        CHECK(r->ready && !r->archive_error && !r->pending_unknown && !r->pending.run && !r->receipt->uncertain);
+        CHECK(r->session.main.finish == MU_COMPLETED && p.phase == 7 && p.changed == 2 && p.approvals == 8);
+        CHECK(r->receipt->budget.charged == 7 && mu_budget_left(r->receipt->budget) == 1);
+    } else if (unknown) {
+        CHECK(!lose_edit && !r->ready && r->archive_error && !r->pending_unknown && r->receipt->uncertain);
+        CHECK(r->pending.request == 11 && r->pending.published && r->pending.blocked_request == 12);
+        CHECK(r->session.main.error == MU_HOST_JOURNAL && p.phase == 5 && p.approvals == 7);
+    } else if (p.launch_fault) {
+        CHECK(!r->ready && !r->archive_error && r->pending.request == 2 && r->pending.published);
+        CHECK(r->session.main.finish == MU_COMPLETED && p.phase == 2 && p.approvals == 1);
+    } else {
+        CHECK(!rollback && !r->ready && r->archive_error && r->pending_unknown && r->receipt->uncertain);
+        CHECK(p.phase == 1 && p.approvals == 1);
+        CHECK(r->session.main.error == MU_HOST_JOURNAL && !r->session.main.has_finish);
+    }
+    CHECK(!mu_submission_close(&owner));
+    /* An ordinary handoff cannot turn this disposable candidate into a
+     * host workspace even while its complete original identity still exists. */
+    CHECK(mu_store_open_checked(directory, cfg.workspace, cfg.identity, 0, &store));
+    CHECK(!mu_store_open(directory, NULL, 0, &store) && !mu_store_pending(store, &pending));
+    if (success) CHECK(!pending.run && mu_store_review(store, 1, 2));
+    else if (unknown) CHECK(pending.run == 1 && pending.request == 11 && pending.observed && pending.published);
+    else CHECK(pending.run == 1 && pending.request == 2 && pending.observed && pending.published == p.launch_fault);
+    CHECK(!mu_store_close(store));
+    return success;
+}
+#endif
+
 static void append(const char *root, const char *name, const char *text)
 {
     char path[2048];
@@ -565,7 +683,11 @@ int main(int argc, char **argv)
         free(saved);
         return 0;
     }
+#ifdef MU_WITH_STORE
+    CHECK(argc == 6 || argc == 7);
+#else
     CHECK(argc == 6);
+#endif
     mode = argv[1];
     mu_repository_config_t config = {
         .source = argv[4], .source_id = identity(argv[4]),
@@ -603,6 +725,14 @@ int main(int argc, char **argv)
         CHECK(!mu_repository_close(repo));
         return 0;
     }
+#ifdef MU_WITH_STORE
+    if (argc == 7) {
+        if (!recorded(cfg, mode, argv[6], config.slot)) {
+            CHECK(!mu_repository_close(repo));
+            return 0;
+        }
+    } else
+#endif
     if (!strcmp(mode, "one") || !strcmp(mode, "two"))
         repair(cfg, !strcmp(mode, "one") ? 1 : 2);
     else {
