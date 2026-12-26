@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "check.h"
 #include "mcp/mcp.h"
+#include "actions/local_tools.h"
 #include "mcp/mcp_schema.h"
 #include "shared/posix_output.h"
 #include <poll.h>

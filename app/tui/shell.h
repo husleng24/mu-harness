@@ -16,6 +16,7 @@ typedef struct {
 /** Zero-initialized UI-thread owner. Fields are read-only to the UI except
  * visible (set to zero to hide). No borrows into model history. */
 typedef struct {
+    mu_execution_t latest; /**< Native facts for the last completed shell command only. */
     mu_tui_shell_item_t items[MU_TUI_SHELL_COUNT]; /**< Completed slots followed by at most one proposal. */
     size_t count, visible, pending; /**< Visible and pending slots are one-based, zero for none. */
     int reviewing; /**< Only a fresh, typed confirmation may launch the command. */

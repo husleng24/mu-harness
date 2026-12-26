@@ -1,5 +1,5 @@
 #include "candidate.h"
-#include "actions/workspace.h"
+#include "workspace/transfer.h"
 #include "workspace/operations.h"
 #include "shared/text.h"
 #include <stdlib.h>

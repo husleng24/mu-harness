@@ -1,7 +1,7 @@
 #define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #define _FILE_OFFSET_BITS 64
-#include "workspace.h"
+#include "shared/mutation.h"
 #include "local_internal.h"
 #include "shared/json.h"
 #include <errno.h>
@@ -17,7 +17,6 @@
 #define PATH_CAP 1024u
 #define ARG_CAP 8192u
 #define WRITE_POOL 131072u
-#define PREVIEW_CAP 2048u
 
 typedef struct {
     size_t request, model, action;
@@ -568,61 +567,6 @@ done:
     return error;
 }
 
-static size_t preview_size(const char *s, size_t size)
-{
-    size_t n = size > PREVIEW_CAP ? PREVIEW_CAP : size;
-    while (n && n < size && mu_continuation(s[n])) --n;
-    return n;
-}
-
-/* All fallible result allocation/encoding precedes mutation. After rename only
- * bounded scalar facts and this pre-encoded change object are concatenated. */
-static char *change_json(const char *path, const char *before, size_t before_size,
-                         const char *after, size_t after_size)
-{
-    void *memory = malloc(WRITE_POOL);
-    yyjson_alc allocator;
-    yyjson_mut_doc *doc = NULL;
-    yyjson_mut_val *root;
-    char *encoded, *copy = NULL;
-    size_t n, a, b, start = 0, tail = 0;
-    /* Fit small files whole. For larger ones, trim only shared bytes, so a
-     * late change cannot disappear behind two identical file prefixes. */
-    if (before_size > PREVIEW_CAP || after_size > PREVIEW_CAP) {
-        size_t shorter = before_size < after_size ? before_size : after_size;
-        while (start < shorter && before[start] == after[start]) ++start;
-        while (tail < shorter - start && before[before_size - 1 - tail] == after[after_size - 1 - tail]) ++tail;
-        /* The retained margin exceeds a UTF-8 scalar. Adjustments stay
-         * inside the common bytes and therefore apply to both versions. */
-        start = start > MU_SNIPPET_CONTEXT ? start - MU_SNIPPET_CONTEXT : 0;
-        tail = tail > MU_SNIPPET_CONTEXT ? tail - MU_SNIPPET_CONTEXT : 0;
-        while (start && mu_continuation(before[start])) ++start;
-        while (tail && mu_continuation(before[before_size - tail])) ++tail;
-    }
-    a = preview_size(before + start, before_size - start - tail);
-    b = preview_size(after + start, after_size - start - tail);
-    if (memory == NULL || !yyjson_alc_pool_init(&allocator, memory, WRITE_POOL) ||
-        (doc = yyjson_mut_doc_new(&allocator)) == NULL || (root = yyjson_mut_obj(doc)) == NULL) goto done;
-    yyjson_mut_doc_set_root(doc, root);
-    if (!yyjson_mut_obj_add_str(doc, root, "path", path) ||
-        !yyjson_mut_obj_add_uint(doc, root, "before_bytes", before_size) ||
-        !yyjson_mut_obj_add_uint(doc, root, "after_bytes", after_size) ||
-        (start && !yyjson_mut_obj_add_uint(doc, root, "preview_offset", start)) ||
-        !yyjson_mut_obj_add_strn(doc, root, "before_preview", before + start, a) ||
-        !yyjson_mut_obj_add_strn(doc, root, "after_preview", after + start, b) ||
-        !yyjson_mut_obj_add_bool(doc, root, "preview_truncated", a < before_size || b < after_size)) goto done;
-    encoded = yyjson_mut_write_opts(doc, 0, &allocator, &n, NULL);
-    /* Reserve the envelope before any replacement. Fixed error names,
-     * booleans and the optional verdict with a 64-bit request fit together. */
-    if (encoded == NULL || n > MU_LOCAL_OUTPUT_CAP - 256u) goto done;
-    copy = malloc(n + 1);
-    if (copy != NULL) memcpy(copy, encoded, n + 1);
-done:
-    if (doc != NULL) yyjson_mut_doc_free(doc);
-    free(memory);
-    return copy;
-}
-
 /* Longest pattern prefix still matching after one more byte (KMP). */
 static uint32_t advance_prefix(const char *pattern, const uint32_t *prefix, uint32_t matched, char byte)
 {
@@ -723,40 +667,6 @@ static const char *edit_text(mutation_t *m, const char *old, size_t old_size, ch
     return NULL;
 }
 
-static int write_receipt(char *text, mu_replacement_t result, const char *change, const char *feedback)
-{
-    int n = snprintf(text, MU_LOCAL_OUTPUT_CAP,
-        "{\"applied\":%s,\"durability_confirmed\":%s,\"cleanup_pending\":%s,\"error\":\"%s\",\"cleanup_error\":\"%s\",\"change\":%s%s}",
-        result.applied < 0 ? "null" : result.applied ? "true" : "false", result.durable ? "true" : "false",
-        result.pending ? "true" : "false", result.error ? result.error : "none",
-        result.cleanup_error ? result.cleanup_error : "none", change ? change : "null", feedback);
-    if (n < 0 || (size_t)n >= MU_LOCAL_OUTPUT_CAP) { *text = 0; return -1; }
-    return n;
-}
-
-int mu_workspace_transfer(mu_environment_t *env, const char *path, const char *before,
-    const char *after, const mu_cancel_t *cancel, mu_changes_t *changes, char receipt[MU_LOCAL_OUTPUT_CAP])
-{
-    size_t old_size = before ? strlen(before) : 0, size = strlen(after);
-    char *change = change_json(path, before ? before : "", old_size, after, size);
-    mu_replacement_t result = {.error="result_capacity"};
-    int n;
-    /* The caller already inspected the approved preimage. The environment
-     * compares it again at the actual target. Never borrow model state for
-     * a local transfer; request zero denotes the operator in the report. */
-    if (change) {
-        if (changes && !mu_changes_prepare(changes, path, before, old_size, after, size))
-            result.error = "change_report_capacity";
-        else {
-            result = mu_environment_replace(env, path, before, after, cancel);
-            if (changes) mu_changes_finish(changes, 0, result.applied, result.durable, result.cleanup_error != NULL);
-        }
-    }
-    n = write_receipt(receipt, result, change, "");
-    free(change);
-    return n < 0 || result.error != NULL;
-}
-
 static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_request_t *request,
                    const mu_cancel_t *cancel, mu_tool_output_t *out, mu_changes_t *changes)
 {
@@ -799,7 +709,7 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
     }
     next[new_size] = 0;
     error = "result_capacity";
-    change = change_json(m.path, old, old_size, next, new_size);
+    change = mu_change_json(m.path, old, old_size, next, new_size);
     if (change == NULL) goto done;
     if (exists && new_size == old_size && memcmp(old, next, old_size) == 0) { error = NULL; goto done; }
     {
@@ -832,7 +742,7 @@ done:
             if (n < 0 || (size_t)n >= sizeof(feedback)) { n = -1; goto release; }
         }
     }
-    n = write_receipt(files->output, result, change, feedback);
+    n = mu_write_receipt(files->output, result, change, feedback);
 release:
     release_review(&files->review);
     free(change); free(next); mu_json_close(&m.json);

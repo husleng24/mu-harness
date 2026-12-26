@@ -1,6 +1,5 @@
 #ifndef MU_GIT_INTERNAL_H
 #define MU_GIT_INTERNAL_H
-#include "workspace.h"
 #include "workspace/operations.h"
 #include "shared/text.h"
 

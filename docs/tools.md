@@ -25,7 +25,7 @@ ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 \
 工具使用仓库内已有的 yyjson。默认最小构建不需要它。CMake 链接 `mu_tools`。模型构建自动包含工具，无须额外开启 `MU_BUILD_TOOLS`。
 
 - [`local_tools.h`](../adapters/actions/local_tools.h)：完整 C 契约与本地工具构造器。
-- [`workspace.h`](../adapters/actions/workspace.h)：应用复用的完整文本快照与有界路径补全。快照不分配堆内存，两者均不调度工具或保留句柄。
+- [`snapshot.h`](../environment/workspace/snapshot.h) 和 [`discovery.h`](../environment/workspace/discovery.h)：完整快照、路径补全和有界扫描。扫描同步交付借用的条目，返回覆盖缺口和清理事实；动作层只解析查询、按容量接收整行并编码观察。
 - `local_tools.c`：不可变元数据和静态分派，工具名称只有一个路由来源。
 - `file_ops.c`：共享工作区目录、读取、精确编辑和文件提交。
 - `discovery.c`：按目录描述符遍历和字面文本检索，共用文件模块的稳定读取。

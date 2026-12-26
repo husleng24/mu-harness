@@ -2,7 +2,7 @@
 #include "check.h"
 #include "options.h"
 #include "coding_env.h"
-#include "actions/changes.h"
+#include "workspace/changes.h"
 #include "actions/jobs.h"
 #include "shared/json.h"
 #include <string.h>

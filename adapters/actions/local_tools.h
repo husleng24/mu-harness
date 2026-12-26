@@ -3,15 +3,16 @@
 #include "mu_adapter.h"
 #include "environment.h"
 #include "shared/receipt.h"
+#include "mcp/mcp.h"
+#include "workspace/changes.h"
+#include "context/skills.h"
+#include "context/rules.h"
 
 /** @file local_tools.h
  * @brief Linux and macOS file and foreground-process tools using the common Host contract.
  */
-#define MU_LOCAL_OUTPUT_CAP 32768u /**< Maximum encoded observation bytes per action. */
 #define MU_READ_RANGE_CAP 24576u /**< Requested bytes and quoted text budget per read_file page. */
-#define MU_LOCAL_ARGUMENT_CAP 65536u /**< Maximum JSON argument bytes for write/edit/process. */
 #define MU_LOCAL_EDITS_CAP 8u /**< Maximum exact replacements in one apply_edits proposal. */
-#define MU_DIRECTORY_RULE_CAP 64u /**< Maximum distinct AGENTS.md sources tracked per task. */
 #define MU_LOCAL_VERSION_CAP (8u * 1024u * 1024u) /**< Bytes for task-local overwrite evidence, including records. */
 
 /** Classify local requests without parsing arguments or granting permission. */
@@ -43,10 +44,6 @@ typedef struct {
                         size_t revision, size_t record, mu_bytes_t *output);
 } mu_local_evidence_t;
 
-typedef struct mu_changes mu_changes_t; /**< Optional caller-owned local task report. */
-#define MU_MCP_TOOLS 8u /**< Maximum advertised tools from a single service. */
-typedef struct mu_mcp mu_mcp_t; /**< Local service, never launched implicitly. */
-typedef struct mu_skills mu_skills_t; /**< Authorized per-Run skill catalog. */
 /** Borrowed application queue for one synchronous batch at a time.
  * All callbacks run on the submitting thread. A scheduler on independent
  * threads owns the children; no callback may enter another Host. */

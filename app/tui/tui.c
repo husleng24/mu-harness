@@ -16,8 +16,8 @@
 #include "jobs.h"
 #include "coding_env.h"
 #include "mcp/mcp.h"
-#include "actions/changes.h"
-#include "actions/skills.h"
+#include "workspace/changes.h"
+#include "context/skills.h"
 #include "paths.h"
 #include "shared/posix_output.h"
 #include "view.h"
@@ -352,7 +352,7 @@ static const char *skill_command(ui_t *ui, char *args, mu_turn_input_t *input)
     }
     if (!preview.project_skills && !preview.skills_dir)
         return "Use /skills enable for .agents/skills or --skills-dir /absolute/path for personal skills";
-    error = mu_skills_open(ui->setup.workspace, &ui->setup.identity, preview, &cancel, &skills);
+    error = mu_skills_open(ui->setup.workspace, &ui->setup.identity, preview.project_skills, preview.skills_dir, &cancel, &skills);
     if (error) return error;
     error = mu_skills_show(skills, args, &cancel, ui->inspection, sizeof(ui->inspection));
     mu_skills_close(skills);
@@ -685,7 +685,7 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
                 mu_changes_untracked(ui->env.changes);
                 dirty = 1; follow = 0; scroll = 0; message = NULL;
                 if (ui->env.changes && !strcmp(item->line, MU_CHANGES_GIT)) {
-                    message = mu_changes_git(ui->env.changes, item->cancelled || item->error ? NULL : item->report);
+                    message = mu_changes_git(ui->env.changes, item->cancelled || item->error ? NULL : &ui->shell.latest);
                     if (!message) message = "Git observation recorded locally. See /diff";
                 }
             }

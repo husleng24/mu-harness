@@ -17,13 +17,13 @@
 -      TEXT("Bash with pipefail in . or a relative cwd. Approval per script. No sandbox, stdin or services. PATH=/usr/bin:/bin, locale C. Check exit. First 2048 bytes per stream, possible failure tail. Escaped bytes use \\\\ and \\xHH. If truncated, use read_job with log_job."),
 +      TEXT("Bash with pipefail in . or a relative cwd. Approval per script. No sandbox, stdin or services. PATH=/usr/bin:/bin, locale C. Check exit. First " CAP_STRING(MU_PROCESS_CAPTURE_CAP) " bytes per stream, possible failure tail. Escaped bytes use \\\\ and \\xHH. If truncated, use read_job with log_job."),
        TEXT("{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\",\"minLength\":1},\"cwd\":{\"type\":\"string\"}},\"required\":[\"command\",\"cwd\"],\"additionalProperties\":false}") },
---- a/adapters/actions/local_tools.h
-+++ b/adapters/actions/local_tools.h
-@@ -9,3 +9,3 @@
-  */
--#define MU_LOCAL_OUTPUT_CAP 32768u /**< Maximum encoded observation bytes per action. */
-+#define MU_LOCAL_OUTPUT_CAP 1048576u /**< Maximum encoded observation bytes per action. */
- #define MU_READ_RANGE_CAP 24576u /**< Requested bytes and quoted text budget per read_file page. */
+--- a/adapters/shared/local_limits.h
++++ b/adapters/shared/local_limits.h
+@@ -3,3 +3,3 @@
+ /* Shared by the service, local receipt and action encoders. */
+-#define MU_LOCAL_OUTPUT_CAP 32768u
++#define MU_LOCAL_OUTPUT_CAP 1048576u
+ #define MU_LOCAL_ARGUMENT_CAP 65536u
 --- a/environment/environment.h
 +++ b/environment/environment.h
 @@ -12,3 +12,5 @@

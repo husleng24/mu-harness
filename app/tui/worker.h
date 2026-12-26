@@ -4,7 +4,7 @@
 #include "conversation.h"
 #include "provider.h"
 #include "agents.h"
-#include "actions/worktrees.h"
+#include "workspace/worktrees.h"
 /** @file worker.h
  * @brief One synchronous Host or user shell on a cancellable worker thread.
  */
@@ -49,6 +49,7 @@ typedef struct {
     unsigned char approval_bytes[MU_TASK_ACTION_BYTES]; /**< Owned approval payload copy. */
     mu_host_result_t result; /**< Metadata/views only; cleanup handles are never exposed. */
     mu_bytes_t shell; /**< Shell workers only, completed process report borrowed until close. */
+    const mu_execution_t *execution; /**< Same borrow for local inspection without wire decoding. */
     size_t preview_id, preview_size; /**< Active request and provisional byte count, zero when absent. */
     size_t interrupted; /**< Last incomplete preview's request ID in this Run, zero if none. */
     unsigned char preview[MU_TUI_PREVIEW_CAP]; /**< Snapshot-owned UTF-8, not terminated. */

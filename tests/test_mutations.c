@@ -1,6 +1,6 @@
 #define _GNU_SOURCE
 #include "actions/local_tools.h"
-#include "actions/changes.h"
+#include "workspace/changes.h"
 #include "shared/json.h"
 #include "check.h"
 #include <dirent.h>

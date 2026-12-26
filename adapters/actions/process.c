@@ -3,6 +3,7 @@
 #include "execution/layout.h"
 #include "shell.h"
 #include "shared/json.h"
+#include "shared/escaped.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -76,19 +77,6 @@ const char *mu_jobs_start(mu_jobs_t *jobs, mu_bytes_t args, const mu_cancel_t *c
     return error;
 }
 
-static size_t escaped(const unsigned char *bytes, size_t size, char *text)
-{
-    static const char hex[] = "0123456789abcdef";
-    size_t i, n = 0;
-    for (i = 0; i < size; ++i) {
-        unsigned char ch = bytes[i];
-        if (ch == '\\') { text[n++] = '\\'; text[n++] = '\\'; }
-        else if ((ch >= 32 && ch < 127) || ch == '\n' || ch == '\r' || ch == '\t') text[n++] = (char)ch;
-        else { text[n++] = '\\'; text[n++] = 'x'; text[n++] = hex[ch >> 4]; text[n++] = hex[ch & 15]; }
-    }
-    text[n] = 0;
-    return n;
-}
 static int reserve_stream(yyjson_mut_doc *doc, yyjson_mut_val *root, const char *key, const char *suffix, char *text)
 {
     size_t i;
@@ -112,13 +100,13 @@ static void publish_stream(yyjson_mut_val *root, const char *key, const char *su
     yyjson_mut_val *stream = yyjson_mut_obj_get(root, key);
     size_t head, tail, prefix = HEAD_BYTES;
     if (SEGMENTED && !capture->omitted) {
-        (void)yyjson_mut_set_strn(stream, text, escaped(capture->bytes, capture->size, text));
+        (void)yyjson_mut_set_strn(stream, text, mu_escaped_bytes(capture->bytes, capture->size, text));
         return;
     }
     /* Escape separately, so a gap cannot splice two unrelated lines or
      * bisect a byte escape. Both strings share the preflighted scratch area. */
     if (prefix > capture->size) prefix = capture->size;
-    head = escaped(capture->bytes, prefix, text);
+    head = mu_escaped_bytes(capture->bytes, prefix, text);
     if (SEGMENTED) (void)yyjson_mut_set_strn(yyjson_mut_obj_get(stream, "head"), text, head);
     else {
         (void)yyjson_mut_set_strn(stream, text, head);
@@ -128,7 +116,7 @@ static void publish_stream(yyjson_mut_val *root, const char *key, const char *su
         }
         stream = yyjson_mut_obj_get(root, suffix);
     }
-    tail = escaped(capture->bytes + HEAD_BYTES, capture->size - HEAD_BYTES, text + head);
+    tail = mu_escaped_bytes(capture->bytes + HEAD_BYTES, capture->size - HEAD_BYTES, text + head);
     (void)yyjson_mut_set_uint(yyjson_mut_obj_get(stream, "omitted_bytes"), capture->omitted);
     (void)yyjson_mut_set_strn(yyjson_mut_obj_get(stream, SEGMENTED ? "tail" : "text"), text + head, tail);
 }
@@ -141,7 +129,7 @@ typedef struct {
     int structured;
 } report_t;
 static int run(mu_environment_t *env, const command_t *command, char *output,
-               const mu_cancel_t *cancel, report_t *report, int foreground_tool)
+               const mu_cancel_t *cancel, report_t *report, int foreground_tool, mu_execution_t *facts)
 {
     mu_execution_t result;
     char stdout_text[CAPTURE_BYTES * 4u + 1u], stderr_text[CAPTURE_BYTES * 4u + 1u];
@@ -176,7 +164,9 @@ static int run(mu_environment_t *env, const command_t *command, char *output,
     encoded = yyjson_mut_write_opts(doc, 0, &allocator, &n, NULL);
     if (encoded == NULL || n >= MU_LOCAL_OUTPUT_CAP) goto done;
     allocator.free(allocator.ctx, encoded);
-    if (mu_environment_run(env, command->cwd, command->argv, cancel, &result)) { failed = 1; goto done; }
+    failed = mu_environment_run(env, command->cwd, command->argv, cancel, &result);
+    *facts = result;
+    if (failed) goto done;
     error = result.error;
     if (!result.setup) goto done;
     {
@@ -218,15 +208,16 @@ done:
 }
 
 int mu_process_execute(mu_environment_t *env, const mu_request_t *request,
-    const mu_cancel_t *cancel, char *buffer, mu_tool_output_t *out)
+    const mu_cancel_t *cancel, char *buffer, mu_tool_output_t *out, mu_execution_t *facts)
 {
     command_t command = {0};
     static const unsigned char invalid[] = "invalid_arguments";
     report_t report = {{invalid, sizeof(invalid) - 1}, (const char *)invalid, 0};
     int rc = 0;
     *out = (mu_tool_output_t){request->id, MU_ACTION_ERROR, {NULL, 0}};
+    *facts = (mu_execution_t){.code=-1};
     if (parse_command(&request->data.action.action, &command, NULL))
-        rc = run(env, &command, buffer, cancel, &report, 1);
+        rc = run(env, &command, buffer, cancel, &report, 1, facts);
     mu_json_close(&command.json);
     if (rc) return 1;
     out->status = report.error ? MU_ACTION_ERROR : MU_ACTION_OK;
@@ -236,6 +227,7 @@ int mu_process_execute(mu_environment_t *env, const mu_request_t *request,
 
 struct mu_shell {
     mu_environment_t *env;
+    mu_execution_t facts;
     char output[MU_LOCAL_OUTPUT_CAP];
 };
 
@@ -255,11 +247,16 @@ const char *mu_shell_run(const mu_shell_config_t *config, const char *script,
     shell->env = mu_environment_open(&(mu_environment_config_t){.workspace=config->workspace,
         .identity=&config->identity, .timeout_ms=config->process_timeout_ms});
     if (!shell->env) return "Shell workspace changed or inaccessible";
-    if (run(shell->env, &command, shell->output, cancel, &result, 0))
+    if (run(shell->env, &command, shell->output, cancel, &result, 0, &shell->facts))
         return "Shell cleanup or result failed; effects may remain";
     if (!result.structured) return result.error;
     *report = result.payload;
     return NULL;
+}
+
+const mu_execution_t *mu_shell_facts(const mu_shell_t *owner)
+{
+    return owner ? &owner->facts : NULL;
 }
 
 int mu_shell_close(mu_shell_t *owner)

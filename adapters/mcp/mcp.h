@@ -1,6 +1,12 @@
 #ifndef MU_MCP_H
 #define MU_MCP_H
-#include "actions/local_tools.h"
+#include "mu_adapter.h"
+#include "mu_workspace_id.h"
+#include "shared/local_limits.h"
+#include "shared/receipt.h"
+
+#define MU_MCP_TOOLS 8u /**< Maximum advertised tools from a single service. */
+typedef struct mu_mcp mu_mcp_t; /**< Local service, never launched implicitly. */
 
 /** @file mcp.h
  * @brief One explicit local stdio service per task. Serialized ownership,

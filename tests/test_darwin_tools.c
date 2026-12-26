@@ -1,7 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "actions/local_tools.h"
 #include "candidate.h"
-#include "actions/workspace.h"
+#include "workspace/snapshot.h"
 #include "check.h"
 #include <errno.h>
 #include <fcntl.h>

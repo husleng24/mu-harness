@@ -5,12 +5,7 @@
 /** @file rules.h
  * @brief Per-Run directory guidance, read only with workspace consent.
  */
-typedef struct mu_rules mu_rules_t;
-/** Borrow the workspace and identity through close. Copy the root already sent
- * with USER, NULL for absent. No directory walk here. NULL on resource failure. */
-mu_rules_t *mu_rules_open(const char *workspace, const mu_workspace_id_t *identity, const char *root);
-/** Release all rule versions. NULL accepted. */
-void mu_rules_close(mu_rules_t *rules);
+#include "context/rules.h"
 /** Read authorized rule paths from root to the proposal's parent or cwd.
  * Returns NULL if no unseen change blocks this operation, a public static
  * denial otherwise. No tool execution, approval or version advancement. */

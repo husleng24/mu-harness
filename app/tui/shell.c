@@ -110,6 +110,7 @@ int mu_tui_shell_poll(mu_tui_shell_t *s)
     }
     /* The process owns a byte span, not a C string. Only publish the local
      * copy after the worker, descriptors and child are all reclaimed. */
+    s->latest = view.execution ? *view.execution : (mu_execution_t){.code=-1};
     if (view.shell.size && view.shell.size < sizeof(item->report)) {
         memcpy(item->report, view.shell.data, view.shell.size);
         item->report[view.shell.size] = 0;

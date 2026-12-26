@@ -1,6 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "actions/local_tools.h"
-#include "actions/workspace.h"
+#include "workspace/discovery.h"
 #include "shared/json.h"
 #include "check.h"
 #include <errno.h>
@@ -19,6 +19,11 @@ static mu_bytes_t bytes(const char *s) { return (mu_bytes_t){(const unsigned cha
 
 static int append_on_read;
 static int fail_open;
+/* musl uses openat directly even with _FILE_OFFSET_BITS=64. */
+#ifndef __GLIBC__
+#define __real_openat64 __real_openat
+#define __wrap_openat64 __wrap_openat
+#endif
 int __real_openat64(int, const char *, int, ...);
 int __wrap_openat64(int fd, const char *path, int flags, ...)
 {

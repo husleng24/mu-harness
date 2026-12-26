@@ -27,6 +27,9 @@ typedef struct {
  */
 const char *mu_shell_run(const mu_shell_config_t *config, const char *script,
     const mu_cancel_t *cancel, mu_shell_t **owner, mu_bytes_t *report);
+/** Borrow the native outcome through close, or NULL without an owner.
+ * Only a completed shell report establishes availability. */
+const mu_execution_t *mu_shell_facts(const mu_shell_t *owner);
 /** Release an owner, including NULL. Nonzero retains the owner for close
  * only. Do not execute further work until child cleanup succeeds. */
 int mu_shell_close(mu_shell_t *owner);

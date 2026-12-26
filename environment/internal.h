@@ -26,7 +26,6 @@ typedef struct {
     char *argv[MU_PROGRAM_ARGS + 1];
     const char *cwd;
 } mu_command_t;
-int mu_program_valid(const char *cwd, const char *const *argv, size_t *bytes);
 int mu_process_run(mu_environment_t *env, mu_command_t *command, const mu_cancel_t *cancel,
                    mu_execution_t *result);
 int mu_process_close(mu_process_t *process);

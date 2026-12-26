@@ -3,8 +3,8 @@
 #include "shared/image_limits.h"
 #include "actions/shell.h"
 #include "coding_env.h"
-#include "actions/skills.h"
-#include "actions/changes.h"
+#include "context/skills.h"
+#include "workspace/changes.h"
 #include <errno.h>
 #include <pthread.h>
 #include <signal.h>
@@ -311,6 +311,7 @@ static void *execute_shell(void *context)
     else error = mu_shell_run(&w->shell_config, w->text, &cancel, &w->shell, &report);
     lock(w);
     w->view.shell = report;
+    w->view.execution = mu_shell_facts(w->shell);
     if (error) w->view.error = error;
     w->view.done = 1;
     unlock(w);

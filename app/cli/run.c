@@ -5,11 +5,11 @@
 #include "provider.h"
 #include "approval.h"
 #include "activity.h"
-#include "actions/changes.h"
+#include "workspace/changes.h"
 #include "actions/jobs.h"
 #include "coding_env.h"
 #include "mcp/mcp.h"
-#include "actions/worktrees.h"
+#include "workspace/worktrees.h"
 #include "decision_local.h"
 #ifdef MU_WITH_STORE
 #include "store_cli.h"

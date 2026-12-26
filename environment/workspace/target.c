@@ -13,6 +13,11 @@
 #include <sys/xattr.h>
 #ifdef __APPLE__
 #include <sys/acl.h>
+#elif !defined(RENAME_NOREPLACE)
+/* musl exposes the Linux syscall but not the libc renameat2 wrapper. */
+#include <linux/fs.h>
+#include <sys/syscall.h>
+#define MU_RENAME_SYSCALL
 #endif
 #include <unistd.h>
 
@@ -162,6 +167,8 @@ const char *mu_target_publish(mu_environment_t *env, mu_target_t *t,
     if (t->exists) n = renameat(t->parent, temporary, t->parent, t->leaf);
 #ifdef __APPLE__
     else n = renameatx_np(t->parent, temporary, t->parent, t->leaf, RENAME_EXCL);
+#elif defined(MU_RENAME_SYSCALL)
+    else n = (int)syscall(SYS_renameat2, t->parent, temporary, t->parent, t->leaf, RENAME_NOREPLACE);
 #else
     else n = renameat2(t->parent, temporary, t->parent, t->leaf, RENAME_NOREPLACE);
 #endif

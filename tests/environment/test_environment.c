@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "environment.h"
+#include "workspace/discovery.h"
 #include "check.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -11,6 +12,14 @@
 #include <unistd.h>
 
 static int cancelled(void *ctx) { (void)ctx; return 1; }
+
+static int match(void *ctx, const char *name, int directory, const mu_scan_hit_t *hit)
+{
+    int *seen = ctx;
+    CHECK(!directory && !strcmp(name,"project-check") && hit && hit->line == 4);
+    CHECK(hit->size >= 6 && !memcmp(hit->snippet,"printf",6));
+    return ++*seen == 1;
+}
 
 static void background(const char *path, const mu_workspace_id_t *id)
 {
@@ -70,6 +79,11 @@ static void stage(const char *path, const mu_workspace_id_t *id)
         CHECK(mu_environment_read(env, "out", &cancel, data, sizeof(data), &n, &error) == MU_WORKSPACE_OK);
         CHECK(n == 3 && !strcmp(data, "one"));
         CHECK(!mkdir("unexpected", 0700));
+        {
+            mu_scan_query_t q = {.directory=".",.pattern="*"};
+            mu_scan_result_t status;
+            CHECK(mu_workspace_scan(env,&q,&cancel,match,NULL,&status));
+        }
         CHECK(!mu_environment_run(env, ".", argv, &cancel, &result) && result.error && !result.started);
         CHECK(mu_environment_replace(env, "out", "one", "two", &cancel).error);
         CHECK(mu_environment_read(env, "out", &cancel, data, sizeof(data), &n, &error) == MU_WORKSPACE_ERROR && !n);
@@ -124,6 +138,14 @@ int main(void)
     CHECK(mu_environment_read(env, "project-check", &cancel, bytes, 4, &n, &error) == MU_WORKSPACE_ERROR && !n);
     CHECK(mu_environment_read(env, "project-check", &cancel, bytes, sizeof(bytes), &n, &error) == MU_WORKSPACE_OK);
     CHECK(n == strlen(script) && !strcmp(bytes, script));
+    {
+        mu_scan_query_t q = {.directory=".",.pattern="project-*",.literal="FAIL"};
+        mu_scan_result_t coverage;
+        int seen = 0;
+        CHECK(!mu_workspace_scan(env,&q,&cancel,match,&seen,&coverage) && seen==1 && !coverage.truncated);
+        CHECK(!mu_workspace_scan(env,&q,&cancel,match,&seen,&coverage) && seen==2 && coverage.truncated && coverage.gap_reason);
+        CHECK(mu_workspace_scan(env,&q,&stop,match,&seen,&coverage) && seen==2);
+    }
     CHECK(!mu_environment_run(env, ".", argv, &stop, &result) && result.cancelled && !result.started);
     CHECK(!mu_environment_run(env, "..", argv, &cancel, &result) && result.error && !result.started);
     CHECK(!mu_environment_run(env, ".", argv, &cancel, &result));

@@ -2,8 +2,8 @@
 #include "agents.h"
 #include "actions/local_tools.h"
 #include "coding_env.h"
-#include "actions/skills.h"
-#include "actions/changes.h"
+#include "context/skills.h"
+#include "workspace/changes.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -221,7 +221,8 @@ static mu_context_result_t prepare_task(const mu_task_options_t *options, mu_tur
     t->local.root_rules = t->context.root_rules;
     if (options->scope.project_skills || options->scope.skills_dir) {
         char *json = NULL;
-        *error = mu_skills_open(options->workspace, t->local.expected, options->scope, &config->cancel, &t->local.catalog);
+        *error = mu_skills_open(options->workspace, t->local.expected, options->scope.project_skills,
+            options->scope.skills_dir, &config->cancel, &t->local.catalog);
         if (!*error) *error = mu_skills_context(t->local.catalog, turn.skill, &config->cancel, &json);
         if (!*error && !mu_task_context_add(&t->context, "skills", json)) *error = "Skill context too large";
         free(json);

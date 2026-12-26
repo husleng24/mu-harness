@@ -1,7 +1,8 @@
 #define _POSIX_C_SOURCE 200809L
 #define _FILE_OFFSET_BITS 64
 #include "worktrees.h"
-#include "git_internal.h"
+#include "git/git_internal.h"
+#include "transfer.h"
 #include "shared/json.h"
 #include <dirent.h>
 #include <errno.h>

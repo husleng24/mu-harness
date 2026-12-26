@@ -1,7 +1,6 @@
 #include "mcp.h"
 #include "mcp_schema.h"
-#include "actions/jobs.h"
-#include "actions/jobs_internal.h"
+#include "environment.h"
 #include "shared/text.h"
 #include "shared/posix_output.h"
 #include <inttypes.h>
@@ -24,7 +23,9 @@ typedef struct {
 struct mu_mcp {
     mu_jobs_t *jobs;
     char id[MU_JOB_HANDLE], name[25];
-    char *configuration, *launch;
+    char *configuration;
+    mu_json_t program;
+    const char *cwd, *argv[MU_PROGRAM_ARGS + 1];
     uint64_t timeout, expiry, offset, sequence;
     size_t count, used;
     int ready;
@@ -59,30 +60,26 @@ static void release_specs(mu_mcp_t *s)
 }
 static int configure(mu_mcp_t *s, const char *configuration)
 {
-    mu_json_t json = {0};
-    yyjson_val *root;
-    yyjson_mut_doc *doc = NULL;
-    yyjson_mut_val *copy;
+    yyjson_val *root, *argv;
     const char *name;
-    int valid = 0, pty;
-    size_t n;
-    if (!configuration || !mu_json_read(&json, configuration, strlen(configuration), MU_MCP_CONFIGURATION))
-        goto done;
-    root = yyjson_doc_get_root(json.doc);
+    size_t n, i;
+    if (!configuration || !mu_json_read(&s->program, configuration, strlen(configuration), MU_MCP_CONFIGURATION))
+        return 0;
+    root = yyjson_doc_get_root(s->program.doc);
     name = mu_json_string(yyjson_obj_get(root, "name"));
     if (!mu_json_object(root) || !mu_json_tree(root) || yyjson_obj_size(root) != 3 ||
-        !word(name, sizeof(s->name)-1) || !(s->configuration = yyjson_write_opts(json.doc,
-            YYJSON_WRITE_ESCAPE_UNICODE, NULL, &n, NULL)) || n > MU_MCP_CONFIGURATION ||
-        !(doc = yyjson_doc_mut_copy(json.doc, NULL))) goto done;
+        !word(name, sizeof(s->name)-1) || !(s->configuration = yyjson_write_opts(s->program.doc,
+            YYJSON_WRITE_ESCAPE_UNICODE, NULL, &n, NULL)) || n > MU_MCP_CONFIGURATION) return 0;
     strcpy(s->name, name);
-    copy = yyjson_mut_doc_get_root(doc);
-    if (!yyjson_mut_obj_remove_key(copy, "name") || !yyjson_mut_obj_add_bool(doc, copy, "pty", false) ||
-        !(s->launch = yyjson_mut_write(doc, 0, NULL))) goto done;
-    valid = !mu_process_validate_start(&(mu_action_t){.arguments=bytes(s->launch)}, &pty) && !pty;
-done:
-    yyjson_mut_doc_free(doc);
-    mu_json_close(&json);
-    return valid;
+    /* Borrow only from the owned configuration. Launch copies argv again
+     * before the collector can outlive the caller's startup frame. */
+    s->cwd = mu_json_string(yyjson_obj_get(root, "cwd"));
+    argv = yyjson_obj_get(root, "argv");
+    n = yyjson_arr_size(argv);
+    if (!n || n > MU_PROGRAM_ARGS) return 0;
+    for (i = 0; i < n; ++i)
+        if (!(s->argv[i] = mu_json_string(yyjson_arr_get(argv, i)))) return 0;
+    return mu_program_valid(s->cwd, s->argv, &n);
 }
 mu_mcp_t *mu_mcp_open(const char *workspace, const mu_workspace_id_t *id, const char *configuration,
                        uint64_t timeout_ms, const char **error)
@@ -136,7 +133,7 @@ int mu_mcp_stop(mu_mcp_t *s)
     end = until(250);
     while (mu_posix_now_ms() < end && !mu_jobs_status(s->jobs, s->id, &state) && !state.done) {
         if (!state.closed && !state.pending)
-            (void)mu_jobs_input(s->jobs, s->id, (mu_bytes_t){0}, 1);
+            (void)mu_jobs_send(s->jobs, s->id, NULL, 0, 1);
         (void)poll(NULL, 0, 5);
     }
     if (mu_jobs_stop(s->jobs, s->id) || mu_jobs_forget(s->jobs, s->id)) return 1;
@@ -150,7 +147,7 @@ int mu_mcp_close(mu_mcp_t *s)
     if (mu_mcp_stop(s) || mu_jobs_close(s->jobs)) return 1;
     release_specs(s);
     free(s->configuration);
-    free(s->launch);
+    mu_json_close(&s->program);
     free(s);
     return 0;
 }
@@ -235,7 +232,7 @@ const char *mu_mcp_guard(mu_mcp_t *s)
 
 static int send_line(mu_mcp_t *s, const char *line, size_t n)
 {
-    return n <= MU_JOB_INPUT && !mu_jobs_input(s->jobs, s->id, (mu_bytes_t){(const unsigned char *)line,n}, 0);
+    return n <= MU_JOB_INPUT && !mu_jobs_send(s->jobs, s->id, (const unsigned char *)line, n, 0);
 }
 
 static void notify_cancel(mu_mcp_t *s)
@@ -459,7 +456,7 @@ const char *mu_mcp_start(mu_mcp_t *s, const mu_cancel_t *cancel)
     s->used = 0; s->offset = 0; s->fault = NULL;
     *s->diagnostics = 0;
     s->expiry = until(s->timeout);
-    error = mu_jobs_start(s->jobs, bytes(s->launch), cancel, s->id);
+    error = mu_jobs_launch(s->jobs, s->cwd, s->argv, 0, cancel, s->id);
     if (!error) error = discover(s, cancel);
     if (error) {
         s->fault = error;

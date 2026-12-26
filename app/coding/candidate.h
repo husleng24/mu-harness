@@ -1,6 +1,7 @@
 #ifndef MU_CANDIDATE_H
 #define MU_CANDIDATE_H
-#include "actions/local_tools.h"
+#include "environment.h"
+#include "shared/local_limits.h"
 typedef struct mu_candidate mu_candidate_t;
 
 /** @file candidate.h

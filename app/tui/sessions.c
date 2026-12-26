@@ -3,7 +3,7 @@
 #include "decimal.h"
 #include "queue.h"
 #include "shared/json.h"
-#include "actions/changes.h"
+#include "workspace/changes.h"
 #include <errno.h>
 #include <inttypes.h>
 #include <stdarg.h>

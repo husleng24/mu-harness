@@ -1,5 +1,5 @@
 #include "local_internal.h"
-#include "changes.h"
+#include "workspace/changes.h"
 #include "rules.h"
 #include "skills.h"
 #include "mcp/mcp.h"
@@ -284,9 +284,10 @@ static int execute(void *state, const mu_request_t *request, const mu_cancel_t *
     }
     if (operation == MU_LOCAL_PROCESS) {
         int rc;
+        mu_execution_t facts;
         mu_changes_untracked(local->scope.changes);
-        rc = mu_process_execute(local->environment, request, cancel, local->output, output);
-        mu_changes_command(local->scope.changes, request->id, rc ? NULL : output);
+        rc = mu_process_execute(local->environment, request, cancel, local->output, output, &facts);
+        mu_changes_command(local->scope.changes, request->id, &facts);
         return rc;
     }
     if (operation == MU_LOCAL_READ) {

@@ -1,6 +1,8 @@
 #ifndef MU_CHANGES_H
 #define MU_CHANGES_H
-#include "local_tools.h"
+#include "environment.h"
+#include "shared/local_limits.h"
+typedef struct mu_changes mu_changes_t; /**< Optional caller-owned local task report. */
 #include "shared/receipt.h"
 
 /** @file changes.h
@@ -44,15 +46,30 @@ const char *mu_changes_select_feedback(mu_changes_t *changes, const char *actual
  * becomes a new oracle. Requires read consent for both relative paths.
  * Returns a snapshot verdict only; neither file is locked against writers. */
 mu_check_t mu_changes_check(mu_changes_t *changes, const char *actual, const char *reference);
+/** Advance the report's local Run number before dispatch. Nonzero on success. */
+int mu_changes_enter(mu_changes_t *changes);
+/** Record native command facts for a request, not proof of Host publication. */
+void mu_changes_command(mu_changes_t *changes, size_t request, const mu_execution_t *facts);
+/** Before a conditional write, stage copies of both images. NULL old means
+ * absent. Success requires exactly one finish, even if the write fails. */
+int mu_changes_prepare(mu_changes_t *changes, const char *path, const char *old, size_t old_size,
+                       const char *next, size_t new_size);
+/** Settle an optional prepared change without allocating. Request zero is
+ * reserved for a local operator. Applied can be -1 for an unknown effect. */
+void mu_changes_finish(mu_changes_t *changes, size_t request, int applied, int durable, int cleanup);
+/** After finish, return a static verdict for the explicitly selected public
+ * output, or NULL. No retry or implication of final acceptance. */
+const char *mu_changes_feedback(mu_changes_t *changes, const char *path, int applied, int failed,
+                                const mu_cancel_t *cancel);
 /** Withdraw live applicability after a possible untracked effect. NULL is a no-op. */
 void mu_changes_untracked(mu_changes_t *changes);
 /** Shell proposal for optional local Git observations. Requires the same
  * explicit confirmation as other local commands on every invocation. */
 #define MU_CHANGES_GIT "!!git --no-optional-locks -c core.fsmonitor=false status --porcelain=v2 --branch --no-ahead-behind --untracked-files=all -- ."
-/** Consume a local shell receipt for MU_CHANGES_GIT. The first complete
+/** Consume native shell facts for MU_CHANGES_GIT. The first complete
  * observation is immutable. Later observations replace only the latest.
  * A static error leaves a visible coverage warning. */
-const char *mu_changes_git(mu_changes_t *changes, const char *report);
+const char *mu_changes_git(mu_changes_t *changes, const mu_execution_t *facts);
 /** Additional facts about this inspection. Zero-initialize before use. */
 typedef struct {
     int updated; /**< New drift or invalidation to checkpoint. */

@@ -75,6 +75,10 @@ typedef struct {
     char log[MU_JOB_HANDLE]; /**< Optional retained execution; empty without a published log. */
     const char *error; /**< NULL only on an observed successful command. */
 } mu_execution_t;
+/** Validate a relative working directory and NULL-terminated program
+ * arguments without I/O. On success return nonzero and write the copied
+ * argument size (including terminators) to the caller's bytes slot. */
+int mu_program_valid(const char *cwd, const char *const *argv, size_t *bytes);
 /** Execute argv directly, with no shell interpretation or inherited stdin.
  * cwd is "." or a relative directory. argv must be NULL-terminated and fit
  * MU_PROGRAM_ARGS and MU_PROGRAM_BYTES. PATH=/usr/bin:/bin, C locale.

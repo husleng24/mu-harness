@@ -1,9 +1,7 @@
 #include "changes_internal.h"
-#include "local_internal.h"
-#include "workspace.h"
 #include "shared/recheck.h"
 #include "shared/text.h"
-#include "shared/json.h"
+#include "shared/escaped.h"
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -146,26 +144,16 @@ int mu_changes_enter(mu_changes_t *s)
     ++s->run;
     return 1;
 }
-void mu_changes_command(mu_changes_t *s, size_t id, const mu_tool_output_t *out)
+void mu_changes_command(mu_changes_t *s, size_t id, const mu_execution_t *facts)
 {
-    mu_json_t doc = {0};
     time_t now;
     if (!s) return;
     now = time(NULL);
     s->command.run = s->run;
     s->command.request = id;
     s->command.epoch = now > 0 ? (size_t)now : 0;
-    s->command.returned = 0;
-    if (out && mu_json_read(&doc, out->output.data, out->output.size, MU_LOCAL_OUTPUT_CAP)) {
-        yyjson_val *root = yyjson_doc_get_root(doc.doc);
-        yyjson_val *code = yyjson_obj_get(root, "exit_code");
-        if (yyjson_is_true(yyjson_obj_get(root, "started")) && yyjson_is_uint(code) &&
-            yyjson_get_uint(code) <= 255) {
-            s->command.returned = 1;
-            s->command.code = (int)yyjson_get_uint(code);
-        }
-    }
-    mu_json_close(&doc);
+    s->command.returned = facts && facts->started && facts->code >= 0 && facts->code <= 255;
+    s->command.code = s->command.returned ? facts->code : 0;
 }
 int mu_changes_prepare(mu_changes_t *s, const char *path, const char *old, size_t old_size,
                        const char *next, size_t new_size)
@@ -202,25 +190,19 @@ void mu_changes_untracked(mu_changes_t *s)
     s->untracked = 1;
     for (i = 0; i < s->checks; ++i) s->tests[i].uncertain = 1;
 }
-const char *mu_changes_git(mu_changes_t *s, const char *report)
+const char *mu_changes_git(mu_changes_t *s, const mu_execution_t *facts)
 {
-    mu_json_t doc = {0};
     if (!s) return "Task report unavailable";
     s->git_gap = 1;
-    if (report && mu_json_read(&doc, (const unsigned char *)report, strlen(report), MU_LOCAL_OUTPUT_CAP)) {
-        yyjson_val *root = yyjson_doc_get_root(doc.doc);
-        const char *text = mu_json_string(yyjson_obj_get(root, "stdout"));
-        const char *diagnostic = mu_json_string(yyjson_obj_get(root, "stderr"));
-        const char *error = mu_json_string(yyjson_obj_get(root, "error"));
-        if (error && !strcmp(error, "none") && text && !strncmp(text, "# branch.oid ", 13) &&
-            strlen(text) < sizeof(s->git_last) && diagnostic && !*diagnostic &&
-            yyjson_is_false(yyjson_obj_get(root, "stdout_truncated")) &&
-            yyjson_is_false(yyjson_obj_get(root, "output_incomplete"))) {
-            strcpy(*s->git_base ? s->git_last : s->git_base, text);
+    if (facts && facts->started && !facts->error && !facts->code && !facts->incomplete &&
+        !facts->streams[1].size && !facts->streams[1].omitted) {
+        const mu_stream_t *data = &facts->streams[0];
+        if (!data->omitted && data->size >= 13 && data->size <= MU_PROCESS_CAPTURE_CAP &&
+            !memcmp(data->bytes, "# branch.oid ", 13)) {
+            (void)mu_escaped_bytes(data->bytes, data->size, *s->git_base ? s->git_last : s->git_base);
             s->git_gap = 0;
         }
     }
-    mu_json_close(&doc);
     return s->git_gap ? "Git status unavailable or incomplete. Inspect /shell" : NULL;
 }
 static mu_check_t compare(mu_changes_t *s, const char *actual, const char *reference, const mu_cancel_t *cancel)

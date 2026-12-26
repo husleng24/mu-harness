@@ -1,6 +1,6 @@
 #ifndef MU_WORKTREES_H
 #define MU_WORKTREES_H
-#include "local_tools.h"
+#include "changes.h"
 
 /** @file worktrees.h
  * @brief One explicitly chosen private directory for a batch of up to two

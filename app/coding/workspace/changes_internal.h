@@ -1,7 +1,7 @@
 #ifndef MU_CHANGES_INTERNAL_H
 #define MU_CHANGES_INTERNAL_H
 #include "changes.h"
-#include "workspace.h"
+#include "workspace/operations.h"
 
 /* Charge both the baseline and all live comparison inputs. Reserve before
  * file replacement, including when an old tip must remain on abort. */
