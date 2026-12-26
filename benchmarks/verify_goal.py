@@ -267,6 +267,23 @@ def check_control(m, group, name, item, *, rebuilt=False):
                     'incorrect nop/oracle')
         if name.startswith('grade_D'):
             deep_swe.verify_controls(task['id'], item['rows'])
+            disk, identity = item['disk'], item['identity']
+            for key in ('head', 'tree'):
+                fingerprint(identity[key], 40)
+            fingerprint(disk['disk_sha256'])
+            fingerprint(disk['config_sha256'])
+            require(disk['config_sha256'] == task['image_sha256'] and integer(disk['bytes'], 1) % 512 == 0
+                    and disk['disk_sha256'] == identity['disk_sha256'] == task['input_sha256']
+                    and identity['clean'] is True, 'grader disk or initial tree drift')
+            for n, run in enumerate(item['rows']):
+                require(run['head'] == identity['head'] and run['tree'] == identity['tree']
+                        and integer(run['guest_exit']) == 0 and integer(run['cpu']) == 2
+                        and integer(run['memory_mib']) == 8192, 'different grader environments')
+                for key in ('job_sha256', 'initrd_sha256', 'patch_sha256', 'log_sha256'):
+                    fingerprint(run[key])
+                    if n:
+                        require(run[key] != item['rows'][0][key], 'reused grader control')
+            require(item['rows'][0]['patch_sha256'] == sha(b''), 'nop changed files')
     else:
         fingerprint(item['log_sha256'])
         require(integer(item['exit']) == 0 and names(item['passed']) == sorted(CASES[name]),

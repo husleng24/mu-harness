@@ -50,8 +50,14 @@ def control(name, manifest, platform, version):
         return dict(exit=0, total=106)
     if name.startswith('grade_'):
         task = manifest['tasks'][name[-2:]]
-        return dict(verifier_sha256=task['verifier_sha256'], rows=[
+        identity = dict(head=digest('head')[:40], tree=digest('tree')[:40],
+                        disk_sha256=task['input_sha256'], clean=True)
+        disk = dict(disk_sha256=task['input_sha256'], config_sha256=task['image_sha256'], bytes=512)
+        return dict(verifier_sha256=task['verifier_sha256'], disk=disk, identity=identity, rows=[
             dict(task='datacurve/' + task['id'], checksum=task['checksum'], valid=True,
+                 head=identity['head'], tree=identity['tree'], guest_exit=0, cpu=2, memory_mib=8192,
+                 job_sha256=digest('job'+agent), initrd_sha256=digest('image'+agent),
+                 log_sha256=digest('log'+agent), patch_sha256=digest(agent if passed else ''),
                  agent=agent, rewards=grade(task, passed))
             for passed, agent in enumerate(('nop', 'oracle'))])
     result = dict(exit=0, passed=goal.CASES[name], log_sha256=digest(name + platform + version))
@@ -328,7 +334,11 @@ class VerifierTests(unittest.TestCase):
                              ('feedback', lambda x: x['cases'][1].update(approvals=1)),
                              ('checkpoint_sqlite', lambda x: x[0].update(expected=False)),
                              ('chat_smoke', lambda x: x[0].update(recovered=False)),
-                             ('grade_D1', lambda x: x['rows'][0]['rewards'].update(reward=1))]:
+                             ('grade_D1', lambda x: x['rows'][0]['rewards'].update(reward=1)),
+                             ('grade_D1', lambda x: x['rows'][1].update(tree=digest('different')[:40])),
+                             ('grade_D1', lambda x: x['rows'][1].update(guest_exit=1)),
+                             ('grade_D1', lambda x: x['rows'][1].update(patch_sha256=digest(''))),
+                             ('grade_D1', lambda x: x['disk'].update(disk_sha256=digest('different')))]:
             original = self.read(row)
             data = self.read(row)
             mutate(data['details'][name])
