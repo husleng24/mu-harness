@@ -387,12 +387,30 @@ static void begin_run(mu_task_t *task)
     task->used = 1;
     task->tools = mu_local_select(&task->local, task->scope);
 }
+/* Do not compare padding or require identical struct representations. Only
+ * the journal may be supplied later, after loading the workspace identity. */
+static int same_policy(const mu_host_config_t *a, const mu_host_config_t *b)
+{
+    return a->kernel.max_steps == b->kernel.max_steps && a->kernel.max_actions == b->kernel.max_actions &&
+        a->kernel.action_bytes == b->kernel.action_bytes && !b->user_attachment.size &&
+        a->cancel.requested == b->cancel.requested && a->cancel.context == b->cancel.context &&
+        a->authorize == b->authorize && a->authorize_request == b->authorize_request &&
+        a->authorization_context == b->authorization_context &&
+        a->observe == b->observe && a->observer_context == b->observer_context &&
+        a->steer == b->steer && a->steering_context == b->steering_context &&
+        a->reserve_model == b->reserve_model && a->budget_context == b->budget_context &&
+        (!a->journal || a->journal == b->journal);
+}
 mu_result_t mu_task_run(mu_task_t *task, const mu_session_config_t *config,
     const mu_model_adapter_t *model, const mu_model_adapter_t *summary, mu_session_result_t *result)
 {
     mu_result_t rc;
-    mu_session_config_t run = *config;
+    mu_session_config_t run;
     if (task->used || !task->storage.kernel || task->settlement) return MU_INVALID_STATE;
+    if (!config || !model || !result || !same_policy(&task->config, &config->host)) return MU_INVALID_ARGUMENT;
+    run = *config;
+    run.host = task->config;
+    run.host.journal = config->host.journal;
     begin_run(task);
     task->model = *model;
     mu_agents_begin(task->scope.delegate, &run.host, run.host.journal != NULL);

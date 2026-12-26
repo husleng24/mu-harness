@@ -1,10 +1,15 @@
 #include "conversation.h"
 #include "agents.h"
 #include "coding_env.h"
+#include "workspace/operations.h"
+#include "evidence/log.h"
 #include <stdlib.h>
+#include <unistd.h>
 
 struct mu_conversation {
     mu_task_options_t options;
+    mu_workspace_id_t identity;
+    mu_coding_env_t owned;
     mu_host_storage_t storage;
     mu_host_session_t host;
     mu_task_t *retained;
@@ -19,11 +24,27 @@ static mu_conversation_t *open_conversation(const mu_task_options_t *options,
 {
     mu_conversation_t *s;
     mu_host_config_t config = mu_task_host_config(options->steps);
+    int root;
     if (!options->allow_read) { *error = "Workspace read/send consent required"; return NULL; }
+    if (options->runtime || options->candidate.output || !mu_task_candidate_scope(options)) {
+        *error = "Restricted candidates require a one-shot task"; return NULL;
+    }
     *error = "Cannot allocate bounded session storage";
     s = calloc(1, sizeof(*s));
     if (s == NULL) return NULL;
     s->options = *options; s->options.text = NULL;
+    if (s->options.plan) mu_task_restrict_plan(&s->options);
+    root = mu_workspace_root(options->workspace, options->workspace_id, &s->identity);
+    if (root < 0 || close(root)) {
+        *error = "Cannot bind session workspace"; free(s); return NULL;
+    }
+    s->options.workspace_id = &s->identity;
+    /* A narrower conversation needs its own foreground logs, not a fresh
+     * one-turn owner or the caller's wider background inventory. */
+    if (!s->options.jobs && mu_jobs_background(s->options.scope.jobs)) s->options.scope.jobs = NULL;
+    *error = mu_coding_env_bind(&s->owned, &s->options, &s->identity, &s->options.scope);
+    if (*error) { free(s); return NULL; }
+    *error = "Cannot allocate bounded session storage";
     if (!mu_task_storage_init(&s->storage, &config.kernel) ||
         (journal ? mu_host_session_init_logged(&s->host, model, &s->storage, journal)
                  : mu_host_session_init(&s->host, model, &s->storage)) != MU_OK) {
@@ -189,11 +210,26 @@ mu_context_t mu_conversation_context(const mu_conversation_t *s)
 }
 int mu_conversation_close(mu_conversation_t *s)
 {
+#ifdef MU_WITH_STORE
+    int was_ready = mu_conversation_ready(s);
+    size_t live = s && s->options.receipt ? s->options.receipt->live : 0;
+#endif
     if (s == NULL) return 0;
     s->failed = 1;
+    if (s->owned.mcp || mu_jobs_background(s->owned.jobs)) {
+        mu_receipt_t *receipt = s->options.receipt;
+        if (mu_coding_env_stop(s->owned.mcp, s->owned.jobs, NULL) ||
+            mu_coding_env_record(s->options.scope.mcp, s->options.scope.jobs, receipt)) return 1;
+#ifdef MU_WITH_STORE
+        /* Closing a healthy session may be the first stop of its own jobs.
+         * Do not synthesize a turn or retry a failed journal operation. */
+        if (was_ready && receipt && live != receipt->live && s->history &&
+            mu_history_position(s->history).turns && mu_history_save(s->history)) return 1;
+#endif
+    }
     if (mu_task_close(s->retained) != 0) return 1;
     s->retained = NULL;
-    if (mu_host_session_close(&s->host) != 0) return 1;
+    if (mu_host_session_close(&s->host) != 0 || mu_coding_env_close(&s->owned)) return 1;
 #ifdef MU_WITH_STORE
     if (s->history) mu_history_track(s->history, NULL);
 #endif

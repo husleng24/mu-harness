@@ -151,7 +151,9 @@ const char *mu_task_settlement(const mu_task_t *task);
  * have been loaded. The queue outlives the Run. Return zero on success. */
 int mu_task_attach_agents(mu_task_t *task, mu_delegation_t *queue);
 /** Run once with the single-task Memory coordinator and the Host policy used
- * at open (a journal may be attached before dispatch). Model configuration must
+ * at open. Only an absent journal may be bound later. A policy mismatch
+ * returns MU_INVALID_ARGUMENT without dispatch, settlement or consuming the
+ * task. The caller still owns cleanup. Model configuration must
  * outlive cleanup. The task owns retained main model/tool cleanup; the caller
  * owns any unclosed_summary in the result. History borrows task storage.
  * Stops owned services even on dispatch failure; inspect mu_task_settlement.

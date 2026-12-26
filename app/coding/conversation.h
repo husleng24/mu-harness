@@ -12,10 +12,13 @@ typedef enum {
     MU_CONVERSATION_ERROR /**< Assembly/API failure without a Host result; diagnostic set. */
 } mu_conversation_result_t;
 /** Allocate existing bounded storage, without model/credential/tool/rule I/O.
- * Options and model descriptor are copied. Keep borrowed strings, workspace
- * identity and model configuration immutable through successful close. Supply
- * cross-Run resources in options->scope; their owners and the optional receipt
- * must outlive the session. Read/send consent is required. Supply text per Run.
+ * Requires read/send consent. Pins the opened workspace identity, checks any
+ * supplied identity, narrows planning grants and prepares cross-Run resources.
+ * No one-shot candidate, service launch or implicit execution permission.
+ * Options and model descriptor are copied. Keep borrowed strings, model
+ * configuration, optional receipt and any supplied scope owners live through
+ * successful close. Missing resources (including foreground logs with exec)
+ * belong to this conversation. Supply text per Run.
  * @return Owned session, or NULL with a static diagnostic and no retained resources.
  */
 mu_conversation_t *mu_conversation_open(const mu_task_options_t *options,
@@ -59,7 +62,9 @@ mu_conversation_result_t mu_conversation_run(mu_conversation_t *session, mu_turn
 int mu_conversation_ready(const mu_conversation_t *session);
 /** @return Committed-only borrowed prefix; query only when no run is active. */
 mu_context_t mu_conversation_context(const mu_conversation_t *session);
-/** Release retained task cleanup, then the native model and storage; NULL succeeds.
+/** Stop owned processes, settle their receipt, then release retained task
+ * cleanup, the native model, owned resources and storage. NULL succeeds.
+ * Failed persistence is reported once, never retried by another close.
  * Nonzero retains the entire owner and its external configuration for explicit
  * cleanup only. Never replay work. Successful close invalidates all borrows.
  */

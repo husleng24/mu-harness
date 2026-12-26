@@ -519,6 +519,18 @@ static void coding_environment(const char *root)
         o.mcp_config = NULL;
         CHECK(mu_task_open(&o, &config, &task, &error) == MU_CONTEXT_OK);
         CHECK(!mu_jobs_launch(mu_task_jobs(task), ".", argv, 0, &config.cancel, handle));
+        /* An unchanged task may attach a journal, not swap the policy that
+         * admitted its environment. Rejections must not consume the Run. */
+        session.host.authorize_request = approve;
+        CHECK(mu_task_run(task, &session, &model, NULL, &result) == MU_INVALID_ARGUMENT);
+        session.host = config;
+        session.host.cancel.requested = cancelled;
+        CHECK(mu_task_run(task, &session, &model, NULL, &result) == MU_INVALID_ARGUMENT);
+        session.host = config;
+        ++session.host.kernel.max_steps;
+        CHECK(mu_task_run(task, &session, &model, NULL, &result) == MU_INVALID_ARGUMENT);
+        CHECK(!mu_jobs_status(mu_task_jobs(task), handle, &status) && !status.done && !probe.round);
+        session.host = config;
         CHECK(mu_task_run(task, &session, &model, NULL, &result) == MU_OK);
         CHECK(!probe.round && result.error == MU_SESSION_BUDGET);
         CHECK(!mu_jobs_status(mu_task_jobs(task), handle, &status) && status.done && status.stopped);
