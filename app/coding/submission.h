@@ -62,6 +62,7 @@ typedef struct {
     int incomplete, cancelled; /**< Required inspection missing or cancelled, not an inferred rollback. */
     int ready; /**< Protocol and selected gates passed. Does not imply goal success or delivery. */
     const char *preview; /**< Complete local preview requiring separate approval, or NULL. */
+    mu_comparison_t comparison; /**< Selected final inspection, zero if none or unavailable. */
 } mu_submission_result_t;
 
 /** Same selection as the default CLI (Decision, two recent groups). No

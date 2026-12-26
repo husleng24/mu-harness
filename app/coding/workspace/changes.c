@@ -260,6 +260,28 @@ static mu_check_t applicable(const check_t *c)
     return c->result;
 }
 
+static mu_comparison_t evidence(const check_t *c)
+{
+    const file_t *actual = c->actual;
+    mu_comparison_t result = {.history=c->result, .current=applicable(c), .tested=c->tested};
+    if ((result.current == MU_CHECK_PASS || result.current == MU_CHECK_FAIL) && actual->version &&
+        actual->version < c->tested && !actual->uncertain && same(c->sample, actual->tip)) {
+        result.version = actual->version;
+        result.run = actual->run;
+        result.request = actual->request;
+    }
+    return result;
+}
+mu_comparison_t mu_changes_evidence(const mu_changes_t *s, const char *actual, const char *reference)
+{
+    size_t i;
+    if (s && actual && reference) for (i = 0; i < s->checks; ++i) {
+        const check_t *c = &s->tests[i];
+        if (!strcmp(c->actual->path,actual) && !strcmp(c->reference->path,reference)) return evidence(c);
+    }
+    return (mu_comparison_t){0};
+}
+
 /* A single replacement hunk is linear even on long generated files. Keep
  * complete lines and mark missing newlines. This is a review, not a patch. */
 static void lines(mu_text_t *out, image_t img, size_t start, size_t end, char sign)
@@ -354,11 +376,15 @@ const char *mu_changes_report(mu_changes_t *s, const char *path, int detail, cha
     }
     for (i = 0; i < s->checks; ++i) {
         check_t *check = &s->tests[i];
-        mu_check_t current = applicable(check);
-        mu_text_add(&out, "check snapshot=%s history=%s actual=", names[current], names[check->result]);
+        mu_comparison_t sample = evidence(check);
+        mu_text_add(&out, "check snapshot=%s history=%s actual=", names[sample.current], names[sample.history]);
         mu_text_quote(&out, check->actual->path);
         mu_text_add(&out, " reference="); mu_text_quote(&out, check->reference->path);
-        mu_text_add(&out, " (exact bytes)\n");
+        mu_text_add(&out, " (exact bytes)");
+        if (sample.tested) mu_text_add(&out, " sample=%zu", sample.tested);
+        if (sample.version) mu_text_add(&out, " matches_version=%zu run=%zu request=%zu",
+            sample.version, sample.run, sample.request);
+        mu_text_add(&out, "\n");
     }
     free(buffer);
     return out.failed ? "Diff exceeds display capacity. View a single path or a summary" : NULL;

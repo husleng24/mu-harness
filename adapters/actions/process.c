@@ -2,6 +2,7 @@
 #include "jobs_internal.h"
 #include "execution/layout.h"
 #include "shell.h"
+#include "command.h"
 #include "shared/json.h"
 #include "shared/escaped.h"
 #include <stdlib.h>
@@ -21,7 +22,7 @@ static int parse_span(yyjson_val *value, mu_log_span_t *span)
     const char *job = mu_json_string(yyjson_obj_get(value, "job"));
     yyjson_val *stream = yyjson_obj_get(value, "stream"), *offset = yyjson_obj_get(value, "offset");
     yyjson_val *length = yyjson_obj_get(value, "length");
-    if (!mu_json_object(value) || yyjson_obj_size(value) != 4 || !mu_job_handle_valid(job) ||
+    if (!mu_json_object(value) || !mu_job_handle_valid(job) ||
         !yyjson_is_uint(offset) || !yyjson_is_uint(length) || !yyjson_get_uint(length) ||
         yyjson_get_uint(length) > MU_JOB_LOG ||
         (!yyjson_equals_str(stream, "stdout") && !yyjson_equals_str(stream, "stderr"))) return 0;
@@ -32,34 +33,56 @@ static int parse_span(yyjson_val *value, mu_log_span_t *span)
     return span->offset <= UINT64_MAX - span->length;
 }
 
+static int valid_cwd(const char *cwd)
+{
+    return cwd && strlen(cwd) < MU_WORKSPACE_PATH_CAP && (!strcmp(cwd,".") || mu_local_path(cwd));
+}
+int mu_bash_decode(yyjson_val *root, const char **cwd, const char **script, mu_log_span_t *source)
+{
+    yyjson_val *span = yyjson_obj_get(root,"evidence");
+    *cwd = mu_json_string(yyjson_obj_get(root,"cwd"));
+    *script = mu_json_string(yyjson_obj_get(root,"command"));
+    *source = (mu_log_span_t){0};
+    return mu_json_object(root) && yyjson_obj_size(root) == (span ? 3u : 2u) && valid_cwd(*cwd) &&
+        *script && **script && (!span || (yyjson_obj_size(span) == 4 && parse_span(span,source)));
+}
+int mu_bash_same_source(const mu_log_span_t *a, const mu_log_span_t *b)
+{
+    return a->length == b->length && (!a->length || (a->offset == b->offset && a->stream == b->stream &&
+        !strcmp(a->job,b->job)));
+}
+int mu_bash_disclosed(const mu_log_span_t *source, yyjson_val *result)
+{
+    yyjson_val *d = yyjson_obj_get(result,"disclosure"), *first, *end;
+    mu_log_span_t copy;
+    if (!source->length) return !d;
+    first = yyjson_obj_get(d,"retained_from"); end = yyjson_obj_get(d,"end");
+    return yyjson_obj_size(d) == 9 && parse_span(d,&copy) && mu_bash_same_source(source,&copy) &&
+        yyjson_is_true(yyjson_obj_get(d,"sampled")) && yyjson_is_true(yyjson_obj_get(d,"prepared")) &&
+        yyjson_is_false(yyjson_obj_get(d,"incomplete")) && yyjson_is_uint(first) && yyjson_is_uint(end) &&
+        yyjson_get_uint(first) <= copy.offset && copy.offset + copy.length <= yyjson_get_uint(end);
+}
+
 static int parse_command(const mu_action_t *action, command_t *command, int *pty)
 {
     yyjson_val *root, *argv;
     size_t i, count;
     if (!mu_json_read(&command->json, action->arguments.data, action->arguments.size, MU_LOCAL_ARGUMENT_CAP)) return 0;
     root = yyjson_doc_get_root(command->json.doc);
-    argv = yyjson_obj_get(root, "argv");
-    command->cwd = mu_json_string(yyjson_obj_get(root, "cwd"));
-    if (pty) {
-        yyjson_val *terminal = yyjson_obj_get(root, "pty");
-        if (!yyjson_is_bool(terminal)) return 0;
-        *pty = yyjson_get_bool(terminal);
-    }
-    if (!pty && yyjson_obj_get(root, "evidence") &&
-        !parse_span(yyjson_obj_get(root, "evidence"), &command->source)) return 0;
-    if (!mu_json_object(root) || yyjson_obj_size(root) != (pty || command->source.length ? 3u : 2u) ||
-        command->cwd == NULL || strlen(command->cwd) >= 1024 ||
-        (strcmp(command->cwd, ".") != 0 && !mu_local_path(command->cwd))) return 0;
     if (!pty) {
-        const char *script = mu_json_string(yyjson_obj_get(root, "command"));
+        const char *script;
+        if (!mu_bash_decode(root, &command->cwd, &script, &command->source)) return 0;
         /* Keep the reviewed bytes in a single argument, including newlines
          * and leading dashes. Only this foreground declaration selects Bash. */
         const char *args[] = {"/bin/bash", "--noprofile", "--norc", "-o", "pipefail", "-c", "--", script, NULL};
-        if (!script || !*script) return 0;
         memcpy(command->argv, args, sizeof(args));
         return 1;
     }
-    if (!yyjson_is_arr(argv)) return 0;
+    argv = yyjson_obj_get(root, "argv");
+    command->cwd = mu_json_string(yyjson_obj_get(root, "cwd"));
+    if (!mu_json_object(root) || yyjson_obj_size(root) != 3 || !valid_cwd(command->cwd) ||
+        !yyjson_is_bool(yyjson_obj_get(root, "pty")) || !yyjson_is_arr(argv)) return 0;
+    *pty = yyjson_get_bool(yyjson_obj_get(root, "pty"));
     count = yyjson_arr_size(argv);
     if (count == 0 || count > MU_PROGRAM_ARGS) return 0;
     for (i = 0; i < count; ++i) {

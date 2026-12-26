@@ -1,6 +1,6 @@
 #include "activity.h"
 #include "task.h"
-#include "shared/json.h"
+#include "actions/command.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,6 +8,7 @@
 
 typedef struct {
     size_t offset, length, request;
+    mu_log_span_t source;
 } command_t;
 
 /* Command identity is local to a turn. Never keep pointers into archive
@@ -23,7 +24,7 @@ typedef struct {
     int uncertain, exit_code, rerun_exit;
 } report_t;
 
-/* Compare cwd and the decoded script, ignoring JSON spelling and
+/* Compare cwd, decoded script and selected evidence, ignoring JSON spelling and
  * object member order. Keep at most one hot pool of distinct commands,
  * including archived ones. Unknown identity must never imply a rerun. */
 static command_t *identity(report_t *s, mu_bytes_t args)
@@ -31,20 +32,19 @@ static command_t *identity(report_t *s, mu_bytes_t args)
     mu_json_t json = {0};
     yyjson_val *root;
     const char *cwd, *command;
+    mu_log_span_t source;
     size_t i, dir, size;
     command_t *match = NULL;
     if (!mu_json_read(&json, args.data, args.size, MU_LOCAL_ARGUMENT_CAP)) goto done;
     root = yyjson_doc_get_root(json.doc);
-    cwd = mu_json_string(yyjson_obj_get(root, "cwd"));
-    if (!mu_json_object(root) || yyjson_obj_size(root) != 2 || !cwd) goto done;
-    command = mu_json_string(yyjson_obj_get(root, "command"));
-    if (!command || !*command) goto done;
+    if (!mu_bash_decode(root, &cwd, &command, &source) || (source.length && strcmp(cwd,"."))) goto done;
     dir = strlen(cwd) + 1;
     size = strlen(command);
     if (dir > MU_TASK_BYTES || size > MU_TASK_BYTES - dir) goto done;
     for (i = 0; i < s->ncommands; ++i) {
         command_t *key = &s->commands[i];
-        if (key->length == dir + size && !memcmp(s->keys + key->offset, cwd, dir) &&
+        if (key->length == dir + size && mu_bash_same_source(&key->source, &source) &&
+            !memcmp(s->keys + key->offset, cwd, dir) &&
             !memcmp(s->keys + key->offset + dir, command, size)) { match = key; goto done; }
     }
     if (s->ncommands == MU_TASK_RECORDS || dir + size > MU_TASK_BYTES - s->used) goto done;
@@ -52,7 +52,7 @@ static command_t *identity(report_t *s, mu_bytes_t args)
     memcpy(s->keys + s->used, cwd, dir);
     memcpy(s->keys + s->used + dir, command, size);
     match = &s->commands[s->ncommands++];
-    *match = (command_t){s->used, dir + size, 0};
+    *match = (command_t){s->used, dir + size, 0, source};
     s->used += dir + size;
 done:
     mu_json_close(&json);
@@ -136,9 +136,10 @@ static int process(report_t *s, const char *label, yyjson_val *root, size_t id, 
         return line(s, "%s forked=unknown evidence=unavailable\n", label);
     }
     if (yyjson_is_uint(code)) (void)snprintf(exit_text, sizeof(exit_text), "%u", (unsigned)yyjson_get_uint(code));
+    if (command && !mu_bash_disclosed(&command->source, root)) command = NULL;
     if (command) (void)snprintf(previous, sizeof(previous), "%zu", command->request);
     /* A failed exec also forks a child, which can exit 127. Only a normal
-     * command return can be associated with a prior return of the same script and cwd. */
+     * return can be associated with an earlier one on the same declared inputs. */
     if (committed && yyjson_is_true(started) && !yyjson_get_uint(launch) && yyjson_is_uint(code) &&
         !yyjson_get_uint(signal) && yyjson_is_false(timeout) && yyjson_is_false(cancel) &&
         (yyjson_equals_str(error, "none") || yyjson_equals_str(error, "process_exit"))) {

@@ -288,7 +288,10 @@ static void inspect(mu_submission_t *s)
         if (stopped(s)) r->cancelled = 1;
         else {
             r->check_error = mu_task_inspect(s->task, s->selection.diff, s->report, MU_CONTEXT_ATTACHMENT_CAP, &complete);
-            if (!r->check_error) r->report = s->report;
+            if (!r->check_error) {
+                r->report = s->report;
+                r->comparison = mu_changes_evidence(r->scope.changes, s->selection.actual, s->selection.reference);
+            }
             if (!complete) r->incomplete = 1;
         }
     }

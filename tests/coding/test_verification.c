@@ -24,10 +24,37 @@ int main(void)
     CHECK(mu_changes_check(report,"out","ref")==MU_CHECK_UNKNOWN);
     CHECK(!mu_environment_replace(env,"out",NULL,"41",&cancel).error);
     CHECK(mu_changes_check(report,"out","ref")==MU_CHECK_FAIL);
+    CHECK(mu_changes_prepare(report,"out","41",2,"42",2));
     CHECK(!mu_environment_replace(env,"out","41","42",&cancel).error);
+    mu_changes_finish(report,14,1,1,0);
+    CHECK(mu_changes_evidence(report,"out","ref").current == MU_CHECK_UNCHECKED);
     CHECK(mu_changes_check(report,"out","ref")==MU_CHECK_PASS);
+    {
+        mu_comparison_t e = mu_changes_evidence(report,"out","ref");
+        mu_changes_t *copy = mu_changes_open(root,&id);
+        mu_receipt_t receipt = {0};
+        unsigned char *saved;
+        size_t n;
+        CHECK(copy && e.current == MU_CHECK_PASS && e.tested > e.version && e.version && e.run == 1 && e.request == 14);
+        CHECK(!mu_changes_evidence(report,"ref","out").tested);
+        mu_changes_bind(report,&receipt,1);
+        CHECK(!receipt.save(receipt.context,&saved,&n) && n);
+        mu_changes_bind(copy,&receipt,1);
+        CHECK(!receipt.restore(receipt.context,(mu_bytes_t){saved,n}));
+        free(saved);
+        CHECK(mu_changes_evidence(copy,"out","ref").version == e.version);
+        mu_changes_untracked(copy);
+        CHECK(!mu_changes_evidence(copy,"out","ref").version && mu_changes_evidence(copy,"out","ref").history == MU_CHECK_PASS);
+        CHECK(mu_changes_check(copy,"out","ref")==MU_CHECK_PASS && mu_changes_evidence(copy,"out","ref").tested > e.tested);
+        CHECK(!mu_environment_replace(env,"out","42","41",&cancel).error);
+        CHECK(!mu_changes_report(copy,NULL,0,text,sizeof(text),NULL) && !strstr(text,"matches_version"));
+        CHECK(mu_changes_evidence(copy,"out","ref").current == MU_CHECK_UNKNOWN);
+        CHECK(mu_changes_check(copy,"out","ref")==MU_CHECK_FAIL && !mu_changes_evidence(copy,"out","ref").version);
+        mu_changes_close(copy);
+    }
     CHECK(!mu_environment_replace(env,"ref","42","41",&cancel).error);
     CHECK(mu_changes_check(report,"out","ref")==MU_CHECK_UNKNOWN);
+    CHECK(!mu_changes_evidence(report,"out","ref").version && mu_changes_evidence(report,"out","ref").history == MU_CHECK_PASS);
     mu_changes_command(report,19,&facts);
     CHECK(!mu_changes_report(report,NULL,1,text,sizeof(text),NULL) && strstr(text,"run=1 request=19") && strstr(text,"exit=7"));
     facts = (mu_execution_t){.cancelled=1};

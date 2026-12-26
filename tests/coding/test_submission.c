@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "check.h"
 #include "submission.h"
+#include "activity.h"
 #include "shared/json.h"
 #include <string.h>
 #include <unistd.h>
@@ -81,6 +82,54 @@ static int prepare(void *state, const mu_model_input_t *in, const mu_tool_spec_t
     mu_json_close(&json);
     return 0;
 }
+static int collect(void *context, const char *line)
+{
+    char *text = context;
+    CHECK(strlen(text) + strlen(line) < 4096);
+    strcat(text,line);
+    return 1;
+}
+
+static void correlations(void)
+{
+    static const char first[] = "{\"cwd\":\".\",\"command\":\"SECRET\",\"evidence\":{\"job\":\"0123456789abcdef\","
+        "\"stream\":\"stdout\",\"offset\":3,\"length\":5}}";
+    static const char response[] = "{\"started\":true,\"exit_code\":2,\"signal\":0,\"launch_errno\":0,\"timed_out\":false,"
+        "\"cancelled\":false,\"error\":\"process_exit\",\"disclosure\":{\"job\":\"0123456789abcdef\",\"stream\":\"stdout\","
+        "\"offset\":3,\"length\":5,\"sampled\":true,\"prepared\":true,\"incomplete\":false,\"retained_from\":1,\"end\":8}}";
+    mu_record_t rows[5] = {0};
+    mu_host_result_t result = {.context={rows,5}};
+    size_t i;
+    rows[0].kind = MU_RECORD_USER;
+    for (i = 1; i < 5; i += 2) {
+        rows[i].kind = MU_RECORD_ACTION; rows[i].request_id = i;
+        rows[i].data.action = (mu_action_t){1,bytes("bash"),bytes(first)};
+        rows[i+1].kind = MU_RECORD_OBSERVATION; rows[i+1].request_id = i+1;
+        rows[i+1].data.observation.model_request_id = i;
+        rows[i+1].data.observation.action_id = 1;
+        rows[i+1].data.observation.status = MU_ACTION_ERROR;
+        rows[i+1].data.observation.output = bytes(response);
+    }
+    for (i = 0; i < 7; ++i) {
+        char report[4096] = "", args[256], output[512];
+        strcpy(args,first); strcpy(output,response);
+        if (!i) strcpy(args,"{\"evidence\":{\"offset\":3,\"length\":5,\"stream\":\"stdout\",\"job\":\"0123456789abcdef\"},"
+            "\"command\":\"SECRET\",\"cwd\":\".\"}");
+        if (i == 1) *strstr(args,"3,") = *strstr(output,"3,") = '2';
+        if (i == 2) { memcpy(strstr(args,"stdout"),"stderr",6); memcpy(strstr(output,"stdout"),"stderr",6); }
+        if (i == 3) *strstr(output,"3,") = '1';
+        if (i == 4) *strstr(output,"8}") = '7';
+        if (i == 5) strcpy(args,"{\"cwd\":\".\",\"command\":\"SECRET\"}");
+        if (i == 6) strcpy(output,"{\"started\":true,\"exit_code\":2,\"signal\":0,\"launch_errno\":0,\"timed_out\":false,"
+            "\"cancelled\":false,\"error\":\"process_exit\"}");
+        rows[3].data.action.arguments = bytes(args);
+        rows[4].data.observation.output = bytes(output);
+        CHECK(mu_activity_visit(&result,NULL,collect,report) && !strstr(report,"SECRET"));
+        CHECK(strstr(report,i ? "last_rerun=0" : "last_rerun=4 rerun_exit=2"));
+        CHECK(i || strstr(report,"prior_same_command=2"));
+    }
+}
+
 static void put(const char *path, const char *value)
 {
     FILE *f = fopen(path, "w");
@@ -89,7 +138,7 @@ static void put(const char *path, const char *value)
 static void trial(int store, int failing, int deny, size_t limit)
 {
     char root[] = MU_TEST_TMP "/mu-submission-XXXXXX", journal[] = MU_TEST_TMP "/mu-submit-journal-XXXXXX";
-    char path[256], value[16];
+    char path[256], value[16], reference[256];
     mu_run_options_t o = mu_run_options_defaults();
     trial_t t = {.failing=failing, .deny=deny};
     mu_submission_policy_t p = {.context=&t, .authorize=authorize, .launch=launch, .cancel={cancelled,&t}};
@@ -126,6 +175,11 @@ static void trial(int store, int failing, int deny, size_t limit)
         return;
     }
 #endif
+    if (limit > 1) {
+        CHECK(snprintf(reference,sizeof(reference),"%s/ref",root) > 0);
+        put(reference,"new\n");
+        o.actual = "sample.txt"; o.reference = "ref";
+    }
     CHECK(!mu_submission_open(&o, &p, &owner));
     CHECK(!mu_submission_run(owner, &model, NULL));
     r = mu_submission_result(owner);
@@ -137,6 +191,14 @@ static void trial(int store, int failing, int deny, size_t limit)
     } else if (deny) CHECK(!r->ready && r->session.main.finish == MU_REFUSED && t.calls == 4 && t.approvals == 2);
     else if (limit < 5) CHECK(!r->ready && r->session.error == MU_SESSION_BUDGET && calls(&t) == limit);
     else CHECK(r->ready && !r->pending.run && r->session.main.finish == MU_COMPLETED && t.calls == 5 && t.approvals == 3);
+    if (o.actual) {
+        CHECK(r->comparison.current == (r->ready ? MU_CHECK_PASS : MU_CHECK_FAIL));
+        CHECK(r->comparison.tested && r->comparison.tested > r->comparison.version);
+        if (r->ready) CHECK(r->comparison.run == 1 && r->comparison.request == 6 && r->comparison.version &&
+                            r->report && strstr(r->report,"matches_version="));
+        else CHECK(!r->comparison.version);
+        CHECK(!unlink(reference));
+    } else CHECK(!r->comparison.tested && r->comparison.current == MU_CHECK_UNKNOWN);
     f = fopen(path, "r");
     CHECK(f && fgets(value, sizeof(value), f) && !strcmp(value, r->ready ? "new\n" : "old\n") && !fclose(f));
     CHECK(mu_submission_run(owner, &model, NULL) && mu_submission_accept(owner, value, sizeof(value)));
@@ -147,6 +209,7 @@ static void trial(int store, int failing, int deny, size_t limit)
 }
 int main(void)
 {
+    correlations();
     trial(0,1,0,7);
     trial(0,1,1,7);
     trial(0,1,0,1);

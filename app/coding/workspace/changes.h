@@ -46,6 +46,19 @@ const char *mu_changes_select_feedback(mu_changes_t *changes, const char *actual
  * becomes a new oracle. Requires read consent for both relative paths.
  * Returns a snapshot verdict only; neither file is locked against writers. */
 mu_check_t mu_changes_check(mu_changes_t *changes, const char *actual, const char *reference);
+/** Evidence for one selected exact comparison. Sequence numbers are local
+ * to a report, not Host, journal or filesystem revision numbers. */
+typedef struct {
+    mu_check_t current; /**< Applicable at last inspection; no guarantee about later changes. */
+    mu_check_t history; /**< Last complete comparison, even after invalidation. */
+    size_t tested; /**< Comparison sequence or zero without a complete comparison. */
+    size_t version; /**< Matching tracked replacement sequence, zero if not established. */
+    size_t run, request; /**< Replacement's local Run and request if version is set. Request zero denotes operator. */
+} mu_comparison_t;
+/** Read the last evidence for this exact pair, without I/O or a new check.
+ * Unknown pairs yield an all-zero result. A matching replacement means byte
+ * equality, not authorship, Host commitment or independent verification. */
+mu_comparison_t mu_changes_evidence(const mu_changes_t *changes, const char *actual, const char *reference);
 /** Advance the report's local Run number before dispatch. Nonzero on success. */
 int mu_changes_enter(mu_changes_t *changes);
 /** Record native command facts for a request, not proof of Host publication. */

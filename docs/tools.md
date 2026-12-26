@@ -102,8 +102,10 @@ mu run --provider "$MU_PROVIDER" --model "$MU_MODEL" \
 - CLI 的 `--activity` 和工作台的 `/activity` 只读取已结束 Run 的 Host 记录。没有工作区对照扫描，不调用 Git，不认领原有修改或未跟踪文件。已归档的主记录从本次 Store 按编号逐条读取，暂存一条记录的正文空间上限为一个任务正文池。读取失败会标记清单不完整，保留原有停因和取消退出码。不会混入摘要请求、任务正文、工具参数、文件内容或私有模型信息。
 - 通过 `turn/model/action` 对齐提议和观察，`request` 是动作请求号，CLI 单次任务的 `turn` 固定为 0。已批准的修改从结果中取路径，控制和非 ASCII 字节用 `\xHH` 表示。仅有提议不能推断已经执行。即使状态为 error，`applied=yes durable=no` 也表明已经替换，`applied=unknown` 须先核对。未提交结果单独标记 `uncommitted`，不参加已提交汇总。
 - `forked` 表示子进程已创建。`child_exit` 与 `launch_errno` 分开，已知启动失败、取消、超时、信号终止或错误不明的结果不算命令正常返回。普通非零退出会保留。
-- 同一回合的 `cwd` 与 `command` 解码后逐字节相同时，`prior_same_command` 给出上一次返回的请求号，忽略 JSON 空白和字段顺序。只在生成报告时使用一个任务池的额度记住至多 128 组、512 KiB 的不同命令。超出或无法解析时未建立的关联显示 unknown。
+- 同一回合的 `cwd` 与 `command` 解码后逐字节相同，且 `evidence` 选择相同时，`prior_same_command` 给出上一次返回的请求号，忽略 JSON 空白和字段顺序。指定了证据则日志 ID、流、偏移、长度都必须相同，两个结果都要证明所选范围已完整准备。它不证明程序读了副本，也不表示工作区输入不变。只在生成报告时使用一个任务池的额度记住至多 128 组、512 KiB 的不同命令。超出或无法解析时未建立的关联显示 unknown。
 - `last_replacement`、`last_returned_command`、`last_rerun` 的 0 表示未见相应已提交事实。`command_after_replacement` 只比较返回命令和替换的请求顺序，`rerun_exit` 单列最后一次重复命令的结果。对照审批请求号或工作台 `/tools raw` 识别具体测试和最近结果，不能推断所有命令都是测试，进程间接写入范围未知。独立验收需要另外的检查器。显示清单不改变授权、请求次数或模型历史。
+
+文件核对报告的 `sample` 是本地报告内的比较序号，不是 Host 或数据库 Run 号。`matches_version`、`run` 和 `request` 仅在仍适用的样本与已记录的替换内容逐字节相同时出现，不能据此认定文件作者。无界面调用可读 `mu_submission_result_t.comparison` 或 `mu_changes_evidence()`；查询本身不访问磁盘。`history` 是最近一次完整比较，`current` 表示按最近检查仍适用的结论；都不是独立的隔离核验。
 
 ## 工具语义
 
