@@ -1,0 +1,95 @@
+#define _POSIX_C_SOURCE 200809L
+#include "internal.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+mu_environment_t *mu_environment_open(const mu_environment_config_t *config)
+{
+    mu_environment_t *env;
+    if (!config || !config->workspace || config->timeout_ms > 3600000 ||
+        (config->stage && (!mu_stage_matches(config->stage, config->workspace, config->identity) ||
+                           mu_jobs_background(config->logs)))) return NULL;
+    env = calloc(1, sizeof(*env));
+    if (!env) return NULL;
+    env->stage = config->stage;
+    env->root = mu_workspace_root(config->workspace, config->identity, NULL);
+    if (env->root < 0) { free(env); return NULL; }
+    env->pending_directory = -1;
+    env->write = config->write;
+    env->process.pid = -1;
+    env->process.timeout_ms = config->timeout_ms;
+    env->logs = config->logs;
+    return env;
+}
+
+int mu_environment_close(mu_environment_t *env)
+{
+    int rc;
+    if (!env) return 0;
+    if (mu_process_close(&env->process)) return 1;
+    if (env->pending_directory >= 0) {
+        if (*env->pending_name && unlinkat(env->pending_directory, env->pending_name, 0) && errno != ENOENT) return 1;
+        env->pending_name[0] = 0;
+        rc = close(env->pending_directory);
+        env->pending_directory = -1;
+        if (rc) return 1;
+    }
+    /* A late close error must not lead to closing a reused descriptor. */
+    if (env->root >= 0) {
+        rc = close(env->root);
+        env->root = -1;
+        if (rc) return 1;
+    }
+    free(env);
+    return 0;
+}
+
+int mu_program_valid(const char *cwd, const char *const *argv, size_t *bytes)
+{
+    size_t i, used = 0;
+    if (!cwd || strlen(cwd) >= MU_WORKSPACE_PATH_CAP || (strcmp(cwd, ".") && !mu_local_path(cwd)) ||
+        !argv || !argv[0] || !*argv[0] || strlen(argv[0]) >= MU_WORKSPACE_PATH_CAP) return 0;
+    for (i = 0; argv[i]; ++i) {
+        size_t n;
+        if (i >= MU_PROGRAM_ARGS) return 0;
+        n = strlen(argv[i]);
+        if (n >= MU_PROGRAM_BYTES - used) return 0;
+        used += n + 1;
+    }
+    *bytes = used;
+    return 1;
+}
+
+int mu_environment_run(mu_environment_t *env, const char *cwd, const char *const *argv,
+    const mu_cancel_t *cancel, mu_execution_t *result)
+{
+    mu_command_t command = {.cwd=cwd};
+    size_t i, bytes;
+    *result = (mu_execution_t){.code=-1, .error="invalid_arguments"};
+    if (!env || !cancel || !mu_program_valid(cwd, argv, &bytes)) return 0;
+    if (!env->process.timeout_ms) { result->error = "execution_disabled"; return 0; }
+    if (env->process.pid >= 0) return 1;
+    if (env->stage && (result->error = mu_stage_check(env->stage, cancel)) != NULL) {
+        result->cancelled = cancel->requested && cancel->requested(cancel->context);
+        return 0;
+    }
+    for (i = 0; argv[i]; ++i) command.argv[i] = (char *)argv[i];
+    return env->logs ? mu_foreground(env, &command, cancel, result) : mu_process_run(env, &command, cancel, result);
+}
+
+const char *mu_environment_collect(mu_environment_t *env, const char *const *argv,
+                                   const mu_cancel_t *cancel, mu_capture_t *capture)
+{
+    mu_execution_t result;
+    int rc;
+    capture->size = 0; capture->overflow = 0;
+    env->process.capture = capture;
+    rc = mu_environment_run(env, ".", argv, cancel, &result);
+    env->process.capture = NULL;
+    if (rc) return "Command cleanup incomplete";
+    if (capture->overflow) return "Command output exceeds capacity";
+    return result.error;
+}

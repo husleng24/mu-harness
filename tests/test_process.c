@@ -1,6 +1,6 @@
 #define _GNU_SOURCE
-#include "tools/local_tools.h"
-#include "tools/shell.h"
+#include "actions/local_tools.h"
+#include "actions/shell.h"
 #include "shared/json.h"
 #include "shared/posix_output.h"
 #include "check.h"

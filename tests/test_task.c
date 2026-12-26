@@ -2,8 +2,8 @@
 #include "check.h"
 #include "options.h"
 #include "coding_env.h"
-#include "tools/changes.h"
-#include "tools/jobs.h"
+#include "actions/changes.h"
+#include "actions/jobs.h"
 #include "shared/json.h"
 #include <string.h>
 #include <sys/stat.h>

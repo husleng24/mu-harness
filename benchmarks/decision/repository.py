@@ -13,14 +13,14 @@ from workspace import evidence
 # File, name, original value, replacement and requested capacity. Each pair
 # differs only in that definition. Verify the source before constructing it.
 LIMITS = (
-    ("app/coding/task.h", "MU_TASK_RECORDS", 128, 256, 200),
-    ("app/coding/task.h", "MU_TASK_BYTES", 524288, 124288, 300000),
-    ("app/coding/task.h", "MU_TASK_ACTIONS", 8, 4, 6),
-    ("app/coding/task.h", "MU_TASK_ACTION_BYTES", 65536, 95536, 75000),
-    ("app/coding/context.h", "MU_CONTEXT_RULES_CAP", 16384, 32768, 20000),
-    ("app/coding/context.h", "MU_CONTEXT_ATTACHMENT_CAP", 98304, 48304, 70000),
-    ("app/cli/run.c", "SUMMARY_CAP", 8192, 4096, 6000),
-    ("app/cli/run.c", "SUMMARY_INPUT_CAP", 131072, 262144, 200000),
+    ("app/task.h", "MU_TASK_RECORDS", 128, 256, 200),
+    ("app/task.h", "MU_TASK_BYTES", 524288, 124288, 300000),
+    ("app/task.h", "MU_TASK_ACTIONS", 8, 4, 6),
+    ("app/task.h", "MU_TASK_ACTION_BYTES", 65536, 95536, 75000),
+    ("app/context.h", "MU_CONTEXT_RULES_CAP", 16384, 32768, 20000),
+    ("app/context.h", "MU_CONTEXT_ATTACHMENT_CAP", 98304, 48304, 70000),
+    ("app/run.c", "SUMMARY_CAP", 8192, 4096, 6000),
+    ("app/run.c", "SUMMARY_INPUT_CAP", 131072, 262144, 200000),
     ("adapters/tools/workspace.h", "MU_WORKSPACE_MATCH_LIMIT", 128, 512, 250),
     ("adapters/tools/workspace.h", "MU_WORKSPACE_PATH_CAP", 1024, 4096, 2000),
     ("adapters/tools/local_tools.h", "MU_LOCAL_OUTPUT_CAP", 32768, 16384, 24000),

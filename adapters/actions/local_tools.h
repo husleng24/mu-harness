@@ -1,7 +1,7 @@
 #ifndef MU_LOCAL_TOOLS_H
 #define MU_LOCAL_TOOLS_H
 #include "mu_adapter.h"
-#include "mu_workspace_id.h"
+#include "environment.h"
 #include "shared/receipt.h"
 
 /** @file local_tools.h
@@ -9,10 +9,7 @@
  */
 #define MU_LOCAL_OUTPUT_CAP 32768u /**< Maximum encoded observation bytes per action. */
 #define MU_READ_RANGE_CAP 24576u /**< Requested bytes and quoted text budget per read_file page. */
-#define MU_LOCAL_FILE_CAP 262144u /**< Maximum existing/resulting text-file bytes for mutation. */
 #define MU_LOCAL_ARGUMENT_CAP 65536u /**< Maximum JSON argument bytes for write/edit/process. */
-#define MU_PROCESS_CAPTURE_CAP 2048u /**< Captured prefix bytes per output stream; excess is drained. */
-#define MU_PROCESS_FAILURE_TAIL_CAP 256u /**< Extra suffix bytes per overlong stream on a normal failed command. */
 #define MU_LOCAL_EDITS_CAP 8u /**< Maximum exact replacements in one apply_edits proposal. */
 #define MU_DIRECTORY_RULE_CAP 64u /**< Maximum distinct AGENTS.md sources tracked per task. */
 #define MU_LOCAL_VERSION_CAP (8u * 1024u * 1024u) /**< Bytes for task-local overwrite evidence, including records. */
@@ -50,8 +47,6 @@ typedef struct mu_changes mu_changes_t; /**< Optional caller-owned local task re
 #define MU_MCP_TOOLS 8u /**< Maximum advertised tools from a single service. */
 typedef struct mu_mcp mu_mcp_t; /**< Local service, never launched implicitly. */
 typedef struct mu_skills mu_skills_t; /**< Authorized per-Run skill catalog. */
-typedef struct mu_jobs mu_jobs_t; /**< Explicit task-owned process/log service. */
-typedef struct mu_candidate mu_candidate_t; /**< Optional application-owned restricted output environment. */
 /** Borrowed application queue for one synchronous batch at a time.
  * All callbacks run on the submitting thread. A scheduler on independent
  * threads owns the children; no callback may enter another Host. */
@@ -101,7 +96,7 @@ typedef struct {
     mu_skills_t *catalog; /**< Required for enabled skill tools. Borrow through successful close. */
     int directory_rules; /**< With read consent, attach new AGENTS.md versions and guard writes and process cwd. */
     const char *root_rules; /**< If enabled, root text already sent or NULL for absent. Borrow through close. */
-    mu_candidate_t *candidate; /**< Borrow the matching candidate.h owner through close. No background services, skills or delegation. */
+    mu_stage_t *stage; /**< Borrow the matching stage through close. Never supply publication authority here. */
     mu_local_scope_t private_registered; /**< Selected grants and syntax. Written by mu_local_select only. */
     mu_tool_spec_t private_specs[MU_LOCAL_COUNT + MU_MCP_TOOLS]; /**< Written by mu_local_select only. */
 } mu_local_selection_t;

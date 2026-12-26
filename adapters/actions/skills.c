@@ -166,7 +166,8 @@ static const char *scan(mu_skills_t *s, source_t *source, const mu_cancel_t *can
     DIR *dir;
     const char *error = NULL;
     size_t scanned = 0;
-    if (mu_files_open(source->root, *source->prefix ? &source->identity : NULL, &files))
+    if (mu_files_open(&(mu_environment_config_t){.workspace=source->root,
+                      .identity=*source->prefix ? &source->identity : NULL}, &files))
         return "Cannot open authorized skill root";
     fd = mu_files_directory(files, *source->prefix ? PROJECT_PATH : ".");
     if (mu_files_close(files)) {

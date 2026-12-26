@@ -1,9 +1,9 @@
 #include "task.h"
 #include "agents.h"
-#include "tools/local_tools.h"
+#include "actions/local_tools.h"
 #include "coding_env.h"
-#include "tools/skills.h"
-#include "tools/changes.h"
+#include "actions/skills.h"
+#include "actions/changes.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -277,7 +277,7 @@ mu_context_result_t mu_task_open(const mu_task_options_t *options,
             if (config->cancel.requested && config->cancel.requested(config->cancel.context)) rc = MU_CONTEXT_CANCELLED;
             goto failed;
         }
-        t->local.candidate = t->candidate;
+        t->local.stage = mu_candidate_stage(t->candidate);
     }
     *task = t;
     return MU_CONTEXT_OK;

@@ -1,7 +1,7 @@
 #include "coding_env.h"
-#include "tools/changes.h"
-#include "tools/jobs.h"
-#include "tools/mcp.h"
+#include "actions/changes.h"
+#include "actions/jobs.h"
+#include "mcp/mcp.h"
 
 const char *mu_coding_env_bind(mu_coding_env_t *env, const mu_task_options_t *o,
     const mu_workspace_id_t *identity, mu_local_scope_t *out)

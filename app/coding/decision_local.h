@@ -3,7 +3,7 @@
 
 #include "context.h"
 #include "mu_decision.h"
-#include "tools/local_tools.h"
+#include "actions/local_tools.h"
 
 /** @file decision_local.h
  * @brief One-shot, explicit binding of local observations and read_evidence.

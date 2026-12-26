@@ -8,7 +8,7 @@
 
 | 想核对的问题 | 入口 |
 |---|---|
-| 当前工具如何分工、何时需要审批 | [工具契约](tools.md) · [选择依据与成本](coding-tools.md) · [C 装配入口](../adapters/tools/local_tools.h) |
+| 当前工具如何分工、何时需要审批 | [工具契约](tools.md) · [选择依据与成本](coding-tools.md) · [C 装配入口](../adapters/actions/local_tools.h) |
 | 如何使用历史、哪些观察能作为依据 | [记忆与任务交接](memory-usage.md) · [记忆契约](memory.md) · [工具依据实验](tool-delivery-research.md) |
 | 如何判定修改、复验、留审或提交 | [交付实验](../benchmarks/decision/delivery.md) · [依据验收](../benchmarks/decision/evidence.md) · [工作区判题](../benchmarks/decision/coding_trials.py) |
 | 怎样复测和查找失败条件 | [构建与测试](build.md) · [离线复测](../benchmarks/decision/README.md#编码工具对照) · [冻结数据与重放](../benchmarks/decision/evidence/128/README.md) · [实施记录](implementation-plan.md) |

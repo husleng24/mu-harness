@@ -2,7 +2,7 @@
 #include "check.h"
 #include "conversation.h"
 #include "coding_env.h"
-#include "tools/jobs.h"
+#include "actions/jobs.h"
 #include "fake_adapters.h"
 #include "resume.h"
 #include "shared/json.h"

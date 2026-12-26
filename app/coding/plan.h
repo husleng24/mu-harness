@@ -1,7 +1,7 @@
 #ifndef MU_PLAN_H
 #define MU_PLAN_H
 #include "context.h"
-#include "tools/local_tools.h"
+#include "actions/local_tools.h"
 
 /** @file plan.h
  * @brief An accepted proposal is immutable task guidance. Only Host

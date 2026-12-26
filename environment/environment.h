@@ -1,0 +1,82 @@
+#ifndef MU_ENVIRONMENT_H
+#define MU_ENVIRONMENT_H
+#include "workspace/snapshot.h"
+#include "workspace/stage.h"
+#include "evidence/log.h"
+
+/** @file environment.h
+ * @brief Local, serialized access to a pinned workspace and optional execution.
+ * This interface is for trusted callers, not an authorization mechanism.
+ * No operation starts implicitly. Callers supply live, non-overlapping storage
+ * and a cancellation descriptor for each call. All diagnostics are static.
+ */
+#define MU_LOCAL_FILE_CAP 262144u /**< Maximum existing/resulting text-file bytes for mutation. */
+#define MU_PROCESS_CAPTURE_CAP 2048u /**< Captured prefix bytes per output stream; excess is drained. */
+#define MU_PROCESS_FAILURE_TAIL_CAP 256u /**< Extra suffix bytes per overlong stream on a normal failed command. */
+#define MU_PROGRAM_ARGS 64u /**< Maximum argv entries, excluding NULL. */
+/** Allow a full 64 KiB script plus the fixed interpreter arguments and NULs. */
+#define MU_PROGRAM_BYTES (65536u + 128u)
+
+typedef struct mu_environment mu_environment_t;
+typedef struct {
+    const char *workspace; /**< Absolute path, no symlink traversal. */
+    const mu_workspace_id_t *identity; /**< Check before use, optional except for restricted execution. */
+    int write; /**< Enables native file mutation. Does NOT restrict an ordinary program. */
+    uint64_t timeout_ms; /**< Zero disables execution. Otherwise 1..3600000 per command. */
+    mu_jobs_t *logs; /**< Optional retained foreground evidence. Borrow exclusively through close. */
+    mu_stage_t *stage; /**< Optional admitted restricted stage. Borrow exclusively through close. */
+} mu_environment_config_t;
+
+/** Open an owner or return NULL without starting work. Configuration strings
+ * and identity are copied or consumed. Ordinary execution has the caller's OS
+ * access, even if write is false. Isolated execution requires a previously
+ * admitted, exclusively held private stage and the supported Darwin profile.
+ * It confines writes to the specified leaf, forbids background execution and
+ * requires cwd ".". Callers check drift at approval and publication boundaries.
+ * Unsupported restrictions fail closed. */
+mu_environment_t *mu_environment_open(const mu_environment_config_t *config);
+/** Close after outstanding calls. NULL succeeds. Nonzero retains the owner
+ * for cleanup only. The caller releases any borrowed log owner separately. */
+int mu_environment_close(mu_environment_t *env);
+/** Read one complete regular file relative to the pinned root. Same byte,
+ * capacity, cancellation and error contract as mu_workspace_read_bytes. */
+mu_workspace_result_t mu_environment_read(mu_environment_t *env, const char *path,
+    const mu_cancel_t *cancel, char *buffer, size_t capacity, size_t *size, const char **error);
+
+typedef struct {
+    int applied; /**< 1 published, 0 unchanged, -1 unknown. Never infer rollback. */
+    int durable; /**< Both syncs confirmed after publication. */
+    int pending; /**< A temporary entry still requires cleanup. */
+    const char *error, *cleanup_error; /**< Independently report operation and cleanup faults. */
+} mu_replacement_t;
+/** Install complete NUL-free UTF-8 text. A NULL expected preimage requires
+ * atomic exclusive creation. Otherwise compare exact bytes and recheck the
+ * inspected file before rename. Replacement is NOT a compare-and-swap; exclude
+ * competing writers. The result always describes this attempt, including
+ * cancellation after rename. Never retries. Review uncertain effects locally. */
+mu_replacement_t mu_environment_replace(mu_environment_t *env, const char *path,
+    const char *expected, const char *replacement, const mu_cancel_t *cancel);
+
+typedef struct {
+    unsigned char bytes[MU_PROCESS_CAPTURE_CAP + MU_PROCESS_FAILURE_TAIL_CAP];
+    size_t size; /**< Bytes retained here: prefix followed by suffix. */
+    uint64_t omitted; /**< Unretained gap between prefix and suffix. */
+} mu_stream_t;
+typedef struct {
+    int started, code, signal, launch_errno; /**< Code -1 without a normal exit. */
+    int setup; /**< Reached process setup, even if cwd or launch subsequently failed. */
+    int timed_out, cancelled, incomplete; /**< Incomplete drain is independent of retention. */
+    mu_stream_t streams[2]; /**< Raw stdout and stderr, not NUL terminated. */
+    char log[MU_JOB_HANDLE]; /**< Optional retained execution; empty without a published log. */
+    const char *error; /**< NULL only on an observed successful command. */
+} mu_execution_t;
+/** Execute argv directly, with no shell interpretation or inherited stdin.
+ * cwd is "." or a relative directory. argv must be NULL-terminated and fit
+ * MU_PROGRAM_ARGS and MU_PROGRAM_BYTES. PATH=/usr/bin:/bin, C locale.
+ * Zero means inspect result (including refusal, timeout or nonzero exit),
+ * not command success. Nonzero means a lifecycle or evidence failure; stop
+ * using the owner and close it. Results are value copies, not live borrows.
+ * With a log owner, streams exceeding the prefix retain bounded originals. */
+int mu_environment_run(mu_environment_t *env, const char *cwd, const char *const *argv,
+    const mu_cancel_t *cancel, mu_execution_t *result);
+#endif

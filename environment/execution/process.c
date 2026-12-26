@@ -1,10 +1,9 @@
 #define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
-#include "local_internal.h"
-#include "jobs_internal.h"
-#include "shell.h"
-#include "shared/json.h"
-#include "shared/posix_output.h"
+#include "internal.h"
+#include "execution/layout.h"
+#include "evidence/collector.h"
+#include "platform/clock.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -23,82 +22,10 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define RESULT_POOL 131072u
 #define TERM_GRACE_MS 200u
 #define CLEANUP_MS 1000u
 #define POLL_MS 20
 
-/* The offline comparison fixes capacity and varies only the retained range.
- * The ordinary build keeps the original prefix and string-valued streams. */
-#ifdef MU_EXPERIMENT_HEAD_BYTES
-#if MU_EXPERIMENT_HEAD_BYTES != 0 && MU_EXPERIMENT_HEAD_BYTES != 1024 && MU_EXPERIMENT_HEAD_BYTES != 2048
-#error "Use one of the three fixed 2048-byte capture layouts"
-#endif
-enum { HEAD_BYTES = MU_EXPERIMENT_HEAD_BYTES, CAPTURE_BYTES = MU_PROCESS_CAPTURE_CAP, SEGMENTED = 1 };
-#else
-enum { HEAD_BYTES = MU_PROCESS_CAPTURE_CAP, CAPTURE_BYTES = HEAD_BYTES + MU_PROCESS_FAILURE_TAIL_CAP, SEGMENTED = 0 };
-#endif
-
-typedef struct {
-    mu_json_t json;
-    char *argv[65];
-    const char *cwd;
-} command_t;
-typedef struct {
-    unsigned char bytes[CAPTURE_BYTES];
-    size_t size;
-    uint64_t omitted;
-} capture_t;
-
-static int parse_command(const mu_action_t *action, command_t *command, int *pty)
-{
-    yyjson_val *root, *argv;
-    size_t i, count;
-    if (!mu_json_read(&command->json, action->arguments.data, action->arguments.size, MU_LOCAL_ARGUMENT_CAP)) return 0;
-    root = yyjson_doc_get_root(command->json.doc);
-    argv = yyjson_obj_get(root, "argv");
-    command->cwd = mu_json_string(yyjson_obj_get(root, "cwd"));
-    if (pty) {
-        yyjson_val *terminal = yyjson_obj_get(root, "pty");
-        if (!yyjson_is_bool(terminal)) return 0;
-        *pty = yyjson_get_bool(terminal);
-    }
-    if (!mu_json_object(root) || yyjson_obj_size(root) != (pty ? 3u : 2u) ||
-        command->cwd == NULL || strlen(command->cwd) >= 1024 ||
-        (strcmp(command->cwd, ".") != 0 && !mu_local_path(command->cwd))) return 0;
-    if (!pty) {
-        const char *script = mu_json_string(yyjson_obj_get(root, "command"));
-        /* Keep the reviewed bytes in a single argument, including newlines
-         * and leading dashes. Only this foreground declaration selects Bash. */
-        char *args[] = {"/bin/bash", "--noprofile", "--norc", "-o", "pipefail", "-c", "--", (char *)script, NULL};
-        if (!script || !*script) return 0;
-        memcpy(command->argv, args, sizeof(args));
-        return 1;
-    }
-    if (!yyjson_is_arr(argv)) return 0;
-    count = yyjson_arr_size(argv);
-    if (count == 0 || count > 64) return 0;
-    for (i = 0; i < count; ++i) {
-        command->argv[i] = (char *)mu_json_string(yyjson_arr_get(argv, i));
-        if (command->argv[i] == NULL) return 0;
-    }
-    command->argv[count] = NULL;
-    return command->argv[0][0] != 0 && strlen(command->argv[0]) < 1024;
-}
-int mu_process_validate(const mu_process_t *process, const mu_action_t *action)
-{
-    command_t command = {0};
-    int ok = parse_command(action, &command, NULL) && (!process->candidate || !strcmp(command.cwd, "."));
-    mu_json_close(&command.json);
-    return ok ? 0 : 1;
-}
-int mu_process_validate_start(const mu_action_t *action, int *pty)
-{
-    command_t command = {0};
-    int ok = pty && parse_command(action, &command, pty);
-    mu_json_close(&command.json);
-    return ok ? 0 : 1;
-}
 static int stopped(const mu_cancel_t *cancel)
 {
     return cancel->requested != NULL && cancel->requested(cancel->context);
@@ -234,7 +161,7 @@ int mu_process_close(mu_process_t *process)
 /* Spawn with an explicit descriptor allowlist. A parent may have inherited
  * descriptors above its current soft limit, so walking to that limit leaks.
  * The working directory is the descriptor already checked by the caller. */
-static int spawn_child(pid_t *pid, const command_t *command, int directory, int input, int output,
+static int spawn_child(pid_t *pid, const mu_command_t *command, int directory, int input, int output,
                        int error, const char *first, const char *second)
 {
     posix_spawnattr_t attributes;
@@ -277,7 +204,7 @@ static int spawn_child(pid_t *pid, const command_t *command, int directory, int 
 /* Only async-signal-safe Linux operations occur between fork and exec.
  * Argument storage and paths are prepared first: no allocation, stdio or
  * inherited-environment lookup is needed in the child. */
-static void child(const command_t *command, int directory, int input, int output,
+static void child(const mu_command_t *command, int directory, int input, int output,
                   int error, int report, const char *first, const char *second, int pty)
 {
     char *environment[] = { "PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C", NULL };
@@ -310,10 +237,10 @@ failed:
     _exit(reported == (ssize_t)sizeof(saved) ? 127 : 126);
 }
 #endif
-static int drain(int *fd, capture_t *capture, mu_process_t *process, int stream)
+static int drain(int *fd, mu_stream_t *capture, mu_process_t *process, int stream)
 {
     unsigned char buffer[4096];
-    size_t keep, extra, tail = sizeof(capture->bytes) - HEAD_BYTES;
+    size_t keep, extra, tail = (size_t)CAPTURE_BYTES - HEAD_BYTES;
     ssize_t count = read(*fd, buffer, sizeof(buffer));
     if (count < 0 && errno == EIO && process->pty) count = 0;
     if (count < 0) return errno == EINTR || errno == EAGAIN ? 0 : 1;
@@ -327,7 +254,7 @@ static int drain(int *fd, capture_t *capture, mu_process_t *process, int stream)
             sink->size += (size_t)count;
         }
     }
-    keep = sizeof(capture->bytes) - capture->size;
+    keep = (size_t)CAPTURE_BYTES - capture->size;
     if (keep > (size_t)count) keep = (size_t)count;
     memcpy(capture->bytes + capture->size, buffer, keep);
     capture->size += keep;
@@ -347,130 +274,38 @@ static int drain(int *fd, capture_t *capture, mu_process_t *process, int stream)
     }
     return 0;
 }
-static size_t escaped(const unsigned char *bytes, size_t size, char *text)
+int mu_process_run(mu_environment_t *env, mu_command_t *command, const mu_cancel_t *cancel,
+                   mu_execution_t *result)
 {
-    static const char hex[] = "0123456789abcdef";
-    size_t i, n = 0;
-    for (i = 0; i < size; ++i) {
-        unsigned char ch = bytes[i];
-        if (ch == '\\') { text[n++] = '\\'; text[n++] = '\\'; }
-        else if ((ch >= 32 && ch < 127) || ch == '\n' || ch == '\r' || ch == '\t') text[n++] = (char)ch;
-        else { text[n++] = '\\'; text[n++] = 'x'; text[n++] = hex[ch >> 4]; text[n++] = hex[ch & 15]; }
-    }
-    text[n] = 0;
-    return n;
-}
-static int reserve_stream(yyjson_mut_doc *doc, yyjson_mut_val *root, const char *key, const char *suffix, char *text)
-{
-    size_t i;
-    yyjson_mut_val *stream;
-    for (i = 0; i < CAPTURE_BYTES; ++i) memcpy(text + 4 * i, "\\x01", 4);
-    text[4u * CAPTURE_BYTES] = 0;
-    if (SEGMENTED) {
-        stream = yyjson_mut_obj_add_obj(doc, root, key);
-        if (!stream || !yyjson_mut_obj_add_strn(doc, stream, "head", text, 4u * HEAD_BYTES)) return 0;
-    } else {
-        if (!yyjson_mut_obj_add_strn(doc, root, key, text, 4u * HEAD_BYTES)) return 0;
-        stream = yyjson_mut_obj_add_obj(doc, root, suffix);
-    }
-    return stream &&
-        yyjson_mut_obj_add_uint(doc, stream, "omitted_bytes", UINT64_MAX) &&
-        yyjson_mut_obj_add_str(doc, stream, SEGMENTED ? "tail" : "text", text + 4u * HEAD_BYTES);
-}
-static void publish_stream(yyjson_mut_val *root, const char *key, const char *suffix,
-                           const capture_t *capture, char *text, int failure)
-{
-    yyjson_mut_val *stream = yyjson_mut_obj_get(root, key);
-    size_t head, tail, prefix = HEAD_BYTES;
-    if (SEGMENTED && !capture->omitted) {
-        (void)yyjson_mut_set_strn(stream, text, escaped(capture->bytes, capture->size, text));
-        return;
-    }
-    /* Escape separately, so a gap cannot splice two unrelated lines or
-     * bisect a byte escape. Both strings share the preflighted scratch area. */
-    if (prefix > capture->size) prefix = capture->size;
-    head = escaped(capture->bytes, prefix, text);
-    if (SEGMENTED) (void)yyjson_mut_set_strn(yyjson_mut_obj_get(stream, "head"), text, head);
-    else {
-        (void)yyjson_mut_set_strn(stream, text, head);
-        if (!failure || capture->size <= HEAD_BYTES) {
-            (void)yyjson_mut_obj_remove_key(root, suffix);
-            return;
-        }
-        stream = yyjson_mut_obj_get(root, suffix);
-    }
-    tail = escaped(capture->bytes + HEAD_BYTES, capture->size - HEAD_BYTES, text + head);
-    (void)yyjson_mut_set_uint(yyjson_mut_obj_get(stream, "omitted_bytes"), capture->omitted);
-    (void)yyjson_mut_set_strn(yyjson_mut_obj_get(stream, SEGMENTED ? "tail" : "text"), text + head, tail);
-}
-
-/* The execution boundary has no model or request identity. An external
- * failure can still publish complete evidence; a cleanup fault cannot. */
-typedef struct {
-    mu_bytes_t payload;
-    const char *error;
-    int structured;
-} report_t;
-static int run(mu_process_t *process, mu_files_t *files, command_t *command,
-               const mu_cancel_t *cancel, report_t *report, int foreground_tool)
-{
-    capture_t stdout_capture = {{0}, 0, 0}, stderr_capture = {{0}, 0, 0};
+    mu_process_t *process = &env->process;
     int stdout_pipe[2] = {-1, -1}, stderr_pipe[2] = {-1, -1}, report_pipe[2] = {-1, -1};
     int directory = -1, input = -1, writer = -1, started = 0, timed_out = 0, cancelled = 0, incomplete = 0;
     int status = -1, launch_errno = 0, stopping = 0, killed = 0, cleanup_failed = 0;
     int eof_wait_ms = 1;
     unsigned char launch_bytes[sizeof(int)];
-    size_t launch_size = 0, n = 0;
-    char first[1040], second[1040], stdout_text[CAPTURE_BYTES * 4u + 1u], stderr_text[CAPTURE_BYTES * 4u + 1u];
+    size_t launch_size = 0;
+    char first[1040], second[1040];
     const char *program, *fallback = NULL, *error = "cancelled";
     uint64_t now, deadline = 0, stop_at = 0, cleanup_deadline = 0;
-    void *memory = NULL;
-    yyjson_alc allocator;
-    yyjson_mut_doc *doc = NULL;
-    yyjson_mut_val *root = NULL;
-    char *encoded;
     struct sigaction disposition;
     if (process->pid >= 0) return 1;
     if (stopped(cancel)) { cancelled = 1; goto done; }
     /* A restricted owner must never reach the common launcher with a raw
      * script or an unrestricted internal/background command. */
-    if (process->candidate) {
+    if (env->stage) {
         error = "isolated_launch_unavailable";
-        if (!foreground_tool || strcmp(command->cwd, ".") ||
-            mu_candidate_command(process->candidate, command->argv, sizeof(command->argv)/sizeof(*command->argv))) goto done;
+        if (process->interactive || process->capture || strcmp(command->cwd, ".") ||
+            mu_stage_command(env->stage, command->argv, sizeof(command->argv)/sizeof(*command->argv))) goto done;
     }
     error = "clock";
     now = mu_posix_now_ms();
     if (now > UINT64_MAX - process->timeout_ms - TERM_GRACE_MS - CLEANUP_MS) goto done;
     deadline = now + process->timeout_ms;
-    error = "result_allocation";
-    memory = malloc(RESULT_POOL);
-    if (memory == NULL || !yyjson_alc_pool_init(&allocator, memory, RESULT_POOL) ||
-        (doc = yyjson_mut_doc_new(&allocator)) == NULL || (root = yyjson_mut_obj(doc)) == NULL) goto done;
-    yyjson_mut_doc_set_root(doc, root);
-    /* Preflight the largest escaped payload before spawning. All later fields
-     * reuse these nodes and bounded stack arrays; no heap allocation follows. */
-    if ((process->job && !yyjson_mut_obj_add_str(doc, root, "log_job", mu_job_handle(process->job))) ||
-        !yyjson_mut_obj_add_bool(doc, root, "started", 0) ||
-        !yyjson_mut_obj_add_int(doc, root, "exit_code", -2147483647) ||
-        !yyjson_mut_obj_add_int(doc, root, "signal", -2147483647) ||
-        !yyjson_mut_obj_add_int(doc, root, "launch_errno", -2147483647) ||
-        !yyjson_mut_obj_add_bool(doc, root, "timed_out", 0) ||
-        !yyjson_mut_obj_add_bool(doc, root, "cancelled", 0) ||
-        !yyjson_mut_obj_add_bool(doc, root, "output_incomplete", 0) ||
-        !yyjson_mut_obj_add_bool(doc, root, "stdout_truncated", 0) ||
-        !yyjson_mut_obj_add_bool(doc, root, "stderr_truncated", 0) ||
-        !yyjson_mut_obj_add_str(doc, root, "encoding", "escaped-bytes") ||
-        !reserve_stream(doc, root, "stdout", "stdout_tail", stdout_text) ||
-        !reserve_stream(doc, root, "stderr", "stderr_tail", stderr_text) ||
-        !yyjson_mut_obj_add_str(doc, root, "error", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx")) goto done;
-    encoded = yyjson_mut_write_opts(doc, 0, &allocator, &n, NULL);
-    if (encoded == NULL || n >= sizeof(process->output)) goto done;
-    allocator.free(allocator.ctx, encoded);
+    result->setup = 1;
     error = "process_setup";
     if (sigaction(SIGCHLD, NULL, &disposition) != 0 || disposition.sa_handler == SIG_IGN ||
         (disposition.sa_flags & SA_NOCLDWAIT) != 0) goto done;
-    directory = mu_files_directory(files, command->cwd);
+    directory = mu_workspace_directory(env, command->cwd);
     if (directory < 0) {
         /* Report a path problem only when lookup established one. Resource
          * exhaustion can also fail lookup, and release owns close errors. */
@@ -558,8 +393,8 @@ static int run(mu_process_t *process, mu_files_t *files, command_t *command,
         if (poll(watch, 3, wait_ms) < 0 && errno != EINTR) { error = "poll"; break; }
         /* At most one bounded read per stream per iteration: a flooding writer
          * cannot starve the other stream or cancellation/deadline checks. */
-        if (watch[0].revents && drain(&stdout_pipe[0], &stdout_capture, process, 0)) { error = "stdout_read"; incomplete = 1; break; }
-        if (watch[1].revents && drain(&stderr_pipe[0], &stderr_capture, process, 1)) { error = "stderr_read"; incomplete = 1; break; }
+        if (watch[0].revents && drain(&stdout_pipe[0], &result->streams[0], process, 0)) { error = "stdout_read"; incomplete = 1; break; }
+        if (watch[1].revents && drain(&stderr_pipe[0], &result->streams[1], process, 1)) { error = "stderr_read"; incomplete = 1; break; }
         if (watch[2].revents) {
             ssize_t count = read(report_pipe[0], launch_bytes + launch_size, sizeof(launch_bytes) - launch_size);
             if (count > 0) {
@@ -594,120 +429,14 @@ done:
     if (release(&stderr_pipe[1]) != 0) error = "stderr_close";
     if (release(&report_pipe[0]) != 0) error = "report_close";
     if (release(&report_pipe[1]) != 0) error = "report_close";
-    /* The last reserved field proves both streams and all diagnostics exist.
-     * A shell transcript or an internal capture keeps its original byte scope. */
-    if (root != NULL && yyjson_mut_obj_get(root, "error")) {
-        int failure = foreground_tool && started && !timed_out && !cancelled && !incomplete && !launch_errno &&
-            status >= 0 && WIFEXITED(status) && WEXITSTATUS(status) && error && !strcmp(error, "process_exit");
-        (void)yyjson_mut_set_bool(yyjson_mut_obj_get(root, "started"), started != 0);
-        if (status >= 0 && WIFEXITED(status)) (void)yyjson_mut_set_int(yyjson_mut_obj_get(root, "exit_code"), WEXITSTATUS(status));
-        else (void)yyjson_mut_set_null(yyjson_mut_obj_get(root, "exit_code"));
-        (void)yyjson_mut_set_int(yyjson_mut_obj_get(root, "signal"), status >= 0 && WIFSIGNALED(status) ? WTERMSIG(status) : 0);
-        (void)yyjson_mut_set_int(yyjson_mut_obj_get(root, "launch_errno"), launch_errno);
-        (void)yyjson_mut_set_bool(yyjson_mut_obj_get(root, "timed_out"), timed_out != 0);
-        (void)yyjson_mut_set_bool(yyjson_mut_obj_get(root, "cancelled"), cancelled != 0);
-        (void)yyjson_mut_set_bool(yyjson_mut_obj_get(root, "output_incomplete"), incomplete != 0);
-        (void)yyjson_mut_set_bool(yyjson_mut_obj_get(root, "stdout_truncated"),
-                                  stdout_capture.omitted || stdout_capture.size > MU_PROCESS_CAPTURE_CAP);
-        (void)yyjson_mut_set_bool(yyjson_mut_obj_get(root, "stderr_truncated"),
-                                  stderr_capture.omitted || stderr_capture.size > MU_PROCESS_CAPTURE_CAP);
-        publish_stream(root, "stdout", "stdout_tail", &stdout_capture, stdout_text, failure);
-        publish_stream(root, "stderr", "stderr_tail", &stderr_capture, stderr_text, failure);
-        /* Short commands already returned every captured byte. A random
-         * handle would change the next model request without adding evidence. */
-        if (foreground_tool && process->job && !mu_job_exceeds_prefix(process->job))
-            (void)yyjson_mut_obj_remove_key(root, "log_job");
-        (void)yyjson_mut_set_str(yyjson_mut_obj_get(root, "error"), error == NULL ? "none" : error);
-        encoded = yyjson_mut_write_opts(doc, 0, &allocator, &n, NULL);
-        if (encoded == NULL || n > sizeof(process->output)) cleanup_failed = 1;
-        else { memcpy(process->output, encoded, n); report->structured = 1; }
-    } else {
-        n = strlen(error);
-        memcpy(process->output, error, n);
-    }
-    if (doc != NULL) yyjson_mut_doc_free(doc);
-    free(memory);
+    result->started = started;
+    result->code = status >= 0 && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    result->signal = status >= 0 && WIFSIGNALED(status) ? WTERMSIG(status) : 0;
+    result->launch_errno = launch_errno;
+    result->cancelled = cancelled;
+    result->timed_out = timed_out;
+    result->incomplete = incomplete;
+    result->error = error;
     if (process->job) mu_job_result(process->job, status, cancelled, timed_out, incomplete, cleanup_failed, error);
-    if (cleanup_failed) return 1;
-    report->error = error;
-    report->payload = (mu_bytes_t){(const unsigned char *)process->output, n};
-    return 0;
-}
-
-const char *mu_process_collect(mu_process_t *process, mu_files_t *files, const char *const *argv,
-                               const mu_cancel_t *cancel, mu_capture_t *capture)
-{
-    command_t command = {.cwd="."};
-    report_t report = {0};
-    size_t i, remaining = MU_LOCAL_ARGUMENT_CAP;
-    int rc;
-    if (!argv[0] || !*argv[0] || strlen(argv[0]) >= 1024 || process->job || process->interactive)
-        return "Invalid internal command";
-    for (i=0; argv[i]; ++i) {
-        size_t length = strlen(argv[i]);
-        if (i >= 64 || length >= remaining) return "Internal command exceeds capacity";
-        command.argv[i] = (char *)argv[i];
-        remaining -= length+1;
-    }
-    capture->size = 0; capture->overflow = 0;
-    process->capture = capture;
-    rc = run(process, files, &command, cancel, &report, 0);
-    process->capture = NULL;
-    if (rc) return "Command cleanup incomplete";
-    if (capture->overflow) return "Command output exceeds capacity";
-    return report.error;
-}
-
-int mu_process_execute(mu_process_t *process, mu_files_t *files, const mu_request_t *request,
-                       const mu_cancel_t *cancel, mu_tool_output_t *out)
-{
-    command_t command = {0};
-    static const unsigned char invalid[] = "invalid_arguments";
-    report_t report = {{invalid, sizeof(invalid) - 1}, (const char *)invalid, 0};
-    int rc = 0;
-    *out = (mu_tool_output_t){request->id, MU_ACTION_ERROR, {NULL, 0}};
-    if (process->pid >= 0) return 1;
-    if (parse_command(&request->data.action.action, &command, process->interactive ? &process->pty : NULL))
-        rc = run(process, files, &command, cancel, &report, !process->interactive);
-    mu_json_close(&command.json);
-    if (rc) return 1;
-    out->status = report.error ? MU_ACTION_ERROR : MU_ACTION_OK;
-    out->output = report.payload;
-    return 0;
-}
-
-struct mu_shell {
-    mu_process_t process;
-    mu_files_t *files;
-};
-
-const char *mu_shell_run(const mu_shell_config_t *config, const char *script,
-    const mu_cancel_t *cancel, mu_shell_t **owner, mu_bytes_t *report)
-{
-    command_t command = {.cwd = ".", .argv = {"/bin/sh", "-c", "--", (char *)script, NULL}};
-    size_t n = strlen(script);
-    mu_shell_t *shell;
-    report_t result = {0};
-    *owner = NULL; *report = (mu_bytes_t){0};
-    if (!n || n > MU_LOCAL_ARGUMENT_CAP || !mu_local_text((const unsigned char *)script, n) ||
-        !config->process_timeout_ms || config->process_timeout_ms > 3600000) return "Invalid shell command or timeout";
-    shell = calloc(1, sizeof(*shell));
-    if (!shell) return "Cannot allocate shell process";
-    *owner = shell;
-    shell->process.pid = -1;
-    shell->process.timeout_ms = config->process_timeout_ms;
-    if (mu_files_open(config->workspace, &config->identity, &shell->files)) return "Shell workspace changed or inaccessible";
-    if (run(&shell->process, shell->files, &command, cancel, &result, 0))
-        return "Shell cleanup or result failed; effects may remain";
-    if (!result.structured) return result.error;
-    *report = result.payload;
-    return NULL;
-}
-
-int mu_shell_close(mu_shell_t *owner)
-{
-    if (!owner) return 0;
-    if (mu_process_close(&owner->process) || (owner->files && mu_files_close(owner->files))) return 1;
-    free(owner);
-    return 0;
+    return cleanup_failed;
 }

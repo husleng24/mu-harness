@@ -1,6 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "approval.h"
-#include "tools/local_tools.h"
+#include "actions/local_tools.h"
 #include "shared/json.h"
 #include "shared/posix_output.h"
 #include <errno.h>

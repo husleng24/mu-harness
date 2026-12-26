@@ -1,10 +1,10 @@
 #define _POSIX_C_SOURCE 200809L
 #include "worker.h"
 #include "shared/image_limits.h"
-#include "tools/shell.h"
-#include "tools/mcp.h"
-#include "tools/skills.h"
-#include "tools/changes.h"
+#include "actions/shell.h"
+#include "mcp/mcp.h"
+#include "actions/skills.h"
+#include "actions/changes.h"
 #include <errno.h>
 #include <pthread.h>
 #include <signal.h>

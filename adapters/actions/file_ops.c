@@ -11,10 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <sys/xattr.h>
-#ifdef __APPLE__
-#include <sys/acl.h>
-#endif
+#include "workspace/target.h"
 #include <unistd.h>
 
 #define PATH_CAP 1024u
@@ -48,9 +45,7 @@ typedef struct version {
 } version_t;
 
 struct mu_files {
-    int root;
-    int pending_directory;
-    char pending_name[64];
+    mu_environment_t *env;
     int track_versions, versions_recycled;
     const char *only_output; /* Borrow the selected candidate name through close. */
     review_t review;
@@ -60,18 +55,6 @@ struct mu_files {
 };
 typedef struct mu_files reader_t;
 typedef struct { char path[PATH_CAP]; uint64_t offset; size_t length; } range_t;
-int mu_local_path(const char *path)
-{
-    const char *part = path;
-    if (*part == 0 || *part == '/') return 0;
-    for (;;) {
-        size_t n = strcspn(part, "/");
-        if (n == 0 || (n == 1 && part[0] == '.') || (n == 2 && part[0] == '.' && part[1] == '.')) return 0;
-        part += n;
-        if (*part == 0) return 1;
-        ++part;
-    }
-}
 static int parse(const mu_action_t *action, range_t *range)
 {
     mu_json_t json = {0};
@@ -94,111 +77,17 @@ done:
     mu_json_close(&json);
     return ok;
 }
-int mu_local_inspect(int parent, const char *name)
+int mu_files_open(const mu_environment_config_t *config, mu_files_t **state)
 {
-#ifdef __APPLE__
-    /* Darwin has no O_PATH. Inspect without opening, then open by volume
-     * and file ID, never by the interchangeable directory entry. Confirm
-     * both the opened object and its binding before using it. Failure to
-     * resolve a known ID must not look like an absent optional file. */
-    struct stat before, opened, current;
-    char id[96];
-    int n, fd;
-    if (fstatat(parent, name, &before, AT_SYMLINK_NOFOLLOW)) return -1;
-    if (S_ISDIR(before.st_mode)) { errno = EISDIR; return MU_FILE_DIRECTORY; }
-    if (!S_ISREG(before.st_mode) || before.st_nlink != 1) { errno = EINVAL; return -1; }
-    n = snprintf(id, sizeof(id), "/.vol/%ju/%ju", (uintmax_t)before.st_dev, (uintmax_t)before.st_ino);
-    if (n < 0 || (size_t)n >= sizeof(id)) { errno = EOVERFLOW; return -1; }
-    fd = open(id, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC | O_NOCTTY);
-    if (fd < 0) { if (errno == ENOENT) errno = EIO; return -1; }
-    if (fstat(fd, &opened) || !mu_local_same_file(&before, &opened) ||
-        fstatat(parent, name, &current, AT_SYMLINK_NOFOLLOW) || !mu_local_same_file(&opened, &current)) {
-        int failed = close(fd);
-        errno = EIO;
-        return failed ? MU_FILE_CLOSE_FAILED : -1;
-    }
-    return fd;
-#else
-    return openat(parent, name, O_PATH | O_CLOEXEC | O_NOFOLLOW);
-#endif
-}
-
-static int readable_file(int inspected)
-{
-#ifdef __APPLE__
-    return fcntl(inspected, F_DUPFD_CLOEXEC, 3);
-#else
-    /* The proc descriptor link upgrades an O_PATH reference without
-     * reopening the mutable workspace path. Never fall back to that path. */
-    char descriptor[64];
-    int n = snprintf(descriptor, sizeof(descriptor), "/proc/self/fd/%d", inspected);
-    if (n < 0 || (size_t)n >= sizeof(descriptor)) { errno = EOVERFLOW; return -1; }
-    return open(descriptor, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
-#endif
-}
-
-/* Anchor each component to an owned directory fd. */
-static int beneath(int root, const char *path, int directory)
-{
-    char copy[PATH_CAP], *part, *slash;
-    int current = dup(root), next, saved;
-    /* Only openat's ENOENT denotes absence, never descriptor setup/cleanup. */
-    if (current < 0 || strlen(path) >= sizeof(copy) || !mu_local_path(path) ||
-        fcntl(current, F_SETFD, FD_CLOEXEC) != 0) {
-        int failed = current >= 0 && close(current) != 0;
-        errno = EIO; return failed ? MU_FD_CLOSE_FAILED : -1;
-    }
-    strcpy(copy, path); part = copy;
-    for (;;) {
-        slash = strchr(part, '/');
-        if (slash != NULL) *slash = 0;
-        next = slash != NULL || directory ?
-            openat(current, part, O_NOFOLLOW | O_CLOEXEC | O_RDONLY | O_DIRECTORY) : mu_local_inspect(current, part);
-        saved = errno;
-        if (close(current) != 0) {
-            if (next >= 0) (void)close(next);
-            /* Optional reads must never mistake cleanup failure for absence. */
-            errno = EIO; return MU_FD_CLOSE_FAILED;
-        }
-        if (next < 0) { errno = saved; return next; }
-        if (slash == NULL) return next;
-        current = next; part = slash + 1;
-    }
-}
-static int open_workspace(const char *workspace, const mu_workspace_id_t *expected, mu_workspace_id_t *opened)
-{
-    struct stat st;
-    int root, fd;
-    if (workspace == NULL || workspace[0] != '/' || workspace[1] == 0 || strlen(workspace) >= PATH_CAP) return -1;
-    root = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (root < 0) return -1;
-    fd = beneath(root, workspace + 1, 1);
-    if (close(root) != 0) { if (fd >= 0) (void)close(fd); return -1; }
-    /* The path may have been replaced since UI selection. Check the
-     * directory actually used by openat before inspecting any child. */
-    if (fd >= 0 && (expected || opened)) {
-        if (fstat(fd, &st) || (expected && ((uintmax_t)st.st_dev != expected->device || st.st_ino != expected->inode))) {
-            (void)close(fd);
-            return -1;
-        }
-        if (opened) *opened = (mu_workspace_id_t){(uintmax_t)st.st_dev, st.st_ino};
-    }
-    return fd;
-}
-int mu_files_open(const char *workspace, const mu_workspace_id_t *expected, mu_files_t **state)
-{
-    int fd;
-    reader_t *r;
+    mu_files_t *files = calloc(1, sizeof(*files));
     *state = NULL;
-    fd = open_workspace(workspace, expected, NULL);
-    if (fd < 0) return 1;
-    r = calloc(1, sizeof(*r));
-    if (r == NULL) { (void)close(fd); return 1; }
-    r->root = fd;
-    r->pending_directory = -1;
-    *state = r;
+    if (!files) return 1;
+    files->env = mu_environment_open(config);
+    if (!files->env) { free(files); return 1; }
+    *state = files;
     return 0;
 }
+mu_environment_t *mu_files_environment(mu_files_t *files) { return files->env; }
 static int stopped(const mu_cancel_t *cancel)
 {
     return cancel->requested != NULL && cancel->requested(cancel->context);
@@ -206,38 +95,6 @@ static int stopped(const mu_cancel_t *cancel)
 typedef struct {
     const char *code, *message;
 } read_failure_t;
-
-/* Validate up to limit bytes. If the file extends past the limit, the
- * caller supplies one lookahead byte. A split scalar stays entirely in
- * the next range. Reject known invalid input and zero progress. */
-static size_t text_prefix(const unsigned char *p, size_t limit, uint64_t extent)
-{
-    size_t i = 0;
-    while (i < limit) {
-        size_t start = i;
-        unsigned c = p[i++], remaining;
-        if (!c) return 0;
-        if (c < 0x80) continue;
-        if (c < 0xc2 || c > 0xf4) return 0;
-        remaining = c < 0xe0 ? 1u : c < 0xf0 ? 2u : 3u;
-        if (i > extent || remaining > extent - i) return 0;
-        /* The first continuation rules out overlong forms, surrogates
-         * and values beyond U+10FFFF, even if it is the lookahead byte. */
-        if ((c == 0xe0 && p[i] < 0xa0) || (c == 0xed && p[i] > 0x9f) ||
-            (c == 0xf0 && p[i] < 0x90) || (c == 0xf4 && p[i] > 0x8f)) return 0;
-        while (remaining--) {
-            if (!mu_continuation(p[i])) return 0;
-            if (i == limit) return start;
-            ++i;
-        }
-    }
-    return i;
-}
-
-int mu_local_text(const unsigned char *p, size_t n)
-{
-    return text_prefix(p, n, n) == n;
-}
 
 static version_t **version_slot(mu_files_t *files, const char *path)
 {
@@ -363,7 +220,7 @@ void mu_files_finish_read(mu_files_t *files, mu_action_status_t status)
  * again as message content. A quote costs 2 -> 4 -> 8 bytes, a newline
  * 2 -> 3 -> 5 and a long control escape 6 -> 7 -> 9. Leave room for at
  * least one scalar even with extensive guidance. The final combined
- * observation still has to fit. text_prefix validates a partial scalar. */
+ * observation still has to fit. mu_text_prefix validates a partial scalar. */
 static size_t page_limit(const unsigned char *bytes, size_t limit, size_t guidance)
 {
     size_t i, room = guidance < MU_READ_RANGE_CAP - 9u ? MU_READ_RANGE_CAP - guidance : 9u;
@@ -410,7 +267,7 @@ int mu_files_read(reader_t *r, const mu_request_t *request, const mu_cancel_t *c
     if (stopped(cancel)) goto done;
     failure = (read_failure_t){"read_open",
         "Check the relative path. Only regular, single-link files inside the workspace are readable."};
-    fd = beneath(r->root, range.path, 0);
+    fd = mu_workspace_inspect(r->env, range.path);
     if (fd == -1 && errno == ENOENT && !stage_version(r, range.path, request->data.action.model_request_id,
         OBSERVED_ABSENT, NULL, 0, NULL, 0))
         failure = (read_failure_t){"read_resource", "Cannot retain the absent write target."};
@@ -431,7 +288,7 @@ int mu_files_read(reader_t *r, const mu_request_t *request, const mu_cancel_t *c
 #else
     failure = (read_failure_t){"read_open", "cannot reopen inspected file; /proc/self/fd is required"};
 #endif
-    readable = readable_file(fd);
+    readable = mu_readable_file(fd);
     if (close(fd) != 0) {
         fd = -1;
         if (readable >= 0) {
@@ -474,7 +331,7 @@ int mu_files_read(reader_t *r, const mu_request_t *request, const mu_cancel_t *c
     fd = -1;
     limit = used > range.length ? range.length : used;
     limit = page_limit(content, limit, guidance_bytes);
-    length = text_prefix(content, limit, used > limit ? (uint64_t)after.st_size - range.offset : limit);
+    length = mu_text_prefix(content, limit, used > limit ? (uint64_t)after.st_size - range.offset : limit);
     if (limit && !length) {
         failure = memchr(content, 0, limit) ?
             (read_failure_t){"read_nul", "Range contains NUL. For binary data use an authorized format-aware reader or report the limitation."} :
@@ -531,30 +388,13 @@ int mu_files_close(mu_files_t *r)
     release_review(&r->review);
     settle_version(r, 0);
     while (r->versions) discard_version(r, &r->versions);
-    if (r->pending_directory >= 0) {
-        int rc;
-        if (r->pending_name[0] != 0 && unlinkat(r->pending_directory, r->pending_name, 0) != 0 && errno != ENOENT) return 1;
-        r->pending_name[0] = 0;
-        rc = close(r->pending_directory);
-        r->pending_directory = -1;
-        if (rc != 0) return 1;
-    }
-    /* Linux close consumes the descriptor even on a late I/O error. Preserve a
-     * closeable owner rather than retrying the descriptor number after reuse.
-     */
-    if (r->root >= 0) {
-        int rc = close(r->root);
-        r->root = -1;
-        if (rc != 0) return 1;
-    }
+    if (mu_environment_close(r->env)) return 1;
     free(r);
     return 0;
 }
 int mu_files_directory(mu_files_t *files, const char *relative)
 {
-    /* A dup would share the root directory cursor with later enumerations. */
-    if (strcmp(relative, ".") == 0) return openat(files->root, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
-    return beneath(files->root, relative, 1);
+    return mu_workspace_directory(files->env, relative);
 }
 
 typedef struct {
@@ -616,73 +456,6 @@ int mu_files_validate(const mu_files_t *files, const mu_action_t *action, mu_loc
     valid = mutation_parse(action, operation, &m) && (!files->only_output || !strcmp(m.path, files->only_output));
     mu_json_close(&m.json);
     return valid ? 0 : 1;
-}
-
-int mu_local_same_file(const struct stat *a, const struct stat *b)
-{
-    return a->st_dev == b->st_dev && a->st_ino == b->st_ino && a->st_size == b->st_size &&
-        a->st_mode == b->st_mode && a->st_uid == b->st_uid && a->st_gid == b->st_gid && a->st_nlink == b->st_nlink &&
-#ifdef __APPLE__
-        a->st_mtimespec.tv_sec == b->st_mtimespec.tv_sec && a->st_mtimespec.tv_nsec == b->st_mtimespec.tv_nsec &&
-        a->st_ctimespec.tv_sec == b->st_ctimespec.tv_sec && a->st_ctimespec.tv_nsec == b->st_ctimespec.tv_nsec;
-#else
-        a->st_mtim.tv_sec == b->st_mtim.tv_sec && a->st_mtim.tv_nsec == b->st_mtim.tv_nsec &&
-        a->st_ctim.tv_sec == b->st_ctim.tv_sec && a->st_ctim.tv_nsec == b->st_ctim.tv_nsec;
-#endif
-}
-
-static mu_text_result_t snapshot(int inspected, const struct stat *before, const mu_cancel_t *cancel,
-    char *buffer, const char **error)
-{
-    int fd;
-    struct stat after;
-    size_t used = 0, capacity = (size_t)before->st_size + 1;
-    mu_text_result_t result = MU_TEXT_ERROR;
-#ifdef __APPLE__
-    *error = "Cannot duplicate inspected workspace file";
-#else
-    *error = "Cannot reopen workspace file; /proc/self/fd is required";
-#endif
-    fd = readable_file(inspected);
-    if (fd < 0) return errno == EACCES || errno == EPERM ? MU_TEXT_SKIP : MU_TEXT_ERROR;
-    while (used < capacity) {
-        ssize_t got;
-        size_t chunk = capacity - used;
-        if (chunk > 4096) chunk = 4096;
-        *error = "Workspace file read cancelled";
-        if (stopped(cancel)) { result = MU_TEXT_CANCELLED; goto done; }
-        *error = "Workspace file read failed";
-        got = read(fd, buffer + used, chunk);
-        if (got < 0 && errno == EINTR) continue;
-        if (got < 0) goto done;
-        if (got == 0) break;
-        used += (size_t)got;
-    }
-    *error = "Workspace file changed during read";
-    if (used != (uint64_t)before->st_size || fstat(fd, &after) != 0 || !mu_local_same_file(before, &after)) goto done;
-    *error = "Workspace file read cancelled";
-    if (stopped(cancel)) { result = MU_TEXT_CANCELLED; goto done; }
-    result = MU_TEXT_OK; *error = NULL;
-done:
-    /* Linux consumes close's fd even on an I/O error. Never retry a numeric fd,
-     * and never turn failed cleanup into optional absence or cancellation. */
-    if (fd >= 0 && close(fd) != 0) { result = MU_TEXT_CLOSE_FAILED; *error = "Workspace file close failed"; }
-    if (result == MU_TEXT_OK) buffer[used] = 0;
-    return result;
-}
-
-static int mutation_parent(mu_files_t *files, const char *name, char path[PATH_CAP], char **leaf)
-{
-    char *slash;
-    strcpy(path, name);
-    slash = strrchr(path, '/');
-    if (!slash) {
-        *leaf = path;
-        return fcntl(files->root, F_DUPFD_CLOEXEC, 3);
-    }
-    *slash = 0;
-    *leaf = slash + 1;
-    return beneath(files->root, path, 1);
 }
 
 void mu_files_track_versions(mu_files_t *files, const char *only_output)
@@ -752,7 +525,7 @@ const char *mu_files_review(mu_files_t *files, const mu_request_t *request, cons
     if (!mutation_parse(action, MU_LOCAL_WRITE, &m)) goto done;
     if (!m.overwrite) { error = NULL; goto done; }
     if (stopped(cancel)) { error = "Write review cancelled"; goto done; }
-    parent = mutation_parent(files, m.path, path, &leaf);
+    parent = mu_target_parent(files->env, m.path, path, &leaf);
     if (parent == MU_FD_CLOSE_FAILED) error = "Write review directory close failed";
     if (parent < 0 || fstat(parent, &dir)) goto done;
     target = mu_local_inspect(parent, leaf);
@@ -765,7 +538,7 @@ const char *mu_files_review(mu_files_t *files, const mu_request_t *request, cons
         if ((uint64_t)file.st_size > MU_LOCAL_FILE_CAP) goto done;
         error = "Cannot allocate write review";
         if (!(bytes = malloc((size_t)file.st_size + 1))) goto done;
-        if (snapshot(target, &file, cancel, bytes, &error) != MU_TEXT_OK) goto done;
+        if (mu_binary_snapshot(target, &file, cancel, bytes, &error) != MU_TEXT_OK) goto done;
     }
     if (review->arguments) {
         error = changed;
@@ -807,68 +580,6 @@ done:
     free(bytes);
     mu_json_close(&m.json);
     return error;
-}
-
-mu_text_result_t mu_local_snapshot(int inspected, const struct stat *before, const mu_cancel_t *cancel,
-    char *buffer, const char **error)
-{
-    mu_text_result_t result = snapshot(inspected, before, cancel, buffer, error);
-    if (result == MU_TEXT_OK && !mu_local_text((const unsigned char *)buffer, (size_t)before->st_size)) {
-        *error = "Workspace file is not NUL-free UTF-8";
-        return MU_TEXT_SKIP;
-    }
-    return result;
-}
-
-mu_workspace_result_t mu_workspace_read_bytes(const char *workspace, const mu_workspace_id_t *expected,
-    const char *path, const mu_cancel_t *cancel, char *buffer, size_t capacity, size_t *size,
-    mu_workspace_id_t *opened, const char **error)
-{
-    int root = -1, inspected = -1;
-    struct stat before;
-    mu_workspace_result_t result = MU_WORKSPACE_ERROR;
-    *size = 0; *error = "Invalid workspace file configuration";
-    if (buffer == NULL || capacity == 0 || path == NULL || strlen(path) >= PATH_CAP || !mu_local_path(path)) return result;
-    *error = "Workspace file read cancelled";
-    if (stopped(cancel)) return MU_WORKSPACE_CANCELLED;
-    *error = expected ? "Workspace changed or inaccessible" : "Cannot open workspace directory";
-    root = open_workspace(workspace, expected, opened);
-    if (root < 0) goto done;
-    /* Darwin rejects unsuitable files during inspection (EINVAL).
-     * Linux can inspect the same objects and reject them below. */
-    *error = "Workspace file requires a regular single-link file";
-    inspected = beneath(root, path, 0);
-    if (inspected < 0) {
-        if (errno == ENOENT) { result = MU_WORKSPACE_MISSING; *error = NULL; }
-        else if (errno != EINVAL) *error = "Cannot inspect workspace file";
-        goto done;
-    }
-    if (fstat(inspected, &before) != 0 || !S_ISREG(before.st_mode) || before.st_nlink != 1 || before.st_size < 0) goto done;
-    *error = "Workspace file exceeds capacity; not truncated";
-    if ((uint64_t)before.st_size >= capacity) goto done;
-    switch (snapshot(inspected, &before, cancel, buffer, error)) {
-    case MU_TEXT_OK: result = MU_WORKSPACE_OK; break;
-    case MU_TEXT_CANCELLED: result = MU_WORKSPACE_CANCELLED; break;
-    default: break;
-    }
-done:
-    if (inspected >= 0 && close(inspected) != 0) { result = MU_WORKSPACE_ERROR; *error = "Workspace file close failed"; }
-    if (root >= 0 && close(root) != 0) { result = MU_WORKSPACE_ERROR; *error = "Workspace directory close failed"; }
-    if (result == MU_WORKSPACE_OK) *size = (size_t)before.st_size;
-    return result;
-}
-
-mu_workspace_result_t mu_workspace_read_text(const char *workspace, const mu_workspace_id_t *expected,
-    const char *path, const mu_cancel_t *cancel, char *buffer, size_t capacity, size_t *size,
-    mu_workspace_id_t *opened, const char **error)
-{
-    mu_workspace_result_t result = mu_workspace_read_bytes(workspace, expected, path, cancel, buffer, capacity, size, opened, error);
-    if (result == MU_WORKSPACE_OK && !mu_local_text((const unsigned char *)buffer, *size)) {
-        *size = 0;
-        *error = "Workspace file is not NUL-free UTF-8";
-        return MU_WORKSPACE_ERROR;
-    }
-    return result;
 }
 
 static size_t preview_size(const char *s, size_t size)
@@ -1026,52 +737,20 @@ static const char *edit_text(mutation_t *m, const char *old, size_t old_size, ch
     return NULL;
 }
 
-static int plain_metadata(int fd)
-{
-#ifdef __APPLE__
-    /* Darwin ACLs are separate from extended attributes. Refuse either,
-     * including permissions inherited by a freshly created temporary. */
-    acl_t acl;
-    if (flistxattr(fd, NULL, 0, 0) != 0) return 0;
-    acl = acl_get_fd(fd);
-    if (acl == NULL) return errno == ENOENT;
-    (void)acl_free(acl);
-    return 0;
-#else
-    return flistxattr(fd, NULL, 0) == 0;
-#endif
-}
-
-static int create_temporary(int parent, char temporary[64])
-{
-    char path[96];
-    int n, fd;
-#ifdef __APPLE__
-    n = snprintf(path, sizeof(path), ".mu-write-%08x%08x", arc4random(), arc4random());
-    if (n < 0 || n >= 64) return -1;
-    fd = openat(parent, path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (fd >= 0) strcpy(temporary, path);
-#else
-    n = snprintf(path, sizeof(path), "/proc/self/fd/%d/.mu-write-XXXXXX", parent);
-    if (n < 0 || (size_t)n >= sizeof(path)) return -1;
-    fd = mkostemp(path, O_CLOEXEC);
-    if (fd >= 0) strcpy(temporary, strrchr(path, '/') + 1);
-#endif
-    return fd;
-}
-
 static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_request_t *request,
                    const mu_cancel_t *cancel, mu_tool_output_t *out, mu_changes_t *changes,
                    const mu_install_t *install)
 {
     mutation_t m = {0};
-    char path[PATH_CAP], *leaf, *old = NULL, *next = NULL, *change = NULL;
-    char temporary[64] = "", feedback[96] = "";
-    const char *error = "invalid_arguments", *cleanup_error = NULL;
-    int parent = -1, inspected = -1, fd = -1, temp = -1, exists = 0, applied = 0, durable = 0, n;
-    struct stat before, after;
-    size_t old_size = 0, new_size = 0, used = 0, conflict = 0;
-    *out = (mu_tool_output_t){ request->id, MU_ACTION_ERROR, {NULL, 0} };
+    mu_target_t target = {.parent=-1, .fd=-1, .inspected=-1};
+    mu_replacement_t result;
+    char *old, *next = NULL, *change = NULL;
+    char feedback[96] = "";
+    const char *error = "invalid_arguments", *cleanup_error;
+    int exists, applied, durable, n;
+    size_t old_size, new_size = 0, conflict = 0;
+    size_t id = request ? request->id : 0;
+    *out = (mu_tool_output_t){id, MU_ACTION_ERROR, {NULL, 0}};
     if (install) {
         m.path = install->path;
         m.overwrite = install->expected != NULL;
@@ -1084,53 +763,16 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
         error = "missing_write_review";
         if (!files->review.approved || !same_request(&files->review, request)) goto done;
     }
-    error = "previous_temporary_cleanup_pending";
-    if (files->pending_directory >= 0) goto done;
-    error = "cancelled";
-    if (stopped(cancel)) goto done;
+    error = mu_target_open(files->env, &target, m.path, operation != MU_LOCAL_EDIT, m.overwrite, cancel);
+    if (error) goto done;
+    exists = target.exists; old = target.old; old_size = target.size;
     error = "allocation";
-    old = malloc(MU_LOCAL_FILE_CAP + 1u); next = malloc(MU_LOCAL_FILE_CAP + 1u);
-    if (old == NULL || next == NULL) goto done;
-    parent = mutation_parent(files, m.path, path, &leaf);
-    error = "parent_directory";
-    if (parent == MU_FD_CLOSE_FAILED) cleanup_error = "directory_close";
-    if (parent < 0) goto done;
-    error = "target_type_or_permissions";
-    inspected = mu_local_inspect(parent, leaf);
-    if (inspected == MU_FILE_CLOSE_FAILED) cleanup_error = "file_close";
-    if (inspected < 0) {
-        if (errno != ENOENT || operation == MU_LOCAL_EDIT) goto done;
-    } else {
-        exists = 1;
-        if (!m.overwrite) { error = "already_exists"; goto done; }
-        if (fstat(inspected, &before) != 0 || !S_ISREG(before.st_mode) || before.st_nlink != 1 ||
-            before.st_uid != geteuid() || !(before.st_mode & S_IWUSR) || (before.st_mode & 07000) != 0 || before.st_size < 0) goto done;
-        error = "file_capacity";
-        if ((uint64_t)before.st_size > MU_LOCAL_FILE_CAP) goto done;
-        error = "reopen_inspected_file";
-        if ((fd = readable_file(inspected)) < 0) goto done;
-        error = "extended_attributes_unsupported";
-        if (!plain_metadata(fd)) goto done;
-        old_size = (size_t)before.st_size;
-        while (used < old_size + 1) {
-            ssize_t got;
-            error = "cancelled";
-            if (stopped(cancel)) goto done;
-            error = "read";
-            got = pread(fd, old + used, old_size + 1 - used, (off_t)used);
-            if (got < 0 && errno == EINTR) continue;
-            if (got < 0) goto done;
-            if (got == 0) break;
-            used += (size_t)got;
-        }
-        error = "target_changed";
-        if (used != old_size || fstat(fd, &after) != 0 || !mu_local_same_file(&before, &after)) goto done;
-    }
-    old[old_size] = 0;
+    next = malloc(MU_LOCAL_FILE_CAP + 1u);
+    if (!next) goto done;
     if (!install && operation == MU_LOCAL_WRITE && m.overwrite) {
         struct stat dir;
         error = "reviewed_target_changed";
-        if (fstat(parent, &dir) || !same_target(&files->review, &dir, exists ? &before : NULL, old)) goto done;
+        if (fstat(target.parent, &dir) || !same_target(&files->review, &dir, exists ? &target.before : NULL, old)) goto done;
     }
     /* Recheck the reviewed preimage on the very descriptor used by the
      * replacement path. A separate preflight read cannot establish this. */
@@ -1162,81 +804,20 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
          * the whole replacement itself. */
         const version_t *prior = *version_slot(files, m.path);
         int known = operation == MU_LOCAL_WRITE ||
-            (prior && prior->source != REVIEWED && version_matches(prior, &before, old));
+            (prior && prior->source != REVIEWED && version_matches(prior, &target.before, old));
         error = "write_version_capacity";
         if (!stage_version(files, m.path, request->data.action.model_request_id,
                            known ? REPLACED : NEEDS_READ, NULL, 0, next, known ? new_size : 0)) goto done;
     }
     error = "change_report_capacity";
     if (changes && !mu_changes_prepare(changes, m.path, exists ? old : NULL, old_size, next, new_size)) goto done;
-    error = "cancelled";
-    if (stopped(cancel)) goto done;
-    error = "temporary_create";
-    temp = create_temporary(parent, temporary);
-    if (temp < 0) goto done;
-    error = "temporary_attributes";
-    if (!plain_metadata(temp) ||
-        (exists && fchown(temp, (uid_t)-1, before.st_gid) != 0) ||
-        fchmod(temp, exists ? before.st_mode & 0777 : 0600) != 0) goto done;
-    used = 0;
-    while (used < new_size) {
-        ssize_t written;
-        error = "cancelled";
-        if (stopped(cancel)) goto done;
-        error = "write";
-        written = write(temp, next + used, new_size - used);
-        if (written < 0 && errno == EINTR) continue;
-        if (written <= 0) goto done;
-        used += (size_t)written;
-    }
-    error = "file_sync";
-    if (fsync(temp) != 0) goto done;
-    error = "temporary_close";
-    n = close(temp); temp = -1;
-    if (n != 0) goto done;
-    error = "cancelled";
-    if (stopped(cancel)) goto done;
-    error = "target_changed";
-    if (exists) {
-        if (fstat(fd, &after) != 0 || !mu_local_same_file(&before, &after) ||
-            fstatat(parent, leaf, &after, AT_SYMLINK_NOFOLLOW) != 0 || !mu_local_same_file(&before, &after)) goto done;
-    } else if (fstatat(parent, leaf, &after, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT) goto done;
-    /* No operation after successful rename may claim that the target is intact.
-     * Exclusive creation protects new names, but replacement is not a CAS. */
-    error = "replace";
-    if (exists) n = renameat(parent, temporary, parent, leaf);
-#ifdef __APPLE__
-    else n = renameatx_np(parent, temporary, parent, leaf, RENAME_EXCL);
-#else
-    else n = renameat2(parent, temporary, parent, leaf, RENAME_NOREPLACE);
-#endif
-    if (n != 0) {
-        /* EIO may follow a committed rename whose acknowledgement was lost.
-         * Interruption is likewise not a reason to claim no effect or retry. */
-        if (errno == EIO || errno == EINTR) applied = -1;
-        goto done;
-    }
-    temporary[0] = 0;
-    applied = 1;
-    error = "directory_sync";
-    if (fsync(parent) != 0) goto done;
-    durable = 1;
-    error = stopped(cancel) ? "cancelled_after_replace" : NULL;
+    error = mu_target_publish(files->env, &target, next, new_size, cancel);
 done:
-    /* Preserve the primary operation error while exposing cleanup failure too.
-     * Linux close consumes an fd on late error; never retry its numeric value. */
-    if (temp >= 0 && close(temp) != 0) cleanup_error = "temporary_close";
-    if (temporary[0] != 0 && unlinkat(parent, temporary, 0) != 0 && errno != ENOENT) {
-        files->pending_directory = parent; parent = -1;
-        strcpy(files->pending_name, temporary);
-        if (cleanup_error == NULL) cleanup_error = "temporary_cleanup";
-    }
-    if (fd >= 0 && close(fd) != 0 && cleanup_error == NULL) cleanup_error = "file_close";
-    if (inspected >= 0 && close(inspected) != 0 && cleanup_error == NULL) cleanup_error = "file_close";
-    if (parent >= 0 && close(parent) != 0 && cleanup_error == NULL) cleanup_error = "directory_close";
-    if (error == NULL) error = cleanup_error;
+    result = mu_target_finish(files->env, &target, error);
+    error = result.error; cleanup_error = result.cleanup_error;
+    applied = result.applied; durable = result.durable;
     if (!install) settle_version(files, applied == 1);
-    if (changes) mu_changes_finish(changes, request->id, applied, durable, cleanup_error != NULL);
+    if (changes) mu_changes_finish(changes, id, applied, durable, cleanup_error != NULL);
     if (conflict) {
         n = snprintf(feedback, sizeof(feedback), ",\"edit_index\":%zu", conflict);
         if (n < 0 || (size_t)n >= sizeof(feedback)) { n = -1; goto release; }
@@ -1251,11 +832,11 @@ done:
     n = snprintf(files->output, sizeof(files->output),
         "{\"applied\":%s,\"durability_confirmed\":%s,\"cleanup_pending\":%s,\"error\":\"%s\",\"cleanup_error\":\"%s\",\"change\":%s%s}",
         applied < 0 ? "null" : applied ? "true" : "false", durable ? "true" : "false",
-        files->pending_directory >= 0 ? "true" : "false", error == NULL ? "none" : error,
+        result.pending ? "true" : "false", error == NULL ? "none" : error,
         cleanup_error == NULL ? "none" : cleanup_error, change == NULL ? "null" : change, feedback);
 release:
     if (!install) release_review(&files->review);
-    free(change); free(next); free(old); mu_json_close(&m.json);
+    free(change); free(next); mu_json_close(&m.json);
     if (n < 0 || (size_t)n >= sizeof(files->output)) return 1;
     out->status = error == NULL ? MU_ACTION_OK : MU_ACTION_ERROR;
     out->output = (mu_bytes_t){ (const unsigned char *)files->output, (size_t)n };
@@ -1267,7 +848,7 @@ int mu_files_install(mu_files_t *files, const mu_install_t *install, const mu_ca
 {
     /* Request zero distinguishes a local operator transfer from a model
      * action. The change tracker still records the actual replacement. */
-    return mutate(files,MU_LOCAL_WRITE,&(mu_request_t){0},cancel,out,changes,install);
+    return mutate(files, MU_LOCAL_WRITE, NULL, cancel, out, changes, install);
 }
 
 int mu_files_execute(mu_files_t *files, mu_local_operation_t operation, const mu_request_t *request,

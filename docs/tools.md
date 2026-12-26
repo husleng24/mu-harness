@@ -24,19 +24,19 @@ ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 \
 
 工具使用仓库内已有的 yyjson。默认最小构建不需要它。CMake 链接 `mu_tools`。模型构建自动包含工具，无须额外开启 `MU_BUILD_TOOLS`。
 
-- [`local_tools.h`](../adapters/tools/local_tools.h)：完整 C 契约与本地工具构造器。
-- [`workspace.h`](../adapters/tools/workspace.h)：应用复用的完整文本快照与有界路径补全。快照不分配堆内存，两者均不调度工具或保留句柄。
+- [`local_tools.h`](../adapters/actions/local_tools.h)：完整 C 契约与本地工具构造器。
+- [`workspace.h`](../adapters/actions/workspace.h)：应用复用的完整文本快照与有界路径补全。快照不分配堆内存，两者均不调度工具或保留句柄。
 - `local_tools.c`：不可变元数据和静态分派，工具名称只有一个路由来源。
 - `file_ops.c`：共享工作区目录、读取、精确编辑和文件提交。
 - `discovery.c`：按目录描述符遍历和字面文本检索，共用文件模块的稳定读取。
 - `process.c` 管理 Bash 脚本、后台参数、输出、信号、期限和进程回收。
-- [`candidate.h`](../adapters/tools/candidate.h)：可选的单任务受限候选区、输入快照和独立交付。
+- [`stage.h`](../environment/workspace/stage.h) 与 [`candidate.h`](../app/coding/candidate.h)：可选的单任务受限候选区、输入快照和独立交付。
 - [`app/cli/approval.h`](../app/cli/approval.h)：参考 CLI 的逐次确认策略，不是工具或内核授权。
 
 以下调用假定已取得工作区读取许可，且 Host 已配置逐次授权回调。只读时将 `scope` 初始化为 `{0}`。
 
 ```c
-#include "tools/local_tools.h"
+#include "actions/local_tools.h"
 
 mu_local_selection_t local = {.workspace = workspace, .process_timeout_ms = 120000};
 mu_local_scope_t scope = {.write = 1, .exec = 1};
@@ -285,7 +285,7 @@ mu run --provider "$MU_PROVIDER" --model "$MU_MODEL" \
 
 查找成功不是命令成功，也不证明当前输入下检查仍通过。已发布的页是独立的[历史观察](memory.md#123-本地进程的短报告)。回查观察不会触及活跃日志、取出未发布的部分或重跑命令。
 
-宿主可以用 [`mu_job_page_decode`](../adapters/tools/jobs.h) 核对已关联且成功的请求与原始页，取得可独立保存的位置副本。它检查句柄、流、请求位置、范围、覆盖和字节编码，查找时还核对查询及命中页前缀。单页不能独立证明更早没有命中。解析失败保留调用者原值。它不访问作业，也不检查审批或判断进程是否成功。旧数字页可以没有 `retained_from`，缺少 `stream` 的旧回执只能作为原文查看。
+宿主可以用 [`mu_job_page_decode`](../adapters/actions/jobs.h) 核对已关联且成功的请求与原始页，取得可独立保存的位置副本。它检查句柄、流、请求位置、范围、覆盖和字节编码，查找时还核对查询及命中页前缀。单页不能独立证明更早没有命中。解析失败保留调用者原值。它不访问作业，也不检查审批或判断进程是否成功。旧数字页可以没有 `retained_from`，缺少 `stream` 的旧回执只能作为原文查看。
 
 ## 本地容量
 

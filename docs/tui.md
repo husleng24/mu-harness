@@ -34,7 +34,7 @@ Edit a message → Submit → Observe model/tool progress
 | `app/tui/` | 编辑、消息排版、授权交互、主题、滚动与工作线程装配 | 调用模型或工具绕过 Host |
 | `adapters/terminal/`（条件成立后） | 具体库初始化、输入转换、绘制提交、终端恢复 | 会话、授权及 slash-command 策略 |
 | `adapters/models/` | 原生消息投影、私有状态、完整响应验证及 Codex 公开文本增量 | 工具执行和 UI |
-| `adapters/tools/process.c`、`adapters/tools/shell.h` | 有界子进程、输出、超时、取消与回收 | 用户命令与模型工具的上下文语义 |
+| `adapters/actions/process.c`、`adapters/actions/shell.h` | 有界子进程、输出、超时、取消与回收 | 用户命令与模型工具的上下文语义 |
 
 整体 TUI 也可以被称为应用入口适配器，但仅换目录不会建立边界。本版沿用 CLI 位于 `app/` 的约定；终端后端先可为 `app/tui/` 私有实现，只有形成不泄漏 `ncplane` 等库类型的实际接口后才放 `adapters/terminal/`。不预建万能 UI 函数表、动态组件系统或多个空后端。
 

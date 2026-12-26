@@ -1,7 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "check.h"
-#include "tools/changes.h"
-#include "tools/worktrees.h"
+#include "actions/changes.h"
+#include "actions/worktrees.h"
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>

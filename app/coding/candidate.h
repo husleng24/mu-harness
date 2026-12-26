@@ -1,6 +1,7 @@
 #ifndef MU_CANDIDATE_H
 #define MU_CANDIDATE_H
-#include "local_tools.h"
+#include "actions/local_tools.h"
+typedef struct mu_candidate mu_candidate_t;
 
 /** @file candidate.h
  * @brief One serialized, private staging directory and an optional, separate
@@ -36,6 +37,9 @@ int mu_candidate_valid(const mu_candidate_config_t *config);
  */
 mu_candidate_t *mu_candidate_open(const char *workspace, const mu_workspace_id_t *id,
     const mu_candidate_config_t *config, const mu_cancel_t *cancel, const char **error);
+/** Borrow only the admitted execution stage through close, never the
+ * private comparison or delivery configuration. */
+mu_stage_t *mu_candidate_stage(mu_candidate_t *candidate);
 /** Borrow the validated sole writable name until close. */
 const char *mu_candidate_output(const mu_candidate_t *candidate);
 /** Recheck the stage against the initial input set, contents, identities and

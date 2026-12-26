@@ -1,7 +1,7 @@
 #define _GNU_SOURCE
 #include "image.h"
 #include "shared/posix_output.h"
-#include "tools/workspace.h"
+#include "actions/workspace.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <png.h>

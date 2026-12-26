@@ -1,9 +1,8 @@
 #include "local_internal.h"
-#include "candidate.h"
 #include "changes.h"
 #include "rules.h"
 #include "skills.h"
-#include "mcp.h"
+#include "mcp/mcp.h"
 #include "jobs_internal.h"
 #include "shared/json.h"
 #include <stdlib.h>
@@ -60,7 +59,8 @@ typedef struct {
     mu_files_t *files;
     mu_rules_t *rules;
     mu_skills_t *catalog;
-    mu_process_t process;
+    mu_stage_t *stage;
+    char output[MU_LOCAL_OUTPUT_CAP];
     mu_local_scope_t scope;
     mu_jobs_t *logs;
 } local_t;
@@ -74,7 +74,7 @@ static int open_selection(void *configuration, void **state)
     *state = NULL;
     if (!s || !s->workspace) return 1;
     grants = s->private_registered;
-    if (s->candidate && (!mu_candidate_matches(s->candidate, s->workspace, s->expected) ||
+    if (s->stage && (!mu_stage_matches(s->stage, s->workspace, s->expected) ||
         !grants.exec || grants.mcp || grants.delegate || grants.project_skills || grants.skills_dir ||
         mu_jobs_background(grants.jobs))) return 1;
     if ((grants.project_skills || grants.skills_dir) && !s->catalog) return 1;
@@ -88,9 +88,7 @@ static int open_selection(void *configuration, void **state)
     }
     local = calloc(1, sizeof(*local));
     if (!local) return 1;
-    local->process.pid = -1;
-    local->process.candidate = s->candidate;
-    local->process.timeout_ms = s->process_timeout_ms;
+    local->stage = s->stage;
     local->scope = grants;
     local->catalog = s->catalog;
     local->logs = grants.jobs;
@@ -99,8 +97,11 @@ static int open_selection(void *configuration, void **state)
     if (grants.exec && !local->logs && !(local->logs = mu_jobs_log_open())) goto fail;
     /* Open the directory last. Before that, owned resources are memory
      * only and a failed open cannot leave a pending descriptor close. */
-    if (mu_files_open(s->workspace, s->expected, &local->files)) goto fail;
-    if (grants.write) mu_files_track_versions(local->files, s->candidate ? mu_candidate_output(s->candidate) : NULL);
+    if (mu_files_open(&(mu_environment_config_t){
+            .workspace=s->workspace, .identity=s->expected, .write=grants.write,
+            .timeout_ms=grants.exec ? s->process_timeout_ms : 0, .logs=local->logs,
+            .stage=s->stage}, &local->files)) goto fail;
+    if (grants.write) mu_files_track_versions(local->files, s->stage ? mu_stage_output(s->stage) : NULL);
     *state = local;
     return 0;
 fail:
@@ -214,7 +215,7 @@ static int validate(void *state, const mu_action_t *action)
         size_t revision, record;
         return !evidence_args(action->arguments, &revision, &record);
     }
-    if (operation == MU_LOCAL_PROCESS) return mu_process_validate(&local->process, action);
+    if (operation == MU_LOCAL_PROCESS) return mu_process_validate(local->stage != NULL, action);
     return mu_files_validate(local->files, action, operation);
 }
 static mu_bytes_t guard(void *state, const mu_request_t *request, const mu_cancel_t *cancel)
@@ -225,9 +226,9 @@ static mu_bytes_t guard(void *state, const mu_request_t *request, const mu_cance
     const char *reason = op == MU_LOCAL_DELEGATE ? queue->check(queue->owner) :
         op == MU_LOCAL_MCP ? mu_mcp_guard(local->scope.mcp) :
         mu_rules_check(local->rules, op, request, cancel);
-    if (!reason && local->process.candidate && op != MU_LOCAL_LOG && op != MU_LOCAL_EVIDENCE &&
+    if (!reason && local->stage && op != MU_LOCAL_LOG && op != MU_LOCAL_EVIDENCE &&
         op != MU_LOCAL_UNAVAILABLE)
-        reason = mu_candidate_check(local->process.candidate, cancel);
+        reason = mu_stage_check(local->stage, cancel);
     if (!reason && op == MU_LOCAL_WRITE) reason = mu_files_review(local->files, request, cancel);
     return reason ? (mu_bytes_t){(const unsigned char *)reason, strlen(reason)} : (mu_bytes_t){0};
 }
@@ -245,10 +246,10 @@ static int execute(void *state, const mu_request_t *request, const mu_cancel_t *
             e->read(e->context, request, revision, record, &bytes) == MU_OK) {
             /* Serialized calls share the existing output buffer. No reference
              * into the policy's expired snapshot may escape execute. */
-            if (bytes.size > sizeof(local->process.output) || (bytes.size && !bytes.data)) return 1;
-            if (bytes.size) memcpy(local->process.output, bytes.data, bytes.size);
+            if (bytes.size > sizeof(local->output) || (bytes.size && !bytes.data)) return 1;
+            if (bytes.size) memcpy(local->output, bytes.data, bytes.size);
             output->status = MU_ACTION_OK;
-            output->output = (mu_bytes_t){(const unsigned char *)local->process.output, bytes.size};
+            output->output = (mu_bytes_t){(const unsigned char *)local->output, bytes.size};
         }
         return 0;
     }
@@ -260,7 +261,7 @@ static int execute(void *state, const mu_request_t *request, const mu_cancel_t *
     if (operation >= MU_LOCAL_LOG && operation <= MU_LOCAL_STOP) {
         int rc;
         if (operation != MU_LOCAL_LOG) mu_changes_untracked(local->scope.changes);
-        rc = mu_jobs_execute(local->logs, operation, request, cancel, local->process.output, output);
+        rc = mu_jobs_execute(local->logs, operation, request, cancel, local->output, output);
         return mu_jobs_record(local->scope.jobs, local->scope.receipt) || rc;
     }
     if (operation == MU_LOCAL_DELEGATE) {
@@ -269,23 +270,23 @@ static int execute(void *state, const mu_request_t *request, const mu_cancel_t *
     }
     if (operation == MU_LOCAL_MCP) {
         mu_changes_untracked(local->scope.changes);
-        mu_mcp_call(local->scope.mcp, request, cancel, local->process.output, output);
+        mu_mcp_call(local->scope.mcp, request, cancel, local->output, output);
         return mu_mcp_record(local->scope.mcp, local->scope.receipt) ||
             mu_jobs_record(local->scope.jobs, local->scope.receipt);
     }
     if (operation == MU_LOCAL_SKILL) {
-        mu_skills_execute(local->catalog, request, cancel, local->process.output, output);
+        mu_skills_execute(local->catalog, request, cancel, local->output, output);
         return 0;
     }
     if (operation == MU_LOCAL_PROCESS) {
         int rc;
         mu_changes_untracked(local->scope.changes);
-        rc = mu_jobs_foreground(local->logs, &local->process, local->files, request, cancel, output);
+        rc = mu_process_execute(mu_files_environment(local->files), request, cancel, local->output, output);
         mu_changes_command(local->scope.changes, request->id, rc ? NULL : output);
         return rc;
     }
     if (operation == MU_LOCAL_READ) {
-        int rc = mu_rules_read(local->rules, local->files, request, cancel, local->process.output, output);
+        int rc = mu_rules_read(local->rules, local->files, request, cancel, local->output, output);
         mu_files_finish_read(local->files, rc ? MU_ACTION_ERROR : output->status);
         return rc;
     }
@@ -294,12 +295,8 @@ static int execute(void *state, const mu_request_t *request, const mu_cancel_t *
 static int close_collection(void *state)
 {
     local_t *local = state;
-    int failed = mu_process_close(&local->process);
-    if (local->files != NULL) {
-        if (mu_files_close(local->files) != 0) failed = 1;
-        else local->files = NULL;
-    }
-    if (failed) return 1;
+    if (local->files && mu_files_close(local->files)) return 1;
+    local->files = NULL;
     if (!local->scope.jobs && mu_jobs_close(local->logs)) return 1;
     mu_rules_close(local->rules);
     free(local);
@@ -313,13 +310,13 @@ mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scop
     size_t i;
 
     /* Visibility is a projection of the registry, not a validation rule. */
-    if (scope.write || selection->directory_rules || selection->candidate || (scope.exec && scope.mcp) || scope.delegate)
+    if (scope.write || selection->directory_rules || selection->stage || (scope.exec && scope.mcp) || scope.delegate)
         adapter.guard = guard;
     selection->private_registered = scope;
     for (i = 0; i < MU_LOCAL_COUNT; ++i) {
         if (i == MU_LOCAL_EVIDENCE || !enabled((mu_local_operation_t)i, scope)) continue;
         selection->private_specs[adapter.tool_count] = specifications[i];
-        if (i == MU_LOCAL_PROCESS && selection->candidate) {
+        if (i == MU_LOCAL_PROCESS && selection->stage) {
             static const unsigned char isolated[] =
                 "Restricted Bash in .; single process, no network, pipes or fork. Use builtins or exec /usr/bin/awk or /bin/cat. "
                 "Read staged files; only isolated_output is writable. 5 CPU seconds, 256 KiB file. Approval per script. "

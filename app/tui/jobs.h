@@ -1,7 +1,7 @@
 #ifndef MU_TUI_JOBS_H
 #define MU_TUI_JOBS_H
 #include "shell.h"
-#include "tools/jobs.h"
+#include "actions/jobs.h"
 
 /** @file jobs.h
  * @brief Local job controls. Only call when no Host worker is running.

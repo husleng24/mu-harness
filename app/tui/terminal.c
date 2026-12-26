@@ -1,6 +1,6 @@
 #define _XOPEN_SOURCE 700
 #include "terminal.h"
-#include "tools/workspace.h"
+#include "actions/workspace.h"
 #include "shared/posix_output.h"
 #include <errno.h>
 #include <fcntl.h>

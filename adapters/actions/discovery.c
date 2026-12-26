@@ -455,7 +455,7 @@ const char *mu_workspace_complete(const char *workspace, const mu_workspace_id_t
     else strcpy(s->query.directory, ".");
     if (!directory_valid(s->query.directory)) goto done;
     strcpy(s->query.pattern, name);
-    if (mu_files_open(workspace, expected, &files)) { error = "Cannot open workspace for completion"; goto done; }
+    if (mu_files_open(&(mu_environment_config_t){.workspace=workspace, .identity=expected}, &files)) { error = "Cannot open workspace for completion"; goto done; }
     error = scan(s, files);
     if (mu_files_close(files)) {
         /* No pending mutation is possible here. Release the consumed root's

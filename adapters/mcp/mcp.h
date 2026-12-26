@@ -1,6 +1,6 @@
 #ifndef MU_MCP_H
 #define MU_MCP_H
-#include "local_tools.h"
+#include "actions/local_tools.h"
 
 /** @file mcp.h
  * @brief One explicit local stdio service per task. Serialized ownership,

@@ -1,6 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
-#include "tools/local_tools.h"
-#include "tools/workspace.h"
+#include "actions/local_tools.h"
+#include "actions/workspace.h"
 #include "shared/json.h"
 #include "check.h"
 #include <errno.h>

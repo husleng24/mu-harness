@@ -1,6 +1,6 @@
 #include "context.h"
 #include "shared/image_limits.h"
-#include "tools/workspace.h"
+#include "workspace/snapshot.h"
 #include "shared/json.h"
 #include <stdlib.h>
 #include <string.h>

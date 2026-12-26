@@ -4,7 +4,7 @@
 #include "conversation.h"
 #include "provider.h"
 #include "agents.h"
-#include "tools/worktrees.h"
+#include "actions/worktrees.h"
 /** @file worker.h
  * @brief One synchronous Host or user shell on a cancellable worker thread.
  */

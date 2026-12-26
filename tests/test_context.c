@@ -3,7 +3,7 @@
 #include "context.h"
 #include "shared/image_limits.h"
 #include "png_fixture.h"
-#include "tools/workspace.h"
+#include "workspace/snapshot.h"
 #include "shared/json.h"
 #include "check.h"
 #include <dirent.h>

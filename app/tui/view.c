@@ -1,5 +1,5 @@
 #include "view.h"
-#include "tools/mcp.h"
+#include "mcp/mcp.h"
 #include "catalog.h"
 #include "activity.h"
 #include "shared/json.h"

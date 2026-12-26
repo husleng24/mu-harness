@@ -91,7 +91,9 @@ static tree_t *lookup(mu_trees_t *t, const char *name)
 int mu_trees_close(mu_trees_t *t)
 {
     if (!t) return 0;
-    if (mu_process_close(&t->git.process) || (t->git.files && mu_files_close(t->git.files))) return 1;
+    if (mu_environment_close(t->git.execution)) return 1;
+    t->git.execution = NULL;
+    if (t->git.files && mu_files_close(t->git.files)) return 1;
     t->git.files = NULL;
     if (t->lease>=0) {
         int fd = t->lease;
@@ -108,7 +110,7 @@ static int area_fd(mu_trees_t *t)
 {
     struct stat st;
     int fd;
-    if (t->git.files || mu_files_open(t->area.path,&t->area.id,&t->git.files)) return -1;
+    if (t->git.files || mu_files_open(&(mu_environment_config_t){.workspace=t->area.path,.identity=&t->area.id}, &t->git.files)) return -1;
     fd = mu_files_directory(t->git.files,".");
     if (mu_files_close(t->git.files)) { if (fd>=0) (void)close(fd); return -1; }
     t->git.files = NULL;
@@ -125,9 +127,9 @@ mu_trees_t *mu_trees_open(const char *workspace, const mu_workspace_id_t *expect
     int fd;
     *error = "Cannot allocate worktree management state";
     if (!t) return NULL;
-    t->git.process.pid = -1; t->lease = -1;
+    t->lease = -1;
     if (!timeout_ms || timeout_ms>3600000 || !(t->git.data=malloc(MU_GIT_INVENTORY+1))) goto fail;
-    t->git.process.timeout_ms = timeout_ms;
+    t->git.timeout_ms = timeout_ms;
     *error = "Choose an existing private worktree directory (0700) separate from the workspace";
     if (!bind_place(&t->root,workspace,0) || !bind_place(&t->area,directory,1) ||
         below(workspace,directory) || below(directory,workspace) ||
@@ -196,7 +198,7 @@ static const char *install(mu_trees_t *t, const place_t *at, const char *path, c
     mu_tool_output_t out = {0};
     mu_install_t operation = {path,before,after};
     const char *error = NULL;
-    if (t->git.files || mu_files_open(at->path,&at->id,&t->git.files)) return changed;
+    if (t->git.files || mu_files_open(&(mu_environment_config_t){.workspace=at->path,.identity=&at->id,.write=1}, &t->git.files)) return changed;
     if (mu_files_install(t->git.files,&operation,cancel,&out,changes)) error = "Transfer observation unavailable";
     else {
         if (result) mu_text_add(result,"%.*s\n",(int)out.output.size,(const char *)out.output.data);

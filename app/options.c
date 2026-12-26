@@ -1,6 +1,6 @@
 #include "options.h"
 #include "decimal.h"
-#include "tools/skills.h"
+#include "actions/skills.h"
 #include <string.h>
 
 static int bounded(const char *value, size_t minimum, size_t limit, size_t *out)

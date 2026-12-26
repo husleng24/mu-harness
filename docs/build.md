@@ -35,7 +35,8 @@ fixture=9 answer=10
 | `MU_BUILD_EXAMPLE` | `ON` | 启用 Host 时构建 `mu-minimal` |
 | `MU_ENABLE_SANITIZERS` | `OFF` | AddressSanitizer 与 UndefinedBehaviorSanitizer |
 | `MU_BUILD_AUTH` | `OFF` | Codex 认证、`mu auth` 和认证测试；需 libcurl／OpenSSL Crypto |
-| `MU_BUILD_TOOLS` | `OFF` | 本地工具使用已有 yyjson 和 POSIX 线程，不需要 libcurl、OpenSSL 或模型。构建测试时需要 Python 3 启动本地 MCP 测试程序 |
+| `MU_BUILD_ENVIRONMENT` | `OFF` | 独立本地环境（Linux/macOS、POSIX 线程）。不需要 Host、内核链接、模型、JSON 或存储。构建动作、模型或工作台时自动启用 |
+| `MU_BUILD_TOOLS` | `OFF` | 本地动作适配器使用 `mu_environment` 与已有 yyjson，不需要 libcurl、OpenSSL 或模型。构建测试时需要 Python 3 启动本地 MCP 测试程序 |
 | `MU_BUILD_TUI` | `OFF` | 有界 VT 会话工作台。需要 Host、POSIX threads 和 libpng ≥ 1.6 的读写开发文件（含 zlib）。完整生产验收待补。剪贴板程序见[运行环境](workbench.md#运行环境) |
 | `MU_BUILD_MEMORY` | `OFF` | 独立会话／摘要离线模块及测试；要求 Host，使用已有 yyjson，不需要模型或网络库 |
 | `MU_BUILD_STORE` | `OFF` | 文本记录、管理 CLI 和交接。与 `MU_BUILD_TUI` 一起启用时提供[可选工作台会话管理](session-management.md)。要求 Host、系统 SQLite ≥3.37（含 JSON 函数）和 zlib ≥1.2.9，自动构建会话模块，不自动下载依赖 |
@@ -72,11 +73,21 @@ ctest --test-dir build-full --output-on-failure
 
 ## 接口与调用方式
 
+只验证环境，不构建模型或 Host：
+
+```sh
+cmake -S . -B build-env -DMU_BUILD_HOST=OFF -DMU_BUILD_ENVIRONMENT=ON
+cmake --build build-env --target test_environment
+ctest --test-dir build-env -R '^environment$' --no-tests=error --output-on-failure
+```
+
+普通 C 调用方链接 `mu_environment`，从 [`environment.h`](../environment/environment.h) 进入。[独立示例测试](../tests/environment/test_environment.c) 演示条件写、按 argv 运行项目程序、用保留日志核验一次执行和显式关闭。未启用执行的环境不会启动程序；普通执行继承操作系统权限，关闭原生写入并不能限制程序写入。受限模式必须借用已准入的 [`mu_stage_t`](../environment/workspace/stage.h)，不能用普通工作目录代替。`mu_environment_run` 返回 0 只表示可以检查结果；非零退出、超时、输出不完整和清理失败不是同一件事。
+
 任务执行扩展在 [`mu_tool_adapter_t`](../include/mu_adapter.h) 末尾增加可选 `guard`，在 [`mu_host_config_t`](../include/mu_host.h) 末尾增加 `reserve_model` 和 `budget_context`。拒绝分派时报告 `MU_HOST_BUDGET`。所有调用方需完整零初始化并重新编译。未设置新回调时沿用原有派发，`mukernel` 的公开接口和依赖保持不变。
 
-适配器已按职责归类：各服务位于 `adapters/models/<服务>/`，四家 Chat 的共同协议位于 `adapters/models/protocols/chat_completions/`，通用本地工具位于 `adapters/tools/`，实际共享机制位于 `adapters/shared/`。具体归属和后续扩展规则见[模块布局](design.md#41-module-layout)。
+适配器已按职责归类：各服务位于 `adapters/models/<服务>/`，四家 Chat 的共同协议位于 `adapters/models/protocols/chat_completions/`，通用本地工具位于 `adapters/actions/`，实际共享机制位于 `adapters/shared/`。具体归属和后续扩展规则见[模块布局](design.md#41-module-layout)。
 
-目录迁移未改变既有目标、CLI 含义和函数签名；后续扩展新增可选提供方目标／选项及 DeepSeek 原生推理强度配置。直接引用适配层头文件的调用方，使用 `adapters/` 作为搜索根，并更新为 `#include "models/codex/codex.h"`、`#include "models/anthropic/anthropic.h"`、`#include "tools/local_tools.h"` 等限定路径；不提供旧路径转发头。该目录迁移保持当时的共同契约不变。后续 MEM-1 增加保留实例接口；当前任务内 Memory 切片进一步将 adapter 的 `prepare` 参数改为 `const mu_model_input_t *`，调用者须显式提供投影（旧 Identity 调用可初始化 `.context = &context`，其余字段为零）。内核与 `mu_host_run` 签名不变，当前不承诺稳定 ABI。
+保留既有构建目标和 CLI 语义。优先链接 CMake 目标继承头文件路径；手工编译本地动作需包含 `include/`、`environment/`、`adapters/`，并更新为 `#include "models/codex/codex.h"`、`#include "models/anthropic/anthropic.h"`、`#include "actions/local_tools.h"` 等限定路径；不提供旧路径转发头。`mu_adapter.h` 包含独立的 `mu_cancel.h`，取消类型与调用契约不变。受限动作的 `mu_local_selection_t` 改借 `.stage`，只传执行区，不传应用的交付句柄；应用从 `mu_candidate_stage()` 获得它。后续 MEM-1 增加保留实例接口；当前任务内 Memory 切片进一步将 adapter 的 `prepare` 参数改为 `const mu_model_input_t *`，调用者须显式提供投影（旧 Identity 调用可初始化 `.context = &context`，其余字段为零）。内核与 `mu_host_run` 签名不变，当前不承诺稳定 ABI。
 
 - [`include/mu.h`](../include/mu.h)：独立内核，不分配堆、不执行 I/O、不调用适配器。调用者提供字节 arena；无需额外对齐，大小通过 `mu_storage_size` 查询。
 - [`include/mu_adapter.h`](../include/mu_adapter.h)：同步模型／工具契约。模型私有状态通过不透明句柄管理，提供方协议不进入 Host。

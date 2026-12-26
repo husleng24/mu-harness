@@ -2,6 +2,7 @@
 #define MU_ADAPTER_H
 
 #include "mu.h"
+#include "mu_cancel.h"
 
 /** @file mu_adapter.h
  * @brief Synchronous host/adapter boundary, not a kernel dependency.
@@ -15,20 +16,6 @@
  * data needed later into adapter-owned storage. No callback may leave background
  * work still borrowing those views. Output-data ownership is specified separately.
  */
-
-/** Cooperative cancellation, not a preemptive interrupt.
- * Signals only set the caller's flag; they never drive the host or kernel.
- */
-typedef struct {
-    /** Query cancellation; NULL disables it. Host and adapters may query multiple
-     * times per request. Once nonzero, the result must remain nonzero until the
-     * run ends. Querying must not reenter the host or mutate run configuration.
-     * @param[in,out] context Caller-owned query state; validity is defined by this callback.
-     * @return Zero to continue; nonzero to request cancellation.
-     */
-    int (*requested)(void *context);
-    void *context; /**< Passed unchanged to requested; keep valid throughout the run. */
-} mu_cancel_t;
 
 /** Provider-independent tool metadata. All spans live for the whole host run.
  * parameters_schema describes the argument value, not a provider request wrapper.

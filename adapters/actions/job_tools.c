@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { PAGE_BYTES = 4096, FIND_BYTES = 256 };
+enum { PAGE_BYTES = 4096 };
 
 typedef struct {
     mu_json_t json;
@@ -42,7 +42,7 @@ static int parse(mu_local_operation_t op, const mu_action_t *a, args_t *args)
     if (mu_json_object(value)) {
         args->find = mu_json_string(yyjson_obj_get(value, "find"));
         if (yyjson_obj_size(value) != 2 || !args->find || !*args->find ||
-            strlen(args->find) > FIND_BYTES || strlen(args->find) > args->limit) return 0;
+            strlen(args->find) > MU_JOB_LITERAL || strlen(args->find) > args->limit) return 0;
         value = yyjson_obj_get(value, "from");
     }
     if (!yyjson_is_uint(value)) return 0;

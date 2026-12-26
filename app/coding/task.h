@@ -3,8 +3,8 @@
 #include "mu_session.h"
 #include "context.h"
 #include "plan.h"
-#include "tools/local_tools.h"
-#include "tools/candidate.h"
+#include "actions/local_tools.h"
+#include "candidate.h"
 #include "shared/receipt.h"
 #include <stdint.h>
 /** @file task.h

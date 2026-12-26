@@ -1,14 +1,17 @@
-#ifndef MU_JOBS_H
-#define MU_JOBS_H
-#include "local_tools.h"
-#include "shared/receipt.h"
+#ifndef MU_LOG_H
+#define MU_LOG_H
+#include "mu_cancel.h"
+#include "mu_workspace_id.h"
+#include <stddef.h>
 
-/** @file jobs.h
+typedef struct mu_jobs mu_jobs_t;
+/** @file log.h
  * @brief Task-owned process handles. Calls on one owner are serialized;
  * independent collector threads only drain pipes and settle child status.
  * Requires explicit authorization outside this interface. Never a sandbox.
  */
 #define MU_JOB_HANDLE 17u /**< 16 hexadecimal characters and a terminator. */
+#define MU_JOB_LITERAL 256u /**< Maximum literal search length in bytes. */
 #define MU_JOB_LOG 65536u /**< Bytes retained per stream, per process. */
 #define MU_JOB_SLOTS 8u /**< Background slots including finished jobs. */
 #define MU_FOREGROUND_LOGS 2u /**< Most recent truncated foreground executions, independent of background slots. */
@@ -19,32 +22,6 @@ typedef struct {
     size_t pending; /**< Input bytes still queued. */
     const char *error; /**< Static diagnostic, NULL if none. Never a readiness signal. */
 } mu_job_status_t;
-
-/** Immutable location of bytes in one successful read_job observation.
- * All positions count original bytes on a single stream, before escaping. */
-typedef struct {
-    char job[MU_JOB_HANDLE]; /**< Historical ID. Does not grant access to a job. */
-    int stream; /**< 0 for stdout, 1 for stderr. */
-    int pty, incomplete; /**< Merged PTY and incomplete capture are independent. */
-    uint64_t offset, start; /**< Requested offset and first returned byte, or end on a search miss. */
-    uint64_t next, end; /**< Exclusive page end and stream end at the sample. */
-    uint64_t available; /**< First retained byte at or after offset, before any search. */
-    int searched, matched; /**< Only a searched page reports a hit or miss in [available,end). */
-} mu_job_page_t;
-
-/** Check and locate a previously accepted read_job page without live job access.
- * The caller establishes request identity and success. This checks the page
- * fields against the arguments and each other, not the command's exit status.
- * For a literal lookup it also checks the query and returned prefix. An
- * archived page cannot independently prove the absence of an earlier match.
- * @param[in] arguments Borrowed original read_job arguments, JSON.
- * @param[in] receipt Borrowed corresponding tool output, JSON.
- * @param[out] page Separate caller storage. Contains a value copy on success.
- * @return Zero on success. Nonzero on invalid, missing or inconsistent inputs
- * or insufficient parsing resources. On failure page is unchanged. Independent
- * calls may overlap. No I/O, authorization, retention or cursor advancement.
- */
-int mu_job_page_decode(mu_bytes_t arguments, mu_bytes_t receipt, mu_job_page_t *page);
 
 /** Create a foreground-only log owner with no background process capability.
  * Returns NULL on allocation failure. Release with mu_jobs_close. */
@@ -60,12 +37,15 @@ int mu_jobs_enable_background(mu_jobs_t *jobs, const char *workspace, const mu_w
 /** Copy the workspace, identity and deadline. No child or thread is created.
  * Returns NULL on invalid configuration or allocation failure. */
 mu_jobs_t *mu_jobs_open(const char *workspace, const mu_workspace_id_t *identity, uint64_t timeout_ms);
-/** Start a validated {argv,cwd,pty} command in a separate process group.
+/** Copy a command (same limits as mu_environment_run) and launch it in a separate process group.
  * Wait for launch or failure, never for service readiness. No arguments or
  * cancel descriptor are borrowed past return. On failure a nonempty handle
  * identifies a retained diagnostic. Returns NULL or a static error. */
-const char *mu_jobs_start(mu_jobs_t *jobs, mu_bytes_t arguments, const mu_cancel_t *cancel,
+const char *mu_jobs_launch(mu_jobs_t *jobs, const char *cwd, const char *const *argv, int pty, const mu_cancel_t *cancel,
                           char handle[MU_JOB_HANDLE]);
+/** Borrow a handle until the next owner mutation. Slots 0..MU_JOB_SLOTS-1
+ * are background jobs, then foreground logs newest first. NULL for holes. */
+const char *mu_jobs_handle(const mu_jobs_t *jobs, size_t slot);
 /** Read a status snapshot. Code is -1 without a confirmed normal exit.
  * Rejects stale handles. Static diagnostics or NULL on success. */
 const char *mu_jobs_status(mu_jobs_t *jobs, const char *handle, mu_job_status_t *status);
@@ -79,7 +59,7 @@ const char *mu_jobs_read(mu_jobs_t *jobs, const char *handle, int stream, uint64
 /** Queue one authorized write without recording the input. A NULL result
  * means accepted, not consumed. eof closes a pipe after the queued bytes.
  * PTY output can echo input. Refuses a second pending write or PTY EOF. */
-const char *mu_jobs_input(mu_jobs_t *jobs, const char *handle, mu_bytes_t data, int eof);
+const char *mu_jobs_send(mu_jobs_t *jobs, const char *handle, const unsigned char *data, size_t size, int eof);
 /** Request group termination, drain and join. No signal uses a persisted PID.
  * A failed cleanup retains ownership. */
 const char *mu_jobs_stop(mu_jobs_t *jobs, const char *handle);
@@ -90,12 +70,9 @@ const char *mu_jobs_forget(mu_jobs_t *jobs, const char *handle);
 int mu_jobs_stop_all(mu_jobs_t *jobs);
 /** Stop and release all resources. Same failure ownership as stop_all. */
 int mu_jobs_close(mu_jobs_t *jobs);
-/** List retained outcomes or display one escaped log page. A NULL handle
- * selects the list, including retained foreground logs, newest first
- * after the background jobs. Never sends bytes to a provider. */
-const char *mu_jobs_show(mu_jobs_t *jobs, const char *handle, int stream, uint64_t offset,
-                         char *text, size_t capacity);
-/** Snapshot local resources into a receipt without logs, commands or input.
- * Never restores a live handle from a receipt. Returns zero on success. */
-int mu_jobs_record(mu_jobs_t *jobs, mu_receipt_t *receipt);
+/** As mu_jobs_read, optionally starting at the first complete match of a
+ * NUL-terminated literal (1..MU_JOB_LITERAL bytes), or NULL for a plain page.
+ * A miss returns an empty page at the sampled end. No access to lost bytes. */
+const char *mu_jobs_page(mu_jobs_t *jobs, const char *id, int stream, uint64_t offset, const char *literal,
+    unsigned char *data, size_t cap, uint64_t *first, size_t *size, mu_job_status_t *status);
 #endif

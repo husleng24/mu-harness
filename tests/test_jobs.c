@@ -1,6 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "check.h"
-#include "tools/jobs.h"
+#include "actions/jobs.h"
 #include "shared/json.h"
 #include "shared/posix_output.h"
 #include <errno.h>

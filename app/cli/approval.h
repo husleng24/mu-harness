@@ -1,7 +1,7 @@
 #ifndef MU_APPROVAL_H
 #define MU_APPROVAL_H
 #include "mu_host.h"
-#include "tools/local_tools.h"
+#include "actions/local_tools.h"
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>

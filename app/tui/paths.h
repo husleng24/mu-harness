@@ -2,7 +2,7 @@
 #define MU_TUI_PATHS_H
 #include "editor.h"
 #include "view.h"
-#include "tools/workspace.h"
+#include "actions/workspace.h"
 #include <signal.h>
 /** @file paths.h
  * @brief Local-only completion for an explicit @ prefix at the end of a draft.

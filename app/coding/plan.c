@@ -1,7 +1,7 @@
 #include "plan.h"
 #include "shared/json.h"
 #include "shared/text.h"
-#include "tools/workspace.h"
+#include "actions/workspace.h"
 #include <stdlib.h>
 #include <string.h>
 

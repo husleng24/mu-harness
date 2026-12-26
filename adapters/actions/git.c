@@ -15,11 +15,13 @@ const char *mu_git_run(git_t *g, const place_t *at, const mu_cancel_t *cancel, c
     size_t i = 0;
     while (argv[i]) ++i;
     for (; *args && i+1 < sizeof(argv)/sizeof(*argv); ++args) argv[i++] = *args;
-    if (*args || g->files || g->process.pid >= 0) return "Git command owner unavailable";
-    if (mu_files_open(at->path,&at->id,&g->files)) return "Git workspace changed or inaccessible";
-    error = mu_process_collect(&g->process,g->files,argv,cancel,&data);
-    if (mu_files_close(g->files)) return "Git workspace cleanup incomplete";
-    g->files = NULL;
+    if (*args || g->files || g->execution) return "Git command owner unavailable";
+    g->execution = mu_environment_open(&(mu_environment_config_t){
+        .workspace=at->path, .identity=&at->id, .timeout_ms=g->timeout_ms});
+    if (!g->execution) return "Git workspace changed or inaccessible";
+    error = mu_environment_collect(g->execution, argv, cancel, &data);
+    if (mu_environment_close(g->execution)) return "Git workspace cleanup incomplete";
+    g->execution = NULL;
     if (error) return error;
     g->size = data.size;
     g->data[g->size] = 0;

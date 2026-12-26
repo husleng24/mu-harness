@@ -1,7 +1,7 @@
 #include "mcp.h"
 #include "mcp_schema.h"
-#include "jobs.h"
-#include "jobs_internal.h"
+#include "actions/jobs.h"
+#include "actions/jobs_internal.h"
 #include "shared/text.h"
 #include "shared/posix_output.h"
 #include <inttypes.h>

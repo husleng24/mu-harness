@@ -2,11 +2,11 @@
 #define _POSIX_C_SOURCE 200809L
 #include "agents.h"
 #include "activity.h"
-#include "tools/worktrees.h"
+#include "actions/worktrees.h"
 #include "shared/json.h"
-#include "shared/nonce.h"
+#include "platform/nonce.h"
 #include "shared/text.h"
-#include "tools/changes.h"
+#include "actions/changes.h"
 #include <errno.h>
 #include <inttypes.h>
 #include <pthread.h>
