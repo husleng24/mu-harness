@@ -60,3 +60,16 @@ summary 的 groups 逐组列分母、成功和失败数、无效数、缺口、�
 ### D 判题的独立输入
 
 grade_D1 至 grade_D3 的 disk 和 identity 分别记录只读盘摘要、字节数、配置摘要，以及从干净副本读出的 HEAD 和 Git 树。检查器把它们与冻结输入核对，两次控制必须使用相同 HEAD 和树，各有独立的 job、启动镜像、日志与补丁摘要。空操作的补丁必须为空。验证器检查 2 个 vCPU、8192 MiB 和客机退出状态，再结合原判分要求核对。每次启动的真实来源和原始记录仍由执行者复核。
+
+### 独立核对客户端提交
+
+同样的磁盘、初始身份和客机证据也适用于 V/T 的提交型题目。交付已验证的提交另附 `commit_receipt`。其 base 与本题两次判题控制的初始 HEAD 相同，tip 等于 git_commit，tree 为不同于起点的最终 Git 树。ancestor 表示在独立副本验证起点是 tip 的祖先。bundle_sha256 绑定实际客户提交对象，patch_sha256 绑定从这些对象重建的非空差异。input_sha256、verifier_sha256、rewards 与该次试验相同。另记录独立判题 job_sha256、log_sha256 与 guest_exit。原来的检查只核对提交 ID 长度和两处手填差异，空差异或无关提交也能被误计为成功。新增回归在原实现上三例均失败。
+
+在客户进程已停止、原项目只读、收集者拥有另一个私有输出目录时，以原始完整起点运行 `git bundle create "$private/candidate.bundle" "$base"..HEAD` 并保留 `git diff --binary "$base" HEAD` 的 SHA-256、HEAD、HEAD 的树、起点和包摘要。空操作或仅有未提交文件时不得代交。下面两个调用只供受信判题驱动使用。delivery 仅含 base、tip、tree、patch_sha256 和 bundle_sha256。包作为 base64 嵌入一次性 initramfs，当前原始包上限为 8 MiB，展开脚本约 11 MiB。超限显式中止并记录，不能截取部分历史。
+
+```python
+program = grade.job(cache, archive, name, "commit", delivery=delivery, bundle=bundle)
+proof = grade.commit_receipt(raw, cache, archive, name, delivery, bundle, identity)
+```
+
+两次调用之间用新客机、已核验的任务只读盘和 program 得到 raw。只有独立判题机含原判据。客机在另一个干净克隆中核对 bundle 的依赖、唯一 HEAD、祖先、最终树与实际二进制差异，不执行客户分支的程序来采集交付物，不创建提交。原始判题脚本仍在未变更的原始副本中运行。回执按同一份交付重新生成启动脚本摘要并核对退出状态、初始身份、差异和成绩。证据检查不能替执行方证明原始文件来源。当前实现的客机生成器只覆盖 D，尚未对真实客户端运行。离线回归用 `python3 -B benchmarks/goal/test_commits.py` 和 `python3 -B benchmarks/test_verify_goal.py`。

@@ -229,6 +229,11 @@ class VerifierTests(unittest.TestCase):
                             git_commit=digest('commit')[:40], delivered_sha256=digest('diff'),
                             rewards=grade(assignment, passed), success=passed, elapsed_ms=10,
                             trace_sha256=digest(position), ledger_sha256=meter_sha([request]))
+            artifact['commit_receipt'] = dict(base=digest('head')[:40], tip=artifact['git_commit'],
+                tree=digest('result')[:40], ancestor=True, guest_exit=0, bundle_sha256=digest('commits'),
+                job_sha256=digest('review'), log_sha256=digest('grader'), rewards=artifact['rewards'],
+                patch_sha256=artifact['diff_sha256'], input_sha256=assignment['input_sha256'],
+                verifier_sha256=assignment['verifier_sha256'])
             self.trials[position] = self.record('trial', stage, version, 'linux', task, artifact)
         def phase(row):
             if row['kind'] == 'trial':
@@ -450,6 +455,18 @@ class VerifierTests(unittest.TestCase):
             events = [dict(data['events'][0], **change)]
             with self.subTest(change=change), self.assertRaises(ValueError):
                 self.replace(row, dict(data, events=events, ledger_sha256=meter_sha(events)))
+                goal.verify(self.root)
+
+    def test_unrelated_commit_cannot_count_as_delivery(self):
+        self.populate(gains=True)
+        row = self.trials['R40/V1/C']
+        data = self.read(row)
+        empty = digest('')
+        for change in [dict(diff_sha256=empty, delivered_sha256=empty),
+                       dict(git_commit=digest('head')[:40]),
+                       dict(git_commit=digest('unrelated')[:40])]:
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'commit|delivery'):
+                self.replace(row, dict(data, **change))
                 goal.verify(self.root)
 
     def test_event_timing(self):

@@ -1,4 +1,4 @@
-"""Prepare and check one D control. The host never executes an archived program."""
+"""Prepare an independent D grader. The host never executes an archived program."""
 import argparse
 import base64
 import json
@@ -10,6 +10,9 @@ import tomllib
 import images
 import catalog
 from goal.seal import v
+
+# Raw object data embedded as base64 in the disposable guest initramfs.
+BUNDLE_BYTES = 8 * 1024 * 1024
 
 
 def material(archive, task):
@@ -25,7 +28,49 @@ def put(path, data):
     return f"base64 -d > /mnt/{path} <<'MU_DATA'\n{text}MU_DATA\n"
 
 
-def job(cache, archive, name, control):
+def commit_script(prefix, delivery, bundle):
+    """Read an actual post-client bundle. Arguments are clean repo, bundle, and diff destination."""
+    base, tip, tree = (delivery[key] for key in ('base', 'tip', 'tree'))
+    for item in (base, tip, tree):
+        v.fingerprint(item, 40)
+    v.fingerprint(delivery['patch_sha256'])
+    v.require(base.startswith(prefix) and base != tip and delivery['patch_sha256'] != v.sha(b'')
+              and type(bundle) is bytes and 0 < len(bundle) <= BUNDLE_BYTES
+              and v.sha(bundle) == delivery['bundle_sha256'], 'invalid commit delivery')
+    # Use a separate object database. The verifier starts with the pristine base.
+    return f"""export GIT_NO_REPLACE_OBJECTS=1
+test "$(git -C "$1" rev-parse HEAD)" = {base}
+review=$(mktemp -d)
+git clone -qn --no-local "$1" "$review"
+bundle=$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2")
+git -C "$review" bundle verify "$bundle"
+test "$(git -C "$review" bundle unbundle "$bundle")" = "{tip} HEAD"
+git -C "$review" merge-base --is-ancestor {base} {tip}
+test "$(git -C "$review" rev-parse {tip}^{{tree}})" = {tree}
+git -C "$review" diff --binary {base} {tip} > "$3"
+test -s "$3"
+"""
+
+
+def commit_receipt(raw, cache, archive, name, delivery, bundle, identity):
+    """Bind the independent grader log to the originally observed post-client HEAD."""
+    program = job(cache, archive, name, 'commit', delivery=delivery, bundle=bundle)
+    source = json.loads(images.SOURCE.read_bytes())['diagnostic'][name]
+    verifier_sha256 = source['verifier_sha256']
+    result = parse(raw, name, 'commit')
+    v.fingerprint(identity['disk_sha256'])
+    v.fingerprint(verifier_sha256)
+    v.require(identity['clean'] is True and raw.splitlines()[0] == f"JOB {v.sha(program)} MEMORY_MIB 8192 CPUS 2".encode()
+              and result['head'] == identity['head'] == delivery['base']
+              and result['tree'] == identity['tree'] != delivery['tree']
+              and result['patch_sha256'] == delivery['patch_sha256'], 'commit replay mismatch')
+    _, new, old = v.D[name]
+    v.rewards(dict(f2p_total=new, p2p_total=old), result['rewards'])
+    return dict(delivery, job_sha256=v.sha(program), log_sha256=v.sha(raw), ancestor=True, guest_exit=0,
+                input_sha256=identity['disk_sha256'], verifier_sha256=verifier_sha256, rewards=result['rewards'])
+
+
+def job(cache, archive, name, control, *, delivery=None, bundle=None):
     source = json.loads(images.SOURCE.read_bytes())["diagnostic"][name]
     images.catalog(cache, {name: source})
     cfg = json.loads((cache/(name+"-config.json")).read_bytes())["config"]
@@ -36,7 +81,12 @@ def job(cache, archive, name, control):
                          r"&& git diff --binary ([0-9a-f]{7,40}) HEAD > /logs/artifacts/model.patch",
                          collect["command"])
     v.require(match and spec["environment"]["docker_image"] == source["image"]
-              and control in ("nop", "oracle"), "unsupported collection")
+              and control in ("nop", "oracle", "commit"), "unsupported collection")
+    if control == "commit":
+        v.require(type(delivery) is dict and set(delivery) == {"base", "tip", "tree", "bundle_sha256", "patch_sha256"},
+                  "missing delivery")
+    else:
+        v.require(delivery is None and bundle is None, "control received client data")
     base = match.group(1)
     env = shlex.join(cfg["Env"])
     program = r'''set -eu
@@ -62,10 +112,22 @@ mkdir -m 1777 /mnt/dev/shm
 chmod 1777 /mnt/tmp
 chown -R 1000:1000 /mnt/app /mnt/logs /mnt/data /mnt/root
 '''
+    if name == "eicrud-keyset-pagination-cursor":
+        # Match the historical MongoDB control and supply the container loopback names.
+        program += """ulimit -n 65536
+test "$(ulimit -n)" = 65536
+echo NOFILE=65536
+test ! -L /mnt/etc
+test ! -L /mnt/etc/hosts
+cp /etc/hosts /mnt/etc/hosts
+"""
     for leaf in ("config.json", "grader.py", "test.patch", "test.sh"):
         program += put("tests/"+leaf, files["tests/"+leaf])
     program += "chmod 755 /mnt/tests/test.sh\n"
     # Only the separate grader guest gets the hidden criteria and optional reference.
+    if control == "commit":
+        script = commit_script(base, delivery, bundle)
+        program += put("tests/candidate.bundle", bundle)
     if control == "oracle":
         program += put("tests/reference.patch", files["solution/solution.patch"])
     program += f"""inside() {{
@@ -95,6 +157,9 @@ git diff --binary @BASE@ HEAD > /logs/artifacts/model.patch
 test -s /logs/artifacts/model.patch
 ' >/run/collection 2>&1
 '''.replace("@BASE@", base)
+    elif control == "commit":
+        program += ("inside /bin/bash -eu -c " + shlex.quote(script)
+                    + " verify /app /tests/candidate.bundle /logs/artifacts/model.patch >/run/collection 2>&1\n")
     else:
         program += r'''inside /bin/bash -eu -c 'cd /app
 git diff --binary @BASE@ HEAD > /logs/artifacts/model.patch
@@ -118,6 +183,7 @@ echo END_REWARD
 
 
 def parse(raw, task, control):
+    v.require(control in ("nop", "oracle", "commit"), "unknown grader mode")
     text = raw.decode().replace("\r", "")
     v.require(text.rstrip().endswith("GUEST_EXIT=0") and "\nVERIFIER_EXIT=0\n" in text
               and "NET=lo" in text and "RO=1" in text, "incomplete guest or verifier")

@@ -267,6 +267,7 @@ def check_control(m, group, name, item, *, rebuilt=False):
                     'incorrect nop/oracle')
         if name.startswith('grade_D'):
             deep_swe.verify_controls(task['id'], item['rows'])
+        if task['delivery'] == 'commit':
             disk, identity = item['disk'], item['identity']
             for key in ('head', 'tree'):
                 fingerprint(identity[key], 40)
@@ -559,7 +560,7 @@ def account(events, policy, ledger):
     return units
 
 
-def score(m, row, data, ledger):
+def score(m, row, data, ledger, grader):
     task, version = row['task'], row['version']
     assignment = m['tasks'][task]
     identity = m['versions'][version]
@@ -608,6 +609,17 @@ def score(m, row, data, ledger):
             and data['delivery'] in ('none', 'commit', 'patch', 'worktree'), 'unverified execution')
     if data['delivery'] == 'commit':
         fingerprint(data['git_commit'], 40)
+        if data['verified']:
+            proof, base = data['commit_receipt'], grader['identity']
+            for field in ('bundle_sha256', 'job_sha256', 'log_sha256'):
+                fingerprint(proof[field])
+            fingerprint(proof['tree'], 40)
+            require(proof['base'] == base['head'] != data['git_commit'] == proof['tip']
+                    and proof['tree'] != base['tree'] and proof['patch_sha256'] == data['diff_sha256'] != sha(b'')
+                    and proof['input_sha256'] == data['input_sha256']
+                    and proof['verifier_sha256'] == data['verifier_sha256']
+                    and proof['rewards'] == data['rewards'] and proof['ancestor'] is True
+                    and integer(proof['guest_exit']) == 0, 'unmatched independent commit receipt')
     if data['delivery'] == 'patch' and data['verified']:
         require(data['apply_check'] is True and data['applied'] is True, 'patch not independently applied')
     if data['delivery'] == 'worktree' and data['verified']:
@@ -712,6 +724,7 @@ def before_trial(stage, task, checks):
     if stage == 'R41':
         require(all(f'R41/{client}/linux/transport' in checks for client in ('F', 'Pi', 'Codex'))
                 and 'R41/F/linux/defaults' in checks, 'missing prior native controls')
+    return checks[grader+'grade_'+task]
 
 
 def evaluate(root):
@@ -783,8 +796,8 @@ def evaluate(root):
             require(number == 2 and position in attempts and attempts[position][0]['success'] is None
                     and revisions.get(position) == original[position] == row['replaces_sha256'],
                     'unapproved replacement or retry')
-        before_trial(stage, task, checks)
-        attempts.setdefault(position, []).append(score(m, row, data, ledger))
+        grader = before_trial(stage, task, checks)
+        attempts.setdefault(position, []).append(score(m, row, data, ledger, grader))
     for key, linked in revisions.items():
         require(original.get(key) == linked and attempts[key][0]['success'] is None,
                 'replacement does not identify a proven invalid attempt')
