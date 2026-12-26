@@ -85,3 +85,7 @@ proof = grade.commit_receipt(raw, cache, archive, name, delivery, bundle, identi
 ### 未通过的设施控制
 
 正式派发前的 D 判题控制若完整返回但计数未满足登记条件，用单独的 control 行和独立的 trial 序号保留原始两组事实。其 task 是检查名，checks 仅包含该名称及 false，不含 events。检查器同样核对来源、镜像、身份、启动、退出、两项计数范围和差异，并要求至少有一项登记判据确实失败。它把原始计数及证据摘要加入 rejected_graders，保留对应的缺项，不允许进入真实首试。不能把合格对照标成失败。修正设施后另记一对独立实测，不能覆盖原记录。没有产生分数的启动失败只在报告保留诊断和摘要。
+
+### 九题预锁
+
+`sealed_preparation` 指向[全量复核回执](evidence/observations.json)，sha256 核对原始文件，tasks_sha256 绑定准备方私有草稿的完整 tasks 对象。共享清单在正式准入前不展开 V/T，检查器继续报告缺项。准备方可在私有内存中将草稿 tasks 放入当前清单，再做 registration 核对。完整题单有任何变化均拒绝，包括重新计算 plan_sha256 的情况。正式计划摘要还包含 sealed_preparation。此处的九次新启动只确认工作盘身份，不能代替判题，也不能从这些数字推断已派发模型。

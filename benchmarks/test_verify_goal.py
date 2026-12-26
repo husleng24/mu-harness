@@ -97,6 +97,7 @@ class VerifierTests(unittest.TestCase):
                              inventory={k:dict.fromkeys(suites) for k, suites in goal.SUITES.items()},
                              order=list(goal.ORDER), controls=json.loads(encode(goal.CONTROLS)), amendments=[],
                              policy=None, plan_sha256=None)
+        self.manifest.pop("sealed_preparation", None)  # Synthetic assignments have their own inputs.
         self.rows = []
 
     def flush(self):
@@ -439,6 +440,31 @@ class VerifierTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 goal.verify(self.root)
             self.manifest[key] = original
+
+    def test_preparation_cannot_be_reused_for_another_roster(self):
+        self.populate()
+        m = self.manifest
+        m['sealed_preparation'] = dict(artifact='evidence/observations.json', sha256=digest('proof'),
+                                       tasks_sha256=goal.object_digest(m['tasks']))
+        m['plan_sha256'] = goal.plan_digest(m)
+        goal.registration(m, [])
+        m['tasks']['V3']['input_sha256'] = digest('changed disk')
+        m['plan_sha256'] = goal.plan_digest(m)
+        with self.assertRaisesRegex(ValueError, 'sealed'):
+            goal.registration(m, [])
+
+    def test_missing_or_incomplete_preparation(self):
+        path = self.root/'evidence/observations.json'
+        proof = dict(verified=8, distinct_nonces=8, clean=8, reproduced=8,
+                     matched_D=3, guest_exit=0, tasks_sha256=digest('roster'))
+        self.manifest['sealed_preparation'] = dict(artifact='evidence/observations.json',
+            sha256=digest(encode(proof)), tasks_sha256=digest('roster'))
+        self.flush()
+        with self.assertRaises(ValueError):
+            goal.verify(self.root)
+        path.write_text(encode(proof))
+        with self.assertRaises(ValueError):
+            goal.verify(self.root)
 
     def test_failed_calibration_cannot_admit_a_trial(self):
         self.populate()

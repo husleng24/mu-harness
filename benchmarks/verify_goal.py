@@ -96,6 +96,8 @@ def plan_digest(m):
     # A already exists at registration. Later versions are bound separately
     # by each artifact without invalidating the original baseline study.
     plan = {k: m[k] for k in ('schema', 'seed', 'tasks', 'order', 'policy', 'controls')}
+    if 'sealed_preparation' in m:
+        plan['sealed_preparation'] = m['sealed_preparation']
     plan['A'] = m['versions']['A']
     plan['inventory'] = {key: m['inventory'][key] for key in A_SUITES}
     return object_digest(plan)
@@ -154,6 +156,12 @@ def registration(m, missing):
             else:
                 fingerprint(task[field])
     require(len(ids) == len(repos) == len(checksums) == sum(t is not None for t in m['tasks'].values()), 'overlapping tasks')
+    if 'sealed_preparation' in m:
+        receipt = m['sealed_preparation']
+        fingerprint(receipt['tasks_sha256'])
+        fingerprint(receipt['sha256'])
+        if len(ids) == len(TASKS):
+            require(receipt['tasks_sha256'] == object_digest(m['tasks']), 'sealed assignments drifted')
     require(m['versions']['A']['commit'] == A, 'A changed')
     for version, identity in m['versions'].items():
         if identity is None:
@@ -782,6 +790,17 @@ def evaluate(root):
     ledger = dict(units=0, requests=set(), traces=set())
     registration(m, missing)
     keys, files = set(), set()
+    if 'sealed_preparation' in m:
+        receipt = m['sealed_preparation']
+        proof = artifact(root, receipt['artifact'], receipt['sha256'])
+        files.add(receipt['artifact'])
+        require(proof['tasks_sha256'] == receipt['tasks_sha256'] and integer(proof['guest_exit']) == 0
+                and integer(proof['matched_D']) == 3 and all(integer(proof[key]) == len(TASKS)
+                    for key in ('clean', 'distinct_nonces', 'verified', 'reproduced'))
+                and integer(proof['model_requests']) == 0 and proof['draft_ready'] is True,
+                'incomplete sealed observation')
+        for key in ('preparation_pin', 'registry_sha256', 'aggregate_sha256'):
+            fingerprint(proof[key])
     linked, isolated = None, None
     revisions = {}
     for amendment in m['amendments']:

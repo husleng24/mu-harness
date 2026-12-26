@@ -1,0 +1,27 @@
+{
+  "aggregate_sha256": "5dfce572a963bf36b754d848a12f575ba059040ce96b866bbfc158e5a4e41756",
+  "clean": 9,
+  "distinct_nonces": 9,
+  "draft_ready": true,
+  "guest_exit": 0,
+  "matched_D": 3,
+  "model_requests": 0,
+  "reproduced": 9,
+  "tasks_sha256": "51db1c6cb6c4cc35d0644cc23485ba51a4a97ed9508c6999b255d15f421e9974",
+  "verified": 9,
+  "revision": "30611a0",
+  "preparation_pin": "02e973ee098e1e4fd9383b3ece4fe247e9e0b53c3c0371dbba2aaa1d9de6f8aa",
+  "registry_sha256": "b147341f4640f0e5b47526600b4fb405434c4db0e727eb4098e729883a5e756f",
+  "storage_floor_mib": 20480,
+  "accelerator": "tcg",
+  "cpu": 2,
+  "memory_mib": 8192,
+  "retained_disks": 0,
+  "tool_checksums": {
+    "tests/guest/amd64/boot.py": "78f5eef7ef62c0d5afc38a0b8738687f938056523602488dc114d0a18ac1b167",
+    "benchmarks/goal/observe.py": "e63c97f660cb79563422f3df53890eed75f1e2115653a1326e6e2010a8f0e537",
+    "benchmarks/goal/blind.py": "26a99c44f354ebf79f0f856348262da8af88b103f8709646e6093f241aeea86c",
+    "benchmarks/goal/rootfs.py": "12df9503875481bf7b30f3f3ced3a35fb551826474aac81f190510bba74609fc"
+  },
+  "dispatch_ready": false
+}

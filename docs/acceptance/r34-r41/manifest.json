@@ -422,5 +422,10 @@
       "evidence_commit": "eeae784aec51cca8f1f3df9501aaee7b13084b0c",
       "superseded_before_first_trial": true
     }
-  ]
+  ],
+  "sealed_preparation": {
+    "artifact": "evidence/observations.json",
+    "sha256": "8d5a6cf98c4249146ffa88191d95874ff7d98cba4b8ffa70b7dd385a51351af2",
+    "tasks_sha256": "51db1c6cb6c4cc35d0644cc23485ba51a4a97ed9508c6999b255d15f421e9974"
+  }
 }

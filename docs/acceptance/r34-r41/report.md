@@ -141,3 +141,27 @@ python3 -B tests/guest/launch.py --inputs "$INPUTS" --runtime-inputs "$RUNTIME" 
 在 ARM Mac 真实运行 `qemu-system-x86_64 -accel help`，只有 tcg。按[客机说明](amd64.md)重新执行 `python3 -B tests/guest/amd64/check.py --inputs "$inputs"`，6 组均通过。单独显式选择 --kvm，非适配平台退出 1，没有创建客机。为判题增加显式 KVM 选择前后，比较 2ed1182 的默认命令与当前默认命令，挂盘与不挂盘两者均逐项相同。KVM 正向仍未测。
 
 按[准备方命令](preparation.md)首次核对工作盘，执行时指定 --discard-reproducible-disks。D 三份盘与独立控制记录的大小、整盘摘要、提交、树一致。[整轮未完成](evidence/observations-incomplete.json)，已完成位置 6 个，原始客机回执、独立随机数、两次导出字节一致性与摘要再次核对通过。第 7 个位置完成装盘后，距离同时保存第二份盘且保留 20 GiB 可用容量还差约 596 MB。尚未启动该客机，无未决效果，未生成草稿。核对原始导出摘要并回收本次未启动的临时盘，保留私有输入、回执和失败记录。此次不得计作全量结果。
+
+### 完整的独立准备实测
+
+修正为[第二次导出时比对只读原盘](preparation.md)，不保留第二份工作盘。重新以 30611a0 的工具、原九题预锁值、相同获取索引和全新的私有目录执行 observe.py --discard-reproducible-disks。退出 0。[全量回执](evidence/observations.json)确认 9 个不同启动随机数、9 份干净工作盘、9 次独立重建相符，3 个 D 的初始提交、树和整盘均与各自判题记录相符。逐台复核受信脚本与原始输出，检查每台 2 vCPU、8192 MiB、x86_64、仅回环、只读扇区数、独立退出回执、磁盘和重建计数，确认临时工作盘为 0。重建回执按 D1 至 T3 顺序取各自规范对象摘要，再对这九个摘要的数组取规范摘要，得到 aggregate_sha256。六个保留位置未运行解题或判题。
+
+仅独立准备方可在本地 Git 公共目录的 `mu-r34-r41-private/preparation-30611a0` 中复核。权限 0700，保留了启动前清单、历史筛选、索引、原始独立观测与草稿，不含密钥和预扣账本。其 observation2 为本次完整工作目录。另有首次不完整记录，两次互不拼接。复制后再核对所有文件和聚合值。恢复正式清单时只在准备脚本内部使用当前清单和私有草稿的 tasks，按[预锁约定](schema.md)比对本次 tasks_sha256。公开清单保留 V/T 空位，尚未获准放行，不透露逐题材料。
+
+### 本次结论
+
+已完成的正式产品验证为 R35、R36、R37、R38。R34 尚未取得适用环境上的合格 D3 判题，诊断、采纳和最终比较不能进入自主试次。预登记 24，派发 0，有效 0，任务失败 0，外部无效 0，缺失 24。实验范围内的模型请求、核销、预留均为 0，余额 ¥30。没有可用的成功率、每成功成本、复测率或胜平负。B 为工程对照，C 和 F 尚未选定，未修改默认策略。账户材料、初始工作盘与客户端生产隔离必须在派发前各自核实。工程端用确定性模型走真实权限、构建、验证及交付路径，使用方法见[受限入口](../../restricted.md)。
+
+从目标树重新执行以下不含外部请求的入口。完整产品复测见[目标第 5 节](../../r34-r41-goal.md)和[各专用客机说明](guest.md)。本次 6 组共 173 项离线回归，分别 27、114、7、12、10、3 项。除总检查因缺项返回 1 外，测试和基线差异检查均返回 0。
+
+```sh
+python3 -B benchmarks/test_verify_goal.py
+for suite in benchmarks/goal benchmarks/clients benchmarks/diagnosis tests/guest tests/restricted; do
+  python3 -B -m unittest discover -s "$suite"
+done
+git diff --check
+git diff --cached --check
+git diff --check d499d13..HEAD
+git diff --check 0735d53..HEAD
+python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41
+```
