@@ -1,0 +1,40 @@
+# R39 诊断准备
+
+冻结版 A 的离线对照复现了一个具体边界。23 次读取都成功，最后一批结果进入本地观察记录，但下一次 Chat 请求在发送前因字节上限停止。仅改变同长度填充字符后，同样的 23 次读取能进入最后一次模型决策。这个结论限于合成输入，无法解释真实 D 题中的失败原因。当前无 A/B 自主对照，不决定 R40 候选或默认行为。
+
+## 复现与反证
+
+使用目标第 5 节构建的 A Release [decision_peer](../../../benchmarks/decision/peer.c)，其二进制摘要与 [macOS A](evidence/a-darwin.json) 记录一致。[脚本](../../../benchmarks/diagnosis/pressure.py) 通过真实 CLI、Chat 编码器和文件读取工具运行。合成传输只经本地标准输入输出。没有加载历史压缩包、外部模型、任务仓库或凭据。以下命令中的 b 为独立的 A 构建目录。
+
+```sh
+python3 -B -m unittest discover -s benchmarks/diagnosis
+out=$(mktemp -d)
+python3 -B benchmarks/diagnosis/pressure.py "$b/decision_peer" --out "$out/trace" > "$out/summary.json"
+python3 -B benchmarks/diagnosis/diagnose.py "$out/trace/pressure.json" "$out/trace/plain.json"
+```
+
+[实测摘要](../../../benchmarks/diagnosis/pressure-a.json)在两次新建临时目录的运行中逐字节一致。每页 4096 字节，每次最多 8 个动作，checkpoint 8/2。主对照的页数、答案、读取参数、三次合成工具提议、上下文和预算均相同。压力组在每四个填充字节中放一个双引号，普通组填充句点。下一次读取位置来自真实报告的偏移与长度，最终答案取最后一页首行。
+
+| 条件 | 成功读取 | 实际发给本地传输的各次请求字节 | 终态 |
+|---|---:|---|---|
+| 压力，23 页 | 23 | 2747、95783、188833 | 第 4 次派发在传输前因 request_capacity 停止 |
+| 普通，23 页 | 23 | 2747、38439、74145、105377 | 正确恢复 |
+| 压力，22 页 | 22 | 2747、95783、188833、258606 | 正确恢复 |
+| 普通，23 页，更改首行 | 23 | 2747、38439、74145、105377 | 答案随实际内容改变 |
+
+两组的第一个可见差别是请求 1 的第一个动作结果。磁盘上同为 4096 字节，公开观察长度分别为 5205 和 4181 字节。两组均经过模型请求 1、10、19。压力组最后可继续决策的是 19，最后一个成功观察是 26。请求 27 记录了本地失败，未进入传输。普通组的请求 27 收到了最后一批观察并回答。两组最后一次已发送的请求大小不能作为失败请求的大小。结合 [Chat 字节契约](../../../adapters/models/protocols/chat_completions/chat.h)、明确错误、派发和传输次数差，可定位到文本请求容量。没有证据表明发生了记忆淘汰或模型忽略。
+
+## 接入正式驱动
+
+[诊断器](../../../benchmarks/diagnosis/diagnose.py) 只读脱敏 JSON。正式驱动应按请求实时保留关联，最终 CLI 日志只覆盖当时仍在上下文中的记录，不能据此补造全程。下列路径由受信驱动提供。每次试次单独保存，禁止将合成记录登记到 results.jsonl。
+
+```sh
+python3 -B benchmarks/diagnosis/diagnose.py "$TRACE_A" "$TRACE_B" \
+  --left-evidence "$TRIAL_A" --right-evidence "$TRIAL_B"
+```
+
+- 正式输入的 kind 为 autonomous，task 为 D1、D2 或 D3，version 为 A 或 B。scope_sha256 与 [试次材料](schema.md) 的 plan_sha256 相同。试次文件的 trace_sha256 按原始文件字节核对。turns 依次对应已发送请求，event_id 与既有计量 events 的 id 逐个相等。诊断器不预留、核销、重试、修改账本或授予权限。
+- 每条 turn 保存公开的模型 request 号、event_id、bytes、输入和响应的 input_sha256、response_sha256 及 calls。跨版本比较的摘要只包括模型可见内容和实际输出，排除传输级随机标识。调用项用本轮 action 号和 tool_id 关联 proposal_sha256、单独的 observation 请求号、status 与 output_bytes。状态为 ok、error 或 denied。缺少可靠结果时填 unknown 和空 observation。直接在后续请求里核对到完整输出时另记 shown_request 与 visible_output_sha256。对已核对的文件版本变化提供 before_sha256 和 after_sha256，对实际发起的复测提供 retest_sha256。无法确认是否在最后改动后复测时输出 null。
+- facts 按观察和后续模型请求给出 observation、request、proof_sha256 及可验证的 captured、retained、shown、used。各字段只在有原始记录、投影、实际报文或事前规定的行为判据时才填布尔值，未知留空。按首个已证伪环节区分未捕获、已淘汰、未展示、已展示但未采用。可查到历史引用不代表具体事实已展示。动作被拒、证据不足或无法证明模型行为时保留 unknown。
+- stop 记录 kind、request、dispatches、attempts、finish、memory_error、host_api、host_error。只在明确匹配本地 Chat 容量诊断及 error_sha256 时归为 request_capacity。明确的记忆预算耗尽记 memory_budget，完成记 complete，其余填 other。delivery 未核验时为 null。已有独立证据时填写 required、outcome、proof_sha256，区分 verified、missing、denied、unconfirmed 和 unavailable。单纯未观察到提交不足以判定遗漏。
+- 比较按位置找首个可观测差别，保留双方请求号、最后决策、最后观察和可核验版本。真实研究仍需按 D 的三题分别核对差异、失败前可继续的位置及反证。首次可见差别本身不支持因果结论。只在 B 与 A 的同条件原始记录齐备后，才按目标判定正式 R39。

@@ -1,0 +1,96 @@
+{
+  "cases": {
+    "adjacent": {
+      "dispatches": 4,
+      "last_observation": 25,
+      "observations": 22,
+      "quote_every": 4,
+      "request_bytes": [
+        2747,
+        95783,
+        188833,
+        258606
+      ],
+      "requests": [
+        1,
+        10,
+        19,
+        26
+      ],
+      "stop": "complete",
+      "terminal_request": 26,
+      "trace_sha256": "fbe66a6cf1eaa9af66040d2ecfaad6ca58dde7f06ccfe6ffea3155ac510ae8ec"
+    },
+    "changed_answer": {
+      "dispatches": 4,
+      "last_observation": 26,
+      "observations": 23,
+      "quote_every": 0,
+      "request_bytes": [
+        2747,
+        38439,
+        74145,
+        105377
+      ],
+      "requests": [
+        1,
+        10,
+        19,
+        27
+      ],
+      "stop": "complete",
+      "terminal_request": 27,
+      "trace_sha256": "4e5dffcc745162cd122f0238379251284c780ecf2a1fe29bbd4a8a48b12deef5"
+    },
+    "plain": {
+      "dispatches": 4,
+      "last_observation": 26,
+      "observations": 23,
+      "quote_every": 0,
+      "request_bytes": [
+        2747,
+        38439,
+        74145,
+        105377
+      ],
+      "requests": [
+        1,
+        10,
+        19,
+        27
+      ],
+      "stop": "complete",
+      "terminal_request": 27,
+      "trace_sha256": "2d64d4fe6697e1d3c5c83b2635f872c6178238834a4f65871a81298f41a90abf"
+    },
+    "pressure": {
+      "dispatches": 4,
+      "last_observation": 26,
+      "observations": 23,
+      "quote_every": 4,
+      "request_bytes": [
+        2747,
+        95783,
+        188833
+      ],
+      "requests": [
+        1,
+        10,
+        19
+      ],
+      "stop": "request_capacity",
+      "terminal_request": 27,
+      "trace_sha256": "9f2c9b6a2e912b1a8966d7c7d8a65368a11e98af368fcdb50f16dee44f7ee2cc"
+    }
+  },
+  "first_difference": {
+    "field": "outcome",
+    "left": 1,
+    "right": 1,
+    "turn": 1
+  },
+  "kind": "synthetic",
+  "peer_sha256": "0a560f8392c83fc99f264d9306640b11914069f9ffcdabd028a33859ea0dabcf",
+  "reproduced": true,
+  "same_proposals": true
+}

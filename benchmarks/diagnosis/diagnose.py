@@ -1,0 +1,188 @@
+"""Correlate public μ request IDs with a sanitized R39 trace. Never execute or retry work."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from verify_goal import fingerprint, integer, label, parse, require
+
+CAPACITY = b'Chat request exceeds byte capacity before transmission'
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def classify(fact, call):
+    """A missing trace field cannot establish absence from model context."""
+    if call['status'] != 'ok' or not fact.get('proof_sha256'):
+        return 'unknown'
+    fingerprint(fact['proof_sha256'])
+    stages = [('captured', 'not_captured'), ('retained', 'evicted'),
+              ('shown', 'not_shown'), ('used', 'visible_unused')]
+    for i, (key, reason) in enumerate(stages):
+        if fact.get(key) is None:
+            return 'unknown'
+        require(type(fact[key]) is bool, 'invalid observation state')
+        if not fact[key]:
+            require(not any(fact.get(k) for k, _ in stages[i+1:]), 'contradictory observation states')
+            return reason
+    return 'used'
+
+
+def termination(stop, turns, last_request):
+    require(integer(stop['attempts']) == len(turns) and integer(stop['dispatches']) >= len(turns),
+            'incomplete request trace')
+    kind = stop['kind']
+    require(kind in ('request_capacity', 'memory_budget', 'complete', 'other'), 'unknown stop code')
+    if kind == 'request_capacity':
+        require(stop['dispatches'] == len(turns)+1 and integer(stop['request'], 1) > last_request
+                and integer(stop['finish']) == 3 and stop['memory_error'] == 'none'
+                and integer(stop['host_error']) == integer(stop['host_api']) == 0
+                and stop['error_sha256'] == digest(CAPACITY), 'unproven pre-transmission capacity failure')
+    elif kind == 'memory_budget':
+        require(stop['memory_error'] == 'budget', 'unproven memory budget')
+    elif kind == 'complete':
+        require(turns and not turns[-1]['calls'] and integer(stop['request'], 1) == last_request
+                and integer(stop['finish']) == 0 and stop['memory_error'] == 'none'
+                and integer(stop['host_error']) == integer(stop['host_api']) == 0
+                and stop['dispatches'] == len(turns), 'inconsistent completion')
+    else:
+        return 'unknown'
+    return kind
+
+
+def analyze(trace, artifact=None):
+    turns = trace['turns']
+    label(trace['task'])
+    fingerprint(trace['scope_sha256'])
+    require(type(turns) is list and trace['kind'] in ('synthetic', 'autonomous'), 'untyped trace')
+    if trace['kind'] == 'autonomous':
+        require(artifact and artifact['kind'] == 'autonomous' and artifact['source'] == 'live'
+                and artifact['task'] == trace['task'] and artifact['version'] == trace['version']
+                and artifact['plan_sha256'] == trace['scope_sha256']
+                and (trace['stop']['kind'] == 'other' or artifact['stop'] == trace['stop']['kind'])
+                and [e['id'] for e in artifact['events']] == [t['event_id'] for t in turns],
+                'missing or inconsistent trial link')
+    else:
+        require(artifact is None, 'synthetic observations cannot be attached to a live trial')
+    requests, events, observations = set(), set(), {}
+    last_request, revision, retested = 0, None, None
+    for turn in turns:
+        request = integer(turn['request'], 1)
+        event = label(turn['event_id'])
+        require(request > last_request and event not in events, 'reused or out-of-order model request')
+        requests.add(request)
+        events.add(event)
+        last_request = request
+        integer(turn['bytes'], 1)
+        for name in ('input_sha256', 'response_sha256'):
+            fingerprint(turn[name])
+        actions, tools = set(), set()
+        for call in turn['calls']:
+            action = integer(call['action'], 1)
+            tool = label(call['tool_id'])
+            require(action not in actions and tool not in tools, 'duplicate action within model request')
+            actions.add(action)
+            tools.add(tool)
+            fingerprint(call['proposal_sha256'])
+            if call['status'] == 'unknown':
+                require(call['observation'] is None, 'unbound observation')
+                continue
+            require(call['status'] in ('ok', 'error', 'denied'), 'unknown action status')
+            observation = integer(call['observation'], 1)
+            require(observation > last_request, 'duplicate or late observation')
+            integer(call['output_bytes'])
+            observations[observation] = call
+            last_request = observation
+            if 'after_sha256' in call or 'before_sha256' in call:
+                fingerprint(call['before_sha256'])
+                fingerprint(call['after_sha256'])
+                if call['after_sha256'] != call['before_sha256']:
+                    revision, retested = call['after_sha256'], None
+            if 'retest_sha256' in call:
+                fingerprint(call['retest_sha256'])
+                if call['retest_sha256'] == revision and call['status'] != 'denied':
+                    retested = True
+    for observation, call in observations.items():
+        if 'shown_request' in call or 'visible_output_sha256' in call:
+            shown = integer(call.get('shown_request'), 1)
+            fingerprint(call.get('visible_output_sha256'))
+            require(shown in requests and shown > observation, 'unknown visibility target')
+    findings = []
+    for fact in trace['facts']:
+        source, target = integer(fact['observation'], 1), integer(fact['request'], 1)
+        require(source in observations and target in requests and source < target, 'invalid evidence linkage')
+        findings.append(dict(observation=source, request=target, classification=classify(fact, observations[source])))
+    delivery = 'unknown'
+    proof = trace['delivery']
+    if proof and proof.get('proof_sha256'):
+        fingerprint(proof['proof_sha256'])
+        require(proof['required'] in ('commit', 'patch', 'worktree')
+                and proof['outcome'] in ('verified', 'missing', 'denied', 'unconfirmed', 'unavailable'),
+                'invalid delivery proof')
+        delivery = proof['outcome']
+    return dict(kind=trace['kind'], task=trace['task'], last_decision=turns[-1]['request'] if turns else None,
+                last_observation=max(observations, default=None), observations=len(observations),
+                retested=retested, revision=revision, facts=findings, delivery=delivery,
+                stop=termination(trace['stop'], turns, last_request))
+
+
+def first_difference(left, right):
+    """Compare positions, not raw IDs, which are local to each execution."""
+    for i, (a, b) in enumerate(zip(left['turns'], right['turns']), 1):
+        def signals(row):
+            return dict(input=row['input_sha256'], proposal=[c['proposal_sha256'] for c in row['calls']],
+                        response=row['response_sha256'],
+                        outcome=[(c['status'], c.get('output_bytes'), c.get('after_sha256')) for c in row['calls']])
+        before, after = signals(a), signals(b)
+        for field in before:
+            if before[field] != after[field]:
+                return dict(turn=i, field=field, left=a['request'], right=b['request'])
+    if len(left['turns']) != len(right['turns']) or left['stop']['kind'] != right['stop']['kind']:
+        return dict(turn=min(len(left['turns']), len(right['turns'])) + 1, field='stop')
+    return None
+
+
+def compare(left, right, left_artifact=None, right_artifact=None):
+    require(all(left[k] == right[k] for k in ('kind', 'task', 'scope_sha256')), 'unmatched comparison')
+    if left['kind'] == 'autonomous':
+        require(left['version'] == 'A' and right['version'] == 'B' and left['task'] in ('D1', 'D2', 'D3'),
+                'R39 requires an A/B diagnostic pair')
+    a, b = analyze(left, left_artifact), analyze(right, right_artifact)
+    divergence = first_difference(left, right)
+    if divergence is None and [f['classification'] for f in a['facts']] != [f['classification'] for f in b['facts']]:
+        divergence = dict(field='facts')
+    if divergence is None and a['delivery'] != b['delivery']:
+        divergence = dict(field='delivery')
+    return dict(left=a, right=b, first_difference=divergence)
+
+
+def load(trace, evidence):
+    raw = trace.read_bytes()
+    artifact = parse(evidence.read_bytes()) if evidence else None
+    if artifact is not None:
+        require(artifact['trace_sha256'] == digest(raw), 'trace digest mismatch')
+    return parse(raw), artifact
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('left', type=Path)
+    parser.add_argument('right', type=Path, nargs='?')
+    parser.add_argument('--left-evidence', type=Path)
+    parser.add_argument('--right-evidence', type=Path)
+    args = parser.parse_args()
+    try:
+        a, proof = load(args.left, args.left_evidence)
+        if args.right:
+            b, other = load(args.right, args.right_evidence)
+            result = compare(a, b, proof, other)
+        else:
+            require(args.right_evidence is None, 'missing second trace')
+            result = analyze(a, proof)
+        print(json.dumps(result, sort_keys=True))
+    except (KeyError, TypeError, ValueError, OSError) as error:
+        parser.error(str(error))
