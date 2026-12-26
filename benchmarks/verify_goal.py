@@ -297,17 +297,182 @@ def check_control(m, group, name, item, *, rebuilt=False):
                     == m['versions'][item['selected']]['config_sha256'], 'invalid defaults')
 
 
-def evidence(root, row):
-    relative = row['artifact']
+INTEGRATED = ('R35', 'R36', 'R37', 'R38')
+RELATED = {'b-matrix.json', 'b-entries.json', 'b-guest-suites.json', 'independent.json'}
+REPO_CASES = set(('bad-disk bad-limit no-join controls cleanup self-fix self-fixed mixed mixed-refuse '
+                  'mixed-drift mixed-source mixed-conflict mixed-cancel mixed-unknown mixed-bad-prefix '
+                  'mixed-bad-case mixed-bad-link mixed-bad-limit build-clean build-edit build-binary '
+                  'build-drift build-missing build-total build-text build-oversize').split())
+STORE_CASES = set('owned-store decision-store recorded publish-fault launch-fault edit-fault'.split())
+RECEIPTS = [('wrong', 125, 'selection_failed'), ('small', 0, 'exited'), ('build', 7, 'exited'),
+            ('small', -9, 'deadline'), ('build', 0, 'exited')]
+
+
+def artifact(root, relative, expected):
     path = root / relative
     require(re.fullmatch(r'evidence/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.json', relative)
             and not path.is_symlink() and not path.parent.is_symlink() and path.is_file(),
             'missing or unsafe evidence path')
     raw = path.read_bytes()
-    require(sha(raw) == row['sha256'], 'artifact digest mismatch: '+relative)
-    data = parse(raw)
+    require(sha(raw) == expected, 'artifact digest mismatch: '+relative)
+    return parse(raw)
+
+
+def evidence(root, row):
+    data = artifact(root, row['artifact'], row['sha256'])
     require(all(data[k] == row[k] for k in ('platform', 'commit')), 'relabeled evidence')
     return data
+
+
+def entry_cases():
+    start = ['start']
+    action = ['start', 'action']
+    review = action + ['verification', 'export']
+    repair = ['start'] + ['action']*3 + ['verification', 'export']
+    linux = dict(none=(1,start,0,'none'), read=(2,start,0,'none'), repair=(4,repair,0,'staged'),
+                 fixed=(2,action,0,'none'), crash=(1,action,-9,'crash'))
+    both = dict(mixed=(3,review,0,'staged'), refuse=(3,review,0,'refused'), drift=(3,review,1,'drift'),
+                cancel=(1,action,130,'cancel'), clean=(2,action+['verification'],0,'unchanged'),
+                build=(5,repair,0,'staged'))
+    return {f'{platform}-{entry}-{name}': expected
+            for platform, cases in [('linux', {**linux, **both}), ('darwin', both)]
+            for entry in ('run','tui') for name, expected in cases.items()}
+
+
+def cleanup(receipt, started=1, code=0, reason='exited'):
+    require(integer(receipt['started']) == started and type(receipt['exit']) is int and receipt['exit'] == code
+            and receipt['reason'] == reason and receipt['errors'] == []
+            and all(receipt[k] is True for k in ('empty','removed','unmounted','ok')), 'unconfirmed cleanup')
+    if started:
+        for name in ('pids_peak', 'memory_peak', 'cpu_usec'):
+            integer(receipt[name])
+
+
+def check_entries(entries, inputs):
+    cases, expected = entries['cases'], entry_cases()
+    require(set(cases) == set(expected), 'missing or extra restricted case')
+    require(set(entries['logs']) == {'linux'} | {k for k in cases if k.startswith('darwin-')}, 'entry logs')
+    for value in entries['logs'].values():
+        fingerprint(value)
+    for key, (requests, prompts, code, outcome) in expected.items():
+        row = cases[key]
+        name = key.split('-')[-1]
+        require(integer(row['requests']) == requests and row['prompts'] == prompts
+                and type(row['exit']) is int and row['exit'] == code and row['outcome'] == outcome,
+                'unexpected dispatch, approvals or exit: '+key)
+        fingerprint(row['input_sha256'])
+        if code == 0:
+            cleanup(row['cleanup'])
+            if name not in ('none','read'):
+                require(all(row['cleanup'][k] > 0 for k in ('cpu_usec','pids_peak','memory_peak')),
+                        'missing candidate activity')
+        else:
+            # The interrupted client has no positive receipt. Its exit code
+            # alone cannot establish what the supervisor subsequently reclaimed.
+            require(row.get('cleanup') is None, 'unexpected interrupted receipt')
+        if outcome == 'staged':
+            fingerprint(row['patch_sha256'])
+        else:
+            require(row.get('patch_sha256') is None, 'unexpected published patch')
+        if name in ('build', 'clean'):
+            source = inputs['defect' if name == 'build' else 'clean']
+            require(row['input_sha256'] == source['input_sha256'] and row['files'] == source['files'],
+                    'candidate input drift')
+            if name == 'build':
+                require(row['rebuilt_sha256'] == inputs['fixed']['input_sha256'], 'applied tree differs from fixed')
+        else:
+            require(integer(row['files']) == (4 if name in ('mixed','refuse','drift') else 1), 'file count')
+        if name in ('refuse','drift'):
+            require(row['input_sha256'] == cases['linux-run-mixed']['input_sha256'], 'mixed input drift')
+        reference = cases['linux-run-'+name]
+        require(all(row.get(k) == reference.get(k) for k in ('input_sha256','patch_sha256','rebuilt_sha256')),
+                'different CLI/TUI inputs or outputs: '+key)
+
+
+def check_suites(guest):
+    suites = guest['suites']
+    require(set(suites) == {'repository','repository-store','supervisor'}, 'missing guest suite')
+    for field in ('linux_initrd_sha256', 'darwin_initrd_sha256', 'kernel_sha256'):
+        fingerprint(guest['deployment'][field])
+    for key, suite in suites.items():
+        require(integer(suite['exit']) == integer(suite['populated']) == 0, 'failed or populated guest')
+        fingerprint(suite['log_sha256'])
+        fingerprint(suite['initrd_sha256'])
+        passed = set(names(suite['passed']))
+        if key == 'supervisor':
+            require('supervisor dedicated guest' in passed and len(suite['receipts']) == len(RECEIPTS),
+                    'incomplete supervisor run')
+            for result, (profile, code, reason) in zip(suite['receipts'], RECEIPTS):
+                require(result['profile'] == profile, 'wrong supervisor profile')
+                cleanup(result, int(profile != 'wrong'), code, reason)
+        else:
+            require(REPO_CASES <= passed, 'missing repository controls')
+            if key == 'repository-store':
+                require(passed == set(suites['repository']['passed']) | STORE_CASES, 'Store coverage changed')
+            else:
+                require(passed.isdisjoint(STORE_CASES), 'Store cases in standalone run')
+            fix, edited, fixed, idle = suite['self_build']
+            require(re.fullmatch(r'self-fix 42 [1-9][0-9]* patch [1-9][0-9]*', fix)
+                    and re.fullmatch(r'self-fixed 42 [1-9][0-9]* patch 0', fixed)
+                    and edited == 'self-build files=42 decisions=5 approved=4'
+                    and idle == 'self-build files=42 decisions=2 approved=1', 'incorrect 42-file controls')
+
+
+def check_independent(m, independent, logs):
+    inputs, cases, suite = (independent[k] for k in ('inputs','cases','isolated_ctest'))
+    require(independent['baseline'] == A and set(inputs) == {'clean','defect','fixed'}
+            and len({r['input_sha256'] for r in inputs.values()}) == 3
+            and len({integer(r['files'], 65) for r in inputs.values()}) == 1, 'unfrozen build inputs')
+    for state in inputs.values():
+        for k in ('input_sha256', 'manifest_sha256', 'header_sha256'):
+            fingerprint(state[k])
+    for key in ('clean', 'defect', 'original', 'reviewed'):
+        run = cases[key]
+        fingerprint(run['log_sha256'])
+        fingerprint(run['initrd_sha256'])
+        require(run['input_sha256'] == inputs[key if key in inputs else 'fixed']['input_sha256']
+                and run['mu_sha256'] == m['versions']['A']['binary_sha256']
+                and run['probe'] == ('custom_redefinition' if key == 'defect' else 'passed')
+                and (key == 'original' or integer(run['guest_exit']) == 0), 'independent input or probe drift')
+    original = cases['original']['ctest']
+    expected = sorted(m['inventory']['R34/A/linux']['release'])
+    require(integer(original['exit']) == cases['original']['guest_exit'] and original['skipped'] == []
+            and original['failed'] == (['environment_pair'] if original['exit'] == 8 else [])
+            and original['exit'] in (0,8) and original['total'] == len(expected)
+            and sorted(original['passed']+original['failed']) == expected, 'original CTest record inconsistent')
+    for ctest in (cases['clean']['ctest'], suite):
+        require(ctest['failed'] == [], 'unresolved independent test failure')
+        check_control(m, 'R34/A/linux', 'release', ctest, rebuilt=True)
+    require(suite['input_sha256'] == inputs['fixed']['input_sha256']
+            and suite['log_sha256'] == cases['reviewed']['log_sha256'], 'unlinked fixed CTest')
+    matched = {r['log_sha256']: names(r['matched']) for r in independent['candidate_logs']}
+    require(len(matched) == len(independent['candidate_logs']) and
+            matched[logs['linux']] == ['run build','run clean','tui build','tui clean']
+            and all('run '+case in matched[logs['darwin-run-'+case]] for case in ('clean','build')),
+            'unlinked guest execution logs')
+
+
+def integration(root, m, links):
+    require(set(links) == RELATED, 'missing integrated sources')
+    sources = {key: artifact(root, 'evidence/'+key, value) for key, value in links.items()}
+    matrix, entries, guest, independent = (sources[key] for key in
+        ('b-matrix.json', 'b-entries.json', 'b-guest-suites.json', 'independent.json'))
+    require(all(x['commit'] == m['versions']['B']['commit'] for x in (matrix, entries, guest)),
+            'integrated version drift')
+    for platform in ('linux','darwin'):
+        info = matrix['platforms'][platform]
+        fingerprint(info['log_sha256'])
+        fingerprint(info['offline_sha256'])
+        for name in ('release', *OFFLINE):
+            check_control(m, 'R35/B/'+platform, name, info['details'][name])
+        prior = m['inventory']['R34/A/'+platform]['release']
+        extra = ['restricted_draft','restricted_entry'] + (['restricted_transport'] if platform == 'darwin' else [])
+        require(names(info['added']) == extra and
+                names(info['details']['release']['passed']) == sorted(prior+extra), 'B release test drift')
+    check_suites(guest)
+    check_entries(entries, independent['inputs'])
+    check_independent(m, independent, entries['logs'])
+    return independent['isolated_ctest']
 
 
 def reserve_rates(policy):
@@ -535,6 +700,7 @@ def evaluate(root):
     ledger = dict(units=0, requests=set(), traces=set())
     registration(m, missing)
     keys, files = set(), set()
+    linked, isolated = None, None
     revisions = {}
     for amendment in m['amendments']:
         key = amendment['position']
@@ -562,6 +728,17 @@ def evaluate(root):
                          if target == group or (version == 'work' and target.startswith(stage+'/')
                                                and target.endswith('/'+platform)) for name in required}
             require(data['checks'] and set(data['checks']) <= permitted, 'wrong control or platform')
+            if version == 'B' and stage in INTEGRATED:
+                links = data.get('related_sha256')
+                require(type(links) is dict, 'missing integrated links')
+                if linked is None:
+                    isolated = integration(root, m, links)
+                    linked = links
+                require(links == linked and all(data['details'][k]['log_sha256'] == links['b-entries.json']
+                        for k in data['checks']), 'inconsistent integrated sources')
+                if 'build' in data['checks']:
+                    require(canonical(data['details']['build']['isolated_ctest']) == canonical(isolated),
+                            'unmatched isolated CTest')
             if 'events' in data:
                 require(m['plan_sha256'] and data['ledger_sha256'] == meter_digest(data['events']),
                         'unregistered or unlinked paid control')

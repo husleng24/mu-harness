@@ -104,6 +104,69 @@ class VerifierTests(unittest.TestCase):
     def read(self, row):
         return json.loads((self.root / row['artifact']).read_text())
 
+    def integrated(self):
+        # Synthetic cross-references. The test never reads a deployed guest's log.
+        m = self.manifest
+        commit = m['versions']['B']['commit']
+        platforms = {}
+        for os in ('darwin', 'linux'):
+            added = ['restricted_draft', 'restricted_entry']
+            if os == 'darwin':
+                added.append('restricted_transport')
+            items = {k: control(k, m, os, 'B') for k in ('release', *goal.OFFLINE)}
+            items['release'].update(passed=['smoke']+added, total=1+len(added))
+            platforms[os] = dict(added=added, details=items, log_sha256=digest(os), offline_sha256=digest('offline'))
+        inputs = {k: dict(input_sha256=digest(k), files=562, bytes=6000000, header_sha256=digest(k+'header'),
+                          manifest_sha256=digest(k+'manifest')) for k in ('clean', 'defect', 'fixed')}
+        isolated = dict(control('release',m,'linux','A'), failed=[], input_sha256=digest('fixed'),
+                        log_sha256=digest('reviewed'))
+        cases = {}
+        for name in ('clean', 'defect', 'original', 'reviewed'):
+            source = name if name in inputs else 'fixed'
+            cases[name] = dict(input_sha256=digest(source), guest_exit=0, initrd_sha256=digest(name+'rd'),
+                               log_sha256=digest(name), mu_sha256=m['versions']['A']['binary_sha256'],
+                               probe='custom_redefinition' if name == 'defect' else 'passed')
+            if name in ('clean', 'original'):
+                cases[name]['ctest'] = dict(control('release',m,'linux','A'), failed=[])
+        linked = {'b-matrix.json':dict(commit=commit, platforms=platforms),
+                  'independent.json':dict(baseline=goal.A, isolated_ctest=isolated, inputs=inputs, cases=cases)}
+        def receipt(started=1, code=0, reason='exited'):
+            return dict(started=started, exit=code, reason=reason, empty=True, removed=True, unmounted=True,
+                        ok=True, errors=[], cpu_usec=2, pids_peak=2, memory_peak=2)
+        records, logs = {}, dict(linux=digest('linux'))
+        for key, (count, prompts, code, outcome) in goal.entry_cases().items():
+            scenario = key.split('-')[-1]
+            source = {'build':'defect', 'drift':'mixed', 'refuse':'mixed'}.get(scenario,scenario)
+            row = dict(requests=count, prompts=prompts, exit=code, outcome=outcome, input_sha256=digest(source),
+                       files=562 if scenario in ('clean','build') else 4 if source=='mixed' else 1)
+            if not code:
+                row['cleanup'] = receipt()
+            if outcome == 'staged':
+                row['patch_sha256'] = digest('patch'+source)
+            if scenario == 'build':
+                row['rebuilt_sha256'] = digest('fixed')
+            if key.startswith('darwin-'):
+                logs[key] = digest(key)
+            records[key] = row
+        linked['b-entries.json'] = dict(commit=commit, logs=logs, cases=records)
+        linked['independent.json']['candidate_logs'] = [
+            dict(log_sha256=logs['linux'], matched=['run clean','run build','tui clean','tui build']),
+            *[dict(log_sha256=logs['darwin-run-'+mode], matched=['run '+mode]) for mode in ('clean','build')]]
+        suites = {k: dict(log_sha256=digest(k+'log'), initrd_sha256=digest(k+'rd'), populated=0, exit=0)
+                  for k in ('repository','repository-store','supervisor')}
+        for group in ('repository', 'repository-store'):
+            allowed = goal.REPO_CASES | (goal.STORE_CASES if group=='repository-store' else set())
+            suites[group].update(passed=sorted(allowed), self_build=['self-fix 42 123 patch 4',
+                'self-build files=42 decisions=5 approved=4', 'self-fixed 42 127 patch 0',
+                'self-build files=42 decisions=2 approved=1'])
+        suites['supervisor'].update(passed=['supervisor dedicated guest'],receipts=[
+            dict(receipt(int(mode!='wrong'), code, reason),profile=mode) for mode,code,reason in goal.RECEIPTS])
+        linked['b-guest-suites.json'] = dict(commit=commit, suites=suites, deployment={
+            k:digest(k) for k in ('linux_initrd_sha256','darwin_initrd_sha256','kernel_sha256')})
+        for key, data in linked.items():
+            (self.root/'evidence'/key).write_text(encode(data))
+        return {k:digest(encode(data)) for k,data in linked.items()}, isolated
+
     def populate(self, gains=False):
         m = self.manifest
         for key in m['tasks']:
@@ -128,13 +191,20 @@ class VerifierTests(unittest.TestCase):
                            max_requests=2, max_ms=20, trial_units=20, total_units=500,
                            rates=dict(hit=1, miss=2, output=3))
         m['plan_sha256'] = goal.plan_digest(m)
+        related, isolated = self.integrated()
         for group, names in m['controls'].items():
             stage, version, platform = group.split('/')
             details = {name: control(name, m, platform, version) for name in names}
             if gains and 'defaults' in details:
                 details['defaults'].update(selected='C', effective_sha256=digest('configC'))
-            self.record('control', stage, version, platform, 'checks',
-                        dict(checks=dict.fromkeys(names, True), details=details))
+            envelope = dict(checks=dict.fromkeys(names, True), details=details)
+            if stage in ('R35','R36','R37','R38'):
+                envelope['related_sha256'] = related
+                for name, item in details.items():
+                    item['log_sha256'] = related['b-entries.json']
+                    if name == 'build':
+                        item['isolated_ctest'] = isolated
+            self.record('control', stage, version, platform, 'checks', envelope)
         self.trials = {}
         for position in m['order']:
             stage, task, version = position.split('/')
@@ -414,6 +484,49 @@ class VerifierTests(unittest.TestCase):
         m['versions']['A']['source_sha256'] = digest('Asource')
         m['inventory']['R34/A/linux']['release'].append('omitted')
         self.assertNotEqual(goal.plan_digest(m), original)
+
+    def test_integrated_reports_require_all_four_sources(self):
+        self.populate()
+        row = next(r for r in self.rows if r['stage']=='R35')
+        proof = self.read(row)
+        proof['related_sha256'].pop('b-matrix.json')
+        self.replace(row, proof)
+        with self.assertRaises(ValueError):
+            goal.verify(self.root)
+
+    def test_rehashed_source_still_requires_consistent_facts(self):
+        self.populate()
+        rows = [r for r in self.rows if r['stage'] in ('R35','R36','R37','R38')]
+        for source, mutation in [
+                ('b-matrix.json', lambda o:o.update(commit=digest('wrong')[:40])),
+                ('b-matrix.json', lambda o:o['platforms']['linux']['details']['release'].update(binary_sha256=digest('wrong'))),
+                ('b-entries.json', lambda o:o['cases'].pop('darwin-run-cancel')),
+                ('b-entries.json', lambda o:o['cases']['darwin-tui-build'].update(prompts=['start'])),
+                ('b-entries.json', lambda o:o['cases']['linux-tui-crash'].update(exit=0)),
+                ('b-entries.json', lambda o:o['cases']['linux-run-clean']['cleanup'].update(empty=False)),
+                ('b-entries.json', lambda o:o['cases']['linux-run-build']['cleanup'].update(cpu_usec=0)),
+                ('b-entries.json', lambda o:o['cases']['linux-run-build'].update(rebuilt_sha256=digest('wrong'))),
+                ('b-entries.json', lambda o:o['cases']['darwin-run-mixed'].update(patch_sha256=digest('wrong'))),
+                ('independent.json', lambda o:o['inputs']['fixed'].update(input_sha256=digest('changed'))),
+                ('independent.json', lambda o:o['isolated_ctest'].update(passed=['other'])),
+                ('b-guest-suites.json', lambda o:o['suites']['supervisor'].update(populated=1))]:
+            path = self.root/'evidence'/source
+            saved = path.read_text()
+            updated = json.loads(saved)
+            mutation(updated)
+            def repoint(body):
+                path.write_text(body)
+                for row in rows:
+                    receipt = self.read(row)
+                    receipt['related_sha256'][source] = digest(body)
+                    if source == 'b-entries.json':
+                        for item in receipt['details'].values():
+                            item['log_sha256'] = digest(body)
+                    self.replace(row, receipt)
+            repoint(encode(updated))
+            with self.subTest(source=source), self.assertRaises(ValueError):
+                goal.verify(self.root)
+            repoint(saved)
 
     def test_paths_and_duplicate_json_keys(self):
         self.populate()

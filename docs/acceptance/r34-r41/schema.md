@@ -36,6 +36,15 @@ python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41
 
 正式判题控制先于该组自主试次。B 需先通过 R35–R38 工程控制。完成 B 的三次 D 才能记录 R39 正式诊断，随后记录 R40 候选控制并采集 C。完成 R40 首试及必要修订后才可记录最终版本默认行为、三端传输和 T 的判题控制。单独的合成预演不抵正式位置。
 
+### B 的 R35–R38 集成证据
+
+四份控制文件都以 related_sha256 绑定同一组 [B 构建矩阵](evidence/b-matrix.json)、[入口记录](evidence/b-entries.json)、[客机套件](evidence/b-guest-suites.json)和[独立复验](evidence/independent.json)。按 evidence 目录下这四个固定文件名记录原始字节摘要。各细项 log_sha256 对应入口记录文件。单独改变引用、替换文件或仅重写通过标记都不足以通过复核。
+
+- 矩阵、入口、套件指向同一个 B 提交。Linux Release 二进制对应 B 的 binary_sha256。按平台从 A 发现清单加上受限入口的新测试，并重算无凭据控制。
+- 核对 Linux 的 11 个场景与 macOS 的 6 个场景各经 CLI 和工作台执行，共 34 条。逐项核对请求数、批准顺序、退出码、结果、输入和补丁。正常关闭须有启动、进程组为空、已卸载、已移除和无清理错误的回执。实际执行命令的用例还需有资源统计。发生源漂移、取消或进程被杀的入口没有肯定回执，不从退出码推断已回收，另核客机监督方与套件结果。
+- 核对 Store 开关、42 文件双输入、关键故障用例和监督方的无效请求、退出失败、超时及再次启动。各套件须退出成功且无残留进程。
+- 干净输入和缺陷输入分别与两平台运行记录对应。四个构建修复用例应用补丁后的 rebuilt_sha256 均须等于独立 fixed 输入。原始失败记录保留核对，最终隔离 CTest 绑定 reviewed 日志、fixed 输入和 A 的 Linux 发现清单。R36 与 R38 的 isolated_ctest 须与独立文件逐项一致。
+
 ## 自主试次
 
 平台固定 linux。文件内另记 kind 为 autonomous、source 为 live、task、version、trial、entry、plan_sha256、version_sha256、input_sha256、verifier_sha256。版本摘要绑定对应版本对象。entry 为 mu run、mu_submission_open/run、pi 或 codex。模拟、回放、旧 worker 不得参与。isolated、authorized、cleanup 必须为真，pending 为假。trace_sha256 关联各自独立的脱敏执行证据，不能跨试次复用。ledger_sha256 取 Journal.events(position, trial=trial) 所返回完整计量数组的规范摘要。对已合入活动字段的 events 使用检查器 meter_digest 可得同一摘要。只保留 id、model、reserved、charged、input、hit、miss、output、settled 和存在时的 max_input、max_output、reserved_ms、settled_ms。受保护原账本仍由执行者独立核对。
