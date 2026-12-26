@@ -52,9 +52,25 @@ Favor correctness, clear contracts, and low overall complexity over mechanical r
 - **Abstract only real commonality and variation.** Extract code to encapsulate a rule, isolate change, or simplify use. Avoid empty forwarding layers, forced sharing based on superficial similarity, and frameworks for hypothetical extensions. Before adding a kernel capability, show why the host or an adapter cannot naturally own it.
 - **Review from the call site.** Start with a minimal calling sequence or test. Look for leaked internal knowledge, duplicated rules, or manual coordination of private steps. Specify necessary cross-module ordering in contracts and keep internal sequencing private. Fix responsibilities and ownership before adding wrappers that mask coupling.
 
-## 4. Start with the smallest complete loop
+## 4. Design top-down, implement breadth-first, and verify end-to-end
 
-1. **Establish a verifiable path.** Define the inputs, outputs, state, and responsibilities for context → decision → action → feedback → next decision → completion. First close the loop offline with a Fake policy and actions. Feedback must affect the next decision; never script the final success.
+For new systems and substantial architectural changes, establish the overall structure before working through individual modules. Localized fixes do not require an architectural redesign.
+
+### Design top-down
+
+Start with the system's purpose and acceptance criteria. Identify module responsibilities, boundaries, and dependency direction. Make the directory layout reflect those decisions rather than letting existing files dictate the design. Derive each interface from what its callers need before designing its internals.
+
+### Implement breadth-first
+
+1. Implement the interfaces, control flow, resource ownership, cleanup, and error handling across the current level before following any one branch deeper.
+2. Define only the next-level functions those callers need. Specify their names, signatures, and contracts. Use temporary placeholders only when necessary. They must fail explicitly, never report success or bypass a constraint.
+3. Review the current level as a whole for missing responsibilities, inconsistent contracts, and unnecessary complexity. Test the completed contracts, then repeat at the next level. Revisit earlier decisions when implementation evidence contradicts an assumption.
+
+### Verify end-to-end
+
+Compilation and isolated tests cannot establish end-to-end success. Verify the integrated path with the required implementations in place, not placeholders.
+
+1. **Verify the smallest complete loop.** Define the inputs, outputs, state, and responsibilities for context → decision → action → feedback → next decision → completion. First close the loop offline with a Fake policy and actions. Feedback must affect the next decision; never script the final success.
 2. **Use the same execution path.** Fake and real models share one adapter contract and the generic Host. Do not build a separate test loop. OpenAI is the first live integration; the coding CLI is a reference application, not the center of the architecture. Keep provider differences in wiring and adapters.
 3. **Find the cause before adding mechanisms.** Use reproducible tests to record input events, output requests, IDs, state changes, and the point of failure. Determine whether the cause lies in the state machine, context, protocol, action execution, or an existing constraint. Do not pile on retries, fallbacks, or recovery, then relax limits, add exceptions, or suppress errors to make the main path work. Document each setting's units, purpose, source, and scope.
 4. **Retest the original failure case and rerun the main path.** Give each change one verifiable goal. If it introduces false rejections, duplicate execution, stalls, or more cross-layer coordination, fix the responsibilities and state model before adding more patches.
