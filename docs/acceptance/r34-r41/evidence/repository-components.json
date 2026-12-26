@@ -1,0 +1,293 @@
+{
+  "kind": "component_observations",
+  "platform": "linux",
+  "commit": "7986124201cc752c75d2509ede8594a18d129803",
+  "scope": "Repository and Submission interfaces in disposable Linux guests, plus separate native Darwin controls. Not a full release, CLI, TUI, or model trial.",
+  "paths_from": "b21f60f9f7805b31199685cc2ba37a5a7f1b107d",
+  "input_files": 345,
+  "input_sha256": "086721286fb8c9921fa35dbc312ee68d5887ffec63c12528182a9606be92089b",
+  "revisions": {
+    "path_changes": "b21f60f9f7805b31199685cc2ba37a5a7f1b107d",
+    "full_build": "a7e8840cb30e284a3e62916be483830ee1b8f716",
+    "lease": "7986124201cc752c75d2509ede8594a18d129803"
+  },
+  "guest": {
+    "arch": "aarch64",
+    "kernel": "6.12.115-0-virt",
+    "kernel_sha256": "ee66670649107e2efe319a436c9b9caf84b093d471f73577d54292e5c081b80b",
+    "rootfs": "alpine-minirootfs-3.22.8-aarch64.tar.gz",
+    "rootfs_sha256": "36091efacd083c1cf5a8c837272530bff4fc72db1fbfdef559f52de0d890bca4",
+    "qemu": "10.0.0",
+    "accel": "hvf",
+    "cpus": 4,
+    "ram_mib": 2048,
+    "nic": "none",
+    "host_mounts": false,
+    "offline_packages": [
+      "bash-5.2.37-r0.apk",
+      "bubblewrap-0.12.0-r0.apk",
+      "cmake-3.31.7-r1.apk",
+      "gcc-14.2.0-r6.apk",
+      "git-2.49.1-r0.apk",
+      "make-4.4.1-r3.apk",
+      "musl-1.2.5-r13.apk",
+      "python3-3.12.16-r0.apk",
+      "sqlite-libs-3.49.2-r2.apk",
+      "zlib-1.4-r0.apk"
+    ],
+    "store_header_versions": {
+      "sqlite3": "3.45.3",
+      "zlib": "1.2.13"
+    },
+    "store_header_sha256": {
+      "sqlite3.h": "882ad3c0448d0324fb3a6b1a85333a9173d539ac669c9972ae1f03722ff86282",
+      "zlib.h": "a980a0d104198a53cc220c51ab5856e5be901bec8a2d02e0ee79a8754219dfed",
+      "zconf.h": "e5a9079e37fa799583634fcd6905b53f1c20fd1d98e6bae942674c3c419b9fab"
+    },
+    "store_libraries": [
+      "libsqlite3.so.3.49.2",
+      "libz.so.1.3.2"
+    ]
+  },
+  "linux_release": {
+    "without_store": {
+      "exit": 0,
+      "total": 66,
+      "passed": [
+        "bad-disk",
+        "bad-limit",
+        "not-leaf",
+        "no-join",
+        "controls",
+        "deny",
+        "two",
+        "one",
+        "forged",
+        "tamper",
+        "extra",
+        "mode",
+        "refuse",
+        "drift",
+        "source",
+        "conflict",
+        "cancel-after",
+        "unknown",
+        "sync",
+        "cleanup",
+        "decision-default",
+        "decision-deny",
+        "edges",
+        "oversized",
+        "large",
+        "large-over",
+        "large-grow",
+        "file-over",
+        "patch-over",
+        "large-drift",
+        "owned-close",
+        "owned-publish",
+        "owned-discard",
+        "owned-read",
+        "owned-idle",
+        "owned-cancel",
+        "owned-deny",
+        "owned-bad-check",
+        "mixed",
+        "mixed-refuse",
+        "mixed-cancel",
+        "mixed-drift",
+        "mixed-source",
+        "mixed-frozen",
+        "mixed-conflict",
+        "mixed-unknown",
+        "mixed-bad-occupied",
+        "mixed-bad-case",
+        "mixed-bad-prefix",
+        "mixed-bad-extra",
+        "mixed-bad-remove",
+        "mixed-bad-link",
+        "mixed-bad-half",
+        "mixed-bad-copy",
+        "mixed-bad-edit",
+        "mixed-bad-limit",
+        "self-fix",
+        "self-fixed",
+        "build-clean",
+        "build-edit",
+        "build-drift",
+        "build-binary",
+        "build-missing",
+        "build-total",
+        "build-text",
+        "build-oversize"
+      ],
+      "log_sha256": "68827bced8f1b7b68e598e9eea77824cf580fdd7d685249651be0be7e89d15bb",
+      "self_build": {
+        "self-fix": {
+          "files": 42,
+          "version_bytes": 328205,
+          "patch_bytes": 770,
+          "decisions": 5,
+          "authorized_actions": 4
+        },
+        "self-fixed": {
+          "files": 42,
+          "version_bytes": 328232,
+          "patch_bytes": 0,
+          "decisions": 2,
+          "authorized_actions": 1
+        }
+      },
+      "guest_shutdown_seconds": 87.736815
+    },
+    "with_store": {
+      "exit": 0,
+      "total": 72,
+      "passed": [
+        "bad-disk",
+        "bad-limit",
+        "not-leaf",
+        "no-join",
+        "controls",
+        "deny",
+        "two",
+        "one",
+        "forged",
+        "tamper",
+        "extra",
+        "mode",
+        "refuse",
+        "drift",
+        "source",
+        "conflict",
+        "cancel-after",
+        "unknown",
+        "sync",
+        "cleanup",
+        "decision-default",
+        "decision-deny",
+        "edges",
+        "oversized",
+        "large",
+        "large-over",
+        "large-grow",
+        "file-over",
+        "patch-over",
+        "large-drift",
+        "owned-close",
+        "owned-publish",
+        "owned-discard",
+        "owned-read",
+        "owned-idle",
+        "owned-cancel",
+        "owned-deny",
+        "owned-bad-check",
+        "mixed",
+        "mixed-refuse",
+        "mixed-cancel",
+        "mixed-drift",
+        "mixed-source",
+        "mixed-frozen",
+        "mixed-conflict",
+        "mixed-unknown",
+        "mixed-bad-occupied",
+        "mixed-bad-case",
+        "mixed-bad-prefix",
+        "mixed-bad-extra",
+        "mixed-bad-remove",
+        "mixed-bad-link",
+        "mixed-bad-half",
+        "mixed-bad-copy",
+        "mixed-bad-edit",
+        "mixed-bad-limit",
+        "owned-store",
+        "decision-store",
+        "recorded",
+        "publish-fault",
+        "launch-fault",
+        "edit-fault",
+        "self-fix",
+        "self-fixed",
+        "build-clean",
+        "build-edit",
+        "build-drift",
+        "build-binary",
+        "build-missing",
+        "build-total",
+        "build-text",
+        "build-oversize"
+      ],
+      "log_sha256": "9a03e0518eba458645f740be9829bc22b7401bd12141c54c92f970397c684a5f",
+      "self_build": {
+        "self-fix": {
+          "files": 42,
+          "version_bytes": 328205,
+          "patch_bytes": 770,
+          "decisions": 5,
+          "authorized_actions": 4
+        },
+        "self-fixed": {
+          "files": 42,
+          "version_bytes": 328232,
+          "patch_bytes": 0,
+          "decisions": 2,
+          "authorized_actions": 1
+        }
+      },
+      "guest_shutdown_seconds": 80.672205
+    }
+  },
+  "darwin_component_control": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "kernel": "27.3.0",
+    "cmake": "4.0.1",
+    "compiler": "AppleClang 21.0.0.21000503",
+    "source": "concurrent working tree, scoped targets only",
+    "exit": 0,
+    "passed": [
+      "repository_guard",
+      "mukernel",
+      "environment",
+      "submission",
+      "task"
+    ],
+    "sanitizers": [
+      "address",
+      "undefined"
+    ],
+    "log_sha256": "db9e0419740fd7d236992476960b36194083633824ce8cb7ecd83c80cf6913cf"
+  },
+  "failed_development_runs": [
+    {
+      "stage": "Darwin compile before path type and fields existed",
+      "observed": "missing mu_repository_path_t",
+      "log_sha256": "67f655c6fa4a993cd3c551e93a5e6e5805cbb4695c5858d46926d929af9d2317"
+    },
+    {
+      "stage": "Darwin admission before transition checks",
+      "observed": "invalid path authority reached slot setup",
+      "log_sha256": "db0b95bd932a6c0479b7a960f5229746b614f3dabd375c6caabfdbaa7ad20490"
+    },
+    {
+      "stage": "Linux first release build",
+      "observed": "-Werror=shadow in new test helper",
+      "log_sha256": "90e7824e9daa73f2f1c2241608ddb7f363a9e76cbc0eada18d420c8e77cd0921"
+    },
+    {
+      "stage": "Linux mixed-only development run",
+      "observed": "admission stopped before model",
+      "log_sha256": "65218521629f2740cd477277382c99de96819cf3c31dee21915d387f847fd0fb"
+    },
+    {
+      "stage": "Linux mixed-only diagnostic run",
+      "observed": "skipped setup left a 33 MiB slot in a 32 MiB profile",
+      "log_sha256": "44604eecd8d2fed52b2eb0bcc2c11ebe98be8eabb420668cbf19e4754c4a43bd"
+    },
+    {
+      "stage": "Darwin compile before full build changes",
+      "observed": "missing full_build and raw dependency helper",
+      "log_sha256": "425d4ff707bf3623b072a70a4c781b0611d9be5cbcb4423ae15f0d69cae6a64e"
+    }
+  ]
+}
