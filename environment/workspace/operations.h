@@ -23,9 +23,7 @@ int mu_workspace_exact(const char *root, const mu_workspace_id_t *id, const char
  * restricted action view. Nonzero on success; failures can leave directories. */
 int mu_workspace_parents(mu_environment_t *env, const char *path);
 int mu_workspace_directory(mu_environment_t *env, const char *relative);
-int mu_workspace_inspect(mu_environment_t *env, const char *path);
 int mu_readable_file(int inspected);
-size_t mu_text_prefix(const unsigned char *bytes, size_t limit, uint64_t extent);
 int mu_local_inspect(int parent, const char *name);
 int mu_local_path(const char *path);
 int mu_local_same_file(const struct stat *a, const struct stat *b);

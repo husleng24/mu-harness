@@ -1,6 +1,6 @@
 #ifndef MU_RECEIPT_H
 #define MU_RECEIPT_H
-#include "mu.h"
+#include "mu_bytes.h"
 #include <stddef.h>
 
 /** @file receipt.h

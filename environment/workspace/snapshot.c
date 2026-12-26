@@ -2,7 +2,9 @@
 #define _POSIX_C_SOURCE 200809L
 #define _FILE_OFFSET_BITS 64
 #include "internal.h"
+#include "content.h"
 #include "target.h"
+#include <limits.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
@@ -127,6 +129,7 @@ static int stopped(const mu_cancel_t *cancel)
 size_t mu_text_prefix(const unsigned char *p, size_t limit, uint64_t extent)
 {
     size_t i = 0;
+    if (!p || limit > extent) return 0;
     while (i < limit) {
         size_t start = i;
         unsigned c = p[i++], remaining;
@@ -238,9 +241,70 @@ mu_text_result_t mu_local_snapshot(int inspected, const struct stat *before, con
     return result;
 }
 
-int mu_workspace_inspect(mu_environment_t *env, const char *path)
+mu_file_range_t mu_environment_range(mu_environment_t *env, const char *path,
+    uint64_t offset, const mu_cancel_t *cancel, unsigned char *buffer, size_t capacity)
 {
-    return beneath(env->root, path, 0);
+    mu_file_range_t r = {.status=MU_RANGE_INVALID};
+    struct stat before, after;
+    int fd, readable;
+    size_t used = 0;
+    if (!env || !cancel || !buffer || !capacity || capacity > SSIZE_MAX || offset > INT64_MAX ||
+        !path || strlen(path) >= PATH_CAP || !mu_local_path(path)) return r;
+    if (stopped(cancel)) { r.status = MU_RANGE_CANCELLED; return r; }
+    r.status = MU_RANGE_OPEN;
+    if (env->stage && mu_stage_check(env->stage, cancel)) {
+        if (stopped(cancel)) r.status = MU_RANGE_CANCELLED;
+        return r;
+    }
+    fd = beneath(env->root, path, 0);
+    if (fd < 0) {
+        if (fd == -1 && errno == ENOENT) r.status = MU_RANGE_MISSING;
+        if (fd == MU_FILE_DIRECTORY) r.status = MU_RANGE_DIRECTORY;
+        if (fd == MU_FD_CLOSE_FAILED) r.cleanup_error = "directory_close";
+        if (fd == MU_FILE_CLOSE_FAILED) r.cleanup_error = "file_close";
+        return r;
+    }
+    if (fstat(fd, &before)) goto done;
+    if (S_ISDIR(before.st_mode)) { r.status = MU_RANGE_DIRECTORY; goto done; }
+    if (!S_ISREG(before.st_mode) || before.st_nlink != 1 || before.st_size < 0) goto done;
+    /* Do not repeat the path lookup. Even a request beyond EOF must obtain
+     * read access to the inspected object before learning its extent. */
+    r.status = MU_RANGE_REOPEN;
+    readable = mu_readable_file(fd);
+    if (close(fd)) {
+        if (readable >= 0) { (void)close(readable); r.status = MU_RANGE_CLOSE; }
+        r.cleanup_error = "file_close";
+        return r;
+    }
+    if (readable < 0) return r;
+    fd = readable;
+    r.status = MU_RANGE_IO;
+    while (offset <= (uint64_t)before.st_size && used < capacity) {
+        ssize_t n;
+        if (stopped(cancel)) { r.status = MU_RANGE_CANCELLED; goto done; }
+        if (offset > (uint64_t)INT64_MAX - used) goto done;
+        n = pread(fd, buffer + used, capacity - used, (off_t)(offset + used));
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) goto done;
+        if (!n) break;
+        used += (size_t)n;
+    }
+    if (fstat(fd, &after)) goto done;
+    if (!mu_local_same_file(&before, &after)) { r.status = MU_RANGE_CHANGED; goto done; }
+    if (offset > (uint64_t)after.st_size) r.status = MU_RANGE_OFFSET;
+    else {
+        uint64_t remaining = (uint64_t)after.st_size - offset;
+        if (used != (remaining < capacity ? remaining : capacity)) goto done;
+        r.status = MU_RANGE_OK;
+    }
+    r.file = after;
+done:
+    if (close(fd)) {
+        r.cleanup_error = "file_close";
+        if (r.status == MU_RANGE_OK) r.status = MU_RANGE_CLOSE;
+    }
+    if (r.status == MU_RANGE_OK) r.size = used;
+    return r;
 }
 
 static mu_workspace_result_t read_bytes(int pinned, const char *workspace, const mu_workspace_id_t *expected,

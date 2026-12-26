@@ -67,6 +67,27 @@ typedef struct {
     mu_jobs_t *logs;
 } local_t;
 
+size_t mu_mcp_specs(const mu_mcp_t *s, mu_tool_spec_t *out)
+{
+    mu_mcp_method_t methods[MU_MCP_TOOLS];
+    size_t i, count = mu_mcp_methods(s, methods);
+    for (i = 0; i < count; ++i)
+        out[i] = (mu_tool_spec_t){methods[i].name, methods[i].description, methods[i].schema};
+    return count;
+}
+int mu_mcp_validate(const mu_mcp_t *s, const mu_action_t *action)
+{
+    return !mu_mcp_accepts(s, action->name, action->arguments);
+}
+void mu_mcp_call(mu_mcp_t *s, const mu_request_t *request, const mu_cancel_t *cancel,
+                 char *buffer, mu_tool_output_t *out)
+{
+    const mu_action_t *a = &request->data.action.action;
+    mu_mcp_result_t response = mu_mcp_invoke(s, a->name, a->arguments, cancel, buffer, MU_LOCAL_OUTPUT_CAP);
+    *out = (mu_tool_output_t){request->id, response.failed || response.is_error ? MU_ACTION_ERROR : MU_ACTION_OK,
+        response.body};
+}
+
 static int open_selection(void *configuration, void **state)
 {
     const mu_local_selection_t *s = configuration;

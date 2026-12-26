@@ -236,12 +236,11 @@ int mu_files_read(reader_t *r, const mu_request_t *request, const mu_cancel_t *c
                   size_t guidance_bytes, mu_tool_output_t *out)
 {
     range_t range;
-    struct stat before, after;
+    mu_file_range_t sample;
     /* The encoded result lives in a separate pool until staging is complete.
      * Borrow the idle output slot for the raw range and its lookahead. */
     unsigned char *content = (unsigned char *)r->output;
-    size_t used = 0, limit, length, encoded_size, pool_size;
-    int fd = -1, readable;
+    size_t used, limit, length, encoded_size, pool_size;
     const char *cleanup = "none";
     char size_field[64] = "";
     read_failure_t failure = {"read_arguments", "Cannot parse read_file arguments."};
@@ -252,62 +251,42 @@ int mu_files_read(reader_t *r, const mu_request_t *request, const mu_cancel_t *c
     char *encoded;
     *out = (mu_tool_output_t){ request->id, MU_ACTION_ERROR, {NULL, 0} };
     if (!parse(&request->data.action.action, &range) || range.length >= sizeof(r->output)) goto done;
-    failure = (read_failure_t){"read_cancelled", "Read cancelled."};
-    if (stopped(cancel)) goto done;
-    failure = (read_failure_t){"read_open",
-        "Check the relative path. Only regular, single-link files inside the workspace are readable."};
-    fd = mu_workspace_inspect(r->env, range.path);
-    if (fd == -1 && errno == ENOENT && !stage_version(r, range.path, request->data.action.model_request_id,
-        OBSERVED_ABSENT, NULL, 0, NULL, 0))
-        failure = (read_failure_t){"read_resource", "Cannot retain the absent write target."};
-    if (fd == MU_FD_CLOSE_FAILED) cleanup = "directory_close";
-    if (fd == MU_FILE_CLOSE_FAILED) cleanup = "file_close";
-    /* Use only the inspected leaf. A second path lookup could classify a
-     * replacement, or follow a link that the original request rejected. */
-    if (fd >= 0 && fstat(fd, &before) != 0) goto done;
-    if (fd == MU_FILE_DIRECTORY || (fd >= 0 && S_ISDIR(before.st_mode))) {
+    sample = mu_environment_range(r->env, range.path, range.offset, cancel, content, range.length + 1);
+    if (sample.cleanup_error) cleanup = sample.cleanup_error;
+    switch (sample.status) {
+    case MU_RANGE_OK: break;
+    case MU_RANGE_INVALID: goto done;
+    case MU_RANGE_MISSING:
+    case MU_RANGE_OPEN:
+        failure = (read_failure_t){"read_open",
+            "Check the relative path. Only regular, single-link files inside the workspace are readable."};
+        if (sample.status == MU_RANGE_MISSING && !stage_version(r, range.path, request->data.action.model_request_id,
+            OBSERVED_ABSENT, NULL, 0, NULL, 0))
+            failure = (read_failure_t){"read_resource", "Cannot retain the absent write target."};
+        goto done;
+    case MU_RANGE_CANCELLED:
+        failure = (read_failure_t){"read_cancelled", "Read cancelled."};
+        goto done;
+    case MU_RANGE_DIRECTORY:
         failure = (read_failure_t){"read_directory",
             "This path is a directory. Choose a regular file. "
             "If available, use find_paths with this directory and pattern * to list entries."};
         goto done;
-    }
-    if (fd < 0 || !S_ISREG(before.st_mode) || before.st_nlink != 1 || before.st_size < 0) goto done;
+    case MU_RANGE_REOPEN:
 #ifdef __APPLE__
-    failure = (read_failure_t){"read_open", "cannot duplicate inspected file"};
+        failure = (read_failure_t){"read_open", "cannot duplicate inspected file"};
 #else
-    failure = (read_failure_t){"read_open", "cannot reopen inspected file; /proc/self/fd is required"};
+        failure = (read_failure_t){"read_open", "cannot reopen inspected file; /proc/self/fd is required"};
 #endif
-    readable = mu_readable_file(fd);
-    if (close(fd) != 0) {
-        fd = -1;
-        if (readable >= 0) {
-            (void)close(readable);
-            failure = (read_failure_t){"read_close", "file close failed"};
-        }
-        cleanup = "file_close"; goto done;
-    }
-    fd = readable;
-    if (fd < 0) goto done;
-    /* An out-of-range offset still needs the same permission and identity
-     * checks. O_PATH alone cannot authorize disclosing a file size. */
-    while (range.offset <= (uint64_t)before.st_size && used < range.length + 1) {
-        ssize_t count;
-        failure = (read_failure_t){"read_cancelled", "Read cancelled."};
-        if (stopped(cancel)) goto done;
+        goto done;
+    case MU_RANGE_IO:
         failure = (read_failure_t){"read_io", "File read failed."};
-        if (range.offset > (uint64_t)INT64_MAX - used) goto done;
-        count = pread(fd, content + used, range.length + 1 - used, (off_t)(range.offset + used));
-        if (count < 0 && errno == EINTR) continue;
-        if (count < 0) goto done;
-        if (count == 0) break;
-        used += (size_t)count;
-    }
-    failure = (read_failure_t){"read_io", "Cannot recheck the file after reading."};
-    if (fstat(fd, &after) != 0) goto done;
-    failure = (read_failure_t){"read_changed", "File changed during read. Discard stale offsets."};
-    if (!mu_local_same_file(&before, &after)) goto done;
-    if (range.offset > (uint64_t)after.st_size) {
-        int n = snprintf(size_field, sizeof(size_field), ",\"size_bytes\":%llu", (unsigned long long)after.st_size);
+        goto done;
+    case MU_RANGE_CHANGED:
+        failure = (read_failure_t){"read_changed", "File changed during read. Discard stale offsets."};
+        goto done;
+    case MU_RANGE_OFFSET: {
+        int n = snprintf(size_field, sizeof(size_field), ",\"size_bytes\":%llu", (unsigned long long)sample.file.st_size);
         failure = (read_failure_t){"read_offset", "Use a byte offset no greater than size_bytes."};
         if (n < 0 || (size_t)n >= sizeof(size_field)) {
             size_field[0] = 0;
@@ -315,12 +294,14 @@ int mu_files_read(reader_t *r, const mu_request_t *request, const mu_cancel_t *c
         }
         goto done;
     }
-    failure = (read_failure_t){"read_close", "file close failed"};
-    if (close(fd) != 0) { fd = -1; cleanup = "file_close"; goto done; }
-    fd = -1;
+    case MU_RANGE_CLOSE:
+        failure = (read_failure_t){"read_close", "file close failed"};
+        goto done;
+    }
+    used = sample.size;
     limit = used > range.length ? range.length : used;
     limit = page_limit(content, limit, guidance_bytes);
-    length = mu_text_prefix(content, limit, used > limit ? (uint64_t)after.st_size - range.offset : limit);
+    length = mu_text_prefix(content, limit, (uint64_t)sample.file.st_size - range.offset);
     if (limit && !length) {
         failure = memchr(content, 0, limit) ?
             (read_failure_t){"read_nul", "Range contains NUL. For binary data use an authorized format-aware reader or report the limitation."} :
@@ -344,7 +325,7 @@ int mu_files_read(reader_t *r, const mu_request_t *request, const mu_cancel_t *c
         (used > length && !yyjson_mut_obj_add_uint(doc, root, "next_offset", range.offset + length))) goto done;
     encoded = yyjson_mut_write_opts(doc, 0, &allocator, &encoded_size, NULL);
     if (!encoded || encoded_size > sizeof(r->output)) goto done;
-    if (!stage_read(r, &range, request->data.action.model_request_id, &after, content, length)) {
+    if (!stage_read(r, &range, request->data.action.model_request_id, &sample.file, content, length)) {
         failure = (read_failure_t){"read_resource", "Cannot retain the read version for overwrite review."};
         goto done;
     }
@@ -352,7 +333,6 @@ int mu_files_read(reader_t *r, const mu_request_t *request, const mu_cancel_t *c
     out->status = MU_ACTION_OK;
     out->output = (mu_bytes_t){ (const unsigned char *)r->output, encoded_size };
 done:
-    if (fd >= 0 && close(fd) != 0) cleanup = "file_close";
     if (doc != NULL) yyjson_mut_doc_free(doc);
     free(memory);
     if (out->status == MU_ACTION_ERROR) {
@@ -382,25 +362,18 @@ void mu_files_close(mu_files_t *r)
 }
 
 typedef struct {
-    const char *old_text, *new_text;
-    size_t start, length, replacement;
-} edit_t;
-typedef struct {
     mu_json_t json;
     const char *path, *content;
     int overwrite;
     size_t count;
-    edit_t edits[MU_LOCAL_EDITS_CAP];
+    mu_text_edit_t edits[MU_LOCAL_EDITS_CAP];
 } mutation_t;
 
-static int edit_parse(yyjson_val *item, edit_t *edit)
+static int edit_parse(yyjson_val *item, mu_text_edit_t *edit)
 {
     edit->old_text = mu_json_string(yyjson_obj_get(item, "old_text"));
     edit->new_text = mu_json_string(yyjson_obj_get(item, "new_text"));
-    if (!edit->old_text || !*edit->old_text || !edit->new_text) return 0;
-    edit->length = strlen(edit->old_text);
-    edit->replacement = strlen(edit->new_text);
-    return 1;
+    return edit->old_text && *edit->old_text && edit->new_text;
 }
 
 static int mutation_parse(const mu_action_t *action, mu_local_operation_t operation, mutation_t *m)
@@ -567,106 +540,6 @@ done:
     return error;
 }
 
-/* Longest pattern prefix still matching after one more byte (KMP). */
-static uint32_t advance_prefix(const char *pattern, const uint32_t *prefix, uint32_t matched, char byte)
-{
-    while (matched && pattern[matched] != byte) matched = prefix[matched - 1];
-    if (pattern[matched] == byte) ++matched;
-    return matched;
-}
-
-static const char *locate(edit_t *edit, const char *old, size_t old_size,
-                          void *scratch, const mu_cancel_t *cancel)
-{
-    enum { DIRECT_BYTES = 64 };
-    const char *pattern = edit->old_text;
-    size_t length = edit->length, i, start, position = old_size;
-    size_t head = length;
-    int compared = 0;
-    if (length > old_size) return "no_match";
-    /* Short edits and isolated matches need no table. The parser rejects
-     * empty patterns, so both ends of the direct comparison are in range. */
-    if (length > DIRECT_BYTES && length <= MU_LOCAL_FILE_CAP / sizeof(uint32_t)) head = DIRECT_BYTES;
-    for (start = 0; start <= old_size - length; ++start) {
-        if (stopped(cancel)) return "cancelled";
-        if (old[start] != pattern[0] || old[start + head - 1] != pattern[head - 1]) continue;
-        if (memcmp(old + start, pattern, head)) continue;
-        if (head < length) {
-            if (compared) break;
-            compared = 1;
-            if (memcmp(old + start + head, pattern + head, length - head)) continue;
-        }
-        if (position != old_size) return "multiple_matches";
-        position = start;
-    }
-    if (start <= old_size - length) {
-        /* A second matching prefix justifies building the KMP failure table.
-         * Use the unfilled malloc buffer. Resume at the untested start, even
-         * if it overlaps a hit. */
-        uint32_t *prefix = scratch, matched = 0;
-        prefix[0] = 0;
-        for (i = 1; i < length; ++i) {
-            if (stopped(cancel)) return "cancelled";
-            prefix[i] = advance_prefix(pattern, prefix, prefix[i - 1], pattern[i]);
-        }
-        for (i = start; i < old_size; ++i) {
-            if (stopped(cancel)) return "cancelled";
-            matched = advance_prefix(pattern, prefix, matched, old[i]);
-            if (matched != length) continue;
-            if (position != old_size) return "multiple_matches";
-            position = i + 1 - length;
-            matched = prefix[matched - 1]; /* Count overlapping occurrences. */
-        }
-    }
-    if (position == old_size) return "no_match";
-    edit->start = position;
-    return NULL;
-}
-
-static const char *edit_text(mutation_t *m, const char *old, size_t old_size, char *next,
-                             size_t *new_size, size_t *conflict, const mu_cancel_t *cancel)
-{
-    edit_t *order[MU_LOCAL_EDITS_CAP];
-    size_t i, j, size = old_size, from = 0, to = 0;
-    /* Match against the immutable preimage. Only an unfilled next buffer
-     * may be used as KMP scratch. Keep the caller's indices for conflicts. */
-    for (i = 0; i < m->count; ++i) {
-        edit_t *edit = m->edits+i;
-        const char *error = locate(edit, old, old_size, next, cancel);
-        if (error) {
-            if (strcmp(error, "cancelled")) *conflict = i+1;
-            return error;
-        }
-        for (j = 0; j < i && order[j]->start < edit->start; ++j) {}
-        if ((j && order[j-1]->start + order[j-1]->length > edit->start) ||
-            (j < i && edit->start + edit->length > order[j]->start)) {
-            *conflict = i+1;
-            return "overlapping_edits";
-        }
-        if (j < i) memmove(order+j+1, order+j, (i-j)*sizeof(*order));
-        order[j] = edit;
-        size -= edit->length;
-    }
-    /* Account for all removals first. A shorter replacement later in the
-     * file can make an earlier expansion fit, regardless of proposal order. */
-    for (i = 0; i < m->count; ++i) {
-        if (order[i]->replacement > MU_LOCAL_FILE_CAP - size) return "file_capacity";
-        size += order[i]->replacement;
-    }
-    for (i = 0; i < m->count; ++i) {
-        const edit_t *edit = order[i];
-        size_t gap = edit->start - from;
-        memcpy(next + to, old + from, gap);
-        to += gap;
-        memcpy(next + to, edit->new_text, edit->replacement);
-        to += edit->replacement;
-        from = edit->start + edit->length;
-    }
-    memcpy(next + to, old + from, old_size - from);
-    *new_size = size;
-    return NULL;
-}
-
 static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_request_t *request,
                    const mu_cancel_t *cancel, mu_tool_output_t *out, mu_changes_t *changes)
 {
@@ -696,16 +569,19 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
         error = "reviewed_target_changed";
         if (fstat(target.parent, &dir) || !same_target(&files->review, &dir, exists ? &target.before : NULL, old)) goto done;
     }
-    error = "binary_or_invalid_utf8";
-    if (!mu_local_text((const unsigned char *)old, old_size)) goto done;
     if (operation == MU_LOCAL_WRITE) {
+        error = "binary_or_invalid_utf8";
+        if (!mu_local_text((const unsigned char *)old, old_size)) goto done;
         new_size = strlen(m.content);
         error = "file_capacity";
         if (new_size > MU_LOCAL_FILE_CAP) goto done;
         memcpy(next, m.content, new_size);
     } else {
-        error = edit_text(&m, old, old_size, next, &new_size, &conflict, cancel);
+        mu_edit_result_t edit = mu_edit_text(old, old_size, m.edits, m.count, cancel, next, MU_LOCAL_FILE_CAP + 1u);
+        conflict = edit.conflict;
+        error = edit.error;
         if (error) goto done;
+        new_size = edit.size;
     }
     next[new_size] = 0;
     error = "result_capacity";

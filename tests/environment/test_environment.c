@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "environment.h"
 #include "workspace/discovery.h"
+#include "workspace/content.h"
 #include "check.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -52,6 +53,73 @@ static void background(const char *path, const mu_workspace_id_t *id)
     CHECK(waitpid(-1, NULL, WNOHANG) == -1 && errno == ECHILD);
 }
 
+/* Change the inspected file on the cancellation poll immediately before I/O. */
+static int drift(void *context)
+{
+    int *calls = context;
+    if (++*calls == 2) {
+        int fd = open("sample", O_WRONLY | O_APPEND);
+        CHECK(fd >= 0 && write(fd, "!", 1) == 1 && !close(fd));
+    }
+    return 0;
+}
+
+static void content(mu_environment_t *env)
+{
+    const char source[] = "a\xc3\xa9" "def";
+    mu_cancel_t run = {0}, stop = {cancelled,NULL};
+    mu_text_edit_t edits[] = {{"def","a"},{"a","new"}};
+    unsigned char page[8];
+    char text[160] = "untouched", pattern[80], repeated[150];
+    mu_file_range_t sample;
+    mu_edit_result_t change;
+    int calls = 0;
+    CHECK(mu_environment_range(env,"sample",0,&run,page,2).status == MU_RANGE_MISSING);
+    CHECK(!mu_environment_replace(env,"sample",NULL,source,&run).error);
+    sample = mu_environment_range(env,"sample",0,&run,page,3);
+    CHECK(sample.status == MU_RANGE_OK && sample.size == 3 && sample.file.st_size == 6 && !sample.cleanup_error);
+    CHECK(!memcmp(page,source,3) && mu_text_prefix(page,2,6) == 1 && mu_text_prefix(page,3,3) == 3);
+    sample = mu_environment_range(env,"sample",6,&run,page,2);
+    CHECK(sample.status == MU_RANGE_OK && !sample.size);
+    sample = mu_environment_range(env,"sample",7,&run,page,2);
+    CHECK(sample.status == MU_RANGE_OFFSET && !sample.size && sample.file.st_size == 6);
+    CHECK(mu_environment_range(env,"sample",0,&stop,page,2).status == MU_RANGE_CANCELLED);
+    CHECK(mu_environment_range(env,"sample",UINT64_MAX,&run,page,2).status == MU_RANGE_INVALID);
+    CHECK(mu_environment_range(env,"../sample",0,&run,page,2).status == MU_RANGE_INVALID);
+    CHECK(mu_environment_range(env,"link",0,&run,page,2).status == MU_RANGE_OPEN);
+    CHECK(!mkdir("sub",0700) && mu_environment_range(env,"sub",0,&run,page,2).status == MU_RANGE_DIRECTORY && !rmdir("sub"));
+    CHECK(!link("sample","alias") && mu_environment_range(env,"alias",0,&run,page,2).status == MU_RANGE_OPEN && !unlink("alias"));
+    sample = mu_environment_range(env,"sample",0,&(mu_cancel_t){drift,&calls},page,2);
+    CHECK(sample.status == MU_RANGE_CHANGED && !sample.size && !sample.file.st_size);
+    change = mu_edit_text(source,6,edits,2,&run,text,6);
+    CHECK(change.error && !strcmp(change.error,"file_capacity") && !strcmp(text,"untouched"));
+    change = mu_edit_text(source,6,edits,2,&stop,text,sizeof(text));
+    CHECK(change.error && !strcmp(change.error,"cancelled") && !change.conflict && !strcmp(text,"untouched"));
+    change = mu_edit_text(source,6,edits,2,&run,text,7);
+    CHECK(!change.error && change.size == 6 && !strcmp(text,"new\xc3\xa9" "a"));
+    CHECK(mu_environment_replace(env,"sample",source,text,&run).error);
+    CHECK(!mu_environment_replace(env,"sample","a\xc3\xa9" "def!",text,&run).error);
+    sample = mu_environment_range(env,"sample",0,&run,page,sizeof(page));
+    CHECK(sample.status == MU_RANGE_OK && sample.size == change.size && !memcmp(page,text,change.size));
+    CHECK(!unlink("sample"));
+    edits[1].old_text = "ef";
+    change = mu_edit_text(source,6,edits,2,&run,text,sizeof(text));
+    CHECK(change.error && !strcmp(change.error,"overlapping_edits") && change.conflict == 2);
+    edits[1].old_text = "absent";
+    change = mu_edit_text(source,6,edits,2,&run,text,sizeof(text));
+    CHECK(change.error && !strcmp(change.error,"no_match") && change.conflict == 2);
+    memset(pattern,'X',sizeof(pattern)); pattern[sizeof(pattern)-1] = 0;
+    memset(repeated,'X',sizeof(repeated));
+    edits[0] = (mu_text_edit_t){pattern,"!"};
+    change = mu_edit_text(repeated,sizeof(repeated),edits,1,&run,text,sizeof(text));
+    CHECK(change.error && !strcmp(change.error,"multiple_matches") && change.conflict == 1);
+    repeated[sizeof(repeated)-1] = pattern[sizeof(pattern)-2] = 'Y';
+    change = mu_edit_text(repeated,sizeof(repeated),edits,1,&run,text,sizeof(text));
+    CHECK(!change.error && change.size == 72 && text[71] == '!' && !text[72]);
+    edits[0].new_text = "\xff";
+    CHECK(mu_edit_text(repeated,sizeof(repeated),edits,1,&run,text,sizeof(text)).error);
+}
+
 static void stage(const char *path, const mu_workspace_id_t *id)
 {
     const char *error;
@@ -87,6 +155,7 @@ static void stage(const char *path, const mu_workspace_id_t *id)
         CHECK(!mu_environment_run(env, ".", argv, &cancel, &result) && result.error && !result.started);
         CHECK(mu_environment_replace(env, "out", "one", "two", &cancel).error);
         CHECK(mu_environment_read(env, "out", &cancel, data, sizeof(data), &n, &error) == MU_WORKSPACE_ERROR && !n);
+        CHECK(mu_environment_range(env,"out",0,&cancel,(unsigned char *)data,sizeof(data)).status == MU_RANGE_OPEN);
         CHECK(!mu_environment_close(env) && !mu_stage_close(owner));
         CHECK(!rmdir("unexpected") && !unlink("out"));
     }
@@ -129,6 +198,7 @@ int main(void)
     CHECK(cfg.logs && !mu_jobs_background(cfg.logs));
     env = mu_environment_open(&cfg);
     CHECK(env && !symlink("other", "link"));
+    content(env);
     CHECK(mu_environment_replace(env, "link", NULL, script, &cancel).error && access("other", F_OK));
     CHECK(mu_environment_replace(env, "../escape", NULL, script, &cancel).error);
     effect = mu_environment_replace(env, "project-check", NULL, script, &cancel);

@@ -95,7 +95,8 @@ int main(void)
     {
         mu_task_options_t task = o, instance = {0};
         mu_receipt_t funded = {.planning=1};
-        mu_conversation_binding_t invalid = {.revision=&(mu_history_ref_t){0}};
+        mu_history_ref_t missing = {0};
+        mu_conversation_binding_t invalid = {.revision=&missing};
         task.receipt = &funded;
         task.parallel = 1;
         task.requests = 3;

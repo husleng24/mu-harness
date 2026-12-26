@@ -1,7 +1,7 @@
 #ifndef MU_H
 #define MU_H
 
-#include <stddef.h>
+#include "mu_bytes.h"
 
 /** @file mu.h
  * @brief Portable, allocation-free request/response kernel.
@@ -18,14 +18,6 @@
  * Length checks precede access to each storage region; they do not validate an
  * arbitrary non-NULL pointer or recover an uninitialized/corrupted instance.
  */
-
-/** A byte span, not necessarily NUL-terminated.
- * Ownership and lifetime are specified by the containing API.
- */
-typedef struct {
-    const unsigned char *data; /**< Readable bytes; NULL is allowed only for size 0. */
-    size_t size;               /**< Byte count, without an implicit terminator. */
-} mu_bytes_t;
 
 /** API outcome, separate from task completion and mu_status_t. */
 typedef enum {

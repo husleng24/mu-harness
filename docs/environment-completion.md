@@ -1,6 +1,6 @@
 # Environment First 第三轮：以架构真正完成为目标
 
-**进度：R17 设计 `21f2090`，R18 正在实施。目标已先行提交 `15d756e`。** 基线 `220df30`，分支 `refactor/environment-first`，工作树 `../mu-environment`。承接[第一轮](refactor-impl-plan.md)和[第二轮](environment-boundaries.md)。续做先核对工作树、提交、[工程规范](../AGENTS.md)、[架构](design.md)、当前阶段、相关模块契约和实际调用者。先写设计和停止条件，再实施，随提交更新本页。历史成绩不算本轮验收。
+**进度：R17 设计 `21f2090`，R18 入口统一至 `820083b`，R19 独立调用完成。目标已先行提交 `15d756e`。** 基线 `220df30`，分支 `refactor/environment-first`，工作树 `../mu-environment`。承接[第一轮](refactor-impl-plan.md)和[第二轮](environment-boundaries.md)。续做先核对工作树、提交、[工程规范](../AGENTS.md)、[架构](design.md)、当前阶段、相关模块契约和实际调用者。先写设计和停止条件，再实施，随提交更新本页。历史成绩不算本轮验收。
 
 ## 目标和不可替代的边界
 
@@ -37,6 +37,16 @@
 工作台能在第一条消息前操作日志和核对文件，也能在换模型实例后继续，因此它保留长期资源；不把其寿命等同于 Conversation。由应用根据实际剩余授权和计划修订生成供模型绑定的本次配置，按显式选择绑定历史、管理本实例子任务队列，统一采样和保存空闲回执。未选历史不调用持久层，缺少 Store 不能丢弃请求；未成功建立的会话不写历史。关闭顺序是先停止、采样工作台长期资源，再释放借用它们的实例，最后释放长期资源。使用原 TUI 中的计划、子任务、MCP、历史冲突和预算用例，以及不链接 TUI 的会话用例比对；执行与观察之间的未决效果另在 R20 处理。
 
 - R18 · `mu_conversation_prepare` 保留未消耗的任务预算、收窄计划并拒绝耗尽；`mu_conversation_start` 接受同一份已绑定的模型和可选历史/子任务，不再由 TUI 创建或关闭队列；`mu_conversation_sync` 保存空闲资源和核验回执。无界面验证历史缺失、委派缺配置、同一授权从 3 到 1 到 0 不补充。Darwin Codex + TUI Debug ASan/UBSan 相关测试有 Store 25/25、无 Store 23/23；未把两个终端的展示或交互命令移入应用。
+
+### R19 · 独立消费者
+
+- Environment 对固定根提供一次范围采样：校验授权视图和路径、单链接普通文件、可读 FD、前后身份和关闭；返回原始字节、实际大小和覆盖。目录、缺失、越界、读失败、输入变化和关闭失败分开。UTF-8 边界的计算可独立调用，JSON 转义预算和可见版本暂存仍在动作层。精确编辑是对一份不可变文本的纯变换，返回新文本或原顺序冲突位置；写入另用条件替换。沿用现有文件和编辑上限，不要求调用方了解匹配算法、内存对齐或审批状态。
+- MCP 层只接受方法名和参数字节，负责冻结声明、协议 ID、响应校验和元数据剔除。公共字节跨度 `mu_bytes_t` 保持定义和 `mu.h` 导出，服务不再为它引用内核请求。`mu_mcp_specs/validate/call` 的旧动作签名移到 `actions/local_tools.h`，仅负责映射声明、请求 ID 和观察状态。外部 MCP 字符串、JSON 和动作注册不变。
+- 先用不构建 Host 的原生测试覆盖正常读、授权拒绝、文件变化、UTF-8 分界、精确变换冲突与实际 RPC，再对照既有动作的错误码、审批、清理和历史结果。无可核实结果不能视作空读、无变化或成功。
+
+- 验收调整：首次 Alpine/musl 构建 `test_mutations` 在链接时缺 `open64`、`renameat2`；生产代码实际使用 `open` 和 `SYS_renameat2`。故障夹具改为拦截实际调用，保留原文件漂移、竞争新建、丢失应答、关闭故障和内容断言；不改生产后端。精确编辑的调用者输出可能很小或未对齐，不能沿用原本把内部 `malloc` 大缓冲区用作 KMP 表的假设。第二次遇到重复长前缀才分配至多 `MU_LOCAL_FILE_CAP` 个 `uint32_t`，分配失败不改变输出。
+
+- `mu_environment_range`、`mu_text_prefix`、`mu_edit_text` 已用于原生程序和现有动作。读取中改变文件返回 `MU_RANGE_CHANGED`；旧原文不能覆盖用户改动。独立 MCP 真实调用成功、服务错误、RPC 错误分别可辨；取消和容量拒绝未送出。检查 `link.txt` 和编译依赖，两个直接测试都不链接 Host、Kernel 或 `mu_tools`，也无需引用 `mu.h` 或 `mu_adapter.h`。Darwin ASan/UBSan Host OFF + tools 10/10、普通 tools 21/21、Codex + TUI + Store 59/59；七模型 Release 63/63。Linux 客机还发现 R18 测试的复合初始化触发 GCC `-Wmissing-braces`，改为具名空修订；BusyBox `setpriv` 不提供 `--reuid`，改由客机 Python 清空组、降权。Alpine ARM64 Release 非特权相关 CTest 9/9（含读写故障），原仓库运行时控制 22/22；不是完整 Linux 矩阵。
 
 ## 顺序和证据
 

@@ -1,7 +1,7 @@
 #ifndef MU_LOCAL_TOOLS_H
 #define MU_LOCAL_TOOLS_H
 #include "mu_adapter.h"
-#include "environment.h"
+#include "workspace/content.h"
 #include "shared/receipt.h"
 #include "mcp/mcp.h"
 #include "workspace/changes.h"
@@ -12,7 +12,6 @@
  * @brief Linux and macOS file and foreground-process tools using the common Host contract.
  */
 #define MU_READ_RANGE_CAP 24576u /**< Requested bytes and quoted text budget per read_file page. */
-#define MU_LOCAL_EDITS_CAP 8u /**< Maximum exact replacements in one apply_edits proposal. */
 #define MU_LOCAL_VERSION_CAP (8u * 1024u * 1024u) /**< Bytes for task-local overwrite evidence, including records. */
 
 /** Classify local requests without parsing arguments or granting permission. */
@@ -84,6 +83,16 @@ mu_local_operation_t mu_local_request(mu_bytes_t name, mu_local_scope_t scope);
  * name is borrowed for the call. This function grants no access.
  */
 int mu_local_is_reader(mu_bytes_t name);
+
+/** Project current MCP methods into MU_MCP_TOOLS caller slots. Spans borrow
+ * the service until its next explicit start or close. */
+size_t mu_mcp_specs(const mu_mcp_t *s, mu_tool_spec_t *out);
+/** Reject unknown MCP proposals and invalid arguments without dispatch. */
+int mu_mcp_validate(const mu_mcp_t *s, const mu_action_t *action);
+/** Execute one approved MCP action; output borrows the MU_LOCAL_OUTPUT_CAP
+ * byte buffer or a static diagnostic. Preserve the Host request identity. */
+void mu_mcp_call(mu_mcp_t *s, const mu_request_t *request, const mu_cancel_t *cancel,
+                 char *buffer, mu_tool_output_t *out);
 
 /** Zero-initialize before configuring one task's ordered, borrowed declarations. */
 typedef struct {

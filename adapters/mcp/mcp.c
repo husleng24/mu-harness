@@ -328,13 +328,13 @@ static const tool_t *lookup(const mu_mcp_t *s, mu_bytes_t name)
     return NULL;
 }
 int mu_mcp_has(const mu_mcp_t *s, mu_bytes_t name) { return lookup(s, name) != NULL; }
-size_t mu_mcp_specs(const mu_mcp_t *s, mu_tool_spec_t *out)
+size_t mu_mcp_methods(const mu_mcp_t *s, mu_mcp_method_t *out)
 {
     size_t i;
     if (!s || !s->ready) return 0;
     for (i=0; i<s->count; ++i) {
         const tool_t *t = &s->tools[i];
-        out[i] = (mu_tool_spec_t){bytes(t->name),bytes(t->description),bytes(t->schema)};
+        out[i] = (mu_mcp_method_t){bytes(t->name),bytes(t->description),bytes(t->schema)};
     }
     return i;
 }
@@ -466,19 +466,19 @@ const char *mu_mcp_start(mu_mcp_t *s, const mu_cancel_t *cancel)
     return NULL;
 }
 
-int mu_mcp_validate(const mu_mcp_t *s, const mu_action_t *action)
+int mu_mcp_accepts(const mu_mcp_t *s, mu_bytes_t name, mu_bytes_t arguments)
 {
-    const tool_t *tool = lookup(s, action->name);
+    const tool_t *tool = lookup(s, name);
     mu_json_t schema = {0}, args = {0};
     int valid = tool && mu_json_read(&schema, tool->schema, strlen(tool->schema), MU_LOCAL_OUTPUT_CAP) &&
-        mu_json_read(&args, action->arguments.data, action->arguments.size, MU_LOCAL_OUTPUT_CAP) &&
+        arguments.data && mu_json_read(&args, arguments.data, arguments.size, MU_LOCAL_OUTPUT_CAP) &&
         mu_mcp_schema(yyjson_doc_get_root(schema.doc), yyjson_doc_get_root(args.doc));
     mu_json_close(&schema);
     mu_json_close(&args);
-    return !valid;
+    return valid;
 }
 
-static const char *observation(yyjson_val *result, char *buffer, mu_tool_output_t *out)
+static const char *observation(yyjson_val *result, char *buffer, mu_mcp_result_t *out)
 {
     yyjson_val *items = yyjson_obj_get(result, "content"), *item;
     yyjson_val *failed = yyjson_obj_get(result, "isError"), *structured = yyjson_obj_get(result,"structuredContent");
@@ -516,42 +516,42 @@ static const char *observation(yyjson_val *result, char *buffer, mu_tool_output_
     }
     memcpy(buffer, encoded, n);
     free(encoded);
-    out->output = (mu_bytes_t){(const unsigned char *)buffer, n};
-    out->status = yyjson_is_true(failed) ? MU_ACTION_ERROR : MU_ACTION_OK;
+    out->body = (mu_bytes_t){(const unsigned char *)buffer, n};
+    out->is_error = yyjson_is_true(failed);
     return NULL;
 }
 
-void mu_mcp_call(mu_mcp_t *s, const mu_request_t *request, const mu_cancel_t *cancel,
-                 char *buffer, mu_tool_output_t *out)
+mu_mcp_result_t mu_mcp_invoke(mu_mcp_t *s, mu_bytes_t name, mu_bytes_t arguments,
+    const mu_cancel_t *cancel, char *buffer, size_t capacity)
 {
-    const mu_action_t *a = &request->data.action.action;
-    const tool_t *tool = lookup(s, a->name);
+    mu_mcp_result_t out = {0};
+    const tool_t *tool = lookup(s, name);
     const char *error = "Invalid MCP arguments or tool";
     mu_json_t json = {0};
     yyjson_val *result;
     char *params;
     int length;
     size_t i, used;
-    *out = (mu_tool_output_t){.request_id=request->id, .status=MU_ACTION_ERROR};
-    if (!tool || mu_mcp_validate(s, a)) goto done;
+    if (!buffer || capacity < MU_LOCAL_OUTPUT_CAP) { error = "Insufficient MCP result capacity"; goto done; }
+    if (!cancel || !tool || !mu_mcp_accepts(s, name, arguments)) goto done;
     error = mu_mcp_guard(s);
     if (error) goto done;
     error = "Cannot allocate MCP arguments";
-    params = malloc(a->arguments.size + 128);
+    params = malloc(arguments.size + 128);
     if (!params) goto done;
     length = snprintf(params, 128, ",\"name\":\"%s\",\"arguments\":", tool->remote);
     if (length <= 0 || length >= 128) { free(params); goto done; }
     used = (size_t)length;
     /* After strict JSON validation, literal CR and LF can occur only
      * between tokens. Preserve number spellings and escaped string data. */
-    for (i=0; i<a->arguments.size; ++i) {
-        unsigned char c = a->arguments.data[i];
+    for (i=0; i<arguments.size; ++i) {
+        unsigned char c = arguments.data[i];
         if (c != '\r' && c != '\n') params[used++] = (char)c;
     }
     params[used] = 0;
     error = rpc(s, "tools/call", params, cancel, &json, &result);
     free(params);
-    if (!error) error = observation(result, buffer, out);
+    if (!error) error = observation(result, buffer, &out);
     else if (json.doc && error == rpc_error) {
         yyjson_val *fault = yyjson_obj_get(yyjson_doc_get_root(json.doc), "error");
         mu_text_t diagnostic = {buffer, 0, MU_LOCAL_OUTPUT_CAP, 0};
@@ -560,6 +560,7 @@ void mu_mcp_call(mu_mcp_t *s, const mu_request_t *request, const mu_cancel_t *ca
         if (!diagnostic.failed) error = buffer;
     }
 done:
-    if (error) out->output = bytes(error);
+    if (error) { out.failed = 1; out.body = bytes(error); }
     mu_json_close(&json);
+    return out;
 }
