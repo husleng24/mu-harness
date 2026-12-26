@@ -287,6 +287,10 @@ if(MU_BUILD_CHAT)
         find_package(Python3 COMPONENTS Interpreter REQUIRED)
         add_test(NAME restricted_draft COMMAND ${Python3_EXECUTABLE} -B
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/tui_restricted.py $<TARGET_FILE:mu>)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+            add_test(NAME restricted_transport COMMAND ${Python3_EXECUTABLE} -B
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/restricted/boundaries.py $<TARGET_FILE:mu>)
+        endif()
         add_test(NAME restricted_entry COMMAND ${Python3_EXECUTABLE} -B
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/coding/test_restricted.py $<TARGET_FILE:mu>)
     endif()

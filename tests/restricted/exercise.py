@@ -49,7 +49,7 @@ def invoke(command, decide, timeout=720):
                 note = trace.rsplit(b"Restricted repository approval", 1)[-1].strip().split(b"\r", 1)[0]
                 choice = decide(note.decode("ascii"), child)
                 os.write(fd, choice.encode() + b"\n")
-                if command[command.index("--model")+1] in ("cancel", "crash") and "action " in note:
+                if command[command.index("--model")+1] in ("cancel", "crash") and note.startswith(b"action "):
                     time.sleep(0.4)
                     os.kill(child, signal.SIGKILL if "crash" in command else signal.SIGINT)
         _, status = os.waitpid(child, 0)
