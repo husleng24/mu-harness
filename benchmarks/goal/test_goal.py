@@ -1,0 +1,237 @@
+"""No credentials, network, real tasks or provider calls."""
+import copy
+import json
+import multiprocessing
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import verify_goal as v
+from goal import journal, seal, inventory
+
+ROOT = Path(__file__).resolve().parents[2]
+MANIFEST = ROOT / 'docs/acceptance/r34-r41/manifest.json'
+
+
+def sample():
+    manifest = json.loads(MANIFEST.read_text())
+    manifest.update(tasks=dict.fromkeys(v.TASKS), plan_sha256=None, amendments=[], policy=None)
+    for n, (name, (checksum, new, old)) in enumerate(v.D.items()):
+        manifest['tasks']['D'+str(n+1)] = dict(id=name, repository=('httpx', 'tengo', 'eicrud')[n],
+                                                checksum=checksum, f2p_total=new, p2p_total=old,
+                                                delivery='commit', **dict.fromkeys(v.TASK_DIGESTS))
+    entries = []
+    for index, key in enumerate(v.TASKS):
+        if key[0] == 'D':
+            task = manifest['tasks'][key].copy()
+        else:
+            task = dict(id='secret-'+key, repository='secret-repo-'+key, delivery='commit',
+                        checksum=v.object_digest(key), category=seal.CATEGORIES[index % 3],
+                        f2p_total=2, p2p_total=4)
+        for field in v.TASK_DIGESTS:
+            task[field] = v.object_digest([key, field])
+        if key[0] == 'D':
+            task['image_sha256'] = seal.smoke.TASKS[task['id']][1]
+            pinned = json.loads(Path(__file__).with_name('source.json').read_text())['diagnostic'][task['id']]
+            for field in ('start_sha256', 'verifier_sha256', 'prompt_sha256'):
+                task[field] = pinned[field]
+        entries.append(dict(task, approved=True, used=key[0] == 'D'))
+    catalog = dict(source=seal.smoke.DEEP[0], revision=seal.smoke.DEEP[1],
+                   authorization_sha256=v.object_digest('local inputs'), tasks=entries)
+    return manifest, catalog
+
+
+class PreparationTests(unittest.TestCase):
+    def test_archive_is_pinned_before_opening(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / 'changed.tar.gz'
+            archive.write_bytes(b'not a tar archive')
+            with self.assertRaisesRegex(ValueError, 'archive'):
+                inventory.inspect(archive)
+
+    def test_stable_anonymous_and_bound(self):
+        manifest, catalog = sample()
+        frozen, assignments = seal.prepare(manifest, catalog)
+        catalog['tasks'].reverse()
+        other, mapping = seal.prepare(manifest, catalog)
+        self.assertEqual(other, frozen)
+        self.assertEqual(mapping, assignments)
+        self.assertNotIn('secret-', v.canonical(frozen))
+        self.assertEqual(len({t['repository'] for t in assignments.values()}), 9)
+        self.assertIsNone(frozen['plan_sha256'])
+        for group in 'VT':
+            self.assertEqual([assignments[group+str(i)]['category'] for i in (1, 2, 3)],
+                             list(seal.CATEGORIES))
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / 'private'
+            seal.write(dest, frozen, assignments)
+            self.assertEqual(json.loads((dest / 'manifest.json').read_text()), frozen)
+            self.assertNotIn('T1', json.loads((dest / 'V.json').read_text()))
+            self.assertEqual(dest.stat().st_mode & 0o777, 0o700)
+            with self.assertRaises(FileExistsError):
+                seal.write(dest, frozen, assignments)
+
+    def test_missing_seen_unapproved_drifted_or_duplicated_input(self):
+        for i, changes in [(0, dict(image_sha256='b'*64)), (1, dict(checksum='c'*64)),
+                           (2, dict(approved=False)), (2, dict(prompt_sha256='c'*64)), (3, dict(approved=False)), (4, dict(used=True)),
+                           (5, dict(repository='httpx')), (6, dict(id='secret-V1')),
+                           (7, dict(f2p_total=True)), (8, dict(category='other'))]:
+            m, cat = sample()
+            cat['tasks'][i].update(changes)
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                seal.prepare(m, cat)
+        m, cat = sample()
+        cat['revision'] = '0'*40
+        with self.assertRaises(ValueError):
+            seal.prepare(m, cat)
+
+    def test_exclude_entire_seen_repository(self):
+        m, cat = sample()
+        cat['tasks'].append(dict(cat['tasks'][3], id='other', used=True))
+        with self.assertRaises(ValueError):
+            seal.prepare(m, cat)
+
+
+def experiment():
+    manifest, catalog = sample()
+    manifest, _ = seal.prepare(manifest, catalog)
+    manifest['policy'] = dict(model='local-test', service='synthetic', effort='high', network='offline',
+                              scope_sha256='a'*64, authorization_sha256='b'*64, toolchain_sha256='c'*64,
+                              max_ms=60000, max_requests=2, trial_units=20, total_units=22,
+                              rates=dict(hit=1, miss=2, output=3), cpu=2, memory_bytes=1024)
+    manifest['plan_sha256'] = v.plan_digest(manifest)
+    return manifest
+
+
+FIRST, SECOND = v.ORDER[:2]
+USAGE = dict(input=2, hit=1, miss=1, output=1, charged=6, model='local-test')
+
+
+def race(folder, manifest, request, result):
+    try:
+        journal.Journal(folder, manifest).reserve(FIRST, request, 3, 2)
+        result.put(True)
+    except ValueError:
+        result.put(False)
+
+
+class JournalTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        self.manifest = experiment()
+        self.book = journal.create(self.folder, self.manifest)
+
+    def test_pending_survives_restart_and_usage_reconciles(self):
+        self.assertEqual(self.book.reserve(FIRST, 'req', 3, 2), 12)
+        other = journal.Journal(self.folder, self.manifest)
+        self.assertEqual(other.status(), dict(charged=0, reserved=12, pending='req', remaining=10))
+        for change in [dict(input=3), dict(hit=-1), dict(output=True), dict(charged=0),
+                       dict(model='other'), dict(output=3, charged=12)]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                other.reconcile('req', **dict(USAGE, **change))
+        with self.assertRaises(ValueError):
+            other.reserve(FIRST, 'next', 3, 2)
+        with self.assertRaises(ValueError):
+            other.finish(FIRST, 'a'*64)
+        event = other.reconcile('req', **USAGE)
+        self.assertEqual(event, dict(USAGE, id='req', reserved=12, settled=True))
+        self.assertEqual(v.account([event], self.manifest['policy'], dict(units=0, requests=set())), 6)
+        self.assertEqual(self.book.status()['remaining'], 16)
+        with self.assertRaises(ValueError):
+            self.book.reconcile('req', **USAGE)
+        with self.assertRaises(ValueError):
+            self.book.reserve(FIRST, 'req', 3, 2)
+        self.assertEqual(self.book.events(FIRST), [event])
+
+    def test_total_trial_request_and_order(self):
+        for position in ('unknown', SECOND):
+            with self.assertRaises(ValueError):
+                self.book.reserve(position, 'x', 2, 1)
+        self.book.reserve(FIRST, '1', 3, 2)
+        self.book.reconcile('1', **USAGE)
+        with self.assertRaises(ValueError):
+            self.book.reserve(FIRST, '2', 3, 3)
+        self.book.reserve(FIRST, '2', 3, 2)
+        self.book.reconcile('2', **USAGE)
+        with self.assertRaises(ValueError):
+            self.book.reserve(FIRST, '3', 2, 1)
+        self.book.finish(FIRST, 'a'*64)
+        with self.assertRaises(ValueError):
+            self.book.reserve(SECOND, '4', 3, 2)
+        with self.assertRaises(ValueError):
+            self.book.reserve(FIRST, '5', 2, 1)
+        self.book.reserve(SECOND, '6', 2, 1)
+
+    def test_control_debits_shared_budget(self):
+        self.book.reserve('R34/A/linux/feedback', 'c', 3, 2)
+        self.book.reconcile('c', **USAGE)
+        self.book.finish('R34/A/linux/feedback', 'b'*64)
+        with self.assertRaises(ValueError):
+            self.book.reserve(FIRST, 'x', 3, 4)
+
+    def test_no_reset_no_plan_switch(self):
+        with self.assertRaises(FileExistsError):
+            journal.create(self.folder, self.manifest)
+        other = copy.deepcopy(self.manifest)
+        other['policy']['total_units'] += 1
+        other['plan_sha256'] = v.plan_digest(other)
+        with self.assertRaises(ValueError):
+            journal.Journal(self.folder, other).reserve(FIRST, 'req', 3, 2)
+        with self.assertRaises(ValueError):
+            journal.Journal(self.folder, dict(self.manifest, policy=None))
+
+    def test_external_invalid_requires_preapproved_replacement(self):
+        self.book.reserve(FIRST, '1', 2, 1)
+        self.book.reconcile('1', **USAGE)
+        self.book.finish(FIRST, 'a'*64, invalid=True)
+        with self.assertRaises(ValueError):
+            self.book.reserve(FIRST, '2', 2, 1, trial=2)
+        self.manifest['amendments'].append(dict(position=FIRST, authorization_sha256='c'*64,
+                                                 plan_sha256=self.manifest['plan_sha256'],
+                                                 original_sha256='a'*64))
+        revised = journal.Journal(self.folder, self.manifest)
+        revised.reserve(FIRST, '2', 2, 1, trial=2)
+
+    def test_deadline_does_not_restart_and_time_cannot_go_backwards(self):
+        with patch('goal.journal.time.time_ns', return_value=100_000_000_000):
+            self.book.reserve(FIRST, '1', 2, 1)
+        self.book.reconcile('1', **USAGE)
+        for now in (99, 160):
+            with patch('goal.journal.time.time_ns', return_value=now*1_000_000_000):
+                with self.assertRaisesRegex(ValueError, 'deadline'):
+                    journal.Journal(self.folder, self.manifest).reserve(FIRST, '2', 2, 1)
+
+    def test_no_implicit_create_or_unsafe_permissions(self):
+        path = self.folder / 'other'
+        path.mkdir(mode=0o700)
+        with self.assertRaises(FileNotFoundError):
+            journal.Journal(path, self.manifest).status()
+        path.chmod(0o755)
+        with self.assertRaises(ValueError):
+            journal.create(path, self.manifest)
+
+    def test_mutating_policy_cannot_raise_budget(self):
+        self.book.policy['total_units'] = 500
+        with self.assertRaises(ValueError):
+            self.book.reserve(FIRST, 'changed', 2, 1)
+
+    def test_process_exclusion(self):
+        ctx = multiprocessing.get_context('spawn')
+        results = ctx.Queue()
+        workers = [ctx.Process(target=race, args=(self.folder, self.manifest, str(n), results))
+                   for n in range(2)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(10)
+            self.assertEqual(worker.exitcode, 0)
+        self.assertEqual(sorted(results.get(timeout=2) for _ in workers), [False, True])
+
+
+if __name__ == '__main__':
+    unittest.main()

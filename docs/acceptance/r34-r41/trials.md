@@ -1,0 +1,49 @@
+# R34–R41 自主试次准备
+
+本轮目前只有资料核对和本地机制测试。未启动真实任务、未访问账户或账单、未预留费用。脚本不会发出模型请求，也不会通过预检取得权限。验收格式见[证据说明](schema.md)。
+
+## 已核对的公开输入
+
+[公开归档](https://codeload.github.com/datacurve-ai/deep-swe/tar.gz/0b9fabbb63b9104d678fe965e1632f2dd9eaa2ea)对应 [smoke.py](../../../benchmarks/harbor/smoke.py) 固定的 DeepSWE v1.1 提交。实取 3,824,406 字节。检查脚本只在内存读取固定摘要的归档，不解包或运行其中的程序。除三道 D 外只机械汇总任务元数据，保留题的题意、测试、参考解和标识不进入公开材料。
+
+```sh
+python3 -B benchmarks/goal/inventory.py "$ARCHIVE"
+python3 -B benchmarks/goal/test_goal.py
+python3 -B benchmarks/test_verify_goal.py
+python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41
+```
+
+[核对结果](../../../benchmarks/goal/source.json)包括 113 题、92 个仓库 URL、106 项功能请求、4 项缺陷和 3 项增强。D 三题均属功能请求。D 以外仅有 3 个含缺陷题的不同仓库。上游类别无法单独证明跨文件缺陷和长链定位资格。尚需独立准备者核对类别、历史使用及授权，不能据此认定 V 和 T 已充足。
+
+每个任务声明 Linux、2 CPU、8192 MiB 内存、20480 MiB 存储、执行和判题禁网、独立判题环境。D 三题的 agent 和 verifier 时限分别是 10800 秒和 1800 秒。对三张 D 镜像的公共 ECR 清单执行匿名只读 GET 均返回 HTTP 401，未取得层大小或实际配置摘要，未拉取镜像。20480 MiB 是环境存储要求，镜像本身另需空间。准备方须先核对镜像配置摘要、CPU 架构、镜像可用后的实际剩余空间、内存、进程和打开文件限制。[历史环境说明](../../../benchmarks/harbor/long-tasks.md)还记录了 Eicrud 因打开文件上限导致原有测试失败的情况。
+
+D 的 prompt_sha256 取 instruction.md 原始字节，start_sha256 取 metadata.base_commit_hash 字符串的规范 JSON 摘要。verifier_sha256 取二元数组的规范摘要，第一项是 task.toml 中 verifier 对象的规范摘要，第二项是 tests/ 下文件相对路径到原始字节摘要的映射。镜像摘要来自既有固定值，仍需与实际 Linux 镜像核对。任务 checksum 沿用 Harbor dirhash，独立于归档摘要和镜像摘要。尚无真实输入快照，不能用起点提交代填 input_sha256。
+
+## 封存
+
+独立准备者使用经授权的本地材料，按版本固定的完整 task 目录重新计算 dirhash，核对原始镜像、起点、实际工作树、题意、判题器、测试数和交付条件。输入是一份受保护的本地 JSON 证明清单，程序不替代其来源核验。
+
+- source 和 revision 分别为 `datacurve-ai/deep-swe` 与 `0b9fabbb63b9104d678fe965e1632f2dd9eaa2ea`。authorization_sha256 绑定本地任务材料的使用范围，不代表模型授权。
+- tasks 数组每项给出 id、稳定 repository 标识、approved 和 used 布尔值。包含曾用于调试的仓库记录。所有获准项给出与 [manifest.json](manifest.json) 中 D 相同的任务字段，包括全部已核验摘要。D 之外另填 category，取 multi_file_bug、feature 或 long_chain。原仓库别名须在输入阶段统一。
+- [seal.py](../../../benchmarks/goal/seal.py) 从固定种子与稳定 ID 计算排序，以互不重叠的仓库完成六个位置的匹配。相同输入重排不改变题单。排除 D 或曾用仓库，缺项、摘要漂移或重复材料均停止。输出目录必须尚不存在。
+
+```sh
+python3 -B benchmarks/goal/seal.py docs/acceptance/r34-r41/manifest.json "$PRIVATE_CATALOG" "$NEW_PRIVATE_DIR"
+```
+
+D.json、V.json、T.json 由独立准备者保管。草稿 manifest.json 以摘要代替 V/T 名称和仓库，assignment_sha256 绑定原始记录与材料授权。摘要可用于复核，不能代替访问控制。调优期间只给实施者展示整体摘要。冻结相应版本后才由准备者解封、复核同题同条件的空操作和参考解，并为公开判分记录使用同一匿名标识。未取得实验授权前保留 policy 和 plan_sha256 为空。
+
+## 请求账本和停止条件
+
+[journal.py](../../../benchmarks/goal/journal.py) 供受信驱动调用。每轮只有一个由授权记录指定的私有本机目录，权限 0700，禁止把它挂到项目环境。SQLite 文件以 0600 独占新建。事务使用 BEGIN IMMEDIATE 和同步持久化。不同进程共享一个余额，串行派发。启动时用已有文件恢复，没有自动初始化、清零或重放。账本不是执行器，外层驱动仍须绑定批准的目录、限制实际请求和时长、处理凭据、复核发票及故障证据。
+
+1. 核对授权、版本、题单、模型、单价及硬上限后，按[格式](schema.md)锁定 plan_sha256。首次用 `journal.create(folder, manifest)`，恢复用 `journal.Journal(folder, manifest)`。先读 `status()` 检查 pending、reserved、charged 和 remaining，未决时只可对账。
+2. 每次派发前执行 `reserve(position, request_id, max_input, max_output)`，参数是受传输层强制的输入和输出 token 最坏上界。按两类输入中的高价计算预留。只有预留持久化返回后才可派发一次。位置使用 order 中的字符串，计费控制使用完整的阶段、版本、平台、检查名路径。控制共用全轮余额。
+3. 取得可信使用量后用 `reconcile(request_id, model=..., input=..., hit=..., miss=..., output=..., charged=...)` 核销。未知、计价不符、崩溃或写入失败均停止后续请求，保留原预留，先复核受保护记录。不得因未收到回复就把费用置零。每次请求号全轮唯一。
+4. 从 `events(position)` 取得与检查器相容的计量字段，补入实际动作、观察和耗时，核对原始账本并生成脱敏文件。用 `finish(position, artifact_sha256)` 结案。正常失败也结案。外部故障须有独立证据，只有对应的已批准修订才允许指定 trial 为 2。任意新目录都不能自行恢复授权。
+
+## 仍缺的条件
+
+现有 [DeepSWE 工作流](../../../.github/workflows/deep-swe.yml) 只供历史的固定分支、固定仓库和无凭据预检。[旧 runner](../../../benchmarks/live/runner.py) 仅将 mu-long 分配给 DeepSWE，其他客户端使用别的题单。旧 worker 直接进入 Task。[旧桥接](../../../benchmarks/live/client.mjs) 将 Pi 的 Chat 与 Codex 的 Responses 映射到预设的 deepseek-flash/max，并依赖打包后的客户端路径。当前开发机 PATH 可找到 Pi 和 Codex，未找到这些 Linux 打包路径、Docker、Podman、Harbor 或 dirhash。旧桥接和既往统计均无法证明新版三端在相同条件下工作。
+
+真实派发前还需满足独立客机和镜像、完整私有题单、独立验证、生产入口、三端官方构建身份、无账户双轮工具反馈、共同模型实际版本与推理方式、可强制的计费上界及实际驱动集成。外部试验另列明要发出的题意、获准文件片段、工具反馈等数据范围，指定模型、服务、客户端、请求次数和时限上界、单价、每次及全轮含控制的最坏费用、异常停止条件和明确授权。当前可用外部试验额度为零。

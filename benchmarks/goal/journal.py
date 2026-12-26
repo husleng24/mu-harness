@@ -1,0 +1,168 @@
+"""Durable, serialized request accounting for the trusted caller. No model I/O."""
+from contextlib import contextmanager
+import os
+from pathlib import Path
+import sqlite3
+import stat
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import verify_goal as v
+
+CONTROLS = {group+'/'+name for group, items in v.CONTROLS.items() for name in items}
+LIMIT = (1 << 63) - 1
+
+
+def database(folder):
+    folder = Path(folder)
+    info = folder.lstat()
+    v.require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and info.st_mode & 0o077 == 0,
+              'private local directory required')
+    return folder.resolve() / 'requests.sqlite3'
+
+
+def create(folder, manifest):
+    """Initialize once. Never reinitialize an existing file, including on error."""
+    book = Journal(folder, manifest)
+    descriptor = os.open(book.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    os.close(descriptor)
+    with book.transaction(initial=True) as db:
+        db.execute('CREATE TABLE plan(digest TEXT NOT NULL)')
+        db.execute('INSERT INTO plan VALUES (?)', (book.plan,))
+        db.execute('''CREATE TABLE attempts (
+            position TEXT, trial INTEGER, started_ms INTEGER, artifact TEXT, invalid INTEGER,
+            PRIMARY KEY(position, trial))''')
+        db.execute('''CREATE TABLE requests (
+            id TEXT PRIMARY KEY, position TEXT, trial INTEGER, reserved INTEGER,
+            max_input INTEGER, max_output INTEGER, charged INTEGER, event TEXT)''')
+    return book
+
+
+class Journal:
+    """One protected SQLite file for a whole study. Only one in-flight dispatch."""
+
+    def __init__(self, folder, manifest):
+        v.registration(manifest, [])
+        self.plan = manifest['plan_sha256']
+        v.require(self.plan and manifest['policy'], 'unfrozen policy')
+        self.path = database(folder)
+        self.policy = v.parse(v.canonical(manifest['policy']))
+        self._policy_digest = v.object_digest(self.policy)
+        v.require(self.policy['total_units'] <= LIMIT, 'unsupported accounting range')
+        self.revisions = {}
+        for item in manifest['amendments']:
+            key = item['position']
+            v.require(key in v.ORDER and key not in self.revisions and item['plan_sha256'] == self.plan,
+                      'invalid amendment')
+            v.fingerprint(item['authorization_sha256'])
+            v.fingerprint(item['original_sha256'])
+            self.revisions[key] = item['original_sha256']
+
+    @contextmanager
+    def transaction(self, initial=False):
+        v.require(v.object_digest(self.policy) == self._policy_digest, 'changed policy')
+        info = self.path.lstat()
+        v.require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+                  and info.st_mode & 0o077 == 0 and info.st_nlink == 1, 'unsafe journal')
+        db = sqlite3.connect(self.path.as_uri()+'?mode=rw', uri=True, isolation_level=None)
+        try:
+            db.execute('PRAGMA fullfsync=ON')
+            db.execute('PRAGMA synchronous=EXTRA')
+            db.execute('BEGIN IMMEDIATE')
+            if not initial:
+                v.require(db.execute('SELECT digest FROM plan').fetchall() == [(self.plan,)],
+                          'journal plan changed')
+            yield db
+            db.commit()
+        finally:
+            db.close()  # SQLite rolls back an unfinished transaction.
+
+    def _balance(self, db):
+        rows = db.execute('SELECT id,reserved FROM requests WHERE charged IS NULL').fetchall()
+        v.require(len(rows) <= 1, 'inconsistent pending requests')
+        pending, held = rows[0] if rows else (None, 0)
+        charged, = db.execute('SELECT COALESCE(SUM(charged),0) FROM requests').fetchone()
+        remaining = self.policy['total_units'] - charged - held
+        v.require(remaining >= 0, 'invalid balance')
+        return dict(pending=pending, charged=charged, reserved=held, remaining=remaining)
+
+    def status(self):
+        with self.transaction() as db:
+            return self._balance(db)
+
+    def _open(self, db, position, trial):
+        v.require(position in v.ORDER or position in CONTROLS, 'unknown assignment')
+        key = (position, trial)
+        v.integer(trial, 1)
+        now = time.time_ns() // 1_000_000
+        active = db.execute('SELECT position,trial,started_ms FROM attempts WHERE artifact IS NULL').fetchall()
+        if active:
+            v.require(len(active) == 1 and active[0][:2] == key, 'finish prior attempt first')
+            v.require(0 <= now-active[0][2] < self.policy['max_ms'], 'attempt deadline')
+            return
+        previous = db.execute('SELECT artifact,invalid FROM attempts WHERE position=? ORDER BY trial',
+                              (position,)).fetchall()
+        if trial == 1:
+            v.require(not previous, 'no retry')
+            if position in v.ORDER:
+                complete = {key for key, in db.execute('SELECT position FROM attempts WHERE invalid=0')}
+                v.require(set(v.ORDER[:v.ORDER.index(position)]) <= complete, 'out of order')
+        else:
+            v.require(trial == 2 and position in self.revisions
+                      and previous == [(self.revisions[position], 1)], 'unapproved replacement')
+        db.execute('INSERT INTO attempts VALUES (?,?,?,NULL,NULL)', (*key, now))
+
+    def reserve(self, position, request_id, max_input, max_output, *, trial=1):
+        """Return held units only after COMMIT. Bounds must be enforced by the transport."""
+        v.label(request_id)
+        rates = self.policy['rates']
+        held = (max(rates['hit'], rates['miss'])*v.integer(max_input, 1)
+                + rates['output']*v.integer(max_output, 1))
+        v.require(max_input <= LIMIT and max_output <= LIMIT, 'unsupported token bound')
+        with self.transaction() as db:
+            balance = self._balance(db)
+            v.require(balance['pending'] is None, 'unreconciled request')
+            v.require(held <= balance['remaining'], 'study budget')
+            v.require(not db.execute('SELECT 1 FROM requests WHERE id=?', (request_id,)).fetchone(),
+                      'duplicate request id')
+            self._open(db, position, trial)
+            count, spent = db.execute('''SELECT COUNT(*), COALESCE(SUM(charged),0) FROM requests
+                                         WHERE position=? AND trial=?''', (position, trial)).fetchone()
+            v.require(count < self.policy['max_requests'] and spent+held <= self.policy['trial_units'],
+                      'attempt budget')
+            db.execute('INSERT INTO requests VALUES (?,?,?,?,?,?,NULL,NULL)',
+                       (request_id, position, trial, held, max_input, max_output))
+        return held
+
+    def reconcile(self, request_id, *, input, hit, miss, output, charged, model):
+        """Settle exactly once. Bad or unavailable usage leaves the original hold intact."""
+        with self.transaction() as db:
+            row = db.execute('''SELECT reserved,max_input,max_output FROM requests
+                                WHERE id=? AND charged IS NULL''', (request_id,)).fetchone()
+            v.require(row and input <= row[1] and output <= row[2], 'unknown request or exceeded maximum')
+            event = dict(id=request_id, input=input, hit=hit, miss=miss, output=output,
+                         charged=charged, model=model, reserved=row[0], settled=True)
+            v.account([event], self.policy, dict(units=0, requests=set()))
+            db.execute('UPDATE requests SET charged=?,event=? WHERE id=?',
+                       (charged, v.canonical(event), request_id))
+        return event
+
+    def events(self, position, *, trial=1):
+        """Return accounting fields for the verifier in dispatch order; never omit a pending row."""
+        with self.transaction() as db:
+            rows = db.execute('SELECT event FROM requests WHERE position=? AND trial=? ORDER BY rowid',
+                              (position, trial)).fetchall()
+            v.require(all(event is not None for event, in rows), 'pending request')
+            return [v.parse(event) for event, in rows]
+
+    def finish(self, position, artifact_sha256, *, trial=1, invalid=False):
+        """Close with the reviewed evidence digest. A regular failure also closes the attempt."""
+        v.fingerprint(artifact_sha256)
+        v.require(type(invalid) is bool and (not invalid or position in v.ORDER), 'invalid closure')
+        with self.transaction() as db:
+            v.require(self._balance(db)['pending'] is None, 'unreconciled request')
+            changed = db.execute('''UPDATE attempts SET artifact=?,invalid=?
+                                    WHERE position=? AND trial=? AND artifact IS NULL''',
+                                 (artifact_sha256, invalid, position, v.integer(trial, 1)))
+            v.require(changed.rowcount == 1, 'unknown or closed attempt')
