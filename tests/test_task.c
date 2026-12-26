@@ -492,6 +492,14 @@ static void coding_environment(const char *root)
     o.scope = (mu_local_scope_t){.exec=1};
     CHECK(mu_task_open(&o, &config, &task, &error) == MU_CONTEXT_OK);
     CHECK(mu_task_changes(task) && mu_task_jobs(task) && mu_task_mcp(task));
+    {
+        char text[512];
+        int complete = 1;
+        CHECK(mu_task_inspect(task, 0, text, sizeof(text), &complete) && !complete);
+        CHECK(mu_task_require(task, NULL, "new", "AGENTS.md", 1)); /* No write grant. */
+        CHECK(!mu_task_require(task, NULL, "new", "AGENTS.md", 0));
+        CHECK(mu_task_require(task, NULL, "other", "AGENTS.md", 0));
+    }
     CHECK(!mu_task_close(task));
 }
 

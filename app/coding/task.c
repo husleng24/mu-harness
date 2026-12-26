@@ -3,6 +3,7 @@
 #include "tools/local_tools.h"
 #include "coding_env.h"
 #include "tools/skills.h"
+#include "tools/changes.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,6 +19,7 @@ struct mu_task {
     mu_candidate_t *candidate;
     mu_local_scope_t scope;
     void *unclosed_tool, *unclosed_model;
+    const char *actual, *reference;
     int used, planning;
 };
 mu_task_options_t mu_task_options_defaults(void)
@@ -295,14 +297,47 @@ int mu_task_attach_agents(mu_task_t *task, mu_delegation_t *queue)
     task->scope.delegate = queue;
     return 0;
 }
+const char *mu_task_require(mu_task_t *t, const char *track, const char *actual,
+    const char *reference, int feedback)
+{
+    const char *error;
+    if (t->used || !t->storage.kernel || !t->env.changes || t->actual ||
+        (!actual != !reference) || (feedback && (!actual || !t->scope.write)))
+        return "Invalid task check selection";
+    error = track ? mu_changes_track(t->env.changes, track) : NULL;
+    if (error || !actual) return error;
+    error = feedback ? mu_changes_select_feedback(t->env.changes, actual, reference) :
+        mu_changes_select(t->env.changes, actual, reference);
+    if (!error) { t->actual = actual; t->reference = reference; }
+    return error;
+}
+const char *mu_task_inspect(mu_task_t *t, int detail, char *text, size_t capacity, int *complete)
+{
+    mu_report_status_t status = {0};
+    const char *error;
+    int checked;
+    *complete = 0;
+    if (!t->used || !t->storage.kernel || !t->env.changes) return "No dispatched task report";
+    checked = !t->actual || mu_changes_check(t->env.changes, t->actual, t->reference) == MU_CHECK_PASS;
+    error = mu_changes_report(t->env.changes, NULL, detail, text, capacity, &status);
+    *complete = !error && checked && !status.incomplete;
+    return error;
+}
+/* Freeze a single action view after optional services have been attached.
+ * Both session drivers consume it; neither can change authority mid-Run. */
+static void begin_run(mu_task_t *task)
+{
+    task->used = 1;
+    task->tools = mu_local_select(&task->local, task->scope);
+}
 mu_result_t mu_task_run(mu_task_t *task, const mu_session_config_t *config,
     const mu_model_adapter_t *model, const mu_model_adapter_t *summary, mu_session_result_t *result)
 {
     mu_result_t rc;
     mu_session_config_t run = *config;
     if (task->used || !task->storage.kernel) return MU_INVALID_STATE;
-    task->used = 1; task->model = *model;
-    task->tools = mu_local_select(&task->local, task->scope);
+    begin_run(task);
+    task->model = *model;
     mu_agents_begin(task->scope.delegate, &run.host, run.host.journal != NULL);
     rc = mu_session_run(&run, model, summary, &task->tools, &task->storage, task->context.input, result);
     mu_agents_end(task->scope.delegate);
@@ -316,8 +351,7 @@ mu_result_t mu_task_run_session(mu_task_t *task, mu_host_session_t *session, mu_
 {
     mu_result_t rc;
     if (task->used || task->storage.kernel) return MU_INVALID_STATE;
-    task->used = 1;
-    task->tools = mu_local_select(&task->local, task->scope);
+    begin_run(task);
     rc = mu_host_session_run(session, &task->config, &task->tools, task->context.input, result);
     if (rc == MU_OK) task->unclosed_tool = result->unclosed_tool;
     return rc;

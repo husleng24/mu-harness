@@ -68,8 +68,8 @@
 +     */
 +    mu_bytes_t (*validation_error)(int reason);
  } mu_tool_adapter_t;
---- a/app/host.c
-+++ b/app/host.c
+--- a/host/host.c
++++ b/host/host.c
 @@ -473,2 +473,3 @@
      size_t bytes = tools->max_output_bytes;
 +    int reason = 0;

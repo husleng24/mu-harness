@@ -285,7 +285,7 @@ Use existing programs for general computation. Keep dedicated operations where t
 
 The coding application, not the kernel, generic Host, or model adapter, loads root `AGENTS.md` with read-and-send consent before inference. It preserves the original task as a string and supplies sourced rules or explicit absence in the USER envelope. An empty file differs from absence. Unsafe, invalid, unreadable, oversized, or incomplete snapshots fail explicitly. A snapshot is not a lock against external writers or directory replacement.
 
-Path-specific observations can update or remove guidance. Nearer rules take precedence within project guidance. Preserve independently observed sources when replacing a file range. Recheck applicable rules before and after approval. Rules never override trusted policy or the explicit task, expand permissions, or authorize access to secrets. See [initial input and limits](../app/context.h), [CLI consent](cli.md), and [directory rules](task-usage.md).
+Path-specific observations can update or remove guidance. Nearer rules take precedence within project guidance. Preserve independently observed sources when replacing a file range. Recheck applicable rules before and after approval. Rules never override trusted policy or the explicit task, expand permissions, or authorize access to secrets. See [initial input and limits](../app/coding/context.h), [CLI consent](cli.md), and [directory rules](task-usage.md).
 
 <a name="94-交互入口与配置"></a>
 

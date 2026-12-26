@@ -1,5 +1,5 @@
---- a/app/task.h
-+++ b/app/task.h
+--- a/app/coding/task.h
++++ b/app/coding/task.h
 @@ -12,3 +12,3 @@
  #define MU_TASK_RECORDS 128u /**< Record slots per history block, including pending diagnostics. */
 -#define MU_TASK_BYTES 524288u /**< Public payload bytes per history block. */

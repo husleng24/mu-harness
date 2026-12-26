@@ -27,7 +27,7 @@ Edit a message → Submit → Observe model/tool progress
 | 层／位置 | 拥有的职责 | 不拥有的职责 |
 | --- | --- | --- |
 | `mukernel/` | 单 Run 控制状态、关联、终止与预算 | Session、UI、线程、模型协议 |
-| `app/host.c` | 标准化历史提交、适配器调度、授权执行顺序、运行结果 | 提供方字段、绘制、命令语法 |
+| `host/host.c` | 标准化历史提交、适配器调度、授权执行顺序、运行结果 | 提供方字段、绘制、命令语法 |
 | `app/task.{c,h}` | CLI/TUI 共用任务装配、预算与资源生命周期 | 第二套运行循环、终端输出 |
 | `app/conversation.{c,h}` | 有界会话存储、每回合 task 装配与模型生命周期；不含输入队列 | 内核状态推算、原生协议投影 |
 | `app/tui/tui.c`、`app/tui/shell.{c,h}` | `/` 命令及用户 `!`/`!!` 的语义、上下文归属 | 底层终端、进程组实现 |
@@ -42,7 +42,7 @@ Edit a message → Submit → Observe model/tool progress
 
 ### 2.1 Session、Run、Request
 
-工作台的 `mu_conversation_t` 通过 `mu_host_session_*` 跨回合追加历史，使用同一原生实例。`app/session.c` 和 `include/mu_session.h` 的 `mu_session_run` 只负责 `mu run` 的单任务上下文选择和辅助摘要。两者复用 Host 执行引擎，但只有后者接受显式的单任务日志与归档；工作台不读取或创建这些记录。工作台请求上限默认为 4；`mu run` 不继承该值，必须显式指定 `--requests`。
+工作台的 `mu_conversation_t` 通过 `mu_host_session_*` 跨回合追加历史，使用同一原生实例。`host/session.c` 和 `include/mu_session.h` 的 `mu_session_run` 只负责 `mu run` 的单任务上下文选择和辅助摘要。两者复用 Host 执行引擎，但只有后者接受显式的单任务日志与归档；工作台不读取或创建这些记录。工作台请求上限默认为 4；`mu run` 不继承该值，必须显式指定 `--requests`。
 
 - **Session** 跨用户提交，管理公共交互事实及应用策略；显示记录、模型上下文与持久存档是三个视角，不能用同一个“messages”数组暗含三套规则。
 - **Run** 是一次完整 Agent 执行；可以包含多次模型请求、串行工具调用及一次终止。首版内核仍一实例一任务。

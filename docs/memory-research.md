@@ -56,13 +56,13 @@ mu-harness 需要的不是一个让模型“记住所有事情”的子系统，
 
 以下结论来自代码，不是把设计草案当实现。
 
-1. **Host 保存追加式规范记录。** [`mu_record_t`](../include/mu_adapter.h) 区分 USER、DECISION、ACTION、OBSERVATION；[`app/host.c`](../app/host.c) 的 `history_t/reserve/publish` 管理调用者提供的数组和字节池。没有分页存储、回收前缀或持久化入口。
+1. **Host 保存追加式规范记录。** [`mu_record_t`](../include/mu_adapter.h) 区分 USER、DECISION、ACTION、OBSERVATION；[`host/host.c`](../host/host.c) 的 `history_t/reserve/publish` 管理调用者提供的数组和字节池。没有分页存储、回收前缀或持久化入口。
 2. **CLI 的 128 条／512 KiB 是公共历史容量，不是模型 token 窗口，也不是整个进程的内存上限。** [`app/cli/run.c`](../app/cli/run.c) 在结束时释放存储。模型的原生历史／请求另有 256 KiB 上限和独立工作缓冲；仅增大 Host 池不能解决其他上限。
 3. **模型适配器不是无状态格式转换器。** Codex、Anthropic、Chat、Gemini 均维护原生历史、`index/next_index` 和调用关联。以 [`chat.c`](../adapters/models/protocols/chat_completions/chat.c) 为例，后续只接受与上一批动作匹配的新增观察。直接删改公共历史或缩小 `count` 不构成合法压缩。
 4. **当前一个任务只有一条初始 USER。** 之后可以有许多模型／工具步骤。按“最近 N 个用户轮次”裁剪，在此结构中可能保留整个任务，完全不解决膨胀；按任意记录条数裁剪又会拆散调用关系。
 5. **完整原始工具输出并非都已保存。** [`process.c`](../adapters/tools/process.c) 对 stdout/stderr 各捕获前 2048 字节，超额排空并标记截断。未来添加 artifact 引用不能补回已丢弃的数据；完整采集必须在生产工具输出时实施，并另设容量与保留规则。
 6. **上下文不是可恢复状态。** [`mu_host_result_t`](../include/mu_host.h) 的 `pending` 是未提交诊断；失败后的内核明确不可继续。现有 `commit` 禁止 I/O／分配；将 fsync 塞进该步骤会违反契约。[`tests/test_host.c`](../tests/test_host.c) 已验证取消、错配、提交违约与副作用证据，后续不能削弱这些断言。
-7. **项目规则是显式输入，不是自动记忆。** [`app/context.c`](../app/context.c) 只加载一次根 AGENTS.md，以 USER 级数据封装，不会自动写回、检索旧任务或继承权限。
+7. **项目规则是显式输入，不是自动记忆。** [`app/coding/context.c`](../app/coding/context.c) 只加载一次根 AGENTS.md，以 USER 级数据封装，不会自动写回、检索旧任务或继承权限。
 8. **仓库已有摘要漂移实例。** 在本次代码基线中，实现计划首页仍写根规则／真实编码未完成、M4 未开始，而其第 18、19 节及设计首页记录了后续完成证据。它说明人工维护的叙述也会过期，不说明那些测试失效。应以带范围的验收证据核对状态，而不是选择最醒目的摘要。这处旧首页描述在本研究中未修改。
 
 因此，最关键的缺口不是缺少 `memory_search` 工具，而是**权威记录、模型输入视图和原生协议状态尚未形成可显式切换、可验证的关系**。

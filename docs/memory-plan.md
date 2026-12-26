@@ -110,7 +110,7 @@ MEM-2 以后在此基础上按验收表增加测试。SQLite 的故障与版本�
 
 #### 交付与取舍
 
-- `include/mu_host.h`／`app/host.c` 增加 `mu_host_state_size`、`mu_host_start`、`mu_host_advance`、`mu_host_abort`。控制存储由调用者提供，不依赖其对齐，不增加堆分配、I/O、线程或全局可变状态。
+- `include/mu_host.h`／`host/host.c` 增加 `mu_host_state_size`、`mu_host_start`、`mu_host_advance`、`mu_host_abort`。控制存储由调用者提供，不依赖其对齐，不增加堆分配、I/O、线程或全局可变状态。
 - `mu_host_run` 保留签名并自动通过 Identity 边界，复用同一初始化、请求／动作驱动和清理实现；不是保留旧循环再复制一个新循环。
 - MODEL_BOUNDARY 在领取 MODEL_REQUEST 后、prepare 前返回；保存原请求，不重新领取／计步。上一动作批完整提交后才可能返回下一边界，结果发布顺序不变。
 - 显式放弃返回 `MU_HOST_ABORTED`／`MU_HOST_STAGE_CALLER`，不驱动内核。CALLER 表示外层决定，而不暗示已经执行上下文策略；初始化失败保留原始错误。终态和回调重入拒绝，不重复 close 或交付 owner。

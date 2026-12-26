@@ -115,6 +115,18 @@ mu_context_result_t mu_task_open_turn(const mu_task_options_t *options, mu_turn_
 mu_task_context_t *mu_task_context(mu_task_t *task);
 /** Borrow the optional one-shot change report until successful task close. */
 mu_changes_t *mu_task_changes(mu_task_t *task);
+/** Pin optional tracked and comparison paths for a one-shot task before
+ * dispatch, after any handoff. Actual and reference must occur together.
+ * Feedback requires write authority. Borrow immutable paths through close.
+ * On error close the task without dispatch; already tracked inputs remain. */
+const char *mu_task_require(mu_task_t *task, const char *track, const char *actual,
+    const char *reference, int feedback);
+/** After dispatch and service shutdown, recheck the selected pair and inspect
+ * tracked changes, even after an unsuccessful Run. Requires an owned report.
+ * With NULL return, text contains the local report and *complete is nonzero
+ * only if coverage and any required check passed. On diagnostic ignore text.
+ * Never implies Host completion, confirms delivery, or replays an action. */
+const char *mu_task_inspect(mu_task_t *task, int detail, char *text, size_t capacity, int *complete);
 /** Return escaped local skill warnings for this Run. Borrow through close. */
 const char *mu_task_warnings(mu_task_t *task);
 /** Borrow the CLI-owned logs (and, if enabled, jobs) until task close.

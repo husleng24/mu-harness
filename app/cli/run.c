@@ -304,12 +304,8 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
             (void)say(stderr, "Cannot bind child tasks. No inference sent.\n"); goto done;
         }
     }
-    error = cli.track ? mu_changes_track(mu_task_changes(task), cli.track) : NULL;
-    if (!error && cli.actual) {
-        error = cli.check_feedback ?
-            mu_changes_select_feedback(mu_task_changes(task), cli.actual, cli.reference) :
-            mu_changes_select(mu_task_changes(task), cli.actual, cli.reference);
-    }
+    error = cli.track || cli.actual ?
+        mu_task_require(task, cli.track, cli.actual, cli.reference, cli.check_feedback) : NULL;
     if (error) {
         (void)say(stderr, error); (void)say(stderr, "\n"); goto done;
     }
@@ -384,13 +380,11 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     }
     if (mu_task_changes(task) && *cancel) report_cancelled = 1;
     else if (mu_task_changes(task)) {
-        mu_report_status_t status = {0};
+        int complete = 0;
         char *local = malloc(MU_CONTEXT_ATTACHMENT_CAP);
-        if (cli.actual && mu_changes_check(mu_task_changes(task), cli.actual, cli.reference) != MU_CHECK_PASS)
-            report_incomplete = 1;
-        error = local ? mu_changes_report(mu_task_changes(task), NULL, cli.diff, local, MU_CONTEXT_ATTACHMENT_CAP, &status) :
+        error = local ? mu_task_inspect(task, cli.diff, local, MU_CONTEXT_ATTACHMENT_CAP, &complete) :
             "Cannot allocate change report";
-        if (status.incomplete) report_incomplete = 1;
+        if (!complete) report_incomplete = 1;
         if (error || !say(stderr, local)) {
             (void)say(stderr, error ? error : "Cannot display report"); (void)say(stderr, "\n");
             report_incomplete = 1;

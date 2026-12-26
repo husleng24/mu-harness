@@ -1,5 +1,5 @@
---- a/app/task.c
-+++ b/app/task.c
+--- a/app/coding/task.c
++++ b/app/coding/task.c
 @@ -211,3 +211,7 @@
  #define RUN_POLICY TASK_POLICY \
 +    "For implementation tasks, identify a concrete check for the requested result. " \

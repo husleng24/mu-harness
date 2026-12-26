@@ -31,8 +31,8 @@
 +    const size_t *remaining; /**< Borrow the main Session's remaining allowance only for this experiment. */
  } mu_chat_config_t;
  /** Construct a common adapter without allocation or I/O.
---- a/app/session.c
-+++ b/app/session.c
+--- a/host/session.c
++++ b/host/session.c
 @@ -318,4 +318,5 @@
          }
          if (!dispatch(c, &out, 0)) goto stop;
