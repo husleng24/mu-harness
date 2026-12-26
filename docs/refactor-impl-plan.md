@@ -2,7 +2,7 @@
 
 基线 `e141623` · 独立工作树 `../mu-environment` · 分支 `refactor/environment-first`。先在此分支验收，不直接改主线。
 
-**进度：R0–R4 已实现；R5 已实测，任务判据通过，原自动验收作业失败（见末尾）。** 续做时读 [AGENTS.md](../AGENTS.md)、[架构](design.md)、本页当前阶段及相关头文件和测试。只更新这一行和末尾的验收摘要。旧 `implementation-plan.md` 是按需查阅的历史资料，不是本轮前置阅读；大段日志、样本、账本分开存放。
+**进度：R0–R4 已实现；R5 已实测，任务判据通过，原自动验收作业失败（见末尾）。后续见[第二轮 R6–R16](environment-boundaries.md)。** 续做时读 [AGENTS.md](../AGENTS.md)、[架构](design.md)、本页当前阶段及相关头文件和测试。只更新这一行和末尾的验收摘要。旧 `implementation-plan.md` 是按需查阅的历史资料，不是本轮前置阅读；大段日志、样本、账本分开存放。
 
 ## 目标和边界
 
