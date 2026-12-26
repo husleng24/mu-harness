@@ -1,0 +1,79 @@
+{
+  "platform": "linux",
+  "commit": "0735d53e7afc9754ead90e02f3c68e640028962c",
+  "checks": {
+    "grade_D1": true
+  },
+  "details": {
+    "grade_D1": {
+      "rows": [
+        {
+          "task": "datacurve/httpx-streaming-json-iteration",
+          "agent": "nop",
+          "checksum": "b86de924c64866943ab40a32089827bdbdfd45645c8f09ef5a382157b3463a51",
+          "valid": true,
+          "rewards": {
+            "reward": 0,
+            "p2p_passed": 1404,
+            "p2p_total": 1404,
+            "f2p_passed": 0,
+            "f2p_total": 108
+          },
+          "head": "b5addb64f0161ff6bfe94c124ef76f6a1fba5254",
+          "tree": "31ba94512339180efacceacc0646b56ee15eba63",
+          "patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "log_sha256": "e3cc875b52ed629f8a3b9b2e265b172c044d2929d6204634e69286bcd4393030",
+          "job_sha256": "87b676e486196f46f519d0780e289f363a4bc8db0b6f8410496d35c88a306f03",
+          "initrd_sha256": "052c2eb907e28626f4c1afb6637b3c6ac43a60a6ac37f5a1c3e85de94b82e17d",
+          "cpu": 2,
+          "memory_mib": 8192,
+          "guest_exit": 0
+        },
+        {
+          "task": "datacurve/httpx-streaming-json-iteration",
+          "agent": "oracle",
+          "checksum": "b86de924c64866943ab40a32089827bdbdfd45645c8f09ef5a382157b3463a51",
+          "valid": true,
+          "rewards": {
+            "reward": 1,
+            "p2p_passed": 1404,
+            "p2p_total": 1404,
+            "f2p_passed": 108,
+            "f2p_total": 108
+          },
+          "head": "b5addb64f0161ff6bfe94c124ef76f6a1fba5254",
+          "tree": "31ba94512339180efacceacc0646b56ee15eba63",
+          "patch_sha256": "e5c0c8b05b58adee89e56860a44324f9e8d325171927e56fc7ef0029f64f2438",
+          "log_sha256": "2bef2f3427aed7d3b17fd24ec6a12765e9f8e24a3f57466abd1ee996d3cd8f67",
+          "job_sha256": "e48a1c341bdcf57be4d5613154acd5e69b2133e6051643e0dc3749a9160c3d8d",
+          "initrd_sha256": "fb06893712f38f763bf37a6819314a69dc75aa48c1ff0fc5018883f5ec2c49f3",
+          "cpu": 2,
+          "memory_mib": 8192,
+          "guest_exit": 0
+        }
+      ],
+      "verifier_sha256": "6a7815dbe3c2ac38984b3dcdddcf490a5fb5dad3ae0d235b358d543d14c02d48",
+      "identity": {
+        "clean": true,
+        "head": "b5addb64f0161ff6bfe94c124ef76f6a1fba5254",
+        "tree": "31ba94512339180efacceacc0646b56ee15eba63",
+        "disk_sha256": "f0634a7cb17bef7c742b003fc1e501a267bbdf1bc26bde680c2ab12e892a09d4"
+      },
+      "disk": {
+        "config_sha256": "6a1a4c89b26c0be7e26b760ce8b310b7cc68f930cce462efaaa3b2633a254955",
+        "disk_sha256": "f0634a7cb17bef7c742b003fc1e501a267bbdf1bc26bde680c2ab12e892a09d4",
+        "bytes": 969659392
+      },
+      "origin": {
+        "id": "httpx-streaming-json-iteration",
+        "repository": "github.com/encode/httpx",
+        "image": "public.ecr.aws/d3j8x8q7/swe-bench-202605:kh73snc7v9x3psk69rg4eqvjgs836v5a-v1.1",
+        "head": "b5addb64f0161ff6bfe94c124ef76f6a1fba5254",
+        "tree": "31ba94512339180efacceacc0646b56ee15eba63",
+        "f2p_total": 108,
+        "p2p_total": 1404
+      },
+      "method": "independent offline grader"
+    }
+  }
+}
