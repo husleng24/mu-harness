@@ -1,4 +1,5 @@
 """Host side of the offline Submission control. No network transport or real trial inputs."""
+import base64
 import os
 from pathlib import Path
 import signal
@@ -6,17 +7,17 @@ import subprocess
 import sys
 import time
 
-from guest import Control, MU_MODEL, check, compact
+from guest import CLIENTS, ENTRY, Control, MODEL, check, compact
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from goal import journal, meter
+from goal import cli_request, journal, meter, streaming
 from goal.mu_chat import MuChat
 from goal.test_goal import experiment
 import verify_goal as v
 
 # One synthetic feedback control in an otherwise empty temporary database.
 POSITION = "R34/A/linux/feedback"
-SEQUENCE = [(name, limit, n) for name in ("mu-a", "mu-b") for limit in (2, 1) for n in range(1, limit + 1)]
+SEQUENCE = [(name, limit, n) for name in CLIENTS for limit in (2, 1) for n in range(1, limit + 1)]
 
 
 class Simulation:
@@ -36,8 +37,6 @@ class Simulation:
         self.plan["plan_sha256"] = v.plan_digest(self.plan)
         self.folder = folder
         self.book = journal.create(folder, self.plan)
-        gate = meter.Meter(self.book, POSITION, "chat", self._fixture, self._reply)
-        self.client = MuChat(gate, model=MU_MODEL, max_tokens=4096)
 
     def _fixture(self, position, protocol, rid, stamp):
         # These markers exercise the meter with a local function as its only possible destination.
@@ -49,9 +48,9 @@ class Simulation:
     def _reply(self, protocol, body, deadline):
         state = self.book.status()
         check(state["pending"] == self.key and state["reserved"] == self.terms["hold_units"]
-              and protocol == "chat" and deadline == self.deadline and self.digest == v.sha(body),
+              and protocol == self.protocol and deadline == self.deadline and self.digest == v.sha(body),
               "missing precommit or different request")
-        return 200, self.control.reply(v.parse(body)).removesuffix(b"\n")
+        return 200, self.control.reply(v.parse(body), upstream=True)
 
     def exchange(self, key, body):
         index = len(self.receipts)
@@ -61,13 +60,19 @@ class Simulation:
         check(self.key.encode() == key, "out-of-order request")
         if n == 1:
             self.control = Control(name, limit, self.proof)
-        self.digest = v.sha(body)
-        reply = self.client.exchange(self.key, body)
+            self.protocol = "responses" if name == "codex" else "chat"
+            gate = meter.Meter(self.book, POSITION, self.protocol, self._fixture, self._reply)
+            self.client = gate if name in ENTRY else MuChat(gate, model=MODEL, max_tokens=4096)
+        upstream = cli_request.upstream(name, body, max_tokens=4096) if name in ENTRY else body
+        self.digest = v.sha(upstream)
+        reply = self.client.exchange(self.key, upstream)
         events = self.book.events(POSITION)
         check(len(events) == index+1 and events[-1]["id"] == self.key and events[-1]["settled"]
               and self.book.status()["pending"] is None, "unsettled control")
-        self.receipts.append(dict(id=self.key, request_sha256=self.digest, reply_sha256=v.sha(reply)))
-        return reply
+        wire = streaming.frames(self.protocol, reply) if name in ENTRY else reply
+        self.receipts.append(dict(id=self.key, protocol=self.protocol, client_sha256=v.sha(body),
+                                  request_sha256=self.digest, reply_sha256=v.sha(reply), wire_sha256=v.sha(wire)))
+        return wire
 
     def finish(self):
         reopened = journal.Journal(self.folder, self.plan)
@@ -83,7 +88,7 @@ class Simulation:
 
 
 def run(command, folder, proof):
-    """Run the trusted offline image. Never print or persist raw Chat frames."""
+    """Run the trusted offline image. Never print or persist raw client frames."""
     def timeout(*args):
         raise TimeoutError("client control deadline")
 
@@ -103,7 +108,8 @@ def run(command, folder, proof):
                 if line.startswith(b"EXCHANGE "):
                     _, key, body = line.split(b" ", 2)
                     reply = sim.exchange(key, body)
-                    guest.stdin.write(b"REPLY " + key + b" " + reply + b"\n")
+                    digest = sim.receipts[-1]["reply_sha256"].encode()
+                    guest.stdin.write(b"REPLY " + key + b" " + digest + b" " + base64.b64encode(reply) + b"\n")
                     guest.stdin.flush()
                 else:
                     if line.startswith(b"GUEST_EXIT="):

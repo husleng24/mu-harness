@@ -7,19 +7,19 @@ from pathlib import Path
 import sys
 import unittest
 
-from guest import BUILD, CLIENTS, DRIVER, Control, MU_MODEL
+from guest import BUILD, CLIENTS, DRIVER, Control, MODEL
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from clients.preflight import revisions, verify
 
 
 def chat():
-    return dict(model="r41-control", stream=True, messages=[dict(role="user", content="fixture")],
+    return dict(model=MODEL, stream=True, messages=[dict(role="user", content="fixture")],
                 tools=[dict(type="function", function=dict(name="bash"))])
 
 
 def responses():
-    return dict(model="r41-control", stream=True, input=[dict(type="message", role="user", content="fixture")],
+    return dict(model=MODEL, stream=True, input=[dict(type="message", role="user", content="fixture")],
                 tools=[dict(type="function", name="exec_command")])
 
 
@@ -73,7 +73,7 @@ class Transport(unittest.TestCase):
             c = Control(name, 2, "proof-value")
             with self.assertRaises(ValueError):
                 c.reply(chat())
-            request = dict(chat(), stream=False, model=MU_MODEL)
+            request = dict(chat(), stream=False, model=MODEL)
             first = json.loads(c.reply(request))["choices"][0]
             self.assertEqual(first["finish_reason"], "tool_calls")
             call, = first["message"]["tool_calls"]
@@ -101,6 +101,22 @@ class Transport(unittest.TestCase):
         with self.assertRaises(OverflowError):
             c.reply(chat())
         self.assertEqual(c.dispatched, 1)
+
+    def test_guest_rejects_wrong_or_incomplete_host_reply(self):
+        request = dict(chat(), stream=False, model=MODEL)
+        data = json.dumps(request).encode()
+        expected = Control("mu-a", 2, "marker").reply(request)
+        tag = hashlib.sha256(expected).hexdigest().encode()
+        header = b"REPLY mu-a-2-1 " + tag + b" "
+        body = base64.b64encode(expected) + b"\n"
+        for malformed in [b"", header + body[:-1], header.replace(b"-1 ", b"-2 ") + body,
+                          header + b"Zm9v\n", header + b"@@@\n", b"junk " + header + body]:
+            with self.subTest(reply=malformed[:12]), self.assertRaises(ValueError):
+                Control("mu-a", 2, "marker").exchange(data, io.BytesIO(malformed), io.BytesIO())
+        writer = io.BytesIO()
+        actual = Control("mu-a", 2, "marker").exchange(data, io.BytesIO(header+body), writer)
+        self.assertEqual(expected, actual)
+        self.assertEqual(writer.getvalue(), b"EXCHANGE mu-a-2-1 " + data + b"\n")
 
     def test_correlated_feedback(self):
         c = Control("codex", 2, "proof-value")

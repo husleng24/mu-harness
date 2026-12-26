@@ -1,5 +1,6 @@
 #!/usr/bin/python3 -IB
 """Two-turn protocol controls. Only the disposable Linux guest runs the clients."""
+import base64
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import hashlib
@@ -16,8 +17,7 @@ import time
 import tty
 
 
-MODEL = "r41-control"
-MU_MODEL = "deepseek-flash"
+MODEL = "deepseek-flash"
 CLIENTS = {"mu-a": 1000, "mu-b": 1005, "pi": 1003, "codex": 1004}
 DRIVER = 1001
 BUILD = 1002
@@ -39,58 +39,31 @@ def check(condition, message):
         raise ValueError(message)
 
 
-def submission_frame(tool):
+def chat_reply(tool, name):
     message = dict(role="assistant", content=None if tool else "control-complete")
     if tool:
-        args = compact(dict(command=COMMAND, cwd="."))
+        args = compact(dict(command=COMMAND) if name == "pi" else dict(command=COMMAND, cwd="."))
         message["tool_calls"] = [dict(id="call_0", type="function", function=dict(name=tool, arguments=args))]
     choice = dict(index=0, message=message, finish_reason="tool_calls" if tool else "stop")
     usage = dict(prompt_tokens=10, completion_tokens=5, prompt_cache_hit_tokens=2,
                  prompt_cache_miss_tokens=8, total_tokens=15)
-    reply = dict(id="completion", model=MU_MODEL, object="chat.completion", choices=[choice], usage=usage)
-    return (compact(reply) + "\n").encode()
+    reply = dict(id="completion", model=MODEL, object="chat.completion", choices=[choice], usage=usage)
+    return compact(reply).encode()
 
 
-def chat_frame(tool):
-    message = dict(role="assistant", content=None if tool else "control-complete")
-    if tool:
-        message["tool_calls"] = [dict(id="call_0", index=0, type="function",
-                                      function=dict(name=tool, arguments=compact(dict(command=COMMAND))))]
-    wire = ""
-    for delta, stop in [(message, None), ({}, "tool_calls" if tool else "stop")]:
-        chunk = dict(id="completion", created=1, object="chat.completion.chunk", model=MODEL,
-                     choices=[dict(index=0, delta=delta, finish_reason=stop)])
-        if stop:
-            chunk["usage"] = dict(prompt_tokens=10, completion_tokens=5, total_tokens=15)
-        wire += f"data: {compact(chunk)}\n\n"
-    return (wire + "data: [DONE]\n\n").encode()
-
-
-def responses_frame(tool):
+def responses_reply(tool):
     identifier = "resp_0" if tool else "resp_1"
     if tool:
         arg = {"exec_command": dict(cmd=COMMAND), "shell_command": dict(command=COMMAND),
                "shell": dict(command=["/bin/sh", "-c", COMMAND])}[tool]
         item = dict(type="function_call", id="fc_0", call_id="call_0", name=tool,
                     status="completed", arguments=compact(arg))
-        start = dict(item, status="in_progress", arguments="")
     else:
         item = dict(type="message", id="msg_1", role="assistant", status="completed",
                     content=[dict(type="output_text", text="control-complete", annotations=[])])
-        start = dict(item, status="in_progress", content=[])
-    usage = dict(input_tokens=10, output_tokens=5, total_tokens=15, input_tokens_details={"cached_tokens": 0})
+    usage = dict(input_tokens=10, output_tokens=5, total_tokens=15, input_tokens_details={"cached_tokens": 2})
     result = dict(id=identifier, model=MODEL, object="response", status="completed", output=[item], usage=usage)
-    events = [
-        ("response.created", dict(response=dict(id=identifier, status="in_progress"))),
-        ("response.output_item.added", dict(output_index=0, item=start)),
-        ("response.output_item.done", dict(output_index=0, item=item)),
-        ("response.completed", dict(response=result)),
-    ]
-    wire = ""
-    for index, (kind, fields) in enumerate(events):
-        payload = dict(type=kind, sequence_number=index, **fields)
-        wire += f"event: {kind}\ndata: {compact(payload)}\n\n"
-    return wire.encode()
+    return compact(result).encode()
 
 
 class Control:
@@ -98,16 +71,16 @@ class Control:
         self.name, self.limit, self.proof = name, limit, proof
         self.endpoint = {"pi": "/v1/chat/completions", "codex": "/responses"}.get(name, "stdio")
         check(name in CLIENTS, "unknown client")
-        self.model = MODEL if name in ENTRY else MU_MODEL
         self.tools = []
         self.dispatched = self.blocked = 0
         self.failure = None
 
-    def reply(self, data):
+    def reply(self, data, *, upstream=False):
         if self.dispatched >= self.limit:
             self.blocked += 1
             raise OverflowError("dispatch budget")
-        check(data["model"] == self.model and data["stream"] is (self.name in ENTRY), "unexpected model or streaming mode")
+        check(data["model"] == MODEL and data["stream"] is (self.name in ENTRY and not upstream),
+              "unexpected model or streaming mode")
         if self.name != "codex":
             messages = data["messages"]
             feedback = [(m.get("tool_call_id"), m.get("content")) for m in messages if m["role"] == "tool"]
@@ -128,9 +101,22 @@ class Control:
             check(len(feedback) == 1 and feedback[0][0] == "call_0" and self.proof in compact(feedback[0][1]),
                   "missing correlated runtime evidence")
         self.dispatched += 1
+        return responses_reply(tool) if self.name == "codex" else chat_reply(tool, self.name)
+
+    def exchange(self, body, reader, writer):
+        check(not self.failure and b"\n" not in body and b"\r" not in body, "invalid client frame")
+        expected = self.reply(json.loads(body))
+        key = f"{self.name}-{self.limit}-{self.dispatched} ".encode()
+        writer.write(b"EXCHANGE " + key + body + b"\n")
+        writer.flush()
+        # This fixture produces only short, predetermined replies.
+        line = reader.readline(65537)
+        prefix = b"REPLY " + key + hashlib.sha256(expected).hexdigest().encode() + b" "
+        check(len(line) <= 65536 and line.startswith(prefix) and line.endswith(b"\n"), "unexpected reply")
+        wire = base64.b64decode(line[len(prefix):-1], validate=True)
         if self.name not in ENTRY:
-            return submission_frame(tool)
-        return chat_frame(tool) if self.name == "pi" else responses_frame(tool)
+            check(wire == expected, "changed μ response")
+        return wire
 
 
 class Fixture(BaseHTTPRequestHandler):
@@ -145,7 +131,7 @@ class Fixture(BaseHTTPRequestHandler):
             check(0 < size <= 1048576, "invalid request length")
             body = self.rfile.read(size)
             check(len(body) == size, "incomplete request")
-            reply = control.reply(json.loads(body))
+            reply = control.exchange(body, *self.server.channel)
         except OverflowError:
             self.send_error(400, "dispatch budget")
             return
@@ -165,20 +151,28 @@ def settings(name, home, endpoint):
     if name == "pi":
         env["PI_CODING_AGENT_DIR"] = str(home)
         provider = dict(baseUrl=endpoint + "/v1", api="openai-completions", apiKey="offline-placeholder",
-                        compat=dict(supportsStore=False, supportsDeveloperRole=False),
-                        models=[dict(id=MODEL, reasoning=False, contextWindow=131072, maxTokens=4096)])
+                        compat=dict(supportsStore=False, supportsDeveloperRole=False,
+                                    requiresReasoningContentOnAssistantMessages=True,
+                                    supportsReasoningEffort=True, thinkingFormat="deepseek"),
+                        models=[dict(id=MODEL, reasoning=True, contextWindow=131072, maxTokens=4096)])
         config = compact(dict(providers={"fixture": provider}))
         (home / "models.json").write_text(config)
         args = ["--print", "--offline", "--no-session", "--no-extensions", "--no-skills",
-                "--no-mcp", "--no-context-files", "--provider", "fixture", "--model", MODEL,
+                "--no-mcp", "--no-context-files", "--provider", "fixture", "--model", MODEL, "--thinking", "high",
                 "--tools", "read,write,edit,bash", "--", PROMPT]
     else:
         env["CODEX_HOME"] = str(home)
         config = f'''model = "{MODEL}"
 model_provider = "fixture"
+model_reasoning_effort = "high"
 web_search = "disabled"
 approval_policy = "never"
 check_for_update_on_startup = false
+[features]
+goals = false
+view_image = false
+[agents]
+enabled = false
 [model_providers.fixture]
 name = "Local fixture"
 wire_api = "responses"
@@ -200,11 +194,8 @@ def identity(uid):
 
 
 @contextmanager
-def console(http):
+def console():
     # Only the trusted driver inherits this descriptor. Clients get pipes or loopback.
-    if http:
-        yield ()
-        return
     with open("/dev/console", "r+b", buffering=0) as port:
         previous = termios.tcgetattr(port)
         try:
@@ -220,30 +211,25 @@ def service(name, limit, *ports):
     proof = Path("proof").read_text().strip()
     check(len(proof) == 32, "missing proof")
     control = Control(name, limit, proof)
-    if name in ENTRY:
-        with HTTPServer(("127.0.0.1", 0), Fixture) as server:
-            server.control = control
-            server.timeout = 1
-            print(f"http://127.0.0.1:{server.server_port}", flush=True)
-            while True:
-                readable, _, _ = select.select([server, sys.stdin], [], [], 55)
-                check(readable, "no client activity")
-                if sys.stdin in readable:
-                    break
-                server.handle_request()
-    else:
-        print("stdio", flush=True)
-        descriptor, = ports
-        with os.fdopen(int(descriptor), "rb") as reader, os.fdopen(os.dup(int(descriptor)), "wb") as writer:
+    descriptor, = ports
+    with os.fdopen(int(descriptor), "rb") as reader, os.fdopen(os.dup(int(descriptor)), "wb") as writer:
+        if name in ENTRY:
+            with HTTPServer(("127.0.0.1", 0), Fixture) as server:
+                server.control = control
+                server.channel = (reader, writer)
+                server.timeout = 1
+                print(f"http://127.0.0.1:{server.server_port}", flush=True)
+                while True:
+                    readable, _, _ = select.select([server, sys.stdin], [], [], 55)
+                    check(readable, "no client activity")
+                    if sys.stdin in readable:
+                        break
+                    server.handle_request()
+        else:
+            print("stdio", flush=True)
             while line := sys.stdin.buffer.readline(1048577):
                 check(len(line) <= 1048576 and line.endswith(b"\n"), "invalid JSON line")
-                expected = control.reply(json.loads(line))
-                key = f"{name}-{limit}-{control.dispatched} ".encode()
-                writer.write(b"EXCHANGE " + key + line)
-                writer.flush()
-                reply = reader.readline(1048577)
-                check(reply == b"REPLY " + key + expected, "unexpected metered response")
-                sys.stdout.buffer.write(reply.removeprefix(b"REPLY " + key))
+                sys.stdout.buffer.write(control.exchange(line[:-1], reader, writer) + b"\n")
                 sys.stdout.flush()
     check(not control.failure, control.failure)
     print(compact(dict(endpoint=control.endpoint, tools=control.tools, dispatched=control.dispatched,
@@ -287,7 +273,7 @@ def command_for(name, limit, home, url):
         check(version == {"pi": "1.12.0", "codex": "codex-cli 0.180.0"}[name], "client version mismatch")
     else:
         env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "LC_ALL": "C.UTF-8"}
-        command = [f"/tmp/build-{name}/probe", str(limit), MU_MODEL, PROMPT, compact(dict(command=COMMAND, cwd="."))]
+        command = [f"/tmp/build-{name}/probe", str(limit), MODEL, PROMPT, compact(dict(command=COMMAND, cwd="."))]
         version = json.loads(Path("/revisions.json").read_bytes())[name]
         config = hashlib.sha256(compact(command).encode()).hexdigest()
     return env, ["/usr/bin/setpriv", "--nnp", "/job", "launch", name, *command], config, version
@@ -299,7 +285,7 @@ def run(name, limit):
     service_cmd = ["/usr/bin/setpriv", "--nnp", "/job", "serve", name, str(limit)]
     service_env = {"PATH": "/usr/bin:/bin", "HOME": str(PRIVATE.parent), "LC_ALL": "C.UTF-8"}
     with tempfile.TemporaryDirectory(prefix="client-") as location, tempfile.TemporaryFile() as output, \
-            console(http) as ports, \
+            console() as ports, \
             subprocess.Popen([*service_cmd, *map(str, ports)], pass_fds=ports, **role(DRIVER, service_env),
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as driver:
         try:
@@ -335,7 +321,7 @@ def run(name, limit):
         limit == 1 and not closed and (
             http and transport["refused"] == 1 and process.returncode == 1 and not budget or
             not http and not transport["refused"] and process.returncode == 3 and budget))
-    row = dict(client=name, version=version, client_uid=uid, model=MODEL if http else MU_MODEL, transport="local_fixture",
+    row = dict(client=name, version=version, client_uid=uid, model=MODEL, transport="local_fixture",
                config_sha256=config, limit=limit, feedback=transport["dispatched"] == 2, complete=closed,
                native_budget=budget, client_exit=process.returncode, passed=bool(passed), **transport,
                elapsed_ms=int((time.monotonic()-start)*1000))

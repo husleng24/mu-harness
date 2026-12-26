@@ -4,8 +4,9 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from guest import MU_MODEL
+from guest import MODEL, chat_reply, responses_reply
 from ledger import Simulation
+from goal.test_cli_request import pi, codex
 
 
 def request(feedback=False):
@@ -14,7 +15,7 @@ def request(feedback=False):
         messages.extend([dict(role="assistant", content=None, tool_calls=[dict(id="call_0", type="function",
                          function=dict(name="bash", arguments="{}"))]),
                          dict(role="tool", tool_call_id="call_0", content="proof-value")])
-    return json.dumps(dict(model=MU_MODEL, messages=messages, stream=False,
+    return json.dumps(dict(model=MODEL, messages=messages, stream=False,
                            max_tokens=4096, reasoning_effort="high", tool_choice="auto",
                            tools=[dict(type="function", function=dict(name="bash", description="command",
                                        parameters=dict(type="object", properties={})))])).encode()
@@ -34,8 +35,30 @@ class SimulationTests(unittest.TestCase):
                     response = self.run.exchange(key, request(n == 2))
                     choice, = json.loads(response)["choices"]
                     self.assertEqual(choice["finish_reason"], "stop" if n == 2 else "tool_calls")
+        self.assertEqual(len(self.run.receipts), 6)
+        self.assertIsNone(self.run.book.status()["pending"])
+        self.assertNotIn("proof-value", str(self.run.receipts))
+        with self.assertRaises(ValueError):
+            self.run.finish()
+        for name, sample in (("pi", pi), ("codex", codex)):
+            for limit in (2, 1):
+                packet = sample()
+                for n in range(1, limit + 1):
+                    if n == 2:
+                        if name == "pi":
+                            call = json.loads(chat_reply("bash", name))["choices"][0]["message"]
+                            packet["messages"].extend([call, dict(role="tool", tool_call_id="call_0",
+                                                                  content="proof-value")])
+                        else:
+                            call, = json.loads(responses_reply("exec_command"))["output"]
+                            packet["input"].extend([call, dict(type="function_call_output", call_id="call_0",
+                                                               id=None, output="proof-value")])
+                    key = f"{name}-{limit}-{n}".encode()
+                    response = self.run.exchange(key, json.dumps(packet).encode())
+                    self.assertIn(b"call_0" if n == 1 else b"control-complete", response)
+                    self.assertIn(b"data: [DONE]" if name == "pi" else b"event: response.completed", response)
         totals = self.run.finish()
-        self.assertEqual(totals["settled"], 6)
+        self.assertEqual(totals["settled"], 12)
         self.assertEqual(totals["pending"], 0)
         self.assertFalse(totals["external_inference"])
         self.assertNotIn("proof-value", str(totals))
