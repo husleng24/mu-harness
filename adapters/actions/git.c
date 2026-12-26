@@ -15,7 +15,7 @@ const char *mu_git_run(git_t *g, const place_t *at, const mu_cancel_t *cancel, c
     size_t i = 0;
     while (argv[i]) ++i;
     for (; *args && i+1 < sizeof(argv)/sizeof(*argv); ++args) argv[i++] = *args;
-    if (*args || g->files || g->execution) return "Git command owner unavailable";
+    if (*args || g->execution) return "Git command owner unavailable";
     g->execution = mu_environment_open(&(mu_environment_config_t){
         .workspace=at->path, .identity=&at->id, .timeout_ms=g->timeout_ms});
     if (!g->execution) return "Git workspace changed or inaccessible";

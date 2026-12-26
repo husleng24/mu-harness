@@ -1,19 +1,92 @@
 #define _POSIX_C_SOURCE 200809L
 #include "environment.h"
 #include "check.h"
+#include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 static int cancelled(void *ctx) { (void)ctx; return 1; }
+
+static void background(const char *path, const mu_workspace_id_t *id)
+{
+    char arg[] = "a b;false", handle[MU_JOB_HANDLE];
+    const char *argv[] = {"sh", "-c", "read x && printf '%s:%s' \"$1\" \"$x\"", "fixture", arg, NULL};
+    mu_cancel_t cancel = {0}, stop = {cancelled, NULL};
+    mu_jobs_t *jobs = mu_jobs_log_open();
+    mu_job_status_t status;
+    unsigned char bytes[32];
+    uint64_t first;
+    size_t n, i;
+    CHECK(jobs && mu_jobs_launch(jobs, ".", argv, 0, &cancel, handle) && !*handle);
+    CHECK(!mu_jobs_enable_background(jobs, path, id, 5000));
+    CHECK(mu_jobs_launch(jobs, ".", argv, 0, &stop, handle) && !*handle);
+    CHECK(!mu_jobs_launch(jobs, ".", argv, 0, &cancel, handle));
+    strcpy(arg, "changed");
+    CHECK(!mu_jobs_send(jobs, handle, (const unsigned char *)"ok\n", 3, 1));
+    for (i = 0; i < 2500; ++i) {
+        CHECK(!mu_jobs_status(jobs, handle, &status));
+        if (status.done) break;
+        (void)poll(NULL, 0, 2);
+    }
+    CHECK(status.done && status.closed && !status.cleanup && !status.code && !status.incomplete);
+    CHECK(!mu_jobs_read(jobs, handle, 0, 0, bytes, sizeof(bytes), &first, &n, &status));
+    CHECK(!first && n == 12 && !memcmp(bytes, "a b;false:ok", n));
+    CHECK(!mu_jobs_forget(jobs, handle) && mu_jobs_status(jobs, handle, &status));
+    CHECK(!mu_jobs_launch(jobs, ".", argv, 0, &cancel, handle));
+    CHECK(!mu_jobs_stop_all(jobs) && !mu_jobs_status(jobs, handle, &status));
+    CHECK(status.done && status.stopped && !status.cleanup && !mu_jobs_close(jobs));
+    CHECK(waitpid(-1, NULL, WNOHANG) == -1 && errno == ECHILD);
+}
+
+static void stage(const char *path, const mu_workspace_id_t *id)
+{
+    const char *error;
+    mu_cancel_t cancel = {0};
+    mu_stage_t *owner;
+    CHECK(!mu_stage_open(path, id, "AGENTS.md", &cancel, &error));
+    owner = mu_stage_open(path, id, "out", &cancel, &error);
+#ifdef __APPLE__
+    {
+        mu_environment_config_t cfg = {.workspace=path, .write=1, .timeout_ms=5000, .stage=owner};
+        mu_environment_t *env;
+        mu_execution_t result;
+        const char *argv[] = {"/bin/bash", "-c", "printf one > out", NULL};
+        char data[8];
+        size_t n;
+        CHECK(owner && !error && !mu_environment_open(&cfg));
+        cfg.identity = id;
+        cfg.logs = mu_jobs_open(path, id, 5000);
+        CHECK(cfg.logs && !mu_environment_open(&cfg) && !mu_jobs_close(cfg.logs));
+        cfg.logs = NULL;
+        env = mu_environment_open(&cfg);
+        CHECK(env && mu_environment_replace(env, "input", NULL, "other", &cancel).error);
+        CHECK(!mu_environment_run(env, "dir", argv, &cancel, &result) && result.error && !result.started);
+        CHECK(!mu_environment_run(env, ".", argv, &cancel, &result) && !result.error);
+        CHECK(mu_environment_read(env, "out", &cancel, data, sizeof(data), &n, &error) == MU_WORKSPACE_OK);
+        CHECK(n == 3 && !strcmp(data, "one"));
+        CHECK(!mkdir("unexpected", 0700));
+        CHECK(!mu_environment_run(env, ".", argv, &cancel, &result) && result.error && !result.started);
+        CHECK(mu_environment_replace(env, "out", "one", "two", &cancel).error);
+        CHECK(mu_environment_read(env, "out", &cancel, data, sizeof(data), &n, &error) == MU_WORKSPACE_ERROR && !n);
+        CHECK(!mu_environment_close(env) && !mu_stage_close(owner));
+        CHECK(!rmdir("unexpected") && !unlink("out"));
+    }
+#else
+    CHECK(!owner && error && strstr(error, "No unrestricted fallback"));
+#endif
+}
 
 int main(void)
 {
     char path[] = MU_TEST_TMP "/env-XXXXXX", saved[4096], bytes[256];
     const char *error, *argv[] = {"/bin/sh", "project-check", "a b;false", NULL};
     const char *short_command[] = {"true", NULL};
+    const char *long_command[] = {"head", "-c", "65540", "/dev/zero", NULL};
     const char *script = "test \"$1\" = 'a b;false' || exit 9\nprintf X >> effects\n"
         "i=0; while [ $i -lt 300 ]; do printf 0123456789; i=$((i+1)); done\n"
         "printf 'FAIL expected=42\\n'; exit 7\n";
@@ -64,7 +137,18 @@ int main(void)
     CHECK(n == 1 && bytes[0] == 'X');
     effect = mu_environment_replace(env, "effects", "X", "Y", &cancel);
     CHECK(!effect.error && effect.applied == 1 && effect.durable);
+    CHECK(mu_environment_replace(env, "effects", "Y", "\xff", &cancel).error);
+    CHECK(!mu_environment_run(env, ".", long_command, &cancel, &result) && !result.error && *result.log);
+    CHECK(!mu_jobs_read(cfg.logs, result.log, 0, 0, page, sizeof(page), &first, &n, &status));
+    CHECK(first == 4 && n == sizeof(page) && !status.incomplete && status.next[0] == 65540);
+    CHECK(mu_jobs_page(cfg.logs, result.log, 0, 0, "", page, sizeof(page), &first, &n, &status));
+    CHECK(!mu_environment_run(env, ".", long_command, &cancel, &result) && !result.error);
+    error = mu_jobs_status(cfg.logs, log, &status);
+    CHECK(error && !strcmp(error, "Expired foreground log"));
     CHECK(!mu_environment_close(env) && !mu_jobs_close(cfg.logs));
-    CHECK(!unlink("link") && !unlink("effects") && !unlink("project-check") && !chdir(saved) && !rmdir(path));
+    CHECK(!unlink("link"));
+    background(path, &id);
+    stage(path, &id);
+    CHECK(!unlink("effects") && !unlink("project-check") && !chdir(saved) && !rmdir(path));
     return 0;
 }

@@ -32,7 +32,8 @@ typedef struct {
  * access, even if write is false. Isolated execution requires a previously
  * admitted, exclusively held private stage and the supported Darwin profile.
  * It confines writes to the specified leaf, forbids background execution and
- * requires cwd ".". Callers check drift at approval and publication boundaries.
+ * requires cwd ".". Reads, mutations and launches reject detected stage drift.
+ * Callers also check drift at approval and publication boundaries.
  * Unsupported restrictions fail closed. */
 mu_environment_t *mu_environment_open(const mu_environment_config_t *config);
 /** Close after outstanding calls. NULL succeeds. Nonzero retains the owner

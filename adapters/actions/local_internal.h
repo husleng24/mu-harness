@@ -27,11 +27,6 @@ int mu_files_read(mu_files_t *files, const mu_request_t *request, const mu_cance
 void mu_files_finish_read(mu_files_t *files, mu_action_status_t status);
 int mu_files_execute(mu_files_t *files, mu_local_operation_t operation, const mu_request_t *request,
                      const mu_cancel_t *cancel, mu_tool_output_t *out, mu_changes_t *changes);
-/* Locally approved text transfer. NULL expected requires an absent target.
- * On success or execution failure, the standard write receipt borrows files. */
-typedef struct { const char *path, *expected, *replacement; } mu_install_t;
-int mu_files_install(mu_files_t *files, const mu_install_t *install, const mu_cancel_t *cancel,
-                     mu_tool_output_t *out, mu_changes_t *changes);
 /* Copy preimages before replacement; no allocation may be needed to settle it. */
 int mu_changes_enter(mu_changes_t *changes);
 void mu_changes_command(mu_changes_t *changes, size_t request, const mu_tool_output_t *out);

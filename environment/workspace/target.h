@@ -1,6 +1,6 @@
 #ifndef MU_TARGET_H
 #define MU_TARGET_H
-#include "internal.h"
+#include "operations.h"
 
 /* A single inspected preimage. Always finish, even after failed inspection.
  * The action layer may build an edit, reserve its receipt and check evidence

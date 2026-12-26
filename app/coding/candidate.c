@@ -1,5 +1,6 @@
 #include "candidate.h"
-#include "actions/local_internal.h"
+#include "actions/workspace.h"
+#include "workspace/operations.h"
 #include "shared/text.h"
 #include <stdlib.h>
 #include <string.h>
@@ -13,7 +14,7 @@ struct mu_candidate {
     mu_workspace_id_t identity, target;
     int reviewed, attempted;
     char expected[TRANSFER + 1], checked[TRANSFER + 1];
-    mu_files_t *publisher;
+    mu_environment_t *publisher;
 };
 
 static const char conflict[] = "Delivery target exists or is inaccessible. No overwrite";
@@ -48,7 +49,7 @@ static int absent(const mu_candidate_t *c, const mu_cancel_t *cancel)
 int mu_candidate_close(mu_candidate_t *c)
 {
     if (!c) return 0;
-    if (c->publisher && mu_files_close(c->publisher)) return 1;
+    if (mu_environment_close(c->publisher)) return 1;
     c->publisher = NULL;
     if (mu_stage_close(c->stage)) return 1;
     free(c);
@@ -133,8 +134,6 @@ const char *mu_candidate_review(mu_candidate_t *c, const mu_cancel_t *cancel, ch
 const char *mu_candidate_accept(mu_candidate_t *c, const mu_cancel_t *cancel, char *text, size_t capacity)
 {
     const char *error;
-    mu_tool_output_t out = {0};
-    mu_install_t op = {c->output, NULL, c->checked};
     if (text && capacity) *text = 0;
     if (!c->reviewed) return "No pending delivery preview";
     c->reviewed = 0;
@@ -145,10 +144,10 @@ const char *mu_candidate_accept(mu_candidate_t *c, const mu_cancel_t *cancel, ch
     /* The complete reviewed bytes equal the immutable pinned image. Never
      * reopen a mutable path as the source after the final comparison. NULL
      * preimage requires exclusive creation even if the name races this call. */
-    if (mu_files_open(&(mu_environment_config_t){.workspace=c->destination, .identity=&c->target, .write=1}, &c->publisher)) return changed;
-    if (mu_files_install(c->publisher, &op, cancel, &out, NULL)) return "Delivery receipt unavailable. Inspect target";
-    memcpy(text, out.output.data, out.output.size);
-    text[out.output.size] = 0;
-    if (out.status != MU_ACTION_OK) return "Delivery unconfirmed. Inspect target and receipt";
+    c->publisher = mu_environment_open(&(mu_environment_config_t){
+        .workspace=c->destination, .identity=&c->target, .write=1});
+    if (!c->publisher) return changed;
+    if (mu_workspace_transfer(c->publisher, c->output, NULL, c->checked, cancel, NULL, text))
+        return *text ? "Delivery unconfirmed. Inspect target and receipt" : "Delivery receipt unavailable. Inspect target";
     return verify(c, cancel, 1);
 }

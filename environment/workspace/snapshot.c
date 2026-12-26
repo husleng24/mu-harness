@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #define _FILE_OFFSET_BITS 64
+#include "internal.h"
 #include "target.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -9,10 +10,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <sys/xattr.h>
-#ifdef __APPLE__
-#include <sys/acl.h>
-#endif
 #include <unistd.h>
 
 #define PATH_CAP MU_WORKSPACE_PATH_CAP
@@ -294,6 +291,10 @@ mu_workspace_result_t mu_workspace_read_bytes(const char *workspace, const mu_wo
 mu_workspace_result_t mu_environment_read(mu_environment_t *env, const char *path,
     const mu_cancel_t *cancel, char *buffer, size_t capacity, size_t *size, const char **error)
 {
+    if (env->stage && (*error = mu_stage_check(env->stage, cancel)) != NULL) {
+        *size = 0;
+        return stopped(cancel) ? MU_WORKSPACE_CANCELLED : MU_WORKSPACE_ERROR;
+    }
     return read_bytes(env->root, NULL, NULL, path, cancel, buffer, capacity, size, NULL, error);
 }
 

@@ -1,7 +1,7 @@
 #ifndef MU_GIT_INTERNAL_H
 #define MU_GIT_INTERNAL_H
 #include "workspace.h"
-#include "local_internal.h"
+#include "workspace/operations.h"
 #include "shared/text.h"
 
 #define MU_GIT_INVENTORY (4u*1024u*1024u)
@@ -11,7 +11,6 @@ typedef struct { char path[MU_WORKSPACE_PATH_CAP]; mu_workspace_id_t id; } place
 typedef struct {
     uint64_t timeout_ms;
     mu_environment_t *execution;
-    mu_files_t *files;
     mu_workspace_id_t registry;
     int bound;
     char *data;

@@ -11,7 +11,7 @@ typedef enum {
     MU_WORKSPACE_ERROR, /**< Invalid configuration, file/type/size/text/I/O or cleanup failure. */
     MU_WORKSPACE_CANCELLED /**< Cooperative cancellation with successful resource cleanup. */
 } mu_workspace_result_t;
-/** Read a whole text file using the file tools' directory and inode checks.
+/** Read a whole text file using directory and inode checks.
  * Caller must already authorize this read; this function does not grant access
  * or schedule Host/kernel events. Workspace is an existing absolute directory
  * other than /; paths are at most 1023 bytes with no empty/dot/link components.

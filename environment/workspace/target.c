@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #define _FILE_OFFSET_BITS 64
+#include "internal.h"
 #include "target.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -178,7 +179,7 @@ const char *mu_target_publish(mu_environment_t *env, mu_target_t *t,
     error = stopped(cancel) ? "cancelled_after_replace" : NULL;
 done:
     /* Preserve the primary operation error while exposing cleanup failure too.
-     * Linux close consumes an t->fd on late error; never retry its numeric value. */
+     * Linux close consumes the descriptor even on a late error. Never retry it. */
     if (temp >= 0 && close(temp) != 0) t->result.cleanup_error = "temporary_close";
     if (temporary[0] != 0 && unlinkat(t->parent, temporary, 0) != 0 && errno != ENOENT) {
         env->pending_directory = t->parent; t->parent = -1;

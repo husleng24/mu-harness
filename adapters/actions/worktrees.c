@@ -93,8 +93,6 @@ int mu_trees_close(mu_trees_t *t)
     if (!t) return 0;
     if (mu_environment_close(t->git.execution)) return 1;
     t->git.execution = NULL;
-    if (t->git.files && mu_files_close(t->git.files)) return 1;
-    t->git.files = NULL;
     if (t->lease>=0) {
         int fd = t->lease;
         t->lease = -1;
@@ -110,10 +108,12 @@ static int area_fd(mu_trees_t *t)
 {
     struct stat st;
     int fd;
-    if (t->git.files || mu_files_open(&(mu_environment_config_t){.workspace=t->area.path,.identity=&t->area.id}, &t->git.files)) return -1;
-    fd = mu_files_directory(t->git.files,".");
-    if (mu_files_close(t->git.files)) { if (fd>=0) (void)close(fd); return -1; }
-    t->git.files = NULL;
+    if (t->git.execution) return -1;
+    t->git.execution = mu_environment_open(&(mu_environment_config_t){.workspace=t->area.path,.identity=&t->area.id});
+    if (!t->git.execution) return -1;
+    fd = mu_workspace_directory(t->git.execution,".");
+    if (mu_environment_close(t->git.execution)) { if (fd>=0) (void)close(fd); return -1; }
+    t->git.execution = NULL;
     if (fd>=0 && (fstat(fd,&st) || !matches(&st,t->area.id) || st.st_uid!=geteuid() || (st.st_mode & 077u))) {
         (void)close(fd); return -1;
     }
@@ -195,17 +195,16 @@ static void preview(mu_text_t *out, const char *path, const content_t *before, c
 static const char *install(mu_trees_t *t, const place_t *at, const char *path, const char *before,
                            const char *after, const mu_cancel_t *cancel, mu_changes_t *changes, mu_text_t *result)
 {
-    mu_tool_output_t out = {0};
-    mu_install_t operation = {path,before,after};
+    char receipt[MU_LOCAL_OUTPUT_CAP];
     const char *error = NULL;
-    if (t->git.files || mu_files_open(&(mu_environment_config_t){.workspace=at->path,.identity=&at->id,.write=1}, &t->git.files)) return changed;
-    if (mu_files_install(t->git.files,&operation,cancel,&out,changes)) error = "Transfer observation unavailable";
-    else {
-        if (result) mu_text_add(result,"%.*s\n",(int)out.output.size,(const char *)out.output.data);
-        if (out.status != MU_ACTION_OK) error = "Transfer not confirmed. Inspect the target and receipt";
-    }
-    if (mu_files_close(t->git.files)) return "Transfer cleanup incomplete";
-    t->git.files = NULL;
+    if (t->git.execution) return changed;
+    t->git.execution = mu_environment_open(&(mu_environment_config_t){.workspace=at->path,.identity=&at->id,.write=1});
+    if (!t->git.execution) return changed;
+    if (mu_workspace_transfer(t->git.execution,path,before,after,cancel,changes,receipt))
+        error = *receipt ? "Transfer not confirmed. Inspect the target and receipt" : "Transfer observation unavailable";
+    if (result && *receipt) mu_text_add(result,"%s\n",receipt);
+    if (mu_environment_close(t->git.execution)) return "Transfer cleanup incomplete";
+    t->git.execution = NULL;
     return error;
 }
 
