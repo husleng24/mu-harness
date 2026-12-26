@@ -1,6 +1,6 @@
 # Environment First 第三轮：以架构真正完成为目标
 
-**R23–R32 已完成离线验收。** R33 同题预演通过，真实对照待受控凭据。参见[本轮验收记录](#本轮验收记录)及[继续条件](environment-pair.md)。
+**R23–R32 已完成离线验收。** R33 同题预演与真实对照均通过。参见[本轮验收记录](#本轮验收记录)及[DeepSeek 配对结果](environment-pair.md)。
 
 此前由 `15d756e` 记录目标，R17 设计 `21f2090`，R18 入口统一至 `820083b`，R19 独立调用 `e72097f`，R20 证据关联 `bdd8c41`。R21 `8999b15` 统一会话未决处理，`ddef9d6` 修复 Darwin 输入管道。R22 `a5a4389` 完成 C 阶段离线验收。基线 `220df30`，分支 `refactor/environment-first`，工作树 `../mu-environment`。承接[第一轮](refactor-impl-plan.md)和[第二轮](environment-boundaries.md)。续做先核对工作树、提交、[工程规范](../AGENTS.md)、[架构](design.md)、当前阶段、相关模块契约和实际调用者。先写设计和停止条件，再实施，随提交更新本页。历史成绩不算本轮验收。
 
@@ -164,4 +164,4 @@ Darwin 无前端 sanitizer 全量运行的 `task` 被 SIGPIPE 终止，单独重
 - [六种上下文策略及分页](environment-context.md)和[跨实例恢复](environment-recovery.md)有单独的失败证据。Linux 首次全量回归的两项失败分别来自关闭的客机回环接口和 Checkpoint 连续读页重复发送未变规则。仅启用客机本地回环，保留无外网配置。连续页保持原预算，规则不可见时仍拒绝编辑。四组原分页断言未改。
 - Darwin ARM64 使用 `cmake --build` 和 `ctest --no-tests=error --output-on-failure`。Debug ASan/UBSan 下独立工具（Host OFF）10/10、常规工具 21/21、Codex + TUI 无 Store 48/48、有 Store 59/59。七模型、TUI、Store 的 Release 64/64。一次终端测试在 971 字节重绘的第 669 字节先读到第二行活动，旧输出仍在下一行。保留内容断言，等待该帧恢复光标后检查。相同分段输入由失败变为通过，另行复跑 10/10。离线 `cd benchmarks/live && python3 -B -m unittest discover` 通过 106 项。
 - Alpine/musl 的全产品构建遇到升级器依赖 `posix_spawn_file_actions_addclosefrom_np`，未改动更新策略或声称支持此构建。改用 Debian 13 ARM64、glibc 2.41、GCC 14.2、CMake 3.31.6 的离线客机，非特权用户运行七模型、Store、TUI 的 Release CTest。121/121 通过。独立 `mu-minimal` 的两行结果与预期逐字节相同。同一份 562 文件的构建输入另跑 Debug（Tools、Store、ASan、UBSan），48/48 通过。检查了二进制实际链接的 sanitizer，启用泄漏检查，无诊断。日志在本机临时目录 `/private/tmp/mu-glibc-arm64.zCVPWKqY/matrix3.log` 和 `/private/tmp/mu-glibc-asan.2EETe0nO/core.log`。未验证 x86_64 发布二进制、签名或实际发行。
-- [R33 预注册与复验入口](environment-pair.md)。本地 Decision 和 Keep 的两组预演均通过。线上对照已获新授权，当前进程没有所需变量，未发请求。未测真实模型任务成功率或相对质量。继续前须核实尚未使用预算，不能复用本地模拟结果作为在线样本。
+- [R33 预注册与实测结果](environment-pair.md)。提交 `c6d37ff` 经本地预演和一次真实 DeepSeek 同题对照。Decision 和 Keep 各 4 次请求，各完成一次编辑、读回与两项独立检查。合计保守估算 ¥0.040190，无未确认请求。本次配对已结束，不能据此推断普遍优势。
