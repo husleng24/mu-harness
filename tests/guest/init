@@ -1,0 +1,53 @@
+#!/usr/bin/busybox sh
+set -eu
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME=/root LC_ALL=C.UTF-8 TERM=xterm-256color
+bb=/usr/bin/busybox
+if [ -f /stdio ]; then
+    exec 3<>/dev/console >/dev/null 2>&1
+    $bb stty raw -echo <&3
+fi
+# Namespace tests need a root that supports pivot_root.
+if [ ! -e /switched ] && [ -x /usr/bin/bwrap ]; then
+    $bb mount -t tmpfs -o size=1400m tmpfs /mnt
+    for entry in /*; do
+        [ "$entry" = /mnt ] || $bb cp -a "$entry" /mnt/
+    done
+    $bb touch /mnt/switched
+    exec $bb switch_root /mnt /init
+fi
+$bb mount -t devtmpfs devtmpfs /dev
+$bb mkdir -p /dev/pts /dev/shm /var/tmp /tmp/home
+$bb mount -t devpts devpts /dev/pts -o mode=620,ptmxmode=666
+$bb mount -t tmpfs tmpfs /dev/shm
+$bb mount -t proc proc /proc
+$bb mount -t sysfs sysfs /sys
+$bb mount -t cgroup2 none /sys/fs/cgroup
+$bb ln -sf /proc/self/fd /dev/fd
+for entry in stdin:0 stdout:1 stderr:2; do
+    $bb ln -sf "/proc/self/fd/${entry#*:}" "/dev/${entry%:*}"
+done
+$bb chmod 1777 /tmp /var/tmp
+$bb chmod 666 /dev/null /dev/tty /dev/ptmx
+$bb chown 1000:1000 /tmp/home
+$bb ip link set dev lo up
+cd /sys/fs/cgroup
+$bb mkdir boot suite
+echo $$ > boot/cgroup.procs
+echo '+memory +pids +cpu' > cgroup.subtree_control
+cd /src
+rc=0
+if [ -e /stdio ]; then
+    python3 -IB /worker.py <&3 >&3 3>&- || rc=$?
+else
+    $bb uname -a
+    $bb ip link show
+    python3 -IB /worker.py </dev/null || rc=$?
+    cd /sys/fs/cgroup/suite
+    for counter in memory.peak pids.peak cpu.stat cgroup.events; do
+        echo "$counter"
+        cat "$counter"
+    done
+    grep -qx 'populated 0' cgroup.events || rc=1
+    echo "GUEST_EXIT=$rc"
+fi
+$bb poweroff -f
