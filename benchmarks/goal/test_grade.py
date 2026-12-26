@@ -45,7 +45,7 @@ class Grade(unittest.TestCase):
             with self.assertRaises(ValueError):
                 grade.parse(data, self.task, "oracle")
 
-    def test_db_uses_a_private_log_before_the_verifier(self):
+    def test_db_can_rotate_files_in_a_private_log_mount(self):
         name = "eicrud-keyset-pagination-cursor"
         image = json.loads(grade.images.SOURCE.read_bytes())["diagnostic"][name]["image"]
         command = ("cd /app && mkdir -p /logs/artifacts && git config --global --add safe.directory /app "
@@ -58,13 +58,13 @@ class Grade(unittest.TestCase):
             cache = Path(folder)
             (cache/(name+"-config.json")).write_text('{"config":{"Env":[]}}')
             program = grade.job(cache, None, name, "nop").decode()
-        stages = ["ulimit -n 65536", "test ! -L /mnt/var/log/mongod.log", "umask 077",
-                  "chown 1000:1000 /mnt/var/log/mongod.log", "test ! -w /var/log",
-                  "test -w /var/log/mongod.log", "test -w /data/db", "MONGO_LOG=ready",
+        stages = ["ulimit -n 65536", "test ! -L /mnt/var/log", "mount -t tmpfs -o mode=700,uid=1000",
+                  "test -w /var/log", "test ! -e /var/log/mongod.log", "test -w /data/db", "MONGO_LOG=ready",
                   "inside /bin/bash /tests/test.sh"]
         offsets = [program.index(k) for k in stages]
         self.assertEqual(offsets, sorted(offsets))
         self.assertNotIn("chown -R 1000:1000 /mnt/var", program)
+        self.assertNotIn("touch /mnt/var/log/mongod.log", program)
 
     def test_tar_members_are_data(self):
         buf = io.BytesIO()

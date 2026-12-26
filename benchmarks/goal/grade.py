@@ -113,7 +113,8 @@ chmod 1777 /mnt/tmp
 chown -R 1000:1000 /mnt/app /mnt/logs /mnt/data /mnt/root
 '''
     if name == "eicrud-keyset-pagination-cursor":
-        # Match the historical MongoDB control and supply the container loopback names.
+        # MongoDB rotates existing files on startup. Give it a bounded, empty
+        # log mount, leaving the image's system log directory untouched.
         program += """ulimit -n 65536
 test "$(ulimit -n)" = 65536
 echo NOFILE=65536
@@ -124,10 +125,7 @@ test -d /mnt/var
 test ! -L /mnt/var
 test -d /mnt/var/log
 test ! -L /mnt/var/log
-test ! -e /mnt/var/log/mongod.log
-test ! -L /mnt/var/log/mongod.log
-(umask 077 && touch /mnt/var/log/mongod.log)
-chown 1000:1000 /mnt/var/log/mongod.log
+mount -t tmpfs -o mode=700,uid=1000,gid=1000,nodev,noexec,nosuid,size=32m tmpfs /mnt/var/log
 """
     for leaf in ("config.json", "grader.py", "test.patch", "test.sh"):
         program += put("tests/"+leaf, files["tests/"+leaf])
@@ -144,8 +142,8 @@ chown 1000:1000 /mnt/var/log/mongod.log
 """
     if name == "eicrud-keyset-pagination-cursor":
         program += r'''inside /bin/bash -eu -c '
-test ! -w /var/log
-test -w /var/log/mongod.log
+test -w /var/log
+test ! -e /var/log/mongod.log
 test -w /data/db
 test "$(ulimit -n)" = 65536
 command -v mongod >/dev/null

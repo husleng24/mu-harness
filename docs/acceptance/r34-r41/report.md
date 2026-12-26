@@ -117,3 +117,9 @@ python3 -B tests/guest/launch.py --inputs "$INPUTS" --runtime-inputs "$RUNTIME" 
 [历史预检](../../../benchmarks/harbor/long-tasks.md)已发现 MongoDB 需要 65536 个文件描述符。两次控制预先固定该条件，只给回环地址。12 月 27 日 00:16 首次执行 `eicrud-keyset-pagination-cursor` 的空操作。NOFILE=65536，Git 收集完成，随后 VERIFIER_EXIT=1、GUEST_EXIT=1，停止该组。没有评分、模型请求、费用或重试首试。脚本摘要 `17e30330a5a4be25f841d04d42d40ff67dc595de4c72be5e4ede28da3e6620da`，启动摘要 `1a759e7859d642747be8ae30d2c2862bd140703852821f20e80055820ab54647`，原始日志摘要 `6d27d5091e8aea6990b60edc925df908ee99d60b98ef8ba39d000f42c6813d76`。
 
 检查只读盘目录项和数据库启动参数，发现原镜像的 `/var/log` 为 0:0、0755，日志文件不存在。以 1000:1000 运行的 mongod 无法建立指定日志。受信准备方现在仅创建该文件，使用 0600，所有者为 1000:1000。启动前由非特权进程核对目录不可写、日志与数据库目录可写、文件描述符上限及依赖可用。同一套 test.sh、判题材料、用户身份与超时保持不变。`python3 -B benchmarks/goal/test_grade.py` 的 6 项回归通过。D1 盘从原层再次生成，大小和 SHA-256 与第一次一致。
+
+#### D3 第二次退出与独立服务对照
+
+第二次空操作在 MONGO_LOG=ready 之后仍为 VERIFIER_EXIT=1、GUEST_EXIT=1，没有完整评分。脚本 `42afabeca5fc3def34b1fd267623bae41c6fd9e39b8bd3ab50d1c751a77f6a9d`，启动 `ccf9cef4b557899e09f4d76c7d952c96c4cbe3a1c0d2b7affd1498c556f91597`，日志 `b42711e05d13aabffec79b3758181905074618478ee7b570891d6a8e438dc6c3`。单独给日志文件写权限的方案作废。
+
+再次在专用客机复用 a1bb7e5 的初始化与 inside 降权入口，不装入判题与参考材料。`mongod --version` 退出 0。运行题库规定的 `mongod --bind_ip 127.0.0.1 --dbpath /data/db --logpath /var/log/mongod.log`，预建文件时 mongod 以 1 退出，明确报告 FileRenameFailed，代码 37。启动时轮换已有文件需要目录内的重命名权限。唯一改动是在只读来源的日志路径上覆盖一份独立空目录，命令为 `mount -t tmpfs -o mode=700,uid=1000,gid=1000,nodev,noexec,nosuid,size=32m tmpfs /mnt/var/log`。再次执行相同服务命令，原回环端口就绪，正常关闭返回 0。对照脚本 `fb91e9d7b45fd3f62952706fd66447c6935711a0cd817629c430198824588e75`，日志 `da62b9e74974c49337697e5945f792f1a38d5c68c9c7ff57de86986bfe1ec934`。两次失败均在设施准备期间，无正式请求及计分。
