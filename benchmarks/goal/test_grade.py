@@ -2,6 +2,7 @@
 import base64
 import io
 import json
+import subprocess
 import tarfile
 import unittest
 from pathlib import Path
@@ -74,6 +75,15 @@ class Grade(unittest.TestCase):
         self.assertEqual(offsets, sorted(offsets))
         self.assertNotIn("chown -R 1000:1000 /mnt/var", program)
         self.assertNotIn("touch /mnt/var/log/mongod.log", program)
+        self.assertIn(grade.CLEAN, program)
+
+    def test_clean_state_requires_a_successful_status_command(self):
+        for rc, output in [(0, ""), (1, ""), (0, " M changed")]:
+            with self.subTest(exit=rc, output=output):
+                run = subprocess.run(["/bin/bash", "-eu", "-c",
+                                      'git() { printf "%s" "$fixture"; return "$result"; }\n' + grade.CLEAN],
+                                     env=dict(fixture=output, result=str(rc)), capture_output=True)
+                self.assertEqual(run.returncode == 0, rc == 0 and not output)
 
     def test_tar_members_are_data(self):
         buf = io.BytesIO()

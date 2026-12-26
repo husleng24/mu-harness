@@ -14,6 +14,9 @@ from goal.seal import v
 # Raw object data embedded as base64 in the disposable guest initramfs.
 BUNDLE_BYTES = 8 * 1024 * 1024
 
+# Keep the assignment separate so Bash -e observes a failed Git process.
+CLEAN = 'status=$(git status --porcelain)\ntest -z "$status"'
+
 
 def material(archive, task):
     """Only selected D files may leave the pinned task archive."""
@@ -154,14 +157,14 @@ echo MONGO_LOG=ready
     program += r'''inside /bin/bash -eu -c '
 test "$(id -u)" = 1000
 cd /app
-test -z "$(git status --porcelain)"
+@CLEAN@
 head=$(git rev-parse HEAD)
 test "$head" = "$(git rev-parse @BASE@)"
 printf "HEAD %s\n" "$head"
 git rev-parse HEAD^{tree}
 ' > /run/identity 2>/run/error
 cat /run/identity
-'''.replace("@BASE@", base)
+'''.replace("@BASE@", base).replace("@CLEAN@", CLEAN)
     if control == "oracle":
         program += r'''inside /bin/bash -eu -c '
 cd /app
