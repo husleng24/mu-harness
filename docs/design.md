@@ -2,7 +2,7 @@
 
 > **Design the environment, not the workflow. Provide primitives, not prescriptions.**
 
-This document defines the responsibilities and guarantees that span modules. See the [public headers](../include/) for exact C calling contracts, [extension boundaries](#9-extension-boundaries) for the specifications of individual capabilities, and the [implementation plan](implementation-plan.md) for milestones, acceptance evidence, and historical limitations.
+This document defines the responsibilities and guarantees that span modules. See the [public headers](../include/) for exact C calling contracts, [extension boundaries](#9-extension-boundaries) for the specifications of individual capabilities, the [Environment First plan](refactor-impl-plan.md) for current acceptance, and the [historical plan](implementation-plan.md) for earlier milestones and limitations.
 
 [Principles](#2-architectural-principles) · [Concepts](#3-core-concepts) · [Dependencies](#4-architecture-and-dependencies) · [Execution](#5-execution-model) · [Commit protocol](#62-commit-protocol) · [Failures](#72-error-categories) · [Security](#8-execution-environment-and-security) · [Review](#10-architecture-decision-criteria)
 
