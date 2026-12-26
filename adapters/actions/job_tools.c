@@ -21,8 +21,7 @@ static int parse(mu_local_operation_t op, const mu_action_t *a, args_t *args)
     if (!mu_json_read(&args->json, a->arguments.data, a->arguments.size, MU_LOCAL_ARGUMENT_CAP)) return 0;
     root = yyjson_doc_get_root(args->json.doc);
     args->id = mu_json_string(yyjson_obj_get(root, "job"));
-    if (!mu_json_object(root) || !args->id || strlen(args->id) != MU_JOB_HANDLE - 1u ||
-        strspn(args->id, "0123456789abcdef") != MU_JOB_HANDLE - 1u) return 0;
+    if (!mu_json_object(root) || !mu_job_handle_valid(args->id)) return 0;
     if (op == MU_LOCAL_STOP) return yyjson_obj_size(root) == 1;
     if (op == MU_LOCAL_INPUT) {
         args->text = mu_json_string(yyjson_obj_get(root, "text"));

@@ -152,6 +152,12 @@ int main(void)
     CHECK(result.started && result.code == 7 && result.error && *result.log && !result.incomplete);
     CHECK(result.streams[0].omitted && !memcmp(result.streams[0].bytes, "01234", 5));
     strcpy(log, result.log);
+    {
+        mu_log_span_t span = {.offset=3000,.length=17};
+        strcpy(span.job,log);
+        CHECK(!mu_environment_analyze(env,&span,".",argv,&cancel,&result));
+        CHECK(!result.started && result.error && !strcmp(result.error,"evidence_disabled"));
+    }
     CHECK(!mu_environment_run(env, ".", short_command, &cancel, &result) && !result.error && !*result.log);
     CHECK(!mu_jobs_page(cfg.logs, log, 0, 0, "FAIL", page, sizeof(page), &first, &n, &status));
     CHECK(first == 3000 && n == 17 && !memcmp(page, "FAIL expected=42\n", n) && status.code == 7);

@@ -33,6 +33,12 @@ mu_task_options_t mu_task_options_defaults(void)
 int mu_task_candidate_scope(const mu_task_options_t *o)
 {
     const mu_candidate_config_t *c = &o->candidate;
+    if (o->runtime) return !c->output && !c->destination && !c->reference && o->allow_read && o->scope.exec && o->scope.write &&
+        !o->plan && !o->jobs && !o->scope.jobs && !o->scope.mcp && !o->mcp_config && !o->scope.delegate &&
+        !o->parallel && !o->worktrees && !o->include_path && !o->scope.project_skills && !o->scope.skills_dir &&
+        !o->scope.evidence && !o->scope.changes &&
+        o->command_timeout_ms && o->command_timeout_ms <= 30000 &&
+        mu_runtime_matches(o->runtime, o->workspace, o->workspace_id, 1);
     if (!c->output) return !c->destination && !c->reference;
     if (!mu_candidate_valid(c) || (c->destination && !o->scope.write)) return 0;
     return o->scope.exec && !o->plan && !o->jobs && !o->scope.jobs && !o->scope.mcp &&
@@ -198,7 +204,10 @@ static mu_context_result_t prepare_task(const mu_task_options_t *options, mu_tur
     *task = NULL;
     if (!options->allow_read) { *error = "Workspace read/send consent required"; return MU_CONTEXT_ERROR; }
     if (config->user_attachment.size) { *error = "Supply attachments through the turn"; return MU_CONTEXT_ERROR; }
-    if (!mu_task_candidate_scope(options)) { *error = "Incompatible isolated output options"; return MU_CONTEXT_ERROR; }
+    if (!mu_task_candidate_scope(options)) {
+        *error = options->runtime ? "Incompatible repository task options" : "Incompatible isolated output options";
+        return MU_CONTEXT_ERROR;
+    }
     *error = "Cannot allocate task resources";
     t = calloc(1, sizeof(*t));
     if (t == NULL) return MU_CONTEXT_ERROR;
@@ -214,6 +223,7 @@ static mu_context_result_t prepare_task(const mu_task_options_t *options, mu_tur
             (void)mu_task_close(t); return MU_CONTEXT_ERROR;
         }
     }
+    t->local.runtime = options->runtime;
     t->local.workspace = options->workspace;
     t->local.process_timeout_ms = options->command_timeout_ms;
     t->local.expected = &t->context.workspace_id;
@@ -253,7 +263,7 @@ static mu_context_result_t open_view(mu_task_t *t, mu_task_t **out, const char *
     s->environment = mu_environment_open(&(mu_environment_config_t){
         .workspace=s->workspace, .identity=s->expected, .write=t->scope.write,
         .timeout_ms=t->scope.exec ? s->process_timeout_ms : 0,
-        .logs=t->scope.jobs, .stage=s->stage});
+        .logs=t->scope.jobs, .stage=s->stage, .runtime=s->runtime});
     if (!s->environment) goto failed;
     *out = t;
     return MU_CONTEXT_OK;
@@ -265,8 +275,10 @@ failed:
 mu_context_result_t mu_task_open_turn(const mu_task_options_t *options, mu_turn_input_t turn,
     const mu_host_config_t *config, mu_task_t **task, const char **error)
 {
-    if (options->candidate.output) {
-        *task = NULL; *error = "Isolated output requires a one-shot task"; return MU_CONTEXT_ERROR;
+    if (options->candidate.output || options->runtime) {
+        *task = NULL;
+        *error = options->runtime ? "Repository runtime requires a one-shot task" : "Isolated output requires a one-shot task";
+        return MU_CONTEXT_ERROR;
     }
     {
         mu_task_t *t;
@@ -337,7 +349,7 @@ const char *mu_task_settlement(const mu_task_t *t)
 }
 int mu_task_attach_agents(mu_task_t *task, mu_delegation_t *queue)
 {
-    if (task->used || !task->storage.kernel || task->planning || task->candidate || task->scope.delegate || !queue) return 1;
+    if (task->used || !task->storage.kernel || task->planning || task->candidate || task->local.runtime || task->scope.delegate || !queue) return 1;
     task->scope.delegate = queue;
     return 0;
 }

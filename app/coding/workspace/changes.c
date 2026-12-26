@@ -152,7 +152,9 @@ void mu_changes_command(mu_changes_t *s, size_t id, const mu_execution_t *facts)
     s->command.run = s->run;
     s->command.request = id;
     s->command.epoch = now > 0 ? (size_t)now : 0;
-    s->command.returned = facts && facts->started && facts->code >= 0 && facts->code <= 255;
+    /* The child may have exited 127 while reporting exec failure. That is
+     * not the exit code of the requested program. */
+    s->command.returned = facts && facts->started && !facts->launch_errno && facts->code >= 0 && facts->code <= 255;
     s->command.code = s->command.returned ? facts->code : 0;
 }
 int mu_changes_prepare(mu_changes_t *s, const char *path, const char *old, size_t old_size,

@@ -14,6 +14,14 @@ typedef struct {
 /* Local inventory requires exact stdout, not a truncated display. */
 const char *mu_environment_collect(mu_environment_t *env, const char *const *argv,
                                    const mu_cancel_t *cancel, mu_capture_t *capture);
+int mu_workspace_root(const char *workspace, const mu_workspace_id_t *expected, mu_workspace_id_t *opened);
+/* A private copy must contain exactly the distinct listed files (0600,
+ * single links) and their ancestors. No hidden-name or discovery exclusions.
+ * Return nonzero on a complete match; count zero requires an empty tree. */
+int mu_workspace_exact(const char *root, const mu_workspace_id_t *id, const char *const *paths, size_t count);
+/* Create missing private ancestors during trusted bootstrap, never via a
+ * restricted action view. Nonzero on success; failures can leave directories. */
+int mu_workspace_parents(mu_environment_t *env, const char *path);
 int mu_workspace_directory(mu_environment_t *env, const char *relative);
 int mu_workspace_inspect(mu_environment_t *env, const char *path);
 int mu_readable_file(int inspected);

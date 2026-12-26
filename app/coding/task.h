@@ -42,6 +42,7 @@ typedef struct {
     mu_receipt_t *receipt; /**< Borrowed root task state, serialized through the active Run. */
     void *meter; /**< Provider instance for measuring HTTP calls after a turn. */
     size_t (*attempts)(void *meter); /**< Optional, cumulative count on this instance only. */
+    mu_runtime_t *runtime; /**< Exclusive one-shot Linux repository lease. Explicit read/write/exec; no services. */
 } mu_task_options_t;
 /** @return Shared defaults; no request allowance, workspace, task, model or permissions. */
 mu_task_options_t mu_task_options_defaults(void);

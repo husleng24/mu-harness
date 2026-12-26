@@ -20,7 +20,7 @@ static mu_bytes_t bytes(const char *s) { return (mu_bytes_t){(const unsigned cha
 static int append_on_read;
 static int fail_open;
 /* musl uses openat directly even with _FILE_OFFSET_BITS=64. */
-#ifndef __GLIBC__
+#ifdef MU_TEST_OPENAT
 #define __real_openat64 __real_openat
 #define __wrap_openat64 __wrap_openat
 #endif

@@ -98,6 +98,7 @@ typedef struct {
         With exec supply scope.jobs for these logs. NULL opens a private owner for standalone adapters. */
     mu_local_scope_t private_registered; /**< Selected grants and syntax. Written by mu_local_select only. */
     mu_tool_spec_t private_specs[MU_LOCAL_COUNT + MU_MCP_TOOLS]; /**< Written by mu_local_select only. */
+    mu_runtime_t *runtime; /**< Optional exclusive Linux lease. No services or background execution. */
 } mu_local_selection_t;
 
 /** Select the task's declarations after obtaining workspace read consent.
@@ -119,6 +120,12 @@ typedef struct {
  * MU_LOCAL_LOG approval. Only an explicitly background-capable owner
  * enables job controls. No grant authorizes an individual effect.
  * Check actual scope with mu_local_request in the Host callback.
+ *
+ * A repository lease requires write and exec, foreground only, cwd ".",
+ * no service, skills, history evidence or delegates. Only this selection
+ * extends bash with optional evidence {job,stream,offset,length}. Approval
+ * must cover the exact span as well as the program. The result records
+ * sampled coverage and preparation, not proof of consumption or verification.
  *
  * With scope.write, a write_file with overwrite=true requires both Host
  * guard calls. The first checks for drift from any prior basis
@@ -172,8 +179,8 @@ typedef struct {
  * See docs/tools.md.
  *
  * @par Direct file reads
- * Adapter calls are serialized per instance. Opening owns the workspace
- * directory. Validation parses arguments and never runs the operation.
+ * Adapter calls are serialized per instance. Opening borrows the matching
+ * environment or creates a private one. Validation never runs an operation.
  * read_file arguments are exactly path (relative UTF-8 string), offset (0..INT64_MAX),
  * and length (1..24576 bytes). Numeric arguments must be unsigned JSON integer
  * literals, not signed, fractional or exponent forms; no floating conversion
@@ -252,7 +259,8 @@ typedef struct {
  * A failed temporary-file cleanup is retained for close; further mutations fail.
  *
  * @par Foreground commands and logs
- * bash accepts exactly {command,cwd}. A nonempty script is passed as one
+ * Outside a Linux repository lease, bash accepts exactly {command,cwd}.
+ * A nonempty script is passed as one
  * argument to /bin/bash --noprofile --norc -o pipefail -c -- SCRIPT.
  * cwd is "." or a relative workspace directory of at most 1023 bytes.
  * The launcher supplies only PATH=/usr/bin:/bin, LANG=C and LC_ALL=C. Linux uses close_range(2) before exec (Linux 5.9+ and

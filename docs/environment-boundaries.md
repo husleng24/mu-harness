@@ -1,6 +1,6 @@
 # Environment First 第二轮：从独立执行到独立任务能力
 
-**本次目标：完成 A 和 B（R6–R16），不止于边界拆分。进度：A 已完成本地验收；R12 已定，进入 R13–R16。** 基线 `9da2f50`，工作树 `../mu-environment`，分支 `refactor/environment-first`。本页承接[第一轮 R0–R5](refactor-impl-plan.md)，不改其结论。续做先核对 `git status -sb`、提交、[工程约定](../AGENTS.md)、[架构](design.md)及本页当前阶段，再读涉及的头文件、调用者和测试。不以聊天摘要、目录名、旧分数或目标描述代替当前实现。进度和文末验收记录随提交更新；新证据推翻方案时写明调整理由。
+**进度：A（R6–R11）与 B（R12–R16）已完成本地实现和离线验收。** B 是显式嵌入的专用 Linux 后端，不是普通 CLI 的默认权限或真实模型结论。 基线 `9da2f50`，工作树 `../mu-environment`，分支 `refactor/environment-first`。本页承接[第一轮 R0–R5](refactor-impl-plan.md)，不改其结论。续做先核对 `git status -sb`、提交、[工程约定](../AGENTS.md)、[架构](design.md)及本页当前阶段，再读涉及的头文件、调用者和测试。不以聊天摘要、目录名、旧分数或目标描述代替当前实现。进度和文末验收记录随提交更新；新证据推翻方案时写明调整理由。
 
 ## R6：系统契约与验收问题
 
@@ -57,4 +57,9 @@ environment                    -> workspace, execution, evidence, platform -> OS
 - R8：`app/coding/task.c` 分别为单次和会话建立每轮视图，独立动作调用保留私有环境。拒绝不匹配的借用，文件审阅不再拥有环境，进程、Skills 和路径补全不再向文件动作取环境。Release 关键用例 14/14，离线基准 Python 106/106。
 - R9–R10：服务用原生启动和输入，发现用环境的扫描/覆盖接口，规则和技能策略、变更/快照、交付、工作树和 Git 分离。命令报告和 Git 刷新取 `mu_execution_t`，不从动作 JSON 还原。核对四个可执行文件实际链接：均无 `mu_tools`、Host、内核和模型；环境和核验无 JSON。原 MCP 动作套件保留为 `mcp_actions`。修复容量实验变换路径，未改历史结果。
 - R11：Darwin arm64 七模型 Release 59/59，ASan/UBSan（Store TUI、无 Store TUI、工具、最小、独立环境、内核、Store）55/55、44/44、17/17、4/4、2/2、1/1、16/16。`benchmarks/live` 106/106，`decision_peer` 候选 9、编码 11、命令 8、观察有/无 Store 各 17、进程及跨 71 组日志检查通过；E5 离线控制 8、固定位置 12，R5 复核 4，原失败仍在。无网 Alpine 3.22 ARM64 虚拟机 Release 抽查环境、任务、两种 MCP、核验、交付、发现、变更 8/8。musl 不提供 glibc 的 `renameat2` 和 `openat64` 符号，改用同一独占创建系统调用和实际的 `openat` 故障注入。不是 Linux 全矩阵或静态 worker 验收。
-- R12：[仓库运行时契约](repository-runtime.md)。无网 QEMU/HVF Alpine ARM64 预探针：非 root、独立用户命名空间及只读根下 `cc` 编译运行通过，写 `/extra` 被拒绝，内核提供 cgroup v2 资源控制器。这只是选型证据，不是隔离验收。
+- R12：先提交[仓库运行时契约](repository-runtime.md)（`abf08fd`）。无网 QEMU/HVF Alpine ARM64 预探针：非 root、独立用户命名空间及只读根下 `cc` 编译运行通过，写 `/extra` 被拒绝，内核提供 cgroup v2 资源控制器。这只是选型证据，不是隔离验收。
+- R13：专用 Linux 租约复用原执行器。测试发现 `populated 0` 仍可能有空子组，现核对组类型、子组数和冻结状态。验证超额 tmpfs、无限制 `pids.max`、非叶节点、迁入失败、权限漂移、只读挂载、凭据过滤、网络仅 `lo`、真实空间与任务数耗尽、取消和超时后整组为空。初测误用未挂载的 `/dev/zero`，改为实际写入并检查 `ENOSPC`，未放宽设备权限。另用独立客机探针执行同一写标记命令：正常退出 0；禁止新用户命名空间后隔离器退出 1、无标记；移除隔离器后拒绝准入。未降级。
+- R14：不增加模型动作。对现有 `bash` 的显式日志提案核对授权、两路字节、越界、溢出、覆盖丢失、过期、空流与未采样，注入采集不完整并确认不启动。只读副本精确返回 `MARK`，原件不变、源命令仅一次。拒绝披露时 Host 记录 `DENIED`，Fake 停止且无修改。
+- R15：[`mu_repository`](../app/coding/repository.h) 不依赖 Host、模型、工具或 JSON。补丁保留相同首尾行作上下文；独立预期最初遗漏用户未提交行，按真实输入修正，仍比较完整字节。覆盖伪造 PASS、测试篡改、额外隐藏文件、模式变化、拒绝、源与候选漂移、冲突、空文件、无末尾换行、65,536/65,537 字节。注入回收、同步、临时文件清理故障和真实写入后的回执丢失；未知结果不重试。发布后取消、目录同步失败或回执丢失时，另起进程凭原目标身份和独立批准材料只读核对。不是断电或持久介质试验。
+- R16：[专用验收](repository-runtime.md#离线验收) 22/22。无网 Alpine 3.22 ARM64（Linux 6.12.115、musl、bubblewrap 0.12.0）Release，另跑相关 CTest 11/11、Host OFF 3/3。两组输入经原任务、Host、动作适配器执行真实 `make -j2`，均先收到失败退出 2，再用临时 awk 程序筛取日志中段。各 7 次 Fake 调度，分别批准 8/6 次，产生 2/1 处精确编辑。公开复测与只读副本的独立编译、私有结果比对均通过。导出后在另一份相同基线上 `git apply --check`、应用并逐文件核对冻结版本，原仓库和用户行未变。使用本项目真实头文件和构造的回归，不是全仓库或通用防护验收。
+- 最终回归：Darwin arm64 七模型 Release 60/60，ASan/UBSan（Store TUI、无 Store TUI、工具、最小、独立环境、内核、Store）56/56、45/45、18/18、4/4、3/3、1/1、16/16。复核 A 的四个程序和 `test_repository_guard` 实际链接。`benchmarks/live` 106/106，`decision_peer` 同 R11 各项通过；E5 离线控制 8/8、固定位置 12/12，R5 原作业失败保留、复核控制 4/4。未跑 Linux 全矩阵、Linux sanitizer、静态 worker、Doxygen 或新付费推理。

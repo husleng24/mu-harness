@@ -3,6 +3,7 @@
 #include "workspace/snapshot.h"
 #include "workspace/stage.h"
 #include "evidence/log.h"
+#include "runtime.h"
 
 /** @file environment.h
  * @brief Local, serialized access to a pinned workspace and optional execution.
@@ -25,14 +26,16 @@ typedef struct {
     uint64_t timeout_ms; /**< Zero disables execution. Otherwise 1..3600000 per command. */
     mu_jobs_t *logs; /**< Optional retained foreground evidence. Borrow exclusively through close. */
     mu_stage_t *stage; /**< Optional admitted restricted stage. Borrow exclusively through close. */
+    mu_runtime_t *runtime; /**< Alternative Linux lease. Exclusive, pinned identity, foreground only, 1..30000 ms. */
 } mu_environment_config_t;
 
 /** Open an owner or return NULL without starting work. Configuration strings
  * and identity are copied or consumed. Ordinary execution has the caller's OS
- * access, even if write is false. Isolated execution requires a previously
- * admitted, exclusively held private stage and the supported Darwin profile.
- * It confines writes to the specified leaf, forbids background execution and
- * requires cwd ".". Reads, mutations and launches reject detected stage drift.
+ * access, even if write is false. A Darwin stage confines writes to its
+ * admitted leaf; reads, mutations and launches reject detected stage drift.
+ * A Linux runtime confines programs to the leased workspace, scratch and
+ * read-only toolchain. The runtime, not the native write flag, determines
+ * program write access. Both modes require cwd "." and forbid background jobs.
  * Callers also check drift at approval and publication boundaries.
  * Unsupported restrictions fail closed. */
 mu_environment_t *mu_environment_open(const mu_environment_config_t *config);
@@ -68,12 +71,25 @@ typedef struct {
     uint64_t omitted; /**< Unretained gap between prefix and suffix. */
 } mu_stream_t;
 typedef struct {
+    char job[MU_JOB_HANDLE]; /**< Exact retained foreground log, never a path. */
+    int stream; /**< 0 stdout or 1 stderr. */
+    uint64_t offset; /**< First authorized byte. */
+    size_t length; /**< Exact length, 1..MU_JOB_LOG. */
+} mu_log_span_t;
+typedef struct {
+    mu_log_span_t source; /**< Requested source, not an additional access grant. */
+    int sampled; /**< Only then are coverage and incomplete known. Expired logs have no sample. */
+    uint64_t retained_from, end; /**< Retained interval [retained_from, end) before this command. */
+    int incomplete, prepared; /**< Prepared does not prove the program read the copy. */
+} mu_disclosure_t;
+typedef struct {
     int started, code, signal, launch_errno; /**< Code -1 without a normal exit. */
     int setup; /**< Reached process setup, even if cwd or launch subsequently failed. */
     int timed_out, cancelled, incomplete; /**< Incomplete drain is independent of retention. */
     mu_stream_t streams[2]; /**< Raw stdout and stderr, not NUL terminated. */
     char log[MU_JOB_HANDLE]; /**< Optional retained execution; empty without a published log. */
     const char *error; /**< NULL only on an observed successful command. */
+    mu_disclosure_t disclosure; /**< Zero without an explicit source selection. */
 } mu_execution_t;
 /** Validate a relative working directory and NULL-terminated program
  * arguments without I/O. On success return nonzero and write the copied
@@ -85,7 +101,17 @@ int mu_program_valid(const char *cwd, const char *const *argv, size_t *bytes);
  * Zero means inspect result (including refusal, timeout or nonzero exit),
  * not command success. Nonzero means a lifecycle or evidence failure; stop
  * using the owner and close it. Results are value copies, not live borrows.
- * With a log owner, streams exceeding the prefix retain bounded originals. */
+ * With a log owner, streams exceeding the prefix retain bounded originals.
+ * In repository mode started and exit describe the enforcing launcher;
+ * nonzero exit may include failure before the project program ran. */
 int mu_environment_run(mu_environment_t *env, const char *cwd, const char *const *argv,
     const mu_cancel_t *cancel, mu_execution_t *result);
+/** As mu_environment_run, but requires a repository runtime, a foreground
+ * log and separate caller authorization for this exact source and program.
+ * Exposes only a read-only copy at /evidence for this invocation. Rejects
+ * incomplete or missing ranges before launch; does not renew the log.
+ * The program can copy disclosed bytes. In this mode started and exit refer
+ * to the enforcing launcher, not proof of project execution or acceptance. */
+int mu_environment_analyze(mu_environment_t *env, const mu_log_span_t *source,
+    const char *cwd, const char *const *argv, const mu_cancel_t *cancel, mu_execution_t *result);
 #endif

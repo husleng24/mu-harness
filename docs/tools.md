@@ -27,10 +27,10 @@ ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 \
 - [`local_tools.h`](../adapters/actions/local_tools.h)：完整 C 契约与本地工具构造器。
 - [`snapshot.h`](../environment/workspace/snapshot.h) 和 [`discovery.h`](../environment/workspace/discovery.h)：完整快照、路径补全和有界扫描。扫描同步交付借用的条目，返回覆盖缺口和清理事实；动作层只解析查询、按容量接收整行并编码观察。
 - `local_tools.c`：不可变元数据和静态分派，工具名称只有一个路由来源。
-- `file_ops.c`：共享工作区目录、读取、精确编辑和文件提交。
-- `discovery.c`：按目录描述符遍历和字面文本检索，共用文件模块的稳定读取。
-- `process.c` 管理 Bash 脚本、后台参数、输出、信号、期限和进程回收。
+- `file_ops.c` 处理读取、精确编辑和审阅条件；`discovery.c` 编解码发现请求与结果。根目录、安全遍历、稳定读取和文件发布在 `environment/workspace/`。
+- 动作层 `process.c` 解析命令并编码观察；`environment/execution/` 执行进程、处理信号、期限和回收。
 - [`stage.h`](../environment/workspace/stage.h) 与 [`candidate.h`](../app/coding/candidate.h)：可选的单任务受限候选区、输入快照和独立交付。
+- [`runtime.h`](../environment/runtime.h) 与 [`repository.h`](../app/coding/repository.h)：显式嵌入的 [Linux 仓库运行时、证据披露和补丁导出](repository-runtime.md)。与 Darwin 候选区互斥，不是 CLI 默认能力。
 - [`app/cli/approval.h`](../app/cli/approval.h)：参考 CLI 的逐次确认策略，不是工具或内核授权。
 
 以下调用假定已取得工作区读取许可，且 Host 已配置逐次授权回调。只读时将 `scope` 初始化为 `{0}`。
@@ -219,7 +219,7 @@ mu run --provider "$MU_PROVIDER" --model "$MU_MODEL" \
 
 ### bash
 
-以下是普通执行语义；选择[受限候选区](#受限候选区与交付)时，工作目录、程序和资源范围进一步收窄。
+以下是普通执行语义；选择[受限候选区](#受限候选区与交付)时，工作目录、程序和资源范围进一步收窄。只有显式选择 [Linux 仓库运行时](repository-runtime.md#接入方式)才允许 `cwd="."` 的 `bash` 另带 `evidence`，同次授权必须覆盖准确的来源和区间。普通及单输出动作不接受该字段。
 
 ```json
 {"command":"ctest --test-dir build --output-on-failure 2>&1 | tail -n 60","cwd":"."}

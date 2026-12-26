@@ -10,11 +10,15 @@ mu_environment_t *mu_environment_open(const mu_environment_config_t *config)
 {
     mu_environment_t *env;
     if (!config || !config->workspace || config->timeout_ms > 3600000 ||
+        (config->runtime && (config->stage || !config->timeout_ms || config->timeout_ms > 30000 ||
+            mu_jobs_background(config->logs) ||
+            !mu_runtime_matches(config->runtime, config->workspace, config->identity, config->write))) ||
         (config->stage && (!mu_stage_matches(config->stage, config->workspace, config->identity) ||
                            mu_jobs_background(config->logs)))) return NULL;
     env = calloc(1, sizeof(*env));
     if (!env) return NULL;
     env->stage = config->stage;
+    env->runtime = config->runtime;
     env->root = mu_workspace_root(config->workspace, config->identity, NULL);
     if (env->root < 0) { free(env); return NULL; }
     env->pending_directory = -1;
@@ -31,7 +35,8 @@ int mu_environment_matches(const mu_environment_t *env, const mu_environment_con
     struct stat st;
     int root;
     if (!env || !config || !config->workspace || env->write != config->write || env->stage != config->stage ||
-        env->logs != config->logs || env->process.timeout_ms != config->timeout_ms ||
+        env->runtime != config->runtime || env->logs != config->logs || env->process.timeout_ms != config->timeout_ms ||
+        (env->runtime && !mu_runtime_matches(env->runtime, config->workspace, config->identity, config->write)) ||
         (env->stage && !mu_stage_matches(env->stage, config->workspace, config->identity))) return 0;
     root = mu_workspace_root(config->workspace, config->identity, &id);
     return root >= 0 && !close(root) && !fstat(env->root, &st) &&
@@ -42,7 +47,9 @@ int mu_environment_close(mu_environment_t *env)
 {
     int rc;
     if (!env) return 0;
-    if (mu_process_close(&env->process)) return 1;
+    rc = mu_process_close(&env->process);
+    if (env->runtime && mu_runtime_settle(env)) return 1;
+    if (rc) return 1;
     if (env->pending_directory >= 0) {
         if (*env->pending_name && unlinkat(env->pending_directory, env->pending_name, 0) && errno != ENOENT) return 1;
         env->pending_name[0] = 0;
@@ -76,10 +83,11 @@ int mu_program_valid(const char *cwd, const char *const *argv, size_t *bytes)
     return 1;
 }
 
-int mu_environment_run(mu_environment_t *env, const char *cwd, const char *const *argv,
-    const mu_cancel_t *cancel, mu_execution_t *result)
+static int execute(mu_environment_t *env, const mu_log_span_t *source, const char *cwd,
+    const char *const *argv, const mu_cancel_t *cancel, mu_execution_t *result)
 {
     mu_command_t command = {.cwd=cwd};
+    int rc;
     size_t i, bytes;
     *result = (mu_execution_t){.code=-1, .error="invalid_arguments"};
     if (!env || !cancel || !mu_program_valid(cwd, argv, &bytes)) return 0;
@@ -90,7 +98,27 @@ int mu_environment_run(mu_environment_t *env, const char *cwd, const char *const
         return 0;
     }
     for (i = 0; argv[i]; ++i) command.argv[i] = (char *)argv[i];
-    return env->logs ? mu_foreground(env, &command, cancel, result) : mu_process_run(env, &command, cancel, result);
+    if (source) {
+        if (!env->runtime || !env->logs) { result->error = "evidence_disabled"; return 0; }
+        result->error = mu_log_prepare(env->logs, source, &command, &result->disclosure);
+        if (result->error) return 0;
+    }
+    rc = env->logs ? mu_foreground(env, &command, cancel, result) : mu_process_run(env, &command, cancel, result);
+    if (command.evidence && close(command.evidence)) rc = 1;
+    return rc;
+}
+
+int mu_environment_run(mu_environment_t *env, const char *cwd, const char *const *argv,
+    const mu_cancel_t *cancel, mu_execution_t *result)
+{
+    return execute(env, NULL, cwd, argv, cancel, result);
+}
+
+int mu_environment_analyze(mu_environment_t *env, const mu_log_span_t *source, const char *cwd,
+    const char *const *argv, const mu_cancel_t *cancel, mu_execution_t *result)
+{
+    if (!source) { *result = (mu_execution_t){.code=-1,.error="missing_evidence"}; return 0; }
+    return execute(env, source, cwd, argv, cancel, result);
 }
 
 const char *mu_environment_collect(mu_environment_t *env, const char *const *argv,

@@ -204,7 +204,7 @@ static int spawn_child(pid_t *pid, const mu_command_t *command, int directory, i
 /* Only async-signal-safe Linux operations occur between fork and exec.
  * Argument storage and paths are prepared first: no allocation, stdio or
  * inherited-environment lookup is needed in the child. */
-static void child(const mu_command_t *command, int directory, int input, int output,
+static void child(const mu_runtime_t *runtime, const mu_command_t *command, int directory, int input, int output,
                   int error, int report, const char *first, const char *second, int pty)
 {
     char *environment[] = { "PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C", NULL };
@@ -212,6 +212,7 @@ static void child(const mu_command_t *command, int directory, int input, int out
     sigset_t mask;
     int saved;
     ssize_t reported;
+    if (runtime && mu_runtime_join(runtime)) goto failed;
     if (pty ? (setsid() < 0 || ioctl(input, TIOCSCTTY, 0)) : setpgid(0, 0) != 0) goto failed;
     if (fchdir(directory) != 0 || dup2(input, 0) < 0 ||
         dup2(output, 1) < 0 || dup2(error, 2) < 0) goto failed;
@@ -220,7 +221,8 @@ static void child(const mu_command_t *command, int directory, int input, int out
     /* A soft fd limit cannot prove there are no older, higher descriptors.
      * Require close_range rather than leaking them through a partial fallback. */
 #ifdef SYS_close_range
-    if (syscall(SYS_close_range, 4u, ~0u, 0u) != 0) goto failed;
+    if (command->evidence && dup2(command->evidence, 4) < 0) goto failed;
+    if (syscall(SYS_close_range, command->evidence ? 5u : 4u, ~0u, 0u) != 0) goto failed;
 #else
     errno = ENOSYS; goto failed;
 #endif
@@ -297,6 +299,12 @@ int mu_process_run(mu_environment_t *env, mu_command_t *command, const mu_cancel
         if (process->interactive || process->capture || strcmp(command->cwd, ".") ||
             mu_stage_command(env->stage, command->argv, sizeof(command->argv)/sizeof(*command->argv))) goto done;
     }
+    if (env->runtime) {
+        error = "repository_launch_unavailable";
+        if (process->interactive || process->capture || strcmp(command->cwd, ".")) goto done;
+        error = mu_runtime_prepare(env->runtime, command);
+        if (error) goto done;
+    }
     error = "clock";
     now = mu_posix_now_ms();
     if (now > UINT64_MAX - process->timeout_ms - TERM_GRACE_MS - CLEANUP_MS) goto done;
@@ -341,7 +349,7 @@ int mu_process_run(mu_environment_t *env, mu_command_t *command, const mu_cancel
     error = "fork";
     process->pid = fork();
     if (process->pid < 0) { launch_errno = errno; goto done; }
-    if (process->pid == 0) child(command, directory, input, stdout_pipe[1], stderr_pipe[1], report_pipe[1], program, fallback, process->pty);
+    if (process->pid == 0) child(env->runtime, command, directory, input, stdout_pipe[1], stderr_pipe[1], report_pipe[1], program, fallback, process->pty);
     error = NULL;
 #endif
     started = 1;
@@ -429,6 +437,12 @@ done:
     if (release(&stderr_pipe[1]) != 0) error = "stderr_close";
     if (release(&report_pipe[0]) != 0) error = "report_close";
     if (release(&report_pipe[1]) != 0) error = "report_close";
+    /* A descendant can leave its original process group. The dedicated
+     * cgroup, not waitpid on the launcher, settles repository authority. */
+    if (env->runtime && mu_runtime_settle(env)) {
+        error = "repository_cleanup";
+        cleanup_failed = 1;
+    }
     result->started = started;
     result->code = status >= 0 && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
     result->signal = status >= 0 && WIFSIGNALED(status) ? WTERMSIG(status) : 0;

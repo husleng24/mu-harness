@@ -73,17 +73,19 @@ ctest --test-dir build-full --output-on-failure
 
 ## 接口与调用方式
 
-只验证环境，不构建模型或 Host：
+只验证环境和仓库调用边界，不构建模型或 Host：
 
 ```sh
 cmake -S . -B build-env -DMU_BUILD_HOST=OFF -DMU_BUILD_ENVIRONMENT=ON
-cmake --build build-env --target test_environment
-ctest --test-dir build-env -R '^environment$' --no-tests=error --output-on-failure
+cmake --build build-env --target test_environment test_repository_guard
+ctest --test-dir build-env -R '^(environment|repository_guard)$' --no-tests=error --output-on-failure
 ```
 
 `MU_BUILD_TOOLS=ON` 同时提供可分别链接的 `mu_mcp`（服务）、`mu_git`（Git 协议）、`mu_guidance`（规则与技能）、`mu_verification`（核对与快照）、`mu_candidate`（受限输出与交付）、`mu_worktrees`（工作树管理）。服务、核验和交付不链接 `mu_tools`；参考 `test_mcp`、`test_verification` 和 `test_delivery`。路径发现改用 `workspace/discovery.h`，任务报告、工作树和本地交付分别用 `workspace/changes.h`、`workspace/worktrees.h`、`workspace/transfer.h`。
 
-普通 C 调用方链接 `mu_environment`，从 [`environment.h`](../environment/environment.h) 进入。[独立示例测试](../tests/environment/test_environment.c) 演示条件写、按 argv 运行项目程序、用保留日志核验一次执行和显式关闭。未启用执行的环境不会启动程序；普通执行继承操作系统权限，关闭原生写入并不能限制程序写入。受限模式必须借用已准入的 [`mu_stage_t`](../environment/workspace/stage.h)，不能用普通工作目录代替。`mu_environment_run` 返回 0 只表示可以检查结果；非零退出、超时、输出不完整和清理失败不是同一件事。
+普通 C 调用方链接 `mu_environment`，从 [`environment.h`](../environment/environment.h) 进入。[独立示例测试](../tests/environment/test_environment.c) 演示条件写、按 argv 运行项目程序、用保留日志核验一次执行和显式关闭。未启用执行的环境不会启动程序；普通执行继承操作系统权限，关闭原生写入并不能限制程序写入。受限模式必须借用已准入的 Darwin [`mu_stage_t`](../environment/workspace/stage.h) 或 Linux [`mu_runtime_t`](../environment/runtime.h)，不能用普通工作目录代替。`mu_environment_run` 返回 0 只表示可以检查结果；非零退出、超时、输出不完整和清理失败不是同一件事。
+
+`MU_BUILD_ENVIRONMENT=ON` 同时提供独立的 [`mu_repository`](../app/coding/repository.h)，仅链接 `mu_environment`。`repository_guard` 验证缺少后端时的拒绝与只读核对，**不运行特权配置或仓库命令**。受限仓库的真实编译、Fake 任务与故障注入需要另建一次性 Linux 客机，见[专用验收入口](repository-runtime.md#离线验收)。这些结构的调用方须零初始化并重新编译；普通 CLI 不自动选择仓库模式。
 
 任务执行扩展在 [`mu_tool_adapter_t`](../include/mu_adapter.h) 末尾增加可选 `guard`，在 [`mu_host_config_t`](../include/mu_host.h) 末尾增加 `reserve_model` 和 `budget_context`。拒绝分派时报告 `MU_HOST_BUDGET`。所有调用方需完整零初始化并重新编译。未设置新回调时沿用原有派发，`mukernel` 的公开接口和依赖保持不变。
 

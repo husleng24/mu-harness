@@ -1,10 +1,10 @@
 # 仓库执行边界（R12–R16）
 
-本轮交付是可嵌入的 C 接口和离线仓库验收，不是给普通 `mu run` 打开新权限。与 Darwin 单文件候选区互斥。按[本轮计划](environment-boundaries.md)分别判定执行、观察、核验和交付。以下为执行前确定的契约；实测范围见该计划末尾。
+本轮交付是可嵌入的 C 接口和离线仓库验收，不是给普通 `mu run` 打开新权限。与 Darwin 单文件候选区互斥。按[本轮计划](environment-boundaries.md)分别判定执行、观察、核验和交付。运行时契约始于 R12，以下含实施细节与验收入口；实测范围见该计划末尾。
 
 ## 适用环境与信任
 
-面向**专用、无凭据的 Linux 构建机**。管理员提供可信内核、非 setuid 的 `/usr/bin/bwrap`、无私有数据或额外挂载的工具链 `/bin`、`/lib`、`/usr`，一个专用非 root 身份（无附加组或特权），以及本任务独占的资源。受信应用、配置和审批者在候选进程外；候选源码、构建、测试、临时程序和输出不可信。必须隔开其他同 UID 写者；不防恶意内核、特权管理员、被替换的工具链、侧信道或内核漏洞。不能从普通用户目录、开发者主机或 Git worktree 猜测这些条件。
+面向**专用、无凭据的 Linux 构建机**。管理员提供可信内核、非 setuid 的 `/usr/bin/bwrap`、无私有数据或额外挂载的工具链 `/bin`、`/lib`、`/usr`，一个专用非 root 身份（无附加组或特权），以及本任务独占的资源。工具链及动态加载器须在所列挂载内自足，例如本后端不另挂 `/lib64`。受信应用、配置和审批者在候选进程外；候选源码、构建、测试、临时程序和输出不可信。必须隔开其他同 UID 写者；不防恶意内核、特权管理员、被替换的工具链、侧信道或内核漏洞。不能从普通用户目录、开发者主机或 Git worktree 猜测这些条件。
 
 | 资源 | 访问与生存期 |
 |---|---|
@@ -23,6 +23,35 @@
 - 强制独立用户、挂载、PID、IPC、网络等命名空间，禁止再开用户命名空间。无可写宿主根、继承的凭据或任意文件描述符。隔离器启动不表示项目命令已运行；安装失败不得尝试普通执行。退出、取消、超时均清理整组并确认空闲，不能确认时停止使用，仅可清理。进程异常退出由部署方杀组后销毁专用临时盘，禁止复用遗留状态。
 - 每次检查只对所选字节版本有效，不承诺多文件原子快照。发布返回值区分生效、持久性、清理和读回；取消或丢失回执不能推断未写入。恢复只能对照受保护的已批准补丁和当前目标，不重放操作、不从目标反推原批准。
 
-## 预定验收
+## 实施与复核范围
 
-先测权限拒绝、路径逃逸、运行时写入、网络可见性、资源超限、派生进程、取消和证据缺口，再用普通任务入口、Fake 策略和真实编译进程完成多文件修复。将当前项目的十进制解析和日志范围计算代码作为真实输入，构造可复现的边界回归与未提交改动。失败行埋在长输出中，复用临时程序定位；变换输入后修复决定必须相应变化。原件不得被候选改写。独立验证补丁可以应用到相同基线且复现检查过的字节；对原始工作区只读。伪造结果、篡改测试、检查后漂移、拒绝、目标冲突、发布后取消和未知效果分别验收。无付费请求。
+- 调用者选择互不嵌套、无别名的原仓库和交付根，以及另一文件系统上的私有任务目录。四个新鲜的 `0700` 子目录为 `workspace`、`scratch`、`frozen`、`check`。后两者只在核验阶段作为 `/workspace`、`/scratch` 使用。候选命令与核验命令串行借用同一专属资源组；前一个启动者尚未回收时，即使组暂时为空也不能释放租约。部署方保持挂载、身份和配额不变。
+- 仅支持 1..64 个现有文件，每版总计最多 65,536 字节。路径少于 256 字节、最多 12 层，各分量仅用 ASCII 字母、数字、`_`、`.`、`-`，不能以 `.` 或 `-` 开头。私有副本文件为 `0600`。不复制 Git 元数据或权限，不交付增删、改名或模式变化。每个有差异的文件给出覆盖全文件的 unified diff：共同首尾行作上下文，中间整段替换，不求最小编辑。超过 256 KiB 的补丁拒绝，不节选。
+- Linux 调用者须设置 `no_new_privs`，无有效、许可或可继承的 capabilities。组必须是未冻结的空 `domain` 叶节点，控制文件按 [`runtime.h`](../environment/runtime.h) 的值配置，应用能写 `cgroup.kill`、`cgroup.procs` 并有从当前组迁入的权限。不能只凭 `populated 0` 推断没有子组。要求内核、隔离器支持实际使用的命名空间、禁止后续用户命名空间、只读挂载及描述符操作。准入通过不表示安装成功；`started` 和退出码描述启动进程，不证明项目程序运行过。
+
+## 接入方式
+
+1. 独立应用链接 [`mu_repository`](../app/coding/repository.h)。把受信配置和显式清单传给 `mu_repository_open`，出错仍须关闭非空 owner。`mu_repository_candidate` 只借出工作区、身份和租约。**获取失败就停止**，不能把 NULL 当普通环境继续执行。
+2. 无模型调用可直接用 [`mu_environment_open`](../environment/environment.h) 和原生操作。需要 Agent 时，把上述三项分别传给 [`mu_task_options_t`](../app/coding/task.h) 的 `workspace`、`workspace_id`、`runtime`。明确设置 `allow_read`、`scope.write`、`scope.exec`、1..30000 毫秒期限、Host 授权回调和请求预算。通过 `mu_task_open`、`mu_task_run`、`mu_task_settlement`、`mu_task_close` 执行一次。保留每次错误，清理未确认时不再工作。
+3. 结束所有借用后，单独授权 `mu_repository_review` 的检查 argv。检查可见候选，不得在命令中传凭据或私有预期。应用要求退出 0、完整 stdout 与私有期望逐字节一致（至多 2048 字节）、无 stderr。检查的有效性取决于调用者设计的判据。审阅补丁时按不可信文本安全展示，另存完整批准字节、目标目录身份和文件名。
+4. 拒绝时直接关闭；确认后才能调用一次 `mu_repository_publish`。检查诊断和 `mu_replacement_t`：`applied=1/0/-1` 分别表示已生效、未替换、未知，`durable` 表示两次同步均获确认，不代表存储介质永久可靠。失败时不得自动重试。`mu_repository_reconcile` 不依赖原进程或 owner，只核对当前目标，不证明原作者、原回执或持久性。`mu_repository_close` 失败保留 owner 仅供清理。最后由部署方销毁资源。
+
+**按范围处理日志。** 普通 `read_job` 的[留存规则](tools.md#read_job)不变。仓库 `bash` 可另带下面的 `evidence`，原生接口为 `mu_environment_analyze`。授权必须覆盖整个程序、同任务日志、流和精确字节范围；不能从读取一页推导披露权限。
+
+```json
+{"cwd":".","command":"awk -f /scratch/filter /evidence","evidence":{"job":"0123456789abcdef","stream":"stdout","offset":2048,"length":8000}}
+```
+
+`job` 是 16 位小写十六进制句柄，`stream` 为 `stdout` 或 `stderr`。`offset` 从零开始，`length` 为 1..65536，区间终点不得溢出。`disclosure` 记录来源与申请范围。只有 `sampled=true` 时才有 `retained_from`、`end`、`incomplete`，未采样时三项为 `null` 而非空流。`prepared=true` 表示已准备精确的密封副本，不证明程序启动、消费或理解了字节。缺口与过期均不启动程序。
+
+## 离线验收
+
+日常只运行[非特权检查](build.md#接口与调用方式)。以下命令**仅在可丢弃、无凭据、无外网、无宿主共享目录的专用 Linux 虚拟机内**从仓库根执行，不加入默认 CTest，不在开发机运行。准备 C99、Linux 头文件、CMake、Python 3、Git、GNU Make、Bash、awk、`setpriv`、`bwrap` 等；客机需启用用户命名空间、挂载 `/proc` 与统一 cgroup v2，并向子树开放 `cpu memory pids`。最后一条仅由客机 root 配置专用组和 tmpfs，测试进程降为独占 UID/GID 1000；禁止 `python -O`。
+
+```sh
+cmake -S . -B /tmp/build -DMU_BUILD_TOOLS=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/build --target test_repository --parallel 4
+python3 -IB tests/coding/repository.py --disposable-vm /tmp/build/test_repository
+```
+
+[夹具](../tests/coding/repository.py)把本项目十进制解析、日志范围计算和依赖头文件复制到有 Git 历史、未提交用户行和可复现回归的临时 C 项目。[Fake 策略与控制](../tests/coding/test_repository.c)使用真实进程和普通任务入口，失败行埋在长输出中，复用诊断程序定位；改变输入后修复决定必须变化。审批预期由夹具按实际基线独立生成。补丁须能在另一份基线上应用并复现冻结版本。拒绝、漂移、伪造结果、资源故障、取消和未知效果分别判断，实测与注入范围见[验收记录](environment-boundaries.md#验收记录)。这不是完整仓库构建或真实模型实验。

@@ -33,6 +33,9 @@ int main(void)
     facts = (mu_execution_t){.cancelled=1};
     mu_changes_command(report,20,&facts);
     CHECK(!mu_changes_report(report,NULL,1,text,sizeof(text),NULL) && strstr(text,"request=20") && !strstr(text,"exit=0"));
+    facts = (mu_execution_t){.started=1,.code=127,.launch_errno=2};
+    mu_changes_command(report,21,&facts);
+    CHECK(!mu_changes_report(report,NULL,1,text,sizeof(text),NULL) && strstr(text,"request=21") && strstr(text,"exit=unknown"));
     mu_changes_close(report);
     CHECK(!mu_environment_close(env) && !unlink("out") && !unlink("ref") && !chdir("/") && !rmdir(root));
     return 0;

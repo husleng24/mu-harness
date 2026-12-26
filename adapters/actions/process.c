@@ -13,7 +13,24 @@ typedef struct {
     mu_json_t json;
     const char *argv[MU_PROGRAM_ARGS + 1];
     const char *cwd;
+    mu_log_span_t source;
 } command_t;
+
+static int parse_span(yyjson_val *value, mu_log_span_t *span)
+{
+    const char *job = mu_json_string(yyjson_obj_get(value, "job"));
+    yyjson_val *stream = yyjson_obj_get(value, "stream"), *offset = yyjson_obj_get(value, "offset");
+    yyjson_val *length = yyjson_obj_get(value, "length");
+    if (!mu_json_object(value) || yyjson_obj_size(value) != 4 || !mu_job_handle_valid(job) ||
+        !yyjson_is_uint(offset) || !yyjson_is_uint(length) || !yyjson_get_uint(length) ||
+        yyjson_get_uint(length) > MU_JOB_LOG ||
+        (!yyjson_equals_str(stream, "stdout") && !yyjson_equals_str(stream, "stderr"))) return 0;
+    strcpy(span->job, job);
+    span->stream = yyjson_equals_str(stream, "stderr");
+    span->offset = yyjson_get_uint(offset);
+    span->length = (size_t)yyjson_get_uint(length);
+    return span->offset <= UINT64_MAX - span->length;
+}
 
 static int parse_command(const mu_action_t *action, command_t *command, int *pty)
 {
@@ -28,7 +45,9 @@ static int parse_command(const mu_action_t *action, command_t *command, int *pty
         if (!yyjson_is_bool(terminal)) return 0;
         *pty = yyjson_get_bool(terminal);
     }
-    if (!mu_json_object(root) || yyjson_obj_size(root) != (pty ? 3u : 2u) ||
+    if (!pty && yyjson_obj_get(root, "evidence") &&
+        !parse_span(yyjson_obj_get(root, "evidence"), &command->source)) return 0;
+    if (!mu_json_object(root) || yyjson_obj_size(root) != (pty || command->source.length ? 3u : 2u) ||
         command->cwd == NULL || strlen(command->cwd) >= 1024 ||
         (strcmp(command->cwd, ".") != 0 && !mu_local_path(command->cwd))) return 0;
     if (!pty) {
@@ -50,10 +69,11 @@ static int parse_command(const mu_action_t *action, command_t *command, int *pty
     command->argv[count] = NULL;
     return command->argv[0][0] != 0 && strlen(command->argv[0]) < 1024;
 }
-int mu_process_validate(int restricted, const mu_action_t *action)
+int mu_process_validate(int restricted, int repository, const mu_action_t *action)
 {
     command_t command = {0};
-    int ok = parse_command(action, &command, NULL) && (!restricted || !strcmp(command.cwd, "."));
+    int ok = parse_command(action, &command, NULL) && (repository || !command.source.length) &&
+        (!(restricted || repository) || !strcmp(command.cwd, "."));
     mu_json_close(&command.json);
     return ok ? 0 : 1;
 }
@@ -139,12 +159,26 @@ static int run(mu_environment_t *env, const command_t *command, char *output,
     void *memory = NULL;
     yyjson_alc allocator;
     yyjson_mut_doc *doc = NULL;
-    yyjson_mut_val *root = NULL;
+    yyjson_mut_val *root = NULL, *span = NULL;
     char *encoded;
     memory = malloc(RESULT_POOL);
     if (memory == NULL || !yyjson_alc_pool_init(&allocator, memory, RESULT_POOL) ||
         (doc = yyjson_mut_doc_new(&allocator)) == NULL || (root = yyjson_mut_obj(doc)) == NULL) goto done;
     yyjson_mut_doc_set_root(doc, root);
+    if (command->source.length) {
+        const mu_log_span_t *s = &command->source;
+        span = yyjson_mut_obj(doc);
+        if (!span || !yyjson_mut_obj_add_val(doc, root, "disclosure", span) ||
+            !yyjson_mut_obj_add_str(doc, span, "job", s->job) ||
+            !yyjson_mut_obj_add_str(doc, span, "stream", s->stream ? "stderr" : "stdout") ||
+            !yyjson_mut_obj_add_uint(doc, span, "offset", s->offset) ||
+            !yyjson_mut_obj_add_uint(doc, span, "length", s->length) ||
+            !yyjson_mut_obj_add_bool(doc, span, "sampled", 0) ||
+            !yyjson_mut_obj_add_uint(doc, span, "retained_from", UINT64_MAX) ||
+            !yyjson_mut_obj_add_uint(doc, span, "end", UINT64_MAX) ||
+            !yyjson_mut_obj_add_bool(doc, span, "incomplete", 0) ||
+            !yyjson_mut_obj_add_bool(doc, span, "prepared", 0)) goto done;
+    }
     /* Preflight the largest escaped payload before spawning. All later fields
      * reuse these nodes and bounded stack arrays; no heap allocation follows. */
     if ((foreground_tool && !yyjson_mut_obj_add_str(doc, root, "log_job", "0000000000000000")) ||
@@ -164,11 +198,26 @@ static int run(mu_environment_t *env, const command_t *command, char *output,
     encoded = yyjson_mut_write_opts(doc, 0, &allocator, &n, NULL);
     if (encoded == NULL || n >= MU_LOCAL_OUTPUT_CAP) goto done;
     allocator.free(allocator.ctx, encoded);
-    failed = mu_environment_run(env, command->cwd, command->argv, cancel, &result);
+    failed = command->source.length ?
+        mu_environment_analyze(env, &command->source, command->cwd, command->argv, cancel, &result) :
+        mu_environment_run(env, command->cwd, command->argv, cancel, &result);
     *facts = result;
     if (failed) goto done;
     error = result.error;
-    if (!result.setup) goto done;
+    if (span) {
+        const mu_disclosure_t *d = &result.disclosure;
+        (void)yyjson_mut_set_bool(yyjson_mut_obj_get(span, "sampled"), d->sampled != 0);
+        if (d->sampled) {
+            (void)yyjson_mut_set_uint(yyjson_mut_obj_get(span, "retained_from"), d->retained_from);
+            (void)yyjson_mut_set_uint(yyjson_mut_obj_get(span, "end"), d->end);
+            (void)yyjson_mut_set_bool(yyjson_mut_obj_get(span, "incomplete"), d->incomplete != 0);
+        } else {
+            (void)yyjson_mut_set_null(yyjson_mut_obj_get(span, "retained_from"));
+            (void)yyjson_mut_set_null(yyjson_mut_obj_get(span, "end"));
+            (void)yyjson_mut_set_null(yyjson_mut_obj_get(span, "incomplete"));
+        }
+        (void)yyjson_mut_set_bool(yyjson_mut_obj_get(span, "prepared"), d->prepared != 0);
+    } else if (!result.setup) goto done;
     {
         int failure = foreground_tool && result.started && result.code > 0 && !result.timed_out &&
             !result.cancelled && !result.incomplete && !result.launch_errno && error && !strcmp(error, "process_exit");

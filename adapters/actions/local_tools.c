@@ -61,6 +61,7 @@ typedef struct {
     mu_rules_t *rules;
     mu_skills_t *catalog;
     mu_stage_t *stage;
+    int repository;
     char output[MU_LOCAL_OUTPUT_CAP];
     mu_local_scope_t scope;
     mu_jobs_t *logs;
@@ -76,6 +77,8 @@ static int open_selection(void *configuration, void **state)
     *state = NULL;
     if (!s || !s->workspace) return 1;
     grants = s->private_registered;
+    if (s->runtime && (s->stage || !grants.exec || !grants.write || grants.mcp || grants.delegate ||
+        grants.project_skills || grants.skills_dir || grants.evidence || mu_jobs_background(grants.jobs))) return 1;
     if (s->stage && (!mu_stage_matches(s->stage, s->workspace, s->expected) ||
         !grants.exec || grants.mcp || grants.delegate || grants.project_skills || grants.skills_dir ||
         mu_jobs_background(grants.jobs))) return 1;
@@ -91,6 +94,7 @@ static int open_selection(void *configuration, void **state)
     local = calloc(1, sizeof(*local));
     if (!local) return 1;
     local->stage = s->stage;
+    local->repository = s->runtime != NULL;
     local->scope = grants;
     local->catalog = s->catalog;
     local->logs = grants.jobs;
@@ -98,7 +102,7 @@ static int open_selection(void *configuration, void **state)
     if (!(local->files = mu_files_create())) goto fail;
     if (grants.exec && !local->logs && (s->environment || !(local->logs = mu_jobs_log_open()))) goto fail;
     config = (mu_environment_config_t){.workspace=s->workspace, .identity=s->expected, .write=grants.write,
-        .timeout_ms=grants.exec ? s->process_timeout_ms : 0, .logs=local->logs, .stage=s->stage};
+        .timeout_ms=grants.exec ? s->process_timeout_ms : 0, .logs=local->logs, .stage=s->stage, .runtime=s->runtime};
     if (s->environment && !mu_environment_matches(s->environment, &config)) goto fail;
     if (!mu_changes_enter(grants.changes)) goto fail;
     /* Standalone callers may omit an owner. No fallible setup follows open. */
@@ -219,7 +223,7 @@ static int validate(void *state, const mu_action_t *action)
         size_t revision, record;
         return !evidence_args(action->arguments, &revision, &record);
     }
-    if (operation == MU_LOCAL_PROCESS) return mu_process_validate(local->stage != NULL, action);
+    if (operation == MU_LOCAL_PROCESS) return mu_process_validate(local->stage != NULL, local->repository, action);
     return mu_files_validate(local->files, action, operation);
 }
 static mu_bytes_t guard(void *state, const mu_request_t *request, const mu_cancel_t *cancel)
@@ -323,6 +327,20 @@ mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scop
     for (i = 0; i < MU_LOCAL_COUNT; ++i) {
         if (i == MU_LOCAL_EVIDENCE || !enabled((mu_local_operation_t)i, scope)) continue;
         selection->private_specs[adapter.tool_count] = specifications[i];
+        if (i == MU_LOCAL_PROCESS && selection->runtime) {
+            static const unsigned char description[] =
+                "Restricted Bash in /workspace, cwd must be .; use /scratch for build outputs. No external network. "
+                "Per-command approval includes any optional exact log span copied read-only to /evidence. "
+                "Launcher exit is not independent acceptance. Truncated streams have log_job.";
+            static const unsigned char schema[] =
+                "{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\",\"minLength\":1},\"cwd\":{\"enum\":[\".\"]},"
+                "\"evidence\":{\"type\":\"object\",\"properties\":{\"job\":{\"type\":\"string\"},\"stream\":{\"enum\":[\"stdout\",\"stderr\"]},"
+                "\"offset\":{\"type\":\"integer\",\"minimum\":0},\"length\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":65536}},"
+                "\"required\":[\"job\",\"stream\",\"offset\",\"length\"],\"additionalProperties\":false}},"
+                "\"required\":[\"command\",\"cwd\"],\"additionalProperties\":false}";
+            selection->private_specs[adapter.tool_count].description = (mu_bytes_t){description,sizeof(description)-1};
+            selection->private_specs[adapter.tool_count].parameters_schema = (mu_bytes_t){schema,sizeof(schema)-1};
+        }
         if (i == MU_LOCAL_PROCESS && selection->stage) {
             static const unsigned char isolated[] =
                 "Restricted Bash in .; single process, no network, pipes or fork. Use builtins or exec /usr/bin/awk or /bin/cat. "

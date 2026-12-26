@@ -27,7 +27,7 @@ int mu_discovery_validate(mu_local_operation_t op, const mu_action_t *action);
 int mu_discovery_execute(mu_environment_t *env, mu_local_operation_t op, const mu_request_t *request,
     const mu_cancel_t *cancel, char output[MU_LOCAL_OUTPUT_CAP], mu_tool_output_t *out);
 
-int mu_process_validate(int restricted, const mu_action_t *action);
+int mu_process_validate(int restricted, int repository, const mu_action_t *action);
 int mu_process_execute(mu_environment_t *env, const mu_request_t *request,
     const mu_cancel_t *cancel, char *buffer, mu_tool_output_t *out, mu_execution_t *facts);
 #endif
