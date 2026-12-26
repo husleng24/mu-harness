@@ -15,6 +15,8 @@ struct mu_conversation {
     mu_host_session_t host;
     mu_task_t *retained;
     size_t attempts;
+    mu_review_source_t blocked;
+    int local_pending; /* Volatile session without an external receipt. */
 #ifdef MU_WITH_STORE
     mu_history_t *history;
 #endif
@@ -141,14 +143,32 @@ int mu_conversation_recording(const mu_conversation_t *s)
 {
     return s && s->history;
 }
+#endif
+static const char *pending(mu_conversation_t *s, mu_review_source_t *source)
+{
+    if (s->local_pending || (s->options.receipt && s->options.receipt->local_request)) {
+        *source = MU_REVIEW_LOCAL;
+        return NULL;
+    }
+#ifdef MU_WITH_STORE
+    if (s->history) {
+        mu_history_pending_t effect = {0};
+        const char *error = mu_history_pending(s->history, &effect);
+        if (!error) *source = effect.ref.session ? MU_REVIEW_HISTORY : MU_REVIEW_NONE;
+        return error;
+    }
+#endif
+    *source = MU_REVIEW_NONE;
+    return NULL;
+}
 const char *mu_conversation_effects(mu_conversation_t *s, int *blocked)
 {
-    mu_history_pending_t pending = {0};
-    const char *error = s->history ? mu_history_pending(s->history, &pending) : NULL;
-    if (!error) *blocked = pending.ref.session != 0;
+    mu_review_source_t source;
+    const char *error = pending(s, &source);
+    if (!error) *blocked = source != MU_REVIEW_NONE;
     return error;
 }
-#endif
+mu_review_source_t mu_conversation_blocked(const mu_conversation_t *s) { return s->blocked; }
 const mu_task_options_t *mu_conversation_options(const mu_conversation_t *s) { return &s->options; }
 /* A local adapter failure can consume a dispatch without issuing HTTP.
  * Charge before prepare. With a journal, ATTEMPT owns the durable charge. */
@@ -163,11 +183,68 @@ static int reserve_dispatch(void *context)
     ++b->charged;
     return 1;
 }
+/* One synchronous Host request can be awaiting settlement. Approval alone
+ * is not dispatch: the second guard, cancellation or ATTEMPT can still fail. */
+typedef struct {
+    mu_conversation_t *session;
+    const mu_host_config_t *client;
+    size_t run, approved;
+    const char *error;
+} turn_t;
+
+static void unresolved(turn_t *t)
+{
+    mu_conversation_t *s = t->session;
+    mu_receipt_t *receipt = s->options.receipt;
+    mu_changes_untracked(s->options.scope.changes);
+#ifdef MU_WITH_STORE
+    if (s->history) return; /* The journal already owns this attempt. */
+#endif
+    if (!receipt) s->local_pending = 1;
+    else {
+        receipt->uncertain = 1;
+        receipt->local_run = t->run;
+        receipt->local_request = t->approved;
+    }
+}
+static mu_host_authorization_t authorize(void *context, const mu_request_t *request)
+{
+    turn_t *t = context;
+    const mu_host_config_t *client = t->client;
+    const mu_action_t *action = &request->data.action.action;
+    int effect = !mu_local_is_reader(action->name);
+    mu_host_authorization_t answer = MU_HOST_AUTH_DENY;
+    if (mu_local_request(action->name, t->session->options.scope) == MU_LOCAL_UNAVAILABLE) return answer;
+    if (effect) {
+        t->error = pending(t->session, &t->session->blocked);
+        if (t->error) return MU_HOST_AUTH_ERROR;
+        if (t->session->blocked) return MU_HOST_AUTH_DENY;
+    }
+    if (client->authorize_request) answer = client->authorize_request(client->authorization_context, request);
+    else if (client->authorize && client->authorize(client->authorization_context, action)) answer = MU_HOST_AUTH_ALLOW;
+    if (effect && answer == MU_HOST_AUTH_ALLOW) t->approved = request->id;
+    return answer;
+}
+static int observe(void *context, const mu_context_t *records)
+{
+    turn_t *t = context;
+    size_t i;
+    for (i = 0; i < records->count; ++i) {
+        const mu_record_t *r = records->records + i;
+        if (r->kind == MU_RECORD_USER && !t->run) t->run = r->run_id;
+        if (r->kind == MU_RECORD_OBSERVATION && r->request_id == t->approved) {
+            if (r->data.observation.status == MU_ACTION_ERROR) unresolved(t);
+            t->approved = 0;
+        }
+    }
+    return t->client->observe ? t->client->observe(t->client->observer_context, records) : 0;
+}
 static mu_conversation_result_t run_turn(mu_conversation_t *s, mu_turn_input_t input,
     const mu_host_config_t *config, mu_host_result_t *result, const char **error)
 {
     mu_task_t *task = NULL;
     mu_host_config_t host = *config;
+    turn_t turn = {.session=s,.client=config,.run=input.review_run};
     int durable = 0;
     mu_context_result_t opened;
     mu_result_t rc;
@@ -182,14 +259,25 @@ static mu_conversation_result_t run_turn(mu_conversation_t *s, mu_turn_input_t i
         host.reserve_model = reserve_dispatch;
         host.budget_context = s;
     }
+    /* Children retain the caller's original approval context. Never mask
+     * the Host's rejection of two simultaneous authorization callbacks. */
+    if (!host.authorize || !host.authorize_request) {
+        host.authorize = NULL;
+        host.authorize_request = authorize;
+        host.authorization_context = &turn;
+    }
+    host.observe = observe;
+    host.observer_context = &turn;
     opened = mu_task_open_turn(&s->options, input, &host, &task, error);
     if (opened != MU_CONTEXT_OK) {
         mu_agents_end(s->options.scope.delegate);
         return opened == MU_CONTEXT_CANCELLED ? MU_CONVERSATION_CANCELLED : MU_CONVERSATION_ERROR;
     }
     rc = mu_task_run_session(task, &s->host, result);
+    if (rc == MU_OK && turn.approved && result->tool_executed && result->request_id == turn.approved)
+        unresolved(&turn);
     mu_agents_end(s->options.scope.delegate);
-    *error = NULL;
+    *error = turn.error;
     if (s->options.attempts && s->options.receipt) {
         mu_budget_t *b = &s->options.receipt->budget;
         size_t calls = s->options.attempts(s->options.meter);
@@ -222,6 +310,7 @@ mu_conversation_result_t mu_conversation_run(mu_conversation_t *s, mu_turn_input
 #endif
     *error = "Session stopped; use /new. No task was replayed";
     if (!mu_conversation_ready(s)) return MU_CONVERSATION_ERROR;
+    s->blocked = MU_REVIEW_NONE;
     scope = &s->options.scope;
     receipt = s->options.receipt;
 #ifdef MU_WITH_STORE

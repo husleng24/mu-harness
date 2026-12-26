@@ -62,11 +62,19 @@ mu_conversation_t *mu_conversation_open_saved(const mu_task_options_t *options,
     const char **error);
 /** Frozen save mode of an idle Conversation. NULL is not recording. */
 int mu_conversation_recording(const mu_conversation_t *session);
-/** For the worker during authorization only. Check whether a prior unresolved
- * effect prevents requesting a new approval. A clear result grants no
- * authority. On error return a diagnostic and leave blocked unchanged. */
-const char *mu_conversation_effects(mu_conversation_t *session, int *blocked);
 #endif
+/** Check local and (if selected) saved effects when idle. A clear result is
+ * not authorization. On error return a diagnostic and leave blocked unchanged. */
+const char *mu_conversation_effects(mu_conversation_t *session, int *blocked);
+/** Source of a refusal before authorization, not current permission. */
+typedef enum {
+    MU_REVIEW_NONE, /**< No request denied for pending effects in this Run. */
+    MU_REVIEW_LOCAL, /**< Check the volatile task, including operator transfers. */
+    MU_REVIEW_HISTORY /**< Check the selected history collection. */
+} mu_review_source_t;
+/** Source of a pending-effect refusal in the most recent Run. Query only
+ * after return. A failed lookup instead stops with an authorization error. */
+mu_review_source_t mu_conversation_blocked(const mu_conversation_t *session);
 /** Borrow the session's frozen task options through close. text is always NULL.
  * Use these options for per-turn approval, never a second mutable setup copy.
  */
@@ -78,6 +86,11 @@ const mu_task_options_t *mu_conversation_options(const mu_conversation_t *sessio
  * are counted separately from the grant consumed before model preparation.
  * Host record views borrow storage until the next Run or close. The static
  * diagnostic may also report retained cleanup.
+ * The application denies further effectful requests before approval while an
+ * earlier effect needs reconciliation. Read-only requests still require the
+ * caller's policy. On volatile sessions inspect the task receipt or query
+ * mu_conversation_effects. Without an external receipt the gate lasts for
+ * this instance only. An approval cancelled before dispatch is not an effect.
  * All unsuccessful outcomes freeze the session and request cleanup of borrowed
  * job and MCP processes, even on failure before USER publication. Their owners
  * retain the terminal evidence. An existing saved receipt can advance without

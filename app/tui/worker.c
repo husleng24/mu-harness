@@ -4,7 +4,6 @@
 #include "actions/shell.h"
 #include "coding_env.h"
 #include "context/skills.h"
-#include "workspace/changes.h"
 #include <errno.h>
 #include <pthread.h>
 #include <signal.h>
@@ -31,7 +30,7 @@ struct mu_tui_worker {
     mu_record_t records[MU_TASK_RECORDS];
     unsigned char bytes[MU_TASK_BYTES];
     size_t count, used;
-    size_t authorized_effect, issued;
+    size_t issued;
     char skill[MU_SKILL_ID];
     char text[];
 };
@@ -108,18 +107,6 @@ static int append(mu_tui_worker_t *w, const mu_context_t *records)
     }
     return 1;
 }
-static void unresolved(mu_tui_worker_t *w)
-{
-    mu_receipt_t *receipt = w->options->receipt;
-    if (!receipt) return;
-    mu_changes_untracked(w->options->scope.changes);
-#ifdef MU_WITH_STORE
-    if (mu_conversation_recording(w->session)) return;
-#endif
-    receipt->uncertain = 1;
-    receipt->local_run = w->view.run_id;
-    receipt->local_request = w->authorized_effect;
-}
 static int observed(void *context, const mu_context_t *records)
 {
     mu_tui_worker_t *w = context;
@@ -137,11 +124,6 @@ static int observed(void *context, const mu_context_t *records)
                 end_preview(&w->view, records->records[i].request_id);
             if (records->records[i].kind == MU_RECORD_STEERING)
                 w->view.steered_request = records->records[i].request_id;
-            if (records->records[i].kind == MU_RECORD_OBSERVATION &&
-                records->records[i].request_id == w->authorized_effect) {
-                if (records->records[i].data.observation.status == MU_ACTION_ERROR) unresolved(w);
-                w->authorized_effect = 0;
-            }
         }
     }
     unlock(w); return rc;
@@ -212,7 +194,6 @@ mu_host_authorization_t mu_tui_confirm_agent(void *context, const char *note, co
      * Timeout is authoritative: an accepted UI response is not execution. */
     result = w->view.fault ? MU_HOST_AUTH_ERROR :
         rc == 0 && w->responded && w->allow && !w->view.cancelled ? MU_HOST_AUTH_ALLOW : MU_HOST_AUTH_DENY;
-    if (result == MU_HOST_AUTH_ALLOW && !child && op != MU_LOCAL_LOG) w->authorized_effect = request->id;
     w->view.waiting = 0;
     unlock(w); return result;
 }
@@ -222,24 +203,6 @@ static mu_host_authorization_t authorize(void *context, const mu_request_t *requ
     mu_local_operation_t op = mu_local_request(request->data.action.action.name, w->options->scope);
     if (op == MU_LOCAL_READ) return MU_HOST_AUTH_ALLOW;
     if (op == MU_LOCAL_UNAVAILABLE) return MU_HOST_AUTH_DENY;
-    if (op != MU_LOCAL_LOG && w->options->receipt && w->options->receipt->local_request) {
-        lock(w); w->view.error = "Inspect /activity and /review before another effect"; unlock(w);
-        return MU_HOST_AUTH_DENY;
-    }
-#ifdef MU_WITH_STORE
-    /* An approval cannot resolve an earlier effect. Reject locally before
-     * prompting. The journal independently checks the actual dispatch. */
-    if (op != MU_LOCAL_LOG) {
-        int blocked;
-        const char *error = mu_conversation_effects(w->session, &blocked);
-        if (error || blocked) {
-            lock(w);
-            w->view.error = error ? error : "Reconcile pending effects in /sessions before writing or executing";
-            unlock(w);
-            return error ? MU_HOST_AUTH_ERROR : MU_HOST_AUTH_DENY;
-        }
-    }
-#endif
     if (op == MU_LOCAL_DELEGATE)
         return mu_agents_authorize(w->options->scope.delegate, request);
     return mu_tui_confirm_agent(w, NULL, request);
@@ -281,7 +244,10 @@ static void *execute(void *context)
         w->view.error = error;
         w->view.fault = outcome != MU_CONVERSATION_CANCELLED || w->view.fault;
     } else {
-        if (w->authorized_effect && r->tool_executed && w->authorized_effect == r->request_id) unresolved(w);
+        mu_review_source_t blocked = mu_conversation_blocked(w->session);
+        if (!w->view.error && blocked) w->view.error = blocked == MU_REVIEW_LOCAL ?
+            "Inspect /activity and /review before another effect" :
+            "Reconcile pending effects in /sessions before writing or executing";
         if (error != NULL) { w->view.fault = 1; w->view.error = error; }
         w->view.result = *r;
         w->view.result.unclosed_model = NULL; w->view.result.unclosed_tool = NULL;
@@ -398,6 +364,7 @@ mu_tui_worker_t *mu_tui_worker_start_session(mu_turn_input_t input,
     if (w == NULL) return NULL;
     w->options = mu_conversation_options(session); w->session = session; w->view.run_id = run_id;
     if (input.skill) w->input.skill = strcpy(w->skill, input.skill);
+    w->input.review_run = run_id;
     w->input.source = input.source; w->input.text = strcpy(w->text, input.text);
     if (input.png.size) {
         void *bytes = memcpy(w->text + text + 1, input.png.data, input.png.size);

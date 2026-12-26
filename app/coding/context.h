@@ -21,6 +21,7 @@ typedef struct {
     const char *attachment; /**< One JSON object or NULL for MU_INPUT_PLAIN. */
     const char *skill; /**< Optional selection for task assembly, independent of attachment. */
     mu_bytes_t png; /**< Optional validated static PNG on plain session turns only. Borrow through Run. */
+    size_t review_run; /**< Optional local review label across instances; zero uses the Host Run. Never sent or saved. */
 } mu_turn_input_t;
 /** An owned USER or steering envelope and non-sensitive provenance metadata. */
 typedef struct {

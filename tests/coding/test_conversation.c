@@ -63,6 +63,136 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
     }
     return 0;
 }
+typedef struct {
+    mu_action_t action;
+    int prepares, approvals, reads, cancel_before, cancel_after, observed, fail_observer;
+    char marker[256];
+} effect_t;
+static int cancel_effect(void *context)
+{
+    effect_t *e = context;
+    return (e->cancel_before && e->approvals) || (e->cancel_after && !access(e->marker,F_OK));
+}
+static int allow_action(void *context, const mu_action_t *action)
+{
+    effect_t *e = context;
+    if (mu_local_is_reader(action->name)) ++e->reads;
+    else ++e->approvals;
+    return 1;
+}
+static mu_host_authorization_t allow_effect(void *context, const mu_request_t *request)
+{
+    CHECK(allow_action(context, &request->data.action.action));
+    return MU_HOST_AUTH_ALLOW;
+}
+static int count_records(void *context, const mu_context_t *records)
+{
+    effect_t *e = context;
+    size_t i;
+    for (i = 0; i < records->count; ++i)
+        if (records->records[i].kind == MU_RECORD_OBSERVATION) ++e->observed;
+    return e->fail_observer && e->observed;
+}
+static int propose_effect(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools, size_t n,
+                          const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
+{
+    effect_t *e = state;
+    const mu_record_t *last = input->context->records + input->context->count - 1;
+    (void)tools; (void)n; (void)cancel;
+    *out = (mu_model_output_t){.request_id=request->id,.decision={MU_DECISION_ACTIONS,&e->action,1}};
+    ++e->prepares;
+    if (last->kind == MU_RECORD_USER && last->run_id == 1) {
+        e->action = (mu_action_t){1,text("bash"),text("{\"cwd\":\".\",\"command\":\"printf X >> marker; exit 1\"}")};
+    } else if (last->kind == MU_RECORD_OBSERVATION && last->run_id == 1 && last->request_id == 2) {
+        CHECK(last->data.observation.status == MU_ACTION_ERROR);
+        e->action = (mu_action_t){1,text("read_file"),text("{\"path\":\"marker\",\"offset\":0,\"length\":2}")};
+    } else if (last->kind == MU_RECORD_USER || last->request_id == 4) {
+        if (last->kind != MU_RECORD_USER) {
+            mu_bytes_t raw = last->data.observation.output;
+            mu_json_t json = {0};
+            CHECK(last->data.observation.status == MU_ACTION_OK && mu_json_read(&json,raw.data,raw.size,MU_LOCAL_OUTPUT_CAP));
+            CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_doc_get_root(json.doc),"content"),"X"));
+            mu_json_close(&json);
+        }
+        e->action = (mu_action_t){1,text("bash"),text("{\"cwd\":\".\",\"command\":\"printf Y >> marker\"}")};
+    } else {
+        CHECK(last->kind == MU_RECORD_OBSERVATION && last->data.observation.status == MU_ACTION_DENIED);
+        out->decision = (mu_decision_t){.kind=MU_DECISION_COMPLETE};
+        out->text = text("requires review");
+    }
+    return 0;
+}
+enum interruption { NONE, BEFORE, AFTER, OBSERVER };
+static void effect_trial(const char *root, int external, enum interruption stop)
+{
+    effect_t e = {.cancel_before=stop == BEFORE,.cancel_after=stop == AFTER,.fail_observer=stop == OBSERVER};
+    int blocked = -1;
+    mu_task_options_t o = mu_task_options_defaults();
+    mu_receipt_t receipt = {0};
+    mu_host_config_t host = mu_task_host_config(12);
+    mu_host_result_t r;
+    mu_turn_input_t input = {.text="inspect failure"};
+    mu_model_adapter_t model = {&e,1,512,start,propose_effect,ok,discard,ok};
+    mu_conversation_t *s;
+    const char *error;
+    CHECK(snprintf(e.marker,sizeof(e.marker),"%s/marker",root) > 0);
+    o.workspace = root; o.allow_read = o.scope.exec = 1; o.steps = 12;
+    if (external) o.receipt = &receipt;
+    host.authorization_context = &e;
+    if (external) {
+        host.authorize_request = allow_effect;
+        host.observe = count_records; host.observer_context = &e;
+    } else host.authorize = allow_action;
+    host.cancel = (mu_cancel_t){cancel_effect,&e};
+    s = mu_conversation_open(&o,&model,&error);
+    CHECK(s && !error && !mu_conversation_effects(s,&blocked) && !blocked);
+    CHECK(mu_conversation_run(s,input,&host,&r,&error) == MU_CONVERSATION_RESULT && !error);
+    if (stop == OBSERVER) {
+        CHECK(!r.has_finish && r.error == MU_HOST_OBSERVER && r.tool_executed && e.observed == 1);
+        CHECK(!mu_conversation_ready(s) && e.prepares == 1 && receipt.uncertain);
+    } else if (stop != NONE) {
+        CHECK(r.has_finish && r.finish == MU_CANCELLED && !mu_conversation_ready(s) && e.prepares == 1);
+        CHECK(r.tool_executed == e.cancel_after && !e.observed && receipt.uncertain == e.cancel_after);
+    } else {
+        CHECK(r.has_finish && r.finish == MU_COMPLETED && e.reads == 1 && e.approvals == 1 && e.observed == 3*external);
+        CHECK(mu_conversation_blocked(s) == MU_REVIEW_LOCAL);
+        CHECK(mu_conversation_run(s,input,&host,&r,&error) == MU_CONVERSATION_RESULT && !error);
+        CHECK(r.finish == MU_COMPLETED && e.approvals == 1 && e.observed == 4*external);
+    }
+    CHECK(mu_conversation_blocked(s) == (stop == NONE ? MU_REVIEW_LOCAL : MU_REVIEW_NONE));
+    CHECK(!mu_conversation_effects(s,&blocked) && blocked == (stop != BEFORE));
+    if (external) CHECK(receipt.local_request == (stop == BEFORE ? 0u : 2u) && receipt.local_run == (stop == BEFORE ? 0u : 1u));
+    CHECK(!mu_conversation_close(s));
+    if (stop == BEFORE) CHECK(access(e.marker,F_OK));
+    else {
+        FILE *f = fopen(e.marker,"r");
+        CHECK(f && fgetc(f) == 'X' && fgetc(f) == EOF && !ferror(f) && !fclose(f) && !unlink(e.marker));
+    }
+}
+
+static void policy_errors(const char *root)
+{
+    mu_task_options_t o = mu_task_options_defaults();
+    mu_host_config_t host = mu_task_host_config(2);
+    mu_host_result_t r;
+    effect_t e = {0};
+    mu_model_adapter_t model = {&e,1,512,start,propose_effect,ok,discard,ok};
+    mu_turn_input_t input = {.text="no permission"};
+    mu_conversation_t *s;
+    const char *error;
+    int blocked;
+    o.workspace = root; o.allow_read = o.scope.exec = 1;
+    s = mu_conversation_open(&o, &model, &error);
+    CHECK(s && mu_conversation_run(s, input, &host, &r, &error) == MU_CONVERSATION_RESULT && !error);
+    CHECK(r.has_finish && r.finish == MU_BUDGET_EXHAUSTED && !r.tool_executed && e.prepares == 1);
+    CHECK(r.context.records[r.context.count-1].data.observation.status == MU_ACTION_DENIED);
+    CHECK(!mu_conversation_effects(s, &blocked) && !blocked && !mu_conversation_close(s));
+    host.authorize = allow_action; host.authorize_request = allow_effect; host.authorization_context = &e;
+    s = mu_conversation_open(&o, &model, &error);
+    CHECK(s && mu_conversation_run(s, input, &host, &r, &error) == MU_CONVERSATION_ERROR && error);
+    CHECK(e.prepares == 1 && !e.approvals && !mu_conversation_ready(s) && !mu_conversation_close(s));
+}
+
 int main(void)
 {
     char root[] = MU_TEST_TMP "/mu-conversation-XXXXXX", moved[128];
@@ -78,14 +208,24 @@ int main(void)
     const char *error;
     int i;
     CHECK(mkdtemp(root) && snprintf(moved, sizeof(moved), "%s-old", root) > 0);
-    o.workspace = root; o.allow_read = o.scope.exec = 1;
+    policy_errors(root);
+    effect_trial(root,1,NONE);
+    effect_trial(root,0,NONE);
+    effect_trial(root,1,BEFORE);
+    effect_trial(root,1,AFTER);
+    effect_trial(root,1,OBSERVER);
+    o.workspace = root; o.allow_read = o.scope.exec = 1; o.receipt = &receipt;
     host.authorize = approve; host.authorization_context = &p;
     s = mu_conversation_open(&o, &model, &error);
     CHECK(s && !error);
     for (i = 0; i < 2; ++i) {
+        /* Reviewing a previous effect still permits a separately authorized log read. */
+        if (i) receipt.local_request = 7;
         CHECK(mu_conversation_run(s, input, &host, &result, &error) == MU_CONVERSATION_RESULT);
         CHECK(!error && result.has_finish && result.finish == MU_COMPLETED && mu_conversation_ready(s));
     }
+    CHECK(receipt.local_request == 7 && mu_conversation_blocked(s) == MU_REVIEW_NONE);
+    receipt.local_request = 0;
     bound = mu_conversation_options(s);
     CHECK(p.calls == 4 && p.commands == 1 && bound->workspace_id && bound->scope.jobs && !mu_jobs_background(bound->scope.jobs));
     CHECK(!rename(root, moved) && !mkdir(root, 0700));
