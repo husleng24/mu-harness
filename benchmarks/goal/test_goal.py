@@ -20,6 +20,9 @@ def sample():
     manifest = json.loads(MANIFEST.read_text())
     manifest.pop("sealed_preparation", None)  # Use only the synthetic task material below.
     manifest.update(tasks=dict.fromkeys(v.TASKS), plan_sha256=None, amendments=[], policy=None)
+    manifest['versions']['A'].update(arch='x86_64', entry='mu_submission_open/run',
+                                     binary_sha256=v.object_digest('synthetic program'),
+                                     driver_build_sha256=v.object_digest('synthetic driver build'))
     for n, (name, (checksum, new, old)) in enumerate(v.D.items()):
         manifest['tasks']['D'+str(n+1)] = dict(id=name, repository=('httpx', 'tengo', 'eicrud')[n],
                                                 checksum=checksum, f2p_total=new, p2p_total=old,

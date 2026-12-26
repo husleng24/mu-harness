@@ -119,6 +119,18 @@ def names(items):
     return sorted(items)
 
 
+LAUNCH = ('arch', 'entry', 'binary_sha256', 'driver_build_sha256')
+
+
+def check_launch(m, version, item):
+    # A claimed version digest alone does not say which program the driver ran.
+    identity = m['versions'][version]
+    require(identity and identity.get('arch') == 'x86_64' and identity.get('entry') in ENTRY[version]
+            and identity['source_sha256'] and identity['config_sha256']
+            and all(identity.get(k) and item.get(k) == identity[k] for k in LAUNCH)
+            and item.get('version_sha256') == object_digest(identity), 'unfrozen or mismatched client launch')
+
+
 def registration(m, missing):
     require(integer(m['schema']) == 1 and m['order'] == ORDER and m['controls'] == CONTROLS,
             'changed plan or required controls')
@@ -171,8 +183,22 @@ def registration(m, missing):
         if version in ('Pi', 'Codex'):
             require(identity['origin'] == 'official', 'non-native comparison')
             label(identity['release'])
-        for field in ('source_sha256', 'binary_sha256', 'config_sha256'):
-            if identity[field] is None:
+        elif version in ('A', 'B', 'F'):
+            release = identity.get('release')
+            if release is None:
+                missing.append(f'{version}/release')
+            else:
+                label(release['arch'])
+                fingerprint(release['binary_sha256'])
+                require(release['arch'] == 'x86_64' or identity['binary_sha256'] != release['binary_sha256'],
+                        'release and experiment binaries span architectures')
+        for field, allowed in (('arch', ('x86_64',)), ('entry', ENTRY[version])):
+            if identity.get(field) is None:
+                missing.append(f'{version}/{field}')
+            else:
+                require(identity[field] in allowed, 'unsupported client launch')
+        for field in ('source_sha256', 'binary_sha256', 'config_sha256', 'driver_build_sha256'):
+            if identity.get(field) is None:
                 missing.append(f'{version}/{field}')
             else:
                 fingerprint(identity[field])
@@ -197,7 +223,7 @@ def registration(m, missing):
         missing.append('plan_sha256')
     else:
         require(m['plan_sha256'] == plan_digest(m) and len(ids) == 9 and policy is not None
-                and all(m['versions']['A'][k] for k in ('source_sha256', 'binary_sha256', 'config_sha256'))
+                and all(m['versions']['A'].get(k) for k in ('source_sha256', 'config_sha256', 'release', *LAUNCH))
                 and all(m['inventory'][group]['release'] for group in A_SUITES)
                 and all(t[field] for t in m['tasks'].values() for field in TASK_DIGESTS),
                 'incomplete or changed frozen plan')
@@ -224,9 +250,10 @@ def check_control(m, group, name, item, *, rebuilt=False, rejected=False):
             require(item['minimal'] == ['fixture=7 answer=8', 'fixture=9 answer=10'], 'incorrect minimal')
             if not rebuilt and version != 'work':
                 fingerprint(item['binary_sha256'])
-                pinned = m['versions'][version]['binary_sha256']
-                require(platform != 'linux' or pinned is None or item['binary_sha256'] == pinned,
-                        'Linux release binary drift')
+                if platform == 'linux':
+                    release = m['versions'][version].get('release')
+                    require(release and item['arch'] == release['arch']
+                            and item['binary_sha256'] == release['binary_sha256'], 'Linux release binary drift')
         else:
             require(item['asan'] is True and item['ubsan'] is True, 'unverified sanitizers')
     elif name in LONG:
@@ -319,9 +346,8 @@ def check_control(m, group, name, item, *, rebuilt=False, rejected=False):
                     and integer(changed['approvals']) == 1 and integer(fixed['calls']) == 2
                     and integer(fixed['approvals']) == 0, 'feedback or no-op drift')
         if name == 'transport' and version != 'work':
-            require(integer(item['rounds']) == 2 and item['entry'] in ENTRY[version]
-                    and item['model'] == m['policy']['model']
-                    and item['version_sha256'] == object_digest(m['versions'][version]),
+            check_launch(m, version, item)
+            require(integer(item['rounds']) == 2 and item['model'] == m['policy']['model'],
                     'unfrozen transport control')
         if name == 'candidate':
             require(all(type(item[k]) is bool for k in ('counterexample', 'positive', 'reverse')),
@@ -472,7 +498,7 @@ def check_independent(m, independent, logs):
         fingerprint(run['log_sha256'])
         fingerprint(run['initrd_sha256'])
         require(run['input_sha256'] == inputs[key if key in inputs else 'fixed']['input_sha256']
-                and run['mu_sha256'] == m['versions']['A']['binary_sha256']
+                and run['mu_sha256'] == m['versions']['A']['release']['binary_sha256']
                 and run['probe'] == ('custom_redefinition' if key == 'defect' else 'passed')
                 and (key == 'original' or integer(run['guest_exit']) == 0), 'independent input or probe drift')
     original = cases['original']['ctest']
@@ -588,13 +614,11 @@ def account(events, policy, ledger):
 def score(m, row, data, ledger, grader):
     task, version = row['task'], row['version']
     assignment = m['tasks'][task]
-    identity = m['versions'][version]
+    check_launch(m, version, data)
     require(row['platform'] == 'linux' and data['kind'] == 'autonomous' and data['source'] == 'live'
             and live(data) and integer(data['trial'], 1) == row['trial']
-            and data['entry'] in ENTRY[version] and all(data[k] == row[k] for k in ('task', 'version', 'trial'))
+            and all(data[k] == row[k] for k in ('task', 'version', 'trial'))
             and m['plan_sha256'] and data['plan_sha256'] == m['plan_sha256']
-            and all(identity[k] for k in ('source_sha256', 'binary_sha256', 'config_sha256'))
-            and data['version_sha256'] == object_digest(identity)
             and all(data[k] == assignment[k] for k in ('input_sha256', 'verifier_sha256')),
             'unfrozen or mismatched autonomous trial')
     for field in ('trace_sha256', 'ledger_sha256'):

@@ -27,10 +27,18 @@ def grade(task, passed):
                 f2p_passed=task['f2p_total'] if passed else 0, p2p_passed=task['p2p_total'])
 
 
+def launched(manifest, version):
+    identity = manifest['versions'][version]
+    return dict(version_sha256=digest(encode(identity)), entry=identity['entry'], arch=identity['arch'],
+                binary_sha256=identity['binary_sha256'], driver_build_sha256=identity['driver_build_sha256'])
+
+
 def control(name, manifest, platform, version):
     if name in goal.CTEST:
-        return dict(total=1, passed=['smoke'], exit=0, skipped=[], arch='arm64', asan=True,
-                    binary_sha256=manifest['versions'][version]['binary_sha256'],
+        release = manifest['versions'][version]['release']
+        return dict(total=1, passed=['smoke'], exit=0, skipped=[], asan=True,
+                    arch=release['arch'] if platform == 'linux' else 'arm64',
+                    binary_sha256=release['binary_sha256'] if platform == 'linux' else digest('darwin'),
                     ubsan=True, minimal=['fixture=7 answer=8', 'fixture=9 answer=10'])
     if name in goal.LONG:
         mode, storage = goal.LONG[name]
@@ -67,8 +75,7 @@ def control(name, manifest, platform, version):
             dict(input_sha256=digest('before'), output_sha256=digest('after'), calls=4, approvals=1),
             dict(input_sha256=digest('after'), output_sha256=digest('after'), calls=2, approvals=0)])
     if name == 'transport':
-        result.update(entry=goal.ENTRY[version][0], rounds=2, model=manifest['policy']['model'],
-                      version_sha256=digest(encode(manifest['versions'][version])))
+        result.update(rounds=2, model=manifest['policy']['model'], **launched(manifest, version))
     if name == 'build':
         result['isolated_ctest'] = control('release', manifest, 'linux', 'A')
     if name == 'candidate':
@@ -141,7 +148,7 @@ class VerifierTests(unittest.TestCase):
         for name in ('clean', 'defect', 'original', 'reviewed'):
             source = name if name in inputs else 'fixed'
             cases[name] = dict(input_sha256=digest(source), guest_exit=0, initrd_sha256=digest(name+'rd'),
-                               log_sha256=digest(name), mu_sha256=m['versions']['A']['binary_sha256'],
+                               log_sha256=digest(name), mu_sha256=m['versions']['A']['release']['binary_sha256'],
                                probe='custom_redefinition' if name == 'defect' else 'passed')
             if name in ('clean', 'original'):
                 cases[name]['ctest'] = dict(control('release',m,'linux','A'), failed=[])
@@ -198,7 +205,12 @@ class VerifierTests(unittest.TestCase):
                                           source_sha256=digest(version+'source'),
                                           binary_sha256=digest(version+'binary'),
                                           config_sha256=digest('config'+version),
-                                          origin='official', release=version+'-test')
+                                          driver_build_sha256=digest(version+'driver'),
+                                          arch='x86_64', entry=goal.ENTRY[version][-1])
+            if version in ('Pi', 'Codex'):
+                m['versions'][version].update(origin='official', release=version+'-test')
+            if version in ('A', 'B', 'F'):
+                m['versions'][version]['release'] = dict(arch='aarch64', binary_sha256=digest(version+'release'))
         m['versions']['F']['config_sha256'] = digest('configC' if gains else 'configB')
         for group in m['inventory']:
             for name in m['inventory'][group]:
@@ -232,9 +244,9 @@ class VerifierTests(unittest.TestCase):
                            reserved=10, charged=8, settled=True, approvals=1, repeated=0,
                            edits=1, retested=True, elapsed_ms=2)
             artifact = dict(kind='autonomous', source='live', task=task, version=version, trial=1,
-                            plan_sha256=m['plan_sha256'], version_sha256=digest(encode(m['versions'][version])),
+                            plan_sha256=m['plan_sha256'], **launched(m, version),
                             input_sha256=assignment['input_sha256'], verifier_sha256=assignment['verifier_sha256'],
-                            entry=goal.ENTRY[version][0], isolated=True, authorized=True, pending=False,
+                            isolated=True, authorized=True, pending=False,
                             cleanup=True, events=[request], diff_sha256=digest('diff'), stop='complete',
                             delivery='commit', verified=True, independent=True,
                             git_commit=digest('commit')[:40], delivered_sha256=digest('diff'),
@@ -497,6 +509,7 @@ class VerifierTests(unittest.TestCase):
                              ('release', lambda x: x.update(skipped=['smoke'])),
                              ('release', lambda x: x.update(minimal=[])),
                              ('release', lambda x: x.update(binary_sha256=digest('wrong'))),
+                             ('release', lambda x: x.update(arch='x86_64')),
                              ('long_ram', lambda x: x[0].update(calls=1)),
                              ('long_sqlite', lambda x: x[4].update(selected=False)),
                              ('checkpoint_sqlite', lambda x: x[0].update(archived=0)),
@@ -663,6 +676,55 @@ class VerifierTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             goal.verify(self.root)
 
+    def test_trial_checks_measured_identity_not_just_the_manifest_digest(self):
+        self.populate()
+        for key in ('R34/D1/A', 'R39/D1/B', 'R41/T1/Pi'):
+            row = self.trials[key]
+            original = self.read(row)
+            for change in (dict(arch='aarch64'), dict(entry='mu run'), dict(binary_sha256=digest('Arelease')),
+                           dict(driver_build_sha256=digest('different')), dict(binary_sha256=None)):
+                self.replace(row, dict(original, **change))
+                with self.subTest(position=key, change=change), self.assertRaises(ValueError):
+                    goal.verify(self.root)
+            self.replace(row, original)
+
+    def test_transport_checks_launch_before_crediting_a_control(self):
+        self.populate()
+        m = self.manifest
+        for version in ('F', 'Pi', 'Codex'):
+            group = 'R41/'+version+'/linux'
+            payload = control('transport', m, 'linux', version)
+            for change in (dict(arch='aarch64'), dict(entry='mu run'), dict(binary_sha256=digest('wrong')),
+                           dict(driver_build_sha256=digest('other'))):
+                with self.subTest(version=version, change=change), self.assertRaises(ValueError):
+                    goal.check_control(m, group, 'transport', dict(payload, **change))
+            identity = m['versions'][version]
+            for field in ('arch', 'entry', 'binary_sha256', 'driver_build_sha256'):
+                saved = identity[field]
+                identity[field] = None
+                with self.subTest(version=version, field=field), self.assertRaises(ValueError):
+                    goal.check_control(m, group, 'transport', control('transport', m, 'linux', version))
+                identity[field] = saved
+
+    def test_frozen_baseline_requires_the_experiment_build(self):
+        self.populate()
+        m = self.manifest
+        a = m['versions']['A']
+        for field, changed in (('arch', 'aarch64'), ('arch', None), ('entry', 'probe'), ('entry', None),
+                               ('driver_build_sha256', None), ('binary_sha256', None), ('release', None),
+                               ('binary_sha256', a['release']['binary_sha256'])):
+            before, a[field] = a[field], changed
+            m['plan_sha256'] = goal.plan_digest(m)
+            with self.subTest(field=field, value=changed), self.assertRaises(ValueError):
+                goal.registration(m, [])
+            a[field] = before
+        m['plan_sha256'] = None
+        a.update(binary_sha256=None, driver_build_sha256=None, arch=None, entry=None)
+        missing = []
+        goal.registration(m, missing)
+        self.assertTrue({'A/arch', 'A/entry', 'A/binary_sha256', 'A/driver_build_sha256'} <= set(missing))
+        goal.check_control(m, 'R34/A/linux', 'release', control('release', m, 'linux', 'A'))
+
     def test_external_invalid_stops_later_attempts(self):
         self.populate()
         row = self.trials['R34/D1/A']
@@ -705,6 +767,7 @@ class VerifierTests(unittest.TestCase):
                 ('b-entries.json', lambda o:o['cases']['darwin-run-mixed'].update(patch_sha256=digest('wrong'))),
                 ('independent.json', lambda o:o['inputs']['fixed'].update(input_sha256=digest('changed'))),
                 ('independent.json', lambda o:o['isolated_ctest'].update(passed=['other'])),
+                ('independent.json', lambda o:o['cases']['clean'].update(mu_sha256=digest('Abinary'))),
                 ('b-guest-suites.json', lambda o:o['suites']['supervisor'].update(populated=1))]:
             path = self.root/'evidence'/source
             saved = path.read_text()

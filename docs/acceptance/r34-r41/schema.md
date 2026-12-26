@@ -15,7 +15,20 @@ python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41
 
 `policy` 记录真实模型版本 model、推理强度 effort、服务条件 service、网络条件 network、CPU 数 cpu、内存字节 memory_bytes、每次的请求数 max_requests 与毫秒 max_ms、每次和全轮费用上限 trial_units、total_units。scope_sha256、toolchain_sha256、authorization_sha256 分别绑定授权策略、工具链、当轮明确授权。rates 给出 hit、miss、output 单个 token 费率。所有费用用整数，1 单位为 0.00000001 元。不得将本文件用作授权来源。
 
-首次自主请求前对完整清单调用 [plan_digest](../../../benchmarks/verify_goal.py)，冻结为 plan_sha256。参与摘要的对象包括 schema、seed、tasks、order、policy、controls，另以 A 绑定 versions.A、以 inventory 绑定 A 的 linux 和 darwin 两份发现清单。对象摘要按 Python `json.dumps(obj, sort_keys=True, separators=(',', ':'), allow_nan=False)` 默认 ASCII 转义后编码为 UTF-8。所有摘要为小写十六进制。版本、测试清单及明确批准的修订可分阶段追加，保留原始提交。A/B/C/F 各自记录 40 位 commit、source_sha256 构建输入、binary_sha256 Linux 实验二进制、config_sha256 生效行为配置。Pi 和 Codex 另记官方来源 origin 为 official 以及具体 release。把各端协议和能力差异写入报告。inventory 按平台和构建配置用独立的 CTest 发现清单填入测试名，不从通过数反推。
+首次自主请求前对完整清单调用 [plan_digest](../../../benchmarks/verify_goal.py)，冻结为 plan_sha256。参与摘要的对象包括 schema、seed、tasks、order、policy、controls，另以 A 绑定 versions.A、以 inventory 绑定 A 的 linux 和 darwin 两份发现清单。对象摘要按 Python `json.dumps(obj, sort_keys=True, separators=(',', ':'), allow_nan=False)` 默认 ASCII 转义后编码为 UTF-8。所有摘要为小写十六进制。版本、测试清单及明确批准的修订可分阶段追加，保留原始提交。inventory 按平台和构建配置用独立的 CTest 发现清单填入测试名，不从通过数反推。
+
+### 发行验证与试次程序
+
+每个版本保留 40 位 commit、source_sha256 产品构建输入、config_sha256 生效行为配置。A、B、F 的 release 对象用 arch 和 binary_sha256 单独登记 Linux Release 发行验证程序。A 和 B 已有的 aarch64 摘要对应[基线](evidence/a-linux.json)和[集成矩阵](evidence/b-matrix.json)。分列前的版本对象可在 `bdc559cfcd34de397e8de6139e1ee8a58a7ab71a` 的清单中复算，历史工程记录保持原样。Pi 和 Codex 的 origin 为 official，release 仍为官方发布版本字符串。
+
+每个版本顶层另有四个试次字段。A 必须在冻结计划前补齐，其余版本在自身正式传输或试次前补齐。未知值填 null，只能表示待验。受信启动器应从实际部署和构建记录复核四项，派发前有任一缺失或不一致即停止。
+
+- arch 固定为 x86_64，对应本研究的 Linux amd64 任务客机。
+- entry 固定为该版此次研究采用的准确入口。μ 选择 `mu run` 或 `mu_submission_open/run`，Pi 和 Codex 分别用 `pi`、`codex`。
+- binary_sha256 取实际启动的程序字节。无头 μ 取链接同版 Submission 的驱动可执行文件，不能借用发行程序或合成探针摘要。解释型入口取实际客户端入口文件，并在构建清单绑定解释器与依赖。
+- driver_build_sha256 取规范化驱动构建清单的摘要。原始清单由受信驱动留存，应能复查产品提交、驱动源码、工具链、构建参数、依赖、入口和产物。报告另列各端协议和能力差异。
+
+正式 transport 和自主试次须分别报告实测的四项及完整版本对象的 version_sha256。检查器逐项比较凭据与清单，不能从版本对象摘要反推出实际启动程序。原始构建清单和启动前实测仍须独立复核。
 
 ### 费用和时段
 
@@ -29,10 +42,10 @@ python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41
 
 控制文件以 checks 标记要验收的名称，以 details 按名称给出实测数据。必需项见清单 controls。仅有布尔通过标记无效。
 
-- release 和各 asan 项记录 exit、total、passed 测试名数组、skipped 数组与 arch。release 记录实际 binary_sha256 与 minimal 两行输出，Linux 上用于试验的程序摘要须与版本清单一致。独立的修复版重建只对照基线测试清单。asan 组还需 asan 和 ubsan 实际验证标记。
+- release 和各 asan 项记录 exit、total、passed 测试名数组、skipped 数组与 arch。release 记录实际 binary_sha256 与 minimal 两行输出，Linux 的架构与程序摘要须与对应版本的 release 对象一致。独立的修复版重建只对照基线测试清单。asan 组还需 asan 和 ubsan 实际验证标记。
 - environment_pair 的 decision 与 keep 分别记录决策、批准、独立检查三项计数。四种长任务、chat_smoke 直接保留各脚本的 JSON 行数组。核对调用与预算、归档量、命名值选择、停止类型、峰值和派发数。feedback 记录 peer_sha256 及两组 cases，分别核对输入输出摘要、决策次数和批准数。historical_tables 和 live_unit 记录 exit，后者另记 total。历史统计只用于复算。
 - grade_D1 等按题给出 verifier_sha256 与 rows，沿用 [nop 和 oracle](../../../benchmarks/live/deep_swe.py) 的两条原始判分结构。判题控制必须在对应自主请求之前。
-- 工程控制使用 exit、passed 具名测试数组和 log_sha256。逐项名称见检查器 CASES。build 还需 isolated_ctest，按 A Linux release 清单核验。candidate 的 counterexample、positive、reverse 是实际布尔结论，负结果也要保存。defaults 用 selected、空 overrides 和 effective_sha256 证明 F 无覆盖时的生效配置与所选版本相符。正式 transport 控制另给出 rounds 为 2、entry、model、version_sha256，均须符合已冻结条件。计费控制同样需要 events 和 ledger_sha256。
+- 工程控制使用 exit、passed 具名测试数组和 log_sha256。逐项名称见检查器 CASES。build 还需 isolated_ctest，按 A Linux release 清单核验。candidate 的 counterexample、positive、reverse 是实际布尔结论，负结果也要保存。defaults 用 selected、空 overrides 和 effective_sha256 证明 F 无覆盖时的生效配置与所选版本相符。正式 transport 控制另给出 rounds 为 2、model 和上文规定的试次身份及版本摘要，均须符合已冻结条件。计费控制同样需要 events 和 ledger_sha256。
 
 正式判题控制先于该组自主试次。B 需先通过 R35–R38 工程控制。完成 B 的三次 D 才能记录 R39 正式诊断，随后记录 R40 候选控制并采集 C。完成 R40 首试及必要修订后才可记录最终版本默认行为、三端传输和 T 的判题控制。单独的合成预演不抵正式位置。
 
@@ -40,14 +53,14 @@ python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41
 
 四份控制文件都以 related_sha256 绑定同一组 [B 构建矩阵](evidence/b-matrix.json)、[入口记录](evidence/b-entries.json)、[客机套件](evidence/b-guest-suites.json)和[独立复验](evidence/independent.json)。按 evidence 目录下这四个固定文件名记录原始字节摘要。各细项 log_sha256 对应入口记录文件。单独改变引用、替换文件或仅重写通过标记都不足以通过复核。
 
-- 矩阵、入口、套件指向同一个 B 提交。Linux Release 二进制对应 B 的 binary_sha256。按平台从 A 发现清单加上受限入口的新测试，并重算无凭据控制。
+- 矩阵、入口、套件指向同一个 B 提交。Linux Release 二进制对应 B 的 release.binary_sha256。独立复验的 mu_sha256 对应 A 的 release.binary_sha256。按平台从 A 发现清单加上受限入口的新测试，并重算无凭据控制。
 - 核对 Linux 的 11 个场景与 macOS 的 6 个场景各经 CLI 和工作台执行，共 34 条。逐项核对请求数、批准顺序、退出码、结果、输入和补丁。正常关闭须有启动、进程组为空、已卸载、已移除和无清理错误的回执。实际执行命令的用例还需有资源统计。发生源漂移、取消或进程被杀的入口没有肯定回执，不从退出码推断已回收，另核客机监督方与套件结果。
 - 核对 Store 开关、42 文件双输入、关键故障用例和监督方的无效请求、退出失败、超时及再次启动。各套件须退出成功且无残留进程。
 - 干净输入和缺陷输入分别与两平台运行记录对应。四个构建修复用例应用补丁后的 rebuilt_sha256 均须等于独立 fixed 输入。原始失败记录保留核对，最终隔离 CTest 绑定 reviewed 日志、fixed 输入和 A 的 Linux 发现清单。R36 与 R38 的 isolated_ctest 须与独立文件逐项一致。
 
 ## 自主试次
 
-平台固定 linux。文件内另记 kind 为 autonomous、source 为 live、task、version、trial、entry、plan_sha256、version_sha256、input_sha256、verifier_sha256。版本摘要绑定对应版本对象。entry 为 mu run、mu_submission_open/run、pi 或 codex。模拟、回放、旧 worker 不得参与。isolated、authorized、cleanup 必须为真，pending 为假。trace_sha256 关联各自独立的脱敏执行证据，不能跨试次复用。ledger_sha256 取 Journal.events(position, trial=trial) 所返回完整计量数组的规范摘要。对已合入活动字段的 events 使用检查器 meter_digest 可得同一摘要。只保留 id、model、reserved、charged、input、hit、miss、output、settled 和存在时的 max_input、max_output、reserved_ms、settled_ms。受保护原账本仍由执行者独立核对。
+平台固定 linux。文件内另记 kind 为 autonomous、source 为 live、task、version、trial、arch、entry、binary_sha256、driver_build_sha256、plan_sha256、version_sha256、input_sha256、verifier_sha256。试次程序与版本摘要须符合上文的冻结条件。模拟、回放、旧 worker 不得参与。isolated、authorized、cleanup 必须为真，pending 为假。trace_sha256 关联各自独立的脱敏执行证据，不能跨试次复用。ledger_sha256 取 Journal.events(position, trial=trial) 所返回完整计量数组的规范摘要。对已合入活动字段的 events 使用检查器 meter_digest 可得同一摘要。只保留 id、model、reserved、charged、input、hit、miss、output、settled 和存在时的 max_input、max_output、reserved_ms、settled_ms。受保护原账本仍由执行者独立核对。
 
 events 按派发顺序保存。每项有全局唯一 id、实际 model、input、hit、miss、output、reserved、charged、settled，且 input 等于 hit 加 miss。核算每次派发前的上限和响应后的实付，计入失败与无效尝试。另记本轮动作 approvals、repeated、edits 次数，retested 表示最后修改后有实际复测，elapsed_ms 为相对试次起点的毫秒。时间不得倒退。可选 dispatches 必须等于请求事件数。试次另有总 elapsed_ms、stop、独立判题标志 independent、同判题控制结构的 rewards、diff_sha256、delivery、verified 和 success。未交付填 none 与 verified 为假。提交交付记录 git_commit，补丁记录 apply_check 和 applied，保留工作树记录 history_unchanged。核验交付的 delivered_sha256 必须等于冻结差异摘要。
 

@@ -170,14 +170,28 @@
   "versions": {
     "A": {
       "commit": "0735d53e7afc9754ead90e02f3c68e640028962c",
-      "binary_sha256": "09a298424aa8e5ec29cee685cd175441c37a8676bf12867a03bcd519788068f2",
+      "release": {
+        "arch": "aarch64",
+        "binary_sha256": "09a298424aa8e5ec29cee685cd175441c37a8676bf12867a03bcd519788068f2"
+      },
+      "arch": null,
+      "entry": null,
+      "binary_sha256": null,
+      "driver_build_sha256": null,
       "source_sha256": "adca24dd1c994a20b1b6cd49be04506d7f4deacda1c3513025979d056a1405da",
       "config_sha256": "ee72014740e96f3c62df44d0306baed08f10736322fcc29d8e8a25a95b06ec97"
     },
     "B": {
       "commit": "586636efcf6f0d92157257146d277e3a0e4feb50",
       "source_sha256": "1ada0741b5ae5b03411bd771698fe6b0950bd2fbfd47ac9ece02dbddbd2fec80",
-      "binary_sha256": "1f0ab780c0fdda310617e2b2c5fd38df9c0cd4da67c185bf9619a057b70e74db",
+      "release": {
+        "arch": "aarch64",
+        "binary_sha256": "1f0ab780c0fdda310617e2b2c5fd38df9c0cd4da67c185bf9619a057b70e74db"
+      },
+      "arch": null,
+      "entry": null,
+      "binary_sha256": null,
+      "driver_build_sha256": null,
       "config_sha256": "ee72014740e96f3c62df44d0306baed08f10736322fcc29d8e8a25a95b06ec97"
     },
     "C": null,
