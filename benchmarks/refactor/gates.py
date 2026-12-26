@@ -76,6 +76,19 @@ class Controls(unittest.TestCase):
                 self.b.exchange(PAYLOAD.replace(b'2048',b'2049'))
             dispatch.assert_not_called()
 
+    def test_cost_stops_next_dispatch(self):
+        # No real key, transport or ledger. One simulated response crosses
+        # the stopping threshold. Even a valid next call cannot dispatch.
+        data=json.loads(v.fake(json.loads(PAYLOAD))[1])
+        meter=v.Meter('not-a-service-credential',self.log)
+        meter.units=100_000_000-1
+        with patch.object(meter,'record'), patch.object(v,'post',return_value=(200,json.dumps(data).encode())) as send:
+            meter.exchange(PAYLOAD)
+            self.assertEqual(meter.units,99_999_999+4*3+200*8+800*7)
+            with self.assertRaises(ValueError):
+                meter.exchange(PAYLOAD)
+            self.assertEqual(send.call_count,1)
+
     def test_interrupted_meter(self):
         previous=signal.signal(signal.SIGALRM,v.deadline)
         try:
@@ -136,12 +149,12 @@ class Controls(unittest.TestCase):
         if sys.platform!='linux':
             self.skipTest('Linux refusal only')
         cli=[str(BINARY),'run','--provider','deepseek','--model',v.MODEL,'--workspace',str(self.root),
-             '--allow-read','--allow-exec','--isolated-output','out','--','hello']
+             '--allow-read','--allow-exec','--requests','1','--memory','keep','--isolated-output','out','--','hello']
         result=subprocess.run(cli,env=dict(p.CLEAN,HOME=str(self.root),MU_DEEPSEEK_API_KEY='fixture-only'),
                               timeout=10,stdin=subprocess.DEVNULL,capture_output=True)
         self.assertEqual(result.returncode,1)
         self.assertIn(b'backend unavailable',result.stderr)
-        self.assertNotIn(b'model_http_attempts=1',result.stderr)
+        self.assertIn(b'model_http_attempts=0',result.stderr)
 
 
 if __name__=='__main__':
