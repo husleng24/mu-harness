@@ -41,3 +41,9 @@
 ## R34 题单和 R36 探针
 
 [诊断题来源](trials.md)已核对固定公开归档，录入 D 的题意、起点和判题器摘要。尚无实取镜像与输入身份。R36 冻结 A 的[独立客机结果](guest.md)显示原缺陷能稳定重现，保留用户行的修复版在 `environment_pair` 未通过，原始 CTest 为 120/121。判据额外拼接同一用户行。保留该失败作为历史事实，单列判据修正后的复验。
+
+## R34 观察对照与 R35–R38 集成
+
+用客机配方和 A，执行 `python3 -B tests/guest/launch.py --inputs "$INPUTS" --runtime-inputs "$RUNTIME" --revision 0735d53e7afc9754ead90e02f3c68e640028962c --job "$PWD/benchmarks/goal/feedback.py"`。[结果](evidence/a-feedback.json)显示旧头加用户行触发 4 次请求、1 次批准，换成其修复输出后仅 2 次请求、无批准，内容保持一致。D 已登记，V/T 仅登记独立准备的承诺摘要。尚未运行真实题。R39 的[合成容量对照](diagnosis.md)只证明能区分请求编码失败，本轮尚未选定优化因素。
+
+[组件复验](repository.md)与[受限入口](../../restricted.md)分别记录原始资源约束和交付控制。首次完整构建进入候选后因 /tmp 不可写失败，改用 build 档的独立 scratch。macOS 的 /dev/fd 启动方式失败，改用私有、一次性 initrd。e482912 首次全量链接暴露两个升级测试目标未链接新命令，ef56f45 修复后 macOS Release 66/66，离线控制通过。Linux 集成脚本在新取消用例中把 PTY 原始字节当作文本，956b9a2 更正并补充 Darwin 通道控制。后续按集成版另列结果。

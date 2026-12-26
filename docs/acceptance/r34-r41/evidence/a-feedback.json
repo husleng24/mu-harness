@@ -1,0 +1,32 @@
+{
+  "commit": "0735d53e7afc9754ead90e02f3c68e640028962c",
+  "platform": "linux",
+  "checks": {
+    "feedback": true
+  },
+  "details": {
+    "feedback": {
+      "log_sha256": "70226a2c8d42cdefa0b4c55698da9881c9771801248341d18ca5a559097b218a",
+      "passed": [
+        "observation_changes_action",
+        "no_extra_edit"
+      ],
+      "exit": 0,
+      "peer_sha256": "815d6d1cf7c60c00ec77da3ff6100d95924147dc7632d24a728d11838d10fd76",
+      "cases": [
+        {
+          "input_sha256": "9d8185c2ee789b38344e80f43c771f9540b341deca61fbcf7a12973f9a7294cd",
+          "calls": 4,
+          "approvals": 1,
+          "output_sha256": "3d31a5e5ad0368b53fec7fb629c65efd290c9a785c507301178048d1220b23b0"
+        },
+        {
+          "input_sha256": "3d31a5e5ad0368b53fec7fb629c65efd290c9a785c507301178048d1220b23b0",
+          "calls": 2,
+          "approvals": 0,
+          "output_sha256": "3d31a5e5ad0368b53fec7fb629c65efd290c9a785c507301178048d1220b23b0"
+        }
+      ]
+    }
+  }
+}

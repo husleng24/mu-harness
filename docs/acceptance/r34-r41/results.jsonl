@@ -1,2 +1,3 @@
 {"kind":"control","stage":"R34","task":"offline","version":"A","commit":"0735d53e7afc9754ead90e02f3c68e640028962c","platform":"darwin","trial":1,"artifact":"evidence/a-darwin.json","sha256":"584bdb97a23624a65220570f97dd366299eafc93d156ea98f88753ba37a054bc"}
 {"kind":"control","stage":"R34","task":"offline","version":"A","commit":"0735d53e7afc9754ead90e02f3c68e640028962c","platform":"linux","trial":1,"artifact":"evidence/a-linux.json","sha256":"99e97af01bf3e54dea41938752285312bd6de5dee8d0a85e85c0189bb5cf6da5"}
+{"kind":"control","stage":"R34","task":"feedback","version":"A","commit":"0735d53e7afc9754ead90e02f3c68e640028962c","platform":"linux","trial":1,"artifact":"evidence/a-feedback.json","sha256":"2d94621a50c3ac5a51dc292af1dfd9a1bca2a5e62b20c945543b870c02605a5d"}
