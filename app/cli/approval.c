@@ -15,7 +15,7 @@
 #define ARGUMENT_CAP 65536u
 #define DISPLAY_POOL 524288u
 
-static mu_host_authorization_t review(const mu_approval_t *policy, const mu_request_t *request, const char *configuration, const char *note)
+static mu_host_authorization_t review(const mu_approval_t *policy, const mu_request_t *request, const char *configuration, const char *note, int repository)
 {
     const mu_action_t *action = request ? &request->data.action.action : NULL;
     mu_bytes_t payload = action ? action->arguments :
@@ -36,7 +36,8 @@ static mu_host_authorization_t review(const mu_approval_t *policy, const mu_requ
     pid_t foreground;
     mu_posix_result_t rc;
     if (policy->cancel != NULL && *policy->cancel) return MU_HOST_AUTH_DENY;
-    if (!action && !configuration) heading = policy->isolated_output ?
+    if (repository) heading = "\nRestricted repository approval\n";
+    else if (!action && !configuration) heading = policy->isolated_output ?
         "\nReview local delivery (new file only)\n" : "\nReview the selected local worktree operation\n";
     else if (!action) heading = "\nStart local MCP service (system access, no sandbox; tool calls require separate approval):\n";
     else switch (mu_local_request(action->name, policy->scope)) {
@@ -134,18 +135,23 @@ done:
 }
 mu_host_authorization_t mu_cli_authorize(void *context, const mu_request_t *request)
 {
-    return review(context, request, NULL, NULL);
+    return review(context, request, NULL, NULL, 0);
 }
 mu_host_authorization_t mu_cli_confirm_agent(void *context, const char *note, const mu_request_t *request)
 {
-    return review(context, request, NULL, note);
+    return review(context, request, NULL, note, 0);
 }
 mu_host_authorization_t mu_cli_confirm_local(const mu_approval_t *policy, const char *note)
 {
     return policy->scope.exec && policy->scope.write && note && *note ?
-        review(policy,NULL,NULL,note) : MU_HOST_AUTH_DENY;
+        review(policy,NULL,NULL,note,0) : MU_HOST_AUTH_DENY;
 }
 mu_host_authorization_t mu_cli_confirm_service(const mu_approval_t *policy, const char *configuration)
 {
-    return policy->scope.exec ? review(policy, NULL, configuration, NULL) : MU_HOST_AUTH_DENY;
+    return policy->scope.exec ? review(policy, NULL, configuration, NULL, 0) : MU_HOST_AUTH_DENY;
+}
+
+mu_host_authorization_t mu_cli_confirm_repository(const mu_approval_t *policy, const char *note)
+{
+    return note && *note ? review(policy, NULL, NULL, note, 1) : MU_HOST_AUTH_DENY;
 }

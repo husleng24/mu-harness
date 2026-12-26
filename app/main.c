@@ -13,6 +13,9 @@
 #ifdef MU_WITH_RUN
 #include "provider.h"
 #include "run.h"
+#ifdef MU_WITH_RESTRICTED
+#include "runtime/command.h"
+#endif
 #endif
 #ifdef MU_WITH_TUI
 #include "tui/tui.h"
@@ -70,6 +73,11 @@ static mu_posix_result_t usage(void)
 #ifdef MU_WITH_RUN
                "  mu run [--provider NAME] --model ID --workspace /directory --allow-read\n"
                MU_RUN_OPTIONS
+#ifdef MU_WITH_RESTRICTED
+               "  mu run|tui --runtime restricted --deployment /trusted/dir --manifest /inputs.json [--full-build]\n"
+               "    --provider stdio --model ID --workspace /directory --allow-read --requests N [options] -- TASK\n"
+               "    Operator-installed Linux guest required. Never retries locally. See docs/restricted.md.\n"
+#endif
                "  mu tree DIR --workspace /directory --allow-read --allow-exec [--allow-write (apply ID PATH | remove ID)]\n"
 #ifdef MU_WITH_STORE
                "  mu report DIR --workspace /directory --allow-read [PATH]\n"
@@ -349,6 +357,21 @@ int main(int argc, char **argv)
     /* Help uses the same nonblocking writer and must restore shared flags
      * even when a pipe reader has already gone away. */
     if (!initialize_runtime()) return 1;
+#ifdef MU_WITH_RESTRICTED
+    if (argc >= 3 && (!strcmp(argv[1], "run")
+#ifdef MU_WITH_TUI
+        || !strcmp(argv[1], "tui")
+#endif
+        ) && !strcmp(argv[2], "--runtime")) {
+        if (argc < 4) return 2;
+        if (!strcmp(argv[3], "restricted"))
+            return mu_repository_command(argc - 4, argv + 4, !strcmp(argv[1], "tui"), &stop_requested);
+        if (strcmp(argv[3], "local")) return 2;
+        memmove(argv + 2, argv + 4, (size_t)(argc - 3) * sizeof(*argv));
+        argc -= 2;
+        if (say(stderr, "runtime=local\n") != MU_POSIX_OK) return 1;
+    }
+#endif
     if (argc == 2 && strcmp(argv[1], "--version") == 0)
         return say(stdout, "mu " MU_VERSION " (" MU_BUILD_ORIGIN ")\n") == MU_POSIX_OK ? 0 : 1;
     if (argc >= 2 && !strcmp(argv[1], "update")) {

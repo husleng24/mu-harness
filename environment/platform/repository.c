@@ -151,16 +151,24 @@ const char *mu_runtime_prepare(mu_runtime_t *r, mu_command_t *c)
         r->readonly ? "--ro-bind" : "--bind", r->workspace, "/workspace",
         "--bind", r->scratch, "/scratch", "--chdir", "/workspace"
     };
+    /* The default temporary root used by the product's test programs
+     * maps to this lease's scratch, never the guest's global /tmp. */
+    char *temp[] = {"--bind", r->scratch, "/tmp"};
     char *source[] = {"--ro-bind-data", "4", "/evidence"};
     char *end[] = {"--remount-ro", "/", "--"};
     size_t n = sizeof(prefix) / sizeof(*prefix), len = c->evidence ? sizeof(source) / sizeof(*source) : 0;
-    size_t shift = n + len + sizeof(end) / sizeof(*end), count = 0;
+    size_t extra = r->build ? sizeof(temp) / sizeof(*temp) : 0;
+    size_t shift = n + extra + len + sizeof(end) / sizeof(*end), count = 0;
     while (c->argv[count]) ++count;
     if (shift + count + 1 > sizeof(c->argv) / sizeof(*c->argv) || !admitted(r) ||
         !bounded(r->workspace, &r->root, 0, r->build) || !bounded(r->scratch, &r->temp, 0, r->build))
         return unavailable;
     memmove(c->argv + shift, c->argv, (count + 1) * sizeof(*c->argv));
     memcpy(c->argv, prefix, sizeof(prefix));
+    if (extra) {
+        memcpy(c->argv + n, temp, sizeof(temp));
+        n += extra;
+    }
     if (len) memcpy(c->argv + n, source, sizeof(source));
     memcpy(c->argv + n + len, end, sizeof(end));
     r->pending = 1;

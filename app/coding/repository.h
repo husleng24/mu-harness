@@ -64,7 +64,8 @@ mu_runtime_t *mu_repository_candidate(mu_repository_t *owner, const char **works
  * (at most MU_PROCESS_CAPTURE_CAP bytes); require exit zero, empty stderr and
  * complete output. Inspect facts even on failure. At most once per owner.
  * Success lends a complete unified patch (at most MU_LOCAL_FILE_CAP bytes)
- * through close. Only authorized 0600 candidate files are supported.\n * Path changes use Git extended headers (regular, non-executable files).
+ * through close. Only authorized 0600 candidate files are supported.
+ * Path changes use Git extended headers (regular, non-executable files).
  * The verifier deadline is 30 s normally, 180 s for full builds. Only
  * full builds can verify an unchanged candidate. In that case success sets
  * *patch to NULL, and the owner cannot publish.

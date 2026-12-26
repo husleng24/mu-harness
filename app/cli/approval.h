@@ -59,4 +59,8 @@ mu_host_authorization_t mu_cli_confirm_local(const mu_approval_t *policy, const 
  * consent, ERROR on channel or encoding failure. Calls need separate approval.
  */
 mu_host_authorization_t mu_cli_confirm_service(const mu_approval_t *policy, const char *configuration);
+/** Confirm one prevalidated repository operation, including initial read
+ * consent. Caller enforces scope and supplies a complete escaped note.
+ * Same foreground and cancellation rules as mu_cli_authorize. */
+mu_host_authorization_t mu_cli_confirm_repository(const mu_approval_t *policy, const char *note);
 #endif

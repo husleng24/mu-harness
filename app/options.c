@@ -141,16 +141,28 @@ int mu_task_options_overlay(int argc, char **argv, mu_task_options_t *out)
 {
     return parse(argc, argv, out, NULL, NULL);
 }
-int mu_task_options_parse(int argc, char **argv, mu_run_options_t *out)
+static int parse_run(int argc, char **argv, mu_run_options_t *out, int restricted, int draft)
 {
     mu_run_options_t run = {0};
     run.task = mu_task_options_defaults();
+    if (restricted) run.task.command_timeout_ms = 0;
     if (!parse(argc, argv, &run.task, &run, NULL) || !run.task.workspace || run.task.workspace[0] != '/' ||
-        !run.task.allow_read || !run.task.model || !run.task.text || !run.task.requests) return 0;
+        !run.task.allow_read || !run.task.model || (!draft && !run.task.text) || !run.task.requests ||
+        (restricted && run.task.scope.exec && !run.task.command_timeout_ms)) return 0;
     if (((run.parent || run.task.snapshots) && !run.directory) ||
         (run.recall && (run.directory || run.task.scope.write || run.task.scope.exec))) return 0;
     if (!mu_task_candidate_scope(&run.task) || (run.task.candidate.output && (run.directory || run.recall))) return 0;
     if (run.task.plan) mu_task_restrict_plan(&run.task);
     if (run.check_feedback && (!run.actual || !run.task.scope.write)) return 0;
     *out = run; return 1;
+}
+
+int mu_task_options_parse(int argc, char **argv, mu_run_options_t *out)
+{
+    return parse_run(argc, argv, out, 0, 0);
+}
+
+int mu_task_options_restricted(int argc, char **argv, mu_run_options_t *out, int draft)
+{
+    return parse_run(argc, argv, out, 1, draft);
 }

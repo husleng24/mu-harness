@@ -175,6 +175,9 @@ def pack(options, directory):
             image.add("usr/bin/setsid", stat.S_IFLNK | 0o777, b"busybox")
         for path, (mode, data) in files.items():
             image.add("src/" + path, mode, data)
+        if getattr(options, "baseline_source", None):
+            for path, (mode, data) in snapshot(options.baseline_source, "clean").items():
+                image.add("baseline/" + path, mode, data)
         image.add("manifest.json", 0o100644, encoded)
         image.add("init", 0o100755, (HERE / "init").read_bytes())
         image.add("worker.py", 0o100644, (HERE / "worker.py").read_bytes())
@@ -213,6 +216,7 @@ def main():
     parser.add_argument("--inputs", type=Path, required=True)
     parser.add_argument("--runtime-inputs", type=Path)
     parser.add_argument("--revision", required=True)
+    parser.add_argument("--baseline-source", help="Separate read-only Git revision for a trusted guest job")
     parser.add_argument("--case", choices=["clean", "defect", "fixed"], default="clean")
     tasks = parser.add_mutually_exclusive_group()
     tasks.add_argument("--suite", default="release", choices=["release", "baseline", "tools", "store",
@@ -223,6 +227,8 @@ def main():
     parser.add_argument("--stdio", action="store_true", help="Route the raw guest console to the supplied job")
     parser.add_argument("--timeout", type=int, default=600)
     options = parser.parse_args()
+    if options.baseline_source and not options.job:
+        parser.error("--baseline-source requires an explicit test job")
     if options.guest_root and not options.job:
         parser.error("--guest-root requires an explicit trusted --job")
     if options.stdio and not (options.image and options.job):
