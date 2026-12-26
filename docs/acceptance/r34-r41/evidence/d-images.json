@@ -1,0 +1,29 @@
+{
+  "images": {
+    "eicrud-keyset-pagination-cursor": {
+      "config_sha256": "6da49d54a4d87382e407d946b90ea01aeed111ca6a84c46bbdf58391b0cd2a79",
+      "manifest_sha256": "e4256a45acc84af565c5981b94ec1375870d87b65370c000216c7653291ea6bd",
+      "architecture": "amd64",
+      "layers": 35,
+      "compressed_bytes": 1187066181
+    },
+    "httpx-streaming-json-iteration": {
+      "config_sha256": "6a1a4c89b26c0be7e26b760ce8b310b7cc68f930cce462efaaa3b2633a254955",
+      "manifest_sha256": "47d0af14d988caa7d22b14312be2c3ee4e9ac799a5679bd83d19f298d346749d",
+      "architecture": "amd64",
+      "layers": 26,
+      "compressed_bytes": 899031086
+    },
+    "tengo-destructuring-bindings": {
+      "config_sha256": "84f553981b0f496936ca1d2aaf251f0be7673c06e207e7845860b4b59a815fc1",
+      "manifest_sha256": "4ef42ab32e07164ff16f4af59da104016a605cf436c6fde1be8c68745740582f",
+      "architecture": "amd64",
+      "layers": 27,
+      "compressed_bytes": 767827921
+    }
+  },
+  "unique_layers": 42,
+  "compressed_bytes": 1352347680,
+  "verified_blobs": true,
+  "uncompressed_bytes": 4389805056
+}

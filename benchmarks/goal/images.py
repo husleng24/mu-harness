@@ -107,4 +107,3 @@ if __name__ == "__main__":
     mode.add_argument("--public-crane", type=Path)
     args = parser.parse_args()
     print(json.dumps(inspect(args.directory, args.metadata, args.public_crane), indent=2))
-

@@ -121,4 +121,3 @@ if __name__ == "__main__":
     result = compare(args.linux.read_text(), args.mac_directory, args.commit,
                      json.loads(args.independent.read_bytes()))
     print(json.dumps(result, indent=2))
-
