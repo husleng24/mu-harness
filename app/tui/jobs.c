@@ -37,7 +37,8 @@ const char *mu_tui_jobs(mu_tui_shell_t *shell, const mu_tui_setup_t *setup,
     mu_jobs_t *jobs = setup->options.scope.jobs;
     char *id = next(args), *rest;
     const char *error = NULL;
-    if (!jobs) return "Use /jobs enable before the first task with exec consent";
+    if (!jobs || (*args && strcmp(args, "read") && strcmp(args, "forget") && !mu_jobs_background(jobs)))
+        return "Use /jobs enable before the first task with exec consent";
     if (!*args && !id) return mu_jobs_show(jobs, NULL, 0, 0, buffer, capacity);
     if (!id || !*id) return "Use /jobs start COMMAND or /jobs pty COMMAND. /jobs lists controls";
     if (!strcmp(args, "start") || !strcmp(args, "pty")) {

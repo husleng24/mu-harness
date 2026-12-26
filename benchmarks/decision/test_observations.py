@@ -431,7 +431,7 @@ class Observations(unittest.TestCase):
             history = self.session(steps, command=command, jobs=enabled)
             raw = json.loads(history[1][1]["output"])
             detail = history[-1][0]["events"][0]["detail"]
-            self.assertIn(f'log_job={raw["log_job"]} expires=next_bash', detail)
+            self.assertIn(f'log_job={raw["log_job"]} retention=last_2_truncated', detail)
 
 
 if __name__ == "__main__":

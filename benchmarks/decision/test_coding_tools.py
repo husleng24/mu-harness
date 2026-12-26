@@ -1,6 +1,8 @@
 """Offline controls for coding tools, permissions and independent delivery scoring."""
 import json
 from pathlib import Path
+import shlex
+import socket
 import sys
 import tempfile
 import unittest
@@ -44,6 +46,11 @@ class CodingTools(unittest.TestCase):
                             obj = schema["parameters"]
                             self.assertFalse(obj["additionalProperties"])
                             self.assertEqual(set(obj["required"]), set(obj["properties"]))
+                            if schema["name"] == "read_job":
+                                position, seek = obj["properties"]["offset"]["anyOf"]
+                                self.assertEqual(position, {"type": "integer", "minimum": 0})
+                                self.assertEqual(set(seek["required"]), {"from", "find"})
+                                self.assertFalse(seek["additionalProperties"])
                             if schema["name"] == "apply_edits":
                                 edits = obj["properties"]["edits"]
                                 self.assertEqual((edits["minItems"], edits["maxItems"]), (1, 8))
@@ -57,6 +64,8 @@ class CodingTools(unittest.TestCase):
     def test_unauthorized_and_unselected_commands(self):
         for opts, name, payload, expected in [
                 (["--allow-write"], "bash", {"command": "touch marker", "cwd": "."}, "denied"),
+                ([], "read_job", {"job": "a"*16, "stream": "stderr", "offset": {"from": 0, "find": "F"}, "limit": 1}, "error"),
+                (["--allow-exec"], "read_job", {"job": "a"*16, "stream": "stderr", "offset": {"from": 0, "find": "FAIL"}, "limit": 1}, "error"),
                 (["--allow-exec"], "run_process", {"argv": ["touch", "marker"], "cwd": "."}, "error"),
                 (["--allow-exec"], "start_process", {"argv": ["touch", "marker"], "cwd": ".", "pty": False}, "error"),
                 (["--allow-exec"], "bash", {"command": "touch marker", "cwd": "."}, "denied"),
@@ -132,6 +141,92 @@ class CodingTools(unittest.TestCase):
         self.assertIn(f"prior_same_command={first['request']} ", log)
         self.assertIn(f"last_rerun={second['request']} rerun_exit=17", log)
         self.assertNotIn("private-fixture", log)
+
+    def test_previous_failure_without_replay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = dict(command="printf x >> calls; cat input >&2; exit 7", cwd=".")
+            ids = []
+
+            def query(job):
+                return dict(job=job, stream="stderr", offset={"from": 0, "find": "FAIL="}, limit=9)
+
+            def approve(review):
+                if review["name"] == "bash":
+                    return review["args"] == script and len(ids) < 2
+                return review["name"] == "read_job" and review["args"] == query(ids[0])
+
+            def decide(body, turn):
+                if turn:
+                    receipt = history(body)[-1][-1]
+                if turn in (1, 2):
+                    result = json.loads(receipt["output"])
+                    self.assertEqual((receipt["status"], result["exit_code"]), ("error", 7))
+                    self.assertTrue(result["stderr_truncated"])
+                    self.assertNotIn("FAIL=", receipt["output"])
+                    ids.append(result["log_job"])
+                if turn < 2:
+                    (root/"input").write_text("."*35000 + ("FAIL=BLUE" if turn else "FAIL=GOLD") + "."*3000)
+                    return propose("bash", script)
+                if turn == 2:
+                    self.assertNotEqual(*ids)
+                    (root/"input").unlink()
+                    return propose("read_job", query(ids[1]))
+                if turn == 3:
+                    self.assertEqual(receipt["status"], "denied")
+                    self.assertNotIn("FAIL=BLUE", json.dumps(body))
+                    return propose("read_job", query(ids[0]))
+                self.assertEqual(turn, 4)
+                page = json.loads(receipt["output"])
+                self.assertEqual((receipt["status"], page["job"], page["exit_code"]), ("ok", ids[0], 7))
+                self.assertEqual((page["start"], page["next"], page["end"]), (35000, 35009, 38009))
+                self.assertTrue(page["matched"])
+                return page["escaped_bytes"]
+
+            run = session(root, decide, ["--allow-exec"], approve)
+            self.assertEqual(run["exit"], 0, run["diagnostic"][-300:])
+            self.assertEqual([r["allowed"] for r in run["reviews"]], [True, True, False, True])
+            self.assertEqual(run["answer"], "FAIL=GOLD")
+            self.assertEqual((root/"calls").read_bytes(), b"xx")
+
+    def test_log_without_eof(self):
+        # Hold a writer in a queued local datagram. No orphan process or
+        # timer is needed to keep the pipe open past the child's clean exit.
+        with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as hold:
+            hold.bind(str(Path(tmp, "hold")))
+            Path(tmp, "emit.py").write_text(
+                "import array, os, socket\n"
+                "os.write(1, b'.'*2048 + b'FAIL')\n"
+                "s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)\n"
+                "s.sendmsg([b'H'], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array('i', [1]))], 0, 'hold')\n")
+            script = dict(command=shlex.join([sys.executable, "-I", "-B", "emit.py"]), cwd=".")
+            query = {}
+
+            def approve(review):
+                return (review["name"] == "bash" and review["args"] == script or
+                        review["name"] == "read_job" and review["args"] == query)
+
+            def decide(body, turn):
+                if not turn:
+                    return propose("bash", script)
+                receipt = history(body)[-1][-1]
+                result = json.loads(receipt["output"])
+                self.assertEqual((result["exit_code"], result["error"]), (0, "incomplete_output"))
+                if turn == 1:
+                    hold.close()
+                    self.assertEqual(receipt["status"], "error")
+                    self.assertTrue(result["output_incomplete"] and result["stdout_truncated"])
+                    self.assertNotIn("stdout_tail", result)
+                    query.update(job=result["log_job"], stream="stdout", offset={"from": 0, "find": "FAIL"}, limit=4)
+                    return propose("read_job", query)
+                self.assertEqual((turn, receipt["status"]), (2, "ok"))
+                self.assertTrue(result["done"] and result["incomplete"] and result["matched"])
+                self.assertEqual((result["retained_from"], result["start"], result["end"]), (0, 2048, 2052))
+                return result["escaped_bytes"]
+
+            run = session(tmp, decide, ["--allow-exec"], approve)
+            self.assertEqual((run["exit"], run["answer"]), (0, "FAIL"), run["diagnostic"][-300:])
+            self.assertEqual([r["allowed"] for r in run["reviews"]], [True, True])
 
     def test_replacements_and_check(self):
         with tempfile.TemporaryDirectory() as tmp:

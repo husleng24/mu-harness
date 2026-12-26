@@ -15,6 +15,7 @@ typedef struct {
     FILE *output; /**< Approval display on the same TTY; no argument display on noninteractive rejection. */
     const volatile sig_atomic_t *cancel; /**< Optional sticky signal flag, borrowed for the run. */
     uint64_t timeout_ms; /**< Per-prompt deadline, 1..3600000 milliseconds; CLI uses 300000. */
+    const char *isolated_output; /**< Borrowed validated ASCII leaf for a bound restricted CLI candidate, else NULL. */
 } mu_approval_t;
 /** Host authorization callback, only after registration and tool validation.
  * read_file is allowed under the CLI's already-required --allow-read consent.
@@ -43,13 +44,14 @@ mu_host_authorization_t mu_cli_authorize(void *context, const mu_request_t *requ
  * @return ALLOW on confirmation, DENY on refusal, ERROR on channel failure.
  */
 mu_host_authorization_t mu_cli_confirm_agent(void *context, const char *note, const mu_request_t *request);
-/** Confirm one complete escaped worktree preview on the same terminal.
+/** Confirm one complete escaped local preview on the same terminal.
+ * A bound isolated_output selects create-only delivery, otherwise worktree management.
  * A grant applies only to that preview. The caller must recheck the files.
  * @param[in] policy Caller-owned terminal and cancellation policy.
  * @param[in] note Complete escaped operation and file preview.
  * @return ALLOW for this transfer or removal, DENY on refusal, ERROR on channel failure.
  */
-mu_host_authorization_t mu_cli_confirm_tree(const mu_approval_t *policy, const char *note);
+mu_host_authorization_t mu_cli_confirm_local(const mu_approval_t *policy, const char *note);
 /** Review one explicit local service launch on the same trusted terminal.
  * @param[in] policy Caller-owned terminal and execution policy.
  * @param[in] configuration Validated launch JSON, borrowed for display only.

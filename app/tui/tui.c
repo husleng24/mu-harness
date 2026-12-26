@@ -14,6 +14,7 @@
 #include "handoff.h"
 #include "continue.h"
 #include "jobs.h"
+#include "coding_env.h"
 #include "tools/mcp.h"
 #include "tools/changes.h"
 #include "tools/skills.h"
@@ -122,9 +123,7 @@ typedef struct {
     mu_tui_paths_t paths;
     mu_tui_shell_t shell;
     mu_tui_channel_t channel;
-    mu_changes_t *changes;
-    mu_jobs_t *jobs;
-    mu_mcp_t *mcp;
+    mu_coding_env_t env;
     mu_receipt_t receipt;
     mu_plan_t plan;
     mu_tui_continue_t continuation;
@@ -158,7 +157,7 @@ static int close_session(ui_t *ui)
 static const char *sync_jobs(ui_t *ui, int force)
 {
     size_t previous = ui->receipt.live;
-    if (mu_mcp_record(ui->mcp, &ui->receipt) || mu_jobs_record(ui->jobs, &ui->receipt))
+    if (mu_coding_env_record(ui->env.mcp, ui->env.jobs, &ui->receipt))
         return "Cannot collect process status";
 #ifdef MU_WITH_STORE
     if ((force || ui->receipt.live != previous) && mu_conversation_recording(ui->session) && ui->sessions.saved) {
@@ -172,20 +171,21 @@ static const char *sync_jobs(ui_t *ui, int force)
 }
 static int close_task(ui_t *ui)
 {
-    if (mu_trees_close(ui->shell.tree.owner)) return 1;
-    ui->shell.tree.owner = NULL;
-    if (mu_mcp_stop(ui->mcp) || mu_jobs_stop_all(ui->jobs)) return 1;
-    if ((ui->jobs || ui->mcp) && sync_jobs(ui, 0)) return 1;
-    if (close_session(ui) || mu_mcp_close(ui->mcp)) return 1;
-    ui->mcp = ui->setup.options.scope.mcp = NULL;
-    if (mu_jobs_close(ui->jobs)) return 1;
-    ui->jobs = ui->setup.options.scope.jobs = NULL;
-    return 0;
+    mu_local_scope_t *scope = &ui->setup.options.scope;
+    int failed = mu_coding_env_stop(ui->env.mcp, ui->env.jobs, NULL);
+    if ((ui->env.jobs || ui->env.mcp) && sync_jobs(ui, 0)) failed = 1;
+    if (mu_trees_close(ui->shell.tree.owner)) failed = 1;
+    else ui->shell.tree.owner = NULL;
+    if (failed || close_session(ui)) return 1;
+    scope->mcp = NULL;
+    scope->jobs = NULL;
+    scope->changes = NULL;
+    mu_changes_bind(NULL, &ui->receipt, 0);
+    return mu_coding_env_close(&ui->env);
 }
 
 static void reset_report(ui_t *ui)
 {
-    mu_changes_close(ui->changes);
     mu_plan_clear(&ui->plan);
 #ifdef MU_WITH_STORE
     ui->accepted_ref = (mu_history_ref_t){0};
@@ -193,29 +193,17 @@ static void reset_report(ui_t *ui)
     mu_tui_continue_clear(&ui->continuation);
     ui->review = 0;
     ui->receipt = (mu_receipt_t){0};
-    ui->changes = ui->setup.options.scope.changes = NULL;
     ui->inspection[0] = 0;
 }
-static const char *bind_report(ui_t *ui)
+static const char *bind_environment(ui_t *ui)
 {
-    if (!ui->setup.options.allow_read) return "Workspace read consent required";
-    if (ui->setup.options.mcp_config && ui->setup.options.scope.exec && !ui->mcp) {
-        const char *error;
-        ui->mcp = mu_mcp_open(ui->setup.workspace, &ui->setup.identity, ui->setup.options.mcp_config,
-                              ui->setup.options.command_timeout_ms, &error);
-        if (!ui->mcp) return error;
-    }
-    ui->setup.options.scope.mcp = ui->setup.options.scope.exec ? ui->mcp : NULL;
-    if (ui->setup.options.jobs && ui->setup.options.scope.exec && !ui->jobs) {
-        ui->jobs = mu_jobs_open(ui->setup.workspace, &ui->setup.identity, ui->setup.options.command_timeout_ms);
-        if (!ui->jobs) return "Cannot initialize job service";
-    }
-    ui->setup.options.scope.jobs = ui->setup.options.scope.exec ? ui->jobs : NULL;
-    if (!ui->changes) ui->changes = mu_changes_open(ui->setup.workspace, &ui->setup.identity);
-    ui->setup.options.scope.changes = ui->changes;
-    ui->setup.options.receipt = &ui->receipt;
-    mu_changes_bind(ui->changes, &ui->receipt, ui->setup.options.snapshots);
-    return ui->changes ? NULL : "Cannot allocate task report";
+    mu_task_options_t *options = &ui->setup.options;
+    const char *error;
+    options->capture = 1;
+    options->receipt = &ui->receipt;
+    error = mu_coding_env_bind(&ui->env, options, &ui->setup.identity, &options->scope);
+    if (!error) mu_changes_bind(ui->env.changes, &ui->receipt, options->snapshots);
+    return error;
 }
 #ifdef MU_WITH_RUN
 static size_t attempts_used(void *meter)
@@ -226,13 +214,13 @@ static size_t attempts_used(void *meter)
 #endif
 static const char *inspect_task(ui_t *ui, mu_report_status_t *status)
 {
-    const char *error = bind_report(ui), *path = NULL;
+    const char *error = bind_environment(ui), *path = NULL;
     char *cmd = ui->encoded;
     int detail = !strncmp(cmd, "/diff", 5);
     if (error) return error;
     if (!strncmp(cmd, "/track ", 7)) {
         status->updated = 1;
-        error = mu_changes_track(ui->changes, cmd + 7);
+        error = mu_changes_track(ui->env.changes, cmd + 7);
         if (error) return error;
     } else if (!strncmp(cmd, "/check ", 7)) {
         char *space = strchr(cmd + 7, ' ');
@@ -240,11 +228,11 @@ static const char *inspect_task(ui_t *ui, mu_report_status_t *status)
         status->updated = 1;
         if (!space || space == cmd + 7 || !space[1]) return "Use /check ACTUAL REFERENCE";
         *space = 0;
-        if (mu_changes_check(ui->changes, cmd + 7, space + 1) == MU_CHECK_UNKNOWN)
+        if (mu_changes_check(ui->env.changes, cmd + 7, space + 1) == MU_CHECK_UNKNOWN)
             error = "Cannot verify these snapshots. Check paths, size and pinned reference";
     } else if (detail && cmd[5]) path = cmd + 6;
     {
-        const char *problem = mu_changes_report(ui->changes, path, detail, ui->inspection, sizeof(ui->inspection), status);
+        const char *problem = mu_changes_report(ui->env.changes, path, detail, ui->inspection, sizeof(ui->inspection), status);
         if (problem) { ui->inspection[0] = 0; return problem; }
     }
     return error;
@@ -407,8 +395,8 @@ static const char *service_command(ui_t *ui, const char *args)
 {
     const char *error;
     if (!ui->setup.options.mcp_config) return "Use --mcp JSON to configure a local service";
-    if (!ui->mcp && (error = bind_report(ui)) != NULL) return error;
-    if (!ui->mcp) return "Use /permissions exec on first";
+    if ((!ui->env.mcp || !strcmp(args, "start")) && (error = bind_environment(ui)) != NULL) return error;
+    if (!ui->env.mcp) return "Use /permissions exec on first";
     if (!strcmp(args, "start")) {
         if (!ui->setup.options.scope.exec || !mu_tui_workspace_current(&ui->setup))
             return "MCP launch disabled or workspace changed";
@@ -423,10 +411,10 @@ static const char *service_command(ui_t *ui, const char *args)
         return NULL;
     }
     if (!strcmp(args, "stop")) {
-        if (mu_mcp_stop(ui->mcp)) return "Cannot confirm MCP cleanup";
+        if (mu_mcp_stop(ui->env.mcp)) return "Cannot confirm MCP cleanup";
         if ((error = sync_jobs(ui, 1)) != NULL) return error;
     } else if (*args) return "Use /mcp [start|stop]";
-    return mu_mcp_show(ui->mcp, 1, ui->inspection, sizeof(ui->inspection));
+    return mu_mcp_show(ui->env.mcp, 1, ui->inspection, sizeof(ui->inspection));
 }
 
 static const char *job_command(ui_t *ui, char *args)
@@ -434,7 +422,8 @@ static const char *job_command(ui_t *ui, char *args)
     const char *error;
     int typing = !strncmp(args, "input ", 6) || !strncmp(args, "eof ", 4);
     int launch = !strncmp(args, "start ", 6) || !strncmp(args, "pty ", 4);
-    if (!strcmp(args, "enable")) {
+    int enable = !strcmp(args, "enable");
+    if (enable) {
         if (ui->session) return "Enable jobs before starting a task";
         if (!ui->setup.options.scope.exec) return "Use /permissions exec on first";
         ui->setup.options.jobs = 1;
@@ -446,8 +435,8 @@ static const char *job_command(ui_t *ui, char *args)
         if (ui->receipt.local_request) return "Inspect /review before another job effect";
         if (ui->session && !mu_conversation_ready(ui->session)) return "Session stopped. Check task status first";
     }
-    if (!ui->jobs || typing || launch) {
-        error = bind_report(ui);
+    if (!ui->setup.options.scope.jobs || typing || launch || enable) {
+        error = bind_environment(ui);
         if (error) return error;
     }
 #ifdef MU_WITH_STORE
@@ -462,7 +451,7 @@ static const char *job_command(ui_t *ui, char *args)
         if (closed) return closed;
     }
 #endif
-    if (typing && !error) mu_changes_untracked(ui->changes);
+    if (typing && !error) mu_changes_untracked(ui->env.changes);
     if (!error && !ui->shell.reviewing) error = sync_jobs(ui, typing || !strcmp(args, "stop") || !strcmp(args, "forget"));
     return error;
 }
@@ -693,10 +682,10 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
             if (ready < 0) { error = "Shell cleanup incomplete; effects may remain"; goto failed; }
             if (ready == 1) {
                 const mu_tui_shell_item_t *item = &ui->shell.items[ui->shell.count - 1];
-                mu_changes_untracked(ui->changes);
+                mu_changes_untracked(ui->env.changes);
                 dirty = 1; follow = 0; scroll = 0; message = NULL;
-                if (ui->changes && !strcmp(item->line, MU_CHANGES_GIT)) {
-                    message = mu_changes_git(ui->changes, item->cancelled || item->error ? NULL : item->report);
+                if (ui->env.changes && !strcmp(item->line, MU_CHANGES_GIT)) {
+                    message = mu_changes_git(ui->env.changes, item->cancelled || item->error ? NULL : item->report);
                     if (!message) message = "Git observation recorded locally. See /diff";
                 }
             }
@@ -705,7 +694,7 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
 #endif
             if (ready == 2) {
                 const char *problem = sync_jobs(ui, 1);
-                if (!problem) problem = mu_mcp_show(ui->mcp, 0, ui->inspection, sizeof(ui->inspection));
+                if (!problem) problem = mu_mcp_show(ui->env.mcp, 0, ui->inspection, sizeof(ui->inspection));
                 message = problem ? problem : ui->shell.local_error;
                 dirty = 1; follow = 0; scroll = 0;
             }
@@ -722,7 +711,7 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
         }
         /* A process can finish between turns. The receipt is exclusively
          * the worker's until its final snapshot has been published. */
-        if ((ui->jobs || ui->mcp) && (!worker || ui->view.done) && !ui->shell.worker && ui->receipt.live) {
+        if ((ui->env.jobs || ui->env.mcp) && (!worker || ui->view.done) && !ui->shell.worker && ui->receipt.live) {
             uint64_t now = mu_posix_now_ms();
             if (now >= sample_at) {
                 const char *problem = sync_jobs(ui, 0);
@@ -1051,14 +1040,14 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
                 if ((error = sync_jobs(ui,1)) != NULL) goto failed;
             }
             if (allow && !blocked && service) {
-                mu_changes_untracked(ui->changes);
+                mu_changes_untracked(ui->env.changes);
                 if (!ui->shell.worker && (error = sync_jobs(ui, 1)) != NULL) goto failed;
             }
             if (allow && !blocked && background) {
                 const char *problem;
-                mu_changes_untracked(ui->changes);
+                mu_changes_untracked(ui->env.changes);
                 problem = sync_jobs(ui, 1);
-                if (!problem) problem = mu_jobs_show(ui->jobs, NULL, 0, 0, ui->inspection, sizeof(ui->inspection));
+                if (!problem) problem = mu_jobs_show(ui->env.jobs, NULL, 0, 0, ui->inspection, sizeof(ui->inspection));
                 if (problem) message = problem;
                 ui->input = (mu_tui_editor_t){0};
             }
@@ -1180,7 +1169,7 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
             mu_tui_queue_pause(&ui->queue);
             mu_tui_recall_end(&ui->recall);
             if (ui->encoded[1] == 't') {
-                message = bind_report(ui);
+                message = bind_environment(ui);
                 if (!message) message = mu_tui_shell_tree(&ui->shell,&ui->setup,ui->encoded+(ui->encoded[6] ? 7 : 6));
             } else message = agent_command(ui, ui->encoded + (ui->encoded[7] ? 8 : 7));
             ui->input = (mu_tui_editor_t){0};
@@ -1232,7 +1221,7 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
         }
         if (!strcmp(ui->encoded, "/git")) {
             if (worker && !ui->view.done) { message = "Wait for the current Run"; continue; }
-            message = bind_report(ui);
+            message = bind_environment(ui);
             if (message) continue;
             strcpy(ui->encoded, MU_CHANGES_GIT);
         }
@@ -1415,7 +1404,7 @@ submit:
         if (selected) {
             if (close_task(ui)) goto session_failed;
             reset_report(ui);
-            ui->changes = ui->sessions.changes;
+            ui->env.changes = ui->sessions.changes;
             ui->sessions.changes = NULL;
             ui->receipt = ui->sessions.receipt;
             if (ui->sessions.extra && !mu_budget_add(&ui->receipt.budget, ui->sessions.extra)) {
@@ -1443,7 +1432,7 @@ submit:
         if (opening) {
             mu_model_adapter_t model = {0};
             mu_task_options_t runtime;
-            message = bind_report(ui);
+            message = bind_environment(ui);
             if (message) { mu_tui_queue_pause(&ui->queue); continue; }
             runtime = *options;
             /* Funding belongs to the task. Removing delegation in a read-only

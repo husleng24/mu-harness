@@ -12,9 +12,10 @@ typedef enum {
     MU_CONVERSATION_ERROR /**< Assembly/API failure without a Host result; diagnostic set. */
 } mu_conversation_result_t;
 /** Allocate existing bounded storage, without model/credential/tool/rule I/O.
- * Options and model descriptor are copied. Borrowed strings, workspace identity
- * and model configuration must stay immutable/live through successful close. Read/send consent
- * is required. text is supplied separately per run.
+ * Options and model descriptor are copied. Keep borrowed strings, workspace
+ * identity and model configuration immutable through successful close. Supply
+ * cross-Run resources in options->scope; their owners and the optional receipt
+ * must outlive the session. Read/send consent is required. Supply text per Run.
  * @return Owned session, or NULL with a static diagnostic and no retained resources.
  */
 mu_conversation_t *mu_conversation_open(const mu_task_options_t *options,
@@ -44,10 +45,12 @@ const mu_task_options_t *mu_conversation_options(const mu_conversation_t *sessio
  * Input, config and callback state are borrowed only through return. A
  * funded receipt or delegated tasks own the Host dispatch gate. HTTP attempts
  * are counted separately from the grant consumed before model preparation.
- * Host record views
- * borrow storage until next Run/close; static error may also report retained cleanup.
- * All unsuccessful outcomes freeze the session. Subsequent calls then perform
- * no work until an explicit new session is created after close.
+ * Host record views borrow storage until the next Run or close. The static
+ * diagnostic may also report retained cleanup.
+ * All unsuccessful outcomes freeze the session and request cleanup of borrowed
+ * job and MCP processes, even on failure before USER publication. Their owners
+ * retain the terminal evidence. An existing saved receipt can advance without
+ * a new turn. Subsequent calls perform no work until a new session is created.
  * @return Assembly result; inspect the Host result only for MU_CONVERSATION_RESULT.
  */
 mu_conversation_result_t mu_conversation_run(mu_conversation_t *session, mu_turn_input_t input,

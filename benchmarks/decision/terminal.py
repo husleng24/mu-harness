@@ -1,4 +1,4 @@
-"""Linux decision_peer transport with the CLI's real per-action approval terminal."""
+"""Local decision_peer transport with the CLI's real per-action approval terminal."""
 import errno
 import fcntl
 import json
@@ -7,6 +7,7 @@ import pty
 import re
 import select
 import subprocess
+import sys
 import termios
 
 from agent import reply, unique
@@ -14,6 +15,8 @@ from agent import reply, unique
 PROMPT = b"\nType yes to authorize this action only; anything else denies: "
 REVIEW = re.compile(rb"\nProposed (write_file|apply_edits|bash|read_job) [^\n]*\n"
                     rb"request=(\d+) model=(\d+) action=(\d+)\n(\{.*\})$", re.S)
+DELIVERY = re.compile(rb'\nReview local delivery \(new file only\)\n'
+                      rb'(candidate_check=PASS   Create [^\n]+\nLocal reference [^\n]+\n"[^\n]*"\n)\Z')
 
 
 def foreground():
@@ -23,6 +26,9 @@ def foreground():
 
 def approval(message):
     """Match only an entire review ending at a real, unescaped prompt boundary."""
+    match = DELIVERY.search(message)
+    if match:
+        return dict(name="delivery", preview=match.group(1).decode("ascii"))
     match = REVIEW.search(message)
     if not match:
         raise ValueError("Unrecognized approval")
@@ -54,6 +60,13 @@ def interact(command, respond, authorize, capture=False, commentary=False, chat=
     flags[3] &= ~termios.ECHO
     flags[1] &= ~termios.OPOST
     termios.tcsetattr(slave, termios.TCSANOW, flags)
+    # Darwin's canonical queue accepts 1024 bytes including a delimiter.
+    # VEOF after a nonempty chunk releases it to fgets without inserting
+    # a newline. The peer still receives one complete model response line.
+    darwin = sys.platform == 'darwin'
+    if darwin:
+        chunk = os.fpathconf(slave, 'PC_MAX_CANON') - 1
+        eof = flags[6][termios.VEOF]
     try:
         child = subprocess.Popen(command, stdin=slave, stderr=slave, stdout=subprocess.PIPE,
                                  preexec_fn=foreground)
@@ -112,9 +125,11 @@ def interact(command, respond, authorize, capture=False, commentary=False, chat=
                                 error = "terminal_limit"
                         except ValueError:
                             error = "invalid_response"
-                    # Canonical input has a 4096-byte line limit. End the stream
-                    # explicitly on generation errors instead of truncating a call.
+                    # Keep the 4096-byte fixture bound on both platforms.
+                    # End the stream on errors instead of truncating a call.
                     packet = b"\x04" if error else payload
+                    if darwin and not error and len(packet) > chunk + 1:
+                        packet = eof.join(packet[i:i+chunk] for i in range(0, len(packet), chunk))
                     if os.write(master, packet) != len(packet):
                         raise OSError("Short terminal write")
         code = child.wait(timeout=5)

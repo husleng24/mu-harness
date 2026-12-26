@@ -112,7 +112,8 @@ def preview(workspace):
 
 
 def main():
-    with tempfile.TemporaryDirectory(prefix='mu-layout-') as root:
+    # Keep the directory on one row for the 80-column startup assertion.
+    with tempfile.TemporaryDirectory(prefix='mu-layout-', dir=Path('/tmp').resolve()) as root:
         workspace = Path(root) / 'sample'
         workspace.mkdir()
         term = Terminal(workspace, arguments=[], dimensions=(24, 80))

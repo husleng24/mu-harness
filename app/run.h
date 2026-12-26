@@ -24,14 +24,17 @@ int mu_report_command(int argc, char **argv);
     "         --requests N [--steps N] [--max-tokens N (not Codex)] [--activity]\n" \
     "         [--agents [--parallel 2] [--worktrees DIR [--include PATH]]] [--plan] [--skills] [--skills-dir /personal/directory] [--skill [project:|user:]NAME]\n" \
     "         [--diff] [--track PATH] [--check ACTUAL REFERENCE [--check-feedback]]\n" \
+    "         [--isolated-output NAME [--deliver-new /separate/directory LOCAL_REFERENCE]]\n" \
     "         [--memory keep|window|summary|adaptive|decision|checkpoint] [--memory-trigger-groups N] [--memory-keep-groups N]\n" \
     MU_RUN_STORE_OPTIONS \
     "         [--reasoning-effort LEVEL] -- TASK\n"
 
 /** Shared constraints for one-shot verification and memory options. */
 #define MU_RUN_HELP \
-    "--allow-write enables write_file and apply_edits. --allow-exec enables Bash with pipefail and the latest log (64 KiB per stream). Review each change, script and read_job page separately.\n" \
+    "--allow-write enables write_file and apply_edits. --allow-exec enables Bash with pipefail and the last two truncated logs (64 KiB per stream). Review each change, script and read_job page separately.\n" \
     "--check-feedback requires --allow-write. Share only snapshot verdicts after approved edits of ACTUAL.\n" \
+    "--isolated-output requires macOS, --allow-exec and a private flat 0700 stage. Blocks fork and network; no memory cap.\n" \
+    "--deliver-new also needs --allow-write, a local exact match and fresh confirmation. Never overwrites.\n" \
     "Default memory is decision with 2 recent groups and read_evidence. Set --memory-keep-groups N (N >= 1) without a trigger.\n" \
     "Use --memory keep for full history. Window and summary require trigger > keep >= 0.\n" \
     "Checkpoint and adaptive require trigger > keep >= 1. Checkpoint appends turns between historical snapshots.\n" \
@@ -70,7 +73,11 @@ int mu_tree_command(int argc, char **argv, const volatile sig_atomic_t *cancel);
  * --allow-write/--allow-exec enable per-action foreground terminal confirmation,
  * not blanket authorization. Noninteractive actions are denied. Confirmation I/O
  * failure stops the run and returns 1. Process deadlines are caller options, not
- * model arguments; file and process execution are not a sandbox.
+ * model arguments; ordinary file and process execution are not a sandbox.
+ * --isolated-output selects the restricted one-shot candidate.h boundary,
+ * never unrestricted fallback. --deliver-new opts into reading a local oracle
+ * and publishing one reviewed new file. Requires a passing final comparison;
+ * an interrupted or failed publication may still have had effects.
  * No automatic refresh/retry or provider/model substitution occurs. This is a
  * one-shot CLI entry, not a resumable session; failed adapter cleanup retains
  * its configuration until process exit. Retained tool owners get one final close

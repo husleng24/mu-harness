@@ -26,7 +26,7 @@ static mu_host_authorization_t review(const mu_approval_t *policy, const mu_requ
     void *memory = NULL;
     char *encoded = NULL, reply[4] = {0};
     const char *heading;
-    char identity[128];
+    char identity[128], restricted[512];
     int n;
     size_t size, used = 0;
     uint64_t now, deadline;
@@ -36,7 +36,8 @@ static mu_host_authorization_t review(const mu_approval_t *policy, const mu_requ
     pid_t foreground;
     mu_posix_result_t rc;
     if (policy->cancel != NULL && *policy->cancel) return MU_HOST_AUTH_DENY;
-    if (!action && !configuration) heading = "\nReview the selected local worktree operation\n";
+    if (!action && !configuration) heading = policy->isolated_output ?
+        "\nReview local delivery (new file only)\n" : "\nReview the selected local worktree operation\n";
     else if (!action) heading = "\nStart local MCP service (system access, no sandbox; tool calls require separate approval):\n";
     else switch (mu_local_request(action->name, policy->scope)) {
     case MU_LOCAL_DELEGATE:
@@ -52,7 +53,12 @@ static mu_host_authorization_t review(const mu_approval_t *policy, const mu_requ
         heading = "\nProposed apply_edits (all exact replacements on one original file):\n";
         break;
     case MU_LOCAL_PROCESS:
-        heading = "\nProposed bash (/bin/bash with pipefail, NOT a sandbox, may access outside the workspace):\n";
+        if (policy->isolated_output) {
+            n = snprintf(restricted, sizeof(restricted), "\nProposed bash (restricted candidate; only %s writable; "
+                "no fork or network; no memory quota; not delivery):\n", policy->isolated_output);
+            if (n < 0 || (size_t)n >= sizeof(restricted)) return MU_HOST_AUTH_ERROR;
+            heading = restricted;
+        } else heading = "\nProposed bash (/bin/bash with pipefail, NOT a sandbox, may access outside the workspace):\n";
         break;
     case MU_LOCAL_START: heading = "\nProposed start_process (background, no sandbox, PTY may echo):\n"; break;
     case MU_LOCAL_INPUT: heading = "\nProposed send_job_input (may execute commands; never include secrets):\n"; break;
@@ -134,7 +140,7 @@ mu_host_authorization_t mu_cli_confirm_agent(void *context, const char *note, co
 {
     return review(context, request, NULL, note);
 }
-mu_host_authorization_t mu_cli_confirm_tree(const mu_approval_t *policy, const char *note)
+mu_host_authorization_t mu_cli_confirm_local(const mu_approval_t *policy, const char *note)
 {
     return policy->scope.exec && policy->scope.write && note && *note ?
         review(policy,NULL,NULL,note) : MU_HOST_AUTH_DENY;

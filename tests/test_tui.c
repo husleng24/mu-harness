@@ -2,6 +2,8 @@
 #include "tui/worker.h"
 #include "tui/demo.h"
 #include "tui/editor.h"
+#include "coding_env.h"
+#include "tools/jobs.h"
 #include "check.h"
 #ifdef MU_WITH_CODEX
 #include "models/codex/codex.h"
@@ -16,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -174,6 +177,75 @@ static void test_worker(const char *workspace)
     timeout_on_wake = 0;
     free(view); free(saved);
 }
+static mu_action_status_t single_status(const mu_tui_snapshot_t *view)
+{
+    CHECK(view->done && !view->fault && view->committed.count == 5);
+    CHECK(view->committed.records[3].kind == MU_RECORD_OBSERVATION);
+    CHECK(view->committed.records[4].kind == MU_RECORD_DECISION);
+    return view->committed.records[3].data.observation.status;
+}
+
+static void test_action_scopes(const char *workspace)
+{
+    static const char compute[] = "tool bash {\"command\":\"n=$(<value); echo $((n+1)) > computed; cat computed\",\"cwd\":\".\"}";
+    mu_task_options_t options = mu_task_options_defaults();
+    mu_tui_snapshot_t *view = calloc(1, sizeof(*view));
+    mu_tui_worker_t *worker;
+    char input[PATH_MAX], output[PATH_MAX], value[4] = {0};
+    int fd, allow;
+    options.workspace = workspace; options.allow_read = 1;
+    CHECK(view && snprintf(input, sizeof(input), "%s/value", workspace) > 0);
+    CHECK(snprintf(output, sizeof(output), "%s/computed", workspace) > 0);
+    fd = open(input, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    CHECK(fd >= 0 && write(fd, "41", 2) == 2 && !close(fd));
+    worker = start(&options, "read value", 1);
+    wait_state(worker, view, 0);
+    CHECK(single_status(view) == MU_ACTION_OK);
+    CHECK(contains(view->committed.records[4].data.decision.text, "\"content\":\"41\""));
+    CHECK(!mu_tui_worker_close(worker));
+
+    /* The demo's tool form uses the advertised list. Its wait shortcut
+     * proposes bash even when absent, exercising the Host's full registry. */
+    options.scope.write = 1;
+    worker = start(&options, compute, 2);
+    wait_state(worker, view, 0);
+    CHECK(!view->fault && view->committed.count == 2 && view->committed.records[1].kind == MU_RECORD_DECISION);
+    CHECK(contains(view->committed.records[1].data.decision.text, "unavailable"));
+    CHECK(!mu_tui_worker_close(worker));
+    worker = start(&options, "wait", 3);
+    wait_state(worker, view, 1);
+    CHECK(single_status(view) == MU_ACTION_DENIED);
+    CHECK(!mu_tui_worker_close(worker));
+    options.scope.write = 0;
+    worker = start(&options, "wait", 4);
+    wait_state(worker, view, 1);
+    CHECK(single_status(view) == MU_ACTION_ERROR);
+    CHECK(!mu_tui_worker_close(worker));
+
+    options.scope.exec = 1;
+    worker = start(&options, "tool bash {}", 5);
+    wait_state(worker, view, 1);
+    CHECK(single_status(view) == MU_ACTION_ERROR);
+    CHECK(!mu_tui_worker_close(worker));
+    /* Disabling file-edit actions does not isolate an approved script. */
+    for (allow = 0; allow <= 1; ++allow) {
+        size_t run = allow ? 7u : 6u;
+        worker = start(&options, compute, run);
+        wait_state(worker, view, 1);
+        CHECK(view->waiting && access(output, F_OK) != 0);
+        CHECK(mu_tui_worker_respond(worker, run, view->ticket, allow));
+        wait_state(worker, view, 0);
+        CHECK(single_status(view) == (allow ? MU_ACTION_OK : MU_ACTION_DENIED));
+        if (allow) CHECK(contains(view->committed.records[4].data.decision.text, "\"stdout\":\"42\\n\""));
+        else CHECK(access(output, F_OK) != 0);
+        CHECK(!mu_tui_worker_close(worker));
+    }
+    fd = open(output, O_RDONLY);
+    CHECK(fd >= 0 && read(fd, value, sizeof(value)) == 3 && !close(fd) && !strcmp(value, "42\n"));
+    CHECK(!unlink(input) && !unlink(output));
+    free(view);
+}
+
 typedef struct { int fail_close, closes; } cleanup_t;
 static int cleanup_open(void *configuration, void **state)
 {
@@ -391,6 +463,50 @@ static void test_dispatch_allowance(const char *workspace)
         CHECK(!mu_conversation_ready(s) && !mu_conversation_close(s));
     }
 }
+static int cancel_before_turn(void *context) { (void)context; return 1; }
+
+static void test_stopped_session(const char *workspace)
+{
+    static const unsigned char command[] = "{\"argv\":[\"sleep\",\"30\"],\"cwd\":\".\",\"pty\":false}";
+    mu_model_adapter_t model = mu_tui_demo_model();
+    mu_turn_input_t input = {.text="hello"};
+    mu_workspace_id_t identity;
+    struct stat st;
+    int cancel;
+    CHECK(!stat(workspace, &st));
+    identity = (mu_workspace_id_t){(uintmax_t)st.st_dev, st.st_ino};
+    for (cancel = 0; cancel <= 1; ++cancel) {
+        mu_task_options_t options = mu_task_options_defaults();
+        mu_host_config_t config = mu_task_host_config(options.steps);
+        mu_host_journal_t invalid = {0};
+        mu_coding_env_t env = {0};
+        mu_receipt_t receipt = {0};
+        mu_conversation_t *session;
+        mu_host_result_t result;
+        mu_job_status_t status;
+        char job[MU_JOB_HANDLE];
+        const char *error;
+        size_t count;
+        options.workspace = workspace; options.workspace_id = &identity;
+        options.allow_read = options.jobs = options.scope.exec = 1;
+        options.receipt = &receipt;
+        CHECK(!mu_coding_env_bind(&env, &options, &identity, &options.scope));
+        CHECK(!mu_jobs_start(env.jobs, (mu_bytes_t){command, sizeof(command)-1}, &config.cancel, job));
+        session = mu_conversation_open(&options, &model, &error);
+        CHECK(session && mu_conversation_run(session, input, &config, &result, &error) == MU_CONVERSATION_RESULT);
+        count = mu_conversation_context(session).count;
+        CHECK(count && !error && receipt.live == 1 && mu_conversation_ready(session));
+        if (cancel) config.cancel.requested = cancel_before_turn;
+        else config.journal = &invalid; /* Host sessions reject one-shot journals. */
+        CHECK(mu_conversation_run(session, input, &config, &result, &error) ==
+              (cancel ? MU_CONVERSATION_CANCELLED : MU_CONVERSATION_ERROR));
+        CHECK(error && !mu_conversation_ready(session) && mu_conversation_context(session).count == count);
+        CHECK(!receipt.live && strstr(receipt.resources, job) && strstr(receipt.resources, "cleanup=done"));
+        CHECK(!mu_jobs_status(env.jobs, job, &status) && status.done && status.stopped && !status.cleanup);
+        CHECK(!mu_conversation_close(session) && !mu_coding_env_close(&env));
+    }
+}
+
 static void test_session_worker(const char *workspace)
 {
     mu_tui_channel_t channel = {0};
@@ -484,6 +600,7 @@ int main(void)
 #endif
     test_editor(); test_worker(workspace); test_retained_cleanup(workspace); test_start_failure(workspace);
     test_mirror_boundaries(workspace); test_session_worker(workspace); test_dispatch_allowance(workspace);
+    test_stopped_session(workspace); test_action_scopes(workspace);
 #ifdef MU_WITH_CODEX
     test_native_worker(workspace);
 #endif

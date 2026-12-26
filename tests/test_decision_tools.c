@@ -150,7 +150,7 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
 
 static void exercise(int allow)
 {
-    char root[] = "/tmp/mu-decision-tools-XXXXXX", path[128], actual[8];
+    char root[] = MU_TEST_TMP "/mu-decision-tools-XXXXXX", path[128], actual[8];
     fixture_t f = {.allow_edit = allow};
     mu_local_decision_t local;
     mu_local_evidence_t probe = {&f, checked_read};
@@ -327,6 +327,37 @@ static void check_log_pages(void)
         "\"start\":5,\"next\":9,\"end\":65541,\"escaped_bytes\":\"data\",\"pty_merged\":false,\"incomplete\":false}";
     const char *merged = "{\"job\":\"abcdef0123456789\",\"stream\":\"stdout\",\"offset_requested\":2,\"overwritten_bytes\":0,"
         "\"start\":2,\"next\":2,\"end\":2,\"escaped_bytes\":\"\",\"pty_merged\":true,\"incomplete\":true}";
+    const char *find = "{\"job\":\"abcdef0123456789\",\"offset\":{\"from\":2,\"find\":\"da\"},\"stream\":\"stdout\",\"limit\":4}";
+    const char *hit = "{\"job\":\"abcdef0123456789\",\"stream\":\"stdout\",\"offset_requested\":2,\"overwritten_bytes\":3,"
+        "\"retained_from\":5,\"find\":\"da\",\"matched\":true,\"start\":8,\"next\":12,\"end\":65541,"
+        "\"escaped_bytes\":\"data\",\"pty_merged\":false,\"incomplete\":false}";
+    /* Seeking past retained bytes is not loss. A miss says nothing about
+     * the overwritten prefix or bytes that never reached the collector. */
+    check_event("read_job", find, MU_ACTION_OK, hit, find,
+        "abcdef0123456789 stdout[8,12)/65541 overwritten_bytes=3 find_from=5 matched=yes");
+    check_event("read_job", find, MU_ACTION_OK,
+        "{\"job\":\"abcdef0123456789\",\"stream\":\"stdout\",\"offset_requested\":2,\"overwritten_bytes\":3,"
+        "\"retained_from\":5,\"find\":\"da\",\"matched\":false,\"start\":65541,\"next\":65541,\"end\":65541,"
+        "\"escaped_bytes\":\"\",\"pty_merged\":false,\"incomplete\":true}", find,
+        "abcdef0123456789 stdout[65541,65541)/65541 overwritten_bytes=3 find_from=5 matched=no incomplete=yes");
+    check_event("read_job", find, MU_ACTION_OK, page, NULL, NULL);
+    check_event("read_job", out, MU_ACTION_OK, hit, NULL, NULL);
+    check_event("read_job", "{\"job\":\"abcdef0123456789\",\"offset\":{\"from\":2,\"find\":\"data\"},\"stream\":\"stdout\",\"limit\":4}",
+        MU_ACTION_OK, hit, NULL, NULL);
+    {
+        const char *fields[] = {"retained_from\":5", "overwritten_bytes\":3", "start\":8", "escaped_bytes\":\"d"};
+        size_t i;
+        char altered[512];
+        for (i = 0; i < sizeof(fields)/sizeof(*fields); ++i) {
+            char *field;
+            CHECK(strlen(hit) < sizeof(altered));
+            strcpy(altered, hit);
+            field = strstr(altered, fields[i]);
+            CHECK(field);
+            field[strlen(fields[i]) - 1] = '0';
+            check_event("read_job", find, MU_ACTION_OK, altered, NULL, NULL);
+        }
+    }
     /* Even identical bytes on the two streams represent two independent observations. */
     check_event("read_job", out, MU_ACTION_OK, page, "",
         "abcdef0123456789 stdout[5,9)/65541 overwritten_bytes=3");

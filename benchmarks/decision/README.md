@@ -20,6 +20,37 @@ wc -l "$build/pairs.jsonl" "$build/drift.jsonl"
 
 这两个入口只测当前实现。第 126 节冻结版的对照、分母和限制见[编码工具分工与实测](../../docs/coding-tools.md)。评测模型是否能自己找出入口、选对工具并完成交付，另按下面的自主任务执行。
 
+### 执行证据离线回归
+
+在仓库根目录按上面的配置构建 `decision_peer`。Linux 和 macOS 均可直接运行以下脚本。macOS 不默认注册这组 CTest；使用真实临时路径，避免把系统的 `/tmp` 符号链接当作工作区。要复测 ASan/UBSan，另建 Debug 目录并加 `-DMU_ENABLE_SANITIZERS=ON`。
+
+```sh
+export TMPDIR="$(cd "$(mktemp -d)" && pwd -P)"
+peer="$build/decision_peer"
+python3 -B benchmarks/decision/test_coding_tools.py "$peer"
+python3 -B benchmarks/decision/test_command_scope.py "$peer"
+python3 -B benchmarks/decision/process_history.py "$peer"
+for storage in '' '--store'; do
+    python3 -B benchmarks/decision/test_observations.py "$peer" $storage
+    python3 -B benchmarks/decision/job_history.py "$peer" $storage
+    python3 -B benchmarks/decision/job_history.py "$peer" $storage --jobs
+done
+```
+
+`test_previous_failure_without_replay` 对相同命令的两次失败分别记账。第一次的断言在前缀和末段之外，第二次的页被拒绝。检查最终回答来自第一次的获批查找，副作用计数仍为两次。`test_log_without_eof` 让本地数据报暂持管道写端，验证退出 0、未收齐和可读取已捕获部分能够同时成立。
+
+### 受限执行和交付离线回归
+
+沿用上面的 Codex、DeepSeek、Store 测试构建。无需账号、外网或模型费用。`candidate_cli` 通过本机 PTY 运行生产 CLI 和离线 Chat 决策器。macOS 需要 `/usr/bin/sandbox-exec`、系统 Bash、awk 和 cat；联网对照只在临时 `127.0.0.1` 端口收发固定字节。Linux 不提供该后端，脚本只验证选项和推理前拒绝，不把它计为隔离通过。
+
+```sh
+cmake --build "$build" --parallel 4
+ctest --test-dir "$build" --no-tests=error --output-on-failure -R '^(candidate_cli|darwin_tools|run)$'
+python3 -B benchmarks/decision/test_candidate.py "$build/decision_peer" -v
+```
+
+[单任务测试](test_candidate.py)覆盖脚本和原生写入边界、执行限制设置失败、已有文件保护、输入和参照变化、独立审批与交付读回。[Darwin 测试](../../tests/test_darwin_tools.c)在系统调用边界注入竞争创建、写后变化、同步失败和取消。[CLI 退出码测试](../../tests/test_run.c)区分正常完成、检查失败和取消时跳过检查。保证范围见[受限候选区与交付](../../docs/tools.md#受限候选区与交付)。
+
 ### 单 Bash、文本记忆和输出容量
 
 [第 129 节报告](evidence/129/README.md)比较就地计算、缩减工具清单、修改冲突、记忆来源和八种输出策略。它从 `70ed602` 导出临时副本，使用真实 CLI、Git 和固定决策器。110 条交付记录复用 6 个工作区，包含预期失败。运行条件、各文件分母和比对方法见[离线重放](evidence/129/reproduce.md)。
@@ -265,7 +296,7 @@ ctest --test-dir build-work --output-on-failure -R '^decision_(process_prefix|jo
 ```
 
 - [process_history.py](process_history.py) 在无作业日志时交换 stdout 的最后一个字节。首次取到的观察和 71 组后回查的原文相等。检查成功命令的 2048 字节边界、非零退出的末段和当前文件的保留、删除或替换。回查无法补出未采集的内容。
-- [job_history.py](job_history.py) 分别批准两页，在交换末字节的同时交换两路读取顺序。另测拒绝、过期和 71 次干扰后的回查。判别流名只能使用当前索引，不能查测试记录里的操作顺序。内存和 SQLite 各测 Decision、Checkpoint。
+- [job_history.py](job_history.py) 分别批准两页，在交换末字节的同时交换两路读取顺序。检查拒绝、短命令后的字面量查找、两份新截断日志导致的淘汰和 71 次干扰后的回查。判别流名只能使用当前索引，不能查测试记录里的操作顺序。内存和 SQLite 各测 Decision、Checkpoint。
 - [test_work_trial.py](test_work_trial.py) 校验正确修复、错误修改、遗漏复验、错误的提交状态和中断。检查命令必须在最终真实修改之后通过，提交必须在复验之后。判分复核完整文件、审批、命令回执和真实 Git 状态，不能用最后一句话获得通过。
 
 自主开发组另需[本地模型的运行环境](#复跑)。本入口和下一节的长任务都接受 [Qwen3-4B-Instruct-2507 的 Q4_K_M](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/tree/a06e946bb6b655725eafa393f4a9745d460374c9)。模型文件按 SHA-256 校验。每题 8192 上下文、384 输出、最多 20 次请求和 64 步。命令期限 5 秒，Checkpoint 的触发组数和保留组数分别为 8、2。每题从头开始，`--case 0` 到 `--case 3` 可单独选题。

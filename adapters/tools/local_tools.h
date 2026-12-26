@@ -51,6 +51,7 @@ typedef struct mu_changes mu_changes_t; /**< Optional caller-owned local task re
 typedef struct mu_mcp mu_mcp_t; /**< Local service, never launched implicitly. */
 typedef struct mu_skills mu_skills_t; /**< Authorized per-Run skill catalog. */
 typedef struct mu_jobs mu_jobs_t; /**< Explicit task-owned process/log service. */
+typedef struct mu_candidate mu_candidate_t; /**< Optional application-owned restricted output environment. */
 /** Borrowed application queue for one synchronous batch at a time.
  * All callbacks run on the submitting thread. A scheduler on independent
  * threads owns the children; no callback may enter another Host. */
@@ -73,7 +74,7 @@ typedef struct {
     const char *skills_dir; /**< Optional user-authorized absolute skill directory. */
     mu_delegation_t *delegate; /**< Optional application-owned parent queue. */
     mu_mcp_t *mcp; /**< Borrow from discovery through tool close. Requires exec permission. */
-    mu_jobs_t *jobs; /**< Borrow through close. Exposed only with exec consent. */
+    mu_jobs_t *jobs; /**< Borrow logs through close. A background-capable owner also enables job controls. Requires exec. */
     mu_receipt_t *receipt; /**< Optional caller-owned task counters, never credentials. */
 } mu_local_scope_t;
 
@@ -100,6 +101,7 @@ typedef struct {
     mu_skills_t *catalog; /**< Required for enabled skill tools. Borrow through successful close. */
     int directory_rules; /**< With read consent, attach new AGENTS.md versions and guard writes and process cwd. */
     const char *root_rules; /**< If enabled, root text already sent or NULL for absent. Borrow through close. */
+    mu_candidate_t *candidate; /**< Borrow the matching candidate.h owner through close. No background services, skills or delegation. */
     mu_local_scope_t private_registered; /**< Selected grants and syntax. Written by mu_local_select only. */
     mu_tool_spec_t private_specs[MU_LOCAL_COUNT + MU_MCP_TOOLS]; /**< Written by mu_local_select only. */
 } mu_local_selection_t;
@@ -117,11 +119,12 @@ typedef struct {
  * Recheck scope in the authorization callback. A process timeout is needed
  * only when granting exec.
  *
- * With exec, retain a truncated foreground log until another
- * foreground command or close. Each read_job page requires its own
- * MU_LOCAL_LOG approval. Only an explicit jobs owner enables background
- * operations and can retain logs beyond close. No grant authorizes an individual
- * effect. Check actual scope with mu_local_request in the Host callback.
+ * With exec, the log owner retains the last two truncated foreground
+ * executions. Without a borrowed owner this storage is private to the
+ * adapter and expires at close. Every read_job page requires its own
+ * MU_LOCAL_LOG approval. Only an explicitly background-capable owner
+ * enables job controls. No grant authorizes an individual effect.
+ * Check actual scope with mu_local_request in the Host callback.
  *
  * With scope.write, a write_file with overwrite=true requires both Host
  * guard calls. The first checks for drift from any prior basis
@@ -262,13 +265,23 @@ typedef struct {
  * syscall permission required). macOS uses posix_spawn with a descriptor
  * allowlist. Unsupported launch mechanisms fail before running the program. This
  * prevents default environment/descriptor inheritance, NOT same-UID access to
- * other files, processes, credentials or the network; execution is NOT sandboxed.
+ * other files, processes, credentials or the network; ordinary execution is NOT sandboxed.
+ * A candidate selection instead requires a private flat root, restricts native
+ * mutations to its output, and launches every script under the Darwin profile
+ * with CPU, file size and descriptor limits. No fork, network or general
+ * filesystem access. This does not enforce a memory quota. No fallback.
  *
- * Only when either stream is truncated, log_job identifies the latest
- * foreground log with a 65536-byte tail per stream.
- * A read_job request takes {job,stream,offset,limit} and needs separate
- * approval. Offsets refer to raw bytes. Each page has 1..4096 requested
- * bytes. Replacement or close expires the handle. Reading never reruns it.
+ * Only when either stream is truncated, log_job identifies this execution
+ * and its 65536-byte tail per stream. Retention is in execution order,
+ * independent of reads and short commands. Forget, eviction or owner close
+ * expires the handle. Retrieval never runs the command.
+ * read_job takes {job,stream,offset,limit}. Choose stdout or stderr (only
+ * stdout for a PTY), 1..4096 bytes. Offset is an unsigned byte position or
+ * {from,find} to seek the first exact match at or after from in the retained
+ * sample. The nonempty literal must fit limit and 256 UTF-8 bytes, no NUL.
+ * Positions count raw bytes. A miss returns matched=false and an empty page
+ * at end. Never infer absence outside the retained and captured range.
+ * See mu_job_page_decode in jobs.h for historical page validation.
  * Process JSON reports started (a child was created, NOT proof of exec), launch_errno
  * when reported by the launcher, exit_code (direct child, null if unavailable), signal, timed_out,
  * cancelled, output_incomplete, stdout_truncated, stderr_truncated, stdout, stderr,

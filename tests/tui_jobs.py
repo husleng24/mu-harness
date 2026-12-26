@@ -13,7 +13,7 @@ sys.dont_write_bytecode = True
 from tui_layout import frame
 from tui_pty import Terminal
 from tui_shell import review
-from tui_history import history
+from tui_history import history, stored_text
 
 
 def screen(term, *parts):
@@ -69,6 +69,54 @@ def pipes(work, home, saved):
             assert not live and job in resources and 'exit=0' in resources, resources
             assert not db.execute("SELECT 1 FROM records WHERE instr(body, 'USER_LOCAL_ONLY')").fetchall()
             assert 'USER_LOCAL_ONLY' not in resources
+
+
+def foreground(work, home, saved):
+    """Only foreground execution is enabled. Compare evidence across separate Runs."""
+    term = Terminal(work, arguments=['--demo', '-C', str(work)], home=home, dimensions=(45, 112))
+    script = {'command': 'printf x >> calls; cat input >&2', 'cwd': '.'}
+    ids = []
+    try:
+        if saved:
+            term.command('/sessions enable', 'plaintext')
+            term.command('/sessions on', 'Session saving enabled')
+        term.command('tool start_process {}', 'Tool unavailable')
+        term.command('/jobs start touch forbidden', 'Use /jobs enable')
+        for run, marker in enumerate(('GOLD', 'BLUE'), 2):
+            (work/'input').write_bytes(b'.'*3800 + b'FAIL=' + marker.encode() + b'.'*1200)
+            tool(term, run, 'bash', script)
+            term.send(b'/jobs\r')
+            page = frame(term, 45, 112, lambda s: s.count('Foreground log') == run-1)
+            handles = re.findall(r'Foreground log +([0-9a-f]{16}) ended', page)
+            assert len(handles) == run-1 and handles[1:] == ids and handles[0] not in ids, page
+            ids = handles
+        # No workspace path, including one named after the handle, is trusted.
+        # A failed command blocks further effects, not an approved log read.
+        tool(term, 4, 'bash', {'command': f'echo FAIL=FAKE > {ids[1]}; rm input; exit 7', 'cwd': '.'})
+        assert (work/ids[1]).read_bytes() == b'FAIL=FAKE\n' and not (work/'input').exists()
+        assert b'FAIL=GOLD' not in term.data and b'FAIL=BLUE' not in term.data
+        query = {'job': ids[1], 'stream': 'stderr', 'offset': {'from': 0, 'find': 'FAIL='}, 'limit': 9}
+        mark = len(term.data)
+        tool(term, 5, 'read_job', query)
+        term.wait(b'FAIL=GOLD', mark)
+        tool(term, 6, 'read_job', dict(query, job=ids[0]), allow=False)
+        assert b'FAIL=BLUE' not in term.data
+        assert (work/'calls').read_bytes() == b'xx' and not (work/'forbidden').exists()
+        term.command('/new', 'New empty session')
+        term.command(f'/jobs read {ids[1]} stderr 3800', 'Unknown or expired')
+        term.command('/jobs enable', '/jobs input')
+        term.send(b'/quit\r')
+        term.finish()
+    finally:
+        term.close()
+    if saved:
+        with history(work, home) as db:
+            records = [stored_text(r[0]) for r in db.execute("SELECT body FROM records WHERE kind='observation'")]
+            assert not any('FAIL=BLUE' in text for text in records)
+            page, = [json.loads(text) for text in records if 'FAIL=GOLD' in text]
+            assert page['job'] == ids[1] and page['exit_code'] == 0 and page['matched']
+            assert (page['start'], page['next'], page['end']) == (3800, 3809, 5009)
+            assert db.execute('SELECT live,resources FROM task_state').fetchone() == (0, '')
 
 
 def local_pty(work, home):
@@ -128,10 +176,10 @@ def orphan(work, home):
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory(prefix="mu-tui-jobs-") as tmp:
         base = Path(tmp)
-        for name, test in [('task', pipes), ('terminal', local_pty), ('restart', orphan)]:
+        for name, test in [('task', pipes), ('logs', foreground), ('terminal', local_pty), ('restart', orphan)]:
             dest = base / name
             dest.mkdir()
-            if test == pipes:
+            if test in (pipes, foreground):
                 test(dest, base, '--saved' in sys.argv)
             elif test != orphan or '--saved' in sys.argv:
                 test(dest, base)

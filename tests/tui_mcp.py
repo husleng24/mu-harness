@@ -9,8 +9,8 @@ import tempfile
 
 sys.dont_write_bytecode = True
 from tui_history import history
-from tui_jobs import screen, tool
-from tui_pty import Terminal
+from tui_jobs import current, screen, tool
+from tui_pty import Terminal, reaped
 
 
 def start(t, accept):
@@ -67,6 +67,48 @@ def exercise(work, home, saved):
             assert not db.execute("SELECT 1 FROM records WHERE instr(body, 'mcp_server.py') OR instr(body, 'SECRET_META')").fetchall()
 
 
+def failed_followup(work, home, saved):
+    t = Terminal(work, arguments=['--demo', '--jobs', '--mcp', service()], home=home, dimensions=(45, 112))
+    try:
+        if saved:
+            t.command('/sessions enable', 'plaintext')
+            t.command('/sessions on', 'Session saving enabled')
+        tool(t, 1, 'start_process', {'argv': ['sleep', '60'], 'cwd': '.', 'pty': False})
+        job = current(t)
+        child = t.sleep_child()
+        start(t, True)
+        t.command('ordinary follow-up', 'COMPLETED   Run 2')
+        assert current(t) == job and not reaped(child)
+        if saved:
+            with history(work, home) as db:
+                assert db.execute('SELECT live FROM task_state').fetchone() == (2,)
+
+        # The next turn fails before USER publication. Neither inspecting
+        # the resources nor leaving the task should be needed to stop them.
+        (work / 'AGENTS.md').write_bytes(b'invalid\x00rules')
+        t.command('not submitted', 'FRONTEND FAILURE')
+        t.wait(b'Workspace file is not NUL-free UTF-8')
+        assert reaped(child), 'unusable conversation left a child running'
+        if saved:
+            with history(work, home) as db:
+                assert db.execute('SELECT count(*) FROM turns').fetchone() == (2,)
+                live, resources = db.execute('SELECT live,resources FROM task_state').fetchone()
+                assert not live and 'MCP local stopped' in resources, resources
+                assert job + ' ended' in resources and 'cleanup=done' in resources, resources
+        t.command('/jobs', 'cleanup=done')
+        screen(t, job + ' ended')
+        t.command('/mcp', 'MCP    local')
+        page = screen(t, 'MCP    local', 'stopped')
+        assert re.search(r'MCP\s+local\s+stdio\s+\S+\s+stopped', page), page
+        assert (work / 'trace').read_text() == 'start\n'
+        t.command('/new', 'New empty session')
+        t.command(f'/jobs stop {job}', 'Unknown or expired')
+        t.send(b'/quit\r')
+        t.finish()
+    finally:
+        t.close()
+
+
 def cli(work, home):
     import sqlite3
     from tui_login import prompt, returned
@@ -119,4 +161,8 @@ if __name__ == "__main__":
             cli(work, home)
         else:
             exercise(work, home, '--saved' in sys.argv)
+            failed = home / 'failed'
+            failed.mkdir()
+            shutil.copy(work / 'mcp_server.py', failed)
+            failed_followup(failed, home, '--saved' in sys.argv)
     print('mcp passed')

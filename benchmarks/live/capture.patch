@@ -14,8 +14,8 @@
  static const mu_tool_spec_t specifications[MU_LOCAL_COUNT] = {
 @@ -32,3 +34,3 @@
      [MU_LOCAL_PROCESS] = { TEXT("bash"),
--      TEXT("Bash with pipefail in . or a relative cwd. Approval per script. No sandbox, stdin or services. PATH=/usr/bin:/bin, locale C. Check exit. First 2048 bytes per stream, possible failure tail. Escaped bytes use \\\\ and \\xHH. If truncated, use read_job before the next bash."),
-+      TEXT("Bash with pipefail in . or a relative cwd. Approval per script. No sandbox, stdin or services. PATH=/usr/bin:/bin, locale C. Check exit. First " CAP_STRING(MU_PROCESS_CAPTURE_CAP) " bytes per stream, possible failure tail. Escaped bytes use \\\\ and \\xHH. If truncated, use read_job before the next bash."),
+-      TEXT("Bash with pipefail in . or a relative cwd. Approval per script. No sandbox, stdin or services. PATH=/usr/bin:/bin, locale C. Check exit. First 2048 bytes per stream, possible failure tail. Escaped bytes use \\\\ and \\xHH. If truncated, use read_job with log_job."),
++      TEXT("Bash with pipefail in . or a relative cwd. Approval per script. No sandbox, stdin or services. PATH=/usr/bin:/bin, locale C. Check exit. First " CAP_STRING(MU_PROCESS_CAPTURE_CAP) " bytes per stream, possible failure tail. Escaped bytes use \\\\ and \\xHH. If truncated, use read_job with log_job."),
        TEXT("{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\",\"minLength\":1},\"cwd\":{\"type\":\"string\"}},\"required\":[\"command\",\"cwd\"],\"additionalProperties\":false}") },
 --- a/adapters/tools/local_tools.h
 +++ b/adapters/tools/local_tools.h

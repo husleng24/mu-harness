@@ -42,13 +42,28 @@ mu run --provider "$MU_PROVIDER" --model "$MU_MODEL" \
   --requests 4 --steps 8 -- 'Locate the definition and callers of mu_host_run. Cite paths and lines. Report any gaps.'
 ```
 
-修改结果区分目标未替换、已替换与结果不确定；不会因替换后的同步失败或未知结果自动重试。进程初始环境不继承 API key，双流输出和清理有界，但不是沙箱，也不限制任意子进程的内存、网络或文件访问。
+修改结果区分目标未替换、已替换与结果不确定；不会因替换后的同步失败或未知结果自动重试。进程初始环境不继承 API key，双流输出和清理有界。默认执行不是沙箱，不限制任意子进程的内存、网络或文件访问。
 
 用 `mu run --activity`（另需原任务参数）或在工作台完成后输入 `/activity`，按回合核对动作号、已替换路径、持久化和命令退出。CLI 显式开启后会在 stderr 显示变更路径，请妥善处理日志。审批提示和操作清单使用相同的请求号。命令可能间接改动其他文件，程序无法凭退出码判定是否执行了有关测试。见[操作清单](tools.md#操作清单)。
 
 完整参数、结果、容量、平台条件与使用入口见 [Linux 本地工具](tools.md)。离线修复测试以 Fake 和 Codex＋假传输分别装配同一个 Host：先观察真实 C 测试失败，再修改、复测，最后用工作区外固定 oracle 独立核验；不把它当作真实模型编码成功。
 
 `mu run --check ACTUAL REFERENCE` 默认只在本地终验。若参照可公开，可同时传入 `--allow-write --check-feedback`，让模型在获批的目标文件操作后看到当次比较结论。审批、终验和预算保持独立。见[公开检查反馈](task-usage.md#公开检查反馈)。
+
+### 受限单文件任务
+
+macOS 实验模式。先准备一个独占的 `0700` 平坦候选目录，例如只有 `numbers`，内容为两行 `14` 和 `28`。另在交付目录准备 `sum.expected`，内容为 `42` 加一个换行。两个目录都不能已有 `answer`。不要放入密钥、整个仓库或任何未授权材料。详见[可用程序、配额和并发约束](tools.md#受限候选区与交付)。
+
+下面是**会调用真实模型的模板**，须事先授权；不调用模型的[离线回归](../benchmarks/decision/README.md#受限执行和交付离线回归)使用临时数据。
+
+```sh
+mu run --provider "$MU_PROVIDER" --model "$MU_MODEL" \
+  --workspace /absolute/private-stage --allow-read --allow-exec --allow-write \
+  --isolated-output answer --deliver-new /absolute/delivery sum.expected \
+  --requests 6 --steps 16 -- 'Sum the lines in numbers. Write the decimal sum and newline to answer.'
+```
+
+`--isolated-output` 只允许改候选区的指定新文件，仍须逐次确认。省略 `--deliver-new` 时止于候选区。指定后，应用独立核对内容，再请你确认一次**交付**。通过后排他创建同名文件并复核；不替换已有文件。候选文件留给你检查。此模式不支持后台服务和多进程构建，不提供内存总量上限，不会退回普通执行。
 
 ## 工作区根规则
 
@@ -143,7 +158,7 @@ ctest --test-dir build-codex --output-on-failure
 - `read_file` 的参数为 `path`、`offset`、`length`，后两项以字节计，采用无符号 JSON 整数字面量，不接受小数或指数写法。`offset` 不超过 INT64_MAX。`length` 是返回上限，末尾放不下的 UTF-8 字符留到下一次。按 `bytes` 计实际长度，有后文时用 `next_offset` 续读。拒绝绝对路径、点分量、符号链接、多硬链接、非普通文件、NUL、非法编码和无法返回首个完整字符的非空范围。见[文件读取](tools.md#read_file)。
 - 仅传输完整终止 SSE 响应产生的决策。非最终 commentary、空／纯 ASCII 空白答案、截断、重复 ID 或未知执行项不会触发工具／伪装成完成。
 - 凭证只从 mu 私有存储加载。过期时先由用户显式运行 `mu auth refresh`；不自动刷新、重试、换模型或切换服务。不会把 token 传给工具。
-- stdout 为最终回答或有界模型失败说明，转义 ASCII 控制字节但保留换行／TAB；stderr 日志为请求关联、HTTP 状态和结束元数据，不记录原生推理、完整观察或原始响应。启用写入／执行后，逐次确认会另外向交互终端显示动作参数；非交互拒绝不显示正文。退出码 0 要求模型声明完成且运行、报告与清理正常。指定 `--check` 时还要求逐字节检查通过，`--plan` 要求计划格式有效。这些条件不能证明整个用户目标已经实现。内核取消终止为 130，参数语法错误为 2，服务配置拒绝、授权拒绝、预算耗尽和运行失败为 1。
+- stdout 为最终回答或有界模型失败说明，转义 ASCII 控制字节但保留换行／TAB；stderr 日志为请求关联、HTTP 状态和结束元数据，不记录原生推理、完整观察或原始响应。启用写入／执行后，逐次确认会另外向交互终端显示动作参数；非交互拒绝不显示正文。退出码 0 要求模型声明完成且运行、报告与清理正常。指定 `--check` 时还要求逐字节检查通过，`--deliver-new` 要求单独批准、创建和最终核验成功，`--plan` 要求计划格式有效。这些条件不能证明整个用户目标已经实现。内核取消或模型完成后取消必需的终验为 130，参数语法错误为 2，服务配置拒绝、授权拒绝、预算耗尽和运行失败为 1。
 
 ### 请求与工具预算
 

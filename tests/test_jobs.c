@@ -95,7 +95,7 @@ static void foreground(mu_jobs_t *jobs)
     unsigned char saved[MU_LOCAL_OUTPUT_CAP];
     mu_bytes_t receipt;
     mu_json_t json = {0};
-    char text[256];
+    char text[256], later[2][MU_JOB_HANDLE];
     const char *id;
     yyjson_val *value;
     void *owner;
@@ -143,12 +143,40 @@ static void foreground(mu_jobs_t *jobs)
     CHECK(out.output.size <= sizeof(saved));
     memcpy(saved, out.output.data, out.output.size);
     receipt = (mu_bytes_t){saved, out.output.size};
-    /* A retained byte sample does not extend the foreground job's lifetime. */
+    /* A command with no missing bytes must not displace the earlier log. */
     r.id = 6;
     r.data.action.action = (mu_action_t){1, bytes("bash"), bytes("{\"command\":\"true\",\"cwd\":\".\"}")};
     CHECK(!adapter.execute(owner, &r, &cancel, &out) && out.status == MU_ACTION_OK);
     r.id = 8;
     r.data.action.action = (mu_action_t){1, bytes("read_job"), bytes(text)};
+    CHECK(!adapter.execute(owner, &r, &cancel, &out) && out.status == MU_ACTION_OK);
+    CHECK(out.output.size == receipt.size && !memcmp(out.output.data, receipt.data, receipt.size));
+    /* Re-reading the first log after the second did not refresh its age. */
+    for (i = 0; i < 2; ++i) {
+        r.id += 2;
+        r.data.action.action = (mu_action_t){1, bytes("bash"),
+            bytes("{\"command\":\"head -c 2049 /dev/zero\",\"cwd\":\".\"}")};
+        CHECK(!adapter.execute(owner, &r, &cancel, &out) && out.status == MU_ACTION_OK);
+        CHECK(mu_json_read(&json, out.output.data, out.output.size, MU_LOCAL_OUTPUT_CAP));
+        id = mu_json_string(yyjson_obj_get(yyjson_doc_get_root(json.doc), "log_job"));
+        CHECK(id && strlen(id) == MU_JOB_HANDLE - 1);
+        strcpy(later[i], id);
+        mu_json_close(&json);
+        if (!i) {
+            r.id += 2;
+            r.data.action.action = (mu_action_t){1, bytes("read_job"), bytes(text)};
+            CHECK(!adapter.execute(owner, &r, &cancel, &out) && out.status == MU_ACTION_OK);
+            CHECK(out.output.size == receipt.size && !memcmp(out.output.data, receipt.data, receipt.size));
+        }
+    }
+    r.id += 2;
+    r.data.action.action = (mu_action_t){1, bytes("read_job"), bytes(text)};
+    CHECK(!adapter.execute(owner, &r, &cancel, &out) && out.status == MU_ACTION_ERROR);
+    CHECK(out.output.size == strlen("Expired foreground log") &&
+          !memcmp(out.output.data, "Expired foreground log", out.output.size));
+    CHECK(strcmp(later[0], later[1]) && !mu_jobs_forget(jobs, later[1]) && !mu_jobs_forget(jobs, later[0]));
+    /* The bounded list of recent retirements no longer proves expiry. */
+    r.id += 2;
     CHECK(!adapter.execute(owner, &r, &cancel, &out) && out.status == MU_ACTION_ERROR);
     CHECK(out.output.size == strlen("Unknown or expired job handle") &&
           !memcmp(out.output.data, "Unknown or expired job handle", out.output.size));
@@ -164,6 +192,96 @@ static void foreground(mu_jobs_t *jobs)
     CHECK(page.end - page.start == strlen("FAIL_AFTER_PREFIX\n"));
 }
 static int stopped(void *context) { (void)context; return 1; }
+
+static void seek_pages(void)
+{
+    static const struct {
+        const char *offset, *expected;
+        uint64_t available, start;
+        size_t size;
+    } cases[] = {
+        {"{\"from\":0,\"find\":\"FAIL\"}", "FAIL-A", 4107, 65534, 6},
+        {"{\"from\":65535,\"find\":\"FAIL\"}", "FAIL-B", 65535, 65541, 6},
+        {"{\"from\":4107,\"find\":\"\\nF\"}", "\\x0aFAIL-", 4107, 65540, 6},
+        {"{\"from\":0,\"find\":\"LOST\"}", "", 4107, 69643, 0},
+        {"{\"from\":0,\"find\":\"fail\"}", "", 4107, 69643, 0},
+        {"{\"from\":69643,\"find\":\"FAIL\"}", "", 69643, 69643, 0}
+    };
+    const char *invalid[] = {"{}", "-1", "1.0", "{\"from\":0,\"find\":\"\"}", "{\"from\":-1,\"find\":\"A\"}",
+        "{\"from\":0,\"find\":\"1234567\"}", "{\"from\":0,\"find\":\"a\\u0000b\"}", "{\"from\":0,\"find\":\"A\",\"from\":1}",
+        "{\"from\":0,\"find\":\"A\",\"extra\":true}", "{\"from\":0,\"find\":\"\\u03bc\\u03bc\\u03bc\\u03bc\"}"};
+    mu_local_selection_t selection = {.workspace=root, .expected=&identity, .process_timeout_ms=5000};
+    mu_jobs_t *logs = mu_jobs_log_open();
+    mu_tool_adapter_t adapter = mu_local_select(&selection, (mu_local_scope_t){.exec=1, .jobs=logs});
+    mu_request_t r = {.kind=MU_ACTION_REQUEST, .id=2};
+    mu_tool_output_t out;
+    mu_job_page_t page;
+    mu_json_t json = {0};
+    mu_job_status_t status;
+    char id[MU_JOB_HANDLE], text[512];
+    const char *handle;
+    const char *format = "{\"job\":\"%s\",\"stream\":\"stdout\",\"offset\":%s,\"limit\":6}";
+    size_t i;
+    void *owner;
+    CHECK(logs && !mu_jobs_background(logs) && !adapter.open(adapter.configuration, &owner));
+    /* The first hit crosses the ring boundary, with binary padding before
+     * and after it. Neither the prefix nor the failure tail includes it. */
+    r.data.action.action = (mu_action_t){1, bytes("bash"), bytes("{\"command\":\"printf LOST; head -c 65530 /dev/zero; "
+        "printf 'FAIL-A\\\\nFAIL-B'; head -c 4096 /dev/zero; exit 7\",\"cwd\":\".\"}")};
+    CHECK(!adapter.execute(owner, &r, &cancel, &out) && out.status == MU_ACTION_ERROR);
+    CHECK(mu_json_read(&json, out.output.data, out.output.size, MU_LOCAL_OUTPUT_CAP));
+    handle = mu_json_string(yyjson_obj_get(yyjson_doc_get_root(json.doc), "log_job"));
+    CHECK(handle && strlen(handle) == sizeof(id)-1);
+    strcpy(id, handle);
+    mu_json_close(&json);
+    CHECK(mu_jobs_stop(logs, id) && mu_jobs_input(logs, id, bytes("replace"), 0));
+    r.data.action.action = (mu_action_t){1, bytes("read_job"), {0}};
+    for (i = 0; i < sizeof(invalid)/sizeof(*invalid); ++i) {
+        CHECK(snprintf(text, sizeof(text), format, id, invalid[i]) > 0);
+        r.data.action.action.arguments = bytes(text);
+        CHECK(adapter.validate(owner, &r.data.action.action));
+    }
+    for (i = 0; i < sizeof(cases)/sizeof(*cases); ++i) {
+        yyjson_val *value;
+        r.id += 2;
+        CHECK(snprintf(text, sizeof(text), format, id, cases[i].offset) > 0);
+        r.data.action.action.arguments = bytes(text);
+        CHECK(!adapter.validate(owner, &r.data.action.action));
+        CHECK(!adapter.execute(owner, &r, &cancel, &out) && out.status == MU_ACTION_OK);
+        CHECK(!mu_job_page_decode(bytes(text), out.output, &page));
+        CHECK(page.searched && page.matched == (cases[i].size != 0) && !page.incomplete);
+        CHECK(page.available == cases[i].available && page.start == cases[i].start);
+        CHECK(page.next == page.start + cases[i].size && page.end == 69643);
+        CHECK(mu_json_read(&json, out.output.data, out.output.size, MU_LOCAL_OUTPUT_CAP));
+        value = yyjson_doc_get_root(json.doc);
+        CHECK(yyjson_get_uint(yyjson_obj_get(value, "retained_from")) == 4107);
+        CHECK(yyjson_get_uint(yyjson_obj_get(value, "exit_code")) == 7);
+        CHECK(yyjson_equals_str(yyjson_obj_get(value, "escaped_bytes"), cases[i].expected));
+        mu_json_close(&json);
+    }
+    for (i = 256; i <= 257; ++i) {
+        int n = snprintf(text, sizeof(text), "{\"job\":\"%s\",\"stream\":\"stdout\","
+            "\"offset\":{\"from\":0,\"find\":\"%*s\"},\"limit\":4096}", id, (int)i, "");
+        CHECK(n > 0 && (size_t)n < sizeof(text));
+        r.data.action.action.arguments = bytes(text);
+        CHECK(adapter.validate(owner, &r.data.action.action) == (i > 256));
+    }
+    CHECK(snprintf(text, sizeof(text), "{\"job\":\"%s\",\"stream\":\"stdout\","
+        "\"offset\":{\"from\":0,\"find\":\"FAIL\"},\"limit\":4096}", id) > 0);
+    r.data.action.action.arguments = bytes(text);
+    r.id += 2;
+    CHECK(!adapter.execute(owner, &r, &cancel, &out) && out.status == MU_ACTION_OK);
+    CHECK(out.output.size > 4096 && out.output.size <= MU_LOCAL_OUTPUT_CAP);
+    CHECK(!mu_job_page_decode(bytes(text), out.output, &page) && page.matched && page.next == page.start+4096);
+    r.id += 2;
+    CHECK(!adapter.execute(owner, &r, &(mu_cancel_t){stopped, NULL}, &out) && out.status == MU_ACTION_ERROR);
+    CHECK(!adapter.close(owner));
+    CHECK(!mu_jobs_status(logs, id, &status) && status.done);
+    CHECK(!mu_jobs_forget(logs, id));
+    handle = mu_jobs_status(logs, id, &status);
+    CHECK(handle && !strcmp(handle, "Expired foreground log"));
+    CHECK(!mu_jobs_close(logs));
+}
 int main(void)
 {
     static const char sleep[] = "{\"argv\":[\"sleep\",\"10\"],\"cwd\":\".\",\"pty\":false}";
@@ -173,11 +291,12 @@ int main(void)
     mu_job_status_t s;
     char stale[MU_JOB_HANDLE];
     CHECK(mkdtemp(root) && !stat(root, &st));
-    identity = (mu_workspace_id_t){st.st_dev, st.st_ino};
+    identity = (mu_workspace_id_t){(uintmax_t)st.st_dev, st.st_ino};
     jobs = mu_jobs_open(root, &identity, 4000);
     CHECK(jobs);
     CHECK(mu_jobs_start(jobs, bytes(sleep), &(mu_cancel_t){stopped, NULL}, job) && !job[0]);
     logs(jobs);
+    seek_pages();
     interact(jobs);
     foreground(jobs);
     CHECK(mu_jobs_start(jobs, bytes(missing), &cancel, job) && *job);

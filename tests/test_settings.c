@@ -34,12 +34,28 @@ int __wrap_close(int fd)
     if (fail_close && regular) { fail_close = 0; errno = EIO; return -1; }
     return rc;
 }
+static int read_fault(size_t *size)
+{
+    if (fail_read) { fail_read = 0; errno = EIO; return 1; }
+    if (short_io && *size > 3) *size = 3;
+    return 0;
+}
 ssize_t __wrap_read(int fd, void *buffer, size_t size)
 {
-    if (fail_read) { fail_read = 0; errno = EIO; return -1; }
-    if (short_io && size > 3) size = 3;
+    if (read_fault(&size)) return -1;
     return __real_read(fd, buffer, size);
 }
+#ifdef __GLIBC__
+/* Fortified builds can route the settings read through this entry point.
+ * Check the original size before injecting a short read. */
+ssize_t __real___read_chk(int fd, void *buffer, size_t size, size_t capacity);
+ssize_t __wrap___read_chk(int fd, void *buffer, size_t size, size_t capacity)
+{
+    CHECK(size <= capacity);
+    if (read_fault(&size)) return -1;
+    return __real___read_chk(fd, buffer, size, capacity);
+}
+#endif
 ssize_t __wrap_write(int fd, const void *buffer, size_t size)
 {
     if (short_io && size > 3) size = 3;
@@ -147,8 +163,8 @@ int main(void)
     CHECK(mu_settings_load(directory, &loaded, &present) == NULL && strcmp(loaded.model, "before") == 0);
     fail_sync = 2; CHECK(mu_settings_save(directory, &settings) != NULL);
     CHECK(mu_settings_load(directory, &loaded, &present) == NULL && strcmp(loaded.model, "after") == 0);
-    fail_read = 1; rejected(directory, &loaded);
-    fail_close = 1; rejected(directory, &loaded);
+    fail_read = 1; rejected(directory, &loaded); CHECK(!fail_read);
+    fail_close = 1; rejected(directory, &loaded); CHECK(!fail_close);
     CHECK(!mu_settings_word("x", 0) && !mu_settings_word("", 4) && !mu_settings_word("xx", 2));
     settings.requests = 129; CHECK(mu_settings_save(directory, &settings) != NULL);
     CHECK(unlink(file) == 0 && rmdir(directory) == 0 && rmdir(root) == 0);
