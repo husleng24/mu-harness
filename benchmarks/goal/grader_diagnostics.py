@@ -42,15 +42,16 @@ def summarize(report):
 
 
 def diagnose(folder):
-    for name in ("base_ctrf.json", "new_ctrf.json", "run.log"):
+    # The pinned verifier moves native reports after producing its reward.
+    for name in ("reports/base_ctrf.json", "reports/new_ctrf.json", "ctrf.json", "run.log", "test-stdout.txt"):
         path = folder/name
         summary = None
         try:
-            if path.is_file() and not path.is_symlink():
+            if not path.parent.is_symlink() and path.is_file() and not path.is_symlink():
                 with path.open("rb") as stream:
                     raw = stream.read(CAP+1)
                 if len(raw) <= CAP:
-                    summary = (signals(raw.decode(errors="replace")) if name == "run.log"
+                    summary = (signals(raw.decode(errors="replace")) if not name.endswith(".json")
                                else summarize(json.loads(raw)))
         except (OSError, ValueError, RecursionError):
             pass

@@ -1,0 +1,40 @@
+{
+  "kind": "offline_diagnostics",
+  "task": "D3",
+  "input_sha256": "8a261adfd2b43fb067db945dcd2a7efb97ee3f8cc92e48a9b9e33a5f4e4422fd",
+  "unchanged_prefix_sha256": "9c6accdce735be09f337e91e74bc3261c3912e094cf44ac1f00e64ac54017dc9",
+  "measurements": [
+    {
+      "job_sha256": "b67d8e6d580e8fdaaab05586d8e691da8a3b68d2cf284e1f167e7fec93929f16",
+      "log_sha256": "067786bc68f5c3d751436ded6f4fbc7998b81c15abcee64d3bbb7766485075f4",
+      "guest_exit": 0,
+      "verifier_exit": 0,
+      "counts": {
+        "reward": 0,
+        "p2p_passed": 167,
+        "p2p_total": 168,
+        "f2p_passed": 0,
+        "f2p_total": 14
+      },
+      "ctrf": null
+    },
+    {
+      "job_sha256": "7c3b27207e2e58e738d9973cfd103618adf3d9215f851e7f7c649c718e9b2054",
+      "log_sha256": "1cf4c207eb856a715d83217b9ad9e9efb70eee9ef44a50e99122a793c9501a44",
+      "guest_exit": 0,
+      "verifier_exit": 0,
+      "counts": {
+        "reward": 0,
+        "p2p_passed": 155,
+        "p2p_total": 168,
+        "f2p_passed": 0,
+        "f2p_total": 14
+      },
+      "ctrf": {
+        "assertion": 14,
+        "passed": 155,
+        "timeout": 13
+      }
+    }
+  ]
+}
