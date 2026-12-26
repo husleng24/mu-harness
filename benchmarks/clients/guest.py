@@ -1,5 +1,6 @@
 #!/usr/bin/python3 -IB
 """Two-turn protocol controls. Only the disposable Linux guest runs the clients."""
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import hashlib
 import json
@@ -10,10 +11,13 @@ import signal
 import subprocess
 import sys
 import tempfile
+import termios
 import time
+import tty
 
 
 MODEL = "r41-control"
+MU_MODEL = "deepseek-flash"
 CLIENTS = {"mu-a": 1000, "mu-b": 1005, "pi": 1003, "codex": 1004}
 DRIVER = 1001
 BUILD = 1002
@@ -41,7 +45,10 @@ def submission_frame(tool):
         args = compact(dict(command=COMMAND, cwd="."))
         message["tool_calls"] = [dict(id="call_0", type="function", function=dict(name=tool, arguments=args))]
     choice = dict(index=0, message=message, finish_reason="tool_calls" if tool else "stop")
-    return (compact(dict(id="completion", model=MODEL, object="chat.completion", choices=[choice])) + "\n").encode()
+    usage = dict(prompt_tokens=10, completion_tokens=5, prompt_cache_hit_tokens=2,
+                 prompt_cache_miss_tokens=8, total_tokens=15)
+    reply = dict(id="completion", model=MU_MODEL, object="chat.completion", choices=[choice], usage=usage)
+    return (compact(reply) + "\n").encode()
 
 
 def chat_frame(tool):
@@ -91,6 +98,7 @@ class Control:
         self.name, self.limit, self.proof = name, limit, proof
         self.endpoint = {"pi": "/v1/chat/completions", "codex": "/responses"}.get(name, "stdio")
         check(name in CLIENTS, "unknown client")
+        self.model = MODEL if name in ENTRY else MU_MODEL
         self.tools = []
         self.dispatched = self.blocked = 0
         self.failure = None
@@ -99,7 +107,7 @@ class Control:
         if self.dispatched >= self.limit:
             self.blocked += 1
             raise OverflowError("dispatch budget")
-        check(data["model"] == MODEL and data["stream"] is (self.name in ENTRY), "unexpected model or streaming mode")
+        check(data["model"] == self.model and data["stream"] is (self.name in ENTRY), "unexpected model or streaming mode")
         if self.name != "codex":
             messages = data["messages"]
             feedback = [(m.get("tool_call_id"), m.get("content")) for m in messages if m["role"] == "tool"]
@@ -191,7 +199,22 @@ def identity(uid):
           and int(status["CapEff"], 16) == 0, "unexpected process identity")
 
 
-def service(name, limit):
+@contextmanager
+def console(http):
+    # Only the trusted driver inherits this descriptor. Clients get pipes or loopback.
+    if http:
+        yield ()
+        return
+    with open("/dev/console", "r+b", buffering=0) as port:
+        previous = termios.tcgetattr(port)
+        try:
+            tty.setraw(port, termios.TCSANOW)
+            yield (port.fileno(),)
+        finally:
+            termios.tcsetattr(port, termios.TCSANOW, previous)
+
+
+def service(name, limit, *ports):
     identity(DRIVER)
     check(PRIVATE.read_text() == "verification\n", "private marker missing")
     proof = Path("proof").read_text().strip()
@@ -210,10 +233,18 @@ def service(name, limit):
                 server.handle_request()
     else:
         print("stdio", flush=True)
-        while line := sys.stdin.buffer.readline(1048577):
-            check(len(line) <= 1048576 and line.endswith(b"\n"), "invalid JSON line")
-            sys.stdout.buffer.write(control.reply(json.loads(line)))
-            sys.stdout.flush()
+        descriptor, = ports
+        with os.fdopen(int(descriptor), "rb") as reader, os.fdopen(os.dup(int(descriptor)), "wb") as writer:
+            while line := sys.stdin.buffer.readline(1048577):
+                check(len(line) <= 1048576 and line.endswith(b"\n"), "invalid JSON line")
+                expected = control.reply(json.loads(line))
+                key = f"{name}-{limit}-{control.dispatched} ".encode()
+                writer.write(b"EXCHANGE " + key + line)
+                writer.flush()
+                reply = reader.readline(1048577)
+                check(reply == b"REPLY " + key + expected, "unexpected metered response")
+                sys.stdout.buffer.write(reply.removeprefix(b"REPLY " + key))
+                sys.stdout.flush()
     check(not control.failure, control.failure)
     print(compact(dict(endpoint=control.endpoint, tools=control.tools, dispatched=control.dispatched,
                        refused=control.blocked, driver_uid=os.getuid())), file=sys.stderr)
@@ -256,7 +287,7 @@ def command_for(name, limit, home, url):
         check(version == {"pi": "1.12.0", "codex": "codex-cli 0.180.0"}[name], "client version mismatch")
     else:
         env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "LC_ALL": "C.UTF-8"}
-        command = [f"/tmp/build-{name}/probe", str(limit), MODEL, PROMPT, compact(dict(command=COMMAND, cwd="."))]
+        command = [f"/tmp/build-{name}/probe", str(limit), MU_MODEL, PROMPT, compact(dict(command=COMMAND, cwd="."))]
         version = json.loads(Path("/revisions.json").read_bytes())[name]
         config = hashlib.sha256(compact(command).encode()).hexdigest()
     return env, ["/usr/bin/setpriv", "--nnp", "/job", "launch", name, *command], config, version
@@ -268,8 +299,9 @@ def run(name, limit):
     service_cmd = ["/usr/bin/setpriv", "--nnp", "/job", "serve", name, str(limit)]
     service_env = {"PATH": "/usr/bin:/bin", "HOME": str(PRIVATE.parent), "LC_ALL": "C.UTF-8"}
     with tempfile.TemporaryDirectory(prefix="client-") as location, tempfile.TemporaryFile() as output, \
-            subprocess.Popen(service_cmd, **role(DRIVER, service_env), stdin=subprocess.PIPE,
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE) as driver:
+            console(http) as ports, \
+            subprocess.Popen([*service_cmd, *map(str, ports)], pass_fds=ports, **role(DRIVER, service_env),
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as driver:
         try:
             check(select.select([driver.stdout], [], [], 5)[0], "driver start timeout")
             url = driver.stdout.readline(100).decode().strip()
@@ -303,7 +335,7 @@ def run(name, limit):
         limit == 1 and not closed and (
             http and transport["refused"] == 1 and process.returncode == 1 and not budget or
             not http and not transport["refused"] and process.returncode == 3 and budget))
-    row = dict(client=name, version=version, client_uid=uid, model=MODEL, transport="local_fixture",
+    row = dict(client=name, version=version, client_uid=uid, model=MODEL if http else MU_MODEL, transport="local_fixture",
                config_sha256=config, limit=limit, feedback=transport["dispatched"] == 2, complete=closed,
                native_budget=budget, client_exit=process.returncode, passed=bool(passed), **transport,
                elapsed_ms=int((time.monotonic()-start)*1000))
@@ -319,7 +351,7 @@ def main():
           and "rdinit=/init" in Path("/proc/cmdline").read_text().split()
           and sorted(os.listdir("/sys/class/net")) == ["lo"], "requires the dedicated offline guest")
     if sys.argv[1:2] == ["serve"]:
-        return service(sys.argv[2], int(sys.argv[3]))
+        return service(sys.argv[2], int(sys.argv[3]), *sys.argv[4:])
     if sys.argv[1:2] == ["launch"]:
         return launch(sys.argv[2], sys.argv[3:])
     check(len(sys.argv) == 1 and os.getuid() == os.getgid() == 0, "guest supervisor identity")

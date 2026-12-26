@@ -3,9 +3,14 @@ import base64
 import hashlib
 import io
 import json
+from pathlib import Path
+import sys
 import unittest
-from guest import BUILD, CLIENTS, DRIVER, Control
-from preflight import revisions, verify
+
+from guest import BUILD, CLIENTS, DRIVER, Control, MU_MODEL
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from clients.preflight import revisions, verify
 
 
 def chat():
@@ -68,7 +73,7 @@ class Transport(unittest.TestCase):
             c = Control(name, 2, "proof-value")
             with self.assertRaises(ValueError):
                 c.reply(chat())
-            request = dict(chat(), stream=False)
+            request = dict(chat(), stream=False, model=MU_MODEL)
             first = json.loads(c.reply(request))["choices"][0]
             self.assertEqual(first["finish_reason"], "tool_calls")
             call, = first["message"]["tool_calls"]

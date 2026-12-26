@@ -1,0 +1,66 @@
+"""Only the host's offline control. No boot, transport, credentials or project actions."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from guest import MU_MODEL
+from ledger import Simulation
+
+
+def request(feedback=False):
+    messages = [dict(role="system", content="test"), dict(role="user", content="fixture")]
+    if feedback:
+        messages.extend([dict(role="assistant", content=None, tool_calls=[dict(id="call_0", type="function",
+                         function=dict(name="bash", arguments="{}"))]),
+                         dict(role="tool", tool_call_id="call_0", content="proof-value")])
+    return json.dumps(dict(model=MU_MODEL, messages=messages, stream=False,
+                           max_tokens=4096, reasoning_effort="high", tool_choice="auto",
+                           tools=[dict(type="function", function=dict(name="bash", description="command",
+                                       parameters=dict(type="object", properties={})))])).encode()
+
+
+class SimulationTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.run = Simulation(Path(tmp.name), "proof-value")
+
+    def test_sequence_and_reconciliation(self):
+        for client in ("mu-a", "mu-b"):
+            for limit in (2, 1):
+                for n in range(1, limit + 1):
+                    key = f"{client}-{limit}-{n}".encode()
+                    response = self.run.exchange(key, request(n == 2))
+                    choice, = json.loads(response)["choices"]
+                    self.assertEqual(choice["finish_reason"], "stop" if n == 2 else "tool_calls")
+        totals = self.run.finish()
+        self.assertEqual(totals["settled"], 6)
+        self.assertEqual(totals["pending"], 0)
+        self.assertFalse(totals["external_inference"])
+        self.assertNotIn("proof-value", str(totals))
+        with self.assertRaises(ValueError):
+            self.run.exchange(b"mu-a-2-1", request())
+
+    def test_out_of_order_or_duplicate_does_not_start_an_exchange(self):
+        for key in (b"mu-a-2-2", b"mu-b-2-1", b"mu-a-3-1", b"pi-2-1"):
+            with self.assertRaises(ValueError):
+                self.run.exchange(key, request())
+        self.run.exchange(b"mu-a-2-1", request())
+        with self.assertRaises(ValueError):
+            self.run.exchange(b"mu-a-2-1", request())
+        self.assertEqual(len(self.run.receipts), 1)
+        with self.assertRaises(ValueError):
+            self.run.finish()
+
+    def test_missing_observation_stops_release(self):
+        self.run.exchange(b"mu-a-2-1", request())
+        with self.assertRaises(RuntimeError):
+            self.run.exchange(b"mu-a-2-2", request())
+        self.assertEqual(len(self.run.receipts), 1)
+        with self.assertRaises(ValueError):
+            self.run.finish()
+
+
+if __name__ == "__main__":
+    unittest.main()

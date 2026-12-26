@@ -7,6 +7,7 @@ import importlib.util
 import json
 from pathlib import Path
 import secrets
+import sys
 import tarfile
 import tempfile
 from urllib.parse import urlsplit
@@ -101,6 +102,10 @@ def probes(guest, image):
 
 
 def run(cache, inputs, runtime):
+    sys.path.insert(0, str(HERE))
+    import ledger
+
+    proof = secrets.token_hex(16)
     spec = importlib.util.spec_from_file_location("linux_guest", GUEST / "launch.py")
     guest = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(guest)
@@ -121,7 +126,7 @@ def run(cache, inputs, runtime):
             probes(guest, image)
             image.add("privileged", 0o100600)
             packages(cache, image)
-            image.add("src/proof", 0o100444, secrets.token_hex(16).encode() + b"\n")
+            image.add("src/proof", 0o100444, proof.encode() + b"\n")
             image.add("suite", 0o100444, b"r41\n")
             image.add("job", 0o100755, (HERE / "guest.py").read_bytes())
             image.add("init", 0o100755, (GUEST / "init").read_bytes())
@@ -129,7 +134,7 @@ def run(cache, inputs, runtime):
             image.finish()
         with (folder / "initrd.cpio").open("rb") as stream:
             print("INITRD", hashlib.file_digest(stream, "sha256").hexdigest(), flush=True)
-        guest.run(folder, 300)
+        ledger.run(guest.command(), folder, proof)
 
 
 def main():

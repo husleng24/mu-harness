@@ -192,14 +192,17 @@ def pack(options, directory):
         print("INITRD", hashlib.file_digest(stream, "sha256").hexdigest(), flush=True)
 
 
-def run(directory, timeout):
+def command():
     accel = "hvf" if platform.system() == "Darwin" else "kvm"
-    command = ["qemu-system-aarch64", "-accel", accel, "-machine", "virt,highmem=off",
-               "-cpu", "host", "-smp", "4", "-m", "3072", "-nodefaults", "-no-reboot",
-               "-display", "none", "-serial", "stdio", "-nic", "none", "-kernel", "kernel",
-               "-initrd", "initrd.cpio", "-append", "console=ttyAMA0 rdinit=/init loglevel=0 panic=1"]
+    return ["qemu-system-aarch64", "-accel", accel, "-machine", "virt,highmem=off",
+            "-cpu", "host", "-smp", "4", "-m", "3072", "-nodefaults", "-no-reboot",
+            "-display", "none", "-serial", "stdio", "-nic", "none", "-kernel", "kernel",
+            "-initrd", "initrd.cpio", "-append", "console=ttyAMA0 rdinit=/init loglevel=0 panic=1"]
+
+
+def run(directory, timeout):
     try:
-        result = subprocess.run(command, cwd=directory, stdin=subprocess.DEVNULL,
+        result = subprocess.run(command(), cwd=directory, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout,
                                 env={"PATH": os.environ.get("PATH", os.defpath), "LC_ALL": "C"})
     except subprocess.TimeoutExpired as error:

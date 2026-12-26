@@ -88,6 +88,7 @@ int main(int argc, char **argv)
     chat.model = options.task.model;
     chat.instructions = mu_submission_instructions(&options);
     chat.max_tokens = 4096;
+    chat.reasoning_effort = "high";
     chat.post = post;
     chat.transport = &control;
     model.adapter = mu_chat_model(&chat);

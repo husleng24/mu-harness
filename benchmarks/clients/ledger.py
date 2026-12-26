@@ -1,0 +1,118 @@
+"""Host side of the offline Submission control. No network transport or real trial inputs."""
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+
+from guest import Control, MU_MODEL, check, compact
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from goal import journal, meter
+from goal.mu_chat import MuChat
+from goal.test_goal import experiment
+import verify_goal as v
+
+# One synthetic feedback control in an otherwise empty temporary database.
+POSITION = "R34/A/linux/feedback"
+SEQUENCE = [(name, limit, n) for name in ("mu-a", "mu-b") for limit in (2, 1) for n in range(1, limit + 1)]
+
+
+class Simulation:
+    def __init__(self, folder, proof):
+        self.proof = proof
+        self.receipts = []
+        self.plan = experiment()
+        raw = meter.APPROVAL.read_bytes()
+        self.terms = v.parse(raw)
+        policy = self.plan["policy"]
+        for key in ("model", "effort", "rates", "reserve_rates", "trial_units", "total_units"):
+            policy[key] = self.terms[key]
+        now = time.time_ns() // 1_000_000
+        self.deadline = now + 300000
+        policy.update(service="DeepSeek", authorization_sha256=v.sha(raw), max_requests=len(SEQUENCE),
+                      window=dict(start_ms=now, end_ms=self.deadline), max_ms=self.deadline-now)
+        self.plan["plan_sha256"] = v.plan_digest(self.plan)
+        self.folder = folder
+        self.book = journal.create(folder, self.plan)
+        gate = meter.Meter(self.book, POSITION, "chat", self._fixture, self._reply)
+        self.client = MuChat(gate, model=MU_MODEL, max_tokens=4096)
+
+    def _fixture(self, position, protocol, rid, stamp):
+        # These markers exercise the meter with a local function as its only possible destination.
+        return dict(position=position, protocol=protocol, id=rid, body_sha256=stamp, plan_sha256=self.book.plan,
+                    service="DeepSeek", model=self.terms["model"], effort="high", deadline_ms=self.deadline,
+                    input_bound=self.terms["max_input"], authorized=True, isolated=True,
+                    grader_ready=True, price_current=True)
+
+    def _reply(self, protocol, body, deadline):
+        state = self.book.status()
+        check(state["pending"] == self.key and state["reserved"] == self.terms["hold_units"]
+              and protocol == "chat" and deadline == self.deadline and self.digest == v.sha(body),
+              "missing precommit or different request")
+        return 200, self.control.reply(v.parse(body)).removesuffix(b"\n")
+
+    def exchange(self, key, body):
+        index = len(self.receipts)
+        check(index < len(SEQUENCE), "extra request")
+        name, limit, n = SEQUENCE[index]
+        self.key = f"{name}-{limit}-{n}"
+        check(self.key.encode() == key, "out-of-order request")
+        if n == 1:
+            self.control = Control(name, limit, self.proof)
+        self.digest = v.sha(body)
+        reply = self.client.exchange(self.key, body)
+        events = self.book.events(POSITION)
+        check(len(events) == index+1 and events[-1]["id"] == self.key and events[-1]["settled"]
+              and self.book.status()["pending"] is None, "unsettled control")
+        self.receipts.append(dict(id=self.key, request_sha256=self.digest, reply_sha256=v.sha(reply)))
+        return reply
+
+    def finish(self):
+        reopened = journal.Journal(self.folder, self.plan)
+        events = reopened.events(POSITION)
+        status = reopened.status()
+        check(len(events) == len(self.receipts) == len(SEQUENCE) and status["pending"] is None
+              and status["reserved"] == 0 and [e["id"] for e in events] == [r["id"] for r in self.receipts]
+              and v.account(events, reopened.policy, dict(units=0, requests=set())) == status["charged"],
+              "incomplete synthetic ledger")
+        return dict(synthetic=True, external_inference=False, settled=len(events), pending=0,
+                    simulated_units=status["charged"], events=events, receipts=self.receipts,
+                    meter_sha256=v.meter_digest(events))
+
+
+def run(command, folder, proof):
+    """Run the trusted offline image. Never print or persist raw Chat frames."""
+    def timeout(*args):
+        raise TimeoutError("client control deadline")
+
+    sim = Simulation(folder, proof)
+    env = {"PATH": os.environ.get("PATH", os.defpath), "LC_ALL": "C"}
+    with subprocess.Popen(command, cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          env=env, stderr=subprocess.DEVNULL) as guest:
+        previous = signal.signal(signal.SIGALRM, timeout)
+        try:
+            signal.alarm(300)
+            exits = []
+            total = 0
+            while line := guest.stdout.readline(1048640):
+                total += len(line)
+                check(total <= 8*1048576 and line.endswith(b"\n"), "invalid console frame")
+                line = line.removesuffix(b"\n").removesuffix(b"\r")
+                if line.startswith(b"EXCHANGE "):
+                    _, key, body = line.split(b" ", 2)
+                    reply = sim.exchange(key, body)
+                    guest.stdin.write(b"REPLY " + key + b" " + reply + b"\n")
+                    guest.stdin.flush()
+                else:
+                    if line.startswith(b"GUEST_EXIT="):
+                        exits.append(line)
+                    print(line.decode("utf-8"), flush=True)
+            check(guest.wait() == 0 and exits == [b"GUEST_EXIT=0"], "guest did not complete")
+            print("LEDGER", compact(sim.finish()), flush=True)
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, previous)
+            if guest.poll() is None:
+                guest.kill()
