@@ -32,14 +32,16 @@ flowchart TB
     app["你的应用或 mu"] -->|任务与授权策略| host["宿主 Host"]
     host <-->|事件与请求| kernel["微内核 mukernel"]
     host <-->|上下文与决策| model["模型适配器"]
-    host <-->|动作与结果| tools["工具适配器"]
+    host <-->|动作与结果| actions["动作适配器"]
+    actions <-->|操作与证据| env["环境"]
+    app -->|授权范围与验收| env
     style host fill:#123549,stroke:#58bdd5,color:#ffffff
     style kernel fill:#144337,stroke:#5fcba1,color:#ffffff
 ```
 
 [C 示例](examples/minimal.c)用三步完成任务。模型发起查询，宿主调用已获授权的工具，模型根据返回值作答。
 
-要把 μ 嵌入自己的程序，向 [`mu_host_run`](include/mu_host.h) 传入自己的适配器、存储和授权策略即可。
+要把 μ 嵌入自己的程序，向 [`mu_host_run`](include/mu_host.h) 传入自己的适配器、存储和授权策略即可。不需要 Agent 时，也可以[单独构建环境](docs/build.md#接口与调用方式)，通过 [C 接口](environment/environment.h) 读取工作区、按条件替换文件或执行程序。
 
 ## 快速上手
 
