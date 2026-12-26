@@ -5,18 +5,22 @@
 
 /* Both the live reader and a historical receipt must describe the same
  * sample. The caller has already checked that offset does not exceed end. */
-static inline size_t mu_job_slice(uint64_t offset, uint64_t end, size_t cap, uint64_t *first)
+static inline uint64_t mu_job_available(uint64_t offset, uint64_t end)
 {
     uint64_t oldest = end > MU_JOB_LOG ? end - MU_JOB_LOG : 0;
-    *first = offset < oldest ? oldest : offset;
-    return end - *first > cap ? cap : (size_t)(end - *first);
+    return offset < oldest ? oldest : offset;
 }
+static inline size_t mu_job_length(uint64_t start, uint64_t end, size_t cap)
+{
+    return end - start > cap ? cap : (size_t)(end - start);
+}
+/* As mu_jobs_read, optionally starting at the first complete match of a
+ * validated nonempty literal. A miss returns an empty page at the sampled end. */
+const char *mu_jobs_page(mu_jobs_t *jobs, const char *id, int stream, uint64_t offset, const char *literal,
+    unsigned char *data, size_t cap, uint64_t *first, size_t *size, mu_job_status_t *status);
 
 /* The collector is the only caller that touches the process or its descriptors. */
 int mu_process_validate_start(const mu_action_t *action, int *pty);
-/* Private foreground-only log. No workspace or background launch rights.
- * The local collection owns it through mu_jobs_close. */
-mu_jobs_t *mu_jobs_log_open(void);
 const char *mu_job_handle(const mu_job_t *job);
 /* Only the foreground collector calls this after draining its pipes. */
 int mu_job_exceeds_prefix(const mu_job_t *job);

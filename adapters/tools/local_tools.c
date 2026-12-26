@@ -1,4 +1,5 @@
 #include "local_internal.h"
+#include "candidate.h"
 #include "changes.h"
 #include "rules.h"
 #include "skills.h"
@@ -30,14 +31,16 @@ static const mu_tool_spec_t specifications[MU_LOCAL_COUNT] = {
       TEXT("Replace unique, disjoint old_text matches in the SAME original. A conflict blocks all edits. Same limits and receipts as write_file."),
       TEXT("{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"edits\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":8,\"items\":{\"type\":\"object\",\"properties\":{\"old_text\":{\"type\":\"string\",\"minLength\":1},\"new_text\":{\"type\":\"string\"}},\"required\":[\"old_text\",\"new_text\"],\"additionalProperties\":false}}},\"required\":[\"path\",\"edits\"],\"additionalProperties\":false}") },
     [MU_LOCAL_PROCESS] = { TEXT("bash"),
-      TEXT("Bash with pipefail in . or a relative cwd. Approval per script. No sandbox, stdin or services. PATH=/usr/bin:/bin, locale C. Check exit. First 2048 bytes per stream, possible failure tail. Escaped bytes use \\\\ and \\xHH. If truncated, use read_job before the next bash."),
+      TEXT("Bash with pipefail in . or a relative cwd. Approval per script. No sandbox, stdin or services. PATH=/usr/bin:/bin, locale C. Check exit. First 2048 bytes per stream, possible failure tail. Escaped bytes use \\\\ and \\xHH. If truncated, use read_job with log_job."),
       TEXT("{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\",\"minLength\":1,\"description\":\"For checks, test the requested result directly. Report mismatches briefly and exit nonzero.\"},\"cwd\":{\"type\":\"string\"}},\"required\":[\"command\",\"cwd\"],\"additionalProperties\":false}") },
     [MU_LOCAL_START] = { TEXT("start_process"),
       TEXT("Start an approved argv in a task process group with a deadline. cwd is . or a relative directory. Set pty only for real terminal use. PTY merges output and can echo. Startup is not readiness or test success. Never pass secrets."),
       TEXT("{\"type\":\"object\",\"properties\":{\"argv\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":64,\"items\":{\"type\":\"string\"}},\"cwd\":{\"type\":\"string\"},\"pty\":{\"type\":\"boolean\"}},\"required\":[\"argv\",\"cwd\",\"pty\"],\"additionalProperties\":false}") },
     [MU_LOCAL_LOG] = { TEXT("read_job"),
-      TEXT("Read the latest log_job or a background job by byte offset. Last 65536 bytes per stream. Use stdout for PTY. Approval per page."),
-      TEXT("{\"type\":\"object\",\"properties\":{\"job\":{\"type\":\"string\",\"minLength\":16,\"maxLength\":16},\"stream\":{\"type\":\"string\",\"enum\":[\"stdout\",\"stderr\"]},\"offset\":{\"type\":\"integer\",\"minimum\":0},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":4096}},\"required\":[\"job\",\"stream\",\"offset\",\"limit\"],\"additionalProperties\":false}") },
+      TEXT("Read a log_job (last two truncated runs) or background job. Last 65536 bytes per stream. Use stdout for PTY. Offset in bytes or {from,find} for first literal match (1..256 UTF-8 bytes, must fit limit). Miss covers retained sample only. Approval per page."),
+      TEXT("{\"type\":\"object\",\"properties\":{\"job\":{\"type\":\"string\",\"minLength\":16,\"maxLength\":16},\"stream\":{\"type\":\"string\",\"enum\":[\"stdout\",\"stderr\"]},"
+           "\"offset\":{\"anyOf\":[{\"type\":\"integer\",\"minimum\":0},{\"type\":\"object\",\"properties\":{\"from\":{\"type\":\"integer\",\"minimum\":0},\"find\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":256}},\"required\":[\"from\",\"find\"],\"additionalProperties\":false}]},"
+           "\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":4096}},\"required\":[\"job\",\"stream\",\"offset\",\"limit\"],\"additionalProperties\":false}") },
     [MU_LOCAL_INPUT] = { TEXT("send_job_input"),
       TEXT("Queue text for a running job. Include line endings explicitly. eof closes a pipe after the text. PTYs cannot half-close. Requires confirmation. Never enter secrets."),
       TEXT("{\"type\":\"object\",\"properties\":{\"job\":{\"type\":\"string\",\"minLength\":16,\"maxLength\":16},\"text\":{\"type\":\"string\"},\"eof\":{\"type\":\"boolean\"}},\"required\":[\"job\",\"text\",\"eof\"],\"additionalProperties\":false}") },
@@ -71,6 +74,9 @@ static int open_selection(void *configuration, void **state)
     *state = NULL;
     if (!s || !s->workspace) return 1;
     grants = s->private_registered;
+    if (s->candidate && (!mu_candidate_matches(s->candidate, s->workspace, s->expected) ||
+        !grants.exec || grants.mcp || grants.delegate || grants.project_skills || grants.skills_dir ||
+        mu_jobs_background(grants.jobs))) return 1;
     if ((grants.project_skills || grants.skills_dir) && !s->catalog) return 1;
     if (grants.delegate && (!grants.delegate->validate || !grants.delegate->check ||
         !grants.delegate->submit)) return 1;
@@ -83,6 +89,7 @@ static int open_selection(void *configuration, void **state)
     local = calloc(1, sizeof(*local));
     if (!local) return 1;
     local->process.pid = -1;
+    local->process.candidate = s->candidate;
     local->process.timeout_ms = s->process_timeout_ms;
     local->scope = grants;
     local->catalog = s->catalog;
@@ -93,7 +100,7 @@ static int open_selection(void *configuration, void **state)
     /* Open the directory last. Before that, owned resources are memory
      * only and a failed open cannot leave a pending descriptor close. */
     if (mu_files_open(s->workspace, s->expected, &local->files)) goto fail;
-    if (grants.write) mu_files_track_versions(local->files);
+    if (grants.write) mu_files_track_versions(local->files, s->candidate ? mu_candidate_output(s->candidate) : NULL);
     *state = local;
     return 0;
 fail:
@@ -116,19 +123,20 @@ static int enabled(mu_local_operation_t op, mu_local_scope_t scope)
     case MU_LOCAL_LOG: return scope.exec;
     case MU_LOCAL_START:
     case MU_LOCAL_INPUT:
-    case MU_LOCAL_STOP: return scope.exec && scope.jobs;
+    case MU_LOCAL_STOP: return scope.exec && mu_jobs_background(scope.jobs);
     case MU_LOCAL_EVIDENCE: return scope.evidence != NULL;
     default: return 0;
     }
 }
-/* Disabled siblings are known to validation only. Expanding exec in the
- * actual scope would also register log access, MCP or background operations. */
-static int hidden(mu_local_operation_t op, mu_local_scope_t scope)
+/* File changes and foreground commands share a validation surface. A valid
+ * but disabled proposal can be denied without enabling logs or services. */
+static int registered_builtin(mu_local_operation_t op, mu_local_scope_t scope)
 {
-    if (op == MU_LOCAL_PROCESS) return scope.write && !scope.exec;
-    return (op == MU_LOCAL_EDIT || op == MU_LOCAL_WRITE) && scope.exec && !scope.write;
+    if (op == MU_LOCAL_WRITE || op == MU_LOCAL_EDIT || op == MU_LOCAL_PROCESS)
+        return scope.write || scope.exec;
+    return enabled(op, scope);
 }
-static mu_local_operation_t operation_named(mu_bytes_t name)
+static mu_local_operation_t builtin_named(mu_bytes_t name)
 {
     size_t i;
     if (name.data == NULL) return MU_LOCAL_UNAVAILABLE;
@@ -142,7 +150,7 @@ mu_local_operation_t mu_local_observed(mu_bytes_t name)
 {
     size_t i;
     if (!name.data || name.size < 9 || name.size > 64 || memcmp(name.data,"mcp__",5))
-        return operation_named(name);
+        return builtin_named(name);
     for (i=5; i<name.size; ++i) {
         unsigned char c = name.data[i];
         if (!(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') &&
@@ -150,11 +158,15 @@ mu_local_operation_t mu_local_observed(mu_bytes_t name)
     }
     return MU_LOCAL_MCP;
 }
-static mu_local_operation_t identify(mu_bytes_t name, mu_local_scope_t scope)
+static mu_local_operation_t resolve_name(mu_bytes_t name, mu_local_scope_t scope)
 {
-    mu_local_operation_t op = operation_named(name);
     if (scope.exec && mu_mcp_has(scope.mcp, name)) return MU_LOCAL_MCP;
-    return enabled(op, scope) ? op : MU_LOCAL_UNAVAILABLE;
+    return builtin_named(name);
+}
+static mu_local_operation_t scoped_operation(mu_bytes_t name, mu_local_scope_t scope)
+{
+    mu_local_operation_t op = resolve_name(name, scope);
+    return (op == MU_LOCAL_MCP || enabled(op, scope)) ? op : MU_LOCAL_UNAVAILABLE;
 }
 static int reader(mu_local_operation_t op)
 {
@@ -162,7 +174,7 @@ static int reader(mu_local_operation_t op)
 }
 mu_local_operation_t mu_local_request(mu_bytes_t name, mu_local_scope_t scope)
 {
-    mu_local_operation_t op = identify(name, scope);
+    mu_local_operation_t op = scoped_operation(name, scope);
     return reader(op) ? MU_LOCAL_READ : op;
 }
 int mu_local_is_reader(mu_bytes_t name)
@@ -189,39 +201,40 @@ static int evidence_args(mu_bytes_t args, size_t *revision, size_t *record)
 static int validate(void *state, const mu_action_t *action)
 {
     local_t *local = state;
-    mu_local_operation_t operation = identify(action->name, local->scope);
-    if (operation == MU_LOCAL_UNAVAILABLE) {
-        operation = operation_named(action->name);
-        if (!hidden(operation, local->scope)) return 1;
-    }
+    mu_local_operation_t operation = resolve_name(action->name, local->scope);
+    if (operation == MU_LOCAL_MCP) return mu_mcp_validate(local->scope.mcp, action);
+    if (!registered_builtin(operation, local->scope)) return 1;
     if (operation == MU_LOCAL_DELEGATE) {
         mu_delegation_t *queue = local->scope.delegate;
         return queue->validate(queue->owner, action->arguments);
     }
-    if (operation == MU_LOCAL_MCP) return mu_mcp_validate(local->scope.mcp, action);
     if (operation == MU_LOCAL_SKILL) return mu_skills_validate(action);
     if (operation >= MU_LOCAL_LOG && operation <= MU_LOCAL_STOP) return mu_jobs_validate(operation, action);
     if (operation == MU_LOCAL_EVIDENCE) {
         size_t revision, record;
         return !evidence_args(action->arguments, &revision, &record);
     }
-    return operation == MU_LOCAL_PROCESS ? mu_process_validate(action) : mu_files_validate(action, operation);
+    if (operation == MU_LOCAL_PROCESS) return mu_process_validate(&local->process, action);
+    return mu_files_validate(local->files, action, operation);
 }
 static mu_bytes_t guard(void *state, const mu_request_t *request, const mu_cancel_t *cancel)
 {
     local_t *local = state;
-    mu_local_operation_t op = identify(request->data.action.action.name, local->scope);
+    mu_local_operation_t op = scoped_operation(request->data.action.action.name, local->scope);
     mu_delegation_t *queue = local->scope.delegate;
     const char *reason = op == MU_LOCAL_DELEGATE ? queue->check(queue->owner) :
         op == MU_LOCAL_MCP ? mu_mcp_guard(local->scope.mcp) :
         mu_rules_check(local->rules, op, request, cancel);
+    if (!reason && local->process.candidate && op != MU_LOCAL_LOG && op != MU_LOCAL_EVIDENCE &&
+        op != MU_LOCAL_UNAVAILABLE)
+        reason = mu_candidate_check(local->process.candidate, cancel);
     if (!reason && op == MU_LOCAL_WRITE) reason = mu_files_review(local->files, request, cancel);
     return reason ? (mu_bytes_t){(const unsigned char *)reason, strlen(reason)} : (mu_bytes_t){0};
 }
 static int execute(void *state, const mu_request_t *request, const mu_cancel_t *cancel, mu_tool_output_t *output)
 {
     local_t *local = state;
-    mu_local_operation_t operation = identify(request->data.action.action.name, local->scope);
+    mu_local_operation_t operation = scoped_operation(request->data.action.action.name, local->scope);
     if (operation == MU_LOCAL_EVIDENCE) {
         static const unsigned char error[] = "evidence unavailable in this decision";
         const mu_local_evidence_t *e = local->scope.evidence;
@@ -299,13 +312,22 @@ mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scop
         .validate = validate, .execute = execute, .close = close_collection };
     size_t i;
 
-    /* Effects share one validation surface. Disabled effects follow the
-     * visible prefix, while discovery outside the grant is never registered. */
-    if (scope.write || selection->directory_rules || (scope.exec && scope.mcp) || scope.delegate) adapter.guard = guard;
+    /* Visibility is a projection of the registry, not a validation rule. */
+    if (scope.write || selection->directory_rules || selection->candidate || (scope.exec && scope.mcp) || scope.delegate)
+        adapter.guard = guard;
     selection->private_registered = scope;
-    for (i = 0; i < MU_LOCAL_COUNT; ++i)
-        if (i != MU_LOCAL_EVIDENCE && enabled((mu_local_operation_t)i, scope))
-            selection->private_specs[adapter.tool_count++] = specifications[i];
+    for (i = 0; i < MU_LOCAL_COUNT; ++i) {
+        if (i == MU_LOCAL_EVIDENCE || !enabled((mu_local_operation_t)i, scope)) continue;
+        selection->private_specs[adapter.tool_count] = specifications[i];
+        if (i == MU_LOCAL_PROCESS && selection->candidate) {
+            static const unsigned char isolated[] =
+                "Restricted Bash in .; single process, no network, pipes or fork. Use builtins or exec /usr/bin/awk or /bin/cat. "
+                "Read staged files; only isolated_output is writable. 5 CPU seconds, 256 KiB file. Approval per script. "
+                "Use read_job with log_job for truncated streams. No delivery authority.";
+            selection->private_specs[adapter.tool_count].description = (mu_bytes_t){isolated, sizeof(isolated)-1};
+        }
+        ++adapter.tool_count;
+    }
     if (scope.exec && scope.mcp)
         adapter.tool_count += mu_mcp_specs(scope.mcp, selection->private_specs + adapter.tool_count);
     /* A lookup has no public revision or record until a summary exists.
@@ -314,10 +336,12 @@ mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scop
         selection->private_specs[adapter.tool_count++] = specifications[MU_LOCAL_EVIDENCE];
         adapter.summary_only_count = 1;
     }
-    for (i = 0; i < MU_LOCAL_COUNT; ++i)
-        if (hidden((mu_local_operation_t)i, scope)) {
+    for (i = 0; i < MU_LOCAL_COUNT; ++i) {
+        mu_local_operation_t op = (mu_local_operation_t)i;
+        if (registered_builtin(op, scope) && !enabled(op, scope)) {
             selection->private_specs[adapter.tool_count++] = specifications[i];
             ++adapter.hidden_count;
         }
+    }
     return adapter;
 }

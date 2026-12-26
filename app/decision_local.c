@@ -298,7 +298,12 @@ static mu_result_t log_page(mu_local_decision_t *s, const mu_action_t *a, mu_byt
     if (mu_job_page_decode(a->arguments, output, &page)) return MU_INVALID_ARGUMENT;
     mu_text_add(&detail, "%s %s[%" PRIu64 ",%" PRIu64 ")/%" PRIu64,
                 page.job, page.stream ? "stderr" : "stdout", page.start, page.next, page.end);
-    if (page.start != page.offset) mu_text_add(&detail, " overwritten_bytes=%" PRIu64, page.start - page.offset);
+    if (page.available != page.offset) mu_text_add(&detail, " overwritten_bytes=%" PRIu64, page.available - page.offset);
+    if (page.searched) {
+        /* Equal ranges (especially empty ones) can answer different questions. */
+        f->key = a->arguments;
+        mu_text_add(&detail, " find_from=%" PRIu64 " matched=%s", page.available, page.matched ? "yes" : "no");
+    }
     if (page.pty) mu_text_add(&detail, " pty_merged=yes");
     if (page.incomplete) mu_text_add(&detail, " incomplete=yes");
     if (detail.failed) return MU_STORAGE_TOO_SMALL;
@@ -329,7 +334,7 @@ static int process_detail(mu_local_decision_t *s, yyjson_val *root, mu_action_st
         /* This is the historical handle only. The jobs owner still checks
          * expiration at execution and the Host still requires approval. */
         length = snprintf(s->detail + n, sizeof(s->detail) - (size_t)n,
-                          " log_job=%s expires=next_bash", job);
+                          " log_job=%s retention=last_%u_truncated", job, MU_FOREGROUND_LOGS);
         return length < 0 ? length : n + length;
     }
     if (!error || !yyjson_is_uint(exit_code) ||

@@ -4,11 +4,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { PAGE_BYTES = 4096 };
+enum { PAGE_BYTES = 4096, FIND_BYTES = 256 };
 
 typedef struct {
     mu_json_t json;
-    const char *id, *text;
+    const char *id, *text, *find;
     int stream, eof;
     uint64_t offset;
     size_t limit;
@@ -35,12 +35,18 @@ static int parse(mu_local_operation_t op, const mu_action_t *a, args_t *args)
     args->stream = yyjson_equals_str(value, "stderr");
     if (op != MU_LOCAL_LOG || yyjson_obj_size(root) != 4 ||
         (!args->stream && !yyjson_equals_str(value, "stdout"))) return 0;
-    value = yyjson_obj_get(root, "offset");
-    if (!yyjson_is_uint(value)) return 0;
-    args->offset = yyjson_get_uint(value);
     value = yyjson_obj_get(root, "limit");
     if (!yyjson_is_uint(value) || !yyjson_get_uint(value) || yyjson_get_uint(value) > PAGE_BYTES) return 0;
     args->limit = (size_t)yyjson_get_uint(value);
+    value = yyjson_obj_get(root, "offset");
+    if (mu_json_object(value)) {
+        args->find = mu_json_string(yyjson_obj_get(value, "find"));
+        if (yyjson_obj_size(value) != 2 || !args->find || !*args->find ||
+            strlen(args->find) > FIND_BYTES || strlen(args->find) > args->limit) return 0;
+        value = yyjson_obj_get(value, "from");
+    }
+    if (!yyjson_is_uint(value)) return 0;
+    args->offset = yyjson_get_uint(value);
     return 1;
 }
 int mu_jobs_validate(mu_local_operation_t op, const mu_action_t *a)
@@ -53,24 +59,24 @@ int mu_jobs_validate(mu_local_operation_t op, const mu_action_t *a)
 
 /* Count original bytes, not the length of the JSON string or its printable
  * representation. The encoder never emits a bare backslash or raw control. */
-static int page_bytes(const char *text, size_t size)
+static int page_bytes(const char *text, size_t size, const char *prefix)
 {
     static const char hex[] = "0123456789abcdef";
     size_t i;
     if (!text) return 0;
     for (i = 0; i < size; ++i) {
-        const char *hi, *lo;
-        if (*text != '\\') {
-            if (mu_text_needs_escape((unsigned char)*text)) return 0;
-            ++text;
-            continue;
-        }
-        if (text[1] != 'x' || !text[2] || !text[3] ||
-            !(hi = strchr(hex, text[2])) || !(lo = strchr(hex, text[3])) ||
-            !mu_text_needs_escape((unsigned char)((hi - hex) * 16 + (lo - hex)))) return 0;
-        text += 4;
+        unsigned char byte = (unsigned char)*text++;
+        if (byte == '\\') {
+            const char *hi, *lo;
+            if (*text != 'x' || !text[1] || !text[2] ||
+                !(hi = strchr(hex, text[1])) || !(lo = strchr(hex, text[2]))) return 0;
+            byte = (unsigned char)((hi - hex) * 16 + (lo - hex));
+            if (!mu_text_needs_escape(byte)) return 0;
+            text += 3;
+        } else if (mu_text_needs_escape(byte)) return 0;
+        if (prefix && *prefix && byte != (unsigned char)*prefix++) return 0;
     }
-    return !*text;
+    return !*text && (!prefix || !*prefix);
 }
 
 static int position(yyjson_val *root, const char *name, uint64_t expected)
@@ -104,11 +110,25 @@ int mu_job_page_decode(mu_bytes_t arguments, mu_bytes_t receipt, mu_job_page_t *
     p.end = yyjson_get_uint(end);
     p.offset = args.offset;
     if (p.offset > p.end) goto done;
-    size = mu_job_slice(p.offset, p.end, args.limit, &p.start);
+    p.available = mu_job_available(p.offset, p.end);
+    p.start = p.available;
+    /* Older numeric pages did not include retained_from. Skipped search
+     * bytes are still retained and must never be counted as overwritten. */
+    if ((args.find || yyjson_obj_get(root, "retained_from")) &&
+        !position(root, "retained_from", mu_job_available(0, p.end))) goto done;
+    if (args.find) {
+        yyjson_val *matched = yyjson_obj_get(root, "matched");
+        if (!yyjson_is_bool(matched) || !yyjson_equals_str(yyjson_obj_get(root, "find"), args.find)) goto done;
+        p.searched = 1;
+        p.matched = yyjson_is_true(matched);
+        p.start = yyjson_get_uint(yyjson_obj_get(root, "start"));
+        if (p.start < p.available || p.start > p.end || p.matched != (p.start < p.end)) goto done;
+    } else if (yyjson_obj_get(root, "find") || yyjson_obj_get(root, "matched")) goto done;
+    size = mu_job_length(p.start, p.end, args.limit);
     p.next = p.start + size;
     if (!position(root, "offset_requested", p.offset) || !position(root, "start", p.start) ||
-        !position(root, "next", p.next) || !position(root, "overwritten_bytes", p.start - p.offset) ||
-        !page_bytes(mu_json_string(yyjson_obj_get(root, "escaped_bytes")), size)) goto done;
+        !position(root, "next", p.next) || !position(root, "overwritten_bytes", p.available - p.offset) ||
+        !page_bytes(mu_json_string(yyjson_obj_get(root, "escaped_bytes")), size, p.matched ? args.find : NULL)) goto done;
     memcpy(p.job, args.id, sizeof(p.job));
     p.stream = args.stream;
     p.pty = yyjson_is_true(pty);
@@ -147,15 +167,19 @@ static int encode(const args_t *args, const mu_job_status_t *s, const unsigned c
         !yyjson_mut_obj_add_bool(doc, root, "incomplete", s->incomplete != 0) ||
         !yyjson_mut_obj_add_str(doc, root, "error", s->error ? s->error : "none")) goto done;
     if (args->limit) {
+        uint64_t end = s->next[args->stream];
         mu_text_t text = {escaped, 0, sizeof(escaped), 0};
         mu_text_escape(&text, (const char *)data, size);
         /* The page can outlive the job and be retrieved without its call. */
+        if (args->find && (!yyjson_mut_obj_add_str(doc, root, "find", args->find) ||
+            !yyjson_mut_obj_add_bool(doc, root, "matched", first < end))) goto done;
         if (text.failed || !yyjson_mut_obj_add_str(doc, root, "stream", args->stream ? "stderr" : "stdout") ||
             !yyjson_mut_obj_add_uint(doc, root, "offset_requested", args->offset) ||
-            !yyjson_mut_obj_add_uint(doc, root, "overwritten_bytes", first - args->offset) ||
+            !yyjson_mut_obj_add_uint(doc, root, "retained_from", mu_job_available(0, end)) ||
+            !yyjson_mut_obj_add_uint(doc, root, "overwritten_bytes", mu_job_available(args->offset, end) - args->offset) ||
             !yyjson_mut_obj_add_uint(doc, root, "start", first) ||
             !yyjson_mut_obj_add_uint(doc, root, "next", first + size) ||
-            !yyjson_mut_obj_add_uint(doc, root, "end", s->next[args->stream]) ||
+            !yyjson_mut_obj_add_uint(doc, root, "end", end) ||
             !yyjson_mut_obj_add_str(doc, root, "escaped_bytes", escaped)) goto done;
     }
     yyjson_mut_doc_set_root(doc, root);
@@ -189,7 +213,8 @@ int mu_jobs_execute(mu_jobs_t *jobs, mu_local_operation_t op, const mu_request_t
         error = mu_jobs_start(jobs, a->arguments, cancel, id);
         args.id = id;
     } else if (op == MU_LOCAL_LOG) {
-        error = mu_jobs_read(jobs, args.id, args.stream, args.offset, data, args.limit, &first, &size, &status);
+        error = mu_jobs_page(jobs, args.id, args.stream, args.offset, args.find, data, args.limit,
+                             &first, &size, &status);
     } else if (op == MU_LOCAL_INPUT) {
         mu_bytes_t text = {(const unsigned char *)args.text, strlen(args.text)};
         error = mu_jobs_input(jobs, args.id, text, args.eof);

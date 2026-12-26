@@ -52,6 +52,7 @@ struct mu_files {
     int pending_directory;
     char pending_name[64];
     int track_versions, versions_recycled;
+    const char *only_output; /* Borrow the selected candidate name through close. */
     review_t review;
     version_t *versions, *candidate;
     size_t version_bytes;
@@ -605,14 +606,14 @@ static int mutation_parse(const mu_action_t *action, mu_local_operation_t operat
     return 1;
 }
 
-int mu_files_validate(const mu_action_t *action, mu_local_operation_t operation)
+int mu_files_validate(const mu_files_t *files, const mu_action_t *action, mu_local_operation_t operation)
 {
     mutation_t m = {0};
     range_t range;
     int valid;
     if (operation == MU_LOCAL_READ) return parse(action, &range) ? 0 : 1;
     if (operation == MU_LOCAL_FIND || operation == MU_LOCAL_SEARCH) return mu_discovery_validate(operation, action);
-    valid = mutation_parse(action, operation, &m);
+    valid = mutation_parse(action, operation, &m) && (!files->only_output || !strcmp(m.path, files->only_output));
     mu_json_close(&m.json);
     return valid ? 0 : 1;
 }
@@ -684,9 +685,10 @@ static int mutation_parent(mu_files_t *files, const char *name, char path[PATH_C
     return beneath(files->root, path, 1);
 }
 
-void mu_files_track_versions(mu_files_t *files)
+void mu_files_track_versions(mu_files_t *files, const char *only_output)
 {
     files->track_versions = 1;
+    files->only_output = only_output;
 }
 
 static int same_request(const review_t *review, const mu_request_t *request)
@@ -792,7 +794,7 @@ const char *mu_files_review(mu_files_t *files, const mu_request_t *request, cons
         review->request = request->id;
         review->model = request->data.action.model_request_id;
         review->action = action->id;
-        review->directory = (mu_workspace_id_t){dir.st_dev, dir.st_ino};
+        review->directory = (mu_workspace_id_t){(uintmax_t)dir.st_dev, dir.st_ino};
         if (bytes) review->file = file;
         review->bytes = bytes;
         bytes = NULL;
@@ -1077,6 +1079,7 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
         if (strlen(m.path) >= PATH_CAP || !mu_local_path(m.path) ||
             !mu_local_text((const unsigned char *)m.content, strlen(m.content))) goto done;
     } else if (!mutation_parse(&request->data.action.action, operation, &m)) goto done;
+    if (files->only_output && strcmp(m.path, files->only_output)) goto done;
     if (!install && operation == MU_LOCAL_WRITE && m.overwrite) {
         error = "missing_write_review";
         if (!files->review.approved || !same_request(&files->review, request)) goto done;

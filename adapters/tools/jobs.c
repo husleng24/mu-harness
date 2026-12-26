@@ -32,11 +32,15 @@ struct mu_job {
     mu_bytes_t arguments;
 };
 
+enum { SLOT_COUNT = MU_JOB_SLOTS + MU_FOREGROUND_LOGS };
 struct mu_jobs {
     char workspace[MU_WORKSPACE_PATH_CAP];
     mu_workspace_id_t identity;
     uint64_t timeout_ms;
-    mu_job_t *slots[MU_JOB_SLOTS + 1u]; /* Last slot is the latest foreground log. */
+    mu_job_t *slots[SLOT_COUNT]; /* Background jobs, then sealed logs, newest first. */
+    mu_job_t *pending; /* Not visible until capture ends. Retain on failed cleanup. */
+    char retired[MU_FOREGROUND_LOGS][MU_JOB_HANDLE];
+    size_t next_retired;
 };
 
 static const char stale[] = "Unknown or expired job handle";
@@ -49,17 +53,25 @@ mu_jobs_t *mu_jobs_log_open(void)
     return calloc(1, sizeof(mu_jobs_t));
 }
 
+int mu_jobs_background(const mu_jobs_t *jobs)
+{
+    return jobs && jobs->workspace[0];
+}
+
+int mu_jobs_enable_background(mu_jobs_t *jobs, const char *workspace, const mu_workspace_id_t *id, uint64_t timeout_ms)
+{
+    if (!jobs || mu_jobs_background(jobs) || !workspace || workspace[0] != '/' ||
+        strlen(workspace) >= MU_WORKSPACE_PATH_CAP || !id || !timeout_ms || timeout_ms > 3600000) return 1;
+    strcpy(jobs->workspace, workspace);
+    jobs->identity = *id;
+    jobs->timeout_ms = timeout_ms;
+    return 0;
+}
+
 mu_jobs_t *mu_jobs_open(const char *workspace, const mu_workspace_id_t *id, uint64_t timeout_ms)
 {
-    mu_jobs_t *jobs;
-    if (!workspace || workspace[0] != '/' || strlen(workspace) >= MU_WORKSPACE_PATH_CAP ||
-        !id || !timeout_ms || timeout_ms > 3600000) return NULL;
-    jobs = mu_jobs_log_open();
-    if (jobs) {
-        strcpy(jobs->workspace, workspace);
-        jobs->identity = *id;
-        jobs->timeout_ms = timeout_ms;
-    }
+    mu_jobs_t *jobs = mu_jobs_log_open();
+    if (mu_jobs_enable_background(jobs, workspace, id, timeout_ms)) { free(jobs); return NULL; }
     return jobs;
 }
 
@@ -67,9 +79,21 @@ static mu_job_t **find(mu_jobs_t *jobs, const char *id)
 {
     size_t i;
     if (!jobs || !id) return NULL;
-    for (i = 0; i <= MU_JOB_SLOTS; ++i)
+    for (i = 0; i < SLOT_COUNT; ++i)
         if (jobs->slots[i] && !strcmp(jobs->slots[i]->id, id)) return &jobs->slots[i];
     return NULL;
+}
+static int retired(const mu_jobs_t *jobs, const char *id)
+{
+    size_t i;
+    if (!jobs || !id || !*id) return 0;
+    for (i = 0; i < MU_FOREGROUND_LOGS; ++i)
+        if (!strcmp(jobs->retired[i], id)) return 1;
+    return 0;
+}
+static const char *missing(const mu_jobs_t *jobs, const char *id)
+{
+    return retired(jobs, id) ? "Expired foreground log" : stale;
 }
 static mu_job_t *create(mu_jobs_t *jobs, mu_bytes_t args)
 {
@@ -78,7 +102,9 @@ static mu_job_t *create(mu_jobs_t *jobs, mu_bytes_t args)
     if (!mu_nonce(&nonce)) return NULL;
     if (args.size > MU_LOCAL_ARGUMENT_CAP || !(job = calloc(1, sizeof(*job) + args.size))) return NULL;
     (void)snprintf(job->id, sizeof(job->id), "%016" PRIx64, nonce);
-    if (find(jobs, job->id) || pthread_mutex_init(&job->lock, NULL)) { free(job); return NULL; }
+    if (find(jobs, job->id) || retired(jobs, job->id) || pthread_mutex_init(&job->lock, NULL)) {
+        free(job); return NULL;
+    }
     if (args.size) {
         unsigned char *bytes = (unsigned char *)(job + 1);
         memcpy(bytes, args.data, args.size);
@@ -203,7 +229,8 @@ const char *mu_jobs_status(mu_jobs_t *jobs, const char *id, mu_job_status_t *sta
 {
     mu_job_t **slot = find(jobs, id);
     mu_job_t *job;
-    if (!slot || !status) return stale;
+    if (!slot) return missing(jobs, id);
+    if (!status) return stale;
     job = *slot;
     lock(job); sample(job, status); unlock(job);
     return NULL;
@@ -217,7 +244,7 @@ const char *mu_jobs_start(mu_jobs_t *jobs, mu_bytes_t args, const mu_cancel_t *c
     size_t i;
     if (!id) return stale;
     id[0] = 0;
-    if (!jobs || !jobs->workspace[0] || !cancel || !args.data || mu_process_validate_start(&action, &pty))
+    if (!mu_jobs_background(jobs) || !cancel || !args.data || mu_process_validate_start(&action, &pty))
         return "Invalid start_process arguments";
     if (cancel->requested && cancel->requested(cancel->context)) return "Cancelled before launch";
     for (i = 0; i < MU_JOB_SLOTS && jobs->slots[i]; ++i) {}
@@ -250,13 +277,27 @@ const char *mu_jobs_start(mu_jobs_t *jobs, mu_bytes_t args, const mu_cancel_t *c
     }
 }
 
-const char *mu_jobs_read(mu_jobs_t *jobs, const char *id, int stream, uint64_t offset,
+/* Match original bytes, including hits spanning the physical end of the
+ * ring. Never start before the oldest retained byte or wrap past end. */
+static uint64_t locate(const unsigned char *ring, uint64_t from, uint64_t end, const char *literal)
+{
+    size_t len = strlen(literal);
+    for (; end - from >= len; ++from) {
+        size_t at = (size_t)(from % MU_JOB_LOG);
+        size_t n = len < MU_JOB_LOG - at ? len : MU_JOB_LOG - at;
+        if (!memcmp(ring + at, literal, n) && !memcmp(ring, literal + n, len - n)) return from;
+    }
+    return end;
+}
+
+const char *mu_jobs_page(mu_jobs_t *jobs, const char *id, int stream, uint64_t offset, const char *literal,
     unsigned char *data, size_t cap, uint64_t *first, size_t *size, mu_job_status_t *s)
 {
     mu_job_t **slot = find(jobs, id), *job;
     size_t at, n;
     uint64_t end;
-    if (!slot || !data || !first || !size || !s || (stream != 0 && stream != 1)) return stale;
+    if (!slot) return missing(jobs, id);
+    if (!data || !first || !size || !s || (stream != 0 && stream != 1)) return stale;
     job = *slot;
     lock(job);
     sample(job, s);
@@ -265,13 +306,23 @@ const char *mu_jobs_read(mu_jobs_t *jobs, const char *id, int stream, uint64_t o
         unlock(job);
         return s->pty && stream ? "PTY merges stderr into stdout" : "Offset beyond current stream end";
     }
-    *size = mu_job_slice(offset, end, cap, first);
+    /* The query, page and status must refer to a single sample even if
+     * the background collector immediately overwrites those bytes. */
+    *first = mu_job_available(offset, end);
+    if (literal) *first = locate(job->logs[stream], *first, end, literal);
+    *size = mu_job_length(*first, end, cap);
     at = (size_t)(*first % MU_JOB_LOG);
     n = *size < MU_JOB_LOG - at ? *size : MU_JOB_LOG - at;
     memcpy(data, job->logs[stream] + at, n);
     memcpy(data + n, job->logs[stream], *size - n);
     unlock(job);
     return NULL;
+}
+
+const char *mu_jobs_read(mu_jobs_t *jobs, const char *id, int stream, uint64_t offset,
+    unsigned char *data, size_t cap, uint64_t *first, size_t *size, mu_job_status_t *s)
+{
+    return mu_jobs_page(jobs, id, stream, offset, NULL, data, cap, first, size, s);
 }
 
 const char *mu_jobs_input(mu_jobs_t *jobs, const char *id, mu_bytes_t bytes, int eof)
@@ -315,7 +366,7 @@ static int join(mu_job_t *job)
 const char *mu_jobs_stop(mu_jobs_t *jobs, const char *id)
 {
     mu_job_t **slot = find(jobs, id);
-    if (!slot || slot == &jobs->slots[MU_JOB_SLOTS]) return stale;
+    if (!slot || slot >= &jobs->slots[MU_JOB_SLOTS]) return stale;
     stop(*slot);
     return join(*slot) ? cleanup : NULL;
 }
@@ -328,12 +379,22 @@ static int dispose(mu_job_t **slot)
     *slot = NULL;
     return 0;
 }
+static int retire(mu_jobs_t *jobs, mu_job_t **slot)
+{
+    char id[MU_JOB_HANDLE];
+    memcpy(id, (*slot)->id, sizeof(id));
+    if (dispose(slot)) return 1;
+    memcpy(jobs->retired[jobs->next_retired], id, sizeof(id));
+    jobs->next_retired = (jobs->next_retired + 1) % MU_FOREGROUND_LOGS;
+    return 0;
+}
 const char *mu_jobs_forget(mu_jobs_t *jobs, const char *id)
 {
     mu_job_t **slot = find(jobs, id);
     mu_job_status_t s;
     if (!slot || mu_jobs_status(jobs, id, &s)) return stale;
     if (!s.done) return "Stop the job before forgetting it";
+    if (slot >= &jobs->slots[MU_JOB_SLOTS]) return retire(jobs, slot) ? cleanup : NULL;
     return dispose(slot) ? cleanup : NULL;
 }
 int mu_jobs_stop_all(mu_jobs_t *jobs)
@@ -351,7 +412,8 @@ int mu_jobs_close(mu_jobs_t *jobs)
     int failed = 0;
     if (!jobs) return 0;
     if (mu_jobs_stop_all(jobs)) return 1;
-    for (i = 0; i <= MU_JOB_SLOTS; ++i) if (dispose(&jobs->slots[i])) failed = 1;
+    if (dispose(&jobs->pending)) failed = 1;
+    for (i = 0; i < SLOT_COUNT; ++i) if (dispose(&jobs->slots[i])) failed = 1;
     if (!failed) free(jobs);
     return failed;
 }
@@ -359,17 +421,26 @@ int mu_jobs_close(mu_jobs_t *jobs)
 int mu_jobs_foreground(mu_jobs_t *jobs, mu_process_t *p, mu_files_t *files,
     const mu_request_t *request, const mu_cancel_t *cancel, mu_tool_output_t *out)
 {
-    mu_job_t **slot = &jobs->slots[MU_JOB_SLOTS];
-    mu_job_t *job;
+    size_t i;
     int rc;
-    if (dispose(slot) || !(job = create(jobs, (mu_bytes_t){0}))) return 1;
-    *slot = job;
-    p->job = job; job->status.closed = 1;
+    if (jobs->pending || !(jobs->pending = create(jobs, (mu_bytes_t){0}))) return 1;
+    p->job = jobs->pending;
+    p->job->status.closed = 1;
     rc = mu_process_execute(p, files, request, cancel, out);
     p->job = NULL;
-    job->status.done = 1;
-    if (!mu_job_exceeds_prefix(job) && dispose(slot)) return 1;
-    return rc;
+    jobs->pending->status.done = 1;
+    /* Only a new log reference consumes retention. No file in the
+     * workspace backs these bytes, and reading never renews a slot. */
+    if (rc || !mu_job_exceeds_prefix(jobs->pending)) return dispose(&jobs->pending) || rc;
+    for (i = MU_JOB_SLOTS; i < SLOT_COUNT && jobs->slots[i]; ++i) {}
+    if (i == SLOT_COUNT) {
+        --i;
+        if (retire(jobs, &jobs->slots[i])) return 1;
+    }
+    for (; i > MU_JOB_SLOTS; --i) jobs->slots[i] = jobs->slots[i - 1];
+    jobs->slots[MU_JOB_SLOTS] = jobs->pending;
+    jobs->pending = NULL;
+    return 0;
 }
 
 static void describe(mu_text_t *text, const char *id, const mu_job_status_t *s, int compact)
@@ -387,7 +458,7 @@ int mu_jobs_record(mu_jobs_t *jobs, mu_receipt_t *r)
 {
     size_t i;
     mu_text_t text;
-    if (!r || (!jobs && !r->service[0])) return 0;
+    if (!r || (!mu_jobs_background(jobs) && !r->service[0])) return 0;
     text = (mu_text_t){r->resources, 0, sizeof(r->resources), 0};
     r->resources[0] = 0;
     r->live = (size_t)!!r->service_live;
@@ -412,16 +483,17 @@ const char *mu_jobs_show(mu_jobs_t *jobs, const char *id, int stream, uint64_t o
     if (!jobs || !buffer || !capacity) return "Job service disabled";
     mu_text_add(&text, "Task jobs    local only    start does not imply readiness\n");
     if (!id) {
-        for (i = 0; i <= MU_JOB_SLOTS; ++i) {
+        for (i = 0; i < SLOT_COUNT; ++i) {
             mu_job_t *job = jobs->slots[i];
             if (!job) continue;
             error = mu_jobs_status(jobs, job->id, &s);
             if (error) return error;
-            if (i == MU_JOB_SLOTS) mu_text_add(&text, "Last foreground log   ");
+            if (i >= MU_JOB_SLOTS) mu_text_add(&text, "Foreground log   ");
             describe(&text, job->id, &s, 0);
         }
-        mu_text_add(&text, "/jobs read ID stdout|stderr OFFSET   /jobs input ID LINE   /jobs eof ID\n"
-            "/jobs stop ID   /jobs forget ID   PTYs merge streams and may echo. Never enter secrets.\n");
+        mu_text_add(&text, "/jobs read ID stdout|stderr OFFSET   /jobs forget ID\n");
+        if (mu_jobs_background(jobs))
+            mu_text_add(&text, "/jobs input ID LINE   /jobs eof ID   /jobs stop ID   PTYs merge streams and may echo. Never enter secrets.\n");
     } else {
         unsigned char data[4096];
         uint64_t first;

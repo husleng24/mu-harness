@@ -4,6 +4,7 @@
 #include "context.h"
 #include "plan.h"
 #include "tools/local_tools.h"
+#include "tools/candidate.h"
 #include "shared/receipt.h"
 #include <stdint.h>
 /** @file task.h
@@ -28,7 +29,7 @@ typedef struct {
     uint64_t command_timeout_ms; /**< Positive process deadline in milliseconds. */
     mu_local_scope_t scope; /**< Optional tools for this task, never persisted. */
     int allow_read; /**< Frontend read/rule-send consent; not persisted in settings. */
-    int capture; /**< Request an owned one-shot change report; conversations supply their own. */
+    int capture; /**< Request a change report unless already supplied by the task owner. */
     int snapshots; /**< Explicit local file snapshot storage consent for this invocation. */
     int plan; /**< Read-only planning, no process, service or delegation capability. */
     const mu_plan_t *approved; /**< Frozen guidance only. Borrow through the final session close. */
@@ -37,6 +38,7 @@ typedef struct {
     const char *include_path; /**< Optional relative text file to preview and seed into each approved checkout. */
     int parallel; /**< Zero disables delegation. Otherwise one or two worker slots. */
     int jobs; /**< Enable task process tools, with exec consent and per-operation approval. */
+    mu_candidate_config_t candidate; /**< Optional CLI-only restricted staging and separate new-file delivery. */
     mu_receipt_t *receipt; /**< Borrowed root task state, serialized through the active Run. */
     void *meter; /**< Provider instance for measuring HTTP calls after a turn. */
     size_t (*attempts)(void *meter); /**< Optional, cumulative count on this instance only. */
@@ -141,6 +143,7 @@ mu_context_result_t mu_task_open(const mu_task_options_t *options,
  * mu_task_open except the Host session already owns its storage binding, so
  * this task neither allocates nor borrows a history pool at open. The turn
  * supplies the task instead of options->text. Its strings are copied at open.
+ * Restricted candidates require one-shot storage and cannot run in a session.
  * Keep any validated PNG immutable through mu_task_run_session. The turn
  * exclusively supplies the private payload to the Host.
  */
@@ -154,8 +157,12 @@ mu_task_context_t *mu_task_context(mu_task_t *task);
 mu_changes_t *mu_task_changes(mu_task_t *task);
 /** Return escaped local skill warnings for this Run. Borrow through close. */
 const char *mu_task_warnings(mu_task_t *task);
-/** Borrow the optional CLI-owned process service until task close. */
+/** Borrow the CLI-owned logs (and, if enabled, jobs) until task close.
+ * NULL with no execution permission or when borrowing an external owner. */
 mu_jobs_t *mu_task_jobs(mu_task_t *task);
+/** Borrow the optional restricted stage through task close. Only the local
+ * operator may review and accept delivery after successful completion. */
+mu_candidate_t *mu_task_candidate(mu_task_t *task);
 /** Borrow the CLI's optional configured service until task close. Discovery
  * must complete before Run. No discovery or refresh during a Run. */
 mu_mcp_t *mu_task_mcp(mu_task_t *task);

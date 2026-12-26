@@ -11,19 +11,22 @@ from repository import propose
 from terminal import interact
 
 RUN = dict(cwd=".", command="sh emit.sh")
-REPLACE = dict(cwd=".", command="true")
+SHORT = dict(cwd=".", command="true")
+REPLACE = dict(cwd=".", command="printf '%2049s' .")
 SCRIPT = "cat one\ncat two >&2\n"
 
 
 def select_page(view, stream):
     """Decide using only the current public index, never the scripted order of reads."""
     commands = [e for e in view["events"] if e["tool"] == "bash"]
-    assert len(commands) == 2
-    source = re.search(r" log_job=([0-9a-f]{16}) expires=next_bash", commands[0]["detail"])
+    assert len(commands) == 4
+    source = re.search(r" log_job=([0-9a-f]{16}) retention=last_2_truncated", commands[0]["detail"])
     assert source
     pages = [e for e in view["events"] if e["tool"] == "read_job"]
-    assert [e["status"] for e in pages] == ["ok", "ok", "denied", "error"]
-    assert "detail" not in pages[2] and pages[3]["detail"] == "Unknown or expired job handle"
+    assert [e["status"] for e in pages] == ["ok", "ok", "denied", "ok", "error"]
+    assert "detail" not in pages[2] and pages[4]["detail"] == "Expired foreground log"
+    assert json.loads(pages[3]["key"])["offset"] == {"from": 2047, "find": "."}
+    assert pages[3]["detail"] == f"{source[1]} stdout[2047,2048)/2049 find_from=2047 matched=yes"
     wanted = f"{source[1]} {stream}[2048,2049)/2049"
     page, = [e for e in pages if e["status"] == "ok" and e["detail"] == wanted]
     return propose("read_evidence", dict(source_revision=view["source_revision"], record=page["record"]))
@@ -43,6 +46,7 @@ def exercise(peer, mode, store, swap, jobs):
         pages, retrieved = {}, []
         streams = ("stderr", "stdout") if swap else ("stdout", "stderr")
         handle = None
+        seek = {"from": 2047, "find": "."}
 
         def query(stream, offset=2048):
             return dict(job=handle, stream=stream, offset=offset, limit=1)
@@ -50,8 +54,8 @@ def exercise(peer, mode, store, swap, jobs):
         def approve(review):
             args = review["args"]
             if review["name"] == "bash":
-                return args in (RUN, REPLACE) and (root/"emit.sh").read_text() == SCRIPT
-            return review["name"] == "read_job" and args in [query(s) for s in streams]
+                return args in (RUN, SHORT, REPLACE) and (root/"emit.sh").read_text() == SCRIPT
+            return review["name"] == "read_job" and args in [query(s) for s in streams]+[query("stdout", seek)]
 
         def respond(body, turn):
             nonlocal handle
@@ -75,9 +79,12 @@ def exercise(peer, mode, store, swap, jobs):
                     assert page["start"] == 2048 and page["next"] == page["end"] == 2049
                     pages[streams[turn-2]] = output
                 elif turn == 5:
-                    assert "log_job" not in json.loads(output)
+                    short, page, first, second = [json.loads(r["output"]) for r in (raw+native)[-4:]]
+                    assert "log_job" not in short and page["job"] == handle
+                    assert page["matched"] and page["start"] == 2047 and page["escaped_bytes"] == "."
+                    assert len({handle, first["log_job"], second["log_job"]}) == 3
                 elif turn == 6:
-                    assert output == "Unknown or expired job handle"
+                    assert output == "Expired foreground log"
                 elif 7 <= turn <= 77:
                     assert json.loads(output)["content"] == "filler"
                 elif turn > 77:
@@ -91,7 +98,8 @@ def exercise(peer, mode, store, swap, jobs):
             elif turn == 3:
                 answer = propose("read_job", query("stdout", 0))
             elif turn == 4:
-                answer = propose("bash", REPLACE)
+                answer = (propose("bash", SHORT) + propose("read_job", query("stdout", seek)) +
+                          2*propose("bash", REPLACE))
             elif turn == 5:
                 answer = propose("read_job", query("stdout"))
             elif turn < 77:
@@ -122,7 +130,7 @@ def exercise(peer, mode, store, swap, jobs):
                           respond, approve, chat=True)
         assert result["exit"] == 0 and not result["error"], result["diagnostic"][-320:]
         assert len(result["trace"]) == 80
-        assert [r["allowed"] for r in result["reviews"]] == [True, True, True, False, True, True]
+        assert [r["allowed"] for r in result["reviews"]] == [True, True, True, False]+[True]*5
         assert retrieved == [pages["stdout"], pages["stderr"]]
         assert result["answer"] == expected
 

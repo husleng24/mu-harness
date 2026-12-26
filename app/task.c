@@ -2,10 +2,9 @@
 #include "agents.h"
 #include "decimal.h"
 #include "tools/local_tools.h"
-#include "tools/changes.h"
-#include "tools/jobs.h"
-#include "tools/mcp.h"
+#include "coding_env.h"
 #include "tools/skills.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -16,9 +15,8 @@ struct mu_task {
     mu_local_selection_t local;
     mu_tool_adapter_t tools;
     mu_model_adapter_t model;
-    mu_changes_t *changes;
-    mu_jobs_t *jobs;
-    mu_mcp_t *mcp;
+    mu_coding_env_t env;
+    mu_candidate_t *candidate;
     mu_local_scope_t scope;
     void *unclosed_tool, *unclosed_model;
     int used, planning;
@@ -108,6 +106,11 @@ static int parse(int argc, char **argv, mu_task_options_t *out, mu_run_options_t
             if (!bounded(argv[++i], 1, limit, &run->parent)) return 0;
         }
 #endif
+        else if (run && !o.candidate.output && !strcmp(argv[i], "--isolated-output") && i+1 < argc)
+            o.candidate.output = argv[++i];
+        else if (run && !o.candidate.destination && !strcmp(argv[i], "--deliver-new") && i+2 < argc) {
+            o.candidate.destination = argv[++i]; o.candidate.reference = argv[++i];
+        }
         else if (run && !o.plan && !strcmp(argv[i], "--plan")) o.plan = 1;
         else if (!o.scope.project_skills && !strcmp(argv[i], "--skills")) o.scope.project_skills = 1;
         else if (!o.scope.skills_dir && !strcmp(argv[i], "--skills-dir") && i + 1 < argc) {
@@ -161,6 +164,16 @@ int mu_task_options_overlay(int argc, char **argv, mu_task_options_t *out)
 {
     return parse(argc, argv, out, NULL, NULL);
 }
+/* Both CLI parsing and direct task construction must reject a restricted
+ * request that would also expose an unrestricted execution path. */
+static int candidate_scope(const mu_task_options_t *o)
+{
+    const mu_candidate_config_t *c = &o->candidate;
+    if (!c->output) return !c->destination && !c->reference;
+    if (!mu_candidate_valid(c) || (c->destination && !o->scope.write)) return 0;
+    return o->scope.exec && !o->plan && !o->jobs && !o->scope.jobs && !o->scope.mcp &&
+        !o->mcp_config && !o->scope.delegate && !o->parallel && !o->scope.project_skills && !o->scope.skills_dir;
+}
 int mu_task_options_parse(int argc, char **argv, mu_run_options_t *out)
 {
     mu_run_options_t run = {0};
@@ -169,6 +182,7 @@ int mu_task_options_parse(int argc, char **argv, mu_run_options_t *out)
         !run.task.allow_read || !run.task.model || !run.task.text || !run.task.requests) return 0;
     if (((run.parent || run.task.snapshots) && !run.directory) ||
         (run.recall && (run.directory || run.task.scope.write || run.task.scope.exec))) return 0;
+    if (!candidate_scope(&run.task) || (run.task.candidate.output && (run.directory || run.recall))) return 0;
     if (run.task.plan) mu_task_restrict_plan(&run.task);
     if (run.check_feedback && (!run.actual || !run.task.scope.write)) return 0;
     *out = run; return 1;
@@ -319,7 +333,7 @@ int mu_task_storage_init(mu_host_storage_t *storage, const mu_config_t *kernel)
 {
     return storage_init(storage, kernel, 1);
 }
-mu_context_result_t mu_task_open_turn(const mu_task_options_t *options, mu_turn_input_t turn,
+static mu_context_result_t prepare_task(const mu_task_options_t *options, mu_turn_input_t turn,
     const mu_host_config_t *config, mu_task_t **task, const char **error)
 {
     mu_task_t *t;
@@ -333,6 +347,7 @@ mu_context_result_t mu_task_open_turn(const mu_task_options_t *options, mu_turn_
     *task = NULL;
     if (!options->allow_read) { *error = "Workspace read/send consent required"; return MU_CONTEXT_ERROR; }
     if (config->user_attachment.size) { *error = "Supply attachments through the turn"; return MU_CONTEXT_ERROR; }
+    if (!candidate_scope(options)) { *error = "Incompatible isolated output options"; return MU_CONTEXT_ERROR; }
     *error = "Cannot allocate task resources";
     t = calloc(1, sizeof(*t));
     if (t == NULL) return MU_CONTEXT_ERROR;
@@ -353,68 +368,81 @@ mu_context_result_t mu_task_open_turn(const mu_task_options_t *options, mu_turn_
     t->local.expected = &t->context.workspace_id;
     t->local.directory_rules = 1;
     t->local.root_rules = t->context.root_rules;
-    {
-        mu_local_scope_t scope = options->scope;
-        scope.receipt = options->receipt;
-        if (scope.project_skills || scope.skills_dir) {
-            char *json = NULL;
-            *error = mu_skills_open(options->workspace, t->local.expected, scope, &config->cancel, &t->local.catalog);
-            if (!*error) *error = mu_skills_context(t->local.catalog, turn.skill, &config->cancel, &json);
-            if (!*error && !mu_task_context_add(&t->context, "skills", json)) *error = "Skill context too large";
-            free(json);
-            if (*error) {
-                (void)mu_task_close(t);
-                return config->cancel.requested && config->cancel.requested(config->cancel.context) ?
-                    MU_CONTEXT_CANCELLED : MU_CONTEXT_ERROR;
-            }
-        } else if (turn.skill) {
-            *error = "No skill directory enabled";
-            (void)mu_task_close(t); return MU_CONTEXT_ERROR;
+    if (options->scope.project_skills || options->scope.skills_dir) {
+        char *json = NULL;
+        *error = mu_skills_open(options->workspace, t->local.expected, options->scope, &config->cancel, &t->local.catalog);
+        if (!*error) *error = mu_skills_context(t->local.catalog, turn.skill, &config->cancel, &json);
+        if (!*error && !mu_task_context_add(&t->context, "skills", json)) *error = "Skill context too large";
+        free(json);
+        if (*error) {
+            (void)mu_task_close(t);
+            return config->cancel.requested && config->cancel.requested(config->cancel.context) ?
+                MU_CONTEXT_CANCELLED : MU_CONTEXT_ERROR;
         }
-        if (options->capture && !scope.changes) {
-            t->changes = mu_changes_open(options->workspace, t->local.expected);
-            if (!t->changes) {
-                *error = "Cannot create task report";
-                (void)mu_task_close(t); return MU_CONTEXT_ERROR;
-            }
-            scope.changes = t->changes;
-        }
-        if (options->jobs && scope.exec && !scope.jobs) {
-            t->jobs = mu_jobs_open(options->workspace, t->local.expected, options->command_timeout_ms);
-            if (!t->jobs) {
-                *error = "Cannot initialize job service";
-                (void)mu_task_close(t); return MU_CONTEXT_ERROR;
-            }
-            scope.jobs = t->jobs;
-        }
-        if (options->mcp_config && scope.exec && !scope.mcp) {
-            t->mcp = mu_mcp_open(options->workspace, t->local.expected, options->mcp_config, options->command_timeout_ms, error);
-            if (!t->mcp) { (void)mu_task_close(t); return MU_CONTEXT_ERROR; }
-            scope.mcp = t->mcp;
-        }
-        t->scope = scope;
+    } else if (turn.skill) {
+        *error = "No skill directory enabled";
+        (void)mu_task_close(t); return MU_CONTEXT_ERROR;
     }
+    *error = mu_coding_env_bind(&t->env, options, t->local.expected, &t->scope);
+    if (*error) { (void)mu_task_close(t); return MU_CONTEXT_ERROR; }
     *task = t; *error = NULL; return MU_CONTEXT_OK;
+}
+mu_context_result_t mu_task_open_turn(const mu_task_options_t *options, mu_turn_input_t turn,
+    const mu_host_config_t *config, mu_task_t **task, const char **error)
+{
+    if (options->candidate.output) {
+        *task = NULL; *error = "Isolated output requires a one-shot task"; return MU_CONTEXT_ERROR;
+    }
+    return prepare_task(options, turn, config, task, error);
 }
 mu_context_result_t mu_task_open(const mu_task_options_t *options,
     const mu_host_config_t *config, mu_task_t **task, const char **error)
 {
-    mu_context_result_t rc = mu_task_open_turn(options, (mu_turn_input_t){.text = options->text, .skill = options->skill}, config, task, error);
+    mu_task_t *t;
+    mu_turn_input_t turn = {.text = options->text, .skill = options->skill};
+    mu_context_result_t rc;
+    *task = NULL;
+    rc = prepare_task(options, turn, config, &t, error);
     if (rc != MU_CONTEXT_OK) return rc;
-    if (storage_init(&(*task)->storage, &config->kernel,
-                     options->scope.evidence ? history_blocks(config->kernel.max_steps) : 1)) return MU_CONTEXT_OK;
-    (void)mu_task_close(*task);
-    *task = NULL; *error = "Cannot allocate bounded task storage";
-    return MU_CONTEXT_ERROR;
+    rc = MU_CONTEXT_ERROR;
+    if (!storage_init(&t->storage, &config->kernel,
+                      options->scope.evidence ? history_blocks(config->kernel.max_steps) : 1)) {
+        *error = "Cannot allocate bounded task storage";
+        goto failed;
+    }
+    if (options->candidate.output) {
+        char note[512];
+        /* candidate_scope validated the ASCII leaf. Reserve Context before
+         * acquiring the lease so no fallible setup follows a successful open.
+         * Neither the delivery path nor the oracle belongs in Context. */
+        int n = snprintf(note, sizeof(note), "{\"isolated_output\":\"%s\",\"other_files\":\"read_only\","
+            "\"delivery\":\"outside_model_authority\"}", options->candidate.output);
+        if (n < 0 || (size_t)n >= sizeof(note) || !mu_task_context_add(&t->context, "candidate", note)) {
+            *error = "Cannot attach candidate scope";
+            goto failed;
+        }
+        t->candidate = mu_candidate_open(options->workspace, t->local.expected, &options->candidate, &config->cancel, error);
+        if (!t->candidate) {
+            if (config->cancel.requested && config->cancel.requested(config->cancel.context)) rc = MU_CONTEXT_CANCELLED;
+            goto failed;
+        }
+        t->local.candidate = t->candidate;
+    }
+    *task = t;
+    return MU_CONTEXT_OK;
+failed:
+    (void)mu_task_close(t);
+    return rc;
 }
 mu_task_context_t *mu_task_context(mu_task_t *task) { return &task->context; }
-mu_changes_t *mu_task_changes(mu_task_t *task) { return task->changes; }
+mu_changes_t *mu_task_changes(mu_task_t *task) { return task->env.changes; }
 const char *mu_task_warnings(mu_task_t *task) { return mu_skills_warnings(task->local.catalog); }
-mu_jobs_t *mu_task_jobs(mu_task_t *task) { return task->jobs; }
-mu_mcp_t *mu_task_mcp(mu_task_t *task) { return task->mcp; }
+mu_jobs_t *mu_task_jobs(mu_task_t *task) { return task->env.jobs; }
+mu_candidate_t *mu_task_candidate(mu_task_t *task) { return task->candidate; }
+mu_mcp_t *mu_task_mcp(mu_task_t *task) { return task->env.mcp; }
 int mu_task_attach_agents(mu_task_t *task, mu_delegation_t *queue)
 {
-    if (task->used || !task->storage.kernel || task->planning || task->scope.delegate || !queue) return 1;
+    if (task->used || !task->storage.kernel || task->planning || task->candidate || task->scope.delegate || !queue) return 1;
     task->scope.delegate = queue;
     return 0;
 }
@@ -453,12 +481,9 @@ int mu_task_close(mu_task_t *task)
     if (task->unclosed_tool && task->tools.close(task->unclosed_tool) == 0) task->unclosed_tool = NULL;
     if (task->unclosed_model && task->model.close(task->unclosed_model) == 0) task->unclosed_model = NULL;
     if (task->unclosed_tool || task->unclosed_model) return 1;
-    if (mu_mcp_close(task->mcp)) return 1;
-    task->mcp = NULL;
-    if (mu_jobs_close(task->jobs)) return 1;
+    if (mu_coding_env_close(&task->env) || mu_candidate_close(task->candidate)) return 1;
     mu_skills_close(task->local.catalog);
     mu_task_context_close(&task->context);
-    mu_changes_close(task->changes);
     mu_task_storage_close(&task->storage);
     free(task);
     return 0;

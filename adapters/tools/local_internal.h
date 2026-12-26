@@ -15,10 +15,10 @@ enum { MU_FD_CLOSE_FAILED = -2, MU_FILE_CLOSE_FAILED = -3, MU_FILE_DIRECTORY = -
 typedef struct mu_files mu_files_t;
 int mu_files_open(const char *workspace, const mu_workspace_id_t *expected, mu_files_t **out);
 int mu_files_close(mu_files_t *files);
-int mu_files_validate(const mu_action_t *action, mu_local_operation_t operation);
+int mu_files_validate(const mu_files_t *files, const mu_action_t *action, mu_local_operation_t operation);
 /* Track read evidence only for writable collections. Every model
  * overwrite requires both guards, regardless of the available evidence. */
-void mu_files_track_versions(mu_files_t *files);
+void mu_files_track_versions(mu_files_t *files, const char *only_output);
 const char *mu_files_review(mu_files_t *files, const mu_request_t *request, const mu_cancel_t *cancel);
 /* Reserve space for new directory guidance before staging any returned
  * bytes as evidence. Never reopen the path to fit a smaller page. */
@@ -77,6 +77,7 @@ typedef struct {
     pid_t pid;
     uint64_t timeout_ms;
     mu_job_t *job;
+    mu_candidate_t *candidate;
     int interactive, pty;
     struct mu_capture *capture;
     char output[MU_LOCAL_OUTPUT_CAP];
@@ -90,7 +91,11 @@ typedef struct mu_capture {
 } mu_capture_t;
 const char *mu_process_collect(mu_process_t *process, mu_files_t *files, const char *const *argv,
                                const mu_cancel_t *cancel, mu_capture_t *capture);
-int mu_process_validate(const mu_action_t *action);
+/* Bind the candidate to exactly one workspace. Recheck its immutable inputs
+ * at action boundaries. The launcher may only prepend trusted arguments. */
+int mu_candidate_matches(const mu_candidate_t *candidate, const char *workspace, const mu_workspace_id_t *id);
+int mu_candidate_command(const mu_candidate_t *candidate, char **argv, size_t capacity);
+int mu_process_validate(const mu_process_t *process, const mu_action_t *action);
 int mu_process_execute(mu_process_t *process, mu_files_t *files,
                        const mu_request_t *request, const mu_cancel_t *cancel,
                        mu_tool_output_t *out);

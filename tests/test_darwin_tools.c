@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "tools/local_tools.h"
+#include "tools/candidate.h"
 #include "tools/workspace.h"
 #include "check.h"
 #include <errno.h>
@@ -16,6 +17,7 @@
 
 /* Inject races at the actual system call boundary in the test object. */
 static int swap_target, remove_target, create_competitor, fail_directory_sync;
+static int change_after_create, interrupt_after_create, interrupted;
 
 /* Match the SDK declaration seen by the renamed fstatat call, including
  * the inode suffix on Intel macOS. */
@@ -44,6 +46,18 @@ int mu_test_renameatx_np(int from, const char *temporary, int to, const char *na
         int fd = openat(to, name, O_CREAT | O_EXCL | O_WRONLY, 0600);
         create_competitor = 0;
         CHECK(fd >= 0 && write(fd, "other", 5) == 5 && !close(fd));
+    }
+    if (change_after_create || interrupt_after_create) {
+        CHECK(flags == RENAME_EXCL && !renameatx_np(from, temporary, to, name, flags));
+        if (change_after_create) {
+            int fd = openat(to, name, O_WRONLY | O_TRUNC);
+            change_after_create = 0;
+            CHECK(fd >= 0 && write(fd, "later", 5) == 5 && !close(fd));
+        } else {
+            interrupt_after_create = 0;
+            interrupted = 1;
+        }
+        return 0;
     }
     return renameatx_np(from, temporary, to, name, flags);
 }
@@ -137,6 +151,68 @@ static void files(const mu_tool_adapter_t *tool, void *state, const char *root)
     CHECK(!unlink("file") && !unlink("target"));
 }
 
+static int cancelled(void *context)
+{
+    (void)context;
+    return interrupted;
+}
+
+/* Interleave a competing writer or cancellation at the actual publication
+ * boundary. Neither successful verification before rename nor an applied
+ * receipt is sufficient evidence for the final verdict. */
+static void delivery(const char *root)
+{
+    enum { RACE, LATER, SYNC, CANCEL_BEFORE, CANCEL_AFTER, SMALL, SUCCESS } trial;
+    mu_cancel_t cancel = {cancelled, NULL};
+    mu_workspace_id_t id;
+    char stage[PATH_MAX], receipt[MU_LOCAL_OUTPUT_CAP + 1], text[32];
+    mu_candidate_config_t config = {"answer", root, "reference"};
+    const char *error;
+    size_t n;
+    int fd;
+    CHECK(!mkdir("stage", 0700) && realpath("stage", stage));
+    fd = open("reference", O_CREAT | O_EXCL | O_WRONLY, 0600);
+    CHECK(fd >= 0 && write(fd, "ok", 2) == 2 && !close(fd));
+    CHECK(mu_workspace_read_text(stage, NULL, "answer", &cancel, text, sizeof(text), &n, &id, &error)
+        == MU_WORKSPACE_MISSING);
+    for (trial = RACE; trial <= SUCCESS; ++trial) {
+        mu_candidate_t *c = mu_candidate_open(stage, &id, &config, &cancel, &error);
+        CHECK(c && !error);
+        CHECK(!mu_candidate_open(stage, &id, &config, &cancel, &error) && error);
+        CHECK(mu_candidate_review(c, &cancel, receipt, sizeof(receipt)) && access("answer", F_OK));
+        fd = open("stage/answer", O_CREAT | O_EXCL | O_WRONLY, 0600);
+        CHECK(fd >= 0 && write(fd, "ok", 2) == 2 && !close(fd));
+        CHECK(mu_candidate_review(c, &cancel, receipt, 8));
+        CHECK(mu_candidate_accept(c, &cancel, receipt, sizeof(receipt)) && !*receipt && access("answer", F_OK));
+        CHECK(!mu_candidate_review(c, &cancel, receipt, sizeof(receipt)) && strstr(receipt, "\"ok\""));
+        create_competitor = trial == RACE;
+        change_after_create = trial == LATER;
+        fail_directory_sync = trial == SYNC;
+        interrupted = trial == CANCEL_BEFORE;
+        interrupt_after_create = trial == CANCEL_AFTER;
+        error = mu_candidate_accept(c, &cancel, receipt, trial == SMALL ? MU_LOCAL_OUTPUT_CAP : sizeof(receipt));
+        CHECK(!create_competitor && !change_after_create && !fail_directory_sync && !interrupt_after_create);
+        CHECK((trial == SUCCESS) == !error);
+        CHECK(interrupted == (trial == CANCEL_BEFORE || trial == CANCEL_AFTER));
+        interrupted = 0;
+        if (trial == CANCEL_BEFORE || trial == SMALL) CHECK(!*receipt && access("answer", F_OK));
+        else {
+            CHECK(strstr(receipt, trial == RACE ? "\"applied\":false" : "\"applied\":true"));
+            if (trial == SYNC) CHECK(strstr(receipt, "\"durability_confirmed\":false"));
+            if (trial == LATER) CHECK(!strcmp(error, "final_check=FAIL"));
+            if (trial == CANCEL_AFTER) CHECK(strstr(receipt, "cancelled_after_replace"));
+            CHECK(mu_workspace_read_text(root, NULL, "answer", &cancel, text, sizeof(text), &n, NULL, &error)
+                == MU_WORKSPACE_OK);
+            CHECK(!strcmp(text, trial == RACE ? "other" : trial == LATER ? "later" : "ok"));
+            CHECK(!unlink("answer"));
+        }
+        CHECK(mu_candidate_accept(c, &cancel, receipt, sizeof(receipt)) && !*receipt && access("answer", F_OK));
+        CHECK(mu_candidate_review(c, &cancel, receipt, sizeof(receipt)));
+        CHECK(!mu_candidate_close(c) && !unlink("stage/answer"));
+    }
+    CHECK(!unlink("reference") && !rmdir("stage"));
+}
+
 static int started(void *context)
 {
     (void)context;
@@ -196,6 +272,7 @@ int main(int argc, char **argv)
     CHECK(mkdtemp(directory) && !chdir(directory) && getcwd(root, sizeof(root)));
     CHECK(!tool.open(tool.configuration, &state));
     files(&tool, state, root);
+    delivery(root);
     processes(&tool, state, exe);
     CHECK(!tool.close(state));
     CHECK(!chdir("..") && !rmdir(directory));

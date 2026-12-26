@@ -21,7 +21,7 @@ Your application chooses the model, supplies the tools and decides which actions
 - **Application-defined permissions.** The [host](include/mu_host.h) validates tool calls and applies your policy. Allow search and reading while denying edits and commands.
 - **One execution loop.** Test tool feedback offline with a deterministic model. Switch to a live provider using the same host and [adapter interfaces](include/mu_adapter.h).
 
-With write permission, `apply_edits` checks up to eight replacements against one original file. A conflict leaves the file unchanged. With execution permission, the model can propose a `bash` script with `pipefail`. Review each script for access outside the workspace. If output was truncated, approve a `read_job` page before the next script runs. See the [tool contracts](docs/tools.md) and [offline comparisons](docs/coding-tools.md).
+With write permission, `apply_edits` checks up to eight replacements against one original file. A conflict leaves the file unchanged. With execution permission, the model can propose a `bash` script with `pipefail`. Review each script for access outside the workspace. For the last two scripts with truncated output, `read_job` can retrieve a page by byte offset or literal match. Each page requires separate approval. See the [tool contracts](docs/tools.md) and [offline comparisons](docs/coding-tools.md).
 
 ## Architecture
 
@@ -83,6 +83,8 @@ workspace=$(mktemp -d)
 Use `/plan GOAL` to investigate with read-only tools. Review the proposal, use `/plan accept` to select it, then `/plan start` to begin. Each write or command still needs approval. Use `/check ACTUAL REFERENCE` for an exact file comparison and `/checks` to see which results still apply.
 
 Try the [offline walkthrough](docs/task-usage.md#离线走完一次任务) to plan a change, run two child tasks and resume after a restart. The [task guide](docs/task-usage.md) covers interactive processes, directory rules, Skills, a local stdio MCP server, child tasks and Git worktrees. Child tasks run serially by default when enabled. `--parallel 2` allows two at once under the same request limit. Worktrees share Git metadata and offer no sandbox.
+
+For a small, single-file task on macOS, `mu run --isolated-output NAME` restricts the script to a private stage and one writable file. Optional `--deliver-new` requires a separate review and checks the published bytes. This [experimental mode](docs/cli.md#受限单文件任务) blocks network access and forking but has no memory cap.
 
 ### Continue a saved session
 

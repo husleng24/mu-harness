@@ -67,7 +67,7 @@ static int configure(mu_mcp_t *s, const char *configuration)
     int valid = 0, pty;
     size_t n;
     if (!configuration || !mu_json_read(&json, configuration, strlen(configuration), MU_MCP_CONFIGURATION))
-        return 0;
+        goto done;
     root = yyjson_doc_get_root(json.doc);
     name = mu_json_string(yyjson_obj_get(root, "name"));
     if (!mu_json_object(root) || !mu_json_tree(root) || yyjson_obj_size(root) != 3 ||

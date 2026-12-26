@@ -94,7 +94,7 @@
  int mu_files_close(mu_files_t *files);
 +/* Other validators return 1 for ordinary rejection. */
 +enum { MU_LOCAL_ABSOLUTE_WRITE = 2 };
- int mu_files_validate(const mu_action_t *action, mu_local_operation_t operation);
+ int mu_files_validate(const mu_files_t *files, const mu_action_t *action, mu_local_operation_t operation);
 --- a/adapters/tools/file_ops.c
 +++ b/adapters/tools/file_ops.c
 @@ -306,8 +306,10 @@
@@ -103,8 +103,8 @@
 +    int reason;
      if (operation == MU_LOCAL_READ) return parse(action, &range) ? 0 : 1;
      if (operation == MU_LOCAL_FIND || operation == MU_LOCAL_SEARCH) return mu_discovery_validate(operation, action);
--    valid = mutation_parse(action, operation, &m);
-+    reason = mutation_parse(action, operation, &m) ? 0 : 1;
+-    valid = mutation_parse(action, operation, &m) && (!files->only_output || !strcmp(m.path, files->only_output));
++    reason = mutation_parse(action, operation, &m) && (!files->only_output || !strcmp(m.path, files->only_output)) ? 0 : 1;
 +    if (reason && operation == MU_LOCAL_WRITE && m.path && m.path[0] == '/')
 +        reason = MU_LOCAL_ABSOLUTE_WRITE;
      mu_json_close(&m.json);

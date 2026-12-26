@@ -7,6 +7,7 @@
 #include "activity.h"
 #include "tools/changes.h"
 #include "tools/jobs.h"
+#include "coding_env.h"
 #include "tools/mcp.h"
 #include "tools/worktrees.h"
 #include "decision_local.h"
@@ -17,6 +18,7 @@
 #endif
 #include <string.h>
 #include "shared/posix_output.h"
+#include "shared/text.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -67,7 +69,7 @@ int mu_report_command(int argc, char **argv)
     if ((argc != 4 && argc != 5) || strcmp(argv[1], "--workspace") || argv[2][0] != '/' ||
         strcmp(argv[3], "--allow-read")) return 2;
     if (stat(argv[2], &st) || !S_ISDIR(st.st_mode)) return 1;
-    id = (mu_workspace_id_t){st.st_dev, st.st_ino};
+    id = (mu_workspace_id_t){(uintmax_t)st.st_dev, st.st_ino};
     if (mu_store_open_checked(argv[0], argv[2], &id, 0, &store)) return 1;
     s = mu_changes_open(argv[2], &id);
     text = malloc(MU_CONTEXT_ATTACHMENT_CAP);
@@ -117,7 +119,7 @@ int mu_tree_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     trees = mu_trees_open(argv[2],NULL,argv[0],mu_task_options_defaults().command_timeout_ms,&error);
     if (!error) error = mu_trees_review(trees,args,&fetch,text,MU_CONTEXT_ATTACHMENT_CAP,&pending);
     if (!error && pending) {
-        if (mu_cli_confirm_tree(&policy,text) != MU_HOST_AUTH_ALLOW) error = "Worktree operation denied";
+        if (mu_cli_confirm_local(&policy,text) != MU_HOST_AUTH_ALLOW) error = "Worktree operation denied";
         else {
             error = mu_trees_accept(trees,NULL,&fetch,text,MU_CONTEXT_ATTACHMENT_CAP);
             if (error && text[0]) (void)say(stderr,text);
@@ -169,6 +171,35 @@ static mu_host_authorization_t authorize_run(void *context, const mu_request_t *
     return mu_cli_authorize(context, request);
 }
 
+/* This is a separate operator decision, never an action available to the
+ * model. The previous Run and its approval prompts have already ended. */
+static int deliver(mu_candidate_t *candidate, const mu_approval_t *approval, const mu_cancel_t *cancel)
+{
+    char receipt[MU_LOCAL_OUTPUT_CAP + 1u];
+    char *text = malloc(MU_CONTEXT_ATTACHMENT_CAP);
+    const char *error = text ? mu_candidate_review(candidate, cancel, text, MU_CONTEXT_ATTACHMENT_CAP) :
+        "Cannot allocate delivery preview";
+    if (!error) {
+        mu_host_authorization_t decision = mu_cli_confirm_local(approval, text);
+        if (decision == MU_HOST_AUTH_ALLOW) {
+            error = mu_candidate_accept(candidate, cancel, receipt, sizeof(receipt));
+            if (error && *receipt) {
+                /* The operator needs applied/durability facts even when the
+                 * independent readback fails. Never print raw preview bytes. */
+                mu_text_t line = {text, 0, MU_CONTEXT_ATTACHMENT_CAP, 0};
+                mu_text_add(&line, "Delivery receipt (escaped bytes): ");
+                mu_text_quote(&line, receipt);
+                mu_text_add(&line, "\n");
+                if (line.failed || !say(stderr, text)) (void)say(stderr, "Receipt display failed. Inspect target.\n");
+            }
+        } else error = decision == MU_HOST_AUTH_DENY ? "Delivery denied" : "Delivery confirmation failed";
+    }
+    free(text);
+    if (!error) return say(stderr, "delivery=new_file final_check=PASS\n") ? 0 : 1;
+    (void)say(stderr, error); (void)say(stderr, "\nDelivery not verified. No automatic rollback.\n");
+    return *approval->cancel ? 130 : 1;
+}
+
 int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
 {
     mu_run_options_t cli;
@@ -184,7 +215,7 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     mu_session_config_t config = {0};
     mu_local_decision_t decision;
     mu_session_result_t session = {0};
-    int result = 1, report_incomplete = 0;
+    int result = 1, report_incomplete = 0, report_cancelled = 0;
     char line[256];
     mu_provider_t *provider = NULL, *summary_provider = NULL;
     mu_task_t *task = NULL;
@@ -241,6 +272,7 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     (void)snprintf(line, sizeof(line), "workspace_rules=%s source=workspace-root/AGENTS.md bytes=%zu\n",
                    context->rules_present ? "loaded" : "absent", context->rules_bytes);
     if (!say(stderr, line) || (*mu_task_warnings(task) && !say(stderr, mu_task_warnings(task)))) goto done;
+    if (mu_task_candidate(task)) approval.isolated_output = mu_candidate_output(mu_task_candidate(task));
     approval.scope.jobs = mu_task_jobs(task);
     approval.scope.mcp = mu_task_mcp(task);
 #ifdef MU_WITH_STORE
@@ -329,10 +361,8 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         if (!error && !say(stderr, info)) error = "Cannot display MCP discovery";
         if (error) {
             (void)say(stderr, error); (void)say(stderr, "\nMCP unavailable. No inference sent.\n");
-            if (mu_mcp_stop(approval.scope.mcp)) report_incomplete = 1;
-        }
-        if (mu_mcp_record(approval.scope.mcp, &receipt) || mu_jobs_record(mu_task_jobs(task), &receipt))
-            report_incomplete = 1;
+            if (mu_coding_env_stop(approval.scope.mcp, approval.scope.jobs, &receipt)) report_incomplete = 1;
+        } else if (mu_coding_env_record(approval.scope.mcp, approval.scope.jobs, &receipt)) report_incomplete = 1;
 #ifdef MU_WITH_STORE
         if (store && mu_store_checkpoint(store)) report_incomplete = 1;
 #endif
@@ -348,13 +378,12 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         if (children && (!say(stderr, "Child batch (unverified)\n") || !say(stderr,children) || !say(stderr,"\n")))
             report_incomplete = 1;
     }
-    if (mu_task_jobs(task) || approval.scope.mcp) {
-        if (mu_mcp_stop(approval.scope.mcp)) report_incomplete = 1;
-        if (mu_jobs_stop_all(mu_task_jobs(task))) report_incomplete = 1;
-        if (mu_mcp_record(approval.scope.mcp, &receipt)) report_incomplete = 1;
-        if (mu_jobs_record(mu_task_jobs(task), &receipt) || !say(stderr, receipt.resources)) report_incomplete = 1;
+    if (mu_jobs_background(approval.scope.jobs) || approval.scope.mcp) {
+        if (mu_coding_env_stop(approval.scope.mcp, approval.scope.jobs, &receipt)) report_incomplete = 1;
+        if (!say(stderr, receipt.resources)) report_incomplete = 1;
     }
-    if (mu_task_changes(task) && !*cancel) {
+    if (mu_task_changes(task) && *cancel) report_cancelled = 1;
+    else if (mu_task_changes(task)) {
         mu_report_status_t status = {0};
         char *local = malloc(MU_CONTEXT_ATTACHMENT_CAP);
         if (cli.actual && mu_changes_check(mu_task_changes(task), cli.actual, cli.reference) != MU_CHECK_PASS)
@@ -462,8 +491,21 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         if (last->kind == MU_RECORD_DECISION && !answer(last->data.decision.text)) goto done;
     }
     if (run->kind == MU_HOST_KERNEL_FINISH && run->has_finish) {
-        if (run->finish == MU_COMPLETED && session.error == MU_SESSION_OK && !report_incomplete) result = 0;
-        else if (run->finish == MU_CANCELLED) result = 130;
+        /* A signal during adapter cleanup cannot retract a committed finish.
+         * It can still prevent a required report, check or publication. */
+        if (run->finish == MU_COMPLETED && session.error == MU_SESSION_OK && !report_incomplete) {
+            if (report_cancelled || (*cancel && mu_task_candidate(task))) {
+                (void)say(stderr, "Finalization cancelled; required checks or reports may be missing.\n");
+                result = 130;
+            } else if (options->candidate.destination) {
+                result = deliver(mu_task_candidate(task), &approval, &config.host.cancel);
+            } else if (mu_task_candidate(task)) {
+                error = mu_candidate_check(mu_task_candidate(task), &config.host.cancel);
+                if (error) { (void)say(stderr, error); (void)say(stderr, "\n"); }
+                else if (say(stderr, "candidate_inputs=unchanged delivery=not_requested\n")) result = 0;
+                if (*cancel) result = 130;
+            } else result = 0;
+        } else if (run->finish == MU_CANCELLED) result = 130;
     }
 done:
     if (session.unclosed_summary != NULL) {

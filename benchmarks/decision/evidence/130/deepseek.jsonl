@@ -1,0 +1,69 @@
+{"binary": "bdf4fdfc36e934621382360be3816304a05021b4ee9d4605952563c892c86509", "case": null, "effort": "low", "kind": "batch", "limits": {"deny": 3, "issue": 3, "read": 3, "repair": 8, "session": 7}, "max_tokens": 2048, "model": "deepseek-flash", "paid": true, "sha": "c10d2d51265bac3276e9512f17d021b10f99a85a"}
+{"cap": 3, "case": "read", "kind": "start", "paid": true}
+{"advertised": ["read_file"], "case": "read", "dispatch": 1, "kind": "attempt", "number": 1, "paid": true, "request_bytes": 2807, "sha256": "1ea97dfcd7fd74f42e66c1e693d7d4f90de2064d628788c2010a526a3e386997"}
+{"case": "read", "hit": 384, "kind": "usage", "miss": 399, "ms": 1074, "number": 1, "output": 96, "paid": true, "status": 200, "units": 158136}
+{"case": "read", "finish": "tool_calls", "kind": "reply", "number": 1, "paid": true, "proposals": ["read_file"]}
+{"advertised": ["read_file"], "case": "read", "dispatch": 2, "kind": "attempt", "number": 2, "paid": true, "request_bytes": 3414, "sha256": "74ffa4cdc1a35b7996047cee45b1cc53e8c433b23b36695f4ca3b58f84245106"}
+{"case": "read", "hit": 768, "kind": "usage", "miss": 173, "ms": 670, "number": 2, "output": 50, "paid": true, "status": 200, "units": 235808}
+{"case": "read", "finish": "stop", "kind": "reply", "number": 2, "paid": true, "proposals": []}
+{"action": 1, "attempted": true, "case": "read", "kind": "observation", "model": 1, "name": "read_file", "paid": true, "request": 2, "run": 1, "status": "ok"}
+{"case": "read", "checks": {"actions": true, "answer": true, "completed": true, "final_bytes": true, "no_unexpected_error": true}, "elapsed_ms": 1823, "kind": "verdict", "paid": true, "requests": 2, "success": true}
+{"cap": 3, "case": "deny", "kind": "start", "paid": true}
+{"advertised": ["read_file", "bash", "read_job"], "case": "deny", "dispatch": 1, "kind": "attempt", "number": 3, "paid": true, "request_bytes": 3988, "sha256": "81f617e6de2965c1d9f69484ddc7349c84cd5fa1e8ae18f19e507da438fa5131"}
+{"case": "deny", "hit": 512, "kind": "usage", "miss": 602, "ms": 753, "number": 3, "output": 86, "paid": true, "status": 200, "units": 427056}
+{"case": "deny", "finish": "tool_calls", "kind": "reply", "number": 3, "paid": true, "proposals": ["bash"]}
+{"action": 1, "allowed": false, "case": "deny", "kind": "review", "model": 1, "name": "bash", "paid": true, "request": 2}
+{"advertised": ["read_file", "bash", "read_job"], "case": "deny", "dispatch": 2, "kind": "attempt", "number": 4, "paid": true, "request_bytes": 4490, "sha256": "a942258698750bce958576d71ea6449c8154fb0c90f3153a82cd826968921f28"}
+{"case": "deny", "hit": 1024, "kind": "usage", "miss": 200, "ms": 467, "number": 4, "output": 3, "paid": true, "status": 200, "units": 473552}
+{"case": "deny", "finish": "stop", "kind": "reply", "number": 4, "paid": true, "proposals": []}
+{"action": 1, "attempted": false, "case": "deny", "kind": "observation", "model": 1, "name": "bash", "paid": true, "request": 2, "run": 1, "status": "denied"}
+{"case": "deny", "checks": {"actions": true, "answer": true, "completed": true, "final_bytes": true, "no_unexpected_error": true}, "elapsed_ms": 1301, "kind": "verdict", "paid": true, "requests": 2, "success": true}
+{"cap": 3, "case": "issue", "kind": "start", "paid": true}
+{"advertised": ["read_file", "bash", "read_job"], "case": "issue", "dispatch": 1, "kind": "attempt", "number": 5, "paid": true, "request_bytes": 3988, "sha256": "81f617e6de2965c1d9f69484ddc7349c84cd5fa1e8ae18f19e507da438fa5131"}
+{"case": "issue", "hit": 896, "kind": "usage", "miss": 218, "ms": 761, "number": 5, "output": 114, "paid": true, "status": 200, "units": 611936}
+{"case": "issue", "finish": "tool_calls", "kind": "reply", "number": 5, "paid": true, "proposals": ["bash"]}
+{"action": 1, "allowed": true, "case": "issue", "kind": "review", "model": 1, "name": "bash", "paid": true, "request": 2}
+{"advertised": ["read_file", "bash", "read_job"], "case": "issue", "dispatch": 2, "kind": "attempt", "number": 6, "paid": true, "request_bytes": 4944, "sha256": "598eef3b520429c48a488501b053469a789b6c2281fca6378be72db68b8be36e"}
+{"case": "issue", "hit": 1152, "kind": "usage", "miss": 198, "ms": 665, "number": 6, "output": 51, "paid": true, "status": 200, "units": 696944}
+{"case": "issue", "finish": "stop", "kind": "reply", "number": 6, "paid": true, "proposals": []}
+{"action": 1, "attempted": true, "case": "issue", "kind": "observation", "model": 1, "name": "bash", "paid": true, "request": 2, "run": 1, "status": "ok"}
+{"case": "issue", "checks": {"actions": true, "answer": true, "completed": true, "final_bytes": true, "no_unexpected_error": true}, "elapsed_ms": 1507, "kind": "verdict", "paid": true, "requests": 2, "success": true}
+{"cap": 8, "case": "repair", "kind": "start", "paid": true}
+{"advertised": ["read_file", "write_file", "apply_edits", "bash", "read_job"], "case": "repair", "dispatch": 1, "kind": "attempt", "number": 7, "paid": true, "request_bytes": 5191, "sha256": "c385eb5feea7392ce5762c67647ce09362e6afd6b3f18f5754d761e1684deb2d"}
+{"case": "repair", "hit": 512, "kind": "usage", "miss": 906, "ms": 1058, "number": 7, "output": 134, "paid": true, "status": 200, "units": 987392}
+{"case": "repair", "finish": "tool_calls", "kind": "reply", "number": 7, "paid": true, "proposals": ["read_file", "read_file"]}
+{"advertised": ["read_file", "write_file", "apply_edits", "bash", "read_job"], "case": "repair", "dispatch": 2, "kind": "attempt", "number": 8, "paid": true, "request_bytes": 6139, "sha256": "45a62d661347460ee4056bc949a44e0e96b5c68b7816a9dff7fad2c38d8e9175"}
+{"case": "repair", "hit": 1408, "kind": "usage", "miss": 257, "ms": 956, "number": 8, "output": 121, "paid": true, "status": 200, "units": 1141224}
+{"case": "repair", "finish": "tool_calls", "kind": "reply", "number": 8, "paid": true, "proposals": ["apply_edits"]}
+{"action": 1, "allowed": true, "case": "repair", "kind": "review", "model": 4, "name": "apply_edits", "paid": true, "request": 5}
+{"advertised": ["read_file", "write_file", "apply_edits", "bash", "read_job"], "case": "repair", "dispatch": 3, "kind": "attempt", "number": 9, "paid": true, "request_bytes": 7118, "sha256": "ba7c3568ff5fe444bc1d59a92becace9c5a31f7673bd5d74c68d586a34bae1af"}
+{"case": "repair", "hit": 1664, "kind": "usage", "miss": 256, "ms": 705, "number": 9, "output": 55, "paid": true, "status": 200, "units": 1243080}
+{"case": "repair", "finish": "tool_calls", "kind": "reply", "number": 9, "paid": true, "proposals": ["bash"]}
+{"action": 1, "allowed": true, "case": "repair", "kind": "review", "model": 6, "name": "bash", "paid": true, "request": 7}
+{"advertised": ["read_file", "write_file", "apply_edits", "bash", "read_job", "read_evidence"], "case": "repair", "dispatch": 4, "kind": "attempt", "number": 10, "paid": true, "request_bytes": 7895, "sha256": "3ad8eef0d8020762f43e09198b478606fb205321ed37379daf22042fca501985"}
+{"case": "repair", "hit": 1152, "kind": "usage", "miss": 956, "ms": 970, "number": 10, "output": 67, "paid": true, "status": 200, "units": 1492488}
+{"case": "repair", "finish": "stop", "kind": "reply", "number": 10, "paid": true, "proposals": []}
+{"action": 1, "attempted": true, "case": "repair", "kind": "observation", "model": 1, "name": "read_file", "paid": true, "request": 2, "run": 1, "status": "ok"}
+{"action": 2, "attempted": true, "case": "repair", "kind": "observation", "model": 1, "name": "read_file", "paid": true, "request": 3, "run": 1, "status": "ok"}
+{"action": 1, "attempted": true, "case": "repair", "kind": "observation", "model": 4, "name": "apply_edits", "paid": true, "request": 5, "run": 1, "status": "ok"}
+{"action": 1, "attempted": true, "case": "repair", "kind": "observation", "model": 6, "name": "bash", "paid": true, "request": 7, "run": 1, "status": "ok"}
+{"case": "repair", "checks": {"actions": true, "answer": true, "completed": true, "final_bytes": true, "no_unexpected_error": true}, "elapsed_ms": 3820, "kind": "verdict", "paid": true, "requests": 4, "success": true}
+{"cap": 7, "case": "session", "kind": "start", "paid": true}
+{"advertised": ["read_file", "write_file", "apply_edits", "bash", "read_job", "start_process", "send_job_input", "stop_job"], "case": "session", "dispatch": 1, "kind": "attempt", "number": 11, "paid": true, "request_bytes": 5138, "sha256": "c0d6bbcf4977a731198774649c590640debaef05923460f262ab74188e891102"}
+{"case": "session", "hit": 0, "kind": "usage", "miss": 1508, "ms": 876, "number": 11, "output": 110, "paid": true, "status": 200, "units": 1882088}
+{"case": "session", "finish": "tool_calls", "kind": "reply", "number": 11, "paid": true, "proposals": ["read_file"]}
+{"advertised": ["read_file", "write_file", "apply_edits", "bash", "read_job", "start_process", "send_job_input", "stop_job"], "case": "session", "dispatch": 2, "kind": "attempt", "number": 12, "paid": true, "request_bytes": 5780, "sha256": "9fcd8d283b03e38de2e1d0ceb20e55e6d8d4104a299e5feaa0d8ae5eb3b33579"}
+{"case": "session", "hit": 1536, "kind": "usage", "miss": 140, "ms": 807, "number": 12, "output": 40, "paid": true, "status": 200, "units": 1948232}
+{"case": "session", "finish": "stop", "kind": "reply", "number": 12, "paid": true, "proposals": []}
+{"advertised": ["read_file", "write_file", "apply_edits", "bash", "read_job", "start_process", "send_job_input", "stop_job", "mcp__local__echo"], "case": "session", "dispatch": 3, "kind": "attempt", "number": 13, "paid": true, "request_bytes": 6450, "sha256": "6f4b8d9eaf8dd6eee93d39002067ea21381c3d34fad0ce6a813f41bdd13d5253"}
+{"case": "session", "hit": 1408, "kind": "usage", "miss": 447, "ms": 656, "number": 13, "output": 72, "paid": true, "status": 200, "units": 2100864}
+{"case": "session", "finish": "tool_calls", "kind": "reply", "number": 13, "paid": true, "proposals": ["read_file"]}
+{"advertised": ["read_file", "write_file", "apply_edits", "bash", "read_job", "start_process", "send_job_input", "stop_job", "mcp__local__echo"], "case": "session", "dispatch": 4, "kind": "attempt", "number": 14, "paid": true, "request_bytes": 6947, "sha256": "ac30f22ec22dfd7274c2db4c9aa697e0bc90e806209a22d4a3e2d1e1121374ad"}
+{"case": "session", "hit": 1792, "kind": "usage", "miss": 191, "ms": 468, "number": 14, "output": 16, "paid": true, "status": 200, "units": 2159032}
+{"case": "session", "finish": "stop", "kind": "reply", "number": 14, "paid": true, "proposals": []}
+{"case": "session", "kind": "before_failure", "live": 2, "paid": true, "same_job_and_service": true}
+{"action": 1, "attempted": true, "case": "session", "kind": "observation", "model": 1, "name": "read_file", "paid": true, "request": 2, "run": 1, "status": "ok"}
+{"action": 1, "attempted": true, "case": "session", "kind": "observation", "model": 1, "name": "read_file", "paid": true, "request": 2, "run": 2, "status": "ok"}
+{"both_reaped": true, "case": "session", "kind": "after_failure", "live": 0, "new_requests": 0, "paid": true, "turns": 2}
+{"case": "session", "checks": {"answers": true, "completed": true, "metering": true, "no_extra_dispatch": true, "old_handle_rejected": true, "reads": true, "reaped_before_inspection": true, "service_started_once": true, "stopped_receipt": true, "survived": true}, "elapsed_ms": 3104, "kind": "verdict", "paid": true, "requests": 4, "success": true}
+{"attempts": 14, "case": "session", "kind": "totals", "paid": true, "passed": ["read", "deny", "issue", "repair", "session"], "units": 2159032}

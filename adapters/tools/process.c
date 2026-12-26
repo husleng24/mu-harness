@@ -85,10 +85,10 @@ static int parse_command(const mu_action_t *action, command_t *command, int *pty
     command->argv[count] = NULL;
     return command->argv[0][0] != 0 && strlen(command->argv[0]) < 1024;
 }
-int mu_process_validate(const mu_action_t *action)
+int mu_process_validate(const mu_process_t *process, const mu_action_t *action)
 {
     command_t command = {0};
-    int ok = parse_command(action, &command, NULL);
+    int ok = parse_command(action, &command, NULL) && (!process->candidate || !strcmp(command.cwd, "."));
     mu_json_close(&command.json);
     return ok ? 0 : 1;
 }
@@ -411,7 +411,7 @@ typedef struct {
     const char *error;
     int structured;
 } report_t;
-static int run(mu_process_t *process, mu_files_t *files, const command_t *command,
+static int run(mu_process_t *process, mu_files_t *files, command_t *command,
                const mu_cancel_t *cancel, report_t *report, int foreground_tool)
 {
     capture_t stdout_capture = {{0}, 0, 0}, stderr_capture = {{0}, 0, 0};
@@ -432,6 +432,13 @@ static int run(mu_process_t *process, mu_files_t *files, const command_t *comman
     struct sigaction disposition;
     if (process->pid >= 0) return 1;
     if (stopped(cancel)) { cancelled = 1; goto done; }
+    /* A restricted owner must never reach the common launcher with a raw
+     * script or an unrestricted internal/background command. */
+    if (process->candidate) {
+        error = "isolated_launch_unavailable";
+        if (!foreground_tool || strcmp(command->cwd, ".") ||
+            mu_candidate_command(process->candidate, command->argv, sizeof(command->argv)/sizeof(*command->argv))) goto done;
+    }
     error = "clock";
     now = mu_posix_now_ms();
     if (now > UINT64_MAX - process->timeout_ms - TERM_GRACE_MS - CLEANUP_MS) goto done;

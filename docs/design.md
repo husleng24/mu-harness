@@ -255,6 +255,8 @@ For each action, after reserving result space:
 
 **Verification is independent.** Separate the proposal, execution result, observed changes, and acceptance of the user's goal. A zero exit code or `COMPLETED` proves neither a particular change nor a passing check on current inputs. Bind evidence to the checked object, scope, inputs, and time or order required by the task. Distinguish a historical match from an actual retest after a change. Report unknown, stale, partial, or unchecked results explicitly.
 
+**Candidate changes are not delivery authority.** When an application separates [staging and delivery](tools.md#受限候选区与交付), keep the target and independent acceptance inputs outside the candidate's write scope. Require separate authorization for the actual difference. Recheck the inputs and target, reject conflicts without overwriting user changes, and verify the delivered state. A failed final check does not undo publication.
+
 <a name="9-扩展边界"></a>
 
 ## 9. Extension boundaries
@@ -301,7 +303,9 @@ The [TUI](tui.md) renders committed snapshots, not mutable Host storage. Keep dr
 
 ### 9.7 Jobs and external services
 
-Long-lived work requires an explicit owner, bounded observation, cancellation, and cleanup. Process startup is not readiness. A log handle can expire; a historical observation neither extends its life nor grants access to another page. Treat service startup, discovery, and each call as separate decisions. Saved state does not authorize reconnection or disclosure. See [processes, skills, and MCP](task-usage.md).
+Long-lived work requires an explicit owner, bounded observation, cancellation, and cleanup. The coding application owns task resources independently of any one Run. A fresh adapter borrows the resources in scope; closing that adapter does not end the task. If a conversation cannot continue, stop its processes even when the next Run failed to start. Process startup is not readiness. Treat service startup, discovery, and each call as separate decisions. Saved state does not authorize reconnection or disclosure. See [processes, skills, and MCP](task-usage.md).
+
+Keep retained originals outside the writable workspace. Identify the execution, stream, and byte range behind each [log page](tools.md#read_job). Distinguish capture gaps from eviction. Retaining evidence does not require granting control over background processes. A historical observation neither extends a handle’s life nor grants access to another page.
 
 <a name="98-memory-扩展边界"></a>
 
