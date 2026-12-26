@@ -107,6 +107,8 @@ def main(argv=None):
     for key in ('manifest', 'archive', 'locked', 'history', 'expected', 'cache', 'index_sha256', 'crane', 'store'):
         parser.add_argument(key, type=str if key in ('expected', 'index_sha256') else Path)
     parser.add_argument('--inputs', required=True, type=Path)
+    parser.add_argument('--discard-reproducible-disks', action='store_true',
+                        help='Re-export and compare each disk before discarding it')
     args = vars(parser.parse_args(argv))
     try:
         inputs = args.pop('inputs').resolve(strict=True)

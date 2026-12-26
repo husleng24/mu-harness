@@ -94,6 +94,15 @@ class Observer(SyntheticInputs, unittest.TestCase):
         self.assertEqual(result, dict(count=9, tasks_sha256=v.object_digest(draft['tasks'])))
         for slot in v.TASKS:
             self.assertTrue((self.store/slot/'probe.log').exists())
+            self.assertTrue((self.store/slot/'input.disk').exists())
+
+    def test_release_is_opt_in_and_keeps_raw_results(self):
+        self.args.append('--discard-reproducible-disks')
+        self.assertEqual(v.parse(self.run_cli())['count'], 9)
+        for slot in v.TASKS:
+            self.assertTrue((self.store/slot/'boot.raw').is_file())
+            self.assertTrue((self.store/slot/'rebuild.json').is_file())
+            self.assertFalse((self.store/slot/'input.disk').exists())
 
     def test_known_tcg_stderr_before_serial_device(self):
         note = "qemu-system-x86_64: warning: TCG doesn't support requested feature: CPUID."

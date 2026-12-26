@@ -25,7 +25,7 @@ python3 -B benchmarks/goal/blind.py export "$@" "$PIN" "$CACHE" "$INDEX_SHA256" 
 
 ### 独立脚本生成草稿
 
-受信准备脚本在私有进程内调用 `blind.freeze(manifest, archive, locked, history, pin, cache, index_sha256, crane, store, probe)`。路径参数用 pathlib.Path，两个摘要用字符串。store 必须是当前用户的空私有目录。此路径重新装盘，拒绝导入旧手填回执。九个位置的工作盘均保留，分配足够存储后再执行。发生失败时保留已产生的私有材料，使用新目录恢复核验。
+受信准备脚本在私有进程内调用 `blind.freeze(manifest, archive, locked, history, pin, cache, index_sha256, crane, store, probe)`。路径参数用 pathlib.Path，两个摘要用字符串。store 必须是当前用户的空私有目录。此路径重新装盘，拒绝导入旧手填回执。默认保留九个位置的工作盘，分配足够存储后再执行。发生失败时保留已产生的私有材料，使用新目录恢复核验。
 
 `probe(disk_path, job_bytes)` 由独立准备方的受信驱动提供。它必须给每盘使用全新[离线 amd64 客机](amd64.md)，将第二个参数的原始字节作为唯一任务，不把任务放到宿主执行。使用 2 vCPU 和 8192 MiB，限制时长，仅在启动程序通过独立退出通道核验并成功退出后返回完整标准输出字节。驱动必须私有保存诊断，禁止透传任何异常或原始输出。脚本不构造客机连接，不装入判题材料或执行参考解。缺少受信观测端时停留在预锁和导出阶段。
 
@@ -48,6 +48,20 @@ PIN 包含清单中 tasks 的完整内容。补全 D2 或 D3 的 image_sha256、
 启动前仅核验已有本地索引、镜像描述和层是否齐备，不下载缺失项。每次装盘再核验各层内容。每台客机 2 vCPU、8192 MiB，QEMU 限时 1800 秒，启动及回收另留 60 秒。启动器的合并输出最多 64 KiB。超时或超量时终止进程组，启动器返回非零即停止。boot.failed 可能只保存失败输出的前缀。成功退出的完整合并输出保存在对应位置的 boot.raw。仅允许在 INITRD 后、首行串口输出前移除 QEMU 已知的 HT 和 cmp-legacy 两种提示，每种最多两行。其余内容仍按完整协议核对。
 
 外部成功输出仅含题数和整体摘要。保留整个私有目录供独立复验，失败时不发布任何草稿。该步骤没有执行参考解、判题或模型任务。使用 `python3 -B -m unittest discover -s benchmarks/goal -p test_observe.py` 仅运行合成进程回归，不启动实际客机。
+
+### 逐盘复验，减少临时空间
+
+在上面的 observe.py 命令末尾显式加 `--discard-reproducible-disks`，对应 Python 关键字参数 `discard_reproducible_disks=True`。本模式增加一次完整导出和字节比较。每个位置只做一次客机观测。首次装盘后以及再次导出前，检查可用空间足够容纳一份等大的副本并保留 20 GiB。观测成功后重读原盘核对摘要，再从同一固定索引和镜像层独立导出，逐字节比较两份文件直至同时到达结尾。只有配置、摘要、字节数、全部内容和原文件身份一致，且空间余量仍足够，才移除本次生成的原盘。第二份副本仅用于比较。
+
+每个位置保留 disk.json、probe.job、probe.log、boot.raw 和 rebuild.json。最后一项记录第二次导出信息、比较结果及前四个文件的摘要。写草稿前重新核对全部位置的记录。任意位置失败立即停止，保留已完成证据和未通过验证的原盘，不自动补试、不接续旧目录。再次验证必须另建空目录，重新生成每个位置的观测和导出证据。
+
+实验使用前，独立准备方须用 `restore` 从同一来源重新装盘。传入预锁时的原清单、私有草稿和成功观测时单独留存的 tasks_sha256。工具先核对题单及位置，再比对镜像配置，重读新盘核对冻结时的 input_sha256。失败时不会给出可用位置。普通 export 仅供预检。
+
+```sh
+trial_store=$(mktemp -d)
+python3 -B benchmarks/goal/blind.py restore "$manifest" "$ARCHIVE" "$PRIVATE_LOCK" "$HISTORY" \
+  "$PIN" "$CACHE" "$INDEX_SHA256" "$CRANE" "$trial_store" V1 "$store/draft/manifest.json" "$TASKS_SHA256"
+```
 
 ## 既有独立回执的只读复核
 

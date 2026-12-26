@@ -107,6 +107,118 @@ class Blind(SyntheticInputs, unittest.TestCase):
         for slot in v.TASKS:
             self.assertEqual(draft['tasks'][slot]['input_sha256'], v.sha((self.store/slot/'input.disk').read_bytes()))
 
+    def compact(self, probe=None):
+        return blind.freeze(*self.args, *self.bundle, self.crane, self.store, probe or self.probe,
+                            discard_reproducible_disks=True)
+
+    def test_release_only_after_independent_rebuild_and_restore(self):
+        def one_at_a_time(path, job):
+            self.assertEqual(list(self.store.rglob('input.disk')), [path])
+            return self.probe(path, job)
+        with patch.object(blind.rootfs, 'export', wraps=blind.rootfs.export) as runs:
+            result = self.compact(one_at_a_time)
+            self.assertEqual(runs.call_count, 18)
+        frozen = self.store/'draft/manifest.json'
+        for slot in v.TASKS:
+            folder = self.store/slot
+            self.assertFalse((folder/'input.disk').exists())
+            for name in ('disk.json', 'probe.log', 'probe.job'):
+                self.assertTrue((folder/name).is_file())
+            record = v.parse((folder/'rebuild.json').read_bytes())
+            self.assertEqual(record['rebuilt'], v.parse((folder/'disk.json').read_bytes()))
+            self.assertEqual(record['compared_bytes'], record['rebuilt']['bytes'])
+        trial = self.root/'trial'
+        trial.mkdir(mode=0o700)
+        restore = [*self.args, *self.bundle, self.crane, trial, 'V2', frozen]
+        with self.assertRaises(ValueError):
+            blind.restore(*restore, '0'*64)
+        self.assertFalse((trial/'V2').exists())
+        self.crane.write_text('#!/bin/sh\ncat; echo changed\n')
+        with self.assertRaises(ValueError):
+            blind.restore(*restore, result['tasks_sha256'])
+        self.assertFalse((trial/'V2').exists())
+        self.crane.write_text('#!/bin/sh\ncat\n')
+        output = io.StringIO()
+        with redirect_stdout(output):
+            blind.main(['restore', *map(str, restore), result['tasks_sha256']])
+        self.assertEqual(output.getvalue(), 'V2\n')
+        self.assertEqual(v.sha((trial/'V2/input.disk').read_bytes()),
+                         v.parse(frozen.read_bytes())['tasks']['V2']['input_sha256'])
+
+    def test_failed_later_slot_keeps_evidence_and_never_resumes(self):
+        calls = []
+        def drift(disk, job):
+            calls.append(disk.parent.name)
+            raw = self.probe(disk, job)
+            if len(calls) == 2:
+                self.crane.write_text('#!/bin/sh\ncat; echo changed\n')
+            return raw
+        with self.assertRaises(ValueError):
+            self.compact(drift)
+        with self.assertRaises(ValueError):
+            self.compact(drift)
+        self.assertEqual(calls, ['D1', 'D2'])
+        for key in calls:
+            for name in ('probe.job', 'probe.log', 'disk.json'):
+                self.assertTrue((self.store/key/name).exists())
+        self.assertTrue((self.store/'D1/rebuild.json').exists())
+        self.assertFalse((self.store/'D1/input.disk').exists())
+        self.assertTrue((self.store/'D2/input.disk').exists())
+        self.assertFalse(v.parse((self.store/'D2/rebuild.json').read_bytes())['identical'])
+        self.assertFalse((self.store/'draft').exists())
+
+    def test_earlier_probe_tampering_invalidates_draft(self):
+        def change(path, job):
+            if path.parent.name == 'D2':
+                (self.store/'D1/probe.log').write_bytes(b'drift')
+            return self.probe(path, job)
+        with self.assertRaisesRegex(ValueError, 'changed reproduction evidence'):
+            self.compact(change)
+        self.assertFalse((self.store/'draft').exists())
+
+    def test_explicit_boolean_required_for_disk_release(self):
+        with self.assertRaises(ValueError):
+            blind.freeze(*self.args, *self.bundle, self.crane, self.store, self.probe,
+                         discard_reproducible_disks='false')
+        self.assertFalse(any(self.store.iterdir()))
+
+    def test_byte_comparison_not_just_export_receipts(self):
+        original, runs = blind.rootfs.export, []
+        def mismatch(cache, name, crane, disk, **kw):
+            result = original(cache, name, crane, disk, **kw)
+            runs.append(result)
+            if len(runs) == 2:
+                disk.chmod(0o600)
+                disk.write_bytes(b'x'*result['bytes'])
+                disk.chmod(0o400)
+            return result
+        with patch.object(blind.rootfs, 'export', side_effect=mismatch), self.assertRaises(ValueError):
+            self.compact()
+        self.assertEqual(len(runs), 2)
+        self.assertEqual(runs[0], runs[1])
+        self.assertTrue((self.store/'D1/input.disk').exists())
+        self.assertFalse((self.store/'draft').exists())
+
+    def test_never_delete_a_replacement_disk(self):
+        def replace(disk, job):
+            raw = self.probe(disk, job)
+            original = disk.rename(disk.parent/'original')
+            disk.write_bytes(original.read_bytes())
+            disk.chmod(0o400)
+            return raw
+        with self.assertRaises(ValueError):
+            self.compact(replace)
+        self.assertTrue((self.store/'D1/input.disk').exists())
+        self.assertFalse((self.store/'draft').exists())
+
+    def test_space_reserve_for_second_copy(self):
+        with patch('shutil.disk_usage') as space:
+            space.return_value.free = 20480*1024**2
+            with self.assertRaises(ValueError):
+                self.compact()
+        self.assertTrue((self.store/'D1/input.disk').exists())
+        self.assertFalse((self.store/'draft').exists())
+
     def test_wrong_disk_or_uncertain_guest(self):
         disk = self.root/'V1/input.disk'
         receipt = v.parse((self.root/'V1/disk.json').read_bytes())
