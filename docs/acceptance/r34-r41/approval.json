@@ -1,0 +1,68 @@
+{
+  "round": "R34-R41",
+  "authorized_cny": 30,
+  "account": "existing DeepSeek API only",
+  "approved": "2026-12-26",
+  "task_sets": {
+    "D": [
+      "httpx",
+      "tengo",
+      "eicrud"
+    ],
+    "V": "3 sealed public repositories",
+    "T": "3 sealed public repositories"
+  },
+  "clients": [
+    "mu",
+    "Pi",
+    "Codex"
+  ],
+  "model": "DeepSeek-V4.1-Flash-1214",
+  "api_model": "deepseek-flash",
+  "effort": "high",
+  "allowed": [
+    "public task",
+    "client instructions and tool definitions",
+    "approved public source",
+    "diffs",
+    "tool observations"
+  ],
+  "excluded": [
+    "private repositories",
+    "secrets in task data",
+    "hidden criteria",
+    "reference solutions",
+    "Pi or Codex accounts",
+    "remote workflows",
+    "push"
+  ],
+  "attempts": 24,
+  "retries": 0,
+  "max_requests": 70,
+  "max_ms": 10800000,
+  "grader_max_ms": 1800000,
+  "unit_cny": "0.00000001",
+  "trial_units": 1000000000,
+  "total_units": 3000000000,
+  "reserve_rates": {
+    "hit": 4,
+    "miss": 200,
+    "output": 800
+  },
+  "rates": {
+    "hit": 2,
+    "miss": 100,
+    "output": 400
+  },
+  "max_input": 1048576,
+  "max_output": 393216,
+  "hold_units": 524288000,
+  "pricing": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
+  "stop": [
+    "preflight incomplete",
+    "insufficient reservation",
+    "uncertain metering",
+    "isolation error",
+    "service or price changed"
+  ]
+}

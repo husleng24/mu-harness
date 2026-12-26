@@ -400,5 +400,9 @@
       "V2": "6ee69b5124afb9e9831c244521e6fae807ce13380c62afff563b85f50775289b",
       "V3": "e583606b35c819b9ec429f79e0b5a2f98814c4320e656257cc03828b8d55e20f"
     }
+  },
+  "approval": {
+    "artifact": "approval.json",
+    "sha256": "3a77d6bc5049a91252347431371f3303b6ec9287abfc25b40c8ce6ae46cbb591"
   }
 }
