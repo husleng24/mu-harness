@@ -37,10 +37,14 @@ def relay(profile):
         if os.fork() == 0:
             if target:
                 (target/'cgroup.procs').write_text('0')
+                # A move does not transfer memory already charged to the
+                # original group. Allocate and fork after crossing the boundary.
+                allocated = bytearray(1024*1024)
+                os.fork()
             time.sleep(60)
             os._exit(9)
     deadline = time.monotonic()+2
-    while not (group/'cgroup.events').read_text().startswith('populated 1\n'):
+    while int((group/'pids.current').read_text()) < 2:
         assert time.monotonic() < deadline
         time.sleep(0.01)
     print('READY', flush=True)
@@ -76,7 +80,7 @@ def client():
             assert data['started'] == int(action is not None)
             if action in (b'.', b'!'):
                 assert data['exit'] == (7 if action == b'!' else 0)
-                assert data['pids_peak'] > 0 and data['memory_peak'] > 0
+                assert data['pids_peak'] >= 2 and data['memory_peak'] >= 1024*1024, data
             else:
                 assert data['exit'] != 0
             assert not ROOT.exists() and not LEASE.exists()
@@ -115,6 +119,24 @@ def run():
     subprocess.run([sys.executable, '-IB', '/job', 'client'], user=1000, group=1000,
                    extra_groups=[], timeout=40, check=True)
     assert os.waitpid(server, 0)[1] == 0 and not os.path.exists(SOCKET)
+    # A failed unmount must be reported and must pin the old directory.
+    stuck = daemon.Lease()
+    stuck.prepare('small')
+    with patch.object(daemon, 'helper', side_effect=OSError('fixture')):
+        unknown = stuck.cleanup()
+    assert not unknown['ok'] and not unknown['unmounted'] and not unknown['removed']
+    assert (LEASE/'slot').is_mount()
+    rejected = daemon.Lease()
+    try:
+        rejected.prepare('build')
+    except FileExistsError:
+        pass
+    else:
+        raise AssertionError('stale lease reused')
+    assert not rejected.cleanup()['ok'] and (LEASE/'slot').is_mount()
+    subprocess.run(['/usr/bin/umount', LEASE/'slot'], check=True)
+    import shutil
+    shutil.rmtree(LEASE)
     print('PASS supervisor dedicated guest', flush=True)
 
 
