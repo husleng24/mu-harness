@@ -97,13 +97,15 @@ def self_build(exe, group, slot, case, src, dst):
         (src/name).parent.mkdir(exist_ok=True, parents=True)
         shutil.copyfile(name, src/name)
     user = '/* Local fixture customization. */\n'
-    target = user + (src/header).read_text()
-    if case == 'self-fix':
-        (src/header).write_bytes(old)
+    # Recreate the one uncommitted edit even if the frozen input contains it.
+    reference = (src/header).read_bytes().removeprefix(user.encode())
+    target = user + reference.decode()
+    (src/header).write_bytes(old if case == 'self-fix' else reference)
     sp.run(['git', 'init', '-q', src], check=True)
     sp.run(['git', 'add', '.'], cwd=src, check=True)
     (src/header).write_text(user + (src/header).read_text())
     before = {name: (src/name).read_bytes() for name in STANDALONE}
+    assert before[header].count(user.encode()) == 1
     assert user.encode() in sp.check_output(['git', 'diff', '--', header], cwd=src)
     work = slot/case
     work.mkdir()

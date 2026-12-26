@@ -166,9 +166,15 @@ def approved(request, original, expected):
     return result + original[end:] == expected
 
 
+def expected_header(reference):
+    # A frozen source can already include the fixture edit. Normalize only
+    # that exact prefix on the reference, never the proposal or its output.
+    return USER + reference.removeprefix(USER)
+
+
 def run_arm(peer, mode, budget, key):
     original = USER + (SOURCE / 'tests/coding/fixtures/check-a5a4389.h').read_text()
-    expected = USER + (SOURCE / HEADER).read_text()
+    expected = expected_header((SOURCE / HEADER).read_text())
     read = dict(path=HEADER, offset=0, length=2048)
     edits = dict(path=HEADER, edits=[
         dict(old_text='#ifdef __APPLE__', new_text='#ifndef MU_TEST_TMP\n#ifdef __APPLE__'),
@@ -177,6 +183,9 @@ def run_arm(peer, mode, budget, key):
     if not key:
         proposal = dict(name='apply_edits', args=edits)
         assert approved(proposal, original, expected)
+        assert expected_header(expected) == expected
+        assert not approved(proposal, original, USER + expected)
+        assert not approved(proposal, original, expected.removeprefix(USER))
         assert not approved(proposal, original, original)
         assert not approved(dict(proposal, name='write_file'), original, expected)
         assert not approved(dict(proposal, args=dict(edits, path='other')), original, expected)
