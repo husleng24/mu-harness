@@ -7,11 +7,11 @@ import re
 
 
 # Requests, approved or offered actions, terminal result.
-CASES = {"none": (1, 0, "none"), "read": (2, 0, "none"), "repair": (4, 3, "staged"),
+CASES = {"none": (1, 0, "none"), "budget": (1, 0, "request_budget"), "read": (2, 0, "none"), "repair": (4, 3, "staged"),
          "fixed": (2, 1, "none"), "mixed": (3, 1, "staged"), "refuse": (3, 1, "refused"),
          "drift": (3, 1, "drift"), "cancel": (1, 1, "cancel"), "crash": (1, 1, "crash"),
          "clean": (2, 1, "unchanged"), "build": (5, 3, "staged")}
-SHARED = ("mixed", "refuse", "drift", "cancel", "clean", "build")
+SHARED = ("mixed", "refuse", "drift", "cancel", "clean", "build", "budget")
 UIs = ("run", "tui")
 
 
@@ -35,7 +35,7 @@ def read_case(text, ui, case, evidence):
         value, = fields(name)
         return json.loads(value)
 
-    entry = {"cancel": 130, "crash": -9, "drift": 1}.get(case, 0)
+    entry = {"cancel": 130, "crash": -9, "drift": 1, "budget": 1}.get(case, 0)
     check(fields("entry") == [f"{ui} {case} {entry}"], "wrong exit")
     count, digest = fields("input")[0].split()
     check(len(fields("input")) == 1 and re.fullmatch("[a-f0-9]{64}", digest), "input")
@@ -54,6 +54,17 @@ def read_case(text, ui, case, evidence):
                   exit=entry, outcome=outcome)
     if outcome != "staged":
         check(not fields("published") and not fields("applied") and not fields("rebuilt"), "unexpected delivery")
+    if case == "budget":
+        receipt, actual = one("cleanup"), one("result")
+        check(not fields("answer") and not actual["ok"] and actual["stop"] == outcome and
+              actual["posts"] == 1 and actual["started"] == 0 and actual["code"] == -1
+              and "MU_SESSION_BUDGET" in actual["diagnostic"] and one("stopped")["reason"] == outcome,
+              "wrong stop reason")
+        check(receipt["ok"] and receipt["empty"] and receipt["unmounted"] and receipt["removed"] and
+              receipt["exit"] == 1 and receipt["reason"] == "exited", "budget cleanup")
+        check(fields("PASS") == [f"{ui} {case}"], "missing budget assertions")
+        result["cleanup"] = receipt
+        return result
     if entry:
         check(not fields("result"), "unexpected completion")
         if case in ("crash", "cancel"):

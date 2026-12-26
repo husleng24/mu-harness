@@ -350,6 +350,10 @@ def cleanup(receipt, started=1, code=0, reason='exited'):
 
 def check_entries(entries, inputs):
     cases, expected = entries['cases'], entry_cases()
+    if any(k.endswith('-budget') for k in cases):
+        for platform in ('linux', 'darwin'):
+            for entry in ('run', 'tui'):
+                expected[f'{platform}-{entry}-budget'] = (1, ['start'], 1, 'request_budget')
     require(set(cases) == set(expected), 'missing or extra restricted case')
     require(set(entries['logs']) == {'linux'} | {k for k in cases if k.startswith('darwin-')}, 'entry logs')
     for value in entries['logs'].values():
@@ -366,6 +370,8 @@ def check_entries(entries, inputs):
             if name not in ('none','read'):
                 require(all(row['cleanup'][k] > 0 for k in ('cpu_usec','pids_peak','memory_peak')),
                         'missing candidate activity')
+        elif name == 'budget':
+            cleanup(row['cleanup'], code=1)
         else:
             # The interrupted client has no positive receipt. Its exit code
             # alone cannot establish what the supervisor subsequently reclaimed.
