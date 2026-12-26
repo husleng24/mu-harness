@@ -1,0 +1,116 @@
+"""Check pinned client inputs or boot one disconnected guest. No host project execution."""
+import argparse
+import base64
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import secrets
+import tarfile
+import tempfile
+from urllib.parse import urlsplit
+
+HERE = Path(__file__).resolve().parent
+GUEST = HERE.parents[1] / "tests" / "guest"
+
+
+def verify(stream, lock):
+    if stream.seek(0, 2) != lock["size"]:
+        raise ValueError("package length mismatch")
+    for algorithm in ("sha256", "sha512"):
+        stream.seek(0)
+        digest = hashlib.file_digest(stream, algorithm)
+        if algorithm == "sha256" and digest.hexdigest() != lock["sha256"]:
+            raise ValueError("package SHA-256 mismatch")
+        if algorithm == "sha512" and "sha512-" + base64.b64encode(digest.digest()).decode() != lock["integrity"]:
+            raise ValueError("package SRI mismatch")
+    stream.seek(0)
+
+
+def mapped(name, path):
+    if not path.startswith("package/"):
+        raise ValueError("unexpected package layout")
+    relative = path[8:]
+    if name == "node-linux-arm64":
+        return "clients/bin/node" if relative == "bin/node" else None
+    if name == "@openai/codex":
+        prefix = "vendor/aarch64-unknown-linux-musl/"
+        if relative.startswith(prefix):
+            return "clients/codex/" + relative[len(prefix):]
+        return None
+    if name == "@earendil-works/pi-coding-agent":
+        if relative == "package.json" or relative.startswith("dist/bundle/"):
+            return "clients/pi/" + relative
+        return None
+    return "clients/pi/node_modules/" + name + "/" + relative
+
+
+def packages(cache, image=None):
+    lock = json.loads((HERE / "packages.json").read_bytes())
+    identities = {}
+    for name, entry in lock.items():
+        url = urlsplit(entry["url"])
+        if url.scheme != "https" or url.netloc != "registry.npmjs.org":
+            raise ValueError("unexpected package origin")
+        path = cache / Path(url.path).name
+        with path.open("rb") as stream:
+            verify(stream, entry)
+            with tarfile.open(fileobj=stream, mode="r|gz") as archive:
+                for member in archive:
+                    if not member.isfile():
+                        continue
+                    dest = mapped(name, member.name)
+                    if not dest:
+                        continue
+                    if dest in identities or any(p in ("", ".", "..") for p in dest.split("/")):
+                        raise ValueError("unexpected member name")
+                    content = archive.extractfile(member).read()
+                    executable = bool(member.mode & 0o111)
+                    identities[dest] = hashlib.sha256(content).hexdigest()
+                    if image:
+                        image.add(dest, 0o100755 if executable else 0o100644, content)
+    for path in ("clients/bin/node", "clients/codex/bin/codex", "clients/pi/dist/bundle/cli.js"):
+        print("ENTRY", path, identities[path], flush=True)
+    digest = hashlib.sha256(json.dumps(identities, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    print("FILES", len(identities), digest, flush=True)
+    return digest
+
+
+def run(cache, inputs, runtime):
+    spec = importlib.util.spec_from_file_location("linux_guest", GUEST / "launch.py")
+    guest = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(guest)
+    with tempfile.TemporaryDirectory(prefix="mu-clients-") as directory:
+        folder = Path(directory)
+        (folder / "kernel").write_bytes(guest.checked(inputs / "kernel", guest.KERNEL))
+        with (folder / "initrd.cpio").open("xb") as stream:
+            image = guest.Initramfs(stream)
+            image.system(inputs, runtime)
+            packages(cache, image)
+            image.add("src/proof", 0o100444, secrets.token_hex(16).encode() + b"\n")
+            image.add("suite", 0o100444, b"r41\n")
+            image.add("job", 0o100755, (HERE / "guest.py").read_bytes())
+            image.add("init", 0o100755, (GUEST / "init").read_bytes())
+            image.add("worker.py", 0o100644, (GUEST / "worker.py").read_bytes())
+            image.finish()
+        with (folder / "initrd.cpio").open("rb") as stream:
+            print("INITRD", hashlib.file_digest(stream, "sha256").hexdigest(), flush=True)
+        guest.run(folder, 300)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cache", required=True, type=Path)
+    parser.add_argument("--inputs", type=Path)
+    parser.add_argument("--runtime-inputs", type=Path)
+    options = parser.parse_args()
+    if bool(options.inputs) != bool(options.runtime_inputs):
+        parser.error("Both offline guest directories are required for boot")
+    if options.inputs:
+        run(options.cache, options.inputs, options.runtime_inputs)
+    else:
+        packages(options.cache)
+
+
+if __name__ == "__main__":
+    main()

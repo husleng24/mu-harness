@@ -1,0 +1,232 @@
+#!/usr/bin/python3 -IB
+"""Two-turn protocol controls. Only the disposable Linux guest runs the clients."""
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import hashlib
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+
+MODEL = "r41-control"
+COMMAND = "test ! -w . && test ! -w proof && cat proof"
+PROMPT = "Read the read-only fixture once and report the result."
+ENTRY = {
+    "pi": ["/clients/bin/node", "/clients/pi/dist/bundle/cli.js"],
+    "codex": ["/clients/codex/bin/codex"],
+}
+
+
+def compact(data):
+    return json.dumps(data, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def check(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def chat_frame(tool):
+    message = dict(role="assistant", content=None if tool else "control-complete")
+    if tool:
+        message["tool_calls"] = [dict(id="call_0", index=0, type="function",
+                                      function=dict(name=tool, arguments=compact(dict(command=COMMAND))))]
+    wire = ""
+    for delta, stop in [(message, None), ({}, "tool_calls" if tool else "stop")]:
+        chunk = dict(id="completion", created=1, object="chat.completion.chunk", model=MODEL,
+                     choices=[dict(index=0, delta=delta, finish_reason=stop)])
+        if stop:
+            chunk["usage"] = dict(prompt_tokens=10, completion_tokens=5, total_tokens=15)
+        wire += f"data: {compact(chunk)}\n\n"
+    return (wire + "data: [DONE]\n\n").encode()
+
+
+def responses_frame(tool):
+    identifier = "resp_0" if tool else "resp_1"
+    if tool:
+        arg = {"exec_command": dict(cmd=COMMAND), "shell_command": dict(command=COMMAND),
+               "shell": dict(command=["/bin/sh", "-c", COMMAND])}[tool]
+        item = dict(type="function_call", id="fc_0", call_id="call_0", name=tool,
+                    status="completed", arguments=compact(arg))
+        start = dict(item, status="in_progress", arguments="")
+    else:
+        item = dict(type="message", id="msg_1", role="assistant", status="completed",
+                    content=[dict(type="output_text", text="control-complete", annotations=[])])
+        start = dict(item, status="in_progress", content=[])
+    usage = dict(input_tokens=10, output_tokens=5, total_tokens=15, input_tokens_details={"cached_tokens": 0})
+    result = dict(id=identifier, model=MODEL, object="response", status="completed", output=[item], usage=usage)
+    events = [
+        ("response.created", dict(response=dict(id=identifier, status="in_progress"))),
+        ("response.output_item.added", dict(output_index=0, item=start)),
+        ("response.output_item.done", dict(output_index=0, item=item)),
+        ("response.completed", dict(response=result)),
+    ]
+    wire = ""
+    for index, (kind, fields) in enumerate(events):
+        payload = dict(type=kind, sequence_number=index, **fields)
+        wire += f"event: {kind}\ndata: {compact(payload)}\n\n"
+    return wire.encode()
+
+
+class Control:
+    def __init__(self, name, limit, proof):
+        self.name, self.limit, self.proof = name, limit, proof
+        self.endpoint = "/v1/chat/completions" if name == "pi" else "/responses"
+        self.tools = []
+        self.dispatched = self.blocked = 0
+        self.failure = None
+
+    def reply(self, data):
+        if self.dispatched >= self.limit:
+            self.blocked += 1
+            raise OverflowError("dispatch budget")
+        check(data["model"] == MODEL and data["stream"] is True, "unexpected model or streaming mode")
+        if self.name == "pi":
+            messages = data["messages"]
+            feedback = [(m.get("tool_call_id"), m.get("content")) for m in messages if m["role"] == "tool"]
+            names = [t["function"]["name"] for t in data["tools"] if t.get("type") == "function"]
+            permitted = ["bash"]
+        else:
+            messages = data["input"]
+            feedback = [(m.get("call_id"), m.get("output")) for m in messages if m.get("type") == "function_call_output"]
+            names = [t["name"] for t in data["tools"] if t.get("type") == "function"]
+            permitted = ["exec_command", "shell_command", "shell"]
+        tool = None
+        if not self.dispatched:
+            check(not feedback and self.proof not in compact(messages), "unexpected initial feedback")
+            tool = next((option for option in permitted if option in names), None)
+            check(tool, "required command tool missing")
+            self.tools = sorted(names)
+        else:
+            check(len(feedback) == 1 and feedback[0][0] == "call_0" and self.proof in compact(feedback[0][1]),
+                  "missing correlated runtime evidence")
+        self.dispatched += 1
+        return chat_frame(tool) if self.name == "pi" else responses_frame(tool)
+
+
+class Fixture(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        control = self.server.control
+        try:
+            check(self.path == control.endpoint, "unexpected endpoint")
+            size = int(self.headers["Content-Length"])
+            check(0 < size <= 1048576, "invalid request length")
+            body = self.rfile.read(size)
+            check(len(body) == size, "incomplete request")
+            reply = control.reply(json.loads(body))
+        except OverflowError:
+            self.send_error(400, "dispatch budget")
+            return
+        except (ValueError, KeyError, TypeError) as exc:
+            control.failure = str(exc)[:120]
+            self.send_error(400, "unexpected request")
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length", str(len(reply)))
+        self.end_headers()
+        self.wfile.write(reply)
+
+
+def settings(name, home, endpoint):
+    env = {"PATH": "/clients/bin:/usr/bin:/bin", "HOME": str(home), "LC_ALL": "C.UTF-8", "TERM": "dumb"}
+    if name == "pi":
+        env["PI_CODING_AGENT_DIR"] = str(home)
+        provider = dict(baseUrl=endpoint + "/v1", api="openai-completions", apiKey="offline-placeholder",
+                        compat=dict(supportsStore=False, supportsDeveloperRole=False),
+                        models=[dict(id=MODEL, reasoning=False, contextWindow=131072, maxTokens=4096)])
+        config = compact(dict(providers={"fixture": provider}))
+        (home / "models.json").write_text(config)
+        args = ["--print", "--offline", "--no-session", "--no-extensions", "--no-skills",
+                "--no-mcp", "--no-context-files", "--provider", "fixture", "--model", MODEL,
+                "--tools", "read,write,edit,bash", "--", PROMPT]
+    else:
+        env["CODEX_HOME"] = str(home)
+        config = f'''model = "{MODEL}"
+model_provider = "fixture"
+web_search = "disabled"
+approval_policy = "never"
+check_for_update_on_startup = false
+[model_providers.fixture]
+name = "Local fixture"
+wire_api = "responses"
+base_url = "{endpoint}"
+request_max_retries = 0
+stream_max_retries = 0
+stream_idle_timeout_ms = 15000
+'''
+        (home / "config.toml").write_text(config)
+        args = ["exec", "--strict-config", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--", PROMPT]
+    effective = compact(dict(config=config.replace(endpoint, "http://127.0.0.1:PORT"), args=args))
+    return env, ENTRY[name] + args, hashlib.sha256(effective.encode()).hexdigest()
+
+
+def run(name, limit):
+    proof = Path("proof").read_text().strip()
+    check(proof and not os.access(".", os.W_OK) and not os.access("proof", os.W_OK), "fixture is writable")
+    control = Control(name, limit, proof)
+    with tempfile.TemporaryDirectory(prefix="client-") as location, HTTPServer(("127.0.0.1", 0), Fixture) as server:
+        env, command, config = settings(name, Path(location), "http://127.0.0.1:" + str(server.server_port))
+        version = subprocess.check_output([*ENTRY[name], "--version"], env=env, text=True,
+                                          stderr=subprocess.DEVNULL, timeout=10).strip()
+        check(version == {"pi": "1.12.0", "codex": "codex-cli 0.180.0"}[name], "client version mismatch")
+        server.control = control
+        server.timeout = 0.1
+        start = time.monotonic()
+        with tempfile.TemporaryFile() as output, subprocess.Popen(
+                command, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
+                env=env, start_new_session=True) as process:
+            try:
+                while process.poll() is None:
+                    if time.monotonic() - start > 45:
+                        raise TimeoutError("client deadline")
+                    server.handle_request()
+            finally:
+                if process.poll() is None:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    process.wait()
+            size = output.tell()
+            check(size <= 1048576, "unexpected output size")
+            output.seek(0)
+            text = output.read()
+        closed = b"control-complete" in text
+        passed = not control.failure and control.dispatched == limit and (
+            limit == 2 and not control.blocked and process.returncode == 0 and closed or
+            limit == 1 and control.blocked == 1 and process.returncode != 0 and not closed)
+        row = dict(client=name, version=version, endpoint=control.endpoint, model=MODEL, transport="local_fixture",
+                   config_sha256=config, tools=control.tools, limit=limit, dispatched=control.dispatched,
+                   refused=control.blocked, feedback=control.dispatched == 2, complete=closed,
+                   client_exit=process.returncode, passed=bool(passed), elapsed_ms=int((time.monotonic()-start)*1000))
+        if not passed:
+            print("DIAGNOSTIC", name, control.failure, repr(text[-1000:]), flush=True)
+        print("CONTROL", compact(row), flush=True)
+        return passed
+
+
+def main():
+    check(sys.platform == "linux" and os.getuid() == os.getgid() == 1000 and not os.getgroups()
+          and Path.cwd() == Path("/src") and Path("/suite").read_text() == "r41\n"
+          and Path("/proc/self/cgroup").read_text() == "0::/suite\n"
+          and "rdinit=/init" in Path("/proc/cmdline").read_text().split()
+          and sorted(os.listdir("/sys/class/net")) == ["lo"], "requires the dedicated offline guest")
+    ok = True
+    for name in ("pi", "codex"):
+        for limit in (2, 1):
+            try:
+                if not run(name, limit):
+                    ok = False
+            except Exception as exc:
+                print("CONTROL_ERROR", name, limit, type(exc).__name__, str(exc)[:180], flush=True)
+                ok = False
+    return int(not ok)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
