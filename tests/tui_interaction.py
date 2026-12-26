@@ -47,7 +47,11 @@ def main():
             terminal.wait(b'COMPLETED   Run 2   Verify the result', mark)
             terminal.send(b'/activity\r')
             terminal.wait(b'Session operations', mark)
-            terminal.wait(b'activity turn=2 observed request=2 model=1 action=1', mark)
+            observed = b'activity turn=2 observed request=2 model=1 action=1'
+            terminal.wait(observed, mark)
+            # The PTY can split before lower rows replace the old tool output.
+            # Each frame ends by restoring the empty composer cursor (50 rows).
+            terminal.wait(b'\x1b[48;4H', terminal.data.index(observed, mark))
             assert 'activity turn=1 observed request=2 model=1 action=1' in screen(terminal.data)
             assert 'SECOND_FACT' not in screen(terminal.data)
             mark = len(terminal.data)

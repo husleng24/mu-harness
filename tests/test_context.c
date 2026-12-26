@@ -23,6 +23,11 @@ ssize_t __real_read(int fd, void *buffer, size_t size);
 int __real_close(int fd);
 void *__real_malloc(size_t size);
 int __real_dup(int fd);
+/* musl uses fcntl directly even with _FILE_OFFSET_BITS=64. */
+#ifdef MU_TEST_FCNTL
+#define __real_fcntl64 __real_fcntl
+#define __wrap_fcntl64 __wrap_fcntl
+#endif
 int __real_fcntl64(int fd, int command, ...);
 int __wrap_dup(int fd)
 {
