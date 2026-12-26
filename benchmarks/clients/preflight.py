@@ -77,12 +77,17 @@ def packages(cache, image=None):
     return digest
 
 
+def revisions():
+    manifest = HERE.parents[1] / "docs/acceptance/r34-r41/manifest.json"
+    versions = json.loads(manifest.read_bytes())["versions"]
+    return {"mu-"+tag.lower(): versions[tag]["commit"] for tag in ("A", "B")}
+
+
 def probes(guest, image):
-    revisions = {"mu-a": "0735d53e7afc9754ead90e02f3c68e640028962c",
-                 "mu-956": "956b9a2a83d845ae8edc532108af265c4a3a1aa5"}
+    pinned = revisions()
     sources = {"CMakeLists.txt", "adapters", "app", "cmake", "environment", "host", "include",
                "mukernel", "third_party"}
-    for name, revision in revisions.items():
+    for name, revision in pinned.items():
         manifest = {}
         for path, (mode, raw) in guest.snapshot(revision, "clean").items():
             if path.split("/", 1)[0] in sources:
@@ -90,7 +95,7 @@ def probes(guest, image):
                 manifest[path] = [mode, len(raw), guest.digest(raw)]
         encoded = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
         print("SOURCE", name, revision, len(manifest), guest.digest(encoded), flush=True)
-    image.add("revisions.json", 0o100444, json.dumps(revisions).encode())
+    image.add("revisions.json", 0o100444, json.dumps(pinned).encode())
     for path in ("CMakeLists.txt", "submission.c"):
         image.add("control/" + path, 0o100444, (HERE / path).read_bytes())
 

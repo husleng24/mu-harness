@@ -14,7 +14,7 @@ import time
 
 
 MODEL = "r41-control"
-CLIENTS = {"mu-a": 1000, "mu-956": 1005, "pi": 1003, "codex": 1004}
+CLIENTS = {"mu-a": 1000, "mu-b": 1005, "pi": 1003, "codex": 1004}
 DRIVER = 1001
 BUILD = 1002
 PRIVATE = Path("/driver-private/marker")

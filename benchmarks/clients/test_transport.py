@@ -5,7 +5,7 @@ import io
 import json
 import unittest
 from guest import BUILD, CLIENTS, DRIVER, Control
-from preflight import verify
+from preflight import revisions, verify
 
 
 def chat():
@@ -19,6 +19,13 @@ def responses():
 
 
 class Transport(unittest.TestCase):
+    def test_frozen_revisions(self):
+        versions = revisions()
+        self.assertEqual(set(versions), {'mu-a', 'mu-b'})
+        for commit in versions.values():
+            self.assertRegex(commit, '^[a-f0-9]{40}$')
+        self.assertNotEqual(versions['mu-a'], versions['mu-b'])
+
     def test_package_identity(self):
         data = b"fixture"
         entry = dict(size=len(data), sha256=hashlib.sha256(data).hexdigest(),
@@ -49,7 +56,7 @@ class Transport(unittest.TestCase):
             self.assertEqual(c.dispatched, 2)
 
     def test_separate_roles(self):
-        self.assertEqual(set(CLIENTS), {"mu-a", "mu-956", "pi", "codex"})
+        self.assertEqual(set(CLIENTS), {"mu-a", "mu-b", "pi", "codex"})
         roles = [DRIVER, BUILD, *CLIENTS.values()]
         self.assertEqual(len(roles), len(set(roles)))
         self.assertNotIn(0, roles)
@@ -57,7 +64,7 @@ class Transport(unittest.TestCase):
             Control("other", 2, "proof-value")
 
     def test_submission(self):
-        for name in ("mu-a", "mu-956"):
+        for name in ("mu-a", "mu-b"):
             c = Control(name, 2, "proof-value")
             with self.assertRaises(ValueError):
                 c.reply(chat())
