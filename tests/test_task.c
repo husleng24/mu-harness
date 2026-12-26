@@ -1,6 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "check.h"
-#include "task.h"
+#include "options.h"
 #include "coding_env.h"
 #include "tools/changes.h"
 #include "tools/jobs.h"

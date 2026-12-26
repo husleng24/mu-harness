@@ -1,6 +1,5 @@
 #include "task.h"
 #include "agents.h"
-#include "decimal.h"
 #include "tools/local_tools.h"
 #include "coding_env.h"
 #include "tools/skills.h"
@@ -21,171 +20,21 @@ struct mu_task {
     void *unclosed_tool, *unclosed_model;
     int used, planning;
 };
-static int bounded(const char *value, size_t minimum, size_t limit, size_t *out)
-{
-    size_t n;
-    if (!mu_decimal(value, &n) || n < minimum || n > limit) return 0;
-    *out = n; return 1;
-}
 mu_task_options_t mu_task_options_defaults(void)
 {
     mu_task_options_t o = {0};
     o.provider = "codex"; o.steps = 8; o.command_timeout_ms = 120000;
     return o;
 }
-static int select_memory(mu_run_options_t *run, int keep_set)
-{
-    mu_memory_options_t *m = &run->memory;
-    if (!run->mode) run->mode = "decision";
-    if (!strcmp(run->mode, "keep")) return !keep_set && !m->trigger_groups;
-    if (!strcmp(run->mode, "decision")) {
-        m->mode = MU_MEMORY_DECISION;
-        /* Preserve two recent steps of a tool chain before the first rebuild.
-         * An explicit zero remains invalid, even when --memory is omitted. */
-        if (!keep_set) m->keep_groups = 2;
-        return m->keep_groups && !m->trigger_groups;
-    }
-    if (!keep_set || m->trigger_groups <= m->keep_groups) return 0;
-    if (!strcmp(run->mode, "window")) m->mode = MU_MEMORY_WINDOW;
-    else if (!strcmp(run->mode, "summary")) m->mode = MU_MEMORY_SUMMARY;
-    else if (!strcmp(run->mode, "adaptive") && m->keep_groups) m->mode = MU_MEMORY_ADAPTIVE;
-    else if (!strcmp(run->mode, "checkpoint") && m->keep_groups) m->mode = MU_MEMORY_CHECKPOINT;
-    else return 0;
-    return 1;
-}
-/* Only a one-shot command has a Memory policy and explicit dispatch budget.
- * The workbench overlays its own bounded, possibly saved, session limits. */
-static int parse(int argc, char **argv, mu_task_options_t *out, mu_run_options_t *run, mu_task_start_t *start)
-{
-    mu_task_options_t o = *out;
-    mu_task_start_t local = {0};
-    size_t timeout = 0, limit = run ? (size_t)-1 : 128u;
-    int keep_set = 0;
-    int i, model = 0, provider = 0, workspace = 0;
-    int write = 0, exec = 0, search = 0, agents = 0;
-    for (i = 0; i < argc; ++i) {
-        if (strcmp(argv[i], "--allow-read") == 0) o.allow_read = 1;
-        else if (strcmp(argv[i], "--allow-search") == 0 && !search) { o.scope.search = 1; search = 1; }
-        else if (strcmp(argv[i], "--allow-write") == 0 && !write) { o.scope.write = 1; write = 1; }
-        else if (strcmp(argv[i], "--allow-exec") == 0 && !exec) { o.scope.exec = 1; exec = 1; }
-        else if (strcmp(argv[i], "--command-timeout-ms") == 0 && i + 1 < argc && timeout == 0) { if (!bounded(argv[++i], 1, 3600000, &timeout)) return 0; }
-        else if (strcmp(argv[i], "--model") == 0 && i + 1 < argc && !model) { o.model = argv[++i]; model = 1; }
-        else if ((strcmp(argv[i], "--workspace") == 0 || (!run && strcmp(argv[i], "-C") == 0)) && i + 1 < argc && !workspace) { o.workspace = argv[++i]; workspace = 1; }
-        else if (strcmp(argv[i], "--provider") == 0 && i + 1 < argc && !provider) { o.provider = argv[++i]; provider = 1; }
-        else if (strcmp(argv[i], "--reasoning-effort") == 0 && i + 1 < argc && o.effort == NULL) o.effort = argv[++i];
-        else if (strcmp(argv[i], "--requests") == 0 && i + 1 < argc && (!run || !o.requests)) {
-            if (!bounded(argv[++i], 1, limit, &o.requests)) return 0;
-        } else if (strcmp(argv[i], "--steps") == 0 && i + 1 < argc) {
-            if (!bounded(argv[++i], 1, limit, &o.steps)) return 0;
-        } else if (strcmp(argv[i], "--max-tokens") == 0 && i + 1 < argc && !o.max_tokens) {
-            if (!bounded(argv[++i], 1, 65536, &o.max_tokens)) return 0;
-        } else if (run && strcmp(argv[i], "--memory") == 0 && i + 1 < argc && !run->mode) {
-            run->mode = argv[++i];
-        } else if (run && strcmp(argv[i], "--memory-trigger-groups") == 0 && i + 1 < argc && !run->memory.trigger_groups) {
-            if (!bounded(argv[++i], 1, limit, &run->memory.trigger_groups)) return 0;
-        } else if (run && strcmp(argv[i], "--memory-keep-groups") == 0 && i + 1 < argc && !keep_set) {
-            if (!bounded(argv[++i], 0, limit, &run->memory.keep_groups)) return 0;
-            keep_set = 1;
-        }
-#ifdef MU_WITH_STORE
-        else if (!o.snapshots && !strcmp(argv[i], "--save-snapshots")) o.snapshots = o.capture = 1;
-        else if (start && !local.preview && !local.picker && !strcmp(argv[i], "--resume")) {
-            if (i + 1 < argc && argv[i + 1][0] != '-') {
-                if (!bounded(argv[++i], 1, SIZE_MAX, &local.session)) return 0;
-                local.preview = 1;
-            } else local.picker = 1;
-        } else if (start && !local.preview && !local.picker &&
-                   (!strcmp(argv[i], "-c") || !strcmp(argv[i], "--continue"))) local.preview = 1;
-        else if (run && strcmp(argv[i], "--recall") == 0 && argc - i > 3 && !run->recall) {
-            run->recall = argv[++i]; run->key = argv[++i]; run->version = argv[++i];
-            if (run->recall[0] != '/' || !*run->key || !*run->version) return 0;
-        } else if (run && strcmp(argv[i], "--store") == 0 && i + 1 < argc && !run->directory) {
-            run->directory = argv[++i];
-            if (run->directory[0] != '/') return 0;
-        } else if (run && strcmp(argv[i], "--handoff") == 0 && i + 1 < argc && !run->parent) {
-            if (!bounded(argv[++i], 1, limit, &run->parent)) return 0;
-        }
-#endif
-        else if (run && !o.candidate.output && !strcmp(argv[i], "--isolated-output") && i+1 < argc)
-            o.candidate.output = argv[++i];
-        else if (run && !o.candidate.destination && !strcmp(argv[i], "--deliver-new") && i+2 < argc) {
-            o.candidate.destination = argv[++i]; o.candidate.reference = argv[++i];
-        }
-        else if (run && !o.plan && !strcmp(argv[i], "--plan")) o.plan = 1;
-        else if (!o.scope.project_skills && !strcmp(argv[i], "--skills")) o.scope.project_skills = 1;
-        else if (!o.scope.skills_dir && !strcmp(argv[i], "--skills-dir") && i + 1 < argc) {
-            o.scope.skills_dir = argv[++i];
-            if (o.scope.skills_dir[0] != '/' || !o.scope.skills_dir[1]) return 0;
-        } else if (run && !o.skill && !strcmp(argv[i], "--skill") && i + 1 < argc) {
-            o.skill = argv[++i];
-            if (!*o.skill || strlen(o.skill) >= MU_SKILL_ID) return 0;
-        }
-        else if (!agents && !strcmp(argv[i], "--agents")) agents = 1;
-        else if (!o.worktrees && !strcmp(argv[i], "--worktrees") && i+1 < argc) o.worktrees = argv[++i];
-        else if (!o.include_path && !strcmp(argv[i], "--include") && i+1 < argc) o.include_path = argv[++i];
-        else if (!strcmp(argv[i], "--parallel") && o.parallel < 2 && i+1 < argc) {
-            if (strcmp(argv[++i], "2")) return 0;
-            o.parallel = 2;
-        }
-        else if (!o.mcp_config && !strcmp(argv[i], "--mcp") && i+1 < argc) o.mcp_config = argv[++i];
-        else if (!o.jobs && !strcmp(argv[i], "--jobs")) o.jobs = 1;
-        else if (run && !run->activity && strcmp(argv[i], "--activity") == 0) run->activity = 1;
-        else if (run && !run->check_feedback && !strcmp(argv[i], "--check-feedback")) run->check_feedback = 1;
-        else if (run && !run->diff && strcmp(argv[i], "--diff") == 0) run->diff = o.capture = 1;
-        else if (run && !run->track && strcmp(argv[i], "--track") == 0 && i + 1 < argc) {
-            run->track = argv[++i]; o.capture = 1;
-        } else if (run && !run->actual && strcmp(argv[i], "--check") == 0 && i + 2 < argc) {
-            run->actual = argv[++i]; run->reference = argv[++i]; o.capture = 1;
-            if (!strcmp(run->actual, run->reference)) return 0;
-        }
-        else if (strcmp(argv[i], "--") == 0 && argc - i == 2) { o.text = argv[++i]; break; }
-        else return 0;
-    }
-    if (o.include_path && (!o.worktrees || !*o.include_path || *o.include_path == '/')) return 0;
-    if (o.worktrees && (*o.worktrees != '/' || !o.worktrees[1] || !o.allow_read || !o.scope.write || !o.scope.exec)) return 0;
-    if (!o.parallel && (agents || o.worktrees)) o.parallel = 1;
-    if (provider && !model && strcmp(o.provider, out->provider) != 0) o.model = NULL;
-    if (o.skill && !o.scope.skills_dir && !o.scope.project_skills) return 0;
-    if ((o.scope.search && !o.allow_read) || ((o.jobs || o.mcp_config) && !o.scope.exec)) return 0;
-    if ((o.workspace != NULL && *o.workspace == 0) || *o.provider == 0 ||
-        (o.model != NULL && *o.model == 0) ||
-        (o.text != NULL && (*o.text == 0 || strlen(o.text) > MU_CONTEXT_TASK_CAP))) return 0;
-    if ((o.max_tokens != 0 && strcmp(o.provider, "codex") == 0) || (timeout != 0 && !o.scope.exec)) return 0;
-    if (timeout != 0) o.command_timeout_ms = (uint64_t)timeout;
-    if (run && !select_memory(run, keep_set)) return 0;
-    if (start) *start = local;
-    *out = o; return 1;
-}
-int mu_task_options_start(int argc, char **argv, mu_task_options_t *out, mu_task_start_t *start)
-{
-    return parse(argc, argv, out, NULL, start);
-}
-int mu_task_options_overlay(int argc, char **argv, mu_task_options_t *out)
-{
-    return parse(argc, argv, out, NULL, NULL);
-}
 /* Both CLI parsing and direct task construction must reject a restricted
  * request that would also expose an unrestricted execution path. */
-static int candidate_scope(const mu_task_options_t *o)
+int mu_task_candidate_scope(const mu_task_options_t *o)
 {
     const mu_candidate_config_t *c = &o->candidate;
     if (!c->output) return !c->destination && !c->reference;
     if (!mu_candidate_valid(c) || (c->destination && !o->scope.write)) return 0;
     return o->scope.exec && !o->plan && !o->jobs && !o->scope.jobs && !o->scope.mcp &&
         !o->mcp_config && !o->scope.delegate && !o->parallel && !o->scope.project_skills && !o->scope.skills_dir;
-}
-int mu_task_options_parse(int argc, char **argv, mu_run_options_t *out)
-{
-    mu_run_options_t run = {0};
-    run.task = mu_task_options_defaults();
-    if (!parse(argc, argv, &run.task, &run, NULL) || !run.task.workspace || run.task.workspace[0] != '/' ||
-        !run.task.allow_read || !run.task.model || !run.task.text || !run.task.requests) return 0;
-    if (((run.parent || run.task.snapshots) && !run.directory) ||
-        (run.recall && (run.directory || run.task.scope.write || run.task.scope.exec))) return 0;
-    if (!candidate_scope(&run.task) || (run.task.candidate.output && (run.directory || run.recall))) return 0;
-    if (run.task.plan) mu_task_restrict_plan(&run.task);
-    if (run.check_feedback && (!run.actual || !run.task.scope.write)) return 0;
-    *out = run; return 1;
 }
 /* The provider may retain its instructions through a failed close. Compose
  * immutable literals, not a stack buffer or text selected by the workspace. */
@@ -347,7 +196,7 @@ static mu_context_result_t prepare_task(const mu_task_options_t *options, mu_tur
     *task = NULL;
     if (!options->allow_read) { *error = "Workspace read/send consent required"; return MU_CONTEXT_ERROR; }
     if (config->user_attachment.size) { *error = "Supply attachments through the turn"; return MU_CONTEXT_ERROR; }
-    if (!candidate_scope(options)) { *error = "Incompatible isolated output options"; return MU_CONTEXT_ERROR; }
+    if (!mu_task_candidate_scope(options)) { *error = "Incompatible isolated output options"; return MU_CONTEXT_ERROR; }
     *error = "Cannot allocate task resources";
     t = calloc(1, sizeof(*t));
     if (t == NULL) return MU_CONTEXT_ERROR;
@@ -412,7 +261,7 @@ mu_context_result_t mu_task_open(const mu_task_options_t *options,
     }
     if (options->candidate.output) {
         char note[512];
-        /* candidate_scope validated the ASCII leaf. Reserve Context before
+        /* mu_task_candidate_scope validated the ASCII leaf. Reserve Context before
          * acquiring the lease so no fallible setup follows a successful open.
          * Neither the delivery path nor the oracle belongs in Context. */
         int n = snprintf(note, sizeof(note), "{\"isolated_output\":\"%s\",\"other_files\":\"read_only\","

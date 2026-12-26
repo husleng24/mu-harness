@@ -77,7 +77,7 @@ if(MU_BUILD_TESTS AND MU_BUILD_MODELS)
         get_target_property(mu_cli_libraries mu LINK_LIBRARIES)
         get_target_property(mu_cli_defs mu COMPILE_DEFINITIONS)
         function(mu_update_fixture target version)
-            add_executable(${target} app/cli.c app/run.c ${mu_update_sources} tests/update_transport.c)
+            add_executable(${target} app/main.c app/cli/run.c ${mu_update_sources} tests/update_transport.c)
             target_compile_definitions(${target} PRIVATE ${mu_cli_defs} MU_VERSION="${version}"
                 MU_UPDATE_TARGET="${mu_release_target}" MU_UPDATE_PUBLIC_KEY="${mu_fixture_key}"
                 MU_UPDATE_INSTALL_TEST)

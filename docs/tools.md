@@ -31,7 +31,7 @@ ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 \
 - `discovery.c`：按目录描述符遍历和字面文本检索，共用文件模块的稳定读取。
 - `process.c` 管理 Bash 脚本、后台参数、输出、信号、期限和进程回收。
 - [`candidate.h`](../adapters/tools/candidate.h)：可选的单任务受限候选区、输入快照和独立交付。
-- [`app/approval.h`](../app/approval.h)：参考 CLI 的逐次确认策略，不是工具或内核授权。
+- [`app/cli/approval.h`](../app/cli/approval.h)：参考 CLI 的逐次确认策略，不是工具或内核授权。
 
 以下调用假定已取得工作区读取许可，且 Host 已配置逐次授权回调。只读时将 `scope` 初始化为 `{0}`。
 

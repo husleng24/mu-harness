@@ -43,7 +43,7 @@ mu 0.2.0 (official, linux-x86_64-gnu-full-v1)
 
 ## 2. 先确定由谁更新
 
-[CMake](../CMakeLists.txt) 定义了项目版本 `0.1.0`，安装规则只把 `mu` 放入前缀的 `bin`。[发行构建配置](../cmake/update.cmake)与[命令路由](../app/cli.c)明确区分来源。2026-12-14 核对公开仓库时，`git ls-remote --tags origin` 和 `gh release list` 均为空。[Linux 工作流](../.github/workflows/linux.yml)做测试和评测。当前缺少可供用户升级的首个正式发行版。
+[CMake](../CMakeLists.txt) 定义了项目版本 `0.1.0`，安装规则只把 `mu` 放入前缀的 `bin`。[发行构建配置](../cmake/update.cmake)与[命令路由](../app/main.c)明确区分来源。2026-12-14 核对公开仓库时，`git ls-remote --tags origin` 和 `gh release list` 均为空。[Linux 工作流](../.github/workflows/linux.yml)做测试和评测。当前缺少可供用户升级的首个正式发行版。
 
 **为何只替换官方安装。** 同一个 `~/.local/bin/mu` 可能是只带 Codex 的工作台，也可能只提供认证或存储。[安装测试](../tests/install.cmake)还要求移动前缀后可继续使用。程序无法从文件名还原用户的源码、修改和 CMake 选项。在工作目录拉取主分支并重新编译会选错仓库，也可能改变用户启用的能力。当前也没有可委托的官方包管理渠道。
 
@@ -133,7 +133,7 @@ mu 0.2.0 (official, linux-x86_64-gnu-full-v1)
 **一次命令的顺序。**
 
 1. **确认对象。** 从运行中的官方构建身份和固定用户目录出发，不凭 `argv[0]`、PATH 搜索或当前工作区选目标。拒绝提权身份。逐级拒绝符号链接和不安全的可写目录，受管目录和单链接普通文件须属当前用户。持有已核对目录的描述符，对专属目录取非阻塞排他锁，锁后及提交前复核目录和运行副本身份。另一个升级正在运行、旧进程已被替换或不能确定目标时停止。
-2. **确定候选。** 不信任启动缓存，重新走第 3 节。等于或低于当前版本时明确报告并结束。固定本次已验签的标签、目标、长度和摘要。沿用[前台终端核对和旧输入清理](../app/approval.c)，在同一前台 stdin 和 stderr 展示版本与安全转义的路径，提示后只接受完整的 `y` 行。拒绝或输入中断立即停止。模型输出、工作台粘贴和旧工具审批不能代替确认。
+2. **确定候选。** 不信任启动缓存，重新走第 3 节。等于或低于当前版本时明确报告并结束。固定本次已验签的标签、目标、长度和摘要。沿用[前台终端核对和旧输入清理](../app/cli/approval.c)，在同一前台 stdin 和 stderr 展示版本与安全转义的路径，提示后只接受完整的 `y` 行。拒绝或输入中断立即停止。模型输出、工作台粘贴和旧工具审批不能代替确认。
 3. **暂存和验证。** 用户确认后，独占创建同目录 0600 临时普通文件。流式计数、计算 SHA-256，实际长度和摘要须完全匹配，不解压、不执行远端脚本。再设为用户可执行、同步并关闭写入句柄。Mac 端额外验证两种架构齐全、系统代码签名有效且符合预期发布者身份。仅在验证后以受控目录和最小环境运行该候选的 `--version` 和 `--help`，检查退出、版本、目标与服务清单，及早发现缺库或架构不符。子进程不继承模型凭证、终端输入或更新锁，超时和取消均回收。
 4. **切换。** 再检查取消和文件身份，以同目录重命名一次替换目录项，不原地清空或改写旧程序。Linux 采用 [renameat](https://man7.org/linux/man-pages/man2/rename.2.html) 和[目录同步](https://man7.org/linux/man-pages/man2/fsync.2.html)。Mac 按 [Apple 的签名程序更新要求](https://developer.apple.com/documentation/security/updating-mac-software)用新文件替换，单独验证 APFS 上的同步与断电恢复语义。复核已安装文件身份和版本，关闭并核对清理结果。确认成功后报告实际路径和需重新启动。已在运行的会话继续使用旧版本。
 
@@ -149,7 +149,7 @@ mu 0.2.0 (official, linux-x86_64-gnu-full-v1)
 
 ## 6. 应用边界与资源
 
-- [CLI 入口](../app/cli.c)在 TUI 参数兜底和 HTTPS 初始化之前处理 `--version`，单独路由更新命令。普通构建不增加网络、签名或线程依赖。[工作台视图](../app/tui/view.c)只展示应用交付的有界状态。应用私有的更新模块统一判断安装资格、版本、清单和文件切换。升级不注册为模型工具，不经过 Agent 调度，不改变 `mukernel`、通用 Host、提供方或公共 C 接口。
+- [CLI 入口](../app/main.c)在 TUI 参数兜底和 HTTPS 初始化之前处理 `--version`，单独路由更新命令。普通构建不增加网络、签名或线程依赖。[工作台视图](../app/tui/view.c)只展示应用交付的有界状态。应用私有的更新模块统一判断安装资格、版本、清单和文件切换。升级不注册为模型工具，不经过 Agent 调度，不改变 `mukernel`、通用 Host、提供方或公共 C 接口。
 - 复用已有 libcurl、OpenSSL Crypto 和[有界 JSON 解析](../adapters/shared/json.h)。[推理传输](../adapters/shared/http.h)只允许带调用额度的 POST 且拒绝重定向。更新使用独立的匿名 GET，不放宽模型传输规则，不计入推理额度。固定 User-Agent 为 `mu-harness-update`，不带模型、安装 ID、当前版本、任务、工作区、授权头、Cookie 或其他客户端凭证。GitHub 仍可看到来源 IP、请求时间和请求路径。
 - 清单从第 3 节的固定地址取得。下载路径只能由已验证的标签和本地已知目标组成，如 `https://github.com/husleng24/mu-harness/releases/download/v0.2.0/mu-linux-x86_64-gnu-full-v1`。绝不再次用 latest 选择程序。逐跳核对 HTTPS、证书、主机和标准端口，拒绝用户信息、降级和越界跳转。只允许同仓库的 GitHub 发行路径和 [GitHub 发行文件域名](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) `release-assets.githubusercontent.com`。不记录带临时参数的跳转地址。最终只接受完整的 200 响应。
 

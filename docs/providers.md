@@ -19,7 +19,7 @@
 
 ## 2. 当前装配
 
-[`app/provider.c`](../app/provider.c) 是 CLI 和 TUI 共用的配置与凭证所有者，不是新的模型函数表。它仅在任务开始前选择已编译的实现并返回现有 descriptor；[`app/run.c`](../app/run.c) 继续调用通用 Host。应用的 8 动作／64 KiB 内核执行预算与适配器的输出预留上界分别配置。
+[`app/provider.c`](../app/provider.c) 是 CLI 和 TUI 共用的配置与凭证所有者，不是新的模型函数表。它仅在任务开始前选择已编译的实现并返回现有 descriptor；[`app/cli/run.c`](../app/cli/run.c) 继续调用通用 Host。应用的 8 动作／64 KiB 内核执行预算与适配器的输出预留上界分别配置。
 
 - `--provider codex`：使用 mu 的独立 Codex 凭证缓存；过期要求显式刷新。
 - `--provider anthropic`：只复制 `MU_ANTHROPIC_API_KEY` 和可选 `MU_ANTHROPIC_WORKSPACE_ID`；不读取 Codex、Pi、Claude 或其他客户端缓存，不实现 Anthropic OAuth。
