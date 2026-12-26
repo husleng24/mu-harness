@@ -2,7 +2,7 @@
 
 基线 `e141623` · 独立工作树 `../mu-environment` · 分支 `refactor/environment-first`。先在此分支验收，不直接改主线。
 
-**进度：R5，待独立验收和首次实测。** 续做时读 [AGENTS.md](../AGENTS.md)、[架构](design.md)、本页当前阶段及相关头文件和测试。只更新这一行和末尾的验收摘要。旧 `implementation-plan.md` 是按需查阅的历史资料，不是本轮前置阅读；大段日志、样本、账本分开存放。
+**进度：R0–R4 已实现；R5 已实测，任务判据通过，原自动验收作业失败（见末尾）。** 续做时读 [AGENTS.md](../AGENTS.md)、[架构](design.md)、本页当前阶段及相关头文件和测试。只更新这一行和末尾的验收摘要。旧 `implementation-plan.md` 是按需查阅的历史资料，不是本轮前置阅读；大段日志、样本、账本分开存放。
 
 ## 目标和边界
 
@@ -65,4 +65,6 @@ mu-harness/
 - R0：独立工作树，基线最小 sanitizer 4/4，`mu-minimal` 的两次反馈为 7→8、9→10。
 - R1：`app/main.c` 分派，`app/options.c` 供 CLI/TUI 解析；入口回归 7/7。
 - R2：`host/` 保持通用；`app/coding/` 一次性绑定动作视图，负责固定验收参照并复查结果。会话协调不再编入 TUI worker；修正 Store 编译标志外泄后，任务、会话、授权、取消等 13/13。
-- R3–R4：`mu_environment` 从动作层独立；[入口](../environment/environment.h)、[原件](../environment/evidence/log.h)、[受限执行区](../environment/workspace/stage.h)、[直接调用](../tests/environment/test_environment.c)。取消描述符原样独立成头文件。动作适配器只借执行区，应用独占参照和发布路径。原有 JSON、审批、证据格式不变；MCP 仍使用 `tools/list`、`tools/call`。
+- R3–R4：`mu_environment` 从动作层独立；[入口](../environment/environment.h)、[原件](../environment/evidence/log.h)、[受限执行区](../environment/workspace/stage.h)、[直接调用](../tests/environment/test_environment.c)。取消描述符原样独立成头文件。动作适配器只借执行区，应用独占参照和发布路径。本地转移直接使用环境的条件写入，共用回执编码。原有 JSON、审批、证据格式不变；MCP 仍使用 `tools/list`、`tools/call`。
+- R5 离线：macOS 七提供方 Release 56/56；sanitizer 工作台含／不含 Store 52/52、41/41，本地动作 14/14，最小 Host、独立环境、内核、Store 分别 4/4、2/2、1/1、16/16。独立环境测试只链接环境与时钟库；原接口研究 8 项控制和 12 个离线位置通过。Linux [同版无密钥预检](https://github.com/husleng24/mu-harness/actions/runs/51907323687) Release 与 sanitizer 各 114/114，另含 10 项验收控制。
+- R5 实测：`bb2d049` 加实验文件，`78d5b04` 上仅跑一次。DeepSeek 取得源码和失败断言，受审修复后原测试通过；现场私有判据错误 630→0/1,764，临时交付回读一致。5/8 次请求，估算 ¥0.01120288。[原作业失败](https://github.com/husleng24/mu-harness/actions/runs/51907823594)：一次额外读取报错，后置步骤要求所有动作成功，未再次编译交付副本。独立离线复核了原账本和同摘要预检文件，未重跑模型。[证据、复核命令及限制](../benchmarks/decision/evidence/refactor/README.md)。
