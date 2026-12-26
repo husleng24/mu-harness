@@ -351,14 +351,13 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
 #endif
     if (approval.scope.mcp) {
         char info[8192];
-        mu_changes_untracked(mu_task_changes(task));
-        error = mu_mcp_start(approval.scope.mcp, &config.host.cancel);
+        error = mu_task_start_service(task);
         if (!error) error = mu_mcp_show(approval.scope.mcp, 0, info, sizeof(info));
         if (!error && !say(stderr, info)) error = "Cannot display MCP discovery";
         if (error) {
             (void)say(stderr, error); (void)say(stderr, "\nMCP unavailable. No inference sent.\n");
             if (mu_coding_env_stop(approval.scope.mcp, approval.scope.jobs, &receipt)) report_incomplete = 1;
-        } else if (mu_coding_env_record(approval.scope.mcp, approval.scope.jobs, &receipt)) report_incomplete = 1;
+        }
 #ifdef MU_WITH_STORE
         if (store && mu_store_checkpoint(store)) report_incomplete = 1;
 #endif
@@ -374,10 +373,13 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         if (children && (!say(stderr, "Child batch (unverified)\n") || !say(stderr,children) || !say(stderr,"\n")))
             report_incomplete = 1;
     }
-    if (mu_jobs_background(approval.scope.jobs) || approval.scope.mcp) {
-        if (mu_coding_env_stop(approval.scope.mcp, approval.scope.jobs, &receipt)) report_incomplete = 1;
-        if (!say(stderr, receipt.resources)) report_incomplete = 1;
+    error = mu_task_settlement(task);
+    if (error) {
+        (void)say(stderr, error); (void)say(stderr, "\n");
+        report_incomplete = 1;
     }
+    if ((mu_jobs_background(approval.scope.jobs) || approval.scope.mcp) &&
+        !say(stderr, receipt.resources)) report_incomplete = 1;
     if (mu_task_changes(task) && *cancel) report_cancelled = 1;
     else if (mu_task_changes(task)) {
         int complete = 0;

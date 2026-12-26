@@ -19,8 +19,8 @@ struct mu_task {
     mu_candidate_t *candidate;
     mu_local_scope_t scope;
     void *unclosed_tool, *unclosed_model;
-    const char *actual, *reference;
-    int used, planning;
+    const char *actual, *reference, *settlement;
+    int used, planning, service_attempted;
 };
 mu_task_options_t mu_task_options_defaults(void)
 {
@@ -291,6 +291,23 @@ const char *mu_task_warnings(mu_task_t *task) { return mu_skills_warnings(task->
 mu_jobs_t *mu_task_jobs(mu_task_t *task) { return task->env.jobs; }
 mu_candidate_t *mu_task_candidate(mu_task_t *task) { return task->candidate; }
 mu_mcp_t *mu_task_mcp(mu_task_t *task) { return task->env.mcp; }
+const char *mu_task_start_service(mu_task_t *t)
+{
+    const char *error;
+    if (!t->storage.kernel || t->used || !t->env.mcp || t->service_attempted)
+        return "No pending service startup";
+    t->service_attempted = 1;
+    error = mu_coding_env_start(&t->scope, &t->config.cancel);
+    if (mu_coding_env_record(t->env.mcp, t->env.jobs, t->scope.receipt))
+        error = "Cannot confirm service status";
+    t->settlement = error;
+    return error;
+}
+const char *mu_task_settlement(const mu_task_t *t)
+{
+    if (!t->storage.kernel || !t->used) return "No dispatched one-shot task";
+    return t->settlement;
+}
 int mu_task_attach_agents(mu_task_t *task, mu_delegation_t *queue)
 {
     if (task->used || !task->storage.kernel || task->planning || task->candidate || task->scope.delegate || !queue) return 1;
@@ -318,6 +335,7 @@ const char *mu_task_inspect(mu_task_t *t, int detail, char *text, size_t capacit
     int checked;
     *complete = 0;
     if (!t->used || !t->storage.kernel || !t->env.changes) return "No dispatched task report";
+    if (t->settlement) return t->settlement;
     checked = !t->actual || mu_changes_check(t->env.changes, t->actual, t->reference) == MU_CHECK_PASS;
     error = mu_changes_report(t->env.changes, NULL, detail, text, capacity, &status);
     *complete = !error && checked && !status.incomplete;
@@ -335,12 +353,16 @@ mu_result_t mu_task_run(mu_task_t *task, const mu_session_config_t *config,
 {
     mu_result_t rc;
     mu_session_config_t run = *config;
-    if (task->used || !task->storage.kernel) return MU_INVALID_STATE;
+    if (task->used || !task->storage.kernel || task->settlement) return MU_INVALID_STATE;
     begin_run(task);
     task->model = *model;
     mu_agents_begin(task->scope.delegate, &run.host, run.host.journal != NULL);
     rc = mu_session_run(&run, model, summary, &task->tools, &task->storage, task->context.input, result);
     mu_agents_end(task->scope.delegate);
+    /* Do not let a still-running writer invalidate the final inspection.
+     * A turn borrowing a conversation's resources never enters this path. */
+    if (mu_coding_env_stop(task->env.mcp, task->env.jobs, task->scope.receipt))
+        task->settlement = "Cannot confirm task process cleanup or status";
     if (rc == MU_OK) {
         task->unclosed_tool = result->main.unclosed_tool;
         task->unclosed_model = result->main.unclosed_model;

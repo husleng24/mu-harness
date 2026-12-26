@@ -62,6 +62,13 @@ failed:
     return error;
 }
 
+const char *mu_coding_env_start(const mu_local_scope_t *scope, const mu_cancel_t *cancel)
+{
+    if (!scope->exec || !scope->mcp) return "Service disabled";
+    mu_changes_untracked(scope->changes);
+    return mu_mcp_start(scope->mcp, cancel);
+}
+
 int mu_coding_env_record(mu_mcp_t *mcp, mu_jobs_t *jobs, mu_receipt_t *receipt)
 {
     mu_receipt_t sample;

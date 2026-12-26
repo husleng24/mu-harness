@@ -28,6 +28,12 @@ typedef struct {
 const char *mu_coding_env_bind(mu_coding_env_t *env, const mu_task_options_t *options,
     const mu_workspace_id_t *identity, mu_local_scope_t *scope);
 
+/** Start and discover a previously approved service between Runs. Requires
+ * execution consent and exclusive use of the service and change report. The
+ * program can have effects even if discovery fails. No receipt access until
+ * the caller joins any worker and samples the owners. No implicit retry. */
+const char *mu_coding_env_start(const mu_local_scope_t *scope, const mu_cancel_t *cancel);
+
 /** Sample both borrowed services into an optional task receipt, without
  * commands or log contents. NULL handles are allowed. Return zero on success;
  * leave the receipt unchanged on failure. */

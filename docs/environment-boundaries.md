@@ -1,6 +1,6 @@
 # Environment First 第二轮：从独立执行到独立任务能力
 
-**本次目标：完成 A 和 B（R6–R16），不止于边界拆分。进度：R6 已定；下一步 R7，尚未改运行代码。** 基线 `9da2f50`，工作树 `../mu-environment`，分支 `refactor/environment-first`。本页承接[第一轮 R0–R5](refactor-impl-plan.md)，不改其结论。续做先核对 `git status -sb`、提交、[工程约定](../AGENTS.md)、[架构](design.md)及本页当前阶段，再读涉及的头文件、调用者和测试。不以聊天摘要、目录名、旧分数或目标描述代替当前实现。进度和文末验收记录随提交更新；新证据推翻方案时写明调整理由。
+**本次目标：完成 A 和 B（R6–R16），不止于边界拆分。进度：R7 已接通服务生命周期；下一步 R8。** 基线 `9da2f50`，工作树 `../mu-environment`，分支 `refactor/environment-first`。本页承接[第一轮 R0–R5](refactor-impl-plan.md)，不改其结论。续做先核对 `git status -sb`、提交、[工程约定](../AGENTS.md)、[架构](design.md)及本页当前阶段，再读涉及的头文件、调用者和测试。不以聊天摘要、目录名、旧分数或目标描述代替当前实现。进度和文末验收记录随提交更新；新证据推翻方案时写明调整理由。
 
 ## R6：系统契约与验收问题
 
@@ -53,3 +53,4 @@ environment                    -> workspace, execution, evidence, platform -> OS
 ## 验收记录
 
 - R6：已核对基线代码、CMake 及 `nm` 依赖。基线独立环境用例 1/1、R5 离线复核控制 4/4；这些不是本轮实现的验收结果。
+- R7：先用 `tests/test_task.c` 复现无前端、首次调度预算为零时 `mu_task_run` 返回但自有进程未停止。现由单任务入口在返回前停止并采样，自有服务启动失败禁止再派发；会话仍按可继续性处理借用资源。CLI/TUI 共用经确认的服务启动。Release `task/run/agents/tui/tui_mcp/tui_jobs/resume/candidate_cli/cli` 9/9。

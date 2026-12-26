@@ -492,6 +492,9 @@ static void coding_environment(const char *root)
     o.scope = (mu_local_scope_t){.exec=1};
     CHECK(mu_task_open(&o, &config, &task, &error) == MU_CONTEXT_OK);
     CHECK(mu_task_changes(task) && mu_task_jobs(task) && mu_task_mcp(task));
+    CHECK(mu_task_settlement(task));
+    CHECK(mu_task_start_service(task) && !receipt.live);
+    CHECK(strstr(mu_task_start_service(task), "No pending"));
     {
         char text[512];
         int complete = 1;
@@ -501,6 +504,27 @@ static void coding_environment(const char *root)
         CHECK(mu_task_require(task, NULL, "other", "AGENTS.md", 0));
     }
     CHECK(!mu_task_close(task));
+
+    /* No CLI or cleanup callback: the one-shot owner must settle its own
+     * processes even when the first model dispatch cannot be funded. */
+    {
+        mu_memory_options_t memory = {0};
+        mu_session_config_t session = {.host=config, .policy=mu_memory_policy(&memory)};
+        mu_session_result_t result;
+        probe_t probe = {0};
+        mu_model_adapter_t model = {&probe, 8, 4096, open_probe, violate, ok, discard, ok};
+        const char *argv[] = {"sleep", "30", NULL};
+        char handle[MU_JOB_HANDLE];
+        mu_job_status_t status;
+        o.mcp_config = NULL;
+        CHECK(mu_task_open(&o, &config, &task, &error) == MU_CONTEXT_OK);
+        CHECK(!mu_jobs_launch(mu_task_jobs(task), ".", argv, 0, &config.cancel, handle));
+        CHECK(mu_task_run(task, &session, &model, NULL, &result) == MU_OK);
+        CHECK(!probe.round && result.error == MU_SESSION_BUDGET);
+        CHECK(!mu_jobs_status(mu_task_jobs(task), handle, &status) && status.done && status.stopped);
+        CHECK(!mu_task_settlement(task) && !receipt.live && strstr(receipt.resources, handle));
+        CHECK(!mu_task_close(task));
+    }
 }
 
 static void boundaries(const char *root)

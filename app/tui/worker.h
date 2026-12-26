@@ -97,8 +97,8 @@ typedef struct {
  * fresh approval. Borrows tree exclusively until worker close. */
 mu_tui_worker_t *mu_tui_worker_start_tree(mu_tui_tree_t *tree, const char *args, const char **error);
 /** Start a previously approved local MCP service and discover its tools.
- * Borrows the service until join. Same cancellation/close contract as shell. */
-mu_tui_worker_t *mu_tui_worker_start_mcp(mu_mcp_t *service, const char **error);
+ * Borrows the service and report until join. Same cancellation/close contract as shell. */
+mu_tui_worker_t *mu_tui_worker_start_mcp(const mu_local_scope_t *scope, const char **error);
 /** Copy metadata/approval and publish immutable record borrows; worker and out
  * must be live/non-NULL, out is UI-owned and not concurrently accessed. */
 void mu_tui_worker_snapshot(mu_tui_worker_t *worker, mu_tui_snapshot_t *out);

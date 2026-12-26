@@ -138,6 +138,14 @@ mu_candidate_t *mu_task_candidate(mu_task_t *task);
 /** Borrow the CLI's optional configured service until task close. Discovery
  * must complete before Run. No discovery or refresh during a Run. */
 mu_mcp_t *mu_task_mcp(mu_task_t *task);
+/** After explicit approval and any required durable reservation, start and
+ * sample the owned one-shot service once. On error do not dispatch. Close
+ * retains responsibility for any unresolved process. */
+const char *mu_task_start_service(mu_task_t *task);
+/** After mu_task_run, NULL means the one-shot owner's services were stopped
+ * and any requested receipt sampled. Otherwise inspect locally and close;
+ * do not deliver. This is separate from Host and session outcomes. */
+const char *mu_task_settlement(const mu_task_t *task);
 /** Bind an optional queue after the one-shot workspace and durable budget
  * have been loaded. The queue outlives the Run. Return zero on success. */
 int mu_task_attach_agents(mu_task_t *task, mu_delegation_t *queue);
@@ -145,6 +153,8 @@ int mu_task_attach_agents(mu_task_t *task, mu_delegation_t *queue);
  * at open (a journal may be attached before dispatch). Model configuration must
  * outlive cleanup. The task owns retained main model/tool cleanup; the caller
  * owns any unclosed_summary in the result. History borrows task storage.
+ * Stops owned services even on dispatch failure; inspect mu_task_settlement.
+ * Does not stop externally borrowed services.
  * @return mu_session_run status; reuse or passing a conversation turn returns
  * MU_INVALID_STATE without dispatch.
  */

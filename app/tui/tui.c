@@ -1039,10 +1039,8 @@ int mu_tui_command(int argc, char **argv, const volatile sig_atomic_t *cancel, m
                 ui->receipt.local_request = 0;
                 if ((error = sync_jobs(ui,1)) != NULL) goto failed;
             }
-            if (allow && !blocked && service) {
-                mu_changes_untracked(ui->env.changes);
-                if (!ui->shell.worker && (error = sync_jobs(ui, 1)) != NULL) goto failed;
-            }
+            if (allow && !blocked && service && !ui->shell.worker &&
+                (error = sync_jobs(ui, 1)) != NULL) goto failed;
             if (allow && !blocked && background) {
                 const char *problem;
                 mu_changes_untracked(ui->env.changes);

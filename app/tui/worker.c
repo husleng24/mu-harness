@@ -2,7 +2,7 @@
 #include "worker.h"
 #include "shared/image_limits.h"
 #include "actions/shell.h"
-#include "mcp/mcp.h"
+#include "coding_env.h"
 #include "actions/skills.h"
 #include "actions/changes.h"
 #include <errno.h>
@@ -21,7 +21,7 @@ struct mu_tui_worker {
     mu_conversation_t *session;
     int owns_session;
     mu_tui_channel_t *channel;
-    mu_mcp_t *mcp;
+    mu_local_scope_t service;
     mu_tui_tree_t *tree;
     mu_shell_t *shell;
     mu_shell_config_t shell_config;
@@ -307,7 +307,7 @@ static void *execute_shell(void *context)
             error = mu_trees_accept(t->owner,t->changes,&cancel,t->text,sizeof(t->text));
             t->uncertain = mu_trees_uncertain(t->owner);
         } else error = mu_trees_review(t->owner,w->text,&cancel,t->text,sizeof(t->text),&t->pending);
-    } else if (w->mcp) error = mu_mcp_start(w->mcp, &cancel);
+    } else if (w->service.mcp) error = mu_coding_env_start(&w->service, &cancel);
     else error = mu_shell_run(&w->shell_config, w->text, &cancel, &w->shell, &report);
     lock(w);
     w->view.shell = report;
@@ -361,12 +361,12 @@ mu_tui_worker_t *mu_tui_worker_start_tree(mu_tui_tree_t *tree, const char *args,
     if (args) strcpy(w->text,args);
     return start(w,execute_shell,error);
 }
-mu_tui_worker_t *mu_tui_worker_start_mcp(mu_mcp_t *service, const char **error)
+mu_tui_worker_t *mu_tui_worker_start_mcp(const mu_local_scope_t *scope, const char **error)
 {
-    mu_tui_worker_t *w = calloc(1, sizeof(*w));
+    mu_tui_worker_t *w;
     *error = "Cannot start MCP discovery worker";
-    if (!w) return NULL;
-    w->mcp = service;
+    if (!scope->exec || !scope->mcp || !(w = calloc(1, sizeof(*w)))) return NULL;
+    w->service = (mu_local_scope_t){.exec=1, .mcp=scope->mcp, .changes=scope->changes};
     return start(w, execute_shell, error);
 }
 mu_tui_worker_t *mu_tui_worker_start_shell(const mu_tui_setup_t *setup,
