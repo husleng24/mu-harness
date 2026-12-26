@@ -84,6 +84,11 @@ static int streams(const mu_process_t *p, int *input, int *writer, int output[2]
         int ok = make_pipe(pair);
         *input = pair[0]; *writer = pair[1];
         if (!ok || fcntl(*input, F_SETFL, 0) || fcntl(*writer, F_SETFL, O_NONBLOCK)) return 0;
+#ifdef __APPLE__
+        /* Darwin can deliver a broken pipe signal to a different thread.
+         * Keep EPIPE on this writer without changing the embedder's policy. */
+        if (fcntl(*writer, F_SETNOSIGPIPE, 1)) return 0;
+#endif
     } else *input = above_standard(open("/dev/null", O_RDONLY | O_CLOEXEC));
     return *input >= 0 && make_pipe(output) && make_pipe(errors);
 }

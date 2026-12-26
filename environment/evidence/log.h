@@ -58,6 +58,8 @@ const char *mu_jobs_read(mu_jobs_t *jobs, const char *handle, int stream, uint64
     unsigned char *data, size_t capacity, uint64_t *first, size_t *size, mu_job_status_t *status);
 /** Queue one authorized write without recording the input. A NULL result
  * means accepted, not consumed. eof closes a pipe after the queued bytes.
+ * Inspect terminal status for pending bytes and write errors. A broken
+ * input pipe must not require the caller to ignore SIGPIPE process-wide.
  * PTY output can echo input. Refuses a second pending write or PTY EOF. */
 const char *mu_jobs_send(mu_jobs_t *jobs, const char *handle, const unsigned char *data, size_t size, int eof);
 /** Request group termination, drain and join. No signal uses a persisted PID.

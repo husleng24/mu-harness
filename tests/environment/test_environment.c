@@ -26,6 +26,7 @@ static void background(const char *path, const mu_workspace_id_t *id)
 {
     char arg[] = "a b;false", handle[MU_JOB_HANDLE];
     const char *argv[] = {"sh", "-c", "read x && printf '%s:%s' \"$1\" \"$x\"", "fixture", arg, NULL};
+    const char *closed[] = {"sh", "-c", "exec 0<&-; printf ready; exec sleep 10", NULL};
     mu_cancel_t cancel = {0}, stop = {cancelled, NULL};
     mu_jobs_t *jobs = mu_jobs_log_open();
     mu_job_status_t status;
@@ -47,6 +48,23 @@ static void background(const char *path, const mu_workspace_id_t *id)
     CHECK(!mu_jobs_read(jobs, handle, 0, 0, bytes, sizeof(bytes), &first, &n, &status));
     CHECK(!first && n == 12 && !memcmp(bytes, "a b;false:ok", n));
     CHECK(!mu_jobs_forget(jobs, handle) && mu_jobs_status(jobs, handle, &status));
+    /* Force a broken input pipe while the peer is still running. Neither
+     * queue acceptance nor a successful launch establishes consumption. */
+    CHECK(!mu_jobs_launch(jobs, ".", closed, 0, &cancel, handle));
+    for (i = 0; i < 2500; ++i) {
+        CHECK(!mu_jobs_status(jobs, handle, &status));
+        if (status.next[0] == 5 || status.done) break;
+        (void)poll(NULL, 0, 2);
+    }
+    CHECK(status.next[0] == 5 && !status.done);
+    CHECK(!mu_jobs_send(jobs, handle, (const unsigned char *)"lost", 4, 1));
+    for (i = 0; i < 2500; ++i) {
+        CHECK(!mu_jobs_status(jobs, handle, &status));
+        if (status.done) break;
+        (void)poll(NULL, 0, 2);
+    }
+    CHECK(status.done && status.closed && !status.cleanup && status.pending == 4);
+    CHECK(status.error && !strcmp(status.error, "stdin_write") && !mu_jobs_forget(jobs, handle));
     CHECK(!mu_jobs_launch(jobs, ".", argv, 0, &cancel, handle));
     CHECK(!mu_jobs_stop_all(jobs) && !mu_jobs_status(jobs, handle, &status));
     CHECK(status.done && status.stopped && !status.cleanup && !mu_jobs_close(jobs));
