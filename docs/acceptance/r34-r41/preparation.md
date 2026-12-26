@@ -31,6 +31,24 @@ python3 -B benchmarks/goal/blind.py export "$@" "$PIN" "$CACHE" "$INDEX_SHA256" 
 
 每次观测绑定新的随机值、JOB 和整盘摘要。核对只读设备、网络、干净状态、完整 HEAD 与 Git 树，最后重新读取全部盘。私有目录保留 probe.job 与 probe.log。只在全部完成后调用 seal.prepare 并写入 draft，外部只接收题数和整体摘要。回调属于信任边界，解析器无法证明伪造回调的真实性。此草稿仍没有 plan_sha256，不能启动正式请求。实际控制、相应版本冻结与解封顺序保持不变。
 
+### 通过受信启动器观测九个初始工作区
+
+[observe.py](../../../benchmarks/goal/observe.py) 为上面的 freeze 接入现有 [amd64 启动器](../../../tests/guest/amd64/boot.py)。命令会实际依次启动九台全新离线客机。仅独立准备方在核验过本地镜像、crane、PATH 中的 qemu-system-x86_64 和 [Alpine 输入](amd64.md)后运行。沿用首次预锁步骤的四个位置参数，使用固定的 PIN 和镜像获取时保存的 INDEX_SHA256。
+
+```sh
+set -eu
+umask 077
+store=$(mktemp -d)
+python3 -B benchmarks/goal/observe.py "$manifest" "$ARCHIVE" "$PRIVATE_LOCK" "$HISTORY" \
+  "$PIN" "$CACHE" "$INDEX_SHA256" "$CRANE" "$store" --inputs "$INPUTS_AMD64"
+```
+
+PIN 包含清单中 tasks 的完整内容。补全 D2 或 D3 的 image_sha256、input_sha256 会改变 PIN。保留原始清单及预锁值，核对仅补入同一题的实测摘要，并确认原六个位置、归档、授权和历史材料未变。按原命令另存新版本的预锁值与变更依据。不得覆盖旧值或在本命令中自动重算替换。
+
+启动前仅核验已有本地索引、镜像描述和层是否齐备，不下载缺失项。每次装盘再核验各层内容。每台客机 2 vCPU、8192 MiB，QEMU 限时 1800 秒，启动及回收另留 60 秒。启动器的合并输出最多 64 KiB。超时或超量时终止进程组，启动器返回非零即停止。boot.failed 可能只保存失败输出的前缀。成功退出的完整合并输出保存在对应位置的 boot.raw。仅允许在 INITRD 后、首行串口输出前移除 QEMU 已知的 HT 和 cmp-legacy 两种提示，每种最多两行。其余内容仍按完整协议核对。
+
+外部成功输出仅含题数和整体摘要。保留整个私有目录供独立复验，失败时不发布任何草稿。该步骤没有执行参考解、判题或模型任务。使用 `python3 -B -m unittest discover -s benchmarks/goal -p test_observe.py` 仅运行合成进程回归，不启动实际客机。
+
 ## 既有独立回执的只读复核
 
 沿用[本轮授权](approval.json)和[原封存索引](../../../benchmarks/goal/holdout.json)。按[准备说明](trials.md)先核对本地归档和原始历史，取得独立的实测材料，不重抽。输入保持只读且核验期间没有并行写入者。
