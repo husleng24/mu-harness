@@ -2,7 +2,7 @@
 
 > **Design the environment, not the workflow. Provide primitives, not prescriptions.**
 
-This document defines the responsibilities and guarantees that span modules. See the [public headers](../include/) for exact C calling contracts, [extension boundaries](#9-extension-boundaries) for the specifications of individual capabilities, the [Environment First plan](environment-boundaries.md) for current acceptance, and the [historical plan](implementation-plan.md) for earlier milestones and limitations.
+This document defines the responsibilities and guarantees that span modules. See the [public headers](../include/) for exact C calling contracts, [extension boundaries](#9-extension-boundaries) for the specifications of individual capabilities, the [Environment First plan](environment-completion.md) for current acceptance, and the [historical plan](implementation-plan.md) for earlier milestones and limitations.
 
 [Principles](#2-architectural-principles) · [Concepts](#3-core-concepts) · [Dependencies](#4-architecture-and-dependencies) · [Execution](#5-execution-model) · [Commit protocol](#62-commit-protocol) · [Failures](#72-error-categories) · [Security](#8-execution-environment-and-security) · [Review](#10-architecture-decision-criteria)
 
@@ -96,7 +96,7 @@ mu-harness/
 └── docs/          # Architecture and module specifications
 ```
 
-The CLI and TUI submit tasks to the coding application. It owns task resources, lends scoped access to action adapters, and decides how to verify and deliver results. The Host dispatches through adapter contracts; it neither creates the local environment nor knows its operations. An action adapter translates between requests and environment operations. Local callers can use those operations without a model, kernel requests, adapter callbacks, or tool JSON. Only an authorized caller may supply the resources for an operation. Execution facts do not grant further access.
+Environment First is the default architecture, not a frontend mode. It grants no permissions and implies no sandbox. The CLI and TUI submit tasks to the coding application. It owns task resources, lends scoped access to action adapters, and decides how to verify and deliver results. The Host dispatches through adapter contracts; it neither creates the local environment nor knows its operations. An action adapter translates between requests and environment operations. Local callers can use those operations without a model, kernel requests, adapter callbacks, or tool JSON. Only an authorized caller may supply the resources for an operation. Execution facts do not grant further access.
 
 The application owns service lifetimes, project guidance, baseline selection, verification and delivery. Git and MCP use environment operations rather than model action messages to run programs. Local verification and delivery must not require an action adapter. For new work, derive application reports and wire observations from the same execution facts. Only the Host commits observations; a local receipt is not a second public history. Reading a historical wire record still requires its original decoder.
 

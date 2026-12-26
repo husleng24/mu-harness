@@ -1,6 +1,6 @@
 # Environment First 第二轮：从独立执行到独立任务能力
 
-**进度：A（R6–R11）与 B（R12–R16）已完成本地实现和离线验收。** B 是显式嵌入的专用 Linux 后端，不是普通 CLI 的默认权限或真实模型结论。 基线 `9da2f50`，工作树 `../mu-environment`，分支 `refactor/environment-first`。本页承接[第一轮 R0–R5](refactor-impl-plan.md)，不改其结论。续做先核对 `git status -sb`、提交、[工程约定](../AGENTS.md)、[架构](design.md)及本页当前阶段，再读涉及的头文件、调用者和测试。不以聊天摘要、目录名、旧分数或目标描述代替当前实现。进度和文末验收记录随提交更新；新证据推翻方案时写明调整理由。
+**进度：A（R6–R11）与 B（R12–R16）已完成本地实现和离线验收。** B 是显式嵌入的专用 Linux 后端，不是普通 CLI 的默认权限或真实模型结论。后续见[第三轮架构完成计划](environment-completion.md)。基线 `9da2f50`，工作树 `../mu-environment`，分支 `refactor/environment-first`。本页承接[第一轮 R0–R5](refactor-impl-plan.md)，不改其结论。续做先核对 `git status -sb`、提交、[工程约定](../AGENTS.md)、[架构](design.md)及本页当前阶段，再读涉及的头文件、调用者和测试。不以聊天摘要、目录名、旧分数或目标描述代替当前实现。进度和文末验收记录随提交更新；新证据推翻方案时写明调整理由。
 
 ## R6：系统契约与验收问题
 
