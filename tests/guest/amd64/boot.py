@@ -1,4 +1,4 @@
-"""Boot an offline, disposable Linux x86_64 guest using QEMU TCG."""
+"""Boot an offline, disposable Linux x86_64 guest using QEMU TCG or explicitly requested KVM."""
 
 import argparse
 import gzip
@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import platform
 from pathlib import Path
 import re
 import stat
@@ -81,8 +82,12 @@ def pack(directory, inputs, job, sectors, fixture):
         print("INITRD", hashlib.file_digest(stream, "sha256").hexdigest(), flush=True)
 
 
-def command(memory, cpus, disk):
-    args = ["qemu-system-x86_64", "-machine", "pc", "-accel", "tcg,thread=multi", "-cpu", "max",
+def command(memory, cpus, disk, *, kvm=False):
+    if kvm and (platform.system() != "Linux" or platform.machine() != "x86_64"):
+        raise ValueError("KVM requires a Linux x86_64 host")
+    # Exactly one accelerator. A refused acceleration request must stop the boot.
+    accel, cpu = ("kvm", "host") if kvm else ("tcg,thread=multi", "max")
+    args = ["qemu-system-x86_64", "-machine", "pc", "-accel", accel, "-cpu", cpu,
             "-smp", str(cpus), "-m", str(memory), "-no-user-config", "-nodefaults", "-no-reboot",
             "-display", "none", "-serial", "stdio", "-serial", "file:receipt",
             "-monitor", "none", "-nic", "none",
@@ -117,11 +122,14 @@ def boot(args, directory):
         if not stat.S_ISREG(info.st_mode) or info.st_size <= 0 or info.st_size % 512:
             raise ValueError("Supply a nonempty regular raw disk or tar aligned to 512 bytes")
         sectors = info.st_size // 512
+    cmd = command(args.memory, args.cpus, disk, kvm=args.kvm)
     job = (args.job or HERE / "smoke.sh").read_bytes()
     print("JOB", digest(job), "MEMORY_MIB", args.memory, "CPUS", args.cpus, flush=True)
+    if args.kvm:
+        print("ACCEL_REQUEST=kvm", flush=True)
     pack(directory, args.inputs, job, sectors, fixture)
     try:
-        result = subprocess.run(command(args.memory, args.cpus, disk), cwd=directory, stdin=subprocess.DEVNULL,
+        result = subprocess.run(cmd, cwd=directory, stdin=subprocess.DEVNULL,
                                 stderr=subprocess.STDOUT, timeout=args.timeout,
                                 env={"PATH": os.environ.get("PATH", os.defpath), "LC_ALL": "C"})
     except subprocess.TimeoutExpired as error:
@@ -143,6 +151,7 @@ def main():
     parser.add_argument("--inputs", type=Path, required=True)
     parser.add_argument("--disk", type=Path, help="Read-only, sector-aligned regular file for /dev/vda")
     parser.add_argument("--job", type=Path, help="Trusted guest setup script executed as root with /bin/sh -e")
+    parser.add_argument("--kvm", action="store_true", help="Require KVM on Linux x86_64, with no fallback")
     parser.add_argument("--memory", type=int, default=384, help="Guest RAM in MiB")
     parser.add_argument("--cpus", type=int, default=1)
     parser.add_argument("--timeout", type=int, default=120, help="QEMU wall time in seconds")

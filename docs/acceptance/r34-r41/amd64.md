@@ -52,3 +52,17 @@ python3 -B tests/guest/amd64/boot.py --inputs "$inputs" \
 - `--disk` 仅接收非空普通文件，不跟随末级符号链接。若 tar.gz 末尾不足整扇区，准备方在私有副本尾部补零至 512 字节的整数倍，保留原长及原摘要。调用方单独核验任务身份、归档路径、内容和摘要，运行时保持副本不变。QEMU 使用只读 raw 格式，禁用默认设备、网络、监视器和共享目录。客机复查 `/dev/vda` 只读标志和扇区数。
 - [init](../../../tests/guest/amd64/init) 挂载 proc、sysfs、devtmpfs、devpts 和临时文件系统，确认只有 lo 后启用回环。显式指定的 `--job` 仅接受受信准备脚本，以客机 root 执行 `/bin/sh -e /job`。用户提供的磁盘不会自动解包或执行。脚本可在空的 `/mnt` 挂载 nosuid,nodev 的 tmpfs，使用 `tar -xzf /dev/vda -C /mnt` 恢复核验过的归档。处理绝对链接时只在对应根内解析。用 `chroot --userspec=1000:1000 --groups= /mnt ...` 降权后才能执行项目命令。脚本还须隔离项目进程、判题数据和设备，约束输出、清理并检查每一步的结果。
 - 控制台实时透传。独立的受限串口传送脚本退出码。启动器要求 QEMU 正常退出且回执恰为 0，才返回成功。调用方检查进程退出码和单独的判题证据。超时会终止并回收 QEMU，启动或执行失败不会在宿主重试项目命令。
+
+## 复核计时敏感的题目
+
+Eicrud 原有测试在跨架构 TCG 上有不稳定超时。保留原始测试时限。现在可在另行核准的、支持 KVM 的 Linux x86_64 部署上，按相同输入启动全新的一次性判题客机。只由专用环境中的受信部署者启动。普通 CLI、项目和模型不得访问虚拟化设备。这个选项不为当前任务授予机器访问权限。
+
+```sh
+python3 -B tests/guest/amd64/check.py --inputs "$inputs" --kvm
+python3 -B tests/guest/amd64/boot.py --inputs "$inputs" --disk "$disk" \
+  --job "$job" --memory 8192 --cpus 2 --timeout 1800 --kvm
+```
+
+显式要求 KVM 只设置 `-accel kvm -cpu host`，没有第二种加速器。非 Linux x86_64 会在打包前停止。设备、能力或启动失败也必须终止。保留 ACCEL_REQUEST=kvm 和独立退出回执。默认 TCG 的命令在加盘与不加盘时均和 2ed1182 相同。Mac 原生执行 --kvm 返回 1，未启动，不能据此推断 KVM 可用。`python3 -B tests/guest/test_amd64.py` 的三项测试只核对参数和拒绝，不访问 KVM。
+
+若实际更换执行平台，须在首个请求前登记新平台、固定工具链、policy.accelerator 和计划摘要，并在同一平台重新核对判题、各端权限、预算和完整客户端工作区。保留本次失败，不跨平台拼接合格记录。总检查要求每对判题、已核验提交和冻结策略的加速器一致。早期只支持 TCG 的日志按 tcg 解释。密封准备方读盘核对身份继续沿用 TCG，不对保留题运行判题或模型。

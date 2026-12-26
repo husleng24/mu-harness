@@ -482,6 +482,7 @@ class VerifierTests(unittest.TestCase):
                              ('grade_D1', lambda x: x['rows'][0]['rewards'].update(reward=1)),
                              ('grade_D1', lambda x: x['rows'][1].update(tree=digest('different')[:40])),
                              ('grade_D1', lambda x: x['rows'][1].update(guest_exit=1)),
+                             ('grade_D1', lambda x: x['rows'][1].update(accelerator='kvm')),
                              ('grade_D1', lambda x: x['rows'][1].update(patch_sha256=digest(''))),
                              ('grade_D1', lambda x: x['disk'].update(disk_sha256=digest('different')))]:
             original = self.read(row)

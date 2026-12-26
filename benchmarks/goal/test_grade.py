@@ -29,6 +29,15 @@ class Grade(unittest.TestCase):
         rows = [grade.parse(self.receipt(c), self.task, c) for c in ("nop", "oracle")]
         grade.v.deep_swe.verify_controls(self.task, rows)
 
+    def test_accelerator_receipt(self):
+        raw = self.receipt("nop")
+        self.assertEqual(grade.parse(raw, self.task, "nop")["accelerator"], "tcg")
+        boot = b"ACCEL_REQUEST=kvm\n"
+        self.assertEqual(grade.parse(boot+raw, self.task, "nop")["accelerator"], "kvm")
+        for prefix in [boot+boot, b"ACCEL_REQUEST=unknown\n"]:
+            with self.assertRaises(ValueError):
+                grade.parse(prefix+raw, self.task, "nop")
+
     def test_stale_control(self):
         with self.assertRaisesRegex(ValueError, "unexpected control"):
             grade.parse(self.receipt("nop"), self.task, "oracle")

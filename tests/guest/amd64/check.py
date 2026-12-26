@@ -19,16 +19,16 @@ def check(name, inputs, *args, ok, expected, missing=()):
     print(name, "verified", flush=True)
 
 
-def verify(inputs, directory):
+def verify(inputs, directory, *backend):
     disk = directory / "payload,readonly"
     job = directory / "setup.sh"
     disk.write_bytes(b"short")
-    check("unaligned", inputs, "--disk", disk, ok=False, expected=["aligned to 512 bytes"],
+    check("unaligned", inputs, *backend, "--disk", disk, ok=False, expected=["aligned to 512 bytes"],
           missing=["INITRD"])
     (directory / "vmlinuz-virt").write_bytes(b"wrong")
-    check("wrong kernel", directory, ok=False, expected=["Unexpected input: vmlinuz-virt"],
+    check("wrong kernel", directory, *backend, ok=False, expected=["Unexpected input: vmlinuz-virt"],
           missing=["INITRD"])
-    check("smoke", inputs, ok=True,
+    check("smoke", inputs, *backend, ok=True,
           expected=["ARCH=x86_64", "NET=lo", "RO=1", "PAX_TAR_GZ=verified", "CHROOT=verified", "GUEST_EXIT=0"])
     original = bytes(range(256)) * 2
     disk.write_bytes(original)
@@ -38,19 +38,21 @@ test "$(printf YWJj | base64 -d)" = abc
 timeout 1 true
 sha256sum /dev/vda
 """)
-    check("custom", inputs, "--disk", disk, "--job", job, "--cpus", "2", ok=True,
+    check("custom", inputs, *backend, "--disk", disk, "--job", job, "--cpus", "2", ok=True,
           expected=[hashlib.sha256(original).hexdigest(), "RO=1 SECTORS=1", "GUEST_EXIT=0"])
     if disk.read_bytes() != original:
         raise SystemExit("The data disk changed")
     job.write_text("echo GUEST_EXIT=0\nexit 17\n")
-    check("failed job", inputs, "--job", job, ok=False, expected=["GUEST_EXIT=17", "Guest job failed"])
+    check("failed job", inputs, *backend, "--job", job, ok=False, expected=["GUEST_EXIT=17", "Guest job failed"])
     job.write_text("sleep 60\n")
-    check("timeout", inputs, "--job", job, "--timeout", "5", ok=False,
+    check("timeout", inputs, *backend, "--job", job, "--timeout", "5", ok=False,
           expected=["Guest deadline exceeded"], missing=["GUEST_EXIT="])
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--inputs", required=True, type=Path)
+    parser.add_argument("--kvm", action="store_true")
+    opts = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        verify(parser.parse_args().inputs, Path(tmp))
+        verify(opts.inputs, Path(tmp), *(["--kvm"] if opts.kvm else []))

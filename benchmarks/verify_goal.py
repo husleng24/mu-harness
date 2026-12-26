@@ -280,7 +280,12 @@ def check_control(m, group, name, item, *, rebuilt=False, rejected=False):
             require(disk['config_sha256'] == task['image_sha256'] and integer(disk['bytes'], 1) % 512 == 0
                     and disk['disk_sha256'] == identity['disk_sha256'] == task['input_sha256']
                     and identity['clean'] is True, 'grader disk or initial tree drift')
+            # Original TCG-only logs predate the explicit accelerator choice.
+            accelerator = item['rows'][0].get('accelerator', 'tcg')
+            require(accelerator in ('tcg', 'kvm') and (rejected or not m['policy'] or
+                    accelerator == m['policy'].get('accelerator', 'tcg')), 'wrong grader accelerator')
             for n, run in enumerate(item['rows']):
+                require(run.get('accelerator', 'tcg') == accelerator, 'mixed grader accelerators')
                 require(run['head'] == identity['head'] and run['tree'] == identity['tree']
                         and integer(run['guest_exit']) == 0 and integer(run['cpu']) == 2
                         and integer(run['memory_mib']) == 8192, 'different grader environments')
@@ -628,6 +633,7 @@ def score(m, row, data, ledger, grader):
             fingerprint(proof['tree'], 40)
             require(proof['base'] == base['head'] != data['git_commit'] == proof['tip']
                     and proof['tree'] != base['tree'] and proof['patch_sha256'] == data['diff_sha256'] != sha(b'')
+                    and proof.get('accelerator', 'tcg') == grader['rows'][0].get('accelerator', 'tcg')
                     and proof['input_sha256'] == data['input_sha256']
                     and proof['verifier_sha256'] == data['verifier_sha256']
                     and proof['rewards'] == data['rewards'] and proof['ancestor'] is True

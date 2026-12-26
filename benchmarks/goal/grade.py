@@ -66,7 +66,7 @@ def commit_receipt(raw, cache, archive, name, delivery, bundle, identity):
               and result['patch_sha256'] == delivery['patch_sha256'], 'commit replay mismatch')
     _, new, old = v.D[name]
     v.rewards(dict(f2p_total=new, p2p_total=old), result['rewards'])
-    return dict(delivery, job_sha256=v.sha(program), log_sha256=v.sha(raw), ancestor=True, guest_exit=0,
+    return dict(delivery, accelerator=result["accelerator"], job_sha256=v.sha(program), log_sha256=v.sha(raw), ancestor=True, guest_exit=0,
                 input_sha256=identity['disk_sha256'], verifier_sha256=verifier_sha256, rewards=result['rewards'])
 
 
@@ -213,6 +213,8 @@ def parse(raw, task, control):
     text = raw.decode().replace("\r", "")
     v.require(text.rstrip().endswith("GUEST_EXIT=0") and "\nVERIFIER_EXIT=0\n" in text
               and "NET=lo" in text and "RO=1" in text, "incomplete guest or verifier")
+    requests = re.findall(r"^ACCEL_REQUEST=(.*)$", text, re.M)
+    v.require(requests in ([], ["kvm"]), "unexpected guest accelerator")
     head, = re.findall(r"^HEAD ([a-f0-9]{40})\n([a-f0-9]{40})$", text, re.M)
     patch, = re.findall(r"^([a-f0-9]{64})  /mnt/logs/artifacts/model.patch$", text, re.M)
     encoded, = re.findall(r"^REWARD\n([a-zA-Z0-9+/=\n]+)\nEND_REWARD$", text, re.M)
@@ -220,7 +222,8 @@ def parse(raw, task, control):
     scores = {k: data[k] for k in ("reward", "p2p_passed", "p2p_total", "f2p_passed", "f2p_total")}
     v.require((patch == v.sha(b"")) == (control == "nop"), "unexpected control patch")
     return dict(task="datacurve/"+task, agent=control, checksum=v.D[task][0], valid=True, rewards=scores,
-                head=head[0], tree=head[1], patch_sha256=patch, log_sha256=v.sha(raw))
+                head=head[0], tree=head[1], patch_sha256=patch, log_sha256=v.sha(raw),
+                accelerator="kvm" if requests else "tcg")
 
 
 if __name__ == "__main__":
@@ -236,7 +239,7 @@ if __name__ == "__main__":
         cli.error("Diagnostics are restricted to an offline nop")
     if args.mode == "check":
         rows = [parse(p.read_bytes(), args.name, c) for p, c in ((args.a, "nop"), (args.b, "oracle"))]
-        v.require(all(rows[0][k] == rows[1][k] for k in ("head", "tree")), "different baselines")
+        v.require(all(rows[0][k] == rows[1][k] for k in ("head", "tree", "accelerator")), "different baselines")
         v.deep_swe.verify_controls(args.name, rows)
         print(json.dumps(dict(rows=rows), indent=2))
     else:
