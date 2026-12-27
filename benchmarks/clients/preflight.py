@@ -188,9 +188,9 @@ def run(cache, inputs, runtime, profile, *, project=None, edits=False, delivery=
                 files = [("guest.py", "guest.py", 0o100644), ("attempt_wire.py", "attempt_wire.py", 0o100644)]
                 if delivery:
                     files.extend((name, name, 0o100644) for name in (
-                        "joint_project.py", "joint_shell.py", "edit_fixture.py", "edit_job.py", "delivery_fixture.py"))
+                        "workspace_view.py", "native_shell.py", "native_project.py", "joint_project.py", "joint_shell.py", "edit_fixture.py", "edit_job.py", "delivery_fixture.py"))
                     files.extend([("delivery_job.py", "job", 0o100755), ("delivery_work.sh", "work-job", 0o100600),
-                                  ("delivery_shell.py", "proof-shell", 0o100755)])
+                                  ("native_shell.py", "proof-shell", 0o100755)])
                 elif edits:
                     # There is no command interpreter available to the edit fixture.
                     image.add("proof-shell", 0o100755, b"#!/bin/sh\nexit 1\n")

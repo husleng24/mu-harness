@@ -27,23 +27,26 @@ mount -o remount,rw,nodev,nosuid,noexec /work
 mount --bind /proof-shell /usr/bin/bash
 rc=0
 for name in mu-a mu-b; do
-    case "$name" in mu-a) uid=1000 ;; mu-b) uid=1005 ;; esac
     for vote in 0 1; do
         case "$vote" in 0) mode=no ;; 1) mode=yes ;; esac
         target="/work/$name-$mode"
         mkdir "$target"
         cp -a /mnt/app/. "$target/"
         chown -R 1010:1010 "$target"
-        chown "1010:$uid" "$target"
-        chmod 0770 "$target"
-        mount --bind "$target" /src
+        chmod 0700 "$target"
+        test ! -L "$target/.git"
+        test -d "$target/.git"
+        /job view-client "$name" "$vote"
+        mount --bind /src/.git /src/.git
+        mount -o remount,bind,ro,nodev,nosuid,noexec /src/.git
         mount --bind "$target" /mnt/app
         grep -q '^/dev/vdb /src ext4 rw,' /proc/mounts
         (cd /src && /job trial "$name" "$vote") || rc=$?
+        umount /src/.git
         umount /src
         umount /mnt/app
         test ! -e /sys/fs/cgroup/joint-project
-        test ! -e /run/commit.sock
+        test ! -e /run/mu-shell.sock
         if [ "$rc" != 0 ]; then break 2; fi
     done
 done
@@ -55,9 +58,8 @@ grep -q '^/dev/vdb /work ext4 ro,' /proc/mounts
 if [ "$rc" = 0 ]; then
     for name in mu-a mu-b; do
         for vote in 0 1; do
-            case "$vote" in 0) mode=no ;; 1) mode=yes ;; esac
             /job frozen "$name" "$vote"
-            mount --bind "/work/$name-$mode" /mnt/app
+            /job view-collector "$name" "$vote"
             grep -q '^/dev/vdb /mnt/app ext4 ro,' /proc/mounts
             mount -t tmpfs -o size=8m,nodev,nosuid,noexec,mode=0700,uid=1011,gid=1011 tmpfs /mnt/collection-output
             /job collect "$name" "$vote" || rc=$?

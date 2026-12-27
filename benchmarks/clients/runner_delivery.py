@@ -61,6 +61,7 @@ def review(lines, project, spec):
     controls, prepared, baselines = [], [], set()
     for name, allow in edit.CASES:
         tag = edit.label(name, allow)
+        expected.append(f'DELIVERY_VIEW {tag} view-client')
         if allow:
             expected.append('DELIVERY_APPROVED')
         line = observed[len(expected)]
@@ -70,7 +71,7 @@ def review(lines, project, spec):
         expected.append(line)
     for row in controls:
         tag = row['case']
-        frozen, collected = observed[len(expected):len(expected)+2]
+        frozen, _, collected = observed[len(expected):len(expected)+3]
         kind, case, count, stamp, digest = frozen.split()
         v.require(kind == 'DELIVERY_FROZEN' and case == tag and count.isdecimal() and int(count) > 0, 'delivery freeze')
         v.fingerprint(stamp)
@@ -83,7 +84,7 @@ def review(lines, project, spec):
         row.update(collection='collected' if pair else 'no_commit', receipt_sha256=v.sha(record.encode()))
         if pair:
             prepared.append((row, pair))
-        expected.extend((frozen, collected))
+        expected.extend((frozen, f'DELIVERY_VIEW {tag} view-collector', collected))
     expected += ['DELIVERY_DETACHED=1', 'WORK_JOB_EXIT=0', 'WORKSPACE_UNMOUNTED=1']
     v.require(observed == expected and len(baselines) == 1 and len(prepared) == 2
               and len({row['note_sha256'] for row in controls}) == 4

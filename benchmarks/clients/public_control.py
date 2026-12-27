@@ -52,7 +52,7 @@ def export(folder):
     client.mkdir(parents=True)
     Sources(client).write()
     for name in ("channel_fixture.py", "channel_test.py", "study_tls.py", "linked_host.py", "linked_delivery.py",
-                 "delivery_fixture.py", "delivery_job.py", "delivery_shell.py", "delivery_work.sh", "runner_delivery.py",
+                 "workspace_view.py", "delivery_fixture.py", "delivery_job.py", "native_project.py", "native_shell.py", "delivery_work.sh", "runner_delivery.py",
                  "edit_job.py", "edit_fixture.py", "edit_work.sh",
                  "joint.py", "joint_image.py", "joint_project.py", "joint_shell.py", "joint_work.sh", "runner_joint.py",
                  "runner_fixture.py", "runner_inputs.py", "public_sources.py", "runner_client.py",

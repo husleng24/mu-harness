@@ -25,10 +25,12 @@ def transcript():
                      write_status='ok', read_status='ok', commit_status='ok' if allow else 'denied', tip=tip,
                      request_sha256=[v.sha(f'q{i}-{n}'.encode()) for n in range(4)],
                      reply_sha256=[v.sha(f'r{i}-{n}'.encode()) for n in range(4)])
+        lines.append(f'DELIVERY_VIEW {tag} view-client')
         if allow:
             lines.append('DELIVERY_APPROVED')
         lines.append(f'DELIVERY_CLOSED {tag} '+v.canonical(facts))
         records.append(f'DELIVERY_FROZEN {tag} 182 ' + 'd'*64+' '+str(i)*64)
+        records.append(f'DELIVERY_VIEW {tag} view-collector')
         payload = b'bytes-'+tag.encode()
         data = base64.b64encode(payload).decode() if allow else '-'
         receipt = dict(status='collected' if allow else 'no_commit', base=SPEC['identity']['head'],
@@ -56,6 +58,10 @@ class Delivery(unittest.TestCase):
             self.assertEqual(job.change(*args, False), hashlib.sha256(note.read_bytes()).hexdigest())
             with self.assertRaises(ValueError):
                 job.change(*args, True)
+            note.chmod(0o644)
+            with self.assertRaises(ValueError):
+                job.change(*args, False)
+            note.chmod(0o600)
             item.write_bytes(b'changed')
             with self.assertRaises(ValueError):
                 job.change(*args, False)
@@ -91,7 +97,7 @@ class Delivery(unittest.TestCase):
     def test_missing_or_conflicting_evidence_aborts_before_grading(self, verify):
         complete = '\n'.join(transcript())
         with tempfile.TemporaryDirectory() as tmp:
-            for before, after in [('UNMOUNTED=1', 'UNMOUNTED=0'), ('DELIVERY_APPROVED', ''),
+            for before, after in [('view-client', 'view-collector'), ('UNMOUNTED=1', 'UNMOUNTED=0'), ('DELIVERY_APPROVED', ''),
                                   ('"allowed":2', '"allowed":3'), ('no_commit', 'empty_commit'),
                                   ('"tip":"'+('2'*40), '"tip":"'+('8'*40)), ('"tip":null', '"tip":false'),
                                   (' -\n', ' Yg==\n'), ('Ynl0ZXMt', 'YmFkYWJj'), ('d'*64, 'e'*64)]:

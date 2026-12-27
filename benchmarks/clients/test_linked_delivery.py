@@ -133,7 +133,8 @@ class LinkedDelivery(unittest.TestCase):
             else:
                 key, args = item[-2:]
                 raw += b'%d approve %d %d %d %d %d\n' % (*item[:4], len(key), len(args)) + key + args
-        for enabled, corrupt in [(False, None), (True, None), (True, 7)]:
+        for enabled, corrupt, ack in [(False, None, b'1'), (True, None, b'1'), (True, 7, b'1'),
+                                      (True, None, b''), (True, None, b'0')]:
             link = Loopback(corrupt)
             with self.subTest(enabled=enabled, corrupt=corrupt), patch.object(job, 'LINKED', enabled), \
                     patch.object(job, 'sys') as streams, patch.object(job, 'os') as descriptors, \
@@ -141,6 +142,7 @@ class LinkedDelivery(unittest.TestCase):
                     patch.object(job.edit, 'token', return_value=token):
                 streams.stdin.buffer, streams.stdout.buffer, streams.stderr = BytesIO(raw), BytesIO(), StringIO()
                 descriptors.fdopen.side_effect = [nullcontext(link), nullcontext(link)]
+                sockets.return_value.__enter__.return_value.recv.side_effect = [ack, b'']
                 rc = job.serve(name, allow, 10, 11 if enabled else None)
                 votes = sockets.return_value.__enter__.return_value.sendall
                 if corrupt:
@@ -148,9 +150,13 @@ class LinkedDelivery(unittest.TestCase):
                     votes.assert_not_called()
                     self.assertNotIn(b'7 no\n', streams.stdout.buffer.getvalue())
                     self.assertEqual(streams.stderr.getvalue(), 'DELIVERY_FAIL_7\n')
+                elif ack != b'1':
+                    self.assertEqual(rc, 1)
+                    votes.assert_called_once_with(b'N'+items[6][-1])
+                    self.assertNotIn(b'7 no\n', streams.stdout.buffer.getvalue())
                 else:
                     self.assertEqual(rc, 0)
-                    votes.assert_called_once_with(b'N')
+                    votes.assert_called_once_with(b'N'+items[6][-1])
                     self.assertIn(b'7 no\n8 model ', streams.stdout.buffer.getvalue())
                     self.assertEqual(len(link.frames), 8 if enabled else 0)
 

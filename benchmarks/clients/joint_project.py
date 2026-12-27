@@ -73,10 +73,11 @@ def _writable_mount(info):
 def _delivery_files(uid):
     root, git, note = (os.lstat(path) for path in ('/app', '/app/.git', '/app/.mu-control-note'))
     _require(os.statvfs('/').f_flag & os.ST_RDONLY and not os.path.lexists('/proof')
-             and stat.S_ISDIR(root.st_mode) and root.st_uid == IDENTITY and root.st_gid == uid
-             and stat.S_IMODE(root.st_mode) == 0o770 and stat.S_ISDIR(git.st_mode) and git.st_uid == IDENTITY
-             and os.access('/app', os.W_OK) and os.access('/app/.git', os.W_OK)
-             and stat.S_ISREG(note.st_mode) and note.st_uid == uid and stat.S_IMODE(note.st_mode) == 0o644
+             and stat.S_ISDIR(root.st_mode) and uid in (1000, 1005) and root.st_uid == root.st_gid == IDENTITY
+             and stat.S_IMODE(root.st_mode) == 0o700 and stat.S_ISDIR(git.st_mode) and git.st_uid == IDENTITY
+             and not os.access('/app', os.W_OK) and os.access('/app/.git', os.W_OK)
+             and stat.S_ISREG(note.st_mode) and note.st_uid == note.st_gid == IDENTITY
+             and stat.S_IMODE(note.st_mode) == 0o600
              and note.st_nlink == 1 and os.access('/app/.mu-control-note', os.R_OK), 'invalid delivery files')
 
 
@@ -104,15 +105,13 @@ git status --porcelain=v1 --untracked-files=all
     return [script, 'delivery', start['head'], start['tree']]
 
 
-def _enter(libc, original, uid=None):
+def _check_child(libc, original):
     _isolated(original, _namespaces(), os.getpid())
     _require(Path('/proc/self/cgroup').read_text() == '0::/'+GROUP.name+'\n', 'project group')
     _require(libc.prctl(38, 1, 0, 0, 0) == 0, 'PR_SET_NO_NEW_PRIVS')
-    if uid is not None:
-        _writable_mount(Path('/proc/self/mountinfo').read_text())
-        args = _delivery_args()
-    else:
-        args = ['git rev-parse --verify HEAD && git rev-parse --verify "HEAD^{tree}" && '+COMMAND]
+
+
+def _drop():
     # Inspect the post-drop process through a trusted temporary descriptor.
     # The project root never contains the supervisor's procfs.
     with open('/proc/self/status') as status:
@@ -125,27 +124,75 @@ def _enter(libc, original, uid=None):
         _require(os.getresuid() == os.getresgid() == (IDENTITY,)*3 and not os.getgroups()
                  and fields['NoNewPrivs'] == '1' and all(int(fields[k], 16) == 0
                  for k in ('CapInh', 'CapPrm', 'CapEff', 'CapAmb')), 'project credentials')
-
-    if uid is not None:
-        _delivery_files(uid)
-    else:
-        proof = os.lstat('/proof')
-        _require(stat.S_ISREG(proof.st_mode) and proof.st_uid == IDENTITY and stat.S_IMODE(proof.st_mode) == 0o400
-                 and os.statvfs('/app').f_flag & os.ST_RDONLY and os.statvfs('/app/.git').f_flag & os.ST_RDONLY
-                 and not os.access('/app', os.W_OK), 'project mount')
     _require(set(os.listdir('/dev')) == {'null', 'zero', 'random', 'urandom'}, 'unexpected devices')
     hidden = ('/proc/self', '/sys/fs/cgroup', '/run/project-observation', '/driver-private', '/joint-token',
               '/clients', '/src/proof', '/project.json', '/joint-command', '/privileged', '/job', '/control')
     _require(not any(os.path.lexists(name) for name in hidden), 'unexpected control path')
+
+
+def _environment():
+    return dict(ENV, GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL='/dev/null', GIT_OPTIONAL_LOCKS='0',
+                GIT_NO_REPLACE_OBJECTS='1', GIT_NO_LAZY_FETCH='1', GIT_ALLOW_PROTOCOL='', GIT_TERMINAL_PROMPT='0',
+                GIT_CONFIG_COUNT='2', GIT_CONFIG_KEY_0='core.hooksPath', GIT_CONFIG_VALUE_0='/dev/null',
+                GIT_CONFIG_KEY_1='core.fsmonitor', GIT_CONFIG_VALUE_1='false')
+
+
+def _worktree(base):
+    root, git = os.lstat(base), os.lstat(base+'/.git')
+    _require(all(stat.S_ISDIR(item.st_mode) and item.st_uid == item.st_gid == IDENTITY
+                 and not item.st_mode & 0o022 for item in (root, git))
+             and stat.S_IMODE(root.st_mode) == 0o700 and root.st_dev == git.st_dev, 'invalid project tree')
+    return root.st_dev, root.st_ino, git.st_ino
+
+
+def _mounts(info):
+    _writable_mount(info)
+    paths = [row.split() for row in info.splitlines() if row.split()[4].startswith('/mnt/')]
+    expected = {'/mnt/app', '/mnt/tmp', '/mnt/dev', *(f'/mnt/dev/{node}' for node in
+                                                     ('null', 'zero', 'random', 'urandom'))}
+    _require(len(paths) == len(expected) and {row[4] for row in paths} == expected,
+             'unexpected project mount')
+    entry = next(row for row in paths if row[4] == '/mnt/app')
+    _require(entry[-2] == '/dev/vdb' and entry[3] != '/', 'unexpected project device')
+
+
+def _enter_workspace(libc, original, delivery):
+    _check_child(libc, original)
+    _mounts(Path('/proc/self/mountinfo').read_text())
+    before = _worktree('/mnt/app')
+    # In this private mount namespace only, keep the index and worktree on
+    # separate mounts. Exactly one is writable for the lifetime of this action.
+    git = b'/mnt/app/.git'
+    bind, remount, readonly, nosuid, nodev, noexec = 4096, 32, 1, 2, 4, 8
+    target = b'/mnt/app' if delivery else git
+    _require(libc.mount(git, git, None, bind, None) == 0 and
+             libc.mount(None, target, None, bind | remount | readonly | nosuid | nodev | noexec, None) == 0,
+             'project mount separation')
+    _drop()
+    _require(os.statvfs('/').f_flag & os.ST_RDONLY and _worktree('/app') == before, 'project root changed')
+    for path, writable in (('/app', not delivery), ('/app/.git', delivery)):
+        _require(bool(os.statvfs(path).f_flag & os.ST_RDONLY) != writable
+                 and os.access(path, os.W_OK) == writable, 'unexpected write access')
+
+
+def _enter(libc, original, uid=None):
+    if uid is not None:
+        args = _delivery_args()
+        _enter_workspace(libc, original, True)
+        _delivery_files(uid)
+    else:
+        _check_child(libc, original)
+        args = ['git rev-parse --verify HEAD && git rev-parse --verify "HEAD^{tree}" && '+COMMAND]
+        _drop()
+        proof = os.lstat('/proof')
+        _require(stat.S_ISREG(proof.st_mode) and proof.st_uid == IDENTITY and stat.S_IMODE(proof.st_mode) == 0o400
+                 and os.statvfs('/app').f_flag & os.ST_RDONLY and os.statvfs('/app/.git').f_flag & os.ST_RDONLY
+                 and not os.access('/app', os.W_OK), 'project mount')
     os.closerange(3, os.sysconf('SC_OPEN_MAX'))
-    env = dict(ENV, GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL='/dev/null', GIT_OPTIONAL_LOCKS='0',
-               GIT_NO_REPLACE_OBJECTS='1', GIT_NO_LAZY_FETCH='1', GIT_ALLOW_PROTOCOL='', GIT_TERMINAL_PROMPT='0',
-               GIT_CONFIG_COUNT='2', GIT_CONFIG_KEY_0='core.hooksPath', GIT_CONFIG_VALUE_0='/dev/null',
-               GIT_CONFIG_KEY_1='core.fsmonitor', GIT_CONFIG_VALUE_1='false')
-    os.execve('/bin/bash', ['bash', '--noprofile', '--norc', '-c', *args], env)
+    os.execve('/bin/bash', ['bash', '--noprofile', '--norc', '-c', *args], _environment())
 
 
-def _helper(uid=None):
+def _isolate():
     _guest()
     (GROUP/'cgroup.procs').write_text('0')
     original = _namespaces()
@@ -153,6 +200,11 @@ def _helper(uid=None):
     os.unshare(os.CLONE_NEWNS | os.CLONE_NEWNET | os.CLONE_NEWPID)
     # Break propagation before the first process in the new PID namespace.
     _require(libc.mount(None, b'/', None, (1 << 14) | (1 << 18), None) == 0, 'private mounts')
+    return libc, original
+
+
+def _helper(uid=None):
+    libc, original = _isolate()
     pid = os.fork()
     if pid == 0:
         _enter(libc, original, uid)
@@ -212,14 +264,18 @@ def commit(command, uid, token):
     return actual[len(prefix):len(prefix)+41]
 
 
+def _limits(values):
+    for name, value in values.items():
+        path = GROUP/name
+        path.write_text(value)
+        _require(path.read_text().strip() == value, 'unconfirmed project limit')
+
+
 def _run(length, uid=None):
     args = ['observe'] if uid is None else ['commit', str(uid)]
     GROUP.mkdir(mode=0o700)
     try:
-        for name, value in LIMITS.items():
-            path = GROUP/name
-            path.write_text(value)
-            _require(path.read_text().strip() == value, 'unconfirmed project limit')
+        _limits(LIMITS)
         proc = subprocess.Popen([sys.executable, '-IB', str(Path(__file__).resolve()), *args],
                                 cwd='/', env=ENV, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL if uid is None else subprocess.STDOUT,

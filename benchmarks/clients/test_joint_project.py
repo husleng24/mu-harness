@@ -91,18 +91,18 @@ class JointProject(unittest.TestCase):
                 project._writable_mount(bad)
 
     def test_delivery_uses_client_note_under_project_identity(self):
-        root = Mock(st_mode=0o40770, st_uid=1010, st_gid=1000)
+        root = Mock(st_mode=0o40700, st_uid=1010, st_gid=1010)
         git = Mock(st_mode=0o40755, st_uid=1010)
-        note = Mock(st_mode=0o100644, st_uid=1000, st_nlink=1)
+        note = Mock(st_mode=0o100600, st_uid=1010, st_gid=1010, st_nlink=1)
         with patch.object(project, 'os') as system:
             system.lstat.side_effect = {'/app': root, '/app/.git': git, '/app/.mu-control-note': note}.__getitem__
             system.statvfs.return_value.f_flag = system.ST_RDONLY = 1
             system.path.lexists.return_value = False
-            system.access.return_value = True
+            system.access.side_effect = lambda path, mode: path != "/app"
             project._delivery_files(1000)
             for target, attr, value in [(root, 'st_gid', 1005), (root, 'st_uid', 1000),
                                         (root, 'st_mode', 0o40777), (git, 'st_uid', 1000),
-                                        (note, 'st_mode', 0o100600), (note, 'st_mode', 0o120644),
+                                        (note, 'st_mode', 0o100644), (note, 'st_mode', 0o120644),
                                         (note, 'st_uid', 1005), (note, 'st_nlink', 2),
                                         (system.path.lexists, 'return_value', True),
                                         (system.statvfs.return_value, 'f_flag', 0)]:
