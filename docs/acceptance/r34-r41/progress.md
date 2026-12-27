@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-28 `778b6f0` 后 [Pi 客机启动](clients.md#pi-客机启动与回收)完成本地合成测试。首次全套发现同名 preflight 模块，改为显式引用 clients 后复跑，六组共 803 项通过。已开始 [V1/B 第二次准备](https://github.com/husleng24/mu-harness/actions/runs/52174510413)，先核对 `r40-v1-b-02`，准备前 12 条关闭、余 ¥18.62295400。
+
 - 2026-12-28 `5583578` 后 [V1/B 第一次准备](trials.md#v1-b-首试)在镜像清单限流处停止。`diagnostic_driver.py status` 及意图表核对无派发、无未决，仍余 ¥18.62295400。下一次先核对 `R40/V1/B` 和旧客机清理。Pi 客机接入为本地验收代码，未改 B/C。
 
 - 2026-12-28 `05de21d` 后 V1 双对照已通过并按原始摘要登记。`python3 -IB benchmarks/goal/diagnostic_driver.py status "$private"` 核对 12 条关闭、预留 0、无未决，余 ¥18.62295400。总检查 PARTIAL，15 次正式试次未齐。已按顺序启动 [R40/V1/B](https://github.com/husleng24/mu-harness/actions/runs/52173783890)，恢复时先核对 `r40-v1-b-01` 及唯一账本，不重发。

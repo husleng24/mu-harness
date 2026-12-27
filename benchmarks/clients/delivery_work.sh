@@ -21,7 +21,11 @@ votes="0 1"
 marker=DELIVERY
 if test -f /study-task; then
     IFS= read -r names </study-task
-    case "$names" in mu-a|mu-b) ;; *) exit 1 ;; esac
+    case "$names" in
+        mu-a|mu-b) test ! -e /cli-study ;;
+        pi) test "$(cat /cli-study)" = "$names" ;;
+        *) exit 1 ;;
+    esac
     votes=study
     marker=NATIVE
 fi

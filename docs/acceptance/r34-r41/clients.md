@@ -275,3 +275,9 @@ PY
 Pi 与 Codex 均由原有 `guest.Fixture` 解析 HTTP 请求、发出 SSE。新增 `cli_http` 仅允许专用 Linux 客机中的隔离非特权 driver 在回环上监听，不接受压缩、重复长度、缺失或冲突的报文边界。原始正文和回复通过匿名套接字送往监督进程，使用与 Pi 回调相同的 `cli_stream` 长度及截止时间核对。监督者在启动客户端前核对端口，独立核对实际请求数与额度拒绝。连接交接失败、计数不符或客户端响应未确认都必须停止。仍需在客机运行时验证唯一客户端和工作区、项目进程网络隔离及监督者回收。
 
 `python3 -B benchmarks/clients/test_cli_http.py` 6 项，以内存 HTTP 报文与本机匿名套接字核对两端路径、两轮、拒绝、回复缺失、重复提交拦截和不合规环境拒绝监听。无外部请求。`check_pi_bridge.py` 与 Node 6 项回归通过，未实测完整客机。
+
+### Pi 客机启动与回收
+
+`preflight.py --cli-study` 仅在原有专用 KVM 存储与权限检查之后封入单份任务和对应客户端标记。`native_job.py` 与 μ 共享核对基线、挂载、独立采集和卸载路径。现阶段只接入 Pi。`pi_job.py` 复用原生 `guest.command_for` 的版本与 provider。单独标记任务、入口摘要和有效参数摘要。显式加载指定扩展，禁用自动扩展和未接入的内建工具。`cli_process.py` 用独立进程组、进程退出描述符、匿名套接字和绝对期限核对客户端和 HTTP 进程。项目侧仍由 `native_project` 处理。退出和请求同时到达、回调丢失、两个请求同时到达及未确认的进程组均停止。终态以固定字段顺序压缩每次批准的记录，包含拒绝和命令退出结果，不含路径或正文。
+
+`python3 -B -m unittest discover -s benchmarks/clients` 340 项通过，含 `test_cli_process.py` 的 7 项与 `test_pi_job.py` 的 5 项。合成回合覆盖 70×8 条命令的回执容量。另核对 `sh -n benchmarks/clients/delivery_work.sh`、`python3 -IB benchmarks/clients/preflight.py --help`、`node --check benchmarks/clients/pi_extension.mjs`、`node --test benchmarks/clients/test_pi_operations.mjs` 6 项及 `python3 -IB benchmarks/clients/check_pi_bridge.py`。未运行特权操作。上述接入尚需验证真实 Linux 客机启动、客户端事件、项目权限、判分和回执闭环。

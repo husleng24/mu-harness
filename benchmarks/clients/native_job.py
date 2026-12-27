@@ -42,7 +42,11 @@ def registered():
     check(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o444
           and 0 < info.st_size <= 16390)
     name, task = path.read_bytes().split(b'\n', 1)
-    check(name in (b'mu-a', b'mu-b') and 0 < len(task) <= 16384 and b'\0' not in task)
+    check(0 < len(task) <= 16384 and b'\0' not in task)
+    if Path('/cli-study').exists():
+        check(name == b'pi' and Path('/cli-study').read_bytes() == name+b'\n')
+    else:
+        check(name in (b'mu-a', b'mu-b'))
     return name.decode('ascii'), task
 
 
@@ -163,6 +167,13 @@ def trial(name, task):
           and os.statvfs(root/'.git').f_flag & os.ST_RDONLY and not os.statvfs(root).f_flag & os.ST_RDONLY)
     start = project._identity(project._baseline())
     clean_start(start)
+    if name == 'pi':
+        import pi_job
+        deadline = time.monotonic_ns()+SECONDS*10**9
+        terminal = pi_job.trial(task, start, revision, deadline, REQUESTS, TOKENS, ENV)
+        check(time.monotonic_ns() < deadline and not project.GROUP.exists())
+        print('NATIVE_END', base64.b64encode(guest.compact(terminal).encode()).decode(), flush=True)
+        return
     binary = Path('/tmp/build-'+name+'/attempt')
     with binary.open('rb') as stream:
         digest = hashlib.file_digest(stream, 'sha256').hexdigest()
@@ -211,7 +222,17 @@ def main(args):
     if not args:
         return guest.main(after_build=lambda: subprocess.run(['/joint-setup'], cwd='/',
                                                             stdin=subprocess.DEVNULL).returncode)
-    if len(args) == 3 and args[0] == 'driver':
+    if name == 'pi' and args[0] == 'http':
+        import cli_http
+        check(len(args) == 5 and args[1] == name and int(args[4]) == REQUESTS)
+        return cli_http.serve(name, *map(int, args[2:]))
+    if name == 'pi' and args[0] == 'launch':
+        guest.identity(guest.CLIENTS[name])
+        check(args[1] == name and args[2:4] == guest.ENTRY[name] and args[-2:] == ['--', task.decode()]
+              and Path.cwd() == Path('/src') and Path.cwd().stat().st_uid == os.getuid()
+              and not os.access(guest.PRIVATE, os.R_OK) and os.statvfs('.git').f_flag & os.ST_RDONLY)
+        os.execv(args[2], args[2:])
+    if name in ('mu-a', 'mu-b') and len(args) == 3 and args[0] == 'driver':
         return driver(task, int(args[1]), int(args[2]))
     project._guest()
     op, requested, tag = args

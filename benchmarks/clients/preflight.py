@@ -142,7 +142,23 @@ def machine(inputs, profile):
     return guest.checked(inputs / "vmlinuz-virt", pins["vmlinuz-virt"]), args
 
 
-def run(cache, inputs, runtime, profile, *, project=None, edits=False, delivery=False, linked=False, study=False):
+CLI_MODULES = ("cli_frames.py", "cli_http.py", "cli_process.py", "cli_stream.py", "pi_bridge.py", "pi_files.py",
+               "pi_job.py", "pi_session.py", "pi_callback.mjs", "pi_extension.mjs", "pi_operations.mjs")
+
+
+def assignment(task, cli):
+    name, separator, prompt = task.partition(b"\n")
+    if (name not in ((b"pi",) if cli else (b"mu-a", b"mu-b")) or not separator
+            or not 0 < len(prompt) <= 16384 or b"\0" in prompt):
+        raise ValueError("Unexpected diagnostic assignment")
+    prompt.decode()
+    return name
+
+
+def run(cache, inputs, runtime, profile, *, project=None, edits=False, delivery=False, linked=False, study=False,
+        cli=False):
+    if cli and not study:
+        raise ValueError("CLI guest requires the study link")
     if study and (not delivery or linked):
         raise ValueError("Diagnostic requires a dedicated client launch")
     if linked and not delivery:
@@ -193,8 +209,9 @@ def run(cache, inputs, runtime, profile, *, project=None, edits=False, delivery=
                     image.add("collect.sh", 0o100400, collect.script(base).encode())
                     if study:
                         task = (project / "study-task").read_bytes()
-                        if not (0 < len(task) <= 16390 and task.startswith((b"mu-a\n", b"mu-b\n"))):
-                            raise ValueError("Unexpected diagnostic assignment")
+                        name = assignment(task, cli)
+                        if cli:
+                            image.add("cli-study", 0o100444, name+b"\n")
                         image.add("study-task", 0o100444, task)
                     else:
                         image.add("joint-command", 0o100444, delivery_fixture.COMMAND.encode())
@@ -206,6 +223,8 @@ def run(cache, inputs, runtime, profile, *, project=None, edits=False, delivery=
                     common = ("workspace_view.py", "native_shell.py", "native_project.py", "joint_project.py")
                     modules = ("native_channel.py", "native_frames.py") if study else (
                         "joint_shell.py", "edit_fixture.py", "edit_job.py", "delivery_fixture.py")
+                    if cli:
+                        modules += CLI_MODULES
                     files.extend((name, name, 0o100644) for name in common+modules)
                     job = "native_job.py" if study else "delivery_job.py"
                     files.extend([(job, "job", 0o100755), ("delivery_work.sh", "work-job", 0o100600),
@@ -265,15 +284,17 @@ def main():
     mode.add_argument("--delivery", action="store_true")
     mode.add_argument("--linked-delivery", action="store_true")
     mode.add_argument("--native-study", action="store_true")
+    mode.add_argument("--cli-study", action="store_true")
     options = parser.parse_args()
     if options.project and (options.guest != "x86_64-kvm" or not options.inputs):
         parser.error("Joint control requires an explicit KVM profile and inputs")
     if bool(options.inputs) != bool(options.runtime_inputs):
         parser.error("Both offline guest directories are required for boot")
     if options.inputs:
+        study = options.native_study or options.cli_study
         run(options.cache, options.inputs, options.runtime_inputs, options.guest,
-            project=options.project, edits=options.edits, study=options.native_study,
-            delivery=options.delivery or options.linked_delivery or options.native_study, linked=options.linked_delivery)
+            project=options.project, edits=options.edits, study=study, cli=options.cli_study,
+            delivery=options.delivery or options.linked_delivery or study, linked=options.linked_delivery)
     else:
         packages(options.cache, arch=options.guest.partition("-")[0])
 
