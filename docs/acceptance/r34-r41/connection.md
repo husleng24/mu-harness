@@ -83,3 +83,7 @@ Mac 与临时 runner 的[关闭回执](evidence/linked-receipt.json)逐字节相
 在同一公开临时分支复用 `deep-swe.yml`，仍为无凭据托管作业。D1 的 `mu-a` 读取 `httpx/__init__.py`，插入一行与题目无关的注释，回读，检查状态，经另一项批准提交。Mac 上 `native_desktop.py` 核对服务端身份、构建清单、磁盘、基线、题面后，才用 `native_rehearsal.py` 作六次固定合成回复。`native_job.py` 在客机内分离原生客户端和项目身份，每次变更完成并取得工作树摘要后才放行下一步。工作树摘要与 Git 历史分别核对。`native_receipt.py` 核对冻结采集、卸载和进程退出后才请求独立判题。预期为 1404/1404、0/108、奖励 0。任何阶段中断都保留失败，不派发模型。
 
 [884258a 的托管作业](https://github.com/husleng24/mu-harness/actions/runs/52067911007/job/160995735783)确认 187 项客户端输入、D1 磁盘与题面。临时连接服务在就绪前停止，未观察到客户端运行。后续改为在实测启动信息齐全后才开启连接，公开日志仅列固定阶段和错误类别。Mac 端会话私钥已清除。
+
+[7ec5ae5 的托管作业](https://github.com/husleng24/mu-harness/actions/runs/52068686284/job/160998220023)通过 D1 输入、客户端实际启动和双向认证，Mac 收到启动帧后八个往返便在第 4 个模型请求处停止。就绪归档 17959841644 的 SHA-256 为 `358bd9c45c9ede8d58854809d957ff931898945756151caa5305a252b6ed3353`。Mac 已删私钥，等待下一条消息的作业由操作方取消，GitHub 已确认取消。没有关账回执、独立结果或费用。
+
+复现命令为 `(cd benchmarks/clients && python3 -B -m unittest test_native_rehearsal test_native_desktop)`。A 的 `host/host.c` 在摘要出现前减去 `summary_only_count`。`adapters/actions/local_tools.c` 注册的末项 `read_evidence` 在第一次裁剪后才可见。在测试替身补上这个变化后，旧预演在读回后停止。复核器现在逐字核对该新增工具的规范 JSON 摘要和原工具集，分别注入改动均拒绝。七项通过。没有修改产品或放宽授权。

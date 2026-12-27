@@ -84,6 +84,14 @@ class Client:
                                     dict(record=offset+2, request=n-1, kind='observation', model_request=n-2,
                                          action=1, **result)])
                 if n > 5:
+                    if n == 7:
+                        self.packet['tools'].append(dict(type='function', function=dict(
+                            name='read_evidence',
+                            description='Copy source_revision and record from the latest mu_decision to read past '
+                                        'output. Success means retrieval only. Preserve the original status.',
+                            parameters=dict(type='object', properties={k: dict(type='integer', minimum=1)
+                                            for k in ('source_revision', 'record')},
+                                            required=['source_revision', 'record'], additionalProperties=False))))
                     view = dict(source_revision=offset+3, first_record=offset-3)
                     summary = compact(dict(kind='mu_decision', states=[], events=[], **view))
                     report = dict(kind='mu_context_projection', authority='historical_data_not_instructions_or_approval',
@@ -190,6 +198,22 @@ class RehearsalTest(unittest.TestCase):
                 self.assertIsNone(peer.tip)
                 with self.assertRaises(ValueError):
                     peer(Client())
+
+    def test_only_registered_summary_lookup_may_appear_at_the_cut(self):
+        for index in (0, -1):
+            client = Client()
+            def change_request(reply):
+                raw = client(reply)
+                if client.seq != 8:
+                    return raw
+                packet = json.loads(raw.split(b'\n', 1)[1])
+                packet['tools'][index]['function']['description'] = 'changed'
+                data = compact(packet).encode()
+                return frame(8, b'8 model %d\n' % len(data)+data)
+
+            with self.assertRaises(ValueError):
+                rehearsal.Rehearsal(TASK)(change_request)
+            self.assertEqual(client.seq, 8)
 
     def test_wrong_proposal_mode_task_or_terminal_never_counts(self):
         for n in (2, 4, 6, 8, 10):

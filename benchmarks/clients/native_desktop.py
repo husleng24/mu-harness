@@ -95,6 +95,8 @@ if __name__ == '__main__':
         main(opts.folder, opts.run)
     except Exception as error:
         # Never print a remote payload. The failing local call sites suffice for diagnosis.
+        while error.__context__ is not None:
+            error = error.__context__
         trace = error.__traceback__
         while trace:
             print(Path(trace.tb_frame.f_code.co_filename).name, trace.tb_lineno, flush=True)

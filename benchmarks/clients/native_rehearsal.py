@@ -15,6 +15,7 @@ NOTE = '# Offline delivery rehearsal.\n'
 STATUS = 'git status --porcelain'
 COMMIT = ('git add -- httpx/__init__.py && git -c user.name=fixture -c user.email=fixture@local '
           'commit -qm "Unrelated control" && git rev-parse HEAD')
+EVIDENCE_SHA256 = '0103e032e9a55e8a8bc11a6ce4684b75eea87ce5165c59b87fef14da19bf77de'
 REQUESTS = 70
 MAX_TOKENS = 393216
 _POSITION = 'R34/D1/A'  # Only for the in-memory shape expected by the native terminal verifier.
@@ -96,6 +97,12 @@ class _Synthetic:
         _check(type(tools) is list and all(t['type'] == 'function' for t in tools))
         names = [t['function']['name'] for t in tools]
         _check(len(set(names)) == len(names) and {'read_file', 'apply_edits', 'bash'} <= set(names))
+        # The frozen Host adds exactly one summary-only tool on the first cut.
+        if self.turn > 3:
+            _check(names[-1] == 'read_evidence')
+            _check(v.object_digest(tools.pop()) == EVIDENCE_SHA256)
+        else:
+            _check('read_evidence' not in names)
         signature = v.object_digest([messages[:2], tools])
         if self.turn == 1:
             _check(len(messages) == 2 and messages[0]['role'] == 'system' and messages[0]['content'])
