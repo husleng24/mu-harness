@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-27 `84e1f21` 后补齐 [三题准备时间复算](connection.md#实际准备时间)，直接使用原有作业回执。D1/C 取消前公共依赖与原盘的两项命中经日志确认。三题合计 764 → 335 秒，只比较准备。未重跑付费试次。
+
 - 2026-12-27 `c94df84` 后完成 [Pi/Codex 提议和反馈的离线核对](clients.md#外部客户端的提议与反馈核对)，未接通正式运行。六组测试 `benchmarks/test_verify_goal.py`、`unittest discover -s` 的 `benchmarks/{goal,clients,diagnosis}` 和 `tests/{guest,restricted}` 分别通过 34、353、287、24、15、3，共 716。R41 仍待 F 和真实三端预检，未开 T。
 
 - 2026-12-27 `048710b` 后完成 [V 交替构建的本地校验](connection.md#v-的公开构建输入核对)。`test_hosted_job.py`、`test_hosted_proof.py`、`test_diagnostic_driver.py`、`test_calibration_driver.py`、`test_validation_export.py`、`benchmarks/test_verify_goal.py` 共 60 项通过。账本未变化。保留 D1/C 的 WAITING，下一项独立工作为核对 Pi 和 Codex 的工具授权。

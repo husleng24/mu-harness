@@ -136,11 +136,31 @@ Mac 对一次已生成的大回复仅串行发送一次 POST，依次取得开�
 | [D1/B 首试](evidence/runner-d1-b-1.json) | 命中 | 首次保存 | 217 | 1306 |
 | [D2/B 派发前取消](evidence/steps-d2-b-before-open.json) | 命中 | 首次保存 | 241 | 288 |
 | [D2/B 首试](evidence/runner-d2-b-1.json) | 命中 | 命中 | 97 | 827 |
+| [D3/B 首试](evidence/runner-d3-b-1.json) | 命中 | 命中 | 117 | 965 |
+| [D1/C 首试中断](evidence/runner-d1-c-1.json) | 命中 | 命中 | 121 | 209 |
+| [D1/C 只读合成预检](evidence/runner-d1-c-probe.json) | 命中 | 命中 | 123 | 207 |
+
+每题取一次完整准备。D1/A 第三条、D2/A 首试、D3/A 首试合计 764 秒，D1/C 首试、D2/B 首试、D3/B 首试合计 335 秒，少 429 秒（56.2%）。三次命中后依赖、原盘和校验合计分别为 10、11、13 秒。D3/A 包含初次填充开销，D1/C 在准备完成后的模型阶段中断。客户端版本、作业所在的虚拟机和网络也有变化。该差额只描述六次准备的墙钟时间，不外推到整次任务。
+
+```sh
+cd docs/acceptance/r34-r41/evidence
+python3 -IB - <<'PY'
+from datetime import datetime
+import json
+from pathlib import Path
+for group in [('d1-a-3', 'd2-a-1', 'd3-a-1'), ('d1-c-1', 'd2-b-1', 'd3-b-1')]:
+    seconds = []
+    for name in group:
+        job = json.loads(Path(f'runner-{name}.json').read_bytes())
+        start, = [row[2] for row in job['steps'] if row[0] == 'Await one trial and the independent grader']
+        seconds.append(int((datetime.fromisoformat(start) - datetime.fromisoformat(job['started_at'])).total_seconds()))
+    print(group, seconds, sum(seconds))
+PY
+```
 
 [D2/B 缓存](evidence/cache-d2-b-1.json)与上次作业的键、大小、创建时间一致，两个键均经作业日志核对命中。依赖恢复 3 秒、原盘 7 秒、校验 1 秒，两项保存均跳过。上次同题准备阶段对应步骤合计 118 秒，本次 11 秒。全部准备由 241 秒降到 97 秒，其余差值包含建机等波动。与未启用缓存的 D2/A 相比少 131 秒。未复用工作树、改动、判题状态或任何模型记录。
 
 [D3/B 缓存](evidence/cache-d3-b-1.json)两项均在作业日志核对恢复，耗时 3 秒与 9 秒，校验 1 秒，不再保存。完整准备 117 秒，对应 D3/A 首次填充 272 秒。三份原盘及一份公共工具共 3483645463 字节。对照不同作业只能报告实测值，无法把全部差额都归给缓存。
-| [D3/B 首试](evidence/runner-d3-b-1.json) | 命中 | 命中 | 117 | 965 |
 
 ### 保留题的单项校准入口
 
