@@ -101,7 +101,8 @@ def receipt(raw, *, edit_sectors=None, delivery=False):
                 installed_files=int(count), installed_sha256=installed, initrd_sha256=initrd, log_sha256=v.sha(raw))
 
 
-def run(folder, output, *, project=None, disk=None, edits=False, delivery=None):
+def run(folder, output, *, project=None, disk=None, edits=False, delivery=None, linked=None):
+    v.require(linked is None or delivery is not None, "unexpected delivery link")
     v.require(platform.system() == "Linux" and platform.machine() == "x86_64" and os.getuid() != 0
               and os.access("/dev/kvm", os.R_OK | os.W_OK) and not output.exists(), "unavailable guest")
     args = [sys.executable, "-IB", HERE / "preflight.py", "--guest", "x86_64-kvm", "--cache", folder / "cache",
@@ -113,12 +114,16 @@ def run(folder, output, *, project=None, disk=None, edits=False, delivery=None):
         args.extend(["--project", project])
     if delivery is not None:
         v.require(not edits and project is not None and disk == delivery["disk"], "missing delivery project")
-        args.append("--delivery")
+        args.append("--linked-delivery" if linked is not None else "--delivery")
     if edits:
         v.require(project is not None and disk is not None, "missing edit project")
         args.append("--edits")
-    result = subprocess.run(args, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", "TMPDIR": str(folder)},
-                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)
+    env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "TMPDIR": str(folder)}
+    if linked is not None:
+        result = linked.process(args, env)
+    else:
+        result = subprocess.run(args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, timeout=600)
     try:
         v.require(result.returncode == 0, "client guest exit")
         if delivery is not None:

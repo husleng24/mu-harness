@@ -1,4 +1,4 @@
-"""One fixed synthetic conversation. No forwarding, project data or model access."""
+"""HTTP endpoint for the fixed TLS test and the synthetic HTTPX delivery control."""
 import argparse
 import base64
 import hashlib
@@ -67,19 +67,19 @@ def phase(name):
     print('FIXTURE', name, flush=True)
 
 
-def packet(data, cert):
-    check(0 < len(data) <= MAX and 0 < len(cert) <= 2048)
+def packet(data, cert, maximum=MAX):
+    check(0 < len(data) <= maximum and 0 < len(cert) <= 2048)
     return json.dumps(dict(certificate=cert.decode('ascii'), frame=base64.b64encode(data).decode('ascii')),
                       separators=(',', ':')).encode('ascii')
 
 
-def unpack(raw, pin):
-    check(0 < len(raw) <= 2*MAX)
+def unpack(raw, pin, maximum=MAX):
+    check(0 < len(raw) <= 2*maximum)
     parts = json.loads(raw.decode('ascii'))
     cert = parts['certificate'].encode('ascii')
     check(sha(cert) == pin)
     data = base64.b64decode(parts['frame'], validate=True)
-    check(packet(data, cert) == raw)
+    check(packet(data, cert, maximum) == raw)
     return cert, data
 
 
@@ -96,22 +96,26 @@ class Handler(BaseHTTPRequestHandler):
         try:
             check(self.path == '/fixture' and not self.headers.get_all('Transfer-Encoding'))
             length, = self.headers.get_all('Content-Length')
-            check(length.isdecimal() and 0 < int(length) <= 2*MAX)
+            check(length.isdecimal() and 0 < int(length) <= 2*server.maximum)
             raw = self.rfile.read(int(length))
             check(len(raw) == int(length))
-            cert, data = unpack(raw, server.pin)
+            cert, data = unpack(raw, server.pin, server.maximum)
         except (ValueError, OSError, KeyError, TypeError, AttributeError, RecursionError):
             self.send_error(400)
             return
         # No routing, path, application message or command comes from HTTP.
         if server.peer is None:
-            server.peer = Peer(*private(server.folder), cert, server.run_id, server=True)
+            if server.delivery is None:
+                server.peer = Peer(*private(server.folder), cert, server.run_id, server=True)
+            else:
+                from study_tls import Server
+                server.peer = Server(*private(server.folder), cert, server.run_id, server.delivery.handle)
         phase('server_received')
         server.steps += 1
-        check(server.steps <= 3)
+        check(server.steps <= (3 if server.delivery is None else 256))
         result = server.peer.step(data)
         phase('server_processed')
-        check(0 < len(result) <= MAX)
+        check(0 < len(result) <= server.maximum)
         self.send_response(200)
         self.send_header('Content-Type', 'application/octet-stream')
         self.send_header('Cache-Control', 'no-store')
@@ -147,7 +151,7 @@ def ready(folder, server, endpoint):
     raise TimeoutError('no public endpoint')
 
 
-def serve(folder, run, pin):
+def serve(folder, run, pin, *, delivery=None):
     check(sys.platform == 'linux' and os.getuid() != 0 and re.fullmatch('[a-f0-9]{64}', pin))
     binary = folder/'cloudflared'
     check(binary.is_file() and not binary.is_symlink() and binary.stat().st_size == 40733367
@@ -155,6 +159,10 @@ def serve(folder, run, pin):
     identity(folder)
     with FixtureServer(('127.0.0.1', 0), Handler) as httpd, (folder/'cloud.log').open('xb') as log:
         httpd.folder, httpd.run_id, httpd.pin = folder, run, pin
+        httpd.delivery, httpd.maximum = delivery, MAX
+        if delivery is not None:
+            from study_tls import MAX_FLIGHT
+            httpd.maximum = MAX_FLIGHT
         port = httpd.server_address[1]
         args = [binary, 'tunnel', '--no-autoupdate', '--protocol', 'http2',
                 '--url', f'http://127.0.0.1:{port}']
@@ -163,11 +171,12 @@ def serve(folder, run, pin):
         try:
             ready(folder, httpd, process)
             phase('server_ready')
-            deadline = time.monotonic()+300
+            deadline = time.monotonic()+(300 if delivery is None else 900)
             while httpd.peer is None or not httpd.peer.done:
                 check(not httpd.failed and time.monotonic() < deadline and process.poll() is None)
+                check(delivery is None or not delivery.failed.is_set())
                 httpd.handle_request()
-            check(not httpd.failed and httpd.steps == 3)
+            check(not httpd.failed and (httpd.steps == 3 if delivery is None else delivery.finished))
             result = httpd.peer.receipt()
             phase('server_closed')
             # Let the last response leave before tearing down the endpoint.
@@ -211,7 +220,7 @@ def connection(host, context):
     return conn
 
 
-def post(host, body):
+def post(host, body, maximum=MAX):
     # Only outbound HTTPS to the reviewed run's temporary host. No redirects,
     # credential helpers, borrowed client headers or retried submissions.
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -231,9 +240,9 @@ def post(host, body):
         response = conn.getresponse()
         phase('client_headers')
         check(response.status == 200 and response.getheader('Content-Type') == 'application/octet-stream')
-        payload = response.read(MAX+1)
+        payload = response.read(maximum+1)
         length = response.getheader('Content-Length')
-        check(0 < len(payload) <= MAX and (length == str(len(payload)) or length is None and response.chunked))
+        check(0 < len(payload) <= maximum and (length == str(len(payload)) or length is None and response.chunked))
         phase('client_received')
         return payload
     finally:

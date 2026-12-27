@@ -132,7 +132,9 @@ def machine(inputs, profile):
     return guest.checked(inputs / "vmlinuz-virt", pins["vmlinuz-virt"]), args
 
 
-def run(cache, inputs, runtime, profile, *, project=None, edits=False, delivery=False):
+def run(cache, inputs, runtime, profile, *, project=None, edits=False, delivery=False, linked=False):
+    if linked and not delivery:
+        raise ValueError("Linked mode requires delivery")
     if edits and delivery:
         raise ValueError("Choose a single control")
     if (edits or delivery) and (project is None or profile != "x86_64-kvm"):
@@ -196,8 +198,17 @@ def run(cache, inputs, runtime, profile, *, project=None, edits=False, delivery=
                     files.extend([("joint.py", "job", 0o100755), ("joint_shell.py", "proof-shell", 0o100755),
                                   ("joint_project.py", "joint_project.py", 0o100644),
                                   ("joint_work.sh", "work-job", 0o100600)])
+                if linked:
+                    image.add("linked-delivery", 0o100444, b"1\n")
+                    files.append(("linked_delivery.py", "linked_delivery.py", 0o100644))
                 for source, target, mode in files:
-                    image.add(target, mode, (HERE / source).read_bytes())
+                    content = (HERE / source).read_bytes()
+                    if linked and target == "job":
+                        marker = b"LINKED = False\n"
+                        if content.count(marker) != 1:
+                            raise ValueError("Unrecognized delivery entry")
+                        content = content.replace(marker, b"LINKED = True\n")
+                    image.add(target, mode, content)
             image.add("suite", 0o100444, b"r41\n")
             image.add("init", 0o100755, (GUEST / "init").read_bytes())
             image.add("worker.py", 0o100644, (GUEST / "worker.py").read_bytes())
@@ -205,10 +216,11 @@ def run(cache, inputs, runtime, profile, *, project=None, edits=False, delivery=
         with (folder / "initrd.cpio").open("rb") as stream:
             print("INITRD", hashlib.file_digest(stream, "sha256").hexdigest(), flush=True)
         if edits or delivery:
-            # All responses and per-action decisions stay inside this disconnected image.
+            # A linked fixture requires a live decision on the trusted console for each frame.
             print("HOST_GUEST", arch, args[args.index("-accel")+1].split(",")[0], flush=True)
             start = time.monotonic()
-            subprocess.run(args, cwd=folder, stdin=subprocess.DEVNULL, check=True, timeout=ledger.CONTROL_SECONDS)
+            subprocess.run(args, cwd=folder, stdin=None if linked else subprocess.DEVNULL,
+                           check=True, timeout=ledger.CONTROL_SECONDS)
             print("HOST_ELAPSED_MS", int((time.monotonic()-start)*1000), flush=True)
         else:
             ledger.run(args, folder, proof, arch=arch)
@@ -224,6 +236,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--edits", action="store_true")
     mode.add_argument("--delivery", action="store_true")
+    mode.add_argument("--linked-delivery", action="store_true")
     options = parser.parse_args()
     if options.project and (options.guest != "x86_64-kvm" or not options.inputs):
         parser.error("Joint control requires an explicit KVM profile and inputs")
@@ -231,7 +244,8 @@ def main():
         parser.error("Both offline guest directories are required for boot")
     if options.inputs:
         run(options.cache, options.inputs, options.runtime_inputs, options.guest,
-            project=options.project, edits=options.edits, delivery=options.delivery)
+            project=options.project, edits=options.edits, delivery=options.delivery or options.linked_delivery,
+            linked=options.linked_delivery)
     else:
         packages(options.cache, arch=options.guest.partition("-")[0])
 

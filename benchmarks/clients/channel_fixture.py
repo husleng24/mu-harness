@@ -21,13 +21,8 @@ def _leaf(raw):
     return der
 
 
-class Peer:
-    """Exchange six complete flights, alternating from the client. Never retry a failed step.
-
-    Only the initiating client supplies b'' to start. The server's last flight
-    acknowledges the client's authenticated close. Deliver it before comparing
-    receipts. The client's final step returns b'' and needs no further transport.
-    """
+class PinnedTLS:
+    """One in-memory TLS 1.3 connection with a dedicated leaf pinned at each end."""
 
     def __init__(self, cert: Path, key: Path, other_pem: bytes, run: str, *, server: bool):
         _check(type(server) is bool and type(run) is str and re.fullmatch("[1-9][0-9]{0,19}", run))
@@ -45,28 +40,53 @@ class Peer:
         self._incoming, self._outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
         self._tls = context.wrap_bio(self._incoming, self._outgoing, server_side=server,
                                      server_hostname=None if server else _NAME)
-        self._phase = int(server)
         self._run = run
         self._client, self._server = (self._peer, own) if server else (own, self._peer)
         self._digest = hashlib.sha256()
+
+    def _frame(self, raw):
+        self._digest.update(len(raw).to_bytes(4, "big"))
+        self._digest.update(raw)
+
+    def _start(self):
+        try:
+            self._tls.do_handshake()
+        except ssl.SSLWantReadError:
+            return
+        raise ValueError("unexpected handshake completion")
+
+    def _authenticate(self):
+        self._tls.do_handshake()
+        _check(self._tls.version() == "TLSv1.3" and self._tls.getpeercert(binary_form=True) == self._peer)
+
+    def _proof(self, **facts):
+        return dict(run=self._run, **facts, tls="TLSv1.3",
+                    client_sha256=hashlib.sha256(self._client).hexdigest(),
+                    server_sha256=hashlib.sha256(self._server).hexdigest(),
+                    transcript_sha256=self._digest.hexdigest())
+
+
+class Peer(PinnedTLS):
+    """Exchange six complete flights, alternating from the client. Never retry a failed step.
+
+    Only the initiating client supplies b'' to start. The server's last flight
+    acknowledges the client's authenticated close. Deliver it before comparing
+    receipts. The client's final step returns b'' and needs no further transport.
+    """
+
+    def __init__(self, cert: Path, key: Path, other_pem: bytes, run: str, *, server: bool):
+        super().__init__(cert, key, other_pem, run, server=server)
+        self._phase = int(server)
 
     @property
     def done(self) -> bool:
         return self._phase == 7
 
-    def _frame(self, raw):
-        self._digest.update(len(raw).to_bytes(4, "big")+raw)
-
     def _advance(self, phase):
         if phase < 2:
-            try:
-                self._tls.do_handshake()
-            except ssl.SSLWantReadError:
-                return
-            raise ValueError("unexpected handshake completion")
+            return self._start()
         if phase in (2, 3):
-            self._tls.do_handshake()
-            _check(self._tls.version() == "TLSv1.3" and self._tls.getpeercert(binary_form=True) == self._peer)
+            self._authenticate()
         if phase < 6:
             frames = [f"mu-test-v1 {self._run} {label}\n".encode() for label in ("probe", "reply", "confirm")]
             if phase > 2:
@@ -108,7 +128,4 @@ class Peer:
     def receipt(self) -> dict:
         """Identical redacted proof on both peers after complete mutual shutdown."""
         _check(self.done)
-        return dict(run=self._run, synthetic=True, tls="TLSv1.3",
-                    client_sha256=hashlib.sha256(self._client).hexdigest(),
-                    server_sha256=hashlib.sha256(self._server).hexdigest(),
-                    transcript_sha256=self._digest.hexdigest())
+        return self._proof(synthetic=True)
