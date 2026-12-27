@@ -8,6 +8,29 @@ def _check(ok):
         raise ValueError('unmatched CLI action')
 
 
+def check_open(client, body, task):
+    """Match the initial native task before authorizing any disclosure.
+
+    The supervisor still checks the complete request, including any client
+    instructions and environment context, at the meter's preflight.
+    """
+    try:
+        _check(type(body) is bytes and 0 < len(body) <= 1048576)
+        packet = v.parse(body.decode())
+        items = packet['messages' if client == 'pi' else 'input']
+        last = items[-1]
+        _check(last['role'] == 'user' and all(item.get('role') in ('system', 'developer', 'user')
+                                              for item in items[:-1]))
+        content = last['content']
+        if type(content) is list:
+            part, = content
+            _check(part['type'] == ('text' if client == 'pi' else 'input_text'))
+            content = part['text']
+        _check(content.encode() == task)
+    except (KeyError, IndexError, AttributeError, ValueError, TypeError, RecursionError):
+        raise ValueError('different CLI task') from None
+
+
 def _calls(client, wire, receipt):
     # Parse only the two exact local renderings. The caller owns the trusted
     # ClientExchange receipt, never accept it from the client or the project.

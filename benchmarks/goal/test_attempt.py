@@ -21,6 +21,7 @@ class Attempt(unittest.TestCase):
         self.root = Path(temp.name)
         self.plan = experiment()
         self.plan['tasks']['D1']['prompt_sha256'] = v.sha(b'public')
+        self.plan['tasks']['T1']['prompt_sha256'] = v.sha(b'public')
         raw = meter.APPROVAL.read_bytes()
         terms = v.parse(raw)
         policy = self.plan['policy']
@@ -43,6 +44,186 @@ class Attempt(unittest.TestCase):
                     body_sha256=v.sha(body), service='DeepSeek', model=self.book.policy['model'], effort='high',
                     deadline_ms=4999, input_bound=128, authorized=True, isolated=True, grader_ready=True,
                     price_current=True)
+
+    def start_cli(self, client='Pi'):
+        from goal import test_cli_request as packets, test_streaming as streams
+        from goal.test_cli_scope import proposal
+        self.position = 'R41/T1/'+client
+        # Seed the real temporary ledger, in order, with synthetic predecessors.
+        for i, position in enumerate(v.ORDER[:v.ORDER.index(self.position)]):
+            rid = 'fixture-'+str(i)
+            self.book.reserve(position, rid, 1, 1)
+            self.book.reconcile(rid, input=0, hit=0, miss=0, output=0, charged=0, model=self.book.policy['model'])
+            self.book.finish(position, v.sha(rid.encode()))
+        self.review.return_value = self.plan, self.book.closed_history()
+        launch = dict(self.launch, **self.plan['tasks']['T1'])
+        self.gate = attempt.Attempt(self.root, self.root, self.position, launch, self.approve,
+                                    key='synthetic-only', max_tokens=4096)
+        pi = client == 'Pi'
+        self.tool, field = ('bash', 'command') if pi else ('exec_command', 'cmd')
+        self.args = [{field: 'git status --short'}, {field: 'git add README.md'}]
+        calls = [proposal(client.lower(), self.tool, obj, key) for key, obj in zip(('a', 'b'), self.args)]
+        packet = packets.pi() if pi else packets.codex()
+        packet['messages' if pi else 'input'][-1]['content'][0]['text'] = 'public'
+        self.first = packets.wire(packet)
+        if pi:
+            reply, done = streams.calls(), streams.chat()
+            reply['choices'][0]['message']['tool_calls'] = calls
+            packet['messages'].append(dict(role='assistant', content=None, tool_calls=calls))
+            packet['messages'].extend(dict(role='tool', tool_call_id=k, content=k) for k in 'ab')
+        else:
+            reply, done = streams.result(), streams.result()
+            reply['output'] = calls
+            packet['input'].extend(calls)
+            packet['input'].extend(dict(type='function_call_output', call_id=k, output=k) for k in 'ab')
+        self.send.side_effect = [(200, packets.wire(r)) for r in (reply, done)]
+        self.follow = packets.wire(packet)
+        self.observed = {k: v.object_digest(k) for k in 'ab'}
+        self.approvals = []
+
+    def cli(self, driver, *, grants=('open', 'read', 'write', 'execute'), authorize=None):
+        def approve(seq, key, name, arguments, scope):
+            self.approvals.append((seq, key, scope))
+            return True
+        return self.gate.serve_cli(driver, task=b'public', grants=frozenset(grants), authorize=authorize or approve)
+
+    def check_cli(self, client):
+        self.start_cli(client)
+
+        def run(post, vote):
+            self.assertTrue(post(self.first, {}))
+            self.assertFalse(vote('b', self.tool, encode(self.args[1])))
+            self.assertTrue(vote('a', self.tool, encode(self.args[0])))
+            self.assertTrue(post(self.follow, self.observed))
+            return post
+
+        expired = self.cli(run)
+        self.assertEqual(self.approvals, [(1, None, 'open'), (3, 'b', 'git'), (4, 'a', 'execute')])
+        rows = journal.Journal(self.root, self.plan).native_intents(self.position)
+        intents = [row['intent'] for row in rows]
+        self.assertEqual([row['sequence'] for row in rows], list(range(1, 6)))
+        self.assertEqual([item['allowed'] for item in intents if 'allowed' in item], [True, False, True])
+        self.assertEqual([item['proposal'] for item in intents[2:4]], [2, 1])
+        self.assertEqual(intents[2]['call_sha256'], v.sha(b'b'))
+        self.assertEqual(intents[3]['arguments_sha256'], v.sha(encode(self.args[0])))
+        self.assertNotIn('git status', v.canonical(rows))
+        self.assertNotIn('README', v.canonical(rows))
+        protocol = 'chat' if client == 'Pi' else 'responses'
+        self.assertEqual([item['protocol'] for item in intents if 'protocol' in item], [protocol]*2)
+        self.assertEqual([item['id'] for item in intents if 'id' in item],
+                         [e['id'] for e in self.book.events(self.position)])
+        self.assertIsNone(self.book.status()['pending'])
+        with self.assertRaises(ValueError):
+            expired(self.first, {})
+        self.assertEqual(self.send.call_count, 2)
+
+    def test_pi_approval_order_and_durable_chat_release(self):
+        self.check_cli('Pi')
+
+    def test_codex_approval_order_and_durable_responses_release(self):
+        self.check_cli('Codex')
+
+    def test_cli_cannot_release_an_unreviewed_stream(self):
+        self.start_cli()
+        with self.assertRaises(meter.Stopped):
+            self.gate.exchange(self.first)
+        self.send.assert_not_called()
+
+    def test_cli_refusal_at_open_never_dispatches(self):
+        self.start_cli()
+        with self.assertRaises(ValueError):
+            self.cli(lambda *_: self.fail('ran'), authorize=lambda *_: False)
+        item, = self.book.native_intents(self.position)
+        self.assertFalse(item['intent']['allowed'])
+        self.send.assert_not_called()
+
+    def test_cli_wrong_first_prompt_never_dispatches(self):
+        self.start_cli('Codex')
+        with self.assertRaises(ValueError):
+            self.cli(lambda post, vote: post(self.first.replace(b'public', b'drift'), {}))
+        self.send.assert_not_called()
+
+    def test_cli_cannot_reuse_or_resume_a_vote(self):
+        self.start_cli()
+        def run(post, vote):
+            post(self.first, {})
+            self.assertTrue(vote('a', self.tool, encode(self.args[0])))
+            with self.assertRaises(ValueError):
+                vote('a', self.tool, encode(self.args[0]))
+            with self.assertRaises(ValueError):
+                vote('b', self.tool, encode(self.args[1]))
+            with self.assertRaises(ValueError):
+                post(self.follow, self.observed)
+        self.cli(run)
+        self.assertEqual(len(self.book.native_intents(self.position)), 3)
+        self.assertEqual(self.send.call_count, 1)
+
+    def test_cli_no_release_after_reentrant_cancellation_or_uncommitted_approval(self):
+        self.start_cli()
+        def approve(seq, *_):
+            if seq > 1:
+                self.gate.stop()
+            return True
+
+        def run(post, vote):
+            post(self.first, {})
+            with self.assertRaises(ValueError):
+                vote('a', self.tool, encode(self.args[0]))
+            with self.assertRaises(ValueError):
+                vote('b', self.tool, encode(self.args[1]))
+        self.cli(run, authorize=approve)
+        self.assertEqual(len(self.book.native_intents(self.position)), 2)
+        self.assertEqual(self.send.call_count, 1)
+
+    def test_cli_failed_journal_commit_keeps_settlement_and_withholds_stream(self):
+        self.start_cli('Codex')
+        def run(post, vote):
+            with patch.object(journal.Journal, 'record_native', side_effect=OSError):
+                with self.assertRaises(OSError):
+                    post(self.first, {})
+            with self.assertRaises(ValueError):
+                post(self.first, {})
+        self.cli(run)
+        self.assertEqual(len(self.book.native_intents(self.position)), 1)
+        self.assertEqual(len(self.book.events(self.position)), 1)
+        self.assertIsNone(self.book.status()['pending'])
+        self.assertEqual(self.send.call_count, 1)
+
+    def test_cli_journal_rejects_protocol_drift_and_repeated_proposals(self):
+        self.start_cli('Codex')
+        def run(post, vote):
+            save = journal.Journal.record_native
+            def inspect(book, stream, seq, intent, **opts):
+                if seq == 2:
+                    changes = [dict(protocol='chat'), dict(request=2)]
+                elif seq == 4:
+                    changes = [dict(proposal=1), dict(call_sha256=v.sha(b'a')),
+                               dict(scope='deny', allowed=True), dict(scope='review', allowed=True)]
+                else:
+                    changes = []
+                for change in changes:
+                    with self.assertRaises(ValueError):
+                        save(book, stream, seq, dict(intent, **change), **opts)
+                return save(book, stream, seq, intent, **opts)
+            with patch.object(journal.Journal, 'record_native', inspect):
+                post(self.first, {})
+                self.assertTrue(vote('a', self.tool, encode(self.args[0])))
+                self.assertTrue(vote('b', self.tool, encode(self.args[1])))
+        self.cli(run, grants=('open', 'read', 'write', 'execute', 'git'))
+        self.assertEqual(len(self.book.native_intents(self.position)), 4)
+        self.assertEqual(self.send.call_count, 1)
+
+    def test_cli_changed_feedback_stops_before_dispatch(self):
+        self.start_cli('Codex')
+        def run(post, vote):
+            post(self.first, {})
+            vote('a', self.tool, encode(self.args[0]))
+            vote('b', self.tool, encode(self.args[1]))
+            post(self.follow, dict(self.observed, b='0'*64))
+        with self.assertRaises(ValueError):
+            self.cli(run)
+        self.assertEqual(self.send.call_count, 1)
+        self.assertIsNone(self.book.status()['pending'])
 
     def test_two_distinct_metered_streams_only_after_amendment(self):
         position = v.ORDER[0]

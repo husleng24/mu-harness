@@ -61,10 +61,10 @@ class Attempt:
         self._binding = None
 
     def exchange(self, body):
-        """Return client bytes and hashes for one settled dispatch, or stop permanently."""
+        """Single μ exchange. Pi and Codex require the per-action serve_cli channel."""
         binding, self._binding = self._binding, None
-        if binding is None:
-            raise meter.Stopped('closed attempt')
+        if binding is None or self._client != 'mu':
+            raise meter.Stopped('closed attempt or missing CLI approval channel')
         result = self._post(binding, body)
         self._binding = binding
         return result
@@ -81,6 +81,87 @@ class Attempt:
             raise meter.Stopped('revoked attempt')
         self._count += 1
         return wire, receipt
+
+    def serve_cli(self, driver, *, task, grants, authorize):
+        """Give one trusted guest driver synchronous post and vote callbacks.
+
+        post(body, observations) requires the measured native task on first
+        use, then independently observed output digests keyed by tool ID.
+        vote(key, name, arguments) accepts native UTF-8 argument bytes.
+        authorize(sequence, key, name, arguments, scope) must review each
+        proposal, including (1, None, 'open', task, 'open'). A True vote
+        cannot expand grants. No exceptional shell approvals are supported.
+        The driver must enforce decisions before tool access, capture real
+        observations, supervise teardown and independently verify effects.
+        Any error, cancellation or driver return closes both callbacks.
+        """
+        from . import cli_scope
+        binding, self._binding = self._binding, None
+        if binding is None or self._count or self._client == 'mu' or self._stopped:
+            raise meter.Stopped('unavailable CLI channel')
+        v.require(type(task) is bytes and 0 < len(task) <= 16384 and b'\0' not in task
+                  and v.sha(task) == self._prompt and callable(driver) and callable(authorize)
+                  and type(grants) is frozenset and grants <= {
+                      'open', 'read', 'search', 'write', 'execute', 'git', 'evidence', 'log'},
+                  'unregistered CLI')
+        batch, stream, seq, model = None, None, 0, 0
+        ready = False
+
+        def save(**facts):
+            nonlocal stream, seq
+            v.require(not self._stopped, 'revoked CLI')
+            seq += 1
+            deadline = self._reply_deadline if facts['kind'] == 'model' else None
+            intent = dict(position=self._position, request=seq-1, **facts)
+            stream = self._book.record_native(stream, seq, intent, trial=self._trial, deadline_ms=deadline)
+            v.require(not self._stopped, 'revoked CLI')
+
+        def decide(key, name, arguments, kind, **facts):
+            if key is not None:
+                facts['scope'] = kind
+            allowed = authorize(seq+1, key, name, arguments, kind)
+            v.require(type(allowed) is bool, 'unconfirmed CLI decision')
+            required = {'read', kind}
+            if kind in ('execute', 'git'):
+                required.update(('execute', 'write'))
+            allowed = allowed and required <= grants
+            save(kind='authorization', seq=seq+1, model=model, action=seq-model, allowed=allowed, **facts)
+            return allowed
+
+        def post(body, observations):
+            nonlocal batch, ready, model
+            v.require(ready and not self._stopped, 'unavailable CLI request')
+            ready = False
+            if batch is None:
+                v.require(type(observations) is dict and not observations, 'unexpected CLI observations')
+                cli_scope.check_open(self._client, body, task)
+            else:
+                batch.check_feedback(body, observations)
+            wire, receipt = self._post(binding, body)
+            batch = cli_scope.Batch(self._client, receipt['id'], body, wire, receipt)
+            model = seq
+            save(kind='model', **receipt)
+            ready = True
+            return wire
+
+        def vote(key, name, arguments):
+            nonlocal ready
+            v.require(ready and not self._stopped, 'unavailable CLI vote')
+            ready = False
+            v.require(batch is not None, 'no CLI proposal')
+            facts = batch.match(key, name, arguments)
+            facts['proposal'] = facts.pop('action')
+            allowed = decide(key, name, arguments, facts.pop('scope'), **facts)
+            ready = True
+            return allowed
+
+        try:
+            v.require(decide(None, 'open', task, 'open', name_sha256=v.sha(b'open'), arguments_sha256=self._prompt),
+                      'CLI opening denied')
+            ready = True
+            return driver(post, vote)
+        finally:
+            self.stop()
 
     def serve_submission(self, reader, writer, *, task, authorize, record):
         """Use one fresh native Submission channel. Never infer execution from a vote.

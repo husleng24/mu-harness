@@ -216,15 +216,31 @@ class Journal:
         frame with the same trial. A fresh opening supersedes any earlier one.
         Pre-dispatch refusals create no attempt. A narrower reply deadline
         is absolute UTC milliseconds. Expiry during COMMIT retains the intent
-        but prevents the caller from releasing the frame.
+        but prevents the caller from releasing the frame. For Pi and Codex,
+        request counts callbacks and replies in receipt order. An approval
+        also records the tool's original proposal index within its batch.
         """
         position = intent['position']
         opening = stream is None
-        v.require(position in v.ORDER and not position.endswith(('/Codex', '/Pi'))
-                  and v.integer(sequence, 1) <= 1+9*self.policy['max_requests'], 'wrong native position')
+        v.require(position in v.ORDER and v.integer(sequence, 1) <= 1+9*self.policy['max_requests'],
+                  'wrong native position')
+        cli = position.endswith(('/Codex', '/Pi'))
+        if cli:
+            v.require(v.integer(intent['request']) == sequence-1, 'nonconsecutive CLI release')
         if intent['kind'] == 'authorization':
-            v.require(set(intent) == {'position', 'kind', 'seq', 'request', 'model', 'action',
-                                      'name_sha256', 'arguments_sha256', 'allowed'}
+            fields = {'position', 'kind', 'seq', 'request', 'model', 'action',
+                      'name_sha256', 'arguments_sha256', 'allowed'}
+            if cli and not opening:
+                # CLI callbacks may be out of proposal order. Record both
+                # ordinals and bind the native ID to this model response.
+                fields.update(('proposal', 'scope', 'proposed_sha256', 'call_sha256'))
+                v.require(set(intent) == fields and v.integer(intent['proposal'], 1) <= 8
+                          and intent['scope'] in ('read', 'write', 'execute', 'git', 'deny', 'review')
+                          and (not intent['allowed'] or intent['scope'] not in ('deny', 'review')),
+                          'invalid CLI approval')
+                v.fingerprint(intent['proposed_sha256'])
+                v.fingerprint(intent['call_sha256'])
+            v.require(set(intent) == fields
                       and type(intent['allowed']) is bool and v.integer(intent['seq']) == sequence
                       and all((v.integer(intent[key]) == 0) == opening for key in ('request', 'model', 'action')),
                       'invalid consent intent')
@@ -233,7 +249,8 @@ class Journal:
         else:
             fields = ('client_sha256', 'request_sha256', 'reply_sha256', 'wire_sha256')
             v.require(not opening and set(intent) == {'position', 'kind', 'request', 'id', 'protocol', *fields}
-                      and intent['kind'] == 'model' and intent['protocol'] == 'chat'
+                      and intent['kind'] == 'model'
+                      and intent['protocol'] == ('responses' if position.endswith('/Codex') else 'chat')
                       and v.integer(intent['request'], 1), 'invalid model intent')
             for key in fields:
                 v.fingerprint(intent[key])
@@ -284,6 +301,9 @@ class Journal:
             v.require(prior and prior['id'] == recent[0] and prior['request'] == intent['model']
                       and intent['action'] <= 8 and intent['request'] == intent['model']+intent['action'],
                       'stale action approval')
+            if 'proposal' in intent:
+                v.require(all(row['proposal'] != intent['proposal'] and row['call_sha256'] != intent['call_sha256']
+                              for row in batch if row.get('model') == intent['model']), 'replayed CLI callback')
 
     def native_intents(self, position, *, trial=1):
         """Read just this trial's release intentions, including pre-dispatch refusals."""
