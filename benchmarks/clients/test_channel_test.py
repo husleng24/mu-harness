@@ -80,6 +80,19 @@ class FixedEndpoint(unittest.TestCase):
             conn.close.assert_called_once()
             self.assertEqual(phases.call_args_list, [call(x) for x in labels+['client_http_closed']])
 
+    def test_only_empty_outer_handshakes_can_be_reopened(self):
+        for where in ('connect', 'request', 'getresponse'):
+            lost, next_conn = Mock(), Mock()
+            getattr(lost, where).side_effect = control.ssl.SSLEOFError('early EOF')
+            next_conn.request.side_effect = OSError('sent once')
+            with patch.object(control, 'phase'), patch.object(control.time, 'sleep'), \
+                 patch.object(control, 'connection', side_effect=[lost, next_conn]) as new, \
+                 self.assertRaises(OSError):
+                control.post('test.invalid', b'opaque frame')
+            self.assertEqual(lost.request.call_count+next_conn.request.call_count, 1)
+            self.assertEqual(new.call_count, 2 if where == 'connect' else 1)
+            lost.close.assert_called_once()
+
     def test_reject_unexpected_data_and_metadata(self):
         packet = control.packet(b'frame', b'certificate')
         for bad in (packet + b'\n', packet[:-1], b'not JSON', b' '*(2*control.MAX+1)):

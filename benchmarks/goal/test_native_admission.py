@@ -1,0 +1,127 @@
+"""Retained public KVM controls and synthetic launch bytes only. No journal, guest or model."""
+from copy import deepcopy
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from goal import attempt, native_admission as admission, study_plan
+from goal.journal import v
+from clients import check_build
+
+
+ROOT = check_build.ROOT
+
+
+class Admission(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        _, cls.current, cls.controls, _, _ = v._review(ROOT)
+        cls.assets = admission.assets(ROOT)
+        pin = cls.current['native_builds']
+        proof = v.artifact(ROOT, pin['artifact'], pin['sha256'])
+        cls.prior = v.artifact(ROOT, 'evidence/delivery-kvm.json', proof['observations']['delivery-kvm.json'])
+
+    def setUp(self):
+        self.scope = dict(delivery='separate')
+        self.manifest = deepcopy(self.current)
+        tasks = self.manifest['tasks']
+        for slot in v.TASKS[3:]:
+            tasks[slot] = {k: v.object_digest([slot, k]) for k in v.TASK_DIGESTS}
+        for slot in v.TASKS[:3]:
+            tasks[slot]['prompt_sha256'] = v.sha(('fixture '+slot).encode())
+        self.manifest['policy'] = dict(max_tokens=393216, max_requests=70, network='no-network',
+                                       cpu=2, memory_bytes=8192*2**20, accelerator='kvm',
+                                       scope_sha256=v.object_digest(self.scope),
+                                       toolchain_sha256=study_plan.toolchain_sha256(tasks, self.assets))
+        self.manifest['plan_sha256'] = v.plan_digest(self.manifest)
+        self.history = {}
+        self.checks = dict(self.controls)
+        self.enterContext(patch.object(v, '_review', return_value=(
+            {}, self.manifest, self.checks, self.history, [])))
+
+    def boot(self, position):
+        _, slot, version = position.split('/')
+        name = 'mu-'+version.lower()
+        task = self.manifest['tasks'][slot]
+        identity = self.checks['R34/A/linux/grade_'+slot]['identity']
+        inventory = {k: self.prior[k] for k in ('installed_files', 'installed_sha256', 'entries', 'sources', 'builds')}
+        return dict(inventory, task=slot, name=name, arch='x86_64', accelerator='kvm', prompt='fixture '+slot,
+                    task_sha256=task['prompt_sha256'], facts={k: task[k] for k in v.TASK_DIGESTS},
+                    binary_sha256=self.prior['builds'][name], head=identity['head'], tree=identity['tree'],
+                    max_requests=70, max_tokens=393216, cpu=2, memory_bytes=8192*2**20, network='no-network',
+                    initrd_sha256=v.sha(b'one boot'), boot_ms=1800000000000)
+
+    def admit(self, position=v.ORDER[0], *, manifest=None, **changed):
+        raw = v.canonical(dict(self.boot(position), **changed)).encode()
+        return admission.launch(ROOT, position, manifest or self.manifest, raw, scope=self.scope)
+
+    def test_assets_include_remeasured_driver_locks_and_installed_inventory(self):
+        self.assertEqual(self.assets['installed_sha256'], self.prior['installed_sha256'])
+        for name in (*check_build.INPUTS, 'benchmarks/clients/packages.json', 'benchmarks/clients/packages-x86_64.json',
+                     'tests/guest/init', 'tests/guest/worker.py'):
+            self.assertEqual(self.assets[name], v.sha((ROOT.parents[2]/name).read_bytes()))
+        read = Path.read_bytes
+        with patch.object(Path, 'read_bytes', lambda path: b'different' if path.name == 'attempt.c' else read(path)):
+            with self.assertRaises(ValueError):
+                admission.assets(ROOT)
+
+    def test_all_six_diagnostics_bind_their_own_grader_and_measured_build_in_order(self):
+        for position in v.ORDER[:6]:
+            _, slot, version = position.split('/')
+            boot, flat, grader = self.admit(position)
+            self.assertEqual(boot, self.boot(position))
+            self.assertEqual(grader, self.checks['R34/A/linux/grade_'+slot])
+            self.assertNotIn('prompt', flat)
+            v.check_launch(self.manifest, version, flat)
+            self.assertEqual({k: flat[k] for k in v.TASK_DIGESTS}, boot['facts'])
+            for field in attempt.PLATFORM:
+                self.assertEqual(flat[field], self.manifest['policy'][field])
+            self.history[position] = [dict(success=False)]
+
+    def test_unfrozen_changed_skipped_or_repeated_positions(self):
+        with self.assertRaises(ValueError):
+            self.admit(manifest=dict(self.manifest, seed='stale'))
+        with self.assertRaises(ValueError):
+            self.admit(v.ORDER[1])
+        with self.assertRaises(ValueError):
+            admission.launch(ROOT, v.ORDER[6], self.manifest, b'{}', scope=self.scope)
+        self.history[v.ORDER[0]] = [dict(success=True)]
+        with self.assertRaises(ValueError):
+            self.admit()
+        self.history.clear()
+        self.manifest['plan_sha256'] = None
+        with self.assertRaises(ValueError):
+            self.admit()
+
+    def test_real_platform_prompt_inputs_and_boot_timestamp_are_required(self):
+        for field, wrong in [('cpu', 3), ('memory_bytes', 1024), ('network', 'internet'), ('boot_ms', True),
+                             ('boot_ms', 1800000000), ('max_requests', 69), ('max_tokens', 4096),
+                             ('binary_sha256', 'a'*64), ('installed_sha256', 'a'*64), ('prompt', 'changed'),
+                             ('tree', 'a'*40), ('synthetic', True)]:
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.admit(**{field: wrong})
+
+    def test_missing_prior_control_or_changed_authority_stops_before_open(self):
+        self.scope['delivery'] = 'different'
+        with self.assertRaises(ValueError):
+            self.admit()
+        self.scope['delivery'] = 'separate'
+        self.checks.pop('R34/A/linux/grade_D3')
+        with self.assertRaises(ValueError):
+            self.admit()
+
+    def test_drift_in_another_image_or_a_shared_lock_changes_the_deployment(self):
+        read = Path.read_bytes
+        with patch.object(Path, 'read_bytes', lambda path: b'different' if path.name == 'packages.json' else read(path)):
+            with self.assertRaises(ValueError):
+                self.admit()
+        self.manifest['tasks']['T3']['input_sha256'] = 'a'*64
+        self.manifest['plan_sha256'] = v.plan_digest(self.manifest)
+        with self.assertRaises(ValueError):
+            self.admit()
+
+
+if __name__ == '__main__':
+    unittest.main()

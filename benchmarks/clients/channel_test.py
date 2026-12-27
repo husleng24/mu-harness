@@ -245,13 +245,24 @@ def post(host, body, maximum=MAX):
     context.load_default_certs()
     conn = connection(host, context)
     try:
-        phase('client_connecting')
-        try:
-            conn.connect()
-        except TimeoutError as failure:
-            if 'handshake' in str(failure).lower():
-                phase('client_tls_timeout')
-            raise
+        # An EOF while establishing *outer* HTTPS has sent no application
+        # bytes. Keep the exact inner TLS flight private until connected.
+        for attempt in range(3):
+            phase('client_connecting')
+            try:
+                conn.connect()
+                break
+            except ssl.SSLEOFError:
+                if attempt == 2:
+                    raise
+                conn.close()
+                phase('client_tls_eof')
+                time.sleep(1 << attempt)
+                conn = connection(host, context)
+            except TimeoutError as failure:
+                if 'handshake' in str(failure).lower():
+                    phase('client_tls_timeout')
+                raise
         phase('client_connected')
         conn.request('POST', '/fixture', body, {'Content-Type': 'application/json', 'Connection': 'close'})
         phase('client_sent')

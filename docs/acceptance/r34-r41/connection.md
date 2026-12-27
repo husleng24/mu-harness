@@ -87,3 +87,7 @@ Mac 与临时 runner 的[关闭回执](evidence/linked-receipt.json)逐字节相
 [7ec5ae5 的托管作业](https://github.com/husleng24/mu-harness/actions/runs/52068686284/job/160998220023)通过 D1 输入、客户端实际启动和双向认证，Mac 收到启动帧后八个往返便在第 4 个模型请求处停止。就绪归档 17959841644 的 SHA-256 为 `358bd9c45c9ede8d58854809d957ff931898945756151caa5305a252b6ed3353`。Mac 已删私钥，等待下一条消息的作业由操作方取消，GitHub 已确认取消。没有关账回执、独立结果或费用。
 
 复现命令为 `(cd benchmarks/clients && python3 -B -m unittest test_native_rehearsal test_native_desktop)`。A 的 `host/host.c` 在摘要出现前减去 `summary_only_count`。`adapters/actions/local_tools.c` 注册的末项 `read_evidence` 在第一次裁剪后才可见。在测试替身补上这个变化后，旧预演在读回后停止。复核器现在逐字核对该新增工具的规范 JSON 摘要和原工具集，分别注入改动均拒绝。七项通过。没有修改产品或放宽授权。
+
+[59d1067 的托管作业](https://github.com/husleng24/mu-harness/actions/runs/52069421165/job/161000553485)通过实测启动。就绪归档 17959848480 的 SHA-256 为 `1cafb48599a598d80442fd09cd7f96936f8d2eafe4254d488b85b80c71aabd6e`。Mac 在外层 HTTPS 的 `connect` 收到 `SSLEOFError`，零次发包，零次接收。内层认证未开始，已取消并核对清理日志。对这一故障仅在空的外层握手断开时允许再建连接，间隔 1、2 秒，最多三次。证书验证失败、发送或接收阶段出错立即停止，禁止重发应用帧和模型请求。以三阶段注入验证整个过程至多发送一次。
+
+`python3 -IB benchmarks/clients/hosted_receipt.py "$private" "$run" "$head" ready` 校验公开作业和临时地址，`linked` 在双向关闭后比对原始回执、DER 指纹和清理步骤。`goal.native_admission.launch` 再次核对当前计划、顺序、判题和两端实测，`assets` 重建 13 项输入。使用前还须在本机核对该次提交的全部输入、前一提交、限时和桌面身份。

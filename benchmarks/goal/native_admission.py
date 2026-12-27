@@ -1,0 +1,82 @@
+"""Offline admission of one authenticated public D launch. No journal or provider access."""
+from pathlib import Path
+
+from clients import check_build, native_desktop
+from . import study_plan
+from .attempt import PLATFORM
+from .journal import v
+
+
+_SHARED = ('benchmarks/clients/packages.json', 'benchmarks/clients/packages-x86_64.json',
+           'tests/guest/init', 'tests/guest/worker.py')
+
+
+def _inputs(root, manifest):
+    # _review checked the build pins and their three independent observations.
+    # Use their immutable inventory, not the incoming client's own claim.
+    pin = manifest['native_builds']
+    proof = v.artifact(root, pin['artifact'], pin['sha256'])
+    prior = v.artifact(root, 'evidence/delivery-kvm.json', proof['observations']['delivery-kvm.json'])
+    v.fingerprint(prior['installed_sha256'])
+    measured = {}
+    for name in check_build.INPUTS + _SHARED:
+        path = Path(__file__).resolve().parents[2]/name
+        v.require(path.is_file() and not path.is_symlink(), 'unavailable native input')
+        measured[name] = v.sha(path.read_bytes())
+    inputs = {k: measured[k] for k in check_build.INPUTS}
+    for version in 'AB':
+        name = 'mu-'+version.lower()
+        actual = check_build.build_record(name, prior['sources'][name], inputs, prior['builds'][name])
+        v.require(v.canonical(actual) == v.canonical(proof[version]), 'different native build inputs')
+    measured['installed_sha256'] = prior['installed_sha256']
+    return measured, prior
+
+
+def assets(root):
+    """Measure the shared toolchain used by study_plan.candidate before freezing the plan.
+
+    root is the acceptance directory. Hash the actual driver inputs and guest
+    locks plus the pinned installed inventory. Per-boot nonces stay outside
+    this shared identity.
+    """
+    root = Path(root)
+    _, manifest, _, _, _ = v._review(root)
+    return _inputs(root, manifest)[0]
+
+
+def launch(root, position, manifest, raw, *, scope):
+    """Return the private boot, flat Attempt launch and reviewed grader for the next D/A or D/B.
+
+    Supply authenticated native_receipt.launch bytes and the actual shared
+    policy object. The caller verifies freshness against boot_ms and owns
+    the transport, approvals, budget, service window and final receipt.
+    """
+    root = Path(root)
+    v.require(position in v.ORDER[:6] and type(scope) is dict and scope
+              and type(raw) is bytes and 0 < len(raw) <= 65536, 'invalid diagnostic admission')
+    stage, slot, version = position.split('/')
+    _, current, checks, _, history = v._review(root)
+    v.require(current['plan_sha256'] and v.canonical(manifest) == v.canonical(current),
+              'unfrozen or changed study')
+    grader = v.before_trial(stage, slot, checks)
+    measured, prior = _inputs(root, current)
+    boot = native_desktop.verify_launch(raw, slot, version, current, prior, grader['identity'])
+    v.require(v.live(boot) and 10**12 <= v.integer(boot.get('boot_ms')) < 10**13
+              and v.integer(boot['max_requests']) == current['policy']['max_requests']
+              and v.integer(boot['cpu']) == 2 and v.integer(boot['memory_bytes']) == 8192*2**20
+              and boot['network'] == 'no-network', 'unverified diagnostic machine')
+    program = current['versions'][version]
+    flat = dict(boot['facts'], arch=boot['arch'], binary_sha256=boot['binary_sha256'],
+                entry=program['entry'], driver_build_sha256=program['driver_build_sha256'],
+                version_sha256=v.object_digest(program), max_tokens=boot['max_tokens'],
+                accelerator=boot['accelerator'], cpu=boot['cpu'], memory_bytes=boot['memory_bytes'],
+                network=boot['network'], scope_sha256=v.object_digest(scope),
+                toolchain_sha256=study_plan.toolchain_sha256(current['tasks'], measured))
+    v.require(all(v.canonical(flat[k]) == v.canonical(current['policy'][k]) for k in PLATFORM),
+              'different native deployment')
+    # Use the same first-attempt and baseline rules as Attempt, including
+    # sequence and unresolved outcomes. Both reviews must observe one study.
+    reviewed, prior_history = v.next_trial(root, position, flat)
+    v.require(history == prior_history and v.canonical(reviewed) == v.canonical(current),
+              'changed study during admission')
+    return boot, flat, grader
