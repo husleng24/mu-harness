@@ -107,3 +107,9 @@ Mac 与临时 runner 的[关闭回执](evidence/linked-receipt.json)逐字节相
 第一次部署从 `4790af5` 的直接后继开始。`git diff-tree -r --raw` 离线检查传输代码只改 `benchmarks/clients/channel_test.py` 和 `benchmarks/clients/native_link.py`。工作流沿用原有参数变更和固定模板。`hosted_job.py` 固定对应完整树的摘要，以及在此基础上仅变更 D3 回执收集文件的后续树摘要。部署时不允许选用旧传输或其他树。
 
 [托管长报文预检](https://github.com/husleng24/mu-harness/actions/runs/52082851772/job/161043440495)通过。临时分支提交 `e9a076711d400c160c76d06df10f2847dbea2787`，Mac 运行 `python3 -IB benchmarks/clients/native_desktop.py "$folder" --run 52082851772 --interrupted-probe`，用 `hosted_receipt.py` 复核 ready 和 linked。实际分段数 33，中断点 18711，补取 1 段，262144 字节与合成输入逐字节相同。24 次 TLS 交换，单独的合成回复控制按原有判据完成，独立新客机 1404/1404、0/108，奖励 0，已卸载且回收确认。模型请求 0。[脱敏回执](evidence/transport-d1-a-3.json)只证明本次可控断点与原链路，不能保证网络可用性。
+
+### 单题判题的私有连接
+
+`benchmarks/clients/heldout_link.py` 复用已有的双向认证通道。受信端仅能发一个经 `catalog.grader_input` 核实的任务描述，禁止整组题单、额外字段、另一个位置、任意镜像地址和非规范报文。接收后只允许查询结果，不能再次派发、放行工具或调用模型。单题私有结果返回 Mac，连接对外只返回原有 TLS 关闭回执。附件上限 16 KiB、回执上限 64 KiB，超过即停。准备和两次独立判题各自有期限。
+
+`python3 -B benchmarks/clients/test_heldout_link.py` 用两组一次性测试身份在进程内实际完成 TLS 连接、单项交接和双端关闭。验证错误位置、多余字段、重复消息与不合规来源均停止。未读取实际保留题、未上传任何保留材料、未做真实判题。

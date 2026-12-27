@@ -5,8 +5,18 @@ import grade
 from grade import catalog, images, v
 
 
-def _identity(spec):
+def validate(spec):
+    """Validate the exact single-task metadata allowed on the private channel."""
+    fields = ('checksum', 'input_sha256', 'image_sha256', 'verifier_sha256', 'prompt_sha256', 'start_sha256')
+    v.require(set(spec) == {'id', 'image', 'slot', 'disk', 'identity', 'f2p_total', 'p2p_total', *fields},
+              'unexpected assignment fields')
     name, disk, identity = spec['id'], spec['disk'], spec['identity']
+    v.require(set(disk) == {'config_sha256', 'disk_sha256', 'bytes'}
+              and set(identity) == {'head', 'tree', 'disk_sha256', 'clean'}
+              and re.fullmatch(re.escape(images.REGISTRY)+r':[A-Za-z0-9_.-]+', spec['image']),
+              'unexpected assignment source')
+    for kind in ('p2p_total', 'f2p_total'):
+        v.integer(spec[kind], 1)
     v.require(re.fullmatch('[VT][123]', spec['slot']) and re.fullmatch('[a-z0-9-]+', name)
               and name not in v.D and identity['clean'] is True
               and identity['disk_sha256'] == disk['disk_sha256'] == spec['input_sha256']
@@ -14,14 +24,14 @@ def _identity(spec):
               and v.integer(disk['bytes'], 1) % 512 == 0, 'unexpected private assignment')
     for k in ('head', 'tree'):
         v.fingerprint(identity[k], 40)
-    for k in ('checksum', 'input_sha256', 'image_sha256', 'verifier_sha256'):
+    for k in fields:
         v.fingerprint(spec[k])
     return identity
 
 
 def job(cache, archive, spec, mode, *, delivery=None, bundle=None):
     """Only accept the reviewed output of catalog.grader_input over the private channel."""
-    identity = _identity(spec)
+    identity = validate(spec)
     name = spec['id']
     files = catalog.selected(archive, [name])[name]
     v.require(files, 'unavailable assignment')
@@ -42,7 +52,7 @@ def job(cache, archive, spec, mode, *, delivery=None, bundle=None):
 
 def receipt(raw, spec, mode, expected, *, delivery=None):
     """Check a fresh boot and redact the task label before scoring with the frozen manifest."""
-    identity = _identity(spec)
+    identity = validate(spec)
     for key in ('job_sha256', 'initrd_sha256'):
         v.fingerprint(expected[key])
     task = v.object_digest(['id', spec['id']])
