@@ -29,14 +29,14 @@ def verify(stream, lock):
     stream.seek(0)
 
 
-def mapped(name, path):
+def mapped(name, path, *, arch="aarch64"):
     if not path.startswith("package/"):
         raise ValueError("unexpected package layout")
     relative = path[8:]
-    if name == "node-linux-arm64":
+    if name in ("node-linux-arm64", "node-linux-x64"):
         return "clients/bin/node" if relative == "bin/node" else None
     if name == "@openai/codex":
-        prefix = "vendor/aarch64-unknown-linux-musl/"
+        prefix = f"vendor/{arch}-unknown-linux-musl/"
         if relative.startswith(prefix):
             return "clients/codex/" + relative[len(prefix):]
         return None
@@ -47,8 +47,20 @@ def mapped(name, path):
     return "clients/pi/node_modules/" + name + "/" + relative
 
 
-def packages(cache, image=None):
+def packages(cache, image=None, *, arch="aarch64"):
+    """Verify the offline client archives and add their files to the matching Linux guest."""
+    if arch not in ("aarch64", "x86_64"):
+        raise ValueError("unsupported client architecture")
     lock = json.loads((HERE / "packages.json").read_bytes())
+    if arch == "x86_64":
+        extra = json.loads((HERE / "packages-x86_64.json").read_bytes())
+        codex = lock["@openai/codex"]["version"].removesuffix("-linux-arm64")
+        if (set(extra) != {"node-linux-x64", "@openai/codex"}
+                or extra["node-linux-x64"]["version"] != lock["node-linux-arm64"]["version"]
+                or extra["@openai/codex"]["version"] != codex + "-linux-x64"):
+            raise ValueError("client package versions differ across architectures")
+        del lock["node-linux-arm64"]
+        lock.update(extra)
     identities = {}
     for name, entry in lock.items():
         url = urlsplit(entry["url"])
@@ -61,7 +73,7 @@ def packages(cache, image=None):
                 for member in archive:
                     if not member.isfile():
                         continue
-                    dest = mapped(name, member.name)
+                    dest = mapped(name, member.name, arch=arch)
                     if not dest:
                         continue
                     if dest in identities or any(p in ("", ".", "..") for p in dest.split("/")):
@@ -69,9 +81,11 @@ def packages(cache, image=None):
                     content = archive.extractfile(member).read()
                     executable = bool(member.mode & 0o111)
                     identities[dest] = hashlib.sha256(content).hexdigest()
-                    if image:
+                    if image is not None:
                         image.add(dest, 0o100755 if executable else 0o100644, content)
     for path in ("clients/bin/node", "clients/codex/bin/codex", "clients/pi/dist/bundle/cli.js"):
+        if path not in identities:
+            raise ValueError("missing client entry for " + arch)
         print("ENTRY", path, identities[path], flush=True)
     digest = hashlib.sha256(json.dumps(identities, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     print("FILES", len(identities), digest, flush=True)
