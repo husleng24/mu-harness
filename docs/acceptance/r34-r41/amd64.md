@@ -100,3 +100,20 @@ PY
 ```
 
 一次性 runner 上的单次 ACL 不能证明每次冷启动均有访问权。切换到 kvm 组的预检要求密码，停止该次准备。b8c4c9f 在 GitHub 托管 Linux 虚拟机内给 kvm 设备应用 udev 规则，所有者 runner，组 kvm，权限 0660。安装依赖和设备准备与判题分开。启动器拒绝 root 身份，逐次检查设备可读写，客机无宿主设备映射。自检、受测程序和回执均需分别成功。
+
+## HTTPX 全仓工作盘及进程回收
+
+2026-12-27 在[公开分支 2fecacd 的工作盘作业](https://github.com/husleng24/mu-harness/actions/runs/52055068890/job/160954857996)独立运行。该批的客户端作业因依赖地址错误失败。这里仅采纳已完成的工作盘控制。[专用入口](../../../benchmarks/goal/runner_workspace.py)只读 D1 的公开镜像和固定的 Alpine 组件，无模型端点、参考解或任务判据。复现需使用与此次对应的独立公开检出，在一次性 Ubuntu x86_64 runner 上执行，普通用户须有 KVM 设备权限。
+
+```sh
+set -eu
+umask 077
+private=$(mktemp -d "$RUNNER_TEMP/control.XXXXXXXX")
+mkdir results
+env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/goal/runner_workspace.py "$private" results/workspace.json
+rmdir "$private"
+```
+
+[回执](evidence/d1-kvm-workspace.json)来自归档 17954465330，ZIP SHA-256 为 `ac891b761265d9a6e6452688b36548be32d643fc6e25777d17486d014772b277`，单文件 SHA-256 为 `def47c5d09fe12f73506a800a1f9233a58239d472266e1a4349268b8c05ceaa7`。独立从 [D1 判题回执](evidence/a-d1-kvm-2.json)复核只读盘、起点、树和固定探针的程序摘要。受信准备、回收及独立退出通道位于同一个无网客机。仅给固定项目程序 UID/GID 1000，要求可写副本初始干净。实测可用 21474836480 字节，故意遗留一个 sleep，核对其 UID，终止资源组，读回 populated 0，卸载、只读重挂，实际写入被拒绝，重验干净起点，删除资源组并卸载工作盘，退出 0。该固定程序的峰值为 2 个进程和 6406144 字节，CPU 用量 41429 微秒。
+
+控制程序使用 64 进程、512 MiB 和 2 CPU 上限。这只测清退与冻结流程，未验证正式编译预算、一般项目进程及客户端同机隔离。它没有改动 D1 初始仓库，没有交付或评分。
