@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-28 `e8f6133` 后 F 首次接线停在端点启动前。确认清理，无模型调用。[公开快照预检](connection.md#公开快照预检)记录失败、复现和最小修改，六套离线回归 855 项通过。新树仅替换受限客机打包时的快照读取，已在 `76b2a1a` 启动[第二次合成控制](https://github.com/husleng24/mu-harness/actions/runs/52189428581/job/161385395046)。核对 `gh run view 52189428581 --repo husleng24/mu-harness` 与 `r41-control-f-02`，不重复启动。¥17.55922176 已核销，余 ¥12.44077824，无预留。
+
 - 2026-12-28 `f9ce456` 后在 `mu-environment` 复核 F 终验。保留 Linux 两次失败，修正一次性客机的工具链布局后仓库套件通过，未改产品。`python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41` 返回 `PARTIAL` 退出 1，首缺 F 接线，15/24 有效。余额 ¥12.44077824，无预留，无未决。`1c9880a` 的 [D1 F 合成接线](https://github.com/husleng24/mu-harness/actions/runs/52189003148/job/161384006487)在原临时分支启动。用 `gh run view 52189003148 --repo husleng24/mu-harness` 和 `r41-control-f-01` 核对两轮反馈与回收，无需模型凭据。只保留原有 Finder 文件未跟踪。
 
 - 2026-12-28 `0c2d709` 后 V3/C 的 70 个请求和 15 条命令重审通过。总检 `PARTIAL` 退出 1，18 条记录含 3 条外部无效，15/24 位置有效，均失败。原始首试 13 有效、2 无效，915 次 ¥15.47355656。含替代共 1066 次 ¥17.55922176，零预留，无未决，剩 ¥12.44077824。总检选择 B，R40 负结果通过。`python3 -IB benchmarks/goal/final_matrix.py "$new_folder"` 在原生 Mac 已启动。临时分支 `0c08467` 的[离线作业](https://github.com/husleng24/mu-harness/actions/runs/52187134160/job/161378039902)已进入断网客机。只复用公共依赖，未启用试次传输。下一步查 `gh run view 52187134160 --repo husleng24/mu-harness`、核对收据并审查两端结果，不启动 T。

@@ -1,6 +1,8 @@
 """Check the assignment-free publication boundary without any remote Git history."""
 from pathlib import Path
+import runpy
 import sys
+from types import SimpleNamespace
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -11,6 +13,23 @@ from clients import hosted_job
 
 
 class ValidationExport(unittest.TestCase):
+    def test_client_image_uses_only_the_public_snapshot_without_git_or_private_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(hosted_job, '_git', return_value=b'fixture'):
+            root = Path(tmp)
+            runner_export.clients(root, 'B')
+            folder = root/'benchmarks/clients'
+            for name in ('CMakeLists.txt', 'submission.c', 'attempt.c'):
+                (folder/name).write_bytes(b'control')
+            def snapshot(revision, case):
+                self.assertEqual((revision, case), ('1'*40, 'clean'))
+                return {'app/a.c': (0o100644, b'from public archive')}
+            archive = SimpleNamespace(revisions=lambda: {'mu-b': '1'*40}, snapshot=snapshot)
+            files = {}
+            with patch.dict(sys.modules, public_sources=archive), patch.object(sys, 'path', sys.path.copy()):
+                module = runpy.run_path(str(folder/'preflight.py'))
+                module['probes'](SimpleNamespace(add=lambda name, mode, raw: files.update({name: raw})))
+            self.assertEqual(files['source/mu-b/app/a.c'], b'from public archive')
+
     def test_swapping_versions_changes_only_the_inventory_and_three_product_files(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(hosted_job, '_git') as git:
             git.side_effect = lambda *args: args[-1].encode()

@@ -38,11 +38,17 @@ RECHECK = {
     'B': bytes.fromhex('a4d7e231b5243ae727c54d5e297a70036de5809466d63307f79ddd7115b5b1b7'),
     'C': bytes.fromhex('8f15be20e65781e95b3dbec331e0c11a2705e7a74b7f72a7ffdefa045e968d45'),
 }
+# These jobs stopped before the public endpoint was ready. Account for
+# their consumed certificate pins without admitting them as evidence.
+FAILED_EXPORTS = {
+    '1c9880a93a698f1c881dcd9b45a88ca1565387a6':
+        bytes.fromhex('fe6a90d2b136ec1838c8b1e755603bb3399e2d9c8e0a9ca41da09957f669886c'),
+}
 # Only on the D1 control after V3/C. Freeze the same normalized tree
 # across all three clients, the T calibrations and the graded tasks.
 FINAL = {
-    'B': bytes.fromhex('fe6a90d2b136ec1838c8b1e755603bb3399e2d9c8e0a9ca41da09957f669886c'),
-    'C': bytes.fromhex('fe2e366724050316ce3d0870c3b0199915bb9cfb4e4093ed76484a051a376bab'),
+    'B': bytes.fromhex('2f79e7460f40da12d2f2a08453ebcd94fcb158a2b83ad0a23b5b8d5f7e0e5e95'),
+    'C': bytes.fromhex('2c2b12e94589b89765383ef2c80dc2e0618f8cdf797d036382f11fb424a1030d'),
 }
 RESTORE_TOOLS = b"""      - name: Restore public client inputs
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -282,6 +288,13 @@ def _history(head):
                 cached, locked = True, CACHE_TREE
             elif not cached and slot == 'D3':
                 locked = DATABASE_TREE
+            if commit in FAILED_EXPORTS:
+                _check(phase == 'offline' and report['product'] == 'B' and (slot, client) == ('D1', 'mu-b')
+                       and actual == FAILED_EXPORTS[commit] and pin not in pins
+                       and raw == _render(source, parent, pin, slot, client, cached=cached))
+                pins.add(pin)
+                last, report = commit, dict(failed=True, product='B')
+                continue
             # The offline job and every final client use the same measured product.
             if phase == 'offline':
                 _check(slot == 'D1' and actual == FINAL[report['product']])
@@ -332,7 +345,8 @@ def verify(head, pin, slot, client, *, version=None):
     """Return a redacted summary for a direct, single-parent, reviewed job commit."""
     _selection(head, pin, slot, client)
     _, _, report, _ = _history(head)
-    _check(report and not report.get('offline') and (report['pin'], report['slot'], report['client']) == (pin, slot, client))
+    _check(report and not report.get('offline') and not report.get('failed')
+           and (report['pin'], report['slot'], report['client']) == (pin, slot, client))
     if report.get('control') or slot[0] == 'T' or (slot[0] == 'V' and client == 'mu-b'):
         _check(version in VALIDATION and report.get('product') == version)
     return report

@@ -325,3 +325,11 @@ python3 -IB benchmarks/goal/test_native_evidence.py
 在独立临时目录执行 `python3 -IB benchmarks/goal/runner_export.py clients "$version" "$out"`，分别覆盖之前复算的 B、C 临时 Git 索引并 `git write-tree`。相对校准过的版本树各有 25 项客户端脚本或配置变化，两树仍仅差原有 3 个产品源文件和清单。规范化后 B 为 `fe6a90d2b136ec1838c8b1e755603bb3399e2d9c8e0a9ca41da09957f669886c`，C 为 `fe2e366724050316ce3d0870c3b0199915bb9cfb4e4093ed76484a051a376bab`。未加入桌面驱动、账户、题单、记录或新工作流。分别用 `git archive` 解出两树，复核 `native_runner.py --help`、`preflight.py --help`、17 个客机模块、`sh -n` 和 Node 24 的 `--check`。第一次检查脚本用同名顶层模块误读了 live 的 preflight，随后非交互 PATH 缺少 node。改为显式 `from clients import preflight` 与本机 Node 24 完整路径，两次检查均通过。
 
 `python3 -B benchmarks/clients/test_hosted_job.py` 14 项通过。只允许 V3/C 后进入 D1 三端两轮控制，再进入最终集同树判题。拒绝提前切换、产品混用、回到 V 或从 T 重入控制。控制身份与 D 正式试次区分，非公开题无原始盘缓存。上述历史检查之外，桌面仍逐项验证真实版本、账本、完成顺序和操作授权。V2/C 在用的 36 个历史端点身份及版本重新核对通过。六组离线回归 839 项通过。仅准备本地验证材料，不代表已选 F 或实测通过。
+
+### 公开快照预检
+
+[首次 F 控制](https://github.com/husleng24/mu-harness/actions/runs/52189003148/job/161384006487)在 `Study inputs verified` 后停止，`Study stages none`，未建立端点，未启动模型。[作业摘要](evidence/runner-control-f-1.json)确认清理成功，Mac 只生成了一次性身份，已销毁私钥。原提交不能作为有效控制，证书指纹不能复用。
+
+在 `1c9880a` 的无历史导出目录用空的镜像接收器调用 `preflight.probes`，稳定复现本地 `manifest.json` 不存在。`python3 -B benchmarks/goal/test_validation_export.py` 用无私有清单的合成快照复现。导出客户端时须继续使用既有 `public_sources.revisions` 和 `public_sources.snapshot`，后者检查清单中每个版本的文件数和摘要。保留镜像构造时的逐文件独立复算。重新导出后回归 2 项通过，`git archive` 解包的两个版本均可离线构造，A 为 229 文件，B、C 各为 238。与上轮导出相比只改变 `benchmarks/clients/preflight.py` 的来源绑定，未改产品、模型、预算或题目。`python3 -B benchmarks/clients/test_hosted_job.py` 14 项通过，覆盖失败提交不可采信与拒绝复用。
+
+[保留原驱动和更新后摘要](evidence/export-control-f-1.json)。三端全部使用修正后的 B 树 `2f79e7460f40da12d2f2a08453ebcd94fcb158a2b83ad0a23b5b8d5f7e0e5e95`。未选的 C 树重算为 `2c2b12e94589b89765383ef2c80dc2e0618f8cdf797d036382f11fb424a1030d`。只有 Pi 和 Codex 的驱动身份包含整个导出树，更新这两处绑定后核对预登记摘要与既有账本不变。没有有效的 R41 接线或 T 试次引用旧树。

@@ -90,10 +90,17 @@ def clients(folder, version):
     validation(folder, version)
     target = folder/'benchmarks/clients'
     for name in (*preflight.CLI_MODULES, 'codex_hooks.json', 'cli_receipt.py', 'native_job.py',
-                 'delivery_work.sh', 'native_link.py', 'native_receipt.py', 'native_runner.py', 'preflight.py'):
+                 'delivery_work.sh', 'native_link.py', 'native_receipt.py', 'native_runner.py'):
         source = HERE.parent/'clients'/name
         v.require(source.name == name and source.is_file() and not source.is_symlink(), 'unavailable client input')
         shutil.copyfile(source, target/name)
+    # The runner has only the published snapshots. Keep the local build's
+    # inventory checks, but never read the desktop manifest or Git history.
+    script = inspect.getsource(preflight)
+    local = inspect.getsource(preflight.revisions)
+    v.require(script.count(local) == script.count('guest.snapshot(') == 1, 'changed source loader')
+    public = 'sys.path.insert(0, str(HERE))\nfrom public_sources import revisions, snapshot\n'
+    (target/'preflight.py').write_text(script.replace(local, public).replace('guest.snapshot(', 'snapshot('))
 
 
 def matrix(folder, version):
