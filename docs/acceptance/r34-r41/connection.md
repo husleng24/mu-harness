@@ -97,3 +97,11 @@ Mac 与临时 runner 的[关闭回执](evidence/linked-receipt.json)逐字节相
 [2d696ea 托管作业](https://github.com/husleng24/mu-harness/actions/runs/52069900781/job/161002090438)完成并清理。用 `hosted_receipt.py` 先取 `ready`，`env -i PATH=/opt/homebrew/bin:/usr/bin:/bin LC_ALL=C SSL_CERT_FILE=/etc/ssl/cert.pem "$python" -IB benchmarks/clients/native_desktop.py "$private" --run 52069900781`，再取 `linked`。`python` 是实际 Python 3.12 路径。两侧关闭回执逐字节相同。两份证书指纹、归档标识与摘要见[脱敏实测](evidence/native-rehearsal.json)，文件 SHA-256 为 `fa31988304d59be3a1c93b0cfc6521b51c5dbc0698490ea87b385d810c3f32f7`。20 次加密往返，6 次合成决策，5 次工具批准和成功观察。第 4 次请求跨过摘要切换。第 4 号动作请求实际改变文件，第 8、10 号保持该内容不变。冻结的实际提交是 `2c3c32d90cbd4026be3a008ce894bcd29ce6499b`。
 
 客户端客机 107945 ms，2 vCPU、8192 MiB、无网络，已卸载，资源组为空。第二个全新客机判题 31502 ms，原有 1404 项全过，新增 108 项全败，奖励 0。符合无关修改控制预期。生产 A、B 启动摘要经 `python3 -IB benchmarks/clients/check_build.py` 再次核对。此次无真实请求，不能填入首试。
+
+### 只读补取最新的密文分段
+
+两次中断都发生在 HTTP 响应头通过之后。增加等待仍未拿到完整正文，第二次只读了 18711 字节。故只改外层的响应交付，内层 TLS、客户机及其动作审批、模型传输、任务和收费契约均保持。`channel_test.Handler` 每次处理一次 POST，只在内存保留最近一份已经生成的 TLS 密文。首段随 POST 返回，后续只读 `GET /reply`，不接触客户端、投票、模型或账本。下一份输出立即替换上一份。索引个数受总长度约束，每段最多 8192 字节，每份响应最多额外三次补读。段头绑定原请求字节摘要、序号和总长度，内层 TLS 只接收完整的一份密文。认证、格式或身份错误直接停止。若响应丢失且服务器已退出，没有补发原 POST 的路径。
+
+`python3 -B benchmarks/clients/test_channel_segments.py` 在回环 HTTP 上使用真实双向 TLS。128 KiB 响应中途丢失后，下一项请求不能取回旧分段。永久丢失时停止，原处理只有一次。序号或摘要错误不能推进内层。长报文控制发出一份固定 256 KiB 合成数据，Mac 在第 18711 字节主动关闭正文，核对取回的同一段和整段应用数据。`native_link.Study` 仅允许这个固定检查在正式 begin 之前执行一次，不能访问项目管道。`native_desktop.py --interrupted-probe` 仅在无账户的合成预演中使用。`test_native_link.py` 核对重复或错序时拒绝。
+
+第一次部署从 `4790af5` 的直接后继开始。`git diff-tree -r --raw` 离线检查传输代码只改 `benchmarks/clients/channel_test.py` 和 `benchmarks/clients/native_link.py`。工作流沿用原有参数变更和固定模板。`hosted_job.py` 固定对应完整树的摘要，以及在此基础上仅变更 D3 回执收集文件的后续树摘要。部署时不允许选用旧传输或其他树。

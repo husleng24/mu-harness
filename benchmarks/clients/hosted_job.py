@@ -13,9 +13,12 @@ import subprocess
 BASE = '2d696ead3bfbff41bb78ff917fb3949296cbaaf8'
 BRANCH = 'bench/r34-controls-01'
 WORKFLOW = '.github/workflows/deep-swe.yml'
-# BASE with the single reviewed runner_commit.py receipt change. No
-# grader program, guest, task, model or client source may change with it.
-DATABASE_TREE = bytes.fromhex('68526eb8aba2899cec9819acadc852c58f3cd50fd068cdfc3192c17a4cdaca89')
+# Each reviewed transition replaces the whole normalized tree pin.
+# Only the encrypted reply reader and its synthetic probe change first,
+# then only the D3 receipt collector. Both preserve the grading program.
+BEFORE_PARTS = '4790af540b07d874ba8b8927fc2111478915fb78'
+PARTS_TREE = bytes.fromhex('15336707c7b6bc172b0c3284eb3608e4a3f1471b01938ab43ccf669c142d7152')
+DATABASE_TREE = bytes.fromhex('6036ac537decdb1f1d41067fd8963dd185de7ef0b3cd7a259d444c946c4e0127')
 ARGS = re.compile(rb'--slot (D[123]) --client (mu-[ab]) --run "\$GITHUB_RUN_ID" --pin ([a-f0-9]{64})')
 
 
@@ -80,6 +83,9 @@ def _history(head):
             raw = _git('cat-file', 'blob', commit+':'+WORKFLOW)
             match, = ARGS.findall(raw)
             slot, client, pin = [part.decode() for part in match]
+            if parent == BEFORE_PARTS:
+                _check((slot, client) == ('D1', 'mu-a'))
+                locked = PARTS_TREE
             if slot == 'D3':
                 locked = DATABASE_TREE
             _check(_tree(commit) == locked)

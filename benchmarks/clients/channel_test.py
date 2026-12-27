@@ -1,4 +1,4 @@
-"""HTTP endpoint for the fixed TLS test and the synthetic HTTPX delivery control."""
+"""Outer HTTP transport for single-use pinned TLS peers."""
 import argparse
 import base64
 import hashlib
@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import ssl
 import stat
+import struct
 import subprocess
 import sys
 import time
@@ -22,6 +23,11 @@ from channel_fixture import MAX_FLIGHT, Peer
 
 HOST = r'[a-z0-9-]{1,63}\.trycloudflare\.com'
 MAX = MAX_FLIGHT
+# A study reply can exceed the point where the outer route stalled (18711 bytes).
+# Keep exactly one encrypted flight, overwritten only by the next TLS operation.
+PART = 8192
+HEADER = struct.Struct('!32sII')
+EXTRA_READS = 3
 BINARY = '758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2'
 
 
@@ -117,6 +123,39 @@ class Handler(BaseHTTPRequestHandler):
         result = server.peer.step(data)
         phase('server_processed')
         check(0 < len(result) <= server.maximum)
+        if server.delivery is None:
+            self._write(result)
+            return
+        server.reply = (hashlib.sha256(raw).digest(), result)
+        server.reads_left = (len(result)-1)//PART + EXTRA_READS
+        self._part(0)
+
+    def do_GET(self):
+        # Immutable transport bytes only. No access to the TLS or study state
+        # machine, authorization pipe, command executor, filesystem or meter.
+        server = self.server
+        try:
+            check(self.path == '/reply' and server.reply and server.reads_left > 0)
+            token, = self.headers.get_all('X-Mu-Flight') or ()
+            index, = self.headers.get_all('X-Mu-Part') or ()
+            check(token == server.reply[0].hex() and re.fullmatch('0|[1-9][0-9]{0,2}', index))
+            check(int(index)*PART < len(server.reply[1]))
+        except ValueError:
+            self.send_error(404)
+            return
+        server.reads_left -= 1
+        self._part(int(index))
+
+    def _part(self, index):
+        token, flight = self.server.reply
+        start = index*PART
+        try:
+            self._write(HEADER.pack(token, index, len(flight))+flight[start:start+PART])
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            # Only the already computed ciphertext remains readable.
+            phase('server_reply_interrupted')
+
+    def _write(self, result):
         self.send_response(200)
         self.send_header('Content-Type', 'application/octet-stream')
         self.send_header('Cache-Control', 'no-store')
@@ -129,7 +168,8 @@ class Handler(BaseHTTPRequestHandler):
 
 class FixtureServer(HTTPServer):
     timeout = 1
-    peer = None
+    peer = reply = None
+    reads_left = 0
     steps = 0
     failed = False
 
@@ -304,16 +344,24 @@ def _receive(conn, maximum):
             except TimeoutError:
                 phase('client_body_timeout bytes='+str(len(payload)))
                 raise TimeoutError('response body') from None
-            check(0 < len(payload) <= maximum and (response.chunked or length == str(len(payload))))
+            if not response.chunked and length != str(len(payload)):
+                raise _TruncatedReply('incomplete response')
+            check(0 < len(payload) <= maximum)
             phase('client_received')
             return bytes(payload)
 
 
-def post(host, body, maximum=MAX):
+class _TruncatedReply(ValueError):
+    pass
+
+
+class _LostReply(TimeoutError):
+    pass
+
+
+def _http(host, context, maximum, body, headers=None, *, segmented=False):
     # Only outbound HTTPS to the reviewed run's temporary host. No redirects,
     # credential helpers, borrowed client headers or retried submissions.
-    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    context.load_default_certs()
     conn = connection(host, context)
     try:
         # An EOF while establishing *outer* HTTPS has sent no application
@@ -335,12 +383,52 @@ def post(host, body, maximum=MAX):
                     phase('client_tls_timeout')
                 raise
         phase('client_connected')
-        conn.request('POST', '/fixture', body, {'Content-Type': 'application/json', 'Connection': 'close'})
+        if headers is None:
+            conn.request('POST', '/fixture', body, {'Content-Type': 'application/json', 'Connection': 'close'})
+        else:
+            conn.request('GET', '/reply', headers=headers)
         phase('client_sent')
-        return _receive(conn, maximum)
+        try:
+            return _receive(conn, maximum)
+        except (TimeoutError, ConnectionError, ssl.SSLEOFError, http.client.IncompleteRead, _TruncatedReply):
+            if not segmented:
+                raise
+            raise _LostReply('incomplete study segment') from None
     finally:
         conn.close()
         phase('client_http_closed')
+
+
+def post(host, body, maximum=MAX):
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.load_default_certs()
+    if maximum <= MAX:
+        return _http(host, context, maximum, body)
+    token = hashlib.sha256(body).digest()
+    result, total, index, lost = bytearray(), None, 0, 0
+    while total is None or len(result) < total:
+        # If response reception failed, the only further request permitted
+        # is a read of this immutable part. Never resubmit the POST.
+        headers = None if not index and not lost else {
+            'X-Mu-Flight': token.hex(), 'X-Mu-Part': str(index), 'Connection': 'close', 'Cache-Control': 'no-store'}
+        try:
+            part = _http(host, context, HEADER.size+PART, body if headers is None else None, headers,
+                         segmented=True)
+        except _LostReply:
+            if lost >= EXTRA_READS:
+                raise
+            lost += 1
+            phase('client_read_saved_part')
+            continue
+        check(len(part) > HEADER.size)
+        actual, number, size = HEADER.unpack_from(part)
+        check(actual == token and number == index and 0 < size <= maximum
+              and (total is None or size == total)
+              and len(part)-HEADER.size == min(PART, size-len(result)))
+        result.extend(part[HEADER.size:])
+        total = size
+        index += 1
+    return bytes(result)
 
 
 def client(folder, run):

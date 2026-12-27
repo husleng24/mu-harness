@@ -76,6 +76,18 @@ class HostedJob(unittest.TestCase):
             with patch.dict(self.parents, {C:parent}), self.assertRaises(ValueError):
                 job.verify(C, NEXT, 'D2', 'mu-b')
 
+    def test_transport_only_at_reviewed_parent(self):
+        self.files[B] = job.render(A, PIN, 'D1', 'mu-a')
+        self.tree[B] = b'100644 blob '+B.encode()+b'\tmodule.py\0'
+        with patch.object(job, 'PARTS_TREE', job._tree(B)):
+            with self.assertRaises(ValueError):
+                job.verify(B, PIN, 'D1', 'mu-a')
+            with patch.object(job, 'BEFORE_PARTS', A):
+                job.verify(B, PIN, 'D1', 'mu-a')
+                self.files[C] = job.render(B, NEXT, 'D2', 'mu-a')
+                with self.assertRaises(ValueError):
+                    job.verify(C, NEXT, 'D2', 'mu-a')
+
     def test_first_database_job_requires_the_pinned_receipt_change_once(self):
         self.files[B] = job.render(A, PIN, 'D3', 'mu-a')
         with self.assertRaises(ValueError):

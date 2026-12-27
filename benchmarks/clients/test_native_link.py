@@ -71,6 +71,19 @@ class Conversation(unittest.TestCase):
         self.assertEqual(replies[2], b'3 no\n')
         self.assertTrue(study.finished)
 
+    def test_fixed_preflight_cannot_advance_application(self):
+        study = link.Study(None, '1234', 'pin', None)
+        study.outgoing.put_nowait(b'launch checked')
+        self.assertEqual(study.handle(link.PROBE), bytes(range(256))*1024)
+        self.assertFalse(study.started.is_set())
+        self.assertEqual(study.count, 0)
+        self.assertTrue(study.incoming.empty())
+        with self.assertRaises(ValueError):
+            study.handle(link.PROBE)
+        self.assertEqual(study.handle(b'begin'), b'launch checked')
+        with self.assertRaises(ValueError):
+            study.handle(link.PROBE)
+
     def test_oversized_or_wrong_mode_cannot_reach_guest(self):
         for answer in (b'native-1 git 1 yes\n', b'native-2 open 1 yes\n', b'native-1 open 1 yes\nx', b'poll'):
             study = link.Study(None, '1234', 'pin', None)

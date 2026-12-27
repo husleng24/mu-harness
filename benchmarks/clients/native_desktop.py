@@ -72,12 +72,50 @@ def rehearse(channel, manifest, prior):
     return proof, confirm(practice, launch, raw)
 
 
-def main(path, run):
+def interrupted_probe(channel):
+    """Drop part 2 at the observed byte count. Only for a fresh synthetic rehearsal."""
+    from unittest.mock import patch
+    receive = endpoint._receive
+    cut = 18711
+    index, offset = divmod(cut, endpoint.PART)
+    removed = []
+    count = 0
+
+    def interrupt(conn, maximum):
+        nonlocal count
+        count += 1
+        # The first response is the handshake. Only cut the known synthetic
+        # record, before the first authenticated begin or any guest message.
+        if count == 2+index:
+            with conn.getresponse() as response:
+                v.require(response.status == 200, 'missing preflight reply')
+                header = response.read(endpoint.HEADER.size)
+                token, n, size = endpoint.HEADER.unpack(header)
+                v.require(n == index and size > cut and len(response.read(offset)) == offset, 'different test cut')
+                removed.append((token, n, size))
+            raise TimeoutError('synthetic response cut')
+        part = receive(conn, maximum)
+        if count == 3+index:
+            v.require(endpoint.HEADER.unpack_from(part) == removed[0], 'different resumed reply')
+        return part
+
+    with patch.object(endpoint, '_receive', side_effect=interrupt):
+        reply = channel.exchange(native_link.PROBE)
+    v.require(reply == native_link.synthetic_flight() and len(removed) == 1
+              and count == 2+(removed[0][2]+endpoint.PART-1)//endpoint.PART, 'unverified synthetic flight')
+    return dict(synthetic=True, interrupted_after=cut, plaintext_bytes=len(reply), response_parts=count-2,
+                recovered_parts=1, reply_sha256=endpoint.sha(reply))
+
+
+def main(path, run, *, probe=False):
     _, key = endpoint.private(path)
     try:
         manifest = v.parse((ROOT/'manifest.json').read_bytes())
         prior = v.parse((ROOT/'evidence/linked-kvm.json').read_bytes())
-        proof, result = rehearse(connection(path, run), manifest, prior)
+        channel = connection(path, run)
+        if probe:
+            endpoint.publish(path/'transport.json', interrupted_probe(channel))
+        proof, result = rehearse(channel, manifest, prior)
         endpoint.publish(path/'checked.json', proof)
         endpoint.publish(path/'rehearsal.json', result)
         print('Reviewed synthetic source edit and negative grade', flush=True)
@@ -89,10 +127,11 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('folder', type=Path)
     parser.add_argument('--run', required=True)
+    parser.add_argument('--interrupted-probe', action='store_true')
     opts = parser.parse_args()
     os.umask(0o077)
     try:
-        main(opts.folder, opts.run)
+        main(opts.folder, opts.run, probe=opts.interrupted_probe)
     except Exception as error:
         # Never print a remote payload. The failing local call sites suffice for diagnosis.
         while error.__context__ is not None:
