@@ -1,6 +1,9 @@
 """Offline contract checks for the paired client and project fixture."""
 from pathlib import Path
 import socket
+import stat
+from io import BytesIO
+from types import SimpleNamespace
 import tempfile
 import sys
 import unittest
@@ -67,6 +70,29 @@ class Joint(unittest.TestCase):
                 runner.run(folder, out)
             self.assertFalse(out.exists())
             self.assertEqual(list(folder.iterdir()), [])
+
+    def test_supervisor_requires_exact_command_owned_by_guest_root(self):
+        info = SimpleNamespace(st_uid=0, st_mode=stat.S_IFREG | 0o444)
+
+        def read(*args, **kwargs):
+            file = BytesIO(raw)
+            file.fileno = lambda: 8
+            return file
+
+        with patch("builtins.open", read), patch.object(joint.os, "fstat", return_value=info):
+            raw = joint.guest.COMMAND.encode()
+            joint.verify_command()
+            for info.st_uid in (1004, 65534):
+                with self.assertRaises(ValueError):
+                    joint.verify_command()
+            info.st_uid = 0
+            for info.st_mode in (stat.S_IFIFO | 0o444, stat.S_IFREG | 0o644):
+                with self.assertRaises(ValueError):
+                    joint.verify_command()
+            info.st_mode = stat.S_IFREG | 0o444
+            raw += b" "
+            with self.assertRaises(ValueError):
+                joint.verify_command()
 
     def test_peer_cannot_send_a_command_or_change_uid(self):
         with patch.object(joint, "peer", return_value=(100, 1000, 1000)), \

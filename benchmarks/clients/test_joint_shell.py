@@ -93,6 +93,13 @@ class JointShell(unittest.TestCase):
             self.assertNotEqual(bridge.main(args), 0)
         self.socket.assert_not_called()
 
+    def test_namespaced_owner_does_not_change_the_exact_command(self):
+        self.uid = 1004
+        self.info.st_uid = 65534
+        self.assertFalse(bridge.admitted(['-lc', COMMAND+' ']))
+        self.assertTrue(bridge.admitted(['-lc', COMMAND]))
+        self.socket.assert_not_called()
+
     def test_never_release_a_partial_invalid_or_extra_reply(self):
         for chunks in [[b''], [TOKEN[:-1], b''], [TOKEN.upper(), b''], [b'g'+TOKEN[1:], b''],
                        [TOKEN, b'x'], [TOKEN+b'\n'], [TOKEN, TimeoutError()], [ConnectionResetError()]]:

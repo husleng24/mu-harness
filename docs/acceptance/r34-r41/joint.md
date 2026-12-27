@@ -30,3 +30,7 @@ env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/runne
 [首次作业](https://github.com/husleng24/mu-harness/actions/runs/52056129958/job/160958258007)（公开 f97a0e1，本地 af32a5c）在两份构建和六个项目检查后退出 1。输入 HTTPX 盘摘要为 `f0634a7cb17bef7c742b003fc1e501a267bbdf1bc26bde680c2ab12e892a09d4`。只见 6 条 CONTROL、6 条 PROJECT_OK、1 次 JOINT_DETACHED 和 1 次 WORKSPACE_UNMOUNTED。没有第七条 Codex 回执，整组无效。失败原始流摘要 `f4a32abe87c1b34f127aec091e706d0530dfa154a3578c97e8f60a4729b1a084`。没有依据从这个摘要倒推具体失败环节。
 
 [诊断作业](https://github.com/husleng24/mu-harness/actions/runs/52057005864/job/160961054450)（公开 e648ff5）增加工具信号、项目核验后送出观察和请求转发的标记。只公布预定错误类别的计数和原始流摘要。条件与上次相同。测试先复现三处错误分类缺失，修正后 `python3 -B -m unittest discover -s benchmarks/clients` 通过 73 项。独立工作盘、客户和判题对照均不重跑。
+
+[诊断结果](https://github.com/husleng24/mu-harness/actions/runs/52057005864/job/160961054450)确认第七项在收到第一条模拟回复后停止。客机有 6 次经身份核对的信号、6 次送出观察、6 条成功记录，Codex 返回 `proof_unmapped` 和退出码 1，故第二轮未提交。原始流摘要 `acfaefcd102babd67856b38dbbfab6ee94319135b9fa7a48df1c891463312f3a`。原测试在嵌套只读环境里要求文件所有者 UID 仍为 0，该进程实际读到的是未映射值 65534。直接把 65534 当作可信身份将使所有者判定失去意义。
+
+[修复复验](https://github.com/husleng24/mu-harness/actions/runs/52057625795/job/160962993300)把所有者核对放回初始命名空间。在客户启动前、收到经核对的工具信号后，监督者都以不跟随链接的方式核对客机 root 所有、普通文件、0444、内容相等和无多余字节。工具入口仍逐字比对，拒绝自身所有的文件。相同权限和原时限不变。`(cd benchmarks/clients && python3 -B -m unittest test_joint test_joint_shell)` 先复现旧断言误拒和外层检查缺失，修改后 12 项通过。公开运行只改变这一因素和必要的触发条件，保持 e648ff5 的合成账本与计费实现。

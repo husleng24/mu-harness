@@ -75,7 +75,7 @@ def run(folder, output, *, project=None, disk=None):
                          b"incomplete", b"duplicate work", b"missing module", b"Read-only file system",
                          b"driver error", b"missing correlated", b"missing or extra tool", b"wrong tool",
                          b"required command tool", b"unexpected fixture reply", b"unexpected model",
-                         b"unexpected initial feedback", b"client failed", b"invalid client signal",
+                         b"unexpected initial feedback", b"client failed", b"invalid client signal", b"invalid command file",
                          b"unexpected request", b"invalid request length", b"unexpected endpoint",
                          b"invalid console frame", b"unexpected reply", b"DIAGNOSTIC", b"SIMULATION codex-2-",
                          b"PROJECT_SIGNAL", b"PROJECT_RELEASE", b"no client activity", b"unclassified",
