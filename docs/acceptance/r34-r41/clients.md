@@ -301,3 +301,7 @@ Pi 与 Codex 均由原有 `guest.Fixture` 解析 HTTP 请求、发出 SSE。新�
 `cli_paths` 统一 Pi 文件和 Codex 补丁的字面路径规则。原先只在桌面核对的新增、更新目标现在也供客机使用。`codex_patch.Project` 只允许在已验证的独占客机中切换客户端 `/src` 绑定挂载。默认只读，审核一份补丁后检查所有目标和父目录，写入时不能同时批准项目命令，完成回调先恢复只读再核查路径。`/src/.git` 必须保持只读，项目命令仍走另一视图。此机制约束可写时间段，挂载粒度是整个工作树，路径核对仍依赖指定的原生补丁工具和无并发写入的条件。须另验实际修改范围和清理。
 
 `python3 -B benchmarks/goal/test_cli_scope.py` 7 项、`python3 -B benchmarks/clients/test_pi_files.py` 6 项、`python3 -B -m unittest discover -s benchmarks/clients -p 'test_codex*.py'` 19 项通过。仅在普通临时目录核对链接、混合路径与特殊文件，替身验证挂载调用顺序及缺少客机时拒绝。未调用特权接口。
+
+### 正式输出上限与 Pi 配置
+
+`test_pi_job.py` 扩展后复现了首次接线沿用离线控制值的问题。原始预检把模型上下文写为 131072、输出上限写为 4096，与[本轮审批](approval.json)及[官方模型参数](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)不符。保留已冻结的 `guest.py` 与原有控制。正式 `pi_job.command` 从任务入口接收 393216 的输出上限，生成 1048576 上下文的提供商设置并纳入配置摘要。再次测试 `python3 -B benchmarks/clients/test_pi_job.py` 5 项和 `python3 -B benchmarks/goal/test_cli_request.py` 9 项通过。未由此推断 Pi 实际发送的字段，仍要求在客机实测并核对原始 `max_completion_tokens`。

@@ -31,7 +31,7 @@ class PiJob(unittest.TestCase):
 
     def settings(self, url, path, task=b'--flag', fd=7):
         with patch.object(guest.subprocess, 'check_output', return_value='1.12.0\n'):
-            return pi_job.command(Path(path), url, task, fd)
+            return pi_job.command(Path(path), url, task, fd, 393216)
 
     def test_normalized_config_binds_tools_and_extension_but_not_prompt_or_fd(self):
         with tempfile.TemporaryDirectory() as home:
@@ -46,13 +46,18 @@ class PiJob(unittest.TestCase):
             self.assertEqual(cmd[cmd.index('--tools')+1], 'read,write,edit,bash')
             self.assertEqual(env['MU_PI_FD'], '7')
             self.assertNotIn('MU_DEEPSEEK_API_KEY', env)
-            self.assertIn('127.0.0.1:3333/v1', (Path(home)/'models.json').read_text())
+            provider = json.loads((Path(home)/'models.json').read_text())['providers']['fixture']
+            self.assertEqual(provider['baseUrl'], 'http://127.0.0.1:3333/v1')
+            self.assertEqual(provider['models'], [dict(id=guest.MODEL, reasoning=True,
+                                                       contextWindow=1048576, maxTokens=393216)])
 
     def test_launch_fails_on_different_identity_or_ambiguous_task(self):
         with tempfile.TemporaryDirectory() as home:
             with patch.object(guest.subprocess, 'check_output', return_value='2.0\n'):
                 with self.assertRaises(ValueError):
-                    pi_job.command(Path(home), 'http://127.0.0.1:2222', b'a', 7)
+                    pi_job.command(Path(home), 'http://127.0.0.1:2222', b'a', 7, 393216)
+            with self.assertRaises(ValueError):
+                pi_job.command(Path(home), 'http://127.0.0.1:2222', b'a', 7, 4096)
             for task, fd in ((b'', 7), (b'a\0b', 7), (b'a', 2), (b'x'*16385, 7)):
                 with self.assertRaises(ValueError):
                     self.settings('http://127.0.0.1:2222', home, task, fd)

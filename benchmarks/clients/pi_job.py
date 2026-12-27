@@ -1,5 +1,6 @@
 """A single Pi client on an already mounted and checked study disk. No account or host fallback."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import socket
@@ -16,15 +17,22 @@ import pi_files
 import pi_session
 
 
-def command(home, url, task, fd):
+def command(home, url, task, fd, tokens):
     guest.check(type(task) is bytes and 0 < len(task) <= 16384 and b'\0' not in task
                 and type(fd) is int and fd >= 3, 'unexpected Pi arguments')
+    guest.check(tokens == 393216 and type(tokens) is int, 'unregistered output limit')
     env, argv, preset, version = guest.command_for('pi', 70, home, url)
+    path = home/'models.json'
+    settings = json.loads(path.read_bytes())
+    model, = settings['providers']['fixture']['models']
+    guest.check(model['id'] == guest.MODEL and model['reasoning'] is True, 'different Pi provider')
+    model.update(contextWindow=1048576, maxTokens=tokens)
+    path.write_text(guest.compact(settings))
     guest.check(argv[-2:] == ['--', guest.PROMPT] and version == '1.12.0', 'unexpected Pi setup')
     argv[-2:] = ['--no-builtin-tools', '--extension', '/pi_extension.mjs', '--', task.decode()]
     env['MU_PI_FD'] = str(fd)
     # The launch report binds the variable task and binary separately.
-    recipe = dict(preset=preset, argv=argv[:-1], version=version, uid=guest.CLIENTS['pi'], cwd='/src')
+    recipe = dict(preset=preset, model=model, argv=argv[:-1], version=version, uid=guest.CLIENTS['pi'], cwd='/src')
     return env, argv, hashlib.sha256(guest.compact(recipe).encode()).hexdigest()
 
 
@@ -76,7 +84,7 @@ def trial(task, start, revision, deadline, limit, tokens, driver_env):
             url = service.start()
             local, remote = socket.socketpair()
             with local, remote:
-                env, argv, config = command(Path(location), url, task, remote.fileno())
+                env, argv, config = command(Path(location), url, task, remote.fileno(), tokens)
                 print('NATIVE_READY', 'pi', hashlib.sha256(task).hexdigest(), start['head'], start['tree'],
                       binary, limit, tokens, config, flush=True)
                 with guest.console() as ports, os.fdopen(os.dup(ports[0]), 'rb') as reader, \
