@@ -40,8 +40,10 @@ def admitted(args):
         return denied('multiline')
     with open('/joint-command', 'rb', opener=_open_command) as command:
         info = os.fstat(command.fileno())
-        if info.st_uid != 0:
-            return denied('unmapped' if info.st_uid == 65534 else 'owner')
+        # Reject client ownership here. The outer supervisor checks guest root
+        # ownership both before launch and before performing the observation.
+        if info.st_uid == uid:
+            return denied('owner')
         if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o444:
             return denied('file')
         return command.read(len(expected)+1) == expected or denied('command')

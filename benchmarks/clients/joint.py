@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -32,8 +33,23 @@ def peer(connection):
     return struct.unpack("3i", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
 
 
+def verify_command():
+    # Only the supervisor sees the initial guest UID mapping. A nested read-only
+    # namespace need not map the owner of this immutable guest file.
+    def opener(path, flags):
+        return os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
+
+    expected = guest.COMMAND.encode()
+    with open("/joint-command", "rb", opener=opener) as stream:
+        info = os.fstat(stream.fileno())
+        guest.check(info.st_uid == 0 and stat.S_ISREG(info.st_mode)
+                    and stat.S_IMODE(info.st_mode) == 0o444 and stream.read(len(expected)+1) == expected,
+                    "invalid command file")
+
+
 def project_check(uid, token):
     import joint_project
+    verify_command()
     joint_project.proof(joint_project.COMMAND, uid, token)
 
 
@@ -49,6 +65,7 @@ def respond(connection, uid, token):
 
 
 def control(name, limit, token):
+    verify_command()
     uid = guest.CLIENTS[name]
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
         server.bind(str(SOCKET))
