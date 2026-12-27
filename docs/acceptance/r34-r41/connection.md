@@ -133,6 +133,7 @@ Mac 对一次已生成的大回复仅串行发送一次 POST，依次取得开�
 | [D1/A 第三条](evidence/runner-d1-a-3.json) | 无缓存 | 无缓存 | 264 | 967 |
 | [D2/A 首试](evidence/runner-d2-a-1.json) | 无缓存 | 无缓存 | 228 | 1355 |
 | [D3/A 首试](evidence/runner-d3-a-1.json) | 首次保存 | 首次保存 | 272 | 1137 |
+| [D1/B 首试](evidence/runner-d1-b-1.json) | 命中 | 首次保存 | 217 | 1306 |
 
 ### 保留题的单项校准入口
 
@@ -157,3 +158,7 @@ Mac 对一次已生成的大回复仅串行发送一次 POST，依次取得开�
 校准的工作流模板只允许 `[VT][123]` 单个位置。`hosted_job.render` 生成字节不等于解封或派发。只有客户端和原始盘均完成缓存切换的历史之后才识别该模板。缓存动作仅限依赖的一次恢复及一次条件保存，使用 `heldout_link.py`，无客户选择参数。`hosted_receipt` 以 `calibration` 标记两个回执，诊断入口仍要求 `trial`。真实发布还需要复核新源码树、客户版本与解封次序。
 
 `python3 -B -m unittest discover -s benchmarks/clients -p 'test_hosted*.py'` 共 22 项通过。离线核对至 `3d4342b` 的命令用 `hosted_job.verify(head,pin,'D1','mu-b')`，原工作流摘要 `f581a68deae2919d0bc01ce940a746d17f314e0cfab733fc4e20e2ce2119fdfb`。同一前序提交的 `hosted_job.render(head,'1'*64,'V1','calibration')` 只在内存生成，摘要 `c06931c51b6d310c33eaf899598438173c63e6afc3c3ef989b8bd81a8a309946`。未向远端发送合成模板。
+
+### D1 首次命中公共依赖
+
+[3d4342b](https://github.com/husleng24/mu-harness/actions/runs/52104726309/job/161113685088) 在 [GitHub 的缓存记录](evidence/cache-d1-b-1.json) 中对应依赖 417890886 字节，D1 原始盘 960021691 字节。`gh api repos/husleng24/mu-harness/actions/jobs/161113685088/logs` 的固定字段 `Cache hit for` 和 `Cache restored from key` 对应依赖键，`Cache saved with key` 对应首次保存 D1 盘。前者与 D3/A 写入的键和创建时间相同，本次有新的访问时间。依赖恢复 2 秒，D1 盘首次准备及共同校验 95 秒，保存盘 3 秒。新鲜客机和连接 83 秒。从托管作业开始到可连接 217 秒，比 D1/A 无缓存时少 47 秒。包括试验和判题的作业总时长多了 339 秒，不能将不同模型响应和网络条件归因于缓存。

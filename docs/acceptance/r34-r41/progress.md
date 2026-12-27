@@ -9,11 +9,13 @@
 | R36 | PASS | 586636e | [构建控制](evidence/b-r36.json)、[独立复验及原判据失败](independent.md) | 无 | F 保持输入对应 |
 | R37 | PASS | 586636e | [交付控制](evidence/b-r37.json)、[组件](repository.md) | 无 | F 复测 |
 | R38 | PASS | 586636e | [跨平台核对](evidence/b-r38.json)、[双端清单](evidence/b-matrix.json) | 无 | F 复测 |
-| R39 | DOING | 586636e | [离线定位](diagnosis.md) | D 的 B 三次首试及归因 | 复核 HTTPX B 首试 |
+| R39 | DOING | 586636e | [D1 配对](diagnosis.md#d1-的-ab-逐项比对) | D2、D3 的 B 版及归因 | 复核 Tengo B 首试 |
 | R40 | WAITING | — | [预登记](manifest.json) | 真实归因、单一候选、D/V 首试 | 根据 R39 选择一个因素 |
 | R41 | WAITING | 0916d06 离线 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制) | F、正式三端预检、T、终验 | 核实正式同条件权限映射 |
 
 ## 恢复检查
+
+- 2026-12-27 `2d48809` 后关闭 D1/B。有效失败，独立判题 0，累计 324 次 ¥5.20279052，预留 0，剩余 ¥24.79720948，6 条终态，4 个有效位置。`verify_goal` 返回 1 PARTIAL，缺 20。已核对相同输入及首个偏差、实际缓存命中与耗时。[D2/B 作业](https://github.com/husleng24/mu-harness/actions/runs/52107368118) `51e2efb` 已启动，`r39-d2-b-01`，下一步 `python3 -IB benchmarks/goal/diagnostic_driver.py status "$private"` 后核对 `R39/D2/B`、进程及终态，禁止重复派发。
 
 - 2026-12-27 `323028e` 后补充[C 的原生构建核对](schema.md#c-使用与-b-相同的原生构建条件)，`test_native_build.py` 5 项、`benchmarks/test_verify_goal.py` 34 项通过。使用合成候选验证身份漂移拒绝，真实 C 仍为空。D1/B 等待原进程收尾和独立验收。
 
