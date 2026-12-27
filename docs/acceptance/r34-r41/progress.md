@@ -11,9 +11,11 @@
 | R38 | PASS | 586636e | [跨平台核对](evidence/b-r38.json)、[双端清单](evidence/b-matrix.json) | 无 | F 复测 |
 | R39 | PASS | 586636e | [三对实测及反例](diagnosis.md#r39-结论) | 无 | 保留未知项及大批量反例 |
 | R40 | PASS | 378b267 与 586636e | [冻结记录](candidate.md#冻结-c)、[D1 替代](trials.md#d1-c-单次替代)、[D2](trials.md#d2-c-首试)、[D3](trials.md#d3-c-首试)、[V 三对及采纳决定](candidate.md#采纳决定) | 无，未采纳 C | R41 复测 B 默认行为 |
-| R41 | DOING | 586636e 选为 F，双平台已验 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | 三端控制、T 三题校准和九次实测 | [双平台终验](report.md#双平台终验)已通过，核对 D1 合成接线 |
+| R41 | DOING | 586636e 选为 F，双平台已验 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | Pi 和 Codex 控制、T 三题校准和九次实测 | [双平台终验](report.md#双平台终验)已通过，核对 Pi 接线 |
 
 ## 恢复检查
+
+- 2026-12-28 `79d7425` 后 [D1 F 合成控制](report.md#r41-两轮接线)通过。两次反馈，允许一次，拒绝一次，第三次预留被拒。TLS 1.3 共 13 次交换，未改仓库，已清理。实测计费仍为 1066 次 ¥17.55922176，无预留，无未决，余 ¥12.44077824。`f72375f` 已启动 [Pi 控制](https://github.com/husleng24/mu-harness/actions/runs/52190054253/job/161387395955)。用 `gh run view 52190054253 --repo husleng24/mu-harness` 核对 `r41-control-pi-01`。
 
 - 2026-12-28 `e8f6133` 后 F 首次接线停在端点启动前。确认清理，无模型调用。[公开快照预检](connection.md#公开快照预检)记录失败、复现和最小修改，六套离线回归 855 项通过。新树仅替换受限客机打包时的快照读取，已在 `76b2a1a` 启动[第二次合成控制](https://github.com/husleng24/mu-harness/actions/runs/52189428581/job/161385395046)。核对 `gh run view 52189428581 --repo husleng24/mu-harness` 与 `r41-control-f-02`，不重复启动。¥17.55922176 已核销，余 ¥12.44077824，无预留。
 

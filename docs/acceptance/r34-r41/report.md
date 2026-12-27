@@ -321,3 +321,11 @@ CLI 版本、帮助、源码更新提示与最小示例符合预期。短链两�
 [第二次补跑](https://github.com/husleng24/mu-harness/actions/runs/52188311523/job/161381837365)确认单独修正工具解释器仍不足。链接脚本 `libc.so` 的 `AS_NEEDED` 仍指向 `/lib64`，受限编译样例失败。安装阶段校验加载器文件相同后，同步指定 `/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2`，受限编译和执行均成功。Store 关闭和开启两组分别通过 66、72 项，42 文件的两份修复均交付 770 字节，干净输入无改动。监督测试的 5 份回执均确认进程组为空、已卸载且已回收。适用范围限于提供契约内工具链的部署，未证明原版 Debian 的 `/lib64` 布局可直接用于此配置。
 
 [Linux](evidence/f-linux.json)和 [macOS](evidence/f-darwin.json) 的源文件清单摘要相同。Linux 也通过短链、24 个长场景、两组 73 次恢复、14 次压力终止、历史表和 106 个离线测试。执行 `python3 -IB benchmarks/goal/final_release.py "$private" "$folder" "$review"`，核对首次构建、两次补跑、两端清单、默认决策和历史版本。复核后追加两条矩阵记录，F 采用 `586636e`，无配置覆盖，预登记摘要保持不变。接下来独立检查 μ、Pi 1.12.0、Codex 0.180.0 的实际启动和工具反馈。
+
+### R41 两轮接线
+
+在同一公开 D1 输入和一次性 x86_64 KVM 内分别启动真实客户端。`python3 -IB benchmarks/goal/control_driver.py run "$version" "$private" "$folder"` 只允许固定合成回复。对 `git rev-parse HEAD` 放行，对 `git add README.md` 拒绝，按调用标识核对下一轮实际输出和拒绝反馈。独立临时账本在两次模拟核销后拒绝第三次预留。受保护的实测账本无活动。核对 `hosted_receipt.py` 的结束回执后，执行同一驱动的 `review`，人工复核摘要后调用 `diagnostic_record.transport`。每次都须无改动、无提交，原测试 1404/1404、目标 0/108 与空操作一致，且完成卸载和清理。此处没有外部推理，不计入正式成绩。首次打包失败及修复见[公开快照预检](connection.md#公开快照预检)。
+
+| 实际客户端 | 两轮、允许、拒绝 | 通道往返 | 作业含准备 | 证据 |
+|---|---|---|---|---|
+| μ F | 2、1、1 | 13 | 283 秒 | [回执](evidence/transport-f.json) · [计时](evidence/runner-control-f-2.json) · [作业](https://github.com/husleng24/mu-harness/actions/runs/52189428581/job/161385395046) |
