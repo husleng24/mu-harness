@@ -371,6 +371,33 @@ class VerifierTests(unittest.TestCase):
         self.assertEqual(summary['first_only']['valid'], 23)
         self.assertEqual(summary['total_requests'], 25)
 
+    def test_admit_only_measured_next_launch_with_verified_predecessors(self):
+        self.populate()
+        first, second = goal.ORDER[:2]
+        trial = self.trials[first]
+        self.rows = self.rows[:self.rows.index(trial)]
+        self.flush()
+        launch = launched(self.manifest, 'A')
+        with self.assertRaises(ValueError):
+            goal.next_trial(self.root, second, launch)
+        for field in launch:
+            with self.assertRaises(ValueError):
+                goal.next_trial(self.root, first, dict(launch, **{field: 'changed'}))
+        m, prior = goal.next_trial(self.root, first, launch)
+        self.assertEqual(m, self.manifest)
+        self.assertEqual(prior, [])
+        self.rows.append(trial)
+        self.flush()
+        with self.assertRaises(ValueError):
+            goal.next_trial(self.root, first, launch)
+        _, prior = goal.next_trial(self.root, second, launch)
+        self.assertEqual(prior, [(first, 1, trial["sha256"], False, self.read(trial)["ledger_sha256"])])
+        self.rows.pop()
+        self.rows = [r for r in self.rows if r["platform"] != "linux"]
+        self.flush()
+        with self.assertRaises(ValueError):
+            goal.next_trial(self.root, first, launch)
+
     def test_partial_is_not_success(self):
         self.flush()
         result = goal.verify(self.root)

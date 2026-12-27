@@ -877,6 +877,36 @@ def calibration_history(m, pin, row, item, history, logs):
 
 
 def evaluate(root):
+    report, _, _, _, _ = _review(root)
+    return report
+
+
+def reviewed_history(root):
+    """Return the verified plan and all charged attempts, including invalid attempts."""
+    _, manifest, _, _, prior = _review(Path(root))
+    return manifest, prior
+
+
+def next_trial(root, position, launch):
+    """Check the next first attempt against the same evidence used for scoring.
+
+    Return the frozen manifest and ordered paid history to match to the private
+    journal. This does not grant data access, an action or a model dispatch.
+    """
+    _, m, checks, attempts, prior = _review(Path(root))
+    require(m['plan_sha256'] and len(attempts) < len(ORDER) and position == ORDER[len(attempts)]
+            and all(rows[-1]['success'] is not None for rows in attempts.values()),
+            'not the next first attempt')
+    stage, task, version = position.split('/')
+    require(all(group+'/'+name in checks for group in A_SUITES for name in CONTROLS[group]),
+            'incomplete baseline controls')
+    before_trial(stage, task, checks)
+    check_launch(m, version, launch)
+    return m, prior
+
+
+def _review(root):
+    prior = []
     m = parse((root / 'manifest.json').read_bytes())
     missing, checks, attempts = [], {}, {}
     rejected_graders, superseded_graders = [], []
@@ -950,6 +980,7 @@ def evaluate(root):
                 require(m['plan_sha256'] and data['ledger_sha256'] == meter_digest(data['events']),
                         'unregistered or unlinked paid control')
                 account(data['events'], m['policy'], ledger)
+                prior.append((group+'/'+task, number, row['sha256'], False, data['ledger_sha256']))
             for name, passed in data['checks'].items():
                 proof = group+'/'+name
                 item = data['details'][name]
@@ -991,6 +1022,7 @@ def evaluate(root):
         grader = before_trial(stage, task, checks)
         scored = score(m, row, data, ledger, grader)
         attempts.setdefault(position, []).append(scored)
+        prior.append((position, number, row['sha256'], scored['success'] is None, data['ledger_sha256']))
         # Count failures, exclude proven external faults, retain approved substitutes.
         if stage in ('R34', 'R39') and scored['success'] is not None:
             diagnostic_trials[task, version] = data
@@ -1018,7 +1050,8 @@ def evaluate(root):
         require(canonical(parse((root / 'summary.json').read_bytes())) == canonical(summary),
                 'report summary differs from recomputed evidence')
         require('](summary.json)' in (root / 'report.md').read_text(), 'unlinked summary')
-    return dict(status='PARTIAL' if missing else 'PASS', missing=missing, summary=summary)
+    report = dict(status='PARTIAL' if missing else 'PASS', missing=missing, summary=summary)
+    return report, m, checks, attempts, prior
 
 
 def main():

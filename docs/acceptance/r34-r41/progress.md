@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-27 [首试准入和关账](meter.md#正式首试的证据与账本)复用总检查与唯一账本。`python3 -B benchmarks/test_verify_goal.py` 31 项，`(cd benchmarks && python3 -B -m unittest goal.test_goal.JournalTests goal.test_attempt)` 17 项通过。临时账本模拟不代表已部署服务。本地仍无正式账本，首试 0/24。
+
 - 2026-12-27 [同机诊断](joint.md#首次联验与诊断)确认工具入口在用户命名空间中误判文件所有者。453538c 在同一公开临时分支复核，保持 Codex 原只读配置。仅合成控制，未产生正式事件。
 
 - 2026-12-27 [派发审核](meter.md)改为在预留之前传入待外发的不可变字节，须带回对应摘要。先复现仅传摘要导致审核看不到尾部变化，再跑 `(cd benchmarks && python3 -B -m unittest goal.test_meter goal.test_transport goal.test_mu_chat)` 和客户套件，37 + 73 项通过。未据此授予出站权限。

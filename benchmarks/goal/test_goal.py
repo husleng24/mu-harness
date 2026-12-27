@@ -252,6 +252,45 @@ class JournalTests(unittest.TestCase):
             self.book.reserve(FIRST, 'req', 3, 2)
         self.assertEqual(self.book.events(FIRST), [event])
 
+    def test_reviewed_history_must_match_every_closed_attempt(self):
+        book = self.book
+        self.assertEqual(book.closed_history(), [])
+        book.reserve(FIRST, 'req', 3, 2)
+        with self.assertRaises(ValueError):
+            book.closed_history()
+        event = book.reconcile('req', **USAGE)
+        with self.assertRaises(ValueError):
+            book.closed_history()
+        book.finish(FIRST, 'a'*64)
+        expected = [(FIRST, 1, 'a'*64, False, v.meter_digest([event]))]
+        self.assertEqual(journal.Journal(self.folder, self.manifest).closed_history(), expected)
+        with book.transaction() as db:
+            db.execute("UPDATE requests SET charged=0")
+        with self.assertRaises(ValueError):
+            book.closed_history()
+
+    def test_reviewed_close_requires_exact_settlements_and_prior_history(self):
+        book = self.book
+        book.reserve(FIRST, "req", 3, 2)
+        event = book.reconcile("req", **USAGE)
+        good = (FIRST, 1, "a"*64, False, v.meter_digest([event]))
+        for bad in [(SECOND, *good[1:]), (*good[:4], "f"*64), (FIRST, 2, *good[2:])]:
+            with self.assertRaises(ValueError):
+                book.close_reviewed([bad])
+        with self.assertRaises(ValueError):
+            book.close_reviewed([good, good])
+        book.close_reviewed([good])
+        self.assertEqual(book.closed_history(), [good])
+        with self.assertRaises(ValueError):
+            book.close_reviewed([good])
+        book.reserve(SECOND, "req2", 3, 2)
+        next_event = book.reconcile("req2", **USAGE)
+        next_row = (SECOND, 1, "b"*64, False, v.meter_digest([next_event]))
+        with self.assertRaises(ValueError):
+            book.close_reviewed([next_row])
+        book.close_reviewed([good, next_row])
+        self.assertEqual(book.closed_history(), [good, next_row])
+
     def test_total_trial_request_and_order(self):
         for position in ('unknown', SECOND):
             with self.assertRaises(ValueError):
