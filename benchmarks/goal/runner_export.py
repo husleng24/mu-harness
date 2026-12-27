@@ -64,7 +64,12 @@ def validation(folder, version):
     public_catalog(package)
     for module in ('grade', 'heldout_grade', 'runner_holdout'):
         shutil.copyfile(HERE/(module+'.py'), package/(module+'.py'))
-    for module in ('heldout_link', 'native_link', 'native_receipt', 'native_runner', 'runner_cache'):
+    # V and the already reviewed F workflow use the pre-CLI relay. Its
+    # public bytes must remain reproducible as the desktop gains new clients.
+    revision = '944df67fa84e8ece22020eb9c3fb4e8b89bbcc69'
+    (client/'native_link.py').write_bytes(hosted_job._git(
+        'cat-file', 'blob', revision+':benchmarks/clients/native_link.py'))
+    for module in ('heldout_link', 'native_receipt', 'native_runner', 'runner_cache'):
         shutil.copyfile(HERE.parent/'clients'/(module+'.py'), client/(module+'.py'))
     # Both snapshots were already built on the public branch. Switch only
     # the three product files and their measured source inventory.

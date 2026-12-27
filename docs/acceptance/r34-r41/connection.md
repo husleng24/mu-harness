@@ -269,3 +269,9 @@ python3 -IB benchmarks/goal/test_native_evidence.py
 ```
 
 校准和付费记录共用同一把 `results.jsonl` 文件锁、写前副本总检和写后总检。仅当重建的规范字节、人工核对的摘要与提案一致，账本无预留、控制顺序与新记录正确时才写入。校准不调用付费关闭。发现残留文件或半行时先核对原件，禁止直接重试。合成 V2 和 T2 各自覆盖摘要不一致、判分错误且重新计算摘要、正常记录与重复提交，另复验付费记录写入和核销。真实校准仍取决于先前的实测结果。
+
+### 外部客户端复用已认证连接
+
+`python3 -B benchmarks/clients/test_native_link.py` 8 项通过。给 Pi、Codex 各一份虚构 T1 输入，使用临时身份和 TLS 内存连接，经过现有 `Study` 的启动、消息、关闭和判题交接。合成两轮模型请求、逆序审批和真实临时账本均核对，拒绝 Git、允许普通执行，拒绝 V 位置及交叉使用 μ 消息。不接网络、不打开真实 T、不执行工具。尚未证明真实客机内的客户端、环境权限或判分。
+
+受信入口在启动前选择报文格式，消息本身不能更改。`runner_export.py validation` 从原提交 `944df67` 提取 V 的中继源文件，保持已审查的执行树。`python3 -IB benchmarks/goal/test_validation_export.py` 通过。分别以 `validation B` 和 `validation C` 重新导出，与此前独立保留的目录执行 `diff -qr`，每组 13 项文件均字节相同。未更改临时分支。
