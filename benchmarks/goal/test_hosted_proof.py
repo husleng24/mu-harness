@@ -1,0 +1,53 @@
+"""Synthetic publication shape only. The retained rehearsal may never count as live."""
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import verify_goal as v
+from goal import hosted_proof
+
+
+class HostedProof(unittest.TestCase):
+    def setUp(self):
+        sample = v.parse((Path(__file__).resolve().parents[2]/'docs/acceptance/r34-r41/evidence/native-rehearsal.json')
+                         .read_bytes())
+        self.ready, self.link = sample['ready'], sample['linked']
+        self.deployment = dict(branch='bench/r34-controls-01', base='1'*40, before='2'*40,
+                               head=self.ready['head'], slot='D1', client='mu-a', tree='3'*40,
+                               pin='a'*64, workflow_sha256='d'*64)
+        self.data = dict(task='D1', version='A', launch_sha256='f'*64, receipt_sha256='c'*64, ledger_sha256='e'*64,
+                         events=[dict(reserved_ms=800, settled_ms=900)])
+        self.policy = dict(model='test', rates={'x': 3}, reserve_rates={'x': 4}, window=dict(start_ms=1, end_ms=1000))
+        self.proof = dict(deployment=self.deployment, ready=self.ready, linked=self.link, boot_sha256='f'*64,
+                          terms=dict(model='test', rates={'x': 3}, reserve_rates={'x': 4}, checked_ms=700),
+                          receipt_sha256='c'*64, ledger_sha256='e'*64, intents_sha256='d'*64,
+                          votes_sha256='1'*64, grants_sha256='8'*64)
+
+    def check(self):
+        self.data['proof_sha256'] = v.object_digest(self.proof)
+        return hosted_proof.check(self.proof, self.data, self.policy)
+
+    def test_actual_rehearsal_not_eligible(self):
+        with self.assertRaises(ValueError):
+            self.check()
+
+    def test_conflicts_survive_rehashing(self):
+        for item in (self.ready, self.link):
+            item['mode'] = 'trial'
+        self.assertEqual(self.check(), self.ready['run'])
+        for target, key, wrong in [
+                (self.link, 'head', '1'*40), (self.ready, 'job', 1), (self.link, 'client_sha256', '0'*64),
+                (self.deployment, 'slot', 'D2'), (self.deployment, 'client', 'mu-b'),
+                (self.link, 'cleanup', False), (self.link, 'tls', 'TLSv1.2'), (self.link, 'exchanges', 1),
+                (self.proof, 'ledger_sha256', '3'*64), (self.proof, 'boot_sha256', 'b'*64),
+                (self.proof['terms'], 'checked_ms', 850), (self.proof['terms'], 'model', 'other')]:
+            saved = target[key]
+            target[key] = wrong
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.check()
+            target[key] = saved
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -72,7 +72,11 @@ class Capture(unittest.TestCase):
         alternate = self.observe(key='different', edits={2: proof})
         self.assertIsNone(diagnose.first_difference(trace, alternate))
         changed = self.observe(output='n'*25, edits={2: proof})
-        self.assertEqual(diagnose.first_difference(trace, changed)['field'], 'input')
+        self.assertEqual(diagnose.first_difference(trace, changed),
+                         dict(turn=1, field='outcome', left=1, right=1))
+        alternate['turns'][1]['input_sha256'] = changed['turns'][1]['input_sha256']
+        self.assertEqual(diagnose.first_difference(trace, alternate),
+                         dict(turn=2, field='input', left=3, right=3))
         with self.assertRaises(ValueError):
             self.capture.request(b'1 open 70 4096 6\npublic')
 

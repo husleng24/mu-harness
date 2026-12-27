@@ -98,6 +98,31 @@ class Diagnosis(unittest.TestCase):
             with self.assertRaises(ValueError):
                 compare(left, dict(right, **{key:value}))
 
+    def test_different_approvals_or_starting_revisions_with_matching_results(self):
+        for changes in [({'approved': True}, {'approved': False}),
+                        (dict(before_sha256='1'*64, after_sha256='3'*64),
+                         dict(before_sha256='2'*64, after_sha256='3'*64))]:
+            with self.subTest(changes=changes):
+                a, b = example(), example()
+                for trace, change in zip((a, b), changes):
+                    trace['turns'][0]['calls'][0].update(change)
+                self.assertEqual(compare(a, b)['first_difference'],
+                                 dict(turn=1, field='outcome', left=1, right=1))
+
+    def test_one_sided_proof_does_not_imply_a_difference_or_hide_a_later_one(self):
+        for proof, key in [(dict(shown_request=3, visible_output_sha256='f'*64), 'visible_output_sha256'),
+                           (dict(approved=False), 'approved'),
+                           (dict(before_sha256='1'*64, after_sha256='2'*64), 'before_sha256')]:
+            with self.subTest(key=key):
+                a, b = example(), example()
+                a['turns'][0]['calls'][0].update(proof)
+                self.assertIsNone(compare(a, b)['first_difference'])
+                a['turns'][1]['input_sha256'] = '8'*64
+                report = compare(a, b)
+                self.assertEqual(report['first_difference'], dict(turn=2, field='input', left=3, right=3))
+                self.assertEqual(report['first_evidence_gap'],
+                                 dict(turn=1, action=1, field=key, missing='right'))
+
     def test_different_delivery_proofs_do_not_imply_different_outcomes(self):
         a, b = example(), example()
         for row, sha in [(a,'5'*64), (b,'8'*64)]:

@@ -46,3 +46,9 @@ python3 -B benchmarks/diagnosis/diagnose.py "$TRACE_A" "$TRACE_B" \
 总检仅选取已完成身份、独立判题、派发和账本核验的有效试次。正常失败进入比较。经证明的 external_invalid 原记录仍计费用，只有批准后的同位置有效替代可进入比较。不得将合成压力样例用作这六个位置。动作被拒绝时允许未执行，不能因为没有执行就将拒绝改成模拟观察。
 
 [总检](../../../benchmarks/verify_goal.py) 按每题原始事件顺序复核整份 comparison。没有可证实的差别时 first_difference 为 null。明确的 complete、request_capacity、memory_budget 必须与试次相符，其他停止原因在轨迹中编码为 other，在诊断中保持 unknown。交付未取得明确证据时填 null，不能由未知推断交付失败。每题另存 counterevidence_sha256，绑定可复查的反证材料。反证原件及最小实验中是否确实只改变一个因素仍由独立执行者复核。
+
+### 首试轨迹的核对边界
+
+两侧工具观察等长但内容不同，原比较器把最早差异归到下一次输入。补入输出摘要、审批与动作前版本后，在当前结果处即可定位。观察的可选证据只在双方均有记录时判定差异。单边缺项单列 `first_evidence_gap`。已展示的事实是否被采纳仍可为未知。`python3 -B -m unittest discover -s benchmarks/diagnosis` 和 `python3 -B benchmarks/clients/test_attempt_capture.py` 共 22 项通过，含等长对照、单边缺口和后续输入差异。
+
+正式 D 的 A、B 每项还需 `evidence/hosted-d1-a-1.json` 这类脱敏回执。对应文件由 `goal.hosted_proof.path` 确定。总检核对作业、连接身份、正式模式、清理、任务与客户端、原始启动摘要、判题回执、服务窗口和账本摘要，禁止多次使用同一个托管作业。真实预演标记的材料不能用来关账。该文件只支持事后交叉检查，不替代现场核对。

@@ -152,20 +152,34 @@ def analyze(trace, artifact=None):
                 stop=termination(trace['stop'], turns, last_request))
 
 
-def first_difference(left, right):
+def _compare_turns(left, right):
     """Compare positions, not raw IDs, which are local to each execution."""
+    gap = None
     for i, (a, b) in enumerate(zip(left['turns'], right['turns']), 1):
         def signals(row):
             return dict(input=row['input_sha256'], proposal=[c['proposal_sha256'] for c in row['calls']],
-                        response=row['response_sha256'],
-                        outcome=[(c['status'], c.get('output_bytes'), c.get('after_sha256')) for c in row['calls']])
+                        response=row['response_sha256'])
         before, after = signals(a), signals(b)
         for field in before:
             if before[field] != after[field]:
-                return dict(turn=i, field=field, left=a['request'], right=b['request'])
+                return dict(turn=i, field=field, left=a['request'], right=b['request']), gap
+        for j, (old, new) in enumerate(zip(a['calls'], b['calls']), 1):
+            # One-sided proof cannot establish a change in the action's outcome.
+            for key in ('approved', 'before_sha256', 'status', 'output_bytes', 'after_sha256', 'visible_output_sha256'):
+                x, y = old.get(key), new.get(key)
+                if x == y:
+                    continue
+                if x is not None and y is not None:
+                    return dict(turn=i, field='outcome', left=a['request'], right=b['request']), gap
+                if gap is None:
+                    gap = dict(turn=i, action=j, field=key, missing='left' if x is None else 'right')
     if len(left['turns']) != len(right['turns']) or left['stop']['kind'] != right['stop']['kind']:
-        return dict(turn=min(len(left['turns']), len(right['turns'])) + 1, field='stop')
-    return None
+        return dict(turn=min(len(left['turns']), len(right['turns'])) + 1, field='stop'), gap
+    return None, gap
+
+
+def first_difference(left, right):
+    return _compare_turns(left, right)[0]
 
 
 def compare(left, right, left_artifact=None, right_artifact=None):
@@ -174,12 +188,15 @@ def compare(left, right, left_artifact=None, right_artifact=None):
         require(left['version'] == 'A' and right['version'] == 'B' and left['task'] in ('D1', 'D2', 'D3'),
                 'R39 requires an A/B diagnostic pair')
     a, b = analyze(left, left_artifact), analyze(right, right_artifact)
-    divergence = first_difference(left, right)
+    divergence, gap = _compare_turns(left, right)
     if divergence is None and [f['classification'] for f in a['facts']] != [f['classification'] for f in b['facts']]:
         divergence = dict(field='facts')
     if divergence is None and a['delivery'] != b['delivery']:
         divergence = dict(field='delivery')
-    return dict(left=a, right=b, first_difference=divergence)
+    result = dict(left=a, right=b, first_difference=divergence)
+    if gap is not None:
+        result['first_evidence_gap'] = gap
+    return result
 
 
 def load(trace, evidence):

@@ -950,7 +950,7 @@ def _review(root):
     pins = m.get('diagnostic_calibration', {}).get('tasks', {})
     history, logs = {}, set()
     accelerator = None
-    diagnostic_trials, comparisons = {}, None
+    diagnostic_trials, comparisons, hosted_runs = {}, None, set()
     ledger = dict(units=0, requests=set(), traces=set())
     registration(m, missing)
     approval = root / 'approval.json'
@@ -1103,6 +1103,13 @@ def _review(root):
                 trace = parse(evidence_bytes(root, path))
                 require(trace['kind'] == 'autonomous', 'missing autonomous diagnostic trace')
                 diagnose.analyze(trace, data)
+            if 'native_builds' in m:
+                from goal import hosted_proof
+                path = hosted_proof.path(task, version, number)
+                run = hosted_proof.check(parse(evidence_bytes(root, path)), data, m['policy'])
+                require(run not in hosted_runs and path not in files, 'reused hosted run')
+                hosted_runs.add(run)
+                files.add(path)
             diagnostic_trials[task, version] = data
     require(set(history) == set(pins), 'missing original calibration')
     for key, linked in revisions.items():
