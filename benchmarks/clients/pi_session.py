@@ -51,10 +51,11 @@ class Pi:
     def handle(self, raw):
         _check(self.ready)
         self.ready = False
-        _check(self.turn and type(raw) is bytes and 0 < len(raw) <= cli_frames.guest.BODY_BYTES)
+        _check(self.turn and type(raw) is bytes and 0 < len(raw) <= cli_frames.guest.STREAM_BYTES)
         event = json.loads(raw.decode(), object_pairs_hook=cli_frames._unique)
         _check(type(event) is dict)
         if event['type'] == 'tool_call':
+            _check(len(raw) <= cli_frames.guest.BODY_BYTES)
             result = self._review(event, raw)
         else:
             _check(self.active is not None and event['id'] == self.active['toolCallId'])
