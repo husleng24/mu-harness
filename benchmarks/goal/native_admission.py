@@ -58,7 +58,23 @@ def launch(root, position, manifest, raw, *, scope, trial=1):
     policy object. The caller verifies freshness against boot_ms and owns
     the transport, approvals, budget, service window and final receipt.
     """
-    root = Path(root)
+    boot, flat, grader, history = _measurement(Path(root), position, manifest, raw, scope)
+    # No historical review can grant access to a new trial.
+    reviewed, prior_history = v.next_trial(root, position, flat, trial=trial)
+    v.require(history == prior_history and v.canonical(reviewed) == v.canonical(manifest),
+              'changed study during admission')
+    return boot, flat, grader
+
+
+def recorded(root, position, manifest, raw, *, scope, trial, history):
+    """Check the retained boot of a closed valid trial, never grant a new launch."""
+    v.require(any(item[:2] == (position, trial) and not item[3] for item in history), 'not a closed valid trial')
+    boot, flat, grader, current = _measurement(Path(root), position, manifest, raw, scope)
+    v.require(history == current, 'changed study during audit')
+    return boot, flat, grader
+
+
+def _measurement(root, position, manifest, raw, scope):
     v.require(position in v.MU_TRIALS and type(scope) is dict and scope
               and type(raw) is bytes and 0 < len(raw) <= 65536, 'invalid diagnostic admission')
     stage, slot, version = position.split('/')
@@ -84,9 +100,4 @@ def launch(root, position, manifest, raw, *, scope, trial=1):
                 toolchain_sha256=study_plan.toolchain_sha256(current['tasks'], measured))
     v.require(all(v.canonical(flat[k]) == v.canonical(current['policy'][k]) for k in PLATFORM),
               'different native deployment')
-    # Use the same trial and baseline rules as Attempt, including
-    # sequence and unresolved outcomes. Both reviews must observe one study.
-    reviewed, prior_history = v.next_trial(root, position, flat, trial=trial)
-    v.require(history == prior_history and v.canonical(reviewed) == v.canonical(current),
-              'changed study during admission')
-    return boot, flat, grader
+    return boot, flat, grader, history

@@ -104,6 +104,38 @@ class Driver(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     driver.assignment(plan, prior, 'R40/V1/B', 1, inputs)
 
+    def test_private_audit_compares_archived_proposal_and_never_reopens_the_run(self):
+        with tempfile.TemporaryDirectory() as temp:
+            private = Path(temp)
+            folder = private/'closed'
+            folder.mkdir()
+            position, digest = v.ORDER[0], 'd'*64
+            history = [(position, 1, digest, False, 'b'*64)]
+            proposal = dict(row=dict(sha256=digest), artifact=dict(events=[{}]),
+                            trace=dict(votes={'0': {}}), score=dict(stop='budget'))
+            for key, value in [('started', dict(position=position, trial=1)), ('retests', {}),
+                               ('proposal', proposal), ('boot', {})]:
+                driver.save(folder, key+'.json', value)
+            self.enterContext(patch.object(driver, 'registered', return_value=(dict(amendments=[]), history)))
+            book = self.enterContext(patch.object(driver.journal, 'Journal')).return_value
+            book.closed_history.return_value = history
+            pending = self.enterContext(patch.object(driver.native_admission, 'launch'))
+            self.enterContext(patch.object(driver.native_admission, 'recorded'))
+            assemble = self.enterContext(patch.object(driver, '_proposal', return_value=proposal))
+            self.assertEqual(driver.audit(private, folder)['sha256'], digest)
+            for changed in [dict(row=dict(sha256='c'*64)), dict(trace={}), dict(score=dict(stop='complete'))]:
+                assemble.return_value = dict(proposal, **changed)
+                with self.assertRaises(ValueError):
+                    driver.audit(private, folder)
+            assemble.reset_mock()
+            book.closed_history.return_value = []
+            with self.assertRaises(ValueError):
+                driver.audit(private, folder)
+            assemble.assert_not_called()
+            pending.assert_not_called()
+            book.reserve.assert_not_called()
+            book.close_reviewed.assert_not_called()
+
     def test_durable_output_is_never_replaced(self):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)

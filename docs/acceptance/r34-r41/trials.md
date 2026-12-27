@@ -403,3 +403,28 @@ python3 -B benchmarks/goal/test_hosted_proof.py
 | 40、40、40 | 4 | 1 | 1 |
 
 复现第一行和 8 轮投影控制使用上节 `feedback_control.py` 命令，另两行向该模块的 `run` 传入对应的 `[(长度, 1), ...]`，最后一项参数在 C 时为真。程序对照实际序列化出的投影次数与终态计数。`python3 -IB benchmarks/clients/test_native_result.py`、`python3 -IB benchmarks/clients/test_attempt_capture.py` 核对同长度的合成元数据、两条字节边界、70 轮每轮 8 个动作的非首组变化、C 与选中不同策略的 F。修复前拒绝了应为 0 的回执，修复后逐组累计客机 `OBS` 的实际大小，错误加一或减一仍拒绝。此次未改冻结产品、原有记录、授权或远端。
+
+### 从已关闭的私有回执独立复核
+
+在保存唯一账本、原始回执和既有公开 Git 对象的 Mac 上执行。`audit` 要求试次已经有效关闭，严格匹配试次号、账本和已核验的公开历史。复用实际的启动测量、授权、披露、工具反馈、终态和判题复核，再与本地归档提案和公开试次摘要比较。只读本地文件，不调用提供商或发起作业。试次准入仍要求 `next_trial`，不能用审计重开试次。三份无终态的外部中断由总检查的中断链另行验证。
+
+```sh
+set -eu
+p="$(git rev-parse --git-common-dir)/mu-r34-r41-private"
+for name in r34-d1-a-replacement-02b r34-d2-a-02 r34-d3-a-01 r39-d1-b-01 r39-d2-b-02 r39-d3-b-01
+do
+  python3 -IB benchmarks/goal/diagnostic_driver.py audit "$p" --folder "$p/$name"
+done
+python3 -IB benchmarks/goal/diagnostic_driver.py status "$p"
+```
+
+| 有效位置 | 实际试次号 | 请求 | 授权决定，含打开 | 复测判断 | 终止原因 | 复算试次 SHA-256 前 10 位 |
+|---|---:|---:|---:|---:|---|---|
+| R34/D1/A | 3 | 70 | 179 | 28 | budget | 237233a35e |
+| R34/D2/A | 1 | 70 | 242 | 25 | budget | 68118be744 |
+| R34/D3/A | 1 | 70 | 233 | 23 | action_limit | 7873bdc43b |
+| R39/D1/B | 1 | 70 | 184 | 20 | budget | 5f9394801a |
+| R39/D2/B | 1 | 70 | 195 | 29 | budget | 78fc0b7c5a |
+| R39/D3/B | 1 | 70 | 215 | 23 | budget | 9e40112845 |
+
+共 420 次已核销模型请求，1248 条授权决定（含自动批准和拒绝），148 条普通命令的复测判断（含否定判断）。三条中断另有 51 次请求。复核前后公共记录 SHA-256 `52eda5820ee72c6b2e9bce6941d63356dd7ca1c241362061fd92dd9cc4b140a8`，账本关闭 9 条、预留 0、待核销 0、费用 ¥7.31026728。

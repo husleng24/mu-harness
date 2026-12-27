@@ -58,6 +58,25 @@ class Admission(unittest.TestCase):
         raw = v.canonical(dict(self.boot(position), **changed)).encode()
         return admission.launch(ROOT, position, manifest or self.manifest, raw, scope=self.scope)
 
+    def test_closed_receipt_is_reviewable_but_never_a_new_admission(self):
+        position = v.ORDER[0]
+        boot = self.boot(position)
+        raw = v.canonical(boot).encode()
+        row = (position, 1, 'a'*64, False, 'b'*64)
+        history = [row]
+        self.history[position] = [dict(success=False)]
+        def audit(prior, data=raw):
+            return admission.recorded(ROOT, position, self.manifest, data, scope=self.scope, trial=1, history=prior)
+        with patch.object(v, '_review', return_value=({}, self.manifest, self.checks, self.history, history)):
+            self.assertEqual(audit(history)[0], boot)
+            with self.assertRaises(ValueError):
+                self.admit(position)
+            for prior in ([], [(position, 1, 'a'*64, True, 'b'*64)], history+[row]):
+                with self.assertRaises(ValueError):
+                    audit(prior)
+            with self.assertRaises(ValueError):
+                audit(history, v.canonical(dict(boot, tree='d'*40)).encode())
+
     def test_assets_include_remeasured_driver_locks_and_installed_inventory(self):
         self.assertEqual(self.assets['installed_sha256'], self.prior['installed_sha256'])
         for name in (*check_build.INPUTS, 'benchmarks/clients/packages.json', 'benchmarks/clients/packages-x86_64.json',

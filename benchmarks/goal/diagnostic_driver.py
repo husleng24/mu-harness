@@ -231,6 +231,39 @@ def assemble(private, folder, position, retests, *, trial=1):
     publishes to results.jsonl, or closes the journal.
     """
     plan, prior = registered()
+    measured = native_admission.launch(ROOT, position, plan, (folder/'boot.json').read_bytes()[:-1],
+                                        scope=scope(), trial=trial)
+    return _proposal(private, folder, position, trial, retests, plan, measured, prior[-1][2] if trial > 1 else None)
+
+
+def audit(private, folder):
+    """Remeasure one retained μ proposal against the closed journal and public files.
+
+    No live admission, credential, disclosure, request, closure or proposal write.
+    External interruptions lack a terminal receipt and use their own proof.
+    """
+    v.require(folder and not folder.is_symlink() and folder.resolve(strict=True).parent == private.resolve(strict=True),
+              'invalid audit directory')
+    plan, history = registered()
+    book = journal.Journal(private, plan)
+    v.require(book.closed_history() == history, 'unreviewed history')
+    start = load(folder, 'started.json')
+    position, trial = start['position'], v.integer(start['trial'], 1)
+    measured = native_admission.recorded(ROOT, position, plan, (folder/'boot.json').read_bytes()[:-1],
+                                          scope=scope(), trial=trial, history=history)
+    digest, = [entry[2] for entry in history if entry[:2] == (position, trial)]
+    replaces = v.amendment_links(plan).get((position, trial))
+    tests = {int(k): flag for k, flag in load(folder, 'retests.json').items()}
+    proposal = _proposal(private, folder, position, trial, tests, plan, measured, replaces)
+    v.require(proposal['row']['sha256'] == digest
+              and v.canonical(proposal) == v.canonical(load(folder, 'proposal.json'))
+              and book.closed_history() == history, 'different archived proposal')
+    return dict(position=position, trial=trial, sha256=digest, requests=len(proposal['artifact']['events']),
+                votes=len(proposal['trace']['votes']), reviews=len(tests), stop=proposal['score']['stop'])
+
+
+def _proposal(private, folder, position, trial, retests, plan, measured, replaces):
+    boot, launch, grader = measured
     proof = deployment(folder, position, plan, closed=True)
     book = journal.Journal(private, plan)
     start = load(folder, 'started.json')
@@ -239,8 +272,6 @@ def assemble(private, folder, position, retests, *, trial=1):
               and start == dict(run=proof['ready']['run'], position=position, trial=trial, plan=book.plan,
                                 launch_tree=proof['deployment']['tree'], terms=v.object_digest(observed)),
               'different start')
-    boot, launch, grader = native_admission.launch(ROOT, position, plan, (folder/'boot.json').read_bytes()[:-1],
-                                                   scope=scope(), trial=trial)
     receipt = load(folder, 'private.json')
     capture = load(folder, 'capture.json')
     check_reviews(folder, receipt, capture)
@@ -266,7 +297,7 @@ def assemble(private, folder, position, retests, *, trial=1):
                  intents_sha256=v.object_digest(rows), ledger_sha256=v.meter_digest(events))
     checked = native_evidence.review(plan, position, launch, boot, raw, capture, rows, events, votes,
                                       ended_ms=receipt['ended'], grader=grader, trial=trial,
-                                      replaces_sha256=prior[-1][2] if trial > 1 else None, clearance=dict(
+                                      replaces_sha256=replaces, clearance=dict(
                                           source='live', isolated=True, authorized=True, cleanup=True,
                                           pending=False, proof_sha256=v.object_digest(proof)))
     return dict(proof=proof, **checked)
@@ -274,7 +305,7 @@ def assemble(private, folder, position, retests, *, trial=1):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('operation', choices=('preview', 'status', 'run', 'assemble'))
+    parser.add_argument('operation', choices=('preview', 'status', 'run', 'assemble', 'audit'))
     parser.add_argument('private', type=Path)
     parser.add_argument('--folder', type=Path)
     parser.add_argument('--position', choices=v.MU_TRIALS)
@@ -286,6 +317,8 @@ def main():
         print(v.canonical(dict(plan=plan['plan_sha256'], policy=plan['policy'], conditions=conditions)))
     elif args.operation == 'status':
         status(args.private)
+    elif args.operation == 'audit':
+        print(v.canonical(audit(args.private, args.folder)))
     elif args.operation == 'run':
         # Read once from a private parent pipe. Never use argv, a runner
         # variable or a credential inherited by child processes.
