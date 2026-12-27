@@ -184,3 +184,5 @@ env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/runne
 ### 复用经核验的公共原盘做离线构建预检
 
 `python3 -IB benchmarks/clients/runner_joint.py "$empty" "$result" --prepared "$RUNNER_TEMP/mu-public"` 在同一 D1 缓存准备步骤之后运行。启动前重新校验并移入新目录，启动后再次核对原盘，失败不重新下载、不启动其他环境。未选择缓存的独立入口仍先检查空目录再建项目。`python3 -IB benchmarks/clients/test_joint.py` 和 `python3 -B -m unittest discover -s benchmarks/clients -p test_runner_cache.py` 各 5 项通过，包含错误缓存、无下载、启动后漂移和空目录次序。
+
+`check_build.measured_candidate` 以本地重新导出的产品清单为输入，对照原 HTTPX 回执的安装包、工具、客户端身份和只读范围。A 的二进制须相同，另一个驱动须与 A/B 均不同。复用 B 的构建命令、目录和用户。`python3 -B -m unittest discover -s benchmarks/clients -p test_native_build.py` 6 项与 `-p 'test_joint*.py'` 31 项通过，含合成替换、旧版本号及摘要漂移。`python3 -IB benchmarks/clients/check_build.py` 重算原 A/B 通过。以上没有登记候选。

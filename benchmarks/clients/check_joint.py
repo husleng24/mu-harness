@@ -11,7 +11,7 @@ import runner_fixture
 from goal.journal import v
 
 
-def review(root, data):
+def review(root, data, *, product=None):
     def read(name):
         return v.parse((root / name).read_bytes())
 
@@ -24,6 +24,8 @@ def review(root, data):
               and data['isolated_namespaces'] == ['pid', 'mnt', 'net']
               and all(v.integer(data[k]) == 0 for k in ('model_requests', 'guest_exit', 'final_populated'))
               and v.integer(data['host_elapsed_ms'], 1) < 300000, 'invalid guest control')
+    if product is not None:
+        clients['sources']['mu-b'] = product
     for key in ('entries', 'installed_files', 'installed_sha256', 'sources'):
         v.require(data[key] == clients[key], 'different client inputs')
     for key in ('disk_sha256', 'head', 'tree'):
@@ -33,6 +35,8 @@ def review(root, data):
         v.fingerprint(data[key])
         v.require(data[key] != clients[key], 'reused separate control')
     versions = check.preflight.revisions()
+    if product is not None:
+        versions["mu-b"] = product["commit"]
     v.require(set(data['builds']) == set(versions) and len(set(data['builds'].values())) == 2,
               'incomplete attempt builds')
     for client in versions:

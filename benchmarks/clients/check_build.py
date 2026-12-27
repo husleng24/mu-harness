@@ -32,6 +32,16 @@ def build_record(name, product, inputs, binary):
                 executable=folder + '/attempt', binary_sha256=binary)
 
 
+def measured_candidate(root, data, product, proof):
+    """Bind a separately exported product to the same read-only controls and B build recipe."""
+    check_joint.review(root/'evidence', data, product=product)
+    v.require(data['builds']['mu-a'] == proof['A']['binary_sha256']
+              and data['builds']['mu-b'] != proof['B']['binary_sha256']
+              and all(product[k] != proof[tag]['product'][k] for k in ('digest', 'commit') for tag in 'AB'),
+              'unexpected build reuse or baseline drift')
+    return build_record('mu-b', product, proof['B']['inputs'], data['builds']['mu-b'])
+
+
 def reconstruct():
     root = ROOT / 'evidence'
     proof = {'observations': {}}

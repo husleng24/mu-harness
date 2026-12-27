@@ -21,6 +21,30 @@ class NativeBuild(unittest.TestCase):
         v.check_native_builds(self.manifest, self.proof)
         self.assertNotEqual(self.proof['A']['binary_sha256'], self.proof['B']['binary_sha256'])
 
+    def test_new_control_requires_matching_product_and_attempt_binaries(self):
+        data = v.parse((audit.ROOT/'evidence/joint-kvm.json').read_bytes())
+        product = dict(data['sources']['mu-b'], commit='c'*40, digest='b'*64)
+        data['sources']['mu-b'] = product
+        for row in data['controls']:
+            if row['client'] == 'mu-b':
+                row['version'] = product['commit']
+        with self.assertRaises(ValueError):
+            audit.measured_candidate(audit.ROOT, data, product, self.proof)
+        data['builds']['mu-b'] = 'c'*64
+        build = audit.measured_candidate(audit.ROOT, data, product, self.proof)
+        self.assertEqual(build, dict(self.proof['B'], product=product, binary_sha256='c'*64))
+        with self.assertRaises(ValueError):
+            audit.check_joint.review(audit.ROOT/'evidence', data)
+        for field, key, wrong in [('sources', 'mu-b', dict(product, digest='e'*64)),
+                                  ('sources', 'mu-a', product), ('builds', 'mu-a', 'f'*64)]:
+            changed = deepcopy(data)
+            changed[field][key] = wrong
+            with self.assertRaises(ValueError):
+                audit.measured_candidate(audit.ROOT, changed, product, self.proof)
+        data['controls'][2]['version'] = self.proof['B']['product']['commit']
+        with self.assertRaises(ValueError):
+            audit.measured_candidate(audit.ROOT, data, product, self.proof)
+
     def test_candidate_cannot_change_the_driver_or_relabel_b(self):
         manifest = deepcopy(self.manifest)
         base = self.proof['B']
