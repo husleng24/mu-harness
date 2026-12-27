@@ -30,6 +30,7 @@ class HostedJob(unittest.TestCase):
         self.files = {A: FIXTURE}
         self.parents = {B: A, C: B}
         self.tree = {}
+        self.enterContext(patch.object(job, 'VALIDATION', {'B': job._tree(A), 'C': b'c'*32}))
 
     def git(self, *args):
         if args[0] == 'cat-file':
@@ -153,10 +154,33 @@ class HostedJob(unittest.TestCase):
                 self.assertEqual(raw.count(b'actions/cache/'), 2)
                 self.assertNotIn(b'mu-public-disk', raw)
                 self.assertNotIn(b'mu-public/'+slot.encode(), raw)
-                job.verify(C, NEXT, slot, 'mu-b')
+                job.verify(C, NEXT, slot, 'mu-b', version='B' if slot[0] == 'V' else None)
                 self.files[C] = raw.replace(b'14900', b'13600')
                 with self.assertRaises(ValueError):
-                    job.verify(C, NEXT, slot, 'mu-b')
+                    job.verify(C, NEXT, slot, 'mu-b', version='B' if slot[0] == 'V' else None)
+
+    def test_reusing_mu_b_requires_the_correct_complete_validation_tree(self):
+        d, e = '4'*40, '5'*40
+        self.parents.update({d: C, e: d})
+        self.tree[C] = b'100644 blob '+C.encode()+b'\tmodule.py\0'
+        self.tree[d] = b'100644 blob '+d.encode()+b'\tmodule.py\0'
+        with patch.object(job, 'BEFORE_CACHE', A), patch.object(job, 'CACHE_TREE', job._tree(B)), \
+                patch.object(job, 'VALIDATION', {'B': job._tree(C), 'C': job._tree(d)}):
+            self.files[B] = job.render(A, PIN, 'D3', 'mu-a')
+            self.files[C] = job.render(B, NEXT, 'V1', 'mu-b')
+            self.assertEqual(job.verify(C, NEXT, 'V1', 'mu-b', version='B')['product'], 'B')
+            for other in ('C', None, 'A'):
+                with self.assertRaises(ValueError):
+                    job.verify(C, NEXT, 'V1', 'mu-b', version=other)
+            self.files[d] = job.render(C, '3'*64, 'V1', 'mu-b')
+            self.assertEqual(job.verify(d, '3'*64, 'V1', 'mu-b', version='C')['product'], 'C')
+            self.files[e] = job.render(d, '4'*64, 'V2', 'mu-b')
+            with self.assertRaises(ValueError):
+                job.verify(e, '4'*64, 'V2', 'mu-b', version='C')
+            self.tree[e] = self.tree[d]
+            self.files[e] = job.render(d, '4'*64, 'D3', 'mu-b')
+            with self.assertRaises(ValueError):
+                job.verify(e, '4'*64, 'D3', 'mu-b')
 
     def test_only_the_reviewed_offline_build_can_switch_product_trees(self):
         self.tree[C] = b'100644 blob '+B.encode()+b'\tcandidate.c\0'

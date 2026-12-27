@@ -207,3 +207,20 @@ D 的启动仍先量出客机输入，再开放连接。V/T 的题单不得随�
 ### D1 C 缓存复核
 
 [首试](evidence/cache-d1-c-1.json)和[合成预检](evidence/cache-d1-c-probe.json)使用相同的两组精确键。预检[作业明细](evidence/runner-d1-c-probe.json)中公共工具恢复 4 秒、原盘恢复 7 秒、核验 1 秒，两次保存均跳过。恢复对象分别为 417890886 和 960021691 字节。已逐项核对 GitHub 日志里的命中和恢复键。到等待阶段仍用 123 秒，含 21 秒客机准备和 86 秒临时身份与端点准备。缓存没有跳过原盘检查、重建隔离环境或独立判题。
+
+### V 的公开构建输入核对
+
+B、C 使用同一 `mu-b` 构建路径和 UID。仅凭这个名字无法判断任务是否装入了预定版本。现从两个已测量的公开快照复用相同的源文件。`hosted_job` 排除工作流后核对整树，工作流仍逐字节核对。正式 V 必须把登记版本交给 `verify(..., version=...)`，在桌面提供单题材料前核对。收到客机启动测量后仍核对实际二进制、输入和判题身份。V 开始后不再接受 D 快照。T 的正式树另待 F 和两端控制。
+
+```sh
+out=$(mktemp -d)
+python3 -IB benchmarks/goal/runner_export.py validation B "$out/B"
+python3 -IB benchmarks/goal/runner_export.py validation C "$out/C"
+diff -qr "$out/B" "$out/C"
+python3 -IB benchmarks/goal/test_validation_export.py
+python3 -IB benchmarks/clients/test_hosted_job.py
+python3 -IB benchmarks/goal/test_hosted_proof.py
+```
+
+`diff` 预期返回 1，仅 `sources.json`、`app/options.c`、`app/coding/submission.c`、`app/coding/submission.h` 不同。导出只生成 13 个公开文件，不生成工作流，要求本地已有公开源提交 `dc0c650` 和 `a29ff24`。以 `a29ff24` 为基础用独立临时索引和 `git read-tree`、`git update-index --cacheinfo`、`git write-tree` 得到未替换工作流的 B 树 `237b446f7a64c13ee4b929ca3108ffba49b97be3`，C 树 `9d49c95e573ddc851281232dc0a02d429320f69c`。`git archive` 后在干净环境分别跑 `native_runner.py --help` 和 `heldout_link.py --help`。
+在 `8f364ae` 后用不指向任何分支的本地 `git commit-tree` 依次演练 V1–V3 校准及 BC、CB、BC。9 次工具缓存配置均无题目盘，6 次反向指定产品全部拒绝。测试还覆盖清单漂移、额外文件、缺少版本、回执改版。只有本地合成验证，无真实发布、测量或解封。

@@ -45,6 +45,8 @@ def check(proof, data, policy):
     v.require(v.object_digest(proof) == data['proof_sha256'], 'different hosted proof')
     terms = proof['terms']
     run = _endpoint(proof, data['task'], v.MU_SLOT[data['version']], 'trial', len(data['events'])+4)
+    if data['task'].startswith('V'):
+        v.require(proof['deployment'].get('product') == data['version'], 'different validation product')
     for key in ('intents_sha256', 'votes_sha256', 'grants_sha256'):
         v.fingerprint(proof[key])
     v.require(proof['boot_sha256'] == data['launch_sha256'] and proof['receipt_sha256'] == data['receipt_sha256']

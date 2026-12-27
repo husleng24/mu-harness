@@ -83,10 +83,10 @@ def status(private):
 
 def deployment(folder, position, *, closed):
     _, slot, version = position.split('/')
-    return verified_endpoint(folder, slot, v.MU_SLOT[version], closed=closed)
+    return verified_endpoint(folder, slot, v.MU_SLOT[version], closed=closed, version=version)
 
 
-def verified_endpoint(folder, slot, client, *, closed):
+def verified_endpoint(folder, slot, client, *, closed, version=None):
     """Recheck the public job, intended mode, desktop PEM and verified artifact copies."""
     from clients import hosted_job
     mode = 'calibration' if client == 'calibration' else 'trial'
@@ -95,7 +95,7 @@ def verified_endpoint(folder, slot, client, *, closed):
     v.require(ready['mode'] == mode and ready['tag'] == 'ready'
               and ready['payload_sha256'] == v.sha((folder/'ready.json').read_bytes())
               and key.exists() != closed, 'no verified endpoint')
-    checked = hosted_job.verify(ready['head'], v.sha(cert.read_bytes()), slot, client)
+    checked = hosted_job.verify(ready['head'], v.sha(cert.read_bytes()), slot, client, version=version)
     if not closed:
         return ready, checked
     report = load(folder, 'hosted-linked.json')

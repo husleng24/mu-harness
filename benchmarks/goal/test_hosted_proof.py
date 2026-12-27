@@ -118,6 +118,19 @@ class HostedProof(unittest.TestCase):
             with self.assertRaises(ValueError):
                 hosted_proof.calibration(wrong, 'T2', pair)
 
+    def test_same_guest_slot_cannot_substitute_another_product(self):
+        for item in (self.ready, self.link):
+            item['mode'] = 'trial'
+        self.data.update(task='V1', version='C')
+        self.deployment.update(client='mu-b', slot='V1', product='C')
+        self.assertEqual(self.check(), self.ready['run'])
+        self.deployment.update(product='B')
+        with self.assertRaises(ValueError):
+            self.check()
+        del self.deployment['product']
+        with self.assertRaises(ValueError):
+            self.check()
+
     def test_actual_rehearsal_not_eligible(self):
         with self.assertRaises(ValueError):
             self.check()

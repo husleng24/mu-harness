@@ -38,17 +38,7 @@ def subset(path, imports, *entries):
             out.write("\n\n" + inspect.getsource(entry))
 
 
-def export(folder):
-    specs = controls(ROOT / "docs/acceptance/r34-r41")
-    package = folder / "benchmarks/goal"
-    guest = folder / "tests/guest/amd64"
-    package.mkdir(parents=True)
-    guest.mkdir(parents=True)
-    for name in ("runner_fetch.py", "runner_grade.py", "grade.py", "images.py", "rootfs.py", "source.json"):
-        shutil.copyfile(HERE / name, package / name)
-    for name in ("alpine.lock", "init", "smoke.sh", "boot.py"):
-        shutil.copyfile(ROOT / "tests/guest/amd64" / name, guest / name)
-    shutil.copyfile(ROOT / "tests/guest/launch.py", guest.parent / "launch.py")
+def public_catalog(package):
     subset(package / "catalog.py", """import io
 from pathlib import Path
 import re
@@ -61,6 +51,43 @@ from harbor import smoke
 from goal import inventory
 from goal.seal import v
 """, catalog.checksum, catalog.selected, catalog.repository, catalog.describe)
+
+
+def validation(folder, version):
+    """Build a local, reviewable overlay on the pinned public C tree. No assignment or workflow."""
+    from clients import hosted_job
+    v.require(version in ('B', 'C'), 'unregistered validation build')
+    package = folder/'benchmarks/goal'
+    client = folder/'benchmarks/clients'
+    package.mkdir(parents=True)
+    client.mkdir(parents=True)
+    public_catalog(package)
+    for module in ('grade', 'heldout_grade', 'runner_holdout'):
+        shutil.copyfile(HERE/(module+'.py'), package/(module+'.py'))
+    for module in ('heldout_link', 'native_link', 'native_receipt', 'native_runner', 'runner_cache'):
+        shutil.copyfile(HERE.parent/'clients'/(module+'.py'), client/(module+'.py'))
+    # Both snapshots were already built on the public branch. Switch only
+    # the three product files and their measured source inventory.
+    build = hosted_job.C_BUILD if version == 'C' else hosted_job.BEFORE_C_BUILD
+    for name in ('sources.json', 'sources/mu-b/app/coding/submission.c', 'sources/mu-b/app/coding/submission.h',
+                 'sources/mu-b/app/options.c'):
+        dest = client/name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(hosted_job._git('cat-file', 'blob', build+':benchmarks/clients/'+name))
+
+
+def export(folder):
+    specs = controls(ROOT / "docs/acceptance/r34-r41")
+    package = folder / "benchmarks/goal"
+    guest = folder / "tests/guest/amd64"
+    package.mkdir(parents=True)
+    guest.mkdir(parents=True)
+    for name in ("runner_fetch.py", "runner_grade.py", "grade.py", "images.py", "rootfs.py", "source.json"):
+        shutil.copyfile(HERE / name, package / name)
+    for name in ("alpine.lock", "init", "smoke.sh", "boot.py"):
+        shutil.copyfile(ROOT / "tests/guest/amd64" / name, guest / name)
+    shutil.copyfile(ROOT / "tests/guest/launch.py", guest.parent / "launch.py")
+    public_catalog(package)
     (package / "inventory.py").write_text(f"ARCHIVE = {catalog.inventory.ARCHIVE!r}\n")
     (package / "seal.py").write_text("import verify_goal as v\n")
     subset(package.parent / "verify_goal.py", f"""import hashlib
@@ -75,4 +102,9 @@ D = deep_swe.runner.DEEP_SWE
 
 
 if __name__ == "__main__":
-    export(Path(sys.argv[1]))
+    if len(sys.argv) == 2:
+        export(Path(sys.argv[1]))
+    elif len(sys.argv) == 4 and sys.argv[1] == 'validation':
+        validation(Path(sys.argv[3]), sys.argv[2])
+    else:
+        sys.exit("expected OUTPUT or validation B|C OUTPUT")
