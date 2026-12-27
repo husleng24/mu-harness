@@ -11,7 +11,7 @@ jobs:
   public-controls:
     if: >-
       github.repository == 'husleng24/mu-harness' &&
-      github.actor == 'husleng24' && github.event.before == '614227656d08d5ed4ba42610a0e4af6f06060029' &&
+      github.actor == 'husleng24' && github.event.before == '5fc5b22002f20028195bdd1eba25072d8429cc25' &&
       github.run_attempt == 1 && github.ref == 'refs/heads/bench/r34-controls-01'
     runs-on: ubuntu-24.04
     timeout-minutes: 9
@@ -35,7 +35,7 @@ jobs:
           (
             status=0
             env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/channel_test.py \
-              server "$root" --run "$GITHUB_RUN_ID" --pin ae78c233d72811865239e9ce955052da8b28b78b2764af9ef8d62d879e58a870 || status=$?
+              server "$root" --run "$GITHUB_RUN_ID" --pin 638ef882f32b2d351557384d7797a71cd8deb3075f0bb0534f89cb85957ca54b || status=$?
             echo "$status" > "$root/done"
           ) </dev/null >"$root/diagnostic" 2>&1 &
           for i in {1..80}; do
@@ -77,5 +77,9 @@ jobs:
         run: |
           set -eu
           case "${FIXTURE_DIR:-}" in
-            "$RUNNER_TEMP"/test.????????) rm -rf -- "$FIXTURE_DIR" ;;
+            "$RUNNER_TEMP"/test.????????)
+              if [ -f "$FIXTURE_DIR/diagnostic" ]; then
+                grep -Ex 'FIXTURE (server_ready|server_received|server_processed|server_sent|server_closed|server_stopped)' "$FIXTURE_DIR/diagnostic" | head -16 || true
+              fi
+              rm -rf -- "$FIXTURE_DIR" ;;
           esac
