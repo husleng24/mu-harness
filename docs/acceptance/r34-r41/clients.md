@@ -291,3 +291,7 @@ Pi 与 Codex 均由原有 `guest.Fixture` 解析 HTTP 请求、发出 SSE。新�
 ### Codex 拒绝回执
 
 固定版 [PreToolUse 的退出处理](https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/hooks/src/events/pre_tool_use.rs)读取拒绝理由，[运行时](https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/core/src/hook_runtime.rs#L284-L298)按工具生成反馈，[分发器](https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/core/src/tools/registry.rs#L901-L915)在执行前结束这项工具调用。`codex_feedback.denied` 只适用于监督者已核实拒绝且工具未执行的情况，仍要求下一轮请求按原调用号、操作种类与固定拒绝信息逐字匹配。没有进程退出码。`python3 -B benchmarks/clients/test_codex_feedback.py` 6 项合成测试通过，包括把拒绝替换成成功、伪造不同调用号、跨类型和嵌套回调等负例。原生拒绝消息的实测仍待客机预检。
+
+### Codex 单项审批和结果顺序
+
+`codex_session.Codex` 在本地合成输入中把原生调用号、命令与独立审批关联。命令可逆序执行，每个前台执行须能唯一对应一条待用许可。原生 shell 入口不带调用号，若两份获准命令文本完全相同且均未执行，拒绝调度。记录实际执行顺序、前后项目摘要、状态码和输出摘要。补丁由客户端处理，必须单独打开和关闭写权限。缺少工具后置回调、未确认修改或下一轮正文无法核对时停止。`python3 -B -m unittest discover -s benchmarks/clients -p 'test_codex*.py'` 15 项通过。尚未验证客机中的真实钩子、进程身份、写权限和源码差异。
