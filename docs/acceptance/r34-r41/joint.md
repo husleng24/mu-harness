@@ -43,3 +43,14 @@ env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/runne
 ## 只读文件控制
 
 [0916d06](https://github.com/husleng24/mu-harness/actions/runs/52058341168/job/160965296621)使用上述只读文件协议，加入本地 ba18e3f 的原生 μ 入口。监视已批准文件读取替代了旧协议的连接身份检查。协议不接受客户发来的项目指令。旧套接字拒绝、超时和身份反例保留在 c2b6678，文件协议改测访问拒绝、错误读取组、文件类型、权限、输出和缺失内核事件。`(cd benchmarks/clients && python3 -B -m unittest test_joint test_joint_project test_joint_shell test_transport)` 34 项通过。
+
+[只读控制回执](evidence/joint-kvm.json)通过 8/8。GitHub 作业 160965296621，公开提交 `0916d063119d698b28a29851832126f66a27ff14`。作业产物 17955253182 的 ZIP 为 3186 字节，SHA-256 为 `2228c74c22ee0d1d6b9ce04b6c7e526dba794d363d319fd431c271d48bd60720`。包中只有 joint.json，保存原字节 12718，SHA-256 为 `e26c3de765a64f768deb01906e521475c2b06dddf8065e30ffb5c9b4077646b3`。日志摘要 `27ae13e08db36ae76854b9e45ebac450fe63772d83e00d6553c5cc464d3fcc69` 与作业输出相符。客户客机耗时 84687 ms，峰值内存 4280496128 字节，进程峰值 40，退出 0，进程组最终空，工作盘卸载。
+
+| 客户 | 2 次请求，毫秒 | 限 1 次，毫秒 | 退出 |
+|---|---:|---:|---|
+| μ A | 580 | 471 | 0、3 |
+| μ B | 576 | 464 | 0、3 |
+| Pi 1.12.0 | 1089 | 934 | 0、1 |
+| Codex 0.180.0 | 11481 | 1017 | 0、1 |
+
+本地 `python3 -IB benchmarks/clients/check_joint.py` 从三个独立记录核对镜像、盘、起点、树、客户端来源、安装摘要及配置。逐项核对 4 条 Submission 元数据、8 条客户记录、12 条模拟交换及收发摘要。每次模拟预留 548864 单位，核销 33，合计 396 模拟单位，待核销 0。`(cd benchmarks/clients && python3 -B -m unittest test_check_joint)` 另检查受损输入、预算、身份和反馈。非模拟模型请求 0，不写入正式试次。两份 μ 程序为客机入口构建，不能用此合成只读配置冻结正式写入和交付权限。
