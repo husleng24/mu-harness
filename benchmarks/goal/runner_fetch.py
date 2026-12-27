@@ -25,8 +25,20 @@ ARCHIVE = "https://codeload.github.com/datacurve-ai/deep-swe/tar.gz/0b9fabbb63b9
 
 def _read(args, path):
     with tempfile.TemporaryDirectory(dir=path.parent) as home, path.open("xb") as out:
-        subprocess.run(args, env={"PATH": "/bin:/usr/bin", "HOME": home}, stdin=subprocess.DEVNULL,
-                       stdout=out, stderr=subprocess.DEVNULL, check=True, timeout=180)
+        try:
+            subprocess.run(args, env={"PATH": "/bin:/usr/bin", "HOME": home}, stdin=subprocess.DEVNULL,
+                           stdout=out, stderr=subprocess.PIPE, check=True, timeout=180)
+        except subprocess.CalledProcessError as error:
+            # Never print a remote response or a redirect URL in public logs.
+            message = (error.stderr or b"").lower()
+            tags = ("unauthorized", "denied", "forbidden", "too many", "ratelimit", "quota", "expired",
+                    "manifest_unknown", "not found", "bad request", "unexpected status", "invalid", "unsupported",
+                    "missing", "permission", "no such", "timeout", "eof", "lookup", "certificate", "handshake",
+                    "connect", "token", "pull", "credentials", "redirect", "panic", "error parsing", "digest")
+            statuses = sorted(set(re.findall(rb"\b[45][0-9]{2}\b", message)))
+            print("Downloader exit", error.returncode, [tag for tag in tags if tag.encode() in message],
+                  statuses, flush=True)
+            raise
 
 
 def _download(url, path, digest):
@@ -86,6 +98,7 @@ def prepare(root):
         image = task["image"]
         images.require(re.fullmatch(re.escape(images.REGISTRY) + r":[A-Za-z0-9_.-]+", image), "unexpected registry")
         for kind in ("manifest", "config"):
+            print(name, kind, flush=True)
             _read([crane, kind, image], cache / f"{name}-{kind}.json")
     metadata = images.inspect(cache, metadata=True)
     images.require(all(img["architecture"] == "amd64" for img in metadata["images"].values()), "image architecture")
