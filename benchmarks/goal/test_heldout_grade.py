@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import patch
 
 import grade
+import runner_holdout as runner
 import heldout_grade as grader
 from test_catalog import SyntheticInputs, write, change
 from goal import catalog, holdout, seal
@@ -55,6 +56,56 @@ class Heldout(SyntheticInputs, unittest.TestCase):
                 grader.job(self.root, self.archive, dict(self.spec, **{field: value}), 'nop')
         with self.assertRaises(ValueError):
             grader.job(self.root, self.archive, self.spec, 'nop', bundle=self.bundle)
+
+    def test_kvm_pair_closes_each_guest_and_removes_task_before_return(self):
+        folder = self.root/'runner'
+        folder.mkdir(mode=0o700)
+        launches = []
+
+        def provision(project, spec):
+            (project/'input.disk').write_bytes((self.root/'V1/input.disk').read_bytes())
+            (project/'input.disk').chmod(0o400)
+            return self.root, self.archive
+
+        def execute(project, jobflag, script, diskflag, disk, expect, pin, *, timeout):
+            self.assertEqual((jobflag, diskflag, expect, timeout), ('--job', '--disk', '--expect-initrd', 1800))
+            self.assertEqual(script.parent, project)
+            self.assertEqual(disk, project/'input.disk')
+            self.assertEqual(pin, v.sha(script.read_bytes()))
+            launches.append(script.name)
+            solved = int(script.name == 'oracle.job')
+            scores = dict(f2p_total=1, f2p_passed=solved, p2p_total=2, p2p_passed=2, reward=solved)
+            body = base64.b64encode(v.canonical(scores).encode()).decode()
+            return (f"JOB {pin} MEMORY_MIB 8192 CPUS 2\nACCEL_REQUEST=kvm\nINITRD {pin}\n"
+                    "ARCH=x86_64 KERNEL=fixture NET=lo\nDISK=/dev/vda RO=1 SECTORS=1\n"
+                    f"HEAD {self.spec['identity']['head']}\n{self.spec['identity']['tree']}\n"
+                    f"{self.patch if solved else v.sha(b'')}  /mnt/logs/artifacts/model.patch\n"
+                    f"VERIFIER_EXIT=0\nREWARD\n{body}\nEND_REWARD\nGUEST_EXIT=0\n").encode()
+
+        with patch.object(runner, 'provision', side_effect=provision), \
+                patch.object(runner, 'initrd', side_effect=lambda project, script, sectors: v.sha(script)), \
+                patch.object(runner.runner_grade, 'execute', side_effect=execute) as run:
+            with patch.object(runner, 'require_guest', side_effect=ValueError):
+                with self.assertRaises(ValueError):
+                    runner.measure(folder, self.spec)
+                run.assert_not_called()
+            with patch.object(runner, 'require_guest'):
+                result = v.parse(runner.measure(folder, self.spec))
+                self.assertEqual(launches, ['nop.job', 'oracle.job'])
+                self.assertEqual([row['rewards']['reward'] for row in result['rows']], [0, 1])
+                self.assertNotIn(self.name, v.canonical(result))
+                self.assertEqual(list(folder.iterdir()), [])
+                run.side_effect = ValueError
+                with self.assertRaises(ValueError):
+                    runner.measure(folder, self.spec)
+                self.assertEqual(run.call_count, 3)
+                self.assertEqual(list(folder.iterdir()), [])
+                run.side_effect = execute
+                with patch.object(runner.time, 'monotonic_ns', side_effect=[0, 1800*10**9]), \
+                        self.assertRaisesRegex(ValueError, 'late grading guest'):
+                    runner.measure(folder, self.spec)
+                self.assertEqual(run.call_count, 4)
+                self.assertEqual(list(folder.iterdir()), [])
 
     def test_receipt_needs_exact_program_boot_disk_counts_and_tree(self):
         for mode in ('nop', 'oracle', 'commit'):

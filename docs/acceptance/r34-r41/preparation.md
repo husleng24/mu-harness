@@ -132,3 +132,9 @@ python3 -B benchmarks/goal/test_goal.py PreparationTests.test_resume_restores_on
 `heldout_grade.job` 接收上节已核对的单题信息和同一归档，再核对实际镜像配置、任务材料、测试规模和交付方式。与 D 共用 `grade.program` 生成程序。参考解只进入独立的 oracle 程序，真正的候选只接受特定基线上的提交包。`heldout_grade.receipt` 与 D 共用对结果、启动头的解析，并检查 KVM、CPU、内存、只读盘扇区、起点、树、程序和启动摘要、交付补丁与测试分母。回执用已登记的题号摘要。
 
 `python3 -B benchmarks/goal/test_heldout_grade.py` 只检查合成输入、程序内容及虚构的三种启动记录。未运行真实保留题。对照 `ccb6a4f` 的生成器，从解析任务 TOML 到返回程序，除传入 image 参数外模板内容相同。D 远端继续使用先前固定的代码。本地接口还需接入受信传输、按题重建和真实客机，不能把这些单元测试记入 V 或 T。
+
+### 双控制在同一份只读盘上的边界
+
+`runner_holdout.measure(folder, spec)` 是单题连接的受信端回调。仅接受非 root 的 Linux x86_64 KVM runner，复用 `runner_workspace.prepare_disk` 生成只读盘，逐次以不同的程序和新打包的启动镜像启动客机。空操作和参考解各限 1800 秒、2 vCPU、8192 MiB。每次正常或异常退出都复查盘摘要。输入不符、超时或启动失败直接停止，先回收临时区再返回私有结果。由 Mac 对照封存清单核验测试分母和正反控制。
+
+`python3 -B benchmarks/goal/test_heldout_grade.py -k kvm_pair` 用虚构任务与替身启动器验证正常路径、无客机、启动失败、期限边界及回收。`python3 -B benchmarks/goal/test_runner_workspace.py` 复查 D 原有准备路径。真实启动、同题材料和关闭回执仍待正式执行。

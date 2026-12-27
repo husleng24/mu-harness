@@ -66,7 +66,6 @@ def source(spec):
 def prepare(folder, spec):
     """Fetch only the selected public image and pinned guest components."""
     _, _, task = source(spec)
-    name = spec["id"]
     inputs, extra = folder / "inputs", folder / "extra"
     inputs.mkdir()
     extra.mkdir()
@@ -82,6 +81,12 @@ def prepare(folder, spec):
             tree = "main/x86_64/"
         fetch._download(fetch.ALPINE + tree + component, extra / component, digest)
 
+    prepare_disk(folder, spec, task)
+
+
+def prepare_disk(folder, spec, task):
+    """Build a disk from one previously reviewed image descriptor and retain only checked metadata."""
+    name = spec["id"]
     # Drop the layer cache before allocating the fixed-size scratch device.
     with tempfile.TemporaryDirectory(dir=folder) as location:
         cache = Path(location)
