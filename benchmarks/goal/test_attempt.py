@@ -47,18 +47,21 @@ class Attempt(unittest.TestCase):
         return attempt.Attempt(self.root, self.root, v.ORDER[0], self.launch, self.approve,
                                key='synthetic-only', max_tokens=4096)
 
-    def serve(self, *, task=b'public', vote=True, proposal=None, change_body=False, save=None, replies=None, sink=None):
+    def serve(self, *, task=b'public', vote=True, proposal=None, change_body=False, save=None, replies=None, sink=None, replay=False, contradict=False):
         self.send.side_effect = replies or [(200, encode(response())), (200, encode(response('done')))]
         self.sink, self.audit, self.votes = sink or BytesIO(), [], []
         self.gate = self.start()
         prompt = request()
-        prompt['messages'][1]['content'] = v.canonical(dict(task='drift' if change_body else task.decode()))
+        prompt['messages'][1]['content'] = v.canonical(dict(task='drift' if change_body else task.decode(), workspace_rules=None))
         first = encode(prompt)
         call = response()['choices'][0]['message']['tool_calls'][0]['function']
         args = call['arguments'].encode() if proposal is None else proposal
+        result = dict(status='ok', output='read') if vote else dict(status='denied', output='permission denied')
         prompt['messages'].extend([response()['choices'][0]['message'],
-                                   dict(role='tool', tool_call_id='call_0', content='synthetic observation')])
-        second = encode(prompt)
+                                   dict(role='tool', tool_call_id='call_0', content=v.canonical(result))])
+        if contradict:
+            prompt['messages'][-1]['content'] = v.canonical(dict(status='ok', output='read'))
+        second = first if replay else encode(prompt)
         frames = (b'1 open 70 4096 %d\n' % len(task)+task+b'2 model %d\n' % len(first)+first
                   +b'3 approve 2 1 1 9 %d\nread_file' % len(args)+args+b'4 model %d\n' % len(second)+second)
 
@@ -87,12 +90,93 @@ class Attempt(unittest.TestCase):
         with self.assertRaises(meter.Stopped):
             self.gate.exchange(encode(request()))
 
+    def test_reload_intents_after_release_without_raw_bytes(self):
+        self.assertEqual(self.serve(), (2, 1, 0))
+        recovered = journal.Journal(self.root, self.plan).native_intents(v.ORDER[0])
+        self.assertEqual([r['intent'] for r in recovered], self.audit)
+        self.assertEqual([r['sequence'] for r in recovered], [1, 2, 3, 4])
+        self.assertEqual(len({r['stream'] for r in recovered}), 1)
+        self.assertEqual([r['at_ms'] for r in recovered], [1000]*4)
+
+    def test_recording_failure_never_releases_vote(self):
+        def drop_table(intent):
+            if intent['kind'] == 'authorization' and intent['action'] == 1:
+                with self.book.transaction() as db:
+                    db.execute('DROP TABLE native_intents')
+            return True
+
+        import sqlite3
+        with self.assertRaises(sqlite3.OperationalError):
+            self.serve(save=drop_table)
+        self.assertEqual(self.send.call_count, 1)
+        self.assertNotIn(b'3 yes', self.sink.getvalue())
+
+    def test_late_action_does_not_leave_the_trusted_process(self):
+        def late(intent):
+            if intent['kind'] == 'authorization' and intent['action'] == 1:
+                self.enterContext(patch('time.time_ns', return_value=5000*1_000_000))
+            return True
+
+        with self.assertRaises(ValueError):
+            self.serve(save=late)
+        self.assertEqual(self.send.call_count, 1)
+        self.assertNotIn(b'3 yes', self.sink.getvalue())
+        self.assertEqual(len(self.book.native_intents(v.ORDER[0])), 2)
+
     def test_native_pipe_rejects_changed_task_before_transmission(self):
         for opts in [dict(task=b'other'), dict(change_body=True)]:
             with self.subTest(opts=opts), self.assertRaises(ValueError):
                 self.serve(**opts)
             self.assertFalse(self.send.call_count)
             self.assertFalse(self.book.events(v.ORDER[0]))
+
+    def test_revoke_while_reviewing_prevents_even_first_reservation(self):
+        original = self.approve
+        def cancel(*args):
+            proof = original(*args)
+            self.gate.stop()
+            return proof
+
+        self.approve = cancel
+        with self.assertRaises(meter.Stopped):
+            self.serve()
+        self.send.assert_not_called()
+        self.assertIsNone(self.book.status()['pending'])
+        self.assertFalse(self.book.events(v.ORDER[0]))
+
+    def test_revocation_after_reservation_leaves_hold_but_prevents_send(self):
+        reserve = journal.Journal.reserve
+        def cancel(*args, **kwargs):
+            value = reserve(*args, **kwargs)
+            self.gate.stop()
+            return value
+
+        with patch.object(journal.Journal, 'reserve', cancel), self.assertRaises(meter.Stopped):
+            self.serve()
+        self.send.assert_not_called()
+        self.assertTrue(self.book.status()['pending'])
+
+    def test_oversized_batch_reaches_native_adapter_without_action_authority(self):
+        data = response()
+        calls = data['choices'][0]['message']['tool_calls']
+        calls.extend(dict(calls[0], id='extra_'+str(i)) for i in range(8))
+        with self.assertRaises(ValueError):
+            self.serve(replies=[(200, encode(data))])
+        self.assertTrue(self.sink.getvalue().endswith(encode(data)))
+        self.assertEqual(len(self.votes), 1)
+        self.assertEqual(self.send.call_count, 1)
+
+    def test_replayed_prompt_cannot_cause_a_second_dispatch(self):
+        with self.assertRaises(ValueError):
+            self.serve(replay=True)
+        self.assertEqual(self.send.call_count, 1)
+        self.assertEqual(len(self.book.native_intents(v.ORDER[0])), 3)
+
+    def test_denial_disagrees_with_observation_before_second_dispatch(self):
+        with self.assertRaises(ValueError):
+            self.serve(vote=False, contradict=True)
+        self.assertEqual(self.send.call_count, 1)
+        self.assertEqual(len(self.book.events(v.ORDER[0])), 1)
 
     def test_native_pipe_never_asks_about_substituted_arguments(self):
         with self.assertRaises(ValueError):

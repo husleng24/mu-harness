@@ -33,14 +33,15 @@ class Attempt:
         self._book = journal.Journal(private, plan)
         v.require(self._book.closed_history() == prior, 'journal and reviewed history differ')
         client = version.lower() if version in ('Pi', 'Codex') else 'mu'
-        gate = transport.deepseek_meter(self._book, position, protocol_for(client), review, key)
+        self._stopped = False
+        gate = transport.deepseek_meter(self._book, position, protocol_for(client), review, key,
+                                        revoked=lambda: self._stopped)
         self._binding = ClientExchange(client, gate, max_tokens=max_tokens)
         self._position = position
         self._count = 0
         self._client = client
         self._prompt = plan['tasks'][task]['prompt_sha256']
         self._tokens = max_tokens
-        self._stopped = False
 
     def stop(self):
         """Revoke release locally. Cleanup, unknown costs and final grading remain the caller's duty."""
@@ -74,8 +75,8 @@ class Attempt:
 
         The trusted supervisor owns the channel, endpoint identity, deadline,
         teardown and effects. It must review disclosure on every post and check
-        current authority at each vote. record must confirm durable recording
-        before a decision or settled reply is released. Its rows describe
+        current authority at each vote. record must accept a copy of each intent
+        before the journal commits it and the client receives it. Rows describe
         intent to release, not acknowledgement. EOF closes local authority only.
         """
         binding, self._binding = self._binding, None
@@ -83,12 +84,19 @@ class Attempt:
             raise meter.Stopped('unavailable native channel')
         v.require(type(task) is bytes and v.sha(task) == self._prompt and b'\0' not in task
                   and callable(authorize) and callable(record), 'unregistered submission')
-        proposals = []
-        next_request = 1
+        proposals, votes = [], {}
+        previous, next_request = None, 1
+
+        stream, sequence = None, 0
 
         def save(**facts):
-            v.require(not self._stopped and record(dict(position=self._position, **facts)) is True
+            nonlocal stream, sequence
+            intent = dict(position=self._position, **facts)
+            v.require(not self._stopped and record(intent.copy()) is True
                       and not self._stopped, 'unconfirmed submission record')
+            sequence += 1
+            stream = self._book.record_native(stream, sequence, intent)
+            v.require(not self._stopped, 'revoked submission')
 
         def vote(seq, request, model, action, name, arguments):
             if seq != 1:
@@ -102,24 +110,27 @@ class Attempt:
             v.require(type(decision) is bool, 'unconfirmed decision')
             save(kind='authorization', seq=seq, request=request, model=model, action=action,
                  name_sha256=v.sha(name), arguments_sha256=v.sha(arguments), allowed=decision)
+            if seq != 1:
+                votes[action] = decision
             return decision
 
         def post(body):
-            nonlocal proposals, next_request
+            nonlocal proposals, previous, next_request
+            from . import native_feedback
             v.require(not self._stopped, 'revoked submission')
-            if not self._count:
-                messages = v.parse(body)['messages']
-                v.require(len(messages) == 2 and [m['role'] for m in messages] == ['system', 'user']
-                          and v.parse(messages[1]['content'])['task'].encode() == task, 'different native task')
-            else:
+            native_feedback.check(body, task, previous, next_request if previous else 0, votes)
+            if self._count:
                 v.require(proposals, 'model request after terminal reply')
                 next_request += 1+len(proposals)
             wire, receipt = self._post(binding, body)
             # Keep only the current batch for byte comparison. Native Chat
             # remains responsible for interpreting the model's response.
-            message = v.parse(wire)['choices'][0]['message']
-            proposals = message.get('tool_calls') or []
-            v.require(type(proposals) is list and len(proposals) <= 8, 'invalid native batch')
+            previous = v.parse(wire)['choices'][0]['message']
+            votes.clear()
+            calls = previous.get('tool_calls')
+            # Leave malformed or over-capacity replies intact for the native
+            # adapter to classify. They cannot create an approval capability.
+            proposals = calls if type(calls) is list and len(calls) <= 8 else []
             save(kind='model', request=next_request, **receipt)
             return wire
 

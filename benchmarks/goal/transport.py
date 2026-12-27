@@ -120,7 +120,7 @@ def _exchange(path, key, body, deadline_ms):
             proc.close()
 
 
-def deepseek_meter(book, position, protocol, preflight, key):
+def deepseek_meter(book, position, protocol, preflight, key, *, revoked=None):
     """Bind one authorized attempt. The trusted caller owns the key and preflight.
 
     Invoke from a spawn-safe POSIX driver. Only Meter.exchange may dispatch,
@@ -138,4 +138,4 @@ def deepseek_meter(book, position, protocol, preflight, key):
             raise ValueError('invalid request envelope')
         return _exchange(_PATHS[kind], key, body, deadline_ms)
 
-    return meter.Meter(book, position, protocol, preflight, send_once)
+    return meter.Meter(book, position, protocol, preflight, send_once, revoked=revoked)

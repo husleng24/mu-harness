@@ -33,6 +33,9 @@ def create(folder, manifest):
         db.execute('''CREATE TABLE attempts (
             position TEXT, trial INTEGER, started_ms INTEGER, artifact TEXT, invalid INTEGER,
             PRIMARY KEY(position, trial))''')
+        db.execute('''CREATE TABLE native_intents (
+            position TEXT NOT NULL, stream INTEGER NOT NULL, sequence INTEGER NOT NULL,
+            at_ms INTEGER NOT NULL, intent TEXT NOT NULL, PRIMARY KEY(stream, sequence))''')
         db.execute('''CREATE TABLE requests (
             id TEXT PRIMARY KEY, position TEXT, trial INTEGER, reserved INTEGER,
             max_input INTEGER, max_output INTEGER, charged INTEGER, event TEXT, reserved_ms INTEGER)''')
@@ -205,6 +208,62 @@ class Journal:
             db.execute('UPDATE requests SET charged=?,event=? WHERE id=?',
                        (charged, v.canonical(event), request_id))
         return event
+
+    def record_native(self, stream, sequence, intent):
+        """Commit a redacted release intent. This cannot establish receipt or execution.
+
+        Pass None on open, then the returned stream ID on each following frame.
+        Pre-dispatch refusals create no attempt.
+        """
+        position = intent['position']
+        opening = stream is None
+        v.require(position in v.ORDER and not position.endswith(('/Codex', '/Pi'))
+                  and v.integer(sequence, 1) <= 1+9*self.policy['max_requests'], 'wrong native position')
+        if intent['kind'] == 'authorization':
+            v.require(set(intent) == {'position', 'kind', 'seq', 'request', 'model', 'action',
+                                      'name_sha256', 'arguments_sha256', 'allowed'}
+                      and type(intent['allowed']) is bool and v.integer(intent['seq']) == sequence
+                      and all((v.integer(intent[key]) == 0) == opening for key in ('request', 'model', 'action')),
+                      'invalid consent intent')
+            v.fingerprint(intent['name_sha256'])
+            v.fingerprint(intent['arguments_sha256'])
+        else:
+            fields = ('client_sha256', 'request_sha256', 'reply_sha256', 'wire_sha256')
+            v.require(not opening and set(intent) == {'position', 'kind', 'request', 'id', 'protocol', *fields}
+                      and intent['kind'] == 'model' and intent['protocol'] == 'chat'
+                      and v.integer(intent['request'], 1), 'invalid model intent')
+            for key in fields:
+                v.fingerprint(intent[key])
+        with self.transaction() as db:
+            now = time.time_ns() // 1_000_000
+            v.require(not self._balance(db)['pending'], 'pending submission charge')
+            current = db.execute('SELECT started_ms,artifact FROM attempts WHERE position=? AND trial=1',
+                                 (position,)).fetchone()
+            if opening:
+                v.require(sequence == 1 and not current, 'already started')
+                stream, = db.execute('SELECT COALESCE(MAX(stream),0)+1 FROM native_intents').fetchone()
+                v.check_time(self.policy, now, now)
+            else:
+                v.require(current and current[1] is None and 0 <= now-current[0] < self.policy['max_ms'],
+                          'inactive submission')
+                v.check_time(self.policy, current[0], now)
+                last = db.execute('''SELECT sequence,at_ms FROM native_intents WHERE position=? AND stream=?
+                                     ORDER BY sequence DESC LIMIT 1''', (position, stream)).fetchone()
+                v.require(last and sequence == last[0]+1 and now >= last[1], 'missing prior intent')
+                recent = db.execute('''SELECT id,event FROM requests WHERE position=? AND trial=1
+                                       ORDER BY rowid DESC LIMIT 1''', (position,)).fetchone()
+                v.require(recent and v.parse(recent[1])['settled_ms'] <= now
+                          and (intent['kind'] != 'model' or intent['id'] == recent[0]), 'unsettled release')
+            db.execute('INSERT INTO native_intents VALUES (?,?,?,?,?)',
+                       (position, stream, sequence, now, v.canonical(intent)))
+        return stream
+
+    def native_intents(self, position):
+        """Read durable release intentions in order, including pre-dispatch refusals."""
+        with self.transaction() as db:
+            rows = db.execute('''SELECT stream,sequence,at_ms,intent FROM native_intents
+                                 WHERE position=? ORDER BY stream,sequence''', (position,))
+            return [dict(stream=s, sequence=n, at_ms=at, intent=v.parse(data)) for s, n, at, data in rows]
 
     def events(self, position, *, trial=1):
         """Return accounting fields for the verifier in dispatch order; never omit a pending row."""

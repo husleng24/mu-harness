@@ -65,12 +65,13 @@ class Meter:
     the body. Only send receives a permit after a durable reservation.
     """
 
-    def __init__(self, book, position, protocol, preflight, send):
+    def __init__(self, book, position, protocol, preflight, send, *, revoked=None):
         self.book = book
         self.position = position
         self.protocol = protocol
         self.preflight = preflight
         self.send = send
+        self.revoked = revoked
         self.closed = False
 
     def exchange(self, request_id, body):
@@ -97,10 +98,14 @@ class Meter:
                       and now < deadline <= min(now + policy['max_ms'], end_ms),
                       'incomplete preflight')
 
+            v.require(self.revoked is None or self.revoked() is False, 'revoked after preflight')
             stage = 'reservation'
             self.book.reserve(self.position, request_id, terms['max_input'], terms['max_output'],
                               deadline_ms=deadline)
             v.require(now <= time.time_ns() // 1_000_000 < deadline, 'expired after reservation')
+            # Even a late revocation stops the send. Keep the durable hold
+            # until reconciliation, just as for other post-reservation stops.
+            v.require(self.revoked is None or self.revoked() is False, 'revoked after reservation')
             stage = 'transport'
             status, raw = self.send(self.protocol, body, deadline)
             v.require(status == 200 and type(raw) is bytes, 'unconfirmed response')
