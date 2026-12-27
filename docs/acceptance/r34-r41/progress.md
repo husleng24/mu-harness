@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- [临时分支和复验说明](trials.md#2026-12-27-公开判题分支)。[首个 runner](https://github.com/husleng24/mu-harness/actions/runs/52031551461) 和[第二个 runner](https://github.com/husleng24/mu-harness/actions/runs/52031735508) 均在镜像元数据下载时停止，没有启动题目。第二次在约 1.5 秒内尝试第五次读取，下载工具退出 1，未取得 HTTP 状态码。依据 [ECR Public 配额](https://docs.aws.amazon.com/AmazonECR/latest/public/public-service-quotas.html)将匿名读取改为串行间隔一秒，无法据此断定前两次的失败原因。[第三次运行](https://github.com/husleng24/mu-harness/actions/runs/52031920263)使用 0cf8109，16 个导出文件已与本地逐字节核对。
+
 - 本地已停止判题并卸载 QEMU 10.0.0，清理镜像、虚拟盘、系统包和客户端缓存。现有双平台证据是卸载前取得的。不要在 Mac 自动恢复客机或在宿主执行题目。当前 amd64 客户端预检见[记录](clients.md#linux-x86_64-客户端准备和本机停止记录)。
 
 - 本轮[授权](approval.json)总上限 ¥30，已用 ¥0，余额 ¥30。派发、预留、待核销、未决交付均为 0。R33 不沿用。控制进程未继承 MU_DEEPSEEK_API_KEY，交互式登录 shell 可见，仅检查是否存在。未建立正式请求账本。2026-12-27 用户另准临时分支 bench/r34-controls-01 上的三题六次离线判题，复用 deep-swe.yml。不含密钥、保留题、私有记录、模型调用或产品分支推送。

@@ -93,7 +93,9 @@ def pack(directory, inputs, job, sectors, fixture, work_inputs=None):
         image.add("job", 0o100600, job)
         image.finish()
     with (directory / "initrd.cpio").open("rb") as stream:
-        print("INITRD", hashlib.file_digest(stream, "sha256").hexdigest(), flush=True)
+        sha = hashlib.file_digest(stream, "sha256").hexdigest()
+        print("INITRD", sha, flush=True)
+        return sha
 
 
 def attach(args, name, path, *, readonly):
@@ -158,7 +160,9 @@ def boot(args, directory):
     print("JOB", digest(job), "MEMORY_MIB", args.memory, "CPUS", args.cpus, flush=True)
     if args.kvm:
         print("ACCEL_REQUEST=kvm", flush=True)
-    pack(directory, args.inputs, job, sectors, fixture, args.work_inputs)
+    sha = pack(directory, args.inputs, job, sectors, fixture, args.work_inputs)
+    if args.expect_initrd is not None and sha != args.expect_initrd:
+        raise ValueError("Unexpected boot image")
     if args.work_inputs:
         add_workspace(cmd, directory)
     try:
@@ -185,6 +189,7 @@ def main():
     parser.add_argument("--disk", type=Path, help="Read-only, sector-aligned regular file for /dev/vda")
     parser.add_argument("--job", type=Path, help="Trusted guest setup script executed as root with /bin/sh -e")
     parser.add_argument("--work-inputs", type=Path, help="Extra pinned files for a disposable 20 GiB ext4 workspace")
+    parser.add_argument("--expect-initrd", help="Require this SHA-256 before booting a measured job")
     parser.add_argument("--kvm", action="store_true", help="Require KVM on Linux x86_64, with no fallback")
     parser.add_argument("--memory", type=int, default=384, help="Guest RAM in MiB")
     parser.add_argument("--cpus", type=int, default=1)

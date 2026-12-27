@@ -196,3 +196,30 @@ python3 -B benchmarks/goal/registry.py "$@" --index "$INDEX_SHA256" --download
 2026-12-27 按原历史核实 3 个已用仓库，6 个保留仓库的封存索引未变。D1 已登记时 PIN 为 `02d6acfe3471c474a47efefdae91540dd86a8209299f8f3293cf989805daf5b2`，D2 后为 `986d77006b25c03dc6724aabbfaff6332836737437d4cc12bc3a5a3042af2152`。9 套描述符全部为 Linux amd64，索引 SHA-256 为 `b147341f4640f0e5b47526600b4fb405434c4db0e727eb4098e729883a5e756f`，64 个不同压缩层合计 3,599,033,549 字节。D 以外还缺 2,246,685,869 字节。首次完整下载所需 23,721,522,349 字节，当时可用 15,332,519,936 字节，退出 1，未开始新层下载。元数据通过并不代表工作盘已齐、环境已获准、计量开始或保留题已解封。
 
 容量恢复后沿用同一 PIN、缓存、原始索引再次执行上述 --download。退出 0。复核时禁用下载，仅调用 images.catalog 和 images.verify 逐层复读。[脱敏记录](evidence/registry.json)的 64 个不同层均通过长度、压缩与还原摘要核对，还原字节合计 8,306,258,944。完整层缓存不自动赋予判题或客户端权限。新客机挂载前仍须检查逐盘身份和可用容量。
+
+## 2026-12-27 公开判题分支
+
+用户单独批准在标准 GitHub 托管 Linux runner 上做 HTTPX、Tengo、Eicrud 三题各两次离线对照，限 `husleng24/mu-harness` 的临时分支 `bench/r34-controls-01`。本次例外只允许复用该分支的 `deep-swe.yml`、公开判题代码、公开输入摘要和脱敏结果。未授权上传模型密钥、客户记录、V/T、私有材料或启动真实模型工作流。旧的[模型账户授权](approval.json)和判题登记没有改变。
+
+从公开 main `e141623` 的独立检出准备分支。[导出程序](../../../benchmarks/goal/runner_export.py)只写校准所需的 16 个文件，保留原有公开仓库中的 DeepSWE 判据。它从原始记录复核基线，逐项取出 D 的身份与摘要。工作流另行指定仓库、操作者、分支、前一提交及首次运行，只读检出，关闭凭据持久化。以下命令仅在临时目录检查提交中代码与本地输入的一致性，不会创建分支或触发运行。
+
+```sh
+python3 -IB - "$revision" <<'PY'
+from pathlib import Path
+import subprocess, sys, tempfile
+def git(*args):
+    return subprocess.check_output(["git", *args])
+with tempfile.TemporaryDirectory() as folder:
+    root = Path(folder)
+    subprocess.run([sys.executable, "-IB", "benchmarks/goal/runner_export.py", root], check=True)
+    files = {str(f.relative_to(root)) for f in root.rglob("*") if f.is_file()}
+    changed = set(git("diff", "--name-only", "e141623", sys.argv[1]).decode().splitlines())
+    assert changed == files | {".github/workflows/deep-swe.yml"}
+    for name in files:
+        assert git("show", sys.argv[1] + ":" + name) == (root / name).read_bytes()
+PY
+```
+
+[下载入口](../../../benchmarks/goal/runner_fetch.py)在新的 0700 目录内校验固定的十份 Alpine 材料、上游公开归档、Linux x86_64 的 crane v0.20.6 和三题镜像。下载工具使用空 HOME。受信准备步骤可访问公开来源，项目和验证脚本均只在禁网、无宿主挂载的客机内执行。Linux 导出用 zlib 级别 1，逐盘与原登记长度和 SHA-256 比对。Mac 清理前对 HTTPX 重压缩验证，按原 Unix gzip 头输出，全部 969,659,392 字节含扇区补齐与原盘相符。
+
+[判题入口](../../../benchmarks/goal/runner_grade.py)先强制 KVM 自检。每题导出一次只读盘，按登记顺序独立冷启动两次，各 2 vCPU、8192 MiB、1800 秒。启动前核对程序与 initrd，结束后检查独立退出通道、回环网络、只读盘、起点、差异及测试计数。判据不满足的完整结果也会落盘。准备或启动失败时停止，不退回 TCG 或宿主。仅允许上传 `results/D1.json`、`D2.json`、`D3.json`，暂存期 3 天。原始判题日志、参考解及隐藏检查不出 runner。验收使用独立保存的脱敏回执，平台归档过期不影响本地复核。

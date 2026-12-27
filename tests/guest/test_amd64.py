@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -52,6 +53,17 @@ class Backend(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "space"):
                 boot.add_workspace([], Path(d))
             self.assertFalse(list(Path(d).iterdir()))
+
+    def test_mismatched_initrd_never_starts_qemu(self):
+        self.enterContext(patch("builtins.print"))
+        with tempfile.TemporaryDirectory() as tmp, patch.object(boot, "pack", return_value="a"*64), \
+                patch.object(boot.subprocess, "run") as run:
+            folder = Path(tmp)
+            args = SimpleNamespace(disk=None, job=None, inputs=folder, kvm=False, cpus=2, memory=8192,
+                                   work_inputs=None, expect_initrd="b"*64, timeout=1800)
+            with self.assertRaisesRegex(ValueError, "Unexpected boot image"):
+                boot.boot(args, folder)
+            run.assert_not_called()
 
     def test_wrong_platform(self):
         for system, machine in [("Darwin", "arm64"), ("Linux", "aarch64"), ("Darwin", "x86_64")]:

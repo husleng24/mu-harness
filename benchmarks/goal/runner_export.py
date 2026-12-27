@@ -1,0 +1,75 @@
+"""Write only the public calibration overlay. No network, Git changes or task material."""
+import inspect
+import json
+from pathlib import Path
+import shutil
+import sys
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(HERE))
+import catalog
+from goal.seal import v
+
+
+def controls(base):
+    m = v.parse((base / "manifest.json").read_bytes())
+    v.registration(m, [])
+    specs = {}
+    for i, name in enumerate(v.D, 1):
+        tag = "D" + str(i)
+        key = "grade_" + tag
+        pin = m["diagnostic_calibration"]["tasks"][key]
+        original = v.artifact(base, pin["artifact"], pin["sha256"])["details"][key]
+        task = m["tasks"][tag]
+        v.require(task["id"] == name and task["input_sha256"] == original["disk"]["disk_sha256"],
+                  "public baseline mismatch")
+        specs[tag] = dict(id=name, disk=original["disk"], identity=original["identity"],
+                          patches={r["agent"]: r["patch_sha256"] for r in original["rows"]},
+                          jobs=pin["jobs"], verifier_sha256=task["verifier_sha256"])
+    return specs
+
+
+def subset(path, imports, *entries):
+    # Keep the exact checked routines without exporting the study, bills or sealed inventory.
+    with path.open("x") as out:
+        out.write(imports)
+        for entry in entries:
+            out.write("\n\n" + inspect.getsource(entry))
+
+
+def export(folder):
+    specs = controls(ROOT / "docs/acceptance/r34-r41")
+    package = folder / "benchmarks/goal"
+    guest = folder / "tests/guest/amd64"
+    package.mkdir(parents=True)
+    guest.mkdir(parents=True)
+    for name in ("runner_fetch.py", "runner_grade.py", "grade.py", "images.py", "rootfs.py", "source.json"):
+        shutil.copyfile(HERE / name, package / name)
+    for name in ("alpine.lock", "init", "smoke.sh", "boot.py"):
+        shutil.copyfile(ROOT / "tests/guest/amd64" / name, guest / name)
+    shutil.copyfile(ROOT / "tests/guest/launch.py", guest.parent / "launch.py")
+    subset(package / "catalog.py", """import io
+from pathlib import Path
+import sys
+import tarfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from harbor import smoke
+from goal import inventory
+from goal.seal import v
+""", catalog.checksum, catalog.selected)
+    (package / "inventory.py").write_text(f"ARCHIVE = {catalog.inventory.ARCHIVE!r}\n")
+    (package / "seal.py").write_text("import verify_goal as v\n")
+    subset(package.parent / "verify_goal.py", f"""import hashlib
+import json
+from live import deep_swe
+
+A = {v.A!r}
+D = deep_swe.runner.DEEP_SWE
+""", v.require, v.integer, v.sha, v.canonical, v.parse, v.rewards)
+    (package / "public.json").write_text(json.dumps(specs, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    export(Path(sys.argv[1]))

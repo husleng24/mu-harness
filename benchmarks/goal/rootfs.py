@@ -9,6 +9,8 @@ from pathlib import Path
 import shutil
 import signal
 import subprocess
+import sys
+import zlib
 import tarfile
 import tempfile
 import time
@@ -16,6 +18,7 @@ import time
 if __package__:
     from . import images
 else:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
     import images
 
 
@@ -107,13 +110,24 @@ def pump(sender, child, compressor, original):
             raise
 
 
+def compress(source, dest):
+    """Match the frozen level-1 zlib stream and deterministic Unix gzip header."""
+    codec = zlib.compressobj(1, zlib.DEFLATED, 31)
+    while block := source.read(1024 * 1024):
+        dest.write(codec.compress(block))
+    dest.write(codec.flush())
+
+
 def generate(cache, name, crane, task, tmp, *, target=None, original=None):
     images.require(crane.is_absolute() and crane.is_file(), "absolute crane path required")
     streaming = original is not None
     images.require(streaming == (target is None), "choose one output")
     env = dict(PATH="/bin:/usr/bin", HOME=tmp, TMPDIR=tmp)
     stderr = subprocess.DEVNULL if "manifest_sha256" in task else None
-    with subprocess.Popen(["/usr/bin/gzip", "-1", "-n"], stdin=subprocess.PIPE,
+    # GNU gzip and Apple gzip need not produce identical deflate streams.
+    command = ([sys.executable, "-IB", str(Path(__file__).resolve()), "--compress"]
+               if sys.platform == "linux" else ["/usr/bin/gzip", "-1", "-n"])
+    with subprocess.Popen(command, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE if streaming else target,
                           stderr=stderr, env=env, start_new_session=streaming) as compressor:
         with subprocess.Popen([crane, "export", "-", "-"], env=env,
@@ -160,6 +174,9 @@ def export(cache, name, crane, disk, *, task=None):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--compress"]:
+        compress(sys.stdin.buffer, sys.stdout.buffer)
+        sys.exit(0)
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("cache", type=Path)
     cli.add_argument("name", choices=sorted(json.loads(images.SOURCE.read_bytes())["diagnostic"]))
