@@ -485,3 +485,7 @@ V1 `r40-v1-grade-06` 在[两个独立判题根中提供相同的回环地址](co
 ## V1 B 首试
 
 [第一次准备](https://github.com/husleng24/mu-harness/actions/runs/52173783890)未消耗首试。`r40-v1-b-01` 的本地连接第 25 次未得到符合约定的响应。远端 `gh api repos/husleng24/mu-harness/actions/jobs/161334816289/logs` 固定记录为 `Verifying public image manifest`，依次限流等待 15、30、60 秒，`server_stopped`、`Study stages none`。未启动项目，未派发模型请求，`native_intents` 空，私钥已删除，[清理成功](evidence/runner-v1-b-precheck-1.json)。12 条关闭，费用和预留不变。按原匿名访问规则冷却后再准备同一位置。
+
+[正式首试](https://github.com/husleng24/mu-harness/actions/runs/52174510413/job/161337183029)在 `r40-v1-b-02` 运行。[独立判题](evidence/trial-r40-v1-b-1.json)原测试 165/165，目标 0/14，未交付。70 次派发后达到请求预算，客户端退出 3。判题客机退出 0，耗时 30819 ms。[托管回执](evidence/hosted-v1-b-1.json)核对 374 次应用交换，[作业](evidence/runner-v1-b-1.json)恢复依赖 3 秒，共 978 秒。已核对关闭、挂载回收、临时文件清理和密钥删除。
+
+[轨迹](evidence/trace-r40-v1-b-1.json)中，打开许可之外核对 253 次决策。160 次读取、12 次证据读取和 29 条前台命令均已执行，52 条命令拒绝。单独复核全部命令及输出，无改动、复测或 Git 授权。250 条观察进入后续请求，末批 3 条未能进入下一轮。[用时](evidence/timing-v1-b-1.json) 641138 ms，模型 146531 ms，读取 282237 ms，拒绝 86580 ms，命令 75410 ms，其余 50380 ms。输入 1639749，缓存命中 282752，输出 34001。核销 ¥1.49865604，累计 751 次请求、¥12.87570204。按 `6a481aa16acab235e2a84b9ab18405a42d0cd9a50eee6b82fb97ed171784e5e9` 登记并复跑 `diagnostic_driver.py audit`。无未决。总检查 PARTIAL，剩 14 次。
