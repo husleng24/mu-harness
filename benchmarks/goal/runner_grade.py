@@ -20,6 +20,9 @@ BOOT = HERE.parents[1] / "tests/guest/amd64/boot.py"
 
 
 def execute(folder, *options, timeout):
+    if not os.access("/dev/kvm", os.R_OK | os.W_OK):
+        raise SystemExit("KVM device unavailable before guest launch")
+    print("KVM device accessible to unprivileged driver", flush=True)
     result = subprocess.run(
         [sys.executable, "-IB", BOOT, "--kvm", "--inputs", folder / "inputs",
          "--cpus", "2", "--memory", "8192", "--timeout", str(timeout), *options],
@@ -33,7 +36,10 @@ def execute(folder, *options, timeout):
                  "Empty guest receipt", "without a receipt", "Guest job failed", "Permission denied",
                  "kernel panic", "out of memory", "read-only", "blockdev", "cannot allocate",
                  "could not open", "failed to", "qemu-system-x86_64:", "KVM:", "KVM internal error",
-                 "hardware error", "operation not permitted", "no such file", "unexpected input", "Traceback")
+                 "hardware error", "operation not permitted", "no such file", "unexpected input", "Traceback",
+                 "failed to initialize kvm", "could not access KVM kernel module", "failed to create",
+                 "memory region", "failed to set", "failed to open", "failed to get", "failed to lock",
+                 "/dev/kvm", "could not load", "failed to load", "failed to map", "failed to register")
         codes = re.findall(rb"^(?:GUEST_EXIT=|QEMU exit |VERIFIER_EXIT=)-?[0-9]{1,3}$", raw, re.M)
         print("Failed boot", result.returncode, [m for m in marks if m.lower().encode() in raw.lower()],
               codes, len(raw), v.sha(raw), flush=True)

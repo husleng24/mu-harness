@@ -81,3 +81,22 @@ python3 -B tests/guest/amd64/check.py --inputs "$inputs" --work-inputs "$extra"
 - [准备脚本](../../../tests/guest/amd64/work.sh)只在客机内格式化新盘。初测 20 GiB 的盘仅有 20,447,800 KiB 可用。改用 21 GiB 原始盘并在首次挂载后按实际元数据开销预留多余块。再挂载，普通用户可用 5,242,880 个 4096 字节块，恰为 20,480 MiB。空工作目录为 `/work/project`，UID/GID 1000。目录写入及日后的项目文件会占用这份额度。宿主创建的是稀疏盘，检查当时可用空间大于等于整盘大小，不表示宿主物理空间已锁定。
 - [合成检查](../../../tests/guest/amd64/work-smoke.sh)在 2 vCPU 与 8192 MiB 的无网卡 TCG 客机中复核 UID、非特权容量、大小写、硬链接、符号链接、权限、重命名、卸载与只读重挂后的字节。首轮读取和链接检查一致，最后的 Shell `test ! -w` 因原文件的所有者写位仍存在而失败，回收成功，客机退出 1。改为验证实际挂载为 ro、同一身份追加写失败且复读字节未变。没有放宽写入约束。
 - 扩展的 check.py 保留原 6 组，另验缺少先决条件、模块摘要不符、作业退出 17 后卸载回收、作业中途超时、全新启动与正常复读。11 组均通过。正常和失败作业单独检查作业码、卸载和独立退出回执。超时测试要求确认进入作业且无回收或完成回执，只确认宿主销毁临时目录。首次失败和复验见[原始计数及摘要](evidence/workspace.json)。这只证明合成工作盘。原题判题仍使用原入口。正式执行还需核对项目初态与工作盘映射、可信驱动和项目进程的分离、实际主机容量及判题稳定性。
+
+## 托管 runner 上的 KVM 权限
+
+两次 0400 判题盘启动均在 HTTPX 空操作开始前中断，早于客机内网络检查。不能从这个错误推断题目或客户端失败。两次 KVM 自检通过，第二次自检盘也设为 0400。将已知的启动头部和标准错误按当时版本还原，分别复现 [0cf8109](https://github.com/husleng24/mu-harness/actions/runs/52031920263) 和 [a9d2703](https://github.com/husleng24/mu-harness/actions/runs/52032582021) 的完整失败摘要。两次都在打开 KVM 设备时被拒绝。原日志没有记录引发权限变化的具体系统事件。
+
+```sh
+python3 -IB - <<'PY'
+from pathlib import Path
+import hashlib, json
+pin = json.loads(Path("docs/acceptance/r34-r41/manifest.json").read_text())["diagnostic_calibration"]["tasks"]["grade_D1"]["jobs"]["nop"]
+start = (f"JOB {pin['job_sha256']} MEMORY_MIB 8192 CPUS 2\nACCEL_REQUEST=kvm\nINITRD {pin['initrd_sha256']}\n"
+         "Could not access KVM kernel module: Permission denied\n"
+         "qemu-system-x86_64: -accel kvm: failed to initialize kvm: Permission denied\n")
+for reason in ("Guest failed or stopped without a receipt", "QEMU exit 1"):
+    print(hashlib.sha256((start + reason + "\n").encode()).hexdigest())
+PY
+```
+
+一次性 runner 上的单次 ACL 不能证明每次冷启动均有访问权。切换到 kvm 组的预检要求密码，停止该次准备。b8c4c9f 在 GitHub 托管 Linux 虚拟机内给 kvm 设备应用 udev 规则，所有者 runner，组 kvm，权限 0660。安装依赖和设备准备与判题分开。启动器拒绝 root 身份，逐次检查设备可读写，客机无宿主设备映射。自检、受测程序和回执均需分别成功。

@@ -62,7 +62,14 @@ class Runner(unittest.TestCase):
             with self.assertRaises(ValueError):
                 r.measured(change, spec, "oracle")
 
+    def test_no_device_access_means_no_launch(self):
+        with patch.object(r.os, "access", return_value=False), patch.object(subprocess, "run") as launch:
+            with self.assertRaisesRegex(SystemExit, "KVM device unavailable"):
+                r.execute(self.root, timeout=1800)
+            launch.assert_not_called()
+
     def test_failed_boot_never_publishes_raw_guest_output(self):
+        self.enterContext(patch.object(r.os, "access", return_value=True))
         raw = b"ACCEL_REQUEST=kvm\n::warning::private-guest-text\nQEMU exit 1\n"
         failed = subprocess.CompletedProcess([], 1, stdout=raw)
         with patch.object(subprocess, "run", return_value=failed) as start, \
