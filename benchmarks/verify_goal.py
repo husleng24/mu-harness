@@ -570,10 +570,23 @@ def reserve_rates(policy):
     require(type(rates) is dict and type(reserve) is dict and set(rates) == set(reserve) == set(RATES)
             and all(integer(reserve[k]) >= integer(rates[k]) for k in RATES), 'invalid rates')
     if reserve != rates or 'window' in policy:
-        window = policy.get('window')
-        require(type(window) is dict and set(window) == {'start_ms', 'end_ms'}
-                and integer(window['start_ms']) < integer(window['end_ms']) < 1 << 63, 'invalid service window')
+        service_windows(policy)
     return reserve
+
+
+def service_windows(policy):
+    # Keep existing one-window plans byte-identical. The complete schedule,
+    # including any gaps, is committed by plan_digest before the first trial.
+    value = policy.get('window')
+    intervals = value if type(value) is list else [value]
+    require(intervals, 'empty service schedule')
+    previous = 0
+    for window in intervals:
+        require(type(window) is dict and set(window) == {'start_ms', 'end_ms'}
+                and previous <= integer(window['start_ms']) < integer(window['end_ms']) < 1 << 63,
+                'invalid service window')
+        previous = window['end_ms']
+    return intervals
 
 
 def reservation(policy, max_input, max_output):
@@ -595,9 +608,10 @@ def approved_terms(policy, raw):
 
 
 def check_time(policy, reserved_ms, settled_ms):
-    window = policy['window']
-    require(window['start_ms'] <= integer(reserved_ms) <= integer(settled_ms) < window['end_ms'],
-            'outside frozen service window')
+    for window in service_windows(policy):
+        if window['start_ms'] <= integer(reserved_ms) <= integer(settled_ms) < window['end_ms']:
+            return window['end_ms']
+    raise ValueError('outside frozen service window')
 
 
 def meter_digest(events):
@@ -640,6 +654,7 @@ def account(events, policy, ledger):
                     and tokens <= event['max_input'] and event['output'] <= event['max_output'],
                     'reservation does not cover request')
         if 'window' in policy:
+            check_time(policy, events[0]['reserved_ms'], event['settled_ms'])
             check_time(policy, event['reserved_ms'], event['settled_ms'])
             require(event['reserved_ms'] >= ledger.get('settled_ms', 0), 'non-serial dispatch')
             ledger['settled_ms'] = event['settled_ms']

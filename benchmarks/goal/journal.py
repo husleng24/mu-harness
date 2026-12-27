@@ -167,14 +167,13 @@ class Journal:
                       'duplicate request id')
             now = time.time_ns() // 1_000_000
             if 'window' in self.policy:
-                v.check_time(self.policy, now, now)
                 last = db.execute('SELECT event FROM requests ORDER BY rowid DESC LIMIT 1').fetchone()
                 v.require(not last or now >= v.parse(last[0])['settled_ms'], 'clock moved backwards')
             started = self._open(db, position, trial, now)
+            cutoff = started + self.policy['max_ms']
+            if 'window' in self.policy:
+                cutoff = min(cutoff, v.check_time(self.policy, started, now))
             if deadline_ms is not None:
-                cutoff = started + self.policy['max_ms']
-                if 'window' in self.policy:
-                    cutoff = min(cutoff, self.policy['window']['end_ms'])
                 v.require(now < v.integer(deadline_ms, 1) <= cutoff, 'request outside attempt deadline')
             count, spent = db.execute('''SELECT COUNT(*), COALESCE(SUM(charged),0) FROM requests
                                          WHERE position=? AND trial=?''', (position, trial)).fetchone()

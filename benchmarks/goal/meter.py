@@ -87,14 +87,14 @@ class Meter:
             proof = self.preflight(self.position, self.protocol, request_id, body)
             deadline = v.integer(proof['deadline_ms'], 1)
             now = time.time_ns() // 1_000_000
-            v.check_time(policy, now, now)
+            end_ms = v.check_time(policy, now, now)
             v.require(proof['plan_sha256'] == self.book.plan and proof['body_sha256'] == stamp
                       and proof['position'] == self.position and proof['id'] == request_id
                       and proof['protocol'] == self.protocol
                       and all(proof[k] == policy[k] for k in ('model', 'effort', 'service'))
                       and all(proof[k] is True for k in ('authorized', 'isolated', 'grader_ready', 'price_current'))
                       and v.integer(proof['input_bound'], 1) <= terms['max_input']
-                      and now < deadline <= min(now + policy['max_ms'], policy['window']['end_ms']),
+                      and now < deadline <= min(now + policy['max_ms'], end_ms),
                       'incomplete preflight')
 
             stage = 'reservation'

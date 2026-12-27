@@ -26,7 +26,7 @@ gate = deepseek_meter(book, position, protocol, preflight, key)
 reply_bytes = gate.exchange(request_id, body_bytes)
 ```
 
-1. 使用[本轮授权记录](approval.json)原始字节的 SHA-256 作为 policy.authorization_sha256。policy.model 记录冻结的实际版本，policy.effort、rates、reserve_rates 与获准条件一致，window 为已核验的连续服务时段。API 请求使用记录中的 api_model。仅看到服务别名不能证明实际版本。
+1. 使用[本轮授权记录](approval.json)原始字节的 SHA-256 作为 policy.authorization_sha256。policy.model 记录冻结的实际版本，policy.effort、rates、reserve_rates 与获准条件一致，window 为已核验的一个连续服务时段，或预先冻结的多个互不重叠时段。API 请求使用记录中的 api_model。仅看到服务别名不能证明实际版本。
 2. protocol 取 chat 或 responses。body_bytes 是已由适配器准备好的单条非流式上游 JSON 请求，只含协议数据。传输层的认证与请求头不进入这个接口。Chat 须明确 reasoning_effort 和 max_tokens，Responses 须给出 reasoning.effort 与 max_output_tokens。客户端如需流式界面，只能在完整响应核销并放行后重新封装。
 3. preflight(position, protocol, request_id, body) 接收客户端协议转换完成后的不可变请求字节，在受信端复核实际内容及来源。只看摘要无法核对披露范围。审核本身不得外发请求。返回映射中的 position、protocol、id 与实参相同，body_sha256 为原字节的 SHA-256，plan_sha256、model、effort、service 与冻结条件相同。authorized、isolated、grader_ready、price_current 须均为真。input_bound 是可靠的输入 token 上界。deadline_ms 为从试次原始起点计算的 UTC Unix 毫秒截止，不能晚于服务时段结束。未验证数据披露范围、真实模型版本、单价、隔离、独立判题或计量上界时不得给出肯定标记。身份与权限的核实由受信驱动完成，计量模块只核对绑定关系。
 4. 按本轮批准的输入、输出最坏上界和高档单价持久预留 524288000 个单位，即 ¥5.24288。任何一个上界无法强制时不得派发。send_once(protocol, body_bytes, deadline_ms) 只允许对已指定服务发送一次，负责强制超时、报文容量和传输权限，禁用重试和重定向。HTTP 200 时返回状态整数和未改写的响应体 bytes，其他状态返回原状态和空字节串。只有受信进程持有传输能力。
@@ -90,3 +90,9 @@ reply_bytes = client.exchange(request_id, body_bytes)
 独立判题和实际效果核对后先保存证据，再调用 `close_reviewed(root, private)`。它重算完整验收历史，在同一事务中关闭与最后一行匹配的试次并复算前序记录。不匹配时回滚关闭，保留已有计费记录。未确认时只核对账本与证据，不重发请求。
 
 本地测试只使用合成任务、临时账本和替换的传输。覆盖历史不一致、错误启动身份、缺前置控制、时限、未知扣费、关闭回滚、拒绝重开和回执脱敏。无真实平台、服务和材料的独立复核时，调用方无法凭本接口取得授权。
+
+## 跨时段共用一个账本
+
+24 次首试及中间的诊断、改造、保留题校准可能跨越多个同价时段。原先只能登记单个连续时段。把高峰间隙算作空闲会低估费用，而重新冻结或重建账本会失去全轮约束。新计划可以在首次预留前用有序非空数组列出多个具有相同费率、同一授权范围的 `{start_ms, end_ms}`。旧的单对象形式保持原摘要。时段左闭右开，重叠、倒序、缺口内派发、跨段结算均拒绝。每次派发仍要单独核实价格与授权。
+
+同一个试次从首次预留到最后核销必须落在同一段内，服务间隙不暂停试次时钟。只有完成并关账后，下一试次才能在后续获准时段继续。验证端及派发端共用相同检查。合成试验首段 [1000,5000) 和次段 [9000,15000) 各计 1804 单位，重启后合计 3608 单位。首试未关闭时在 5000、8000、9000 毫秒派发均拒绝。未设置实际时间表。

@@ -79,6 +79,42 @@ class MeterTests(unittest.TestCase):
         self.assertNotIn('fixture', v.canonical(events))
         self.assertEqual(v.account(events, self.book.policy, dict(units=0, requests=set())), 3608)
 
+    def test_disjoint_frozen_windows_share_one_budget_without_extending_attempts(self):
+        folder = self.folder/'windows'
+        folder.mkdir(mode=0o700)
+        windows = [dict(start_ms=1000, end_ms=5000), dict(start_ms=9000, end_ms=15000)]
+        plan = dict(self.manifest, policy=dict(self.manifest['policy'], window=windows))
+        plan['plan_sha256'] = v.plan_digest(plan)
+        self.book = journal.create(folder, plan)
+        body = payload(wire('chat')[0])
+        first, second = v.ORDER[:2]
+        meter.Meter(self.book, first, 'chat', self.approve, self.send).exchange('a', body)
+        for instant in (5000, 8000, 9000):
+            self.now = instant
+            with self.subTest(instant=instant), self.assertRaises(ValueError):
+                journal.Journal(folder, plan).reserve(first, 'b', 10, 2)
+        self.assertEqual(len(self.book.events(first)), 1)
+        self.book.finish(first, 'a'*64)
+
+        def approve(*args):
+            return dict(self.approve(*args), deadline_ms=15000)
+        def send(protocol, data, deadline):
+            self.assertEqual(deadline, 15000)
+            return 200, payload(wire(protocol)[1])
+        self.book = journal.Journal(folder, plan)
+        meter.Meter(self.book, second, 'chat', approve, send).exchange('b', body)
+        one, two = self.book.events(first), self.book.events(second)
+        self.assertEqual(self.book.status()['charged'], 3608)
+        self.assertEqual(self.book.status()['remaining'], 3000000000-3608)
+        with self.assertRaises(ValueError):
+            v.account(one+two, plan['policy'], dict(units=0, requests=set()))
+        with self.assertRaises(ValueError):
+            v.check_time(plan['policy'], 4998, 9000)
+        for bad in [[], windows[::-1], windows*2, [windows[0], dict(start_ms=4999, end_ms=5001)],
+                    [windows[0], dict(start_ms=9000, end_ms=9000)], [windows[0], 1]]:
+            with self.assertRaises(ValueError):
+                v.reserve_rates(dict(plan['policy'], window=bad))
+
     def test_reopened_attempt_cannot_renew_its_clock(self):
         # Only one millisecond remains in the attempt, but two in the price window.
         folder = self.folder/'short'
