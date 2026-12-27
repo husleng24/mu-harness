@@ -10,10 +10,12 @@
 | R37 | PASS | 586636e | [交付控制](evidence/b-r37.json)、[组件](repository.md) | 无 | F 复测 |
 | R38 | PASS | 586636e | [跨平台核对](evidence/b-r38.json)、[双端清单](evidence/b-matrix.json) | 无 | F 复测 |
 | R39 | PASS | 586636e | [三对实测及反例](diagnosis.md#r39-结论) | 无 | 保留未知项及大批量反例 |
-| R40 | DOING | 378b267 | [冻结记录](candidate.md#冻结-c)、[D1 替代](trials.md#d1-c-单次替代)、[D2](trials.md#d2-c-首试)、[D3](trials.md#d3-c-首试) | V1 判题无效、V2 待核对、V 两臂 | [V3 已校准](trials.md#v-判题控制)，先诊断 V1 |
+| R40 | DOING | 378b267 | [冻结记录](candidate.md#冻结-c)、[D1 替代](trials.md#d1-c-单次替代)、[D2](trials.md#d2-c-首试)、[D3](trials.md#d3-c-首试) | V1 判题无效、V 两臂 | [V2 和 V3 已校准](trials.md#v-判题控制)，先诊断 V1 |
 | R41 | WAITING | 0916d06 客户端控制，F 未选 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | F、正式三端预检、T、终验 | 核实正式同条件权限映射 |
 
 ## 恢复检查
+
+- 2026-12-28 `0a3236f` 后 V2 [两项控制](trials.md#v-判题控制)复核通过并入表。`PARTIAL`，12 条已关闭，9 条有效，仍缺 15 项。未派发 V 付费请求，V1 诊断 `r40-v1-probe-01` [作业](https://github.com/husleng24/mu-harness/actions/runs/52171468049)已发起，不能作校准使用。
 
 - 2026-12-28 `6bfd1b3` 后 [V1 判题未过、V3 入表](trials.md#v-判题控制)。V2 客机关闭后在 `r40-v2-grade-02` [新作业](https://github.com/husleng24/mu-harness/actions/runs/52170973769) 重新准备。仍有 15 个有效试次待跑，累计 ¥11.37704600，无新付费请求。禁止将 V1 两次零分作为模型成绩或有效校准。
 

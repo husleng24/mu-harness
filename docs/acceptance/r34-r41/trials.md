@@ -470,8 +470,11 @@ python3 -IB benchmarks/diagnosis/repetition.py --windows "$folder"
 | 位置 | 原有通过 | 目标通过 | 结论 |
 |---|---|---|---|
 | [V1](https://github.com/husleng24/mu-harness/actions/runs/52170302317) | 0/165，0/165 | 0/14，0/14 | [拒绝](evidence/rejected-v1-1.json)，[作业](evidence/runner-v1-rejected-1.json)已清理 |
+| [V2](https://github.com/husleng24/mu-harness/actions/runs/52170973769) | 295/295，295/295 | 0/24，24/24 | [通过](evidence/calibration-v2.json)，[作业](evidence/runner-v2-cal-1.json)已清理 |
 | [V3](https://github.com/husleng24/mu-harness/actions/runs/52170499230) | 2/2，2/2 | 0/78，78/78 | [通过](evidence/calibration-v3.json)，[作业](evidence/runner-v3-cal-1.json)已清理 |
 
 V1 第三台客机已收到单题描述，`r40-v1-grade-03` 认证关闭，独立取得 linked。判题 17488、18139 ms，两个客机均退出 0。`catalog.grader_result` 拒绝 `incorrect nop/oracle`，仅以 `check_control(..., rejected=True)` 复核身份、计数和失败条件。保留原结果及回执摘要，不写通过记录。V3 `r40-v3-grade-01` 通过后复核原始回执与 `proposal.json`，判题 26806、29158 ms，34 次应用交换。
 
 V2 [首次准备](https://github.com/husleng24/mu-harness/actions/runs/52170457468)已有三次 HTTPS 收发，随后外层建立连接连续 3 次 EOF。在下一次发送前停止，不重放原连接。清理日志另显示镜像源限流，无法据此推定 EOF 原因。[取消和回收](evidence/runner-v2-cal-connect.json)已确认，无校准回执和付费请求。
+
+V2 `r40-v2-grade-02` 在其他两台客机结束后单独准备。判题分别 18200、19656 ms，28 次应用交换。三台实际判题作业均恢复公共工具，未缓存验证题，均无模型请求。
