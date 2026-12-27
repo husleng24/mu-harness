@@ -132,9 +132,16 @@ Mac 对一次已生成的大回复仅串行发送一次 POST，依次取得开�
 |---|---|---|---:|---:|
 | [D1/A 第三条](evidence/runner-d1-a-3.json) | 无缓存 | 无缓存 | 264 | 967 |
 | [D2/A 首试](evidence/runner-d2-a-1.json) | 无缓存 | 无缓存 | 228 | 1355 |
+| [D3/A 首试](evidence/runner-d3-a-1.json) | 首次保存 | 首次保存 | 272 | 1137 |
 
 ### 保留题的单项校准入口
 
 `python3 -IB benchmarks/clients/heldout_link.py "$folder" --run "$GITHUB_RUN_ID" --pin "$pin" --slot "$slot"` 只在一次性 KVM runner 中使用。入口先检查客机条件，再连接和接收本次唯一位置的材料。`runner_holdout.measure` 共用一份已核对的只读原盘，空操作、参考解分别新启动客机。工作目录回收后才传回私有判题结果。双端关闭、字段和摘要核验后，公开文件仅含 TLS 回执，临时私钥先行销毁。
 
 `python3 -B benchmarks/clients/test_heldout_link.py` 五项通过。合成题用内存 TLS 交换，覆盖没有客机时零连接、结果与关闭回执分离、拒绝附带额外数据的回执和失败清理。未在公开分支启用该入口，未读取实际 V/T。
+
+### D3 首次填充与分段预检
+
+[99de4e9](https://github.com/husleng24/mu-harness/actions/runs/52102502007/job/161106485238) 的[缓存元数据](evidence/cache-d3-a-1.json)通过 `gh api 'repos/husleng24/mu-harness/actions/caches?ref=refs%2Fheads%2Fbench%2Fr34-controls-01&per_page=50'` 对照。两项分别为 417890886、1280129528 字节。以该次临时分支为根，顺序取每个模式的匹配路径并在模式内按名称排序，将各文件 SHA-256 的 32 字节原始值拼接，再取 SHA-256，得到后缀 `6826e22816aa` 和 `56dcbc7289d4` 开头的两个完整键。分别对应七个构建输入文件和两个 D 盘来源文件。全局按路径重排会得到另一个工具键。内容校验仍逐文件进行。首次下载及校验共 139 秒，保存依赖 3 秒，保存 D3 盘 5 秒，准备客机与临时连接 90 秒。加上初始设置等，从作业开始至等待桌面为 272 秒。
+
+[分段预检](evidence/transport-d3-a-1.json)在从客机收到和放行正式任务之前完成，用 `native_link.synthetic_flight()` 复算固定 262144 字节 SHA-256。33 个分段，切断于第 18711 字节，补读 1 个分段，逐字节一致。该预检没有模型请求、审批或工具执行，正式试次与其分开计量。

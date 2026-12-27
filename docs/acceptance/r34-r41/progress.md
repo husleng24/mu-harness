@@ -4,16 +4,18 @@
 
 | 项目 | 状态 | 最后验证的产品 | 证据 | 尚缺 | 下一步 |
 |---|---|---|---|---|---|
-| R34 | DOING | 0735d53 | [双平台与观察对照](results.jsonl)、[原生写入](edits.md#回执复核)、[真实提交和独立判题](delivery.md#回执复核) | [D1](trials.md#d1-a-版追加替代的有效失败)、[D2](trials.md#d2-a-版首试) 已判 0 分，D3 待验 | 核对 Eicrud A 首试及独立判分 |
+| R34 | PASS | 0735d53 | [双平台与观察对照](results.jsonl)、[原生写入](edits.md#回执复核)、[真实提交和独立判题](delivery.md#回执复核) | 无，见[首试两种口径](report.md#r34-关闭时的独立复核) | 保留 3 次有效失败和 2 次外部故障 |
 | R35 | PASS | 586636e | [24 次 Linux 入口](evidence/b-entries.json)、[监督故障](evidence/b-guest-suites.json) | 无 | F 复测 |
 | R36 | PASS | 586636e | [构建控制](evidence/b-r36.json)、[独立复验及原判据失败](independent.md) | 无 | F 保持输入对应 |
 | R37 | PASS | 586636e | [交付控制](evidence/b-r37.json)、[组件](repository.md) | 无 | F 复测 |
 | R38 | PASS | 586636e | [跨平台核对](evidence/b-r38.json)、[双端清单](evidence/b-matrix.json) | 无 | F 复测 |
-| R39 | WAITING | 370b252 轨迹核对 | [离线定位](diagnosis.md) | D 的 A/B 自主记录 | 在 D 完成后定位首个偏差 |
+| R39 | DOING | 586636e | [离线定位](diagnosis.md) | D 的 B 三次首试及归因 | 复核 HTTPX B 首试 |
 | R40 | WAITING | — | [预登记](manifest.json) | 真实归因、单一候选、D/V 首试 | 根据 R39 选择一个因素 |
 | R41 | WAITING | 0916d06 离线 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制) | F、正式三端预检、T、终验 | 核实正式同条件权限映射 |
 
 ## 恢复检查
+
+- 2026-12-27 `ca37a41` 后完成 R34。A 22 项控制齐，3 有效失败、2 外部无效，254 个请求 ¥3.94145232，关账时剩余 ¥26.05854768，预留 0，总检 PARTIAL 缺 21 个位置。六组 34、333、268、21、15、3 共 674 项离线检查通过。R39 第一项 [3d4342b](https://github.com/husleng24/mu-harness/actions/runs/52104726309) 在准备 D1/B，私有目录 `r39-d1-b-01`，先核对 `python3 -IB benchmarks/goal/diagnostic_driver.py status "$private"`、进程、`events("R39/D1/B")` 及终态，禁止重派。
 
 - 2026-12-27 `5b52ce4` 后实测 [B 的历史查回与容量反例](diagnosis.md#b-的历史查回与容量反例)。独立构建 B 的 decision_peer，8 个合成控制逐字节复验，21 项诊断测试通过。D3/A 仍在运行，B 的真实首试尚未开始。
 
