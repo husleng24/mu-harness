@@ -25,10 +25,10 @@ class Session(unittest.TestCase):
         self.key = 'synthetic-only-test-value'
         self.observed['checked_ms'] = 1000
 
-    def start(self):
+    def start(self, checkpoint=None):
         f = self.fixture
         self.session = s.Session(f.root, f.root, self.run, v.ORDER[0], f.plan, self.facts,
-                                 f.launch, self.observed, self.key, grants={'open', 'read'})
+                                 f.launch, self.observed, self.key, grants={'open', 'read'}, checkpoint=checkpoint)
         return self.session
 
     def reply(self, request):
@@ -73,6 +73,18 @@ class Session(unittest.TestCase):
         self.observed['model'] = 'different'
         with self.assertRaises(ValueError):
             self.start()
+
+    def test_before_reservation_keep_only_redacted_visibility_proof(self):
+        self.allow()
+        frames = []
+        def record(info):
+            self.assertEqual(self.fixture.send.call_count, len(frames))
+            frames.append(info)
+        self.start(record)(self.reply)
+        self.assertEqual(frames[0]['visible'], [])
+        self.assertEqual(frames[1]['visible'], [dict(request=2, status='ok', output_sha256=v.sha(b'sample'))])
+        for marker in ('sample', 'public', self.key, 'Synthetic policy.'):
+            self.assertNotIn(marker, v.canonical(frames))
 
     def test_approved_commands_retain_local_evidence_without_rewriting_control_input(self):
         session = self.start()

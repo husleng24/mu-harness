@@ -38,7 +38,8 @@ class Session:
     and each vote. A reply intent is distinct from observing the next boundary.
     """
 
-    def __init__(self, root, private, run, position, plan, boot, launch, observed, key, *, grants):
+    def __init__(self, root, private, run, position, plan, boot, launch, observed, key, *, grants, checkpoint=None):
+        self.checkpoint = checkpoint
         self.position, self.boot_ms = position, boot['boot_ms']
         self.plan, self.observed = plan, observed
         policy = plan['policy']
@@ -53,6 +54,7 @@ class Session:
         self.capture = AttemptCapture(self.task, requests=policy['max_requests'], max_tokens=policy['max_tokens'])
         self.sent, self.confirmed, self.grants, self.commands = [], {}, [], {}
         self.ended = self.pending = self.prefix = None
+        self.last_request = 0
         self._secret = key.encode()
         self.attempt = attempt.Attempt(root, private, position, launch, self._review,
                                        key=key, max_tokens=policy['max_tokens'])
@@ -80,8 +82,27 @@ class Session:
                      protocol=protocol, model=policy['model'], effort=policy['effort'], service=policy['service'],
                      authorized=True, isolated=True, grader_ready=True, price_current=True,
                      input_bound=self.terms['max_input'], deadline_ms=self.end)
+        if self.checkpoint:
+            self.checkpoint(self._visibility(grant, messages[2:]))
         self.grants.append(grant.copy())
         return grant
+
+    def _visibility(self, grant, history):
+        # Even when the response or final guest report is lost, a reviewed
+        # request is evidence of what was available before dispatch. Only
+        # the journal can establish actual dispatch and settlement.
+        result = dict(grant=grant.copy(), visible=[], votes=[v.copy() for v in self.scope.votes
+                                                             if v['model'] == self.last_request])
+        if len(history) == 1 and history[0]['role'] == 'user':
+            view = v.parse(history[0]['content'])
+            result.update(first_record=view['first_record'], source_revision=view['source_revision'],
+                          summary_sha256=v.sha(view['derived_summary'].encode()))
+            records = [(row['request'], row) for row in view['records'] if row['kind'] == 'observation']
+        else:
+            records = [(n, v.parse(row['content'])) for n, row in enumerate(history, 1) if row['role'] == 'tool']
+        result['visible'] = [dict(request=n, status=row['status'], output_sha256=v.sha(row['output'].encode()))
+                             for n, row in records]
+        return result
 
     def _observations(self, history):
         # Keep only ordinary command evidence for subsequent local retest review.
@@ -107,6 +128,8 @@ class Session:
         self.sent.append(intent)
         if intent['kind'] == 'authorization':
             self.pending = intent['request']
+        else:
+            self.last_request = intent['request']
         return True
 
     def __call__(self, request):

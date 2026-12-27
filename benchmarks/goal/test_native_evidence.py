@@ -190,6 +190,15 @@ class NativeEvidence(unittest.TestCase):
         self.assertEqual(report['status'], 'PARTIAL')
         self.assertNotIn(position, report['missing'])
         self.assertEqual(report['summary']['total_units'], 16)
+        path = fixture.root/result['artifact']['trace']
+        original = path.read_bytes()
+        path.unlink()
+        with self.assertRaisesRegex(ValueError, 'missing or unsafe evidence'):
+            v.reviewed_history(fixture.root)
+        path.write_bytes(encode(dict(result['trace'], turns=[])))
+        with self.assertRaises(ValueError):
+            v.reviewed_history(fixture.root)
+        path.write_bytes(original)
         _, history = v.reviewed_history(fixture.root)
         book.close_reviewed(history)
         self.assertEqual(book.closed_history(), history)

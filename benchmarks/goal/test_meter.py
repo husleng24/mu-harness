@@ -305,6 +305,14 @@ class MeterTests(unittest.TestCase):
             gate.exchange('x', payload(wire('responses')[0]))
         self.assertEqual(self.book.status()['pending'], 'x')
 
+    def test_http_failure_records_only_status_and_keeps_reservation(self):
+        gate = meter.Meter(self.book, POSITION, 'chat', self.approve, lambda *_: (429, b'private error'))
+        with self.assertRaises(meter.Stopped) as stopped:
+            gate.exchange('once', payload(wire('chat')[0]))
+        self.assertEqual(str(stopped.exception), 'exchange stopped at transport HTTP 429')
+        self.assertEqual(self.book.status()['pending'], 'once')
+        self.assertEqual(self.book.status()['reserved'], HOLD)
+
     def test_duplicate_response_key(self):
         def malformed(*args):
             return 200, b'{"model":"mislabelled",'+payload(wire('chat')[1])[1:]

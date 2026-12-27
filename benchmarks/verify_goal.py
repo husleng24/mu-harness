@@ -825,7 +825,7 @@ def diagnosis_rows(root, item, trials, files):
         for version in 'AB':
             trial = trials[task, version]
             path = paths[version]
-            require(path not in files, 'duplicate diagnostic evidence')
+            require(path == trial.get('trace', path) and path not in files, 'duplicate or different diagnostic evidence')
             files.add(path)
             trace = parse(evidence_bytes(root, path))
             require(trace['kind'] == 'autonomous' and trial['task'] == task, 'not an autonomous comparison')
@@ -1094,6 +1094,15 @@ def _review(root):
         prior.append((position, number, row['sha256'], scored['success'] is None, data['ledger_sha256']))
         # Count failures, exclude proven external faults, retain approved substitutes.
         if stage in ('R34', 'R39') and scored['success'] is not None:
+            if 'native_builds' in m or 'trace' in data:
+                # A first attempt can be reconciled before R39 is available.
+                # Enforce its own trace link at that earlier closure boundary.
+                from diagnosis import diagnose
+                path = data.get('trace')
+                require(type(path) is str and path not in files, 'missing or repeated diagnostic trace')
+                trace = parse(evidence_bytes(root, path))
+                require(trace['kind'] == 'autonomous', 'missing autonomous diagnostic trace')
+                diagnose.analyze(trace, data)
             diagnostic_trials[task, version] = data
     require(set(history) == set(pins), 'missing original calibration')
     for key, linked in revisions.items():

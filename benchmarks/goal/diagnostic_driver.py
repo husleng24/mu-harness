@@ -9,6 +9,7 @@ import base64
 from datetime import date, timedelta
 import os
 from pathlib import Path
+import re
 import sys
 
 HERE = Path(__file__).resolve().parent
@@ -121,8 +122,14 @@ def run(private, folder, position, key):
             boot, launch, _ = native_admission.launch(ROOT, position, plan, raw, scope=scope())
             v.require(session is None, 'repeated launch')
             save(folder, 'boot.json', boot)
+            def checkpoint(info):
+                index = len(session.grants)+1
+                save(folder, f'review-{index:02d}.json', info)
+                print('Reviewed outbound request', index, flush=True)
+
             session = native_session.Session(ROOT, private, ready['run'], position, plan, boot, launch,
-                                             observed, key, grants=frozenset(scope()['grants']))
+                                             observed, key, grants=frozenset(scope()['grants']),
+                                             checkpoint=checkpoint)
             print('Verified native admission', position, flush=True)
             return session
 
@@ -217,6 +224,9 @@ if __name__ == '__main__':
     try:
         main()
     except Exception as error:
+        if isinstance(error, native_session.meter.Stopped) and re.fullmatch(
+                'exchange stopped at [a-z]+( HTTP [1-5][0-9][0-9])?', str(error)):
+            print(str(error), flush=True)
         trace = error.__traceback__
         while trace:
             print(Path(trace.tb_frame.f_code.co_filename).name, trace.tb_lineno, flush=True)

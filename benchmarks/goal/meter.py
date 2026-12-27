@@ -80,6 +80,7 @@ class Meter:
             raise Stopped('meter closed')
         self.closed = True
         stage = 'preflight'
+        status = None
         try:
             policy = self.book.policy
             terms = approval(policy)
@@ -134,6 +135,7 @@ class Meter:
                           and reply['output'], 'incomplete Responses reply')
         except Exception:
             # Do not forward a callback exception, response body or request to the client.
-            raise Stopped('exchange stopped at '+stage) from None
+            http = f' HTTP {status}' if type(status) is int and 100 <= status <= 599 else ''
+            raise Stopped('exchange stopped at '+stage+http) from None
         self.closed = False
         return raw
