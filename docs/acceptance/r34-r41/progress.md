@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-28 `6d0c493` 后按总检更新报告首页的原始首试与含替代统计，补充双平台、对照和计时复验命令。原计时器只接受 μ，Pi、Codex 的回执保有完整的脱敏派发序列。`python3 -B -m unittest discover -s benchmarks/diagnosis` 先复现三个拒绝，再按客户端分别与账本流核对，27 项通过，未注册位置和跨端混用继续拒绝。`python3 -IB benchmarks/diagnosis/timing.py "$private/r40-v2-b-01" | cmp - docs/acceptance/r34-r41/evidence/timing-v2-b-1.json` 退出 0。V3/B 正在连接原作业，先看原进程和账本，勿重复派发。
+
 - 2026-12-28 `7e4722f` 后 V2/B 账本及独立判题收齐，`diagnostic_driver.py audit` 通过。V2 两版均未交付，原测试 295/295，目标 0/24。V2/B 后总检 `PARTIAL` 退出 1，16 条记录含 3 条外部无效，13 个有效位置全部失败，余 11 个位置。926 次已核销 ¥16.21236164，零预留，余额 ¥13.78763836。`R40/V3/B` 已通过顺序、题目、[费率](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)和 ¥5.24288 单次预留检查。`r40-v3-b-01` 已启动[原临时分支作业](https://github.com/husleng24/mu-harness/actions/runs/52183031066/job/161364739229)，`d467cdd` 只改作业前序绑定与一次性证书摘要。先 `python3 -IB benchmarks/goal/diagnostic_driver.py status "$private"` 核对在途状态及原始账本，不得重复派发。
 
 - 2026-12-28 `4a05f2e` 后 `python3 -B -m unittest discover -s benchmarks/goal -p test_cli_session.py -k reviewed_commit` 通过。原合成编辑用 shell 重定向，依约被拒；改用已批准范围内的格式化命令作为合成样例。Pi、Codex 各沿用真实回调协议，单列 Git 批准，验证独立提交评分、反向到达的 Codex 回执、篡改顺序与编辑计数。未增加命令权限，未触发真实客户端或服务。六套回归 34+396+375+26+18+3 共 852 项通过，`git diff --check` 通过。V2/B 独立判题仍待收齐。

@@ -4,7 +4,24 @@
 
 ## 当前实测
 
-R34–R39 通过。[R40 D1/C](trials.md#d1-c-首试的外部校验中断)在外层校验器停止，原始费用已计入。9 次尝试含 3 次外部中断，6/24 个位置具备有效结果，6 次均失败。总计 471 次真实请求 ¥7.31026728，预留为零。合成预检只验收观测链路。未采纳 C，未形成 F 或三端比较结果。
+R34–R39 通过。[R40 的候选 C](candidate.md) 在 D 三题、V1 和 V2 上都未交付，B 亦然。D1/C 的[外部校验中断](trials.md#d1-c-首试的外部校验中断)和[唯一获准替代](trials.md#d1-c-单次替代)分别登记。V3 两版未齐，尚不能选择 F。三端最终比较待测。
+
+截至 V2/B，只汇总已独立核对并关账的记录。在途请求和预留见[进度](progress.md)。
+
+| 统计范围 | 计划 | 已启动 | 有效 | 成功 | 失败 | 无效 | 缺测 | 请求 | 费用 ¥ |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 仅原始首试 | 24 | 13 | 11 | 0 | 11 | 2 | 13 | 775 | 14.12669644 |
+| 含获准替代 | 24 | 16 | 13 | 0 | 13 | 3 | 11 | 926 | 16.21236164 |
+| D / A | 3 | 5 | 3 | 0 | 3 | 2 | 0 | 254 | 3.94145232 |
+| D / B | 3 | 3 | 3 | 0 | 3 | 0 | 0 | 210 | 3.34386904 |
+| D / C | 3 | 4 | 3 | 0 | 3 | 1 | 0 | 217 | 4.09172464 |
+| V / B | 3 | 2 | 2 | 0 | 2 | 0 | 1 | 140 | 2.77698908 |
+| V / C | 3 | 2 | 2 | 0 | 2 | 0 | 1 | 105 | 2.05832656 |
+| T / F | 3 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0.00000000 |
+| T / Pi | 3 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0.00000000 |
+| T / Codex | 3 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0.00000000 |
+
+计划和缺测按预登记位置计算。已启动、无效、费用和请求按实际尝试累计。两次 D1/A 外部中断与一次 D1/C 外部中断都计费，原始首试一行不含追加尝试。成功数为零时每成功成本不可计算。尚未运行的组不报告成功率。
 
 ## R34 基线
 
@@ -268,3 +285,23 @@ python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41
 ## R40 假设和决策
 
 见[单因素试验](candidate.md)。
+
+## R41 复验入口
+
+### 版本与判据
+
+`python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41` 离线复算已记录的试次、独立判题、终止原因、费用、替代关系和选版。退出 1 且输出 `PARTIAL` 表示仍有缺测项。研究判断以版本及任务的计分条件为准，工作流成功只证明相应验证作业结束。`python3 -IB benchmarks/goal/diagnostic_driver.py status "$private"` 从唯一账本核对已关账记录与在途效果。没有原始受保护材料时只能核对已发布的脱敏证据。
+
+### 双平台终验
+
+`benchmarks/goal/final_matrix.py` 从判定选中的 Git 对象取文件。在 macOS 原生非特权用户下运行 `python3 -IB benchmarks/goal/final_matrix.py "$new_folder"`。参数为尚未创建的绝对路径，原始日志仅在本地留存。每种配置使用独立临时目录、干净 HOME、明确工具路径和空凭据环境。依照[目标第 5 节](../../r34-r41-goal.md#5-复验入口)，比对 CTest 注册与 JUnit 全部条目。Release 另跑 CLI、示例、合成短链、四组长任务、Chat、历史复算和单元测试。Debug 三组检查遇错停止及运行时符号。另用实际 Release 的 `decision_peer` 重放获选版本的合成判据，包括未指定组数的默认运行。只允许重新链接所得的程序摘要不同，逐项比较决策、动作和可见证据。
+
+Linux 复用临时验证分支现有工作流。`python3 -IB benchmarks/goal/runner_export.py matrix "$selected" "$new_overlay"` 输出叠加在同版本 V 源码树上的离线验证输入。`hosted_job.render_matrix` 只在 V3/C 后生成，`verify_matrix` 检查前序、完整规范化树和工作流。标准 Linux x86_64 runner 验证公共依赖后，`python3 -IB tests/guest/amd64/matrix.py "$RUNNER_TEMP/mu-public/tools/client" "$RUNNER_TEMP/matrix"` 在 KVM 中依次新启七台断网的一次性客机。四种构建配置均以非特权身份运行。另三台专用于仓库无 Store、有 Store 和监督进程，核对 42 文件双输入、故障与回收。构建和测试程序不在 runner 宿主或 Mac 上获取特权。只导出已筛选的测试结果及摘要。
+
+`python3 -IB benchmarks/goal/final_release.py "$private" "$new_folder" "$review"` 将双平台证据和登记版本写入新的本地审核目录。必须有两端匹配的输入摘要、已核对的作业与归档、完整测试清单、决策对照和已关账历史。该命令不修改正式账本或证据目录，审核通过后才登记。`python3 -IB benchmarks/goal/test_final_matrix.py` 以历史数据验证拒绝缺测、错误审批数和重复行的路径。
+
+### 接线与计时
+
+三端各自用 `control_driver.py run` 在真实入口上执行合成 D1 对照，`control_driver.py review` 与 `diagnostic_record.transport` 重审并登记。两次合成请求、一次同意、一次拒绝，均需在后续客户端输入中核对对应工具结果。第三次额度申请必须被阻止。计量使用独立临时测试账本，不调用付费服务，不计入实际成绩。三端通过后才允许 T 判题校准。
+
+对已关账的试次，`python3 -IB benchmarks/goal/diagnostic_driver.py audit "$private" --folder "$trial"` 从保留材料重放计分，`python3 -IB benchmarks/diagnosis/timing.py "$trial"` 分解从首次预留到客户端终止的时间。模型项按预留至核销计算，包含传输。每次许可从登记到确认，包含往返和实际执行的部分等待。其余时间单列。这些区间不能直接等同于纯推理、纯网络或命令的 CPU 时间。GitHub 作业的启动、环境准备、最后判题、清理另计。

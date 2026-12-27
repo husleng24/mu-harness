@@ -36,19 +36,30 @@ def split(events, rows, votes, end):
     return dict(total_ms=end-first, spans=result, other_ms=end-first-sum(r['total_ms'] for r in result.values()))
 
 
+def check_history(position, trace, rows):
+    # The full evidence review already verified the hosted receipt. Link that
+    # public stream to this private journal before attributing any interval.
+    native = trace['native']
+    if position in v.MU_TRIALS:
+        v.require(v.object_digest(rows) == native.get('intents_sha256'), 'different native run')
+    else:
+        v.require(native.get('client') == position.split('/')[-1].lower()
+                  and v.canonical(rows) == v.canonical(trace.get('releases')), 'different CLI run')
+
+
 def inspect(folder):
     _, plan, _, _, history = v._review(driver.ROOT)
     start = driver.load(folder, 'started.json')
     position, trial = start['position'], start['trial']
-    v.require(position in v.MU_TRIALS, 'not a native mu trial')
+    v.require(position in v.ORDER, 'unregistered trial')
     entry, = [row for row in history if row[:2] == (position, trial) and not row[3]]
     name = position.lower().replace('/', '-')+f'-{trial}.json'
     data = v.artifact(driver.ROOT, 'evidence/trial-'+name, entry[2])
     trace = driver.load(driver.ROOT, data['trace'])
     book = driver.journal.Journal(folder.parent, plan)
     rows = [r for r in book.native_intents(position, trial=trial) if r['stream'] == trace['native']['stream']]
-    v.require(v.object_digest(trace) == data['trace_sha256']
-              and v.object_digest(rows) == trace['native']['intents_sha256'], 'different run')
+    v.require(v.object_digest(trace) == data['trace_sha256'], 'different run')
+    check_history(position, trace, rows)
     report = split(data['events'], rows, trace['votes'], trace['ended_ms'])
     v.require(report['total_ms'] == data['elapsed_ms'], 'different trial time')
     return dict(position=position, trial=trial, trace_sha256=data['trace_sha256'], **report)

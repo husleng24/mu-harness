@@ -17,13 +17,13 @@ class Timing(unittest.TestCase):
                      dict(at_ms=41, intent=dict(kind='authorization', request=3)),
                      dict(at_ms=61, intent=dict(kind='model', id='second'))]
 
-    def test_validation_uses_the_reconciled_mu_history(self):
-        for pos in ('R40/V1/B', 'R40/V1/C', 'R41/T1/F', 'R41/T1/Pi'):
+    def test_validation_uses_each_clients_reconciled_history(self):
+        for pos in ('R40/V1/B', 'R40/V1/C', 'R41/T1/F', 'R41/T1/Pi', 'R41/T1/Codex', 'R40/V1/Pi'):
             with self.subTest(position=pos), patch.object(timing.v, '_review', return_value=(
                     None, {}, {}, {}, [(pos, 1, 'receipt', False)])), patch.object(
                     timing.driver, 'load', return_value=dict(position=pos, trial=1)), patch.object(
                     timing.v, 'artifact', side_effect=LookupError) as read:
-                if pos.endswith('/Pi'):
+                if pos == 'R40/V1/Pi':
                     with self.assertRaises(ValueError):
                         timing.inspect(None)
                     read.assert_not_called()
@@ -33,6 +33,21 @@ class Timing(unittest.TestCase):
                     read.assert_called_once_with(timing.driver.ROOT,
                                                  'evidence/trial-'+pos.lower().replace('/', '-')+'-1.json',
                                                  'receipt')
+
+    def test_only_the_matching_native_or_cli_trace_can_supply_intervals(self):
+        for client in ('F', 'Pi', 'Codex'):
+            position = 'R41/T1/'+client
+            digest = timing.v.object_digest(self.rows)
+            if client == 'F':
+                trace = dict(native=dict(intents_sha256=digest))
+            else:
+                trace = dict(native=dict(client=client.lower()), releases=self.rows)
+            timing.check_history(position, trace, self.rows)
+            with self.assertRaises(ValueError):
+                timing.check_history(position, trace, self.rows[:-1])
+            for wrong in {'F', 'Pi', 'Codex'}-{client}:
+                with self.assertRaises(ValueError):
+                    timing.check_history('R41/T1/'+wrong, trace, self.rows)
 
     def test_open_before_trial_and_gaps(self):
         report = timing.split(self.events, self.rows, self.votes, 64)
