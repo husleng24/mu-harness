@@ -1,4 +1,5 @@
 """Calibrate the three public D tasks on a single disposable x86_64 Linux runner."""
+import argparse
 import hashlib
 import json
 import os
@@ -92,9 +93,12 @@ def pair(folder, work, task, spec):
                 method="independent offline grader")
 
 
-def calibrate(folder, report, specs):
+def calibrate(folder, report, specs, *, only=None):
     v.require(list(specs) == ["D1", "D2", "D3"] and [x["id"] for x in specs.values()] == list(v.D),
               "unexpected calibration plan")
+    if only is not None:
+        v.require(only in specs, "unknown diagnostic pair")
+        specs = {only: specs[only]}
     report.mkdir(mode=0o700)
     raw = execute(folder, timeout=120)
     v.require(all(mark in raw.splitlines() for mark in
@@ -122,11 +126,16 @@ def calibrate(folder, report, specs):
 if __name__ == "__main__":
     if (platform.system(), platform.machine()) != ("Linux", "x86_64") or os.geteuid() == 0:
         raise SystemExit("Unprivileged Linux x86_64 runner required")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("report", type=Path)
+    parser.add_argument("--only", choices=("D1", "D2", "D3"), help="Run one missing pair after interruption")
+    args = parser.parse_args()
     os.umask(0o077)
     try:
-        folder = Path(sys.argv[1]).resolve(strict=True)
+        folder = args.folder.resolve(strict=True)
         specs = v.parse((HERE / "public.json").read_bytes())
-        ok = calibrate(folder, Path(sys.argv[2]), specs)
+        ok = calibrate(folder, args.report, specs, only=args.only)
     except Exception as error:
         raise SystemExit("Calibration stopped: " + type(error).__name__) from None
     sys.exit(0 if ok else 1)

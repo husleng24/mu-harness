@@ -11,7 +11,7 @@ jobs:
   public-controls:
     if: >-
       github.repository == 'husleng24/mu-harness' &&
-      github.actor == 'husleng24' && github.event.before == '0b5cc62d05d9b1335c46f0f9db61d47d7bd5c51c' &&
+      github.actor == 'husleng24' && github.event.before == 'b8c4c9ff3f5f58252bed0b4ab6c229a61dda0fce' &&
       github.run_attempt == 1 && github.ref == 'refs/heads/bench/r34-controls-01'
     runs-on: ubuntu-24.04
     timeout-minutes: 225
@@ -51,22 +51,19 @@ jobs:
           test -w /dev/kvm
           qemu-system-x86_64 --version
           df -h "$RUNNER_TEMP"
-      - name: Verify public inputs and run six isolated controls
+      - name: Verify public inputs and finish the interrupted D3 pair
         run: |
           set -euo pipefail
           umask 077
           private=$(mktemp -d "$RUNNER_TEMP/r34.XXXXXXXX")
           trap 'rm -rf -- "$private"' EXIT
           env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/goal/runner_fetch.py "$private"
-          env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/goal/runner_grade.py "$private" results
+          env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/goal/runner_grade.py "$private" results --only D3
       - name: Publish only measured counts and digests
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: r34-controls
-          path: |
-            results/D1.json
-            results/D2.json
-            results/D3.json
-          if-no-files-found: warn
+          path: results/D3.json
+          if-no-files-found: error
           retention-days: 3
