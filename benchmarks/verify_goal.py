@@ -696,15 +696,25 @@ def score(m, row, data, ledger, grader):
     elapsed = integer(data['elapsed_ms'])
     stop = label(data['stop'])
     require(elapsed <= m['policy']['max_ms'] or stop == 'timeout', 'time limit')
+    if 'window' in m['policy']:
+        require(events[-1]['reserved_ms'] - events[0]['reserved_ms'] < m['policy']['max_ms'],
+                'dispatch after deadline')
+    # An interrupted transport can retain an exact meter but no terminal
+    # revision measurements. Unknown edits and retests must not become zero.
+    if stop == 'external_invalid' and data.get('activity') == 'unavailable':
+        fingerprint(data['fault_proof_sha256'])
+        require(data['success'] is False and data.get('independent') is False
+                and not any('edits' in e or 'retested' in e or 'repeated' in e for e in events)
+                and elapsed >= events[-1]['settled_ms'] - events[0]['reserved_ms'], 'incorrect interruption')
+        return dict(stop=stop, units=units, requests=len(events), elapsed_ms=elapsed,
+                    before_edit=None, first_edit_ms=None, retested=None, repeated=None, approvals=None, success=None,
+                    **{k: sum(integer(e[k]) for e in events) for k in (*RATES, 'input')})
     edits = [i for i, event in enumerate(events) if integer(event['edits'])]
     prior = 0
     for i, event in enumerate(events):
         require(type(event['retested']) is bool and prior <= integer(event['elapsed_ms']) <= elapsed
                 and (i == len(events)-1 or event['elapsed_ms'] < m['policy']['max_ms']), 'invalid activity')
         prior = event['elapsed_ms']
-    if 'window' in m['policy']:
-        require(events[-1]['reserved_ms'] - events[0]['reserved_ms'] < m['policy']['max_ms'],
-                'dispatch after deadline')
     result = dict(stop=stop, units=units, requests=len(events), elapsed_ms=elapsed,
                   before_edit=edits[0] if edits else None,
                   first_edit_ms=events[edits[0]]['elapsed_ms'] if edits else None,
@@ -760,8 +770,8 @@ def statistics(attempts, positions):
                 retest_rate=sum(r['retested'] for r in changed)/len(changed) if changed else None,
                 context_interruptions=sum(r['stop'] in ('request_capacity', 'context_capacity') for r in rows),
                 old_lost=sum(r.get('old_lost', 0) for r in rows),
-                **{k: sum(r[k] for r in rows) for k in ('requests', 'input', *RATES, 'elapsed_ms',
-                                                         'repeated', 'approvals')})
+                **{k: sum(r[k] for r in rows) if all(r[k] is not None for r in rows) else None
+                   for k in ('requests', 'input', *RATES, 'elapsed_ms', 'repeated', 'approvals')})
 
 
 def summarize(attempts, checks, ledger):
@@ -910,16 +920,22 @@ def reviewed_history(root):
     return manifest, prior
 
 
-def next_trial(root, position, launch):
-    """Check the next first attempt against the same evidence used for scoring.
+def next_trial(root, position, launch, *, trial=1):
+    """Check one explicit attempt against the same evidence used for scoring.
 
     Return the frozen manifest and ordered paid history to match to the private
     journal. This does not grant data access, an action or a model dispatch.
     """
     _, m, checks, attempts, prior = _review(Path(root))
-    require(m['plan_sha256'] and len(attempts) < len(ORDER) and position == ORDER[len(attempts)]
-            and all(rows[-1]['success'] is not None for rows in attempts.values()),
-            'not the next first attempt')
+    require(m['plan_sha256'] and integer(trial, 1) in (1, 2), 'invalid attempt')
+    if trial == 1:
+        require(len(attempts) < len(ORDER) and position == ORDER[len(attempts)]
+                and all(rows[-1]['success'] is not None for rows in attempts.values()),
+                'not the next first attempt')
+    else:
+        require(prior and prior[-1][:2] == (position, 1) and prior[-1][3]
+                and any(a['position'] == position and a['original_sha256'] == prior[-1][2]
+                        for a in m['amendments']), 'no approved replacement')
     stage, task, version = position.split('/')
     require(all(group+'/'+name in checks for group in A_SUITES for name in CONTROLS[group]),
             'incomplete baseline controls')
@@ -1014,6 +1030,11 @@ def _review(root):
         fingerprint(amendment['original_sha256'])
         require(key in ORDER and key not in revisions and amendment['plan_sha256'] == m['plan_sha256'],
                 'invalid replacement amendment')
+        if 'native_builds' in m and key in ORDER[:6]:
+            from goal import hosted_proof
+            run = hosted_proof.amendment(root, m, amendment)
+            require(run not in hosted_runs, 'repeated preflight')
+            hosted_runs.add(run)
         revisions[key] = amendment['original_sha256']
     original = {}
     records = (root / 'results.jsonl').read_bytes()
@@ -1086,12 +1107,20 @@ def _review(root):
             original[position] = row['sha256']
         else:
             require(number == 2 and position in attempts and attempts[position][0]['success'] is None
+                    and prior[-1][:2] == (position, 1)
                     and revisions.get(position) == original[position] == row['replaces_sha256'],
                     'unapproved replacement or retry')
         grader = before_trial(stage, task, checks)
         scored = score(m, row, data, ledger, grader)
         attempts.setdefault(position, []).append(scored)
         prior.append((position, number, row['sha256'], scored['success'] is None, data['ledger_sha256']))
+        if 'native_builds' in m and stage in ('R34', 'R39') and scored['success'] is None:
+            from goal import hosted_proof
+            path = hosted_proof.path(task, version, number)
+            run = hosted_proof.interrupted(parse(evidence_bytes(root, path)), data, m['policy'])
+            require(run not in hosted_runs and path not in files, 'reused hosted interruption')
+            hosted_runs.add(run)
+            files.add(path)
         # Count failures, exclude proven external faults, retain approved substitutes.
         if stage in ('R34', 'R39') and scored['success'] is not None:
             if 'native_builds' in m or 'trace' in data:
@@ -1105,6 +1134,8 @@ def _review(root):
                 diagnose.analyze(trace, data)
             if 'native_builds' in m:
                 from goal import hosted_proof
+                if number == 2:
+                    require(data['replaces_sha256'] == row['replaces_sha256'], 'different replacement link')
                 path = hosted_proof.path(task, version, number)
                 run = hosted_proof.check(parse(evidence_bytes(root, path)), data, m['policy'])
                 require(run not in hosted_runs and path not in files, 'reused hosted run')

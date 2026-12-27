@@ -41,8 +41,11 @@ class Driver(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp, patch.object(native_rehearsal, 'COMMIT', command):
             private = Path(temp)
             book = driver.journal.create(private, f.plan)
+            def checkpoint(info):
+                driver.save(private, f'review-{len(session.grants)+1:02d}.json', info)
             session = native_session.Session(f.root, private, '123', v.ORDER[0], f.plan, boot, f.launch,
-                                             observed, 'synthetic-only', grants=set(driver.scope()['grants']))
+                                             observed, 'synthetic-only', grants=set(driver.scope()['grants']),
+                                             checkpoint=checkpoint)
             counts = session(peer)
             self.assertEqual(counts, (6, 5, 0))
             self.assertEqual(len(book.events(v.ORDER[0])), 6)
@@ -59,6 +62,23 @@ class Driver(unittest.TestCase):
             votes = driver.native_evidence.decisions(session.scope.votes, session.rows(), session.confirmed, {8: False})
             self.assertEqual(len(votes), 6)
             self.assertFalse(book.status()['reserved'])
+            receipt = dict(votes=session.scope.votes, grants=session.grants, commands={'8': session.commands[8]})
+            driver.check_reviews(private, receipt, capture)
+            for key, value in [('request', 9), ('proposal', '{}'), ('observation', None),
+                               ('observation', dict(status='ok', output='not the observation'))]:
+                with self.subTest(key=key), patch.dict(session.commands[8], {key: value}):
+                    with self.assertRaises(ValueError):
+                        driver.check_reviews(private, receipt, capture)
+            for key in ('votes', 'visible', 'grant'):
+                name = 'review-05.json'
+                original = driver.load(private, name)
+                with self.subTest(key=key), patch.object(driver, 'load', side_effect=lambda folder, path:
+                        dict(original, **{key: []}) if path == name else v.parse((folder/path).read_bytes())):
+                    with self.assertRaises(ValueError):
+                        driver.check_reviews(private, receipt, capture)
+            driver.save(private, 'review-07.json', {})
+            with self.assertRaises(ValueError):
+                driver.check_reviews(private, receipt, capture)
 
     def test_durable_output_is_never_replaced(self):
         with tempfile.TemporaryDirectory() as temp:

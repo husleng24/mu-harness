@@ -639,7 +639,15 @@
       "asan_standalone": null
     }
   },
-  "amendments": [],
+  "amendments": [
+    {
+      "position": "R34/D1/A",
+      "original_sha256": "f0f8b32b3e0f303ea775357bb7ddc98ad2fca6e5d11e43307928267f8046f707",
+      "plan_sha256": "0b6691e073a6dba410d922209614985eb01aa23119efecb980d89bdef55d1295",
+      "authorization_sha256": "d122d177795438cf0d60504fbd78916d109e8103df146e2f8339b161a16047e7",
+      "authorization": "evidence/authorization-d1-a-2.json"
+    }
+  ],
   "holdout_commitments": {
     "archive_sha256": "2c3178146ae5d5e4dce988691e90e79c608fcc9d2ea0c9f20ac96e137f73b94b",
     "history_sha256": "48c1c99a10f35140b6a7abdb392a7c9c18ff119a3363b83f247f787d13e6c00d",

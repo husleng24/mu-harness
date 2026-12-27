@@ -4,6 +4,7 @@ import base64
 import hashlib
 import http.client
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import io
 import json
 import os
 from pathlib import Path
@@ -238,6 +239,76 @@ def connection(host, context):
     return conn
 
 
+class _TimedReader(io.RawIOBase):
+    """Keep the socket file alive after Connection: close detaches it from the HTTPConnection."""
+
+    def __init__(self):
+        self.deadline = time.monotonic()+15
+        self.stream = None
+
+    def response(self, sock, *args, **kwargs):
+        self.sock = sock
+        return http.client.HTTPResponse(self, *args, **kwargs)
+
+    def makefile(self, mode):
+        check(mode == 'rb' and self.stream is None)
+        self.stream = self.sock.makefile(mode, buffering=0)
+        return io.BufferedReader(self)
+
+    def readable(self):
+        return True
+
+    def remaining(self):
+        left = self.deadline-time.monotonic()
+        if left <= 0:
+            raise TimeoutError('outer response deadline')
+        return left
+
+    def readinto(self, buffer):
+        # Even one HTTPResponse.read1 can consume multiple network reads
+        # for chunk headers and trailers. Charge them to the same deadline.
+        self.sock.settimeout(self.remaining())
+        return self.stream.readinto(buffer)
+
+    def close(self):
+        if self.stream is not None:
+            self.stream.close()
+        super().close()
+
+
+def _receive(conn, maximum):
+    with _TimedReader() as reader:
+        conn.response_class = reader.response
+        try:
+            response = conn.getresponse()
+            reader.remaining()
+        except TimeoutError:
+            phase('client_headers_timeout')
+            raise TimeoutError('response headers') from None
+        with response:
+            reader.deadline = time.monotonic()+60
+            phase('client_headers')
+            check(response.status == 200 and response.getheader('Content-Type') == 'application/octet-stream')
+            length = response.getheader('Content-Length')
+            check((response.chunked and length is None) or
+                  (not response.chunked and response.length is not None
+                   and 0 < response.length <= maximum and length == str(response.length)))
+            payload = bytearray()
+            try:
+                while len(payload) <= maximum:
+                    part = response.read1(maximum+1-len(payload))
+                    reader.remaining()
+                    if not part:
+                        break
+                    payload.extend(part)
+            except TimeoutError:
+                phase('client_body_timeout bytes='+str(len(payload)))
+                raise TimeoutError('response body') from None
+            check(0 < len(payload) <= maximum and (response.chunked or length == str(len(payload))))
+            phase('client_received')
+            return bytes(payload)
+
+
 def post(host, body, maximum=MAX):
     # Only outbound HTTPS to the reviewed run's temporary host. No redirects,
     # credential helpers, borrowed client headers or retried submissions.
@@ -266,14 +337,7 @@ def post(host, body, maximum=MAX):
         phase('client_connected')
         conn.request('POST', '/fixture', body, {'Content-Type': 'application/json', 'Connection': 'close'})
         phase('client_sent')
-        response = conn.getresponse()
-        phase('client_headers')
-        check(response.status == 200 and response.getheader('Content-Type') == 'application/octet-stream')
-        payload = response.read(maximum+1)
-        length = response.getheader('Content-Length')
-        check(0 < len(payload) <= maximum and (length == str(len(payload)) or length is None and response.chunked))
-        phase('client_received')
-        return payload
+        return _receive(conn, maximum)
     finally:
         conn.close()
         phase('client_http_closed')

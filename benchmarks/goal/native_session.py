@@ -38,7 +38,8 @@ class Session:
     and each vote. A reply intent is distinct from observing the next boundary.
     """
 
-    def __init__(self, root, private, run, position, plan, boot, launch, observed, key, *, grants, checkpoint=None):
+    def __init__(self, root, private, run, position, plan, boot, launch, observed, key, *, grants, checkpoint=None, trial=1):
+        self.trial = trial
         self.checkpoint = checkpoint
         self.position, self.boot_ms = position, boot['boot_ms']
         self.plan, self.observed = plan, observed
@@ -48,7 +49,7 @@ class Session:
         self.end = deadline(policy, self.boot_ms, observed)
         balance = self.book.status()
         v.require(not balance['pending'] and balance['remaining'] >= self.terms['hold_units']
-                  and not self.book.events(position), 'insufficient or unresolved study account')
+                  and not self.book.events(position, trial=trial), 'insufficient or unresolved study account')
         self.task = boot['prompt'].encode()
         self.scope = native_scope.Scope(run, position, self.task, grants=grants, deadline_ms=self.end)
         self.capture = AttemptCapture(self.task, requests=policy['max_requests'], max_tokens=policy['max_tokens'])
@@ -57,7 +58,7 @@ class Session:
         self.last_request = 0
         self._secret = key.encode()
         self.attempt = attempt.Attempt(root, private, position, launch, self._review,
-                                       key=key, max_tokens=policy['max_tokens'])
+                                       key=key, max_tokens=policy['max_tokens'], trial=trial)
 
     def _review(self, position, protocol, rid, body):
         # Attempt and MuChat have already checked exact prior feedback and native schema.
@@ -78,7 +79,7 @@ class Session:
             self.prefix = stable
         v.require(self.prefix == stable, 'different task or tool instructions')
         self._observations(messages[2:])
-        grant = dict(plan_sha256=self.book.plan, body_sha256=v.sha(body), position=position, id=rid,
+        grant = dict(trial=self.trial, plan_sha256=self.book.plan, body_sha256=v.sha(body), position=position, id=rid,
                      protocol=protocol, model=policy['model'], effort=policy['effort'], service=policy['service'],
                      authorized=True, isolated=True, grader_ready=True, price_current=True,
                      input_bound=self.terms['max_input'], deadline_ms=self.end)
@@ -158,7 +159,7 @@ class Session:
             self._secret = None
 
     def rows(self):
-        rows = self.book.native_intents(self.position)
+        rows = self.book.native_intents(self.position, trial=self.trial)
         current = [row for row in rows if row['stream'] == rows[-1]['stream']]
         v.require(self.ended and [row['intent'] for row in current] == self.sent, 'intent history mismatch')
         return current
@@ -168,5 +169,5 @@ class Session:
         end = v.parse(raw)['end']
         v.require(list(counts) == end['counts'], 'different closure counts')
         return self.capture.finish(base64.b64decode(end['stderr'], validate=True), end['returncode'],
-                                   counts, rows, position=self.position, stream=rows[0]['stream'],
+                                   counts, rows, position=self.position, stream=rows[0]['stream'], trial=self.trial,
                                    changes={int(k): row for k, row in end['changes'].items()})

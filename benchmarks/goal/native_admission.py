@@ -44,7 +44,7 @@ def assets(root):
     return _inputs(root, manifest)[0]
 
 
-def launch(root, position, manifest, raw, *, scope):
+def launch(root, position, manifest, raw, *, scope, trial=1):
     """Return the private boot, flat Attempt launch and reviewed grader for the next D/A or D/B.
 
     Supply authenticated native_receipt.launch bytes and the actual shared
@@ -74,9 +74,9 @@ def launch(root, position, manifest, raw, *, scope):
                 toolchain_sha256=study_plan.toolchain_sha256(current['tasks'], measured))
     v.require(all(v.canonical(flat[k]) == v.canonical(current['policy'][k]) for k in PLATFORM),
               'different native deployment')
-    # Use the same first-attempt and baseline rules as Attempt, including
+    # Use the same trial and baseline rules as Attempt, including
     # sequence and unresolved outcomes. Both reviews must observe one study.
-    reviewed, prior_history = v.next_trial(root, position, flat)
+    reviewed, prior_history = v.next_trial(root, position, flat, trial=trial)
     v.require(history == prior_history and v.canonical(reviewed) == v.canonical(current),
               'changed study during admission')
     return boot, flat, grader

@@ -44,6 +44,25 @@ class Attempt(unittest.TestCase):
                     deadline_ms=4999, input_bound=128, authorized=True, isolated=True, grader_ready=True,
                     price_current=True)
 
+    def test_two_distinct_metered_streams_only_after_amendment(self):
+        position = v.ORDER[0]
+        old, _ = self.start().exchange(encode(request()))
+        self.assertTrue(old)
+        self.book.finish(position, 'a'*64, invalid=True)
+        prior = self.book.closed_history()
+        self.review.return_value = (self.plan, prior)
+        self.plan['amendments'].append(dict(position=position, original_sha256='a'*64,
+                                         plan_sha256=self.book.plan, authorization_sha256='b'*64))
+        def approve(*args):
+            return dict(self.approve(*args), trial=2)
+        new = attempt.Attempt(self.root, self.root, position, self.launch, approve, key='synthetic-only',
+                                     max_tokens=4096, trial=2)
+        new.exchange(encode(request()))
+        for trial in (1, 2):
+            event, = self.book.events(position, trial=trial)
+            self.assertEqual(event['id'], 'R34-D1-A-'+str(trial)+'-1')
+        self.assertEqual(self.send.call_count, 2)
+
     def start(self):
         return attempt.Attempt(self.root, self.root, v.ORDER[0], self.launch, self.approve,
                                key='synthetic-only', max_tokens=4096)

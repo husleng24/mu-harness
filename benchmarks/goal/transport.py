@@ -120,11 +120,12 @@ def _exchange(path, key, body, deadline_ms):
             proc.close()
 
 
-def deepseek_meter(book, position, protocol, preflight, key, *, revoked=None):
+def deepseek_meter(book, position, protocol, preflight, key, *, trial=1, revoked=None):
     """Bind one authorized attempt. The trusted caller owns the key and preflight.
 
     Invoke from a spawn-safe POSIX driver. Only Meter.exchange may dispatch,
     after the frozen policy, proof and durable reservation have all passed.
+    An explicitly amended trial=2 still uses the original shared journal.
     """
     terms = meter.approval(book.policy)
     if (terms.get('synthetic', False) is not False or book.policy['service'] != 'DeepSeek'
@@ -138,4 +139,4 @@ def deepseek_meter(book, position, protocol, preflight, key, *, revoked=None):
             raise ValueError('invalid request envelope')
         return _exchange(_PATHS[kind], key, body, deadline_ms)
 
-    return meter.Meter(book, position, protocol, preflight, send_once, revoked=revoked)
+    return meter.Meter(book, position, protocol, preflight, send_once, trial=trial, revoked=revoked)

@@ -398,6 +398,27 @@ class VerifierTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             goal.next_trial(self.root, first, launch)
 
+    def test_invalid_launch_requires_explicit_linked_replacement(self):
+        self.populate()
+        first, second = goal.ORDER[:2]
+        row = self.trials[first]
+        self.rows = self.rows[:self.rows.index(row)+1]
+        self.replace(row, dict(self.read(row), stop='external_invalid', fault_proof_sha256=digest('fault'),
+                               success=False))
+        self.flush()
+        launch = launched(self.manifest, 'A')
+        for pos, trial in [(first, 1), (first, 2), (second, 1)]:
+            with self.assertRaises(ValueError):
+                goal.next_trial(self.root, pos, launch, trial=trial)
+        self.manifest['amendments'].append(dict(position=first, original_sha256=row['sha256'],
+            plan_sha256=self.manifest['plan_sha256'], authorization_sha256=digest('approved')))
+        self.flush()
+        _, prior = goal.next_trial(self.root, first, launch, trial=2)
+        self.assertTrue(prior[-1][3])
+        for pos, trial in [(first, 1), (first, 3), (second, 1), (second, 2)]:
+            with self.assertRaises(ValueError):
+                goal.next_trial(self.root, pos, launch, trial=trial)
+
     def test_partial_is_not_success(self):
         self.flush()
         result = goal.verify(self.root)

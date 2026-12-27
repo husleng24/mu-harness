@@ -102,7 +102,7 @@ def deployment(folder, position, *, closed):
     return dict(deployment=checked, ready=ready, linked=report)
 
 
-def run(private, folder, position, key):
+def run(private, folder, position, key, *, trial=1):
     """Single attempt, no provider call until every admission check and the durable reserve."""
     _, secret = linked_host.endpoint.private(folder)
     try:
@@ -110,16 +110,16 @@ def run(private, folder, position, key):
         plan, prior = registered()
         book = journal.Journal(private, plan)
         observed = load(folder, 'terms.json')
-        v.require(book.closed_history() == prior and position == v.ORDER[len(prior)]
+        v.require(book.closed_history() == prior
                   and position in v.ORDER[:6], 'unreviewed or unexpected trial')
         v.require(folder.parent.resolve() == private.resolve() and key and key.isascii()
-                  and not book.events(position), 'unavailable attempt')
-        save(folder, 'started.json', dict(run=ready['run'], position=position, plan=book.plan,
+                  and not book.events(position, trial=trial), 'unavailable attempt')
+        save(folder, 'started.json', dict(run=ready['run'], position=position, trial=trial, plan=book.plan,
                                           launch_tree=checked['tree'], terms=v.object_digest(observed)))
 
         def admit(raw):
             nonlocal session
-            boot, launch, _ = native_admission.launch(ROOT, position, plan, raw, scope=scope())
+            boot, launch, _ = native_admission.launch(ROOT, position, plan, raw, scope=scope(), trial=trial)
             v.require(session is None, 'repeated launch')
             save(folder, 'boot.json', boot)
             def checkpoint(info):
@@ -129,7 +129,7 @@ def run(private, folder, position, key):
 
             session = native_session.Session(ROOT, private, ready['run'], position, plan, boot, launch,
                                              observed, key, grants=frozenset(scope()['grants']),
-                                             checkpoint=checkpoint)
+                                             checkpoint=checkpoint, trial=trial)
             print('Verified native admission', position, flush=True)
             return session
 
@@ -147,7 +147,54 @@ def run(private, folder, position, key):
         secret.unlink(missing_ok=True)
 
 
-def assemble(private, folder, position, retests):
+def check_reviews(folder, receipt, capture):
+    """Bind each private command and its actual feedback to the pre-dispatch reviews.
+
+    The last action batch may never have reached another model request.
+    Do not infer a visible observation from the terminal report alone.
+    """
+    turns = capture['turns']
+    paths = [f'review-{n+1:02d}.json' for n in range(len(turns))]
+    v.require(sorted(p.name for p in folder.glob('review-*.json')) == paths, 'different disclosure count')
+    outputs, previous, required = {}, 0, set()
+    for name, grant, turn in zip(paths, receipt['grants'], turns, strict=True):
+        review = load(folder, name)
+        votes = [d for d in receipt['votes'] if d['model'] == previous]
+        v.require(review['grant'] == grant and turn['event_id'] == grant['id']
+                  and review['votes'] == votes, 'different disclosure checkpoint')
+        seen = set()
+        for item in review['visible']:
+            key = item['request']
+            v.require(key in outputs and key not in seen and outputs[key] == item, 'unmatched visible output')
+            seen.add(key)
+        v.require(required <= seen, 'missing previous feedback')
+        required = set()
+        for call in turn['calls']:
+            if 'shown_request' in call:
+                key = call['observation']
+                v.require(key not in outputs, 'repeated visible observation')
+                outputs[key] = dict(request=key, status=call['status'], output_sha256=call['visible_output_sha256'])
+                required.add(key)
+        previous = turn['request']
+    v.require(not required, 'feedback after termination')
+
+    ordinary = {str(d['request']): d for d in receipt['votes'] if d['mode'] == 'execute'}
+    v.require(ordinary.keys() == receipt['commands'].keys(), 'missing command material')
+    for key, command in receipt['commands'].items():
+        vote = ordinary[key]
+        request = vote['request']
+        v.require(command['request'] == request and v.sha(command['proposal'].encode()) == vote['arguments_sha256'],
+                  'different reviewed command')
+        if request in outputs:
+            obs = command.get('observation')
+            v.require(type(obs) is dict and obs['status'] == outputs[request]['status']
+                      and v.sha(obs['output'].encode()) == outputs[request]['output_sha256'],
+                      'different command output')
+        else:
+            v.require('observation' not in command, 'unobserved command output')
+
+
+def assemble(private, folder, position, retests, *, trial=1):
     """Prepare a private redacted proposal after checking the independent closure.
 
     Supply reviewed command IDs, including a negative finding for each ordinary
@@ -159,17 +206,18 @@ def assemble(private, folder, position, retests):
     book = journal.Journal(private, plan)
     start = load(folder, 'started.json')
     observed = load(folder, 'terms.json')
-    v.require(position == v.ORDER[len(prior)] and folder.parent.resolve() == private.resolve()
-              and start == dict(run=proof['ready']['run'], position=position, plan=book.plan,
+    v.require(folder.parent.resolve() == private.resolve()
+              and start == dict(run=proof['ready']['run'], position=position, trial=trial, plan=book.plan,
                                 launch_tree=proof['deployment']['tree'], terms=v.object_digest(observed)),
               'different start')
     boot, launch, grader = native_admission.launch(ROOT, position, plan, (folder/'boot.json').read_bytes()[:-1],
-                                                   scope=scope())
+                                                   scope=scope(), trial=trial)
     receipt = load(folder, 'private.json')
     capture = load(folder, 'capture.json')
+    check_reviews(folder, receipt, capture)
     raw = base64.b64decode(receipt['receipt'], validate=True)
-    events = book.events(position)
-    rows = [row for row in book.native_intents(position) if row['stream'] == capture['native']['stream']]
+    events = book.events(position, trial=trial)
+    rows = [row for row in book.native_intents(position, trial=trial) if row['stream'] == capture['native']['stream']]
     v.require(len(rows) == 1+sum(receipt['counts']) and len(rows) < proof['linked']['exchanges']
               and len(events) == len(receipt['grants']) == receipt['counts'][0]
               and book.status()['pending'] is None and set(receipt['commands']) == set(map(str, retests)),
@@ -178,7 +226,7 @@ def assemble(private, folder, position, retests):
     for grant, event, intent in zip(receipt['grants'], events, intents, strict=True):
         end = study_plan.service_deadline(plan['policy'], boot['boot_ms'], event['settled_ms'],
                                            **{k: observed[k] for k in ('model', 'rates', 'reserve_rates')})
-        v.require(grant['deadline_ms'] == end and observed['checked_ms'] <= event['reserved_ms']
+        v.require(grant['trial'] == trial and grant['deadline_ms'] == end and observed['checked_ms'] <= event['reserved_ms']
                   and grant['id'] == event['id'] == intent['id'] and grant['plan_sha256'] == book.plan
                   and grant['body_sha256'] == intent['request_sha256'] == intent['client_sha256']
                   and intent['reply_sha256'] == intent['wire_sha256'], 'different disclosure or settlement')
@@ -188,7 +236,8 @@ def assemble(private, folder, position, retests):
                  votes_sha256=v.object_digest(receipt['votes']), grants_sha256=v.object_digest(receipt['grants']),
                  intents_sha256=v.object_digest(rows), ledger_sha256=v.meter_digest(events))
     checked = native_evidence.review(plan, position, launch, boot, raw, capture, rows, events, votes,
-                                      ended_ms=receipt['ended'], grader=grader, clearance=dict(
+                                      ended_ms=receipt['ended'], grader=grader, trial=trial,
+                                      replaces_sha256=prior[-1][2] if trial == 2 else None, clearance=dict(
                                           source='live', isolated=True, authorized=True, cleanup=True,
                                           pending=False, proof_sha256=v.object_digest(proof)))
     return dict(proof=proof, **checked)
@@ -200,6 +249,7 @@ def main():
     parser.add_argument('private', type=Path)
     parser.add_argument('--folder', type=Path)
     parser.add_argument('--position', choices=v.ORDER[:6])
+    parser.add_argument('--trial', type=int, choices=(1, 2), default=1)
     args = parser.parse_args()
     if args.operation == 'preview':
         plan, conditions = preview(args.private)
@@ -211,10 +261,10 @@ def main():
         # variable or a credential inherited by child processes.
         key = sys.stdin.buffer.read(4097)
         v.require(0 < len(key) <= 4096, 'missing study credential')
-        run(args.private, args.folder, args.position, key.decode('ascii'))
+        run(args.private, args.folder, args.position, key.decode('ascii'), trial=args.trial)
     else:
         tests = {int(k): flag for k, flag in load(args.folder, 'retests.json').items()}
-        proposal = assemble(args.private, args.folder, args.position, tests)
+        proposal = assemble(args.private, args.folder, args.position, tests, trial=args.trial)
         save(args.folder, 'proposal.json', proposal)
         print(v.canonical(proposal['score']))
 

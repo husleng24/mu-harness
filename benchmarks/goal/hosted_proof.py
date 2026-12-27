@@ -40,3 +40,65 @@ def check(proof, data, policy):
               'unmatched hosted review or service')
     v.check_time(policy, terms['checked_ms'], data['events'][-1]['settled_ms'])
     return ready['run']
+
+def interrupted(proof, data, policy):
+    """Check a desktop body timeout and disposal, without asserting a native exit or a grade."""
+    from datetime import datetime
+    ready, job, deployment = proof['ready'], proof['job'], proof['deployment']
+    events, terms = data['events'], proof['terms']
+    v.require(data['stop'] == 'external_invalid' and data['activity'] == 'unavailable'
+              and data['success'] is False and data['independent'] is False
+              and not any(k in data for k in ('delivery', 'rewards', 'git_commit', 'diff_sha256', 'verified'))
+              and v.object_digest(proof) == data['fault_proof_sha256']
+              and v.object_digest(proof['trace']) == data['trace_sha256']
+              and proof['ledger_sha256'] == data['ledger_sha256'] == v.meter_digest(events)
+              and proof['boot_sha256'] == data['launch_sha256'], 'unmatched interruption')
+    v.require(ready['mode'] == 'trial' and ready['tag'] == 'ready'
+              and re.fullmatch('[1-9][0-9]{10,13}', ready['run'])
+              and all(ready[k] == job[k] for k in ('job', 'run', 'head'))
+              and job['labels'] == ['ubuntu-24.04'] and v.integer(job['attempt']) == 1
+              and job['head'] == deployment['head'] != deployment['before']
+              and deployment['branch'] == 'bench/r34-controls-01' and deployment['slot'] == data['task']
+              and deployment['client'] == 'mu-'+data['version'].lower()
+              and job['wait'] == job['result'] == 'cancelled' and job['ready'] == job['clean'] == 'success'
+              and job['terminal'] == 'skipped' and proof['desktop_key_removed'] is True,
+              'unconfirmed interruption cleanup')
+    for key in ('archive_sha256', 'payload_sha256', 'server_sha256', 'client_sha256'):
+        v.fingerprint(ready[key])
+    trace = proof['trace']
+    for key in ('log_sha256', 'intents_sha256', 'reviews_sha256'):
+        v.fingerprint(trace[key])
+    stop = trace['stopped_ms']
+    v.require(trace['phase'] == 'outer_https_response_body_timeout'
+              and trace['headers'] == v.integer(trace['bodies'], len(events))+1
+              and trace['settled'] == len(events) and trace['last_intent'] == 'read_file'
+              and trace['last_observation'] is None and trace['git_approvals'] == 0
+              and trace['terminal'] is None and events[-1]['settled_ms'] <= trace['last_intent_ms'] < stop
+              and stop == data['elapsed_ms']+events[0]['reserved_ms']
+              and job['completed'].endswith('Z')
+              and stop <= datetime.fromisoformat(job['completed'].replace('Z', '+00:00')).timestamp()*1000
+              and terms['checked_ms'] <= events[0]['reserved_ms']
+              and all(terms[k] == policy[k] for k in ('rates', 'reserve_rates', 'model')),
+              'unproven transport stop')
+    v.check_time(policy, terms['checked_ms'], events[-1]['settled_ms'])
+    return ready['run']
+
+def amendment(root, plan, item):
+    """Bind an approved replacement to its original evidence and a distinct synthetic preflight."""
+    auth = v.artifact(root, item['authorization'], item['authorization_sha256'])
+    v.require(all(auth[k] == item[k] for k in ('position', 'plan_sha256', 'original_sha256'))
+              and auth['approval_sha256'] == plan['approval']['sha256']
+              and auth['total_units'] == plan['policy']['total_units'] and v.integer(auth['trial']) == 2
+              and v.label(auth['consent']), 'mismatched replacement approval')
+    pre = v.artifact(root, auth['preflight'], auth['preflight_sha256'])
+    ready, linked = pre['ready'], pre['linked']
+    v.require(pre['synthetic'] is True and v.integer(pre['model_requests']) == 0
+              and pre['state'] == 'completed' and pre['unmounted'] is True
+              and ready['tag'] == 'ready' and linked['tag'] == 'linked'
+              and ready['head'] == pre['deployment']['head']
+              and all(ready[k] == linked[k] for k in ('run', 'head', 'job', 'client_sha256', 'server_sha256'))
+              and linked['tls'] == 'TLSv1.3' and linked['cleanup'] is True,
+              'incomplete transport preflight')
+    for key in ('review_sha256', 'desktop_sha256', 'result_sha256'):
+        v.fingerprint(pre[key])
+    return linked['run']

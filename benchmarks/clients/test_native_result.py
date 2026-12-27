@@ -33,8 +33,8 @@ def vote(seq, model, action, allow):
                 arguments_sha256=sha(b'{}') if action else TASK, allowed=allow)
 
 
-def model(index, request):
-    return dict(position=POSITION, kind='model', request=request, id='R34-D1-A-1-'+str(index), protocol='chat',
+def model(index, request, trial=1):
+    return dict(position=POSITION, kind='model', request=request, id=f'R34-D1-A-{trial}-{index}', protocol='chat',
                 client_sha256='a'*64, request_sha256='a'*64, reply_sha256='b'*64, wire_sha256='b'*64)
 
 
@@ -77,6 +77,22 @@ class NativeResult(unittest.TestCase):
         self.assertNotIn('success', result)
         self.assertNotIn('delivered', result)
         self.assertNotIn('DECISION', str(result))
+
+    def test_replacement_requires_its_own_explicit_number_and_every_model_id(self):
+        replacement = rows(OPEN, dict(FIRST, id='R34-D1-A-2-1'), READ, dict(SECOND, id='R34-D1-A-2-2'))
+        result = check(history=replacement, trial=2)
+        self.assertEqual(result['state'], 'completed')
+        self.assertNotEqual(result['intents_sha256'], check()['intents_sha256'])
+        with self.assertRaises(ValueError):
+            check(history=replacement)
+        for trial in (0, True, 2.0, '2', 3, None):
+            with self.subTest(trial=trial), self.assertRaises(ValueError):
+                check(history=replacement, trial=trial)
+        for ident in ('R34-D1-A-1-2', 'R34-D1-A-2-1', 'R34-D2-A-2-2', 'R34-D1-A-2-02'):
+            changed = deepcopy(replacement)
+            changed[-1]['intent']['id'] = ident
+            with self.subTest(ident=ident), self.assertRaises(ValueError):
+                check(history=changed, trial=2)
 
     def test_receipt_binds_journal_bytes_not_just_the_number_of_votes(self):
         changed = deepcopy(ROWS)

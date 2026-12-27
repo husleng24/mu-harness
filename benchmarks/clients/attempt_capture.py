@@ -209,12 +209,12 @@ class AttemptCapture:
                                 response_sha256=v.object_digest(output), calls=[]))
         return dict(kind='model', request=request, client_sha256=v.sha(body), wire_sha256=v.sha(wire))
 
-    def finish(self, raw, returncode, counts, rows, *, position, stream, changes=None):
+    def finish(self, raw, returncode, counts, rows, *, position, stream, changes=None, trial=1):
         _check(not self._closed)
         self._closed = True
         try:
             native = native_result.check(raw, returncode, counts, rows, position=position, stream=stream,
-                                         requests=self._requests, task_sha256=v.sha(self._task))
+                                         requests=self._requests, task_sha256=v.sha(self._task), trial=trial)
             _check(self._pending is None)
             turns = iter(self._turns)
             for recorded, captured in zip(rows, self._intents, strict=True):

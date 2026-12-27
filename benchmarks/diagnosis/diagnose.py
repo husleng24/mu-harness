@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from verify_goal import fingerprint, integer, label, live, object_digest, parse, recorded, require
+from verify_goal import ORDER, fingerprint, integer, label, live, object_digest, parse, recorded, require
 
 CAPACITY = b'Chat request exceeds byte capacity before transmission'
 
@@ -64,6 +64,19 @@ def linked(trace, artifact):
             and artifact['plan_sha256'] == trace['scope_sha256']
             and [e['id'] for e in artifact['events']] == [t['event_id'] for t in trace['turns']],
             'missing or inconsistent trial link')
+    if 'native' in trace or 'replaces_sha256' in artifact:
+        position = trace.get('native', {}).get('position')
+        trial = trace['trial']
+        require(position in ORDER[:6] and position.split('/')[1:] == [trace['task'], trace['version']]
+                and trial in (1, 2), 'different native diagnostic')
+        prefix = position.replace('/', '-') + f'-{trial}-'
+        require(all(t['event_id'] == prefix+str(n) for n, t in enumerate(trace['turns'], 1)),
+                'different native trial events')
+        if trial == 2:
+            fingerprint(trace.get('replaces_sha256'))
+            require(trace['replaces_sha256'] == artifact.get('replaces_sha256'), 'different original artifact')
+        else:
+            require('replaces_sha256' not in trace and 'replaces_sha256' not in artifact, 'unexpected replacement')
     for field in ('version_sha256', 'ledger_sha256'):
         fingerprint(trace[field])
     terminal = artifact['stop']

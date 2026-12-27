@@ -28,8 +28,10 @@ def _digest(value):
     _require(type(value) is str and len(value) == 64 and re.fullmatch('[0-9a-f]{64}', value))
 
 
-def _intents(rows, counts, position, stream, requests, task):
+def _intents(rows, counts, position, stream, requests, task, trial):
     _require(type(position) is str and position in v.ORDER and not position.endswith(('/Pi', '/Codex')))
+    _require(_integer(trial) in (1, 2))
+    prefix = position.replace('/', '-') + f'-{trial}-'
     _require(_integer(stream) and 1 <= _integer(requests) <= 70)
     _require(type(rows) is list and 1 <= len(rows) <= 1+9*requests)
     _require(type(counts) is tuple and len(counts) == 3 and all(_integer(n) <= 8*requests for n in counts))
@@ -64,7 +66,7 @@ def _intents(rows, counts, position, stream, requests, task):
                 _digest(item[key])
             _require(item['client_sha256'] == item['request_sha256'] and item['reply_sha256'] == item['wire_sha256'])
             models.append(request)
-            _require(len(models) <= requests and item['id'] == position.replace('/', '-')+'-1-'+str(len(models)))
+            _require(len(models) <= requests and item['id'] == prefix+str(len(models)))
     allowed = sum(votes.values())
     _require(counts == (len(models), allowed, len(votes)-allowed))
     return rows[0]['intent']['allowed'], models, votes
@@ -176,11 +178,13 @@ def _terminal(lines, attempt, models, votes, requests):
     return ('unknown' if unknown else state), failure, state == 'budget', outcomes
 
 
-def check(raw, returncode, counts, rows, *, position, stream, requests, task_sha256):
+def check(raw, returncode, counts, rows, *, position, stream, requests, task_sha256, trial=1):
     """Reconcile one bounded stderr capture against one trusted native stream.
 
     Supply the actual exit code, serve_submission tuple, the selected stream's
-    native_intents rows, and independent launch identifiers. Read MAX_BYTES+1
+    native_intents rows, and independent launch identifiers. Supply trial=2
+    only for a separately approved replacement. The IDs bind that selection
+    to this stream but cannot establish authorization. Read MAX_BYTES+1
     bytes at most from that launch's exclusive pipe. The driver must verify
     EOF, process identity and teardown. Identical diagnostic bytes contain no
     stream identifier and cannot independently establish freshness.
@@ -190,7 +194,7 @@ def check(raw, returncode, counts, rows, *, position, stream, requests, task_sha
     unknown_effects marks unresolved native evidence, not a project audit.
     """
     try:
-        opened, models, votes = _intents(rows, counts, position, stream, requests, task_sha256)
+        opened, models, votes = _intents(rows, counts, position, stream, requests, task_sha256, trial)
         _require(type(raw) is bytes and 0 < len(raw) <= MAX_BYTES and raw.endswith(b'\n'))
         _require(type(returncode) is int and returncode in (0, 1, 3))
         lines = raw[:-1].decode('ascii').split('\n')

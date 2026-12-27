@@ -278,3 +278,19 @@ unzip -p "$tmp/control.zip" "D$n.json" | cmp - "docs/acceptance/r34-r41/evidence
 | D1/A 准备 2 | [420477c](https://github.com/husleng24/mu-harness/actions/runs/52071242118/job/161006341756) | 相同公开镜像 manifest 和 config 已恢复。已验证输入、构建、磁盘与启动，等待 Mac 附着超时，2026-12-27 06:59:49 UTC 已退出。Mac 的 `gh run list` 查询长时间未返回，未取就绪凭证，已确认无调用并清除未用私钥。 | 0 次，无预留 |
 
 后续启动改为按确切 head SHA 直接读取 GitHub Actions 的公开运行信息，每次读取限制 25 秒，只取对应既有工作流、分支、触发者和首次运行。依次验证就绪归档、机器绑定、预算与服务条件。任何实际模型提交或客机效果均不重发。
+
+### D1 A 版首试的外层传输中断
+
+2026-12-27 [4061d4f 的正式试次](https://github.com/husleng24/mu-harness/actions/runs/52072325235/job/161009751806)在 UTC 07:06:06.162 首次预留，07:10:45.512 核销第 33 次调用，07:11:06.246 Mac 已记录终止。33 个真实调用，输入 414097 token，其中命中 83968，未命中 330129，输出 16926。按[服务单价](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)每百万 token 分别 ¥0.02、¥1、¥4，合计 ¥0.39951236。无未决预留。核费与模型返回后的客机状态分开处理。
+
+[账单和试次](evidence/trial-r34-d1-a-1.json)与[故障证据](evidence/hosted-d1-a-1.json)逐项复核。受保护账本共 130 条放行意图，含开通、33 个回复、96 个工具提议。55 个读取获准，11 个普通执行获准，30 个 Bash 提议被拒绝。前 94 个观察实际进入模型输入，63 个正常，1 个错误，30 个拒绝。最后两个读取的请求号为 128 和 129，缺少后续模型输入。没有写入工具或 Git 交付授权。普通命令可改副本，缺少最终版本观测，不能断言没有改动。
+
+Mac 的 133 个 HTTPS 请求收到了响应头，132 个收到了完整正文。最后一项已通过状态和类型检查，读取正文时在 `channel_test.py` 的 `response.read` 抛出 TimeoutError。该位置对应本轮本地 ca23ff2 的第 272 行。托管端同一代码只有处理后才能给出正常响应头。断点位于外层 HTTP，无法认定是 Mac 代理、隧道还是上游链路丢失数据。没有收到客户端终态，不能把传输超时归给任务求解、模型或判题。未重发最后一帧。
+
+Mac 停止放行并删除端点私钥。`gh run cancel 52072325235 -R husleng24/mu-harness` 后，`gh api repos/husleng24/mu-harness/actions/jobs/161009751806` 显示等待步骤取消、回执跳过、临时文件清理和作业收尾成功，UTC 07:12:01 已终止。[托管 runner 生命周期](https://docs.github.com/en/actions/how-tos/manage-runners/github-hosted-runners/use-github-hosted-runners)规定任务结束即释放独立虚拟机。此次清理依据为外层一次性机器终止、无对外交付和账本无预留。没有客机内部正常卸载或独立判题回执。故按第 4 节将首次标为 `external_invalid`，保留缺测，原始费用计入组别与全轮。
+
+### 原题替代前的验证
+
+[用户授权](evidence/authorization-d1-a-2.json)仅对应 `R34/D1/A` 的首次摘要 `f0f8b32b3e0f303ea775357bb7ddc98ad2fca6e5d11e43307928267f8046f707`。原始计划和批准文件摘要均保持。Mac 连接和头阶段各限 15 秒，已通过头校验的正文改为独立累计 60 秒，逐次收紧剩余时间。超时报告阶段和已读字节数。无重发，不改变 3 小时、70 次、¥10 和全轮 ¥30 的约束。
+
+`python3 -B benchmarks/clients/test_channel_test.py` 共 10 项。模拟 40 秒和 19 秒分段返回、分块传输、超时、错误长度和一次发送上限。[8363db4 的作业](https://github.com/husleng24/mu-harness/actions/runs/52073699964/job/161014105460)使用相同的临时分支模板，Mac 改用 `python3 -IB benchmarks/clients/native_desktop.py "$folder" --run "$run"` 做合成控制。`mode=trial` 仅标记模板。实际使用 6 个合成回复，0 个真实模型请求。确认 20 个加密交换、编辑和回读、单独提交、卸载和独立判分，原测试 1404/1404，新测试 0/108，符合无关修改的预期。[回执摘要](evidence/transport-d1-a.json)标注为 synthetic，不能充当自主试次。该控制验证修正后的完整流程，尚不能保证长连接不再中断。

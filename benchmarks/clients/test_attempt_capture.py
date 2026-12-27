@@ -24,7 +24,7 @@ def vote(seq, request, origin, index, message):
 
 class Capture(unittest.TestCase):
     def observe(self, *, terminal=result.RAW, status=0, counts=(2, 1, 0), output='m'*25,
-                key='opaque-id', position=result.POSITION, edits=None, alter=None, allow=True):
+                key='opaque-id', position=result.POSITION, edits=None, alter=None, allow=True, trial=1):
         task = b'public'
         initial = example.body(task=task)
         reply = response()
@@ -50,7 +50,20 @@ class Capture(unittest.TestCase):
         for req, res in frames[:sum(counts)+1]:
             c.request(req)
             c.response(res)
-        return c.finish(terminal, status, counts, rows[:sum(counts)+1], position=position, stream=4, changes=edits)
+        return c.finish(terminal, status, counts, rows[:sum(counts)+1], position=position, stream=4,
+                        changes=edits, trial=trial)
+
+    def test_replacement_capture_uses_exactly_the_selected_trial_ids(self):
+        def replacement(rows, frames):
+            rows[1]['intent']['id'] = 'R34-D1-A-2-1'
+            rows[3]['intent']['id'] = 'R34-D1-A-2-2'
+
+        report = self.observe(alter=replacement, trial=2)
+        self.assertEqual([t['event_id'] for t in report['turns']], ['R34-D1-A-2-1', 'R34-D1-A-2-2'])
+        with self.assertRaises(ValueError):
+            self.observe(alter=replacement)
+        with self.assertRaises(ValueError):
+            self.observe(trial=2)
 
     def test_redacted_report_matches_diagnosis_and_ignores_transport_ids(self):
         proof = dict(before_sha256='a'*64, after_sha256='b'*64)

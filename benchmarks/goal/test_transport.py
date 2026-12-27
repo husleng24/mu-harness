@@ -184,6 +184,18 @@ class Gate(unittest.TestCase):
         send.assert_not_called()
         self.assertIsNone(self.book.status()['pending'])
 
+    def test_explicit_replacement_without_amendment_cannot_spawn_as_trial_one(self):
+        def preflight(*args):
+            return dict(self.approve(*args), trial=2)
+
+        with patch.object(transport, '_exchange') as send:
+            gate = transport.deepseek_meter(self.book, test_meter.POSITION, 'chat', preflight, TOKEN, trial=2)
+            with self.assertRaisesRegex(meter.Stopped, 'reservation'):
+                gate.exchange('second', test_meter.payload(test_meter.wire('chat')[0]))
+            send.assert_not_called()
+        self.assertFalse(self.book.events(test_meter.POSITION))
+        self.assertFalse(self.book.events(test_meter.POSITION, trial=2))
+
     def test_capacity_before_process(self):
         request = test_meter.wire('chat')[0]
         request['messages'][0]['content'] = 'x' * 1048576

@@ -1,4 +1,4 @@
-"""Bind one measured first attempt to verified evidence and an existing private journal."""
+"""Bind one measured attempt to verified evidence and an existing private journal."""
 from clients import attempt_wire
 from clients.exchange import ClientExchange, protocol_for
 from . import journal, meter, transport
@@ -22,8 +22,9 @@ class Attempt:
     disclosure and isolation. This class never runs a project or grades a result.
     """
 
-    def __init__(self, root, private, position, launch, review, *, key, max_tokens):
-        plan, prior = v.next_trial(root, position, launch)
+    def __init__(self, root, private, position, launch, review, *, key, max_tokens, trial=1):
+        plan, prior = v.next_trial(root, position, launch, trial=trial)
+        self._trial = trial
         _, task, version = position.split('/')
         policy = plan['policy']
         v.require(policy['accelerator'] == 'kvm' and callable(review)
@@ -44,7 +45,7 @@ class Attempt:
             self._reply_deadline = proof['deadline_ms']
             return proof
 
-        gate = transport.deepseek_meter(self._book, position, protocol_for(client), preflight, key,
+        gate = transport.deepseek_meter(self._book, position, protocol_for(client), preflight, key, trial=trial,
                                         revoked=lambda: self._stopped)
         self._binding = ClientExchange(client, gate, max_tokens=max_tokens)
         self._position = position
@@ -70,9 +71,9 @@ class Attempt:
     def _post(self, binding, body):
         # Two independently created bindings for the same position cannot each
         # spend the first request. The database rejects reuse before transmission.
-        rid = self._position.replace('/', '-') + '-1-' + str(self._count+1)
+        rid = self._position.replace('/', '-') + f'-{self._trial}-' + str(self._count+1)
         wire, receipt = binding.exchange(rid, body)
-        events = self._book.events(self._position)
+        events = self._book.events(self._position, trial=self._trial)
         if len(events) != self._count+1 or events[-1]['id'] != rid or receipt['id'] != rid:
             raise meter.Stopped('unmatched attempt receipt')
         if self._stopped:
@@ -106,7 +107,7 @@ class Attempt:
                       and not self._stopped, 'unconfirmed submission record')
             sequence += 1
             deadline = self._reply_deadline if intent['kind'] == 'model' else None
-            stream = self._book.record_native(stream, sequence, intent, deadline_ms=deadline)
+            stream = self._book.record_native(stream, sequence, intent, trial=self._trial, deadline_ms=deadline)
             v.require(not self._stopped, 'revoked submission')
 
         def vote(seq, request, model, action, name, arguments):

@@ -6,6 +6,7 @@ import sqlite3
 import stat
 import sys
 import time
+from types import MappingProxyType
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import verify_goal as v
@@ -53,14 +54,15 @@ class Journal:
         self.policy = v.parse(v.canonical(manifest['policy']))
         self._policy_digest = v.object_digest(self.policy)
         v.require(self.policy['total_units'] <= LIMIT, 'unsupported accounting range')
-        self.revisions = {}
+        revisions = {}
         for item in manifest['amendments']:
-            key = item['position']
-            v.require(key in v.ORDER and key not in self.revisions and item['plan_sha256'] == self.plan,
+            key = item.get('position')
+            v.require(key in v.ORDER and key not in revisions and item.get('plan_sha256') == self.plan,
                       'invalid amendment')
-            v.fingerprint(item['authorization_sha256'])
-            v.fingerprint(item['original_sha256'])
-            self.revisions[key] = item['original_sha256']
+            v.fingerprint(item.get('authorization_sha256'))
+            v.fingerprint(item.get('original_sha256'))
+            revisions[key] = item['original_sha256']
+        self.revisions = MappingProxyType(revisions)
 
     @contextmanager
     def transaction(self, initial=False):
@@ -106,6 +108,7 @@ class Journal:
         v.require(balance['pending'] is None, 'unsettled request')
         attempts = db.execute('SELECT position,trial,artifact,invalid FROM attempts ORDER BY rowid')
         for position, trial, digest, invalid in attempts:
+            self._check_trial(db, position, trial)
             v.require(digest is not None and invalid in (0, 1), 'open attempt')
             v.fingerprint(digest)
             rows = db.execute('''SELECT id,reserved,charged,event FROM requests
@@ -131,25 +134,29 @@ class Journal:
             self._finish(db, position, digest, trial, invalid)
             v.require(self._history(db) == reviewed, 'different reviewed history')
 
+    def _check_trial(self, db, position, trial):
+        # Amendments do not change the frozen plan digest. A stale Journal
+        # must not continue a replacement opened by a different caller.
+        if v.integer(trial, 1) == 1:
+            return
+        first = db.execute('SELECT artifact,invalid FROM attempts WHERE position=? AND trial=1',
+                           (position,)).fetchone()
+        v.require(trial == 2 and position in self.revisions and first == (self.revisions[position], 1),
+                  'unapproved replacement')
+
     def _open(self, db, position, trial, now):
         v.require(position in v.ORDER or position in CONTROLS, 'unknown assignment')
         key = (position, trial)
-        v.integer(trial, 1)
+        self._check_trial(db, position, trial)
         active = db.execute('SELECT position,trial,started_ms FROM attempts WHERE artifact IS NULL').fetchall()
         if active:
             v.require(len(active) == 1 and active[0][:2] == key, 'finish prior attempt first')
             v.require(0 <= now-active[0][2] < self.policy['max_ms'], 'attempt deadline')
             return active[0][2]
-        previous = db.execute('SELECT artifact,invalid FROM attempts WHERE position=? ORDER BY trial',
-                              (position,)).fetchall()
-        if trial == 1:
-            v.require(not previous, 'no retry')
-            if position in v.ORDER:
-                complete = {key for key, in db.execute('SELECT position FROM attempts WHERE invalid=0')}
-                v.require(set(v.ORDER[:v.ORDER.index(position)]) <= complete, 'out of order')
-        else:
-            v.require(trial == 2 and position in self.revisions
-                      and previous == [(self.revisions[position], 1)], 'unapproved replacement')
+        v.require(not db.execute('SELECT 1 FROM attempts WHERE position=? AND trial>=?', key).fetchone(), 'no retry')
+        if position in v.ORDER:
+            complete = {key for key, in db.execute('SELECT position FROM attempts WHERE invalid=0')}
+            v.require(set(v.ORDER[:v.ORDER.index(position)]) <= complete, 'out of order')
         db.execute('INSERT INTO attempts VALUES (?,?,?,NULL,NULL)', (*key, now))
         return now
 
@@ -209,10 +216,11 @@ class Journal:
                        (charged, v.canonical(event), request_id))
         return event
 
-    def record_native(self, stream, sequence, intent, *, deadline_ms=None):
+    def record_native(self, stream, sequence, intent, *, trial=1, deadline_ms=None):
         """Commit a redacted release intent. This cannot establish receipt or execution.
 
-        Pass None on open, then the returned stream ID on each following frame.
+        Pass None on open, then the returned global stream ID on each following
+        frame with the same trial. A fresh opening supersedes any earlier one.
         Pre-dispatch refusals create no attempt. A narrower reply deadline
         is absolute UTC milliseconds. Expiry during COMMIT retains the intent
         but prevents the caller from releasing the frame.
@@ -239,8 +247,9 @@ class Journal:
         with self.transaction() as db:
             now = time.time_ns() // 1_000_000
             v.require(not self._balance(db)['pending'], 'pending submission charge')
-            current = db.execute('SELECT started_ms,artifact FROM attempts WHERE position=? AND trial=1',
-                                 (position,)).fetchone()
+            self._check_trial(db, position, trial)
+            current = db.execute('SELECT started_ms,artifact FROM attempts WHERE position=? AND trial=?',
+                                 (position, trial)).fetchone()
             if opening:
                 v.require(sequence == 1 and not current, 'already started')
                 stream, = db.execute('SELECT COALESCE(MAX(stream),0)+1 FROM native_intents').fetchone()
@@ -249,27 +258,52 @@ class Journal:
                 v.require(current and current[1] is None and 0 <= now-current[0] < self.policy['max_ms'],
                           'inactive submission')
                 cutoff = min(current[0] + self.policy['max_ms'], v.check_time(self.policy, current[0], now))
-                last = db.execute('''SELECT sequence,at_ms FROM native_intents WHERE position=? AND stream=?
-                                     ORDER BY sequence DESC LIMIT 1''', (position, stream)).fetchone()
-                v.require(last and sequence == last[0]+1 and now >= last[1], 'missing prior intent')
-                recent = db.execute('''SELECT id,event FROM requests WHERE position=? AND trial=1
-                                       ORDER BY rowid DESC LIMIT 1''', (position,)).fetchone()
-                v.require(recent and v.parse(recent[1])['settled_ms'] <= now
-                          and (intent['kind'] != 'model' or intent['id'] == recent[0]), 'unsettled release')
+                self._native_predecessor(db, position, trial, stream, sequence, intent, now)
             if deadline_ms is not None:
                 cutoff = min(cutoff, v.integer(deadline_ms, 1))
                 v.require(now < cutoff, 'expired native reply')
+            # Preserve the original table and trial-one bytes. A reservation
+            # cannot identify a stream since open votes precede reservation.
+            stored = intent if trial == 1 else dict(intent, trial=trial)
             db.execute('INSERT INTO native_intents VALUES (?,?,?,?,?)',
-                       (position, stream, sequence, now, v.canonical(intent)))
+                       (position, stream, sequence, now, v.canonical(stored)))
         v.require(now <= time.time_ns() // 1_000_000 < cutoff, 'expired native release')
         return stream
 
-    def native_intents(self, position):
-        """Read durable release intentions in order, including pre-dispatch refusals."""
+    def _native_predecessor(self, db, position, trial, stream, sequence, intent, now):
+        # One native batch contains a model reply and up to eight votes.
+        rows = db.execute('''SELECT stream,sequence,at_ms,intent FROM native_intents WHERE position=?
+                             ORDER BY stream DESC, sequence DESC LIMIT 9''', (position,)).fetchall()
+        v.require(rows and rows[0][0] == v.integer(stream, 1) and sequence == rows[0][1]+1
+                  and now >= rows[0][2], 'missing prior intent')
+        batch = [v.parse(data) for s, _, _, data in rows if s == stream]
+        v.require(all(row.get('trial', 1) == trial for row in batch)
+                  and intent['request'] > batch[0]['request']
+                  and (sequence != 2 or batch[0]['allowed']), 'stale or refused native stream')
+        prior = next((row for row in batch if row['kind'] == 'model'), None)
+        recent = db.execute('''SELECT id,event FROM requests WHERE position=? AND trial=?
+                               ORDER BY rowid DESC LIMIT 1''', (position, trial)).fetchone()
+        v.require(recent and v.parse(recent[1])['settled_ms'] <= now, 'unsettled release')
+        if intent['kind'] == 'model':
+            v.require(intent['id'] == recent[0] and (sequence == 2 or prior and prior['id'] != intent['id']),
+                      'stale model release')
+        else:
+            v.require(prior and prior['id'] == recent[0] and prior['request'] == intent['model']
+                      and intent['action'] <= 8 and intent['request'] == intent['model']+intent['action'],
+                      'stale action approval')
+
+    def native_intents(self, position, *, trial=1):
+        """Read just this trial's release intentions, including pre-dispatch refusals."""
+        v.require(v.integer(trial, 1) <= 2, 'invalid attempt')
         with self.transaction() as db:
             rows = db.execute('''SELECT stream,sequence,at_ms,intent FROM native_intents
                                  WHERE position=? ORDER BY stream,sequence''', (position,))
-            return [dict(stream=s, sequence=n, at_ms=at, intent=v.parse(data)) for s, n, at, data in rows]
+            selected = []
+            for stream, seq, at, data in rows:
+                item = v.parse(data)
+                if item.pop('trial', 1) == trial:
+                    selected.append(dict(stream=stream, sequence=seq, at_ms=at, intent=item))
+            return selected
 
     def events(self, position, *, trial=1):
         """Return accounting fields for the verifier in dispatch order; never omit a pending row."""
@@ -286,6 +320,7 @@ class Journal:
 
     def _finish(self, db, position, artifact_sha256, trial, invalid):
         v.fingerprint(artifact_sha256)
+        self._check_trial(db, position, trial)
         v.require(type(invalid) is bool and (not invalid or position in v.ORDER), 'invalid closure')
         v.require(self._balance(db)['pending'] is None, 'unreconciled request')
         changed = db.execute('''UPDATE attempts SET artifact=?,invalid=?

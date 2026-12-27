@@ -207,8 +207,9 @@ def _activity(turns, rows, events, votes, end, ended):
     return activity, facts
 
 
-def review(manifest, position, launch, boot, raw, capture, rows, events, votes, *, ended_ms, grader, clearance):
-    """Return row, artifact, trace and score for one first attempt from a trusted desktop.
+def review(manifest, position, launch, boot, raw, capture, rows, events, votes, *, ended_ms, grader, clearance,
+           trial=1, replaces_sha256=None):
+    """Return row, artifact, trace and score for one attempt from a trusted desktop.
 
     Require the exact admitted manifest and Attempt launch, verify_launch's boot,
     authenticated native_receipt.review bytes, and unmodified AttemptCapture.finish
@@ -228,11 +229,24 @@ def review(manifest, position, launch, boot, raw, capture, rows, events, votes, 
     and the entire private journal. This function cannot authenticate the caller.
     Never publish a synthetic test. For a reviewed live trial write canonical JSON
     plus LF to artifact['trace'] and row['artifact'], append the row, verify the
-    whole study and only then close_reviewed. No partial recovery or replacement.
+    whole study and only then close_reviewed. For an approved replacement pass
+    trial=2 and replaces_sha256 from the independently reviewed invalid first
+    artifact. An amendment alone does not prove that the first trial was invalid.
     """
     try:
         v.require(position in v.ORDER[:6] and type(raw) is bytes and 0 < len(raw) <= 262144,
                   'unsupported diagnostic')
+        v.require(v.integer(trial, 1) <= 2, 'unsupported trial')
+        if trial == 2:
+            matches = [a for a in manifest['amendments'] if a['position'] == position]
+            v.require(len(matches) == 1, 'missing or duplicate replacement amendment')
+            amendment = matches[0]
+            v.fingerprint(amendment['authorization_sha256'])
+            v.fingerprint(replaces_sha256)
+            v.require(amendment['plan_sha256'] == manifest['plan_sha256']
+                      and amendment['original_sha256'] == replaces_sha256, 'different replacement amendment')
+        else:
+            v.require(replaces_sha256 is None, 'unexpected replacement digest')
         stage, task, version = position.split('/')
         _fields(clearance, 'source isolated authorized pending cleanup proof_sha256')
         v.fingerprint(clearance['proof_sha256'])
@@ -247,7 +261,7 @@ def review(manifest, position, launch, boot, raw, capture, rows, events, votes, 
         _fields(capture, 'native turns stop')
         native = native_result.check(base64.b64decode(end['stderr'], validate=True), end['returncode'],
                                      tuple(end['counts']), rows, position=position, stream=rows[0]['stream'],
-                                     requests=policy['max_requests'], task_sha256=boot['task_sha256'])
+                                     requests=policy['max_requests'], task_sha256=boot['task_sha256'], trial=trial)
         v.require(v.canonical(native) == v.canonical(capture['native']) and not native['unknown_effects']
                   and native['posts'] == len(events) > 0, 'unmatched or unresolved native result')
         turns, stop = deepcopy(capture['turns']), capture['stop']
@@ -258,12 +272,14 @@ def review(manifest, position, launch, boot, raw, capture, rows, events, votes, 
                   and stop['memory_error'] in ('none', 'unknown'), 'conflicting stopping evidence')
         activity, facts = _activity(turns, rows, events, votes, end, ended_ms)
         delivery = _delivery(manifest, task, receipt, grader)
-        shared = dict(kind='autonomous', source=clearance['source'], trial=1, task=task, version=version,
+        shared = dict(kind='autonomous', source=clearance['source'], trial=trial, task=task, version=version,
                       version_sha256=launch['version_sha256'], ledger_sha256=v.meter_digest(events))
+        if trial == 2:
+            shared['replaces_sha256'] = replaces_sha256
         trace = dict(shared, scope_sha256=manifest['plan_sha256'], turns=turns, facts=facts, stop=stop,
                      delivery=delivery, native=native, votes={str(k): d for k, d in votes.items()},
                      commands=end['commands'], ended_ms=ended_ms)
-        name = position.replace('/', '-').lower()+'-1'
+        name = position.replace('/', '-').lower()+f'-{trial}'
         grade = receipt['independent']
         verified = delivery['outcome'] == 'verified'
         reason = stop['kind'] if stop['kind'] != 'other' else native['failure'] or native['state']
@@ -284,7 +300,9 @@ def review(manifest, position, launch, boot, raw, capture, rows, events, votes, 
         else:
             data.update(nop_receipt=grade)
         row = dict(stage=stage, task=task, version=version, platform='linux', commit=commit, kind='trial',
-                   trial=1, artifact=f'evidence/trial-{name}.json', sha256=v.sha((v.canonical(data)+'\n').encode()))
+                   trial=trial, artifact=f'evidence/trial-{name}.json', sha256=v.sha((v.canonical(data)+'\n').encode()))
+        if trial == 2:
+            row['replaces_sha256'] = replaces_sha256
         diagnose.analyze(trace, data)
         score = v.score(manifest, row, data, dict(units=0, requests=set(), traces=set()), grader)
         return dict(row=row, artifact=data, trace=trace, score=score)

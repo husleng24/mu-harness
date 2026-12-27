@@ -157,3 +157,11 @@ reply_bytes = client.exchange(request_id, body_bytes)
 `native_session` 在本机写入付费派发前的脱敏检查点，记录当前已审核的请求摘要、能看见的观察及工具结果摘要、摘要窗口和上一批投票。它只证明外发复核，不证明已经派发，更不证明模型使用了某条观察。正式派发与费用仍以唯一账本为准。`meter` 在确认收到 HTTP 状态码时允许本机报告固定阶段和状态码；响应正文不会进入错误文本。模拟 HTTP 429 时保留原预留。
 
 曾在临时目录删除首试轨迹，R39 尚未开始时仍能通过关账前复核。现在每个已登记原生 D 首试关账前读取对应轨迹，核对身份、事件、摘要和终态。R39 比较必须沿用原文件。`(cd benchmarks/goal && python3 -B -m unittest test_meter test_native_session test_native_evidence test_diagnostic_driver)` 38 项通过，`python3 -B benchmarks/test_verify_goal.py` 31 项通过。
+
+## 已核销的外部故障与批准替代
+
+[实测断点](trials.md#d1-a-版首试的外层传输中断)使用原始账本全部核销行，缺少终态测量的试次不能把动作数、重复数和复测填写为零。先比对故障证明、就绪归档、实际启动、独立作业状态、最后一项授权和销毁结果。账本无预留且效果可界定后，保留原记录并核对 `verify_goal` 的已核销历史，再执行 `attempt.close_reviewed`。只有从原始首试、用户批准、修订摘要、独立预检互相核对到同一个位置才可开始一次替代。
+
+`diagnostic_driver.py` 的 run 和 assemble 默认使用首试。已批准替代必须两处显式给出 `--trial 2`。每一条批准、请求号、核销行、独立审阅和最终轨迹绑定该编号。未标记的历史意图属于首试。相同位置的旧流不能转入新试次。只有新的 `review-NN.json` 记载的授权和可见输出与最终捕获逐条相符，才可以使用其中的普通命令做本地复测判定。未返回下一次请求时保留观测缺口。公开目录只收脱敏摘要。
+
+恢复时先运行 `python3 -IB benchmarks/goal/diagnostic_driver.py status "$private"`。进行中的试次可能已结算所有请求但仍未关账，须先看 `Journal.status()`、`events(position, trial=2)` 和 `native_intents(position, trial=2)`。进程、意图、回执任一未查清时不得以重新启动恢复。永不重新初始化已有账本。

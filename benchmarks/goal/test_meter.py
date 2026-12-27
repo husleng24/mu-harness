@@ -79,6 +79,39 @@ class MeterTests(unittest.TestCase):
         self.assertNotIn('fixture', v.canonical(events))
         self.assertEqual(v.account(events, self.book.policy, dict(units=0, requests=set())), 3608)
 
+    def test_replacement_requires_matching_amendment_grant_and_request_id(self):
+        def approve(*args):
+            return dict(self.approve(*args), trial=2)
+
+        query, reply = map(payload, wire('chat'))
+        self.assertEqual(meter.Meter(self.book, POSITION, 'chat', self.approve, self.send).exchange('first', query),
+                         reply)
+        self.book.finish(POSITION, 'a'*64, invalid=True)
+        with self.assertRaisesRegex(meter.Stopped, 'reservation'):
+            meter.Meter(self.book, POSITION, 'chat', approve, self.send, trial=2).exchange('second', query)
+        amendment = dict(position=POSITION, plan_sha256=self.book.plan, authorization_sha256='b'*64,
+                         original_sha256='a'*64)
+        revised = journal.Journal(self.folder, dict(self.manifest, amendments=[amendment]))
+        with self.assertRaisesRegex(meter.Stopped, 'preflight'):
+            meter.Meter(revised, POSITION, 'chat', self.approve, self.send, trial=2).exchange('second', query)
+        with self.assertRaisesRegex(meter.Stopped, 'preflight'):
+            meter.Meter(revised, POSITION, 'chat', approve, self.send).exchange('second', query)
+        with self.assertRaisesRegex(meter.Stopped, 'reservation'):
+            meter.Meter(revised, POSITION, 'chat', approve, self.send, trial=2).exchange('first', query)
+        self.assertEqual(self.sent, [query])
+        gate = meter.Meter(revised, POSITION, 'chat', approve, self.send, trial=2)
+        self.assertEqual(gate.exchange('second', query), reply)
+        self.assertEqual(self.sent, [query, query])
+        self.assertEqual([e['id'] for e in revised.events(POSITION)], ['first'])
+        self.assertEqual([e['id'] for e in revised.events(POSITION, trial=2)], ['second'])
+        self.assertEqual(revised.status()['charged'], 3608)
+
+    def test_reject_invalid_attempt_numbers_before_sending(self):
+        for number in (0, True, 2.0, 3):
+            with self.subTest(number=number), self.assertRaises(ValueError):
+                meter.Meter(self.book, POSITION, 'chat', self.approve, self.send, trial=number)
+        self.assertFalse(self.sent)
+
     def test_frozen_limit_precedes_disclosure_and_holds_for_both_protocols(self):
         folder = self.folder/'limits'
         folder.mkdir(mode=0o700)

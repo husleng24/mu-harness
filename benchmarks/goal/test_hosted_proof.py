@@ -28,6 +28,23 @@ class HostedProof(unittest.TestCase):
         self.data['proof_sha256'] = v.object_digest(self.proof)
         return hosted_proof.check(self.proof, self.data, self.policy)
 
+    def test_disposal_does_not_imply_a_native_terminal(self):
+        root = Path(__file__).resolve().parents[2]/'docs/acceptance/r34-r41'
+        proof = v.parse((root/'evidence/hosted-d1-a-1.json').read_bytes())
+        data = v.parse((root/'evidence/trial-r34-d1-a-1.json').read_bytes())
+        policy = v.parse((root/'manifest.json').read_bytes())['policy']
+        self.assertEqual(hosted_proof.interrupted(proof, data, policy), proof['job']['run'])
+        for section, field, value in [
+                ('job', 'wait', 'success'), ('job', 'clean', 'skipped'), ('trace', 'headers', 1),
+                ('trace', 'terminal', 'completed'), ('trace', 'git_approvals', 1), ('trace', 'settled', 0),
+                ('trace', 'last_observation', 'ok'), ('ready', 'mode', 'rehearsal')]:
+            original = proof[section][field]
+            proof[section][field] = value
+            data.update(fault_proof_sha256=v.object_digest(proof), trace_sha256=v.object_digest(proof['trace']))
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                hosted_proof.interrupted(proof, data, policy)
+            proof[section][field] = original
+
     def test_actual_rehearsal_not_eligible(self):
         with self.assertRaises(ValueError):
             self.check()

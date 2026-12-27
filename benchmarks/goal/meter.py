@@ -62,10 +62,13 @@ class Meter:
 
     preflight(position, protocol, request_id, body) reviews the immutable, final
     outbound bytes and returns a grant bound to their SHA-256. It must not send
-    the body. Only send receives a permit after a durable reservation.
+    the body. Only send receives a permit after a durable reservation. A
+    replacement requires trial=2 both here and in each preflight grant.
     """
 
-    def __init__(self, book, position, protocol, preflight, send, *, revoked=None):
+    def __init__(self, book, position, protocol, preflight, send, *, trial=1, revoked=None):
+        v.require(v.integer(trial, 1) <= 2, 'invalid attempt')
+        self.trial = trial
         self.book = book
         self.position = position
         self.protocol = protocol
@@ -93,6 +96,7 @@ class Meter:
             now = time.time_ns() // 1_000_000
             end_ms = v.check_time(policy, now, now)
             v.require(proof['plan_sha256'] == self.book.plan and proof['body_sha256'] == stamp
+                      and v.integer(proof.get('trial', 1), 1) == self.trial
                       and proof['position'] == self.position and proof['id'] == request_id
                       and proof['protocol'] == self.protocol
                       and all(proof[k] == policy[k] for k in ('model', 'effort', 'service'))
@@ -104,7 +108,7 @@ class Meter:
             v.require(self.revoked is None or self.revoked() is False, 'revoked after preflight')
             stage = 'reservation'
             self.book.reserve(self.position, request_id, terms['max_input'], terms['max_output'],
-                              deadline_ms=deadline)
+                              trial=self.trial, deadline_ms=deadline)
             v.require(now <= time.time_ns() // 1_000_000 < deadline, 'expired after reservation')
             # Even a late revocation stops the send. Keep the durable hold
             # until reconciliation, just as for other post-reservation stops.

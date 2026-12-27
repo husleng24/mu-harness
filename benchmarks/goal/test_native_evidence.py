@@ -57,8 +57,6 @@ class NativeEvidence(unittest.TestCase):
         self.clearance = dict(source='live', isolated=True, authorized=True, pending=False,
                               cleanup=True, proof_sha256='c'*64)
         self.votes = {0: dict(mode='open', manual=True, retest=False, confirmed_ms=5)}
-        self.rows = [dict(sequence=1, stream=4, at_ms=1, intent=terminal.OPEN)]
-        self.events = []
         self.end = dict(changes={}, commands={}, returncode=0, counts=[2, 3, 0])
         self.collect = dict(status='collected', base=base['head'], tree='1'*40, tip='2'*40,
                             patch_sha256='3'*64, bundle_sha256='4'*64)
@@ -74,7 +72,9 @@ class NativeEvidence(unittest.TestCase):
                             end=self.end, collection=self.collect, independent=self.grade)
         self.capture = self.exercise_batch()
 
-    def exercise_batch(self):
+    def exercise_batch(self, trial=1):
+        self.rows = [dict(sequence=1, stream=4, at_ms=1, intent=terminal.OPEN)]
+        self.events = []
         cap = AttemptCapture(b'public', requests=70, max_tokens=393216)
         cap.request(b'1 open 70 393216 6\npublic')
         cap.response(b'1 yes\n')
@@ -92,7 +92,7 @@ class NativeEvidence(unittest.TestCase):
             seq = len(self.rows)+1
             cap.request(model(seq, sent))
             cap.response(model(seq, reply))
-            item = dict(terminal.model(n, ident), client_sha256=v.sha(sent), request_sha256=v.sha(sent),
+            item = dict(terminal.model(n, ident, trial), client_sha256=v.sha(sent), request_sha256=v.sha(sent),
                         wire_sha256=v.sha(reply), reply_sha256=v.sha(reply))
             self.rows.append(dict(sequence=seq, stream=4, at_ms=n*100+10, intent=item))
             self.events.append(dict(id=item['id'], model=self.policy['model'],
@@ -117,7 +117,7 @@ class NativeEvidence(unittest.TestCase):
                b'DECISION 1 0 0 -\nOBS 2 1 1 0 14\nOBS 3 1 2 0 14\nOBS 4 1 3 0 14\nDECISION 5 1 4 -\n'+
                terminal.END.replace(b'seq=4', b'seq=6').replace(b'allowed=1', b'allowed=3'))
         self.end['stderr'] = base64.b64encode(raw).decode()
-        return cap.finish(raw, 0, (2, 3, 0), self.rows, position=terminal.POSITION, stream=4,
+        return cap.finish(raw, 0, (2, 3, 0), self.rows, position=terminal.POSITION, stream=4, trial=trial,
                           changes={int(k): dict(v) for k, v in self.end['changes'].items()})
 
     def review(self, **opts):
@@ -145,7 +145,7 @@ class NativeEvidence(unittest.TestCase):
         for token in ('private', 'opaque-id', 'public', self.end['stderr']):
             self.assertNotIn(token, v.canonical(result))
 
-    def test_first_row_can_close_the_exact_temporary_journal(self):
+    def registration(self):
         fixture = fixtures.VerifierTests()
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
@@ -159,8 +159,40 @@ class NativeEvidence(unittest.TestCase):
                     for control in data['details']['grade_'+task]['rows']:
                         control['accelerator'] = 'kvm'
                 fixture.replace(row, data)
+        v.next_trial(fixture.root, terminal.POSITION, self.launch)
+        return fixture
+
+    def test_approved_replacement_keeps_both_costs_and_distinct_evidence(self):
+        fixture = self.registration()
+        first = self.review()['artifact']
+        original = [dict(first['events'][0], reserved_ms=10, settled_ms=15)]
+        first.update(stop='external_invalid', success=False, fault_proof_sha256=v.sha(b'offline fault'),
+                     trace_sha256=v.sha(b'partial history'), dispatches=1, events=original,
+                     ledger_sha256=v.meter_digest(original))
+        row = fixture.record('trial', 'R34', 'A', 'linux', 'D1', first)
+        self.m['amendments'].append(dict(position=terminal.POSITION, plan_sha256=self.m['plan_sha256'],
+                                          original_sha256=row['sha256'], authorization_sha256=v.sha(b'approval')))
+        self.capture = self.exercise_batch(trial=2)
+        result = self.review(trial=2, replaces_sha256=row['sha256'])
+        replacement, artifact, trace = result['row'], result['artifact'], result['trace']
+        self.assertEqual(replacement['replaces_sha256'], row['sha256'])
+        self.assertEqual(replacement['artifact'], 'evidence/trial-r34-d1-a-2.json')
+        self.assertEqual(artifact['trace'], 'evidence/trace-r34-d1-a-2.json')
+        self.assertEqual([item['trial'] for item in (replacement, artifact, trace)], [2, 2, 2])
+        self.assertEqual([t['event_id'] for t in trace['turns']], ['R34-D1-A-2-1', 'R34-D1-A-2-2'])
+        (fixture.root/replacement['artifact']).write_bytes(encode(artifact)+b'\n')
+        (fixture.root/artifact['trace']).write_bytes(encode(trace)+b'\n')
+        fixture.rows.append(replacement)
+        fixture.flush()
+        summary = v.verify(fixture.root)['summary']
+        self.assertEqual(summary['total_units'], 24)
+        self.assertEqual(summary['first_only']['invalid'], 1)
+        self.assertEqual(summary['successes'], 1)
+        self.assertEqual(summary['valid'], 1)
+
+    def test_first_row_can_close_the_exact_temporary_journal(self):
+        fixture = self.registration()
         position = terminal.POSITION
-        v.next_trial(fixture.root, position, self.launch)
         private = fixture.root/'private'
         private.mkdir(mode=0o700)
         book = journal.create(private, self.m)
@@ -202,6 +234,51 @@ class NativeEvidence(unittest.TestCase):
         _, history = v.reviewed_history(fixture.root)
         book.close_reviewed(history)
         self.assertEqual(book.closed_history(), history)
+
+    def test_replacement_requires_one_matching_amendment_and_reviewed_original(self):
+        original = v.sha(b'original invalid artifact')
+        amendment = dict(position=terminal.POSITION, plan_sha256=self.m['plan_sha256'],
+                         original_sha256=original, authorization_sha256=v.sha(b'approval'))
+        self.capture = self.exercise_batch(trial=2)
+        for amendments in ([], [amendment, amendment], [dict(amendment, position='R34/D2/A')],
+                           [dict(amendment, plan_sha256='c'*64)], [dict(amendment, authorization_sha256='')],
+                           [dict(amendment, original_sha256='d'*64)]):
+            self.m['amendments'] = amendments
+            with self.subTest(amendments=amendments), self.assertRaises(ValueError):
+                self.review(trial=2, replaces_sha256=original)
+        self.m['amendments'] = [amendment]
+        for kwargs in ({}, dict(trial=2), dict(replaces_sha256=original), dict(trial=2, replaces_sha256='d'*64)):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                self.review(**kwargs)
+        self.events[0]['id'] = 'R34-D1-A-1-1'
+        with self.assertRaises(ValueError):
+            self.review(trial=2, replaces_sha256=original)
+        self.capture = self.exercise_batch()
+        with self.assertRaises(ValueError):
+            self.review(trial=2, replaces_sha256=original)
+        with self.assertRaises(ValueError):
+            self.review(replaces_sha256=original)
+
+    def test_native_replacement_cannot_be_relabelled_after_assembly(self):
+        original = v.sha(b'original invalid artifact')
+        self.m['amendments'] = [dict(position=terminal.POSITION, plan_sha256=self.m['plan_sha256'],
+                                     original_sha256=original, authorization_sha256=v.sha(b'approval'))]
+        self.capture = self.exercise_batch(trial=2)
+        result = self.review(trial=2, replaces_sha256=original)
+        for change in ('digest', 'position', 'ids', 'trial'):
+            trace, artifact = deepcopy(result['trace']), deepcopy(result['artifact'])
+            if change == 'digest':
+                trace['replaces_sha256'] = 'b'*64
+            elif change == 'position':
+                trace['native']['position'] = 'R34/D2/A'
+            elif change == 'ids':
+                trace['turns'][0]['event_id'] = artifact['events'][0]['id'] = 'R34-D1-A-1-1'
+                trace['ledger_sha256'] = artifact['ledger_sha256'] = v.meter_digest(artifact['events'])
+            else:
+                trace['trial'] = artifact['trial'] = 1
+            artifact['trace_sha256'] = v.object_digest(trace)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                diagnose.analyze(trace, artifact)
 
     def test_scope_requires_review_of_every_command_and_exact_intents(self):
         local, confirmed = [], {}
