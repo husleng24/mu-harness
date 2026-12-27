@@ -36,7 +36,8 @@ class ExchangeTests(unittest.TestCase):
         self.allowed = True
         self.reply = wire(chat())
 
-    def preflight(self, position, protocol, rid, stamp):
+    def preflight(self, position, protocol, rid, outbound):
+        stamp = v.sha(outbound)
         self.proofs.append(stamp)
         return dict(position=position, protocol=protocol, id=rid, body_sha256=stamp,
                     plan_sha256=self.book.plan, service='DeepSeek', model=self.terms['model'],

@@ -48,7 +48,8 @@ class RunnerFixture(unittest.TestCase):
         book = journal.create(self.folder, plan)
         position = 'R34/A/linux/feedback'
 
-        def preflight(slot, protocol, key, stamp):
+        def preflight(slot, protocol, key, outbound):
+            stamp = v.sha(outbound)
             return dict(position=slot, protocol=protocol, id=key, body_sha256=stamp, plan_sha256=book.plan,
                         service='DeepSeek', model=terms['model'], effort='high', deadline_ms=301000,
                         input_bound=terms['max_input'], authorized=True, isolated=True, grader_ready=True,

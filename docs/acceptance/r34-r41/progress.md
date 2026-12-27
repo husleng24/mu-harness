@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-27 [派发审核](meter.md)改为在预留之前传入待外发的不可变字节，须带回对应摘要。先复现仅传摘要导致审核看不到尾部变化，再跑 `(cd benchmarks && python3 -B -m unittest goal.test_meter goal.test_transport goal.test_mu_chat)` 和客户套件，37 + 73 项通过。未据此授予出站权限。
+
 - 2026-12-27 [试次原始时限](meter.md#试次原始时限)在预留事务中核对，重开账本不能延长试次。六组本地回归 30、201、73、12、15、3 共 334 项通过。合成账本与正式预算隔离，真实支付和预留仍为 0。总检查 PARTIAL，24 项首试缺失。
 
 - 2026-12-27 工作盘与客户预检已分别完成并保存至 f9c6b99、ca93e2f。新增[同机只读联验](joint.md)，本地 6 组离线测试共 330 项通过，其中 71 项客户控制。GitHub 在 [f97a0e1](https://github.com/husleng24/mu-harness/actions/runs/52056129958) 使用同一个临时分支，仅运行一次新的 D1 联验。前六个项目检查完成，第七项 Codex 未生成回执，整组失败。改用固定分类定位，在 [e648ff5](https://github.com/husleng24/mu-harness/actions/runs/52057005864) 复核。总检查 PARTIAL，未登记正式二进制，未派发。

@@ -53,9 +53,9 @@ class MeterTests(unittest.TestCase):
         clock.start()
         self.addCleanup(clock.stop)
 
-    def approve(self, position, protocol, rid, sha):
+    def approve(self, position, protocol, rid, outbound):
         return dict(plan_sha256=self.book.plan, position=position, protocol=protocol, id=rid,
-                    body_sha256=sha, model=MODEL, effort='high', service='DeepSeek', deadline_ms=4999,
+                    body_sha256=v.sha(outbound), model=MODEL, effort='high', service='DeepSeek', deadline_ms=4999,
                     input_bound=128, isolated=True, authorized=True, grader_ready=True, price_current=True)
 
     def send(self, protocol, body, deadline):
@@ -121,6 +121,26 @@ class MeterTests(unittest.TestCase):
         self.assertEqual(self.sent, [])
         self.assertIsNone(self.book.status()['pending'])
         self.assertEqual(self.book.events(POSITION), [])
+
+    def test_review_sees_exact_outbound_bytes_before_any_hold(self):
+        query = payload(wire("chat")[0])
+        reviews = []
+
+        def review(position, protocol, rid, outbound):
+            reviews.append((outbound, self.book.status()["pending"]))
+            grant = self.approve(position, protocol, rid, outbound)
+            return dict(grant, authorized=outbound is query)
+
+        gate = meter.Meter(self.book, POSITION, "chat", review, self.send)
+        with self.assertRaisesRegex(meter.Stopped, "preflight"):
+            gate.exchange("different", query+b" ")
+        self.assertEqual(reviews, [(query+b" ", None)])
+        self.assertFalse(self.sent)
+        self.assertEqual(self.book.events(POSITION), [])
+        gate = meter.Meter(self.book, POSITION, "chat", review, self.send)
+        gate.exchange("approved", query)
+        self.assertEqual(reviews[-1], (query, None))
+        self.assertIs(self.sent[0], reviews[-1][0])
 
     def test_preflight_scope_price_and_identity(self):
         base = payload(wire('chat')[0])

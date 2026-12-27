@@ -141,7 +141,8 @@ class Gate(unittest.TestCase):
         self.book = journal.create(Path(folder.name), manifest)
         self.deadline = now+30000
 
-    def approve(self, position, protocol, rid, stamp):
+    def approve(self, position, protocol, rid, outbound):
+        stamp = v.sha(outbound)
         return dict(plan_sha256=self.book.plan, position=position, protocol=protocol, id=rid, body_sha256=stamp,
                     model=self.book.policy['model'], effort='high', service='DeepSeek', deadline_ms=self.deadline,
                     input_bound=128, isolated=True, authorized=True, grader_ready=True, price_current=True)

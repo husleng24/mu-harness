@@ -39,7 +39,8 @@ class Simulation:
         self.folder = folder
         self.book = journal.create(folder, self.plan)
 
-    def _fixture(self, position, protocol, rid, stamp):
+    def _fixture(self, position, protocol, rid, outbound):
+        stamp = v.sha(outbound)
         # These markers exercise the meter with a local function as its only possible destination.
         self.digest = stamp
         return dict(position=position, protocol=protocol, id=rid, body_sha256=stamp, plan_sha256=self.book.plan,

@@ -59,7 +59,8 @@ class Native(unittest.TestCase):
         self.reply = encode(response())
         self.gate = meter.Meter(self.book, POSITION, 'chat', self.approve, self.send)
 
-    def approve(self, position, protocol, rid, stamp):
+    def approve(self, position, protocol, rid, outbound):
+        stamp = v.sha(outbound)
         self.proofs.append(stamp)
         return dict(position=position, protocol=protocol, id=rid, body_sha256=stamp, plan_sha256=self.book.plan,
                     service='DeepSeek', effort='high', model=MODEL, deadline_ms=4999, input_bound=1048576,
