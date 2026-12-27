@@ -87,11 +87,13 @@ def _tree(commit):
 def _selection(commit, pin, slot, client):
     _check(re.fullmatch('[a-f0-9]{40}', commit) and re.fullmatch('[a-f0-9]{64}', pin)
            and ((slot in ('D1', 'D2', 'D3') and client in ('mu-a', 'mu-b'))
-                or (re.fullmatch('[VT][123]', slot) and client == 'calibration')))
+                or (re.fullmatch('[VT][123]', slot) and client in ('calibration', 'mu-b'))))
 
 
 def _render(template, before, pin, slot, client, *, cached=False):
     _selection(before, pin, slot, client)
+    assigned = slot[0] in 'VT'
+    _check(not assigned or cached)
     calibration = client == 'calibration'
     mode = b'calibration' if calibration else b'trial'
     title = b'Grader calibration' if calibration else b'Native diagnostic trial'
@@ -102,6 +104,9 @@ def _render(template, before, pin, slot, client, *, cached=False):
         template = template.replace(runner, b'benchmarks/clients/heldout_link.py')
     else:
         selection += f' --client {client}'
+    # For assigned trials the disk is fetched after authentication, inside
+    # the wait loop. The total job and guest budgets stay unchanged.
+    wait = b'{1..14900}' if assigned and not calibration else b'{1..13600}'
     before_field, = re.findall(rb"github.event.before == '[a-f0-9]{40}'", template)
     original, = [m.group() for m in ARGS.finditer(template)]
     for old, new in (
@@ -109,7 +114,7 @@ def _render(template, before, pin, slot, client, *, cached=False):
             (original, f'{selection} --run "$GITHUB_RUN_ID" --pin {pin}'.encode()),
             (b'name: HTTPX native rehearsal', b'name: '+title),
             (b'timeout-minutes: 45', b'timeout-minutes: 255'),
-            (b'{1..950}', b'{1..13600}'),
+            (b'{1..950}', wait),
             (b'Await one rehearsal and the independent grader',
              b'Await one '+mode+b' and the independent grader'),
             (b'Publish only synthetic receipt', b'Publish only redacted receipt')):
@@ -119,7 +124,7 @@ def _render(template, before, pin, slot, client, *, cached=False):
         anchor = b'      - name: Prepare disposable test identity and fixed endpoint'
         marker = b'"$root" --slot '
         _check(template.count(anchor) == template.count(marker) == 1)
-        steps = TOOLS_ONLY if calibration else CACHE_STEPS.replace(b'@SLOT@', slot.encode())
+        steps = TOOLS_ONLY if assigned else CACHE_STEPS.replace(b'@SLOT@', slot.encode())
         template = template.replace(anchor, steps + anchor)
         template = template.replace(marker, b'"$root" --prepared "$RUNNER_TEMP/mu-public" --slot ')
     return template

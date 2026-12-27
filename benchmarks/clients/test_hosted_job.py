@@ -139,6 +139,25 @@ class HostedJob(unittest.TestCase):
             with self.assertRaises(ValueError):
                 job.verify(C, NEXT, 'V1', 'calibration')
 
+    def test_assigned_native_job_reuses_only_tools_and_waits_for_preparation(self):
+        for slot in ('V2', 'T3'):
+            with self.assertRaises(ValueError):
+                job.render(A, NEXT, slot, 'mu-b')
+            with patch.object(job, 'BEFORE_CACHE', A), patch.object(job, 'CACHE_TREE', job._tree(B)):
+                self.files[B] = job.render(A, PIN, 'D3', 'mu-a')
+                raw = self.files[C] = job.render(B, NEXT, slot, 'mu-b')
+                self.assertIn(b'--slot '+slot.encode()+b' --client mu-b', raw)
+                self.assertIn(b'Await one trial and the independent grader', raw)
+                self.assertIn(b'{1..14900}', raw)
+                self.assertIn(b'runner_cache.py "$RUNNER_TEMP/mu-public" tools', raw)
+                self.assertEqual(raw.count(b'actions/cache/'), 2)
+                self.assertNotIn(b'mu-public-disk', raw)
+                self.assertNotIn(b'mu-public/'+slot.encode(), raw)
+                job.verify(C, NEXT, slot, 'mu-b')
+                self.files[C] = raw.replace(b'14900', b'13600')
+                with self.assertRaises(ValueError):
+                    job.verify(C, NEXT, slot, 'mu-b')
+
     def test_cache_requires_one_exact_transition_and_only_preparation_paths(self):
         self.files[B] = job.render(A, PIN, 'D2', 'mu-a')
         self.tree[C] = b'100644 blob '+B.encode()+b'\tcache.py\0'

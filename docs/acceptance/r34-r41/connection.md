@@ -186,7 +186,7 @@ Mac 对一次已生成的大回复仅串行发送一次 POST，依次取得开�
 
 ### 单题客户端的交接时序
 
-D 的启动仍先量出客机输入，再开放连接。V/T 的题单不得随工作流发布，需要先在同一条认证连接的开始报文交接一个已解封的位置。`heldout_link.assigned` 检查规范格式、位置、字段和来源。校准与做题分别使用 `calibrate`、`begin`，不得混用。收到题目只允许在受信端准备本次原盘。后续仍走 `native_link.Study` 的启动测量、逐项审批、关闭、确认和独立判分。保留题仅在连接寿命内另计原有的 1300 秒材料准备上限，不能延长客户端三小时或判题 30 分钟。工作流正式启用时还需覆盖这段准备时间。
+D 的启动仍先量出客机输入，再开放连接。V/T 的题单不得随工作流发布，需要先在同一条认证连接的开始报文交接一个已解封的位置。`heldout_link.assigned` 检查规范格式、位置、字段和来源。校准与做题分别使用 `calibrate`、`begin`，不得混用。收到题目只允许在受信端准备本次原盘。后续仍走 `native_link.Study` 的启动测量、逐项审批、关闭、确认和独立判分。保留题仅在连接寿命内另计原有的 1300 秒材料准备上限，不能延长客户端三小时或判题 30 分钟。`hosted_job` 将这段时间放进正式保留题的等待循环（13600 → 14900），仍用同一个 255 分钟作业上限。校准和保留题做题只恢复、校验和保存公共工具，`python3 -IB benchmarks/clients/test_hosted_job.py` 9 项通过，覆盖意外恢复题目盘和缩短等待的拒绝。
 
 `python3 -B -m unittest discover -s benchmarks/clients -p 'test_native*.py'`、`test_heldout_link.py`、`test_runner_cache.py` 及 `benchmarks/goal` 下的 `test_heldout_grade.py`、`test_runner_commit.py`、`test_calibration_driver.py`、`test_diagnostic_driver.py` 分别过 76、8、5、5、20、3、2 项。两种输入在进程内各走一次真实 TLS 和合成两轮客户端，均收到一次拒绝并正常收尾。未解封实题。
 
