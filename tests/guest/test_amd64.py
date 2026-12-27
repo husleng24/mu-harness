@@ -65,6 +65,25 @@ class Backend(unittest.TestCase):
                 boot.boot(args, folder)
             run.assert_not_called()
 
+    def test_kvm_smoke_matches_input_permissions_and_requires_a_real_receipt(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(boot, "pack", return_value="a"*64), \
+                patch.object(boot.subprocess, "run") as run, patch("builtins.print"), \
+                patch.object(boot.platform, "system", return_value="Linux"), \
+                patch.object(boot.platform, "machine", return_value="x86_64"):
+            folder = Path(tmp)
+            args = SimpleNamespace(disk=None, job=None, inputs=folder, kvm=True, cpus=2, memory=8192,
+                                   work_inputs=None, expect_initrd=None, timeout=120)
+            for code, content, reason in [(1, b"0", "QEMU exit 1"), (0, b"", "Empty guest receipt"),
+                                          (0, b"00", "Invalid guest receipt")]:
+                work = folder / str(run.call_count)
+                work.mkdir()
+                (work / "receipt").write_bytes(content)
+                run.return_value = SimpleNamespace(returncode=code)
+                with self.assertRaisesRegex(SystemExit, reason):
+                    boot.boot(args, work)
+                self.assertEqual((work / "fixture.tar.gz").stat().st_mode & 0o777, 0o400)
+            self.assertEqual(run.call_count, 3)
+
     def test_wrong_platform(self):
         for system, machine in [("Darwin", "arm64"), ("Linux", "aarch64"), ("Darwin", "x86_64")]:
             with self.subTest(system=system, machine=machine), \

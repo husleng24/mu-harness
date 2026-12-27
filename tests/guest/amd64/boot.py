@@ -149,6 +149,7 @@ def boot(args, directory):
             output.addfile(link)
         compressed = gzip.compress(stream.getvalue(), mtime=0)
         disk.write_bytes(compressed + bytes(-len(compressed) % 512))
+        disk.chmod(0o400)
     sectors = 0
     if disk:
         info = disk.lstat()
@@ -173,9 +174,13 @@ def boot(args, directory):
         raise SystemExit("Guest deadline exceeded") from error
     # A line printed by a project on the console is not a completion receipt.
     path = directory / "receipt"
-    if result.returncode or not path.is_file() or path.stat().st_size > 3:
+    if result.returncode:
+        raise SystemExit(f"QEMU exit {result.returncode}")
+    if not path.is_file() or path.stat().st_size > 3:
         raise SystemExit("Guest failed or stopped without a receipt")
     status = path.read_bytes()
+    if not status:
+        raise SystemExit("Empty guest receipt")
     if not re.fullmatch(rb"0|[1-9][0-9]{0,2}", status) or int(status) > 255:
         raise SystemExit("Invalid guest receipt")
     print(f"\nGUEST_EXIT={int(status)}", flush=True)

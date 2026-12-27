@@ -62,6 +62,19 @@ class Runner(unittest.TestCase):
             with self.assertRaises(ValueError):
                 r.measured(change, spec, "oracle")
 
+    def test_failed_boot_never_publishes_raw_guest_output(self):
+        raw = b"ACCEL_REQUEST=kvm\n::warning::private-guest-text\nQEMU exit 1\n"
+        failed = subprocess.CompletedProcess([], 1, stdout=raw)
+        with patch.object(subprocess, "run", return_value=failed) as start, \
+                patch("sys.stdout", new_callable=io.StringIO) as report, self.assertRaises(ValueError):
+            r.execute(self.root, timeout=1800)
+        start.assert_called_once()
+        self.assertIn("--kvm", start.call_args.args[0])
+        self.assertEqual(set(start.call_args.kwargs["env"]), {"PATH", "TMPDIR", "LC_ALL"})
+        self.assertNotIn("private-guest-text", report.getvalue())
+        self.assertIn("QEMU exit 1", report.getvalue())
+        self.assertIn(r.v.sha(raw), report.getvalue())
+
     def test_failed_smoke_cannot_start_any_control(self):
         with patch.object(r, "execute", return_value=b"GUEST_EXIT=0\n"), patch.object(r, "pair") as run:
             with self.assertRaises(ValueError):

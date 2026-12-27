@@ -15,7 +15,8 @@
 
 ## 恢复检查
 
-- [临时分支和复验说明](trials.md#2026-12-27-公开判题分支)。[首个 runner](https://github.com/husleng24/mu-harness/actions/runs/52031551461) 和[第二个 runner](https://github.com/husleng24/mu-harness/actions/runs/52031735508) 均在镜像元数据下载时停止，没有启动题目。第二次在约 1.5 秒内尝试第五次读取，下载工具退出 1，未取得 HTTP 状态码。依据 [ECR Public 配额](https://docs.aws.amazon.com/AmazonECR/latest/public/public-service-quotas.html)将匿名读取改为串行间隔一秒，无法据此断定前两次的失败原因。[第三次运行](https://github.com/husleng24/mu-harness/actions/runs/52031920263)使用 0cf8109，16 个导出文件已与本地逐字节核对。
+- [临时分支和复验说明](trials.md#2026-12-27-公开判题分支)。[首个 runner](https://github.com/husleng24/mu-harness/actions/runs/52031551461) 和[第二个 runner](https://github.com/husleng24/mu-harness/actions/runs/52031735508) 均在镜像元数据下载时停止，没有启动题目。第二次在约 1.5 秒内尝试第五次读取，下载工具退出 1，未取得 HTTP 状态码。依据 [ECR Public 配额](https://docs.aws.amazon.com/AmazonECR/latest/public/public-service-quotas.html)将匿名读取改为串行间隔一秒，无法据此断定前两次的失败原因。[第三次运行](https://github.com/husleng24/mu-harness/actions/runs/52031920263)使用 0cf8109，16 个导出文件已与本地逐字节核对。核对 42 个层、KVM 自检及 D1 原盘成功。D1 空操作启动在客机报告网络前退出，未取得计数。失败日志摘要 58b9a1bd771a55f858a313324b87c06c9f90231b005a29696730c48ab5aa1846。
+- [bcb7da5](https://github.com/husleng24/mu-harness/actions/runs/52032388192) 令自检盘使用与判题相同的 0400 权限。诊断区分模拟器错误、退出通道和计分，禁止输出客机原始文本。没有放宽启动串、时限或计数。
 
 - 本地已停止判题并卸载 QEMU 10.0.0，清理镜像、虚拟盘、系统包和客户端缓存。现有双平台证据是卸载前取得的。不要在 Mac 自动恢复客机或在宿主执行题目。当前 amd64 客户端预检见[记录](clients.md#linux-x86_64-客户端准备和本机停止记录)。
 
