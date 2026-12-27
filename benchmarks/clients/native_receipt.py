@@ -72,6 +72,9 @@ def launch(raw: bytes, spec: dict, name: str, facts: dict, prompt: bytes) -> byt
               and records[0][1] == 'x86_64 kvm' and records[1][1].split()[-2:] == ['x86_64', 'GNU/Linux'],
               'wrong native boot')
     start = lines.index('HOST_GUEST x86_64 kvm')
+    stamp, = [line for line in lines if line.startswith('STUDY_PLATFORM ')]
+    limits = re.fullmatch(r'STUDY_PLATFORM 2 8192 none ([1-9][0-9]{12})', stamp)
+    v.require(limits and start and lines[start-1] == stamp, 'unverified machine parameters')
     v.require(not any(line.startswith(_INVENTORY) for line in lines[start:]), 'late package inventory')
     inventory = _inventory(lines[:start])
     builds = {}
@@ -87,7 +90,8 @@ def launch(raw: bytes, spec: dict, name: str, facts: dict, prompt: bytes) -> byt
     v.require(lines[-1] == ready and [s for s in lines if s.startswith(_PROJECT)] == [
         'JOINT_DISKS=verified', f"DISK=/dev/vda RO=1 SECTORS={disk['bytes']//512}",
         'WORKSPACE=ext4 BLOCK_SIZE=4096 AVAILABLE=5242880', ready], 'invalid diagnostic workspace')
-    report = v.canonical(dict(inventory, name=name, task=slot, arch='x86_64', accelerator='kvm',
+    report = v.canonical(dict(inventory, cpu=2, memory_bytes=8192*2**20, network='no-network',
+                              boot_ms=int(limits[1]), name=name, task=slot, arch='x86_64', accelerator='kvm',
                               head=head, tree=tree, binary_sha256=builds[name], builds=builds,
                               max_requests=70, max_tokens=393216, facts=facts, prompt=prompt.decode(),
                               task_sha256=v.sha(prompt))).encode()
@@ -178,7 +182,7 @@ def review(raw, project, spec, name, facts, prompt, grade_callback):
     ready, lf, rest = suffix.partition(b'\n')
     header = launch(prefix+marker+ready+lf, spec, name, facts, prompt)
     lines = rest.decode().splitlines()
-    v.require(not any(s.startswith(_INVENTORY) for s in lines), 'late inventory')
+    v.require(not any(s.startswith(_INVENTORY+('STUDY_PLATFORM ',)) for s in lines), 'late inventory')
     guest = runner_client.guest_report(raw.decode().splitlines(), study=True)
     guest.pop('synthetic')
     tags = [s for s in lines if s.startswith(_PROJECT)]
