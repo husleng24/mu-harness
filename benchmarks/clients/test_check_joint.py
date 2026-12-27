@@ -38,6 +38,18 @@ class Hosted(unittest.TestCase):
         with self.assertRaises(ValueError):
             audit.review_edits(self.data, data)
 
+    def test_linked_receipt_requires_matching_independent_fresh_result(self):
+        raw = (self.root/'linked-kvm.json').read_bytes()
+        receipt = audit.v.parse((self.root/'linked-receipt.json').read_bytes())
+        self.assertEqual(audit.review_linked(self.root, raw, receipt), (4, 2))
+        for change in (dict(run='52063133951'), dict(exchanges=32), dict(frames=31), dict(synthetic=False),
+                       dict(client_sha256=receipt['server_sha256']), dict(result_sha256='d'*64)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                audit.review_linked(self.root, raw, dict(receipt, **change))
+        old = (self.root/'delivery-kvm.json').read_bytes()
+        with self.assertRaisesRegex(ValueError, 'reused offline'):
+            audit.review_linked(self.root, old, dict(receipt, result_sha256=audit.v.sha(old)))
+
     def test_reject_changed_project_client_budget_or_ownership(self):
         for keys, value in [
             (['identity', 'head'], 'a'*40), (['disk', 'bytes'], 512),

@@ -141,6 +141,26 @@ def review_delivery(root, prior, data):
     return len(cases), len(independent)
 
 
+def review_linked(root, raw, receipt):
+    """Match the two peers' common receipt with a fresh linked four-case report."""
+    previous = v.parse((root / 'connection-receipt.json').read_bytes())
+    for key in ('client_sha256', 'server_sha256', 'transcript_sha256'):
+        v.fingerprint(receipt[key])
+        v.require(receipt[key] != previous[key], 'reused TLS identity or conversation')
+    v.require(receipt['synthetic'] is True and receipt['tls'] == 'TLSv1.3'
+              and receipt['client_sha256'] != receipt['server_sha256']
+              and receipt['run'] == '52064604938' and v.integer(receipt['frames']) == 32
+              and 33 <= v.integer(receipt['exchanges']) <= 254
+              and receipt['result_sha256'] == v.sha(raw), 'incorrect linked receipt')
+    original = v.parse((root / 'delivery-kvm.json').read_bytes())
+    data = v.parse(raw)
+    v.require(data['log_sha256'] != original['log_sha256'] and data['initrd_sha256'] != original['initrd_sha256']
+              and not {c['note_sha256'] for c in data['controls']} &
+                      {c['note_sha256'] for c in original['controls']}, 'reused offline case')
+    edits = v.parse((root / 'edits-kvm.json').read_bytes())
+    return review_delivery(root, edits, data)
+
+
 if __name__ == '__main__':
     root = HERE.parents[1] / 'docs/acceptance/r34-r41/evidence'
     data = v.parse((root / 'joint-kvm.json').read_bytes())
@@ -151,3 +171,6 @@ if __name__ == '__main__':
     delivery = v.parse((root / 'delivery-kvm.json').read_bytes())
     tested, graded = review_delivery(root, edits, delivery)
     print(tested, 'commit decisions,', graded, 'independent grades,', delivery['simulated_requests'], 'synthetic exchanges')
+    linked = v.parse((root / 'linked-receipt.json').read_bytes())
+    tested, graded = review_linked(root, (root / 'linked-kvm.json').read_bytes(), linked)
+    print(linked['frames'], 'linked frames,', tested, 'decisions,', graded, 'independent grades')

@@ -215,3 +215,7 @@ python3 -IB benchmarks/clients/check_build.py
 ```
 
 三次 Linux x86_64 KVM 均启动 Release 目标 `attempt`，使用同版本的 `mu_submission_open/run`。A 程序 746b738f1273、B 程序 e6cd52c93f90，构建对象摘要分别为 5192b935be19 和 47a0a7479371。工程发行程序仍使用原 aarch64 记录。总检查拒绝替换任一实测回执。离线使用的题面和 4096 输出上限仅属于相应控制。正式运行前须重新实测程序、权限、工具与部署参数，不得以此次登记代替。
+
+### 跨机审批与交付
+
+[联动实测](connection.md#联动实测回执)在 Linux x86_64 KVM 中对四个真实 A/B 客户端实例分别核对 8 帧。两份独立评分均正确否定无关提交。Mac 与托管运行的脱敏回执一致。`python3 -IB benchmarks/clients/check_joint.py` 可复算该组控制，六组离线回归共 467 项通过。模型首试仍为 0/24，暂无采纳决定。

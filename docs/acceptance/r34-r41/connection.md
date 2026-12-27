@@ -59,3 +59,13 @@ python3 -B -m unittest discover -s benchmarks/clients -p 'test_linked*.py'
 ```
 
 上述测试为纯内存传输，不访问外部服务。运行前六组共 460 项通过。
+
+### 联动实测回执
+
+[托管作业 160985210874](https://github.com/husleng24/mu-harness/actions/runs/52064604938/job/160985210874) 为 c56e5c2e2e2c5427d5cf3ebf80a9374ac182ee69 的首次 push 运行。十个步骤全部成功，含清理。独立核对触发者、仓库、工作流、分支、前一提交、运行次数、归档大小、唯一成员和文件摘要。就绪归档 17958147080 的 SHA-256 为 `d1810258704f65a631cd991789c4bac667835633948a0caf1bab3fe15dd9c551`。
+
+Mac 与临时 runner 的[关闭回执](evidence/linked-receipt.json)逐字节相同，归档 17957764241 的 SHA-256 为 `0a737e2b0087f3980e115aba3f4f50d1f6041eaa92a4ae344516109ec07bbc6b`。分别对照两份公开证书的 DER 指纹。双方关闭后私钥删除。59 个认证应用往返中，32 帧对应 4 次开启、16 次合成模型请求和 12 项动作审批，其余用于等待和取回结果。无真实模型请求或费用。
+
+`python3 -IB benchmarks/clients/check_joint.py` 复核[客机记录](evidence/linked-kvm.json)，SHA-256 为 `b7cfa9978909decb41fbae11ad4df5c5cb85cb0c117ef2416e4691c521b54d6d`。两次拒绝都没有提交，批准后的提交为 be4c20d6c5e9 和 2609d9ade43a。两份独立新客机均为 1404/1404 旧测试、0/108 新测试、奖励 0，符合无关笔记的预期。客户端主机计时 80173 ms，挂载已卸，资源组为空，客机退出 0。
+
+本次通过只适用于四个固定控制。尚未验证动态任务、获准模型的实际请求和计费路径，也没有为真实任务提供任意命令授权。
