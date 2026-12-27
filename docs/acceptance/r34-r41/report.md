@@ -194,3 +194,7 @@ python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41
 ### HTTPX 提交和独立判题
 
 [验证目标、身份与命令](delivery.md)。这一控制仅检验提交授权与实际交付的一致性，R34 仍缺三个自主首试。
+
+### 合成通道
+
+[一次性连接实测](connection.md)未通过。已确认公开作业启动和就绪归档，Mac 超时。未传输真实试次材料，未发起费用。
