@@ -102,6 +102,21 @@ class Runner(unittest.TestCase):
             data = json.loads((output / (key + ".json")).read_bytes())
             self.assertEqual(data["checks"], {"grade_" + key: key != "D3"})
 
+    def test_resume_one_pair_with_the_complete_registered_plan(self):
+        fixture = b"ACCEL_REQUEST=kvm\nPAX_TAR_GZ=verified\nCHROOT=verified\nGUEST_EXIT=0\n"
+        output = self.root / "results"
+        rows = [r.measured(self.raw("D3", m), self.plan["D3"], m) for m in ("nop", "oracle")]
+        with patch.object(r, "execute", return_value=fixture) as launch, \
+                patch.object(r, "pair", return_value=dict(rows=rows)) as pair:
+            for plan, tag in [(self.plan, "V1"), ({"D3": self.plan["D3"]}, "D3")]:
+                with self.assertRaises(ValueError):
+                    r.calibrate(self.root, output, plan, only=tag)
+            launch.assert_not_called()
+            self.assertTrue(r.calibrate(self.root, output, self.plan, only="D3"))
+            pair.assert_called_once()
+            self.assertEqual(pair.call_args.args[2:], ("D3", self.plan["D3"]))
+            self.assertEqual(list(output.iterdir()), [output / "D3.json"])
+
     def test_wrong_disk_does_not_start_job(self):
         spec = self.plan["D1"]
         with patch.object(r.rootfs, "export", return_value=dict(bytes=0, disk_sha256="bad")), \

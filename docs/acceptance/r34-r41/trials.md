@@ -223,3 +223,33 @@ PY
 [下载入口](../../../benchmarks/goal/runner_fetch.py)在新的 0700 目录内校验固定的十份 Alpine 材料、上游公开归档、Linux x86_64 的 crane v0.20.6 和三题镜像。下载工具使用空 HOME。公开仓库的清单、配置、层逐个读取，间隔一秒。只有收到 TOOMANYREQUESTS 才清除未完成的下载，分别等 15、30 和 60 秒后再次读取同一对象。持续限流、其他下载错误或摘要不符时终止。此处理不适用于客机启动、判题或模型请求。受信准备步骤可访问公开来源，项目和验证脚本均只在禁网、无宿主挂载的客机内执行。Linux 导出用 zlib 级别 1，逐盘与原登记长度和 SHA-256 比对。Mac 清理前对 HTTPX 重压缩验证，按原 Unix gzip 头输出，全部 969,659,392 字节含扇区补齐与原盘相符。
 
 [判题入口](../../../benchmarks/goal/runner_grade.py)先强制 KVM 自检。每题导出一次只读盘，按登记顺序独立冷启动两次，各 2 vCPU、8192 MiB、1800 秒。启动前核对程序与 initrd，结束后检查独立退出通道、回环网络、只读盘、起点、差异及测试计数。判据不满足的完整结果也会落盘。准备或启动失败时停止，不退回 TCG 或宿主。仅允许上传 `results/D1.json`、`D2.json`、`D3.json`，暂存期 3 天。原始判题日志、参考解及隐藏检查不出 runner。验收使用独立保存的脱敏回执，平台归档过期不影响本地复核。
+
+## 托管 KVM 对照回执
+
+2026-12-27，两个标准 ubuntu-24.04 托管 runner 分别启动独立的 x86_64 客机，均要求 KVM。两次 42 层校验通过，自检结果摘要相同，为 `8532059ac88c9733a56a9c2f42eb0c26b9046c9ce6d685929a7434cea732e882`。两台机器不保证物理 CPU 一致。逐题核对完整配对，未拼接跨次的两个分数。
+
+| 题目 | 运行及回执 | 空操作，旧 / 新 | 参考解，旧 / 新 | 两次耗时，ms | 奖励 |
+|---|---|---|---|---|---|
+| HTTPX | [b8c4c9f](https://github.com/husleng24/mu-harness/actions/runs/52033082052) [D1](evidence/a-d1-kvm-2.json) | 1404/1404，0/108 | 1404/1404，108/108 | 30027，29325 | 0，1 |
+| Tengo | 同上 [D2](evidence/a-d2-kvm-2.json) | 132/132，0/91 | 132/132，91/91 | 29931，30026 | 0，1 |
+| Eicrud | [9687d58](https://github.com/husleng24/mu-harness/actions/runs/52053276395) [D3](evidence/a-d3-kvm-2.json) | 168/168，0/14 | 168/168，14/14 | 159231，166313 | 0，1 |
+
+第一次运行在用户要求暂停时取消。D1、D2 已完成整对末尾的只读盘复核并生成文件。D3 首次空操作 181507 ms，旧 168/168、新 0/14，日志摘要 `8d3e96d25711c848dfbcb012af731133da6b442118e51430575700cca65c0ce3`。参考解于 00:52:40 UTC 启动，00:53:08 取消，无分数、无末次盘复核、无回执。恢复时用 `runner_grade.py "$private" results --only D3`，先核对完整计划，再单独重做这一对。两次均记录 nofile 65536、MongoDB 日志已写入、服务已启动。
+
+用上述 16 文件对照命令核对两个提交。b8c4c9f 的导出器及输入取本地 b18b312，9687d58 使用增加单对选择后的导出器。两者间仅工作流和 runner_grade.py 不同。判题脚本、启动镜像、参考补丁、工作盘、CPU、内存和原时限不变。分别核对在线作业、归档 SHA-256、归档清单、上传的原始 JSON、启动及结束标记、逐次耗时、受限日志摘要和计数，再和登记材料核对。归档过期后以保留的原字节复算，原始客机日志没有公开。
+
+| 运行 | 归档编号 | ZIP SHA-256 | 仅含 |
+|---|---|---|---|
+| 52033082052 | 17945946225 | `07b89a74f4e337436baffae34e671969455d782cca58ad56890f3b8b9f66d8a1` | D1.json、D2.json |
+| 52053276395 | 17952823923 | `864ef8bd467bace93a0845146c39c3056fb6cdce830b2feda70b340a23b4e3f6` | D3.json |
+
+```sh
+gh api "repos/husleng24/mu-harness/actions/runs/$run" --jq '[.head_sha,.status,.conclusion,.run_attempt]'
+gh api "repos/husleng24/mu-harness/actions/runs/$run/artifacts" --jq '.artifacts[]|[.id,.digest,.size_in_bytes]'
+gh api "repos/husleng24/mu-harness/actions/artifacts/$artifact/zip" > "$tmp/control.zip"
+shasum -a 256 "$tmp/control.zip"
+unzip -Z1 "$tmp/control.zip"
+unzip -p "$tmp/control.zip" "D$n.json" | cmp - "docs/acceptance/r34-r41/evidence/a-d$n-kvm-2.json"
+```
+
+`results.jsonl` 原记录逐字节保留，前缀摘要 `eb5debf48333d3806fa248a79f508de828fb757435c8c4304fd27fa8ee261569`，追加三条 trial=2 的离线控制后为 `7e7ba67a4ec6e295a4055d019b77952f44766b9978d5ab5e3c2096781eee3ce9`。这六次没有调用模型，不占用自主首试。
