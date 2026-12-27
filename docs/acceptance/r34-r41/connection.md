@@ -275,3 +275,9 @@ python3 -IB benchmarks/goal/test_native_evidence.py
 `python3 -B benchmarks/clients/test_native_link.py` 8 项通过。给 Pi、Codex 各一份虚构 T1 输入，使用临时身份和 TLS 内存连接，经过现有 `Study` 的启动、消息、关闭和判题交接。合成两轮模型请求、逆序审批和真实临时账本均核对，拒绝 Git、允许普通执行，拒绝 V 位置及交叉使用 μ 消息。不接网络、不打开真实 T、不执行工具。尚未证明真实客机内的客户端、环境权限或判分。
 
 受信入口在启动前选择报文格式，消息本身不能更改。`runner_export.py validation` 从原提交 `944df67` 提取 V 的中继源文件，保持已审查的执行树。`python3 -IB benchmarks/goal/test_validation_export.py` 通过。分别以 `validation B` 和 `validation C` 重新导出，与此前独立保留的目录执行 `diff -qr`，每组 13 项文件均字节相同。未更改临时分支。
+
+### Eicrud C 派发前错过附着窗口
+
+[作业](https://github.com/husleng24/mu-harness/actions/runs/52133890604/job/161206880647) 的[缓存](evidence/cache-d3-c-before-open.json)与[步骤](evidence/runner-d3-c-before-open.json)核对两个缓存命中，至等待 138 秒。以下为北京时间。Mac `pmset -g log` 显示 2026-12-27 23:59:48 进入 Maintenance Sleep。客机 12 月 28 日 00:00:23 才发布地址，00:05:21 等待失败，清理成功。Mac 见到已失败作业，在校验 ready 时停止。期间出现多次维护唤醒，无法从轮询的本地耗时推断已附着。
+
+本地 `r40-d3-c-01` 只有身份、公开摘要和费率文件。无 ready、started、模型请求、执行意图、预留或未结记录。逐项核实 `Journal.events`、`native_intents` 都为空，`closed_history` 对上 11 条，唯一账本 ¥10.33650288，剩余 ¥19.66349712。检查临时私钥为该次目录中的普通文件后已删除。生产首试未消耗。核对 Mac 处于接电、开盖状态。原 `caffeinate -i` 仅阻止空闲睡眠。临时使用 `caffeinate -is -t 1200` 检查系统睡眠断言，后续中继子进程使用 `caffeinate -is -w "$$"`，用 `pmset -g assertions` 核对。未更改电源设置，不保持显示器点亮。重新检查时间、服务价格、注册历史、空账及缓存容量，同一客户和工作流只替换前序提交与一次性公开身份。
