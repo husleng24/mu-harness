@@ -45,7 +45,7 @@ class Attempt(unittest.TestCase):
                     deadline_ms=4999, input_bound=128, authorized=True, isolated=True, grader_ready=True,
                     price_current=True)
 
-    def start_cli(self, client='Pi'):
+    def start_cli(self, client='Pi', *, commands=('git status --short', 'git add README.md')):
         from goal import test_cli_request as packets, test_streaming as streams
         from goal.test_cli_scope import proposal
         self.position = 'R41/T1/'+client
@@ -61,7 +61,7 @@ class Attempt(unittest.TestCase):
                                     key='synthetic-only', max_tokens=4096)
         pi = client == 'Pi'
         self.tool, field = ('bash', 'command') if pi else ('exec_command', 'cmd')
-        self.args = [{field: 'git status --short'}, {field: 'git add README.md'}]
+        self.args = [{field: script} for script in commands]
         calls = [proposal(client.lower(), self.tool, obj, key) for key, obj in zip(('a', 'b'), self.args)]
         packet = packets.pi() if pi else packets.codex()
         packet['messages' if pi else 'input'][-1]['content'][0]['text'] = 'public'

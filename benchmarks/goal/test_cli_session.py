@@ -10,11 +10,11 @@ from goal.test_attempt import encode, v
 
 
 class Session(unittest.TestCase):
-    def start(self, client, git=False):
+    def start(self, client, git=False, **options):
         f = self.fixture = test_attempt.Attempt()
         self.addCleanup(f.doCleanups)
         f.setUp()
-        f.start_cli(client)
+        f.start_cli(client, **options)
         f.gate.stop()
         observed = {k: f.plan['policy'][k] for k in ('model', 'rates', 'reserve_rates')}
         launch = dict(f.launch, **f.plan['tasks']['T1'])
@@ -94,7 +94,41 @@ class Session(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cli_evidence.checkpoints(private, capture, lambda i: self.saved[i-1])
 
-    def grade(self, version, session, capture, rows, events, votes, end):
+    def test_reviewed_commit_and_effect_order(self):
+        edit, commit = 'gofmt -w main.go', 'git commit -am "Update parser"'
+        for version in ('Pi', 'Codex'):
+            pi = version == 'Pi'
+            # Callbacks arrive b, a. Codex posts the actual effects in reverse.
+            commands = (commit, edit) if pi else (edit, commit)
+            session = self.start(version, git=True, commands=commands)
+            counts = session(self.transfer)
+            self.assertEqual(counts, (2, 2, 0))
+            calls = []
+            for key in 'ba':
+                callback = v.sha(self.fixture.callback(key))
+                editing = commands['ab'.index(key)] == edit
+                mode = 'execute' if editing else 'git'
+                if pi:
+                    fields = ['bash', mode, ['exec'], False, v.object_digest(key)]
+                else:
+                    fields = ['Bash', mode, 1 if editing else 2, v.sha(key.encode())]
+                detail = ['d'*64 if editing else 'e'*64, 'e'*64, 0, 1, v.sha(key.encode())]
+                calls.append([1, callback, *fields, *detail])
+            end = dict(actions=calls, counts=list(counts), returncode=0, blocked=False, unobserved=0)
+            capture = session.finish(counts, encode(dict(end=end)))
+            private = v.parse(encode(dict(grants=session.grants, commands=session.commands,
+                                          votes=session.votes, confirmed=session.confirmed)))
+            visible = cli_evidence.checkpoints(private, capture, lambda i: self.saved[i-1])
+            rows = session.book.native_intents(session.position)
+            events = session.book.events(session.position)
+            votes = cli_evidence.decisions(private, rows, {2 if pi else 3: False}, visible)
+            self.grade(version, session, capture, rows, events, votes, end, delivered=True)
+            if not pi:
+                calls[0][4], calls[1][4] = 1, 2
+                with self.assertRaises(ValueError):
+                    cli_evidence.activity(session.position, 1, rows, votes, end, events, session.ended)
+
+    def grade(self, version, session, capture, rows, events, votes, end, *, delivered=False):
         from goal import test_native_evidence as test
         f = test.NativeEvidence()
         f.setUp()
@@ -109,24 +143,25 @@ class Session(unittest.TestCase):
         f.boot.update(name=version.lower(), entries={path: identity['binary_sha256']},
                       config_sha256=identity['config_sha256'], binary_sha256=identity['binary_sha256'])
         f.receipt.update(launch_sha256=v.object_digest(f.boot), end=end)
-        f.collect.update(status='no_commit', tip=f.boot['head'], tree=f.boot['tree'],
-                         patch_sha256='', bundle_sha256='')
-        for key in ('tip', 'ancestor', 'bundle_sha256'):
-            del f.grade[key]
-        nop = f.grader['rows'][0]
-        f.grade.update(tree=f.boot['tree'], delivery='none', rewards=nop['rewards'], patch_sha256=v.sha(b''),
-                       job_sha256=nop['job_sha256'], initrd_sha256=nop['initrd_sha256'])
+        if not delivered:
+            f.collect.update(status='no_commit', tip=f.boot['head'], tree=f.boot['tree'],
+                             patch_sha256='', bundle_sha256='')
+            for key in ('tip', 'ancestor', 'bundle_sha256'):
+                del f.grade[key]
+            nop = f.grader['rows'][0]
+            f.grade.update(tree=f.boot['tree'], delivery='none', rewards=nop['rewards'], patch_sha256=v.sha(b''),
+                           job_sha256=nop['job_sha256'], initrd_sha256=nop['initrd_sha256'])
         raw = v.canonical(f.receipt).encode()
         result = cli_evidence.review(f.m, session.position, f.launch, f.boot, raw, capture, rows, events, votes,
                                      ended_ms=session.ended, trial=1, replaces_sha256=None, grader=f.grader,
                                      clearance=f.clearance)
-        self.assertFalse(result['score']['success'])
-        self.assertEqual(result['score']['delivery'], 'none')
+        self.assertEqual(result['score']['success'], delivered)
+        self.assertEqual(result['score']['delivery'], 'commit' if delivered else 'none')
         def replay():
             cli_evidence.replay(f.m, result['artifact'], result['trace'], f.grader,
                                 dict(intents_sha256=v.object_digest(rows)))
         replay()
-        result['artifact']['events'][0]['edits'] = 1
+        result['artifact']['events'][0]['edits'] = int(not delivered)
         with self.assertRaises(ValueError):
             replay()
 

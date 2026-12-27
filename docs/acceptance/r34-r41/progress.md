@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-28 `4a05f2e` 后 `python3 -B -m unittest discover -s benchmarks/goal -p test_cli_session.py -k reviewed_commit` 通过。原合成编辑用 shell 重定向，依约被拒；改用已批准范围内的格式化命令作为合成样例。Pi、Codex 各沿用真实回调协议，单列 Git 批准，验证独立提交评分、反向到达的 Codex 回执、篡改顺序与编辑计数。未增加命令权限，未触发真实客户端或服务。六套回归 34+396+375+26+18+3 共 852 项通过，`git diff --check` 通过。V2/B 独立判题仍待收齐。
+
 - 2026-12-28 `8f84474` 的 548 文件清单先在独立空目录做预检。`bash benchmarks/live/verify.sh` 退出 0，`python3 -B -m unittest discover -s benchmarks/live` 退出 1，106 项中两项缺少 `benchmarks/harbor/worker.c` 和 `delivery.sh`。只补两项，后者复用原公开文件。按同一流程重取两版快照，550 个文件，B 摘要 `abde4489395be0c504a0d33352a03440e27eeffb80dab8ef531a7e28e0c47b20`、C 摘要 `17dbc254d2c32def04a5f8e6b2ddee016cf51bbb740f53cc854fe8609d7887f5`。相同的对照输入已在空目录重测 106/106，历史统计复算退出 0。本地 `python3 -IB benchmarks/goal/test_final_matrix.py` 3 项通过，含原 42 文件双输入的决策和审批检查。六套回归 34+395+375+26+18+3 共 851 项通过。新增 `final_matrix.py` 与 `final_release.py` 只在 V 结果齐全后才能实测或生成 F 候选记录。V2/B 在途，未推送终验材料。
 
 - 2026-12-28 `python3 -IB benchmarks/goal/runner_export.py matrix B <new>`（再以 C 单独运行），在各自已核准的 V 源码树叠加并重取归档，以 `matrix.files` 复算 548 个输入的模式、长度和摘要。只有 61 个增补文件，未加研究记录和题库。`python3 -B benchmarks/clients/test_hosted_job.py` 14 项、`python3 -B -m unittest discover -s tests/guest -p test_matrix.py` 3 项通过，含客机权限标志不跨任务保留、未知输出字段不公开、退出和清理确认。六套完整离线测试 34+392+375+26+18+3 共 848 项通过。只允许 V3/C 后原分支一次离线终验转入同一版本的 D1 三端对照，尚未选择 F 或推送终验。V2/B 仍在途，禁止重启或并发派发。
