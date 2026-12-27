@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-27 [单试次传输](clients.md#单次试验的客户端传输)离线测试 40 项通过。账务检查版本 43d46fc。当前客机帧已变更，历史 ARM 结果只适用于旧探针。未将客户端或产品代码加入判题分支。
+
 - 2026-12-27 恢复后按[授权和预留复算](meter.md#授权和预留的独立复算)修正总检查，89 项离线回归通过。未建立正式请求账本，余额 ¥30。工作树内各层 .DS_Store 属于本轮工作之外的未跟踪文件，保留不动。
 
 - [临时分支和复验说明](trials.md#2026-12-27-公开判题分支)。[首个 runner](https://github.com/husleng24/mu-harness/actions/runs/52031551461) 和[第二个 runner](https://github.com/husleng24/mu-harness/actions/runs/52031735508) 均在镜像元数据下载时停止，没有启动题目。第二次在约 1.5 秒内尝试第五次读取，下载工具退出 1，未取得 HTTP 状态码。依据 [ECR Public 配额](https://docs.aws.amazon.com/AmazonECR/latest/public/public-service-quotas.html)将匿名读取改为串行间隔一秒，无法据此断定前两次的失败原因。[第三次运行](https://github.com/husleng24/mu-harness/actions/runs/52031920263)使用 0cf8109，16 个导出文件已与本地逐字节核对。核对 42 个层、KVM 自检及 D1 原盘成功。D1 空操作启动在客机报告网络前退出，未取得计数。失败日志摘要 58b9a1bd771a55f858a313324b87c06c9f90231b005a29696730c48ab5aa1846。

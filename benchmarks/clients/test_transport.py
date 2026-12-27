@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import unittest
 
+import guest
 from guest import BUILD, CLIENTS, DRIVER, Control, MODEL
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -107,7 +108,7 @@ class Transport(unittest.TestCase):
         data = json.dumps(request).encode()
         expected = Control("mu-a", 2, "marker").reply(request)
         tag = hashlib.sha256(expected).hexdigest().encode()
-        header = b"REPLY mu-a-2-1 " + tag + b" "
+        header = b"REPLY mu-a-2-1 " + tag + b" " + tag + b" " + str(len(expected)).encode() + b" "
         body = base64.b64encode(expected) + b"\n"
         for malformed in [b"", header + body[:-1], header.replace(b"-1 ", b"-2 ") + body,
                           header + b"Zm9v\n", header + b"@@@\n", b"junk " + header + body]:
@@ -117,6 +118,47 @@ class Transport(unittest.TestCase):
         actual = Control("mu-a", 2, "marker").exchange(data, io.BytesIO(header+body), writer)
         self.assertEqual(expected, actual)
         self.assertEqual(writer.getvalue(), b"EXCHANGE mu-a-2-1 " + data + b"\n")
+
+    def test_spontaneous_large_reply_and_boundaries(self):
+        for streamed, length in [(False, 100000), (False, 1048576), (True, 4*1048576)]:
+            raw = b"x"*length
+            digest = hashlib.sha256(raw).hexdigest()
+            incoming, output = io.BytesIO(), io.BytesIO()
+            guest.write_reply(incoming, b"pi-9", raw, digest)
+            incoming.seek(0)
+            wire, actual = guest.relay(b"pi-9", b"{}", incoming, output, streamed=streamed)
+            self.assertEqual(output.getvalue(), b"EXCHANGE pi-9 {}\n")
+            self.assertEqual((wire, actual), (raw, digest))
+        with self.assertRaises(ValueError):
+            guest.write_reply(io.BytesIO(), b"x", raw+b"z", digest)
+
+    def test_relay_rejects_corruption_and_foreign_id(self):
+        incoming = io.BytesIO()
+        guest.write_reply(incoming, b"pi-9", b"foo", "b"*64)
+        original = incoming.getvalue()
+        for bad in (original[:-1], original.replace(b"Zm9v", b"Zm9w"), original.replace(b" 3 ", b" 2 "),
+                    original.replace(b"pi-9", b"pi-8"), original.replace(b" 3 ", b" 03 "),
+                    original.replace(b"b"*64, b"x"*64), original.replace(b"Zm9v", b"@@@=")):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                guest.relay(b"pi-9", b"{}", io.BytesIO(bad), io.BytesIO(), streamed=True)
+        with self.assertRaises(ValueError):
+            guest.relay(b"pi-9", b"{}", io.BytesIO(original), io.BytesIO(), streamed=False)
+
+    def test_native_json_line_cannot_split_into_another_reply(self):
+        for raw in (b"{}\n{}", b"{}\r", b"{}\0"):
+            incoming = io.BytesIO()
+            guest.write_reply(incoming, b"mu", raw, hashlib.sha256(raw).hexdigest())
+            incoming.seek(0)
+            with self.assertRaises(ValueError):
+                guest.relay(b"mu", b"{}", incoming, io.BytesIO(), streamed=False)
+
+    def test_bad_request_never_reaches_channel(self):
+        for key, body in [(b"bad id", b"{}"), (b"bad\n", b"{}"), (b"", b"{}"), (b"x"*65, b"{}"),
+                          (b"x", b""), (b"x", b"{}\n"), (b"x", b"a"*1048577)]:
+            sent = io.BytesIO()
+            with self.assertRaises(ValueError):
+                guest.relay(key, body, io.BytesIO(), sent, streamed=True)
+            self.assertEqual(sent.getvalue(), b"")
 
     def test_correlated_feedback(self):
         c = Control("codex", 2, "proof-value")

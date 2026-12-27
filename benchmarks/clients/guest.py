@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import select
 import signal
 import subprocess
@@ -66,6 +67,44 @@ def responses_reply(tool):
     return compact(result).encode()
 
 
+# Match the HTTP body limit and the maximum expansion of Responses SSE.
+BODY_BYTES = 1048576
+STREAM_BYTES = 4 * BODY_BYTES
+
+
+def write_reply(writer, key, wire, reply_digest):
+    """Frame one settled response. SSE bytes differ from the upstream JSON."""
+    check(re.fullmatch(rb"[A-Za-z0-9_-]{1,64}", key) and re.fullmatch(r"[a-f0-9]{64}", reply_digest)
+          and 0 < len(wire) <= STREAM_BYTES, "invalid reply envelope")
+    fields = [b"REPLY", key, reply_digest.encode(), hashlib.sha256(wire).hexdigest().encode(),
+              str(len(wire)).encode(), base64.b64encode(wire)]
+    frame = b" ".join(fields) + b"\n"
+    check(writer.write(frame) == len(frame), "short reply write")
+    writer.flush()
+
+
+def relay(key, body, reader, writer, *, streamed):
+    """One exchange on the dedicated serial link. No synthetic answer or retry."""
+    check(type(streamed) is bool and re.fullmatch(rb"[A-Za-z0-9_-]{1,64}", key) and 0 < len(body) <= BODY_BYTES
+          and b"\n" not in body and b"\r" not in body, "invalid client frame")
+    request = b"EXCHANGE " + key + b" " + body + b"\n"
+    check(writer.write(request) == len(request), "short request write")
+    writer.flush()
+    limit = STREAM_BYTES if streamed else BODY_BYTES
+    # Bound the read independently of the length sent by the host.
+    line = reader.readline(4*((limit+2)//3) + 224)
+    check(line.endswith(b"\n"), "truncated reply")
+    kind, received, upstream, digest, size, data = line[:-1].split(b" ", 5)
+    check(kind == b"REPLY" and received == key and re.fullmatch(rb"[a-f0-9]{64}", upstream)
+          and (streamed or upstream == digest), "unexpected reply")
+    wire = base64.b64decode(data, validate=True)
+    check(0 < len(wire) <= limit and size == str(len(wire)).encode()
+          and digest == hashlib.sha256(wire).hexdigest().encode(), "damaged reply")
+    if not streamed:
+        check(not any(c in wire for c in (b"\r", b"\n", b"\0")), "invalid native JSON line")
+    return wire, upstream.decode()
+
+
 class Control:
     def __init__(self, name, limit, proof):
         self.name, self.limit, self.proof = name, limit, proof
@@ -104,16 +143,11 @@ class Control:
         return responses_reply(tool) if self.name == "codex" else chat_reply(tool, self.name)
 
     def exchange(self, body, reader, writer):
-        check(not self.failure and b"\n" not in body and b"\r" not in body, "invalid client frame")
+        check(not self.failure, "failed client control")
         expected = self.reply(json.loads(body))
-        key = f"{self.name}-{self.limit}-{self.dispatched} ".encode()
-        writer.write(b"EXCHANGE " + key + body + b"\n")
-        writer.flush()
-        # This fixture produces only short, predetermined replies.
-        line = reader.readline(65537)
-        prefix = b"REPLY " + key + hashlib.sha256(expected).hexdigest().encode() + b" "
-        check(len(line) <= 65536 and line.startswith(prefix) and line.endswith(b"\n"), "unexpected reply")
-        wire = base64.b64decode(line[len(prefix):-1], validate=True)
+        key = f"{self.name}-{self.limit}-{self.dispatched}".encode()
+        wire, digest = relay(key, body, reader, writer, streamed=self.name in ENTRY)
+        check(digest == hashlib.sha256(expected).hexdigest(), "unexpected fixture reply")
         if self.name not in ENTRY:
             check(wire == expected, "changed μ response")
         return wire
@@ -128,7 +162,7 @@ class Fixture(BaseHTTPRequestHandler):
         try:
             check(self.path == control.endpoint, "unexpected endpoint")
             size = int(self.headers["Content-Length"])
-            check(0 < size <= 1048576, "invalid request length")
+            check(0 < size <= BODY_BYTES, "invalid request length")
             body = self.rfile.read(size)
             check(len(body) == size, "incomplete request")
             reply = control.exchange(body, *self.server.channel)

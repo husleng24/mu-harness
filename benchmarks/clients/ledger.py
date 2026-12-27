@@ -1,5 +1,4 @@
 """Host side of the offline Submission control. No network transport or real trial inputs."""
-import base64
 import os
 from pathlib import Path
 import signal
@@ -7,11 +6,11 @@ import subprocess
 import sys
 import time
 
-from guest import CLIENTS, ENTRY, Control, MODEL, check, compact
+from guest import BODY_BYTES, CLIENTS, ENTRY, Control, MODEL, check, compact, write_reply
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from goal import cli_request, journal, meter, streaming
-from goal.mu_chat import MuChat
+from clients.exchange import ClientExchange, protocol_for
+from goal import journal, meter
 from goal.test_goal import experiment
 import verify_goal as v
 
@@ -28,6 +27,7 @@ class Simulation:
         self.plan = experiment()
         raw = meter.APPROVAL.read_bytes()
         self.terms = v.parse(raw)
+        check(MODEL == self.terms["api_model"], "unexpected fixture model")
         policy = self.plan["policy"]
         for key in ("model", "effort", "rates", "reserve_rates", "trial_units", "total_units"):
             policy[key] = self.terms[key]
@@ -41,6 +41,7 @@ class Simulation:
 
     def _fixture(self, position, protocol, rid, stamp):
         # These markers exercise the meter with a local function as its only possible destination.
+        self.digest = stamp
         return dict(position=position, protocol=protocol, id=rid, body_sha256=stamp, plan_sha256=self.book.plan,
                     service="DeepSeek", model=self.terms["model"], effort="high", deadline_ms=self.deadline,
                     input_bound=self.terms["max_input"], authorized=True, isolated=True,
@@ -61,18 +62,16 @@ class Simulation:
         check(self.key.encode() == key, "out-of-order request")
         if n == 1:
             self.control = Control(name, limit, self.proof)
-            self.protocol = "responses" if name == "codex" else "chat"
+            client = name if name in ENTRY else "mu"
+            self.protocol = protocol_for(client)
             gate = meter.Meter(self.book, POSITION, self.protocol, self._fixture, self._reply)
-            self.client = gate if name in ENTRY else MuChat(gate, model=MODEL, max_tokens=4096)
-        upstream = cli_request.upstream(name, body, max_tokens=4096) if name in ENTRY else body
-        self.digest = v.sha(upstream)
-        reply = self.client.exchange(self.key, upstream)
+            self.client = ClientExchange(client, gate, max_tokens=4096)
+        wire, receipt = self.client.exchange(self.key, body)
         events = self.book.events(POSITION)
         check(len(events) == index+1 and events[-1]["id"] == self.key and events[-1]["settled"]
-              and self.book.status()["pending"] is None, "unsettled control")
-        wire = streaming.frames(self.protocol, reply) if name in ENTRY else reply
-        self.receipts.append(dict(id=self.key, protocol=self.protocol, client_sha256=v.sha(body),
-                                  request_sha256=self.digest, reply_sha256=v.sha(reply), wire_sha256=v.sha(wire)))
+              and self.book.status()["pending"] is None and receipt["request_sha256"] == self.digest,
+              "unsettled or mismatched control")
+        self.receipts.append(receipt)
         return wire
 
     def finish(self):
@@ -111,16 +110,14 @@ def run(command, folder, proof, *, arch):
             signal.setitimer(signal.ITIMER_REAL, remaining)
             transcript = [header]
             total = 0
-            while line := guest.stdout.readline(1048640):
+            while line := guest.stdout.readline(BODY_BYTES + 80):
                 total += len(line)
                 check(total <= 8*1048576 and line.endswith(b"\n"), "invalid console frame")
                 line = line.removesuffix(b"\n").removesuffix(b"\r")
                 if line.startswith(b"EXCHANGE "):
                     _, key, body = line.split(b" ", 2)
                     reply = sim.exchange(key, body)
-                    digest = sim.receipts[-1]["reply_sha256"].encode()
-                    guest.stdin.write(b"REPLY " + key + b" " + digest + b" " + base64.b64encode(reply) + b"\n")
-                    guest.stdin.flush()
+                    write_reply(guest.stdin, key, reply, sim.receipts[-1]["reply_sha256"])
                 else:
                     transcript.append(line.decode("utf-8"))
                     print(transcript[-1], flush=True)
