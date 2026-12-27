@@ -10,10 +10,12 @@
 | R37 | PASS | 586636e | [交付控制](evidence/b-r37.json)、[组件](repository.md) | 无 | F 复测 |
 | R38 | PASS | 586636e | [跨平台核对](evidence/b-r38.json)、[双端清单](evidence/b-matrix.json) | 无 | F 复测 |
 | R39 | PASS | 586636e | [三对实测及反例](diagnosis.md#r39-结论) | 无 | 保留未知项及大批量反例 |
-| R40 | DOING | 378b267 | [冻结记录](candidate.md#冻结-c)、[D1 替代](trials.md#d1-c-单次替代)、[D2](trials.md#d2-c-首试) | D3 的 C 和 V 两臂 | 核对 Eicrud，三题齐备后再做 V 校准 |
+| R40 | DOING | 378b267 | [冻结记录](candidate.md#冻结-c)、[D1 替代](trials.md#d1-c-单次替代)、[D2](trials.md#d2-c-首试)、[D3](trials.md#d3-c-首试) | V 校准与两臂 | 先核对 V1 判题对照 |
 | R41 | WAITING | 0916d06 客户端控制，F 未选 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | F、正式三端预检、T、终验 | 核实正式同条件权限映射 |
 
 ## 恢复检查
+
+- 2026-12-28 `e003ed1` 后 D3/C 已核销并复核。D 有效 9 个，均失败，另有 3 次无效，681 请求，¥11.37704600，无预留。总检 `PARTIAL` 缺 15 项有效结果。[D 对照](candidate.md#d3-对照与-d-组汇总)没有交付改善。`holdout_ready` 允许校准 V。`r40-v1-grade-01` 仅准备 V1 [两项离线对照](https://github.com/husleng24/mu-harness/actions/runs/52152422064)，尚未放行 V 付费请求，T 封存。
 
 - 2026-12-28 `67fc3b3` 后只读耗时分解可用于已关账的 V 和 T 中的 μ。`python3 -B -m unittest discover -s benchmarks/diagnosis` 26 项通过，D3/B 的 `timing.py` 输出用 `cmp` 核对，与已有回执逐字节相同。R40/D3/C 正在等独立判题，未放行 V。
 
