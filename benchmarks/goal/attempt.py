@@ -88,7 +88,8 @@ class Attempt:
         post(body, observations) requires the measured native task on first
         use, then independently observed output digests keyed by tool ID.
         vote(event) matches one Pi tool_call or Codex PreToolUse JSON body
-        against the settled proposal. The guest must enforce the same target.
+        against the settled proposal. It returns the authorized scope or
+        None for a denial. The guest must enforce that exact operation.
         authorize(sequence, key, name, arguments, scope) must review each
         proposal, including (1, None, 'open', task, 'open'). A True vote
         cannot expand grants. No exceptional shell approvals are supported.
@@ -152,9 +153,10 @@ class Attempt:
             v.require(batch is not None, 'no CLI proposal')
             key, name, arguments, facts = batch.callback(event)
             facts['proposal'] = facts.pop('action')
-            allowed = decide(key, name, arguments, facts.pop('scope'), **facts)
+            scope = facts.pop('scope')
+            allowed = decide(key, name, arguments, scope, **facts)
             ready = True
-            return allowed
+            return scope if allowed else None
 
         try:
             v.require(decide(None, 'open', task, 'open', name_sha256=v.sha(b'open'), arguments_sha256=self._prompt),

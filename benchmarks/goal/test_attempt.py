@@ -99,8 +99,8 @@ class Attempt(unittest.TestCase):
 
         def run(post, vote):
             self.assertTrue(post(self.first, {}))
-            self.assertFalse(vote(self.callback('b')))
-            self.assertTrue(vote(self.callback('a')))
+            self.assertIsNone(vote(self.callback('b')))
+            self.assertEqual(vote(self.callback('a')), 'execute')
             self.assertTrue(post(self.follow, self.observed))
             return post
 
@@ -130,6 +130,41 @@ class Attempt(unittest.TestCase):
 
     def test_codex_approval_order_and_durable_responses_release(self):
         self.check_cli('Codex')
+
+    def check_cli_relay(self, client, grants):
+        import hashlib
+        from clients import cli_frames as frames
+        self.start_cli(client)
+        turns = [b'O'+hashlib.sha256(b'public').digest(),
+                 b'M'+frames._piece(b'{}\n'+self.first, 0, frames.PART),
+                 b'V'+frames._piece(self.callback('b'), 0, frames.PART),
+                 b'V'+frames._piece(self.callback('a'), 0, frames.PART),
+                 b'M'+frames._piece(encode(self.observed)+b'\n'+self.follow, 0, frames.PART)]
+        replies = []
+        def exchange(outgoing):
+            if not replies:
+                self.assertEqual(outgoing, b'start')
+            else:
+                tag, reply = outgoing.split(b' ', 1)
+                self.assertEqual(tag, frames.key(len(replies)))
+                frames.answer(len(replies), frames.question(len(replies), turns[len(replies)-1]), reply)
+            replies.append(outgoing)
+            n = len(replies)
+            return frames.key(n)+b' '+turns[n-1] if n <= len(turns) else b'closed'
+
+        result = self.cli(lambda post, vote: frames.desktop(exchange, b'public', post, vote), grants=grants)
+        self.assertEqual(replies[3], b'cli-3 '+(b'git' if 'git' in grants else b'deny'))
+        self.assertEqual(replies[4], b'cli-4 execute')
+        self.assertEqual(result, (2, 2, 0) if 'git' in grants else (2, 1, 1))
+        self.assertEqual(self.send.call_count, 2)
+        self.assertEqual(len(self.book.native_intents(self.position)), 5)
+        self.assertIsNone(self.book.status()['pending'])
+
+    def test_pi_link_never_escalates_commands_to_git(self):
+        self.check_cli_relay('Pi', ('open', 'read', 'write', 'execute'))
+
+    def test_codex_link_distinguishes_separate_git_approval(self):
+        self.check_cli_relay('Codex', ('open', 'read', 'write', 'execute', 'git'))
 
     def test_cli_cannot_release_an_unreviewed_stream(self):
         self.start_cli()
@@ -216,7 +251,7 @@ class Attempt(unittest.TestCase):
             with patch.object(journal.Journal, 'record_native', inspect):
                 post(self.first, {})
                 self.assertTrue(vote(self.callback('a')))
-                self.assertTrue(vote(self.callback('b')))
+                self.assertEqual(vote(self.callback('b')), 'git')
         self.cli(run, grants=('open', 'read', 'write', 'execute', 'git'))
         self.assertEqual(len(self.book.native_intents(self.position)), 4)
         self.assertEqual(self.send.call_count, 1)
