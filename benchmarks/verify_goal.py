@@ -1075,6 +1075,9 @@ def _review(root):
         proof = artifact(root, pin['artifact'], pin['sha256'])
         files.add(pin['artifact'])
         check_native_builds(m, proof)
+        if any(m['versions'][key] is not None for key in ('Pi', 'Codex')):
+            from goal import cli_identity
+            cli_identity.check(root, m)
         if m['versions']['C'] is not None:
             check_candidate_build(m, proof)
         if m['versions']['F'] is not None:

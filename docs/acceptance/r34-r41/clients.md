@@ -206,3 +206,24 @@ env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/runne
 - `python3 -IB benchmarks/goal/test_attempt.py` 使用临时 SQLite、合成请求和替换的传输。新增 10 项，包括两端各两轮、倒序审批、撤销、拒绝、重复、计费后写入失败、反馈不符和结束后回调。六组离线检查全过。真实账本未写入，未执行客户端或项目命令。
 
 后续要由专用客机的实际 Pi、Codex 工具接入这个入口，测量配置、限制和观察，逐项对照执行回执。F 与正式三端预检仍待完成。
+
+### 对照客户端来源
+
+2026-12-27 复核 [Pi 发布页](https://github.com/earendil-works/pi/releases/tag/v1.12.0) 和 [Codex 发布页](https://github.com/openai/codex/releases/tag/rust-v0.180.0) 各自唯一指向的提交。按提交读取 [Pi 的 package.json](https://github.com/earendil-works/pi/blob/145f6b3a1f9239e82e587ad60a17290227ae1b55/packages/coding-agent/package.json) 和 [Codex 的 Cargo.toml](https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/Cargo.toml)，声明版本为 1.12.0、0.180.0。两个文件的原始 SHA-256 依次为 `a6fd11b09c565d411230d339989661b3e7a86c9bd7f1cdf1399ebff3d1c4325d` 和 `6bcb973b2585803921e71dfc6440a547709d2c247bcd737e2d852af3399c8bbb`。GitHub 匿名 API 返回 403，`ls-remote` 停滞后终止，通过公开发布页与精确提交的原始文件交叉核对。
+
+用 `curl -q -fsS --max-time 15` 分别获取 [Pi](https://registry.npmjs.org/@earendil-works%2Fpi-coding-agent/1.12.0)、[Codex x64](https://registry.npmjs.org/@openai%2Fcodex/0.180.0-linux-x64)、[Node x64](https://registry.npmjs.org/node-linux-x64/24.21.0) 的 npm 版本元数据。逐一比对 `dist.tarball`、`dist.integrity` 与锁文件。两款 CLI 均未声明 `gitHead`，所以提交表示发布标签对应的源码。实际执行身份由已核验的包、安装清单和入口字节决定，未验证从源码重新构建与分发包逐字节一致。
+
+用 [来源记录](evidence/cli-origins.json) 与三份已登记 KVM 观测交叉核对。Pi 的源码身份包括 Node 包及其入口。两者均包含安装清单摘要。只要登记 Pi 或 Codex，总检查便会对照原锁文件、工具链及三个客机的程序摘要。此处没有登记正式客户端、默认配置或推断 T 的权限。
+
+```sh
+python3 -IB benchmarks/goal/test_cli_identity.py
+python3 -IB - <<'PY'
+from pathlib import Path
+import sys
+sys.path.insert(0,'benchmarks')
+from goal import cli_identity as cli
+root=Path('docs/acceptance/r34-r41')
+plan,_=cli.v.reviewed_history(root)
+print(cli.v.canonical(cli.measured(root,plan)))
+PY
+```
