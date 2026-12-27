@@ -52,3 +52,15 @@ python3 -B benchmarks/diagnosis/diagnose.py "$TRACE_A" "$TRACE_B" \
 两侧工具观察等长但内容不同，原比较器把最早差异归到下一次输入。补入输出摘要、审批与动作前版本后，在当前结果处即可定位。观察的可选证据只在双方均有记录时判定差异。单边缺项单列 `first_evidence_gap`。已展示的事实是否被采纳仍可为未知。`python3 -B -m unittest discover -s benchmarks/diagnosis` 和 `python3 -B benchmarks/clients/test_attempt_capture.py` 共 22 项通过，含等长对照、单边缺口和后续输入差异。
 
 正式 D 的 A、B 每项还需 `evidence/hosted-d1-a-1.json` 这类脱敏回执。对应文件由 `goal.hosted_proof.path` 确定。总检核对作业、连接身份、正式模式、清理、任务与客户端、原始启动摘要、判题回执、服务窗口和账本摘要，禁止多次使用同一个托管作业。真实预演标记的材料不能用来关账。该文件只支持事后交叉检查，不替代现场核对。
+
+## 对照重复提议与当轮输入
+
+在受信 Mac 上对已记录的原生试次运行以下只读命令。目录来自受保护的试次记录，不能上传。检查器核对关账材料、服务端作业、审批、计量和每轮可见工具结果摘要。按函数名及原始参数内容的规范摘要寻找最近一次相同提议。比较该观察号与重复决策当轮的工具结果清单，并核对状态和实际可见输出摘要。只比较原始观察记录，不推断摘要里的语义、模型理解或使用情况。同一批动作没有中间模型输入，缺少任一可见输出也不能推断输出相同。
+
+```sh
+private="$(git rev-parse --git-common-dir)/mu-r34-r41-private"
+python3 -IB benchmarks/diagnosis/repetition.py "$private/r34-d1-a-replacement-02b"
+python3 -B benchmarks/diagnosis/test_repetition.py
+```
+
+[D1/A 的第三条记录](evidence/repetition-d1-a-3.json)两次重算逐字节相同。54 次重复中，上次结果本轮仍逐项可见的有 4 次，其中 3 次是拒绝，1 次成功。50 次不在当轮逐项结果里，其中此前成功 39 次、拒绝 11 次。53 次两次输出摘要相同，末尾 1 次没有后续输入可比。首次重复是请求 35 重提请求 31 的动作，34 号拒绝结果当时仍在输入中。因此“每一次重复都由上一次原始结果不可见造成”有反例。尚缺 B 对照与单因素实验，不据此选择 C。
