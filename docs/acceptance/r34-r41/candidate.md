@@ -13,3 +13,11 @@ R39 结束于 `e0d2f7a`。B 为 `586636efcf6f0d92157257146d277e3a0e4feb50`。假
 试验草案 `115dbbf97ab8eb260856676f91232a41cfb0c9c0` 从 B 变更 `app/coding/submission.c`、`submission.h` 和 `app/options.c`。同配置 Darwin Release 的 `decision_peer` 通过短链、换词、大批量和显式组数对照，输出摘要 `f2ccf32c7536ef53f356873afc079d16c6499331774e9f039e4b68aa32e63434`。完整 CTest 65/67，`run_memory`、`environment_pair` 失败，退出 8，日志 SHA-256 `1bf4ffcf61bb181c03f24b8e6431f1e5121090ddced457a4a434915f76dd396b`。第 4 次请求仍保留整个小文件历史，尚未产生首份快照，原来的历史查询断言因此不成立。工具启用时序是实质差异，不能去掉断言。没有发出付费请求。
 
 仍只改变保留组数。若要挽留的那一组观察总量不超过已有 `detail_bytes`（8192），继续使用 B 原路径。仅在超过该值且合计不超过一个摘要容量时才延长，完整小任务要逐请求与 B 一致。两道边界来自 `mu_task_decision_config`。在三份 B 轨迹上按原输出长度静态计算，可满足条件的决策分别 28、13、22，65 项三轮重提中仅 6、0、12 项命中。这里只表示若输入不变能额外展示的范围，未重放模型。这一修正发生在冻结前，不改条件或计分。
+
+### 冻结 C
+
+本地 `bench/r40-recent-local` 的 `378b267ac89c349aa6c2123a788b9273a4949adf`。相对 B 仅[三个产品文件](evidence/c-product.patch)。在独立的 B 源码上 `git apply --check`、`git apply` 即可复建源码。测量的驱动仍以原提交为身份。当前验收分支的产品代码未切换。此时仅检验直接的 Submission 默认值。受限入口转发了显式组数，若后续决定采纳，F 必须核对这条入口，不能用自动扩展替代用户显式选择。
+
+Darwin arm64 使用目标第 5 节 Release 全开选项，`cmake --build "$b" --parallel 4`、`ctest --test-dir "$b" -j2 --output-on-failure --no-tests=error` 均退出 0，67/67，最小示例为 7 → 8 和 9 → 10。链接器报告忽略重复静态库。`python3 -IB benchmarks/diagnosis/candidate.py "$b/decision_peer"` 两次相同。[C 观察](evidence/history-c.json)对照[原 B 观察](evidence/history-b.json)，显式 2、3 都逐请求与原版一致。默认 3 × 1 文件短链第 4 次从查历史变为答对，换词后答案同步改变，小文件保持相同。8 文件宽批量仍在第 5 次答对。固定 3 组仍在第 4 次编码前停止。临界 8192、8193、65536、65537 分别采用 2、3、3、2 组。最后一例查回历史后第 5 轮重新计算，起点 18 不变，修订从 52 走到 55，原始观察 16 → 17。初次测试错误要求第 5 次与固定两组也相同，现核对前三组决定的第 4 次及其后真实切换。完整对照见 `candidate.compare`。
+
+[托管预检](https://github.com/husleng24/mu-harness/actions/runs/52113115084/job/161140458450)用 `runner_joint.py --prepared`，D1 和工具缓存均命中，含校验 7 秒。核对[作业](evidence/runner-c-joint.json)和[8 项反馈](evidence/c-joint-kvm.json)，无模型派发。A 二进制不变，C 驱动 `08ce9897f09d` 开头。`check_build.measured_candidate` 绑定 B 的构建参数。`config_sha256` 对[控制记录](evidence/c-candidate.json)的 `config` 规范求摘要，含原来的基础配置摘要和唯一变量的规则。总检重新核对实际二进制、控制、观察和判定。原登记摘要与唯一账本均未改变。

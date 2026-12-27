@@ -158,6 +158,28 @@ class HostedJob(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     job.verify(C, NEXT, slot, 'mu-b')
 
+    def test_only_the_reviewed_offline_build_can_switch_product_trees(self):
+        self.tree[C] = b'100644 blob '+B.encode()+b'\tcandidate.c\0'
+        with patch.object(job, 'BEFORE_CACHE', A), patch.object(job, 'CACHE_TREE', job._tree(B)), \
+                patch.object(job, 'C_BUILD', C), patch.object(job, 'BEFORE_C_BUILD', B):
+            self.files[B] = job.render(A, PIN, 'D3', 'mu-a')
+            self.files[C] = b'offline only'
+            with self.assertRaises(ValueError):
+                job.render(C, NEXT, 'D1', 'mu-b')
+            with patch.object(job, 'C_TREE', job._tree(C)):
+                with self.assertRaises(ValueError):
+                    job.verify(C, NEXT, 'D1', 'mu-b')
+                with self.assertRaises(ValueError):
+                    job.render(C, PIN, 'D1', 'mu-b')
+                next_job = '4'*40
+                self.parents[next_job] = C
+                self.tree[next_job] = self.tree[C]
+                self.files[next_job] = job.render(C, NEXT, 'D1', 'mu-b')
+                job.verify(next_job, NEXT, 'D1', 'mu-b')
+                self.tree[next_job] = b''
+                with self.assertRaises(ValueError):
+                    job.verify(next_job, NEXT, 'D1', 'mu-b')
+
     def test_cache_requires_one_exact_transition_and_only_preparation_paths(self):
         self.files[B] = job.render(A, PIN, 'D2', 'mu-a')
         self.tree[C] = b'100644 blob '+B.encode()+b'\tcache.py\0'

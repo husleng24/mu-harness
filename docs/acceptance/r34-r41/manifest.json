@@ -427,7 +427,70 @@
       "driver_build_sha256": "47a0a7479371d208fa68645e6f841766a4d50ecd94f371c448f03329dcf2784f",
       "config_sha256": "ee72014740e96f3c62df44d0306baed08f10736322fcc29d8e8a25a95b06ec97"
     },
-    "C": null,
+    "C": {
+      "commit": "378b267ac89c349aa6c2123a788b9273a4949adf",
+      "source_sha256": "9daed9270ee80822ae508a77aab098c49c631c795ae95f6ac4e0331e72cbce5f",
+      "entry": "mu_submission_open/run",
+      "arch": "x86_64",
+      "binary_sha256": "08ce9897f09d5384214481219dd7c1b7230dcaed7feb42703d5e7e7e25152a61",
+      "driver_build_sha256": "73c4e70fc16cab81b4b40da097df69761a5b34934f075f4c2a7c2d70eae04c67",
+      "driver": {
+        "product": {
+          "commit": "378b267ac89c349aa6c2123a788b9273a4949adf",
+          "count": 238,
+          "digest": "9daed9270ee80822ae508a77aab098c49c631c795ae95f6ac4e0331e72cbce5f"
+        },
+        "inputs": {
+          "benchmarks/clients/guest.py": "3c28678ef8e784f042262cd0f1a3919f8aac8d931f6db6b5f18943216f675407",
+          "benchmarks/clients/CMakeLists.txt": "3fcc4abc0305ea83dec727504638210e8b1e0c4dd10e4ea463e5e6b936fef376",
+          "benchmarks/clients/attempt.c": "c7bbd542f35393c2f47eb7e431055541ec10ca157611a157cef8e6754efb4293",
+          "benchmarks/clients/submission.c": "1a1694bac1ed443e1dc2f74ed634b4aa1edd0c00032723e3775b363cba64fdd4",
+          "tests/guest/launch.py": "9ba51e6bd97b3b1adce57da088fce3b820e1631088ad58e62046d69473d3c852",
+          "tests/guest/amd64/boot.py": "1c28297cb533fa39cc7176fa517fc0be0d961014a7ac8153d8c9c29a9b5b55de",
+          "tests/guest/amd64/debian.lock": "3b1e0bf176caff6f018de83573121c4feb5ce44ab152169126671060aa462f3b",
+          "tests/guest/amd64/alpine.lock": "9e20f977960e7469ab2a7c314a974e911646586b766d7eab0b488c4a63d30ddd"
+        },
+        "arch": "x86_64",
+        "entry": "mu_submission_open/run",
+        "uid": 1002,
+        "gid": 1002,
+        "groups": [],
+        "env": {
+          "PATH": "/usr/bin:/bin",
+          "LC_ALL": "C.UTF-8",
+          "HOME": "/tmp/build-mu-b"
+        },
+        "argv": [
+          [
+            "/usr/bin/setpriv",
+            "--nnp",
+            "cmake",
+            "-S",
+            "/control",
+            "-B",
+            "/tmp/build-mu-b",
+            "-DMU_SOURCE=/source/mu-b",
+            "-DMU_BUILD_DEEPSEEK=ON",
+            "-DMU_BUILD_TESTS=OFF",
+            "-DMU_BUILD_EXAMPLE=OFF",
+            "-DCMAKE_BUILD_TYPE=Release"
+          ],
+          [
+            "/usr/bin/setpriv",
+            "--nnp",
+            "cmake",
+            "--build",
+            "/tmp/build-mu-b",
+            "-j4",
+            "--target",
+            "attempt"
+          ]
+        ],
+        "executable": "/tmp/build-mu-b/attempt",
+        "binary_sha256": "08ce9897f09d5384214481219dd7c1b7230dcaed7feb42703d5e7e7e25152a61"
+      },
+      "config_sha256": "cadb5e2874ef0eef3fa42c83a9d9273c802fe08926f7d5153eadd6c9410be1d6"
+    },
     "F": null,
     "Pi": null,
     "Codex": null

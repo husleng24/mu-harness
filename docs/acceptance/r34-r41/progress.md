@@ -10,10 +10,12 @@
 | R37 | PASS | 586636e | [交付控制](evidence/b-r37.json)、[组件](repository.md) | 无 | F 复测 |
 | R38 | PASS | 586636e | [跨平台核对](evidence/b-r38.json)、[双端清单](evidence/b-matrix.json) | 无 | F 复测 |
 | R39 | PASS | 586636e | [三对实测及反例](diagnosis.md#r39-结论) | 无 | 保留未知项及大批量反例 |
-| R40 | DOING | — | [预登记](manifest.json) | 单一候选、D/V 首试 | 冻结假设与回退条件 |
+| R40 | DOING | 378b267 | [冻结记录](candidate.md#冻结-c) | D/C、V 两臂 | 顺序执行 D1/C |
 | R41 | WAITING | 0916d06 离线 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制) | F、正式三端预检、T、终验 | 核实正式同条件权限映射 |
 
 ## 恢复检查
+
+- 2026-12-27 `f7e0b1c` 后冻结 `378b267`，本机 67 项、托管 8 项通过。账本仍为 464 次、¥7.28532136。下一项 `R40/D1/C`，目录 `r40-d1-c-01`。每次恢复先用 `diagnostic_driver.py status` 和作业检查排除未决项。
 
 - 2026-12-27 `e0d2f7a` 后先登记[单因素与回退条件](candidate.md)。从 B 分出本地候选，仅改变默认近期组数的选择规则，测试前不派发 D/C，禁止打开 V。
 

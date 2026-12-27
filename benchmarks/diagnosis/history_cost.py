@@ -40,7 +40,7 @@ def choose(body, batch):
     return 'answer', original.splitlines()[-1]+'/'+paths['end'].strip()
 
 
-def observe(peer, *, keep=None, requests=4, width=16384, word='KITE', batch=1):
+def observe(peer, *, keep=None, requests=4, width=16384, word='KITE', batch=1, padding=0, windows=None):
     task = TASK
     require(batch in (1, 8), 'unknown batch width')
     if batch > 1:
@@ -57,9 +57,14 @@ def observe(peer, *, keep=None, requests=4, width=16384, word='KITE', batch=1):
         for name, content in [('first', first), ('middle', 'end\n'), ('end', 'OAK\n')]:
             (root/name).write_text(content)
             for i in range(1, batch):
-                (root/(name+str(i))).write_text('.'*width)
+                length = width + (padding if name == 'end' and i == batch-1 else 0)
+                (root/(name+str(i))).write_text('.'*length)
 
         def decide(body, turn):
+            if windows is not None:
+                projected, raw, native = history(body)
+                mark = {k: projected[0][k] for k in ('first_record', 'source_revision')} if projected else {}
+                windows.append(dict(mark, count=len(raw)+len(native)))
             action, text = choose(body, batch)
             return dict(action=action, text=text), None
 

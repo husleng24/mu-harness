@@ -21,6 +21,9 @@ PARTS_TREE = bytes.fromhex('15336707c7b6bc172b0c3284eb3608e4a3f1471b01938ab43ccf
 DATABASE_TREE = bytes.fromhex('6036ac537decdb1f1d41067fd8963dd185de7ef0b3cd7a259d444c946c4e0127')
 BEFORE_CACHE = 'bcbddf86c5e4b7a425646018be17ce1da69f79cd'
 CACHE_TREE = bytes.fromhex('42b5cb6c8051ab902e381f7b1f4edd2fb50fe6ec5e987344467bcd37837b88b6')
+BEFORE_C_BUILD = 'dc0c6508878f94740347e8ddd62a2a6027458c62'
+C_BUILD = 'a29ff2489f87199b253e09dff00f3f70438eeca1'
+C_TREE = bytes.fromhex('63c091559649e4b065a303bc20fafe8cd0cb84e45d00e705f47b354624f1e97a')
 RESTORE_TOOLS = b"""      - name: Restore public client inputs
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: tools
@@ -142,6 +145,12 @@ def _history(head):
         for row in reversed(lines):
             commit, tree, parent = row.split()
             _check(parent == last)
+            # This exact Git object is an offline build, with no desktop
+            # identity or trial. Keep all previously consumed pins.
+            if parent == BEFORE_C_BUILD:
+                _check(cached and commit == C_BUILD and _tree(commit) == C_TREE)
+                locked, last, report = C_TREE, commit, None
+                continue
             raw = _git('cat-file', 'blob', commit+':'+WORKFLOW)
             match, = ARGS.findall(raw)
             slot, client, pin = [part.decode() for part in match]

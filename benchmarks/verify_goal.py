@@ -1175,6 +1175,21 @@ def _review(root):
                     require(run not in hosted_runs and task == name and list(data['checks']) == [name]
                             and 'events' not in data, 'reused or mixed calibration')
                     hosted_runs.add(run)
+                if proof == 'R40/C/linux/candidate' and 'native_builds' in m:
+                    from diagnosis import candidate
+                    from clients import check_build
+                    before = artifact(root, 'evidence/history-b.json', checks['R39/B/linux/diagnosis']['log_sha256'])
+                    after = artifact(root, 'evidence/history-c.json', item['log_sha256'])
+                    outcome = candidate.compare(before, after)
+                    require(all(item[k] == flag for k, flag in outcome.items()), 'wrong candidate observations')
+                    program = m['versions']['C']
+                    require(item['config']['base_config_sha256'] == m['versions']['B']['config_sha256']
+                            and object_digest(item['config']) == program['config_sha256'], 'changed candidate options')
+                    driver = program['driver']
+                    fresh = artifact(root, 'evidence/c-joint-kvm.json', item['preflight_sha256'])
+                    builds = artifact(root, m['native_builds']['artifact'], m['native_builds']['sha256'])
+                    require(check_build.measured_candidate(root, fresh, driver['product'], builds) == driver,
+                            'candidate preflight mismatch')
                 if proof == 'R39/B/linux/diagnosis':
                     if 'native_builds' in m:
                         from diagnosis import history_cost
