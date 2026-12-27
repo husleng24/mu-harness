@@ -132,8 +132,10 @@ def machine(inputs, profile):
     return guest.checked(inputs / "vmlinuz-virt", pins["vmlinuz-virt"]), args
 
 
-def run(cache, inputs, runtime, profile, *, project=None, edits=False):
-    if edits and (project is None or profile != "x86_64-kvm"):
+def run(cache, inputs, runtime, profile, *, project=None, edits=False, delivery=False):
+    if edits and delivery:
+        raise ValueError("Choose a single control")
+    if (edits or delivery) and (project is None or profile != "x86_64-kvm"):
         raise ValueError("Edit control requires the measured project and KVM")
     sys.path.insert(0, str(HERE))
     import ledger
@@ -169,10 +171,23 @@ def run(cache, inputs, runtime, profile, *, project=None, edits=False):
                 joint_image.attach(image, folder, args, project, inputs)
                 image.add("src", 0o040755)
                 image.add("joint-token", 0o100400, proof.encode() + b"\n")
-                image.add("joint-command", 0o100444, client.COMMAND.encode())
+                if delivery:
+                    import delivery_fixture
+                    sys.path.insert(0, str(HERE.parent / "goal"))
+                    import collect
+                    base = json.loads((project / "project.json").read_bytes())["head"]
+                    image.add("collect.sh", 0o100400, collect.script(base).encode())
+                    image.add("joint-command", 0o100444, delivery_fixture.COMMAND.encode())
+                else:
+                    image.add("joint-command", 0o100444, client.COMMAND.encode())
                 image.add("project.json", 0o100400, (project / "project.json").read_bytes())
                 files = [("guest.py", "guest.py", 0o100644), ("attempt_wire.py", "attempt_wire.py", 0o100644)]
-                if edits:
+                if delivery:
+                    files.extend((name, name, 0o100644) for name in (
+                        "joint_project.py", "joint_shell.py", "edit_fixture.py", "edit_job.py", "delivery_fixture.py"))
+                    files.extend([("delivery_job.py", "job", 0o100755), ("delivery_work.sh", "work-job", 0o100600),
+                                  ("delivery_shell.py", "proof-shell", 0o100755)])
+                elif edits:
                     # There is no command interpreter available to the edit fixture.
                     image.add("proof-shell", 0o100755, b"#!/bin/sh\nexit 1\n")
                     files.extend([("edit_job.py", "job", 0o100755), ("edit_fixture.py", "edit_fixture.py", 0o100644),
@@ -189,7 +204,7 @@ def run(cache, inputs, runtime, profile, *, project=None, edits=False):
             image.finish()
         with (folder / "initrd.cpio").open("rb") as stream:
             print("INITRD", hashlib.file_digest(stream, "sha256").hexdigest(), flush=True)
-        if edits:
+        if edits or delivery:
             # All responses and per-action decisions stay inside this disconnected image.
             print("HOST_GUEST", arch, args[args.index("-accel")+1].split(",")[0], flush=True)
             start = time.monotonic()
@@ -206,14 +221,17 @@ def main():
     parser.add_argument("--inputs", type=Path)
     parser.add_argument("--runtime-inputs", type=Path)
     parser.add_argument("--project", type=Path, help="Attach the offline D1 control to the KVM guest")
-    parser.add_argument("--edits", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--edits", action="store_true")
+    mode.add_argument("--delivery", action="store_true")
     options = parser.parse_args()
     if options.project and (options.guest != "x86_64-kvm" or not options.inputs):
         parser.error("Joint control requires an explicit KVM profile and inputs")
     if bool(options.inputs) != bool(options.runtime_inputs):
         parser.error("Both offline guest directories are required for boot")
     if options.inputs:
-        run(options.cache, options.inputs, options.runtime_inputs, options.guest, project=options.project, edits=options.edits)
+        run(options.cache, options.inputs, options.runtime_inputs, options.guest,
+            project=options.project, edits=options.edits, delivery=options.delivery)
     else:
         packages(options.cache, arch=options.guest.partition("-")[0])
 

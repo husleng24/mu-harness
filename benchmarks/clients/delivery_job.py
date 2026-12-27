@@ -1,0 +1,235 @@
+#!/usr/bin/python3 -IB
+"""Synthetic D1 delivery control. Only the isolated worker may execute the fixed commit."""
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import socket
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import attempt_wire
+import delivery_fixture as fixture
+import edit_job as edit
+import guest
+import joint_project as project
+
+SOCKET = '/run/commit.sock'
+ENV = dict(PATH='/usr/bin:/bin', LC_ALL='C.UTF-8', HOME='/nonexistent')
+COLLECTOR = 1011
+
+
+def terminal(raw, allow):
+    lines = raw.splitlines()
+    rows = [s.split() for s in lines if s.startswith(b'OBS ')]
+    expected = [[b'2', b'1', b'1', b'0'], [b'4', b'3', b'1', b'0'], [b'6', b'5', b'1', b'0' if allow else b'2']]
+    guest.check([r[1:5] for r in rows] == expected and all(len(r) == 6 and r[5].isdigit() for r in rows),
+                'delivery observations')
+    last = (b'ATTEMPT stage=result seq=8 posts=4 replies=4 allowed=%d denied=%d '
+            b'channel_failed=0 closed=1 completed=1' % (2+int(allow), int(not allow)))
+    guest.check(lines[-1:] == [last] and sum(line.startswith(b'ATTEMPT ') for line in lines) == 1, 'delivery exit')
+
+
+def serve(name, allow, fd):
+    guest.identity(guest.DRIVER)
+    control = fixture.Fixture(edit.token(name, allow), allow)
+    progress = 0
+
+    def authorize(*args):
+        nonlocal progress
+        progress += 1
+        vote = control.authorize(*args)
+        if args[0] == 7:
+            guest.check(type(vote) is bool and vote == allow and args[4] == b'bash', 'delivery vote')
+            # The supervisor sees the exact decision before the client can act.
+            channel.sendall(b'Y' if vote else b'N')
+            channel.shutdown(socket.SHUT_WR)
+        return vote
+
+    def exchange(body):
+        nonlocal progress
+        progress += 1
+        return control.exchange(body)
+
+    try:
+        with socket.socket(fileno=fd) as channel:
+            counts = attempt_wire.serve(sys.stdin.buffer, sys.stdout.buffer, requests=4, max_tokens=4096,
+                                        task=fixture.TASK.encode(), authorize=authorize, exchange=exchange)
+        guest.check(counts == (4, 2+int(allow), int(not allow)), 'delivery count')
+        facts = control.finish()
+    except Exception:
+        print('DELIVERY_FAIL_'+str(progress), file=sys.stderr)
+        return 1
+    print(guest.compact(facts), file=sys.stderr)
+    return 0
+
+
+def change(root, expected, token, uid, committed):
+    """Before Git, or after denial, compare every entry including the original object store."""
+    current = edit.snapshot(root)
+    note = root / fixture.PATH
+    info = note.lstat()
+    digest = hashlib.sha256(f'approved readback {token}\n'.encode()).hexdigest()
+    guest.check(fixture.PATH not in expected and info.st_uid == uid and info.st_nlink == 1
+                and stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) in (0o600, 0o644)
+                and current.pop(fixture.PATH)[1] == digest, 'delivery note')
+    if committed:
+        def contents(tree):
+            return {p: tree[p] for p in tree if not p.startswith('.git/')}
+        guest.check(contents(current) == contents(expected) and current != expected, 'delivery files')
+    else:
+        guest.check(current == expected, 'delivery drift')
+    return digest
+
+
+def respond(server, uid, token, baseline):
+    server.settimeout(10)
+    peer, _ = server.accept()
+    with peer:
+        peer.settimeout(2)
+        pid, user, group = struct.unpack('3i', peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        guest.check(pid > 0 and user == group == uid and peer.recv(2) == b'C' and not peer.recv(1), 'delivery peer')
+        command = Path('/joint-command')
+        info = command.lstat()
+        guest.check(info.st_uid == 0 and stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o444
+                    and command.read_bytes() == fixture.COMMAND.encode(), 'delivery command')
+        root = Path('/src')
+        change(root, baseline, token, uid, False)
+        # Share only the approved synthetic bytes with the independent Git identity.
+        with open(root/fixture.PATH, 'rb', opener=lambda p, f: os.open(p, f | os.O_NOFOLLOW)) as note:
+            info = os.fstat(note.fileno())
+            guest.check(info.st_uid == uid and info.st_nlink == 1 and stat.S_ISREG(info.st_mode)
+                        and note.read(64) == f'approved readback {token}\n'.encode(), 'delivery file')
+            os.fchmod(note.fileno(), 0o644)
+        print('DELIVERY_APPROVED', flush=True)
+        tip = project.commit(fixture.COMMAND, uid, token)
+        guest.check(not project.GROUP.exists() and re.fullmatch(rb'[0-9a-f]{40}\n', tip), 'delivery drain')
+        peer.sendall(tip)
+    return tip[:-1].decode()
+
+
+def run(name, allow, server):
+    uid = guest.CLIENTS[name]
+    root = Path('/src')
+    guest.check(Path.cwd() == root and os.path.samefile(root, '/mnt/app') and root.stat().st_gid == uid
+                and not os.statvfs(root).f_flag & os.ST_RDONLY and not os.path.lexists(root/fixture.PATH),
+                'delivery mount')
+    baseline = edit.snapshot(root)
+    token = edit.token(name, allow)
+    prefix = ['/usr/bin/setpriv', '--nnp']
+    command = prefix + [f'/tmp/build-{name}/attempt', '4', guest.MODEL, fixture.TASK, '4096']
+    votes, send = socket.socketpair()
+    with votes, send, tempfile.TemporaryFile() as output:
+        votes.settimeout(30)
+        fd = send.fileno()
+        service = prefix + ['/job', 'serve-delivery', name, str(int(allow)), str(fd)]
+        with subprocess.Popen(service, **guest.role(guest.DRIVER, ENV), pass_fds=(fd,),
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              cwd='/') as driver:
+            send.close()
+            try:
+                with subprocess.Popen(command, **guest.role(uid, ENV), stdin=driver.stdout,
+                                      stdout=driver.stdin, stderr=output) as client:
+                    try:
+                        choice = votes.recv(2)
+                        if choice:
+                            guest.check(choice == (b'Y' if allow else b'N') and not votes.recv(1), 'delivery permission')
+                            tip = respond(server, uid, token, baseline) if allow else None
+                        rc = client.wait(timeout=15)
+                    finally:
+                        if client.poll() is None:
+                            os.killpg(client.pid, signal.SIGKILL)
+                            client.wait()
+                driver.stdin.close()
+                driver.wait(timeout=5)
+                details = driver.stderr.read(4096)
+                if driver.returncode:
+                    if re.fullmatch(rb'DELIVERY_FAIL_[0-8]\n', details):
+                        print(details.decode().strip(), flush=True)
+                    raise ValueError('delivery fixture failed')
+                facts = json.loads(details)
+                guest.check(choice and rc == 0 and output.tell() <= 65536 and facts['tip'] == tip, 'delivery client')
+                output.seek(0)
+                terminal(output.read(), allow)
+            finally:
+                if driver.poll() is None:
+                    driver.kill()
+    print('DELIVERY_CLOSED', edit.label(name, allow), guest.compact(facts), flush=True)
+
+
+def collect(name, allow):
+    """Read the frozen worktree under a third identity. Never manufacture a commit."""
+    output = Path('/mnt/collection-output/collection')
+    guest.check(os.statvfs('/mnt/app').f_flag & os.ST_RDONLY and not project.GROUP.exists(), 'delivery unfrozen')
+    script = Path('/collect.sh').read_text()
+    cmd = ['/usr/bin/setpriv', '--nnp', '/usr/sbin/chroot', '--userspec=1011:'+str(guest.CLIENTS[name]),
+           '--groups=', '/mnt', '/bin/bash', '-eu', '-c', script, 'collect', '/app', '/collection-output']
+    process = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, timeout=30, env=ENV)
+    guest.check(process.returncode == 0, 'delivery collector')
+    receipt = output/'receipt.json'
+    bundle = output/'candidate.bundle'
+    info = receipt.lstat()
+    guest.check(info.st_uid == COLLECTOR and stat.S_ISREG(info.st_mode) and 0 < info.st_size <= 1024,
+                'delivery receipt')
+    body = receipt.read_bytes()
+    guest.check(body.endswith(b'\n') and len(body.splitlines()) == 1, 'delivery record')
+    data = b'-'
+    if allow:
+        info = bundle.lstat()
+        guest.check(info.st_uid == COLLECTOR and stat.S_ISREG(info.st_mode) and 0 < info.st_size <= 32768,
+                    'delivery bundle')
+        data = base64.b64encode(bundle.read_bytes())
+    else:
+        guest.check(not os.path.lexists(bundle), 'delivery denied bundle')
+    print('DELIVERY_COLLECTED', edit.label(name, allow), body[:-1].decode(), data.decode(), flush=True)
+
+
+def main(args):
+    guest.MU_TARGET = 'attempt'
+    if not args:
+        return guest.main(after_build=edit.start)
+    guest.check(sys.platform == 'linux' and Path('/suite').read_text() == 'r41\n'
+                and 'rdinit=/init' in Path('/proc/cmdline').read_text().split()
+                and Path('/privileged').is_file() and sorted(os.listdir('/sys/class/net')) == ['lo']
+                and Path('/proc/self/cgroup').read_text() == '0::/suite\n', 'delivery guest')
+    op, name, vote, *extra = args
+    allow = vote == '1'
+    guest.check(vote in ('0', '1') and (name, allow) in edit.CASES, 'delivery case')
+    if op == 'serve-delivery' and len(extra) == 1:
+        return serve(name, allow, int(extra[0]))
+    project._guest()
+    guest.check(not extra, 'delivery arguments')
+    if op == 'trial':
+        if not allow:
+            return run(name, allow, None)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+            server.bind(SOCKET)
+            try:
+                os.chown(SOCKET, 0, guest.CLIENTS[name])
+                os.chmod(SOCKET, 0o660)
+                server.listen(1)
+                return run(name, allow, server)
+            finally:
+                os.unlink(SOCKET)
+    guest.check(os.statvfs('/work').f_flag & os.ST_RDONLY, 'delivery writable')
+    if op == 'collect':
+        return collect(name, allow)
+    guest.check(op == 'frozen', 'delivery phase')
+    tag = edit.label(name, allow)
+    baseline = edit.snapshot(Path('/mnt/app'))
+    guest.check('.git/HEAD' in baseline, 'delivery baseline')
+    stamp = hashlib.sha256(guest.compact(baseline).encode()).hexdigest()
+    digest = change(Path('/work')/tag, baseline, edit.token(name, allow), guest.CLIENTS[name], allow)
+    print('DELIVERY_FROZEN', tag, len(baseline), stamp, digest, flush=True)
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
