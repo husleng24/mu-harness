@@ -4,16 +4,18 @@
 
 | 项目 | 状态 | 最后验证的产品 | 证据 | 尚缺 | 下一步 |
 |---|---|---|---|---|---|
-| R34 | WAITING | 0735d53 | [双平台与观察对照](results.jsonl)、[题单](trials.md) | 正式执行条件和 3 次首试 | [KVM 判题通过](trials.md#托管-kvm-对照回执)，核对全仓隔离和生产启动条件 |
+| R34 | WAITING | 0735d53 | [双平台与观察对照](results.jsonl)、[原生写入](edits.md#回执复核) | 正式执行条件和 3 次首试 | [KVM 判题通过](trials.md#托管-kvm-对照回执)，核对全仓隔离和生产启动条件 |
 | R35 | PASS | 586636e | [24 次 Linux 入口](evidence/b-entries.json)、[监督故障](evidence/b-guest-suites.json) | 无 | F 复测 |
 | R36 | PASS | 586636e | [构建控制](evidence/b-r36.json)、[独立复验及原判据失败](independent.md) | 无 | F 保持输入对应 |
 | R37 | PASS | 586636e | [交付控制](evidence/b-r37.json)、[组件](repository.md) | 无 | F 复测 |
 | R38 | PASS | 586636e | [跨平台核对](evidence/b-r38.json)、[双端清单](evidence/b-matrix.json) | 无 | F 复测 |
 | R39 | WAITING | 370b252 轨迹核对 | [离线定位](diagnosis.md) | D 的 A/B 自主记录 | 在 D 完成后定位首个偏差 |
 | R40 | WAITING | — | [预登记](manifest.json) | 真实归因、单一候选、D/V 首试 | 根据 R39 选择一个因素 |
-| R41 | WAITING | 51dda96 离线 | [客户端](clients.md#托管-kvm-客户端实测) | F、正式三端预检、T、终验 | 核实正式同条件权限映射 |
+| R41 | WAITING | 0916d06 离线 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制) | F、正式三端预检、T、终验 | 核实正式同条件权限映射 |
 
 ## 恢复检查
+
+- 2026-12-27 [文件写入和拒绝](edits.md#回执复核)4/4，已与[四端读取](joint.md#只读文件控制)8/8 交叉核对，程序、源码、HTTPX 输入和 Git 身份一致。`python3 -IB benchmarks/clients/check_joint.py` 通过。六组本地回归 31、208、99、12、15、3 共 368 项通过。`python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41` 退出 1，PARTIAL，正式 0/24，未决请求、预留和支出均为 0。最新公开分支 2b68564，main 仍为 e141623。未部署正式传输，未建立正式账本。
 
 - 2026-12-27 新增[原生授权写入与拒绝](edits.md)，只用全新 HTTPX 副本和合成响应。公开分支 2b68564 仅启动这组预检。六组本地回归 31、208、98、12、15、3 共 367 项通过。无客机完整回执前不计实测通过。
 
@@ -60,4 +62,4 @@
 - 5a09796 将工程 Release 与正式试次启动程序分列。A、B 已验证 aarch64 发行程序，x86_64 试次程序和驱动尚未部署。f347310 按 690aad6 重新生成并核对三题各两份判题程序及启动镜像。六份原始日志按历史程序可复算，按现程序全部被拒绝。D1、D2 原通过只作历史，D3 原失败保留。当时三题合格校准为 0/3，本机 TCG 复核只完成 D1 空操作，参考解阶段按用户要求中断。[中断记录](evidence/local-tcg-stop.json)不计入完整控制。见[复核记录](report.md#正式试次启动程序和判题校准复核)。
 - 总检查返回 1，PARTIAL。24 个首试均缺失。没有可做采纳判断的候选，不得从旧失败推断当前原因。产品改动保留在本地。临时验证分支从公开 main e141623 单独准备，之后按新增授权扩展无凭据预检。
 
-先执行 `git status --short --branch`、`git worktree list`、`git rev-parse HEAD`，再核对受保护的审批、试次与待定请求。下一条安全命令为 `python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41`。接下来验证客机内的授权写入、独立核验和批准交付，保持与只读证据分列。正式运行还需同端权限、生产传输、身份、工作盘和时限证明。核实本地账户、费率、服务窗口与执行位置后方可冻结计划与唯一账本。任何条件不足不得派发。
+先执行 `git status --short --branch`、`git worktree list`、`git rev-parse HEAD`，再核对受保护的审批、试次与待定请求。下一条安全命令为 `python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41`。继续核对真实工具的权限映射、独立批准的提交、只读采集及新客机判分。不能把文件读写或独立采集控制视为已经覆盖自主提交。正式运行还需同端权限、生产传输、身份、工作盘和时限证明。核实本地账户、费率、服务窗口与执行位置后方可冻结计划与唯一账本。任何条件不足不得派发。

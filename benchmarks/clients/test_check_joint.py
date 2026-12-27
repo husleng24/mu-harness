@@ -17,6 +17,27 @@ class Hosted(unittest.TestCase):
         self.assertEqual(result['settled'], 12)
         self.assertIs(result['external_inference'], False)
 
+    def test_edit_audit_requires_every_case_and_the_same_builds(self):
+        data = deepcopy(self.data)
+        data.update(kind='native_edit_control', synthetic=True, simulated_requests=12, controls=[],
+                    base_entries=20, base_sha256='b'*64, initrd_sha256='e'*64, log_sha256='f'*64)
+        for i, tag in enumerate(('mu-a-no', 'mu-a-yes', 'mu-b-no', 'mu-b-yes')):
+            yes = tag.endswith('yes')
+            data['controls'].append(dict(case=tag, requests=3, allowed=1+int(yes), denied=int(not yes),
+                                         write_status='ok' if yes else 'denied',
+                                         read_status='ok' if yes else 'error', read_code='none' if yes else 'read_open',
+                                         created=int(yes), request_sha256=[c*64 for c in 'abc'],
+                                         reply_sha256=[str(i)*64, 'd'*64, 'e'*64]))
+        self.assertEqual(audit.review_edits(self.data, data), 4)
+        for altered in [dict(data, controls=data['controls'][1:]), dict(data, builds={}),
+                        dict(data, unmounted=False), dict(data, synthetic=False),
+                        dict(data, controls=list(reversed(data['controls'])))]:
+            with self.assertRaises(ValueError):
+                audit.review_edits(self.data, altered)
+        data['controls'][1]['reply_sha256'][0] = data['controls'][0]['reply_sha256'][0]
+        with self.assertRaises(ValueError):
+            audit.review_edits(self.data, data)
+
     def test_reject_changed_project_client_budget_or_ownership(self):
         for keys, value in [
             (['identity', 'head'], 'a'*40), (['disk', 'bytes'], 512),
