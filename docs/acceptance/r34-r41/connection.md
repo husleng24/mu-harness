@@ -319,3 +319,9 @@ python3 -IB benchmarks/goal/test_native_evidence.py
 [V1 第五次准备](https://github.com/husleng24/mu-harness/actions/runs/52172629165/job/161331077183)顺利取得镜像清单并进入配置核对。`r40-v1-grade-05` 的外层 TLS 握手 15 次，成功 5 次且均完整收发，10 次收到 EOF。最后连续三次止于建立连接，未发出下一次请求。终止并[确认清理](evidence/runner-v1-cal-early-eof.json)，无私钥、无回执、无模型调用。按 `calibration.log` 的 `client_connected` 累计数，在每次 `client_tls_eof` 取样。该次分别落在第 0、1、4、5 次完整连接后。此前 V2 失败停在 3 次连接。已完成的 V1、V2、V3 及独立诊断作业中，收到 EOF 最晚在第 8 次完整连接之后。
 
 本地 `hosted-ready.json` 到 `calibration.log` 末次写入相隔约 49、24 秒（V1 第五次准备、V2 首次准备），仅代表两次观测。下一次暂在原 300 秒内等待 75 秒再附着。既有上限、密钥、校验及后继请求的行为均不变。单点对照不足以证明原因。
+
+### 三端同树校验
+
+在独立临时目录执行 `python3 -IB benchmarks/goal/runner_export.py clients "$version" "$out"`，分别覆盖之前复算的 B、C 临时 Git 索引并 `git write-tree`。相对校准过的版本树各有 25 项客户端脚本或配置变化，两树仍仅差原有 3 个产品源文件和清单。规范化后 B 为 `fe6a90d2b136ec1838c8b1e755603bb3399e2d9c8e0a9ca41da09957f669886c`，C 为 `fe2e366724050316ce3d0870c3b0199915bb9cfb4e4093ed76484a051a376bab`。未加入桌面驱动、账户、题单、记录或新工作流。分别用 `git archive` 解出两树，复核 `native_runner.py --help`、`preflight.py --help`、17 个客机模块、`sh -n` 和 Node 24 的 `--check`。第一次检查脚本用同名顶层模块误读了 live 的 preflight，随后非交互 PATH 缺少 node。改为显式 `from clients import preflight` 与本机 Node 24 完整路径，两次检查均通过。
+
+`python3 -B benchmarks/clients/test_hosted_job.py` 14 项通过。只允许 V3/C 后进入 D1 三端两轮控制，再进入最终集同树判题。拒绝提前切换、产品混用、回到 V 或从 T 重入控制。控制身份与 D 正式试次区分，非公开题无原始盘缓存。上述历史检查之外，桌面仍逐项验证真实版本、账本、完成顺序和操作授权。V2/C 在用的 36 个历史端点身份及版本重新核对通过。六组离线回归 839 项通过。仅准备本地验证材料，不代表已选 F 或实测通过。

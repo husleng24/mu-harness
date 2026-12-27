@@ -38,6 +38,12 @@ RECHECK = {
     'B': bytes.fromhex('a4d7e231b5243ae727c54d5e297a70036de5809466d63307f79ddd7115b5b1b7'),
     'C': bytes.fromhex('8f15be20e65781e95b3dbec331e0c11a2705e7a74b7f72a7ffdefa045e968d45'),
 }
+# Only on the D1 control after V3/C. Freeze the same normalized tree
+# across all three clients, the T calibrations and the graded tasks.
+FINAL = {
+    'B': bytes.fromhex('fe6a90d2b136ec1838c8b1e755603bb3399e2d9c8e0a9ca41da09957f669886c'),
+    'C': bytes.fromhex('fe2e366724050316ce3d0870c3b0199915bb9cfb4e4093ed76484a051a376bab'),
+}
 RESTORE_TOOLS = b"""      - name: Restore public client inputs
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: tools
@@ -73,7 +79,7 @@ SAVE_DISK = b"""      - name: Save verified public disk
 """
 CACHE_STEPS = RESTORE_TOOLS + RESTORE_DISK + VERIFY_INPUTS + SAVE_DISK
 TOOLS_ONLY = RESTORE_TOOLS + VERIFY_INPUTS.replace(b'@SLOT@', b'tools')
-ARGS = re.compile(rb'--slot ([DVT][123])(?: --client (mu-[ab]))? --run "\$GITHUB_RUN_ID" --pin ([a-f0-9]{64})')
+ARGS = re.compile(rb'--slot ([DVT][123])(?: --client (mu-[ab]|pi|codex))? --run "\$GITHUB_RUN_ID" --pin ([a-f0-9]{64})')
 
 
 def _check(ok):
@@ -104,7 +110,8 @@ def _tree(commit):
 def _selection(commit, pin, slot, client):
     _check(re.fullmatch('[a-f0-9]{40}', commit) and re.fullmatch('[a-f0-9]{64}', pin)
            and ((slot in ('D1', 'D2', 'D3') and client in ('mu-a', 'mu-b'))
-                or (re.fullmatch('[VT][123]', slot) and client in ('calibration', 'mu-b'))))
+                or (re.fullmatch('[VT][123]', slot) and client in ('calibration', 'mu-b'))
+                or (slot in ('D1', 'T1', 'T2', 'T3') and client in ('pi', 'codex'))))
 
 
 def _render(template, before, pin, slot, client, *, cached=False):
@@ -185,9 +192,20 @@ def _history(head):
             actual = _tree(commit)
             # Validation alternates products. Once the final series begins,
             # every subsequent assignment must use the same measured tree.
-            if phase == 'T':
+            if phase == 'V' and actual in FINAL.values():
+                _check(products is RECHECK and report['slot'] == 'V3' and report['client'] == 'mu-b'
+                       and report['product'] == 'C' and slot == 'D1')
+                products, locked, phase = FINAL, actual, 'control'
+            if client in ('pi', 'codex'):
+                _check(products is FINAL)
+            if phase == 'control':
+                _check((slot == 'D1' and client in ('mu-b', 'pi', 'codex')) or slot.startswith('T'))
+                if slot.startswith('T'):
+                    phase = 'T'
+            elif phase == 'T':
                 _check(slot.startswith('T'))
             elif slot[0] in 'VT':
+                _check(slot[0] != 'T' or products is not RECHECK)
                 if actual == PROBE:
                     _check(cached and products is VALIDATION and slot == 'V1' and client == 'calibration')
                 else:
@@ -203,7 +221,9 @@ def _history(head):
                           workflow_sha256=hashlib.sha256(raw).hexdigest(), pin=pin, slot=slot, client=client)
             if actual == PROBE:
                 report['diagnostic'] = True
-            elif phase in 'VT':
+            elif phase in ('V', 'T', 'control'):
+                if phase == 'control':
+                    report['control'] = True
                 product, = [name for name, digest in products.items() if digest == actual]
                 report['product'] = product
     _check(last == head)
@@ -223,6 +243,6 @@ def verify(head, pin, slot, client, *, version=None):
     _selection(head, pin, slot, client)
     _, _, report, _ = _history(head)
     _check(report and (report['pin'], report['slot'], report['client']) == (pin, slot, client))
-    if slot[0] == 'T' or (slot[0] == 'V' and client == 'mu-b'):
+    if report.get('control') or slot[0] == 'T' or (slot[0] == 'V' and client == 'mu-b'):
         _check(version in VALIDATION and report.get('product') == version)
     return report

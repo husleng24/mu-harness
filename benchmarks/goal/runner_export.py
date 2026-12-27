@@ -84,6 +84,18 @@ def validation(folder, version):
         dest.write_bytes(hosted_job._git('cat-file', 'blob', build+':benchmarks/clients/'+name))
 
 
+def clients(folder, version):
+    """Overlay on the reviewed validation tree. No workflow, assignment, desktop or journal."""
+    from clients import preflight
+    validation(folder, version)
+    target = folder/'benchmarks/clients'
+    for name in (*preflight.CLI_MODULES, 'codex_hooks.json', 'cli_receipt.py', 'native_job.py',
+                 'delivery_work.sh', 'native_link.py', 'native_receipt.py', 'native_runner.py', 'preflight.py'):
+        source = HERE.parent/'clients'/name
+        v.require(source.name == name and source.is_file() and not source.is_symlink(), 'unavailable client input')
+        shutil.copyfile(source, target/name)
+
+
 def probe(folder):
     """Only a diagnostic overlay, applied on top of the validation B tree."""
     package = folder/'benchmarks/goal'
@@ -128,5 +140,7 @@ if __name__ == "__main__":
         export(Path(sys.argv[1]))
     elif len(sys.argv) == 4 and sys.argv[1] == 'validation':
         validation(Path(sys.argv[3]), sys.argv[2])
+    elif len(sys.argv) == 4 and sys.argv[1] == 'clients':
+        clients(Path(sys.argv[3]), sys.argv[2])
     else:
-        sys.exit("expected OUTPUT or validation B|C OUTPUT")
+        sys.exit("expected OUTPUT or validation|clients B|C OUTPUT")

@@ -266,6 +266,45 @@ class HostedJob(unittest.TestCase):
             with self.assertRaises(ValueError):
                 job.verify(C, NEXT, 'D3', 'mu-a')
 
+    def test_three_client_transition_only_after_validation_and_fixed_through_grading(self):
+        self.files[A] = FIXTURE.replace(b'  "$root"', b'benchmarks/clients/native_runner.py\n  "$root"')
+        self.tree[C] = b'100644 blob '+C.encode()+b'\tprobe.py\0'
+        d, e, f, g = (str(i)*40 for i in range(4, 8))
+        self.parents.update({d: C, e: d, f: e, g: f})
+        self.tree[d] = b'100644 blob '+d.encode()+b'\tmodule.py\0'
+        self.tree[e] = self.tree[f] = self.tree[g] = b'100644 blob '+e.encode()+b'\tmodule.py\0'
+        with patch.object(job, 'BEFORE_CACHE', A), patch.object(job, 'CACHE_TREE', job._tree(B)), \
+                patch.object(job, 'PROBE', job._tree(C)), patch.object(job, 'AFTER_PROBE', C), \
+                patch.object(job, 'RECHECK', {'B': b'b'*32, 'C': job._tree(d)}), \
+                patch.object(job, 'FINAL', {'B': job._tree(e), 'C': b'c'*32}):
+            self.files[B] = job.render(A, PIN, 'D3', 'mu-a')
+            self.files[C] = job.render(B, NEXT, 'V1', 'calibration')
+            for slot in ('V1', 'V3'):
+                self.files[d] = job.render(C, '3'*64, slot, 'mu-b')
+                self.files[e] = job.render(d, '4'*64, 'D1', 'pi')
+                if slot == 'V1':
+                    with self.assertRaises(ValueError):
+                        job.verify(e, '4'*64, 'D1', 'pi', version='B')
+            for bad in (None, 'C'):
+                with self.assertRaises(ValueError):
+                    job.verify(e, '4'*64, 'D1', 'pi', version=bad)
+            self.assertTrue(job.verify(e, '4'*64, 'D1', 'pi', version='B')['control'])
+            self.files[f] = job.render(e, '5'*64, 'D1', 'codex')
+            job.verify(f, '5'*64, 'D1', 'codex', version='B')
+            self.files[f] = job.render(e, '5'*64, 'T1', 'calibration')
+            self.assertNotIn('mu-public-disk', self.files[f].decode())
+            job.verify(f, '5'*64, 'T1', 'calibration', version='B')
+            for client in ('pi', 'codex', 'mu-b'):
+                self.files[g] = job.render(f, '6'*64, 'T1', client)
+                self.assertNotIn('mu-public-disk', self.files[g].decode())
+                job.verify(g, '6'*64, 'T1', client, version='B')
+                self.files[g] = job.render(f, '6'*64, 'D1', client)
+                with self.assertRaises(ValueError):
+                    job.verify(g, '6'*64, 'D1', client, version='B')
+            for slot in ('V1', 'D2'):
+                with self.assertRaises(ValueError):
+                    job.render(e, '7'*64, slot, 'codex')
+
     def test_unregistered_inputs(self):
         for args in [(A, PIN+'\n', 'D1', 'mu-a'), ('HEAD', PIN, 'D1', 'mu-a'),
                      (A, PIN, 'V1', 'mu-a'), (A, PIN, 'D2', 'mu-c')]:
