@@ -95,3 +95,24 @@ python3 -B benchmarks/goal/seal.py --locked "$PRIVATE_LOCK" "$manifest" "$work/c
 两次公开摘要必须完全相同。缺项、授权不匹配、测例或工作盘变化均须停止。直接向 seal.py 传手填文件跳过了此核验。产物仅是候选草稿，不设置 plan_sha256，不授权模型请求。后续仍需独立核验环境、控制和版本，按原有顺序解封。
 
 离线回归命令为 `python3 -B -m unittest discover -s benchmarks/goal -p test_blind.py` 和 `python3 -B -m unittest discover -s benchmarks/goal -p test_catalog.py`。仅使用合成归档、镜像流、导出程序和观测，未据此读取或验证真实 V/T，未运行客机。
+
+## 恢复时只取已核对的题单
+
+观测时的草稿早于新版判题登记。直接用草稿替换清单会丢失后续验证配置。[seal.resume](../../../benchmarks/goal/seal.py)只从独立准备方的脱敏草稿取出九项题单。检查当前清单尚未冻结或填入保留位置、种子相同、题单规范摘要与公开承诺相同、D 的现有字段未变、V/T 的仓库和名称为摘要。合入当前清单的内存副本后再走原登记检查。它不读取真实位置映射，不写文件，不冻结计划，也不初始化请求账本。
+
+2026-12-27 在准备方保存的草稿上执行以下检查，总摘要为 `51db1c6cb6c4cc35d0644cc23485ba51a4a97ed9508c6999b255d15f421e9974`。最新的判题登记与批准记录保留，策略、计划摘要仍均为空。`DRAFT` 指向脱敏草稿 manifest.json。不是 V.json、T.json 或包含材料的目录。
+
+```sh
+python3 -IB - "$DRAFT" <<'PY'
+from pathlib import Path
+import sys
+sys.path.insert(0, "benchmarks")
+from goal import seal
+from goal.seal import v
+m = v.parse(Path("docs/acceptance/r34-r41/manifest.json").read_bytes())
+resumed = seal.resume(m, v.parse(Path(sys.argv[1]).read_bytes()))
+assert resumed == dict(m, tasks=resumed["tasks"])
+print(v.object_digest(resumed["tasks"]))
+PY
+python3 -B benchmarks/goal/test_goal.py PreparationTests.test_resume_restores_only_committed_assignments
+```

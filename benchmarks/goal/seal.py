@@ -100,6 +100,25 @@ def prepare(manifest, catalog, fixed=None):
     return draft, private
 
 
+def resume(manifest, draft):
+    """Recover only the committed redacted roster into a fresh, unfrozen private plan."""
+    v.registration(manifest, [])
+    tasks = draft['tasks']
+    v.require(manifest['plan_sha256'] is None and manifest['seed'] == draft['seed']
+              and all(manifest['tasks'][key] is None for key in v.TASKS[3:])
+              and v.object_digest(tasks) == manifest['sealed_preparation']['tasks_sha256'],
+              'changed or already restored roster')
+    for key in v.TASKS[:3]:
+        v.require(all(tasks[key][k] == x for k, x in manifest['tasks'][key].items()),
+                  'diagnostic assignment changed')
+    for key in v.TASKS[3:]:
+        for field in ('id', 'repository'):
+            v.fingerprint(tasks[key][field])
+    current = copy.deepcopy(dict(manifest, tasks=tasks))
+    v.registration(current, [])
+    return current
+
+
 def write(dest, draft, assignments):
     """Publish only to a fresh private directory. Write the draft last."""
     dest.mkdir(mode=0o700)

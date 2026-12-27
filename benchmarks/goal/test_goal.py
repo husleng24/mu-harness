@@ -49,6 +49,36 @@ def sample():
 
 
 class PreparationTests(unittest.TestCase):
+    def test_resume_restores_only_committed_assignments(self):
+        current, inputs = sample()
+        draft, _ = seal.prepare(current, inputs)
+        current['sealed_preparation'] = dict(sha256=v.object_digest('observation'),
+                                              tasks_sha256=v.object_digest(draft['tasks']))
+        for key in v.TASKS[:3]:
+            current['tasks'][key] = {k: x for k, x in draft['tasks'][key].items() if k != 'assignment_sha256'}
+        draft.pop('diagnostic_calibration')
+        draft.pop('approval')
+        draft['versions']['A']['entry'] = None
+        current_copy = copy.deepcopy(current)
+        restored = seal.resume(current, draft)
+        self.assertEqual(restored, dict(current, tasks=draft['tasks']))
+        self.assertEqual(current, current_copy)
+        restored['tasks']['V1']['id'] = 'changed'
+        self.assertNotEqual(restored['tasks'], draft['tasks'])
+        self.assertIsNone(restored['plan_sha256'])
+        for name in ('D1', 'V1', 'T3'):
+            bad = copy.deepcopy(draft)
+            bad['tasks'][name]['prompt_sha256'] = v.object_digest('other')
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                seal.resume(current, bad)
+        for other in (dict(current, seed='another'), dict(current, plan_sha256='f'*64),
+                      dict(current, tasks=dict(current['tasks'], V1=draft['tasks']['V1']))):
+            with self.assertRaises(ValueError):
+                seal.resume(other, draft)
+        current['tasks']['D1']['image_sha256'] = v.object_digest('changed')
+        with self.assertRaises(ValueError):
+            seal.resume(current, draft)
+
     def test_archive_is_pinned_before_opening(self):
         with tempfile.TemporaryDirectory() as tmp:
             archive = Path(tmp) / 'changed.tar.gz'
