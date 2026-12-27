@@ -6,6 +6,7 @@ import re
 import sys
 import tempfile
 import time
+import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import runner_workspace as workspace
@@ -28,19 +29,51 @@ def prepare(project: Path, spec: dict) -> None:
     name = spec["id"]
     workspace.check_disk(project / "input.disk", spec["disk"])
     cache = project / "commit-grader"
-    cache.mkdir(mode=0o700)
-    fetch._download(fetch.ARCHIVE, cache / "archive.tar.gz", source["archive_sha256"])
-    # The workspace preparer discards its large layer cache. Grading needs
-    # just the original image configuration and its manifest, never the layers.
-    with tempfile.TemporaryDirectory(dir=cache) as location:
-        crane = Path(location) / "crane"
-        fetch._crane(crane)
-        for kind in ("manifest", "config"):
-            time.sleep(1)
-            fetch._read([crane, kind, task["image"]], cache / f"{name}-{kind}.json")
+    # Independently validate the same inputs that built the disk. Do not
+    # resolve an image tag again, even if the registry is unavailable.
+    expected = {f"{name}-{kind}.json" for kind in ("manifest", "config")}
+    v.require(cache.is_dir() and not cache.is_symlink() and {p.name for p in cache.iterdir()} == expected
+              and all(not p.is_symlink() and p.is_file() for p in cache.iterdir()), "missing workspace metadata")
     metadata, _ = images.catalog(cache, {name: task})
     v.require(metadata[name]["architecture"] == "amd64", "unexpected image architecture")
+    fetch._download(fetch.ARCHIVE, cache / "archive.tar.gz", source["archive_sha256"])
     _baseline(cache, spec)
+
+
+def launch_input(project: Path, spec: dict) -> tuple[bytes, dict]:
+    """Recheck prepared D inputs and return only the original prompt and TASK_DIGESTS.
+
+    The caller supplies the same project.json as the guest builder and must
+    independently check the mounted HEAD and tree before granting the launch.
+    No archive member other than instruction.md may enter the client.
+    """
+    _, _, task = workspace.source(spec)
+    name, disk, identity = spec["id"], spec["disk"], spec["identity"]
+    path = project / "project.json"
+    v.require(path.is_file() and not path.is_symlink() and path.stat().st_size <= 1024
+              and v.parse(path.read_bytes()) == {k: identity[k] for k in ("head", "tree", "disk_sha256")},
+              "different project identity")
+    workspace.check_disk(project / "input.disk", disk)
+    cache = project / "commit-grader"
+    metadata, _ = images.catalog(cache, {name: task})
+    files = grade.material(cache / "archive.tar.gz", name)
+    prompt = files["instruction.md"]
+    config = tomllib.loads(files["task.toml"].decode())
+    # D3 registers the literal seven-character base. Its full Git identity
+    # above remains mandatory, but hashing the expanded HEAD would change the plan.
+    base = config["metadata"]["base_commit_hash"]
+    tests = {p: v.sha(data) for p, data in files.items() if p.startswith("tests/")}
+    facts = dict(start_sha256=v.object_digest(base), image_sha256=metadata[name]["config_sha256"],
+                 input_sha256=disk["disk_sha256"], prompt_sha256=v.sha(prompt),
+                 verifier_sha256=v.object_digest([v.object_digest(config["verifier"]), tests]))
+    v.require(metadata[name]["architecture"] == "amd64" and facts["image_sha256"] == disk["config_sha256"]
+              and config["task"]["name"] == "datacurve/"+name and config["environment"]["docker_image"] == task["image"]
+              and re.fullmatch("[0-9a-f]{7,40}", base) and identity["head"].startswith(base)
+              and v.parse(files["tests/config.json"])["base_commit"] == base
+              and all(facts[k] == task[k] for k in ("prompt_sha256", "start_sha256", "verifier_sha256"))
+              and 0 < len(prompt) <= 16384 and b"\0" not in prompt, "different diagnostic inputs")
+    prompt.decode("utf-8")
+    return prompt, facts
 
 
 def _boot(raw, spec, program):

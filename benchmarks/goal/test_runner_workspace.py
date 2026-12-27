@@ -68,7 +68,7 @@ class Workspace(unittest.TestCase):
         stub(w.fetch, "_alpine")
         stub(w.fetch, "_crane")
         download = stub(w.fetch, "_download")
-        read = stub(w.fetch, "_read")
+        read = stub(w.fetch, "_read", side_effect=lambda args, path: path.write_text(args[1]))
         stub(w.images, "catalog", return_value=({name: dict(architecture="amd64", manifest_sha256="a"*64)},
                                                 {"sample": (100, "digest")}))
         obtain = stub(w.images, "obtain")
@@ -81,6 +81,8 @@ class Workspace(unittest.TestCase):
         self.assertTrue(obtain.call_args.kwargs["paced"])
         self.assertEqual(export.call_args.args[1], name)
         self.assertFalse(export.call_args.args[0].exists())
+        self.assertEqual({p.name: p.read_text() for p in (folder/"commit-grader").iterdir()},
+                         {f"{name}-{k}.json": k for k in ("manifest", "config")})
 
     def test_bad_assignment_precedes_all_acquisition(self):
         with patch.object(w.fetch, "_alpine") as fetch:

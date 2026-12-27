@@ -8,7 +8,92 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import runner_commit as r
+from test_catalog import SyntheticInputs, write
 from test_runner_workspace import projection
+
+
+class Launch(SyntheticInputs, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.plan = projection(self)
+        self.enterContext(patch.object(r.images, "SOURCE", self.root / "source.json"))
+        for slot, spec in self.plan.items():
+            folder, name = self.root / slot, spec["id"]
+            spec["identity"] = r.v.parse((folder / "identity.json").read_bytes())
+            spec["disk"] = r.v.parse((folder / "disk.json").read_bytes())
+            source = self.diagnostic[name]
+            source.update(image=self.observed[slot]["image"], expected_image_sha256=spec["disk"]["config_sha256"])
+            spec["verifier_sha256"] = source["verifier_sha256"]
+            write(folder / "project.json", {k: spec["identity"][k] for k in ("head", "tree", "disk_sha256")})
+            cache = folder / "commit-grader"
+            cache.mkdir()
+            (cache / "archive.tar.gz").write_bytes(self.archive.read_bytes())
+            for suffix in ("-config.json", "-manifest.json"):
+                (cache / (name+suffix)).write_bytes((self.root / (name+suffix)).read_bytes())
+        write(r.workspace.PUBLIC, self.plan)
+        self.source = dict(diagnostic=self.diagnostic, cpu=2, memory_mb=8192, storage_mb=20480,
+                           archive_sha256=r.workspace.inventory.ARCHIVE)
+        write(r.images.SOURCE, self.source)
+
+    def test_only_instruction_bytes_and_launch_digests_leave_the_archive(self):
+        for slot, spec in self.plan.items():
+            with self.subTest(slot=slot):
+                prompt, facts = r.launch_input(self.root / slot, spec)
+                name = spec["id"]
+                files = self.archive_data[name]
+                row = r.grade.catalog.source(name, files, None, set())["row"]
+                self.assertEqual(prompt, files["instruction.md"])
+                self.assertEqual(set(facts), set(r.v.TASK_DIGESTS))
+                self.assertEqual(facts, dict(start_sha256=row["start_sha256"], prompt_sha256=row["prompt_sha256"],
+                                             verifier_sha256=row["verifier_sha256"],
+                                             input_sha256=spec["disk"]["disk_sha256"],
+                                             image_sha256=spec["disk"]["config_sha256"]))
+                if slot == "D3":
+                    self.assertNotEqual(facts["start_sha256"], r.v.object_digest(spec["identity"]["head"]))
+
+    def test_prompt_preserves_original_bytes_and_rejects_bad_native_arguments(self):
+        spec = self.plan["D1"]
+        files = self.archive_data[spec["id"]]
+        for prompt in (b"line 1\r\nline 2\n", b"", b"a\0b", b"\xff", b"x"*16385):
+            with self.subTest(size=len(prompt)), patch.object(
+                    r.grade, "material", return_value={**files, "instruction.md": prompt}):
+                self.diagnostic[spec["id"]]["prompt_sha256"] = r.v.sha(prompt)
+                write(r.images.SOURCE, self.source)
+                if prompt.startswith(b"line"):
+                    self.assertEqual(r.launch_input(self.root / "D1", spec)[0], prompt)
+                else:
+                    with self.assertRaises(ValueError):
+                        r.launch_input(self.root / "D1", spec)
+
+    def test_short_base_still_requires_full_pinned_head_and_tree(self):
+        path = self.root / "D3" / "project.json"
+        identity = r.v.parse(path.read_bytes())
+        for key in identity:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                write(path, dict(identity, **{key: identity[key][:7]+"a"*len(identity[key][7:])}))
+                r.launch_input(path.parent, self.plan["D3"])
+
+    def test_recheck_selected_archive_image_disk_and_source(self):
+        project, spec = self.root / "D2", self.plan["D2"]
+        cache = project / "commit-grader"
+        for path in (cache / "archive.tar.gz", cache / (spec["id"]+"-config.json"), project / "input.disk"):
+            with self.subTest(path=path.name):
+                original = path.read_bytes()
+                path.chmod(0o600)
+                path.write_bytes(b"x"*len(original))
+                path.chmod(0o400)
+                with self.assertRaises(ValueError):
+                    r.launch_input(project, spec)
+                path.chmod(0o600)
+                path.write_bytes(original)
+                path.chmod(0o400)
+        for key in ("prompt_sha256", "start_sha256", "verifier_sha256"):
+            with self.subTest(key=key), patch.dict(self.diagnostic[spec["id"]], {key: "f"*64}):
+                write(r.images.SOURCE, self.source)
+                with patch.dict(spec, verifier_sha256=self.diagnostic[spec["id"]]["verifier_sha256"]):
+                    write(r.workspace.PUBLIC, self.plan)
+                    with self.assertRaises(ValueError):
+                        r.launch_input(project, spec)
 
 
 class Independent(unittest.TestCase):
@@ -186,7 +271,22 @@ class Independent(unittest.TestCase):
         self.boot.assert_called_once()
         self.assertFalse(self.boot.call_args.args[2].exists())
 
+    def metadata(self):
+        self.cache.mkdir()
+        for kind in ("manifest", "config"):
+            (self.cache/f"{r.NAME}-{kind}.json").write_text(kind)
+
+    def test_missing_descriptor_must_not_trigger_a_second_fetch(self):
+        self.metadata()
+        (self.cache/f"{r.NAME}-manifest.json").unlink()
+        with self.assertRaisesRegex(ValueError, "workspace metadata"):
+            r.prepare(self.project, self.spec)
+        self.read.assert_not_called()
+        self.download.assert_not_called()
+        self.boot.assert_not_called()
+
     def test_prepare_only_pinned_archive_and_d1_metadata(self):
+        self.metadata()
         self.spec["jobs"]["nop"]["job_sha256"] = r.v.sha(b"fixture")
         r.workspace.PUBLIC.write_text(r.v.canonical(self.plan))
         with patch.object(r.grade, "job", return_value=b"fixture") as build:
@@ -194,12 +294,12 @@ class Independent(unittest.TestCase):
         build.assert_called_once_with(self.cache, self.cache/"archive.tar.gz", r.NAME, "nop")
         self.download.assert_called_once_with(r.fetch.ARCHIVE, self.cache / "archive.tar.gz",
                                               r.v.parse(r.images.SOURCE.read_bytes())["archive_sha256"])
-        self.assertEqual([c.args[0][1:] for c in self.read.call_args_list],
-                         [[k, self.task["image"]] for k in ("manifest", "config")])
+        self.read.assert_not_called()
         self.catalog.assert_called_once_with(self.cache, {r.NAME: self.task})
         self.boot.assert_not_called()
 
     def test_preparation_rejects_grader_drift_before_client(self):
+        self.metadata()
         with patch.object(r.grade, "job", return_value=b"different"), self.assertRaisesRegex(
                 ValueError, "different baseline grader"):
             r.prepare(self.project, self.spec)

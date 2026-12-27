@@ -259,3 +259,11 @@ unzip -p "$tmp/control.zip" "D$n.json" | cmp - "docs/acceptance/r34-r41/evidence
 在临时分支按 `runner_export` 投影的公开输入上，`runner_workspace.diagnostic(slot)` 限定 D1–D3 的登记顺序和磁盘、提交、树与判题摘要。依次调用 `runner_workspace.prepare(project, spec)` 和 `runner_commit.prepare(project, spec)`。客户端关闭、工作盘冻结、采集通过且卸载后，才把 `collect.read` 的交付对传给 `runner_commit.evaluate`。确认没有交付时显式传两个 `None`，在新客机按原空操作作业判题，保留无交付的失败。输入损坏、缺失、未知或超时不得调用上述分支。HTTPX 无关提交的 `verify` 仍要求原测试 1404/1404、新测试 0/108 和零分。
 
 `(cd benchmarks/goal && python3 -B -m unittest test_runner_workspace test_runner_commit)` 通过 22 项离线测试。覆盖预登记磁盘、无提交、提交、MongoDB 启动标记、异常不重试。未在此步执行新题目或调用模型。
+
+### 一份登记镜像贯穿启动与判题
+
+[首次映射预检](https://github.com/husleng24/mu-harness/actions/runs/52066529817/job/160991313982)在核对 187 项客户端输入后，公开 ECR 元数据读取返回 `TOOMANYREQUESTS`。按原规则等待 15、30、60 秒，仍限流。尚未启动客机，既没有执行任务也没有派发请求。此处不能认定挂载或审批成功。
+
+检查部署发现原先准备判题时会再次按镜像标签下载 manifest、config。现在只在本次 runner 临时目录留存最初验证的这两个描述文件，删除大层缓存。判题端独立重新做 `images.catalog` 校验，缺失即停止。减少后续读取无法消除首次下载的限流。未跨作业缓存或变更镜像来源、下载等待、判题阈值。
+
+`runner_commit.launch_input` 另核对题目压缩包、原始题面字节、镜像、任务起点、工作盘与判题摘要。只有题面原文和五项摘要可以返回试次启动方。D3 保留上游七位基线前缀的摘要，客机完整提交与树另核对。`(cd benchmarks/goal && python3 -B -m unittest test_runner_workspace test_runner_commit)` 27 项通过。
