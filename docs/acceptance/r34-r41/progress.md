@@ -9,11 +9,13 @@
 | R36 | PASS | 586636e | [构建控制](evidence/b-r36.json)、[独立复验及原判据失败](independent.md) | 无 | F 保持输入对应 |
 | R37 | PASS | 586636e | [交付控制](evidence/b-r37.json)、[组件](repository.md) | 无 | F 复测 |
 | R38 | PASS | 586636e | [跨平台核对](evidence/b-r38.json)、[双端清单](evidence/b-matrix.json) | 无 | F 复测 |
-| R39 | DOING | 586636e | [两对](report.md#r39-已核对的配对) | D3 的 B 版及归因 | 复核 Eicrud B 首试 |
-| R40 | WAITING | — | [预登记](manifest.json) | 真实归因、单一候选、D/V 首试 | 根据 R39 选择一个因素 |
+| R39 | PASS | 586636e | [三对实测及反例](diagnosis.md#r39-结论) | 无 | 保留未知项及大批量反例 |
+| R40 | DOING | — | [预登记](manifest.json) | 单一候选、D/V 首试 | 冻结假设与回退条件 |
 | R41 | WAITING | 0916d06 离线 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制) | F、正式三端预检、T、终验 | 核实正式同条件权限映射 |
 
 ## 恢复检查
+
+- 2026-12-27 `e436ae6` 后关闭 [Eicrud B](trials.md#d3-b-版首试) 与 R39。`python3 -IB benchmarks/goal/diagnostic_driver.py status "$(git rev-parse --git-common-dir)/mu-r34-r41-private"` 核对 8 条，¥7.28532136，无预留、未决或运行中试次，余额 ¥22.71467864。总检 6/24 有效、0 成功。R40 先写单因素假设并跑决定性验证。V/T 尚封存。
 
 - 2026-12-27 `54c85fe` 后离线核对[桌面交接](connection.md#桌面交接与二次核对)与回执，698 项通过。总检仍为 PARTIAL，5 个有效位置。D3/B 正在同一作业内运行，核账勿重复。
 
