@@ -11,7 +11,7 @@ jobs:
   public-controls:
     if: >-
       github.repository == 'husleng24/mu-harness' &&
-      github.actor == 'husleng24' && github.event.before == 'bcb7da5a3a3d5113ea4e898c1cb63652bd3916b1' &&
+      github.actor == 'husleng24' && github.event.before == 'a9d27030bc7d1c403184198cd8ce286279084de2' &&
       github.run_attempt == 1 && github.ref == 'refs/heads/bench/r34-controls-01'
     runs-on: ubuntu-24.04
     timeout-minutes: 225
@@ -37,11 +37,13 @@ jobs:
             sudo rm -rf -- /usr/local/lib/android/sdk
           fi
           sudo apt-get update -qq
-          sudo apt-get install -qq --no-install-recommends acl qemu-system-x86 seabios
-          if ! test -r /dev/kvm || ! test -w /dev/kvm; then
-            sudo setfacl -m "u:$(id -u):rw" /dev/kvm
-          fi
-          test -r /dev/kvm && test -w /dev/kvm
+          sudo apt-get install -qq --no-install-recommends qemu-system-x86 seabios
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo udevadm settle
+          stat -c '%a %U %G' /dev/kvm
+          test "$(stat -c %G /dev/kvm)" = kvm
+          sudo -u "$(id -un)" -g kvm test -w /dev/kvm
           qemu-system-x86_64 --version
           df -h "$RUNNER_TEMP"
       - name: Verify public inputs and run six isolated controls
@@ -51,7 +53,7 @@ jobs:
           private=$(mktemp -d "$RUNNER_TEMP/r34.XXXXXXXX")
           trap 'rm -rf -- "$private"' EXIT
           env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/goal/runner_fetch.py "$private"
-          env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/goal/runner_grade.py "$private" results
+          sudo -u "$(id -un)" -g kvm env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/goal/runner_grade.py "$private" results
       - name: Publish only measured counts and digests
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
