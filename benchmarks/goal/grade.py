@@ -1,4 +1,4 @@
-"""Prepare an independent D grader. The host never executes an archived program."""
+"""Prepare an independent grader. The host never executes an archived program."""
 import argparse
 import base64
 import json
@@ -77,13 +77,17 @@ def job(cache, archive, name, control, *, delivery=None, bundle=None):
     source = json.loads(images.SOURCE.read_bytes())["diagnostic"][name]
     images.catalog(cache, {name: source})
     cfg = json.loads((cache/(name+"-config.json")).read_bytes())["config"]
-    files = material(archive, name)
+    return program(name, material(archive, name), cfg, source['image'], control, delivery, bundle)
+
+
+def program(name, files, cfg, image, control, delivery, bundle):
+    """Generate the same guest script from authenticated D or released holdout inputs."""
     spec = tomllib.loads(files["task.toml"].decode())
     collect, = spec["verifier"]["collect"]
     match = re.fullmatch(r"cd /app && mkdir -p /logs/artifacts && git config --global --add safe.directory /app "
                          r"&& git diff --binary ([0-9a-f]{7,40}) HEAD > /logs/artifacts/model.patch",
                          collect["command"])
-    v.require(match and spec["environment"]["docker_image"] == source["image"]
+    v.require(match and spec["environment"]["docker_image"] == image
               and control in ("nop", "oracle", "commit"), "unsupported collection")
     if control == "commit":
         v.require(type(delivery) is dict and set(delivery) == {"base", "tip", "tree", "bundle_sha256", "patch_sha256"},
@@ -212,6 +216,10 @@ echo END_REWARD
 
 
 def parse(raw, task, control):
+    return result(raw, task, v.D[task][0], control)
+
+
+def result(raw, task, checksum, control):
     v.require(control in ("nop", "oracle", "commit"), "unknown grader mode")
     text = raw.decode().replace("\r", "")
     v.require(text.rstrip().endswith("GUEST_EXIT=0") and "\nVERIFIER_EXIT=0\n" in text
@@ -224,14 +232,17 @@ def parse(raw, task, control):
     data = v.parse(base64.b64decode(encoded.replace("\n", ""), validate=True))
     scores = {k: data[k] for k in ("reward", "p2p_passed", "p2p_total", "f2p_passed", "f2p_total")}
     v.require((patch == v.sha(b"")) == (control == "nop"), "unexpected control patch")
-    return dict(task="datacurve/"+task, agent=control, checksum=v.D[task][0], valid=True, rewards=scores,
+    return dict(task="datacurve/"+task, agent=control, checksum=checksum, valid=True, rewards=scores,
                 head=head[0], tree=head[1], patch_sha256=patch, log_sha256=v.sha(raw),
                 accelerator="kvm" if requests else "tcg")
 
 
 def calibration_row(raw, name, mode, job):
     """Only a fresh control using the pinned grader can contribute to recalibration."""
-    row = parse(raw, name, mode)
+    return measured(raw, parse(raw, name, mode), job)
+
+
+def measured(raw, row, job):
     expected = [f"JOB {job['job_sha256']} MEMORY_MIB 8192 CPUS 2".encode()]
     if row["accelerator"] == "kvm":
         expected.append(b"ACCEL_REQUEST=kvm")

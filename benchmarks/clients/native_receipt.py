@@ -61,7 +61,13 @@ def launch(raw: bytes, spec: dict, name: str, facts: dict, prompt: bytes) -> byt
     v.require(type(raw) is bytes and 0 < len(raw) <= 16*1024**2 and raw.endswith(b'\n')
               and name in ('mu-a', 'mu-b') and type(prompt) is bytes and 0 < len(prompt) <= 16384
               and b'\0' not in prompt, 'invalid native launch')
-    slot, _, task = runner_commit.workspace.source(spec)
+    if 'slot' in spec:
+        import heldout_grade
+        heldout_grade.validate(spec)
+        slot, task = spec['slot'], spec
+        v.require(v.sha(prompt) == spec['prompt_sha256'], 'different private prompt')
+    else:
+        slot, _, task = runner_commit.workspace.source(spec)
     identity, disk = spec['identity'], spec['disk']
     expected = {k: task[k] for k in ('start_sha256', 'prompt_sha256', 'verifier_sha256')}
     expected.update(input_sha256=disk['disk_sha256'], image_sha256=disk['config_sha256'])
@@ -195,7 +201,12 @@ def review(raw, project, spec, name, facts, prompt, grade_callback):
               'unapproved Git effect')
     runner_commit.workspace.check_disk(project/'input.disk', spec['disk'])
     grade_callback()
-    independent = runner_commit.evaluate(project, spec, *pair)
+    if 'slot' in spec:
+        import runner_holdout
+        independent = runner_holdout.evaluate(project, spec, *pair)
+    else:
+        independent = runner_commit.evaluate(project, spec, *pair)
+    v.require(independent['task'] == v.parse(header)['task'], 'unrelated independent grade')
     report = v.canonical(dict(launch_sha256=v.sha(header), log_sha256=v.sha(raw), guest=guest,
                               unmounted=True, end=end, collection=record, independent=independent)).encode()
     v.require(len(report) <= REPORT, 'diagnostic receipt capacity')

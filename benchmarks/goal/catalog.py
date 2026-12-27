@@ -1,7 +1,9 @@
 import io
 from pathlib import Path
+import re
 import sys
 import tarfile
+import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from harbor import smoke
@@ -45,3 +47,35 @@ def selected(path, names):
                       'invalid task member')
             files[rel] = source.extractfile(item).read()
     return tasks
+
+
+def repository(url):
+    return v.label(url).strip().lower().rstrip('/').removeprefix('https://').removesuffix('.git')
+
+
+def describe(name, files):
+    """Check one task from the pinned archive without importing the sealed assignment."""
+    spec = tomllib.loads(files['task.toml'].decode())
+    meta, verifier = spec['metadata'], spec['verifier']
+    repo = repository(meta['repository_url'])
+    image = spec['environment']['docker_image']
+    v.require(spec['task']['name'] == 'datacurve/'+name, 'task source drift')
+    base = meta['base_commit_hash']
+    config = v.parse(files['tests/config.json'])
+    v.require(config['base_commit'] == base and re.fullmatch('[a-f0-9]{7,40}', base), 'wrong baseline')
+    collect, = verifier['collect']
+    v.require(collect['command'] == 'cd /app && mkdir -p /logs/artifacts && git config --global '
+              '--add safe.directory /app && git diff --binary '+base+' HEAD > /logs/artifacts/model.patch',
+              'unsupported delivery')
+    totals = {}
+    for group in ('f2p', 'p2p'):
+        key = group+'_total'
+        nodes = config[group+'_node_ids']
+        v.require(type(nodes) is list and nodes, 'test count drift')
+        totals[key] = len(nodes)
+    tests = {p: v.sha(raw) for p, raw in files.items() if p.startswith('tests/')}
+    row = dict(id=name, delivery='commit',
+               origin=repo, checksum=checksum(files), **totals, start_sha256=v.object_digest(base),
+               prompt_sha256=v.sha(files['instruction.md']),
+               verifier_sha256=v.object_digest([v.object_digest(verifier), tests]))
+    return dict(row=row, image=image, base=base, upstream=meta.get('category'))

@@ -1,4 +1,4 @@
-name: Native diagnostic trial
+name: Grader calibration
 
 on:
   push:
@@ -11,7 +11,7 @@ jobs:
   public-controls:
     if: >-
       github.repository == 'husleng24/mu-harness' &&
-      github.actor == 'husleng24' && github.event.before == 'c822b0f74a31eec109c3330745c81c392139a3e5' &&
+      github.actor == 'husleng24' && github.event.before == 'c51f55528132d47298d28c7ed31ab55add7e95ee' &&
       github.run_attempt == 1 && github.ref == 'refs/heads/bench/r34-controls-01'
     runs-on: ubuntu-24.04
     timeout-minutes: 255
@@ -57,29 +57,17 @@ jobs:
         with:
           key: mu-public-x64-v1-${{ hashFiles('tests/guest/launch.py', 'tests/guest/amd64/*.lock', 'benchmarks/clients/packages*.json', 'benchmarks/clients/runner_inputs.py') }}
           path: ${{ runner.temp }}/mu-public/tools
-      - name: Restore original D3 disk
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        id: disk
-        with:
-          key: mu-public-disk-D3-v1-${{ hashFiles('benchmarks/goal/public.json', 'benchmarks/goal/source.json') }}
-          path: ${{ runner.temp }}/mu-public/D3
       - name: Verify public inputs before use or storage
         run: |
           set -euo pipefail
           umask 077
-          env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/runner_cache.py "$RUNNER_TEMP/mu-public" D3
+          env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/runner_cache.py "$RUNNER_TEMP/mu-public" tools
       - name: Save verified public client inputs
         if: steps.tools.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           key: ${{ steps.tools.outputs.cache-primary-key }}
           path: ${{ runner.temp }}/mu-public/tools
-      - name: Save verified public disk
-        if: steps.disk.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          key: ${{ steps.disk.outputs.cache-primary-key }}
-          path: ${{ runner.temp }}/mu-public/D3
       - name: Prepare disposable test identity and fixed endpoint
         run: |
           set -euo pipefail
@@ -95,8 +83,8 @@ jobs:
           chmod 0700 "$root/cloudflared"
           (
             status=0
-            env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/native_runner.py \
-              "$root" --prepared "$RUNNER_TEMP/mu-public" --slot D3 --client mu-b --run "$GITHUB_RUN_ID" --pin 722554253494ed631988c0151d3776c49d046f4a793ae1c8d548319652f5b9b8 || status=$?
+            env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/heldout_link.py \
+              "$root" --prepared "$RUNNER_TEMP/mu-public" --slot V1 --run "$GITHUB_RUN_ID" --pin c6329a567aeb198c96e1fbc569bedf25c319b735a5bfe930a319fb3e25966b77 || status=$?
             echo "$status" > "$root/done"
           ) </dev/null >"$root/diagnostic" 2>&1 &
           for i in {1..1300}; do
@@ -113,7 +101,7 @@ jobs:
           path: ${{ env.FIXTURE_DIR }}/ready.json
           if-no-files-found: error
           retention-days: 1
-      - name: Await one trial and the independent grader
+      - name: Await one calibration and the independent grader
         run: |
           set -euo pipefail
           for i in {1..13600}; do

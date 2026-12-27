@@ -17,10 +17,9 @@ static int select_memory(mu_run_options_t *run, int keep_set)
     if (!strcmp(run->mode, "keep")) return !keep_set && !m->trigger_groups;
     if (!strcmp(run->mode, "decision")) {
         m->mode = MU_MEMORY_DECISION;
-        if (!keep_set) {
-            m->keep_groups = defaults.memory.keep_groups;
-            run->extend_recent = defaults.extend_recent;
-        }
+        /* Preserve two recent steps of a tool chain before the first rebuild.
+         * An explicit zero remains invalid, even when --memory is omitted. */
+        if (!keep_set) m->keep_groups = defaults.memory.keep_groups;
         return mu_memory_options_valid(m);
     }
     if (!keep_set) return 0;

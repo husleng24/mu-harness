@@ -17,8 +17,6 @@
 typedef struct {
     mu_task_options_t task;
     mu_memory_options_t memory; /**< One-task context policy and complete-group limits. */
-    int extend_recent; /**< Default Decision may retain a third group when its observations exceed
-                            detail_bytes and all three fit summary_bytes. Clear for fixed windows. */
     const char *mode; /**< Optional display name; never used to select policy. */
     const char *directory; /**< Explicit journal directory, or NULL. */
     size_t parent; /**< Handoff source; zero for a fresh task. */
