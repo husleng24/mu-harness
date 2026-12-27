@@ -44,8 +44,7 @@ def plan():
     for name, digest in launch.AMD64_RUNTIME.items():
         if not re.fullmatch(r"(bubblewrap|libcap2|musl)-[0-9.r-]+\.apk", name):
             raise ValueError("invalid runtime input")
-        repo = "community" if name.startswith("bubblewrap-") else "main"
-        add("runtime/"+name, ALPINE+repo+"/x86_64/"+name, digest)
+        add("runtime/"+name, ALPINE+"main/x86_64/"+name, digest)
 
     packages = json.loads((HERE / "packages.json").read_bytes())
     extra = json.loads((HERE / "packages-x86_64.json").read_bytes())

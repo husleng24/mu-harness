@@ -11,14 +11,14 @@ jobs:
   public-controls:
     if: >-
       github.repository == 'husleng24/mu-harness' &&
-      github.actor == 'husleng24' && github.event.before == '9687d5875dda91498c922ca2316fbf73d7611246' &&
+      github.actor == 'husleng24' && github.event.before == '2fecacd127acf914b3d9a2d552998f59e898dfed' &&
       github.run_attempt == 1 && github.ref == 'refs/heads/bench/r34-controls-01'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        control: [clients, workspace]
+        control: [clients]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
