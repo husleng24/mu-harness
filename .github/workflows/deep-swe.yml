@@ -11,14 +11,14 @@ jobs:
   public-controls:
     if: >-
       github.repository == 'husleng24/mu-harness' &&
-      github.actor == 'husleng24' && github.event.before == '2fecacd127acf914b3d9a2d552998f59e898dfed' &&
+      github.actor == 'husleng24' && github.event.before == '51dda96ebfa618bba001d332117356d160858eff' &&
       github.run_attempt == 1 && github.ref == 'refs/heads/bench/r34-controls-01'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        control: [clients]
+        control: [joint]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -65,6 +65,9 @@ jobs:
           trap 'rm -rf -- "$private"' EXIT
           mkdir results
           case "$CONTROL" in
+            joint)
+              env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/runner_joint.py "$private" results/joint.json
+              ;;
             clients)
               env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/runner_inputs.py "$private"
               env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/runner_client.py "$private" results/clients.json

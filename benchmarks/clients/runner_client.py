@@ -36,16 +36,26 @@ def receipt(raw):
                 installed_files=int(count), installed_sha256=installed, initrd_sha256=initrd, log_sha256=v.sha(raw))
 
 
-def run(folder, output):
+def run(folder, output, *, project=None, disk=None):
     v.require(platform.system() == "Linux" and platform.machine() == "x86_64" and os.getuid() != 0
               and os.access("/dev/kvm", os.R_OK | os.W_OK) and not output.exists(), "unavailable guest")
     args = [sys.executable, "-IB", HERE / "preflight.py", "--guest", "x86_64-kvm", "--cache", folder / "cache",
             "--inputs", folder / "inputs", "--runtime-inputs", folder / "runtime"]
+    if project is not None:
+        import joint
+        import joint_project
+        joint.guest.COMMAND = joint_project.COMMAND
+        args.extend(["--project", project])
     result = subprocess.run(args, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", "TMPDIR": str(folder)},
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)
     try:
         v.require(result.returncode == 0, "client guest exit")
         record = receipt(result.stdout)
+        if project is not None:
+            count = joint.verify(result.stdout.decode().splitlines(), disk["bytes"] // 512)
+            record.update(kind="joint_read_only_control", checks=count, project_uid=1010,
+                          identity=v.parse((project/"project.json").read_bytes()), disk=disk,
+                          unmounted=True, isolated_namespaces=["pid", "mnt", "net"])
     except Exception:
         markers = (b"SOURCE mu-a ", b"SOURCE mu-b ", b"FILES ", b"INITRD ", b"HOST_GUEST ", b"Linux ",
                    b"BUILD mu-a ", b"BUILD mu-b ", b"CONTROL ", b"CONTROL_ERROR ", b"GUEST_EXIT=0",
@@ -53,6 +63,18 @@ def run(folder, output):
                    b"ModuleNotFoundError", b"ImportError", b"ValueError", b"Permission denied")
         raw = result.stdout + result.stderr
         counts = {k.decode().strip(): raw.count(k) for k in markers if k in raw}
+        if project is not None:
+            for mark in (b"JOINT_DISKS=verified", b"WORKSPACE=ext4", b"PROJECT_DISK=readonly", b"PROJECT_OK ",
+                         b"PROJECT_FAILED ", b"JOINT_DETACHED=1", b"WORK_JOB_EXIT=0", b"WORKSPACE_UNMOUNTED=1",
+                         b"not found", b"PermissionError", b"missing work", b"unexpected work", b"UnboundLocalError",
+                         b"ModuleNotFoundError", b"TypeError", b"FileNotFoundError", b"RuntimeError", b"OSError",
+                         b"missing client runtime", b"guest input collision", b"missing work component",
+                         b"not permitted", b"No such file", b"Error loading", b"Error relocating",
+                         b"cannot mount", b"mounting", b"Permission denied", b"not a directory", b"not supported",
+                         b"AssertionError", b"TimeoutError", b"ImportError", b"invalid argument", b"busy",
+                         b"incomplete", b"duplicate work", b"missing module", b"Read-only file system"):
+                if mark in raw:
+                    counts[mark.decode().strip()] = raw.count(mark)
         print("Client control stopped", result.returncode, counts, v.sha(raw), flush=True)
         raise
     with output.open("x") as out:
