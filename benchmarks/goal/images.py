@@ -67,7 +67,23 @@ def verify(path, layer, size, expected):
     return length
 
 
-def obtain(directory, crane, item):
+def public_read(command, home, out, timeout):
+    """Back off only on an explicit ECR throttle, before any guest is created."""
+    for delay in (15, 30, 60, None):
+        try:
+            subprocess.run(command, stdout=out, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                           check=True, timeout=timeout, env={"PATH": "/bin:/usr/bin", "HOME": str(home)})
+            return
+        except subprocess.CalledProcessError as error:
+            if delay is None or b"TOOMANYREQUESTS" not in (error.stderr or b"").upper():
+                raise
+            print("Public registry throttled, waiting", delay, "seconds", flush=True)
+            out.seek(0)
+            out.truncate()
+            time.sleep(delay)
+
+
+def obtain(directory, crane, item, *, paced=False):
     layer, (size, unpacked) = item
     path = directory / layer[7:]
     if path.exists() or crane is None:
@@ -76,8 +92,12 @@ def obtain(directory, crane, item):
     with tempfile.TemporaryDirectory(dir=directory) as empty:
         part = Path(empty) / "part"
         with part.open("xb") as f:
-            subprocess.run([crane, "blob", REGISTRY+"@"+layer], stdout=f, check=True, timeout=1200,
-                           env={"PATH": "/bin:/usr/bin", "HOME": empty}, stderr=subprocess.DEVNULL)
+            command = [crane, "blob", REGISTRY+"@"+layer]
+            if paced:
+                public_read(command, empty, f, 1200)
+            else:
+                subprocess.run(command, stdout=f, check=True, timeout=1200,
+                               env={"PATH": "/bin:/usr/bin", "HOME": empty}, stderr=subprocess.DEVNULL)
         length = verify(part, layer, size, unpacked)
         os.link(part, path)
     return length
@@ -99,7 +119,7 @@ def inspect(directory, metadata=False, crane=None, *, paced=False):
             total = 0
             for row in ordered:
                 time.sleep(1)
-                total += obtain(directory, crane, row)
+                total += obtain(directory, crane, row, paced=True)
         else:
             with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
                 total = sum(pool.map(lambda row: obtain(directory, crane, row), ordered))

@@ -27,8 +27,11 @@ ARCHIVE = "https://codeload.github.com/datacurve-ai/deep-swe/tar.gz/0b9fabbb63b9
 def _read(args, path):
     with tempfile.TemporaryDirectory(dir=path.parent) as home, path.open("xb") as out:
         try:
-            subprocess.run(args, env={"PATH": "/bin:/usr/bin", "HOME": home}, stdin=subprocess.DEVNULL,
-                           stdout=out, stderr=subprocess.PIPE, check=True, timeout=180)
+            if args[1] in ("manifest", "config"):
+                images.public_read(args, home, out, 180)
+            else:
+                subprocess.run(args, env={"PATH": "/bin:/usr/bin", "HOME": home}, stdin=subprocess.DEVNULL,
+                               stdout=out, stderr=subprocess.PIPE, check=True, timeout=180)
         except subprocess.CalledProcessError as error:
             # Never print a remote response or a redirect URL in public logs.
             message = (error.stderr or b"").lower()
