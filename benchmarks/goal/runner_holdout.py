@@ -20,15 +20,16 @@ def require_guest():
               'private calibration requires the dedicated KVM runner')
 
 
-def provision(project, spec, *, prepared=None):
+def provision(project, spec, *, prepared=None, client=None):
     grader.validate(spec)
     if prepared is None:
+        v.require(client is None, 'missing shared tool inputs')
         inputs = project/'inputs'
         inputs.mkdir()
         fetch._alpine(inputs)
     else:
         from runner_cache import consume_tools
-        consume_tools(prepared, project)
+        consume_tools(prepared, project, client=client)
     workspace.prepare_disk(project, spec, dict(image=spec['image'], expected_image_sha256=spec['image_sha256']))
     cache = project/'commit-grader'
     archive = cache/'archive.tar.gz'

@@ -109,10 +109,35 @@ class PrivateControl(unittest.TestCase):
             source.assert_not_called()
             use.side_effect = None
             runner_holdout.provision(project, assignment(), prepared=prepared)
-            use.assert_called_with(prepared, project)
+            use.assert_called_with(prepared, project, client=None)
             alpine.assert_not_called()
             disk.assert_called_once()
             source.assert_called_once()
+
+    def test_study_uses_only_shared_tools_and_one_assignment_without_disk_restore(self):
+        import native_runner as runner
+        from unittest.mock import Mock
+        project = self.control.folder
+        spec = assignment()
+        session = Mock()
+        session.receive_assignment.return_value = spec
+        tools = project.parent/'public'
+        with patch.object(runner.runner_cache, 'consume') as original_disk, \
+                patch.object(runner.runner_cache, 'consume_tools') as shared, \
+                patch.object(runner_holdout.workspace, 'prepare_disk') as disk, \
+                patch.object(runner_holdout.fetch, '_download'), \
+                patch.object(runner_holdout, 'launch_input', return_value=(b'task', {})) as launch:
+            with self.assertRaises(ValueError):
+                runner.prepare(project.parent, project, None, 'V1', session)
+            session.receive_assignment.assert_not_called()
+            self.assertEqual(runner.prepare(project.parent, project, tools, 'V1', session), (spec, b'task', {}))
+            session.receive_assignment.assert_called_once()
+            original_disk.assert_not_called()
+            shared.assert_called_once_with(tools, project, client=project.parent)
+            disk.assert_called_once()
+            launch.assert_called_once_with(project, spec)
+            self.assertEqual(link.grader.v.parse((project/'project.json').read_bytes()),
+                             {k:spec['identity'][k] for k in ('head', 'tree', 'disk_sha256')})
 
     def test_runner_stops_before_connection_and_rejects_extra_public_data(self):
         server = self.control.folder

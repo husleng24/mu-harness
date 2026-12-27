@@ -183,3 +183,11 @@ Mac 对一次已生成的大回复仅串行发送一次 POST，依次取得开�
 `runner_holdout.launch_input` 核对已获准的单题来源、原盘、基线和指令。仅指令文本进入客户端输入，镜像描述及判题材料留在外层。`native_receipt` 在同一启动、收集、卸载及清理检查后选择判题器，拒绝位置不同的返回值。校准和正式任务都在 `runner_holdout._grade` 重新量出启动输入并单独核对启动、磁盘、进程退出和判题回执。核对交付时必须同时提供提交记录与匹配的 bundle，只有收集器确认未交付才传两个空值。
 
 `python3 -B benchmarks/goal/test_heldout_grade.py` 5 项、`python3 -B benchmarks/clients/test_native_receipt.py` 11 项、`python3 -B benchmarks/goal/test_runner_commit.py` 20 项通过。虚构的校准回执补入真实判题脚本要求的 `PREPARE`、`UNPACKED` 和 `COLLECTED`，脚本放在同一次项目目录下的独立临时子目录内，逐次清理。模拟提交、无交付、材料不完整、启动身份不同、卸载记录缺失和判题出错。后两类分别测得零启动和仅启动一次。保留题的启动接线及真实 KVM 验收仍待完成。
+
+### 单题客户端的交接时序
+
+D 的启动仍先量出客机输入，再开放连接。V/T 的题单不得随工作流发布，需要先在同一条认证连接的开始报文交接一个已解封的位置。`heldout_link.assigned` 检查规范格式、位置、字段和来源。校准与做题分别使用 `calibrate`、`begin`，不得混用。收到题目只允许在受信端准备本次原盘。后续仍走 `native_link.Study` 的启动测量、逐项审批、关闭、确认和独立判分。保留题仅在连接寿命内另计原有的 1300 秒材料准备上限，不能延长客户端三小时或判题 30 分钟。工作流正式启用时还需覆盖这段准备时间。
+
+`python3 -B -m unittest discover -s benchmarks/clients -p 'test_native*.py'`、`test_heldout_link.py`、`test_runner_cache.py` 及 `benchmarks/goal` 下的 `test_heldout_grade.py`、`test_runner_commit.py`、`test_calibration_driver.py`、`test_diagnostic_driver.py` 分别过 76、8、5、5、20、3、2 项。两种输入在进程内各走一次真实 TLS 和合成两轮客户端，均收到一次拒绝并正常收尾。未解封实题。
+
+在临时公开目录再覆盖 `native_link.py`、`native_runner.py`、`native_receipt.py`。初次误将仅校准入口的导入清单用于完整客户端，发现原客户端本就加载合成夹具使用的计量模块。重新对照 `3d4342b`，两版完整客户端导入的七项 `goal` 模块相同，夹具和计量模块逐字节不变。单独校准仍只导入 `goal.inventory` 和 `goal.seal`。临时副本不含题单、私有账本、密钥、审批文件、供应商传输或桌面驱动。隔离导入与 `--help` 通过。

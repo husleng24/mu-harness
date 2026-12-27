@@ -10,6 +10,9 @@ from native_frames import check
 
 # Attachment, build, trial and one independent grade. Four-second idle polls.
 SECONDS = 300+600+10800+1800
+# Private tasks require attachment before image preparation. The client
+# still has the same three-hour clock measured inside the new guest.
+PREPARE = 1300
 FLIGHTS = SECONDS//4 + frames.MAX_RECORDS + 8
 PROBE = b'synthetic-segment-check-v1'
 
@@ -29,16 +32,24 @@ class Study(linked_host.Delivery):
     flights = FLIGHTS
     flag = '--native-study'
 
-    def __init__(self, folder, run, pin, launch):
+    def __init__(self, folder, run, pin, launch, *, slot=None):
         super().__init__(folder, run, pin)
+        self.slot, self.assignment = slot, None
+        if slot is not None:
+            self.seconds += PREPARE
+            self.flights += PREPARE//4
         self.launch = launch
         self.marks = set()
         self.ready = self.closed = self.probed = False
 
     def process(self, args, env):
-        # Require actual boot measurements before provisioning the temporary
-        # connection. The client remains at its initial open permission.
-        check(args[-1] == self.flag and not self.thread.ident)
+        # The private link already delivered a task but no open permission.
+        # The public D link is attached only after boot measurement.
+        check(args[-1] == self.flag)
+        if self.slot:
+            check(self.thread.ident and self.started.is_set() and self.assignment and not self.failed.is_set())
+            return self._worker(args, env)
+        check(not self.thread.ident)
         measure = self.launch
 
         def attach(raw):
@@ -50,6 +61,13 @@ class Study(linked_host.Delivery):
 
         self.launch = attach
         return self._worker(args, env)
+
+    def receive_assignment(self):
+        """Attach before building a private disk. The same channel later checks the launch."""
+        check(self.slot and not self.thread.ident)
+        self._attach()
+        check(self.assignment and not self.failed.is_set())
+        return self.assignment
 
     def _wait(self):
         while not self.failed.is_set():
@@ -68,7 +86,12 @@ class Study(linked_host.Delivery):
                 check(not self.probed)
                 self.probed = True
                 return synthetic_flight()
-            check(reply == b'begin')
+            if self.slot is None:
+                check(reply == b'begin')
+            else:
+                import heldout_link
+                check(reply.startswith(b'begin '))
+                self.assignment = heldout_link.assigned(reply[6:], self.slot)
             self.started.set()
         elif self.pending is None:
             check(reply == b'poll')
@@ -159,14 +182,22 @@ class Study(linked_host.Delivery):
         return self.proof
 
 
-def conversation(channel, admit):
+def conversation(channel, admit, *, assignment=None):
     """Use one authenticated channel. admit(launch) returns one native supervisor callback.
 
     The callback takes a request/reply function and must verify the pipe
     outcome. Return the encrypted peer's private report to the caller, who
     owns independent validation, evidence writing and journal closure.
     """
+    opening = b'begin'
     end = time.monotonic()+SECONDS
+    if assignment is not None:
+        import heldout_link
+        heldout_link.grader.validate(assignment)
+        raw = heldout_link.encode(assignment)
+        check(len(raw) <= 16384)
+        opening += b' '+raw
+        end += PREPARE
 
     def request(outgoing):
         while time.monotonic() < end:
@@ -176,7 +207,7 @@ def conversation(channel, admit):
             outgoing = b'poll'
         raise TimeoutError('study expired')
 
-    launch = request(b'begin')
+    launch = request(opening)
     check(launch.startswith(b'launch ') and 0 < len(launch)-7 <= 65536)
     counts = admit(launch[7:])(request)
     checked = request(b'grade')

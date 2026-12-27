@@ -18,6 +18,13 @@ class Conversation(unittest.TestCase):
     setUp = test_native_channel.LinkedNative.setUp
 
     def test_native_receipts_through_console_and_authenticated_link(self):
+        self.exercise(None)
+
+    def test_one_released_assignment_uses_the_same_tls_console(self):
+        from test_heldout_link import assignment
+        self.exercise(assignment())
+
+    def exercise(self, spec):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         client, runner = folder/'client', folder/'server'
         client.mkdir(mode=0o700)
@@ -26,7 +33,7 @@ class Conversation(unittest.TestCase):
         endpoint.identity(runner)
         boot, exit_record = b'boot\n', b'confirmed exit\n'
         admission = Mock(return_value=b'diagnostic')
-        study = link.Study(runner, '1234', pin, admission)
+        study = link.Study(runner, '1234', pin, admission, slot=spec['slot'] if spec else None)
         tls = study_tls.Server(*endpoint.private(runner), endpoint.private(client)[0].read_bytes(), '1234', study.handle)
         channel = study_tls.Client(*endpoint.private(client), endpoint.private(runner)[0].read_bytes(), '1234', tls.step)
         sink = BytesIO()
@@ -37,6 +44,9 @@ class Conversation(unittest.TestCase):
 
         def serve():
             try:
+                if spec:
+                    self.assertTrue(study.started.wait(2))
+                    self.assertEqual(study.assignment, spec)
                 self.assertEqual(study._console(console, sink), boot+exit_record)
                 study.grade()
                 study.outgoing.put_nowait(b'checked result')
@@ -57,7 +67,7 @@ class Conversation(unittest.TestCase):
         with ThreadPoolExecutor(1) as pool:
             worker = pool.submit(serve)
             try:
-                counts, result, receipt = link.conversation(channel, start)
+                counts, result, receipt = link.conversation(channel, start, assignment=spec)
             finally:
                 study.failed.set()
             worker.result(timeout=2)
@@ -70,6 +80,23 @@ class Conversation(unittest.TestCase):
         replies = [reader.turn(frame) for frame in records]
         self.assertEqual(replies[2], b'3 no\n')
         self.assertTrue(study.finished)
+
+    def test_missing_or_wrong_assignment_never_opens_a_private_study(self):
+        from test_heldout_link import assignment
+        import heldout_link
+        spec = assignment()
+        for message in (b'begin', b'calibrate '+heldout_link.encode(spec),
+                        b'begin '+heldout_link.encode(dict(spec, slot='T2')),
+                        b'begin '+heldout_link.encode(dict(spec, extra='more'))):
+            study = link.Study(None, '1234', 'pin', None, slot='V1')
+            with self.assertRaises(ValueError):
+                study.handle(message)
+            self.assertFalse(study.started.is_set())
+            self.assertIsNone(study.assignment)
+        channel = Mock()
+        with self.assertRaises(ValueError):
+            link.conversation(channel, Mock(), assignment=dict(spec, extra='private'))
+        channel.exchange.assert_not_called()
 
     def test_fixed_preflight_cannot_advance_application(self):
         study = link.Study(None, '1234', 'pin', None)

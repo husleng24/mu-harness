@@ -19,6 +19,15 @@ def encode(spec):
     return grader.v.canonical(spec).encode()
 
 
+def assigned(raw, slot):
+    """Validate one canonical descriptor before exposing it to any downloader."""
+    check(0 < len(raw) <= 16384)
+    spec = grader.v.parse(raw)
+    grader.validate(spec)
+    check(spec['slot'] == slot and raw == encode(spec))
+    return spec
+
+
 class Calibration(linked_host.Delivery):
     """Receive the reviewed descriptor before any private input is prepared."""
     # Attachment and disk preparation, then two independent 30-minute boots.
@@ -34,11 +43,8 @@ class Calibration(linked_host.Delivery):
     def handle(self, reply):
         check(not self.failed.is_set() and not self.finished)
         if not self.started.is_set():
-            check(reply.startswith(b'calibrate ') and len(reply) <= 10+16384)
-            spec = grader.v.parse(reply[10:])
-            grader.validate(spec)
-            check(spec['slot'] == self.slot and reply[10:] == encode(spec))
-            self.assignment = spec
+            check(reply.startswith(b'calibrate '))
+            self.assignment = assigned(reply[10:], self.slot)
             self.started.set()
         else:
             check(reply == b'poll')
