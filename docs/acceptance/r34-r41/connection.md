@@ -244,3 +244,16 @@ python3 -IB benchmarks/goal/test_hosted_proof.py
 
 `diff` 预期返回 1，仅 `sources.json`、`app/options.c`、`app/coding/submission.c`、`app/coding/submission.h` 不同。导出只生成 13 个公开文件，不生成工作流，要求本地已有公开源提交 `dc0c650` 和 `a29ff24`。以 `a29ff24` 为基础用独立临时索引和 `git read-tree`、`git update-index --cacheinfo`、`git write-tree` 得到未替换工作流的 B 树 `237b446f7a64c13ee4b929ca3108ffba49b97be3`，C 树 `9d49c95e573ddc851281232dc0a02d429320f69c`。`git archive` 后在干净环境分别跑 `native_runner.py --help` 和 `heldout_link.py --help`。
 在 `8f364ae` 后用不指向任何分支的本地 `git commit-tree` 依次演练 V1–V3 校准及 BC、CB、BC。9 次工具缓存配置均无题目盘，6 次反向指定产品全部拒绝。测试还覆盖清单漂移、额外文件、缺少版本、回执改版。只有本地合成验证，无真实发布、测量或解封。
+
+### 最终 μ 版本与回执
+
+在冻结的 B、C 构建方式下，F 复用获选的实测驱动，另核对完整 Release。`MU_SLOT` 原先缺少 F，导致 μ 终测准入拒绝且总检查不会复核对应原生轨迹。现在 F 也使用 `mu-b`，在同一份已复核清单里用提交、配置、驱动构建、架构、入口和程序摘要唯一确定 B 或 C。缺失或混合身份即停止。候选的历史窗口也按这个身份判断。仅改配置摘要的回归测试在修正前失败。
+
+在分发材料、核准客机启动、复核校准回执和正式试次时检查选中的版本。T 开始后不能换回 V 或切到另一版本。用与上节相同的本地临时索引模拟 V3/C、T1–T3 校准、T1–T3 的 μ/B 共七个工作流，七次反向指定版本均被拒绝。另以合成清单验证两种选择，串联两轮提议、三项审批、反馈、终态和独立判分，拒绝把 T1/F 回执改作另一题或另一客户端。未生成真实 F，未打开 V 或 T。Pi、Codex 的正式执行与其专属回执尚待实现和实测。
+
+```sh
+python3 -B -m unittest discover -s benchmarks/goal -p 'test_native_*.py'
+python3 -IB benchmarks/goal/test_hosted_proof.py
+python3 -IB benchmarks/clients/test_hosted_job.py
+python3 -B benchmarks/test_verify_goal.py
+```

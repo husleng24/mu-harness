@@ -28,6 +28,8 @@ def _inputs(root, manifest, version=None):
         name = v.MU_SLOT[tag]
         actual = check_build.build_record(name, prior['sources'][name], inputs, prior['builds'][name])
         v.require(v.canonical(actual) == v.canonical(proof[tag]), 'different native build inputs')
+    if version == 'F':
+        version = v.final_product(manifest)
     if version == 'C':
         build = v.check_candidate_build(manifest, proof)
         slot = v.MU_SLOT[version]
@@ -64,6 +66,9 @@ def launch(root, position, manifest, raw, *, scope, trial=1):
     v.require(current['plan_sha256'] and v.canonical(manifest) == v.canonical(current),
               'unfrozen or changed study')
     grader = v.before_trial(stage, slot, checks)
+    if version == 'F':
+        v.require(checks['R41/F/linux/defaults']['selected'] == v.final_product(current),
+                  'final driver differs from the selected default')
     measured, prior = _inputs(root, current, version)
     boot = native_desktop.verify_launch(raw, slot, version, current, prior, grader['identity'])
     v.require(v.live(boot) and 10**12 <= v.integer(boot.get('boot_ms')) < 10**13

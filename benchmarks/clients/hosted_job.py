@@ -145,7 +145,7 @@ def _history(head):
     pins = {ARGS.search(source)[3].decode()}
     last, report, cached = BASE, None, False
     if head != BASE:
-        validation = False
+        phase = 'D'
         locked = _tree(BASE)
         lines = _git('log', '--first-parent', '--no-notes', '--no-show-signature', '--no-color',
                      '--format=%H %T %P', head, '^'+BASE).decode('ascii').strip().splitlines()
@@ -172,16 +172,22 @@ def _history(head):
             elif not cached and slot == 'D3':
                 locked = DATABASE_TREE
             actual = _tree(commit)
-            if slot.startswith('V'):
+            # Validation alternates products. Once the final series begins,
+            # every subsequent assignment must use the same measured tree.
+            if phase == 'T':
+                _check(slot.startswith('T'))
+            elif slot[0] in 'VT':
                 _check(cached and actual in VALIDATION.values())
-                validation, locked = True, actual
-            _check(actual == locked and (not validation or slot.startswith('V')))
+                phase, locked = slot[0], actual
+            else:
+                _check(phase == 'D')
+            _check(actual == locked)
             _check(pin not in pins and raw == _render(source, parent, pin, slot, client, cached=cached))
             pins.add(pin)
             last = commit
             report = dict(base=BASE, before=parent, head=commit, tree=tree, branch=BRANCH,
                           workflow_sha256=hashlib.sha256(raw).hexdigest(), pin=pin, slot=slot, client=client)
-            if validation:
+            if phase in 'VT':
                 product, = [name for name, digest in VALIDATION.items() if digest == actual]
                 report['product'] = product
     _check(last == head)
@@ -201,6 +207,6 @@ def verify(head, pin, slot, client, *, version=None):
     _selection(head, pin, slot, client)
     _, _, report, _ = _history(head)
     _check(report and (report['pin'], report['slot'], report['client']) == (pin, slot, client))
-    if slot.startswith('V') and client == 'mu-b':
+    if slot[0] == 'T' or (slot[0] == 'V' and client == 'mu-b'):
         _check(version in VALIDATION and report.get('product') == version)
     return report

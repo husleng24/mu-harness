@@ -37,7 +37,7 @@ class Desktop(unittest.TestCase):
     def test_release_once_and_review_only_after_matching_closure(self):
         c.run(*self.args)
         self.assertFalse(self.key.exists())
-        self.endpoint.assert_called_once_with(self.folder, 'V2', 'calibration', closed=False)
+        self.endpoint.assert_called_once_with(self.folder, 'V2', 'calibration', self.plan, closed=False)
         self.send.assert_called_once_with(self.link.return_value, self.spec)
         self.endpoint.return_value = self.proof
         with self.assertRaises(ValueError):

@@ -34,7 +34,7 @@ def run(private, folder, slot, locked, store, archive):
     """Send once after local admission. Retain the peer's private bytes even if scoring fails."""
     plan, spec = _assign(private, folder, slot, locked, store, archive)
     v.require(not os.path.lexists(folder/'started.json'), 'already started')
-    ready, job = d.verified_endpoint(folder, slot, 'calibration', closed=False)
+    ready, job = d.verified_endpoint(folder, slot, 'calibration', plan, closed=False)
     _, key = d.linked_host.endpoint.private(folder)
     d.save(folder, 'started.json', _binding(plan, spec, ready, job))
     try:
@@ -54,7 +54,7 @@ def run(private, folder, slot, locked, store, archive):
 def review(private, folder, slot, locked, store, archive):
     """Rebuild one local proposal from the same assignment and the closed, verified job."""
     plan, spec = _assign(private, folder, slot, locked, store, archive)
-    proof = d.verified_endpoint(folder, slot, 'calibration', closed=True)
+    proof = d.verified_endpoint(folder, slot, 'calibration', plan, closed=True)
     v.require(d.load(folder, 'started.json') == _binding(plan, spec, proof['ready'], proof['deployment']),
               'changed calibration')
     raw = (folder/'pair.json').read_bytes()

@@ -107,16 +107,18 @@ class HostedProof(unittest.TestCase):
 
     def test_calibration_needs_one_distinct_closed_endpoint_for_this_pair(self):
         pair = dict(rows=['nop', 'oracle'])
-        proof = dict(deployment=dict(self.deployment, slot='T2', client='calibration'),
+        proof = dict(deployment=dict(self.deployment, slot='T2', client='calibration', product='B'),
                      ready=dict(self.ready, mode='calibration'), linked=dict(self.link, mode='calibration'),
                      pair_sha256=v.object_digest(pair))
-        self.assertEqual(hosted_proof.calibration(proof, 'T2', pair), self.ready['run'])
+        self.assertEqual(hosted_proof.calibration(proof, 'T2', pair, selected='B'), self.ready['run'])
+        with self.assertRaises(ValueError):
+            hosted_proof.calibration(proof, 'T2', pair, selected='C')
         for wrong in (dict(proof, pair_sha256='1'*64), dict(proof, raw='extra'),
                       dict(proof, linked=dict(proof['linked'], cleanup=False)),
                       dict(proof, ready=dict(proof['ready'], mode='trial')),
                       dict(proof, deployment=dict(proof['deployment'], slot='V2'))):
             with self.assertRaises(ValueError):
-                hosted_proof.calibration(wrong, 'T2', pair)
+                hosted_proof.calibration(wrong, 'T2', pair, selected='B')
 
     def test_same_guest_slot_cannot_substitute_another_product(self):
         for item in (self.ready, self.link):
@@ -130,6 +132,17 @@ class HostedProof(unittest.TestCase):
         del self.deployment['product']
         with self.assertRaises(ValueError):
             self.check()
+
+    def test_final_proof_and_grader_are_linked_to_the_selected_build(self):
+        self.deployment.update(slot='T1', client='mu-b', product='B')
+        self.data.update(task='T1', version='F')
+        for item in (self.ready, self.link):
+            item['mode'] = 'trial'
+        self.data['proof_sha256'] = v.object_digest(self.proof)
+        self.assertEqual(hosted_proof.check(self.proof, self.data, self.policy, selected='B'), self.ready['run'])
+        for wrong in ('C', None, 'F'):
+            with self.assertRaises(ValueError):
+                hosted_proof.check(self.proof, self.data, self.policy, selected=wrong)
 
     def test_actual_rehearsal_not_eligible(self):
         with self.assertRaises(ValueError):

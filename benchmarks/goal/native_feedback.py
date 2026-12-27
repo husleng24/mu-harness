@@ -53,8 +53,7 @@ def recent(plan, position):
     version = position.split('/')[-1]
     if version != 'F':
         return version == 'C'
-    versions = plan['versions']
-    return bool(versions['C'] and versions['F']['config_sha256'] == versions['C']['config_sha256'])
+    return v.final_product(plan) == 'C'
 
 
 def _ordinary(history, previous, model):

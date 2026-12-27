@@ -20,9 +20,9 @@ ORDER = ([f'{stage}/D{n}/{version}' for stage, version in [('R34', 'A'), ('R39',
          [f'R41/T{n}/{v}' for n in range(1, 4)
           for v in (['F', 'Pi', 'Codex']*2)[n-1:n+2]])
 DIAGNOSTICS = [p for p in ORDER if p.split('/')[1].startswith('D')]
-# B and its single-factor candidate share a UID, source path and build recipe.
+# B, C and the promoted product share a UID, source path and build recipe.
 # Version identity is bound by the measured sources and executable.
-MU_SLOT = {'A': 'mu-a', 'B': 'mu-b', 'C': 'mu-b'}
+MU_SLOT = {'A': 'mu-a', 'B': 'mu-b', 'C': 'mu-b', 'F': 'mu-b'}
 MU_TRIALS = [p for p in ORDER if p.split('/')[2] in MU_SLOT]
 CTEST = ['release', 'asan_tools', 'asan_store', 'asan_standalone']
 LONG = {f'{prefix}_{storage}': (mode, storage) for storage in ['ram', 'sqlite']
@@ -386,6 +386,8 @@ def check_control(m, group, name, item, *, rebuilt=False, rejected=False):
             require(all(type(item[k]) is bool for k in ('counterexample', 'positive', 'reverse')),
                     'missing candidate observations')
         if name == 'defaults':
+            if 'native_builds' in m:
+                require(final_product(m) == item['selected'], 'different measured final product')
             require(item['overrides'] == [] and item['selected'] in ('B', 'C')
                     and item['effective_sha256'] == m['versions']['F']['config_sha256']
                     == m['versions'][item['selected']]['config_sha256'], 'invalid defaults')
@@ -1015,6 +1017,18 @@ def check_native_builds(m, proof):
     require(proof['A']['binary_sha256'] != proof['B']['binary_sha256'], 'shared native executable')
 
 
+def final_product(manifest):
+    """Resolve F only to an unchanged, measured product. Its Release is checked separately."""
+    versions = manifest['versions']
+    final = versions['F']
+    require(isinstance(final, dict) and isinstance(final.get('release'), dict), 'missing final Release')
+    fields = ('commit', 'config_sha256', 'driver_build_sha256', 'arch', 'entry', 'binary_sha256')
+    matches = [tag for tag in ('B', 'C') if versions[tag]
+               and all(final.get(k) and final[k] == versions[tag].get(k) for k in fields)]
+    require(len(matches) == 1, 'unmeasured final product')
+    return matches[0]
+
+
 def check_candidate_build(m, proof):
     """Hold B's native build recipe fixed. This driver has no policy switch."""
     candidate, base = m['versions']['C'], proof['B']
@@ -1063,6 +1077,8 @@ def _review(root):
         check_native_builds(m, proof)
         if m['versions']['C'] is not None:
             check_candidate_build(m, proof)
+        if m['versions']['F'] is not None:
+            final_product(m)
         for name, digest in proof['observations'].items():
             path = 'evidence/' + name
             data = artifact(root, path, digest)
@@ -1171,7 +1187,8 @@ def _review(root):
                 check_control(m, group, name, item)
                 if 'native_builds' in m and version != 'work' and name.startswith(('grade_V', 'grade_T')):
                     from goal import hosted_proof
-                    run = hosted_proof.calibration(data['hosted'], name[-2:], item)
+                    selected = final_product(m) if name.startswith('grade_T') else None
+                    run = hosted_proof.calibration(data['hosted'], name[-2:], item, selected=selected)
                     require(run not in hosted_runs and task == name and list(data['checks']) == [name]
                             and 'events' not in data, 'reused or mixed calibration')
                     hosted_runs.add(run)
@@ -1246,7 +1263,8 @@ def _review(root):
                 if number > 1:
                     require(data['replaces_sha256'] == row['replaces_sha256'], 'different replacement link')
                 path = hosted_proof.path(task, version, number)
-                run = hosted_proof.check(parse(evidence_bytes(root, path)), data, m['policy'])
+                selected = final_product(m) if version == 'F' else None
+                run = hosted_proof.check(parse(evidence_bytes(root, path)), data, m['policy'], selected=selected)
                 require(run not in hosted_runs and path not in files, 'reused hosted run')
                 hosted_runs.add(run)
                 files.add(path)

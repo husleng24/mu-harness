@@ -33,20 +33,25 @@ def _endpoint(proof, slot, client, mode, exchanges):
     return ready['run']
 
 
-def calibration(proof, slot, pair):
+def calibration(proof, slot, pair, *, selected=None):
     """Require calibration mode and the digest of this exact canonical private reply."""
     v.require(slot in v.TASKS[3:] and set(proof) == {'ready', 'linked', 'deployment', 'pair_sha256'}
               and proof['pair_sha256'] == v.object_digest(pair), 'unmatched calibration result')
+    if slot.startswith('T'):
+        v.require(selected in ('B', 'C') and proof['deployment'].get('product') == selected,
+                  'different final calibration tree')
     return _endpoint(proof, slot, 'calibration', 'calibration', 1)
 
 
-def check(proof, data, policy):
+def check(proof, data, policy, *, selected=None):
     """Verify recorded facts, not possession of credentials or live ownership of a job."""
     v.require(v.object_digest(proof) == data['proof_sha256'], 'different hosted proof')
     terms = proof['terms']
     run = _endpoint(proof, data['task'], v.MU_SLOT[data['version']], 'trial', len(data['events'])+4)
-    if data['task'].startswith('V'):
-        v.require(proof['deployment'].get('product') == data['version'], 'different validation product')
+    if data['task'][0] in 'VT':
+        product = selected if data['version'] == 'F' else data['version']
+        v.require(product in ('B', 'C') and proof['deployment'].get('product') == product,
+                  'different measured product')
     for key in ('intents_sha256', 'votes_sha256', 'grants_sha256'):
         v.fingerprint(proof[key])
     v.require(proof['boot_sha256'] == data['launch_sha256'] and proof['receipt_sha256'] == data['receipt_sha256']

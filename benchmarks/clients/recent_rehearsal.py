@@ -90,8 +90,8 @@ class Probe:
 def rehearse(folder):
     _, secret = d.linked_host.endpoint.private(folder)
     try:
-        ready, _ = d.deployment(folder, POSITION, closed=False)
         plan, _ = d.registered()
+        ready, _ = d.deployment(folder, POSITION, plan, closed=False)
         _, prior = d.native_admission._inputs(d.ROOT, plan, 'C')
         identity = d.load(d.ROOT, 'evidence/a-d1-kvm-2.json')['details']['grade_D1']['identity']
         launch = practice = None

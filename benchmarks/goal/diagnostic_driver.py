@@ -81,12 +81,12 @@ def status(private):
     v.require(book.closed_history() == history, 'unreviewed history')
 
 
-def deployment(folder, position, *, closed):
+def deployment(folder, position, plan, *, closed):
     _, slot, version = position.split('/')
-    return verified_endpoint(folder, slot, v.MU_SLOT[version], closed=closed, version=version)
+    return verified_endpoint(folder, slot, v.MU_SLOT[version], plan, closed=closed, version=version)
 
 
-def verified_endpoint(folder, slot, client, *, closed, version=None):
+def verified_endpoint(folder, slot, client, plan, *, closed, version=None):
     """Recheck the public job, intended mode, desktop PEM and verified artifact copies."""
     from clients import hosted_job
     mode = 'calibration' if client == 'calibration' else 'trial'
@@ -95,6 +95,8 @@ def verified_endpoint(folder, slot, client, *, closed, version=None):
     v.require(ready['mode'] == mode and ready['tag'] == 'ready'
               and ready['payload_sha256'] == v.sha((folder/'ready.json').read_bytes())
               and key.exists() != closed, 'no verified endpoint')
+    if slot.startswith('T'):
+        version = v.final_product(plan)
     checked = hosted_job.verify(ready['head'], v.sha(cert.read_bytes()), slot, client, version=version)
     if not closed:
         return ready, checked
@@ -128,8 +130,8 @@ def run(private, folder, position, key, *, trial=1, inputs=None):
     """Single attempt, no provider call until every admission check and the durable reserve."""
     _, secret = linked_host.endpoint.private(folder)
     try:
-        ready, checked = deployment(folder, position, closed=False)
         plan, prior = registered()
+        ready, checked = deployment(folder, position, plan, closed=False)
         book = journal.Journal(private, plan)
         observed = load(folder, 'terms.json')
         v.require(book.closed_history() == prior, 'unreviewed trial')
@@ -228,8 +230,8 @@ def assemble(private, folder, position, retests, *, trial=1):
     execution which did not verify a revision. This step never dispatches,
     publishes to results.jsonl, or closes the journal.
     """
-    proof = deployment(folder, position, closed=True)
     plan, prior = registered()
+    proof = deployment(folder, position, plan, closed=True)
     book = journal.Journal(private, plan)
     start = load(folder, 'started.json')
     observed = load(folder, 'terms.json')

@@ -43,9 +43,9 @@ class Admission(unittest.TestCase):
 
     def boot(self, position):
         _, slot, version = position.split('/')
-        name = 'mu-'+version.lower()
+        name = 'mu-b' if version == 'F' else 'mu-'+version.lower()
         task = self.manifest['tasks'][slot]
-        group = 'R34/A/linux' if slot[0] == 'D' else 'R40/C/linux'
+        group = v.grader_group(slot)
         identity = self.checks[group+'/grade_'+slot]['identity']
         inventory = {k: self.prior[k] for k in ('installed_files', 'installed_sha256', 'entries', 'sources', 'builds')}
         return dict(inventory, task=slot, name=name, arch='x86_64', accelerator='kvm', prompt='fixture '+slot,
@@ -124,6 +124,45 @@ class Admission(unittest.TestCase):
         del self.checks['R40/C/linux/candidate']
         with self.assertRaises(ValueError):
             candidate(launch)
+
+    def test_final_requires_the_selected_build_and_all_three_real_controls(self):
+        self.history.update({key: [dict(success=False)] for key in v.ORDER[:15]})
+        for slot in ('T1', 'T2', 'T3'):
+            self.checks['R41/F/linux/grade_'+slot] = dict(identity=dict(
+                head='a'*40, tree='b'*40, disk_sha256=self.manifest['tasks'][slot]['input_sha256']))
+        for client in ('F', 'Pi', 'Codex'):
+            self.checks['R41/'+client+'/linux/transport'] = dict(rounds=2)
+        versions = self.manifest['versions']
+        original = self.boot('R41/T1/F')
+        for selected in ('B', 'C'):
+            control = self.checks['R41/F/linux/defaults'] = dict(selected=selected)
+            versions['F'] = dict(versions[selected], release=dict(arch='x86_64', binary_sha256='d'*64))
+            driver = versions['C']['driver']
+            boot = original if selected == 'B' else dict(original, binary_sha256=driver['binary_sha256'],
+                sources={**original['sources'], 'mu-b': driver['product']},
+                builds={**original['builds'], 'mu-b': driver['binary_sha256']})
+
+            def final(fields=boot, position='R41/T1/F'):
+                return admission.launch(ROOT, position, self.manifest, v.canonical(fields).encode(), scope=self.scope)
+
+            actual, flat, grader = final()
+            self.assertEqual(actual, boot)
+            self.assertEqual(flat['version_sha256'], v.object_digest(versions['F']))
+            self.assertEqual(grader, self.checks['R41/F/linux/grade_T1'])
+            for key in ('commit', 'driver_build_sha256', 'binary_sha256', 'config_sha256'):
+                with patch.dict(versions['F'], {key: '0'*len(versions['F'][key])}), self.assertRaises(ValueError):
+                    final()
+            with patch.dict(control, selected='B' if selected == 'C' else 'C'), self.assertRaises(ValueError):
+                final()
+            with self.assertRaises(ValueError):
+                final(position='R41/T2/F')
+            with self.assertRaises(ValueError):
+                final(dict(boot, name='mu-a'))
+            for name in ('R41/F/linux/grade_T3', 'R41/Pi/linux/transport', 'R41/Codex/linux/transport'):
+                saved = self.checks.pop(name)
+                with self.assertRaises(ValueError):
+                    final()
+                self.checks[name] = saved
 
     def test_unfrozen_changed_skipped_or_repeated_positions(self):
         with self.assertRaises(ValueError):

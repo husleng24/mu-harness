@@ -66,12 +66,18 @@ class NativeFeedback(unittest.TestCase):
                       TASK, BATCH, 3, {2: True})
 
     def test_only_registered_candidate_configuration_enables_extension(self):
-        plan = dict(versions=dict(C=dict(config_sha256='c'*64), F=dict(config_sha256='b'*64)))
+        def driver(tag):
+            return dict(commit=tag*40, config_sha256=tag*64, driver_build_sha256=tag*64,
+                        arch='x86_64', entry='mu_submission_open/run', binary_sha256=tag*64)
+        plan = dict(versions=dict(B=driver('b'), C=driver('c'), F=dict(driver('b'), release={'arch': 'aarch64'})))
         for position in ('R34/D1/A', 'R39/D1/B', 'R40/V1/B', 'R41/T2/F'):
             self.assertFalse(recent(plan, position))
         for position in ('R40/D1/C', 'R40/V1/C'):
             self.assertTrue(recent(plan, position))
         plan['versions']['F']['config_sha256'] = 'c'*64
+        with self.assertRaises(ValueError):
+            recent(plan, 'R41/T2/F')
+        plan['versions']['F'].update(driver('c'))
         self.assertTrue(recent(plan, 'R41/T2/F'))
 
     def test_third_group_is_version_and_byte_bounded(self):

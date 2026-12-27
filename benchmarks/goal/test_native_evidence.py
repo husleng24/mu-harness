@@ -42,17 +42,25 @@ def setup_manifest():
 class NativeEvidence(unittest.TestCase):
     def setUp(self):
         self.m = setup_manifest()
-        self.policy, self.task = self.m['policy'], self.m['tasks']['D1']
-        self.grader = fixtures.control('grade_D1', self.m, 'linux', 'A')
+        self.prepare(terminal.POSITION)
+
+    def prepare(self, position):
+        self.position = position
+        _, task, version = position.split('/')
+        self.policy, self.task = self.m['policy'], self.m['tasks'][task]
+        self.task['prompt_sha256'] = terminal.TASK
+        self.m['plan_sha256'] = v.plan_digest(self.m)
+        self.grader = fixtures.control('grade_'+task, self.m, 'linux', version)
         for row in self.grader['rows']:
             row['accelerator'] = 'kvm'
         base = self.grader['identity']
         facts = {k: self.task[k] for k in v.TASK_DIGESTS}
-        self.launch = dict(**fixtures.launched(self.m, 'A'), **facts, **self.policy)
-        self.boot = dict(task='D1', name='mu-a', prompt='public', task_sha256=terminal.TASK,
+        self.launch = dict(**fixtures.launched(self.m, version), **facts, **self.policy)
+        name = v.MU_SLOT[version]
+        self.boot = dict(task=task, name=name, prompt='public', task_sha256=terminal.TASK,
                          arch='x86_64', accelerator='kvm', max_requests=70, max_tokens=393216,
                          head=base['head'], tree=base['tree'], facts=facts,
-                         builds={'mu-a': self.launch['binary_sha256'], 'mu-b': '7'*64},
+                         builds={name: self.launch['binary_sha256'], 'mu-a' if name == 'mu-b' else 'mu-b': '7'*64},
                          binary_sha256=self.launch['binary_sha256'])
         self.clearance = dict(source='live', isolated=True, authorized=True, pending=False,
                               cleanup=True, proof_sha256='c'*64)
@@ -60,7 +68,7 @@ class NativeEvidence(unittest.TestCase):
         self.end = dict(changes={}, commands={}, returncode=0, counts=[2, 3, 0])
         self.collect = dict(status='collected', base=base['head'], tree='1'*40, tip='2'*40,
                             patch_sha256='3'*64, bundle_sha256='4'*64)
-        self.grade = dict(task='D1', checksum=self.task['checksum'], delivery='commit', ancestor=True,
+        self.grade = dict(task=task, checksum=self.task['checksum'], delivery='commit', ancestor=True,
                           arch='x86_64', cpu=2, memory_mib=8192, guest_exit=0, accelerator='kvm', elapsed_ms=100,
                           input_sha256=facts['input_sha256'], verifier_sha256=facts['verifier_sha256'],
                           initrd_sha256='d'*64, log_sha256='e'*64, job_sha256='f'*64,
@@ -73,7 +81,7 @@ class NativeEvidence(unittest.TestCase):
         self.capture = self.exercise_batch()
 
     def exercise_batch(self, trial=1):
-        self.rows = [dict(sequence=1, stream=4, at_ms=1, intent=terminal.OPEN)]
+        self.rows = [dict(sequence=1, stream=4, at_ms=1, intent=dict(terminal.OPEN, position=self.position))]
         self.events = []
         cap = AttemptCapture(b'public', requests=70, max_tokens=393216)
         cap.request(b'1 open 70 393216 6\npublic')
@@ -92,7 +100,9 @@ class NativeEvidence(unittest.TestCase):
             seq = len(self.rows)+1
             cap.request(model(seq, sent))
             cap.response(model(seq, reply))
-            item = dict(terminal.model(n, ident, trial), client_sha256=v.sha(sent), request_sha256=v.sha(sent),
+            item = dict(terminal.model(n, ident, trial), position=self.position,
+                        id=self.position.replace('/', '-')+f'-{trial}-{n}',
+                        client_sha256=v.sha(sent), request_sha256=v.sha(sent),
                         wire_sha256=v.sha(reply), reply_sha256=v.sha(reply))
             self.rows.append(dict(sequence=seq, stream=4, at_ms=n*100+10, intent=item))
             self.events.append(dict(id=item['id'], model=self.policy['model'],
@@ -103,7 +113,7 @@ class NativeEvidence(unittest.TestCase):
         for i, mode in enumerate(('approve', 'execute', 'git'), 1):
             key, seq = 1+i, 2+i
             fn = msg['tool_calls'][i-1]['function']
-            item = dict(terminal.vote(seq, 1, i, True), name_sha256=v.sha(fn['name'].encode()),
+            item = dict(terminal.vote(seq, 1, i, True), position=self.position, name_sha256=v.sha(fn['name'].encode()),
                         arguments_sha256=v.sha(fn['arguments'].encode()))
             self.rows.append(dict(sequence=seq, stream=4, at_ms=110+i*20, intent=item))
             self.votes[key] = dict(mode=mode, manual=i == 3, retest=i == 2, confirmed_ms=115+i*20)
@@ -117,13 +127,24 @@ class NativeEvidence(unittest.TestCase):
                b'DECISION 1 0 0 -\nOBS 2 1 1 0 14\nOBS 3 1 2 0 14\nOBS 4 1 3 0 14\nDECISION 5 1 4 -\n'+
                terminal.END.replace(b'seq=4', b'seq=6').replace(b'allowed=1', b'allowed=3'))
         self.end['stderr'] = base64.b64encode(raw).decode()
-        return cap.finish(raw, 0, (2, 3, 0), self.rows, position=terminal.POSITION, stream=4, trial=trial,
+        return cap.finish(raw, 0, (2, 3, 0), self.rows, position=self.position, stream=4, trial=trial,
                           changes={int(k): dict(v) for k, v in self.end['changes'].items()})
 
     def review(self, **opts):
         args = dict(ended_ms=240, grader=self.grader, clearance=self.clearance)
-        return native_evidence.review(self.m, terminal.POSITION, self.launch, self.boot, encode(self.receipt),
+        return native_evidence.review(self.m, self.position, self.launch, self.boot, encode(self.receipt),
                                       self.capture, self.rows, self.events, self.votes, **dict(args, **opts))
+
+    def test_final_mu_receipt_binds_its_own_identity_and_cannot_stand_in_for_another_client(self):
+        self.m['versions']['F'].update(self.m['versions']['B'])
+        self.prepare('R41/T1/F')
+        result = self.review()
+        self.assertEqual(result['row']['artifact'], 'evidence/trial-r41-t1-f-1.json')
+        self.assertEqual(result['trace']['native']['position'], self.position)
+        self.assertTrue(result['score']['success'])
+        for self.position in ('R41/T1/Pi', 'R41/T1/Codex', 'R41/T2/F'):
+            with self.assertRaises(ValueError):
+                self.review()
 
     def test_live_shape_binds_activity_to_replay_without_plaintext(self):
         before = deepcopy(self.capture)
