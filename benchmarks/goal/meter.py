@@ -34,16 +34,7 @@ def usage(protocol, reply):
 
 
 def approval(policy):
-    raw = APPROVAL.read_bytes()
-    terms = v.parse(raw)
-    v.require(policy['authorization_sha256'] == v.sha(raw) and terms['round'] == 'R34-R41'
-              and terms['retries'] == 0 and terms['attempts'] == len(v.ORDER)
-              and terms['unit_cny'] == '0.00000001' and 'window' in policy
-              and all(policy[k] == terms[k] for k in ('model', 'effort', 'rates', 'reserve_rates'))
-              and all(policy[k] <= terms[k] for k in ('max_requests', 'max_ms', 'trial_units', 'total_units'))
-              and v.reservation(policy, terms['max_input'], terms['max_output']) == terms['hold_units'],
-              'outside approved scope')
-    return terms
+    return v.approved_terms(policy, APPROVAL.read_bytes())
 
 
 def request_limit(protocol, body, terms):

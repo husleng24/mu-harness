@@ -581,6 +581,19 @@ def reservation(policy, max_input, max_output):
     return max(rates['hit'], rates['miss'])*integer(max_input, 1) + rates['output']*integer(max_output, 1)
 
 
+def approved_terms(policy, raw):
+    """Use the same round limits at dispatch and when auditing a frozen policy."""
+    terms = parse(raw)
+    require(policy['authorization_sha256'] == sha(raw) and terms['round'] == 'R34-R41'
+            and terms['retries'] == 0 and terms['attempts'] == len(ORDER)
+            and policy['service'] == 'DeepSeek' and terms['unit_cny'] == '0.00000001' and 'window' in policy
+            and all(policy[k] == terms[k] for k in ('model', 'effort', 'rates', 'reserve_rates'))
+            and all(policy[k] <= terms[k] for k in ('max_requests', 'max_ms', 'trial_units', 'total_units'))
+            and reservation(policy, terms['max_input'], terms['max_output']) == terms['hold_units'],
+            'outside approved scope')
+    return terms
+
+
 def check_time(policy, reserved_ms, settled_ms):
     window = policy['window']
     require(window['start_ms'] <= integer(reserved_ms) <= integer(settled_ms) < window['end_ms'],
@@ -606,12 +619,16 @@ def account(events, policy, ledger):
     require(type(events) is list and 0 < len(events) <= policy['max_requests'], 'request limit')
     units = 0
     rates = reserve_rates(policy)
+    terms = ledger.get('approval')
     for event in events:
         request = label(event['id'])
         require(live(event) and request not in ledger['requests'] and event['model'] == policy['model']
                 and event.get('effort', policy['effort']) == policy['effort']
                 and event['settled'] is True, 'duplicate request, different model or unsettled request')
         reserved = integer(event['reserved'])
+        if terms is not None:
+            require(reserved == terms['hold_units'] and event['max_input'] == terms['max_input']
+                    and event['max_output'] == terms['max_output'], 'incorrect approved reservation')
         cost = sum(integer(event[k])*policy['rates'][k] for k in RATES)
         tokens = integer(event['input'])
         require(tokens == event['hit'] + event['miss'] and integer(event['charged']) == cost
@@ -872,10 +889,12 @@ def evaluate(root):
     approval = root / 'approval.json'
     if 'approval' in m or approval.exists():
         receipt = m.get('approval', {})
-        require(receipt.get('artifact') == approval.name and approval.is_file() and not approval.is_symlink()
-                and sha(approval.read_bytes()) == receipt['sha256']
-                and (not m['policy'] or m['policy']['authorization_sha256'] == receipt['sha256']),
+        require(receipt.get('artifact') == approval.name and approval.is_file() and not approval.is_symlink(),
                 'missing or mismatched round approval')
+        raw = approval.read_bytes()
+        require(sha(raw) == receipt['sha256'], 'missing or mismatched round approval')
+        if m['policy'] is not None:
+            ledger['approval'] = approved_terms(m['policy'], raw)
     keys, files = set(), set()
     if 'sealed_preparation' in m:
         receipt = m['sealed_preparation']

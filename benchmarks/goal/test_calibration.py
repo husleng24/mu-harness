@@ -6,6 +6,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import test_verify_goal as spec
 import verify_goal as v
+from goal import meter
 
 
 class Calibration(unittest.TestCase):
@@ -105,19 +106,83 @@ class Calibration(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.verify()
 
+    def approve(self):
+        raw = meter.APPROVAL.read_bytes()
+        terms = v.parse(raw)
+        (self.study.root / 'approval.json').write_bytes(raw)
+        self.m['approval'] = dict(artifact='approval.json', sha256=v.sha(raw))
+        policy = self.m['policy']
+        policy.update({k: terms[k] for k in ('model', 'effort', 'rates', 'reserve_rates',
+                                             'max_requests', 'max_ms', 'trial_units', 'total_units')})
+        policy.update(service='DeepSeek', authorization_sha256=v.sha(raw),
+                      window=dict(start_ms=1000, end_ms=5000))
+        self.m['plan_sha256'] = v.plan_digest(self.m)
+        return terms
+
     def test_approval_must_match_the_record_and_the_policy(self):
+        self.approve()
+        self.verify()
+        self.m['policy']['authorization_sha256'] = spec.digest('other')
+        self.m['plan_sha256'] = v.plan_digest(self.m)
+        with self.assertRaises(ValueError):
+            self.verify()
+        self.approve()
         approval = self.study.root / 'approval.json'
         approval.write_text('{}')
-        self.m['approval'] = dict(artifact='approval.json', sha256=spec.digest('{}'))
-        self.m['plan_sha256'] = v.plan_digest(self.m)
         with self.assertRaises(ValueError):
             self.verify()
+        self.m['approval']['sha256'] = spec.digest('{}')
         self.m['policy']['authorization_sha256'] = spec.digest('{}')
         self.m['plan_sha256'] = v.plan_digest(self.m)
-        self.verify()
-        approval.write_text('{ }')
         with self.assertRaises(ValueError):
             self.verify()
+
+    def test_rehashed_plan_cannot_exceed_approval(self):
+        terms = self.approve()
+        original = self.m['policy']
+        for change in [dict(total_units=3100000000), dict(trial_units=1000000001),
+                       dict(max_requests=71), dict(max_ms=10800001), dict(service='other'),
+                       dict(model='other'), dict(effort='low'), dict(rates=dict(terms['rates'], hit=1)),
+                       dict(reserve_rates=dict(terms['reserve_rates'], hit=5))]:
+            self.m['policy'] = dict(original, **change)
+            self.m['plan_sha256'] = v.plan_digest(self.m)
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'outside approved scope'):
+                self.verify()
+        self.m['policy'] = dict(original, max_requests=1, total_units=terms['hold_units'])
+        self.m['plan_sha256'] = v.plan_digest(self.m)
+        self.verify()
+
+    def test_approved_holds_cover_paid_controls_and_trials(self):
+        terms = self.approve()
+        for name in self.pins:
+            self.add(name)
+        s = self.study
+        row = s.trials['R34/D1/A']
+        trial = s.read(row)
+        trial['plan_sha256'] = self.m['plan_sha256']
+        event = trial['events'][0]
+        event.update(model=terms['model'], charged=602, reserved_ms=1002, settled_ms=1003,
+                     max_input=terms['max_input'], max_output=terms['max_output'], reserved=terms['hold_units'])
+        feedback = spec.control('feedback', self.m, 'linux', 'A')
+        controls = [dict(event, id='control', reserved_ms=1000, settled_ms=1001)]
+        paid = s.record('control', 'R34', 'A', 'linux', 'feedback',
+                        dict(checks=dict(feedback=True), details=dict(feedback=feedback),
+                             events=controls, ledger_sha256=v.meter_digest(controls)))
+        s.rows.append(row)
+        trial['ledger_sha256'] = v.meter_digest(trial['events'])
+        s.replace(row, trial)
+        self.assertEqual(self.verify()['summary']['total_units'], 1204)
+        for target in (paid, row):
+            data = s.read(target)
+            # A smaller hold and different token bounds at the same price both balance arithmetically.
+            for change in [dict(max_input=3, max_output=1, reserved=1400),
+                           dict(max_input=terms['max_input']-4, max_output=terms['max_output']+1)]:
+                events = [dict(data['events'][0], **change)]
+                s.replace(target, dict(data, events=events, ledger_sha256=v.meter_digest(events)))
+                with self.subTest(kind=target['kind'], change=change), self.assertRaisesRegex(
+                        ValueError, 'approved reservation'):
+                    self.verify()
+            s.replace(target, data)
 
     def test_missing_or_reordered_original(self):
         self.add('grade_D1')

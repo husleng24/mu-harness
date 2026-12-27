@@ -108,7 +108,8 @@ class MeterTests(unittest.TestCase):
     def test_manifest_cannot_raise_limits_or_change_rates(self):
         for index, change in enumerate([dict(max_requests=71), dict(max_ms=10800001), dict(effort='max'),
                 dict(trial_units=1000000001), dict(total_units=3000000001), dict(model='other'),
-                dict(authorization_sha256='1'*64), dict(rates=dict(hit=2, miss=101, output=400))]):
+                dict(authorization_sha256='1'*64), dict(rates=dict(hit=2, miss=101, output=400)),
+                dict(service='other'), dict(reserve_rates=dict(hit=5, miss=200, output=800))]):
             data = dict(self.manifest, policy=dict(self.manifest['policy'], **change))
             data['plan_sha256'] = v.plan_digest(data)
             folder = self.folder/str(index)
