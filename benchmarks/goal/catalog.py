@@ -178,6 +178,32 @@ def grader_input(root, locked, store, archive, slot):
                 **{k: pin[k] for k in fields})
 
 
+def grader_result(manifest, spec, raw):
+    """Reconcile one private pair with grader_input. Do not publish or release a slot here."""
+    slot = spec['slot']
+    v.require(slot in v.TASKS[3:] and type(raw) is bytes and 0 < len(raw) <= 65536,
+              'invalid calibration receipt')
+    pin = manifest['tasks'][slot]
+    v.require(pin['id'] == v.object_digest(['id', spec['id']]) and pin['delivery'] == 'commit'
+              and all(v.canonical(pin[k]) == v.canonical(spec[k])
+                      for k in ('checksum', 'p2p_total', 'f2p_total', *v.TASK_DIGESTS)),
+              'unrelated calibration')
+    result = v.parse(raw)
+    v.require(v.canonical(result).encode() == raw and set(result) == {'disk', 'identity', 'verifier_sha256', 'rows'}
+              and all(v.canonical(result[k]) == v.canonical(spec[k]) for k in ('disk', 'identity', 'verifier_sha256'))
+              and type(result['rows']) is list and len(result['rows']) == 2, 'wrong measured inputs')
+    for row in result['rows']:
+        v.require(set(row) == {'task', 'agent', 'checksum', 'valid', 'rewards', 'head', 'tree', 'patch_sha256',
+                               'log_sha256', 'accelerator', 'job_sha256', 'initrd_sha256', 'memory_mib',
+                               'cpu', 'guest_exit', 'elapsed_ms'}
+                  and set(row['rewards']) == {'reward', 'p2p_passed', 'p2p_total', 'f2p_passed', 'f2p_total'}
+                  and row['accelerator'] == 'kvm' and v.integer(row['elapsed_ms']) < 1_800_000,
+                  'unexpected calibration output')
+    group = 'R40/C/linux' if slot[0] == 'V' else 'R41/F/linux'
+    v.check_control(manifest, group, 'grade_'+slot, result)
+    return result
+
+
 def prepare(manifest, archive, locked, materials, cache):
     """Return the private catalog and public summary after checking the seal in memory."""
     proof = v.parse((materials/'materials.json').read_bytes())

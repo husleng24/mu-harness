@@ -144,3 +144,9 @@ python3 -B benchmarks/goal/test_goal.py PreparationTests.test_resume_restores_on
 先用 `python3 -B benchmarks/goal/test_heldout_grade.py Heldout.test_exported_helpers_match_without_private_catalog_or_desktop_imports` 复现导出包缺少 fingerprint。仅用合成题，在空环境中以 `python3 -IB` 导入导出目录的实际辅助代码，逐项比较空操作、参考解判题脚本 SHA-256。桌面保留题单、分类和解封逻辑，导出包仅含单题归档描述和所需摘要函数。校验分类的步骤仍在桌面，对分类丢失的封存任务拒绝放行。
 
 `for name in catalog heldout_grade runner_grade runner_commit grade; do python3 -B benchmarks/goal/test_$name.py || exit; done` 合计 51 项通过，未更改运行中的公开作业。此对照未启动 Linux，也未解封或判定真实 V/T。以后在已有试次分支只更新需要的文件，不用校准版的精简 verify_goal.py 覆盖完整试次的核对逻辑。
+
+### 受信端的双控制判定
+
+仅对经 `catalog.grader_input` 释放的单一位置，受信端把该描述、当前登记和认证连接返回的字节交给 `catalog.grader_result`。核对规范 JSON、位置承诺、只读盘、原始提交和树、题面与判据摘要、测例数与两次独立 KVM 的时限。白名单以外的明文字段即使嵌套在分数内也不得进入材料。最后使用总检同一个 `check_control` 验证空操作和参考解的先后、原有全过、新增全败与全过。此函数本身不打开题目、不启动客机、不发布或登记结果。程序和启动镜像摘要由受信 runner 在实际开始前生成并与每次启动日志对应，桌面只复核回执，不能证明未观察到的启动。
+
+`for name in heldout_grade catalog calibration; do python3 -B benchmarks/goal/test_$name.py || exit; done` 共 28 项通过。合成题覆盖成功、两个模式互换、跨位置、测试回归、错误树、复用启动材料、超时、额外私有字段和非 KVM。真实保留题尚未解封。

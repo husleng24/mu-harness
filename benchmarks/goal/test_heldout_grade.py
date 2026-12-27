@@ -38,6 +38,7 @@ class Heldout(SyntheticInputs, unittest.TestCase):
         trials = {f'R40/D{i}/C': [dict(success=False)] for i in (1, 2, 3)}
         with patch.object(v, '_review', return_value=({}, draft, checks, trials, [])):
             self.spec = catalog.grader_input(self.root, self.lock, self.root, self.archive, slot)
+        self.public = dict(draft, policy=dict(accelerator='kvm'))
         self.name = name
         self.patch = v.sha(b'observed patch')
         self.bundle = b'candidate object data'
@@ -122,7 +123,21 @@ for mode in ('nop', 'oracle'):
                     runner.measure(folder, self.spec)
                 run.assert_not_called()
             with patch.object(runner, 'require_guest'):
-                result = v.parse(runner.measure(folder, self.spec))
+                raw = runner.measure(folder, self.spec)
+                result = catalog.grader_result(self.public, self.spec, raw)
+                self.assertEqual(result, v.parse(raw))
+                nop, oracle = result['rows']
+                corrupt = [dict(result, label=self.name), dict(result, rows=[oracle, nop]),
+                           dict(result, identity=dict(result['identity'], tree='f'*40))]
+                for field in (dict(elapsed_ms=1_800_000), dict(accelerator='tcg'), dict(job_sha256=nop['job_sha256']),
+                              dict(rewards=dict(oracle['rewards'], p2p_passed=1)),
+                              dict(rewards=dict(oracle['rewards'], info=self.name)), dict(debug=self.name)):
+                    corrupt.append(dict(result, rows=[nop, dict(oracle, **field)]))
+                for item in corrupt:
+                    with self.assertRaises(ValueError):
+                        catalog.grader_result(self.public, self.spec, v.canonical(item).encode())
+                with self.assertRaises(ValueError):
+                    catalog.grader_result(self.public, dict(self.spec, slot='T1'), raw)
                 self.assertEqual(launches, ['nop.job', 'oracle.job'])
                 self.assertEqual([row['rewards']['reward'] for row in result['rows']], [0, 1])
                 self.assertNotIn(self.name, v.canonical(result))
