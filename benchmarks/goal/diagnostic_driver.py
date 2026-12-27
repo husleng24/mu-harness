@@ -135,6 +135,11 @@ def run(private, folder, position, key, *, trial=1):
 
         session = None
         channel = linked_host.connection(folder, ready['run'])
+        # Exercise the new desktop reader on the first cache-enabled deployment
+        # before sending a guest permission, reserving money or starting the trial.
+        from clients import hosted_job, native_desktop
+        if checked['before'] == hosted_job.BEFORE_CACHE:
+            save(folder, 'transport.json', native_desktop.interrupted_probe(channel))
         counts, raw, proof = native_link.conversation(channel, admit)
         save(folder, 'checked.json', proof)
         # Preserve the authenticated grade even if later evidence review stops.

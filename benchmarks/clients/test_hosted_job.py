@@ -14,6 +14,7 @@ branches: [bench/r34-controls-01]
 github.actor == 'husleng24' && github.event.before == 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 github.ref == 'refs/heads/bench/r34-controls-01'
 timeout-minutes: 45
+      - name: Prepare disposable test identity and fixed endpoint
   "$root" --slot D1 --client mu-a --run "$GITHUB_RUN_ID" --pin '''+b'a'*64+b'''
 Await one rehearsal and the independent grader
 for i in {1..950}; do
@@ -113,6 +114,22 @@ class HostedJob(unittest.TestCase):
         self.files[B] += b'new step'
         with self.assertRaises(ValueError):
             job.verify(B, PIN, 'D3', 'mu-b')
+
+    def test_cache_requires_one_exact_transition_and_only_preparation_paths(self):
+        self.files[B] = job.render(A, PIN, 'D2', 'mu-a')
+        self.tree[C] = b'100644 blob '+B.encode()+b'\tcache.py\0'
+        with patch.object(job, 'BEFORE_CACHE', B), patch.object(job, 'CACHE_TREE', job._tree(C)):
+            raw = job.render(B, NEXT, 'D3', 'mu-a')
+            self.assertNotIn(b'actions/cache/', self.files[B])
+            self.assertEqual(raw.count(b'actions/cache/'), 4)
+            self.assertEqual(raw.count(b'/mu-public/D3'), 2)
+            self.assertLess(raw.rindex(b'actions/cache/save'), raw.index(b'Prepare disposable test identity'))
+            self.assertIn(b'--prepared "$RUNNER_TEMP/mu-public"', raw)
+            self.files[C] = raw
+            job.verify(C, NEXT, 'D3', 'mu-a')
+            self.files[C] = raw.replace(b'/mu-public/D3', b'/mu-public')
+            with self.assertRaises(ValueError):
+                job.verify(C, NEXT, 'D3', 'mu-a')
 
     def test_unregistered_inputs(self):
         for args in [(A, PIN+'\n', 'D1', 'mu-a'), ('HEAD', PIN, 'D1', 'mu-a'),

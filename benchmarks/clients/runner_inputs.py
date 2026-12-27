@@ -1,5 +1,6 @@
 """Fetch only the locked public x86_64 client inputs into an empty private directory."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -91,8 +92,16 @@ def prepare(root):
         stage = Path(folder)
         for part in ("inputs", "inputs/deb", "runtime", "cache"):
             (stage / part).mkdir(mode=0o700)
-        for path, entry in files.items():
-            download(stage / path, *entry)
+        # Files are independent and unpublished until all pinned digests match.
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            pending = [pool.submit(download, stage/path, *entry) for path, entry in files.items()]
+            try:
+                for task in pending:
+                    task.result()
+            except BaseException:
+                for task in pending:
+                    task.cancel()
+                raise
         for part in ("inputs", "runtime", "cache"):
             (stage / part).rename(root / part)
     print("VERIFIED_CLIENT_INPUTS", len(files), flush=True)

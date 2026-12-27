@@ -86,6 +86,12 @@ def find_run(head):
     raise TimeoutError('run metadata unavailable')
 
 
+def _accepted_step(step):
+    # Only the two explicit pre-guest save steps are conditional on cache misses.
+    return step['conclusion'] == 'success' or (step['conclusion'] == 'skipped' and step['name'] in
+            ('Save verified public client inputs', 'Save verified public disk'))
+
+
 def _job(run, head, linked):
     path = 'runs/'+run
     r = v.parse(_api(path))
@@ -111,7 +117,7 @@ def _job(run, head, linked):
     if not linked and not any(s['name'] in WAIT and s['status'] == 'in_progress' for s in steps):
         if any(s['name'] == READY and s['conclusion'] == 'success' for s in steps):
             v.require(not any(s['status'] == 'in_progress' for s in steps), 'different active step')
-        v.require(not any(s['conclusion'] not in (None, 'success') or
+        v.require(not any((s['conclusion'] is not None and not _accepted_step(s)) or
                           (s['name'] in WAIT and s['status'] == 'completed') for s in steps), 'missed readiness')
         return None
     names = [step['name'] for step in steps]
@@ -122,7 +128,7 @@ def _job(run, head, linked):
         v.require([i for i, step in enumerate(steps) if step['status'] == 'in_progress'] == [current],
                   'ambiguous active step')
     v.require(names.count(READY) == 1 and names.index(READY) < current
-              and all(s['status'] == 'completed' and s['conclusion'] == 'success'
+              and all(s['status'] == 'completed' and _accepted_step(s)
                       for s in (steps if linked else steps[:current])), 'incomplete job')
     return dict(run=run, head=head, job=v.integer(job['id'], 1), mode=WAIT[names[current]])
 

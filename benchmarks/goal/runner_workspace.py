@@ -66,6 +66,11 @@ def source(spec):
 def prepare(folder, spec):
     """Fetch only the selected public image and pinned guest components."""
     _, _, task = source(spec)
+    prepare_boot(folder)
+    prepare_disk(folder, spec, task)
+
+
+def prepare_boot(folder):
     inputs, extra = folder / "inputs", folder / "extra"
     inputs.mkdir()
     extra.mkdir()
@@ -80,8 +85,6 @@ def prepare(folder, spec):
             v.require(re.fullmatch(r"[a-z0-9._-]+\.apk", component), "unexpected workspace component")
             tree = "main/x86_64/"
         fetch._download(fetch.ALPINE + tree + component, extra / component, digest)
-
-    prepare_disk(folder, spec, task)
 
 
 def prepare_disk(folder, spec, task):

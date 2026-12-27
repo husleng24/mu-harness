@@ -113,3 +113,13 @@ Mac 与临时 runner 的[关闭回执](evidence/linked-receipt.json)逐字节相
 `benchmarks/clients/heldout_link.py` 复用已有的双向认证通道。受信端仅能发一个经 `catalog.grader_input` 核实的任务描述，禁止整组题单、额外字段、另一个位置、任意镜像地址和非规范报文。接收后只允许查询结果，不能再次派发、放行工具或调用模型。单题私有结果返回 Mac，连接对外只返回原有 TLS 关闭回执。附件上限 16 KiB、回执上限 64 KiB，超过即停。准备和两次独立判题各自有期限。
 
 `python3 -B benchmarks/clients/test_heldout_link.py` 用两组一次性测试身份在进程内实际完成 TLS 连接、单项交接和双端关闭。验证错误位置、多余字段、重复消息与不合规来源均停止。未读取实际保留题、未上传任何保留材料、未做真实判题。
+
+### 缩短重复下载与分段等待
+
+仅用于用户批准的同一公开临时分支。首次冷启动最多六路拉取 187 个已锁定客户端文件，与原始 D 盘的准备重叠。工具缓存还含 18 个按锁文件校验的客机组件。D1、D2、D3 分别只缓存只读原盘及两份镜像描述，盘共 3099271168 字节。禁入私有题单、V/T、任务归档、工作区、密钥、审批、响应、补丁和运行后的状态。保存发生在一次性连接身份与任务创建前。每次命中均重验文件集合、普通文件、SHA-256、镜像描述、输入盘和权限。原始公开 D 的 manifest 摘要从已复核 index_sha256 的登记索引逐题投影。缓存失效可重新冷启动，内容不符则当前作业停止。恢复后仍独立构建、启动、逐项授权、核验并回收。
+
+[Actions 缓存](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching)受分支可见范围影响，按可能公开处理。采用[官方 restore/save 固定提交](https://github.com/actions/cache/tree/55cc8345863c7cc4c66a329aec7e433d2d1c52a9)。使用前查 `gh api repos/husleng24/mu-harness/actions/cache/usage`，初次查询活动缓存为零。[免费缓存额度](https://docs.github.com/en/billing/concepts/product-billing/github-actions)为每仓库 10 GB，不启用付费扩容。独立于 DeepSeek 授权。D1/A、D2/A 使用原流程，后续首次使用须确认新的输入摘要、工作流内容和客户端身份。前置准备时间单列，避免与发出模型请求后的表现混用。
+
+Mac 对一次已生成的大回复仅串行发送一次 POST，依次取得开头三段后每批最多四个只读 GET。全份密文仍仅允许三次额外补读。段序号、报文标识、总长度与实际长度逐项匹配，按序拼接并交给原会话验证。首个新部署在付费前通过原连接做固定合成断线测量。审批、工具效果、模型请求保持串行。
+
+离线复查使用 `python3 -B benchmarks/clients/test_runner_cache.py`、`python3 -B benchmarks/clients/test_channel_segments.py` 及 `python3 -B -m unittest discover -s benchmarks/clients -p 'test_hosted*.py'`。在 Mac 上对 `b53fd79` 与当前版本的 `channel_test.post` 各跑三轮。模拟 `_http` 对每次读取等待 40 毫秒，返回同一 262145 字节固定数据的对应分段，逐轮比较整份字节和恰好 33 次读取。原 1452、1465、1458 毫秒，新 492、494、494 毫秒。此数值仅代表固定延迟下的读取耗时，不能外推真实试次。两次不同速度的试次不能据此归因模型质量差异。

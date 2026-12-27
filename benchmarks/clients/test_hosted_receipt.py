@@ -107,6 +107,17 @@ class Hosted(unittest.TestCase):
             self.assertNotIn(b'BEGIN CERTIFICATE', raw)
             self.assertEqual(h.v.parse(raw), report)
 
+    def test_only_the_two_preparation_saves_may_be_skipped_after_cache_hits(self):
+        first = self.job['steps'][1]
+        for name in ('Save verified public client inputs', 'Save verified public disk'):
+            first.update(name=name, conclusion='skipped')
+            self.assertEqual(h._job(RUN, HEAD, False)['mode'], 'trial')
+        for label, status in [('Verify public inputs before use or storage', 'skipped'),
+                              ('Save verified public disk', 'failure')]:
+            first.update(name=label, conclusion=status)
+            with self.assertRaises(ValueError):
+                h._job(RUN, HEAD, False)
+
     def test_interrupted_legacy_download_and_rehearsal_are_identifiable(self):
         self.steps[4] = 'Await one rehearsal and the independent grader'
         (self.folder/'ready.json').write_bytes(encode(self.ready))

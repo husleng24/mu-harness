@@ -14,11 +14,43 @@ BASE = '2d696ead3bfbff41bb78ff917fb3949296cbaaf8'
 BRANCH = 'bench/r34-controls-01'
 WORKFLOW = '.github/workflows/deep-swe.yml'
 # Each reviewed transition replaces the whole normalized tree pin.
-# Only the encrypted reply reader and its synthetic probe change first,
-# then only the D3 receipt collector. Both preserve the grading program.
+# The saved-part reader, D3 receipt collector and pre-guest input cache
+# have separate pins. None changes the guest program or scoring.
 BEFORE_PARTS = '4790af540b07d874ba8b8927fc2111478915fb78'
 PARTS_TREE = bytes.fromhex('15336707c7b6bc172b0c3284eb3608e4a3f1471b01938ab43ccf669c142d7152')
 DATABASE_TREE = bytes.fromhex('6036ac537decdb1f1d41067fd8963dd185de7ef0b3cd7a259d444c946c4e0127')
+BEFORE_CACHE = 'bcbddf86c5e4b7a425646018be17ce1da69f79cd'
+CACHE_TREE = bytes.fromhex('42b5cb6c8051ab902e381f7b1f4edd2fb50fe6ec5e987344467bcd37837b88b6')
+CACHE_STEPS = b"""      - name: Restore public client inputs
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: tools
+        with:
+          key: mu-public-x64-v1-${{ hashFiles('tests/guest/launch.py', 'tests/guest/amd64/*.lock', 'benchmarks/clients/packages*.json', 'benchmarks/clients/runner_inputs.py') }}
+          path: ${{ runner.temp }}/mu-public/tools
+      - name: Restore original @SLOT@ disk
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: disk
+        with:
+          key: mu-public-disk-@SLOT@-v1-${{ hashFiles('benchmarks/goal/public.json', 'benchmarks/goal/source.json') }}
+          path: ${{ runner.temp }}/mu-public/@SLOT@
+      - name: Verify public inputs before use or storage
+        run: |
+          set -euo pipefail
+          umask 077
+          env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/runner_cache.py "$RUNNER_TEMP/mu-public" @SLOT@
+      - name: Save verified public client inputs
+        if: steps.tools.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          key: ${{ steps.tools.outputs.cache-primary-key }}
+          path: ${{ runner.temp }}/mu-public/tools
+      - name: Save verified public disk
+        if: steps.disk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          key: ${{ steps.disk.outputs.cache-primary-key }}
+          path: ${{ runner.temp }}/mu-public/@SLOT@
+"""
 ARGS = re.compile(rb'--slot (D[123]) --client (mu-[ab]) --run "\$GITHUB_RUN_ID" --pin ([a-f0-9]{64})')
 
 
@@ -52,7 +84,7 @@ def _selection(commit, pin, slot, client):
            and slot in ('D1', 'D2', 'D3') and client in ('mu-a', 'mu-b'))
 
 
-def _render(template, before, pin, slot, client):
+def _render(template, before, pin, slot, client, *, cached=False):
     before_field, = re.findall(rb"github.event.before == '[a-f0-9]{40}'", template)
     original, = [m.group() for m in ARGS.finditer(template)]
     for old, new in (
@@ -65,6 +97,12 @@ def _render(template, before, pin, slot, client):
             (b'Publish only synthetic receipt', b'Publish only redacted receipt')):
         _check(template.count(old) == 1)
         template = template.replace(old, new)
+    if cached:
+        anchor = b'      - name: Prepare disposable test identity and fixed endpoint'
+        marker = b'"$root" --slot '
+        _check(template.count(anchor) == template.count(marker) == 1)
+        template = template.replace(anchor, CACHE_STEPS.replace(b'@SLOT@', slot.encode()) + anchor)
+        template = template.replace(marker, b'"$root" --prepared "$RUNNER_TEMP/mu-public" --slot ')
     return template
 
 
@@ -72,7 +110,7 @@ def _history(head):
     source = _git('cat-file', 'blob', BASE+':'+WORKFLOW)
     _check(f'branches: [{BRANCH}]'.encode() in source and f"github.ref == 'refs/heads/{BRANCH}'".encode() in source)
     pins = {ARGS.search(source)[3].decode()}
-    last, report = BASE, None
+    last, report, cached = BASE, None, False
     if head != BASE:
         locked = _tree(BASE)
         lines = _git('log', '--first-parent', '--no-notes', '--no-show-signature', '--no-color',
@@ -86,29 +124,32 @@ def _history(head):
             if parent == BEFORE_PARTS:
                 _check((slot, client) == ('D1', 'mu-a'))
                 locked = PARTS_TREE
-            if slot == 'D3':
+            if parent == BEFORE_CACHE:
+                _check((slot, client) == ('D3', 'mu-a'))
+                cached, locked = True, CACHE_TREE
+            elif not cached and slot == 'D3':
                 locked = DATABASE_TREE
             _check(_tree(commit) == locked)
-            _check(pin not in pins and raw == _render(source, parent, pin, slot, client))
+            _check(pin not in pins and raw == _render(source, parent, pin, slot, client, cached=cached))
             pins.add(pin)
             last = commit
             report = dict(base=BASE, before=parent, head=commit, tree=tree, branch=BRANCH,
                           workflow_sha256=hashlib.sha256(raw).hexdigest(), pin=pin, slot=slot, client=client)
     _check(last == head)
-    return source, pins, report
+    return source, pins, report, cached
 
 
 def render(before, pin, slot, client):
     """Return exact workflow bytes for one fresh desktop PEM SHA-256 and known predecessor."""
     _selection(before, pin, slot, client)
-    source, pins, _ = _history(before)
+    source, pins, _, cached = _history(before)
     _check(pin not in pins)
-    return _render(source, before, pin, slot, client)
+    return _render(source, before, pin, slot, client, cached=cached or before == BEFORE_CACHE)
 
 
 def verify(head, pin, slot, client):
     """Return a redacted summary only for a direct, single-parent, reviewed trial commit."""
     _selection(head, pin, slot, client)
-    _, _, report = _history(head)
+    _, _, report, _ = _history(head)
     _check(report and (report['pin'], report['slot'], report['client']) == (pin, slot, client))
     return report

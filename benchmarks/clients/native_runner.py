@@ -10,6 +10,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import native_link
+import runner_cache
 from linked_host import endpoint
 import runner_joint
 import native_receipt
@@ -19,16 +20,20 @@ workspace = runner_joint.workspace
 v = workspace.v
 
 
-def measure(root, folder, run, pin, slot, name):
+def measure(root, folder, run, pin, slot, name, prepared=None):
     v.require(platform.system() == 'Linux' and platform.machine() == 'x86_64' and os.getuid() != 0
               and os.access('/dev/kvm', os.R_OK | os.W_OK) and name in ('mu-a', 'mu-b')
               and re.fullmatch('[1-9][0-9]{0,18}', run) and re.fullmatch('[0-9a-f]{64}', pin),
               'unavailable study guest')
     spec = workspace.diagnostic(slot)
-    runner_joint.runner_inputs.prepare(root)
+    if prepared is None:
+        runner_joint.runner_inputs.prepare(root)
     with tempfile.TemporaryDirectory(dir=root) as tmp:
         project = Path(tmp)
-        workspace.prepare(project, spec)
+        if prepared is None:
+            workspace.prepare(project, spec)
+        else:
+            runner_cache.consume(prepared, root, project, slot)
         disk = project/'input.disk'
         identity = {k: spec['identity'][k] for k in ('head', 'tree', 'disk_sha256')}
         (project/'project.json').write_text(v.canonical(identity))
@@ -64,7 +69,7 @@ def main(args):
     _, key = endpoint.private(folder)
     try:
         with tempfile.TemporaryDirectory(dir=folder) as root:
-            proof = measure(Path(root), folder, args.run, args.pin, args.slot, args.client)
+            proof = measure(Path(root), folder, args.run, args.pin, args.slot, args.client, args.prepared)
         # Only the mutual TLS receipt may be published. Client data and
         # grading outcomes are private even when the task itself is public.
         endpoint.publish(folder/'checked.json', proof)
@@ -76,6 +81,7 @@ if __name__ == '__main__':
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('folder', type=Path)
+    parser.add_argument('--prepared', type=Path)
     parser.add_argument('--run', required=True)
     parser.add_argument('--pin', required=True)
     parser.add_argument('--slot', choices=workspace.SLOTS, required=True)

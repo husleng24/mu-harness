@@ -1,5 +1,7 @@
 """Outer HTTP transport for single-use pinned TLS peers."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
 import base64
 import hashlib
 import http.client
@@ -405,29 +407,49 @@ def post(host, body, maximum=MAX):
     if maximum <= MAX:
         return _http(host, context, maximum, body)
     token = hashlib.sha256(body).digest()
-    result, total, index, lost = bytearray(), None, 0, 0
-    while total is None or len(result) < total:
-        # If response reception failed, the only further request permitted
-        # is a read of this immutable part. Never resubmit the POST.
-        headers = None if not index and not lost else {
-            'X-Mu-Flight': token.hex(), 'X-Mu-Part': str(index), 'Connection': 'close', 'Cache-Control': 'no-store'}
-        try:
-            part = _http(host, context, HEADER.size+PART, body if headers is None else None, headers,
-                         segmented=True)
-        except _LostReply:
-            if lost >= EXTRA_READS:
-                raise
-            lost += 1
-            phase('client_read_saved_part')
-            continue
+    loss_lock = Lock()
+    remaining = EXTRA_READS
+
+    def read(index, total, *, submit=False):
+        nonlocal remaining
+        while True:
+            headers = None if submit else {
+                'X-Mu-Flight': token.hex(), 'X-Mu-Part': str(index),
+                'Connection': 'close', 'Cache-Control': 'no-store'}
+            try:
+                part = _http(host, context, HEADER.size+PART, body if submit else None, headers,
+                             segmented=True)
+                break
+            except _LostReply:
+                # One recovery allowance across all parts. No worker submits a POST.
+                submit = False
+                with loss_lock:
+                    if not remaining:
+                        raise
+                    remaining -= 1
+                phase('client_read_saved_part')
         check(len(part) > HEADER.size)
         actual, number, size = HEADER.unpack_from(part)
-        check(actual == token and number == index and 0 < size <= maximum
+        check(actual == token and number == index and index*PART < size <= maximum
               and (total is None or size == total)
-              and len(part)-HEADER.size == min(PART, size-len(result)))
-        result.extend(part[HEADER.size:])
-        total = size
-        index += 1
+              and len(part)-HEADER.size == min(PART, size-index*PART))
+        return size, part[HEADER.size:]
+
+    total, first = read(0, None, submit=True)
+    result = bytearray(first)
+    count = (total+PART-1)//PART
+    # Keep the initial cut-and-resume probe at its exact sequential offset.
+    # Only the immutable tail can overlap. Drain each batch in wire order
+    # before scheduling more reads or advancing the application session.
+    for index in range(1, min(3, count)):
+        result.extend(read(index, total)[1])
+    if count > 3:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for start in range(3, count, 4):
+                reads = [pool.submit(read, i, total) for i in range(start, min(count, start+4))]
+                for future in reads:
+                    result.extend(future.result()[1])
+    check(len(result) == total)
     return bytes(result)
 
 

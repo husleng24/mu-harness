@@ -3,7 +3,7 @@ from contextlib import closing
 import http.client
 from pathlib import Path
 import tempfile
-from threading import Thread
+from threading import Barrier, Thread
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -45,6 +45,49 @@ class Segments(unittest.TestCase):
 
     def conn(self):
         return http.client.HTTPConnection(*self.server.server_address, timeout=2)
+
+    def test_concurrent_saved_reads_are_ordered_with_one_recovery_and_one_execution(self):
+        original = c._http
+        meeting = Barrier(2, timeout=2)
+        indexes = []
+
+        def reordered(host, context, maximum, body, headers=None, **kw):
+            index = int(headers['X-Mu-Part']) if headers else 0
+            indexes.append(index)
+            if index >= 3:
+                self.assertIsNone(body)
+            if index in (3, 4) and indexes.count(index) == 1:
+                meeting.wait()
+                if index == 3:
+                    raise c._LostReply()
+            return original(host, context, maximum, body, headers, **kw)
+
+        with patch.object(c, '_http', side_effect=reordered):
+            self.assertEqual(self.client.exchange(b'one'), self.reply)
+        self.assertEqual(indexes.count(3), 2)
+        self.assertEqual(indexes.count(4), 1)
+        self.assertEqual(self.handled, [b'one'])
+        self.assertEqual(self.client.close(), self.server.peer.receipt())
+
+    def test_all_tail_readers_share_one_loss_allowance(self):
+        original = c._http
+        indexes = []
+
+        def missing(host, context, maximum, body, headers=None, **kw):
+            index = int(headers['X-Mu-Part']) if headers else 0
+            indexes.append(index)
+            if index >= 3:
+                raise c._LostReply()
+            return original(host, context, maximum, body, headers, **kw)
+
+        with patch.object(c, '_http', side_effect=missing), self.assertRaises(TimeoutError):
+            self.client.exchange(b'one')
+        self.assertEqual(indexes.count(0), 2)  # handshake and one application frame
+        self.assertEqual(max(indexes), 6)
+        self.assertEqual(len(indexes)-len(set(indexes))-1, c.EXTRA_READS)
+        self.assertEqual(self.handled, [b'one'])
+        with self.assertRaises(ValueError):
+            self.client.exchange(b'two')
 
     def test_mid_response_loss_retrieves_cached_segment_without_replaying_peer(self):
         original = c._receive
