@@ -61,7 +61,7 @@ def files(root, manifest):
     return result
 
 
-def base_image(stream, source, manifest, client):
+def base_image(stream, source, manifest, client, *, install=False):
     image = launch.Initramfs(stream)
     image.system(client/'inputs', client/'runtime', arch='x86_64')
     image.add('usr/bin/setsid', stat.S_IFLNK | 0o777, b'busybox')
@@ -69,7 +69,15 @@ def base_image(stream, source, manifest, client):
         image.add('src/'+path, mode, data)
     image.add('manifest.json', 0o100644, canonical(manifest))
     for name, mode in [('init', 0o100755), ('worker.py', 0o100644)]:
-        image.add(name, mode, (HERE.parent/name).read_bytes())
+        data = (HERE.parent/name).read_bytes()
+        if install and name == 'worker.py':
+            end = b'os.execv("/job", ["/job"])\n'
+            require(data.endswith(end), 'unexpected guest worker')
+            data = data[:-len(end)]+b'os.execv("/usr/bin/python3", ["python3", "-IB", "/setup.py"])\n'
+        image.add(name, mode, data)
+    if install:
+        image.add('setup.py', 0o100600, (HERE/'repository_setup.py').read_bytes())
+        image.add('patchelf', 0o100700, Path('/usr/bin/patchelf').read_bytes())
     return stream.tell(), image.seen.copy()
 
 
@@ -113,7 +121,16 @@ def summary(raw, code):
     selected = []
     for i, line in enumerate(lines):
         text = line.strip()
-        if LINES.fullmatch(text):
+        if re.fullmatch(r'LOADER bash (?:original missing|and cc verified [1-9]\d*)', text):
+            selected.append(text)
+        elif match := re.search(r'/(test_\w+\.c):(\d+): check failed:', text):
+            selected.append('check '+match[1]+' '+match[2])
+        elif match := re.search(r'File "/(?:src/)?([a-z_./]+\.py)", line (\d+)', text):
+            if match[1] in ('setup.py', 'tests/coding/repository.py', 'worker.py'):
+                selected.append('frame '+match[1]+' '+match[2])
+        elif match := re.match(r'(ValueError|CalledProcessError|FileNotFoundError|OSError|TimeoutExpired): ', text):
+            selected.append('stopped '+match[1])
+        elif LINES.fullmatch(text):
             selected.append(text)
         elif text in ('memory.peak', 'pids.peak') and i+1 < len(lines) and lines[i+1].isdigit():
             selected.append(text+' '+lines[i+1])
@@ -139,7 +156,7 @@ def complete(item):
             == ['populated 0', 'frozen 0', 'GUEST_EXIT=0'])
 
 
-def run(client, report):
+def run(client, report, *, repository_only=False):
     require(platform.system() == 'Linux' and platform.machine() == 'x86_64' and os.getuid() != 0
             and os.access('/dev/kvm', os.R_OK | os.W_OK) and not report.exists(), 'missing unprivileged KVM')
     plan = json.loads((ROOT/'benchmarks/clients/matrix.json').read_bytes())
@@ -153,8 +170,8 @@ def run(client, report):
         folder = Path(tmp)
         (folder/'kernel').write_bytes(kernel)
         with (folder/'initrd.cpio').open('x+b') as stream:
-            base = base_image(stream, source, manifest, client)
-            for suite in SUITES:
+            base = base_image(stream, source, manifest, client, install=repository_only)
+            for suite in (SUITES[4:] if repository_only else SUITES):
                 finish_image(stream, base, suite)
                 with (folder/'initrd.cpio').open('rb') as file:
                     image = hashlib.file_digest(file, 'sha256').hexdigest()
@@ -167,10 +184,13 @@ def run(client, report):
                 item.update(suite=suite, commit=plan['commit'], source_sha256=launch.digest(canonical(manifest)),
                             arch='x86_64', accelerator='kvm', initrd_sha256=image,
                             host_elapsed_ms=(time.monotonic_ns()-start)//1000000)
+                if repository_only:
+                    item['installer_sha256'] = launch.digest(Path('/usr/bin/patchelf').read_bytes())
                 (report/(suite+'.json')).write_bytes(canonical(item)+b'\n')
                 require(complete(item), 'unconfirmed guest termination in '+suite)
                 print('Verified exit and cleanup', suite, item['host_elapsed_ms'], flush=True)
 
 
 if __name__ == '__main__':
-    run(Path(sys.argv[1]), Path(sys.argv[2]))
+    require(sys.argv[3:] in ([], ['--repository-only']), 'invalid selection')
+    run(Path(sys.argv[1]), Path(sys.argv[2]), repository_only=len(sys.argv) == 4)

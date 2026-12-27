@@ -11,7 +11,7 @@ jobs:
   public-controls:
     if: >-
       github.repository == 'husleng24/mu-harness' &&
-      github.actor == 'husleng24' && github.event.before == '83cc7175f034d41aa5d99ecc8ebccdb24e9e38a5' &&
+      github.actor == 'husleng24' && github.event.before == '0c084677cd3baabc08c77369fcde8aa93c387cd1' &&
       github.run_attempt == 1 && github.ref == 'refs/heads/bench/r34-controls-01'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -37,7 +37,7 @@ jobs:
             sudo rm -rf -- /usr/local/lib/android/sdk
           fi
           sudo apt-get update -qq
-          sudo apt-get install -qq --no-install-recommends qemu-system-x86 seabios
+          sudo apt-get install -qq --no-install-recommends qemu-system-x86 seabios patchelf
           test "$(id -un)" = runner
           # Apply ownership on each device event, including after a guest exits.
           echo 'KERNEL=="kvm", OWNER="runner", GROUP="kvm", MODE="0660"' | sudo tee /etc/udev/rules.d/99-mu-kvm.rules
@@ -74,7 +74,7 @@ jobs:
           test "${{ runner.environment }}" = github-hosted
           test "$(uname -m)" = x86_64
           umask 077
-          env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB tests/guest/amd64/matrix.py "$RUNNER_TEMP/mu-public/tools/client" "$RUNNER_TEMP/matrix"
+          env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB tests/guest/amd64/matrix.py "$RUNNER_TEMP/mu-public/tools/client" "$RUNNER_TEMP/matrix" --repository-only
       - name: Publish offline counters
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
