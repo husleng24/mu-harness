@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-27 `e0d2f7a` 后先登记[单因素与回退条件](candidate.md)。从 B 分出本地候选，仅改变默认近期组数的选择规则，测试前不派发 D/C，禁止打开 V。
+
 - 2026-12-27 `e436ae6` 后关闭 [Eicrud B](trials.md#d3-b-版首试) 与 R39。`python3 -IB benchmarks/goal/diagnostic_driver.py status "$(git rev-parse --git-common-dir)/mu-r34-r41-private"` 核对 8 条，¥7.28532136，无预留、未决或运行中试次，余额 ¥22.71467864。总检 6/24 有效、0 成功。R40 先写单因素假设并跑决定性验证。V/T 尚封存。
 
 - 2026-12-27 `54c85fe` 后离线核对[桌面交接](connection.md#桌面交接与二次核对)与回执，698 项通过。总检仍为 PARTIAL，5 个有效位置。D3/B 正在同一作业内运行，核账勿重复。

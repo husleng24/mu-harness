@@ -260,3 +260,7 @@ python3 -IB benchmarks/goal/diagnostic_driver.py status "$private"
 python3 -IB benchmarks/clients/check_build.py
 python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41
 ```
+
+## R40 假设和决策
+
+见[单因素试验](candidate.md)。
