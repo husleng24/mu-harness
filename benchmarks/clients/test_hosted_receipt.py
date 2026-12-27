@@ -188,6 +188,22 @@ class Hosted(unittest.TestCase):
             self.receive('linked')
         self.assertFalse((self.folder/'hosted-linked.json').exists())
 
+    def test_match_one_push_even_after_temporary_metadata_failure(self):
+        listing = dict(total_count=1, workflow_runs=[self.run])
+        with patch.object(h, '_api', side_effect=[subprocess.TimeoutExpired('gh', 25),
+                          encode(dict(total_count=0, workflow_runs=[])), encode(listing)]) as read, \
+                patch.object(h.time, 'sleep'):
+            self.assertEqual(h.find_run(HEAD), RUN)
+            self.assertEqual(read.call_count, 3)
+            self.assertEqual(read.call_args.args, ('runs?event=push&head_sha='+HEAD+'&per_page=4',))
+
+    def test_wrong_branch_attempt_or_duplicates_cannot_select_an_endpoint(self):
+        for bad in ([dict(self.run, run_attempt=2)], [dict(self.run, head_branch='main')],
+                    [self.run, self.run], [dict(self.run, head_sha='f'*40)]):
+            listing = dict(total_count=len(bad), workflow_runs=bad)
+            with patch.object(h, '_api', return_value=encode(listing)), self.assertRaises(ValueError):
+                h.find_run(HEAD)
+
     def test_conflicting_peer_receipts_or_fake_matching_digests(self):
         self.receive()
         self.close()

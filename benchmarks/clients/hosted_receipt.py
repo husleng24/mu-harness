@@ -65,6 +65,27 @@ def _publish(path, raw):
             v.require(_file(path) == raw, 'different previous receipt')
 
 
+def find_run(head):
+    """Select one initial push, without listing workflows or following previous jobs."""
+    v.fingerprint(head, 40)
+    deadline = time.monotonic()+180
+    while time.monotonic() < deadline:
+        try:
+            page = v.parse(_api('runs?event=push&head_sha='+head+'&per_page=4'))
+            rows = page['workflow_runs']
+            v.require(page['total_count'] == len(rows) <= 4, 'partial run listing')
+            if rows:
+                selected, = [r for r in rows if r['path'] == WORKFLOW]
+                v.require(selected['head_sha'] == head and selected['head_branch'] == BRANCH
+                          and selected['actor']['login'] == 'husleng24' and selected['event'] == 'push'
+                          and v.integer(selected['run_attempt']) == 1, 'wrong push')
+                return str(v.integer(selected['id'], 1))
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            pass
+        time.sleep(6)
+    raise TimeoutError('run metadata unavailable')
+
+
 def _job(run, head, linked):
     path = 'runs/'+run
     r = v.parse(_api(path))
@@ -190,6 +211,7 @@ if __name__ == '__main__':
     parser.add_argument('tag', choices=('ready', 'linked'))
     args = parser.parse_args()
     try:
-        print(v.canonical(receive(args.folder, args.run, args.head, args.tag)))
+        run = find_run(args.head) if args.run == 'auto' and args.tag == 'ready' else args.run
+        print(v.canonical(receive(args.folder, run, args.head, args.tag)), flush=True)
     except Exception as error:
         sys.exit('Hosted verification stopped '+type(error).__name__)

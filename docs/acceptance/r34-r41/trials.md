@@ -275,3 +275,6 @@ unzip -p "$tmp/control.zip" "D$n.json" | cmp - "docs/acceptance/r34-r41/evidence
 | 位置 | 托管作业 | 观测 | 计费 |
 |---|---|---|---|
 | D1/A 准备 1 | [889ed96](https://github.com/husleng24/mu-harness/actions/runs/52070858619/job/161005126132) | 187 项固定输入通过。公开镜像清单连续限流，等待 15、30、60 秒后停止。2026-12-27 06:49:15 UTC 退出，未启动客机，未发就绪回执，桌面私钥已删除。 | 0 次，无预留 |
+| D1/A 准备 2 | [420477c](https://github.com/husleng24/mu-harness/actions/runs/52071242118/job/161006341756) | 相同公开镜像 manifest 和 config 已恢复。已验证输入、构建、磁盘与启动，等待 Mac 附着超时，2026-12-27 06:59:49 UTC 已退出。Mac 的 `gh run list` 查询长时间未返回，未取就绪凭证，已确认无调用并清除未用私钥。 | 0 次，无预留 |
+
+后续启动改为按确切 head SHA 直接读取 GitHub Actions 的公开运行信息，每次读取限制 25 秒，只取对应既有工作流、分支、触发者和首次运行。依次验证就绪归档、机器绑定、预算与服务条件。任何实际模型提交或客机效果均不重发。

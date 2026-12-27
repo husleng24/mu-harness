@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-27 `420477c` [启动通过但桌面附着超时](trials.md#托管-d-试次的启动记录)，账本无记录。`hosted_receipt.py` 的 `auto` 现按确切提交号取作业，12 项本地测试和实测查询通过。临时分支 `4061d4f` 的 [52072325235](https://github.com/husleng24/mu-harness/actions/runs/52072325235) 正在运行，桌面已串联就绪、准入、单次试验和回执核对。私有目录 `r34-d1-a-03`，需先查看进程与账本，严禁重复启动。
+
 - 2026-12-27 `889ed96` 在[公开 ECR 取清单](trials.md#托管-d-试次的启动记录)时持续限流，GitHub 已确认结束。Mac 端无启动、无意图、无请求、无费用，剩余 ¥30。`python3 -IB benchmarks/goal/diagnostic_driver.py status "$private"` 核对后仍为 R34/D1/A，待相同来源恢复。
 
 - 2026-12-27 本地 `cef8117` 后补齐[中断证据和逐试次关账](meter.md#中断和首试关账)，38+31 项通过。公开临时提交 `889ed96` 对应 [R34/D1/A 启动作业](https://github.com/husleng24/mu-harness/actions/runs/52070858619)，仅改临时工作流参数，仍在准备。核对私有账本和 `r34-d1-a-01` 的就绪、审批及终态文件后续做，禁止重派。
