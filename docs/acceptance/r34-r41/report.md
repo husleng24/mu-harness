@@ -198,3 +198,5 @@ python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41
 ### 合成通道
 
 [一次性连接实测](connection.md)未通过。已确认公开作业启动和就绪归档，Mac 超时。未传输真实试次材料，未发起费用。
+
+按用户另行授权做了[两次追加诊断](connection.md#追加授权和诊断)。直接连接在外层 TLS 握手超时。采纳 Mac 已配置的系统 HTTPS 代理后，固定合成报文往返 3 次、双向认证和关闭均成功。只证明该测试用例，未放行正式试次。

@@ -2,7 +2,7 @@
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 import channel_test as control
 
@@ -39,6 +39,41 @@ class FixedEndpoint(unittest.TestCase):
                 send.assert_not_called()
                 self.assertEqual(control.client(client, '1234'), peer.receipt())
                 self.assertEqual(send.call_count, 3)
+
+    @patch.object(control.http.client, 'HTTPSConnection')
+    @patch.object(control.urllib.request, 'proxy_bypass', return_value=False)
+    @patch.object(control.urllib.request, 'getproxies', return_value={'https': 'http://127.0.0.1:9999'})
+    def test_fixed_https_destination_uses_the_existing_local_system_proxy(self, settings, bypass, connection):
+        context = control.ssl.SSLContext(control.ssl.PROTOCOL_TLS_CLIENT)
+        address = 'one.trycloudflare.com'
+        result = control.connection(address, context)
+        bypass.assert_called_once_with(address)
+        connection.assert_called_once_with('127.0.0.1', 9999, timeout=15, context=context)
+        result.set_tunnel.assert_called_once_with(address, 443)
+        self.assertTrue(context.check_hostname)
+        self.assertEqual(context.verify_mode, control.ssl.CERT_REQUIRED)
+        for bad in ('http://user:pass@127.0.0.1:80', 'http://remote.invalid:3128', 'http://localhost:80/unexpected',
+                    'socks5://127.0.0.1:8888', ''):
+            settings.return_value = {'https': bad}
+            with self.assertRaises(ValueError):
+                control.connection(address, context)
+        self.assertEqual(connection.call_count, 1)
+
+    @patch.object(control.urllib.request, 'getproxies', return_value={})
+    def test_where_timeout_occurs_is_visible_without_peer_data(self, settings):
+        for step, labels in [
+            ('connect', ['client_connecting', 'client_tls_timeout']),
+            ('request', ['client_connecting', 'client_connected']),
+            ('getresponse', ['client_connecting', 'client_connected', 'client_sent']),
+        ]:
+            conn = Mock()
+            getattr(conn, step).side_effect = TimeoutError('handshake private error')
+            with self.subTest(step=step), patch.object(control, 'phase') as phases, \
+                    patch.object(control.http.client, 'HTTPSConnection', return_value=conn), \
+                    self.assertRaises(TimeoutError):
+                control.post('test.invalid', b'synthetic only')
+            conn.close.assert_called_once()
+            self.assertEqual(phases.call_args_list, [call(x) for x in labels+['client_http_closed']])
 
     def test_reject_unexpected_data_and_metadata(self):
         packet = control.packet(b'frame', b'certificate')

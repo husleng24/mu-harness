@@ -27,3 +27,18 @@ python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41
 第一次命令通过 9 项，包含错误身份、错误运行号、密文变更、关闭过程、固定报文和拒绝未经核对的网址。六组本地检查 31、235、123、12、15、3 共 419 项。只能证明本地内存行为。已结束的临时端点不可复用。
 
 实际启动使用 `channel_test.py identity`、受信工作流中的 `server`、就绪归档验证后的 `client`，完整参数见[入口](../../../benchmarks/clients/channel_test.py)。在线复验需新的临时身份和适用的授权。
+
+## 追加授权和诊断
+
+用户另准在同一临时分支最多两次合成连接试验，首次失败且有针对性调整才进行第二次，成功即停止。只增加固定阶段计数，仍不接入模型和真实材料。Mac 每次都使用新的临时身份、干净的子进程环境与系统证书文件。对端的短期公开证书只从对应运行的就绪产物获得。每次连接测试结束后均确认托管作业结束和 Mac 测试私钥移除。两次的数据见[诊断记录](evidence/connection-diagnostic.json)。
+
+| 临时提交和运行 | 观察 | 判断 |
+|---|---|---|
+| [cdc980a](https://github.com/husleng24/mu-harness/actions/runs/52062855744/job/160979693209) | Mac 依次记录 `client_ready`、`client_connecting`、`client_tls_timeout`、`client_http_closed`，未记录 `client_sent`。runner 只记录 `server_ready`。 | 外层 HTTPS 握手超时，未发送应用请求。作业已取消且清理步骤成功。 |
+| [911ac33](https://github.com/husleng24/mu-harness/actions/runs/52063133951/job/160980564617) | Mac 三次发出、收到和处理。runner 三次收到、处理和回复后，依次记录 `server_closed`、`server_stopped`。九个作业步骤均成功。 | 双方合成回执字节一致，独立核对两份证书的 DER 指纹和运行号。固定报文测试通过，按约停止。 |
+
+诊断时核对 Mac 的系统 HTTPS 选择，目标域名应经已配置的本机代理。原调用直接连接。唯一行为修改是使用该系统选择，只接受不含凭据的回环地址。保留目标主机名验证、双向 TLS、超时和报文。不记录代理地址、主机名或路径。新运行使用新端点，两次观测足以确认新路径可用，无法证明原网络的所有失败都由这一项引起。
+
+[两端相同的合成回执](evidence/connection-receipt.json)为 308 字节。归档 17957272988 的 SHA-256 为 `b33d7dbd3638afd1b0dc101ad8b530420aceb4d10d3df37223cae00ea1e3864e`，唯一文件的 SHA-256 为 `6e9fe24630e18971b4877e199ea646d4fe6e2a08fdb6cdc8bf11ef88c33a0936`。两份临时身份公钥指纹均与首次失败时不同。
+
+`python3 -B -m unittest discover -s benchmarks/clients -p 'test_channel*.py'` 共 11 项通过。六组共 421 项通过。没有测试多轮真实流量、模型网络或项目授权，不可代替三端实测。

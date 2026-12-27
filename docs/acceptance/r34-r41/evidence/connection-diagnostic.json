@@ -1,0 +1,68 @@
+{
+  "kind": "synthetic_connection",
+  "synthetic": true,
+  "branch": "bench/r34-controls-01",
+  "model_requests": 0,
+  "charged_units": 0,
+  "runs": [
+    {
+      "run": 52062855744,
+      "job": 160979693209,
+      "commit": "cdc980a979e698082f55b4af27e062aedc281a8f",
+      "attempt": 1,
+      "ready": {
+        "id": 17956329105,
+        "zip_sha256": "9e3aaba3f785282a8129beb20e5a2612c13ed890e3a617d43443418aaa771714",
+        "zip_bytes": 688,
+        "json_sha256": "8c13af0311018f9ba1279911f025aa4e68f219fc26420c5241ea1413b032f1f4",
+        "json_bytes": 799
+      },
+      "client_certificate_der_sha256": "24102101db771e35fe0f9615dfcd1184d891ca14b4150da7b483679c23148a8c",
+      "server_certificate_der_sha256": "000868da4a7996bae5a70c2a0cb4a39a8d8f4c6ae32047a29256d91350ef2618",
+      "verified": false,
+      "mac_test_key_removed": true,
+      "runner_cleanup_step": "success",
+      "conclusion": "cancelled",
+      "mac_system_https_proxy": false,
+      "mac_error": "TimeoutError",
+      "error_stage": "client_tls_timeout",
+      "client_sent": 0,
+      "server_received": 0,
+      "normal_channel_shutdown": null
+    },
+    {
+      "run": 52063133951,
+      "job": 160980564617,
+      "commit": "911ac33af27d43e05934f4c947808e16d99d2a5b",
+      "attempt": 1,
+      "ready": {
+        "id": 17957117916,
+        "zip_sha256": "3f14183ee6e438c7a3abdacb5124eef03fe10dc24b13691f96e4c3571920c0f5",
+        "zip_bytes": 694,
+        "json_sha256": "917402d7bd6c3a786dd7977fac8dd417fa6f31bd938c075b6a7ed13cb97ad08b",
+        "json_bytes": 807
+      },
+      "client_certificate_der_sha256": "01f4c3b10db538a940ec7072fc03751bdbc8a5afa0a0aee1d5a5f53a4909c0f6",
+      "server_certificate_der_sha256": "65a709bca5890d6a89727da195b51d9c8cdae6fc3d9f8b04269b69ba828020c1",
+      "verified": true,
+      "mac_test_key_removed": true,
+      "runner_cleanup_step": "success",
+      "conclusion": "success",
+      "mac_system_https_proxy": true,
+      "client_sent": 3,
+      "client_received": 3,
+      "server_received": 3,
+      "server_processed": 3,
+      "server_sent": 3,
+      "server_stopped": true,
+      "normal_channel_shutdown": true,
+      "receipt": {
+        "id": 17957272988,
+        "zip_bytes": 353,
+        "zip_sha256": "b33d7dbd3638afd1b0dc101ad8b530420aceb4d10d3df37223cae00ea1e3864e",
+        "json_bytes": 308,
+        "json_sha256": "6e9fe24630e18971b4877e199ea646d4fe6e2a08fdb6cdc8bf11ef88c33a0936"
+      }
+    }
+  ]
+}

@@ -13,6 +13,8 @@ import stat
 import subprocess
 import sys
 import time
+import urllib.parse
+import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from channel_fixture import MAX_FLIGHT, Peer
@@ -60,6 +62,11 @@ def identity(folder):
     return sha(cert.read_bytes())
 
 
+def phase(name):
+    # No hostname, peer input, exception text or response bytes enter the log.
+    print('FIXTURE', name, flush=True)
+
+
 def packet(data, cert):
     check(0 < len(data) <= MAX and 0 < len(cert) <= 2048)
     return json.dumps(dict(certificate=cert.decode('ascii'), frame=base64.b64encode(data).decode('ascii')),
@@ -99,9 +106,11 @@ class Handler(BaseHTTPRequestHandler):
         # No routing, path, application message or command comes from HTTP.
         if server.peer is None:
             server.peer = Peer(*private(server.folder), cert, server.run_id, server=True)
+        phase('server_received')
         server.steps += 1
         check(server.steps <= 3)
         result = server.peer.step(data)
+        phase('server_processed')
         check(0 < len(result) <= MAX)
         self.send_response(200)
         self.send_header('Content-Type', 'application/octet-stream')
@@ -110,6 +119,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(result)
         self.wfile.flush()
+        phase('server_sent')
 
 
 class FixtureServer(HTTPServer):
@@ -152,12 +162,14 @@ def serve(folder, run, pin):
                                    env=dict(PATH='/usr/bin:/bin', HOME=str(folder), LC_ALL='C'))
         try:
             ready(folder, httpd, process)
+            phase('server_ready')
             deadline = time.monotonic()+300
             while httpd.peer is None or not httpd.peer.done:
                 check(not httpd.failed and time.monotonic() < deadline and process.poll() is None)
                 httpd.handle_request()
             check(not httpd.failed and httpd.steps == 3)
             result = httpd.peer.receipt()
+            phase('server_closed')
             # Let the last response leave before tearing down the endpoint.
             time.sleep(3)
         finally:
@@ -169,6 +181,7 @@ def serve(folder, run, pin):
                     process.kill()
                     process.wait()
             private(folder)[1].unlink()
+            phase('server_stopped')
     return result
 
 
@@ -182,22 +195,50 @@ def validate_ready(doc, run):
     return remote
 
 
+def connection(host, context):
+    # Honor the Mac's existing HTTPS route. Only a local, credential-free
+    # system proxy is in scope. Keep the original destination and TLS checks.
+    settings = urllib.request.getproxies()
+    if 'https' not in settings or urllib.request.proxy_bypass(host):
+        return http.client.HTTPSConnection(host, timeout=15, context=context)
+    route = urllib.parse.urlsplit(settings['https'])
+    check(route.scheme == 'http' and route.hostname in ('127.0.0.1', '::1', 'localhost')
+          and route.port and route.username is None and route.password is None
+          and not route.query and not route.fragment and route.path in ('', '/'))
+    conn = http.client.HTTPSConnection(route.hostname, route.port, timeout=15, context=context)
+    conn.set_tunnel(host, 443)
+    phase('client_system_proxy')
+    return conn
+
+
 def post(host, body):
     # Only outbound HTTPS to the reviewed run's temporary host. No redirects,
     # credential helpers, borrowed client headers or retried submissions.
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.load_default_certs()
-    conn = http.client.HTTPSConnection(host, timeout=15, context=context)
+    conn = connection(host, context)
     try:
+        phase('client_connecting')
+        try:
+            conn.connect()
+        except TimeoutError as failure:
+            if 'handshake' in str(failure).lower():
+                phase('client_tls_timeout')
+            raise
+        phase('client_connected')
         conn.request('POST', '/fixture', body, {'Content-Type': 'application/json', 'Connection': 'close'})
+        phase('client_sent')
         response = conn.getresponse()
+        phase('client_headers')
         check(response.status == 200 and response.getheader('Content-Type') == 'application/octet-stream')
         payload = response.read(MAX+1)
         length = response.getheader('Content-Length')
         check(0 < len(payload) <= MAX and (length == str(len(payload)) or length is None and response.chunked))
+        phase('client_received')
         return payload
     finally:
         conn.close()
+        phase('client_http_closed')
 
 
 def client(folder, run):
@@ -207,9 +248,12 @@ def client(folder, run):
     cert, key = private(folder)
     peer = Peer(cert, key, remote, run, server=False)
     data = peer.step(b'')
+    phase('client_ready')
     for _ in range(3):
         data = peer.step(post(doc['host'], packet(data, cert.read_bytes())))
+        phase('client_processed')
     check(peer.done and not data)
+    phase('client_closed')
     return peer.receipt()
 
 
