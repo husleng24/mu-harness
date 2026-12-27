@@ -89,6 +89,7 @@ def prepare(folder, spec):
         fetch._crane(crane)
         image = task["image"]
         for kind in ("manifest", "config"):
+            print("Verifying public image", kind, flush=True)
             time.sleep(1)
             fetch._read([crane, kind, image], cache / f"{name}-{kind}.json")
         metadata, layers = images.catalog(cache, {name: task})
@@ -99,6 +100,13 @@ def prepare(folder, spec):
         pinned = dict(task, manifest_sha256=metadata[name]["manifest_sha256"])
         disk = runner_grade.rootfs.export(cache, name, crane, folder / "input.disk", task=pinned)
         v.require(disk == spec["disk"], "wrong input disk")
+        # Keep only the two checked descriptors with the grader. They are
+        # never attached to the client and disappear with this runner job.
+        descriptors = folder / "commit-grader"
+        descriptors.mkdir(mode=0o700)
+        for kind in ("manifest", "config"):
+            path = cache / f"{name}-{kind}.json"
+            path.rename(descriptors / path.name)
 
 
 def job(spec):

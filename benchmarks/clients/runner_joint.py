@@ -39,6 +39,8 @@ def run(root, output, *, edits=False, delivery=False, linked=None):
             import runner_commit
             v.require(not edits, "conflicting controls")
             runner_commit.prepare(project, spec)
+            _, task = runner_commit.launch_input(project, spec)
+            print("Verified public task inputs", v.object_digest(task), flush=True)
             options["delivery"] = spec
             if linked is not None:
                 options["linked"] = linked
