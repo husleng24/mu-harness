@@ -57,5 +57,27 @@ class Hosted(unittest.TestCase):
                 audit.review(self.root, data)
 
 
+    def test_deliveries_are_bound_to_votes_collection_and_distinct_graders(self):
+        prior = audit.v.parse((self.root / 'edits-kvm.json').read_bytes())
+        evidence = audit.v.parse((self.root / 'delivery-kvm.json').read_bytes())
+        self.assertEqual(audit.review_delivery(self.root, prior, evidence), (4, 2))
+        for path, value in [
+            (['model_requests'], 16), (['base_sha256'], 'a'*64), (['collector_uid'], 1010),
+            (['controls', 0, 'collection'], 'collected'), (['controls', 0, 'tip'], 'a'*40),
+            (['controls', 1, 'independent', 'rewards', 'p2p_passed'], 1403),
+            (['controls', 1, 'independent', 'rewards', 'reward'], 1),
+            (['controls', 1, 'independent', 'bundle_sha256'], 'b'*64),
+            (['controls', 3, 'receipt_sha256'], 'c'*64),
+            (['controls', 3, 'independent', 'log_sha256'], evidence['controls'][1]['independent']['log_sha256']),
+            (['controls', 3, 'independent', 'elapsed_ms'], 1800000)]:
+            data = deepcopy(evidence)
+            target = data
+            for key in path[:-1]:
+                target = target[key]
+            target[path[-1]] = value
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                audit.review_delivery(self.root, prior, data)
+
+
 if __name__ == '__main__':
     unittest.main()

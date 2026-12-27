@@ -1,5 +1,6 @@
 """Reconcile retained D1 client observations with prior independent records."""
 from pathlib import Path
+import json
 import sys
 
 HERE = Path(__file__).resolve().parent
@@ -82,6 +83,64 @@ def review_edits(prior, data):
     return len(cases)
 
 
+def review_delivery(root, prior, data):
+    """Bind both graded tips to the original D1 inputs and earlier native builds."""
+    import runner_delivery
+    v.require(set(data) == set(prior) | {'project_uid', 'collector_uid'}
+              and data['kind'] == 'native_commit_control' and data['synthetic'] is True and data['unmounted'] is True
+              and v.integer(data['simulated_requests']) == 16
+              and data['project_uid'] == 1010 and data['collector_uid'] == 1011
+              and v.integer(data['host_elapsed_ms'], 1) < 300000, 'delivery identity')
+    for key in ('arch', 'accelerator', 'builds', 'sources', 'entries', 'installed_files', 'installed_sha256',
+                'disk', 'identity', 'base_entries', 'base_sha256', 'model_requests', 'guest_exit', 'final_populated'):
+        v.require(v.canonical(data[key]) == v.canonical(prior[key]), 'delivery baseline drift')
+    for key in ('memory_peak_bytes', 'cpu_usage_usec', 'pids_peak'):
+        v.integer(data[key], 1)
+    for key in ('log_sha256', 'initrd_sha256'):
+        v.fingerprint(data[key])
+        v.require(data[key] != prior[key], 'reused guest')
+    baseline = v.parse((root / 'a-d1-kvm-2.json').read_bytes())['details']['grade_D1']
+    cases = [('mu-a-no', False), ('mu-a-yes', True), ('mu-b-no', False), ('mu-b-yes', True)]
+    identities, independent = data['identity'], []
+    for original, (tag, allow) in zip(data['controls'], cases, strict=True):
+        row = original.copy()
+        v.require(row.pop('case') == tag and row.pop('collection') == ('collected' if allow else 'no_commit'),
+                  'wrong collection status')
+        v.fingerprint(row.pop('note_sha256'))
+        receipt_digest = row.pop('receipt_sha256')
+        v.fingerprint(receipt_digest)
+        delivery = dict(status=original['collection'], base=identities['head'], tip=identities['head'],
+                        tree=identities['tree'], patch_sha256='', bundle_sha256='')
+        if allow:
+            proof = row.pop('independent')
+            v.require(proof['tip'] == row['tip'] != identities['head'] and proof['tree'] != identities['tree'],
+                      'different delivered objects')
+            for key in ('tip', 'tree', 'bundle_sha256', 'patch_sha256'):
+                v.fingerprint(proof[key], 40 if key in ('tip', 'tree') else 64)
+                delivery[key] = proof[key]
+            for key in ('log_sha256', 'initrd_sha256', 'job_sha256'):
+                v.fingerprint(proof[key])
+            v.require(v.integer(proof['elapsed_ms'], 1) < 1800000, 'grader deadline')
+            scores = dict(reward=0, p2p_passed=1404, p2p_total=1404, f2p_passed=0, f2p_total=108)
+            expected = dict(tip=row['tip'], tree=proof['tree'], bundle_sha256=proof['bundle_sha256'],
+                            patch_sha256=proof['patch_sha256'], log_sha256=proof['log_sha256'],
+                            initrd_sha256=proof['initrd_sha256'], job_sha256=proof['job_sha256'],
+                            elapsed_ms=proof['elapsed_ms'], arch='x86_64', accelerator='kvm', cpu=2, memory_mib=8192,
+                            ancestor=True, guest_exit=0, input_sha256=identities['disk_sha256'],
+                            base=identities['head'], verifier_sha256=baseline['verifier_sha256'], rewards=scores)
+            v.require(v.canonical(proof) == v.canonical(expected), 'independent grade mismatch')
+            independent.append(proof)
+        # collect.script fixes both field order and separators, excluding the final LF.
+        record = json.dumps(delivery, separators=(',', ':')).encode()
+        v.require(v.sha(record) == receipt_digest, 'collection digest mismatch')
+        runner_delivery.facts(tag, row, allow)
+    for key in ('tip', 'tree', 'log_sha256', 'initrd_sha256', 'job_sha256', 'bundle_sha256', 'patch_sha256'):
+        v.require(len({proof[key] for proof in independent}) == 2, 'reused delivery or grade')
+    v.require(len({r['note_sha256'] for r in data['controls']}) == 4
+              and len({r['reply_sha256'][0] for r in data['controls']}) == 4, 'reused synthetic data')
+    return len(cases), len(independent)
+
+
 if __name__ == '__main__':
     root = HERE.parents[1] / 'docs/acceptance/r34-r41/evidence'
     data = v.parse((root / 'joint-kvm.json').read_bytes())
@@ -89,3 +148,6 @@ if __name__ == '__main__':
     print(data['checks'], 'reads,', result['settled'], 'synthetic exchanges,', result['pending'], 'pending')
     edits = v.parse((root / 'edits-kvm.json').read_bytes())
     print(review_edits(data, edits), 'edit controls,', edits['simulated_requests'], 'synthetic exchanges')
+    delivery = v.parse((root / 'delivery-kvm.json').read_bytes())
+    tested, graded = review_delivery(root, edits, delivery)
+    print(tested, 'commit decisions,', graded, 'independent grades,', delivery['simulated_requests'], 'synthetic exchanges')
