@@ -105,6 +105,24 @@ def relay(key, body, reader, writer, *, streamed):
     return wire, upstream.decode()
 
 
+# Only fixed labels are counted by the public runner on a failed control.
+PROOF_ERRORS = ("flags", "uid", "cwd", "nnp", "multiline", "file", "command",
+                "admit_denied", "admit_error", "connect_denied", "connect_error",
+                "write_denied", "write_error", "socket_denied", "owner", "unmapped")
+DIAGNOSTICS = {"proof_"+key: "proof_"+key for key in PROOF_ERRORS}
+DIAGNOSTICS.update({"permission denied": "access", "operation not permitted": "denied",
+                    "sandbox": "sandbox", "failed to start": "launch", "no such file": "absent",
+                    "not found": "missing", "exited with code 1": "exit1", "session id": "session",
+                    "timed out": "timeout", "read-only file system": "readonly", "bwrap": "bwrap",
+                    "blocked": "blocked", "untrusted": "untrusted", "invalid": "invalid",
+                    "failed to create": "create", "rejected": "rejected", "refused": "refused"})
+
+
+def categories(content):
+    lower = content.lower()
+    return " ".join(label for key, label in DIAGNOSTICS.items() if key in lower) or "unclassified"
+
+
 class Control:
     def __init__(self, name, limit, proof):
         self.name, self.limit, self.proof = name, limit, proof
@@ -137,8 +155,11 @@ class Control:
             check(tool, "required command tool missing")
             self.tools = sorted(names)
         else:
-            check(len(feedback) == 1 and feedback[0][0] == "call_0" and self.proof in compact(feedback[0][1]),
-                  "missing correlated runtime evidence")
+            check(len(feedback) == 1, "missing or extra tool result")
+            check(feedback[0][0] == "call_0", "wrong tool correlation")
+            observed = compact(feedback[0][1])
+            if self.proof not in observed:
+                raise ValueError("missing correlated runtime evidence " + categories(observed))
         self.dispatched += 1
         return responses_reply(tool) if self.name == "codex" else chat_reply(tool, self.name)
 
@@ -170,7 +191,7 @@ class Fixture(BaseHTTPRequestHandler):
             self.send_error(400, "dispatch budget")
             return
         except (ValueError, KeyError, TypeError) as exc:
-            control.failure = str(exc)[:120]
+            control.failure = str(exc)[:360]
             self.send_error(400, "unexpected request")
             return
         self.send_response(200)
@@ -357,7 +378,10 @@ def run(name, limit):
             driver.stdin.close()
             driver.wait(timeout=5)
             details = driver.stderr.read(16384)
-            check(driver.returncode == 0, "driver error " + repr(details[-360:]))
+            if driver.returncode:
+                output.seek(0)
+                print("DIAGNOSTIC", categories(output.read(1048576).decode(errors="replace")), flush=True)
+                check(False, "driver error " + repr(details[-400:]))
             transport = json.loads(details)
         finally:
             if driver.poll() is None:
@@ -377,7 +401,7 @@ def run(name, limit):
                native_budget=budget, client_exit=process.returncode, passed=bool(passed), **transport,
                elapsed_ms=int((time.monotonic()-start)*1000))
     if not passed:
-        print("DIAGNOSTIC", name, repr(text[-1000:]), flush=True)
+        print("DIAGNOSTIC", name, categories(text.decode(errors="replace")), flush=True)
     print("CONTROL", compact(row), flush=True)
     return passed
 

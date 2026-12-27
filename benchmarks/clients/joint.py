@@ -19,8 +19,9 @@ SOCKET = Path("/run/proof.sock")
 def verify(lines, sectors):
     expected = ["JOINT_DISKS=verified", f"DISK=/dev/vda RO=1 SECTORS={sectors}",
                 "WORKSPACE=ext4 BLOCK_SIZE=4096 AVAILABLE=5242880", "PROJECT_DISK=readonly"]
-    expected += [f"PROJECT_OK {name} {limit} {uid} 1010" for name, uid in guest.CLIENTS.items()
-                 for limit in (2, 1)]
+    for name, uid in guest.CLIENTS.items():
+        for limit in (2, 1):
+            expected.extend(["PROJECT_SIGNAL", "PROJECT_RELEASE", f"PROJECT_OK {name} {limit} {uid} 1010"])
     expected += ["JOINT_DETACHED=1", "WORK_JOB_EXIT=0", "WORKSPACE_UNMOUNTED=1"]
     prefixes = ("JOINT_", "DISK=", "WORKSPACE", "PROJECT_", "WORK_JOB_EXIT=")
     guest.check([line for line in lines if line.startswith(prefixes)] == expected, "incomplete project proof")
@@ -41,8 +42,10 @@ def respond(connection, uid, token):
     connection.settimeout(2)
     guest.check(peer(connection)[1:] == (uid, uid) and connection.recv(2) == b"P"
                 and connection.recv(1) == b"", "invalid client signal")
+    print("PROJECT_SIGNAL", flush=True)
     project_check(uid, token)
     connection.sendall(token.encode() + b"\n")
+    print("PROJECT_RELEASE", flush=True)
 
 
 def control(name, limit, token):
