@@ -133,3 +133,7 @@ reply_bytes = client.exchange(request_id, body_bytes)
 `goal/native_review.py` 提供人工逐项复核回调。完整参数以转义 JSON 呈现。每次决定绑定一次性随机值、运行、试次、原始输入、序号和截止时刻。它没有默认同意项，不能替代外发检查、执行隔离或实际交付判据。
 
 `(cd benchmarks/clients && python3 -B -m unittest test_native_channel)` 4 项，`(cd benchmarks/goal && python3 -B -m unittest test_native_review)` 8 项。模拟收发、拒绝、核销后断开、过期和重放均按预期处理，仅用临时账本。此处未运行付费模型，也没有让任何密钥进入客机。
+
+### 候选登记和服务时段
+
+`goal.study_plan.candidate` 只在内存合并脱敏题单、批准原文、各题工作盘和镜像摘要、共享工具链、执行权限和给定服务日期。实际登记前须复核计划，上游模型版本和价格另查。上海时间周末全天与工作日 09–12、14–18 以外的区间按 UTC 毫秒登记，连续跨午夜合并，间隙保留。`service_deadline` 每次核对观测版本、费率、预留上限、原始起点和当前时刻。不允许别名替代实际版本或跨窗恢复。`(cd benchmarks/goal && python3 -B -m unittest test_study_plan test_meter test_attempt test_goal)` 69 项通过，未初始化正式账本。
