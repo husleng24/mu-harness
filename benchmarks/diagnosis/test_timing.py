@@ -1,5 +1,6 @@
 """Disjoint timing checks on synthetic authorization and model receipts."""
 import unittest
+from unittest.mock import patch
 import timing
 
 
@@ -15,6 +16,23 @@ class Timing(unittest.TestCase):
                      dict(at_ms=33, intent=dict(kind='authorization', request=2)),
                      dict(at_ms=41, intent=dict(kind='authorization', request=3)),
                      dict(at_ms=61, intent=dict(kind='model', id='second'))]
+
+    def test_validation_uses_the_reconciled_mu_history(self):
+        for pos in ('R40/V1/B', 'R40/V1/C', 'R41/T1/F', 'R41/T1/Pi'):
+            with self.subTest(position=pos), patch.object(timing.v, '_review', return_value=(
+                    None, {}, {}, {}, [(pos, 1, 'receipt', False)])), patch.object(
+                    timing.driver, 'load', return_value=dict(position=pos, trial=1)), patch.object(
+                    timing.v, 'artifact', side_effect=LookupError) as read:
+                if pos.endswith('/Pi'):
+                    with self.assertRaises(ValueError):
+                        timing.inspect(None)
+                    read.assert_not_called()
+                else:
+                    with self.assertRaises(LookupError):
+                        timing.inspect(None)
+                    read.assert_called_once_with(timing.driver.ROOT,
+                                                 'evidence/trial-'+pos.lower().replace('/', '-')+'-1.json',
+                                                 'receipt')
 
     def test_open_before_trial_and_gaps(self):
         report = timing.split(self.events, self.rows, self.votes, 64)
