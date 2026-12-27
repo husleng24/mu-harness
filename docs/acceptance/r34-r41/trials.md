@@ -267,3 +267,11 @@ unzip -p "$tmp/control.zip" "D$n.json" | cmp - "docs/acceptance/r34-r41/evidence
 检查部署发现原先准备判题时会再次按镜像标签下载 manifest、config。现在只在本次 runner 临时目录留存最初验证的这两个描述文件，删除大层缓存。判题端独立重新做 `images.catalog` 校验，缺失即停止。减少后续读取无法消除首次下载的限流。未跨作业缓存或变更镜像来源、下载等待、判题阈值。
 
 `runner_commit.launch_input` 另核对题目压缩包、原始题面字节、镜像、任务起点、工作盘与判题摘要。只有题面原文和五项摘要可以返回试次启动方。D3 保留上游七位基线前缀的摘要，客机完整提交与树另核对。`(cd benchmarks/goal && python3 -B -m unittest test_runner_workspace test_runner_commit)` 27 项通过。
+
+### 托管 D 试次的启动记录
+
+用 `benchmarks/clients/hosted_job.py` 的 `render` 仅更新已验证分支上原文件的固定参数。作业总长 255 分钟，包含就绪等待和独立判题。`verify` 比较从 `2d696ea` 起每个 Git 树、工作流精确字节、前一提交、客户端和一次性桌面证书 pin。推送前另核对远端分支头，只做快进。`hosted_receipt.py` 的就绪文件只绑定本次部署。用户批准的例外见[传输范围](connection.md#正式传输范围)。所有在途和已结算费用均由 Mac 上的唯一账本决定。
+
+| 位置 | 托管作业 | 观测 | 计费 |
+|---|---|---|---|
+| D1/A 准备 1 | [889ed96](https://github.com/husleng24/mu-harness/actions/runs/52070858619/job/161005126132) | 187 项固定输入通过。公开镜像清单连续限流，等待 15、30、60 秒后停止。2026-12-27 06:49:15 UTC 退出，未启动客机，未发就绪回执，桌面私钥已删除。 | 0 次，无预留 |
