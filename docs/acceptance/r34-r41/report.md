@@ -200,3 +200,18 @@ python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41
 [一次性连接实测](connection.md)未通过。已确认公开作业启动和就绪归档，Mac 超时。未传输真实试次材料，未发起费用。
 
 按用户另行授权做了[两次追加诊断](connection.md#追加授权和诊断)。直接连接在外层 TLS 握手超时。采纳 Mac 已配置的系统 HTTPS 代理后，固定合成报文往返 3 次、双向认证和关闭均成功。只证明该测试用例，未放行正式试次。
+
+### 核对两个版本的实测程序
+
+`python3 -IB benchmarks/clients/check_build.py` 核对[驱动构建清单](evidence/native-builds.json)。从 A、B 提交分别提取 229、238 个构建文件，按路径、权限、大小与内容摘要重新计算清单。三个公开预检提交 0916d06、2b68564、6142276 的驱动、工具链锁和启动脚本与本地 3009fa7 对应的八个文件逐字节相同。可在这些提交存在的工作树中复查。
+
+```sh
+for revision in 0916d06 2b68564 6142276; do
+  git diff --exit-code "$revision" 3009fa7 -- benchmarks/clients/guest.py \
+    benchmarks/clients/CMakeLists.txt benchmarks/clients/attempt.c benchmarks/clients/submission.c \
+    tests/guest/launch.py tests/guest/amd64/boot.py tests/guest/amd64/debian.lock tests/guest/amd64/alpine.lock
+done
+python3 -IB benchmarks/clients/check_build.py
+```
+
+三次 Linux x86_64 KVM 均启动 Release 目标 `attempt`，使用同版本的 `mu_submission_open/run`。A 程序 746b738f1273、B 程序 e6cd52c93f90，构建对象摘要分别为 5192b935be19 和 47a0a7479371。工程发行程序仍使用原 aarch64 记录。总检查拒绝替换任一实测回执。离线使用的题面和 4096 输出上限仅属于相应控制。正式运行前须重新实测程序、权限、工具与部署参数，不得以此次登记代替。

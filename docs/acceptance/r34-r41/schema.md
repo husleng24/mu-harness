@@ -28,6 +28,8 @@ python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41
 - binary_sha256 取实际启动的程序字节。无头 μ 取链接同版 Submission 的驱动可执行文件，不能借用发行程序或合成探针摘要。解释型入口取实际客户端入口文件，并在构建清单绑定解释器与依赖。
 - driver_build_sha256 取规范化驱动构建清单的摘要。原始清单由受信驱动留存，应能复查产品提交、驱动源码、工具链、构建参数、依赖、入口和产物。报告另列各端协议和能力差异。
 
+本轮 A/B 的 `native_builds` 登记[构建清单原件](evidence/native-builds.json)及文件摘要。每版对象单独按上述 JSON 规范计算 driver_build_sha256。observations 另绑定读取、编辑和交付三份原始回执，均须与对应版本的源码和程序相符。计划摘要包含整个登记项。`python3 -IB benchmarks/clients/check_build.py` 从 Git 复算输入并独立检查这些回执。
+
 正式 transport 和自主试次须分别报告实测的四项及完整版本对象的 version_sha256。检查器逐项比较凭据与清单，不能从版本对象摘要反推出实际启动程序。原始构建清单和启动前实测仍须独立复核。
 
 ### 费用和时段

@@ -96,7 +96,7 @@ def plan_digest(m):
     # A already exists at registration. Later versions are bound separately
     # by each artifact without invalidating the original baseline study.
     plan = {k: m[k] for k in ('schema', 'seed', 'tasks', 'order', 'policy', 'controls')}
-    for key in ('sealed_preparation', 'diagnostic_calibration', 'approval'):
+    for key in ('sealed_preparation', 'diagnostic_calibration', 'approval', 'native_builds'):
         if key in m:
             plan[key] = m[key]
     plan['A'] = m['versions']['A']
@@ -920,6 +920,20 @@ def next_trial(root, position, launch):
     return m, prior
 
 
+def check_native_builds(m, proof):
+    """Verify the retained driver identities. A fresh deployment must still measure its own launch."""
+    require(set(proof) == {'A', 'B', 'observations'} and
+            set(proof['observations']) == {'joint-kvm.json', 'edits-kvm.json', 'delivery-kvm.json'},
+            'incomplete native controls')
+    for tag in 'AB':
+        identity, build = m['versions'][tag], proof[tag]
+        require(build['product']['commit'] == identity['commit'] and build['entry'] == 'mu_submission_open/run'
+                and build['arch'] == 'x86_64' and build['executable'] == '/tmp/build-mu-' + tag.lower() + '/attempt'
+                and all(build[k] == identity[k] for k in ('arch', 'entry', 'binary_sha256'))
+                and object_digest(build) == identity['driver_build_sha256'], 'different native build')
+    require(proof['A']['binary_sha256'] != proof['B']['binary_sha256'], 'shared native executable')
+
+
 def _review(root):
     prior = []
     m = parse((root / 'manifest.json').read_bytes())
@@ -941,6 +955,22 @@ def _review(root):
         if m['policy'] is not None:
             ledger['approval'] = approved_terms(m['policy'], raw)
     keys, files = set(), set()
+    if 'native_builds' in m or (root / 'evidence/native-builds.json').exists():
+        pin = m.get('native_builds', {})
+        require(pin.get('artifact') == 'evidence/native-builds.json', 'missing native build registration')
+        proof = artifact(root, pin['artifact'], pin['sha256'])
+        files.add(pin['artifact'])
+        check_native_builds(m, proof)
+        for name, digest in proof['observations'].items():
+            path = 'evidence/' + name
+            data = artifact(root, path, digest)
+            files.add(path)
+            for tag in 'AB':
+                client = 'mu-' + tag.lower()
+                require(data['arch'] == proof[tag]['arch'] and data['accelerator'] == 'kvm'
+                        and data['builds'][client] == proof[tag]['binary_sha256']
+                        and canonical(data['sources'][client]) == canonical(proof[tag]['product']),
+                        'native observation drift')
     if 'sealed_preparation' in m:
         receipt = m['sealed_preparation']
         proof = artifact(root, receipt['artifact'], receipt['sha256'])

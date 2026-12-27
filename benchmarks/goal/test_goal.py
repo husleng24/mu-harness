@@ -19,6 +19,7 @@ MANIFEST = ROOT / 'docs/acceptance/r34-r41/manifest.json'
 def sample():
     manifest = json.loads(MANIFEST.read_text())
     manifest.pop("sealed_preparation", None)  # Use only the synthetic task material below.
+    manifest.pop("native_builds", None)  # Replace the measured driver with a synthetic program.
     manifest.update(tasks=dict.fromkeys(v.TASKS), plan_sha256=None, amendments=[], policy=None)
     manifest['versions']['A'].update(arch='x86_64', entry='mu_submission_open/run',
                                      binary_sha256=v.object_digest('synthetic program'),

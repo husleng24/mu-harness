@@ -174,10 +174,10 @@
         "arch": "aarch64",
         "binary_sha256": "09a298424aa8e5ec29cee685cd175441c37a8676bf12867a03bcd519788068f2"
       },
-      "arch": null,
-      "entry": null,
-      "binary_sha256": null,
-      "driver_build_sha256": null,
+      "arch": "x86_64",
+      "entry": "mu_submission_open/run",
+      "binary_sha256": "746b738f12738f9830d9d4cc2b355fa7583f2714e75513a1d226fd93a3ff6439",
+      "driver_build_sha256": "5192b935be196d039cc24ae894a2bb4c9281a5d86ce3c1c0c0bb2923d228cb0a",
       "source_sha256": "adca24dd1c994a20b1b6cd49be04506d7f4deacda1c3513025979d056a1405da",
       "config_sha256": "ee72014740e96f3c62df44d0306baed08f10736322fcc29d8e8a25a95b06ec97"
     },
@@ -188,10 +188,10 @@
         "arch": "aarch64",
         "binary_sha256": "1f0ab780c0fdda310617e2b2c5fd38df9c0cd4da67c185bf9619a057b70e74db"
       },
-      "arch": null,
-      "entry": null,
-      "binary_sha256": null,
-      "driver_build_sha256": null,
+      "arch": "x86_64",
+      "entry": "mu_submission_open/run",
+      "binary_sha256": "e6cd52c93f90ae4420a50fd77f45a53be19915ed26d6681d468e462192192e37",
+      "driver_build_sha256": "47a0a7479371d208fa68645e6f841766a4d50ecd94f371c448f03329dcf2784f",
       "config_sha256": "ee72014740e96f3c62df44d0306baed08f10736322fcc29d8e8a25a95b06ec97"
     },
     "C": null,
@@ -488,5 +488,9 @@
         }
       }
     }
+  },
+  "native_builds": {
+    "artifact": "evidence/native-builds.json",
+    "sha256": "9b50310da26c7c97de96ab13fee8ca0146b668e4500d98fd842a91f4308e18bc"
   }
 }
