@@ -1,14 +1,9 @@
 """Receive one complete callback per Pi operation, never a project-supplied command."""
 import json
-import time
-
 if __package__:
-    from . import cli_frames
+    from . import cli_stream
 else:
-    import cli_frames
-
-COUNT = cli_frames.COUNT
-CAPACITY = cli_frames.guest.STREAM_BYTES
+    import cli_stream
 
 
 class Bridge:
@@ -19,35 +14,15 @@ class Bridge:
     terminal. The supervisor owns teardown and all execution deadlines.
     """
     def __init__(self, peer, session, deadline_ns):
-        self.peer, self.session, self.deadline = peer, session, deadline_ns
+        self.stream, self.session = cli_stream.Stream(peer, deadline_ns), session
         self.installed = False
         self.ready = True
-
-    def _limit(self):
-        left = self.deadline - time.monotonic_ns()
-        if left <= 0:
-            raise TimeoutError('Pi callback deadline')
-        self.peer.settimeout(left/1e9)
-
-    def _read(self, size):
-        data = bytearray()
-        while len(data) < size:
-            self._limit()
-            part = self.peer.recv(size-len(data))
-            if not part:
-                raise EOFError('incomplete Pi callback')
-            data.extend(part)
-        return bytes(data)
 
     def handle(self):
         if not self.ready:
             raise ValueError('Pi bridge stopped')
         self.ready = False
-        size, = COUNT.unpack(self._read(COUNT.size))
-        if not 0 < size <= CAPACITY:
-            raise ValueError('Pi callback size')
-        body = self._read(size)
-        self._limit()
+        body = self.stream.receive()
         if not self.installed:
             if body != b'{"type":"installed"}':
                 raise ValueError('Pi extension unavailable')
@@ -55,14 +30,11 @@ class Bridge:
         else:
             reply = self.session.handle(body)
         raw = json.dumps(reply, ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode()
-        if not 0 < len(raw) <= CAPACITY:
-            raise ValueError('Pi return size')
-        self._limit()
-        self.peer.sendall(COUNT.pack(len(raw))+raw)
+        self.stream.send(raw)
         self.ready = self.installed = True
 
     def post(self, body):
-        self._limit()
+        self.stream.remaining()
         if not self.installed or not self.ready:
             self.ready = False
             raise ValueError('Pi endpoint unavailable')

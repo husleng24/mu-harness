@@ -3,6 +3,7 @@ import time
 import unittest
 from unittest.mock import Mock
 
+import cli_stream
 import pi_bridge as bridge
 
 INSTALL = b'{"type":"installed"}'
@@ -17,12 +18,12 @@ class Bridge(unittest.TestCase):
         self.service = bridge.Bridge(left, self.session, time.monotonic_ns()+1_000_000_000)
 
     def message(self, data):
-        self.client.sendall(bridge.COUNT.pack(len(data))+data)
+        self.client.sendall(cli_stream.COUNT.pack(len(data))+data)
 
     def install(self):
         self.message(INSTALL)
         self.service.handle()
-        self.assertEqual(self.client.recv(128), bridge.COUNT.pack(11)+b'{"ok":true}')
+        self.assertEqual(self.client.recv(128), cli_stream.COUNT.pack(11)+b'{"ok":true}')
 
     def test_install_and_body_order(self):
         self.install()
@@ -46,7 +47,7 @@ class Bridge(unittest.TestCase):
 
     def test_missing_payload_stops_without_effect(self):
         self.install()
-        self.client.sendall(bridge.COUNT.pack(2)+b'x')
+        self.client.sendall(cli_stream.COUNT.pack(2)+b'x')
         self.client.shutdown(socket.SHUT_WR)
         with self.assertRaises(EOFError):
             self.service.handle()
@@ -65,13 +66,13 @@ class Bridge(unittest.TestCase):
 
     def test_deadline_before_call(self):
         self.install()
-        self.service.deadline = 0
+        self.service.stream.deadline = 0
         with self.assertRaises(TimeoutError):
             self.service.handle()
         self.session.handle.assert_not_called()
 
     def test_oversized_frame_before_payload(self):
-        self.client.sendall(bridge.COUNT.pack(bridge.CAPACITY+1))
+        self.client.sendall(cli_stream.COUNT.pack(cli_stream.CAPACITY+1))
         with self.assertRaises(ValueError):
             self.service.handle()
 
