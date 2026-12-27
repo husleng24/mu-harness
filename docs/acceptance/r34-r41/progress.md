@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-28 `21cea4d` 后确认 V1 [第五次准备中断](connection.md#v1-回环解析对照)，已清理，未计分，未计费。`r40-v1-grade-06` [新作业](https://github.com/husleng24/mu-harness/actions/runs/52172927323)待核。V1 校准前禁止付费。
+
 - 2026-12-28 `bef166c` 后 [Codex 已完成工具结果](clients.md#codex-原生结果与模型输入) 5 项合成测试通过。V1 [原条件离线校准](https://github.com/husleng24/mu-harness/actions/runs/52172629165) 在 `r40-v1-grade-05` 执行，先核对该作业，未付费。
 
 - 2026-12-28 `5f6756e` 后首次回环修复复验遇到[公共镜像清单限流](connection.md#v1-回环解析对照)。核对 `r40-v1-grade-04`、临时客机回收与 12 条关闭，¥11.37704600 无未决。尚无 V1 合格对照。镜像源冷却后仅继续离线复验。

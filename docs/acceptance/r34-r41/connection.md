@@ -315,3 +315,7 @@ python3 -IB benchmarks/goal/test_native_evidence.py
 `test_only_affected_grader_supplies_guest_loopback_for_all_outcomes` 首次预期复制一次实际为零，改动后六项 `test_heldout_grade.py` 通过，同时核对三种生成结果除新增片段外逐字节一致。`test_grade.py` 9 项，`test_runner_commit.py` 20 项，`test_hosted_job.py` 13 项。原 V 树和独立诊断树仍可回溯，`cdd65c4` 后要求 `hosted_job.RECHECK` 对应的完整公开树。用 `runner_export.py validation B|C OUTPUT` 分别覆盖在先前同版本快照上，仅 `grade.py`、`heldout_grade.py` 变化。B/C 之间仍仅三份产品源码与清单不同。
 
 [V1 第四次准备](https://github.com/husleng24/mu-harness/actions/runs/52172158282/job/161329545921)使用含回环文件的公开树。Mac 收到 24 次 HTTP 正文，第 25 次止于响应头之后，未取得结果。`gh api repos/husleng24/mu-harness/actions/jobs/161329545921/logs` 的固定脱敏记录依次为 `server_ready`、`Verifying public image manifest`、公共仓库限流等待 15、30、60 秒、`server_stopped`。无 config 或正常关闭记录。不能证明两项客机判题已完成。[清理成功](evidence/runner-v1-cal-registry.json)，原私钥已删除，无模型派发和扣费。保留原门槛，后续仍按原规则匿名获取，不缓存 V 盘。
+
+[V1 第五次准备](https://github.com/husleng24/mu-harness/actions/runs/52172629165/job/161331077183)顺利取得镜像清单并进入配置核对。`r40-v1-grade-05` 的外层 TLS 握手 15 次，成功 5 次且均完整收发，10 次收到 EOF。最后连续三次止于建立连接，未发出下一次请求。终止并[确认清理](evidence/runner-v1-cal-early-eof.json)，无私钥、无回执、无模型调用。按 `calibration.log` 的 `client_connected` 累计数，在每次 `client_tls_eof` 取样。该次分别落在第 0、1、4、5 次完整连接后。此前 V2 失败停在 3 次连接。已完成的 V1、V2、V3 及独立诊断作业中，收到 EOF 最晚在第 8 次完整连接之后。
+
+本地 `hosted-ready.json` 到 `calibration.log` 末次写入相隔约 49、24 秒（V1 第五次准备、V2 首次准备），仅代表两次观测。下一次暂在原 300 秒内等待 75 秒再附着。既有上限、密钥、校验及后继请求的行为均不变。单点对照不足以证明原因。
