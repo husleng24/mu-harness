@@ -127,7 +127,8 @@ def deepseek_meter(book, position, protocol, preflight, key):
     after the frozen policy, proof and durable reservation have all passed.
     """
     terms = meter.approval(book.policy)
-    if (book.policy['service'] != 'DeepSeek' or protocol not in _PATHS or terms['api_model'] != 'deepseek-flash'
+    if (terms.get('synthetic', False) is not False or book.policy['service'] != 'DeepSeek'
+            or protocol not in _PATHS or terms['api_model'] != 'deepseek-flash'
             or type(key) is not str or not 0 < len(key) < _KEY_CAP or not key.isascii()
             or not key.isprintable() or ' ' in key):
         raise ValueError('invalid DeepSeek binding')

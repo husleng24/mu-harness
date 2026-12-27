@@ -68,3 +68,7 @@ reply_bytes = client.exchange(request_id, body_bytes)
 ```sh
 (cd benchmarks && python3 -B -m unittest goal.test_calibration goal.test_meter goal.test_goal test_verify_goal goal.test_transport)
 ```
+
+## 2026-12-27 服务复核
+
+[公开价格表](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)和[更新记录](https://api-docs.deepseek.com/zh-cn/updates/)当日列出的 deepseek-flash 版本仍为 DeepSeek-V4.1-Flash-1214，支持 Chat 和 Responses。每百万 token 按输入命中、未命中、输出计价，空闲时段 ¥0.02、¥1、¥4，高峰 ¥0.04、¥2、¥8，与授权中的核销及预留费率相符。仅根据公开材料判断，未核验账户余额和实际响应。计划只能在已核对的空闲服务窗口内派发。合成条款不提供账户授权，真实传输在创建计量器前拒绝 synthetic 标记。`python3 -B benchmarks/goal/test_transport.py` 12 项通过，含该反例。

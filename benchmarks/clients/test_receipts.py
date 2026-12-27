@@ -4,10 +4,12 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import guest
 import ledger
+import runner_client
 from clients import preflight
 from goal.test_cli_request import pi, codex, wire
 from test_ledger import request
@@ -74,6 +76,29 @@ class Receipts(unittest.TestCase):
     def lines(self):
         return self.head + ['CONTROL '+guest.compact(c) for c in self.rows] + self.tail + [
             'LEDGER '+guest.compact(self.data)]
+
+    def test_public_receipt_requires_matching_sources_and_kvm(self):
+        versions = preflight.revisions()
+        lock = {name: dict(commit=rev, count=5, digest=v.object_digest(name)) for name, rev in versions.items()}
+        prefix = [f"SOURCE {name} {entry['commit']} {entry['count']} {entry['digest']}"
+                  for name, entry in lock.items()]
+        prefix += ["INITRD "+v.sha(b"kernel"), "FILES 1764 "+v.sha(b"installed")]
+        prefix += ["ENTRY "+name+" "+v.object_digest(name)
+                   for name in ("clients/bin/node", "clients/codex/bin/codex", "clients/pi/dist/bundle/cli.js")]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(runner_client, "HERE", Path(tmp)):
+            (Path(tmp)/"sources.json").write_text(v.canonical(lock))
+            raw = "\n".join(prefix + self.lines()[1:]).encode()
+            with self.assertRaises(ValueError):
+                runner_client.receipt(raw)
+            raw = raw.replace(b"x86_64 tcg", b"x86_64 kvm")
+            result = runner_client.receipt(raw)
+            self.assertEqual(result["log_sha256"], v.sha(raw))
+            self.assertEqual(result["model_requests"], 0)
+            self.assertEqual(result["sources"], lock)
+            for bad in (raw.replace(b"SOURCE mu-a", b"SOURCE other"), raw.replace(b"1764", b"1763"),
+                        raw.replace(b"ENTRY clients/bin/node", b"ENTRY different"), raw+b"\nCONTROL_ERROR bad"):
+                with self.assertRaises(ValueError):
+                    runner_client.receipt(bad)
 
     def test_full_run_both_architectures(self):
         for arch, backend in [('x86_64', 'tcg'), ('x86_64', 'kvm'), ('aarch64', 'kvm'), ('aarch64', 'hvf')]:

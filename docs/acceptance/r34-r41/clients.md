@@ -117,7 +117,7 @@ python3 -IB benchmarks/clients/preflight.py --cache "$CACHE" \
 
 ## Linux x86_64 客户端准备和本机停止记录
 
-2026-12-27 通过 [91ba506 固定的包](../../../benchmarks/clients/packages-x86_64.json)和 [7712a02 的 Debian 输入](../../../tests/guest/amd64/debian.md)准备 x86_64 版本。先检查包，不传启动参数不会启动虚拟机。完整复验只适用于另行获准的专用环境。不得在本机恢复虚拟机或把客户材料加入公开判题分支。
+2026-12-27 通过 [91ba506 固定的包](../../../benchmarks/clients/packages-x86_64.json)和 [7712a02 的 Debian 输入](../../../tests/guest/amd64/debian.md)准备 x86_64 版本。先检查包，不传启动参数不会启动虚拟机。完整复验只适用于另行获准的专用环境。按当时的授权不得在本机恢复虚拟机或把客户材料加入公开判题分支。后续单独授权的离线范围见下文。
 
 ```sh
 python3 -IB benchmarks/clients/preflight.py --guest x86_64-tcg --cache "$cache"
@@ -137,3 +137,32 @@ python3 -IB benchmarks/clients/check_receipts.py aarch64 < "$prior_arm_log"
 [受信串口](../../../benchmarks/clients/guest.py)在交接时检查请求号、客户端字节数和 SHA-256。上游回复摘要独立保留，仅合成控制另比预期值。普通回复沿用传输层 1 MiB 上限，流式响应沿用渲染器 4 MiB 上限。μ 的行式管道额外拒绝原始换行、回车和 NUL。新旧两端必须一起装配，不能复用旧启动镜像。串口摘要用于核对传输，隔离仍由外层执行环境保证。
 
 `python3 -B -m unittest discover -s benchmarks/clients` 共 40 项通过。覆盖五轮原生请求、两类流式转换、同一模拟账本下的 12 次帧往返、重复标识、残缺响应、篡改、上限、结算前后中断及重新打开账本。包含旧帧上限以上的回复。原生换行反例在修正前得到误放行。这里没有启动客户程序、虚拟机或模型，不更新之前的客机实测记录。尚需 x86_64 的客户端构建、全仓权限映射、进程清退和端到端预检。
+
+## 托管 KVM 客户端实测
+
+用户另准在相同临时分支公开 A/B 构建输入和测试代码，仅做无凭据预检。首次 [2fecacd 客户端作业](https://github.com/husleng24/mu-harness/actions/runs/52055068890/job/160954858233)在下载 bubblewrap 时失败，没有启动客机。原测试复用了错误的 community 路径。独立请求返回 404，main 下三个固定包均为 200，逐包流式计算 SHA-256 与现有锁相同。测试先改为检查实际目录并复现失败，再纠正下载器。未换包、增加备用源或调整时限。
+
+[51dda96 的独立客户端作业](https://github.com/husleng24/mu-harness/actions/runs/52055249205/job/160955442754)通过。用 [public_control.py](../../../benchmarks/clients/public_control.py) 按实际 preflight.probes 写出 229 个 A 和 238 个 B 的输入，复核文件名、模式、长度及内容摘要。只将已筛选文件、依赖锁、离线程序和合成条款写到公开检出。生产传输、实际授权文件、正式计划、历史记录与保留题都未导出。两处适配负责从公开快照读源码和从本次私有临时目录读虚构计价表。正式 TLS 绑定另有回归要求拒绝合成条款。
+
+公开临时分支上独立检出 51dda96，在获准的标准 Linux x86_64 托管 runner 运行以下命令。只在专用客机内编译并启动程序。原始日志留在本次进程内，结果文件只含身份、计数、摘要和合成计量。
+
+```sh
+set -eu
+umask 077
+private=$(mktemp -d "$RUNNER_TEMP/control.XXXXXXXX")
+trap 'rm -rf -- "$private"' EXIT
+mkdir results
+env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/runner_inputs.py "$private"
+env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/runner_client.py "$private" results/clients.json
+```
+
+[原始脱敏回执](evidence/clients-kvm.json)来自归档 17954182836，ZIP SHA-256 为 `f4fd118861c29bec72b2674b16a0fcda68c1642138d9dd69bbbc994e5341e3a4`，单文件 SHA-256 为 `0307a7e990260296edc1eb28ff6f459503fdfa16b35af84ccc663de941d348c0`。核对 187 个公开输入，1,764 个安装文件与[此前 amd64 清单](evidence/local-tcg-stop.json)总摘要完全一致。独立复验 8 个客户结果、12 个计量事件及传输摘要，每次预留 548864 个模拟单位，按虚构费率每次核销 33，合计 396，待定 0。实际模型请求 0。虚构计价单独标记，不可混入正式账本。
+
+| 客户端 | 允许两次，反馈并完成，ms | 允许一次，停止，ms | 停止证据 |
+|---|---|---|---|
+| μ A | 547 | 399 | 会话预算耗尽，退出 3 |
+| μ B | 491 | 345 | 会话预算耗尽，退出 3 |
+| Pi 1.12.0 | 858 | 707 | 下一请求未交给上游，退出 1 |
+| Codex CLI 0.180.0 | 11695 | 982 | 下一请求未交给上游，退出 1 |
+
+主机计时 50475 ms，内存峰值 265072640 字节，进程峰值 49，最后 populated 0，客机退出 0。这里使用受控只读命令和合成模型。A/B 的二进制是探针，不能填写为正式试次二进制。另有[真实 HTTPX 工作盘控制](amd64.md#httpx-全仓工作盘及进程回收)，两项分开运行，当前结论不涵盖客户端与项目同机的权限隔离或完整自主任务。

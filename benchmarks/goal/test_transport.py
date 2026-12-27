@@ -159,6 +159,14 @@ class Gate(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.gate()
 
+    def test_synthetic_terms_never_bind_network(self):
+        terms = dict(meter.approval(self.book.policy), synthetic=True)
+        with patch.object(meter, 'approval', return_value=terms), patch.object(transport, '_exchange') as send:
+            with self.assertRaises(ValueError):
+                self.gate()
+            send.assert_not_called()
+        self.assertIsNone(self.book.status()['pending'])
+
     def test_metered_protocols(self):
         with patch.object(transport, '_worker', simulated_worker):
             for index, kind in enumerate(('chat', 'responses'), 1):
