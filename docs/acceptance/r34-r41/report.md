@@ -190,3 +190,7 @@ git diff --check d499d13..HEAD
 git diff --check 0735d53..HEAD
 python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41
 ```
+
+### HTTPX 提交和独立判题
+
+[验证目标、身份与命令](delivery.md)。这一控制仅检验提交授权与实际交付的一致性，R34 仍缺三个自主首试。

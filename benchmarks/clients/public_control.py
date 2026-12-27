@@ -51,7 +51,8 @@ def export(folder):
     client = folder / "benchmarks/clients"
     client.mkdir(parents=True)
     Sources(client).write()
-    for name in ("edit_job.py", "edit_fixture.py", "edit_work.sh",
+    for name in ("delivery_fixture.py", "delivery_job.py", "delivery_shell.py", "delivery_work.sh", "runner_delivery.py",
+                 "edit_job.py", "edit_fixture.py", "edit_work.sh",
                  "joint.py", "joint_image.py", "joint_project.py", "joint_shell.py", "joint_work.sh", "runner_joint.py",
                  "runner_fixture.py", "runner_inputs.py", "public_sources.py", "runner_client.py",
                  "guest.py", "exchange.py", "attempt.c", "attempt_wire.py", "submission.c", "CMakeLists.txt", "packages.json", "packages-x86_64.json"):
@@ -63,7 +64,7 @@ def export(folder):
           ("self.plan = experiment()", "self.plan, meter.APPROVAL = setup(folder)"))
     adapt(client, "check_receipts.py", ("from clients import preflight", "from clients import preflight, runner_fixture"),
           ("terms = v.parse(meter.APPROVAL.read_bytes())", "terms = runner_fixture.terms()"))
-    for name in ("journal", "meter", "streaming", "cli_request", "mu_chat"):
+    for name in ("journal", "meter", "streaming", "cli_request", "mu_chat", "collect", "runner_commit"):
         path = Path(f"benchmarks/goal/{name}.py")
         (folder / path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / path, folder / path)

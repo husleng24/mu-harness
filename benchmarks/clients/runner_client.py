@@ -26,8 +26,7 @@ def edit_facts(tag, facts, allowed):
     return dict(facts, case=tag, created=int(allowed))
 
 
-def edit_report(lines, sectors):
-    import edit_job
+def guest_report(lines):
     selected = list(check_receipts._records(lines))
     kinds = [k for k, _ in selected]
     v.require(kinds == ["HOST_GUEST", "Linux", "BUILD", "BUILD", "memory.peak", "count",
@@ -44,6 +43,15 @@ def edit_report(lines, sectors):
         v.fingerprint(digest)
         v.require(name == key and digest not in builds.values(), "incorrect build")
         builds[key] = digest
+    return dict(arch="x86_64", accelerator="kvm", host_elapsed_ms=elapsed, builds=builds,
+                memory_peak_bytes=check_receipts._number(values[5]), pids_peak=check_receipts._number(values[7]),
+                cpu_usage_usec=check_receipts._number(values[9]), final_populated=0, guest_exit=0,
+                synthetic=True)
+
+
+def edit_report(lines, sectors):
+    import edit_job
+    summary = guest_report(lines)
     observed = [s for s in lines if s.startswith(("JOINT_", "DISK=", "WORKSPACE", "EDIT_", "WORK_JOB_EXIT="))]
     expected = ["JOINT_DISKS=verified", f"DISK=/dev/vda RO=1 SECTORS={sectors}",
                 "WORKSPACE=ext4 BLOCK_SIZE=4096 AVAILABLE=5242880"]
@@ -60,16 +68,15 @@ def edit_report(lines, sectors):
     v.fingerprint(stamp)
     expected += [f"EDIT_BASE {count} {stamp}", *frozen, "EDIT_DETACHED=1", "WORK_JOB_EXIT=0", "WORKSPACE_UNMOUNTED=1"]
     v.require(observed == expected, "missing frozen project or teardown")
-    return dict(arch="x86_64", accelerator="kvm", host_elapsed_ms=elapsed, controls=controls, builds=builds,
-                memory_peak_bytes=check_receipts._number(values[5]), pids_peak=check_receipts._number(values[7]),
-                cpu_usage_usec=check_receipts._number(values[9]), final_populated=0, guest_exit=0,
-                synthetic=True, base_entries=check_receipts._number(count), base_sha256=stamp,
+    return dict(summary, controls=controls, base_entries=check_receipts._number(count), base_sha256=stamp,
                 simulated_requests=sum(item["requests"] for item in controls))
 
 
-def receipt(raw, *, edit_sectors=None):
+def receipt(raw, *, edit_sectors=None, delivery=False):
     lines = raw.decode().splitlines()
-    if edit_sectors is not None:
+    if delivery:
+        report = guest_report(lines)
+    elif edit_sectors is not None:
         report = edit_report(lines, edit_sectors)
     else:
         report = check_receipts.check(lines, "x86_64")
@@ -94,7 +101,7 @@ def receipt(raw, *, edit_sectors=None):
                 installed_files=int(count), installed_sha256=installed, initrd_sha256=initrd, log_sha256=v.sha(raw))
 
 
-def run(folder, output, *, project=None, disk=None, edits=False):
+def run(folder, output, *, project=None, disk=None, edits=False, delivery=None):
     v.require(platform.system() == "Linux" and platform.machine() == "x86_64" and os.getuid() != 0
               and os.access("/dev/kvm", os.R_OK | os.W_OK) and not output.exists(), "unavailable guest")
     args = [sys.executable, "-IB", HERE / "preflight.py", "--guest", "x86_64-kvm", "--cache", folder / "cache",
@@ -104,6 +111,9 @@ def run(folder, output, *, project=None, disk=None, edits=False):
         import joint_project
         joint.guest.COMMAND = joint_project.READ
         args.extend(["--project", project])
+    if delivery is not None:
+        v.require(not edits and project is not None and disk == delivery["disk"], "missing delivery project")
+        args.append("--delivery")
     if edits:
         v.require(project is not None and disk is not None, "missing edit project")
         args.append("--edits")
@@ -111,13 +121,17 @@ def run(folder, output, *, project=None, disk=None, edits=False):
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)
     try:
         v.require(result.returncode == 0, "client guest exit")
-        if edits:
+        if delivery is not None:
+            import runner_delivery
+            record = receipt(result.stdout, delivery=True)
+            record.update(runner_delivery.review(result.stdout.decode().splitlines(), project, delivery))
+        elif edits:
             record = receipt(result.stdout, edit_sectors=disk["bytes"] // 512)
             record.update(kind="native_edit_control", unmounted=True, disk=disk,
                           identity=v.parse((project/"project.json").read_bytes()))
         else:
             record = receipt(result.stdout)
-        if project is not None and not edits:
+        if project is not None and not edits and delivery is None:
             count = joint.verify(result.stdout.decode().splitlines(), disk["bytes"] // 512)
             submissions = [s for s in result.stdout.decode().splitlines() if s.startswith("SUBMISSION_CHECK ")]
             v.require(submissions == [f"SUBMISSION_CHECK mu-{tag} {n}" for tag in "ab" for n in (2, 1)],
@@ -157,6 +171,15 @@ def run(folder, output, *, project=None, disk=None, edits=False):
                          b"edit fixture failed", b"edit client failed", b"unexpected edit", b"unexpected note",
                          b"incorrect edit", b"unapproved tree change", b"unfrozen edit", b"special file",
                          b"cannot remount", b"Traceback", b"FileExistsError", b"invalid edit",
+                         b"DELIVERY_APPROVED", b"DELIVERY_CLOSED", b"DELIVERY_FROZEN", b"DELIVERY_COLLECTED",
+                         b"DELIVERY_DETACHED", b"delivery guest", b"delivery permission", b"delivery peer",
+                         b"delivery mount", b"delivery command", b"delivery drift", b"delivery note",
+                         b"delivery file", b"delivery drain", b"delivery observations", b"delivery exit",
+                         b"delivery client", b"delivery collector", b"delivery receipt", b"delivery bundle",
+                         b"project process failed", b"project mount", b"project group", b"project credentials",
+                         b"invalid project", b"unexpected project", b"commit mount", b"commit output",
+                         b"delivery fixture failed", b"unavailable", b"delivery arguments",
+                         *(f"DELIVERY_FAIL_{index}".encode() for index in range(9)),
                          *(f"EDIT_FAIL_{index}".encode() for index in range(7)),
                          *(label.encode() for label in joint.guest.DIAGNOSTICS.values())):
                 if mark in raw:
@@ -165,7 +188,7 @@ def run(folder, output, *, project=None, disk=None, edits=False):
         raise
     with output.open("x") as out:
         out.write(v.canonical(record) + "\n")
-    requests = record["simulated_requests"] if edits else record["offline_ledger"]["settled"]
+    requests = record["simulated_requests"] if edits or delivery is not None else record["offline_ledger"]["settled"]
     print("Verified", len(record["controls"]), "controls", requests,
           "simulated requests", record["log_sha256"], flush=True)
 
