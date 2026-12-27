@@ -62,7 +62,7 @@ class HoldoutTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, 'before validation graders'):
                         holdout.release(Path(tmp), dest/'absent', slot)
                 attempts['R40/D3/C'] = [dict(success=True)]
-                self.assertEqual(holdout.release(Path(tmp), dest, slot), tasks[slot])
+                self.assertEqual(holdout.release(Path(tmp), dest, slot), (tasks[slot], m['tasks'][slot]))
                 for invalid in ('T1', 'D2', '../V', 'V4'):
                     with self.assertRaises(ValueError):
                         holdout.release(Path(tmp), dest, invalid)

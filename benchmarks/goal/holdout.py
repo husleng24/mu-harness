@@ -158,7 +158,7 @@ def release(root, dest, slot):
               'changed sealed slot')
     v.require(all(v.object_digest([k, task[k]]) == manifest['tasks'][slot][k]
                   for k in ('id', 'repository')), 'changed sealed identity')
-    return task
+    return task, manifest['tasks'][slot]
 
 
 def write(dest, assignments, tips):

@@ -120,3 +120,9 @@ python3 -B benchmarks/goal/test_goal.py PreparationTests.test_resume_restores_on
 ### 封存和镜像回执的交叉核对
 
 `python3 -B benchmarks/goal/test_registered_inputs.py` 只读取公开登记。原总检查在复制的证据目录里未拒绝删除获取回执、改动封存位置或替换已重新计算文件摘要的镜像信息。回归用例修复前有 9 个失败项，修复后三组全部通过。`verify_goal` 和 `next_trial` 均要求封存承诺与[独立准备方的公开索引](../../../benchmarks/goal/holdout.json)相同，九题观测对应的镜像索引与[获取回执](evidence/registry.json)相同，且与归档、授权、架构、完整性和题数一致。两个阶段的 pin 分别由各自输入决定。未读保留题内容，未重新下载镜像。
+
+### 在正式判题前核对一个保留位置
+
+`catalog.grader_input(root, locked, store, archive, slot)` 仅在受信 Mac 内调用。root 为验收目录，locked 为原封存目录，store 指向独立观测生成的目录，archive 是已固定摘要的原始任务归档。先执行[解封条件检查](schema.md#保留题的解封顺序)，再从同组草案取该位置，核对原盘、配置、Git 起点和树、题目目录、题面、授权及判题器摘要。返回选中任务的私有元数据，不能直接写入公开分支、日志或结果。实际判题前还要重建并核对磁盘字节与客机观测。
+
+`python3 -B benchmarks/goal/test_catalog.py -k single_grader` 仅用合成的三个验证位置，删去模拟最终题单后仍能核对 V1。改变 HEAD、树、判题器、输入或磁盘摘要会失败。未读取实际 V、T 题单，也未用此检查替代空操作和参考解。

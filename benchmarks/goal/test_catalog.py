@@ -131,6 +131,38 @@ class Catalog(SyntheticInputs, unittest.TestCase):
             self.assertEqual(task['input_sha256'], v.sha((self.root/slot/'input.disk').read_bytes()))
         self.assertEqual(private['D1']['repository'], 'httpx')
 
+    def test_single_grader_input_reuses_sealed_probe_and_only_authorized_group(self):
+        result, _ = catalog.prepare(*self.args)
+        draft, private = seal.prepare(self.manifest, result, self.assignments)
+        draft.update(plan_sha256='0'*64, holdout_commitments=v.parse(catalog.INDEX.read_bytes()),
+                     approval=dict(sha256=v.sha(catalog.APPROVAL.read_bytes())))
+        checks = {'R40/C/linux/candidate': {}}
+        trials = {f'R40/D{i}/C': [dict(success=True)] for i in (1, 2, 3)}
+        (self.root/'draft').mkdir()
+        write(self.root/'draft/V.json', {s: private[s] for s in ('V1', 'V2', 'V3')})
+        (self.lock/'T.json').unlink()
+        with patch.object(v, '_review', return_value=({}, draft, checks, trials, [])):
+            def select():
+                return catalog.grader_input(self.root, self.lock, self.root, self.archive, 'V1')
+
+            spec = select()
+            self.assertEqual(spec['identity']['head'], private['V1']['head'])
+            self.assertEqual(spec['disk']['disk_sha256'], private['V1']['input_sha256'])
+            self.assertEqual(spec['id'], self.assignments['V1']['id'])
+            self.assertNotIn(private['V2']['id'], v.canonical(spec))
+            self.assertNotIn('instruction.md', v.canonical(spec))
+            self.assertNotIn('solution.patch', v.canonical(spec))
+            path = self.root/'draft/V.json'
+            original = path.read_bytes()
+            for field in ('head', 'tree', 'input_sha256', 'verifier_sha256'):
+                change(path, V1=dict(private['V1'], **{field: 'a'*len(private['V1'][field])}))
+                with self.subTest(field=field), self.assertRaises(ValueError):
+                    select()
+                path.write_bytes(original)
+            change(self.root/'V1/disk.json', disk_sha256='9'*64)
+            with self.assertRaises(ValueError):
+                select()
+
     def test_cli_protects_private_data(self):
         manifest = self.root/'draft.json'
         write(manifest, self.manifest)

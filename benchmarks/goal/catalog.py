@@ -142,6 +142,33 @@ def inputs(manifest, archive, locked, used):
     return fixed, tasks, v.sha(raw)
 
 
+def grader_input(root, locked, store, archive, slot):
+    """Bind one private calibration to the initial disk probe and pinned archive.
+
+    Return only the selected task metadata to the trusted caller. Do not
+    publish it or use this as proof of a new boot or calibration.
+    """
+    fixed, pin = holdout.release(root, locked, slot)
+    saved = v.parse((store/'draft'/(slot[0]+'.json')).read_bytes())[slot]
+    name = fixed['id']
+    files = selected(archive, [name])[name]
+    current = source(name, files, fixed, set())
+    disk = v.parse((store/slot/'disk.json').read_bytes())
+    head, tree = saved['head'], saved['tree']
+    v.fingerprint(head, 40)
+    v.fingerprint(tree, 40)
+    measured = dict(current['row'], head=head, tree=tree, image_sha256=disk['config_sha256'],
+                    input_sha256=disk['disk_sha256'])
+    fields = ('checksum', 'f2p_total', 'p2p_total', *v.TASK_DIGESTS)
+    v.require(measured == saved and head.startswith(current['base']) and v.integer(disk['bytes'], 1) % 512 == 0
+              and pin['assignment_sha256'] == v.object_digest([v.sha(APPROVAL.read_bytes()), measured])
+              and all(pin[k] == measured[k] for k in ('delivery', *fields)), 'different grader input')
+    identity = dict(head=head, tree=tree, clean=True, disk_sha256=pin['input_sha256'])
+    return dict(slot=slot, id=name, image=current['image'], identity=identity,
+                disk={k: disk[k] for k in ('config_sha256', 'disk_sha256', 'bytes')},
+                **{k: pin[k] for k in fields})
+
+
 def prepare(manifest, archive, locked, materials, cache):
     """Return the private catalog and public summary after checking the seal in memory."""
     proof = v.parse((materials/'materials.json').read_bytes())
