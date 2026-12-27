@@ -10,10 +10,12 @@
 | R37 | PASS | 586636e | [交付控制](evidence/b-r37.json)、[组件](repository.md) | 无 | F 复测 |
 | R38 | PASS | 586636e | [跨平台核对](evidence/b-r38.json)、[双端清单](evidence/b-matrix.json) | 无 | F 复测 |
 | R39 | PASS | 586636e | [三对实测及反例](diagnosis.md#r39-结论) | 无 | 保留未知项及大批量反例 |
-| R40 | DOING | 378b267 | [冻结记录](candidate.md#冻结-c)、[D1 替代](trials.md#d1-c-单次替代)、[D2](trials.md#d2-c-首试)、[D3](trials.md#d3-c-首试) | [V2/B](trials.md#v2-b-首试)，V 余两次，采纳决定 | [V 三题均已校准](trials.md#v-判题控制)，先核对 V3/B |
+| R40 | DOING | 378b267 | [冻结记录](candidate.md#冻结-c)、[D1 替代](trials.md#d1-c-单次替代)、[D2](trials.md#d2-c-首试)、[D3](trials.md#d3-c-首试) | [V3/B](trials.md#v3-b-首试)，余 V3/C 及采纳决定 | [V 三题均已校准](trials.md#v-判题控制)，核对 V3/C |
 | R41 | WAITING | 7e4722f 回执复核，F 未选 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | F、正式三端预检、T、终验 | V3 配对后核对选定版本，重建双平台 Release 与三组 Debug |
 
 ## 恢复检查
+
+- 2026-12-28 `6d42e4d` 后 V3/B 已关账，`diagnostic_driver.py audit` 通过。原测试 2/2，目标 0/78，无编辑、提交或回归。总检 `PARTIAL` 退出 1，17 条记录含 3 条无效，14 个有效位置均失败，余 10。996 次已核销 ¥16.76087768，余额 ¥13.23912232，无预留。核实[服务条件](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)、单次 ¥5.24288 预留和输入后，`R40/V3/C` 在 `r40-v3-c-01` 启动[原临时分支作业](https://github.com/husleng24/mu-harness/actions/runs/52184863734/job/161370718017)。`83cc717` 只切换 C 的三份实现文件、摘要与身份绑定。先 `python3 -IB benchmarks/goal/diagnostic_driver.py status "$private"` 核对在途、凭据清理及原始记录，不得重复启动。
 
 - 2026-12-28 `6d0c493` 后按总检更新报告首页的原始首试与含替代统计，补充双平台、对照和计时复验命令。原计时器只接受 μ，Pi、Codex 的回执保有完整的脱敏派发序列。`python3 -B -m unittest discover -s benchmarks/diagnosis` 先复现三个拒绝，再按客户端分别与账本流核对，27 项通过，未注册位置和跨端混用继续拒绝。`python3 -IB benchmarks/diagnosis/timing.py "$private/r40-v2-b-01" | cmp - docs/acceptance/r34-r41/evidence/timing-v2-b-1.json` 退出 0。V3/B 正在连接原作业，先看原进程和账本，勿重复派发。
 
