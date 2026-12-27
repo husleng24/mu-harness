@@ -247,6 +247,24 @@ def role(uid, env):
     return dict(user=uid, group=uid, extra_groups=[], env=env, start_new_session=True)
 
 
+def run_build(command, env):
+    """Run one unprivileged build in its own session, preserving the original stop reason."""
+    args = ["/usr/bin/setpriv", "--nnp", *command]
+    with subprocess.Popen(args, **role(BUILD, env), stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
+        try:
+            output, _ = process.communicate(timeout=120)
+        except BaseException:
+            # CMake's compilers can outlive the leader and still hold the output pipe.
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            output, _ = process.communicate()
+            print(output[-2048:].decode(errors="replace"), flush=True)
+            raise
+        return subprocess.CompletedProcess(args, process.returncode, output)
+
+
 def build(name):
     folder = Path("/tmp/build-" + name)
     folder.mkdir(mode=0o755)
@@ -256,8 +274,7 @@ def build(name):
                      "-DMU_BUILD_DEEPSEEK=ON", "-DMU_BUILD_TESTS=OFF", "-DMU_BUILD_EXAMPLE=OFF",
                      "-DCMAKE_BUILD_TYPE=Release"],
                     ["cmake", "--build", str(folder), "-j4", "--target", "probe"]]:
-        result = subprocess.run(["/usr/bin/setpriv", "--nnp", *command], **role(BUILD, env),
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+        result = run_build(command, env)
         if result.returncode:
             print(result.stdout[-2048:].decode(errors="replace"), flush=True)
             raise RuntimeError(f"compilation failed for {name}")
