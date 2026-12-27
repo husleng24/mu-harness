@@ -2,6 +2,7 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import sys
 import tempfile
 
@@ -48,6 +49,11 @@ def run(peer, widths, extended):
         model += 1+len(votes)
         previous = json.loads(chat_line(step['text'], i))['choices'][0]['message']
         votes = {j+1: True for j in range(len(previous.get('tool_calls', [])))}
+    # A successful decision activates a snapshot exactly when the serializer
+    # saw a projection. The initial unprojected history has generation zero.
+    expected = (str(sum(w is not None for w in windows)), str(len(windows)))
+    counters = re.findall(r'^memory=decision generation=(\d+) main_dispatches=(\d+) ', data['diagnostic'], re.M)
+    v.require(counters == [expected], 'different terminal generation')
     return dict(windows=windows, fixed_rejected=rejected, admitted=len(windows))
 
 

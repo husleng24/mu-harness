@@ -147,6 +147,47 @@ class NativeResult(unittest.TestCase):
         with self.assertRaises(ValueError):
             check(raw, *args)
 
+    def test_first_three_observation_groups_set_the_exact_generation(self):
+        def finished(position, sizes, generation, **selection):
+            records = [OPEN.copy()]
+            history = []
+            for index, size in enumerate(sizes, 1):
+                origin = 2*index-1
+                records.extend([model(index, origin), vote(2*index+1, origin, 1, True)])
+                history.append(f'DECISION {origin} 0 0 -\nOBS {origin+1} {origin} 1 0 {size}\n')
+            last, count = 2*len(sizes)+1, len(sizes)+1
+            records.append(model(count, last))
+            for record in records:
+                record['position'] = position
+                if 'id' in record:
+                    record['id'] = record['id'].replace('R34-D1-A', position.replace('/', '-'))
+            lines = (f'SESSION error=0 dispatches={count} summaries=0 has_main=1\n'
+                     f'HOST kind=0 error=0 stage=4 kernel=0 finish=0 request={last} executed=0 '
+                     f'missing=0 archived=0 pending=0 generation={generation}\n'+''.join(history)+
+                     f'DECISION {last} 1 4 -\nATTEMPT stage=result seq={last+1} posts={count} replies={count} '
+                     f'allowed={len(sizes)} denied=0 channel_failed=0 closed=1 completed=1\n')
+            return check(SUB+lines.encode(), counts=(count, len(sizes), 0), history=rows(*records),
+                         position=position, **selection)
+
+        for sizes, expected in [([10000, 40, 40], 0), ([10000, 40, 40, 40], 1),
+                                ([8192, 1, 1], 1), ([8193, 1, 1], 0),
+                                ([32768, 16384, 16384], 0), ([32768, 16384, 16385], 1),
+                                ([40, 10000, 40, 40], 2)]:
+            for position, generation, selection in [
+                    ('R40/D1/C', expected, {}), ('R40/V1/B', len(sizes)-2, {}),
+                    ('R41/T1/F', expected, dict(extended=True)),
+                    ('R41/T1/F', len(sizes)-2, dict(extended=False))]:
+                self.assertEqual(finished(position, sizes, generation, **selection)['state'], 'completed')
+                with self.assertRaises(ValueError):
+                    finished(position, sizes, generation+1, **selection)
+                if generation:
+                    with self.assertRaises(ValueError):
+                        finished(position, sizes, generation-1, **selection)
+        for position, opts in [('R40/D1/C', dict(extended=False)), ('R41/T1/F', {}),
+                               ('R39/D1/B', dict(extended=True)), ('R41/T1/F', dict(extended=1))]:
+            with self.assertRaises(ValueError):
+                finished(position, [40, 40, 40], 1, **opts)
+
     def test_all_seventy_full_batches_fit_and_last_barrier_costs_no_dispatch(self):
         history = [OPEN]
         lines = []
@@ -167,6 +208,17 @@ class NativeResult(unittest.TestCase):
         self.assertEqual((result['state'], result['observations']['ok']), ('budget', 560))
         with self.assertRaises(ValueError):
             check(raw.replace(b'OBS 630 622 8', b'OBS 630 622 7'), 3, (70, 560, 0), rows(*history))
+        # Each whole group contributes 8*2500 bytes. C retains all three
+        # initial groups and only the fourth request skips a projection.
+        position = 'R40/V3/C'
+        candidate = [dict(item, position=position) for item in history]
+        for item in candidate:
+            if 'id' in item:
+                item['id'] = item['id'].replace('R34-D1-A', 'R40-V3-C')
+        correct = raw.replace(b'generation=67', b'generation=66')
+        self.assertEqual(check(correct, 3, (70, 560, 0), rows(*candidate), position=position)['state'], 'budget')
+        with self.assertRaises(ValueError):
+            check(raw, 3, (70, 560, 0), rows(*candidate), position=position)
 
     def test_validation_gap_does_not_renumber_second_vote(self):
         batch = b'DECISION 1 0 0 -\nOBS 2 1 1 1 25\nOBS 3 1 2 0 70\n'

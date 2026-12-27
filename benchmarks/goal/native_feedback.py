@@ -124,6 +124,11 @@ def _projection(message, previous, model):
     return groups
 
 
+def retain_three(sizes):
+    """Frozen C keeps an extra group only within the measured observation byte bounds."""
+    return len(sizes) == 3 and sizes[0] > 8192 and sum(sizes) <= 65536
+
+
 def _window(groups, extended):
     _require(type(extended) is bool and groups)
     sizes = []
@@ -131,7 +136,7 @@ def _window(groups, extended):
         _require(all(row['status'] in ('ok', 'error', 'denied') and type(row['output']) is str for row in batch))
         sizes.append(sum(len(row['output'].encode()) for row in batch))
     if len(groups) == 3:
-        _require(extended and sizes[0] > 8192 and sum(sizes) <= 65536)
+        _require(extended and retain_three(sizes))
     return groups[-1]
 
 

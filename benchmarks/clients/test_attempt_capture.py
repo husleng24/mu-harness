@@ -183,16 +183,29 @@ class Capture(unittest.TestCase):
         self.assertEqual(case.send.call_count, 2)
 
     def test_rebuilt_window_requires_raw_observations(self):
+        self.capture_four(result.POSITION, False)
+
+    def test_uncut_fourth_turn_binds_terminal_generation_to_the_measured_policy(self):
+        for position in ('R40/D1/C', 'R41/T1/F'):
+            self.capture_four(position, True)
+            with self.assertRaises(ValueError):
+                self.capture_four(position, True, wrong_generation=True)
+
+    def capture_four(self, position, extended, wrong_generation=False):
         first = deepcopy(example.FIRST)
         first['tool_calls'][0]['id'] = 'start'
         middle = example.FIRST
         batch = example.BATCH
-        history = [first, example.feedback('start')]
+        history = [first, example.feedback('start', output='x'*10000 if extended else 'observed')]
         view = example.projection()
         packets = [example.body(), example.body(*history),
                    example.body(*history, middle, example.feedback('one', output='sample')),
                    example.body(dict(role='user', content=v.canonical(view)))]
-        c = AttemptCapture(example.TASK, requests=70, max_tokens=4096)
+        if extended:
+            packets[-1] = example.body(*history, middle, example.feedback('one', output='sample'), batch,
+                                       example.feedback('two', output='wrote'),
+                                       example.feedback('three', 'denied', 'permission denied'))
+        c = AttemptCapture(example.TASK, requests=70, max_tokens=4096, extended=extended)
         c.request(b'1 open 70 4096 %d\n' % len(example.TASK)+example.TASK)
         c.response(b'1 yes\n')
         rows = [dict(result.OPEN, arguments_sha256=v.sha(example.TASK))]
@@ -219,7 +232,15 @@ class Capture(unittest.TestCase):
                b'ATTEMPT stage=result seq=9 posts=4 replies=4 allowed=3 denied=1 '
                b'channel_failed=0 closed=1 completed=1\n')
         changes = {2: dict(before_sha256='a'*64, after_sha256='b'*64), 4: dict(retest_sha256='b'*64)}
-        data = c.finish(raw, 0, (4, 3, 1), result.rows(*rows), position=result.POSITION, stream=4, changes=changes)
+        for item in rows:
+            item['position'] = position
+            if 'id' in item:
+                item['id'] = item['id'].replace('R34-D1-A', position.replace('/', '-'))
+        if extended:
+            raw = raw.replace(b'OBS 2 1 1 0 8', b'OBS 2 1 1 0 10000')
+            if not wrong_generation:
+                raw = raw.replace(b'generation=1', b'generation=0')
+        data = c.finish(raw, 0, (4, 3, 1), result.rows(*rows), position=position, stream=4, changes=changes)
         self.assertEqual(data['turns'][1]['calls'][0]['retest_sha256'], 'b'*64)
         first, second = data['turns'][2]['calls']
         self.assertEqual((first['observation'], first['shown_request'], first['visible_output_sha256']),

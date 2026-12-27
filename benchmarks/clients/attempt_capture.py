@@ -216,7 +216,8 @@ class AttemptCapture:
         self._closed = True
         try:
             native = native_result.check(raw, returncode, counts, rows, position=position, stream=stream,
-                                         requests=self._requests, task_sha256=v.sha(self._task), trial=trial)
+                                         requests=self._requests, task_sha256=v.sha(self._task), trial=trial,
+                                         extended=self._extended)
             _check(self._pending is None)
             turns = iter(self._turns)
             for recorded, captured in zip(rows, self._intents, strict=True):

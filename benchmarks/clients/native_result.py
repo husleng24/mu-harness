@@ -1,6 +1,7 @@
 """Offline reconciliation for the frozen, non-Store μ Submission client."""
 import re
 
+from goal import native_feedback
 from goal.journal import v
 
 
@@ -95,6 +96,7 @@ def _history(lines, models, votes):
     # Missing votes are legal for validation errors and pre-approval guards.
     # A second guard may still deny an approved request. Count only OBS rows.
     decisions, observed = [], dict(ok=0, error=0, denied=0)
+    first_sizes = []
     model, kind, failure = 0, None, None
     for request, line in enumerate(lines, 1):
         tag, *parts = line.split(' ')
@@ -109,6 +111,8 @@ def _history(lines, models, votes):
                 _require(parts[-1] == '-')
             model = request
             decisions.append(request)
+            if len(decisions) <= 3:
+                first_sizes.append(0)
         else:
             ident, origin, action, status, size = map(_number, parts)
             _require(tag == 'OBS' and kind == 0 and origin == model and ident == request == model+action
@@ -121,30 +125,34 @@ def _history(lines, models, votes):
             elif vote is None:
                 _require(status == 1 and size == len(b'invalid tool or arguments'))
             observed[('ok', 'error', 'denied')[status]] += 1
+            if len(decisions) <= 3:
+                first_sizes[-1] += size
     # A local adapter failure can be committed before the next Chat post.
     if len(decisions) == len(models)+1:
         _require(failure in ('input', 'request', 'request_capacity') and decisions[:-1] == models)
     else:
         _require(decisions == models and failure not in ('request', 'request_capacity'))
-    return decisions, kind, failure, observed
+    return decisions, kind, failure, observed, first_sizes
 
 
-def _terminal(lines, attempt, models, votes, requests):
+def _terminal(lines, attempt, models, votes, requests, extended):
     submission = _fields(lines[0], 'SUBMISSION',
                          'dispatched api ready incomplete cancelled archive_error pending_unknown check_error settlement_error')
     session = _fields(lines[1], 'SESSION', 'error dispatches summaries has_main')
     host = _fields(lines[2], 'HOST', 'kind error stage kernel finish request executed missing archived pending generation')
     history = lines[3:]
-    decisions, kind, failure, outcomes = _history(history, models, votes)
+    decisions, kind, failure, outcomes, first_sizes = _history(history, models, votes)
     _require(all(n in (0, 1) for n in submission.values()) and submission['dispatched'] and not submission['api'])
     _require(session['has_main'] == 1 and not session['summaries'] and session['error'] <= 5
              and session['dispatches'] == len(decisions) <= requests)
     _require(host['kind'] <= 1 and host['error'] <= 11 and host['stage'] <= 7 and host['kernel'] <= 6
              and host['finish'] <= 6 and not host['archived'] and host['pending'] <= 9
              and host['executed'] <= 1 and host['missing'] <= host['executed'])
-    # Decision keeps the last two full groups. A failed decision does not
-    # activate the candidate generation. No Store journal archives records.
-    _require(host['generation'] == max(0, len(decisions)-3-int(kind == 3)))
+    # Only the fourth request can still fit the entire history in C's
+    # extended suffix. Later requests always project, even when the cut
+    # stays put. A failed decision never activates the candidate snapshot.
+    initial = 4 if extended and native_feedback.retain_three(first_sizes) else 3
+    _require(host['generation'] == max(0, len(decisions)-initial-int(kind == 3)))
     missing = [request for request in votes if request > len(history)]
     _require(not missing or missing == [len(history)+1] and kind == 0)
     unknown = (submission['pending_unknown'] or submission['settlement_error'] or host['pending']
@@ -178,12 +186,13 @@ def _terminal(lines, attempt, models, votes, requests):
     return ('unknown' if unknown else state), failure, state == 'budget', outcomes
 
 
-def check(raw, returncode, counts, rows, *, position, stream, requests, task_sha256, trial=1):
+def check(raw, returncode, counts, rows, *, position, stream, requests, task_sha256, trial=1, extended=None):
     """Reconcile one bounded stderr capture against one trusted native stream.
 
     Supply the actual exit code, serve_submission tuple, the selected stream's
     native_intents rows, and independent launch identifiers. Supply a non-default trial
-    only for a separately approved replacement. The IDs bind that selection
+    only for a separately approved replacement. For F, supply extended from
+    the selected, independently measured build. The IDs bind that selection
     to this stream but cannot establish authorization. Read MAX_BYTES+1
     bytes at most from that launch's exclusive pipe. The driver must verify
     EOF, process identity and teardown. Identical diagnostic bytes contain no
@@ -195,6 +204,11 @@ def check(raw, returncode, counts, rows, *, position, stream, requests, task_sha
     """
     try:
         opened, models, votes = _intents(rows, counts, position, stream, requests, task_sha256, trial)
+        if not position.endswith('/F'):
+            expected = position.endswith('/C')
+            _require(extended is None or extended is expected)
+            extended = expected
+        _require(type(extended) is bool)
         _require(type(raw) is bytes and 0 < len(raw) <= MAX_BYTES and raw.endswith(b'\n'))
         _require(type(returncode) is int and returncode in (0, 1, 3))
         lines = raw[:-1].decode('ascii').split('\n')
@@ -205,7 +219,7 @@ def check(raw, returncode, counts, rows, *, position, stream, requests, task_sha
                  and attempt['channel_failed'] <= 1 and attempt['closed'] <= 1)
         if attempt['stage'] == 'result':
             _require(opened and len(lines) >= 3)
-            state, failure, budget, observed = _terminal(lines, attempt, models, votes, requests)
+            state, failure, budget, observed = _terminal(lines, attempt, models, votes, requests, extended)
         else:
             observed = dict(ok=0, error=0, denied=0)
             failure, budget = None, False

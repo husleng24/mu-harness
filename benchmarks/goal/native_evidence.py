@@ -7,6 +7,7 @@ from copy import deepcopy
 
 from clients import native_result
 from diagnosis import diagnose
+from . import native_feedback
 from .attempt import PLATFORM
 from .journal import v
 
@@ -347,7 +348,8 @@ def review(manifest, position, launch, boot, raw, capture, rows, events, votes, 
         _fields(capture, 'native turns stop')
         native = native_result.check(base64.b64decode(end['stderr'], validate=True), end['returncode'],
                                      tuple(end['counts']), rows, position=position, stream=rows[0]['stream'],
-                                     requests=policy['max_requests'], task_sha256=boot['task_sha256'], trial=trial)
+                                     requests=policy['max_requests'], task_sha256=boot['task_sha256'], trial=trial,
+                                     extended=native_feedback.recent(manifest, position))
         v.require(v.canonical(native) == v.canonical(capture['native']) and not native['unknown_effects']
                   and native['posts'] == len(events) > 0, 'unmatched or unresolved native result')
         turns, stop = deepcopy(capture['turns']), capture['stop']
