@@ -149,7 +149,7 @@ class Batch:
                 raw = text.encode()
                 match = v.sha(raw) if custom else v.object_digest(v.parse(text))
                 scope = _classify(self._client, name, raw, custom)
-                self._pending[key] = (index, name, match, custom, v.sha(raw), scope)
+                self._pending[key] = (index, name, match, custom, raw, scope)
                 self._expected[key] = (name, match, custom)
         except (KeyError, TypeError, ValueError, AttributeError, RecursionError):
             raise ValueError('invalid CLI batch') from None
@@ -157,6 +157,44 @@ class Batch:
     @property
     def consumed(self):
         return self._pending == {}
+
+    def callback(self, event):
+        """Correlate one native top-level event, returning the complete proposal for approval.
+
+        A Codex Bash hook projects only cmd. The settled arguments still
+        determine permitted workdir, tty and limits. The caller separately
+        measures the local guest and enforces each action before execution.
+        """
+        try:
+            _check(type(event) is bytes and 0 < len(event) <= 1048576)
+            item = v.parse(event.decode())
+            if self._client == 'pi':
+                _check(set(item) == {'type', 'toolCallId', 'toolName', 'input'}
+                       and item['type'] == 'tool_call' and type(item['input']) is dict)
+                key, name = item['toolCallId'], item['toolName']
+                arguments = v.canonical(item['input']).encode()
+            else:
+                _check(item['hook_event_name'] == 'PreToolUse' and item['cwd'] == '/src'
+                       and item['model'] == 'deepseek-flash' and item.get('review_only', False) is False
+                       and not {'agent_id', 'agent_type', 'parent_tool_use_id', 'workspace_cwd'} & item.keys())
+                key = item['tool_use_id']
+                _, name, _, custom, raw, _ = self._pending[key]
+                remote = item.get('tool_target_is_remote')
+                if custom:
+                    _check(name == 'apply_patch' and item['tool_name'] == name and remote is False)
+                    command, arguments = raw.decode(), raw
+                else:
+                    # This release omits the marker for ordinary local shell calls.
+                    _check(name == 'exec_command' and item['tool_name'] == 'Bash'
+                           and (remote is False or 'tool_target_is_remote' not in item))
+                    proposal = v.parse(raw)
+                    command, arguments = proposal['cmd'], v.canonical(proposal).encode()
+                _check(type(command) is str and item['tool_input'] == {'command': command})
+            facts = self.match(key, name, arguments)
+            return key, name, arguments, dict(facts, callback_sha256=v.sha(event))
+        except (KeyError, TypeError, ValueError, AttributeError, RecursionError):
+            self._pending = None
+            raise ValueError('unmatched native CLI callback') from None
 
     def match(self, key, name, arguments):
         pending, self._pending = self._pending, None
@@ -167,7 +205,7 @@ class Batch:
             observed = v.sha(arguments) if custom else v.object_digest(v.parse(arguments.decode()))
             _check(observed == digest)
             facts = dict(action=index, call_sha256=v.sha(key.encode()), name_sha256=v.sha(name.encode()),
-                         proposed_sha256=source, arguments_sha256=v.sha(arguments),
+                         proposed_sha256=v.sha(source), arguments_sha256=v.sha(arguments),
                          scope=scope)
         except (KeyError, TypeError, AttributeError, ValueError, RecursionError):
             raise ValueError('unmatched CLI action') from None

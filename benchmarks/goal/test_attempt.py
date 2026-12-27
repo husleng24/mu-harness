@@ -81,6 +81,13 @@ class Attempt(unittest.TestCase):
         self.observed = {k: v.object_digest(k) for k in 'ab'}
         self.approvals = []
 
+    def callback(self, key):
+        args = self.args['ab'.index(key)]
+        if self.tool == 'bash':
+            return encode(dict(type='tool_call', toolCallId=key, toolName='bash', input=args))
+        return encode(dict(hook_event_name='PreToolUse', tool_use_id=key, tool_name='Bash',
+                           cwd='/src', model='deepseek-flash', tool_input=dict(command=args['cmd'])))
+
     def cli(self, driver, *, grants=('open', 'read', 'write', 'execute'), authorize=None):
         def approve(seq, key, name, arguments, scope):
             self.approvals.append((seq, key, scope))
@@ -92,8 +99,8 @@ class Attempt(unittest.TestCase):
 
         def run(post, vote):
             self.assertTrue(post(self.first, {}))
-            self.assertFalse(vote('b', self.tool, encode(self.args[1])))
-            self.assertTrue(vote('a', self.tool, encode(self.args[0])))
+            self.assertFalse(vote(self.callback('b')))
+            self.assertTrue(vote(self.callback('a')))
             self.assertTrue(post(self.follow, self.observed))
             return post
 
@@ -106,6 +113,7 @@ class Attempt(unittest.TestCase):
         self.assertEqual([item['proposal'] for item in intents[2:4]], [2, 1])
         self.assertEqual(intents[2]['call_sha256'], v.sha(b'b'))
         self.assertEqual(intents[3]['arguments_sha256'], v.sha(encode(self.args[0])))
+        self.assertEqual(intents[3]['callback_sha256'], v.sha(self.callback('a')))
         self.assertNotIn('git status', v.canonical(rows))
         self.assertNotIn('README', v.canonical(rows))
         protocol = 'chat' if client == 'Pi' else 'responses'
@@ -147,11 +155,11 @@ class Attempt(unittest.TestCase):
         self.start_cli()
         def run(post, vote):
             post(self.first, {})
-            self.assertTrue(vote('a', self.tool, encode(self.args[0])))
+            self.assertTrue(vote(self.callback('a')))
             with self.assertRaises(ValueError):
-                vote('a', self.tool, encode(self.args[0]))
+                vote(self.callback('a'))
             with self.assertRaises(ValueError):
-                vote('b', self.tool, encode(self.args[1]))
+                vote(self.callback('b'))
             with self.assertRaises(ValueError):
                 post(self.follow, self.observed)
         self.cli(run)
@@ -168,9 +176,9 @@ class Attempt(unittest.TestCase):
         def run(post, vote):
             post(self.first, {})
             with self.assertRaises(ValueError):
-                vote('a', self.tool, encode(self.args[0]))
+                vote(self.callback('a'))
             with self.assertRaises(ValueError):
-                vote('b', self.tool, encode(self.args[1]))
+                vote(self.callback('b'))
         self.cli(run, authorize=approve)
         self.assertEqual(len(self.book.native_intents(self.position)), 2)
         self.assertEqual(self.send.call_count, 1)
@@ -207,8 +215,8 @@ class Attempt(unittest.TestCase):
                 return save(book, stream, seq, intent, **opts)
             with patch.object(journal.Journal, 'record_native', inspect):
                 post(self.first, {})
-                self.assertTrue(vote('a', self.tool, encode(self.args[0])))
-                self.assertTrue(vote('b', self.tool, encode(self.args[1])))
+                self.assertTrue(vote(self.callback('a')))
+                self.assertTrue(vote(self.callback('b')))
         self.cli(run, grants=('open', 'read', 'write', 'execute', 'git'))
         self.assertEqual(len(self.book.native_intents(self.position)), 4)
         self.assertEqual(self.send.call_count, 1)
@@ -217,8 +225,8 @@ class Attempt(unittest.TestCase):
         self.start_cli('Codex')
         def run(post, vote):
             post(self.first, {})
-            vote('a', self.tool, encode(self.args[0]))
-            vote('b', self.tool, encode(self.args[1]))
+            vote(self.callback('a'))
+            vote(self.callback('b'))
             post(self.follow, dict(self.observed, b='0'*64))
         with self.assertRaises(ValueError):
             self.cli(run)

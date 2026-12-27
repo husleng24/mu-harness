@@ -87,7 +87,8 @@ class Attempt:
 
         post(body, observations) requires the measured native task on first
         use, then independently observed output digests keyed by tool ID.
-        vote(key, name, arguments) accepts native UTF-8 argument bytes.
+        vote(event) matches one Pi tool_call or Codex PreToolUse JSON body
+        against the settled proposal. The guest must enforce the same target.
         authorize(sequence, key, name, arguments, scope) must review each
         proposal, including (1, None, 'open', task, 'open'). A True vote
         cannot expand grants. No exceptional shell approvals are supported.
@@ -144,12 +145,12 @@ class Attempt:
             ready = True
             return wire
 
-        def vote(key, name, arguments):
+        def vote(event):
             nonlocal ready
             v.require(ready and not self._stopped, 'unavailable CLI vote')
             ready = False
             v.require(batch is not None, 'no CLI proposal')
-            facts = batch.match(key, name, arguments)
+            key, name, arguments, facts = batch.callback(event)
             facts['proposal'] = facts.pop('action')
             allowed = decide(key, name, arguments, facts.pop('scope'), **facts)
             ready = True

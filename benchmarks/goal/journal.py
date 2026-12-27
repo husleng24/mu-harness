@@ -233,13 +233,14 @@ class Journal:
             if cli and not opening:
                 # CLI callbacks may be out of proposal order. Record both
                 # ordinals and bind the native ID to this model response.
-                fields.update(('proposal', 'scope', 'proposed_sha256', 'call_sha256'))
+                fields.update(('proposal', 'scope', 'proposed_sha256', 'call_sha256', 'callback_sha256'))
                 v.require(set(intent) == fields and v.integer(intent['proposal'], 1) <= 8
                           and intent['scope'] in ('read', 'write', 'execute', 'git', 'deny', 'review')
                           and (not intent['allowed'] or intent['scope'] not in ('deny', 'review')),
                           'invalid CLI approval')
                 v.fingerprint(intent['proposed_sha256'])
                 v.fingerprint(intent['call_sha256'])
+                v.fingerprint(intent['callback_sha256'])
             v.require(set(intent) == fields
                       and type(intent['allowed']) is bool and v.integer(intent['seq']) == sequence
                       and all((v.integer(intent[key]) == 0) == opening for key in ('request', 'model', 'action')),

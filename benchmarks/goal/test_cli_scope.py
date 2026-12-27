@@ -84,6 +84,52 @@ class Scope(unittest.TestCase):
             cli_scope.Batch('codex', 'attempt-1',
                             *stream('codex', [proposal('codex', 'apply_patch', valid)], patch=False))
 
+    def test_codex_hook_does_not_discard_constraints_missing_from_command_projection(self):
+        def invoke(batch, **change):
+            event = dict(hook_event_name='PreToolUse', cwd='/src', tool_name='Bash',
+                         model='deepseek-flash', tool_use_id='one', tool_input={'command':'ls'})
+            return batch.callback(encode(dict(event, **change)))
+
+        def make():
+            args = dict(cmd='ls', tty=True)
+            return cli_scope.Batch('codex', 'attempt-1', *stream('codex', [proposal('codex', 'exec_command', args)]))
+
+        key, name, raw, facts = invoke(make())
+        self.assertEqual((key, name, v.parse(raw), facts['scope']), ('one', 'exec_command', dict(cmd='ls', tty=True), 'deny'))
+        for altered in [dict(tool_use_id='other'),dict(tool_name='apply_patch'),dict(tool_input=dict(command='pwd')),
+                        dict(model='other'), dict(hook_event_name='PostToolUse'), dict(cwd='/tmp'),
+                        dict(parent_tool_use_id='outer'), dict(tool_target_is_remote=True), dict(review_only=True),
+                        dict(agent_id='extra'), dict(tool_input=dict(command='ls', another=True))]:
+            batch = make()
+            with self.assertRaises(ValueError):
+                invoke(batch, **altered)
+            with self.assertRaises(ValueError):
+                invoke(batch)
+
+        text = '*** Begin Patch\n*** Add File: a\n+x\n*** End Patch'
+        def patch():
+            return cli_scope.Batch('codex', 'attempt-1',
+                                   *stream('codex', [proposal('codex', 'apply_patch', text)]))
+
+        options = dict(tool_name='apply_patch', tool_input=dict(command=text))
+        with self.assertRaises(ValueError):
+            invoke(patch(), **options)
+        self.assertEqual(invoke(patch(), **options, tool_target_is_remote=False)[3]['scope'], 'write')
+        with self.assertRaises(ValueError):
+            invoke(patch(), tool_name='apply_patch', tool_input=dict(command=text+'\n'), tool_target_is_remote=False)
+
+    def test_pi_event_requires_original_input_and_excludes_nested_calls(self):
+        def make():
+            return cli_scope.Batch('pi', 'attempt-1', *stream('pi', [proposal('pi', 'read', dict(path='a'))]))
+
+        event = dict(type='tool_call', toolName='read', input=dict(path='a'), toolCallId='one')
+        raw = encode(event)
+        matched = make().callback(raw)
+        self.assertEqual(matched[3]['callback_sha256'], v.sha(raw))
+        for bad in [dict(type='tool_result'), dict(input=dict(path='b')), dict(parentToolCallId='caller')]:
+            with self.assertRaises(ValueError):
+                make().callback(encode(dict(event, **bad)))
+
     def test_feedback_must_follow_the_exact_action_and_consumption_is_final(self):
         for client, name, args in [('pi', 'read', dict(path='x')), ('codex', 'exec_command', dict(cmd='ls'))]:
             call = proposal(client, name, args)

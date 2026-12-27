@@ -227,3 +227,11 @@ plan,_=cli.v.reviewed_history(root)
 print(cli.v.canonical(cli.measured(root,plan)))
 PY
 ```
+
+### 将原生事件绑定到完整提案
+
+固定版本源码表明，Pi 的 [tool_call](https://github.com/earendil-works/pi/blob/145f6b3a1f9239e82e587ad60a17290227ae1b55/packages/coding-agent/src/core/extensions/types.ts#L1251) 提供原生调用号、工具名和输入。Codex 的 [exec_command](https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/core/src/tools/handlers/unified_exec/exec_command.rs#L415) 和 [apply_patch](https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/core/src/tools/handlers/apply_patch.rs#L373) 都把内容交给 `PreToolUse` 的 `tool_input.command`。普通命令因此缺少原提案里的 `tty`、输出限制和部分执行参数。[位置判断](https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/core/src/hook_runtime.rs#L310)会为本地补丁给出 `false`，本地普通命令可以省略，缺省本身不能证明隔离。
+
+桌面 `serve_cli` 现在接收 `vote(event)`，原始 JSON 只在已核销的一批提议中按 ID 匹配。检查事件类型、工作目录、工具和命令或补丁正文，拒绝转交给子代理、嵌套事件和远端目标。权限分类仍用完整提案。原始提案字节、提供给审批方的完整规范参数和原生回调分别记录摘要。批次释放前最多保留原来流内的 8 项。此接口只供受信客机驱动调用。运行前还须独立核实本地受限工作区、程序、配置和来源，执行前须绑定实际操作，不得把回调退出当成授权。
+
+`python3 -IB benchmarks/goal/test_cli_scope.py` 和 `python3 -IB benchmarks/goal/test_attempt.py` 分别通过 7 和 34 项。合成 `tty=true` 即使文本与回调相同也拒绝。错位置、改名、非本地、嵌套、错批次、错正文和重复使用失败后停止。暂未实测正式客机事件。
