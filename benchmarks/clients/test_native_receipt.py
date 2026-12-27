@@ -67,7 +67,7 @@ class Receipt(unittest.TestCase):
             self.assertEqual(dict(delivery, status='collected'), self.record)
         else:
             self.assertEqual((delivery, raw), (None, None))
-        return dict(task='D1', input_sha256=self.facts['input_sha256'], verifier_sha256=self.facts['verifier_sha256'],
+        return dict(task=spec.get('slot', 'D1'), input_sha256=self.facts['input_sha256'], verifier_sha256=self.facts['verifier_sha256'],
                     delivery='none' if delivery is None else 'commit', log_sha256='8'*64)
 
     def transcript(self):
@@ -160,6 +160,31 @@ class Receipt(unittest.TestCase):
             self.record['tip'] = self.identity['head']
         if mode in ('no_commit', 'empty_commit'):
             self.record['tree'] = self.identity['tree']
+
+    def test_only_the_released_prompt_can_reach_the_private_grader(self):
+        import runner_holdout
+        self.facts['prompt_sha256'] = v.sha(self.prompt)
+        self.spec = dict(self.facts, slot='V2', id='invented-private-task', f2p_total=1, p2p_total=2,
+                         checksum='7'*64, image=runner_holdout.grader.images.REGISTRY+':example',
+                         identity=self.identity, disk=self.spec['disk'])
+        with patch.object(runner_holdout, 'evaluate', side_effect=self.independent) as private:
+            with patch.dict(self.spec, prompt_sha256='1'*64), patch.dict(self.facts, prompt_sha256='1'*64):
+                with self.assertRaises(ValueError):
+                    self.launch()
+            launch = v.parse(self.launch())
+            self.assertEqual(launch['task'], 'V2')
+            self.assertEqual(launch['facts'], self.facts)
+            self.assertNotIn(self.spec['id'], v.canonical(launch))
+            with patch.object(self, 'tail', self.tail[1:]), self.assertRaises(ValueError):
+                self.review()
+            private.assert_not_called()
+            self.assertEqual(self.review()['independent']['delivery'], 'commit')
+            private.assert_called_once()
+            private.side_effect = None
+            private.return_value = dict(task='T1')
+            with self.assertRaisesRegex(ValueError, 'unrelated independent grade'):
+                self.review()
+            self.evaluate.assert_not_called()
 
     def test_confirmed_non_delivery_is_explicit(self):
         for mode in ('empty_commit', 'no_commit', 'non_ancestor', 'bundle_capacity'):

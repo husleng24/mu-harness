@@ -177,3 +177,9 @@ Mac 对一次已生成的大回复仅串行发送一次 POST，依次取得开�
 双方关闭且取得 `hosted-linked.json` 后才改用 `review` 及同一组参数，只读取已保存的结果并生成私有 `proposal.json`。复查任务、作业、前序控制和判题结果，重新对照接收时的摘要。公开给总检查器的内容为去标识的两条结果以及对应公开作业的 `calibration` 模式回执。它检查位置、原始规范结果摘要、关闭、回收、作业唯一性以及空操作和参考解每项计数。不能用付费试次或另一份校准替代。
 
 `python3 -B -m unittest discover -s benchmarks/goal -p 'test_calibration*.py'` 18 项，`test_heldout_grade.py` 4 项，`test_hosted_proof.py` 5 项，`test_diagnostic_driver.py` 2 项，`benchmarks/test_verify_goal.py` 34 项通过。补入读取后替换结果的反例，原版无摘要关联，现已拒绝。原合成判题桩将发送字节和返回对象设为不同值，改为同一规范 JSON 以满足真实判题契约。没有读取真实封存题目。
+
+### 单题交付与校准共用独立核验
+
+`runner_holdout.launch_input` 核对已获准的单题来源、原盘、基线和指令。仅指令文本进入客户端输入，镜像描述及判题材料留在外层。`native_receipt` 在同一启动、收集、卸载及清理检查后选择判题器，拒绝位置不同的返回值。校准和正式任务都在 `runner_holdout._grade` 重新量出启动输入并单独核对启动、磁盘、进程退出和判题回执。核对交付时必须同时提供提交记录与匹配的 bundle，只有收集器确认未交付才传两个空值。
+
+`python3 -B benchmarks/goal/test_heldout_grade.py` 5 项、`python3 -B benchmarks/clients/test_native_receipt.py` 11 项、`python3 -B benchmarks/goal/test_runner_commit.py` 20 项通过。虚构的校准回执补入真实判题脚本要求的 `PREPARE`、`UNPACKED` 和 `COLLECTED`，脚本放在同一次项目目录下的独立临时子目录内，逐次清理。模拟提交、无交付、材料不完整、启动身份不同、卸载记录缺失和判题出错。后两类分别测得零启动和仅启动一次。保留题的启动接线及真实 KVM 验收仍待完成。

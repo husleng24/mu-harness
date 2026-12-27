@@ -29,8 +29,8 @@ def validate(spec):
     return identity
 
 
-def job(cache, archive, spec, mode, *, delivery=None, bundle=None):
-    """Only accept the reviewed output of catalog.grader_input over the private channel."""
+def material(cache, archive, spec):
+    """Read only the assigned archive directory and its matching image configuration."""
     identity = validate(spec)
     name = spec['id']
     files = catalog.selected(archive, [name])[name]
@@ -44,6 +44,13 @@ def job(cache, archive, spec, mode, *, delivery=None, bundle=None):
     metadata, _ = images.catalog(cache, {name: image})
     v.require(metadata[name]['architecture'] == 'amd64', 'wrong image architecture')
     cfg = v.parse((cache/(name+'-config.json')).read_bytes())['config']
+    return files, cfg
+
+
+def job(cache, archive, spec, mode, *, delivery=None, bundle=None):
+    """Only accept the reviewed output of catalog.grader_input over the private channel."""
+    files, cfg = material(cache, archive, spec)
+    name, identity = spec['id'], spec['identity']
     if mode == 'commit':
         v.require(delivery and delivery['base'] == identity['head'] and delivery['tree'] != identity['tree'],
                   'unrelated delivery')

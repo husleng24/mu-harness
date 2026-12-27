@@ -103,7 +103,7 @@ for mode in ('nop', 'oracle'):
 
         def execute(project, jobflag, script, diskflag, disk, expect, pin, *, timeout):
             self.assertEqual((jobflag, diskflag, expect, timeout), ('--job', '--disk', '--expect-initrd', 1800))
-            self.assertEqual(script.parent, project)
+            self.assertEqual(script.parent.parent, project)
             self.assertEqual(disk, project/'input.disk')
             self.assertEqual(pin, v.sha(script.read_bytes()))
             launches.append(script.name)
@@ -111,8 +111,8 @@ for mode in ('nop', 'oracle'):
             scores = dict(f2p_total=1, f2p_passed=solved, p2p_total=2, p2p_passed=2, reward=solved)
             body = base64.b64encode(v.canonical(scores).encode()).decode()
             return (f"JOB {pin} MEMORY_MIB 8192 CPUS 2\nACCEL_REQUEST=kvm\nINITRD {pin}\n"
-                    "ARCH=x86_64 KERNEL=fixture NET=lo\nDISK=/dev/vda RO=1 SECTORS=1\n"
-                    f"HEAD {self.spec['identity']['head']}\n{self.spec['identity']['tree']}\n"
+                    "ARCH=x86_64 KERNEL=fixture NET=lo\nDISK=/dev/vda RO=1 SECTORS=1\nPREPARE\nUNPACKED\n"
+                    f"HEAD {self.spec['identity']['head']}\n{self.spec['identity']['tree']}\nCOLLECTED\n"
                     f"{self.patch if solved else v.sha(b'')}  /mnt/logs/artifacts/model.patch\n"
                     f"VERIFIER_EXIT=0\nREWARD\n{body}\nEND_REWARD\nGUEST_EXIT=0\n").encode()
 
@@ -154,6 +154,60 @@ for mode in ('nop', 'oracle'):
                     runner.measure(folder, self.spec)
                 self.assertEqual(run.call_count, 4)
                 self.assertEqual(list(folder.iterdir()), [])
+
+    def test_one_private_trial_grades_only_the_frozen_pair(self):
+        project = self.root/'V1'
+        cache = project/'commit-grader'
+        cache.mkdir()
+        shutil.copyfile(self.archive, cache/'archive.tar.gz')
+        for tag in ('manifest', 'config'):
+            source = self.root/(self.name+'-'+tag+'.json')
+            shutil.copyfile(source, cache/source.name)
+        identity = self.spec['identity']
+        write(project/'project.json', {k: identity[k] for k in ('head', 'tree', 'disk_sha256')})
+        prompt, facts = runner.launch_input(project, self.spec)
+        self.assertEqual(prompt, self.archive_data[self.name]['instruction.md'])
+        self.assertEqual(facts, {k:self.spec[k] for k in v.TASK_DIGESTS})
+        with self.assertRaises(ValueError):
+            runner.launch_input(project, dict(self.spec, prompt_sha256='0'*64))
+        launches = []
+
+        def execute(folder, jobflag, script, diskflag, disk, expect, pin, *, timeout):
+            self.assertEqual((folder, disk, timeout), (project, project/'input.disk', 1800))
+            self.assertEqual(pin, v.sha(script.read_bytes()))
+            launches.append(script.name)
+            changed = script.name == 'commit.job'
+            rewards = dict(f2p_total=1, f2p_passed=int(changed), p2p_total=2, p2p_passed=2, reward=int(changed))
+            body = base64.b64encode(v.canonical(rewards).encode()).decode()
+            return (f"JOB {pin} MEMORY_MIB 8192 CPUS 2\nACCEL_REQUEST=kvm\nINITRD {pin}\n"
+                    "ARCH=x86_64 KERNEL=fixture NET=lo\nDISK=/dev/vda RO=1 SECTORS=1\nPREPARE\nUNPACKED\n"
+                    f"HEAD {identity['head']}\n{identity['tree']}\nCOLLECTED\n"
+                    f"{self.patch if changed else v.sha(b'')}  /mnt/logs/artifacts/model.patch\n"
+                    f"VERIFIER_EXIT=0\nREWARD\n{body}\nEND_REWARD\nGUEST_EXIT=0\n").encode()
+
+        with patch.object(runner, 'require_guest'), \
+                patch.object(runner, 'initrd', side_effect=lambda project, script, sectors: v.sha(script)), \
+                patch.object(runner.runner_grade, 'execute', side_effect=execute) as run:
+            for delivery, bundle in ((self.delivery, None), (None, self.bundle), (self.delivery, b'other')):
+                with self.assertRaises(ValueError):
+                    runner.evaluate(project, self.spec, delivery, bundle)
+            run.assert_not_called()
+            for delivery, bundle in ((None, None), (self.delivery, self.bundle)):
+                proof = runner.evaluate(project, self.spec, delivery, bundle)
+                self.assertEqual(proof['task'], 'V1')
+                self.assertNotIn(self.name, v.canonical(proof))
+                self.assertEqual(proof['delivery'], 'commit' if delivery else 'none')
+                self.assertEqual(proof['rewards']['reward'], int(bool(delivery)))
+                if delivery:
+                    self.assertTrue(proof['ancestor'])
+                    self.assertEqual({k:proof[k] for k in delivery}, delivery)
+                else:
+                    self.assertEqual(proof['tree'], identity['tree'])
+            self.assertEqual(launches, ['nop.job', 'commit.job'])
+            run.side_effect = ValueError
+            with self.assertRaises(ValueError):
+                runner.evaluate(project, self.spec, self.delivery, self.bundle)
+            self.assertEqual(run.call_count, 3)
 
     def test_receipt_needs_exact_program_boot_disk_counts_and_tree(self):
         for mode in ('nop', 'oracle', 'commit'):
