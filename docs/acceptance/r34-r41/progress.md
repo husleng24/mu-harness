@@ -10,10 +10,12 @@
 | R37 | PASS | 586636e | [交付控制](evidence/b-r37.json)、[组件](repository.md) | 无 | F 复测 |
 | R38 | PASS | 586636e | [跨平台核对](evidence/b-r38.json)、[双端清单](evidence/b-matrix.json) | 无 | F 复测 |
 | R39 | PASS | 586636e | [三对实测及反例](diagnosis.md#r39-结论) | 无 | 保留未知项及大批量反例 |
-| R40 | DOING | 378b267 | [冻结记录](candidate.md#冻结-c)、[D1 替代](trials.md#d1-c-单次替代)、[D2](trials.md#d2-c-首试)、[D3](trials.md#d3-c-首试) | [V1/B 已核对](trials.md#v1-b-首试)，V 余五次，采纳决定 | [V 三题均已校准](trials.md#v-判题控制)，先核对 V1/C |
+| R40 | DOING | 378b267 | [冻结记录](candidate.md#冻结-c)、[D1 替代](trials.md#d1-c-单次替代)、[D2](trials.md#d2-c-首试)、[D3](trials.md#d3-c-首试) | [V1 配对](candidate.md#v1-对照)，V 余四次，采纳决定 | [V 三题均已校准](trials.md#v-判题控制)，先核对 V2/C |
 | R41 | WAITING | 0916d06 客户端控制，F 未选 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | F、正式三端预检、T、终验 | 核实正式同条件权限映射 |
 
 ## 恢复检查
+
+- 2026-12-28 `6435c19` 后 [V1/C](trials.md#v1-c-首试)已登记。14 条关闭，11 项有效，余 ¥16.37362184，无预留。执行 `python3 -IB benchmarks/goal/diagnostic_driver.py status "$private"` 核对唯一账本，随后检查 `r40-v2-c-01`。下一位置 R40/V2/C。
 
 - 2026-12-28 `d97cfe0` 后[两轮计量控制](clients.md#两轮计量控制)离线回归共 835 项通过。V1/C 运行中，先核实唯一账本和 `r40-v1-c-01`。
 

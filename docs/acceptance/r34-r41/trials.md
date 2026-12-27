@@ -489,3 +489,9 @@ V1 `r40-v1-grade-06` 在[两个独立判题根中提供相同的回环地址](co
 [正式首试](https://github.com/husleng24/mu-harness/actions/runs/52174510413/job/161337183029)在 `r40-v1-b-02` 运行。[独立判题](evidence/trial-r40-v1-b-1.json)原测试 165/165，目标 0/14，未交付。70 次派发后达到请求预算，客户端退出 3。判题客机退出 0，耗时 30819 ms。[托管回执](evidence/hosted-v1-b-1.json)核对 374 次应用交换，[作业](evidence/runner-v1-b-1.json)恢复依赖 3 秒，共 978 秒。已核对关闭、挂载回收、临时文件清理和密钥删除。
 
 [轨迹](evidence/trace-r40-v1-b-1.json)中，打开许可之外核对 253 次决策。160 次读取、12 次证据读取和 29 条前台命令均已执行，52 条命令拒绝。单独复核全部命令及输出，无改动、复测或 Git 授权。250 条观察进入后续请求，末批 3 条未能进入下一轮。[用时](evidence/timing-v1-b-1.json) 641138 ms，模型 146531 ms，读取 282237 ms，拒绝 86580 ms，命令 75410 ms，其余 50380 ms。输入 1639749，缓存命中 282752，输出 34001。核销 ¥1.49865604，累计 751 次请求、¥12.87570204。按 `6a481aa16acab235e2a84b9ab18405a42d0cd9a50eee6b82fb97ed171784e5e9` 登记并复跑 `diagnostic_driver.py audit`。无未决。总检查 PARTIAL，剩 14 次。
+
+### V1 C 首试
+
+[作业](https://github.com/husleng24/mu-harness/actions/runs/52176540940/job/161343801575)在 `r40-v1-c-01` 运行。[第 35 次请求](evidence/trial-r40-v1-c-1.json)在第 164 号决策触发 `action_limit`，退出 1。没有编辑、提交或未决效果。独立判题原测试 165/165，目标 0/14，耗时 31944 ms。[托管回执](evidence/hosted-v1-c-1.json) 218 次应用交换，[作业](evidence/runner-v1-c-1.json) 701 秒，依赖恢复 2 秒。核实客机退出、卸载、临时清理及密钥删除。
+
+[轨迹](evidence/trace-r40-v1-c-1.json)共 129 条观察，103 成功、3 出错、23 拒绝，全部进入后续请求。83 次读取、5 次证据读取、18 条执行命令均已复核，无正向复测或 Git 授权。[用时](evidence/timing-v1-c-1.json) 341993 ms，模型 78862 ms，读取 170587 ms，命令 41895 ms，拒绝 23468 ms，其余 27181 ms。输入 777787，命中 96256，输出 16805。核销 ¥0.75067612。按 `28c59ef6efe31fe3df838fdefd24f8815660a467877fc7c5080bdb36163522e1` 登记，复跑 `diagnostic_driver.py audit` 通过。累计 786 次请求、¥13.62637816，预留 0。总检查 PARTIAL，剩 13 次。
