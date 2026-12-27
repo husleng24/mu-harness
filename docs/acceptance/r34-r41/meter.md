@@ -145,3 +145,9 @@ reply_bytes = client.exchange(request_id, body_bytes)
 `native_evidence.decisions` 核对 Mac 侧每项投票、账本和下一次已确认边界。`review` 独立核对启动事实、工具 OBS、实际变动、投票序列、任务终态、交付与全新判题、当次收费及诊断轨迹。复测须另外核实执行内容和版本一致性。没有实际回执或有未决效果时不得生成正式结果。`(cd benchmarks/goal && python3 -B -m unittest test_native_scope test_native_evidence)` 20 项通过，仅为离线测试。
 
 `preflight.py` 在启动客机前从实际命令读取唯一的 `-smp`、`-m`、`-nic` 及 UTC 毫秒。起初篡改其中任一参数仍可通过原验证器。现在 `native_receipt.launch` 和终态重新核对两次，要求 2 vCPU、8192 MiB 和无网络。`(cd benchmarks/clients && python3 -B -m unittest test_native_receipt)` 10 项通过。
+
+### 首次派发前登记
+
+`diagnostic_driver.py preview "$private"` 在 Mac 仅读取原封存准备的脱敏 draft。保留 A、B 以及三个诊断任务和原判题校准，V/T 的标识为承诺摘要。经隔离目录中的 `next_trial` 和总检后冻结[条件](conditions.json)与[清单](manifest.json)。计划 SHA-256 为 `0b6691e073a6dba410d922209614985eb01aa23119efecb980d89bdef55d1295`。不变的共同策略、工具链和九个输入分别复算。选择 2026-12-27 起连续 21 个上海日历日的保守空闲时窗，覆盖跨日试次与阶段间离线工作，工作日白天高峰时段一律排除。每次启动仍核对[当前定价](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)、服务版本和时间。自实测启动时刻计最多 10800 秒，不因连接等待延长。
+
+真实使用时先核对 `status`、本地原始账本和所有预检。Mac 经专用父进程管道向 `run` 传一次服务凭据。工具提案逐个审批，只返回当前试次授权。在下一个已确认边界记录票据时刻，额外保留执行命令与观察在受保护的本地目录以供判明复测。`assemble` 核对回执和逐命令复测判断，生成待复核结果，不自动关账。`python3 -IB benchmarks/goal/test_diagnostic_driver.py` 和 `python3 -IB benchmarks/goal/test_native_session.py` 覆盖真实临时 SQLite、六轮受控消息和独立 Git 权限、摘要切换、计费前拒绝、未确认执行及禁止重发。

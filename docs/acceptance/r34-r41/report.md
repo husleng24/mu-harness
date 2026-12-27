@@ -219,3 +219,16 @@ python3 -IB benchmarks/clients/check_build.py
 ### 跨机审批与交付
 
 [联动实测](connection.md#联动实测回执)在 Linux x86_64 KVM 中对四个真实 A/B 客户端实例分别核对 8 帧。两份独立评分均正确否定无关提交。Mac 与托管运行的脱敏回执一致。`python3 -IB benchmarks/clients/check_joint.py` 可复算该组控制，六组离线回归共 467 项通过。模型首试仍为 0/24，暂无采纳决定。
+
+## R34 原生单任务预演与登记
+
+[单任务控制](connection.md#单任务预演实测回执)在实际 KVM 与真正的客户端、Git 和独立判题器之间跑通，合成模型仅用于负向对照。[登记](meter.md#首次派发前登记)保留原控制与封存摘要。条件冻结后 7 项镜像篡改测试在更早的计划一致性检查处被拒绝。仅在测试的临时目录中加入该断言，再计算一份已篡改的临时计划摘要，继续验证独立的镜像来源检查。两个拒绝条件都要成立。没有改正式检查器或判题规则。
+
+Mac 上使用下面的只读命令检查恢复条件。若有在途款项或未决试次，必须先核对该次原始回执，不得再初始化。
+
+```sh
+private="$(git rev-parse --git-common-dir)/mu-r34-r41-private"
+python3 -IB benchmarks/goal/diagnostic_driver.py status "$private"
+python3 -IB benchmarks/clients/check_build.py
+python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41
+```

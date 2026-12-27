@@ -57,8 +57,16 @@ class RegisteredInputs(unittest.TestCase):
                        dict(images=8), dict(missing_bytes=1), dict(verified_blobs=1), dict(architecture='linux/arm64')):
             raw = v.canonical(dict(original, **change)).encode()
             self.registry.write_bytes(raw)
-            self.plan['sealed_preparation']['registry'] = dict(artifact='evidence/registry.json', sha256=v.sha(raw))
-            self.path.write_text(v.canonical(self.plan))
+            plan = deepcopy(self.plan)
+            plan['sealed_preparation']['registry'] = dict(artifact='evidence/registry.json', sha256=v.sha(raw))
+            if plan['plan_sha256']:
+                self.path.write_text(v.canonical(plan))
+                with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'changed frozen plan'):
+                    v.evaluate(self.root)
+                # Exercise the independent provenance checks even when the
+                # altered acquisition is rehashed into this temporary plan.
+                plan['plan_sha256'] = v.plan_digest(plan)
+            self.path.write_text(v.canonical(plan))
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'image acquisition'):
                 v.evaluate(self.root)
 

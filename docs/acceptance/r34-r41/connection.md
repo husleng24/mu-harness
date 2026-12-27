@@ -91,3 +91,9 @@ Mac 与临时 runner 的[关闭回执](evidence/linked-receipt.json)逐字节相
 [59d1067 的托管作业](https://github.com/husleng24/mu-harness/actions/runs/52069421165/job/161000553485)通过实测启动。就绪归档 17959848480 的 SHA-256 为 `1cafb48599a598d80442fd09cd7f96936f8d2eafe4254d488b85b80c71aabd6e`。Mac 在外层 HTTPS 的 `connect` 收到 `SSLEOFError`，零次发包，零次接收。内层认证未开始，已取消并核对清理日志。对这一故障仅在空的外层握手断开时允许再建连接，间隔 1、2 秒，最多三次。证书验证失败、发送或接收阶段出错立即停止，禁止重发应用帧和模型请求。以三阶段注入验证整个过程至多发送一次。
 
 `python3 -IB benchmarks/clients/hosted_receipt.py "$private" "$run" "$head" ready` 校验公开作业和临时地址，`linked` 在双向关闭后比对原始回执、DER 指纹和清理步骤。`goal.native_admission.launch` 再次核对当前计划、顺序、判题和两端实测，`assets` 重建 13 项输入。使用前还须在本机核对该次提交的全部输入、前一提交、限时和桌面身份。
+
+### 单任务预演实测回执
+
+[2d696ea 托管作业](https://github.com/husleng24/mu-harness/actions/runs/52069900781/job/161002090438)完成并清理。用 `hosted_receipt.py` 先取 `ready`，`env -i PATH=/opt/homebrew/bin:/usr/bin:/bin LC_ALL=C SSL_CERT_FILE=/etc/ssl/cert.pem "$python" -IB benchmarks/clients/native_desktop.py "$private" --run 52069900781`，再取 `linked`。`python` 是实际 Python 3.12 路径。两侧关闭回执逐字节相同。两份证书指纹、归档标识与摘要见[脱敏实测](evidence/native-rehearsal.json)，文件 SHA-256 为 `fa31988304d59be3a1c93b0cfc6521b51c5dbc0698490ea87b385d810c3f32f7`。20 次加密往返，6 次合成决策，5 次工具批准和成功观察。第 4 次请求跨过摘要切换。第 4 号动作请求实际改变文件，第 8、10 号保持该内容不变。冻结的实际提交是 `2c3c32d90cbd4026be3a008ce894bcd29ce6499b`。
+
+客户端客机 107945 ms，2 vCPU、8192 MiB、无网络，已卸载，资源组为空。第二个全新客机判题 31502 ms，原有 1404 项全过，新增 108 项全败，奖励 0。符合无关修改控制预期。生产 A、B 启动摘要经 `python3 -IB benchmarks/clients/check_build.py` 再次核对。此次无真实请求，不能填入首试。

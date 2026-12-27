@@ -1,0 +1,99 @@
+"""Offline job checks against a tiny in-memory Git history. Never push or write a workflow."""
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hosted_job as job
+
+A, B, C = ('1'*40, '2'*40, '3'*40)
+PIN, NEXT = '1'*64, '2'*64
+FIXTURE = b'''name: HTTPX native rehearsal
+branches: [bench/r34-controls-01]
+github.actor == 'husleng24' && github.event.before == 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+github.ref == 'refs/heads/bench/r34-controls-01'
+timeout-minutes: 45
+  "$root" --slot D1 --client mu-a --run "$GITHUB_RUN_ID" --pin '''+b'a'*64+b'''
+Await one rehearsal and the independent grader
+for i in {1..950}; do
+Publish only synthetic receipt
+Clear temporary test files
+'''
+
+
+class HostedJob(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(job, 'BASE', A))
+        self.enterContext(patch.object(job, '_git', side_effect=self.git))
+        self.files = {A: FIXTURE}
+        self.parents = {B: A, C: B}
+        self.tree = {}
+
+    def git(self, *args):
+        if args[0] == 'cat-file':
+            commit, name = args[-1].split(':')
+            self.assertEqual(name, '.github/workflows/deep-swe.yml')
+            return self.files[commit]
+        if args[0] == 'ls-tree':
+            rev = args[-1]
+            other = self.tree.get(rev, b'100644 blob '+A.encode()+b'\tmodule.py\0')
+            return (b'040000 tree '+rev.encode()+b'\t.github\0'
+                    b'040000 tree '+rev.encode()+b'\t.github/workflows\0'
+                    b'100644 blob '+rev.encode()+b'\t.github/workflows/deep-swe.yml\0'+other)
+        self.assertEqual(args[0], 'log')
+        rev = args[-2]
+        self.assertEqual(args[-1], '^'+A)
+        rows = []
+        while rev in self.parents:
+            rows.append(rev+' '+rev+' '+self.parents[rev])
+            rev = self.parents[rev]
+        return ('\n'.join(rows)+'\n').encode()
+
+    def test_render_and_verify_two_successive_identity_changes(self):
+        self.files[B] = job.render(A, PIN, 'D1', 'mu-a')
+        self.files[C] = job.render(B, NEXT, 'D2', 'mu-b')
+        data = self.files[C].decode()
+        self.assertIn('name: Native diagnostic trial', data)
+        self.assertIn('timeout-minutes: 255', data)
+        self.assertIn('{1..13600}', data)
+        self.assertIn('Await one trial and the independent grader', data)
+        self.assertIn('Publish only redacted receipt', data)
+        self.assertIn('--slot D2 --client mu-b', data)
+        self.assertIn('--pin '+NEXT, data)
+        report = job.verify(C, NEXT, 'D2', 'mu-b')
+        self.assertEqual([report[k] for k in ('base', 'before', 'head', 'branch')],
+                         [A, B, C, 'bench/r34-controls-01'])
+
+    def test_other_paths_modes_and_history_are_frozen(self):
+        self.files[B] = job.render(A, PIN, 'D1', 'mu-a')
+        self.files[C] = job.render(B, NEXT, 'D2', 'mu-b')
+        for bad in (b'', b'100755 blob '+A.encode()+b'\tmodule.py\0',
+                    b'100644 blob '+B.encode()+b'\tmodule.py\0', b'040000 tree '+A.encode()+b'\textra\0'):
+            with patch.dict(self.tree, {B: bad}), self.assertRaises(ValueError):
+                job.verify(C, NEXT, 'D2', 'mu-b')
+        for parent in (A, A+' '+B, 'f'*40):
+            with patch.dict(self.parents, {C:parent}), self.assertRaises(ValueError):
+                job.verify(C, NEXT, 'D2', 'mu-b')
+
+    def test_wrong_selection_extra_steps_and_repeated_pin(self):
+        self.files[B] = job.render(A, PIN, 'D3', 'mu-b')
+        for args in [(B, NEXT, 'D3', 'mu-b'), (B, PIN, 'D1', 'mu-b'), (B, PIN, 'D3', 'mu-a'),
+                     (A, PIN, 'D3', 'mu-b')]:
+            with self.assertRaises(ValueError):
+                job.verify(*args)
+        with self.assertRaises(ValueError):
+            job.render(B, PIN, 'D2', 'mu-a')
+        self.files[B] += b'new step'
+        with self.assertRaises(ValueError):
+            job.verify(B, PIN, 'D3', 'mu-b')
+
+    def test_unregistered_inputs(self):
+        for args in [(A, PIN+'\n', 'D1', 'mu-a'), ('HEAD', PIN, 'D1', 'mu-a'),
+                     (A, PIN, 'V1', 'mu-a'), (A, PIN, 'D2', 'mu-c')]:
+            with self.assertRaises(ValueError):
+                job.render(*args)
+
+
+if __name__ == '__main__':
+    unittest.main()

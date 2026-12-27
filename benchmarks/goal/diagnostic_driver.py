@@ -1,0 +1,224 @@
+"""Mac driver for one approved A/B diagnostic on an independently checked Actions job.
+
+The operator supplies an independently reviewed service observation. No command
+initializes or replaces a journal, edits the public registration, pushes a job
+or reads the provider key implicitly. Keep the whole per-run directory private.
+"""
+import argparse
+import base64
+from datetime import date, timedelta
+import os
+from pathlib import Path
+import sys
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE.parent), str(HERE.parent/"clients")]
+from clients import native_link, linked_host
+from goal import journal, native_admission, native_evidence, native_session, study_plan
+from goal.journal import v
+
+ROOT = HERE.parents[1]/'docs/acceptance/r34-r41'
+START = date(2026, 12, 27)
+DAYS = 21
+
+
+def scope():
+    """Freeze common authority, task resource limits and actual proposal rules, independent of slot."""
+    rules = ('goal/native_scope.py', 'clients/native_shell.py', 'clients/native_project.py',
+             'clients/joint_project.py', 'clients/workspace_view.py')
+    return dict(grants=['open', 'read', 'search', 'evidence', 'log', 'write', 'execute', 'git'],
+                subject='one clean public task, isolated disposable full checkout, no host or external execution',
+                delivery='separate literal Git staging or commit on read-only candidate tree, no export or publication',
+                ordinary='foreground worktree only, Git metadata read-only, cwd ., no background or stdin',
+                approval='one reviewed proposal per decision, deny unrecognized, no human hints or retries',
+                disclosure='approved task, client instructions and tools, public input, changes and observed feedback',
+                grade='fresh disconnected KVM, registered grader, delivered commit or confirmed non-delivery',
+                project=dict(cpu=2, memory_bytes=512*2**20, pids=64, swap=0, network='none',
+                             command_ms=120000, merged_output_bytes=131072, bundle_bytes=8*2**20),
+                implementation={k: v.sha((HERE.parent/k).read_bytes()) for k in rules})
+
+
+def preview(private):
+    """Read only the prior sealed preparation's redacted draft. Return a candidate without freezing it."""
+    journal.database(private)
+    draft = private/'preparation-30611a0/observation2/draft/manifest.json'
+    assets = native_admission.assets(ROOT)
+    rules = scope()
+    manifest = v.parse((ROOT/'manifest.json').read_bytes())
+    proposed = study_plan.candidate(manifest, v.parse(draft.read_bytes()), (ROOT/'approval.json').read_bytes(),
+                                    scope=rules, assets=assets,
+                                    service_days=[START+timedelta(days=n) for n in range(DAYS)])
+    return proposed, dict(scope=rules, assets=assets, first_day=START.isoformat(), days=DAYS)
+
+
+def save(folder, name, row):
+    """Write once. No replacement of unreviewed records."""
+    with (folder/name).open('xb') as output:
+        output.write((v.canonical(row)+'\n').encode())
+        output.flush()
+        os.fsync(output.fileno())
+
+
+def load(folder, name):
+    return v.parse((folder/name).read_bytes())
+
+
+def registered():
+    plan, prior = v.reviewed_history(ROOT)
+    record = load(ROOT, 'conditions.json')
+    v.require(plan['policy'] and record['scope'] == scope() and record['assets'] == native_admission.assets(ROOT)
+              and v.object_digest(record['scope']) == plan['policy']['scope_sha256']
+              and study_plan.toolchain_sha256(plan['tasks'], record['assets']) == plan['policy']['toolchain_sha256'],
+              'conditions changed')
+    return plan, prior
+
+
+def status(private):
+    plan, history = registered()
+    book = journal.Journal(private, plan)
+    print(v.canonical(dict(balance=book.status(), closed=len(history), plan=book.plan)))
+    v.require(book.closed_history() == history, 'unreviewed history')
+
+
+def deployment(folder, position, *, closed):
+    """Recheck the reviewed public job, the desktop PEM and the verified artifact copies."""
+    from clients import hosted_job
+    _, slot, version = position.split('/')
+    ready = load(folder, 'hosted-ready.json')
+    cert, key = linked_host.endpoint.private(folder)
+    v.require(ready['mode'] == 'trial' and ready['tag'] == 'ready'
+              and ready['payload_sha256'] == v.sha((folder/'ready.json').read_bytes())
+              and key.exists() != closed, 'no verified endpoint')
+    checked = hosted_job.verify(ready['head'], v.sha(cert.read_bytes()), slot, 'mu-'+version.lower())
+    if not closed:
+        return ready, checked
+    report = load(folder, 'hosted-linked.json')
+    v.require(all(report[k] == ready[k] for k in
+                  ('head', 'run', 'job', 'mode', 'client_sha256', 'server_sha256'))
+              and report['tag'] == 'linked' and report['tls'] == 'TLSv1.3' and report['cleanup'] is True
+              and report['payload_sha256'] == v.sha((folder/'checked.json').read_bytes()),
+              'unconfirmed endpoint closure')
+    return dict(deployment=checked, ready=ready, linked=report)
+
+
+def run(private, folder, position, key):
+    """Single attempt, no provider call until every admission check and the durable reserve."""
+    _, secret = linked_host.endpoint.private(folder)
+    try:
+        ready, checked = deployment(folder, position, closed=False)
+        plan, prior = registered()
+        book = journal.Journal(private, plan)
+        observed = load(folder, 'terms.json')
+        v.require(book.closed_history() == prior and position == v.ORDER[len(prior)]
+                  and position in v.ORDER[:6], 'unreviewed or unexpected trial')
+        v.require(folder.parent.resolve() == private.resolve() and key and key.isascii()
+                  and not book.events(position), 'unavailable attempt')
+        save(folder, 'started.json', dict(run=ready['run'], position=position, plan=book.plan,
+                                          launch_tree=checked['tree'], terms=v.object_digest(observed)))
+
+        def admit(raw):
+            nonlocal session
+            boot, launch, _ = native_admission.launch(ROOT, position, plan, raw, scope=scope())
+            v.require(session is None, 'repeated launch')
+            save(folder, 'boot.json', boot)
+            session = native_session.Session(ROOT, private, ready['run'], position, plan, boot, launch,
+                                             observed, key, grants=frozenset(scope()['grants']))
+            print('Verified native admission', position, flush=True)
+            return session
+
+        session = None
+        channel = linked_host.connection(folder, ready['run'])
+        counts, raw, proof = native_link.conversation(channel, admit)
+        save(folder, 'checked.json', proof)
+        # Preserve the authenticated grade even if later evidence review stops.
+        save(folder, 'private.json', dict(counts=counts, receipt=base64.b64encode(raw).decode(),
+                                          votes=session.scope.votes, confirmed=session.confirmed,
+                                          ended=session.ended, grants=session.grants, commands=session.commands))
+        save(folder, 'capture.json', session.finish(counts, raw))
+        print('Authenticated private receipt', position, counts, v.canonical(book.status()), flush=True)
+    finally:
+        secret.unlink(missing_ok=True)
+
+
+def assemble(private, folder, position, retests):
+    """Prepare a private redacted proposal after checking the independent closure.
+
+    Supply reviewed command IDs, including a negative finding for each ordinary
+    execution which did not verify a revision. This step never dispatches,
+    publishes to results.jsonl, or closes the journal.
+    """
+    proof = deployment(folder, position, closed=True)
+    plan, prior = registered()
+    book = journal.Journal(private, plan)
+    start = load(folder, 'started.json')
+    observed = load(folder, 'terms.json')
+    v.require(position == v.ORDER[len(prior)] and folder.parent.resolve() == private.resolve()
+              and start == dict(run=proof['ready']['run'], position=position, plan=book.plan,
+                                launch_tree=proof['deployment']['tree'], terms=v.object_digest(observed)),
+              'different start')
+    boot, launch, grader = native_admission.launch(ROOT, position, plan, (folder/'boot.json').read_bytes()[:-1],
+                                                   scope=scope())
+    receipt = load(folder, 'private.json')
+    capture = load(folder, 'capture.json')
+    raw = base64.b64decode(receipt['receipt'], validate=True)
+    events = book.events(position)
+    rows = [row for row in book.native_intents(position) if row['stream'] == capture['native']['stream']]
+    v.require(len(rows) == 1+sum(receipt['counts']) and len(rows) < proof['linked']['exchanges']
+              and len(events) == len(receipt['grants']) == receipt['counts'][0]
+              and book.status()['pending'] is None and set(receipt['commands']) == set(map(str, retests)),
+              'incomplete study evidence')
+    intents = [r['intent'] for r in rows if r['intent']['kind'] == 'model']
+    for grant, event, intent in zip(receipt['grants'], events, intents, strict=True):
+        end = study_plan.service_deadline(plan['policy'], boot['boot_ms'], event['settled_ms'],
+                                           **{k: observed[k] for k in ('model', 'rates', 'reserve_rates')})
+        v.require(grant['deadline_ms'] == end and observed['checked_ms'] <= event['reserved_ms']
+                  and grant['id'] == event['id'] == intent['id'] and grant['plan_sha256'] == book.plan
+                  and grant['body_sha256'] == intent['request_sha256'] == intent['client_sha256']
+                  and intent['reply_sha256'] == intent['wire_sha256'], 'different disclosure or settlement')
+    votes = native_evidence.decisions(receipt['votes'], rows,
+                                       {int(k): t for k, t in receipt['confirmed'].items()}, retests)
+    proof.update(terms=observed, boot_sha256=v.object_digest(boot), receipt_sha256=v.sha(raw),
+                 votes_sha256=v.object_digest(receipt['votes']), grants_sha256=v.object_digest(receipt['grants']),
+                 intents_sha256=v.object_digest(rows), ledger_sha256=v.meter_digest(events))
+    checked = native_evidence.review(plan, position, launch, boot, raw, capture, rows, events, votes,
+                                      ended_ms=receipt['ended'], grader=grader, clearance=dict(
+                                          source='live', isolated=True, authorized=True, cleanup=True,
+                                          pending=False, proof_sha256=v.object_digest(proof)))
+    return dict(proof=proof, **checked)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('operation', choices=('preview', 'status', 'run', 'assemble'))
+    parser.add_argument('private', type=Path)
+    parser.add_argument('--folder', type=Path)
+    parser.add_argument('--position', choices=v.ORDER[:6])
+    args = parser.parse_args()
+    if args.operation == 'preview':
+        plan, conditions = preview(args.private)
+        print(v.canonical(dict(plan=plan['plan_sha256'], policy=plan['policy'], conditions=conditions)))
+    elif args.operation == 'status':
+        status(args.private)
+    elif args.operation == 'run':
+        # Read once from a private parent pipe. Never use argv, a runner
+        # variable or a credential inherited by child processes.
+        key = sys.stdin.buffer.read(4097)
+        v.require(0 < len(key) <= 4096, 'missing study credential')
+        run(args.private, args.folder, args.position, key.decode('ascii'))
+    else:
+        tests = {int(k): flag for k, flag in load(args.folder, 'retests.json').items()}
+        proposal = assemble(args.private, args.folder, args.position, tests)
+        save(args.folder, 'proposal.json', proposal)
+        print(v.canonical(proposal['score']))
+
+
+if __name__ == '__main__':
+    os.umask(0o077)
+    try:
+        main()
+    except Exception as error:
+        trace = error.__traceback__
+        while trace:
+            print(Path(trace.tb_frame.f_code.co_filename).name, trace.tb_lineno, flush=True)
+            trace = trace.tb_next
+        sys.exit('Diagnostic stopped '+type(error).__name__)
