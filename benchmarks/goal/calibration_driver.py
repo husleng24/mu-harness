@@ -2,6 +2,7 @@
 import argparse
 import os
 from pathlib import Path
+import ssl
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -69,6 +70,19 @@ def review(private, folder, slot, locked, store, archive):
                 checks={name: True}, details={name: pair})
 
 
+def _failure(error):
+    # The TLS boundary intentionally wraps SSL errors. Keep the error class
+    # and numeric certificate failure, never the peer's text or host name.
+    reason = 'Calibration stopped '+type(error).__name__
+    cause = error.__context__
+    if isinstance(cause, ssl.SSLError):
+        reason += ' '+type(cause).__name__
+        code = getattr(cause, 'verify_code', None)
+        if type(code) is int:
+            reason += ' code='+str(code)
+    return reason
+
+
 if __name__ == '__main__':
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
@@ -93,4 +107,4 @@ if __name__ == '__main__':
             d.save(args.folder, 'proposal.json', record)
             print('Reviewed calibration', args.slot, v.sha((args.folder/'proposal.json').read_bytes()))
     except Exception as error:
-        sys.exit('Calibration stopped '+type(error).__name__)
+        sys.exit(_failure(error))

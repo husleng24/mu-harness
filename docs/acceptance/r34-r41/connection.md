@@ -281,3 +281,9 @@ python3 -IB benchmarks/goal/test_native_evidence.py
 [作业](https://github.com/husleng24/mu-harness/actions/runs/52133890604/job/161206880647) 的[缓存](evidence/cache-d3-c-before-open.json)与[步骤](evidence/runner-d3-c-before-open.json)核对两个缓存命中，至等待 138 秒。以下为北京时间。Mac `pmset -g log` 显示 2026-12-27 23:59:48 进入 Maintenance Sleep。客机 12 月 28 日 00:00:23 才发布地址，00:05:21 等待失败，清理成功。Mac 见到已失败作业，在校验 ready 时停止。期间出现多次维护唤醒，无法从轮询的本地耗时推断已附着。
 
 本地 `r40-d3-c-01` 只有身份、公开摘要和费率文件。无 ready、started、模型请求、执行意图、预留或未结记录。逐项核实 `Journal.events`、`native_intents` 都为空，`closed_history` 对上 11 条，唯一账本 ¥10.33650288，剩余 ¥19.66349712。检查临时私钥为该次目录中的普通文件后已删除。生产首试未消耗。核对 Mac 处于接电、开盖状态。原 `caffeinate -i` 仅阻止空闲睡眠。临时使用 `caffeinate -is -t 1200` 检查系统睡眠断言，后续中继子进程使用 `caffeinate -is -w "$$"`，用 `pmset -g assertions` 核对。未更改电源设置，不保持显示器点亮。重新检查时间、服务价格、注册历史、空账及缓存容量，同一客户和工作流只替换前序提交与一次性公开身份。
+
+### V1 初次附着
+
+[离线校准作业](https://github.com/husleng24/mu-harness/actions/runs/52152422064/job/161266198215) 在确认 ready 后，Mac 记录 2 次 `client_connecting`、其中 1 次 `client_tls_eof`，无 `client_connected` 和 `client_sent`。最终上层仅有 `ValueError`，不能确定末次具体原因。第一次内层握手前已经停止，没有发出题目或模型请求，`r40-v1-grade-01` 无判题、无私钥。[取消与清理](evidence/runner-v1-cal-before-connect.json) 不计入判题对照。账本 12 条仍关闭，681 请求，无预留。
+
+本地 `calibration_driver` 保留 TLS 包装前的异常类别及证书核验数值码，不收集主机名、异常正文、密钥或题面。`python3 -B benchmarks/goal/test_calibration_driver.py` 新增合成错误脱敏检查，先失败后 5 项通过。下一次准备使用新客机、新密钥。首次连接前在 300 秒附着窗口内预留 30 秒给临时路由。未改变证书校验、曝光范围、重发规则或测试时限。

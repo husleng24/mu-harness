@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-28 `d90e808` 后 V1 [第一次准备](connection.md#v1-初次附着)在连接前中止。已取消并核对客机清理、零发送，余额不变。`r40-v1-grade-02` [作业](https://github.com/husleng24/mu-harness/actions/runs/52152625114) 重新准备，核对原回执后再写入。
+
 - 2026-12-28 `e003ed1` 后 D3/C 已核销并复核。D 有效 9 个，均失败，另有 3 次无效，681 请求，¥11.37704600，无预留。总检 `PARTIAL` 缺 15 项有效结果。[D 对照](candidate.md#d3-对照与-d-组汇总)没有交付改善。`holdout_ready` 允许校准 V。`r40-v1-grade-01` 仅准备 V1 [两项离线对照](https://github.com/husleng24/mu-harness/actions/runs/52152422064)，尚未放行 V 付费请求，T 封存。
 
 - 2026-12-28 `67fc3b3` 后只读耗时分解可用于已关账的 V 和 T 中的 μ。`python3 -B -m unittest discover -s benchmarks/diagnosis` 26 项通过，D3/B 的 `timing.py` 输出用 `cmp` 核对，与已有回执逐字节相同。R40/D3/C 正在等独立判题，未放行 V。

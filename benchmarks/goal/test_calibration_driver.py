@@ -1,5 +1,6 @@
 """Synthetic desktop calibration. No real assignment, connection, journal or key."""
 from pathlib import Path
+import ssl
 import sys
 import tempfile
 import unittest
@@ -33,6 +34,17 @@ class Desktop(unittest.TestCase):
             return_value=(self.proof['ready'], self.proof['deployment'])))
         self.send = self.enterContext(patch.object(c.heldout_link, 'calibrate',
             return_value=(b'{"rows":["nop","oracle"]}', dict(run='1234'))))
+
+    def test_redact_connection_failure(self):
+        cause = ssl.SSLCertVerificationError('private.example')
+        cause.verify_code = 62
+        outer = ValueError('unknown assignment')
+        outer.__context__ = cause
+        self.assertEqual(c._failure(outer), 'Calibration stopped ValueError SSLCertVerificationError code=62')
+        outer.__context__ = OSError('private.example')
+        self.assertEqual(c._failure(outer), 'Calibration stopped ValueError')
+        outer.__context__ = ssl.SSLEOFError('private.example')
+        self.assertEqual(c._failure(outer), 'Calibration stopped ValueError SSLEOFError')
 
     def test_release_once_and_review_only_after_matching_closure(self):
         c.run(*self.args)
