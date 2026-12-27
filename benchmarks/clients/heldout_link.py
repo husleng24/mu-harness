@@ -86,7 +86,7 @@ def calibrate(channel, spec):
 
 def run(control, *, prepared=None):
     """Start the reviewed calibration on a disposable KVM runner. Publish only the TLS receipt."""
-    import runner_holdout
+    import runner_probe as runner_holdout
 
     folder = control.folder
     endpoint = linked_host.endpoint
