@@ -182,6 +182,21 @@ class HostedJob(unittest.TestCase):
             with self.assertRaises(ValueError):
                 job.verify(e, '4'*64, 'D3', 'mu-b')
 
+    def test_diagnostic_tree_never_becomes_a_paid_launch_or_a_final_tree(self):
+        self.files[A] = FIXTURE.replace(b'  "$root"', b'benchmarks/clients/native_runner.py\n  "$root"')
+        self.tree[C] = b'100644 blob '+C.encode()+b'\tprobe.py\0'
+        with patch.object(job, 'BEFORE_CACHE', A), patch.object(job, 'CACHE_TREE', job._tree(B)), \
+                patch.object(job, 'PROBE', job._tree(C)):
+            self.files[B] = job.render(A, PIN, 'D3', 'mu-a')
+            self.files[C] = job.render(B, NEXT, 'V1', 'calibration')
+            report = job.verify(C, NEXT, 'V1', 'calibration')
+            self.assertTrue(report['diagnostic'])
+            self.assertNotIn('product', report)
+            for slot, client in [('V1', 'mu-b'), ('V2', 'calibration'), ('T1', 'calibration')]:
+                self.files[C] = job.render(B, NEXT, slot, client)
+                with self.assertRaises(ValueError):
+                    job.verify(C, NEXT, slot, client, version='B')
+
     def test_final_product_cannot_change_or_go_back_to_validation(self):
         d, e = '4'*40, '5'*40
         self.parents.update({d: C, e: d})

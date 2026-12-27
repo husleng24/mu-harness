@@ -30,6 +30,8 @@ VALIDATION = {
     'B': bytes.fromhex('3e6b304338c6471c9d1207a1b85a61b2b3b24b967924a44131253674a06a68ac'),
     'C': bytes.fromhex('a0c4d52e655b1a07cfd080a2cdd6bfb9e3126a1955e2ce97777704f813045beb'),
 }
+# Post-verifier counters only. This input can never start a paid job or score.
+PROBE = bytes.fromhex('4331bab9e08b05d37120202bfece318c97360e7e87436b16bd593b19de39b612')
 RESTORE_TOOLS = b"""      - name: Restore public client inputs
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: tools
@@ -177,7 +179,10 @@ def _history(head):
             if phase == 'T':
                 _check(slot.startswith('T'))
             elif slot[0] in 'VT':
-                _check(cached and actual in VALIDATION.values())
+                if actual == PROBE:
+                    _check(cached and slot == 'V1' and client == 'calibration')
+                else:
+                    _check(cached and actual in VALIDATION.values())
                 phase, locked = slot[0], actual
             else:
                 _check(phase == 'D')
@@ -187,7 +192,9 @@ def _history(head):
             last = commit
             report = dict(base=BASE, before=parent, head=commit, tree=tree, branch=BRANCH,
                           workflow_sha256=hashlib.sha256(raw).hexdigest(), pin=pin, slot=slot, client=client)
-            if phase in 'VT':
+            if actual == PROBE:
+                report['diagnostic'] = True
+            elif phase in 'VT':
                 product, = [name for name, digest in VALIDATION.items() if digest == actual]
                 report['product'] = product
     _check(last == head)

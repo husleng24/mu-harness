@@ -41,6 +41,13 @@ def run(private, folder, slot, locked, store, archive):
     try:
         channel = d.linked_host.connection(folder, ready['run'])
         raw, tls = heldout_link.calibrate(channel, spec)
+        if job.get('diagnostic'):
+            signal = v.parse(raw)
+            v.require(signal['diagnostic'] is True and signal['slot'] == slot and v.canonical(signal).encode() == raw,
+                      'not a probe receipt')
+            d.save(folder, 'checked.json', tls)
+            d.save(folder, 'diagnostic.json', signal)
+            return
         d.save(folder, 'observed.json', dict(pair_sha256=v.sha(raw), tls_sha256=v.object_digest(tls)))
         d.save(folder, 'checked.json', tls)
         with (folder/'pair.json').open('xb') as out:
@@ -56,6 +63,7 @@ def review(private, folder, slot, locked, store, archive):
     """Rebuild one local proposal from the same assignment and the closed, verified job."""
     plan, spec = _assign(private, folder, slot, locked, store, archive)
     proof = d.verified_endpoint(folder, slot, 'calibration', plan, closed=True)
+    v.require(not proof['deployment'].get('diagnostic'), 'diagnostic cannot calibrate a grader')
     v.require(d.load(folder, 'started.json') == _binding(plan, spec, proof['ready'], proof['deployment']),
               'changed calibration')
     raw = (folder/'pair.json').read_bytes()

@@ -81,6 +81,20 @@ def validation(folder, version):
         dest.write_bytes(hosted_job._git('cat-file', 'blob', build+':benchmarks/clients/'+name))
 
 
+def probe(folder):
+    """Only a diagnostic overlay, applied on top of the validation B tree."""
+    package = folder/'benchmarks/goal'
+    client = folder/'benchmarks/clients'
+    package.mkdir(parents=True)
+    client.mkdir(parents=True)
+    for module in ('runner_probe.py', 'grade_signals.py'):
+        shutil.copyfile(HERE/module, package/module)
+    source = (HERE.parent/'clients/heldout_link.py').read_bytes()
+    v.require(source.count(b'import runner_holdout') == 1, 'changed calibration entry point')
+    (client/'heldout_link.py').write_bytes(source.replace(b'import runner_holdout',
+                                                        b'import runner_probe as runner_holdout'))
+
+
 def export(folder):
     specs = controls(ROOT / "docs/acceptance/r34-r41")
     package = folder / "benchmarks/goal"

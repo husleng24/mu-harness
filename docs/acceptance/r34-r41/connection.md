@@ -297,3 +297,11 @@ python3 -IB benchmarks/goal/test_native_evidence.py
 本地 `calibration_driver` 保留 TLS 包装前的异常类别及证书核验数值码，不收集主机名、异常正文、密钥或题面。`python3 -B benchmarks/goal/test_calibration_driver.py` 新增合成错误脱敏检查，先失败后 5 项通过。下一次准备使用新客机、新密钥。首次连接前在 300 秒附着窗口内预留 30 秒给临时路由。未改变证书校验、曝光范围、重发规则或测试时限。
 
 [第二次准备](https://github.com/husleng24/mu-harness/actions/runs/52152625114/job/161266870541) 获取到 `SSLCertVerificationError code=20`，连接和发送计数都是零。`ssl.get_default_verify_paths()` 返回 `cafile=None, capath=None`。与 `channel_test.post` 相同的 `SSLContext(PROTOCOL_TLS_CLIENT).load_default_certs()` 在默认环境加载零张根证书。显式采用 D 组使用的系统 `/etc/ssl/cert.pem` 后加载 123 张，核对 `CERT_REQUIRED` 和主机名验证开启。只改 Mac 侧校准命令，撤去没有证据支持的额外等待，保留单次连接和停止约束。[取消、清理](evidence/runner-v1-cal-no-roots.json) 与私钥删除已确认。
+
+### 单独定位验证题判题故障
+
+普通回执仅保留判题计数和日志摘要。两项对照均全败时，仅凭摘要不能判断失败发生在路径、依赖、资源、测试执行还是报告生成。`runner_export.probe` 在已核对的 B 校准树上只替换 `heldout_link` 的判题入口，增加 `runner_probe.py` 和 `grade_signals.py`。`hosted_job.PROBE` 固定这棵完整公开树，仅准入 V1 的离线校准作业。公开差异不含任务、题面、判据或结果。
+
+专用客机仅重放原空操作。原始判题输出结束后，以同一无特权用户从有限的日志文件和标准输入计数。每份至多读取 8 MiB 加一个探测字节，超限不输出不完整统计，不跟随报告链接。只允许固定的类型、计数和原空操作对应摘要经认证连接回到 Mac。`diagnostic.json` 不产生 `pair.json`，`review` 也拒绝该部署。诊断结果不得用于判分。
+
+`python3 -B benchmarks/goal/test_runner_probe.py` 4 项，`test_calibration_driver.py` 6 项，`benchmarks/clients/test_hosted_job.py` 13 项。覆盖重复、篡改、未知字段、非预期任务、付费错用和诊断冒充校准。`python3 -IB` 从独立临时分支导出的真实文件验证导入。

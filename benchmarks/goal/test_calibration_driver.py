@@ -71,6 +71,18 @@ class Desktop(unittest.TestCase):
             c.review(*self.args)
         self.send.assert_called_once()
 
+    def test_diagnostic_never_creates_a_pair_or_a_reviewable_grade(self):
+        self.proof['deployment']['diagnostic'] = True
+        self.send.return_value = (b'{"diagnostic":true,"slot":"V2"}', dict(run='1234'))
+        c.run(*self.args)
+        self.assertFalse(self.key.exists())
+        self.assertTrue((self.folder/'diagnostic.json').is_file())
+        self.assertFalse((self.folder/'pair.json').exists())
+        self.endpoint.return_value = self.proof
+        with self.assertRaisesRegex(ValueError, 'diagnostic cannot calibrate'):
+            c.review(*self.args)
+        self.grades.assert_not_called()
+
     def test_pending_or_completed_control_cannot_release_or_connect(self):
         for target, key, value in [(self.checks, 'R40/C/linux/grade_V2', {}),
                                    (self.trials, 'R40/D2/C', [dict(success=None)])]:
