@@ -194,3 +194,9 @@ D 的启动仍先量出客机输入，再开放连接。V/T 的题单不得随�
 `python3 -B -m unittest discover -s benchmarks/clients -p 'test_native*.py'`、`test_heldout_link.py`、`test_runner_cache.py` 及 `benchmarks/goal` 下的 `test_heldout_grade.py`、`test_runner_commit.py`、`test_calibration_driver.py`、`test_diagnostic_driver.py` 分别过 76、8、5、5、20、3、2 项。两种输入在进程内各走一次真实 TLS 和合成两轮客户端，均收到一次拒绝并正常收尾。未解封实题。
 
 在临时公开目录再覆盖 `native_link.py`、`native_runner.py`、`native_receipt.py`。初次误将仅校准入口的导入清单用于完整客户端，发现原客户端本就加载合成夹具使用的计量模块。重新对照 `3d4342b`，两版完整客户端导入的七项 `goal` 模块相同，夹具和计量模块逐字节不变。单独校准仍只导入 `goal.inventory` 和 `goal.seal`。临时副本不含题单、私有账本、密钥、审批文件、供应商传输或桌面驱动。隔离导入与 `--help` 通过。
+
+### 桌面交接与二次核对
+
+`diagnostic_driver.py run` 的保留题须额外给 `--assignment "$locked" "$store" "$archive"`，均为本机已有材料。公开 D 题拒收此参数。V 先核对唯一账本与注册历史，再按 `next_position` 核对顺序、前置校准和冻结状态，`catalog.grader_input` 复核当前唯一位置的承诺、原盘与工作树，和已校准的原盘、起点一致后才发出。交接不授予执行权限。真实启动测量回来后，按 `next_trial` 再次核对顺序、平台与可执行文件。校准回执、客户端轨迹和关闭证明必须属于各自作业，原有 D 配对只取 D 轨迹。
+
+合成 V1 在修改前止于 `invalid diagnostic admission`。修改后测试了正常启动、欠缺第三项校准、提前 V2、起点漂移、交错身份、少交或多交材料。六组 `python3 -B` 测试分别为 `benchmarks/test_verify_goal.py` 34 项、`-m unittest discover -s` 依次指定 `benchmarks/goal` 342、`benchmarks/clients` 283、`benchmarks/diagnosis` 21、`tests/guest` 15、`tests/restricted` 3，共 698 项通过。真实 V 尚未解封。

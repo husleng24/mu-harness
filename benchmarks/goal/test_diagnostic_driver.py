@@ -80,6 +80,30 @@ class Driver(unittest.TestCase):
             with self.assertRaises(ValueError):
                 driver.check_reviews(private, receipt, capture)
 
+    def test_desktop_releases_only_the_exact_reviewed_next_assignment(self):
+        plan, prior, inputs = dict(plan_sha256='a'*64), [], (Path('seal'), Path('probe'), Path('archive'))
+        grade = dict(identity={'head':'b'*40}, disk={'disk_sha256':'d'*64})
+        spec = dict(grade, slot='V1')
+        with patch.object(v, 'next_position', return_value=(plan, prior, grade)) as check, \
+                patch('goal.catalog.grader_input', return_value=spec) as release:
+            self.assertIsNone(driver.assignment(plan, prior, 'R39/D1/B', 1, None))
+            for position, paths in [('R40/V1/B', None), ('R39/D1/B', inputs), ('R41/T1/Pi', inputs)]:
+                with self.assertRaises(ValueError):
+                    driver.assignment(plan, prior, position, 1, paths)
+            release.assert_not_called()
+            check.side_effect = ValueError('order')
+            with self.assertRaises(ValueError):
+                driver.assignment(plan, prior, 'R40/V1/B', 1, inputs)
+            release.assert_not_called()
+            check.side_effect = None
+            self.assertEqual(driver.assignment(plan, prior, 'R40/V1/B', 1, inputs), spec)
+            check.assert_called_with(driver.ROOT, 'R40/V1/B', trial=1)
+            release.assert_called_once_with(driver.ROOT, *inputs, 'V1')
+            for wrong in [dict(slot='V2'), dict(disk={}), dict(identity={})]:
+                release.return_value = dict(spec, **wrong)
+                with self.assertRaises(ValueError):
+                    driver.assignment(plan, prior, 'R40/V1/B', 1, inputs)
+
     def test_durable_output_is_never_replaced(self):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)

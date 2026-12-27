@@ -29,7 +29,7 @@ class Admission(unittest.TestCase):
         tasks = self.manifest['tasks']
         for slot in v.TASKS[3:]:
             tasks[slot] = {k: v.object_digest([slot, k]) for k in v.TASK_DIGESTS}
-        for slot in v.TASKS[:3]:
+        for slot in v.TASKS:
             tasks[slot]['prompt_sha256'] = v.sha(('fixture '+slot).encode())
         self.manifest['policy'] = dict(max_tokens=393216, max_requests=70, network='no-network',
                                        cpu=2, memory_bytes=8192*2**20, accelerator='kvm',
@@ -45,7 +45,8 @@ class Admission(unittest.TestCase):
         _, slot, version = position.split('/')
         name = 'mu-'+version.lower()
         task = self.manifest['tasks'][slot]
-        identity = self.checks['R34/A/linux/grade_'+slot]['identity']
+        group = 'R34/A/linux' if slot[0] == 'D' else 'R40/C/linux'
+        identity = self.checks[group+'/grade_'+slot]['identity']
         inventory = {k: self.prior[k] for k in ('installed_files', 'installed_sha256', 'entries', 'sources', 'builds')}
         return dict(inventory, task=slot, name=name, arch='x86_64', accelerator='kvm', prompt='fixture '+slot,
                     task_sha256=task['prompt_sha256'], facts={k: task[k] for k in v.TASK_DIGESTS},
@@ -79,6 +80,22 @@ class Admission(unittest.TestCase):
             for field in attempt.PLATFORM:
                 self.assertEqual(flat[field], self.manifest['policy'][field])
             self.history[position] = [dict(success=False)]
+
+    def test_validation_requires_all_calibrations_and_the_exact_next_boot(self):
+        self.history.update({key: [dict(success=False)] for key in v.ORDER[:9]})
+        self.checks['R40/C/linux/candidate'] = {}
+        for slot in ('V1', 'V2', 'V3'):
+            self.checks['R40/C/linux/grade_'+slot] = dict(identity=dict(
+                head='a'*40, tree='b'*40, disk_sha256=self.manifest['tasks'][slot]['input_sha256']))
+        _, _, control = self.admit('R40/V1/B')
+        self.assertEqual(control, self.checks['R40/C/linux/grade_V1'])
+        with self.assertRaises(ValueError):
+            self.admit('R40/V2/B')
+        with self.assertRaises(ValueError):
+            self.admit('R40/V1/B', tree='f'*40)
+        del self.checks['R40/C/linux/grade_V3']
+        with self.assertRaises(ValueError):
+            self.admit('R40/V1/B')
 
     def test_candidate_requires_its_own_product_in_the_same_b_slot(self):
         pin = self.manifest['native_builds']

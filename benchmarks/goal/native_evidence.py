@@ -1,4 +1,4 @@
-"""Join one measured D diagnostic to its live meter, independent grade and R39 trace.
+"""Join one measured μ trial to its live meter, independent grade and R39 trace.
 
 Offline only. Never dispatch, retry, settle, publish or close a study position.
 """
@@ -18,7 +18,7 @@ def _fields(row, names):
 def _launch(plan, task, version, launch, boot, receipt, grader):
     policy, assignment = plan['policy'], plan['tasks'][task]
     v.check_launch(plan, version, launch)
-    v.check_control(plan, 'R34/A/linux', 'grade_'+task, grader)
+    v.check_control(plan, v.grader_group(task), 'grade_'+task, grader)
     facts = {k: assignment[k] for k in v.TASK_DIGESTS}
     v.require(v.live(launch) and v.live(boot) and policy['service'] == 'DeepSeek'
               and plan['plan_sha256'] == v.plan_digest(plan)
@@ -216,7 +216,7 @@ def review(manifest, position, launch, boot, raw, capture, rows, events, votes, 
     Require the exact admitted manifest and Attempt launch, verify_launch's boot,
     authenticated native_receipt.review bytes, and unmodified AttemptCapture.finish
     with its changes from that receipt. Pass Journal.events and native_intents for
-    this stream alone, and the already verified grade_Dn control as grader.
+    this stream alone, and the already verified calibration control as grader.
     votes maps each integer authorization request (including 0) to mode (str),
     manual and retest (bool), and confirmed_ms at the first subsequent ready
     boundary. Use decisions() to reconcile Scope.votes and the command review.
@@ -236,7 +236,7 @@ def review(manifest, position, launch, boot, raw, capture, rows, events, votes, 
     artifact. An amendment alone does not prove that the first trial was invalid.
     """
     try:
-        v.require(position in v.DIAGNOSTICS and type(raw) is bytes and 0 < len(raw) <= 262144,
+        v.require(position in v.MU_TRIALS and type(raw) is bytes and 0 < len(raw) <= 262144,
                   'unsupported diagnostic')
         if v.integer(trial, 1) > 1:
             v.fingerprint(replaces_sha256)

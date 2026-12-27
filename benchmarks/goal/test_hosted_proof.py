@@ -28,6 +28,14 @@ class HostedProof(unittest.TestCase):
         self.data['proof_sha256'] = v.object_digest(self.proof)
         return hosted_proof.check(self.proof, self.data, self.policy)
 
+    def test_only_registered_mu_pairings_have_trial_paths(self):
+        for version in ('B', 'C'):
+            self.assertEqual(hosted_proof.path('V1', version, 1),
+                             f'evidence/hosted-v1-{version.lower()}-1.json')
+        for slot, version in [('V1', 'A'), ('V4', 'B'), ('D3', 'Pi'), ('T1', 'C')]:
+            with self.assertRaises(ValueError):
+                hosted_proof.path(slot, version, 1)
+
     def test_disposal_does_not_imply_a_native_terminal(self):
         root = Path(__file__).resolve().parents[2]/'docs/acceptance/r34-r41'
         proof = v.parse((root/'evidence/hosted-d1-a-1.json').read_bytes())

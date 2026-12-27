@@ -1,4 +1,4 @@
-"""Offline admission of one authenticated public D launch. No journal or provider access."""
+"""Offline admission of one authenticated μ launch. No journal or provider access."""
 from pathlib import Path
 
 from clients import check_build, native_desktop
@@ -50,14 +50,14 @@ def assets(root):
 
 
 def launch(root, position, manifest, raw, *, scope, trial=1):
-    """Return the private boot, flat Attempt launch and reviewed grader for the next D trial.
+    """Return the private boot, flat Attempt launch and reviewed grader for the next μ trial.
 
     Supply authenticated native_receipt.launch bytes and the actual shared
     policy object. The caller verifies freshness against boot_ms and owns
     the transport, approvals, budget, service window and final receipt.
     """
     root = Path(root)
-    v.require(position in v.DIAGNOSTICS and type(scope) is dict and scope
+    v.require(position in v.MU_TRIALS and type(scope) is dict and scope
               and type(raw) is bytes and 0 < len(raw) <= 65536, 'invalid diagnostic admission')
     stage, slot, version = position.split('/')
     _, current, checks, _, history = v._review(root)

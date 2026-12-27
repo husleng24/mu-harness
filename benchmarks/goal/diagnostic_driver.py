@@ -1,4 +1,4 @@
-"""Mac driver for one approved D diagnostic on an independently checked Actions job.
+"""Mac driver for one approved μ trial on an independently checked Actions job.
 
 The operator supplies an independently reviewed service observation. No command
 initializes or replaces a journal, edits the public registration, pushes a job
@@ -107,7 +107,24 @@ def verified_endpoint(folder, slot, client, *, closed):
     return dict(deployment=checked, ready=ready, linked=report)
 
 
-def run(private, folder, position, key, *, trial=1):
+def assignment(plan, prior, position, trial, paths):
+    """Release only the calibrated next task to an admitted desktop. D already has public inputs."""
+    v.require(position in v.MU_TRIALS, 'unexpected client or position')
+    if position in v.DIAGNOSTICS:
+        v.require(paths is None, 'unexpected private inputs')
+        return None
+    from goal import catalog
+    v.require(paths is not None and len(paths) == 3, 'missing sealed inputs')
+    current, history, grader = v.next_position(ROOT, position, trial=trial)
+    v.require(v.canonical(current) == v.canonical(plan) and history == prior, 'changed study')
+    slot = position.split('/')[1]
+    spec = catalog.grader_input(ROOT, *paths, slot)
+    v.require(spec['slot'] == slot and all(v.canonical(spec[k]) == v.canonical(grader[k])
+                                          for k in ('disk', 'identity')), 'different calibrated task')
+    return spec
+
+
+def run(private, folder, position, key, *, trial=1, inputs=None):
     """Single attempt, no provider call until every admission check and the durable reserve."""
     _, secret = linked_host.endpoint.private(folder)
     try:
@@ -115,10 +132,10 @@ def run(private, folder, position, key, *, trial=1):
         plan, prior = registered()
         book = journal.Journal(private, plan)
         observed = load(folder, 'terms.json')
-        v.require(book.closed_history() == prior
-                  and position in v.DIAGNOSTICS, 'unreviewed or unexpected trial')
+        v.require(book.closed_history() == prior, 'unreviewed trial')
         v.require(folder.parent.resolve() == private.resolve() and key and key.isascii()
                   and not book.events(position, trial=trial), 'unavailable attempt')
+        spec = assignment(plan, prior, position, trial, inputs)
         save(folder, 'started.json', dict(run=ready['run'], position=position, trial=trial, plan=book.plan,
                                           launch_tree=checked['tree'], terms=v.object_digest(observed)))
 
@@ -145,7 +162,7 @@ def run(private, folder, position, key, *, trial=1):
         from clients import hosted_job, native_desktop
         if checked['before'] == hosted_job.BEFORE_CACHE:
             save(folder, 'transport.json', native_desktop.interrupted_probe(channel))
-        counts, raw, proof = native_link.conversation(channel, admit)
+        counts, raw, proof = native_link.conversation(channel, admit, assignment=spec)
         save(folder, 'checked.json', proof)
         # Preserve the authenticated grade even if later evidence review stops.
         save(folder, 'private.json', dict(counts=counts, receipt=base64.b64encode(raw).decode(),
@@ -258,7 +275,8 @@ def main():
     parser.add_argument('operation', choices=('preview', 'status', 'run', 'assemble'))
     parser.add_argument('private', type=Path)
     parser.add_argument('--folder', type=Path)
-    parser.add_argument('--position', choices=v.DIAGNOSTICS)
+    parser.add_argument('--position', choices=v.MU_TRIALS)
+    parser.add_argument('--assignment', type=Path, nargs=3, metavar=('LOCKED', 'STORE', 'ARCHIVE'))
     parser.add_argument('--trial', type=int, choices=(1, 2, 3), default=1)
     args = parser.parse_args()
     if args.operation == 'preview':
@@ -271,7 +289,7 @@ def main():
         # variable or a credential inherited by child processes.
         key = sys.stdin.buffer.read(4097)
         v.require(0 < len(key) <= 4096, 'missing study credential')
-        run(args.private, args.folder, args.position, key.decode('ascii'), trial=args.trial)
+        run(args.private, args.folder, args.position, key.decode('ascii'), trial=args.trial, inputs=args.assignment)
     else:
         tests = {int(k): flag for k, flag in load(args.folder, 'retests.json').items()}
         proposal = assemble(args.private, args.folder, args.position, tests, trial=args.trial)

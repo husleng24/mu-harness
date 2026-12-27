@@ -76,7 +76,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('private', type=Path)
     parser.add_argument('folder', type=Path)
-    parser.add_argument('position', choices=v.DIAGNOSTICS)
+    parser.add_argument('position', choices=v.MU_TRIALS)
     parser.add_argument('trial', type=int, choices=(1, 2, 3))
     parser.add_argument('digest')
     args = parser.parse_args()

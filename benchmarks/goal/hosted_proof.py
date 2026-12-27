@@ -1,10 +1,10 @@
-"""Recheck the redacted cross-links of an independently collected D trial."""
+"""Recheck the redacted cross-links of an independently collected μ trial."""
 import re
 from .journal import v
 
 
 def path(task, version, number):
-    v.require(task in v.TASKS[:3] and version in v.MU_SLOT, 'unexpected hosted task')
+    v.require(any(p.split('/')[1:] == [task, version] for p in v.MU_TRIALS), 'unexpected hosted task')
     return f'evidence/hosted-{task.lower()}-{version.lower()}-{v.integer(number, 1)}.json'
 
 

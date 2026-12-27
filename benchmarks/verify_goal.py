@@ -23,6 +23,7 @@ DIAGNOSTICS = [p for p in ORDER if p.split('/')[1].startswith('D')]
 # B and its single-factor candidate share a UID, source path and build recipe.
 # Version identity is bound by the measured sources and executable.
 MU_SLOT = {'A': 'mu-a', 'B': 'mu-b', 'C': 'mu-b'}
+MU_TRIALS = [p for p in ORDER if p.split('/')[2] in MU_SLOT]
 CTEST = ['release', 'asan_tools', 'asan_store', 'asan_standalone']
 LONG = {f'{prefix}_{storage}': (mode, storage) for storage in ['ram', 'sqlite']
         for prefix, mode in [('long', 'decision'), ('checkpoint', 'checkpoint')]}
@@ -891,8 +892,12 @@ def control_order(name, attempts, checks):
                 'missing validation before final controls')
 
 
+def grader_group(task):
+    return {'D': 'R34/A/linux', 'V': 'R40/C/linux', 'T': 'R41/F/linux'}[task[0]]
+
+
 def before_trial(stage, task, checks):
-    grader = {'D': 'R34/A/linux/', 'V': 'R40/C/linux/', 'T': 'R41/F/linux/'}[task[0]]
+    grader = grader_group(task)+'/'
     require(all(f'{grader}grade_{task[0]}{i}' in checks for i in range(1, 4)), 'missing prior grader controls')
     if stage == 'R39':
         require(all(group+'/'+name in checks for group, names in CONTROLS.items()
@@ -972,12 +977,8 @@ def amendment_links(manifest):
     return links
 
 
-def next_trial(root, position, launch, *, trial=1):
-    """Check one explicit attempt against the same evidence used for scoring.
-
-    Return the frozen manifest and ordered paid history to match to the private
-    journal. This does not grant data access, an action or a model dispatch.
-    """
+def next_position(root, position, *, trial=1):
+    """Check order and grading prerequisites before disclosing any assignment."""
     _, m, checks, attempts, prior = _review(Path(root))
     require(m['plan_sha256'] and integer(trial, 1) <= 3, 'invalid attempt')
     if trial == 1:
@@ -990,8 +991,13 @@ def next_trial(root, position, launch, *, trial=1):
     stage, task, version = position.split('/')
     require(all(group+'/'+name in checks for group in A_SUITES for name in CONTROLS[group]),
             'incomplete baseline controls')
-    before_trial(stage, task, checks)
-    check_launch(m, version, launch)
+    return m, prior, before_trial(stage, task, checks)
+
+
+def next_trial(root, position, launch, *, trial=1):
+    """Recheck the position and the actual launch. No grant or model dispatch."""
+    m, prior, _ = next_position(root, position, trial=trial)
+    check_launch(m, position.split('/')[2], launch)
     return m, prior
 
 
@@ -1098,7 +1104,7 @@ def _review(root):
     revisions = amendment_links(m)
     for amendment in m['amendments']:
         key = amendment['position']
-        if 'native_builds' in m and key in DIAGNOSTICS:
+        if 'native_builds' in m and key in MU_TRIALS:
             from goal import hosted_proof
             run = hosted_proof.amendment(root, m, amendment)
             require(run not in hosted_runs, 'repeated preflight')
@@ -1190,7 +1196,7 @@ def _review(root):
         if scored['success'] is None:
             invalid_predecessors[position, number+1] = row['sha256']
         prior.append((position, number, row['sha256'], scored['success'] is None, data['ledger_sha256']))
-        if 'native_builds' in m and position in DIAGNOSTICS and scored['success'] is None:
+        if 'native_builds' in m and position in MU_TRIALS and scored['success'] is None:
             from goal import hosted_proof
             path = hosted_proof.path(task, version, number)
             run = hosted_proof.interrupted(parse(evidence_bytes(root, path)), data, m['policy'])
@@ -1198,7 +1204,7 @@ def _review(root):
             hosted_runs.add(run)
             files.add(path)
         # Count failures, exclude proven external faults, retain approved substitutes.
-        if position in DIAGNOSTICS and scored['success'] is not None:
+        if position in MU_TRIALS and scored['success'] is not None:
             if 'native_builds' in m or 'trace' in data:
                 # A first attempt can be reconciled before R39 is available.
                 # Enforce its own trace link at that earlier closure boundary.
@@ -1220,7 +1226,8 @@ def _review(root):
                 require(run not in hosted_runs and path not in files, 'reused hosted run')
                 hosted_runs.add(run)
                 files.add(path)
-            diagnostic_trials[task, version] = data
+            if position in DIAGNOSTICS:
+                diagnostic_trials[task, version] = data
     require(set(history) == set(pins), 'missing original calibration')
     for key, linked in revisions.items():
         require(invalid_predecessors.get(key) == linked,
