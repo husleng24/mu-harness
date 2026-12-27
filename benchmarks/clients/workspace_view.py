@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import signal
 import stat
+import subprocess
 
 import guest
 import joint_project as project
@@ -109,8 +110,34 @@ def attach(tag, *, collector):
     successful view. Any error stops the guest, including failed cleanup.
     """
     project._guest()
-    guest.check(type(tag) is str and re.fullmatch(r'(mu-a|mu-b|pi|codex)-(yes|no)', tag)
+    guest.check(type(tag) is str and re.fullmatch(r'(mu-a|mu-b|pi|codex)-(yes|no|study)', tag)
                 and type(collector) is bool, 'workspace assignment')
     name = tag.rsplit('-', 1)[0]
     uid = COLLECTOR if collector else guest.CLIENTS[name]
     _install('/work/'+tag, '/mnt/app' if collector else '/src', uid, collector)
+
+
+def collect(capacity):
+    """Collect under the frozen mapped identity into an independent output directory."""
+    project._guest()
+    output = Path('/mnt/collection-output/collection')
+    guest.check(os.statvfs('/mnt/app').f_flag & os.ST_RDONLY and not project.GROUP.exists(), 'delivery unfrozen')
+    script = Path('/collect.sh').read_text()
+    cmd = ['/usr/bin/setpriv', '--nnp', '/usr/sbin/chroot', '--userspec=1011:1011',
+           '--groups=', '/mnt', '/bin/bash', '-eu', '-c', script, 'collect', '/app', '/collection-output']
+    process = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, timeout=30, env=project.ENV)
+    guest.check(process.returncode == 0, 'delivery collector')
+    receipt = output/'receipt.json'
+    bundle = output/'candidate.bundle'
+    info = receipt.lstat()
+    guest.check(info.st_uid == COLLECTOR and stat.S_ISREG(info.st_mode) and 0 < info.st_size <= 1024,
+                'delivery receipt')
+    body = receipt.read_bytes()
+    guest.check(body.endswith(b'\n') and len(body.splitlines()) == 1, 'delivery record')
+    if not os.path.lexists(bundle):
+        return body, b''
+    info = bundle.lstat()
+    guest.check(info.st_uid == COLLECTOR and stat.S_ISREG(info.st_mode) and 0 < info.st_size <= capacity,
+                'delivery bundle')
+    return body, bundle.read_bytes()

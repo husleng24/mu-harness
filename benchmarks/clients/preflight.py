@@ -134,7 +134,9 @@ def machine(inputs, profile):
     return guest.checked(inputs / "vmlinuz-virt", pins["vmlinuz-virt"]), args
 
 
-def run(cache, inputs, runtime, profile, *, project=None, edits=False, delivery=False, linked=False):
+def run(cache, inputs, runtime, profile, *, project=None, edits=False, delivery=False, linked=False, study=False):
+    if study and (not delivery or linked):
+        raise ValueError("Diagnostic requires a dedicated client launch")
     if linked and not delivery:
         raise ValueError("Linked mode requires delivery")
     if edits and delivery:
@@ -181,15 +183,24 @@ def run(cache, inputs, runtime, profile, *, project=None, edits=False, delivery=
                     import collect
                     base = json.loads((project / "project.json").read_bytes())["head"]
                     image.add("collect.sh", 0o100400, collect.script(base).encode())
-                    image.add("joint-command", 0o100444, delivery_fixture.COMMAND.encode())
+                    if study:
+                        task = (project / "study-task").read_bytes()
+                        if not (0 < len(task) <= 16390 and task.startswith((b"mu-a\n", b"mu-b\n"))):
+                            raise ValueError("Unexpected diagnostic assignment")
+                        image.add("study-task", 0o100444, task)
+                    else:
+                        image.add("joint-command", 0o100444, delivery_fixture.COMMAND.encode())
                 else:
                     image.add("joint-command", 0o100444, client.COMMAND.encode())
                 image.add("project.json", 0o100400, (project / "project.json").read_bytes())
                 files = [("guest.py", "guest.py", 0o100644), ("attempt_wire.py", "attempt_wire.py", 0o100644)]
                 if delivery:
-                    files.extend((name, name, 0o100644) for name in (
-                        "workspace_view.py", "native_shell.py", "native_project.py", "joint_project.py", "joint_shell.py", "edit_fixture.py", "edit_job.py", "delivery_fixture.py"))
-                    files.extend([("delivery_job.py", "job", 0o100755), ("delivery_work.sh", "work-job", 0o100600),
+                    common = ("workspace_view.py", "native_shell.py", "native_project.py", "joint_project.py")
+                    modules = ("native_channel.py", "native_frames.py") if study else (
+                        "joint_shell.py", "edit_fixture.py", "edit_job.py", "delivery_fixture.py")
+                    files.extend((name, name, 0o100644) for name in common+modules)
+                    job = "native_job.py" if study else "delivery_job.py"
+                    files.extend([(job, "job", 0o100755), ("delivery_work.sh", "work-job", 0o100600),
                                   ("native_shell.py", "proof-shell", 0o100755)])
                 elif edits:
                     # There is no command interpreter available to the edit fixture.
@@ -221,8 +232,8 @@ def run(cache, inputs, runtime, profile, *, project=None, edits=False, delivery=
             # A linked fixture requires a live decision on the trusted console for each frame.
             print("HOST_GUEST", arch, args[args.index("-accel")+1].split(",")[0], flush=True)
             start = time.monotonic()
-            subprocess.run(args, cwd=folder, stdin=None if linked else subprocess.DEVNULL,
-                           check=True, timeout=ledger.CONTROL_SECONDS)
+            subprocess.run(args, cwd=folder, stdin=None if linked or study else subprocess.DEVNULL,
+                           check=True, timeout=11400 if study else ledger.CONTROL_SECONDS)
             print("HOST_ELAPSED_MS", int((time.monotonic()-start)*1000), flush=True)
         else:
             ledger.run(args, folder, proof, arch=arch)
@@ -239,6 +250,7 @@ def main():
     mode.add_argument("--edits", action="store_true")
     mode.add_argument("--delivery", action="store_true")
     mode.add_argument("--linked-delivery", action="store_true")
+    mode.add_argument("--native-study", action="store_true")
     options = parser.parse_args()
     if options.project and (options.guest != "x86_64-kvm" or not options.inputs):
         parser.error("Joint control requires an explicit KVM profile and inputs")
@@ -246,8 +258,8 @@ def main():
         parser.error("Both offline guest directories are required for boot")
     if options.inputs:
         run(options.cache, options.inputs, options.runtime_inputs, options.guest,
-            project=options.project, edits=options.edits, delivery=options.delivery or options.linked_delivery,
-            linked=options.linked_delivery)
+            project=options.project, edits=options.edits, study=options.native_study,
+            delivery=options.delivery or options.linked_delivery or options.native_study, linked=options.linked_delivery)
     else:
         packages(options.cache, arch=options.guest.partition("-")[0])
 

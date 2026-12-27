@@ -27,7 +27,24 @@ class Study(linked_host.Delivery):
     def __init__(self, folder, run, pin, launch):
         super().__init__(folder, run, pin)
         self.launch = launch
+        self.marks = set()
         self.ready = self.closed = False
+
+    def process(self, args, env):
+        # Require actual boot measurements before provisioning the temporary
+        # connection. The client remains at its initial open permission.
+        check(args[-1] == self.flag and not self.thread.ident)
+        measure = self.launch
+
+        def attach(raw):
+            self.launch = None
+            verified = measure(raw)
+            print('Study launch verified', flush=True)
+            self._attach()
+            return verified
+
+        self.launch = attach
+        return self._worker(args, env)
 
     def _wait(self):
         while not self.failed.is_set():
@@ -84,6 +101,21 @@ class Study(linked_host.Delivery):
             if not line.startswith(b'EXCHANGE '):
                 # Includes the frozen Git bundle encoded once for the collector.
                 check(len(transcript)+len(line) <= 16*1048576)
+                for marker, signals in (
+                    ('source', (b'SOURCE mu-a',)), ('built', (b'BUILD mu-b',)),
+                    ('disks', (b'JOINT_DISKS=verified',)), ('work', (b'WORKSPACE=ext4',)),
+                    ('view', (b'MAPPED_VIEW',)), ('prepared', (b'NATIVE_READY',)),
+                    ('end', (b'NATIVE_END ',)), ('collection', (b'NATIVE_COLLECTION ',)),
+                    ('exit', (b'GUEST_EXIT=0',)), ('argument', (b'Invalid argument',)),
+                    ('namespace', (b'workspace namespace failed',)), ('mapping', (b'workspace owner',)),
+                    ('flags', (b'unexpected workspace mount',)), ('attach', (b'mount_setattr', b'move_mount')),
+                    ('helper', (b'project helper failed',)), ('proxy', (b'invalid native shell exchange',)),
+                    ('mount', (b'mounting', b'cannot mount', b'cannot remount')),
+                    ('permission', (b'Permission denied', b'Operation not permitted')),
+                    ('dependency', (b'ModuleNotFoundError', b'ImportError', b'No such file')),
+                    ('deadline', (b'Timeout',)), ('failed', (b'Traceback', b'ValueError', b'OSError'))):
+                    if any(s in line for s in signals):
+                        self.marks.add(marker)
                 transcript += line
                 continue
             tag, body = line[9:-1].removesuffix(b'\r').split(b' ', 1)

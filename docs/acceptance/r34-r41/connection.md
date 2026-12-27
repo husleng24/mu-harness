@@ -77,3 +77,9 @@ Mac 与临时 runner 的[关闭回执](evidence/linked-receipt.json)逐字节相
 `native_frames` 限定一条原生请求、对应序号和回复。单次批准的工作树执行权限与 Git 权限分开传递。`native_link` 只在既有双向认证连接中传本次启动、模型、工具、批准和判题材料。终端日志和候选 Git 对象不转发。外层连接预留 300 s 附着、600 s 构建、10800 s 试次、1800 s 判题，每个空轮询等 4 s。实际试次还要受服务时窗、原始期限和账本约束。原固定控制时限保持不变。
 
 `attempt_capture` 在 Mac 内存记录单次请求和响应的对应关系。工具提议、投票、OBS、后续可见内容分别复核，脱敏轨迹只保留摘要和计数。修改和复测必须另有独立观测。`(cd benchmarks/clients && python3 -B -m unittest test_native_frames test_native_link test_attempt_capture)` 共 15 项，覆盖真实 TLS 内存会话、临时总账、拒绝和断线、整段 1 MiB 回复、参数错配与末轮核对。没有外网模型调用。
+
+### 单任务原生预演
+
+在同一公开临时分支复用 `deep-swe.yml`，仍为无凭据托管作业。D1 的 `mu-a` 读取 `httpx/__init__.py`，插入一行与题目无关的注释，回读，检查状态，经另一项批准提交。Mac 上 `native_desktop.py` 核对服务端身份、构建清单、磁盘、基线、题面后，才用 `native_rehearsal.py` 作六次固定合成回复。`native_job.py` 在客机内分离原生客户端和项目身份，每次变更完成并取得工作树摘要后才放行下一步。工作树摘要与 Git 历史分别核对。`native_receipt.py` 核对冻结采集、卸载和进程退出后才请求独立判题。预期为 1404/1404、0/108、奖励 0。任何阶段中断都保留失败，不派发模型。
+
+[884258a 的托管作业](https://github.com/husleng24/mu-harness/actions/runs/52067911007/job/160995735783)确认 187 项客户端输入、D1 磁盘与题面。临时连接服务在就绪前停止，未观察到客户端运行。后续改为在实测启动信息齐全后才开启连接，公开日志仅列固定阶段和错误类别。Mac 端会话私钥已清除。

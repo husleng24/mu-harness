@@ -136,18 +136,36 @@ class FixtureServer(HTTPServer):
         self.failed = True
 
 
+def endpoint_stop(output):
+    """Only a fixed category, never the endpoint address, remote body or log."""
+    lower = output.lower()
+    for marker, category in (('too many', 'throttled'), ('status code 429', 'throttled'), ('timeout', 'timeout'),
+                             ('x509', 'certificate'), ('lookup', 'resolution'), ('refused', 'refused'),
+                             ('failed to request quick tunnel', 'provisioning'),
+                             ('failed to create quick tunnel', 'provisioning')):
+        if marker in lower:
+            return category
+    return 'closed'
+
+
 def ready(folder, server, endpoint):
     name = folder/'cloud.log'
     deadline = time.monotonic()+60
     while time.monotonic() < deadline:
-        check(endpoint.poll() is None and name.stat().st_size < 262144)
+        if name.stat().st_size >= 262144:
+            phase('endpoint_capacity')
+            raise ValueError('endpoint capacity')
         output = name.read_text(errors='replace')
+        if endpoint.poll() is not None:
+            phase('endpoint_'+endpoint_stop(output))
+            raise ValueError('unavailable endpoint')
         domain = re.search(r'https://('+HOST+r')(?=[\s/]|$)', output)
         if domain and 'Registered tunnel connection' in output:
             publish(folder/'ready.json', dict(run=server.run_id, host=domain[1],
                                               certificate=private(folder)[0].read_text()))
             return
         time.sleep(0.25)
+    phase('endpoint_deadline')
     raise TimeoutError('no public endpoint')
 
 

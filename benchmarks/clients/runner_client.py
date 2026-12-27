@@ -26,7 +26,7 @@ def edit_facts(tag, facts, allowed):
     return dict(facts, case=tag, created=int(allowed))
 
 
-def guest_report(lines):
+def guest_report(lines, *, study=False):
     selected = list(check_receipts._records(lines))
     kinds = [k for k, _ in selected]
     v.require(kinds == ["HOST_GUEST", "Linux", "BUILD", "BUILD", "memory.peak", "count",
@@ -36,7 +36,8 @@ def guest_report(lines):
     v.require(values[0] == "x86_64 kvm" and values[1].split()[-2:] == ["x86_64", "GNU/Linux"]
               and values[11:14] == ["0", "0", "0"], "guest not clean")
     elapsed = check_receipts._number(values[14])
-    v.require(elapsed < 300000, "edit control deadline")
+    # The study includes the 600 s build and one 3 h session. Keep the original control limit.
+    v.require(elapsed < (11400000 if study else 300000), "client guest deadline")
     builds = {}
     for key, row in zip(("mu-a", "mu-b"), values[2:4], strict=True):
         name, digest = row.split()

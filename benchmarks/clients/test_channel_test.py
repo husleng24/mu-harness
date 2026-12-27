@@ -40,6 +40,11 @@ class FixedEndpoint(unittest.TestCase):
                 self.assertEqual(control.client(client, '1234'), peer.receipt())
                 self.assertEqual(send.call_count, 3)
 
+    def test_setup_errors_never_return_untrusted_details(self):
+        for text, category in (("status code 429", "throttled"), ("x509", "certificate"),
+                               ("timeout", "timeout"), ("unexpected", "closed")):
+            self.assertEqual(control.endpoint_stop(text+" https://private.trycloudflare.com"), category)
+
     @patch.object(control.http.client, 'HTTPSConnection')
     @patch.object(control.urllib.request, 'proxy_bypass', return_value=False)
     @patch.object(control.urllib.request, 'getproxies', return_value={'https': 'http://127.0.0.1:9999'})
