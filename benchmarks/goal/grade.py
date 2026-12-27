@@ -80,7 +80,18 @@ def job(cache, archive, name, control, *, delivery=None, bundle=None):
     return program(name, material(archive, name), cfg, source['image'], control, delivery, bundle)
 
 
-def program(name, files, cfg, image, control, delivery, bundle):
+# The disconnected grading image must resolve localhost inside its own
+# root. Only copy the two fixed loopback entries from the pinned guest.
+LOOPBACK = """test -d /mnt/etc
+test ! -L /mnt/etc
+test ! -L /mnt/etc/hosts
+test "$(sha256sum /etc/hosts)" = "b69b2c741be48691edabe3771c644c70473ccd6aa8effd9f17cc07fa129917f9  /etc/hosts"
+rm -f /mnt/etc/hosts
+cp /etc/hosts /mnt/etc/hosts
+"""
+
+
+def program(name, files, cfg, image, control, delivery, bundle, *, loopback_hosts=False):
     """Generate the same guest script from authenticated D or released holdout inputs."""
     spec = tomllib.loads(files["task.toml"].decode())
     collect, = spec["verifier"]["collect"]
@@ -119,6 +130,8 @@ mkdir -m 1777 /mnt/dev/shm
 chmod 1777 /mnt/tmp
 chown -R 1000:1000 /mnt/app /mnt/logs /mnt/data /mnt/root
 '''
+    if loopback_hosts:
+        program += LOOPBACK
     if name == "eicrud-keyset-pagination-cursor":
         # MongoDB rotates existing files on startup. Give it a bounded, empty
         # log mount, leaving the image's system log directory untouched.

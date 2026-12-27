@@ -32,6 +32,12 @@ VALIDATION = {
 }
 # Post-verifier counters only. This input can never start a paid job or score.
 PROBE = bytes.fromhex('4331bab9e08b05d37120202bfece318c97360e7e87436b16bd593b19de39b612')
+# Both products after this probe share the same grader-only localhost fix.
+AFTER_PROBE = 'cdd65c478d1049dbad2ae8af815f5d86abb27c17'
+RECHECK = {
+    'B': bytes.fromhex('a4d7e231b5243ae727c54d5e297a70036de5809466d63307f79ddd7115b5b1b7'),
+    'C': bytes.fromhex('8f15be20e65781e95b3dbec331e0c11a2705e7a74b7f72a7ffdefa045e968d45'),
+}
 RESTORE_TOOLS = b"""      - name: Restore public client inputs
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: tools
@@ -147,13 +153,16 @@ def _history(head):
     pins = {ARGS.search(source)[3].decode()}
     last, report, cached = BASE, None, False
     if head != BASE:
-        phase = 'D'
+        phase, products = 'D', VALIDATION
         locked = _tree(BASE)
         lines = _git('log', '--first-parent', '--no-notes', '--no-show-signature', '--no-color',
                      '--format=%H %T %P', head, '^'+BASE).decode('ascii').strip().splitlines()
         for row in reversed(lines):
             commit, tree, parent = row.split()
             _check(parent == last)
+            if parent == AFTER_PROBE:
+                _check(phase == 'V' and locked == PROBE)
+                products = RECHECK
             # This exact Git object is an offline build, with no desktop
             # identity or trial. Keep all previously consumed pins.
             if parent == BEFORE_C_BUILD:
@@ -180,9 +189,9 @@ def _history(head):
                 _check(slot.startswith('T'))
             elif slot[0] in 'VT':
                 if actual == PROBE:
-                    _check(cached and slot == 'V1' and client == 'calibration')
+                    _check(cached and products is VALIDATION and slot == 'V1' and client == 'calibration')
                 else:
-                    _check(cached and actual in VALIDATION.values())
+                    _check(cached and actual in products.values())
                 phase, locked = slot[0], actual
             else:
                 _check(phase == 'D')
@@ -195,7 +204,7 @@ def _history(head):
             if actual == PROBE:
                 report['diagnostic'] = True
             elif phase in 'VT':
-                product, = [name for name, digest in VALIDATION.items() if digest == actual]
+                product, = [name for name, digest in products.items() if digest == actual]
                 report['product'] = product
     _check(last == head)
     return source, pins, report, cached

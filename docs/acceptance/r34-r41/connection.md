@@ -305,3 +305,11 @@ python3 -IB benchmarks/goal/test_native_evidence.py
 专用客机仅重放原空操作。原始判题输出结束后，以同一无特权用户从有限的日志文件和标准输入计数。每份至多读取 8 MiB 加一个探测字节，超限不输出不完整统计，不跟随报告链接。只允许固定的类型、计数和原空操作对应摘要经认证连接回到 Mac。`diagnostic.json` 不产生 `pair.json`，`review` 也拒绝该部署。诊断结果不得用于判分。
 
 `python3 -B benchmarks/goal/test_runner_probe.py` 4 项，`test_calibration_driver.py` 6 项，`benchmarks/clients/test_hosted_job.py` 13 项。覆盖重复、篡改、未知字段、非预期任务、付费错用和诊断冒充校准。`python3 -IB` 从独立临时分支导出的真实文件验证导入。
+
+### V1 回环解析对照
+
+[非计分作业](https://github.com/husleng24/mu-harness/actions/runs/52171468049) 的[回执](evidence/probe-v1.json)与初次拒绝的空操作核对了仓库版本、判题器、输入、空补丁和计数。重新得到 0/165、0/14。证书、34 次交换、[客机回收](evidence/runner-v1-probe.json)已确认。38076 字节的判题程序输出有 10 次名称解析、4 次回环相关、2 次配置和 2 次 Node 错误特征。匹配可能重叠，不能由数量推断单独失败数。其余原始日志留在一次性客机内，销毁后不保留。
+
+`tests/guest/amd64/boot.py` 在外层客机设置了 IPv4 和 IPv6 的 localhost。判题时 chroot 进入独立根，原 V1 装配不提供这份文件。对 V1 的空操作、参考解和正式提交统一复制这份经过摘要核对的客机文件。先拒绝目录和目标链接，移除一次性判题根的旧目录项后复制，避免写入别名。没有复制 Mac 或 runner 配置，没有修改域名服务器、联网能力、题目、交付流程或判据。只针对判题根，不改变客户端客机或其他题目的生成脚本。
+
+`test_only_affected_grader_supplies_guest_loopback_for_all_outcomes` 首次预期复制一次实际为零，改动后六项 `test_heldout_grade.py` 通过，同时核对三种生成结果除新增片段外逐字节一致。`test_grade.py` 9 项，`test_runner_commit.py` 20 项，`test_hosted_job.py` 13 项。原 V 树和独立诊断树仍可回溯，`cdd65c4` 后要求 `hosted_job.RECHECK` 对应的完整公开树。用 `runner_export.py validation B|C OUTPUT` 分别覆盖在先前同版本快照上，仅 `grade.py`、`heldout_grade.py` 变化。B/C 之间仍仅三份产品源码与清单不同。

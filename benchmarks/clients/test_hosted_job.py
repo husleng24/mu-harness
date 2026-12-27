@@ -192,6 +192,15 @@ class HostedJob(unittest.TestCase):
             report = job.verify(C, NEXT, 'V1', 'calibration')
             self.assertTrue(report['diagnostic'])
             self.assertNotIn('product', report)
+            d = '4'*40
+            self.parents[d] = C
+            self.tree[d] = b'100644 blob '+d.encode()+b'\tnew.py\0'
+            with patch.object(job, 'AFTER_PROBE', C), patch.object(job, 'RECHECK', {'B': job._tree(d)}):
+                self.files[d] = job.render(C, '3'*64, 'V1', 'calibration')
+                self.assertEqual(job.verify(d, '3'*64, 'V1', 'calibration')['product'], 'B')
+                self.tree.pop(d)
+                with self.assertRaises(ValueError):
+                    job.verify(d, '3'*64, 'V1', 'calibration')
             for slot, client in [('V1', 'mu-b'), ('V2', 'calibration'), ('T1', 'calibration')]:
                 self.files[C] = job.render(B, NEXT, slot, client)
                 with self.assertRaises(ValueError):

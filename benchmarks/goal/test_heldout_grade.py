@@ -73,6 +73,19 @@ for mode in ('nop', 'oracle'):
                                       input=v.canonical(self.spec).encode(), cwd=self.root, env={}, timeout=15)
         self.assertEqual(raw.decode().splitlines(), expected)
 
+    def test_only_affected_grader_supplies_guest_loopback_for_all_outcomes(self):
+        for mode in ('nop', 'oracle', 'commit'):
+            kwargs = dict(delivery=self.delivery, bundle=self.bundle) if mode == 'commit' else {}
+            original = grader.job(self.root, self.archive, dict(self.spec, slot='V2'), mode, **kwargs)
+            actual = grader.job(self.root, self.archive, self.spec, mode, **kwargs)
+            copy = b'cp /etc/hosts /mnt/etc/hosts'
+            self.assertEqual(actual.count(copy), 1)
+            self.assertIn(b'test ! -L /mnt/etc/hosts', actual)
+            self.assertLess(actual.index(copy), actual.index(b'inside /bin/bash'))
+            self.assertEqual(actual.replace(grade.LOOPBACK.encode(), b''), original)
+            self.assertIn(b'test "$(ls /sys/class/net)" = lo', actual)
+            self.assertNotIn(b'resolv.conf', actual)
+
     def test_same_program_rejects_assignment_drift_and_keeps_oracle_separate(self):
         with self.assertRaises(ValueError):
             grade.material(self.archive, self.name)
