@@ -19,13 +19,23 @@ def specs(original):
     return original.replace(OLD, NEW)
 
 
-def shell():
-    """Test only the immutable loader layout as uid 1000 with no project, environment or writable mount."""
+def libc_script(original):
+    require(original.count(OLD) == 1 and 'AS_NEEDED' in original, 'unexpected Debian linker script')
+    return original.replace(OLD, NEW)
+
+
+def shell(*, compile_test=False):
+    """Check loading and linking as uid 1000 without a project or host data."""
+    script = 'test ! -e /lib64; '
+    if compile_test:
+        script += "echo 'int main(void){return 0;}' | cc -x c - -o /scratch/check; /scratch/check; "
+    script += 'echo ready'
     args = ['setpriv', '--nnp', '/usr/bin/bwrap', '--unshare-all', '--unshare-user', '--unshare-cgroup',
             '--disable-userns', '--assert-userns-disabled', '--new-session', '--die-with-parent',
             '--cap-drop', 'ALL', '--clearenv', '--ro-bind', '/usr', '/runtime', '--symlink', 'runtime', '/usr',
             '--ro-bind', '/lib', '/lib', '--ro-bind', '/bin', '/bin', '--dev-bind', '/dev/null', '/dev/null',
-            '--remount-ro', '/', '--', '/bin/bash', '-ec', 'test ! -e /lib64; echo ready']
+            '--setenv', 'PATH', '/usr/bin:/bin', '--setenv', 'TMPDIR', '/scratch', '--tmpfs', '/scratch',
+            '--remount-ro', '/', '--', '/bin/bash', '-ec', script]
     return subprocess.run(args, user=1000, group=1000, extra_groups=[], cwd='/', capture_output=True, timeout=10)
 
 
@@ -72,6 +82,19 @@ def install():
     result = shell()
     require(count > 0 and result.returncode == 0 and result.stdout == b'ready\n', 'unusable toolchain')
     print('LOADER bash and cc verified', count, flush=True)
+    # Glibc's development package references the loader again as a linker
+    # input. A successful compile outside the three mounts cannot prove this.
+    script = Path('/usr/lib/x86_64-linux-gnu/libc.so')
+    require(not script.is_symlink() and script.is_file(), 'unknown libc script')
+    configured = libc_script(script.read_text())
+    before = shell(compile_test=True)
+    require(before.returncode != 0 and OLD.encode() in before.stderr and b'cannot find' in before.stderr,
+            'missing linker negative control')
+    print('LOADER linker original missing', flush=True)
+    script.write_text(configured)
+    after = shell(compile_test=True)
+    require(after.returncode == 0 and after.stdout == b'ready\n', 'restricted link failed')
+    print('LOADER restricted compile and run verified', flush=True)
 
 
 if __name__ == '__main__':

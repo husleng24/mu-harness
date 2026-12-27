@@ -121,7 +121,7 @@ def summary(raw, code):
     selected = []
     for i, line in enumerate(lines):
         text = line.strip()
-        if re.fullmatch(r'LOADER bash (?:original missing|and cc verified [1-9]\d*)', text):
+        if re.fullmatch(r'LOADER (?:bash (?:original missing|and cc verified [1-9]\d*)|linker original missing|restricted compile and run verified)', text):
             selected.append(text)
         elif match := re.search(r'/(test_\w+\.c):(\d+): check failed:', text):
             selected.append('check '+match[1]+' '+match[2])
