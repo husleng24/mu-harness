@@ -134,6 +134,7 @@ Mac 对一次已生成的大回复仅串行发送一次 POST，依次取得开�
 | [D2/A 首试](evidence/runner-d2-a-1.json) | 无缓存 | 无缓存 | 228 | 1355 |
 | [D3/A 首试](evidence/runner-d3-a-1.json) | 首次保存 | 首次保存 | 272 | 1137 |
 | [D1/B 首试](evidence/runner-d1-b-1.json) | 命中 | 首次保存 | 217 | 1306 |
+| [D2/B 派发前取消](evidence/steps-d2-b-before-open.json) | 命中 | 首次保存 | 241 | 288 |
 
 ### 保留题的单项校准入口
 
@@ -162,3 +163,9 @@ Mac 对一次已生成的大回复仅串行发送一次 POST，依次取得开�
 ### D1 首次命中公共依赖
 
 [3d4342b](https://github.com/husleng24/mu-harness/actions/runs/52104726309/job/161113685088) 在 [GitHub 的缓存记录](evidence/cache-d1-b-1.json) 中对应依赖 417890886 字节，D1 原始盘 960021691 字节。`gh api repos/husleng24/mu-harness/actions/jobs/161113685088/logs` 的固定字段 `Cache hit for` 和 `Cache restored from key` 对应依赖键，`Cache saved with key` 对应首次保存 D1 盘。前者与 D3/A 写入的键和创建时间相同，本次有新的访问时间。依赖恢复 2 秒，D1 盘首次准备及共同校验 95 秒，保存盘 3 秒。新鲜客机和连接 83 秒。从托管作业开始到可连接 217 秒，比 D1/A 无缓存时少 47 秒。包括试验和判题的作业总时长多了 339 秒，不能将不同模型响应和网络条件归因于缓存。
+
+### D2 派发前连接失败
+
+[第一次准备](https://github.com/husleng24/mu-harness/actions/runs/52107368118/job/161122159364)的[缓存](evidence/cache-d2-b-before-open.json)显示公共依赖恢复 3 秒，首次准备与核验 111 秒，保存原盘 4 秒。Mac 上 `r39-d2-b-01` 共有 3 次 `client_connecting`，其中 2 次明确记录 `client_tls_eof`，最后一次连接没有成功，旧日志没有末次底层异常类型。不能从这些记录区分代理、服务端或中间网络原因。无 `client_connected`、`client_sent`、客机启动授权、模型请求、账本预留或本地执行意图。核对 `events('R39/D2/B')`、`native_intents('R39/D2/B')` 均空，`closed_history()` 与 6 条归档一致。本机临时私钥已销毁。取消该次未附着的作业，[回收完成](evidence/runner-d2-b-before-open.json)。不是付费试次，无须替代或修改登记。
+
+此前外层连接在首次握手 EOF 时只等 1 和 2 秒。给初次连接使用现有 300 秒附着时限内的 1、2、4、8、16 秒间隔，最多 6 次连接，仅限尚未开始发送请求的 TLS EOF。证书错误、超时、已经提交的 POST 不重试，后续握手和密文分段补读上限保持不变。未在原首试外发模型请求。`python3 -B -m unittest discover -s benchmarks/clients -p 'test_channel*.py'`、`python3 -B benchmarks/clients/test_linked_host.py`、`python3 -B benchmarks/clients/test_heldout_link.py` 分别过 24、3、7 项。合成连续三次握手 EOF 后只有一次发送，连续六次 EOF 零发送。完整 32 帧内存连接只有第一帧享有附着等待。

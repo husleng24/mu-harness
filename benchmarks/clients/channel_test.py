@@ -361,23 +361,27 @@ class _LostReply(TimeoutError):
     pass
 
 
-def _http(host, context, maximum, body, headers=None, *, segmented=False):
+def _http(host, context, maximum, body, headers=None, *, segmented=False, initial=False):
     # Only outbound HTTPS to the reviewed run's temporary host. No redirects,
     # credential helpers, borrowed client headers or retried submissions.
     conn = connection(host, context)
     try:
         # An EOF while establishing *outer* HTTPS has sent no application
         # bytes. Keep the exact inner TLS flight private until connected.
-        for attempt in range(3):
+        # At attachment the newly published route can still close the
+        # outer handshake. Spend at most 31 s on backoff within the
+        # existing 300 s attachment window, never after a request starts.
+        connections = 6 if initial else 3
+        for attempt in range(connections):
             phase('client_connecting')
             try:
                 conn.connect()
                 break
             except ssl.SSLEOFError:
-                if attempt == 2:
+                phase('client_tls_eof')
+                if attempt+1 == connections:
                     raise
                 conn.close()
-                phase('client_tls_eof')
                 time.sleep(1 << attempt)
                 conn = connection(host, context)
             except TimeoutError as failure:
@@ -401,7 +405,7 @@ def _http(host, context, maximum, body, headers=None, *, segmented=False):
         phase('client_http_closed')
 
 
-def post(host, body, maximum=MAX):
+def post(host, body, maximum=MAX, *, initial=False):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.load_default_certs()
     if maximum <= MAX:
@@ -418,7 +422,7 @@ def post(host, body, maximum=MAX):
                 'Connection': 'close', 'Cache-Control': 'no-store'}
             try:
                 part = _http(host, context, HEADER.size+PART, body if submit else None, headers,
-                             segmented=True)
+                             segmented=True, initial=initial and submit)
                 break
             except _LostReply:
                 # One recovery allowance across all parts. No worker submits a POST.

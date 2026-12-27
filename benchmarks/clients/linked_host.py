@@ -149,8 +149,13 @@ def connection(folder, run):
     cert, key = endpoint.private(folder)
     pem = cert.read_bytes()
 
+    initial = True
+
     def send(raw):
-        return endpoint.post(doc['host'], endpoint.packet(raw, pem, study_tls.MAX_FLIGHT), study_tls.MAX_FLIGHT)
+        nonlocal initial
+        hello, initial = initial, False
+        return endpoint.post(doc['host'], endpoint.packet(raw, pem, study_tls.MAX_FLIGHT),
+                             study_tls.MAX_FLIGHT, initial=hello)
 
     return study_tls.Client(cert, key, remote, run, send)
 

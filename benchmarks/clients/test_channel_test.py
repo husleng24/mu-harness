@@ -94,6 +94,23 @@ class FixedEndpoint(unittest.TestCase):
             self.assertEqual(new.call_count, 2 if where == 'connect' else 1)
             lost.close.assert_called_once()
 
+    def test_only_first_connect_can_wait_for_a_slow_public_route(self):
+        for initial, failures, expected, submissions in [
+                (True, 3, 4, 1), (False, 3, 3, 0), (True, 6, 6, 0)]:
+            links = [Mock() for _ in range(expected)]
+            for conn in links[:failures]:
+                conn.connect.side_effect = control.ssl.SSLEOFError()
+            links[-1].request.side_effect = control.ssl.SSLEOFError()
+            with self.subTest(initial=initial, failures=failures), \
+                    patch.object(control, 'phase'), patch.object(control.time, 'sleep') as pause, \
+                    patch.object(control, 'connection', side_effect=links) as opened, \
+                    self.assertRaises(control.ssl.SSLEOFError):
+                control.post('test.invalid', b'hello', control.MAX+1, initial=initial)
+            self.assertEqual(opened.call_count, expected)
+            self.assertEqual(sum(c.request.call_count for c in links), submissions)
+            self.assertTrue(all(c.close.call_count == 1 for c in links))
+            self.assertEqual(pause.call_args_list, [call(1 << i) for i in range(expected-1)])
+
     def test_reject_unexpected_data_and_metadata(self):
         packet = control.packet(b'frame', b'certificate')
         for bad in (packet + b'\n', packet[:-1], b'not JSON', b' '*(2*control.MAX+1)):

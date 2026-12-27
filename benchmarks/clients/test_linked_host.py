@@ -32,7 +32,10 @@ class LinkedHost(unittest.TestCase):
         tls = study_tls.Server(*endpoint.private(server), endpoint.private(client)[0].read_bytes(),
                                '1234', link.handle)
 
-        def post(domain, packet, limit):
+        hellos = []
+
+        def post(domain, packet, limit, *, initial=False):
+            hellos.append(initial)
             self.assertEqual(domain, 'valid.trycloudflare.com')
             _, flight = endpoint.unpack(packet, pin, limit)
             return tls.step(flight)
@@ -49,6 +52,7 @@ class LinkedHost(unittest.TestCase):
             receipt = host.desktop(client, '1234')
             self.assertEqual(worker.result(timeout=2), b'boot\r\n')
             grade.assert_called_once()
+        self.assertEqual(hellos, [True]+[False]*(len(hellos)-1))
         self.assertEqual((client/'delivery.json').read_bytes(), raw)
         self.assertEqual(receipt, dict(tls.receipt(), synthetic=True, frames=32, result_sha256=host.sha(raw)))
         self.assertTrue(link.finished)
