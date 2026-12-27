@@ -28,12 +28,14 @@ class ValidationExport(unittest.TestCase):
                         self.assertNotIn(b'grader_input', raw)
                     elif name == 'benchmarks/clients/native_link.py':
                         self.assertEqual(raw, ('944df67fa84e8ece22020eb9c3fb4e8b89bbcc69:'+name).encode())
+                    elif name in ('benchmarks/clients/native_receipt.py', 'benchmarks/clients/native_runner.py'):
+                        self.assertEqual(raw, ('49225cd8c463d19a43ded490b63245b15dd1f6bc:'+name).encode())
                     elif name.startswith('benchmarks/clients/sources'):
                         build = hosted_job.BEFORE_C_BUILD if version == 'B' else hosted_job.C_BUILD
                         self.assertEqual(raw, (build+':'+name).encode())
                     else:
                         self.assertIn(name.split('/')[-1], {
-                            'heldout_link.py', 'native_link.py', 'native_receipt.py', 'native_runner.py',
+                            'heldout_link.py',
                             'runner_cache.py', 'grade.py', 'heldout_grade.py', 'runner_holdout.py'})
                 copies.append(files)
             a, b = copies
@@ -41,7 +43,7 @@ class ValidationExport(unittest.TestCase):
             self.assertEqual({k for k in a if a[k] != b[k]}, {
                 'benchmarks/clients/sources.json', 'benchmarks/clients/sources/mu-b/app/coding/submission.c',
                 'benchmarks/clients/sources/mu-b/app/coding/submission.h', 'benchmarks/clients/sources/mu-b/app/options.c'})
-            self.assertEqual(git.call_count, 10)
+            self.assertEqual(git.call_count, 14)
             with self.assertRaises(ValueError):
                 runner_export.validation(Path(tmp)/'invalid', 'F')
 

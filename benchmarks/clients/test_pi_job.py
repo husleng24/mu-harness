@@ -11,6 +11,7 @@ import pi_job
 import pi_session
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from clients import preflight
+import cli_receipt
 
 
 class PiJob(unittest.TestCase):
@@ -90,6 +91,12 @@ class PiJob(unittest.TestCase):
         self.assertEqual(len(end['actions']), 560)
         self.assertLess(len(guest.compact(end)), 245760)
         self.assertTrue(end['blocked'])
+        self.assertFalse(cli_receipt.check_pi(end))
+        for index, field, value in ((0, 8, 'b'*64), (1, 1, end['actions'][0][1]), (8, 0, 1)):
+            altered = [row.copy() for row in end['actions']]
+            altered[index][field] = value
+            with self.assertRaises(ValueError):
+                cli_receipt.check_pi(dict(end, actions=altered))
 
 
 if __name__ == '__main__':

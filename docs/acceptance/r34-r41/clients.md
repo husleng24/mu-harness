@@ -281,3 +281,9 @@ Pi 与 Codex 均由原有 `guest.Fixture` 解析 HTTP 请求、发出 SSE。新�
 `preflight.py --cli-study` 仅在原有专用 KVM 存储与权限检查之后封入单份任务和对应客户端标记。`native_job.py` 与 μ 共享核对基线、挂载、独立采集和卸载路径。现阶段只接入 Pi。`pi_job.py` 复用原生 `guest.command_for` 的版本与 provider。单独标记任务、入口摘要和有效参数摘要。显式加载指定扩展，禁用自动扩展和未接入的内建工具。`cli_process.py` 用独立进程组、进程退出描述符、匿名套接字和绝对期限核对客户端和 HTTP 进程。项目侧仍由 `native_project` 处理。退出和请求同时到达、回调丢失、两个请求同时到达及未确认的进程组均停止。终态以固定字段顺序压缩每次批准的记录，包含拒绝和命令退出结果，不含路径或正文。
 
 `python3 -B -m unittest discover -s benchmarks/clients` 340 项通过，含 `test_cli_process.py` 的 7 项与 `test_pi_job.py` 的 5 项。合成回合覆盖 70×8 条命令的回执容量。另核对 `sh -n benchmarks/clients/delivery_work.sh`、`python3 -IB benchmarks/clients/preflight.py --help`、`node --check benchmarks/clients/pi_extension.mjs`、`node --test benchmarks/clients/test_pi_operations.mjs` 6 项及 `python3 -IB benchmarks/clients/check_pi_bridge.py`。未运行特权操作。上述接入尚需验证真实 Linux 客机启动、客户端事件、项目权限、判分和回执闭环。
+
+### Pi 运行回执与收集
+
+`native_runner` 在公开 D 对照或经解封的 T 位置才能选择 Pi，通过 `CliStudy` 连接同一磁盘核对、回收与独立判题流程。`native_receipt.launch` 识别实测的 Pi 入口摘要和启动配置摘要。`cli_receipt.check_pi` 在准许判题前独立核对每轮操作上限、投票、命令退出码、反馈、改动前后连续性和终态计数。只在确实执行过有 Git 授权的命令后接收提交。此项不替代桌面端核对每份原始提案、实际参数及最后的提交内容。
+
+`python3 -B benchmarks/clients/test_native_receipt.py` 13 项与 `test_pi_job.py` 5 项通过，含无授权、退出码异常、结果缺失、回执重复、工作树不连续和最大 560 条。全套六组 Python 805 项通过。为重现 V，在 `runner_export.validation` 固定 49225cd 的 `native_receipt.py` 和 `native_runner.py`。导出测试相应增加每臂 2 次读取并逐一断言读取的版本及路径，仍要求每臂 13 个文件。用临时索引与 `git write-tree` 重建，`cmp` 核对两臂树均与改动前完全相同。Pi 回执仍待真实客机验证。

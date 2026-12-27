@@ -69,7 +69,10 @@ def validation(folder, version):
     revision = '944df67fa84e8ece22020eb9c3fb4e8b89bbcc69'
     (client/'native_link.py').write_bytes(hosted_job._git(
         'cat-file', 'blob', revision+':benchmarks/clients/native_link.py'))
-    for module in ('heldout_link', 'native_receipt', 'native_runner', 'runner_cache'):
+    for module in ('native_receipt.py', 'native_runner.py'):
+        (client/module).write_bytes(hosted_job._git('cat-file', 'blob',
+            '49225cd8c463d19a43ded490b63245b15dd1f6bc:benchmarks/clients/'+module))
+    for module in ('heldout_link', 'runner_cache'):
         shutil.copyfile(HERE.parent/'clients'/(module+'.py'), client/(module+'.py'))
     # Both snapshots were already built on the public branch. Switch only
     # the three product files and their measured source inventory.

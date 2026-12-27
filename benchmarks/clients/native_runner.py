@@ -47,10 +47,12 @@ def prepare(root, project, prepared, slot, link):
 
 def measure(root, folder, run, pin, slot, name, prepared=None):
     v.require(platform.system() == 'Linux' and platform.machine() == 'x86_64' and os.getuid() != 0
-              and os.access('/dev/kvm', os.R_OK | os.W_OK) and name in ('mu-a', 'mu-b')
+              and os.access('/dev/kvm', os.R_OK | os.W_OK) and name in ('mu-a', 'mu-b', 'pi')
               and re.fullmatch('[1-9][0-9]{0,18}', run) and re.fullmatch('[0-9a-f]{64}', pin),
               'unavailable study guest')
-    v.require(slot in v.TASKS, 'unknown study position')
+    cli = name == 'pi'
+    v.require(slot in v.TASKS and (not cli or slot in workspace.SLOTS or slot in ('T1', 'T2', 'T3')),
+              'unknown study position')
     with tempfile.TemporaryDirectory(dir=root) as tmp:
         project = Path(tmp)
         disk = project/'input.disk'
@@ -59,7 +61,8 @@ def measure(root, folder, run, pin, slot, name, prepared=None):
             workspace.check_disk(disk, spec['disk'])
             return native_receipt.launch(prefix, spec, name, facts, prompt)
 
-        link = native_link.Study(folder, run, pin, launch, slot=None if slot in workspace.SLOTS else slot)
+        session = native_link.CliStudy if cli else native_link.Study
+        link = session(folder, run, pin, launch, slot=None if slot in workspace.SLOTS else slot)
         try:
             spec, prompt, facts = prepare(root, project, prepared, slot, link)
             (project/'study-task').write_bytes(name.encode()+b'\n'+prompt)
@@ -101,7 +104,7 @@ if __name__ == '__main__':
     parser.add_argument('--run', required=True)
     parser.add_argument('--pin', required=True)
     parser.add_argument('--slot', choices=v.TASKS, required=True)
-    parser.add_argument('--client', choices=['mu-a', 'mu-b'], required=True)
+    parser.add_argument('--client', choices=['mu-a', 'mu-b', 'pi'], required=True)
     try:
         main(parser.parse_args())
     except Exception as error:

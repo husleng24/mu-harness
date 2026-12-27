@@ -59,7 +59,7 @@ def launch(raw: bytes, spec: dict, name: str, facts: dict, prompt: bytes) -> byt
     The actual prompt digest stays distinct from the public task's digest.
     """
     v.require(type(raw) is bytes and 0 < len(raw) <= 16*1024**2 and raw.endswith(b'\n')
-              and name in ('mu-a', 'mu-b') and type(prompt) is bytes and 0 < len(prompt) <= 16384
+              and name in ('mu-a', 'mu-b', 'pi') and type(prompt) is bytes and 0 < len(prompt) <= 16384
               and b'\0' not in prompt, 'invalid native launch')
     if 'slot' in spec:
         import heldout_grade
@@ -92,13 +92,22 @@ def launch(raw: bytes, spec: dict, name: str, facts: dict, prompt: bytes) -> byt
     v.require(lines.index('BUILD mu-b '+builds['mu-b']) < lines.index('JOINT_DISKS=verified'),
               'workspace before build')
     head, tree = identity['head'], identity['tree']
-    ready = f"NATIVE_READY {name} {v.sha(prompt)} {head} {tree} {builds[name]} 70 393216"
+    settings = {}
+    if name == 'pi':
+        binary = inventory['entries']['clients/pi/dist/bundle/cli.js']
+        settings['config_sha256'] = lines[-1].split(' ')[-1]
+        v.fingerprint(settings['config_sha256'])
+    else:
+        binary = builds[name]
+    ready = f"NATIVE_READY {name} {v.sha(prompt)} {head} {tree} {binary} 70 393216"
+    if settings:
+        ready += ' '+settings['config_sha256']
     v.require(lines[-1] == ready and [s for s in lines if s.startswith(_PROJECT)] == [
         'JOINT_DISKS=verified', f"DISK=/dev/vda RO=1 SECTORS={disk['bytes']//512}",
         'WORKSPACE=ext4 BLOCK_SIZE=4096 AVAILABLE=5242880', ready], 'invalid diagnostic workspace')
     report = v.canonical(dict(inventory, cpu=2, memory_bytes=8192*2**20, network='no-network',
                               boot_ms=int(limits[1]), name=name, task=slot, arch='x86_64', accelerator='kvm',
-                              head=head, tree=tree, binary_sha256=builds[name], builds=builds,
+                              head=head, tree=tree, binary_sha256=binary, builds=builds, **settings,
                               max_requests=70, max_tokens=393216, facts=facts, prompt=prompt.decode(),
                               task_sha256=v.sha(prompt))).encode()
     v.require(len(report) <= 65536, 'launch capacity')
@@ -195,10 +204,16 @@ def review(raw, project, spec, name, facts, prompt, grade_callback):
     v.require(len(tags) >= 5 and tags[0].startswith('NATIVE_END ') and tags[1].startswith('NATIVE_COLLECTION ')
               and tags[-3:] == _CLEAN and lines.index('WORKSPACE_UNMOUNTED=1') < lines.index('memory.peak'),
               'missing diagnostic teardown')
-    end = _end(tags[0].partition(' ')[2])
+    packet = tags[0].partition(' ')[2]
+    if name == 'pi':
+        import cli_receipt
+        end = v.parse(_decode(packet, REPORT))
+        git = cli_receipt.check_pi(end)
+    else:
+        end = _end(packet)
+        git = any(c['mode'] == 'git' for c in end['commands'].values())
     record, pair = _collection(project, spec['identity'], tags[1].partition(' ')[2], tags[2:-3])
-    v.require(record['status'] == 'no_commit' or any(c['mode'] == 'git' for c in end['commands'].values()),
-              'unapproved Git effect')
+    v.require(record['status'] == 'no_commit' or git, 'unapproved Git effect')
     runner_commit.workspace.check_disk(project/'input.disk', spec['disk'])
     grade_callback()
     if 'slot' in spec:

@@ -90,6 +90,39 @@ class Receipt(unittest.TestCase):
         self.callback.assert_not_called()
         self.evaluate.assert_not_called()
 
+    def pi(self):
+        self.name = 'pi'
+        binary = v.object_digest('clients/pi/dist/bundle/cli.js')
+        self.boot[-1] = f"NATIVE_READY pi {v.sha(self.prompt)} {'a'*40} {'b'*40} {binary} 70 393216 {'5'*64}"
+        self.end = dict(returncode=0, counts=[2, 1, 0], blocked=False, unobserved=0,
+                        actions=[[1, '6'*64, 'bash', 'git', ['exec'], False, '7'*64, '8'*64, '9'*64,
+                                  0, 40, 'a'*64]])
+
+    def test_pi_launch_and_real_git_command_required(self):
+        self.pi()
+        boot = v.parse(self.launch())
+        self.assertEqual(boot['config_sha256'], '5'*64)
+        self.assertEqual(boot['binary_sha256'], boot['entries']['clients/pi/dist/bundle/cli.js'])
+        for broken in (self.boot[-1][:-1], self.boot[-1].replace(boot['binary_sha256'], '3'*64)):
+            with patch.object(self, 'boot', self.boot[:-1]+[broken]):
+                self.refuses()
+        with patch.dict(self.end, actions=[self.end['actions'][0][:3]+['execute']+self.end['actions'][0][4:]]):
+            self.refuses()
+        self.assertEqual(self.review()['end'], self.end)
+
+    def test_pi_terminal_does_not_upgrade_missing_effects(self):
+        self.pi()
+        for key, value in [('counts', [2, 0, 1]), ('blocked', True), ('unobserved', 1),
+                           ('returncode', True), ('commands', {}), ('actions', [])]:
+            with patch.dict(self.end, {key: value}):
+                self.refuses()
+        for index, value in [(0, 2), (1, 'x'), (2, 'edit'), (3, 'deny'), (4, []), (5, None),
+                             (6, ''), (7, None), (8, None), (9, True), (10, 131073), (11, None)]:
+            fields = self.end['actions'][0].copy()
+            fields[index] = value
+            with patch.dict(self.end, actions=[fields]):
+                self.refuses()
+
     def test_launch_measures_prompt_independently_of_approved_task(self):
         raw = self.launch()
         self.assertLessEqual(len(raw), 65536)
