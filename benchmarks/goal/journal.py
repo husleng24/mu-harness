@@ -209,11 +209,13 @@ class Journal:
                        (charged, v.canonical(event), request_id))
         return event
 
-    def record_native(self, stream, sequence, intent):
+    def record_native(self, stream, sequence, intent, *, deadline_ms=None):
         """Commit a redacted release intent. This cannot establish receipt or execution.
 
         Pass None on open, then the returned stream ID on each following frame.
-        Pre-dispatch refusals create no attempt.
+        Pre-dispatch refusals create no attempt. A narrower reply deadline
+        is absolute UTC milliseconds. Expiry during COMMIT retains the intent
+        but prevents the caller from releasing the frame.
         """
         position = intent['position']
         opening = stream is None
@@ -242,11 +244,11 @@ class Journal:
             if opening:
                 v.require(sequence == 1 and not current, 'already started')
                 stream, = db.execute('SELECT COALESCE(MAX(stream),0)+1 FROM native_intents').fetchone()
-                v.check_time(self.policy, now, now)
+                cutoff = v.check_time(self.policy, now, now)
             else:
                 v.require(current and current[1] is None and 0 <= now-current[0] < self.policy['max_ms'],
                           'inactive submission')
-                v.check_time(self.policy, current[0], now)
+                cutoff = min(current[0] + self.policy['max_ms'], v.check_time(self.policy, current[0], now))
                 last = db.execute('''SELECT sequence,at_ms FROM native_intents WHERE position=? AND stream=?
                                      ORDER BY sequence DESC LIMIT 1''', (position, stream)).fetchone()
                 v.require(last and sequence == last[0]+1 and now >= last[1], 'missing prior intent')
@@ -254,8 +256,12 @@ class Journal:
                                        ORDER BY rowid DESC LIMIT 1''', (position,)).fetchone()
                 v.require(recent and v.parse(recent[1])['settled_ms'] <= now
                           and (intent['kind'] != 'model' or intent['id'] == recent[0]), 'unsettled release')
+            if deadline_ms is not None:
+                cutoff = min(cutoff, v.integer(deadline_ms, 1))
+                v.require(now < cutoff, 'expired native reply')
             db.execute('INSERT INTO native_intents VALUES (?,?,?,?,?)',
                        (position, stream, sequence, now, v.canonical(intent)))
+        v.require(now <= time.time_ns() // 1_000_000 < cutoff, 'expired native release')
         return stream
 
     def native_intents(self, position):

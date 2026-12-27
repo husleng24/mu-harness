@@ -34,7 +34,16 @@ class Attempt:
         v.require(self._book.closed_history() == prior, 'journal and reviewed history differ')
         client = version.lower() if version in ('Pi', 'Codex') else 'mu'
         self._stopped = False
-        gate = transport.deepseek_meter(self._book, position, protocol_for(client), review, key,
+        self._reply_deadline = None
+
+        def preflight(*args):
+            proof = review(*args)
+            # Meter checks this grant before returning. The native intent
+            # also has to commit before the same reply may leave the driver.
+            self._reply_deadline = proof['deadline_ms']
+            return proof
+
+        gate = transport.deepseek_meter(self._book, position, protocol_for(client), preflight, key,
                                         revoked=lambda: self._stopped)
         self._binding = ClientExchange(client, gate, max_tokens=max_tokens)
         self._position = position
@@ -95,7 +104,8 @@ class Attempt:
             v.require(not self._stopped and record(intent.copy()) is True
                       and not self._stopped, 'unconfirmed submission record')
             sequence += 1
-            stream = self._book.record_native(stream, sequence, intent)
+            deadline = self._reply_deadline if intent['kind'] == 'model' else None
+            stream = self._book.record_native(stream, sequence, intent, deadline_ms=deadline)
             v.require(not self._stopped, 'revoked submission')
 
         def vote(seq, request, model, action, name, arguments):

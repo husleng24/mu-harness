@@ -1,4 +1,5 @@
 """A real temporary journal and synthetic model transport. No credentials or guest."""
+from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
 import sys
@@ -31,7 +32,7 @@ class Attempt(unittest.TestCase):
         self.book = journal.create(self.root, self.plan)
         self.launch = dict(self.plan['tasks']['D1'])
         self.launch.update({k: policy[k] for k in attempt.PLATFORM})
-        self.enterContext(patch('time.time_ns', return_value=1000*1_000_000))
+        self.clock = self.enterContext(patch('time.time_ns', return_value=1000*1_000_000))
         self.review = self.enterContext(patch.object(v, 'next_trial', return_value=(self.plan, [])))
         self.send = self.enterContext(patch.object(transport, '_exchange', return_value=(200, encode(response()))))
         self.proofs = []
@@ -122,6 +123,65 @@ class Attempt(unittest.TestCase):
         self.assertEqual(self.send.call_count, 1)
         self.assertNotIn(b'3 yes', self.sink.getvalue())
         self.assertEqual(len(self.book.native_intents(v.ORDER[0])), 2)
+
+    def cross_deadline(self, frame, deadline):
+        transaction = journal.Journal.transaction
+
+        def record(intent):
+            self.audit.append(intent)
+            if len(self.audit) == frame:
+                self.clock.return_value = (deadline-1)*1_000_000
+            return True
+
+        @contextmanager
+        def delayed_commit(*args, **kwargs):
+            with transaction(*args, **kwargs) as db:
+                yield db
+            if len(self.audit) == frame:
+                self.clock.return_value = deadline*1_000_000
+
+        with patch.object(journal.Journal, 'transaction', delayed_commit):
+            with self.assertRaisesRegex(ValueError, 'expired native release'):
+                self.serve(save=record)
+        rows = self.book.native_intents(v.ORDER[0])
+        self.assertEqual(len(rows), frame)
+        self.assertEqual(rows[-1]['at_ms'], deadline-1)
+        self.assertEqual(len(self.book.events(v.ORDER[0])), int(frame > 1))
+        self.assertEqual(self.send.call_count, int(frame > 1))
+        self.assertIsNone(self.book.status()['pending'])
+
+    def test_open_commit_crosses_service_window(self):
+        self.cross_deadline(1, 5000)
+        self.assertEqual(self.sink.getvalue(), b'')
+
+    def test_model_commit_crosses_shorter_preflight_deadline(self):
+        self.cross_deadline(2, 4999)
+        self.assertEqual(self.sink.getvalue(), b'1 yes\n')
+
+    def test_shorter_reply_deadline_does_not_expire_the_next_grant(self):
+        review = self.approve
+
+        def preflight(*args):
+            proof = review(*args)
+            return dict(proof, deadline_ms=2000) if len(self.proofs) == 1 else proof
+
+        def record(intent):
+            if intent.get('action') == 1:
+                self.clock.return_value = 2000*1_000_000
+            return True
+
+        self.approve = preflight
+        self.assertEqual(self.serve(save=record), (2, 1, 0))
+
+    def test_action_commit_crosses_trial_deadline(self):
+        self.root = self.root/'short'
+        self.root.mkdir(mode=0o700)
+        self.plan['policy']['max_ms'] = 3999
+        self.plan['plan_sha256'] = v.plan_digest(self.plan)
+        self.book = journal.create(self.root, self.plan)
+        self.cross_deadline(3, 4999)
+        reply = encode(response())
+        self.assertEqual(self.sink.getvalue(), b'1 yes\n2 model %d\n' % len(reply) + reply)
 
     def test_native_pipe_rejects_changed_task_before_transmission(self):
         for opts in [dict(task=b'other'), dict(change_body=True)]:
