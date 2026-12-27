@@ -287,3 +287,7 @@ Pi 与 Codex 均由原有 `guest.Fixture` 解析 HTTP 请求、发出 SSE。新�
 `native_runner` 在公开 D 对照或经解封的 T 位置才能选择 Pi，通过 `CliStudy` 连接同一磁盘核对、回收与独立判题流程。`native_receipt.launch` 识别实测的 Pi 入口摘要和启动配置摘要。`cli_receipt.check_pi` 在准许判题前独立核对每轮操作上限、投票、命令退出码、反馈、改动前后连续性和终态计数。只在确实执行过有 Git 授权的命令后接收提交。此项不替代桌面端核对每份原始提案、实际参数及最后的提交内容。
 
 `python3 -B benchmarks/clients/test_native_receipt.py` 13 项与 `test_pi_job.py` 5 项通过，含无授权、退出码异常、结果缺失、回执重复、工作树不连续和最大 560 条。全套六组 Python 805 项通过。为重现 V，在 `runner_export.validation` 固定 49225cd 的 `native_receipt.py` 和 `native_runner.py`。导出测试相应增加每臂 2 次读取并逐一断言读取的版本及路径，仍要求每臂 13 个文件。用临时索引与 `git write-tree` 重建，`cmp` 核对两臂树均与改动前完全相同。Pi 回执仍待真实客机验证。
+
+### Codex 拒绝回执
+
+固定版 [PreToolUse 的退出处理](https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/hooks/src/events/pre_tool_use.rs)读取拒绝理由，[运行时](https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/core/src/hook_runtime.rs#L284-L298)按工具生成反馈，[分发器](https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/core/src/tools/registry.rs#L901-L915)在执行前结束这项工具调用。`codex_feedback.denied` 只适用于监督者已核实拒绝且工具未执行的情况，仍要求下一轮请求按原调用号、操作种类与固定拒绝信息逐字匹配。没有进程退出码。`python3 -B benchmarks/clients/test_codex_feedback.py` 6 项合成测试通过，包括把拒绝替换成成功、伪造不同调用号、跨类型和嵌套回调等负例。原生拒绝消息的实测仍待客机预检。

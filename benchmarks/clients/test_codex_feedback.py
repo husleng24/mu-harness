@@ -22,6 +22,25 @@ class Completed(unittest.TestCase):
     def item(self, status=2):
         return cf.completed(self.pre, body(self.post), status)
 
+    def test_denial_is_not_a_shell_exit_or_patch_success(self):
+        message = 'Command blocked by PreToolUse hook: permission denied'
+        for tool, kind in [('Bash', 'function_call_output'), ('apply_patch', 'custom_tool_call_output')]:
+            event = dict(self.pre, tool_name=tool, tool_target_is_remote=False)
+            effect = cf.denied(event)
+            result = dict(type=kind, call_id='n', output=message)
+            observed = cf.observations(body({'input': [result]}), [effect])
+            self.assertEqual(observed, {'n': hashlib.sha256(body(message)).hexdigest()})
+            for changed in [dict(result, output=self.text), dict(result, output=message+'.'),
+                            dict(result, call_id='other'), dict(result, type='custom_tool_call_output'
+                            if kind == 'function_call_output' else 'function_call_output')]:
+                with self.assertRaises(ValueError):
+                    cf.observations(body({'input': [changed]}), [effect])
+        for bad in (self.post, dict(self.pre, tool_target_is_remote=True), dict(self.pre, review_only=True),
+                    dict(self.pre, parent_tool_use_id='x'), dict(self.pre, tool_name='apply_patch'),
+                    dict(self.pre, session_id=''), dict(self.pre, tool_input={'script': 'x'})):
+            with self.assertRaises(ValueError):
+                cf.denied(bad)
+
     def test_native_headers_not_required_in_the_hook(self):
         self.assertEqual(self.item().digest(self.text), hashlib.sha256(body(self.text)).hexdigest())
         bare = 'Wall time: 0.0000 seconds\nProcess exited with code 2\nOutput:\nμ\n'

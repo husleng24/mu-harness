@@ -27,6 +27,7 @@ def _check(ok):
 class Completed:
     """A single confirmed output. The caller owns batch membership, one use and the approval log."""
     key: str
+    custom: bool
     status: int | None
     text: str
 
@@ -46,6 +47,32 @@ class Completed:
         return hashlib.sha256(json.dumps(output, allow_nan=False).encode()).hexdigest()
 
 
+DENIAL = 'permission denied'
+
+
+def _local(event, phase):
+    _check(type(event) is dict and event.get('hook_event_name') == phase and event.get('cwd') == '/src'
+           and event.get('model') == 'deepseek-flash'
+           and all(type(event.get(k)) is str and event[k] for k in ('session_id', 'turn_id', 'tool_use_id'))
+           and not {'agent_id', 'agent_type', 'parent_tool_use_id', 'workspace_cwd'} & event.keys()
+           and event.get('tool_target_is_remote', False) is False and event.get('review_only', False) is False)
+    _check(event.get('tool_name') == 'Bash' or
+           (event.get('tool_name') == 'apply_patch' and event.get('tool_target_is_remote') is False))
+    args = event.get('tool_input')
+    _check(type(args) is dict and args.keys() == {'command'} and type(args['command']) is str)
+
+
+def denied(pre):
+    """Only after delivery of a negative decision and confirmation of zero execution.
+
+    A blocked PreToolUse produces a RespondToModel error, not PostToolUse.
+    Require the client's exact message at the next actual Responses input.
+    """
+    _local(pre, 'PreToolUse')
+    return Completed(pre['tool_use_id'], pre['tool_name'] == 'apply_patch', None,
+                     'Command blocked by PreToolUse hook: '+DENIAL)
+
+
 def completed(pre, raw, status):
     """Check a PostToolUse event from the authenticated guest client.
 
@@ -55,19 +82,15 @@ def completed(pre, raw, status):
     """
     _check(type(raw) is bytes and 0 < len(raw) <= cli_frames.guest.BODY_BYTES)
     post = json.loads(raw.decode(), object_pairs_hook=cli_frames._unique)
-    _check(type(pre) is dict and type(post) is dict and pre.get('hook_event_name') == 'PreToolUse'
-           and post.get('hook_event_name') == 'PostToolUse' and pre.get('cwd') == '/src'
-           and pre.get('model') == 'deepseek-flash' and type(post.get('tool_response')) is str)
-    for field in ('session_id', 'turn_id', 'tool_use_id', 'tool_name', 'model', 'cwd'):
-        _check(type(pre.get(field)) is str and pre[field] and pre[field] == post.get(field))
-    _check(type(pre.get('tool_input')) is dict and pre['tool_input'] == post.get('tool_input'))
-    for event in pre, post:
-        _check(not {'agent_id', 'agent_type', 'parent_tool_use_id', 'workspace_cwd'} & event.keys()
-               and event.get('tool_target_is_remote', False) is False and event.get('review_only', False) is False)
-        _check((event['tool_name'] == 'Bash' and type(status) is int and 0 <= status <= 255)
-               or (event['tool_name'] == 'apply_patch' and event.get('tool_target_is_remote') is False
-                   and status is None))
-    return Completed(pre['tool_use_id'], status, post['tool_response'])
+    _local(pre, 'PreToolUse')
+    _local(post, 'PostToolUse')
+    for field in ('session_id', 'turn_id', 'tool_use_id', 'tool_name', 'tool_input'):
+        _check(pre[field] == post[field])
+    custom = pre['tool_name'] == 'apply_patch'
+    _check(type(post.get('tool_response')) is str and
+           (status is None if custom else type(status) is int and 0 <= status <= 255))
+    return Completed(pre['tool_use_id'], custom, status, post['tool_response'])
+
 
 def observations(body, effects):
     """Match every completed event to one subsequent native tool output.
@@ -90,7 +113,7 @@ def observations(body, effects):
         effect = pending.pop(key, None)
         if effect is None:
             continue
-        _check((effect.status is None) == (entry['type'] == 'custom_tool_call_output'))
+        _check(effect.custom == (entry['type'] == 'custom_tool_call_output'))
         result[key] = effect.digest(entry.get('output'))
     _check(not pending)
     return result
