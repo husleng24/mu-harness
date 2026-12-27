@@ -119,3 +119,9 @@ reply_bytes = client.exchange(request_id, body_bytes)
 ### 试次终态
 
 `python3 -B benchmarks/clients/test_native_result.py` 的 13 项合成核对包括真实临时 SQLite 重开、最后一轮动作后的预算停止和 70 轮全部 8 个动作。`native_result.check` 将同一次启动的有界 stderr、实际退出码、管道计数和已提交的意图逐条对应，区分拒绝、完成、预算、失败与未确认效果。参数和投票不能代替 OBS。诊断文本本身没有流编号，主控仍需证明独占管道归属并确认退出和回收。终态核对不能代替交付物检查或独立判题。
+
+### 对照的实际输出上限
+
+本轮登记策略的 `max_tokens` 是统一的每请求最大输出 token 数。Chat 的 `max_tokens`、Responses 的 `max_output_tokens`、启动测量和最终回执须逐次相符。不同值即使都在服务容量内也会改变对照条件。曾在同一合成计划下用 1、4095、4097、393216 分别替换已登记的 4096，原实现均进入传输绑定。新实现全部在绑定前拒绝。两种协议又分别验证较小的线上请求上限会在披露回调和预算预留前停止。全额预留仍使用授权的输入、输出上界，固定控制参数不转为正式参数。
+
+2026-12-27 再核对 [DeepSeek 定价](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)，模型版本和空闲、高峰两套单价继续与批准文件一致。Mac 在干净环境中仅与固定 API 主机完成 TLS 1.3 握手和证书验证，未发送 HTTP 请求或凭据。实际派发前仍须复核服务条件。

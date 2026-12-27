@@ -84,6 +84,8 @@ class Meter:
             policy = self.book.policy
             terms = approval(policy)
             maximum = request_limit(self.protocol, body, terms)
+            if 'max_tokens' in policy:
+                v.require(maximum == policy['max_tokens'], 'different frozen output limit')
             stamp = v.sha(body)
             proof = self.preflight(self.position, self.protocol, request_id, body)
             deadline = v.integer(proof['deadline_ms'], 1)

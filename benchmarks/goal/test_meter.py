@@ -79,6 +79,21 @@ class MeterTests(unittest.TestCase):
         self.assertNotIn('fixture', v.canonical(events))
         self.assertEqual(v.account(events, self.book.policy, dict(units=0, requests=set())), 3608)
 
+    def test_frozen_limit_precedes_disclosure_and_holds_for_both_protocols(self):
+        folder = self.folder/'limits'
+        folder.mkdir(mode=0o700)
+        plan = dict(self.manifest, policy=dict(self.manifest['policy'], max_tokens=21))
+        plan['plan_sha256'] = v.plan_digest(plan)
+        book = journal.create(folder, plan)
+        for protocol in ('chat', 'responses'):
+            with patch.object(self, 'approve', wraps=self.approve) as review:
+                gate = meter.Meter(book, POSITION, protocol, review, self.send)
+                with self.assertRaises(meter.Stopped):
+                    gate.exchange('changed', payload(wire(protocol)[0]))
+                review.assert_not_called()
+        self.assertFalse(self.sent)
+        self.assertFalse(book.events(POSITION))
+
     def test_disjoint_frozen_windows_share_one_budget_without_extending_attempts(self):
         folder = self.folder/'windows'
         folder.mkdir(mode=0o700)

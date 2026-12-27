@@ -4,7 +4,7 @@ from clients.exchange import ClientExchange, protocol_for
 from . import journal, meter, transport
 from .journal import v
 
-PLATFORM = ('accelerator', 'cpu', 'memory_bytes', 'network', 'scope_sha256', 'toolchain_sha256')
+PLATFORM = ('max_tokens', 'accelerator', 'cpu', 'memory_bytes', 'network', 'scope_sha256', 'toolchain_sha256')
 
 
 def close_reviewed(root, private):
@@ -27,6 +27,7 @@ class Attempt:
         _, task, version = position.split('/')
         policy = plan['policy']
         v.require(policy['accelerator'] == 'kvm' and callable(review)
+                  and v.integer(max_tokens, 1) == policy.get('max_tokens')
                   and all(v.canonical(launch[k]) == v.canonical(policy[k]) for k in PLATFORM)
                   and all(launch[k] == plan['tasks'][task][k] for k in v.TASK_DIGESTS),
                   'different deployment or task inputs')

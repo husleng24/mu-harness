@@ -21,6 +21,16 @@ class RegisteredInputs(unittest.TestCase):
         self.plan = v.parse(self.path.read_bytes())
         self.registry = self.root / 'evidence/registry.json'
 
+    def test_measured_limit_is_required_for_a_frozen_output_setting(self):
+        identity = self.plan['versions']['A']
+        self.plan['policy'] = dict(max_tokens=393216)
+        launch = {k: identity[k] for k in v.LAUNCH}
+        launch['version_sha256'] = v.object_digest(identity)
+        v.check_launch(self.plan, 'A', dict(launch, max_tokens=393216))
+        for changed in (None, 4096, True):
+            with self.assertRaises(ValueError):
+                v.check_launch(self.plan, 'A', dict(launch, max_tokens=changed))
+
     def test_missing_acquisition_receipt_stops_total_review_and_admission(self):
         self.registry.unlink()
         with self.assertRaisesRegex(ValueError, 'missing or unsafe evidence'):

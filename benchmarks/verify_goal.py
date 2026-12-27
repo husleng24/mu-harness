@@ -126,6 +126,8 @@ LAUNCH = ('arch', 'entry', 'binary_sha256', 'driver_build_sha256')
 def check_launch(m, version, item):
     # A claimed version digest alone does not say which program the driver ran.
     identity = m['versions'][version]
+    if m.get('policy') and 'max_tokens' in m['policy']:
+        require(integer(item.get('max_tokens'), 1) == m['policy']['max_tokens'], 'different launch output limit')
     require(identity and identity.get('arch') == 'x86_64' and identity.get('entry') in ENTRY[version]
             and identity['source_sha256'] and identity['config_sha256']
             and all(identity.get(k) and item.get(k) == identity[k] for k in LAUNCH)
@@ -237,6 +239,8 @@ def registration(m, missing):
             label(policy[field])
         for field in ('cpu', 'memory_bytes', 'max_requests', 'max_ms'):
             integer(policy[field], 1)
+        if 'native_builds' in m or 'max_tokens' in policy:
+            integer(policy.get('max_tokens'), 1)
         for field in ('trial_units', 'total_units'):
             integer(policy[field])
         for field in ('scope_sha256', 'toolchain_sha256', 'authorization_sha256'):
@@ -605,6 +609,7 @@ def approved_terms(policy, raw):
             and policy['service'] == 'DeepSeek' and terms['unit_cny'] == '0.00000001' and 'window' in policy
             and all(policy[k] == terms[k] for k in ('model', 'effort', 'rates', 'reserve_rates'))
             and all(policy[k] <= terms[k] for k in ('max_requests', 'max_ms', 'trial_units', 'total_units'))
+            and integer(policy.get('max_tokens', terms['max_output']), 1) <= terms['max_output']
             and reservation(policy, terms['max_input'], terms['max_output']) == terms['hold_units'],
             'outside approved scope')
     return terms

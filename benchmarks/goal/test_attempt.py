@@ -26,7 +26,7 @@ class Attempt(unittest.TestCase):
         policy = self.plan['policy']
         policy.update({k: terms[k] for k in ('model', 'effort', 'rates', 'reserve_rates',
                                              'trial_units', 'total_units', 'max_requests')})
-        policy.update(service='DeepSeek', authorization_sha256=v.sha(raw), accelerator='kvm',
+        policy.update(max_tokens=4096, service='DeepSeek', authorization_sha256=v.sha(raw), accelerator='kvm',
                       window=dict(start_ms=1000, end_ms=5000))
         self.plan['plan_sha256'] = v.plan_digest(self.plan)
         self.book = journal.create(self.root, self.plan)
@@ -319,6 +319,15 @@ class Attempt(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.start()
         self.assertEqual(self.send.call_count, 1)
+
+    def test_cannot_change_output_limit_within_frozen_plan(self):
+        with patch.object(transport, 'deepseek_meter') as bind:
+            for limit in (1, 4095, 4097, 393216):
+                with self.subTest(limit=limit), self.assertRaises(ValueError):
+                    attempt.Attempt(self.root, self.root, v.ORDER[0], self.launch, self.approve,
+                                    key='synthetic-only', max_tokens=limit)
+            bind.assert_not_called()
+        self.assertEqual(self.book.events(v.ORDER[0]), [])
 
     def test_mismatch_never_binds_a_transport(self):
         with patch.object(transport, 'deepseek_meter') as bind:
