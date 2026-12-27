@@ -116,3 +116,9 @@ proof = grade.commit_receipt(raw, cache, archive, name, delivery, bundle, identi
 ### 九题预锁
 
 `sealed_preparation` 指向[全量复核回执](evidence/observations.json)，sha256 核对原始文件，tasks_sha256 绑定准备方私有草稿的完整 tasks 对象。共享清单在正式准入前不展开 V/T，检查器继续报告缺项。准备方可在私有内存中将草稿 tasks 放入当前清单，再做 registration 核对。完整题单有任何变化均拒绝，包括重新计算 plan_sha256 的情况。正式计划摘要还包含 sealed_preparation。此处的九次新启动只确认工作盘身份，不能代替判题，也不能从这些数字推断已派发模型。
+
+### 保留题的解封顺序
+
+私有准备阶段原有的 `holdout.locked` 用于在封存进程内复核整份分配。正式判题改用 `holdout.release(root, dest, slot)`，其中 root 指向本目录，dest 指向私有封存目录，slot 是单个登记位置。先对本地验收材料运行同一份总检查，再判断阶段。V 需要 C 的反例记录以及 D 三题在 C 上的有效试次，失败也算有效。T 需要 R40 全部有效、F 默认值核对以及 F、Pi、Codex 各自的两轮正式传输控制。前置证据必须是更早的记录，同一行的字段顺序没有时间含义。
+
+满足条件后只读取对应集合的私有文件，再核对该位置承诺值以及清单里的题号和仓库摘要。仅返回一个位置的准备信息，不会打印题名、读取另一组、批准发送、运行判题或派发模型。`python3 -B benchmarks/goal/test_holdout.py` 用虚构分配验证顺序、身份与缺少另一组文件时的行为。`python3 -B benchmarks/test_verify_goal.py -k holdout_graders` 复验提前写入 V、T 判题行均被拒绝。

@@ -310,3 +310,7 @@ Mac 停止放行并删除端点私钥。`gh run cancel 52072325235 -R husleng24/
 发出 41 次外层 HTTPS 请求，41 次收到响应头，40 次取得完整正文。最后一次已读 18711 字节，在正文累计 60 秒期限内未读完。另一次连接在应用提交前遇到 TLS EOF，没有发出重复审批。延长等待后仍发生局部传输中断，不能以容量溢出、动作拒绝或特定网络服务解释故障。Mac 已停止放行，凭据未上传，临时私钥已删除。`gh run cancel 52074389450 -R husleng24/mu-harness` 后，用 `gh api repos/husleng24/mu-harness/actions/jobs/161016279939` 核对等待步骤取消、回执跳过、清理成功、07:29:00 作业已结束。与首试相同，外层回收已确认。
 
 [第二条记录](evidence/trial-r34-d1-a-2.json)按批准关联首试，保留外部故障及完整费用。总检当前为 2 次启动、2 次无效、0 有效、24 缺测。`results.jsonl` 的 SHA-256 是 `e4ce0bce93f594afde43032ef2bfae15116a1dbd44231917afc5a0fe6d0ee967`。原替代批准已用完，不得自动派发或越过该位置。
+
+### 追加替代派发前的客机超时
+
+[52083607443](https://github.com/husleng24/mu-harness/actions/runs/52083607443/job/161045839372) 在 08:52:13 UTC 准备完成。`pmset -g log` 显示 Mac 于 08:52:10 已空闲休眠。受信服务只记录就绪和停止，没有建立连接。`gh api repos/husleng24/mu-harness/actions/jobs/161045839372` 核实 08:57:12 等待失败、无结果回执、清理成功。私有目录没有 ready、started 或运行记录。`Journal.events` 与 `native_intents` 核实 D1/A 的 trial 3 均为空，无预留、未决或新增费用。已销毁该次未使用的临时私钥。按目标第 4 节属于派发前设施失败，不新增尝试次数。后续连接只在本地进程存续期间抑制空闲休眠。

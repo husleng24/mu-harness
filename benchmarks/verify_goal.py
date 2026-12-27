@@ -854,6 +854,22 @@ def diagnosis_rows(root, item, trials, files):
     return result
 
 
+def native_controls(checks):
+    return ('R41/F/linux/defaults' in checks and
+            all(f'R41/{client}/linux/transport' in checks for client in ('F', 'Pi', 'Codex')))
+
+
+def holdout_ready(group, attempts, checks):
+    """Require the same preceding evidence on private release and public replay."""
+    require(group in ('V', 'T'), 'unknown holdout group')
+    if group == 'V':
+        require('R40/C/linux/candidate' in checks and
+                all(attempts.get(f'R40/D{i}/C', [{}])[-1].get('success') is not None for i in range(1, 4)),
+                'missing candidate diagnostics before validation graders')
+    else:
+        require(native_controls(checks), 'missing defaults or native clients before final graders')
+
+
 def control_order(name, attempts, checks):
     # Only formal research controls have prerequisites. Offline engineering
     # evidence can be collected in parallel before the first model dispatch.
@@ -862,7 +878,9 @@ def control_order(name, attempts, checks):
                 'missing B diagnostic attempts')
     if name == 'candidate':
         require('R39/B/linux/diagnosis' in checks, 'missing diagnosis before candidate')
-    if name in ('defaults', 'transport') or name.startswith('grade_T'):
+    if name.startswith(('grade_V', 'grade_T')):
+        holdout_ready(name[6], attempts, checks)
+    if name in ('defaults', 'transport'):
         require(all(attempts.get(k, [{}])[-1].get('success') is not None for k in ORDER if k.startswith('R40/')),
                 'missing validation before final controls')
 
@@ -877,8 +895,7 @@ def before_trial(stage, task, checks):
     if stage == 'R40':
         require('R40/C/linux/candidate' in checks, 'missing candidate counterexample')
     if stage == 'R41':
-        require(all(f'R41/{client}/linux/transport' in checks for client in ('F', 'Pi', 'Codex'))
-                and 'R41/F/linux/defaults' in checks, 'missing prior native controls')
+        require(native_controls(checks), 'missing prior native controls')
     return checks[grader+'grade_'+task]
 
 
@@ -1094,6 +1111,10 @@ def _review(root):
                         'unregistered or unlinked paid control')
                 account(data['events'], m['policy'], ledger)
                 prior.append((group+'/'+task, number, row['sha256'], False, data['ledger_sha256']))
+            # A row is one observation. JSON key order cannot prove precedence.
+            if version != 'work':
+                for name in data['checks']:
+                    control_order(name, attempts, checks)
             for name, passed in data['checks'].items():
                 proof = group+'/'+name
                 item = data['details'][name]
@@ -1114,8 +1135,6 @@ def _review(root):
                                              counts=[run['rewards'] for run in item['rows']]))
                         continue
                 require(passed is True and proof not in checks, 'failed or duplicate control '+proof)
-                if version != 'work':
-                    control_order(name, attempts, checks)
                 check_control(m, group, name, item)
                 if proof == 'R39/B/linux/diagnosis':
                     comparisons = diagnosis_rows(root, item, diagnostic_trials, files)

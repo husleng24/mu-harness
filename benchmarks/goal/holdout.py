@@ -145,6 +145,22 @@ def locked(dest, seed, expected):
     return result
 
 
+def release(root, dest, slot):
+    """Read one reviewed assignment locally. No authority to send it or run a trial."""
+    v.require(slot in v.TASKS[3:], 'invalid holdout position')
+    _, manifest, checks, attempts, _ = v._review(Path(root))
+    v.require(manifest['plan_sha256'], 'unfrozen study')
+    group = slot[0]
+    v.holdout_ready(group, attempts, checks)
+    blind = (dest/(group+'.blind')).read_text().strip()
+    task = v.parse((dest/(group+'.json')).read_bytes())[slot]
+    v.require(commitment(slot, task, blind) == manifest['holdout_commitments']['slots'][slot],
+              'changed sealed slot')
+    v.require(all(v.object_digest([k, task[k]]) == manifest['tasks'][slot][k]
+                  for k in ('id', 'repository')), 'changed sealed identity')
+    return task
+
+
 def write(dest, assignments, tips):
     dest.mkdir(mode=0o700)
     for filename, data in [('tips', tips), ('V', {k: t for k, t in assignments.items() if k[0] == 'V'}),

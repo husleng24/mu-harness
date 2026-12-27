@@ -227,7 +227,11 @@ class VerifierTests(unittest.TestCase):
             details = {name: control(name, m, platform, version) for name in names}
             if gains and 'defaults' in details:
                 details['defaults'].update(selected='C', effective_sha256=digest('configC'))
-            envelope = dict(checks=dict.fromkeys(names, True), details=details)
+            graders = {k: details.pop(k) for k in names if k.startswith(('grade_V', 'grade_T'))}
+            if graders:
+                self.record('control', stage, version, platform, 'graders',
+                            dict(checks=dict.fromkeys(graders, True), details=graders))
+            envelope = dict(checks=dict.fromkeys(details, True), details=details)
             if stage in ('R35','R36','R37','R38'):
                 envelope['related_sha256'] = related
                 for name, item in details.items():
@@ -267,8 +271,12 @@ class VerifierTests(unittest.TestCase):
             self.trials[position] = self.record('trial', stage, version, 'linux', task, artifact)
         def phase(row):
             if row['kind'] == 'trial':
-                return {'R34':1, 'R39':3, 'R40':6, 'R41':8}[row['stage']]
-            return {'R34':0, 'R39':4, 'R40':5, 'R41':7}.get(row['stage'], 2)
+                if row['stage'] == 'R40':
+                    return 6 if row['task'].startswith('D') else 8
+                return {'R34':1, 'R39':3, 'R41':11}[row['stage']]
+            if row['task'] == 'graders':
+                return {'R40':7, 'R41':10}[row['stage']]
+            return {'R34':0, 'R39':4, 'R40':5, 'R41':9}.get(row['stage'], 2)
         self.rows.sort(key=phase)
         self.diagnosis = next(row for row in self.rows if row['stage']=='R39' and row['kind']=='control')
         self.pair_traces()
@@ -714,6 +722,19 @@ class VerifierTests(unittest.TestCase):
         self.replace(row, dict(original, events=events, ledger_sha256=meter_sha(events)))
         with self.assertRaises(ValueError):
             goal.verify(self.root)
+
+    def test_holdout_graders_need_prior_diagnostics_and_all_native_clients(self):
+        self.populate()
+        original = list(self.rows)
+        for stage, last in [('R40', self.trials['R40/D3/C']),
+                            ('R41', next(r for r in original if r['version'] == 'Codex'
+                                         and r['kind'] == 'control'))]:
+            graders = next(r for r in original if r['stage'] == stage and r['task'] == 'graders')
+            self.rows = [r for r in original if r != graders]
+            self.rows.insert(self.rows.index(last), graders)
+            self.flush()
+            with self.subTest(stage=stage), self.assertRaisesRegex(ValueError, 'before (validation|final) graders'):
+                goal.verify(self.root)
 
     def test_grader_transport_and_stage_precedence(self):
         self.populate()

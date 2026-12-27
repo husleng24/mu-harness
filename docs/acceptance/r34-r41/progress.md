@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-27 `46c8037` 后补上[保留题时序核验](schema.md#保留题的解封顺序)，实题仍封存。34+327+256+14+15+3 共 649 项通过。总检 PARTIAL，44 个请求均已核销，余 ¥29.53669268。[派发前设施超时](trials.md#追加替代派发前的客机超时)未消耗追加替代。[2b7c6f6 作业](https://github.com/husleng24/mu-harness/actions/runs/52091390920)重新准备同一次 `trial=3`，私有目录 `r34-d1-a-replacement-02b`。先检查该作业与 `diagnostic_driver.py status`，禁止重复派发。
+
 - 2026-12-27 `b4501c7` 后长报文断线、合成端到端及清理通过，647 项离线检查通过。仅本次获准补入 `R34/D1/A` 的 `trial=3`，[e0b2440 作业](https://github.com/husleng24/mu-harness/actions/runs/52083607443) 已启动。私有目录 `r34-d1-a-replacement-02`，核对进程、`Journal.status()` 和 `events('R34/D1/A', trial=3)`，禁止重复派发。
 
 - 2026-12-27 `5b2f2c0` 后验证[密文分段补读](connection.md#只读补取最新的密文分段)。用户新授权仅允许 D1/A 再追加一次等条件替代，须通过长报文断线和原链路控制才能启动。`e9a0767` 的[无凭据预检](https://github.com/husleng24/mu-harness/actions/runs/52082851772)已启动，未派发模型。

@@ -3,6 +3,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch as mock_patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from goal import holdout
@@ -40,6 +41,37 @@ class HoldoutTests(unittest.TestCase):
                          {'github.test/repo'})
         self.assertEqual(holdout.seen_repositories(tasks, [b'https://github.test/REPO']),
                          {'github.test/repo'})
+
+    def test_one_slot_release_checks_history_before_reading_only_its_group(self):
+        v = holdout.v
+        slot = 'V2'
+        tasks = {key: dict(id='task-'+key, repository='example/'+key) for key in v.TASKS[3:]}
+        checks = {'R40/C/linux/candidate': {}}
+        attempts = {f'R40/D{i}/C': [dict(success=False)] for i in (1, 2)}
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp)/'sealed'
+            holdout.write(dest, tasks, ['0'*40])
+            m = dict(plan_sha256='0'*64, holdout_commitments=holdout.public_index(dest, 'seed'),
+                     tasks={slot: {k: v.object_digest([k, x]) for k, x in tasks[slot].items()}})
+            (dest/'T.json').unlink()
+            (dest/'T.blind').unlink()
+            with mock_patch.object(v, '_review', return_value=({}, m, checks, attempts, [])):
+                for result in ([], [dict(success=None)]):
+                    if result:
+                        attempts['R40/D3/C'] = result
+                    with self.assertRaisesRegex(ValueError, 'before validation graders'):
+                        holdout.release(Path(tmp), dest/'absent', slot)
+                attempts['R40/D3/C'] = [dict(success=True)]
+                self.assertEqual(holdout.release(Path(tmp), dest, slot), tasks[slot])
+                for invalid in ('T1', 'D2', '../V', 'V4'):
+                    with self.assertRaises(ValueError):
+                        holdout.release(Path(tmp), dest, invalid)
+                m['tasks'][slot]['repository'] = '0'*64
+                with self.assertRaisesRegex(ValueError, 'changed sealed identity'):
+                    holdout.release(Path(tmp), dest, slot)
+                m['holdout_commitments']['slots'][slot] = '0'*64
+                with self.assertRaisesRegex(ValueError, 'changed sealed slot'):
+                    holdout.release(Path(tmp), dest, slot)
 
     def test_order_independent_commitment_and_exclusive_storage(self):
         tasks = {'V1': dict(id='unseen-one', repository='private', category='long_chain')}
