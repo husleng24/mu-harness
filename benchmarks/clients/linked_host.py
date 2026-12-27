@@ -27,6 +27,10 @@ KEYS = tuple(f'mu-{tag}-{decision}-{seq}'.encode()
 class Delivery:
     """One authenticated desktop and one fresh KVM child. No retry or offline reply path."""
 
+    flag = '--linked-delivery'
+    seconds = 900
+    flights = 256
+
     def __init__(self, folder, run, pin):
         self.folder, self.run, self.pin = folder, run, pin
         self.started = threading.Event()
@@ -99,7 +103,7 @@ class Delivery:
 
     def process(self, args, env):
         """Called only after the public D1 input and offline grader have been checked."""
-        check(args[-1] == '--linked-delivery' and not self.thread.ident)
+        check(args[-1] == self.flag and not self.thread.ident)
         self.thread.start()
         deadline = time.monotonic()+300
         while not self.started.wait(0.25):
@@ -131,9 +135,8 @@ class Delivery:
             self.thread.join()
 
 
-def desktop(folder, run):
-    """Check native observations and independent grades before accepting closure."""
-    import check_joint
+def connection(folder, run):
+    """Open only the preverified hosted endpoint with the local one-run identity."""
     check((folder/'ready.json').stat().st_size <= 4096)
     doc = json.loads((folder/'ready.json').read_bytes())
     remote = endpoint.validate_ready(doc, run)
@@ -143,7 +146,13 @@ def desktop(folder, run):
     def send(raw):
         return endpoint.post(doc['host'], endpoint.packet(raw, pem, study_tls.MAX_FLIGHT), study_tls.MAX_FLIGHT)
 
-    channel = study_tls.Client(cert, key, remote, run, send)
+    return study_tls.Client(cert, key, remote, run, send)
+
+
+def desktop(folder, run):
+    """Check native observations and independent grades before accepting closure."""
+    import check_joint
+    channel = connection(folder, run)
     peer = linked_delivery.DeliveryPeer()
     reply = b'begin'
     count = 0

@@ -69,3 +69,11 @@ Mac 与临时 runner 的[关闭回执](evidence/linked-receipt.json)逐字节相
 `python3 -IB benchmarks/clients/check_joint.py` 复核[客机记录](evidence/linked-kvm.json)，SHA-256 为 `b7cfa9978909decb41fbae11ad4df5c5cb85cb0c117ef2416e4691c521b54d6d`。两次拒绝都没有提交，批准后的提交为 be4c20d6c5e9 和 2609d9ade43a。两份独立新客机均为 1404/1404 旧测试、0/108 新测试、奖励 0，符合无关笔记的预期。客户端主机计时 80173 ms，挂载已卸，资源组为空，客机退出 0。
 
 本次通过只适用于四个固定控制。尚未验证动态任务、获准模型的实际请求和计费路径，也没有为真实任务提供任意命令授权。
+
+### 单次诊断的消息和观察
+
+[第二次映射预检](https://github.com/husleng24/mu-harness/actions/runs/52066975293/job/160992746933)于 06:10:02 UTC 开始首次读取 D1 manifest，退避后 06:11:49 仍返回 TOOMANYREQUESTS。没有配置请求、启动判题器或消耗首试。后续需等服务恢复后核验同一输入。未使用其他账户或镜像。
+
+`native_frames` 限定一条原生请求、对应序号和回复。单次批准的工作树执行权限与 Git 权限分开传递。`native_link` 只在既有双向认证连接中传本次启动、模型、工具、批准和判题材料。终端日志和候选 Git 对象不转发。外层连接预留 300 s 附着、600 s 构建、10800 s 试次、1800 s 判题，每个空轮询等 4 s。实际试次还要受服务时窗、原始期限和账本约束。原固定控制时限保持不变。
+
+`attempt_capture` 在 Mac 内存记录单次请求和响应的对应关系。工具提议、投票、OBS、后续可见内容分别复核，脱敏轨迹只保留摘要和计数。修改和复测必须另有独立观测。`(cd benchmarks/clients && python3 -B -m unittest test_native_frames test_native_link test_attempt_capture)` 共 15 项，覆盖真实 TLS 内存会话、临时总账、拒绝和断线、整段 1 MiB 回复、参数错配与末轮核对。没有外网模型调用。

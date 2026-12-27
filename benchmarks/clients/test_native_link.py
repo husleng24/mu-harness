@@ -1,0 +1,97 @@
+"""One turn at a time through a real TLS session with a temporary synthetic journal."""
+import base64
+from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock
+
+import native_link as link
+from linked_host import endpoint, study_tls
+import test_native_channel
+from test_native_channel import conversation
+from clients import attempt_capture
+
+
+class Conversation(unittest.TestCase):
+    setUp = test_native_channel.LinkedNative.setUp
+
+    def test_native_receipts_through_console_and_authenticated_link(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        client, runner = folder/'client', folder/'server'
+        client.mkdir(mode=0o700)
+        runner.mkdir(mode=0o700)
+        pin = endpoint.identity(client)
+        endpoint.identity(runner)
+        boot, exit_record = b'boot\n', b'confirmed exit\n'
+        admission = Mock(return_value=b'diagnostic')
+        study = link.Study(runner, '1234', pin, admission)
+        tls = study_tls.Server(*endpoint.private(runner), endpoint.private(client)[0].read_bytes(), '1234', study.handle)
+        channel = study_tls.Client(*endpoint.private(client), endpoint.private(runner)[0].read_bytes(), '1234', tls.step)
+        sink = BytesIO()
+        records = conversation()
+        console = BytesIO(boot + b''.join(b'EXCHANGE native-%d ' % n + base64.b64encode(frame)+b'\r\n'
+                                         for n, frame in enumerate(records, 1)) + exit_record)
+        monitor = attempt_capture.AttemptCapture(b'public', requests=70, max_tokens=4096)
+
+        def serve():
+            try:
+                self.assertEqual(study._console(console, sink), boot+exit_record)
+                study.grade()
+                study.outgoing.put_nowait(b'checked result')
+            except BaseException:
+                study.failed.set()
+                raise
+
+        def start(launch):
+            self.assertEqual(launch, b'diagnostic')
+            def supervise(request):
+                peer = link.frames.Desktop(request, lambda n, *_: b'open' if n == 1 else b'deny', capture=monitor)
+                count = link.frames.native.supervise(self.gate, peer.turn, task=b'public', authorize=peer.authorize,
+                                                     record=lambda _: True)
+                self.assertTrue(peer.ended)
+                return count
+            return supervise
+
+        with ThreadPoolExecutor(1) as pool:
+            worker = pool.submit(serve)
+            try:
+                counts, result, receipt = link.conversation(channel, start)
+            finally:
+                study.failed.set()
+            worker.result(timeout=2)
+        self.assertEqual(counts, (2, 0, 1))
+        self.assertEqual(self.case.send.call_count, 2)
+        self.assertEqual(result, b'result')
+        self.assertEqual(receipt, tls.receipt())
+        admission.assert_called_once_with(boot)
+        reader = link.frames.Console(BytesIO(sink.getvalue()), BytesIO())
+        replies = [reader.turn(frame) for frame in records]
+        self.assertEqual(replies[2], b'3 no\n')
+        self.assertTrue(study.finished)
+
+    def test_oversized_or_wrong_mode_cannot_reach_guest(self):
+        for answer in (b'native-1 git 1 yes\n', b'native-2 open 1 yes\n', b'native-1 open 1 yes\nx', b'poll'):
+            study = link.Study(None, '1234', 'pin', None)
+            study.outgoing.put_nowait(b'launch checked')
+            study.handle(b'begin')
+            study.outgoing.put_nowait(b'native-1 '+conversation()[0])
+            study.handle(b'start')
+            self.assertEqual(study.incoming.get_nowait(), b'start')
+            with self.assertRaises(ValueError):
+                study.handle(answer)
+            self.assertTrue(study.incoming.empty())
+
+    def test_launch_and_transport_failures_are_not_eof(self):
+        for fault in (b'checked early', b'closed', b'launch '):
+            channel, admit = Mock(), Mock()
+            channel.exchange.return_value = fault
+            with self.assertRaises(ValueError):
+                link.conversation(channel, admit)
+            admit.assert_not_called()
+            channel.close.assert_not_called()
+
+
+if __name__ == '__main__':
+    unittest.main()
