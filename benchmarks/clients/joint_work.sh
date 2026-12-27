@@ -44,7 +44,7 @@ for dev in null zero random urandom; do umount "/mnt/dev/$dev"; done
 umount /mnt/dev
 umount /mnt/tmp
 umount /mnt
-test ! -e /run/proof.sock
+test ! -e /run/project-observation
 test ! -e /sys/fs/cgroup/joint-project
 echo JOINT_DETACHED=1
 exit "$rc"

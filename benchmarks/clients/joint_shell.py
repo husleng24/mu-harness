@@ -1,11 +1,9 @@
 #!/usr/bin/python3 -IB
-"""Disposable guest only. Request one observation, never interpret command text."""
+"""Disposable guest only. Read one observation, never interpret command text."""
 import os
 import re
-import socket
 import stat
 import sys
-import time
 
 
 PREFIXES = {
@@ -41,7 +39,7 @@ def admitted(args):
     with open('/joint-command', 'rb', opener=_open_command) as command:
         info = os.fstat(command.fileno())
         # Reject client ownership here. The outer supervisor checks guest root
-        # ownership both before launch and before performing the observation.
+        # ownership both before launch and before releasing the observation.
         if info.st_uid == uid:
             return denied('owner')
         if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o444:
@@ -50,37 +48,15 @@ def admitted(args):
 
 
 def observation():
-    deadline = time.monotonic() + 15
-
-    def remaining():
-        left = deadline - time.monotonic()
-        if left <= 0:
-            raise TimeoutError
-        return left
-
-    try:
-        channel = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    except PermissionError:
-        denied('socket_denied')
-        raise
-    with channel as peer:
-        peer.settimeout(remaining())
-        peer.connect('/run/proof.sock')
-        peer.settimeout(remaining())
-        peer.sendall(b'P')
-        peer.shutdown(socket.SHUT_WR)
-        data = b''
-        # Read one byte past the token to distinguish a clean EOF from a suffix.
-        while len(data) < 34:
-            peer.settimeout(remaining())
-            chunk = peer.recv(34-len(data))
-            if not chunk:
-                remaining()
-                if re.fullmatch(rb'[0-9a-f]{32}\n', data):
-                    return data
-                break
-            data += chunk
-    raise ValueError('invalid observation')
+    with open('/run/project-observation', 'rb', opener=_open_command) as source:
+        info = os.fstat(source.fileno())
+        if (not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o440
+                or info.st_uid == os.getuid() or info.st_gid != os.getuid() or info.st_size != 33):
+            raise ValueError('invalid project file')
+        data = source.read(34)
+        if not re.fullmatch(rb'[0-9a-f]{32}\n', data):
+            raise ValueError('invalid observation')
+        return data
 
 
 def main(args):
@@ -88,7 +64,7 @@ def main(args):
     try:
         if not admitted(args):
             return 1
-        stage = 'connect'
+        stage = 'read'
         token = observation()
         stage = 'write'
         if sys.stdout.buffer.write(token) != len(token):

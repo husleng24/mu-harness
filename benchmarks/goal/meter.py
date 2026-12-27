@@ -58,7 +58,12 @@ def request_limit(protocol, body, terms):
 
 
 class Meter:
-    """Use one instance per attempt; both callbacks belong to the trusted driver."""
+    """Use one instance per attempt. Both callbacks belong to the trusted driver.
+
+    preflight(position, protocol, request_id, body) reviews the immutable, final
+    outbound bytes and returns a grant bound to their SHA-256. It must not send
+    the body. Only send receives a permit after a durable reservation.
+    """
 
     def __init__(self, book, position, protocol, preflight, send):
         self.book = book
@@ -79,7 +84,7 @@ class Meter:
             terms = approval(policy)
             maximum = request_limit(self.protocol, body, terms)
             stamp = v.sha(body)
-            proof = self.preflight(self.position, self.protocol, request_id, stamp)
+            proof = self.preflight(self.position, self.protocol, request_id, body)
             deadline = v.integer(proof['deadline_ms'], 1)
             now = time.time_ns() // 1_000_000
             v.check_time(policy, now, now)
@@ -93,7 +98,8 @@ class Meter:
                       'incomplete preflight')
 
             stage = 'reservation'
-            self.book.reserve(self.position, request_id, terms['max_input'], terms['max_output'])
+            self.book.reserve(self.position, request_id, terms['max_input'], terms['max_output'],
+                              deadline_ms=deadline)
             v.require(now <= time.time_ns() // 1_000_000 < deadline, 'expired after reservation')
             stage = 'transport'
             status, raw = self.send(self.protocol, body, deadline)

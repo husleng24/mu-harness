@@ -91,6 +91,43 @@ class Journal:
         with self.transaction() as db:
             return self._balance(db)
 
+    def closed_history(self):
+        """Reconcile all prior closures in one snapshot before starting a new attempt."""
+        with self.transaction() as db:
+            return self._history(db)
+
+    def _history(self, db):
+        history = []
+        ledger = dict(units=0, requests=set())
+        balance = self._balance(db)
+        v.require(balance['pending'] is None, 'unsettled request')
+        attempts = db.execute('SELECT position,trial,artifact,invalid FROM attempts ORDER BY rowid')
+        for position, trial, digest, invalid in attempts:
+            v.require(digest is not None and invalid in (0, 1), 'open attempt')
+            v.fingerprint(digest)
+            rows = db.execute('''SELECT id,reserved,charged,event FROM requests
+                                 WHERE position=? AND trial=? ORDER BY rowid''', (position, trial))
+            events = []
+            for rid, held, charged, raw in rows:
+                event = v.parse(raw)
+                v.require((event['id'], event['reserved'], event['charged']) == (rid, held, charged),
+                          'journal event drift')
+                events.append(event)
+            v.account(events, self.policy, ledger)
+            history.append((position, trial, digest, bool(invalid), v.meter_digest(events)))
+        count, = db.execute('SELECT COUNT(*) FROM requests').fetchone()
+        v.require(ledger['units'] == balance['charged'] and len(ledger['requests']) == count,
+                  'unmatched accounting history')
+        return history
+
+    def close_reviewed(self, reviewed):
+        """Commit the last closure only if every settlement matches the complete audit."""
+        v.require(reviewed, 'missing reviewed attempt')
+        position, trial, digest, invalid, _ = reviewed[-1]
+        with self.transaction() as db:
+            self._finish(db, position, digest, trial, invalid)
+            v.require(self._history(db) == reviewed, 'different reviewed history')
+
     def _open(self, db, position, trial, now):
         v.require(position in v.ORDER or position in CONTROLS, 'unknown assignment')
         key = (position, trial)
@@ -99,7 +136,7 @@ class Journal:
         if active:
             v.require(len(active) == 1 and active[0][:2] == key, 'finish prior attempt first')
             v.require(0 <= now-active[0][2] < self.policy['max_ms'], 'attempt deadline')
-            return
+            return active[0][2]
         previous = db.execute('SELECT artifact,invalid FROM attempts WHERE position=? ORDER BY trial',
                               (position,)).fetchall()
         if trial == 1:
@@ -111,9 +148,14 @@ class Journal:
             v.require(trial == 2 and position in self.revisions
                       and previous == [(self.revisions[position], 1)], 'unapproved replacement')
         db.execute('INSERT INTO attempts VALUES (?,?,?,NULL,NULL)', (*key, now))
+        return now
 
-    def reserve(self, position, request_id, max_input, max_output, *, trial=1):
-        """Return held units only after COMMIT. Bounds must be enforced by the transport."""
+    def reserve(self, position, request_id, max_input, max_output, *, trial=1, deadline_ms=None):
+        """Return held units only after COMMIT. Bounds must be enforced by the transport.
+
+        Meter supplies the absolute UTC request deadline in milliseconds. Bind it
+        to this attempt's original start inside the same transaction as the hold.
+        """
         v.label(request_id)
         held = v.reservation(self.policy, max_input, max_output)
         v.require(max_input <= LIMIT and max_output <= LIMIT, 'unsupported token bound')
@@ -128,7 +170,12 @@ class Journal:
                 v.check_time(self.policy, now, now)
                 last = db.execute('SELECT event FROM requests ORDER BY rowid DESC LIMIT 1').fetchone()
                 v.require(not last or now >= v.parse(last[0])['settled_ms'], 'clock moved backwards')
-            self._open(db, position, trial, now)
+            started = self._open(db, position, trial, now)
+            if deadline_ms is not None:
+                cutoff = started + self.policy['max_ms']
+                if 'window' in self.policy:
+                    cutoff = min(cutoff, self.policy['window']['end_ms'])
+                v.require(now < v.integer(deadline_ms, 1) <= cutoff, 'request outside attempt deadline')
             count, spent = db.execute('''SELECT COUNT(*), COALESCE(SUM(charged),0) FROM requests
                                          WHERE position=? AND trial=?''', (position, trial)).fetchone()
             v.require(count < self.policy['max_requests'] and spent+held <= self.policy['trial_units'],
@@ -170,11 +217,14 @@ class Journal:
 
     def finish(self, position, artifact_sha256, *, trial=1, invalid=False):
         """Close with the reviewed evidence digest. A regular failure also closes the attempt."""
+        with self.transaction() as db:
+            self._finish(db, position, artifact_sha256, trial, invalid)
+
+    def _finish(self, db, position, artifact_sha256, trial, invalid):
         v.fingerprint(artifact_sha256)
         v.require(type(invalid) is bool and (not invalid or position in v.ORDER), 'invalid closure')
-        with self.transaction() as db:
-            v.require(self._balance(db)['pending'] is None, 'unreconciled request')
-            changed = db.execute('''UPDATE attempts SET artifact=?,invalid=?
-                                    WHERE position=? AND trial=? AND artifact IS NULL''',
-                                 (artifact_sha256, invalid, position, v.integer(trial, 1)))
-            v.require(changed.rowcount == 1, 'unknown or closed attempt')
+        v.require(self._balance(db)['pending'] is None, 'unreconciled request')
+        changed = db.execute('''UPDATE attempts SET artifact=?,invalid=?
+                                WHERE position=? AND trial=? AND artifact IS NULL''',
+                             (artifact_sha256, invalid, position, v.integer(trial, 1)))
+        v.require(changed.rowcount == 1, 'unknown or closed attempt')

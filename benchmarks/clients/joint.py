@@ -2,19 +2,17 @@
 """One fixed observation, under independent project credentials, in the offline guest."""
 import os
 from pathlib import Path
-import signal
-import socket
+import ctypes
 import stat
 import struct
 import subprocess
 import sys
-import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import guest
 
-SOCKET = Path("/run/proof.sock")
+OBSERVATION = Path("/run/project-observation")
 
 
 def verify(lines, sectors):
@@ -22,15 +20,11 @@ def verify(lines, sectors):
                 "WORKSPACE=ext4 BLOCK_SIZE=4096 AVAILABLE=5242880", "PROJECT_DISK=readonly"]
     for name, uid in guest.CLIENTS.items():
         for limit in (2, 1):
-            expected.extend(["PROJECT_SIGNAL", "PROJECT_RELEASE", f"PROJECT_OK {name} {limit} {uid} 1010"])
+            expected.extend(["PROJECT_VERIFIED", "PROJECT_READ", f"PROJECT_OK {name} {limit} {uid} 1010"])
     expected += ["JOINT_DETACHED=1", "WORK_JOB_EXIT=0", "WORKSPACE_UNMOUNTED=1"]
     prefixes = ("JOINT_", "DISK=", "WORKSPACE", "PROJECT_", "WORK_JOB_EXIT=")
     guest.check([line for line in lines if line.startswith(prefixes)] == expected, "incomplete project proof")
     return len(guest.CLIENTS)*2
-
-
-def peer(connection):
-    return struct.unpack("3i", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
 
 
 def verify_command():
@@ -50,61 +44,47 @@ def verify_command():
 def project_check(uid, token):
     import joint_project
     verify_command()
-    joint_project.proof(joint_project.COMMAND, uid, token)
+    return joint_project.proof(joint_project.COMMAND, uid, token)
 
 
-def respond(connection, uid, token):
-    """The socket selects no command, arguments, working directory or privileges."""
-    connection.settimeout(2)
-    guest.check(peer(connection)[1:] == (uid, uid) and connection.recv(2) == b"P"
-                and connection.recv(1) == b"", "invalid client signal")
-    print("PROJECT_SIGNAL", flush=True)
-    project_check(uid, token)
-    connection.sendall(token.encode() + b"\n")
-    print("PROJECT_RELEASE", flush=True)
+def confirm_read(watch, raw):
+    # IN_ACCESS is the only event requested. Reject unmounts, queue overflow,
+    # reads of another watch and missing or additional events.
+    guest.check(raw == struct.pack("iIII", watch, 1, 0, 0), "unconfirmed project read")
 
 
 def control(name, limit, token):
-    verify_command()
     uid = guest.CLIENTS[name]
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
-        server.bind(str(SOCKET))
+    observation = project_check(uid, token)
+    print("PROJECT_VERIFIED", flush=True)
+    verify_command()
+    # The project group is gone before the client starts. Give its dedicated
+    # group read access to a fresh result, never a command or network endpoint.
+    with open(OBSERVATION, "xb", opener=lambda p, flags: os.open(p, flags, 0o600)) as private:
         try:
-            os.chown(SOCKET, 0, uid)
-            SOCKET.chmod(0o660)
-            server.listen(1)
-            server.settimeout(48)
-            child = os.fork()
-            if child == 0:
-                try:
-                    connection, _ = server.accept()
-                    with connection:
-                        respond(connection, uid, token)
-                except BaseException as exc:
-                    print("PROJECT_FAILED", name, limit, type(exc).__name__, flush=True)
-                    os._exit(1)
-                os._exit(0)
+            guest.check(private.write(observation) == 33, "project evidence file")
+            private.flush()
+            fd = private.fileno()
+            os.fchown(fd, 0, uid)
+            os.fchmod(fd, 0o440)
+            info = os.fstat(fd)
+            guest.check(info.st_uid == 0 and info.st_gid == uid and stat.S_ISREG(info.st_mode)
+                        and stat.S_IMODE(info.st_mode) == 0o440 and info.st_size == 33, "project evidence file")
+            libc = ctypes.CDLL(None)
+            events = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+            guest.check(events >= 0, "missing access monitor")
             try:
-                ok = guest.run(name, limit)
-                guest.check(ok, "client failed")
-                _, status = os.waitpid(child, 0)
-                child = None
-                guest.check(status == 0, "incomplete project cleanup")
+                watch = libc.inotify_add_watch(events, os.fsencode(OBSERVATION), 1)
+                guest.check(watch >= 0, "missing access watch")
+                guest.check(guest.run(name, limit), "client failed")
+                confirm_read(watch, os.read(events, 4096))
+                guest.check(os.path.samestat(OBSERVATION.lstat(), info), "project file changed")
+                print("PROJECT_READ", flush=True)
             finally:
-                if child is not None:
-                    # Wake a blocked accept, but let any in-flight proof drain
-                    # its project group before the VM is discarded.
-                    server.shutdown(socket.SHUT_RDWR)
-                    deadline = time.monotonic() + 9
-                    while os.waitpid(child, os.WNOHANG)[0] == 0:
-                        if time.monotonic() >= deadline:
-                            os.kill(child, signal.SIGKILL)
-                            os.waitpid(child, 0)
-                            break
-                        time.sleep(0.02)
-            print("PROJECT_OK", name, limit, uid, 1010, flush=True)
+                os.close(events)
         finally:
-            SOCKET.unlink()
+            OBSERVATION.unlink()
+    print("PROJECT_OK", name, limit, uid, 1010, flush=True)
 
 
 def start():
@@ -117,7 +97,8 @@ def start():
 
 def main():
     import joint_project
-    guest.COMMAND = joint_project.COMMAND
+    guest.COMMAND = joint_project.READ
+    guest.MU_TARGET = 'attempt'
     if sys.argv[1:] != ["project"]:
         return guest.main(after_build=start, proof_path=guest.PRIVATE.parent / "proof")
     guest.check(os.getuid() == 0 and Path.cwd() == Path("/src")
