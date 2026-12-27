@@ -1,5 +1,5 @@
 """Only simulated files, credentials and socket operations. Never invoke a shell."""
-from io import BytesIO
+from io import BytesIO, StringIO
 import stat
 from types import SimpleNamespace
 import unittest
@@ -20,6 +20,8 @@ class JointShell(unittest.TestCase):
         self.status = b'Name:\tpython3\nNoNewPrivs:\t1\n'
         self.info = SimpleNamespace(st_uid=0, st_mode=stat.S_IFREG | 0o444)
         self.stdout = BytesIO()
+        self.stderr = StringIO()
+        self.start(patch.object(bridge.sys, 'stderr', self.stderr))
         self.start(patch.object(bridge.sys, 'stdout', SimpleNamespace(buffer=self.stdout)))
         self.start(patch('builtins.open', side_effect=self.open))
         self.start(patch.object(bridge.os, 'fstat', return_value=self.info))
@@ -109,9 +111,18 @@ class JointShell(unittest.TestCase):
         self.assertEqual(self.peer.settimeout.call_args_list[-3:], [call(15), call(9), call(3)])
         self.assertEqual(self.stdout.getvalue(), b'')
 
+    def test_diagnostics_never_print_request_or_exception(self):
+        for args, expected in [(['-x', 'arbitrary'], 'flags'), (['-lc', 'arbitrary'], 'command')]:
+            self.stderr.seek(0)
+            self.stderr.truncate()
+            self.assertEqual(bridge.main(args), 1)
+            self.assertEqual(self.stderr.getvalue(), 'proof_'+expected+'\n')
+        self.socket.assert_not_called()
+
     def test_denied_socket_never_runs_a_fallback(self):
-        self.peer.connect.side_effect = PermissionError()
+        self.peer.connect.side_effect = PermissionError('arbitrary')
         self.assertNotEqual(bridge.main(['-lc', COMMAND]), 0)
+        self.assertEqual(self.stderr.getvalue(), 'proof_connect_denied\n')
         self.peer.sendall.assert_not_called()
         self.assertEqual(self.stdout.getvalue(), b'')
 

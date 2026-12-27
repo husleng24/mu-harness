@@ -14,8 +14,9 @@ class Joint(unittest.TestCase):
     def test_receipts_require_every_tool_run_and_disk_teardown(self):
         expected = ["JOINT_DISKS=verified", "DISK=/dev/vda RO=1 SECTORS=4",
                     "WORKSPACE=ext4 BLOCK_SIZE=4096 AVAILABLE=5242880", "PROJECT_DISK=readonly"]
-        expected += [f"PROJECT_OK {c} {limit} {uid} 1010" for c, uid in joint.guest.CLIENTS.items()
-                     for limit in (2, 1)]
+        for c, uid in joint.guest.CLIENTS.items():
+            for limit in (2, 1):
+                expected.extend(["PROJECT_SIGNAL", "PROJECT_RELEASE", f"PROJECT_OK {c} {limit} {uid} 1010"])
         expected += ["JOINT_DETACHED=1", "WORK_JOB_EXIT=0", "WORKSPACE_UNMOUNTED=1"]
         self.assertEqual(joint.verify(expected, 4), 8)
         for records in (expected[:-1], expected[1:], expected+expected, list(reversed(expected)),

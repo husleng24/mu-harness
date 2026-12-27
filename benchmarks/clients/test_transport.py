@@ -61,6 +61,17 @@ class Transport(unittest.TestCase):
                 c.reply(request)
             self.assertEqual(c.dispatched, 2)
 
+    def test_missing_observation_has_only_fixed_categories(self):
+        c = Control("codex", 2, "proof-value")
+        data = responses()
+        c.reply(data)
+        data["input"].append(dict(type="function_call_output", call_id="call_0",
+                                  output="unknown sensitive text proof_connect_denied\nexited with code 1"))
+        with self.assertRaises(ValueError) as error:
+            c.reply(data)
+        self.assertEqual(str(error.exception), "missing correlated runtime evidence proof_connect_denied exit1")
+        self.assertEqual(c.dispatched, 1)
+
     def test_separate_roles(self):
         self.assertEqual(set(CLIENTS), {"mu-a", "mu-b", "pi", "codex"})
         roles = [DRIVER, BUILD, *CLIENTS.values()]

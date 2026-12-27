@@ -24,3 +24,9 @@ env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/runne
 ## 结论边界
 
 固定命令是事先批准的反馈夹具。独立的项目身份、只读输入和固定动作可以在不代理任意命令的条件下复核。客户并未获得通用命令通道、可写项目、Git 提交或交付许可。本控制不证明外部客户端的一般工具权限等价。正式试次仍须验证实际授权映射、同条件写入、提交、冻结和独立判分。
+
+## 首次联验与诊断
+
+[首次作业](https://github.com/husleng24/mu-harness/actions/runs/52056129958/job/160958258007)（公开 f97a0e1，本地 af32a5c）在两份构建和六个项目检查后退出 1。输入 HTTPX 盘摘要为 `f0634a7cb17bef7c742b003fc1e501a267bbdf1bc26bde680c2ab12e892a09d4`。只见 6 条 CONTROL、6 条 PROJECT_OK、1 次 JOINT_DETACHED 和 1 次 WORKSPACE_UNMOUNTED。没有第七条 Codex 回执，整组无效。失败原始流摘要 `f4a32abe87c1b34f127aec091e706d0530dfa154a3578c97e8f60a4729b1a084`。没有依据从这个摘要倒推具体失败环节。
+
+[诊断作业](https://github.com/husleng24/mu-harness/actions/runs/52057005864/job/160961054450)（公开 e648ff5）增加工具信号、项目核验后送出观察和请求转发的标记。只公布预定错误类别的计数和原始流摘要。条件与上次相同。测试先复现三处错误分类缺失，修正后 `python3 -B -m unittest discover -s benchmarks/clients` 通过 73 项。独立工作盘、客户和判题对照均不重跑。

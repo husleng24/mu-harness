@@ -116,6 +116,8 @@ def run(command, folder, proof, *, arch):
                 line = line.removesuffix(b"\n").removesuffix(b"\r")
                 if line.startswith(b"EXCHANGE "):
                     _, key, body = line.split(b" ", 2)
+                    if key in (b"codex-2-1", b"codex-2-2"):
+                        print("SIMULATION", key.decode(), flush=True)
                     reply = sim.exchange(key, body)
                     write_reply(guest.stdin, key, reply, sim.receipts[-1]["reply_sha256"])
                 else:
