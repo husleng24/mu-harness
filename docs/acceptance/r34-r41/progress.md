@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-27 `fd2f659` 后复核[交互耗时](diagnosis.md#交互耗时)，2 个新增离线用例通过。用户已允许缓存公共依赖和 D 三份原始只读盘及镜像描述，限免费存储，排除 V/T、凭据、运行后内容和试次记录。`bcbddf8` 已通过准入，D2/A 正在派发。
+
 - 2026-12-27 `cec7eb2` 后核实[重复提议的反例](diagnosis.md#对照重复提议与当轮输入)，659 项离线检查通过。D2/A 的 `4da053a` 作业在获取公开镜像清单时连续限流，等待 15、30、60 秒后停止，`gh api repos/husleng24/mu-harness/actions/jobs/161096690673` 证实清理成功。未到连接阶段，事件和意图为空，未计费，已销毁该次临时身份。[bcbddf8 作业](https://github.com/husleng24/mu-harness/actions/runs/52099817368)重新准备同一首试，私有目录 `r34-d2-a-02`。先查该进程与 `events('R34/D2/A')`，勿重派。
 
 - 2026-12-27 `2d918b5` 后 D1/A 有效失败已入账。总检 PARTIAL，1 有效、2 无效、23 缺测，114 次 ¥1.19259164，余 ¥28.80740836。[4da053a 的 Tengo A 首试](https://github.com/husleng24/mu-harness/actions/runs/52099450037)开始准备。私有目录 `r34-d2-a-01`。先核对进程、`Journal.status()` 与 `events("R34/D2/A")`，勿重派。
