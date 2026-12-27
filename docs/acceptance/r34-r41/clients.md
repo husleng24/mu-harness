@@ -243,3 +243,9 @@ PY
 `vote` 返回已入账的允许范围，拒绝时返回 `None`。不允许将布尔值当作 Git 授权。每次决定只作用于已匹配的回调，客机执行方仍须核对实际动作、执行身份和结果。桌面不将普通命令改判为交付。
 
 `python3 -B benchmarks/clients/test_cli_frames.py` 五项，包括原串口封装、完整上界、重复片段、缺失回调尾部、关闭后拒绝。`python3 -IB benchmarks/goal/test_attempt.py` 36 项，包括 Pi 和 Codex 分别通过 `desktop`、真实临时账本和合成两轮传输，故意逆序审批，核对一端拒绝 Git、另一端有独立授权。尚未用该实现跑在线中继或真实客户端。
+
+### Pi 原生工具事件的离线核对
+
+[1.12.0 公开工具工厂](https://github.com/earendil-works/pi/blob/145f6b3a1f9239e82e587ad60a17290227ae1b55/packages/coding-agent/src/index.ts#L351)提供 [操作接口](https://github.com/earendil-works/pi/blob/145f6b3a1f9239e82e587ad60a17290227ae1b55/packages/coding-agent/docs/extensions.md#overriding-built-in-tools)。`pi_operations.mjs` 从调用者接收原生定义工厂并保留工具元数据。按调用号、输入、目录和实际目标匹配一次授权，文件编辑内容应由原编辑器计算。每次命令调用只交接命令标识。`pi_session.Pi` 从原始获准提案取得路径、命令和超时，单独处理 Git 投票。工具结果由 `message_end` 取得，待下一次 Chat 真实正文匹配。缺少结果或执行未知即停止。
+
+`node --test benchmarks/clients/test_pi_operations.mjs` 5 项，`python3 -B benchmarks/clients/test_pi_session.py` 7 项，使用内存工厂、项目替身和合成事件。覆盖错路径、错正文、拒绝、重复调用、缺失反馈、命令执行未知。Node 为 24.21.0。还须实测原版工厂加载、文本表示、串行调度、客机文件访问和执行。当前原型按 131072 字节核对单条返回，不得将此视作 Pi 可以读写的最大文件大小或已经满足同条件约束。
