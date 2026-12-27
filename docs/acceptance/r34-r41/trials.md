@@ -253,3 +253,9 @@ unzip -p "$tmp/control.zip" "D$n.json" | cmp - "docs/acceptance/r34-r41/evidence
 ```
 
 `results.jsonl` 原记录逐字节保留，前缀摘要 `eb5debf48333d3806fa248a79f508de828fb757435c8c4304fd27fa8ee261569`，追加三条 trial=2 的离线控制后为 `7e7ba67a4ec6e295a4055d019b77952f44766b9978d5ab5e3c2096781eee3ce9`。这六次没有调用模型，不占用自主首试。
+
+### 诊断题的独立判题入口
+
+在临时分支按 `runner_export` 投影的公开输入上，`runner_workspace.diagnostic(slot)` 限定 D1–D3 的登记顺序和磁盘、提交、树与判题摘要。依次调用 `runner_workspace.prepare(project, spec)` 和 `runner_commit.prepare(project, spec)`。客户端关闭、工作盘冻结、采集通过且卸载后，才把 `collect.read` 的交付对传给 `runner_commit.evaluate`。确认没有交付时显式传两个 `None`，在新客机按原空操作作业判题，保留无交付的失败。输入损坏、缺失、未知或超时不得调用上述分支。HTTPX 无关提交的 `verify` 仍要求原测试 1404/1404、新测试 0/108 和零分。
+
+`(cd benchmarks/goal && python3 -B -m unittest test_runner_workspace test_runner_commit)` 通过 22 项离线测试。覆盖预登记磁盘、无提交、提交、MongoDB 启动标记、异常不重试。未在此步执行新题目或调用模型。

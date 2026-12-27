@@ -1,4 +1,4 @@
-"""Offline D1 evidence checks using fake archives and console transcripts only."""
+"""Offline public D evidence checks using fake archives and console transcripts only."""
 import io
 import json
 from pathlib import Path
@@ -11,14 +11,33 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import runner_workspace as w
 
 
+def projection(test):
+    """A synthetic runner_export projection with distinct Git and disk identities."""
+    root = Path(test.enterContext(tempfile.TemporaryDirectory()))
+    test.enterContext(patch.object(w, "PUBLIC", root / "public.json"))
+    tasks = w.v.parse(w.images.SOURCE.read_bytes())["diagnostic"]
+    specs = {}
+    for i, (slot, name) in enumerate(zip(w.SLOTS, w.v.D, strict=True)):
+        task = tasks[name]
+        digest = w.v.sha(bytes([ord("x")+i])*512)
+        specs[slot] = dict(id=name, identity=dict(head="aef"[i]*40, tree="b89"[i]*40,
+                                                 clean=True, disk_sha256=digest),
+                           disk=dict(disk_sha256=digest, bytes=512, config_sha256=task["expected_image_sha256"]),
+                           verifier_sha256=task["verifier_sha256"],
+                           patches=dict(nop=w.v.sha(b""), oracle="1"*64),
+                           jobs=dict(nop=dict(job_sha256="2"*64, initrd_sha256="3"*64),
+                                     oracle=dict(job_sha256="4"*64, initrd_sha256="5"*64)))
+    w.PUBLIC.write_text(w.v.canonical(specs))
+    return specs
+
+
 class Workspace(unittest.TestCase):
     def setUp(self):
         private = self.enterContext(tempfile.TemporaryDirectory())
         self.folder = Path(private)
         self.disk = b"x"*512
-        sha = w.v.sha(self.disk)
-        self.spec = dict(id=w.NAME, identity=dict(head="a"*40, tree="b"*40, clean=True, disk_sha256=sha),
-                         disk=dict(disk_sha256=sha, bytes=512, config_sha256="c"*64))
+        self.plan = projection(self)
+        self.spec = self.plan["D1"]
 
     def log(self):
         return (f"JOB {w.v.sha(w.job(self.spec))} MEMORY_MIB 8192 CPUS 2\nACCEL_REQUEST=kvm\n"
@@ -29,29 +48,53 @@ class Workspace(unittest.TestCase):
                 "USAGE memory_peak=1801234 pids_peak=4 cpu_usec=321\r\nGROUP_REMOVED=1\r\n"
                 "WORK_JOB_EXIT=0\r\nWORKSPACE_UNMOUNTED=1\r\n\nGUEST_EXIT=0\n").encode()
 
-    def test_prepare_fetches_only_httpx_layers_and_work_pins(self):
+    def test_prepare_fetches_only_selected_layers_and_work_pins(self):
+        for slot in w.SLOTS:
+            with self.subTest(slot=slot), tempfile.TemporaryDirectory() as folder:
+                spec = w.diagnostic(slot)
+                self.assertEqual(spec, self.plan[slot])
+                self.spec = spec
+                self.check_prepare(Path(folder), spec)
+                row = w.receipt(self.log(), spec)
+                self.assertEqual((row["task"], row["head"]), (slot, spec["identity"]["head"]))
+
+    def check_prepare(self, folder, spec):
         def stub(target, name, **options):
             return self.enterContext(patch.object(target, name, **options))
 
-        source = w.v.parse(w.images.SOURCE.read_bytes())["diagnostic"][w.NAME]
-        self.spec["disk"]["config_sha256"] = source["expected_image_sha256"]
+        name = spec["id"]
+        source = w.v.parse(w.images.SOURCE.read_bytes())["diagnostic"][name]
         stub(w.time, "sleep")
         stub(w.fetch, "_alpine")
         stub(w.fetch, "_crane")
         download = stub(w.fetch, "_download")
         read = stub(w.fetch, "_read")
-        stub(w.images, "catalog", return_value=({w.NAME: dict(architecture="amd64", manifest_sha256="a"*64)},
+        stub(w.images, "catalog", return_value=({name: dict(architecture="amd64", manifest_sha256="a"*64)},
                                                 {"sample": (100, "digest")}))
         obtain = stub(w.images, "obtain")
-        export = stub(w.runner_grade.rootfs, "export", return_value=self.spec["disk"])
-        w.prepare(self.folder, self.spec)
+        export = stub(w.runner_grade.rootfs, "export", return_value=spec["disk"])
+        w.prepare(folder, spec)
         self.assertEqual(download.call_count, 8)
         self.assertEqual([c.args[0][1:] for c in read.call_args_list],
                          [[kind, source["image"]] for kind in ("manifest", "config")])
         obtain.assert_called_once()
         self.assertTrue(obtain.call_args.kwargs["paced"])
-        self.assertEqual(export.call_args.args[1], w.NAME)
+        self.assertEqual(export.call_args.args[1], name)
         self.assertFalse(export.call_args.args[0].exists())
+
+    def test_bad_assignment_precedes_all_acquisition(self):
+        with patch.object(w.fetch, "_alpine") as fetch:
+            with self.assertRaises(ValueError):
+                w.diagnostic("invalid")
+            for key in ("identity", "disk", "id", "verifier_sha256"):
+                bad = dict(self.spec, **{key: self.plan["D2"][key]})
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    w.prepare(self.folder, bad)
+            w.PUBLIC.write_text(w.v.canonical(dict(self.plan, D1=self.plan["D3"])))
+            with self.assertRaises(ValueError):
+                w.prepare(self.folder, self.spec)
+            fetch.assert_not_called()
+            self.assertEqual(list(self.folder.iterdir()), [])
 
     def test_requires_unchanged_boot_identity_and_cleanup(self):
         row = w.receipt(self.log(), self.spec)
@@ -107,6 +150,10 @@ class Workspace(unittest.TestCase):
             self.assertEqual(row["guest_exit"], 0)
             self.assertEqual(list(self.folder.iterdir()), [])
 
+            with patch.object(w.time, "monotonic_ns", side_effect=[0, 1_800_000_000_000]), self.assertRaises(ValueError):
+                w.run(self.folder, self.spec)
+            self.assertEqual(list(self.folder.iterdir()), [])
+
             def drift(folder, *args, timeout):
                 (folder / "input.disk").chmod(0o600)
                 return self.log()
@@ -124,7 +171,7 @@ class Workspace(unittest.TestCase):
         with patch.object(w.platform, "system", return_value="Linux"), \
                 patch.object(w.platform, "machine", return_value="x86_64"), patch.object(w.os, "geteuid", return_value=1000), \
                 patch.object(w.os, "access", return_value=True), patch.object(w, "run", side_effect=ValueError("private text")), \
-                patch.object(Path, "read_bytes", return_value=json.dumps({"D1": self.spec}).encode()), \
+                patch.object(w, "diagnostic", return_value=self.spec), \
                 patch("sys.stdout", new_callable=io.StringIO) as log, self.assertRaises(SystemExit) as error:
             w.main(self.folder, output)
         self.assertNotIn("private text", str(error.exception) + log.getvalue())
