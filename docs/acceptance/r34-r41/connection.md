@@ -333,3 +333,9 @@ python3 -IB benchmarks/goal/test_native_evidence.py
 在 `1c9880a` 的无历史导出目录用空的镜像接收器调用 `preflight.probes`，稳定复现本地 `manifest.json` 不存在。`python3 -B benchmarks/goal/test_validation_export.py` 用无私有清单的合成快照复现。导出客户端时须继续使用既有 `public_sources.revisions` 和 `public_sources.snapshot`，后者检查清单中每个版本的文件数和摘要。保留镜像构造时的逐文件独立复算。重新导出后回归 2 项通过，`git archive` 解包的两个版本均可离线构造，A 为 229 文件，B、C 各为 238。与上轮导出相比只改变 `benchmarks/clients/preflight.py` 的来源绑定，未改产品、模型、预算或题目。`python3 -B benchmarks/clients/test_hosted_job.py` 14 项通过，覆盖失败提交不可采信与拒绝复用。
 
 [保留原驱动和更新后摘要](evidence/export-control-f-1.json)。三端全部使用修正后的 B 树 `2f79e7460f40da12d2f2a08453ebcd94fcb158a2b83ad0a23b5b8d5f7e0e5e95`。未选的 C 树重算为 `2c2b12e94589b89765383ef2c80dc2e0618f8cdf797d036382f11fb424a1030d`。只有 Pi 和 Codex 的驱动身份包含整个导出树，更新这两处绑定后核对预登记摘要与既有账本不变。没有有效的 R41 接线或 T 试次引用旧树。
+
+### Codex D1 接线排查
+
+[第一次](https://github.com/husleng24/mu-harness/actions/runs/52190610389/job/161389196724)两端核对过启动输入和客户端身份，在 Mac `cli_frames.desktop` 交还合成回复时未得到预期 HTTP 响应。托管端标记 `built,disks,failed,prepared,source,view,work`，缺少终态和判题，不能据此认定执行过任何命令。没有模型请求或真实写入授权。[清理步骤成功](evidence/runner-control-codex-1.json)，端点私钥已销毁。
+
+[非计分定位](https://github.com/husleng24/mu-harness/actions/runs/52191323698/job/161391483964)在相同公开 D1 作业增加固定检查点。只把列出的源码位置和预定义类别编码为小写标记，不含原文、环境变量、回调内容或临时地址。`hosted_job` 绑定该次诊断的唯一父提交和文件树，只准使用 D1 合成入口。`control_driver.review` 拒绝认证该树。`python3 -B benchmarks/clients/test_hosted_job.py` 14 项，`python3 -B benchmarks/goal/test_control_driver.py` 2 项通过。

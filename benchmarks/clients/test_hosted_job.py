@@ -319,6 +319,11 @@ class HostedJob(unittest.TestCase):
                     job.verify(f, '5'*64, 'D1', 'mu-b', version='B')
             self.files[f] = job.render(e, '5'*64, 'D1', 'codex')
             job.verify(f, '5'*64, 'D1', 'codex', version='B')
+            with patch.dict(job.CODEX_DIAGNOSTICS, {e: job._tree(f)}), patch.dict(self.files):
+                self.assertTrue(job.verify(f, '5'*64, 'D1', 'codex', version='B')['diagnostic'])
+                self.files[f] = job.render(e, '5'*64, 'T1', 'codex')
+                with self.assertRaises(ValueError):
+                    job.verify(f, '5'*64, 'T1', 'codex', version='B')
             self.files[f] = job.render(e, '5'*64, 'T1', 'calibration')
             self.assertNotIn('mu-public-disk', self.files[f].decode())
             job.verify(f, '5'*64, 'T1', 'calibration', version='B')

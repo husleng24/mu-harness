@@ -3,6 +3,7 @@ from copy import deepcopy
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from goal import control_driver as driver, test_native_evidence as evidence
@@ -22,6 +23,11 @@ class Control(unittest.TestCase):
         nop = f.grader['rows'][0]
         f.grade.update(tree=f.boot['tree'], delivery='none', rewards=nop['rewards'], patch_sha256=v.sha(b''),
                        job_sha256=nop['job_sha256'], initrd_sha256=nop['initrd_sha256'])
+
+    def test_diagnostic_job_cannot_certify_a_client(self):
+        run = (None, None, 'B', dict(deployment=dict(diagnostic=True)))
+        with patch.object(driver, 'endpoint', return_value=run), self.assertRaisesRegex(ValueError, 'diagnostic'):
+            driver.review(None, None, 'Codex')
 
     def test_each_measured_entry_and_grade_belong_to_one_guest(self):
         f = self.fixture

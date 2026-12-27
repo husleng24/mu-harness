@@ -44,6 +44,11 @@ FAILED_EXPORTS = {
     '1c9880a93a698f1c881dcd9b45a88ca1565387a6':
         bytes.fromhex('fe6a90d2b136ec1838c8b1e755603bb3399e2d9c8e0a9ca41da09957f669886c'),
 }
+# The public D1 probe emits only fixed failure sites and cannot certify a client.
+CODEX_DIAGNOSTICS = {
+    'a3dac2b72dc7068605618ee13e860d317718f3cb':
+        bytes.fromhex('bf5fc657c769b96a3b1e3fa01c22033e13fcf520c8e612fc30f97ac70dee7ade'),
+}
 # Only on the D1 control after V3/C. Freeze the same normalized tree
 # across all three clients, the T calibrations and the graded tasks.
 FINAL = {
@@ -294,6 +299,16 @@ def _history(head):
                        and raw == _render(source, parent, pin, slot, client, cached=cached))
                 pins.add(pin)
                 last, report = commit, dict(failed=True, product='B')
+                continue
+            if parent in CODEX_DIAGNOSTICS:
+                _check(phase == 'control' and report['product'] == 'B' and (slot, client) == ('D1', 'codex')
+                       and actual == CODEX_DIAGNOSTICS[parent] and pin not in pins
+                       and raw == _render(source, parent, pin, slot, client, cached=cached))
+                pins.add(pin)
+                last = commit
+                report = dict(base=BASE, before=parent, head=commit, tree=tree, branch=BRANCH, control=True,
+                              workflow_sha256=hashlib.sha256(raw).hexdigest(), pin=pin, slot=slot, client=client,
+                              product='B', diagnostic=True)
                 continue
             # The offline job and every final client use the same measured product.
             if phase == 'offline':

@@ -81,6 +81,7 @@ def run(private, folder, version):
 
 def review(private, folder, version):
     plan, grader, selected, proof = endpoint(private, folder, version, closed=True)
+    v.require(not proof['deployment'].get('diagnostic'), 'diagnostic cannot certify transport')
     run = hosted_proof._endpoint(proof, 'D1', CLIENT[version], 'trial', 5)
     v.require(d.load(folder, 'started.json') == dict(version=version, head=proof['deployment']['head'], run=run,
               selected=selected, plan=plan['plan_sha256'], synthetic=True), 'different control')
