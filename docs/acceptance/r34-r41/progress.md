@@ -10,10 +10,12 @@
 | R37 | PASS | 586636e | [交付控制](evidence/b-r37.json)、[组件](repository.md) | 无 | F 复测 |
 | R38 | PASS | 586636e | [跨平台核对](evidence/b-r38.json)、[双端清单](evidence/b-matrix.json) | 无 | F 复测 |
 | R39 | PASS | 586636e | [三对实测及反例](diagnosis.md#r39-结论) | 无 | 保留未知项及大批量反例 |
-| R40 | DOING | 378b267 | [冻结记录](candidate.md#冻结-c)、[D1 替代](trials.md#d1-c-单次替代)、[D2](trials.md#d2-c-首试)、[D3](trials.md#d3-c-首试) | V 校准与两臂 | 先核对 V1 判题对照 |
+| R40 | DOING | 378b267 | [冻结记录](candidate.md#冻结-c)、[D1 替代](trials.md#d1-c-单次替代)、[D2](trials.md#d2-c-首试)、[D3](trials.md#d3-c-首试) | V1 判题无效、V2 待核对、V 两臂 | [V3 已校准](trials.md#v-判题控制)，先诊断 V1 |
 | R41 | WAITING | 0916d06 客户端控制，F 未选 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | F、正式三端预检、T、终验 | 核实正式同条件权限映射 |
 
 ## 恢复检查
+
+- 2026-12-28 `6bfd1b3` 后 [V1 判题未过、V3 入表](trials.md#v-判题控制)。V2 客机关闭后在 `r40-v2-grade-02` [新作业](https://github.com/husleng24/mu-harness/actions/runs/52170973769) 重新准备。仍有 15 个有效试次待跑，累计 ¥11.37704600，无新付费请求。禁止将 V1 两次零分作为模型成绩或有效校准。
 
 - 2026-12-28 `1a3a8ca` 后 V1 第二台客机在发包前证书验证失败，已核实清理和零发送。[本机校准命令](connection.md#mac-单题校准与复核)采用 D 组系统根证书，默认 0 张、显式指定 123 张。`r40-v1-grade-03` 对应[新作业](https://github.com/husleng24/mu-harness/actions/runs/52170302317)。余额 ¥18.62295400，预留为零。
 

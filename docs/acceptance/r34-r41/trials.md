@@ -462,3 +462,16 @@ python3 -IB benchmarks/diagnosis/repetition.py --windows "$folder"
 199 项结果中 146 项正常、50 次拒绝、3 项错误。198 项经后续模型请求确认，末轮 1 项无下一轮。获准读取文件 102 次、读取证据 11 次，普通命令 36 条。逐一核对 `6 11 15 28 30 37 38 39 41 42 47 49 50 78 79 83 84 97 105 107 109 133 139 147 148 167 184 190 191 199 211 219 238 251 252 267`。仅查看目录、文本和 Git 状态、历史。42 与 47 列目录退出 2，其余退出 0。无修订变化、测试或提交。到 70 次停止，客户端退出 3、客机退出 0，`no_commit`。独立判题 162559 ms，原有 168/168、目标 0/14，有效失败。
 
 [依赖与原盘](evidence/cache-d3-c-1.json)分别恢复 4、13 秒，[作业](evidence/runner-d3-c-1.json)至等待 146 秒。[任务](evidence/timing-d3-c-1.json) 554274 ms，模型 143372 ms，读、拒绝、命令分别 168041、95162、101316 ms，余 46383 ms。费用 ¥1.04054312，累计 12 条关闭，681 次请求共 ¥11.37704600，余 ¥18.62295400。
+
+## V 判题控制
+
+按[单题校准](connection.md#mac-单题校准与复核)与[落账](connection.md#从人工复核的校准回执写入本地证据)执行。只取本轮已放行的单个位置，空操作和参考解各起一个独立 KVM 客机。下表分数按空操作、参考解顺序。正式 B/C 准入要求三道题均校准通过。
+
+| 位置 | 原有通过 | 目标通过 | 结论 |
+|---|---|---|---|
+| [V1](https://github.com/husleng24/mu-harness/actions/runs/52170302317) | 0/165，0/165 | 0/14，0/14 | [拒绝](evidence/rejected-v1-1.json)，[作业](evidence/runner-v1-rejected-1.json)已清理 |
+| [V3](https://github.com/husleng24/mu-harness/actions/runs/52170499230) | 2/2，2/2 | 0/78，78/78 | [通过](evidence/calibration-v3.json)，[作业](evidence/runner-v3-cal-1.json)已清理 |
+
+V1 第三台客机已收到单题描述，`r40-v1-grade-03` 认证关闭，独立取得 linked。判题 17488、18139 ms，两个客机均退出 0。`catalog.grader_result` 拒绝 `incorrect nop/oracle`，仅以 `check_control(..., rejected=True)` 复核身份、计数和失败条件。保留原结果及回执摘要，不写通过记录。V3 `r40-v3-grade-01` 通过后复核原始回执与 `proposal.json`，判题 26806、29158 ms，34 次应用交换。
+
+V2 [首次准备](https://github.com/husleng24/mu-harness/actions/runs/52170457468)已有三次 HTTPS 收发，随后外层建立连接连续 3 次 EOF。在下一次发送前停止，不重放原连接。清理日志另显示镜像源限流，无法据此推定 EOF 原因。[取消和回收](evidence/runner-v2-cal-connect.json)已确认，无校准回执和付费请求。
