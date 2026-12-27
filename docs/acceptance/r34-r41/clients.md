@@ -341,3 +341,9 @@ Mac 复用 `native_admission.launch`。正式外部客户端只接受预登记�
 `cli_identity.expected` 把将使用的规范化文件树、启动模式、客户端入口和预期配置分别绑定。配置摘要取自已复核的 `pi_job.command` 与 `codex_job.command` 规范化设置，使用开发机上的合成版本响应计算预期值，真正启动时仍要求客机独立检查程序、版本与配置。`python3 -B benchmarks/goal/test_cli_identity.py` 4 项、两个 `test_{pi,codex}_job.py` 合计 8 项，含换产品、换参数或换程序时的拒绝。
 
 选择 F 且复核默认值后，运行 `python3 -IB benchmarks/goal/control_driver.py run "$client" "$private" "$folder"`，客户端取 F、Pi 或 Codex。仅用 D1 和合成回复，连接已逐项核对的干净客机，在临时目录创建独立计量控制。收齐作业清理回执后同一入口改用 `review`。核对真实命令结果与权限拒绝、空提交状态、独立判题同空操作、回收和运行身份。只保留脱敏结论和指纹。总检查独立核对配置、两次计量和协议、第三次超额拒绝、审批与回执、工作区和判题，不把模拟费用计入正式账单。`test_native_admission.py` 11 项、`test_native_evidence.py` 15 项、`test_transport_session.py` 2 项通过，六组离线回归 840 项，随后 `python3 -B benchmarks/goal/test_control_driver.py` 另 1 项合成三端回执及未清理、误授权和错题反例通过。只验证了本地控制程序。未启动真实客户端，未解封 T。
+
+### 正式会话与反馈核对
+
+`native_session.Admitted` 统一执行本轮账本、模型许可、时限、费率、单次预留和已有活动核对。`cli_session.Session` 使用 `Attempt.serve_cli`，每项审批比对调用号、作用域和实际发回的许可。在下一帧被客机确认前不把审批当作已交付。临时目录中的普通命令观察仅供复测复核，脱敏记录使用指纹。预检和下一次实际请求各自检查工具与允许范围。
+
+`python3 -B benchmarks/goal/test_cli_session.py` 3 项、`test_native_session.py` 6 项和 `test_attempt.py` 36 项通过。临时账本与合成上游覆盖两种协议、反序审批、区分 Git 授权、回执丢失不重发、反馈错位不派发。尚需在正式入口联调计量、独立判题与控制实测。

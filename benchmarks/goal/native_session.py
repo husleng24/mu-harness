@@ -29,14 +29,8 @@ def deadline(policy, boot_ms, observed):
 _PRIVATE = re.compile(rb'-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:sk-|github_pat_|gh[pousr]_)[a-zA-Z0-9_-]{24,}')
 
 
-class Session:
-    """One admitted μ attempt. Only the caller knows which authenticated run supplied boot.
-
-    Construct only after native_admission.launch and hosted receipt checks.
-    The native driver validates previous proposals and observations, the meter
-    validates service, budget and settlement, and the desktop checks disclosure
-    and each vote. A reply intent is distinct from observing the next boundary.
-    """
+class Admitted:
+    """One metered attempt, after the desktop verifies the guest and task."""
 
     def __init__(self, root, private, run, position, plan, boot, launch, observed, key, *, grants, checkpoint=None, trial=1):
         self.trial = trial
@@ -51,15 +45,41 @@ class Session:
         v.require(not balance['pending'] and balance['remaining'] >= self.terms['hold_units']
                   and not self.book.events(position, trial=trial), 'insufficient or unresolved study account')
         self.task = boot['prompt'].encode()
-        self.scope = native_scope.Scope(run, position, self.task, grants=grants, deadline_ms=self.end)
-        self.capture = AttemptCapture(self.task, requests=policy['max_requests'], max_tokens=policy['max_tokens'],
-                                      extended=native_feedback.recent(plan, position))
         self.sent, self.confirmed, self.grants, self.commands = [], {}, [], {}
         self.ended = self.pending = self.prefix = None
         self.last_request = 0
         self._secret = key.encode()
         self.attempt = attempt.Attempt(root, private, position, launch, self._review,
                                        key=key, max_tokens=policy['max_tokens'], trial=trial)
+
+    def _grant(self, position, protocol, rid, body, history):
+        policy = self.plan['policy']
+        grant = dict(trial=self.trial, plan_sha256=self.book.plan, body_sha256=v.sha(body), position=position, id=rid,
+                     protocol=protocol, model=policy['model'], effort=policy['effort'], service=policy['service'],
+                     authorized=True, isolated=True, grader_ready=True, price_current=True,
+                     input_bound=self.terms['max_input'], deadline_ms=self.end)
+        if self.checkpoint:
+            self.checkpoint(self._visibility(grant, history))
+        self.grants.append(grant.copy())
+        return grant
+
+
+class Session(Admitted):
+    """One admitted μ attempt. Only the caller knows which authenticated run supplied boot.
+
+    Construct only after native_admission.launch and hosted receipt checks.
+    The native driver validates previous proposals and observations, the meter
+    validates service, budget and settlement, and the desktop checks disclosure
+    and each vote. A reply intent is distinct from observing the next boundary.
+    """
+
+    def __init__(self, root, private, run, position, plan, boot, launch, observed, key, *, grants, checkpoint=None, trial=1):
+        super().__init__(root, private, run, position, plan, boot, launch, observed, key,
+                         grants=grants, checkpoint=checkpoint, trial=trial)
+        policy = plan['policy']
+        self.scope = native_scope.Scope(run, position, self.task, grants=grants, deadline_ms=self.end)
+        self.capture = AttemptCapture(self.task, requests=policy['max_requests'], max_tokens=policy['max_tokens'],
+                                      extended=native_feedback.recent(plan, position))
 
     def _review(self, position, protocol, rid, body):
         # Attempt and MuChat have already checked exact prior feedback and native schema.
@@ -80,14 +100,7 @@ class Session:
             self.prefix = stable
         v.require(self.prefix == stable, 'different task or tool instructions')
         self._observations(messages[2:])
-        grant = dict(trial=self.trial, plan_sha256=self.book.plan, body_sha256=v.sha(body), position=position, id=rid,
-                     protocol=protocol, model=policy['model'], effort=policy['effort'], service=policy['service'],
-                     authorized=True, isolated=True, grader_ready=True, price_current=True,
-                     input_bound=self.terms['max_input'], deadline_ms=self.end)
-        if self.checkpoint:
-            self.checkpoint(self._visibility(grant, messages[2:]))
-        self.grants.append(grant.copy())
-        return grant
+        return self._grant(position, protocol, rid, body, messages[2:])
 
     def _visibility(self, grant, history):
         # Even when the response or final guest report is lost, a reviewed
