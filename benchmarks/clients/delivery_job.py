@@ -22,7 +22,7 @@ import edit_job as edit
 import guest
 import joint_project as project
 import native_shell
-from workspace_view import COLLECTOR, attach
+import workspace_view
 
 ENV = dict(PATH='/usr/bin:/bin', LC_ALL='C.UTF-8', HOME='/nonexistent')
 # The image builder fixes this independently of the guest's mode marker.
@@ -204,29 +204,9 @@ def run(name, allow):
 
 def collect(name, allow):
     """Read the frozen worktree under a third identity. Never manufacture a commit."""
-    output = Path('/mnt/collection-output/collection')
-    guest.check(os.statvfs('/mnt/app').f_flag & os.ST_RDONLY and not project.GROUP.exists(), 'delivery unfrozen')
-    script = Path('/collect.sh').read_text()
-    cmd = ['/usr/bin/setpriv', '--nnp', '/usr/sbin/chroot', '--userspec=1011:1011',
-           '--groups=', '/mnt', '/bin/bash', '-eu', '-c', script, 'collect', '/app', '/collection-output']
-    process = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, timeout=30, env=ENV)
-    guest.check(process.returncode == 0, 'delivery collector')
-    receipt = output/'receipt.json'
-    bundle = output/'candidate.bundle'
-    info = receipt.lstat()
-    guest.check(info.st_uid == COLLECTOR and stat.S_ISREG(info.st_mode) and 0 < info.st_size <= 1024,
-                'delivery receipt')
-    body = receipt.read_bytes()
-    guest.check(body.endswith(b'\n') and len(body.splitlines()) == 1, 'delivery record')
-    data = b'-'
-    if allow:
-        info = bundle.lstat()
-        guest.check(info.st_uid == COLLECTOR and stat.S_ISREG(info.st_mode) and 0 < info.st_size <= 32768,
-                    'delivery bundle')
-        data = base64.b64encode(bundle.read_bytes())
-    else:
-        guest.check(not os.path.lexists(bundle), 'delivery denied bundle')
+    body, bundle = workspace_view.collect(32768)
+    guest.check(bool(bundle) == allow, 'delivery bundle')
+    data = base64.b64encode(bundle) if allow else b'-'
     print('DELIVERY_COLLECTED', edit.label(name, allow), body[:-1].decode(), data.decode(), flush=True)
 
 
@@ -249,7 +229,7 @@ def main(args):
     guest.check(not extra, 'delivery arguments')
     if op in ('view-client', 'view-collector'):
         tag = edit.label(name, allow)
-        attach(tag, collector=op == 'view-collector')
+        workspace_view.attach(tag, collector=op == 'view-collector')
         print('DELIVERY_VIEW', tag, op, flush=True)
         return 0
     if op == 'trial':

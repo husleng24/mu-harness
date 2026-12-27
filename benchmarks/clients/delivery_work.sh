@@ -1,4 +1,4 @@
-# HTTPX control. Only the project helper can act on a separately approved Git request.
+# Only the project helper can act on a separately approved Git request.
 set -eu
 test "$(id -u)" = 0
 test "$0" = /work-job
@@ -16,6 +16,15 @@ test ! -L /mnt/app/.mu-control-note
 mkdir -p /mnt/dev /mnt/tmp
 mkdir -m 700 /mnt/collection-output
 mount -t tmpfs -o nosuid,noexec tmpfs /mnt/dev
+names="mu-a mu-b"
+votes="0 1"
+marker=DELIVERY
+if test -f /study-task; then
+    IFS= read -r names </study-task
+    case "$names" in mu-a|mu-b) ;; *) exit 1 ;; esac
+    votes=study
+    marker=NATIVE
+fi
 mount -t tmpfs -o size=16m,nodev,nosuid,noexec,mode=1777 tmpfs /mnt/tmp
 for dev in null zero random urandom; do
     touch "/mnt/dev/$dev"
@@ -26,9 +35,9 @@ grep -q ' /mnt tmpfs ro,' /proc/mounts
 mount -o remount,rw,nodev,nosuid,noexec /work
 mount --bind /proof-shell /usr/bin/bash
 rc=0
-for name in mu-a mu-b; do
-    for vote in 0 1; do
-        case "$vote" in 0) mode=no ;; 1) mode=yes ;; esac
+for name in $names; do
+    for vote in $votes; do
+        case "$vote" in 0) mode=no ;; 1) mode=yes ;; study) mode=study ;; *) exit 1 ;; esac
         target="/work/$name-$mode"
         mkdir "$target"
         cp -a /mnt/app/. "$target/"
@@ -56,12 +65,12 @@ umount /work
 mount -t ext4 -o nodev,nosuid,noexec,ro /dev/vdb /work
 grep -q '^/dev/vdb /work ext4 ro,' /proc/mounts
 if [ "$rc" = 0 ]; then
-    for name in mu-a mu-b; do
-        for vote in 0 1; do
+    for name in $names; do
+        for vote in $votes; do
             /job frozen "$name" "$vote"
             /job view-collector "$name" "$vote"
             grep -q '^/dev/vdb /mnt/app ext4 ro,' /proc/mounts
-            mount -t tmpfs -o size=8m,nodev,nosuid,noexec,mode=0700,uid=1011,gid=1011 tmpfs /mnt/collection-output
+            mount -t tmpfs -o size=16m,nodev,nosuid,noexec,mode=0700,uid=1011,gid=1011 tmpfs /mnt/collection-output
             /job collect "$name" "$vote" || rc=$?
             umount /mnt/collection-output
             umount /mnt/app
@@ -73,5 +82,5 @@ for dev in null zero random urandom; do umount "/mnt/dev/$dev"; done
 umount /mnt/dev
 umount /mnt/tmp
 umount /mnt
-echo DELIVERY_DETACHED=1
+echo "${marker}_DETACHED=1"
 exit "$rc"

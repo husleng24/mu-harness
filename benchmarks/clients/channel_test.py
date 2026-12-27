@@ -112,7 +112,7 @@ class Handler(BaseHTTPRequestHandler):
                 server.peer = Server(*private(server.folder), cert, server.run_id, server.delivery.handle)
         phase('server_received')
         server.steps += 1
-        check(server.steps <= (3 if server.delivery is None else 256))
+        check(server.steps <= (3 if server.delivery is None else server.delivery.flights))
         result = server.peer.step(data)
         phase('server_processed')
         check(0 < len(result) <= server.maximum)
@@ -171,7 +171,7 @@ def serve(folder, run, pin, *, delivery=None):
         try:
             ready(folder, httpd, process)
             phase('server_ready')
-            deadline = time.monotonic()+(300 if delivery is None else 900)
+            deadline = time.monotonic()+(300 if delivery is None else delivery.seconds)
             while httpd.peer is None or not httpd.peer.done:
                 check(not httpd.failed and time.monotonic() < deadline and process.poll() is None)
                 check(delivery is None or not delivery.failed.is_set())
