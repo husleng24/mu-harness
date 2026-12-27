@@ -183,6 +183,47 @@ class Admission(unittest.TestCase):
                     final()
                 self.checks[name] = saved
 
+    def test_cli_launch_binds_the_selected_product_package_configuration_and_grader(self):
+        from goal import cli_identity
+        self.history.update({key: [dict(success=False)] for key in v.ORDER[:16]})
+        versions = self.manifest['versions']
+        versions['F'] = dict(versions['C'], release=dict(arch='x86_64', binary_sha256='d'*64))
+        driver = versions['C']['driver']
+        self.checks['R41/F/linux/defaults'] = dict(selected='C')
+        for slot in ('T1', 'T2', 'T3'):
+            self.checks['R41/F/linux/grade_'+slot] = dict(identity=dict(
+                head='a'*40, tree='b'*40, disk_sha256=self.manifest['tasks'][slot]['input_sha256']))
+        for client in ('F', 'Pi', 'Codex'):
+            self.checks['R41/'+client+'/linux/transport'] = dict(rounds=2)
+        original = self.boot('R41/T1/F')
+        for name, identity in cli_identity.measured(ROOT, self.manifest).items():
+            versions[name] = dict(identity, config_sha256=v.object_digest([name, 'settings']),
+                                  driver_build_sha256=v.object_digest([name, 'driver']))
+        for name in ('Pi', 'Codex'):
+            position = 'R41/T1/'+name
+            record = versions[name]
+            boot = dict(original, name=name.lower(), binary_sha256=record['binary_sha256'],
+                        config_sha256=record['config_sha256'],
+                        sources={**original['sources'], 'mu-b': driver['product']},
+                        builds={**original['builds'], 'mu-b': driver['binary_sha256']})
+
+            def admit(**changed):
+                return admission.launch(ROOT, position, self.manifest,
+                                        v.canonical(dict(boot, **changed)).encode(), scope=self.scope)
+
+            actual, flat, grader = admit()
+            self.assertEqual(actual, boot)
+            self.assertEqual(flat['entry'], name.lower())
+            self.assertEqual(grader, self.checks['R41/F/linux/grade_T1'])
+            for changed in (dict(name='mu-b'), dict(config_sha256='0'*64), dict(binary_sha256='0'*64),
+                            dict(sources=original['sources']), dict(builds=original['builds']),
+                            dict(task='T2'), dict(prompt='other')):
+                with self.assertRaises(ValueError):
+                    admit(**changed)
+            with patch.dict(self.checks['R41/F/linux/defaults'], selected='B'), self.assertRaises(ValueError):
+                admit()
+            self.history[position] = [dict(success=False)]
+
     def test_unfrozen_changed_skipped_or_repeated_positions(self):
         with self.assertRaises(ValueError):
             self.admit(manifest=dict(self.manifest, seed='stale'))

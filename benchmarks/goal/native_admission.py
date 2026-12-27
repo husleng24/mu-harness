@@ -1,4 +1,4 @@
-"""Offline admission of one authenticated μ launch. No journal or provider access."""
+"""Offline admission of one authenticated study launch. No journal or provider access."""
 from pathlib import Path
 
 from clients import check_build, native_desktop
@@ -28,7 +28,7 @@ def _inputs(root, manifest, version=None):
         name = v.MU_SLOT[tag]
         actual = check_build.build_record(name, prior['sources'][name], inputs, prior['builds'][name])
         v.require(v.canonical(actual) == v.canonical(proof[tag]), 'different native build inputs')
-    if version == 'F':
+    if version in ('F', 'Pi', 'Codex'):
         version = v.final_product(manifest)
     if version == 'C':
         build = v.check_candidate_build(manifest, proof)
@@ -52,7 +52,7 @@ def assets(root):
 
 
 def launch(root, position, manifest, raw, *, scope, trial=1):
-    """Return the private boot, flat Attempt launch and reviewed grader for the next μ trial.
+    """Return the private boot, flat Attempt launch and reviewed grader for the next study trial.
 
     Supply authenticated native_receipt.launch bytes and the actual shared
     policy object. The caller verifies freshness against boot_ms and owns
@@ -75,14 +75,14 @@ def recorded(root, position, manifest, raw, *, scope, trial, history):
 
 
 def _measurement(root, position, manifest, raw, scope):
-    v.require(position in v.MU_TRIALS and type(scope) is dict and scope
+    v.require(position in v.ORDER and type(scope) is dict and scope
               and type(raw) is bytes and 0 < len(raw) <= 65536, 'invalid diagnostic admission')
     stage, slot, version = position.split('/')
     _, current, checks, _, history = v._review(root)
     v.require(current['plan_sha256'] and v.canonical(manifest) == v.canonical(current),
               'unfrozen or changed study')
     grader = v.before_trial(stage, slot, checks)
-    if version == 'F':
+    if stage == 'R41':
         v.require(checks['R41/F/linux/defaults']['selected'] == v.final_product(current),
                   'final driver differs from the selected default')
     measured, prior = _inputs(root, current, version)

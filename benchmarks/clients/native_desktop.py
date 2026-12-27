@@ -17,15 +17,26 @@ def verify_launch(raw, slot, version, manifest, prior, identity):
     """Verify measured inputs before constructing a pipe or replying to its open request."""
     data = v.parse(raw)
     task = manifest['tasks'][slot]
-    name = v.MU_SLOT[version]
     program = manifest['versions'][version]
+    v.require(type(data) is dict and type(program) is dict and type(data.get('prompt')) is str,
+              'unavailable client launch')
+    if version in ('Pi', 'Codex'):
+        name = version.lower()
+        path = 'clients/pi/dist/bundle/cli.js' if name == 'pi' else 'clients/codex/bin/codex'
+        v.require(program['origin'] == 'official' and program['entry'] == name
+                  and data.get('config_sha256') == program['config_sha256']
+                  and program['binary_sha256'] == prior['entries'][path], 'unverified CLI package or settings')
+        v.fingerprint(data['config_sha256'])
+    else:
+        name = v.MU_SLOT[version]
+        v.require(prior['sources'][name]['commit'] == program['commit']
+                  and program['binary_sha256'] == prior['builds'][name], 'unverified product build')
     expected = {k: task[k] for k in v.TASK_DIGESTS}
-    v.require(type(data.get('prompt')) is str and data['task'] == slot and data['name'] == name and data['facts'] == expected
+    v.require(data['task'] == slot and data['name'] == name and data['facts'] == expected
               and data['arch'] == program['arch'] == 'x86_64' and data['accelerator'] == 'kvm'
               and (data['max_requests'], data['max_tokens']) == (70, 393216)
               and all(data[k] == prior[k] for k in ('installed_files', 'installed_sha256', 'entries', 'sources', 'builds'))
-              and data['binary_sha256'] == program['binary_sha256'] == data['builds'][name]
-              and data['sources'][name]['commit'] == program['commit'] and data['head'] == identity['head']
+              and data['binary_sha256'] == program['binary_sha256'] and data['head'] == identity['head']
               and data['tree'] == identity['tree'] and expected['input_sha256'] == identity['disk_sha256']
               and data['task_sha256'] == expected['prompt_sha256'] == v.sha(data['prompt'].encode())
               and v.canonical(data).encode() == raw, 'unverified native launch')

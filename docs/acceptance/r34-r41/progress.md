@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-28 `5a8a483` 后 [CLI 启动准入](clients.md#外部客户端启动准入) 11+2 项与 V1/B 留存复核通过，V1/C 已接通，按 `r40-v1-c-01` 和账本核对。
+
 - 2026-12-28 `173c6db` 后 [CLI 回执检查](clients.md#cli-回执的独立检查) 831 项离线测试通过。V1/C 已有 ready，先查 `r40-v1-c-01` 与账本。
 
 - 2026-12-28 `d5e8979` 后 [V1/B](candidate.md#v1-对照)已登记有效失败，13 条关闭，预留 0，余 ¥17.12429796。R40/V1/C 准入通过，开始 [V1/C 作业](https://github.com/husleng24/mu-harness/actions/runs/52176540940)。恢复时先运行 `python3 -IB benchmarks/goal/diagnostic_driver.py status "$private"` 并核对 `r40-v1-c-01`，不重发。

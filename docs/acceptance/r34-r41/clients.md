@@ -323,3 +323,7 @@ Pi 与 Codex 均由原有 `guest.Fixture` 解析 HTTP 请求、发出 SSE。新�
 `native_runner` 只在公开 D 预检和获准的 T 位置接收 Pi/Codex，用相同的 `native_receipt` 启动、清理、收集与判题验证。`cli_receipt.check` 校验实际客户端入口、运行计数、每轮上限、命令状态、投票与执行类型。Codex 另要求每次执行有唯一后置回调摘要、拒绝项没有执行、同一轮内按实际执行顺序连续核对工作区摘要，不允许跨轮倒序执行。投票原文和授权匹配仍由 Mac 核对。
 
 `python3 -B benchmarks/clients/test_native_receipt.py` 初次复现 Codex 启动未接通。接入后 14 项通过，含相邻两条命令逆序、重复序号、同一后置回调重用、跨轮倒序以及虚构拒绝效果。六组 Python 共 831 项通过。尚无真实 Codex 回执。
+
+### 外部客户端启动准入
+
+Mac 复用 `native_admission.launch`。正式外部客户端只接受预登记的 R41 位置，要求已验证三端控制与 T 校准、所选 F、实际镜像工具链和工作区身份相同。核对 Pi/Codex 实际入口二进制与冻结配置摘要，仍逐一对照两个 μ 构建和来源。`python3 -B benchmarks/goal/test_native_admission.py` 新增合成启动，原先因只处理 μ 而拒绝，扩展后空启动输入触发裸键错误，已在取字段前要求有效输入。11 项通过。`python3 -B benchmarks/clients/test_native_desktop.py` 2 项及 `diagnostic_driver.py audit` 对 V1/B 的原始 70 次复核通过。外部客户端真实配置尚未冻结，无 T 题读取。
