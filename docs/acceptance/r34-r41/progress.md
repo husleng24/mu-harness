@@ -10,10 +10,12 @@
 | R37 | PASS | 586636e | [交付控制](evidence/b-r37.json)、[组件](repository.md) | 无 | F 复测 |
 | R38 | PASS | 586636e | [跨平台核对](evidence/b-r38.json)、[双端清单](evidence/b-matrix.json) | 无 | F 复测 |
 | R39 | PASS | 586636e | [三对实测及反例](diagnosis.md#r39-结论) | 无 | 保留未知项及大批量反例 |
-| R40 | DOING | 378b267 | [冻结记录](candidate.md#冻结-c)、[D1 替代](trials.md#d1-c-单次替代)、[D2](trials.md#d2-c-首试)、[D3](trials.md#d3-c-首试) | V1 判题无效、V 两臂 | [V2 和 V3 已校准](trials.md#v-判题控制)，先诊断 V1 |
+| R40 | DOING | 378b267 | [冻结记录](candidate.md#冻结-c)、[D1 替代](trials.md#d1-c-单次替代)、[D2](trials.md#d2-c-首试)、[D3](trials.md#d3-c-首试) | V 两臂各三次，采纳决定 | [V 三题均已校准](trials.md#v-判题控制)，先核对 V1/B |
 | R41 | WAITING | 0916d06 客户端控制，F 未选 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | F、正式三端预检、T、终验 | 核实正式同条件权限映射 |
 
 ## 恢复检查
+
+- 2026-12-28 `05de21d` 后 V1 双对照已通过并按原始摘要登记。`python3 -IB benchmarks/goal/diagnostic_driver.py status "$private"` 核对 12 条关闭、预留 0、无未决，余 ¥18.62295400。总检查 PARTIAL，15 次正式试次未齐。已按顺序启动 [R40/V1/B](https://github.com/husleng24/mu-harness/actions/runs/52173783890)，恢复时先核对 `r40-v1-b-01` 及唯一账本，不重发。
 
 - 2026-12-28 `623846b` 后 [外部 HTTP 交接](clients.md#外部-cli-的-http-交接)完成离线测试。六组 Python 34+385+328+26+15+3 共 791 项通过。V1 第六次准备已接通，未放行任何付费请求。
 

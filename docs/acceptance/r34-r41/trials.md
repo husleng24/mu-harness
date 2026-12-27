@@ -470,6 +470,7 @@ python3 -IB benchmarks/diagnosis/repetition.py --windows "$folder"
 | 位置 | 原有通过 | 目标通过 | 结论 |
 |---|---|---|---|
 | [V1](https://github.com/husleng24/mu-harness/actions/runs/52170302317) | 0/165，0/165 | 0/14，0/14 | [拒绝](evidence/rejected-v1-1.json)，[作业](evidence/runner-v1-rejected-1.json)已清理 |
+| [V1 复核](https://github.com/husleng24/mu-harness/actions/runs/52172927323) | 165/165，165/165 | 0/14，14/14 | [通过](evidence/calibration-v1.json)，[作业](evidence/runner-v1-cal-1.json)已清理 |
 | [V2](https://github.com/husleng24/mu-harness/actions/runs/52170973769) | 295/295，295/295 | 0/24，24/24 | [通过](evidence/calibration-v2.json)，[作业](evidence/runner-v2-cal-1.json)已清理 |
 | [V3](https://github.com/husleng24/mu-harness/actions/runs/52170499230) | 2/2，2/2 | 0/78，78/78 | [通过](evidence/calibration-v3.json)，[作业](evidence/runner-v3-cal-1.json)已清理 |
 
@@ -478,3 +479,5 @@ V1 第三台客机已收到单题描述，`r40-v1-grade-03` 认证关闭，独�
 V2 [首次准备](https://github.com/husleng24/mu-harness/actions/runs/52170457468)已有三次 HTTPS 收发，随后外层建立连接连续 3 次 EOF。在下一次发送前停止，不重放原连接。清理日志另显示镜像源限流，无法据此推定 EOF 原因。[取消和回收](evidence/runner-v2-cal-connect.json)已确认，无校准回执和付费请求。
 
 V2 `r40-v2-grade-02` 在其他两台客机结束后单独准备。判题分别 18200、19656 ms，28 次应用交换。三台实际判题作业均恢复公共工具，未缓存验证题，均无模型请求。
+
+V1 `r40-v1-grade-06` 在[两个独立判题根中提供相同的回环地址](connection.md#v1-回环解析对照)后重新对照。两台 KVM 客机均退出 0，判题 39726、34820 ms，原判据复核通过。附着前等待 75 秒，52 次完整 HTTPS 收发，50 次应用交换，未再观察到握手 EOF。任务开销 374 秒，其中恢复公共依赖 4 秒。核对 `proposal.json` 与 `pair.json`、远端回执、清理和本地私钥删除后，按 `05d949bc3af05563ebd519ecbb3ef80636d571dc740c7a48eabc1c2dc3e55e66` 登记。三道题均通过校准，早期无效对照保留，不计入 B/C 得分。
