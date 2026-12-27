@@ -191,6 +191,12 @@ class NativeEvidence(unittest.TestCase):
         self.assertEqual(summary['valid'], 1)
 
     def test_first_row_can_close_the_exact_temporary_journal(self):
+        self.exercise_closure(archive=False)
+
+    def test_approved_local_record_rechecks_before_mutation(self):
+        self.exercise_closure(archive=True)
+
+    def exercise_closure(self, *, archive):
         fixture = self.registration()
         position = terminal.POSITION
         private = fixture.root/'private'
@@ -214,6 +220,31 @@ class NativeEvidence(unittest.TestCase):
         self.rows = [r for r in book.native_intents(position) if r['stream'] == stream]
         self.events = book.events(position)
         result = self.review()
+        if archive:
+            from goal import diagnostic_record as record
+            folder = private/'local'
+            folder.mkdir()
+            proposal = dict(result, proof=dict(synthetic=True))
+            record.d.save(folder, 'retests.json', {})
+            record.d.save(folder, 'proposal.json', proposal)
+            digest = v.sha((folder/'proposal.json').read_bytes())
+            output = fixture.root/'results.jsonl'
+            original = output.read_bytes()
+            with patch.object(record.d, 'ROOT', fixture.root.resolve()), \
+                 patch.object(record.d, 'registered', side_effect=lambda: v.reviewed_history(fixture.root)), \
+                 patch.object(record.d, 'assemble', return_value=proposal):
+                with self.assertRaises(ValueError):
+                    record.record(private, folder, position, 1, '0'*64)
+                self.assertEqual(output.read_bytes(), original)
+                self.assertFalse((fixture.root/result['row']['artifact']).exists())
+                score = record.record(private, folder, position, 1, digest)
+                self.assertEqual(score, result['score'])
+                self.assertEqual(book.closed_history(), v.reviewed_history(fixture.root)[1])
+                saved = output.read_bytes()
+                with self.assertRaises(ValueError):
+                    record.record(private, folder, position, 1, digest)
+                self.assertEqual(output.read_bytes(), saved)
+            return
         for path, key in ((result['row']['artifact'], 'artifact'), (result['artifact']['trace'], 'trace')):
             (fixture.root/path).write_bytes(encode(result[key])+b'\n')
         fixture.rows.append(result['row'])

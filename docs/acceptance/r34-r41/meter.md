@@ -165,3 +165,22 @@ reply_bytes = client.exchange(request_id, body_bytes)
 `diagnostic_driver.py` 的 run 和 assemble 默认使用首试。已批准替代必须两处显式给出 `--trial 2`。每一条批准、请求号、核销行、独立审阅和最终轨迹绑定该编号。未标记的历史意图属于首试。相同位置的旧流不能转入新试次。只有新的 `review-NN.json` 记载的授权和可见输出与最终捕获逐条相符，才可以使用其中的普通命令做本地复测判定。未返回下一次请求时保留观测缺口。公开目录只收脱敏摘要。
 
 恢复时先运行 `python3 -IB benchmarks/goal/diagnostic_driver.py status "$private"`。进行中的试次可能已结算所有请求但仍未关账，须先看 `Journal.status()`、`events(position, trial=2)` 和 `native_intents(position, trial=2)`。进程、意图、回执任一未查清时不得以重新启动恢复。永不重新初始化已有账本。
+
+### 正常结束后的本地记录
+
+首先核实 `hosted-ready.json`、`hosted-linked.json`、`checked.json` 和清理结果。检查私有材料中每一个普通执行的提议与观察，按 `native_evidence.decisions` 契约在受保护的 `retests.json` 中保存整数请求号对应的布尔值。所有普通命令都要有结论，只有实际运行且版本吻合的复测才可登记为真。没有命令时写空对象。Git 授权单列。
+
+```sh
+python3 -IB benchmarks/goal/diagnostic_driver.py assemble "$private" --folder "$folder" --position "$position" --trial "$trial"
+shasum -a 256 "$folder/proposal.json"
+```
+
+人工独立复核原始终态、实耗、交付形态、清理、归因、脱敏和判分，再将复核的文件摘要传入，不要自动串联两个步骤。
+
+```sh
+python3 -IB benchmarks/goal/diagnostic_record.py "$private" "$folder" "$position" "$trial" "$reviewed_sha256"
+python3 -IB benchmarks/goal/diagnostic_driver.py status "$private"
+python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41
+```
+
+`diagnostic_record.py` 只处理独立判题已经完成的正式 D 样本。锁定本地结果文件，重新装配并逐字节核对，先在副本中验证整轮的历史和费用，才创建三份脱敏记录并追加一行，再复核并关闭对应的 SQLite 记录。跨文件写入和数据库提交不具备统一事务。中断后先核对原件和账本，已有文件、重复行和签名不符都不得覆盖或盲目重做。
