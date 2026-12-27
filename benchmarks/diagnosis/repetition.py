@@ -5,38 +5,38 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from diagnosis.diagnose import repetitions
 from goal import diagnostic_driver as driver, hosted_proof
 from goal.diagnostic_driver import v
 
 
 def repeated(turns, reviews):
     """Compare to the nearest identical function proposal. Summaries and reasoning remain unknown."""
-    results, observations, last = [], {}, {}
+    v.require(type(turns) is list, 'expected a complete list of decisions')
+    results, observations, displayed = [], {}, {}
     for turn, view in zip(turns, reviews, strict=True):
         decision = turn['request']
-        v.require(turn['event_id'] == view['grant']['id'], 'wrong display checkpoint')
-        shown = set()
+        v.require(decision not in displayed and turn['event_id'] == view['grant']['id'], 'wrong display checkpoint')
+        displayed[decision] = shown = set()
         for item in view['visible']:
             key = item['request']
             v.require(key < decision and key not in shown and observations.get(key) == item,
                       'different displayed observation')
             shown.add(key)
         for call in turn['calls']:
-            sig = call['proposal_sha256']
-            output, status = call.get('visible_output_sha256'), call['status']
-            if sig in last:
-                origin, previous = last[sig]
-                source = previous['observation']
-                prior = previous.get('visible_output_sha256')
-                results.append(dict(decision=decision, origin=origin, previous=source,
-                                    previous_status=previous['status'], status=status,
-                                    visible=None if origin == decision or source is None else source in shown,
-                                    same_output=prior == output if prior and output else None))
-            last[sig] = (decision, call)
+            output = call.get('visible_output_sha256')
             if output:
                 n = call['observation']
                 v.require(n not in observations and n > decision, 'duplicate observation')
-                observations[n] = dict(request=n, output_sha256=output, status=status)
+                observations[n] = dict(request=n, output_sha256=output, status=call['status'])
+    for origin, previous, decision, call in repetitions(turns):
+        source = previous['observation']
+        prior = previous.get('visible_output_sha256')
+        output = call.get('visible_output_sha256')
+        results.append(dict(decision=decision, origin=origin, previous=source,
+                            previous_status=previous['status'], status=call['status'],
+                            visible=None if origin == decision or source is None else source in displayed[decision],
+                            same_output=prior == output if prior and output else None))
     return results
 
 

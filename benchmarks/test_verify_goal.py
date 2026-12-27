@@ -302,8 +302,9 @@ class VerifierTests(unittest.TestCase):
                 self.replace(row, data)
                 traces.append(trace)
                 trials.append(data)
-            pairs.append(dict(task=task, traces=paths, comparison=diagnose.compare(*traces, *trials),
-                              counterevidence_sha256=digest('counter'+task)))
+            comparison = diagnose.compare(*traces, *trials)
+            pairs.append(dict(task=task, traces=paths, comparison=comparison,
+                              counterevidence_sha256=goal.object_digest(comparison['counterevidence'])))
         self.replace(self.diagnosis, control)
 
     def test_formal_diagnosis_comparison_is_recomputed(self):
@@ -314,9 +315,12 @@ class VerifierTests(unittest.TestCase):
         self.assertIsNone(b['comparison']['first_difference'])
         self.assertEqual(c['comparison']['right']['stop'], 'unknown')
         self.assertEqual(c['comparison']['left']['delivery'], 'unknown')
-        self.assertEqual(c['counterevidence_sha256'], digest('counterD3'))
+        expected = {version: dict(trace_sha256=c['trace_sha256'][version], groups={}) for version in 'AB'}
+        self.assertEqual(c['counterevidence_sha256'], goal.object_digest(expected))
         for mutate in [lambda rows: rows.pop(), lambda rows: rows.reverse(),
                        lambda rows: rows[0].pop('counterevidence_sha256'),
+                       lambda rows: rows[0].update(counterevidence_sha256=digest('unrelated')),
+                       lambda rows: rows[0]['comparison']['counterevidence']['B']['groups'].update(ok={}),
                        lambda rows: rows[0]['comparison'].update(first_difference=None),
                        lambda rows: rows[0]['comparison']['first_difference'].update(turn=True),
                        lambda rows: rows[2]['comparison']['right'].update(stop='memory_budget'),

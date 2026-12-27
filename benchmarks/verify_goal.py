@@ -848,6 +848,8 @@ def diagnosis_rows(root, item, trials, files):
             pair[version] = trial
         comparison = diagnose.compare(*traces, pair['A'], pair['B'])
         require(canonical(comparison) == canonical(row['comparison']), 'incorrect R39 diagnosis')
+        require(row['counterevidence_sha256'] == object_digest(comparison['counterevidence']),
+                'unrelated diagnostic counterevidence')
         result.append(dict(task=task, trials={k: t['trial'] for k, t in pair.items()},
                            trace_sha256={k: t['trace_sha256'] for k, t in pair.items()},
                            counterevidence_sha256=row['counterevidence_sha256'], comparison=comparison))

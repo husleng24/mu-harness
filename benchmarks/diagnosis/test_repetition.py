@@ -33,6 +33,10 @@ class Repetition(unittest.TestCase):
         self.assertIsNone(r.repeated(self.turns[:1], self.views[:1])[0]['same_output'])
 
     def test_unrelated_or_modified_display_cannot_be_credited(self):
+        with self.assertRaises(ValueError):
+            r.repeated(iter(self.turns), self.views)
+        with self.assertRaises(ValueError):
+            r.repeated([self.turns[0]]*2, [self.views[0]]*2)
         for change in [dict(request=8), dict(output_sha256='4'*64), dict(status='denied')]:
             item, = self.views[1]['visible']
             with self.assertRaises(ValueError):

@@ -165,6 +165,40 @@ def analyze(trace, artifact=None):
                 stop=termination(trace['stop'], turns, last_request))
 
 
+def repetitions(turns):
+    """Pair a repeated proposal with its nearest predecessor, including within a batch."""
+    previous = {}
+    for turn in turns:
+        decision = turn['request']
+        for call in turn['calls']:
+            sig = call['proposal_sha256']
+            if sig in previous:
+                origin, prior = previous[sig]
+                yield origin, prior, decision, call
+            previous[sig] = decision, call
+
+
+def counterevidence(trace):
+    """Count repeats after a success or refusal and retain a concrete witness of each case.
+
+    A public trace proves the first request that included an observation. A
+    later repeat may still see it. Only the private view can decide that.
+    """
+    groups = {}
+    for origin, prior, decision, call in repetitions(trace['turns']):
+        if origin == decision:
+            key = 'same_batch'
+        else:
+            key = prior['status']
+            if prior.get('shown_request') == decision:
+                key += '_first_shown_in_repeating_turn'
+        if key not in groups:
+            groups[key] = dict(count=0, first=dict(origin=origin, previous=prior['observation'],
+                               decision=decision, observation=call['observation']))
+        groups[key]['count'] += 1
+    return dict(trace_sha256=object_digest(trace), groups=groups)
+
+
 def _compare_turns(left, right):
     """Compare positions, not raw IDs, which are local to each execution."""
     gap = None
@@ -207,6 +241,8 @@ def compare(left, right, left_artifact=None, right_artifact=None):
     if divergence is None and a['delivery'] != b['delivery']:
         divergence = dict(field='delivery')
     result = dict(left=a, right=b, first_difference=divergence)
+    if left['kind'] == 'autonomous':
+        result['counterevidence'] = dict(A=counterevidence(left), B=counterevidence(right))
     if gap is not None:
         result['first_evidence_gap'] = gap
     return result

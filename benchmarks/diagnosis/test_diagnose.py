@@ -2,7 +2,7 @@
 from copy import deepcopy
 import unittest
 
-from diagnose import analyze, compare, digest, object_digest
+from diagnose import analyze, compare, counterevidence, digest, object_digest
 
 
 def example():
@@ -19,6 +19,22 @@ def example():
 
 
 class Diagnosis(unittest.TestCase):
+    def test_repeat_witnesses_distinguish_same_batch_from_observed_feedback(self):
+        def call(n, status, shown):
+            return dict(proposal_sha256='a'*64, observation=n, status=status, shown_request=shown)
+
+        trace = dict(turns=[dict(request=1, calls=[call(2, 'ok', 4), call(3, 'denied', 4)]),
+                            dict(request=4, calls=[call(5, 'ok', 6)]),
+                            dict(request=6, calls=[]), dict(request=7, calls=[call(8, 'ok', 9)])])
+        data = counterevidence(trace)
+        self.assertEqual(data['trace_sha256'], object_digest(trace))
+        groups = data['groups']
+        self.assertEqual({k: g['count'] for k, g in groups.items()},
+                         dict(same_batch=1, denied_first_shown_in_repeating_turn=1, ok=1))
+        self.assertEqual(groups['denied_first_shown_in_repeating_turn']['first'],
+                         dict(origin=1, previous=3, decision=4, observation=5))
+        self.assertEqual(groups['ok']['first']['previous'], 5)
+
     def test_fact_lifecycle_requires_positive_evidence(self):
         for states, reason in [([False], 'not_captured'), ([True, False], 'evicted'),
                                ([True, True, False], 'not_shown'), ([True, True, True, False], 'visible_unused'),

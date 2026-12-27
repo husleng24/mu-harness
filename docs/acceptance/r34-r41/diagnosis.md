@@ -45,7 +45,7 @@ python3 -B benchmarks/diagnosis/diagnose.py "$TRACE_A" "$TRACE_B" \
 
 总检仅选取已完成身份、独立判题、派发和账本核验的有效试次。正常失败进入比较。经证明的 external_invalid 原记录仍计费用，只有批准后的同位置有效替代可进入比较。不得将合成压力样例用作这六个位置。动作被拒绝时允许未执行，不能因为没有执行就将拒绝改成模拟观察。
 
-[总检](../../../benchmarks/verify_goal.py) 按每题原始事件顺序复核整份 comparison。没有可证实的差别时 first_difference 为 null。明确的 complete、request_capacity、memory_budget 必须与试次相符，其他停止原因在轨迹中编码为 other，在诊断中保持 unknown。交付未取得明确证据时填 null，不能由未知推断交付失败。每题另存 counterevidence_sha256，绑定可复查的反证材料。反证原件及最小实验中是否确实只改变一个因素仍由独立执行者复核。
+[总检](../../../benchmarks/verify_goal.py) 按每题原始事件顺序复核整份 comparison。没有可证实的差别时 first_difference 为 null。明确的 complete、request_capacity、memory_budget 必须与试次相符，其他停止原因在轨迹中编码为 other，在诊断中保持 unknown。交付未取得明确证据时填 null，不能由未知推断交付失败。每题的 counterevidence_sha256 是 comparison.counterevidence 的规范 JSON 摘要。总检从两份实测轨迹重算反例、次数及对应摘要。独立执行者另核对原件和最小实验是否只改变一个因素。
 
 ### 首试轨迹的核对边界
 
@@ -72,3 +72,11 @@ python3 -B benchmarks/diagnosis/test_repetition.py
 用同样的只读命令传入 `"$private/r34-d2-a-02"`。D2/A 实测 [1061109 毫秒](evidence/timing-d2-a-1.json)，模型 215399，读取 508709，普通命令 112645，拒绝 163205，其余 61151。[128 次重复提议](evidence/repetition-d2-a-1.json)中 125 次缺少上一次的逐项结果，3 次仍有逐项结果。输出相同 126 次，变化 1 次，未观察 1 次。请求 36 首次重提请求 22 的动作，24 号原始观察不在本次逐项清单。两次输出相同。
 
 核对拒绝反馈时先用 `diagnostic_driver.check_reviews` 匹配各轮，再比对私有投票规范摘要与公开回执的 `votes_sha256`。以请求号对应观察号，逐项比对工具名摘要和 `sha256(b'permission denied')`，保留无法确认的项。D1/A 拒绝 55 项 bash 和 2 项 read_file，57 项均收到同一 17 字节反馈。D2/A 拒绝的 48 项均为 bash，其中可证实模型看过同一反馈的有 47 项，最后一项无下轮。授权成功的普通命令也有大量重复，不能假设只有拒绝才导致重复。
+
+## 从公开轨迹复核反证
+
+原校验仅要求 counterevidence_sha256 是 64 位十六进制字符串，`python3 -B benchmarks/test_verify_goal.py -k test_formal_diagnosis_comparison_is_recomputed` 中替换为任意其他摘要未被拒绝。原合成夹具同样填了无关摘要，改为核对两个真实输入摘要和无重复时的空分组，再分别替换摘要和计数，两者都须拒绝。
+
+`diagnose.compare` 为正式 A/B 各自绑定整份轨迹，并按提议摘要找最近一次相同动作。分开列同批次、上次结果为成功、拒绝、错误或未知。若重提该动作的恰好是第一次包含上次结果的请求，加后缀 `_first_shown_in_repeating_turn`。每组给出第一次的原始决策、观察及重提决策与观察号。没有后缀不代表当时不可见，能否在更晚的请求看到原始结果须核对私有记录。
+
+D1/A 的 54 次中有 40 次上次成功，3 次恰在首次看到拒绝时重提，例为 31 → 34 → 35 → 39。D2/A 的 128 次中有 120 次上次成功，1 次恰在首次看到拒绝时重提，例为 71 → 72 → 73 → 74。由此能排除全部重复都来自拒绝，或全部重复都来自原始反馈缺失。两项都不能证明模型理解了反馈。`python3 -B -m unittest discover -s benchmarks/diagnosis` 与 `python3 -B benchmarks/test_verify_goal.py` 合计 54 项通过，私有检查结果与 D1、D2 已保存 JSON 逐字节相同。
