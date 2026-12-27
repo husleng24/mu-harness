@@ -17,7 +17,7 @@ import runner_workspace as workspace
 v = workspace.v
 
 
-def run(root, output):
+def run(root, output, *, edits=False):
     v.require(platform.system() == "Linux" and platform.machine() == "x86_64" and os.getuid() != 0
               and os.access("/dev/kvm", os.R_OK | os.W_OK) and not output.exists(), "unavailable guest")
     spec = v.parse((HERE.parent / "goal/public.json").read_bytes())["D1"]
@@ -33,7 +33,8 @@ def run(root, output):
         (project / "project.json").write_text(v.canonical(identity))
         print("Verified read-only HTTPX input", identity["disk_sha256"], flush=True)
         receipt = project / "checked.json"
-        runner_client.run(root, receipt, project=project, disk=spec["disk"])
+        options = {"edits": True} if edits else {}
+        runner_client.run(root, receipt, project=project, disk=spec["disk"], **options)
         workspace.check_disk(disk, spec["disk"])
         raw = receipt.read_bytes()
     with output.open("xb") as dest:
@@ -44,8 +45,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--edits", action="store_true")
     args = parser.parse_args()
     try:
-        run(args.folder.resolve(strict=True), args.output)
+        run(args.folder.resolve(strict=True), args.output, edits=args.edits)
     except Exception as exc:
         raise SystemExit("Joint preflight failed: " + type(exc).__name__) from None

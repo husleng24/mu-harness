@@ -72,7 +72,7 @@ def _exchange(event, receipt, name, limit, turn):
               'unmatched client receipt')
 
 
-def _ledger(data):
+def _ledger(data, *, terms=None):
     events, receipts = data['events'], data['receipts']
     v.require(set(data) == {'events', 'receipts', 'settled', 'pending', 'meter_sha256', 'simulated_units',
                             'synthetic', 'external_inference'} and data['synthetic'] is True
@@ -80,7 +80,8 @@ def _ledger(data):
               and type(events) is list and type(receipts) is list and
               len(events) == len(receipts) == v.integer(data['settled']) == len(ledger.SEQUENCE)
               and data['meter_sha256'] == v.meter_digest(events), 'unsettled or mismatched ledger')
-    terms = runner_fixture.terms()
+    if terms is None:
+        terms = runner_fixture.terms()
     # The log records individual reservation times, not the launcher's wall-clock
     # origin. Bound the visible span independently of the monotonic host deadline.
     start = v.integer(events[0]['reserved_ms'])
