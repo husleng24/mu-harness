@@ -335,3 +335,9 @@ Mac 复用 `native_admission.launch`。正式外部客户端只接受预登记�
 ### 两轮控制的审批和回执
 
 `python3 -B benchmarks/clients/test_transport_session.py` 在内存中用 μ 的原生帧和两种 CLI 回调复验 2 个流程。只批准指定的第一项，第二项按原始调用号拒绝，Codex 反序回调也要按身份匹配。复核命令退出、输出、前后工作区摘要和判拒动作未执行，伪造回调、命令输出、拒绝后的效果或工作区变化均失败。`python3 -B benchmarks/clients/test_native_result.py` 先复现原检查不认识控制编号，再限定 `R41/F/linux/transport` 单独命名空间，禁止复用正式试次编号。16 项通过。六组离线回归 838 项通过。未登记实机控制。
+
+### 三端启动及独立控制证据
+
+`cli_identity.expected` 把将使用的规范化文件树、启动模式、客户端入口和预期配置分别绑定。配置摘要取自已复核的 `pi_job.command` 与 `codex_job.command` 规范化设置，使用开发机上的合成版本响应计算预期值，真正启动时仍要求客机独立检查程序、版本与配置。`python3 -B benchmarks/goal/test_cli_identity.py` 4 项、两个 `test_{pi,codex}_job.py` 合计 8 项，含换产品、换参数或换程序时的拒绝。
+
+选择 F 且复核默认值后，运行 `python3 -IB benchmarks/goal/control_driver.py run "$client" "$private" "$folder"`，客户端取 F、Pi 或 Codex。仅用 D1 和合成回复，连接已逐项核对的干净客机，在临时目录创建独立计量控制。收齐作业清理回执后同一入口改用 `review`。核对真实命令结果与权限拒绝、空提交状态、独立判题同空操作、回收和运行身份。只保留脱敏结论和指纹。总检查独立核对配置、两次计量和协议、第三次超额拒绝、审批与回执、工作区和判题，不把模拟费用计入正式账单。`test_native_admission.py` 11 项、`test_native_evidence.py` 15 项、`test_transport_session.py` 2 项通过，六组离线回归 840 项，随后 `python3 -B benchmarks/goal/test_control_driver.py` 另 1 项合成三端回执及未清理、误授权和错题反例通过。只验证了本地控制程序。未启动真实客户端，未解封 T。

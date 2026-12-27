@@ -85,6 +85,12 @@ def _measurement(root, position, manifest, raw, scope):
     if stage == 'R41':
         v.require(checks['R41/F/linux/defaults']['selected'] == v.final_product(current),
                   'final driver differs from the selected default')
+    boot, flat = machine(root, current, raw, slot, version, grader, scope)
+    return boot, flat, grader, history
+
+
+def machine(root, current, raw, slot, version, grader, scope):
+    """Match a measured machine, without granting a trial or accepting a control."""
     measured, prior = _inputs(root, current, version)
     boot = native_desktop.verify_launch(raw, slot, version, current, prior, grader['identity'])
     v.require(v.live(boot) and 10**12 <= v.integer(boot.get('boot_ms')) < 10**13
@@ -100,4 +106,4 @@ def _measurement(root, position, manifest, raw, scope):
                 toolchain_sha256=study_plan.toolchain_sha256(current['tasks'], measured))
     v.require(all(v.canonical(flat[k]) == v.canonical(current['policy'][k]) for k in PLATFORM),
               'different native deployment')
-    return boot, flat, grader, history
+    return boot, flat

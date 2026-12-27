@@ -26,11 +26,18 @@ def _launch(plan, task, version, launch, boot, receipt, grader):
               and all(v.canonical(launch[k]) == v.canonical(policy[k]) for k in PLATFORM)
               and all(launch[k] == facts[k] for k in facts) and boot['facts'] == facts
               and boot['task_sha256'] == facts['prompt_sha256'] == v.sha(boot['prompt'].encode())
-              and boot['task'] == task and boot['name'] == v.MU_SLOT[version]
-              and boot['binary_sha256'] == launch['binary_sha256'] == boot['builds'][boot['name']]
+              and boot['task'] == task and boot['binary_sha256'] == launch['binary_sha256']
               and boot['head'] == grader['identity']['head'] and boot['tree'] == grader['identity']['tree']
               and boot['max_requests'] == policy['max_requests'] and boot['max_tokens'] == policy['max_tokens']
               and receipt['launch_sha256'] == v.object_digest(boot), 'different diagnostic launch')
+    if version in ('Pi', 'Codex'):
+        path = 'clients/pi/dist/bundle/cli.js' if version == 'Pi' else 'clients/codex/bin/codex'
+        v.require(boot['name'] == version.lower() and boot['binary_sha256'] == boot['entries'][path]
+                  and boot['config_sha256'] == plan['versions'][version]['config_sha256'],
+                  'different external client')
+    else:
+        v.require(boot['name'] == v.MU_SLOT[version] and boot['binary_sha256'] == boot['builds'][boot['name']],
+                  'different μ build')
     guest = receipt['guest']
     v.require(v.live(guest) and guest['arch'] == boot['arch'] == launch['arch'] == 'x86_64'
               and guest['accelerator'] == boot['accelerator'] == policy['accelerator'] == 'kvm'

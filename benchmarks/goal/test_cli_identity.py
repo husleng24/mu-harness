@@ -14,6 +14,7 @@ class Sources(unittest.TestCase):
         self.plan = cli.v.parse((self.root/'manifest.json').read_bytes())
 
     def test_official_entries_are_bound_before_freezing_settings(self):
+        self.plan['versions']['F'] = None
         clients = cli.measured(self.root, self.plan)
         for version, release in [('Pi', '1.12.0'), ('Codex', '0.180.0')]:
             actual = clients[version]
@@ -27,6 +28,25 @@ class Sources(unittest.TestCase):
                     altered = copy.deepcopy(self.plan)
                     altered['versions'][version][field] = '0'*len(actual[field])
                     cli.check(self.root, altered)
+
+    def test_predeclared_settings_and_driver_are_bound_to_one_product(self):
+        frozen = cli.expected(self.root, self.plan, 'B')
+        other = cli.expected(self.root, self.plan, 'C')
+        self.plan['versions']['F'] = self.plan['versions']['B'].copy()
+        self.plan['versions'].update(frozen)
+        cli.check(self.root, self.plan)
+        for name in ('Pi', 'Codex'):
+            for field in ('driver_build_sha256', 'config_sha256'):
+                altered = copy.deepcopy(self.plan)
+                altered['versions'][name][field] = '1'*64
+                with self.assertRaises(ValueError):
+                    cli.check(self.root, altered)
+            first, second = frozen[name], other[name]
+            self.assertEqual(first['binary_sha256'], second['binary_sha256'])
+            self.assertEqual(first['config_sha256'], second['config_sha256'])
+            self.assertNotEqual(first['driver_build_sha256'], second['driver_build_sha256'])
+        with self.assertRaises(ValueError):
+            cli.expected(self.root, self.plan, 'A')
 
     def test_registered_toolchain_and_architecture_are_mandatory(self):
         self.plan['policy']['toolchain_sha256'] = 'b'*64

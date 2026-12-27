@@ -1,5 +1,6 @@
 """No real hooks, CLI, filesystem mounts or credentials."""
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -21,6 +22,10 @@ class Job(unittest.TestCase):
 
     def test_effective_config_and_unchanged_client(self):
         env, cmd, digest = self.command()
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        self.addCleanup(sys.path.pop, 0)
+        from goal import cli_identity
+        self.assertEqual(digest, cli_identity.CONFIG['Codex'])
         self.assertEqual(cmd[4:6], ['codex', '/clients/codex/bin/codex'])
         self.assertEqual(cmd[-2:], ['--', '--help'])
         self.assertEqual(cmd[cmd.index('--sandbox')+1], 'workspace-write')

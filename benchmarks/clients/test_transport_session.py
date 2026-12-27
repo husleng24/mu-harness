@@ -8,7 +8,7 @@ import unittest
 import test_native_result as diag
 import test_transport_control as inputs
 import transport_session as session
-from goal import test_native_feedback as feedback
+from goal import control_evidence, test_native_feedback as feedback
 
 v, wire = session.v, inputs.wire
 TASK = b'public'
@@ -26,6 +26,21 @@ def initial(client):
 
 
 class TransportSession(unittest.TestCase):
+    def measurement(self, control):
+        proof = control.finish()
+        policy = v.parse((control_evidence.meter.APPROVAL.parent/'manifest.json').read_bytes())['policy']
+        control_evidence.measurement(control.client, policy, proof)
+        for section, key, value in [('events', 'reserved', 1), ('exchanges', 'reply_sha256', 'b'*64),
+                                    ('exchanges', 'id', 'R41-T1-Pi-1-1'), ('exchanges', 'wire_sha256', 'f'*64)]:
+            changed = deepcopy(proof)
+            changed[section][0][key] = value
+            changed['meter_sha256'] = v.meter_digest(changed['events'])
+            with self.assertRaises(ValueError):
+                control_evidence.measurement(control.client, policy, changed)
+        with self.assertRaises(ValueError):
+            control_evidence.measurement(control.client, policy, dict(proof, synthetic=False))
+        return proof['exchanges']
+
     def probe(self, client):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         control = session.fixture.Control(folder, client, inputs.HEAD)
@@ -59,7 +74,7 @@ class TransportSession(unittest.TestCase):
             return b'closed'
 
         self.assertEqual(probe(request), (2, 1, 1))
-        self.assertTrue(probe.control.finish()['excess_refused'])
+        records = self.measurement(probe.control)
         stderr = (diag.SUB+diag.SESSION+diag.HOST.replace(b'request=3', b'request=4')+
                   b'DECISION 1 0 0 -\nOBS 2 1 1 0 41\nOBS 3 1 2 2 17\nDECISION 4 1 16 -\n'+
                   diag.END.replace(b'seq=4', b'seq=5').replace(b'denied=0', b'denied=1'))
@@ -70,7 +85,12 @@ class TransportSession(unittest.TestCase):
         altered['changes']['2']['after_sha256'] = 'a'*64
         with self.assertRaises(ValueError):
             probe.finish(altered)
-        self.assertEqual(probe.finish(end)['result']['native']['state'], 'completed')
+        review = probe.finish(end)
+        self.assertEqual(review['result']['native']['state'], 'completed')
+        control_evidence.mu(review, records, v.sha(TASK), True)
+        review['records'][2]['intent']['arguments_sha256'] = 'a'*64
+        with self.assertRaises(ValueError):
+            control_evidence.mu(review, records, v.sha(TASK), True)
 
     def test_cli_matches_decisions_by_id_and_requires_command_effect(self):
         for client in ('pi', 'codex'):
@@ -106,7 +126,7 @@ class TransportSession(unittest.TestCase):
                           else ([None, None] if i else [1, 'd'*64]))
                 actions.append([1, v.sha(wire(event)), 'bash' if pi else 'Bash', mode or 'deny', *fields, *effect])
             self.assertIn(b'control-complete', probe.post(wire(packet), observations))
-            self.assertTrue(probe.control.finish()['excess_refused'])
+            self.measurement(probe.control)
             end = dict(counts=[2, 1, 1], actions=actions, returncode=0, blocked=False, unobserved=0)
             self.assertEqual(probe.finish(end)['feedback'], observations)
             for row, field, change in [(0, 1, 'e'*64), (int(not pi), -1, 'f'*64), (int(pi), -2, 0)]:

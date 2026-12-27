@@ -1188,6 +1188,12 @@ def _review(root):
                         continue
                 require(passed is True and proof not in checks, 'failed or duplicate control '+proof)
                 check_control(m, group, name, item)
+                if 'native_builds' in m and version != 'work' and name == 'transport':
+                    from goal import control_evidence
+                    require(task == name and 'R41/F/linux/defaults' in checks, 'transport before defaults')
+                    run = control_evidence.check(m, version, data, checks['R34/A/linux/grade_D1'])
+                    require(run not in hosted_runs, 'reused control job')
+                    hosted_runs.add(run)
                 if 'native_builds' in m and version != 'work' and name.startswith(('grade_V', 'grade_T')):
                     from goal import hosted_proof
                     selected = final_product(m) if name.startswith('grade_T') else None

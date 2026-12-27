@@ -39,6 +39,8 @@ class PiJob(unittest.TestCase):
             env, cmd, config = self.settings('http://127.0.0.1:2222', home)
             other = self.settings('http://127.0.0.1:3333', home, b'other', 12)
             self.assertEqual(config, other[-1])
+            from goal import cli_identity
+            self.assertEqual(config, cli_identity.CONFIG['Pi'])
             self.assertEqual(cmd[-2:], ['--', '--flag'])
             self.assertEqual(cmd[:5], ['/usr/bin/setpriv', '--nnp', '/job', 'launch', 'pi'])
             self.assertIn('--no-builtin-tools', cmd)

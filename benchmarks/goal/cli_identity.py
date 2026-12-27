@@ -55,8 +55,29 @@ def measured(root, plan):
     return result
 
 
+# Expected from the reviewed guest entry arguments and normalized provider
+# settings. An actual launch measurement is required independently.
+CONFIG = {
+    'Pi': '6734023279773a35a01f1fd80f50ddf301b9f0444f118f479b566c652533c6dc',
+    'Codex': 'df0ab60f43847a066a2a0397d1d48efbff79e56d6e13fc1a33e1e53a8ec0856e',
+}
+
+
+def expected(root, plan, selected):
+    """Describe both CLI entries in the chosen runner tree, without launching or registering them."""
+    from clients import hosted_job as h
+    v.require(selected in h.FINAL, 'unknown final runner')
+    entries = measured(root, plan)
+    for version, identity in entries.items():
+        binding = dict(tree_sha256=h.FINAL[selected].hex(), client=identity['entry'], mode='--cli-study')
+        identity.update(driver_build_sha256=v.object_digest(binding), config_sha256=CONFIG[version])
+    return entries
+
+
 def check(root, plan):
-    for version, fields in measured(root, plan).items():
+    entries = (expected(root, plan, v.final_product(plan)) if plan['versions']['F'] is not None
+               else measured(root, plan))
+    for version, fields in entries.items():
         identity = plan['versions'][version]
         if identity is not None:
             v.require(all(identity.get(key) == value for key, value in fields.items()),

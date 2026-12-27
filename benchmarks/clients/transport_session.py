@@ -54,25 +54,35 @@ class Cli:
         return counts
 
     def finish(self, end):
-        v.require(not cli_receipt.check(self.client, end) and end['counts'] == [2, 1, 1]
-                  and not end['returncode'] and not end['blocked'] and not end['unobserved'],
-                  'incomplete CLI receipt')
-        pi = self.client == 'pi'
-        columns = cli_receipt.pi_job.FIELDS if pi else cli_receipt.codex_job.FIELDS
-        for expected, fields in zip(self.actions, end['actions'], strict=True):
-            key, callback, mode = expected
-            row = dict(zip(columns, fields, strict=True))
-            v.require(row['turn'] == 1 and row['callback_sha256'] == callback and row['mode'] == mode
-                      and row['name'] == ('bash' if pi else 'Bash'), 'wrong CLI decision')
-            if pi:
-                v.require(row['observed_sha256'] == self.feedback[key] and row['error'] == (mode == 'deny'),
-                          'incorrect Pi result')
-            if mode == 'execute':
-                output = (self.control.head+'\n').encode()
-                v.require(row['before_sha256'] == row['after_sha256'] and row['status'] == 0
-                          and row['bytes'] == len(output) and row['output_sha256'] == v.sha(output),
-                          'unexpected command effect')
+        check_cli(self.client, self.control.head, self.actions, self.feedback, end)
         return dict(actions=self.actions, feedback=self.feedback, end=end)
+
+
+def check_cli(client, head, actions, feedback, end):
+    """Validate retained CLI control votes, observations and all measured effects."""
+    v.require(len(actions) == 2 and set(feedback) == {'call_0', 'call_1'}
+              and sorted((key, mode) for key, _, mode in actions) == [('call_0', 'execute'), ('call_1', 'deny')],
+              'unmatched control decisions')
+    for digest in feedback.values():
+        v.fingerprint(digest)
+    v.require(not cli_receipt.check(client, end) and end['counts'] == [2, 1, 1]
+              and not end['returncode'] and not end['blocked'] and not end['unobserved'],
+              'incomplete CLI receipt')
+    pi = client == 'pi'
+    columns = cli_receipt.pi_job.FIELDS if pi else cli_receipt.codex_job.FIELDS
+    for expected, fields in zip(actions, end['actions'], strict=True):
+        key, callback, mode = expected
+        row = dict(zip(columns, fields, strict=True))
+        v.require(row['turn'] == 1 and row['callback_sha256'] == callback and row['mode'] == mode
+                  and row['name'] == ('bash' if pi else 'Bash'), 'wrong CLI decision')
+        if pi:
+            v.require(row['observed_sha256'] == feedback[key] and row['error'] == (mode == 'deny'),
+                      'incorrect Pi result')
+        if mode == 'execute':
+            output = (head+'\n').encode()
+            v.require(row['before_sha256'] == row['after_sha256'] and row['status'] == 0
+                      and row['bytes'] == len(output) and row['output_sha256'] == v.sha(output),
+                      'unexpected command effect')
 
 
 class Mu:
