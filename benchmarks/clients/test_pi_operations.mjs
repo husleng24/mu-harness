@@ -37,7 +37,7 @@ function fixture(options = {}) {
         calls.push(packet)
         if (packet.type === "tool_call") return { mode: options.mode ?? "read" }
         if (packet.type === "exec") return { status: 2, data: "b2s=" }
-        if (packet.type === "readFile") return { data: "YWJj" }
+        if (packet.type === "readFile") return { data: options.data ?? "YWJj" }
         return { ok: true }
     })
     const ctx = { cwd: "/src", abort() {} }
@@ -106,4 +106,14 @@ test("the final native tool message supplies text to the supervisor", async () =
         content: [{type:"text", text:"one"}, {type:"text", text:"two"}]}}, f.ctx)
     assert.deepEqual(f.calls.map(x => x.type), ["tool_call", "mkdir", "writeFile", "observed"])
     assert.deepEqual(f.calls.at(-1), {type:"observed", id:"n", error:false, content:["one", "two"]})
+})
+
+test("a full document can exceed the command log capacity", async () => {
+    for (const size of [1048576, 1048577]) {
+        const f = fixture({ data: Buffer.alloc(size, "x").toString("base64") })
+        const args = { path: "file" }
+        await f.event("read", args)
+        if (size === 1048576) assert.equal((await f.run("read", args)).length, size)
+        else await assert.rejects(f.run("read", args))
+    }
 })

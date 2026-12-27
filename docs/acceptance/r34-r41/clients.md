@@ -249,3 +249,9 @@ PY
 [1.12.0 公开工具工厂](https://github.com/earendil-works/pi/blob/145f6b3a1f9239e82e587ad60a17290227ae1b55/packages/coding-agent/src/index.ts#L351)提供 [操作接口](https://github.com/earendil-works/pi/blob/145f6b3a1f9239e82e587ad60a17290227ae1b55/packages/coding-agent/docs/extensions.md#overriding-built-in-tools)。`pi_operations.mjs` 从调用者接收原生定义工厂并保留工具元数据。按调用号、输入、目录和实际目标匹配一次授权，文件编辑内容应由原编辑器计算。每次命令调用只交接命令标识。`pi_session.Pi` 从原始获准提案取得路径、命令和超时，单独处理 Git 投票。工具结果由 `message_end` 取得，待下一次 Chat 真实正文匹配。缺少结果或执行未知即停止。
 
 `node --test benchmarks/clients/test_pi_operations.mjs` 5 项，`python3 -B benchmarks/clients/test_pi_session.py` 7 项，使用内存工厂、项目替身和合成事件。覆盖错路径、错正文、拒绝、重复调用、缺失反馈、命令执行未知。Node 为 24.21.0。还须实测原版工厂加载、文本表示、串行调度、客机文件访问和执行。当前原型按 131072 字节核对单条返回，不得将此视作 Pi 可以读写的最大文件大小或已经满足同条件约束。
+
+### Pi 文件操作边界
+
+`pi_files.file` 仅供专用客机中已经核对授权和工作树的监督进程调用。每次以 Pi 的非特权身份打开 `/src`，由工作区映射提供与项目相同的文件。按获批字面路径逐层打开目录，不解析链接或隐藏目录，拒绝共享硬链接、多设备和特殊文件。父目录创建与正文写入分开记录。写前验证文件身份，发生写入错误、短写或结果未知即停止。文件缺失等已知查找错误可作为工具反馈。
+
+完整文档按客户端单条正文 1 MiB 计，超限明确返回错误，不截断为短文件。命令输出仍为 128 KiB。该容量是当前研究适配器的限制，原生编辑器可能需要读取整个文件，须在实测中记录限制是否影响表现。`python3 -B benchmarks/clients/test_pi_files.py` 用普通临时目录核对字面路径和容量，6 项通过。`node --test benchmarks/clients/test_pi_operations.mjs` 6 项通过，覆盖超过 128 KiB 的文件及 1 MiB 边界。未在宿主运行客机监督或项目命令。待与官方工厂、客机权限、传输和终态一起实测。
