@@ -56,6 +56,23 @@ def check(raw=RAW, code=0, counts=(2, 1, 0), history=ROWS, **changes):
 
 
 class NativeResult(unittest.TestCase):
+    def test_mu_transport_control_has_a_distinct_id_namespace(self):
+        position = 'R41/F/linux/transport'
+        rows = deepcopy(ROWS)
+        for row in rows:
+            item = row['intent']
+            item['position'] = position
+        with self.assertRaises(ValueError):
+            check(history=rows, position=position, extended=True)
+        for row in rows:
+            item = row['intent']
+            if item['kind'] == 'model':
+                item['id'] = item['id'].replace('R34-D1-A', position.replace('/', '-'))
+        for policy in (False, True):
+            self.assertEqual(check(history=rows, position=position, extended=policy)['state'], 'completed')
+        with self.assertRaises(ValueError):
+            check(history=rows, position='R41/T1/F', extended=False)
+
     def test_synthetic_serve_submission_and_reopened_journal_match(self):
         from goal import journal, test_attempt
         fixture = test_attempt.Attempt()

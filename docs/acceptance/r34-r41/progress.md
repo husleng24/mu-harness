@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-28 `93c825c` 后[两轮控制审批](clients.md#两轮控制的审批和回执)离线回归 838 项通过。[V2/C 作业](https://github.com/husleng24/mu-harness/actions/runs/52178085595)已启动。先核对唯一账本和 `r40-v2-c-01`，不重发。
+
 - 2026-12-28 `6435c19` 后 [V1/C](trials.md#v1-c-首试)已登记。14 条关闭，11 项有效，余 ¥16.37362184，无预留。执行 `python3 -IB benchmarks/goal/diagnostic_driver.py status "$private"` 核对唯一账本，随后检查 `r40-v2-c-01`。下一位置 R40/V2/C。
 
 - 2026-12-28 `d97cfe0` 后[两轮计量控制](clients.md#两轮计量控制)离线回归共 835 项通过。V1/C 运行中，先核实唯一账本和 `r40-v1-c-01`。

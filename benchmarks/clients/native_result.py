@@ -30,7 +30,7 @@ def _digest(value):
 
 
 def _intents(rows, counts, position, stream, requests, task, trial):
-    _require(type(position) is str and position in v.ORDER and not position.endswith(('/Pi', '/Codex')))
+    _require(type(position) is str and (position in v.MU_TRIALS or position == 'R41/F/linux/transport'))
     _require(_integer(trial) in (1, 2) or (trial == 3 and position == "R34/D1/A"))
     prefix = position.replace('/', '-') + f'-{trial}-'
     _require(_integer(stream) and 1 <= _integer(requests) <= 70)
@@ -204,7 +204,7 @@ def check(raw, returncode, counts, rows, *, position, stream, requests, task_sha
     """
     try:
         opened, models, votes = _intents(rows, counts, position, stream, requests, task_sha256, trial)
-        if not position.endswith('/F'):
+        if not position.endswith('/F') and position != 'R41/F/linux/transport':
             expected = position.endswith('/C')
             _require(extended is None or extended is expected)
             extended = expected

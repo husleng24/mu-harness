@@ -331,3 +331,7 @@ Mac 复用 `native_admission.launch`。正式外部客户端只接受预登记�
 ### 两轮计量控制
 
 在 `mu-environment` 运行 `python3 -B benchmarks/clients/test_transport_control.py`。`transport_control.Control` 给各端创建空的临时账本，仅连接合成回复函数。沿用正式计量、输入转换和 393216 输出上界，检查预留、两次核销和重开账本后的第三次拒绝。首轮提议读取 HEAD 与暂存 README.md，第二轮必须按各自调用号带回版本和拒绝原因才能结束。漏掉输出、交换调用号、使用旧的 4096 配置都应停下。六组离线回归合计 835 项通过。此处使用构造的客户端报文，未进入正式三端控制、未发送模型请求，不计入 R41。
+
+### 两轮控制的审批和回执
+
+`python3 -B benchmarks/clients/test_transport_session.py` 在内存中用 μ 的原生帧和两种 CLI 回调复验 2 个流程。只批准指定的第一项，第二项按原始调用号拒绝，Codex 反序回调也要按身份匹配。复核命令退出、输出、前后工作区摘要和判拒动作未执行，伪造回调、命令输出、拒绝后的效果或工作区变化均失败。`python3 -B benchmarks/clients/test_native_result.py` 先复现原检查不认识控制编号，再限定 `R41/F/linux/transport` 单独命名空间，禁止复用正式试次编号。16 项通过。六组离线回归 838 项通过。未登记实机控制。

@@ -88,7 +88,7 @@ class Control:
         return 200, _reply(self.client, index == 0)
 
     def exchange(self, body):
-        self.key = 'control-'+self.client+'-'+str(len(self.sim.receipts)+1)
+        self.key = self.position.replace('/', '-')+'-1-'+str(len(self.sim.receipts)+1)
         wire, receipt = self.channel.exchange(self.key, body)
         self.sim.receipts.append(receipt)
         return wire, receipt
