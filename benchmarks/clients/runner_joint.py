@@ -1,0 +1,51 @@
+"""Build one uncredentialed x86_64 client guest with the exact public HTTPX disk."""
+import argparse
+import os
+from pathlib import Path
+import platform
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import runner_client
+import runner_inputs
+
+sys.path.insert(0, str(HERE.parent / "goal"))
+import runner_workspace as workspace
+
+v = workspace.v
+
+
+def run(root, output):
+    v.require(platform.system() == "Linux" and platform.machine() == "x86_64" and os.getuid() != 0
+              and os.access("/dev/kvm", os.R_OK | os.W_OK) and not output.exists(), "unavailable guest")
+    spec = v.parse((HERE.parent / "goal/public.json").read_bytes())["D1"]
+    identity = {key: spec["identity"][key] for key in ("head", "tree", "disk_sha256")}
+    v.require(spec["id"] == workspace.NAME and spec["identity"]["clean"] is True
+              and identity["disk_sha256"] == spec["disk"]["disk_sha256"], "unexpected D1")
+    runner_inputs.prepare(root)
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        project = Path(tmp)
+        workspace.prepare(project, spec)
+        disk = project / "input.disk"
+        workspace.check_disk(disk, spec["disk"])
+        (project / "project.json").write_text(v.canonical(identity))
+        print("Verified read-only HTTPX input", identity["disk_sha256"], flush=True)
+        receipt = project / "checked.json"
+        runner_client.run(root, receipt, project=project, disk=spec["disk"])
+        workspace.check_disk(disk, spec["disk"])
+        raw = receipt.read_bytes()
+    with output.open("xb") as dest:
+        dest.write(raw)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    try:
+        run(args.folder.resolve(strict=True), args.output)
+    except Exception as exc:
+        raise SystemExit("Joint preflight failed: " + type(exc).__name__) from None

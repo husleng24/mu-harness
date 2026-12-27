@@ -132,7 +132,7 @@ def machine(inputs, profile):
     return guest.checked(inputs / "vmlinuz-virt", pins["vmlinuz-virt"]), args
 
 
-def run(cache, inputs, runtime, profile):
+def run(cache, inputs, runtime, profile, *, project=None):
     sys.path.insert(0, str(HERE))
     import ledger
 
@@ -156,9 +156,25 @@ def run(cache, inputs, runtime, profile):
             probes(image)
             image.add("privileged", 0o100600)
             packages(cache, image, arch=arch)
-            image.add("src/proof", 0o100444, proof.encode() + b"\n")
+            if project is None:
+                image.add("src/proof", 0o100444, proof.encode() + b"\n")
+                image.add("job", 0o100755, (HERE / "guest.py").read_bytes())
+            else:
+                import joint_image
+                import joint_project
+                import guest as client
+                client.COMMAND = joint_project.COMMAND
+                joint_image.attach(image, folder, args, project, inputs)
+                image.add("src", 0o040755)
+                image.add("joint-token", 0o100400, proof.encode() + b"\n")
+                image.add("joint-command", 0o100444, client.COMMAND.encode())
+                image.add("project.json", 0o100400, (project / "project.json").read_bytes())
+                for source, target, mode in (("joint.py", "job", 0o100755), ("guest.py", "guest.py", 0o100644),
+                                             ("joint_shell.py", "proof-shell", 0o100755),
+                                             ("joint_project.py", "joint_project.py", 0o100644),
+                                             ("joint_work.sh", "work-job", 0o100600)):
+                    image.add(target, mode, (HERE / source).read_bytes())
             image.add("suite", 0o100444, b"r41\n")
-            image.add("job", 0o100755, (HERE / "guest.py").read_bytes())
             image.add("init", 0o100755, (GUEST / "init").read_bytes())
             image.add("worker.py", 0o100644, (GUEST / "worker.py").read_bytes())
             image.finish()
@@ -173,11 +189,14 @@ def main():
     parser.add_argument("--guest", choices=PROFILES, default="aarch64")
     parser.add_argument("--inputs", type=Path)
     parser.add_argument("--runtime-inputs", type=Path)
+    parser.add_argument("--project", type=Path, help="Attach the offline D1 control to the KVM guest")
     options = parser.parse_args()
+    if options.project and (options.guest != "x86_64-kvm" or not options.inputs):
+        parser.error("Joint control requires an explicit KVM profile and inputs")
     if bool(options.inputs) != bool(options.runtime_inputs):
         parser.error("Both offline guest directories are required for boot")
     if options.inputs:
-        run(options.cache, options.inputs, options.runtime_inputs, options.guest)
+        run(options.cache, options.inputs, options.runtime_inputs, options.guest, project=options.project)
     else:
         packages(options.cache, arch=options.guest.partition("-")[0])
 

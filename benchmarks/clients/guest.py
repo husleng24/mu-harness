@@ -239,10 +239,10 @@ def console():
             termios.tcsetattr(port, termios.TCSANOW, previous)
 
 
-def service(name, limit, *ports):
+def service(name, limit, *ports, proof_path):
     identity(DRIVER)
     check(PRIVATE.read_text() == "verification\n", "private marker missing")
-    proof = Path("proof").read_text().strip()
+    proof = proof_path.read_text().strip()
     check(len(proof) == 32, "missing proof")
     control = Control(name, limit, proof)
     descriptor, = ports
@@ -382,13 +382,13 @@ def run(name, limit):
     return passed
 
 
-def main():
+def main(*, after_build=None, proof_path=Path("proof")):
     check(sys.platform == "linux" and Path.cwd() == Path("/src") and Path("/suite").read_text() == "r41\n"
           and Path("/privileged").is_file() and Path("/proc/self/cgroup").read_text() == "0::/suite\n"
           and "rdinit=/init" in Path("/proc/cmdline").read_text().split()
           and sorted(os.listdir("/sys/class/net")) == ["lo"], "requires the dedicated offline guest")
     if sys.argv[1:2] == ["serve"]:
-        return service(sys.argv[2], int(sys.argv[3]), *sys.argv[4:])
+        return service(sys.argv[2], int(sys.argv[3]), *sys.argv[4:], proof_path=proof_path)
     if sys.argv[1:2] == ["launch"]:
         return launch(sys.argv[2], sys.argv[3:])
     check(len(sys.argv) == 1 and os.getuid() == os.getgid() == 0, "guest supervisor identity")
@@ -400,6 +400,8 @@ def main():
     for name in CLIENTS:
         if name not in ENTRY:
             build(name)
+    if after_build is not None:
+        return after_build()
     ok = True
     for name in CLIENTS:
         for limit in (2, 1):

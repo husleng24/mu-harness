@@ -51,7 +51,8 @@ def export(folder):
     client = folder / "benchmarks/clients"
     client.mkdir(parents=True)
     Sources(client).write()
-    for name in ("runner_fixture.py", "runner_inputs.py", "public_sources.py", "runner_client.py",
+    for name in ("joint.py", "joint_image.py", "joint_project.py", "joint_shell.py", "joint_work.sh", "runner_joint.py",
+                 "runner_fixture.py", "runner_inputs.py", "public_sources.py", "runner_client.py",
                  "guest.py", "exchange.py", "submission.c", "CMakeLists.txt", "packages.json", "packages-x86_64.json"):
         shutil.copyfile(HERE / name, client / name)
     adapt(client, "preflight.py", (inspect.getsource(preflight.revisions),
