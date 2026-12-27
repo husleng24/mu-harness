@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess
 import sys
 import tempfile
@@ -27,9 +28,15 @@ def execute(folder, *options, timeout):
     raw = result.stdout
     if result.returncode:
         # Only emit fixed stage names. Guest text is never a workflow command.
-        marks = (b"ACCEL_REQUEST=kvm", b"NET=lo", b"PREPARE", b"UNPACKED", b"COLLECTED",
-                 b"VERIFIER_EXIT=0", b"Guest deadline exceeded", b"Unexpected boot image")
-        print("Failed boot", result.returncode, [m.decode() for m in marks if m in raw], v.sha(raw))
+        marks = ("ACCEL_REQUEST=kvm", "INITRD ", "NET=lo", "PREPARE", "UNPACKED", "COLLECTED",
+                 "VERIFIER_EXIT=0", "Guest deadline exceeded", "Unexpected boot image", "Invalid guest receipt",
+                 "Empty guest receipt", "without a receipt", "Guest job failed", "Permission denied",
+                 "kernel panic", "out of memory", "read-only", "blockdev", "cannot allocate",
+                 "could not open", "failed to", "qemu-system-x86_64:", "KVM:", "KVM internal error",
+                 "hardware error", "operation not permitted", "no such file", "unexpected input", "Traceback")
+        codes = re.findall(rb"^(?:GUEST_EXIT=|QEMU exit |VERIFIER_EXIT=)-?[0-9]{1,3}$", raw, re.M)
+        print("Failed boot", result.returncode, [m for m in marks if m.lower().encode() in raw.lower()],
+              codes, len(raw), v.sha(raw), flush=True)
         raise ValueError("guest failed")
     return raw
 
