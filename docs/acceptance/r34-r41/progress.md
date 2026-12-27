@@ -10,10 +10,12 @@
 | R37 | PASS | 586636e | [交付控制](evidence/b-r37.json)、[组件](repository.md) | 无 | F 复测 |
 | R38 | PASS | 586636e | [跨平台核对](evidence/b-r38.json)、[双端清单](evidence/b-matrix.json) | 无 | F 复测 |
 | R39 | PASS | 586636e | [三对实测及反例](diagnosis.md#r39-结论) | 无 | 保留未知项及大批量反例 |
-| R40 | DOING | 378b267 | [冻结记录](candidate.md#冻结-c)、[D1 替代](trials.md#d1-c-单次替代) | D2、D3 的 C 和 V 两臂 | 核对 Tengo 客机终态与判分 |
+| R40 | DOING | 378b267 | [冻结记录](candidate.md#冻结-c)、[D1 替代](trials.md#d1-c-单次替代)、[D2](trials.md#d2-c-首试) | D3 的 C 和 V 两臂 | 核对 Eicrud，三题齐备后再做 V 校准 |
 | R41 | WAITING | 0916d06 客户端控制，F 未选 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | F、正式三端预检、T、终验 | 核实正式同条件权限映射 |
 
 ## 恢复检查
+
+- 2026-12-27 `6c050be` 后[完成 Tengo](trials.md#d2-c-首试)。总检 `PARTIAL`，8 条有效失败、3 条无效，缺 16 个有效结果。D3 前复核 11 条关闭、611 请求、¥10.33650288，余 ¥19.66349712，无未决。Eicrud 首试 [52133890604](https://github.com/husleng24/mu-harness/actions/runs/52133890604) 已启动，核对 `R40/D3/C` 第 1 次、`r40-d3-c-01`，禁止重复派发。首次准入 V 需 D3/C 的独立终态和关账。
 
 - 2026-12-27 `2896ab6` 后 [TLS 内存交接](connection.md#外部客户端复用已认证连接) 8 项及 V 导出测试通过。V 两套各 13 个文件均与先前目录相同。当前 D2/C 已取得超过 40 次回复，仍需核对终态、实际差异、判分和费用。
 

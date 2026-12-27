@@ -446,3 +446,11 @@ python3 -IB benchmarks/diagnosis/timing.py "$folder"
 python3 -IB benchmarks/diagnosis/repetition.py "$folder"
 python3 -IB benchmarks/diagnosis/repetition.py --windows "$folder"
 ```
+
+## D2 C 首试
+
+[临时分支作业](https://github.com/husleng24/mu-harness/actions/runs/52124622863/job/161177189542)，[关闭回执](evidence/hosted-d2-c-1.json)，[正式结果](evidence/trial-r40-d2-c-1.json)，[轨迹](evidence/trace-r40-d2-c-1.json)。沿用 D1 C 复查命令，`folder="$p/r40-d2-c-01"`，位置 `R40/D2/C` 第 1 次，提案摘要 `08d96d1ba3b66dadb6752b9643f714f7e1256c169c7b882b91783e01b366e51a`。完整核对 309 次交换、70 次模型请求、224 项审批含打开。确认卸载、临时密钥销毁、回收和无待定效果。
+
+225 项工具观察，168 次正常、6 次错误、51 次拒绝。221 项有下一轮确证，最后 4 项没有下一轮。172 次获准中 143 次读文件、9 次读证据、20 条普通命令。另有 2 项未进入审批。核对 `5 12 15 27 29 30 33 45 48 58 72 94 110 118 130 156 165 258 259 273`，包括目录、Git 状态、历史、文本和行数。15、72、94 退出 2，其余返回 0。没有测试、修订变化或提交。请求上限停止，客户端退出 3，客机退出 0，收集器 `no_commit`。独立 KVM 用时 33376 ms，原有 132/132、目标 0/91，奖励 0。有效失败。
+
+[缓存](evidence/cache-d2-c-1.json)和[作业](evidence/runner-d2-c-1.json)显示公共依赖和原盘分别恢复 5、9 秒，至等待 132 秒。任务 [904814 ms](evidence/timing-d2-c-1.json)，模型 219073 ms、读取审批往返 426184 ms、拒绝往返 121123 ms、普通命令往返 73748 ms、其他 64686 ms。本次 ¥1.73364968。累计关闭 11 条，611 次请求共 ¥10.33650288。关账时余 ¥19.66349712，无预留。
