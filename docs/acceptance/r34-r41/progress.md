@@ -4,7 +4,7 @@
 
 | 项目 | 状态 | 最后验证的产品 | 证据 | 尚缺 | 下一步 |
 |---|---|---|---|---|---|
-| R34 | DOING | 0735d53 | [双平台与观察对照](results.jsonl)、[原生写入](edits.md#回执复核)、[真实提交和独立判题](delivery.md#回执复核) | [D1 已判 0 分](trials.md#d1-a-版追加替代的有效失败)，D2、D3 待验 | 核对 Tengo A 首试及独立判分 |
+| R34 | DOING | 0735d53 | [双平台与观察对照](results.jsonl)、[原生写入](edits.md#回执复核)、[真实提交和独立判题](delivery.md#回执复核) | [D1](trials.md#d1-a-版追加替代的有效失败)、[D2](trials.md#d2-a-版首试) 已判 0 分，D3 待验 | 核对 Eicrud A 首试及独立判分 |
 | R35 | PASS | 586636e | [24 次 Linux 入口](evidence/b-entries.json)、[监督故障](evidence/b-guest-suites.json) | 无 | F 复测 |
 | R36 | PASS | 586636e | [构建控制](evidence/b-r36.json)、[独立复验及原判据失败](independent.md) | 无 | F 保持输入对应 |
 | R37 | PASS | 586636e | [交付控制](evidence/b-r37.json)、[组件](repository.md) | 无 | F 复测 |
@@ -14,6 +14,8 @@
 | R41 | WAITING | 0916d06 离线 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制) | F、正式三端预检、T、终验 | 核实正式同条件权限映射 |
 
 ## 恢复检查
+
+- 2026-12-27 `d5e8cab` 后 D2/A 关账。总检 PARTIAL，184 次 ¥2.82711824，2 有效、2 无效、22 缺测，余额 ¥27.17288176。首次应用缓存的[99de4e9 公共作业](https://github.com/husleng24/mu-harness/actions/runs/52102502007)准备 D3/A，私有目录 `r34-d3-a-01`。先核对 `python3 -IB benchmarks/goal/diagnostic_driver.py status "$private"`、进程及 `events("R34/D3/A")`，勿重派。
 
 - 2026-12-27 `ec98230` 后补齐[精简判题代码的导出校验](preparation.md#在隔离导出目录核对判题程序)，合成控制与相邻判题共 51 项通过。D2/A 使用 `bcbddf8` 仍在运行，未重派。
 

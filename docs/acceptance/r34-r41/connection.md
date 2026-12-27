@@ -123,3 +123,12 @@ Mac 与临时 runner 的[关闭回执](evidence/linked-receipt.json)逐字节相
 Mac 对一次已生成的大回复仅串行发送一次 POST，依次取得开头三段后每批最多四个只读 GET。全份密文仍仅允许三次额外补读。段序号、报文标识、总长度与实际长度逐项匹配，按序拼接并交给原会话验证。首个新部署在付费前通过原连接做固定合成断线测量。审批、工具效果、模型请求保持串行。
 
 离线复查使用 `python3 -B benchmarks/clients/test_runner_cache.py`、`python3 -B benchmarks/clients/test_channel_segments.py` 及 `python3 -B -m unittest discover -s benchmarks/clients -p 'test_hosted*.py'`。在 Mac 上对 `b53fd79` 与当前版本的 `channel_test.post` 各跑三轮。模拟 `_http` 对每次读取等待 40 毫秒，返回同一 262145 字节固定数据的对应分段，逐轮比较整份字节和恰好 33 次读取。原 1452、1465、1458 毫秒，新 492、494、494 毫秒。此数值仅代表固定延迟下的读取耗时，不能外推真实试次。两次不同速度的试次不能据此归因模型质量差异。
+
+### 实际准备时间
+
+以托管 job 的 `started_at` 为起点，到 `Await one trial and the independent grader` 的 `started_at` 为止，按 UTC 秒计算。含 KVM 安装、下载或恢复缓存、重新校验、准备工作区、一次性身份和发布连接。这里不含排队、等待桌面、模型交互和独立判题。首次保存与重复命中分开计。复查用 `gh api repos/husleng24/mu-harness/actions/jobs/"$job" --jq '{id,run_id,run_attempt,head_sha,status,conclusion,started_at,completed_at,steps:[.steps[]|[.name,.conclusion,.started_at,.completed_at]]}'`，对应本地 `evidence/runner-*.json`。核对同一正式回执的 run、job、head，并仅在实际恢复且唯一条件保存步骤跳过时计命中。
+
+| 任务 | 公共依赖 | 原始盘 | 准备秒数 | 整个作业秒数 |
+|---|---|---|---:|---:|
+| [D1/A 第三条](evidence/runner-d1-a-3.json) | 无缓存 | 无缓存 | 264 | 967 |
+| [D2/A 首试](evidence/runner-d2-a-1.json) | 无缓存 | 无缓存 | 228 | 1355 |
