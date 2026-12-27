@@ -26,7 +26,7 @@ import verify_goal as v
 REPO = 'husleng24/mu-harness'
 BRANCH = 'bench/r34-controls-01'
 WORKFLOW = '.github/workflows/deep-swe.yml'
-WAIT = {'Await one '+kind+' and the independent grader': kind for kind in ('trial', 'rehearsal')}
+WAIT = {'Await one '+kind+' and the independent grader': kind for kind in ('trial', 'rehearsal', 'calibration')}
 CLEAN = 'Clear temporary test files'
 READY = 'Publish temporary address and public test certificate'
 

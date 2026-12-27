@@ -153,3 +153,7 @@ Mac 对一次已生成的大回复仅串行发送一次 POST，依次取得开�
 `python3 -B benchmarks/clients/test_runner_cache.py`、`python3 -B benchmarks/clients/test_heldout_link.py`、`python3 -B benchmarks/goal/test_heldout_grade.py` 分别过 5、7、4 项。合成两次准备，客户端和启动文件各取一次，选题和题目盘下载均为零。改动内核或多带一个文件均在使用前停止。修复隔离模式入口缺少模块目录，原先 `python3 -IB benchmarks/clients/heldout_link.py --help` 报 `ModuleNotFoundError: linked_host`。
 
 离线导出 `3d4342b` 的 `benchmarks/{clients,goal,verify_goal.py,harbor,live}` 和 `tests/guest`，用 `runner_export.export` 的 `catalog.py` 与当前 `clients/{heldout_link,runner_cache}.py`、`goal/{runner_holdout,heldout_grade,grade}.py` 覆盖临时副本对应文件。空环境保留 PATH，隔离模式导入及帮助通过，`runner_inputs.plan()` 有 187 项，`boot_files()` 有 18 项。该副本不含 Mac 题单选择入口。仅离线测量，未启动 V/T，也未测量保留题节省的秒数。
+
+校准的工作流模板只允许 `[VT][123]` 单个位置。`hosted_job.render` 生成字节不等于解封或派发。只有客户端和原始盘均完成缓存切换的历史之后才识别该模板。缓存动作仅限依赖的一次恢复及一次条件保存，使用 `heldout_link.py`，无客户选择参数。`hosted_receipt` 以 `calibration` 标记两个回执，诊断入口仍要求 `trial`。真实发布还需要复核新源码树、客户版本与解封次序。
+
+`python3 -B -m unittest discover -s benchmarks/clients -p 'test_hosted*.py'` 共 22 项通过。离线核对至 `3d4342b` 的命令用 `hosted_job.verify(head,pin,'D1','mu-b')`，原工作流摘要 `f581a68deae2919d0bc01ce940a746d17f314e0cfab733fc4e20e2ce2119fdfb`。同一前序提交的 `hosted_job.render(head,'1'*64,'V1','calibration')` 只在内存生成，摘要 `c06931c51b6d310c33eaf899598438173c63e6afc3c3ef989b8bd81a8a309946`。未向远端发送合成模板。

@@ -21,19 +21,21 @@ PARTS_TREE = bytes.fromhex('15336707c7b6bc172b0c3284eb3608e4a3f1471b01938ab43ccf
 DATABASE_TREE = bytes.fromhex('6036ac537decdb1f1d41067fd8963dd185de7ef0b3cd7a259d444c946c4e0127')
 BEFORE_CACHE = 'bcbddf86c5e4b7a425646018be17ce1da69f79cd'
 CACHE_TREE = bytes.fromhex('42b5cb6c8051ab902e381f7b1f4edd2fb50fe6ec5e987344467bcd37837b88b6')
-CACHE_STEPS = b"""      - name: Restore public client inputs
+RESTORE_TOOLS = b"""      - name: Restore public client inputs
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: tools
         with:
           key: mu-public-x64-v1-${{ hashFiles('tests/guest/launch.py', 'tests/guest/amd64/*.lock', 'benchmarks/clients/packages*.json', 'benchmarks/clients/runner_inputs.py') }}
           path: ${{ runner.temp }}/mu-public/tools
-      - name: Restore original @SLOT@ disk
+"""
+RESTORE_DISK = b"""      - name: Restore original @SLOT@ disk
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: disk
         with:
           key: mu-public-disk-@SLOT@-v1-${{ hashFiles('benchmarks/goal/public.json', 'benchmarks/goal/source.json') }}
           path: ${{ runner.temp }}/mu-public/@SLOT@
-      - name: Verify public inputs before use or storage
+"""
+VERIFY_INPUTS = b"""      - name: Verify public inputs before use or storage
         run: |
           set -euo pipefail
           umask 077
@@ -44,14 +46,17 @@ CACHE_STEPS = b"""      - name: Restore public client inputs
         with:
           key: ${{ steps.tools.outputs.cache-primary-key }}
           path: ${{ runner.temp }}/mu-public/tools
-      - name: Save verified public disk
+"""
+SAVE_DISK = b"""      - name: Save verified public disk
         if: steps.disk.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           key: ${{ steps.disk.outputs.cache-primary-key }}
           path: ${{ runner.temp }}/mu-public/@SLOT@
 """
-ARGS = re.compile(rb'--slot (D[123]) --client (mu-[ab]) --run "\$GITHUB_RUN_ID" --pin ([a-f0-9]{64})')
+CACHE_STEPS = RESTORE_TOOLS + RESTORE_DISK + VERIFY_INPUTS + SAVE_DISK
+TOOLS_ONLY = RESTORE_TOOLS + VERIFY_INPUTS.replace(b'@SLOT@', b'tools')
+ARGS = re.compile(rb'--slot ([DVT][123])(?: --client (mu-[ab]))? --run "\$GITHUB_RUN_ID" --pin ([a-f0-9]{64})')
 
 
 def _check(ok):
@@ -81,19 +86,32 @@ def _tree(commit):
 
 def _selection(commit, pin, slot, client):
     _check(re.fullmatch('[a-f0-9]{40}', commit) and re.fullmatch('[a-f0-9]{64}', pin)
-           and slot in ('D1', 'D2', 'D3') and client in ('mu-a', 'mu-b'))
+           and ((slot in ('D1', 'D2', 'D3') and client in ('mu-a', 'mu-b'))
+                or (re.fullmatch('[VT][123]', slot) and client == 'calibration')))
 
 
 def _render(template, before, pin, slot, client, *, cached=False):
+    _selection(before, pin, slot, client)
+    calibration = client == 'calibration'
+    mode = b'calibration' if calibration else b'trial'
+    title = b'Grader calibration' if calibration else b'Native diagnostic trial'
+    selection = f'--slot {slot}'
+    if calibration:
+        runner = b'benchmarks/clients/native_runner.py'
+        _check(cached and template.count(runner) == 1)
+        template = template.replace(runner, b'benchmarks/clients/heldout_link.py')
+    else:
+        selection += f' --client {client}'
     before_field, = re.findall(rb"github.event.before == '[a-f0-9]{40}'", template)
     original, = [m.group() for m in ARGS.finditer(template)]
     for old, new in (
             (before_field, f"github.event.before == '{before}'".encode()),
-            (original, f'--slot {slot} --client {client} --run "$GITHUB_RUN_ID" --pin {pin}'.encode()),
-            (b'name: HTTPX native rehearsal', b'name: Native diagnostic trial'),
+            (original, f'{selection} --run "$GITHUB_RUN_ID" --pin {pin}'.encode()),
+            (b'name: HTTPX native rehearsal', b'name: '+title),
             (b'timeout-minutes: 45', b'timeout-minutes: 255'),
             (b'{1..950}', b'{1..13600}'),
-            (b'Await one rehearsal and the independent grader', b'Await one trial and the independent grader'),
+            (b'Await one rehearsal and the independent grader',
+             b'Await one '+mode+b' and the independent grader'),
             (b'Publish only synthetic receipt', b'Publish only redacted receipt')):
         _check(template.count(old) == 1)
         template = template.replace(old, new)
@@ -101,7 +119,8 @@ def _render(template, before, pin, slot, client, *, cached=False):
         anchor = b'      - name: Prepare disposable test identity and fixed endpoint'
         marker = b'"$root" --slot '
         _check(template.count(anchor) == template.count(marker) == 1)
-        template = template.replace(anchor, CACHE_STEPS.replace(b'@SLOT@', slot.encode()) + anchor)
+        steps = TOOLS_ONLY if calibration else CACHE_STEPS.replace(b'@SLOT@', slot.encode())
+        template = template.replace(anchor, steps + anchor)
         template = template.replace(marker, b'"$root" --prepared "$RUNNER_TEMP/mu-public" --slot ')
     return template
 
@@ -121,6 +140,8 @@ def _history(head):
             raw = _git('cat-file', 'blob', commit+':'+WORKFLOW)
             match, = ARGS.findall(raw)
             slot, client, pin = [part.decode() for part in match]
+            if not client:
+                client = 'calibration'
             if parent == BEFORE_PARTS:
                 _check((slot, client) == ('D1', 'mu-a'))
                 locked = PARTS_TREE
@@ -140,7 +161,7 @@ def _history(head):
 
 
 def render(before, pin, slot, client):
-    """Return exact workflow bytes for one fresh desktop PEM SHA-256 and known predecessor."""
+    """Render a template only. The desktop separately enforces release order and admission."""
     _selection(before, pin, slot, client)
     source, pins, _, cached = _history(before)
     _check(pin not in pins)
@@ -148,7 +169,7 @@ def render(before, pin, slot, client):
 
 
 def verify(head, pin, slot, client):
-    """Return a redacted summary only for a direct, single-parent, reviewed trial commit."""
+    """Return a redacted summary for a direct, single-parent, reviewed job commit."""
     _selection(head, pin, slot, client)
     _, _, report, _ = _history(head)
     _check(report and (report['pin'], report['slot'], report['client']) == (pin, slot, client))

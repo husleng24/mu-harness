@@ -118,6 +118,13 @@ class Hosted(unittest.TestCase):
             with self.assertRaises(ValueError):
                 h._job(RUN, HEAD, False)
 
+    def test_calibration_is_never_reported_as_a_trial(self):
+        self.steps[4] = 'Await one calibration and the independent grader'
+        self.stage(False)
+        self.assertEqual(self.receive()['mode'], 'calibration')
+        self.close()
+        self.assertEqual(self.receive('linked')['mode'], 'calibration')
+
     def test_interrupted_legacy_download_and_rehearsal_are_identifiable(self):
         self.steps[4] = 'Await one rehearsal and the independent grader'
         (self.folder/'ready.json').write_bytes(encode(self.ready))

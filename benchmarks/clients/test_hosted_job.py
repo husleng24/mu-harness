@@ -115,6 +115,30 @@ class HostedJob(unittest.TestCase):
         with self.assertRaises(ValueError):
             job.verify(B, PIN, 'D3', 'mu-b')
 
+    def test_calibration_uses_only_tools_after_the_reviewed_transition(self):
+        base = FIXTURE.replace(b'  "$root"', b'benchmarks/clients/native_runner.py\n  "$root"')
+        self.files[A] = base
+        with self.assertRaises(ValueError):
+            job.render(A, PIN, 'V1', 'calibration')
+        with patch.object(job, 'BEFORE_CACHE', A), patch.object(job, 'CACHE_TREE', job._tree(B)):
+            self.files[B] = job.render(A, PIN, 'D3', 'mu-a')
+            raw = self.files[C] = job.render(B, NEXT, 'V1', 'calibration')
+            self.assertIn(b'benchmarks/clients/heldout_link.py', raw)
+            self.assertIn(b'Await one calibration and the independent grader', raw)
+            self.assertIn(b'--slot V1 --run', raw)
+            self.assertIn(b'runner_cache.py "$RUNNER_TEMP/mu-public" tools', raw)
+            self.assertEqual(raw.count(b'actions/cache/'), 2)
+            for token in (b'--client', b'native_runner', b'@SLOT@', b'public disk', b'inputs.disk',
+                          b'mu-public/V1', b'mu-public-disk', b'steps.disk'):
+                self.assertNotIn(token, raw)
+            job.verify(C, NEXT, 'V1', 'calibration')
+            for slot in ('D1', 'V4', 'T0'):
+                with self.assertRaises(ValueError):
+                    job.render(B, NEXT, slot, 'calibration')
+            self.files[C] = raw.replace(b'mu-public/tools', b'mu-public/V1')
+            with self.assertRaises(ValueError):
+                job.verify(C, NEXT, 'V1', 'calibration')
+
     def test_cache_requires_one_exact_transition_and_only_preparation_paths(self):
         self.files[B] = job.render(A, PIN, 'D2', 'mu-a')
         self.tree[C] = b'100644 blob '+B.encode()+b'\tcache.py\0'
