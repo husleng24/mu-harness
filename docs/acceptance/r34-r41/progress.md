@@ -10,10 +10,12 @@
 | R37 | PASS | 586636e | [交付控制](evidence/b-r37.json)、[组件](repository.md) | 无 | F 复测 |
 | R38 | PASS | 586636e | [跨平台核对](evidence/b-r38.json)、[双端清单](evidence/b-matrix.json) | 无 | F 复测 |
 | R39 | PASS | 586636e | [三对实测及反例](diagnosis.md#r39-结论) | 无 | 保留未知项及大批量反例 |
-| R40 | DOING | 378b267 | [冻结记录](candidate.md#冻结-c)、[D1 替代](trials.md#d1-c-单次替代)、[D2](trials.md#d2-c-首试)、[D3](trials.md#d3-c-首试) | [V3/B](trials.md#v3-b-首试)，余 V3/C 及采纳决定 | [V 三题均已校准](trials.md#v-判题控制)，核对 V3/C |
-| R41 | WAITING | 7e4722f 回执复核，F 未选 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | F、正式三端预检、T、终验 | V3 配对后核对选定版本，重建双平台 Release 与三组 Debug |
+| R40 | PASS | 378b267 与 586636e | [冻结记录](candidate.md#冻结-c)、[D1 替代](trials.md#d1-c-单次替代)、[D2](trials.md#d2-c-首试)、[D3](trials.md#d3-c-首试) | [V 三对及采纳决定](candidate.md#采纳决定) | 无，未采纳 C | R41 复测 B 默认行为 |
+| R41 | DOING | 586636e 选为 F，待核对终验 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | 双平台终验、三端控制和 T 九次 | 复核[终验](report.md#双平台终验)及默认决策 |
 
 ## 恢复检查
+
+- 2026-12-28 `0c2d709` 后 V3/C 的 70 个请求和 15 条命令重审通过。总检 `PARTIAL` 退出 1，18 条记录含 3 条外部无效，15/24 位置有效，均失败。原始首试 13 有效、2 无效，915 次 ¥15.47355656。含替代共 1066 次 ¥17.55922176，零预留，无未决，剩 ¥12.44077824。总检选择 B，R40 负结果通过。`python3 -IB benchmarks/goal/final_matrix.py "$new_folder"` 在原生 Mac 已启动。临时分支 `0c08467` 的[离线作业](https://github.com/husleng24/mu-harness/actions/runs/52187134160/job/161378039902)已进入断网客机。只复用公共依赖，未启用试次传输。下一步查 `gh run view 52187134160 --repo husleng24/mu-harness`、核对收据并审查两端结果，不启动 T。
 
 - 2026-12-28 `6d42e4d` 后 V3/B 已关账，`diagnostic_driver.py audit` 通过。原测试 2/2，目标 0/78，无编辑、提交或回归。总检 `PARTIAL` 退出 1，17 条记录含 3 条无效，14 个有效位置均失败，余 10。996 次已核销 ¥16.76087768，余额 ¥13.23912232，无预留。核实[服务条件](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)、单次 ¥5.24288 预留和输入后，`R40/V3/C` 在 `r40-v3-c-01` 启动[原临时分支作业](https://github.com/husleng24/mu-harness/actions/runs/52184863734/job/161370718017)。`83cc717` 只切换 C 的三份实现文件、摘要与身份绑定。先 `python3 -IB benchmarks/goal/diagnostic_driver.py status "$private"` 核对在途、凭据清理及原始记录，不得重复启动。
 
