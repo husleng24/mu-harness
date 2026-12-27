@@ -11,8 +11,9 @@ import sys
 if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 if __package__:
-    from . import guest, native_project
+    from . import cli_paths, guest, native_project
 else:
+    import cli_paths
     import guest
     import native_project
 
@@ -70,10 +71,7 @@ def _target(directory, leaf, op, data, device):
 
 
 def _operate(root, op, path, content):
-    if (op not in ('access', 'mkdir', 'readFile', 'writeFile') or type(path) is not str
-            or not 0 < len(path.encode()) <= 1023 or not path.isprintable() or path != path.strip()
-            or '\\' in path or path.startswith(('~', '@')) or path.lower().startswith('file:')
-            or any(not part or part.startswith('.') for part in path.split('/'))
+    if (op not in ('access', 'mkdir', 'readFile', 'writeFile') or not cli_paths.literal(path)
             or (type(content) is not str if op == 'writeFile' else content is not None)):
         raise ValueError('invalid file operation')
     data = content.encode() if content is not None else None

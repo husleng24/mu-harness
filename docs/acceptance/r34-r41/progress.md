@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-28 `9793cd5` 后 [Codex 补丁权限](clients.md#codex-补丁写入时段)离线观察 32 项通过，未测真实客机。V1/B 已派发，先查 `r40-v1-b-02` 和账本。
+
 - 2026-12-28 `06dae5d` 后 [Codex 事件核对](clients.md#codex-单项审批和结果顺序) 15 项离线测试通过。V1/B 已派发，恢复时先查 `r40-v1-b-02` 和账本。未提前解封 T。
 
 - 2026-12-28 `c0facff` 后 [Codex 拒绝回执](clients.md#codex-拒绝回执)通过 6 项离线测试。`r40-v1-b-02` 的 [R40/V1/B](https://github.com/husleng24/mu-harness/actions/runs/52174510413) 已派发正式请求。按唯一账本实时核对预留和余额，不能重试。

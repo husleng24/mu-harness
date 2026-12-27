@@ -142,7 +142,7 @@ def machine(inputs, profile):
     return guest.checked(inputs / "vmlinuz-virt", pins["vmlinuz-virt"]), args
 
 
-CLI_MODULES = ("cli_frames.py", "cli_http.py", "cli_process.py", "cli_stream.py", "pi_bridge.py", "pi_files.py",
+CLI_MODULES = ("cli_frames.py", "cli_http.py", "cli_paths.py", "cli_process.py", "cli_stream.py", "pi_bridge.py", "pi_files.py",
                "pi_job.py", "pi_session.py", "pi_callback.mjs", "pi_extension.mjs", "pi_operations.mjs")
 
 

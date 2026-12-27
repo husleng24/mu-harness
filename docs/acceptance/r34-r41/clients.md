@@ -295,3 +295,9 @@ Pi 与 Codex 均由原有 `guest.Fixture` 解析 HTTP 请求、发出 SSE。新�
 ### Codex 单项审批和结果顺序
 
 `codex_session.Codex` 在本地合成输入中把原生调用号、命令与独立审批关联。命令可逆序执行，每个前台执行须能唯一对应一条待用许可。原生 shell 入口不带调用号，若两份获准命令文本完全相同且均未执行，拒绝调度。记录实际执行顺序、前后项目摘要、状态码和输出摘要。补丁由客户端处理，必须单独打开和关闭写权限。缺少工具后置回调、未确认修改或下一轮正文无法核对时停止。`python3 -B -m unittest discover -s benchmarks/clients -p 'test_codex*.py'` 15 项通过。尚未验证客机中的真实钩子、进程身份、写权限和源码差异。
+
+### Codex 补丁写入时段
+
+`cli_paths` 统一 Pi 文件和 Codex 补丁的字面路径规则。原先只在桌面核对的新增、更新目标现在也供客机使用。`codex_patch.Project` 只允许在已验证的独占客机中切换客户端 `/src` 绑定挂载。默认只读，审核一份补丁后检查所有目标和父目录，写入时不能同时批准项目命令，完成回调先恢复只读再核查路径。`/src/.git` 必须保持只读，项目命令仍走另一视图。此机制约束可写时间段，挂载粒度是整个工作树，路径核对仍依赖指定的原生补丁工具和无并发写入的条件。须另验实际修改范围和清理。
+
+`python3 -B benchmarks/goal/test_cli_scope.py` 7 项、`python3 -B benchmarks/clients/test_pi_files.py` 6 项、`python3 -B -m unittest discover -s benchmarks/clients -p 'test_codex*.py'` 19 项通过。仅在普通临时目录核对链接、混合路径与特殊文件，替身验证挂载调用顺序及缺少客机时拒绝。未调用特权接口。

@@ -1,4 +1,5 @@
 """Correlate CLI tool callbacks with a settled stream. No grant, execution or transport."""
+from clients import cli_paths
 from . import native_scope, streaming
 from .journal import v
 
@@ -52,38 +53,12 @@ def _calls(client, wire, receipt):
                 yield item['call_id'], item['name'], item['input' if custom else 'arguments'], custom
 
 
-def _target(path):
-    # Pi can expand home paths and file URLs. The guest must still compare
-    # each actual target with the literal path before allowing any access.
-    return (native_scope._path(path) and path == path.strip()
-            and not path.startswith(('~', '@')) and not path.lower().startswith('file:'))
-
-
-def _patch(text):
-    # Inspect the envelope only. The client's parser owns hunk validity.
-    # Renames and removals are outside the registered file primitives.
-    rows = text.removesuffix('\n').split('\n')
-    if rows[0] != '*** Begin Patch' or rows[-1] != '*** End Patch' or '\r' in text or '\0' in text:
-        return 'deny'
-    targets = set()
-    for row in rows[1:-1]:
-        if row.startswith(('*** Add File: ', '*** Update File: ')):
-            path = row.partition(': ')[2]
-            if not _target(path) or path in targets:
-                return 'deny'
-            targets.add(path)
-        elif (not targets or (row.lstrip().startswith('***') and row != '*** End of File')
-              or not row.startswith(('+', '-', ' ', '@@', '*** End of File'))):
-            return 'deny'
-    return 'write' if targets else 'deny'
-
-
 def _pi(name, args):
     if name == 'bash' and args.keys() <= {'command', 'timeout'}:
         timeout = args.get('timeout', 120)
         if type(timeout) is int and 0 < timeout <= 120:
             return _command(args.get('command'))
-    if not _target(args.get('path')):
+    if not cli_paths.literal(args.get('path')):
         return 'deny'
     if name == 'read' and args.keys() <= {'path', 'offset', 'limit'}:
         # Pi takes line numbers. Validate the native input without changing
@@ -111,7 +86,7 @@ def _classify(client, name, raw, custom):
     if len(name.encode())+len(raw) > 65536:
         return 'deny'
     if custom:
-        return _patch(raw.decode()) if client == 'codex' and name == 'apply_patch' else 'deny'
+        return 'write' if client == 'codex' and name == 'apply_patch' and cli_paths.targets(raw.decode()) else 'deny'
     args = v.parse(raw.decode())
     if client == 'pi':
         return _pi(name, args)
