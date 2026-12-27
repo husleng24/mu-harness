@@ -1,10 +1,10 @@
-"""Recheck the redacted cross-links of an independently collected A/B trial."""
+"""Recheck the redacted cross-links of an independently collected D trial."""
 import re
 from .journal import v
 
 
 def path(task, version, number):
-    v.require(task in v.TASKS[:3] and version in ('A', 'B'), 'unexpected hosted task')
+    v.require(task in v.TASKS[:3] and version in v.MU_SLOT, 'unexpected hosted task')
     return f'evidence/hosted-{task.lower()}-{version.lower()}-{v.integer(number, 1)}.json'
 
 
@@ -16,7 +16,7 @@ def check(proof, data, policy):
         v.fingerprint(deployment[key], 40)
     for key in ('pin', 'workflow_sha256'):
         v.fingerprint(deployment[key])
-    v.require(deployment['slot'] == data['task'] and deployment['client'] == 'mu-'+data['version'].lower()
+    v.require(deployment['slot'] == data['task'] and deployment['client'] == v.MU_SLOT[data['version']]
               and deployment['branch'] == 'bench/r34-controls-01' and deployment['head'] == ready['head']
               and deployment['head'] != deployment['before'], 'different hosted deployment')
     for tag, item in (('ready', ready), ('linked', closed)):
@@ -59,7 +59,7 @@ def interrupted(proof, data, policy):
               and job['labels'] == ['ubuntu-24.04'] and v.integer(job['attempt']) == 1
               and job['head'] == deployment['head'] != deployment['before']
               and deployment['branch'] == 'bench/r34-controls-01' and deployment['slot'] == data['task']
-              and deployment['client'] == 'mu-'+data['version'].lower()
+              and deployment['client'] == v.MU_SLOT[data['version']]
               and job['wait'] == job['result'] == 'cancelled' and job['ready'] == job['clean'] == 'success'
               and job['terminal'] == 'skipped' and proof['desktop_key_removed'] is True,
               'unconfirmed interruption cleanup')

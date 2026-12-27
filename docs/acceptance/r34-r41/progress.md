@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-27 `e139a5c` 后扩展 [D 准入与回执核对](schema.md#c-使用与-b-相同的原生构建条件)，184 项离线通过，原 6 条结果摘要不变。三份公开原盘及工具共 3483645463 字节。D2/B 仍在同一作业，暂存的 `cache-d2-b-1.json` 与该次对应。V/T 未启用。
+
 - 2026-12-27 `2d48809` 后关闭 D1/B。有效失败，独立判题 0，累计 324 次 ¥5.20279052，预留 0，剩余 ¥24.79720948，6 条终态，4 个有效位置。`verify_goal` 返回 1 PARTIAL，缺 20。已核对相同输入及首个偏差、实际缓存命中与耗时。[D2/B 作业](https://github.com/husleng24/mu-harness/actions/runs/52107368118) `51e2efb` 已启动，`r39-d2-b-01`，下一步 `python3 -IB benchmarks/goal/diagnostic_driver.py status "$private"` 后核对 `R39/D2/B`、进程及终态，禁止重复派发。
 
 - 2026-12-27 `323028e` 后补充[C 的原生构建核对](schema.md#c-使用与-b-相同的原生构建条件)，`test_native_build.py` 5 项、`benchmarks/test_verify_goal.py` 34 项通过。使用合成候选验证身份漂移拒绝，真实 C 仍为空。D1/B 等待原进程收尾和独立验收。

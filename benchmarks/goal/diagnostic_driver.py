@@ -90,7 +90,7 @@ def deployment(folder, position, *, closed):
     v.require(ready['mode'] == 'trial' and ready['tag'] == 'ready'
               and ready['payload_sha256'] == v.sha((folder/'ready.json').read_bytes())
               and key.exists() != closed, 'no verified endpoint')
-    checked = hosted_job.verify(ready['head'], v.sha(cert.read_bytes()), slot, 'mu-'+version.lower())
+    checked = hosted_job.verify(ready['head'], v.sha(cert.read_bytes()), slot, v.MU_SLOT[version])
     if not closed:
         return ready, checked
     report = load(folder, 'hosted-linked.json')
@@ -111,7 +111,7 @@ def run(private, folder, position, key, *, trial=1):
         book = journal.Journal(private, plan)
         observed = load(folder, 'terms.json')
         v.require(book.closed_history() == prior
-                  and position in v.ORDER[:6], 'unreviewed or unexpected trial')
+                  and position in v.DIAGNOSTICS, 'unreviewed or unexpected trial')
         v.require(folder.parent.resolve() == private.resolve() and key and key.isascii()
                   and not book.events(position, trial=trial), 'unavailable attempt')
         save(folder, 'started.json', dict(run=ready['run'], position=position, trial=trial, plan=book.plan,
@@ -253,7 +253,7 @@ def main():
     parser.add_argument('operation', choices=('preview', 'status', 'run', 'assemble'))
     parser.add_argument('private', type=Path)
     parser.add_argument('--folder', type=Path)
-    parser.add_argument('--position', choices=v.ORDER[:6])
+    parser.add_argument('--position', choices=v.DIAGNOSTICS)
     parser.add_argument('--trial', type=int, choices=(1, 2, 3), default=1)
     args = parser.parse_args()
     if args.operation == 'preview':

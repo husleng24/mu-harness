@@ -80,6 +80,34 @@ class Admission(unittest.TestCase):
                 self.assertEqual(flat[field], self.manifest['policy'][field])
             self.history[position] = [dict(success=False)]
 
+    def test_candidate_requires_its_own_product_in_the_same_b_slot(self):
+        pin = self.manifest['native_builds']
+        base = v.artifact(ROOT, pin['artifact'], pin['sha256'])['B']
+        source = dict(base['product'], commit='c'*40, digest='b'*64)
+        driver = dict(base, product=source, binary_sha256='c'*64)
+        self.manifest['versions']['C'] = dict(commit=source['commit'], source_sha256=source['digest'],
+            config_sha256='f'*64, entry=base['entry'], arch=base['arch'], binary_sha256=driver['binary_sha256'],
+            driver_build_sha256=v.object_digest(driver), driver=driver)
+        self.history.update({key:[dict(success=False)] for key in v.ORDER[:6]})
+        self.checks['R40/C/linux/candidate'] = dict(one_factor=True)
+        original = self.boot('R39/D1/B')
+        launch = dict(original, sources=dict(original['sources'], **{'mu-b':source}),
+                      builds=dict(original['builds'], **{'mu-b':'c'*64}), binary_sha256='c'*64)
+
+        def candidate(raw):
+            return admission.launch(ROOT, 'R40/D1/C', self.manifest, v.canonical(raw).encode(), scope=self.scope)
+
+        measured, flat, _ = candidate(launch)
+        self.assertEqual(measured['name'], 'mu-b')
+        self.assertEqual(flat['driver_build_sha256'], v.object_digest(driver))
+        for wrong in (original, dict(launch, sources=original['sources']), dict(launch, builds=original['builds']),
+                      dict(launch, name='mu-c'), dict(launch, binary_sha256=original['binary_sha256'])):
+            with self.assertRaises(ValueError):
+                candidate(wrong)
+        del self.checks['R40/C/linux/candidate']
+        with self.assertRaises(ValueError):
+            candidate(launch)
+
     def test_unfrozen_changed_skipped_or_repeated_positions(self):
         with self.assertRaises(ValueError):
             self.admit(manifest=dict(self.manifest, seed='stale'))

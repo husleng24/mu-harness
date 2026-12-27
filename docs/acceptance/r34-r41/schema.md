@@ -126,3 +126,7 @@ proof = grade.commit_receipt(raw, cache, archive, name, delivery, bundle, identi
 ### C 使用与 B 相同的原生构建条件
 
 本轮 `attempt.c` 通过 `mu_run_options_defaults` 取产品默认值，命令行只传请求数、模型、题面与输出上限。产品 CLI 的策略开关可用于离线反例，正式驱动没有这个参数。C 如须改变该默认行为，用单独候选提交，选定 F 前不改 B 身份。`versions.C.driver` 是 `check_build.build_record` 在相同 `mu-b` 目录构建的记录，除 `product` 和 `binary_sha256` 外逐项等同已核对的 B。`source_sha256` 取实际 `product.digest`。构建记录摘要、提交、源文件数、二进制、架构和入口均需核对。由于该驱动没有运行时选项可改变实验因素，沿用 A 或 B 的源码或二进制不能证明 C 已生效。结构核对本身不能代替 KVM 测量或单变量行为测试。
+
+`DIAGNOSTICS` 由 `ORDER` 中全部 D 位置生成。`MU_SLOT` 将 A 指向 `mu-a`，B 与 C 共用 `mu-b`，工具链身份不变。C 准入先复核 A/B，再用已登记的 C 产品清单及二进制逐一匹配本次客机测量。缺少候选反例、前序试次不齐、产品身份不符均停止。该选择只在正式接入前审查，不通过缓存传递任意可执行文件。每个 D 结果都要重算观察、账本及托管回执，R39 的 `diagnose.compare` 单独要求 A 与 B。
+
+`python3 -B -m unittest discover -s benchmarks/goal -p 'test_native*.py'`、同目录 `test_diagnostic*.py`、`python3 -B benchmarks/goal/test_hosted_proof.py`、`python3 -B -m unittest discover -s benchmarks/diagnosis`、`python3 -B benchmarks/test_verify_goal.py`、`python3 -B -m unittest discover -s benchmarks/clients -p 'test_native*.py'` 依次通过 50、2、4、21、34、73 项。合成 C 的准入测试逐一替换源、二进制、构建名和前置控制，均未被当成正确启动。未派发真实 C。

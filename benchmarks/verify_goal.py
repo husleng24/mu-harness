@@ -19,6 +19,10 @@ ORDER = ([f'{stage}/D{n}/{version}' for stage, version in [('R34', 'A'), ('R39',
          [f'R40/V{n}/{v}' for n, versions in enumerate(['BC', 'CB', 'BC'], 1) for v in versions] +
          [f'R41/T{n}/{v}' for n in range(1, 4)
           for v in (['F', 'Pi', 'Codex']*2)[n-1:n+2]])
+DIAGNOSTICS = [p for p in ORDER if p.split('/')[1].startswith('D')]
+# B and its single-factor candidate share a UID, source path and build recipe.
+# Version identity is bound by the measured sources and executable.
+MU_SLOT = {'A': 'mu-a', 'B': 'mu-b', 'C': 'mu-b'}
 CTEST = ['release', 'asan_tools', 'asan_store', 'asan_standalone']
 LONG = {f'{prefix}_{storage}': (mode, storage) for storage in ['ram', 'sqlite']
         for prefix, mode in [('long', 'decision'), ('checkpoint', 'checkpoint')]}
@@ -1094,7 +1098,7 @@ def _review(root):
     revisions = amendment_links(m)
     for amendment in m['amendments']:
         key = amendment['position']
-        if 'native_builds' in m and key in ORDER[:6]:
+        if 'native_builds' in m and key in DIAGNOSTICS:
             from goal import hosted_proof
             run = hosted_proof.amendment(root, m, amendment)
             require(run not in hosted_runs, 'repeated preflight')
@@ -1180,7 +1184,7 @@ def _review(root):
         if scored['success'] is None:
             invalid_predecessors[position, number+1] = row['sha256']
         prior.append((position, number, row['sha256'], scored['success'] is None, data['ledger_sha256']))
-        if 'native_builds' in m and stage in ('R34', 'R39') and scored['success'] is None:
+        if 'native_builds' in m and position in DIAGNOSTICS and scored['success'] is None:
             from goal import hosted_proof
             path = hosted_proof.path(task, version, number)
             run = hosted_proof.interrupted(parse(evidence_bytes(root, path)), data, m['policy'])
@@ -1188,7 +1192,7 @@ def _review(root):
             hosted_runs.add(run)
             files.add(path)
         # Count failures, exclude proven external faults, retain approved substitutes.
-        if stage in ('R34', 'R39') and scored['success'] is not None:
+        if position in DIAGNOSTICS and scored['success'] is not None:
             if 'native_builds' in m or 'trace' in data:
                 # A first attempt can be reconciled before R39 is available.
                 # Enforce its own trace link at that earlier closure boundary.

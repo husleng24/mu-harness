@@ -11,7 +11,7 @@ _SHARED = ('benchmarks/clients/packages.json', 'benchmarks/clients/packages-x86_
            'tests/guest/init', 'tests/guest/worker.py')
 
 
-def _inputs(root, manifest):
+def _inputs(root, manifest, version=None):
     # _review checked the build pins and their three independent observations.
     # Use their immutable inventory, not the incoming client's own claim.
     pin = manifest['native_builds']
@@ -24,10 +24,15 @@ def _inputs(root, manifest):
         v.require(path.is_file() and not path.is_symlink(), 'unavailable native input')
         measured[name] = v.sha(path.read_bytes())
     inputs = {k: measured[k] for k in check_build.INPUTS}
-    for version in 'AB':
-        name = 'mu-'+version.lower()
+    for tag in 'AB':
+        name = v.MU_SLOT[tag]
         actual = check_build.build_record(name, prior['sources'][name], inputs, prior['builds'][name])
-        v.require(v.canonical(actual) == v.canonical(proof[version]), 'different native build inputs')
+        v.require(v.canonical(actual) == v.canonical(proof[tag]), 'different native build inputs')
+    if version == 'C':
+        build = v.check_candidate_build(manifest, proof)
+        slot = v.MU_SLOT[version]
+        prior['sources'][slot] = build['product']
+        prior['builds'][slot] = build['binary_sha256']
     measured['installed_sha256'] = prior['installed_sha256']
     return measured, prior
 
@@ -45,21 +50,21 @@ def assets(root):
 
 
 def launch(root, position, manifest, raw, *, scope, trial=1):
-    """Return the private boot, flat Attempt launch and reviewed grader for the next D/A or D/B.
+    """Return the private boot, flat Attempt launch and reviewed grader for the next D trial.
 
     Supply authenticated native_receipt.launch bytes and the actual shared
     policy object. The caller verifies freshness against boot_ms and owns
     the transport, approvals, budget, service window and final receipt.
     """
     root = Path(root)
-    v.require(position in v.ORDER[:6] and type(scope) is dict and scope
+    v.require(position in v.DIAGNOSTICS and type(scope) is dict and scope
               and type(raw) is bytes and 0 < len(raw) <= 65536, 'invalid diagnostic admission')
     stage, slot, version = position.split('/')
     _, current, checks, _, history = v._review(root)
     v.require(current['plan_sha256'] and v.canonical(manifest) == v.canonical(current),
               'unfrozen or changed study')
     grader = v.before_trial(stage, slot, checks)
-    measured, prior = _inputs(root, current)
+    measured, prior = _inputs(root, current, version)
     boot = native_desktop.verify_launch(raw, slot, version, current, prior, grader['identity'])
     v.require(v.live(boot) and 10**12 <= v.integer(boot.get('boot_ms')) < 10**13
               and v.integer(boot['max_requests']) == current['policy']['max_requests']

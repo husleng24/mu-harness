@@ -40,7 +40,7 @@ def inspect(folder):
     _, plan, _, _, history = v._review(driver.ROOT)
     start = driver.load(folder, 'started.json')
     position, trial = start['position'], start['trial']
-    v.require(position in v.ORDER[:6], 'not diagnostic')
+    v.require(position in v.DIAGNOSTICS, 'not diagnostic')
     entry, = [row for row in history if row[:2] == (position, trial) and not row[3]]
     name = position.lower().replace('/', '-')+f'-{trial}.json'
     data = v.artifact(driver.ROOT, 'evidence/trial-'+name, entry[2])

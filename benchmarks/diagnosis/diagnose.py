@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from verify_goal import ORDER, fingerprint, integer, label, live, object_digest, parse, recorded, require
+from verify_goal import DIAGNOSTICS, ORDER, fingerprint, integer, label, live, object_digest, parse, recorded, require
 
 CAPACITY = b'Chat request exceeds byte capacity before transmission'
 
@@ -67,7 +67,7 @@ def linked(trace, artifact):
     if 'native' in trace or 'replaces_sha256' in artifact:
         position = trace.get('native', {}).get('position')
         trial = trace['trial']
-        require(position in ORDER[:6] and position.split('/')[1:] == [trace['task'], trace['version']]
+        require(position in DIAGNOSTICS and position.split('/')[1:] == [trace['task'], trace['version']]
                 and (trial in (1, 2) or (position == ORDER[0] and trial == 3)), 'different native diagnostic')
         prefix = position.replace('/', '-') + f'-{trial}-'
         require(all(t['event_id'] == prefix+str(n) for n, t in enumerate(trace['turns'], 1)),

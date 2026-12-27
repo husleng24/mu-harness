@@ -17,7 +17,7 @@ def verify_launch(raw, slot, version, manifest, prior, identity):
     """Verify measured inputs before constructing a pipe or replying to its open request."""
     data = v.parse(raw)
     task = manifest['tasks'][slot]
-    name = {'A': 'mu-a', 'B': 'mu-b'}[version]
+    name = v.MU_SLOT[version]
     program = manifest['versions'][version]
     expected = {k: task[k] for k in v.TASK_DIGESTS}
     v.require(type(data.get('prompt')) is str and data['task'] == slot and data['name'] == name and data['facts'] == expected

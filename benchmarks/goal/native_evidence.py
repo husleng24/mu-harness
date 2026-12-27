@@ -1,4 +1,4 @@
-"""Join one measured A/B diagnostic to its live meter, independent grade and R39 trace.
+"""Join one measured D diagnostic to its live meter, independent grade and R39 trace.
 
 Offline only. Never dispatch, retry, settle, publish or close a study position.
 """
@@ -25,7 +25,7 @@ def _launch(plan, task, version, launch, boot, receipt, grader):
               and all(v.canonical(launch[k]) == v.canonical(policy[k]) for k in PLATFORM)
               and all(launch[k] == facts[k] for k in facts) and boot['facts'] == facts
               and boot['task_sha256'] == facts['prompt_sha256'] == v.sha(boot['prompt'].encode())
-              and boot['task'] == task and boot['name'] == 'mu-'+version.lower()
+              and boot['task'] == task and boot['name'] == v.MU_SLOT[version]
               and boot['binary_sha256'] == launch['binary_sha256'] == boot['builds'][boot['name']]
               and boot['head'] == grader['identity']['head'] and boot['tree'] == grader['identity']['tree']
               and boot['max_requests'] == policy['max_requests'] and boot['max_tokens'] == policy['max_tokens']
@@ -236,7 +236,7 @@ def review(manifest, position, launch, boot, raw, capture, rows, events, votes, 
     artifact. An amendment alone does not prove that the first trial was invalid.
     """
     try:
-        v.require(position in v.ORDER[:6] and type(raw) is bytes and 0 < len(raw) <= 262144,
+        v.require(position in v.DIAGNOSTICS and type(raw) is bytes and 0 < len(raw) <= 262144,
                   'unsupported diagnostic')
         if v.integer(trial, 1) > 1:
             v.fingerprint(replaces_sha256)
