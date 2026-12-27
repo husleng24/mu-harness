@@ -44,7 +44,7 @@ def run(folder, output, *, project=None, disk=None):
     if project is not None:
         import joint
         import joint_project
-        joint.guest.COMMAND = joint_project.COMMAND
+        joint.guest.COMMAND = joint_project.READ
         args.extend(["--project", project])
     result = subprocess.run(args, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", "TMPDIR": str(folder)},
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)
@@ -56,7 +56,7 @@ def run(folder, output, *, project=None, disk=None):
             submissions = [s for s in result.stdout.decode().splitlines() if s.startswith("SUBMISSION_CHECK ")]
             v.require(submissions == [f"SUBMISSION_CHECK mu-{tag} {n}" for tag in "ab" for n in (2, 1)],
                       "missing independent Submission result")
-            record.update(kind="joint_read_only_control", checks=count, project_uid=1010,
+            record.update(kind="checked_file_read_control", checks=count, project_uid=1010,
                           submission_checks=submissions,
                           identity=v.parse((project/"project.json").read_bytes()), disk=disk,
                           unmounted=True, isolated_namespaces=["pid", "mnt", "net"])
@@ -85,7 +85,8 @@ def run(folder, output, *, project=None, disk=None):
                          b"missing independent Submission result",
                          b"unexpected request", b"invalid request length", b"unexpected endpoint",
                          b"invalid console frame", b"unexpected reply", b"DIAGNOSTIC", b"SIMULATION codex-2-",
-                         b"PROJECT_SIGNAL", b"PROJECT_RELEASE", b"no client activity", b"unclassified",
+                         b"PROJECT_VERIFIED", b"PROJECT_READ", b"unconfirmed project read", b"project evidence file",
+                         b"missing access", b"BlockingIOError", b"project file changed", b"no client activity", b"unclassified",
                          *(label.encode() for label in joint.guest.DIAGNOSTICS.values())):
                 if mark in raw:
                     counts[mark.decode().strip()] = raw.count(mark)

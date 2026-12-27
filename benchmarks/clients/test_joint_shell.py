@@ -1,9 +1,9 @@
-"""Only simulated files, credentials and socket operations. Never invoke a shell."""
+"""Only simulated files and credentials. Never invoke a shell."""
 from io import BytesIO, StringIO
 import stat
 from types import SimpleNamespace
 import unittest
-from unittest.mock import call, patch
+from unittest.mock import Mock, patch
 
 import joint_shell as bridge
 
@@ -28,9 +28,9 @@ class JointShell(unittest.TestCase):
         self.start(patch.object(bridge.os, 'getuid', side_effect=lambda: self.uid))
         self.euid = self.start(patch.object(bridge.os, 'geteuid', side_effect=lambda: self.uid))
         self.cwd = self.start(patch.object(bridge.os, 'getcwd', return_value='/src'))
-        self.clock = self.start(patch.object(bridge.time, 'monotonic', return_value=0))
-        self.socket = self.start(patch.object(bridge.socket, 'socket'))
-        self.peer = self.socket.return_value.__enter__.return_value
+        self.observation = Mock()
+        self.read_info = SimpleNamespace(st_uid=0, st_mode=stat.S_IFREG | 0o440, st_gid=self.uid, st_size=33)
+        bridge.os.fstat.side_effect = lambda fd: self.info if fd == 7 else self.read_info
 
     def start(self, patcher):
         self.addCleanup(patcher.stop)
@@ -40,22 +40,22 @@ class JointShell(unittest.TestCase):
         self.assertEqual(mode, 'rb')
         if path == '/proc/self/status':
             return BytesIO(self.status)
+        if path == '/run/project-observation':
+            stream = self.observation()
+            stream.fileno = lambda: 8
+            return stream
         self.assertEqual(path, '/joint-command')
         stream = BytesIO(self.command)
         stream.fileno = lambda: 7
         return stream
 
-    def test_clients_send_one_byte_and_wait_for_eof(self):
+    def test_clients_read_only_their_own_checked_observation(self):
         for uid, flags in [(1000, MU), (1005, MU), (1003, ['-c']), (1004, ['-lc'])]:
             with self.subTest(uid=uid):
                 self.uid = uid
-                self.socket.reset_mock()
-                self.peer.recv.side_effect = [TOKEN[:8], TOKEN[8:], b'']
+                self.read_info.st_gid = uid
+                self.observation.return_value = BytesIO(TOKEN)
                 self.assertEqual(bridge.main(flags + [COMMAND]), 0)
-                self.socket.assert_called_once_with(bridge.socket.AF_UNIX, bridge.socket.SOCK_STREAM)
-                operations = [c for c in self.peer.method_calls if c[0] != 'settimeout']
-                self.assertEqual(operations, [call.connect('/run/proof.sock'), call.sendall(b'P'),
-                                 call.shutdown(bridge.socket.SHUT_WR), call.recv(34), call.recv(26), call.recv(1)])
                 self.assertEqual(self.stdout.getvalue(), TOKEN)
                 self.stdout.seek(0)
                 self.stdout.truncate()
@@ -69,7 +69,7 @@ class JointShell(unittest.TestCase):
         for command in ['', COMMAND+'\n', COMMAND+'\r', COMMAND+'\nother']:
             self.command = command.encode()
             self.assertNotEqual(bridge.main(['-c', command]), 0)
-        self.socket.assert_not_called()
+        self.observation.assert_not_called()
         self.assertEqual(self.stdout.getvalue(), b'')
 
     def test_identity_location_and_command_file_are_required(self):
@@ -91,32 +91,29 @@ class JointShell(unittest.TestCase):
         for status in [b'', b'NoNewPrivs:\t0\n', b'NoNewPrivs:\t11\n']:
             self.status = status
             self.assertNotEqual(bridge.main(args), 0)
-        self.socket.assert_not_called()
+        self.observation.assert_not_called()
 
     def test_namespaced_owner_does_not_change_the_exact_command(self):
         self.uid = 1004
         self.info.st_uid = 65534
         self.assertFalse(bridge.admitted(['-lc', COMMAND+' ']))
         self.assertTrue(bridge.admitted(['-lc', COMMAND]))
-        self.socket.assert_not_called()
+        self.observation.assert_not_called()
 
     def test_never_release_a_partial_invalid_or_extra_reply(self):
-        for chunks in [[b''], [TOKEN[:-1], b''], [TOKEN.upper(), b''], [b'g'+TOKEN[1:], b''],
-                       [TOKEN, b'x'], [TOKEN+b'\n'], [TOKEN, TimeoutError()], [ConnectionResetError()]]:
-            with self.subTest(chunks=chunks):
-                self.peer.recv.side_effect = chunks
+        for raw in [b'', TOKEN[:-1], TOKEN.upper(), b'g'+TOKEN[1:], TOKEN+b'x', TOKEN+b'\n']:
+            with self.subTest(raw=raw):
+                self.observation.return_value = BytesIO(raw)
                 self.assertNotEqual(bridge.main(MU+[COMMAND]), 0)
                 self.assertEqual(self.stdout.getvalue(), b'')
 
-    def test_fragments_do_not_reset_the_deadline(self):
-        def receive(size):
-            self.clock.return_value += 6
-            return b'a'
-        self.peer.recv.side_effect = receive
-        self.assertNotEqual(bridge.main(MU+[COMMAND]), 0)
-        self.assertEqual(self.peer.recv.call_count, 3)
-        self.assertEqual(self.peer.settimeout.call_args_list[-3:], [call(15), call(9), call(3)])
-        self.assertEqual(self.stdout.getvalue(), b'')
+    def test_wrong_owner_group_size_or_mode_fails_before_read(self):
+        for key, value in [('st_gid', 1004), ('st_uid', 1000), ('st_size', 34), ('st_mode', 0o100444),
+                           ('st_mode', 0o100640), ('st_mode', stat.S_IFIFO | 0o440)]:
+            with self.subTest(key=key), patch.object(self.read_info, key, value):
+                self.observation.return_value = BytesIO(TOKEN)
+                self.assertNotEqual(bridge.main(MU+[COMMAND]), 0)
+                self.assertEqual(self.stdout.getvalue(), b'')
 
     def test_diagnostics_never_print_request_or_exception(self):
         for args, expected in [(['-x', 'arbitrary'], 'flags'), (['-lc', 'arbitrary'], 'command')]:
@@ -124,13 +121,13 @@ class JointShell(unittest.TestCase):
             self.stderr.truncate()
             self.assertEqual(bridge.main(args), 1)
             self.assertEqual(self.stderr.getvalue(), 'proof_'+expected+'\n')
-        self.socket.assert_not_called()
+        self.observation.assert_not_called()
 
-    def test_denied_socket_never_runs_a_fallback(self):
-        self.peer.connect.side_effect = PermissionError('arbitrary')
+    def test_denied_read_never_runs_a_fallback(self):
+        self.observation.side_effect = PermissionError('arbitrary')
         self.assertNotEqual(bridge.main(['-lc', COMMAND]), 0)
-        self.assertEqual(self.stderr.getvalue(), 'proof_connect_denied\n')
-        self.peer.sendall.assert_not_called()
+        self.assertEqual(self.stderr.getvalue(), 'proof_read_denied\n')
+        self.observation.assert_called_once()
         self.assertEqual(self.stdout.getvalue(), b'')
 
 

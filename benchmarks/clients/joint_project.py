@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 
+READ = 'cat /run/project-observation'
 COMMAND = 'git status --porcelain && cat /proof'
 GROUP = Path('/sys/fs/cgroup/joint-project')
 IDENTITY = 1010
@@ -78,7 +79,7 @@ def _enter(libc, original):
              and os.statvfs('/app').f_flag & os.ST_RDONLY and os.statvfs('/app/.git').f_flag & os.ST_RDONLY
              and not os.access('/app', os.W_OK), 'project mount')
     _require(set(os.listdir('/dev')) == {'null', 'zero', 'random', 'urandom'}, 'unexpected devices')
-    hidden = ('/proc/self', '/sys/fs/cgroup', '/run/proof.sock', '/driver-private', '/joint-token',
+    hidden = ('/proc/self', '/sys/fs/cgroup', '/run/project-observation', '/driver-private', '/joint-token',
               '/clients', '/src/proof', '/project.json', '/joint-command', '/privileged', '/job', '/control')
     _require(not any(os.path.lexists(name) for name in hidden), 'unexpected control path')
     os.closerange(3, os.sysconf('SC_OPEN_MAX'))
@@ -120,9 +121,9 @@ def _drain():
 
 
 def proof(command, uid, token):
-    """Accept only a previously authenticated client request. Return None on success.
+    """Return only the checked observation for the intended client after group drain.
 
-    The supervisor owns peer authentication and the pinned read-only input disk.
+    The supervisor owns the client assignment and the pinned read-only input disk.
     Any failure, including incomplete reclamation, forbids release of the token.
     """
     _require(type(command) is str and command == COMMAND and type(uid) is int and uid in (1000, 1005, 1003, 1004)
@@ -143,7 +144,8 @@ def proof(command, uid, token):
             # Only the two object IDs and the requested observation may appear.
             # A large output fills the bounded pipe and hits the same deadline.
             os.set_blocking(proc.stdout.fileno(), False)
-            _require(proc.stdout.read(len(expected)+1) == expected, 'unexpected project observation')
+            actual = proc.stdout.read(len(expected)+1)
+            _require(actual == expected, 'unexpected project observation')
         finally:
             proc.stdout.close()
             if proc.poll() is None:
@@ -151,6 +153,7 @@ def proof(command, uid, token):
                 proc.wait(timeout=1)
     finally:
         _drain()
+    return actual[-33:]
 
 
 if __name__ == '__main__':

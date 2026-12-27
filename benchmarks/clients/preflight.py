@@ -163,7 +163,7 @@ def run(cache, inputs, runtime, profile, *, project=None):
                 import joint_image
                 import joint_project
                 import guest as client
-                client.COMMAND = joint_project.COMMAND
+                client.COMMAND = joint_project.READ
                 joint_image.attach(image, folder, args, project, inputs)
                 image.add("src", 0o040755)
                 image.add("joint-token", 0o100400, proof.encode() + b"\n")

@@ -66,10 +66,10 @@ class Transport(unittest.TestCase):
         data = responses()
         c.reply(data)
         data["input"].append(dict(type="function_call_output", call_id="call_0",
-                                  output="unknown sensitive text proof_connect_denied\nexited with code 1"))
+                                  output="unknown sensitive text proof_read_denied\nexited with code 1"))
         with self.assertRaises(ValueError) as error:
             c.reply(data)
-        self.assertEqual(str(error.exception), "missing correlated runtime evidence proof_connect_denied exit1")
+        self.assertEqual(str(error.exception), "missing correlated runtime evidence proof_read_denied exit1")
         self.assertEqual(c.dispatched, 1)
 
     def test_separate_roles(self):

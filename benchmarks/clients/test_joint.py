@@ -1,6 +1,5 @@
 """Offline contract checks for the paired client and project fixture."""
 from pathlib import Path
-import socket
 import stat
 from io import BytesIO
 from types import SimpleNamespace
@@ -19,7 +18,7 @@ class Joint(unittest.TestCase):
                     "WORKSPACE=ext4 BLOCK_SIZE=4096 AVAILABLE=5242880", "PROJECT_DISK=readonly"]
         for c, uid in joint.guest.CLIENTS.items():
             for limit in (2, 1):
-                expected.extend(["PROJECT_SIGNAL", "PROJECT_RELEASE", f"PROJECT_OK {c} {limit} {uid} 1010"])
+                expected.extend(["PROJECT_VERIFIED", "PROJECT_READ", f"PROJECT_OK {c} {limit} {uid} 1010"])
         expected += ["JOINT_DETACHED=1", "WORK_JOB_EXIT=0", "WORKSPACE_UNMOUNTED=1"]
         self.assertEqual(joint.verify(expected, 4), 8)
         for records in (expected[:-1], expected[1:], expected+expected, list(reversed(expected)),
@@ -94,23 +93,19 @@ class Joint(unittest.TestCase):
             with self.assertRaises(ValueError):
                 joint.verify_command()
 
-    def test_peer_cannot_send_a_command_or_change_uid(self):
-        with patch.object(joint, "peer", return_value=(100, 1000, 1000)), \
-                patch.object(joint, "project_check") as proof:
-            for value, uid in [(b"X", 1000), (b"P more", 1000), (b"P", 1003)]:
-                a, b = socket.socketpair()
-                with a, b, self.assertRaises(ValueError):
-                    a.sendall(value)
-                    a.shutdown(socket.SHUT_WR)
-                    joint.respond(b, uid, "0"*32)
-            proof.assert_not_called()
-            a, b = socket.socketpair()
-            with a, b:
-                a.sendall(b"P")
-                a.shutdown(socket.SHUT_WR)
-                joint.respond(b, 1000, "1"*32)
-                self.assertEqual(a.recv(34), b"1"*32+b"\n")
-            proof.assert_called_once_with(1000, "1"*32)
+    def test_project_failure_stops_before_client_launch(self):
+        with patch.object(joint, 'verify_command'), patch.object(joint, 'project_check', side_effect=ValueError), \
+                patch.object(joint.guest, 'run') as run, self.assertRaises(ValueError):
+            joint.control('codex', 2, '0'*32)
+        run.assert_not_called()
+
+    def test_kernel_evidence_requires_one_read_of_the_registered_file(self):
+        event = joint.struct.pack('iIII', 5, 1, 0, 0)
+        joint.confirm_read(5, event)
+        for raw in (b'', event[:-1], event+event, joint.struct.pack('iIII', 5, 2, 0, 0),
+                    joint.struct.pack('iIII', 6, 1, 0, 0)):
+            with self.assertRaises(ValueError):
+                joint.confirm_read(5, raw)
 
 
 if __name__ == "__main__":

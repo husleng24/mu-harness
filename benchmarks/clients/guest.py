@@ -108,8 +108,8 @@ def relay(key, body, reader, writer, *, streamed):
 
 # Only fixed labels are counted by the public runner on a failed control.
 PROOF_ERRORS = ("flags", "uid", "cwd", "nnp", "multiline", "file", "command",
-                "admit_denied", "admit_error", "connect_denied", "connect_error",
-                "write_denied", "write_error", "socket_denied", "owner")
+                "admit_denied", "admit_error", "read_denied", "read_error",
+                "write_denied", "write_error", "owner")
 DIAGNOSTICS = {"proof_"+key: "proof_"+key for key in PROOF_ERRORS}
 DIAGNOSTICS.update({"permission denied": "access", "operation not permitted": "denied",
                     "sandbox": "sandbox", "failed to start": "launch", "no such file": "absent",

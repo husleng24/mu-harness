@@ -96,7 +96,7 @@ class JointProject(unittest.TestCase):
     def test_only_exact_observation_released_after_reaping(self):
         for uid in (1000, 1005, 1003, 1004):
             with self.subTest(uid=uid), self.attempt() as start:
-                self.assertIsNone(project.proof(project.COMMAND, uid, TOKEN))
+                self.assertEqual(project.proof(project.COMMAND, uid, TOKEN), TOKEN.encode()+b"\n")
                 self.assertEqual(start.call_count, 1)
                 self.assertNotIn(TOKEN, str(start.call_args))
                 self.assertTrue(start.call_args.kwargs['close_fds'])

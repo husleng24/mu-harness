@@ -20,6 +20,9 @@ class PublicControl(unittest.TestCase):
                 self.assertNotIn(Path(path).name, {"approval.json", "manifest.json", "transport.py",
                                                     "requests.sqlite3", "results.jsonl", "test_goal.py"})
             self.assertIn("benchmarks/clients/guest.py", files)
+            self.assertIn("benchmarks/clients/attempt.c", files)
+            self.assertIn("benchmarks/clients/attempt_wire.py", files)
+            self.assertNotIn("benchmarks/goal/attempt.py", files)
             self.assertIn("benchmarks/clients/runner_fixture.py", files)
             lock = json.loads((folder/"benchmarks/clients/sources.json").read_bytes())
             self.assertEqual(set(lock), {"mu-a", "mu-b"})
