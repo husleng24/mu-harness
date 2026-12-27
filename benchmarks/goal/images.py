@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 
 
 SOURCE = Path(__file__).with_name("source.json")
@@ -82,7 +83,7 @@ def obtain(directory, crane, item):
     return length
 
 
-def inspect(directory, metadata=False, crane=None):
+def inspect(directory, metadata=False, crane=None, *, paced=False):
     source = json.loads(SOURCE.read_bytes())
     summary, layers = catalog(directory, source["diagnostic"])
     result = dict(images=summary, unique_layers=len(layers), compressed_bytes=sum(v[0] for v in layers.values()),
@@ -92,10 +93,17 @@ def inspect(directory, metadata=False, crane=None):
             require(crane.is_absolute() and crane.is_file(), "absolute crane path required")
             pending = sum(v[0] for key, v in layers.items() if not (directory/key[7:]).exists())
             require(shutil.disk_usage(directory).free >= pending + 20480 * 1024**2, "insufficient storage")
-        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-            sizes = pool.map(lambda row: obtain(directory, crane, row),
-                             sorted(layers.items(), key=lambda row: row[1][0], reverse=True))
-            result.update(uncompressed_bytes=sum(sizes), verified_blobs=True)
+        ordered = sorted(layers.items(), key=lambda row: row[1][0], reverse=True)
+        if crane and paced:
+            # ECR Public limits anonymous pulls to one per second.
+            total = 0
+            for row in ordered:
+                time.sleep(1)
+                total += obtain(directory, crane, row)
+        else:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                total = sum(pool.map(lambda row: obtain(directory, crane, row), ordered))
+        result.update(uncompressed_bytes=total, verified_blobs=True)
     return result
 
 

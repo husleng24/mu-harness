@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -31,7 +32,7 @@ def _read(args, path):
         except subprocess.CalledProcessError as error:
             # Never print a remote response or a redirect URL in public logs.
             message = (error.stderr or b"").lower()
-            tags = ("unauthorized", "denied", "forbidden", "too many", "ratelimit", "quota", "expired",
+            tags = ("unauthorized", "denied", "forbidden", "too many", "toomanyrequests", "rate exceeded", "ratelimit", "quota", "expired",
                     "manifest_unknown", "not found", "bad request", "unexpected status", "invalid", "unsupported",
                     "missing", "permission", "no such", "timeout", "eof", "lookup", "certificate", "handshake",
                     "connect", "token", "pull", "credentials", "redirect", "panic", "error parsing", "digest")
@@ -98,12 +99,13 @@ def prepare(root):
         image = task["image"]
         images.require(re.fullmatch(re.escape(images.REGISTRY) + r":[A-Za-z0-9_.-]+", image), "unexpected registry")
         for kind in ("manifest", "config"):
+            time.sleep(1)
             print(name, kind, flush=True)
             _read([crane, kind, image], cache / f"{name}-{kind}.json")
     metadata = images.inspect(cache, metadata=True)
     images.require(all(img["architecture"] == "amd64" for img in metadata["images"].values()), "image architecture")
     print("Checking public layers", metadata["unique_layers"], flush=True)
-    fetched = images.inspect(cache, crane=crane)
+    fetched = images.inspect(cache, crane=crane, paced=True)
     images.require(fetched == images.inspect(cache), "image verification mismatch")
     return fetched["unique_layers"]
 
