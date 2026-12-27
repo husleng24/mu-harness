@@ -12,11 +12,69 @@ import check_receipts
 from goal.journal import v
 
 
-def receipt(raw):
+def edit_facts(tag, facts, allowed):
+    for key in ("request_sha256", "reply_sha256"):
+        v.require(type(facts[key]) is list and len(facts[key]) == len(set(facts[key])) == 3,
+                  "missing or repeated edit exchange")
+        for stamp in facts[key]:
+            v.fingerprint(stamp)
+    expected = dict(requests=3, allowed=1+int(allowed), denied=int(not allowed),
+                    write_status="ok" if allowed else "denied", read_status="ok" if allowed else "error",
+                    read_code="none" if allowed else "read_open", request_sha256=facts["request_sha256"],
+                    reply_sha256=facts["reply_sha256"])
+    v.require(v.canonical(expected) == v.canonical(facts), "incorrect edit observations")
+    return dict(facts, case=tag, created=int(allowed))
+
+
+def edit_report(lines, sectors):
+    import edit_job
+    selected = list(check_receipts._records(lines))
+    kinds = [k for k, _ in selected]
+    v.require(kinds == ["HOST_GUEST", "Linux", "BUILD", "BUILD", "memory.peak", "count",
+                        "pids.peak", "count", "cpu.stat", "usage_usec", "cgroup.events",
+                        "populated", "frozen", "exit", "HOST_ELAPSED_MS"], "missing guest records")
+    values = [value for _, value in selected]
+    v.require(values[0] == "x86_64 kvm" and values[1].split()[-2:] == ["x86_64", "GNU/Linux"]
+              and values[11:14] == ["0", "0", "0"], "guest not clean")
+    elapsed = check_receipts._number(values[14])
+    v.require(elapsed < 300000, "edit control deadline")
+    builds = {}
+    for key, row in zip(("mu-a", "mu-b"), values[2:4], strict=True):
+        name, digest = row.split()
+        v.fingerprint(digest)
+        v.require(name == key and digest not in builds.values(), "incorrect build")
+        builds[key] = digest
+    observed = [s for s in lines if s.startswith(("JOINT_", "DISK=", "WORKSPACE", "EDIT_", "WORK_JOB_EXIT="))]
+    expected = ["JOINT_DISKS=verified", f"DISK=/dev/vda RO=1 SECTORS={sectors}",
+                "WORKSPACE=ext4 BLOCK_SIZE=4096 AVAILABLE=5242880"]
+    controls, frozen = [], []
+    for name, allow in edit_job.CASES:
+        tag = edit_job.label(name, allow)
+        prefix = "EDIT_CLOSED "+tag+" "
+        line = observed[len(expected)]
+        v.require(line.startswith(prefix), "unexpected edit order")
+        controls.append(edit_facts(tag, v.parse(line[len(prefix):]), allow))
+        expected.append(line)
+        frozen.append(f"EDIT_FROZEN {tag} {int(allow)}")
+    _, count, stamp = observed[len(expected)].split()
+    v.fingerprint(stamp)
+    expected += [f"EDIT_BASE {count} {stamp}", *frozen, "EDIT_DETACHED=1", "WORK_JOB_EXIT=0", "WORKSPACE_UNMOUNTED=1"]
+    v.require(observed == expected, "missing frozen project or teardown")
+    return dict(arch="x86_64", accelerator="kvm", host_elapsed_ms=elapsed, controls=controls, builds=builds,
+                memory_peak_bytes=check_receipts._number(values[5]), pids_peak=check_receipts._number(values[7]),
+                cpu_usage_usec=check_receipts._number(values[9]), final_populated=0, guest_exit=0,
+                synthetic=True, base_entries=check_receipts._number(count), base_sha256=stamp,
+                simulated_requests=sum(item["requests"] for item in controls))
+
+
+def receipt(raw, *, edit_sectors=None):
     lines = raw.decode().splitlines()
-    report = check_receipts.check(lines, "x86_64")
-    v.require(report["accelerator"] == "kvm" and report["offline_ledger"]["synthetic"] is True,
-              "unexpected guest execution")
+    if edit_sectors is not None:
+        report = edit_report(lines, edit_sectors)
+    else:
+        report = check_receipts.check(lines, "x86_64")
+        v.require(report["accelerator"] == "kvm" and report["offline_ledger"]["synthetic"] is True,
+                  "unexpected guest execution")
     lock = v.parse((HERE / "sources.json").read_bytes())
     sources = [f"SOURCE {key} {row['commit']} {row['count']} {row['digest']}" for key, row in lock.items()]
     v.require([line for line in lines if line.startswith("SOURCE ")] == sources, "different sources")
@@ -36,7 +94,7 @@ def receipt(raw):
                 installed_files=int(count), installed_sha256=installed, initrd_sha256=initrd, log_sha256=v.sha(raw))
 
 
-def run(folder, output, *, project=None, disk=None):
+def run(folder, output, *, project=None, disk=None, edits=False):
     v.require(platform.system() == "Linux" and platform.machine() == "x86_64" and os.getuid() != 0
               and os.access("/dev/kvm", os.R_OK | os.W_OK) and not output.exists(), "unavailable guest")
     args = [sys.executable, "-IB", HERE / "preflight.py", "--guest", "x86_64-kvm", "--cache", folder / "cache",
@@ -46,12 +104,20 @@ def run(folder, output, *, project=None, disk=None):
         import joint_project
         joint.guest.COMMAND = joint_project.READ
         args.extend(["--project", project])
+    if edits:
+        v.require(project is not None and disk is not None, "missing edit project")
+        args.append("--edits")
     result = subprocess.run(args, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", "TMPDIR": str(folder)},
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)
     try:
         v.require(result.returncode == 0, "client guest exit")
-        record = receipt(result.stdout)
-        if project is not None:
+        if edits:
+            record = receipt(result.stdout, edit_sectors=disk["bytes"] // 512)
+            record.update(kind="native_edit_control", unmounted=True, disk=disk,
+                          identity=v.parse((project/"project.json").read_bytes()))
+        else:
+            record = receipt(result.stdout)
+        if project is not None and not edits:
             count = joint.verify(result.stdout.decode().splitlines(), disk["bytes"] // 512)
             submissions = [s for s in result.stdout.decode().splitlines() if s.startswith("SUBMISSION_CHECK ")]
             v.require(submissions == [f"SUBMISSION_CHECK mu-{tag} {n}" for tag in "ab" for n in (2, 1)],
@@ -87,6 +153,11 @@ def run(folder, output, *, project=None, disk=None):
                          b"invalid console frame", b"unexpected reply", b"DIAGNOSTIC", b"SIMULATION codex-2-",
                          b"PROJECT_VERIFIED", b"PROJECT_READ", b"unconfirmed project read", b"project evidence file",
                          b"missing access", b"BlockingIOError", b"project file changed", b"no client activity", b"unclassified",
+                         b"EDIT_CLOSED", b"EDIT_FROZEN", b"EDIT_BASE", b"EDIT_DETACHED",
+                         b"edit fixture failed", b"edit client failed", b"unexpected edit", b"unexpected note",
+                         b"incorrect edit", b"unapproved tree change", b"unfrozen edit", b"special file",
+                         b"cannot remount", b"Traceback", b"FileExistsError", b"invalid edit",
+                         *(f"EDIT_FAIL_{index}".encode() for index in range(7)),
                          *(label.encode() for label in joint.guest.DIAGNOSTICS.values())):
                 if mark in raw:
                     counts[mark.decode().strip()] = raw.count(mark)
@@ -94,7 +165,8 @@ def run(folder, output, *, project=None, disk=None):
         raise
     with output.open("x") as out:
         out.write(v.canonical(record) + "\n")
-    print("Verified", len(record["controls"]), "controls", record["offline_ledger"]["settled"],
+    requests = record["simulated_requests"] if edits else record["offline_ledger"]["settled"]
+    print("Verified", len(record["controls"]), "controls", requests,
           "simulated requests", record["log_sha256"], flush=True)
 
 

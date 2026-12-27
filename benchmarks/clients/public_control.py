@@ -51,7 +51,8 @@ def export(folder):
     client = folder / "benchmarks/clients"
     client.mkdir(parents=True)
     Sources(client).write()
-    for name in ("joint.py", "joint_image.py", "joint_project.py", "joint_shell.py", "joint_work.sh", "runner_joint.py",
+    for name in ("edit_job.py", "edit_fixture.py", "edit_work.sh",
+                 "joint.py", "joint_image.py", "joint_project.py", "joint_shell.py", "joint_work.sh", "runner_joint.py",
                  "runner_fixture.py", "runner_inputs.py", "public_sources.py", "runner_client.py",
                  "guest.py", "exchange.py", "attempt.c", "attempt_wire.py", "submission.c", "CMakeLists.txt", "packages.json", "packages-x86_64.json"):
         shutil.copyfile(HERE / name, client / name)
