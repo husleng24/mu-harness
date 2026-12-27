@@ -23,6 +23,39 @@ class Repetition(unittest.TestCase):
         self.assertEqual([x['same_output'] for x in result], [True, False, True])
         self.assertEqual([x['decision'] for x in result], [3, 5, 7])
 
+    def test_only_the_candidate_displays_the_eligible_third_group(self):
+        for turn in self.turns:
+            turn['calls'][0].update(output_bytes=8193)
+        self.turns[1]['calls'][0]['proposal_sha256'] = 'a'*64
+        self.turns[2]['calls'][0]['proposal_sha256'] = 'b'*64
+        old = self.views[1]['visible'][0]
+        mid = dict(old, request=4)
+        self.views[2]['visible'] = [old, mid]
+        self.views[3]['visible'].insert(0, mid)
+
+        def measure(version):
+            repeats = r.repeated(self.turns, self.views)
+            return r.windows(self.turns, self.views, repeats, version)
+
+        self.assertEqual(measure('B'), dict(eligible=1, displayed=0, extra_outputs=0,
+                                           third_group_repeats=1, eligible_repeats=1, displayed_repeats=0))
+        with self.assertRaises(ValueError):
+            measure('C')
+        self.views[3]['visible'].insert(0, old)
+        self.assertEqual(measure('C'), dict(eligible=1, displayed=1, extra_outputs=1,
+                                           third_group_repeats=1, eligible_repeats=1, displayed_repeats=1))
+        with self.assertRaises(ValueError):
+            measure('B')
+        for size in (8192, 65536):
+            self.turns[0]['calls'][0]['output_bytes'] = size
+            with self.assertRaises(ValueError):
+                measure('C')
+        self.views[3]['visible'].pop(0)
+        self.assertEqual(measure('C')['eligible_repeats'], 0)
+        self.views[2]['visible'].reverse()
+        with self.assertRaises(ValueError):
+            measure('C')
+
     def test_same_batch_and_unknown_output(self):
         call = self.turns[0]['calls'][0]
         self.turns[0]['calls'].append(dict(proposal_sha256='1'*64, status='unknown', observation=None))

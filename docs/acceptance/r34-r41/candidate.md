@@ -21,3 +21,9 @@ R39 结束于 `e0d2f7a`。B 为 `586636efcf6f0d92157257146d277e3a0e4feb50`。假
 Darwin arm64 使用目标第 5 节 Release 全开选项，`cmake --build "$b" --parallel 4`、`ctest --test-dir "$b" -j2 --output-on-failure --no-tests=error` 均退出 0，67/67，最小示例为 7 → 8 和 9 → 10。链接器报告忽略重复静态库。`python3 -IB benchmarks/diagnosis/candidate.py "$b/decision_peer"` 两次相同。[C 观察](evidence/history-c.json)对照[原 B 观察](evidence/history-b.json)，显式 2、3 都逐请求与原版一致。默认 3 × 1 文件短链第 4 次从查历史变为答对，换词后答案同步改变，小文件保持相同。8 文件宽批量仍在第 5 次答对。固定 3 组仍在第 4 次编码前停止。临界 8192、8193、65536、65537 分别采用 2、3、3、2 组。最后一例查回历史后第 5 轮重新计算，起点 18 不变，修订从 52 走到 55，原始观察 16 → 17。初次测试错误要求第 5 次与固定两组也相同，现核对前三组决定的第 4 次及其后真实切换。完整对照见 `candidate.compare`。
 
 [托管预检](https://github.com/husleng24/mu-harness/actions/runs/52113115084/job/161140458450)用 `runner_joint.py --prepared`，D1 和工具缓存均命中，含校验 7 秒。核对[作业](evidence/runner-c-joint.json)和[8 项反馈](evidence/c-joint-kvm.json)，无模型派发。A 二进制不变，C 驱动 `08ce9897f09d` 开头。`check_build.measured_candidate` 绑定 B 的构建参数。`config_sha256` 对[控制记录](evidence/c-candidate.json)的 `config` 规范求摘要，含原来的基础配置摘要和唯一变量的规则。总检重新核对实际二进制、控制、观察和判定。原登记摘要与唯一账本均未改变。
+
+### 逐次核对实际展示
+
+`python3 -IB benchmarks/diagnosis/repetition.py --windows "$folder"` 只读一份已核销并经核验的 D 或 V 试次。核对原始展示检查点与脱敏轨迹的请求号、顺序、状态、内容摘要。按已观察的批次字节数，用冻结条件独立判断哪些决策符合保留第三组的条件。逐轮核对该版本实际可见的原始结果，只在完整、按序显示第三组时计一次。由最近一次相同提案到当前决策相隔三个模型轮次，记一次三轮重提。同一轮可有多条，不将次数除以决策数来推断概率。未展示原始结果时，摘要或其他输入是否已传达信息仍未知。
+
+已核销 B 的 [D1](evidence/windows-d1-b.json)、[D2](evidence/windows-d2-b.json)、[D3](evidence/windows-d3-b.json) 共 210 个检查点，符合 C 条件 28、13、22 次，实际展示第三组均为零。三轮重提 8、17、40 次，其中符合条件 6、0、12 次。与冻结前的估算一致。`python3 -B -m unittest discover -s benchmarks/diagnosis` 25 项通过，含违规多展示、少展示、错序、阈值和同批未知观察。该分析只解释实际发生的轨迹，不改变成功标准。
