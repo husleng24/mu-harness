@@ -122,3 +122,7 @@ proof = grade.commit_receipt(raw, cache, archive, name, delivery, bundle, identi
 私有准备阶段原有的 `holdout.locked` 用于在封存进程内复核整份分配。正式判题改用 `holdout.release(root, dest, slot)`，其中 root 指向本目录，dest 指向私有封存目录，slot 是单个登记位置。先对本地验收材料运行同一份总检查，再判断阶段。V 需要 C 的反例记录以及 D 三题在 C 上的有效试次，失败也算有效。T 需要 R40 全部有效、F 默认值核对以及 F、Pi、Codex 各自的两轮正式传输控制。前置证据必须是更早的记录，同一行的字段顺序没有时间含义。
 
 满足条件后只读取对应集合的私有文件，再核对该位置承诺值以及清单里的题号和仓库摘要。仅返回一个位置的准备信息，不会打印题名、读取另一组、批准发送、运行判题或派发模型。`python3 -B benchmarks/goal/test_holdout.py` 用虚构分配验证顺序、身份与缺少另一组文件时的行为。`python3 -B benchmarks/test_verify_goal.py -k holdout_graders` 复验提前写入 V、T 判题行均被拒绝。
+
+### C 使用与 B 相同的原生构建条件
+
+本轮 `attempt.c` 通过 `mu_run_options_defaults` 取产品默认值，命令行只传请求数、模型、题面与输出上限。产品 CLI 的策略开关可用于离线反例，正式驱动没有这个参数。C 如须改变该默认行为，用单独候选提交，选定 F 前不改 B 身份。`versions.C.driver` 是 `check_build.build_record` 在相同 `mu-b` 目录构建的记录，除 `product` 和 `binary_sha256` 外逐项等同已核对的 B。`source_sha256` 取实际 `product.digest`。构建记录摘要、提交、源文件数、二进制、架构和入口均需核对。由于该驱动没有运行时选项可改变实验因素，沿用 A 或 B 的源码或二进制不能证明 C 已生效。结构核对本身不能代替 KVM 测量或单变量行为测试。

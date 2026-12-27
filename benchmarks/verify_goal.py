@@ -1005,6 +1005,25 @@ def check_native_builds(m, proof):
     require(proof['A']['binary_sha256'] != proof['B']['binary_sha256'], 'shared native executable')
 
 
+def check_candidate_build(m, proof):
+    """Hold B's native build recipe fixed. This driver has no policy switch."""
+    candidate, base = m['versions']['C'], proof['B']
+    build = candidate.get('driver', {})
+    source = build.get('product', {})
+    require(set(source) == {'commit', 'digest', 'count'}, 'unregistered candidate inputs')
+    fingerprint(source['commit'], 40)
+    fingerprint(source['digest'])
+    integer(source['count'], 1)
+    fingerprint(candidate['binary_sha256'])
+    require(source['commit'] == candidate['commit'] and source['digest'] == candidate['source_sha256']
+            and all(source[k] != proof[tag]['product'][k] for k in ('digest', 'commit') for tag in 'AB')
+            and all(candidate['binary_sha256'] != proof[tag]['binary_sha256'] for tag in 'AB')
+            and all(candidate[k] == base[k] for k in ('arch', 'entry'))
+            and canonical(build) == canonical(dict(base, product=source, binary_sha256=candidate['binary_sha256']))
+            and object_digest(build) == candidate['driver_build_sha256'], 'different candidate driver or product')
+    return build
+
+
 def _review(root):
     prior = []
     m = parse((root / 'manifest.json').read_bytes())
@@ -1032,6 +1051,8 @@ def _review(root):
         proof = artifact(root, pin['artifact'], pin['sha256'])
         files.add(pin['artifact'])
         check_native_builds(m, proof)
+        if m['versions']['C'] is not None:
+            check_candidate_build(m, proof)
         for name, digest in proof['observations'].items():
             path = 'evidence/' + name
             data = artifact(root, path, digest)
