@@ -10,10 +10,12 @@
 | R37 | PASS | 586636e | [交付控制](evidence/b-r37.json)、[组件](repository.md) | 无 | F 复测 |
 | R38 | PASS | 586636e | [跨平台核对](evidence/b-r38.json)、[双端清单](evidence/b-matrix.json) | 无 | F 复测 |
 | R39 | PASS | 586636e | [三对实测及反例](diagnosis.md#r39-结论) | 无 | 保留未知项及大批量反例 |
-| R40 | WAITING | 378b267 | [冻结记录](candidate.md#冻结-c)、[D1 中断与预检](trials.md#d1-c-首试的外部校验中断) | D/C、V 两臂 | 已登记 D1/C 单次替代，核对第二次记录 |
+| R40 | DOING | 378b267 | [冻结记录](candidate.md#冻结-c)、[D1 替代](trials.md#d1-c-单次替代) | D2、D3 的 C 和 V 两臂 | 核对 Tengo 客机终态与判分 |
 | R41 | WAITING | 0916d06 客户端控制，F 未选 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | F、正式三端预检、T、终验 | 核实正式同条件权限映射 |
 
 ## 恢复检查
+
+- 2026-12-27 `a31045b` 后完成 [HTTPX 替代及逐项审计](trials.md#d1-c-单次替代)。[B/C 同题](candidate.md#d1-对照) 均未交付。总检退出 1，10 条关闭，7 条有效失败、3 条无效、缺 17 次，541 次请求共 ¥8.60285320，派发 D2 前余 ¥21.39714680，预留为零。D2/C 第一次 [52124622863](https://github.com/husleng24/mu-harness/actions/runs/52124622863) 已启动，核对 `r40-d2-c-01` 和账本，禁止重发。已补齐本地 `preparation-30611a0/official-0b9fabbb.tar.gz`，只核对 `inventory.ARCHIVE` 全包摘要，V/T 仍封存。
 
 - 2026-12-27 `65c32d0` 后完成[Pi 和 Codex 来源复核](clients.md#对照客户端来源)，三份 KVM 记录、锁文件、发布标签和程序摘要可复算。六组离线测试 34+374+290+25+15+3 共 741 项通过。总检 `PARTIAL`，仅统计 9 条已关记录，D1/C 第 2 次已收到超过 40 次回复，最终费用须以实时账本为准。未选择 F，未解封。
 

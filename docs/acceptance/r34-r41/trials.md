@@ -428,3 +428,21 @@ python3 -IB benchmarks/goal/diagnostic_driver.py status "$p"
 | R39/D3/B | 1 | 70 | 215 | 23 | budget | 9e40112845 |
 
 共 420 次已核销模型请求，1248 条授权决定（含自动批准和拒绝），148 条普通命令的复测判断（含否定判断）。三条中断另有 51 次请求。复核前后公共记录 SHA-256 `52eda5820ee72c6b2e9bce6941d63356dd7ca1c241362061fd92dd9cc4b140a8`，账本关闭 9 条、预留 0、待核销 0、费用 ¥7.31026728。
+
+## D1 C 单次替代
+
+[明确授权](evidence/authorization-d1-c-2.json)后只运行一次 [KVM 作业](https://github.com/husleng24/mu-harness/actions/runs/52122247008/job/161169568036)。[正式结果](evidence/trial-r40-d1-c-2.json)关联第一次中断摘要 `c9689fd1`。[轨迹](evidence/trace-r40-d1-c-2.json)和[关闭回执](evidence/hosted-d1-c-2.json)核对 275 次交换、70 次模型派发、一次打开与 193 次动作审批。服务版本与原登记一致，仍为冻结 C、同一题盘和判题器、单次 70 请求、3 小时及 ¥10，全轮 ¥30。原第 8 份报文没有捕获，本次新请求无法重建它。
+
+- 138 次允许，含 110 次文件读取、5 次证据读取和 23 次普通命令。结果 136 次正常、2 次错误、55 次拒绝。189 项在后续请求核对对应观察，末批 4 项没有下一轮。命令编号 `4 32 59 61 62 84 90 91 95 97 99 101 108 137 143 144 184 187 208 213 215 235 252`。逐项核对目录、文本、状态和提交历史查询，均退出 0，修订前后无变化，无测试、编辑或提交。
+- 终止于请求预算，客户端退出 3，客机退出 0，收集器 `no_commit`，独立 KVM 判分耗时 30373 ms，原有 1404/1404、目标 0/108，奖励 0。审批、临时密钥销毁、卸载、作业回收都已确认。无未决效果。本次为有效失败，不可再替换。
+- [缓存](evidence/cache-d1-c-2.json)与[步骤](evidence/runner-d1-c-2.json)核对公共客户端与 D1 盘各恢复 5 秒，核验 1 秒，至等待 134 秒。作业总计 1087 秒。[任务用时](evidence/timing-d1-c-2.json) 892005 ms，其中模型 266135 ms、读取审批往返 316925 ms、拒绝往返 135684 ms、普通命令往返 101486 ms，其他 71775 ms。模型时长不能解释所有等待。
+- 原始口径为一次无效、七次请求、¥0.02494592，缺终态及判分。替代口径为一次有效失败、70 次请求、¥1.29258592，合计 77 次、¥1.31753184。全轮已关账 10 条，541 次、¥8.60285320，余 ¥21.39714680。复查提案 SHA-256 `2f0e90f4225d01dca0b0e58721fc5a8f22aa8c818462a80d630c45252ca4d1d0`。
+
+```sh
+p="$(git rev-parse --git-common-dir)/mu-r34-r41-private"
+folder="$p/r40-d1-c-replacement-01"
+python3 -IB benchmarks/goal/diagnostic_driver.py audit "$p" --folder "$folder"
+python3 -IB benchmarks/diagnosis/timing.py "$folder"
+python3 -IB benchmarks/diagnosis/repetition.py "$folder"
+python3 -IB benchmarks/diagnosis/repetition.py --windows "$folder"
+```
