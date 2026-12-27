@@ -34,3 +34,5 @@ env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/runne
 [诊断结果](https://github.com/husleng24/mu-harness/actions/runs/52057005864/job/160961054450)确认第七项在收到第一条模拟回复后停止。客机有 6 次经身份核对的信号、6 次送出观察、6 条成功记录，Codex 返回 `proof_unmapped` 和退出码 1，故第二轮未提交。原始流摘要 `acfaefcd102babd67856b38dbbfab6ee94319135b9fa7a48df1c891463312f3a`。原测试在嵌套只读环境里要求文件所有者 UID 仍为 0，该进程实际读到的是未映射值 65534。直接把 65534 当作可信身份将使所有者判定失去意义。
 
 [修复复验](https://github.com/husleng24/mu-harness/actions/runs/52057625795/job/160962993300)把所有者核对放回初始命名空间。在客户启动前、收到经核对的工具信号后，监督者都以不跟随链接的方式核对客机 root 所有、普通文件、0444、内容相等和无多余字节。工具入口仍逐字比对，拒绝自身所有的文件。相同权限和原时限不变。`(cd benchmarks/clients && python3 -B -m unittest test_joint test_joint_shell)` 先复现旧断言误拒和外层检查缺失，修改后 12 项通过。公开运行只改变这一因素和必要的触发条件，保持 e648ff5 的合成账本与计费实现。
+
+[453538c 结果](https://github.com/husleng24/mu-harness/actions/runs/52057625795/job/160962993300)仍失败，原始流摘要 `168e4dc5d0c8c5a8a3768d8c72d7c79f3533ac340c06b4f9a9b9f1f3392d0295`。第七项越过所有者核对，返回 `proof_connect_denied`，没有第七个已认证请求。保持 Codex 只读模式，停止该连接。先前六次均有请求、送出和完成标记，不能核准整组。当前不具备四端共用的主动命令通道。

@@ -166,3 +166,11 @@ env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/runne
 | Codex CLI 0.180.0 | 11695 | 982 | 下一请求未交给上游，退出 1 |
 
 主机计时 50475 ms，内存峰值 265072640 字节，进程峰值 49，最后 populated 0，客机退出 0。这里使用受控只读命令和合成模型。A/B 的二进制是探针，不能填写为正式试次二进制。另有[真实 HTTPX 工作盘控制](amd64.md#httpx-全仓工作盘及进程回收)，两项分开运行，当前结论不涵盖客户端与项目同机的权限隔离或完整自主任务。
+
+## 独立审批的 Submission 入口
+
+[原控制](../../../benchmarks/clients/submission.c)将固定的命令内容、一次批准和结尾文字写在测试程序中，不能直接用于首试。[通用客机入口](../../../benchmarks/clients/attempt.c)链接同版 `mu_submission` 与 `mu_chat`。由客机监督者为每次调用创建独占管道和进程，核对独立的用户、工作目录、回环网络、资源组和专用命令入口。启动、模型派发与每项动作各使用独立的序号。审批覆盖动作对应的内核请求、模型请求、动作编号、名称及实参原字节。模型侧只得到已核销的原始回复。任何断线、超限、预发或错序回复均不能发放许可。结束时保留相关编号、观察状态、长度、关闭结果和退出码。0 只表示协议完成，3 表示原生预算停止。
+
+[管道监督](../../../benchmarks/clients/attempt_wire.py)严格读取有界报文。调用方在隔离的受信侧提供本次任务、请求数、输出上限、审批与模型传输。首试还需要实际的项目入口、外层时限、数据来源复核、逐项授权、冻结和独立判题。当前只给离线夹具配了固定只读命令授权。真实交付不得复用该夹具。
+
+在导出的 A/B 各自源码目录上，用 `cmake -S benchmarks/clients -B "$build" -DMU_SOURCE="$src" -DMU_BUILD_DEEPSEEK=ON -DMU_BUILD_TESTS=OFF -DMU_BUILD_EXAMPLE=OFF -DCMAKE_BUILD_TYPE=Release` 和 `cmake --build "$build" --target attempt --parallel 4` 分别在 Mac 验证编译和链接。没有在宿主执行任务。`(cd benchmarks/clients && python3 -B -m unittest test_submission_attempt test_attempt_wire)` 检查 C 内存接口、原生回复、观察编号、跨轮授权、畸形输入和提前中断。

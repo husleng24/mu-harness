@@ -118,6 +118,7 @@ def start():
 def main():
     import joint_project
     guest.COMMAND = joint_project.COMMAND
+    guest.MU_TARGET = 'attempt'
     if sys.argv[1:] != ["project"]:
         return guest.main(after_build=start, proof_path=guest.PRIVATE.parent / "proof")
     guest.check(os.getuid() == 0 and Path.cwd() == Path("/src")

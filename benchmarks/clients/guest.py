@@ -18,6 +18,7 @@ import time
 import tty
 
 
+MU_TARGET = "probe"
 MODEL = "deepseek-flash"
 CLIENTS = {"mu-a": 1000, "mu-b": 1005, "pi": 1003, "codex": 1004}
 DRIVER = 1001
@@ -260,6 +261,25 @@ def console():
             termios.tcsetattr(port, termios.TCSANOW, previous)
 
 
+def submission_control(control, reader, writer, stream_in, stream_out):
+    """Only the synthetic control authorizes this particular fixed action."""
+    import attempt_wire
+    expected = compact(dict(command=COMMAND, cwd=".")).encode()
+
+    def approve(seq, request, model, action, name, args):
+        if seq == 1:
+            return (request, model, action, name, args) == (0, 0, 0, b"open", PROMPT.encode())
+        return ((seq, request, model, action, name, args) == (3, 2, 1, 1, b"bash", expected)
+                and control.dispatched == 1)
+
+    def forward(body):
+        return control.exchange(body, reader, writer)
+
+    result = attempt_wire.serve(stream_in, stream_out, requests=control.limit, max_tokens=4096,
+                                task=PROMPT.encode(), authorize=approve, exchange=forward)
+    check(result == (control.limit, 1, 0), "unexpected Submission grants")
+
+
 def service(name, limit, *ports, proof_path):
     identity(DRIVER)
     check(PRIVATE.read_text() == "verification\n", "private marker missing")
@@ -282,10 +302,13 @@ def service(name, limit, *ports, proof_path):
                     server.handle_request()
         else:
             print("stdio", flush=True)
-            while line := sys.stdin.buffer.readline(1048577):
-                check(len(line) <= 1048576 and line.endswith(b"\n"), "invalid JSON line")
-                sys.stdout.buffer.write(control.exchange(line[:-1], reader, writer) + b"\n")
-                sys.stdout.flush()
+            if MU_TARGET == "attempt":
+                submission_control(control, reader, writer, sys.stdin.buffer, sys.stdout.buffer)
+            else:
+                while line := sys.stdin.buffer.readline(1048577):
+                    check(len(line) <= 1048576 and line.endswith(b"\n"), "invalid JSON line")
+                    sys.stdout.buffer.write(control.exchange(line[:-1], reader, writer) + b"\n")
+                    sys.stdout.flush()
     check(not control.failure, control.failure)
     print(compact(dict(endpoint=control.endpoint, tools=control.tools, dispatched=control.dispatched,
                        refused=control.blocked, driver_uid=os.getuid())), file=sys.stderr)
@@ -328,12 +351,12 @@ def build(name):
     for command in [["cmake", "-S", "/control", "-B", str(folder), f"-DMU_SOURCE=/source/{name}",
                      "-DMU_BUILD_DEEPSEEK=ON", "-DMU_BUILD_TESTS=OFF", "-DMU_BUILD_EXAMPLE=OFF",
                      "-DCMAKE_BUILD_TYPE=Release"],
-                    ["cmake", "--build", str(folder), "-j4", "--target", "probe"]]:
+                    ["cmake", "--build", str(folder), "-j4", "--target", MU_TARGET]]:
         result = run_build(command, env)
         if result.returncode:
             print(result.stdout[-2048:].decode(errors="replace"), flush=True)
             raise RuntimeError(f"compilation failed for {name}")
-    print("BUILD", name, hashlib.sha256((folder / "probe").read_bytes()).hexdigest(), flush=True)
+    print("BUILD", name, hashlib.sha256((folder / MU_TARGET).read_bytes()).hexdigest(), flush=True)
 
 
 def command_for(name, limit, home, url):
@@ -345,10 +368,25 @@ def command_for(name, limit, home, url):
         check(version == {"pi": "1.12.0", "codex": "codex-cli 0.180.0"}[name], "client version mismatch")
     else:
         env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "LC_ALL": "C.UTF-8"}
-        command = [f"/tmp/build-{name}/probe", str(limit), MODEL, PROMPT, compact(dict(command=COMMAND, cwd="."))]
+        arg = "4096" if MU_TARGET == "attempt" else compact(dict(command=COMMAND, cwd="."))
+        command = [f"/tmp/build-{name}/{MU_TARGET}", str(limit), MODEL, PROMPT, arg]
         version = json.loads(Path("/revisions.json").read_bytes())[name]
         config = hashlib.sha256(compact(command).encode()).hexdigest()
     return env, ["/usr/bin/setpriv", "--nnp", "/job", "launch", name, *command], config, version
+
+
+def submission_facts(text, limit):
+    """Correlate the exact one-action control with the terminal Submission records."""
+    lines = text.splitlines()
+    observations = [line for line in lines if line.startswith(b"OBS ")]
+    check(len(observations) == 1 and re.fullmatch(rb"OBS 2 1 1 0 [1-9][0-9]*", observations[0]),
+          "unverified Submission observation")
+    session = b"SESSION error=%d dispatches=%d summaries=0 has_main=1" % (0 if limit == 2 else 3, limit)
+    terminal = (b"ATTEMPT stage=result seq=%d posts=%d replies=%d allowed=1 denied=0 "
+                b"channel_failed=0 closed=1 completed=%d" % (limit+2, limit, limit, limit == 2))
+    check(lines[-1] == terminal and [s for s in lines if s.startswith(b"SESSION ")] == [session],
+          "unverified Submission result")
+    return limit == 2, limit == 1
 
 
 def run(name, limit):
@@ -389,8 +427,12 @@ def run(name, limit):
         check(output.tell() <= 1048576, "unexpected output size")
         output.seek(0)
         text = output.read()
-    closed = b"control-complete" in text
-    budget = b"native-budget" in text
+    if not http and MU_TARGET == "attempt":
+        closed, budget = submission_facts(text, limit)
+        print("SUBMISSION_CHECK", name, limit, flush=True)
+    else:
+        closed = b"control-complete" in text
+        budget = b"native-budget" in text
     passed = transport["dispatched"] == limit and transport["driver_uid"] == DRIVER and (
         limit == 2 and not transport["refused"] and process.returncode == 0 and closed and not budget or
         limit == 1 and not closed and (

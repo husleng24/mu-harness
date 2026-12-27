@@ -114,7 +114,7 @@ def probes(image):
         encoded = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
         print("SOURCE", name, revision, len(manifest), guest.digest(encoded), flush=True)
     image.add("revisions.json", 0o100444, json.dumps(pinned).encode())
-    for path in ("CMakeLists.txt", "submission.c"):
+    for path in ("CMakeLists.txt", "submission.c", "attempt.c"):
         image.add("control/" + path, 0o100444, (HERE / path).read_bytes())
 
 
@@ -170,6 +170,7 @@ def run(cache, inputs, runtime, profile, *, project=None):
                 image.add("joint-command", 0o100444, client.COMMAND.encode())
                 image.add("project.json", 0o100400, (project / "project.json").read_bytes())
                 for source, target, mode in (("joint.py", "job", 0o100755), ("guest.py", "guest.py", 0o100644),
+                                             ("attempt_wire.py", "attempt_wire.py", 0o100644),
                                              ("joint_shell.py", "proof-shell", 0o100755),
                                              ("joint_project.py", "joint_project.py", 0o100644),
                                              ("joint_work.sh", "work-job", 0o100600)):
