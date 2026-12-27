@@ -1,4 +1,4 @@
-"""Audit only public preparation receipts. No private slots, images or accounts are opened."""
+"""Audit only public preparation and trial receipts. No private slots, images or accounts are opened."""
 from copy import deepcopy
 from pathlib import Path
 import shutil
@@ -30,6 +30,38 @@ class RegisteredInputs(unittest.TestCase):
         for changed in (None, 4096, True):
             with self.assertRaises(ValueError):
                 v.check_launch(self.plan, 'A', dict(launch, max_tokens=changed))
+
+    def test_rehashed_non_delivery_cannot_change_grade_or_activity(self):
+        index = self.root/'results.jsonl'
+        rows = list(map(v.parse, index.read_bytes().splitlines()))
+        row, = [r for r in rows if r['artifact'] == 'evidence/trial-r39-d2-b-1.json']
+        path = self.root/row['artifact']
+        original = path.read_bytes()
+        self.assertEqual(v.parse(original)['collection']['status'], 'no_commit')
+        v.evaluate(self.root)
+        # Even before a final summary exists, recompute the delivery and
+        # telemetry against the same trial's grader and trace.
+        (self.root/'summary.json').unlink(missing_ok=True)
+        for change, reason in [('job', 'unverified non-delivery'), ('score', 'different published grade'),
+                               ('tree', 'unverified non-delivery'), ('approvals', 'different published activity'),
+                               ('repeated', 'different published activity'), ('missing', 'missing or conflicting grade')]:
+            data = v.parse(original)
+            if change == 'job':
+                data['nop_receipt']['job_sha256'] = 'e'*64
+            elif change == 'score':
+                data['nop_receipt']['rewards']['p2p_passed'] -= 1
+            elif change == 'tree':
+                data['collection']['tree'] = 'd'*40
+            elif change == 'missing':
+                del data['nop_receipt']
+            else:
+                data['events'][0][change] += 1
+            raw = (v.canonical(data)+'\n').encode()
+            path.write_bytes(raw)
+            row['sha256'] = v.sha(raw)
+            index.write_text(''.join(v.canonical(item)+'\n' for item in rows))
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, reason):
+                v.evaluate(self.root)
 
     def test_missing_acquisition_receipt_stops_total_review_and_admission(self):
         self.registry.unlink()

@@ -417,6 +417,40 @@ class NativeEvidence(unittest.TestCase):
         self.assertFalse(result['artifact']['verified'])
         self.assertEqual(result['trace']['delivery']['outcome'], 'missing')
 
+        self.check_public(result)
+        for key, value in [('job_sha256', 'a'*64), ('tree', 'a'*40), ('guest_exit', 1),
+                           ('rewards', fixtures.grade(self.task, True))]:
+            bad = deepcopy(result)
+            bad['artifact']['nop_receipt'][key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.check_public(bad)
+
+    def check_public(self, result):
+        trace, data = result['trace'], result['artifact']
+        proof = dict(intents_sha256=self.capture['native']['intents_sha256'])
+        native_evidence.replay(self.m, data, trace, self.grader, proof)
+
+    def test_replay_joins_public_grade_actions_and_hosted_intents(self):
+        result = self.review()
+        self.check_public(result)
+        original = deepcopy(result)
+        for fields, changes in [
+                (result['artifact']['events'][0], dict(approvals=2, edits=0, repeated=1, retested=False,
+                                                      elapsed_ms=36)),
+                (result['artifact']['events'][1], dict(elapsed_ms=1)),
+                (result['artifact']['collection'], dict(tree='d'*40, tip='c'*40)),
+                (result['artifact'], dict(delivery='none', elapsed_ms=0, nop_receipt={})),
+                (result['trace']['delivery'], dict(proof_sha256='d'*64, outcome='missing')),
+                (result['trace']['native'], dict(unknown_effects=True, intents_sha256='a'*64, posts=3)),
+                (result['trace']['commands']['4'], dict(mode='execute')),
+                (result['trace']['votes']['3'], dict(retest=False, mode='deny', confirmed_ms=205)),
+                (result['trace']['votes']['4'], dict(manual=False)),
+                (result['trace'], dict(commands={}, votes={}, facts=[]))]:
+            for key, value in changes.items():
+                with self.subTest(key=key), patch.dict(fields, {key:value}), self.assertRaises(ValueError):
+                    self.check_public(result)
+        self.assertEqual(result, original)
+
     def test_mismatched_receipts_and_incomplete_disclosure_fail(self):
         for obj, changes in [
                 (self.boot, dict(name='mu-b')), (self.launch, dict(scope_sha256='f'*64)),

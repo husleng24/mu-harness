@@ -1256,15 +1256,14 @@ def _review(root):
                 require(trace['kind'] == 'autonomous', 'missing autonomous diagnostic trace')
                 diagnose.analyze(trace, data)
             if 'native_builds' in m:
-                from goal import hosted_proof
-                if task == 'D3':
-                    grade = data['commit_receipt'] if data['delivery'] == 'commit' else data['nop_receipt']
-                    check_database(grade)
+                from goal import hosted_proof, native_evidence
                 if number > 1:
                     require(data['replaces_sha256'] == row['replaces_sha256'], 'different replacement link')
                 path = hosted_proof.path(task, version, number)
                 selected = final_product(m) if version == 'F' else None
-                run = hosted_proof.check(parse(evidence_bytes(root, path)), data, m['policy'], selected=selected)
+                hosted = parse(evidence_bytes(root, path))
+                run = hosted_proof.check(hosted, data, m['policy'], selected=selected)
+                native_evidence.replay(m, data, trace, grader, hosted)
                 require(run not in hosted_runs and path not in files, 'reused hosted run')
                 hosted_runs.add(run)
                 files.add(path)

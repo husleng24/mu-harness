@@ -130,3 +130,9 @@ proof = grade.commit_receipt(raw, cache, archive, name, delivery, bundle, identi
 `DIAGNOSTICS` 由 `ORDER` 中全部 D 位置生成。`MU_SLOT` 将 A 指向 `mu-a`，B 与 C 共用 `mu-b`，工具链身份不变。C 准入先复核 A/B，再用已登记的 C 产品清单及二进制逐一匹配本次客机测量。缺少候选反例、前序试次不齐、产品身份不符均停止。该选择只在正式接入前审查，不通过缓存传递任意可执行文件。每个 D 结果都要重算观察、账本及托管回执，R39 的 `diagnose.compare` 单独要求 A 与 B。
 
 `python3 -B -m unittest discover -s benchmarks/goal -p 'test_native*.py'`、同目录 `test_diagnostic*.py`、`python3 -B benchmarks/goal/test_hosted_proof.py`、`python3 -B -m unittest discover -s benchmarks/diagnosis`、`python3 -B benchmarks/test_verify_goal.py`、`python3 -B -m unittest discover -s benchmarks/clients -p 'test_native*.py'` 依次通过 50、2、4、21、34、73 项。合成 C 的准入测试逐一替换源、二进制、构建名和前置控制，均未被当成正确启动。未派发真实 C。
+
+### 复核公开的原生试次
+
+完成初次核验后，`verify_goal.py` 对有原生构建记录的 μ 有效试次再次用 `goal/native_evidence.py` 核对。未交付仍须保留 `collection` 和独立 `nop_receipt`，核对同一题、起点树、空差异、判题任务、启动盘、判分和交付证明摘要。提交回执和空操作回执二者只能出现一项。另将托管端的意图摘要与客户端的终态对照，核对逐项批准、命令回执和复测版本，从原始提议、投票与版本变化重算干预、重复、编辑次数和反馈证据。无编辑轮次只能从公开材料验证用时区间，精确释放时刻仍由私有账本复核。外部中断继续按中断协议核对，不为其补造命令、编辑或判分。
+
+`python3 -IB benchmarks/goal/test_registered_inputs.py` 在临时副本修改 R39/D2/B 的回执、收集树、干预或重复次数，并重算试次文件摘要。原六个样本仍有效，六种改动分别拒绝。`python3 -IB benchmarks/goal/test_native_evidence.py` 覆盖合成提交、未交付、冲突回执、终态与票据不符。

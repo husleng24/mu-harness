@@ -39,8 +39,7 @@ def _launch(plan, task, version, launch, boot, receipt, grader):
     v.fingerprint(receipt['log_sha256'])
 
 
-def _delivery(plan, task, receipt, grader):
-    record, proof = receipt['collection'], receipt['independent']
+def _delivery(plan, task, record, proof, commands, grader):
     _fields(record, 'status base tip tree patch_sha256 bundle_sha256')
     collected = record['status'] == 'collected'
     assignment, policy, identity = plan['tasks'][task], plan['policy'], grader['identity']
@@ -63,7 +62,7 @@ def _delivery(plan, task, receipt, grader):
               'unmatched independent grade')
     status = record['status']
     if status != 'no_commit':
-        v.require(any(cmd['mode'] == 'git' for cmd in receipt['end']['commands'].values()),
+        v.require(any(cmd['mode'] == 'git' for cmd in commands.values()),
                   'missing separate Git authorization')
     if collected:
         v.require(proof['delivery'] == 'commit' and all(proof[k] == record[k] for k in record if k != 'status'),
@@ -112,6 +111,24 @@ def decisions(local, rows, confirmed_ms, retested):
     return votes
 
 
+def _decision(request, decision):
+    _fields(decision, 'mode manual retest confirmed_ms')
+    mode = decision['mode']
+    v.integer(decision['confirmed_ms'])
+    v.require(type(decision['manual']) is bool and type(decision['retest']) is bool
+              and (not decision['retest'] or mode == 'execute')
+              and (mode == 'open' if not request else mode in ('approve', 'execute', 'git', 'deny')),
+              'unconfirmed authorization')
+    return mode
+
+
+def _command(commands, request, mode):
+    cmd = commands.get(str(request))
+    _fields(cmd, 'mode status bytes')
+    v.require(cmd['mode'] == mode and v.integer(cmd['status']) <= 255 and v.integer(cmd['bytes']) <= 131072,
+              'unmatched execution')
+
+
 def _votes(rows, votes, end, events, ended):
     v.require(all(type(k) is int for k in votes), 'expected integer authorization IDs')
     models, approvals, commands, measurements = {}, {}, set(), set()
@@ -126,50 +143,67 @@ def _votes(rows, votes, end, events, ended):
             latest = models[request] = at
             continue
         decision = votes[request]
-        _fields(decision, 'mode manual retest confirmed_ms')
-        mode, latest_seen = decision['mode'], v.integer(decision['confirmed_ms'])
-        v.require(latest <= at <= latest_seen and type(decision['manual']) is bool and type(decision['retest']) is bool
-                  and (mode == 'open' if not request else mode in ('approve', 'execute', 'git', 'deny'))
-                  and item['allowed'] == (mode != 'deny'), 'unconfirmed authorization')
+        mode, latest_seen = _decision(request, decision), decision['confirmed_ms']
+        v.require(latest <= at <= latest_seen and item['allowed'] == (mode != 'deny'), 'unconfirmed authorization')
         latest = latest_seen
         approvals[request] = item['allowed']
         if mode in ('execute', 'git'):
-            cmd = end['commands'][str(request)]
-            _fields(cmd, 'mode status bytes')
-            v.require(item['name_sha256'] == v.sha(b'bash') and cmd['mode'] == mode
-                      and v.integer(cmd['status']) <= 255 and v.integer(cmd['bytes']) <= 131072,
-                      'unmatched execution')
+            v.require(item['name_sha256'] == v.sha(b'bash'), 'unmatched execution')
+            _command(end['commands'], request, mode)
             commands.add(str(request))
             measurements.add(str(request))
         elif mode == 'approve':
             v.require(item['name_sha256'] != v.sha(b'bash'), 'missing command mode')
             if item['name_sha256'] in (v.sha(b'write_file'), v.sha(b'apply_edits')):
                 measurements.add(str(request))
-        v.require(not decision['retest'] or mode == 'execute', 'unverified retest')
     v.require(latest <= v.integer(ended) and approvals.keys() == votes.keys() and len(models) == len(events)
               and commands == end['commands'].keys() and measurements == end['changes'].keys(),
               'missing or additional action evidence')
-    return models, approvals
+    return models
 
 
 def _activity(turns, rows, events, votes, end, ended):
-    models, approvals = _votes(rows, votes, end, events, ended)
+    models = _votes(rows, votes, end, events, ended)
+    measured = []
+    for turn, event in zip(turns, events, strict=True):
+        _fields(event, ' '.join(v.METER_FIELDS)+' max_input max_output reserved_ms settled_ms')
+        measured.append(dict(event, elapsed_ms=models[turn['request']]-events[0]['reserved_ms']))
+        for call in turn['calls']:
+            request = call['observation']
+            v.require('retest_sha256' not in call, 'unreviewed retest')
+            pair = end['changes'].get(str(request))
+            if pair is None:
+                v.require('before_sha256' not in call and 'after_sha256' not in call, 'invented change')
+            else:
+                _fields(pair, 'before_sha256 after_sha256')
+                v.require(all(call[k] == pair[k] for k in pair), 'unmatched change')
+                if votes[request]['retest']:
+                    call['retest_sha256'] = pair['before_sha256']
+    return _metrics(turns, measured, votes, ended)
+
+
+def _metrics(turns, events, votes, ended):
     first = events[0]['reserved_ms']
+    latest = votes[0]['confirmed_ms']
+    approvals = {k: d['mode'] != 'deny' for k, d in votes.items()}
     revision = None
     seen, observed = set(), set()
     activity, facts = [], []
-    for turn, event in zip(turns, events, strict=True):
-        _fields(event, ' '.join(v.METER_FIELDS)+' max_input max_output reserved_ms settled_ms')
+    for i, (turn, event) in enumerate(zip(turns, events, strict=True)):
         _fields(turn, 'request event_id bytes input_sha256 response_sha256 calls'
                 + (' decision' if 'decision' in turn else ''))
         v.require(turn['event_id'] == event['id'] and v.integer(turn.get('decision', 0)) <= 3,
                   'invalid dispatch identity')
-        elapsed = models[turn['request']]-first
+        until = events[i+1]['reserved_ms'] if i+1 < len(events) else ended
+        elapsed = v.integer(event['elapsed_ms'])
+        v.require(latest <= event['reserved_ms'] <= event['settled_ms'] <= first+elapsed <= until,
+                  'activity outside measured interval')
+        latest = event['settled_ms']
         repeated = edits = manual = 0
         retested = False
         for call in turn['calls']:
             v.require(set(call) <= set('action tool_id proposal_sha256 observation status approved output_bytes '
-                                       'shown_request visible_output_sha256 before_sha256 after_sha256'.split()),
+                                       'shown_request visible_output_sha256 before_sha256 after_sha256 retest_sha256'.split()),
                       'unexpected capture fields')
             v.fingerprint(call['tool_id'])
             signature = call['proposal_sha256']
@@ -178,7 +212,10 @@ def _activity(turns, rows, events, votes, end, ended):
             request = call['observation']
             v.require(call.get('approved') is approvals.get(request)
                       and (request is None or request == turn['request']+call['action']), 'different action')
-            if request in approvals:
+            decision = votes.get(request)
+            if decision:
+                v.require(latest <= decision['confirmed_ms'] <= until, 'late or disordered vote')
+                latest = decision['confirmed_ms']
                 observed.add(request)
                 manual += int(votes[request]['manual'] and approvals[request])
             if 'shown_request' in call:
@@ -186,27 +223,79 @@ def _activity(turns, rows, events, votes, end, ended):
                 # Its presence says nothing about which facts the model used.
                 facts.append(dict(observation=request, request=call['shown_request'], captured=True, retained=True,
                                   shown=True, proof_sha256=call['visible_output_sha256']))
-            pair = end['changes'].get(str(request))
-            if pair is None:
-                v.require('before_sha256' not in call and 'after_sha256' not in call, 'invented change')
+            changed = 'before_sha256' in call or 'after_sha256' in call
+            v.require(('retest_sha256' in call) == bool(decision and decision['retest'])
+                      and (not changed or approvals.get(request))
+                      and (changed or not decision or decision['mode'] not in ('execute', 'git')),
+                      'different action measurement')
+            if not changed:
                 continue
-            _fields(pair, 'before_sha256 after_sha256')
-            before, after = pair['before_sha256'], pair['after_sha256']
-            v.require(all(call[k] == pair[k] for k in pair) and (revision is None or before == revision),
-                      'unmatched change')
+            before, after = call['before_sha256'], call['after_sha256']
+            v.require(revision is None or before == revision, 'unmatched change')
             if before != after:
                 if not edits:
                     elapsed = votes[request]['confirmed_ms']-first
                 revision, retested = after, False
                 edits += 1
-            if votes[request]['retest']:
-                v.require(before == after and call['status'] in ('ok', 'error'), 'unconfirmed retest revision')
-                call['retest_sha256'] = before
+            if decision['retest']:
+                v.require(call['retest_sha256'] == before == after and call['status'] in ('ok', 'error'),
+                          'unconfirmed retest revision')
                 retested = before == revision
         activity.append(dict(event, edits=edits, repeated=repeated, approvals=manual,
                              retested=retested, elapsed_ms=elapsed))
     v.require(observed == set(approvals)-{0}, 'authorization without observation')
     return activity, facts
+
+
+def _reason(stop, native):
+    return stop['kind'] if stop['kind'] != 'other' else native['failure'] or native['state']
+
+
+def replay(plan, data, trace, grader, hosted):
+    """Recompute public μ measurements after score() and trace identity checks.
+
+    Journal timestamps, private grants and the full guest transcript remain
+    private. Without an edit only the interval for model release is public.
+    Never infer execution from a vote or reconstruct missing private rows.
+    """
+    native, commands = trace['native'], trace['commands']
+    task, events = data['task'], data['events']
+    ended = v.integer(trace['ended_ms'])
+    v.require(native['intents_sha256'] == hosted['intents_sha256'] and native['unknown_effects'] is False
+              and v.integer(native['posts']) == len(events)
+              and _reason(trace['stop'], native) == data['stop']
+              and (native['state'] == 'completed') == (data['stop'] == 'complete')
+              and ended == events[0]['reserved_ms'] + data['elapsed_ms']
+              and all(data[k] == plan['tasks'][task][k] for k in v.TASK_DIGESTS)
+              and all(v.canonical(data[k]) == v.canonical(plan['policy'][k]) for k in PLATFORM), 'different measured trial')
+
+    votes = {int(k): d for k, d in trace['votes'].items()}
+    v.require(set(map(str, votes)) == trace['votes'].keys() and 0 in votes, 'missing or ambiguous opening')
+    allowed = 0
+    executed = set()
+    for request, decision in votes.items():
+        mode = _decision(request, decision)
+        if request and mode != 'deny':
+            allowed += 1
+        if mode in ('execute', 'git'):
+            _command(commands, request, mode)
+            executed.add(str(request))
+    v.require(executed == commands.keys() and allowed == v.integer(native['allowed'])
+              and len(votes)-1-allowed == v.integer(native['denied']), 'different published decisions')
+
+    fields = v.METER_FIELDS + ('max_input', 'max_output', 'reserved_ms', 'settled_ms', 'elapsed_ms')
+    measured = [{k: event[k] for k in fields} for event in events]
+    activity, facts = _metrics(trace['turns'], measured, votes, ended)
+    v.require(v.canonical(activity) == v.canonical(events) and v.canonical(facts) == v.canonical(trace['facts']),
+              'different published activity')
+
+    key = 'commit_receipt' if data['verified'] else 'nop_receipt'
+    v.require(set(data) & {'commit_receipt', 'nop_receipt'} == {key}, 'missing or conflicting grade')
+    grade = data[key]
+    delivery = _delivery(plan, task, data['collection'], grade, commands, grader)
+    v.require(delivery == trace['delivery'] and data['verified'] == (delivery['outcome'] == 'verified')
+              and data['delivery'] == grade['delivery'] and data['diff_sha256'] == grade['patch_sha256']
+              and v.canonical(data['rewards']) == v.canonical(grade['rewards']), 'different published grade')
 
 
 def review(manifest, position, launch, boot, raw, capture, rows, events, votes, *, ended_ms, grader, clearance,
@@ -268,7 +357,8 @@ def review(manifest, position, launch, boot, raw, capture, rows, events, votes, 
                   and all(type(stop[k]) is int for k in ('request', 'finish', 'host_error', 'host_api'))
                   and stop['memory_error'] in ('none', 'unknown'), 'conflicting stopping evidence')
         activity, facts = _activity(turns, rows, events, votes, end, ended_ms)
-        delivery = _delivery(manifest, task, receipt, grader)
+        grade = receipt['independent']
+        delivery = _delivery(manifest, task, receipt['collection'], grade, end['commands'], grader)
         shared = dict(kind='autonomous', source=clearance['source'], trial=trial, task=task, version=version,
                       version_sha256=launch['version_sha256'], ledger_sha256=v.meter_digest(events))
         if trial > 1:
@@ -277,9 +367,8 @@ def review(manifest, position, launch, boot, raw, capture, rows, events, votes, 
                      delivery=delivery, native=native, votes={str(k): d for k, d in votes.items()},
                      commands=end['commands'], ended_ms=ended_ms)
         name = position.replace('/', '-').lower()+f'-{trial}'
-        grade = receipt['independent']
         verified = delivery['outcome'] == 'verified'
-        reason = stop['kind'] if stop['kind'] != 'other' else native['failure'] or native['state']
+        reason = _reason(stop, native)
         passed = v.rewards(manifest['tasks'][task], grade['rewards'])
         commit = manifest['versions'][version]['commit']
         data = dict(shared, **{k: launch[k] for k in (*v.LAUNCH, *v.TASK_DIGESTS, *PLATFORM)},
