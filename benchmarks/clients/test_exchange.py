@@ -91,6 +91,50 @@ class ExchangeTests(unittest.TestCase):
                                            request_sha256=v.sha(expected), reply_sha256=v.sha(self.reply),
                                            wire_sha256=v.sha(stream)))
 
+    def test_cli_callbacks_are_bound_to_settled_streams_and_the_exact_request(self):
+        from goal import cli_scope
+        from goal.test_cli_scope import proposal
+        from goal.test_streaming import calls
+
+        for name, protocol, prompt, action, args in [
+                ('pi', 'chat', pi(), 'bash', dict(command='git status --short')),
+                ('codex', 'responses', codex(), 'exec_command', dict(cmd='git status --short'))]:
+            binding = self.bind(name, protocol)
+            call = proposal(name, action, args)
+            reply = calls() if name == 'pi' else result()
+            if name == 'pi':
+                message = reply['choices'][0]['message']
+                message['tool_calls'] = [call]
+            else:
+                reply['output'] = [call]
+            self.reply = wire(reply)
+            raw = wire(prompt)
+            stream, receipt = binding.exchange(name+'-first', raw)
+            self.assertIsNone(self.book.status()['pending'])
+            batch = cli_scope.Batch(name, name+'-first', raw, stream, receipt)
+            self.assertFalse(batch.consumed)
+            matched = batch.match('one', action, wire(args))
+            self.assertEqual(matched['scope'], 'execute')
+            self.assertTrue(batch.consumed)
+            self.assertNotIn('git status', v.canonical(matched))
+            # Only synthetic feedback. Matching a proposal cannot run it.
+            if name == 'pi':
+                prompt['messages'].extend([dict(role='assistant', content=None, tool_calls=[call]),
+                                           dict(role='tool', tool_call_id='one', content='fixture-result')])
+                self.reply = wire(chat())
+            else:
+                prompt['input'].extend([call, dict(type='function_call_output', call_id='one',
+                                                   output='fixture-result')])
+                self.reply = wire(result())
+            followup = wire(prompt)
+            batch.check_feedback(followup, {'one': v.object_digest('fixture-result')})
+            self.assertIn(b'fixture-result', cli_request.upstream(name, followup, max_tokens=4096))
+            final = cli_scope.Batch(name, name+'-last', followup, *binding.exchange(name+'-last', followup))
+            self.assertTrue(final.consumed)
+            self.assertIn(b'fixture-result', self.sent[-1])
+        self.assertEqual(len(self.sent), 4)
+        self.assertIsNone(self.book.status()['pending'])
+
     def test_wrong_binding_never_reaches_preflight(self):
         for name, protocol, limit in [('mu', 'responses', 4096), ('pi', 'responses', 4096),
                                       ('codex', 'chat', 4096), ('other', 'chat', 4096),

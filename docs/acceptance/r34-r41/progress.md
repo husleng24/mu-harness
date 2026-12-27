@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-27 `c94df84` 后完成 [Pi/Codex 提议和反馈的离线核对](clients.md#外部客户端的提议与反馈核对)，未接通正式运行。六组测试 `benchmarks/test_verify_goal.py`、`unittest discover -s` 的 `benchmarks/{goal,clients,diagnosis}` 和 `tests/{guest,restricted}` 分别通过 34、353、287、24、15、3，共 716。R41 仍待 F 和真实三端预检，未开 T。
+
 - 2026-12-27 `048710b` 后完成 [V 交替构建的本地校验](connection.md#v-的公开构建输入核对)。`test_hosted_job.py`、`test_hosted_proof.py`、`test_diagnostic_driver.py`、`test_calibration_driver.py`、`test_validation_export.py`、`benchmarks/test_verify_goal.py` 共 60 项通过。账本未变化。保留 D1/C 的 WAITING，下一项独立工作为核对 Pi 和 Codex 的工具授权。
 
 - 2026-12-27 `96a34bd` 后 [R40/D1/C 首试外部中断](trials.md#d1-c-首试的外部校验中断)已按 `c9689fd1` 单独关账，9 次尝试、6/24 有效、0 成功、余 ¥22.68973272，无预留或运行中请求。仅修改桌面测量，冻结 C 不变。`52115235816` 在相同二进制完成三组合成预检，零付费。`benchmarks/test_verify_goal.py` 和 `unittest discover` 的 `benchmarks/{goal,clients,diagnosis}`、`tests/{guest,restricted}` 分别通过 34、346、285、24、15、3 项。总检 `PARTIAL`，`results.jsonl` 摘要 `52eda5820ee72c6b2e9bce6941d63356dd7ca1c241362061fd92dd9cc4b140a8`。不复用 A 替代授权。未获批准前不登记替代，不派发，不开 V/T。

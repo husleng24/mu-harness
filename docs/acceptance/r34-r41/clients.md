@@ -186,3 +186,13 @@ env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/runne
 `python3 -IB benchmarks/clients/runner_joint.py "$empty" "$result" --prepared "$RUNNER_TEMP/mu-public"` 在同一 D1 缓存准备步骤之后运行。启动前重新校验并移入新目录，启动后再次核对原盘，失败不重新下载、不启动其他环境。未选择缓存的独立入口仍先检查空目录再建项目。`python3 -IB benchmarks/clients/test_joint.py` 和 `python3 -B -m unittest discover -s benchmarks/clients -p test_runner_cache.py` 各 5 项通过，包含错误缓存、无下载、启动后漂移和空目录次序。
 
 `check_build.measured_candidate` 以本地重新导出的产品清单为输入，对照原 HTTPX 回执的安装包、工具、客户端身份和只读范围。A 的二进制须相同，另一个驱动须与 A/B 均不同。复用 B 的构建命令、目录和用户。`python3 -B -m unittest discover -s benchmarks/clients -p test_native_build.py` 6 项与 `-p 'test_joint*.py'` 31 项通过，含合成替换、旧版本号及摘要漂移。`python3 -IB benchmarks/clients/check_build.py` 重算原 A/B 通过。以上没有登记候选。
+
+### 外部客户端的提议与反馈核对
+
+本地 `benchmarks/goal/cli_scope.py` 的 `Batch` 仅负责核对，不授予权限。用 `ClientExchange.exchange` 返回的整段 SSE、可信回执以及本次请求号和原始请求构造。检查协议、两个方向的字节摘要与本轮实际提供的工具。每次收到外部客户端原生工具回调，按原调用 ID、名称和输入检查。允许不同 ID 的回调交换顺序，单个 ID 只匹配一次。JSON 函数输入可重新编码，补丁原文须字节相同。下一请求前 `check_feedback` 对照外层独立记录的可见输出摘要，每条原提议后必须有一条同 ID 的结果。错配后不可补送或恢复原批次。
+
+- Pi 1.12.0 对照本机安装的 `dist/core/tools/{read,write,edit,bash}.d.ts`。行号与行数不转成 μ 的字节范围。文件类别沿用已有路径检查，拒绝目录别名与主目录展开。审批后仍要核对真实解析路径，防止文件变体或链接错配。
+- 两端的命令都交给 `native_scope.classify` 判别。Git 提交与普通执行类别分开。交互写入、其他执行目录和未识别工具不获准。Codex 自定义补丁只有在本次确实提供该工具时才可匹配，逐个检查新增和更新路径。路径检查不能证明补丁有效，也不能替原生解析器批准文件变更。
+- `python3 -IB benchmarks/goal/test_cli_scope.py` 5 项。`python3 -IB benchmarks/clients/test_exchange.py` 8 项，包括两个原生协议各两轮的合成计量、回调和反馈。无账号、网络、工具执行或真实上游请求。补丁和行号测试是结构样例，先前的只读 Codex 探针没有提供补丁工具。
+
+还须通过专用客机中的实际客户端回调收取提议，绑定独立授权、真实变更和反馈。尚缺 F、正式配置、逐项拒绝和授权生效、Git 权限与预算实测。这里不能将 `consumed` 或分类为 `write` 当成已授权、已执行或已交付。
