@@ -97,10 +97,8 @@ def packages(cache, image=None, *, arch="aarch64"):
     return digest
 
 
-def revisions():
-    manifest = HERE.parents[1] / "docs/acceptance/r34-r41/manifest.json"
-    versions = json.loads(manifest.read_bytes())["versions"]
-    return {"mu-"+tag.lower(): versions[tag]["commit"] for tag in ("A", "B")}
+sys.path.insert(0, str(HERE))
+from public_sources import revisions, snapshot
 
 
 def source_inventory(image, pinned):
@@ -110,7 +108,7 @@ def source_inventory(image, pinned):
                "mukernel", "third_party"}
     for name, revision in pinned.items():
         manifest = {}
-        for path, (mode, raw) in guest.snapshot(revision, "clean").items():
+        for path, (mode, raw) in snapshot(revision, "clean").items():
             if path.split("/", 1)[0] in sources:
                 image.add(f"source/{name}/{path}", mode, raw)
                 manifest[path] = [mode, len(raw), guest.digest(raw)]
