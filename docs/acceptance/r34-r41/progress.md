@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-27 `af821c3` 后，D1/C 第 2 次作业 [52122247008](https://github.com/husleng24/mu-harness/actions/runs/52122247008) 在运行，已收到第 8 次模型回复，尚无终态。勿重复派发。核对账本中 `R40/D1/C` 第 2 次及 `r40-d1-c-replacement-01`，以实时账本为准。另完成[校准回执写入](connection.md#从人工复核的校准回执写入本地证据)合成测试。六组离线检查 34、371、290、24、15、3 共 737 项通过，收紧已有结果文件检查后复测 4+15 项通过。V/T 未解封。
+
 - 2026-12-27 `c8b5722` 后收到 D1/C 同条件单次替代的明确授权。[修订](evidence/authorization-d1-c-2.json) 关联原始中断 `c9689fd1` 和离线预检 `a9aabc2a`，仅新增 `R40/D1/C` 第 2 次。旧费用保留，总限 ¥30、单次 ¥10、70 请求、3 小时。临时副本与正式登记均通过 `next_position(..., trial=2)`。截至派发前 9 条关闭、471 次请求、¥7.31026728，余 ¥22.68973272，无未决。先核对 `r40-d1-c-replacement-01` 与对应作业，禁止重复派发。
 
 - 2026-12-27 `cc0941e` 后用[只读命令复核已关闭的六次 μ 试验](trials.md#从已关闭的私有回执独立复核)，420 次请求和 1248 条授权决定逐一对上，原提案、公开摘要和初始判分均未变化。`benchmarks/test_verify_goal.py` 及 `unittest discover -s` 的 `benchmarks/{goal,clients,diagnosis}`、`tests/{guest,restricted}` 共 34+370+290+24+15+3=736 项通过。总检查 `PARTIAL`，9 条关闭，471 请求，¥7.31026728，余 ¥22.68973272，无待核销。`next_position` 返回 `no approved replacement`，既有两项修订仅为 D1/A。D2/C、V、正式三端控制和 T 的前置检查均拒绝，F 未选。下一条安全命令为 `python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41`。须先收到 D1/C 单项替代明确授权，核对原记录、同条件预检和窗口再登记。用户的 7 个未跟踪 `.DS_Store` 未处理。

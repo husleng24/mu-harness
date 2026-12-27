@@ -1,4 +1,4 @@
-"""Mac side of one registered holdout calibration. No provider key, trial or Git writes."""
+"""Mac side of one registered holdout calibration. No provider key, paid trial or Git writes."""
 import argparse
 import os
 from pathlib import Path
@@ -72,15 +72,22 @@ def review(private, folder, slot, locked, store, archive):
 if __name__ == '__main__':
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode', choices=('run', 'review'))
+    parser.add_argument('mode', choices=('run', 'review', 'record'))
     parser.add_argument('slot', choices=v.TASKS[3:])
     for key in ('private', 'folder', 'locked', 'store', 'archive'):
         parser.add_argument(key, type=Path)
+    parser.add_argument('--digest', help='Reviewed proposal SHA-256, required only for record')
     args = parser.parse_args()
+    if (args.mode == 'record') != (args.digest is not None):
+        parser.error('only record requires --digest')
     values = args.private, args.folder, args.slot, args.locked, args.store, args.archive
     try:
         if args.mode == 'run':
             run(*values)
+        elif args.mode == 'record':
+            from goal import diagnostic_record
+            diagnostic_record.calibration(*values, args.digest)
+            print('Recorded calibration', args.slot, args.digest)
         else:
             record = review(*values)
             d.save(args.folder, 'proposal.json', record)

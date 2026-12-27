@@ -1,5 +1,6 @@
-"""Record one operator-reviewed formal diagnostic locally. No network, replay or key access."""
+"""Record one operator-reviewed formal observation locally. No network, replay or key access."""
 import argparse
+from contextlib import contextmanager
 import fcntl
 import os
 from pathlib import Path
@@ -13,6 +14,74 @@ from goal import diagnostic_driver as d, hosted_proof
 v = d.v
 
 
+@contextmanager
+def _locked():
+    root = d.ROOT
+    records = root/'results.jsonl'
+    v.require((root/'evidence').resolve() == root/'evidence' and records.is_file() and not records.is_symlink(),
+              'unsafe output folder')
+    with records.open('a+b') as out:
+        fcntl.flock(out, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield out
+
+
+def _reviewed(folder, proposal, digest):
+    raw = (folder/'proposal.json').read_bytes()
+    v.require(v.sha(raw) == digest and raw == (v.canonical(proposal)+'\n').encode(),
+              'changed reviewed proposal')
+
+
+def _append(out, private, plan, prior, key, row, files, history):
+    """Validate the complete staged record before publishing any files under the lock."""
+    root = d.ROOT
+    out.seek(0)
+    original = out.read()
+    v.require(original.endswith(b'\n') and not any(os.path.lexists(root/path) for path, _ in files),
+              'partial or existing evidence')
+    line = (v.canonical(row)+'\n').encode()
+    book = d.journal.Journal(private, plan)
+    with tempfile.TemporaryDirectory() as tmp:
+        staged = Path(tmp)/'evidence-review'
+        shutil.copytree(root, staged, symlinks=True)
+        for path, document in files:
+            d.save(staged, path, document)
+        (staged/'results.jsonl').write_bytes(original+line)
+        expected, candidate, _, _, entries = v._review(staged)
+        balance = book.status()
+        v.require(candidate == plan and entries == history and key not in expected['missing']
+                  and balance['pending'] is None and expected['summary']['total_units'] == balance['charged'],
+                  'unreconciled record')
+
+    out.seek(0)
+    v.require(out.read() == original and d.registered() == (plan, prior), 'changed evidence')
+    for path, document in files:
+        d.save(root, path, document)
+    v.require(out.write(line) == len(line), 'incomplete record')
+    out.flush()
+    os.fsync(out.fileno())
+    report, candidate, _, _, entries = v._review(root)
+    v.require(report == expected and candidate == plan and entries == history, 'append verification failed')
+    if history != prior:
+        book.close_reviewed(entries)
+
+
+def calibration(private, folder, slot, locked, store, archive, digest):
+    """Publish exactly one independently reviewed no-op/oracle pair without charging the journal."""
+    from goal import calibration_driver
+    v.fingerprint(digest)
+    v.require(slot in v.TASKS[3:], 'unexpected calibration slot')
+    with _locked() as out:
+        plan, prior = d.registered()
+        proposal = calibration_driver.review(private, folder, slot, locked, store, archive)
+        _reviewed(folder, proposal, digest)
+        group = v.grader_group(slot)
+        stage, version, platform = group.split('/')
+        path = f'evidence/calibration-{slot.lower()}.json'
+        row = dict(kind='control', stage=stage, version=version, platform=platform, task='grade_'+slot,
+                   trial=1, commit=proposal['commit'], artifact=path, sha256=digest)
+        _append(out, private, plan, prior, group+'/'+row['task'], row, [(path, proposal)], prior)
+
+
 def record(private, folder, position, trial, digest):
     """Reassemble before appending. Stop on a collision or incomplete earlier write.
 
@@ -21,19 +90,11 @@ def record(private, folder, position, trial, digest):
     An interrupted append must be inspected before any further action.
     """
     v.fingerprint(digest)
-    root = d.ROOT
-    v.require((root/'evidence').resolve() == root/'evidence' and not (root/'results.jsonl').is_symlink(),
-              'unsafe output folder')
-    with (root/'results.jsonl').open('a+b') as out:
-        fcntl.flock(out, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with _locked() as out:
         plan, prior = d.registered()
-        out.seek(0)
-        original = out.read()
         retests = d.load(folder, 'retests.json')
         proposal = d.assemble(private, folder, position, {int(k): flag for k, flag in retests.items()}, trial=trial)
-        raw = (folder/'proposal.json').read_bytes()
-        v.require(v.sha(raw) == digest and raw == (v.canonical(proposal)+'\n').encode(),
-                  'changed reviewed proposal')
+        _reviewed(folder, proposal, digest)
         row, data = proposal['row'], proposal['artifact']
         stage, task, version = position.split('/')
         name = position.lower().replace('/', '-')+f'-{trial}.json'
@@ -42,33 +103,8 @@ def record(private, folder, position, trial, digest):
                   'unexpected diagnostic identity')
         files = ((hosted_proof.path(task, version, trial), proposal['proof']),
                  (data['trace'], proposal['trace']), (row['artifact'], data))
-        v.require(original.endswith(b'\n') and not any(os.path.lexists(root/path) for path, _ in files),
-                  'partial or existing diagnostic')
-        line = (v.canonical(row)+'\n').encode()
         history = prior+[(position, trial, row['sha256'], False, data['ledger_sha256'])]
-        book = d.journal.Journal(private, plan)
-        with tempfile.TemporaryDirectory() as tmp:
-            staged = Path(tmp)/'evidence-review'
-            shutil.copytree(root, staged, symlinks=True)
-            for path, document in files:
-                d.save(staged, path, document)
-            (staged/'results.jsonl').write_bytes(original+line)
-            expected, candidate, _, _, entries = v._review(staged)
-            balance = book.status()
-            v.require(candidate == plan and entries == history and position not in expected['missing']
-                      and balance['pending'] is None and expected['summary']['total_units'] == balance['charged'],
-                      'unreconciled diagnostic')
-
-        out.seek(0)
-        v.require(out.read() == original and d.registered() == (plan, prior), 'changed evidence')
-        for path, document in files:
-            d.save(root, path, document)
-        v.require(out.write(line) == len(line), 'incomplete trial record')
-        out.flush()
-        os.fsync(out.fileno())
-        report, candidate, _, _, entries = v._review(root)
-        v.require(report == expected and candidate == plan and entries == history, 'append verification failed')
-        book.close_reviewed(entries)
+        _append(out, private, plan, prior, position, row, files, history)
         return proposal['score']
 
 

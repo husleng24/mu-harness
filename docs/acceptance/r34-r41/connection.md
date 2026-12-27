@@ -257,3 +257,15 @@ python3 -IB benchmarks/goal/test_hosted_proof.py
 python3 -IB benchmarks/clients/test_hosted_job.py
 python3 -B benchmarks/test_verify_goal.py
 ```
+
+### 从人工复核的校准回执写入本地证据
+
+在上述 `run` 和 `review` 完成后，逐项核对两个判分、原有测试、客机身份、计时、关闭和清理。复核人传入已检查的 `proposal.json` 原始文件 SHA-256。下列命令只写本地脱敏证据，不连接客户端、不批准动作、不改变已关闭的付费记录。
+
+```sh
+python3 -IB benchmarks/goal/calibration_driver.py record "$slot" "$private" "$folder" "$locked" "$store" "$archive" --digest "$digest"
+python3 -IB benchmarks/goal/test_calibration_driver.py
+python3 -IB benchmarks/goal/test_native_evidence.py
+```
+
+校准和付费记录共用同一把 `results.jsonl` 文件锁、写前副本总检和写后总检。仅当重建的规范字节、人工核对的摘要与提案一致，账本无预留、控制顺序与新记录正确时才写入。校准不调用付费关闭。发现残留文件或半行时先核对原件，禁止直接重试。合成 V2 和 T2 各自覆盖摘要不一致、判分错误且重新计算摘要、正常记录与重复提交，另复验付费记录写入和核销。真实校准仍取决于先前的实测结果。

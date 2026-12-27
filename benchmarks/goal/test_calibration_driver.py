@@ -81,5 +81,61 @@ class Desktop(unittest.TestCase):
         self.send.assert_called_once()
 
 
+class Publish(unittest.TestCase):
+    def test_record_reviewed_pair_without_changing_paid_history(self):
+        private = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        import test_verify_goal as spec
+        import verify_goal as v
+        from goal import diagnostic_record as record
+        for stage, slot, version in [('R40', 'V2', 'C'), ('R41', 'T2', 'F')]:
+            with self.subTest(slot=slot):
+                fixture = spec.VerifierTests()
+                self.addCleanup(fixture.doCleanups)
+                fixture.setUp()
+                fixture.populate()
+                target = next(r for r in fixture.rows if r['task'] == 'graders' and r['stage'] == stage)
+                fixture.rows = fixture.rows[:fixture.rows.index(target)]
+                fixture.flush()
+                name = 'grade_'+slot
+                pair = fixture.read(target)['details'][name]
+                proposal = dict(checks={name: True}, details={name: pair},
+                                platform='linux', commit=target['commit'])
+                root = fixture.root.resolve()
+                folder = private/('pair-'+slot)
+                folder.mkdir()
+                c.d.save(folder, 'proposal.json', proposal)
+                saved = folder/'proposal.json'
+                digest = v.sha(saved.read_bytes())
+                history = v.reviewed_history(root)[1]
+                original = (root/'results.jsonl').read_bytes()
+                path = root/f'evidence/calibration-{slot.lower()}.json'
+                with patch.object(c.d, 'ROOT', root), \
+                     patch.object(c.d, 'registered', side_effect=lambda: v.reviewed_history(root)), \
+                     patch.object(c, 'review', return_value=proposal) as review, \
+                     patch.object(c.d.journal, 'Journal') as factory:
+                    book = factory.return_value
+                    book.status.return_value = dict(pending=None, charged=v.verify(root)['summary']['total_units'])
+                    arguments = [private, folder, slot, private, private, private]
+                    with self.assertRaises(ValueError):
+                        record.calibration(*arguments, '0'*64)
+                    with patch.dict(pair['rows'][0]['rewards'], p2p_passed=0):
+                        saved.unlink()
+                        c.d.save(folder, 'proposal.json', proposal)
+                        with self.assertRaises(ValueError):
+                            record.calibration(*arguments, v.sha(saved.read_bytes()))
+                    saved.unlink()
+                    c.d.save(folder, 'proposal.json', proposal)
+                    self.assertEqual((root/'results.jsonl').read_bytes(), original)
+                    self.assertFalse(path.exists())
+                    record.calibration(*arguments, digest)
+                    review.assert_called_with(*arguments)
+                    self.assertEqual(v.artifact(root, str(path.relative_to(root)), digest), proposal)
+                    self.assertEqual(v.reviewed_history(root)[1], history)
+                    self.assertNotIn(f'{stage}/{version}/linux/{name}', v.verify(root)['missing'])
+                    with self.assertRaises(ValueError):
+                        record.calibration(*arguments, digest)
+                    book.close_reviewed.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main()
