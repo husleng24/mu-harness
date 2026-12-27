@@ -72,3 +72,11 @@ reply_bytes = client.exchange(request_id, body_bytes)
 ## 2026-12-27 服务复核
 
 [公开价格表](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)和[更新记录](https://api-docs.deepseek.com/zh-cn/updates/)当日列出的 deepseek-flash 版本仍为 DeepSeek-V4.1-Flash-1214，支持 Chat 和 Responses。每百万 token 按输入命中、未命中、输出计价，空闲时段 ¥0.02、¥1、¥4，高峰 ¥0.04、¥2、¥8，与授权中的核销及预留费率相符。仅根据公开材料判断，未核验账户余额和实际响应。计划只能在已核对的空闲服务窗口内派发。合成条款不提供账户授权，真实传输在创建计量器前拒绝 synthetic 标记。`python3 -B benchmarks/goal/test_transport.py` 12 项通过，含该反例。
+
+## 试次原始时限
+
+前置校验原先只对照当前时间和服务窗口。模拟首个请求在 1000 ms 预留，试次最长 3999 ms，窗口结束于 5000 ms。时钟走到 4998 ms 时，第二请求可以把截止时间设到 5000 ms，超出原试次 1 ms。另一个反例在等待账本时已经过期。二者在修复前都未能正确拒绝。
+
+`Journal.reserve` 在创建预留的同一事务内读取原试次起点。派发必须满足当前时间小于请求截止，且截止不晚于首个预留时刻加试次时限和登记窗口结束两者中的较早值。账本重开、同进程重复调用均适用。事务前或事务内失败不新增待核销请求，提交后失去时效仍保留未决并停止。两项回归和原窗口内正例均通过。只使用临时合成账本。
+
+`python3 -B -m unittest discover -s benchmarks/goal` 通过 201 项。`python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41` 返回 1，PARTIAL，24 个首试均未开始，消费 0。

@@ -79,6 +79,49 @@ class MeterTests(unittest.TestCase):
         self.assertNotIn('fixture', v.canonical(events))
         self.assertEqual(v.account(events, self.book.policy, dict(units=0, requests=set())), 3608)
 
+    def test_reopened_attempt_cannot_renew_its_clock(self):
+        # Only one millisecond remains in the attempt, but two in the price window.
+        folder = self.folder/'short'
+        folder.mkdir(mode=0o700)
+        plan = dict(self.manifest, policy=dict(self.manifest['policy'], max_ms=3999))
+        plan['plan_sha256'] = v.plan_digest(plan)
+        self.book = journal.create(folder, plan)
+        body = payload(wire('chat')[0])
+        reply = payload(wire('chat')[1])
+        gate = meter.Meter(self.book, POSITION, 'chat', self.approve, self.send)
+        self.assertEqual(gate.exchange('first', body), reply)
+        before = self.book.status()
+        self.now = 4998
+
+        def extend(*args):
+            return dict(self.approve(*args), deadline_ms=5000)
+
+        def instant(protocol, data, deadline):
+            self.sent.append(deadline)
+            return 200, reply
+
+        for book in (self.book, journal.Journal(folder, plan)):
+            with self.assertRaisesRegex(meter.Stopped, 'reservation'):
+                meter.Meter(book, POSITION, 'chat', extend, instant).exchange('late', body)
+            self.assertEqual(book.status(), before)
+            self.assertEqual(len(book.events(POSITION)), 1)
+            self.assertEqual(self.sent, [body])
+
+        reopened = journal.Journal(folder, plan)
+        gate = meter.Meter(reopened, POSITION, 'chat', self.approve, instant)
+        self.assertEqual(gate.exchange('just-in-time', body), reply)
+        self.assertEqual(self.sent, [body, 4999])
+        self.assertEqual([e['reserved_ms'] for e in reopened.events(POSITION)], [1000, 4998])
+
+    def test_expiry_while_waiting_for_reservation_creates_no_hold(self):
+        gate = meter.Meter(self.book, POSITION, 'chat', self.approve, self.send)
+        with patch('time.time_ns', side_effect=[1_000_000_000, 4_999_000_000]):
+            with self.assertRaisesRegex(meter.Stopped, 'reservation'):
+                gate.exchange('expired', payload(wire('chat')[0]))
+        self.assertEqual(self.sent, [])
+        self.assertIsNone(self.book.status()['pending'])
+        self.assertEqual(self.book.events(POSITION), [])
+
     def test_preflight_scope_price_and_identity(self):
         base = payload(wire('chat')[0])
         for change in [dict(authorized=False), dict(isolated=False), dict(grader_ready=False),

@@ -93,7 +93,8 @@ class Meter:
                       'incomplete preflight')
 
             stage = 'reservation'
-            self.book.reserve(self.position, request_id, terms['max_input'], terms['max_output'])
+            self.book.reserve(self.position, request_id, terms['max_input'], terms['max_output'],
+                              deadline_ms=deadline)
             v.require(now <= time.time_ns() // 1_000_000 < deadline, 'expired after reservation')
             stage = 'transport'
             status, raw = self.send(self.protocol, body, deadline)
