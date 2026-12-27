@@ -17,6 +17,7 @@ import cli_receipt
 class PiJob(unittest.TestCase):
     def test_image_never_selects_a_different_client_or_empty_task(self):
         self.assertEqual(preflight.assignment(b'pi\nprompt', True), b'pi')
+        self.assertEqual(preflight.assignment(b'codex\nprompt', True), b'codex')
         self.assertEqual(preflight.assignment(b'mu-b\nprompt', False), b'mu-b')
         for name, cli in ((b'mu-a', True), (b'pi', False), (b'unknown', True)):
             with self.assertRaises(ValueError):

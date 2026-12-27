@@ -311,3 +311,9 @@ Pi 与 Codex 均由原有 `guest.Fixture` 解析 HTTP 请求、发出 SSE。新�
 [固定版命令钩子](https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/hooks/src/engine/command_runner.rs#L432-L469)以 shell 命令启动。[系统钩子配置](https://learn.chatgpt.com/docs/hooks)可保留在离线客机自身。`codex_bridge.py` 提供仅该客机内可用的固定回调和前台命令交接。监督者核对实际调用进程、父进程、身份、工作区、参数和连接关闭边界。命令文本来自实测的进程参数，不能从套接字请求另传。拒绝回答和命令退出数据分开。固定回调的读写上限为客机 1 MiB 请求和 128 KiB 前台反馈。回调进程等待监督者使用 600 秒钩子上限，项目命令仍由原 120 秒限制执行。
 
 `python3 -B benchmarks/clients/test_codex_bridge.py` 8 项通过。之前在一个线程顺序发送并读取 128 KiB 时因本地缓冲区不足而超时，改为并发读取同一原长样本，未改容量或超时。测试只使用匿名套接字及身份替身，不涉及实际特权接口。真实进程、系统钩子及内层沙箱通信仍待验。
+
+### 两个 CLI 共用的客机流程
+
+`cli_process.trial` 共用同一 HTTP 驱动、身份与启动记录、打开审批、子进程退出与结果确认。Pi 用继承套接字，Codex 用客机内的系统钩子和受控命令入口。`preflight.py --cli-study` 只在 Codex 的单任务客机安装固定钩子。`codex_job.command` 使用原版 `codex exec` 与工作区写模式，底层工作区仍受客机权限控制。HTTP 重试关闭，等待非流式核销后再传 SSE，空闲时限和任务上限同为 10800 秒，绝对截止时间仍从原启动时刻计算。核对命令参数、系统钩子和规范化配置摘要。
+
+`python3 -B benchmarks/clients/test_codex_job.py` 3 项，全部六组 Python 34+385+367+26+15+3 项，`sh -n benchmarks/clients/delivery_work.sh` 和差异检查均通过。仅为本地接线，未在真实 Codex 客机中验收，不据此登记 R41 传输控制。

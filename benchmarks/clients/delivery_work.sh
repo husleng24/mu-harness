@@ -23,7 +23,7 @@ if test -f /study-task; then
     IFS= read -r names </study-task
     case "$names" in
         mu-a|mu-b) test ! -e /cli-study ;;
-        pi) test "$(cat /cli-study)" = "$names" ;;
+        pi|codex) test "$(cat /cli-study)" = "$names" ;;
         *) exit 1 ;;
     esac
     votes=study
@@ -60,6 +60,7 @@ for name in $names; do
         umount /mnt/app
         test ! -e /sys/fs/cgroup/joint-project
         test ! -e /run/mu-shell.sock
+        test ! -e /run/codex-study.sock
         if [ "$rc" != 0 ]; then break 2; fi
     done
 done

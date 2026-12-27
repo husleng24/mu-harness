@@ -143,12 +143,13 @@ def machine(inputs, profile):
 
 
 CLI_MODULES = ("cli_frames.py", "cli_http.py", "cli_paths.py", "cli_process.py", "cli_stream.py", "pi_bridge.py", "pi_files.py",
-               "pi_job.py", "pi_session.py", "pi_callback.mjs", "pi_extension.mjs", "pi_operations.mjs")
+               "pi_job.py", "pi_session.py", "pi_callback.mjs", "pi_extension.mjs", "pi_operations.mjs",
+               "codex_job.py", "codex_session.py", "codex_bridge.py", "codex_feedback.py", "codex_patch.py")
 
 
 def assignment(task, cli):
     name, separator, prompt = task.partition(b"\n")
-    if (name not in ((b"pi",) if cli else (b"mu-a", b"mu-b")) or not separator
+    if (name not in ((b"pi", b"codex") if cli else (b"mu-a", b"mu-b")) or not separator
             or not 0 < len(prompt) <= 16384 or b"\0" in prompt):
         raise ValueError("Unexpected diagnostic assignment")
     prompt.decode()
@@ -223,12 +224,17 @@ def run(cache, inputs, runtime, profile, *, project=None, edits=False, delivery=
                     common = ("workspace_view.py", "native_shell.py", "native_project.py", "joint_project.py")
                     modules = ("native_channel.py", "native_frames.py") if study else (
                         "joint_shell.py", "edit_fixture.py", "edit_job.py", "delivery_fixture.py")
+                    shell = "native_shell.py"
                     if cli:
                         modules += CLI_MODULES
+                        if name == b"codex":
+                            shell = "codex_bridge.py"
+                            files.extend([(shell, "codex-hook", 0o100755),
+                                          ("codex_hooks.json", "etc/codex/hooks.json", 0o100444)])
                     files.extend((name, name, 0o100644) for name in common+modules)
                     job = "native_job.py" if study else "delivery_job.py"
                     files.extend([(job, "job", 0o100755), ("delivery_work.sh", "work-job", 0o100600),
-                                  ("native_shell.py", "proof-shell", 0o100755)])
+                                  (shell, "proof-shell", 0o100755)])
                 elif edits:
                     # There is no command interpreter available to the edit fixture.
                     image.add("proof-shell", 0o100755, b"#!/bin/sh\nexit 1\n")

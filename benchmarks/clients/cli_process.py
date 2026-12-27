@@ -1,6 +1,9 @@
 """Own the client and the HTTP driver only inside one dedicated CLI guest."""
 from contextlib import contextmanager
+import hashlib
 import os
+from pathlib import Path
+import tempfile
 import select
 import signal
 import socket
@@ -63,3 +66,47 @@ def pump(exit_fd, http, bridge):
             return
         else:
             bridge.handle()
+
+
+def trial(name, task, start, revision, deadline, limit, tokens, driver_env):
+    """One guest-only transport and collection lifecycle, with separate native client operations."""
+    import cli_frames
+    import cli_http
+
+    native_project._guest()
+    if name == 'pi':
+        import pi_job as client
+    else:
+        guest.check(name == 'codex', 'unknown CLI')
+        import codex_job as client
+
+    uid = guest.CLIENTS[name]
+    with Path(guest.ENTRY[name][-1]).open('rb') as source:
+        binary = hashlib.file_digest(source, 'sha256').hexdigest()
+    listener, driver = socket.socketpair()
+    with listener, driver, tempfile.TemporaryDirectory(prefix=name+'-') as location:
+        os.chown(location, uid, uid)
+        params = ['/usr/bin/setpriv', '--nnp', '/job', 'http', name, str(driver.fileno()), str(deadline), str(limit)]
+        with child(params, guest.DRIVER, driver_env, (driver.fileno(),)) as process:
+            driver.close()
+            service = cli_http.Supervisor(listener, deadline)
+            url = service.start()
+            with client.setup(Path(location), url, task, lambda: revision(start['head']), deadline, tokens) as context:
+                env, argv, config, fds, run = context
+                print('NATIVE_READY', name, hashlib.sha256(task).hexdigest(), start['head'], start['tree'],
+                      binary, limit, tokens, config, flush=True)
+                with guest.console() as ports, os.fdopen(os.dup(ports[0]), 'rb') as reader, \
+                        os.fdopen(os.dup(ports[0]), 'wb') as writer:
+                    console = cli_frames.Console(reader, writer)
+                    console.open(task)
+                    with child(argv, uid, env, fds, cwd='/src') as proc:
+                        exit_fd = os.pidfd_open(proc.pid)
+                        try:
+                            session = run(console, service, proc, exit_fd)
+                            rc = proc.wait(timeout=5)
+                        finally:
+                            os.close(exit_fd)
+            blocked = service.close()
+            guest.check(process.wait(timeout=5) == 0, 'failed HTTP driver')
+            service.stream.remaining()
+    return client.terminal(session, service.count, rc, blocked, limit)

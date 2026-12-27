@@ -44,7 +44,7 @@ def registered():
     name, task = path.read_bytes().split(b'\n', 1)
     check(0 < len(task) <= 16384 and b'\0' not in task)
     if Path('/cli-study').exists():
-        check(name == b'pi' and Path('/cli-study').read_bytes() == name+b'\n')
+        check(name in (b'pi', b'codex') and Path('/cli-study').read_bytes() == name+b'\n')
     else:
         check(name in (b'mu-a', b'mu-b'))
     return name.decode('ascii'), task
@@ -167,10 +167,10 @@ def trial(name, task):
           and os.statvfs(root/'.git').f_flag & os.ST_RDONLY and not os.statvfs(root).f_flag & os.ST_RDONLY)
     start = project._identity(project._baseline())
     clean_start(start)
-    if name == 'pi':
-        import pi_job
+    if name in guest.ENTRY:
+        import cli_process
         deadline = time.monotonic_ns()+SECONDS*10**9
-        terminal = pi_job.trial(task, start, revision, deadline, REQUESTS, TOKENS, ENV)
+        terminal = cli_process.trial(name, task, start, revision, deadline, REQUESTS, TOKENS, ENV)
         check(time.monotonic_ns() < deadline and not project.GROUP.exists())
         print('NATIVE_END', base64.b64encode(guest.compact(terminal).encode()).decode(), flush=True)
         return
@@ -222,15 +222,17 @@ def main(args):
     if not args:
         return guest.main(after_build=lambda: subprocess.run(['/joint-setup'], cwd='/',
                                                             stdin=subprocess.DEVNULL).returncode)
-    if name == 'pi' and args[0] == 'http':
+    if name in guest.ENTRY and args[0] == 'http':
         import cli_http
         check(len(args) == 5 and args[1] == name and int(args[4]) == REQUESTS)
         return cli_http.serve(name, *map(int, args[2:]))
-    if name == 'pi' and args[0] == 'launch':
+    if name in guest.ENTRY and args[0] == 'launch':
         guest.identity(guest.CLIENTS[name])
-        check(args[1] == name and args[2:4] == guest.ENTRY[name] and args[-2:] == ['--', task.decode()]
+        check(args[1] == name and args[2:2+len(guest.ENTRY[name])] == guest.ENTRY[name] and args[-2:] == ['--', task.decode()]
               and Path.cwd() == Path('/src') and Path.cwd().stat().st_uid == os.getuid()
               and not os.access(guest.PRIVATE, os.R_OK) and os.statvfs('.git').f_flag & os.ST_RDONLY)
+        if name == 'codex':
+            check(os.statvfs('.').f_flag & os.ST_RDONLY)
         os.execv(args[2], args[2:])
     if name in ('mu-a', 'mu-b') and len(args) == 3 and args[0] == 'driver':
         return driver(task, int(args[1]), int(args[2]))
@@ -246,7 +248,8 @@ def main(args):
         return trial(name, task)
     check(os.statvfs('/work').f_flag & os.ST_RDONLY)
     if op == 'frozen':
-        check(not project.GROUP.exists() and not os.path.lexists(native_shell.SOCKET))
+        check(not project.GROUP.exists() and not os.path.lexists(native_shell.SOCKET)
+              and not os.path.lexists('/run/codex-study.sock'))
         return
     check(op == 'collect')
     body, bundle = workspace_view.collect(8*1024*1024)

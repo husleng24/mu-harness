@@ -10,7 +10,8 @@ import sys
 import time
 
 if __name__ == '__main__':
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    # Both immutable helper entry points load modules from the guest root.
+    sys.path.insert(0, '/')
 import cli_stream
 import codex_feedback
 import guest
