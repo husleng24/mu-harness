@@ -305,3 +305,9 @@ Pi 与 Codex 均由原有 `guest.Fixture` 解析 HTTP 请求、发出 SSE。新�
 ### 正式输出上限与 Pi 配置
 
 `test_pi_job.py` 扩展后复现了首次接线沿用离线控制值的问题。原始预检把模型上下文写为 131072、输出上限写为 4096，与[本轮审批](approval.json)及[官方模型参数](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)不符。保留已冻结的 `guest.py` 与原有控制。正式 `pi_job.command` 从任务入口接收 393216 的输出上限，生成 1048576 上下文的提供商设置并纳入配置摘要。再次测试 `python3 -B benchmarks/clients/test_pi_job.py` 5 项和 `python3 -B benchmarks/goal/test_cli_request.py` 9 项通过。未由此推断 Pi 实际发送的字段，仍要求在客机实测并核对原始 `max_completion_tokens`。
+
+### Codex 客机命令交接
+
+[固定版命令钩子](https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/hooks/src/engine/command_runner.rs#L432-L469)以 shell 命令启动。[系统钩子配置](https://learn.chatgpt.com/docs/hooks)可保留在离线客机自身。`codex_bridge.py` 提供仅该客机内可用的固定回调和前台命令交接。监督者核对实际调用进程、父进程、身份、工作区、参数和连接关闭边界。命令文本来自实测的进程参数，不能从套接字请求另传。拒绝回答和命令退出数据分开。固定回调的读写上限为客机 1 MiB 请求和 128 KiB 前台反馈。回调进程等待监督者使用 600 秒钩子上限，项目命令仍由原 120 秒限制执行。
+
+`python3 -B benchmarks/clients/test_codex_bridge.py` 8 项通过。之前在一个线程顺序发送并读取 128 KiB 时因本地缓冲区不足而超时，改为并发读取同一原长样本，未改容量或超时。测试只使用匿名套接字及身份替身，不涉及实际特权接口。真实进程、系统钩子及内层沙箱通信仍待验。
