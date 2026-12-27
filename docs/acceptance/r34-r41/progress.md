@@ -9,11 +9,13 @@
 | R36 | PASS | 586636e | [构建控制](evidence/b-r36.json)、[独立复验及原判据失败](independent.md) | 无 | F 保持输入对应 |
 | R37 | PASS | 586636e | [交付控制](evidence/b-r37.json)、[组件](repository.md) | 无 | F 复测 |
 | R38 | PASS | 586636e | [跨平台核对](evidence/b-r38.json)、[双端清单](evidence/b-matrix.json) | 无 | F 复测 |
-| R39 | DOING | 586636e | [D1 配对](diagnosis.md#d1-的-ab-逐项比对) | D2、D3 的 B 版及归因 | 复核 Tengo B 首试 |
+| R39 | DOING | 586636e | [两对](report.md#r39-已核对的配对) | D3 的 B 版及归因 | 复核 Eicrud B 首试 |
 | R40 | WAITING | — | [预登记](manifest.json) | 真实归因、单一候选、D/V 首试 | 根据 R39 选择一个因素 |
 | R41 | WAITING | 0916d06 离线 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制) | F、正式三端预检、T、终验 | 核实正式同条件权限映射 |
 
 ## 恢复检查
+
+- 2026-12-27 `588e8f6` 后关闭 [D2/B](trials.md#d2-b-版首试)，5 个有效位置、2 个无效项，394 请求 ¥6.32102916，无未决效果。两项缓存命中，准备 97 秒。开始 [D3/B](https://github.com/husleng24/mu-harness/actions/runs/52109831572)（`r39-d3-b-01`），恢复时先查唯一账本、作业和回执，不再启动同一项。
 
 - 2026-12-27 `fdb1081` 后完成[单题交接的合成连接](connection.md#单题客户端的交接时序)，119 项离线通过，校准与正式客户端在不同入口各自核对依赖。D2/B 仍在原作业，下一步核对收尾和判分。保留题还需正式桌面和工作流接入。
 
