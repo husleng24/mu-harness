@@ -1,0 +1,39 @@
+#!/bin/sh
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LC_ALL=C TERM=dumb
+mount -t devtmpfs devtmpfs /dev
+mkdir -p /dev/pts /dev/shm
+mount -t devpts devpts /dev/pts -o mode=620,ptmxmode=666
+mount -t tmpfs tmpfs /dev/shm -o nodev,nosuid
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t tmpfs tmpfs /tmp -o nodev,nosuid,mode=1777
+mount -t tmpfs tmpfs /run -o nodev,nosuid
+ln -s /proc/self/fd /dev/fd
+ln -s /proc/self/fd/0 /dev/stdin
+ln -s /proc/self/fd/1 /dev/stdout
+ln -s /proc/self/fd/2 /dev/stderr
+test "$(uname -m)" = x86_64
+test "$(ls /sys/class/net)" = lo
+ip link set dev lo up
+echo "ARCH=$(uname -m) KERNEL=$(uname -r) NET=lo"
+if [ -e /sectors ]; then
+    insmod /virtio_blk.ko
+    # The virtio driver registers the block device asynchronously.
+    i=0
+    while [ ! -b /dev/vda ] && [ "$i" -lt 100 ]; do
+        sleep 0.05
+        i=$((i + 1))
+    done
+    test -b /dev/vda
+    test "$(cat /sys/block/vda/ro)" = 1
+    test "$(cat /sys/block/vda/size)" = "$(cat /sectors)"
+    echo "DISK=/dev/vda RO=1 SECTORS=$(cat /sectors)"
+else
+    test ! -b /dev/vda
+fi
+chmod 600 /dev/ttyS1
+rc=0
+/bin/sh -e /job </dev/null || rc=$?
+printf '%s' "$rc" >/dev/ttyS1
+poweroff -f

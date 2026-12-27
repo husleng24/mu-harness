@@ -1,0 +1,89 @@
+{
+  "D1": {
+    "id": "httpx-streaming-json-iteration",
+    "disk": {
+      "config_sha256": "6a1a4c89b26c0be7e26b760ce8b310b7cc68f930cce462efaaa3b2633a254955",
+      "disk_sha256": "f0634a7cb17bef7c742b003fc1e501a267bbdf1bc26bde680c2ab12e892a09d4",
+      "bytes": 969659392
+    },
+    "identity": {
+      "clean": true,
+      "head": "b5addb64f0161ff6bfe94c124ef76f6a1fba5254",
+      "tree": "31ba94512339180efacceacc0646b56ee15eba63",
+      "disk_sha256": "f0634a7cb17bef7c742b003fc1e501a267bbdf1bc26bde680c2ab12e892a09d4"
+    },
+    "patches": {
+      "nop": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "oracle": "e5c0c8b05b58adee89e56860a44324f9e8d325171927e56fc7ef0029f64f2438"
+    },
+    "jobs": {
+      "nop": {
+        "job_sha256": "d003d9943df28969880859a886a919ab73150196636e1062fe9755b7b990764a",
+        "initrd_sha256": "7baed732e7bb6548386f5314da4bbf72885e78f48c7712426bab7e6c6b7344d8"
+      },
+      "oracle": {
+        "job_sha256": "264ea61967d7a4bb53ef923ab54cd3213893a6aa05e04fb31cc5d80c819c19ae",
+        "initrd_sha256": "55eafcdbc28532477c70c5fe9a611bf4b35df91430f7275589eaed93c71f5403"
+      }
+    },
+    "verifier_sha256": "6a7815dbe3c2ac38984b3dcdddcf490a5fb5dad3ae0d235b358d543d14c02d48"
+  },
+  "D2": {
+    "id": "tengo-destructuring-bindings",
+    "disk": {
+      "config_sha256": "84f553981b0f496936ca1d2aaf251f0be7673c06e207e7845860b4b59a815fc1",
+      "disk_sha256": "19157d1e9d9acb09d9983bb0035b1fad896754a64970ad409101e59391ec2051",
+      "bytes": 834466816
+    },
+    "identity": {
+      "clean": true,
+      "head": "3cad0da7a51b1206c6f01e3f4fbb44b976d5275c",
+      "tree": "a8c6a82ceb4186b06c83b26a3a505bc5488c8063",
+      "disk_sha256": "19157d1e9d9acb09d9983bb0035b1fad896754a64970ad409101e59391ec2051"
+    },
+    "patches": {
+      "nop": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "oracle": "08cf4d836fe88494799ff94b277601572c0ce41851945fb16bde3283308aae9c"
+    },
+    "jobs": {
+      "nop": {
+        "job_sha256": "5b95452a1c3db08d8ff1f77f9ca55a3cf80affed81ccbb6b373af162a5f2dc6c",
+        "initrd_sha256": "f02c76731c50cfa8366f0214d7c545079bef8760ee8cc2f662133f677d1aa3ac"
+      },
+      "oracle": {
+        "job_sha256": "ff7e6f0307b831e625d1e463bea1155dd46cffd79f5b85510c5c5ed779a6e412",
+        "initrd_sha256": "e0fc627b6b2e0f12ddc5e27213c83e86646109ea99696f64bf6ac33e6d872543"
+      }
+    },
+    "verifier_sha256": "09d672f7ad026c27023f244774c3eafce4142a53e04a3694a813527798a5a90c"
+  },
+  "D3": {
+    "id": "eicrud-keyset-pagination-cursor",
+    "disk": {
+      "config_sha256": "6da49d54a4d87382e407d946b90ea01aeed111ca6a84c46bbdf58391b0cd2a79",
+      "disk_sha256": "8a261adfd2b43fb067db945dcd2a7efb97ee3f8cc92e48a9b9e33a5f4e4422fd",
+      "bytes": 1295144960
+    },
+    "identity": {
+      "clean": true,
+      "head": "68dafce500a85227b996d8fcab466d7a0c88809e",
+      "tree": "37fce9c392a1ee93ff556365c8053b3b1abe470d",
+      "disk_sha256": "8a261adfd2b43fb067db945dcd2a7efb97ee3f8cc92e48a9b9e33a5f4e4422fd"
+    },
+    "patches": {
+      "nop": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "oracle": "5a8a630ce8f26bb30d19c252e21ccb556d58c4d58773a9013d9ed295156849ff"
+    },
+    "jobs": {
+      "nop": {
+        "job_sha256": "dcffa6d984531e8fd618277266c24dd95c826f2f3a7cb375080eff390acc9817",
+        "initrd_sha256": "7d4bbc1a900d7e98f6e6e7542ac43e25d2607a9ee998123d3f15151d45779c18"
+      },
+      "oracle": {
+        "job_sha256": "c36e911b536fd5dbba5511f2a1f74699d50788e86eb2664bda9c502c0dcf6323",
+        "initrd_sha256": "06d6e0c0595bb928214569c03fb3b427f8e71514d5b5dade70007674c042a5f7"
+      }
+    },
+    "verifier_sha256": "d3c8becf4c159fcadd18754ec95c46bd5b70f443869eb2b5f5e69a105c9b272f"
+  }
+}
