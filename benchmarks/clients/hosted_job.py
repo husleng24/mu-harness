@@ -154,6 +154,58 @@ def _render(template, before, pin, slot, client, *, cached=False):
     return template
 
 
+MATRIX = {
+    'B': bytes.fromhex('ad267a9fe1500c6e765d18ebfffeab782a68c838c79f5bbb0d745fb00105c150'),
+    'C': bytes.fromhex('e0684b201125cc700030ad3197072533cbd34d0a1e8cd928140057f994d8210e'),
+}
+
+
+def _matrix(template, before):
+    """Retain only checkout and KVM setup. No endpoint, credentials, task inputs or disk cache."""
+    header, _ = template.split(b'      - name: Prepare disposable test identity and fixed endpoint')
+    field, = re.findall(rb"github.event.before == '[a-f0-9]{40}'", header)
+    header = header.replace(field, f"github.event.before == '{before}'".encode())
+    header = header.replace(b'HTTPX native rehearsal', b'Offline product verification')
+    return header + TOOLS_ONLY + b"""      - name: Verify in disconnected disposable guests
+        run: |
+          set -euo pipefail
+          test "${{ runner.environment }}" = github-hosted
+          test "$(uname -m)" = x86_64
+          umask 077
+          env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB tests/guest/amd64/matrix.py "$RUNNER_TEMP/mu-public/tools/client" "$RUNNER_TEMP/matrix"
+      - name: Publish offline counters
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-verification
+          path: ${{ runner.temp }}/matrix/*.json
+          if-no-files-found: error
+          retention-days: 1
+      - name: Clear offline counters
+        if: always()
+        run: rm -rf -- "${RUNNER_TEMP:?}/matrix"
+"""
+
+
+def _last_validation(report):
+    _check(report and report.get('slot') == 'V3' and report['client'] == 'mu-b' and report['product'] == 'C')
+
+
+def render_matrix(before):
+    _check(re.fullmatch('[0-9a-f]{40}', before))
+    source, _, report, cached = _history(before)
+    _check(cached)
+    _last_validation(report)
+    return _matrix(source, before)
+
+
+def verify_matrix(head, version):
+    _check(re.fullmatch('[0-9a-f]{40}', head) and version in MATRIX)
+    _, _, report, _ = _history(head)
+    _check(report and report.get('offline') and report['product'] == version)
+    return report
+
+
 def _history(head):
     source = _git('cat-file', 'blob', BASE+':'+WORKFLOW)
     _check(f'branches: [{BRANCH}]'.encode() in source and f"github.ref == 'refs/heads/{BRANCH}'".encode() in source)
@@ -177,6 +229,15 @@ def _history(head):
                 locked, last, report = C_TREE, commit, None
                 continue
             raw = _git('cat-file', 'blob', commit+':'+WORKFLOW)
+            actual = _tree(commit)
+            if actual in MATRIX.values():
+                _check(phase == 'V' and cached and products is RECHECK and raw == _matrix(source, parent))
+                _last_validation(report)
+                version, = [key for key, value in MATRIX.items() if value == actual]
+                phase, locked, last = 'offline', actual, commit
+                report = dict(offline=True, before=parent, head=commit, tree=tree, branch=BRANCH,
+                              workflow_sha256=hashlib.sha256(raw).hexdigest(), product=version)
+                continue
             match, = ARGS.findall(raw)
             slot, client, pin = [part.decode() for part in match]
             if not client:
@@ -189,12 +250,9 @@ def _history(head):
                 cached, locked = True, CACHE_TREE
             elif not cached and slot == 'D3':
                 locked = DATABASE_TREE
-            actual = _tree(commit)
-            # Validation alternates products. Once the final series begins,
-            # every subsequent assignment must use the same measured tree.
-            if phase == 'V' and actual in FINAL.values():
-                _check(products is RECHECK and report['slot'] == 'V3' and report['client'] == 'mu-b'
-                       and report['product'] == 'C' and slot == 'D1')
+            # The offline job and every final client use the same measured product.
+            if phase == 'offline':
+                _check(slot == 'D1' and actual == FINAL[report['product']])
                 products, locked, phase = FINAL, actual, 'control'
             if client in ('pi', 'codex'):
                 _check(products is FINAL)
@@ -242,7 +300,7 @@ def verify(head, pin, slot, client, *, version=None):
     """Return a redacted summary for a direct, single-parent, reviewed job commit."""
     _selection(head, pin, slot, client)
     _, _, report, _ = _history(head)
-    _check(report and (report['pin'], report['slot'], report['client']) == (pin, slot, client))
+    _check(report and not report.get('offline') and (report['pin'], report['slot'], report['client']) == (pin, slot, client))
     if report.get('control') or slot[0] == 'T' or (slot[0] == 'V' and client == 'mu-b'):
         _check(version in VALIDATION and report.get('product') == version)
     return report

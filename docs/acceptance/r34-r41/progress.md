@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-28 `python3 -IB benchmarks/goal/runner_export.py matrix B <new>`（再以 C 单独运行），在各自已核准的 V 源码树叠加并重取归档，以 `matrix.files` 复算 548 个输入的模式、长度和摘要。只有 61 个增补文件，未加研究记录和题库。`python3 -B benchmarks/clients/test_hosted_job.py` 14 项、`python3 -B -m unittest discover -s tests/guest -p test_matrix.py` 3 项通过，含客机权限标志不跨任务保留、未知输出字段不公开、退出和清理确认。六套完整离线测试 34+392+375+26+18+3 共 848 项通过。只允许 V3/C 后原分支一次离线终验转入同一版本的 D1 三端对照，尚未选择 F 或推送终验。V2/B 仍在途，禁止重启或并发派发。
+
 - 2026-12-28 `6a1fc4c` 后[V2/C](trials.md#v2-c-首试)登记完成。15 条关闭，12 项有效，3 项外部中断，余 ¥15.06597140，预留 0。`python3 -IB benchmarks/goal/diagnostic_driver.py status "$private"` 后核实 `r40-v2-b-01`。下一位置 R40/V2/B。
 
 - 2026-12-28 `fd5481c` 后[外部客户端判题](clients.md#外部客户端正式判题) 845 项离线回归通过。V2/C 70 次核销，累计 ¥14.93402860，预留 0。恢复先查 `r40-v2-c-01` 和账本，复核独立判题与清理。

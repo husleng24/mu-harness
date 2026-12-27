@@ -96,6 +96,41 @@ def clients(folder, version):
         shutil.copyfile(source, target/name)
 
 
+def matrix(folder, version):
+    """Prepare the build tests alongside already published product files and historical controls."""
+    from clients import preflight
+    from clients import hosted_job
+    from amd64 import matrix as suites
+    validation(folder, version)
+    client = folder/'benchmarks/clients'
+    lock = v.parse((client/'sources.json').read_bytes())['mu-b']
+    commit = lock['commit']
+    published = preflight.guest.snapshot(hosted_job.AFTER_PROBE, 'clean')
+    manifest = {}
+    for name, (mode, data) in preflight.guest.snapshot(commit, 'clean').items():
+        if not suites.selected(name):
+            continue
+        manifest[name] = [mode, len(data), v.sha(data)]
+        if name.split('/')[0] in suites.PRODUCT or published.get(name) == (mode, data):
+            continue
+        v.require('/evidence/' not in name and not name.endswith(('.jsonl', '.zip', '.gz')),
+                  'unexpected study artifact in matrix overlay')
+        if name in ('tests/guest/verify.sh', 'tests/guest/supervisor.py'):
+            target = folder/name
+        else:
+            target = client/'verification'/name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        target.chmod(mode & 0o777)
+    product = {n: value for n, value in manifest.items() if n.split('/')[0] in suites.PRODUCT}
+    v.require(len(product) == lock['count'] and v.sha(suites.canonical(product)) == lock['digest'],
+              'different product in final release')
+    (client/'matrix.json').write_bytes(suites.canonical(dict(commit=commit, source=manifest))+b'\n')
+    guest = folder/'tests/guest'
+    (guest/'amd64').mkdir(parents=True)
+    shutil.copyfile(Path(suites.__file__), guest/'amd64/matrix.py')
+
+
 def probe(folder):
     """Only a diagnostic overlay, applied on top of the validation B tree."""
     package = folder/'benchmarks/goal'
@@ -142,5 +177,7 @@ if __name__ == "__main__":
         validation(Path(sys.argv[3]), sys.argv[2])
     elif len(sys.argv) == 4 and sys.argv[1] == 'clients':
         clients(Path(sys.argv[3]), sys.argv[2])
+    elif len(sys.argv) == 4 and sys.argv[1] == 'matrix':
+        matrix(Path(sys.argv[3]), sys.argv[2])
     else:
-        sys.exit("expected OUTPUT or validation|clients B|C OUTPUT")
+        sys.exit("expected OUTPUT or validation|clients|matrix B|C OUTPUT")

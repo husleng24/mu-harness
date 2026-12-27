@@ -270,21 +270,39 @@ class HostedJob(unittest.TestCase):
         self.files[A] = FIXTURE.replace(b'  "$root"', b'benchmarks/clients/native_runner.py\n  "$root"')
         self.tree[C] = b'100644 blob '+C.encode()+b'\tprobe.py\0'
         d, e, f, g = (str(i)*40 for i in range(4, 8))
-        self.parents.update({d: C, e: d, f: e, g: f})
+        offline = '8'*40
+        self.parents.update({d: C, offline: d, e: offline, f: e, g: f})
+        self.tree[offline] = b'100644 blob '+offline.encode()+b'\tmatrix.py\0'
         self.tree[d] = b'100644 blob '+d.encode()+b'\tmodule.py\0'
         self.tree[e] = self.tree[f] = self.tree[g] = b'100644 blob '+e.encode()+b'\tmodule.py\0'
         with patch.object(job, 'BEFORE_CACHE', A), patch.object(job, 'CACHE_TREE', job._tree(B)), \
                 patch.object(job, 'PROBE', job._tree(C)), patch.object(job, 'AFTER_PROBE', C), \
                 patch.object(job, 'RECHECK', {'B': b'b'*32, 'C': job._tree(d)}), \
+                patch.object(job, 'MATRIX', {'B': job._tree(offline), 'C': b'9'*32}), \
                 patch.object(job, 'FINAL', {'B': job._tree(e), 'C': b'c'*32}):
             self.files[B] = job.render(A, PIN, 'D3', 'mu-a')
             self.files[C] = job.render(B, NEXT, 'V1', 'calibration')
             for slot in ('V1', 'V3'):
                 self.files[d] = job.render(C, '3'*64, slot, 'mu-b')
-                self.files[e] = job.render(d, '4'*64, 'D1', 'pi')
                 if slot == 'V1':
                     with self.assertRaises(ValueError):
-                        job.verify(e, '4'*64, 'D1', 'pi', version='B')
+                        job.render_matrix(d)
+            raw = self.files[offline] = job.render_matrix(d)
+            for secret in (b'--pin', b'--slot', b'cloudflared', b'mu-public-disk'):
+                self.assertNotIn(secret, raw)
+            self.assertIn(b'tests/guest/amd64/matrix.py', raw)
+            self.assertTrue(job.verify_matrix(offline, 'B')['offline'])
+            with self.assertRaises(ValueError):
+                job.verify_matrix(offline, 'C')
+            with self.assertRaises(ValueError):
+                job.verify(offline, '3'*64, 'V3', 'mu-b', version='C')
+            with patch.dict(self.files, {offline: raw+b'\n'}), self.assertRaises(ValueError):
+                job.verify_matrix(offline, 'B')
+            with self.assertRaises(ValueError):
+                job.render(offline, NEXT, 'D1', 'pi')
+            self.files[e] = job.render(offline, '4'*64, 'D1', 'pi')
+            with patch.dict(job.MATRIX, B=b'9'*32, C=job._tree(offline)), self.assertRaises(ValueError):
+                job.verify(e, '4'*64, 'D1', 'pi', version='B')
             for bad in (None, 'C'):
                 with self.assertRaises(ValueError):
                     job.verify(e, '4'*64, 'D1', 'pi', version=bad)
