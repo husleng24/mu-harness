@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from goal.native_feedback import check, v
+from goal.native_feedback import check, recent, v
 
 
 TASK = 'read\n文件\n'.encode()
@@ -64,6 +64,56 @@ class NativeFeedback(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check(body(FIRST, feedback('one'), BATCH, feedback('two', status, reason), feedback('three')),
                       TASK, BATCH, 3, {2: True})
+
+    def test_only_registered_candidate_configuration_enables_extension(self):
+        plan = dict(versions=dict(C=dict(config_sha256='c'*64), F=dict(config_sha256='b'*64)))
+        for position in ('R34/D1/A', 'R39/D1/B', 'R40/V1/B', 'R41/T2/F'):
+            self.assertFalse(recent(plan, position))
+        for position in ('R40/D1/C', 'R40/V1/C'):
+            self.assertTrue(recent(plan, position))
+        plan['versions']['F']['config_sha256'] = 'c'*64
+        self.assertTrue(recent(plan, 'R41/T2/F'))
+
+    def test_third_group_is_version_and_byte_bounded(self):
+        def raw(first, middle):
+            return body(FIRST, feedback('one', output=first), FIRST, feedback('one', output=middle),
+                        FIRST, feedback('one', output='x'))
+
+        def verify(packet, extended=True):
+            check(packet, TASK, FIRST, 5, {1: True}, extended=extended)
+
+        good = raw('界'*2731, 'y'*57342)
+        verify(good)
+        for data, flag in [(good, False), (good, 1), (raw('x'*8192, 'y'), True),
+                           (raw('界'*2731, 'y'*57343), True)]:
+            with self.assertRaises(ValueError):
+                verify(data, flag)
+
+    def test_rebuilt_three_groups_link_all_actions_to_their_decisions(self):
+        def verify(view, *, extended=True, vote=False):
+            data = body(dict(role='user', content=v.canonical(view)))
+            check(data, TASK, BATCH, 7, {1: True, 2: vote}, extended=extended)
+
+        view = projection()
+        rows = view['records']
+        rows[2]['output'] = 'x'*8193
+        for row in rows[3:]:
+            row['record'] += 3
+            row['request'] += 2
+            if 'model_request' in row:
+                row['model_request'] += 2
+        rows[3:3] = [dict(rows[0], record=7, request=5), dict(rows[1], record=8, request=5),
+                     dict(rows[2], record=9, request=6, model_request=5, output='y')]
+        view['source_revision'] = 15
+        verify(view)
+        for kwargs in (dict(extended=False), dict(vote=True)):
+            with self.assertRaises(ValueError):
+                verify(view, **kwargs)
+        for idx, key, value in [(0, 'request', 4), (1, 'action', 2), (2, 'output', 'x'*8192),
+                                (3, 'request', 6), (4, 'request', True), (5, 'model_request', 3),
+                                (5, 'output', 'y'*57344), (7, 'arguments', '{}'), (9, 'action', 2)]:
+            with self.assertRaises(ValueError):
+                verify(dict(view, records=rows[:idx]+[{**rows[idx], key: value}]+rows[idx+1:]))
 
     def test_votes_bind_every_observation(self):
         valid = body(FIRST, feedback('one', 'denied', 'permission denied'))

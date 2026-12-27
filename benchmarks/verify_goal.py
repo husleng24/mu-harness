@@ -1217,7 +1217,13 @@ def _review(root):
         if 'native_builds' in m and position in MU_TRIALS and scored['success'] is None:
             from goal import hosted_proof
             path = hosted_proof.path(task, version, number)
-            run = hosted_proof.interrupted(parse(evidence_bytes(root, path)), data, m['policy'])
+            interruption = parse(evidence_bytes(root, path))
+            run = hosted_proof.interrupted(interruption, data, m['policy'])
+            if interruption['trace']['phase'] == 'outer_feedback_window_rejected':
+                probe = hosted_proof.check_window_probe(root, interruption['trace'], data, interruption['job']['head'])
+                require(probe != run and (probe not in hosted_runs or (position, number+1) in revisions),
+                        'reused diagnostic probe')
+                hosted_runs.add(probe)
             require(run not in hosted_runs and path not in files, 'reused hosted interruption')
             hosted_runs.add(run)
             files.add(path)

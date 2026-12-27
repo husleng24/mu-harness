@@ -10,10 +10,14 @@
 | R37 | PASS | 586636e | [交付控制](evidence/b-r37.json)、[组件](repository.md) | 无 | F 复测 |
 | R38 | PASS | 586636e | [跨平台核对](evidence/b-r38.json)、[双端清单](evidence/b-matrix.json) | 无 | F 复测 |
 | R39 | PASS | 586636e | [三对实测及反例](diagnosis.md#r39-结论) | 无 | 保留未知项及大批量反例 |
-| R40 | DOING | 378b267 | [冻结记录](candidate.md#冻结-c) | D/C、V 两臂 | 顺序执行 D1/C |
+| R40 | WAITING | 378b267 | [冻结记录](candidate.md#冻结-c)、[D1 中断与预检](trials.md#d1-c-首试的外部校验中断) | D/C、V 两臂 | 等待 D1/C 单项替代授权 |
 | R41 | WAITING | 0916d06 离线 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制) | F、正式三端预检、T、终验 | 核实正式同条件权限映射 |
 
 ## 恢复检查
+
+- 2026-12-27 `96a34bd` 后 [R40/D1/C 首试外部中断](trials.md#d1-c-首试的外部校验中断)已按 `c9689fd1` 单独关账，9 次尝试、6/24 有效、0 成功、余 ¥22.68973272，无预留或运行中请求。仅修改桌面测量，冻结 C 不变。`52115235816` 在相同二进制完成三组合成预检，零付费。`benchmarks/test_verify_goal.py` 和 `unittest discover` 的 `benchmarks/{goal,clients,diagnosis}`、`tests/{guest,restricted}` 分别通过 34、346、285、24、15、3 项。总检 `PARTIAL`，`results.jsonl` 摘要 `52eda5820ee72c6b2e9bce6941d63356dd7ca1c241362061fd92dd9cc4b140a8`。不复用 A 替代授权。未获批准前不登记替代，不派发，不开 V/T。
+
+- 2026-12-27 `96a34bd` 后 `R40/D1/C` 首试 `52113641931` 命中[两项缓存](evidence/cache-d1-c-1.json)。Mac `attempt.py:133 → native_feedback.py:128` 在第 8 次派发前报错，46 次收发成对。7 次已核销 ¥0.02494592，累计 471 次 ¥7.31026728，预留 0。末批 Bash 拒绝，两次读取获准，缺少末批观察、终态和判题。作业取消，清理成功。保留原始证据，不重发，未判定替代。
 
 - 2026-12-27 `f7e0b1c` 后冻结 `378b267`，本机 67 项、托管 8 项通过。账本仍为 464 次、¥7.28532136。下一项 `R40/D1/C`，目录 `r40-d1-c-01`。每次恢复先用 `diagnostic_driver.py status` 和作业检查排除未决项。
 

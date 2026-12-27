@@ -1,7 +1,7 @@
 """Bind one measured attempt to verified evidence and an existing private journal."""
 from clients import attempt_wire
 from clients.exchange import ClientExchange, protocol_for
-from . import journal, meter, transport
+from . import journal, meter, native_feedback, transport
 from .journal import v
 
 PLATFORM = ('max_tokens', 'accelerator', 'cpu', 'memory_bytes', 'network', 'scope_sha256', 'toolchain_sha256')
@@ -49,6 +49,7 @@ class Attempt:
                                         revoked=lambda: self._stopped)
         self._binding = ClientExchange(client, gate, max_tokens=max_tokens)
         self._position = position
+        self._extended = native_feedback.recent(plan, position)
         self._count = 0
         self._client = client
         self._prompt = plan['tasks'][task]['prompt_sha256']
@@ -128,9 +129,9 @@ class Attempt:
 
         def post(body):
             nonlocal proposals, previous, next_request
-            from . import native_feedback
             v.require(not self._stopped, 'revoked submission')
-            native_feedback.check(body, task, previous, next_request if previous else 0, votes)
+            native_feedback.check(body, task, previous, next_request if previous else 0, votes,
+                                  extended=self._extended)
             if self._count:
                 v.require(proposals, 'model request after terminal reply')
                 next_request += 1+len(proposals)

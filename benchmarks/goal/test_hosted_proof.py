@@ -53,6 +53,34 @@ class HostedProof(unittest.TestCase):
                 hosted_proof.interrupted(proof, data, policy)
             proof[section][field] = original
 
+    def test_external_gate_stop_needs_independent_page_and_intent_checks(self):
+        root = Path(__file__).resolve().parents[2]/'docs/acceptance/r34-r41'
+        proof = v.parse((root/'evidence/hosted-d1-c-1.json').read_bytes())
+        data = v.parse((root/'evidence/trial-r40-d1-c-1.json').read_bytes())
+        policy = v.parse((root/'manifest.json').read_bytes())['policy']
+        self.assertEqual(hosted_proof.interrupted(proof, data, policy), proof['job']['run'])
+        trace = proof['trace']
+        pages = trace['public_pages']
+        head = proof['job']['head']
+        self.assertNotEqual(hosted_proof.check_window_probe(root, trace, data, head), proof['job']['run'])
+        for forged in (dict(trace, control_sha256='a'*64), dict(trace, preflight_sha256='b'*64)):
+            with self.assertRaises(ValueError):
+                hosted_proof.check_window_probe(root, forged, data, head)
+        with self.assertRaises(ValueError):
+            hosted_proof.check_window_probe(root, trace, dict(data, binary_sha256='a'*64), head)
+        for section, key, value in [
+                (pages, 'final_bytes', [10, 10, 10]), (pages, 'reviewed_windows', []),
+                (pages, 'intact_estimate', 0), (pages, 'observed_bytes', [[1], [1]]),
+                (trace, 'missing_packet', False), (trace, 'frames', ['Diagnostic stopped ValueError']),
+                (trace, 'final_intents', [[21, 'bash', True]]), (trace, 'sent', 47),
+                (trace, 'git_approvals', 1), (trace, 'gate_sha256', '1'*64),
+                (data, 'trial', 2), (proof['job'], 'clean', 'skipped')]:
+            saved, section[key] = section[key], value
+            data.update(fault_proof_sha256=v.object_digest(proof), trace_sha256=v.object_digest(trace))
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                hosted_proof.interrupted(proof, data, policy)
+            section[key] = saved
+
     def test_missed_body_after_denial_is_not_execution(self):
         root = Path(__file__).resolve().parents[2]/'docs/acceptance/r34-r41'
         proof = v.parse((root/'evidence/hosted-d1-a-1.json').read_bytes())

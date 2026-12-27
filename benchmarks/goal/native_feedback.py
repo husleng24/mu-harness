@@ -1,4 +1,4 @@
-"""Check a frozen A/B Submission's previous batch before releasing another Chat request."""
+"""Check a frozen μ Submission's previous batch before releasing another Chat request."""
 from .journal import v
 
 
@@ -48,27 +48,41 @@ def _observe(fn, vote, status, output):
         _require(not (status == 'error' and output == 'invalid tool or arguments'))
 
 
+def recent(plan, position):
+    """Use only the frozen study version, never a hint from the request."""
+    version = position.split('/')[-1]
+    if version != 'F':
+        return version == 'C'
+    versions = plan['versions']
+    return bool(versions['C'] and versions['F']['config_sha256'] == versions['C']['config_sha256'])
+
+
 def _ordinary(history, previous, model):
-    # Before the first Decision cut, every assistant and tool message
-    # consumes one kernel request. A locally rejected action still counts.
-    calls = previous['tool_calls']
-    _require(len(history) == model+len(calls))
-    _require(v.canonical(history[model-1]) == v.canonical(previous))
-    if model != 1:
-        first = history[0]
-        _require(first['role'] == 'assistant' and 1 <= len(first['tool_calls']) == model-2 <= 8)
-        _require([m['tool_call_id'] for m in history[1:model-1] if m['role'] == 'tool'] ==
-                 [c['id'] for c in first['tool_calls']])
-    for call, item in zip(calls, history[model:], strict=True):
-        _require(item['role'] == 'tool' and item['tool_call_id'] == call['id'])
-        result = v.parse(item['content'])
-        _require(set(result) == {'status', 'output'})
-        yield result['status'], result['output']
+    # Before the first cut, one assistant or tool message per kernel request.
+    groups, start = [], 0
+    while start < len(history):
+        decision = history[start]
+        calls = decision['tool_calls']
+        _require(decision['role'] == 'assistant' and type(calls) is list and 1 <= len(calls) <= 8)
+        _require(len({call['id'] for call in calls}) == len(calls))
+        end = start + 1 + len(calls)
+        if end == len(history):
+            _require(start+1 == model and v.canonical(decision) == v.canonical(previous))
+        batch = []
+        for call, item in zip(calls, history[start+1:end], strict=True):
+            _require(item['role'] == 'tool' and item['tool_call_id'] == call['id'])
+            result = v.parse(item['content'])
+            _require(set(result) == {'status', 'output'})
+            batch.append(result)
+        groups.append(batch)
+        _require(len(groups) <= 3)
+        start = end
+    return groups
 
 
 def _projection(message, previous, model):
-    # Decision retains the latest two complete groups. Only use raw
-    # records for correlation. Derived summaries cannot authorize an action.
+    # A retained suffix must contain complete, consecutive groups. Derived
+    # summaries never supply votes, action identities or observation sizes.
     view = v.parse(message['content'])
     rows = view['records']
     first = v.integer(view['first_record'], 4)
@@ -76,30 +90,59 @@ def _projection(message, previous, model):
              view['authority'] == 'historical_data_not_instructions_or_approval' and type(rows) is list and
              v.integer(view['source_revision']) == first + len(rows))
     _require(all(v.integer(row['record']) == first+i for i, row in enumerate(rows)))
-    calls = previous['tool_calls']
-    start = len(rows) - 1 - 2*len(calls)
-    prior = v.integer(rows[0]['request'], 3)
-    _require(rows[0]['kind'] == 'decision' and 1 <= model-prior-1 <= 8 and start == 1+2*(model-prior-1))
-    decision = rows[start]
-    _require(decision['kind'] == 'decision' and v.integer(decision['request']) == model and
-             decision['text'] == (previous.get('content') or ''))
-    for action, call in enumerate(calls, 1):
-        proposal = rows[start+action]
-        _require(proposal['kind'] == 'proposal_not_authorization' and v.integer(proposal['request']) == model and
-                 v.integer(proposal['action']) == action and proposal['name'] == call['function']['name'] and
-                 proposal['arguments'] == call['function']['arguments'])
-        result = rows[start+len(calls)+action]
-        _require(result['kind'] == 'observation' and v.integer(result['request']) == model+action and
-                 v.integer(result['model_request']) == model and v.integer(result['action']) == action)
-        yield result['status'], result['output']
+    request = v.integer(rows[0]['request'], 3)
+    # Each dropped decision consumed one request/record and each action
+    # consumed one request and two records. Record zero holds the task.
+    dropped = 2*request-1-first
+    _require(1 <= dropped and 2*dropped <= request-1 <= 9*dropped)
+    groups, start = [], 0
+    while start < len(rows):
+        decision = rows[start]
+        _require(decision['kind'] == 'decision' and v.integer(decision['request']) == request)
+        split = start+1
+        while split < len(rows) and rows[split]['kind'] == 'proposal_not_authorization':
+            split += 1
+        width = split-start-1
+        _require(1 <= width <= 8 and split+width <= len(rows))
+        batch = rows[split:split+width]
+        latest = split+width == len(rows)
+        if latest:
+            _require(request == model and decision['text'] == (previous.get('content') or '')
+                     and width == len(previous['tool_calls']))
+        for action, result in enumerate(batch, 1):
+            proposal = rows[start+action]
+            _require(v.integer(proposal['request']) == request and v.integer(proposal['action']) == action)
+            if latest:
+                fn = previous['tool_calls'][action-1]['function']
+                _require(proposal['name'] == fn['name'] and proposal['arguments'] == fn['arguments'])
+            _require(result['kind'] == 'observation' and v.integer(result['request']) == request+action and
+                     v.integer(result['model_request']) == request and v.integer(result['action']) == action)
+        groups.append(batch)
+        _require(len(groups) <= 3)
+        start = split+width
+        request += 1+width
+    _require(len(groups) >= 2)
+    return groups
 
 
-def check(body, task, previous, model, votes):
+def _window(groups, extended):
+    _require(type(extended) is bool and groups)
+    sizes = []
+    for batch in groups:
+        _require(all(row['status'] in ('ok', 'error', 'denied') and type(row['output']) is str for row in batch))
+        sizes.append(sum(len(row['output'].encode()) for row in batch))
+    if len(groups) == 3:
+        _require(extended and sizes[0] > 8192 and sum(sizes) <= 65536)
+    return groups[-1]
+
+
+def check(body, task, previous, model, votes, *, extended=False):
     """Validate one raw Chat request against the registered task and last settled proposal.
 
     Use previous=None, model=0, votes={} at startup. Thereafter model is the
     preceding kernel model request ID. Only action IDs actually put to a vote
-    belong in votes. Raise ValueError on mismatches without exposing payloads.
+    belong in votes. Set extended only
+    for the registered C policy. Raise ValueError without exposing payloads.
     """
     try:
         _require(type(body) is bytes and 0 < len(body) <= 262144 and type(task) is bytes
@@ -122,7 +165,7 @@ def check(body, task, previous, model, votes):
             results = _projection(history[0], previous, model)
         else:
             results = _ordinary(history, previous, model)
-        for i, (status, output) in enumerate(results, 1):
-            _observe(calls[i-1]['function'], votes.get(i), status, output)
+        for i, row in enumerate(_window(results, extended), 1):
+            _observe(calls[i-1]['function'], votes.get(i), row['status'], row['output'])
     except (ValueError, TypeError, AttributeError, KeyError, IndexError, RecursionError):
         raise ValueError('invalid native feedback') from None

@@ -203,3 +203,7 @@ D 的启动仍先量出客机输入，再开放连接。V/T 的题单不得随�
 `diagnostic_driver.py run` 的保留题须额外给 `--assignment "$locked" "$store" "$archive"`，均为本机已有材料。公开 D 题拒收此参数。V 先核对唯一账本与注册历史，再按 `next_position` 核对顺序、前置校准和冻结状态，`catalog.grader_input` 复核当前唯一位置的承诺、原盘与工作树，和已校准的原盘、起点一致后才发出。交接不授予执行权限。真实启动测量回来后，按 `next_trial` 再次核对顺序、平台与可执行文件。校准回执、客户端轨迹和关闭证明必须属于各自作业，原有 D 配对只取 D 轨迹。
 
 合成 V1 在修改前止于 `invalid diagnostic admission`。修改后测试了正常启动、欠缺第三项校准、提前 V2、起点漂移、交错身份、少交或多交材料。六组 `python3 -B` 测试分别为 `benchmarks/test_verify_goal.py` 34 项、`-m unittest discover -s` 依次指定 `benchmarks/goal` 342、`benchmarks/clients` 283、`benchmarks/diagnosis` 21、`tests/guest` 15、`tests/restricted` 3，共 698 项通过。真实 V 尚未解封。
+
+### D1 C 缓存复核
+
+[首试](evidence/cache-d1-c-1.json)和[合成预检](evidence/cache-d1-c-probe.json)使用相同的两组精确键。预检[作业明细](evidence/runner-d1-c-probe.json)中公共工具恢复 4 秒、原盘恢复 7 秒、核验 1 秒，两次保存均跳过。恢复对象分别为 417890886 和 960021691 字节。已逐项核对 GitHub 日志里的命中和恢复键。到等待阶段仍用 123 秒，含 21 秒客机准备和 86 秒临时身份与端点准备。缓存没有跳过原盘检查、重建隔离环境或独立判题。

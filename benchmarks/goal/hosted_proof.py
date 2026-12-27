@@ -55,8 +55,55 @@ def check(proof, data, policy):
     return run
 
 
+def check_window_probe(root, trace, data, head):
+    """Require a separate, uncharged challenge of the original condition on the same binary."""
+    probe = v.artifact(root, 'evidence/transport-d1-c-2.json', trace['preflight_sha256'])
+    control = v.artifact(root, 'evidence/feedback-window.json', trace['control_sha256'])
+    run = _endpoint(probe, 'D1', 'mu-b', 'trial', 28)
+    for key in ('review_sha256', 'desktop_sha256', 'result_sha256'):
+        v.fingerprint(probe[key])
+    v.require(probe['deployment']['before'] == head and probe['binary_sha256'] == data['binary_sha256']
+              and probe['synthetic'] is True and v.integer(probe['model_requests']) == 0
+              and probe['windows'] == trace['public_pages']['reviewed_windows']+[[15, 40]]
+              and probe['counts'] == [8, 9, 7] and probe['state'] == 'completed' and probe['unmounted'] is True
+              and probe['rewards'] == dict(reward=0, f2p_total=108, f2p_passed=0, p2p_total=1404, p2p_passed=1404)
+              and control['synthetic'] is True and v.integer(control['model_requests']) == 0,
+              'different external gate preflight')
+    for version, last in [('B', [24, 40]), ('C', [15, 40])]:
+        result = control['controls'][version]
+        v.require(result['projected'] == dict(windows=probe['windows'][:-1]+[last], admitted=8,
+                                              fixed_rejected=[8] if version == 'C' else [])
+                  and result['ordinary'] == dict(windows=[None]*3+[None if version == 'C' else [4, 10]],
+                                                 admitted=4, fixed_rejected=[4] if version == 'C' else []),
+                  'missing fixed-window counterexample')
+    return run
+
+
+def _desktop_window(trace, data):
+    """The one independently reconciled R40/D1/C supervisor stop, never a generic ValueError."""
+    pages = trace['public_pages']
+    v.fingerprint(pages['archive_sha256'])
+    v.require((data['task'], data['version'], data['trial']) == ('D1', 'C', 1)
+              and data['commit'] == '378b267ac89c349aa6c2123a788b9273a4949adf'
+              and trace['gate_sha256'] == 'a9a43055c4b5b88696283dc4239064134ba79fbbad81e3e694c45b9917040f93'
+              and trace['frames'] == ['attempt.py 133', 'native_feedback.py 128', 'Diagnostic stopped ValueError']
+              and trace['headers'] == trace['bodies'] == trace['sent'] == 46
+              and trace['intents'] == 24 and trace['settled'] == 7 and trace['visible'] == 13
+              and trace['status'] == dict(ok=6, denied=6, error=1)
+              and trace['votes'] == dict(open=1, approve=5, deny=6, execute=2)
+              and trace['final_intents'] == [[21, 'bash', False], [22, 'read_file', True], [23, 'read_file', True]]
+              and trace['last_intent'] == 'read_file' and trace['missing_packet'] is True
+              and pages['head'] == 'b5addb64f0161ff6bfe94c124ef76f6a1fba5254'
+              and pages['reviewed_windows'] == [None, None, None, [4, 10], [7, 15], [10, 24], [15, 33]]
+              and pages['observed_bytes'] == [[4009, 4424, 4379, 4532], [247, 17, 17, 17]]
+              and pages['public_uncut_estimate'] == [17, 25671, 8377] and pages['final_bytes'] is None
+              and 8192 < sum(pages['observed_bytes'][0])
+              and sum(map(sum, pages['observed_bytes'])) + sum(pages['public_uncut_estimate'])
+                  == pages['intact_estimate'] <= 65536, 'unconfirmed desktop window fault')
+
+
 def interrupted(proof, data, policy):
-    """Check a desktop body timeout and disposal, without asserting a native exit or a grade."""
+    """Check a desktop interruption and disposal, without asserting a native exit or a grade."""
     from datetime import datetime
     ready, job, deployment = proof['ready'], proof['job'], proof['deployment']
     events, terms = data['events'], proof['terms']
@@ -83,16 +130,19 @@ def interrupted(proof, data, policy):
     for key in ('log_sha256', 'intents_sha256', 'reviews_sha256'):
         v.fingerprint(trace[key])
     stop = trace['stopped_ms']
-    if trace['last_intent'] == 'bash':
+    if trace['phase'] == 'outer_feedback_window_rejected':
+        _desktop_window(trace, data)
+    elif trace['last_intent'] == 'bash':
         # A missing acknowledgement of a refusal grants no execution.
         v.require(trace.get('last_allowed') is False and trace.get('body_timeout_s') == 60
                   and 0 < v.integer(trace['partial_bytes']) <= 2**21
                   and stop - trace['last_intent_ms'] >= 60000, 'unconfirmed interrupted denial')
     else:
         v.require(trace['last_intent'] == 'read_file', 'unreviewed interrupted action')
-    v.require(trace['phase'] == 'outer_https_response_body_timeout'
-              and trace['headers'] == v.integer(trace['bodies'], len(events))+1
-              and trace['settled'] == len(events)
+    if trace['phase'] != 'outer_feedback_window_rejected':
+        v.require(trace['phase'] == 'outer_https_response_body_timeout'
+                  and trace['headers'] == v.integer(trace['bodies'], len(events))+1, 'unproven transport stop')
+    v.require(trace['settled'] == len(events)
               and trace['last_observation'] is None and trace['git_approvals'] == 0
               and trace['terminal'] is None and events[-1]['settled_ms'] <= trace['last_intent_ms'] < stop
               and stop == data['elapsed_ms']+events[0]['reserved_ms']
@@ -122,6 +172,11 @@ def amendment(root, plan, item):
               'incomplete transport preflight')
     for key in ('review_sha256', 'desktop_sha256', 'result_sha256'):
         v.fingerprint(pre[key])
+    if item['position'] == 'R40/D1/C':
+        original = v.parse(v.evidence_bytes(root, path('D1', 'C', 1)))
+        v.require(auth['trial'] == 2 and auth['preflight_sha256'] == original['trace']['preflight_sha256']
+                  and auth['preflight'] == 'evidence/transport-d1-c-2.json',
+                  'unrelated replacement preflight')
     if auth['trial'] == 3:
         probe = pre['transport']
         v.require(auth['previous_sha256'] == item['previous_sha256'] and probe['synthetic'] is True

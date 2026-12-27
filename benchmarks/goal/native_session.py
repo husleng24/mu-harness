@@ -5,7 +5,7 @@ import time
 
 from clients import native_channel, native_frames
 from clients.attempt_capture import AttemptCapture
-from . import attempt, journal, meter, native_scope, study_plan
+from . import attempt, journal, meter, native_feedback, native_scope, study_plan
 from .journal import v
 
 
@@ -52,7 +52,8 @@ class Session:
                   and not self.book.events(position, trial=trial), 'insufficient or unresolved study account')
         self.task = boot['prompt'].encode()
         self.scope = native_scope.Scope(run, position, self.task, grants=grants, deadline_ms=self.end)
-        self.capture = AttemptCapture(self.task, requests=policy['max_requests'], max_tokens=policy['max_tokens'])
+        self.capture = AttemptCapture(self.task, requests=policy['max_requests'], max_tokens=policy['max_tokens'],
+                                      extended=native_feedback.recent(plan, position))
         self.sent, self.confirmed, self.grants, self.commands = [], {}, [], {}
         self.ended = self.pending = self.prefix = None
         self.last_request = 0

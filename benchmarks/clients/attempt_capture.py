@@ -124,9 +124,10 @@ class AttemptCapture:
     tool_id is SHA-256 of the exact provider ID, which stays private.
     """
 
-    def __init__(self, task, *, requests, max_tokens):
+    def __init__(self, task, *, requests, max_tokens, extended=False):
         _check(type(task) is bytes and 0 < len(task) <= 16384 and b'\0' not in task
                and 1 <= v.integer(requests) <= 70 and 1 <= v.integer(max_tokens) <= 393216)
+        self._extended = extended
         self._task, self._requests, self._limit = task, requests, max_tokens
         self._intents, self._turns, self._votes = [], [], {}
         self._pending = self._previous = None
@@ -194,7 +195,8 @@ class AttemptCapture:
     def _model(self, body, wire):
         _check(len(self._turns) < self._requests)
         prior = self._turns[-1] if self._turns else None
-        native_feedback.check(body, self._task, self._previous, prior['request'] if prior else 0, self._votes)
+        native_feedback.check(body, self._task, self._previous, prior['request'] if prior else 0, self._votes,
+                              extended=self._extended)
         packet = v.parse(body)
         request = 1
         if prior:
