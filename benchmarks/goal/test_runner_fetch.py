@@ -57,7 +57,7 @@ class RunnerFetch(unittest.TestCase):
     def download(self, args, *, env, stdout, stderr, check, timeout, stdin=None):
         self.assertEqual(set(env), {"PATH", "HOME"})
         self.assertEqual(list(Path(env["HOME"]).iterdir()), [] if args[1] != "blob" else [Path(stdout.name)])
-        self.assertEqual(stderr, runner.subprocess.DEVNULL if args[1] == "blob" else runner.subprocess.PIPE)
+        self.assertEqual(stderr, runner.subprocess.PIPE)
         self.assertTrue(check and timeout > 0)
         if args[0] == "/usr/bin/curl":
             self.assertEqual(args[1], "-q")
@@ -106,6 +106,29 @@ class RunnerFetch(unittest.TestCase):
         with self.assertRaises(ValueError):
             runner.prepare(self.folder)
         self.calls.assert_not_called()
+
+    def test_backoff_only_affects_public_reads_and_discards_partial_bytes(self):
+        limited = {"manifest", "blob"}
+
+        def attempt(args, **kwargs):
+            if args[1] in limited:
+                limited.remove(args[1])
+                kwargs["stdout"].write(b"interrupted")
+                raise runner.subprocess.CalledProcessError(1, args, stderr=b"TOOMANYREQUESTS")
+            self.download(args, **kwargs)
+
+        self.calls.side_effect = attempt
+        self.assertEqual(runner.prepare(self.folder), 1)
+        self.assertEqual(self.calls.call_count, 21)
+        self.assertEqual([c.args for c in self.pace.call_args_list].count((15,)), 2)
+
+    def test_backoff_is_bounded_and_does_not_cover_other_errors(self):
+        for message, count in [(b"TOOMANYREQUESTS", 4), (b"denied", 1)]:
+            self.calls.reset_mock()
+            self.calls.side_effect = runner.subprocess.CalledProcessError(1, [], stderr=message)
+            with self.assertRaises(runner.subprocess.CalledProcessError):
+                runner.images.public_read(["crane", "manifest"], self.folder, io.BytesIO(), 180)
+            self.assertEqual(self.calls.call_count, count)
 
     def test_bad_image_layer_never_published(self):
         expected = sha(self.layer)
