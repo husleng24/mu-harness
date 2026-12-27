@@ -1,4 +1,4 @@
-name: DeepSWE offline grader calibration
+name: DeepSWE offline client and workspace preflight
 
 on:
   push:
@@ -11,10 +11,14 @@ jobs:
   public-controls:
     if: >-
       github.repository == 'husleng24/mu-harness' &&
-      github.actor == 'husleng24' && github.event.before == 'b8c4c9ff3f5f58252bed0b4ab6c229a61dda0fce' &&
+      github.actor == 'husleng24' && github.event.before == '9687d5875dda91498c922ca2316fbf73d7611246' &&
       github.run_attempt == 1 && github.ref == 'refs/heads/bench/r34-controls-01'
     runs-on: ubuntu-24.04
-    timeout-minutes: 225
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        control: [clients, workspace]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -51,19 +55,29 @@ jobs:
           test -w /dev/kvm
           qemu-system-x86_64 --version
           df -h "$RUNNER_TEMP"
-      - name: Verify public inputs and finish the interrupted D3 pair
+      - name: Measure only the selected offline control
+        env:
+          CONTROL: ${{ matrix.control }}
         run: |
           set -euo pipefail
           umask 077
-          private=$(mktemp -d "$RUNNER_TEMP/r34.XXXXXXXX")
+          private=$(mktemp -d "$RUNNER_TEMP/control.XXXXXXXX")
           trap 'rm -rf -- "$private"' EXIT
-          env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/goal/runner_fetch.py "$private"
-          env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/goal/runner_grade.py "$private" results --only D3
-      - name: Publish only measured counts and digests
-        if: always()
+          mkdir results
+          case "$CONTROL" in
+            clients)
+              env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/runner_inputs.py "$private"
+              env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/runner_client.py "$private" results/clients.json
+              ;;
+            workspace)
+              env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/goal/runner_workspace.py "$private" results/workspace.json
+              ;;
+            *) exit 1 ;;
+          esac
+      - name: Publish checked counts, identities and digests
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: r34-controls
-          path: results/D3.json
+          name: r34-${{ matrix.control }}
+          path: results/${{ matrix.control }}.json
           if-no-files-found: error
           retention-days: 3

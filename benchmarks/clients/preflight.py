@@ -1,0 +1,184 @@
+"""Check pinned client inputs or boot one disconnected guest. No host project execution."""
+import argparse
+import base64
+import gzip
+import hashlib
+import json
+from pathlib import Path
+import secrets
+import sys
+import tarfile
+import tempfile
+from urllib.parse import urlsplit
+
+HERE = Path(__file__).resolve().parent
+GUEST = HERE.parents[1] / "tests" / "guest"
+PROFILES = ("aarch64", "x86_64-tcg", "x86_64-kvm")
+
+sys.path.insert(0, str(GUEST))
+import launch as guest
+
+
+def verify(stream, lock):
+    if stream.seek(0, 2) != lock["size"]:
+        raise ValueError("package length mismatch")
+    for algorithm in ("sha256", "sha512"):
+        stream.seek(0)
+        digest = hashlib.file_digest(stream, algorithm)
+        if algorithm == "sha256" and digest.hexdigest() != lock["sha256"]:
+            raise ValueError("package SHA-256 mismatch")
+        if algorithm == "sha512" and "sha512-" + base64.b64encode(digest.digest()).decode() != lock["integrity"]:
+            raise ValueError("package SRI mismatch")
+    stream.seek(0)
+
+
+def mapped(name, path, *, arch="aarch64"):
+    if not path.startswith("package/"):
+        raise ValueError("unexpected package layout")
+    relative = path[8:]
+    if name in ("node-linux-arm64", "node-linux-x64"):
+        return "clients/bin/node" if relative == "bin/node" else None
+    if name == "@openai/codex":
+        prefix = f"vendor/{arch}-unknown-linux-musl/"
+        if relative.startswith(prefix):
+            return "clients/codex/" + relative[len(prefix):]
+        return None
+    if name == "@earendil-works/pi-coding-agent":
+        if relative == "package.json" or relative.startswith("dist/bundle/"):
+            return "clients/pi/" + relative
+        return None
+    return "clients/pi/node_modules/" + name + "/" + relative
+
+
+def packages(cache, image=None, *, arch="aarch64"):
+    """Verify the offline client archives and add their files to the matching Linux guest."""
+    if arch not in ("aarch64", "x86_64"):
+        raise ValueError("unsupported client architecture")
+    lock = json.loads((HERE / "packages.json").read_bytes())
+    if arch == "x86_64":
+        extra = json.loads((HERE / "packages-x86_64.json").read_bytes())
+        codex = lock["@openai/codex"]["version"].removesuffix("-linux-arm64")
+        if (set(extra) != {"node-linux-x64", "@openai/codex"}
+                or extra["node-linux-x64"]["version"] != lock["node-linux-arm64"]["version"]
+                or extra["@openai/codex"]["version"] != codex + "-linux-x64"):
+            raise ValueError("client package versions differ across architectures")
+        del lock["node-linux-arm64"]
+        lock.update(extra)
+    identities = {}
+    for name, entry in lock.items():
+        url = urlsplit(entry["url"])
+        if url.scheme != "https" or url.netloc != "registry.npmjs.org":
+            raise ValueError("unexpected package origin")
+        path = cache / Path(url.path).name
+        with path.open("rb") as stream:
+            verify(stream, entry)
+            with tarfile.open(fileobj=stream, mode="r|gz") as archive:
+                for member in archive:
+                    if not member.isfile():
+                        continue
+                    dest = mapped(name, member.name, arch=arch)
+                    if not dest:
+                        continue
+                    if dest in identities or any(p in ("", ".", "..") for p in dest.split("/")):
+                        raise ValueError("unexpected member name")
+                    content = archive.extractfile(member).read()
+                    executable = bool(member.mode & 0o111)
+                    identities[dest] = hashlib.sha256(content).hexdigest()
+                    if image is not None:
+                        image.add(dest, 0o100755 if executable else 0o100644, content)
+    for path in ("clients/bin/node", "clients/codex/bin/codex", "clients/pi/dist/bundle/cli.js"):
+        if path not in identities:
+            raise ValueError("missing client entry for " + arch)
+        print("ENTRY", path, identities[path], flush=True)
+    digest = hashlib.sha256(json.dumps(identities, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    print("FILES", len(identities), digest, flush=True)
+    return digest
+
+
+sys.path.insert(0, str(HERE))
+from public_sources import revisions, snapshot
+
+
+def probes(image):
+    pinned = revisions()
+    sources = {"CMakeLists.txt", "adapters", "app", "cmake", "environment", "host", "include",
+               "mukernel", "third_party"}
+    for name, revision in pinned.items():
+        manifest = {}
+        for path, (mode, raw) in snapshot(revision, "clean").items():
+            if path.split("/", 1)[0] in sources:
+                image.add(f"source/{name}/{path}", mode, raw)
+                manifest[path] = [mode, len(raw), guest.digest(raw)]
+        encoded = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+        print("SOURCE", name, revision, len(manifest), guest.digest(encoded), flush=True)
+    image.add("revisions.json", 0o100444, json.dumps(pinned).encode())
+    for path in ("CMakeLists.txt", "submission.c"):
+        image.add("control/" + path, 0o100444, (HERE / path).read_bytes())
+
+
+def machine(inputs, profile):
+    """Select one kernel and accelerator before packaging any client or source."""
+    if profile == "aarch64":
+        return guest.checked(inputs / "kernel", guest.KERNEL), guest.command()
+    if profile not in ("x86_64-tcg", "x86_64-kvm"):
+        raise ValueError("Unknown client guest profile")
+    from amd64 import boot
+
+    args = boot.command(8192, 2, None, kvm=profile == "x86_64-kvm")
+    lock = (GUEST / "amd64/alpine.lock").read_text().splitlines()
+    pins = {name: sha for sha, name in (line.split() for line in lock)}
+    return guest.checked(inputs / "vmlinuz-virt", pins["vmlinuz-virt"]), args
+
+
+def run(cache, inputs, runtime, profile):
+    sys.path.insert(0, str(HERE))
+    import ledger
+
+    kernel, args = machine(inputs, profile)
+    arch = profile.partition("-")[0]
+    proof = secrets.token_hex(16)
+    with tempfile.TemporaryDirectory(prefix="mu-clients-") as directory:
+        folder = Path(directory)
+        (folder / "kernel").write_bytes(kernel)
+        # The kernel reserves the incoming image while unpacking the root
+        # filesystem. Compress it so both fit even in the smaller ARM guest.
+        with gzip.open(folder / "initrd.cpio", "xb", compresslevel=1) as stream:
+            image = guest.Initramfs(stream)
+            users = {0: "root", 1000: "mu", 1001: "fixture", 1002: "build",
+                     1003: "pi", 1004: "codex", 1005: "candidate"}
+            image.add("etc/passwd", 0o100644, "".join(
+                f"{name}:x:{uid}:{uid}:{name}:/{name}:/bin/bash\n" for uid, name in users.items()).encode())
+            image.add("etc/group", 0o100644, "".join(
+                f"{name}:x:{uid}:\n" for uid, name in users.items()).encode())
+            image.system(inputs, runtime, arch=arch)
+            probes(image)
+            image.add("privileged", 0o100600)
+            packages(cache, image, arch=arch)
+            image.add("src/proof", 0o100444, proof.encode() + b"\n")
+            image.add("suite", 0o100444, b"r41\n")
+            image.add("job", 0o100755, (HERE / "guest.py").read_bytes())
+            image.add("init", 0o100755, (GUEST / "init").read_bytes())
+            image.add("worker.py", 0o100644, (GUEST / "worker.py").read_bytes())
+            image.finish()
+        with (folder / "initrd.cpio").open("rb") as stream:
+            print("INITRD", hashlib.file_digest(stream, "sha256").hexdigest(), flush=True)
+        ledger.run(args, folder, proof, arch=arch)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cache", required=True, type=Path)
+    parser.add_argument("--guest", choices=PROFILES, default="aarch64")
+    parser.add_argument("--inputs", type=Path)
+    parser.add_argument("--runtime-inputs", type=Path)
+    options = parser.parse_args()
+    if bool(options.inputs) != bool(options.runtime_inputs):
+        parser.error("Both offline guest directories are required for boot")
+    if options.inputs:
+        run(options.cache, options.inputs, options.runtime_inputs, options.guest)
+    else:
+        packages(options.cache, arch=options.guest.partition("-")[0])
+
+
+if __name__ == "__main__":
+    main()

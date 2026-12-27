@@ -1,0 +1,16 @@
+{
+  "@openai/codex": {
+    "integrity": "sha512-J4NDVus5omTCK+onN+a8KFUcXmP2ddc3FB/FPikrGQfIU5eJyMZ/5gu5bvp49+9pbbvx2YwO6VDMqmT+arcyQg==",
+    "sha256": "237ce4730665925c4d49d870daf3a26605a24fdc60987abc939c47085ab44571",
+    "size": 163489578,
+    "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-linux-x64.tgz",
+    "version": "0.180.0-linux-x64"
+  },
+  "node-linux-x64": {
+    "integrity": "sha512-3nULszZ5X0fciYpG0t6TrdApJzAn8+FlINP6OiMX7V8HrvpATPN936U1LlReOJriLRa4e8yEqQBYCnLyPNAs7Q==",
+    "sha256": "61ecf27ad70afee991b671c28561eb497028294a67d132f9bbaac9ad73f81d3b",
+    "size": 52504722,
+    "url": "https://registry.npmjs.org/node-linux-x64/-/node-linux-x64-24.21.0.tgz",
+    "version": "24.21.0"
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "@earendil-works/pi-coding-agent": {
+    "integrity": "sha512-DI7YaoRnLoudJD1Foj+eN1aqTuXowMkM8Biix+IAstlSNPOMSdcESqQO8/YGLenf/JZOBzt5Cgc4FZs+ZANtXQ==",
+    "sha256": "a5fc1fe385c0860780dac88ae5cd94282b099ec5da7ee397b11582de5713bf12",
+    "size": 8189975,
+    "url": "https://registry.npmjs.org/@earendil-works/pi-coding-agent/-/pi-coding-agent-1.12.0.tgz",
+    "version": "1.12.0"
+  },
+  "@openai/codex": {
+    "integrity": "sha512-8biBqj5XLrjfB1PKB5/WlZjKUGhQ8koRBVi5CIRwg97ZXlcd039vizJ3gOfr/3z/0sUaI+9Rx8GVEtS+fsQ5sA==",
+    "sha256": "c023b0091a4ecbd300f3dccdda38c65b325149569afd3b23878a151ee6372c12",
+    "size": 165824016,
+    "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-linux-arm64.tgz",
+    "version": "0.180.0-linux-arm64"
+  },
+  "@silvia-odwyer/photon-node": {
+    "integrity": "sha512-bnly4BKB3KDTFxrUIcgCLbaeVVS8lrAkri1pEzskpmxu9MdfGQTy8b8EgcD83ywD3RPMsIulY8xJH5Awa+t9fA==",
+    "sha256": "5a23015c1cd2c38e3c492dd96929985247b92f52d2ff0fb948d29edca52bc50a",
+    "size": 728547,
+    "url": "https://registry.npmjs.org/@silvia-odwyer/photon-node/-/photon-node-0.3.4.tgz",
+    "version": "0.3.4"
+  },
+  "jiti": {
+    "integrity": "sha512-AC/7JofJvZGrrneWNaEnJeOLUx+JlGt7tNa0wZiRPT4MY1wmfKjt2+6O2p2uz2+skll8OZZmJMNqeke7kKbNgQ==",
+    "sha256": "8dd0d365fb49c0e7cc42d6a00df6fb2da9056fc24492094346fc34ecdbcf28ca",
+    "size": 427320,
+    "url": "https://registry.npmjs.org/jiti/-/jiti-2.7.0.tgz",
+    "version": "2.7.0"
+  },
+  "node-linux-arm64": {
+    "integrity": "sha512-FpJRPEz2OvvTLfjIOlNGFY9JLPMKgl5m+d4oGYBLg24kJ1mmvN1Zl/HPJgF4HDaJ51ISev1l1cRZ/DM+keXW5g==",
+    "sha256": "fba3076c16d21e5d814577436bdcb782b9b66bed09c6fa8278298e8933288bbb",
+    "size": 52450846,
+    "url": "https://registry.npmjs.org/node-linux-arm64/-/node-linux-arm64-24.21.0.tgz",
+    "version": "24.21.0"
+  },
+  "typebox": {
+    "integrity": "sha512-zu+jc1pcy4UiNThxikUr36f0Rybk9PEeCg/NE6adeWr/SKsdNO4EzZHYRDlv2YCVAfj3Odq3dESSo/jNyoBXzA==",
+    "sha256": "5a288bcd3d68f44567de84b185e04d205ef7d5b53602846bc3db30fdd219dda3",
+    "size": 264178,
+    "url": "https://registry.npmjs.org/typebox/-/typebox-1.3.27.tgz",
+    "version": "1.3.27"
+  },
+  "undici": {
+    "integrity": "sha512-8Mx+uNKKER2bA4AdtedkqRbwUCIJFr2nJckXRe5yrDqzePqwLP7VNcctN8/XdmDSbF7mS+jJKIszlL+vbam1VA==",
+    "sha256": "26058cdb2174623666e823e6b44ccfef8d5c1955107f979b8083904b61a0ce6e",
+    "size": 547266,
+    "url": "https://registry.npmjs.org/undici/-/undici-8.12.4.tgz",
+    "version": "8.12.4"
+  }
+}

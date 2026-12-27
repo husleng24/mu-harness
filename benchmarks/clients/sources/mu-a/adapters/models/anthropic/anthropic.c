@@ -1,0 +1,246 @@
+#include "anthropic.h"
+#include "models/fields.h"
+#include "models/usage.h"
+#include "models/vision.h"
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct {
+    const mu_anthropic_config_t *config;
+    char history[2][MU_ANTHROPIC_JSON_CAP + 1u];
+    mu_projection_t projection;
+    size_t next_calls;
+    char ids[MU_ANTHROPIC_ACTIONS][MU_MODEL_ID_CAP], next_ids[MU_ANTHROPIC_ACTIONS][MU_MODEL_ID_CAP];
+    char wire[MU_ANTHROPIC_WIRE_CAP];
+    unsigned char output[MU_ANTHROPIC_OUTPUT_CAP];
+    mu_action_t actions[MU_ANTHROPIC_ACTIONS];
+} anthropic_t;
+
+static int message(yyjson_mut_doc *doc, yyjson_mut_val *messages, const char *role, yyjson_mut_val *content)
+{
+    yyjson_mut_val *item = yyjson_mut_obj(doc);
+    return item != NULL && text(doc, item, "role", role) && add(doc, item, "content", content) &&
+        yyjson_mut_arr_append(messages, item);
+}
+static int build_messages(anthropic_t *s, mu_json_writer_t *w, const mu_model_input_t *input,
+                          size_t request_id, yyjson_mut_val **messages)
+{
+    mu_projection_delta_t delta;
+    yyjson_mut_doc *doc = w->doc;
+    yyjson_mut_val *results;
+    size_t i;
+    if (!mu_projection_begin(w, &s->projection, input, request_id, s->history[s->projection.current],
+                             MU_ANTHROPIC_JSON_CAP, &delta)) return 0;
+    *messages = delta.messages;
+    if (delta.user)
+        return message(doc, *messages, "user", json_span(doc, delta.user->data.user)) &&
+            (!delta.evidence || message(doc, *messages, "user", yyjson_mut_strcpy(doc, delta.evidence)));
+    /* One following user message carries the complete set of tool results. */
+    results = yyjson_mut_arr(doc);
+    if (!results) return 0;
+    for (i = 0; i < delta.observations.count; ++i) {
+        const mu_record_t *r = &delta.observations.records[i];
+        yyjson_mut_val *item = yyjson_mut_obj(doc);
+        const char *encoded = mu_projection_result_text(w, r);
+        if (!item || !encoded || !text(doc, item, "type", "tool_result") ||
+            !text(doc, item, "tool_use_id", s->ids[r->data.observation.action_id - 1]) ||
+            !text(doc, item, "content", encoded) ||
+            !yyjson_mut_obj_add_bool(doc, item, "is_error", r->data.observation.status != MU_ACTION_OK) ||
+            !yyjson_mut_arr_append(results, item)) return 0;
+    }
+    if (delta.steering.size) {
+        yyjson_mut_val *part = yyjson_mut_obj(doc);
+        if (!part || !text(doc, part, "type", "text") || !add(doc, part, "text", json_span(doc, delta.steering)) ||
+            !yyjson_mut_arr_append(results, part)) return 0;
+    }
+    return message(doc, *messages, "user", results);
+}
+static const char *build_request(anthropic_t *s, mu_json_writer_t *w, yyjson_mut_val *messages,
+                         const mu_tool_spec_t *tools, size_t count)
+{
+    yyjson_mut_doc *doc = w->doc;
+    yyjson_mut_val *root = yyjson_mut_obj(doc), *definitions = yyjson_mut_arr(doc), *choice = yyjson_mut_obj(doc);
+    size_t i;
+    if (root == NULL || definitions == NULL || choice == NULL ||
+        !text(doc, root, "model", s->config->model) || !text(doc, root, "system", s->config->instructions) ||
+        !yyjson_mut_obj_add_uint(doc, root, "max_tokens", s->config->max_tokens) ||
+        !yyjson_mut_obj_add_bool(doc, root, "stream", false) || !add(doc, root, "messages", messages)) return NULL;
+    for (i = 0; i < count; ++i) {
+        mu_json_t schema = {0};
+        yyjson_mut_val *tool = yyjson_mut_obj(doc), *parameters = NULL;
+        if (mu_json_read(&schema, tools[i].parameters_schema.data, tools[i].parameters_schema.size, MU_ANTHROPIC_JSON_CAP) &&
+            mu_json_object(yyjson_doc_get_root(schema.doc)) && equal(yyjson_doc_get_root(schema.doc), "type", "object"))
+            parameters = yyjson_val_mut_copy(doc, yyjson_doc_get_root(schema.doc));
+        mu_json_close(&schema);
+        if (tool == NULL || parameters == NULL || !add(doc, tool, "name", json_span(doc, tools[i].name)) ||
+            !add(doc, tool, "description", json_span(doc, tools[i].description)) ||
+            !add(doc, tool, "input_schema", parameters) || !yyjson_mut_arr_append(definitions, tool)) return NULL;
+    }
+    if (count != 0 && (!text(doc, choice, "type", "auto") ||
+        !yyjson_mut_obj_add_bool(doc, choice, "disable_parallel_tool_use", true) ||
+        !add(doc, root, "tool_choice", choice) || !add(doc, root, "tools", definitions))) return NULL;
+    return mu_vision_encode(w, &s->projection, root, MU_IMAGE_MESSAGES, MU_ANTHROPIC_JSON_CAP, NULL);
+}
+static int unique_id(yyjson_mut_val *messages, const char *id)
+{
+    size_t i, count;
+    yyjson_mut_val *message_value;
+    yyjson_mut_arr_foreach(messages, i, count, message_value) {
+        yyjson_mut_val *content = yyjson_mut_obj_get(message_value, "content"), *block;
+        size_t j, total;
+        if (!yyjson_mut_equals_str(yyjson_mut_obj_get(message_value, "role"), "assistant")) continue;
+        yyjson_mut_arr_foreach(content, j, total, block)
+            if (yyjson_mut_equals_str(yyjson_mut_obj_get(block, "type"), "tool_use") &&
+                yyjson_mut_equals_str(yyjson_mut_obj_get(block, "id"), id)) return 0;
+    }
+    return 1;
+}
+static mu_token_usage_t message_usage(yyjson_val *object)
+{
+    /* Messages reports cache writes and hits separately from input_tokens. */
+    mu_token_usage_t usage = mu_usage_pair(object, "input_tokens", "output_tokens");
+    yyjson_val *created = yyjson_obj_get(object, "cache_creation_input_tokens");
+    yyjson_val *read = yyjson_obj_get(object, "cache_read_input_tokens");
+    if ((created && !yyjson_is_null(created) && !mu_usage_add(&usage.input, created)) ||
+        (read && !yyjson_is_null(read) && !mu_usage_add(&usage.input, read))) return (mu_token_usage_t){0};
+    return mu_usage_checked(usage, NULL);
+}
+static int parse_output(anthropic_t *s, mu_json_writer_t *w, yyjson_mut_val *messages, yyjson_val *root, mu_model_output_t *out)
+{
+    mu_model_buffer_t buffer = {s->output, sizeof(s->output), 0};
+    yyjson_val *content = yyjson_obj_get(root, "content"), *block;
+    yyjson_mut_val *native;
+    size_t i, count, text_size;
+    int nonblank = 0, refused = equal(root, "stop_reason", "refusal");
+    if (!mu_json_object(root) || !equal(root, "type", "message") || !equal(root, "role", "assistant") ||
+        !identifier(string(root, "id")) || !yyjson_is_arr(content) ||
+        (!refused && !equal(root, "stop_reason", "end_turn") && !equal(root, "stop_reason", "tool_use")) ||
+        (yyjson_obj_get(root, "stop_sequence") != NULL && !yyjson_is_null(yyjson_obj_get(root, "stop_sequence")))) return 0;
+    s->next_calls = 0;
+    /* Collect visible text first. Thinking is retained only in native history,
+     * never exposed as public answer text, tool arguments or diagnostics.
+     */
+    yyjson_arr_foreach(content, i, count, block) {
+        if (!mu_json_object(block)) return 0;
+        if (equal(block, "type", "text")) {
+            const char *value = string(block, "text");
+            if (value == NULL || !copy_output(&buffer, value, NULL)) return 0;
+            if (has_visible_text(value)) nonblank = 1;
+        }
+    }
+    text_size = buffer.used;
+    yyjson_arr_foreach(content, i, count, block) {
+        if (equal(block, "type", "tool_use")) {
+            const char *id = string(block, "id"), *name = string(block, "name");
+            yyjson_val *input = yyjson_obj_get(block, "input");
+            char *arguments;
+            size_t j;
+            mu_action_t *action;
+            if (!identifier(id) || !identifier(name) || !mu_json_object(input) ||
+                s->next_calls == MU_ANTHROPIC_ACTIONS || !unique_id(messages, id)) return 0;
+            for (j = 0; j < s->next_calls; ++j) if (strcmp(id, s->next_ids[j]) == 0) return 0;
+            arguments = yyjson_val_write_opts(input, 0, &w->allocator, NULL, NULL);
+            action = &s->actions[s->next_calls]; action->id = s->next_calls + 1;
+            if (!copy_action_fields(&buffer, action, name, arguments)) return 0;
+            strcpy(s->next_ids[s->next_calls++], id);
+        } else if (equal(block, "type", "thinking")) {
+            const char *signature = string(block, "signature");
+            if (string(block, "thinking") == NULL || signature == NULL || !*signature) return 0;
+        } else if (equal(block, "type", "redacted_thinking")) {
+            const char *data = string(block, "data");
+            if (data == NULL || !*data) return 0;
+        } else if (!equal(block, "type", "text")) return 0;
+    }
+    /* Refusal wins over proposed tools. Other stop reasons must agree with the
+     * complete content, so neither truncated calls nor commentary imply success.
+     */
+    if (!refused && ((equal(root, "stop_reason", "tool_use") && s->next_calls == 0) ||
+        (equal(root, "stop_reason", "end_turn") && (s->next_calls != 0 || !nonblank)))) return 0;
+    out->text = (mu_bytes_t){ s->output, text_size };
+    out->decision = (mu_decision_t){ refused ? MU_DECISION_REFUSE :
+        s->next_calls ? MU_DECISION_ACTIONS : MU_DECISION_COMPLETE, NULL, 0 };
+    if (out->decision.kind == MU_DECISION_ACTIONS) {
+        out->decision.actions = s->actions; out->decision.count = s->next_calls;
+    }
+    /* Copy entire validated blocks in order, including opaque signatures. This
+     * is a protocol projection of committed facts, not a second execution log.
+     */
+    native = yyjson_val_mut_copy(w->doc, content);
+    return native != NULL && message(w->doc, messages, "assistant", native);
+}
+static int failure(anthropic_t *s, mu_model_output_t *out, const char *message_value)
+{
+    size_t size = strlen(message_value);
+    memcpy(s->output, message_value, size);
+    out->decision = (mu_decision_t){ MU_DECISION_FAILURE, NULL, 0 };
+    out->text = (mu_bytes_t){ s->output, size };
+    return 0;
+}
+static int open_model(void *configuration, void **state)
+{
+    mu_anthropic_config_t *config = configuration;
+    anthropic_t *s;
+    *state = NULL;
+    if (config == NULL || config->model == NULL || !*config->model || strlen(config->model) >= MU_MODEL_ID_CAP ||
+        config->instructions == NULL || strlen(config->instructions) > 16384 || config->max_tokens == 0 || config->post == NULL) return 1;
+    s = calloc(1, sizeof(*s));
+    if (s == NULL) return 1;
+    s->config = config; *state = s;
+    return 0;
+}
+static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools,
+                   size_t tool_count, const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
+{
+    anthropic_t *s = state;
+    const char *body;
+    mu_json_writer_t w = {0};
+    mu_json_t response = {0};
+    yyjson_mut_val *messages = NULL;
+    size_t size = 0;
+    long status = 0;
+    mu_http_result_t io;
+    const char *error = "Anthropic request/history exceeds bounds or contains invalid context/schema";
+    *out = (mu_model_output_t){0}; out->request_id = request->id;
+    if (cancel->requested != NULL && cancel->requested(cancel->context)) return failure(s, out, "Anthropic request cancelled before transmission");
+    if (!mu_vision_open(&w, &s->projection, input, MU_IMAGE_MESSAGES) || !build_messages(s, &w, input, request->id, &messages) ||
+        !(body = build_request(s, &w, messages, tools, tool_count))) goto done;
+    io = s->config->post(s->config->transport, body, cancel, s->wire, sizeof(s->wire), &size, &status);
+    error = "Anthropic transport failed (no automatic retry)";
+    if (io != MU_HTTP_OK) {
+        if (io == MU_HTTP_TIMEOUT) error = "Anthropic request timed out";
+        if (io == MU_HTTP_CANCELLED) error = "Anthropic request cancelled";
+        if (io == MU_HTTP_CAPACITY) error = "Anthropic response exceeds byte capacity";
+        if (io == MU_HTTP_BUDGET) error = "Anthropic model-request budget exhausted";
+        goto done;
+    }
+    error = "Anthropic HTTP request rejected (body suppressed; no retry or model substitution)";
+    if (status != 200) goto done;
+    error = "Anthropic response incomplete, unsupported, ambiguous or beyond output/history capacity";
+    if (size > sizeof(s->wire) || !mu_json_read(&response, s->wire, size, sizeof(s->wire)) ||
+        !parse_output(s, &w, messages, yyjson_doc_get_root(response.doc), out) ||
+        !mu_json_write(&w, messages, s->history[1u - s->projection.current], sizeof(s->history[0])) ||
+        !mu_projection_stage(&s->projection, input, out)) goto done;
+    out->usage = message_usage(yyjson_obj_get(yyjson_doc_get_root(response.doc), "usage"));
+    error = NULL;
+done:
+    mu_json_close(&response); mu_json_writer_close(&w);
+    return error == NULL ? 0 : failure(s, out, error);
+}
+static int commit(void *state)
+{
+    anthropic_t *s = state;
+    if (mu_projection_commit(&s->projection)) memcpy(s->ids, s->next_ids, sizeof(s->ids));
+    return 0;
+}
+static void discard(void *state) { mu_projection_discard(&((anthropic_t *)state)->projection); }
+static int close_model(void *state)
+{
+    mu_projection_close(&((anthropic_t *)state)->projection);
+    free(state); return 0;
+}
+mu_model_adapter_t mu_anthropic_model(mu_anthropic_config_t *configuration)
+{
+    mu_model_adapter_t adapter = { configuration, MU_ANTHROPIC_ACTIONS, MU_ANTHROPIC_OUTPUT_CAP,
+        open_model, prepare, commit, discard, close_model };
+    return adapter;
+}
