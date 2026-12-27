@@ -3,7 +3,6 @@ import argparse
 import base64
 import gzip
 import hashlib
-import importlib.util
 import json
 from pathlib import Path
 import secrets
@@ -14,6 +13,10 @@ from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
 GUEST = HERE.parents[1] / "tests" / "guest"
+PROFILES = ("aarch64", "x86_64-tcg", "x86_64-kvm")
+
+sys.path.insert(0, str(GUEST))
+import launch as guest
 
 
 def verify(stream, lock):
@@ -98,7 +101,7 @@ def revisions():
     return {"mu-"+tag.lower(): versions[tag]["commit"] for tag in ("A", "B")}
 
 
-def probes(guest, image):
+def probes(image):
     pinned = revisions()
     sources = {"CMakeLists.txt", "adapters", "app", "cmake", "environment", "host", "include",
                "mukernel", "third_party"}
@@ -115,19 +118,32 @@ def probes(guest, image):
         image.add("control/" + path, 0o100444, (HERE / path).read_bytes())
 
 
-def run(cache, inputs, runtime):
+def machine(inputs, profile):
+    """Select one kernel and accelerator before packaging any client or source."""
+    if profile == "aarch64":
+        return guest.checked(inputs / "kernel", guest.KERNEL), guest.command()
+    if profile not in ("x86_64-tcg", "x86_64-kvm"):
+        raise ValueError("Unknown client guest profile")
+    from amd64 import boot
+
+    args = boot.command(8192, 2, None, kvm=profile == "x86_64-kvm")
+    lock = (GUEST / "amd64/alpine.lock").read_text().splitlines()
+    pins = {name: sha for sha, name in (line.split() for line in lock)}
+    return guest.checked(inputs / "vmlinuz-virt", pins["vmlinuz-virt"]), args
+
+
+def run(cache, inputs, runtime, profile):
     sys.path.insert(0, str(HERE))
     import ledger
 
+    kernel, args = machine(inputs, profile)
+    arch = profile.partition("-")[0]
     proof = secrets.token_hex(16)
-    spec = importlib.util.spec_from_file_location("linux_guest", GUEST / "launch.py")
-    guest = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(guest)
     with tempfile.TemporaryDirectory(prefix="mu-clients-") as directory:
         folder = Path(directory)
-        (folder / "kernel").write_bytes(guest.checked(inputs / "kernel", guest.KERNEL))
+        (folder / "kernel").write_bytes(kernel)
         # The kernel reserves the incoming image while unpacking the root
-        # filesystem. Compress it so both fit in the same 3072 MiB guest.
+        # filesystem. Compress it so both fit even in the smaller ARM guest.
         with gzip.open(folder / "initrd.cpio", "xb", compresslevel=1) as stream:
             image = guest.Initramfs(stream)
             users = {0: "root", 1000: "mu", 1001: "fixture", 1002: "build",
@@ -136,10 +152,10 @@ def run(cache, inputs, runtime):
                 f"{name}:x:{uid}:{uid}:{name}:/{name}:/bin/bash\n" for uid, name in users.items()).encode())
             image.add("etc/group", 0o100644, "".join(
                 f"{name}:x:{uid}:\n" for uid, name in users.items()).encode())
-            image.system(inputs, runtime)
-            probes(guest, image)
+            image.system(inputs, runtime, arch=arch)
+            probes(image)
             image.add("privileged", 0o100600)
-            packages(cache, image)
+            packages(cache, image, arch=arch)
             image.add("src/proof", 0o100444, proof.encode() + b"\n")
             image.add("suite", 0o100444, b"r41\n")
             image.add("job", 0o100755, (HERE / "guest.py").read_bytes())
@@ -148,21 +164,22 @@ def run(cache, inputs, runtime):
             image.finish()
         with (folder / "initrd.cpio").open("rb") as stream:
             print("INITRD", hashlib.file_digest(stream, "sha256").hexdigest(), flush=True)
-        ledger.run(guest.command(), folder, proof)
+        ledger.run(args, folder, proof, arch=arch)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", required=True, type=Path)
+    parser.add_argument("--guest", choices=PROFILES, default="aarch64")
     parser.add_argument("--inputs", type=Path)
     parser.add_argument("--runtime-inputs", type=Path)
     options = parser.parse_args()
     if bool(options.inputs) != bool(options.runtime_inputs):
         parser.error("Both offline guest directories are required for boot")
     if options.inputs:
-        run(options.cache, options.inputs, options.runtime_inputs)
+        run(options.cache, options.inputs, options.runtime_inputs, options.guest)
     else:
-        packages(options.cache)
+        packages(options.cache, arch=options.guest.partition("-")[0])
 
 
 if __name__ == "__main__":

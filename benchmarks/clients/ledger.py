@@ -16,6 +16,7 @@ from goal.test_goal import experiment
 import verify_goal as v
 
 # One synthetic feedback control in an otherwise empty temporary database.
+CONTROL_SECONDS = 300
 POSITION = "R34/A/linux/feedback"
 SEQUENCE = [(name, limit, n) for name in CLIENTS for limit in (2, 1) for n in range(1, limit + 1)]
 
@@ -31,7 +32,7 @@ class Simulation:
         for key in ("model", "effort", "rates", "reserve_rates", "trial_units", "total_units"):
             policy[key] = self.terms[key]
         now = time.time_ns() // 1_000_000
-        self.deadline = now + 300000
+        self.deadline = now + CONTROL_SECONDS*1000
         policy.update(service="DeepSeek", authorization_sha256=v.sha(raw), max_requests=len(SEQUENCE),
                       window=dict(start_ms=now, end_ms=self.deadline), max_ms=self.deadline-now)
         self.plan["plan_sha256"] = v.plan_digest(self.plan)
@@ -87,19 +88,28 @@ class Simulation:
                     meter_sha256=v.meter_digest(events))
 
 
-def run(command, folder, proof):
+def run(command, folder, proof, *, arch):
     """Run the trusted offline image. Never print or persist raw client frames."""
+    import check_receipts
+
+    accelerator = command[command.index("-accel")+1].split(",")[0]
+    header = f"HOST_GUEST {arch} {accelerator}"
+    print(header, flush=True)
+
     def timeout(*args):
         raise TimeoutError("client control deadline")
 
+    started = time.monotonic()
     sim = Simulation(folder, proof)
     env = {"PATH": os.environ.get("PATH", os.defpath), "LC_ALL": "C"}
     with subprocess.Popen(command, cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           env=env, stderr=subprocess.DEVNULL) as guest:
         previous = signal.signal(signal.SIGALRM, timeout)
         try:
-            signal.alarm(300)
-            exits = []
+            remaining = CONTROL_SECONDS - (time.monotonic() - started)
+            check(remaining > 0, "client boot deadline")
+            signal.setitimer(signal.ITIMER_REAL, remaining)
+            transcript = [header]
             total = 0
             while line := guest.stdout.readline(1048640):
                 total += len(line)
@@ -112,13 +122,18 @@ def run(command, folder, proof):
                     guest.stdin.write(b"REPLY " + key + b" " + digest + b" " + base64.b64encode(reply) + b"\n")
                     guest.stdin.flush()
                 else:
-                    if line.startswith(b"GUEST_EXIT="):
-                        exits.append(line)
-                    print(line.decode("utf-8"), flush=True)
-            check(guest.wait() == 0 and exits == [b"GUEST_EXIT=0"], "guest did not complete")
-            print("LEDGER", compact(sim.finish()), flush=True)
+                    transcript.append(line.decode("utf-8"))
+                    print(transcript[-1], flush=True)
+            check(guest.wait() == 0, "guest did not complete")
+            result = sim.finish()
+            elapsed = time.monotonic() - started
+            check(elapsed < CONTROL_SECONDS and time.time_ns() // 1_000_000 < sim.deadline,
+                  "late guest completion")
+            transcript.extend([f"HOST_ELAPSED_MS {int(elapsed*1000)}", "LEDGER "+compact(result)])
+            check_receipts.check(transcript, arch)
+            print(*transcript[-2:], sep="\n", flush=True)
         finally:
-            signal.alarm(0)
+            signal.setitimer(signal.ITIMER_REAL, 0)
             signal.signal(signal.SIGALRM, previous)
             if guest.poll() is None:
                 guest.kill()

@@ -46,6 +46,17 @@ class GuestTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 launch.Initramfs(io.BytesIO()).add(path, 0o100644)
 
+    def test_package_locks_are_selected_by_guest_architecture(self):
+        for arch, lock in [('aarch64', 'debian-arm64.lock'), ('x86_64', 'amd64/debian.lock')]:
+            first = (launch.HERE / lock).read_text().split()[0] + '.deb'
+            with self.subTest(arch=arch), tempfile.TemporaryDirectory() as tmp:
+                image = launch.Initramfs(io.BytesIO())
+                with self.assertRaises(FileNotFoundError) as stopped:
+                    image.system(Path(tmp), None, arch=arch)
+                self.assertEqual(Path(stopped.exception.filename).name, first)
+        with self.assertRaises(ValueError):
+            launch.Initramfs(io.BytesIO()).system(Path('.'), None, arch='other')
+
     def test_isolated_boot(self):
         with mock.patch("launch.subprocess.run") as boot, mock.patch("builtins.print"):
             boot.return_value = subprocess.CompletedProcess([], 0, b"GUEST_EXIT=0\r\n")

@@ -1,4 +1,4 @@
-"""Pack pinned arm64 inputs directly into a disposable Linux initramfs."""
+"""Pack pinned Linux guest inputs. The standalone suite uses arm64."""
 
 import argparse
 import hashlib
@@ -20,6 +20,11 @@ RUNTIME = {
     "bubblewrap-0.12.0-r0.apk": "b462e8a98f67ffb3fdc714d3c8ee0663cced8bf45c92b574a945effa854cdbbb",
     "musl-1.2.5-r13.apk": "d616c430bcbe0bf452b7f6ea2669f2cad14e85644a7599f4f495115d021742ef",
     "libcap2-2.78-r0.apk": "de209aee8b76946849bff6bd97151c6af20889be5a96a2e28f9899255e252e3f",
+}
+AMD64_RUNTIME = {
+    "bubblewrap-0.12.0-r0.apk": "614479055804640f5f161358ec9d2043f6bb332776facdce8d9b630bfbeea2e5",
+    "musl-1.2.5-r13.apk": "359890bc7c4dc5fee7a85192de60a471c987e4664767288578beca60a44db2c8",
+    "libcap2-2.78-r0.apk": "9850759bbb16f1ff6d1a49dc99947ef1401e1c10e5ca24f8380e69ba19f077c9",
 }
 USER_LINE = b"/* Local fixture customization. */\n"
 
@@ -94,7 +99,13 @@ class Initramfs:
                 else:
                     raise ValueError(name)
 
-    def system(self, inputs, runtime):
+    def system(self, inputs, runtime, *, arch="aarch64"):
+        if arch == "x86_64":
+            lock, packages = HERE / "amd64/debian.lock", AMD64_RUNTIME
+        elif arch == "aarch64":
+            lock, packages = HERE / "debian-arm64.lock", RUNTIME
+        else:
+            raise ValueError("Unknown Linux guest architecture")
         for directory in ("proc", "sys", "dev", "tmp", "root", "var", "run", "etc", "mnt"):
             self.add(directory, stat.S_IFDIR | 0o755)
         for link, target in {"bin": "usr/bin", "sbin": "usr/sbin", "lib": "usr/lib",
@@ -107,11 +118,11 @@ class Initramfs:
         self.add("etc/group", 0o100644, b"root:x:0:\nmu:x:1000:\n")
         self.add("etc/hosts", 0o100644, b"127.0.0.1 localhost\n::1 localhost\n")
         self.add("etc/nsswitch.conf", 0o100644, b"passwd: files\ngroup: files\nhosts: files\n")
-        for line in (HERE / "debian-arm64.lock").read_text().splitlines():
+        for line in lock.read_text().splitlines():
             package, size, expected, _ = line.split()
             self.package(deb_payload(checked(inputs / "deb" / (package + ".deb"), expected, int(size))))
         if runtime:
-            for name, sha256 in RUNTIME.items():
+            for name, sha256 in packages.items():
                 self.package(checked(runtime / name, sha256), apk=True)
 
     def finish(self):
