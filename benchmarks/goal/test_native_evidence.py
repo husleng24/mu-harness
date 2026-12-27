@@ -190,6 +190,43 @@ class NativeEvidence(unittest.TestCase):
         self.assertEqual(summary['successes'], 1)
         self.assertEqual(summary['valid'], 1)
 
+    def test_two_invalid_rows_require_separate_approvals_and_both_bills(self):
+        fixture = self.registration()
+        base = self.review()['artifact']
+        rows = []
+        for n in (1, 2):
+            events = [dict(base['events'][0], id=f'R34-D1-A-{n}-1', reserved_ms=n*10, settled_ms=n*10+5)]
+            data = dict(base, trial=n, stop='external_invalid', success=False, dispatches=1, events=events,
+                        trace_sha256=v.sha(bytes([n])), ledger_sha256=v.meter_digest(events),
+                        fault_proof_sha256=v.sha(bytes([n+2])))
+            row = fixture.record('trial', 'R34', 'A', 'linux', 'D1', data, n)
+            if n == 2:
+                row['replaces_sha256'] = rows[0]['sha256']
+            rows.append(row)
+            amendment = dict(position=terminal.POSITION, plan_sha256=self.m['plan_sha256'],
+                             original_sha256=rows[0]['sha256'], authorization_sha256=v.sha(bytes([n+4])))
+            if n == 2:
+                fixture.flush()
+                with self.assertRaises(ValueError):
+                    v.next_trial(fixture.root, terminal.POSITION, self.launch, trial=3)
+                amendment.update(trial=3, previous_sha256=row['sha256'])
+            self.m['amendments'].append(amendment)
+        fixture.flush()
+        v.next_trial(fixture.root, terminal.POSITION, self.launch, trial=3)
+        self.capture = self.exercise_batch(trial=3)
+        with self.assertRaises(ValueError):
+            self.review(trial=3, replaces_sha256=rows[0]['sha256'])
+        success = self.review(trial=3, replaces_sha256=rows[1]['sha256'])
+        for path, key in ((success['row']['artifact'], 'artifact'), (success['artifact']['trace'], 'trace')):
+            (fixture.root/path).write_bytes(encode(success[key])+b'\n')
+        fixture.rows.append(success['row'])
+        fixture.flush()
+        stats = v.verify(fixture.root)['summary']
+        self.assertEqual((stats['started'], stats['invalid'], stats['valid'], stats['total_units']), (3, 2, 1, 32))
+        self.assertEqual(stats['first_only']['units'], 8)
+        with self.assertRaises(ValueError):
+            v.next_trial(fixture.root, terminal.POSITION, self.launch, trial=3)
+
     def test_first_row_can_close_the_exact_temporary_journal(self):
         self.exercise_closure(archive=False)
 

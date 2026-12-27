@@ -68,7 +68,36 @@ class Replacement(unittest.TestCase):
         self.first(invalid=False)
         self.deny(self.revised())
 
-    def test_trial_is_explicit_and_limited_to_two(self):
+    def test_further_authorization_is_bound_to_both_invalid_attempts(self):
+        self.first()
+        book = self.revised()
+        book.reserve(POSITION, 'second', 3, 2, trial=2)
+        book.reconcile('second', **USAGE)
+        amendment = dict(self.revision, trial=3, previous_sha256=SECOND, authorization_sha256='e'*64)
+        def revised(**changes):
+            return journal.Journal(self.folder, dict(self.plan, amendments=[self.revision, dict(amendment, **changes)]))
+        with self.assertRaises(ValueError):
+            revised().record_native(None, 1, OPEN, trial=3)
+        book.finish(POSITION, SECOND, trial=2, invalid=True)
+        for changes in (dict(previous_sha256='c'*64), dict(trial=4), dict(authorization_sha256='b'*64),
+                        dict(position=v.ORDER[1]), dict(original_sha256='c'*64)):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                revised(**changes).reserve(POSITION, 'third', 3, 2, trial=3)
+        allowed = revised()
+        stream = allowed.record_native(None, 1, OPEN, trial=3)
+        allowed.reserve(POSITION, 'third', 3, 2, trial=3)
+        allowed.reconcile('third', **USAGE)
+        allowed.record_native(stream, 2, model('third'), trial=3)
+        with self.assertRaises(ValueError):
+            book.finish(POSITION, 'f'*64, trial=3)
+        allowed.finish(POSITION, 'f'*64, trial=3)
+        self.assertEqual([row[3] for row in allowed.closed_history()], [True, True, False])
+        self.assertEqual(allowed.status()['charged'], 18)
+        self.assertEqual(len(allowed.native_intents(POSITION, trial=3)), 2)
+        with self.assertRaises(ValueError):
+            allowed.reserve(POSITION, 'fourth', 3, 2, trial=4)
+
+    def test_one_amendment_still_limits_attempts_to_two(self):
         self.first()
         book = self.revised()
         with self.assertRaises(ValueError):

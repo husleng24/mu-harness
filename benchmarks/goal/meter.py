@@ -63,11 +63,12 @@ class Meter:
     preflight(position, protocol, request_id, body) reviews the immutable, final
     outbound bytes and returns a grant bound to their SHA-256. It must not send
     the body. Only send receives a permit after a durable reservation. A
-    replacement requires trial=2 both here and in each preflight grant.
+    replacement requires the same explicit trial number both here and in each preflight grant.
     """
 
     def __init__(self, book, position, protocol, preflight, send, *, trial=1, revoked=None):
-        v.require(v.integer(trial, 1) <= 2, 'invalid attempt')
+        v.require(v.integer(trial, 1) <= 2 or (trial == 3 and (position, trial) in book.revisions),
+                  'invalid attempt')
         self.trial = trial
         self.book = book
         self.position = position

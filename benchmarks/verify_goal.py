@@ -925,6 +925,30 @@ def reviewed_history(root):
     return manifest, prior
 
 
+def amendment_links(manifest):
+    """Index each explicit consent by position and attempt, pointing at its immediate predecessor."""
+    links, approvals = {}, set()
+    for item in manifest['amendments']:
+        key, number = item.get('position'), integer(item.get('trial', 2), 2)
+        digest = item.get('authorization_sha256')
+        first = item.get('original_sha256')
+        fingerprint(digest)
+        fingerprint(first)
+        require(key in ORDER and (key, number) not in links and digest not in approvals
+                and item.get('plan_sha256') == manifest['plan_sha256'], 'invalid replacement amendment')
+        if number == 2:
+            require('previous_sha256' not in item, 'unexpected first link')
+            previous = first
+        else:
+            previous = item.get('previous_sha256')
+            fingerprint(previous)
+            require(number == 3 and key == 'R34/D1/A' and links.get((key, 2)) == first and previous != first,
+                    'unsupported additional replacement')
+        approvals.add(digest)
+        links[key, number] = previous
+    return links
+
+
 def next_trial(root, position, launch, *, trial=1):
     """Check one explicit attempt against the same evidence used for scoring.
 
@@ -932,15 +956,14 @@ def next_trial(root, position, launch, *, trial=1):
     journal. This does not grant data access, an action or a model dispatch.
     """
     _, m, checks, attempts, prior = _review(Path(root))
-    require(m['plan_sha256'] and integer(trial, 1) in (1, 2), 'invalid attempt')
+    require(m['plan_sha256'] and integer(trial, 1) <= 3, 'invalid attempt')
     if trial == 1:
         require(len(attempts) < len(ORDER) and position == ORDER[len(attempts)]
                 and all(rows[-1]['success'] is not None for rows in attempts.values()),
                 'not the next first attempt')
     else:
-        require(prior and prior[-1][:2] == (position, 1) and prior[-1][3]
-                and any(a['position'] == position and a['original_sha256'] == prior[-1][2]
-                        for a in m['amendments']), 'no approved replacement')
+        require(prior and prior[-1][:2] == (position, trial-1) and prior[-1][3]
+                and amendment_links(m).get((position, trial)) == prior[-1][2], 'no approved replacement')
     stage, task, version = position.split('/')
     require(all(group+'/'+name in checks for group in A_SUITES for name in CONTROLS[group]),
             'incomplete baseline controls')
@@ -1028,20 +1051,15 @@ def _review(root):
         for key in ('compressed_bytes', 'uncompressed_bytes', 'layers'):
             integer(acquired[key], 1)
     linked, isolated = None, None
-    revisions = {}
+    revisions = amendment_links(m)
     for amendment in m['amendments']:
         key = amendment['position']
-        fingerprint(amendment['authorization_sha256'])
-        fingerprint(amendment['original_sha256'])
-        require(key in ORDER and key not in revisions and amendment['plan_sha256'] == m['plan_sha256'],
-                'invalid replacement amendment')
         if 'native_builds' in m and key in ORDER[:6]:
             from goal import hosted_proof
             run = hosted_proof.amendment(root, m, amendment)
             require(run not in hosted_runs, 'repeated preflight')
             hosted_runs.add(run)
-        revisions[key] = amendment['original_sha256']
-    original = {}
+    invalid_predecessors = {}
     records = (root / 'results.jsonl').read_bytes()
     for line in records.splitlines():
         row = parse(line)
@@ -1109,15 +1127,16 @@ def _review(root):
             require(position == ORDER[len(attempts)] and
                     all(existing[-1]['success'] is not None for existing in attempts.values()),
                     'out-of-order first trial or unresolved invalid attempt')
-            original[position] = row['sha256']
         else:
-            require(number == 2 and position in attempts and attempts[position][0]['success'] is None
-                    and prior[-1][:2] == (position, 1)
-                    and revisions.get(position) == original[position] == row['replaces_sha256'],
+            require(position in attempts and number == len(attempts[position])+1
+                    and prior[-1][:2] == (position, number-1) and prior[-1][3]
+                    and revisions.get((position, number)) == prior[-1][2] == row['replaces_sha256'],
                     'unapproved replacement or retry')
         grader = before_trial(stage, task, checks)
         scored = score(m, row, data, ledger, grader)
         attempts.setdefault(position, []).append(scored)
+        if scored['success'] is None:
+            invalid_predecessors[position, number+1] = row['sha256']
         prior.append((position, number, row['sha256'], scored['success'] is None, data['ledger_sha256']))
         if 'native_builds' in m and stage in ('R34', 'R39') and scored['success'] is None:
             from goal import hosted_proof
@@ -1142,7 +1161,7 @@ def _review(root):
                 if task == 'D3':
                     grade = data['commit_receipt'] if data['delivery'] == 'commit' else data['nop_receipt']
                     check_database(grade)
-                if number == 2:
+                if number > 1:
                     require(data['replaces_sha256'] == row['replaces_sha256'], 'different replacement link')
                 path = hosted_proof.path(task, version, number)
                 run = hosted_proof.check(parse(evidence_bytes(root, path)), data, m['policy'])
@@ -1152,7 +1171,7 @@ def _review(root):
             diagnostic_trials[task, version] = data
     require(set(history) == set(pins), 'missing original calibration')
     for key, linked in revisions.items():
-        require(original.get(key) == linked and attempts[key][0]['success'] is None,
+        require(invalid_predecessors.get(key) == linked,
                 'replacement does not identify a proven invalid attempt')
     for group, controls in CONTROLS.items():
         missing.extend(group+'/'+name for name in controls if group+'/'+name not in checks)

@@ -54,15 +54,7 @@ class Journal:
         self.policy = v.parse(v.canonical(manifest['policy']))
         self._policy_digest = v.object_digest(self.policy)
         v.require(self.policy['total_units'] <= LIMIT, 'unsupported accounting range')
-        revisions = {}
-        for item in manifest['amendments']:
-            key = item.get('position')
-            v.require(key in v.ORDER and key not in revisions and item.get('plan_sha256') == self.plan,
-                      'invalid amendment')
-            v.fingerprint(item.get('authorization_sha256'))
-            v.fingerprint(item.get('original_sha256'))
-            revisions[key] = item['original_sha256']
-        self.revisions = MappingProxyType(revisions)
+        self.revisions = MappingProxyType(v.amendment_links(manifest))
 
     @contextmanager
     def transaction(self, initial=False):
@@ -139,9 +131,10 @@ class Journal:
         # must not continue a replacement opened by a different caller.
         if v.integer(trial, 1) == 1:
             return
-        first = db.execute('SELECT artifact,invalid FROM attempts WHERE position=? AND trial=1',
-                           (position,)).fetchone()
-        v.require(trial == 2 and position in self.revisions and first == (self.revisions[position], 1),
+        v.require((position, trial) in self.revisions, 'unapproved replacement')
+        prior = db.execute('SELECT artifact,invalid FROM attempts WHERE position=? AND trial<? ORDER BY trial',
+                           (position, trial)).fetchall()
+        v.require(prior == [(self.revisions[position, n], 1) for n in range(2, trial+1)],
                   'unapproved replacement')
 
     def _open(self, db, position, trial, now):
@@ -294,7 +287,7 @@ class Journal:
 
     def native_intents(self, position, *, trial=1):
         """Read just this trial's release intentions, including pre-dispatch refusals."""
-        v.require(v.integer(trial, 1) <= 2, 'invalid attempt')
+        v.require(v.integer(trial, 1) <= 3, 'invalid attempt')
         with self.transaction() as db:
             rows = db.execute('''SELECT stream,sequence,at_ms,intent FROM native_intents
                                  WHERE position=? ORDER BY stream,sequence''', (position,))

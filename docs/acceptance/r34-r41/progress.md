@@ -4,7 +4,7 @@
 
 | 项目 | 状态 | 最后验证的产品 | 证据 | 尚缺 | 下一步 |
 |---|---|---|---|---|---|
-| R34 | WAITING | 0735d53 | [双平台与观察对照](results.jsonl)、[原生写入](edits.md#回执复核)、[真实提交和独立判题](delivery.md#回执复核) | D1 外部故障，D2、D3 未启动 | [两次都已核销](trials.md#第一次替代的独立对账)，先验证传输，核对新增授权 |
+| R34 | DOING | 0735d53 | [双平台与观察对照](results.jsonl)、[原生写入](edits.md#回执复核)、[真实提交和独立判题](delivery.md#回执复核) | D1 外部故障，D2、D3 未启动 | [长报文通过](connection.md#只读补取最新的密文分段)，核对第 3 次记录与判题 |
 | R35 | PASS | 586636e | [24 次 Linux 入口](evidence/b-entries.json)、[监督故障](evidence/b-guest-suites.json) | 无 | F 复测 |
 | R36 | PASS | 586636e | [构建控制](evidence/b-r36.json)、[独立复验及原判据失败](independent.md) | 无 | F 保持输入对应 |
 | R37 | PASS | 586636e | [交付控制](evidence/b-r37.json)、[组件](repository.md) | 无 | F 复测 |
@@ -14,6 +14,8 @@
 | R41 | WAITING | 0916d06 离线 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制) | F、正式三端预检、T、终验 | 核实正式同条件权限映射 |
 
 ## 恢复检查
+
+- 2026-12-27 `b4501c7` 后长报文断线、合成端到端及清理通过，647 项离线检查通过。仅本次获准补入 `R34/D1/A` 的 `trial=3`，[e0b2440 作业](https://github.com/husleng24/mu-harness/actions/runs/52083607443) 已启动。私有目录 `r34-d1-a-replacement-02`，核对进程、`Journal.status()` 和 `events('R34/D1/A', trial=3)`，禁止重复派发。
 
 - 2026-12-27 `5b2f2c0` 后验证[密文分段补读](connection.md#只读补取最新的密文分段)。用户新授权仅允许 D1/A 再追加一次等条件替代，须通过长报文断线和原链路控制才能启动。`e9a0767` 的[无凭据预检](https://github.com/husleng24/mu-harness/actions/runs/52082851772)已启动，未派发模型。
 

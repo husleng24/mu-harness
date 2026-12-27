@@ -125,7 +125,7 @@ def deepseek_meter(book, position, protocol, preflight, key, *, trial=1, revoked
 
     Invoke from a spawn-safe POSIX driver. Only Meter.exchange may dispatch,
     after the frozen policy, proof and durable reservation have all passed.
-    An explicitly amended trial=2 still uses the original shared journal.
+    An explicitly amended replacement still uses the original shared journal.
     """
     terms = meter.approval(book.policy)
     if (terms.get('synthetic', False) is not False or book.policy['service'] != 'DeepSeek'

@@ -646,6 +646,15 @@
       "plan_sha256": "0b6691e073a6dba410d922209614985eb01aa23119efecb980d89bdef55d1295",
       "authorization_sha256": "d122d177795438cf0d60504fbd78916d109e8103df146e2f8339b161a16047e7",
       "authorization": "evidence/authorization-d1-a-2.json"
+    },
+    {
+      "position": "R34/D1/A",
+      "trial": 3,
+      "plan_sha256": "0b6691e073a6dba410d922209614985eb01aa23119efecb980d89bdef55d1295",
+      "original_sha256": "f0f8b32b3e0f303ea775357bb7ddc98ad2fca6e5d11e43307928267f8046f707",
+      "previous_sha256": "e72c9eb58399fe06835fd9f425a3743a9913a020f9bdc25d5709128bb4c76e60",
+      "authorization_sha256": "da7d797e54c60e19c78b15bc5d6a1f18abebb53152ed3762a7db4b2d540bc917",
+      "authorization": "evidence/authorization-d1-a-3.json"
     }
   ],
   "holdout_commitments": {

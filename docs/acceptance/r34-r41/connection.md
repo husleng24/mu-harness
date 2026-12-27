@@ -105,3 +105,5 @@ Mac 与临时 runner 的[关闭回执](evidence/linked-receipt.json)逐字节相
 `python3 -B benchmarks/clients/test_channel_segments.py` 在回环 HTTP 上使用真实双向 TLS。128 KiB 响应中途丢失后，下一项请求不能取回旧分段。永久丢失时停止，原处理只有一次。序号或摘要错误不能推进内层。长报文控制发出一份固定 256 KiB 合成数据，Mac 在第 18711 字节主动关闭正文，核对取回的同一段和整段应用数据。`native_link.Study` 仅允许这个固定检查在正式 begin 之前执行一次，不能访问项目管道。`native_desktop.py --interrupted-probe` 仅在无账户的合成预演中使用。`test_native_link.py` 核对重复或错序时拒绝。
 
 第一次部署从 `4790af5` 的直接后继开始。`git diff-tree -r --raw` 离线检查传输代码只改 `benchmarks/clients/channel_test.py` 和 `benchmarks/clients/native_link.py`。工作流沿用原有参数变更和固定模板。`hosted_job.py` 固定对应完整树的摘要，以及在此基础上仅变更 D3 回执收集文件的后续树摘要。部署时不允许选用旧传输或其他树。
+
+[托管长报文预检](https://github.com/husleng24/mu-harness/actions/runs/52082851772/job/161043440495)通过。临时分支提交 `e9a076711d400c160c76d06df10f2847dbea2787`，Mac 运行 `python3 -IB benchmarks/clients/native_desktop.py "$folder" --run 52082851772 --interrupted-probe`，用 `hosted_receipt.py` 复核 ready 和 linked。实际分段数 33，中断点 18711，补取 1 段，262144 字节与合成输入逐字节相同。24 次 TLS 交换，单独的合成回复控制按原有判据完成，独立新客机 1404/1404、0/108，奖励 0，已卸载且回收确认。模型请求 0。[脱敏回执](evidence/transport-d1-a-3.json)只证明本次可控断点与原链路，不能保证网络可用性。

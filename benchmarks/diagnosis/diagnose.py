@@ -68,11 +68,11 @@ def linked(trace, artifact):
         position = trace.get('native', {}).get('position')
         trial = trace['trial']
         require(position in ORDER[:6] and position.split('/')[1:] == [trace['task'], trace['version']]
-                and trial in (1, 2), 'different native diagnostic')
+                and (trial in (1, 2) or (position == ORDER[0] and trial == 3)), 'different native diagnostic')
         prefix = position.replace('/', '-') + f'-{trial}-'
         require(all(t['event_id'] == prefix+str(n) for n, t in enumerate(trace['turns'], 1)),
                 'different native trial events')
-        if trial == 2:
+        if trial > 1:
             fingerprint(trace.get('replaces_sha256'))
             require(trace['replaces_sha256'] == artifact.get('replaces_sha256'), 'different original artifact')
         else:

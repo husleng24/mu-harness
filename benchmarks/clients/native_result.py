@@ -30,7 +30,7 @@ def _digest(value):
 
 def _intents(rows, counts, position, stream, requests, task, trial):
     _require(type(position) is str and position in v.ORDER and not position.endswith(('/Pi', '/Codex')))
-    _require(_integer(trial) in (1, 2))
+    _require(_integer(trial) in (1, 2) or (trial == 3 and position == "R34/D1/A"))
     prefix = position.replace('/', '-') + f'-{trial}-'
     _require(_integer(stream) and 1 <= _integer(requests) <= 70)
     _require(type(rows) is list and 1 <= len(rows) <= 1+9*requests)
@@ -182,7 +182,7 @@ def check(raw, returncode, counts, rows, *, position, stream, requests, task_sha
     """Reconcile one bounded stderr capture against one trusted native stream.
 
     Supply the actual exit code, serve_submission tuple, the selected stream's
-    native_intents rows, and independent launch identifiers. Supply trial=2
+    native_intents rows, and independent launch identifiers. Supply a non-default trial
     only for a separately approved replacement. The IDs bind that selection
     to this stream but cannot establish authorization. Read MAX_BYTES+1
     bytes at most from that launch's exclusive pipe. The driver must verify

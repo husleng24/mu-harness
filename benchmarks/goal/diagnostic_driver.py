@@ -237,7 +237,7 @@ def assemble(private, folder, position, retests, *, trial=1):
                  intents_sha256=v.object_digest(rows), ledger_sha256=v.meter_digest(events))
     checked = native_evidence.review(plan, position, launch, boot, raw, capture, rows, events, votes,
                                       ended_ms=receipt['ended'], grader=grader, trial=trial,
-                                      replaces_sha256=prior[-1][2] if trial == 2 else None, clearance=dict(
+                                      replaces_sha256=prior[-1][2] if trial > 1 else None, clearance=dict(
                                           source='live', isolated=True, authorized=True, cleanup=True,
                                           pending=False, proof_sha256=v.object_digest(proof)))
     return dict(proof=proof, **checked)
@@ -249,7 +249,7 @@ def main():
     parser.add_argument('private', type=Path)
     parser.add_argument('--folder', type=Path)
     parser.add_argument('--position', choices=v.ORDER[:6])
-    parser.add_argument('--trial', type=int, choices=(1, 2), default=1)
+    parser.add_argument('--trial', type=int, choices=(1, 2, 3), default=1)
     args = parser.parse_args()
     if args.operation == 'preview':
         plan, conditions = preview(args.private)

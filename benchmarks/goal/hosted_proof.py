@@ -95,7 +95,7 @@ def amendment(root, plan, item):
     auth = v.artifact(root, item['authorization'], item['authorization_sha256'])
     v.require(all(auth[k] == item[k] for k in ('position', 'plan_sha256', 'original_sha256'))
               and auth['approval_sha256'] == plan['approval']['sha256']
-              and auth['total_units'] == plan['policy']['total_units'] and v.integer(auth['trial']) == 2
+              and auth['total_units'] == plan['policy']['total_units'] and v.integer(auth['trial']) == item.get('trial', 2)
               and v.label(auth['consent']), 'mismatched replacement approval')
     pre = v.artifact(root, auth['preflight'], auth['preflight_sha256'])
     ready, linked = pre['ready'], pre['linked']
@@ -108,4 +108,10 @@ def amendment(root, plan, item):
               'incomplete transport preflight')
     for key in ('review_sha256', 'desktop_sha256', 'result_sha256'):
         v.fingerprint(pre[key])
+    if auth['trial'] == 3:
+        probe = pre['transport']
+        v.require(auth['previous_sha256'] == item['previous_sha256'] and probe['synthetic'] is True
+                  and probe['interrupted_after'] == 18711 and probe['plaintext_bytes'] == 262144
+                  and v.integer(probe['response_parts']) == 33 and v.integer(probe['recovered_parts']) == 1
+                  and probe['reply_sha256'] == v.sha(bytes(range(256))*1024), 'missing interrupted preflight')
     return linked['run']
