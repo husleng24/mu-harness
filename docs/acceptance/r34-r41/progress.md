@@ -10,10 +10,12 @@
 | R37 | PASS | 586636e | [交付控制](evidence/b-r37.json)、[组件](repository.md) | 无 | F 复测 |
 | R38 | PASS | 586636e | [跨平台核对](evidence/b-r38.json)、[双端清单](evidence/b-matrix.json) | 无 | F 复测 |
 | R39 | PASS | 586636e | [三对实测及反例](diagnosis.md#r39-结论) | 无 | 保留未知项及大批量反例 |
-| R40 | WAITING | 378b267 | [冻结记录](candidate.md#冻结-c)、[D1 中断与预检](trials.md#d1-c-首试的外部校验中断) | D/C、V 两臂 | 等待 D1/C 单项替代授权 |
+| R40 | WAITING | 378b267 | [冻结记录](candidate.md#冻结-c)、[D1 中断与预检](trials.md#d1-c-首试的外部校验中断) | D/C、V 两臂 | 已登记 D1/C 单次替代，核对第二次记录 |
 | R41 | WAITING | 0916d06 客户端控制，F 未选 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | F、正式三端预检、T、终验 | 核实正式同条件权限映射 |
 
 ## 恢复检查
+
+- 2026-12-27 `c8b5722` 后收到 D1/C 同条件单次替代的明确授权。[修订](evidence/authorization-d1-c-2.json) 关联原始中断 `c9689fd1` 和离线预检 `a9aabc2a`，仅新增 `R40/D1/C` 第 2 次。旧费用保留，总限 ¥30、单次 ¥10、70 请求、3 小时。临时副本与正式登记均通过 `next_position(..., trial=2)`。截至派发前 9 条关闭、471 次请求、¥7.31026728，余 ¥22.68973272，无未决。先核对 `r40-d1-c-replacement-01` 与对应作业，禁止重复派发。
 
 - 2026-12-27 `cc0941e` 后用[只读命令复核已关闭的六次 μ 试验](trials.md#从已关闭的私有回执独立复核)，420 次请求和 1248 条授权决定逐一对上，原提案、公开摘要和初始判分均未变化。`benchmarks/test_verify_goal.py` 及 `unittest discover -s` 的 `benchmarks/{goal,clients,diagnosis}`、`tests/{guest,restricted}` 共 34+370+290+24+15+3=736 项通过。总检查 `PARTIAL`，9 条关闭，471 请求，¥7.31026728，余 ¥22.68973272，无待核销。`next_position` 返回 `no approved replacement`，既有两项修订仅为 D1/A。D2/C、V、正式三端控制和 T 的前置检查均拒绝，F 未选。下一条安全命令为 `python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41`。须先收到 D1/C 单项替代明确授权，核对原记录、同条件预检和窗口再登记。用户的 7 个未跟踪 `.DS_Store` 未处理。
 
