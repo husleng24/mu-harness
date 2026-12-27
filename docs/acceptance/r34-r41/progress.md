@@ -4,7 +4,7 @@
 
 | 项目 | 状态 | 最后验证的产品 | 证据 | 尚缺 | 下一步 |
 |---|---|---|---|---|---|
-| R34 | DOING | 0735d53 | [双平台与观察对照](results.jsonl)、[原生写入](edits.md#回执复核)、[真实提交和独立判题](delivery.md#回执复核) | D1 外部故障，D2、D3 未启动 | [长报文通过](connection.md#只读补取最新的密文分段)，核对第 3 次记录与判题 |
+| R34 | DOING | 0735d53 | [双平台与观察对照](results.jsonl)、[原生写入](edits.md#回执复核)、[真实提交和独立判题](delivery.md#回执复核) | [D1 已判 0 分](trials.md#d1-a-版追加替代的有效失败)，D2、D3 待验 | 核对 Tengo A 首试及独立判分 |
 | R35 | PASS | 586636e | [24 次 Linux 入口](evidence/b-entries.json)、[监督故障](evidence/b-guest-suites.json) | 无 | F 复测 |
 | R36 | PASS | 586636e | [构建控制](evidence/b-r36.json)、[独立复验及原判据失败](independent.md) | 无 | F 保持输入对应 |
 | R37 | PASS | 586636e | [交付控制](evidence/b-r37.json)、[组件](repository.md) | 无 | F 复测 |
@@ -14,6 +14,8 @@
 | R41 | WAITING | 0916d06 离线 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制) | F、正式三端预检、T、终验 | 核实正式同条件权限映射 |
 
 ## 恢复检查
+
+- 2026-12-27 `2d918b5` 后 D1/A 有效失败已入账。总检 PARTIAL，1 有效、2 无效、23 缺测，114 次 ¥1.19259164，余 ¥28.80740836。[4da053a 的 Tengo A 首试](https://github.com/husleng24/mu-harness/actions/runs/52099450037)开始准备。私有目录 `r34-d2-a-01`。先核对进程、`Journal.status()` 与 `events("R34/D2/A")`，勿重派。
 
 - 2026-12-27 `026d750` 后补齐[独立双控制的受信端回调](preparation.md#双控制在同一份只读盘上的边界)。656 项离线检查通过，补测 1800 秒边界及清理通过。D1/A 仍在运行。
 
