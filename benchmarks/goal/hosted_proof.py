@@ -69,9 +69,16 @@ def interrupted(proof, data, policy):
     for key in ('log_sha256', 'intents_sha256', 'reviews_sha256'):
         v.fingerprint(trace[key])
     stop = trace['stopped_ms']
+    if trace['last_intent'] == 'bash':
+        # A missing acknowledgement of a refusal grants no execution.
+        v.require(trace.get('last_allowed') is False and trace.get('body_timeout_s') == 60
+                  and 0 < v.integer(trace['partial_bytes']) <= 2**21
+                  and stop - trace['last_intent_ms'] >= 60000, 'unconfirmed interrupted denial')
+    else:
+        v.require(trace['last_intent'] == 'read_file', 'unreviewed interrupted action')
     v.require(trace['phase'] == 'outer_https_response_body_timeout'
               and trace['headers'] == v.integer(trace['bodies'], len(events))+1
-              and trace['settled'] == len(events) and trace['last_intent'] == 'read_file'
+              and trace['settled'] == len(events)
               and trace['last_observation'] is None and trace['git_approvals'] == 0
               and trace['terminal'] is None and events[-1]['settled_ms'] <= trace['last_intent_ms'] < stop
               and stop == data['elapsed_ms']+events[0]['reserved_ms']

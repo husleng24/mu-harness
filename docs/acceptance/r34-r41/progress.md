@@ -4,7 +4,7 @@
 
 | 项目 | 状态 | 最后验证的产品 | 证据 | 尚缺 | 下一步 |
 |---|---|---|---|---|---|
-| R34 | DOING | 0735d53 | [双平台与观察对照](results.jsonl)、[原生写入](edits.md#回执复核)、[真实提交和独立判题](delivery.md#回执复核) | 3 次首试 | [单任务预演通过](connection.md#单任务预演实测回执)，按账本顺序核对 D 实测 |
+| R34 | WAITING | 0735d53 | [双平台与观察对照](results.jsonl)、[原生写入](edits.md#回执复核)、[真实提交和独立判题](delivery.md#回执复核) | D1 外部故障，D2、D3 未启动 | [两次都已核销](trials.md#第一次替代的独立对账)，先验证传输，核对新增授权 |
 | R35 | PASS | 586636e | [24 次 Linux 入口](evidence/b-entries.json)、[监督故障](evidence/b-guest-suites.json) | 无 | F 复测 |
 | R36 | PASS | 586636e | [构建控制](evidence/b-r36.json)、[独立复验及原判据失败](independent.md) | 无 | F 保持输入对应 |
 | R37 | PASS | 586636e | [交付控制](evidence/b-r37.json)、[组件](repository.md) | 无 | F 复测 |
@@ -14,6 +14,8 @@
 | R41 | WAITING | 0916d06 离线 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制) | F、正式三端预检、T、终验 | 核实正式同条件权限映射 |
 
 ## 恢复检查
+
+- 2026-12-27 恢复核对 `a412ce0` 后的 [D1/A 第二次外部故障](trials.md#第一次替代的独立对账)。`python3 -IB benchmarks/goal/diagnostic_driver.py status "$private"` 两条均关账，预留 0，剩余 ¥29.53669268。两作业均已取消及清理，未确认内部终态，禁止当作有效样本。先验证传输修正，未获新的适用授权不得派发。
 
 - 2026-12-27 `815e805` 后增加[逐案独立复核后的本地记录](meter.md#正常结束后的本地记录)。638 项离线检查通过，保留签名改变、重复记录时原文件不变的测试。替代试次已核销首批请求，按 `trial=2` 核查。
 

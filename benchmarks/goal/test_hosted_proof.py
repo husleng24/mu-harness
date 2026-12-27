@@ -45,6 +45,30 @@ class HostedProof(unittest.TestCase):
                 hosted_proof.interrupted(proof, data, policy)
             proof[section][field] = original
 
+    def test_missed_body_after_denial_is_not_execution(self):
+        root = Path(__file__).resolve().parents[2]/'docs/acceptance/r34-r41'
+        proof = v.parse((root/'evidence/hosted-d1-a-1.json').read_bytes())
+        data = v.parse((root/'evidence/trial-r34-d1-a-1.json').read_bytes())
+        policy = v.parse((root/'manifest.json').read_bytes())['policy']
+        proof['trace']['stopped_ms'] = proof['trace']['last_intent_ms']+60000
+        data['elapsed_ms'] = proof['trace']['stopped_ms']-data['events'][0]['reserved_ms']
+        def verify(**values):
+            proof['trace'].update(values)
+            data.update(fault_proof_sha256=v.object_digest(proof), trace_sha256=v.object_digest(proof['trace']))
+            return hosted_proof.interrupted(proof, data, policy)
+        with self.assertRaises(ValueError):
+            verify(last_intent='bash')
+        self.assertEqual(verify(last_allowed=False, partial_bytes=18711, body_timeout_s=60,
+                                last_intent_ms=proof['trace']['stopped_ms']-60000),
+                         proof['job']['run'])
+        for bad in (dict(last_allowed=True), dict(partial_bytes=0), dict(body_timeout_s=15)):
+            verify(last_allowed=False, partial_bytes=18711, body_timeout_s=60)
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                verify(**bad)
+        with self.assertRaises(ValueError):
+            verify(last_allowed=False, partial_bytes=18711, body_timeout_s=60,
+                   last_intent_ms=proof['trace']['stopped_ms']-1)
+
     def test_actual_rehearsal_not_eligible(self):
         with self.assertRaises(ValueError):
             self.check()
