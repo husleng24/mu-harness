@@ -86,6 +86,8 @@ grade_D1 至 grade_D3 的 disk 和 identity 分别记录只读盘摘要、字节
 
 ### 判题程序变化后的重新校准
 
+holdout_commitments 与 sealed_preparation 均进入冻结计划摘要。后者的 registry 按文件路径和 SHA-256 绑定获取回执，再按 index_sha256 对照独立准备观测中的 registry_sha256。见[复查入口](preparation.md#封存和镜像回执的交叉核对)。
+
 本轮已有封存题单和[预算批准记录](approval.json)。总检核对批准文件、清单的 approval 及已登记策略中的 authorization_sha256 三者一致。核对摘要无法代替派发前的账户、费率、时段和权限检查。
 
 690aad6 收紧了 Git 工作树检查。清单 diagnostic_calibration 记录程序来源 revision、三份原始文件的路径及摘要、六个新程序和启动镜像的摘要。[重建命令](trials.md#判题输入复核)不执行题目。历史与新控制均只使用 R34/A/linux 的单题 control 行，task 等于检查名且不含计费事件。

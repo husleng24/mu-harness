@@ -1,0 +1,57 @@
+"""Audit only public preparation receipts. No private slots, images or accounts are opened."""
+from copy import deepcopy
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import verify_goal as v
+
+ROOT = Path(__file__).resolve().parents[2] / 'docs/acceptance/r34-r41'
+
+
+class RegisteredInputs(unittest.TestCase):
+    def setUp(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.root = Path(tmp) / 'round'
+        shutil.copytree(ROOT, self.root)
+        self.path = self.root / 'manifest.json'
+        self.plan = v.parse(self.path.read_bytes())
+        self.registry = self.root / 'evidence/registry.json'
+
+    def test_missing_acquisition_receipt_stops_total_review_and_admission(self):
+        self.registry.unlink()
+        with self.assertRaisesRegex(ValueError, 'missing or unsafe evidence'):
+            v.evaluate(self.root)
+        with self.assertRaisesRegex(ValueError, 'missing or unsafe evidence'):
+            v.next_trial(self.root, v.ORDER[0], {})
+
+    def test_changed_holdout_identity_cannot_reuse_preparation(self):
+        for item in ('slots', 'history_sha256', 'archive_sha256', 'seed'):
+            plan = deepcopy(self.plan)
+            lock = plan['holdout_commitments']
+            if item == 'slots':
+                lock[item]['T3'] = lock[item]['V1']
+            else:
+                lock[item] = 'f'*64
+            self.assertNotEqual(v.plan_digest(self.plan), v.plan_digest(plan))
+            self.path.write_text(v.canonical(plan))
+            with self.assertRaisesRegex(ValueError, 'holdout'):
+                v.evaluate(self.root)
+
+    def test_rehashed_receipt_still_needs_the_exact_index_archive_and_approval(self):
+        original = v.parse(self.registry.read_bytes())
+        for change in (dict(index_sha256='e'*64), dict(archive_sha256='c'*64), dict(approval_sha256='d'*64),
+                       dict(images=8), dict(missing_bytes=1), dict(verified_blobs=1), dict(architecture='linux/arm64')):
+            raw = v.canonical(dict(original, **change)).encode()
+            self.registry.write_bytes(raw)
+            self.plan['sealed_preparation']['registry'] = dict(artifact='evidence/registry.json', sha256=v.sha(raw))
+            self.path.write_text(v.canonical(self.plan))
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'image acquisition'):
+                v.evaluate(self.root)
+
+
+if __name__ == '__main__':
+    unittest.main()

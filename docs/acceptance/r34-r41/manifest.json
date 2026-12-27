@@ -440,7 +440,11 @@
   "sealed_preparation": {
     "artifact": "evidence/observations.json",
     "sha256": "8d5a6cf98c4249146ffa88191d95874ff7d98cba4b8ffa70b7dd385a51351af2",
-    "tasks_sha256": "51db1c6cb6c4cc35d0644cc23485ba51a4a97ed9508c6999b255d15f421e9974"
+    "tasks_sha256": "51db1c6cb6c4cc35d0644cc23485ba51a4a97ed9508c6999b255d15f421e9974",
+    "registry": {
+      "artifact": "evidence/registry.json",
+      "sha256": "c5050b0c9561b9f140d9c11814a895f3d7f02a0e8cdf81e138a73f5afcc8a9b7"
+    }
   },
   "diagnostic_calibration": {
     "revision": "690aad62279a5ea57adf744e0ada7edf39f6701d",

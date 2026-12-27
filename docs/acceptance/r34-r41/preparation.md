@@ -116,3 +116,7 @@ print(v.object_digest(resumed["tasks"]))
 PY
 python3 -B benchmarks/goal/test_goal.py PreparationTests.test_resume_restores_only_committed_assignments
 ```
+
+### 封存和镜像回执的交叉核对
+
+`python3 -B benchmarks/goal/test_registered_inputs.py` 只读取公开登记。原总检查在复制的证据目录里未拒绝删除获取回执、改动封存位置或替换已重新计算文件摘要的镜像信息。回归用例修复前有 9 个失败项，修复后三组全部通过。`verify_goal` 和 `next_trial` 均要求封存承诺与[独立准备方的公开索引](../../../benchmarks/goal/holdout.json)相同，九题观测对应的镜像索引与[获取回执](evidence/registry.json)相同，且与归档、授权、架构、完整性和题数一致。两个阶段的 pin 分别由各自输入决定。未读保留题内容，未重新下载镜像。

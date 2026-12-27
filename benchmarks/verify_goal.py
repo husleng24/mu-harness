@@ -96,7 +96,7 @@ def plan_digest(m):
     # A already exists at registration. Later versions are bound separately
     # by each artifact without invalidating the original baseline study.
     plan = {k: m[k] for k in ('schema', 'seed', 'tasks', 'order', 'policy', 'controls')}
-    for key in ('sealed_preparation', 'diagnostic_calibration', 'approval', 'native_builds'):
+    for key in ('holdout_commitments', 'sealed_preparation', 'diagnostic_calibration', 'approval', 'native_builds'):
         if key in m:
             plan[key] = m[key]
     plan['A'] = m['versions']['A']
@@ -177,6 +177,9 @@ def registration(m, missing):
             require(receipt['tasks_sha256'] == object_digest(m['tasks']), 'sealed assignments drifted')
     if 'holdout_commitments' in m:
         require('approval' in m, 'missing round approval')
+        lock = m['holdout_commitments']
+        require(lock['seed'] == m['seed'] and lock == parse(Path(__file__).with_name('goal').joinpath('holdout.json').read_bytes()),
+                'changed holdout registration')
     if 'approval' in m or 'diagnostic_calibration' in m:
         require('diagnostic_calibration' in m, 'missing diagnostic calibration')
         calibration = m['diagnostic_calibration']
@@ -982,6 +985,22 @@ def _review(root):
                 'incomplete sealed observation')
         for key in ('preparation_pin', 'registry_sha256', 'aggregate_sha256'):
             fingerprint(proof[key])
+        # Acquisition and observation are separate stages. Match the same
+        # verified image index across them, not their stage-specific pins.
+        source = receipt.get('registry', {})
+        require(source.get('artifact') == 'evidence/registry.json' and 'holdout_commitments' in m,
+                'missing image acquisition')
+        acquired = artifact(root, source['artifact'], source['sha256'])
+        files.add(source['artifact'])
+        require(acquired['index_sha256'] == proof['registry_sha256']
+                and acquired['archive_sha256'] == m['holdout_commitments']['archive_sha256']
+                and acquired['approval_sha256'] == m['approval']['sha256']
+                and acquired['architecture'] == 'linux/amd64' and acquired['verified_blobs'] is True
+                and integer(acquired['images']) == len(TASKS) and integer(acquired['missing_bytes']) == 0,
+                'inconsistent image acquisition')
+        fingerprint(acquired['pin'])
+        for key in ('compressed_bytes', 'uncompressed_bytes', 'layers'):
+            integer(acquired[key], 1)
     linked, isolated = None, None
     revisions = {}
     for amendment in m['amendments']:
