@@ -126,3 +126,9 @@ python3 -B benchmarks/goal/test_goal.py PreparationTests.test_resume_restores_on
 `catalog.grader_input(root, locked, store, archive, slot)` 仅在受信 Mac 内调用。root 为验收目录，locked 为原封存目录，store 指向独立观测生成的目录，archive 是已固定摘要的原始任务归档。先执行[解封条件检查](schema.md#保留题的解封顺序)，再从同组草案取该位置，核对原盘、配置、Git 起点和树、题目目录、题面、授权及判题器摘要。返回选中任务的私有元数据，不能直接写入公开分支、日志或结果。实际判题前还要重建并核对磁盘字节与客机观测。
 
 `python3 -B benchmarks/goal/test_catalog.py -k single_grader` 仅用合成的三个验证位置，删去模拟最终题单后仍能核对 V1。改变 HEAD、树、判题器、输入或磁盘摘要会失败。未读取实际 V、T 题单，也未用此检查替代空操作和参考解。
+
+### 保留题的独立判题程序
+
+`heldout_grade.job` 接收上节已核对的单题信息和同一归档，再核对实际镜像配置、任务材料、测试规模和交付方式。与 D 共用 `grade.program` 生成程序。参考解只进入独立的 oracle 程序，真正的候选只接受特定基线上的提交包。`heldout_grade.receipt` 与 D 共用对结果、启动头的解析，并检查 KVM、CPU、内存、只读盘扇区、起点、树、程序和启动摘要、交付补丁与测试分母。回执用已登记的题号摘要。
+
+`python3 -B benchmarks/goal/test_heldout_grade.py` 只检查合成输入、程序内容及虚构的三种启动记录。未运行真实保留题。对照 `ccb6a4f` 的生成器，从解析任务 TOML 到返回程序，除传入 image 参数外模板内容相同。D 远端继续使用先前固定的代码。本地接口还需接入受信传输、按题重建和真实客机，不能把这些单元测试记入 V 或 T。
