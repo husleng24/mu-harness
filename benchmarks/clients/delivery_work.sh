@@ -21,7 +21,11 @@ votes="0 1"
 marker=DELIVERY
 if test -f /study-task; then
     IFS= read -r names </study-task
-    case "$names" in mu-a|mu-b) ;; *) exit 1 ;; esac
+    case "$names" in
+        mu-a|mu-b) test ! -e /cli-study ;;
+        pi|codex) test "$(cat /cli-study)" = "$names" ;;
+        *) exit 1 ;;
+    esac
     votes=study
     marker=NATIVE
 fi
@@ -56,6 +60,7 @@ for name in $names; do
         umount /mnt/app
         test ! -e /sys/fs/cgroup/joint-project
         test ! -e /run/mu-shell.sock
+        test ! -e /run/codex-study.sock
         if [ "$rc" != 0 ]; then break 2; fi
     done
 done

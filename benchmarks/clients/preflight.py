@@ -97,22 +97,32 @@ def packages(cache, image=None, *, arch="aarch64"):
     return digest
 
 
-sys.path.insert(0, str(HERE))
-from public_sources import revisions, snapshot
+def revisions():
+    manifest = HERE.parents[1] / "docs/acceptance/r34-r41/manifest.json"
+    versions = json.loads(manifest.read_bytes())["versions"]
+    return {"mu-"+tag.lower(): versions[tag]["commit"] for tag in ("A", "B")}
 
 
-def probes(image):
-    pinned = revisions()
+def source_inventory(image, pinned):
+    """Write the build inputs and return the exact inventory measured while writing."""
+    lock = {}
     sources = {"CMakeLists.txt", "adapters", "app", "cmake", "environment", "host", "include",
                "mukernel", "third_party"}
     for name, revision in pinned.items():
         manifest = {}
-        for path, (mode, raw) in snapshot(revision, "clean").items():
+        for path, (mode, raw) in guest.snapshot(revision, "clean").items():
             if path.split("/", 1)[0] in sources:
                 image.add(f"source/{name}/{path}", mode, raw)
                 manifest[path] = [mode, len(raw), guest.digest(raw)]
         encoded = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
-        print("SOURCE", name, revision, len(manifest), guest.digest(encoded), flush=True)
+        lock[name] = dict(commit=revision, count=len(manifest), digest=guest.digest(encoded))
+    return lock
+
+
+def probes(image):
+    pinned = revisions()
+    for name, row in source_inventory(image, pinned).items():
+        print("SOURCE", name, row["commit"], row["count"], row["digest"], flush=True)
     image.add("revisions.json", 0o100444, json.dumps(pinned).encode())
     for path in ("CMakeLists.txt", "submission.c", "attempt.c"):
         image.add("control/" + path, 0o100444, (HERE / path).read_bytes())
@@ -132,7 +142,24 @@ def machine(inputs, profile):
     return guest.checked(inputs / "vmlinuz-virt", pins["vmlinuz-virt"]), args
 
 
-def run(cache, inputs, runtime, profile, *, project=None, edits=False, delivery=False, linked=False, study=False):
+CLI_MODULES = ("cli_frames.py", "cli_http.py", "cli_paths.py", "cli_process.py", "cli_stream.py", "pi_bridge.py", "pi_files.py",
+               "pi_job.py", "pi_session.py", "pi_callback.mjs", "pi_extension.mjs", "pi_operations.mjs",
+               "codex_job.py", "codex_session.py", "codex_bridge.py", "codex_feedback.py", "codex_patch.py")
+
+
+def assignment(task, cli):
+    name, separator, prompt = task.partition(b"\n")
+    if (name not in ((b"pi", b"codex") if cli else (b"mu-a", b"mu-b")) or not separator
+            or not 0 < len(prompt) <= 16384 or b"\0" in prompt):
+        raise ValueError("Unexpected diagnostic assignment")
+    prompt.decode()
+    return name
+
+
+def run(cache, inputs, runtime, profile, *, project=None, edits=False, delivery=False, linked=False, study=False,
+        cli=False):
+    if cli and not study:
+        raise ValueError("CLI guest requires the study link")
     if study and (not delivery or linked):
         raise ValueError("Diagnostic requires a dedicated client launch")
     if linked and not delivery:
@@ -183,8 +210,9 @@ def run(cache, inputs, runtime, profile, *, project=None, edits=False, delivery=
                     image.add("collect.sh", 0o100400, collect.script(base).encode())
                     if study:
                         task = (project / "study-task").read_bytes()
-                        if not (0 < len(task) <= 16390 and task.startswith((b"mu-a\n", b"mu-b\n"))):
-                            raise ValueError("Unexpected diagnostic assignment")
+                        name = assignment(task, cli)
+                        if cli:
+                            image.add("cli-study", 0o100444, name+b"\n")
                         image.add("study-task", 0o100444, task)
                     else:
                         image.add("joint-command", 0o100444, delivery_fixture.COMMAND.encode())
@@ -196,10 +224,17 @@ def run(cache, inputs, runtime, profile, *, project=None, edits=False, delivery=
                     common = ("workspace_view.py", "native_shell.py", "native_project.py", "joint_project.py")
                     modules = ("native_channel.py", "native_frames.py") if study else (
                         "joint_shell.py", "edit_fixture.py", "edit_job.py", "delivery_fixture.py")
+                    shell = "native_shell.py"
+                    if cli:
+                        modules += CLI_MODULES
+                        if name == b"codex":
+                            shell = "codex_bridge.py"
+                            files.extend([(shell, "codex-hook", 0o100755),
+                                          ("codex_hooks.json", "etc/codex/hooks.json", 0o100444)])
                     files.extend((name, name, 0o100644) for name in common+modules)
                     job = "native_job.py" if study else "delivery_job.py"
                     files.extend([(job, "job", 0o100755), ("delivery_work.sh", "work-job", 0o100600),
-                                  ("native_shell.py", "proof-shell", 0o100755)])
+                                  (shell, "proof-shell", 0o100755)])
                 elif edits:
                     # There is no command interpreter available to the edit fixture.
                     image.add("proof-shell", 0o100755, b"#!/bin/sh\nexit 1\n")
@@ -255,15 +290,17 @@ def main():
     mode.add_argument("--delivery", action="store_true")
     mode.add_argument("--linked-delivery", action="store_true")
     mode.add_argument("--native-study", action="store_true")
+    mode.add_argument("--cli-study", action="store_true")
     options = parser.parse_args()
     if options.project and (options.guest != "x86_64-kvm" or not options.inputs):
         parser.error("Joint control requires an explicit KVM profile and inputs")
     if bool(options.inputs) != bool(options.runtime_inputs):
         parser.error("Both offline guest directories are required for boot")
     if options.inputs:
+        study = options.native_study or options.cli_study
         run(options.cache, options.inputs, options.runtime_inputs, options.guest,
-            project=options.project, edits=options.edits, study=options.native_study,
-            delivery=options.delivery or options.linked_delivery or options.native_study, linked=options.linked_delivery)
+            project=options.project, edits=options.edits, study=study, cli=options.cli_study,
+            delivery=options.delivery or options.linked_delivery or study, linked=options.linked_delivery)
     else:
         packages(options.cache, arch=options.guest.partition("-")[0])
 
