@@ -347,3 +347,9 @@ Mac 复用 `native_admission.launch`。正式外部客户端只接受预登记�
 `native_session.Admitted` 统一执行本轮账本、模型许可、时限、费率、单次预留和已有活动核对。`cli_session.Session` 使用 `Attempt.serve_cli`，每项审批比对调用号、作用域和实际发回的许可。在下一帧被客机确认前不把审批当作已交付。临时目录中的普通命令观察仅供复测复核，脱敏记录使用指纹。预检和下一次实际请求各自检查工具与允许范围。
 
 `python3 -B benchmarks/goal/test_cli_session.py` 3 项、`test_native_session.py` 6 项和 `test_attempt.py` 36 项通过。临时账本与合成上游覆盖两种协议、反序审批、区分 Git 授权、回执丢失不重发、反馈错位不派发。尚需在正式入口联调计量、独立判题与控制实测。
+
+### 外部客户端正式判题
+
+正式 `diagnostic_driver.py` 与 `diagnostic_record.py` 也接受登记中的 Pi 和 Codex。`native_evidence.result_record` 统一提交、独立判题、成本和成功门槛。`cli_evidence` 在 Mac 先核对每次发送前的反馈、审批号、回调摘要、拒绝和实际操作。按真实写入次序复核版本变化，按审批确认时刻计首改，重算重提、复测和人工批准数。客户端正常退出但未交付仍记失败。无法归因的异常退出拒绝自动判定。复核记录只含摘要、计量和事件号，无命令正文、模型文本或令牌。
+
+`python3 -B benchmarks/goal/test_cli_session.py` 4 项含临时账本到两端判题、回放、重计费用和错误轨迹拒绝。首次六组回归暴露：仅放开试次位置后，模拟准入在没有登记客户端时调用了单题读取器。补上正式版本、绑定配置和所选产品的事前核对，保留原 `test_diagnostic_driver.py` 的不调用断言。六组重测 34+392+375+26+15+3 项通过。V2/C 运行时尝试 `diagnostic_driver.py audit` 复核 V1/C，唯一账本因仍有未决预留拒绝复核，未尝试再次派发。等到闭账后复核。

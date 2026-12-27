@@ -1253,6 +1253,18 @@ def _review(root):
             require(run not in hosted_runs and path not in files, 'reused hosted interruption')
             hosted_runs.add(run)
             files.add(path)
+        if 'native_builds' in m and position not in MU_TRIALS and scored['success'] is not None:
+            from goal import cli_evidence, hosted_proof
+            path = hosted_proof.path(task, version, number)
+            require(number == 1 and path not in files and data['trace'] not in files and path != data['trace'],
+                    'reused or unapproved CLI evidence')
+            hosted = parse(evidence_bytes(root, path))
+            trace = parse(evidence_bytes(root, data['trace']))
+            run = hosted_proof.check(hosted, data, m['policy'], selected=final_product(m))
+            cli_evidence.replay(m, data, trace, grader, hosted)
+            require(run not in hosted_runs, 'reused CLI run')
+            hosted_runs.add(run)
+            files.update((path, data['trace']))
         # Count failures, exclude proven external faults, retain approved substitutes.
         if position in MU_TRIALS and scored['success'] is not None:
             if 'native_builds' in m or 'trace' in data:

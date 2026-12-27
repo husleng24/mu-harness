@@ -4,7 +4,7 @@ from .journal import v
 
 
 def path(task, version, number):
-    v.require(any(p.split('/')[1:] == [task, version] for p in v.MU_TRIALS), 'unexpected hosted task')
+    v.require(any(p.split('/')[1:] == [task, version] for p in v.ORDER), 'unexpected hosted task')
     return f'evidence/hosted-{task.lower()}-{version.lower()}-{v.integer(number, 1)}.json'
 
 
@@ -47,9 +47,11 @@ def check(proof, data, policy, *, selected=None):
     """Verify recorded facts, not possession of credentials or live ownership of a job."""
     v.require(v.object_digest(proof) == data['proof_sha256'], 'different hosted proof')
     terms = proof['terms']
-    run = _endpoint(proof, data['task'], v.MU_SLOT[data['version']], 'trial', len(data['events'])+4)
+    version = data['version']
+    client = version.lower() if version in ('Pi', 'Codex') else v.MU_SLOT[version]
+    run = _endpoint(proof, data['task'], client, 'trial', len(data['events'])+4)
     if data['task'][0] in 'VT':
-        product = selected if data['version'] == 'F' else data['version']
+        product = selected if version in ('F', 'Pi', 'Codex') else version
         v.require(product in ('B', 'C') and proof['deployment'].get('product') == product,
                   'different measured product')
     for key in ('intents_sha256', 'votes_sha256', 'grants_sha256'):

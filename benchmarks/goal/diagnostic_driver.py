@@ -83,7 +83,8 @@ def status(private):
 
 def deployment(folder, position, plan, *, closed):
     _, slot, version = position.split('/')
-    return verified_endpoint(folder, slot, v.MU_SLOT[version], plan, closed=closed, version=version)
+    client = version.lower() if version in ('Pi', 'Codex') else v.MU_SLOT[version]
+    return verified_endpoint(folder, slot, client, plan, closed=closed, version=version)
 
 
 def verified_endpoint(folder, slot, client, plan, *, closed, version=None):
@@ -111,7 +112,14 @@ def verified_endpoint(folder, slot, client, plan, *, closed, version=None):
 
 def assignment(plan, prior, position, trial, paths):
     """Release only the calibrated next task to an admitted desktop. D already has public inputs."""
-    v.require(position in v.MU_TRIALS, 'unexpected client or position')
+    v.require(position in v.ORDER, 'unexpected client or position')
+    if position not in v.MU_TRIALS:
+        from goal import cli_identity
+        version = position.split('/')[-1]
+        program = plan.get('versions', {}).get(version)
+        v.require(type(program) is dict and program.get('origin') == 'official'
+                  and program == cli_identity.expected(ROOT, plan, v.final_product(plan))[version],
+                  'unregistered external client')
     if position in v.DIAGNOSTICS:
         v.require(paths is None, 'unexpected private inputs')
         return None
@@ -151,9 +159,10 @@ def run(private, folder, position, key, *, trial=1, inputs=None):
                 save(folder, f'review-{index:02d}.json', info)
                 print('Reviewed outbound request', index, flush=True)
 
-            session = native_session.Session(ROOT, private, ready['run'], position, plan, boot, launch,
-                                             observed, key, grants=frozenset(scope()['grants']),
-                                             checkpoint=checkpoint, trial=trial)
+            from goal import cli_session
+            adapter = native_session if position in v.MU_TRIALS else cli_session
+            session = adapter.Session(ROOT, private, ready['run'], position, plan, boot, launch, observed, key,
+                                      grants=frozenset(scope()['grants']), checkpoint=checkpoint, trial=trial)
             print('Verified native admission', position, flush=True)
             return session
 
@@ -168,7 +177,8 @@ def run(private, folder, position, key, *, trial=1, inputs=None):
         save(folder, 'checked.json', proof)
         # Preserve the authenticated grade even if later evidence review stops.
         save(folder, 'private.json', dict(counts=counts, receipt=base64.b64encode(raw).decode(),
-                                          votes=session.scope.votes, confirmed=session.confirmed,
+                                          votes=session.scope.votes if position in v.MU_TRIALS else session.votes,
+                                          confirmed=session.confirmed,
                                           ended=session.ended, grants=session.grants, commands=session.commands))
         save(folder, 'capture.json', session.finish(counts, raw))
         print('Authenticated private receipt', position, counts, v.canonical(book.status()), flush=True)
@@ -237,7 +247,7 @@ def assemble(private, folder, position, retests, *, trial=1):
 
 
 def audit(private, folder):
-    """Remeasure one retained μ proposal against the closed journal and public files.
+    """Remeasure one retained proposal against the closed journal and public files.
 
     No live admission, credential, disclosure, request, closure or proposal write.
     External interruptions lack a terminal receipt and use their own proof.
@@ -274,7 +284,14 @@ def _proposal(private, folder, position, trial, retests, plan, measured, replace
               'different start')
     receipt = load(folder, 'private.json')
     capture = load(folder, 'capture.json')
-    check_reviews(folder, receipt, capture)
+    native = position in v.MU_TRIALS
+    if native:
+        check_reviews(folder, receipt, capture)
+    else:
+        from goal import cli_evidence
+        paths = [f'review-{i+1:02d}.json' for i in range(len(receipt['grants']))]
+        v.require(sorted(p.name for p in folder.glob('review-*.json')) == paths, 'different CLI disclosure count')
+        visible = cli_evidence.checkpoints(receipt, capture, lambda i: load(folder, paths[i-1]))
     raw = base64.b64decode(receipt['receipt'], validate=True)
     events = book.events(position, trial=trial)
     rows = [row for row in book.native_intents(position, trial=trial) if row['stream'] == capture['native']['stream']]
@@ -288,14 +305,22 @@ def _proposal(private, folder, position, trial, retests, plan, measured, replace
                                            **{k: observed[k] for k in ('model', 'rates', 'reserve_rates')})
         v.require(grant['trial'] == trial and grant['deadline_ms'] == end and observed['checked_ms'] <= event['reserved_ms']
                   and grant['id'] == event['id'] == intent['id'] and grant['plan_sha256'] == book.plan
-                  and grant['body_sha256'] == intent['request_sha256'] == intent['client_sha256']
-                  and intent['reply_sha256'] == intent['wire_sha256'], 'different disclosure or settlement')
-    votes = native_evidence.decisions(receipt['votes'], rows,
-                                       {int(k): t for k, t in receipt['confirmed'].items()}, retests)
+                  and grant['body_sha256'] == intent['request_sha256']
+                  and grant['protocol'] == intent['protocol']
+                  and (not native or (intent['request_sha256'] == intent['client_sha256']
+                                     and intent['reply_sha256'] == intent['wire_sha256'])),
+                  'different disclosure or settlement')
+    if native:
+        votes = native_evidence.decisions(receipt['votes'], rows,
+                                          {int(k): t for k, t in receipt['confirmed'].items()}, retests)
+        evidence = native_evidence
+    else:
+        votes = cli_evidence.decisions(receipt, rows, retests, visible)
+        evidence = cli_evidence
     proof.update(terms=observed, boot_sha256=v.object_digest(boot), receipt_sha256=v.sha(raw),
                  votes_sha256=v.object_digest(receipt['votes']), grants_sha256=v.object_digest(receipt['grants']),
                  intents_sha256=v.object_digest(rows), ledger_sha256=v.meter_digest(events))
-    checked = native_evidence.review(plan, position, launch, boot, raw, capture, rows, events, votes,
+    checked = evidence.review(plan, position, launch, boot, raw, capture, rows, events, votes,
                                       ended_ms=receipt['ended'], grader=grader, trial=trial,
                                       replaces_sha256=replaces, clearance=dict(
                                           source='live', isolated=True, authorized=True, cleanup=True,
@@ -308,7 +333,7 @@ def main():
     parser.add_argument('operation', choices=('preview', 'status', 'run', 'assemble', 'audit'))
     parser.add_argument('private', type=Path)
     parser.add_argument('--folder', type=Path)
-    parser.add_argument('--position', choices=v.MU_TRIALS)
+    parser.add_argument('--position', choices=v.ORDER)
     parser.add_argument('--assignment', type=Path, nargs=3, metavar=('LOCKED', 'STORE', 'ARCHIVE'))
     parser.add_argument('--trial', type=int, choices=(1, 2, 3), default=1)
     args = parser.parse_args()

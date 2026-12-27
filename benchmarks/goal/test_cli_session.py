@@ -5,7 +5,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from clients import cli_frames as frames
-from goal import cli_session as s, meter, test_attempt
+from goal import cli_evidence, cli_session as s, meter, test_attempt
 from goal.test_attempt import encode, v
 
 
@@ -53,6 +53,82 @@ class Session(unittest.TestCase):
                 self.assertEqual(self.fixture.send.call_count, 2)
                 with self.assertRaises(ValueError):
                     record(self.transfer)
+
+    def test_replay_cli_execution_and_disclosure(self):
+        for version in ('Pi', 'Codex'):
+            session = self.start(version)
+            counts = session(self.transfer)
+            calls = []
+            for key, mode in [('b', 'deny'), ('a', 'execute')]:
+                callback = v.sha(self.fixture.callback(key))
+                denied = mode == 'deny'
+                detail = ([None]*5 if denied else ['d'*64, 'd'*64, 0, 1, v.sha(b'a')])
+                if version == 'Pi':
+                    fields = ['bash', mode, [] if denied else ['exec'], denied, v.object_digest(key)]
+                else:
+                    fields = ['Bash', mode, None if denied else 1, None if denied else 'e'*64]
+                calls.append([1, callback, *fields, *detail])
+            end = dict(actions=calls, counts=list(counts), returncode=0, blocked=False, unobserved=0)
+            capture = session.finish(counts, encode(dict(end=end)))
+            private = v.parse(encode(dict(grants=session.grants, commands=session.commands,
+                                          votes=session.votes, confirmed=session.confirmed)))
+            visible = cli_evidence.checkpoints(private, capture, lambda i: self.saved[i-1])
+            rows = session.book.native_intents(session.position)
+            events = session.book.events(session.position)
+            votes = cli_evidence.decisions(private, rows, {3: False}, visible)
+            def check():
+                return cli_evidence.activity(session.position, 1, rows, votes, end, events, session.ended)
+            activity, commands, reason = check()
+            self.assertEqual(reason, 'complete')
+            self.assertEqual(list(commands), ['3'])
+            self.assertEqual([event['edits'] for event in activity], [0, 0])
+            self.grade(version, session, capture, rows, events, votes, end)
+            for record, key, value in [(votes['3'], 'mode', 'deny'), (votes['3'], 'confirmed_ms', 1011),
+                                       (end, 'returncode', 1), (calls[0], 1, 'f'*64),
+                                       (rows[2]['intent'], 'proposal', 1)]:
+                old, record[key] = record[key], value
+                with self.assertRaises(ValueError):
+                    check()
+                record[key] = old
+            private['commands']['3']['observation'] = 'changed'
+            with self.assertRaises(ValueError):
+                cli_evidence.checkpoints(private, capture, lambda i: self.saved[i-1])
+
+    def grade(self, version, session, capture, rows, events, votes, end):
+        from goal import test_native_evidence as test
+        f = test.NativeEvidence()
+        f.setUp()
+        f.m['versions']['F'].update(f.m['versions']['B'])
+        f.prepare('R41/T1/F')
+        identity = f.m['versions'][version]
+        f.policy.update({k: session.plan['policy'][k] for k in ('trial_units', 'total_units', 'model', 'effort',
+                                                                 'rates', 'reserve_rates')})
+        f.m['plan_sha256'] = v.plan_digest(f.m)
+        f.launch.update(test.fixtures.launched(f.m, version))
+        path = 'clients/pi/dist/bundle/cli.js' if version == 'Pi' else 'clients/codex/bin/codex'
+        f.boot.update(name=version.lower(), entries={path: identity['binary_sha256']},
+                      config_sha256=identity['config_sha256'], binary_sha256=identity['binary_sha256'])
+        f.receipt.update(launch_sha256=v.object_digest(f.boot), end=end)
+        f.collect.update(status='no_commit', tip=f.boot['head'], tree=f.boot['tree'],
+                         patch_sha256='', bundle_sha256='')
+        for key in ('tip', 'ancestor', 'bundle_sha256'):
+            del f.grade[key]
+        nop = f.grader['rows'][0]
+        f.grade.update(tree=f.boot['tree'], delivery='none', rewards=nop['rewards'], patch_sha256=v.sha(b''),
+                       job_sha256=nop['job_sha256'], initrd_sha256=nop['initrd_sha256'])
+        raw = v.canonical(f.receipt).encode()
+        result = cli_evidence.review(f.m, session.position, f.launch, f.boot, raw, capture, rows, events, votes,
+                                     ended_ms=session.ended, trial=1, replaces_sha256=None, grader=f.grader,
+                                     clearance=f.clearance)
+        self.assertFalse(result['score']['success'])
+        self.assertEqual(result['score']['delivery'], 'none')
+        def replay():
+            cli_evidence.replay(f.m, result['artifact'], result['trace'], f.grader,
+                                dict(intents_sha256=v.object_digest(rows)))
+        replay()
+        result['artifact']['events'][0]['edits'] = 1
+        with self.assertRaises(ValueError):
+            replay()
 
     def test_unconfirmed_vote_never_advances_or_retries(self):
         record = self.start('Pi')

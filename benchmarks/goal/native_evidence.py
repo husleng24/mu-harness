@@ -375,31 +375,42 @@ def review(manifest, position, launch, boot, raw, capture, rows, events, votes, 
         trace = dict(shared, scope_sha256=manifest['plan_sha256'], turns=turns, facts=facts, stop=stop,
                      delivery=delivery, native=native, votes={str(k): d for k, d in votes.items()},
                      commands=end['commands'], ended_ms=ended_ms)
-        name = position.replace('/', '-').lower()+f'-{trial}'
-        verified = delivery['outcome'] == 'verified'
-        reason = _reason(stop, native)
-        passed = v.rewards(manifest['tasks'][task], grade['rewards'])
-        commit = manifest['versions'][version]['commit']
-        data = dict(shared, **{k: launch[k] for k in (*v.LAUNCH, *v.TASK_DIGESTS, *PLATFORM)},
-                    **{k: clearance[k] for k in ('authorized', 'isolated', 'cleanup', 'pending')},
-                    platform='linux', commit=commit, plan_sha256=manifest['plan_sha256'],
-                    proof_sha256=clearance['proof_sha256'], receipt_sha256=v.sha(raw),
-                    launch_sha256=receipt['launch_sha256'], log_sha256=receipt['log_sha256'],
-                    trace=f'evidence/trace-{name}.json', trace_sha256=v.object_digest(trace),
-                    events=activity, dispatches=len(events), elapsed_ms=ended_ms-events[0]['reserved_ms'], stop=reason,
-                    independent=True, collection=receipt['collection'], rewards=grade['rewards'],
-                    delivery=grade['delivery'], diff_sha256=grade['patch_sha256'], verified=verified,
-                    success=reason == 'complete' and verified and passed)
-        if verified:
-            data.update(commit_receipt=grade, git_commit=grade['tip'], delivered_sha256=grade['patch_sha256'])
-        else:
-            data.update(nop_receipt=grade)
-        row = dict(stage=stage, task=task, version=version, platform='linux', commit=commit, kind='trial',
-                   trial=trial, artifact=f'evidence/trial-{name}.json', sha256=v.sha((v.canonical(data)+'\n').encode()))
-        if trial > 1:
-            row['replaces_sha256'] = replaces_sha256
-        diagnose.analyze(trace, data)
-        score = v.score(manifest, row, data, dict(units=0, requests=set(), traces=set()), grader)
-        return dict(row=row, artifact=data, trace=trace, score=score)
+        result = result_record(manifest, position, launch, raw, receipt, shared, trace, grader, clearance,
+                               activity, ended_ms, _reason(stop, native), delivery)
+        diagnose.analyze(trace, result['artifact'])
+        return result
     except (KeyError, IndexError, TypeError, AttributeError, RecursionError, OverflowError):
         raise ValueError('invalid native trial evidence') from None
+
+
+def result_record(manifest, position, launch, raw, receipt, shared, trace, grader, clearance, activity,
+                  ended_ms, reason, delivery):
+    """Score either client family after its own execution evidence and the common grader have been checked."""
+    events = activity
+    stage, task, version = position.split('/')
+    trial = shared['trial']
+    grade = receipt['independent']
+    name = position.replace('/', '-').lower()+f'-{trial}'
+    verified = delivery['outcome'] == 'verified'
+    passed = v.rewards(manifest['tasks'][task], grade['rewards'])
+    commit = manifest['versions'][version]['commit']
+    data = dict(shared, **{k: launch[k] for k in (*v.LAUNCH, *v.TASK_DIGESTS, *PLATFORM)},
+                **{k: clearance[k] for k in ('authorized', 'isolated', 'cleanup', 'pending')},
+                platform='linux', commit=commit, plan_sha256=manifest['plan_sha256'],
+                proof_sha256=clearance['proof_sha256'], receipt_sha256=v.sha(raw),
+                launch_sha256=receipt['launch_sha256'], log_sha256=receipt['log_sha256'],
+                trace=f'evidence/trace-{name}.json', trace_sha256=v.object_digest(trace),
+                events=activity, dispatches=len(events), elapsed_ms=ended_ms-events[0]['reserved_ms'], stop=reason,
+                independent=True, collection=receipt['collection'], rewards=grade['rewards'],
+                delivery=grade['delivery'], diff_sha256=grade['patch_sha256'], verified=verified,
+                success=reason == 'complete' and verified and passed)
+    if verified:
+        data.update(commit_receipt=grade, git_commit=grade['tip'], delivered_sha256=grade['patch_sha256'])
+    else:
+        data.update(nop_receipt=grade)
+    row = dict(stage=stage, task=task, version=version, platform='linux', commit=commit, kind='trial',
+               trial=trial, artifact=f'evidence/trial-{name}.json', sha256=v.sha((v.canonical(data)+'\n').encode()))
+    if trial > 1:
+        row['replaces_sha256'] = shared['replaces_sha256']
+    score = v.score(manifest, row, data, dict(units=0, requests=set(), traces=set()), grader)
+    return dict(row=row, artifact=data, trace=trace, score=score)
