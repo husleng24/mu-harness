@@ -481,3 +481,7 @@ V2 [首次准备](https://github.com/husleng24/mu-harness/actions/runs/521704574
 V2 `r40-v2-grade-02` 在其他两台客机结束后单独准备。判题分别 18200、19656 ms，28 次应用交换。三台实际判题作业均恢复公共工具，未缓存验证题，均无模型请求。
 
 V1 `r40-v1-grade-06` 在[两个独立判题根中提供相同的回环地址](connection.md#v1-回环解析对照)后重新对照。两台 KVM 客机均退出 0，判题 39726、34820 ms，原判据复核通过。附着前等待 75 秒，52 次完整 HTTPS 收发，50 次应用交换，未再观察到握手 EOF。任务开销 374 秒，其中恢复公共依赖 4 秒。核对 `proposal.json` 与 `pair.json`、远端回执、清理和本地私钥删除后，按 `05d949bc3af05563ebd519ecbb3ef80636d571dc740c7a48eabc1c2dc3e55e66` 登记。三道题均通过校准，早期无效对照保留，不计入 B/C 得分。
+
+## V1 B 首试
+
+[第一次准备](https://github.com/husleng24/mu-harness/actions/runs/52173783890)未消耗首试。`r40-v1-b-01` 的本地连接第 25 次未得到符合约定的响应。远端 `gh api repos/husleng24/mu-harness/actions/jobs/161334816289/logs` 固定记录为 `Verifying public image manifest`，依次限流等待 15、30、60 秒，`server_stopped`、`Study stages none`。未启动项目，未派发模型请求，`native_intents` 空，私钥已删除，[清理成功](evidence/runner-v1-b-precheck-1.json)。12 条关闭，费用和预留不变。按原匿名访问规则冷却后再准备同一位置。

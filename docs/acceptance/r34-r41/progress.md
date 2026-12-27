@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-28 `5583578` 后 [V1/B 第一次准备](trials.md#v1-b-首试)在镜像清单限流处停止。`diagnostic_driver.py status` 及意图表核对无派发、无未决，仍余 ¥18.62295400。下一次先核对 `R40/V1/B` 和旧客机清理。Pi 客机接入为本地验收代码，未改 B/C。
+
 - 2026-12-28 `05de21d` 后 V1 双对照已通过并按原始摘要登记。`python3 -IB benchmarks/goal/diagnostic_driver.py status "$private"` 核对 12 条关闭、预留 0、无未决，余 ¥18.62295400。总检查 PARTIAL，15 次正式试次未齐。已按顺序启动 [R40/V1/B](https://github.com/husleng24/mu-harness/actions/runs/52173783890)，恢复时先核对 `r40-v1-b-01` 及唯一账本，不重发。
 
 - 2026-12-28 `623846b` 后 [外部 HTTP 交接](clients.md#外部-cli-的-http-交接)完成离线测试。六组 Python 34+385+328+26+15+3 共 791 项通过。V1 第六次准备已接通，未放行任何付费请求。
