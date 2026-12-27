@@ -39,7 +39,7 @@ class Receipt(unittest.TestCase):
         self.boot = [f"SOURCE {k} {s['commit']} {s['count']} {s['digest']}" for k, s in sources.items()]
         self.boot += ['ENTRY '+name+' '+v.object_digest(name) for name in
                       ('clients/bin/node', 'clients/codex/bin/codex', 'clients/pi/dist/bundle/cli.js')]
-        self.boot += ['FILES 1764 '+'1'*64, 'INITRD '+'2'*64, 'HOST_GUEST x86_64 kvm',
+        self.boot += ['FILES 1764 '+'1'*64, 'INITRD '+'2'*64, 'STUDY_PLATFORM 2 8192 none 1798346300000', 'HOST_GUEST x86_64 kvm',
                       'Linux (none) example #1 SMP x86_64 GNU/Linux', '1: lo: <UP>', 'BUILD mu-a '+'3'*64,
                       'BUILD mu-b '+'4'*64, 'JOINT_DISKS=verified', 'DISK=/dev/vda RO=1 SECTORS=1',
                       'WORKSPACE=ext4 BLOCK_SIZE=4096 AVAILABLE=5242880',
@@ -95,6 +95,8 @@ class Receipt(unittest.TestCase):
         self.assertLessEqual(len(raw), 65536)
         launch = v.parse(raw)
         self.assertEqual(launch['facts'], self.facts)
+        self.assertEqual([launch[k] for k in ('cpu', 'memory_bytes', 'network', 'boot_ms')],
+                         [2, 8192*2**20, 'no-network', 1798346300000])
         self.assertEqual(launch['prompt'].encode(), self.prompt)
         self.assertEqual(launch['task_sha256'], v.sha(self.prompt))
         self.assertNotEqual(launch['task_sha256'], launch['facts']['prompt_sha256'])
@@ -106,6 +108,7 @@ class Receipt(unittest.TestCase):
     def test_bad_start_is_rejected_before_release_and_again_after_eof(self):
         for before, after in [('mu-a '+v.sha(self.prompt), 'mu-b '+v.sha(self.prompt)),
                               (v.sha(self.prompt), 'f'*64), ('BUILD mu-a '+'3'*64, 'BUILD mu-a '+'0'*64),
+                              ('STUDY_PLATFORM 2', 'STUDY_PLATFORM 1'), ('8192', '4096'), ('none 1798', 'user 1798'),
                               ('kvm', 'tcg'), ('1764', '1765'), ('70 393216', '70 4096'), ('70 393216', '71 393216'),
                               ('RO=1', 'RO=0'), ('SECTORS=1', 'SECTORS=2'), ('5242880', '5242879'),
                               ('SOURCE mu-b', 'SOURCE mu-a'), ('INITRD ', 'INITRD 0'),

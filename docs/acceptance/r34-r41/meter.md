@@ -137,3 +137,11 @@ reply_bytes = client.exchange(request_id, body_bytes)
 ### 候选登记和服务时段
 
 `goal.study_plan.candidate` 只在内存合并脱敏题单、批准原文、各题工作盘和镜像摘要、共享工具链、执行权限和给定服务日期。实际登记前须复核计划，上游模型版本和价格另查。上海时间周末全天与工作日 09–12、14–18 以外的区间按 UTC 毫秒登记，连续跨午夜合并，间隙保留。`service_deadline` 每次核对观测版本、费率、预留上限、原始起点和当前时刻。不允许别名替代实际版本或跨窗恢复。`(cd benchmarks/goal && python3 -B -m unittest test_study_plan test_meter test_attempt test_goal)` 69 项通过，未初始化正式账本。
+
+### 诊断题的逐项授权和终态复核
+
+`benchmarks/goal/native_scope.py` 的 `Scope` 只对一次已认证的公开题目生效。可分开授予开启、读取、检索、证据、任务日志页、编辑、前台执行和 Git。工具声明仍由原生客户端决定。普通操作仅可改一次性候选文件，独立的 Git 票仅可改候选 Git，不能发布到外部。常规命令对照显式清单，未识别脚本没有人工审批时拒绝。任务日志页原本全部拒绝，现在按 16 位小写十六进制任务号、流、偏移或查找区间和 4096 字节上限逐页授权。
+
+`native_evidence.decisions` 核对 Mac 侧每项投票、账本和下一次已确认边界。`review` 独立核对启动事实、工具 OBS、实际变动、投票序列、任务终态、交付与全新判题、当次收费及诊断轨迹。复测须另外核实执行内容和版本一致性。没有实际回执或有未决效果时不得生成正式结果。`(cd benchmarks/goal && python3 -B -m unittest test_native_scope test_native_evidence)` 20 项通过，仅为离线测试。
+
+`preflight.py` 在启动客机前从实际命令读取唯一的 `-smp`、`-m`、`-nic` 及 UTC 毫秒。起初篡改其中任一参数仍可通过原验证器。现在 `native_receipt.launch` 和终态重新核对两次，要求 2 vCPU、8192 MiB 和无网络。`(cd benchmarks/clients && python3 -B -m unittest test_native_receipt)` 10 项通过。

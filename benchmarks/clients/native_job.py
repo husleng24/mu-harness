@@ -27,7 +27,7 @@ import workspace_view
 ENV = dict(PATH='/usr/bin:/bin', LC_ALL='C.UTF-8', HOME='/nonexistent')
 REQUESTS, TOKENS = 70, 393216
 SECONDS = 10800
-READ = {b'read_file', b'find_paths', b'search_text', b'read_evidence'}
+READ = {b'read_file', b'find_paths', b'search_text', b'read_evidence', b'read_job'}
 WRITE = {b'write_file', b'apply_edits'}
 
 

@@ -230,6 +230,12 @@ def run(cache, inputs, runtime, profile, *, project=None, edits=False, delivery=
             print("INITRD", hashlib.file_digest(stream, "sha256").hexdigest(), flush=True)
         if edits or delivery:
             # A linked fixture requires a live decision on the trusted console for each frame.
+            if study:
+                flags = ("-smp", "-m", "-nic")
+                if any(args.count(key) != 1 for key in flags):
+                    raise ValueError("Missing or ambiguous study resource limit")
+                print("STUDY_PLATFORM", *(args[args.index(key)+1] for key in flags),
+                      time.time_ns()//1_000_000, flush=True)
             print("HOST_GUEST", arch, args[args.index("-accel")+1].split(",")[0], flush=True)
             start = time.monotonic()
             subprocess.run(args, cwd=folder, stdin=None if linked or study else subprocess.DEVNULL,
