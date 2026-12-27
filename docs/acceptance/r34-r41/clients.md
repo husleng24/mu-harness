@@ -327,3 +327,7 @@ Pi 与 Codex 均由原有 `guest.Fixture` 解析 HTTP 请求、发出 SSE。新�
 ### 外部客户端启动准入
 
 Mac 复用 `native_admission.launch`。正式外部客户端只接受预登记的 R41 位置，要求已验证三端控制与 T 校准、所选 F、实际镜像工具链和工作区身份相同。核对 Pi/Codex 实际入口二进制与冻结配置摘要，仍逐一对照两个 μ 构建和来源。`python3 -B benchmarks/goal/test_native_admission.py` 新增合成启动，原先因只处理 μ 而拒绝，扩展后空启动输入触发裸键错误，已在取字段前要求有效输入。11 项通过。`python3 -B benchmarks/clients/test_native_desktop.py` 2 项及 `diagnostic_driver.py audit` 对 V1/B 的原始 70 次复核通过。外部客户端真实配置尚未冻结，无 T 题读取。
+
+### 两轮计量控制
+
+在 `mu-environment` 运行 `python3 -B benchmarks/clients/test_transport_control.py`。`transport_control.Control` 给各端创建空的临时账本，仅连接合成回复函数。沿用正式计量、输入转换和 393216 输出上界，检查预留、两次核销和重开账本后的第三次拒绝。首轮提议读取 HEAD 与暂存 README.md，第二轮必须按各自调用号带回版本和拒绝原因才能结束。漏掉输出、交换调用号、使用旧的 4096 配置都应停下。六组离线回归合计 835 项通过。此处使用构造的客户端报文，未进入正式三端控制、未发送模型请求，不计入 R41。

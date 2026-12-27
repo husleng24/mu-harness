@@ -21,7 +21,7 @@ SEQUENCE = [(name, limit, n) for name in CLIENTS for limit in (2, 1) for n in ra
 
 
 class Simulation:
-    def __init__(self, folder, proof):
+    def __init__(self, folder, proof, *, requests=len(SEQUENCE)):
         self.proof = proof
         self.receipts = []
         self.plan = experiment()
@@ -33,7 +33,7 @@ class Simulation:
             policy[key] = self.terms[key]
         now = time.time_ns() // 1_000_000
         self.deadline = now + CONTROL_SECONDS*1000
-        policy.update(service="DeepSeek", authorization_sha256=v.sha(raw), max_requests=len(SEQUENCE),
+        policy.update(service="DeepSeek", authorization_sha256=v.sha(raw), max_requests=requests,
                       window=dict(start_ms=now, end_ms=self.deadline), max_ms=self.deadline-now)
         self.plan["plan_sha256"] = v.plan_digest(self.plan)
         self.folder = folder
