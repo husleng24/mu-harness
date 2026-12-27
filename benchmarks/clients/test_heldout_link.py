@@ -1,6 +1,8 @@
 """In-memory authenticated control with an invented private task and no live provider."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import threading
 from unittest.mock import patch
@@ -33,6 +35,11 @@ class PrivateControl(unittest.TestCase):
                                     run, self.control.handle)
         self.channel = study_tls.Client(*endpoint.private(client), endpoint.private(server)[0].read_bytes(),
                                         run, self.tls.step)
+
+    def test_isolated_runner_entry_imports_without_a_source_tree_on_pythonpath(self):
+        help_text = subprocess.check_output([sys.executable, '-IB', link.__file__, '--help'],
+                                            cwd=self.control.folder)
+        self.assertIn(b'--prepared', help_text)
 
     def test_only_selected_input_and_private_result_cross_the_authenticated_channel(self):
         spec = assignment()
@@ -75,17 +82,37 @@ class PrivateControl(unittest.TestCase):
         with patch.object(runner_holdout, 'require_guest'), patch.object(endpoint, 'serve', side_effect=serve), \
                 patch.object(runner_holdout, 'measure', return_value=b'private result') as measure, \
                 ThreadPoolExecutor(1) as pool:
-            work = pool.submit(link.run, self.control)
+            work = pool.submit(link.run, self.control, prepared=server.parent/'public')
             try:
                 raw, proof = link.calibrate(self.channel, spec)
                 self.assertFalse((server/'checked.json').exists())
             finally:
                 closed.set()
             work.result(timeout=3)
-        measure.assert_called_once_with(server, spec)
+        measure.assert_called_once_with(server, spec, prepared=server.parent/'public')
         self.assertEqual(raw, b'private result')
         self.assertFalse(key.exists())
         self.assertEqual((server/'checked.json').read_bytes(), link.encode(proof)+b'\n')
+
+    def test_calibration_consumes_only_boot_and_never_refetches_on_bad_restore(self):
+        import runner_cache
+        project = self.control.folder
+        prepared = project.parent/'tools-only'
+        with patch.object(runner_cache, 'consume_tools') as use, \
+                patch.object(runner_holdout.fetch, '_alpine') as alpine, \
+                patch.object(runner_holdout.workspace, 'prepare_disk') as disk, \
+                patch.object(runner_holdout.fetch, '_download') as source:
+            use.side_effect = ValueError
+            with self.assertRaises(ValueError):
+                runner_holdout.provision(project, assignment(), prepared=prepared)
+            disk.assert_not_called()
+            source.assert_not_called()
+            use.side_effect = None
+            runner_holdout.provision(project, assignment(), prepared=prepared)
+            use.assert_called_with(prepared, project)
+            alpine.assert_not_called()
+            disk.assert_called_once()
+            source.assert_called_once()
 
     def test_runner_stops_before_connection_and_rejects_extra_public_data(self):
         server = self.control.folder

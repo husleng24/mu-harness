@@ -20,11 +20,15 @@ def require_guest():
               'private calibration requires the dedicated KVM runner')
 
 
-def provision(project, spec):
+def provision(project, spec, *, prepared=None):
     grader.validate(spec)
-    inputs = project/'inputs'
-    inputs.mkdir()
-    fetch._alpine(inputs)
+    if prepared is None:
+        inputs = project/'inputs'
+        inputs.mkdir()
+        fetch._alpine(inputs)
+    else:
+        from runner_cache import consume_tools
+        consume_tools(prepared, project)
     workspace.prepare_disk(project, spec, dict(image=spec['image'], expected_image_sha256=spec['image_sha256']))
     cache = project/'commit-grader'
     archive = cache/'archive.tar.gz'
@@ -38,14 +42,14 @@ def initrd(project, program, sectors):
         return boot.pack(Path(tmp), project/'inputs', program, sectors, False)
 
 
-def measure(folder, spec):
+def measure(folder, spec, *, prepared=None):
     """Private Calibration.measure callback. Never return private data before workspace cleanup."""
     require_guest()
     grader.validate(spec)
     rows = []
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         project = Path(tmp)
-        cache, archive = provision(project, spec)
+        cache, archive = provision(project, spec, prepared=prepared)
         disk = project/'input.disk'
         workspace.check_disk(disk, spec['disk'])
         for mode in ('nop', 'oracle'):

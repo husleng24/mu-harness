@@ -7,6 +7,7 @@ import re
 import sys
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import linked_host
 from linked_host import check
 
@@ -77,7 +78,7 @@ def calibrate(channel, spec):
     return reply[8:], channel.close()
 
 
-def run(control):
+def run(control, *, prepared=None):
     """Start the reviewed calibration on a disposable KVM runner. Publish only the TLS receipt."""
     import runner_holdout
 
@@ -86,7 +87,7 @@ def run(control):
     _, key = endpoint.private(folder)
     try:
         runner_holdout.require_guest()
-        receipt = control.measure(lambda spec: runner_holdout.measure(folder, spec))
+        receipt = control.measure(lambda spec: runner_holdout.measure(folder, spec, prepared=prepared))
         pins = ('client_sha256', 'server_sha256', 'transcript_sha256')
         check(set(receipt) == {'run', 'exchanges', 'tls', *pins} and receipt['run'] == control.run
               and receipt['tls'] == 'TLSv1.3' and receipt['client_sha256'] != receipt['server_sha256']
@@ -102,11 +103,12 @@ if __name__ == '__main__':
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('folder', type=Path)
+    parser.add_argument('--prepared', type=Path)
     parser.add_argument('--run', required=True)
     parser.add_argument('--pin', required=True)
     parser.add_argument('--slot', required=True)
     args = parser.parse_args()
     try:
-        run(Calibration(args.folder.resolve(strict=True), args.run, args.pin, args.slot))
+        run(Calibration(args.folder.resolve(strict=True), args.run, args.pin, args.slot), prepared=args.prepared)
     except Exception as error:
         sys.exit('Calibration stopped '+type(error).__name__)

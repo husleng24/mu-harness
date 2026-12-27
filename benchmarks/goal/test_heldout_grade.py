@@ -95,7 +95,8 @@ for mode in ('nop', 'oracle'):
         folder.mkdir(mode=0o700)
         launches = []
 
-        def provision(project, spec):
+        def provision(project, spec, *, prepared):
+            self.assertIsNone(prepared)
             (project/'input.disk').write_bytes((self.root/'V1/input.disk').read_bytes())
             (project/'input.disk').chmod(0o400)
             return self.root, self.archive

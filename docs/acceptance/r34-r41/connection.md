@@ -145,3 +145,11 @@ Mac 对一次已生成的大回复仅串行发送一次 POST，依次取得开�
 [99de4e9](https://github.com/husleng24/mu-harness/actions/runs/52102502007/job/161106485238) 的[缓存元数据](evidence/cache-d3-a-1.json)通过 `gh api 'repos/husleng24/mu-harness/actions/caches?ref=refs%2Fheads%2Fbench%2Fr34-controls-01&per_page=50'` 对照。两项分别为 417890886、1280129528 字节。以该次临时分支为根，顺序取每个模式的匹配路径并在模式内按名称排序，将各文件 SHA-256 的 32 字节原始值拼接，再取 SHA-256，得到后缀 `6826e22816aa` 和 `56dcbc7289d4` 开头的两个完整键。分别对应七个构建输入文件和两个 D 盘来源文件。全局按路径重排会得到另一个工具键。内容校验仍逐文件进行。首次下载及校验共 139 秒，保存依赖 3 秒，保存 D3 盘 5 秒，准备客机与临时连接 90 秒。加上初始设置等，从作业开始至等待桌面为 272 秒。
 
 [分段预检](evidence/transport-d3-a-1.json)在从客机收到和放行正式任务之前完成，用 `native_link.synthetic_flight()` 复算固定 262144 字节 SHA-256。33 个分段，切断于第 18711 字节，补读 1 个分段，逐字节一致。该预检没有模型请求、审批或工具执行，正式试次与其分开计量。
+
+### 保留题仅复用公共依赖
+
+在接收任何题目之前运行 `python3 -IB benchmarks/clients/runner_cache.py "$public" tools`。只恢复或保存 `"$public/tools"`，使用与 D 相同的依赖键。不得设置保留题盘恢复或保存步骤。给校准入口加 `--prepared "$public"`，消费前再核对全目录，校准只取 Alpine 启动输入。完整客户端还取额外启动文件和客户端依赖。缓存目录不接收题目、修改、判题器材料、身份或结果。校准两次启动继续共用本次独立验证的原始盘，关闭前清理。恢复不完整时停止，不重新拉取掩盖问题。
+
+`python3 -B benchmarks/clients/test_runner_cache.py`、`python3 -B benchmarks/clients/test_heldout_link.py`、`python3 -B benchmarks/goal/test_heldout_grade.py` 分别过 5、7、4 项。合成两次准备，客户端和启动文件各取一次，选题和题目盘下载均为零。改动内核或多带一个文件均在使用前停止。修复隔离模式入口缺少模块目录，原先 `python3 -IB benchmarks/clients/heldout_link.py --help` 报 `ModuleNotFoundError: linked_host`。
+
+离线导出 `3d4342b` 的 `benchmarks/{clients,goal,verify_goal.py,harbor,live}` 和 `tests/guest`，用 `runner_export.export` 的 `catalog.py` 与当前 `clients/{heldout_link,runner_cache}.py`、`goal/{runner_holdout,heldout_grade,grade}.py` 覆盖临时副本对应文件。空环境保留 PATH，隔离模式导入及帮助通过，`runner_inputs.plan()` 有 187 项，`boot_files()` 有 18 项。该副本不含 Mac 题单选择入口。仅离线测量，未启动 V/T，也未测量保留题节省的秒数。

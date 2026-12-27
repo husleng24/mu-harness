@@ -91,23 +91,26 @@ def _selection(root, slot):
     return spec, task
 
 
+def prepare_tools(root):
+    """Fill or verify shared client and boot inputs without selecting any task."""
+    _folder(root)
+    path = root/'tools'
+    if not os.path.lexists(path):
+        with tempfile.TemporaryDirectory(dir=root) as tmp:
+            stage = Path(tmp)
+            (stage/'client').mkdir(mode=0o700)
+            (stage/'boot').mkdir(mode=0o700)
+            runner_inputs.prepare(stage/'client')
+            workspace.prepare_boot(stage/'boot')
+            _tools(stage)
+            stage.rename(path)
+    else:
+        _tools(path)
+
+
 def prepare(root, slot):
     """One pre-guest fill. A partial or invalid restore is never silently replaced."""
     spec, task = _selection(root, slot)
-
-    def tools():
-        path = root/'tools'
-        if not os.path.lexists(path):
-            with tempfile.TemporaryDirectory(dir=root) as tmp:
-                stage = Path(tmp)
-                (stage/'client').mkdir(mode=0o700)
-                (stage/'boot').mkdir(mode=0o700)
-                runner_inputs.prepare(stage/'client')
-                workspace.prepare_boot(stage/'boot')
-                _tools(stage)
-                stage.rename(path)
-        else:
-            _tools(path)
 
     def disk():
         path = root/slot
@@ -121,31 +124,49 @@ def prepare(root, slot):
             _disk(path, spec, task)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        preparation = pool.submit(tools)
+        preparation = pool.submit(prepare_tools, root)
         disk()
         preparation.result()
+
+
+def _move(path, target):
+    dest = target/path.name
+    v.require(not os.path.lexists(dest), 'occupied run directory')
+    path.rename(dest)
+
+
+def consume_tools(root, project, *, client=None):
+    """Recheck the entire tools cache. Grading alone needs only the Alpine inputs."""
+    _folder(root)
+    _tools(root/'tools')
+    boot = root/'tools/boot'
+    _move(boot/'inputs', project)
+    if client is not None:
+        _move(boot/'extra', project)
+        for path in (root/'tools/client').iterdir():
+            _move(path, client)
 
 
 def consume(root, client, project, slot):
     """Move verified inputs into a fresh run after the last cache save step."""
     spec, task = _selection(root, slot)
-    _tools(root/'tools')
     _disk(root/slot, spec, task)
-    for folder, target in ((root/'tools/client', client), (root/'tools/boot', project), (root/slot, project)):
-        for path in folder.iterdir():
-            dest = target/path.name
-            v.require(not os.path.lexists(dest), 'occupied run directory')
-            path.rename(dest)
+    consume_tools(root, project, client=client)
+    for path in (root/slot).iterdir():
+        _move(path, project)
 
 
 if __name__ == '__main__':
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('folder', type=Path)
-    parser.add_argument('slot', choices=workspace.SLOTS)
+    parser.add_argument('slot', choices=(*workspace.SLOTS, 'tools'))
     args = parser.parse_args()
     try:
         args.folder.mkdir(mode=0o700, exist_ok=True)
-        prepare(args.folder, args.slot)
+        if args.slot == 'tools':
+            prepare_tools(args.folder)
+        else:
+            prepare(args.folder, args.slot)
     except Exception as error:
         sys.exit('Public input preparation stopped '+type(error).__name__)

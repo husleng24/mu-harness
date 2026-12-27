@@ -60,6 +60,37 @@ class Cache(unittest.TestCase):
         self.assertEqual((self.project/'input.disk').read_bytes(), b'X'*512)
         self.assertFalse((self.project/'input.disk').stat().st_mode & 0o222)
 
+    def test_tools_only_rechecks_without_materializing_a_task(self):
+        c.prepare_tools(self.source)
+        c.prepare_tools(self.source)
+        c.consume_tools(self.source, self.project, client=self.client)
+        self.assertEqual((self.client_build.call_count, self.boot_build.call_count), (1, 1))
+        self.disk_build.assert_not_called()
+        c.workspace.diagnostic.assert_not_called()
+        self.assertEqual({p.name for p in self.project.iterdir()}, {'inputs', 'extra'})
+        self.assertEqual((self.client/'cache/client.tgz').read_bytes(), b'two')
+
+    def test_grader_only_takes_verified_boot_inputs_and_never_refills(self):
+        c.prepare_tools(self.source)
+        file = self.source/'tools/boot/inputs/vmlinuz-virt'
+        file.write_bytes(b'wrong')
+        with self.assertRaises(ValueError):
+            c.consume_tools(self.source, self.project)
+        self.assertEqual(list(self.project.iterdir()), [])
+        file.write_bytes(b'kernel')
+        extra = self.source/'tools/assignment.json'
+        extra.write_bytes(b'private')
+        with self.assertRaises(ValueError):
+            c.consume_tools(self.source, self.project)
+        extra.unlink()
+        c.consume_tools(self.source, self.project)
+        self.assertEqual({p.name for p in self.project.iterdir()}, {'inputs'})
+        self.assertEqual((self.project/'inputs/vmlinuz-virt').read_bytes(), b'kernel')
+        with self.assertRaises(ValueError):
+            c.consume_tools(self.source, self.project)
+        self.disk_build.assert_not_called()
+        self.assertEqual((self.client_build.call_count, self.boot_build.call_count), (1, 1))
+
     def test_bad_restores_stop_before_use_or_refill(self):
         c.prepare(self.source, self.slot)
         for path in ('tools/client/cache/client.tgz', 'tools/boot/extra/guest', 'D1/input.disk',
