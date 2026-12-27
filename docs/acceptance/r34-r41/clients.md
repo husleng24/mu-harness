@@ -114,3 +114,16 @@ python3 -IB benchmarks/clients/preflight.py --cache "$CACHE" \
 3. 逐项复核压缩包内 1,764 个客户文件及入口、A 和 B 的 229 和 238 个源码输入、受信脚本及两个探针。实测峰值 307,785,728 字节、40 个进程，回收后 populated 为 0，退出 0。独立重算 12 笔合成请求均先预留、后核销，结余预留为 0。每笔 2804 模拟单位，合计 33648 模拟单位。每笔 μ 请求及回复均保持原始摘要，Pi 和 Codex 的上下游分别保留原生与转换后摘要。真实请求 0，真实费用 ¥0。
 
 复验用本页的完整客机预检命令，另执行 `python3 -B -m unittest discover -s benchmarks/clients` 和 `python3 -B -m unittest discover -s benchmarks/goal`。使用空临时数据库，模拟回执不写入正式 results.jsonl，不打开保留题。
+
+## Linux x86_64 客户端准备和本机停止记录
+
+2026-12-27 通过 [91ba506 固定的包](../../../benchmarks/clients/packages-x86_64.json)和 [7712a02 的 Debian 输入](../../../tests/guest/amd64/debian.md)准备 x86_64 版本。先检查包，不传启动参数不会启动虚拟机。完整复验只适用于另行获准的专用环境。不得在本机恢复虚拟机或把客户材料加入公开判题分支。
+
+```sh
+python3 -IB benchmarks/clients/preflight.py --guest x86_64-tcg --cache "$cache"
+python3 -IB benchmarks/clients/check_receipts.py aarch64 < "$prior_arm_log"
+```
+
+首条命令核对 1,764 个条目。独立解包当时的镜像，核对 736 个 ELF 的架构、229 个 A 源文件和 238 个 B 源文件。第二条命令使用 4100bd2 的独立检查器复核此前 arm64 日志，四个客户端的 8 项控制与 12 条合成请求成立。旧日志缺少外层计时和加速器字段，两者仍为空。
+
+777eeac 整合回执检查前的首次 amd64 试跑使用 `--guest x86_64-tcg --cache "$cache" --inputs "$inputs" --runtime-inputs "$runtime"`。客机为 Linux 6.12.115-0-virt，只有回环。A 的探针构建在原定 120 秒处超时，客户未启动。客机报告 populated 1 和 GUEST_EXIT=1，外层回收客机。da81ec0 将超时清理扩展到整个构建进程组，模拟回归通过，尚未重新验证真实超时。详见[脱敏记录](evidence/local-tcg-stop.json)。此次结果没有确认 amd64 客户端执行，也没有取得三端同条件的全仓任务证明。
