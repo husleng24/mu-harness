@@ -313,3 +313,5 @@ python3 -IB benchmarks/goal/test_native_evidence.py
 `tests/guest/amd64/boot.py` 在外层客机设置了 IPv4 和 IPv6 的 localhost。判题时 chroot 进入独立根，原 V1 装配不提供这份文件。对 V1 的空操作、参考解和正式提交统一复制这份经过摘要核对的客机文件。先拒绝目录和目标链接，移除一次性判题根的旧目录项后复制，避免写入别名。没有复制 Mac 或 runner 配置，没有修改域名服务器、联网能力、题目、交付流程或判据。只针对判题根，不改变客户端客机或其他题目的生成脚本。
 
 `test_only_affected_grader_supplies_guest_loopback_for_all_outcomes` 首次预期复制一次实际为零，改动后六项 `test_heldout_grade.py` 通过，同时核对三种生成结果除新增片段外逐字节一致。`test_grade.py` 9 项，`test_runner_commit.py` 20 项，`test_hosted_job.py` 13 项。原 V 树和独立诊断树仍可回溯，`cdd65c4` 后要求 `hosted_job.RECHECK` 对应的完整公开树。用 `runner_export.py validation B|C OUTPUT` 分别覆盖在先前同版本快照上，仅 `grade.py`、`heldout_grade.py` 变化。B/C 之间仍仅三份产品源码与清单不同。
+
+[V1 第四次准备](https://github.com/husleng24/mu-harness/actions/runs/52172158282/job/161329545921)使用含回环文件的公开树。Mac 收到 24 次 HTTP 正文，第 25 次止于响应头之后，未取得结果。`gh api repos/husleng24/mu-harness/actions/jobs/161329545921/logs` 的固定脱敏记录依次为 `server_ready`、`Verifying public image manifest`、公共仓库限流等待 15、30、60 秒、`server_stopped`。无 config 或正常关闭记录。不能证明两项客机判题已完成。[清理成功](evidence/runner-v1-cal-registry.json)，原私钥已删除，无模型派发和扣费。保留原门槛，后续仍按原规则匿名获取，不缓存 V 盘。
