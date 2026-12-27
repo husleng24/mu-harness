@@ -125,3 +125,11 @@ reply_bytes = client.exchange(request_id, body_bytes)
 本轮登记策略的 `max_tokens` 是统一的每请求最大输出 token 数。Chat 的 `max_tokens`、Responses 的 `max_output_tokens`、启动测量和最终回执须逐次相符。不同值即使都在服务容量内也会改变对照条件。曾在同一合成计划下用 1、4095、4097、393216 分别替换已登记的 4096，原实现均进入传输绑定。新实现全部在绑定前拒绝。两种协议又分别验证较小的线上请求上限会在披露回调和预算预留前停止。全额预留仍使用授权的输入、输出上界，固定控制参数不转为正式参数。
 
 2026-12-27 再核对 [DeepSeek 定价](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)，模型版本和空闲、高峰两套单价继续与批准文件一致。Mac 在干净环境中仅与固定 API 主机完成 TLS 1.3 握手和证书验证，未发送 HTTP 请求或凭据。实际派发前仍须复核服务条件。
+
+### 原生请求与单次审批
+
+`clients/native_channel.py` 在 Mac 端复用 `Attempt.serve_submission`。每次只接收一条认证消息，先核对实际长度，再交给两端共用的 `attempt_wire`。只有可信结束标志能产生 EOF，断线应抛错。客机先按提案原文落实许可，无法兑现则不向客户端交付这张票。模型请求的外发复核、计费与动作审批相互独立。
+
+`goal/native_review.py` 提供人工逐项复核回调。完整参数以转义 JSON 呈现。每次决定绑定一次性随机值、运行、试次、原始输入、序号和截止时刻。它没有默认同意项，不能替代外发检查、执行隔离或实际交付判据。
+
+`(cd benchmarks/clients && python3 -B -m unittest test_native_channel)` 4 项，`(cd benchmarks/goal && python3 -B -m unittest test_native_review)` 8 项。模拟收发、拒绝、核销后断开、过期和重放均按预期处理，仅用临时账本。此处未运行付费模型，也没有让任何密钥进入客机。
