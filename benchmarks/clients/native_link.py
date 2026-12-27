@@ -11,6 +11,11 @@ from native_frames import check
 # Attachment, build, trial and one independent grade. Four-second idle polls.
 SECONDS = 300+600+10800+1800
 FLIGHTS = SECONDS//4 + frames.MAX_RECORDS + 8
+PROBE = b'synthetic-segment-check-v1'
+
+
+def synthetic_flight():
+    return bytes(range(256))*1024
 
 
 class Study(linked_host.Delivery):
@@ -28,7 +33,7 @@ class Study(linked_host.Delivery):
         super().__init__(folder, run, pin)
         self.launch = launch
         self.marks = set()
-        self.ready = self.closed = False
+        self.ready = self.closed = self.probed = False
 
     def process(self, args, env):
         # Require actual boot measurements before provisioning the temporary
@@ -57,6 +62,12 @@ class Study(linked_host.Delivery):
     def handle(self, reply):
         check(not self.failed.is_set() and not self.finished)
         if not self.started.is_set():
+            # One fixed transport-only preflight. No guest message, model,
+            # action, vote or change to the trial clock.
+            if reply == PROBE:
+                check(not self.probed)
+                self.probed = True
+                return synthetic_flight()
             check(reply == b'begin')
             self.started.set()
         elif self.pending is None:
