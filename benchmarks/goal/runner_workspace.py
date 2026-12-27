@@ -1,4 +1,4 @@
-"""Exercise a disposable D1 work disk and project cgroup. No client, model or grader."""
+"""Prepare one public D disk or exercise its workspace. No client, model or grader."""
 import argparse
 import json
 import os
@@ -14,14 +14,59 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import runner_fetch as fetch
 import runner_grade
+from goal import inventory
 
 v = runner_grade.v
 images = fetch.images
 NAME = "httpx-streaming-json-iteration"
+PUBLIC = HERE / "public.json"
+SLOTS = ("D1", "D2", "D3")
+SLOT_BY_NAME = dict(zip(v.D, SLOTS, strict=True))
+
+
+def diagnostic(slot):
+    """Read a single baseline from the runner_export projection, never a private assignment."""
+    v.require(slot in SLOTS, "unexpected diagnostic slot")
+    specs = v.parse(PUBLIC.read_bytes())
+    v.require(set(specs) == set(SLOTS) and [specs[k]["id"] for k in SLOTS] == list(v.D),
+              "unexpected diagnostic plan")
+    spec = specs[slot]
+    identity, disk = spec["identity"], spec["disk"]
+    v.require(set(spec) == {"id", "identity", "disk", "jobs", "patches", "verifier_sha256"}
+              and identity["clean"] is True and identity["disk_sha256"] == disk["disk_sha256"]
+              and all(re.fullmatch("[0-9a-f]{40}", identity[k]) for k in ("head", "tree"))
+              and v.integer(disk["bytes"], 1) % 512 == 0
+              and set(spec["patches"]) == set(spec["jobs"]) == {"nop", "oracle"}
+              and spec["patches"]["nop"] == v.sha(b""), "invalid diagnostic baseline")
+    pins = spec["jobs"]["nop"]
+    for digest in (disk["disk_sha256"], disk["config_sha256"], spec["verifier_sha256"],
+                   pins["job_sha256"], pins["initrd_sha256"]):
+        v.require(re.fullmatch("[0-9a-f]{64}", digest), "invalid diagnostic digest")
+    return spec
+
+
+def source(spec):
+    """Bind all workspace and grader steps to the same public slot and image."""
+    name = spec["id"]
+    v.require(name in SLOT_BY_NAME, "unexpected diagnostic task")
+    slot = SLOT_BY_NAME[name]
+    v.require(v.canonical(spec) == v.canonical(diagnostic(slot)), "diagnostic assignment drift")
+    manifest = v.parse(images.SOURCE.read_bytes())
+    task = manifest["diagnostic"][name]
+    v.require(set(manifest["diagnostic"]) == set(v.D)
+              and manifest["archive_sha256"] == inventory.ARCHIVE
+              and (manifest["cpu"], manifest["memory_mb"], manifest["storage_mb"]) == (2, 8192, 20480)
+              and task["expected_image_sha256"] == spec["disk"]["config_sha256"]
+              and task["verifier_sha256"] == spec["verifier_sha256"]
+              and re.fullmatch(re.escape(images.REGISTRY) + r":[A-Za-z0-9_.-]+", task["image"]),
+              "unexpected diagnostic source")
+    return slot, manifest, task
 
 
 def prepare(folder, spec):
-    """Fetch only the public HTTPX image and pinned guest components."""
+    """Fetch only the selected public image and pinned guest components."""
+    _, _, task = source(spec)
+    name = spec["id"]
     inputs, extra = folder / "inputs", folder / "extra"
     inputs.mkdir()
     extra.mkdir()
@@ -29,42 +74,37 @@ def prepare(folder, spec):
     pins = (fetch.ALPINE_LOCK.parent / "work.lock").read_text().splitlines()
     v.require(len(pins) == 8, "unexpected workspace lock")
     for line in pins:
-        digest, name = line.split()
-        if name == "modloop-virt":
+        digest, component = line.split()
+        if component == "modloop-virt":
             tree = "releases/x86_64/netboot-3.22.8/"
         else:
-            v.require(re.fullmatch(r"[a-z0-9._-]+\.apk", name), "unexpected workspace component")
+            v.require(re.fullmatch(r"[a-z0-9._-]+\.apk", component), "unexpected workspace component")
             tree = "main/x86_64/"
-        fetch._download(fetch.ALPINE + tree + name, extra / name, digest)
+        fetch._download(fetch.ALPINE + tree + component, extra / component, digest)
 
     # Drop the layer cache before allocating the fixed-size scratch device.
     with tempfile.TemporaryDirectory(dir=folder) as location:
         cache = Path(location)
         crane = cache / "crane"
         fetch._crane(crane)
-        task = v.parse(images.SOURCE.read_bytes())["diagnostic"][NAME]
         image = task["image"]
-        v.require(re.fullmatch(re.escape(images.REGISTRY) + r":[A-Za-z0-9_.-]+", image)
-                  and task["expected_image_sha256"] == spec["disk"]["config_sha256"], "wrong image")
         for kind in ("manifest", "config"):
             time.sleep(1)
-            fetch._read([crane, kind, image], cache / f"{NAME}-{kind}.json")
-        metadata, layers = images.catalog(cache, {NAME: task})
-        v.require(metadata[NAME]["architecture"] == "amd64", "wrong architecture")
+            fetch._read([crane, kind, image], cache / f"{name}-{kind}.json")
+        metadata, layers = images.catalog(cache, {name: task})
+        v.require(metadata[name]["architecture"] == "amd64", "wrong architecture")
         for item in layers.items():
             time.sleep(1)
             images.obtain(cache, crane, item, paced=True)
-        pinned = dict(task, manifest_sha256=metadata[NAME]["manifest_sha256"])
-        disk = runner_grade.rootfs.export(cache, NAME, crane, folder / "input.disk", task=pinned)
+        pinned = dict(task, manifest_sha256=metadata[name]["manifest_sha256"])
+        disk = runner_grade.rootfs.export(cache, name, crane, folder / "input.disk", task=pinned)
         v.require(disk == spec["disk"], "wrong input disk")
 
 
 def job(spec):
     """Trusted, fixed exercise for work.sh only. No project text goes to the console."""
+    source(spec)
     identity = spec["identity"]
-    v.require(spec["id"] == NAME and identity["clean"] is True
-              and identity["disk_sha256"] == spec["disk"]["disk_sha256"]
-              and all(re.fullmatch("[0-9a-f]{40}", identity[k]) for k in ("head", "tree")), "incorrect D1 identity")
     return (r'''set -eu
 test "$0" = /work-job
 test "$(cat /proc/1/comm)" = init
@@ -199,7 +239,8 @@ def receipt(raw, spec):
     v.require(result and log.endswith(b"\nGUEST_EXIT=0\n"), "incomplete workspace evidence")
     memory, pids, cpu = map(int, result.groups()[1:])
     v.require(0 < memory <= 536870912 and 1 <= pids <= 64 and cpu > 0, "invalid project counters")
-    return dict(task="D1", kind="offline_workspace", synthetic=True, model_requests=0, accelerator="kvm",
+    return dict(task=SLOT_BY_NAME[spec["id"]], kind="offline_workspace", synthetic=True,
+                model_requests=0, accelerator="kvm",
                 cpu=2, memory_mib=8192, disk_sha256=spec["disk"]["disk_sha256"], head=spec["identity"]["head"],
                 tree=spec["identity"]["tree"], job_sha256=program, initrd_sha256=result[1].decode(), log_sha256=v.sha(raw),
                 project_uid=1000, project_gid=1000, pids_peak=pids, memory_peak=memory, cpu_usec=cpu,
@@ -222,14 +263,18 @@ def run(root, spec):
     program = job(spec)
     with tempfile.TemporaryDirectory(dir=root) as location:
         folder = Path(location)
-        print("Preparing public D1 disk", flush=True)
+        print("Preparing public diagnostic disk", flush=True)
         prepare(folder, spec)
         disk, script = folder / "input.disk", folder / "probe.job"
         check_disk(disk, spec["disk"])
         script.write_bytes(program)
-        raw = runner_grade.execute(folder, "--job", script, "--disk", disk, "--work-inputs",
-                                   folder / "extra", timeout=1800)
-        check_disk(disk, spec["disk"])
+        start = time.monotonic_ns()
+        try:
+            raw = runner_grade.execute(folder, "--job", script, "--disk", disk, "--work-inputs",
+                                       folder / "extra", timeout=1800)
+            v.require(0 <= time.monotonic_ns() - start < 1_800_000_000_000, "late workspace evidence")
+        finally:
+            check_disk(disk, spec["disk"])
         row = receipt(raw, spec)
     v.require(not any(root.iterdir()), "temporary files remain")
     return row
@@ -240,7 +285,7 @@ def main(root, output):
             or not os.access("/dev/kvm", os.R_OK | os.W_OK)):
         raise SystemExit("Unprivileged Linux x86_64 KVM runner required")
     try:
-        spec = v.parse((HERE / "public.json").read_bytes())["D1"]
+        spec = diagnostic("D1")
         row = run(root, spec)
         with output.open("x") as report:
             json.dump(row, report, indent=2)
