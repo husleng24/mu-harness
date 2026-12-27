@@ -69,6 +69,19 @@ class HostedProof(unittest.TestCase):
             verify(last_allowed=False, partial_bytes=18711, body_timeout_s=60,
                    last_intent_ms=proof['trace']['stopped_ms']-1)
 
+    def test_calibration_needs_one_distinct_closed_endpoint_for_this_pair(self):
+        pair = dict(rows=['nop', 'oracle'])
+        proof = dict(deployment=dict(self.deployment, slot='T2', client='calibration'),
+                     ready=dict(self.ready, mode='calibration'), linked=dict(self.link, mode='calibration'),
+                     pair_sha256=v.object_digest(pair))
+        self.assertEqual(hosted_proof.calibration(proof, 'T2', pair), self.ready['run'])
+        for wrong in (dict(proof, pair_sha256='1'*64), dict(proof, raw='extra'),
+                      dict(proof, linked=dict(proof['linked'], cleanup=False)),
+                      dict(proof, ready=dict(proof['ready'], mode='trial')),
+                      dict(proof, deployment=dict(proof['deployment'], slot='V2'))):
+            with self.assertRaises(ValueError):
+                hosted_proof.calibration(wrong, 'T2', pair)
+
     def test_actual_rehearsal_not_eligible(self):
         with self.assertRaises(ValueError):
             self.check()

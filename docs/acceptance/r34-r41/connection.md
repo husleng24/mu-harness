@@ -169,3 +169,11 @@ Mac 对一次已生成的大回复仅串行发送一次 POST，依次取得开�
 [第一次准备](https://github.com/husleng24/mu-harness/actions/runs/52107368118/job/161122159364)的[缓存](evidence/cache-d2-b-before-open.json)显示公共依赖恢复 3 秒，首次准备与核验 111 秒，保存原盘 4 秒。Mac 上 `r39-d2-b-01` 共有 3 次 `client_connecting`，其中 2 次明确记录 `client_tls_eof`，最后一次连接没有成功，旧日志没有末次底层异常类型。不能从这些记录区分代理、服务端或中间网络原因。无 `client_connected`、`client_sent`、客机启动授权、模型请求、账本预留或本地执行意图。核对 `events('R39/D2/B')`、`native_intents('R39/D2/B')` 均空，`closed_history()` 与 6 条归档一致。本机临时私钥已销毁。取消该次未附着的作业，[回收完成](evidence/runner-d2-b-before-open.json)。不是付费试次，无须替代或修改登记。
 
 此前外层连接在首次握手 EOF 时只等 1 和 2 秒。给初次连接使用现有 300 秒附着时限内的 1、2、4、8、16 秒间隔，最多 6 次连接，仅限尚未开始发送请求的 TLS EOF。证书错误、超时、已经提交的 POST 不重试，后续握手和密文分段补读上限保持不变。未在原首试外发模型请求。`python3 -B -m unittest discover -s benchmarks/clients -p 'test_channel*.py'`、`python3 -B benchmarks/clients/test_linked_host.py`、`python3 -B benchmarks/clients/test_heldout_link.py` 分别过 24、3、7 项。合成连续三次握手 EOF 后只有一次发送，连续六次 EOF 零发送。完整 32 帧内存连接只有第一帧享有附着等待。
+
+### Mac 单题校准与复核
+
+`python3 -IB benchmarks/goal/calibration_driver.py --help`。仅在该组已经满足 `holdout_ready`、公开提交和工作流身份独立核对、取得 `hosted-ready.json` 后，使用 `run "$slot" "$private" "$folder" "$locked" "$store" "$archive"`，参数依次为位置、唯一账本目录、该次 0700 子目录、封存目录、原始探测材料目录和摘要锁定的任务归档。先对账，校验登记和单题摘要，再写一次性起始记录并接通。密钥只参与一次性身份认证，校准没有模型请求。传输中断不可重入同目录。保留原始回执与两项本地摘要，独立审批前不改结果文件。
+
+双方关闭且取得 `hosted-linked.json` 后才改用 `review` 及同一组参数，只读取已保存的结果并生成私有 `proposal.json`。复查任务、作业、前序控制和判题结果，重新对照接收时的摘要。公开给总检查器的内容为去标识的两条结果以及对应公开作业的 `calibration` 模式回执。它检查位置、原始规范结果摘要、关闭、回收、作业唯一性以及空操作和参考解每项计数。不能用付费试次或另一份校准替代。
+
+`python3 -B -m unittest discover -s benchmarks/goal -p 'test_calibration*.py'` 18 项，`test_heldout_grade.py` 4 项，`test_hosted_proof.py` 5 项，`test_diagnostic_driver.py` 2 项，`benchmarks/test_verify_goal.py` 34 项通过。补入读取后替换结果的反例，原版无摘要关联，现已拒绝。原合成判题桩将发送字节和返回对象设为不同值，改为同一规范 JSON 以满足真实判题契约。没有读取真实封存题目。

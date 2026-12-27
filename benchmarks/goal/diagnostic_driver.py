@@ -1,4 +1,4 @@
-"""Mac driver for one approved A/B diagnostic on an independently checked Actions job.
+"""Mac driver for one approved D diagnostic on an independently checked Actions job.
 
 The operator supplies an independently reviewed service observation. No command
 initializes or replaces a journal, edits the public registration, pushes a job
@@ -82,15 +82,20 @@ def status(private):
 
 
 def deployment(folder, position, *, closed):
-    """Recheck the reviewed public job, the desktop PEM and the verified artifact copies."""
-    from clients import hosted_job
     _, slot, version = position.split('/')
+    return verified_endpoint(folder, slot, v.MU_SLOT[version], closed=closed)
+
+
+def verified_endpoint(folder, slot, client, *, closed):
+    """Recheck the public job, intended mode, desktop PEM and verified artifact copies."""
+    from clients import hosted_job
+    mode = 'calibration' if client == 'calibration' else 'trial'
     ready = load(folder, 'hosted-ready.json')
     cert, key = linked_host.endpoint.private(folder)
-    v.require(ready['mode'] == 'trial' and ready['tag'] == 'ready'
+    v.require(ready['mode'] == mode and ready['tag'] == 'ready'
               and ready['payload_sha256'] == v.sha((folder/'ready.json').read_bytes())
               and key.exists() != closed, 'no verified endpoint')
-    checked = hosted_job.verify(ready['head'], v.sha(cert.read_bytes()), slot, v.MU_SLOT[version])
+    checked = hosted_job.verify(ready['head'], v.sha(cert.read_bytes()), slot, client)
     if not closed:
         return ready, checked
     report = load(folder, 'hosted-linked.json')

@@ -1163,6 +1163,12 @@ def _review(root):
                         continue
                 require(passed is True and proof not in checks, 'failed or duplicate control '+proof)
                 check_control(m, group, name, item)
+                if 'native_builds' in m and version != 'work' and name.startswith(('grade_V', 'grade_T')):
+                    from goal import hosted_proof
+                    run = hosted_proof.calibration(data['hosted'], name[-2:], item)
+                    require(run not in hosted_runs and task == name and list(data['checks']) == [name]
+                            and 'events' not in data, 'reused or mixed calibration')
+                    hosted_runs.add(run)
                 if proof == 'R39/B/linux/diagnosis':
                     comparisons = diagnosis_rows(root, item, diagnostic_trials, files)
                 checks[proof] = item

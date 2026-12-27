@@ -8,30 +8,43 @@ def path(task, version, number):
     return f'evidence/hosted-{task.lower()}-{version.lower()}-{v.integer(number, 1)}.json'
 
 
-def check(proof, data, policy):
-    """Verify recorded facts, not possession of credentials or live ownership of a job."""
-    v.require(v.object_digest(proof) == data['proof_sha256'], 'different hosted proof')
-    ready, closed, deployment, terms = (proof[k] for k in ('ready', 'linked', 'deployment', 'terms'))
+def _endpoint(proof, slot, client, mode, exchanges):
+    ready, closed, deployment = (proof[k] for k in ('ready', 'linked', 'deployment'))
     for key in ('base', 'before', 'head', 'tree'):
         v.fingerprint(deployment[key], 40)
     for key in ('pin', 'workflow_sha256'):
         v.fingerprint(deployment[key])
-    v.require(deployment['slot'] == data['task'] and deployment['client'] == v.MU_SLOT[data['version']]
+    v.require(deployment['slot'] == slot and deployment['client'] == client
               and deployment['branch'] == 'bench/r34-controls-01' and deployment['head'] == ready['head']
               and deployment['head'] != deployment['before'], 'different hosted deployment')
     for tag, item in (('ready', ready), ('linked', closed)):
         for key in ('archive_sha256', 'payload_sha256', 'server_sha256', 'client_sha256'):
             v.fingerprint(item[key])
         v.integer(item['artifact'], 1)
-        v.require(item['mode'] == 'trial' and item['tag'] == tag and item['client_sha256'] != item['server_sha256'],
-                  'not a formal trial endpoint')
+        v.require(item['mode'] == mode and item['tag'] == tag and item['client_sha256'] != item['server_sha256'],
+                  'different hosted mode or endpoint')
     v.integer(ready['job'], 1)
     v.fingerprint(closed['transcript_sha256'])
     v.require(all(ready[k] == closed[k] for k in ('run', 'job', 'head', 'server_sha256', 'client_sha256'))
               and re.fullmatch('[1-9][0-9]{10,13}', ready['run'])
               and closed['cleanup'] is True and closed['tls'] == 'TLSv1.3'
-              and ready['artifact'] != closed['artifact'] and v.integer(closed['exchanges']) >= len(data['events'])+4,
-              'incomplete hosted trial closure')
+              and ready['artifact'] != closed['artifact'] and v.integer(closed['exchanges']) >= exchanges,
+              'incomplete hosted closure')
+    return ready['run']
+
+
+def calibration(proof, slot, pair):
+    """Require calibration mode and the digest of this exact canonical private reply."""
+    v.require(slot in v.TASKS[3:] and set(proof) == {'ready', 'linked', 'deployment', 'pair_sha256'}
+              and proof['pair_sha256'] == v.object_digest(pair), 'unmatched calibration result')
+    return _endpoint(proof, slot, 'calibration', 'calibration', 1)
+
+
+def check(proof, data, policy):
+    """Verify recorded facts, not possession of credentials or live ownership of a job."""
+    v.require(v.object_digest(proof) == data['proof_sha256'], 'different hosted proof')
+    terms = proof['terms']
+    run = _endpoint(proof, data['task'], v.MU_SLOT[data['version']], 'trial', len(data['events'])+4)
     for key in ('intents_sha256', 'votes_sha256', 'grants_sha256'):
         v.fingerprint(proof[key])
     v.require(proof['boot_sha256'] == data['launch_sha256'] and proof['receipt_sha256'] == data['receipt_sha256']
@@ -39,7 +52,8 @@ def check(proof, data, policy):
               and all(v.canonical(terms[k]) == v.canonical(policy[k]) for k in ('rates', 'reserve_rates', 'model')),
               'unmatched hosted review or service')
     v.check_time(policy, terms['checked_ms'], data['events'][-1]['settled_ms'])
-    return ready['run']
+    return run
+
 
 def interrupted(proof, data, policy):
     """Check a desktop body timeout and disposal, without asserting a native exit or a grade."""
