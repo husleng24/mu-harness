@@ -28,6 +28,10 @@ class Diagnosis(unittest.TestCase):
                             dict(request=6, calls=[]), dict(request=7, calls=[call(8, 'ok', 9)])])
         data = counterevidence(trace)
         self.assertEqual(data['trace_sha256'], object_digest(trace))
+        self.assertEqual(data['turn_gaps'], [
+            dict(gap=0, count=1, first=dict(origin=1, previous=2, decision=1, observation=3)),
+            dict(gap=1, count=1, first=dict(origin=1, previous=3, decision=4, observation=5)),
+            dict(gap=2, count=1, first=dict(origin=4, previous=5, decision=7, observation=8))])
         groups = data['groups']
         self.assertEqual({k: g['count'] for k, g in groups.items()},
                          dict(same_batch=1, denied_first_shown_in_repeating_turn=1, ok=1))

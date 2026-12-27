@@ -184,7 +184,10 @@ def counterevidence(trace):
     A public trace proves the first request that included an observation. A
     later repeat may still see it. Only the private view can decide that.
     """
-    groups = {}
+    groups, gaps = {}, {}
+    # A single decision can have several observations. Request numbers
+    # therefore measure a different distance from the raw group window.
+    turns = {turn['request']: i for i, turn in enumerate(trace['turns'])}
     for origin, prior, decision, call in repetitions(trace['turns']):
         if origin == decision:
             key = 'same_batch'
@@ -192,11 +195,13 @@ def counterevidence(trace):
             key = prior['status']
             if prior.get('shown_request') == decision:
                 key += '_first_shown_in_repeating_turn'
-        if key not in groups:
-            groups[key] = dict(count=0, first=dict(origin=origin, previous=prior['observation'],
-                               decision=decision, observation=call['observation']))
-        groups[key]['count'] += 1
-    return dict(trace_sha256=object_digest(trace), groups=groups)
+        witness = dict(origin=origin, previous=prior['observation'], decision=decision,
+                       observation=call['observation'])
+        gap = turns[decision] - turns[origin]
+        groups.setdefault(key, dict(count=0, first=witness))['count'] += 1
+        gaps.setdefault(gap, dict(gap=gap, count=0, first=witness))['count'] += 1
+    return dict(trace_sha256=object_digest(trace), groups=groups,
+                turn_gaps=[gaps[k] for k in sorted(gaps)])
 
 
 def _compare_turns(left, right):

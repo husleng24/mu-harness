@@ -101,3 +101,30 @@ D1/A 的 54 次中有 40 次上次成功，3 次恰在首次看到拒绝时重�
 对 `"$private/r34-d3-a-01"` 使用相同两条只读命令。[678253 毫秒](evidence/timing-d3-a-1.json)里面，模型 120343，读取 320231，命令 57321，拒绝 122243，其余 58115。53 个 bash 拒绝全部对应同一 17 字节反馈。[134 次重复](evidence/repetition-d3-a-1.json)中上次结果在逐项清单内 5 次、清单外 129 次，133 次可见输出相同、1 次不同。上次成功 116 次，上次拒绝 18 次，其中 3 次首次看到拒绝就重提，例如 21 → 23 → 24 → 26。
 
 三份有效轨迹共 654 项工具观察，316 次完全相同的重复提议。上次成功 276 次、拒绝 40 次。304 次在当轮没有上次完整的独立工具结果，另有 12 次当轮仍可见。仅是重提时的观察，不能据此把所有重复都算作可省的调用。无效尝试缺乏完整材料，未补零。
+
+### 重复提议间隔
+
+[Host 计算保留组](../../../host/memory.c)时只数决策。同一批次的请求号可能横跨多项观察。以最近相同提议出现的决策序号之差计间隔，同批为 0。`diagnose.counterevidence` 从公开轨迹重算每种间隔的频数和首例，并纳入 A/B 对照摘要。复查用下列命令。`test_diagnose.py` 另含批内重复、批量回执和空轮，`benchmarks/test_verify_goal.py` 拒绝篡改间隔。
+
+```sh
+python3 -IB - <<'PY'
+from pathlib import Path
+import sys
+sys.path.insert(0, 'benchmarks')
+from diagnosis.diagnose import counterevidence, parse
+for p in sorted(Path('docs/acceptance/r34-r41/evidence').glob('trace-r3[49]-d*.json')):
+    rows = counterevidence(parse(p.read_bytes()))['turn_gaps']
+    print(p.stem, {r['gap']: r['count'] for r in rows})
+    print([r['first'] for r in rows if r['gap'] == 3])
+PY
+```
+
+复核私有显示时，按 `repetition.inspect` 逐轮确认投票、显示与公开轨迹一致，`repeated(turns, views)` 整体摘要须与已保存的 `comparisons_sha256` 匹配。再以每个 `decision`、`origin` 在 `turns` 的序号差分组，和公开计数相等。以下箭头依次为原提议决策、观察、重提决策、观察。
+
+| A | 间隔 0–2 | 间隔 3 | 更远 | 间隔 3 首例 | 间隔 3 中上次成功且输出未变 |
+|---|---:|---:|---:|---|---:|
+| D1 | 4 | 7 | 43 | 76 → 79 → 88 → 89 | 6 |
+| D2 | 3 | 41 | 84 | 22 → 24 → 36 → 41 | 40 |
+| D3 | 5 | 51 | 78 | 31 → 34 → 44 → 46 | 47 |
+
+316 次中，距上次 1–2 轮的 12 次均仍显示原始结果，更远的 304 次均不再逐条显示。恰在默认窗口之外一轮的 99 次中，93 次上次成功且输出相同，5 次上次拒绝且输出相同，1 次成功后结果不同。另有 205 次间隔超过 3。不能据此断定增至 3 组就会减少 99 次，或假定摘要内没有足够线索。
