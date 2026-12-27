@@ -10,6 +10,24 @@ import public_control as control
 
 
 class PublicControl(unittest.TestCase):
+    def test_reviewed_product_uses_the_same_build_slot_and_one_inventory(self):
+        # A later harness-only commit has identical product inputs to B.
+        harness = '3009fa7b3371aee2dbe26abb8c9b9184927d2f83'
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            lock = control.Sources(folder).write(product=harness)
+            self.assertEqual(json.loads((folder/'sources.json').read_bytes()), lock)
+            self.assertEqual(lock['mu-a']['commit'], control.preflight.revisions()['mu-a'])
+            self.assertEqual(lock['mu-b'], dict(commit=harness, count=238,
+                digest='7ec90bcce1f769d759a6cd6e54c22c5229c40f2dda55c9296ca3509bbd4b3a98'))
+            self.assertEqual({p.name for p in (folder/'sources').iterdir()}, {'mu-a', 'mu-b'})
+            self.assertFalse((folder/'control').exists())
+
+    def test_source_override_must_be_distinct_from_the_fixed_baseline(self):
+        for invalid in ('HEAD', '', control.preflight.revisions()['mu-a']):
+            with tempfile.TemporaryDirectory() as tmp, self.assertRaises(ValueError):
+                control.Sources(Path(tmp)).write(product=invalid)
+
     def test_export_matches_pinned_sources_and_has_no_private_state(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)

@@ -103,8 +103,9 @@ def revisions():
     return {"mu-"+tag.lower(): versions[tag]["commit"] for tag in ("A", "B")}
 
 
-def probes(image):
-    pinned = revisions()
+def source_inventory(image, pinned):
+    """Write the build inputs and return the exact inventory measured while writing."""
+    lock = {}
     sources = {"CMakeLists.txt", "adapters", "app", "cmake", "environment", "host", "include",
                "mukernel", "third_party"}
     for name, revision in pinned.items():
@@ -114,7 +115,14 @@ def probes(image):
                 image.add(f"source/{name}/{path}", mode, raw)
                 manifest[path] = [mode, len(raw), guest.digest(raw)]
         encoded = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
-        print("SOURCE", name, revision, len(manifest), guest.digest(encoded), flush=True)
+        lock[name] = dict(commit=revision, count=len(manifest), digest=guest.digest(encoded))
+    return lock
+
+
+def probes(image):
+    pinned = revisions()
+    for name, row in source_inventory(image, pinned).items():
+        print("SOURCE", name, row["commit"], row["count"], row["digest"], flush=True)
     image.add("revisions.json", 0o100444, json.dumps(pinned).encode())
     for path in ("CMakeLists.txt", "submission.c", "attempt.c"):
         image.add("control/" + path, 0o100444, (HERE / path).read_bytes())

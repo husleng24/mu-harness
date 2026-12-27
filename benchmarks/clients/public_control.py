@@ -16,26 +16,26 @@ import verify_goal as v
 class Sources:
     def __init__(self, directory):
         self.root = directory
-        self.manifests = {name: {} for name in preflight.revisions()}
 
     def add(self, path, mode, raw):
-        if not path.startswith("source/"):
-            return
         _, name, relative = path.split("/", 2)
         target = self.root / "sources" / name / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         with target.open("xb") as output:
             output.write(raw)
         target.chmod(mode & 0o755)
-        self.manifests[name][relative] = [mode, len(raw), v.sha(raw)]
 
-    def write(self):
-        preflight.probes(self)
-        lock = {}
-        for name, revision in preflight.revisions().items():
-            files = self.manifests[name]
-            lock[name] = dict(commit=revision, count=len(files), digest=v.object_digest(files))
-        (self.root / "sources.json").write_text(json.dumps(lock, indent=2) + "\n")
+    def write(self, *, product=None):
+        """Export only the build inputs. The variable slot keeps B's UID and build path."""
+        pinned = preflight.revisions()
+        if product is not None:
+            v.fingerprint(product, 40)
+            v.require(product != pinned["mu-a"], "duplicate baseline slot")
+            pinned["mu-b"] = product
+        lock = preflight.source_inventory(self, pinned)
+        with (self.root / "sources.json").open("x") as output:
+            output.write(json.dumps(lock, indent=2) + "\n")
+        return lock
 
 
 def adapt(directory, name, *replacements):

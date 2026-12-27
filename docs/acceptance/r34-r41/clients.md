@@ -174,3 +174,9 @@ env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/runne
 [管道监督](../../../benchmarks/clients/attempt_wire.py)严格读取有界报文。调用方在隔离的受信侧提供本次任务、请求数、输出上限、审批与模型传输。首试还需要实际的项目入口、外层时限、数据来源复核、逐项授权、冻结和独立判题。当前只给离线夹具配了固定只读命令授权。真实交付不得复用该夹具。
 
 在导出的 A/B 各自源码目录上，用 `cmake -S benchmarks/clients -B "$build" -DMU_SOURCE="$src" -DMU_BUILD_DEEPSEEK=ON -DMU_BUILD_TESTS=OFF -DMU_BUILD_EXAMPLE=OFF -DCMAKE_BUILD_TYPE=Release` 和 `cmake --build "$build" --target attempt --parallel 4` 分别在 Mac 验证编译和链接。没有在宿主执行任务。`(cd benchmarks/clients && python3 -B -m unittest test_submission_attempt test_attempt_wire)` 检查 C 内存接口、原生回复、观察编号、跨轮授权、畸形输入和提前中断。
+
+### 构建输入的单次测量
+
+冻结的 A/B 驱动共用 `preflight.source_inventory`。导出时对送入打包器的实际文件只构造一份清单。客机启动仍按独立来源重新核对。`Sources(out).write()` 默认读取登记的 A 和 B，`Sources(out).write(product=commit)` 可在隔离目录准备经审查的后续产品。只替换 `mu-b` 目录对应提交，保持驱动名、构建路径和 UID 一致。该目录是构建位置，不能用目录名证明试次产品版本。发布前还须核对实际源码、版本登记、二进制和远端树。此入口本身不派发任务。
+
+`python3 -B benchmarks/clients/test_public_control.py`、`test_native_build.py`、`test_machine.py` 分别过 3、4、3 项。使用 `3009fa7` 的产品文件，输出与 B 一样的 238 项且摘要相同，保留不同的提交号。`HEAD`、空值和重用 A 提交被拒绝。默认导出与临时分支 `3d4342b` 的 `benchmarks/clients/sources.json` 逐字节相同，`sources` 下所有 467 个相对路径、执行位与内容摘要一致。`python3 -IB benchmarks/clients/check_build.py` 重算 A/B 的二进制与驱动身份通过。未改变运行中的发布物。
