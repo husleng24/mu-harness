@@ -200,6 +200,14 @@ PY
 
 `python3 -IB benchmarks/goal/calibration_driver.py --help`。仅在该组已经满足 `holdout_ready`、公开提交和工作流身份独立核对、取得 `hosted-ready.json` 后，使用 `run "$slot" "$private" "$folder" "$locked" "$store" "$archive"`，参数依次为位置、唯一账本目录、该次 0700 子目录、封存目录、原始探测材料目录和摘要锁定的任务归档。先对账，校验登记和单题摘要，再写一次性起始记录并接通。密钥只参与一次性身份认证，校准没有模型请求。传输中断不可重入同目录。保留原始回执与两项本地摘要，独立审批前不改结果文件。
 
+本机 Python 的默认根证书库为空。校准与正式试次需要同样的系统证书与隔离环境。先在离线模式确认根证书、证书验证与主机名验证，再用下面的方式执行一次已准入校准。
+
+```sh
+python="$(command -v python3)"
+env -i PATH=/opt/homebrew/bin:/usr/bin:/bin LC_ALL=C SSL_CERT_FILE=/etc/ssl/cert.pem "$python" -IB -c 'import ssl; c=ssl.create_default_context(); assert c.check_hostname and c.verify_mode==ssl.CERT_REQUIRED and c.cert_store_stats()["x509_ca"]>0'
+env -i PATH=/opt/homebrew/bin:/usr/bin:/bin LC_ALL=C SSL_CERT_FILE=/etc/ssl/cert.pem "$python" -IB benchmarks/goal/calibration_driver.py run "$slot" "$private" "$folder" "$locked" "$store" "$archive"
+```
+
 双方关闭且取得 `hosted-linked.json` 后才改用 `review` 及同一组参数，只读取已保存的结果并生成私有 `proposal.json`。复查任务、作业、前序控制和判题结果，重新对照接收时的摘要。公开给总检查器的内容为去标识的两条结果以及对应公开作业的 `calibration` 模式回执。它检查位置、原始规范结果摘要、关闭、回收、作业唯一性以及空操作和参考解每项计数。不能用付费试次或另一份校准替代。
 
 `python3 -B -m unittest discover -s benchmarks/goal -p 'test_calibration*.py'` 18 项，`test_heldout_grade.py` 4 项，`test_hosted_proof.py` 5 项，`test_diagnostic_driver.py` 2 项，`benchmarks/test_verify_goal.py` 34 项通过。补入读取后替换结果的反例，原版无摘要关联，现已拒绝。原合成判题桩将发送字节和返回对象设为不同值，改为同一规范 JSON 以满足真实判题契约。没有读取真实封存题目。
@@ -287,3 +295,5 @@ python3 -IB benchmarks/goal/test_native_evidence.py
 [离线校准作业](https://github.com/husleng24/mu-harness/actions/runs/52152422064/job/161266198215) 在确认 ready 后，Mac 记录 2 次 `client_connecting`、其中 1 次 `client_tls_eof`，无 `client_connected` 和 `client_sent`。最终上层仅有 `ValueError`，不能确定末次具体原因。第一次内层握手前已经停止，没有发出题目或模型请求，`r40-v1-grade-01` 无判题、无私钥。[取消与清理](evidence/runner-v1-cal-before-connect.json) 不计入判题对照。账本 12 条仍关闭，681 请求，无预留。
 
 本地 `calibration_driver` 保留 TLS 包装前的异常类别及证书核验数值码，不收集主机名、异常正文、密钥或题面。`python3 -B benchmarks/goal/test_calibration_driver.py` 新增合成错误脱敏检查，先失败后 5 项通过。下一次准备使用新客机、新密钥。首次连接前在 300 秒附着窗口内预留 30 秒给临时路由。未改变证书校验、曝光范围、重发规则或测试时限。
+
+[第二次准备](https://github.com/husleng24/mu-harness/actions/runs/52152625114/job/161266870541) 获取到 `SSLCertVerificationError code=20`，连接和发送计数都是零。`ssl.get_default_verify_paths()` 返回 `cafile=None, capath=None`。与 `channel_test.post` 相同的 `SSLContext(PROTOCOL_TLS_CLIENT).load_default_certs()` 在默认环境加载零张根证书。显式采用 D 组使用的系统 `/etc/ssl/cert.pem` 后加载 123 张，核对 `CERT_REQUIRED` 和主机名验证开启。只改 Mac 侧校准命令，撤去没有证据支持的额外等待，保留单次连接和停止约束。[取消、清理](evidence/runner-v1-cal-no-roots.json) 与私钥删除已确认。
