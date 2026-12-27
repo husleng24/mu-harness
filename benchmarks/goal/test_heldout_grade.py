@@ -1,9 +1,13 @@
 """Synthetic KVM receipts. No real archive, client, guest or sealed assignment."""
 import base64
+import shutil
+import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 
 import grade
+import runner_export
 import runner_holdout as runner
 import heldout_grade as grader
 from test_catalog import SyntheticInputs, write, change
@@ -39,6 +43,34 @@ class Heldout(SyntheticInputs, unittest.TestCase):
         self.bundle = b'candidate object data'
         self.delivery = dict(base=self.spec['identity']['head'], tip='5'*40, tree='4'*40,
                              patch_sha256=self.patch, bundle_sha256=v.sha(self.bundle))
+
+    def test_exported_helpers_match_without_private_catalog_or_desktop_imports(self):
+        overlay = self.root/'overlay'
+        with patch.object(runner_export, 'controls', return_value={}):
+            runner_export.export(overlay)
+        package = overlay/'benchmarks/goal'
+        shutil.copyfile(grader.__file__, package/'heldout_grade.py')
+        # Only the existing public checkout's two constants are needed.
+        for rel, content in [('harbor/smoke.py', f'DEEP = {seal.smoke.DEEP!r}'),
+                             ('live/deep_swe.py', 'class runner:\n    DEEP_SWE = {}')]:
+            path = package.parent/rel
+            path.parent.mkdir()
+            path.write_text(content)
+        for path in overlay.rglob('*.py'):
+            self.assertNotIn(self.name.encode(), path.read_bytes())
+        code = """from pathlib import Path
+import sys
+sys.path.insert(0, sys.argv[1])
+import heldout_grade as g
+assert not hasattr(g.catalog, 'grader_input') and 'goal.holdout' not in sys.modules
+spec = g.v.parse(sys.stdin.buffer.read())
+for mode in ('nop', 'oracle'):
+    print(g.v.sha(g.job(Path('.'), Path('archive'), spec, mode)))
+"""
+        expected = [v.sha(grader.job(self.root, self.archive, self.spec, mode)) for mode in ('nop', 'oracle')]
+        raw = subprocess.check_output([sys.executable, '-IB', '-c', code, str(package)],
+                                      input=v.canonical(self.spec).encode(), cwd=self.root, env={}, timeout=15)
+        self.assertEqual(raw.decode().splitlines(), expected)
 
     def test_same_program_rejects_assignment_drift_and_keeps_oracle_separate(self):
         with self.assertRaises(ValueError):

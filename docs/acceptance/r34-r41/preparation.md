@@ -138,3 +138,9 @@ python3 -B benchmarks/goal/test_goal.py PreparationTests.test_resume_restores_on
 `runner_holdout.measure(folder, spec)` 是单题连接的受信端回调。仅接受非 root 的 Linux x86_64 KVM runner，复用 `runner_workspace.prepare_disk` 生成只读盘，逐次以不同的程序和新打包的启动镜像启动客机。空操作和参考解各限 1800 秒、2 vCPU、8192 MiB。每次正常或异常退出都复查盘摘要。输入不符、超时或启动失败直接停止，先回收临时区再返回私有结果。由 Mac 对照封存清单核验测试分母和正反控制。
 
 `python3 -B benchmarks/goal/test_heldout_grade.py -k kvm_pair` 用虚构任务与替身启动器验证正常路径、无客机、启动失败、期限边界及回收。`python3 -B benchmarks/goal/test_runner_workspace.py` 复查 D 原有准备路径。真实启动、同题材料和关闭回执仍待正式执行。
+
+### 在隔离导出目录核对判题程序
+
+先用 `python3 -B benchmarks/goal/test_heldout_grade.py Heldout.test_exported_helpers_match_without_private_catalog_or_desktop_imports` 复现导出包缺少 fingerprint。仅用合成题，在空环境中以 `python3 -IB` 导入导出目录的实际辅助代码，逐项比较空操作、参考解判题脚本 SHA-256。桌面保留题单、分类和解封逻辑，导出包仅含单题归档描述和所需摘要函数。校验分类的步骤仍在桌面，对分类丢失的封存任务拒绝放行。
+
+`for name in catalog heldout_grade runner_grade runner_commit grade; do python3 -B benchmarks/goal/test_$name.py || exit; done` 合计 51 项通过，未更改运行中的公开作业。此对照未启动 Linux，也未解封或判定真实 V/T。以后在已有试次分支只更新需要的文件，不用校准版的精简 verify_goal.py 覆盖完整试次的核对逻辑。

@@ -35,7 +35,7 @@ def job(cache, archive, spec, mode, *, delivery=None, bundle=None):
     name = spec['id']
     files = catalog.selected(archive, [name])[name]
     v.require(files, 'unavailable assignment')
-    source = catalog.source(name, files, None, set())
+    source = catalog.describe(name, files)
     keys = ('checksum', 'f2p_total', 'p2p_total', 'prompt_sha256', 'verifier_sha256', 'start_sha256')
     v.require(identity['head'].startswith(source['base']) and source['image'] == spec['image']
               and all(v.canonical(source['row'][k]) == v.canonical(spec[k]) for k in keys),

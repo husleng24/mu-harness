@@ -200,6 +200,15 @@ class Catalog(SyntheticInputs, unittest.TestCase):
         with self.assertRaises(ValueError):
             catalog.prepare(*self.args)
 
+    def test_task_description_does_not_authorize_an_unclassified_assignment(self):
+        locked = self.assignments['V1']
+        name = locked['id']
+        files = self.archive_data[name]
+        files['task.toml'] = files['task.toml'].replace(b'category =', b'other =')
+        self.assertIsNone(catalog.describe(name, files)['upstream'])
+        with self.assertRaises(ValueError):
+            catalog.source(name, files, locked, set())
+
     def test_unavailable_or_stale_material(self):
         for slot, field, value in [('V2', 'f2p_total', True), ('D2', 'p2p_total', 1),
                                    ('D1', 'repository', 'github.com/other/httpx'), ('D3', 'head', 'a'*40),

@@ -51,23 +51,26 @@ def export(folder):
     shutil.copyfile(ROOT / "tests/guest/launch.py", guest.parent / "launch.py")
     subset(package / "catalog.py", """import io
 from pathlib import Path
+import re
 import sys
 import tarfile
+import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from harbor import smoke
 from goal import inventory
 from goal.seal import v
-""", catalog.checksum, catalog.selected)
+""", catalog.checksum, catalog.selected, catalog.repository, catalog.describe)
     (package / "inventory.py").write_text(f"ARCHIVE = {catalog.inventory.ARCHIVE!r}\n")
     (package / "seal.py").write_text("import verify_goal as v\n")
     subset(package.parent / "verify_goal.py", f"""import hashlib
 import json
+import re
 from live import deep_swe
 
 A = {v.A!r}
 D = deep_swe.runner.DEEP_SWE
-""", v.require, v.integer, v.sha, v.canonical, v.parse, v.rewards)
+""", v.require, v.integer, v.label, v.fingerprint, v.sha, v.canonical, v.object_digest, v.parse, v.rewards)
     (package / "public.json").write_text(json.dumps(specs, indent=2) + "\n")
 
 

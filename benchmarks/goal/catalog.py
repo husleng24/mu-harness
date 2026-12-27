@@ -59,17 +59,13 @@ def repository(url):
     return v.label(url).strip().lower().rstrip('/').removeprefix('https://').removesuffix('.git')
 
 
-def source(name, files, locked, used):
+def describe(name, files):
+    """Check one task from the pinned archive without importing the sealed assignment."""
     spec = tomllib.loads(files['task.toml'].decode())
     meta, verifier = spec['metadata'], spec['verifier']
     repo = repository(meta['repository_url'])
     image = spec['environment']['docker_image']
     v.require(spec['task']['name'] == 'datacurve/'+name, 'task source drift')
-    if locked:
-        category = holdout.classify(meta['category'], files['solution/solution.patch'])
-        v.require(locked == dict(id=name, repository=repo, image=image, upstream=meta['category'], category=category)
-                  and repo not in used, 'sealed source drift')
-
     base = meta['base_commit_hash']
     config = v.parse(files['tests/config.json'])
     v.require(config['base_commit'] == base and re.fullmatch('[a-f0-9]{7,40}', base), 'wrong baseline')
@@ -84,12 +80,25 @@ def source(name, files, locked, used):
         v.require(type(nodes) is list and nodes, 'test count drift')
         totals[key] = len(nodes)
     tests = {p: v.sha(raw) for p, raw in files.items() if p.startswith('tests/')}
-    row = dict(id=name, repository=repo if locked else repo.rsplit('/', 1)[-1], approved=True,
-               used=not locked, category=locked['category'] if locked else None, delivery='commit',
+    row = dict(id=name, delivery='commit',
                origin=repo, checksum=checksum(files), **totals, start_sha256=v.object_digest(base),
                prompt_sha256=v.sha(files['instruction.md']),
                verifier_sha256=v.object_digest([v.object_digest(verifier), tests]))
-    return dict(row=row, image=image, base=base)
+    return dict(row=row, image=image, base=base, upstream=meta.get('category'))
+
+
+def source(name, files, locked, used):
+    item = describe(name, files)
+    upstream = item.pop('upstream')
+    row = item['row']
+    repo = row['origin']
+    if locked:
+        category = holdout.classify(v.label(upstream), files['solution/solution.patch'])
+        v.require(locked == dict(id=name, repository=repo, image=item['image'], upstream=upstream, category=category)
+                  and repo not in used, 'sealed source drift')
+    row.update(repository=repo if locked else repo.rsplit('/', 1)[-1], approved=True,
+               used=not locked, category=locked['category'] if locked else None)
+    return item
 
 
 def check_disk(path, disk):
