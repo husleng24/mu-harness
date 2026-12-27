@@ -49,7 +49,8 @@ class Joint(unittest.TestCase):
             self.enterContext(patch.object(runner.platform, "machine", return_value="x86_64"))
             self.enterContext(patch.object(runner.os, "getuid", return_value=1000))
             self.enterContext(patch.object(runner.os, "access", return_value=True))
-            self.enterContext(patch.object(runner.runner_inputs, "prepare"))
+            self.enterContext(patch.object(runner.runner_inputs, "prepare",
+                                           side_effect=lambda root: self.assertEqual(list(root.iterdir()), [])))
 
             def stage(project, spec):
                 path = project/"input.disk"
@@ -69,6 +70,29 @@ class Joint(unittest.TestCase):
                 runner.run(folder, out)
             self.assertFalse(out.exists())
             self.assertEqual(list(folder.iterdir()), [])
+
+            # The same post-guest verification is mandatory after consuming
+            # cached inputs. A broken cache cannot select the downloader.
+            import runner_cache
+
+            def restored(cache, client, project, slot):
+                self.assertEqual((cache, client, slot), (base/'cache', folder, 'D1'))
+                stage(project, spec)
+
+            with patch.object(w, "prepare") as prepare, \
+                    patch.object(runner.runner_inputs, "prepare") as download, \
+                    patch.object(runner_cache, "consume", side_effect=restored) as load, \
+                    patch.object(runner.runner_client, "run", side_effect=changed) as launch:
+                with self.assertRaisesRegex(ValueError, "changed input"):
+                    runner.run(folder, out, prepared=base/'cache')
+                self.assertFalse(out.exists())
+                load.side_effect = ValueError('invalid cached inputs')
+                with self.assertRaisesRegex(ValueError, 'invalid cached inputs'):
+                    runner.run(folder, out, prepared=base/'cache')
+                launch.assert_called_once()
+                prepare.assert_not_called()
+                download.assert_not_called()
+                self.assertFalse(out.exists())
 
     def test_supervisor_requires_exact_command_owned_by_guest_root(self):
         info = SimpleNamespace(st_uid=0, st_mode=stat.S_IFREG | 0o444)

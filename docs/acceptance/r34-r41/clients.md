@@ -180,3 +180,7 @@ env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/runne
 冻结的 A/B 驱动共用 `preflight.source_inventory`。导出时对送入打包器的实际文件只构造一份清单。客机启动仍按独立来源重新核对。`Sources(out).write()` 默认读取登记的 A 和 B，`Sources(out).write(product=commit)` 可在隔离目录准备经审查的后续产品。只替换 `mu-b` 目录对应提交，保持驱动名、构建路径和 UID 一致。该目录是构建位置，不能用目录名证明试次产品版本。发布前还须核对实际源码、版本登记、二进制和远端树。此入口本身不派发任务。
 
 `python3 -B benchmarks/clients/test_public_control.py`、`test_native_build.py`、`test_machine.py` 分别过 3、4、3 项。使用 `3009fa7` 的产品文件，输出与 B 一样的 238 项且摘要相同，保留不同的提交号。`HEAD`、空值和重用 A 提交被拒绝。默认导出与临时分支 `3d4342b` 的 `benchmarks/clients/sources.json` 逐字节相同，`sources` 下所有 467 个相对路径、执行位与内容摘要一致。`python3 -IB benchmarks/clients/check_build.py` 重算 A/B 的二进制与驱动身份通过。未改变运行中的发布物。
+
+### 复用经核验的公共原盘做离线构建预检
+
+`python3 -IB benchmarks/clients/runner_joint.py "$empty" "$result" --prepared "$RUNNER_TEMP/mu-public"` 在同一 D1 缓存准备步骤之后运行。启动前重新校验并移入新目录，启动后再次核对原盘，失败不重新下载、不启动其他环境。未选择缓存的独立入口仍先检查空目录再建项目。`python3 -IB benchmarks/clients/test_joint.py` 和 `python3 -B -m unittest discover -s benchmarks/clients -p test_runner_cache.py` 各 5 项通过，包含错误缓存、无下载、启动后漂移和空目录次序。
