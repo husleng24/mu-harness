@@ -261,3 +261,11 @@ PY
 `pi_extension.mjs` 仅从官方导出的四个工具工厂接入。由客机监督者把已连接的匿名套接字一端只传给 Pi。`pi_callback.mjs` 按次同步传递有界 JSON，单包上限沿用客机 4 MiB 流式缓冲，支持原文件中大量换行转义后的编辑。审批输入仍限 1 MiB。`pi_bridge.Bridge` 收到工具安装确认前拒绝模型请求，使用绝对截止时间，收发出错后不能重新提交回调。只对已经读完的单条事件调用一次处理器，工具反馈经过核对才可进入下一轮。监督者需要另外验证进程、工作目录和入口身份，并在超时、扩展异常或会话结束时回收整个进程组。
 
 `python3 -IB benchmarks/clients/check_pi_bridge.py` 启动真实 Node 子进程，以合成工具事件经本机匿名套接字收发完整 1 MiB 文档，核对 1 次审批和下一轮结果摘要。`python3 -B -m unittest discover -s benchmarks/clients -p 'test_pi*.py'` 19 项、Node 操作测试 6 项和扩展语法检查通过。未连接真实客户端和项目，未使用模型。
+
+### Codex 原生结果与模型输入
+
+[固定版执行结果](https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/core/src/tools/context.rs#L514-L566)给 PostToolUse 的正文按原生限制渲染，进程未结束时没有这项已完成结果。[模型收到的正文](https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/core/src/tools/context.rs#L619-L687)带耗时、退出码和可选字段。单项文本实际序列化为字符串。序列化空间不足可能再次截断。补丁工具用同一文本表示回调和回复。
+
+`codex_feedback.completed` 只接收已核对且获准的前置事件、独立取得的后置事件和实际执行退出码。对照原始会话、轮次、工具号、目录、模型、输入和非远端标记。`observations` 只在下一次真实正文逐条匹配退出码、头部、显示内容和种类后生成完整结果摘要。客户端未完成、缺失回调、二次截断或额外差异都不能从模型请求反推工具结果。写入仍需单独核对工作树。
+
+`python3 -B benchmarks/clients/test_codex_feedback.py` 5 项合成测试通过。未实测真实钩子发出事件和权限边界，未覆盖拒绝结果、跨轮执行和二次截断后的独立核对。不能将这些检查作为三端预检。
