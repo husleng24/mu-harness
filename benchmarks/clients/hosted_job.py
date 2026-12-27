@@ -187,6 +187,31 @@ def _matrix(template, before):
 """
 
 
+# The first x86 guest stopped after no-join. Keep its four successful
+# builds and bind the three remaining guest suites to this exact predecessor.
+REPOSITORY_JOBS = {
+    'e2d6fde3ffd252852eb41ffcb0e1497300f5556e':
+        bytes.fromhex('191bbb8b8158d09cf8a28aebae113bb632b108938e54a05cd997e8a3c1a696b9'),
+    '0c084677cd3baabc08c77369fcde8aa93c387cd1':
+        bytes.fromhex('7578d489a0d609cc7abc67da34afb4764370cee2bdf9f31c08b4dbd50e87a09c'),
+}
+
+
+def _repository(template, before):
+    result = _matrix(template, before)
+    for field, extra in [(b'qemu-system-x86 seabios', b' patchelf'),
+                         (b'"$RUNNER_TEMP/matrix"\n', b' --repository-only')]:
+        _check(result.count(field) == 1)
+        result = result.replace(field, field.rstrip()+extra+field[len(field.rstrip()):])
+    return result
+
+
+def render_repository(before):
+    _check(before in REPOSITORY_JOBS)
+    verify_matrix(before, 'B')
+    return _repository(_git('cat-file', 'blob', BASE+':'+WORKFLOW), before)
+
+
 def _last_validation(report):
     _check(report and report.get('slot') == 'V3' and report['client'] == 'mu-b' and report['product'] == 'C')
 
@@ -230,6 +255,13 @@ def _history(head):
                 continue
             raw = _git('cat-file', 'blob', commit+':'+WORKFLOW)
             actual = _tree(commit)
+            if parent in REPOSITORY_JOBS:
+                _check(phase == 'offline' and report['product'] == 'B' and actual == REPOSITORY_JOBS[parent]
+                       and raw == _repository(source, parent))
+                locked, last = actual, commit
+                report = dict(offline=True, repository=True, before=parent, head=commit, tree=tree, branch=BRANCH,
+                              workflow_sha256=hashlib.sha256(raw).hexdigest(), product='B')
+                continue
             if actual in MATRIX.values():
                 _check(phase == 'V' and cached and products is RECHECK and raw == _matrix(source, parent))
                 _last_validation(report)

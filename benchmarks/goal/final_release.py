@@ -12,13 +12,14 @@ from goal import cli_identity, diagnostic_driver as d, final_matrix
 v = d.v
 
 
-def runner(folder, selected):
+def runner(folder, selected, *, conclusion='success'):
     job = d.load(folder, 'runner.json')
     launch = hosted_job.verify_matrix(job['head_sha'], selected)
     required = ['Verify public inputs before use or storage', 'Verify in disconnected disposable guests',
                 'Publish offline counters', 'Clear offline counters']
-    v.require(job['status'] == 'completed' and job['conclusion'] == 'success' and job['run_attempt'] == 1
-              and [name for name, status, *_ in job['steps'] if name in required and status == 'success'] == required,
+    expected = list(zip(required, ['success', conclusion, 'success', 'success']))
+    v.require(job['status'] == 'completed' and job['conclusion'] == conclusion and job['run_attempt'] == 1
+              and [(name, status) for name, status, *_ in job['steps'] if name in required] == expected,
               'missing hosted execution')
     for name in ('run_id', 'id', 'artifact'):
         v.integer(job[name], 1)
@@ -35,10 +36,36 @@ def review(private, folder, output):
     journal = d.journal.Journal(private, plan)
     v.require(journal.closed_history() == history and journal.status()['pending'] is None, 'open trial')
     identity = plan['versions'][selected]
-    machine = runner(folder, selected)
     _, inputs = final_matrix.inputs(identity['commit'])
     source = v.sha(final_matrix.matrix.canonical(inputs))
-    linux = final_matrix.guest_checks(folder, identity['commit'], inputs)
+    first = runner(folder, selected, conclusion='failure')
+    interrupted = d.load(folder, 'repository.json')
+    v.require(interrupted['commit'] == identity['commit'] and interrupted['source_sha256'] == source
+              and interrupted['suite'] == 'repository' and interrupted['exit'] == 0
+              and interrupted['observed'][-3:] == ['populated 0', 'frozen 0', 'GUEST_EXIT=1']
+              and [s for s in interrupted['observed'] if s.startswith('PASS ')] ==
+              ['PASS bad-disk', 'PASS bad-limit', 'PASS not-leaf', 'PASS no-join'], 'different initial failure')
+    folders = sorted(folder.glob('repository-*'))
+    v.require(folders and all(f.is_dir() and not f.is_symlink() for f in folders), 'missing repository run')
+    initial, repository_folder = folders[:-1], folders[-1]
+    prior = first
+    intermediate = []
+    for path in initial:
+        job = runner(path, selected, conclusion='failure')
+        stopped = d.load(path, 'repository.json')
+        v.require(job['deployment']['before'] == prior['deployment']['head'] and job['deployment']['repository']
+                  and stopped['commit'] == identity['commit'] and stopped['source_sha256'] == source
+                  and stopped['suite'] == 'repository' and stopped['exit'] == 0
+                  and stopped['observed'][-3:] == ['populated 0', 'frozen 0', 'GUEST_EXIT=1'],
+                  'unlinked failure')
+        intermediate.append(dict(job=job, incomplete=stopped))
+        prior = job
+    second = runner(repository_folder, selected)
+    v.require(second['deployment']['before'] == prior['deployment']['head'] and
+              second['deployment']['repository'] and first['job']['id'] != second['job']['id'],
+              'unrelated repository rerun')
+    machine = dict(build=first, incomplete=interrupted, intermediate=intermediate, repository=second)
+    linux = final_matrix.guest_checks(folder, identity['commit'], inputs, repository_folder=repository_folder)
     release = {name: linux['release'][name] for name in ('arch', 'binary_sha256')}
     plan['versions']['F'] = dict(identity, release=release)
     plan['versions'].update(cli_identity.expected(d.ROOT, plan, selected))

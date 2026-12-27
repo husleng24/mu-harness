@@ -10,10 +10,12 @@
 | R37 | PASS | 586636e | [交付控制](evidence/b-r37.json)、[组件](repository.md) | 无 | F 复测 |
 | R38 | PASS | 586636e | [跨平台核对](evidence/b-r38.json)、[双端清单](evidence/b-matrix.json) | 无 | F 复测 |
 | R39 | PASS | 586636e | [三对实测及反例](diagnosis.md#r39-结论) | 无 | 保留未知项及大批量反例 |
-| R40 | PASS | 378b267 与 586636e | [冻结记录](candidate.md#冻结-c)、[D1 替代](trials.md#d1-c-单次替代)、[D2](trials.md#d2-c-首试)、[D3](trials.md#d3-c-首试) | [V 三对及采纳决定](candidate.md#采纳决定) | 无，未采纳 C | R41 复测 B 默认行为 |
-| R41 | DOING | 586636e 选为 F，待核对终验 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | 双平台终验、三端控制和 T 九次 | 复核[终验](report.md#双平台终验)及默认决策 |
+| R40 | PASS | 378b267 与 586636e | [冻结记录](candidate.md#冻结-c)、[D1 替代](trials.md#d1-c-单次替代)、[D2](trials.md#d2-c-首试)、[D3](trials.md#d3-c-首试)、[V 三对及采纳决定](candidate.md#采纳决定) | 无，未采纳 C | R41 复测 B 默认行为 |
+| R41 | DOING | 586636e 选为 F，双平台已验 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | 三端控制、T 三题校准和九次实测 | [双平台终验](report.md#双平台终验)已通过，核对 D1 合成接线 |
 
 ## 恢复检查
+
+- 2026-12-28 `f9ce456` 后在 `mu-environment` 复核 F 终验。保留 Linux 两次失败，修正一次性客机的工具链布局后仓库套件通过，未改产品。`python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41` 返回 `PARTIAL` 退出 1，首缺 F 接线，15/24 有效。余额 ¥12.44077824，无预留，无未决。`1c9880a` 的 [D1 F 合成接线](https://github.com/husleng24/mu-harness/actions/runs/52189003148/job/161384006487)在原临时分支启动。用 `gh run view 52189003148 --repo husleng24/mu-harness` 和 `r41-control-f-01` 核对两轮反馈与回收，无需模型凭据。只保留原有 Finder 文件未跟踪。
 
 - 2026-12-28 `0c2d709` 后 V3/C 的 70 个请求和 15 条命令重审通过。总检 `PARTIAL` 退出 1，18 条记录含 3 条外部无效，15/24 位置有效，均失败。原始首试 13 有效、2 无效，915 次 ¥15.47355656。含替代共 1066 次 ¥17.55922176，零预留，无未决，剩 ¥12.44077824。总检选择 B，R40 负结果通过。`python3 -IB benchmarks/goal/final_matrix.py "$new_folder"` 在原生 Mac 已启动。临时分支 `0c08467` 的[离线作业](https://github.com/husleng24/mu-harness/actions/runs/52187134160/job/161378039902)已进入断网客机。只复用公共依赖，未启用试次传输。下一步查 `gh run view 52187134160 --repo husleng24/mu-harness`、核对收据并审查两端结果，不启动 T。
 

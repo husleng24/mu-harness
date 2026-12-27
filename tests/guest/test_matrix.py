@@ -4,7 +4,7 @@ import tempfile
 from pathlib import Path
 import unittest
 
-from amd64 import matrix
+from amd64 import matrix, repository_setup
 
 
 class Matrix(unittest.TestCase):
@@ -44,6 +44,24 @@ class Matrix(unittest.TestCase):
             for required in ('worker.c', 'delivery.sh'):
                 self.assertTrue(matrix.selected('benchmarks/harbor/'+required))
             self.assertFalse(matrix.selected('benchmarks/harbor/httpx-shape.jsonl'))
+
+    def test_self_contained_toolchain_still_requires_the_original_loader(self):
+        old = '*link:\n-dynamic-linker '+repository_setup.OLD+'\n'
+        self.assertEqual(repository_setup.specs(old), '*link:\n-dynamic-linker '+repository_setup.NEW+'\n')
+        for invalid in ('', repository_setup.OLD, '*link:\nother'):
+            with self.assertRaises(ValueError):
+                repository_setup.specs(invalid)
+        example = 'GROUP ( AS_NEEDED ( '+repository_setup.OLD+' ) )'
+        self.assertIn(repository_setup.NEW, repository_setup.libc_script(example))
+        for wrong in (example+example, repository_setup.OLD, 'AS_NEEDED'):
+            with self.assertRaises(ValueError):
+                repository_setup.libc_script(wrong)
+        observed = matrix.summary(b'LOADER bash original missing\nLOADER bash and cc verified 42\n'
+                                  b'/src/tests/coding/test_repository.c:112: check failed: private\n'
+                                  b'ValueError: private\n', 1)
+        self.assertEqual(observed['observed'], ['LOADER bash original missing', 'LOADER bash and cc verified 42',
+                                                'check test_repository.c 112', 'stopped ValueError'])
+        self.assertFalse(matrix.complete(observed))
 
     def test_redaction_and_shutdown(self):
         body = (b'random diagnostic\nmemory.peak\r\n42\r\n'

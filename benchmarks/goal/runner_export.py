@@ -128,7 +128,8 @@ def matrix(folder, version):
     (client/'matrix.json').write_bytes(suites.canonical(dict(commit=commit, source=manifest))+b'\n')
     guest = folder/'tests/guest'
     (guest/'amd64').mkdir(parents=True)
-    shutil.copyfile(Path(suites.__file__), guest/'amd64/matrix.py')
+    for name in ('matrix.py', 'repository_setup.py'):
+        shutil.copyfile(Path(suites.__file__).with_name(name), guest/'amd64'/name)
 
 
 def probe(folder):

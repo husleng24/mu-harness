@@ -58,10 +58,11 @@ def ctest(lines):
     return names
 
 
-def guest_checks(folder, commit, source):
+def guest_checks(folder, commit, source, *, repository_folder=None):
     details, suites, archives = {}, {}, set()
     for suite in matrix.SUITES:
-        item = d.load(folder, suite+'.json')
+        separate = suite not in SUITES and repository_folder is not None
+        item = d.load(repository_folder if separate else folder, suite+'.json')
         v.require(matrix.complete(item) and item['suite'] == suite and item['commit'] == commit
                   and item['accelerator'] == 'kvm' and item['arch'] == 'x86_64'
                   and item['source_sha256'] == v.sha(matrix.canonical(source)), 'guest or source drift')
@@ -72,6 +73,14 @@ def guest_checks(folder, commit, source):
         lines = item['observed']
         v.require(any(s.startswith('Linux ') and ' x86_64 ' in s for s in lines), 'guest architecture')
         summary = {k: val for k, val in item.items() if k != 'observed'}
+        if separate:
+            v.fingerprint(item['installer_sha256'])
+            loader = [s for s in lines if s.startswith('LOADER ')]
+            v.require(len(loader) == 4 and loader[0] == 'LOADER bash original missing'
+                      and re.fullmatch(r'LOADER bash and cc verified [1-9]\d*', loader[1])
+                      and loader[2:] == ['LOADER linker original missing', 'LOADER restricted compile and run verified'],
+                      'missing loader checks')
+            summary['loader'] = loader
         for name in ('memory.peak', 'pids.peak'):
             count, = [int(line.split()[1]) for line in lines if line.startswith(name+' ')]
             summary[name] = v.integer(count, 1)

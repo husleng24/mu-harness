@@ -305,3 +305,19 @@ Linux 复用临时验证分支现有工作流。`python3 -IB benchmarks/goal/run
 三端各自用 `control_driver.py run` 在真实入口上执行合成 D1 对照，`control_driver.py review` 与 `diagnostic_record.transport` 重审并登记。两次合成请求、一次同意、一次拒绝，均需在后续客户端输入中核对对应工具结果。第三次额度申请必须被阻止。计量使用独立临时测试账本，不调用付费服务，不计入实际成绩。三端通过后才允许 T 判题校准。
 
 对已关账的试次，`python3 -IB benchmarks/goal/diagnostic_driver.py audit "$private" --folder "$trial"` 从保留材料重放计分，`python3 -IB benchmarks/diagnosis/timing.py "$trial"` 分解从首次预留到客户端终止的时间。模型项按预留至核销计算，包含传输。每次许可从登记到确认，包含往返和实际执行的部分等待。其余时间单列。这些区间不能直接等同于纯推理、纯网络或命令的 CPU 时间。GitHub 作业的启动、环境准备、最后判题、清理另计。
+
+### F 的原生 macOS 结果
+
+R40 的六个验证结果齐全后，按 `f9ce456` 记录的决定取 B 源码 `586636efcf6f0d92157257146d277e3a0e4feb50`。`final_matrix.py` 以 550 个构建和复验输入重新生成四份干净快照，清单 SHA-256 为 `abde4489395be0c504a0d33352a03440e27eeffb80dab8ef531a7e28e0c47b20`。Darwin arm64 原生 Release 67/67、Debug 工具 21/21、工具加 Store 32/32、独立 Environment 3/3。三个 Debug 产物均有 ASan 与 UBSan 符号，遇错停止。Release 和 Store 日志共 9 条链接器忽略重复静态库的警告。所有 CTest 名称分别与 B 的 Release 及 A 对应的 Debug 清单一致，无跳过。
+
+CLI 版本、帮助、源码更新提示与最小示例符合预期。短链两种配置均为 4 次决策、1 次批准、2 项独立检查。200 文件四种配置共 24 个场景满足预期。Chat 两组 73 次均恢复，压力组 14 次后明确报告 `request_capacity`。历史表复算与 106 项离线单测通过。新编译的 `decision_peer` 重放 B 的默认、显式组数、换词和大批量反例，用获选版本对应的 `history_cost.py` 逐项比对，决策与动作一致。上述均为无凭据控制。
+
+### Linux x86_64 构建与工具链预检
+
+[首次作业](https://github.com/husleng24/mu-harness/actions/runs/52187134160/job/161378039902)使用 Linux 6.12.115、glibc 2.41、两颗虚拟 CPU、8192 MiB 和 KVM。与 macOS 使用同一份 550 文件输入。Release、工具、工具加 Store、独立 Environment 的 CTest 分别完成 123、33、48、3 项，注册名和 JUnit 摘要相符。第五台客机完成 `bad-disk`、`bad-limit`、`not-leaf` 和 `no-join` 后退出 1，进程组已空。原作业标为失败，未启动其余两项。保留所有回执，只补跑后三台客机。
+
+[第一次补跑](https://github.com/husleng24/mu-harness/actions/runs/52188064249/job/161381023438)复现 x86_64 动态加载问题。Debian 的 Bash 申请 `/lib64/ld-linux-x86-64.so.2`。[部署契约](../../repository-runtime.md)只提供 `/bin`、`/lib`、`/usr`。在相同挂载范围以 uid 1000 启动原始 Bash 得到文件不存在。只在该一次性客机的可信安装阶段，把工具程序和 GCC 选用的解释器指向 `/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2`，先在完整客机内核对这两个路径指向同一文件。处理 203 个工具文件，核实受限 Bash 正常、GCC 产物选择正确的解释器。原 `controls` 因此通过。随后的 `deny` 在 `test_repository.c:403` 停止，未得到预期的编译运行样例长输出。进程组已空，保留失败。没有更改产品挂载、授予额外权限、修改测试或写回依赖缓存。
+
+[第二次补跑](https://github.com/husleng24/mu-harness/actions/runs/52188311523/job/161381837365)确认单独修正工具解释器仍不足。链接脚本 `libc.so` 的 `AS_NEEDED` 仍指向 `/lib64`，受限编译样例失败。安装阶段校验加载器文件相同后，同步指定 `/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2`，受限编译和执行均成功。Store 关闭和开启两组分别通过 66、72 项，42 文件的两份修复均交付 770 字节，干净输入无改动。监督测试的 5 份回执均确认进程组为空、已卸载且已回收。适用范围限于提供契约内工具链的部署，未证明原版 Debian 的 `/lib64` 布局可直接用于此配置。
+
+[Linux](evidence/f-linux.json)和 [macOS](evidence/f-darwin.json) 的源文件清单摘要相同。Linux 也通过短链、24 个长场景、两组 73 次恢复、14 次压力终止、历史表和 106 个离线测试。执行 `python3 -IB benchmarks/goal/final_release.py "$private" "$folder" "$review"`，核对首次构建、两次补跑、两端清单、默认决策和历史版本。复核后追加两条矩阵记录，F 采用 `586636e`，无配置覆盖，预登记摘要保持不变。接下来独立检查 μ、Pi 1.12.0、Codex 0.180.0 的实际启动和工具反馈。
