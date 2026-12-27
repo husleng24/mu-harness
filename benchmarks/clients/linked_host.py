@@ -104,10 +104,16 @@ class Delivery:
     def process(self, args, env):
         """Called only after the public D1 input and offline grader have been checked."""
         check(args[-1] == self.flag and not self.thread.ident)
+        self._attach()
+        return self._worker(args, env)
+
+    def _attach(self):
         self.thread.start()
         deadline = time.monotonic()+300
         while not self.started.wait(0.25):
             check(not self.failed.is_set() and time.monotonic() < deadline)
+
+    def _worker(self, args, env):
         with subprocess.Popen(args, env=env, start_new_session=True, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as child:
             try:

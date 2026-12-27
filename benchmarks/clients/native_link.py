@@ -30,6 +30,22 @@ class Study(linked_host.Delivery):
         self.marks = set()
         self.ready = self.closed = False
 
+    def process(self, args, env):
+        # Require actual boot measurements before provisioning the temporary
+        # connection. The client remains at its initial open permission.
+        check(args[-1] == self.flag and not self.thread.ident)
+        measure = self.launch
+
+        def attach(raw):
+            self.launch = None
+            verified = measure(raw)
+            print('Study launch verified', flush=True)
+            self._attach()
+            return verified
+
+        self.launch = attach
+        return self._worker(args, env)
+
     def _wait(self):
         while not self.failed.is_set():
             try:

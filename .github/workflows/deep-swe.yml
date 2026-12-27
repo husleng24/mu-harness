@@ -11,7 +11,7 @@ jobs:
   public-controls:
     if: >-
       github.repository == 'husleng24/mu-harness' &&
-      github.actor == 'husleng24' && github.event.before == '352d6e7d688a21acb5342866051a6ccf0f210b28' &&
+      github.actor == 'husleng24' && github.event.before == '884258add12d3252db21ad1e6545c577488de729' &&
       github.run_attempt == 1 && github.ref == 'refs/heads/bench/r34-controls-01'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -67,7 +67,7 @@ jobs:
           (
             status=0
             env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/native_runner.py \
-              "$root" --slot D1 --client mu-a --run "$GITHUB_RUN_ID" --pin 752715ffc7bf63237712968df3d847eebd1631ca7e4614f26a44161fddb726bf || status=$?
+              "$root" --slot D1 --client mu-a --run "$GITHUB_RUN_ID" --pin d08ba249da85d3e9187cf19a56e07a1cab8f5011e48893aaefd8b056dda2c007 || status=$?
             echo "$status" > "$root/done"
           ) </dev/null >"$root/diagnostic" 2>&1 &
           for i in {1..1300}; do
@@ -111,7 +111,7 @@ jobs:
           case "${FIXTURE_DIR:-}" in
             "$RUNNER_TEMP"/test.????????)
               if [ -f "$FIXTURE_DIR/diagnostic" ]; then
-                grep -Ex '(FIXTURE (server_ready|server_closed|server_stopped)|Study stages [a-z,]{1,224}|Study stopped [A-Za-z]{1,32}|Verifying public image (manifest|config)|Public registry throttled, waiting (15|30|60) seconds|Study inputs verified|VERIFIED_CLIENT_INPUTS [0-9]{1,4})' "$FIXTURE_DIR/diagnostic" | head -16 || true
+                grep -Ex '(FIXTURE (server_ready|server_closed|server_stopped|endpoint_[a-z]{1,16})|Study stages [a-z,]{1,224}|Study stopped [A-Za-z]{1,32}|Verifying public image (manifest|config)|Public registry throttled, waiting (15|30|60) seconds|Study (inputs|launch) verified|VERIFIED_CLIENT_INPUTS [0-9]{1,4})' "$FIXTURE_DIR/diagnostic" | head -16 || true
               fi
               rm -rf -- "$FIXTURE_DIR" ;;
           esac

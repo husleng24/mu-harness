@@ -42,8 +42,8 @@ def _inventory(lines):
         entries[name] = line.split(' ', 2)[2]
         v.fingerprint(entries[name])
         expected.append(line)
-    initrd, = [line[7:] for line in inventory if line.startswith('INITRD ')]
-    files, = [line[11:] for line in inventory if line.startswith('FILES 1764 ')]
+    initrd, = [line.removeprefix('INITRD ') for line in inventory if line.startswith('INITRD ')]
+    files, = [line.removeprefix('FILES 1764 ') for line in inventory if line.startswith('FILES 1764 ')]
     v.fingerprint(initrd)
     v.fingerprint(files)
     expected += ['FILES 1764 '+files, 'INITRD '+initrd]
@@ -71,13 +71,17 @@ def launch(raw: bytes, spec: dict, name: str, facts: dict, prompt: bytes) -> byt
     v.require([k for k, _ in records] == ['HOST_GUEST', 'Linux', 'BUILD', 'BUILD']
               and records[0][1] == 'x86_64 kvm' and records[1][1].split()[-2:] == ['x86_64', 'GNU/Linux'],
               'wrong native boot')
-    inventory = _inventory(lines)
+    start = lines.index('HOST_GUEST x86_64 kvm')
+    v.require(not any(line.startswith(_INVENTORY) for line in lines[start:]), 'late package inventory')
+    inventory = _inventory(lines[:start])
     builds = {}
     for key, (_, build) in zip(inventory['sources'], records[2:], strict=True):
         client, digest = build.split(' ')
         v.fingerprint(digest)
         v.require(client == key and digest not in builds.values(), 'wrong diagnostic build')
         builds[key] = digest
+    v.require(lines.index('BUILD mu-b '+builds['mu-b']) < lines.index('JOINT_DISKS=verified'),
+              'workspace before build')
     head, tree = identity['head'], identity['tree']
     ready = f"NATIVE_READY {name} {v.sha(prompt)} {head} {tree} {builds[name]} 70 393216"
     v.require(lines[-1] == ready and [s for s in lines if s.startswith(_PROJECT)] == [
@@ -101,7 +105,7 @@ def _end(encoded):
     v.require(model <= 70 and yes+no <= model*8 and rc in (0, 1, 3)
               and (rc != 3 or model == 70), 'invalid terminal counters')
     raw = _decode(end['stderr'], 32768)
-    lines = raw.decode('ascii').splitlines()
+    lines = raw[:-1].decode('ascii').split('\n')
     v.require(raw.endswith(b'\n') and 1 <= len(lines) <= 634 and all(0 < len(s) <= 256 for s in lines),
               'invalid diagnostic length')
     suffix = (f'seq={1+model+yes+no} posts={model} replies={model} allowed={yes} denied={no} '
@@ -157,8 +161,8 @@ def _collection(project, identity, encoded, parts):
             pair = None, None
     record = v.parse(body)
     original = record['tree'] == identity['tree']
-    v.require(original if record['status'] in ('no_commit', 'empty_commit') else
-              not original or record['status'] == 'non_ancestor', 'inconsistent collected tree')
+    if record['status'] != 'non_ancestor':
+        v.require(original == (record['status'] in ('no_commit', 'empty_commit')), 'inconsistent collected tree')
     return record, pair
 
 
