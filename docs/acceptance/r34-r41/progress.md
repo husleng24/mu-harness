@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-27 `bd8657f` 后将[单项校准入口](connection.md#保留题的单项校准入口)接入真实判题函数。内存通道五项通过。D3 公共输入的首次校验通过，等待实际存储和连接结果。
+
 - 2026-12-27 `d5e8cab` 后 D2/A 关账。总检 PARTIAL，184 次 ¥2.82711824，2 有效、2 无效、22 缺测，余额 ¥27.17288176。首次应用缓存的[99de4e9 公共作业](https://github.com/husleng24/mu-harness/actions/runs/52102502007)准备 D3/A，私有目录 `r34-d3-a-01`。先核对 `python3 -IB benchmarks/goal/diagnostic_driver.py status "$private"`、进程及 `events("R34/D3/A")`，勿重派。
 
 - 2026-12-27 `ec98230` 后补齐[精简判题代码的导出校验](preparation.md#在隔离导出目录核对判题程序)，合成控制与相邻判题共 51 项通过。D2/A 使用 `bcbddf8` 仍在运行，未重派。

@@ -1,4 +1,6 @@
 """One sealed grader pair over the existing study channel. No client or provider."""
+import argparse
+import os
 from pathlib import Path
 from queue import Empty
 import re
@@ -24,7 +26,8 @@ class Calibration(linked_host.Delivery):
 
     def __init__(self, folder, run, pin, slot):
         super().__init__(folder, run, pin)
-        check(re.fullmatch('[VT][123]', slot))
+        check(re.fullmatch('[VT][123]', slot) and re.fullmatch('[1-9][0-9]{0,18}', run)
+              and re.fullmatch('[0-9a-f]{64}', pin))
         self.slot, self.assignment = slot, None
 
     def handle(self, reply):
@@ -72,3 +75,38 @@ def calibrate(channel, spec):
         reply = channel.exchange(b'poll')
     check(reply.startswith(b'checked ') and 0 < len(reply)-8 <= 65536)
     return reply[8:], channel.close()
+
+
+def run(control):
+    """Start the reviewed calibration on a disposable KVM runner. Publish only the TLS receipt."""
+    import runner_holdout
+
+    folder = control.folder
+    endpoint = linked_host.endpoint
+    _, key = endpoint.private(folder)
+    try:
+        runner_holdout.require_guest()
+        receipt = control.measure(lambda spec: runner_holdout.measure(folder, spec))
+        pins = ('client_sha256', 'server_sha256', 'transcript_sha256')
+        check(set(receipt) == {'run', 'exchanges', 'tls', *pins} and receipt['run'] == control.run
+              and receipt['tls'] == 'TLSv1.3' and receipt['client_sha256'] != receipt['server_sha256']
+              and 1 <= grader.v.integer(receipt['exchanges']) <= control.flights)
+        for field in pins:
+            grader.v.fingerprint(receipt[field])
+    finally:
+        key.unlink(missing_ok=True)
+    endpoint.publish(folder/'checked.json', receipt)
+
+
+if __name__ == '__main__':
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('folder', type=Path)
+    parser.add_argument('--run', required=True)
+    parser.add_argument('--pin', required=True)
+    parser.add_argument('--slot', required=True)
+    args = parser.parse_args()
+    try:
+        run(Calibration(args.folder.resolve(strict=True), args.run, args.pin, args.slot))
+    except Exception as error:
+        sys.exit('Calibration stopped '+type(error).__name__)

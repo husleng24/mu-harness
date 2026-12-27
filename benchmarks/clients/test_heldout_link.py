@@ -7,6 +7,7 @@ from unittest.mock import patch
 import unittest
 
 import heldout_link as link
+import runner_holdout
 from linked_host import endpoint, study_tls
 
 
@@ -60,6 +61,46 @@ class PrivateControl(unittest.TestCase):
         self.assertNotIn(raw.decode(), str(proof))
         with self.assertRaises(ValueError):
             self.control.handle(b'poll')
+
+    def test_runner_releases_only_tls_receipt_after_private_pair_and_key_cleanup(self):
+        server = self.control.folder
+        _, key = endpoint.private(server)
+        spec = assignment()
+        closed = threading.Event()
+        def serve(folder, run, pin, *, delivery):
+            self.assertIs(delivery, self.control)
+            self.assertTrue(closed.wait(5))
+            return self.tls.receipt()
+
+        with patch.object(runner_holdout, 'require_guest'), patch.object(endpoint, 'serve', side_effect=serve), \
+                patch.object(runner_holdout, 'measure', return_value=b'private result') as measure, \
+                ThreadPoolExecutor(1) as pool:
+            work = pool.submit(link.run, self.control)
+            try:
+                raw, proof = link.calibrate(self.channel, spec)
+                self.assertFalse((server/'checked.json').exists())
+            finally:
+                closed.set()
+            work.result(timeout=3)
+        measure.assert_called_once_with(server, spec)
+        self.assertEqual(raw, b'private result')
+        self.assertFalse(key.exists())
+        self.assertEqual((server/'checked.json').read_bytes(), link.encode(proof)+b'\n')
+
+    def test_runner_stops_before_connection_and_rejects_extra_public_data(self):
+        server = self.control.folder
+        _, key = endpoint.private(server)
+        with patch.object(runner_holdout, 'require_guest', side_effect=ValueError), \
+                patch.object(self.control, 'measure') as measure:
+            with self.assertRaises(ValueError):
+                link.run(self.control)
+            measure.assert_not_called()
+        self.assertFalse(key.exists())
+        with patch.object(runner_holdout, 'require_guest'), \
+                patch.object(self.control, 'measure', return_value=dict(run='9123', task=assignment())):
+            with self.assertRaises(ValueError):
+                link.run(self.control)
+        self.assertFalse((server/'checked.json').exists())
 
     def test_invalid_assignment_never_starts_work(self):
         spec = assignment()

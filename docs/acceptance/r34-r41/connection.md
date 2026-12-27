@@ -132,3 +132,9 @@ Mac 对一次已生成的大回复仅串行发送一次 POST，依次取得开�
 |---|---|---|---:|---:|
 | [D1/A 第三条](evidence/runner-d1-a-3.json) | 无缓存 | 无缓存 | 264 | 967 |
 | [D2/A 首试](evidence/runner-d2-a-1.json) | 无缓存 | 无缓存 | 228 | 1355 |
+
+### 保留题的单项校准入口
+
+`python3 -IB benchmarks/clients/heldout_link.py "$folder" --run "$GITHUB_RUN_ID" --pin "$pin" --slot "$slot"` 只在一次性 KVM runner 中使用。入口先检查客机条件，再连接和接收本次唯一位置的材料。`runner_holdout.measure` 共用一份已核对的只读原盘，空操作、参考解分别新启动客机。工作目录回收后才传回私有判题结果。双端关闭、字段和摘要核验后，公开文件仅含 TLS 回执，临时私钥先行销毁。
+
+`python3 -B benchmarks/clients/test_heldout_link.py` 五项通过。合成题用内存 TLS 交换，覆盖没有客机时零连接、结果与关闭回执分离、拒绝附带额外数据的回执和失败清理。未在公开分支启用该入口，未读取实际 V/T。
