@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-28 `173c6db` 后 [CLI 回执检查](clients.md#cli-回执的独立检查) 831 项离线测试通过。V1/C 已有 ready，先查 `r40-v1-c-01` 与账本。
+
 - 2026-12-28 `d5e8979` 后 [V1/B](candidate.md#v1-对照)已登记有效失败，13 条关闭，预留 0，余 ¥17.12429796。R40/V1/C 准入通过，开始 [V1/C 作业](https://github.com/husleng24/mu-harness/actions/runs/52176540940)。恢复时先运行 `python3 -IB benchmarks/goal/diagnostic_driver.py status "$private"` 并核对 `r40-v1-c-01`，不重发。
 
 - 2026-12-28 `e7d99bb` 后 [两端共用流程](clients.md#两个-cli-共用的客机流程)离线测试 830 项通过。V1/B 正式 70 次请求已核销 ¥1.49865604，累计 ¥12.87570204，预留 0，余 ¥17.12429796。恢复先核对 `r40-v1-b-02` 独立判题、清理和账本。

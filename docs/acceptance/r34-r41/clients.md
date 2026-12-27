@@ -317,3 +317,9 @@ Pi 与 Codex 均由原有 `guest.Fixture` 解析 HTTP 请求、发出 SSE。新�
 `cli_process.trial` 共用同一 HTTP 驱动、身份与启动记录、打开审批、子进程退出与结果确认。Pi 用继承套接字，Codex 用客机内的系统钩子和受控命令入口。`preflight.py --cli-study` 只在 Codex 的单任务客机安装固定钩子。`codex_job.command` 使用原版 `codex exec` 与工作区写模式，底层工作区仍受客机权限控制。HTTP 重试关闭，等待非流式核销后再传 SSE，空闲时限和任务上限同为 10800 秒，绝对截止时间仍从原启动时刻计算。核对命令参数、系统钩子和规范化配置摘要。
 
 `python3 -B benchmarks/clients/test_codex_job.py` 3 项，全部六组 Python 34+385+367+26+15+3 项，`sh -n benchmarks/clients/delivery_work.sh` 和差异检查均通过。仅为本地接线，未在真实 Codex 客机中验收，不据此登记 R41 传输控制。
+
+### CLI 回执的独立检查
+
+`native_runner` 只在公开 D 预检和获准的 T 位置接收 Pi/Codex，用相同的 `native_receipt` 启动、清理、收集与判题验证。`cli_receipt.check` 校验实际客户端入口、运行计数、每轮上限、命令状态、投票与执行类型。Codex 另要求每次执行有唯一后置回调摘要、拒绝项没有执行、同一轮内按实际执行顺序连续核对工作区摘要，不允许跨轮倒序执行。投票原文和授权匹配仍由 Mac 核对。
+
+`python3 -B benchmarks/clients/test_native_receipt.py` 初次复现 Codex 启动未接通。接入后 14 项通过，含相邻两条命令逆序、重复序号、同一后置回调重用、跨轮倒序以及虚构拒绝效果。六组 Python 共 831 项通过。尚无真实 Codex 回执。

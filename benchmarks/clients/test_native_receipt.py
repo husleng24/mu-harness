@@ -110,6 +110,22 @@ class Receipt(unittest.TestCase):
             self.refuses()
         self.assertEqual(self.review()['end'], self.end)
 
+    def test_codex_sequence_is_execution_order_within_turn(self):
+        self.name = 'codex'
+        binary = v.object_digest('clients/codex/bin/codex')
+        self.boot[-1] = f"NATIVE_READY codex {v.sha(self.prompt)} {'a'*40} {'b'*40} {binary} 70 393216 {'5'*64}"
+        self.end = dict(returncode=0, counts=[2, 2, 1], blocked=False, unobserved=0,
+                        actions=[[1, '6'*64, 'Bash', 'git', 2, '7'*64, '8'*64, '9'*64, 0, 40, 'a'*64],
+                                 [1, 'a'*64, 'Bash', 'execute', 1, 'c'*64, 'd'*64, '8'*64, 2, 16, 'b'*64],
+                                 [1, 'e'*64, 'apply_patch', 'deny', None, None, None, None, None, None, None]])
+        for row, field, value in [(0, 4, 1), (1, 0, 2), (2, 5, '9'*64), (0, 4, 3), (0, 6, 'e'*64),
+                                  (0, 5, 'c'*64), (1, 8, -1), (1, 3, 'write'), (0, 2, 'apply_patch')]:
+            actions = [item.copy() for item in self.end['actions']]
+            actions[row][field] = value
+            with patch.dict(self.end, actions=actions):
+                self.refuses()
+        self.assertEqual(self.review()['end'], self.end)
+
     def test_pi_terminal_does_not_upgrade_missing_effects(self):
         self.pi()
         for key, value in [('counts', [2, 0, 1]), ('blocked', True), ('unobserved', 1),

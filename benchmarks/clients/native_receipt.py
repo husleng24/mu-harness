@@ -59,7 +59,7 @@ def launch(raw: bytes, spec: dict, name: str, facts: dict, prompt: bytes) -> byt
     The actual prompt digest stays distinct from the public task's digest.
     """
     v.require(type(raw) is bytes and 0 < len(raw) <= 16*1024**2 and raw.endswith(b'\n')
-              and name in ('mu-a', 'mu-b', 'pi') and type(prompt) is bytes and 0 < len(prompt) <= 16384
+              and name in ('mu-a', 'mu-b', 'pi', 'codex') and type(prompt) is bytes and 0 < len(prompt) <= 16384
               and b'\0' not in prompt, 'invalid native launch')
     if 'slot' in spec:
         import heldout_grade
@@ -93,8 +93,9 @@ def launch(raw: bytes, spec: dict, name: str, facts: dict, prompt: bytes) -> byt
               'workspace before build')
     head, tree = identity['head'], identity['tree']
     settings = {}
-    if name == 'pi':
-        binary = inventory['entries']['clients/pi/dist/bundle/cli.js']
+    if name in ('pi', 'codex'):
+        path = 'clients/pi/dist/bundle/cli.js' if name == 'pi' else 'clients/codex/bin/codex'
+        binary = inventory['entries'][path]
         settings['config_sha256'] = lines[-1].split(' ')[-1]
         v.fingerprint(settings['config_sha256'])
     else:
@@ -205,10 +206,10 @@ def review(raw, project, spec, name, facts, prompt, grade_callback):
               and tags[-3:] == _CLEAN and lines.index('WORKSPACE_UNMOUNTED=1') < lines.index('memory.peak'),
               'missing diagnostic teardown')
     packet = tags[0].partition(' ')[2]
-    if name == 'pi':
+    if name in ('pi', 'codex'):
         import cli_receipt
         end = v.parse(_decode(packet, REPORT))
-        git = cli_receipt.check_pi(end)
+        git = cli_receipt.check(name, end)
     else:
         end = _end(packet)
         git = any(c['mode'] == 'git' for c in end['commands'].values())

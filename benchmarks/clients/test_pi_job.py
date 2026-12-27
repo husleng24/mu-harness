@@ -97,12 +97,12 @@ class PiJob(unittest.TestCase):
         self.assertEqual(len(end['actions']), 560)
         self.assertLess(len(guest.compact(end)), 245760)
         self.assertTrue(end['blocked'])
-        self.assertFalse(cli_receipt.check_pi(end))
+        self.assertFalse(cli_receipt.check('pi', end))
         for index, field, value in ((0, 8, 'b'*64), (1, 1, end['actions'][0][1]), (8, 0, 1)):
             altered = [row.copy() for row in end['actions']]
             altered[index][field] = value
             with self.assertRaises(ValueError):
-                cli_receipt.check_pi(dict(end, actions=altered))
+                cli_receipt.check('pi', dict(end, actions=altered))
 
 
 if __name__ == '__main__':

@@ -47,10 +47,10 @@ def prepare(root, project, prepared, slot, link):
 
 def measure(root, folder, run, pin, slot, name, prepared=None):
     v.require(platform.system() == 'Linux' and platform.machine() == 'x86_64' and os.getuid() != 0
-              and os.access('/dev/kvm', os.R_OK | os.W_OK) and name in ('mu-a', 'mu-b', 'pi')
+              and os.access('/dev/kvm', os.R_OK | os.W_OK) and name in ('mu-a', 'mu-b', 'pi', 'codex')
               and re.fullmatch('[1-9][0-9]{0,18}', run) and re.fullmatch('[0-9a-f]{64}', pin),
               'unavailable study guest')
-    cli = name == 'pi'
+    cli = name in ('pi', 'codex')
     v.require(slot in v.TASKS and (not cli or slot in workspace.SLOTS or slot in ('T1', 'T2', 'T3')),
               'unknown study position')
     with tempfile.TemporaryDirectory(dir=root) as tmp:
@@ -104,7 +104,7 @@ if __name__ == '__main__':
     parser.add_argument('--run', required=True)
     parser.add_argument('--pin', required=True)
     parser.add_argument('--slot', choices=v.TASKS, required=True)
-    parser.add_argument('--client', choices=['mu-a', 'mu-b', 'pi'], required=True)
+    parser.add_argument('--client', choices=['mu-a', 'mu-b', 'pi', 'codex'], required=True)
     try:
         main(parser.parse_args())
     except Exception as error:
