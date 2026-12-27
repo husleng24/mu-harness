@@ -142,3 +142,7 @@ PY
 `diagnose.compare` 规范摘要 `079e31ff37e59a8860803db17ac6528afc30672d5d549cb4e403c200393a6a8e`。首轮均为 5634 字节，摘要 `397a7b8443ea` 开头。请求 1 提议已有差异，两边均被拒。请求 3 的输入也已不同，A 的 4 和 5 分别读失败与本地错误，B 的 4 为本地错误。A 的末次决策和观察为 311、313，B 为 263、265。两者到达请求上限均无修改、无提交。第一个不同的模型提议早于任何工具反馈差异，不能归因于版本。
 
 [B 重提 93 次](evidence/repetition-d2-b-1.json)，上次成功 71、拒绝 22。5 次仍见原始结果，其中 3 次刚看到拒绝仍重提。间隔 3 轮的 17 次中 15 次上次成功、2 次拒绝，全部输出相同。其余 71 次间隔更长。4 次相同提议的结果确实变化，包括 5 → 6 → 18 → 19，不能直接复用旧结果。[计时](evidence/timing-d2-b-1.json)共 670430 毫秒，模型 195491，读取 207156，拒绝 123804，命令 87596，其他 56383。
+
+### 离线复查原始对照
+
+`python3 -IB benchmarks/diagnosis/history_cost.py "$b/decision_peer" | cmp docs/acceptance/r34-r41/evidence/history-b.json -` 再次一致。正式 R39 控制的 `log_sha256` 指向这份 Darwin 合成记录。总检同时核对两项 Linux 首试的真实轨迹与这份独立控制，按原参数和动作检查两种停止原因。`python3 -B -m unittest discover -s benchmarks/diagnosis` 22 项、`python3 -B benchmarks/test_verify_goal.py` 34 项通过。把第 4 次改成第 3 次、把保留 3 改成 2、删除容量中断或改掉查回的答案都会被拒绝。

@@ -1176,6 +1176,9 @@ def _review(root):
                             and 'events' not in data, 'reused or mixed calibration')
                     hosted_runs.add(run)
                 if proof == 'R39/B/linux/diagnosis':
+                    if 'native_builds' in m:
+                        from diagnosis import history_cost
+                        history_cost.review(artifact(root, 'evidence/history-b.json', item['log_sha256']))
                     comparisons = diagnosis_rows(root, item, diagnostic_trials, files)
                 checks[proof] = item
             continue

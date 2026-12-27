@@ -103,6 +103,27 @@ def check(peer):
                 changed=observe(peer, keep=3, word='DUSK'), small=observe(peer, width=64),
                 extra=observe(peer, requests=5), wide_two=observe(peer, keep=2, width=12288, batch=8, requests=5),
                 wide_three=observe(peer, keep=3, width=12288, batch=8, requests=5))
+    proof = dict(synthetic=True, peer_sha256=digest(peer.read_bytes()), rows=rows)
+    review(proof)
+    return proof
+
+
+def review(proof):
+    """Audit the same observations offline, including the counterexample to a larger window."""
+    from verify_goal import canonical, fingerprint
+    fingerprint(proof['peer_sha256'])
+    rows = proof['rows']
+    settings = dict(default=(None, 4, 16384, 1), two=(2, 4, 16384, 1), three=(3, 4, 16384, 1),
+                    changed=(3, 4, 16384, 1), small=(None, 4, 64, 1), extra=(None, 5, 16384, 1),
+                    wide_two=(2, 5, 12288, 8), wide_three=(3, 5, 12288, 8))
+    require(proof['synthetic'] is True and set(rows) == set(settings), 'incorrect control scope')
+    for key, expected in settings.items():
+        row = rows[key]
+        require(canonical([row[k] for k in ('keep', 'requests', 'width', 'batch')]) == canonical(expected)
+                and len(row['inputs']) == len(row['sizes']) == len(row['actions']) <= row['requests'],
+                'different control inputs')
+        for value in row['inputs']:
+            fingerprint(value)
     two, three = rows['two'], rows['three']
     require(rows['default'] == dict(two, keep=None) and two['stop'] == 'budget'
             and two['actions'] == ['read_file']*3+['read_evidence']
@@ -121,7 +142,6 @@ def check(peer):
             and rows['wide_three']['inputs'] == rows['wide_two']['inputs'][:3]
             and all(len(t['calls']) == 8 for k in ('wide_two', 'wide_three') for t in rows[k]['observations'][:3]),
             'missing width counterexample')
-    return dict(synthetic=True, peer_sha256=digest(peer.read_bytes()), rows=rows)
 
 
 if __name__ == '__main__':
