@@ -1,0 +1,235 @@
+"""One fixed synthetic conversation. No forwarding, project data or model access."""
+import argparse
+import base64
+import hashlib
+import http.client
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+import os
+from pathlib import Path
+import re
+import ssl
+import stat
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from channel_fixture import MAX_FLIGHT, Peer
+
+HOST = r'[a-z0-9-]{1,63}\.trycloudflare\.com'
+MAX = MAX_FLIGHT
+BINARY = '758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2'
+
+
+def check(ok):
+    if not ok:
+        raise ValueError('invalid synthetic exchange')
+
+
+def sha(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def publish(file, data):
+    tmp = file.with_suffix('.partial')
+    with tmp.open('x') as f:
+        json.dump(data, f, sort_keys=True, separators=(',', ':'))
+        f.write('\n')
+    tmp.rename(file)
+
+
+def private(folder):
+    info = folder.lstat()
+    check(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077)
+    return folder/'endpoint.pem', folder/'endpoint.key'
+
+
+def identity(folder):
+    cert, key = private(folder)
+    check(not os.path.lexists(cert) and not os.path.lexists(key))
+    # Both short-lived identities are self-signed leaves. Their pins are
+    # exchanged via the approved branch and the exact run's ready artifact.
+    subprocess.run(['openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1',
+                    '-nodes', '-days', '1', '-subj', '/CN=mu-test.invalid',
+                    '-addext', 'subjectAltName=DNS:mu-test.invalid', '-addext', 'basicConstraints=critical,CA:FALSE',
+                    '-addext', 'keyUsage=critical,digitalSignature', '-addext', 'extendedKeyUsage=serverAuth,clientAuth',
+                    '-keyout', key, '-out', cert], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL, check=True, timeout=10)
+    check(not key.stat().st_mode & 0o077)
+    return sha(cert.read_bytes())
+
+
+def packet(data, cert):
+    check(0 < len(data) <= MAX and 0 < len(cert) <= 2048)
+    return json.dumps(dict(certificate=cert.decode('ascii'), frame=base64.b64encode(data).decode('ascii')),
+                      separators=(',', ':')).encode('ascii')
+
+
+def unpack(raw, pin):
+    check(0 < len(raw) <= 2*MAX)
+    parts = json.loads(raw.decode('ascii'))
+    cert = parts['certificate'].encode('ascii')
+    check(sha(cert) == pin)
+    data = base64.b64decode(parts['frame'], validate=True)
+    check(packet(data, cert) == raw)
+    return cert, data
+
+
+class Handler(BaseHTTPRequestHandler):
+    def setup(self):
+        self.request.settimeout(5)
+        super().setup()
+
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        server = self.server
+        try:
+            check(self.path == '/fixture' and not self.headers.get_all('Transfer-Encoding'))
+            length, = self.headers.get_all('Content-Length')
+            check(length.isdecimal() and 0 < int(length) <= 2*MAX)
+            raw = self.rfile.read(int(length))
+            check(len(raw) == int(length))
+            cert, data = unpack(raw, server.pin)
+        except (ValueError, OSError, KeyError, TypeError, AttributeError, RecursionError):
+            self.send_error(400)
+            return
+        # No routing, path, application message or command comes from HTTP.
+        if server.peer is None:
+            server.peer = Peer(*private(server.folder), cert, server.run_id, server=True)
+        server.steps += 1
+        check(server.steps <= 3)
+        result = server.peer.step(data)
+        check(0 < len(result) <= MAX)
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/octet-stream')
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Content-Length', str(len(result)))
+        self.end_headers()
+        self.wfile.write(result)
+        self.wfile.flush()
+
+
+class FixtureServer(HTTPServer):
+    timeout = 1
+    peer = None
+    steps = 0
+    failed = False
+
+    def handle_error(self, request, client_address):
+        self.failed = True
+
+
+def ready(folder, server, endpoint):
+    name = folder/'cloud.log'
+    deadline = time.monotonic()+60
+    while time.monotonic() < deadline:
+        check(endpoint.poll() is None and name.stat().st_size < 262144)
+        output = name.read_text(errors='replace')
+        domain = re.search(r'https://('+HOST+r')(?=[\s/]|$)', output)
+        if domain and 'Registered tunnel connection' in output:
+            publish(folder/'ready.json', dict(run=server.run_id, host=domain[1],
+                                              certificate=private(folder)[0].read_text()))
+            return
+        time.sleep(0.25)
+    raise TimeoutError('no public endpoint')
+
+
+def serve(folder, run, pin):
+    check(sys.platform == 'linux' and os.getuid() != 0 and re.fullmatch('[a-f0-9]{64}', pin))
+    binary = folder/'cloudflared'
+    check(binary.is_file() and not binary.is_symlink() and binary.stat().st_size == 40733367
+          and sha(binary.read_bytes()) == BINARY)
+    identity(folder)
+    with FixtureServer(('127.0.0.1', 0), Handler) as httpd, (folder/'cloud.log').open('xb') as log:
+        httpd.folder, httpd.run_id, httpd.pin = folder, run, pin
+        port = httpd.server_address[1]
+        args = [binary, 'tunnel', '--no-autoupdate', '--protocol', 'http2',
+                '--url', f'http://127.0.0.1:{port}']
+        process = subprocess.Popen(args, cwd=folder, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                                   env=dict(PATH='/usr/bin:/bin', HOME=str(folder), LC_ALL='C'))
+        try:
+            ready(folder, httpd, process)
+            deadline = time.monotonic()+300
+            while httpd.peer is None or not httpd.peer.done:
+                check(not httpd.failed and time.monotonic() < deadline and process.poll() is None)
+                httpd.handle_request()
+            check(not httpd.failed and httpd.steps == 3)
+            result = httpd.peer.receipt()
+            # Let the last response leave before tearing down the endpoint.
+            time.sleep(3)
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=12)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+            private(folder)[1].unlink()
+    return result
+
+
+def validate_ready(doc, run):
+    check(set(doc) == {'host', 'run', 'certificate'} and doc['run'] == run
+          and re.fullmatch(HOST, doc['host']) and not doc['host'].startswith('-')
+          and not doc['host'].endswith('-.trycloudflare.com'))
+    remote = doc['certificate'].encode('ascii')
+    check(0 < len(remote) <= 2048 and remote.count(b'-----BEGIN') == 1
+          and remote.startswith(b'-----BEGIN CERTIFICATE-----\n') and remote.endswith(b'-----END CERTIFICATE-----\n'))
+    return remote
+
+
+def post(host, body):
+    # Only outbound HTTPS to the reviewed run's temporary host. No redirects,
+    # credential helpers, borrowed client headers or retried submissions.
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.load_default_certs()
+    conn = http.client.HTTPSConnection(host, timeout=15, context=context)
+    try:
+        conn.request('POST', '/fixture', body, {'Content-Type': 'application/json', 'Connection': 'close'})
+        response = conn.getresponse()
+        check(response.status == 200 and response.getheader('Content-Type') == 'application/octet-stream')
+        payload = response.read(MAX+1)
+        length = response.getheader('Content-Length')
+        check(0 < len(payload) <= MAX and (length == str(len(payload)) or length is None and response.chunked))
+        return payload
+    finally:
+        conn.close()
+
+
+def client(folder, run):
+    check((folder/'ready.json').stat().st_size <= 4096)
+    doc = json.loads((folder/'ready.json').read_bytes())
+    remote = validate_ready(doc, run)
+    cert, key = private(folder)
+    peer = Peer(cert, key, remote, run, server=False)
+    data = peer.step(b'')
+    for _ in range(3):
+        data = peer.step(post(doc['host'], packet(data, cert.read_bytes())))
+    check(peer.done and not data)
+    return peer.receipt()
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('side', choices=['identity', 'server', 'client'])
+    parser.add_argument('folder', type=Path)
+    parser.add_argument('--run')
+    parser.add_argument('--pin')
+    args = parser.parse_args()
+    os.umask(0o077)
+    root = args.folder.absolute()
+    try:
+        private(root)
+        if args.side == 'identity':
+            print(identity(root))
+        else:
+            check(re.fullmatch('[1-9][0-9]{0,18}', args.run))
+            result = serve(root, args.run, args.pin) if args.side == 'server' else client(root, args.run)
+            publish(root/'checked.json', result)
+    except Exception as exc:
+        print('Synthetic test stopped', type(exc).__name__, file=sys.stderr)
+        sys.exit(1)
