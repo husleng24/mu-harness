@@ -11,7 +11,7 @@ jobs:
   public-controls:
     if: >-
       github.repository == 'husleng24/mu-harness' &&
-      github.actor == 'husleng24' && github.event.before == '5fc5b22002f20028195bdd1eba25072d8429cc25' &&
+      github.actor == 'husleng24' && github.event.before == 'cdc980a979e698082f55b4af27e062aedc281a8f' &&
       github.run_attempt == 1 && github.ref == 'refs/heads/bench/r34-controls-01'
     runs-on: ubuntu-24.04
     timeout-minutes: 9
@@ -35,7 +35,7 @@ jobs:
           (
             status=0
             env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/channel_test.py \
-              server "$root" --run "$GITHUB_RUN_ID" --pin 638ef882f32b2d351557384d7797a71cd8deb3075f0bb0534f89cb85957ca54b || status=$?
+              server "$root" --run "$GITHUB_RUN_ID" --pin 50a9e98db5010fcc3dc3d84193c0d531461b58baf7d87b4a255a50de7b256990 || status=$?
             echo "$status" > "$root/done"
           ) </dev/null >"$root/diagnostic" 2>&1 &
           for i in {1..80}; do

@@ -13,6 +13,8 @@ import stat
 import subprocess
 import sys
 import time
+import urllib.parse
+import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from channel_fixture import MAX_FLIGHT, Peer
@@ -193,12 +195,28 @@ def validate_ready(doc, run):
     return remote
 
 
+def connection(host, context):
+    # Honor the Mac's existing HTTPS route. Only a local, credential-free
+    # system proxy is in scope. Keep the original destination and TLS checks.
+    settings = urllib.request.getproxies()
+    if 'https' not in settings or urllib.request.proxy_bypass(host):
+        return http.client.HTTPSConnection(host, timeout=15, context=context)
+    route = urllib.parse.urlsplit(settings['https'])
+    check(route.scheme == 'http' and route.hostname in ('127.0.0.1', '::1', 'localhost')
+          and route.port and route.username is None and route.password is None
+          and not route.query and not route.fragment and route.path in ('', '/'))
+    conn = http.client.HTTPSConnection(route.hostname, route.port, timeout=15, context=context)
+    conn.set_tunnel(host, 443)
+    phase('client_system_proxy')
+    return conn
+
+
 def post(host, body):
     # Only outbound HTTPS to the reviewed run's temporary host. No redirects,
     # credential helpers, borrowed client headers or retried submissions.
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.load_default_certs()
-    conn = http.client.HTTPSConnection(host, timeout=15, context=context)
+    conn = connection(host, context)
     try:
         phase('client_connecting')
         try:
