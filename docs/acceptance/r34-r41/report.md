@@ -329,3 +329,4 @@ CLI 版本、帮助、源码更新提示与最小示例符合预期。短链两�
 | 实际客户端 | 两轮、允许、拒绝 | 通道往返 | 作业含准备 | 证据 |
 |---|---|---|---|---|
 | μ F | 2、1、1 | 13 | 283 秒 | [回执](evidence/transport-f.json) · [计时](evidence/runner-control-f-2.json) · [作业](https://github.com/husleng24/mu-harness/actions/runs/52189428581/job/161385395046) |
+| Pi | 2、1、1 | 13 | 250 秒 | [回执](evidence/transport-pi.json) · [计时](evidence/runner-control-pi-1.json) · [作业](https://github.com/husleng24/mu-harness/actions/runs/52190054253/job/161387395955) |
