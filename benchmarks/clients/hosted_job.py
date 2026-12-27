@@ -155,8 +155,8 @@ def _render(template, before, pin, slot, client, *, cached=False):
 
 
 MATRIX = {
-    'B': bytes.fromhex('ad267a9fe1500c6e765d18ebfffeab782a68c838c79f5bbb0d745fb00105c150'),
-    'C': bytes.fromhex('e0684b201125cc700030ad3197072533cbd34d0a1e8cd928140057f994d8210e'),
+    'B': bytes.fromhex('1afa0098e1e8578f4c102e92b968b01fdc6370fa2c18d5dcd9d2b1a83210ed77'),
+    'C': bytes.fromhex('15077b1194ded93e979d0ba33f7d2e4db1e8eda90cea9988a1e3c79c8f7df5e3'),
 }
 
 

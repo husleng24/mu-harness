@@ -385,6 +385,9 @@ def check_control(m, group, name, item, *, rebuilt=False, rejected=False):
         if name == 'candidate':
             require(all(type(item[k]) is bool for k in ('counterexample', 'positive', 'reverse')),
                     'missing candidate observations')
+        if name == 'repository' and 'native_builds' in m and version == 'F':
+            require(object_digest(item['suites']) == item['log_sha256'], 'different guest reports')
+            check_repository_suites(item['suites'])
         if name == 'defaults':
             if 'native_builds' in m:
                 require(final_product(m) == item['selected'], 'different measured final product')
@@ -493,9 +496,13 @@ def check_entries(entries, inputs):
 
 def check_suites(guest):
     suites = guest['suites']
-    require(set(suites) == {'repository','repository-store','supervisor'}, 'missing guest suite')
     for field in ('linux_initrd_sha256', 'darwin_initrd_sha256', 'kernel_sha256'):
         fingerprint(guest['deployment'][field])
+    check_repository_suites(suites)
+
+
+def check_repository_suites(suites):
+    require(set(suites) == {'repository','repository-store','supervisor'}, 'missing guest suite')
     for key, suite in suites.items():
         require(integer(suite['exit']) == integer(suite['populated']) == 0, 'failed or populated guest')
         fingerprint(suite['log_sha256'])
@@ -1188,6 +1195,16 @@ def _review(root):
                         continue
                 require(passed is True and proof not in checks, 'failed or duplicate control '+proof)
                 check_control(m, group, name, item)
+                if 'native_builds' in m and version == 'F' and name == 'defaults':
+                    key = item['selected'].lower()
+                    previous = parse(evidence_bytes(root, 'evidence/history-'+key+'.json'))
+                    decisions = item['decisions']
+                    fingerprint(decisions['peer_sha256'])
+                    require(item['scope_sha256'] == m['policy']['scope_sha256']
+                            and item['decision_platform'] == 'darwin'
+                            and object_digest(decisions) == item['log_sha256']
+                            and decisions == dict(previous, peer_sha256=decisions['peer_sha256']),
+                            'unverified final settings or changed decisions')
                 if 'native_builds' in m and version != 'work' and name == 'transport':
                     from goal import control_evidence
                     require(task == name and 'R41/F/linux/defaults' in checks, 'transport before defaults')

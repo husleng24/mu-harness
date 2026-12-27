@@ -19,7 +19,8 @@ import launch
 
 SUITES = ('baseline', 'tools', 'store', 'environment', 'repository', 'repository-store', 'supervisor')
 PRODUCT = ('CMakeLists.txt', 'adapters', 'app', 'cmake', 'environment', 'host', 'include', 'mukernel', 'third_party')
-SUPPORT = ('AGENTS.md', 'examples', 'tests', 'benchmarks/decision', 'benchmarks/live', 'scripts')
+SUPPORT = ('AGENTS.md', 'examples', 'tests', 'benchmarks/decision', 'benchmarks/live', 'scripts',
+           'benchmarks/harbor/worker.c', 'benchmarks/harbor/delivery.sh')
 ROOT = HERE.parents[2]
 
 
@@ -91,12 +92,13 @@ def finish_image(stream, base, suite):
 
 LINES = re.compile(
     r'(?:(?:SOURCE|CTEST)_VERIFIED \d+ [0-9a-f]{64}|(?:BUILD_SECONDS|SUITE_SECONDS|GUEST_EXIT)=\d+'
-    r'|(?:populated|frozen) [01]|Linux [\w. ():+/#-]* x86_64 [\w -]+|glibc [\d.]+'
+    r'|(?:populated|frozen) [01]|Linux [\w. ():+/#-]* x86_64 [\w /-]+|glibc [\d.]+'
     r'|uid=1000\(mu\) gid=1000\(mu\) groups=1000\(mu\)|NoNewPrivs:\s+1'
     r'|CLI source help=0 update=1|fixture=\d+ answer=\d+|PROBE default=0 custom=0'
     r'|(?:decision|keep) (?:offline decisions=4 completed=True approved=True bytes=True readback=True'
     r'|independent_checks=2)|All trial tables, interruption inventories and long-task receipts match\.'
     r'|Ran \d+ tests? in [\d.]+s|OK|PASS (?:[a-z0-9-]+|supervisor dedicated guest)'
+    r'|self-build files=\d+ decisions=\d+ approved=\d+'
     r'|self-fix(?:ed)? \d+ \d+ patch \d+|[0-9a-f]{64}  /tmp/build/mu(?:-minimal)?'
     r'|\d+/\d+ Test\s+#\d+: [\w.+-]+ +\.+ *(?:Passed|\*\*\*Failed) +[\d.]+ sec)')
 LONG = set('storage mode files width variant scenario budget calls request_bytes peak_request_bytes '

@@ -41,6 +41,9 @@ class Matrix(unittest.TestCase):
                 matrix.files(root, source)
             self.assertFalse(matrix.selected('benchmarks/decision/evidence/refactor/reference.zip'))
             self.assertFalse(matrix.selected('docs/acceptance/results.jsonl'))
+            for required in ('worker.c', 'delivery.sh'):
+                self.assertTrue(matrix.selected('benchmarks/harbor/'+required))
+            self.assertFalse(matrix.selected('benchmarks/harbor/httpx-shape.jsonl'))
 
     def test_redaction_and_shutdown(self):
         body = (b'random diagnostic\nmemory.peak\r\n42\r\n'

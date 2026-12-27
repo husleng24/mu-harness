@@ -82,6 +82,21 @@ def calibration(private, folder, slot, locked, store, archive, digest):
         _append(out, private, plan, prior, group+'/'+row['task'], row, [(path, proposal)], prior)
 
 
+def transport(private, folder, version, digest):
+    """Account for an unscored synthetic transport control without closing a paid journal entry."""
+    from goal import control_driver
+    v.fingerprint(digest)
+    v.require(version in control_driver.CLIENT, 'unknown client')
+    with _locked() as out:
+        plan, prior = d.registered()
+        proposal = control_driver.review(private, folder, version)
+        _reviewed(folder, proposal, digest)
+        path = f'evidence/transport-{version.lower()}.json'
+        row = dict(kind='control', stage='R41', task='transport', version=version, platform='linux', trial=1,
+                   commit=proposal['commit'], artifact=path, sha256=digest)
+        _append(out, private, plan, prior, f'R41/{version}/linux/transport', row, [(path, proposal)], prior)
+
+
 def record(private, folder, position, trial, digest):
     """Reassemble before appending. Stop on a collision or incomplete earlier write.
 
