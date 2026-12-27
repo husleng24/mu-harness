@@ -17,7 +17,8 @@ import runner_workspace as workspace
 v = workspace.v
 
 
-def run(root, output, *, edits=False, delivery=False):
+def run(root, output, *, edits=False, delivery=False, linked=None):
+    v.require(linked is None or delivery, "unexpected delivery link")
     v.require(platform.system() == "Linux" and platform.machine() == "x86_64" and os.getuid() != 0
               and os.access("/dev/kvm", os.R_OK | os.W_OK) and not output.exists(), "unavailable guest")
     spec = v.parse((HERE.parent / "goal/public.json").read_bytes())["D1"]
@@ -39,6 +40,8 @@ def run(root, output, *, edits=False, delivery=False):
             v.require(not edits, "conflicting controls")
             runner_commit.prepare(project, spec)
             options["delivery"] = spec
+            if linked is not None:
+                options["linked"] = linked
         runner_client.run(root, receipt, project=project, disk=spec["disk"], **options)
         workspace.check_disk(disk, spec["disk"])
         raw = receipt.read_bytes()

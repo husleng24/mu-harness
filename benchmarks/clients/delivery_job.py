@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -IB
 """Synthetic D1 delivery control. Only the isolated worker may execute the fixed commit."""
 import base64
+from contextlib import contextmanager, nullcontext
 import hashlib
 import json
 import os
@@ -24,6 +25,32 @@ import joint_project as project
 SOCKET = '/run/commit.sock'
 ENV = dict(PATH='/usr/bin:/bin', LC_ALL='C.UTF-8', HOME='/nonexistent')
 COLLECTOR = 1011
+# The image builder fixes this independently of the guest's mode marker.
+LINKED = False
+MARKER = Path('/linked-delivery')
+
+
+def check_mode():
+    try:
+        info = MARKER.lstat()
+    except FileNotFoundError:
+        guest.check(not LINKED, 'missing delivery mode')
+        return
+    guest.check(LINKED and stat.S_ISREG(info.st_mode) and info.st_uid == info.st_gid == 0
+                and stat.S_IMODE(info.st_mode) == 0o444 and info.st_size == 2
+                and MARKER.read_bytes() == b'1\n', 'invalid delivery mode')
+
+
+@contextmanager
+def control_for(name, allow, port):
+    token = edit.token(name, allow)
+    guest.check((port is not None) == LINKED, 'delivery port')
+    if not LINKED:
+        yield fixture.Fixture(token, allow)
+        return
+    import linked_delivery
+    with os.fdopen(port, 'rb') as reader, os.fdopen(os.dup(port), 'wb') as writer:
+        yield linked_delivery.LinkedFixture(name, allow, token, reader, writer)
 
 
 def terminal(raw, allow):
@@ -37,9 +64,8 @@ def terminal(raw, allow):
     guest.check(lines[-1:] == [last] and sum(line.startswith(b'ATTEMPT ') for line in lines) == 1, 'delivery exit')
 
 
-def serve(name, allow, fd):
+def serve(name, allow, fd, port=None):
     guest.identity(guest.DRIVER)
-    control = fixture.Fixture(edit.token(name, allow), allow)
     progress = 0
 
     def authorize(*args):
@@ -59,7 +85,7 @@ def serve(name, allow, fd):
         return control.exchange(body)
 
     try:
-        with socket.socket(fileno=fd) as channel:
+        with socket.socket(fileno=fd) as channel, control_for(name, allow, port) as control:
             counts = attempt_wire.serve(sys.stdin.buffer, sys.stdout.buffer, requests=4, max_tokens=4096,
                                         task=fixture.TASK.encode(), authorize=authorize, exchange=exchange)
         guest.check(counts == (4, 2+int(allow), int(not allow)), 'delivery count')
@@ -126,11 +152,12 @@ def run(name, allow, server):
     prefix = ['/usr/bin/setpriv', '--nnp']
     command = prefix + [f'/tmp/build-{name}/attempt', '4', guest.MODEL, fixture.TASK, '4096']
     votes, send = socket.socketpair()
-    with votes, send, tempfile.TemporaryFile() as output:
+    with votes, send, tempfile.TemporaryFile() as output, (guest.console() if LINKED else nullcontext(())) as ports:
         votes.settimeout(30)
         fd = send.fileno()
-        service = prefix + ['/job', 'serve-delivery', name, str(int(allow)), str(fd)]
-        with subprocess.Popen(service, **guest.role(guest.DRIVER, ENV), pass_fds=(fd,),
+        guest.check(len(ports) == int(LINKED), 'delivery console')
+        service = prefix + ['/job', 'serve-delivery', name, str(int(allow)), str(fd), *map(str, ports)]
+        with subprocess.Popen(service, **guest.role(guest.DRIVER, ENV), pass_fds=(fd, *ports),
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               cwd='/') as driver:
             send.close()
@@ -193,6 +220,7 @@ def collect(name, allow):
 
 
 def main(args):
+    check_mode()
     guest.MU_TARGET = 'attempt'
     if not args:
         return guest.main(after_build=edit.start)
@@ -203,8 +231,9 @@ def main(args):
     op, name, vote, *extra = args
     allow = vote == '1'
     guest.check(vote in ('0', '1') and (name, allow) in edit.CASES, 'delivery case')
-    if op == 'serve-delivery' and len(extra) == 1:
-        return serve(name, allow, int(extra[0]))
+    if op == 'serve-delivery':
+        guest.check(len(extra) == 1+int(LINKED), 'delivery descriptors')
+        return serve(name, allow, *map(int, extra))
     project._guest()
     guest.check(not extra, 'delivery arguments')
     if op == 'trial':
