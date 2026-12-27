@@ -419,6 +419,14 @@ class VerifierTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 goal.next_trial(self.root, pos, launch, trial=trial)
 
+    def test_database_start_requires_the_grader_log_and_listener(self):
+        measured = dict(nofile=65536, mongo_log=True, mongo_ready=True)
+        goal.check_database(dict(database=measured))
+        for changed in (None, dict(measured, mongo_log=False), dict(measured, mongo_ready=1),
+                        dict(measured, nofile=1024), dict(mongo_ready=True)):
+            with self.assertRaises(ValueError):
+                goal.check_database(dict(database=changed))
+
     def test_partial_is_not_success(self):
         self.flush()
         result = goal.verify(self.root)

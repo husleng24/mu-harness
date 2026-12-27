@@ -46,7 +46,9 @@ def _delivery(plan, task, receipt, grader):
     assignment, policy, identity = plan['tasks'][task], plan['policy'], grader['identity']
     _fields(proof, 'base tree patch_sha256 input_sha256 verifier_sha256 job_sha256 log_sha256 guest_exit '
             'accelerator rewards arch cpu memory_mib initrd_sha256 elapsed_ms task checksum delivery'
-            + (' tip ancestor bundle_sha256' if collected else ''))
+            + (' tip ancestor bundle_sha256' if collected else '') + (' database' if task == 'D3' else ''))
+    if task == 'D3':
+        v.check_database(proof)
     _fields(proof['rewards'], 'reward p2p_passed p2p_total f2p_passed f2p_total')
     for k in ('job_sha256', 'log_sha256', 'initrd_sha256'):
         v.fingerprint(proof[k])

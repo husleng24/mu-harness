@@ -672,6 +672,11 @@ def account(events, policy, ledger):
     return units
 
 
+def check_database(proof):
+    require(canonical(proof.get('database')) == canonical(dict(nofile=65536, mongo_log=True, mongo_ready=True)),
+            'unconfirmed independent database startup')
+
+
 def score(m, row, data, ledger, grader):
     task, version = row['task'], row['version']
     assignment = m['tasks'][task]
@@ -1134,6 +1139,9 @@ def _review(root):
                 diagnose.analyze(trace, data)
             if 'native_builds' in m:
                 from goal import hosted_proof
+                if task == 'D3':
+                    grade = data['commit_receipt'] if data['delivery'] == 'commit' else data['nop_receipt']
+                    check_database(grade)
                 if number == 2:
                     require(data['replaces_sha256'] == row['replaces_sha256'], 'different replacement link')
                 path = hosted_proof.path(task, version, number)

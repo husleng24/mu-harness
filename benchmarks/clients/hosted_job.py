@@ -13,6 +13,9 @@ import subprocess
 BASE = '2d696ead3bfbff41bb78ff917fb3949296cbaaf8'
 BRANCH = 'bench/r34-controls-01'
 WORKFLOW = '.github/workflows/deep-swe.yml'
+# BASE with the single reviewed runner_commit.py receipt change. No
+# grader program, guest, task, model or client source may change with it.
+DATABASE_TREE = bytes.fromhex('68526eb8aba2899cec9819acadc852c58f3cd50fd068cdfc3192c17a4cdaca89')
 ARGS = re.compile(rb'--slot (D[123]) --client (mu-[ab]) --run "\$GITHUB_RUN_ID" --pin ([a-f0-9]{64})')
 
 
@@ -73,10 +76,13 @@ def _history(head):
                      '--format=%H %T %P', head, '^'+BASE).decode('ascii').strip().splitlines()
         for row in reversed(lines):
             commit, tree, parent = row.split()
-            _check(parent == last and _tree(commit) == locked)
+            _check(parent == last)
             raw = _git('cat-file', 'blob', commit+':'+WORKFLOW)
             match, = ARGS.findall(raw)
             slot, client, pin = [part.decode() for part in match]
+            if slot == 'D3':
+                locked = DATABASE_TREE
+            _check(_tree(commit) == locked)
             _check(pin not in pins and raw == _render(source, parent, pin, slot, client))
             pins.add(pin)
             last = commit

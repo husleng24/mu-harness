@@ -81,11 +81,12 @@ def _boot(raw, spec, program):
     v.require(type(raw) is bytes and 0 < len(raw) <= 65536 and raw.endswith(b"\nGUEST_EXIT=0\n"),
               "incomplete grading guest")
     fields = (b"JOB ", b"ACCEL_REQUEST=", b"INITRD ", b"ARCH=", b"DISK=", b"PREPARE", b"UNPACKED",
-              b"NOFILE=", b"MONGO_LOG=ready", b"HEAD ", b"COLLECTED", b"VERIFIER_EXIT=", b"REWARD",
+              b"NOFILE=", b"MONGO_", b"HEAD ", b"COLLECTED", b"VERIFIER_EXIT=", b"REWARD",
               b"END_REWARD", b"GUEST_EXIT=")
     records = [line for line in raw.splitlines() if line.startswith(fields)]
     sectors = spec["disk"]["bytes"] // 512
     database = [b"NOFILE=65536", b"MONGO_LOG=ready"] if spec["id"] == "eicrud-keyset-pagination-cursor" else []
+    health = [b"MONGO_LOG=written", b"MONGO_LISTENING=yes"] if database else []
     v.require(len(records) >= 4
               and re.fullmatch(rb"INITRD [a-f0-9]{64}", records[2])
               and re.fullmatch(rb"ARCH=x86_64 KERNEL=\S+ NET=lo", records[3])
@@ -93,7 +94,7 @@ def _boot(raw, spec, program):
                               b"ACCEL_REQUEST=kvm", records[2], records[3],
                               f"DISK=/dev/vda RO=1 SECTORS={sectors}".encode(), b"PREPARE", b"UNPACKED",
                               *database, b"HEAD " + spec["identity"]["head"].encode(), b"COLLECTED",
-                              b"VERIFIER_EXIT=0", b"REWARD", b"END_REWARD", b"GUEST_EXIT=0"],
+                              b"VERIFIER_EXIT=0", *health, b"REWARD", b"END_REWARD", b"GUEST_EXIT=0"],
               "invalid grading guest")
     return records[2].split()[1].decode()
 
@@ -139,6 +140,9 @@ def _measure(project, spec, delivery, bundle):
                      accelerator=row["accelerator"], rewards=row["rewards"])
     v.require(proof["accelerator"] == "kvm" and proof["job_sha256"] == v.sha(program)
               and proof["verifier_sha256"] == spec["verifier_sha256"], "unexpected grader")
+    if name == "eicrud-keyset-pagination-cursor":
+        # _boot matched all three signals in the current independent guest.
+        proof["database"] = dict(nofile=65536, mongo_log=True, mongo_ready=True)
     return slot, dict(proof, arch="x86_64", cpu=2, memory_mib=8192, initrd_sha256=initrd, elapsed_ms=elapsed)
 
 

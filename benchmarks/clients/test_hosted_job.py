@@ -76,7 +76,21 @@ class HostedJob(unittest.TestCase):
             with patch.dict(self.parents, {C:parent}), self.assertRaises(ValueError):
                 job.verify(C, NEXT, 'D2', 'mu-b')
 
+    def test_first_database_job_requires_the_pinned_receipt_change_once(self):
+        self.files[B] = job.render(A, PIN, 'D3', 'mu-a')
+        with self.assertRaises(ValueError):
+            job.verify(B, PIN, 'D3', 'mu-a')
+        self.tree[B] = b'100644 blob '+B.encode()+b'\tmodule.py\0'
+        with patch.object(job, 'DATABASE_TREE', job._tree(B)):
+            job.verify(B, PIN, 'D3', 'mu-a')
+            self.files[C] = job.render(B, NEXT, 'D1', 'mu-b')
+            with self.assertRaises(ValueError):
+                job.verify(C, NEXT, 'D1', 'mu-b')
+            self.tree[C] = self.tree[B]
+            job.verify(C, NEXT, 'D1', 'mu-b')
+
     def test_wrong_selection_extra_steps_and_repeated_pin(self):
+        self.enterContext(patch.object(job, 'DATABASE_TREE', job._tree(A)))
         self.files[B] = job.render(A, PIN, 'D3', 'mu-b')
         for args in [(B, NEXT, 'D3', 'mu-b'), (B, PIN, 'D1', 'mu-b'), (B, PIN, 'D3', 'mu-a'),
                      (A, PIN, 'D3', 'mu-b')]:

@@ -294,3 +294,9 @@ Mac 停止放行并删除端点私钥。`gh run cancel 52072325235 -R husleng24/
 [用户授权](evidence/authorization-d1-a-2.json)仅对应 `R34/D1/A` 的首次摘要 `f0f8b32b3e0f303ea775357bb7ddc98ad2fca6e5d11e43307928267f8046f707`。原始计划和批准文件摘要均保持。Mac 连接和头阶段各限 15 秒，已通过头校验的正文改为独立累计 60 秒，逐次收紧剩余时间。超时报告阶段和已读字节数。无重发，不改变 3 小时、70 次、¥10 和全轮 ¥30 的约束。
 
 `python3 -B benchmarks/clients/test_channel_test.py` 共 10 项。模拟 40 秒和 19 秒分段返回、分块传输、超时、错误长度和一次发送上限。[8363db4 的作业](https://github.com/husleng24/mu-harness/actions/runs/52073699964/job/161014105460)使用相同的临时分支模板，Mac 改用 `python3 -IB benchmarks/clients/native_desktop.py "$folder" --run "$run"` 做合成控制。`mode=trial` 仅标记模板。实际使用 6 个合成回复，0 个真实模型请求。确认 20 个加密交换、编辑和回读、单独提交、卸载和独立判分，原测试 1404/1404，新测试 0/108，符合无关修改的预期。[回执摘要](evidence/transport-d1-a.json)标注为 synthetic，不能充当自主试次。该控制验证修正后的完整流程，尚不能保证长连接不再中断。
+
+### D3 的数据库证据
+
+`MONGO_LOG=ready` 只表明启动条件就绪。原 `runner_commit._boot` 未保留随后的 `MONGO_LOG=written` 与 `MONGO_LISTENING=yes`，即使已有分数也无法从正式材料确认数据库确实启动。离线提交回归在 D3 首次出现 `None`，而判题日志已有正向信号。现在要求 nofile 为 65536，两项信号各一次且顺序正确，在接收客机退出前完成核对。空交付与正式提交使用相同规则，缺项、重复、乱序或伪造布尔类型均不可用于判分。`python3 -B benchmarks/goal/test_runner_commit.py` 通过 20 项。真实启动仍以每次正式作业自己的回执为准。
+
+`grade.py` 已经生成这些标记，未改变判题程序、任务、模型或客户机输入。临时分支在第一个 D3 作业才切换到包含 `benchmarks/goal/runner_commit.py` 的修订树，其余路径沿用 `2d696ea`，工作流仍按逐次固定参数核对。`git diff-tree -r --raw` 对比离线构造的树只有这一个文件变化，SHA-256 为 `490f9e3d632854c4ffd61cb000813f2bd76360d555c0cf81e2ca17c6f605db4f`。`hosted_job.py` 对替换后的整棵树按原算法重新固定，不允许回退或夹带其他修改。

@@ -165,20 +165,24 @@ class Independent(unittest.TestCase):
         self.assertNotIn(b"reference.patch", program)
         result = base64.b64encode(r.v.canonical(self.rewards).encode()).decode()
         database = "NOFILE=65536\r\nMONGO_LOG=ready\r\n" if self.spec == self.plan["D3"] else ""
+        health = "MONGO_LOG=written\r\nMONGO_LISTENING=yes\r\n" if database else ""
         identity = self.spec["identity"]
         return self.transform((f"JOB {r.v.sha(program)} MEMORY_MIB 8192 CPUS 2\nACCEL_REQUEST=kvm\n"
                                f"INITRD {initrd}\nARCH=x86_64 KERNEL=6.12.0-virt NET=lo\r\n"
                                "DISK=/dev/vda RO=1 SECTORS=1\r\nPREPARE\r\nUNPACKED\r\n"
                                f"{database}HEAD {identity['head']}\r\n{identity['tree']}\r\nCOLLECTED\r\n"
                                f"{digest}  /mnt/logs/artifacts/model.patch\r\n"
-                               f"VERIFIER_EXIT=0\r\nREWARD\r\n{result}\r\nEND_REWARD\r\n\nGUEST_EXIT=0\n").encode())
+                               f"VERIFIER_EXIT=0\r\n{health}REWARD\r\n{result}\r\nEND_REWARD\r\n\nGUEST_EXIT=0\n").encode())
 
     def verify(self):
         return r.verify(self.project, self.spec, self.delivery, self.bundle)
 
     def evaluate(self, delivered):
         pair = (self.delivery, self.bundle) if delivered else (None, None)
-        return r.evaluate(self.project, self.spec, *pair)
+        proof = r.evaluate(self.project, self.spec, *pair)
+        expected = dict(nofile=65536, mongo_log=True, mongo_ready=True) if self.spec == self.plan["D3"] else None
+        self.assertEqual(proof.get("database"), expected)
+        return proof
 
     def test_commits_grade_all_d_on_actual_counts(self):
         for slot in r.workspace.SLOTS:
@@ -245,6 +249,8 @@ class Independent(unittest.TestCase):
     def test_invalid_nop_boot_and_changed_guest_counts(self):
         self.ready("D3")
         for old, new in [(b"MONGO_LOG=ready", b""), (b"NOFILE=65536", b"NOFILE=1"),
+                         (b"MONGO_LOG=written", b""), (b"MONGO_LISTENING=yes", b"MONGO_LISTENING=no"),
+                         (b"MONGO_LISTENING=yes", b"MONGO_LISTENING=yes\nMONGO_LISTENING=yes"),
                          (b"COLLECTED", b"COLLECTED\nCOLLECTED"), (b"UNPACKED", b""),
                          (b"ACCEL_REQUEST=kvm", b"ACCEL_REQUEST=tcg"), (b"GUEST_EXIT=0", b"GUEST_EXIT=1")]:
             self.transform = lambda raw: raw.replace(old, new)
