@@ -115,3 +115,7 @@ reply_bytes = client.exchange(request_id, body_bytes)
 ### 原生回复时限
 
 合成时钟使账本写入从期限前一毫秒跨过截止点。旧实现会把过期的许可或模型回复交给客户端。现在 `Journal.record_native` 在事务前后复核时钟，取原服务窗口、已开始试次的原始截止及当次回复较短期限的交集。临界时刻保留已写入的意图和已核销费用，停止放行。后续动作仍须重新授权，不能继承前次许可。外层监督需另外处理写入阻塞、失联和已生效动作。`python3 -B benchmarks/goal/test_attempt.py` 覆盖开通、响应、授权和短期许可届满。
+
+### 试次终态
+
+`python3 -B benchmarks/clients/test_native_result.py` 的 13 项合成核对包括真实临时 SQLite 重开、最后一轮动作后的预算停止和 70 轮全部 8 个动作。`native_result.check` 将同一次启动的有界 stderr、实际退出码、管道计数和已提交的意图逐条对应，区分拒绝、完成、预算、失败与未确认效果。参数和投票不能代替 OBS。诊断文本本身没有流编号，主控仍需证明独占管道归属并确认退出和回收。终态核对不能代替交付物检查或独立判题。
