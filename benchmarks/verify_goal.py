@@ -981,7 +981,8 @@ def amendment_links(manifest):
         else:
             previous = item.get('previous_sha256')
             fingerprint(previous)
-            require(number == 3 and key == 'R34/D1/A' and links.get((key, 2)) == first and previous != first,
+            require(number == 3 and key in ('R34/D1/A', 'R41/T1/Codex')
+                    and links.get((key, 2)) == first and previous != first,
                     'unsupported additional replacement')
         approvals.add(digest)
         links[key, number] = previous
@@ -997,6 +998,18 @@ def check_replacement(plan, position, trial, previous):
         require(previous is None, 'unexpected replacement digest')
 
 
+def previous_fault(prior, position, trial):
+    """Only the authorized Mac format check can intervene between Codex attempts 2 and 3."""
+    if (position, trial) == ('R41/T1/Codex', 3):
+        require(len(prior) >= 2 and prior[-1][:2] == (PROTOCOL, 1), 'missing protocol observation')
+        previous = prior[-2]
+    else:
+        require(prior, 'no approved replacement')
+        previous = prior[-1]
+    require(previous[:2] == (position, trial-1) and previous[3], 'no approved replacement')
+    return previous[2]
+
+
 def next_position(root, position, *, trial=1):
     """Check order and grading prerequisites before disclosing any assignment."""
     _, m, checks, attempts, prior = _review(Path(root))
@@ -1006,8 +1019,8 @@ def next_position(root, position, *, trial=1):
                 and all(rows[-1]['success'] is not None for rows in attempts.values()),
                 'not the next first attempt')
     else:
-        require(prior and prior[-1][:2] == (position, trial-1) and prior[-1][3]
-                and amendment_links(m).get((position, trial)) == prior[-1][2], 'no approved replacement')
+        require(amendment_links(m).get((position, trial)) == previous_fault(prior, position, trial),
+                'no approved replacement')
     stage, task, version = position.split('/')
     require(all(group+'/'+name in checks for group in A_SUITES for name in CONTROLS[group]),
             'incomplete baseline controls')
@@ -1265,8 +1278,8 @@ def _review(root):
                     'out-of-order first trial or unresolved invalid attempt')
         else:
             require(position in attempts and number == len(attempts[position])+1
-                    and prior[-1][:2] == (position, number-1) and prior[-1][3]
-                    and revisions.get((position, number)) == prior[-1][2] == row['replaces_sha256'],
+                    and revisions.get((position, number)) == previous_fault(prior, position, number)
+                    == row['replaces_sha256'],
                     'unapproved replacement or retry')
         grader = before_trial(stage, task, checks)
         scored = score(m, row, data, ledger, grader)
@@ -1341,6 +1354,10 @@ def _review(root):
             if position in DIAGNOSTICS:
                 diagnostic_trials[task, version] = data
     require(set(history) == set(pins), 'missing original calibration')
+    for amendment in m['amendments']:
+        if amendment['position'] == 'R41/T1/Codex' and amendment.get('trial') == 3:
+            require(any(e[:3] == (PROTOCOL, 1, amendment['protocol_sha256']) for e in prior),
+                    'missing registered protocol charge')
     for key, linked in revisions.items():
         require(invalid_predecessors.get(key) == linked,
                 'replacement does not identify a proven invalid attempt')

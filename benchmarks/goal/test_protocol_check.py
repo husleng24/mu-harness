@@ -37,6 +37,28 @@ class Protocol(unittest.TestCase):
             with self.subTest(edit=edit), self.assertRaises(ValueError):
                 pc.account(events, self.plan['policy'], dict(units=0, requests=set()))
 
+    def test_no_skipped_protocol_or_reused_fault(self):
+        bill = (v.PROTOCOL, 1, self.row['sha256'], False, '')
+        self.assertEqual(v.previous_fault(self.prior+[bill], pc.POSITION, 3), self.prior[-1][2])
+        for wrong in (self.prior, [bill], [bill, bill], self.prior+[bill, bill]):
+            with self.assertRaises(ValueError):
+                v.previous_fault(wrong, pc.POSITION, 3)
+
+    def test_linked_preflight_cannot_discard_plaintext_or_reuse_batch(self):
+        from goal import batch_fault
+        item, = [a for a in self.plan['amendments'] if (a['position'], a.get('trial')) == (pc.POSITION, 3)]
+        auth = v.artifact(ROOT, item['authorization'], item['authorization_sha256'])
+        pre = v.artifact(ROOT, auth['preflight'], auth['preflight_sha256'])
+        self.assertEqual(batch_fault.format_preflight(ROOT, item, auth, pre), '52320847605')
+        for change in (dict(plain_preserved=False), dict(opaque_forwarded=True), dict(native_sha256='f'*64)):
+            changed = deepcopy(pre)
+            changed['review']['conversion'].update(change)
+            changed['review_sha256'] = v.object_digest(changed['review'])
+            with self.assertRaises(ValueError):
+                batch_fault.format_preflight(ROOT, item, auth, changed)
+        with self.assertRaises(ValueError):
+            batch_fault.format_preflight(ROOT, item, dict(auth, preflight='evidence/transport-t1-codex-2.json'), pre)
+
     def test_no_reused_approval_or_modified_observation(self):
         for edit in [dict(body_sha256='b'*64), dict(shape=[{}]), dict(shape=[])]:
             changed = deepcopy(self.data)

@@ -73,7 +73,7 @@ class Transport(unittest.TestCase):
                 self.assertNotIn(HEAD, json.dumps(proof))
 
     def test_concurrent_control_requires_all_three_distinct_results(self):
-        from goal.codex_batch import BatchControl
+        from goal.codex_batch import BatchControl, REASON
         for omission in (None, 0, 1, 2):
             with self.subTest(omission=omission):
                 folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -81,8 +81,10 @@ class Transport(unittest.TestCase):
                 packet = initial('codex')
                 raw, _ = control.exchange(wire(packet))
                 calls = json.loads(raw.rsplit(b'event: response.completed\ndata: ', 1)[1])['response']['output']
-                self.assertEqual(len(calls), 3)
-                packet['input'].extend(calls)
+                reason, *calls = calls
+                self.assertEqual(reason, REASON)
+                self.assertEqual([c['type'] for c in calls], ['function_call']*3)
+                packet['input'].extend([reason, *calls])
                 answers = [HEAD+'\n', HEAD[:12]+'\n', 'permission denied']
                 packet['input'].extend(dict(type='function_call_output', call_id=calls[i]['call_id'], output=answers[i])
                                        for i in (0, 2, 1) if i != omission)

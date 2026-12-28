@@ -57,7 +57,7 @@ def check(proof, data, policy, *, selected=None):
     if version == 'Codex':
         from clients import hosted_job
         tree = hosted_job.T1_BATCH if data['task'] == 'T1' else hosted_job.BATCH
-        v.require(data['trial'] == (2 if data['task'] == 'T1' else 1)
+        v.require(data['trial'] in ((2, 3) if data['task'] == 'T1' else (1,))
                   and proof['deployment'].get('batch_tree_sha256') == tree.hex(),
                   'different Codex supervisor or grader')
     else:
@@ -194,11 +194,14 @@ def amendment(root, plan, item):
         v.require(auth['trial'] == 2 and auth['preflight_sha256'] == original['trace']['preflight_sha256']
                   and auth['preflight'] == 'evidence/transport-d1-c-2.json',
                   'unrelated replacement preflight')
-    if item['position'] == 'R41/T1/Codex':
+    if item['position'] == 'R41/T1/Codex' and auth['trial'] == 2:
         fault = v.parse(v.evidence_bytes(root, path('T1', 'Codex', 1)))
         v.require(auth['trial'] == 2 and auth['preflight'] == 'evidence/transport-t1-codex-2.json'
                   and auth['preflight_sha256'] == fault['inputs']['transport-t1-codex-2'],
                   'different Codex batch preflight')
+    if item['position'] == 'R41/T1/Codex' and auth['trial'] == 3:
+        from . import batch_fault
+        return batch_fault.format_preflight(root, item, auth, pre)
     if auth['trial'] == 3:
         probe = pre['transport']
         v.require(auth['previous_sha256'] == item['previous_sha256'] and probe['synthetic'] is True

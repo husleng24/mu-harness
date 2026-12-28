@@ -240,10 +240,11 @@ def assemble(private, folder, position, retests, *, trial=1):
     execution which did not verify a revision. This step never dispatches,
     publishes to results.jsonl, or closes the journal.
     """
-    plan, prior = registered()
+    plan, _ = registered()
     measured = native_admission.launch(ROOT, position, plan, (folder/'boot.json').read_bytes()[:-1],
                                         scope=scope(), trial=trial)
-    return _proposal(private, folder, position, trial, retests, plan, measured, prior[-1][2] if trial > 1 else None)
+    replaces = v.amendment_links(plan).get((position, trial))
+    return _proposal(private, folder, position, trial, retests, plan, measured, replaces)
 
 
 def audit(private, folder):

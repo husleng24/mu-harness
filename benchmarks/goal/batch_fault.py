@@ -85,13 +85,21 @@ def check(root, proof, data, plan):
                       for row in (before, after)) and before['stages'] == ['built', 'competing', *stages[1:]]
               and before['decisions'] == ['Fixed decision 1 execute', 'Fixed decision 3 deny']
               and len({run, probe, fixed}) == 3, 'different supervisor reproduction')
-    hosted_proof._endpoint(after, 'D1', 'codex', 'trial', 6)
+    v.require([a[0] for a in after['review']['actions']] == ['call_0', 'call_2', 'call_1'],
+              'different supervisor callback order')
+    verify_batch(after)
+    return run, probe, fixed
+
+
+def verify_batch(after):
+    """Require actual feedback, unchanged revisions and a clean two-turn Codex exit."""
+    run = hosted_proof._endpoint(after, 'D1', 'codex', 'trial', 6)
     review = after['review']
     v.require(after['synthetic'] is True and after['model_requests'] == 0 and after['unmounted'] is True
               and after['guest_exit'] == after['final_populated'] == 0
               and after['review_sha256'] == v.object_digest(review)
-              and [(a[0], a[2]) for a in review['actions']] ==
-                  [('call_0', 'execute'), ('call_2', 'deny'), ('call_1', 'execute')]
+              and sorted((a[0], a[2]) for a in review['actions']) ==
+                  [('call_0', 'execute'), ('call_1', 'execute'), ('call_2', 'deny')]
               and set(review['feedback']) == {'call_0', 'call_1', 'call_2'}
               and review['end']['counts'] == [2, 2, 1] and review['end']['returncode'] == 0,
               'incomplete fixed batch')
@@ -109,7 +117,7 @@ def check(root, proof, data, plan):
             output = (head+'\n').encode()
             v.require(row['status'] == 0 and row['bytes'] == len(output) and row['output_sha256'] == v.sha(output)
                       and row['before_sha256'] == row['after_sha256'], 'unexpected control change')
-    return run, probe, fixed
+    return run
 
 
 def converter(root, proof, data, plan):
@@ -168,3 +176,34 @@ def converter(root, proof, data, plan):
               and trace['stopped_ms']-event['reserved_ms'] == data['elapsed_ms'], 'unproven outer request stop')
     v.check_time(plan['policy'], terms['checked_ms'], event['settled_ms'])
     return ready['run']
+
+
+def format_preflight(root, item, auth, pre):
+    """Check the second interruption, paid fixture and independent Codex round-trip together."""
+    from . import protocol_check
+    protocol = v.artifact(root, 'evidence/protocol.json', item['protocol_sha256'])
+    consent = v.artifact(root, protocol_check.AUTH, protocol['authorization_sha256'])
+    previous = v.artifact(root, 'evidence/trial-r41-t1-codex-2.json', item['previous_sha256'])
+    interrupted = v.parse(v.evidence_bytes(root, 'evidence/interrupted-t1-codex-2.json'))
+    v.require(auth['previous_sha256'] == consent['previous_sha256'] == item['previous_sha256']
+              and auth['protocol_sha256'] == item['protocol_sha256'] and auth['consent'] == consent['consent']
+              and auth['preflight'] == 'evidence/transport-t1-codex-3.json'
+              and previous['trace_sha256'] == v.object_digest(interrupted)
+              and pre['deployment']['before'] == interrupted['ready']['head']
+              and pre['deployment']['diagnostic'] is True, 'unrelated format check')
+    reason = dict(type='reasoning', id='rs_fixture', summary=[],
+                  content=[dict(type='reasoning_text', text='Read two revision identifiers.')])
+    native = dict(reason, encrypted_content='synthetic-opaque')
+    expected = dict(native_sha256=v.object_digest(native), projected_sha256=v.object_digest(reason),
+                    fields=sorted(native), plain_preserved=True, opaque_forwarded=False)
+    v.require(pre['desktop_sha256'] == v.object_digest(pre['desktop_sources'])
+              and pre['review']['conversion'] == expected
+              and pre['grade'] == dict(reward=0, f2p_total=108, f2p_passed=0, p2p_total=1404, p2p_passed=1404),
+              'unproven round-trip conversion')
+    job = v.artifact(root, 'evidence/runner-codex-batch-3.json', auth['job_sha256'])
+    steps = {name: status for name, status, *_ in job['steps']}
+    v.require(job['head_sha'] == pre['ready']['head'] and job['status'] == 'completed'
+              and job['id'] == pre['ready']['job'] and str(job['run_id']) == pre['ready']['run']
+              and job['run_attempt'] == 1 and job['conclusion'] == steps['Clear temporary test files']
+              == steps['Await one trial and the independent grader'] == 'success', 'failed conversion job')
+    return verify_batch(pre)
