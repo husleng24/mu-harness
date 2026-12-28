@@ -83,6 +83,15 @@ def handle(peer, deadline, session, parent):
     guest.check(peer.recv(1) == b'', 'extra CLI request')
     print('CONTROL hook' if raw.startswith(b'H') else 'CONTROL shell', flush=True)
     argv = _verify(peer, parent)
+    for tag, same in (
+            ('read', argv[-1] == 'git rev-parse HEAD'), ('stage', argv[-1] == 'git add README.md'),
+            ('snapshot', 'snapshot' in argv[-1] or 'declare -' in argv[-1] or 'compgen ' in argv[-1]),
+            ('login', argv[1:-1] == ('-lc',)), ('before', not session.turn), ('first', session.turn == 1),
+            ('pending', bool(session.pending)), ('empty', not session.actions), ('notready', not session.ready),
+            ('hookcmd', argv[-1] == HOOK), ('init', argv[-1] in (':', 'true', 'echo', 'pwd')),
+            ('multiline', '\n' in argv[-1]), ('large', len(argv[-1]) > 200)):
+        if same:
+            print('CONTROL '+tag, flush=True)
     if len(argv) >= 3 and argv[0] not in ('/bin/bash', '/usr/bin/bash'):
         print('CONTROL argv', flush=True)
     guest.check(_live(peer), 'CLI caller gone')

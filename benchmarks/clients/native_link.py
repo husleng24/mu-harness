@@ -152,7 +152,9 @@ class Study(linked_host.Delivery):
                     if any(s in line for s in signals):
                         self.marks.add(marker)
                 for label in ('parent nnp caps groups group cwd exe hook shell argv exited event directory '
-                              'model agent identity tool args').split():
+                              'model agent identity tool args read stage snapshot login before first pending empty '
+                              'notready hookcmd init multiline large atverify atlive athandle atishook atpump atpost '
+                              'atlocal atshell atenter atreceive atsend athook atvote atcheck atobservations').split():
                     if line.strip() == b'CONTROL '+label.encode():
                         self.marks.add(label)
                 # Public, synthetic-only diagnostic. Map reviewed guest source locations to fixed labels.

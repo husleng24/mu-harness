@@ -44,7 +44,17 @@ def setup(home, url, task, revision, deadline, tokens):
     with codex_bridge.listener() as server:
         def run(console, service, proc, exit_fd):
             session = codex_session.Codex(console, project)
-            codex_bridge.pump(exit_fd, service, server, session, proc.pid)
+            try:
+                codex_bridge.pump(exit_fd, service, server, session, proc.pid)
+            except Exception as error:
+                trace = error.__traceback__
+                while trace:
+                    name = trace.tb_frame.f_code.co_name
+                    if name in ('_verify', '_live', 'handle', 'is_hook', 'pump', 'post', '_local', 'shell',
+                                '_enter', 'receive', 'send', 'hook', 'vote', 'check', 'observations', '_check'):
+                        print('CONTROL at'+name.replace('_',''), flush=True)
+                    trace = trace.tb_next
+                raise
             return session
         yield env, argv, config, (), run
 
