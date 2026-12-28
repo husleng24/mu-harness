@@ -64,12 +64,14 @@ class Signals(unittest.TestCase):
     def test_only_diagnostic_copy_sees_go_build_streams(self):
         program = b'header\n'+probe.runner.grader.grade.put('tests/test.sh', self.script).encode()+b'original tail'
         result = probe.observe_go(program, self.script, b'observer')
-        self.assertTrue(result.startswith(b'header\n'))
+        self.assertTrue(result.startswith(program))
         self.assertIn(b'mkdir -m 700 /mnt/tmp/grade-streams', result)
-        self.assertTrue(result.endswith(b'original tail'))
-        expected = self.script.replace(b' | tail', b' | python3 -IB /tests/signals.py 1 | tail', 1)
-        expected = expected.replace(b' | cat', b' | python3 -IB /tests/signals.py 2 | cat', 1)
-        self.assertIn(probe.runner.grader.grade.put('tests/test.sh', expected).encode(), result)
+        self.assertIn(b'python3 -IB /tests/signals.py 1', result[len(program):])
+        self.assertIn(b'python3 -IB /tests/signals.py 2', result[len(program):])
+        self.assertEqual(result[len(program):].count(b'go test -json'), 2)
+        with self.assertRaises(ValueError):
+            script = self.script.replace(b'./x', b'-exec tool')
+            probe.observe_go(probe.runner.grader.grade.put('tests/test.sh', script).encode(), script, b'')
         for wrong in (self.script[:20], self.script+b'go test -json x | cat\n'):
             with self.assertRaises(ValueError):
                 probe.observe_go(program, wrong, b'observer')
@@ -120,7 +122,10 @@ class Signals(unittest.TestCase):
                 if len(data) > 33:
                     self.assertEqual(signals.counts(saved.getvalue()), {'oversized': True})
 
-    script = b'go test -json -run "a|b" 2>> "$LOG" | tail\ngo test -json x | cat\n'
+    script = (b'cd /app\nexport PATH="$(go env GOPATH 2>/dev/null)/bin:$PATH"\n'
+              b'export GOCACHE="${GOCACHE:-/app/.cache}"\n'
+              b'go test -json -count=1 -timeout 300s ./x -run "a|b" 2>>"$RUN_LOG" | tail\n'
+              b'go test -json -count=1 -timeout 300s -tags test ./y -run b 2>>"$RUN_LOG" | cat\n')
 
     def test_only_the_failed_reference_on_the_designated_final_slot(self):
         self.simulate('T1', 'oracle')

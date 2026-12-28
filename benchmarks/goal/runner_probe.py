@@ -1,5 +1,7 @@
 """Replay one failed grader control in a disposable KVM guest. Never eligible for scoring."""
 from pathlib import Path
+import re
+import shlex
 import tempfile
 
 import grade_signals
@@ -12,7 +14,8 @@ def failed(raw):
     lines = set(raw.splitlines())
     labels = [(b'PREPARE', 'boot'), (b'UNPACKED', 'unpacked'),
               (b'COLLECTED', 'collected'), (b'VERIFIER_EXIT=0', 'verified'),
-              (b'END_REWARD', 'reward'), (b'PROBE_FIRST', 'first'), (b'PROBE_SECOND', 'second'),
+              (b'END_REWARD', 'reward'), (b'PROBE_REPLAY_1', 'one'), (b'PROBE_REPLAY_2', 'two'),
+              (b'PROBE_FIRST', 'first'), (b'PROBE_SECOND', 'second'),
               (b'PROBE_READABLE', 'readable'), (b'PROBE_STARTED', 'observer'),
               (b'PROBE_ERROR=AttributeError', 'attribute'), (b'PROBE_ERROR=ValueError', 'value'),
               (b'PROBE_ERROR=PermissionError', 'permission'), (b'PROBE_ERROR=FileNotFoundError', 'missing'),
@@ -38,22 +41,36 @@ def extract(raw):
 
 
 def observe_go(program, script, observer):
-    """Add a bounded tee before the log filter in an explicitly unscored copy."""
+    """After the original verdict only, replay the two literal Go invocations without log filters."""
     put = runner.grader.grade.put
-    original = put('tests/test.sh', script).encode()
-    v.require(program.count(original) == 1, 'unexpected diagnostic script')
-    lines = script.splitlines(keepends=True)
-    commands = [i for i, line in enumerate(lines) if line.lstrip().startswith(b'go test -json ')]
+    v.require(program.count(put('tests/test.sh', script).encode()) == 1, 'unexpected diagnostic script')
+    lines = script.decode().splitlines()
+    lookup = 'export PATH="$(go env GOPATH 2>/dev/null)/bin:$PATH"'
+    cache, = [line for line in lines if line.startswith('export GOCACHE=')]
+    v.require(lookup in lines and re.fullmatch(r'export GOCACHE="\$\{GOCACHE:-/app/\.[\w-]+\}"', cache),
+              'unexpected build environment')
+    commands = [line.partition(' | ')[0] for line in lines if line.startswith('go test -json ')]
     v.require(len(commands) == 2, 'unexpected diagnostic pipeline count')
-    for number, i in enumerate(commands, 1):
-        left, pipe, right = lines[i].partition(b' | ')
-        v.require(pipe and right and left.count(b'"') % 2 == left.count(b"'") % 2 == 0,
-                  'unexpected diagnostic pipeline')
-        lines[i] = left+pipe+f'python3 -IB /tests/signals.py {number}'.encode()+pipe+right
-    altered = put('tests/signals.py', observer)+put('tests/test.sh', b''.join(lines))
-    # This scratch directory is outside the verifier's report organizer.
-    scratch = b'mkdir -m 700 /mnt/tmp/grade-streams\nchown 1000:1000 /mnt/tmp/grade-streams\n'
-    return program.replace(original, altered.encode()+scratch)
+    result = program+put('tests/signals.py', observer).encode()
+    result += b'mkdir -m 700 /mnt/tmp/grade-streams\nchown 1000:1000 /mnt/tmp/grade-streams\n'
+    for number, command in enumerate(commands, 1):
+        argv = shlex.split(command)
+        paths = argv[6:-3]
+        if paths[:1] == ['-tags']:
+            v.require(len(paths) >= 3 and re.fullmatch(r'[\w,]+', paths[1]), 'unexpected Go build tags')
+            paths = paths[2:]
+        v.require(argv[:6] == ['go', 'test', '-json', '-count=1', '-timeout', '300s']
+                  and paths and all(re.fullmatch(r'\./[\w./-]+', p) and '..' not in p.split('/') for p in paths)
+                  and argv[-3] == '-run' and argv[-1] == '2>>$RUN_LOG', 'unexpected Go test invocation')
+        # An ordinary negative Go test is expected. Preserve capture failures,
+        # launch failures and signals instead of confusing them with that result.
+        replay = '\n'.join(['cd /app', lookup, cache, 'set +e',
+                            shlex.join(argv[:-1])+f' 2>&1 | python3 -IB /tests/signals.py {number} >/dev/null',
+                            'codes=("${PIPESTATUS[@]}")',
+                            'test "${#codes[@]}" = 2 && test "${codes[0]}" -le 1 && test "${codes[1]}" = 0'])
+        result += ('inside /bin/bash -eu -c '+shlex.quote(replay)+' >/run/replay 2>&1\n'
+                   +f'echo PROBE_REPLAY_{number}\n').encode()
+    return result
 
 
 def measure(folder, spec, *, prepared=None):

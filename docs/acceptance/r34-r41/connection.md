@@ -389,3 +389,7 @@ python3 -IB benchmarks/goal/test_native_evidence.py
 [第五次定位准备](evidence/runner-t1-probe-5.json)提前在公开镜像清单读取处停止。限流，原有 15、30、60 秒退避用尽，没有客机和定位结果。核对回收后，使用两个合成 Go JSON 流在 Mac 临时目录重放读写和分类。两个 79 字节流都完整转发，统计各命中一次新增行及未定义标识符，未返回原始名称。未运行题目或权限操作。间隔后[重新准备](https://github.com/husleng24/mu-harness/actions/runs/52208782902/job/161447450707)，只变更前序和一次性公开身份。
 
 [第六次定位](evidence/runner-t1-probe-6.json)进入 `prepared,assembled`，没有 `exited`，没有可用观测，已核清理。失败点已缩至客机启动至磁盘回检之间。仅在[另一次诊断](https://github.com/husleng24/mu-harness/actions/runs/52210012222/job/161451489808)的导出树中，在原有客机执行失败出口加入固定阶段名。保留抛错，禁止返回日志片段或失败打分。新增两项单元测试先因缺少分类及导出入口失败，补齐接口并对齐输出后 `test_runner_probe.py` 12 项和 `test_runner_grade.py` 9 项通过，含去除两行诊断后逐字节还原原执行器。
+
+[第七次定位](evidence/runner-t1-probe-7.json)得到 `boot,unpacked,collected`，没有 `verified`、`reward` 或完整回执。没有把失败归因于归档程序，也没有据此判断目标测试。为免观察程序干扰原判题，[第八次定位](https://github.com/husleng24/mu-harness/actions/runs/52211166853/job/161455186629)改为在原判题完成并输出结果之后，才在同一无特权环境、同一份副本中执行原先的两条 Go 命令以收集分类计数。直接检查归档中的命令参数和环境，独立重建 argv，拒绝额外的命令选项。不执行日志中的指令。运行状态 0 或 1 才接收计数，若不能启动或监视不完整则停止。重放时的缓存和副本可能受首次测试影响，不能用于独立计分。
+
+原测试针对前置转发检查脚本中插入的两个过滤步骤，这与要求保留整个原判题程序前缀不相容。替换为逐字节核对完整前缀、检查追加的两条命令并拒绝未授权参数。修改前前缀断言实际失败，修改后 `test_runner_probe.py` 12 项通过，另以封存输入核对原脚本字节及追加命令数，没有在宿主执行脚本。
