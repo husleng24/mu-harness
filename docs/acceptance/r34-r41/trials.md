@@ -535,3 +535,11 @@ V1 `r40-v1-grade-06` 在[两个独立判题根中提供相同的回环地址](co
 | [T1](https://github.com/husleng24/mu-harness/actions/runs/52202105649/job/161426043164) | 4/4，0/4 | 0/5，4/5 | [拒绝](evidence/rejected-t1-1.json) · [402 秒，含准备和清理](evidence/runner-t1-cal-rejected-1.json) |
 
 `r41-t1-calibration-02` 两次独立 KVM 均退出 0，原盘与判题输入通过核验。两个判题分别用 64416 和 79487 毫秒。Mac 收到并校验完整判题对 `b49e9fa0` 后由 `catalog.grader_result` 拒绝，复查 `calibration_driver.review` 仍为 `incorrect nop/oracle`。另取同一已关闭作业的 `hosted_receipt.py … linked` 核实清理。GitHub 端的作业成功只确认传输、退出及清理。没有登记为通过，T 的正式模型请求均未放行。缺口定位见[参考修复检查](connection.md#t1-参考修复检查)。
+
+### T1 重新校准
+
+[只释放临时收集克隆](connection.md#t1-收集副本的生存期)后在[新的托管作业](https://github.com/husleng24/mu-harness/actions/runs/52212920108/job/161460763997)开两台独立 KVM。[校准对](evidence/calibration-t1.json)空操作原有 4/4、目标 0/5，参考原有 4/4、目标 5/5，分别用 100742 和 137995 毫秒。均退出 0。[作业共 553 秒](evidence/runner-t1-calibration.json)，95 次通道交换，确认临时文件与端点私钥已清理。
+
+将 `r41-t1-calibration-02` 与 `r41-t1-calibration-03` 的 `pair.json` 逐键核对。`disk`、`identity`、`verifier_sha256` 相同。空操作除时间和日志外全部相同。参考行除时间、日志、组装程序和初始盘摘要、评分外均相同，特别是参考差异、判题输入、基线版本、CPU 和内存。新判题要求释放后剩余块数严格增加。和诊断结果合看，清理足以使本次冷启动通过，尚不能把原来所有错误分别归因。旧拒绝记录完整保留，诊断不计分。
+
+重新执行 `calibration_driver.py review T1` 和带 `--digest 8d6bfd38a5a5b13bd674c365f2bb71d4f5baa8599a536ee80fb19966cc758d00` 的 `record T1`。截至此处三题六项校准全部通过。总检返回 1，仍缺 9 次自主首试及最终汇总。未派发 T 的模型请求。

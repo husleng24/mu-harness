@@ -11,9 +11,11 @@
 | R38 | PASS | 586636e | [跨平台核对](evidence/b-r38.json)、[双端清单](evidence/b-matrix.json) | 无 | F 复测 |
 | R39 | PASS | 586636e | [三对实测及反例](diagnosis.md#r39-结论) | 无 | 保留未知项及大批量反例 |
 | R40 | PASS | 378b267 与 586636e | [冻结记录](candidate.md#冻结-c)、[D1 替代](trials.md#d1-c-单次替代)、[D2](trials.md#d2-c-首试)、[D3](trials.md#d3-c-首试)、[V 三对及采纳决定](candidate.md#采纳决定) | 无，未采纳 C | R41 复测 B 默认行为 |
-| R41 | DOING | 586636e 选为 F，双平台已验 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | T1 校准和九次实测 | 查明 [T1 参考修复未通过](connection.md#t1-参考修复检查) 的原因 |
+| R41 | DOING | 586636e 选为 F，双平台已验 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | 九次实测与总检 | [三题控制通过](trials.md#t1-重新校准)，按登记顺序从 T1/F 开始 |
 
 ## 恢复检查
+
+- 2026-12-28 `d08322c` 后[重新校准 T1](trials.md#t1-重新校准)通过。远端临时分支 `5306e03`，无在途作业。`diagnostic_driver.py status` 已关账 18 次、1066 请求、¥17.55922176，预留 0，无未决。`verify_goal.py` 返回 1，缺 T 九项及汇总。按原授权与冻结时段复核费率，在 T1 使用已校准的 `clients-t1 B`，T2/T3 使用 `clients B`。
 
 - 2026-12-28 `fa32611` 后[第八次定位](connection.md#t1-收集副本的生存期)见空间不足。原判题失败照录。`5306e03` 在全新客机验证释放临时收集目录，核对 `gh run view 52212920108 --repo husleng24/mu-harness` 和 `r41-t1-calibration-03`。尚无 T 模型派发，余 ¥12.44077824，无在途扣费。
 
