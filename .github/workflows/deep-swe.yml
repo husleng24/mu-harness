@@ -11,7 +11,7 @@ jobs:
   public-controls:
     if: >-
       github.repository == 'husleng24/mu-harness' &&
-      github.actor == 'husleng24' && github.event.before == '409fe8507eaf255c8857df696334b3db584d5848' &&
+      github.actor == 'husleng24' && github.event.before == 'ce3a47197235660be8971ecc3fad9626da4f2063' &&
       github.run_attempt == 1 && github.ref == 'refs/heads/bench/r34-controls-01'
     runs-on: ubuntu-24.04
     timeout-minutes: 255
@@ -96,7 +96,7 @@ jobs:
           (
             status=0
             env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/native_runner.py \
-              "$root" --prepared "$RUNNER_TEMP/mu-public" --slot D1 --client codex --run "$GITHUB_RUN_ID" --pin 569ad08e1ce32434e6ffa3fa4ddf3f6a4ceef6a432c7eea853f0bb092c09ee89 || status=$?
+              "$root" --prepared "$RUNNER_TEMP/mu-public" --slot D1 --client codex --run "$GITHUB_RUN_ID" --pin b252a43f188f5dd939003fcdef4b85aa715d066516b6ddb6db6b4df679eced1a || status=$?
             echo "$status" > "$root/done"
           ) </dev/null >"$root/diagnostic" 2>&1 &
           for i in {1..1300}; do
