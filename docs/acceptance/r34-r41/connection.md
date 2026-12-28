@@ -347,3 +347,5 @@ python3 -IB benchmarks/goal/test_native_evidence.py
 `python3 -B benchmarks/clients/test_codex_job.py` 在修改前读到 `None`，修改后核对配置和新摘要，3 项通过。两个公开导出目录与上版各差 `codex_job.py` 一处。为使最终比较从接线起使用同一批输入，把旧 μ 和 Pi 合成记录的两行及完整回执保存在 [pre-snapshot](evidence/pre-snapshot/registration.json)，原始记录文件摘要可用 `git show 2fda74a:docs/acceptance/r34-r41/results.jsonl | shasum -a 256` 对照。原来两个报告及对应二进制身份仍可核对，不重复计作新控制。全部正式试次、已核销费用和预登记摘要未改。
 
 [禁用快照后的同条件控制](https://github.com/husleng24/mu-harness/actions/runs/52192703689/job/161395938955)核实新配置摘要，并进入 `cli_frames.desktop` 的投票回复步骤。原失败点在第 182 行模型回复，这次在第 168 行工具审批回复，仍缺终态和独立验收。[已完成清理](evidence/runner-control-codex-2.json)。此时只授权读取公开 HEAD，暂存始终不获准。没有正式模型派发。新增[审批后分段定位](https://github.com/husleng24/mu-harness/actions/runs/52193310362/job/161397885465)沿用原有两条固定提议，核对监督者失败位置、回调和结果格式。
+
+上一次定位包错误使用了旧导出目录。`native_admission.machine` 在启动输入检查时拒绝旧 Codex 配置，没有发出开始许可或模型请求。[托管作业已取消并完成清理](evidence/runner-control-codex-probe-3.json)，本地端点私钥已销毁。重新从 `451d8ac6` 开头的规范化 B 树生成[定位包](https://github.com/husleng24/mu-harness/actions/runs/52193859538/job/161399634655)，检查基准树的 Git 对象和导出后的 `codex_job.command` 与已登记版本逐字节一致。

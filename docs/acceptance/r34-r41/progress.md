@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-28 `62874ec` 后定位作业因导出目录选择错误，旧配置在开始前被拒绝，作业取消和清理均确认。无付费，余额 ¥12.44077824。`3749828` 已启动 [更正目录后的非计分定位](https://github.com/husleng24/mu-harness/actions/runs/52193859538/job/161399634655)。用 `gh run view 52193859538 --repo husleng24/mu-harness` 核对 `r41-control-codex-probe-04`。
+
 - 2026-12-28 `9507b79` 后 Codex 的配置控制推进到审批回复后中断，客机清理完成，未计入接线。`bffa86d` 已启动 [审批后定位](https://github.com/husleng24/mu-harness/actions/runs/52193310362/job/161397885465)。用 `gh run view 52193310362 --repo husleng24/mu-harness` 核对 `r41-control-codex-probe-03`。全轮仍余 ¥12.44077824，不派发付费请求。
 
 - 2026-12-28 `b5f69e0` 后修正 macOS 子进程加载同名 `test_transport` 导致错误模块的回归。重放 `(cd benchmarks/goal && python3 -B -m unittest test_transport.Gate.test_hard_stop test_transport.Gate.test_metered_protocols test_control_driver)`，之前 1 错误 1 失败，明确限定模块后 5 项通过，重命名的客户端测试 13 项通过。六套回归 34、399、375、27、19、3 项均通过，`git diff --check` 通过。Codex 的 `52192703689` 仍需核对，先检查 `r41-control-codex-02`，不要重复启动。未改测量输入，¥12.44077824 可用。
