@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-28 `a29e42d` 后总检的 `native_controls` 和 `holdout_ready('T')` 通过，启动独立校准 [T1](https://github.com/husleng24/mu-harness/actions/runs/52201332710/job/161423575520)、[T2](https://github.com/husleng24/mu-harness/actions/runs/52201396136/job/161423778433)、[T3](https://github.com/husleng24/mu-harness/actions/runs/52201462983/job/161423987299)。各看 `gh run view <run> --repo husleng24/mu-harness` 和 `r41-t<N>-calibration-01` 的就绪、判题、临时文件清理回执，未核对前勿重跑。仅复用公共工具，T 不做跨作业缓存。无计费，余 ¥12.44077824。
+
 - 2026-12-28 `73552f3` 后 [D1 Pi 合成控制](report.md#r41-两轮接线)通过。两次反馈，允许一次，拒绝一次，第三次预留被拒。TLS 1.3 共 13 次交换，未改仓库，已清理。实测计费仍为 1066 次 ¥17.55922176，无预留，无未决，余 ¥12.44077824。同一导出树的三端控制齐备，可按 `calibration_driver.py` 检查 T1–T3。
 
 - 2026-12-28 `8930412` 后 [D1 F 合成控制](report.md#r41-两轮接线)通过。两次反馈，允许一次，拒绝一次，第三次预留被拒。TLS 1.3 共 13 次交换，未改仓库，已清理。实测计费仍为 1066 次 ¥17.55922176，无预留，无未决，余 ¥12.44077824。已启动 [D1 Pi 接线](https://github.com/husleng24/mu-harness/actions/runs/52200733773/job/161421677038)，用 `gh run view 52200733773 --repo husleng24/mu-harness` 核对，不重复提交。
