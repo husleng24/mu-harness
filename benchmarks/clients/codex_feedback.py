@@ -51,14 +51,6 @@ DENIAL = 'permission denied'
 
 
 def _local(event, phase):
-    for name, ok in (
-            ('event', event.get('hook_event_name') == phase), ('directory', event.get('cwd') == '/src'),
-            ('model', event.get('model') == 'deepseek-flash'),
-            ('agent', not {'agent_id', 'agent_type', 'parent_tool_use_id', 'workspace_cwd'} & event.keys()),
-            ('identity', all(type(event.get(k)) is str and event[k] for k in ('session_id','turn_id','tool_use_id'))),
-            ('tool', event.get('tool_name') == 'Bash'), ('args', set(event.get('tool_input', {})) == {'command'})):
-        if not ok:
-            print('CONTROL '+name, flush=True)
     _check(type(event) is dict and event.get('hook_event_name') == phase and event.get('cwd') == '/src'
            and event.get('model') == 'deepseek-flash'
            and all(type(event.get(k)) is str and event[k] for k in ('session_id', 'turn_id', 'tool_use_id'))

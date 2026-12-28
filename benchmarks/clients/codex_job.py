@@ -27,6 +27,11 @@ def command(home, url, task, definition):
     marker = 'stream_idle_timeout_ms = 15000\n'
     guest.check(config.count(marker) == 1, 'unexpected Codex time limit')
     config = config.replace(marker, 'stream_idle_timeout_ms = 10800000\n')
+    # The guest only starts shells for an individually approved action.
+    # Codex's automatic login-shell snapshot has no corresponding tool call.
+    section = '[features]\n'
+    guest.check(config.count(section) == 1 and 'shell_snapshot' not in config, 'unexpected Codex features')
+    config = config.replace(section, section+'shell_snapshot = false\n')
     path.write_text(config)
     recipe = dict(preset=preset, argv=argv[:-1], version=version, hooks=events, uid=guest.CLIENTS['codex'],
                   cwd='/src', config=config.replace(url, 'http://127.0.0.1:PORT'))
@@ -44,17 +49,7 @@ def setup(home, url, task, revision, deadline, tokens):
     with codex_bridge.listener() as server:
         def run(console, service, proc, exit_fd):
             session = codex_session.Codex(console, project)
-            try:
-                codex_bridge.pump(exit_fd, service, server, session, proc.pid)
-            except Exception as error:
-                trace = error.__traceback__
-                while trace:
-                    name = trace.tb_frame.f_code.co_name
-                    if name in ('_verify', '_live', 'handle', 'is_hook', 'pump', 'post', '_local', 'shell',
-                                '_enter', 'receive', 'send', 'hook', 'vote', 'check', 'observations', '_check'):
-                        print('CONTROL at'+name.replace('_',''), flush=True)
-                    trace = trace.tb_next
-                raise
+            codex_bridge.pump(exit_fd, service, server, session, proc.pid)
             return session
         yield env, argv, config, (), run
 
