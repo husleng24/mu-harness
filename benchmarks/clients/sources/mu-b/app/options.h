@@ -32,8 +32,7 @@ int mu_task_options_start(int argc, char **argv, mu_task_options_t *options, mu_
  */
 int mu_task_options_parse(int argc, char **argv, mu_run_options_t *out);
 /** As mu_task_options_parse but require an explicit command deadline
- * with execution. An omitted --max-tokens resolves to 4096 before both
- * start approval and worker dispatch. With draft nonzero, a missing task is allowed only for
+ * with execution. With draft nonzero, a missing task is allowed only for
  * subsequent manual editing. Never dispatch until the deployment separately
  * checks scope and supplies the authorized manifest and final task text. */
 int mu_task_options_restricted(int argc, char **argv, mu_run_options_t *out, int draft);

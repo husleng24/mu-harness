@@ -29,8 +29,7 @@ typedef struct {
     int check_feedback; /**< Share snapshot verdicts for approved operations on actual. */
     const mu_repository_config_t *repository; /**< Optional trusted one-shot deployment. Borrow unchanged through
         submission and any subsequent review owner. Leave task.workspace, workspace_id and runtime NULL.
-        Supplies a manifest, not permissions. Require read consent and a command deadline of
-        1..30000 ms, or 1..180000 ms when repository->full_build is set.
+        Supplies a manifest, not permissions. Require read consent and a 1..30000 ms command deadline.
         Grant neither write nor exec for read-only work, both for command execution. */
 } mu_run_options_t;
 

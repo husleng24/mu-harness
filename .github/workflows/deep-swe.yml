@@ -1,4 +1,4 @@
-name: Offline product verification
+name: Native diagnostic trial
 
 on:
   push:
@@ -11,10 +11,10 @@ jobs:
   public-controls:
     if: >-
       github.repository == 'husleng24/mu-harness' &&
-      github.actor == 'husleng24' && github.event.before == 'f1535d4571b65d9ac2e6f1661f64f1f9d82e4ddc' &&
+      github.actor == 'husleng24' && github.event.before == 'f37538bd11e887399de16ea9a9d1fcebb2e8fc7a' &&
       github.run_attempt == 1 && github.ref == 'refs/heads/bench/r34-controls-01'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 255
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -37,7 +37,7 @@ jobs:
             sudo rm -rf -- /usr/local/lib/android/sdk
           fi
           sudo apt-get update -qq
-          sudo apt-get install -qq --no-install-recommends qemu-system-x86 seabios patchelf
+          sudo apt-get install -qq --no-install-recommends qemu-system-x86 seabios
           test "$(id -un)" = runner
           # Apply ownership on each device event, including after a guest exits.
           echo 'KERNEL=="kvm", OWNER="runner", GROUP="kvm", MODE="0660"' | sudo tee /etc/udev/rules.d/99-mu-kvm.rules
@@ -57,32 +57,90 @@ jobs:
         with:
           key: mu-public-x64-v1-${{ hashFiles('tests/guest/launch.py', 'tests/guest/amd64/*.lock', 'benchmarks/clients/packages*.json', 'benchmarks/clients/runner_inputs.py') }}
           path: ${{ runner.temp }}/mu-public/tools
+      - name: Restore original D1 disk
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: disk
+        with:
+          key: mu-public-disk-D1-v1-${{ hashFiles('benchmarks/goal/public.json', 'benchmarks/goal/source.json') }}
+          path: ${{ runner.temp }}/mu-public/D1
       - name: Verify public inputs before use or storage
         run: |
           set -euo pipefail
           umask 077
-          env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/runner_cache.py "$RUNNER_TEMP/mu-public" tools
+          env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/runner_cache.py "$RUNNER_TEMP/mu-public" D1
       - name: Save verified public client inputs
         if: steps.tools.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           key: ${{ steps.tools.outputs.cache-primary-key }}
           path: ${{ runner.temp }}/mu-public/tools
-      - name: Verify in disconnected disposable guests
+      - name: Save verified public disk
+        if: steps.disk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          key: ${{ steps.disk.outputs.cache-primary-key }}
+          path: ${{ runner.temp }}/mu-public/D1
+      - name: Prepare disposable test identity and fixed endpoint
         run: |
           set -euo pipefail
           test "${{ runner.environment }}" = github-hosted
           test "$(uname -m)" = x86_64
           umask 077
-          env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB tests/guest/amd64/matrix.py "$RUNNER_TEMP/mu-public/tools/client" "$RUNNER_TEMP/matrix"
-      - name: Publish offline counters
-        if: always()
+          root=$(mktemp -d "$RUNNER_TEMP/test.XXXXXXXX")
+          echo "FIXTURE_DIR=$root" >> "$GITHUB_ENV"
+          curl -qfsSL --max-time 60 --proto '=https' --proto-redir '=https' \
+            https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64 \
+            -o "$root/cloudflared"
+          echo "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2  $root/cloudflared" | sha256sum -c -
+          chmod 0700 "$root/cloudflared"
+          (
+            status=0
+            env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/native_runner.py \
+              "$root" --prepared "$RUNNER_TEMP/mu-public" --slot D1 --client codex --run "$GITHUB_RUN_ID" --pin 2cc8106b2fd3ac847623e959edbe8ae4b33c15fe893bb649673f4483119ae3bf || status=$?
+            echo "$status" > "$root/done"
+          ) </dev/null >"$root/diagnostic" 2>&1 &
+          for i in {1..1300}; do
+            if [ -f "$root/ready.json" ]; then exit 0; fi
+            if [ -f "$root/done" ]; then break; fi
+            sleep 1
+          done
+          echo "Public test endpoint did not start"
+          exit 1
+      - name: Publish temporary address and public test certificate
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: release-verification
-          path: ${{ runner.temp }}/matrix/*.json
+          name: r34-ready
+          path: ${{ env.FIXTURE_DIR }}/ready.json
           if-no-files-found: error
           retention-days: 1
-      - name: Clear offline counters
+      - name: Await one trial and the independent grader
+        run: |
+          set -euo pipefail
+          for i in {1..13600}; do
+            if [ -f "$FIXTURE_DIR/done" ]; then
+              test "$(cat "$FIXTURE_DIR/done")" = 0
+              test ! -e "$FIXTURE_DIR/endpoint.key"
+              test -s "$FIXTURE_DIR/checked.json"
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
+      - name: Publish only redacted receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: r34-linked
+          path: ${{ env.FIXTURE_DIR }}/checked.json
+          if-no-files-found: error
+          retention-days: 1
+      - name: Clear temporary test files
         if: always()
-        run: rm -rf -- "${RUNNER_TEMP:?}/matrix"
+        run: |
+          set -eu
+          case "${FIXTURE_DIR:-}" in
+            "$RUNNER_TEMP"/test.????????)
+              if [ -f "$FIXTURE_DIR/diagnostic" ]; then
+                grep -Ex '(FIXTURE (server_ready|server_closed|server_stopped|endpoint_[a-z]{1,16})|Study stages [a-z,]{1,224}|Study stopped [A-Za-z]{1,32}|Verifying public image (manifest|config)|Public registry throttled, waiting (15|30|60) seconds|Study (inputs|launch) verified|VERIFIED_CLIENT_INPUTS [0-9]{1,4})' "$FIXTURE_DIR/diagnostic" | head -16 || true
+              fi
+              rm -rf -- "$FIXTURE_DIR" ;;
+          esac

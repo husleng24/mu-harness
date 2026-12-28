@@ -47,16 +47,13 @@ static int edit(mu_terminal_t *terminal, draft_t *draft, size_t capacity, const 
 {
     mu_tui_editor_t *input = &draft->input;
     size_t scroll = 0, height = 0;
-    int small = 0, dirty = 1, quiet = 0, pasting = 0, rejected = 0;
+    int small = 0, dirty = 1, pasting = 0, rejected = 0;
     const char *hint = NULL;
     compose(&draft->page, 0);
     if (!mu_terminal_fresh_input(terminal)) return -1;
     while (!*cancel) {
         mu_tui_input_t key;
-        /* A resize can be observed before input from the small window.
-         * Keep consuming that input under the small-window rules until
-         * the queue is quiet. Do not flush cancellation or paste markers. */
-        if (dirty && (!small || quiet)) {
+        if (dirty) {
             mu_terminal_result_t drawn;
             draft->page.footer = hint ? hint : "Enter review    Esc cancel    Ctrl-J newline    Ctrl-U clear";
             draft->page.short_hint = hint ? NULL : "Enter review    Esc cancel";
@@ -66,8 +63,7 @@ static int edit(mu_terminal_t *terminal, draft_t *draft, size_t capacity, const 
         }
         key = mu_terminal_read(terminal);
         if (key.kind == MU_KEY_ERROR) return -1;
-        quiet = key.kind == MU_KEY_IDLE;
-        if (quiet || key.kind == MU_KEY_NONE) continue;
+        if (key.kind == MU_KEY_IDLE || key.kind == MU_KEY_NONE) continue;
         if (key.kind == MU_KEY_RESIZE) {
             dirty = 1;
             continue;

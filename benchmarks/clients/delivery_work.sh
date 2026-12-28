@@ -21,7 +21,11 @@ votes="0 1"
 marker=DELIVERY
 if test -f /study-task; then
     IFS= read -r names </study-task
-    case "$names" in mu-a|mu-b) ;; *) exit 1 ;; esac
+    case "$names" in
+        mu-a|mu-b) test ! -e /cli-study ;;
+        pi|codex) test "$(cat /cli-study)" = "$names" ;;
+        *) exit 1 ;;
+    esac
     votes=study
     marker=NATIVE
 fi
@@ -45,7 +49,19 @@ for name in $names; do
         chmod 0700 "$target"
         test ! -L "$target/.git"
         test -d "$target/.git"
+        if test "$vote" = study; then
+            # Give each client the same existing mount points before /src
+            # becomes read-only. Git never records empty directories.
+            for meta in .agents .aws .codex; do
+                test ! -L "$target/$meta"
+                if test ! -e "$target/$meta"; then mkdir -m 0555 "$target/$meta"; fi
+                test -d "$target/$meta"
+            done
+        fi
         /job view-client "$name" "$vote"
+        if test "$vote" = study; then
+            for meta in .agents .aws .codex; do test -d "/src/$meta"; done
+        fi
         mount --bind /src/.git /src/.git
         mount -o remount,bind,ro,nodev,nosuid,noexec /src/.git
         mount --bind "$target" /mnt/app
@@ -56,6 +72,8 @@ for name in $names; do
         umount /mnt/app
         test ! -e /sys/fs/cgroup/joint-project
         test ! -e /run/mu-shell.sock
+        test ! -e /run/codex-study.sock
+        test ! -e /run/codex-reads
         if [ "$rc" != 0 ]; then break 2; fi
     done
 done

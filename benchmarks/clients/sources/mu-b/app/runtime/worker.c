@@ -225,7 +225,7 @@ static int run(mu_run_options_t *options, link_t *link, yyjson_val *config)
     mu_repository_t *review = NULL;
     mu_execution_t facts = {.code=-1};
     mu_chat_config_t chat = {.model=options->task.model, .instructions=mu_submission_instructions(options),
-        .max_tokens=(uint32_t)options->task.max_tokens,
+        .max_tokens=options->task.max_tokens ? (uint32_t)options->task.max_tokens : 4096,
         .transport=link, .post=post, .reasoning_effort=options->task.effort};
     mu_agent_model_t model = {.adapter=mu_chat_model(&chat)};
     yyjson_val *argv = yyjson_obj_get(config, "verify");
