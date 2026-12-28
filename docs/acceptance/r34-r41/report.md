@@ -332,3 +332,9 @@ CLI 版本、帮助、源码更新提示与最小示例符合预期。短链两�
 |---|---|---|---|---|
 | μ F | 2、1、1 | 13 | 283 秒 | [回执](evidence/pre-snapshot/transport-f.json) · [计时](evidence/runner-control-f-2.json) · [作业](https://github.com/husleng24/mu-harness/actions/runs/52189428581/job/161385395046) |
 | Pi | 2、1、1 | 13 | 250 秒 | [回执](evidence/pre-snapshot/transport-pi.json) · [计时](evidence/runner-control-pi-1.json) · [作业](https://github.com/husleng24/mu-harness/actions/runs/52190054253/job/161387395955) |
+
+[修正只读挂载点、前台交接和自动快照](clients.md#只读前台反馈)后，使用同一份 `cb01d455` 开头的规范化导出树重新接线。前台读取只在一次性客机内启用，三端的初始工作区相同。保留所有以前的失败计时和控制记录。
+
+| 本轮客户端 | 两轮、允许、拒绝 | 通道往返 | 作业含准备 | 证据 |
+|---|---|---|---|---|
+| Codex | 2、1、1 | 15 | 281 秒 | [回执](evidence/transport-codex.json) · [计时](evidence/runner-control-codex-3.json) · [作业](https://github.com/husleng24/mu-harness/actions/runs/52199937054/job/161419164312) |
