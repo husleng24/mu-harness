@@ -7,6 +7,22 @@ import runner_holdout as runner
 from runner_holdout import require_guest, v
 
 
+def failed(raw):
+    """Emit only allowlisted milestones on the diagnostic guest's failure path."""
+    lines = set(raw.splitlines())
+    labels = [(b'PREPARE', 'boot'), (b'UNPACKED', 'unpacked'),
+              (b'COLLECTED', 'collected'), (b'VERIFIER_EXIT=0', 'verified'),
+              (b'END_REWARD', 'reward'), (b'PROBE_FIRST', 'first'), (b'PROBE_SECOND', 'second'),
+              (b'PROBE_READABLE', 'readable'), (b'PROBE_STARTED', 'observer'),
+              (b'PROBE_ERROR=AttributeError', 'attribute'), (b'PROBE_ERROR=ValueError', 'value'),
+              (b'PROBE_ERROR=PermissionError', 'permission'), (b'PROBE_ERROR=FileNotFoundError', 'missing'),
+              (b'PROBE_ERROR=SyntaxError', 'syntax'), (b'PROBE_ERROR=TypeError', 'type'),
+              (b'PROBE_ERROR=NameError', 'name'), (b'PROBE_ERROR=OSError', 'system'),
+              (b'PROBE_ERROR=other', 'uncategorized')]
+    stage = ','.join(label for key, label in labels if key in lines) or 'noexit'
+    print('Study stages '+stage, flush=True)
+
+
 def extract(raw):
     marker, = [line for line in raw.splitlines() if line.startswith(b'SIGNALS ')]
     data = v.parse(marker[8:])
@@ -61,7 +77,18 @@ def measure(folder, spec, *, prepared=None):
         else:
             program += runner.grader.grade.put('tests/signals.py', observer).encode()
         # Only after scoring can the guest export the fixed categories.
-        program += b'inside /bin/bash -eu -c "exec python3 -IB /tests/signals.py" </run/grade 2>/run/probe-errors\n'
+        program += b'''if test -s /mnt/tmp/grade-streams/go-1.stream; then echo PROBE_FIRST; fi
+if test -s /mnt/tmp/grade-streams/go-2.stream; then echo PROBE_SECOND; fi
+if test -s /mnt/tests/signals.py; then echo PROBE_READABLE; fi
+echo PROBE_STARTED
+if ! inside /bin/bash -eu -c "exec python3 -IB /tests/signals.py" </run/grade 2>/run/probe-errors; then
+    for kind in AttributeError ValueError PermissionError FileNotFoundError SyntaxError TypeError NameError OSError; do
+        if grep -q "^${kind}:" /run/probe-errors; then echo "PROBE_ERROR=$kind"; exit 1; fi
+    done
+    echo PROBE_ERROR=other
+    exit 1
+fi
+'''
         identity = runner.initrd(project, program, spec['disk']['bytes']//512)
         path = project/'probe.job'
         with path.open('xb') as output:

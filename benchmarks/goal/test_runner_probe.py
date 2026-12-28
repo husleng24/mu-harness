@@ -158,12 +158,22 @@ class Signals(unittest.TestCase):
             self.assertEqual(result[mode]['agent'], mode)
             self.assertNotIn('commit', result)
 
+    def test_failure_sites_emit_only_fixed_stages(self):
+        with patch('builtins.print') as log:
+            probe.failed(b'::warning::sensitive\nPREPARE\nUNPACKED\nPRIVATE=1\n'
+                         b'COLLECTED\nVERIFIER_EXIT=0\nEND_REWARD\nPROBE_ERROR=AttributeError\n')
+            log.assert_called_once_with('Study stages boot,unpacked,collected,verified,reward,attribute', flush=True)
+
     def test_public_overlay_is_diagnostic_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             runner_export.probe(root)
             self.assertEqual(sorted(p.name for p in root.rglob('*') if p.is_file()),
-                             ['grade_signals.py', 'heldout_link.py', 'runner_probe.py'])
+                             ['grade_signals.py', 'heldout_link.py', 'runner_grade.py', 'runner_probe.py'])
+            worker = (root/'benchmarks/goal/runner_grade.py').read_bytes()
+            marker = b'        from runner_probe import failed\n        failed(raw)\n'
+            self.assertEqual(worker.count(marker), 1)
+            self.assertEqual(worker.replace(marker, b''), Path(probe.runner.runner_grade.__file__).read_bytes())
             text = (root/'benchmarks/clients/heldout_link.py').read_text()
             self.assertIn('import runner_probe as runner_holdout', text)
             self.assertNotIn('import runner_holdout', text)

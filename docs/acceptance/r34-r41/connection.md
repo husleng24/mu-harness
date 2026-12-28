@@ -387,3 +387,5 @@ python3 -IB benchmarks/goal/test_native_evidence.py
 [第四次定位](evidence/runner-t1-probe-4.json)同样没有回执，作业已回收。增加报告目录查找不足以解决，原假设未验证。后续[仅诊断作业](https://github.com/husleng24/mu-harness/actions/runs/52208086793/job/161445209582)在临时客机内单设诊断目录，不让报告归档过程移动被检查的流，同时记录固定的准备、组装、客机结束、判题回执、读取计数和完整核验阶段名。继续拒绝链接或重复文件，要求两份流均在。`python3 -B benchmarks/goal/test_runner_probe.py` 先复现无独立目录且接口不接受新目录。调整后保留原先安装顺序，11 项通过。
 
 [第五次定位准备](evidence/runner-t1-probe-5.json)提前在公开镜像清单读取处停止。限流，原有 15、30、60 秒退避用尽，没有客机和定位结果。核对回收后，使用两个合成 Go JSON 流在 Mac 临时目录重放读写和分类。两个 79 字节流都完整转发，统计各命中一次新增行及未定义标识符，未返回原始名称。未运行题目或权限操作。间隔后[重新准备](https://github.com/husleng24/mu-harness/actions/runs/52208782902/job/161447450707)，只变更前序和一次性公开身份。
+
+[第六次定位](evidence/runner-t1-probe-6.json)进入 `prepared,assembled`，没有 `exited`，没有可用观测，已核清理。失败点已缩至客机启动至磁盘回检之间。仅在[另一次诊断](https://github.com/husleng24/mu-harness/actions/runs/52210012222/job/161451489808)的导出树中，在原有客机执行失败出口加入固定阶段名。保留抛错，禁止返回日志片段或失败打分。新增两项单元测试先因缺少分类及导出入口失败，补齐接口并对齐输出后 `test_runner_probe.py` 12 项和 `test_runner_grade.py` 9 项通过，含去除两行诊断后逐字节还原原执行器。

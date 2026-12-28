@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-28 `0c8950a` 后核实 T1 定位在 `assembled` 之后失败，已清理。`043d0b9` 已启动[客机内阶段核对](connection.md#t1-参考修复检查)，用 `gh run view 52210012222 --repo husleng24/mu-harness` 核对 `r41-t1-grade-probe-07`。无付费请求，余 ¥12.44077824。
+
 - 2026-12-28 `5be020c` 后 T1 在拉取清单时受限流，已清理。六组回归 34、406、389、27、19、3 项均通过。保持同一诊断树，`58e9a1f` 已启动，核对 `gh run view 52208782902 --repo husleng24/mu-harness` 与 `r41-t1-grade-probe-06`。总检仍为 `PARTIAL`，无预留，余 ¥12.44077824。
 
 - 2026-12-28 `e074c69` 后 T1 第四次定位失败并回收，未判断具体失败阶段。[新增固定阶段标记](connection.md#t1-参考修复检查) `41dad81` 已启动，核对 `gh run view 52208086793 --repo husleng24/mu-harness` 和 `r41-t1-grade-probe-05`。无模型请求，余 ¥12.44077824。

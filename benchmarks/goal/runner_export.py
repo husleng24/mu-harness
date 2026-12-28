@@ -147,6 +147,12 @@ def probe(folder):
     client.mkdir(parents=True)
     for module in ('runner_probe.py', 'grade_signals.py'):
         shutil.copyfile(HERE/module, package/module)
+    # This overlay never changes a scoring tree or recovers a failed guest.
+    worker = (HERE/'runner_grade.py').read_bytes()
+    stop = b'        raise ValueError("guest failed")'
+    v.require(worker.count(stop) == 1, 'changed grading failure boundary')
+    (package/'runner_grade.py').write_bytes(worker.replace(stop,
+        b'        from runner_probe import failed\n        failed(raw)\n'+stop))
     source = (HERE.parent/'clients/heldout_link.py').read_bytes()
     v.require(source.count(b'import runner_holdout') == 1, 'changed calibration entry point')
     (client/'heldout_link.py').write_bytes(source.replace(b'import runner_holdout',
