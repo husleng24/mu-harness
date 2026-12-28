@@ -90,7 +90,16 @@ def finish_image(stream, base, suite):
     image = launch.Initramfs(stream)
     image.seen = seen.copy()
     job = 'supervisor.py' if suite == 'supervisor' else 'verify.sh'
-    image.add('job', 0o100755, (HERE.parent/job).read_bytes())
+    script = (HERE.parent/job).read_bytes()
+    if suite == 'baseline':
+        marker = b'ctest --test-dir "$b" --show-only=json-v1'
+        require(script.count(marker) == 1, 'unexpected verification order')
+        script = script.replace(marker, b'''for n in {1..40}; do
+    python3 -B tests/tui_restricted.py "$b/mu"
+    echo "DRAFT_OK $n"
+done
+'''+marker)
+    image.add('job', 0o100755, script)
     image.add('suite', 0o100644, (suite+'\nclean\n').encode())
     if suite.startswith('repository') or suite == 'supervisor':
         image.add('privileged', 0o100600)
@@ -126,10 +135,14 @@ def summary(raw, code):
         elif match := re.search(r'/(test_\w+\.c):(\d+): check failed:', text):
             selected.append('check '+match[1]+' '+match[2])
         elif match := re.search(r'File "/(?:src/)?([a-z_./]+\.py)", line (\d+)', text):
-            if match[1] in ('setup.py', 'tests/coding/repository.py', 'worker.py'):
+            if match[1] in ('setup.py', 'tests/coding/repository.py', 'worker.py', 'tests/tui_restricted.py', 'tests/tui_pty.py'):
                 selected.append('frame '+match[1]+' '+match[2])
         elif match := re.match(r'(ValueError|CalledProcessError|FileNotFoundError|OSError|TimeoutExpired): ', text):
             selected.append('stopped '+match[1])
+        elif re.fullmatch(r'DRAFT_OK [0-9]{1,2}', text):
+            selected.append(text)
+        elif match := re.match(r'^(AssertionError|FileNotFoundError|OSError|TimeoutExpired)(?:$|:)', text):
+            selected.append('draft interrupted '+match[1])
         elif LINES.fullmatch(text):
             selected.append(text)
         elif text in ('memory.peak', 'pids.peak') and i+1 < len(lines) and lines[i+1].isdigit():
