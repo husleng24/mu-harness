@@ -15,7 +15,7 @@ def extract(raw):
     for counts in data.values():
         v.require(type(counts) is dict and
                   ((set(counts) == {'oversized'} and counts['oversized'] is True)
-                   or ('bytes' in counts and set(counts) <= {'bytes', *grade_signals.SIGNS}
+                   or ('bytes' in counts and set(counts) <= {'bytes', *grade_signals.SIGNS, *grade_signals.LOCATIONS}
                        and all(v.integer(n) <= grade_signals.CAP for n in counts.values()))),
                   'invalid diagnostic counts')
     return data

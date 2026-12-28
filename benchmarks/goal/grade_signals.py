@@ -18,6 +18,18 @@ SIGNS = {
     'dns': r'ENOTFOUND|EAI_AGAIN|getaddrinfo|no such host|temporary failure in name resolution',
     'go_dependency': r'missing go.sum entry|no required module|module lookup disabled|cannot find package|go: downloading',
     'go_build': r'build failed|compile error|cannot use .{1,128} as |undefined: |too many arguments|not enough arguments',
+    'go_undefined': r'\bundefined: ',
+    'go_receiver': r'has no field or method|unknown field|does not implement',
+    'go_type': r'cannot use .{1,128} as |cannot convert|invalid operation|mismatched types',
+    'go_signature': r'not enough arguments|too many arguments|assignment mismatch|return values',
+    'go_version': r'requires go1\.|requires go >=|requires newer go|built with go|language version',
+    'go_duplicate': r'redeclared|already declared|duplicate method|duplicate field',
+    'go_unused': r'imported and not used|declared and not used',
+    'go_import': r'is not in std|cannot find module|no Go files|import cycle|build constraints',
+    'go_failed_build': r'build failed',
+    'go_syntax': r'syntax error|missing return|missing comma|expected operand',
+    'go_vendor': r'inconsistent vendoring|/vendor/|/pkg/mod/',
+    'go_cgo': r'\bcgo\b|gcc:|linker command failed',
     'go_run': r'=== RUN\s+',
     'go_skipped': r'--- SKIP:',
     'go_failed': r'--- FAIL:',
@@ -57,23 +69,80 @@ LOGS = ('run.log', 'test-stdout.txt', 'base_run.log', 'new_run.log', 'ctrf_conve
         'reports/base-ctrf.json', 'reports/new-ctrf.json', 'ctrf.json')
 
 
-def counts(data):
+# Match compiler positions only against the local reference. Never read
+# paths mentioned by a diagnostic or return a line number or identifier.
+LOCATIONS = {'go_added_line', 'go_existing_line', 'go_test_line', 'go_other_line', 'go_added_symbol',
+             'go_qualified', 'go_undefined_local', 'go_undefined_exported'}
+_POSITION = re.compile(r'(?<![a-zA-Z0-9_./-])([a-zA-Z0-9_./-]{1,512}\.go):([0-9]{1,9}):[0-9]{1,9}: (.{1,180})')
+
+
+def additions(data):
+    files, names = {}, set()
+    path = line = None
+    for raw in data.decode(errors='replace').splitlines():
+        if raw.startswith('diff --git '):
+            path = line = None
+        elif raw.startswith('+++ b/') and line is None:
+            path = raw[6:].split('/')[-1]
+            files.setdefault(path, set())
+        elif path and (header := re.match(r'@@ -[0-9,]+ \+([0-9]{1,9})[0-9,]* @@', raw)):
+            line = int(header[1])
+        elif path and line and raw.startswith(('+', ' ')):
+            if raw.startswith('+'):
+                files[path].add(line)
+                if found := re.match(r'\+(?:func|type|var|const) (\w+)', raw):
+                    names.add(found[1])
+            line += 1
+    return files, names
+
+
+def locations(text, source):
+    files, names = source
+    items = {}
+    def count(tag):
+        items[tag] = items.get(tag, 0)+1
+    for hit in _POSITION.finditer(text):
+        leaf = hit[1].split('/')[-1]
+        if leaf in files:
+            count('go_added_line' if int(hit[2]) in files[leaf] else 'go_existing_line')
+        else:
+            count('go_test_line' if leaf.endswith('_test.go') else 'go_other_line')
+        if missing := re.match(r'undefined: ([\w.]+)', hit[3]):
+            key = missing[1]
+            if key in names:
+                count('go_added_symbol')
+            if '.' in key:
+                count('go_qualified')
+            else:
+                count('go_undefined_exported' if key[0].isupper() else 'go_undefined_local')
+    return items
+
+
+def counts(data, source=None):
     if len(data) > CAP:
         return {'oversized': True}
     text = data.decode(errors='replace')
-    return {'bytes': len(data), **{k: n for k, pattern in SIGNS.items()
-                                  if (n := sum(1 for _ in re.finditer(pattern, text, re.I)))}}
+    return {'bytes': len(data), **(locations(text, source) if source else {}),
+            **{k: n for k, pattern in SIGNS.items()
+               if (n := sum(1 for _ in re.finditer(pattern, text, re.I)))}}
 
 
-def inspect(root, stream):
-    results = {'verifier': counts(stream.read(CAP+1))}
+def inspect(root, stream, source=None):
+    results = {'verifier': counts(stream.read(CAP+1), source)}
     for name in LOGS:
         path = root/name
         if not path.parent.is_symlink() and not path.is_symlink() and path.is_file():
             with path.open('rb') as log:
-                results[name] = counts(log.read(CAP+1))
+                results[name] = counts(log.read(CAP+1), source)
     return results
 
 
 if __name__ == '__main__':
-    print('SIGNALS', json.dumps(inspect(Path('/logs/verifier'), sys.stdin.buffer), sort_keys=True))
+    reference = Path('/tests/reference.patch')
+    source = None
+    if reference.exists():
+        if reference.is_symlink() or not reference.is_file() or reference.stat().st_size > CAP:
+            raise ValueError('invalid reference')
+        with reference.open('rb') as stream:
+            source = additions(stream.read(CAP))
+    print('SIGNALS', json.dumps(inspect(Path('/logs/verifier'), sys.stdin.buffer, source), sort_keys=True))
