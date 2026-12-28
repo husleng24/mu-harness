@@ -21,6 +21,23 @@ def extract(raw):
     return data
 
 
+def observe_go(program, script, observer):
+    """Add a bounded tee before the log filter in an explicitly unscored copy."""
+    put = runner.grader.grade.put
+    original = put('tests/test.sh', script).encode()
+    v.require(program.count(original) == 1, 'unexpected diagnostic script')
+    lines = script.splitlines(keepends=True)
+    commands = [i for i, line in enumerate(lines) if line.lstrip().startswith(b'go test -json ')]
+    v.require(len(commands) == 2, 'unexpected diagnostic pipeline count')
+    for number, i in enumerate(commands, 1):
+        left, pipe, right = lines[i].partition(b' | ')
+        v.require(pipe and right and left.count(b'"') % 2 == left.count(b"'") % 2 == 0,
+                  'unexpected diagnostic pipeline')
+        lines[i] = left+pipe+f'python3 -IB /tests/signals.py {number}'.encode()+pipe+right
+    altered = put('tests/signals.py', observer)+put('tests/test.sh', b''.join(lines))
+    return program.replace(original, altered.encode())
+
+
 def measure(folder, spec, *, prepared=None):
     import runner_commit
     require_guest()
@@ -34,10 +51,13 @@ def measure(folder, spec, *, prepared=None):
         cache, archive = runner.provision(project, spec, prepared=prepared)
         disk = project/'input.disk'
         program = runner.grader.job(cache, archive, spec, mode)
-        # The exact verifier has already written and emitted its reward when
-        # this read-only observer begins. The observer gets no project grants.
         observer = Path(grade_signals.__file__).read_bytes()
-        program += runner.grader.grade.put('tests/signals.py', observer).encode()
+        if mode == 'oracle':
+            files, _ = runner.grader.material(cache, archive, spec)
+            program = observe_go(program, files['tests/test.sh'], observer)
+        else:
+            program += runner.grader.grade.put('tests/signals.py', observer).encode()
+        # Only after scoring can the guest export the fixed categories.
         program += b'inside /bin/bash -eu -c "exec python3 -IB /tests/signals.py" </run/grade 2>/run/probe-errors\n'
         identity = runner.initrd(project, program, spec['disk']['bytes']//512)
         path = project/'probe.job'
@@ -52,6 +72,9 @@ def measure(folder, spec, *, prepared=None):
         runner_commit._boot(raw, spec, program)
         expected = dict(job_sha256=v.sha(program), initrd_sha256=identity)
         row = runner.grader.receipt(raw, spec, mode, expected)
-        result = dict(diagnostic=True, slot=spec['slot'], signals=extract(raw))
+        signals = extract(raw)
+        if mode == 'oracle':
+            v.require(all(key in signals for key in grade_signals.STREAMS), 'missing diagnostic observations')
+        result = dict(diagnostic=True, slot=spec['slot'], signals=signals)
         result[mode] = row
     return v.canonical(result).encode()

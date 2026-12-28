@@ -64,7 +64,8 @@ SIGNS = {
     'report': r'no test results|invalid xml|parse error|no such report',
     'finished': r'test files|tests passed|tests failed',
 }
-LOGS = ('run.log', 'test-stdout.txt', 'base_run.log', 'new_run.log', 'ctrf_convert.log',
+STREAMS = ('go-1.stream', 'go-2.stream')
+LOGS = (*STREAMS, 'run.log', 'test-stdout.txt', 'base_run.log', 'new_run.log', 'ctrf_convert.log',
         'base.xml', 'new.xml', 'reports/base.xml', 'reports/new.xml',
         'reports/base-ctrf.json', 'reports/new-ctrf.json', 'ctrf.json')
 
@@ -137,7 +138,26 @@ def inspect(root, stream, source=None):
     return results
 
 
+def capture(reader, writer, copy):
+    """Forward the entire diagnostic stream, retaining at most one overflow byte."""
+    remaining = CAP+1
+    while chunk := reader.read1(65536):
+        if writer.write(chunk) != len(chunk):
+            raise OSError('incomplete diagnostic relay')
+        writer.flush()
+        if remaining:
+            part = chunk[:remaining]
+            if copy.write(part) != len(part):
+                raise OSError('incomplete diagnostic copy')
+            remaining -= len(part)
+
+
 if __name__ == '__main__':
+    if len(sys.argv) == 2 and sys.argv[1] in ('1', '2'):
+        path = Path('/logs/verifier')/STREAMS[int(sys.argv[1])-1]
+        with path.open('xb') as output:
+            capture(sys.stdin.buffer, sys.stdout.buffer, output)
+        sys.exit(0)
     reference = Path('/tests/reference.patch')
     source = None
     if reference.exists():
