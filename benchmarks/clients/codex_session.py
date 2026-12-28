@@ -125,16 +125,25 @@ class Codex:
                              'protected', 'unix', 'socket', 'missing', 'cannot', 'running', 'stdin', 'chunk'):
                     if word in str(response).lower():
                         print('CONTROL '+word.replace(' ', ''), flush=True)
-                import re
-                text = str(response).lower()
-                words = set(re.findall('[a-z]+', text))
-                for tag in 'error message during preparing new process child request native denied manager current directory directoryentry setup read writing os cwd root src tmp temporary file system repo patch start logs log history etc bin sh bash wrapper input call metadata open invalid mkdir write working cache record terminal run home git snapshot scripts proc namespace env codex linux hardlink hardening creating symlink config output path permission user target tool touch command restricted temp executable pty failed spawn helper redirect operation status internal unified memory precondition resolve capture handler io lock directorycode cli create parsing bwrap arguments setting stamp chunk dir flag jail restrict update pid init mount project sandbox communication prep enter forbidden tty reading result execute protocol events data full shell context'.split():
-                    if tag in words and tag not in ('read','file','system'):
-                        print('CONTROL '+tag, flush=True)
-                if 'os error 30' in text:
+                from pathlib import Path
+                import os, stat
+                if 'error building bubblewrap command' in str(response).lower():
+                    print('CONTROL plan', flush=True)
+                if 'read-only file system (os error 30)' in str(response).lower():
                     print('CONTROL erofs', flush=True)
-                if '/' in text:
-                    print('CONTROL slash', flush=True)
+                known = {"5a5cfab43f11a857":"agents","6bfffa47448cfde3":"git","4832753269e78f0c":"codex","e13a5353249cfb8d":"jj","5ebb5f5d01b7b5a2":"gitconfig","a580d45336ed59b0":"hooks","cd531b80397c8900":"home","ed8fc7c5f0500767":"rootcodex","60e69d9535f579e6":"rootagents","e8fbc9723b2ea7d0":"tmpagents","063cebc15e007869":"tmpcodex","9dddf21f25fb79fe":"tmpgit","57206e9d3b4679e5":"projectcodex","9fa971007ae9845c":"projectagents"}
+                root = Path('/tmp/codex-bwrap-synthetic-mount-targets-1004')
+                if root.exists() and stat.S_ISDIR(root.lstat().st_mode):
+                    print('CONTROL registry', flush=True)
+                    for entry in root.iterdir():
+                        if len(entry.name) == 16:
+                            print('CONTROL '+known.get(entry.name, 'different'), flush=True)
+                for path, tag in (('/src', 'projectro'), ('/tmp','tempro'), ('/src/.git','gitro')):
+                    if os.statvfs(path).f_flag & os.ST_RDONLY:
+                        print('CONTROL '+tag, flush=True)
+                for folder, tag in (('/src/.codex', 'hascodex'),('/src/.agents', 'hasagents')):
+                    if os.path.isdir(folder):
+                        print('CONTROL '+tag, flush=True)
                 if not response:
                     print('CONTROL blank', flush=True)
                 for step in ('identity','guest','socket','argv','create','connect','peer','receive','reply'):
