@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-28 `b4bcd6c` 后确认 Bubblewrap 准备阶段标记对应 `/src/.agents`，清理通过。`80f4317` 已启动 [后续检查](https://github.com/husleng24/mu-harness/actions/runs/52197346646/job/161410804101)。用 `gh run view 52197346646 --repo husleng24/mu-harness` 核对 `r41-control-codex-probe-09`。余额 ¥12.44077824，无预留和外部推理。
+
 - 2026-12-28 `4e33b3e` 后确认 Codex 的 `EROFS` 错误来自合成任务，退出结果不完整，清理通过。`98bedc5` 已启动 [后续检查](https://github.com/husleng24/mu-harness/actions/runs/52196741872/job/161408868735)。用 `gh run view 52196741872 --repo husleng24/mu-harness` 核对 `r41-control-codex-probe-08`。余额 ¥12.44077824，无预留和外部推理。
 
 - 2026-12-28 `f63b903` 后空目录对照阴性，已确认清理。`1ece820` 已启动 [原始目录定位](https://github.com/husleng24/mu-harness/actions/runs/52195900947/job/161406177583)。用 `gh run view 52195900947 --repo husleng24/mu-harness` 核对 `r41-control-codex-probe-07`。实测账本无新增费用、无预留，仍余 ¥12.44077824。

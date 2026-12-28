@@ -357,3 +357,5 @@ python3 -IB benchmarks/goal/test_native_evidence.py
 [第六次定位](evidence/runner-control-codex-probe-6.json)仍为 `command,noexit,readonly`，空目录不足以解决问题。下一次恢复原始 D1 副本，不引入空目录。[定位失败类别](https://github.com/husleng24/mu-harness/actions/runs/52195900947/job/161406177583)只对照预定义的系统错误类别，不保留响应或路径。
 
 [第七次定位](evidence/runner-control-codex-probe-7.json)确认 `os error 30`。固定版本[挂载注册准备](https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/linux-sandbox/src/linux_run_main.rs#L1229-L1284)先登记临时挂载点，再创建缺少的目标。只在失败后核对固定错误前缀、几个预先已知的目录及只读状态，不记录原始内容或路径。[后续作业](https://github.com/husleng24/mu-harness/actions/runs/52196741872/job/161408868735)只用公开 D1 与合成回复。
+
+[第八次定位](evidence/runner-control-codex-probe-8.json)同时出现 `plan,registry,agents,erofs,projectro,gitro`。与固定版 [构造命令错误出口](https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/linux-sandbox/src/linux_run_main.rs#L902-L905)匹配。临时登记项与 `/src/.agents` 对应。第六次没有独立核实在映射后的视图中是否真的有这两个目录，不能据此排除。下次要求在源副本及客户视图分别核对，任一缺失立即停止。[后续作业](https://github.com/husleng24/mu-harness/actions/runs/52197346646/job/161410804101)只用公开 D1 与合成回复。
