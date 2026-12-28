@@ -68,9 +68,9 @@ class HostedJob(unittest.TestCase):
                          [A, B, C, 'bench/r34-controls-01'])
 
     def check_delivery_build(self, parent, build):
-        # A verified offline commit cannot admit a client, replace a
-        # previously consumed pin or supply a different product tree.
-        with patch.object(job, 'DELIVERY_BUILD', (parent, build, build)):
+        # The offline build cannot admit a client, release a used pin
+        # for reuse or replace the product tree of a subsequent trial.
+        with patch.dict(job.DELIVERY_BUILDS, {parent: (build, build)}):
             with self.assertRaises(ValueError):
                 job.verify(build, 'ac'*32, 'T2', 'pi', version='B')
             with self.assertRaises(ValueError):
@@ -83,7 +83,7 @@ class HostedJob(unittest.TestCase):
                 self.tree[next_head] = b'100644 blob '+build.encode()+b'\tdifferent.py\0'
                 with self.assertRaises(ValueError):
                     job.verify(next_head, 'ac'*32, 'T2', 'pi', version='B')
-        with patch.object(job, 'DELIVERY_BUILD', (parent, build, parent)), self.assertRaises(ValueError):
+        with patch.dict(job.DELIVERY_BUILDS, {parent: (build, parent)}), self.assertRaises(ValueError):
             job.render(build, 'ac'*32, 'T2', 'pi')
 
     def test_other_paths_modes_and_history_are_frozen(self):

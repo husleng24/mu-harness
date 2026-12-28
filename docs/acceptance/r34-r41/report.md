@@ -4,7 +4,7 @@
 
 ## 当前实测
 
-R34–R40 通过。按[采纳门槛](candidate.md#采纳决定)，C 未使任何验证题从失败变为成功，F 选择 B。[T1/F](trials.md#t1f-首试) 和 [T1/Pi](trials.md#t1pi-首试) 均未提交。Pi 有工作树变化但末次修改未复测。T1/Codex 四次外层中断均已核销，[第四次中断](trials.md#t1codex-尾部分段中断)发生在最后一条授权之后。还缺该位置和 T2、T3 共七个有效结果。
+R34–R40 通过。按[采纳门槛](candidate.md#采纳决定)，C 未使任何验证题从失败变为成功，F 选择 B。[T1/F](trials.md#t1f-首试) 和 [T1/Pi](trials.md#t1pi-首试) 均未提交。Pi 有工作树变化但末次修改未复测。T1/Codex 四次外层中断均已核销，[第四次中断](trials.md#t1codex-尾部分段中断)发生在最后一条授权之后。还缺该位置和 T2、T3 共七个有效结果。[新连接预检](trials.md#第四次中断后的独立预检)尚未通过。独立的[合并前交付版本](#草稿输入与交付复验)已完成双平台复验。
 
 截至 T1/Codex 第四次中断关账，只汇总已独立核对并关账的记录。在途请求和预留见[进度](progress.md)。
 
@@ -382,3 +382,54 @@ PY
 ### 交付前 Linux 首测
 
 同一 550 项输入在 [8daee3d](https://github.com/husleng24/mu-harness/actions/runs/52338108931/job/161874081675) 首测。Release 的 [123 项结果](evidence/pr-linux-initial.json)中 122 通过，`restricted_draft` 失败。客机退出 8，进程组为空。首测只保留了 CTest 失败名，无法从该记录确认是哪条 Python 断言。macOS 的 `ctest --test-dir "$b" -R '^restricted_draft$' --repeat until-fail:40 --output-on-failure` 连续 40 次通过。另控制小窗输入和放大的顺序，在旧二进制可复现 `tests/tui_restricted.py` 旧第 74 行断言失败。首次失败记录保留，不能由重复运行通过覆盖。
+
+### 草稿输入与交付复验
+
+保留[首测失败](evidence/pr-linux-initial.json)。在[第二个作业](https://github.com/husleng24/mu-harness/actions/runs/52338833272/job/161876567320)中允许保留两个 PTY 测试的帧行号，并在 CTest 前直接运行 40 次 `python3 -B tests/tui_restricted.py "$b/mu"`，任一失败即停止。这里使用相同的 550 项输入，Linux 程序的摘要与首测一致。[七组客机记录](evidence/pr-linux.json)完整，40 次和完整矩阵均通过，没有复现首测，无法事后还原当时的行号。
+
+另一个可重复的对照是暂停刚显示小窗的编辑器，排入 `x` 和回车，调整窗口大小后恢复进程。尺寸变化可能先于读缓冲区被处理，旧代码重新显示正常窗口后才消费回车，提前将草稿交给审核。Mac 旧二进制未满足 `origina!` 断言。`9e81e2a` 保留原用例并增加强制交错，在收到无待处理输入的空闲事件后恢复编辑，仍允许取消并处理粘贴边界。此修正处理的是已复现问题，不能断言它就是首次 Linux 失败的唯一原因。
+
+[最新交付作业](https://github.com/husleng24/mu-harness/actions/runs/52339677319/job/161879493319)在七台独立、断网的 Linux x86_64 客机里检查 `9e81e2a`。macOS 原生和 Linux 都通过上述含强制交错的 40 次草稿复测。两端按 `final_matrix.inputs` 选择同一提交的 550 个文件，清单 SHA-256 为 `791f27fbc1df0a858c9a52a6cd5502c371c899a0180d0362f294f029525c3f4e`。相对 F 有 8 个输入改变。Linux Release 二进制也有新摘要。冻结 F 的二进制和自主样本均未重写。
+
+| 交付版实测 | Release | Debug 工具 | Debug 工具与 Store | Debug 独立 Environment | 额外核对 |
+|---|---:|---:|---:|---:|---|
+| [macOS arm64](evidence/delivery-darwin.json) | 67/67 | 21/21 | 32/32 | 3/3 | 106 离线测试和 24 长场景 |
+| [Linux x86_64 glibc](evidence/delivery-linux.json) | 123/123 | 33/33 | 48/48 | 3/3 | 106 离线测试、24 长场景、仓库 66/66、72/72 与监督回收 |
+
+三种 Debug 均核对 ASan 与 UBSan。Linux 仓库套件仍使用上文已核验的客机加载器布局。托管端只发布白名单内的脱敏结果。交付版 Linux 离线入口为 `tests/guest/amd64/matrix.py`，在对应作业快照内，以完整工具链依次启动四个构建客机，然后安装仓库工具链再启三台专用客机。作业中检查 `GUEST_EXIT=0`、控制组为空、各套件输入及回执。两次成功的结果均来自各自完整的七套环境。
+
+可在含这两个提交的本地仓库核对记录。前面的 Mac 重放命令将 `pr-darwin.json` 换为 `delivery-darwin.json` 即可运行最新交付版。这里用已有 `rebuilt=True` 路径验证另行构建的程序，逐个比较 CTest 清单。只有冻结 F 使用预登记二进制值。
+
+```sh
+python3 -IB - <<'PY'
+import sys
+sys.path.insert(0, 'benchmarks')
+from goal import final_matrix as fm
+d, v = fm.d, fm.v
+plan = d.load(d.ROOT, 'manifest.json')
+for label, commit in [('pr', 'b03d46c8b23fa762b69cdf8e3ae08bf3fa5d7520'),
+                      ('delivery', '9e81e2a107543973bce0ecd7a6e5ebce28db2d74')]:
+    source, manifest = fm.inputs(commit)
+    digest = v.sha(fm.matrix.canonical(manifest))
+    for os in ('darwin', 'linux'):
+        data = d.load(d.ROOT, f'evidence/{label}-{os}.json')
+        original = d.load(d.ROOT, f'evidence/f-{os}.json')['details']
+        assert data['commit'] == commit and data['source_sha256'] == digest
+        assert data['files'] == len(source) and data['platform'] == os
+        details = data['details']
+        assert set(details) == set(v.CTEST+v.OFFLINE+(['repository'] if os=='linux' else []))
+        v.fingerprint(details['release']['binary_sha256'])
+        for key, item in details.items():
+            v.check_control(plan, 'R41/F/'+os, key, item, rebuilt=True)
+            if key in v.CTEST:
+                assert set(item['passed']) == set(original[key]['passed'])
+        if os == 'linux':
+            assert data['runner']['conclusion'] == 'success'
+            assert data['draft_repetitions'] == [f'DRAFT_OK {i}' for i in range(1,41)]
+            suites = details['repository']['suites']
+            v.check_repository_suites(suites)
+            for item in [*suites.values(), *(details[k] for k in v.CTEST)]:
+                assert item['commit'] == commit and item['source_sha256'] == digest
+        print(label, os, digest, [details[k]['total'] for k in v.CTEST])
+PY
+```

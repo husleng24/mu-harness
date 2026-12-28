@@ -11,9 +11,11 @@
 | R38 | PASS | 586636e | [跨平台核对](evidence/b-r38.json)、[双端清单](evidence/b-matrix.json) | 无 | [F 复测已核对](report.md#双平台终验) |
 | R39 | PASS | 586636e | [三对实测及反例](diagnosis.md#r39-结论) | 无 | 保留未知项及大批量反例 |
 | R40 | PASS | 378b267 与 586636e | [冻结记录](candidate.md#冻结-c)、[D1 替代](trials.md#d1-c-单次替代)、[D2](trials.md#d2-c-首试)、[D3](trials.md#d3-c-首试)、[V 三对及采纳决定](candidate.md#采纳决定) | 无，未采纳 C | [F 默认行为已核对](report.md#f-的原生-macos-结果) |
-| R41 | DOING | 586636e 选为 F，双平台已验 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | 缺 T1/Codex 有效结果、T2/T3 六项和总检 | [第四次中断已核对](trials.md#t1codex-尾部分段中断)，先验证分段传输 |
+| R41 | WAITING | 586636e 选为 F，双平台已验 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | 缺 T1/Codex 有效结果、T2/T3 六项和总检 | [实际连接预检未通过](trials.md#第四次中断后的独立预检)，另需明确授权，不能跳过该位置 |
 
 ## 恢复检查
+
+- 2026-12-29 `9e81e2a` 交付修正的[两端复验](report.md#草稿输入与交付复验)均通过，Linux [f37538b](https://github.com/husleng24/mu-harness/actions/runs/52339677319/job/161879493319) 已核对七台客机，macOS 原生四组全部通过，输入一致。末次合成预检 [772750c](evidence/runner-codex-batch-5-attach2.json) 再次在首个应用报文之前停止，作业取消并清理，私钥删除。`python3 -IB benchmarks/goal/codex_batch.py status "$private"` 核对 25 条已关账记录，无预留或待扣，1267 请求含控制 ¥18.35649712，余 ¥11.64350288。不得重放旧授权或效果。六组 34/425/395/27/19/3 全通过。`python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41` 返回 1，17/24 有效，另 7 次无效。原批准已用完，等待新的 T1/Codex 单次替代授权及真实合成预检，两者齐备后才能登记和派发。然后按 T2 Pi/Codex/F、T3 Codex/F/Pi 实测，汇总并总检。仅在完整验收后推送交付分支、提 PR 并通过检查后合并。保留 7 个原有未跟踪 .DS_Store。
 
 - 2026-12-29 `ba53208` 后在旧二进制停住小窗进程，让已输入文本和回车与放大重叠，稳定触发 `origina!` 断言。原普通用例保留。修改后按原有小窗规则消费待处理的输入，直至收到 `MU_KEY_IDLE` 再恢复草稿，期间仍处理取消和粘贴分隔符。Mac `ctest -R '^restricted_draft$' --repeat until-fail:40` 和 `ctest -R '^restricted_'` 分别通过 40 次及 3 组。下一步按新提交复验 550 个输入，研究版本 F 不变。
 

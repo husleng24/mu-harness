@@ -296,10 +296,16 @@ def verify_matrix(head, version):
 BATCH_FROM = '270def65b93b06a1f959b4cfc725606fb1631da2'
 BATCH = bytes.fromhex('0fd53c0cd4b232d206aec44c8fbddc6e7be235314d99e148169a528f4ca98965')
 T1_BATCH = bytes.fromhex('0934a585de5261a74776a3f2c879c1c2dce9869b4fe689f593c52ccb4a0b145c')
-# This independent delivery build has no client identity or trial.
-# Its exact parent, commit and complete tree include the offline workflow.
-DELIVERY_BUILD = ('0f8860921b36f8be7c13b4a23d0de9bdedefa1b3', '8daee3d322d1894f1729405a88d6b097d2b450a8',
-                  '2d582fc8e56c21425edd39cab0223408ab4daa4c')
+# These offline delivery builds have no client identity or trial.
+# Pin each parent to one child and its complete tree including the workflow.
+DELIVERY_BUILDS = {
+    '0f8860921b36f8be7c13b4a23d0de9bdedefa1b3':
+        ('8daee3d322d1894f1729405a88d6b097d2b450a8', '2d582fc8e56c21425edd39cab0223408ab4daa4c'),
+    '8daee3d322d1894f1729405a88d6b097d2b450a8':
+        ('f1535d4571b65d9ac2e6f1661f64f1f9d82e4ddc', '85218ca5f836958a2cfde39bc678a6f0a5086b46'),
+    'f1535d4571b65d9ac2e6f1661f64f1f9d82e4ddc':
+        ('f37538bd11e887399de16ea9a9d1fcebb2e8fc7a', 'a02a71f0e5d1eb38af038c2814045a0ec8d453d9'),
+}
 # Only a public D1 synthetic control can follow these exact deployments.
 BATCH_PROBES = {
     '409fe8507eaf255c8857df696334b3db584d5848': FINAL['B'],
@@ -308,7 +314,8 @@ BATCH_PROBES = {
     'fac8313e58db2e7e8bd9edbc73a9d70e838f6fec': BATCH,
     '942bc69e9a143261007da348dbe84e22073f05cf': BATCH,
     '37b49ce4b4b6333013045938e80aa332bc485da1': BATCH,
-    DELIVERY_BUILD[1]: BATCH,
+    'f37538bd11e887399de16ea9a9d1fcebb2e8fc7a': BATCH,
+    '772750c6ed81d8d51290b96bf9f80a516ee0cf9e': BATCH,
 }
 
 
@@ -330,8 +337,8 @@ def _history(head):
                 products = RECHECK
             # This exact Git object is an offline build, with no desktop
             # identity or trial. Keep all previously consumed pins.
-            if parent == DELIVERY_BUILD[0]:
-                _check((parent, commit, tree) == DELIVERY_BUILD and phase == 'T' and batch
+            if parent in DELIVERY_BUILDS:
+                _check((commit, tree) == DELIVERY_BUILDS[parent] and phase == 'T' and batch
                        and products is FINAL and locked == FINAL['B'])
                 last, report = commit, None
                 continue
