@@ -543,3 +543,7 @@ V1 `r40-v1-grade-06` 在[两个独立判题根中提供相同的回环地址](co
 将 `r41-t1-calibration-02` 与 `r41-t1-calibration-03` 的 `pair.json` 逐键核对。`disk`、`identity`、`verifier_sha256` 相同。空操作除时间和日志外全部相同。参考行除时间、日志、组装程序和初始盘摘要、评分外均相同，特别是参考差异、判题输入、基线版本、CPU 和内存。新判题要求释放后剩余块数严格增加。和诊断结果合看，清理足以使本次冷启动通过，尚不能把原来所有错误分别归因。旧拒绝记录完整保留，诊断不计分。
 
 重新执行 `calibration_driver.py review T1` 和带 `--digest 8d6bfd38a5a5b13bd674c365f2bb71d4f5baa8599a536ee80fb19966cc758d00` 的 `record T1`。截至此处三题六项校准全部通过。总检返回 1，仍缺 9 次自主首试及最终汇总。未派发 T 的模型请求。
+
+### T1/F 准备中断
+
+[首次准备](https://github.com/husleng24/mu-harness/actions/runs/52220970635/job/161486555359)的客户端已核验公开输入。Mac 端收完 52 个响应，下一次读取已保存分段时记录 `client_system_proxy,client_connecting,client_http_closed,ConnectionRefusedError`，本次连接未发出请求。观察点是系统本地代理连接，不能推断其拒绝原因。Mac 已释放私钥，`gh run cancel 52220970635 -R husleng24/mu-harness` 后复核[作业已取消和回收](evidence/runner-t1-f-prepare-1.json)。`Journal.native_intents("R41/T1/F",trial=1)` 为空，计量保持 1066 请求、¥17.55922176、预留 0，无未决，未消耗首试。经同一本地代理访问公开 GitHub API 恢复 HTTP 200。沿用相同执行树、判题和传输逻辑，仅更新公开前序与一次性身份后[再准备](https://github.com/husleng24/mu-harness/actions/runs/52221860858/job/161489421034)。
