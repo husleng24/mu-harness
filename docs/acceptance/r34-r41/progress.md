@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-28 `c7cf41b` 后确认第十次定位的两个目录已提供，挂载准备到另一目标后退出，清理通过。`7162e2a` 已启动 [后续检查](https://github.com/husleng24/mu-harness/actions/runs/52198249488/job/161413775254)。用 `gh run view 52198249488 --repo husleng24/mu-harness` 核对 `r41-control-codex-probe-11`。余额 ¥12.44077824，无预留和外部推理。
+
 - 2026-12-28 `64b5c3f` 后复现诊断状态行与保留字段冲突，清理通过。`90714e3` 已启动 [后续检查](https://github.com/husleng24/mu-harness/actions/runs/52197660327/job/161411839598)。用 `gh run view 52197660327 --repo husleng24/mu-harness` 核对 `r41-control-codex-probe-10`。余额 ¥12.44077824，无预留和外部推理。
 
 - 2026-12-28 `b4bcd6c` 后确认 Bubblewrap 准备阶段标记对应 `/src/.agents`，清理通过。`80f4317` 已启动 [后续检查](https://github.com/husleng24/mu-harness/actions/runs/52197346646/job/161410804101)。用 `gh run view 52197346646 --repo husleng24/mu-harness` 核对 `r41-control-codex-probe-09`。余额 ¥12.44077824，无预留和外部推理。
