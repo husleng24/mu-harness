@@ -321,7 +321,7 @@ class Journal:
 
     def native_intents(self, position, *, trial=1):
         """Read just this trial's release intentions, including pre-dispatch refusals."""
-        v.require(v.integer(trial, 1) <= 3, 'invalid attempt')
+        v.require(v.integer(trial, 1) in v.TRIALS, 'invalid attempt')
         with self.transaction() as db:
             rows = db.execute('''SELECT stream,sequence,at_ms,intent FROM native_intents
                                  WHERE position=? ORDER BY stream,sequence''', (position,))

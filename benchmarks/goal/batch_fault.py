@@ -210,7 +210,27 @@ def format_preflight(root, item, auth, pre):
               and pre['review']['conversion'] == expected
               and pre['grade'] == dict(reward=0, f2p_total=108, f2p_passed=0, p2p_total=1404, p2p_passed=1404),
               'unproven round-trip conversion')
-    job = v.artifact(root, 'evidence/runner-codex-batch-3.json', auth['job_sha256'])
+    return _verified_job(root, auth, pre)
+
+
+def read_preflight(root, item, auth, pre):
+    """Only the charge following the first verified format preflight may be replaced."""
+    older = v.artifact(root, 'evidence/trial-r41-t1-codex-3.json', item['previous_sha256'])
+    stopped = v.parse(v.evidence_bytes(root, 'evidence/interrupted-t1-codex-3.json'))
+    saved = pre['review']['saved_read']
+    v.fingerprint(saved['discarded_sha256'])
+    v.require(auth['previous_sha256'] == item['previous_sha256'] and older['trace_sha256'] == v.object_digest(stopped)
+              and auth['preflight'] == 'evidence/transport-t1-codex-4.json'
+              and pre['deployment']['before'] == stopped['ready']['head'] and pre['deployment']['diagnostic'] is True
+              and saved['discarded_sha256'] == saved['received_sha256'] and saved['injected_eofs'] == 3
+              and pre['desktop_sha256'] == v.object_digest(pre['desktop_sources'])
+              and pre['grade'] == dict(reward=0, f2p_total=108, f2p_passed=0, p2p_total=1404, p2p_passed=1404),
+              'different saved read preflight')
+    return _verified_job(root, auth, pre)
+
+
+def _verified_job(root, auth, pre):
+    job = v.artifact(root, 'evidence/runner-codex-batch-'+str(auth['trial'])+'.json', auth['job_sha256'])
     steps = {name: status for name, status, *_ in job['steps']}
     v.require(job['head_sha'] == pre['ready']['head'] and job['status'] == 'completed'
               and job['id'] == pre['ready']['job'] and str(job['run_id']) == pre['ready']['run']

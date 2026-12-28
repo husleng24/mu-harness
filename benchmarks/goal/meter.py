@@ -67,7 +67,7 @@ class Meter:
     """
 
     def __init__(self, book, position, protocol, preflight, send, *, trial=1, revoked=None):
-        v.require(v.integer(trial, 1) <= 2 or (trial == 3 and (position, trial) in book.revisions),
+        v.require(v.integer(trial, 1) <= 2 or (trial in v.TRIALS and (position, trial) in book.revisions),
                   'invalid attempt')
         self.trial = trial
         self.book = book

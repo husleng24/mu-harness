@@ -59,6 +59,26 @@ class Protocol(unittest.TestCase):
         with self.assertRaises(ValueError):
             batch_fault.format_preflight(ROOT, item, dict(auth, preflight='evidence/transport-t1-codex-2.json'), pre)
 
+    def test_saved_read_consent_binds_interruption_and_recovery(self):
+        from goal import batch_fault
+        item, = [a for a in self.plan['amendments'] if (a['position'], a.get('trial')) == (pc.POSITION, 4)]
+        auth = v.artifact(ROOT, item['authorization'], item['authorization_sha256'])
+        pre = v.artifact(ROOT, auth['preflight'], auth['preflight_sha256'])
+        self.assertEqual(batch_fault.read_preflight(ROOT, item, auth, pre), '52326047205')
+        for change in (dict(received_sha256='a'*64), dict(injected_eofs=0)):
+            changed = deepcopy(pre)
+            changed['review']['saved_read'].update(change)
+            changed['review_sha256'] = v.object_digest(changed['review'])
+            with self.assertRaises(ValueError):
+                batch_fault.read_preflight(ROOT, item, auth, changed)
+        v.check_replacement(self.plan, pc.POSITION, 4, item['previous_sha256'])
+        for trial, digest in ((4, item['original_sha256']), (5, item['previous_sha256'])):
+            with self.assertRaises(ValueError):
+                v.check_replacement(self.plan, pc.POSITION, trial, digest)
+        self.plan['amendments'].remove(item)
+        with self.assertRaises(ValueError):
+            v.check_replacement(self.plan, pc.POSITION, 4, item['previous_sha256'])
+
     def test_no_reused_approval_or_modified_observation(self):
         for edit in [dict(body_sha256='b'*64), dict(shape=[{}]), dict(shape=[])]:
             changed = deepcopy(self.data)

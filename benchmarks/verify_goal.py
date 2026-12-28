@@ -65,6 +65,10 @@ RATES = ('hit', 'miss', 'output')
 METER_FIELDS = ('id', 'model', 'reserved', 'charged', 'input', *RATES, 'settled')
 # Separately approved, paid format observation. Never a scoring position or a required client control.
 PROTOCOL = 'R41/Codex/darwin/protocol'
+# Index limits only. Each attempt after the first also needs its own proof,
+# predecessor and explicit consent in amendment_links.
+ADDITIONAL = {'R34/D1/A': 3, 'R41/T1/Codex': 4}
+TRIALS = range(1, max(ADDITIONAL.values())+1)
 A_SUITES = ('R34/A/linux', 'R34/A/darwin')
 
 
@@ -1003,8 +1007,8 @@ def amendment_links(manifest):
         else:
             previous = item.get('previous_sha256')
             fingerprint(previous)
-            require(number == 3 and key in ('R34/D1/A', 'R41/T1/Codex')
-                    and links.get((key, 2)) == first and previous != first,
+            require(number <= ADDITIONAL.get(key, 2) and (key, number-1) in links
+                    and links.get((key, 2)) == first and previous not in links.values(),
                     'unsupported additional replacement')
         approvals.add(digest)
         links[key, number] = previous
@@ -1035,7 +1039,7 @@ def previous_fault(prior, position, trial):
 def next_position(root, position, *, trial=1):
     """Check order and grading prerequisites before disclosing any assignment."""
     _, m, checks, attempts, prior = _review(Path(root))
-    require(m['plan_sha256'] and integer(trial, 1) <= 3, 'invalid attempt')
+    require(m['plan_sha256'] and integer(trial, 1) in TRIALS, 'invalid attempt')
     if trial == 1:
         require(len(attempts) < len(ORDER) and position == ORDER[len(attempts)]
                 and all(rows[-1]['success'] is not None for rows in attempts.values()),

@@ -336,7 +336,7 @@ def main():
     parser.add_argument('--folder', type=Path)
     parser.add_argument('--position', choices=v.ORDER)
     parser.add_argument('--assignment', type=Path, nargs=3, metavar=('LOCKED', 'STORE', 'ARCHIVE'))
-    parser.add_argument('--trial', type=int, choices=(1, 2, 3), default=1)
+    parser.add_argument('--trial', type=int, choices=v.TRIALS, default=1)
     args = parser.parse_args()
     if args.operation == 'preview':
         plan, conditions = preview(args.private)
