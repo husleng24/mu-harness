@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-28 `e39605d` 后首次非计分定位复现 Codex 在出现 shell 请求、尚未观察到钩子时中断，已清理。`test_control_driver.py` 3 项通过，覆盖独立复核拒绝诊断记录。总检 `PARTIAL`，15/24 有效，无预留，¥12.44077824 可用。`3187bb5` 已启动 [第二次固定标记定位](https://github.com/husleng24/mu-harness/actions/runs/52191974100/job/161393583614)。用 `gh run view 52191974100 --repo husleng24/mu-harness` 核对 `r41-control-codex-probe-02`。
+
 - 2026-12-28 `ebebd6f` 后 [Codex 接线](connection.md#codex-d1-接线排查)在合成回包时中断，已清理，没有模型调用。`f6abe31` 已启动 [无计分定位作业](https://github.com/husleng24/mu-harness/actions/runs/52191323698/job/161391483964)。用 `gh run view 52191323698 --repo husleng24/mu-harness` 核对 `r41-control-codex-probe-01`。 T 尚未解封。唯一账本仍余 ¥12.44077824，无预留或未决。
 
 - 2026-12-28 `b770ecb` 后 [D1 Pi 合成控制](report.md#r41-两轮接线)通过。两次反馈，允许一次，拒绝一次，第三次预留被拒。TLS 1.3 共 13 次交换，未改仓库，已清理。实测计费仍为 1066 次 ¥17.55922176，无预留，无未决，余 ¥12.44077824。`a3dac2b` 已启动 [Codex 控制](https://github.com/husleng24/mu-harness/actions/runs/52190610389/job/161389196724)。用 `gh run view 52190610389 --repo husleng24/mu-harness` 核对 `r41-control-codex-01`。

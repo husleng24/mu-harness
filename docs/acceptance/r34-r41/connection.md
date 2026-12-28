@@ -339,3 +339,5 @@ python3 -IB benchmarks/goal/test_native_evidence.py
 [第一次](https://github.com/husleng24/mu-harness/actions/runs/52190610389/job/161389196724)两端核对过启动输入和客户端身份，在 Mac `cli_frames.desktop` 交还合成回复时未得到预期 HTTP 响应。托管端标记 `built,disks,failed,prepared,source,view,work`，缺少终态和判题，不能据此认定执行过任何命令。没有模型请求或真实写入授权。[清理步骤成功](evidence/runner-control-codex-1.json)，端点私钥已销毁。
 
 [非计分定位](https://github.com/husleng24/mu-harness/actions/runs/52191323698/job/161391483964)在相同公开 D1 作业增加固定检查点。只把列出的源码位置和预定义类别编码为小写标记，不含原文、环境变量、回调内容或临时地址。`hosted_job` 绑定该次诊断的唯一父提交和文件树，只准使用 D1 合成入口。`control_driver.review` 拒绝认证该树。`python3 -B benchmarks/clients/test_hosted_job.py` 14 项，`python3 -B benchmarks/goal/test_control_driver.py` 2 项通过。
+
+[首次固定标记回执](evidence/runner-control-codex-probe-1.json)对应的作业记录了 `built,disks,failed,prepared,shell,source,view,work`。在失败前已收到 shell 交接，没有看到审批钩子。Mac 仍在第一份合成回复的回送处停止。标记不足以推断是哪种调用，后续仅按预先定义的命令类别、是否已有投票、检查点区分。[第二次定位](https://github.com/husleng24/mu-harness/actions/runs/52191974100/job/161393583614)不改变任何批准条件。总检查也显式拒收诊断标记，防止绕开写入时的检查。

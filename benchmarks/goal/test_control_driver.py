@@ -29,6 +29,14 @@ class Control(unittest.TestCase):
         with patch.object(driver, 'endpoint', return_value=run), self.assertRaisesRegex(ValueError, 'diagnostic'):
             driver.review(None, None, 'Codex')
 
+    def test_replay_rejects_a_probe_even_with_a_valid_endpoint(self):
+        from goal import control_evidence
+        job = dict(control=True, product='B', diagnostic=True)
+        record = dict(hosted=dict(deployment=job), details=dict(transport={}), checks=dict(transport=True), control={})
+        with patch.object(control_evidence.hosted_proof, '_endpoint', return_value='1'*11), \
+                patch.object(v, 'final_product', return_value='B'), self.assertRaisesRegex(ValueError, 'misplaced'):
+            control_evidence.check({}, 'Codex', record, {})
+
     def test_each_measured_entry_and_grade_belong_to_one_guest(self):
         f = self.fixture
         for version in ('F', 'Pi', 'Codex'):

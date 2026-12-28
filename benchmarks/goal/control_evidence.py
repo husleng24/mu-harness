@@ -67,8 +67,8 @@ def check(plan, version, data, grader):
     name = 'mu-b' if client == 'mu' else client
     job = data['hosted']['deployment']
     run = hosted_proof._endpoint(data['hosted'], 'D1', name, 'trial', 5)
-    v.require(job.get('control') is True and job['product'] == selected and 'events' not in data
-              and data['checks'] == {'transport': True}, 'misplaced control')
+    v.require(job.get('control') is True and not job.get('diagnostic') and job['product'] == selected
+              and 'events' not in data and data['checks'] == {'transport': True}, 'misplaced control')
     boot, guest, review = facts['machine'], facts['guest'], facts['review']
     end = review['end']
     v.check_launch(plan, version, item)
