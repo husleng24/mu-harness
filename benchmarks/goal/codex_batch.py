@@ -84,14 +84,16 @@ def interrupted(private):
     """Require the closed saved-read interruption and separately billed format check."""
     plan, history = d.registered()
     _, _, checks, _, prior = v._review(d.ROOT)
-    v.require(history == prior and prior[-2][:2] == (v.PROTOCOL, 1)
-              and prior[-1][:2] == ('R41/T1/Codex', 3) and prior[-1][3] and v.final_product(plan) == 'B',
+    position = 'R41/T1/Codex'
+    v.require(history == prior and prior[-3][:2] == (v.PROTOCOL, 1)
+              and [(row[0], row[1], row[3]) for row in prior[-2:]] == [(position, 3, True), (position, 4, True)]
+              and v.final_product(plan) == 'B',
               'unexpected batch phase')
     book = d.journal.Journal(private, plan)
-    previous = d.load(d.ROOT, 'evidence/interrupted-t1-codex-3.json')
+    previous = d.load(d.ROOT, 'evidence/interrupted-t1-codex-4.json')
     v.require(book.closed_history() == history, 'unsettled charges')
-    v.require(book.events('R41/T1/Codex', trial=3) == previous['events'] and book.status()['pending'] is None
-              and v.object_digest(book.native_intents('R41/T1/Codex', trial=3)) == previous['intents_sha256'],
+    v.require(book.events(position, trial=4) == previous['events'] and book.status()['pending'] is None
+              and v.object_digest(book.native_intents(position, trial=4)) == previous['intents_sha256'],
               'different interruption')
     print(v.canonical(book.status()))
     return plan, checks['R34/A/linux/grade_D1']
@@ -101,6 +103,36 @@ def admit(private, folder):
     v.require(folder.resolve(strict=True).parent == private.resolve(strict=True)
               and not folder.is_symlink(), 'wrong diagnostic directory')
     return interrupted(private)
+
+
+def check_parallel_read(channel):
+    """Interrupt all four initial tail handshakes of one synthetic reply before guest attachment."""
+    from threading import Barrier, local
+    from unittest.mock import patch
+    endpoint = d.linked_host.endpoint
+    state, ready = local(), Barrier(4, timeout=10)
+    http, connect = endpoint._http, endpoint.connection
+    failures = []
+
+    def segment(host, context, maximum, body, headers=None, **kw):
+        state.part = int(headers['X-Mu-Part']) if headers else 0
+        return http(host, context, maximum, body, headers, **kw)
+
+    def connection(*args):
+        conn = connect(*args)
+        if 3 <= state.part < 7 and state.part not in failures:
+            def eof():
+                failures.append(state.part)
+                ready.wait()
+                raise endpoint.ssl.SSLEOFError()
+            conn.connect = eof
+        return conn
+
+    with patch.object(endpoint, '_http', side_effect=segment), patch.object(endpoint, 'connection', side_effect=connection):
+        raw = channel.exchange(d.native_link.PROBE)
+    v.require(raw == d.native_link.synthetic_flight() and sorted(failures) == [3, 4, 5, 6],
+              'different parallel reply')
+    return dict(parts=sorted(failures), size=len(raw), reply_sha256=v.sha(raw))
 
 
 def check_saved_read(channel):
@@ -166,6 +198,7 @@ def run(private, folder):
                 return session
 
             channel = d.linked_host.connection(folder, ready['run'])
+            parallel = check_parallel_read(channel)
             probe, samples = check_saved_read(channel)
             counts, raw, proof = d.native_link.conversation(probe, attach)
             d.save(folder, 'checked.json', proof)
@@ -177,6 +210,7 @@ def run(private, folder):
                       and receipt['independent']['rewards'] == grader['rows'][0]['rewards'], 'changed baseline')
             native_evidence._delivery(plan, 'D1', receipt['collection'], receipt['independent'], {}, grader)
             review = session.finish(receipt['end'])
+            review['parallel_read'] = parallel
             review['saved_read'] = dict(discarded_sha256=samples[0], received_sha256=samples[1], injected_eofs=3)
             d.save(folder, 'control.json', dict(meter=session.control.finish(), review=review))
     finally:
