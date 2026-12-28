@@ -1,0 +1,44 @@
+--- a/app/coding/task.h
++++ b/app/coding/task.h
+@@ -12,3 +12,3 @@
+ #define MU_TASK_RECORDS 128u /**< Record slots per history block, including pending diagnostics. */
+-#define MU_TASK_BYTES 524288u /**< Public payload bytes per history block. */
++#define MU_TASK_BYTES 2097152u /**< Public payload bytes per history block. */
+ #define MU_TASK_ACTION_BYTES 65536u /**< Per-batch action payload bytes. */
+--- a/adapters/actions/local_tools.c
++++ b/adapters/actions/local_tools.c
+@@ -12,2 +12,4 @@
+ #define TEXT(s) { (const unsigned char *)(s), sizeof(s) - 1u }
++#define STRING_LITERAL(n) #n
++#define CAP_STRING(n) STRING_LITERAL(n)
+ static const mu_tool_spec_t specifications[MU_LOCAL_COUNT] = {
+@@ -32,3 +34,3 @@
+     [MU_LOCAL_PROCESS] = { TEXT("bash"),
+-      TEXT("Bash with pipefail in . or a relative cwd. Approval per script. No sandbox, stdin or services. PATH=/usr/bin:/bin, locale C. Check exit. First 2048 bytes per stream, possible failure tail. Escaped bytes use \\\\ and \\xHH. If truncated, use read_job with log_job."),
++      TEXT("Bash with pipefail in . or a relative cwd. Approval per script. No sandbox, stdin or services. PATH=/usr/bin:/bin, locale C. Check exit. First " CAP_STRING(MU_PROCESS_CAPTURE_CAP) " bytes per stream, possible failure tail. Escaped bytes use \\\\ and \\xHH. If truncated, use read_job with log_job."),
+       TEXT("{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\",\"minLength\":1},\"cwd\":{\"type\":\"string\"}},\"required\":[\"command\",\"cwd\"],\"additionalProperties\":false}") },
+--- a/adapters/shared/local_limits.h
++++ b/adapters/shared/local_limits.h
+@@ -3,3 +3,3 @@
+ /* Shared by the service, local receipt and action encoders. */
+-#define MU_LOCAL_OUTPUT_CAP 32768u
++#define MU_LOCAL_OUTPUT_CAP 1048576u
+ #define MU_LOCAL_ARGUMENT_CAP 65536u
+--- a/environment/environment.h
++++ b/environment/environment.h
+@@ -12,3 +12,5 @@
+ #define MU_LOCAL_FILE_CAP 262144u /**< Maximum existing/resulting text-file bytes for mutation. */
+-#define MU_PROCESS_CAPTURE_CAP 2048u /**< Captured prefix bytes per output stream; excess is drained. */
++#ifndef MU_PROCESS_CAPTURE_CAP
++#define MU_PROCESS_CAPTURE_CAP 2048
++#endif
+ #define MU_PROCESS_FAILURE_TAIL_CAP 256u /**< Extra suffix bytes per overlong stream on a normal failed command. */
+--- a/adapters/actions/process.c
++++ b/adapters/actions/process.c
+@@ -7,5 +7,5 @@
+ #include <string.h>
+
+-#define RESULT_POOL 131072u
++#define RESULT_POOL 4194304u
+
+ typedef struct {

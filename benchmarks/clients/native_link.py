@@ -28,7 +28,6 @@ class Study(linked_host.Delivery):
     and returns only the current task and public launch inputs. The owner
     validates teardown and the independent grade before calling complete.
     """
-    codec = frames
     seconds = SECONDS
     flights = FLIGHTS
     flag = '--native-study'
@@ -104,7 +103,7 @@ class Study(linked_host.Delivery):
             tag, kind = self.pending
             name, payload = reply.split(b' ', 1)
             check(name == tag)
-            self.codec.answer(self.count+1, kind, payload)
+            frames.answer(self.count+1, kind, payload)
             self.count += 1
             self.pending = None
             self.incoming.put_nowait(payload)
@@ -124,8 +123,8 @@ class Study(linked_host.Delivery):
             self.pending, self.closed = b'grade', True
         else:
             tag, frame = raw.split(b' ', 1)
-            check(tag == self.codec.key(self.count+1))
-            self.pending = (tag, self.codec.question(self.count+1, frame))
+            check(tag == frames.key(self.count+1))
+            self.pending = (tag, frames.question(self.count+1, frame))
         return raw
 
     def _console(self, source, dest):
@@ -151,29 +150,18 @@ class Study(linked_host.Delivery):
                     ('deadline', (b'Timeout',)), ('failed', (b'Traceback', b'ValueError', b'OSError'))):
                     if any(s in line for s in signals):
                         self.marks.add(marker)
-                # Only the public synthetic D1 control can emit these fixed failure classes.
-                if self.slot is None and self.flag == '--cli-study':
-                    for category, signal in (
-                        ('watch', b'cannot watch Codex result'), ('unclaimed', b'unclaimed Codex observation'),
-                        ('reader', b'wrong Codex reader ancestry'), ('identity', b'unexpected hook process'),
-                        ('inode', b'different Codex result file'), ('open', b'unexpected Codex open event'),
-                        ('approval', b'missing Codex approval'), ('decision', b'unconfirmed Codex read decision'),
-                        ('feedback', b'unconfirmed Codex feedback'), ('competing', b'overlapping CLI requests'),
-                        ('completion', b'incomplete Codex exit')):
-                        if signal in line:
-                            self.marks.add(category)
                 transcript += line
                 continue
             tag, body = line[9:-1].removesuffix(b'\r').split(b' ', 1)
-            check(tag == self.codec.key(sent+1))
+            check(tag == frames.key(sent+1))
             raw = base64.b64decode(body, validate=True)
-            kind = self.codec.question(sent+1, raw)
+            kind = frames.question(sent+1, raw)
             if sent == 0:
                 self.outgoing.put_nowait(b'launch '+self.launch(bytes(transcript)))
                 check(self._wait() == b'start')
             self.outgoing.put_nowait(tag+b' '+raw)
             payload = self._wait()
-            self.codec.answer(sent+1, kind, payload)
+            frames.answer(sent+1, kind, payload)
             guest.write_reply(dest, tag, payload, linked_host.sha(payload))
             sent += 1
         check(sent > 0 and sent == self.count)
@@ -192,18 +180,6 @@ class Study(linked_host.Delivery):
         check(self.finished and self.proof and not self.failed.is_set())
         # The private result may never be logged or archived in the public repository.
         return self.proof
-
-
-class CliStudy(Study):
-    """The trusted caller selects the console before the first guest message."""
-    flag = '--cli-study'
-
-    def __init__(self, folder, run, pin, launch, *, slot=None):
-        import cli_frames
-        check(slot in (None, 'T1', 'T2', 'T3'))
-        super().__init__(folder, run, pin, launch, slot=slot)
-        self.codec = cli_frames
-        self.flights += cli_frames.MAX_RECORDS - frames.MAX_RECORDS
 
 
 def conversation(channel, admit, *, assignment=None):

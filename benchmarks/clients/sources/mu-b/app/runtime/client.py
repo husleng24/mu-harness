@@ -71,16 +71,30 @@ def outside(directory, ancestor):
     return all(identity(path) != origin for path in (directory, *directory.parents))
 
 
+def contains(directory, name, *, target=False):
+    """Check spelling with bounded memory. A target must exclude every case alias."""
+    found = False
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            if entry.name == name:
+                if not target:
+                    return True
+                found = True
+            elif target:
+                check(entry.name.lower() != name.lower(), "ambiguous target path")
+    return found
+
+
 def regular(directory, name, limit):
     with contextlib.ExitStack() as stack:
         parent = os.open(directory, DIRECTORY)
         stack.callback(os.close, parent)
         parts = name.split("/")
         for part in parts[:-1]:
-            check(part in os.listdir(parent), "input spelling mismatch")
+            check(contains(parent, part), "input spelling mismatch")
             parent = os.open(part, DIRECTORY, dir_fd=parent)
             stack.callback(os.close, parent)
-        check(parts[-1] in os.listdir(parent), "input spelling mismatch")
+        check(contains(parent, parts[-1]), "input spelling mismatch")
         fd = os.open(parts[-1], os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=parent)
         with os.fdopen(fd, "rb") as stream:
             before = os.fstat(fd)
@@ -112,10 +126,7 @@ def snapshot(root, spec, target):
             check(NAME.fullmatch(new) and len(new) < 256, "invalid target path")
             parent = root
             for part in new.split("/"):
-                entries = set(os.listdir(parent))
-                check(not any(n.lower() == part.lower() and n != part for n in entries),
-                      "ambiguous target path")
-                if part not in entries:
+                if not contains(parent, part, target=True):
                     break
                 parent /= part
                 check(parent != root / new and not parent.is_symlink() and parent.is_dir(), "target conflict")

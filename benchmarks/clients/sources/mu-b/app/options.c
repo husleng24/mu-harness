@@ -153,6 +153,7 @@ static int parse_run(int argc, char **argv, mu_run_options_t *out, int restricte
         (run.recall && (run.directory || run.task.scope.write || run.task.scope.exec))) return 0;
     if (!mu_task_candidate_scope(&run.task) || (run.task.candidate.output && (run.directory || run.recall))) return 0;
     if (run.task.plan) mu_task_restrict_plan(&run.task);
+    if (restricted && !run.task.max_tokens) run.task.max_tokens = 4096;
     if (run.check_feedback && (!run.actual || !run.task.scope.write)) return 0;
     *out = run; return 1;
 }
