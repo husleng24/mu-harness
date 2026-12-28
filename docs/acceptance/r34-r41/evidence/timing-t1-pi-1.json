@@ -1,0 +1,1 @@
+{"other_ms":59371,"position":"R41/T1/Pi","spans":{"deny":{"count":73,"total_ms":301433},"execute":{"count":96,"total_ms":709334},"model":{"count":70,"total_ms":173444},"read":{"count":2,"total_ms":4247},"write":{"count":19,"total_ms":57486}},"total_ms":1305315,"trace_sha256":"9de20fc5c4712926c4cbdda7ecc4d2b109946aacdd94cc8284703a38eb8babda","trial":1}
