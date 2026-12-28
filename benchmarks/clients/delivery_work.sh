@@ -49,6 +49,9 @@ for name in $names; do
         chmod 0700 "$target"
         test ! -L "$target/.git"
         test -d "$target/.git"
+        if [ "$name" = codex ] && [ "$vote" = study ]; then
+            mkdir -m 0555 "$target/.codex" "$target/.agents" || exit 1
+        fi
         /job view-client "$name" "$vote"
         mount --bind /src/.git /src/.git
         mount -o remount,bind,ro,nodev,nosuid,noexec /src/.git
