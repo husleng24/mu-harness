@@ -6,6 +6,7 @@ from pathlib import Path
 
 import cli_frames
 import codex_bridge
+import codex_observation
 import codex_patch
 import codex_session
 import guest
@@ -46,10 +47,10 @@ def setup(home, url, task, revision, deadline, tokens):
     guest.check(info.st_uid == 0 and info.st_mode == 0o100444 and info.st_size <= 1024, 'unapproved hooks')
     project = codex_patch.Project(revision)
     env, argv, config = command(home, url, task, hooks.read_bytes())
-    with codex_bridge.listener() as server:
+    with codex_bridge.listener() as server, codex_observation.monitor() as reads:
         def run(console, service, proc, exit_fd):
-            session = codex_session.Codex(console, project)
-            codex_bridge.pump(exit_fd, service, server, session, proc.pid)
+            session = codex_session.Codex(console, project, reads.expect)
+            codex_bridge.pump(exit_fd, service, server, session, proc.pid, reads)
             return session
         yield env, argv, config, (), run
 

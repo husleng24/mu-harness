@@ -14,6 +14,7 @@ if __name__ == '__main__':
     sys.path.insert(0, '/')
 import cli_stream
 import codex_feedback
+import codex_observation
 import guest
 import native_project
 import native_shell
@@ -51,9 +52,28 @@ def listener():
 def _verify(peer, parent):
     pid, uid, gid = native_shell._credentials(peer)
     guest.check(pid > 1 and uid == gid == UID and parent > 1, 'wrong hook peer')
+    return _process(pid, parent, nested=False)
+
+
+def _status(pid):
+    return dict(s.split(b':\t', 1) for s in (Path('/proc')/str(pid)/'status').read_bytes().splitlines()
+                if b':\t' in s)
+
+
+def _process(pid, parent, *, nested):
     proc = Path('/proc')/str(pid)
-    status = dict(s.split(b':\t', 1) for s in (proc/'status').read_bytes().splitlines() if b':\t' in s)
-    guest.check(int(status[b'PPid']) == parent and status[b'NoNewPrivs'] == b'1'
+    status = _status(pid)
+    ancestor = int(status[b'PPid'])
+    if nested:
+        # A foreground shell can have intermediate sandbox launchers. Its
+        # open is still blocked while we confirm the original CLI ancestor.
+        seen = {pid}
+        while ancestor != parent:
+            guest.check(ancestor > 1 and ancestor not in seen, 'wrong Codex reader ancestry')
+            seen.add(ancestor)
+            ancestor = int(_status(ancestor)[b'PPid'])
+    guest.check(parent > 1 and ancestor == parent and status[b'NoNewPrivs'] == b'1'
+                and all(list(map(int, status[k].split())) == [UID]*4 for k in (b'Uid', b'Gid'))
                 and int(status[b'CapEff'], 16) == 0 and not status[b'Groups'].strip()
                 and (proc/'cgroup').read_bytes() == b'0::/suite\n' and os.path.samefile(proc/'cwd', '/src')
                 and os.path.samefile(proc/'exe', '/usr/bin/python3'), 'unexpected hook process')
@@ -76,28 +96,29 @@ def handle(peer, deadline, session, parent):
     guest.check(peer.recv(1) == b'', 'extra CLI request')
     argv = _verify(peer, parent)
     guest.check(_live(peer), 'CLI caller gone')
-    if is_hook(argv):
-        guest.check(raw.startswith(b'H') and len(raw) > 1, 'missing hook')
-        reply = b'allow' if session.hook(raw[1:]) else b'deny'
-    else:
-        guest.check(raw == b'S', 'bad command request')
-        status, output = session.shell(argv[-1])
-        reply = bytes([status])+output
-    stream.send(reply)
+    guest.check(is_hook(argv) and raw.startswith(b'H') and len(raw) > 1, 'missing hook')
+    stream.send(b'allow' if session.hook(raw[1:]) else b'deny')
 
 
-def pump(exit_fd, http, server, session, parent):
-    """Serialize the two sources. A client cannot exit with unclaimed work."""
+def pump(exit_fd, http, server, session, parent, reads):
+    """Serialize transport, votes and observation delivery. No work can outlive the client."""
+    def identify(pid):
+        args = _process(pid, parent, nested=True)
+        guest.check(not is_hook(args), 'unexpected Codex reader')
+        return args[-1]
+
     channel = http.stream.peer
     while True:
-        ready, _, _ = select.select([exit_fd, channel, server], [], [], http.stream.remaining())
+        ready, _, _ = select.select([exit_fd, channel, server, reads.fd], [], [], http.stream.remaining())
         if not ready:
             raise TimeoutError('Codex session expired')
         guest.check(len(ready) == 1, 'overlapping CLI requests')
         if exit_fd in ready:
             guest.check(session.ready and not session.pending and session.patch is None, 'unfinished action')
             return
-        if server in ready:
+        if reads.fd in ready:
+            reads.handle(identify, session.shell)
+        elif server in ready:
             server.settimeout(http.stream.remaining())
             peer, _ = server.accept()
             with peer:
@@ -107,55 +128,43 @@ def pump(exit_fd, http, server, session, parent):
 
 
 def main(argv):
-    global stage
-    stage = 'identity'
     guest.identity(UID)
-    stage = 'guest'
     guest.check(sys.platform == 'linux' and sys.flags.isolated and Path('/privileged').is_file()
                 and Path('/suite').read_bytes() == b'r41\n' and Path('/cli-study').read_bytes() == b'codex\n'
                 and b'rdinit=/init' in Path('/proc/cmdline').read_bytes().split()
                 and Path('/proc/self/cgroup').read_bytes() == b'0::/suite\n' and Path.cwd() == Path('/src')
                 and os.path.samefile('/bin/bash', '/proof-shell'), 'dedicated CLI guest required')
-    stage = 'socket'
+    if not is_hook(argv):
+        reply = codex_observation.read(argv[-1])
+        guest.check(sys.stdout.buffer.write(reply[1:]) == len(reply)-1, 'incomplete command feedback')
+        sys.stdout.buffer.flush()
+        return reply[0]
     info = os.lstat(SOCKET)
     guest.check(stat.S_ISSOCK(info.st_mode) and info.st_uid == 0 and info.st_gid == UID
                 and stat.S_IMODE(info.st_mode) == 0o660, 'unverified guest listener')
-    stage = 'argv'
-    hook = is_hook(argv)
-    data = b'S'
-    if hook:
-        data = b'H'+sys.stdin.buffer.read(guest.BODY_BYTES+1)
-        guest.check(1 < len(data) <= guest.BODY_BYTES+1, 'invalid hook size')
-    stage = 'create'
+    data = b'H'+sys.stdin.buffer.read(guest.BODY_BYTES+1)
+    guest.check(1 < len(data) <= guest.BODY_BYTES+1, 'invalid hook size')
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
         stream = cli_stream.Stream(peer, time.monotonic_ns()+600_000_000_000)
         peer.settimeout(stream.remaining())
-        stage = 'connect'
         peer.connect(SOCKET)
-        stage = 'peer'
         pid, user, group = native_shell._credentials(peer)
         guest.check(pid > 1 and user == group == 0, 'missing guest supervisor')
         stream.send(data)
         peer.shutdown(socket.SHUT_WR)
-        stage = 'receive'
-        reply = stream.receive(131073)
-        stage = 'reply'
+        reply = stream.receive(5)
         peer.settimeout(stream.remaining())
         guest.check(not peer.recv(1), 'unexpected extra response')
-    if hook:
-        guest.check(reply in (b'allow', b'deny'), 'unconfirmed hook')
-        if reply == b'deny':
-            print(codex_feedback.DENIAL, file=sys.stderr)
-            return 2
-        return 0
-    guest.check(sys.stdout.buffer.write(reply[1:]) == len(reply)-1, 'incomplete command feedback')
-    sys.stdout.buffer.flush()
-    return reply[0]
+    guest.check(reply in (b'allow', b'deny'), 'unconfirmed hook')
+    if reply == b'deny':
+        print(codex_feedback.DENIAL, file=sys.stderr)
+        return 2
+    return 0
 
 
 if __name__ == '__main__':
     try:
         sys.exit(main(tuple(sys.argv)))
     except Exception:
-        print('helper stage '+stage, file=sys.stderr)
+        print('unavailable guest operation', file=sys.stderr)
         sys.exit(2)

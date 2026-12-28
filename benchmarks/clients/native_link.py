@@ -151,15 +151,17 @@ class Study(linked_host.Delivery):
                     ('deadline', (b'Timeout',)), ('failed', (b'Traceback', b'ValueError', b'OSError'))):
                     if any(s in line for s in signals):
                         self.marks.add(marker)
-                for label in ('noexit access denied sandbox launch absent missing timeout readonly bwrap blocked '
-                              'untrusted invalid create rejected refused shell bash seccomp apparmor landlock spawn '
-                              'network mount helper traceback argument couldnot exec namespace device path failed '
-                              'wrapper setting policy empty hook command execute protected unix socket cannot running '
-                              'stdin chunk blank atidentity atguest atsocket atargv atcreate atconnect atpeer atreceive '
-                              'atreply atshell unclassified plan erofs registry different projectro tempro gitro hascodex hasagents targets '
-                              'agents git codex jj gitconfig hooks home rootcodex rootagents tmpagents tmpcodex tmpgit projectcodex projectagents').split():
-                    if line.strip() == b'CONTROL '+label.encode():
-                        self.marks.add(label)
+                # Only the public synthetic D1 control can emit these fixed failure classes.
+                if self.slot is None and self.flag == '--cli-study':
+                    for category, signal in (
+                        ('watch', b'cannot watch Codex result'), ('unclaimed', b'unclaimed Codex observation'),
+                        ('reader', b'wrong Codex reader ancestry'), ('identity', b'unexpected hook process'),
+                        ('inode', b'different Codex result file'), ('open', b'unexpected Codex open event'),
+                        ('approval', b'missing Codex approval'), ('decision', b'unconfirmed Codex read decision'),
+                        ('feedback', b'unconfirmed Codex feedback'), ('competing', b'overlapping CLI requests'),
+                        ('completion', b'incomplete Codex exit')):
+                        if signal in line:
+                            self.marks.add(category)
                 transcript += line
                 continue
             tag, body = line[9:-1].removesuffix(b'\r').split(b' ', 1)

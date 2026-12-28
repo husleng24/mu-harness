@@ -21,7 +21,8 @@ class Codex:
     entering. Stop the guest on any error, failed delivery, or unresolved grant.
     The project must enforce a read-only client view outside an approved patch.
     """
-    def __init__(self, console, project):
+    def __init__(self, console, project, expect_shell):
+        self.expect_shell = expect_shell
         self.console, self.project = console, project
         self.turn, self.ready = 0, True
         self.actions, self.completed, self.pending = [], {}, {}
@@ -83,6 +84,7 @@ class Codex:
             # ambiguous match must never consume a neighbouring permission.
             _check(all('status' in row or pre['tool_input']['command'] != script
                        for pre, row in self.pending.values()))
+            self.expect_shell(script)
         self.pending[key] = item, record
         return True
 
@@ -113,42 +115,6 @@ class Codex:
             self.patch = None
             record['after_sha256'] = self.project.revision()
         else:
-            if 'status' not in record:
-                response = json.loads(raw).get('tool_response')
-                print('CONTROL noexit', flush=True)
-                for marker in feedback.cli_frames.guest.categories(str(response)).split():
-                    if marker.isalpha():
-                        print('CONTROL '+marker, flush=True)
-                for word in ('shell', 'bash', 'seccomp', 'apparmor', 'landlock', 'spawn', 'network', 'mount',
-                             'helper', 'traceback', 'argument', 'could not', 'exec', 'namespace', 'device', 'path',
-                             'failed', 'wrapper', 'setting', 'policy', 'empty', 'hook', 'command', 'execute',
-                             'protected', 'unix', 'socket', 'missing', 'cannot', 'running', 'stdin', 'chunk'):
-                    if word in str(response).lower():
-                        print('CONTROL '+word.replace(' ', ''), flush=True)
-                from pathlib import Path
-                import os, stat
-                if 'error building bubblewrap command' in str(response).lower():
-                    print('CONTROL plan', flush=True)
-                if 'read-only file system (os error 30)' in str(response).lower():
-                    print('CONTROL erofs', flush=True)
-                known = {"5a5cfab43f11a857":"agents","6bfffa47448cfde3":"git","4832753269e78f0c":"codex","e13a5353249cfb8d":"jj","5ebb5f5d01b7b5a2":"gitconfig","a580d45336ed59b0":"hooks","cd531b80397c8900":"home","ed8fc7c5f0500767":"rootcodex","60e69d9535f579e6":"rootagents","e8fbc9723b2ea7d0":"tmpagents","063cebc15e007869":"tmpcodex","9dddf21f25fb79fe":"tmpgit","57206e9d3b4679e5":"projectcodex","9fa971007ae9845c":"projectagents"}
-                root = Path('/tmp/codex-bwrap-synthetic-mount-targets-1004')
-                if root.exists() and stat.S_ISDIR(root.lstat().st_mode):
-                    print('CONTROL registry', flush=True)
-                    for entry in root.iterdir():
-                        if len(entry.name) == 16:
-                            print('CONTROL '+known.get(entry.name, 'different'), flush=True)
-                for path, tag in (('/src', 'projectro'), ('/tmp','tempro'), ('/src/.git','gitro')):
-                    if os.statvfs(path).f_flag & os.ST_RDONLY:
-                        print('CONTROL '+tag, flush=True)
-                for folder, tag in (('/src/.codex', 'hascodex'),('/src/.agents', 'hasagents')):
-                    if os.path.isdir(folder):
-                        print('CONTROL '+tag, flush=True)
-                if not response:
-                    print('CONTROL blank', flush=True)
-                for step in ('identity','guest','socket','argv','create','connect','peer','receive','reply'):
-                    if 'stage '+step in str(response):
-                        print('CONTROL at'+step, flush=True)
             _check('status' in record)
         self.completed[key] = feedback.completed(pre, raw, record.get('status'))
         record['post_sha256'] = _sha(raw)

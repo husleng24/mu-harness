@@ -49,11 +49,19 @@ for name in $names; do
         chmod 0700 "$target"
         test ! -L "$target/.git"
         test -d "$target/.git"
-        test "$name-$vote" = codex-study || exit 1
-        mkdir -m 0555 "$target/.aws" "$target/.codex" "$target/.agents" || exit 1
-        test -d "$target/.aws" && test -d "$target/.agents" && test -d "$target/.codex" || exit 1
+        if test "$vote" = study; then
+            # Give each client the same existing mount points before /src
+            # becomes read-only. Git never records empty directories.
+            for meta in .agents .aws .codex; do
+                test ! -L "$target/$meta"
+                if test ! -e "$target/$meta"; then mkdir -m 0555 "$target/$meta"; fi
+                test -d "$target/$meta"
+            done
+        fi
         /job view-client "$name" "$vote"
-        test -d /src/.aws && test -d /src/.agents && test -d /src/.codex || exit 1
+        if test "$vote" = study; then
+            for meta in .agents .aws .codex; do test -d "/src/$meta"; done
+        fi
         mount --bind /src/.git /src/.git
         mount -o remount,bind,ro,nodev,nosuid,noexec /src/.git
         mount --bind "$target" /mnt/app
@@ -65,6 +73,7 @@ for name in $names; do
         test ! -e /sys/fs/cgroup/joint-project
         test ! -e /run/mu-shell.sock
         test ! -e /run/codex-study.sock
+        test ! -e /run/codex-reads
         if [ "$rc" != 0 ]; then break 2; fi
     done
 done
