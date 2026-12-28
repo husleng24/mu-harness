@@ -291,6 +291,12 @@ def verify_matrix(head, version):
     return report
 
 
+# Only a public D1 synthetic control can follow these exact deployments.
+BATCH_PROBES = {
+    '409fe8507eaf255c8857df696334b3db584d5848': FINAL['B'],
+}
+
+
 def _history(head):
     source = _git('cat-file', 'blob', BASE+':'+WORKFLOW)
     _check(f'branches: [{BRANCH}]'.encode() in source and f"github.ref == 'refs/heads/{BRANCH}'".encode() in source)
@@ -351,9 +357,12 @@ def _history(head):
                 pins.add(pin)
                 last, report = commit, dict(failed=True, product='B')
                 continue
-            if parent in GRADER_DIAGNOSTICS or parent in CODEX_DIAGNOSTICS:
+            if parent in GRADER_DIAGNOSTICS or parent in CODEX_DIAGNOSTICS or parent in BATCH_PROBES:
                 grader = parent in GRADER_DIAGNOSTICS
-                if grader:
+                if parent in BATCH_PROBES:
+                    _check(phase == 'T' and products is FINAL and locked == FINAL['B'] and reclaimed
+                           and (slot, client) == ('D1', 'codex') and actual == BATCH_PROBES[parent])
+                elif grader:
                     _check(phase == 'T' and products is FINAL and locked == FINAL['B']
                            and (slot, client) == ('T1', 'calibration') and actual == GRADER_DIAGNOSTICS[parent])
                 else:

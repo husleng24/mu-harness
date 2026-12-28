@@ -401,3 +401,11 @@ python3 -IB benchmarks/goal/test_native_evidence.py
 原判题在 `/tmp` 留下一份收集补丁的独立克隆。只让 T1 的参考和实交路径在确认差异文件后、运行原验证器前离开并释放本次新建的临时目录。检查目录确已移除且可用块增加，不输出原始日志或具体释放字节数。空操作无需克隆。验证脚本、仓库、资源上限、三个客户端及其运行设置均未改。`runner_export.py clients B` 继续复现原树，`python3 -IB benchmarks/goal/runner_export.py clients-t1 B "$empty_overlay"` 覆盖同一基础树时仅 `grade.py`、`heldout_grade.py` 不同。归一化树摘要 `9d0d38b66fef015328b2e2a56e7badbcba42604d857e5d1e6185c7730bb91c1f` 从 `0f5e0ee` 后的 [T1 原始与参考重新校准](https://github.com/husleng24/mu-harness/actions/runs/52212920108/job/161460763997) 起仅用于 T1，T2、T3 仍逐字节绑定原树。驱动身份保持冻结，每次独立核实实际部署树及其历史。
 
 本地先复现收集未释放、旧树导出漂移及缺失转换约束。改动后 `python3 -B benchmarks/test_verify_goal.py` 与 `python3 -B -m unittest discover -s "$suite"` 逐个执行 `benchmarks/{goal,clients,diagnosis}`、`tests/{guest,restricted}`，分别通过 34、409、389、27、19、3 项。含三端 T1 树限定、拒绝直接从诊断进入付费及拒绝跨题复用。
+
+### Codex 同批回调
+
+[首试中断](trials.md#t1codex-首次派发中断)保留下来的 `proposal` 是工具在模型回复中的位置，`action` 是实际收到的回调序号。前两次为 (1,1)、(3,2)，因此至少三项，不知道整批数量。旧的两项控制不能覆盖这种调度。`codex_bridge.pump` 在有两个事件同时就绪时直接停止。要验证只读结果和另一个待审批钩子同时就绪时能否到达这个出口。
+
+[公开 D1 零费用复现](https://github.com/husleng24/mu-harness/actions/runs/52274263682/job/161658513976)恢复原 `clients B` 树，仍按发布历史、前序、角色和摘要核对，不下发 T。桌面 `python3 -IB benchmarks/goal/codex_batch.py "$private" "$folder"` 仅在受保护账本与本次中断的计量及事件摘要相符、无待核销请求时可用，不能启动付费试次。合成两轮沿用两次请求的独立仿真计量，首轮固定三个提议。只允许完整与短版 HEAD 查询，拒绝需审查的第三项。要求三项回传按 ID 对应，两个 Git 输出逐字节核对，拒绝没有执行，不改变工作区，独立判题仍为空操作结果。没有重放真实回复。
+
+新增测试最初因缺少历史分支、控制模块而失败。漏响应时计量器把内部异常包装成 `meter.Stopped`，按其公开契约断言传输阶段中止。`(cd benchmarks/clients && python3 -B -m unittest test_transport_control test_transport_session test_hosted_job)` 20 项通过，六组共 34、409、390、27、19、3 项通过。

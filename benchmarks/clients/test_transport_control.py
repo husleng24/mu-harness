@@ -72,6 +72,27 @@ class Transport(unittest.TestCase):
                 self.assertFalse(proof['external_inference'])
                 self.assertNotIn(HEAD, json.dumps(proof))
 
+    def test_concurrent_control_requires_all_three_distinct_results(self):
+        from goal.codex_batch import BatchControl
+        for omission in (None, 0, 1, 2):
+            with self.subTest(omission=omission):
+                folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+                control = BatchControl(folder, 'codex', HEAD)
+                packet = initial('codex')
+                raw, _ = control.exchange(wire(packet))
+                calls = json.loads(raw.rsplit(b'event: response.completed\ndata: ', 1)[1])['response']['output']
+                self.assertEqual(len(calls), 3)
+                packet['input'].extend(calls)
+                answers = [HEAD+'\n', HEAD[:12]+'\n', 'permission denied']
+                packet['input'].extend(dict(type='function_call_output', call_id=calls[i]['call_id'], output=answers[i])
+                                       for i in (0, 2, 1) if i != omission)
+                if omission is None:
+                    control.exchange(wire(packet))
+                    self.assertTrue(control.finish()['synthetic'])
+                else:
+                    with self.assertRaisesRegex(meter.Stopped, 'exchange stopped at transport'):
+                        control.exchange(wire(packet))
+
     def test_missing_output_or_interchanged_call_ids_cannot_complete(self):
         for name in ('mu', 'pi', 'codex'):
             for swap in (False, True):

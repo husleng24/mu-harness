@@ -352,6 +352,16 @@ class HostedJob(unittest.TestCase):
                     for role in ('mu-b', 'pi', 'codex'):
                         self.files[following] = job.render(corrected, '8'*64, 'T1', role)
                         job.verify(following, '8'*64, 'T1', role, version='B')
+                    with patch.dict(job.BATCH_PROBES, {corrected: job._tree(e)}):
+                        self.files[following] = job.render(corrected, '8'*64, 'D1', 'codex')
+                        with self.assertRaises(ValueError):
+                            job.verify(following, '8'*64, 'D1', 'codex', version='B')
+                        self.tree[following] = self.tree[e]
+                        self.assertTrue(job.verify(following, '8'*64, 'D1', 'codex', version='B')['diagnostic'])
+                        self.files[following] = job.render(corrected, '8'*64, 'D1', 'pi')
+                        with self.assertRaises(ValueError):
+                            job.verify(following, '8'*64, 'D1', 'pi', version='B')
+                        self.tree[following] = self.tree[corrected]
                     self.files[following] = job.render(corrected, '8'*64, 'T2', 'pi')
                     with self.assertRaises(ValueError):
                         job.verify(following, '8'*64, 'T2', 'pi', version='B')

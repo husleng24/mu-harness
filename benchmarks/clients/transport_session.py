@@ -22,6 +22,8 @@ def _mode(client, index, name, args, scope):
 
 
 class Cli:
+    counts = (2, 1, 1)
+
     def __init__(self, control, task):
         self.control, self.task = control, task
         self.client = control.client
@@ -33,7 +35,7 @@ class Cli:
             v.require(not observations, 'unexpected observations')
             cli_scope.check_open(self.client, body, self.task)
         else:
-            v.require(len(self.actions) == 2, 'incomplete control votes')
+            v.require(len(self.actions) == sum(self.counts[1:]), 'incomplete control votes')
             self.batch.check_feedback(body, observations)
             self.feedback = observations.copy()
         wire, receipt = self.control.exchange(body)
@@ -50,7 +52,7 @@ class Cli:
 
     def __call__(self, request):
         counts = cli_frames.desktop(request, self.task, self.post, self.vote)
-        v.require(counts == (2, 1, 1) and self.batch.consumed, 'incomplete CLI control')
+        v.require(counts == self.counts and self.batch.consumed, 'incomplete CLI control')
         return counts
 
     def finish(self, end):

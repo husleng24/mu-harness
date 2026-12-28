@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-28 `490882a` 后[三提议合成复现](connection.md#codex-同批回调)启动，查 `gh run view 52274263682 -R husleng24/mu-harness`、`r41-codex-batch-01`。正式账本有未关闭试次。`codex_batch.py status "$private"` 只读上次中断，不能恢复正式派发。
+
 - 2026-12-28 `7e17542` 后 [T1/Codex 首次派发中断](trials.md#t1codex-首次派发中断)。作业 `52272242168` 已清理。`r41-t1-codex-02` 和受保护账本有 1 个已结算请求、4 条放行记录，确认销毁端点。余额 ¥11.81917552。原始效果缺失，未登记有效结果或替代。禁止新首试和自动补跑。用公开 D1 离线复现调度问题。
 
 - 2026-12-28 `e3d1d98` 后 [T1/Codex 首次准备](trials.md#t1codex-准备中断)停在外部 TLS 握手，未派发，已确认清理。复核账本、费率后用 `409fe85` 再准备，检查 `gh run view 52272242168 -R husleng24/mu-harness` 和 `r41-t1-codex-02`。

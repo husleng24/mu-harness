@@ -23,8 +23,8 @@ def proposal(client, command):
     return 'bash', args
 
 
-def _calls(client):
-    for i, command in enumerate((READ, REFUSE)):
+def _calls(client, commands=(READ, REFUSE)):
+    for i, command in enumerate(commands):
         name, args = proposal(client, command)
         key = 'call_'+str(i)
         if client == 'codex':
@@ -82,10 +82,12 @@ class Control:
         v.require(index < 2 and state['pending'] == self.key and state['reserved'] == self.sim.terms['hold_units']
                   and protocol == protocol_for(self.client) and deadline == self.sim.deadline
                   and self.sim.digest == v.sha(raw), 'unconfirmed synthetic hold')
-        packet = v.parse(raw)
+        return 200, self.response(index, v.parse(raw))
+
+    def response(self, index, packet):
         if index:
             _feedback(packet, self.client, self.head)
-        return 200, _reply(self.client, index == 0)
+        return _reply(self.client, index == 0)
 
     def exchange(self, body):
         self.key = self.position.replace('/', '-')+'-1-'+str(len(self.sim.receipts)+1)
