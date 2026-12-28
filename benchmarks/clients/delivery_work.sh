@@ -54,7 +54,6 @@ for name in $names; do
         test -d "$target/.agents" && test -d "$target/.codex" || exit 1
         /job view-client "$name" "$vote"
         test -d /src/.agents && test -d /src/.codex || exit 1
-        echo CONTROL targets
         mount --bind /src/.git /src/.git
         mount -o remount,bind,ro,nodev,nosuid,noexec /src/.git
         mount --bind "$target" /mnt/app
