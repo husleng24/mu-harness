@@ -44,6 +44,8 @@ def execute(folder, *options, timeout):
         codes = re.findall(rb"^(?:GUEST_EXIT=|QEMU exit |VERIFIER_EXIT=)-?[0-9]{1,3}$", raw, re.M)
         print("Failed boot", result.returncode, [m for m in marks if m.lower().encode() in raw.lower()],
               codes, len(raw), v.sha(raw), flush=True)
+        from runner_probe import failed
+        failed(raw)
         raise ValueError("guest failed")
     return raw
 
