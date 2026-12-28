@@ -563,3 +563,9 @@ V1 `r40-v1-grade-06` 在[两个独立判题根中提供相同的回环地址](co
 ### T1/Codex 准备中断
 
 [首次准备](https://github.com/husleng24/mu-harness/actions/runs/52271454614/job/161649236468)读到公开镜像配置，Mac 端有 13 次完整收发，随后连续 3 次 `client_tls_eof`，均在外层握手时结束，未写入下一条报文，最外层报告 `ValueError`。没有 `boot.json` 和模型预留。确认私钥清除后 `gh run cancel 52271454614 -R husleng24/mu-harness`，[清理成功](evidence/runner-t1-codex-prepare-1.json)。账本该位置无放行记录，无扣费。不把准备中断归因于 Codex。使用相同配置[更换临时连接](https://github.com/husleng24/mu-harness/actions/runs/52272242168/job/161651838639)。
+
+### T1/Codex 首次派发中断
+
+[原作业](https://github.com/husleng24/mu-harness/actions/runs/52272242168/job/161651838639)存在[托管失败及清理记录](evidence/runner-t1-codex-1.json)和[原始计量及停点摘要](evidence/interrupted-t1-codex-1.json)。2026-12-28 UTC 10:12:00 已核销单次 5556 未命中输入、426 输出，计 ¥0.00726000。Mac 对首包与计量匹配。审批记录表明同批第 1 个提议获准普通执行，随后第 3 个提议需审查，已拒绝。两者均为 `exec_command`，没有 Git 授权。Mac 有 61 次响应头、60 次完整正文，最后收到 `ValueError`。客机阶段为 `built,disks,failed,prepared,source,view,work`，未到 `end,collection,exit`。GitHub 等待步骤失败，发布终态跳过，清理成功。专用客机停止，私钥已清除。没有收到普通执行的最终效果、第二轮观察、退出或判题。不能推断工作区是否改变。
+
+首个派发已消耗，付费账本合计 1207 请求、¥18.18082448，剩 ¥11.81917552，无预留和在途扣费。有效结果仍为 17，关账统计暂不含这笔。实际回调次序证实至少三提议，先前合成预检仅覆盖两项。后续只用 D1 合成输入验证外层监督程序，不重发真实请求。
