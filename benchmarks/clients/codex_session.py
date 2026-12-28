@@ -125,6 +125,16 @@ class Codex:
                              'protected', 'unix', 'socket', 'missing', 'cannot', 'running', 'stdin', 'chunk'):
                     if word in str(response).lower():
                         print('CONTROL '+word.replace(' ', ''), flush=True)
+                import re
+                text = str(response).lower()
+                words = set(re.findall('[a-z]+', text))
+                for tag in 'error message during preparing new process child request native denied manager current directory directoryentry setup read writing os cwd root src tmp temporary file system repo patch start logs log history etc bin sh bash wrapper input call metadata open invalid mkdir write working cache record terminal run home git snapshot scripts proc namespace env codex linux hardlink hardening creating symlink config output path permission user target tool touch command restricted temp executable pty failed spawn helper redirect operation status internal unified memory precondition resolve capture handler io lock directorycode cli create parsing bwrap arguments setting stamp chunk dir flag jail restrict update pid init mount project sandbox communication prep enter forbidden tty reading result execute protocol events data full shell context'.split():
+                    if tag in words and tag not in ('read','file','system'):
+                        print('CONTROL '+tag, flush=True)
+                if 'os error 30' in text:
+                    print('CONTROL erofs', flush=True)
+                if '/' in text:
+                    print('CONTROL slash', flush=True)
                 if not response:
                     print('CONTROL blank', flush=True)
                 for step in ('identity','guest','socket','argv','create','connect','peer','receive','reply'):

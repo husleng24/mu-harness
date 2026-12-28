@@ -156,7 +156,8 @@ class Study(linked_host.Delivery):
                               'network mount helper traceback argument couldnot exec namespace device path failed '
                               'wrapper setting policy empty hook command execute protected unix socket cannot running '
                               'stdin chunk blank atidentity atguest atsocket atargv atcreate atconnect atpeer atreceive '
-                              'atreply atshell unclassified').split():
+                              'atreply atshell unclassified erofs slash '
+                              'error message during preparing new process child request native denied manager current directory directoryentry setup read writing os cwd root src tmp temporary file system repo patch start logs log history etc bin sh bash wrapper input call metadata open invalid mkdir write working cache record terminal run home git snapshot scripts proc namespace env codex linux hardlink hardening creating symlink config output path permission user target tool touch command restricted temp executable pty failed spawn helper redirect operation status internal unified memory precondition resolve capture handler io lock directorycode cli create parsing bwrap arguments setting stamp chunk dir flag jail restrict update pid init mount project sandbox communication prep enter forbidden tty reading result execute protocol events data full shell context').split():
                     if line.strip() == b'CONTROL '+label.encode():
                         self.marks.add(label)
                 transcript += line
