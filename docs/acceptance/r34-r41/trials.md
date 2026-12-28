@@ -547,3 +547,9 @@ V1 `r40-v1-grade-06` 在[两个独立判题根中提供相同的回环地址](co
 ### T1/F 准备中断
 
 [首次准备](https://github.com/husleng24/mu-harness/actions/runs/52220970635/job/161486555359)的客户端已核验公开输入。Mac 端收完 52 个响应，下一次读取已保存分段时记录 `client_system_proxy,client_connecting,client_http_closed,ConnectionRefusedError`，本次连接未发出请求。观察点是系统本地代理连接，不能推断其拒绝原因。Mac 已释放私钥，`gh run cancel 52220970635 -R husleng24/mu-harness` 后复核[作业已取消和回收](evidence/runner-t1-f-prepare-1.json)。`Journal.native_intents("R41/T1/F",trial=1)` 为空，计量保持 1066 请求、¥17.55922176、预留 0，无未决，未消耗首试。经同一本地代理访问公开 GitHub API 恢复 HTTP 200。沿用相同执行树、判题和传输逻辑，仅更新公开前序与一次性身份后[再准备](https://github.com/husleng24/mu-harness/actions/runs/52221860858/job/161489421034)。
+
+### T1/F 首试
+
+[托管运行](https://github.com/husleng24/mu-harness/actions/runs/52221860858/job/161489421034)计 [1124 秒](evidence/runner-t1-f-1.json)，[独立判题](evidence/trial-r41-t1-f-1.json)原有 4/4，目标 0/5。停止原因 `budget`，交付 `none`，记为有效失败。共 70 个模型请求，¥0.33855476，[客户端用时](evidence/timing-t1-f-1.json) 598216 毫秒，重复提议 55 次，人工审批 0 次。[动作与审核](evidence/trace-r41-t1-f-1.json)和[托管回执](evidence/hosted-t1-f-1.json)已与独立账本复核，临时环境已回收。
+
+61 条在授权范围内的前台命令未改变工作树。154 个提议中 58 次拒绝，3 次执行出错，包括一次找不到 `rg`。最后一项没有回到后续模型输入。未观察到实质修改或提交，末次修改后复测不适用。模型请求占 127800 毫秒，执行提议至确认占 204856 毫秒，拒绝至确认占 147655 毫秒。区间包括传输和处理。

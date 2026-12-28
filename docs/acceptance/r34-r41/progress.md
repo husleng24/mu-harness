@@ -11,9 +11,11 @@
 | R38 | PASS | 586636e | [跨平台核对](evidence/b-r38.json)、[双端清单](evidence/b-matrix.json) | 无 | F 复测 |
 | R39 | PASS | 586636e | [三对实测及反例](diagnosis.md#r39-结论) | 无 | 保留未知项及大批量反例 |
 | R40 | PASS | 378b267 与 586636e | [冻结记录](candidate.md#冻结-c)、[D1 替代](trials.md#d1-c-单次替代)、[D2](trials.md#d2-c-首试)、[D3](trials.md#d3-c-首试)、[V 三对及采纳决定](candidate.md#采纳决定) | 无，未采纳 C | R41 复测 B 默认行为 |
-| R41 | DOING | 586636e 选为 F，双平台已验 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | 九次实测与总检 | [三题控制通过](trials.md#t1-重新校准)，按登记顺序从 T1/F 开始 |
+| R41 | DOING | 586636e 选为 F，双平台已验 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | 剩 8 次有效实测与总检 | [三题控制通过](trials.md#t1-重新校准)，已核对 T1/F，按登记顺序继续 |
 
 ## 恢复检查
+
+- 2026-12-28 [T1/F 首试](trials.md#t1f-首试)已核对，`diagnostic_driver.py audit` 通过。关账 16/24 有效，1136 请求、¥17.89777652，关账时无未决。剩 8 项。已启动 [R41/T1/Pi](https://github.com/husleng24/mu-harness/actions/runs/52228511055/job/161510652260)，复核 `r41-t1-pi-01` 与项目账本后续做。
 
 - 2026-12-28 `6b3ed84` 后 [T1/F 第一次准备中断](trials.md#t1f-准备中断)，账本无该位置派发，已清理。复核价目与原条件后启动 `db4c5e9`，以 `gh run view 52221860858 -R husleng24/mu-harness`、`r41-t1-f-02` 和唯一账本核对。有首个模型派发即记首试，不自动补跑。
 
