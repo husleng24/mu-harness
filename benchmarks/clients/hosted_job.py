@@ -296,6 +296,10 @@ def verify_matrix(head, version):
 BATCH_FROM = '270def65b93b06a1f959b4cfc725606fb1631da2'
 BATCH = bytes.fromhex('0fd53c0cd4b232d206aec44c8fbddc6e7be235314d99e148169a528f4ca98965')
 T1_BATCH = bytes.fromhex('0934a585de5261a74776a3f2c879c1c2dce9869b4fe689f593c52ccb4a0b145c')
+# This independent delivery build has no client identity or trial.
+# Its exact parent, commit and complete tree include the offline workflow.
+DELIVERY_BUILD = ('0f8860921b36f8be7c13b4a23d0de9bdedefa1b3', '8daee3d322d1894f1729405a88d6b097d2b450a8',
+                  '2d582fc8e56c21425edd39cab0223408ab4daa4c')
 # Only a public D1 synthetic control can follow these exact deployments.
 BATCH_PROBES = {
     '409fe8507eaf255c8857df696334b3db584d5848': FINAL['B'],
@@ -304,6 +308,7 @@ BATCH_PROBES = {
     'fac8313e58db2e7e8bd9edbc73a9d70e838f6fec': BATCH,
     '942bc69e9a143261007da348dbe84e22073f05cf': BATCH,
     '37b49ce4b4b6333013045938e80aa332bc485da1': BATCH,
+    DELIVERY_BUILD[1]: BATCH,
 }
 
 
@@ -325,6 +330,11 @@ def _history(head):
                 products = RECHECK
             # This exact Git object is an offline build, with no desktop
             # identity or trial. Keep all previously consumed pins.
+            if parent == DELIVERY_BUILD[0]:
+                _check((parent, commit, tree) == DELIVERY_BUILD and phase == 'T' and batch
+                       and products is FINAL and locked == FINAL['B'])
+                last, report = commit, None
+                continue
             if parent == BEFORE_C_BUILD:
                 _check(cached and commit == C_BUILD and _tree(commit) == C_TREE)
                 locked, last, report = C_TREE, commit, None

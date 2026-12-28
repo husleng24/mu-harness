@@ -67,6 +67,25 @@ class HostedJob(unittest.TestCase):
         self.assertEqual([report[k] for k in ('base', 'before', 'head', 'branch')],
                          [A, B, C, 'bench/r34-controls-01'])
 
+    def check_delivery_build(self, parent, build):
+        # A verified offline commit cannot admit a client, replace a
+        # previously consumed pin or supply a different product tree.
+        with patch.object(job, 'DELIVERY_BUILD', (parent, build, build)):
+            with self.assertRaises(ValueError):
+                job.verify(build, 'ac'*32, 'T2', 'pi', version='B')
+            with self.assertRaises(ValueError):
+                job.render(build, '9'*64, 'T2', 'pi')
+            next_head = 'bc'*20
+            with patch.dict(self.parents, {next_head: build}), patch.dict(self.tree), patch.dict(self.files):
+                self.files[next_head] = job.render(build, 'ac'*32, 'T2', 'pi')
+                self.tree[next_head] = self.tree[build]
+                job.verify(next_head, 'ac'*32, 'T2', 'pi', version='B')
+                self.tree[next_head] = b'100644 blob '+build.encode()+b'\tdifferent.py\0'
+                with self.assertRaises(ValueError):
+                    job.verify(next_head, 'ac'*32, 'T2', 'pi', version='B')
+        with patch.object(job, 'DELIVERY_BUILD', (parent, build, parent)), self.assertRaises(ValueError):
+            job.render(build, 'ac'*32, 'T2', 'pi')
+
     def test_other_paths_modes_and_history_are_frozen(self):
         self.files[B] = job.render(A, PIN, 'D1', 'mu-a')
         self.files[C] = job.render(B, NEXT, 'D2', 'mu-b')
@@ -368,6 +387,7 @@ class HostedJob(unittest.TestCase):
                             self.files[after] = job.render(following, '9'*64, 'T1', 'codex')
                             result = job.verify(after, '9'*64, 'T1', 'codex', version='B')
                             self.assertEqual(result['batch_tree_sha256'], job._tree(after).hex())
+                            self.check_delivery_build(after, final)
                             self.files[final] = job.render(after, 'ac'*32, 'T2', 'pi')
                             job.verify(final, 'ac'*32, 'T2', 'pi', version='B')
                             self.files[final] = job.render(after, 'ac'*32, 'T2', 'codex')

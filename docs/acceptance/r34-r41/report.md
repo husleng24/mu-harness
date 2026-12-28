@@ -350,3 +350,35 @@ CLI 版本、帮助、源码更新提示与最小示例符合预期。短链两�
 对照 [README](../../../README.md)、[部署入口](../../restricted.md)、[工作台](../../workbench.md)、[CLI](../../cli.md)、[架构](../../design.md)与[仓库运行契约](../../repository-runtime.md)。`mu run` 和 `mu tui` 以 `--runtime restricted` 进入 `app/runtime/command.c`，TUI 草稿也复用同一部署。`worker.c` 继续用 `mu_submission_open/run` 和 `mu_task_run`。动作、验证和导出分别确认。`client.py` 先核对派发及任务完成、监督清理、暂存摘要，再核对原输入和目标并发布。`supervisor.py` 独立负责进程组、计量和回收。当前能力需要预装部署和受信 stdio 模型程序。macOS 的受限命令运行在 Linux 客机里。CLI 和工作台的交付是批准的新补丁文件。
 
 `git diff --exit-code 586636e..d477e6c -- app environment mukernel include host adapters README.md docs/{repository-runtime,restricted,cli,workbench,design}.md CMakeLists.txt` 返回 0。其间仅有评测、文档和客机测试文件变化。`git diff --check`、`git diff --cached --check`、`git diff --check d499d13..HEAD` 与 `git diff --check 0735d53..HEAD` 均通过。此处是源码和合同复查，实际运行依据仍是上面的双平台记录。T 校准和进度见[试次记录](trials.md#t-判题控制)。
+
+## 合并前的交付修正
+
+研究版本 F 保持 `586636e`。`b03d46c` 将受限请求原有的 4096 输出上限提前到 CLI 和 TUI 的共同解析入口，用户在启动批准前看到实际值。执行端直接读取该值。原先窗口显示 0，实际派发 4096。清单检查逐项读取目录，保留精确拼写检查，对新增目标检查所有大小写冲突。命令时限的公开注释补全完整构建允许的 180000 毫秒。未修改单变量候选、冻结输入、模型接线、计分或判题规则。
+
+`tests/restricted/boundaries.py` 的新检查在原实现中有 3 处失败，覆盖两个界面默认上限和含 512 个无关同级条目的目录。修正后默认 4096、显式 513、拒绝启动时未派发、拼写和目标冲突均符合预期。`ctest --test-dir "$b" -R '^restricted_' --no-tests=error --output-on-failure` 通过三项。交付版的[独立 macOS 记录](evidence/pr-darwin.json)按源码、权限、摘要逐项匹配实际试验副本，550 个输入中 6 个相对 F 改变。在 Darwin arm64 的四个独立目录中，完整 Release、三个 Debug 分别通过 67、21、32、3 项，逐项比对 F 测试名。没有把交付版的结果计入 F。
+
+在原生 Mac 的项目根目录重放交付版矩阵，用单独的空目录保存输出。`darwin` 最后一个参数仅选择用于核对默认决策的对照组。
+
+```sh
+python3 -IB - <<'PY'
+import pathlib, sys, tempfile
+sys.path.insert(0, 'benchmarks')
+from goal import final_matrix as fm
+record = fm.d.load(fm.d.ROOT, 'evidence/pr-darwin.json')
+source, manifest = fm.inputs(record['commit'])
+assert fm.v.sha(fm.matrix.canonical(manifest)) == record['source_sha256']
+out = pathlib.Path(tempfile.mkdtemp(dir='/private/tmp'))
+print(out)
+details = {}
+for suite in fm.SUITES:
+    details.update(fm.darwin(source, out, suite, 'B'))
+fm.verify_results(fm.d.load(fm.d.ROOT, 'manifest.json'), 'B', 'darwin', details)
+for name in fm.v.CTEST:
+    assert set(details[name]['passed']) == set(record['details'][name]['passed'])
+    print(name, details[name]['total'])
+PY
+```
+
+### 交付前 Linux 首测
+
+同一 550 项输入在 [8daee3d](https://github.com/husleng24/mu-harness/actions/runs/52338108931/job/161874081675) 首测。Release 的 [123 项结果](evidence/pr-linux-initial.json)中 122 通过，`restricted_draft` 失败。客机退出 8，进程组为空。首测只保留了 CTest 失败名，无法从该记录确认是哪条 Python 断言。macOS 的 `ctest --test-dir "$b" -R '^restricted_draft$' --repeat until-fail:40 --output-on-failure` 连续 40 次通过。另控制小窗输入和放大的顺序，在旧二进制可复现 `tests/tui_restricted.py` 旧第 74 行断言失败。首次失败记录保留，不能由重复运行通过覆盖。

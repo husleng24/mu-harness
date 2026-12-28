@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-29 `b03d46c` 的[交付版原生记录](evidence/pr-darwin.json)已按 Git 内容重算。合成 D1 [0f88609](evidence/runner-codex-batch-5-endpoint.json) 在创建临时地址时超时，未发布 ready，已清理，零计费。离线 [8daee3d](evidence/pr-linux-initial.json) 未通过 `restricted_draft`。保留原始失败，在 [f1535d4](https://github.com/husleng24/mu-harness/actions/runs/52338833272/job/161876567320) 对同一输入加行号和 40 次压力对照。Mac 通过 40 次普通复测，刻意让放大和排队回车交错时复现提前打开审核。待修正和另行复验。
+
 - 2026-12-29 `7f91232` 后已核对 F 与交付前产品代码相同。单独修正受限启动授权显示、目录扫描内存与完整构建命令时限的说明。旧实现对 CLI/TUI 默认上限和宽目录三项断言失败，修改后 `ctest -R '^restricted_'` 三组通过，另在干净原生 macOS 目录实跑 67/21/32/3 项。550 个输入已逐项与独立副本比对。产品交付修正不回填冻结 F 的研究记录，下一步从提交重算输入摘要，独立报告 Linux 复验范围。
 
 - 2026-12-29 `5ed2567` 后，Mac 本地 262144 字节固定回复的第 3–6 段同时注入 EOF，完整重组通过。公开 D1 合成预检 [37b49ce](evidence/runner-codex-batch-5-attach.json) 首次连接前五次握手均 EOF，未发送应用报文，已取消、清理。再以独立端点 [0f88609](https://github.com/husleng24/mu-harness/actions/runs/52337378835/job/161871586045) 复验。两次仅允许离线合成报文，不派发模型，不解封任务。下一步核对 `r41-codex-batch-06` 的回执与清理。
