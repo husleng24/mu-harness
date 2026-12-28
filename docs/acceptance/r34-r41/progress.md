@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-29 `ba53208` 后在旧二进制停住小窗进程，让已输入文本和回车与放大重叠，稳定触发 `origina!` 断言。原普通用例保留。修改后按原有小窗规则消费待处理的输入，直至收到 `MU_KEY_IDLE` 再恢复草稿，期间仍处理取消和粘贴分隔符。Mac `ctest -R '^restricted_draft$' --repeat until-fail:40` 和 `ctest -R '^restricted_'` 分别通过 40 次及 3 组。下一步按新提交复验 550 个输入，研究版本 F 不变。
+
 - 2026-12-29 `b03d46c` 的[交付版原生记录](evidence/pr-darwin.json)已按 Git 内容重算。合成 D1 [0f88609](evidence/runner-codex-batch-5-endpoint.json) 在创建临时地址时超时，未发布 ready，已清理，零计费。离线 [8daee3d](evidence/pr-linux-initial.json) 未通过 `restricted_draft`。保留原始失败，在 [f1535d4](https://github.com/husleng24/mu-harness/actions/runs/52338833272/job/161876567320) 对同一输入加行号和 40 次压力对照。Mac 通过 40 次普通复测，刻意让放大和排队回车交错时复现提前打开审核。待修正和另行复验。
 
 - 2026-12-29 `7f91232` 后已核对 F 与交付前产品代码相同。单独修正受限启动授权显示、目录扫描内存与完整构建命令时限的说明。旧实现对 CLI/TUI 默认上限和宽目录三项断言失败，修改后 `ctest -R '^restricted_'` 三组通过，另在干净原生 macOS 目录实跑 67/21/32/3 项。550 个输入已逐项与独立副本比对。产品交付修正不回填冻结 F 的研究记录，下一步从提交重算输入摘要，独立报告 Linux 复验范围。

@@ -1,4 +1,6 @@
 """Edit one restricted task before any controller contact or approval."""
+import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -62,21 +64,34 @@ def check():
             ui.close()
         task.unlink()
 
-        ui = open_editor(root, "original", (8, 38))
-        try:
-            ui.wait(b"Window too small")
-            ui.send(b"\r")
-            ui.resize(30, 100)
-            ui.wait(b"Restricted task")
-            ui.wait(b"original")
-            ui.send(b"\x7f!\r")
-            ui.wait(b"Type yes")
-            assert task.read_bytes() == b"origina!"
-            ui.send(b"no\r")
-            ui.finish()
-        finally:
-            ui.close()
-        task.unlink()
+        for forced in (False, True):
+            ui = open_editor(root, "original", (8, 38))
+            try:
+                ui.wait(b"Window too small")
+                if forced:
+                    # Stop the editor so resize can overtake already queued input.
+                    # Neither text nor Enter typed in the small window may reach review.
+                    os.kill(ui.pid, signal.SIGSTOP)
+                    pid, state = os.waitpid(ui.pid, os.WUNTRACED)
+                    assert pid == ui.pid and os.WIFSTOPPED(state)
+                    try:
+                        ui.send(b"x\r")
+                        ui.resize(30, 100)
+                    finally:
+                        os.kill(ui.pid, signal.SIGCONT)
+                else:
+                    ui.send(b"\r")
+                    ui.resize(30, 100)
+                ui.wait(b"Restricted task")
+                ui.wait(b"original")
+                ui.send(b"\x7f!\r")
+                ui.wait(b"Type yes")
+                assert task.read_bytes() == b"origina!"
+                ui.send(b"no\r")
+                ui.finish()
+            finally:
+                ui.close()
+            task.unlink()
 
         ui = open_editor(root, "keep this")
         try:
