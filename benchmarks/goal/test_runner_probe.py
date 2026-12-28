@@ -65,6 +65,7 @@ class Signals(unittest.TestCase):
         program = b'header\n'+probe.runner.grader.grade.put('tests/test.sh', self.script).encode()+b'original tail'
         result = probe.observe_go(program, self.script, b'observer')
         self.assertTrue(result.startswith(b'header\n'))
+        self.assertIn(b'mkdir -m 700 /mnt/tmp/grade-streams', result)
         self.assertTrue(result.endswith(b'original tail'))
         expected = self.script.replace(b' | tail', b' | python3 -IB /tests/signals.py 1 | tail', 1)
         expected = expected.replace(b' | cat', b' | python3 -IB /tests/signals.py 2 | cat', 1)
@@ -94,6 +95,20 @@ class Signals(unittest.TestCase):
         reports.symlink_to(folder/'other')
         with self.assertRaises(ValueError):
             read()
+
+    def test_diagnostic_streams_can_be_kept_outside_report_cleanup(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        output, retained = root/'reports', root/'separate'
+        output.mkdir()
+        retained.mkdir()
+        key = signals.STREAMS[0]
+        (retained/key).write_bytes(b'file.go:7:3: undefined: example')
+        data = signals.inspect(output, io.BytesIO(), streams=retained)
+        self.assertEqual(data[key]['go_undefined'], 1)
+        self.assertNotIn('example', str(data))
+        (output/key).write_bytes(b'x')
+        with self.assertRaises(ValueError):
+            signals.inspect(output, io.BytesIO(), streams=retained)
 
     def test_copy_does_not_truncate_the_verifier_pipeline(self):
         for data in (b'a'*33, b'a'*34, b'c'*350000):

@@ -383,3 +383,5 @@ python3 -IB benchmarks/goal/test_native_evidence.py
 [第三次非计分定位](https://github.com/husleng24/mu-harness/actions/runs/52205517169/job/161436992960)仅在专用诊断副本的两个 Go JSON 流过滤前，各加一次字节转发。在客机内每条流最多保留 8 MiB 加一个超限标志字节，原流完整转发，超限不提供部分计数。诊断可能影响时间，禁止用作正式校准或计分。去除两处转发后的脚本和已封存脚本逐字节一致，正式输入树未变。分类发生在判题后，只经双向认证连接传输计数和脱敏回执。新增的两个单测最初因缺少实现报错，修正后 `python3 -B benchmarks/goal/test_runner_probe.py` 9 项通过。
 
 [第三次定位](evidence/runner-t1-probe-3.json)未得到诊断回执，客机已停止，临时文件已清理。重看判题结束时的报告归档发现，额外流会被移动到 `reports` 下。合成目录重放时出现 `KeyError`，旧读取程序无法在该位置找到观察文件。无客机原始日志，不能断言是当次唯一原因。观察程序现在核对原位置和已归档位置，出现两份、父目录链接或文件链接均停止。`python3 -B benchmarks/goal/test_runner_probe.py` 10 项通过。[再次定位](https://github.com/husleng24/mu-harness/actions/runs/52206477645/job/161440046006)仅改这段读数逻辑及一次性连接身份。
+
+[第四次定位](evidence/runner-t1-probe-4.json)同样没有回执，作业已回收。增加报告目录查找不足以解决，原假设未验证。后续[仅诊断作业](https://github.com/husleng24/mu-harness/actions/runs/52208086793/job/161445209582)在临时客机内单设诊断目录，不让报告归档过程移动被检查的流，同时记录固定的准备、组装、客机结束、判题回执、读取计数和完整核验阶段名。继续拒绝链接或重复文件，要求两份流均在。`python3 -B benchmarks/goal/test_runner_probe.py` 先复现无独立目录且接口不接受新目录。调整后保留原先安装顺序，11 项通过。

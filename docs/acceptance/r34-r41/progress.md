@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-28 `e074c69` 后 T1 第四次定位失败并回收，未判断具体失败阶段。[新增固定阶段标记](connection.md#t1-参考修复检查) `41dad81` 已启动，核对 `gh run view 52208086793 --repo husleng24/mu-harness` 和 `r41-t1-grade-probe-05`。无模型请求，余 ¥12.44077824。
+
 - 2026-12-28 `f2650df` 后 T1 第三次定位无回执、已清理。[修正归档位置的定位作业](connection.md#t1-参考修复检查) `d2375d1` 已启动。核对 `gh run view 52206477645 --repo husleng24/mu-harness` 与 `r41-t1-grade-probe-04`。实测历史仍为 18 条，余 ¥12.44077824。
 
 - 2026-12-28 `d477e6c` 后核实 T1 的三处标记为构建失败汇总，诊断已回收。[第三次定位](https://github.com/husleng24/mu-harness/actions/runs/52205517169/job/161436992960)对应 `r41-t1-grade-probe-03`，`gh run view 52205517169 --repo husleng24/mu-harness`。完成 [F 源码和合同复查](report.md#f-与-a-交付前复核)。六组 34、404、389、27、19、3 项通过。无正式 T 请求，余 ¥12.44077824。

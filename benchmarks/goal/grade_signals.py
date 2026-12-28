@@ -128,19 +128,20 @@ def counts(data, source=None):
                if (n := sum(1 for _ in re.finditer(pattern, text, re.I)))}}
 
 
-def inspect(root, stream, source=None):
+def inspect(root, stream, source=None, *, streams=None):
     results = {'verifier': counts(stream.read(CAP+1), source)}
     for name in LOGS:
         path = root/name
         if name in STREAMS:
-            # The final report organizer may move the stream after scoring.
-            moved = root/'reports'/name
-            if moved.parent.is_symlink() or moved.is_symlink() or path.is_symlink():
+            options = [path, root/'reports'/name]
+            if streams is not None:
+                options.append(streams/name)
+            if any(f.parent.is_symlink() or f.is_symlink() for f in options):
                 raise ValueError('linked diagnostic stream')
-            if moved.exists():
-                if path.exists():
-                    raise ValueError('duplicate diagnostic stream')
-                path = moved
+            found = [f for f in options if f.exists()]
+            if not found:
+                continue
+            path, = found
         if not path.parent.is_symlink() and not path.is_symlink() and path.is_file():
             with path.open('rb') as log:
                 results[name] = counts(log.read(CAP+1), source)
@@ -162,8 +163,9 @@ def capture(reader, writer, copy):
 
 
 if __name__ == '__main__':
+    streams = Path('/tmp/grade-streams')
     if len(sys.argv) == 2 and sys.argv[1] in ('1', '2'):
-        path = Path('/logs/verifier')/STREAMS[int(sys.argv[1])-1]
+        path = streams/STREAMS[int(sys.argv[1])-1]
         with path.open('xb') as output:
             capture(sys.stdin.buffer, sys.stdout.buffer, output)
         sys.exit(0)
@@ -174,4 +176,4 @@ if __name__ == '__main__':
             raise ValueError('invalid reference')
         with reference.open('rb') as stream:
             source = additions(stream.read(CAP))
-    print('SIGNALS', json.dumps(inspect(Path('/logs/verifier'), sys.stdin.buffer, source), sort_keys=True))
+    print('SIGNALS', json.dumps(inspect(Path('/logs/verifier'), sys.stdin.buffer, source, streams=streams), sort_keys=True))
