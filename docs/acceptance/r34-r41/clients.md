@@ -77,7 +77,7 @@ PY
 
 ~~~sh
 set -eu
-python3 -B benchmarks/clients/test_transport.py
+python3 -B benchmarks/clients/test_client_transport.py
 python3 -IB benchmarks/clients/preflight.py --cache "$CACHE"
 python3 -IB benchmarks/clients/preflight.py --cache "$CACHE" \
   --inputs "$INPUTS" --runtime-inputs "$RUNTIME"

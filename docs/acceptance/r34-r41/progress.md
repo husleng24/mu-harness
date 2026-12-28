@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-28 `b5f69e0` 后修正 macOS 子进程加载同名 `test_transport` 导致错误模块的回归。重放 `(cd benchmarks/goal && python3 -B -m unittest test_transport.Gate.test_hard_stop test_transport.Gate.test_metered_protocols test_control_driver)`，之前 1 错误 1 失败，明确限定模块后 5 项通过，重命名的客户端测试 13 项通过。六套回归 34、399、375、27、19、3 项均通过，`git diff --check` 通过。Codex 的 `52192703689` 仍需核对，先检查 `r41-control-codex-02`，不要重复启动。未改测量输入，¥12.44077824 可用。
+
 - 2026-12-28 `2fda74a` 后第二次定位确认登录 shell 快照无匹配授权，停止且已清理。只在客机 Codex 配置禁用自动快照。旧 μ、Pi 两个非计分控制[归档](evidence/pre-snapshot/registration.json)，须在新树重新验证。实测账本无变化，余 ¥12.44077824，无预留，无未决。`abea81c` 已启动 [同输入 D1 Codex 验证](https://github.com/husleng24/mu-harness/actions/runs/52192703689/job/161395938955)。用 `gh run view 52192703689 --repo husleng24/mu-harness` 核对 `r41-control-codex-02`。
 
 - 2026-12-28 `e39605d` 后首次非计分定位复现 Codex 在出现 shell 请求、尚未观察到钩子时中断，已清理。`test_control_driver.py` 3 项通过，覆盖独立复核拒绝诊断记录。总检 `PARTIAL`，15/24 有效，无预留，¥12.44077824 可用。`3187bb5` 已启动 [第二次固定标记定位](https://github.com/husleng24/mu-harness/actions/runs/52191974100/job/161393583614)。用 `gh run view 52191974100 --repo husleng24/mu-harness` 核对 `r41-control-codex-probe-02`。

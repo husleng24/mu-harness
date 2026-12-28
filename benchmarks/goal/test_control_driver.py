@@ -30,7 +30,8 @@ class Control(unittest.TestCase):
             driver.review(None, None, 'Codex')
 
     def test_replay_rejects_a_probe_even_with_a_valid_endpoint(self):
-        from goal import control_evidence
+        with patch.object(sys, 'path', sys.path.copy()):
+            from goal import control_evidence
         job = dict(control=True, product='B', diagnostic=True)
         record = dict(hosted=dict(deployment=job), details=dict(transport={}), checks=dict(transport=True), control={})
         with patch.object(control_evidence.hosted_proof, '_endpoint', return_value='1'*11), \
