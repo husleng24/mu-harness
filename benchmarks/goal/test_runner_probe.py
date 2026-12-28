@@ -73,6 +73,28 @@ class Signals(unittest.TestCase):
             with self.assertRaises(ValueError):
                 probe.observe_go(program, wrong, b'observer')
 
+    def test_diagnostic_streams_follow_final_report_move_once(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        reports = folder/'reports'
+        reports.mkdir()
+        key = signals.STREAMS[0]
+        (reports/key).write_bytes(b'file.go:2:3: undefined: example')
+        read = lambda: signals.inspect(folder, io.BytesIO())
+        self.assertEqual(read()[key]['go_undefined'], 1)
+        (folder/key).touch()
+        with self.assertRaises(ValueError):
+            read()
+        (folder/key).unlink()
+        (reports/key).rename(folder/'origin')
+        (reports/key).symlink_to(folder/'origin')
+        with self.assertRaises(ValueError):
+            read()
+        (reports/key).unlink()
+        reports.rename(folder/'other')
+        reports.symlink_to(folder/'other')
+        with self.assertRaises(ValueError):
+            read()
+
     def test_copy_does_not_truncate_the_verifier_pipeline(self):
         for data in (b'a'*33, b'a'*34, b'c'*350000):
             received, saved = io.BytesIO(), io.BytesIO()

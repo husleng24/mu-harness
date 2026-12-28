@@ -40,6 +40,8 @@ RECHECK = {
 }
 # Only for the failed T1 calibration and its reviewed non-scoring observer.
 GRADER_DIAGNOSTICS = {
+    '580580c7338394c9a8788ff5ddbced52fca2e690':
+        bytes.fromhex('6079ab4ef468aa84317629428ae4672eeeae928b7b07b128e17f172888e65282'),
     '5d4803176023279313b1f05906be7309d00d3ed0':
         bytes.fromhex('312c6872be6075db1408f905f2cf4aefcfa09b8fe1f0394d23de6f0e1bf86c5f'),
     '0aabdbb98c181612df492bf6b2a03ee057c3c1e9':
