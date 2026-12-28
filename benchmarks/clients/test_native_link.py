@@ -17,6 +17,14 @@ from clients import attempt_capture
 class Conversation(unittest.TestCase):
     setUp = test_native_channel.LinkedNative.setUp
 
+    def test_diagnostic_marks_are_fixed_and_not_added_for_held_out_jobs(self):
+        for slot in (None, 'T1'):
+            study = Mock(slot=slot, flag='--cli-study', marks=set())
+            study.failed.is_set.return_value = False
+            with self.assertRaises(ValueError):
+                link.Study._console(study, BytesIO(b'unknown: unclaimed Codex observation SECRET\n'), BytesIO())
+            self.assertEqual(study.marks, {'unclaimed'} if slot is None else set())
+
     def test_native_receipts_through_console_and_authenticated_link(self):
         self.exercise(None)
 

@@ -307,7 +307,7 @@ class HostedJob(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     job.verify(e, '4'*64, 'D1', 'pi', version=bad)
             self.assertTrue(job.verify(e, '4'*64, 'D1', 'pi', version='B')['control'])
-            with patch.dict(job.FAILED_EXPORTS, {e: job._tree(e)}), patch.dict(self.files):
+            with patch.dict(job.PRIOR_CLIENTS, {e: ('mu-b', job._tree(e))}), patch.dict(self.files):
                 self.files[e] = job.render(offline, '4'*64, 'D1', 'mu-b')
                 with self.assertRaises(ValueError):
                     job.verify(e, '4'*64, 'D1', 'mu-b', version='B')
@@ -315,7 +315,7 @@ class HostedJob(unittest.TestCase):
                     job.render(e, '4'*64, 'D1', 'mu-b')
                 self.files[f] = job.render(e, '5'*64, 'D1', 'mu-b')
                 self.assertTrue(job.verify(f, '5'*64, 'D1', 'mu-b', version='B')['control'])
-                with patch.dict(job.FAILED_EXPORTS, {e: b'x'*32}), self.assertRaises(ValueError):
+                with patch.dict(job.PRIOR_CLIENTS, {e: ('mu-b', b'x'*32)}), self.assertRaises(ValueError):
                     job.verify(f, '5'*64, 'D1', 'mu-b', version='B')
             self.files[f] = job.render(e, '5'*64, 'D1', 'codex')
             job.verify(f, '5'*64, 'D1', 'codex', version='B')

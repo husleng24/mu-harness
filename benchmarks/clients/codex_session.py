@@ -21,7 +21,8 @@ class Codex:
     entering. Stop the guest on any error, failed delivery, or unresolved grant.
     The project must enforce a read-only client view outside an approved patch.
     """
-    def __init__(self, console, project):
+    def __init__(self, console, project, expect_shell):
+        self.expect_shell = expect_shell
         self.console, self.project = console, project
         self.turn, self.ready = 0, True
         self.actions, self.completed, self.pending = [], {}, {}
@@ -83,6 +84,7 @@ class Codex:
             # ambiguous match must never consume a neighbouring permission.
             _check(all('status' in row or pre['tool_input']['command'] != script
                        for pre, row in self.pending.values()))
+            self.expect_shell(script)
         self.pending[key] = item, record
         return True
 

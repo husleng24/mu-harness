@@ -144,7 +144,7 @@ def machine(inputs, profile):
 
 CLI_MODULES = ("cli_frames.py", "cli_http.py", "cli_paths.py", "cli_process.py", "cli_stream.py", "pi_bridge.py", "pi_files.py",
                "pi_job.py", "pi_session.py", "pi_callback.mjs", "pi_extension.mjs", "pi_operations.mjs",
-               "codex_job.py", "codex_session.py", "codex_bridge.py", "codex_feedback.py", "codex_patch.py")
+               "codex_job.py", "codex_session.py", "codex_bridge.py", "codex_observation.py", "codex_feedback.py", "codex_patch.py")
 
 
 def assignment(task, cli):

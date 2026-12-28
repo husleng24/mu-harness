@@ -1,5 +1,4 @@
 """Ordinary socket pairs and simulated authenticated process facts only."""
-from concurrent.futures import ThreadPoolExecutor
 import socket
 import time
 import unittest
@@ -25,15 +24,10 @@ class Bridge(unittest.TestCase):
         link.handle(self.peer, self.end, self.session, 888)
         return self.client.receive()
 
-    def test_command_uses_only_authenticated_argv(self):
-        self.session.shell.return_value = 3, b'a'*131072
-        self.client.send(b'S')
-        self.client.peer.shutdown(socket.SHUT_WR)
-        with ThreadPoolExecutor(1) as pool:
-            reading = pool.submit(self.client.receive)
-            link.handle(self.peer, self.end, self.session, 888)
-            self.assertEqual(reading.result(), b'\x03'+b'a'*131072)
-        self.session.shell.assert_called_once_with('git status')
+    def test_hook_socket_never_accepts_shell_requests(self):
+        with self.assertRaises(ValueError):
+            self.send(b'S')
+        self.session.shell.assert_not_called()
         self.session.hook.assert_not_called()
 
     def test_wrong_kind_cannot_act(self):
@@ -75,6 +69,27 @@ class Bridge(unittest.TestCase):
                      ('/bin/bash', '-ic', 'ls'), ('/bin/bash', '-c', ''), ('/bin/bash', '-c', 'x'*65537)):
             with self.assertRaises(ValueError):
                 link.is_hook(args)
+
+    def test_reader_must_descend_from_client_with_measured_identity(self):
+        uid = (str(link.UID).encode()+b'\t')*4
+        facts = {b'PPid': b'12', b'Uid': uid, b'Gid': uid, b'NoNewPrivs': b'1',
+                 b'CapEff': b'0', b'Groups': b''}
+        def read(path):
+            return {'cgroup': b'0::/suite\n',
+                    'cmdline': b'/usr/bin/python3\0-IB\0/bin/bash\0-lc\0git status\0'}[path.name]
+        ancestry = {13: facts, 12: {b'PPid': b'11'}, 11: {b'PPid': b'1'}}
+        with patch.object(link, '_status', side_effect=ancestry.__getitem__), \
+                patch.object(link.Path, 'read_bytes', read), patch.object(link.os.path, 'samefile', return_value=True):
+            self.assertEqual(link._process(13, 11, nested=True), self.process)
+            with self.assertRaises(ValueError):
+                link._process(13, 11, nested=False)
+            with self.assertRaises(ValueError):
+                link._process(13, 10, nested=True)
+            for field in (b'Uid', b'Gid', b'NoNewPrivs'):
+                with patch.dict(facts, {field: b'0'}), self.assertRaises(ValueError):
+                    link._process(13, 11, nested=True)
+            with patch.dict(ancestry[12], {b'PPid': b'13'}), self.assertRaises(ValueError):
+                link._process(13, 11, nested=True)
 
     def test_bad_identity_never_binds(self):
         with patch.object(link.native_project, '_guest', side_effect=ValueError), \

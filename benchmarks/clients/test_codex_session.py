@@ -27,7 +27,8 @@ class Session(unittest.TestCase):
         self.console.vote.return_value = b'execute'
         self.project.revision.return_value = '0'*64
         self.project.run.return_value = 2, b'no'
-        self.client = cs.Codex(self.console, self.project)
+        self.expect = Mock()
+        self.client = cs.Codex(self.console, self.project, self.expect)
         self.client.post(body())
 
     def test_out_of_order_commands_join_by_original_id_and_literal_script(self):
@@ -35,6 +36,7 @@ class Session(unittest.TestCase):
         self.console.vote.return_value = b'git'
         other = dict(key='two', command='git add file')
         self.assertTrue(self.client.hook(event(**other)))
+        self.assertEqual([x.args[0] for x in self.expect.call_args_list], ['ls', 'git add file'])
         self.assertEqual(self.client.shell('git add file'), (2, b'no'))
         self.project.run.assert_called_once_with('git add file', 120000, delivery=True)
         self.assertEqual(self.client.shell('ls'), (2, b'no'))
@@ -66,6 +68,7 @@ class Session(unittest.TestCase):
         self.assertFalse(self.client.hook(event()))
         self.client.post(body(('one', 'Command blocked by PreToolUse hook: permission denied', False)))
         self.assertEqual(self.project.mock_calls, [])
+        self.expect.assert_not_called()
         with self.assertRaises(ValueError):
             self.client.shell('ls')
 
@@ -78,6 +81,14 @@ class Session(unittest.TestCase):
         self.project.run.assert_not_called()
         self.client.post(body(('one', 'applied', True)))
         self.assertEqual(self.client.actions[0]['after_sha256'], '0'*64)
+
+    def test_receipt_unavailable_does_not_allow_the_action(self):
+        self.expect.side_effect = OSError
+        with self.assertRaises(OSError):
+            self.client.hook(event())
+        with self.assertRaises(ValueError):
+            self.client.shell('ls')
+        self.project.run.assert_not_called()
 
     def test_unfinished_patch_blocks_further_work(self):
         self.console.vote.return_value = b'write'

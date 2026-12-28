@@ -38,12 +38,6 @@ RECHECK = {
     'B': bytes.fromhex('a4d7e231b5243ae727c54d5e297a70036de5809466d63307f79ddd7115b5b1b7'),
     'C': bytes.fromhex('8f15be20e65781e95b3dbec331e0c11a2705e7a74b7f72a7ffdefa045e968d45'),
 }
-# These jobs stopped before the public endpoint was ready. Account for
-# their consumed certificate pins without admitting them as evidence.
-FAILED_EXPORTS = {
-    '1c9880a93a698f1c881dcd9b45a88ca1565387a6':
-        bytes.fromhex('fe6a90d2b136ec1838c8b1e755603bb3399e2d9c8e0a9ca41da09957f669886c'),
-}
 # The public D1 probe emits only fixed failure sites and cannot certify a client.
 CODEX_DIAGNOSTICS = {
     '90714e3608435f442fc96d8769c654969720e224':
@@ -69,19 +63,23 @@ CODEX_DIAGNOSTICS = {
     'a3dac2b72dc7068605618ee13e860d317718f3cb':
         bytes.fromhex('bf5fc657c769b96a3b1e3fa01c22033e13fcf520c8e612fc30f97ac70dee7ade'),
 }
-# The first two controls and the failing Codex launch predate the
-# snapshot setting. Preserve their exact pins but certify none of them.
-PRIOR_CLIENTS = {
-    '76b2a1a113e63c5bd51c7e57574f0142c749a432': 'mu-b',
-    'f72375fc0609ba86693f5006d48666dbdb2dcc05': 'pi',
-    'a3dac2b72dc7068605618ee13e860d317718f3cb': 'codex',
-}
+# Preserve the client, complete input tree and consumed pin of every D1
+# job superseded or stopped before certification. None counts as evidence.
 PRIOR_TREE = bytes.fromhex('2f79e7460f40da12d2f2a08453ebcd94fcb158a2b83ad0a23b5b8d5f7e0e5e95')
+PRIOR_CLIENTS = {
+    '1c9880a93a698f1c881dcd9b45a88ca1565387a6': ('mu-b',
+        bytes.fromhex('fe6a90d2b136ec1838c8b1e755603bb3399e2d9c8e0a9ca41da09957f669886c')),
+    '76b2a1a113e63c5bd51c7e57574f0142c749a432': ('mu-b', PRIOR_TREE),
+    'f72375fc0609ba86693f5006d48666dbdb2dcc05': ('pi', PRIOR_TREE),
+    'a3dac2b72dc7068605618ee13e860d317718f3cb': ('codex', PRIOR_TREE),
+    'abea81c0498fb12c06bf3be8334c98072fd2a9ab': ('codex',
+        bytes.fromhex('451d8ac62a3dc1f009017a305fb4cdcef6e59df84fc39ab7fa9a6f9f3cbcbb49')),
+}
 # Only on the D1 control after V3/C. Freeze the same normalized tree
 # across all three clients, the T calibrations and the graded tasks.
 FINAL = {
-    'B': bytes.fromhex('451d8ac62a3dc1f009017a305fb4cdcef6e59df84fc39ab7fa9a6f9f3cbcbb49'),
-    'C': bytes.fromhex('c90a0ee59fad18573681c49ad224ec6e846ea57b8a000403a61129e2a2f69fb8'),
+    'B': bytes.fromhex('cb01d455529529e289fff3a1f3a58acc1c2dc105b425483dacc62c41f0088002'),
+    'C': bytes.fromhex('e0e07f3e6df91bc02806b701951c3ebccb078b39625577208f8ca93380fd4d64'),
 }
 RESTORE_TOOLS = b"""      - name: Restore public client inputs
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -321,10 +319,10 @@ def _history(head):
                 cached, locked = True, CACHE_TREE
             elif not cached and slot == 'D3':
                 locked = DATABASE_TREE
-            if commit in FAILED_EXPORTS or commit in PRIOR_CLIENTS:
-                tree_digest = FAILED_EXPORTS.get(commit, PRIOR_TREE)
+            if commit in PRIOR_CLIENTS:
+                prior_client, tree_digest = PRIOR_CLIENTS[commit]
                 _check(phase == 'offline' and report['product'] == 'B'
-                       and (slot, client) == ('D1', PRIOR_CLIENTS.get(commit, 'mu-b'))
+                       and (slot, client) == ('D1', prior_client)
                        and actual == tree_digest and pin not in pins
                        and raw == _render(source, parent, pin, slot, client, cached=cached))
                 pins.add(pin)

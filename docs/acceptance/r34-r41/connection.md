@@ -363,3 +363,7 @@ python3 -IB benchmarks/goal/test_native_evidence.py
 [第九次定位](evidence/runner-control-codex-probe-9.json)得到 `targets,view,prepared`，两端目录断言通过。启动前加入的 `CONTROL targets` 被 `check_receipts._records` 解析为正式控制行，与 `native_receipt.launch` 要求的四个启动记录不符。没有建立端点。私钥和客机已清理。只移除这一行，保留全部路径检查和回执要求。[后续作业](https://github.com/husleng24/mu-harness/actions/runs/52197660327/job/161411839598)只用公开 D1 与合成回复。
 
 [第十次定位](evidence/runner-control-codex-probe-10.json)同时确认 `hasagents,hascodex,projectro,gitro`。预备后仍发生 `EROFS`，残留注册项变为 `different`，不再指向 `.agents`。重新核对固定版[受保护名称清单](https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/protocol/src/permissions.rs#L58-L85)和[默认规则](https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/protocol/src/permissions.rs#L997-L1001)，原先漏掉 `.aws`。只增加这个空只读目录及相同两处断言，保留 `.git` 原只读挂载，不读取任何宿主文件。[后续作业](https://github.com/husleng24/mu-harness/actions/runs/52198249488/job/161413775254)只用公开 D1 与合成回复。
+
+[第十一次定位](evidence/runner-control-codex-probe-11.json)已到 `atsocket,helper,noexit`。三个挂载点都存在时，嵌套 shell 已能启动，但在检查监听端身份时停止，不能证明命令执行。清理通过。保留原有系统钩子身份验证，为前台执行单独核验一个只读结果文件的打开事件。理由、限制和测试见[客机前台反馈](clients.md#只读前台反馈)。
+
+[新旧树校验值](evidence/export-control-codex-2.json)记录 `451d8ac6` 到 `cb01d455` 的过渡，只更新 Pi、Codex 的驱动构建摘要。固定旧作业的提交、客户端、目录树、初始 pin 和工作流，禁止用历史或诊断作业计分。使用 `python3 -IB benchmarks/goal/runner_export.py clients B "$export"` 重建，复查七个驱动文件和公开快照载入。模型授权、产品源码、判题、实测历史及预登记摘要不变。启动[新树 Codex 控制](https://github.com/husleng24/mu-harness/actions/runs/52199937054/job/161419164312)。

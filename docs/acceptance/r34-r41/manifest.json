@@ -512,7 +512,7 @@
       "arch": "x86_64",
       "source_sha256": "15d7ba5816f890167ba6a3e718fd1f7ba7fb36f3e106a17150a9299fb73dd70e",
       "binary_sha256": "e79626f2dd6f94aa45d30f3fa63cd84319a6eefcd150b353cfaf274366926774",
-      "driver_build_sha256": "cd192064df6b1332f8474e46b9c280a9000d6245355e7022c68c9452f31434de",
+      "driver_build_sha256": "76da2ab86de47ac8d3246c85a78e6a5777a4a4b22d53766c2c825239128ffd7d",
       "config_sha256": "6734023279773a35a01f1fd80f50ddf301b9f0444f118f479b566c652533c6dc"
     },
     "Codex": {
@@ -523,7 +523,7 @@
       "arch": "x86_64",
       "source_sha256": "47ee71958ec60c4ccaf8139f4933d1f8504641eac8a5226f7ed21ea6f79a7f40",
       "binary_sha256": "046cfe6da4cb02263537141873d63f8a7b457062aabc4a47d99a08c37ccec51b",
-      "driver_build_sha256": "866c2762d29be5f011aed453f0c31310ec308863dd68ac4400426265763c6904",
+      "driver_build_sha256": "dac4b8a43f0dc141cf80085524ba3a2e15b3821ca365e0ab36c4c7fb8ad06039",
       "config_sha256": "d79011fd4609bb91f9d050c6c2bd33f2cf324d4bc05f45bf6e29a84ad7b7e73f"
     }
   },
