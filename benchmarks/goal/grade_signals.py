@@ -132,6 +132,15 @@ def inspect(root, stream, source=None):
     results = {'verifier': counts(stream.read(CAP+1), source)}
     for name in LOGS:
         path = root/name
+        if name in STREAMS:
+            # The final report organizer may move the stream after scoring.
+            moved = root/'reports'/name
+            if moved.parent.is_symlink() or moved.is_symlink() or path.is_symlink():
+                raise ValueError('linked diagnostic stream')
+            if moved.exists():
+                if path.exists():
+                    raise ValueError('duplicate diagnostic stream')
+                path = moved
         if not path.parent.is_symlink() and not path.is_symlink() and path.is_file():
             with path.open('rb') as log:
                 results[name] = counts(log.read(CAP+1), source)
