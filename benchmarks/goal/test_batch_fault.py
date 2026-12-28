@@ -51,6 +51,20 @@ class Interrupted(unittest.TestCase):
         with self.assertRaises(ValueError):
             fault.saved_read(self.root, proof, dict(data, fault_proof_sha256=fault.v.object_digest(proof)), self.plan)
 
+    def test_tail_loss_keeps_the_unconfirmed_execution_vote(self):
+        data, proof = [fault.v.parse((self.root/'evidence'/(name+'-t1-codex-4.json')).read_bytes())
+                       for name in ('trial-r41', 'hosted')]
+        self.assertEqual(fault.saved_read(self.root, proof, data, self.plan), '52328670780')
+        for edits in (dict(trial=3), dict(events=data['events'][:-1]), dict(cleanup=False),
+                      dict(delivery='none'), dict(independent=True), dict(elapsed_ms=0)):
+            with self.subTest(edits=edits.keys()), self.assertRaises(ValueError):
+                fault.saved_read(self.root, proof, dict(data, **edits), self.plan)
+        changed = deepcopy(proof)
+        changed['releases'].pop()
+        with self.assertRaises(ValueError):
+            fault.saved_read(self.root, changed, dict(data, fault_proof_sha256=fault.v.object_digest(changed)),
+                             self.plan)
+
     def test_rehashed_unrelated_proof_or_action(self):
         for changed in ('release', 'reproduction', 'control'):
             proof = deepcopy(self.proof)

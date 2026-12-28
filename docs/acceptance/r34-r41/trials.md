@@ -616,3 +616,11 @@ V1 `r40-v1-grade-06` 在[两个独立判题根中提供相同的回环地址](co
 [52326047205](https://github.com/husleng24/mu-harness/actions/runs/52326047205/job/161832711519) 在原 D1 公开判题树运行 `codex_batch.py`。本地固定注入在首个 `begin` 之后的合成应用帧，读取并丢弃一份已生成响应，模拟等待响应头超时，在仅取回保存分段时连续三次模拟握手 EOF。丢弃与收到的分段 SHA-256 同为 `f1c80773` 开头的[同一值](evidence/transport-t1-codex-4.json)。该帧没有重发。完整两轮有两个普通执行和一次拒绝，三项反馈齐，双字段投影与前次相同。独立空操作为 1404/1404、0/108，终态和[清理](evidence/runner-codex-batch-4.json)符合要求，外部模型请求 0。真实中断的响应是否曾被保存无法从原记录确定，预检只覆盖仍有可取分段的情形。
 
 [授权](evidence/authorization-t1-codex-4.json)仅允许第 4 次，绑定第 3 次的 `7215ca17`、首次的 `d65ad886` 和本次预检 `940de34d`。原题、客户端、模型、预算、权限、判题和通道内层不变。提交前六组套件依次通过 34、423、394、27、19、3 项。登记后 `python3 -B benchmarks/goal/test_protocol_check.py` 六项通过，复核无授权、错误前序、缺少握手故障、不同分段和未授权第 5 次均拒绝。
+
+### T1/Codex 尾部分段中断
+
+[第四次作业](https://github.com/husleng24/mu-harness/actions/runs/52328670780/job/161841750299)的 [107 条意图](evidence/hosted-t1-codex-4.json)含开场、46 次模型响应、40 次受限执行批准、20 次拒绝。前 59 条工具反馈可核对。最后一条批准为请求 106，未获得观察，不能推定执行与否。Git 批准为零。没有客户终态、提交差异和独立判题，保留为外部无效。[计量](evidence/trial-r41-t1-codex-4.json)从首次预留到本机停止 689824 毫秒，输入 1470634（命中 1417344），输出 14822，¥0.14092488。
+
+[末轮传输](evidence/interrupted-t1-codex-4.json)在 36 次握手中成功 14 次，14 次均完整收发。其余 22 次握手 EOF，尾部分段的三个补读名额全部耗尽。此前一次响应头超时已恢复。终止点是 `cli_frames.desktop` 收集下一消息的 `reply(b'next')`，调用栈经 `channel_test.post` 的并发读取进入已保存分段 GET，尚未连接。此时本机连 GitHub API 也一度报 TLS EOF，尚无证据归因到具体代理或限流策略。未重发模型、批准或动作。
+
+Mac 临时密钥已删除。[托管作业](evidence/runner-t1-codex-4.json)已取消，清理成功，未发布终态。受限执行的未知效果只关联已销毁的该次客机。`python3 -B benchmarks/goal/test_batch_fault.py` 检查四条不同中断路径，拒绝跨次引用、漏记费用或授权、伪造交付和未清理的记录。总检计入全部费用，不用中断补足分母。

@@ -123,8 +123,9 @@ def verify_batch(after):
 def _cancelled(root, proof, data, plan, trial, phase, requests):
     """Check cancellation, ordered release intents, charges and disposal before fault attribution."""
     from clients import hosted_job
-    trace, job = (v.artifact(root, 'evidence/'+name+'.json', proof['inputs'][name])
-                  for name in (f'interrupted-t1-codex-{trial}', f'runner-t1-codex-{trial}'))
+    names = (f'interrupted-t1-codex-{trial}', f'runner-t1-codex-{trial}')
+    v.require(set(proof['inputs']) == set(names), 'different interruption inputs')
+    trace, job = (v.artifact(root, 'evidence/'+name+'.json', proof['inputs'][name]) for name in names)
     ready, deploy = trace['ready'], trace['deployment']
     started, terms = trace['started'], trace['terms']
     steps = {name: status for name, status, *_ in job['steps']}
@@ -240,8 +241,9 @@ def _verified_job(root, auth, pre):
 
 
 def saved_read(root, proof, data, plan):
-    """A billed reply was in transit. Its receipt and any guest progress remain unknown."""
-    from collections import Counter
+    """Check where receipt stopped, including whether the last release was a vote."""
+    if data['trial'] == 4:
+        return _parallel_read(root, proof, data, plan)
     trace, releases = _cancelled(root, proof, data, plan, 3, 'outer_saved_part_eof', 12)
     stack = trace['stack']
     v.require(trace['counts'] == dict(sent=156, headers=155, received=155, tls_eof=5, headers_timeout=1,
@@ -253,10 +255,38 @@ def saved_read(root, proof, data, plan):
               and stack[-9:] == ['cli_frames.py 182', 'cli_frames.py 141', 'cli_frames.py 131', 'cli_session.py 91',
                                  'native_link.py 228', 'study_tls.py 112', 'contextlib.py 158', 'study_tls.py 44',
                                  'Diagnostic stopped ValueError'], 'unverified saved read failure')
+    _read_charges(trace, data, releases, dict(execute=7, review=9, deny=4))
+    v.require(releases[-1]['intent']['kind'] == 'model', 'expected unconfirmed model reply')
+    return trace['ready']['run']
+
+
+def _parallel_read(root, proof, data, plan):
+    """The final execution vote has no observation. The guest has been disposed of."""
+    trace, releases = _cancelled(root, proof, data, plan, 4, 'outer_parallel_read_eof', 46)
+    stack = trace['stack']
+    tail = [label.removeprefix('FIXTURE client_') for label in stack if label.startswith('FIXTURE client_')]
+    v.require(trace['counts'] == dict(sent=882, headers=881, received=881, tls_eof=24,
+                                      headers_timeout=1, read_saved_part=4)
+              and tail.count('connecting') == 36 and tail.count('tls_eof') == 22
+              and tail.count('sent') == tail.count('headers') == tail.count('received') == 14
+              and tail.count('read_saved_part') == 3 and 'headers_timeout' not in tail
+              and 'cli_frames.py 168' in stack
+              and stack[-4:] == ['thread.py 58', 'channel_test.py 428', 'channel_test.py 386',
+                                 'Diagnostic stopped _LostReply'], 'unverified parallel read failure')
+    _read_charges(trace, data, releases, dict(execute=40, review=10, deny=10))
+    last = releases[-1]['intent']
+    v.require(trace['last_action_observed'] is False and last['kind'] == 'authorization'
+              and last['name_sha256'] == v.sha(b'exec_command') and last['scope'] == 'execute'
+              and last['model'] == 105 and last['proposal'] == 1, 'unverified final vote')
+    return trace['ready']['run']
+
+
+def _read_charges(trace, data, releases, expected):
+    from collections import Counter
     v.fingerprint(trace['reviews_sha256'])
     opening = releases[0]['intent']
     v.require(opening['allowed'] is True and opening['arguments_sha256'] == data['prompt_sha256']
-              and len(releases) == 33 and releases[-1]['intent']['kind'] == 'model'
+              and len(releases) == 1 + len(data['events']) + sum(expected.values())
               and trace['git_approvals'] == 0, 'different release disposition')
     models, scopes, last = 0, Counter(), 0
     for row in releases[1:]:
@@ -264,12 +294,11 @@ def saved_read(root, proof, data, plan):
         if r['kind'] == 'model':
             event = data['events'][models]
             models += 1
-            v.require(r['protocol'] == 'responses' and event['id'] == r['id'] == f'R41-T1-Codex-3-{models}'
+            v.require(r['protocol'] == 'responses' and event['id'] == r['id'] == f"R41-T1-Codex-{data['trial']}-{models}"
                       and event['reserved_ms'] <= event['settled_ms'] <= row['at_ms'], 'unmatched model charge')
             last = r['request']
         else:
             v.require(r['kind'] == 'authorization' and last and r['model'] == last
                       and r['allowed'] is (r['scope'] == 'execute'), 'different interrupted approval')
             scopes[r['scope']] += 1
-    v.require(models == 12 and scopes == dict(execute=7, review=9, deny=4), 'different interruption actions')
-    return trace['ready']['run']
+    v.require(models == len(data['events']) and scopes == expected, 'different interruption actions')

@@ -11,9 +11,11 @@
 | R38 | PASS | 586636e | [跨平台核对](evidence/b-r38.json)、[双端清单](evidence/b-matrix.json) | 无 | [F 复测已核对](report.md#双平台终验) |
 | R39 | PASS | 586636e | [三对实测及反例](diagnosis.md#r39-结论) | 无 | 保留未知项及大批量反例 |
 | R40 | PASS | 378b267 与 586636e | [冻结记录](candidate.md#冻结-c)、[D1 替代](trials.md#d1-c-单次替代)、[D2](trials.md#d2-c-首试)、[D3](trials.md#d3-c-首试)、[V 三对及采纳决定](candidate.md#采纳决定) | 无，未采纳 C | [F 默认行为已核对](report.md#f-的原生-macos-结果) |
-| R41 | DOING | 586636e 选为 F，双平台已验 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | 缺 T1/Codex 有效结果、T2/T3 六项和总检 | [格式预检通过](trials.md#t1codex-格式预检)，复核追加替代的原始回执 |
+| R41 | DOING | 586636e 选为 F，双平台已验 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | 缺 T1/Codex 有效结果、T2/T3 六项和总检 | [第四次中断已核对](trials.md#t1codex-尾部分段中断)，先验证分段传输 |
 
 ## 恢复检查
+
+- 2026-12-29 `fde2a47` 后 [T1/Codex 第四次](trials.md#t1codex-尾部分段中断)已中断、清理、独立复核和关账。`diagnostic_driver.py status` 核对 25 条已关闭记录，1267 次请求、¥18.35649712，余 ¥11.64350288，零预留。末次客机执行结果未知，不得重放。`python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41` 返回 1，有效 17/24，外部无效 7 次。下一步复现并发读取失败。原替代授权已用，须新授权及预检才能派发。其他工作树及本树 7 个未跟踪 .DS_Store 均未修改。
 
 - 2026-12-28 `7c9753e` 后 [bd77f90](evidence/runner-t1-codex-4-attach2.json) 再次首次握手 EOF，0 发送、0 预留，无启动回执或审批，取消并确认回收。`ready` 写入后约 119 秒正式驱动停止，同一临时地址随后两次仅外层 TLS 握手成功。改为在加载账户前检查已验证的 `ready.json`、主机证书和握手可达性，失败即不派发。相同 `trial=4` 准备 [942bc69](https://github.com/husleng24/mu-harness/actions/runs/52328670780/job/161841750299)，查 `r41-t1-codex-08`，准备编号不计为派发。
 
