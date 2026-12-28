@@ -11,7 +11,7 @@ jobs:
   public-controls:
     if: >-
       github.repository == 'husleng24/mu-harness' &&
-      github.actor == 'husleng24' && github.event.before == '573ef0795f52e204e7a25c84299f76fe39de7878' &&
+      github.actor == 'husleng24' && github.event.before == 'fac8313e58db2e7e8bd9edbc73a9d70e838f6fec' &&
       github.run_attempt == 1 && github.ref == 'refs/heads/bench/r34-controls-01'
     runs-on: ubuntu-24.04
     timeout-minutes: 255
@@ -57,17 +57,29 @@ jobs:
         with:
           key: mu-public-x64-v1-${{ hashFiles('tests/guest/launch.py', 'tests/guest/amd64/*.lock', 'benchmarks/clients/packages*.json', 'benchmarks/clients/runner_inputs.py') }}
           path: ${{ runner.temp }}/mu-public/tools
+      - name: Restore original D1 disk
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: disk
+        with:
+          key: mu-public-disk-D1-v1-${{ hashFiles('benchmarks/goal/public.json', 'benchmarks/goal/source.json') }}
+          path: ${{ runner.temp }}/mu-public/D1
       - name: Verify public inputs before use or storage
         run: |
           set -euo pipefail
           umask 077
-          env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/runner_cache.py "$RUNNER_TEMP/mu-public" tools
+          env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/runner_cache.py "$RUNNER_TEMP/mu-public" D1
       - name: Save verified public client inputs
         if: steps.tools.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           key: ${{ steps.tools.outputs.cache-primary-key }}
           path: ${{ runner.temp }}/mu-public/tools
+      - name: Save verified public disk
+        if: steps.disk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          key: ${{ steps.disk.outputs.cache-primary-key }}
+          path: ${{ runner.temp }}/mu-public/D1
       - name: Prepare disposable test identity and fixed endpoint
         run: |
           set -euo pipefail
@@ -84,7 +96,7 @@ jobs:
           (
             status=0
             env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/native_runner.py \
-              "$root" --prepared "$RUNNER_TEMP/mu-public" --slot T1 --client codex --run "$GITHUB_RUN_ID" --pin d3acab55c7afad6c7db3b2107d2b4a9e24093ef3ef6f53801ac89fc699ba043f || status=$?
+              "$root" --prepared "$RUNNER_TEMP/mu-public" --slot D1 --client codex --run "$GITHUB_RUN_ID" --pin 1d456ca5a56ac82c6e3df0644afc09374f6952bc7b596605f8bf20c022cbe4a1 || status=$?
             echo "$status" > "$root/done"
           ) </dev/null >"$root/diagnostic" 2>&1 &
           for i in {1..1300}; do
@@ -104,7 +116,7 @@ jobs:
       - name: Await one trial and the independent grader
         run: |
           set -euo pipefail
-          for i in {1..14900}; do
+          for i in {1..13600}; do
             if [ -f "$FIXTURE_DIR/done" ]; then
               test "$(cat "$FIXTURE_DIR/done")" = 0
               test ! -e "$FIXTURE_DIR/endpoint.key"

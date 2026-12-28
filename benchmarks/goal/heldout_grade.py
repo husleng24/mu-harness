@@ -55,7 +55,7 @@ def job(cache, archive, spec, mode, *, delivery=None, bundle=None):
         v.require(delivery and delivery['base'] == identity['head'] and delivery['tree'] != identity['tree'],
                   'unrelated delivery')
     return grade.program(name, files, cfg, spec['image'], mode, delivery, bundle,
-                         loopback_hosts=spec['slot'] == 'V1', release_review=spec['slot'] == 'T1')
+                         loopback_hosts=spec['slot'] == 'V1')
 
 
 def receipt(raw, spec, mode, expected, *, delivery=None):
