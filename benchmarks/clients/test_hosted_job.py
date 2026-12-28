@@ -358,6 +358,26 @@ class HostedJob(unittest.TestCase):
                             job.verify(following, '8'*64, 'D1', 'codex', version='B')
                         self.tree[following] = self.tree[e]
                         self.assertTrue(job.verify(following, '8'*64, 'D1', 'codex', version='B')['diagnostic'])
+                        after, final = 'ab'*20, 'cd'*20
+                        self.parents.update({after: following, final: after})
+                        self.tree[after] = b'100644 blob '+after.encode()+b'\tbridge.py\0'
+                        self.tree[final] = self.tree[e]
+                        with patch.object(job, 'BATCH_FROM', following), \
+                             patch.object(job, 'T1_BATCH', job._tree(after)), \
+                             patch.object(job, 'BATCH', job._tree(d)):
+                            self.files[after] = job.render(following, '9'*64, 'T1', 'codex')
+                            result = job.verify(after, '9'*64, 'T1', 'codex', version='B')
+                            self.assertEqual(result['batch_tree_sha256'], job._tree(after).hex())
+                            self.files[final] = job.render(after, 'ac'*32, 'T2', 'pi')
+                            job.verify(final, 'ac'*32, 'T2', 'pi', version='B')
+                            self.files[final] = job.render(after, 'ac'*32, 'T2', 'codex')
+                            with self.assertRaises(ValueError):
+                                job.verify(final, 'ac'*32, 'T2', 'codex', version='B')
+                            self.tree[final] = self.tree[d]
+                            job.verify(final, 'ac'*32, 'T2', 'codex', version='B')
+                            self.tree[after] = self.tree[corrected]
+                            with self.assertRaises(ValueError):
+                                job.verify(after, '9'*64, 'T1', 'codex', version='B')
                         self.files[following] = job.render(corrected, '8'*64, 'D1', 'pi')
                         with self.assertRaises(ValueError):
                             job.verify(following, '8'*64, 'D1', 'pi', version='B')

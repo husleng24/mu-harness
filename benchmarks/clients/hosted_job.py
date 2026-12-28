@@ -291,10 +291,15 @@ def verify_matrix(head, version):
     return report
 
 
+# This pins only the supervisor variant. The desktop separately checks
+# the manifest, previous bill and explicit amendment before any assignment.
+BATCH_FROM = '270def65b93b06a1f959b4cfc725606fb1631da2'
+BATCH = bytes.fromhex('0fd53c0cd4b232d206aec44c8fbddc6e7be235314d99e148169a528f4ca98965')
+T1_BATCH = bytes.fromhex('0934a585de5261a74776a3f2c879c1c2dce9869b4fe689f593c52ccb4a0b145c')
 # Only a public D1 synthetic control can follow these exact deployments.
 BATCH_PROBES = {
     '409fe8507eaf255c8857df696334b3db584d5848': FINAL['B'],
-    'ce3a47197235660be8971ecc3fad9626da4f2063': bytes.fromhex('0fd53c0cd4b232d206aec44c8fbddc6e7be235314d99e148169a528f4ca98965'),
+    'ce3a47197235660be8971ecc3fad9626da4f2063': BATCH,
 }
 
 
@@ -304,7 +309,7 @@ def _history(head):
     pins = {ARGS.search(source)[3].decode()}
     last, report, cached = BASE, None, False
     if head != BASE:
-        phase, products, reclaimed = 'D', VALIDATION, False
+        phase, products, reclaimed, batch = 'D', VALIDATION, False, False
         locked = _tree(BASE)
         lines = _git('log', '--first-parent', '--no-notes', '--no-show-signature', '--no-color',
                      '--format=%H %T %P', head, '^'+BASE).decode('ascii').strip().splitlines()
@@ -383,6 +388,10 @@ def _history(head):
                        and report.get('diagnostic') and report.get('slot') == 'T1'
                        and (slot, client) == ('T1', 'calibration'))
                 reclaimed = True
+            if parent == BATCH_FROM:
+                _check(phase == 'T' and reclaimed and report.get('diagnostic') and report['client'] == 'codex'
+                       and (slot, client) == ('T1', 'codex'))
+                batch = True
             # The offline job and every final client use the same measured product.
             if phase == 'offline':
                 _check(slot == 'D1' and actual == FINAL[report['product']])
@@ -404,7 +413,10 @@ def _history(head):
                 phase, locked = slot[0], actual
             else:
                 _check(phase == 'D')
-            _check(actual == (T1_GRADER if reclaimed and slot == 'T1' else locked))
+            if batch and client == 'codex':
+                _check(actual == (T1_BATCH if slot == 'T1' else BATCH))
+            else:
+                _check(actual == (T1_GRADER if reclaimed and slot == 'T1' else locked))
             _check(pin not in pins and raw == _render(source, parent, pin, slot, client, cached=cached))
             pins.add(pin)
             last = commit
@@ -417,6 +429,8 @@ def _history(head):
                     report['control'] = True
                 product, = [name for name, digest in products.items() if digest == locked]
                 report['product'] = product
+                if batch and client == 'codex':
+                    report['batch_tree_sha256'] = actual.hex()
     _check(last == head)
     return source, pins, report, cached
 

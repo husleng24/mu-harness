@@ -54,6 +54,14 @@ def check(proof, data, policy, *, selected=None):
         product = selected if version in ('F', 'Pi', 'Codex') else version
         v.require(product in ('B', 'C') and proof['deployment'].get('product') == product,
                   'different measured product')
+    if version == 'Codex':
+        from clients import hosted_job
+        tree = hosted_job.T1_BATCH if data['task'] == 'T1' else hosted_job.BATCH
+        v.require(data['trial'] == (2 if data['task'] == 'T1' else 1)
+                  and proof['deployment'].get('batch_tree_sha256') == tree.hex(),
+                  'different Codex supervisor or grader')
+    else:
+        v.require('batch_tree_sha256' not in proof['deployment'], 'unexpected Codex supervisor')
     for key in ('intents_sha256', 'votes_sha256', 'grants_sha256'):
         v.fingerprint(proof[key])
     v.require(proof['boot_sha256'] == data['launch_sha256'] and proof['receipt_sha256'] == data['receipt_sha256']
@@ -186,6 +194,11 @@ def amendment(root, plan, item):
         v.require(auth['trial'] == 2 and auth['preflight_sha256'] == original['trace']['preflight_sha256']
                   and auth['preflight'] == 'evidence/transport-d1-c-2.json',
                   'unrelated replacement preflight')
+    if item['position'] == 'R41/T1/Codex':
+        fault = v.parse(v.evidence_bytes(root, path('T1', 'Codex', 1)))
+        v.require(auth['trial'] == 2 and auth['preflight'] == 'evidence/transport-t1-codex-2.json'
+                  and auth['preflight_sha256'] == fault['inputs']['transport-t1-codex-2'],
+                  'different Codex batch preflight')
     if auth['trial'] == 3:
         probe = pre['transport']
         v.require(auth['previous_sha256'] == item['previous_sha256'] and probe['synthetic'] is True

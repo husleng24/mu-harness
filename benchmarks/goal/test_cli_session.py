@@ -161,6 +161,34 @@ class Session(unittest.TestCase):
             cli_evidence.replay(f.m, result['artifact'], result['trace'], f.grader,
                                 dict(intents_sha256=v.object_digest(rows)))
         replay()
+        if version == 'Codex' and not delivered:
+            from copy import deepcopy
+            updated, charged = deepcopy(rows), deepcopy(events)
+            for i, (event, intent) in enumerate(zip(charged, (row['intent'] for row in updated
+                                                            if row['intent']['kind'] == 'model'), strict=True), 1):
+                event['id'] = intent['id'] = f'R41-T1-Codex-2-{i}'
+            first = v.sha(b'fixture interruption')
+
+            def replace():
+                return cli_evidence.review(f.m, session.position, f.launch, f.boot, raw, capture,
+                                           updated, charged, votes, ended_ms=session.ended, trial=2,
+                                           replaces_sha256=first, grader=f.grader, clearance=f.clearance)
+
+            with self.assertRaises(ValueError):
+                replace()
+            f.m['amendments'].append(dict(position=session.position, plan_sha256=f.m['plan_sha256'],
+                                          original_sha256=first, authorization_sha256=v.sha(b'fixture consent')))
+            replacement = replace()
+            self.assertEqual(replacement['row']['replaces_sha256'], first)
+            self.assertEqual(replacement['row']['artifact'], 'evidence/trial-r41-t1-codex-2.json')
+            def replay_second():
+                cli_evidence.replay(f.m, replacement['artifact'], replacement['trace'], f.grader,
+                                    dict(intents_sha256=v.object_digest(updated)))
+            replay_second()
+            replacement['trace']['replaces_sha256'] = v.sha(b'other predecessor')
+            replacement['artifact']['trace_sha256'] = v.object_digest(replacement['trace'])
+            with self.assertRaises(ValueError):
+                replay_second()
         result['artifact']['events'][0]['edits'] = int(not delivered)
         with self.assertRaises(ValueError):
             replay()

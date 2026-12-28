@@ -146,10 +146,11 @@ def review(plan, position, launch, boot, raw, capture, rows, events, votes, *, e
     """Share the measured launch, commit grader, ledger score and archive format with μ."""
     stage, task, version = position.split('/')
     v.require(stage == 'R41' and position in v.ORDER and version in ('Pi', 'Codex')
-              and trial == 1 and replaces_sha256 is None and 0 < len(raw) <= 262144
+              and 0 < len(raw) <= 262144
               and clearance['source'] == 'live' and clearance['pending'] is False
               and all(clearance[key] is True for key in ('authorized', 'isolated', 'cleanup')),
               'unsupported CLI trial')
+    v.check_replacement(plan, position, trial, replaces_sha256)
     receipt = v.parse(raw)
     common._fields(receipt, 'launch_sha256 log_sha256 guest unmounted end collection independent')
     v.require(v.canonical(receipt).encode() == raw and capture['native']['client'] == version.lower()
@@ -161,6 +162,8 @@ def review(plan, position, launch, boot, raw, capture, rows, events, votes, *, e
     delivery = common._delivery(plan, task, receipt['collection'], receipt['independent'], commands, grader)
     shared = dict(kind='autonomous', source='live', trial=trial, task=task, version=version,
                   version_sha256=launch['version_sha256'], ledger_sha256=v.meter_digest(events))
+    if trial > 1:
+        shared['replaces_sha256'] = replaces_sha256
     # Redacted release records contain request IDs, timestamps, votes and
     # hashes only. Never copy the private command or raw upstream payload.
     trace = dict(shared, native=capture['native'], votes=votes, releases=rows, ended_ms=ended_ms,
@@ -177,7 +180,9 @@ def replay(plan, data, trace, grader, proof):
     events = [{key: event[key] for key in fields} for event in data['events']]
     rows = trace['releases']
     ended = trace['ended_ms']
-    v.require(position in v.ORDER and version in ('Pi', 'Codex') and data['trial'] == 1
+    v.check_replacement(plan, position, data['trial'], data.get('replaces_sha256'))
+    v.require(position in v.ORDER and version in ('Pi', 'Codex')
+              and trace.get('replaces_sha256') == data.get('replaces_sha256')
               and trace['native']['client'] == version.lower() and rows[0]['stream'] == trace['native']['stream']
               and v.object_digest(trace) == data['trace_sha256'] and v.object_digest(rows) == proof['intents_sha256']
               and rows[0]['intent']['arguments_sha256'] == plan['tasks'][task]['prompt_sha256']
@@ -187,7 +192,7 @@ def replay(plan, data, trace, grader, proof):
               and all(data[k] == plan['policy'][k] for k in common.PLATFORM)
               and all(data[k] == plan['tasks'][task][k] for k in v.TASK_DIGESTS), 'unrelated CLI trace')
     v.fingerprint(trace['native']['tools_sha256'])
-    measured, commands, reason = activity(position, 1, rows, trace['votes'], trace['end'], events, ended)
+    measured, commands, reason = activity(position, data['trial'], rows, trace['votes'], trace['end'], events, ended)
     grade = data['commit_receipt' if data['verified'] else 'nop_receipt']
     delivery = common._delivery(plan, task, data['collection'], grade, commands, grader)
     receipt = dict(launch_sha256=data['launch_sha256'], log_sha256=data['log_sha256'], guest=trace['guest'],

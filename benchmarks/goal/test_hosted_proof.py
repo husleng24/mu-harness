@@ -144,6 +144,21 @@ class HostedProof(unittest.TestCase):
             with self.assertRaises(ValueError):
                 hosted_proof.check(self.proof, self.data, self.policy, selected=wrong)
 
+    def test_batch_tree_is_client_and_grader_specific(self):
+        from clients import hosted_job
+        for item in (self.ready, self.link):
+            item['mode'] = 'trial'
+        for task, tree in [('T1', hosted_job.T1_BATCH), ('T2', hosted_job.BATCH), ('T3', hosted_job.BATCH)]:
+            self.data.update(task=task, version='Codex', trial=2 if task == 'T1' else 1)
+            self.deployment.update(slot=task, client='codex', product='B', batch_tree_sha256=tree.hex())
+            self.data['proof_sha256'] = v.object_digest(self.proof)
+            hosted_proof.check(self.proof, self.data, self.policy, selected='B')
+            for wrong in (None, hosted_job.FINAL['B'].hex()):
+                self.deployment['batch_tree_sha256'] = wrong
+                self.data['proof_sha256'] = v.object_digest(self.proof)
+                with self.assertRaises(ValueError):
+                    hosted_proof.check(self.proof, self.data, self.policy, selected='B')
+
     def test_actual_rehearsal_not_eligible(self):
         with self.assertRaises(ValueError):
             self.check()

@@ -577,3 +577,12 @@ V1 `r40-v1-grade-06` 在[两个独立判题根中提供相同的回环地址](co
 [外层失败记录](evidence/hosted-t1-codex-1.json)与[原始费用](evidence/trial-r41-t1-codex-1.json)登记为未取得有效结果。依据是客机监督程序在终态之前失败，公开对照能以相同决策次序复现独立于模型的调度错误，且[修正单处后通过](connection.md#codex-同批回调)。只在 D1 观测到细分类。无法确定原作业恰好在哪两个事件上停止。这是外部故障的归类依据及其局限。保留原派发和未知结果，不能据此计 Codex 得分或正常任务失败。
 
 `python3 -B benchmarks/goal/test_batch_fault.py` 检查三份不同作业、审批、计量和实际合成回执，并拒绝变更费用、交付、位置、替代编号、重算摘要后的改票或无关对照。暂存重验及落盘后均校验账本；`python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41` 退出 1，缺 T1/Codex、T2 与 T3 各三项以及汇总。未经唯一替代授权时，`next_position` 拒绝替代和跳题。
+
+### T1/Codex 恢复入口
+
+`25458c8` 后发现外部客户端的 `review` 和 `replay` 只接受 1 号尝试，无法复核获准的替代。纯合成测试先在 `unsupported CLI trial` 失败。现在与 μ 复用 `check_replacement`，核对原无效工件、修订链接、尝试号、请求号、轨迹和行摘要。提交证据前仍须验证对应的授权及原判题条件。伪造轨迹前序、审批缺失、旧调度树或错用其他题判题树均拒绝。授权登记与模型调用数量不变。
+
+- 独立检查 `python3 -IB benchmarks/goal/diagnostic_driver.py status "$private"` 与 `python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41`，复核最后一个已关账试次 `R41/T1/Codex` 第 1 次。真实清单仍只有 D1/A 两条、D1/C 一条修订。实际 `next_position` 拒绝 T1/Codex 第 2 次和直接 T2/Pi。
+- 仅在收到明确批准后，才可按目标第 4 节登记本位置一次修订，绑定原始 [d65ad886](evidence/trial-r41-t1-codex-1.json) 与预检 [84a64839](evidence/transport-t1-codex-2.json)。保留原始结果和全额计量。复核分支 `bench/r34-controls-01` 的最后提交 `270def65b93b06a1f959b4cfc725606fb1631da2`，以及当时的模型、费率、服务时间和剩余预算。
+- 导出 `python3 -IB benchmarks/goal/runner_export.py clients-t1 B "$overlay" --batch` 仅用于拟议的 T1/Codex 替代；T2、T3 的 Codex 使用 `clients B` 加 `--batch`。相同题目的 F、Pi 仍使用原树。`hosted_job` 锁定实际执行树，`hosted_proof` 复核摘要。产品、工具范围、原生模型协议、时限和判分不变。这里只核验过离线证据通路与公开 D1 的修复，尚未进行新的付费试次。
+- 两基线差异、暂存和未暂存的 `git diff --check` 通过。`python3 -B benchmarks/test_verify_goal.py` 与 `python3 -B -m unittest discover -s "$suite"` 依次对 `benchmarks/goal`、`benchmarks/clients`、`benchmarks/diagnosis`、`tests/guest`、`tests/restricted` 执行，分别通过 34、414、392、27、19、3 项。

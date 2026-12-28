@@ -986,6 +986,15 @@ def amendment_links(manifest):
     return links
 
 
+def check_replacement(plan, position, trial, previous):
+    """Bind the reviewed bytes to an amendment. The history independently proves invalidity."""
+    if integer(trial, 1) > 1:
+        fingerprint(previous)
+        require(amendment_links(plan).get((position, trial)) == previous, 'different replacement amendment')
+    else:
+        require(previous is None, 'unexpected replacement digest')
+
+
 def next_position(root, position, *, trial=1):
     """Check order and grading prerequisites before disclosing any assignment."""
     _, m, checks, attempts, prior = _review(Path(root))
@@ -1283,7 +1292,8 @@ def _review(root):
         if 'native_builds' in m and position not in MU_TRIALS and scored['success'] is not None:
             from goal import cli_evidence, hosted_proof
             path = hosted_proof.path(task, version, number)
-            require(number == 1 and path not in files and data['trace'] not in files and path != data['trace'],
+            require(data.get('replaces_sha256') == row.get('replaces_sha256')
+                    and path not in files and data['trace'] not in files and path != data['trace'],
                     'reused or unapproved CLI evidence')
             hosted = parse(evidence_bytes(root, path))
             trace = parse(evidence_bytes(root, data['trace']))

@@ -335,12 +335,7 @@ def review(manifest, position, launch, boot, raw, capture, rows, events, votes, 
     try:
         v.require(position in v.MU_TRIALS and type(raw) is bytes and 0 < len(raw) <= 262144,
                   'unsupported diagnostic')
-        if v.integer(trial, 1) > 1:
-            v.fingerprint(replaces_sha256)
-            v.require(v.amendment_links(manifest).get((position, trial)) == replaces_sha256,
-                      'different replacement amendment')
-        else:
-            v.require(replaces_sha256 is None, 'unexpected replacement digest')
+        v.check_replacement(manifest, position, trial, replaces_sha256)
         stage, task, version = position.split('/')
         _fields(clearance, 'source isolated authorized pending cleanup proof_sha256')
         v.fingerprint(clearance['proof_sha256'])
