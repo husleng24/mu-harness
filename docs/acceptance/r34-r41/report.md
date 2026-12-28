@@ -338,3 +338,4 @@ CLI 版本、帮助、源码更新提示与最小示例符合预期。短链两�
 | 本轮客户端 | 两轮、允许、拒绝 | 通道往返 | 作业含准备 | 证据 |
 |---|---|---|---|---|
 | Codex | 2、1、1 | 15 | 281 秒 | [回执](evidence/transport-codex.json) · [计时](evidence/runner-control-codex-3.json) · [作业](https://github.com/husleng24/mu-harness/actions/runs/52199937054/job/161419164312) |
+| F | 2、1、1 | 13 | 237 秒 | [回执](evidence/transport-f.json) · [计时](evidence/runner-control-f-3.json) · [作业](https://github.com/husleng24/mu-harness/actions/runs/52200625526/job/161421338883) |
