@@ -113,6 +113,23 @@ class Codex:
             self.patch = None
             record['after_sha256'] = self.project.revision()
         else:
+            if 'status' not in record:
+                response = json.loads(raw).get('tool_response')
+                print('CONTROL noexit', flush=True)
+                for marker in feedback.cli_frames.guest.categories(str(response)).split():
+                    if marker.isalpha():
+                        print('CONTROL '+marker, flush=True)
+                for word in ('shell', 'bash', 'seccomp', 'apparmor', 'landlock', 'spawn', 'network', 'mount',
+                             'helper', 'traceback', 'argument', 'could not', 'exec', 'namespace', 'device', 'path',
+                             'failed', 'wrapper', 'setting', 'policy', 'empty', 'hook', 'command', 'execute',
+                             'protected', 'unix', 'socket', 'missing', 'cannot', 'running', 'stdin', 'chunk'):
+                    if word in str(response).lower():
+                        print('CONTROL '+word.replace(' ', ''), flush=True)
+                if not response:
+                    print('CONTROL blank', flush=True)
+                for step in ('identity','guest','socket','argv','create','connect','peer','receive','reply'):
+                    if 'stage '+step in str(response):
+                        print('CONTROL at'+step, flush=True)
             _check('status' in record)
         self.completed[key] = feedback.completed(pre, raw, record.get('status'))
         record['post_sha256'] = _sha(raw)

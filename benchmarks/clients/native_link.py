@@ -151,26 +151,14 @@ class Study(linked_host.Delivery):
                     ('deadline', (b'Timeout',)), ('failed', (b'Traceback', b'ValueError', b'OSError'))):
                     if any(s in line for s in signals):
                         self.marks.add(marker)
-                for label in ('parent nnp caps groups group cwd exe hook shell argv exited event directory '
-                              'model agent identity tool args read stage snapshot login before first pending empty '
-                              'notready hookcmd init multiline large atverify atlive athandle atishook atpump atpost '
-                              'atlocal atshell atenter atreceive atsend athook atvote atcheck atobservations '
-                              'executed denied header suffix stripped reason contains mismatch longer shorter').split():
+                for label in ('noexit access denied sandbox launch absent missing timeout readonly bwrap blocked '
+                              'untrusted invalid create rejected refused shell bash seccomp apparmor landlock spawn '
+                              'network mount helper traceback argument couldnot exec namespace device path failed '
+                              'wrapper setting policy empty hook command execute protected unix socket cannot running '
+                              'stdin chunk blank atidentity atguest atsocket atargv atcreate atconnect atpeer atreceive '
+                              'atreply atshell unclassified').split():
                     if line.strip() == b'CONTROL '+label.encode():
                         self.marks.add(label)
-                if line.strip().startswith(b'SITE '):
-                    site = line.strip()[5:]
-                    if 2 <= len(site) <= 4 and site[:1] in b'bfshrp' and all(97 <= c <= 106 for c in site[1:]):
-                        self.marks.add(site.decode())
-                # Public, synthetic-only diagnostic. Map reviewed guest source locations to fixed labels.
-                for file, prefix in (('codex_bridge', 'b'), ('codex_feedback', 'f'), ('codex_session', 's'),
-                                     ('cli_process', 'p'), ('cli_http', 'h'), ('cli_stream', 'r'),
-                                     ('codex_job', 'j'), ('cli_frames', 'c'), ('guest', 'g')):
-                    key = b'File "/'+file.encode()+b'.py", line '
-                    if key in line:
-                        position = line.split(key, 1)[1].split(b',', 1)[0]
-                        if position.isdigit() and len(position) <= 3:
-                            self.marks.add(prefix+''.join(chr(97+n-48) for n in position))
                 transcript += line
                 continue
             tag, body = line[9:-1].removesuffix(b'\r').split(b' ', 1)

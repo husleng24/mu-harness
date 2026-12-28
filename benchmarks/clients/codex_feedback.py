@@ -38,28 +38,11 @@ class Completed:
         independent verification. A patch has no shell status or header.
         """
         _check(type(output) is str and len(output.encode()) <= cli_frames.guest.BODY_BYTES)
-        print('CONTROL executed' if self.status is not None else 'CONTROL denied', flush=True)
-        if self.status is not None and _HEADER.match(output) is None:
-            print('CONTROL header', flush=True)
-        if output.endswith(self.text):
-            print('CONTROL suffix', flush=True)
-        if output.rstrip() == self.text.rstrip():
-            print('CONTROL stripped', flush=True)
-        if self.status is None and DENIAL in output:
-            print('CONTROL reason', flush=True)
-        if self.status is not None and self.text and self.text.rstrip() in output:
-            print('CONTROL contains', flush=True)
         start = 0
         if self.status is not None:
             header = _HEADER.match(output)
             _check(header and header[1] == str(self.status))
             start = header.end()
-        if output[start:] != self.text:
-            print('CONTROL mismatch', flush=True)
-            if output[start:] == self.text+'\n':
-                print('CONTROL longer', flush=True)
-            if output[start:]+'\n' == self.text:
-                print('CONTROL shorter', flush=True)
         _check(output[start:] == self.text)
         return hashlib.sha256(json.dumps(output, allow_nan=False).encode()).hexdigest()
 
@@ -68,14 +51,6 @@ DENIAL = 'permission denied'
 
 
 def _local(event, phase):
-    for name, ok in (
-            ('event', event.get('hook_event_name') == phase), ('directory', event.get('cwd') == '/src'),
-            ('model', event.get('model') == 'deepseek-flash'),
-            ('agent', not {'agent_id', 'agent_type', 'parent_tool_use_id', 'workspace_cwd'} & event.keys()),
-            ('identity', all(type(event.get(k)) is str and event[k] for k in ('session_id','turn_id','tool_use_id'))),
-            ('tool', event.get('tool_name') == 'Bash'), ('args', set(event.get('tool_input', {})) == {'command'})):
-        if not ok:
-            print('CONTROL '+name, flush=True)
     _check(type(event) is dict and event.get('hook_event_name') == phase and event.get('cwd') == '/src'
            and event.get('model') == 'deepseek-flash'
            and all(type(event.get(k)) is str and event[k] for k in ('session_id', 'turn_id', 'tool_use_id'))

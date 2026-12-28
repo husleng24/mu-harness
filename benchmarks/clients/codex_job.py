@@ -49,24 +49,7 @@ def setup(home, url, task, revision, deadline, tokens):
     with codex_bridge.listener() as server:
         def run(console, service, proc, exit_fd):
             session = codex_session.Codex(console, project)
-            try:
-                codex_bridge.pump(exit_fd, service, server, session, proc.pid)
-            except Exception as error:
-                trace = error.__traceback__
-                while trace:
-                    name = trace.tb_frame.f_code.co_name
-                    if name in ('_verify', '_live', 'handle', 'is_hook', 'pump', 'post', '_local', 'shell',
-                                '_enter', 'receive', 'send', 'hook', 'vote', 'check', 'observations', '_check'):
-                        print('CONTROL at'+name.replace('_',''), flush=True)
-                    trace = trace.tb_next
-                trace = error.__traceback__
-                while trace:
-                    for name, prefix in (('codex_bridge', 'b'), ('codex_feedback', 'f'), ('codex_session', 's'),
-                                         ('cli_http', 'h'), ('cli_stream', 'r'), ('native_project', 'p')):
-                        if trace.tb_frame.f_code.co_filename.endswith('/'+name+'.py') and trace.tb_lineno < 1000:
-                            print('SITE '+prefix+''.join(chr(97+int(c)) for c in str(trace.tb_lineno)), flush=True)
-                    trace = trace.tb_next
-                raise
+            codex_bridge.pump(exit_fd, service, server, session, proc.pid)
             return session
         yield env, argv, config, (), run
 

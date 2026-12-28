@@ -53,13 +53,6 @@ def _verify(peer, parent):
     guest.check(pid > 1 and uid == gid == UID and parent > 1, 'wrong hook peer')
     proc = Path('/proc')/str(pid)
     status = dict(s.split(b':\t', 1) for s in (proc/'status').read_bytes().splitlines() if b':\t' in s)
-    for name, ok in (
-            ('parent', int(status[b'PPid']) == parent), ('nnp', status[b'NoNewPrivs'] == b'1'),
-            ('caps', int(status[b'CapEff'], 16) == 0), ('groups', not status[b'Groups'].strip()),
-            ('group', (proc/'cgroup').read_bytes() == b'0::/suite\n'),
-            ('cwd', os.path.samefile(proc/'cwd', '/src')), ('exe', os.path.samefile(proc/'exe', '/usr/bin/python3'))):
-        if not ok:
-            print('CONTROL '+name, flush=True)
     guest.check(int(status[b'PPid']) == parent and status[b'NoNewPrivs'] == b'1'
                 and int(status[b'CapEff'], 16) == 0 and not status[b'Groups'].strip()
                 and (proc/'cgroup').read_bytes() == b'0::/suite\n' and os.path.samefile(proc/'cwd', '/src')
@@ -81,19 +74,7 @@ def handle(peer, deadline, session, parent):
     raw = stream.receive(guest.BODY_BYTES+1)
     peer.settimeout(stream.remaining())
     guest.check(peer.recv(1) == b'', 'extra CLI request')
-    print('CONTROL hook' if raw.startswith(b'H') else 'CONTROL shell', flush=True)
     argv = _verify(peer, parent)
-    for tag, same in (
-            ('read', argv[-1] == 'git rev-parse HEAD'), ('stage', argv[-1] == 'git add README.md'),
-            ('snapshot', 'snapshot' in argv[-1] or 'declare -' in argv[-1] or 'compgen ' in argv[-1]),
-            ('login', argv[1:-1] == ('-lc',)), ('before', not session.turn), ('first', session.turn == 1),
-            ('pending', bool(session.pending)), ('empty', not session.actions), ('notready', not session.ready),
-            ('hookcmd', argv[-1] == HOOK), ('init', argv[-1] in (':', 'true', 'echo', 'pwd')),
-            ('multiline', '\n' in argv[-1]), ('large', len(argv[-1]) > 200)):
-        if same:
-            print('CONTROL '+tag, flush=True)
-    if len(argv) >= 3 and argv[0] not in ('/bin/bash', '/usr/bin/bash'):
-        print('CONTROL argv', flush=True)
     guest.check(_live(peer), 'CLI caller gone')
     if is_hook(argv):
         guest.check(raw.startswith(b'H') and len(raw) > 1, 'missing hook')
@@ -115,7 +96,6 @@ def pump(exit_fd, http, server, session, parent):
         guest.check(len(ready) == 1, 'overlapping CLI requests')
         if exit_fd in ready:
             guest.check(session.ready and not session.pending and session.patch is None, 'unfinished action')
-            print('CONTROL exited', flush=True)
             return
         if server in ready:
             server.settimeout(http.stream.remaining())
@@ -127,29 +107,39 @@ def pump(exit_fd, http, server, session, parent):
 
 
 def main(argv):
+    global stage
+    stage = 'identity'
     guest.identity(UID)
+    stage = 'guest'
     guest.check(sys.platform == 'linux' and sys.flags.isolated and Path('/privileged').is_file()
                 and Path('/suite').read_bytes() == b'r41\n' and Path('/cli-study').read_bytes() == b'codex\n'
                 and b'rdinit=/init' in Path('/proc/cmdline').read_bytes().split()
                 and Path('/proc/self/cgroup').read_bytes() == b'0::/suite\n' and Path.cwd() == Path('/src')
                 and os.path.samefile('/bin/bash', '/proof-shell'), 'dedicated CLI guest required')
+    stage = 'socket'
     info = os.lstat(SOCKET)
     guest.check(stat.S_ISSOCK(info.st_mode) and info.st_uid == 0 and info.st_gid == UID
                 and stat.S_IMODE(info.st_mode) == 0o660, 'unverified guest listener')
+    stage = 'argv'
     hook = is_hook(argv)
     data = b'S'
     if hook:
         data = b'H'+sys.stdin.buffer.read(guest.BODY_BYTES+1)
         guest.check(1 < len(data) <= guest.BODY_BYTES+1, 'invalid hook size')
+    stage = 'create'
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
         stream = cli_stream.Stream(peer, time.monotonic_ns()+600_000_000_000)
         peer.settimeout(stream.remaining())
+        stage = 'connect'
         peer.connect(SOCKET)
+        stage = 'peer'
         pid, user, group = native_shell._credentials(peer)
         guest.check(pid > 1 and user == group == 0, 'missing guest supervisor')
         stream.send(data)
         peer.shutdown(socket.SHUT_WR)
+        stage = 'receive'
         reply = stream.receive(131073)
+        stage = 'reply'
         peer.settimeout(stream.remaining())
         guest.check(not peer.recv(1), 'unexpected extra response')
     if hook:
@@ -167,5 +157,5 @@ if __name__ == '__main__':
     try:
         sys.exit(main(tuple(sys.argv)))
     except Exception:
-        print('unavailable guest operation', file=sys.stderr)
+        print('helper stage '+stage, file=sys.stderr)
         sys.exit(2)
