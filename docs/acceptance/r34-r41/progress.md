@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-28 `90d852b` 后补强总检的双平台矩阵复核。以前同时改 F 清单与报告后可漏掉 `restricted_entry`，也可能漏报两端源码摘要不同。现复核 F 的平台输入摘要与文件数、对 B Release 和 A Debug 的逐名覆盖和新增项。`python3 -B benchmarks/goal/test_registered_inputs.py` 六项通过，实际 F 两端 550 个文件一致，正式试次、产品和费用未改。
+
 - 2026-12-28 `c555626` 后 [T1/Codex 第 3 次中断](trials.md#t1codex-第三次中断)已关账。用户授权在独立复核、修复和预检通过后再追加一次同条件替代，原 ¥30 总上限，余 ¥11.78442776。`fac8313` 已回收，控制加正式共 24 条已关闭，仍为 17/24 有效。临时分支 `3f1bbc8` 的[固定响应中断预检](https://github.com/husleng24/mu-harness/actions/runs/52326047205/job/161832711519)使用 `r41-codex-batch-04`。用户另要求全部验证结束后推送面向 main 的 PR，检查无误再合并，尚未执行。
 
 - 2026-12-28 `9ce7262` 后 [573ef07](evidence/runner-t1-codex-3-prepare.json) 取公开镜像清单遇限流。日志 `Verifying public image manifest` 后等待 15、30、60 秒，`Study stages none`。没有启动回执、审批、模型预留或派发。临时文件清理成功，Mac 端点私钥已删除。受保护账本仍有 23 条关闭，余 ¥11.81491048。按目标第 4 节保留相同试次号，重新准备 [fac8313](https://github.com/husleng24/mu-harness/actions/runs/52323266943/job/161823136700)，核对 `r41-t1-codex-05` 与 `trial=3`。

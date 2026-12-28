@@ -571,6 +571,7 @@ def integration(root, m, links):
         ('b-matrix.json', 'b-entries.json', 'b-guest-suites.json', 'independent.json'))
     require(all(x['commit'] == m['versions']['B']['commit'] for x in (matrix, entries, guest)),
             'integrated version drift')
+    release = {}
     for platform in ('linux','darwin'):
         info = matrix['platforms'][platform]
         fingerprint(info['log_sha256'])
@@ -579,12 +580,33 @@ def integration(root, m, links):
             check_control(m, 'R35/B/'+platform, name, info['details'][name])
         prior = m['inventory']['R34/A/'+platform]['release']
         extra = ['restricted_draft','restricted_entry'] + (['restricted_transport'] if platform == 'darwin' else [])
-        require(names(info['added']) == extra and
-                names(info['details']['release']['passed']) == sorted(prior+extra), 'B release test drift')
+        release[platform] = names(info['details']['release']['passed'])
+        require(names(info['added']) == extra and release[platform] == sorted(prior+extra), 'B release test drift')
     check_suites(guest)
     check_entries(entries, independent['inputs'])
     check_independent(m, independent, entries['logs'])
-    return independent['isolated_ctest']
+    return independent['isolated_ctest'], release
+
+
+def check_final_matrix(data, a_debug, b_release):
+    # F's inventory is recorded after registration. Recompute its additions
+    # from the earlier, independently reviewed platform reports.
+    platform = data['platform']
+    require(platform in a_debug and platform in b_release and set(CTEST) <= set(data['checks']),
+            'incomplete final matrix or missing prior reports')
+    fingerprint(data['source_sha256'])
+    added = {}
+    for name in CTEST:
+        suite = data['details'][name]
+        if platform == 'linux':
+            require(suite['commit'] == data['commit'] and suite['source_sha256'] == data['source_sha256'],
+                    'different suite source')
+        before = set(b_release[platform] if name == 'release' else a_debug[platform][name])
+        now = set(names(suite['passed']))
+        require(before <= now, 'missing prior CTest in '+platform+'/'+name)
+        added[name] = sorted(now-before)
+    require(data['added'] == added, 'incorrect CTest additions')
+    return data['source_sha256'], integer(data['files'], 1)
 
 
 def reserve_rates(policy):
@@ -1151,6 +1173,7 @@ def _review(root):
         for key in ('compressed_bytes', 'uncompressed_bytes', 'layers'):
             integer(acquired[key], 1)
     linked, isolated = None, None
+    a_debug, b_release, final_sources = {}, {}, None
     revisions = amendment_links(m)
     for amendment in m['amendments']:
         key = amendment['position']
@@ -1188,13 +1211,23 @@ def _review(root):
                 links = data.get('related_sha256')
                 require(type(links) is dict, 'missing integrated links')
                 if linked is None:
-                    isolated = integration(root, m, links)
+                    isolated, b_release = integration(root, m, links)
                     linked = links
                 require(links == linked and all(data['details'][k]['log_sha256'] == links['b-entries.json']
                         for k in data['checks']), 'inconsistent integrated sources')
                 if 'build' in data['checks']:
                     require(canonical(data['details']['build']['isolated_ctest']) == canonical(isolated),
                             'unmatched isolated CTest')
+            if 'native_builds' in m and version == 'A' and 'release' in data['checks']:
+                a_debug[platform] = {}
+                for name in CTEST:
+                    if name != 'release':
+                        check_control(m, group, name, data['details'][name])
+                        a_debug[platform][name] = data['details'][name]['passed']
+            if 'native_builds' in m and version == 'F' and set(CTEST).intersection(data['checks']):
+                source = check_final_matrix(data, a_debug, b_release)
+                require(final_sources in (None, source), 'different final sources')
+                final_sources = source
             if 'events' in data:
                 require(m['plan_sha256'] and data['ledger_sha256'] == meter_digest(data['events']),
                         'unregistered or unlinked paid control')

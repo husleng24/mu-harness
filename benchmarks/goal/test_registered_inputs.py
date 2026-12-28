@@ -31,6 +31,49 @@ class RegisteredInputs(unittest.TestCase):
             with self.assertRaises(ValueError):
                 v.check_launch(self.plan, 'A', dict(launch, max_tokens=changed))
 
+    def test_rehashed_final_matrix_still_needs_prior_tests_and_common_sources(self):
+        index = self.root/'results.jsonl'
+        rows = list(map(v.parse, index.read_bytes().splitlines()))
+        (self.root/'summary.json').unlink(missing_ok=True)
+        for platform, change, reason in [
+            ('darwin', 'release', 'missing prior CTest'),
+            ('linux', 'asan_store', 'missing prior CTest'),
+            ('linux', 'added', 'incorrect CTest additions'),
+            ('darwin', 'source_sha256', 'different final sources'),
+            ('linux', 'files', 'different final sources'),
+            ('linux', 'suite', 'different suite source'),
+        ]:
+            plan = deepcopy(self.plan)
+            row, = [r for r in rows if r['artifact'] == 'evidence/f-'+platform+'.json']
+            path = self.root/row['artifact']
+            original = path.read_bytes()
+            data = v.parse(original)
+            if change in v.CTEST:
+                # Rewrite both lists to agree. B Release and A Debug must
+                # still catch the missing test independently of F.
+                suite = data['details'][change]
+                omitted = 'restricted_entry' if change == 'release' else suite['passed'][0]
+                suite['passed'].remove(omitted)
+                suite['total'] -= 1
+                plan['inventory']['R41/F/'+platform][change].remove(omitted)
+            elif change == 'added':
+                data['added']['release'] = ['restricted_entry']
+            elif change == 'source_sha256':
+                data[change] = 'c'*64
+            elif change == 'files':
+                data[change] += 1
+            else:
+                data['details']['asan_tools']['source_sha256'] = 'e'*64
+            raw = (v.canonical(data)+'\n').encode()
+            path.write_bytes(raw)
+            row['sha256'] = v.sha(raw)
+            index.write_text(''.join(v.canonical(item)+'\n' for item in rows))
+            self.path.write_text(v.canonical(plan))
+            with self.subTest(platform=platform, change=change), self.assertRaisesRegex(ValueError, reason):
+                v.evaluate(self.root)
+            path.write_bytes(original)
+            row['sha256'] = v.sha(original)
+
     def test_rehashed_non_delivery_cannot_change_grade_or_activity(self):
         index = self.root/'results.jsonl'
         rows = list(map(v.parse, index.read_bytes().splitlines()))
