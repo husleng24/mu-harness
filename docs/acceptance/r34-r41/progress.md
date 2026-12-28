@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-28 `1126dc3` 已关账 T1/F 和 T1/Pi，剩余 ¥11.82643552，预留 0，未决为空。临时分支最后 `22bfcf9`，作业已结束。T1/Pi 的 1825 秒超过当前窗口余时。下一登记窗口 UTC 10:00 起先复核模型、费率与 `status`，T1/Codex 仍使用 `clients-t1 B`，随后按原顺序测 T2、T3。
+
 - 2026-12-28 [T1/Pi 首试](trials.md#t1pi-首试)已核对，`diagnostic_driver.py audit` 通过。关账 17/24 有效，1206 请求、¥18.17356448，关账时无未决。剩 7 项。
 
 - 2026-12-28 [T1/F 首试](trials.md#t1f-首试)已核对，`diagnostic_driver.py audit` 通过。关账 16/24 有效，1136 请求、¥17.89777652，关账时无未决。剩 8 项。已启动 [R41/T1/Pi](https://github.com/husleng24/mu-harness/actions/runs/52228511055/job/161510652260)，复核 `r41-t1-pi-01` 与项目账本后续做。
