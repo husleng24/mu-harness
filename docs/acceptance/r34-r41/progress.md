@@ -11,9 +11,11 @@
 | R38 | PASS | 586636e | [跨平台核对](evidence/b-r38.json)、[双端清单](evidence/b-matrix.json) | 无 | F 复测 |
 | R39 | PASS | 586636e | [三对实测及反例](diagnosis.md#r39-结论) | 无 | 保留未知项及大批量反例 |
 | R40 | PASS | 378b267 与 586636e | [冻结记录](candidate.md#冻结-c)、[D1 替代](trials.md#d1-c-单次替代)、[D2](trials.md#d2-c-首试)、[D3](trials.md#d3-c-首试)、[V 三对及采纳决定](candidate.md#采纳决定) | 无，未采纳 C | R41 复测 B 默认行为 |
-| R41 | DOING | 586636e 选为 F，双平台已验 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | Codex 控制、T 三题校准和九次实测 | 核对 [Codex 接线](report.md#r41-两轮接线) |
+| R41 | DOING | 586636e 选为 F，双平台已验 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | 新树三端控制、T 三题校准和九次实测 | 核对 [Codex 配置验证](connection.md#codex-d1-接线排查) |
 
 ## 恢复检查
+
+- 2026-12-28 `2fda74a` 后第二次定位确认登录 shell 快照无匹配授权，停止且已清理。只在客机 Codex 配置禁用自动快照。旧 μ、Pi 两个非计分控制[归档](evidence/pre-snapshot/registration.json)，须在新树重新验证。实测账本无变化，余 ¥12.44077824，无预留，无未决。`abea81c` 已启动 [同输入 D1 Codex 验证](https://github.com/husleng24/mu-harness/actions/runs/52192703689/job/161395938955)。用 `gh run view 52192703689 --repo husleng24/mu-harness` 核对 `r41-control-codex-02`。
 
 - 2026-12-28 `e39605d` 后首次非计分定位复现 Codex 在出现 shell 请求、尚未观察到钩子时中断，已清理。`test_control_driver.py` 3 项通过，覆盖独立复核拒绝诊断记录。总检 `PARTIAL`，15/24 有效，无预留，¥12.44077824 可用。`3187bb5` 已启动 [第二次固定标记定位](https://github.com/husleng24/mu-harness/actions/runs/52191974100/job/161393583614)。用 `gh run view 52191974100 --repo husleng24/mu-harness` 核对 `r41-control-codex-probe-02`。
 

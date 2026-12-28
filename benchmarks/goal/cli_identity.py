@@ -59,7 +59,7 @@ def measured(root, plan):
 # settings. An actual launch measurement is required independently.
 CONFIG = {
     'Pi': '6734023279773a35a01f1fd80f50ddf301b9f0444f118f479b566c652533c6dc',
-    'Codex': 'df0ab60f43847a066a2a0397d1d48efbff79e56d6e13fc1a33e1e53a8ec0856e',
+    'Codex': 'd79011fd4609bb91f9d050c6c2bd33f2cf324d4bc05f45bf6e29a84ad7b7e73f',
 }
 
 

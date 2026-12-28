@@ -341,3 +341,7 @@ python3 -IB benchmarks/goal/test_native_evidence.py
 [非计分定位](https://github.com/husleng24/mu-harness/actions/runs/52191323698/job/161391483964)在相同公开 D1 作业增加固定检查点。只把列出的源码位置和预定义类别编码为小写标记，不含原文、环境变量、回调内容或临时地址。`hosted_job` 绑定该次诊断的唯一父提交和文件树，只准使用 D1 合成入口。`control_driver.review` 拒绝认证该树。`python3 -B benchmarks/clients/test_hosted_job.py` 14 项，`python3 -B benchmarks/goal/test_control_driver.py` 2 项通过。
 
 [首次固定标记回执](evidence/runner-control-codex-probe-1.json)对应的作业记录了 `built,disks,failed,prepared,shell,source,view,work`。在失败前已收到 shell 交接，没有看到审批钩子。Mac 仍在第一份合成回复的回送处停止。标记不足以推断是哪种调用，后续仅按预先定义的命令类别、是否已有投票、检查点区分。[第二次定位](https://github.com/husleng24/mu-harness/actions/runs/52191974100/job/161393583614)不改变任何批准条件。总检查也显式拒收诊断标记，防止绕开写入时的检查。
+
+[第二次定位的回执](evidence/runner-control-codex-probe-2.json)与作业对应。`first,empty,login,multiline,large,snapshot,shell,atshell` 表明首轮没有获批工具调用时，收到了带快照特征的多行登录脚本。与两条固定命令均不相同。监督者没有匹配的审批，停止。没有调用模型，已确认回收。对照固定版本[默认启用的 shell_snapshot](https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/features/src/lib.rs#L1376-L1383)，只在一次性 Codex 配置的 `[features]` 内指定 `shell_snapshot = false`。保留系统钩子、工作区模式、模型、重试限制、逐项审批和预算。此差异限制对官方默认配置的外推。
+
+`python3 -B benchmarks/clients/test_codex_job.py` 在修改前读到 `None`，修改后核对配置和新摘要，3 项通过。两个公开导出目录与上版各差 `codex_job.py` 一处。为使最终比较从接线起使用同一批输入，把旧 μ 和 Pi 合成记录的两行及完整回执保存在 [pre-snapshot](evidence/pre-snapshot/registration.json)，原始记录文件摘要可用 `git show 2fda74a:docs/acceptance/r34-r41/results.jsonl | shasum -a 256` 对照。原来两个报告及对应二进制身份仍可核对，不重复计作新控制。全部正式试次、已核销费用和预登记摘要未改。

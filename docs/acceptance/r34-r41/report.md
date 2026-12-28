@@ -326,7 +326,9 @@ CLI 版本、帮助、源码更新提示与最小示例符合预期。短链两�
 
 在同一公开 D1 输入和一次性 x86_64 KVM 内分别启动真实客户端。`python3 -IB benchmarks/goal/control_driver.py run "$version" "$private" "$folder"` 只允许固定合成回复。对 `git rev-parse HEAD` 放行，对 `git add README.md` 拒绝，按调用标识核对下一轮实际输出和拒绝反馈。独立临时账本在两次模拟核销后拒绝第三次预留。受保护的实测账本无活动。核对 `hosted_receipt.py` 的结束回执后，执行同一驱动的 `review`，人工复核摘要后调用 `diagnostic_record.transport`。每次都须无改动、无提交，原测试 1404/1404、目标 0/108 与空操作一致，且完成卸载和清理。此处没有外部推理，不计入正式成绩。首次打包失败及修复见[公开快照预检](connection.md#公开快照预检)。
 
-| 实际客户端 | 两轮、允许、拒绝 | 通道往返 | 作业含准备 | 证据 |
+下表保留关闭 Codex 自动 shell 快照之前的结果。旧控制不再参与最终接线判定。参见[配置变更和两份原始记录](evidence/pre-snapshot/registration.json)。
+
+| 初次通过的客户端 | 两轮、允许、拒绝 | 通道往返 | 作业含准备 | 证据 |
 |---|---|---|---|---|
-| μ F | 2、1、1 | 13 | 283 秒 | [回执](evidence/transport-f.json) · [计时](evidence/runner-control-f-2.json) · [作业](https://github.com/husleng24/mu-harness/actions/runs/52189428581/job/161385395046) |
-| Pi | 2、1、1 | 13 | 250 秒 | [回执](evidence/transport-pi.json) · [计时](evidence/runner-control-pi-1.json) · [作业](https://github.com/husleng24/mu-harness/actions/runs/52190054253/job/161387395955) |
+| μ F | 2、1、1 | 13 | 283 秒 | [回执](evidence/pre-snapshot/transport-f.json) · [计时](evidence/runner-control-f-2.json) · [作业](https://github.com/husleng24/mu-harness/actions/runs/52189428581/job/161385395046) |
+| Pi | 2、1、1 | 13 | 250 秒 | [回执](evidence/pre-snapshot/transport-pi.json) · [计时](evidence/runner-control-pi-1.json) · [作业](https://github.com/husleng24/mu-harness/actions/runs/52190054253/job/161387395955) |

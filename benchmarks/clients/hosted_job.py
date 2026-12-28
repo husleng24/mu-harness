@@ -51,11 +51,19 @@ CODEX_DIAGNOSTICS = {
     'a3dac2b72dc7068605618ee13e860d317718f3cb':
         bytes.fromhex('bf5fc657c769b96a3b1e3fa01c22033e13fcf520c8e612fc30f97ac70dee7ade'),
 }
+# The first two controls and the failing Codex launch predate the
+# snapshot setting. Preserve their exact pins but certify none of them.
+PRIOR_CLIENTS = {
+    '76b2a1a113e63c5bd51c7e57574f0142c749a432': 'mu-b',
+    'f72375fc0609ba86693f5006d48666dbdb2dcc05': 'pi',
+    'a3dac2b72dc7068605618ee13e860d317718f3cb': 'codex',
+}
+PRIOR_TREE = bytes.fromhex('2f79e7460f40da12d2f2a08453ebcd94fcb158a2b83ad0a23b5b8d5f7e0e5e95')
 # Only on the D1 control after V3/C. Freeze the same normalized tree
 # across all three clients, the T calibrations and the graded tasks.
 FINAL = {
-    'B': bytes.fromhex('2f79e7460f40da12d2f2a08453ebcd94fcb158a2b83ad0a23b5b8d5f7e0e5e95'),
-    'C': bytes.fromhex('2c2b12e94589b89765383ef2c80dc2e0618f8cdf797d036382f11fb424a1030d'),
+    'B': bytes.fromhex('451d8ac62a3dc1f009017a305fb4cdcef6e59df84fc39ab7fa9a6f9f3cbcbb49'),
+    'C': bytes.fromhex('c90a0ee59fad18573681c49ad224ec6e846ea57b8a000403a61129e2a2f69fb8'),
 }
 RESTORE_TOOLS = b"""      - name: Restore public client inputs
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -295,15 +303,18 @@ def _history(head):
                 cached, locked = True, CACHE_TREE
             elif not cached and slot == 'D3':
                 locked = DATABASE_TREE
-            if commit in FAILED_EXPORTS:
-                _check(phase == 'offline' and report['product'] == 'B' and (slot, client) == ('D1', 'mu-b')
-                       and actual == FAILED_EXPORTS[commit] and pin not in pins
+            if commit in FAILED_EXPORTS or commit in PRIOR_CLIENTS:
+                tree_digest = FAILED_EXPORTS.get(commit, PRIOR_TREE)
+                _check(phase == 'offline' and report['product'] == 'B'
+                       and (slot, client) == ('D1', PRIOR_CLIENTS.get(commit, 'mu-b'))
+                       and actual == tree_digest and pin not in pins
                        and raw == _render(source, parent, pin, slot, client, cached=cached))
                 pins.add(pin)
                 last, report = commit, dict(failed=True, product='B')
                 continue
             if parent in CODEX_DIAGNOSTICS:
-                _check(phase == 'control' and report['product'] == 'B' and (slot, client) == ('D1', 'codex')
+                _check(phase in ('offline', 'control') and report['product'] == 'B'
+                       and (slot, client) == ('D1', 'codex')
                        and actual == CODEX_DIAGNOSTICS[parent] and pin not in pins
                        and raw == _render(source, parent, pin, slot, client, cached=cached))
                 pins.add(pin)

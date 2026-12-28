@@ -35,6 +35,8 @@ class Job(unittest.TestCase):
         for option in ('stream_max_retries = 0', 'request_max_retries = 0', 'model_reasoning_effort = "high"',
                        'http://127.0.0.1:1455', 'stream_idle_timeout_ms = 10800000'):
             self.assertIn(option, settings)
+        import tomllib
+        self.assertIs(tomllib.loads(settings)['features'].get('shell_snapshot'), False)
         self.assertEqual(self.command(2184, b'other')[-1], digest)
 
     def test_changed_hook_or_version_rejected(self):
