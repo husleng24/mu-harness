@@ -355,3 +355,5 @@ python3 -IB benchmarks/goal/test_native_evidence.py
 [第五次定位](evidence/runner-control-codex-probe-5.json)见 `command,noexit,readonly`，没有帮助进程标记。后置回调中出现只读文件系统错误。固定版本[受保护的项目元数据](https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/protocol/src/permissions.rs#L995-L1002)包含 `.agents` 与 `.codex`。据此在[第六次非计分定位](https://github.com/husleng24/mu-harness/actions/runs/52195139950/job/161403744194)仅于创建一次性公开 D1 副本时提供两个空的只读目录。如已有同名路径则终止。没有更改输入盘、允许项目写入、修改真实客户目录或在宿主运行项目。
 
 [第六次定位](evidence/runner-control-codex-probe-6.json)仍为 `command,noexit,readonly`，空目录不足以解决问题。下一次恢复原始 D1 副本，不引入空目录。[定位失败类别](https://github.com/husleng24/mu-harness/actions/runs/52195900947/job/161406177583)只对照预定义的系统错误类别，不保留响应或路径。
+
+[第七次定位](evidence/runner-control-codex-probe-7.json)确认 `os error 30`。固定版本[挂载注册准备](https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/linux-sandbox/src/linux_run_main.rs#L1229-L1284)先登记临时挂载点，再创建缺少的目标。只在失败后核对固定错误前缀、几个预先已知的目录及只读状态，不记录原始内容或路径。[后续作业](https://github.com/husleng24/mu-harness/actions/runs/52196741872/job/161408868735)只用公开 D1 与合成回复。
