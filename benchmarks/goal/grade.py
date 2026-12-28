@@ -31,7 +31,22 @@ def put(path, data):
     return f"base64 -d > /mnt/{path} <<'MU_DATA'\n{text}MU_DATA\n"
 
 
-def commit_script(prefix, delivery, bundle):
+# Collection uses a private clone only to materialize the patch. In the
+# space-constrained grader release it before the independent build starts.
+NEW_REVIEW = 'review=$(mktemp -d /tmp/collect.XXXXXXXX)'
+RELEASE_REVIEW = """cd /app
+test -d "$review"
+test ! -L "$review"
+before=$(stat -f -c %a /tmp)
+rm -rf -- "$review"
+test ! -e "$review"
+test ! -L "$review"
+after=$(stat -f -c %a /tmp)
+test "$after" -gt "$before"
+"""
+
+
+def commit_script(prefix, delivery, bundle, *, release_review=False):
     """Read an actual post-client bundle. Arguments are clean repo, bundle, and diff destination."""
     base, tip, tree = (delivery[key] for key in ('base', 'tip', 'tree'))
     for item in (base, tip, tree):
@@ -43,7 +58,7 @@ def commit_script(prefix, delivery, bundle):
     # Use a separate object database. The verifier starts with the pristine base.
     return f"""export GIT_NO_REPLACE_OBJECTS=1
 test "$(git -C "$1" rev-parse HEAD)" = {base}
-review=$(mktemp -d)
+{NEW_REVIEW if release_review else 'review=$(mktemp -d)'}
 git clone -qn --no-local "$1" "$review"
 bundle=$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2")
 git -C "$review" bundle verify "$bundle"
@@ -52,7 +67,7 @@ git -C "$review" merge-base --is-ancestor {base} {tip}
 test "$(git -C "$review" rev-parse {tip}^{{tree}})" = {tree}
 git -C "$review" diff --binary {base} {tip} > "$3"
 test -s "$3"
-"""
+""" + (RELEASE_REVIEW if release_review else "")
 
 
 def commit_receipt(raw, cache, archive, name, delivery, bundle, identity):
@@ -91,7 +106,7 @@ cp /etc/hosts /mnt/etc/hosts
 """
 
 
-def program(name, files, cfg, image, control, delivery, bundle, *, loopback_hosts=False):
+def program(name, files, cfg, image, control, delivery, bundle, *, loopback_hosts=False, release_review=False):
     """Generate the same guest script from authenticated D or released holdout inputs."""
     spec = tomllib.loads(files["task.toml"].decode())
     collect, = spec["verifier"]["collect"]
@@ -152,7 +167,7 @@ mount -t tmpfs -o mode=700,uid=1000,gid=1000,nodev,noexec,nosuid,size=32m tmpfs 
     program += "chmod 755 /mnt/tests/test.sh\n"
     # Only the separate grader guest gets the hidden criteria and optional reference.
     if control == "commit":
-        script = commit_script(base, delivery, bundle)
+        script = commit_script(base, delivery, bundle, release_review=release_review)
         program += put("tests/candidate.bundle", bundle)
     if control == "oracle":
         program += put("tests/reference.patch", files["solution/solution.patch"])
@@ -183,17 +198,18 @@ git rev-parse HEAD^{tree}
 cat /run/identity
 '''.replace("@BASE@", base).replace("@CLEAN@", CLEAN)
     if control == "oracle":
+        start = (NEW_REVIEW+'\ngit clone --no-local -q /app "$review"\ncd "$review"' if release_review
+                 else 'git clone --no-local -q /app /tmp/oracle\ncd /tmp/oracle')
         program += r'''inside /bin/bash -eu -c '
 cd /app
-git clone --no-local -q /app /tmp/oracle
-cd /tmp/oracle
+@CLONE@
 git apply --whitespace=nowarn /tests/reference.patch
 git add -A
 git -c user.name=oracle -c user.email=oracle@local commit --no-verify -qm "Apply reference"
 git diff --binary @BASE@ HEAD > /logs/artifacts/model.patch
 test -s /logs/artifacts/model.patch
-' >/run/collection 2>&1
-'''.replace("@BASE@", base)
+@RELEASE@' >/run/collection 2>&1
+'''.replace("@BASE@", base).replace("@CLONE@", start).replace("@RELEASE@", RELEASE_REVIEW if release_review else "")
     elif control == "commit":
         program += ("inside /bin/bash -eu -c " + shlex.quote(script)
                     + " verify /app /tests/candidate.bundle /logs/artifacts/model.patch >/run/collection 2>&1\n")
