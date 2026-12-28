@@ -11,9 +11,11 @@
 | R38 | PASS | 586636e | [跨平台核对](evidence/b-r38.json)、[双端清单](evidence/b-matrix.json) | 无 | F 复测 |
 | R39 | PASS | 586636e | [三对实测及反例](diagnosis.md#r39-结论) | 无 | 保留未知项及大批量反例 |
 | R40 | PASS | 378b267 与 586636e | [冻结记录](candidate.md#冻结-c)、[D1 替代](trials.md#d1-c-单次替代)、[D2](trials.md#d2-c-首试)、[D3](trials.md#d3-c-首试)、[V 三对及采纳决定](candidate.md#采纳决定) | 无，未采纳 C | R41 复测 B 默认行为 |
-| R41 | DOING | 586636e 选为 F，双平台已验 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | T 三题校准和九次实测 | 先校准 T 判题器，见[三端接线](report.md#r41-两轮接线) |
+| R41 | DOING | 586636e 选为 F，双平台已验 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | T1 校准和九次实测 | 核对 [T1 第二次准备](trials.md#t-判题控制) |
 
 ## 恢复检查
+
+- 2026-12-28 `3810d68` 后 T2、T3 校准均已通过并回收，目标测试分别 0→59 和 0→47，原有测试均全过。T3 查询计时时单作业 API 两次 EOF，改取同一运行的 jobs 列表中同一作业，不重跑。T1 仍在执行，`gh run view 52202105649 --repo husleng24/mu-harness`。实测账本无变化。总检 `PARTIAL`，尚缺 T1 校准与九次实测。
 
 - 2026-12-28 `b518741` 后核实 T1 首次准备受镜像源限流，已清理。保持同一判题输入，待核对 [T1 第二次准备](https://github.com/husleng24/mu-harness/actions/runs/52202105649/job/161426043164) `r41-t1-calibration-02`。T2、T3 的前次作业继续，见[执行记录](trials.md#t-判题控制)。无预留和未决推理，余 ¥12.44077824。
 

@@ -525,3 +525,10 @@ V1 `r40-v1-grade-06` 在[两个独立判题根中提供相同的回环地址](co
 [三端接线](report.md#r41-两轮接线)齐备以后，采用与 V 相同的[单题校准](connection.md#mac-单题校准与复核)。每题一项作业，独立客机分别校验原始版本及参考修复，仅缓存公共工具，未缓存 T 任务盘。所有校准均无外部推理，不消耗正式首试。
 
 [T1 首次准备](https://github.com/husleng24/mu-harness/actions/runs/52201332710/job/161423575520)在公开镜像清单读取时被限流。原 15、30、60 秒退避后仍然失败，Mac 端未收到判题对，没有登记得分。已核实[托管清理](evidence/runner-t1-calibration-1.json)和本地端点私钥移除。保持相同判题输入及限额，另起[独立校准](https://github.com/husleng24/mu-harness/actions/runs/52202105649/job/161426043164)。
+
+下表按回执复核顺序记录，每格依次是原始仓库、参考修复。
+
+| 位置 | 原有通过 | 目标通过 | 独立判题及作业 |
+|---|---|---|---|
+| [T2](https://github.com/husleng24/mu-harness/actions/runs/52201396136/job/161423778433) | 44/44，44/44 | 0/59，59/59 | [通过](evidence/calibration-t2.json) · [414 秒，含准备和清理](evidence/runner-t2-calibration.json) |
+| [T3](https://github.com/husleng24/mu-harness/actions/runs/52201462983/job/161423987299) | 12/12，12/12 | 0/47，47/47 | [通过](evidence/calibration-t3.json) · [536 秒，含准备和清理](evidence/runner-t3-calibration.json) |
