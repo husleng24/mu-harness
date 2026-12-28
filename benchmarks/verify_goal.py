@@ -1270,6 +1270,16 @@ def _review(root):
             require(run not in hosted_runs and path not in files, 'reused hosted interruption')
             hosted_runs.add(run)
             files.add(path)
+        if 'native_builds' in m and position not in MU_TRIALS and scored['success'] is None:
+            from goal import batch_fault, hosted_proof
+            path = hosted_proof.path(task, version, number)
+            proof = parse(evidence_bytes(root, path))
+            run, diagnostic, fixed = batch_fault.check(root, proof, data, m)
+            require(path not in files and run not in hosted_runs and diagnostic not in hosted_runs
+                    and (fixed not in hosted_runs or (position, number+1) in revisions),
+                    'reused CLI interruption')
+            hosted_runs.update((run, diagnostic, fixed))
+            files.add(path)
         if 'native_builds' in m and position not in MU_TRIALS and scored['success'] is not None:
             from goal import cli_evidence, hosted_proof
             path = hosted_proof.path(task, version, number)

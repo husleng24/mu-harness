@@ -11,9 +11,11 @@
 | R38 | PASS | 586636e | [跨平台核对](evidence/b-r38.json)、[双端清单](evidence/b-matrix.json) | 无 | F 复测 |
 | R39 | PASS | 586636e | [三对实测及反例](diagnosis.md#r39-结论) | 无 | 保留未知项及大批量反例 |
 | R40 | PASS | 378b267 与 586636e | [冻结记录](candidate.md#冻结-c)、[D1 替代](trials.md#d1-c-单次替代)、[D2](trials.md#d2-c-首试)、[D3](trials.md#d3-c-首试)、[V 三对及采纳决定](candidate.md#采纳决定) | 无，未采纳 C | R41 复测 B 默认行为 |
-| R41 | DOING | 586636e 选为 F，双平台已验 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | 剩 7 次有效实测与总检 | [三题控制通过](trials.md#t1-重新校准)，已核对 T1/Pi，按登记顺序继续 |
+| R41 | WAITING | 586636e 选为 F，双平台已验 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | 缺 T1/Codex 有效结果、T2/T3 六项和总检 | [回调修复与费用](trials.md#t1codex-中断复核)已核对，等待该位置单独替代授权 |
 
 ## 恢复检查
+
+- 2026-12-28 `40a57bd` 后[修正后的 D1 合成验证](connection.md#codex-同批回调)通过，作业 `52275089401` 已确认回收。已登记[首试中断](trials.md#t1codex-中断复核)。唯一账本 21 次全关，17 有效、4 外部无效，1207 请求、¥18.18082448，余额 ¥11.81917552，无预留和未决。远端 `270def6`，无在途作业。T1/Codex 替代未经单独授权不得放行。其后依次 T2/Pi、Codex、F，T3/Codex、F、Pi。
 
 - 2026-12-28 `f1db453` 后公开 D1 报 `competing`，与正式回调相同顺序，已回收。更改外层同时就绪调度后[再次合成验证](connection.md#codex-同批回调)，`270def6`，作业 `52275089401` 和 `r41-codex-batch-02`。正式样本仍无替代，未派发。
 

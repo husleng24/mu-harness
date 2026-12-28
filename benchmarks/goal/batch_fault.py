@@ -1,0 +1,112 @@
+"""Reconcile the interrupted first Codex dispatch with separate D1 supervisor controls."""
+from datetime import datetime
+from . import hosted_proof
+from .journal import v
+
+
+def _job(record, job, result, identity):
+    ready, deploy = record['ready'], record['deployment']
+    steps = {name: status for name, status, *_ in job['steps']}
+    v.require(job['status'] == 'completed' and job['conclusion'] == result and job['run_attempt'] == 1
+              and all(identity[k] == job[k] for k in ('id', 'head_sha', 'run_id', 'run_attempt', 'conclusion'))
+              and identity['name'] == 'public-controls' and identity['labels'] == ['ubuntu-24.04']
+              and identity['head_branch'] == deploy['branch'] == 'bench/r34-controls-01'
+              and job['head_sha'] == ready['head'] == deploy['head'] and job['id'] == ready['job']
+              and str(job['run_id']) == ready['run'] and ready['mode'] == 'trial' and ready['tag'] == 'ready'
+              and steps['Await one trial and the independent grader'] == result
+              and steps['Clear temporary test files'] == 'success'
+              and steps['Publish only redacted receipt'] == ('skipped' if result == 'failure' else 'success')
+              and deploy['client'] == 'codex' and deploy['product'] == 'B', 'different batch job')
+    if result == 'failure':
+        v.require(record['desktop_key_removed'] is True and record['job_sha256'] == v.object_digest(job),
+                  'unconfirmed batch disposal')
+    return ready['run']
+
+
+def check(root, proof, data, plan):
+    """Bind the single missing terminal to its bill, reproducer and verified repair.
+
+    The original guest only emitted a generic failure class. The extra
+    competing-event marker belongs to the public synthetic job alone.
+    """
+    def read(name):
+        return v.artifact(root, 'evidence/'+name+'.json', proof['inputs'][name])
+
+    v.require(data['version'] == 'Codex' and data['task'] == 'T1' and data['trial'] == 1
+              and data['stop'] == 'external_invalid' and data['activity'] == 'unavailable'
+              and data['independent'] is data['success'] is False and data['cleanup'] is True
+              and not {'delivery', 'git_commit', 'rewards', 'diff_sha256', 'verified'}.intersection(data)
+              and proof['phase'] == 'guest_supervisor_interrupted'
+              and v.object_digest(proof) == data['fault_proof_sha256'], 'unrelated interruption')
+    trace = read('interrupted-t1-codex-1')
+    job = read('runner-t1-codex-1')
+    original = read('t1-codex-stop')
+    original_job, before_job, after_job = read('codex-batch-jobs')['jobs']
+    run = _job(original, job, 'failure', original_job)
+    stages = ['built', 'disks', 'failed', 'prepared', 'source', 'view', 'work']
+    v.require(original['stages'] == stages and original['deployment']['slot'] == 'T1'
+              and all(trace[k] == original[k] for k in ('ready', 'deployment', 'desktop_key_removed',
+                                                         'log_sha256', 'boot_sha256'))
+              and v.object_digest(trace) == data['trace_sha256'] and trace['boot_sha256'] == data['launch_sha256']
+              and trace['workflow_sha256'] == original['job_sha256']
+              and trace['last_observation'] is trace['terminal'] is trace['grade'] is None
+              and trace['events'] == data['events'] and len(trace['events']) == 1, 'different interruption trace')
+    event, = data['events']
+    releases = proof['releases']
+    v.require(len(releases) == 4 and v.object_digest(releases) == trace['intents_sha256']
+              and all(row['intent']['request'] == i and row['sequence'] == i+1
+                      and row['stream'] == releases[0]['stream']
+                      and row['intent']['position'] == 'R41/T1/Codex' for i, row in enumerate(releases)),
+              'different release sequence')
+    opening, model, first, denied = [row['intent'] for row in releases]
+    v.require(opening['allowed'] is True and opening['arguments_sha256'] == data['prompt_sha256']
+              and model['id'] == event['id'] == 'R41-T1-Codex-1-1' and model['protocol'] == 'responses'
+              and [dict((k, r[k]) for k in ('proposal', 'request', 'model', 'action', 'allowed', 'scope'))
+                   for r in (first, denied)] == trace['callbacks']
+              and all(r['kind'] == 'authorization' and r['name_sha256'] == v.sha(b'exec_command')
+                      and r['model'] == 1 for r in (first, denied))
+              and first['proposal'] == 1 and first['allowed'] is True and first['scope'] == 'execute'
+              and denied['proposal'] == 3 and denied['allowed'] is False and denied['scope'] == 'review',
+              'unproven disposition of batch')
+    terms = trace['terms']
+    v.require(all(terms[k] == plan['policy'][k] for k in ('rates', 'reserve_rates', 'model'))
+              and terms['checked_ms'] <= event['reserved_ms'] <= event['settled_ms'] <= releases[1]['at_ms']
+              <= releases[2]['at_ms'] <= releases[3]['at_ms'] == trace['last_intent_ms'] < trace['stopped_ms']
+              <= datetime.fromisoformat(job['completed_at'].replace('Z', '+00:00')).timestamp()*1000
+              and trace['stopped_ms']-event['reserved_ms'] == data['elapsed_ms'], 'different bill interval')
+    v.check_time(plan['policy'], terms['checked_ms'], event['settled_ms'])
+    before = read('codex-batch-before')
+    probe = _job(before, read('runner-codex-batch-1'), 'failure', before_job)
+    after = read('transport-t1-codex-2')
+    fixed = _job(after, read('runner-codex-batch-2'), 'success', after_job)
+    v.require(before['deployment']['before'] == original['deployment']['head']
+              and after['deployment']['before'] == before['deployment']['head']
+              and all(row['deployment']['slot'] == 'D1' and row['deployment']['diagnostic'] is True
+                      for row in (before, after)) and before['stages'] == ['built', 'competing', *stages[1:]]
+              and before['decisions'] == ['Fixed decision 1 execute', 'Fixed decision 3 deny']
+              and len({run, probe, fixed}) == 3, 'different supervisor reproduction')
+    hosted_proof._endpoint(after, 'D1', 'codex', 'trial', 6)
+    review = after['review']
+    v.require(after['synthetic'] is True and after['model_requests'] == 0 and after['unmounted'] is True
+              and after['guest_exit'] == after['final_populated'] == 0
+              and after['review_sha256'] == v.object_digest(review)
+              and [(a[0], a[2]) for a in review['actions']] ==
+                  [('call_0', 'execute'), ('call_2', 'deny'), ('call_1', 'execute')]
+              and set(review['feedback']) == {'call_0', 'call_1', 'call_2'}
+              and review['end']['counts'] == [2, 2, 1] and review['end']['returncode'] == 0,
+              'incomplete fixed batch')
+    from . import cli_evidence
+    cli = cli_evidence.cli_receipt
+    v.require(not cli.check('codex', review['end']) and review['end']['unobserved'] == 0,
+              'unobserved or unauthorized control effect')
+    for (key, digest, mode), values in zip(review['actions'], review['end']['actions'], strict=True):
+        row = dict(zip(cli.codex_job.FIELDS, values, strict=True))
+        v.fingerprint(review['feedback'][key])
+        v.require(row['turn'] == 1 and row['name'] == 'Bash' and row['mode'] == mode
+                  and row['callback_sha256'] == digest, 'unrelated control callback')
+        if mode == 'execute':
+            head = after['head'] if key == 'call_0' else after['head'][:12]
+            output = (head+'\n').encode()
+            v.require(row['status'] == 0 and row['bytes'] == len(output) and row['output_sha256'] == v.sha(output)
+                      and row['before_sha256'] == row['after_sha256'], 'unexpected control change')
+    return run, probe, fixed

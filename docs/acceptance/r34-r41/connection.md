@@ -415,3 +415,5 @@ python3 -IB benchmarks/goal/test_native_evidence.py
 本地构造钩子和已批准前台读取同时就绪的回归，原来在第 115 行抛出同一错误。修改后先处理一项读取，重新轮询再接收钩子。执行仍须匹配已确认的命令、前台进程与独立结果。未变化的其他并发条件包括退出、新模型请求与未完成动作重叠，测试仍要求停止。`(cd benchmarks/clients && python3 -B -m unittest test_codex_bridge test_codex_session test_codex_observation test_codex_feedback)` 36 项通过。六组回归 34、410、392、27、19、3 项通过。
 
 `runner_export.py clients B "$out" --batch` 与 `clients-t1` 同样增加可选参数。省略参数时导出原树，逐字节复核，两条命令指定参数时都仅改变 `codex_bridge.py`。部署树摘要分别为 `0fd53c0cd4b232d206aec44c8fbddc6e7be235314d99e148169a528f4ca98965` 与 `0934a585de5261a74776a3f2c879c1c2dce9869b4fe689f593c52ccb4a0b145c`。[下一次 D1 预检](https://github.com/husleng24/mu-harness/actions/runs/52275089401/job/161661262879)只用第一份，合成三提议和原判题均不改。
+
+[修正后 D1 合成预检](evidence/transport-t1-codex-2.json)的实际顺序为 1 允许、3 拒绝、2 允许。三项结果进入下一轮，两次只读命令的前后修订相同，退出 0，卸载成功，进程组为空。独立判题空操作原有 1404/1404、目标 0/108，符合原基线。[作业](evidence/runner-codex-batch-2.json)含准备与清理 302 秒，17 次通道交换，未调用付费模型。与原实验相比唯一可执行文件差异为监督程序的就绪分派，合成输入没有改动。已区分[三个作业](evidence/codex-batch-jobs.json)的运行号、提交、平台及清理。

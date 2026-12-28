@@ -48,7 +48,10 @@ def _append(out, private, plan, prior, key, row, files, history):
         (staged/'results.jsonl').write_bytes(original+line)
         expected, candidate, _, _, entries = v._review(staged)
         balance = book.status()
-        v.require(candidate == plan and entries == history and key not in expected['missing']
+        # An independently verified external interruption closes its bill,
+        # but leaves the position missing until a separately approved replacement.
+        invalid = history != prior and history[-1][3]
+        v.require(candidate == plan and entries == history and (key in expected['missing']) == invalid
                   and balance['pending'] is None and expected['summary']['total_units'] == balance['charged'],
                   'unreconciled record')
 

@@ -1,0 +1,42 @@
+"""An interruption is neither a scored failure nor a reason to discard the cost."""
+from copy import deepcopy
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from goal import batch_fault as fault
+
+
+class Interrupted(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(__file__).resolve().parents[2]/'docs/acceptance/r34-r41'
+        def read(name):
+            return fault.v.parse((self.root/'evidence'/(name+'.json')).read_bytes())
+        self.data = read('trial-r41-t1-codex-1')
+        self.proof = read('hosted-t1-codex-1')
+        self.plan = fault.v.parse((self.root/'manifest.json').read_bytes())
+
+    def test_confirm_original_and_distinct_reproduction(self):
+        self.assertEqual(len(set(fault.check(self.root, self.proof, self.data, self.plan))), 3)
+
+    def test_no_unsupported_conclusions_or_missing_bills(self):
+        for edits in (dict(trial=2), dict(version='Pi'), dict(delivery='none'), dict(events=[]),
+                      dict(stop='budget'), dict(elapsed_ms=0), dict(task='T2'), dict(success=True)):
+            with self.subTest(edits=edits), self.assertRaises(ValueError):
+                fault.check(self.root, self.proof, dict(self.data, **edits), self.plan)
+
+    def test_rehashed_unrelated_proof_or_action(self):
+        for changed in ('release', 'reproduction', 'control'):
+            proof = deepcopy(self.proof)
+            if changed == 'release':
+                proof['releases'][-1]['intent']['allowed'] = True
+            else:
+                name = 'transport-t1-codex-2' if changed == 'control' else 'codex-batch-before'
+                proof['inputs'][name] = 'd'*64
+            with self.assertRaises(ValueError):
+                fault.check(self.root, proof, dict(self.data, fault_proof_sha256=fault.v.object_digest(proof)), self.plan)
+
+
+if __name__ == '__main__':
+    unittest.main()
