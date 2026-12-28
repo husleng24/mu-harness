@@ -351,3 +351,5 @@ python3 -IB benchmarks/goal/test_native_evidence.py
 上一次定位包错误使用了旧导出目录。`native_admission.machine` 在启动输入检查时拒绝旧 Codex 配置，没有发出开始许可或模型请求。[托管作业已取消并完成清理](evidence/runner-control-codex-probe-3.json)，本地端点私钥已销毁。重新从 `451d8ac6` 开头的规范化 B 树生成[定位包](https://github.com/husleng24/mu-harness/actions/runs/52193859538/job/161399634655)，检查基准树的 Git 对象和导出后的 `codex_job.command` 与已登记版本逐字节一致。
 
 [配置对齐的第四次定位](evidence/runner-control-codex-probe-4.json)固定标记 `athook,sfe,sbbg,pending`，分别对应回调、`codex_session.py:54` 的完成通知、`:116` 的命令状态断言和已批准的待核项。未收到对应命令的退出状态，不足以判定执行或成功。清理通过。下一步[核对错误类别](https://github.com/husleng24/mu-harness/actions/runs/52194488429/job/161401635770)，输出仅限合成任务的固定分类和阶段名。
+
+[第五次定位](evidence/runner-control-codex-probe-5.json)见 `command,noexit,readonly`，没有帮助进程标记。后置回调中出现只读文件系统错误。固定版本[受保护的项目元数据](https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/protocol/src/permissions.rs#L995-L1002)包含 `.agents` 与 `.codex`。据此在[第六次非计分定位](https://github.com/husleng24/mu-harness/actions/runs/52195139950/job/161403744194)仅于创建一次性公开 D1 副本时提供两个空的只读目录。如已有同名路径则终止。没有更改输入盘、允许项目写入、修改真实客户目录或在宿主运行项目。

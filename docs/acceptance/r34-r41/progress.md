@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-28 `282e92e` 后排查定位到只读文件系统错误，无执行终态。先前作业清理完毕。`e595a31` 已启动 [空目录同题对照](https://github.com/husleng24/mu-harness/actions/runs/52195139950/job/161403744194)。用 `gh run view 52195139950 --repo husleng24/mu-harness` 核对 `r41-control-codex-probe-06`。无计费、无预留，仍余 ¥12.44077824。
+
 - 2026-12-28 `4d707e5` 后复现后置回调没有对应执行状态。未收到命令退出回执，未登记通过。上个作业清理完成。`38e9ad0` 已启动 [核对合成错误类别](https://github.com/husleng24/mu-harness/actions/runs/52194488429/job/161401635770)。用 `gh run view 52194488429 --repo husleng24/mu-harness` 核对 `r41-control-codex-probe-05`。余额仍为 ¥12.44077824，无付费请求在途。
 
 - 2026-12-28 `62874ec` 后定位作业因导出目录选择错误，旧配置在开始前被拒绝，作业取消和清理均确认。无付费，余额 ¥12.44077824。`3749828` 已启动 [更正目录后的非计分定位](https://github.com/husleng24/mu-harness/actions/runs/52193859538/job/161399634655)。用 `gh run view 52193859538 --repo husleng24/mu-harness` 核对 `r41-control-codex-probe-04`。
