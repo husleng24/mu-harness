@@ -71,6 +71,37 @@ class Boundary(unittest.TestCase):
         with self.assertRaises(OSError):
             client.snapshot(self.source, self.spec, self.target)
 
+    def test_wide_directory_does_not_materialize_unselected_entries(self):
+        for i in range(512):
+            (self.source / f"other-{i}").touch()
+        (self.source / "Case").mkdir()
+        with patch.object(client.os, "listdir", side_effect=AssertionError("unbounded directory list")):
+            self.spec["changes"] = [[None, "Case/added"]]
+            client.snapshot(self.source, self.spec, self.target)
+            self.spec["changes"] = [[None, "case/added"]]
+            with self.assertRaisesRegex(client.Stopped, "ambiguous"):
+                client.snapshot(self.source, self.spec, self.target)
+            self.spec["files"] = [["MAIN", True]]
+            with self.assertRaisesRegex(client.Stopped, "spelling"):
+                client.snapshot(self.source, self.spec, self.target)
+
+    def test_start_approval_shows_effective_output_limit(self):
+        shutil.copyfile(HERE.parents[1] / "app/runtime/client.py", self.install / "client.py")
+        manifest = self.root / "spec"
+        manifest.write_text(json.dumps(dict(destination="", verify=[], expected="", files=[["main", False]],
+                                            changes=[])))
+        for ui in ("run", "tui"):
+            for args, limit in (([], 4096), (["--max-tokens", "513"], 513)):
+                with self.subTest(ui=ui, limit=limit):
+                    cmd = [str(BINARY), ui, "--runtime", "restricted", "--deployment", str(self.install),
+                           "--manifest", str(manifest), "--provider", "stdio", "--model", "control",
+                           "--requests", "2", "--workspace", str(self.source), "--allow-read", *args, "--", "inspect"]
+                    rc, trace = invoke(cmd, lambda note, pid: "no", timeout=20)
+                    self.assertEqual(rc, 1)
+                    self.assertIn('"tokens":'+str(limit)+',', trace)
+                    self.assertIn("start denied", trace)
+                    self.assertNotIn("dispatch {", trace)
+
     def test_spelling(self):
         (self.source / "Dir").mkdir()
         self.spec["changes"] = [[None, "dir/added"]]

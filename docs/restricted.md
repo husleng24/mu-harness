@@ -31,7 +31,7 @@ mu run --runtime restricted --deployment "$DEPLOYMENT" --manifest "$MANIFEST" \
 
 小任务每版 512 KiB，最多 64 个路径，盘 32 MiB、2048 个 inode、内存 256 MiB、1 CPU，命令至多 30 秒。在清单选项后指定 `--full-build` 才能启用[完整构建配置](acceptance/r34-r41/report.md)，每版至多 16 MiB 和 1024 个路径，每条命令至多 180 秒，单独批准的检查也为 180 秒。此时 `/tmp` 与 `/scratch` 指向同一份私有临时盘，核验另用新目录。两者均限制为 64 个进程或线程，禁交换。监督进程每租约总限 900 秒，含交互等待，每个终端问题限 300 秒。主机控制器包含启动在内总限 3600 秒。
 
-`--provider stdio` 指向部署目录下由操作员提供的受信 `model` 可执行程序。每次派发新建进程，标准输入为一条 Chat Completions JSON 加 LF 并关闭，标准输出只允许一个完整的非流式 Chat 回复加 LF，至多 1 MiB，成功时退出 0。不透传用户环境变量和密钥。操作员负责在项目和客机之外绑定真实模型传输、身份及费用限制。默认 Decision 保留两组，支持显式选择 `--memory-keep-groups`。`--requests` 约束派发次数，不能代替计费账本。
+`--provider stdio` 指向部署目录下由操作员提供的受信 `model` 可执行程序。每次派发新建进程，标准输入为一条 Chat Completions JSON 加 LF 并关闭，标准输出只允许一个完整的非流式 Chat 回复加 LF，至多 1 MiB，成功时退出 0。不透传用户环境变量和密钥。操作员负责在项目和客机之外绑定真实模型传输、身份及费用限制。单次请求的输出上限 `--max-tokens` 默认为 4096。启动授权显示生效值，执行端使用同一值。默认 Decision 保留两组，支持显式选择 `--memory-keep-groups`。`--requests` 约束派发次数，不能代替计费账本。
 
 任务结果与回收结果分别报告。请求额度耗尽时，`result` 和 `stopped` 中的原因是 `request_budget`，步骤耗尽为 `step_budget`，模型拒绝为 `model_refused`。`cleanup.ok` 只表示回收是否成功。准备失败或租约到期可能先收到 `cleanup`，此时展示监督进程的原因并停止，不会导出。未收到回执时不能推定已回收。
 
