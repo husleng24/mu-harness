@@ -27,6 +27,21 @@ class Signals(unittest.TestCase):
             self.assertEqual(probe.extract(raw), report)
             self.assertEqual(signals.counts(b'x'*(signals.CAP+1)), dict(oversized=True))
 
+    def test_compiler_locations_reduce_to_categories_in_the_guest(self):
+        patch = (b'diff --git a/pkg/local.go b/pkg/local.go\n+++ b/pkg/local.go\n'
+                 b'@@ -1,0 +5,3 @@\n+func Added() {\n+  Local()\n+}\n')
+        raw = (b'pkg/local.go:6:2: undefined: Local\n'
+               b'pkg/other_test.go:8:7: undefined: Added\n'
+               b'pkg/other.go:9:13: cannot use item as value\n'
+               b'pkg/local.go:2:2: missing return\n')
+        out = signals.counts(raw, signals.additions(patch))
+        for tag in ('go_added_line', 'go_existing_line', 'go_test_line', 'go_other_line', 'go_added_symbol'):
+            self.assertEqual(out[tag], 1)
+        self.assertEqual(out['go_undefined'], 2)
+        self.assertNotIn('Local', str(out))
+        self.assertNotIn('.go', str(out))
+        self.assertEqual(probe.extract(b'SIGNALS '+json.dumps({'verifier':out}).encode())['verifier'], out)
+
     def test_reject_raw_text_duplicates_or_forged_counts(self):
         marker = b'SIGNALS {"verifier":{"bytes":0}}\n'
         for raw in (marker+marker, b'', marker.replace(b'0', b'true'), marker.replace(b'0', b'-1'),

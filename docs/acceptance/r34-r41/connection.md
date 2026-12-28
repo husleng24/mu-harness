@@ -373,3 +373,7 @@ python3 -IB benchmarks/goal/test_native_evidence.py
 [T1 校准](trials.md#t-判题控制)中参考修复使 4 项旧测试全部失败，新增测试有一项也失败。可能由判题根的运行条件、用例执行次序或参考修复本身引起。先复用 V1 的客机统计程序，在新鲜副本上仅重放 T1 的参考修复。保留原判题程序和时限，在结果写完后才用相同非特权用户读取有限的日志。增补 Go 的编译、运行、断言和环境等类别，不导出测试名和日志正文。没有修改模型条件、产品、验证器或正式执行树。
 
 对临时分支的前序提交、完整诊断树、工作流和单次公有证书指纹独立核对。仅接收 T1 的 calibration，正式任务和其他题目拒绝。`calibration_driver.review` 拒绝诊断部署，不允许作为校准。`python3 -B benchmarks/goal/test_runner_probe.py`、`python3 -B benchmarks/clients/test_hosted_job.py` 的新项先报 2 和 1 个错误，改后 6、14 项通过，`python3 -B benchmarks/goal/test_calibration_driver.py` 6 项通过。复核导出树只有 `heldout_link.py` 一个引用变化和两个观察文件。启动[参考修复分类](https://github.com/husleng24/mu-harness/actions/runs/52203322834/job/161429934530)。
+
+[首次只读定位](evidence/t1-probe-1.json)重现原测试 0/4、新测试 4/5，[作业](evidence/runner-t1-probe-1.json)已清理。`run.log` 中编译错误类匹配 3 次，实际启动并通过 4 个测试，原报告 0 字节。`verifier` 中相同计数可能与日志重复，不叠加。原校准收集的参考差异与封存参考的 SHA-256 相同。仅在隔离脚本中核对该关系，未导出补丁、原始日志或测试名。
+
+为区分编译工具缺失和参考修复自身的不兼容，[第二次定位](https://github.com/husleng24/mu-harness/actions/runs/52204350964/job/161433275895)将编译诊断按固定错误类型分类，在客机内按文件末段名称和位置判断是否与参考差异的新增行重合。名称可能相同，计数单独不能证明因果。只读相同判题根的固定文件，原判题退出后才分类。不按日志提供的路径读取内容。禁止进入交付或校准记录。`python3 -B benchmarks/goal/test_runner_probe.py` 新项先报缺少位置分类，更新后 7 项通过，`test_hosted_job.py` 14 项通过。

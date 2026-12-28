@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-28 `bc66b31` 后 [T1 参考分类](connection.md#t1-参考修复检查)重现同一得分。已核回执和临时文件清理，拒绝用该结果校准。首次定位时六组 34、401、389、27、19、3 项通过。待核对 `5d48031` 的 `r41-t1-grade-probe-02`，`gh run view 52204350964 --repo husleng24/mu-harness`。仍无 T 试次，余 ¥12.44077824，无付费预留。
+
 - 2026-12-28 `08fc67c` 后 T1 的参考修复未通过，已清理，[拒绝记录](evidence/rejected-t1-1.json)不计分。`0aabdbb` 已启动单独的[非计分定位](https://github.com/husleng24/mu-harness/actions/runs/52203322834/job/161429934530)，用 `gh run view 52203322834 --repo husleng24/mu-harness` 与 `r41-t1-grade-probe-01` 核对。T1–T3 尚无正式请求，不放行付费，余 ¥12.44077824。
 
 - 2026-12-28 `3810d68` 后 T2、T3 校准均已通过并回收，目标测试分别 0→59 和 0→47，原有测试均全过。T3 查询计时时单作业 API 两次 EOF，改取同一运行的 jobs 列表中同一作业，不重跑。T1 仍在执行，`gh run view 52202105649 --repo husleng24/mu-harness`。实测账本无变化。总检 `PARTIAL`，尚缺 T1 校准与九次实测。
