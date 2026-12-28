@@ -353,3 +353,5 @@ python3 -IB benchmarks/goal/test_native_evidence.py
 [配置对齐的第四次定位](evidence/runner-control-codex-probe-4.json)固定标记 `athook,sfe,sbbg,pending`，分别对应回调、`codex_session.py:54` 的完成通知、`:116` 的命令状态断言和已批准的待核项。未收到对应命令的退出状态，不足以判定执行或成功。清理通过。下一步[核对错误类别](https://github.com/husleng24/mu-harness/actions/runs/52194488429/job/161401635770)，输出仅限合成任务的固定分类和阶段名。
 
 [第五次定位](evidence/runner-control-codex-probe-5.json)见 `command,noexit,readonly`，没有帮助进程标记。后置回调中出现只读文件系统错误。固定版本[受保护的项目元数据](https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/protocol/src/permissions.rs#L995-L1002)包含 `.agents` 与 `.codex`。据此在[第六次非计分定位](https://github.com/husleng24/mu-harness/actions/runs/52195139950/job/161403744194)仅于创建一次性公开 D1 副本时提供两个空的只读目录。如已有同名路径则终止。没有更改输入盘、允许项目写入、修改真实客户目录或在宿主运行项目。
+
+[第六次定位](evidence/runner-control-codex-probe-6.json)仍为 `command,noexit,readonly`，空目录不足以解决问题。下一次恢复原始 D1 副本，不引入空目录。[定位失败类别](https://github.com/husleng24/mu-harness/actions/runs/52195900947/job/161406177583)只对照预定义的系统错误类别，不保留响应或路径。

@@ -46,6 +46,8 @@ FAILED_EXPORTS = {
 }
 # The public D1 probe emits only fixed failure sites and cannot certify a client.
 CODEX_DIAGNOSTICS = {
+    'e595a316e4dc2822186a60bd8c3a7b4050bb77fd':
+        bytes.fromhex('e9fdb90e633da5f58a35da81da31c7a8129f2319cdfc3dde860b06d73c8bba64'),
     '38e9ad054ec6a44a7a8c9d92080187007f1e4f67':
         bytes.fromhex('5542a83d62db70ab1b8b1f5f3bb3120857eeb585f47fe385def31b2d91a9e604'),
     '3749828c22a492c6422af1f92461819a54c3b05c':

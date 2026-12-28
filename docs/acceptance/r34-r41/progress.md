@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-28 `f63b903` 后空目录对照阴性，已确认清理。`1ece820` 已启动 [原始目录定位](https://github.com/husleng24/mu-harness/actions/runs/52195900947/job/161406177583)。用 `gh run view 52195900947 --repo husleng24/mu-harness` 核对 `r41-control-codex-probe-07`。实测账本无新增费用、无预留，仍余 ¥12.44077824。
+
 - 2026-12-28 `282e92e` 后排查定位到只读文件系统错误，无执行终态。先前作业清理完毕。`e595a31` 已启动 [空目录同题对照](https://github.com/husleng24/mu-harness/actions/runs/52195139950/job/161403744194)。用 `gh run view 52195139950 --repo husleng24/mu-harness` 核对 `r41-control-codex-probe-06`。无计费、无预留，仍余 ¥12.44077824。
 
 - 2026-12-28 `4d707e5` 后复现后置回调没有对应执行状态。未收到命令退出回执，未登记通过。上个作业清理完成。`38e9ad0` 已启动 [核对合成错误类别](https://github.com/husleng24/mu-harness/actions/runs/52194488429/job/161401635770)。用 `gh run view 52194488429 --repo husleng24/mu-harness` 核对 `r41-control-codex-probe-05`。余额仍为 ¥12.44077824，无付费请求在途。
