@@ -115,11 +115,17 @@ def _response_item(item, patch):
         _text(item['content'], 'output_text' if item['role'] == 'assistant' else 'input_text')
     elif kind == 'reasoning':
         _check(set(item) <= fields | {'summary', 'content', 'encrypted_content'}
-               and item.get('encrypted_content') is None and type(item['summary']) is list)
+               and type(item['summary']) is list)
         if item['summary']:
             _text(item['summary'], 'summary_text')
         if item.get('content') is not None:
             _text(item['content'], 'reasoning_text')
+        if item.get('encrypted_content') is not None:
+            # DeepSeek may return both forms, but only accepts plaintext
+            # reasoning on input. Never forward opaque bytes or lose the sole copy.
+            _check(v.label(item['encrypted_content']) and not item['summary']
+                   and type(item.get('content')) is list and any(p['text'].strip() for p in item['content']))
+            del item['encrypted_content']
     else:
         v.label(item['call_id'])
         fields.add('call_id')

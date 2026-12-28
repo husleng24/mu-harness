@@ -95,6 +95,7 @@ class Journal:
 
     def _history(self, db):
         history = []
+        released = 0
         ledger = dict(units=0, requests=set())
         balance = self._balance(db)
         v.require(balance['pending'] is None, 'unsettled request')
@@ -111,10 +112,17 @@ class Journal:
                 v.require((event['id'], event['reserved'], event['charged']) == (rid, held, charged),
                           'journal event drift')
                 events.append(event)
-            v.account(events, self.policy, ledger)
-            history.append((position, trial, digest, bool(invalid), v.meter_digest(events)))
+            if position == v.PROTOCOL:
+                from . import protocol_check
+                protocol_check.account(events, self.policy, ledger)
+                released += 1
+                receipt = v.object_digest(events)
+            else:
+                v.account(events, self.policy, ledger)
+                receipt = v.meter_digest(events)
+            history.append((position, trial, digest, bool(invalid), receipt))
         count, = db.execute('SELECT COUNT(*) FROM requests').fetchone()
-        v.require(ledger['units'] == balance['charged'] and len(ledger['requests']) == count,
+        v.require(ledger['units'] == balance['charged'] and len(ledger['requests']) + released == count,
                   'unmatched accounting history')
         return history
 
@@ -138,7 +146,7 @@ class Journal:
                   'unapproved replacement')
 
     def _open(self, db, position, trial, now):
-        v.require(position in v.ORDER or position in CONTROLS, 'unknown assignment')
+        v.require(position in v.ORDER or position in CONTROLS or position == v.PROTOCOL, 'unknown assignment')
         key = (position, trial)
         self._check_trial(db, position, trial)
         active = db.execute('SELECT position,trial,started_ms FROM attempts WHERE artifact IS NULL').fetchall()
@@ -147,6 +155,9 @@ class Journal:
             v.require(0 <= now-active[0][2] < self.policy['max_ms'], 'attempt deadline')
             return active[0][2]
         v.require(not db.execute('SELECT 1 FROM attempts WHERE position=? AND trial>=?', key).fetchone(), 'no retry')
+        if position == v.PROTOCOL:
+            latest = db.execute('SELECT position,trial,invalid FROM attempts ORDER BY rowid DESC LIMIT 1').fetchone()
+            v.require(latest == ('R41/T1/Codex', 2, 1), 'unexpected protocol check')
         if position in v.ORDER:
             complete = {key for key, in db.execute('SELECT position FROM attempts WHERE invalid=0')}
             v.require(set(v.ORDER[:v.ORDER.index(position)]) <= complete, 'out of order')
@@ -180,6 +191,8 @@ class Journal:
                 v.require(now < v.integer(deadline_ms, 1) <= cutoff, 'request outside attempt deadline')
             count, spent = db.execute('''SELECT COUNT(*), COALESCE(SUM(charged),0) FROM requests
                                          WHERE position=? AND trial=?''', (position, trial)).fetchone()
+            if position == v.PROTOCOL:
+                v.require(count < 2 and request_id == f'R41-Codex-protocol-{count+1}', 'protocol check limit')
             v.require(count < self.policy['max_requests'] and spent+held <= self.policy['trial_units'],
                       'attempt budget')
             db.execute('INSERT INTO requests(id,position,trial,reserved,max_input,max_output) VALUES (?,?,?,?,?,?)',

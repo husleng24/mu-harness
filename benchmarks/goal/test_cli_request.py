@@ -138,6 +138,19 @@ class Request(unittest.TestCase):
         pi_call = dict(type='function', id='c', function=dict(name='other', arguments='{}'))
         self.rejected('pi', dict(pi(), messages=[dict(role='assistant', content=None, tool_calls=[pi_call])]))
 
+    def test_codex_dual_reasoning_only_returns_supported_plaintext(self):
+        packet = codex()
+        item = dict(type='reasoning', summary=[], encrypted_content='local-only',
+                    content=[dict(type='reasoning_text', text='plain fixture')])
+        packet['input'].append(item)
+        expected = dict(item)
+        del expected['encrypted_content']
+        self.assertEqual(self.accepted('codex', packet)['input'][-1], expected)
+        for change in (dict(content=None), dict(content=[]), dict(content=[dict(type='reasoning_text', text='')]),
+                       dict(content='untyped'), dict(encrypted_content=[]), dict(encrypted_content=''),
+                       dict(summary=[dict(type='summary_text', text='extra')]), dict(other=True)):
+            self.rejected('codex', dict(packet, input=[dict(item, **change)]))
+
     def test_tool_definitions_are_closed(self):
         for change in (dict(strict=1), dict(parameters=[]), dict(description=None), dict(client_metadata={})):
             for client, packet in [('pi', pi()), ('codex', codex())]:

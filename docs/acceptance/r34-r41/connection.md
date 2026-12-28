@@ -417,3 +417,11 @@ python3 -IB benchmarks/goal/test_native_evidence.py
 `runner_export.py clients B "$out" --batch` 与 `clients-t1` 同样增加可选参数。省略参数时导出原树，逐字节复核，两条命令指定参数时都仅改变 `codex_bridge.py`。部署树摘要分别为 `0fd53c0cd4b232d206aec44c8fbddc6e7be235314d99e148169a528f4ca98965` 与 `0934a585de5261a74776a3f2c879c1c2dce9869b4fe689f593c52ccb4a0b145c`。[下一次 D1 预检](https://github.com/husleng24/mu-harness/actions/runs/52275089401/job/161661262879)只用第一份，合成三提议和原判题均不改。
 
 [修正后 D1 合成预检](evidence/transport-t1-codex-2.json)的实际顺序为 1 允许、3 拒绝、2 允许。三项结果进入下一轮，两次只读命令的前后修订相同，退出 0，卸载成功，进程组为空。独立判题空操作原有 1404/1404、目标 0/108，符合原基线。[作业](evidence/runner-codex-batch-2.json)含准备与清理 302 秒，17 次通道交换，未调用付费模型。与原实验相比唯一可执行文件差异为监督程序的就绪分派，合成输入没有改动。已区分[三个作业](evidence/codex-batch-jobs.json)的运行号、提交、平台及清理。
+
+### Codex 返回格式核对
+
+[用户批准](evidence/authorization-protocol.json)只覆盖最多两次独立的合成检查和满足条件后的追加替代。`protocol_check.body` 固定 662 字节正文，只有无敏感文字和限定三个只读例子的工具定义。没有工作区、试题、工具执行或客户端账户。`transport.deepseek_meter` 在原账本预留后才可发送。检查器保留[字段类型和计量](evidence/protocol.json)，不留模型正文。
+
+第一笔预留使用 `python3 -IB`，启动时遗漏正式驱动的系统证书路径。外层只报 `exchange stopped at transport`，没有 HTTP 状态。按原调用、相同解释器和库、未变的默认路径和请求顺序做了[无凭据的握手对照](evidence/protocol-tls.json)。原启动未设证书覆盖，默认目录时间早于本轮且无默认文件和证书目录，加载结果为零证书。`transport._post` 新建强制验链、检查主机名的上下文，在 `conn.request` 前必须完成 `conn.connect`，无可用信任根时无法完成。相同启动的握手报 19，显式 `SSL_CERT_FILE=/etc/ssl/cert.pem` 加载 123 根并完成 TLS 1.3。19 是复现值，原错误未保留底层异常。依此按未发出 HTTP 核销这笔预留，保留原行和证据摘要。第二个编号在首个预留的原期限内启动，先有一次期限校验拒绝，未产生预留。以原起点计算后通过。只有一笔实际调用，344 输入、187 输出，¥0.00109200。两编号均已关闭，不再调用。
+
+同模型的实际响应有一个同时含非空 `reasoning_text`、非空 `encrypted_content`、空 `summary` 的项目，随后是三个工具提议。[服务输入契约](https://api-docs.deepseek.com/zh-cn/guides/responses_api/)支持明文推理内容，不支持回传该附加字段。`03181a6` 的 `cli_request` 在客户端回送双字段时拒绝整个请求。`test_cli_request.py` 新用例先报 `invalid CLI request`。修正限定到明文列表完整、至少一项非空、摘要为空且附加字段为非空字符串的组合。只在发上游的副本去掉该附加字段。保留客户端原生回包、顺序、明文、工具结果和原有授权，只有密文、结构异常或未知字段仍拒绝。相同规则适用所有后续 Codex。10 项请求测试、3 项账本专项测试通过。

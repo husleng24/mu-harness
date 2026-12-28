@@ -63,6 +63,8 @@ CONTROLS = {
 SUITES = {group: [c for c in names if c in CTEST] for group, names in CONTROLS.items() if 'release' in names}
 RATES = ('hit', 'miss', 'output')
 METER_FIELDS = ('id', 'model', 'reserved', 'charged', 'input', *RATES, 'settled')
+# Separately approved, paid format observation. Never a scoring position or a required client control.
+PROTOCOL = 'R41/Codex/darwin/protocol'
 A_SUITES = ('R34/A/linux', 'R34/A/darwin')
 
 
@@ -1158,6 +1160,12 @@ def _review(root):
         require(version == 'work' or m['versions'][version]['commit'] == row['commit'], 'version drift')
         group = '/'.join([stage, version, platform])
         data = evidence(root, row)
+        if row['kind'] == 'control' and group+'/'+task == PROTOCOL:
+            from goal import protocol_check
+            protocol_check.verify(root, m, prior, row, data)
+            protocol_check.account(data['events'], m['policy'], ledger)
+            prior.append((PROTOCOL, number, row['sha256'], False, data['ledger_sha256']))
+            continue
         if row['kind'] == 'control':
             permitted = {name for target, required in CONTROLS.items()
                          if target == group or (version == 'work' and target.startswith(stage+'/')

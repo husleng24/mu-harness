@@ -11,13 +11,21 @@ v = d.v
 COMMANDS = (fixture.READ, 'git rev-parse --short=12 HEAD', 'echo ok; echo ok')
 
 
+REASON = dict(type='reasoning', id='rs_fixture', status='completed', summary=[],
+              content=[dict(type='reasoning_text', text='Read two revision identifiers.')],
+              encrypted_content='synthetic-opaque')
+
+
 class BatchControl(fixture.Control):
     def response(self, index, packet):
         v.require(self.client == 'codex', 'wrong fixture client')
         result = v.parse(fixture._reply(self.client, index == 0))
         if not index:
-            result['output'] = list(fixture._calls(self.client, COMMANDS))
+            result['output'] = [REASON, *fixture._calls(self.client, COMMANDS)]
         else:
+            reason, = [x for x in packet['input'] if x['type'] == 'reasoning']
+            v.require('encrypted_content' not in reason and reason['content'] == REASON['content']
+                      and reason['summary'] == [], 'incomplete plaintext reasoning')
             rows = [item for item in packet['input'] if item['type'] == 'function_call_output']
             outputs = {item['call_id']: item['output'] for item in rows}
             v.require(len(rows) == 3 and set(outputs) == {'call_0', 'call_1', 'call_2'}
@@ -30,6 +38,20 @@ class BatchControl(fixture.Control):
 
 class Session(transport_session.Cli):
     counts = (2, 2, 1)
+
+    def post(self, body, observations):
+        if self.batch is not None:
+            reason, = [x for x in v.parse(body)['input'] if x['type'] == 'reasoning']
+            # The pre-repair adapter rejected this exact non-null field.
+            v.require(reason['encrypted_content'] == REASON['encrypted_content']
+                      and reason['content'] == REASON['content'] and not reason['summary'],
+                      'changed reasoning fixture')
+            self.conversion = dict(native_sha256=v.object_digest(reason),
+                                   projected_sha256=v.object_digest({k: val for k, val in reason.items()
+                                                                    if k != 'encrypted_content'}),
+                                   fields=sorted(reason), plain_preserved=True, opaque_forwarded=False)
+            print('Confirmed dual reasoning', flush=True)
+        return super().post(body, observations)
 
     def vote(self, event):
         key, name, args, facts = self.batch.callback(event)
@@ -55,19 +77,21 @@ class Session(transport_session.Cli):
                 raw = ((self.control.head if key == 'call_0' else self.control.head[:12])+'\n').encode()
                 v.require(row['status'] == 0 and row['bytes'] == len(raw) and row['output_sha256'] == v.sha(raw)
                           and row['before_sha256'] == row['after_sha256'], 'different result')
-        return dict(actions=self.actions, feedback=self.feedback, end=end)
+        return dict(actions=self.actions, feedback=self.feedback, end=end, conversion=self.conversion)
 
 
 def interrupted(private):
-    """Read the one open, fully billed attempt. Never open another one."""
+    """Require a closed second interruption and the separately billed format check."""
     plan, history = d.registered()
     _, _, checks, _, prior = v._review(d.ROOT)
-    v.require(history == prior and prior[-1][:2] == ('R41/T1/Pi', 1) and v.final_product(plan) == 'B',
+    v.require(history == prior and prior[-1][:2] == (v.PROTOCOL, 1)
+              and prior[-2][:2] == ('R41/T1/Codex', 2) and prior[-2][3] and v.final_product(plan) == 'B',
               'unexpected batch phase')
     book = d.journal.Journal(private, plan)
-    previous = d.load(d.ROOT, 'evidence/interrupted-t1-codex-1.json')
-    v.require(book.events('R41/T1/Codex', trial=1) == previous['events'] and book.status()['pending'] is None
-              and v.object_digest(book.native_intents('R41/T1/Codex', trial=1)) == previous['intents_sha256'],
+    previous = d.load(d.ROOT, 'evidence/interrupted-t1-codex-2.json')
+    v.require(book.closed_history() == history, 'unsettled charges')
+    v.require(book.events('R41/T1/Codex', trial=2) == previous['events'] and book.status()['pending'] is None
+              and v.object_digest(book.native_intents('R41/T1/Codex', trial=2)) == previous['intents_sha256'],
               'different interruption')
     print(v.canonical(book.status()))
     return plan, checks['R34/A/linux/grade_D1']
