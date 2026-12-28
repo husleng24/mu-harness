@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-28 `306ddfa` 后启动临时分支 `c52573d` [52327151273](https://github.com/husleng24/mu-harness/actions/runs/52327151273/job/161836508154)。核对 `r41-t1-codex-06` 与受保护账本 `trial=4`，没有额外的替代授权。
+
 - 2026-12-28 `b45df22` 后 [D1 保存分段预检](trials.md#t1codex-保存分段预检)已验收。按用户本次回复只登记 T1/Codex 第 4 次。`status` 账本含 23 次正式尝试及一条独立控制，预留和未决为零，余 ¥11.78442776。`r41-t1-codex-06` 已通过原准入与执行树核对。
 
 - 2026-12-28 `90d852b` 后补强总检的双平台矩阵复核。以前同时改 F 清单与报告后可漏掉 `restricted_entry`，也可能漏报两端源码摘要不同。现复核 F 的平台输入摘要与文件数、对 B Release 和 A Debug 的逐名覆盖和新增项。`python3 -B benchmarks/goal/test_registered_inputs.py` 六项通过，实际 F 两端 550 个文件一致，正式试次、产品和费用未改。
