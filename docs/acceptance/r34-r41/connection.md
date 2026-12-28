@@ -367,3 +367,9 @@ python3 -IB benchmarks/goal/test_native_evidence.py
 [第十一次定位](evidence/runner-control-codex-probe-11.json)已到 `atsocket,helper,noexit`。三个挂载点都存在时，嵌套 shell 已能启动，但在检查监听端身份时停止，不能证明命令执行。清理通过。保留原有系统钩子身份验证，为前台执行单独核验一个只读结果文件的打开事件。理由、限制和测试见[客机前台反馈](clients.md#只读前台反馈)。
 
 [新旧树校验值](evidence/export-control-codex-2.json)记录 `451d8ac6` 到 `cb01d455` 的过渡，只更新 Pi、Codex 的驱动构建摘要。固定旧作业的提交、客户端、目录树、初始 pin 和工作流，禁止用历史或诊断作业计分。使用 `python3 -IB benchmarks/goal/runner_export.py clients B "$export"` 重建，复查七个驱动文件和公开快照载入。模型授权、产品源码、判题、实测历史及预登记摘要不变。启动[新树 Codex 控制](https://github.com/husleng24/mu-harness/actions/runs/52199937054/job/161419164312)。
+
+### T1 参考修复检查
+
+[T1 校准](trials.md#t-判题控制)中参考修复使 4 项旧测试全部失败，新增测试有一项也失败。可能由判题根的运行条件、用例执行次序或参考修复本身引起。先复用 V1 的客机统计程序，在新鲜副本上仅重放 T1 的参考修复。保留原判题程序和时限，在结果写完后才用相同非特权用户读取有限的日志。增补 Go 的编译、运行、断言和环境等类别，不导出测试名和日志正文。没有修改模型条件、产品、验证器或正式执行树。
+
+对临时分支的前序提交、完整诊断树、工作流和单次公有证书指纹独立核对。仅接收 T1 的 calibration，正式任务和其他题目拒绝。`calibration_driver.review` 拒绝诊断部署，不允许作为校准。`python3 -B benchmarks/goal/test_runner_probe.py`、`python3 -B benchmarks/clients/test_hosted_job.py` 的新项先报 2 和 1 个错误，改后 6、14 项通过，`python3 -B benchmarks/goal/test_calibration_driver.py` 6 项通过。复核导出树只有 `heldout_link.py` 一个引用变化和两个观察文件。启动[参考修复分类](https://github.com/husleng24/mu-harness/actions/runs/52203322834/job/161429934530)。

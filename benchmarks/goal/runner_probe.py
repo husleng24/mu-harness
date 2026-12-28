@@ -1,4 +1,4 @@
-"""One non-scoring nop probe in a disposable KVM guest. Never an eligible control."""
+"""Replay one failed grader control in a disposable KVM guest. Never eligible for scoring."""
 from pathlib import Path
 import tempfile
 
@@ -25,12 +25,15 @@ def measure(folder, spec, *, prepared=None):
     import runner_commit
     require_guest()
     runner.grader.validate(spec)
-    v.require(spec['slot'].startswith('V'), 'not a validation assignment')
+    # Select the failed control locally. The remote assignment specifies no operation.
+    modes = {'V1': 'nop', 'T1': 'oracle'}
+    v.require(spec['slot'] in modes, 'no diagnostic for this slot')
+    mode = modes[spec['slot']]
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         project = Path(tmp)
         cache, archive = runner.provision(project, spec, prepared=prepared)
         disk = project/'input.disk'
-        program = runner.grader.job(cache, archive, spec, 'nop')
+        program = runner.grader.job(cache, archive, spec, mode)
         # The exact verifier has already written and emitted its reward when
         # this read-only observer begins. The observer gets no project grants.
         observer = Path(grade_signals.__file__).read_bytes()
@@ -48,6 +51,7 @@ def measure(folder, spec, *, prepared=None):
             runner.workspace.check_disk(disk, spec['disk'])
         runner_commit._boot(raw, spec, program)
         expected = dict(job_sha256=v.sha(program), initrd_sha256=identity)
-        row = runner.grader.receipt(raw, spec, 'nop', expected)
-        result = dict(diagnostic=True, slot=spec['slot'], signals=extract(raw), nop=row)
+        row = runner.grader.receipt(raw, spec, mode, expected)
+        result = dict(diagnostic=True, slot=spec['slot'], signals=extract(raw))
+        result[mode] = row
     return v.canonical(result).encode()

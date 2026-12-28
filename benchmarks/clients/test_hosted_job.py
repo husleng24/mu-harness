@@ -327,6 +327,16 @@ class HostedJob(unittest.TestCase):
             self.files[f] = job.render(e, '5'*64, 'T1', 'calibration')
             self.assertNotIn('mu-public-disk', self.files[f].decode())
             job.verify(f, '5'*64, 'T1', 'calibration', version='B')
+            with patch.dict(job.GRADER_DIAGNOSTICS, {f: job._tree(g)}), patch.dict(self.files):
+                self.files[g] = job.render(f, '6'*64, 'T1', 'calibration')
+                self.assertTrue(job.verify(g, '6'*64, 'T1', 'calibration', version='B')['diagnostic'])
+                for slot, client in [('T1', 'mu-b'), ('T1', 'codex'), ('T2', 'calibration')]:
+                    self.files[g] = job.render(f, '6'*64, slot, client)
+                    with self.assertRaises(ValueError):
+                        job.verify(g, '6'*64, slot, client, version='B')
+                self.files[g] = job.render(f, '6'*64, 'T1', 'calibration')
+                with patch.dict(job.GRADER_DIAGNOSTICS, {f: b'k'*32}), self.assertRaises(ValueError):
+                    job.verify(g, '6'*64, 'T1', 'calibration', version='B')
             for client in ('pi', 'codex', 'mu-b'):
                 self.files[g] = job.render(f, '6'*64, 'T1', client)
                 self.assertNotIn('mu-public-disk', self.files[g].decode())

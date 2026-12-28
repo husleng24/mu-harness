@@ -38,6 +38,11 @@ RECHECK = {
     'B': bytes.fromhex('a4d7e231b5243ae727c54d5e297a70036de5809466d63307f79ddd7115b5b1b7'),
     'C': bytes.fromhex('8f15be20e65781e95b3dbec331e0c11a2705e7a74b7f72a7ffdefa045e968d45'),
 }
+# Only for the failed T1 calibration and its reviewed non-scoring observer.
+GRADER_DIAGNOSTICS = {
+    '0c5acaa82c680ad455425622cadd15f2a3c7adb3':
+        bytes.fromhex('44452f015acc55df9439d58b672eb625c5c803135d8b8bc6d8b95fa8e1f82486'),
+}
 # The public D1 probe emits only fixed failure sites and cannot certify a client.
 CODEX_DIAGNOSTICS = {
     '90714e3608435f442fc96d8769c654969720e224':
@@ -328,16 +333,22 @@ def _history(head):
                 pins.add(pin)
                 last, report = commit, dict(failed=True, product='B')
                 continue
-            if parent in CODEX_DIAGNOSTICS:
-                _check(phase in ('offline', 'control') and report['product'] == 'B'
-                       and (slot, client) == ('D1', 'codex')
-                       and actual == CODEX_DIAGNOSTICS[parent] and pin not in pins
-                       and raw == _render(source, parent, pin, slot, client, cached=cached))
+            if parent in GRADER_DIAGNOSTICS or parent in CODEX_DIAGNOSTICS:
+                grader = parent in GRADER_DIAGNOSTICS
+                if grader:
+                    _check(phase == 'T' and products is FINAL and locked == FINAL['B']
+                           and (slot, client) == ('T1', 'calibration') and actual == GRADER_DIAGNOSTICS[parent])
+                else:
+                    _check(phase in ('offline', 'control') and report['product'] == 'B'
+                           and (slot, client) == ('D1', 'codex') and actual == CODEX_DIAGNOSTICS[parent])
+                _check(pin not in pins and raw == _render(source, parent, pin, slot, client, cached=cached))
                 pins.add(pin)
                 last = commit
-                report = dict(base=BASE, before=parent, head=commit, tree=tree, branch=BRANCH, control=True,
+                report = dict(base=BASE, before=parent, head=commit, tree=tree, branch=BRANCH,
                               workflow_sha256=hashlib.sha256(raw).hexdigest(), pin=pin, slot=slot, client=client,
                               product='B', diagnostic=True)
+                if not grader:
+                    report['control'] = True
                 continue
             # The offline job and every final client use the same measured product.
             if phase == 'offline':

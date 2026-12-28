@@ -532,3 +532,6 @@ V1 `r40-v1-grade-06` 在[两个独立判题根中提供相同的回环地址](co
 |---|---|---|---|
 | [T2](https://github.com/husleng24/mu-harness/actions/runs/52201396136/job/161423778433) | 44/44，44/44 | 0/59，59/59 | [通过](evidence/calibration-t2.json) · [414 秒，含准备和清理](evidence/runner-t2-calibration.json) |
 | [T3](https://github.com/husleng24/mu-harness/actions/runs/52201462983/job/161423987299) | 12/12，12/12 | 0/47，47/47 | [通过](evidence/calibration-t3.json) · [536 秒，含准备和清理](evidence/runner-t3-calibration.json) |
+| [T1](https://github.com/husleng24/mu-harness/actions/runs/52202105649/job/161426043164) | 4/4，0/4 | 0/5，4/5 | [拒绝](evidence/rejected-t1-1.json) · [402 秒，含准备和清理](evidence/runner-t1-cal-rejected-1.json) |
+
+`r41-t1-calibration-02` 两次独立 KVM 均退出 0，原盘与判题输入通过核验。两个判题分别用 64416 和 79487 毫秒。Mac 收到并校验完整判题对 `b49e9fa0` 后由 `catalog.grader_result` 拒绝，复查 `calibration_driver.review` 仍为 `incorrect nop/oracle`。另取同一已关闭作业的 `hosted_receipt.py … linked` 核实清理。GitHub 端的作业成功只确认传输、退出及清理。没有登记为通过，T 的正式模型请求均未放行。缺口定位见[参考修复检查](connection.md#t1-参考修复检查)。
