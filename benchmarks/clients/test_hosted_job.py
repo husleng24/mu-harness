@@ -337,6 +337,29 @@ class HostedJob(unittest.TestCase):
                 self.files[g] = job.render(f, '6'*64, 'T1', 'calibration')
                 with patch.dict(job.GRADER_DIAGNOSTICS, {f: b'k'*32}), self.assertRaises(ValueError):
                     job.verify(g, '6'*64, 'T1', 'calibration', version='B')
+            with patch.dict(job.GRADER_DIAGNOSTICS, {f: job._tree(g)}), patch.dict(self.files):
+                self.files[g] = job.render(f, '6'*64, 'T1', 'calibration')
+                corrected, following = '9'*40, 'e'*40
+                self.parents.update({corrected:g, following:corrected})
+                self.tree[corrected] = b'100644 blob '+corrected.encode()+b'\tgrade.py\0'
+                self.tree[following] = self.tree[corrected]
+                with patch.object(job, 'RECLAIM_FROM', g), patch.object(job, 'T1_GRADER', job._tree(corrected)):
+                    self.files[corrected] = job.render(g, '7'*64, 'T1', 'mu-b')
+                    with self.assertRaises(ValueError):
+                        job.verify(corrected, '7'*64, 'T1', 'mu-b', version='B')
+                    self.files[corrected] = job.render(g, '7'*64, 'T1', 'calibration')
+                    job.verify(corrected, '7'*64, 'T1', 'calibration', version='B')
+                    for role in ('mu-b', 'pi', 'codex'):
+                        self.files[following] = job.render(corrected, '8'*64, 'T1', role)
+                        job.verify(following, '8'*64, 'T1', role, version='B')
+                    self.files[following] = job.render(corrected, '8'*64, 'T2', 'pi')
+                    with self.assertRaises(ValueError):
+                        job.verify(following, '8'*64, 'T2', 'pi', version='B')
+                    self.tree[following] = self.tree[e]
+                    job.verify(following, '8'*64, 'T2', 'pi', version='B')
+                    self.files[following] = job.render(corrected, '8'*64, 'T1', 'pi')
+                    with self.assertRaises(ValueError):
+                        job.verify(following, '8'*64, 'T1', 'pi', version='B')
             for client in ('pi', 'codex', 'mu-b'):
                 self.files[g] = job.render(f, '6'*64, 'T1', client)
                 self.assertNotIn('mu-public-disk', self.files[g].decode())

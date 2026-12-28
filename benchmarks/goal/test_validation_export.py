@@ -30,6 +30,18 @@ class ValidationExport(unittest.TestCase):
                 module['probes'](SimpleNamespace(add=lambda name, mode, raw: files.update({name: raw})))
             self.assertEqual(files['source/mu-b/app/a.c'], b'from public archive')
 
+    def test_t1_changes_only_the_two_grader_sources(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(hosted_job, '_git', return_value=b'fixture'):
+            normal, updated = Path(tmp)/'original', Path(tmp)/'updated'
+            runner_export.clients(normal, 'B')
+            runner_export.clients(updated, 'B', reclaim=True)
+            def items(path):
+                return {str(f.relative_to(path)): f.read_bytes() for f in path.rglob('*') if f.is_file()}
+            a, b = items(normal), items(updated)
+            self.assertEqual(a.keys(), b.keys())
+            self.assertEqual({k for k in a if a[k] != b[k]},
+                             {'benchmarks/goal/grade.py', 'benchmarks/goal/heldout_grade.py'})
+
     def test_swapping_versions_changes_only_the_inventory_and_three_product_files(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(hosted_job, '_git') as git:
             git.side_effect = lambda *args: args[-1].encode()
@@ -45,6 +57,8 @@ class ValidationExport(unittest.TestCase):
                         self.assertIn(b'def describe(', raw)
                         self.assertNotIn(b'holdout.json', raw)
                         self.assertNotIn(b'grader_input', raw)
+                    elif name in ('benchmarks/goal/grade.py', 'benchmarks/goal/heldout_grade.py'):
+                        self.assertEqual(raw, ('fa32611d0a53ccb129d9ee507128a416f7691441:'+name).encode())
                     elif name == 'benchmarks/clients/native_link.py':
                         self.assertEqual(raw, ('944df67fa84e8ece22020eb9c3fb4e8b89bbcc69:'+name).encode())
                     elif name in ('benchmarks/clients/native_receipt.py', 'benchmarks/clients/native_runner.py'):
@@ -62,7 +76,7 @@ class ValidationExport(unittest.TestCase):
             self.assertEqual({k for k in a if a[k] != b[k]}, {
                 'benchmarks/clients/sources.json', 'benchmarks/clients/sources/mu-b/app/coding/submission.c',
                 'benchmarks/clients/sources/mu-b/app/coding/submission.h', 'benchmarks/clients/sources/mu-b/app/options.c'})
-            self.assertEqual(git.call_count, 14)
+            self.assertEqual(git.call_count, 18)
             with self.assertRaises(ValueError):
                 runner_export.validation(Path(tmp)/'invalid', 'F')
 

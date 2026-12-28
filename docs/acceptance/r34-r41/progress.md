@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-28 `fa32611` 后[第八次定位](connection.md#t1-收集副本的生存期)见空间不足。原判题失败照录。`5306e03` 在全新客机验证释放临时收集目录，核对 `gh run view 52212920108 --repo husleng24/mu-harness` 和 `r41-t1-calibration-03`。尚无 T 模型派发，余 ¥12.44077824，无在途扣费。
+
 - 2026-12-28 `05f9f55` 后 T1 定位至补丁收集后、原验证器确认退出前。诊断期间改写脚本的路径已弃用，前次作业已清理。`0f5e0ee` 已启动[原判题后检查](connection.md#t1-参考修复检查)，核对 `gh run view 52211166853 --repo husleng24/mu-harness` 和 `r41-t1-grade-probe-08`。¥12.44077824 可用，无在途扣费。
 
 - 2026-12-28 `0c8950a` 后核实 T1 定位在 `assembled` 之后失败，已清理。`043d0b9` 已启动[客机内阶段核对](connection.md#t1-参考修复检查)，用 `gh run view 52210012222 --repo husleng24/mu-harness` 核对 `r41-t1-grade-probe-07`。无付费请求，余 ¥12.44077824。

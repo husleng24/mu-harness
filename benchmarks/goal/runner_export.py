@@ -53,7 +53,7 @@ from goal.seal import v
 """, catalog.checksum, catalog.selected, catalog.repository, catalog.describe)
 
 
-def validation(folder, version):
+def validation(folder, version, *, reclaim=False):
     """Build a local, reviewable overlay on the pinned public C tree. No assignment or workflow."""
     from clients import hosted_job
     v.require(version in ('B', 'C'), 'unregistered validation build')
@@ -63,7 +63,13 @@ def validation(folder, version):
     client.mkdir(parents=True)
     public_catalog(package)
     for module in ('grade', 'heldout_grade', 'runner_holdout'):
-        shutil.copyfile(HERE/(module+'.py'), package/(module+'.py'))
+        dest = package/(module+'.py')
+        if not reclaim and module in ('grade', 'heldout_grade'):
+            # Keep the sealed client and V/T2/T3 trees reproducible.
+            dest.write_bytes(hosted_job._git('cat-file', 'blob',
+                'fa32611d0a53ccb129d9ee507128a416f7691441:benchmarks/goal/'+dest.name))
+        else:
+            shutil.copyfile(HERE/dest.name, dest)
     # V and the already reviewed F workflow use the pre-CLI relay. Its
     # public bytes must remain reproducible as the desktop gains new clients.
     revision = '944df67fa84e8ece22020eb9c3fb4e8b89bbcc69'
@@ -84,10 +90,10 @@ def validation(folder, version):
         dest.write_bytes(hosted_job._git('cat-file', 'blob', build+':benchmarks/clients/'+name))
 
 
-def clients(folder, version):
+def clients(folder, version, *, reclaim=False):
     """Overlay on the reviewed validation tree. No workflow, assignment, desktop or journal."""
     from clients import preflight
-    validation(folder, version)
+    validation(folder, version, reclaim=reclaim)
     target = folder/'benchmarks/clients'
     for name in (*preflight.CLI_MODULES, 'codex_hooks.json', 'cli_receipt.py', 'native_job.py',
                  'delivery_work.sh', 'native_link.py', 'native_receipt.py', 'native_runner.py'):
@@ -189,9 +195,9 @@ if __name__ == "__main__":
         export(Path(sys.argv[1]))
     elif len(sys.argv) == 4 and sys.argv[1] == 'validation':
         validation(Path(sys.argv[3]), sys.argv[2])
-    elif len(sys.argv) == 4 and sys.argv[1] == 'clients':
-        clients(Path(sys.argv[3]), sys.argv[2])
+    elif len(sys.argv) == 4 and sys.argv[1] in ('clients', 'clients-t1'):
+        clients(Path(sys.argv[3]), sys.argv[2], reclaim=sys.argv[1] == 'clients-t1')
     elif len(sys.argv) == 4 and sys.argv[1] == 'matrix':
         matrix(Path(sys.argv[3]), sys.argv[2])
     else:
-        sys.exit("expected OUTPUT or validation|clients|matrix B|C OUTPUT")
+        sys.exit("expected OUTPUT or validation|clients|clients-t1|matrix B|C OUTPUT")

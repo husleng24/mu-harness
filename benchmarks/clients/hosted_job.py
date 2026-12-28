@@ -57,6 +57,10 @@ GRADER_DIAGNOSTICS = {
     '0c5acaa82c680ad455425622cadd15f2a3c7adb3':
         bytes.fromhex('44452f015acc55df9439d58b672eb625c5c803135d8b8bc6d8b95fa8e1f82486'),
 }
+# T1 alone releases the collection clone before the verifier. All three
+# clients keep the same frozen binaries and use the same grader for this slot.
+RECLAIM_FROM = '0f5e0eefd6ab3a748e7c4ce18ae60713f75fa12a'
+T1_GRADER = bytes.fromhex('9d0d38b66fef015328b2e2a56e7badbcba42604d857e5d1e6185c7730bb91c1f')
 # The public D1 probe emits only fixed failure sites and cannot certify a client.
 CODEX_DIAGNOSTICS = {
     '90714e3608435f442fc96d8769c654969720e224':
@@ -293,7 +297,7 @@ def _history(head):
     pins = {ARGS.search(source)[3].decode()}
     last, report, cached = BASE, None, False
     if head != BASE:
-        phase, products = 'D', VALIDATION
+        phase, products, reclaimed = 'D', VALIDATION, False
         locked = _tree(BASE)
         lines = _git('log', '--first-parent', '--no-notes', '--no-show-signature', '--no-color',
                      '--format=%H %T %P', head, '^'+BASE).decode('ascii').strip().splitlines()
@@ -364,6 +368,11 @@ def _history(head):
                 if not grader:
                     report['control'] = True
                 continue
+            if parent == RECLAIM_FROM:
+                _check(phase == 'T' and products is FINAL and locked == FINAL['B']
+                       and report.get('diagnostic') and report.get('slot') == 'T1'
+                       and (slot, client) == ('T1', 'calibration'))
+                reclaimed = True
             # The offline job and every final client use the same measured product.
             if phase == 'offline':
                 _check(slot == 'D1' and actual == FINAL[report['product']])
@@ -385,7 +394,7 @@ def _history(head):
                 phase, locked = slot[0], actual
             else:
                 _check(phase == 'D')
-            _check(actual == locked)
+            _check(actual == (T1_GRADER if reclaimed and slot == 'T1' else locked))
             _check(pin not in pins and raw == _render(source, parent, pin, slot, client, cached=cached))
             pins.add(pin)
             last = commit
@@ -396,7 +405,7 @@ def _history(head):
             elif phase in ('V', 'T', 'control'):
                 if phase == 'control':
                     report['control'] = True
-                product, = [name for name, digest in products.items() if digest == actual]
+                product, = [name for name, digest in products.items() if digest == locked]
                 report['product'] = product
     _check(last == head)
     return source, pins, report, cached

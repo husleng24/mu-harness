@@ -86,6 +86,28 @@ for mode in ('nop', 'oracle'):
             self.assertIn(b'test "$(ls /sys/class/net)" = lo', actual)
             self.assertNotIn(b'resolv.conf', actual)
 
+    def test_only_t1_releases_the_temporary_collection_clone_before_testing(self):
+        for mode in ('nop', 'oracle', 'commit'):
+            kwargs = dict(delivery=self.delivery, bundle=self.bundle) if mode == 'commit' else {}
+            build = lambda slot: grader.job(self.root, self.archive, dict(self.spec, slot=slot), mode, **kwargs)
+            original = build('V2')
+            self.assertEqual(build('T2'), original)
+            self.assertEqual(build('T3'), original)
+            actual = build('T1')
+            self.assertIn(b'mount -t tmpfs -o size=6g,nodev,nosuid tmpfs /mnt', actual)
+            if mode == 'nop':
+                self.assertEqual(actual, original)
+                continue
+            self.assertEqual(actual.count(b'rm -rf -- "$review"'), 1)
+            self.assertLess(actual.index(b'git diff --binary' if mode == 'oracle' else b'diff --binary'),
+                            actual.index(b'rm -rf -- "$review"'))
+            self.assertLess(actual.index(b'test "$after" -gt "$before"'), actual.index(b'echo COLLECTED'))
+            self.assertEqual(actual.split(b'echo COLLECTED')[1], original.split(b'echo COLLECTED')[1])
+            self.assertIn(b'test ! -L "$review"', actual)
+            self.assertIn(b'test ! -e "$review"', actual)
+            self.assertEqual(actual.count(b'mktemp -d /tmp/collect.XXXXXXXX'), 1)
+            subprocess.run(['sh', '-n'], input=actual, check=True)
+
     def test_same_program_rejects_assignment_drift_and_keeps_oracle_separate(self):
         with self.assertRaises(ValueError):
             grade.material(self.archive, self.name)

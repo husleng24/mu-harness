@@ -393,3 +393,11 @@ python3 -IB benchmarks/goal/test_native_evidence.py
 [第七次定位](evidence/runner-t1-probe-7.json)得到 `boot,unpacked,collected`，没有 `verified`、`reward` 或完整回执。没有把失败归因于归档程序，也没有据此判断目标测试。为免观察程序干扰原判题，[第八次定位](https://github.com/husleng24/mu-harness/actions/runs/52211166853/job/161455186629)改为在原判题完成并输出结果之后，才在同一无特权环境、同一份副本中执行原先的两条 Go 命令以收集分类计数。直接检查归档中的命令参数和环境，独立重建 argv，拒绝额外的命令选项。不执行日志中的指令。运行状态 0 或 1 才接收计数，若不能启动或监视不完整则停止。重放时的缓存和副本可能受首次测试影响，不能用于独立计分。
 
 原测试针对前置转发检查脚本中插入的两个过滤步骤，这与要求保留整个原判题程序前缀不相容。替换为逐字节核对完整前缀、检查追加的两条命令并拒绝未授权参数。修改前前缀断言实际失败，修改后 `test_runner_probe.py` 12 项通过，另以封存输入核对原脚本字节及追加命令数，没有在宿主执行脚本。
+
+### T1 收集副本的生存期
+
+[第八次定位回执](evidence/t1-probe-8.json)与[作业记录](evidence/runner-t1-probe-8.json)核对通过。未插入观察步骤的原判题仍是原有 0/4、目标 4/5。结束后追加的第一条 Go 命令报告构建失败和空间不足各 1 次，第二条通过 5 项。这是已运行过原判题的同一副本，只能用于定位。原判题本身的日志只检出构建失败，无法由追加运行推断每一条原始错误。
+
+原判题在 `/tmp` 留下一份收集补丁的独立克隆。只让 T1 的参考和实交路径在确认差异文件后、运行原验证器前离开并释放本次新建的临时目录。检查目录确已移除且可用块增加，不输出原始日志或具体释放字节数。空操作无需克隆。验证脚本、仓库、资源上限、三个客户端及其运行设置均未改。`runner_export.py clients B` 继续复现原树，`python3 -IB benchmarks/goal/runner_export.py clients-t1 B "$empty_overlay"` 覆盖同一基础树时仅 `grade.py`、`heldout_grade.py` 不同。归一化树摘要 `9d0d38b66fef015328b2e2a56e7badbcba42604d857e5d1e6185c7730bb91c1f` 从 `0f5e0ee` 后的 [T1 原始与参考重新校准](https://github.com/husleng24/mu-harness/actions/runs/52212920108/job/161460763997) 起仅用于 T1，T2、T3 仍逐字节绑定原树。驱动身份保持冻结，每次独立核实实际部署树及其历史。
+
+本地先复现收集未释放、旧树导出漂移及缺失转换约束。改动后 `python3 -B benchmarks/test_verify_goal.py` 与 `python3 -B -m unittest discover -s "$suite"` 逐个执行 `benchmarks/{goal,clients,diagnosis}`、`tests/{guest,restricted}`，分别通过 34、409、389、27、19、3 项。含三端 T1 树限定、拒绝直接从诊断进入付费及拒绝跨题复用。
