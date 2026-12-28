@@ -1,6 +1,7 @@
 """Outer HTTP transport for single-use pinned TLS peers."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from threading import Lock
 import base64
 import hashlib
@@ -361,7 +362,7 @@ class _LostReply(TimeoutError):
     pass
 
 
-def _http(host, context, maximum, body, headers=None, *, segmented=False, initial=False):
+def _http(host, context, maximum, body, headers=None, *, segmented=False, initial=False, recovery=None):
     # Only outbound HTTPS to the reviewed run's temporary host. No redirects,
     # credential helpers, borrowed client headers or retried submissions.
     conn = connection(host, context)
@@ -373,25 +374,29 @@ def _http(host, context, maximum, body, headers=None, *, segmented=False, initia
         # existing 300 s attachment window, never after a request starts.
         connections = 6 if initial else 3
         for attempt in range(connections):
-            phase('client_connecting')
-            try:
-                conn.connect()
-                break
-            except ssl.SSLEOFError:
-                phase('client_tls_eof')
-                if attempt+1 == connections:
-                    # Only an immutable saved-part GET may use the remaining
-                    # shared read budget. A submission never follows this path.
-                    if segmented and headers is not None and body is None:
-                        raise _LostReply('saved read not connected') from None
+            # A shared route outage can align all four tail readers. Stagger
+            # only their retries. First connections and reads stay concurrent.
+            with recovery if attempt and recovery is not None else nullcontext():
+                if attempt:
+                    time.sleep(1 << (attempt-1))
+                    conn = connection(host, context)
+                phase('client_connecting')
+                try:
+                    conn.connect()
+                    break
+                except ssl.SSLEOFError:
+                    phase('client_tls_eof')
+                    if attempt+1 == connections:
+                        # Only an immutable saved-part GET may use the remaining
+                        # shared read budget. A submission never follows this path.
+                        if segmented and headers is not None and body is None:
+                            raise _LostReply('saved read not connected') from None
+                        raise
+                    conn.close()
+                except TimeoutError as failure:
+                    if 'handshake' in str(failure).lower():
+                        phase('client_tls_timeout')
                     raise
-                conn.close()
-                time.sleep(1 << attempt)
-                conn = connection(host, context)
-            except TimeoutError as failure:
-                if 'handshake' in str(failure).lower():
-                    phase('client_tls_timeout')
-                raise
         phase('client_connected')
         if headers is None:
             conn.request('POST', '/fixture', body, {'Content-Type': 'application/json', 'Connection': 'close'})
@@ -416,6 +421,7 @@ def post(host, body, maximum=MAX, *, initial=False):
         return _http(host, context, maximum, body)
     token = hashlib.sha256(body).digest()
     loss_lock = Lock()
+    recovery = Lock()
     remaining = EXTRA_READS
 
     def read(index, total, *, submit=False):
@@ -426,7 +432,7 @@ def post(host, body, maximum=MAX, *, initial=False):
                 'Connection': 'close', 'Cache-Control': 'no-store'}
             try:
                 part = _http(host, context, HEADER.size+PART, body if submit else None, headers,
-                             segmented=True, initial=initial and submit)
+                             segmented=True, initial=initial and submit, recovery=recovery)
                 break
             except _LostReply:
                 # One recovery allowance across all parts. No worker submits a POST.

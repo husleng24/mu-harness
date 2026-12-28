@@ -624,3 +624,9 @@ V1 `r40-v1-grade-06` 在[两个独立判题根中提供相同的回环地址](co
 [末轮传输](evidence/interrupted-t1-codex-4.json)在 36 次握手中成功 14 次，14 次均完整收发。其余 22 次握手 EOF，尾部分段的三个补读名额全部耗尽。此前一次响应头超时已恢复。终止点是 `cli_frames.desktop` 收集下一消息的 `reply(b'next')`，调用栈经 `channel_test.post` 的并发读取进入已保存分段 GET，尚未连接。此时本机连 GitHub API 也一度报 TLS EOF，尚无证据归因到具体代理或限流策略。未重发模型、批准或动作。
 
 Mac 临时密钥已删除。[托管作业](evidence/runner-t1-codex-4.json)已取消，清理成功，未发布终态。受限执行的未知效果只关联已销毁的该次客机。`python3 -B benchmarks/goal/test_batch_fault.py` 检查四条不同中断路径，拒绝跨次引用、漏记费用或授权、伪造交付和未清理的记录。总检计入全部费用，不用中断补足分母。
+
+### 并发握手对照
+
+`python3 -B -m unittest discover -s benchmarks/clients -p 'test_channel*.py'` 在 `39f9434` 的传输实现上加入四路尾部同时握手 EOF 的测试。27 项中 1 项失败，能复现本机四路同时退避并再次抢占同一路由。每个 TLS 报文共用一把锁，只串行化握手失败后的等待与连接，正常握手、GET 收发及四路顺序拼接仍并发。普通连接最多三次，首次连接最多六次，整份报文的额外读取仍为三次。不重复 POST，不改变判题、客户端、模型或审批。
+
+修改后 27 项全部通过，包含同步触发 EOF、并发接收、单次应用处理、耗尽即停、分段错序和截断。`benchmarks/test_verify_goal.py` 与 `unittest discover` 的 goal、clients、diagnosis、guest、restricted 六组分别通过 34、425、395、27、19、3 项。该对照只说明去除了同步重连，不证明长时间路由中断时仍可恢复。

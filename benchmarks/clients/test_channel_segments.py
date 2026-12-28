@@ -69,6 +69,58 @@ class Segments(unittest.TestCase):
         self.assertEqual(self.handled, [b'one'])
         self.assertEqual(self.client.close(), self.server.peer.receipt())
 
+    def test_parallel_tail_handshakes_do_not_retry_in_lockstep(self):
+        # All four first handshakes fail together. A recovery handshake
+        # must finish before its peers back off, while GETs still overlap.
+        from threading import Event, Lock, local
+        ready, reading = Barrier(4, timeout=3), Barrier(4, timeout=3)
+        state = local()
+        connect, receive, http = c.connection, c._receive, c._http
+        retry, active, contested = [], Lock(), Event()
+
+        def segment(host, context, maximum, body, headers=None, **kw):
+            state.index = int(headers['X-Mu-Part']) if headers else 0
+            state.fail = 3 <= state.index < 7
+            return http(host, context, maximum, body, headers, **kw)
+
+        def connection(*args):
+            conn = connect(*args)
+            if state.fail:
+                state.fail = False
+                def fail():
+                    ready.wait()
+                    raise c.ssl.SSLEOFError()
+                conn.connect = fail
+            elif 3 <= state.index < 7:
+                start = conn.connect
+                def resume():
+                    try:
+                        start()
+                    finally:
+                        active.release()
+                conn.connect = resume
+            return conn
+
+        def backoff(seconds):
+            if not active.acquire(blocking=False):
+                contested.set()
+                self.fail('concurrent recovery handshake')
+            retry.append((state.index, seconds))
+            if len(retry) == 1:
+                contested.wait(0.15)
+
+        def read(conn, maximum):
+            if 3 <= state.index < 7:
+                reading.wait()
+            return receive(conn, maximum)
+
+        with patch.object(c, '_http', side_effect=segment), patch.object(c, 'connection', side_effect=connection), \
+                patch.object(c.time, 'sleep', side_effect=backoff), patch.object(c, '_receive', side_effect=read):
+            self.assertEqual(self.client.exchange(b'one'), self.reply)
+        self.assertEqual(sorted(retry), [(i, 1) for i in range(3, 7)])
+        self.assertEqual(self.handled, [b'one'])
+        self.assertEqual(self.client.close(), self.server.peer.receipt())
+
     def test_all_tail_readers_share_one_loss_allowance(self):
         original = c._http
         indexes = []
