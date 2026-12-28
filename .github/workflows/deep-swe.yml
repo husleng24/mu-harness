@@ -1,4 +1,4 @@
-name: Grader calibration
+name: Native diagnostic trial
 
 on:
   push:
@@ -11,7 +11,7 @@ jobs:
   public-controls:
     if: >-
       github.repository == 'husleng24/mu-harness' &&
-      github.actor == 'husleng24' && github.event.before == '0f5e0eefd6ab3a748e7c4ce18ae60713f75fa12a' &&
+      github.actor == 'husleng24' && github.event.before == '5306e033c2d5f2f4e9c15431c8c721987d455164' &&
       github.run_attempt == 1 && github.ref == 'refs/heads/bench/r34-controls-01'
     runs-on: ubuntu-24.04
     timeout-minutes: 255
@@ -83,8 +83,8 @@ jobs:
           chmod 0700 "$root/cloudflared"
           (
             status=0
-            env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/heldout_link.py \
-              "$root" --prepared "$RUNNER_TEMP/mu-public" --slot T1 --run "$GITHUB_RUN_ID" --pin a6eacd96ae42b7be8711ee84284a4e76f94e7628140771b82a6e2906836d9bed || status=$?
+            env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/native_runner.py \
+              "$root" --prepared "$RUNNER_TEMP/mu-public" --slot T1 --client mu-b --run "$GITHUB_RUN_ID" --pin 50c952b82955e3c57453d4af8cb1854afb678efa2603b7d9c7a84f6ff378a98c || status=$?
             echo "$status" > "$root/done"
           ) </dev/null >"$root/diagnostic" 2>&1 &
           for i in {1..1300}; do
@@ -101,10 +101,10 @@ jobs:
           path: ${{ env.FIXTURE_DIR }}/ready.json
           if-no-files-found: error
           retention-days: 1
-      - name: Await one calibration and the independent grader
+      - name: Await one trial and the independent grader
         run: |
           set -euo pipefail
-          for i in {1..13600}; do
+          for i in {1..14900}; do
             if [ -f "$FIXTURE_DIR/done" ]; then
               test "$(cat "$FIXTURE_DIR/done")" = 0
               test ! -e "$FIXTURE_DIR/endpoint.key"
