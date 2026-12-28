@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-28 `4d707e5` 后复现后置回调没有对应执行状态。未收到命令退出回执，未登记通过。上个作业清理完成。`38e9ad0` 已启动 [核对合成错误类别](https://github.com/husleng24/mu-harness/actions/runs/52194488429/job/161401635770)。用 `gh run view 52194488429 --repo husleng24/mu-harness` 核对 `r41-control-codex-probe-05`。余额仍为 ¥12.44077824，无付费请求在途。
+
 - 2026-12-28 `62874ec` 后定位作业因导出目录选择错误，旧配置在开始前被拒绝，作业取消和清理均确认。无付费，余额 ¥12.44077824。`3749828` 已启动 [更正目录后的非计分定位](https://github.com/husleng24/mu-harness/actions/runs/52193859538/job/161399634655)。用 `gh run view 52193859538 --repo husleng24/mu-harness` 核对 `r41-control-codex-probe-04`。
 
 - 2026-12-28 `9507b79` 后 Codex 的配置控制推进到审批回复后中断，客机清理完成，未计入接线。`bffa86d` 已启动 [审批后定位](https://github.com/husleng24/mu-harness/actions/runs/52193310362/job/161397885465)。用 `gh run view 52193310362 --repo husleng24/mu-harness` 核对 `r41-control-codex-probe-03`。全轮仍余 ¥12.44077824，不派发付费请求。

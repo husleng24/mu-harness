@@ -349,3 +349,5 @@ python3 -IB benchmarks/goal/test_native_evidence.py
 [禁用快照后的同条件控制](https://github.com/husleng24/mu-harness/actions/runs/52192703689/job/161395938955)核实新配置摘要，并进入 `cli_frames.desktop` 的投票回复步骤。原失败点在第 182 行模型回复，这次在第 168 行工具审批回复，仍缺终态和独立验收。[已完成清理](evidence/runner-control-codex-2.json)。此时只授权读取公开 HEAD，暂存始终不获准。没有正式模型派发。新增[审批后分段定位](https://github.com/husleng24/mu-harness/actions/runs/52193310362/job/161397885465)沿用原有两条固定提议，核对监督者失败位置、回调和结果格式。
 
 上一次定位包错误使用了旧导出目录。`native_admission.machine` 在启动输入检查时拒绝旧 Codex 配置，没有发出开始许可或模型请求。[托管作业已取消并完成清理](evidence/runner-control-codex-probe-3.json)，本地端点私钥已销毁。重新从 `451d8ac6` 开头的规范化 B 树生成[定位包](https://github.com/husleng24/mu-harness/actions/runs/52193859538/job/161399634655)，检查基准树的 Git 对象和导出后的 `codex_job.command` 与已登记版本逐字节一致。
+
+[配置对齐的第四次定位](evidence/runner-control-codex-probe-4.json)固定标记 `athook,sfe,sbbg,pending`，分别对应回调、`codex_session.py:54` 的完成通知、`:116` 的命令状态断言和已批准的待核项。未收到对应命令的退出状态，不足以判定执行或成功。清理通过。下一步[核对错误类别](https://github.com/husleng24/mu-harness/actions/runs/52194488429/job/161401635770)，输出仅限合成任务的固定分类和阶段名。
