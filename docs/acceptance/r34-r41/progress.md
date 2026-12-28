@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-28 `9ce7262` 后 [573ef07](evidence/runner-t1-codex-3-prepare.json) 取公开镜像清单遇限流。日志 `Verifying public image manifest` 后等待 15、30、60 秒，`Study stages none`。没有启动回执、审批、模型预留或派发。临时文件清理成功，Mac 端点私钥已删除。受保护账本仍有 23 条关闭，余 ¥11.81491048。按目标第 4 节保留相同试次号，重新准备 [fac8313](https://github.com/husleng24/mu-harness/actions/runs/52323266943/job/161823136700)，核对 `r41-t1-codex-05` 与 `trial=3`。
+
 - 2026-12-28 `7b6bd69` 已按第 3 次启动 [52322346413](https://github.com/husleng24/mu-harness/actions/runs/52322346413/job/161820018402)。临时分支 `573ef07`。恢复时核对 `r41-t1-codex-04`、`started.json`、受保护账本及托管状态，不因等待中断重发。
 
 - 2026-12-28 `d461e37` 后，D1 预检通过并确认回收。已[登记 T1/Codex 第 3 次](trials.md#t1codex-格式预检)。本地合成测试原来把新增的推理项当成第四个工具调用，现单独核对推理项、三个调用及逐个遗漏时的拒绝。总检套件 34、421、392、27、19、3 项通过。核对账本、服务费率、`r41-t1-codex-04` 和固定树后按 `trial=3` 启动。只允许这一项追加替代。
