@@ -156,7 +156,7 @@ class Study(linked_host.Delivery):
                               'network mount helper traceback argument couldnot exec namespace device path failed '
                               'wrapper setting policy empty hook command execute protected unix socket cannot running '
                               'stdin chunk blank atidentity atguest atsocket atargv atcreate atconnect atpeer atreceive '
-                              'atreply atshell unclassified plan erofs registry different projectro tempro gitro hascodex hasagents '
+                              'atreply atshell unclassified plan erofs registry different projectro tempro gitro hascodex hasagents targets '
                               'agents git codex jj gitconfig hooks home rootcodex rootagents tmpagents tmpcodex tmpgit projectcodex projectagents').split():
                     if line.strip() == b'CONTROL '+label.encode():
                         self.marks.add(label)
