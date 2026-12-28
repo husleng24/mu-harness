@@ -380,6 +380,10 @@ def _http(host, context, maximum, body, headers=None, *, segmented=False, initia
             except ssl.SSLEOFError:
                 phase('client_tls_eof')
                 if attempt+1 == connections:
+                    # Only an immutable saved-part GET may use the remaining
+                    # shared read budget. A submission never follows this path.
+                    if segmented and headers is not None and body is None:
+                        raise _LostReply('saved read not connected') from None
                     raise
                 conn.close()
                 time.sleep(1 << attempt)

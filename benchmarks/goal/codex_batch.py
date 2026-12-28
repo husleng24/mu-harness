@@ -81,17 +81,17 @@ class Session(transport_session.Cli):
 
 
 def interrupted(private):
-    """Require a closed second interruption and the separately billed format check."""
+    """Require the closed saved-read interruption and separately billed format check."""
     plan, history = d.registered()
     _, _, checks, _, prior = v._review(d.ROOT)
-    v.require(history == prior and prior[-1][:2] == (v.PROTOCOL, 1)
-              and prior[-2][:2] == ('R41/T1/Codex', 2) and prior[-2][3] and v.final_product(plan) == 'B',
+    v.require(history == prior and prior[-2][:2] == (v.PROTOCOL, 1)
+              and prior[-1][:2] == ('R41/T1/Codex', 3) and prior[-1][3] and v.final_product(plan) == 'B',
               'unexpected batch phase')
     book = d.journal.Journal(private, plan)
-    previous = d.load(d.ROOT, 'evidence/interrupted-t1-codex-2.json')
+    previous = d.load(d.ROOT, 'evidence/interrupted-t1-codex-3.json')
     v.require(book.closed_history() == history, 'unsettled charges')
-    v.require(book.events('R41/T1/Codex', trial=2) == previous['events'] and book.status()['pending'] is None
-              and v.object_digest(book.native_intents('R41/T1/Codex', trial=2)) == previous['intents_sha256'],
+    v.require(book.events('R41/T1/Codex', trial=3) == previous['events'] and book.status()['pending'] is None
+              and v.object_digest(book.native_intents('R41/T1/Codex', trial=3)) == previous['intents_sha256'],
               'different interruption')
     print(v.canonical(book.status()))
     return plan, checks['R34/A/linux/grade_D1']
@@ -101,6 +101,49 @@ def admit(private, folder):
     v.require(folder.resolve(strict=True).parent == private.resolve(strict=True)
               and not folder.is_symlink(), 'wrong diagnostic directory')
     return interrupted(private)
+
+
+def check_saved_read(channel):
+    """Lose one synthetic response and fail three GET handshakes. Never resubmit the POST."""
+    from unittest.mock import patch
+    endpoint = d.linked_host.endpoint
+    receive, connect = endpoint._receive, endpoint.connection
+    samples = []
+    failed = posts = 0
+
+    def interrupt(conn, maximum):
+        part = receive(conn, maximum)
+        samples.append(v.sha(part))
+        if len(samples) == 1:
+            raise TimeoutError('synthetic header loss')
+        return part
+
+    def connection(*args):
+        nonlocal failed
+        conn = connect(*args)
+        if samples and failed < 3:
+            def eof():
+                nonlocal failed
+                failed += 1
+                raise endpoint.ssl.SSLEOFError()
+            conn.connect = eof
+        return conn
+
+    def exchange(frame):
+        nonlocal posts
+        if posts or frame == b'begin':
+            return channel.exchange(frame)
+        # The inner handshake and begin have already completed. The next
+        # request belongs only to the public, non-scoring D1 rehearsal.
+        posts += 1
+        with patch.object(endpoint, '_receive', side_effect=interrupt), \
+                patch.object(endpoint, 'connection', side_effect=connection):
+            answer = channel.exchange(frame)
+        v.require(len(samples) >= 2 and samples[0] == samples[1] and failed == 3, 'unverified saved response')
+        return answer
+
+    from types import SimpleNamespace
+    return SimpleNamespace(exchange=exchange, close=channel.close), samples
 
 
 def run(private, folder):
@@ -123,7 +166,8 @@ def run(private, folder):
                 return session
 
             channel = d.linked_host.connection(folder, ready['run'])
-            counts, raw, proof = d.native_link.conversation(channel, attach)
+            probe, samples = check_saved_read(channel)
+            counts, raw, proof = d.native_link.conversation(probe, attach)
             d.save(folder, 'checked.json', proof)
             receipt = v.parse(raw)
             d.save(folder, 'private.json', receipt)
@@ -132,7 +176,9 @@ def run(private, folder):
             v.require(receipt['collection']['status'] == 'no_commit'
                       and receipt['independent']['rewards'] == grader['rows'][0]['rewards'], 'changed baseline')
             native_evidence._delivery(plan, 'D1', receipt['collection'], receipt['independent'], {}, grader)
-            d.save(folder, 'control.json', dict(meter=session.control.finish(), review=session.finish(receipt['end'])))
+            review = session.finish(receipt['end'])
+            review['saved_read'] = dict(discarded_sha256=samples[0], received_sha256=samples[1], injected_eofs=3)
+            d.save(folder, 'control.json', dict(meter=session.control.finish(), review=review))
     finally:
         key.unlink(missing_ok=True)
 

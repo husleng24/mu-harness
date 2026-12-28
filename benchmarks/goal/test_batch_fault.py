@@ -39,6 +39,18 @@ class Interrupted(unittest.TestCase):
         with self.assertRaises(ValueError):
             fault.converter(self.root, proof, data, self.plan)
 
+    def test_saved_read_is_distinct_from_a_conversion_failure(self):
+        data, proof = [fault.v.parse((self.root/'evidence'/(name+'-t1-codex-3.json')).read_bytes())
+                       for name in ('trial-r41', 'hosted')]
+        self.assertEqual(fault.saved_read(self.root, proof, data, self.plan), '52323266943')
+        for edit in (dict(trial=2), dict(events=data['events'][:-1]), dict(cleanup=False),
+                     dict(replaces_sha256='0'*64), dict(elapsed_ms=0)):
+            with self.subTest(edit=edit), self.assertRaises(ValueError):
+                fault.saved_read(self.root, proof, dict(data, **edit), self.plan)
+        proof['phase'] = 'outer_request_conversion'
+        with self.assertRaises(ValueError):
+            fault.saved_read(self.root, proof, dict(data, fault_proof_sha256=fault.v.object_digest(proof)), self.plan)
+
     def test_rehashed_unrelated_proof_or_action(self):
         for changed in ('release', 'reproduction', 'control'):
             proof = deepcopy(self.proof)

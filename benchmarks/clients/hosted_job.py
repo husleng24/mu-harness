@@ -301,6 +301,7 @@ BATCH_PROBES = {
     '409fe8507eaf255c8857df696334b3db584d5848': FINAL['B'],
     'ce3a47197235660be8971ecc3fad9626da4f2063': BATCH,
     'faef9cd565fe24f3283eb606f52def92d6b5c524': BATCH,
+    'fac8313e58db2e7e8bd9edbc73a9d70e838f6fec': BATCH,
 }
 
 

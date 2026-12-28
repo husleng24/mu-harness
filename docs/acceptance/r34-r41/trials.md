@@ -602,3 +602,11 @@ V1 `r40-v1-grade-06` 在[两个独立判题根中提供相同的回环地址](co
 [预检回执](evidence/transport-t1-codex-3.json)含两轮、两个读取版本号的普通执行和一次拒绝。按回调顺序 2、1、3 核实，写入前后摘要不变。独立空操作判分原有 1404/1404，目标 0/108。16 次加密往返，终态、卸载、零遗留进程、[托管清理](evidence/runner-codex-batch-3.json)及端点私钥删除均已核对。预检使用了缓存的公共依赖与 D1 原始盘，未调用模型。
 
 登记[追加替代](evidence/authorization-t1-codex-3.json)只关联首试 `d65ad886`、第 2 次 `050efce9`、协议控制 `649fd323` 和本次预检 `34594e61`。`verify_goal.py` 和 `diagnostic_driver.py` 按位置区分原始无效记录与中间的协议控制，保留账本顺序和总费用。`test_protocol_check.py` 五项通过。正式条件沿用 T1 的判题树、试次上限和全部审批规则。
+
+### T1/Codex 第三次中断
+
+[准备](evidence/runner-t1-codex-3-prepare.json)遇清单限流，无模型派发。后续[同一编号作业](https://github.com/husleng24/mu-harness/actions/runs/52323266943/job/161823136700)已通过格式转换，累计 [12 笔](evidence/trial-r41-t1-codex-3.json) ¥0.03048272。对照受保护的每轮审批、ID、请求摘要、服务截止时间及[放行意图](evidence/hosted-t1-codex-3.json)，包括一次开始、7 次普通执行、9 次需审查及 4 次其他拒绝，没有 Git 授权。首笔预留至中断日志最后写入为 154548 毫秒。
+
+[Mac 现场](evidence/interrupted-t1-codex-3.json)显示 `cli_frames.py:182` 正在交回第 12 个回复。一次空握手断开后 POST 已发送，随后等待响应头超时。仅尝试读取刚才响应的保存分段，三次 GET 握手连续提前结束。156 次发送，155 次响应头和正文，最后一次操作没有收到对应确认。不能推断该回复已抵达或有多少客机内改动。禁止重发 POST，终态、提交和判题留空。[取消与回收成功](evidence/runner-t1-codex-3.json)，Mac 端点私钥已删除。23 次正式尝试、17 有效、6 外部无效。含协议检查 1221 个请求，¥18.21557224，未决和预留为零。
+
+通过本地回环 `python3 -B -m unittest discover -s benchmarks/clients -p 'test_channel*.py'` 对同一个应用帧模拟一次握手断开、已发 POST 的响应丢失和补读的三次握手断开，两条新增检查先在 `study_tls.py:44` 报同样的错误。旧实现把未发出 GET 的提前断开当成整个操作结束，当时三次共享补读中只使用了一次。现在只有已保存的只读分段遇到这种情况时才可消耗剩余次数，始终不补发 POST，不增加次数或改变证书验证。26 项通过，含连续 9 次握手断开后禁止继续、原应用只执行一次、旧分段和错误标识拒绝。五项中断证据测试通过。

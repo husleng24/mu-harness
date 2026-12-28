@@ -120,41 +120,56 @@ def verify_batch(after):
     return run
 
 
-def converter(root, proof, data, plan):
-    """Verify the Mac pre-dispatch stop independently of any later format experiment."""
+def _cancelled(root, proof, data, plan, trial, phase, requests):
+    """Check cancellation, ordered release intents, charges and disposal before fault attribution."""
     from clients import hosted_job
     trace, job = (v.artifact(root, 'evidence/'+name+'.json', proof['inputs'][name])
-                  for name in ('interrupted-t1-codex-2', 'runner-t1-codex-2'))
+                  for name in (f'interrupted-t1-codex-{trial}', f'runner-t1-codex-{trial}'))
     ready, deploy = trace['ready'], trace['deployment']
     started, terms = trace['started'], trace['terms']
     steps = {name: status for name, status, *_ in job['steps']}
     position = 'R41/T1/Codex'
-    v.require(data['task'] == 'T1' and data['version'] == 'Codex' and data['trial'] == 2
+    v.require(data['task'] == 'T1' and data['version'] == 'Codex' and data['trial'] == trial
               and data['stop'] == 'external_invalid' and data['activity'] == 'unavailable'
               and data['independent'] is data['success'] is False and data['cleanup'] is True
               and not {'delivery', 'git_commit', 'rewards', 'diff_sha256', 'verified'}.intersection(data)
-              and proof['phase'] == 'outer_request_conversion' and v.object_digest(proof) == data['fault_proof_sha256']
+              and proof['phase'] == phase and v.object_digest(proof) == data['fault_proof_sha256']
               and v.object_digest(trace) == data['trace_sha256'] and trace['boot_sha256'] == data['launch_sha256']
               and trace['last_observation'] is trace['terminal'] is trace['grade'] is None
-              and trace['events'] == data['events'] and len(data['events']) == 1, 'different conversion stop')
-    v.check_replacement(plan, position, 2, data['replaces_sha256'])
+              and trace['events'] == data['events'] and len(data['events']) == requests, 'different desktop stop')
+    v.check_replacement(plan, position, trial, data['replaces_sha256'])
     v.require(trace['workflow_sha256'] == v.object_digest(job) and job['status'] == 'completed'
               and job['conclusion'] == steps['Await one trial and the independent grader'] == 'cancelled'
               and steps['Clear temporary test files'] == 'success' and steps['Publish only redacted receipt'] == 'skipped'
               and job['run_attempt'] == 1 and job['id'] == ready['job']
-              and started == dict(position=position, trial=2, plan=plan['plan_sha256'], launch_tree=deploy['tree'],
+              and started == dict(position=position, trial=trial, plan=plan['plan_sha256'], launch_tree=deploy['tree'],
                                   terms=v.object_digest(terms), run=ready['run'])
               and str(job['run_id']) == ready['run'] and ready['mode'] == 'trial' and ready['tag'] == 'ready'
               and ready['head'] == job['head_sha'] == deploy['head'] and deploy['slot'] == 'T1'
               and deploy['branch'] == 'bench/r34-controls-01' and deploy['client'] == 'codex'
               and deploy['product'] == 'B' and deploy['batch_tree_sha256'] == hosted_job.T1_BATCH.hex()
-              and trace['desktop_key_removed'] is True, 'unconfirmed conversion cleanup')
+              and trace['desktop_key_removed'] is True, 'unconfirmed desktop cleanup')
     releases = proof['releases']
-    event, = data['events']
-    v.require(len(releases) == 5 and v.object_digest(releases) == trace['intents_sha256']
+    v.require(releases and v.object_digest(releases) == trace['intents_sha256']
               and all(row['sequence'] == i+1 and row['stream'] == releases[0]['stream']
                       and row['intent']['position'] == position and row['intent']['request'] == i
-                      for i, row in enumerate(releases)), 'different conversion releases')
+                      for i, row in enumerate(releases)), 'different desktop releases')
+    times = [row['at_ms'] for row in releases]
+    first, last = data['events'][0], data['events'][-1]
+    v.require(all(terms[k] == plan['policy'][k] for k in ('rates', 'reserve_rates', 'model'))
+              and terms['checked_ms'] <= first['reserved_ms'] and times == sorted(times)
+              and times[-1] == trace['last_intent_ms'] < trace['stopped_ms']
+              <= datetime.fromisoformat(job['completed_at'].replace('Z', '+00:00')).timestamp()*1000
+              and trace['stopped_ms']-first['reserved_ms'] == data['elapsed_ms'], 'different desktop timing')
+    v.check_time(plan['policy'], terms['checked_ms'], last['settled_ms'])
+    return trace, releases
+
+
+def converter(root, proof, data, plan):
+    """Verify the Mac pre-dispatch stop independently of any later format experiment."""
+    trace, releases = _cancelled(root, proof, data, plan, 2, 'outer_request_conversion', 1)
+    event, = data['events']
+    v.require(len(releases) == 5, 'different conversion releases')
     opening, model, *actions = [row['intent'] for row in releases]
     v.require(opening['allowed'] is True and opening['arguments_sha256'] == data['prompt_sha256']
               and model['id'] == event['id'] == 'R41-T1-Codex-2-1' and model['protocol'] == 'responses'
@@ -169,13 +184,8 @@ def converter(root, proof, data, plan):
     v.require(trace['stack'][-7:] == ['cli_session.py 105', 'cli_frames.py 176', 'cli_session.py 102',
                                      'attempt.py 142', 'attempt.py 76', 'exchange.py 52', 'Diagnostic stopped Stopped']
               and trace['counts'] == dict(sent=53, headers=53, received=53)
-              and all(terms[k] == plan['policy'][k] for k in ('rates', 'reserve_rates', 'model'))
-              and terms['checked_ms'] <= event['reserved_ms'] <= event['settled_ms'] <= releases[1]['at_ms']
-              <= releases[2]['at_ms'] <= releases[3]['at_ms'] <= releases[4]['at_ms'] == trace['last_intent_ms']
-              < trace['stopped_ms'] <= datetime.fromisoformat(job['completed_at'].replace('Z', '+00:00')).timestamp()*1000
-              and trace['stopped_ms']-event['reserved_ms'] == data['elapsed_ms'], 'unproven outer request stop')
-    v.check_time(plan['policy'], terms['checked_ms'], event['settled_ms'])
-    return ready['run']
+              and event['reserved_ms'] <= event['settled_ms'] <= releases[1]['at_ms'], 'unproven outer request stop')
+    return trace['ready']['run']
 
 
 def format_preflight(root, item, auth, pre):
@@ -207,3 +217,39 @@ def format_preflight(root, item, auth, pre):
               and job['run_attempt'] == 1 and job['conclusion'] == steps['Clear temporary test files']
               == steps['Await one trial and the independent grader'] == 'success', 'failed conversion job')
     return verify_batch(pre)
+
+
+def saved_read(root, proof, data, plan):
+    """A billed reply was in transit. Its receipt and any guest progress remain unknown."""
+    from collections import Counter
+    trace, releases = _cancelled(root, proof, data, plan, 3, 'outer_saved_part_eof', 12)
+    stack = trace['stack']
+    v.require(trace['counts'] == dict(sent=156, headers=155, received=155, tls_eof=5, headers_timeout=1,
+                                      read_saved_part=1)
+              and stack[7:10] == ['FIXTURE client_headers_timeout', 'FIXTURE client_http_closed',
+                                    'FIXTURE client_read_saved_part']
+              and stack[10:19] == ['FIXTURE client_system_proxy', 'FIXTURE client_connecting',
+                                    'FIXTURE client_tls_eof']*3
+              and stack[-9:] == ['cli_frames.py 182', 'cli_frames.py 141', 'cli_frames.py 131', 'cli_session.py 91',
+                                 'native_link.py 228', 'study_tls.py 112', 'contextlib.py 158', 'study_tls.py 44',
+                                 'Diagnostic stopped ValueError'], 'unverified saved read failure')
+    v.fingerprint(trace['reviews_sha256'])
+    opening = releases[0]['intent']
+    v.require(opening['allowed'] is True and opening['arguments_sha256'] == data['prompt_sha256']
+              and len(releases) == 33 and releases[-1]['intent']['kind'] == 'model'
+              and trace['git_approvals'] == 0, 'different release disposition')
+    models, scopes, last = 0, Counter(), 0
+    for row in releases[1:]:
+        r = row['intent']
+        if r['kind'] == 'model':
+            event = data['events'][models]
+            models += 1
+            v.require(r['protocol'] == 'responses' and event['id'] == r['id'] == f'R41-T1-Codex-3-{models}'
+                      and event['reserved_ms'] <= event['settled_ms'] <= row['at_ms'], 'unmatched model charge')
+            last = r['request']
+        else:
+            v.require(r['kind'] == 'authorization' and last and r['model'] == last
+                      and r['allowed'] is (r['scope'] == 'execute'), 'different interrupted approval')
+            scopes[r['scope']] += 1
+    v.require(models == 12 and scopes == dict(execute=7, review=9, deny=4), 'different interruption actions')
+    return trace['ready']['run']

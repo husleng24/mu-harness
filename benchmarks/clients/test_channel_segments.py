@@ -132,6 +132,47 @@ class Segments(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.client.exchange(b'one')
 
+    def saved_read_eof(self, failures):
+        # One pre-send EOF, one submitted request whose headers never
+        # arrive, then a broken outer handshake for the saved first part.
+        opened = []
+        self.reply = b'only result'
+        receive = c._receive
+        def connection(*_):
+            conn = self.conn()
+            opened.append(conn)
+            if len(opened) == 2 or 4 <= len(opened) < 4+failures:
+                def eof():
+                    raise c.ssl.SSLEOFError()
+                conn.connect = eof
+            return conn
+
+        def headers(conn, maximum):
+            if len(opened) >= 3 and conn is opened[2]:
+                with conn.getresponse() as response:
+                    self.assertEqual(response.status, 200)
+                raise TimeoutError('response headers')
+            return receive(conn, maximum)
+
+        with patch.object(c, 'connection', side_effect=connection), patch.object(c.time, 'sleep'), \
+                patch.object(c, '_receive', side_effect=headers):
+            self.assertEqual(self.client.exchange(b'one'), self.reply)
+        return len(opened)
+
+    def test_saved_part_handshake_loss_does_not_repeat_application_frame(self):
+        self.assertEqual(self.saved_read_eof(3), 7)
+        self.assertEqual(self.handled, [b'one'])
+        self.assertEqual(self.server.steps, 2)
+        self.assertEqual(self.client.close(), self.server.peer.receipt())
+
+    def test_exhausted_saved_handshakes_close_the_exchange(self):
+        with self.assertRaises(TimeoutError):
+            self.saved_read_eof(3*c.EXTRA_READS)
+        self.assertEqual(self.handled, [b'one'])
+        self.assertEqual(self.server.steps, 2)
+        with self.assertRaises(ValueError):
+            self.client.exchange(b'two')
+
     def test_rehearsal_observes_the_interrupted_offset(self):
         import native_desktop
         self.reply = native_desktop.native_link.synthetic_flight()

@@ -1311,7 +1311,8 @@ def _review(root):
                 hosted_runs.update((diagnostic, fixed))
             else:
                 require(data['replaces_sha256'] == row['replaces_sha256'], 'unmatched CLI interruption')
-                run = batch_fault.converter(root, proof, data, m)
+                check_fault = batch_fault.converter if number == 2 else batch_fault.saved_read
+                run = check_fault(root, proof, data, m)
             require(path not in files and run not in hosted_runs, 'reused CLI interruption')
             hosted_runs.add(run)
             files.add(path)
