@@ -750,8 +750,9 @@ def score(m, row, data, ledger, grader):
     # revision measurements. Unknown edits and retests must not become zero.
     if stop == 'external_invalid' and data.get('activity') == 'unavailable':
         fingerprint(data['fault_proof_sha256'])
+        activity = {'edits', 'retested', 'repeated', 'approvals', 'elapsed_ms'}
         require(data['success'] is False and data.get('independent') is False
-                and not any('edits' in e or 'retested' in e or 'repeated' in e for e in events)
+                and all(activity.isdisjoint(e) for e in events)
                 and elapsed >= events[-1]['settled_ms'] - events[0]['reserved_ms'], 'incorrect interruption')
         return dict(stop=stop, units=units, requests=len(events), elapsed_ms=elapsed,
                     before_edit=None, first_edit_ms=None, retested=None, repeated=None, approvals=None, success=None,
@@ -808,15 +809,21 @@ def statistics(attempts, positions):
     successes = sum(r['success'] is True for r in rows)
     failures = sum(r['success'] is False for r in rows)
     units = sum(r['units'] for r in rows)
-    valid = successes + failures
-    changed = [r for r in rows if r['retested'] is not None]
+    # Every dispatch costs time and money. Only a scored attempt has
+    # a client stop and an independent grade to compare with old tests.
+    graded = [r for r in rows if r['success'] is not None]
+    valid = len(graded)
+    changed = [r for r in graded if r['retested'] is not None]
+    retested = sum(r['retested'] for r in changed)
+    capacity = sum(r['stop'] in ('request_capacity', 'context_capacity') for r in graded)
     return dict(planned=len(positions), started=len(rows), valid=valid, missing=len(positions)-valid,
                 invalid=len(rows)-valid, failures=failures, successes=successes,
                 success_rate=successes/valid if valid else None, units=units,
                 units_per_success=units/successes if successes else None,
-                retest_rate=sum(r['retested'] for r in changed)/len(changed) if changed else None,
-                context_interruptions=sum(r['stop'] in ('request_capacity', 'context_capacity') for r in rows),
-                old_lost=sum(r.get('old_lost', 0) for r in rows),
+                edited=len(changed) if valid else None, retested=retested if valid else None,
+                retest_rate=retested/len(changed) if changed else None,
+                context_interruptions=capacity if valid else None,
+                old_lost=sum(r['old_lost'] for r in graded) if valid else None,
                 **{k: sum(r[k] for r in rows) if all(r[k] is not None for r in rows) else None
                    for k in ('requests', 'input', *RATES, 'elapsed_ms', 'repeated', 'approvals')})
 
@@ -845,7 +852,7 @@ def summarize(attempts, checks, ledger):
         b, c = groups['V:B'], groups['V:C']
         adopt = (all(candidate[k] for k in ('counterexample', 'positive', 'reverse'))
                  and not pairs['D:C/B'][2] and not pairs['V:C/B'][2] and pairs['V:C/B'][0]
-                 and not groups['D:C']['old_lost'] and not c['old_lost']
+                 and groups['D:C']['old_lost'] == c['old_lost'] == 0
                  and c['units']*b['successes'] <= b['units']*c['successes'])
         selected = 'C' if adopt else 'B'
         defaults = checks.get('R41/F/linux/defaults')

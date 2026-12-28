@@ -448,6 +448,56 @@ class VerifierTests(unittest.TestCase):
         self.assertEqual(result['summary']['started'], 0)
         self.assertIn('R34/D1/A', result['missing'])
 
+    def test_interrupted_meter_cannot_claim_unobserved_activity(self):
+        self.populate()
+        row = self.trials[goal.ORDER[0]]
+        data = self.read(row)
+        event = dict(data['events'][0], reserved_ms=100, settled_ms=103)
+        fields = ('approvals', 'elapsed_ms', 'edits', 'repeated', 'retested')
+        for field in fields:
+            del event[field]
+        data.update(stop='external_invalid', activity='unavailable', independent=False,
+                    fault_proof_sha256=digest('fault'), ledger_sha256=goal.meter_digest([event]))
+
+        def score(record):
+            ledger = dict(traces=set(), requests=set(), units=0)
+            return goal.score(self.manifest, row, dict(data, events=[record]), ledger, None)
+
+        self.assertIsNone(score(event)['approvals'])
+        for field in fields:
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'incorrect interruption'):
+                score(dict(event, **{field: 0}))
+
+    def test_no_grade_is_distinct_from_zero_regressions(self):
+        self.populate()
+        first = goal.ORDER[0]
+        trial = self.trials[first]
+        self.rows = self.rows[:self.rows.index(trial)+1]
+        self.replace(trial, dict(self.read(trial), stop='external_invalid', fault_proof_sha256=digest('fault')))
+        report = goal.verify(self.root)['summary']
+        for group in ('D:A', 'T:Codex'):
+            with self.subTest(group=group):
+                result = report['groups'][group]
+                self.assertEqual(result['valid'], 0)
+                for name in ('old_lost', 'context_interruptions', 'edited', 'retested', 'retest_rate'):
+                    self.assertIsNone(result[name])
+        self.assertEqual(report['invalid'], 1)
+        self.assertEqual((report['requests'], report['units'], report['elapsed_ms']), (1, 8, 10))
+
+    def test_only_graded_attempts_measure_regressions_and_retests(self):
+        self.populate()
+        first = goal.ORDER[0]
+        scored = goal.verify(self.root)['summary']['attempts'][first][0]
+        interrupted = dict(scored, success=None, stop='external_invalid', repeated=None, approvals=None)
+        del interrupted['old_lost']
+        replacement = dict(scored, old_lost=2, stop='context_capacity', retested=False)
+        result = goal.statistics({first: [interrupted, replacement]}, [first])
+        self.assertEqual((result['valid'], result['invalid'], result['requests'], result['units']), (1, 1, 2, 16))
+        self.assertEqual((result['old_lost'], result['context_interruptions']), (2, 1))
+        self.assertEqual((result['edited'], result['retested'], result['retest_rate']), (1, 0, 0))
+        self.assertIsNone(result['repeated'])
+        self.assertIsNone(result['approvals'])
+
     def test_complete_negative_result_and_summary_integrity(self):
         self.populate()
         result = goal.verify(self.root)

@@ -621,7 +621,7 @@ V1 `r40-v1-grade-06` 在[两个独立判题根中提供相同的回环地址](co
 
 [第四次作业](https://github.com/husleng24/mu-harness/actions/runs/52328670780/job/161841750299)的 [107 条意图](evidence/hosted-t1-codex-4.json)含开场、46 次模型响应、40 次受限执行批准、20 次拒绝。前 59 条工具反馈可核对。最后一条批准为请求 106，未获得观察，不能推定执行与否。Git 批准为零。没有客户终态、提交差异和独立判题，保留为外部无效。[计量](evidence/trial-r41-t1-codex-4.json)从首次预留到本机停止 689824 毫秒，输入 1470634（命中 1417344），输出 14822，¥0.14092488。
 
-[末轮传输](evidence/interrupted-t1-codex-4.json)在 36 次握手中成功 14 次，14 次均完整收发。其余 22 次握手 EOF，尾部分段的三个补读名额全部耗尽。此前一次响应头超时已恢复。终止点是 `cli_frames.desktop` 收集下一消息的 `reply(b'next')`，调用栈经 `channel_test.post` 的并发读取进入已保存分段 GET，尚未连接。此时本机连 GitHub API 也一度报 TLS EOF，尚无证据归因到具体代理或限流策略。未重发模型、批准或动作。
+[末轮传输](evidence/interrupted-t1-codex-4.json)在 36 次握手中成功 14 次，14 次均完整收发。其余 22 次握手 EOF，尾部分段的三个补读名额全部耗尽。此前一次响应头超时已恢复。终止时调用栈在 `fde2a47:benchmarks/clients/cli_frames.py` 第 168 行 `reply(decision)`。最后一条受限执行许可发出后，本机等待下一帧，`channel_test.post` 的并发读取在已保存分段 GET 握手时停止。没有证据确认该动作的执行结果。此时本机连 GitHub API 也一度报 TLS EOF，尚无证据归因到具体代理或限流策略。未重发模型、批准或动作。
 
 Mac 临时密钥已删除。[托管作业](evidence/runner-t1-codex-4.json)已取消，清理成功，未发布终态。受限执行的未知效果只关联已销毁的该次客机。`python3 -B benchmarks/goal/test_batch_fault.py` 检查四条不同中断路径，拒绝跨次引用、漏记费用或授权、伪造交付和未清理的记录。总检计入全部费用，不用中断补足分母。
 

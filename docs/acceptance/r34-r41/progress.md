@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-29 `a74e8c9` 后按目标第 4 节复核[前 24 次尝试](report.md#前-24-次尝试的判题与中断)。未判题的组不再显示零回归或零上下文中断，拒绝把活动耗时或审批数填入无观察的计量事件。核对 `fde2a47` 原行号，第四次中断发生在 `reply(decision)` 等候下一帧。六组离线实测 37/425/395/27/19/3 全通过。`python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41` 仍返回 1，17/24，7 次无效，账本 25 条已关闭，¥18.35649712，无未决扣费。远端作业均终止。下一步先核对 `python3 -IB benchmarks/goal/codex_batch.py status "$private"`，待真实路径预检通过及单次替代获准后再登记。
+
 - 2026-12-29 `9e81e2a` 交付修正的[两端复验](report.md#草稿输入与交付复验)均通过，Linux [f37538b](https://github.com/husleng24/mu-harness/actions/runs/52339677319/job/161879493319) 已核对七台客机，macOS 原生四组全部通过，输入一致。末次合成预检 [772750c](evidence/runner-codex-batch-5-attach2.json) 再次在首个应用报文之前停止，作业取消并清理，私钥删除。`python3 -IB benchmarks/goal/codex_batch.py status "$private"` 核对 25 条已关账记录，无预留或待扣，1267 请求含控制 ¥18.35649712，余 ¥11.64350288。不得重放旧授权或效果。六组 34/425/395/27/19/3 全通过。`python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41` 返回 1，17/24 有效，另 7 次无效。原批准已用完，等待新的 T1/Codex 单次替代授权及真实合成预检，两者齐备后才能登记和派发。然后按 T2 Pi/Codex/F、T3 Codex/F/Pi 实测，汇总并总检。仅在完整验收后推送交付分支、提 PR 并通过检查后合并。保留 7 个原有未跟踪 .DS_Store。
 
 - 2026-12-29 `ba53208` 后在旧二进制停住小窗进程，让已输入文本和回车与放大重叠，稳定触发 `origina!` 断言。原普通用例保留。修改后按原有小窗规则消费待处理的输入，直至收到 `MU_KEY_IDLE` 再恢复草稿，期间仍处理取消和粘贴分隔符。Mac `ctest -R '^restricted_draft$' --repeat until-fail:40` 和 `ctest -R '^restricted_'` 分别通过 40 次及 3 组。下一步按新提交复验 550 个输入，研究版本 F 不变。
