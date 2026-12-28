@@ -26,6 +26,19 @@ class Interrupted(unittest.TestCase):
             with self.subTest(edits=edits), self.assertRaises(ValueError):
                 fault.check(self.root, self.proof, dict(self.data, **edits), self.plan)
 
+    def test_conversion_stopped_after_feedback_before_reservation(self):
+        data, proof = [fault.v.parse((self.root/'evidence'/(name+'-t1-codex-2.json')).read_bytes())
+                       for name in ('trial-r41', 'hosted')]
+        self.assertEqual(fault.converter(self.root, proof, data, self.plan), '52316953438')
+        for edit in (dict(trial=1), dict(delivery='none'), dict(events=[]), dict(verified=False),
+                     dict(replaces_sha256='a'*64), dict(elapsed_ms=0)):
+            with self.subTest(edit=edit), self.assertRaises(ValueError):
+                fault.converter(self.root, proof, dict(data, **edit), self.plan)
+        proof['releases'][-1]['intent']['scope'] = 'git'
+        data['fault_proof_sha256'] = fault.v.object_digest(proof)
+        with self.assertRaises(ValueError):
+            fault.converter(self.root, proof, data, self.plan)
+
     def test_rehashed_unrelated_proof_or_action(self):
         for changed in ('release', 'reproduction', 'control'):
             proof = deepcopy(self.proof)

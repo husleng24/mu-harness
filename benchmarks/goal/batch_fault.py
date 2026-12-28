@@ -110,3 +110,61 @@ def check(root, proof, data, plan):
             v.require(row['status'] == 0 and row['bytes'] == len(output) and row['output_sha256'] == v.sha(output)
                       and row['before_sha256'] == row['after_sha256'], 'unexpected control change')
     return run, probe, fixed
+
+
+def converter(root, proof, data, plan):
+    """Verify the Mac pre-dispatch stop independently of any later format experiment."""
+    from clients import hosted_job
+    trace, job = (v.artifact(root, 'evidence/'+name+'.json', proof['inputs'][name])
+                  for name in ('interrupted-t1-codex-2', 'runner-t1-codex-2'))
+    ready, deploy = trace['ready'], trace['deployment']
+    started, terms = trace['started'], trace['terms']
+    steps = {name: status for name, status, *_ in job['steps']}
+    position = 'R41/T1/Codex'
+    v.require(data['task'] == 'T1' and data['version'] == 'Codex' and data['trial'] == 2
+              and data['stop'] == 'external_invalid' and data['activity'] == 'unavailable'
+              and data['independent'] is data['success'] is False and data['cleanup'] is True
+              and not {'delivery', 'git_commit', 'rewards', 'diff_sha256', 'verified'}.intersection(data)
+              and proof['phase'] == 'outer_request_conversion' and v.object_digest(proof) == data['fault_proof_sha256']
+              and v.object_digest(trace) == data['trace_sha256'] and trace['boot_sha256'] == data['launch_sha256']
+              and trace['last_observation'] is trace['terminal'] is trace['grade'] is None
+              and trace['events'] == data['events'] and len(data['events']) == 1, 'different conversion stop')
+    v.check_replacement(plan, position, 2, data['replaces_sha256'])
+    v.require(trace['workflow_sha256'] == v.object_digest(job) and job['status'] == 'completed'
+              and job['conclusion'] == steps['Await one trial and the independent grader'] == 'cancelled'
+              and steps['Clear temporary test files'] == 'success' and steps['Publish only redacted receipt'] == 'skipped'
+              and job['run_attempt'] == 1 and job['id'] == ready['job']
+              and started == dict(position=position, trial=2, plan=plan['plan_sha256'], launch_tree=deploy['tree'],
+                                  terms=v.object_digest(terms), run=ready['run'])
+              and str(job['run_id']) == ready['run'] and ready['mode'] == 'trial' and ready['tag'] == 'ready'
+              and ready['head'] == job['head_sha'] == deploy['head'] and deploy['slot'] == 'T1'
+              and deploy['branch'] == 'bench/r34-controls-01' and deploy['client'] == 'codex'
+              and deploy['product'] == 'B' and deploy['batch_tree_sha256'] == hosted_job.T1_BATCH.hex()
+              and trace['desktop_key_removed'] is True, 'unconfirmed conversion cleanup')
+    releases = proof['releases']
+    event, = data['events']
+    v.require(len(releases) == 5 and v.object_digest(releases) == trace['intents_sha256']
+              and all(row['sequence'] == i+1 and row['stream'] == releases[0]['stream']
+                      and row['intent']['position'] == position and row['intent']['request'] == i
+                      for i, row in enumerate(releases)), 'different conversion releases')
+    opening, model, *actions = [row['intent'] for row in releases]
+    v.require(opening['allowed'] is True and opening['arguments_sha256'] == data['prompt_sha256']
+              and model['id'] == event['id'] == 'R41-T1-Codex-2-1' and model['protocol'] == 'responses'
+              and all(r['kind'] == 'authorization' and r['name_sha256'] == v.sha(b'exec_command')
+                      and r['model'] == 1 and r['action'] == i for i, r in enumerate(actions, 1))
+              and [(r['proposal'], r['scope'], r['allowed']) for r in actions] ==
+                  [(3, 'deny', False), (1, 'execute', True), (2, 'deny', False)]
+              and [{k: r[k] for k in ('proposal', 'request', 'model', 'action', 'allowed', 'scope')}
+                   for r in actions] == trace['callbacks'], 'missing conversion callback')
+    # In this revision exchange.py:52 converts ValueError. The second call
+    # reached the exchange after feedback, but never reserved a second request.
+    v.require(trace['stack'][-7:] == ['cli_session.py 105', 'cli_frames.py 176', 'cli_session.py 102',
+                                     'attempt.py 142', 'attempt.py 76', 'exchange.py 52', 'Diagnostic stopped Stopped']
+              and trace['counts'] == dict(sent=53, headers=53, received=53)
+              and all(terms[k] == plan['policy'][k] for k in ('rates', 'reserve_rates', 'model'))
+              and terms['checked_ms'] <= event['reserved_ms'] <= event['settled_ms'] <= releases[1]['at_ms']
+              <= releases[2]['at_ms'] <= releases[3]['at_ms'] <= releases[4]['at_ms'] == trace['last_intent_ms']
+              < trace['stopped_ms'] <= datetime.fromisoformat(job['completed_at'].replace('Z', '+00:00')).timestamp()*1000
+              and trace['stopped_ms']-event['reserved_ms'] == data['elapsed_ms'], 'unproven outer request stop')
+    v.check_time(plan['policy'], terms['checked_ms'], event['settled_ms'])
+    return ready['run']

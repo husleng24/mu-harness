@@ -586,3 +586,11 @@ V1 `r40-v1-grade-06` 在[两个独立判题根中提供相同的回环地址](co
 - 仅在收到明确批准后，才可按目标第 4 节登记本位置一次修订，绑定原始 [d65ad886](evidence/trial-r41-t1-codex-1.json) 与预检 [84a64839](evidence/transport-t1-codex-2.json)。保留原始结果和全额计量。复核分支 `bench/r34-controls-01` 的最后提交 `270def65b93b06a1f959b4cfc725606fb1631da2`，以及当时的模型、费率、服务时间和剩余预算。
 - 导出 `python3 -IB benchmarks/goal/runner_export.py clients-t1 B "$overlay" --batch` 仅用于拟议的 T1/Codex 替代；T2、T3 的 Codex 使用 `clients B` 加 `--batch`。相同题目的 F、Pi 仍使用原树。`hosted_job` 锁定实际执行树，`hosted_proof` 复核摘要。产品、工具范围、原生模型协议、时限和判分不变。这里只核验过离线证据通路与公开 D1 的修复，尚未进行新的付费试次。
 - 两基线差异、暂存和未暂存的 `git diff --check` 通过。`python3 -B benchmarks/test_verify_goal.py` 与 `python3 -B -m unittest discover -s "$suite"` 依次对 `benchmarks/goal`、`benchmarks/clients`、`benchmarks/diagnosis`、`tests/guest`、`tests/restricted` 执行，分别通过 34、414、392、27、19、3 项。
+
+### T1/Codex 第二次中断
+
+[第 2 次作业](https://github.com/husleng24/mu-harness/actions/runs/52316953438/job/161801536353)的[取消与清理](evidence/runner-t1-codex-2.json)、[本地停点](evidence/interrupted-t1-codex-2.json)、[审批顺序摘要](evidence/hosted-t1-codex-2.json)和[计量](evidence/trial-r41-t1-codex-2.json)已相互核对。保留原试次关联。Mac 发出 1 个请求，命中 4352、未命中 1202、输出 471，核销 ¥0.00317304。首个预留至停止日志最后写入为 11814 毫秒。工具顺序为提议 3 拒绝、1 普通执行、2 拒绝，没有 Git 授权，临时私钥已删除。客机内改动未知，没有客户端终态、提交或判题回执。无未决费用或对外写入。
+
+依据 `ba04054` 的 `attempt.py:141–142`，反馈关联已通过，Mac 随后进入 `exchange.py:52`。此处只转换 `ValueError`，服务计量阶段自己的错误会转为 `Stopped`。请求编号由本地生成。只有首笔预留及首包审批，因而排除第二次服务返回后的转流错误。53 次通信均有完整正文。定位到外层将第二轮原生请求转换到上游格式时停止。没有留原报文，无法仅凭此栈确定字段。按外部中断关账，仍缺有效结果，不用合成检查代替成绩。
+
+本地复核 `python3 -B benchmarks/goal/test_batch_fault.py` 四项通过，去掉费用、变更审批、补写交付或更换前序均拒绝。总检查退出 1，22 次尝试、17 有效、5 无效，缺 7 项。只在合成协议检查和同一客户端的公开 D1 预检验证修复后才可登记追加替代。

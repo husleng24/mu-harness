@@ -11,9 +11,11 @@
 | R38 | PASS | 586636e | [跨平台核对](evidence/b-r38.json)、[双端清单](evidence/b-matrix.json) | 无 | F 复测 |
 | R39 | PASS | 586636e | [三对实测及反例](diagnosis.md#r39-结论) | 无 | 保留未知项及大批量反例 |
 | R40 | PASS | 378b267 与 586636e | [冻结记录](candidate.md#冻结-c)、[D1 替代](trials.md#d1-c-单次替代)、[D2](trials.md#d2-c-首试)、[D3](trials.md#d3-c-首试)、[V 三对及采纳决定](candidate.md#采纳决定) | 无，未采纳 C | R41 复测 B 默认行为 |
-| R41 | DOING | 586636e 选为 F，双平台已验 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | 缺 T1/Codex 有效结果、T2/T3 六项和总检 | [获准一次等条件替代](evidence/authorization-t1-codex-2.json)，先核对第 2 次的独立回执 |
+| R41 | DOING | 586636e 选为 F，双平台已验 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | 缺 T1/Codex 有效结果、T2/T3 六项和总检 | [第 2 次外层中断](trials.md#t1codex-第二次中断)，定位格式并做合成预检 |
 
 ## 恢复检查
+
+- 2026-12-28 `ba04054` 后已复核 [52316953438](evidence/runner-t1-codex-2.json) 清理、原始账本与调用栈。`diagnostic_driver.py status "$private"` 应为 22 个已关闭，1208 个请求 ¥18.18399752，余 ¥11.81600248，无预留或未决。临时分支 `faef9cd`。用户允许独立合成协议检查至多两次，且仅在证明外层故障、修复并预检通过后允许 T1/Codex 再追加一次等条件替代。全轮仍限 ¥30，当前没有第 3 次登记。
 
 - 2026-12-28 `d956e87` 已核对 T1/Codex 第 2 次的原始记录、授权、账本、费率、执行树和校准输入。仅在临时分支 `faef9cd` 启动 [52316953438](https://github.com/husleng24/mu-harness/actions/runs/52316953438/job/161801536353)，核对 `r41-t1-codex-03` 的 `started.json` 和第 2 次账本后再续做。目录编号包含一次未派发准备，计量始终用 `trial=2`。
 

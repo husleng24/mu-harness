@@ -1139,7 +1139,7 @@ def _review(root):
     revisions = amendment_links(m)
     for amendment in m['amendments']:
         key = amendment['position']
-        if 'native_builds' in m and key in MU_TRIALS:
+        if 'native_builds' in m and (key in MU_TRIALS or key == 'R41/T1/Codex'):
             from goal import hosted_proof
             run = hosted_proof.amendment(root, m, amendment)
             require(run not in hosted_runs, 'repeated preflight')
@@ -1283,11 +1283,16 @@ def _review(root):
             from goal import batch_fault, hosted_proof
             path = hosted_proof.path(task, version, number)
             proof = parse(evidence_bytes(root, path))
-            run, diagnostic, fixed = batch_fault.check(root, proof, data, m)
-            require(path not in files and run not in hosted_runs and diagnostic not in hosted_runs
-                    and (fixed not in hosted_runs or (position, number+1) in revisions),
-                    'reused CLI interruption')
-            hosted_runs.update((run, diagnostic, fixed))
+            if number == 1:
+                run, diagnostic, fixed = batch_fault.check(root, proof, data, m)
+                require(diagnostic not in hosted_runs and (fixed not in hosted_runs or (position, 2) in revisions),
+                        'reused CLI diagnostic')
+                hosted_runs.update((diagnostic, fixed))
+            else:
+                require(data['replaces_sha256'] == row['replaces_sha256'], 'unmatched CLI interruption')
+                run = batch_fault.converter(root, proof, data, m)
+            require(path not in files and run not in hosted_runs, 'reused CLI interruption')
+            hosted_runs.add(run)
             files.add(path)
         if 'native_builds' in m and position not in MU_TRIALS and scored['success'] is not None:
             from goal import cli_evidence, hosted_proof
