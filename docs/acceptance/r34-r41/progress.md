@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-28 `7c9753e` 后 [bd77f90](evidence/runner-t1-codex-4-attach2.json) 再次首次握手 EOF，0 发送、0 预留，无启动回执或审批，取消并确认回收。`ready` 写入后约 119 秒正式驱动停止，同一临时地址随后两次仅外层 TLS 握手成功。改为在加载账户前检查已验证的 `ready.json`、主机证书和握手可达性，失败即不派发。相同 `trial=4` 准备 [942bc69](https://github.com/husleng24/mu-harness/actions/runs/52328670780/job/161841750299)，查 `r41-t1-codex-08`，准备编号不计为派发。
+
 - 2026-12-28 `12d0d93` 后 [c52573d](evidence/runner-t1-codex-4-attach.json) 外层首次握手连续 6 次 EOF。0 个 HTTP 应用请求、0 个审批和预留，未到启动验收。已取消并确认回收，账本未改。相同 `trial=4` 重新准备 [bd77f90](https://github.com/husleng24/mu-harness/actions/runs/52327880806/job/161839013619)，查 `r41-t1-codex-07`。合并评审发现默认输出上限显示零、目录一次列举和完整构建时限注释三处问题。已在独立 12d0d93 副本对照，待正式试验后单列交付复验，不改已冻结评测输入。
 
 - 2026-12-28 `306ddfa` 后启动临时分支 `c52573d` [52327151273](https://github.com/husleng24/mu-harness/actions/runs/52327151273/job/161836508154)。核对 `r41-t1-codex-06` 与受保护账本 `trial=4`，没有额外的替代授权。
