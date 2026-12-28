@@ -409,3 +409,9 @@ python3 -IB benchmarks/goal/test_native_evidence.py
 [公开 D1 零费用复现](https://github.com/husleng24/mu-harness/actions/runs/52274263682/job/161658513976)恢复原 `clients B` 树，仍按发布历史、前序、角色和摘要核对，不下发 T。桌面 `python3 -IB benchmarks/goal/codex_batch.py "$private" "$folder"` 仅在受保护账本与本次中断的计量及事件摘要相符、无待核销请求时可用，不能启动付费试次。合成两轮沿用两次请求的独立仿真计量，首轮固定三个提议。只允许完整与短版 HEAD 查询，拒绝需审查的第三项。要求三项回传按 ID 对应，两个 Git 输出逐字节核对，拒绝没有执行，不改变工作区，独立判题仍为空操作结果。没有重放真实回复。
 
 新增测试最初因缺少历史分支、控制模块而失败。漏响应时计量器把内部异常包装成 `meter.Stopped`，按其公开契约断言传输阶段中止。`(cd benchmarks/clients && python3 -B -m unittest test_transport_control test_transport_session test_hosted_job)` 20 项通过，六组共 34、409、390、27、19、3 项通过。
+
+[未改的客机](evidence/runner-codex-batch-1.json)重现了 [1 允许、3 拒绝、未到终态](evidence/codex-batch-before.json)。阶段输出与[正式停点](evidence/t1-codex-stop.json)的公共部分逐项相同，公开 D1 特有的细分类为 `competing`。该标记唯一对应 `codex_bridge.pump` 在 `select` 一次返回多个就绪项后抛出的 `overlapping CLI requests`。正式试次未启用细分类，没有保存原始模型回复，无法确认所有字段和时间点相同。
+
+本地构造钩子和已批准前台读取同时就绪的回归，原来在第 115 行抛出同一错误。修改后先处理一项读取，重新轮询再接收钩子。执行仍须匹配已确认的命令、前台进程与独立结果。未变化的其他并发条件包括退出、新模型请求与未完成动作重叠，测试仍要求停止。`(cd benchmarks/clients && python3 -B -m unittest test_codex_bridge test_codex_session test_codex_observation test_codex_feedback)` 36 项通过。六组回归 34、410、392、27、19、3 项通过。
+
+`runner_export.py clients B "$out" --batch` 与 `clients-t1` 同样增加可选参数。省略参数时导出原树，逐字节复核，两条命令指定参数时都仅改变 `codex_bridge.py`。部署树摘要分别为 `0fd53c0cd4b232d206aec44c8fbddc6e7be235314d99e148169a528f4ca98965` 与 `0934a585de5261a74776a3f2c879c1c2dce9869b4fe689f593c52ccb4a0b145c`。[下一次 D1 预检](https://github.com/husleng24/mu-harness/actions/runs/52275089401/job/161661262879)只用第一份，合成三提议和原判题均不改。

@@ -112,7 +112,11 @@ def pump(exit_fd, http, server, session, parent, reads):
         ready, _, _ = select.select([exit_fd, channel, server, reads.fd], [], [], http.stream.remaining())
         if not ready:
             raise TimeoutError('Codex session expired')
-        guest.check(len(ready) == 1, 'overlapping CLI requests')
+        # A batch may start an approved shell while another hook is queued.
+        # Finish one authenticated read, then poll again before accepting
+        # the hook. Never choose work over exit or a new model request.
+        batch = len(ready) == 2 and reads.fd in ready and server in ready
+        guest.check(len(ready) == 1 or batch, 'overlapping CLI requests')
         if exit_fd in ready:
             guest.check(session.ready and not session.pending and session.patch is None, 'unfinished action')
             return

@@ -42,6 +42,18 @@ class ValidationExport(unittest.TestCase):
             self.assertEqual({k for k in a if a[k] != b[k]},
                              {'benchmarks/goal/grade.py', 'benchmarks/goal/heldout_grade.py'})
 
+    def test_batch_diagnostic_changes_only_codex_dispatch(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(hosted_job, '_git', return_value=b'fixture'):
+            for reclaim in (False, True):
+                normal, updated = (Path(tmp)/(key+str(reclaim)) for key in ('original', 'batch'))
+                runner_export.clients(normal, 'B', reclaim=reclaim)
+                runner_export.clients(updated, 'B', reclaim=reclaim, batch=True)
+                def items(folder):
+                    return {p.relative_to(folder): p.read_bytes() for p in folder.rglob('*') if p.is_file()}
+                a, b = items(normal), items(updated)
+                self.assertEqual(a.keys(), b.keys())
+                self.assertEqual([str(k) for k in a if a[k] != b[k]], ['benchmarks/clients/codex_bridge.py'])
+
     def test_swapping_versions_changes_only_the_inventory_and_three_product_files(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(hosted_job, '_git') as git:
             git.side_effect = lambda *args: args[-1].encode()

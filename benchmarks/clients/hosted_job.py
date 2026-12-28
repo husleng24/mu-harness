@@ -294,6 +294,7 @@ def verify_matrix(head, version):
 # Only a public D1 synthetic control can follow these exact deployments.
 BATCH_PROBES = {
     '409fe8507eaf255c8857df696334b3db584d5848': FINAL['B'],
+    'ce3a47197235660be8971ecc3fad9626da4f2063': bytes.fromhex('0fd53c0cd4b232d206aec44c8fbddc6e7be235314d99e148169a528f4ca98965'),
 }
 
 

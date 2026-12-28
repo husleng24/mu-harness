@@ -90,7 +90,7 @@ def validation(folder, version, *, reclaim=False):
         dest.write_bytes(hosted_job._git('cat-file', 'blob', build+':benchmarks/clients/'+name))
 
 
-def clients(folder, version, *, reclaim=False):
+def clients(folder, version, *, reclaim=False, batch=False):
     """Overlay on the reviewed validation tree. No workflow, assignment, desktop or journal."""
     from clients import preflight
     validation(folder, version, reclaim=reclaim)
@@ -98,6 +98,11 @@ def clients(folder, version, *, reclaim=False):
     for name in (*preflight.CLI_MODULES, 'codex_hooks.json', 'cli_receipt.py', 'native_job.py',
                  'delivery_work.sh', 'native_link.py', 'native_receipt.py', 'native_runner.py'):
         source = HERE.parent/'clients'/name
+        if name == 'codex_bridge.py' and not batch:
+            from clients import hosted_job
+            original = 'f1db4538e631cc77bcbecb67e6419cad7d027c08:benchmarks/clients/'+name
+            (target/name).write_bytes(hosted_job._git('cat-file', 'blob', original))
+            continue
         v.require(source.name == name and source.is_file() and not source.is_symlink(), 'unavailable client input')
         shutil.copyfile(source, target/name)
     # The runner has only the published snapshots. Keep the local build's
@@ -195,8 +200,9 @@ if __name__ == "__main__":
         export(Path(sys.argv[1]))
     elif len(sys.argv) == 4 and sys.argv[1] == 'validation':
         validation(Path(sys.argv[3]), sys.argv[2])
-    elif len(sys.argv) == 4 and sys.argv[1] in ('clients', 'clients-t1'):
-        clients(Path(sys.argv[3]), sys.argv[2], reclaim=sys.argv[1] == 'clients-t1')
+    elif sys.argv[1:2] in (['clients'], ['clients-t1']) and (len(sys.argv) == 4 or
+                                                            len(sys.argv) == 5 and sys.argv[4] == '--batch'):
+        clients(Path(sys.argv[3]), sys.argv[2], reclaim=sys.argv[1] == 'clients-t1', batch=len(sys.argv) == 5)
     elif len(sys.argv) == 4 and sys.argv[1] == 'matrix':
         matrix(Path(sys.argv[3]), sys.argv[2])
     else:

@@ -61,6 +61,32 @@ class Bridge(unittest.TestCase):
             link.handle(self.peer, self.end, self.session, 888)
         self.session.shell.assert_not_called()
 
+    def test_ready_hook_and_command_result_in_one_batch_are_serialized(self):
+        http, server, reads = Mock(), Mock(), Mock()
+        reads.fd = 12
+        self.session.ready, self.session.pending, self.session.patch = True, {}, None
+        steps = []
+        server.accept.return_value = (self.peer, None)
+        reads.handle.side_effect = lambda *_: steps.append('read')
+        ready = [[server, reads.fd], [server], [11]]
+        with patch.object(link.select, 'select', side_effect=[(group, [], []) for group in ready]), \
+             patch.object(link, 'handle', side_effect=lambda *_: steps.append('hook')):
+            link.pump(11, http, server, self.session, 888, reads)
+        self.assertEqual(steps, ['read', 'hook'])
+        http.handle.assert_not_called()
+
+    def test_overlapping_exit_or_model_exchange_is_not_a_batch(self):
+        http, server, reads = Mock(), Mock(), Mock()
+        reads.fd = 12
+        for ready in [[11, server], [11, reads.fd], [http.stream.peer, reads.fd],
+                      [http.stream.peer, server], [http.stream.peer, reads.fd, server, 11]]:
+            with patch.object(link.select, 'select', return_value=(ready, [], [])), \
+                 self.assertRaisesRegex(ValueError, 'overlapping CLI requests'):
+                link.pump(11, http, server, self.session, 888, reads)
+        reads.handle.assert_not_called()
+        server.accept.assert_not_called()
+        http.handle.assert_not_called()
+
     def test_fixed_entry_points_only(self):
         for args in (('/codex-hook',), ('/usr/bin/bash', '-lc', link.HOOK)):
             self.assertTrue(link.is_hook(args))
