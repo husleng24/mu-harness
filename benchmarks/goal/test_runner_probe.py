@@ -61,6 +61,30 @@ class Signals(unittest.TestCase):
         self.assertEqual(report['dns'], 1)
         self.assertNotIn('sensitive', str(report))
 
+    def test_only_diagnostic_copy_sees_go_build_streams(self):
+        program = b'header\n'+probe.runner.grader.grade.put('tests/test.sh', self.script).encode()+b'original tail'
+        result = probe.observe_go(program, self.script, b'observer')
+        self.assertTrue(result.startswith(b'header\n'))
+        self.assertTrue(result.endswith(b'original tail'))
+        expected = self.script.replace(b' | tail', b' | python3 -IB /tests/signals.py 1 | tail', 1)
+        expected = expected.replace(b' | cat', b' | python3 -IB /tests/signals.py 2 | cat', 1)
+        self.assertIn(probe.runner.grader.grade.put('tests/test.sh', expected).encode(), result)
+        for wrong in (self.script[:20], self.script+b'go test -json x | cat\n'):
+            with self.assertRaises(ValueError):
+                probe.observe_go(program, wrong, b'observer')
+
+    def test_copy_does_not_truncate_the_verifier_pipeline(self):
+        for data in (b'a'*33, b'a'*34, b'c'*350000):
+            received, saved = io.BytesIO(), io.BytesIO()
+            with patch.object(signals, 'CAP', 33):
+                signals.capture(io.BytesIO(data), received, saved)
+                self.assertEqual(received.getvalue(), data)
+                self.assertEqual(saved.getvalue(), data[:34])
+                if len(data) > 33:
+                    self.assertEqual(signals.counts(saved.getvalue()), {'oversized': True})
+
+    script = b'go test -json -run "a|b" 2>> "$LOG" | tail\ngo test -json x | cat\n'
+
     def test_only_the_failed_reference_on_the_designated_final_slot(self):
         self.simulate('T1', 'oracle')
         with self.assertRaises(ValueError):
@@ -75,11 +99,16 @@ class Signals(unittest.TestCase):
         self.enterContext(patch.object(probe, 'require_guest'))
         self.enterContext(patch.object(runner.grader, 'validate'))
         self.enterContext(patch.object(runner, 'provision', return_value=('cache', 'archive')))
-        job = self.enterContext(patch.object(runner.grader, 'job', return_value=b'original verifier\n'))
+        added = runner.grader.grade.put('tests/test.sh', self.script).encode()
+        self.enterContext(patch.object(runner.grader, 'material', return_value=({'tests/test.sh': self.script}, {})))
+        job = self.enterContext(patch.object(runner.grader, 'job', return_value=b'original verifier\n'+added))
         self.enterContext(patch.object(runner, 'initrd', return_value='b'*64))
         self.enterContext(patch.object(runner.workspace, 'check_disk'))
+        snapshot = {'verifier': {'bytes': 0}}
+        if mode == 'oracle':
+            snapshot.update({key: {'bytes': 1} for key in signals.STREAMS})
         self.enterContext(patch.object(runner.runner_grade, 'execute',
-                                       return_value=b'SIGNALS {"verifier":{"bytes":0}}\n'))
+                                       return_value=b'SIGNALS '+json.dumps(snapshot).encode()+b'\n'))
         boot = self.enterContext(patch.object(runner_commit, '_boot'))
         self.enterContext(patch.object(runner.grader, 'receipt', return_value={'agent': mode}))
         with tempfile.TemporaryDirectory() as tmp:

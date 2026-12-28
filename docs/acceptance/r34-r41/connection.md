@@ -377,3 +377,7 @@ python3 -IB benchmarks/goal/test_native_evidence.py
 [首次只读定位](evidence/t1-probe-1.json)重现原测试 0/4、新测试 4/5，[作业](evidence/runner-t1-probe-1.json)已清理。`run.log` 中编译错误类匹配 3 次，实际启动并通过 4 个测试，原报告 0 字节。`verifier` 中相同计数可能与日志重复，不叠加。原校准收集的参考差异与封存参考的 SHA-256 相同。仅在隔离脚本中核对该关系，未导出补丁、原始日志或测试名。
 
 为区分编译工具缺失和参考修复自身的不兼容，[第二次定位](https://github.com/husleng24/mu-harness/actions/runs/52204350964/job/161433275895)将编译诊断按固定错误类型分类，在客机内按文件末段名称和位置判断是否与参考差异的新增行重合。名称可能相同，计数单独不能证明因果。只读相同判题根的固定文件，原判题退出后才分类。不按日志提供的路径读取内容。禁止进入交付或校准记录。`python3 -B benchmarks/goal/test_runner_probe.py` 新项先报缺少位置分类，更新后 7 项通过，`test_hosted_job.py` 14 项通过。
+
+[第二次定位](evidence/t1-probe-2.json)仍是 0/4、4/5。[作业](evidence/runner-t1-probe-2.json)清理通过。`run.log` 中三处匹配均为 `build failed`，没有编译位置。核对判题流水线确认写日志前已过滤构建事件，不能由此推断没有编译诊断。
+
+[第三次非计分定位](https://github.com/husleng24/mu-harness/actions/runs/52205517169/job/161436992960)仅在专用诊断副本的两个 Go JSON 流过滤前，各加一次字节转发。在客机内每条流最多保留 8 MiB 加一个超限标志字节，原流完整转发，超限不提供部分计数。诊断可能影响时间，禁止用作正式校准或计分。去除两处转发后的脚本和已封存脚本逐字节一致，正式输入树未变。分类发生在判题后，只经双向认证连接传输计数和脱敏回执。新增的两个单测最初因缺少实现报错，修正后 `python3 -B benchmarks/goal/test_runner_probe.py` 9 项通过。

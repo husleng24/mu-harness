@@ -340,3 +340,11 @@ CLI 版本、帮助、源码更新提示与最小示例符合预期。短链两�
 | Codex | 2、1、1 | 15 | 281 秒 | [回执](evidence/transport-codex.json) · [计时](evidence/runner-control-codex-3.json) · [作业](https://github.com/husleng24/mu-harness/actions/runs/52199937054/job/161419164312) |
 | F | 2、1、1 | 13 | 237 秒 | [回执](evidence/transport-f.json) · [计时](evidence/runner-control-f-3.json) · [作业](https://github.com/husleng24/mu-harness/actions/runs/52200625526/job/161421338883) |
 | Pi | 2、1、1 | 13 | 221 秒 | [回执](evidence/transport-pi.json) · [计时](evidence/runner-control-pi-2.json) · [作业](https://github.com/husleng24/mu-harness/actions/runs/52200733773/job/161421677038) |
+
+### F 与 A 交付前复核
+
+在 `d477e6c` 复查 F 的部署、头文件和公开用法。`git diff --name-only 0735d53..586636e -- '*.h'` 涉及 10 个内部头文件。核对了前台授权、受限参数、TUI 草稿、构建资源和命令期限、核验时所有权移交、空补丁、路径变化、依赖复制及交付目录等合同。`git diff --exit-code 0735d53..586636e -- mukernel include host adapters` 返回 0。
+
+对照 [README](../../../README.md)、[部署入口](../../restricted.md)、[工作台](../../workbench.md)、[CLI](../../cli.md)、[架构](../../design.md)与[仓库运行契约](../../repository-runtime.md)。`mu run` 和 `mu tui` 以 `--runtime restricted` 进入 `app/runtime/command.c`，TUI 草稿也复用同一部署。`worker.c` 继续用 `mu_submission_open/run` 和 `mu_task_run`。动作、验证和导出分别确认。`client.py` 先核对派发及任务完成、监督清理、暂存摘要，再核对原输入和目标并发布。`supervisor.py` 独立负责进程组、计量和回收。当前能力需要预装部署和受信 stdio 模型程序。macOS 的受限命令运行在 Linux 客机里。CLI 和工作台的交付是批准的新补丁文件。
+
+`git diff --exit-code 586636e..d477e6c -- app environment mukernel include host adapters README.md docs/{repository-runtime,restricted,cli,workbench,design}.md CMakeLists.txt` 返回 0。其间仅有评测、文档和客机测试文件变化。`git diff --check`、`git diff --cached --check`、`git diff --check d499d13..HEAD` 与 `git diff --check 0735d53..HEAD` 均通过。此处是源码和合同复查，实际运行依据仍是上面的双平台记录。T 校准和进度见[试次记录](trials.md#t-判题控制)。
