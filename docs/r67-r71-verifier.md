@@ -4,7 +4,7 @@
 
 ```sh
 python3 -B benchmarks/verify_r67_r71.py docs/acceptance/r67-r71
-(cd benchmarks && python3 -BS -m unittest r67_r71.test_verify)
+(cd benchmarks && python3 -BS -m unittest r67_r71.test_verify r67_r71.test_ledger)
 ```
 
 退出 1（`WAITING`）表示存在缺口，`missing` 给出尚待完成的步骤。退出 2（`INVALID`）表示现有证据错误或不可读，须先核对原件。退出 0（`PASS`）只表示工程和研究记录齐备且通过一致性校验。产品指标单看 `summary.product_met`，未测齐时为 null。完整的负结果也可以退出 0。合成测试在自动删除的临时目录中构造两组 60 位置数据，不能移入验收目录。测试中的价格、费率、用量、指纹和时间均为虚构输入。
@@ -15,8 +15,8 @@ python3 -B benchmarks/verify_r67_r71.py docs/acceptance/r67-r71
 
 - `tasks` 由 [题目准备器](../benchmarks/r67_r71/cases.py)生成。每题承诺包含 `level` 和 `case_sha256`。D 只开放 B，V 逐题交替 B、C 先后，T 轮换 F、Pi、Codex。
 - `policy` 使用[本轮限制](../benchmarks/r67_r71/verify_plan.py)中的 `SERVICE`、`LIMITS` 字段、`unit_cny` 字符串、`window`（若干互不重叠的 `start_ms` 含至 `end_ms` 不含区间）、`scope_sha256`、`rates` 和 `reserve_rates`（每代币的 hit、miss、output 整数单价）、`max_input`、`max_output`、`hold_units`。范围摘要绑定实际客户端、资源、收件方、传输、审批与清理方案。预留按最大输入及最高输入单价，加最大输出及输出单价。必须核实真实价格及上限，不能沿用旧轮费率。
-- 校对上限为 2026-12-29 15:46 UTC 起 30 天，60 个首试、全轮合计最多 3 个同条件替代（每位置最多 1 个）、另最多 12 个真实计费的合成协议请求。每个试次最多 70 请求、3 小时、¥10，全部费用合计最多 ¥100。更窄的授权按窄者执行。上述上限及源代码常量都不能替代当期批准、计量或价格核对。
-- `plan_sha256` 由 `r67_r71.verify.plan_digest(m)` 算出，绑定轮次、起点、承诺、顺序、控制、判据与费用策略。`evidence/authorization.json` 只公开 `round`、`plan_sha256`、`grant_sha256`（获准原件摘要）、`approved_ms`。`authorization_sha256` 为该文件摘要。撤回时立即停止，记录 `revoked_ms` 并保留历史。
+- 校对上限为 2026-12-29 15:46 UTC 起 30 天，60 个首试、全轮合计最多 3 个同条件替代（每位置最多 1 个）、另最多 12 个真实计费的合成协议请求。每个试次最多 70 请求、3 小时、¥10，全部费用合计最多 ¥100。每请求预留最多 ¥5.24288，折合每百万代币价格上限按命中输入、未命中输入、输出分别为 ¥0.04、¥2、¥8。更窄的授权按窄者执行。上述上限及源代码常量都不能替代当期批准、计量或价格核对。
+- `plan_sha256` 由 `r67_r71.verify.plan_digest(m)` 算出，绑定轮次、起点、承诺、顺序、控制、判据与费用策略。`evidence/authorization.json` 只公开 `round`、`plan_sha256`、`grant_sha256`（[consent.json](acceptance/r67-r71/consent.json) 的文件摘要）、`approved_ms`。`authorization_sha256` 为该文件摘要。撤回时立即停止，记录 `revoked_ms` 并保留历史。
 - `revisions` 按 D、V、T 依次追加。每项包含 `stage, at_ms, records, prefix_sha256, previous_sha256, versions, sha256`。记录数和前缀摘要分别为当时全部已核对行数与该行列表的结构摘要，上一项摘要从计划摘要开始。当前项摘要计算时排除自身 `sha256` 字段。V 还要包含 `prediction` 的 `hypothesis_sha256, metric, direction`。指标从 [freeze](../benchmarks/r67_r71/verify_plan.py) 允许的可复算字段中选一项，方向为 increase 或 decrease。V 各 8 份按同分母比较总量。
 - D 登记 B，V 只新增 C，T 登记 F、Pi、Codex。每个版本有 `entry, source_sha256, binary_sha256, config_sha256, executor_sha256`，μ 加 `commit`，其他客户端加 `release`。F 必须与选中的版本相同。实际交付树另核对默认产品身份、有效配置和干净构建结果。
 
@@ -33,3 +33,15 @@ python3 -B benchmarks/verify_r67_r71.py docs/acceptance/r67-r71
 7. `final` 核对交付版本与默认配置、必跑测试清单、独立账本和未决效果。执行 `accounting(root)` 返回清单及公开计费顺序，其结构摘要用于 `history_sha256`。独立复核须在获准环境核对私有原件。根目录还需 `progress.md`、`report.md` 和与复算结果完全一致的 `summary.json`。摘要分别列首试和含替代的有效分母、四种配对结果、失败分布、实际总费用与控制费用。每成功成本以分子分母两整数表示，无成功时为 null。
 
 **信任边界。** 公开摘要能发现记录之间的不一致。它不能证明私下发生了某次真实调用、客机实际隔离、审阅者身份或未公开的判据正确。必须独立核对受信原件、批准、历史提交和唯一账本。不能仅根据重新生成的一致 JSON 宣称实测通过。
+
+## 私有计量与重启
+
+[本轮账本](../benchmarks/r67_r71/ledger.py)复用旧轮 SQLite 的文件权属检查、事务、余额查询和 Chat/Responses 的请求用量验证。本轮自行核对新授权、持久派发意图、关闭顺序与时间窗。调用端必须在同一受信主机、同一系统账号、固定主目录中操作，受试客户端不能访问该目录。没有跨主机同步。验证脚本与账本均不提供 HTTP 客户端，不读密钥，不自动申请权限或发送材料。
+
+1. 只有全部授权和冻结材料通过核对、从未派发、唯一受信账户的私有目录不存在时，才调用一次 `ledger.create(root)`。这里的 `root` 是本轮验收目录。独占建立 `~/.mu-r67-r71/`（0700）和 `requests.sqlite3`（0600）。日常重启只用 `book = ledger.Ledger(root)` 打开现有文件。缺失、权限错误、创建中断或换机时先人工核实，不能复制、删除重建或切换工作目录另开额度。
+2. 先查 `book.status()` 的 `pending, reserved, open, charged, remaining`。同一时间只允许一个试次和一笔在途请求。只有一名持有原试次身份的调度者能继续同一试次。程序中断后不能通过新建 Meter 续发原试次。
+3. 每试次单独构造 `ledger.Meter(book, position, protocol, preflight, send, trial=1, revoked=revoked)`。正式位置如 `D01/B`。控制位置如 `protocol-01` 和 `R71-mu`。仅支持 `chat` 或 `responses`。调用 `exchange(request_id, body)` 时提供全轮唯一、无敏感信息的请求 ID 和最终不可变报文字节。正常返回原始答复字节。异常 `goal.meter.Stopped` 关闭该 Meter，禁止重放。
+4. 受信调用端提供 `preflight(position, protocol, request_id, body)`，逐次审核确切内容。返回 `id, position, trial, protocol, plan_sha256, body_sha256, scope_sha256, service, model, effort, started_ms, deadline_ms, input_bound`。开始时间是整个试次固定的 UTC 毫秒，截止时间是这次请求的绝对 UTC 毫秒。仅控制报文标 `synthetic=true`。必须逐项确认 `authorized, isolated, grader_ready, price_current, model_verified`。凭据存在、收到服务别名或收到一条成功答复均不能证明这些事实。
+5. `revoked()` 按实际授权实时核对，必须明确返回 False 才放行。先持久预留，再检查当前清单、撤回、截止时间和余额。受信运输回调 `send(protocol, body, deadline_ms)` 必须只做一次有界交换、在截止前停止并返回 HTTP 状态与原始字节。持久意图不证明对方收到了请求。回复缺失、扣费不明、上限不符或计量异常会保留预留。已经查明用量但内容不完整的回复计费后仍拒绝交给客户端。
+6. `book.events(position, trial=1)` 只输出全部已核销的计量元数据。写入脱敏回执和对应索引行后，立即用 `book.close_reviewed()` 复核全部历史、当前收费、固定时间和回执。关闭前不要登记下一项或追加替代。用 `book.audit()` 再核对所有关闭记录、实际余额与历史摘要。公开检查器不能代替这一步。
+7. `pending` 非空时即使没有 `dispatch_intent_ms` 也要先核对。持久意图可能先于断连或撤销。不得从没有响应推断未扣费。当前实现没有清除未决预留的自动路径，须由独立审阅者核实执行和计费原件后再决定处置。任何未决状态均不能宣布整轮验收通过。

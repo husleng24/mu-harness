@@ -12,6 +12,8 @@ ROUND = 'R67-R71'
 SERVICE_START = 1798559160000  # 2026-12-29 15:46 UTC, rounded down
 SERVICE_END = SERVICE_START + 30 * 24 * 60 * 60 * 1000
 MAX_PROTOCOL_REQUESTS = 12
+PRICE_CEILING = dict(hit=4, miss=200, output=800)
+MAX_HOLD_UNITS = 524288000
 LIMITS = dict(max_requests=70, max_ms=10800000, trial_units=10**9,
               total_units=10**10, max_replacements=3)
 SERVICE = dict(service='DeepSeek', account='existing DeepSeek API only',
@@ -83,6 +85,9 @@ def check_limits(policy, approved_ms):
         integer(policy[key], 1)
     require(policy['unit_cny'] == '0.00000001'
             and reservation(policy, policy['max_input'], policy['max_output']) == policy['hold_units']
+            and policy['hold_units'] <= MAX_HOLD_UNITS
+            and all(0 < policy['rates'][k] <= policy['reserve_rates'][k] <= cap
+                    for k, cap in PRICE_CEILING.items())
             and policy['hold_units'] <= policy['trial_units'] <= policy['total_units'],
             'invalid approval limits')
 
@@ -101,7 +106,9 @@ def registration(root, m):
     auth = parse(artifact(root, 'authorization.json', m['authorization_sha256']))
     require(auth['round'] == ROUND and auth['plan_sha256'] == m['plan_sha256'],
             'authorization does not bind this plan')
-    fingerprint(auth['grant_sha256'])
+    grant = read(root / 'consent.json')
+    require(auth['grant_sha256'] == sha(grant) and parse(grant)['round'] == ROUND,
+            'different approval record')
     start = integer(auth['approved_ms'], 1)
     if m['revoked_ms'] is not None:
         integer(m['revoked_ms'], start)

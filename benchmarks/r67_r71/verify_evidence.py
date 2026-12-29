@@ -78,6 +78,10 @@ def controls(root, data, versions, history, attempts):
                 and data['replayed'] is False and data['outside_effects'] is False
                 and data['host_fallback'] is False, 'fault effects unresolved')
     elif key == 'R68':
+        from r68.trace import analyze
+        replay = analyze(parse(artifact(root, 'R68-trace.json', data['sample_sha256'])))
+        require(replay['complete_capture'] and replay['first_change'] is not None,
+                'incomplete collector example')
         fingerprint(data['collector_on_sha256'])
         require(data['collector_on_sha256'] == data['collector_off_sha256'], 'observation interference')
     elif key == 'R69':
@@ -246,7 +250,7 @@ def choose(scores, control, prediction):
     return 'C' if comparison['wins'] and not comparison['losses'] and safe and improved else 'B'
 
 
-def summarize(scores, order, tasks):
+def summarize(scores, order, tasks, attempts):
     groups = {}
     for position in order:
         slot, arm = position.split('/')
@@ -256,8 +260,11 @@ def summarize(scores, order, tasks):
     result = {}
     for key, positions in groups.items():
         rows = [scores[k] for k in positions if k in scores]
+        paid = [r for r in attempts if r['position'] in positions]
         stats = {k: sum(row[k] for row in rows) for k in (
-            'success', 'changed', 'effective', 'retested', 'delivered', 'requests', 'units', 'elapsed_ms')}
+            'success', 'changed', 'effective', 'retested', 'delivered')}
+        # A superseded interruption still consumed time, requests and funds.
+        stats.update({k: sum(row[k] for row in paid) for k in ('requests', 'units', 'elapsed_ms')})
         result[key] = dict(**stats, required=len(positions), valid=len(rows),
                            stops=dict(Counter(row['stop'] for row in rows if not row['success'])),
                            units_per_success=([stats['units'], stats['success']] if stats['success'] else None))

@@ -48,3 +48,9 @@ python3 -B benchmarks/verify_r67_r71.py docs/acceptance/r67-r71
 ```
 
 题集/总检 26/26 个离线测试通过。未冻结的清单不代表派发许可。总检预期退出 1，下一项为 R67 一次性客机控制。
+
+## 计量和无凭据传输
+
+[账本和计量契约](../../r67-r71-verifier.md)采用独立目录。核对三项授权的费率、窗口、替代和请求总数，撤销、错误或核销不明时停发。`(cd benchmarks && python3 -BS -m unittest r67_r71.test_verify r67_r71.test_ledger r67_r71.test_cases r68.test_trace goal.test_meter -q)` 在 macOS 上 82 项合成测试通过。只打开临时测试账本，未初始化真实请求库。
+
+按[传输构建说明](../../r67-model-wire.md)复验 Release 和 ASan/UBSan，各 10/10。受信试验传输仅换 HTTP POST 边界，保留生产 CLI 入口、审批、Chat 适配器与 Host。原版二进制单独保留。真实对外请求必须由 Mac 账本核准，客机没有 API 凭据。上述控制未使用外部模型。

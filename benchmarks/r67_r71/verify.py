@@ -191,8 +191,9 @@ class Audit:
         policy = self.m['policy']
         units = self.book['units']
         summary = dict(attempts=self.attempts, valid=len(self.scores), selected=self.selected,
-                       first_only=summarize(first, self.m['order'], tasks),
-                       with_replacements=summarize(self.scores, self.m['order'], tasks),
+                       first_only=summarize(first, self.m['order'], tasks,
+                                            [r for r in self.attempts if r['trial'] == 1]),
+                       with_replacements=summarize(self.scores, self.m['order'], tasks, self.attempts),
                        control_requests=self.control_requests,
                        control_units=units - sum(r['units'] for r in self.attempts),
                        requests=len(self.book['requests']), total_units=units,
@@ -203,7 +204,7 @@ class Audit:
         if self.blocked:
             missing.insert(0, 'replacement authorization')
         if self.authorized is None:
-            missing.insert(0, 'registration and authorization')
+            missing.insert(0, 'plan registration and authorization binding')
         for name in ('results.jsonl', 'summary.json', 'report.md', 'progress.md'):
             path = self.root / name
             if not path.exists() or not (raw := read(path).strip()):

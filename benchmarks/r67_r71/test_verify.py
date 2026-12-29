@@ -33,8 +33,10 @@ class Fixture:
             max_input=10, max_output=10, hold_units=70, max_requests=70, max_ms=100,
             trial_units=200, total_units=total, unit_cny='0.00000001', max_replacements=1)
         self.m['plan_sha256'] = plan_digest(self.m)
+        consent = canonical(dict(round=ROUND, fixture=True)).encode()
+        (root / 'consent.json').write_bytes(consent)
         grant = dict(round=ROUND, plan_sha256=self.m['plan_sha256'],
-                     grant_sha256=digest('test'), approved_ms=SERVICE_START)
+                     grant_sha256=sha(consent), approved_ms=SERVICE_START)
         self.m['authorization_sha256'] = self.write('authorization.json', grant)
         self.pins, self.history, self.wins, self.versions = [], [], set(), {}
         self.adopt, self.good = adopt, good
@@ -100,6 +102,8 @@ class Fixture:
                 user_preserved=True) for k in 'AB'], unconfirmed_preserved=True, guest_destroyed=True,
                 replayed=False, outside_effects=False, host_fallback=False)
         elif name == 'R68':
+            from r68.test_trace import sample
+            row['sample_sha256'] = self.write('R68-trace.json', sample(success=False))
             row.update(collector_on_sha256=digest('on'), collector_off_sha256=digest('on'))
         elif name == 'R69':
             self.save()
@@ -273,6 +277,8 @@ class Verification(unittest.TestCase):
         result = verify(f.root)['summary']
         self.assertEqual((result['valid'], result['total_units']), (1, 72))
         self.assertEqual(result['first_only']['groups']['D/B/L1']['valid'], 0)
+        self.assertEqual(result['first_only']['groups']['D/B/L1']['units'], 36)
+        self.assertEqual(result['with_replacements']['groups']['D/B/L1']['units'], 72)
         f.m['replacements'][0]['prior_sha256'] = '3'*64
         f.save()
         with self.assertRaisesRegex(ValueError, 'unmatched'):
@@ -433,6 +439,11 @@ class Verification(unittest.TestCase):
         for start, end in ((SERVICE_START-1, SERVICE_END), (SERVICE_START, SERVICE_END+1)):
             with self.assertRaises(ValueError):
                 check_limits(dict(p, window=[dict(start_ms=start, end_ms=end)]), SERVICE_START)
+        for invalid in (dict(max_output=200000000, hold_units=800000030, trial_units=10**9,
+                             total_units=10**9),
+                        dict(reserve_rates=dict(hit=5, miss=5, output=4), hold_units=90)):
+            with self.assertRaisesRegex(ValueError, 'limits'):
+                check_limits(dict(p, **invalid), SERVICE_START)
 
     def test_paid_controls_and_incomplete_attempt(self):
         f = self.setup_round()

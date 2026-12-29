@@ -1,0 +1,15 @@
+test_bad_request_cannot_call_exchange (__main__.Wire.test_bad_request_cannot_call_exchange) ... ok
+test_budget (__main__.Wire.test_budget) ... ok
+test_expired_deadline (__main__.Wire.test_expired_deadline) ... ok
+test_frame_failure_and_cancellation (__main__.Wire.test_frame_failure_and_cancellation) ... ok
+test_full_wire_response (__main__.Wire.test_full_wire_response) ... ok
+test_http_failure_does_not_retry_or_leak (__main__.Wire.test_http_failure_does_not_retry_or_leak) ... ok
+test_no_repair_after_exchange_error (__main__.Wire.test_no_repair_after_exchange_error) ... ok
+test_production_chat_feedback (__main__.Wire.test_production_chat_feedback) ... ok
+test_queued_duplicate_rejected_before_dispatch (__main__.Wire.test_queued_duplicate_rejected_before_dispatch) ... ok
+test_unexpected_placeholder (__main__.Wire.test_unexpected_placeholder) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests
+
+OK
