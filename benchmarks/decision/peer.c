@@ -26,18 +26,38 @@ static mu_http_result_t exchange(void *state, const char *body, const mu_cancel_
 {
     mu_provider_t *p = state;
     size_t n;
+    long code = 200;
     (void)cancel;
     if (p->report.attempts >= p->limit) return MU_HTTP_BUDGET;
-    ++p->report.attempts;
     p->report.status = 0;
     if (capacity < 3 || capacity > INT_MAX) return MU_HTTP_CAPACITY;
     if (printf("request %s\n", body) < 0 || fflush(stdout) ||
-        !fgets(response, (int)capacity - 1, stdin)) return MU_HTTP_ERROR;
+        !fgets(response, (int)capacity - 1, stdin)) {
+        ++p->report.attempts;
+        return MU_HTTP_ERROR;
+    }
+    /* Out-of-band controls from the local test driver, never model JSON.
+     * Only a proven pre-send interruption consumes no HTTP attempt. */
+    if (!p->config.model && !strcmp(response, "!fault unsent\n")) return MU_HTTP_UNSENT;
+    ++p->report.attempts;
+    if (!p->config.model && !strncmp(response, "!fault ", 7)) {
+        if (!strcmp(response, "!fault timeout\n")) return MU_HTTP_TIMEOUT;
+        if (!strcmp(response, "!fault incomplete\n")) return MU_HTTP_INCOMPLETE;
+        if (!strcmp(response, "!fault incomplete_500\n")) {
+            p->report.status = 500;
+            return MU_HTTP_INCOMPLETE;
+        }
+        if (!strcmp(response, "!fault cancelled\n")) return MU_HTTP_CANCELLED;
+        if (!strcmp(response, "!fault 500\n")) code = 500;
+        else if (!strcmp(response, "!fault 401\n")) code = 401;
+        else if (!strcmp(response, "!fault 403\n")) code = 403;
+        else if (strcmp(response, "!fault malformed\n")) return MU_HTTP_ERROR;
+    }
     n = strlen(response);
     if (!n || response[n-1] != '\n') return MU_HTTP_CAPACITY;
     if (p->config.model) response[n++] = '\n'; /* End the SSE event. */
     response[n] = 0;
-    *size = n; *status = p->report.status = 200;
+    *size = n; *status = p->report.status = code;
     return MU_HTTP_OK;
 }
 
@@ -49,6 +69,7 @@ mu_provider_t *mu_provider_open(const mu_provider_options_t *options, mu_model_a
     p->limit = options->requests;
 #ifdef MU_WITH_CHAT
     if (!strcmp(options->name, "deepseek")) {
+        p->report.failure_code = mu_chat_failure_code;
         p->chat = (mu_chat_config_t){options->model, options->instructions, options->max_tokens,
                                     p, exchange, options->reasoning_effort};
         *adapter = mu_chat_model(&p->chat);

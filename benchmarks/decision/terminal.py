@@ -17,6 +17,9 @@ REVIEW = re.compile(rb"\nProposed (write_file|apply_edits|bash|read_job) [^\n]*\
                     rb"request=(\d+) model=(\d+) action=(\d+)\n(\{.*\})$", re.S)
 DELIVERY = re.compile(rb'\nReview local delivery \(new file only\)\n'
                       rb'(candidate_check=PASS   Create [^\n]+\nLocal reference [^\n]+\n"[^\n]*"\n)\Z')
+# Only the test driver can select these controls. Model text is always JSON encoded.
+FAULTS = {key: "!fault " + key for key in
+          ("unsent", "timeout", "incomplete", "incomplete_500", "cancelled", "401", "403", "500", "malformed")}
 
 
 def foreground():
@@ -53,7 +56,7 @@ def chat_packet(response):
     return json.dumps(dict(id=response["id"], choices=[choice]), ensure_ascii=False, separators=(",", ":"))
 
 
-def interact(command, respond, authorize, capture=False, commentary=False, chat=False):
+def interact(command, respond, authorize, capture=False, commentary=False, chat=False, pass_fds=()):
     """Share the terminal between local model input and real per-action approvals."""
     master, slave = pty.openpty()
     flags = termios.tcgetattr(slave)
@@ -68,7 +71,7 @@ def interact(command, respond, authorize, capture=False, commentary=False, chat=
     eof = flags[6][termios.VEOF]
     try:
         child = subprocess.Popen(command, stdin=slave, stderr=slave, stdout=subprocess.PIPE,
-                                 preexec_fn=foreground)
+                                 preexec_fn=foreground, pass_fds=pass_fds)
     except BaseException:
         os.close(master)
         raise
@@ -117,7 +120,9 @@ def interact(command, respond, authorize, capture=False, commentary=False, chat=
                     trace.append(step)
                     if not error:
                         try:
-                            if native:
+                            if chat and not native and "text" not in step and "transport" in step:
+                                line = FAULTS[step["transport"]]
+                            elif native:
                                 # Keep native IDs and private fields in the adapter, never in the trace.
                                 completion = step.pop("completion")
                                 choice, = completion["choices"]

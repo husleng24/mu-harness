@@ -97,7 +97,7 @@ if(MU_BUILD_ENV)
     add_library(mu_env STATIC env/env.c env/workspace/snapshot.c
         env/workspace/target.c env/workspace/stage.c env/workspace/discovery.c
         env/workspace/tree.c env/workspace/edit.c
-        env/execution/process.c env/evidence/jobs.c
+        env/execution/process.c env/execution/check.c env/evidence/jobs.c
         env/platform/restriction.c env/platform/repository.c env/evidence/disclosure.c)
     target_include_directories(mu_env PUBLIC env include)
     target_link_libraries(mu_env PRIVATE mu_clock Threads::Threads)
@@ -489,6 +489,16 @@ if(MU_BUILD_TESTS)
             endif()
         endif()
         find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        if(TARGET decision_peer AND MU_BUILD_STORE AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            set_property(TARGET decision_peer PROPERTY EXCLUDE_FROM_ALL FALSE)
+            set(checked_tests ${Python3_EXECUTABLE} -B
+                ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/decision/test_checked.py $<TARGET_FILE:decision_peer>)
+            if(MU_BUILD_DEEPSEEK)
+                list(APPEND checked_tests --chat)
+            endif()
+            add_test(NAME decision_checked COMMAND ${checked_tests})
+            set_tests_properties(decision_checked PROPERTIES TIMEOUT 60)
+        endif()
         if(TARGET decision_peer AND MU_BUILD_DEEPSEEK)
             set_property(TARGET decision_peer PROPERTY EXCLUDE_FROM_ALL FALSE)
             add_test(NAME candidate_cli COMMAND ${Python3_EXECUTABLE} -B
@@ -496,6 +506,11 @@ if(MU_BUILD_TESTS)
             add_test(NAME environment_pair COMMAND ${Python3_EXECUTABLE} -B
                 ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/decision/environment_pair.py $<TARGET_FILE:decision_peer>)
             set_tests_properties(candidate_cli environment_pair PROPERTIES TIMEOUT 60)
+            if(MU_BUILD_STORE)
+                add_test(NAME decision_continuity COMMAND ${Python3_EXECUTABLE} -B
+                    ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/decision/test_continuity.py $<TARGET_FILE:decision_peer>)
+                set_tests_properties(decision_continuity PROPERTIES TIMEOUT 90)
+            endif()
         endif()
         find_program(MU_TEST_GIT git PATHS /usr/bin /bin NO_DEFAULT_PATH)
         if(MU_TEST_GIT)

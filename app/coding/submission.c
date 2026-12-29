@@ -37,6 +37,7 @@ typedef struct {
     yyjson_mut_doc *doc;
     yyjson_mut_val *items;
     size_t used;
+    int oversized;
 } handoff_t;
 
 static int append_item(void *context, const char *json)
@@ -45,7 +46,10 @@ static int append_item(void *context, const char *json)
     size_t n = strlen(json);
     mu_json_t item = {0};
     yyjson_mut_val *copy;
-    if (n >= MU_CONTEXT_ATTACHMENT_CAP - h->used) return 1;
+    if (n >= MU_CONTEXT_ATTACHMENT_CAP - h->used) {
+        h->oversized = 1;
+        return 1;
+    }
     if (!mu_json_read(&item, json, n, MU_CONTEXT_ATTACHMENT_CAP)) { mu_json_close(&item); return 1; }
     copy = yyjson_val_mut_copy(h->doc, yyjson_doc_get_root(item.doc));
     mu_json_close(&item);
@@ -54,13 +58,15 @@ static int append_item(void *context, const char *json)
     return 0;
 }
 
-static int attach(mu_store_t *store, const mu_run_options_t *o, mu_task_context_t *task)
+static const char store_error[] = "Store or handoff refused. Check scope, private directory, lock, latest run and capacity. No inference sent.";
+
+static const char *attach(mu_store_t *store, const mu_run_options_t *o, mu_task_context_t *task)
 {
     mu_json_t initial = {0};
     handoff_t h = {0};
     char *encoded;
     size_t size;
-    int error = 1;
+    const char *error = store_error;
     if (!mu_json_read(&initial, task->input.data, task->input.size, task->input.size)) goto done;
     h.doc = yyjson_doc_mut_copy(initial.doc, NULL);
     if (!h.doc || !(h.items = yyjson_mut_arr(h.doc)) ||
@@ -74,14 +80,18 @@ static int attach(mu_store_t *store, const mu_run_options_t *o, mu_task_context_
     if (!encoded) goto done;
     free((void *)task->input.data);
     task->input = (mu_bytes_t){(unsigned char *)encoded, size};
-    error = 0;
+    error = NULL;
 done:
     if (h.doc) yyjson_mut_doc_free(h.doc);
     mu_json_close(&initial);
-    return error;
+    return h.oversized ? "Handoff exceeds 98304 bytes. Stop and inspect the saved Run. No inference sent." : error;
 }
 
-static const char store_error[] = "Store or handoff refused. Check scope, private directory, lock, latest run and capacity. No inference sent.";
+static int check_tool(mu_bytes_t name)
+{
+    return mu_local_observed(name) == MU_LOCAL_PROCESS;
+}
+
 static const char *load_history(mu_submission_t *s, mu_task_context_t *context)
 {
     const mu_run_options_t *o = &s->selection;
@@ -95,8 +105,13 @@ static const char *load_history(mu_submission_t *s, mu_task_context_t *context)
         int failed = o->task.runtime ?
             mu_store_create_disposable(o->directory, o->task.workspace, &context->workspace_id, &s->store) :
             mu_store_open_checked(o->directory, o->task.workspace, &context->workspace_id, !o->parent, &s->store);
-        if (failed || (o->parent && attach(s->store, o, context)) || mu_store_fund(s->store, o->parent, o->task.requests, r))
-            return store_error;
+        if (failed) return store_error;
+        if (o->parent) {
+            const char *error = attach(s->store, o, context);
+            if (error) return error;
+        }
+        if (mu_store_fund(s->store, o->parent, o->task.requests, r)) return store_error;
+        r->is_check = o->task.check_fd ? check_tool : NULL;
         if (r->planning && !o->task.plan)
             return "Read-only plan. Continue with --plan or start a separate task. No inference sent.";
         if (o->task.plan) {
@@ -142,7 +157,7 @@ static const char *configure(mu_submission_t *s)
                           !mu_task_repository_deadline(t, o->repository->full_build))
                        : !mu_task_candidate_scope(t)) ||
         (o->recall && (!o->key || !o->version || o->directory || t->scope.write || t->scope.exec)) ||
-        ((o->parent || t->snapshots) && !o->directory) ||
+        ((o->parent || t->snapshots || t->check_fd) && !o->directory) ||
         (t->candidate.output && (o->directory || o->recall)) ||
         ((o->repository || t->runtime) && (o->recall || o->parent)) || !mu_memory_options_valid(&o->memory))
         return "Invalid coding submission";

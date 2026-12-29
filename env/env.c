@@ -10,6 +10,8 @@ mu_env_t *mu_env_open(const mu_env_config_t *config)
 {
     mu_env_t *env;
     if (!config || !config->workspace || config->timeout_ms > 3600000 ||
+        (config->check_fd && (!config->identity || !config->timeout_ms || config->runtime || config->stage ||
+            mu_jobs_background(config->logs) || !mu_check_connected(config->check_fd))) ||
         (config->runtime && (config->stage || config->timeout_ms > (mu_runtime_build(config->runtime) ? 180000u : 30000u) ||
             (!config->timeout_ms && (config->write || config->logs)) ||
             mu_jobs_background(config->logs) ||
@@ -20,6 +22,7 @@ mu_env_t *mu_env_open(const mu_env_config_t *config)
     if (!env) return NULL;
     env->stage = config->stage;
     env->runtime = config->runtime;
+    env->check_fd = config->check_fd;
     env->root = mu_workspace_root(config->workspace, config->identity, NULL);
     if (env->root < 0) { free(env); return NULL; }
     env->pending_directory = -1;
@@ -36,6 +39,7 @@ int mu_env_matches(const mu_env_t *env, const mu_env_config_t *config)
     struct stat st;
     int root;
     if (!env || !config || !config->workspace || env->write != config->write || env->stage != config->stage ||
+        env->check_fd != config->check_fd || (env->check_fd && !config->identity) ||
         env->runtime != config->runtime || env->logs != config->logs || env->process.timeout_ms != config->timeout_ms ||
         (env->runtime && !mu_runtime_matches(env->runtime, config->workspace, config->identity, config->write)) ||
         (env->stage && !mu_stage_matches(env->stage, config->workspace, config->identity))) return 0;
@@ -106,6 +110,7 @@ static int execute(mu_env_t *env, const mu_log_span_t *source, const char *cwd,
     }
     rc = env->logs ? mu_foreground(env, &command, cancel, result) : mu_process_run(env, &command, cancel, result);
     if (command.evidence && close(command.evidence)) rc = 1;
+    if (rc) result->checked = 0;
     /* Only the outer call knows whether log retention, evidence descriptors
      * and the enforcing launcher all settled. Prefix truncation is not a
      * drain failure. A plain host process never earns this classification. */

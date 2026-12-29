@@ -51,8 +51,10 @@ int mu_store_open_checked(const char *directory, const char *workspace, const mu
  * @param[in] read_only_tool Trusted registered read-only name, or NULL. All other
  * actions are treated as potentially mutating and blocked on unresolved effects.
  * @param[out] journal Main Host journal; writes end at finish. Its read callback
- * remains usable until close. Keep read enabled for hot reclamation or set it
- * to NULL before starting to retain all records.
+ * remains usable until close. After a failed write, published records are
+ * readable only for diagnosis after finish and only if an unresolved effect
+ * blocked the attempt and its transaction rolled back. Keep read enabled
+ * for hot reclamation or set it to NULL before starting to retain all records.
  * @param[out] run New persistent ID on success. Goal and tool name are copied.
  * @return Failure leaves outputs unchanged. Never continue after a failed write.
  */

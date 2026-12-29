@@ -16,6 +16,8 @@ struct mu_store {
     int (*is_reader)(mu_bytes_t);
     size_t run, generation, blocked_request, pages;
     int multi, disposable, quota, pack_users;
+    int (*is_check)(mu_bytes_t);
+    size_t check_attempt;
     int receipts;
     mu_receipt_t *receipt;
     size_t task;

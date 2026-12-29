@@ -541,6 +541,42 @@ class Observations(unittest.TestCase):
                     self.assertEqual(reviews, ["bash", "bash"] + (["apply_edits", "bash"] if repair else []))
                     self.assertEqual((self.root/target).read_text(), "ready" if permit else initial)
 
+    def test_activity_after_failed_check_in_batch(self):
+        # Reclaim the first decision before a later check fails. Its successor
+        # can be approved without ever reaching execution in a durable run.
+        for code in (1, 0):
+            with self.subTest(exit=code), tempfile.TemporaryDirectory() as folder:
+                counter = self.root/"count"
+                commands = [dict(cwd=".", command=cmd) for cmd in
+                            (f"echo checked; exit {code}", "printf x >> count")]
+                batch = "".join(propose("bash", cmd) for cmd in commands)
+                steps = [read("src/data")]*4 + [batch, "done"]
+                args = [str(PEER), "run", "--model", "local", "--workspace", str(self.root),
+                        "--allow-read", "--allow-exec", "--activity", "--requests", "8", "--steps", "24"]
+                if STORE:
+                    args += ["--store", folder]
+                result = interact(args + ["--", "Check this workspace."],
+                                  lambda _, i: (dict(text=steps[i]), None),
+                                  lambda v: v["name"] == "bash" and v["args"] == commands[v["action"]-1])
+                blocked = bool(STORE and code)
+                log = result["diagnostic"]
+                self.assertEqual(result["exit"], int(blocked))
+                self.assertEqual([v["allowed"] for v in result["reviews"]], [True, True])
+                self.assertEqual(len(result["trace"]), 5 if blocked else 6)
+                if STORE:
+                    self.assertIn("trace=hot_suffix_only", log)
+                if blocked:
+                    self.assertIn("request=10 state=published_error blocked_request=11", log)
+                    self.assertFalse(counter.exists())
+                else:
+                    self.assertEqual(counter.read_bytes(), b"x")
+                    counter.unlink()
+                self.assertNotIn("Activity report incomplete", log)
+                self.assertIn("activity turn=0 observed request=2 ", log)
+                self.assertIn(f"observed request=10 model=9 action=1 status={'error' if code else 'ok'}", log)
+                self.assertIn("proposed model=9 action=2 tool=bash", log)
+                self.assertEqual("observed request=11 " in log, not blocked)
+
     def test_log_reference_is_historical(self):
         command = dict(cwd=".", command="sh check.sh")
         (self.root/"check.sh").write_text("printf '%5000s' .\necho end\nexit 7\n")

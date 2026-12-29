@@ -35,6 +35,9 @@ typedef struct {
 typedef struct {
     size_t attempts; /**< Application-layer HTTP attempts started. */
     long status; /**< Last HTTP status, zero if unavailable. */
+    /** Optional adapter classifier for a committed FAILURE diagnostic.
+     * Returns a static code only. Never grants permission to send again. */
+    const char *(*failure_code)(mu_bytes_t diagnostic);
 } mu_provider_report_t;
 /** Load only the selected service's credentials and construct its adapter.
  * Codex reads mu's private store without refreshing; Anthropic copies the

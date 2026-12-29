@@ -9,7 +9,7 @@
  * The Host copies only the public message, never a response or native ID. */
 typedef enum {
     CHAT_OK, CHAT_INPUT, CHAT_REQUEST, CHAT_REQUEST_CAPACITY, CHAT_TRANSPORT, CHAT_TIMEOUT, CHAT_CANCELLED,
-    CHAT_WIRE, CHAT_BUDGET, CHAT_HTTP, CHAT_PROTOCOL, CHAT_LENGTH, CHAT_FIELD,
+    CHAT_WIRE, CHAT_BUDGET, CHAT_INCOMPLETE, CHAT_UNSENT, CHAT_HTTP, CHAT_PROTOCOL, CHAT_LENGTH, CHAT_FIELD,
     CHAT_DUPLICATE, CHAT_ACTIONS, CHAT_ARGUMENTS, CHAT_OUTPUT, CHAT_HISTORY
 } chat_error_t;
 
@@ -22,6 +22,8 @@ static const struct { const char *code, *message; } errors[] = {
     [CHAT_CANCELLED] = {"cancelled", "Chat request cancelled"},
     [CHAT_WIRE] = {"wire_capacity", "Chat response exceeds byte capacity"},
     [CHAT_BUDGET] = {"http_budget", "Chat model-request budget exhausted"},
+    [CHAT_INCOMPLETE] = {"incomplete", "Chat response transfer interrupted"},
+    [CHAT_UNSENT] = {"unsent", "Chat request interrupted before transmission"},
     [CHAT_HTTP] = {"http", "Chat HTTP request rejected (body suppressed)"},
     [CHAT_PROTOCOL] = {"protocol", "Chat response has invalid or unsupported structure"},
     [CHAT_LENGTH] = {"length", "Chat generation stopped at the output length limit"},
@@ -226,10 +228,13 @@ static int prepare(void *state, const mu_model_input_t *input, const mu_tool_spe
     case MU_HTTP_CANCELLED: error = CHAT_CANCELLED; goto done;
     case MU_HTTP_CAPACITY: error = CHAT_WIRE; goto done;
     case MU_HTTP_BUDGET: error = CHAT_BUDGET; goto done;
+    case MU_HTTP_INCOMPLETE: error = CHAT_INCOMPLETE; goto done;
+    case MU_HTTP_UNSENT: error = CHAT_UNSENT; goto done;
     default: error = CHAT_TRANSPORT; goto done;
     }
-    if (status != 200) { error = CHAT_HTTP; goto done; }
     if (size > sizeof(s->wire)) { error = CHAT_WIRE; goto done; }
+    if (status < 200 || status > 599) { error = CHAT_TRANSPORT; goto done; }
+    if (status != 200) { error = CHAT_HTTP; goto done; }
     error = CHAT_PROTOCOL;
     if (!mu_json_read(&response, s->wire, size, sizeof(s->wire))) goto done;
     error = parse_output(s, &w, messages, yyjson_doc_get_root(response.doc), out);

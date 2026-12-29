@@ -125,6 +125,7 @@ mu_result_t rc = mu_host_run(&host_config, &model, &tools, &storage, task, &resu
 - 所有待执行参数必须是合法对象 JSON，递归拒绝重复键、字符串 NUL 与超过 64 层的结构；对象最多 64 个键。该边界也用于新协议的 schema，不改已有 Codex／Anthropic 的 schema 规则。未知工具／语义非法参数仍由 Host／工具拒绝并反馈。
 - 完整 assistant message 中的 `reasoning_content` 和豆包 `encrypted_content` 原值保留在私有历史，随后连同工具结果回传；不写入公共回答、工具输入或日志。识别可选调用 `index`，但不将其或原生 ID 当成内核请求 ID。
 - `mu_chat_failure_code` 只把已提交的 Chat 失败诊断归为固定类别。传输、HTTP、生成长度、响应结构、未知消息字段、重复 ID、批量、参数、输出字节和历史序列化分开记录。扣除会话 PNG 的 Base64 数据后，编码请求超过 256 KiB 时返回 `request_capacity`，恰好等于上限可以发送。其余请求构造错误仍记为 `request`。这两类都已调度，均未调用传输。旧记录中的 `request`、输入投影失败以及历史序列化失败只能定位到阶段，无法反推具体的分配或超限原因。未识别的文本返回 `unknown`。诊断不参与授权或恢复，决策失败时不发布任何部分动作。
+- `http` 表示已完整接收的非 200 终态，`incomplete` 表示已知断流，`timeout` 单列。断流或超时仍可能取得状态码。只有受信传输边界明确确认发送前中断时才用 `unsent`，不从通用连接错误推断。CLI 通过提供方报告中的可选分类器读取固定类别，状态码与错误类别各自报告，不传递错误正文。见[中断诊断](cli.md#模型中断后核对进度)。
 - 工具结果使用 role=tool、匹配的 `tool_call_id` 和编码的 `{status, output}`。必须取得全部匹配观察后才请求下一轮；无私有执行日志或动作重放。
 
 来源：[Kimi Chat API](https://platform.moonshot.cn/docs/api/chat)、[GLM 对话补全](https://docs.bigmodel.cn/api-reference/模型-api/对话补全)、[DeepSeek Chat API](https://api-docs.deepseek.com/api/create-chat-completion)／[thinking 工具回传](https://api-docs.deepseek.com/guides/thinking_mode)、[火山方舟 Chat API](https://www.volcengine.com/docs/82379/1494384)／[工具调用](https://www.volcengine.com/docs/82379/1262342)。这些资料加上合成 fixture 支持本轮实现范围，但不是实测兼容性保证。

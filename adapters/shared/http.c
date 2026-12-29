@@ -109,11 +109,15 @@ mu_http_result_t mu_http_post(mu_http_state_t *state, const char *url,
     ++state->calls;
     code = curl_easy_perform(curl);
     info = curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &state->status);
-    if (info != CURLE_OK) state->status = 0;
+    if (info != CURLE_OK || state->status < 100 || state->status > 599) state->status = 0;
     if (t.oversized) rc = MU_HTTP_CAPACITY;
     else if (cancelled(cancel)) rc = MU_HTTP_CANCELLED;
     else if (code == CURLE_OPERATION_TIMEDOUT) rc = MU_HTTP_TIMEOUT;
-    else if (code == CURLE_OK && info == CURLE_OK) { *size = t.used; *status = state->status; rc = MU_HTTP_OK; }
+    /* Headers can precede a broken body. An early receive error without
+     * evidence of a response remains an unclassified transport failure. */
+    else if (code == CURLE_PARTIAL_FILE || (code == CURLE_RECV_ERROR && (state->status || t.used)))
+        rc = MU_HTTP_INCOMPLETE;
+    else if (code == CURLE_OK && state->status >= 200) { *size = t.used; *status = state->status; rc = MU_HTTP_OK; }
 done:
     if (curl != NULL) curl_easy_cleanup(curl);
     for (node = headers; node != NULL; node = node->next) OPENSSL_cleanse(node->data, strlen(node->data));

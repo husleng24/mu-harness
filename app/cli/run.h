@@ -12,8 +12,13 @@
  * @return Zero on display, 1 for failure or 2 for usage.
  */
 int mu_report_command(int argc, char **argv);
+#ifdef __linux__
+#define MU_RUN_CHECK_OPTION " [--check-fd N]"
+#else
+#define MU_RUN_CHECK_OPTION ""
+#endif
 /** Store and handoff options compiled into this CLI. */
-#define MU_RUN_STORE_OPTIONS "         [--store /private/directory [--handoff LATEST_RUN] [--save-snapshots] | --recall DIR KEY VERSION]\n"
+#define MU_RUN_STORE_OPTIONS "         [--store /private/directory [--handoff LATEST_RUN] [--save-snapshots]" MU_RUN_CHECK_OPTION " | --recall DIR KEY VERSION]\n"
 #else
 /** No storage options in this build. */
 #define MU_RUN_STORE_OPTIONS ""

@@ -11,8 +11,67 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/socket.h>
+#endif
 
 static int cancelled(void *ctx) { (void)ctx; return 1; }
+
+#ifdef __linux__
+typedef struct { int fd, cancel, received; } peer_t;
+
+/* Service the private socket from the poll callback so that cancellation
+ * is deterministic even when a complete response is already queued. */
+static int check_pending(void *context)
+{
+    peer_t *peer = context;
+    unsigned char packet[30 + 65536];
+    ssize_t n = recv(peer->fd, packet, sizeof(packet), MSG_DONTWAIT);
+    if (n < 0) { CHECK(errno == EAGAIN); return 0; }
+    CHECK(!peer->received && n > 16);
+    peer->received = 1;
+    memcpy(packet + 16, "CLEAN\007\0\0\0\0\0\1\0\0", 14);
+    memset(packet + 30, 'a', 65536);
+    memcpy(packet + sizeof(packet) - 4, "FAIL", 4);
+    CHECK(send(peer->fd, packet, sizeof(packet), 0) == (ssize_t)sizeof(packet));
+    return peer->cancel;
+}
+static void check_channel(mu_env_config_t cfg)
+{
+    int pair[2];
+    const char *args[] = {"never-launch", NULL};
+    mu_env_t *env;
+    mu_execution_t result;
+    mu_job_status_t status;
+    unsigned char page[4];
+    uint64_t first;
+    size_t n;
+    peer_t peer = {0};
+    mu_cancel_t cancel = {check_pending, &peer};
+    CHECK(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
+    cfg.check_fd = pair[0];
+    CHECK(!mu_env_open(&cfg) && !close(pair[0]) && !close(pair[1]));
+    CHECK(!socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair));
+    cfg.check_fd = pair[0];
+    peer.fd = pair[1];
+    env = mu_env_open(&cfg);
+    CHECK(env && mu_env_matches(env, &cfg) && (fcntl(pair[0], F_GETFD) & FD_CLOEXEC));
+    cfg.check_fd = 0;
+    CHECK(!mu_env_matches(env, &cfg));
+    CHECK(!mu_env_run(env, ".", args, &cancel, &result) && peer.received);
+    CHECK(result.checked && result.started && result.code == 7 && !result.incomplete && !result.confined_failure);
+    CHECK(result.streams[1].size + result.streams[1].omitted == 65536 && *result.log);
+    CHECK(!mu_jobs_read(cfg.logs, result.log, 1, 65532, page, sizeof(page), &first, &n, &status));
+    CHECK(n == 4 && !memcmp(page, "FAIL", 4) && status.code == 7 && !status.incomplete);
+    peer.received = 0;
+    peer.cancel = 1;
+    CHECK(!mu_env_run(env, ".", args, &cancel, &result) && peer.received);
+    CHECK(result.cancelled && !result.checked && result.code < 0 && result.incomplete);
+    CHECK(mu_env_run(env, ".", args, &cancel, &result) && !result.checked);
+    CHECK(recv(pair[1], page, sizeof(page), MSG_DONTWAIT) < 0 && errno == EAGAIN);
+    CHECK(!mu_env_close(env) && !close(pair[0]) && !close(pair[1]));
+}
+#endif
 
 static int match(void *ctx, const char *name, int directory, const mu_scan_hit_t *hit)
 {
@@ -214,6 +273,9 @@ int main(void)
     CHECK(!mu_env_close(env) && access("project-check", F_OK));
     cfg.write = 1; cfg.timeout_ms = 5000; cfg.logs = mu_jobs_log_open();
     CHECK(cfg.logs && !mu_jobs_background(cfg.logs));
+#ifdef __linux__
+    check_channel(cfg);
+#endif
     env = mu_env_open(&cfg);
     CHECK(env && !symlink("other", "link"));
     content(env);

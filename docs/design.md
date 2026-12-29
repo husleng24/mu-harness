@@ -331,6 +331,8 @@ Unlike a multi-turn session, the [single-task coordinator](../include/mu_session
 
 Single-task and multi-turn journals have different identities and cannot be substituted. Saving, selecting, and sending history require separate decisions. On [resume](environment-recovery.md), check the selected workspace identity, receipt revision, pending plan and remaining grant before starting a new instance with current instructions and permissions. Reconcile uncertain effects before permitting further effects. Independently authorized reads can help establish the outcome. A failed command confined to a disposable candidate can inform further approved work only within the proven boundary. Preserve the failure; when journaling, settle it only with its matching durable publication. Never reconstruct private state, replay old calls, or infer authorization from public history. See [Memory](memory.md), [policy usage](memory-usage.md), and [session management](session-management.md).
 
+A resumable single-task run may route all foreground commands through a [trusted isolated check supervisor](check-supervisor.md). Only the current supervisor can confirm normal exit, unchanged input and complete cleanup. Bind that fact to an approved check and its exact published failure in one transaction. A new run must bind its own supervisor. The failure remains evidence for the next decision.
+
 <a name="99-任务执行验证与恢复"></a>
 
 ### 9.9 Task execution and delegation

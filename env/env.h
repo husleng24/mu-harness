@@ -27,6 +27,11 @@ typedef struct {
     mu_jobs_t *logs; /**< Optional retained foreground evidence. Borrow exclusively through close. */
     mu_stage_t *stage; /**< Optional admitted restricted stage. Borrow exclusively through close. */
     mu_runtime_t *runtime; /**< Alternative Linux lease. Exclusive, pinned identity. 1..30000 ms (full build 1..180000) foreground only, or zero for read-only without logs. */
+    int check_fd; /**< Zero, or a private connected Linux AF_UNIX SOCK_SEQPACKET descriptor >=3.
+        Exclusively borrow it through close with a pinned identity and positive deadline. All programs
+        go to this trusted supervisor. It must isolate the exact approved invocation, verify the
+        input and destroy all effects before replying. Opening sets FD_CLOEXEC. An unconfirmed
+        reply disables further execution on this owner. See docs/check-supervisor.md. No fallback. */
 } mu_env_config_t;
 
 /** Open an owner or return NULL without starting work. Configuration strings
@@ -89,6 +94,8 @@ typedef struct {
     mu_stream_t streams[2]; /**< Raw stdout and stderr, not NUL terminated. */
     char log[MU_JOB_HANDLE]; /**< Optional retained execution; empty without a published log. */
     const char *error; /**< NULL only on an observed successful command. */
+    int checked; /**< Supervisor confirmed a normal exit, unchanged input and complete cleanup.
+        This is a fact about this invocation only, independent of success and authorization. */
     mu_disclosure_t disclosure; /**< Zero without an explicit source selection. */
     int confined_failure; /**< Repository launcher exited normally with a nonzero code, the pipes
         were drained, and group and launcher cleanup were confirmed. The command may have

@@ -36,7 +36,7 @@ mu_task_options_t mu_task_options_defaults(void)
 int mu_task_repository_deadline(const mu_task_options_t *o, int full_build)
 {
     const mu_candidate_config_t *c = &o->candidate;
-    return !c->output && !c->destination && !c->reference && o->allow_read &&
+    return !o->check_fd && !c->output && !c->destination && !c->reference && o->allow_read &&
         (!!o->scope.exec == !!o->scope.write) &&
         !o->plan && !o->jobs && !o->scope.jobs && !o->scope.mcp && !o->mcp_config && !o->scope.delegate &&
         !o->parallel && !o->worktrees && !o->include_path && !o->skill && !o->scope.project_skills && !o->scope.skills_dir &&
@@ -51,6 +51,10 @@ int mu_task_candidate_scope(const mu_task_options_t *o)
 {
     const mu_candidate_config_t *c = &o->candidate;
     if (o->require_runtime && !o->runtime) return 0;
+    if (o->check_fd)
+        return o->check_fd >= 3 && !o->runtime && !c->output && !c->destination && !c->reference &&
+            o->scope.exec && !o->plan && !o->jobs && !o->scope.jobs && !o->scope.mcp && !o->mcp_config &&
+            !o->scope.delegate && !o->parallel && !o->worktrees;
     if (o->runtime) return mu_task_repository_scope(o) &&
         mu_runtime_matches(o->runtime, o->workspace, o->workspace_id, o->scope.write);
     if (!c->output) return !c->destination && !c->reference;
@@ -238,6 +242,7 @@ static mu_context_result_t prepare_task(const mu_task_options_t *options, mu_tur
         }
     }
     t->local.runtime = options->runtime;
+    t->local.check_fd = options->check_fd;
     t->local.workspace = options->workspace;
     t->local.process_timeout_ms = options->command_timeout_ms;
     t->local.expected = &t->context.workspace_id;
@@ -277,7 +282,7 @@ static mu_context_result_t open_view(mu_task_t *t, mu_task_t **out, const char *
     s->env = mu_env_open(&(mu_env_config_t){
         .workspace=s->workspace, .identity=s->expected, .write=t->scope.write,
         .timeout_ms=t->scope.exec ? s->process_timeout_ms : 0,
-        .logs=t->scope.jobs, .stage=s->stage, .runtime=s->runtime});
+        .logs=t->scope.jobs, .stage=s->stage, .runtime=s->runtime, .check_fd=s->check_fd});
     if (!s->env) goto failed;
     *out = t;
     return MU_CONTEXT_OK;
@@ -289,9 +294,10 @@ failed:
 mu_context_result_t mu_task_open_turn(const mu_task_options_t *options, mu_turn_input_t turn,
     const mu_host_config_t *config, mu_task_t **task, const char **error)
 {
-    if (options->candidate.output || options->runtime || options->require_runtime) {
+    if (options->check_fd || options->candidate.output || options->runtime || options->require_runtime) {
         *task = NULL;
-        *error = (options->runtime || options->require_runtime) ? "Repository runtime requires a one-shot task" : "Isolated output requires a one-shot task";
+        *error = options->check_fd ? "Check supervisor requires a one-shot task" :
+            (options->runtime || options->require_runtime) ? "Repository runtime requires a one-shot task" : "Isolated output requires a one-shot task";
         return MU_CONTEXT_ERROR;
     }
     {
@@ -376,7 +382,8 @@ const char *mu_task_settlement(const mu_task_t *t)
 }
 int mu_task_attach_agents(mu_task_t *task, mu_delegation_t *queue)
 {
-    if (task->used || !task->storage.kernel || task->planning || task->candidate || task->local.runtime || task->scope.delegate || !queue) return 1;
+    if (task->used || !task->storage.kernel || task->planning || task->candidate || task->local.runtime ||
+        task->local.check_fd || task->scope.delegate || !queue) return 1;
     task->scope.delegate = queue;
     return 0;
 }

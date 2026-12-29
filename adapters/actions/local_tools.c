@@ -98,6 +98,7 @@ static int open_selection(void *configuration, void **state)
     *state = NULL;
     if (!s || !s->workspace) return 1;
     grants = s->private_registered;
+    if (s->check_fd && (!grants.exec || grants.mcp || grants.delegate)) return 1;
     if (s->runtime && (s->stage || (!!grants.exec != !!grants.write) || grants.mcp || grants.delegate ||
         grants.project_skills || grants.skills_dir || mu_jobs_background(grants.jobs) ||
         (grants.evidence && (grants.evidence != &s->private_history || !s->env)))) return 1;
@@ -124,7 +125,8 @@ static int open_selection(void *configuration, void **state)
     if (!(local->files = mu_files_create())) goto fail;
     if (grants.exec && !local->logs && (s->env || !(local->logs = mu_jobs_log_open()))) goto fail;
     config = (mu_env_config_t){.workspace=s->workspace, .identity=s->expected, .write=grants.write,
-        .timeout_ms=grants.exec ? s->process_timeout_ms : 0, .logs=local->logs, .stage=s->stage, .runtime=s->runtime};
+        .timeout_ms=grants.exec ? s->process_timeout_ms : 0, .logs=local->logs, .stage=s->stage,
+        .runtime=s->runtime, .check_fd=s->check_fd};
     if (s->env && !mu_env_matches(s->env, &config)) goto fail;
     if (!mu_changes_enter(grants.changes)) goto fail;
     /* Standalone callers may omit an owner. No fallible setup follows open. */
@@ -311,8 +313,10 @@ static int execute(void *state, const mu_request_t *request, const mu_cancel_t *
     if (operation == MU_LOCAL_PROCESS) {
         int rc;
         mu_execution_t facts;
-        mu_changes_untracked(local->scope.changes);
         rc = mu_process_execute(local->env, request, cancel, local->output, output, &facts);
+        if (rc || !facts.checked) mu_changes_untracked(local->scope.changes);
+        if (!rc && facts.checked && facts.code > 0 && output->status == MU_ACTION_ERROR && local->scope.receipt)
+            local->scope.receipt->checked_request = request->id;
         if (!rc && facts.confined_failure && local->scope.receipt)
             local->scope.receipt->confined_request = request->id;
         mu_changes_command(local->scope.changes, request->id, &facts);
@@ -351,6 +355,13 @@ mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scop
     for (i = 0; i < MU_LOCAL_COUNT; ++i) {
         if (i == MU_LOCAL_EVIDENCE || !enabled((mu_local_operation_t)i, scope)) continue;
         selection->private_specs[adapter.tool_count] = specifications[i];
+        if (i == MU_LOCAL_PROCESS && selection->check_fd) {
+            static const unsigned char checked[] =
+                "Bash with pipefail in an isolated check of the current workspace. Approval per script. "
+                "checked=true confirms cleanup even on a failing test. Use native edits for lasting changes. "
+                "No local fallback. Check exit and stderr. Use read_job with log_job for truncated output.";
+            selection->private_specs[adapter.tool_count].description = (mu_bytes_t){checked, sizeof(checked)-1};
+        }
         if (i == MU_LOCAL_PROCESS && selection->runtime) {
             static const unsigned char description[] =
                 "Restricted Bash in /workspace, cwd must be .; use /scratch for build outputs. No external network. "

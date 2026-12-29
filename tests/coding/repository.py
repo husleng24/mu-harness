@@ -55,6 +55,7 @@ env/evidence/disclosure.c
 env/evidence/jobs.c
 env/evidence/log.h
 env/evidence/range.h
+env/execution/check.c
 env/execution/layout.h
 env/execution/process.c
 env/internal.h

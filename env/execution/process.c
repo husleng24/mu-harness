@@ -247,12 +247,17 @@ failed:
 static int drain(int *fd, mu_stream_t *capture, mu_process_t *process, int stream)
 {
     unsigned char buffer[4096];
-    size_t keep, extra, tail = (size_t)CAPTURE_BYTES - HEAD_BYTES;
     ssize_t count = read(*fd, buffer, sizeof(buffer));
     if (count < 0 && errno == EIO && process->pty) count = 0;
     if (count < 0) return errno == EINTR || errno == EAGAIN ? 0 : 1;
     if (count == 0) { (void)release(fd); return 0; }
-    if (process->job) mu_job_append(process->job, stream, buffer, (size_t)count);
+    return mu_process_capture(capture, process, stream, buffer, (size_t)count);
+}
+int mu_process_capture(mu_stream_t *capture, mu_process_t *process, int stream,
+    const unsigned char *buffer, size_t count)
+{
+    size_t keep, extra, tail = (size_t)CAPTURE_BYTES - HEAD_BYTES;
+    if (process->job) mu_job_append(process->job, stream, buffer, count);
     if (!stream && process->capture) {
         mu_capture_t *sink = process->capture;
         if ((size_t)count > sink->capacity - sink->size) sink->overflow = 1;
@@ -296,6 +301,7 @@ int mu_process_run(mu_env_t *env, mu_command_t *command, const mu_cancel_t *canc
     uint64_t now, deadline = 0, stop_at = 0, cleanup_deadline = 0;
     struct sigaction disposition;
     if (process->pid >= 0) return 1;
+    if (env->check_fd) return mu_check_run(env, command, cancel, result);
     if (stopped(cancel)) { cancelled = 1; goto done; }
     /* A restricted owner must never reach the common launcher with a raw
      * script or an unrestricted internal/background command. */
@@ -456,6 +462,6 @@ done:
     result->timed_out = timed_out;
     result->incomplete = incomplete;
     result->error = error;
-    if (process->job) mu_job_result(process->job, status, cancelled, timed_out, incomplete, cleanup_failed, error);
+    if (process->job) mu_job_result(process->job, result, cleanup_failed);
     return cleanup_failed;
 }

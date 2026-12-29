@@ -108,6 +108,7 @@ typedef struct {
     mu_local_scope_t private_registered; /**< Selected grants and syntax. Written by mu_local_select only. */
     mu_tool_spec_t private_specs[MU_LOCAL_COUNT + MU_MCP_TOOLS]; /**< Written by mu_local_select only. */
     mu_runtime_t *runtime; /**< Optional exclusive Linux lease. No services or background execution. */
+    int check_fd; /**< Exclusive check supervisor as in mu_env_config_t. Zero selects no supervisor. */
     mu_local_evidence_t private_history; /**< Reserved for the coding task's bound session. Leave zero in standalone use. */
     const mu_rule_view_t *rule_view; /**< Optional task-owned retention boundary, borrowed through close. */
 } mu_local_selection_t;
@@ -280,7 +281,10 @@ typedef struct {
  * A nonempty script is passed as one
  * argument to /bin/bash --noprofile --norc -o pipefail -c -- SCRIPT.
  * cwd is "." or a relative workspace directory of at most 1023 bytes.
- * The launcher supplies only PATH=/usr/bin:/bin, LANG=C and LC_ALL=C. Linux uses close_range(2) before exec (Linux 5.9+ and
+ * With check_fd, only the trusted supervisor may execute the approved command.
+ * A checked=true result reports its cleanup confirmation, even on nonzero
+ * exit. An absent confirmation does not settle possible effects. The local
+ * launcher supplies only PATH=/usr/bin:/bin, LANG=C and LC_ALL=C. Linux uses close_range(2) before exec (Linux 5.9+ and
  * syscall permission required). macOS uses posix_spawn with a descriptor
  * allowlist. Unsupported launch mechanisms fail before running the program. This
  * prevents default environment/descriptor inheritance, NOT same-UID access to
