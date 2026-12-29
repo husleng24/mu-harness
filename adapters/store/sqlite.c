@@ -607,6 +607,14 @@ static int decode(sqlite3_stmt *q, mu_record_t *r, unsigned char **bytes, size_t
     return 0;
 }
 
+/* A policy block ends the writer. Once the attempt has rolled back and
+ * the Host has stopped, diagnosis can still use the published prefix.
+ * Other write failures leave the owner's view untrusted. */
+static int diagnostic_readable(mu_store_t *s)
+{
+    return !s->active && (!s->failed || s->blocked_request) && sqlite3_get_autocommit(s->db);
+}
+
 static int read_records(void *context, size_t first, size_t count, mu_record_t *records,
                         unsigned char *bytes, size_t capacity)
 {
@@ -614,8 +622,8 @@ static int read_records(void *context, size_t first, size_t count, mu_record_t *
     sqlite3_stmt *q;
     size_t i, idx;
     int ok;
-    if (!s->run || s->failed || !first || !records || !bytes || count > SIZE_MAX-first ||
-        count > SIZE_MAX/sizeof(*records)) return 1;
+    if (!s->run || (s->failed && !diagnostic_readable(s)) || !first || !records || !bytes ||
+        count > SIZE_MAX-first || count > SIZE_MAX/sizeof(*records)) return 1;
     q = prepare(s, "SELECT idx,request,kind,decision,model,action,status,name,body FROM records "
                    "WHERE run=? AND stream=0 AND published=1 AND idx>=? AND idx<? ORDER BY idx");
     ok = q && number(q, 1, s->run) && number(q, 2, first) && number(q, 3, first+count);
@@ -747,7 +755,7 @@ int mu_store_pending(mu_store_t *s, mu_store_pending_t *pending)
     sqlite3_stmt *q;
     mu_store_pending_t p = {0};
     int rc;
-    if (!s || !pending || s->active || (s->failed && !s->blocked_request) || !sqlite3_get_autocommit(s->db)) return 1;
+    if (!s || !pending || !diagnostic_readable(s)) return 1;
     /* Keep the lock through diagnosis. The same predicate blocks attempts
      * and selects evidence, including effects from an older task. */
     q = prepare(s, "SELECT a.run,a.request,o.published FROM attempts a LEFT JOIN records o ON "

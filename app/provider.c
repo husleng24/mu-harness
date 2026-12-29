@@ -248,7 +248,11 @@ fail:
 }
 mu_provider_report_t mu_provider_report(const mu_provider_t *provider)
 {
-    return (mu_provider_report_t){ provider->http->calls, provider->http->status };
+    mu_provider_report_t report = { provider->http->calls, provider->http->status, NULL };
+#ifdef MU_WITH_CHAT
+    if (provider->chat.post) report.failure_code = mu_chat_failure_code;
+#endif
+    return report;
 }
 void mu_provider_close(mu_provider_t *provider)
 {

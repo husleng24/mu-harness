@@ -816,12 +816,13 @@ static void common_contract(int protocol, const char *workspace, const char *pat
     CHECK(r->result.finish == MU_CAPACITY_EXHAUSTED && f.posts == 1 && f.authorizations == 0);
     f = fixture(protocol); run(&f, workspace, 3, 8, 64, r);
     CHECK(r->result.kind == MU_HOST_FAILURE && f.posts == 0 && f.authorizations == 0);
-    for (i = MU_HTTP_ERROR; i <= MU_HTTP_BUDGET; ++i) {
+    for (i = MU_HTTP_ERROR; i <= MU_HTTP_UNSENT; ++i) {
         f = fixture(protocol); f.io = (mu_http_result_t)i; run(&f, workspace, 3, 8, sizeof(r->bytes), r);
         CHECK(r->result.finish == MU_MODEL_FAILURE && f.posts == 1 && f.authorizations == 0);
 #ifdef MU_WITH_CHAT
         if (f.chat) {
-            const char *codes[] = {NULL, "transport", "timeout", "cancelled", "wire_capacity", "http_budget"};
+            const char *codes[] = {NULL, "transport", "timeout", "cancelled", "wire_capacity", "http_budget",
+                "incomplete", "unsent"};
             CHECK(strcmp(mu_chat_failure_code(r->records[1].data.decision.text), codes[i]) == 0);
         }
 #endif

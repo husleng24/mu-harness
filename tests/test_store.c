@@ -256,11 +256,17 @@ static void test_crashes(void)
         CHECK(pending.observed == (i == 2 || i == 3));
         if (report.unknown) {
             mu_session_result_t result;
+            mu_record_t records[2];
+            unsigned char bytes[1024];
             size_t previous = id;
             mu_fake_init(&f, 7);
             result = run(s, previous, &id, 0);
             CHECK(result.main.error == MU_HOST_JOURNAL && !f.tool_stats.executed && f.model_stats.prepared == 1);
+            CHECK(actual.read(actual.context, 1, 2, records, bytes, sizeof(bytes)));
             CHECK(mu_store_finish(s, &result));
+            CHECK(!actual.read(actual.context, 1, 2, records, bytes, sizeof(bytes)));
+            CHECK(records[0].kind == MU_RECORD_DECISION && records[1].kind == MU_RECORD_ACTION);
+            CHECK(actual.read(actual.context, 3, 1, records, bytes, sizeof(bytes)));
             CHECK(!mu_store_pending(s, &pending) && pending.run == previous && pending.request == 2);
             CHECK(pending.blocked_request == 2 && pending.observed == (i >= 2) && !mu_store_close(s));
             s = open_store(1);
@@ -351,6 +357,12 @@ static void test_confined_mismatch(void)
         if (i == STREAM) e.stream = 1;
         if (i == POSITION) e.first = 0;
         CHECK((actual.write(actual.context, &e) != 0) == (i != STALE));
+        if (i != STALE) {
+            mu_session_result_t failed = {0};
+            unsigned char bytes[128];
+            CHECK(mu_store_finish(s, &failed));
+            CHECK(actual.read(actual.context, 1, 2, batch, bytes, sizeof(bytes)));
+        }
         CHECK(receipt.uncertain && !mu_store_close(s));
         CHECK(!mu_store_open(dir, NULL, 0, &s) && !mu_store_pending(s, &pending));
         CHECK(pending.run == run_id && pending.request == 2);

@@ -30,7 +30,7 @@ static struct {
     CURLoption fail_option;
     CURLcode result, info_result;
     long status, timeout, connect;
-    int google;
+    int google, offer_action;
     uint32_t expected_tokens;
     const char *effort;
     char url[256], credential[MU_HTTP_KEY_CAP];
@@ -97,6 +97,15 @@ CURLcode __wrap_curl_easy_perform(CURL *curl)
     if (spy.progress(spy.progress_data, 0, 0, 0, 0)) return CURLE_ABORTED_BY_CALLBACK;
     CHECK(spy.write(NULL, 0, 1, spy.write_data) == 0);
     if (spy.overflow) { CHECK(spy.write(NULL, (size_t)-1, 2, spy.write_data) == 0); return CURLE_WRITE_ERROR; }
+    if (spy.offer_action) {
+        /* An error body or a partial transfer can look like a complete decision. */
+        char action[] = "{\"id\":\"private-id\",\"choices\":[{\"index\":0,\"finish_reason\":\"tool_calls\","
+            "\"message\":{\"role\":\"assistant\",\"tool_calls\":[{\"id\":\"private-call\",\"type\":\"function\","
+            "\"function\":{\"name\":\"probe\",\"arguments\":\"{}\"}}]}}],"
+            "\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}";
+        CHECK(spy.write(action, 1, sizeof(action) - 1, spy.write_data) == sizeof(action) - 1);
+        return spy.result;
+    }
     if (spy.result != CURLE_OK) return spy.result;
     if (spy.write(payload, 1, 2, spy.write_data) != 2 || spy.write(payload + 2, 1, 2, spy.write_data) != 2) return CURLE_WRITE_ERROR;
     return CURLE_OK;
@@ -328,7 +337,7 @@ static void assembly(void)
 #endif
     CHECK(rmdir(directory) == 0);
 }
-static void reasoning_selection(void)
+static void deepseek_controls(void)
 {
     const char *others[] = {"codex", "anthropic", "kimi", "glm", "doubao", "gemini", "unknown"};
     const char *bad[] = {"", "MAX", "xhigh", "medium", "max ", "arbitrary", "bad\nvalue"};
@@ -348,18 +357,56 @@ static void reasoning_selection(void)
     }
 #ifdef MU_WITH_DEEPSEEK
     {
-        const char *efforts[] = {NULL, "none", "low", "high", "max"};
-        for (i = 0; i < sizeof(efforts) / sizeof(efforts[0]); ++i) {
+        enum body { MALFORMED, ACTION, OVERSIZED };
+        const struct {
+            const char *effort;
+            long status;
+            CURLcode result;
+            enum body body;
+            const char *failure;
+        } cases[] = {
+            {NULL, 200, CURLE_OK, MALFORMED, "protocol"},
+            {"none", 200, CURLE_OK, MALFORMED, "protocol"},
+            {"low", 200, CURLE_OK, MALFORMED, "protocol"},
+            {"high", 200, CURLE_OK, MALFORMED, "protocol"},
+            {"max", 200, CURLE_OK, MALFORMED, "protocol"},
+            {"high", 200, CURLE_OK, ACTION, NULL},
+            {"high", 401, CURLE_OK, ACTION, "http"},
+            {"high", 403, CURLE_OK, ACTION, "http"},
+            {"high", 500, CURLE_OK, ACTION, "http"},
+            {"high", 500, CURLE_PARTIAL_FILE, ACTION, "incomplete"},
+            {"high", 500, CURLE_RECV_ERROR, MALFORMED, "incomplete"},
+            {"high", 200, CURLE_RECV_ERROR, ACTION, "incomplete"},
+            {"high", 500, CURLE_OPERATION_TIMEDOUT, ACTION, "timeout"},
+            {"high", 500, CURLE_WRITE_ERROR, OVERSIZED, "wire_capacity"},
+            {"high", 0, CURLE_RECV_ERROR, MALFORMED, "transport"},
+            {"high", 0, CURLE_OK, ACTION, "transport"},
+            {"high", 999, CURLE_OK, ACTION, "transport"}
+        };
+        for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
             mu_provider_t *owner; void *state = NULL; mu_cancel_t cancel = {cancelled, NULL};
             mu_record_t record = {0}; mu_context_t context = {&record, 1}; mu_request_t request = {0}; mu_model_output_t out;
-            reset(); options.reasoning_effort = efforts[i]; spy.effort = efforts[i];
+            reset(); options.reasoning_effort = spy.effort = cases[i].effort;
+            spy.status = cases[i].status; spy.result = cases[i].result;
+            spy.offer_action = cases[i].body == ACTION; spy.overflow = cases[i].body == OVERSIZED;
             CHECK(setenv("MU_DEEPSEEK_API_KEY", "synthetic-key", 1) == 0);
             owner = mu_provider_open(&options, &adapter, &error); CHECK(owner != NULL && error == NULL);
             CHECK(adapter.open(adapter.configuration, &state) == 0 && state != NULL);
             record.kind = MU_RECORD_USER; record.data.user = (mu_bytes_t){(const unsigned char *)"task", 4};
             request.kind = MU_MODEL_REQUEST; request.id = 1; spy.expected_tokens = 321;
             CHECK(adapter.prepare(state, &(mu_model_input_t){.context = &context}, NULL, 0, &request, &cancel, &out) == 0);
-            CHECK(out.decision.kind == MU_DECISION_FAILURE && spy.performs == 1 && strcmp(spy.url, "https://api.deepseek.com/chat/completions") == 0);
+            CHECK(spy.performs == 1 && strcmp(spy.url, "https://api.deepseek.com/chat/completions") == 0);
+            CHECK(mu_provider_report(owner).attempts == 1 && mu_provider_report(owner).status == (spy.status == 999 ? 0 : spy.status));
+            if (cases[i].failure) {
+                const char *actual = mu_chat_failure_code(out.text);
+                CHECK(out.decision.kind == MU_DECISION_FAILURE && out.decision.actions == NULL);
+                CHECK(out.decision.count == 0 && !out.usage.known);
+                if (strcmp(actual, cases[i].failure))
+                    fprintf(stderr, "HTTP %ld curl=%d expected=%s got=%s\n", spy.status, (int)spy.result, cases[i].failure, actual);
+                CHECK(!strcmp(actual, cases[i].failure));
+            } else {
+                CHECK(out.decision.kind == MU_DECISION_ACTIONS && out.decision.count == 1 && out.usage.known);
+            }
             adapter.discard(state); CHECK(adapter.close(state) == 0); mu_provider_close(owner);
         }
         CHECK(unsetenv("MU_DEEPSEEK_API_KEY") == 0);
@@ -373,6 +420,6 @@ int main(void)
 #if defined(MU_WITH_KIMI) || defined(MU_WITH_GLM) || defined(MU_WITH_DEEPSEEK) || defined(MU_WITH_DOUBAO) || defined(MU_WITH_GEMINI)
     key_services();
 #endif
-    reasoning_selection(); curl_global_cleanup();
+    deepseek_controls(); curl_global_cleanup();
     puts("http: production transport intercepted at libcurl; no network or real credentials"); return 0;
 }

@@ -11,14 +11,16 @@ typedef enum {
     MU_HTTP_TIMEOUT, /**< Request time budget expired. */
     MU_HTTP_CANCELLED, /**< Cooperative cancellation observed. */
     MU_HTTP_CAPACITY, /**< Response exceeds the supplied buffer. */
-    MU_HTTP_BUDGET /**< No attempt allowance remains; no network I/O. */
+    MU_HTTP_BUDGET, /**< No attempt allowance remains; no network I/O. */
+    MU_HTTP_INCOMPLETE, /**< Response transfer interrupted, even if a status is already known. */
+    MU_HTTP_UNSENT /**< Trusted transport stopped before sending. Never infer from missing status. */
 } mu_http_result_t;
 /** Per-run transport budget and diagnostics; serialize all uses. */
 typedef struct {
     size_t limit; /**< Maximum attempts; zero forbids transmission. */
     size_t calls; /**< Initialize to zero; incremented before perform, never retried. */
     long timeout_ms; /**< Positive total timeout in milliseconds; connect is at most 10 seconds. */
-    long status; /**< Last received HTTP status, or zero when unavailable. */
+    long status; /**< Last received HTTP status, or zero when unavailable. Does not attest completion. */
 } mu_http_state_t;
 /** Optional synchronous observation of a growing HTTP 200 response. The
  * protocol owns the response buffer. Each notification publishes a strictly
@@ -38,7 +40,8 @@ typedef struct {
  * @param[in] capacity Writable response bytes; never truncate to fit.
  * @param[out] size Received bytes, at most capacity, valid only on OK.
  * @param[out] status HTTP status, valid only on OK, not necessarily 200.
- * @return Transfer result. Do not retry, redirect or log credentials/bodies.
+ * @return Transfer result. Only return MU_HTTP_UNSENT with positive evidence
+ * of interruption before dispatch. Do not retry, redirect or log credentials/bodies.
  */
 typedef mu_http_result_t (*mu_http_post_fn)(void *context, const char *body,
     const mu_cancel_t *cancel, char *response, size_t capacity, size_t *size, long *status);

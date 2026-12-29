@@ -496,6 +496,11 @@ if(MU_BUILD_TESTS)
             add_test(NAME environment_pair COMMAND ${Python3_EXECUTABLE} -B
                 ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/decision/environment_pair.py $<TARGET_FILE:decision_peer>)
             set_tests_properties(candidate_cli environment_pair PROPERTIES TIMEOUT 60)
+            if(MU_BUILD_STORE)
+                add_test(NAME decision_continuity COMMAND ${Python3_EXECUTABLE} -B
+                    ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/decision/test_continuity.py $<TARGET_FILE:decision_peer>)
+                set_tests_properties(decision_continuity PROPERTIES TIMEOUT 90)
+            endif()
         endif()
         find_program(MU_TEST_GIT git PATHS /usr/bin /bin NO_DEFAULT_PATH)
         if(MU_TEST_GIT)

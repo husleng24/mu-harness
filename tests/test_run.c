@@ -127,7 +127,7 @@ mu_provider_t *mu_provider_open(const mu_provider_options_t *options, mu_model_a
 }
 mu_provider_report_t mu_provider_report(const mu_provider_t *provider)
 {
-    CHECK(provider == &fixture); return (mu_provider_report_t){0, 0};
+    CHECK(provider == &fixture); return (mu_provider_report_t){0};
 }
 void mu_provider_close(mu_provider_t *provider)
 {

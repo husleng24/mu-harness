@@ -1,6 +1,7 @@
 """Trusted POSIX driver binding. No CLI, key discovery, endpoint override or protocol conversion."""
 import http.client
 import multiprocessing
+import re
 import signal
 import socket
 import ssl
@@ -13,6 +14,10 @@ from . import meter
 _PATHS = {'chat': '/chat/completions', 'responses': '/responses'}
 _LIMIT = 1048576
 _KEY_CAP = 16384  # MU_HTTP_KEY_CAP in adapters/shared/http.h
+_REPORT_CAP = 256
+OUTCOMES = frozenset({'complete', 'interrupted', 'timeout', 'malformed', 'oversized'})
+ERROR_TYPES = frozenset({'server_error', 'authentication_error', 'invalid_request_error',
+                         'permission_error', 'rate_limit_error', 'insufficient_quota'})
 
 
 def _remaining(deadline):
@@ -30,38 +35,135 @@ def _deadline(deadline_ms):
     return end
 
 
-def _post(path, key, body, deadline):
+class _Lines:
+    """http.client accepts EOF in place of the empty line ending headers or trailers."""
+
+    def __init__(self, stream):
+        self.read, self.close, self.flush = stream.read, stream.close, stream.flush
+        self._line = stream.readline
+
+    def readline(self, limit):
+        line = self._line(limit)
+        if len(line) >= limit:
+            raise OverflowError
+        if not line.endswith(b'\r\n'):
+            raise http.client.IncompleteRead(b'')
+        return line
+
+
+class _Response(http.client.HTTPResponse):
+    def begin(self):
+        self.fp = _Lines(self.fp)
+        super().begin()
+
+
+def _body(reply):
+    length = reply.getheader('Content-Length')
+    encoding = reply.getheader('Transfer-Encoding')
+    if reply.headers.defects or reply.getheader('Content-Encoding', 'identity').lower() != 'identity':
+        raise ValueError('invalid headers')
+    if encoding is None:
+        if not length or not length.isascii() or not length.isdecimal():
+            raise ValueError('invalid length')
+        if int(length) > _LIMIT:
+            raise OverflowError
+        # A bounded read can return a short fixed-length body at EOF.
+        raw = reply.read(_LIMIT+1)
+        if len(raw) != int(length):
+            raise http.client.IncompleteRead(b'')
+        return raw
+    if length is not None or encoding.lower() != 'chunked':
+        raise ValueError('ambiguous transfer')
+
+    # The standard chunk decoder skips two bytes without checking the delimiter.
+    # Require the final zero chunk and a terminated trailer before reporting completion.
+    data = bytearray()
+    while True:
+        size = reply.fp.readline(65537).split(b';', 1)[0].removesuffix(b'\r\n')
+        if not re.fullmatch(rb'[0-9a-fA-F]+', size):
+            raise ValueError('invalid chunk size')
+        n = int(size, 16)
+        if n == 0:
+            if http.client.parse_headers(reply.fp).defects:
+                raise ValueError('invalid trailer')
+            return bytes(data)
+        if n > _LIMIT-len(data):
+            raise OverflowError
+        chunk = reply.fp.read(n+2)
+        if len(chunk) != n+2:
+            raise http.client.IncompleteRead(b'')
+        if not chunk.endswith(b'\r\n'):
+            raise ValueError('invalid chunk end')
+        data.extend(chunk[:-2])
+
+
+def _send(path, key, body, deadline, facts):
     # Use the client TLS defaults without enabling environment-driven TLS key logging.
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.load_default_certs()
     context.set_alpn_protocols(['http/1.1'])
     conn = http.client.HTTPSConnection('api.deepseek.com', context=context, timeout=_remaining(deadline))
     try:
+        conn.response_class = _Response
         conn.set_debuglevel(0)
         conn.connect()
         _remaining(deadline)
         conn.request('POST', path, body, {'Content-Type': 'application/json', 'Authorization': 'Bearer '+key,
                                          'Accept-Encoding': 'identity', 'Connection': 'close'})
         with conn.getresponse() as reply:
-            if reply.status != 200:
-                return reply.status, b''
-            # A bounded HTTPResponse.read(n) can return a short fixed-length
-            # body at EOF. Require explicit framing and check the exact length.
-            length = reply.getheader('Content-Length')
-            encoding = reply.getheader('Transfer-Encoding')
-            if reply.getheader('Content-Encoding', 'identity').lower() != 'identity':
-                raise ValueError('encoded response')
-            if encoding is not None:
-                if length is not None or encoding.lower() != 'chunked':
-                    raise ValueError('ambiguous transfer')
-            elif not length or not length.isascii() or not length.isdecimal() or int(length) > _LIMIT:
-                raise ValueError('invalid length')
-            raw = reply.read(_LIMIT+1)
-            if len(raw) > _LIMIT or (length is not None and len(raw) != int(length)):
-                raise ValueError('incomplete or oversized response')
-            return reply.status, raw
+            if not 100 <= reply.status <= 599:
+                raise ValueError('invalid status')
+            facts['status'] = reply.status
+            identifier = reply.getheader('X-Request-Id')
+            if identifier and re.fullmatch(r'[A-Za-z0-9_.:-]{1,256}', identifier):
+                facts['request_id_sha256'] = meter.v.sha(identifier.encode())
+            return _body(reply)
     finally:
         conn.close()
+
+
+def _error_type(raw):
+    # An HTTP error can be complete without a recognizable JSON error.
+    try:
+        error = meter.v.parse(raw.decode('utf-8')).get('error')
+    except (ValueError, RecursionError):
+        return None
+    kind = error.get('type') if isinstance(error, dict) else None
+    return kind if isinstance(kind, str) and kind in ERROR_TYPES else None
+
+
+def _facts(outcome):
+    return dict(status=None, outcome=outcome, request_id_sha256=None, error_type=None)
+
+
+def _post(path, key, body, deadline, *, report=False):
+    facts, raw = _facts('interrupted'), b''
+    try:
+        payload = _send(path, key, body, deadline, facts)
+        if facts['status'] == 200:
+            raw = payload
+        else:
+            facts['error_type'] = _error_type(payload)
+        facts['outcome'] = 'complete'
+    except TimeoutError:
+        facts['outcome'] = 'timeout'
+    except (OSError, http.client.IncompleteRead):
+        if not report and facts['status'] is None:
+            raise
+    except OverflowError:
+        facts['outcome'] = 'oversized'
+    except (ValueError, http.client.HTTPException):
+        facts['outcome'] = 'malformed'
+    if report:
+        return facts, raw
+    return _legacy(facts, raw)
+
+
+def _legacy(facts, raw):
+    # Legacy consumers reject all non-200 statuses and require exact 200 bytes.
+    if facts['status'] is None or (facts['status'] == 200 and facts['outcome'] != 'complete'):
+        raise ValueError('transport failed')
+    return facts['status'], raw
 
 
 def _read(link, limit, deadline):
@@ -87,15 +189,15 @@ def _worker(link, path, deadline):
             # A parent interruption can also produce EOF in the middle of a request.
             if len(body) != int.from_bytes(packet[:4], 'big') or not 0 < len(body) <= _LIMIT:
                 raise ValueError('partial request')
-            status, raw = _post(path, key.decode('ascii'), body, deadline)
+            facts, raw = _post(path, key.decode('ascii'), body, deadline, report=True)
             link.settimeout(_remaining(deadline))
-            link.sendall(status.to_bytes(2, 'big') + raw)
+            link.sendall(meter.v.canonical(facts).encode() + b'\n' + raw)
     except BaseException:
         # Do not let multiprocessing print exception text, headers or bodies.
         raise SystemExit(1) from None
 
 
-def _exchange(path, key, body, deadline_ms):
+def _supervise(path, key, body, deadline_ms):
     deadline = _deadline(deadline_ms)
     parent, child = socket.socketpair()
     with parent, child:
@@ -106,18 +208,45 @@ def _exchange(path, key, body, deadline_ms):
             parent.settimeout(_remaining(deadline))
             parent.sendall(len(body).to_bytes(4, 'big') + key.encode('ascii') + b'\n' + body)
             parent.shutdown(socket.SHUT_WR)
-            wire = _read(parent, _LIMIT+2, deadline)
+            wire = _read(parent, _LIMIT+_REPORT_CAP, deadline)
             proc.join(_remaining(deadline))
             _remaining(deadline)
-            if proc.exitcode != 0 or len(wire) < 2:
+            if proc.exitcode != 0:
                 raise ValueError('transport failed')
-            return int.from_bytes(wire[:2], 'big'), wire[2:]
+            report, raw = wire.split(b'\n', 1)
+            if len(report) >= _REPORT_CAP or len(raw) > _LIMIT:
+                raise ValueError('local frame limit')
+            return meter.v.parse(report), raw
         finally:
             if proc.pid is not None:
                 if proc.is_alive():
                     proc.kill()
                 proc.join()
             proc.close()
+
+
+def _valid_key(key):
+    return type(key) is str and 0 < len(key) < _KEY_CAP and key.isascii() and key.isprintable() and ' ' not in key
+
+
+def exchange_once(path, key, body, deadline_ms):
+    """Send one pre-authorized request. Only a complete HTTP 200 carries private bytes.
+
+    The supervisor must validate usage and protocol separately. A known status
+    alone does not establish termination, authorize another request or settle cost.
+    """
+    if path not in _PATHS.values() or not _valid_key(key) or type(body) is not bytes or not 0 < len(body) <= _LIMIT:
+        raise ValueError('invalid request envelope')
+    try:
+        return _supervise(path, key, body, deadline_ms)
+    except TimeoutError:
+        return _facts('timeout'), b''
+    except (OSError, ValueError):
+        return _facts('interrupted'), b''
+
+
+def _exchange(path, key, body, deadline_ms):
+    return _legacy(*exchange_once(path, key, body, deadline_ms))
 
 
 def deepseek_meter(book, position, protocol, preflight, key, *, trial=1, revoked=None):
@@ -129,9 +258,7 @@ def deepseek_meter(book, position, protocol, preflight, key, *, trial=1, revoked
     """
     terms = meter.approval(book.policy)
     if (terms.get('synthetic', False) is not False or book.policy['service'] != 'DeepSeek'
-            or protocol not in _PATHS or terms['api_model'] != 'deepseek-flash'
-            or type(key) is not str or not 0 < len(key) < _KEY_CAP or not key.isascii()
-            or not key.isprintable() or ' ' in key):
+            or protocol not in _PATHS or terms['api_model'] != 'deepseek-flash' or not _valid_key(key)):
         raise ValueError('invalid DeepSeek binding')
 
     def send_once(kind, body, deadline_ms):
