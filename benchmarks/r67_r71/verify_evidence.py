@@ -1,14 +1,48 @@
 """Cross-check public receipts. Reconstruct decisions instead of trusting score fields."""
 from collections import Counter
 
-from verify_goal import (account, fingerprint, integer, label, live, meter_digest, names,
-                         object_digest, parse, require)
+from verify_goal import (account, canonical, check_time, fingerprint, integer, label, live, meter_digest, names,
+                         object_digest, parse, require, sha)
 from .verify_plan import CAL_FIELDS, CONTROLS, artifact, version_id
 
 
 def boolean(value):
     require(type(value) is bool, 'expected boolean')
     return value
+
+
+_EVENT = {'id', 'source', 'dispatched', 'model', 'effort', 'reserved', 'max_input', 'max_output', 'charged',
+          'settled', 'reserved_ms', 'dispatched_ms', 'settled_ms', 'protocol', 'model_identity', 'body_sha256',
+          'reply_sha256', 'input', 'output', 'hit', 'miss'}
+
+
+def protocol_log(event):
+    """The only public projection of the private version observation."""
+    return canonical({k: event[k] for k in ('id', 'body_sha256', 'reply_sha256', 'protocol',
+                                            'model_identity', 'charged', 'settled_ms')}).encode()
+
+
+def service_identity(audit, row):
+    """Reference the most recent closed observation for this endpoint, as the service does."""
+    control = row['id'].startswith('R71-')
+    client = row['id'][4:].lower() if control else row['entry']
+    protocol = 'responses' if client == 'codex' else 'chat'
+    identity, p = row['identity'], audit.m['policy']
+    prior = next((check['meter'][0] for name, check in reversed(audit.checks.items())
+                  if name.startswith('protocol-') and check['meter'][0]['protocol'] == protocol), None)
+    require(prior and prior['model_identity'] in ('version', 'mapped')
+            and prior['id'] in audit.book['requests'] and protocol not in audit.unverified,
+            'unverified service endpoint')
+    check_time(p, prior['settled_ms'], row['started_ms'])
+    expected = dict(model=p['model'], effort=p['effort'], protocol=protocol, service_request=prior['id'])
+    if control:
+        arm = 'F' if client == 'mu' else row['id'][4:]
+        expected.update(account=p['account'], origin_sha256=audit.versions[arm]['source_sha256'],
+                        reply_sha256=prior['reply_sha256'])
+    else:
+        last = row['meter'][-1]
+        expected.update(reply_sha256=last['reply_sha256'], model_identity=last['model_identity'])
+    require(canonical(identity) == canonical(expected), 'different service identity')
 
 
 def charge(row, m, book):
@@ -19,21 +53,37 @@ def charge(row, m, book):
             and events[-1]['settled_ms'] <= row['ended_ms']
             and events[-1]['settled_ms'] - row['started_ms'] <= p['max_ms'],
             'missing live dispatch or outside time budget')
+    check_time(p, row['started_ms'], events[-1]['settled_ms'])
+    probe = row['id'].startswith('protocol-')
+    control = row['id'].startswith('R71-')
+    if probe or control:
+        from .service import probe as fixed_body
+        require(len(events) == 1 and events[0]['id'] == row['id']+'-1-req1'
+                and events[0]['body_sha256'] == sha(fixed_body(events[0]['protocol'], p)),
+                'not the fixed protocol observation')
+    failed_probe = probe and row.get('status') == 'identity_unconfirmed'
+    allowed = (('alias', 'mismatch') if failed_probe else
+               ('version', 'mapped') if probe else ('version', 'alias', 'mapped'))
     for event in events:
-        if 'model_identity' in event:
-            failed_probe = row['id'].startswith('protocol-') and row.get('status') == 'identity_unconfirmed'
-            allowed = (('alias', 'mismatch') if failed_probe else
-                       ('version', 'mapped') if row['id'].startswith('protocol-') else ('version', 'alias', 'mapped'))
-            require(event['model_identity'] in allowed and event['protocol'] in ('chat', 'responses'),
-                    'unconfirmed service model')
-            fingerprint(event['body_sha256'])
-            fingerprint(event['reply_sha256'])
+        require(type(event) is dict and set(event) == _EVENT and event['model_identity'] in allowed
+                and event['protocol'] in ('chat', 'responses')
+                and integer(event['output']) <= p.get('max_tokens', p['max_output']),
+                'unconfirmed service model')
+        fingerprint(event['body_sha256'])
+        fingerprint(event['reply_sha256'])
         require(event['source'] == 'live' and event['dispatched'] is True and live(event)
                 and event['effort'] == p['effort']
                 and integer(event['reserved_ms']) <= integer(event['dispatched_ms']) <= integer(event['settled_ms'])
                 and (m['revoked_ms'] is None or event['dispatched_ms'] < m['revoked_ms']),
                 'revoked or non-live dispatch')
     cost = account(events, p, book)
+    if not probe:
+        entry = row['id'][4:].lower() if control else row['entry']
+        protocol = 'responses' if entry == 'codex' else 'chat'
+        prefix = row['id']+('-1' if control else '')+'-req'
+        for i, event in enumerate(events, 1):
+            require(event['protocol'] == protocol and event['id'] == prefix+str(i),
+                    'wrong endpoint or request for this attempt')
     require(integer(row['units']) == cost and row['meter_sha256'] == meter_digest(events),
             'meter or charge mismatch')
 
@@ -60,12 +110,14 @@ def controls(root, data, versions, history, attempts):
         required = ['nop', 'oracle']
     elif key.startswith('protocol-'):
         require(data['payload'] == 'synthetic' and data['task_inputs'] is False, 'not a protocol control')
-        if data.get('status') == 'identity_unconfirmed':
+        require(data['status'] in ('verified', 'identity_unconfirmed') and len(data['meter']) == 1
+                and artifact(root, key + '.log', data['log_sha256']) == protocol_log(data['meter'][0]),
+                'inconsistent protocol receipt')
+        if data['status'] == 'identity_unconfirmed':
             # Accounting a settled negative probe never establishes service identity.
             require(integer(data['exit']) == 1 and data['passed'] == [] and len(data['meter']) == 1
                     and data['meter'][0]['model_identity'] in ('alias', 'mismatch'),
                     'invalid negative protocol control')
-            artifact(root, key + '.log', data['log_sha256'])
             return
         required = ['protocol']
     else:
@@ -139,11 +191,15 @@ def launch(row, m, version, cal):
             and row['platform'] == 'linux' and row['host_fallback'] is False
             and row['cleaned'] is True, 'wrong client, inputs or confinement')
     fingerprint(row['workspace_sha256'])
+    if row['status'] == 'valid':
+        fingerprint(row['launch_sha256'])
+        fingerprint(row['closure_sha256'])
     if arm not in ('Pi', 'Codex'):
+        require(row['product_sha256'] == version['product_sha256'], 'wrong production binary')
         require(row['store'] is True and row['check_fd'] is True and row['collector'] is True,
                 'missing production path')
         fingerprint(row['channel_sha256'])
-    elif row['status'] == 'valid':
+    else:
         fingerprint(row['channel_sha256'])
         require(row['product_sha256'] == version['binary_sha256']
                 and integer(row['request_limit']) == m['policy']['max_requests'],

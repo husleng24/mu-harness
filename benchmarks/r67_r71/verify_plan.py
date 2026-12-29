@@ -2,9 +2,14 @@
 from copy import deepcopy
 import stat
 
-from verify_goal import (canonical, fingerprint, integer, label, object_digest,
+from verify_goal import (canonical, fingerprint, integer, object_digest,
                          parse, require, reservation, service_windows, sha)
 from . import cases
+
+# Canonical consent.json from 22849eb. The account, recipients, permitted
+# materials and exclusions are part of this grant, not just the budget.
+CONSENT = '7e3735ce4b216718676274d7db152164a26dfa1ffce63f2d141f350ffb7b3117'
+
 
 START = '4532ae79594d0e2ee8e0f1997cfcdef35b436264'
 ROUND = 'R67-R71'
@@ -104,10 +109,11 @@ def registration(root, m):
     cases.validate(m['tasks'])
     require(plan_digest(m) == m['plan_sha256'], 'frozen plan drift')
     auth = parse(artifact(root, 'authorization.json', m['authorization_sha256']))
-    require(auth['round'] == ROUND and auth['plan_sha256'] == m['plan_sha256'],
+    require(set(auth) == {'round', 'plan_sha256', 'approved_ms', 'grant_sha256'}
+            and auth['round'] == ROUND and auth['plan_sha256'] == m['plan_sha256'],
             'authorization does not bind this plan')
     grant = read(root / 'consent.json')
-    require(auth['grant_sha256'] == sha(grant) and parse(grant)['round'] == ROUND,
+    require(auth['grant_sha256'] == sha(grant) and object_digest(parse(grant)) == CONSENT,
             'different approval record')
     start = integer(auth['approved_ms'], 1)
     if m['revoked_ms'] is not None:
@@ -117,14 +123,37 @@ def registration(root, m):
     return start
 
 
+def launch_config(entry, policy):
+    config = dict(entry=entry, model=policy['api_model'], effort=policy['effort'],
+                  requests=policy['max_requests'], max_tokens=policy.get('max_tokens', policy['max_output']),
+                  timeout_ms=120000)
+    if entry == 'mu run':
+        config.update(store=True, check_fd=True, collector=True)
+    return config
+
+
+def native_version(version):
+    from .native_image import RELEASE
+    client = version['entry']
+    keys = {'entry', 'release', 'source_sha256', 'adapter_sha256', 'binary_sha256',
+            'config_sha256', 'executor_sha256'}
+    if client == 'pi':
+        keys.add('node_sha256')
+    require(client in RELEASE and set(version) == keys and version['release'] == RELEASE[client],
+            'wrong native client release or origin')
+    for key in keys:
+        if key.endswith('_sha256'):
+            fingerprint(version[key])
+
+
 def version_id(version, arm):
     native = arm in ('Pi', 'Codex')
     require(version['entry'] == (arm.lower() if native else 'mu run'), 'wrong production entry')
-    for key in ('source_sha256', 'binary_sha256', 'config_sha256', 'executor_sha256'):
-        fingerprint(version[key])
     if native:
-        label(version['release'])
+        native_version(version)
     else:
+        for key in ('source_sha256', 'binary_sha256', 'config_sha256', 'executor_sha256'):
+            fingerprint(version[key])
         fingerprint(version['commit'], 40)
         # The separate transport build cannot identify the unmodified CLI.
         fingerprint(version.get('product_sha256'))
@@ -143,6 +172,9 @@ def freeze(m, revision, stage, prefix, at, arms, selected):
     require(set(revision['versions']) == ARMS[stage], 'missing or changed versions')
     for arm, identity in revision['versions'].items():
         version_id(identity, arm)
+        if identity['entry'] == 'mu run':
+            require(identity['config_sha256'] == object_digest(launch_config('mu run', m['policy'])),
+                    'unmatched production configuration')
         arms[arm] = identity
     if stage == 'V':
         prediction = revision['prediction']

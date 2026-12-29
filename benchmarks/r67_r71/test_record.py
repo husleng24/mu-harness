@@ -24,6 +24,7 @@ class Publication(unittest.TestCase):
         (self.root/'consent.json').write_bytes(record._json(self.grant))
         (self.root/'evidence'/'authorization.json').unlink()
         self.scope = dict(platform='test-only', input='synthetic')
+        f.versions['B']['config_sha256'] = object_digest(plan.launch_config('mu run', record.policy(self.scope)))
 
     def test_closed_registration_and_immutable_prefix(self):
         report = record.register(self.root, self.pins, self.scope)

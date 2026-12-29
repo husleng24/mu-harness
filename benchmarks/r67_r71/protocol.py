@@ -1,6 +1,7 @@
 """One separately registered version observation. Never loop, retry or use a task prompt."""
 from verify_goal import canonical, fingerprint, meter_digest, require, sha
 from . import ledger, record, service, verify
+from .verify_evidence import protocol_log
 
 
 def reconcile(book, position, commit, *, started_ms, identity):
@@ -26,8 +27,7 @@ def reconcile(book, position, commit, *, started_ms, identity):
     else:
         require(identity is None and event['model_identity'] in ('alias', 'mismatch'),
                 'unrecognized service failure')
-    log = canonical({k: event[k] for k in ('id', 'body_sha256', 'reply_sha256', 'protocol',
-                                            'model_identity', 'charged', 'settled_ms')}).encode()
+    log = protocol_log(event)
     row = dict(id=position, commit=commit, source='live', pending=[], platform='darwin',
                command='r67_r71.protocol.observe', log_sha256=sha(log), payload='synthetic', task_inputs=False,
                started_ms=started_ms, ended_ms=ledger._now(), meter=events, meter_sha256=meter_digest(events),

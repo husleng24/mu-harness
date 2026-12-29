@@ -3,7 +3,7 @@ from goal import cli_scope
 from verify_goal import canonical, fingerprint, integer, object_digest, parse, sha
 from r68 import trace
 from . import cases, native_console, trace_review, trial_record
-from .native_image import RELEASE
+from .verify_plan import native_version
 
 check = trial_record._require
 fields = trace.fields
@@ -236,15 +236,10 @@ def analyze(raw):
 
 def _version(launch):
     v = launch['version']
-    client = v['entry']
-    fields(v, 'entry release source_sha256 adapter_sha256 binary_sha256 config_sha256 executor_sha256'
-           + (' node_sha256' if client == 'pi' else ''))
-    for key in v:
-        if key.endswith('_sha256'):
-            fingerprint(v[key])
+    native_version(v)
     manifest = launch['manifest_sha256']
     fingerprint(manifest)
-    check(v['release'] == RELEASE[client] and v['executor_sha256'] == cases._digest([manifest, v['adapter_sha256']])
+    check(v['executor_sha256'] == cases._digest([manifest, v['adapter_sha256']])
           and launch['channel_sha256'] == cases._digest([launch['workspace_sha256'], manifest, launch['config'], v]))
 
 

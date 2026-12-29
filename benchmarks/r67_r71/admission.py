@@ -4,7 +4,7 @@ import re
 
 from clients import cli_paths
 from verify_goal import canonical, fingerprint, object_digest, parse, require, sha
-from . import cases, grading_guest, link, native_console, service
+from . import cases, grading_guest, link, native_console, service, verify_plan
 
 
 def client_body(release, payload, policy):
@@ -91,10 +91,8 @@ class Decisions:
         require(self.job['case_sha256'] == cal['case_sha256'] and self.job['input_sha256'] == cal['input_sha256']
                 and self.job['requests'] == policy['max_requests'] and self.job['max_tokens'] == policy['max_tokens']
                 and executor == self.version['executor_sha256'], 'unregistered job')
-        self.expected = dict(entry=self.entry, effort=policy['effort'], model=policy['api_model'],
-                             requests=policy['max_requests'], max_tokens=policy['max_tokens'], timeout_ms=120000)
+        self.expected = verify_plan.launch_config(self.entry, policy)
         if self.entry == 'mu run':
-            self.expected.update(check_fd=True, collector=True, store=True)
             require(self.version['source_sha256'] == manifest and
                     self.version['config_sha256'] == object_digest(self.expected), 'wrong mu build')
         self._record = record

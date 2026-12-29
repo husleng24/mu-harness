@@ -6,12 +6,12 @@ import unittest
 from unittest.mock import patch
 
 from verify_goal import canonical, meter_digest, object_digest as digest, parse, sha
-from . import cases, native_record as api, record, service, trial_record, verify
+from . import cases, native_record as api, native_image, record, trial_record, verify
 from .test_trace_review import data
 
 
 def _version(client):
-    pin = dict(entry=client, release=api.RELEASE[client], source_sha256=digest('source'),
+    pin = dict(entry=client, release=native_image.RELEASE[client], source_sha256=digest('source'),
                binary_sha256=digest(client), adapter_sha256=digest('adapter'), config_sha256=digest('config'))
     if client == 'pi':
         pin['node_sha256'] = digest('node')
@@ -129,15 +129,7 @@ class NativeRecord(unittest.TestCase):
         f.versions[arm] = _version(self.client)
         self.protocol = 'chat' if arm == 'Pi' else 'responses'
         f.advance(self.pos)
-        probe = dict(id='protocol-01', commit='a'*40, command='example', exit=0,
-                     passed=['protocol'], payload='synthetic', task_inputs=False, log_sha256=f.write('protocol-01.log', 'ok'))
-        f.cost(probe, 1)
-        self.probe = 'protocol-01-1-req1'
-        probe['meter'][0].update(id=self.probe, protocol=self.protocol, model_identity='version',
-                                 body_sha256=sha(service.probe(self.protocol, f.m['policy'])), reply_sha256=digest('ok'))
-        probe['meter_sha256'] = meter_digest(probe['meter'])
-        f.record(probe)
-        f.save()
+        self.probe = f.probes[self.protocol]['id']
         self.audit = verify._audit(self.root)
 
     def _args(self, steps=('failure', 'fixed', 'test'), **options):

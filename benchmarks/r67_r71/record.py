@@ -13,9 +13,7 @@ import tempfile
 from verify_goal import canonical, integer, object_digest, parse, require, sha
 from . import cases, verify, verify_plan as plan
 
-# Canonical consent.json from 22849eb. The account, recipients, permitted
-# materials and exclusions are part of this grant, not just the budget.
-CONSENT = '7e3735ce4b216718676274d7db152164a26dfa1ffce63f2d141f350ffb7b3117'
+CONSENT = plan.CONSENT
 
 
 def policy(scope):

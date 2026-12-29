@@ -33,12 +33,14 @@ class Fixture:
             max_input=10, max_output=10, hold_units=70, max_requests=70, max_ms=100,
             trial_units=200, total_units=total, unit_cny='0.00000001', max_replacements=1)
         self.m['plan_sha256'] = plan_digest(self.m)
-        consent = canonical(dict(round=ROUND, fixture=True)).encode()
+        # Copy only the public consent text. This test has no account or network transport.
+        consent = (Path(__file__).resolve().parents[2]/'docs/acceptance/r67-r71/consent.json').read_bytes()
         (root / 'consent.json').write_bytes(consent)
         grant = dict(round=ROUND, plan_sha256=self.m['plan_sha256'],
                      grant_sha256=sha(consent), approved_ms=SERVICE_START)
         self.m['authorization_sha256'] = self.write('authorization.json', grant)
         self.pins, self.history, self.wins, self.versions = [], [], set(), {}
+        self.probes = {}
         self.adopt, self.good = adopt, good
         for arm in ('B', 'C', 'Pi', 'Codex'):
             native = arm in ('Pi', 'Codex')
@@ -46,8 +48,13 @@ class Fixture:
                 commit=digest(arm)[:40], source_sha256=digest(arm+'src'),
                 binary_sha256=digest(arm+'bin'), config_sha256=digest(arm+'config'),
                 executor_sha256=digest('guest'))
-            if not native:
+            if native:
+                from .test_native_record import _version
+                self.versions[arm] = _version(arm.lower())
+            else:
+                from .verify_plan import launch_config
                 self.versions[arm]['product_sha256'] = digest(arm+'product')
+                self.versions[arm]['config_sha256'] = digest(launch_config('mu run', self.m['policy']))
         self.versions['F'] = self.versions['C' if adopt else 'B']
         self._schedule = iter(schedule())
         self.next = next(self._schedule)
@@ -65,6 +72,14 @@ class Fixture:
 
     def record(self, row):
         identity = row['id']
+        if identity.startswith('protocol-'):
+            event, = row['meter']
+            from .verify_evidence import protocol_log
+            log = protocol_log(event)
+            (self.evidence/(identity+'.log')).write_bytes(log)
+            row.update(log_sha256=sha(log))
+            row.setdefault('status', 'verified')
+            self.probes[event['protocol']] = event
         row.update(pending=[], started_ms=self.now, ended_ms=self.now+50)
         if self.m['revisions']:
             row['phase_sha256'] = self.m['revisions'][-1]['sha256']
@@ -118,8 +133,12 @@ class Fixture:
                        old_regression=False)
         elif name.startswith('R71-'):
             arm = name.split('-')[1]
+            protocol = 'responses' if arm == 'Codex' else 'chat'
+            event = self.probe(protocol)
+            source = self.versions['F' if arm == 'mu' else arm]['source_sha256']
             row.update(rounds=2, feedback_visible=True, denied_executions=0, over_budget_dispatches=0,
-                       identity=dict(origin_sha256=digest('client'), service_request='D01-B-1-req1',
+                       identity=dict(origin_sha256=source, service_request=event['id'], protocol=protocol,
+                                     reply_sha256=event['reply_sha256'], account=SERVICE['account'],
                                      model=SERVICE['model'], effort=SERVICE['effort']),
                        version_sha256=digest(self.versions['F' if arm == 'mu' else arm]))
             if name == 'R71-mu':
@@ -138,12 +157,26 @@ class Fixture:
                        oracle=dict(target_passed=3, preserved_passed=7))
         self.record(row)
 
-    def cost(self, row, n):
+    def probe(self, endpoint):
+        if endpoint not in self.probes:
+            key = f'protocol-{len(self.probes)+1:02d}'
+            row = dict(id=key, commit='3'*40, command='example', exit=0, passed=['protocol'],
+                       payload='synthetic', task_inputs=False, log_sha256=self.write(key+'.log', 'ok'))
+            self.cost(row, 1, endpoint)
+            self.record(row)
+        return self.probes[endpoint]
+
+    def cost(self, row, n, endpoint='chat'):
         events = [dict(id=row['id']+'-req'+str(i), source='live', dispatched=True, model=SERVICE['model'],
             effort='high', reserved=70, charged=12, input=4, hit=2, miss=2, output=2,
             max_input=10, max_output=10, reserved_ms=self.now+i*2,
             dispatched_ms=self.now+i*2+1, settled_ms=self.now+i*2+1,
             settled=True) for i in range(n)]
+        if row['id'].startswith(('protocol-', 'R71-')):
+            from .service import probe
+            for i, event in enumerate(events, 1):
+                event.update(id=row['id']+'-1-req'+str(i), protocol=endpoint, model_identity='version',
+                             body_sha256=sha(probe(endpoint, self.m['policy'])), reply_sha256=digest(row['id']))
         row.update(source='live', meter=events, meter_sha256=meter_digest(events), units=n*12,
                    plan_sha256=self.m['plan_sha256'])
 
@@ -151,6 +184,8 @@ class Fixture:
         from r68.test_trace import sample
         from r68.trace import analyze
         slot, arm = position.split('/')
+        protocol = 'responses' if arm == 'Codex' else 'chat'
+        probe = self.probe(protocol)
         identity = slot + '-' + arm + '-' + str(number)
         case = self.cases[slot]
         ok = (self.adopt and position == 'V01/C') or (self.good and position in (
@@ -159,6 +194,7 @@ class Fixture:
         patch = digest(identity+'patch') if ok else None
         row = dict(id=identity, position=position, trial=number, source='live', units=0,
             case_sha256=self.m['tasks'][slot]['case_sha256'], initial_sha256=before, final_sha256=final,
+            launch_sha256=digest('launch'+identity), closure_sha256=digest('closed'+identity),
             patch_sha256=patch, approved_sha256=patch, delivered=ok, retested=ok, last_change=4,
             retest=dict(action=6, revision_sha256=final, observation_sha256=digest('retest'), exit=0) if ok else None,
             entry=self.versions[arm]['entry'], version_sha256=digest(self.versions[arm]),
@@ -192,12 +228,16 @@ class Fixture:
                 row['retest']['observation_sha256'] = analyze(trace)['commands'][0]['output_sha256']
             channel = digest(identity+'channel')
             row.update(collector=True, store=True, check_fd=True, channel_sha256=channel,
+                product_sha256=self.versions[arm]['product_sha256'],
                 trace_sha256=self.write(identity + '-trace.json', trace),
                 receipts=[dict(channel_sha256=channel, command=cmd, host_fallback=False, cleaned=True)
                           for cmd in analyze(trace)['commands'] if cmd['attempted']])
         else:
             from .test_native_record import public_example
             public_example(self, row)
+        row['identity'] = dict(model=SERVICE['model'], effort=SERVICE['effort'], protocol=protocol,
+                               service_request=probe['id'], model_identity='version',
+                               reply_sha256=row['meter'][-1]['reply_sha256'])
         if invalid:
             proof = dict(independent=True, id=identity, meter_sha256=row['meter_sha256'],
                          effects_reconciled=True, cause='runner', review_sha256=digest('review'))
@@ -279,7 +319,7 @@ class Verification(unittest.TestCase):
                 s = result['summary']
                 self.assertEqual((result['status'], s['valid'], s['selected'], s['product_met']),
                                  ('PASS', 60, 'C' if adopt else 'B', good))
-                self.assertEqual(s['control_units'], 12)
+                self.assertEqual(s['control_units'], 36)
                 self.assertEqual(s['total_units'], 12 * s['requests'])
                 self.assertEqual(s['with_replacements']['pi']['both_failed'], 3 if good else 8)
                 self.assertEqual(s['with_replacements']['codex']['wins'], 4 if good else 0)
@@ -302,7 +342,7 @@ class Verification(unittest.TestCase):
         f.advance('D01/B')
         f.trial('D01/B', invalid=True)
         f.save()
-        self.assertEqual(verify(f.root)['summary']['total_units'], 36)
+        self.assertEqual(verify(f.root)['summary']['total_units'], 48)
         with self.assertRaises(ValueError):
             next_position(f.root, 'D01/B', 2)
         f.m['replacements'].append(dict(position='D01/B', trial=2, plan_sha256=f.m['plan_sha256'],
@@ -313,7 +353,7 @@ class Verification(unittest.TestCase):
         f.trial('D01/B', 2)
         f.save()
         result = verify(f.root)['summary']
-        self.assertEqual((result['valid'], result['total_units']), (1, 72))
+        self.assertEqual((result['valid'], result['total_units']), (1, 84))
         self.assertEqual(result['first_only']['groups']['D/B/L1']['valid'], 0)
         self.assertEqual(result['first_only']['groups']['D/B/L1']['units'], 36)
         self.assertEqual(result['with_replacements']['groups']['D/B/L1']['units'], 72)
@@ -524,3 +564,114 @@ class Verification(unittest.TestCase):
         import json
         (f.root / 'manifest.json').write_text(json.dumps(f.m))
         self.assertIs(verify(f.root)['summary']['product_met'], True)
+
+    def test_replay_requires_actual_product_and_protocol_identity(self):
+        for mutate in (lambda row: row.update(product_sha256='f'*64),
+                       lambda row: row.update(identity=dict(service_request='D01-B-1-req1')),
+                       lambda row: row.update(closure_sha256='unknown')):
+            f = self.setup_round()
+            f.advance('cal-D02')
+            self.assertEqual(verify(f.root)['summary']['valid'], 1)
+            f.change('D01-B-1', mutate)
+            with self.assertRaises(ValueError):
+                verify(f.root)
+
+    def test_unsigned_model_version_is_not_a_receipt(self):
+        f = self.setup_round()
+        f.advance('cal-D02')
+        def strip(row):
+            del row['meter'][0]['model_identity']
+            row['meter_sha256'] = meter_digest(row['meter'])
+        f.change('D01-B-1', strip)
+        with self.assertRaises(ValueError):
+            verify(f.root)
+
+    def test_public_authority_cannot_be_rewritten_with_its_hash(self):
+        f = self.setup_round()
+        changed = dict(parse((f.root/'consent.json').read_bytes()), account='secondary')
+        raw = canonical(changed).encode()
+        (f.root/'consent.json').write_bytes(raw)
+        auth = parse((f.evidence/'authorization.json').read_bytes())
+        f.m['authorization_sha256'] = f.write('authorization.json', dict(auth, grant_sha256=sha(raw)))
+        f.save()
+        with self.assertRaises(ValueError):
+            verify(f.root)
+
+    def test_replay_rechecks_protocol_projection(self):
+        for mutate in (lambda r: r.update(status='failed'),
+                       lambda r: r['meter'][0].update(model_identity='mapped'),
+                       lambda r: r['meter'][0].update(reply_sha256='1'*64)):
+            f = self.setup_round()
+            f.advance('cal-D02')
+            f.change('protocol-01', mutate)
+            with self.assertRaises(ValueError):
+                verify(f.root)
+
+    def test_r71_control_must_bind_the_matching_endpoint_and_client(self):
+        f = self.setup_round()
+        f.advance('cal-T01')
+        self.assertEqual(verify(f.root)['missing'][0], 'cal-T01')
+        name = 'R71-Codex'
+        original = parse((f.evidence/(name+'.json')).read_bytes())
+        for change in (dict(origin_sha256='2'*64), dict(protocol='chat'), dict(service_request='D01-B-1-req1'),
+                       dict(account='different'), dict(reply_sha256='3'*64)):
+            f.change(name, lambda r: r.update(identity=dict(original['identity'], **change)))
+            with self.assertRaises(ValueError):
+                verify(f.root)
+
+    def test_freeze_requires_actual_client_and_launch_configuration(self):
+        f = self.setup_round()
+        f.versions['B']['config_sha256'] = '1'*64
+        f.advance('cal-D01')
+        with self.assertRaises(ValueError):
+            verify(f.root)
+        for arm, key in (('Codex', 'release'), ('Pi', 'node_sha256')):
+            f = self.setup_round()
+            f.versions[arm][key] = 'unknown'
+            f.advance('R71-mu')
+            with self.assertRaises(ValueError):
+                verify(f.root)
+
+    def test_no_reuse_of_superseded_observation(self):
+        f = self.setup_round()
+        f.advance('D01/B')
+        first = f.probe('chat')
+        fresh = dict(id='protocol-02', commit='2'*40, command='example', exit=0, passed=['protocol'],
+                     payload='synthetic', task_inputs=False)
+        f.cost(fresh, 1)
+        f.record(fresh)
+        f.advance('cal-D02')
+        self.assertEqual(verify(f.root)['summary']['valid'], 1)
+        f.change('D01-B-1', lambda r: r['identity'].update(service_request=first['id']))
+        with self.assertRaises(ValueError):
+            verify(f.root)
+
+    def test_probe_and_dispatch_must_share_one_window(self):
+        from .verify_evidence import charge
+        f = self.setup_round()
+        f.advance('cal-D02')
+        row = parse((f.evidence/'D01-B-1.json').read_bytes())
+        policy = f.m['policy']
+        t = row['started_ms']
+        policy['window'] = [dict(start_ms=SERVICE_START, end_ms=t+1), dict(start_ms=t+2, end_ms=SERVICE_END)]
+        with self.assertRaisesRegex(ValueError, 'window'):
+            charge(row, f.m, dict(approval=policy, units=0, requests=set()))
+
+    def test_missing_identity_does_not_authorize_fault_replacement(self):
+        f = self.setup_round()
+        f.advance('D01/B')
+        f.trial('D01/B', invalid=True)
+        f.change('D01-B-1', lambda r: r.pop('identity'))
+        with self.assertRaises(ValueError):
+            verify(f.root)
+
+    def test_paid_control_cannot_claim_unrelated_request(self):
+        for change in (dict(body_sha256='b'*64), dict(protocol='responses')):
+            f = self.setup_round()
+            f.advance('R71-Pi')
+            def alter(row):
+                row['meter'][0].update(change)
+                row['meter_sha256'] = meter_digest(row['meter'])
+            f.change('R71-mu', alter)
+            with self.assertRaises(ValueError):
+                verify(f.root)

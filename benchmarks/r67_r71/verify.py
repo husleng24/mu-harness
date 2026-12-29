@@ -5,7 +5,7 @@ from verify_goal import (canonical, fingerprint, integer, object_digest, parse,
                          require, sha)
 from . import cases
 from .verify_evidence import (calibration, charge, choose, controls, launch,
-                              score, summarize)
+                              score, service_identity, summarize)
 from .verify_plan import (ARMS, MAX_PROTOCOL_REQUESTS, artifact, freeze, plan_digest, read,
                           registration, schedule)
 
@@ -73,6 +73,7 @@ class Audit:
                 require(row[field] not in self.stamps, 'reused workspace or channel')
                 self.stamps.add(row[field])
         charge(row, self.m, self.book)
+        service_identity(self, row)
         invalid = row['status'] == 'external_fault'
         item = dict(position=position, trial=trial, units=row['units'], requests=len(row['meter']),
                     elapsed_ms=row['ended_ms'] - row['started_ms'], invalid=invalid)
@@ -144,11 +145,7 @@ class Audit:
         else:
             controls(self.root, row, self.versions, self.history, self.scores)
             if name.startswith('R71-'):
-                identity = row['identity']
-                fingerprint(identity['origin_sha256'])
-                require(identity['service_request'] in self.book['requests']
-                        and identity['model'] == self.m['policy']['model']
-                        and identity['effort'] == self.m['policy']['effort'], 'unverified client identity')
+                service_identity(self, row)
             if name.startswith('cal-'):
                 self.calibrations[name[4:]] = calibration(row, self.m)
             if row.get('meter') or protocol:

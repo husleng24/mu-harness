@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 from goal.meter import Stopped
 from verify_goal import canonical, meter_digest, object_digest, parse, sha
-from . import ledger
+from . import ledger, service, verify_evidence
 from .test_verify import Fixture
 from .verify_plan import SERVICE, SERVICE_END
 
@@ -76,28 +76,43 @@ class LocalLedger(unittest.TestCase):
         return ledger.Meter(self.book, position, protocol, self.grant, self.sent,
                             trial=trial, revoked=self.revoked)
 
-    def publish(self, name):
-        events = self.book.events(name)
+    def probe(self, name='protocol-01', protocol='chat'):
+        raw = service.probe(protocol, self.f.m['policy'])
+        with patch.dict(self.proof, identity_probe=True, isolated=False, grader_ready=False, model_verified=False):
+            answer = self.meter(name, protocol).exchange(name+'-1-req1', raw)
+        self.assertEqual(answer, packet(reply(protocol)))
+        event, = self.book.events(name)
+        self.assertEqual((event['protocol'], event['body_sha256'], event['reply_sha256']),
+                         (protocol, sha(raw), sha(answer)))
+        return event
+
+    def publish(self, name, protocol='chat'):
+        events = [self.probe(name, protocol)]
+        self.assertEqual(self.book.status()['open'], (name, 1))
         row = dict(id=name, commit='3'*40, command='example', exit=0, passed=['protocol'],
-                   payload='synthetic', task_inputs=False, log_sha256=self.f.write(name + '.log', 'ok'),
-                   meter=events, units=12*len(events), source='live', meter_sha256=meter_digest(events),
-                   plan_sha256=self.book.plan)
+                   payload='synthetic', task_inputs=False, meter=events, units=12, source='live',
+                   meter_sha256=meter_digest(events), plan_sha256=self.book.plan)
         self.f.record(row)
         self.f.save()
 
+    def tamper_probe(self, **changes):
+        event, = self.book.events('protocol-01')
+        event.update(changes)
+        raw = verify_evidence.protocol_log(event)
+        (self.f.evidence/'protocol-01.log').write_bytes(raw)
+        self.f.change('protocol-01', lambda row: row.update(
+            meter=[event], meter_sha256=meter_digest([event]), log_sha256=sha(raw)))
+
     def test_round_trip_and_close_exactly_once(self):
         for pos, protocol in [('protocol-01', 'chat'), ('protocol-02', 'responses')]:
-            session = self.meter(pos, protocol)
-            self.assertEqual(session.exchange(pos, body(protocol)), packet(reply(protocol)))
-            self.assertEqual(self.book.status()['open'], (pos, 1))
-            self.publish(pos)
+            self.publish(pos, protocol)
             self.book.close_reviewed()
             with self.assertRaises(ValueError):
                 self.book.close_reviewed()
         status = ledger.Ledger(self.root).audit()
         self.assertEqual((status['charged'], status['reserved'], status['remaining']), (24, 0, 99976))
         self.assertEqual(status['history_sha256'], object_digest(self.f.history))
-        self.assertNotIn(b'synthetic task', (self.folder / 'requests.sqlite3').read_bytes())
+        self.assertNotIn(b'Protocol check.', (self.folder / 'requests.sqlite3').read_bytes())
 
     def test_exclusive_creation_private_mode(self):
         self.assertEqual(self.folder.stat().st_mode & 0o777, 0o700)
@@ -238,22 +253,27 @@ else:
         self.sent.assert_called_once()
 
     def test_trial_limit_and_reserved_balance(self):
-        session = self.meter()
+        self.f.advance('D01/B')
+        self.publish('protocol-01')
+        self.book.close_reviewed()
+        session = self.meter('D01/B')
         for i in range(11):
-            session.exchange(str(i), body('chat'))
+            session.exchange(f'D01-B-1-req{i+1}', body('chat'))
         with self.assertRaisesRegex(Stopped, 'reservation'):
-            session.exchange('12', body('chat'))
-        self.assertEqual(self.sent.call_count, 11)
-        self.assertEqual(self.book.status()['charged'], 132)
+            session.exchange('D01-B-1-req12', body('chat'))
+        events = self.book.events('D01/B')
+        self.assertEqual((len(events), sum(e['charged'] for e in events)), (11, 132))
+        self.assertEqual(self.sent.call_count, 12)
+        self.assertEqual(self.book.status()['charged'], 144)
+        self.assertNotIn(b'synthetic task', (self.folder / 'requests.sqlite3').read_bytes())
 
     def test_protocol_limit_includes_all_controls(self):
         for i in range(1, 13):
             pos = f'protocol-{i:02d}'
-            self.meter(pos).exchange(pos, body('chat'))
             self.publish(pos)
             self.book.close_reviewed()
         with self.assertRaisesRegex(Stopped, 'reservation'):
-            self.meter('protocol-13').exchange('next', body('chat'))
+            self.probe('protocol-13')
         self.assertEqual(self.sent.call_count, 12)
 
     def test_expiry_after_reservation(self):
@@ -270,17 +290,33 @@ else:
         self.sent.assert_not_called()
 
     def test_public_receipt_must_match_private_ledger(self):
-        self.meter().exchange('r1', body('chat'))
         self.publish('protocol-01')
-        def mutate(row):
-            row['meter'][0].update(id='other')
-            row['meter_sha256'] = meter_digest(row['meter'])
-        self.f.change('protocol-01', mutate)
+        # Different cache use with the same 12-unit charge and valid probe identity.
+        self.tamper_probe(input=5, hit=4, miss=1)
         with self.assertRaisesRegex(ValueError, 'charges differ'):
             self.book.close_reviewed()
 
+    def test_non_probe_bytes_or_request_id_cannot_close_the_protocol(self):
+        self.publish('protocol-01')
+        for field, value in [('id', 'other'), ('body_sha256', sha(body('chat')))]:
+            self.tamper_probe(**{field: value})
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'fixed protocol'):
+                self.book.close_reviewed()
+            self.assertEqual(self.book.status()['open'], ('protocol-01', 1))
+        self.sent.assert_called_once()
+
     def test_formal_attempt_external_failure_and_replacement(self):
         self.f.advance('D01/B')
+        self.publish('protocol-01')
+        self.book.close_reviewed()
+        self.assertEqual(self.book.audit()['charged'], 12)
+        probe, = self.book.events('protocol-01')
+
+        def distinct_replies(*args):
+            status, raw = self.send(*args)
+            return status, packet(dict(parse(raw), id=f'reply-{self.sent.call_count}'))
+
+        self.sent.side_effect = distinct_replies
         for trial in (1, 2):
             self.current_trial = trial
             session = self.meter('D01/B', trial=trial)
@@ -290,7 +326,10 @@ else:
             key = f'D01-B-{trial}'
             def use_receipt(row):
                 events = self.book.events('D01/B', trial)
+                self.assertNotEqual(events[0]['reply_sha256'], events[-1]['reply_sha256'])
                 row.update(meter=events, meter_sha256=meter_digest(events))
+                row['identity'] = dict(service_request=probe['id'], **{
+                    k: events[-1][k] for k in ('protocol', 'model', 'effort', 'model_identity', 'reply_sha256')})
                 if trial == 1:
                     name = key + '-fault.json'
                     proof = parse((self.f.evidence / name).read_bytes())
@@ -303,6 +342,14 @@ else:
                         turn.update(input_sha256=event['body_sha256'], reply_sha256=event['reply_sha256'])
                     row['trace_sha256'] = self.f.write(name, trace)
             self.f.change(key, use_receipt)
+            if trial == 2:
+                def wrong_reply(row):
+                    row['identity']['reply_sha256'] = row['meter'][0]['reply_sha256']
+                self.f.change(key, wrong_reply)
+                with self.assertRaisesRegex(ValueError, 'different service identity'):
+                    self.book.close_reviewed()
+                self.assertEqual(self.book.status()['open'], ('D01/B', 2))
+                self.f.change(key, use_receipt)
             self.book.close_reviewed()
             if trial == 1:
                 self.current_trial = 2
@@ -313,7 +360,7 @@ else:
                     grant_sha256=object_digest('grant'), at_ms=self.f.now,
                     preflight_sha256=object_digest('check'), repair_sha256=object_digest('fix')))
                 self.f.save()
-        self.assertEqual((self.sent.call_count, self.book.audit()['charged']), (6, 72))
+        self.assertEqual((self.sent.call_count, self.book.audit()['charged']), (7, 84))
 
     def test_two_process_owners_cannot_both_dispatch(self):
         script = """
@@ -375,7 +422,6 @@ except ledger.Stopped as exc:
         self.assertEqual(self.book.status()['reserved'], 70)
 
     def test_closed_receipt_cannot_rewrite_dispatch_timestamp(self):
-        self.meter().exchange('r1', body('chat'))
         self.publish('protocol-01')
         self.book.close_reviewed()
         with self.book._transaction() as db:
