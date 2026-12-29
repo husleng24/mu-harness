@@ -11,9 +11,11 @@
 | R38 | PASS | 586636e | [跨平台核对](evidence/b-r38.json)、[双端清单](evidence/b-matrix.json) | 无 | [F 复测已核对](report.md#双平台终验) |
 | R39 | PASS | 586636e | [三对实测及反例](diagnosis.md#r39-结论) | 无 | 保留未知项及大批量反例 |
 | R40 | PASS | 378b267 与 586636e | [冻结记录](candidate.md#冻结-c)、[D1 替代](trials.md#d1-c-单次替代)、[D2](trials.md#d2-c-首试)、[D3](trials.md#d3-c-首试)、[V 三对及采纳决定](candidate.md#采纳决定) | 无，未采纳 C | [F 默认行为已核对](report.md#f-的原生-macos-结果) |
-| R41 | WAITING | 586636e 选为 F，双平台已验 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | 缺 T1/Codex 有效结果、T2/T3 六项和总检 | [真实链路合成预检通过](trials.md#合并后复验)，待 T1/Codex 第五次单独批准并登记 |
+| R41 | WAITING | 586636e 选为 F，双平台已验 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | 缺 T1/Codex 有效结果、T2/T3 六项和总检 | [真实链路合成预检通过](trials.md#合并后复验)，[第五次替代已获准登记](trials.md#第五次替代登记)，待冻结服务窗口开放后派发 |
 
 ## 恢复检查
+
+- 2026-12-29 在 `main` 的 `d84201b` 登记[仅限 T1/Codex 第五次的批准](evidence/authorization-t1-codex-5.json)。截至登记时未派发。原账本核对 25 条均已关闭、¥18.35649712 已核销、余 ¥11.64350288，无在途或预留。下一步运行 `python3 -IB benchmarks/goal/diagnostic_driver.py status "$private"`，复核冻结窗口和费率、登记顺序、前序作业和临时分支 `3a05cb5`。仅在窗口内使用全新客机启动第五次，前四次已关账，旧动作及请求不得重放。T2/T3 顺序不变。
 
 - 2026-12-29 `8ec4f60` 后将[并发读取预检](trials.md#第五次替代的条件检查)接入替代试次证据检查。原始登记表和正式结果未改。无新增批准时 `next_position` 拒绝第五次、拒绝第六次并阻止越过 T1。六组离线回归 37/427/395/27/19/3 全部通过。总检仍退出 1，17/24 有效，未新增费用或预留。恢复时先核对 `python3 -IB benchmarks/goal/codex_batch.py status "$private"`。若获第五次单独批准，按第 4 节关联原始试次、第四次中断和本次预检，复核服务条件与余额后才可派发。
 

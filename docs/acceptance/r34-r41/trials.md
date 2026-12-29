@@ -658,3 +658,9 @@ Mac 临时密钥已删除。[托管作业](evidence/runner-t1-codex-4.json)已�
 在 `8ec4f60` 上离线测试，原检查器拒绝第五次索引和对应的 T1 判题树。修改后仅该位置可识别第五次，且必须单独核对新批准、原始试次、第四次已关账中断、合成预检及托管作业。第四次后有多次准备失败与交付构建，预检的 Git 父提交为 `772750c`。计费前序仍是[第四次中断](evidence/trial-r41-t1-codex-4.json)，摘要以 `5470ae18` 开头。没有修改授权范围、费用上限、判题条件或实际登记记录。
 
 运行 `python3 -B benchmarks/goal/test_protocol_check.py`、`python3 -B benchmarks/goal/test_hosted_proof.py` 和 `python3 -B benchmarks/goal/test_batch_fault.py`，分别通过 7、10、7 项。用内存夹具验证匹配的链条，并拒绝复用旧预检、错误前序、金额变化和超出范围的试次。再用原始清单只读检查 `next_position`，T1/Codex 第五次返回 `no approved replacement`，第六次返回 `invalid attempt`，T2/Pi 和 T3/Codex 均返回 `not the next first attempt`。未读取或发送后续题面。
+
+### 第五次替代登记
+
+2026-12-29 用户明确回复“授权，继续”。[本次批准](evidence/authorization-t1-codex-5.json)仅限 T1/Codex 第五次，绑定原始首试 `d65ad886`、紧邻的第四次中断 `5470ae18`、新预检 `0ba64d9b` 和清理回执 `0bb11a6f`。所有尝试均保留。沿用原始计划 `0b6691e0`，每次最多 70 个请求、3 小时、¥10，整轮含此前所有开销最多 ¥30。禁止重放旧授权、模型请求或工具操作，不能据此进行第六次。
+
+先在独立临时副本核对实际修订、预检和完整历史，再写入登记表并复读。`python3 -IB benchmarks/goal/codex_batch.py status "$private"` 确认原账本与四次中断一致。`verify_goal.next_position` 允许本位置的第五次，且仍拒绝提前进入 T2/T3 各项。再次核对了正式客户端、T1 已校准的任务身份和公开执行树。第五次无计量事件或释放记录。登记时处于冻结窗口之外，等待窗口开放后才可派发。
