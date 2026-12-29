@@ -1,14 +1,17 @@
-name: R67 offline Linux regression
+name: R67 isolated Linux checks
+
 on:
   push:
     branches: [bench/r34-controls-01]
+
 permissions:
   contents: read
+
 jobs:
-  regression:
+  public-controls:
     if: >-
       github.repository == 'husleng24/mu-harness' &&
-      github.actor == 'husleng24' && github.event.before == '135a63ea8cbd12cf6d4974f505a38df9b94a34ac' &&
+      github.actor == 'husleng24' && github.event.before == 'c00d709eb79586f33e97336b259e411f103a9a65' &&
       github.run_attempt == 1 && github.ref == 'refs/heads/bench/r34-controls-01'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -16,34 +19,60 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          ref: 305f80697455d4f8561f354187e8c5ea8e280423
-          path: source
-      - name: Run Linux offline baseline
+      - name: Check disposable runner and prepare KVM
         run: |
           set -euo pipefail
           test "${{ runner.environment }}" = github-hosted
-          test "${{ github.event.repository.private }}" = false
           test "$(uname -m)" = x86_64
-          test "$(id -un)" = runner
+          test "${{ github.event.repository.private }}" = false
+          test "$(nproc)" -ge 2
           test -c /dev/kvm
-          export PATH=/usr/local/bin:/usr/bin:/bin
+          uname -srmo
+          /usr/bin/python3 --version
+          free -m
+          df -h "$RUNNER_TEMP"
+          test "$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)" -gt 8388608
           sudo apt-get update -qq
-          sudo apt-get install -qq --no-install-recommends libcurl4-openssl-dev libssl-dev libpng-dev libsqlite3-dev zlib1g-dev
-          command -v cmake
-          command -v ctest
-          cmake --version
+          sudo apt-get install -qq --no-install-recommends qemu-system-x86 seabios patchelf
+          test "$(id -un)" = runner
+          # Apply ownership on each device event, including after a guest exits.
+          echo 'KERNEL=="kvm", OWNER="runner", GROUP="kvm", MODE="0660"' | sudo tee /etc/udev/rules.d/99-mu-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo udevadm settle
+          stat -c '%a %U %G' /dev/kvm
+          test "$(stat -c %G /dev/kvm)" = kvm
+          test "$(stat -c %U /dev/kvm)" = runner
+          test -r /dev/kvm
+          test -w /dev/kvm
+          qemu-system-x86_64 --version
+          df -h "$RUNNER_TEMP"
+      - name: Restore public client inputs
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: tools
+        with:
+          key: mu-public-x64-v1-${{ hashFiles('tests/guest/launch.py', 'tests/guest/amd64/*.lock', 'benchmarks/clients/packages*.json', 'benchmarks/clients/runner_inputs.py') }}
+          path: ${{ runner.temp }}/mu-public/tools
+      - name: Verify public inputs before use or storage
+        run: |
+          set -euo pipefail
+          umask 077
+          env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IB benchmarks/clients/runner_cache.py "$RUNNER_TEMP/mu-public" tools
+      - name: Save verified public client inputs
+        if: steps.tools.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          key: ${{ steps.tools.outputs.cache-primary-key }}
+          path: ${{ runner.temp }}/mu-public/tools
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 305f80697455d4f8561f354187e8c5ea8e280423
+          persist-credentials: false
+          path: source
+      - name: Verify a fresh offline guest
+        run: |
+          set -euo pipefail
+          cp -R r67/. source/
           cd source
-          git rev-parse HEAD
-          python3 --version
-          log=$(mktemp)
-          rc=0
-          env -i PATH=/usr/local/bin:/usr/bin:/bin LC_ALL=C.UTF-8 /bin/bash ../r67-baseline.sh >"$log" 2>&1 || rc=$?
-          grep -E '^(100% tests|[0-9]+% tests|Total Test time|[AB] failed check|Ran [0-9]+ tests|OK$|The following tests FAILED|[[:space:]]*[0-9]+ - [a-zA-Z0-9_]+ \(|CMake Error|.*[.]c:[0-9]+:[0-9]+: error:|AssertionError|FAILED \()' "$log" || true
-          if [ "$rc" != 0 ]; then
-            tail -25 "$log" | sed -E 's@/home/runner/[^ ]+@<work>@g; s@/tmp/[^ ]+@<tmp>@g'
-          fi
-          rm -f "$log"
-          exit "$rc"
+          env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IBS tests/guest/amd64/checked.py "$RUNNER_TEMP/mu-public/tools/client"
