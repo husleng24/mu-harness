@@ -30,9 +30,14 @@ R65 的任务 C 在检查 72 后只有 73 的审批，没有完整的后续动�
 
 ## 本地复现
 
-在可信、非特权 Linux 副本操作，使用 GNU ld、Unix Makefiles、Python 3.12，以及满足[工作区要求](../../build.md)的私有临时目录。先运行小范围离线检查。
+在可信、非特权 Linux 副本操作，使用 GNU ld、Unix Makefiles 和 Python 3.12。离线传输脚本在空环境中显式传入 `TMPDIR`，运行前需导出私有临时目录。路径各级目录须可读、可进入且不含符号链接。以下从仓库根目录启动，在子 shell 退出时清理空目录。
 
 ```sh
+(
+set -eu
+TMPDIR=$(mktemp -d /tmp/mu-verify.XXXXXXXX)
+export TMPDIR
+trap 'rmdir "$TMPDIR"' EXIT
 cmake -S . -B build/release -G 'Unix Makefiles' -DCMAKE_BUILD_TYPE=Release \
   -DMU_BUILD_CODEX=ON -DMU_BUILD_DEEPSEEK=ON -DMU_BUILD_STORE=ON \
   -DMU_BUILD_ANTHROPIC=ON -DMU_BUILD_DOUBAO=ON -DMU_BUILD_GEMINI=ON \
@@ -41,18 +46,21 @@ cmake --build build/release -j16
 ctest --test-dir build/release -R '^(env|decision_checked|decision_continuity|store)$' --no-tests=error --output-on-failure
 python3 -IBS benchmarks/decision/test_checked.py build/release/decision_peer --chat -v
 bash docs/acceptance/r66/production.sh
+(cd benchmarks && python3 -BS -m unittest goal.test_transport goal.test_meter goal.test_attempt)
 ctest --test-dir build/release -j2 --no-tests=error --output-on-failure
 cmake -S . -B build/debug -DCMAKE_BUILD_TYPE=Debug -DMU_BUILD_CODEX=ON \
   -DMU_BUILD_DEEPSEEK=ON -DMU_BUILD_STORE=ON -DMU_ENABLE_SANITIZERS=ON
 cmake --build build/debug -j16
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
   ctest --test-dir build/debug -j2 --no-tests=error --output-on-failure
+)
 ```
 
 ## 目前进度和历史边界
 
 - **R65 研究部分完成。** `mu run` 已能[报告中断位置、未决效果和交接条件](../../cli.md#模型中断后核对进度)。两次真实首试没有可确认的交付。N 达到输出长度限制，C 缺少末批检查的完整回执，尚未触发计划中的中断。不能据此判断真实接续成功率。
 - **R66 工程离线通过。** 隔离失败回执和再次审批已接入可交接的普通 Store。操作系统隔离由受信执行方提供。当前没有经过实测部署的通用执行器。R66 新增模型调用 0 次，费用 ¥0。
+- **公开提交复核。** 从 Git 导出仅含已提交文件的源码副本，生产 CLI 的两个合成 HTTP 500 接续用例均通过。传输、计量及请求尝试测试 80/80 通过。以上步骤无需本地历史账本。
 - **历史材料保持封存。** 本地按 R65 当时的 64 个摘要复核。离线控制通过，完整复算返回 `R65 PARTIAL`。R65 共 30 笔历史请求，估算 ¥0.77044640，共享上界 ¥7.99407568。C 旧效果仍未决。公开仓库提供产品代码、合成控制和结果摘要，历史账本与私有判据留在原验收环境。
 
 ## 采纳边界
