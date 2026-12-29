@@ -141,6 +141,42 @@ def control(client, scenario):
         return result
 
 
+def _diagnose(error):
+    # Only statically selected module names and line numbers. Tracebacks
+    # and exception messages may contain arbitrary client replies.
+    cursor = error
+    for _ in range(4):
+        if cursor is None:
+            return
+        kind = type(cursor).__name__
+        known = ('TypeError', 'KeyError', 'ValueError', 'TimeoutError', 'RuntimeError', 'SystemExit',
+                 'AttributeError', 'IndexError', 'ImportError', 'ModuleNotFoundError', 'StopIteration',
+                 'CalledProcessError', 'BrokenPipeError', 'EOFError', 'OSError', 'FileNotFoundError',
+                 'PermissionError', 'TimeoutExpired', 'ConnectionResetError', 'ProcessLookupError')
+        name = kind if kind in known else 'Unknown'
+        if type(cursor) is ValueError and cursor.args == ('Codex did not expose native apply_patch',):
+            name = 'NoPatch'
+        number = cursor.errno if isinstance(cursor, OSError) else getattr(cursor, 'returncode', None)
+        print('R71 ERROR', name, number if type(number) is int else 0, flush=True)
+        frame = cursor.__traceback__
+        while frame:
+            path = Path(frame.tb_frame.f_code.co_filename)
+            if path.is_relative_to('/r71') or path.is_relative_to('/src/app/runtime'):
+                print('R71 POINT', path.name, frame.tb_lineno, flush=True)
+            frame = frame.tb_next
+        cursor = cursor.__context__
+
+
+def _stages(frame, event, arg):
+    if event == 'call':
+        name = frame.f_code.co_name
+        if name in ('_command', '_trial', 'hooks', 'admit', 'pump', '_upstream', 'exchange', 'authorize',
+                    '_review', 'shell', 'begin_patch', 'finish_patch', 'isolated', '_complete', 'terminal'):
+            path = Path(frame.f_code.co_filename)
+            if path.is_relative_to('/r71') or path.is_relative_to('/src/app/runtime'):
+                print('R71 STEP', name, flush=True)
+
+
 if __name__ == '__main__':
     sys.path[:0] = ['/r71', '/src/app/runtime']
     import supervisor
@@ -148,5 +184,12 @@ if __name__ == '__main__':
     client = json.loads(Path('/r71/identity.json').read_bytes())['entry']
     for name in ('repair', 'deny', 'budget'):
         print('R71 START', name, flush=True)
-        record = control(client, name)
+        try:
+            sys.setprofile(_stages)
+            record = control(client, name)
+        except BaseException as error:
+            _diagnose(error)
+            raise SystemExit(1) from None
+        finally:
+            sys.setprofile(None)
         print('R71 RESULT', json.dumps(record, sort_keys=True, separators=(',', ':')), flush=True)

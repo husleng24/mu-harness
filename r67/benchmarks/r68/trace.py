@@ -34,7 +34,7 @@ def digest(value):
 
 
 def _facts(review):
-    check(type(review) is dict and review.keys() <= {'complete', 'facts', 'delivery'})
+    check(type(review) is dict and review.keys() <= {'complete', 'facts', 'delivery', 'contributions', 'relevance'})
     check(type(review.get('complete', False)) is bool)
     check(type(review.get('facts', [])) is list and len(review.get('facts', [])) <= 70*8*4)
     result = {}
@@ -94,30 +94,81 @@ def _call(c, model, action, record, next_turn):
             check(c['before_sha256'] == c['after_sha256'])
 
 
-def _delivery(delivery, first, result, at):
+def _relevance(review, observations):
+    """Require a decision even for a reviewed item with no qualifying facts."""
+    evidence = review['relevance']
+    if not review['complete']:
+        check(evidence is None and all(not labels for _, _, labels in observations))
+        return
+    check(type(evidence) is list)
+    for item, (request, output, labels) in zip(evidence, observations, strict=True):
+        fields(item, 'request observation_sha256 proof_sha256')
+        check(v.integer(item['request'], 1) == request and item['observation_sha256'] == output)
+        v.fingerprint(item['proof_sha256'])
+        check(all(proof == item['proof_sha256'] for proof in labels.values()))
+
+
+def _contributions(data, revisions, result):
+    """Verify the independent result for every change, including known grading errors."""
+    fields(data, 'target_total preserved_total rows')
+    targets, old = v.integer(data['target_total'], 1), v.integer(data['preserved_total'], 1)
+    check(type(data['rows']) is list)
+    previous, unknown, found = 0, False, False
+    for item, (request, after, proof) in zip(data['rows'], revisions, strict=True):
+        fields(item, 'request after_sha256 target_passed preserved_passed effective error proof_sha256')
+        v.fingerprint(item['proof_sha256'])
+        check(v.integer(item['request'], 1) == request and item['after_sha256'] == after)
+        target, preserved = item['target_passed'], item['preserved_passed']
+        if item['error'] is None:
+            check(v.integer(target) <= targets and v.integer(preserved) <= old)
+        else:
+            check(item['error'] in ('syntax', 'tests', 'scope', 'user') and target is preserved is None)
+        effective = None if target is None or previous is None else target > previous and preserved == old
+        check(item['effective'] is effective and proof == (item['proof_sha256'] if effective else None))
+        unknown |= not found and effective is None
+        found |= effective is True
+        previous = target
+    if unknown:
+        # A later contribution can be independently verified without establishing it was first.
+        result['first_effective'] = None
+        result['first']['effective'] = dict(state='unknown')
+    if result['delivered']:
+        check(revisions and result['passed'] is (target == targets and preserved == old))
+
+
+def _delivery(delivery, first, result, at, separate):
     if delivery is None:
+        check(not separate)
         return
     fields(delivery, 'approved delivered passed final_sha256 patch_sha256 proof_sha256 '
-                     'approved_ns delivered_ns graded_ns')
+                     'approved_ns delivered_ns graded_ns' + (' grade_elapsed_ns' if separate else ''))
     v.fingerprint(delivery['proof_sha256'])
     digest(delivery['patch_sha256'])
     check(delivery['final_sha256'] == result['final_sha256'] and result['final_sha256'])
     check(all(type(delivery[key]) is bool for key in ('approved', 'delivered', 'passed')))
     check(not delivery['delivered'] or (delivery['approved'] and delivery['patch_sha256'] and
                                        result['initial_sha256'] != result['final_sha256']))
-    check(not delivery['passed'] or (delivery['delivered'] and result['retested'] and result['completed']))
+    check(not delivery['passed'] or delivery['delivered'])
+    if separate:
+        # A different guest measured grading duration. It has no timestamp
+        # on this Run's clock. Independent success does not imply a CLI retest.
+        check(delivery['graded_ns'] is None and v.integer(delivery['grade_elapsed_ns'], 1) < 2**63)
+    else:
+        check(not delivery['passed'] or (result['retested'] and result['completed']))
     for key in ('approved', 'delivered', 'passed', 'patch_sha256'):
         result[key] = delivery[key]
     for key, ns in (('approved', 'approved_ns'), ('delivered', 'delivered_ns'), ('passed', 'graded_ns')):
         elapsed = at(delivery[ns])
         if result[key]:
-            check(elapsed is not None)
+            check(elapsed is not None or separate and key == 'passed')
             first[key] = dict(state='observed', models_before=result['requests'], elapsed_ns=elapsed,
                               evidence=delivery['proof_sha256'])
+        elif key != 'passed':
+            check(elapsed is None)
 
 
 def _stop(result, edits, incomplete, last, changed, reviewed):
-    if result['passed']:
+    if result['passed'] and result['retested'] and result['completed'] and result['complete_capture']:
         return 'passed'
     if last and last['observation'] is None and last['operation']:
         return 'observation_missing'
@@ -133,6 +184,8 @@ def _stop(result, edits, incomplete, last, changed, reviewed):
         return 'reverted'
     if not result['retested']:
         return 'not_retested' if reviewed else 'unknown'
+    if not result['completed']:
+        return 'not_completed'
     return 'grade_failed' if result['delivered'] else 'not_delivered'
 
 
@@ -145,7 +198,7 @@ def _replay(t):
     review, turns = t['review'], t['turns']
     facts = _facts(review)
     check(type(turns) is list and len(turns) <= 70)
-    first, edits, commands = {}, [], []
+    first, edits, commands, revisions, observations = {}, [], [], [], []
     result = {key: t[key] for key in ('run', 'parent', 'task_sha256', 'prompt_sha256', 'initial_sha256', 'completed')}
     result.update(first=first, commands=commands, requests=sum(t['input_sha256'] is not None for t in turns),
                   dispatches=len(turns), actions=0, executed=0, last_change=None,
@@ -196,6 +249,9 @@ def _replay(t):
             covered &= bool((not following or c['shown_request']) and c['tool_id'] and c['rejection'] != 'unknown' and
                             (not op or cat not in ('command', 'edit') or vote is True))
             done = op and obs is not None
+            if done and ((cat == 'read' and c['status'] == 'ok') or
+                         (cat == 'command' and c['exit_code'] is not None)):
+                observations.append((req, c['output_sha256'], labels))
             result['actions'] += 1
             result['executed'] += int(bool(done))
             if obs or op or vote is not None:
@@ -234,6 +290,7 @@ def _replay(t):
                     noted('edit_executed', result_ns, c['output_sha256'])
             if changed:
                 check(cat in ('command', 'edit') and vote and op)
+                revisions.append((req, after, labels.get('effective')))
                 if not incomplete:
                     noted('changed', result_ns, after)
                     result['last_change'] = req
@@ -279,9 +336,14 @@ def _replay(t):
     result['edit_attempts'] = sum(c['operation'] is not None for c in edits)
     result['edit_executions'] = sum(bool(c['operation'] and c['observation']) for c in edits)
     result['final_sha256'] = revision
-    _delivery(review.get('delivery'), first, result, at)
+    separate = 'contributions' in review
+    check(('relevance' in review) == separate)
+    _delivery(review.get('delivery'), first, result, at, separate)
+    if separate:
+        _relevance(review, observations)
+        _contributions(review['contributions'], revisions, result)
     reviewed = review.get('complete', False)
-    check(not result['passed'] or covered and reviewed and not incomplete)
+    check(not result['passed'] or separate or covered and reviewed and not incomplete)
     result['complete_capture'] = covered and reviewed and not incomplete
     result['stop'] = _stop(result, edits, incomplete, last, result['first_change'], reviewed)
     for key in ('relevant', 'failure', 'failure_shown', 'feedback', 'edit_proposed', 'edit_validated',
@@ -290,7 +352,7 @@ def _replay(t):
         state = 'absent'
         if key.startswith('edit_') and key != 'edit_proposed' and not edits:
             state = 'not_applicable'
-        elif key in ('relevant', 'failure', 'effective') and not reviewed:
+        elif key in ('relevant', 'failure', 'effective', 'retest') and not reviewed:
             state = 'unknown'
         elif key == 'failure_shown' and first['failure']['state'] != 'observed':
             state = 'not_applicable' if reviewed else 'unknown'

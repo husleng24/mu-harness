@@ -33,8 +33,14 @@ def receipts(raw, code, pin):
     if not matrix.complete(report):
         # No arbitrary command output or caller-supplied data in public logs.
         for line in raw.decode(errors='replace').splitlines():
-            if re.fullmatch('R71 START (repair|deny|budget)', line):
+            if re.fullmatch(r'R71 (?:START (repair|deny|budget)|STEP (?:_command|_trial|hooks|admit|pump|'
+                            r'_upstream|exchange|authorize|_review|shell|begin_patch|finish_patch|isolated|'
+                            r'_complete|terminal)|ERROR (?:[A-Za-z]{1,24}Error|SystemExit|TimeoutExpired|'
+                            r'StopIteration|Unknown|NoPatch) -?\d{1,5}|POINT (?:native|codex|pi|cli|check)_'
+                            r'[a-z_]{1,28}\.py \d{1,5}|POINT (?:guest|supervisor|streaming)\.py \d{1,5})', line):
                 print(line)
+            elif re.fullmatch(r'(?:GUEST_EXIT=\d{1,3}|(?:populated|frozen) [01])', line):
+                print('R71 VM', line)
             elif match := re.search(r'File "/r71/[a-z0-9_]+/([a-z0-9_]+\.py)", line (\d+)', line):
                 print('R71 FRAME', *match.groups())
             elif re.match(r'^(?:Timeout|Runtime|Value|FileNotFound|Permission|Import|ModuleNotFound|OS)Error:', line):

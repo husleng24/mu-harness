@@ -28,8 +28,11 @@ def require(ok):
 
 
 def sources(grader):
+    # The production Release preset still configures the default example
+    # target with its fake adapter, even when only the mu target is built.
     files = {} if grader else {name: entry for name, entry in checked.sources().items()
-                               if not name.startswith('tests/')}
+                               if not name.startswith('tests/') or name in (
+                                   'tests/fake_adapters.c', 'tests/fake_adapters.h')}
     for name in GRADER if grader else trial_console.SOURCES:
         item = ROOT/name
         require(item.is_file() and not item.is_symlink())
@@ -113,6 +116,7 @@ def trial(client, payload, session, *, diagnose=False):
 
 
 def grade(client, control, result, *, diagnose=False):
+    start = time.monotonic_ns()
     attempt = cases._encode({key: result[key] for key in ('changes', 'delivery')})
     with image(client, control, attempt=attempt) as (args, folder, fd, _):
         args[args.index('file:receipt')] = 'null'
@@ -127,4 +131,5 @@ def grade(client, control, result, *, diagnose=False):
     require(cases._encode(row) == lines[0] and row['attempt_sha256'] == sha256(attempt).hexdigest()
             and row['bundle_sha256'] == sha256(control).hexdigest()
             and row['final_sha256'] == result['delivery']['final_sha256'])
+    row['elapsed_ns'] = time.monotonic_ns()-start
     return row

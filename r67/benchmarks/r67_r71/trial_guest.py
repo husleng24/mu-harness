@@ -233,5 +233,7 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except Exception:
+    except Exception as exc:
+        import traceback
+        traceback.print_tb(exc.__traceback__, limit=-5)
         raise SystemExit('R67 trial stopped') from None

@@ -11,7 +11,7 @@ jobs:
   public-controls:
     if: >-
       github.repository == 'husleng24/mu-harness' &&
-      github.actor == 'husleng24' && github.event.before == 'ebc433a38e63f92ec4a0f1f65d0f154613bc77cc' &&
+      github.actor == 'husleng24' && github.event.before == '6b55399cc55af196f118ab764c2926296287d697' &&
       github.run_attempt == 1 && github.ref == 'refs/heads/bench/r34-controls-01'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -84,7 +84,7 @@ jobs:
           cd source
           client="$RUNNER_TEMP/mu-public/tools/client"
           status=0
-          for tool in pi codex; do
+          for tool in codex; do
             env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IBS benchmarks/r67_r71/native_runner.py "$tool" "$client" "$client/cache" || status=1
           done
           exit "$status"
