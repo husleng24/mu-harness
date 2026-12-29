@@ -18,7 +18,7 @@ python3 -B benchmarks/verify_r67_r71.py docs/acceptance/r67-r71
 - 校对上限为 2026-12-29 15:46 UTC 起 30 天，60 个首试、全轮合计最多 3 个同条件替代（每位置最多 1 个）、另最多 12 个真实计费的合成协议请求。每个试次最多 70 请求、3 小时、¥10，全部费用合计最多 ¥100。每请求预留最多 ¥5.24288，折合每百万代币价格上限按命中输入、未命中输入、输出分别为 ¥0.04、¥2、¥8。更窄的授权按窄者执行。上述上限及源代码常量都不能替代当期批准、计量或价格核对。
 - `plan_sha256` 由 `r67_r71.verify.plan_digest(m)` 算出，绑定轮次、起点、承诺、顺序、控制、判据与费用策略。`evidence/authorization.json` 只公开 `round`、`plan_sha256`、`grant_sha256`（[consent.json](acceptance/r67-r71/consent.json) 的文件摘要）、`approved_ms`。`authorization_sha256` 为该文件摘要。撤回时立即停止，记录 `revoked_ms` 并保留历史。
 - `revisions` 按 D、V、T 依次追加。每项包含 `stage, at_ms, records, prefix_sha256, previous_sha256, versions, sha256`。记录数和前缀摘要分别为当时全部已核对行数与该行列表的结构摘要，上一项摘要从计划摘要开始。当前项摘要计算时排除自身 `sha256` 字段。V 还要包含 `prediction` 的 `hypothesis_sha256, metric, direction`。指标从 [freeze](../benchmarks/r67_r71/verify_plan.py) 允许的可复算字段中选一项，方向为 increase 或 decrease。V 各 8 份按同分母比较总量。
-- D 登记 B，V 只新增 C，T 登记 F、Pi、Codex。每个版本有 `entry, source_sha256, binary_sha256, config_sha256, executor_sha256`，μ 加 `commit`，其他客户端加 `release`。F 必须与选中的版本相同。实际交付树另核对默认产品身份、有效配置和干净构建结果。
+- D 登记 B，V 只新增 C，T 登记 F、Pi、Codex。每个版本有 `entry, source_sha256, binary_sha256, config_sha256, executor_sha256`，μ 加 `commit` 和原始生产二进制的 `product_sha256`，其他客户端加 `release`。F 必须与选中的版本相同。实际交付树另核对默认产品身份、有效配置和干净构建结果。
 
 ## 记录与顺序
 

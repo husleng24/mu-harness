@@ -1,0 +1,14 @@
+R67 synthetic guest boot setup controls cleanup
+R67 synthetic calibration PASS nop=0/1,1/1 oracle=1/1,1/1 cleanup=1
+R67 synthetic admitted
+R67 synthetic model 1
+R67 synthetic model 2
+R67 synthetic model 3
+R67 synthetic model 4
+R67 synthetic stage trial
+R67 reached LOADER restricted compile and run verified
+R67 reached GUEST_EXIT=0
+R67 synthetic stage grade
+R67 reached LOADER restricted compile and run verified
+R67 reached GUEST_EXIT=0
+R67 synthetic trial PASS {"binary_sha256":"046cfe6da4cb02263537141873d63f8a7b457062aabc4a47d99a08c37ccec51b","config":{"effort":"high","entry":"codex","max_tokens":65536,"model":"deepseek-flash","requests":70,"timeout_ms":120000},"manifest_sha256":"4639bc87f103d6886667ad931507b2319629948bbc3307cdecef8aa601e25d20","product_sha256":"046cfe6da4cb02263537141873d63f8a7b457062aabc4a47d99a08c37ccec51b","version":{"adapter_sha256":"5d1424f598af37200b9f482084fed5d24d444119a7749ff27b3b1912755deb84","binary_sha256":"046cfe6da4cb02263537141873d63f8a7b457062aabc4a47d99a08c37ccec51b","config_sha256":"e3f8e3c119619879b5d3bc7ea99003f64bd51bf4b772d288ca27b3f742889d45","entry":"codex","executor_sha256":"eb9c2a05ce6c4e347cd399ff6730569077ea1bd4cece122152062eaf72c06661","release":"0.180.0","source_sha256":"533059158794f96d12a1bdb93cc66f3926b909e098f4bb74e123a1b9f736270a"}}

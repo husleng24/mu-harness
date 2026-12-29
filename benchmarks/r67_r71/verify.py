@@ -25,6 +25,7 @@ class Audit:
         self.remaining = list(schedule())
         self.elapsed = self.tried = self.frozen = self.replacements = self.control_requests = 0
         self.protocols = 0
+        self.unverified = set()
         self.selected = self.stage = None
         self.stamps = set()
         self.blocked = False
@@ -60,6 +61,7 @@ class Audit:
             self.replacements += 1
 
     def _trial(self, position, row):
+        require(not self.unverified, 'unverified service model')
         slot, arm = position.split('/')
         trial = integer(row['trial'], 1)
         require(row['position'] == position and trial == self.tried + 1
@@ -107,6 +109,7 @@ class Audit:
             self.allow_protocol(name)
             require(integer(trial) == 1, 'no protocol retries')
             return
+        require(not self.unverified, 'unverified service model')
         require(self.remaining and self.remaining[0] == name and not self.blocked
                 and integer(trial, 1) == self.tried + 1, 'case release not authorized')
         if name.startswith('R71-'):
@@ -153,6 +156,12 @@ class Audit:
                         and row['started_ms'] >= self.authorized
                         and row['plan_sha256'] == self.m['plan_sha256'], 'unexpected paid control')
                 charge(row, self.m, self.book)
+                if protocol:
+                    for event in row['meter']:
+                        if row.get('status') == 'identity_unconfirmed':
+                            self.unverified.add(event['protocol'])
+                        elif event.get('model_identity') in ('version', 'mapped'):
+                            self.unverified.discard(event['protocol'])
                 self.control_requests += len(row['meter'])
                 require(self.control_requests <= MAX_PROTOCOL_REQUESTS, 'protocol control ceiling')
             else:
@@ -201,6 +210,8 @@ class Audit:
                        manifest_sha256=self.manifest_hash,
                        results_sha256=sha(self.records), product_met=product)
         missing = list(self.remaining)
+        if self.unverified:
+            missing.insert(0, 'unverified service model: '+','.join(sorted(self.unverified)))
         if self.blocked:
             missing.insert(0, 'replacement authorization')
         if self.authorized is None:

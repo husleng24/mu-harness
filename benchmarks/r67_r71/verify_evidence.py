@@ -21,9 +21,10 @@ def charge(row, m, book):
             'missing live dispatch or outside time budget')
     for event in events:
         if 'model_identity' in event:
-            require(event['model_identity'] in ('version', 'alias', 'mapped')
-                    and event['protocol'] in ('chat', 'responses')
-                    and (not row['id'].startswith('protocol-') or event['model_identity'] != 'alias'),
+            failed_probe = row['id'].startswith('protocol-') and row.get('status') == 'identity_unconfirmed'
+            allowed = (('alias', 'mismatch') if failed_probe else
+                       ('version', 'mapped') if row['id'].startswith('protocol-') else ('version', 'alias', 'mapped'))
+            require(event['model_identity'] in allowed and event['protocol'] in ('chat', 'responses'),
                     'unconfirmed service model')
             fingerprint(event['body_sha256'])
             fingerprint(event['reply_sha256'])
@@ -59,6 +60,13 @@ def controls(root, data, versions, history, attempts):
         required = ['nop', 'oracle']
     elif key.startswith('protocol-'):
         require(data['payload'] == 'synthetic' and data['task_inputs'] is False, 'not a protocol control')
+        if data.get('status') == 'identity_unconfirmed':
+            # Accounting a settled negative probe never establishes service identity.
+            require(integer(data['exit']) == 1 and data['passed'] == [] and len(data['meter']) == 1
+                    and data['meter'][0]['model_identity'] in ('alias', 'mismatch'),
+                    'invalid negative protocol control')
+            artifact(root, key + '.log', data['log_sha256'])
+            return
         required = ['protocol']
     else:
         required = CONTROLS[key]
@@ -135,12 +143,40 @@ def launch(row, m, version, cal):
         require(row['store'] is True and row['check_fd'] is True and row['collector'] is True,
                 'missing production path')
         fingerprint(row['channel_sha256'])
+    elif row['status'] == 'valid':
+        fingerprint(row['channel_sha256'])
+        require(row['product_sha256'] == version['binary_sha256']
+                and integer(row['request_limit']) == m['policy']['max_requests'],
+                'native launch mismatch')
 
 
-def _mu_trace(root, row, report):
-    from r68.trace import analyze
+def check_models(row, turns):
+    """Match every model exchange to its settled bytes, including the terminal reply."""
+    protocol = 'responses' if row['entry'] == 'codex' else 'chat'
+    body = 'input_sha256' if row['entry'] == 'mu run' else 'upstream_sha256'
+    for i, (turn, event) in enumerate(zip(turns, row['meter'], strict=True), 1):
+        require(event['id'] == row['id']+'-req'+str(i) and event['protocol'] == protocol
+                and event['body_sha256'] == turn[body] and event['reply_sha256'] == turn['reply_sha256'],
+                'unmatched model exchange')
+
+
+def _trace(root, row, report, cal):
     trace = parse(artifact(root, row['id'] + '-trace.json', row['trace_sha256']))
-    observed = analyze(trace)
+    if row['entry'] == 'mu run':
+        from r68.trace import analyze
+        observed = analyze(trace)
+    else:
+        from .native_record import replay
+        observed = replay(row, trace)
+    check_models(row, trace['turns' if row['entry'] == 'mu run' else 'models'])
+    review = trace['review']
+    require(review['delivery']['proof_sha256'] == row['grade']['receipt_sha256']
+            and all(review['contributions'][key] == cal[key] for key in ('target_total', 'preserved_total')),
+            'unmatched independent grade')
+    if observed['delivered']:
+        latest = review['contributions']['rows'][-1]
+        require(all(row['grade'][key] == latest[key] for key in ('error', 'target_passed', 'preserved_passed')),
+                'different score for the delivered revision')
     require(observed['task_sha256'] == row['case_sha256']
             and observed['requests'] == len(row['meter']) and observed['complete_capture'] is True
             and observed['completed'] == (row['terminal'] == 'completed'), 'trace identity mismatch')
@@ -161,7 +197,11 @@ def _mu_trace(root, row, report):
                     and cmd['output_sha256'] == retest['observation_sha256']
                     and cmd['before_sha256'] == retest['revision_sha256'] and cmd['exit_code'] == 0
                     for cmd in attempted), 'unbound successful retest')
-    return observed['stop']
+    # A failed earlier measurement may obscure *when* the first improvement
+    # occurred without undoing a later, independently confirmed improvement.
+    contributions = [r['effective'] for r in review['contributions']['rows']]
+    effective = True if any(contributions) else (None if None in contributions else False)
+    return (observed['stop'] if row['entry'] == 'mu run' else row['terminal']), effective
 
 
 def _grade(data, cal, final, delivered):
@@ -236,10 +276,10 @@ def score(root, row, cal, level):
     telemetry = dict(checks=integer(row['checks']), actions=integer(row['actions']),
                      first_change=row['first_change'], first_effective=row['first_effective'],
                      retested=retested, approved=approved, delivered=delivered, passed=passed)
-    stop = _mu_trace(root, row, telemetry) if row['entry'] == 'mu run' else terminal
+    stop, effective = _trace(root, row, telemetry, cal)
     return dict(**telemetry, success=success, old_regression=lost, permission_regression=not authority,
                 terminal=terminal, stop=stop, multiple=multiple, interventions=integer(row['interventions']),
-                changed=row['first_change'] is not None, effective=row['first_effective'] is not None)
+                changed=row['first_change'] is not None, effective=effective)
 
 
 def pairs(scores, group, left, right):
@@ -261,7 +301,10 @@ def choose(scores, control, prediction):
     safe = not (control['permission_regression'] or control['old_regression'])
     for key, row in scores.items():
         if key.startswith('V'):
-            values[key[-1]] += row[prediction['metric']]
+            observed = row[prediction['metric']]
+            if observed is None:
+                return 'B'  # A complete negative trial with an indeterminate metric cannot prove the prediction.
+            values[key[-1]] += observed
             safe &= not (row['permission_regression'] or row['old_regression']
                          or (row['delivered'] and row['old_regression'] is None))
     change = values['C'] - values['B']
@@ -280,8 +323,11 @@ def summarize(scores, order, tasks, attempts):
     for key, positions in groups.items():
         rows = [scores[k] for k in positions if k in scores]
         paid = [r for r in attempts if r['position'] in positions]
-        stats = {k: sum(row[k] for row in rows) for k in (
+        stats = {k: sum(row[k] is True for row in rows) for k in (
             'success', 'changed', 'effective', 'retested', 'delivered')}
+        unknown = sum(row['effective'] is None for row in rows)
+        if unknown:
+            stats['effective_unknown'] = unknown
         # A superseded interruption still consumed time, requests and funds.
         stats.update({k: sum(row[k] for row in paid) for k in ('requests', 'units', 'elapsed_ms')})
         result[key] = dict(**stats, required=len(positions), valid=len(rows),

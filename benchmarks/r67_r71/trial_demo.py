@@ -104,21 +104,63 @@ class Control:
         return True
 
 
-def main(client):
+class NativeControl(Control):
+    def __init__(self, job, native):
+        super().__init__(job)
+        self.native = native
+        self.expected = None
+
+    def exchange(self, seq, body):
+        from r67_r71.native_control import _reply
+        require(self.launch and self.launch['config']['entry'] == self.native and seq == self.step+1)
+        self.step = seq
+        print('R67 synthetic model', seq, flush=True)
+        packet = json.loads(body)
+        pi = self.native == 'pi'
+        outputs = ([msg['content'] for msg in packet['messages'] if msg['role'] == 'tool'] if pi else
+                   [msg['output'] for msg in packet['input']
+                    if msg['type'] in ('function_call_output', 'custom_tool_call_output')])
+        require(len(outputs) == seq-1)
+        if seq in (1, 3):
+            self.expected = ('bash', dict(command=CHECK)) if pi else ('exec_command', dict(cmd=CHECK))
+        elif seq == 2:
+            require('AssertionError' in outputs[-1])
+            if pi:
+                self.expected = 'edit', dict(path='counter.py', edits=[
+                    dict(oldText='return n', newText='return n + 1')])
+            else:
+                self.expected = 'apply_patch', dict(input='*** Begin Patch\n*** Update File: counter.py\n'
+                                                   '@@\n-    return n\n+    return n + 1\n*** End Patch\n')
+        else:
+            require(seq == 4 and '11' in outputs[-1] and 'AssertionError' not in outputs[-1])
+            return 200, _reply(self.native, seq)
+        return 200, _reply(self.native, seq, *self.expected)
+
+    def authorize(self, item, digest):
+        require(cases._hash(digest) and (item['tool'], item['args']) == self.expected)
+        self.expected = None
+        self.votes += 1
+        return True
+
+
+def main(client, native=None):
     control = fixture()
     with calibration.worker(client, diagnose=True) as worker:
         calibration.synthetic(worker, control)
     body = payload(control)
-    session = Control(body)
-    result = trial_runner.trial(client, body, session, diagnose=True)
-    require(result['launch'] == session.launch and result['exit'] == 0 and session.step == 5 and session.votes == 3
+    session = NativeControl(body, native) if native else Control(body)
+    result = trial_runner.trial(client, body, session, native=native, diagnose=True)
+    require(result['launch'] == session.launch and result['exit'] == 0
+            and session.step == (4 if native else 5) and session.votes == 3
             and session.exported and session.exported == result['delivery']['patch_sha256'])
     judged = trial_runner.grade(client, control, result, diagnose=True)
     require(judged['grade']['target_passed'] == judged['grade']['preserved_passed'] == 1
             and judged['review_complete'] and judged['changes'][0]['effective'] is True)
     version = {k: session.launch[k] for k in ('binary_sha256', 'product_sha256', 'manifest_sha256', 'config')}
+    if native:
+        version['version'] = session.launch['version']
     print('R67 synthetic trial PASS', cases._encode(version).decode(), flush=True)
 
 
 if __name__ == '__main__':
-    main(Path(sys.argv[1]))
+    main(Path(sys.argv[1]), *sys.argv[2:])

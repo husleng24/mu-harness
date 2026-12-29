@@ -142,6 +142,31 @@ class Service(unittest.TestCase):
             self.close()
         self.post.assert_called_once()
 
+    def test_settled_negative_probe_closes_without_admitting_tasks(self):
+        from . import protocol, verify
+        self.f.advance('D')
+        self.f.freeze('D')
+        self.f.save()
+        self.overrides['model'] = SERVICE['api_model']
+        now = self.f.now
+        config = {key: self.policy[key] for key in ('model','api_model','effort','rates','reserve_rates')}
+        observed = dict(config, checked_ms=now, expires_ms=now+1000)
+        with self.assertRaises(Stopped):
+            protocol.observe(self.book, 'protocol-01', 'a'*40, key=self.key, protocol='chat',
+                             observed=observed, revoked=self.revoked)
+        self.assertEqual(self.book.audit()['charged'], 12)
+        self.assertIsNone(self.book.status()['open'])
+        state = verify.verify(self.f.root)
+        self.assertEqual(state['missing'][0], 'unverified service model: chat')
+        with self.assertRaises(ValueError):
+            verify.next_position(self.f.root, 'D01/B')
+        self.assertEqual(self.post.call_count, 1)
+        self.overrides.clear()
+        self.assertTrue(protocol.observe(self.book, 'protocol-02', 'a'*40, key=self.key, protocol='chat',
+                                         observed=observed, revoked=self.revoked))
+        self.assertEqual(verify.verify(self.f.root)['missing'][0], 'cal-D01')
+        self.assertEqual(self.book.audit()['charged'], 24)
+
     def test_explicit_alias_to_version_mapping_and_reply_version(self):
         self.overrides['model'] = SERVICE['api_model']
         self.data['/models'] = listing(version='V4.1-Flash-1214')

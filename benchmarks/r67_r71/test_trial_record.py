@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from verify_goal import canonical, meter_digest, object_digest, parse, sha
-from . import cases, ledger, service, trial_record, verify
+from . import cases, ledger, record, service, trial_record, verify
 from .test_ledger import body, packet, reply
 from .test_trace_review import data
 from .test_verify import Fixture
@@ -140,6 +140,17 @@ class TrialRecord(unittest.TestCase):
         self.assertFalse(score['success'])
         self.assertEqual(row['grade']['error'], 'syntax')
         self.assertIsNone(row['first_effective'])
+        self.assertIsNone(score['effective'])
+        groups = verify.verify(self.root)['summary']['with_replacements']['groups']
+        self.assertEqual(groups['D/B/L1']['effective_unknown'], 1)
+
+    def test_proven_contribution_with_unknown_first_time(self):
+        score, row = self._record(['syntax', 'wrong', 'fixed', 'test'])
+        self.assertTrue(score['success'] and score['effective'])
+        self.assertIsNone(row['first_effective'])
+        group = verify.verify(self.root)['summary']['with_replacements']['groups']['D/B/L1']
+        self.assertEqual(group['effective'], 1)
+        self.assertNotIn('effective_unknown', group)
 
     def test_independent_grade_cannot_replace_a_retest(self):
         score, _ = self._record(['fixed', 'test', 'fixed'])
@@ -198,6 +209,27 @@ class TrialRecord(unittest.TestCase):
                 launch[name] = '1'*64
             copy['proof'].update(launch_sha256=cases._digest(launch), product_sha256=launch['product_sha256'])
             self.assertRaises(ValueError, trial_record.build, self.audit, 'D01/B', 1, **copy)
+
+    def test_public_replay_rechecks_matching_turns_and_grader(self):
+        params = self._args()
+        pin, files = trial_record.build(self.audit, 'D01/B', 1, **params)
+        for field in ('input_sha256', 'reply_sha256', 'receipt_sha256'):
+            row, trace = (parse(files[pin['id']+suffix]) for suffix in ('.json', '-trace.json'))
+            if field == 'receipt_sha256':
+                row['grade'][field] = '0'*64
+            else:
+                trace['turns'][-1][field] = '0'*64
+            raw = canonical(trace).encode()
+            row['trace_sha256'] = sha(raw)
+            data = canonical(row).encode()
+            forged = {pin['id']+'.json': data, pin['id']+'-trace.json': raw}
+            with self.subTest(field=field):
+                self.assertRaises(ValueError, record.append, self.root, dict(pin, sha256=sha(data)), forged)
+                self.assertEqual(self.book.status()['open'], ('D01/B', 1))
+                self.assertEqual(verify.verify(self.root)['summary']['valid'], 0)
+        record.append(self.root, pin, files)
+        self.book.close_reviewed()
+        self.assertEqual(verify.verify(self.root)['summary']['valid'], 1)
 
     def test_evidence_has_one_registered_position(self):
         params = self._args()

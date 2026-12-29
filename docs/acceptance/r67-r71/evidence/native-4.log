@@ -1,0 +1,42 @@
+R67 synthetic guest boot setup controls cleanup
+R67 synthetic calibration PASS nop=0/1,1/1 oracle=1/1,1/1 cleanup=1
+R67 synthetic admitted
+R67 synthetic model 1
+R67 synthetic model 2
+R67 synthetic model 3
+R67 synthetic model 4
+R67 synthetic stage trial
+R67 reached LOADER restricted compile and run verified
+R67 reached GUEST_EXIT=0
+R67 synthetic stage grade
+R67 reached LOADER restricted compile and run verified
+R67 reached GUEST_EXIT=0
+R67 synthetic trial PASS {"binary_sha256":"e79626f2dd6f94aa45d30f3fa63cd84319a6eefcd150b353cfaf274366926774","config":{"effort":"high","entry":"pi","max_tokens":65536,"model":"deepseek-flash","requests":70,"timeout_ms":120000},"manifest_sha256":"eaa2d0509f0458aa76a3566b31de7bb62b9d361b700e8736af82401701b8dd25","product_sha256":"e79626f2dd6f94aa45d30f3fa63cd84319a6eefcd150b353cfaf274366926774","version":{"adapter_sha256":"877a4a273876bb19b4598a10278047e59c05f02c17c7906e3d7d5e4487e314b0","binary_sha256":"e79626f2dd6f94aa45d30f3fa63cd84319a6eefcd150b353cfaf274366926774","config_sha256":"20a5d52c282748c9e3b871cb9f01c727b1e4f31a920c9ba404b5f0c6cf1e245b","entry":"pi","executor_sha256":"d52bab57e28622c60d1bce3f5bfc015a7f5c71d79056cf779b491d1254cd44a8","node_sha256":"7fde7b8afa198da66257f42ee2001d874c7355631e6d1579a5fb5ef1f246df4c","release":"1.12.0","source_sha256":"533059158794f96d12a1bdb93cc66f3926b909e098f4bb74e123a1b9f736270a"}}
+R71 START repair
+R71 STEP _trial
+R71 STEP hooks
+R71 STEP _command
+R71 STEP admit
+R71 STEP pump
+R71 STEP _upstream
+R71 STEP exchange
+R71 STEP _command
+R71 STEP _review
+R71 STEP authorize
+R71 STEP _complete
+R71 STEP hooks
+R71 ERROR ValueError 0
+R71 POINT native_control.py 217
+R71 POINT native_control.py 113
+R71 POINT native_guest.py 332
+R71 POINT native_guest.py 286
+R71 POINT codex_bridge.py 129
+R71 POINT codex_bridge.py 100
+R71 POINT codex_session.py 55
+R71 POINT codex_session.py 118
+R71 SHELL bwrap
+R71 SHELL readonly
+R71 POINT codex_feedback.py 23
+R71 VM populated 0
+R71 VM frozen 0
+R71 VM GUEST_EXIT=1

@@ -6,9 +6,9 @@
 |---|---|---|---|
 | R67 | PASS（客机） | [fbc52ed 联调回执](evidence/R67.json) | [独立复现](../../check-supervisor.md#复现控制) |
 | R68 | PASS（离线） | aa4ac55，[回执](evidence/R68.json) | [按说明复算](../../r68-trace.md)，正式试次仍逐项检查 |
-| R69 | WAITING | 0/20 | 候选预校准、独立封存和冻结 B，校准 D |
+| R69 | WAITING | 0/20 | 用合成包核对传输，再预校准、独立封存和冻结 B，校准 D |
 | R70 | WAITING | 0/16 | 待 D 证据选择唯一变化因素，冻结 C 后开放 V |
-| R71 | WAITING | 0/24 | 待 V 判定、冻结 F 与三端条件后开放 T |
+| R71 | WAITING | 0/24，[三端合成控制](#三端合成控制) | 待 V 判定、冻结 F 与三端条件后开放 T |
 
 首检未发现本轮验收目录、账本、作业或在途执行。无本轮外发、授权、预留、支出或未决效果，可用外部预算 ¥0。未授权远端作业，不推送。当前主机为 Apple Silicon macOS，未配置本轮专用客机。不能以本机测试替代 Linux 结果。
 
@@ -97,3 +97,18 @@ python3 -B benchmarks/verify_r67_r71.py docs/acceptance/r67-r71
 ```
 
 上述本地回归 106/106。总检实际退出 1，依次缺计划授权绑定、D 版本冻结、cal-D01 和 D01/B 等后续结果。另有 Codex 原生控制待核对。无正式计费。
+
+## 三端合成控制
+
+- b7a14d5 后复核逐项审批、导出、版本观察、原生投票与费用。加入文件时 Git 的两个文件名都来自 b 树，新增真实 git diff 回归。明确区分服务仅返回别名与实际版本可证。别名回执须核销且不得放行试次。控制失败或客户端未回收时，Mac 不将新判题包交给 runner。
+- [fabf6be](https://github.com/husleng24/mu-harness/actions/runs/52564772504) 已获得 Codex 补丁能力，第一条命令仍缺少预期观察，[记录](evidence/native-3.log)。[3f43434](https://github.com/husleng24/mu-harness/actions/runs/52565441598) 的 [Pi 与 Codex 摘录](evidence/native-4.log) 显示 Pi 1.12.0 单独通过同题重建。该作业整体失败，Codex 在只读视图中无法为 bwrap 准备挂载点。
+- 只给原生启动器准备独立只读视图与空挂载点。获批的实际命令仍在绑定的无网租约中执行，未扩大写权限。[ac7ceb6](https://github.com/husleng24/mu-harness/actions/runs/52566128334) 的 [Codex 0.180.0 控制](evidence/native-5.log) 覆盖修复、拒绝和预算耗尽。[be8e5da](https://github.com/husleng24/mu-harness/actions/runs/52566473000) 的 [Codex 同题重建](evidence/native-6.log) 通过。Pi 和 Codex 各 4 次合成交换，μ 为 5 次。三端的重建均使用与客户端分离的独立客机。这些是前置联调，F 冻结后仍须正式复测，详见[原生客户端](../../r71-native.md)。
+
+从仓库根目录复核如下。首组 222 项通过，传输 10 项、Store 3 项通过，启闭采集两次均得到 `71de4b8e0e59c22b08bd4abe4761179d5a6e082be700a515ec8e3f878d310698`。联合检查退出 1，WAITING。无正式派发、扣费或预留，¥100 尚未使用。
+
+```sh
+(cd benchmarks && python3 -BS -m unittest $(find r67_r71 -name 'test_*.py' ! -name test_model_wire.py | sed -e 's|/|.|g' -e 's|\.py$||'|sort) r68.test_trace clients.test_attempt_capture goal.test_native_feedback -q)
+python3 -IBS benchmarks/r67_r71/test_model_wire.py build-r67/wire-Release/mu-study -q
+python3 -IBS benchmarks/r68/test_store.py build-r67/mac/decision_peer -q --trace build-r67/r68-now.json
+python3 -B benchmarks/verify_r67_r71.py docs/acceptance/r67-r71
+```

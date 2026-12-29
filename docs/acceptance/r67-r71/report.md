@@ -18,3 +18,5 @@
 python3 -IBS benchmarks/r68/trace.py docs/acceptance/r67-r71/evidence/R68-trace.json
 python3 -B benchmarks/verify_r67_r71.py docs/acceptance/r67-r71
 ```
+
+[三端联调](progress.md#三端合成控制)在 Linux x86_64 的独立客机完成。μ、Pi 1.12.0 和 Codex 0.180.0 分别交付同一道合成题并通过独立重建。实际检查结果决定合成回复。此处没有调用真实模型，不能据此判断三端解决新问题的能力。Mac 到托管端的连接尚待核实，未进入真实试次。

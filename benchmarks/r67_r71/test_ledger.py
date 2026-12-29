@@ -285,7 +285,7 @@ else:
             self.current_trial = trial
             session = self.meter('D01/B', trial=trial)
             for n in range(3):
-                session.exchange(f'r{trial}-{n}', body('chat'))
+                session.exchange(f'D01-B-{trial}-req{n+1}', body('chat'))
             self.f.trial('D01/B', trial, invalid=trial == 1)
             key = f'D01-B-{trial}'
             def use_receipt(row):
@@ -296,6 +296,12 @@ else:
                     proof = parse((self.f.evidence / name).read_bytes())
                     proof['meter_sha256'] = row['meter_sha256']
                     row['fault_sha256'] = self.f.write(name, proof)
+                else:
+                    name = key + '-trace.json'
+                    trace = parse((self.f.evidence / name).read_bytes())
+                    for turn, event in zip(trace['turns'], events, strict=True):
+                        turn.update(input_sha256=event['body_sha256'], reply_sha256=event['reply_sha256'])
+                    row['trace_sha256'] = self.f.write(name, trace)
             self.f.change(key, use_receipt)
             self.book.close_reviewed()
             if trial == 1:

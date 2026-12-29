@@ -26,7 +26,7 @@ def _binding(audit, position, trial, proof, launch, judged):
     audit.allow_dispatch(position, trial)
     slot, arm = position.split('/')
     m, policy = audit.m, audit.m['policy']
-    _require(position in m['order'] and arm in ('B', 'C', 'F') and audit.stage == slot[0]
+    _require(position in m['order'] and audit.stage == slot[0]
              and m['revisions'] and audit.frozen == len(m['revisions'])
              and m['plan_sha256'] == verify_plan.plan_digest(m) and not audit.blocked)
     arms, at = {}, audit.authorized
@@ -46,24 +46,33 @@ def _binding(audit, position, trial, proof, launch, judged):
     _require(cal == audit.calibrations[slot] and launch['case_sha256'] == cal['case_sha256']
              and all(judged['pins'][k] == cal[k] for k in verify_plan.CAL_FIELDS if k != 'case_sha256')
              and proof['bundle_sha256'] == judged['bundle_sha256'])
-    config = dict(entry='mu run', model=policy['api_model'], effort=policy['effort'],
+    config = dict(entry=version['entry'], model=policy['api_model'], effort=policy['effort'],
                   requests=policy['max_requests'], max_tokens=policy.get('max_tokens', policy['max_output']),
-                  timeout_ms=120000, store=True, check_fd=True, collector=True)
+                  timeout_ms=120000)
+    production = {}
+    if arm in ('Pi', 'Codex'):
+        _require(launch['version'] == version and version['binary_sha256'] == proof['product_sha256'])
+    else:
+        production.update(store=True, check_fd=True, collector=True)
+        config.update(production)
+        _require(version['config_sha256'] == object_digest(config)
+                 and version['source_sha256'] == launch['manifest_sha256']
+                 and version['product_sha256'] == proof['product_sha256'])
     _require(canonical(launch['config']) == canonical(config) and 1 <= integer(config['max_tokens']) <= 65536
              and proof['launch_sha256'] == cases._digest(launch) and proof['prompt_sha256'] == launch['prompt_sha256']
-             and version['config_sha256'] == object_digest(config)
-             and version['source_sha256'] == launch['manifest_sha256']
              and version['binary_sha256'] == launch['binary_sha256']
-             and version['product_sha256'] == launch['product_sha256'] == proof['product_sha256']
+             and launch['product_sha256'] == proof['product_sha256']
              and version['executor_sha256'] == proof['executor_sha256'])
     stamps = {launch['channel_sha256'], launch['workspace_sha256']}
     _require(len(stamps) == 2 and not audit.stamps.intersection(stamps))
+    for stamp in stamps:
+        fingerprint(stamp)
     return dict(id=position.replace('/', '-')+'-'+str(trial), position=position, trial=trial,
                 plan_sha256=m['plan_sha256'], phase_sha256=phase['sha256'], scope_sha256=policy['scope_sha256'],
-                entry='mu run', version_sha256=verify_plan.version_id(version, arm), case_sha256=cal['case_sha256'],
+                entry=version['entry'], version_sha256=verify_plan.version_id(version, arm), case_sha256=cal['case_sha256'],
                 started_ms=start, ended_ms=end, terminal=proof['terminal'], interventions=integer(proof['interventions']),
-                source='live', status='valid', pending=[], host_fallback=False, cleaned=True, store=True,
-                collector=True, check_fd=True, environment='disposable-guest', platform='linux',
+                source='live', status='valid', pending=[], host_fallback=False, cleaned=True,
+                environment='disposable-guest', platform='linux', **production,
                 workspace_sha256=launch['workspace_sha256'], channel_sha256=launch['channel_sha256'],
                 launch_sha256=proof['launch_sha256'], product_sha256=proof['product_sha256'],
                 closure_sha256=proof['closure_sha256'])
@@ -72,23 +81,22 @@ def _binding(audit, position, trial, proof, launch, judged):
 def _service(audit, row, events, turns, identity):
     """Match all measured request bytes to the single ledger and its prior protocol proof."""
     p = audit.m['policy']
+    protocol = 'responses' if row['entry'] == 'codex' else 'chat'
     _require(type(events) is list and events and type(identity) is dict)
     request = identity['service_request']
     prior, = [e for name, control in audit.checks.items() if name.startswith('protocol-')
               and len(control['meter']) == 1 for e in control['meter'] if e['id'] == request]
-    _require(prior['protocol'] == 'chat' and prior['model_identity'] in ('version', 'mapped')
-             and prior['body_sha256'] == sha(probe('chat', p)) and request in audit.book['requests'])
+    _require(prior['protocol'] == protocol and prior['model_identity'] in ('version', 'mapped')
+             and prior['body_sha256'] == sha(probe(protocol, p)) and request in audit.book['requests'])
     check_time(p, prior['settled_ms'], row['started_ms'])
-    expected = dict(model=p['model'], effort=p['effort'], protocol='chat', service_request=request,
+    expected = dict(model=p['model'], effort=p['effort'], protocol=protocol, service_request=request,
                     reply_sha256=events[-1]['reply_sha256'], model_identity=events[-1]['model_identity'])
     _require(canonical(identity) == canonical(expected))
-    for seq, (event, turn) in enumerate(zip(events, turns, strict=True), 1):
-        _require(type(event) is dict and set(event) == _EVENT and event['id'] == row['id']+'-req'+str(seq)
-                 and event['protocol'] == 'chat' and event['body_sha256'] == turn['input_sha256']
-                 and event['reply_sha256'] == turn['reply_sha256']
-                 and event['output'] <= p.get('max_tokens', p['max_output']))
+    for event in events:
+        _require(type(event) is dict and set(event) == _EVENT and event['output'] <= p.get('max_tokens', p['max_output']))
     row.update(identity=expected, meter=events, meter_sha256=meter_digest(events),
                units=sum(integer(e['charged']) for e in events))
+    verify_evidence.check_models(row, turns)
     # charge updates the supplied book. The original replay must stay immutable.
     verify_evidence.charge(row, audit.m, deepcopy(audit.book))
 
@@ -120,6 +128,19 @@ def _outcome(row, report, judged, level):
                approved_sha256=report['patch_sha256'] if report['approved'] else None, grade=grade)
 
 
+def _files(audit, row, public, report, judged):
+    slot, arm = row['position'].split('/')
+    _outcome(row, report, judged, audit.m['tasks'][slot]['level'])
+    verify_evidence.launch(row, audit.m, audit.versions[arm], audit.calibrations[slot])
+    raw = canonical(public).encode()
+    _require(len(raw) <= 4*1024*1024)
+    row['trace_sha256'] = sha(raw)
+    record = canonical(row).encode()
+    _require(len(record) <= 16*1024*1024)
+    files = {row['id']+'.json': record, row['id']+'-trace.json': raw}
+    return dict(id=row['id'], sha256=sha(record)), files
+
+
 def build(audit, position, trial, *, events, result, judged, relevance, proof):
     """Return (results pin, {evidence filename: exact bytes}) for a single valid μ attempt.
 
@@ -133,18 +154,10 @@ def build(audit, position, trial, *, events, result, judged, relevance, proof):
     history and calls Ledger.close_reviewed(). This function has no authority or persistence.
     """
     try:
+        _require(position.split('/')[1] in ('B', 'C', 'F'))
         row = _binding(audit, position, trial, proof, result['launch'], judged)
         public, report = trace_review.review(result, judged, relevance)
         _service(audit, row, events, public['turns'], proof['identity'])
-        slot, arm = position.split('/')
-        _outcome(row, report, judged, audit.m['tasks'][slot]['level'])
-        verify_evidence.launch(row, audit.m, audit.versions[arm], audit.calibrations[slot])
-        raw = canonical(public).encode()
-        _require(len(raw) <= 4*1024*1024)
-        row['trace_sha256'] = sha(raw)
-        record = canonical(row).encode()
-        _require(len(record) <= 16*1024*1024)
-        files = {row['id']+'.json': record, row['id']+'-trace.json': raw}
-        return dict(id=row['id'], sha256=sha(record)), files
+        return _files(audit, row, public, report, judged)
     except (ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError, OverflowError):
         raise ValueError('inconsistent μ attempt or unavailable evidence') from None

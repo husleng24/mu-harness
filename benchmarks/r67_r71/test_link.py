@@ -63,6 +63,43 @@ class Study(unittest.TestCase):
         self.assertEqual(result, [b'graded:'+b for b in inputs])
         self.assertNotIn(inputs[1], b''.join(self.frames))
 
+    def test_client_must_close_before_independent_grading(self):
+        receipt = b'review'*190000
+        grader = b'isolated grader'*90000
+        for delivered in (True, False):
+            seen = []
+
+            def worker(kind, bundle, session):
+                self.assertEqual((kind, bundle), ('trial', b'no-grader'))
+                self.assertTrue(session.admit(b'launch'))
+                self.assertEqual(session.exchange(1, b'check'), (200, b'final'))
+                if delivered:
+                    self.assertTrue(session.export(b'patch'))
+                seen.append('clean')
+                self.assertEqual(session.grading_input(receipt), grader)
+                return b'grade'
+
+            def judge(raw):
+                self.assertEqual(raw, receipt)
+                self.assertEqual(seen, ['clean'])
+                seen.append('grader')
+                return grader
+
+            with self.peers(worker) as channel:
+                result, self.proof = link._run(channel, 'trial', [b'no-grader'], admit=lambda b: True,
+                    exchange=lambda n, b: b'final', authorize=lambda item, pin: False,
+                    export=lambda data: True, grader=judge)
+            self.assertEqual(result, [b'grade'])
+            self.assertEqual(seen, ['clean', 'grader'])
+            self.assertNotIn(grader[:200], b''.join(self.frames))
+
+    def test_no_grader_without_trial_or_reentry_after_grading(self):
+        for state in ('trial', 'calibrate', 'closed', 'failed', 'grading'):
+            with self.assertRaises(ValueError):
+                link.Session(state, self.fail).grading_input(b'early')
+        with self.assertRaises(ValueError):
+            link.Session('grading', self.fail).exchange(1, b'no')
+
     def test_trial_one_vote_one_model_and_separate_export(self):
         digest = 'd'*64
         item = dict(request=2, model=1, action=1, tool='apply_edits', args=dict(path='only'))

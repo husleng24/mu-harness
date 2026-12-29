@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from verify_goal import object_digest
 from . import record, verify, verify_plan as plan
@@ -17,9 +18,10 @@ class Publication(unittest.TestCase):
         f.advance('D')
         self.pins = dict(tasks=f.m['tasks'], order=f.m['order'])
         (self.root/'manifest.json').write_bytes(record._json(plan.template()))
-        grant = dict(round=plan.ROUND, cases=36, first_attempts=60, total_cny=100, trial_cny=10,
-                     max_requests=70, model=plan.SERVICE['model'], effort='high')
-        (self.root/'consent.json').write_bytes(record._json(grant))
+        # Only the already published terms, never an actual account or ledger.
+        terms = Path(__file__).resolve().parents[2]/'docs/acceptance/r67-r71/consent.json'
+        self.grant = json.loads(terms.read_bytes())
+        (self.root/'consent.json').write_bytes(record._json(self.grant))
         (self.root/'evidence'/'authorization.json').unlink()
         self.scope = dict(platform='test-only', input='synthetic')
 
@@ -46,6 +48,58 @@ class Publication(unittest.TestCase):
                 record.append(self.root, dict(id=name, sha256=object_digest({})), {name+'.json': b'{}'})
         self.assertEqual((self.root/'results.jsonl').read_bytes(), previous)
         self.assertFalse((self.root/'evidence'/'final.json').exists())
+
+    def test_changed_grant_stops_before_publication(self):
+        original = (self.root/'manifest.json').read_bytes()
+        for key, value in (
+                ('max_ms', 1000), ('max_protocol_requests', 0), ('max_replacements', 0),
+                ('max_replacements_per_position', 2), ('account', 'another'), ('clients', ['mu']),
+                ('api_model', 'other'), ('authorized_window_utc', []), ('max_requests', 71),
+                ('max_reservation_per_request_cny', '1'), ('price_ceiling_cny_per_million', {}),
+                ('replacement_requires', []), ('scope', []), ('desktop_only', []),
+                ('allowed_for_model', []), ('excluded', []), ('decision', 'withdrawn')):
+            changed = dict(self.grant)
+            changed[key] = value
+            (self.root/'consent.json').write_bytes(record._json(changed))
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                record.register(self.root, self.pins, self.scope)
+            self.assertEqual((self.root/'manifest.json').read_bytes(), original)
+            self.assertFalse((self.root/'evidence'/'authorization.json').exists())
+
+    def test_disclose_only_a_commitment_to_private_scope(self):
+        scope = dict(self.scope, review='private review detail')
+        record.register(self.root, self.pins, scope)
+        auth = (self.root/'evidence'/'authorization.json').read_bytes()
+        self.assertEqual(set(json.loads(auth)), {'round', 'approved_ms', 'plan_sha256', 'grant_sha256'})
+        manifest = (self.root/'manifest.json').read_bytes()
+        self.assertEqual(json.loads(manifest)['policy']['scope_sha256'], object_digest(scope))
+        self.assertNotIn(b'private review detail', auth + manifest + (self.root/'summary.json').read_bytes())
+
+    def test_unchanged_grant_does_not_approve_policy_drift(self):
+        terms = record.policy(self.scope)
+        for key, value in (('max_ms', 10800001), ('max_replacements', 4), ('api_model', 'other'),
+                           ('trial_units', 10**9 + 1), ('total_units', 10**10 + 1),
+                           ('hold_units', 524288001), ('reserve_rates', dict(terms['reserve_rates'], output=801))):
+            changed = dict(terms)
+            changed[key] = value
+            with self.subTest(key=key), patch.object(record, 'policy', return_value=changed):
+                with self.assertRaisesRegex(ValueError, 'different authorization'):
+                    record.register(self.root, self.pins, self.scope)
+        self.assertFalse((self.root/'evidence'/'authorization.json').exists())
+
+    def test_mu_product_pin_required_before_freeze(self):
+        record.register(self.root, self.pins, self.scope)
+        manifest = self.root/'manifest.json'
+        previous = manifest.read_bytes()
+        version = self.f.versions['B']
+        missing = version.copy()
+        del missing['product_sha256']
+        for candidate in (missing, dict(version, product_sha256='not-a-digest')):
+            with self.subTest(candidate=candidate), self.assertRaises(ValueError):
+                record.freeze(self.root, 'D', {'B': candidate}, self.f.now)
+            self.assertEqual(manifest.read_bytes(), previous)
+        record.freeze(self.root, 'D', {'B': version}, self.f.now)
+        self.assertEqual(verify._audit(self.root).versions['B'], version)
 
     def test_rate_schedule(self):
         terms = record.policy(self.scope)

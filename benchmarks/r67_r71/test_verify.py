@@ -46,6 +46,8 @@ class Fixture:
                 commit=digest(arm)[:40], source_sha256=digest(arm+'src'),
                 binary_sha256=digest(arm+'bin'), config_sha256=digest(arm+'config'),
                 executor_sha256=digest('guest'))
+            if not native:
+                self.versions[arm]['product_sha256'] = digest(arm+'product')
         self.versions['F'] = self.versions['C' if adopt else 'B']
         self._schedule = iter(schedule())
         self.next = next(self._schedule)
@@ -117,7 +119,7 @@ class Fixture:
         elif name.startswith('R71-'):
             arm = name.split('-')[1]
             row.update(rounds=2, feedback_visible=True, denied_executions=0, over_budget_dispatches=0,
-                       identity=dict(origin_sha256=digest('client'), service_request='D01-B-1-req0',
+                       identity=dict(origin_sha256=digest('client'), service_request='D01-B-1-req1',
                                      model=SERVICE['model'], effort=SERVICE['effort']),
                        version_sha256=digest(self.versions['F' if arm == 'mu' else arm]))
             if name == 'R71-mu':
@@ -171,6 +173,21 @@ class Fixture:
         self.cost(row, 4 if ok else 3)
         if arm not in ('Pi', 'Codex'):
             trace = sample(row['case_sha256'], before, final, patch, success=ok)
+            row['grade']['error'] = None
+            for seq, (turn, event) in enumerate(zip(trace['turns'], row['meter'], strict=True), 1):
+                event.update(id=identity+'-req'+str(seq), protocol='chat', model_identity='version',
+                             body_sha256=turn['input_sha256'], reply_sha256=turn['reply_sha256'])
+            row['meter_sha256'] = meter_digest(row['meter'])
+            reviewed = [dict(request=fact['request'], observation_sha256='0'*64,
+                             proof_sha256=fact['proof_sha256'], kinds=[fact['kind']])
+                        for fact in trace['review']['facts'] if fact['kind'] != 'effective']
+            score = dict(request=4, after_sha256=final, target_passed=3, preserved_passed=7,
+                         effective=True, error=None, proof_sha256='9'*64)
+            delivery = dict(approved=ok, delivered=ok, passed=ok, final_sha256=final, patch_sha256=patch,
+                            proof_sha256=row['grade']['receipt_sha256'], approved_ns=700 if ok else None,
+                            delivered_ns=800 if ok else None, graded_ns=None, grade_elapsed_ns=100)
+            trace['review'].update(relevance=reviewed, delivery=delivery,
+                contributions=dict(target_total=3, preserved_total=7, rows=[score]))
             if ok:
                 row['retest']['observation_sha256'] = analyze(trace)['commands'][0]['output_sha256']
             channel = digest(identity+'channel')
@@ -178,6 +195,9 @@ class Fixture:
                 trace_sha256=self.write(identity + '-trace.json', trace),
                 receipts=[dict(channel_sha256=channel, command=cmd, host_fallback=False, cleaned=True)
                           for cmd in analyze(trace)['commands'] if cmd['attempted']])
+        else:
+            from .test_native_record import public_example
+            public_example(self, row)
         if invalid:
             proof = dict(independent=True, id=identity, meter_sha256=row['meter_sha256'],
                          effects_reconciled=True, cause='runner', review_sha256=digest('review'))
@@ -415,6 +435,9 @@ class Verification(unittest.TestCase):
                 for slot in cases.levels() if slot.startswith('V') for arm in ('B', 'C')}
         rows['V01/C'].update(success=True, effective=True, delivered=True)
         self.assertEqual(choose(rows, control, pred), 'C')
+        rows['V01/B']['effective'] = None
+        self.assertEqual(choose(rows, control, pred), 'B')
+        rows['V01/B']['effective'] = False
         rows['V02/C'].update(delivered=True, old_regression=None)
         self.assertEqual(choose(rows, control, pred), 'B')
         rows['V02/C'].update(delivered=False, old_regression=False)

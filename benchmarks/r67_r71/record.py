@@ -1,6 +1,8 @@
 """Stage and replay one reviewed public evidence change. No service, client or ledger calls."""
 from contextlib import contextmanager
 from copy import deepcopy
+from datetime import datetime
+from decimal import Decimal
 import fcntl
 import json
 import os
@@ -10,6 +12,10 @@ import tempfile
 
 from verify_goal import canonical, integer, object_digest, parse, require, sha
 from . import cases, verify, verify_plan as plan
+
+# Canonical consent.json from 22849eb. The account, recipients, permitted
+# materials and exclusions are part of this grant, not just the budget.
+CONSENT = '7e3735ce4b216718676274d7db152164a26dfa1ffce63f2d141f350ffb7b3117'
 
 
 def policy(scope):
@@ -96,24 +102,33 @@ def _manifest(audit):
 
 
 def register(root, pins, scope):
-    """Bind audited, already sealed commitments to the signed-off round. No guest release."""
+    """Bind sealed commitments to the exact grant and the digest of a private scope review."""
     root = Path(root)
     audit = verify._audit(root)
     require(audit.remaining[0] == 'D' and audit.authorized is None and not audit.history,
             'registration unavailable')
     grant = plan.read(root/'consent.json')
     approval = parse(grant)
-    require(approval['round'] == plan.ROUND and approval['max_requests'] == plan.LIMITS['max_requests']
+    require(object_digest(approval) == CONSENT, 'changed round consent')
+    terms = policy(scope)
+    window = [int(datetime.fromisoformat(t).timestamp()) * 1000 for t in approval['authorized_window_utc']]
+    units = Decimal(1) / Decimal(terms['unit_cny'])
+    prices = {k: Decimal(v)*units/10**6 for k, v in approval['price_ceiling_cny_per_million'].items()}
+    require(approval['round'] == plan.ROUND and window == [plan.SERVICE_START, plan.SERVICE_END]
+            and all(approval[k] == terms[k] for k in ('account', 'model', 'api_model', 'effort',
+                                                    'max_requests', 'max_ms', 'max_replacements'))
+            and approval['max_protocol_requests'] == plan.MAX_PROTOCOL_REQUESTS
             and approval['first_attempts'] == len(cases.order()) and approval['cases'] == len(cases.levels())
-            and approval['total_cny'] * 100000000 == plan.LIMITS['total_units']
-            and approval['trial_cny'] * 100000000 == plan.LIMITS['trial_units']
-            and approval['model'] == plan.SERVICE['model'] and approval['effort'] == plan.SERVICE['effort']
+            and approval['total_cny'] * units == terms['total_units']
+            and approval['trial_cny'] * units == terms['trial_units']
+            and Decimal(approval['max_reservation_per_request_cny']) * units == terms['hold_units']
+            and prices == terms['reserve_rates']
             and pins['order'] == cases.order(), 'different authorization or schedule')
     m = _manifest(audit)
-    m.update(tasks=pins['tasks'], policy=policy(scope))
+    m.update(tasks=pins['tasks'], policy=terms)
     m['plan_sha256'] = plan.plan_digest(m)
     auth = dict(round=plan.ROUND, approved_ms=plan.SERVICE_START, plan_sha256=m['plan_sha256'],
-                grant_sha256=sha(grant), scope=scope)
+                grant_sha256=sha(grant))
     data = _json(auth)
     m['authorization_sha256'] = sha(data)
     return _publish(root, audit, 'manifest.json', _json(m), {'authorization.json': data})

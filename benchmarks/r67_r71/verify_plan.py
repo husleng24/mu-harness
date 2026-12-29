@@ -126,6 +126,8 @@ def version_id(version, arm):
         label(version['release'])
     else:
         fingerprint(version['commit'], 40)
+        # The separate transport build cannot identify the unmodified CLI.
+        fingerprint(version.get('product_sha256'))
     return object_digest(version)
 
 
