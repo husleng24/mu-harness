@@ -1,6 +1,6 @@
 #ifndef MU_ACTION_COMMAND_H
 #define MU_ACTION_COMMAND_H
-#include "environment.h"
+#include "env.h"
 #include "shared/json.h"
 
 /** @file command.h

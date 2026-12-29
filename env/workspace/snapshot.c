@@ -156,7 +156,7 @@ int mu_local_text(const unsigned char *p, size_t n)
     return mu_text_prefix(p, n, n) == n;
 }
 
-int mu_workspace_directory(mu_environment_t *files, const char *relative)
+int mu_workspace_directory(mu_env_t *files, const char *relative)
 {
     /* A dup would share the root directory cursor with later enumerations. */
     if (strcmp(relative, ".") == 0) return openat(files->root, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
@@ -216,7 +216,7 @@ done:
     return result;
 }
 
-int mu_target_parent(mu_environment_t *files, const char *name, char *path, char **leaf)
+int mu_target_parent(mu_env_t *files, const char *name, char *path, char **leaf)
 {
     char *slash;
     strcpy(path, name);
@@ -241,7 +241,7 @@ mu_text_result_t mu_local_snapshot(int inspected, const struct stat *before, con
     return result;
 }
 
-mu_file_range_t mu_environment_range(mu_environment_t *env, const char *path,
+mu_file_range_t mu_env_range(mu_env_t *env, const char *path,
     uint64_t offset, const mu_cancel_t *cancel, unsigned char *buffer, size_t capacity)
 {
     mu_file_range_t r = {.status=MU_RANGE_INVALID};
@@ -352,7 +352,7 @@ mu_workspace_result_t mu_workspace_read_bytes(const char *workspace, const mu_wo
     return read_bytes(-1, workspace, expected, path, cancel, buffer, capacity, size, opened, error);
 }
 
-mu_workspace_result_t mu_environment_read(mu_environment_t *env, const char *path,
+mu_workspace_result_t mu_env_read(mu_env_t *env, const char *path,
     const mu_cancel_t *cancel, char *buffer, size_t capacity, size_t *size, const char **error)
 {
     if (env->stage && (*error = mu_stage_check(env->stage, cancel)) != NULL) {

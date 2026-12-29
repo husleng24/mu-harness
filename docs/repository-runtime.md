@@ -27,7 +27,7 @@
 
 - 调用者选择互不嵌套、无别名的原仓库和交付根，以及另一文件系统上的私有任务目录。四个新鲜的 `0700` 子目录为 `workspace`、`scratch`、`frozen`、`check`。后两者只在核验阶段作为 `/workspace`、`/scratch` 使用。候选命令与核验命令串行借用同一专属资源组；前一个启动者尚未回收时，即使组暂时为空也不能释放租约。部署方保持挂载、身份和配额不变。
 - 默认清单只接受 1..64 个已有的无 NUL UTF-8 文本文件。单文件上限 256 KiB。`version_bytes` 为 0 时每版最多 65,536 字节，显式配置范围为 1..524,288 字节。原始版和候选版分别计各文件字节之和，不含终止符。路径少于 256 字节、最多 12 层，各分量仅用 ASCII 字母、数字、`_`、`.`、`-`，不能以 `.` 或 `-` 开头。私有副本文件为 `0600`。不复制 Git 元数据或权限，默认只交付原路径上的内容编辑，显式路径授权见 R37，不交付模式变化。每个有差异的文件给出覆盖全文件的 unified diff：共同首尾行作上下文，中间整段替换，不求最小编辑。超过 256 KiB 的补丁拒绝，不节选。
-- Linux 调用者须设置 `no_new_privs`，无有效、许可或可继承的 capabilities。组必须是未冻结的空 `domain` 叶节点，控制文件按 [`runtime.h`](../environment/runtime.h) 的值配置，应用能写 `cgroup.kill`、`cgroup.procs` 并有从当前组迁入的权限。不能只凭 `populated 0` 推断没有子组。要求内核、隔离器支持实际使用的命名空间、禁止后续用户命名空间、只读挂载及描述符操作。准入通过不表示安装成功；`started` 和退出码描述启动进程，不证明项目程序运行过。
+- Linux 调用者须设置 `no_new_privs`，无有效、许可或可继承的 capabilities。组必须是未冻结的空 `domain` 叶节点，控制文件按 [`runtime.h`](../env/runtime.h) 的值配置，应用能写 `cgroup.kill`、`cgroup.procs` 并有从当前组迁入的权限。不能只凭 `populated 0` 推断没有子组。要求内核、隔离器支持实际使用的命名空间、禁止后续用户命名空间、只读挂载及描述符操作。准入通过不表示安装成功；`started` 和退出码描述启动进程，不证明项目程序运行过。
 
 ## 接入方式
 
@@ -40,7 +40,7 @@
 ### 调用者管理仓库
 
 1. 独立应用链接 [`mu_repository`](../app/coding/repository.h)。把受信配置和显式清单传给 `mu_repository_open`，出错仍须关闭非空 owner。`mu_repository_candidate` 只借出工作区、身份和租约。**获取失败就停止**，不能把 NULL 当普通环境继续执行。
-2. 无模型调用可直接用 [`mu_environment_open`](../environment/environment.h) 和原生操作。原生只读配置须令 `timeout_ms=0`、`write=0`、`logs=NULL`。原生接口单独关闭写入并不禁用执行。需要 Agent 时，把上述三项分别传给 [`mu_task_options_t`](../app/coding/task.h) 的 `workspace`、`workspace_id`、`runtime`。设置 `require_runtime`，沿用上面的读取、执行、期限和授权要求。通过 `mu_task_open`、`mu_task_run`、`mu_task_settlement`、`mu_task_close` 执行一次。保留每次错误，清理未确认时不再工作。
+2. 无模型调用可直接用 [`mu_env_open`](../env/env.h) 和原生操作。原生只读配置须令 `timeout_ms=0`、`write=0`、`logs=NULL`。原生接口单独关闭写入并不禁用执行。需要 Agent 时，把上述三项分别传给 [`mu_task_options_t`](../app/coding/task.h) 的 `workspace`、`workspace_id`、`runtime`。设置 `require_runtime`，沿用上面的读取、执行、期限和授权要求。通过 `mu_task_open`、`mu_task_run`、`mu_task_settlement`、`mu_task_close` 执行一次。保留每次错误，清理未确认时不再工作。
 3. 结束所有借用后，单独授权 `mu_repository_review` 的检查 argv。检查可见候选，不得在命令中传凭据或私有预期。应用要求退出 0、完整 stdout 与私有期望逐字节一致（至多 2048 字节）、无 stderr。检查的有效性取决于调用者设计的判据。审阅补丁时按不可信文本安全展示，另存完整批准字节、目标目录身份和文件名。
 4. 拒绝时直接关闭；确认后才能调用一次 `mu_repository_publish`。检查诊断和 `mu_replacement_t`：`applied=1/0/-1` 分别表示已生效、未替换、未知，`durable` 表示两次同步均获确认，不代表存储介质永久可靠。失败时不得自动重试。`mu_repository_reconcile` 不依赖原进程或 owner，只核对当前目标，不证明原作者、原回执或持久性。`mu_repository_close` 失败保留 owner 仅供清理。最后由部署方销毁资源。
 
@@ -48,7 +48,7 @@
 
 `confined_failure` 仅表示受限启动者正常非零退出，未发生启动错误、取消、超时、信号退出、管道缺口或清理失败；不证明项目命令执行或候选未变。保留字节的截断与排空失败不同。此事实连同匹配且已持久发布的错误观察才允许[账本](memory.md#91-执行顺序)继续；披露、编辑和重测仍分别审批。未决写入和外部发布无此例外。
 
-**按范围处理日志。** 普通 `read_job` 的[留存规则](tools.md#read_job)不变。仓库 `bash` 可另带下面的 `evidence`，原生接口为 `mu_environment_analyze`。授权必须覆盖整个程序、同任务日志、流和精确字节范围；不能从读取一页推导披露权限。
+**按范围处理日志。** 普通 `read_job` 的[留存规则](tools.md#read_job)不变。仓库 `bash` 可另带下面的 `evidence`，原生接口为 `mu_env_analyze`。授权必须覆盖整个程序、同任务日志、流和精确字节范围；不能从读取一页推导披露权限。
 
 ```json
 {"cwd":".","command":"awk -f /scratch/filter /evidence","evidence":{"job":"0123456789abcdef","stream":"stdout","offset":2048,"length":8000}}
@@ -80,7 +80,7 @@ python3 -IB tests/coding/repository.py --disposable-vm /tmp/build/test_repositor
 
 - 至多 1024 个路径，`version_bytes` 为 0 时每版 16 MiB，显式值 1..16,777,216。相对 A 可多容纳 462 个路径和 9,919,387 字节，给测试夹具、用户改动及新增文件留出余量。两版字节区按选择的总量各分配一次，外加每文件的终止符、清单和一个不超过 1 MiB 加终止符的复核缓冲。所有权留在受信进程。即使文件数增加也不按路径对分配内存。
 - 未授权编辑、删除或改名的依赖可含任意字节，每项最多 1 MiB。候选命令能写自己的副本，改变任何依赖字节都会使审阅失败。复制和复核都使用实际长度，包含 NUL 之后的内容。可交付文件、补丁、模型文本和证据窗口仍用原限制。依赖字节不会自动发给模型。
-- 两份租约都按 [完整构建配置](../environment/runtime.h)准入。临时盘最多 160 MiB、8192 个 inode，`memory.max` 为 805306368，`cpu.max` 为 `400000 100000`，交换空间、任务数与权限要求不变。单命令和独立检查都不得超过 180 秒。独立检查仍要求完整准确的短输出和空错误流，构建产物留在各自临时区。
+- 两份租约都按 [完整构建配置](../env/runtime.h)准入。临时盘最多 160 MiB、8192 个 inode，`memory.max` 为 805306368，`cpu.max` 为 `400000 100000`，交换空间、任务数与权限要求不变。单命令和独立检查都不得超过 180 秒。独立检查仍要求完整准确的短输出和空错误流，构建产物留在各自临时区。
 - 无变更也须经过完整冻结、私有判据和复核。通过时返回持有租约的审阅对象、空补丁指针和零个操作，只能关闭，不能发布。存在差异时沿用单次发布契约。
 
 客机套件的 `build-*` 用例覆盖超过 64 个输入、1 MiB 二进制依赖、单项及总量边界、依赖缺失或变化、源漂移、无差异核验和文本修改。它们检查仓库接口。完整产品构建和全量 CTest 需要对同一清单另行验收。

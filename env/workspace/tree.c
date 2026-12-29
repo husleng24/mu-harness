@@ -58,7 +58,7 @@ int mu_workspace_exact(const char *root, const mu_workspace_id_t *id, const char
     return fd >= 0 && inventory(fd, path, 0, paths, count, &seen) && seen == count;
 }
 
-int mu_workspace_parents(mu_environment_t *env, const char *path)
+int mu_workspace_parents(mu_env_t *env, const char *path)
 {
     int fd, ok = 1;
     char copy[MU_WORKSPACE_PATH_CAP], *part, *slash;

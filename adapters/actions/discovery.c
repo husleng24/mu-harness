@@ -107,7 +107,7 @@ static int finish(rows_t *rows, const mu_scan_result_t *s)
     return 1;
 }
 
-int mu_discovery_execute(mu_environment_t *env, mu_local_operation_t op, const mu_request_t *request, const mu_cancel_t *cancel,
+int mu_discovery_execute(mu_env_t *env, mu_local_operation_t op, const mu_request_t *request, const mu_cancel_t *cancel,
                          char output[MU_LOCAL_OUTPUT_CAP], mu_tool_output_t *out)
 {
     static const char header[] = "{\"matches\":[";

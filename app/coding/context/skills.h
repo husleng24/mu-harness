@@ -1,6 +1,6 @@
 #ifndef MU_SKILLS_H
 #define MU_SKILLS_H
-#include "environment.h"
+#include "env.h"
 typedef struct mu_skills mu_skills_t;
 #define MU_SKILL_MANUAL "SKILL.md"
 

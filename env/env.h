@@ -1,11 +1,11 @@
-#ifndef MU_ENVIRONMENT_H
-#define MU_ENVIRONMENT_H
+#ifndef MU_ENV_H
+#define MU_ENV_H
 #include "workspace/snapshot.h"
 #include "workspace/stage.h"
 #include "evidence/log.h"
 #include "runtime.h"
 
-/** @file environment.h
+/** @file env.h
  * @brief Local, serialized access to a pinned workspace and optional execution.
  * This interface is for trusted callers, not an authorization mechanism.
  * No operation starts implicitly. Callers supply live, non-overlapping storage
@@ -18,7 +18,7 @@
 /** Allow a full 64 KiB script plus the fixed interpreter arguments and NULs. */
 #define MU_PROGRAM_BYTES (65536u + 128u)
 
-typedef struct mu_environment mu_environment_t;
+typedef struct mu_env mu_env_t;
 typedef struct {
     const char *workspace; /**< Absolute path, no symlink traversal. */
     const mu_workspace_id_t *identity; /**< Check before use, optional except for restricted execution. */
@@ -27,7 +27,7 @@ typedef struct {
     mu_jobs_t *logs; /**< Optional retained foreground evidence. Borrow exclusively through close. */
     mu_stage_t *stage; /**< Optional admitted restricted stage. Borrow exclusively through close. */
     mu_runtime_t *runtime; /**< Alternative Linux lease. Exclusive, pinned identity. 1..30000 ms (full build 1..180000) foreground only, or zero for read-only without logs. */
-} mu_environment_config_t;
+} mu_env_config_t;
 
 /** Open an owner or return NULL without starting work. Configuration strings
  * and identity are copied or consumed. Ordinary execution has the caller's OS
@@ -38,17 +38,17 @@ typedef struct {
  * program write access. Both modes require cwd "." and forbid background jobs.
  * Callers also check drift at approval and publication boundaries.
  * Unsupported restrictions fail closed. */
-mu_environment_t *mu_environment_open(const mu_environment_config_t *config);
+mu_env_t *mu_env_open(const mu_env_config_t *config);
 /** Check a proposed exclusive borrow against this owner's actual root,
  * native grants, deadline, logs and restriction. Reopen the named root to
  * reject a stale binding. Nonzero means an exact match, not authorization. */
-int mu_environment_matches(const mu_environment_t *env, const mu_environment_config_t *config);
+int mu_env_matches(const mu_env_t *env, const mu_env_config_t *config);
 /** Close after outstanding calls. NULL succeeds. Nonzero retains the owner
  * for cleanup only. The caller releases any borrowed log owner separately. */
-int mu_environment_close(mu_environment_t *env);
+int mu_env_close(mu_env_t *env);
 /** Read one complete regular file relative to the pinned root. Same byte,
  * capacity, cancellation and error contract as mu_workspace_read_bytes. */
-mu_workspace_result_t mu_environment_read(mu_environment_t *env, const char *path,
+mu_workspace_result_t mu_env_read(mu_env_t *env, const char *path,
     const mu_cancel_t *cancel, char *buffer, size_t capacity, size_t *size, const char **error);
 
 typedef struct {
@@ -62,7 +62,7 @@ typedef struct {
  * inspected file before rename. Replacement is NOT a compare-and-swap; exclude
  * competing writers. The result always describes this attempt, including
  * cancellation after rename. Never retries. Review uncertain effects locally. */
-mu_replacement_t mu_environment_replace(mu_environment_t *env, const char *path,
+mu_replacement_t mu_env_replace(mu_env_t *env, const char *path,
     const char *expected, const char *replacement, const mu_cancel_t *cancel);
 
 typedef struct {
@@ -107,14 +107,14 @@ int mu_program_valid(const char *cwd, const char *const *argv, size_t *bytes);
  * With a log owner, streams exceeding the prefix retain bounded originals.
  * In repository mode started and exit describe the enforcing launcher;
  * nonzero exit may include failure before the project program ran. */
-int mu_environment_run(mu_environment_t *env, const char *cwd, const char *const *argv,
+int mu_env_run(mu_env_t *env, const char *cwd, const char *const *argv,
     const mu_cancel_t *cancel, mu_execution_t *result);
-/** As mu_environment_run, but requires a repository runtime, a foreground
+/** As mu_env_run, but requires a repository runtime, a foreground
  * log and separate caller authorization for this exact source and program.
  * Exposes only a read-only copy at /evidence for this invocation. Rejects
  * incomplete or missing ranges before launch; does not renew the log.
  * The program can copy disclosed bytes. In this mode started and exit refer
  * to the enforcing launcher, not proof of project execution or acceptance. */
-int mu_environment_analyze(mu_environment_t *env, const mu_log_span_t *source,
+int mu_env_analyze(mu_env_t *env, const mu_log_span_t *source,
     const char *cwd, const char *const *argv, const mu_cancel_t *cancel, mu_execution_t *result);
 #endif

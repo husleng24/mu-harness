@@ -27,7 +27,7 @@ struct mu_repository {
     const mu_repository_config_t *config;
     root_t work, frozen;
     mu_runtime_t *candidate, *verifier;
-    mu_environment_t *active;
+    mu_env_t *active;
     int admitted, sealed, reviewed;
     size_t version_bytes, count, operation_count;
     const char **paths, **visible;
@@ -177,7 +177,7 @@ static int sample(const mu_repository_t *r, const char *root, const mu_workspace
 
 static int release(mu_repository_t *r)
 {
-    if (mu_environment_close(r->active)) return 1;
+    if (mu_env_close(r->active)) return 1;
     r->active = NULL;
     return 0;
 }
@@ -186,7 +186,7 @@ static int populate(mu_repository_t *r, const root_t *root, const version_t *v, 
 {
     size_t i;
     r->active =
-        mu_environment_open(&(mu_environment_config_t){.workspace = root->path, .identity = &root->id, .write = 1});
+        mu_env_open(&(mu_env_config_t){.workspace = root->path, .identity = &root->id, .write = 1});
     if (!r->active) return 0;
     for (i = 0; i < r->count; ++i) {
         const char *path = r->paths[i];
@@ -196,7 +196,7 @@ static int populate(mu_repository_t *r, const root_t *root, const version_t *v, 
         if (dependency(r->config, i))
             result = mu_workspace_seed(r->active, path, v->data[i], v->size[i], cancel);
         else
-            result = mu_environment_replace(r->active, path, NULL, v->data[i], cancel);
+            result = mu_env_replace(r->active, path, NULL, v->data[i], cancel);
         if (result.error || result.cleanup_error || !result.durable || result.applied != 1) return 0;
     }
     return !release(r) && contents(root, r, v);
@@ -436,11 +436,11 @@ const char *mu_repository_review(mu_repository_t *r, const char *const *argv, co
         return "Empty, unsupported or unauthorized repository difference";
     if (!populate(r, &r->frozen, &r->checked, cancel) || !unchanged(r, cancel))
         return "Cannot freeze repository version";
-    r->active = mu_environment_open(&(mu_environment_config_t){
+    r->active = mu_env_open(&(mu_env_config_t){
         .workspace = r->frozen.path, .identity = &r->frozen.id, .runtime = r->verifier,
         .timeout_ms = r->config->full_build ? 180000 : 30000});
     if (!r->active) return "Cannot bind verifier";
-    failed = mu_environment_run(r->active, ".", argv, cancel, facts);
+    failed = mu_env_run(r->active, ".", argv, cancel, facts);
     if (release(r) || failed) return "Verifier cleanup incomplete";
     if (facts->error || !facts->started || facts->code || facts->incomplete || facts->streams[0].omitted ||
         facts->streams[1].size || facts->streams[1].omitted || facts->streams[0].size != strlen(expected) ||
@@ -475,10 +475,10 @@ const char *mu_repository_publish(mu_repository_t *r, const mu_cancel_t *cancel,
     r->reviewed = 0;
     c = r->config;
     if (!cancel || !unchanged(r, cancel) || !absent(c, cancel)) return "Repository or destination changed";
-    r->active = mu_environment_open(
-        &(mu_environment_config_t){.workspace = c->destination, .identity = &c->destination_id, .write = 1});
+    r->active = mu_env_open(
+        &(mu_env_config_t){.workspace = c->destination, .identity = &c->destination_id, .write = 1});
     if (!r->active) return "Cannot bind delivery destination";
-    *effect = mu_environment_replace(r->active, c->patch, NULL, r->patch, cancel);
+    *effect = mu_env_replace(r->active, c->patch, NULL, r->patch, cancel);
     if (release(r)) return "Delivery environment cleanup incomplete; inspect publication facts";
     if (effect->error || effect->cleanup_error || effect->applied != 1 || !effect->durable)
         return "Patch delivery unconfirmed; inspect publication facts";

@@ -1,6 +1,6 @@
 #ifndef MU_WORKSPACE_OPERATIONS_H
 #define MU_WORKSPACE_OPERATIONS_H
-#include "environment.h"
+#include "env.h"
 #include <sys/types.h>
 #include <sys/stat.h>
 
@@ -12,7 +12,7 @@ typedef struct {
     int overflow;
 } mu_capture_t;
 /* Local inventory requires exact stdout, not a truncated display. */
-const char *mu_environment_collect(mu_environment_t *env, const char *const *argv,
+const char *mu_env_collect(mu_env_t *env, const char *const *argv,
                                    const mu_cancel_t *cancel, mu_capture_t *capture);
 int mu_workspace_root(const char *workspace, const mu_workspace_id_t *expected, mu_workspace_id_t *opened);
 /* A private copy must contain exactly the distinct listed files (0600,
@@ -27,14 +27,14 @@ int mu_workspace_conflict(const char *a, const char *b);
 int mu_workspace_vacant(const char *root, const mu_workspace_id_t *id, const char *path, const mu_cancel_t *cancel);
 /* Trusted copy only, unopened destination in an unrestricted private
  * bootstrap view. Exclusive creation; identical sync and cleanup facts as
- * mu_environment_replace. Never expose to actions or use for export. */
+ * mu_env_replace. Never expose to actions or use for export. */
 #define MU_WORKSPACE_DEPENDENCY_CAP (1024u * 1024u)
-mu_replacement_t mu_workspace_seed(mu_environment_t *env, const char *path, const char *data, size_t size,
+mu_replacement_t mu_workspace_seed(mu_env_t *env, const char *path, const char *data, size_t size,
     const mu_cancel_t *cancel);
 /* Create missing private ancestors during trusted bootstrap, never via a
  * restricted action view. Nonzero on success; failures can leave directories. */
-int mu_workspace_parents(mu_environment_t *env, const char *path);
-int mu_workspace_directory(mu_environment_t *env, const char *relative);
+int mu_workspace_parents(mu_env_t *env, const char *path);
+int mu_workspace_directory(mu_env_t *env, const char *relative);
 int mu_readable_file(int inspected);
 int mu_local_inspect(int parent, const char *name);
 int mu_local_path(const char *path);

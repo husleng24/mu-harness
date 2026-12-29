@@ -1,7 +1,7 @@
 #include "task.h"
 #include "agents.h"
 #include "actions/local_tools.h"
-#include "coding_env.h"
+#include "task_resources.h"
 #include "decision_local.h"
 #include "context/skills.h"
 #include "workspace/changes.h"
@@ -18,7 +18,7 @@ struct mu_task {
     mu_rule_view_t rules;
     mu_tool_adapter_t tools;
     mu_model_adapter_t model;
-    mu_coding_env_t env;
+    mu_task_resources_t resources;
     mu_candidate_t *candidate;
     mu_local_scope_t scope;
     void *unclosed_tool, *unclosed_model;
@@ -259,7 +259,7 @@ static mu_context_result_t prepare_task(const mu_task_options_t *options, mu_tur
         *error = "No skill directory enabled";
         (void)mu_task_close(t); return MU_CONTEXT_ERROR;
     }
-    *error = mu_coding_env_bind(&t->env, options, t->local.expected, &t->scope);
+    *error = mu_task_resources_bind(&t->resources, options, t->local.expected, &t->scope);
     if (*error) { (void)mu_task_close(t); return MU_CONTEXT_ERROR; }
     *task = t; *error = NULL; return MU_CONTEXT_OK;
 }
@@ -270,15 +270,15 @@ static mu_context_result_t open_view(mu_task_t *t, mu_task_t **out, const char *
     mu_local_selection_t *s = &t->local;
     if (t->scope.exec && !t->scope.jobs) {
         /* A narrower turn cannot use the parent's background inventory. */
-        t->env.jobs = mu_jobs_log_open();
-        if (!t->env.jobs) goto failed;
-        t->scope.jobs = t->env.jobs;
+        t->resources.jobs = mu_jobs_log_open();
+        if (!t->resources.jobs) goto failed;
+        t->scope.jobs = t->resources.jobs;
     }
-    s->environment = mu_environment_open(&(mu_environment_config_t){
+    s->env = mu_env_open(&(mu_env_config_t){
         .workspace=s->workspace, .identity=s->expected, .write=t->scope.write,
         .timeout_ms=t->scope.exec ? s->process_timeout_ms : 0,
         .logs=t->scope.jobs, .stage=s->stage, .runtime=s->runtime});
-    if (!s->environment) goto failed;
+    if (!s->env) goto failed;
     *out = t;
     return MU_CONTEXT_OK;
 failed:
@@ -352,19 +352,19 @@ failed:
     return rc;
 }
 mu_task_context_t *mu_task_context(mu_task_t *task) { return &task->context; }
-mu_changes_t *mu_task_changes(mu_task_t *task) { return task->env.changes; }
+mu_changes_t *mu_task_changes(mu_task_t *task) { return task->resources.changes; }
 const char *mu_task_warnings(mu_task_t *task) { return mu_skills_warnings(task->local.catalog); }
-mu_jobs_t *mu_task_jobs(mu_task_t *task) { return task->env.jobs; }
+mu_jobs_t *mu_task_jobs(mu_task_t *task) { return task->resources.jobs; }
 mu_candidate_t *mu_task_candidate(mu_task_t *task) { return task->candidate; }
-mu_mcp_t *mu_task_mcp(mu_task_t *task) { return task->env.mcp; }
+mu_mcp_t *mu_task_mcp(mu_task_t *task) { return task->resources.mcp; }
 const char *mu_task_start_service(mu_task_t *t)
 {
     const char *error;
-    if (!t->storage.kernel || t->used || !t->env.mcp || t->service_attempted)
+    if (!t->storage.kernel || t->used || !t->resources.mcp || t->service_attempted)
         return "No pending service startup";
     t->service_attempted = 1;
-    error = mu_coding_env_start(&t->scope, &t->config.cancel);
-    if (mu_coding_env_record(t->env.mcp, t->env.jobs, t->scope.receipt))
+    error = mu_task_resources_start(&t->scope, &t->config.cancel);
+    if (mu_task_resources_record(t->resources.mcp, t->resources.jobs, t->scope.receipt))
         error = "Cannot confirm service status";
     t->settlement = error;
     return error;
@@ -384,13 +384,13 @@ const char *mu_task_require(mu_task_t *t, const char *track, const char *actual,
     const char *reference, int feedback)
 {
     const char *error;
-    if (t->used || !t->storage.kernel || !t->env.changes || t->actual ||
+    if (t->used || !t->storage.kernel || !t->resources.changes || t->actual ||
         (!actual != !reference) || (feedback && (!actual || !t->scope.write)))
         return "Invalid task check selection";
-    error = track ? mu_changes_track(t->env.changes, track) : NULL;
+    error = track ? mu_changes_track(t->resources.changes, track) : NULL;
     if (error || !actual) return error;
-    error = feedback ? mu_changes_select_feedback(t->env.changes, actual, reference) :
-        mu_changes_select(t->env.changes, actual, reference);
+    error = feedback ? mu_changes_select_feedback(t->resources.changes, actual, reference) :
+        mu_changes_select(t->resources.changes, actual, reference);
     if (!error) { t->actual = actual; t->reference = reference; }
     return error;
 }
@@ -400,10 +400,10 @@ const char *mu_task_inspect(mu_task_t *t, int detail, char *text, size_t capacit
     const char *error;
     int checked;
     *complete = 0;
-    if (!t->used || !t->storage.kernel || !t->env.changes) return "No dispatched task report";
+    if (!t->used || !t->storage.kernel || !t->resources.changes) return "No dispatched task report";
     if (t->settlement) return t->settlement;
-    checked = !t->actual || mu_changes_check(t->env.changes, t->actual, t->reference) == MU_CHECK_PASS;
-    error = mu_changes_report(t->env.changes, NULL, detail, text, capacity, &status);
+    checked = !t->actual || mu_changes_check(t->resources.changes, t->actual, t->reference) == MU_CHECK_PASS;
+    error = mu_changes_report(t->resources.changes, NULL, detail, text, capacity, &status);
     *complete = !error && checked && !status.incomplete;
     return error;
 }
@@ -486,7 +486,7 @@ mu_result_t mu_task_run(mu_task_t *task, const mu_session_config_t *config,
     mu_agents_end(task->scope.delegate);
     /* Do not let a still-running writer invalidate the final inspection.
      * A turn borrowing a conversation's resources never enters this path. */
-    if (mu_coding_env_stop(task->env.mcp, task->env.jobs, task->scope.receipt))
+    if (mu_task_resources_stop(task->resources.mcp, task->resources.jobs, task->scope.receipt))
         task->settlement = "Cannot confirm task process cleanup or status";
     if (rc == MU_OK) {
         task->unclosed_tool = result->main.unclosed_tool;
@@ -511,9 +511,9 @@ int mu_task_close(mu_task_t *task)
     if (task->unclosed_tool && task->tools.close(task->unclosed_tool) == 0) task->unclosed_tool = NULL;
     if (task->unclosed_model && task->model.close(task->unclosed_model) == 0) task->unclosed_model = NULL;
     if (task->unclosed_tool || task->unclosed_model) return 1;
-    if (mu_environment_close(task->local.environment)) return 1;
-    task->local.environment = NULL;
-    if (mu_coding_env_close(&task->env) || mu_candidate_close(task->candidate)) return 1;
+    if (mu_env_close(task->local.env)) return 1;
+    task->local.env = NULL;
+    if (mu_task_resources_close(&task->resources) || mu_candidate_close(task->candidate)) return 1;
     mu_skills_close(task->local.catalog);
     mu_task_context_close(&task->context);
     mu_task_storage_close(&task->storage);

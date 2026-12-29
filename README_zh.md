@@ -41,7 +41,7 @@ flowchart TB
 
 [C 示例](examples/minimal.c)用三步完成任务。模型发起查询，宿主调用已获授权的工具，模型根据返回值作答。
 
-要把 μ 嵌入自己的程序，向 [`mu_host_run`](include/mu_host.h) 传入自己的适配器、存储和授权策略即可。不需要 Agent 时，也可以[单独构建环境](docs/build.md#接口与调用方式)，通过 [C 接口](environment/environment.h) 读取工作区、按条件替换文件或执行程序。
+要把 μ 嵌入自己的程序，向 [`mu_host_run`](include/mu_host.h) 传入自己的适配器、存储和授权策略即可。不需要 Agent 时，也可以[单独构建环境](docs/build.md#接口与调用方式)，通过 [C 接口](env/env.h) 读取工作区、按条件替换文件或执行程序。
 
 ## 快速上手
 

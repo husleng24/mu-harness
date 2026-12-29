@@ -1,5 +1,5 @@
 #include "submission.h"
-#include "coding_env.h"
+#include "task_resources.h"
 #include "decision_local.h"
 #include "mcp/mcp.h"
 #include "workspace/changes.h"
@@ -272,7 +272,7 @@ static const char *begin(mu_submission_t *s)
             error = mu_mcp_show(r->scope.mcp, 0, info, sizeof(info));
             if (!error && !p->discovered(p->context, info)) error = "Cannot display MCP discovery";
         }
-        if (error && mu_coding_env_stop(r->scope.mcp, r->scope.jobs, &s->receipt))
+        if (error && mu_task_resources_stop(r->scope.mcp, r->scope.jobs, &s->receipt))
             r->settlement = "Check MCP cleanup and task receipt.";
 #ifdef MU_WITH_STORE
         if (r->run && mu_store_checkpoint(s->store)) return "Check MCP cleanup and task receipt.";

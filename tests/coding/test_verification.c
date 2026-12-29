@@ -11,21 +11,21 @@ int main(void)
     struct stat st;
     mu_workspace_id_t id;
     mu_changes_t *report;
-    mu_environment_t *env;
+    mu_env_t *env;
     mu_cancel_t cancel = {0};
     mu_execution_t facts = {.started=1,.code=7,.error="exit"};
     CHECK(mkdtemp(root) && !chdir(root) && !stat(".",&st));
     id = (mu_workspace_id_t){(uintmax_t)st.st_dev,st.st_ino};
-    env = mu_environment_open(&(mu_environment_config_t){.workspace=root,.identity=&id,.write=1});
+    env = mu_env_open(&(mu_env_config_t){.workspace=root,.identity=&id,.write=1});
     report = mu_changes_open(root,&id);
     CHECK(env && report && mu_changes_enter(report));
-    CHECK(!mu_environment_replace(env,"ref",NULL,"42",&cancel).error);
+    CHECK(!mu_env_replace(env,"ref",NULL,"42",&cancel).error);
     CHECK(!mu_changes_select(report,"out","ref"));
     CHECK(mu_changes_check(report,"out","ref")==MU_CHECK_UNKNOWN);
-    CHECK(!mu_environment_replace(env,"out",NULL,"41",&cancel).error);
+    CHECK(!mu_env_replace(env,"out",NULL,"41",&cancel).error);
     CHECK(mu_changes_check(report,"out","ref")==MU_CHECK_FAIL);
     CHECK(mu_changes_prepare(report,"out","41",2,"42",2));
-    CHECK(!mu_environment_replace(env,"out","41","42",&cancel).error);
+    CHECK(!mu_env_replace(env,"out","41","42",&cancel).error);
     mu_changes_finish(report,14,1,1,0);
     CHECK(mu_changes_evidence(report,"out","ref").current == MU_CHECK_UNCHECKED);
     CHECK(mu_changes_check(report,"out","ref")==MU_CHECK_PASS);
@@ -46,13 +46,13 @@ int main(void)
         mu_changes_untracked(copy);
         CHECK(!mu_changes_evidence(copy,"out","ref").version && mu_changes_evidence(copy,"out","ref").history == MU_CHECK_PASS);
         CHECK(mu_changes_check(copy,"out","ref")==MU_CHECK_PASS && mu_changes_evidence(copy,"out","ref").tested > e.tested);
-        CHECK(!mu_environment_replace(env,"out","42","41",&cancel).error);
+        CHECK(!mu_env_replace(env,"out","42","41",&cancel).error);
         CHECK(!mu_changes_report(copy,NULL,0,text,sizeof(text),NULL) && !strstr(text,"matches_version"));
         CHECK(mu_changes_evidence(copy,"out","ref").current == MU_CHECK_UNKNOWN);
         CHECK(mu_changes_check(copy,"out","ref")==MU_CHECK_FAIL && !mu_changes_evidence(copy,"out","ref").version);
         mu_changes_close(copy);
     }
-    CHECK(!mu_environment_replace(env,"ref","42","41",&cancel).error);
+    CHECK(!mu_env_replace(env,"ref","42","41",&cancel).error);
     CHECK(mu_changes_check(report,"out","ref")==MU_CHECK_UNKNOWN);
     CHECK(!mu_changes_evidence(report,"out","ref").version && mu_changes_evidence(report,"out","ref").history == MU_CHECK_PASS);
     mu_changes_command(report,19,&facts);
@@ -64,6 +64,6 @@ int main(void)
     mu_changes_command(report,21,&facts);
     CHECK(!mu_changes_report(report,NULL,1,text,sizeof(text),NULL) && strstr(text,"request=21") && strstr(text,"exit=unknown"));
     mu_changes_close(report);
-    CHECK(!mu_environment_close(env) && !unlink("out") && !unlink("ref") && !chdir("/") && !rmdir(root));
+    CHECK(!mu_env_close(env) && !unlink("out") && !unlink("ref") && !chdir("/") && !rmdir(root));
     return 0;
 }

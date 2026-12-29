@@ -188,7 +188,7 @@ int mu_runtime_join(const mu_runtime_t *r)
     return n != 1;
 }
 
-int mu_runtime_settle(mu_environment_t *env)
+int mu_runtime_settle(mu_env_t *env)
 {
     mu_runtime_t *r = env->runtime;
     uint64_t start;
@@ -259,7 +259,7 @@ const char *mu_runtime_prepare(mu_runtime_t *r, mu_command_t *c)
     return unavailable;
 }
 
-int mu_runtime_settle(mu_environment_t *env)
+int mu_runtime_settle(mu_env_t *env)
 {
     return env->runtime != NULL;
 }

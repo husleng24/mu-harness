@@ -13,10 +13,10 @@ typedef struct {
     size_t size;
     mu_replacement_t result;
 } mu_target_t;
-int mu_target_parent(mu_environment_t *env, const char *name, char *path, char **leaf);
-const char *mu_target_open(mu_environment_t *env, mu_target_t *target, const char *path,
+int mu_target_parent(mu_env_t *env, const char *name, char *path, char **leaf);
+const char *mu_target_open(mu_env_t *env, mu_target_t *target, const char *path,
     int allow_create, int allow_replace, const mu_cancel_t *cancel);
-const char *mu_target_publish(mu_environment_t *env, mu_target_t *target,
+const char *mu_target_publish(mu_env_t *env, mu_target_t *target,
     const char *next, size_t size, const mu_cancel_t *cancel);
-mu_replacement_t mu_target_finish(mu_environment_t *env, mu_target_t *target, const char *error);
+mu_replacement_t mu_target_finish(mu_env_t *env, mu_target_t *target, const char *error);
 #endif

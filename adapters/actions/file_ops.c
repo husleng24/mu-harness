@@ -44,7 +44,7 @@ typedef struct version {
 } version_t;
 
 struct mu_files {
-    mu_environment_t *env;
+    mu_env_t *env;
     int track_versions, versions_recycled;
     const char *only_output; /* Borrow the selected candidate name through close. */
     review_t review;
@@ -251,7 +251,7 @@ int mu_files_read(reader_t *r, const mu_request_t *request, const mu_cancel_t *c
     char *encoded;
     *out = (mu_tool_output_t){ request->id, MU_ACTION_ERROR, {NULL, 0} };
     if (!parse(&request->data.action.action, &range) || range.length >= sizeof(r->output)) goto done;
-    sample = mu_environment_range(r->env, range.path, range.offset, cancel, content, range.length + 1);
+    sample = mu_env_range(r->env, range.path, range.offset, cancel, content, range.length + 1);
     if (sample.cleanup_error) cleanup = sample.cleanup_error;
     switch (sample.status) {
     case MU_RANGE_OK: break;
@@ -415,7 +415,7 @@ int mu_files_validate(const mu_files_t *files, const mu_action_t *action, mu_loc
     return valid ? 0 : 1;
 }
 
-void mu_files_bind(mu_files_t *files, mu_environment_t *env, int write, const char *only_output)
+void mu_files_bind(mu_files_t *files, mu_env_t *env, int write, const char *only_output)
 {
     files->env = env;
     files->track_versions = write;

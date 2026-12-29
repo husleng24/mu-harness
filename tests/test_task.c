@@ -1,7 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "check.h"
 #include "options.h"
-#include "coding_env.h"
+#include "task_resources.h"
 #include "workspace/changes.h"
 #include "actions/jobs.h"
 #include "shared/json.h"
@@ -418,10 +418,10 @@ static void overwrite_review(const char *root)
     CHECK(!t.close(owner));
 }
 
-static void coding_environment(const char *root)
+static void task_resources(const char *root)
 {
     const char *error;
-    mu_coding_env_t env = {0};
+    mu_task_resources_t resources = {0};
     mu_task_options_t o = mu_task_options_defaults();
     mu_host_config_t config = mu_task_host_config(o.steps);
     mu_task_t *task;
@@ -433,22 +433,22 @@ static void coding_environment(const char *root)
     o.workspace = root; o.workspace_id = &id; o.text = "inspect";
     o.receipt = &receipt; o.jobs = o.capture = 1;
     o.mcp_config = "not valid JSON";
-    CHECK(mu_coding_env_bind(&env, &o, &id, &o.scope));
-    CHECK(!env.changes && !env.jobs && !env.mcp);
+    CHECK(mu_task_resources_bind(&resources, &o, &id, &o.scope));
+    CHECK(!resources.changes && !resources.jobs && !resources.mcp);
     o.allow_read = 1;
-    CHECK(!mu_coding_env_bind(&env, &o, &id, &o.scope));
-    CHECK(env.changes && o.scope.changes == env.changes && !o.scope.jobs && !o.scope.mcp);
-    CHECK(!mu_changes_track(env.changes, "AGENTS.md"));
+    CHECK(!mu_task_resources_bind(&resources, &o, &id, &o.scope));
+    CHECK(resources.changes && o.scope.changes == resources.changes && !o.scope.jobs && !o.scope.mcp);
+    CHECK(!mu_changes_track(resources.changes, "AGENTS.md"));
 
     /* Failed expansion must neither publish a provisional job owner nor
      * invalidate the report already in use by the workbench. */
     o.scope.exec = 1;
-    CHECK(mu_coding_env_bind(&env, &o, &id, &o.scope));
-    CHECK(!env.jobs && !env.mcp && !o.scope.jobs && !o.scope.mcp);
-    CHECK(env.changes == o.scope.changes && !mu_changes_track(env.changes, "AGENTS.md"));
+    CHECK(mu_task_resources_bind(&resources, &o, &id, &o.scope));
+    CHECK(!resources.jobs && !resources.mcp && !o.scope.jobs && !o.scope.mcp);
+    CHECK(resources.changes == o.scope.changes && !mu_changes_track(resources.changes, "AGENTS.md"));
     o.mcp_config = "{\"name\":\"local\",\"argv\":[\"false\"],\"cwd\":\".\"}";
-    CHECK(!mu_coding_env_bind(&env, &o, &id, &o.scope));
-    CHECK(env.mcp && env.jobs && o.scope.mcp == env.mcp && o.scope.jobs == env.jobs);
+    CHECK(!mu_task_resources_bind(&resources, &o, &id, &o.scope));
+    CHECK(resources.mcp && resources.jobs && o.scope.mcp == resources.mcp && o.scope.jobs == resources.jobs);
     CHECK(mu_task_open_turn(&o, (mu_turn_input_t){.text=o.text}, &config, &task, &error) == MU_CONTEXT_OK);
     CHECK(!mu_task_changes(task) && !mu_task_jobs(task) && !mu_task_mcp(task));
     CHECK(!mu_task_close(task));
@@ -456,36 +456,36 @@ static void coding_environment(const char *root)
     CHECK(mu_task_open_turn(&o, (mu_turn_input_t){.text=o.text}, &config, &task, &error) == MU_CONTEXT_ERROR);
     CHECK(!task && strstr(error, "one-shot"));
     CHECK(mu_task_open(&o, &config, &task, &error) == MU_CONTEXT_ERROR && !task && strstr(error, "Incompatible"));
-    CHECK(o.scope.mcp == env.mcp && o.scope.jobs == env.jobs);
+    CHECK(o.scope.mcp == resources.mcp && o.scope.jobs == resources.jobs);
     o.candidate.output = NULL;
     o.scope.exec = 0;
-    CHECK(!mu_coding_env_bind(&env, &o, &id, &o.scope));
-    CHECK(!o.scope.jobs && !o.scope.mcp && env.jobs && env.mcp);
-    CHECK(!mu_coding_env_record(env.mcp, env.jobs, &receipt));
+    CHECK(!mu_task_resources_bind(&resources, &o, &id, &o.scope));
+    CHECK(!o.scope.jobs && !o.scope.mcp && resources.jobs && resources.mcp);
+    CHECK(!mu_task_resources_record(resources.mcp, resources.jobs, &receipt));
     CHECK(!receipt.live && strstr(receipt.resources, "MCP local stopped"));
-    CHECK(!mu_coding_env_close(&env) && !env.jobs && !env.mcp && !env.changes);
+    CHECK(!mu_task_resources_close(&resources) && !resources.jobs && !resources.mcp && !resources.changes);
 
     /* Inspection can bind logs before the operator enables jobs. The
      * background capability must not leak through a failed expansion. */
     o.scope = (mu_local_scope_t){.exec=1};
     o.jobs = 0;
     o.mcp_config = NULL;
-    CHECK(!mu_coding_env_bind(&env, &o, &id, &o.scope));
-    CHECK(env.jobs && o.scope.jobs == env.jobs && !mu_jobs_background(env.jobs));
+    CHECK(!mu_task_resources_bind(&resources, &o, &id, &o.scope));
+    CHECK(resources.jobs && o.scope.jobs == resources.jobs && !mu_jobs_background(resources.jobs));
     CHECK(mu_local_request(bytes("read_job"), o.scope) == MU_LOCAL_LOG);
     CHECK(mu_local_request(bytes("start_process"), o.scope) == MU_LOCAL_UNAVAILABLE);
     o.jobs = 1;
     o.mcp_config = "{";
-    CHECK(mu_coding_env_bind(&env, &o, &id, &o.scope) && !mu_jobs_background(env.jobs));
+    CHECK(mu_task_resources_bind(&resources, &o, &id, &o.scope) && !mu_jobs_background(resources.jobs));
     o.mcp_config = "{\"name\":\"local\",\"argv\":[\"false\"],\"cwd\":\".\"}";
     CHECK(mu_task_open(&o, &config, &task, &error) == MU_CONTEXT_ERROR && !task);
-    CHECK(!mu_jobs_background(env.jobs)); /* Cannot upgrade a borrowed log owner. */
-    CHECK(!mu_coding_env_bind(&env, &o, &id, &o.scope) && mu_jobs_background(env.jobs));
+    CHECK(!mu_jobs_background(resources.jobs)); /* Cannot upgrade a borrowed log owner. */
+    CHECK(!mu_task_resources_bind(&resources, &o, &id, &o.scope) && mu_jobs_background(resources.jobs));
     CHECK(mu_local_request(bytes("start_process"), o.scope) == MU_LOCAL_START);
     o.jobs = 0;
-    CHECK(!mu_coding_env_bind(&env, &o, &id, &o.scope) && !o.scope.jobs && mu_jobs_background(env.jobs));
+    CHECK(!mu_task_resources_bind(&resources, &o, &id, &o.scope) && !o.scope.jobs && mu_jobs_background(resources.jobs));
     CHECK(mu_local_request(bytes("start_process"), o.scope) == MU_LOCAL_UNAVAILABLE);
-    CHECK(!mu_coding_env_close(&env));
+    CHECK(!mu_task_resources_close(&resources));
     o.jobs = 1;
 
     /* A one-shot CLI task instead owns all three resources itself. */
@@ -553,15 +553,15 @@ static void boundaries(const char *root)
     CHECK(!stat(".", &st));
     id = (mu_workspace_id_t){(uintmax_t)st.st_dev, st.st_ino};
     s.expected = &id;
-    s.environment = mu_environment_open(&(mu_environment_config_t){.workspace=root, .identity=&id});
-    CHECK(s.environment);
+    s.env = mu_env_open(&(mu_env_config_t){.workspace=root, .identity=&id});
+    CHECK(s.env);
     t = mu_local_select(&s, (mu_local_scope_t){.write=1});
     CHECK(t.open(t.configuration, &owner) && !owner);
     t = mu_local_select(&s, (mu_local_scope_t){0});
     CHECK(!t.open(t.configuration, &owner) && !t.close(owner));
-    CHECK(mu_environment_matches(s.environment, &(mu_environment_config_t){.workspace=root, .identity=&id}));
-    CHECK(!mu_environment_close(s.environment));
-    s.environment = NULL;
+    CHECK(mu_env_matches(s.env, &(mu_env_config_t){.workspace=root, .identity=&id}));
+    CHECK(!mu_env_close(s.env));
+    s.env = NULL;
     t = mu_local_select(&s, (mu_local_scope_t){.write=1,.exec=1});
     CHECK(t.guard && !t.open(t.configuration, &owner));
     r.data.action.model_request_id = 1;
@@ -656,7 +656,7 @@ int main(void)
     CHECK(getcwd(saved, sizeof(saved)) && mkdtemp(root) && !chdir(root));
     CHECK(!mkdir("a",0700) && !mkdir("a/b",0700));
     put("AGENTS.md", "root");
-    coding_environment(root);
+    task_resources(root);
     overwrite_review(root);
     overwrite_lifecycle(root);
     overwrite_limits(root);

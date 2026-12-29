@@ -1,6 +1,6 @@
 #ifndef MU_DISCOVERY_H
 #define MU_DISCOVERY_H
-#include "environment.h"
+#include "env.h"
 /** @file discovery.h
  * @brief Bounded workspace reads on Linux and macOS without an agent/tool request.
  */
@@ -33,7 +33,7 @@ int mu_scan_valid(const mu_scan_query_t *query);
  * names only. A nonempty single-line literal opts into file reads. Skip
  * hidden names, links, special files and nested node_modules. A gap limits
  * coverage even on success. Inspect cleanup flags on any static diagnostic. */
-const char *mu_workspace_scan(mu_environment_t *env, const mu_scan_query_t *query,
+const char *mu_workspace_scan(mu_env_t *env, const mu_scan_query_t *query,
     const mu_cancel_t *cancel, mu_scan_visit_t visit, void *context, mu_scan_result_t *result);
 /** A single directory listing. Do not move the owner while using its entries. */
 typedef struct {

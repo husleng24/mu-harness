@@ -1,6 +1,6 @@
 #include "conversation.h"
 #include "agents.h"
-#include "coding_env.h"
+#include "task_resources.h"
 #include "workspace/operations.h"
 #include "evidence/log.h"
 #include <stdlib.h>
@@ -9,7 +9,7 @@
 struct mu_conversation {
     mu_task_options_t options;
     mu_workspace_id_t identity;
-    mu_coding_env_t owned;
+    mu_task_resources_t owned;
     mu_delegation_t *children;
     mu_host_storage_t storage;
     mu_host_session_t host;
@@ -61,7 +61,7 @@ static mu_conversation_t *open_conversation(const mu_task_options_t *options,
     /* A narrower conversation needs its own foreground logs, not a fresh
      * one-turn owner or the caller's wider background inventory. */
     if (!s->options.jobs && mu_jobs_background(s->options.scope.jobs)) s->options.scope.jobs = NULL;
-    *error = mu_coding_env_bind(&s->owned, &s->options, &s->identity, &s->options.scope);
+    *error = mu_task_resources_bind(&s->owned, &s->options, &s->identity, &s->options.scope);
     if (*error) { free(s); return NULL; }
     *error = "Cannot allocate bounded session storage";
     if (!mu_task_storage_init(&s->storage, &config.kernel) ||
@@ -147,13 +147,13 @@ mu_conversation_t *mu_conversation_open(const mu_task_options_t *options,
 {
     return mu_conversation_start(options, model, &(mu_conversation_binding_t){0}, error);
 }
-const char *mu_conversation_sync(mu_conversation_t *s, const mu_coding_env_t *env,
+const char *mu_conversation_sync(mu_conversation_t *s, const mu_task_resources_t *resources,
     mu_receipt_t *receipt, int force, int *saved)
 {
     size_t previous = receipt->live;
     *saved = 0;
     if (s && s->options.receipt != receipt) return "Mismatched session receipt";
-    if (mu_coding_env_record(env->mcp, env->jobs, receipt)) return "Cannot collect process status";
+    if (mu_task_resources_record(resources->mcp, resources->jobs, receipt)) return "Cannot collect process status";
 #ifdef MU_WITH_STORE
     if ((force || previous != receipt->live) && s && s->history && mu_history_position(s->history).ref.session) {
         const char *error = mu_history_save(s->history);
@@ -357,11 +357,11 @@ mu_conversation_result_t mu_conversation_run(mu_conversation_t *s, mu_turn_input
 
     /* The task can already have live processes when a follow-up fails to
      * load its context. Settle them before publishing the final receipt. */
-    if (mu_conversation_ready(s) && mu_coding_env_record(scope->mcp, scope->jobs, receipt)) {
+    if (mu_conversation_ready(s) && mu_task_resources_record(scope->mcp, scope->jobs, receipt)) {
         s->failed = 1;
         problem = "Cannot collect process status";
     }
-    if (!mu_conversation_ready(s) && mu_coding_env_stop(scope->mcp, scope->jobs, receipt))
+    if (!mu_conversation_ready(s) && mu_task_resources_stop(scope->mcp, scope->jobs, receipt))
         problem = "Cannot confirm process cleanup or status; inspect task resources";
 #ifdef MU_WITH_STORE
     if (s->history) {
@@ -374,7 +374,7 @@ mu_conversation_result_t mu_conversation_run(mu_conversation_t *s, mu_turn_input
         if (diagnostic) {
             /* Finalization can itself freeze an otherwise successful Run.
              * Stop locally, but never retry a failed journal write. */
-            if (mu_conversation_ready(s) && mu_coding_env_stop(scope->mcp, scope->jobs, receipt))
+            if (mu_conversation_ready(s) && mu_task_resources_stop(scope->mcp, scope->jobs, receipt))
                 problem = "History write failed and process cleanup is unconfirmed";
             if (!problem) problem = diagnostic;
         }
@@ -405,8 +405,8 @@ int mu_conversation_close(mu_conversation_t *s)
     s->failed = 1;
     if (s->owned.mcp || mu_jobs_background(s->owned.jobs)) {
         mu_receipt_t *receipt = s->options.receipt;
-        if (mu_coding_env_stop(s->owned.mcp, s->owned.jobs, NULL) ||
-            mu_coding_env_record(s->options.scope.mcp, s->options.scope.jobs, receipt)) return 1;
+        if (mu_task_resources_stop(s->owned.mcp, s->owned.jobs, NULL) ||
+            mu_task_resources_record(s->options.scope.mcp, s->options.scope.jobs, receipt)) return 1;
 #ifdef MU_WITH_STORE
         /* Closing a healthy session may be the first stop of its own jobs.
          * Do not synthesize a turn or retry a failed journal operation. */
@@ -418,7 +418,7 @@ int mu_conversation_close(mu_conversation_t *s)
     s->retained = NULL;
     if (mu_host_session_close(&s->host) != 0 || mu_agents_close(s->children)) return 1;
     s->children = NULL;
-    if (mu_coding_env_close(&s->owned)) return 1;
+    if (mu_task_resources_close(&s->owned)) return 1;
 #ifdef MU_WITH_STORE
     if (s->history) mu_history_track(s->history, NULL);
 #endif

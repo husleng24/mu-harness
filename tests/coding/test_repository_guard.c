@@ -117,7 +117,7 @@ static void raw_inputs(const char *work)
 {
     const size_t limit = MU_WORKSPACE_DEPENDENCY_CAP;
     char *input = malloc(limit + 1), *actual = malloc(limit + 1);
-    mu_environment_t *env = mu_environment_open(&(mu_environment_config_t){.workspace=work, .write=1});
+    mu_env_t *env = mu_env_open(&(mu_env_config_t){.workspace=work, .write=1});
     mu_replacement_t r;
     const mu_cancel_t cancel = {0};
     size_t n;
@@ -135,7 +135,7 @@ static void raw_inputs(const char *work)
           MU_WORKSPACE_OK && n == limit && !memcmp(actual, input, limit));
     CHECK(mu_workspace_read_text(work, NULL, "binary", &cancel, actual, limit + 1, &n, NULL, &why) ==
           MU_WORKSPACE_ERROR);
-    CHECK(!mu_environment_close(env));
+    CHECK(!mu_env_close(env));
     free(input);
     free(actual);
     CHECK(!unlink("work/binary"));

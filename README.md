@@ -41,7 +41,7 @@ flowchart TB
 
 The [C example](examples/minimal.c) takes three steps. The model requests a lookup, the host runs the approved tool, and the model answers using the result.
 
-To embed μ, pass your own adapters, storage and authorization policy to [`mu_host_run`](include/mu_host.h). To read a workspace, conditionally replace a file or run a program without an agent, [build the standalone environment](docs/build.md#接口与调用方式) and use [its C interface](environment/environment.h).
+To embed μ, pass your own adapters, storage and authorization policy to [`mu_host_run`](include/mu_host.h). To read a workspace, conditionally replace a file or run a program without an agent, [build the standalone environment](docs/build.md#接口与调用方式) and use [its C interface](env/env.h).
 
 ## Quick start
 

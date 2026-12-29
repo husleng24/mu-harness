@@ -1,6 +1,6 @@
 #ifndef MU_WORKSPACE_CONTENT_H
 #define MU_WORKSPACE_CONTENT_H
-#include "environment.h"
+#include "env.h"
 #include <sys/stat.h>
 
 /** @file content.h
@@ -27,7 +27,7 @@ typedef struct {
  * OK covers exactly min(capacity, file.st_size - offset), including zero at
  * EOF. Beyond EOF returns OFFSET only after read access and identity checks.
  * Ignore buffer on error. This is not a lock or a guarantee about a later open. */
-mu_file_range_t mu_environment_range(mu_environment_t *env, const char *path,
+mu_file_range_t mu_env_range(mu_env_t *env, const char *path,
     uint64_t offset, const mu_cancel_t *cancel, unsigned char *buffer, size_t capacity);
 
 /** Validate a NUL-free UTF-8 prefix of up to limit bytes. extent is the total
@@ -52,7 +52,7 @@ typedef struct {
  * ranges must be disjoint. Source, edits and result are NUL-free UTF-8 up to
  * MU_LOCAL_FILE_CAP bytes each. Capacity includes the result terminator.
  * Failure leaves output untouched. No file access or authorization: separately
- * install a reviewed result with mu_environment_replace if appropriate. */
+ * install a reviewed result with mu_env_replace if appropriate. */
 mu_edit_result_t mu_edit_text(const char *source, size_t size, const mu_text_edit_t *edits,
     size_t count, const mu_cancel_t *cancel, char *output, size_t capacity);
 #endif

@@ -12,7 +12,7 @@ on:
       - CMakeLists.txt
       - 'app/**'
       - 'host/**'
-      - 'environment/**'
+      - 'env/**'
       - 'adapters/**'
       - 'mukernel/**'
       - 'include/**'

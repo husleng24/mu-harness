@@ -171,7 +171,7 @@ static int spawn_child(pid_t *pid, const mu_command_t *command, int directory, i
 {
     posix_spawnattr_t attributes;
     posix_spawn_file_actions_t actions;
-    char *environment[] = {"PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C", NULL};
+    char *envp[] = {"PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C", NULL};
     sigset_t mask, defaults;
     pid_t child_pid;
     int rc, closed;
@@ -195,9 +195,9 @@ static int spawn_child(pid_t *pid, const mu_command_t *command, int directory, i
     if (!rc) rc = posix_spawn_file_actions_adddup2(&actions, output, 1);
     if (!rc) rc = posix_spawn_file_actions_adddup2(&actions, error, 2);
     if (!rc) {
-        rc = posix_spawn(&child_pid, first, &actions, &attributes, command->argv, environment);
+        rc = posix_spawn(&child_pid, first, &actions, &attributes, command->argv, envp);
         if (second && (rc == ENOENT || rc == ENOTDIR))
-            rc = posix_spawn(&child_pid, second, &actions, &attributes, command->argv, environment);
+            rc = posix_spawn(&child_pid, second, &actions, &attributes, command->argv, envp);
         if (!rc) *pid = child_pid;
     }
     closed = posix_spawn_file_actions_destroy(&actions);
@@ -212,7 +212,7 @@ static int spawn_child(pid_t *pid, const mu_command_t *command, int directory, i
 static void child(const mu_runtime_t *runtime, const mu_command_t *command, int directory, int input, int output,
                   int error, int report, const char *first, const char *second, int pty)
 {
-    char *environment[] = { "PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C", NULL };
+    char *envp[] = { "PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C", NULL };
     struct sigaction action = {0};
     sigset_t mask;
     int saved;
@@ -236,8 +236,8 @@ static void child(const mu_runtime_t *runtime, const mu_command_t *command, int 
     if (sigemptyset(&action.sa_mask) != 0 || sigemptyset(&mask) != 0 ||
         sigaction(SIGINT, &action, NULL) != 0 || sigaction(SIGTERM, &action, NULL) != 0 ||
         sigaction(SIGPIPE, &action, NULL) != 0 || sigprocmask(SIG_SETMASK, &mask, NULL) != 0) goto failed;
-    execve(first, command->argv, environment);
-    if (second != NULL && (errno == ENOENT || errno == ENOTDIR)) execve(second, command->argv, environment);
+    execve(first, command->argv, envp);
+    if (second != NULL && (errno == ENOENT || errno == ENOTDIR)) execve(second, command->argv, envp);
 failed:
     saved = errno;
     do { reported = write(report, &saved, sizeof(saved)); } while (reported < 0 && errno == EINTR);
@@ -281,7 +281,7 @@ static int drain(int *fd, mu_stream_t *capture, mu_process_t *process, int strea
     }
     return 0;
 }
-int mu_process_run(mu_environment_t *env, mu_command_t *command, const mu_cancel_t *cancel,
+int mu_process_run(mu_env_t *env, mu_command_t *command, const mu_cancel_t *cancel,
                    mu_execution_t *result)
 {
     mu_process_t *process = &env->process;

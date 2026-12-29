@@ -25,12 +25,12 @@ ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 \
 工具使用仓库内已有的 yyjson。默认最小构建不需要它。CMake 链接 `mu_tools`。模型构建自动包含工具，无须额外开启 `MU_BUILD_TOOLS`。
 
 - [`local_tools.h`](../adapters/actions/local_tools.h)：完整 C 契约与本地工具构造器。
-- [`snapshot.h`](../environment/workspace/snapshot.h) 和 [`discovery.h`](../environment/workspace/discovery.h)：完整快照、路径补全和有界扫描。扫描同步交付借用的条目，返回覆盖缺口和清理事实；动作层只解析查询、按容量接收整行并编码观察。
+- [`snapshot.h`](../env/workspace/snapshot.h) 和 [`discovery.h`](../env/workspace/discovery.h)：完整快照、路径补全和有界扫描。扫描同步交付借用的条目，返回覆盖缺口和清理事实；动作层只解析查询、按容量接收整行并编码观察。
 - `local_tools.c`：不可变元数据和静态分派，工具名称只有一个路由来源。
-- `file_ops.c` 处理读取、精确编辑和审阅条件；`discovery.c` 编解码发现请求与结果。根目录、安全遍历、稳定读取和文件发布在 `environment/workspace/`。
-- 动作层 `process.c` 解析命令并编码观察；`environment/execution/` 执行进程、处理信号、期限和回收。
-- [`stage.h`](../environment/workspace/stage.h) 与 [`candidate.h`](../app/coding/candidate.h)：可选的单任务受限候选区、输入快照和独立交付。
-- [`runtime.h`](../environment/runtime.h) 与 [`repository.h`](../app/coding/repository.h)：显式嵌入的 [Linux 仓库运行时、证据披露和补丁导出](repository-runtime.md)。与 Darwin 候选区互斥，不是 CLI 默认能力。
+- `file_ops.c` 处理读取、精确编辑和审阅条件；`discovery.c` 编解码发现请求与结果。根目录、安全遍历、稳定读取和文件发布在 `env/workspace/`。
+- 动作层 `process.c` 解析命令并编码观察；`env/execution/` 执行进程、处理信号、期限和回收。
+- [`stage.h`](../env/workspace/stage.h) 与 [`candidate.h`](../app/coding/candidate.h)：可选的单任务受限候选区、输入快照和独立交付。
+- [`runtime.h`](../env/runtime.h) 与 [`repository.h`](../app/coding/repository.h)：显式嵌入的 [Linux 仓库运行时、证据披露和补丁导出](repository-runtime.md)。与 Darwin 候选区互斥，不是 CLI 默认能力。
 - [`app/cli/approval.h`](../app/cli/approval.h)：参考 CLI 的逐次确认策略，不是工具或内核授权。
 
 以下调用假定已取得工作区读取许可，且 Host 已配置逐次授权回调。只读时将 `scope` 初始化为 `{0}`。
@@ -44,7 +44,7 @@ mu_tool_adapter_t tools = mu_local_select(&local, scope);
 mu_host_run(&host_config, &model, &tools, &storage, task, &result);
 ```
 
-装配不分配内存或执行 I/O。`local`、工作区字符串及引用的资源须保持有效至成功关闭。Host 仍须逐次校验和授权。编码应用每轮提供独占借用的 `local.environment`，打开动作集合时核对根目录身份、原生写入权限、执行期限、日志所有者和受限区，不能借用更宽的环境。启用执行时同时提供 `scope.jobs`。独立调用者可省略环境，适配器会在打开时创建并在关闭时释放私有环境。实际进程只在本次获准后创建。
+装配不分配内存或执行 I/O。`local`、工作区字符串及引用的资源须保持有效至成功关闭。Host 仍须逐次校验和授权。编码应用每轮提供独占借用的 `local.env`，打开动作集合时核对根目录身份、原生写入权限、执行期限、日志所有者和受限区，不能借用更宽的环境。启用执行时同时提供 `scope.jobs`。独立调用者可省略环境，适配器会在打开时创建并在关闭时释放私有环境。实际进程只在本次获准后创建。
 
 ## 工作区身份
 

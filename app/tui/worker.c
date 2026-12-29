@@ -2,7 +2,7 @@
 #include "worker.h"
 #include "shared/image_limits.h"
 #include "actions/shell.h"
-#include "coding_env.h"
+#include "task_resources.h"
 #include "context/skills.h"
 #include <errno.h>
 #include <pthread.h>
@@ -273,7 +273,7 @@ static void *execute_shell(void *context)
             error = mu_trees_accept(t->owner,t->changes,&cancel,t->text,sizeof(t->text));
             t->uncertain = mu_trees_uncertain(t->owner);
         } else error = mu_trees_review(t->owner,w->text,&cancel,t->text,sizeof(t->text),&t->pending);
-    } else if (w->service.mcp) error = mu_coding_env_start(&w->service, &cancel);
+    } else if (w->service.mcp) error = mu_task_resources_start(&w->service, &cancel);
     else error = mu_shell_run(&w->shell_config, w->text, &cancel, &w->shell, &report);
     lock(w);
     w->view.shell = report;

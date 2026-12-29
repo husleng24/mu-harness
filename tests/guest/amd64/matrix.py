@@ -18,7 +18,7 @@ import boot
 import launch
 
 SUITES = ('baseline', 'tools', 'store', 'environment', 'repository', 'repository-store', 'supervisor')
-PRODUCT = ('CMakeLists.txt', 'adapters', 'app', 'cmake', 'environment', 'host', 'include', 'mukernel', 'third_party')
+PRODUCT = ('CMakeLists.txt', 'adapters', 'app', 'cmake', 'env', 'environment', 'host', 'include', 'mukernel', 'third_party')
 SUPPORT = ('AGENTS.md', 'examples', 'tests', 'benchmarks/decision', 'benchmarks/live', 'scripts',
            'benchmarks/harbor/worker.c', 'benchmarks/harbor/delivery.sh')
 ROOT = HERE.parents[2]

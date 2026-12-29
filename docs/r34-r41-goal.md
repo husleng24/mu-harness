@@ -49,7 +49,7 @@
 
 ### R35 · Linux 自动准备与回收
 
-**做法**　 沿用 [Runtime](../environment/runtime.h) 和 [受限部署契约](repository-runtime.md)。把一次性物理资源的创建、交接、回收放在受信部署方。建议在 `app/runtime/` 集中 Linux 和 macOS 共用的装配，避免 CLI/TUI 各自处理租约。运行时继续复核身份、挂载、配额和启动条件。CLI 与工作台传同一任务选择，应用把授权的宿主根转换成清单，再绑定 `repository` 与 `require_runtime`。保留普通调用兼容性。受限的首版仅支持只读或读写执行，期限明确选择，禁止悄悄增权或缩短。
+**做法**　 沿用 [Runtime](../env/runtime.h) 和 [受限部署契约](repository-runtime.md)。把一次性物理资源的创建、交接、回收放在受信部署方。建议在 `app/runtime/` 集中 Linux 和 macOS 共用的装配，避免 CLI/TUI 各自处理租约。运行时继续复核身份、挂载、配额和启动条件。CLI 与工作台传同一任务选择，应用把授权的宿主根转换成清单，再绑定 `repository` 与 `require_runtime`。保留普通调用兼容性。受限的首版仅支持只读或读写执行，期限明确选择，禁止悄悄增权或缩短。
 
 **交互提案**　 当前 [选项解析](../app/options.c)要求宿主绝对路径，受限提交却需要清单独占指定根。建议在装配时消费 `--workspace` 与新选择 `--runtime local` 或 `--runtime restricted`，工作台在开始一次性任务前展示同一选择。原有读、写、执行开关及逐项批准各自生效。未指定时兼容既有行为并展示实际权限，受信部署可强制要求受限。可丢弃客机是部署方式，先不增加第三套动作语义。
 
@@ -67,7 +67,7 @@
 
 ### R37 · 交付包含多种文件变化的补丁
 
-**做法**　 从[精确目录检查](../environment/workspace/tree.c)和[仓库审阅](../app/coding/repository.c)出发，分别表达原始路径、允许的变化、最终实际集合。明确新旧路径与存在性，重命名需授权映射。保留完整内容及已选用户改动。先冻结再独立验证，再展示完整补丁、操作清单、目标和当前核验状态。拒绝直接关闭，批准一次只允许导出一次。主工作区保持原样。
+**做法**　 从[精确目录检查](../env/workspace/tree.c)和[仓库审阅](../app/coding/repository.c)出发，分别表达原始路径、允许的变化、最终实际集合。明确新旧路径与存在性，重命名需授权映射。保留完整内容及已选用户改动。先冻结再独立验证，再展示完整补丁、操作清单、目标和当前核验状态。拒绝直接关闭，批准一次只允许导出一次。主工作区保持原样。
 
 **验收**　 一题同时修改两个已有文件、新增、删除、重命名，覆盖空文件和无末尾换行。在另一份含同样未提交改动的基线上执行 `git apply --check` 和实际应用，逐文件、逐路径比对冻结版，未授权区不变。再测目标已存在、前缀或大小写冲突、未授权路径、链接、超限、审批后漂移、拒绝、取消及回执丢失。禁止部分导出冒充成功。效果未知时只核对原批准材料与当前目标，不重放。导出、应用和 Git 提交分开记账。
 
@@ -165,7 +165,7 @@ python3 -B -m unittest discover -s benchmarks/live
 
 ### 平台与 C 检查
 
-- 两平台各在新目录运行 Debug、`MU_BUILD_TOOLS=ON`、`MU_ENABLE_SANITIZERS=ON`，分别开关 Store，沿用构建和完整 CTest 命令。另在新目录以相同 Debug 检查配置测试 `MU_BUILD_HOST=OFF` 加 `MU_BUILD_ENVIRONMENT=ON` 的独立构建。启用 ASan 和 UBSan 的遇错停止，确认二进制实际链接和测试输出。这组 Debug 测试覆盖工具和存储。CLI/TUI 在两平台完整 Release 验证，如需对 CLI/TUI 插桩再显式开启 Codex 与 TUI。
+- 两平台各在新目录运行 Debug、`MU_BUILD_TOOLS=ON`、`MU_ENABLE_SANITIZERS=ON`，分别开关 Store，沿用构建和完整 CTest 命令。另在新目录以相同 Debug 检查配置测试 `MU_BUILD_HOST=OFF` 加 `MU_BUILD_ENV=ON` 的独立构建。启用 ASan 和 UBSan 的遇错停止，确认二进制实际链接和测试输出。这组 Debug 测试覆盖工具和存储。CLI/TUI 在两平台完整 Release 验证，如需对 CLI/TUI 插桩再显式开启 Codex 与 TUI。
 - 只在满足[专用客机条件](repository-runtime.md#离线验收)的 Linux 内运行原仓库套件，含 Store 开关两组。保留 [42 项双输入](../tests/coding/test_self_build.c)及原有故障注入。新增 R35–R38 用例必须有从干净环境复现的入口。所有启动、关闭、回收和未知效果都要核对，不能从测试进程退出码推断。
 - 终验以 F 重新构建并完成上述矩阵。若平台、依赖或身份不足，准确记录尚未验证的范围。不能以普通开发机测试替代专用客机，不能把客机 Linux 的通过写成原生 macOS 的通过。
 

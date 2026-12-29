@@ -331,8 +331,8 @@ static void trusted_run(char *const argv[], int expected_exit)
 {
     int status; pid_t pid = fork(); CHECK(pid >= 0);
     if (pid == 0) {
-        char *environment[] = {"PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C", NULL};
-        execve(argv[0], argv, environment); _exit(127);
+        char *envp[] = {"PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C", NULL};
+        execve(argv[0], argv, envp); _exit(127);
     }
     CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == expected_exit);
 }

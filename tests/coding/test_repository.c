@@ -19,14 +19,14 @@ static mu_cancel_t running;
 /* Inject missing acknowledgements, never synthesize log or patch bytes. */
 static int incomplete, lost_receipt, fail_sync, fail_cleanup, fail_reap;
 static int fail_close;
-int __real_mu_environment_close(mu_environment_t *env);
-int __wrap_mu_environment_close(mu_environment_t *env)
+int __real_mu_env_close(mu_env_t *env);
+int __wrap_mu_env_close(mu_env_t *env)
 {
     if (env && fail_close) {
         fail_close = 0;
         return 1;
     }
-    return __real_mu_environment_close(env);
+    return __real_mu_env_close(env);
 }
 
 pid_t __real_waitpid(pid_t pid, int *status, int options);
@@ -75,13 +75,13 @@ const char *__wrap_mu_jobs_read(mu_jobs_t *logs, const char *id, int stream, uin
     return error;
 }
 
-mu_replacement_t __real_mu_environment_replace(mu_environment_t *, const char *, const char *, const char *,
+mu_replacement_t __real_mu_env_replace(mu_env_t *, const char *, const char *, const char *,
                                                const mu_cancel_t *);
 
-mu_replacement_t __wrap_mu_environment_replace(mu_environment_t *env, const char *path, const char *before,
+mu_replacement_t __wrap_mu_env_replace(mu_env_t *env, const char *path, const char *before,
                                                const char *after, const mu_cancel_t *cancel)
 {
-    mu_replacement_t effect = __real_mu_environment_replace(env, path, before, after, cancel);
+    mu_replacement_t effect = __real_mu_env_replace(env, path, before, after, cancel);
     if (lost_receipt) {
         CHECK(effect.applied == 1 && effect.durable && !strcmp(path, "changes.patch"));
         effect = (mu_replacement_t){.applied = -1, .error = "acknowledgement lost"};
@@ -112,11 +112,11 @@ static void show(const mu_execution_t *r)
             r->launch_errno, r->error ? r->error : "none", (int)r->streams[1].size, r->streams[1].bytes);
 }
 
-static mu_execution_t shell(mu_environment_t *env, const char *script)
+static mu_execution_t shell(mu_env_t *env, const char *script)
 {
     const char *argv[] = {"/bin/bash", "-ec", script, NULL};
     mu_execution_t r;
-    CHECK(!mu_environment_run(env, ".", argv, &running, &r));
+    CHECK(!mu_env_run(env, ".", argv, &running, &r));
     if (r.error) show(&r);
     CHECK(!r.error && r.started && !r.code && !r.incomplete);
     return r;
@@ -132,7 +132,7 @@ static int published(void *context)
     return !access(context, F_OK);
 }
 
-static void selection(mu_environment_config_t cfg, int repository)
+static void selection(mu_env_config_t cfg, int repository)
 {
     mu_local_selection_t local = {.workspace = cfg.workspace,
                                   .expected = cfg.identity,
@@ -165,10 +165,10 @@ static void selection(mu_environment_config_t cfg, int repository)
     CHECK(!tools.close(state));
 }
 
-static void controls(mu_environment_config_t cfg, const char *group)
+static void controls(mu_env_config_t cfg, const char *group)
 {
     const char *why;
-    mu_environment_t *env;
+    mu_env_t *env;
     mu_execution_t r;
     mu_log_span_t span = {.offset = 0, .length = 4};
     const char *read[] = {"/bin/bash", "-ec", "if echo bad >>/evidence; then exit 8; fi; cat /evidence", NULL};
@@ -179,40 +179,40 @@ static void controls(mu_environment_config_t cfg, const char *group)
     selection(cfg, 0);
     selection(cfg, 1);
     {
-        mu_environment_config_t reader = cfg;
+        mu_env_config_t reader = cfg;
         reader.timeout_ms = 0;
-        CHECK(reader.write && !mu_environment_open(&reader));
+        CHECK(reader.write && !mu_env_open(&reader));
         reader.write = 0;
         reader.logs = mu_jobs_log_open();
-        CHECK(reader.logs && !mu_environment_open(&reader) && !mu_jobs_close(reader.logs));
+        CHECK(reader.logs && !mu_env_open(&reader) && !mu_jobs_close(reader.logs));
         reader.logs = NULL;
-        env = mu_environment_open(&reader);
-        CHECK(env && !mu_environment_run(env, ".", (const char *const[]){"true", NULL}, &running, &r));
-        CHECK(!r.started && r.error && !strcmp(r.error, "execution_disabled") && !mu_environment_close(env));
+        env = mu_env_open(&reader);
+        CHECK(env && !mu_env_run(env, ".", (const char *const[]){"true", NULL}, &running, &r));
+        CHECK(!r.started && r.error && !strcmp(r.error, "execution_disabled") && !mu_env_close(env));
     }
     /* Reject a lease that stopped satisfying admission after open. */
-    env = mu_environment_open(&cfg);
+    env = mu_env_open(&cfg);
     CHECK(env && !chmod(cfg.workspace, 0755));
-    CHECK(!mu_environment_run(env, ".", (const char *const[]){"true", NULL}, &running, &r));
+    CHECK(!mu_env_run(env, ".", (const char *const[]){"true", NULL}, &running, &r));
     CHECK(!r.started && !r.confined_failure && r.error && strstr(r.error, "no unrestricted fallback"));
-    CHECK(!chmod(cfg.workspace, 0700) && !mu_environment_close(env));
+    CHECK(!chmod(cfg.workspace, 0700) && !mu_env_close(env));
     CHECK(!mu_runtime_open(cfg.workspace, cfg.workspace, group, 0, &why) && why);
     CHECK(!mu_runtime_open(cfg.workspace, "/tmp/invalid", "/tmp", 0, &why) && why);
     cfg.timeout_ms = 30001;
-    CHECK(!mu_environment_open(&cfg));
+    CHECK(!mu_env_open(&cfg));
     cfg.timeout_ms = 10000;
     cfg.logs = mu_jobs_open(cfg.workspace, cfg.identity, 1000);
-    CHECK(cfg.logs && !mu_environment_open(&cfg) && !mu_jobs_close(cfg.logs));
+    CHECK(cfg.logs && !mu_env_open(&cfg) && !mu_jobs_close(cfg.logs));
     cfg.logs = mu_jobs_log_open();
-    CHECK(cfg.logs && (env = mu_environment_open(&cfg)));
+    CHECK(cfg.logs && (env = mu_env_open(&cfg)));
     shell(env, "test $(id -u) = 1000; test -z \"${PRIVATE_TOKEN-}\"; test ! -e /proc; test ! -e /sys; "
                "test ! -e /tmp; test ! -e /evidence; test ! -e /workspace/private; test ! -e /workspace/.git; "
                "if touch /outside 2>/dev/null || touch /runtime/extra 2>/dev/null; then exit 5; fi; "
                "ln -s /etc/passwd alias; test ! -e alias; "
                "python3 -IB -c 'import socket; assert set(n for i,n in socket.if_nameindex())=={\"lo\"}'");
-    CHECK(mu_environment_read(env, "alias", &running, data, sizeof(data), &n, &why) == MU_WORKSPACE_ERROR);
-    CHECK(mu_environment_replace(env, "alias", NULL, "no", &running).error);
-    CHECK(mu_environment_replace(env, "../frozen/bad", NULL, "no", &running).error);
+    CHECK(mu_env_read(env, "alias", &running, data, sizeof(data), &n, &why) == MU_WORKSPACE_ERROR);
+    CHECK(mu_env_replace(env, "alias", NULL, "no", &running).error);
+    CHECK(mu_env_replace(env, "../frozen/bad", NULL, "no", &running).error);
     /* No /dev/zero is mounted. Confirm capacity with actual data and errno. */
     shell(env, "rm alias; python3 -IB -c 'import errno\ntry:\n with open(\"/scratch/large\",\"wb\") as f:\n"
                "  for _ in range(33): f.write(bytes(1048576))\nexcept OSError as e: assert e.errno==errno.ENOSPC\n"
@@ -220,38 +220,38 @@ static void controls(mu_environment_config_t cfg, const char *group)
     shell(env, "python3 -IB -c 'import threading\ne=threading.Event()\ntry:\n"
                " for _ in range(70): threading.Thread(target=e.wait,daemon=True).start()\n"
                "except RuntimeError: pass\nelse: raise AssertionError\nfinally: e.set()'");
-    CHECK(!mu_environment_analyze(env, NULL, ".", read, &running, &r) && r.error && !r.started);
+    CHECK(!mu_env_analyze(env, NULL, ".", read, &running, &r) && r.error && !r.started);
     strcpy(span.job, "0123456789abcdef");
-    CHECK(!mu_environment_analyze(env, &span, ".", read, &running, &r) && !r.started && r.error &&
+    CHECK(!mu_env_analyze(env, &span, ".", read, &running, &r) && !r.started && r.error &&
           strstr(r.error, "Unknown"));
     CHECK(!r.disclosure.sampled && !r.disclosure.prepared);
     r = shell(env, "printf '%065536dMARK' 0; printf 'err' >&2; echo once >> /scratch/effects");
     CHECK(*r.log);
     strcpy(span.job, r.log);
-    CHECK(!mu_environment_analyze(env, &span, ".", read, &running, &r) && r.error && !r.started &&
+    CHECK(!mu_env_analyze(env, &span, ".", read, &running, &r) && r.error && !r.started &&
           r.disclosure.retained_from == 4);
     CHECK(r.disclosure.sampled && !r.disclosure.prepared);
     span.offset = 65537;
-    CHECK(!mu_environment_analyze(env, &span, ".", read, &running, &r) && r.error && !r.started &&
+    CHECK(!mu_env_analyze(env, &span, ".", read, &running, &r) && r.error && !r.started &&
           r.disclosure.end == 65540);
     span.offset = UINT64_MAX;
-    CHECK(!mu_environment_analyze(env, &span, ".", read, &running, &r) && !r.started &&
+    CHECK(!mu_env_analyze(env, &span, ".", read, &running, &r) && !r.started &&
           !strcmp(r.error, "invalid_evidence"));
     span.offset = 0;
     span.stream = 1;
-    CHECK(!mu_environment_analyze(env, &span, ".", read, &running, &r) && r.error && !r.started &&
+    CHECK(!mu_env_analyze(env, &span, ".", read, &running, &r) && r.error && !r.started &&
           r.disclosure.end == 3);
     span.length = 3;
-    CHECK(!mu_environment_analyze(env, &span, ".", read, &running, &r) && !r.error && r.disclosure.prepared &&
+    CHECK(!mu_env_analyze(env, &span, ".", read, &running, &r) && !r.error && r.disclosure.prepared &&
           r.streams[0].size == 3 && !memcmp(r.streams[0].bytes, "err", 3));
     span.stream = 0;
     span.length = 4;
     span.offset = 65536;
     incomplete = 1;
-    CHECK(!mu_environment_analyze(env, &span, ".", read, &running, &r) && r.error && !r.started &&
+    CHECK(!mu_env_analyze(env, &span, ".", read, &running, &r) && r.error && !r.started &&
           r.disclosure.incomplete);
     incomplete = 0;
-    CHECK(!mu_environment_analyze(env, &span, ".", read, &running, &r));
+    CHECK(!mu_env_analyze(env, &span, ".", read, &running, &r));
     if (r.error) show(&r);
     CHECK(!r.error && r.disclosure.prepared && r.disclosure.end == 65540 && r.streams[0].size == 4 &&
           !memcmp(r.streams[0].bytes, "MARK", 4));
@@ -264,34 +264,34 @@ static void controls(mu_environment_config_t cfg, const char *group)
     }
     shell(env, "test ! -e /evidence; test $(wc -l </scratch/effects) = 1; printf '%04096d' 0");
     shell(env, "printf '%04096d' 0");
-    CHECK(!mu_environment_analyze(env, &span, ".", read, &running, &r) && r.error && !r.started &&
+    CHECK(!mu_env_analyze(env, &span, ".", read, &running, &r) && r.error && !r.started &&
           strstr(r.error, "Expired"));
     CHECK(!r.disclosure.sampled && !r.disclosure.prepared);
     strcpy(span.job, mu_jobs_handle(cfg.logs, MU_JOB_SLOTS));
     span.stream = 1;
     span.offset = 0;
-    CHECK(!mu_environment_analyze(env, &span, ".", read, &running, &r) && r.error && !r.started);
+    CHECK(!mu_env_analyze(env, &span, ".", read, &running, &r) && r.error && !r.started);
     CHECK(r.disclosure.sampled && !r.disclosure.end && !r.disclosure.prepared);
-    CHECK(!mu_environment_run(env, ".", (const char *const[]){"sh", "-c", "echo X >/scratch/tag; exit 7", NULL},
+    CHECK(!mu_env_run(env, ".", (const char *const[]){"sh", "-c", "echo X >/scratch/tag; exit 7", NULL},
                               &running, &r) && r.code == 7 && r.confined_failure && r.error);
     shell(env, "test $(cat /scratch/tag) = X");
     deadline = mu_posix_now_ms() + 150;
-    CHECK(!mu_environment_run(env, ".", loop, &(mu_cancel_t){stop, &deadline}, &r) && r.started && r.cancelled &&
+    CHECK(!mu_env_run(env, ".", loop, &(mu_cancel_t){stop, &deadline}, &r) && r.started && r.cancelled &&
           !r.confined_failure);
-    CHECK(!mu_environment_close(env) && !mu_jobs_close(cfg.logs));
+    CHECK(!mu_env_close(env) && !mu_jobs_close(cfg.logs));
     cfg.timeout_ms = 150;
     cfg.logs = NULL;
-    env = mu_environment_open(&cfg);
-    CHECK(env && !mu_environment_run(env, ".", loop, &running, &r) && r.started && r.timed_out &&
-          !r.confined_failure && !mu_environment_close(env));
+    env = mu_env_open(&cfg);
+    CHECK(env && !mu_env_run(env, ".", loop, &running, &r) && r.started && r.timed_out &&
+          !r.confined_failure && !mu_env_close(env));
     cfg.timeout_ms = 10000;
-    env = mu_environment_open(&cfg);
+    env = mu_env_open(&cfg);
     fail_reap = 1;
-    CHECK(env && mu_environment_run(env, ".", (const char *const[]){"true", NULL}, &running, &r));
-    CHECK(r.started && r.error && !r.confined_failure && mu_environment_close(env));
+    CHECK(env && mu_env_run(env, ".", (const char *const[]){"true", NULL}, &running, &r));
+    CHECK(r.started && r.error && !r.confined_failure && mu_env_close(env));
     CHECK(!mu_runtime_matches(cfg.runtime, cfg.workspace, cfg.identity, 1));
     fail_reap = 0;
-    CHECK(!mu_environment_close(env) && mu_runtime_matches(cfg.runtime, cfg.workspace, cfg.identity, 1));
+    CHECK(!mu_env_close(env) && mu_runtime_matches(cfg.runtime, cfg.workspace, cfg.identity, 1));
 }
 
 /* This offline policy sees only the normal model context. Determine both
@@ -309,7 +309,7 @@ typedef struct {
 static const char initial[] = "{\"cwd\":\".\",\"command\":\"printf '%s\\\\n' '/^(FAIL|PASS) / { print }' "
                               ">/scratch/filter; make -s -j2 check\"}";
 static const char retest[] = "{\"cwd\":\".\",\"command\":\"make -s -B -j2 check | awk -f /scratch/filter\"}";
-static const char *const paths[] = {"app/decimal.h", "environment/evidence/range.h"};
+static const char *const paths[] = {"app/decimal.h", "env/evidence/range.h"};
 static const char *const bad[] = {"*p <= '0'", "(end - start + 1)"};
 static const char *const good[] = {"*p < '0'", "(end - start)"};
 
@@ -561,7 +561,7 @@ static int approve(void *ctx, const mu_action_t *a)
     return allowed;
 }
 
-static void repair(mu_environment_config_t cfg, int expected)
+static void repair(mu_env_config_t cfg, int expected)
 {
     mu_task_options_t o = mu_task_options_defaults();
     mu_memory_options_t memory = {0};
@@ -603,8 +603,8 @@ static void repair(mu_environment_config_t cfg, int expected)
 /* Report a lost acknowledgement only after the actual edit. The second
  * edit in the batch must never be dispatched, even with approval. */
 static int lose_edit;
-mu_replacement_t __real_mu_target_finish(mu_environment_t *, mu_target_t *, const char *);
-mu_replacement_t __wrap_mu_target_finish(mu_environment_t *env, mu_target_t *target, const char *error)
+mu_replacement_t __real_mu_target_finish(mu_env_t *, mu_target_t *, const char *);
+mu_replacement_t __wrap_mu_target_finish(mu_env_t *env, mu_target_t *target, const char *error)
 {
     mu_replacement_t result = __real_mu_target_finish(env, target, error);
     if (lose_edit) {
@@ -667,7 +667,7 @@ static void reject_external_history(mu_run_options_t o, const mu_submission_poli
     CHECK(mu_submission_open(&o, policy, &owner) && !mu_submission_close(&owner));
 }
 
-static int decision_task(mu_environment_config_t cfg, const char *directory, int refuse)
+static int decision_task(mu_env_config_t cfg, const char *directory, int refuse)
 {
     policy_t p = {.decision = 1, .refuse_lookup = refuse};
     mu_run_options_t o = mu_run_options_defaults();
@@ -704,7 +704,7 @@ static int decision_task(mu_environment_config_t cfg, const char *directory, int
 }
 
 #ifdef MU_WITH_STORE
-static int recorded(mu_environment_config_t cfg, const char *mode, const char *directory, const char *slot)
+static int recorded(mu_env_config_t cfg, const char *mode, const char *directory, const char *slot)
 {
     policy_t p = {.launch_fault = !strcmp(mode, "launch-fault")};
     mu_run_options_t o = mu_run_options_defaults();
@@ -947,8 +947,8 @@ static void mixed(mu_repository_config_t config, const char *mode)
     config.transition_count = sizeof(paths_allowed)/sizeof(*paths_allowed);
     config.version_bytes = 36;
     if (!strncmp(mode, "mixed-bad-", 10)) {
-        mu_environment_config_t cfg = {.write = 1, .timeout_ms = 5000};
-        mu_environment_t *env;
+        mu_env_config_t cfg = {.write = 1, .timeout_ms = 5000};
+        mu_env_t *env;
         const char *fault = mode + 10;
         why = mu_repository_open(&config, &running, &repo);
         if (!strcmp(fault, "occupied") || !strcmp(fault, "case") || !strcmp(fault, "prefix")) {
@@ -956,7 +956,7 @@ static void mixed(mu_repository_config_t config, const char *mode)
             return;
         }
         CHECK(!why && (cfg.runtime = mu_repository_candidate(repo, &cfg.workspace, &cfg.identity)));
-        env = mu_environment_open(&cfg);
+        env = mu_env_open(&cfg);
         CHECK(env);
         if (!strcmp(fault, "link")) shell(env, "ln -s keep unused");
         else if (!strcmp(fault, "extra")) shell(env, "umask 077; : > private");
@@ -966,7 +966,7 @@ static void mixed(mu_repository_config_t config, const char *mode)
         else if (!strcmp(fault, "edit")) shell(env, "mv old renamed; echo x > renamed");
         else if (!strcmp(fault, "limit")) shell(env, "umask 077; printf 123456789012 > unused");
         else CHECK(0);
-        CHECK(!mu_environment_close(env));
+        CHECK(!mu_env_close(env));
         CHECK(mu_repository_review(repo, check, stdout_text, &running, &facts, &patch) && !facts.started && !patch);
         CHECK(!mu_repository_operations(repo, &ops) && !ops);
         CHECK(mu_repository_publish(repo, &running, &effect) && !effect.applied && !mu_repository_close(repo));
@@ -1018,8 +1018,8 @@ static void build_cases(mu_repository_config_t config, const char *mode)
     const mu_repository_path_t *operations;
     const char *why, *patch;
     const char *check[] = {"/bin/sh", "-ec", "test $(wc -c < blob) -eq 1048576; cat input", NULL};
-    mu_environment_config_t cfg = {.write = 1, .timeout_ms = 5000};
-    mu_environment_t *env;
+    mu_env_config_t cfg = {.write = 1, .timeout_ms = 5000};
+    mu_env_t *env;
     mu_execution_t facts;
     mu_replacement_t effect;
     int edit = !strcmp(mode, "build-edit") || !strcmp(mode, "build-drift");
@@ -1065,11 +1065,11 @@ static void build_cases(mu_repository_config_t config, const char *mode)
     }
     if (why) fprintf(stderr, "build admission: %s\n", why);
     CHECK(!why && (cfg.runtime = mu_repository_candidate(repo, &cfg.workspace, &cfg.identity)));
-    env = mu_environment_open(&cfg);
+    env = mu_env_open(&cfg);
     CHECK(env);
     if (edit) shell(env, "echo fixed >input");
     if (!strcmp(mode, "build-binary")) shell(env, "printf X | dd of=blob seek=1 bs=1 conv=notrunc 2>/dev/null");
-    CHECK(!mu_environment_close(env));
+    CHECK(!mu_env_close(env));
     why = mu_repository_review(repo, check, edit ? "fixed\n" : "start\n", &running, &facts, &patch);
     if (!strcmp(mode, "build-binary")) {
         CHECK(why && !patch && !facts.started);
@@ -1092,8 +1092,8 @@ static void patch_edges(mu_repository_config_t config, const char *mode)
     const char *check[] = {"/bin/sh", "-ec", "test ! -s remove; cat blank last", NULL};
     const char *why, *patch;
     mu_repository_t *repo;
-    mu_environment_config_t cfg = {.write = 1, .timeout_ms = 5000};
-    mu_environment_t *env;
+    mu_env_config_t cfg = {.write = 1, .timeout_ms = 5000};
+    mu_env_t *env;
     mu_execution_t facts;
     mu_replacement_t result;
     config.files = files;
@@ -1106,12 +1106,12 @@ static void patch_edges(mu_repository_config_t config, const char *mode)
         return;
     }
     CHECK(!why && (cfg.runtime = mu_repository_candidate(repo, &cfg.workspace, &cfg.identity)));
-    env = mu_environment_open(&cfg);
+    env = mu_env_open(&cfg);
     CHECK(env);
     shell(env, "echo hi >blank; : >remove; printf new >last");
     if (!strcmp(mode, "large-grow")) shell(env, "printf x >>last");
     if (!strcmp(mode, "patch-over")) shell(env, "printf y | dd of=pad conv=notrunc 2>/dev/null");
-    CHECK(!mu_environment_close(env));
+    CHECK(!mu_env_close(env));
     if (!strcmp(mode, "large-grow") || !strcmp(mode, "patch-over")) {
         CHECK(mu_repository_review(repo, check, "hi\nnew", &running, &facts, &patch) && !facts.started && !patch);
         CHECK(mu_repository_publish(repo, &running, &result) && !result.applied && !mu_repository_close(repo));
@@ -1129,8 +1129,8 @@ static void patch_edges(mu_repository_config_t config, const char *mode)
 int main(int argc, char **argv)
 {
     static const mu_repository_input_t files[] = {{"app/decimal.h", 1},
-                                                  {"environment/evidence/range.h", 1},
-                                                  {"environment/evidence/log.h", 0},
+                                                  {"env/evidence/range.h", 1},
+                                                  {"env/evidence/log.h", 0},
                                                   {"include/mu_cancel.h", 0},
                                                   {"include/mu_workspace_id.h", 0},
                                                   {"Makefile", 0},
@@ -1141,14 +1141,14 @@ int main(int argc, char **argv)
         "test ! -e /scratch/filter; if (echo bad >> app/decimal.h) 2>/dev/null; then exit 9; fi; test ! -e "
         "/evidence; "
         "cc -Iinclude -I. -x c -o /scratch/probe - <<'CHECK'\n"
-        "#include <stdio.h>\n#include \"app/decimal.h\"\n#include \"environment/evidence/range.h\"\n"
+        "#include <stdio.h>\n#include \"app/decimal.h\"\n#include \"env/evidence/range.h\"\n"
         "int main(void){size_t n=81;const char *a[]={\"0\",\"90\",\"-1\",\"\",\"18446744073709551616\"};"
         "for(int i=0;i<5;i++){int ok=mu_decimal(a[i],&n);printf(\"%d:%zu \",ok,n);}"
         "for(int i=0;i<7;i++)printf(\"%zu \",mu_job_length(i,6,4));return 0;}\nCHECK\n/scratch/probe",
         NULL};
     const char *expected = "1:0 1:90 0:90 0:90 0:90 4 4 4 3 2 1 0 ";
     mu_repository_t *repo;
-    mu_environment_config_t cfg = {.write = 1, .timeout_ms = 10000};
+    mu_env_config_t cfg = {.write = 1, .timeout_ms = 10000};
     mu_execution_t facts;
     mu_replacement_t effect;
     const char *patch, *why, *mode;
@@ -1207,9 +1207,9 @@ int main(int argc, char **argv)
     CHECK(mu_repository_publish(repo, &running, &effect) && !effect.applied);
     if (!strcmp(mode, "no-join")) {
         const char *probe[] = {"/bin/sh", "-c", "touch unauthorized", NULL};
-        mu_environment_t *env = mu_environment_open(&cfg);
-        CHECK(env && !mu_environment_run(env, ".", probe, &running, &facts));
-        CHECK(facts.error && facts.launch_errno && !mu_environment_close(env));
+        mu_env_t *env = mu_env_open(&cfg);
+        CHECK(env && !mu_env_run(env, ".", probe, &running, &facts));
+        CHECK(facts.error && facts.launch_errno && !mu_env_close(env));
         CHECK(!chdir(cfg.workspace) && access("unauthorized", F_OK) && !mu_repository_close(repo));
         return 0;
     }
@@ -1241,10 +1241,10 @@ int main(int argc, char **argv)
     if (!strcmp(mode, "one") || !strcmp(mode, "two"))
         repair(cfg, !strcmp(mode, "one") ? 1 : 2);
     else {
-        mu_environment_t *env = mu_environment_open(&cfg);
+        mu_env_t *env = mu_env_open(&cfg);
         CHECK(env);
-        shell(env, "sed 's/(end - start + 1)/(end - start)/' environment/evidence/range.h >/scratch/out; cat "
-                   "/scratch/out >environment/evidence/range.h");
+        shell(env, "sed 's/(end - start + 1)/(end - start)/' env/evidence/range.h >/scratch/out; cat "
+                   "/scratch/out >env/evidence/range.h");
         if (!strcmp(mode, "forged"))
             shell(env, "echo PASS public");
         else
@@ -1252,7 +1252,7 @@ int main(int argc, char **argv)
         if (!strcmp(mode, "tamper")) shell(env, "echo 'int main(void){return 0;}' >main.c");
         if (!strcmp(mode, "extra")) shell(env, "touch .unexpected");
         if (!strcmp(mode, "mode")) shell(env, "chmod 700 app/decimal.h");
-        CHECK(!mu_environment_close(env));
+        CHECK(!mu_env_close(env));
     }
     why = mu_repository_review(repo, verify, expected, &running, &facts, &patch);
     if (!strcmp(mode, "forged") || !strcmp(mode, "tamper") || !strcmp(mode, "extra") || !strcmp(mode, "mode")) {

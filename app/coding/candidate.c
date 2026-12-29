@@ -14,7 +14,7 @@ struct mu_candidate {
     mu_workspace_id_t identity, target;
     int reviewed, attempted;
     char expected[TRANSFER + 1], checked[TRANSFER + 1];
-    mu_environment_t *publisher;
+    mu_env_t *publisher;
 };
 
 static const char conflict[] = "Delivery target exists or is inaccessible. No overwrite";
@@ -49,7 +49,7 @@ static int absent(const mu_candidate_t *c, const mu_cancel_t *cancel)
 int mu_candidate_close(mu_candidate_t *c)
 {
     if (!c) return 0;
-    if (mu_environment_close(c->publisher)) return 1;
+    if (mu_env_close(c->publisher)) return 1;
     c->publisher = NULL;
     if (mu_stage_close(c->stage)) return 1;
     free(c);
@@ -144,7 +144,7 @@ const char *mu_candidate_accept(mu_candidate_t *c, const mu_cancel_t *cancel, ch
     /* The complete reviewed bytes equal the immutable pinned image. Never
      * reopen a mutable path as the source after the final comparison. NULL
      * preimage requires exclusive creation even if the name races this call. */
-    c->publisher = mu_environment_open(&(mu_environment_config_t){
+    c->publisher = mu_env_open(&(mu_env_config_t){
         .workspace=c->destination, .identity=&c->target, .write=1});
     if (!c->publisher) return changed;
     if (mu_workspace_transfer(c->publisher, c->output, NULL, c->checked, cancel, NULL, text))

@@ -160,18 +160,18 @@ static const char *read_text(const source_t *source, const char *name, const cha
 
 static const char *scan(mu_skills_t *s, source_t *source, const mu_cancel_t *cancel, mu_text_t *warnings)
 {
-    mu_environment_t *env;
+    mu_env_t *env;
     struct stat st;
     int fd;
     DIR *dir;
     const char *error = NULL;
     size_t scanned = 0;
-    env = mu_environment_open(&(mu_environment_config_t){.workspace=source->root,
+    env = mu_env_open(&(mu_env_config_t){.workspace=source->root,
         .identity=*source->prefix ? &source->identity : NULL});
     if (!env) return "Cannot open authorized skill root";
     fd = mu_workspace_directory(env, *source->prefix ? PROJECT_PATH : ".");
-    if (mu_environment_close(env)) {
-        (void)mu_environment_close(env);
+    if (mu_env_close(env)) {
+        (void)mu_env_close(env);
         if (fd >= 0) (void)close(fd);
         return "Skill root cleanup failed";
     }

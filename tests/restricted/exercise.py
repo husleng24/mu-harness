@@ -95,8 +95,9 @@ def run(binary, deployment, ui, case, src=None):
                 verify = ["/bin/sh", "-ec", "cc -Werror main.c -o /scratch/x && /scratch/x"]
                 expected = "ok\n"
         elif full:
+            env_dir = "env" if (src / "env/env.h").is_file() else "environment"
             for name in ["CMakeLists.txt", "AGENTS.md", "LICENSE", "adapters", "app", "benchmarks", "cmake",
-                         "environment", "examples", "host", "include", "mukernel", "tests", "third_party", "scripts"]:
+                         env_dir, "examples", "host", "include", "mukernel", "tests", "third_party", "scripts"]:
                 if (src / name).is_dir():
                     shutil.copytree(src / name, work / name)
                 elif (src / name).is_file():

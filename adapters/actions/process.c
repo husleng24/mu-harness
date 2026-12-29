@@ -171,7 +171,7 @@ typedef struct {
     const char *error;
     int structured;
 } report_t;
-static int run(mu_environment_t *env, const command_t *command, char *output,
+static int run(mu_env_t *env, const command_t *command, char *output,
                const mu_cancel_t *cancel, report_t *report, int foreground_tool, mu_execution_t *facts)
 {
     mu_execution_t result;
@@ -222,8 +222,8 @@ static int run(mu_environment_t *env, const command_t *command, char *output,
     if (encoded == NULL || n >= MU_LOCAL_OUTPUT_CAP) goto done;
     allocator.free(allocator.ctx, encoded);
     failed = command->source.length ?
-        mu_environment_analyze(env, &command->source, command->cwd, command->argv, cancel, &result) :
-        mu_environment_run(env, command->cwd, command->argv, cancel, &result);
+        mu_env_analyze(env, &command->source, command->cwd, command->argv, cancel, &result) :
+        mu_env_run(env, command->cwd, command->argv, cancel, &result);
     *facts = result;
     if (failed) goto done;
     error = result.error;
@@ -279,7 +279,7 @@ done:
     return 0;
 }
 
-int mu_process_execute(mu_environment_t *env, const mu_request_t *request,
+int mu_process_execute(mu_env_t *env, const mu_request_t *request,
     const mu_cancel_t *cancel, char *buffer, mu_tool_output_t *out, mu_execution_t *facts)
 {
     command_t command = {0};
@@ -298,7 +298,7 @@ int mu_process_execute(mu_environment_t *env, const mu_request_t *request,
 }
 
 struct mu_shell {
-    mu_environment_t *env;
+    mu_env_t *env;
     mu_execution_t facts;
     char output[MU_LOCAL_OUTPUT_CAP];
 };
@@ -316,7 +316,7 @@ const char *mu_shell_run(const mu_shell_config_t *config, const char *script,
     shell = calloc(1, sizeof(*shell));
     if (!shell) return "Cannot allocate shell process";
     *owner = shell;
-    shell->env = mu_environment_open(&(mu_environment_config_t){.workspace=config->workspace,
+    shell->env = mu_env_open(&(mu_env_config_t){.workspace=config->workspace,
         .identity=&config->identity, .timeout_ms=config->process_timeout_ms});
     if (!shell->env) return "Shell workspace changed or inaccessible";
     if (run(shell->env, &command, shell->output, cancel, &result, 0, &shell->facts))
@@ -334,7 +334,7 @@ const mu_execution_t *mu_shell_facts(const mu_shell_t *owner)
 int mu_shell_close(mu_shell_t *owner)
 {
     if (!owner) return 0;
-    if (mu_environment_close(owner->env)) return 1;
+    if (mu_env_close(owner->env)) return 1;
     free(owner);
     return 0;
 }

@@ -46,13 +46,20 @@ release=(-DCMAKE_BUILD_TYPE=Release -DMU_BUILD_TUI=ON -DMU_BUILD_STORE=ON -DMU_B
          -DMU_BUILD_ANTHROPIC=ON -DMU_BUILD_KIMI=ON -DMU_BUILD_GLM=ON -DMU_BUILD_DEEPSEEK=ON
          -DMU_BUILD_DOUBAO=ON -DMU_BUILD_GEMINI=ON)
 debug=(-DCMAKE_BUILD_TYPE=Debug -DMU_ENABLE_SANITIZERS=ON)
+# The guest driver also tests pinned snapshots from before the env rename.
+env_flag=-DMU_BUILD_ENV=ON
+env_test=test_env
+if [[ -f environment/environment.h ]]; then
+    env_flag=-DMU_BUILD_ENVIRONMENT=ON
+    env_test=test_environment
+fi
 flags=()
 case "$suite" in
     repository) flags=(-DCMAKE_BUILD_TYPE=Release -DMU_BUILD_TOOLS=ON) ;;
     repository-store) flags=(-DCMAKE_BUILD_TYPE=Release -DMU_BUILD_TOOLS=ON -DMU_BUILD_STORE=ON) ;;
     tools) flags=("${debug[@]}" -DMU_BUILD_TOOLS=ON -DMU_BUILD_STORE=OFF) ;;
     store) flags=("${debug[@]}" -DMU_BUILD_TOOLS=ON -DMU_BUILD_STORE=ON) ;;
-    environment) flags=("${debug[@]}" -DMU_BUILD_HOST=OFF -DMU_BUILD_ENVIRONMENT=ON) ;;
+    environment) flags=("${debug[@]}" -DMU_BUILD_HOST=OFF "$env_flag") ;;
     release|baseline) flags=("${release[@]}") ;;
     *) exit 2 ;;
 esac
@@ -115,7 +122,7 @@ C
     echo 'PROBE default=0 custom=0'
 else
     export ASAN_OPTIONS=halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1
-    readelf -d "$b/test_environment" >/tmp/linkage
+    readelf -d "$b/$env_test" >/tmp/linkage
     grep 'NEEDED.*libasan' /tmp/linkage
     grep 'NEEDED.*libubsan' /tmp/linkage
 fi

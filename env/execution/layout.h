@@ -1,6 +1,6 @@
 #ifndef MU_CAPTURE_LAYOUT_H
 #define MU_CAPTURE_LAYOUT_H
-#include "environment.h"
+#include "env.h"
 /* The offline comparison fixes capacity and varies only the retained range.
  * The ordinary build keeps the original prefix and string-valued streams. */
 #ifdef MU_EXPERIMENT_HEAD_BYTES

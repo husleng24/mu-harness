@@ -4,7 +4,7 @@
 #ifdef MU_WITH_TUI
 #include "tui/restricted.h"
 #endif
-#include "coding_env.h"
+#include "task_resources.h"
 #include "approval.h"
 #include "shared/posix_output.h"
 #include <errno.h>
@@ -94,11 +94,11 @@ static int deploy(char **args, const mu_approval_t *policy)
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair)) return 1;
     pid = fork();
     if (pid == 0) {
-        char *env[] = {"PATH=/usr/bin:/bin", "LC_ALL=C", NULL};
+        char *envp[] = {"PATH=/usr/bin:/bin", "LC_ALL=C", NULL};
         close(pair[0]);
         if (dup2(pair[1], STDIN_FILENO) < 0 || dup2(pair[1], STDOUT_FILENO) < 0) _exit(126);
         close(pair[1]);
-        execve(args[0], args, env);
+        execve(args[0], args, envp);
         _exit(127);
     }
     close(pair[1]);

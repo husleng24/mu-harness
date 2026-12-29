@@ -61,7 +61,7 @@ static int create_temporary(int parent, char temporary[64])
     return fd;
 }
 
-const char *mu_target_open(mu_environment_t *env, mu_target_t *t, const char *path,
+const char *mu_target_open(mu_env_t *env, mu_target_t *t, const char *path,
     int allow_create, int allow_replace, const mu_cancel_t *cancel)
 {
     const char *error;
@@ -119,7 +119,7 @@ done:
     return error;
 }
 
-static const char *publish_bytes(mu_environment_t *env, mu_target_t *t,
+static const char *publish_bytes(mu_env_t *env, mu_target_t *t,
     const char *next, size_t size, const mu_cancel_t *cancel)
 {
     const char *error;
@@ -195,14 +195,14 @@ done:
     return error;
 }
 
-const char *mu_target_publish(mu_environment_t *env, mu_target_t *t,
+const char *mu_target_publish(mu_env_t *env, mu_target_t *t,
     const char *next, size_t size, const mu_cancel_t *cancel)
 {
     if (size > MU_LOCAL_FILE_CAP || !mu_local_text((const unsigned char *)next, size)) return "invalid_arguments";
     return publish_bytes(env, t, next, size, cancel);
 }
 
-mu_replacement_t mu_workspace_seed(mu_environment_t *env, const char *path, const char *data, size_t size,
+mu_replacement_t mu_workspace_seed(mu_env_t *env, const char *path, const char *data, size_t size,
     const mu_cancel_t *cancel)
 {
     mu_target_t target;
@@ -214,7 +214,7 @@ mu_replacement_t mu_workspace_seed(mu_environment_t *env, const char *path, cons
     return mu_target_finish(env, &target, error);
 }
 
-mu_replacement_t mu_target_finish(mu_environment_t *env, mu_target_t *t, const char *error)
+mu_replacement_t mu_target_finish(mu_env_t *env, mu_target_t *t, const char *error)
 {
     const char *cleanup = t->result.cleanup_error;
     if (t->fd >= 0 && close(t->fd) && !cleanup) cleanup = "file_close";
@@ -227,7 +227,7 @@ mu_replacement_t mu_target_finish(mu_environment_t *env, mu_target_t *t, const c
     return t->result;
 }
 
-mu_replacement_t mu_environment_replace(mu_environment_t *env, const char *path,
+mu_replacement_t mu_env_replace(mu_env_t *env, const char *path,
     const char *expected, const char *replacement, const mu_cancel_t *cancel)
 {
     mu_target_t target;

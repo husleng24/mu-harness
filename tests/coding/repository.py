@@ -7,7 +7,7 @@ import subprocess as sp
 import sys
 import tempfile
 
-SOURCES = ('app/decimal.h', 'environment/evidence/range.h', 'environment/evidence/log.h',
+SOURCES = ('app/decimal.h', 'env/evidence/range.h', 'env/evidence/log.h',
            'include/mu_cancel.h', 'include/mu_workspace_id.h')
 GUEST = 1000
 SIZES = ('edges','oversized','large','large-over','large-grow','file-over','patch-over','large-drift')
@@ -36,7 +36,7 @@ int main(void) {
     return !(a && b);
 }
 '''
-RANGE = '''#include "environment/evidence/range.h"
+RANGE = '''#include "env/evidence/range.h"
 int ranges(void) { return mu_job_length(2,6,7)==4; }
 '''
 
@@ -48,34 +48,34 @@ CMakeLists.txt
 app/coding/repository.c
 app/coding/repository.h
 cmake/update.cmake
-environment/environment.c
-environment/environment.h
-environment/evidence/collector.h
-environment/evidence/disclosure.c
-environment/evidence/jobs.c
-environment/evidence/log.h
-environment/evidence/range.h
-environment/execution/layout.h
-environment/execution/process.c
-environment/internal.h
-environment/platform/clock.c
-environment/platform/clock.h
-environment/platform/nonce.h
-environment/platform/repository.c
-environment/platform/restriction.c
-environment/runtime.h
-environment/workspace/content.h
-environment/workspace/discovery.c
-environment/workspace/discovery.h
-environment/workspace/edit.c
-environment/workspace/operations.h
-environment/workspace/snapshot.c
-environment/workspace/snapshot.h
-environment/workspace/stage.c
-environment/workspace/stage.h
-environment/workspace/target.c
-environment/workspace/target.h
-environment/workspace/tree.c
+env/env.c
+env/env.h
+env/evidence/collector.h
+env/evidence/disclosure.c
+env/evidence/jobs.c
+env/evidence/log.h
+env/evidence/range.h
+env/execution/layout.h
+env/execution/process.c
+env/internal.h
+env/platform/clock.c
+env/platform/clock.h
+env/platform/nonce.h
+env/platform/repository.c
+env/platform/restriction.c
+env/runtime.h
+env/workspace/content.h
+env/workspace/discovery.c
+env/workspace/discovery.h
+env/workspace/edit.c
+env/workspace/operations.h
+env/workspace/snapshot.c
+env/workspace/snapshot.h
+env/workspace/stage.c
+env/workspace/stage.h
+env/workspace/target.c
+env/workspace/target.h
+env/workspace/tree.c
 include/mu.h
 include/mu_bytes.h
 include/mu_cancel.h
@@ -83,7 +83,7 @@ include/mu_workspace_id.h
 mukernel/mu.c
 tests/check.h
 tests/coding/test_repository_guard.c
-tests/environment/test_environment.c
+tests/env/test_env.c
 tests/test_mukernel.c
 """.split()
 

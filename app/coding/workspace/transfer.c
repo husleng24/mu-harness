@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-int mu_workspace_transfer(mu_environment_t *env, const char *path, const char *before,
+int mu_workspace_transfer(mu_env_t *env, const char *path, const char *before,
     const char *after, const mu_cancel_t *cancel, mu_changes_t *changes, char receipt[MU_LOCAL_OUTPUT_CAP])
 {
     size_t old_size = before ? strlen(before) : 0, size = strlen(after);
@@ -17,7 +17,7 @@ int mu_workspace_transfer(mu_environment_t *env, const char *path, const char *b
         if (changes && !mu_changes_prepare(changes, path, before, old_size, after, size))
             result.error = "change_report_capacity";
         else {
-            result = mu_environment_replace(env, path, before, after, cancel);
+            result = mu_env_replace(env, path, before, after, cancel);
             if (changes) mu_changes_finish(changes, 0, result.applied, result.durable, result.cleanup_error != NULL);
         }
     }

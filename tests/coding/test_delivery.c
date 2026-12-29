@@ -13,14 +13,14 @@ int main(void)
     struct stat st;
     mu_workspace_id_t id;
     mu_candidate_t *c;
-    mu_environment_t *env;
+    mu_env_t *env;
     mu_candidate_config_t config = {.output="answer",.destination=dest,.reference="ref"};
     mu_cancel_t cancel = {0};
     size_t n;
     const char *error;
     CHECK(mkdtemp(root) && mkdtemp(dest) && !stat(root,&st));
     id = (mu_workspace_id_t){(uintmax_t)st.st_dev,st.st_ino};
-    env = mu_environment_open(&(mu_environment_config_t){.workspace=dest,.write=1});
+    env = mu_env_open(&(mu_env_config_t){.workspace=dest,.write=1});
     CHECK(env && !mu_workspace_transfer(env,"ref",NULL,"42\n",&cancel,NULL,text));
     c = mu_candidate_open(root,&id,&config,&cancel,&error);
 #ifdef __APPLE__
@@ -33,7 +33,7 @@ int main(void)
     CHECK(mu_candidate_accept(c,&cancel,text,sizeof(text)));
     CHECK(!mu_candidate_review(c,&cancel,text,sizeof(text)) && strstr(text,"42"));
     CHECK(!mu_candidate_close(c) && !unlink("answer")); /* Refuse this preview. */
-    CHECK(mu_environment_read(env,"answer",&cancel,data,sizeof(data),&n,&error)==MU_WORKSPACE_MISSING);
+    CHECK(mu_env_read(env,"answer",&cancel,data,sizeof(data),&n,&error)==MU_WORKSPACE_MISSING);
     c = mu_candidate_open(root,&id,&config,&cancel,&error);
     CHECK(c && !error);
     {
@@ -48,8 +48,8 @@ int main(void)
 #endif
     CHECK(mu_workspace_transfer(env,"answer",NULL,"other",&cancel,NULL,text));
     CHECK(mu_workspace_transfer(env,"answer","drift","other",&cancel,NULL,text));
-    CHECK(mu_environment_read(env,"answer",&cancel,data,sizeof(data),&n,&error)==MU_WORKSPACE_OK && n==3 && !memcmp(data,"42\n",3));
-    CHECK(!mu_environment_close(env) && !chdir(dest) && !unlink("ref") && !unlink("answer"));
+    CHECK(mu_env_read(env,"answer",&cancel,data,sizeof(data),&n,&error)==MU_WORKSPACE_OK && n==3 && !memcmp(data,"42\n",3));
+    CHECK(!mu_env_close(env) && !chdir(dest) && !unlink("ref") && !unlink("answer"));
     CHECK(!chdir("/") && !rmdir(root) && !rmdir(dest));
     return 0;
 }

@@ -6,9 +6,9 @@
 #include <string.h>
 #include <unistd.h>
 
-mu_environment_t *mu_environment_open(const mu_environment_config_t *config)
+mu_env_t *mu_env_open(const mu_env_config_t *config)
 {
-    mu_environment_t *env;
+    mu_env_t *env;
     if (!config || !config->workspace || config->timeout_ms > 3600000 ||
         (config->runtime && (config->stage || config->timeout_ms > (mu_runtime_build(config->runtime) ? 180000u : 30000u) ||
             (!config->timeout_ms && (config->write || config->logs)) ||
@@ -30,7 +30,7 @@ mu_environment_t *mu_environment_open(const mu_environment_config_t *config)
     return env;
 }
 
-int mu_environment_matches(const mu_environment_t *env, const mu_environment_config_t *config)
+int mu_env_matches(const mu_env_t *env, const mu_env_config_t *config)
 {
     mu_workspace_id_t id;
     struct stat st;
@@ -44,7 +44,7 @@ int mu_environment_matches(const mu_environment_t *env, const mu_environment_con
         (uintmax_t)st.st_dev == id.device && st.st_ino == id.inode;
 }
 
-int mu_environment_close(mu_environment_t *env)
+int mu_env_close(mu_env_t *env)
 {
     int rc;
     if (!env) return 0;
@@ -84,7 +84,7 @@ int mu_program_valid(const char *cwd, const char *const *argv, size_t *bytes)
     return 1;
 }
 
-static int execute(mu_environment_t *env, const mu_log_span_t *source, const char *cwd,
+static int execute(mu_env_t *env, const mu_log_span_t *source, const char *cwd,
     const char *const *argv, const mu_cancel_t *cancel, mu_execution_t *result)
 {
     mu_command_t command = {.cwd=cwd};
@@ -115,27 +115,27 @@ static int execute(mu_environment_t *env, const mu_log_span_t *source, const cha
     return rc;
 }
 
-int mu_environment_run(mu_environment_t *env, const char *cwd, const char *const *argv,
+int mu_env_run(mu_env_t *env, const char *cwd, const char *const *argv,
     const mu_cancel_t *cancel, mu_execution_t *result)
 {
     return execute(env, NULL, cwd, argv, cancel, result);
 }
 
-int mu_environment_analyze(mu_environment_t *env, const mu_log_span_t *source, const char *cwd,
+int mu_env_analyze(mu_env_t *env, const mu_log_span_t *source, const char *cwd,
     const char *const *argv, const mu_cancel_t *cancel, mu_execution_t *result)
 {
     if (!source) { *result = (mu_execution_t){.code=-1,.error="missing_evidence"}; return 0; }
     return execute(env, source, cwd, argv, cancel, result);
 }
 
-const char *mu_environment_collect(mu_environment_t *env, const char *const *argv,
+const char *mu_env_collect(mu_env_t *env, const char *const *argv,
                                    const mu_cancel_t *cancel, mu_capture_t *capture)
 {
     mu_execution_t result;
     int rc;
     capture->size = 0; capture->overflow = 0;
     env->process.capture = capture;
-    rc = mu_environment_run(env, ".", argv, cancel, &result);
+    rc = mu_env_run(env, ".", argv, cancel, &result);
     env->process.capture = NULL;
     if (rc) return "Command cleanup incomplete";
     if (capture->overflow) return "Command output exceeds capacity";

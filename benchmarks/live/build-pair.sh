@@ -6,7 +6,7 @@ root=$PWD
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 # Take the same local sources for every arm, including uncommitted changes.
-tar -cf - CMakeLists.txt cmake adapters app environment examples host include mukernel tests third_party \
+tar -cf - CMakeLists.txt cmake adapters app env examples host include mukernel tests third_party \
   benchmarks/harbor/{build-worker.sh,worker.c} benchmarks/decision/replay.c benchmarks/live/*.patch | tar -x -C "$scratch"
 cd "$scratch"
 # The control omits the verification hint. Rebuild the baseline in the

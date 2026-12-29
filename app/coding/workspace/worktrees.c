@@ -92,7 +92,7 @@ static tree_t *lookup(mu_trees_t *t, const char *name)
 int mu_trees_close(mu_trees_t *t)
 {
     if (!t) return 0;
-    if (mu_environment_close(t->git.execution)) return 1;
+    if (mu_env_close(t->git.execution)) return 1;
     t->git.execution = NULL;
     if (t->lease>=0) {
         int fd = t->lease;
@@ -110,10 +110,10 @@ static int area_fd(mu_trees_t *t)
     struct stat st;
     int fd;
     if (t->git.execution) return -1;
-    t->git.execution = mu_environment_open(&(mu_environment_config_t){.workspace=t->area.path,.identity=&t->area.id});
+    t->git.execution = mu_env_open(&(mu_env_config_t){.workspace=t->area.path,.identity=&t->area.id});
     if (!t->git.execution) return -1;
     fd = mu_workspace_directory(t->git.execution,".");
-    if (mu_environment_close(t->git.execution)) { if (fd>=0) (void)close(fd); return -1; }
+    if (mu_env_close(t->git.execution)) { if (fd>=0) (void)close(fd); return -1; }
     t->git.execution = NULL;
     if (fd>=0 && (fstat(fd,&st) || !matches(&st,t->area.id) || st.st_uid!=geteuid() || (st.st_mode & 077u))) {
         (void)close(fd); return -1;
@@ -199,12 +199,12 @@ static const char *install(mu_trees_t *t, const place_t *at, const char *path, c
     char receipt[MU_LOCAL_OUTPUT_CAP];
     const char *error = NULL;
     if (t->git.execution) return changed;
-    t->git.execution = mu_environment_open(&(mu_environment_config_t){.workspace=at->path,.identity=&at->id,.write=1});
+    t->git.execution = mu_env_open(&(mu_env_config_t){.workspace=at->path,.identity=&at->id,.write=1});
     if (!t->git.execution) return changed;
     if (mu_workspace_transfer(t->git.execution,path,before,after,cancel,changes,receipt))
         error = *receipt ? "Transfer not confirmed. Inspect the target and receipt" : "Transfer observation unavailable";
     if (result && *receipt) mu_text_add(result,"%s\n",receipt);
-    if (mu_environment_close(t->git.execution)) return "Transfer cleanup incomplete";
+    if (mu_env_close(t->git.execution)) return "Transfer cleanup incomplete";
     t->git.execution = NULL;
     return error;
 }

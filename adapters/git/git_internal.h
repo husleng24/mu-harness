@@ -9,7 +9,7 @@
 typedef struct { char path[MU_WORKSPACE_PATH_CAP]; mu_workspace_id_t id; } place_t;
 typedef struct {
     uint64_t timeout_ms;
-    mu_environment_t *execution;
+    mu_env_t *execution;
     mu_workspace_id_t registry;
     int bound;
     char *data;

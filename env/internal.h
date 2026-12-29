@@ -13,7 +13,7 @@ typedef struct {
 typedef struct {
     char read_rule[MU_WORKSPACE_PATH_CAP + 5], write_rule[MU_WORKSPACE_PATH_CAP + 4];
 } mu_restriction_t;
-struct mu_environment {
+struct mu_env {
     int root, pending_directory, write;
     char pending_name[64];
     mu_stage_t *stage;
@@ -30,13 +30,13 @@ typedef struct {
 } mu_command_t;
 const char *mu_runtime_prepare(mu_runtime_t *runtime, mu_command_t *command);
 int mu_runtime_join(const mu_runtime_t *runtime);
-int mu_runtime_settle(mu_environment_t *env);
+int mu_runtime_settle(mu_env_t *env);
 const char *mu_log_prepare(mu_jobs_t *jobs, const mu_log_span_t *source, mu_command_t *command,
     mu_disclosure_t *disclosure);
-int mu_process_run(mu_environment_t *env, mu_command_t *command, const mu_cancel_t *cancel,
+int mu_process_run(mu_env_t *env, mu_command_t *command, const mu_cancel_t *cancel,
                    mu_execution_t *result);
 int mu_process_close(mu_process_t *process);
-int mu_foreground(mu_environment_t *env, mu_command_t *command, const mu_cancel_t *cancel,
+int mu_foreground(mu_env_t *env, mu_command_t *command, const mu_cancel_t *cancel,
                   mu_execution_t *result);
 int mu_restricted_available(void);
 int mu_restriction_init(mu_restriction_t *r, const char *root, const char *output);

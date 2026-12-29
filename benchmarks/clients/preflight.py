@@ -106,7 +106,8 @@ def revisions():
 def source_inventory(image, pinned):
     """Write the build inputs and return the exact inventory measured while writing."""
     lock = {}
-    sources = {"CMakeLists.txt", "adapters", "app", "cmake", "environment", "host", "include",
+    # Product snapshots include historical revisions from before the env rename.
+    sources = {"CMakeLists.txt", "adapters", "app", "cmake", "env", "environment", "host", "include",
                "mukernel", "third_party"}
     for name, revision in pinned.items():
         manifest = {}

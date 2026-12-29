@@ -1,7 +1,7 @@
 #define _XOPEN_SOURCE 700
 #include "check.h"
 #include "conversation.h"
-#include "coding_env.h"
+#include "task_resources.h"
 #include "actions/jobs.h"
 #include "fake_adapters.h"
 #include "resume.h"
@@ -182,7 +182,7 @@ static void failed_receipt(mu_task_options_t options, mu_history_t *history,
     static const unsigned char command[] = "{\"argv\":[\"sleep\",\"30\"],\"cwd\":\".\",\"pty\":false}";
     size_t writes = 0;
     mu_receipt_t receipt = {.context=&writes, .save=stale ? NULL : fail_final_snapshot};
-    mu_coding_env_t env = {0};
+    mu_task_resources_t resources = {0};
     mu_model_adapter_t model = mu_tui_demo_model();
     mu_host_config_t config = mu_task_host_config(options.steps);
     mu_host_result_t result;
@@ -193,9 +193,9 @@ static void failed_receipt(mu_task_options_t options, mu_history_t *history,
     const char *error;
     options.scope.exec = options.jobs = 1;
     options.receipt = &receipt;
-    CHECK(!mu_coding_env_bind(&env, &options, options.workspace_id, &options.scope));
-    CHECK(!mu_jobs_start(env.jobs, (mu_bytes_t){command, sizeof(command)-1}, &config.cancel, job));
-    CHECK(!mu_coding_env_record(NULL, env.jobs, &receipt) && receipt.live == 1);
+    CHECK(!mu_task_resources_bind(&resources, &options, options.workspace_id, &options.scope));
+    CHECK(!mu_jobs_start(resources.jobs, (mu_bytes_t){command, sizeof(command)-1}, &config.cancel, job));
+    CHECK(!mu_task_resources_record(NULL, resources.jobs, &receipt) && receipt.live == 1);
     s = mu_conversation_open_saved(&options, &model, history, NULL, &error);
     CHECK(s && mu_conversation_run(s, (mu_turn_input_t){.text="hello"}, &config, &result, &error)
           == MU_CONVERSATION_RESULT);
@@ -213,7 +213,7 @@ static void failed_receipt(mu_task_options_t options, mu_history_t *history,
     } else CHECK(error && writes == 2);
     CHECK(!mu_conversation_ready(s));
     CHECK(!receipt.live && strstr(receipt.resources, job) && strstr(receipt.resources, "cleanup=done"));
-    CHECK(!mu_conversation_close(s) && !mu_coding_env_close(&env));
+    CHECK(!mu_conversation_close(s) && !mu_task_resources_close(&resources));
     /* A locally confirmed stop cannot repair the failed transaction. */
     CHECK(!mu_history_pending(history, &pending) && pending.ref.session && !pending.request);
     CHECK(!mu_history_get(history, pending.ref.session, &info) && info.turns == 1);

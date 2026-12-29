@@ -27,7 +27,7 @@ struct mu_job {
     size_t offset;
     /* Only the collector accesses these fields until join. It never
      * borrows the Run's tool owner, cancellation callback or Host storage. */
-    mu_environment_t *env;
+    mu_env_t *env;
     mu_command_t command;
     char strings[];
 };
@@ -190,7 +190,7 @@ static int stopping(void *context)
 }
 static int close_files(mu_job_t *job)
 {
-    if (mu_environment_close(job->env)) return 1;
+    if (mu_env_close(job->env)) return 1;
     job->env = NULL;
     return 0;
 }
@@ -257,7 +257,7 @@ const char *mu_jobs_launch(mu_jobs_t *jobs, const char *cwd, const char *const *
         memcpy(job->strings + used, argv[i], n);
         used += n;
     }
-    job->env = mu_environment_open(&(mu_environment_config_t){.workspace=jobs->workspace,
+    job->env = mu_env_open(&(mu_env_config_t){.workspace=jobs->workspace,
         .identity=&jobs->identity, .timeout_ms=jobs->timeout_ms});
     if (job->env) {
         job->env->process.job = job;
@@ -427,7 +427,7 @@ int mu_jobs_close(mu_jobs_t *jobs)
     return failed;
 }
 
-int mu_foreground(mu_environment_t *env, mu_command_t *command, const mu_cancel_t *cancel,
+int mu_foreground(mu_env_t *env, mu_command_t *command, const mu_cancel_t *cancel,
                   mu_execution_t *result)
 {
     mu_jobs_t *jobs = env->logs;

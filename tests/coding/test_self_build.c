@@ -14,7 +14,7 @@ typedef struct {
 } policy_t;
 
 static const char build[] =
-    "set -e; cmake -S . -B /scratch/out -DMU_BUILD_HOST=OFF -DMU_BUILD_ENVIRONMENT=ON "
+    "set -e; cmake -S . -B /scratch/out -DMU_BUILD_HOST=OFF -DMU_BUILD_ENV=ON "
     "-DCMAKE_BUILD_TYPE=Release; cmake --build /scratch/out -j2; "
     "cc -std=c99 -Werror -I. -DMU_TEST_TMP='\"/scratch\"' -x c -o /scratch/probe - <<'C'\n"
     "#define _POSIX_C_SOURCE 200809L\n#include \"tests/check.h\"\n#include <unistd.h>\n"
@@ -120,7 +120,7 @@ static mu_workspace_id_t identity(const char *path)
 int main(int argc, char **argv)
 {
     const char *check[] = {"/bin/bash", "-ec",
-        "test ! -e /scratch/out; cmake -S . -B /scratch/out -DMU_BUILD_HOST=OFF -DMU_BUILD_ENVIRONMENT=ON "
+        "test ! -e /scratch/out; cmake -S . -B /scratch/out -DMU_BUILD_HOST=OFF -DMU_BUILD_ENV=ON "
         "-DCMAKE_BUILD_TYPE=Release >/scratch/config; cmake --build /scratch/out -j2 >/scratch/build; "
         "/scratch/out/test_mukernel >/scratch/kernel; mkdir /scratch/other; "
         "cat >/scratch/private.c <<'C'\n#define _POSIX_C_SOURCE 200809L\n"

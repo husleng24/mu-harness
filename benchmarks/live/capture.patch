@@ -24,8 +24,8 @@
 -#define MU_LOCAL_OUTPUT_CAP 32768u
 +#define MU_LOCAL_OUTPUT_CAP 1048576u
  #define MU_LOCAL_ARGUMENT_CAP 65536u
---- a/environment/environment.h
-+++ b/environment/environment.h
+--- a/env/env.h
++++ b/env/env.h
 @@ -12,3 +12,5 @@
  #define MU_LOCAL_FILE_CAP 262144u /**< Maximum existing/resulting text-file bytes for mutation. */
 -#define MU_PROCESS_CAPTURE_CAP 2048u /**< Captured prefix bytes per output stream; excess is drained. */

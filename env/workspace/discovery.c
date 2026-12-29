@@ -306,7 +306,7 @@ done:
     return closedir(dir) ? directory_close_failure(s) : error;
 }
 
-static const char *scan(scan_t *s, mu_environment_t *env)
+static const char *scan(scan_t *s, mu_env_t *env)
 {
     const char *error;
     struct stat before, after;
@@ -341,7 +341,7 @@ int mu_scan_valid(const mu_scan_query_t *q)
         mu_local_text((const unsigned char *)q->literal, strlen(q->literal));
 }
 
-const char *mu_workspace_scan(mu_environment_t *env, const mu_scan_query_t *query,
+const char *mu_workspace_scan(mu_env_t *env, const mu_scan_query_t *query,
     const mu_cancel_t *cancel, mu_scan_visit_t visit, void *context, mu_scan_result_t *result)
 {
     scan_t *s;
@@ -373,7 +373,7 @@ const char *mu_workspace_complete(const char *workspace, const mu_workspace_id_t
     const mu_cancel_t *cancel, mu_workspace_paths_t *paths)
 {
     const char *slash = strrchr(prefix, '/'), *name = slash ? slash + 1 : prefix;
-    mu_environment_t *env;
+    mu_env_t *env;
     scan_t *s = NULL;
     const char *error = "Invalid path prefix";
     paths->count = 0; paths->partial = 0;
@@ -386,13 +386,13 @@ const char *mu_workspace_complete(const char *workspace, const mu_workspace_id_t
     else strcpy(s->query.directory, ".");
     if (!directory_valid(s->query.directory)) goto done;
     strcpy(s->query.pattern, name);
-    env = mu_environment_open(&(mu_environment_config_t){.workspace=workspace, .identity=expected});
+    env = mu_env_open(&(mu_env_config_t){.workspace=workspace, .identity=expected});
     if (!env) { error = "Cannot open workspace for completion"; goto done; }
     error = scan(s, env);
-    if (mu_environment_close(env)) {
+    if (mu_env_close(env)) {
         /* No pending mutation is possible here. Release the consumed root's
          * owner, but keep its first close error visible. */
-        (void)mu_environment_close(env);
+        (void)mu_env_close(env);
         error = "Workspace close failed";
     }
     paths->partial = s->gap_reason != NULL;

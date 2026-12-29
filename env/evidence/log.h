@@ -37,7 +37,7 @@ int mu_jobs_enable_background(mu_jobs_t *jobs, const char *workspace, const mu_w
 /** Copy the workspace, identity and deadline. No child or thread is created.
  * Returns NULL on invalid configuration or allocation failure. */
 mu_jobs_t *mu_jobs_open(const char *workspace, const mu_workspace_id_t *identity, uint64_t timeout_ms);
-/** Copy a command (same limits as mu_environment_run) and launch it in a separate process group.
+/** Copy a command (same limits as mu_env_run) and launch it in a separate process group.
  * Wait for launch or failure, never for service readiness. No arguments or
  * cancel descriptor are borrowed past return. On failure a nonempty handle
  * identifies a retained diagnostic. Returns NULL or a static error. */

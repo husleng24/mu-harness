@@ -2,7 +2,7 @@
 #include "tui/worker.h"
 #include "tui/demo.h"
 #include "tui/editor.h"
-#include "coding_env.h"
+#include "task_resources.h"
 #include "actions/jobs.h"
 #include "check.h"
 #ifdef MU_WITH_CODEX
@@ -479,7 +479,7 @@ static void test_stopped_session(const char *workspace)
         mu_task_options_t options = mu_task_options_defaults();
         mu_host_config_t config = mu_task_host_config(options.steps);
         mu_host_journal_t invalid = {0};
-        mu_coding_env_t env = {0};
+        mu_task_resources_t resources = {0};
         mu_receipt_t receipt = {0};
         mu_conversation_t *session;
         mu_host_result_t result;
@@ -490,8 +490,8 @@ static void test_stopped_session(const char *workspace)
         options.workspace = workspace; options.workspace_id = &identity;
         options.allow_read = options.jobs = options.scope.exec = 1;
         options.receipt = &receipt;
-        CHECK(!mu_coding_env_bind(&env, &options, &identity, &options.scope));
-        CHECK(!mu_jobs_start(env.jobs, (mu_bytes_t){command, sizeof(command)-1}, &config.cancel, job));
+        CHECK(!mu_task_resources_bind(&resources, &options, &identity, &options.scope));
+        CHECK(!mu_jobs_start(resources.jobs, (mu_bytes_t){command, sizeof(command)-1}, &config.cancel, job));
         session = mu_conversation_open(&options, &model, &error);
         CHECK(session && mu_conversation_run(session, input, &config, &result, &error) == MU_CONVERSATION_RESULT);
         count = mu_conversation_context(session).count;
@@ -502,8 +502,8 @@ static void test_stopped_session(const char *workspace)
               (cancel ? MU_CONVERSATION_CANCELLED : MU_CONVERSATION_ERROR));
         CHECK(error && !mu_conversation_ready(session) && mu_conversation_context(session).count == count);
         CHECK(!receipt.live && strstr(receipt.resources, job) && strstr(receipt.resources, "cleanup=done"));
-        CHECK(!mu_jobs_status(env.jobs, job, &status) && status.done && status.stopped && !status.cleanup);
-        CHECK(!mu_conversation_close(session) && !mu_coding_env_close(&env));
+        CHECK(!mu_jobs_status(resources.jobs, job, &status) && status.done && status.stopped && !status.cleanup);
+        CHECK(!mu_conversation_close(session) && !mu_task_resources_close(&resources));
     }
 }
 

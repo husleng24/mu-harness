@@ -152,7 +152,7 @@ class SubmissionAttempt(unittest.TestCase):
         cls.addClassCleanup(work.cleanup)
         cls.fixture = Path(work.name) / 'memory'
         flags = ['-I' + str(ROOT / path) for path in
-                 ('include', 'app/coding', 'environment', 'adapters', 'third_party/yyjson', 'benchmarks/clients')]
+                 ('include', 'app/coding', 'env', 'adapters', 'third_party/yyjson', 'benchmarks/clients')]
         command = ['cc', '-std=c99', '-Wall', '-Wextra', '-Werror', '-Wpedantic', *flags]
         subprocess.run([*command, '-fsyntax-only', ROOT / 'benchmarks/clients/attempt.c'], check=True)
         subprocess.run([*command, '-x', 'c', '-', '-o', cls.fixture], input=HARNESS.encode(), check=True)

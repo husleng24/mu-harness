@@ -12,15 +12,15 @@
  * variables. Only async-signal-safe operations belong in this child. */
 static int missing_bash;
 int __real_execve(const char *, char *const [], char *const []);
-int __wrap_execve(const char *path, char *const argv[], char *const env[])
+int __wrap_execve(const char *path, char *const argv[], char *const envp[])
 {
     if (!strcmp(path, "/bin/bash")) {
         if (missing_bash) { errno = ENOENT; return -1; }
-        if (!env[0] || strcmp(env[0], "PATH=/usr/bin:/bin") ||
-            !env[1] || strcmp(env[1], "LANG=C") || !env[2] ||
-            strcmp(env[2], "LC_ALL=C") || env[3]) { errno = EINVAL; return -1; }
+        if (!envp[0] || strcmp(envp[0], "PATH=/usr/bin:/bin") ||
+            !envp[1] || strcmp(envp[1], "LANG=C") || !envp[2] ||
+            strcmp(envp[2], "LC_ALL=C") || envp[3]) { errno = EINVAL; return -1; }
     }
-    return __real_execve(path, argv, env);
+    return __real_execve(path, argv, envp);
 }
 
 /* The fixture and compiler may have arbitrary build paths. Single-quote

@@ -110,7 +110,7 @@ static const char *desktop(mu_tui_image_t *d)
     char *wl[] = {"/usr/bin/wl-paste", "--no-newline", "--type", "image/png", NULL};
     char *x[] = {"/usr/bin/xclip", "-selection", "clipboard", "-out", "-target", "image/png", NULL};
     const char *const names[] = {"WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DISPLAY", "XAUTHORITY", "HOME"};
-    char *env[6] = {0}, **entry;
+    char *envp[6] = {0}, **entry;
     char **args = getenv("WAYLAND_DISPLAY") ? wl : x;
     int fds[2], flags;
     size_t i, used = 0;
@@ -119,7 +119,7 @@ static const char *desktop(mu_tui_image_t *d)
     for (i = 0; i < sizeof(names) / sizeof(*names); ++i) {
         size_t n = strlen(names[i]);
         for (entry = environ; *entry; ++entry)
-            if (!strncmp(*entry, names[i], n) && (*entry)[n] == '=') { env[used++] = *entry; break; }
+            if (!strncmp(*entry, names[i], n) && (*entry)[n] == '=') { envp[used++] = *entry; break; }
     }
     if (pipe2(fds, O_CLOEXEC)) return unavailable;
     flags = fcntl(fds[0], F_GETFL);
@@ -130,7 +130,7 @@ static const char *desktop(mu_tui_image_t *d)
             int nullfd = open("/dev/null", O_RDWR);
             if (nullfd < 0 || dup2(nullfd, 0) < 0 || dup2(fds[1], 1) < 0 || dup2(nullfd, 2) < 0) _exit(126);
 #ifdef SYS_close_range
-            if (!syscall(SYS_close_range, 3u, ~0u, 0u)) execve(args[0], args, env);
+            if (!syscall(SYS_close_range, 3u, ~0u, 0u)) execve(args[0], args, envp);
 #endif
             _exit(126);
         }

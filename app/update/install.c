@@ -250,7 +250,7 @@ static int platform_image(int fd)
 static pid_t launch(mu_update_install_t *u, const char *path, const char *flag, int out, int err)
 {
     char *args[] = {"mu", (char *)flag, NULL};
-    char *env[] = {"PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C", NULL};
+    char *envp[] = {"PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C", NULL};
     posix_spawn_file_actions_t actions;
     posix_spawnattr_t attr;
     short flags = POSIX_SPAWN_SETPGROUP;
@@ -273,7 +273,7 @@ static pid_t launch(mu_update_install_t *u, const char *path, const char *flag, 
 #ifndef __APPLE__
         if (!rc) rc = posix_spawn_file_actions_addclosefrom_np(&actions, 3);
 #endif
-        if (!rc) rc = posix_spawn(&pid, path, &actions, &attr, args, env);
+        if (!rc) rc = posix_spawn(&pid, path, &actions, &attr, args, envp);
         if (rc) pid = -1;
         if (posix_spawnattr_destroy(&attr)) u->cleanup = "Cannot release probe attributes.";
     }

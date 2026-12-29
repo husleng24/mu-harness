@@ -1,7 +1,7 @@
 #ifndef MU_CONVERSATION_H
 #define MU_CONVERSATION_H
 #include "agents.h"
-#include "coding_env.h"
+#include "task_resources.h"
 #include "store/history.h"
 /** @file conversation.h
  * @brief Application-owned bounded conversation; no second Agent loop.
@@ -47,7 +47,7 @@ mu_conversation_t *mu_conversation_start(const mu_task_options_t *options, const
  * an explicitly requested local update at the bound revision. Pass NULL before
  * starting a session. The receipt must be the one bound to the session. On
  * success saved indicates a revision advance. Never creates a USER or retries. */
-const char *mu_conversation_sync(mu_conversation_t *session, const mu_coding_env_t *env,
+const char *mu_conversation_sync(mu_conversation_t *session, const mu_task_resources_t *resources,
     mu_receipt_t *receipt, int force, int *saved);
 /** Allocate existing bounded storage, without model/credential/tool/rule I/O.
  * Requires read/send consent. Pins the opened workspace identity, checks any
