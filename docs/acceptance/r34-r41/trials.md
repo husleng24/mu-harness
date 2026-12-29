@@ -642,3 +642,13 @@ Mac 临时密钥已删除。[托管作业](evidence/runner-t1-codex-4.json)已�
 | [772750c](evidence/runner-codex-batch-5-attach2.json) | 托管端就绪，Mac 五次握手在约 156 秒内均 EOF | 启动控制前取消，清理成功 |
 
 逐项核对了作业编号、提交、清理步骤、首轮运行和本地临时密钥移除状态。三次均未进入客户端控制，未使用模型或产生新预留。避免反复启动同一故障配置。下一次先核对 `python3 -IB benchmarks/goal/codex_batch.py status "$private"`。仅在通道恢复后复验，不能把本地回环代替真实路径，也不能依次跳过 T1/Codex 来启动 T2。
+
+### 合并后复验
+
+2026-12-29 在 `main` 的 `642d82e` 核对共享账本、冻结清单和前四次中断。实际试次顺序、研究版 F、授权和计费记录均未变动。Mac 按原网络设置与 GitHub 恢复 TLS 连接后，在同一临时分支发起[公开 D1 合成作业](https://github.com/husleng24/mu-harness/actions/runs/52421100902/job/162156985987)。从 `772750c` 到 `3a05cb5` 仅替换前序提交与一次性公开身份，客户端依赖和 D1 原始盘均命中缓存且校验通过。
+
+1. `hosted_receipt.py` 核对作业与 ready 回执，Mac 首次外层握手约 0.2 秒。以无模型凭据的环境运行 `python3 -IB benchmarks/goal/codex_batch.py "$private" "$folder"`。对第 3–6 段并发注入握手 EOF 后，完整恢复 262144 字节，摘要与预期相符。另一次模拟响应头丢失，在保存分段读取时注入三次握手 EOF，丢弃与读回分段摘要均以 `7924469a` 开头，未重发原提交。
+2. 在一次性 Linux x86_64 KVM 客机运行冻结的 Codex 和两轮合成回复。两次只读执行和一次拒绝的反馈都进入下一轮，客户端正常退出。独立空操作判题符合预期，原有测试 1404/1404，目标测试 0/108。双方对上 20 次交换和 TLS 关闭回执，客机退出码和剩余进程数均为零，卸载、临时文件清理与 Mac 临时私钥删除均已核对。
+3. [预检回执](evidence/transport-t1-codex-5.json)和[作业摘要](evidence/runner-codex-batch-5.json)的文件 SHA-256 分别以 `0ba64d9b` 和 `0bb11a6f` 开头。重算了临时分支完整树、工作流及三份本地源码摘要。执行 `python3 -B benchmarks/goal/test_batch_fault.py` 与 `python3 -B benchmarks/goal/test_protocol_check.py`，7 项和 6 项均通过。可由仓库内的脱敏文件复核分段、反馈、判题、回收与未授权拒绝。
+
+本次只验证已保存响应的恢复和合成控制路径。此前握手 EOF 的外部原因仍未确定，也不能推断长程实测中断时均能恢复。编号 5 标识拟使用此次预检的位置。实际模型请求为零，未登记第五次替代，未改变正式结果。全轮仍为 1267 个请求、¥18.35649712，未决扣费为零。`python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41` 退出 1，仍缺七个有效结果和最终汇总。

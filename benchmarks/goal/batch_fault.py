@@ -202,6 +202,48 @@ def format_preflight(root, item, auth, pre):
               and previous['trace_sha256'] == v.object_digest(interrupted)
               and pre['deployment']['before'] == interrupted['ready']['head']
               and pre['deployment']['diagnostic'] is True, 'unrelated format check')
+    return _verified_job(root, auth, pre)
+
+
+def read_preflight(root, item, auth, pre):
+    """Only the charge following the first verified format preflight may be replaced."""
+    older = v.artifact(root, 'evidence/trial-r41-t1-codex-3.json', item['previous_sha256'])
+    stopped = v.parse(v.evidence_bytes(root, 'evidence/interrupted-t1-codex-3.json'))
+    v.require(auth['previous_sha256'] == item['previous_sha256'] and older['trace_sha256'] == v.object_digest(stopped)
+              and auth['preflight'] == 'evidence/transport-t1-codex-4.json'
+              and pre['deployment']['before'] == stopped['ready']['head'] and pre['deployment']['diagnostic'] is True,
+              'different saved read preflight')
+    _saved_reply(pre)
+    return _verified_job(root, auth, pre)
+
+
+def _saved_reply(pre):
+    saved = pre['review']['saved_read']
+    v.fingerprint(saved['discarded_sha256'])
+    v.require(saved['discarded_sha256'] == saved['received_sha256'] and saved['injected_eofs'] == 3,
+              'different saved reply')
+
+
+def parallel_preflight(root, pre, job):
+    """Verify the D1 rehearsal independently of any later T1 replacement approval."""
+    prior = v.parse(v.evidence_bytes(root, 'evidence/runner-codex-batch-5-attach2.json'))
+    deploy = pre['deployment']
+    v.require(prior['conclusion'] == 'cancelled' and prior['head_sha'] == deploy['before']
+              and prior['run_id'] != job['run_id'] and prior['completed_at'] <= job['started_at']
+              and deploy['diagnostic'] is True and deploy['control'] is True and deploy['product'] == 'B'
+              and pre['state'] == 'completed' and pre['review'].get('parallel_read') == dict(
+                  parts=[3, 4, 5, 6], size=262144, reply_sha256=v.sha(bytes(range(256))*1024)),
+              'different parallel read preflight')
+    _saved_reply(pre)
+    return _completed_batch(pre, job)
+
+
+def _verified_job(root, auth, pre):
+    job = v.artifact(root, 'evidence/runner-codex-batch-'+str(auth['trial'])+'.json', auth['job_sha256'])
+    return _completed_batch(pre, job)
+
+
+def _completed_batch(pre, job):
     reason = dict(type='reasoning', id='rs_fixture', summary=[],
                   content=[dict(type='reasoning_text', text='Read two revision identifiers.')])
     native = dict(reason, encrypted_content='synthetic-opaque')
@@ -211,27 +253,6 @@ def format_preflight(root, item, auth, pre):
               and pre['review']['conversion'] == expected
               and pre['grade'] == dict(reward=0, f2p_total=108, f2p_passed=0, p2p_total=1404, p2p_passed=1404),
               'unproven round-trip conversion')
-    return _verified_job(root, auth, pre)
-
-
-def read_preflight(root, item, auth, pre):
-    """Only the charge following the first verified format preflight may be replaced."""
-    older = v.artifact(root, 'evidence/trial-r41-t1-codex-3.json', item['previous_sha256'])
-    stopped = v.parse(v.evidence_bytes(root, 'evidence/interrupted-t1-codex-3.json'))
-    saved = pre['review']['saved_read']
-    v.fingerprint(saved['discarded_sha256'])
-    v.require(auth['previous_sha256'] == item['previous_sha256'] and older['trace_sha256'] == v.object_digest(stopped)
-              and auth['preflight'] == 'evidence/transport-t1-codex-4.json'
-              and pre['deployment']['before'] == stopped['ready']['head'] and pre['deployment']['diagnostic'] is True
-              and saved['discarded_sha256'] == saved['received_sha256'] and saved['injected_eofs'] == 3
-              and pre['desktop_sha256'] == v.object_digest(pre['desktop_sources'])
-              and pre['grade'] == dict(reward=0, f2p_total=108, f2p_passed=0, p2p_total=1404, p2p_passed=1404),
-              'different saved read preflight')
-    return _verified_job(root, auth, pre)
-
-
-def _verified_job(root, auth, pre):
-    job = v.artifact(root, 'evidence/runner-codex-batch-'+str(auth['trial'])+'.json', auth['job_sha256'])
     steps = {name: status for name, status, *_ in job['steps']}
     v.require(job['head_sha'] == pre['ready']['head'] and job['status'] == 'completed'
               and job['id'] == pre['ready']['job'] and str(job['run_id']) == pre['ready']['run']

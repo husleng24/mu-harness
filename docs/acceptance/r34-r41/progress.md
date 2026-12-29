@@ -1,6 +1,6 @@
 # R34–R41 执行进度
 
-工作树 `mu-environment`，分支 `refactor/environment-first`。起点 d499d13，首次核对时工作树干净，无本轮历史。A 固定在 0735d53e7afc9754ead90e02f3c68e640028962c。目标见[验收约定](../../r34-r41-goal.md)，命令与限制见[报告](report.md)。
+当前工作树为 `mu-harness`，分支 `main`。[PR #14](https://github.com/husleng24/mu-harness/pull/14) 合并前在 `mu-environment` 的 `refactor/environment-first` 分支执行。起点 d499d13，首次核对时工作树干净，无本轮历史。A 固定在 0735d53e7afc9754ead90e02f3c68e640028962c。目标见[验收约定](../../r34-r41-goal.md)，命令与限制见[报告](report.md)。
 
 | 项目 | 状态 | 最后验证的产品 | 证据 | 尚缺 | 下一步 |
 |---|---|---|---|---|---|
@@ -11,9 +11,13 @@
 | R38 | PASS | 586636e | [跨平台核对](evidence/b-r38.json)、[双端清单](evidence/b-matrix.json) | 无 | [F 复测已核对](report.md#双平台终验) |
 | R39 | PASS | 586636e | [三对实测及反例](diagnosis.md#r39-结论) | 无 | 保留未知项及大批量反例 |
 | R40 | PASS | 378b267 与 586636e | [冻结记录](candidate.md#冻结-c)、[D1 替代](trials.md#d1-c-单次替代)、[D2](trials.md#d2-c-首试)、[D3](trials.md#d3-c-首试)、[V 三对及采纳决定](candidate.md#采纳决定) | 无，未采纳 C | [F 默认行为已核对](report.md#f-的原生-macos-结果) |
-| R41 | WAITING | 586636e 选为 F，双平台已验 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | 缺 T1/Codex 有效结果、T2/T3 六项和总检 | [实际连接预检未通过](trials.md#第四次中断后的独立预检)，另需明确授权，不能跳过该位置 |
+| R41 | WAITING | 586636e 选为 F，双平台已验 | [客户端](clients.md#托管-kvm-客户端实测)、[只读核验](joint.md#只读文件控制)、[最终版本核验](connection.md#最终-μ-版本与回执) | 缺 T1/Codex 有效结果、T2/T3 六项和总检 | [真实链路合成预检通过](trials.md#合并后复验)，待 T1/Codex 第五次单独批准并登记 |
 
 ## 恢复检查
+
+- 2026-12-29 在 `main` 的 `642d82e` 恢复。合并后的树与 `269002e` 一致，交付版与研究版仍分开记录。本树的 4 个未跟踪 `.DS_Store` 和 5 份研究草稿均未改动。[合成作业](trials.md#合并后复验)已清理，无模型派发。25 条账本记录均已关闭，累计 ¥18.35649712，剩余 ¥11.64350288，无预留。第四次末项执行结果仍未知，关联的客机已销毁，禁止重放。总检 `PARTIAL`，有效 17/24。
+  - `python3 -B benchmarks/test_verify_goal.py` 通过 37 项。`python3 -B -m unittest discover -s "$suite"` 依次检查 `benchmarks/goal`、`benchmarks/clients`、`benchmarks/diagnosis`、`tests/guest`、`tests/restricted`，分别通过 426、395、27、19、3 项。六组共 907 项通过。
+  - 先运行 `python3 -IB benchmarks/goal/codex_batch.py status "$private"` 复核原账本。仅新授权可登记第五次替代，须绑定第四次中断和本次预检，核对冻结时段、模型、价格和预算后才能派发。尚未登记或启动第五次，不能跳过 T1/Codex。后续顺序为 T2 的 Pi、Codex、F，再到 T3 的 Codex、F、Pi，最后汇总并总检。
 
 - 2026-12-29 **草稿 PR 交接。** 按最新要求，先提交并推送 `refactor/environment-first`，向 `main` 开草稿 PR，取代下文等终验后再提 PR 的安排。本次停在交接，不合并、不启动新试次。除原有 7 个未跟踪的 `.DS_Store` 外，交接前工作树干净。研究版 F 仍为 B（`586636e`），未采纳 C。产品 `9e81e2a` 的[双平台复验](report.md#草稿输入与交付复验)与 `c336cee` 的[试次统计](report.md#前-24-次尝试的判题与中断)分别保留。
   - 离线复核入口为 `python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41`。退出 1，`PARTIAL`。R34–R40 已通过，R41 等待。24 次尝试覆盖 18 个预登记位置，17 次有效且均失败，7 次外部中断。缺 7 个有效结果，无法给出三端排名。含协议控制共 1267 次请求，25 条记录已关闭，实付 ¥18.35649712，额度余 ¥11.64350288，无预留。末次客机执行结果未知，客机已回收，不得重放审批、执行或模型请求。

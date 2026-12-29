@@ -65,6 +65,46 @@ class Interrupted(unittest.TestCase):
             fault.saved_read(self.root, changed, dict(data, fault_proof_sha256=fault.v.object_digest(changed)),
                              self.plan)
 
+    def test_parallel_read_rehearsal_is_not_trial_consent(self):
+        pre, job = [fault.v.parse((self.root/'evidence'/(name+'.json')).read_bytes())
+                    for name in ('transport-t1-codex-5', 'runner-codex-batch-5')]
+        self.assertEqual(fault.parallel_preflight(self.root, pre, job), '52421100902')
+        for section, edit in [('parallel_read', dict(parts=[3, 4, 5])),
+                              ('parallel_read', dict(size=262143)),
+                              ('parallel_read', dict(reply_sha256='f'*64)),
+                              ('saved_read', dict(received_sha256='0'*64)),
+                              ('saved_read', dict(injected_eofs=2)),
+                              ('conversion', dict(plain_preserved=False))]:
+            changed = deepcopy(pre)
+            changed['review'][section].update(edit)
+            changed['review_sha256'] = fault.v.object_digest(changed['review'])
+            with self.subTest(section=section, edit=edit), self.assertRaises(ValueError):
+                fault.parallel_preflight(self.root, changed, job)
+        for edit in (dict(model_requests=1), dict(grade=dict(pre['grade'], p2p_passed=1403)),
+                     dict(deployment=dict(pre['deployment'], before='1'*40)),
+                     dict(linked=dict(pre['linked'], cleanup=False))):
+            with self.subTest(field=list(edit)), self.assertRaises(ValueError):
+                fault.parallel_preflight(self.root, dict(pre, **edit), job)
+        changed = deepcopy(pre)
+        del changed['review']['feedback']['call_2']
+        changed['review_sha256'] = fault.v.object_digest(changed['review'])
+        with self.assertRaises(ValueError):
+            fault.parallel_preflight(self.root, changed, job)
+        changed = deepcopy(job)
+        for step in changed['steps']:
+            if step[0] == 'Clear temporary test files':
+                step[1] = 'skipped'
+        with self.assertRaises(ValueError):
+            fault.parallel_preflight(self.root, pre, changed)
+        for edit in (dict(run_id=52326047205), dict(conclusion='cancelled'), dict(run_attempt=2)):
+            with self.assertRaises(ValueError):
+                fault.parallel_preflight(self.root, pre, dict(job, **edit))
+        plan = deepcopy(self.plan)
+        plan['amendments'] = [a for a in plan['amendments'] if a.get('trial') != 5]
+        prior = fault.v.sha((self.root/'evidence/trial-r41-t1-codex-4.json').read_bytes())
+        with self.assertRaises(ValueError):
+            fault.v.check_replacement(plan, 'R41/T1/Codex', 5, prior)
+
     def test_rehashed_unrelated_proof_or_action(self):
         for changed in ('release', 'reproduction', 'control'):
             proof = deepcopy(self.proof)
