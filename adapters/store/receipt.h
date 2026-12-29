@@ -24,6 +24,10 @@ int mu_store_create_disposable(const char *directory, const char *workspace,
  * adapter may report a confined failure for the current main request. Its
  * publication on a disposable owner records operation=confined, never
  * success or manual review. Ordinary owners reject such claims.
+ * For a trusted isolated supervisor only, set is_check after funding
+ * and before start. A single-task ordinary owner consumes that grant once.
+ * The adapter may then supply checked_request before OBSERVED. Only exact
+ * publication records operation=checked. Never restore a grant from history.
  * Discard the receipt and its owner on failure. */
 int mu_store_fund(mu_store_t *store, size_t parent, size_t extra, mu_receipt_t *receipt);
 /** Inspect a nonempty CLI lineage without funding or writing it. Caller

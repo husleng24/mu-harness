@@ -131,7 +131,7 @@ void mu_job_append(mu_job_t *job, int stream, const unsigned char *bytes, size_t
 {
     size_t offset, first;
     lock(job);
-    /* One drain is at most 4096 bytes. Preserve a monotonic byte coordinate
+    /* Each append fits in one log. Preserve a monotonic byte coordinate
      * independently of how often a caller samples the two streams. */
     if (size > MU_JOB_LOG || job->status.next[stream] > UINT64_MAX - size) {
         job->status.incomplete = 1;
@@ -167,18 +167,17 @@ int mu_job_flush(mu_job_t *job, int *fd)
     return failed;
 }
 
-void mu_job_result(mu_job_t *job, int status, int cancelled, int timed_out, int incomplete,
-                   int cleanup_failed, const char *error)
+void mu_job_result(mu_job_t *job, const mu_execution_t *result, int cleanup_failed)
 {
     lock(job);
-    if (status >= 0 && WIFEXITED(status)) job->status.code = WEXITSTATUS(status);
-    if (status >= 0 && WIFSIGNALED(status)) job->status.signal = WTERMSIG(status);
-    job->status.timeout = timed_out;
-    job->status.stopped = cancelled;
-    job->status.incomplete |= incomplete;
+    job->status.code = result->code;
+    job->status.signal = result->signal;
+    job->status.timeout = result->timed_out;
+    job->status.stopped = result->cancelled;
+    job->status.incomplete |= result->incomplete;
     job->status.cleanup = cleanup_failed;
     job->status.closed = 1;
-    job->status.error = error;
+    job->status.error = result->error;
     unlock(job);
 }
 static int stopping(void *context)

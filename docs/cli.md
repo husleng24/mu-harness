@@ -38,6 +38,8 @@ ctest --test-dir build-tools --output-on-failure
 
 加 `--allow-search` 授权列举路径、扫描工作区文件内容并发送匹配片段及路径。需要只读审阅时只开这两项。`--allow-write` 添加写入和精确编辑，`--allow-exec` 添加进程。两个开关均**需要逐次终端确认**。每次显示完整参数并要求新输入 `yes`，非交互默认拒绝。进程超时可通过 `--command-timeout-ms` 指定（默认 120000，1..3600000 ms，须同时开启 `--allow-exec`）。
 
+Linux 的 Store 构建支持 [`--check-fd N`](check-supervisor.md)。受信启动器可将本轮全部前台 Bash 交给独占的隔离检查执行方。确认无持久效果的失败可以继续指导修复。缺少确认仍阻断后续副作用。交接后要重新绑定，单独授权 `--allow-exec` 会运行本机 Bash。
+
 只读审阅示例会使用真实模型和额度。只在已授权的服务与工作区执行。扫描忽略隐藏项、链接和特殊文件，未读取忽略文件规则。结果含路径、行号、可精读的字节区间和完整性标记，见 [search_text](tools.md#search_text)。
 
 ```sh

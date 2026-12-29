@@ -205,6 +205,7 @@ static int run(mu_env_t *env, const command_t *command, char *output,
     /* Preflight the largest escaped payload before spawning. All later fields
      * reuse these nodes and bounded stack arrays; no heap allocation follows. */
     if ((foreground_tool && !yyjson_mut_obj_add_str(doc, root, "log_job", "0000000000000000")) ||
+        (foreground_tool && !yyjson_mut_obj_add_bool(doc, root, "checked", 1)) ||
         !yyjson_mut_obj_add_bool(doc, root, "started", 0) ||
         !yyjson_mut_obj_add_int(doc, root, "exit_code", -2147483647) ||
         !yyjson_mut_obj_add_int(doc, root, "signal", -2147483647) ||
@@ -260,6 +261,7 @@ static int run(mu_env_t *env, const command_t *command, char *output,
         publish_stream(root, "stderr", "stderr_tail", &result.streams[1], stderr_text, failure);
         if (*result.log) (void)yyjson_mut_set_str(yyjson_mut_obj_get(root, "log_job"), result.log);
         else if (foreground_tool) (void)yyjson_mut_obj_remove_key(root, "log_job");
+        if (foreground_tool && !result.checked) (void)yyjson_mut_obj_remove_key(root, "checked");
         (void)yyjson_mut_set_str(yyjson_mut_obj_get(root, "error"), error ? error : "none");
         encoded = yyjson_mut_write_opts(doc, 0, &allocator, &n, NULL);
         if (!encoded || n > MU_LOCAL_OUTPUT_CAP) failed = 1;

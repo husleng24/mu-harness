@@ -1,6 +1,7 @@
 #include "options.h"
 #include "decimal.h"
 #include "context/skills.h"
+#include <limits.h>
 #include <string.h>
 
 static int bounded(const char *value, size_t minimum, size_t limit, size_t *out)
@@ -65,6 +66,13 @@ static int parse(int argc, char **argv, mu_task_options_t *out, mu_run_options_t
             keep_set = 1;
         }
 #ifdef MU_WITH_STORE
+#ifdef __linux__
+        else if (run && !o.check_fd && !strcmp(argv[i], "--check-fd") && i + 1 < argc) {
+            size_t fd;
+            if (!bounded(argv[++i], 3, INT_MAX, &fd)) return 0;
+            o.check_fd = (int)fd;
+        }
+#endif
         else if (!o.snapshots && !strcmp(argv[i], "--save-snapshots")) o.snapshots = o.capture = 1;
         else if (start && !local.preview && !local.picker && !strcmp(argv[i], "--resume")) {
             if (i + 1 < argc && argv[i + 1][0] != '-') {
@@ -149,7 +157,8 @@ static int parse_run(int argc, char **argv, mu_run_options_t *out, int restricte
     if (!parse(argc, argv, &run.task, &run, NULL) || !run.task.workspace || run.task.workspace[0] != '/' ||
         !run.task.allow_read || !run.task.model || (!draft && !run.task.text) || !run.task.requests ||
         (restricted && run.task.scope.exec && !run.task.command_timeout_ms)) return 0;
-    if (((run.parent || run.task.snapshots) && !run.directory) ||
+    if ((run.task.check_fd && (restricted || !run.directory)) ||
+        ((run.parent || run.task.snapshots) && !run.directory) ||
         (run.recall && (run.directory || run.task.scope.write || run.task.scope.exec))) return 0;
     if (!mu_task_candidate_scope(&run.task) || (run.task.candidate.output && (run.directory || run.recall))) return 0;
     if (run.task.plan) mu_task_restrict_plan(&run.task);

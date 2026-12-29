@@ -29,6 +29,8 @@ int mu_db_receipt_load(mu_store_t *s, size_t task, mu_receipt_t *out)
     *b = (mu_budget_t){0};
     out->known = out->uncertain = 0;
     out->confined_request = 0;
+    out->is_check = NULL;
+    out->checked_request = 0;
     out->gap = 1; out->live = out->planning = 0; out->resources[0] = 0;
     if (!s->receipts) return 1;
     q = prepare(s, "SELECT granted,charged,held,http,live,uncertain,gap,snapshot,resources,planning FROM task_state WHERE task=?");
@@ -138,16 +140,26 @@ int mu_db_review_jobs(mu_store_t *s, size_t task)
 
 /* The single-task writer has matched the entire staged observation. Keep
  * its attempt effectful until this same publication transaction commits. */
-static int confined(mu_store_t *s, const mu_journal_entry_t *e)
+static int settle_failure(mu_store_t *s, const mu_journal_entry_t *e)
 {
     const mu_record_t *r = e->records.records;
+    const mu_receipt_t *receipt = s->receipt;
+    const char *kind;
     sqlite3_stmt *q;
-    if (!s->disposable || e->stream || !e->first || r->request_id != s->receipt->confined_request ||
-        r->data.observation.status != MU_ACTION_ERROR) return 0;
-    q = prepare(s, "UPDATE attempts SET kind='confined' WHERE run=?1 AND stream=0 AND request=?2 "
+    if (s->multi || e->stream || !e->first || r->data.observation.status != MU_ACTION_ERROR) return 0;
+    if (receipt->checked_request) {
+        if (!s->is_check || s->disposable || receipt->confined_request ||
+            r->request_id != receipt->checked_request || r->request_id != s->check_attempt) return 0;
+        kind = "checked";
+    } else {
+        if (!s->disposable || r->request_id != receipt->confined_request) return 0;
+        kind = "confined";
+    }
+    q = prepare(s, "UPDATE attempts SET kind=?6 WHERE run=?1 AND stream=0 AND request=?2 "
         "AND first_idx=?3 AND model=?4 AND action=?5 AND kind='effect' AND reviewed=0");
     return changed(s, q, q && number(q, 1, s->run) && number(q, 2, r->request_id) && number(q, 3, e->first) &&
-        number(q, 4, r->data.observation.model_request_id) && number(q, 5, r->data.observation.action_id), 1);
+        number(q, 4, r->data.observation.model_request_id) && number(q, 5, r->data.observation.action_id) &&
+        sqlite3_bind_text(q, 6, kind, -1, SQLITE_STATIC) == SQLITE_OK, 1);
 }
 
 int mu_db_receipt_write(mu_store_t *s, size_t task, const mu_journal_entry_t *e)
@@ -165,6 +177,9 @@ int mu_db_receipt_write(mu_store_t *s, size_t task, const mu_journal_entry_t *e)
     }
     if (e && e->phase == MU_JOURNAL_ATTEMPT) {
         r->confined_request = 0;
+        r->checked_request = 0;
+        s->check_attempt = s->is_check && !e->stream && e->request->kind == MU_ACTION_REQUEST &&
+            s->is_check(e->request->data.action.action.name) == 1 ? e->request->id : 0;
         if (e->request->kind == MU_MODEL_REQUEST) {
             if (!r->budget.granted) return 1;
             if (!mu_budget_left(r->budget)) return 0;
@@ -177,11 +192,15 @@ int mu_db_receipt_write(mu_store_t *s, size_t task, const mu_journal_entry_t *e)
     }
     if (e) {
         const mu_record_t *record = e->records.records;
+        /* The adapter must already have supplied evidence for this attempt
+         * when its observation arrives. Late claims cannot promote old rows. */
+        if (e->phase == MU_JOURNAL_OBSERVED && (e->stream || record->kind != MU_RECORD_OBSERVATION ||
+            record->request_id != r->checked_request)) s->check_attempt = 0;
         if (record->kind != MU_RECORD_OBSERVATION) return 1;
         if (e->phase == MU_JOURNAL_PUBLISHED) {
-            if (r->confined_request) {
-                if (!r->uncertain || !confined(s, e)) return 0;
-                r->confined_request = 0;
+            if (r->confined_request || r->checked_request) {
+                if (!r->uncertain || !settle_failure(s, e)) return 0;
+                r->confined_request = r->checked_request = s->check_attempt = 0;
             } else if (record->data.observation.status != MU_ACTION_OK || !r->uncertain) return 1;
             /* Reads following an interrupted effect must not clear it. */
             sqlite3_stmt *q = prepare(s, "SELECT EXISTS(SELECT 1 FROM attempts a WHERE " UNRESOLVED ")");

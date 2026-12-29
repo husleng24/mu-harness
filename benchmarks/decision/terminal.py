@@ -56,7 +56,7 @@ def chat_packet(response):
     return json.dumps(dict(id=response["id"], choices=[choice]), ensure_ascii=False, separators=(",", ":"))
 
 
-def interact(command, respond, authorize, capture=False, commentary=False, chat=False):
+def interact(command, respond, authorize, capture=False, commentary=False, chat=False, pass_fds=()):
     """Share the terminal between local model input and real per-action approvals."""
     master, slave = pty.openpty()
     flags = termios.tcgetattr(slave)
@@ -71,7 +71,7 @@ def interact(command, respond, authorize, capture=False, commentary=False, chat=
     eof = flags[6][termios.VEOF]
     try:
         child = subprocess.Popen(command, stdin=slave, stderr=slave, stdout=subprocess.PIPE,
-                                 preexec_fn=foreground)
+                                 preexec_fn=foreground, pass_fds=pass_fds)
     except BaseException:
         os.close(master)
         raise

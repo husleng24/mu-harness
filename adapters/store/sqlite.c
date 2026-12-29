@@ -361,6 +361,8 @@ int mu_store_fund(mu_store_t *s, size_t parent, size_t extra, mu_receipt_t *r)
     if (!s || !*s->scope || s->multi || s->active || s->failed || s->run || s->receipt || !r ||
         !latest(s, parent) || (parent && !mu_db_receipt_load(s, 1, r)) || r->live ||
         !mu_budget_add(&r->budget, extra)) return 1;
+    r->is_check = NULL;
+    r->checked_request = 0;
     s->receipt = r;
     return 0;
 }
@@ -509,9 +511,9 @@ int mu_db_record_delta(mu_store_t *s, const mu_journal_entry_t *e, size_t *inser
     size_t i;
     sqlite3_stmt *q;
     if (inserted) *inserted = e->phase == MU_JOURNAL_ATTEMPT ? 1 : e->records.count;
-    /* Disposable runs also require an exact published proposal, attempt and
-     * staged payload before the receipt can settle a confined failure. */
-    if (s->multi || s->disposable) return turn_delta(s, e, inserted);
+    /* Both kinds of isolated failure require an exact published proposal,
+     * attempt and staged payload before the receipt can settle the effect. */
+    if (s->multi || s->disposable || s->is_check) return turn_delta(s, e, inserted);
     if (e->phase == MU_JOURNAL_ATTEMPT) return attempt(s, e);
     if (e->phase == MU_JOURNAL_PUBLISHED && e->first) {
         const mu_record_t *r = e->records.records;
@@ -642,7 +644,15 @@ int mu_store_start(mu_store_t *s, size_t parent, const char *goal, const char *r
     int ok;
     if (!s || !*s->scope || s->failed || s->run || s->recalling || !goal || !journal || !run ||
         (read_only_tool && (!*read_only_tool || strlen(read_only_tool) > TEXT_LIMIT)) ||
+        (s->receipt && s->receipt->is_check && (s->multi || s->disposable)) ||
         !execute(s, "BEGIN IMMEDIATE")) return 1;
+    /* Fix the validation path before the first delta. A later callback
+     * cannot enable settlement for a run that skipped proposal checks. */
+    if (s->receipt) {
+        s->is_check = s->receipt->is_check;
+        s->receipt->is_check = NULL;
+        s->receipt->checked_request = 0;
+    }
     if (read_only_tool) s->read_only = strdup(read_only_tool);
     q = prepare(s, "INSERT INTO runs(parent,scope,goal) VALUES(?,?,?)");
     ok = changed(s, q, q && (!read_only_tool || s->read_only) && latest(s, parent) && number(q, 1, parent) &&

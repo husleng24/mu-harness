@@ -87,6 +87,11 @@ done:
     return h.oversized ? "Handoff exceeds 98304 bytes. Stop and inspect the saved Run. No inference sent." : error;
 }
 
+static int check_tool(mu_bytes_t name)
+{
+    return mu_local_observed(name) == MU_LOCAL_PROCESS;
+}
+
 static const char *load_history(mu_submission_t *s, mu_task_context_t *context)
 {
     const mu_run_options_t *o = &s->selection;
@@ -106,6 +111,7 @@ static const char *load_history(mu_submission_t *s, mu_task_context_t *context)
             if (error) return error;
         }
         if (mu_store_fund(s->store, o->parent, o->task.requests, r)) return store_error;
+        r->is_check = o->task.check_fd ? check_tool : NULL;
         if (r->planning && !o->task.plan)
             return "Read-only plan. Continue with --plan or start a separate task. No inference sent.";
         if (o->task.plan) {
@@ -151,7 +157,7 @@ static const char *configure(mu_submission_t *s)
                           !mu_task_repository_deadline(t, o->repository->full_build))
                        : !mu_task_candidate_scope(t)) ||
         (o->recall && (!o->key || !o->version || o->directory || t->scope.write || t->scope.exec)) ||
-        ((o->parent || t->snapshots) && !o->directory) ||
+        ((o->parent || t->snapshots || t->check_fd) && !o->directory) ||
         (t->candidate.output && (o->directory || o->recall)) ||
         ((o->repository || t->runtime) && (o->recall || o->parent)) || !mu_memory_options_valid(&o->memory))
         return "Invalid coding submission";

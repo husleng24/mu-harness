@@ -204,7 +204,7 @@ static int deliver(mu_submission_t *s, const mu_approval_t *approval, const char
  * particular, a preflight failure can leave the previous HTTP status in
  * the provider. A review hint neither retries nor renews a grant. */
 static int interruption(const mu_submission_result_t *r, const mu_record_t *last,
-                        mu_provider_report_t report, size_t parent, int shown)
+                        mu_provider_report_t report, const mu_run_options_t *cli, int shown)
 {
     const mu_host_result_t *run = &r->session.main;
     size_t dispatch = r->session.main_dispatches;
@@ -215,7 +215,7 @@ static int interruption(const mu_submission_result_t *r, const mu_record_t *last
     int local = unsent || (no_attempt && (!strcmp(stage, "request") ||
                 !strcmp(stage, "request_capacity") || !strcmp(stage, "http_budget")));
     int review = (unsent || (attempted && report.status == 500 && !strcmp(stage, "http"))) &&
-        shown && r->run && !parent && !r->incomplete && !r->cancelled && !r->archive_error &&
+        shown && r->run && !cli->parent && !r->incomplete && !r->cancelled && !r->archive_error &&
         !r->pending_unknown && !r->pending.run && !r->receipt->live && !r->receipt->budget.held &&
         r->session.error == MU_SESSION_OK && run->kind == MU_HOST_KERNEL_FINISH &&
         run->has_finish && run->finish == MU_MODEL_FAILURE && !run->pending.count;
@@ -236,7 +236,8 @@ static int interruption(const mu_submission_result_t *r, const mu_record_t *last
     n = snprintf(line, sizeof(line),
         "Check mu memory inspect DIR, current files, rules and possible charges. Do not repeat earlier actions.\n"
         "Only after confirming effects and fresh permission, use the same workspace and "
-        "--store DIR --handoff %zu --requests N (adds N).\n", r->run);
+        "--store DIR --handoff %zu --requests N (adds N).\n%s", r->run,
+        cli->task.check_fd ? "Rebind a fresh --check-fd N for isolated checks. --allow-exec alone runs Bash locally.\n" : "");
     return n > 0 && (size_t)n < sizeof(line) && say(stderr, line);
 }
 
@@ -332,7 +333,7 @@ static int show_run(const mu_run_options_t *cli, const mu_submission_result_t *r
         const mu_record_t *last = &run->context.records[run->context.count - 1];
         if (last->kind == MU_RECORD_DECISION) {
             if (last->data.decision.kind == MU_DECISION_FAILURE &&
-                !interruption(r, last, report, cli->parent, shown && !*cancel)) return 0;
+                !interruption(r, last, report, cli, shown && !*cancel)) return 0;
             if (!r->archive_error && session->error != MU_SESSION_ARCHIVE && !answer(last->data.decision.text)) return 0;
         }
     }
@@ -384,6 +385,7 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     }
     approval.scope = r->scope;
     approval.isolated_output = r->isolated_output;
+    approval.supervised = cli.task.check_fd != 0;
     if (r->summary_instructions) {
         selection.instructions = r->summary_instructions;
         summary.owner = mu_provider_open(&selection, &summary.adapter, &error);

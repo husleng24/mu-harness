@@ -70,7 +70,7 @@ python3 -IB tests/coding/repository.py --disposable-vm /tmp/build/test_repositor
 
 [夹具](../tests/coding/repository.py)把本项目十进制解析、日志范围计算和依赖头文件复制到有 Git 历史、未提交用户行和可复现回归的临时 C 项目。[Fake 策略与控制](../tests/coding/test_repository.c)使用真实进程和普通任务入口，失败行埋在长输出中，复用诊断程序定位；改变输入后修复决定必须变化。审批预期由夹具按实际基线独立生成。补丁须能在另一份基线上应用并复现冻结版本。拒绝、漂移、伪造结果、资源故障、取消和未知效果分别判断，实测与注入范围见[验收记录](environment-boundaries.md#验收记录)。
 
-[自身构建用例](../tests/coding/test_self_build.c)另取本仓库 42 项显式清单，配置每版 512 KiB。在原始和已修复的 `tests/check.h` 上执行相同策略，检查实际构建结果并保留用户行。原始输入经修复后独立重建、检查两种临时根，导出并逐文件验证。已修复输入构建成功后核对无改动并关闭，不再审阅或导出。运行范围及环境限制见[第三轮验收](environment-completion.md)。
+[自身构建用例](../tests/coding/test_self_build.c)另取本仓库 43 项显式清单（含新增的前台检查通道实现，第三轮验收时为 42 项），配置每版 512 KiB。在原始和已修复的 `tests/check.h` 上执行相同策略，检查实际构建结果并保留用户行。原始输入经修复后独立重建、检查两种临时根，导出并逐文件验证。已修复输入构建成功后核对无改动并关闭，不再审阅或导出。运行范围及环境限制见[第三轮验收](environment-completion.md)。
 
 ## R36 · 完整构建的清单与核验
 

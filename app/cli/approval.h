@@ -16,6 +16,7 @@ typedef struct {
     const volatile sig_atomic_t *cancel; /**< Optional sticky signal flag, borrowed for the run. */
     uint64_t timeout_ms; /**< Per-prompt deadline, 1..3600000 milliseconds; CLI uses 300000. */
     const char *isolated_output; /**< Borrowed validated ASCII leaf for a bound restricted CLI candidate, else NULL. */
+    int supervised; /**< The current foreground script goes to an explicitly bound check supervisor. */
 } mu_approval_t;
 /** Host authorization callback, only after registration and tool validation.
  * read_file is allowed under the CLI's already-required --allow-read consent.

@@ -15,6 +15,7 @@ typedef struct {
 } mu_restriction_t;
 struct mu_env {
     int root, pending_directory, write;
+    int check_fd, check_failed;
     char pending_name[64];
     mu_stage_t *stage;
     mu_runtime_t *runtime;
@@ -36,6 +37,10 @@ const char *mu_log_prepare(mu_jobs_t *jobs, const mu_log_span_t *source, mu_comm
 int mu_process_run(mu_env_t *env, mu_command_t *command, const mu_cancel_t *cancel,
                    mu_execution_t *result);
 int mu_process_close(mu_process_t *process);
+int mu_check_connected(int fd);
+int mu_check_run(mu_env_t *env, const mu_command_t *command, const mu_cancel_t *cancel, mu_execution_t *result);
+int mu_process_capture(mu_stream_t *capture, mu_process_t *process, int stream,
+    const unsigned char *buffer, size_t count);
 int mu_foreground(mu_env_t *env, mu_command_t *command, const mu_cancel_t *cancel,
                   mu_execution_t *result);
 int mu_restricted_available(void);

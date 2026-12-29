@@ -1,0 +1,47 @@
+Linux, non-root, local synthetic inputs only
+
+[release]
+ 26/125 Test  #41: process ..............................   Passed    1.88 sec
+ 38/125 Test #111: store ................................   Passed    1.98 sec
+ 59/125 Test  #26: decision_checked .....................   Passed    0.75 sec
+ 60/125 Test  #29: decision_continuity ..................   Passed    0.65 sec
+ 92/125 Test   #3: env ..................................   Passed    0.09 sec
+100% tests passed, 0 tests failed out of 125
+Total Test time (real) =  99.70 sec
+
+[debug]
+ 1/86 Test #22: decision_checked .....................   Passed    1.85 sec
+ 2/86 Test  #1: env ..................................   Passed    0.12 sec
+ 6/86 Test #72: store ................................   Passed    2.15 sec
+27/86 Test #25: decision_continuity ..................   Passed    2.25 sec
+39/86 Test #37: process ..............................   Passed    2.62 sec
+100% tests passed, 0 tests failed out of 86
+Total Test time (real) = 138.33 sec
+
+[minimal]
+ 4/41 Test #30: process ..........................   Passed    1.93 sec
+16/41 Test  #1: env ..............................   Passed    0.10 sec
+100% tests passed, 0 tests failed out of 41
+Total Test time (real) =   7.17 sec
+
+[envonly]
+3/3 Test #1: env ..............................   Passed    0.10 sec
+100% tests passed, 0 tests failed out of 3
+Total Test time (real) =   0.10 sec
+
+[decision_peer and relinked CLI, synthetic transport]
+test_admission (__main__.Checked.test_admission) ... ok
+test_handoff (__main__.Checked.test_handoff) ... ok
+test_missing_proof (__main__.Checked.test_missing_proof) ... ok
+test_ordinary_failure (__main__.Checked.test_ordinary_failure) ... ok
+test_repair (__main__.Checked.test_repair) ... ok
+test_unconfirmed (__main__.Checked.test_unconfirmed) ... ok
+test_write_authority (__main__.Checked.test_write_authority) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.594s
+
+OK
+benchmarks/delivery/r65/production.sh: OK
+A failed check, injected HTTP 500, fresh handoff, one edit and retest verified
+B failed check, injected HTTP 500, fresh handoff, one edit and retest verified

@@ -59,7 +59,9 @@ static mu_host_authorization_t review(const mu_approval_t *policy, const mu_requ
                 "no fork or network; no memory quota; not delivery):\n", policy->isolated_output);
             if (n < 0 || (size_t)n >= sizeof(restricted)) return MU_HOST_AUTH_ERROR;
             heading = restricted;
-        } else heading = "\nProposed bash (/bin/bash with pipefail, NOT a sandbox, may access outside the workspace):\n";
+        } else if (policy->supervised)
+            heading = "\nProposed bash (send this isolated check to the trusted supervisor, discard its changes):\n";
+        else heading = "\nProposed bash (/bin/bash with pipefail, NOT a sandbox, may access outside the workspace):\n";
         break;
     case MU_LOCAL_START: heading = "\nProposed start_process (background, no sandbox, PTY may echo):\n"; break;
     case MU_LOCAL_INPUT: heading = "\nProposed send_job_input (may execute commands; never include secrets):\n"; break;
