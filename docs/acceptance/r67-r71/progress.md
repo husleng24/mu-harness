@@ -61,3 +61,21 @@ python3 -B benchmarks/verify_r67_r71.py docs/acceptance/r67-r71
 - [修正后联调](https://github.com/husleng24/mu-harness/actions/runs/52558983440)覆盖两次完整修复、拒绝和两种中断交接。[最终控制](https://github.com/husleng24/mu-harness/actions/runs/52559470086)再次核验以上路径，另有九项故障保留 Store 未决，后代、临时区、挂载和客机均已回收。详见 [Linux 回执](evidence/R67.log)。普通 Bash 的对照沿用同版 R66 的 `test_ordinary_failure`。没有外部模型调用。
 - 对应源码为 `git archive 305f806` 加 `git archive fbc52ed:r67` 覆盖。两份源树在同一空目录展开后按[部署说明](../../check-supervisor.md#复现控制)运行。独立重算客机 377 项清单、两份带用户改动的初态、编辑文件和策略摘要，核对全部退出与回收行。实际发布到临时分支的各文件与本地实现逐字节一致。macOS 上启动器、快照、交付分别通过 2、9、14 个确定性测试。
 - 客机运行真实内核编译与测试，模型为合成策略。可证明输入变化会改变修复选择，不能据此推断真实模型成功率。正式 60 个位置仍为 0。下一步为独立准备者的候选校准和冻结。未开启真实账本，剩余 ¥100，未决外部效果 0。
+
+## R69 候选预检
+
+候选程序和正式验收分开。独立准备者对 78 个互异仓库完成静态准备，尚未确认可用题数。按[筛选规则](../../r67-r71-cases.md)冻结以下队列，只有先前同层候选不足才使用后备。除摘要与计数外，清单、依赖和判据留在独立目录。
+
+| 批次 | L1/L2/L3/L4 | 队列 SHA-256 | 清单 SHA-256 |
+|---|---|---|---|
+| 首批 | 21/16/12/9 | 2004fbf4b2c3ef665b79248e46570c1763802511c968f0235c1d977060e91175 | 63bf989bfb3d7355be31e72f7210836dc5aa75cc5935a46da0f69410986ee97a |
+| 后备 1 | 3/1/7/4 | 7abfca4d84ac8430c19a82761d5789969c7d745ab6b28e86c4c2dae5a4ef067b | 336bade75b6eb705cb2b3677c86270c3e59f3f7dbe59dafd5ab9b7e46b967798 |
+| 后备 2 | 0/1/1/3 | 3106557d4edb2aa73530990a562e76c335945807516687241a140bd23bda3f6f | bb88d337554739a7bc4cca24313a811079a0d47bc7c18ee6134747c8917ba0da |
+
+[第一次合成连接](https://github.com/husleng24/mu-harness/actions/runs/52561139241)和[第二次](https://github.com/husleng24/mu-harness/actions/runs/52561624985)分别在独立临时作业生成新身份。两次 Mac 经原系统代理建立外层 HTTPS 均在握手时遇到 6 次 EOF，没有一次发送应用数据。只知道故障发生在 HTTPS 握手阶段，不能从中确定代理、网络或服务端的责任。已分别取消并通过 GitHub 作业步骤核对 Clear temporary test files 成功。没有题目派发或未决扣费。
+
+```sh
+(cd benchmarks && python3 -BS -m unittest r67_r71.test_cases r67_r71.test_cases_assets r67_r71.test_cases_screen r67_r71.test_grading_guest r67_r71.test_calibration r67_r71.test_hosted r67_r71.test_link -q)
+```
+
+本地合成回归 53/53。下一步先用固定公开的合成包在无网客机执行校准和试次控制，使用 [trial_demo.py](../../../benchmarks/r67_r71/trial_demo.py) 及锁定的 Linux 工具。单独核对正式传输和平台可用性。未冻结 B 之前不得派发。

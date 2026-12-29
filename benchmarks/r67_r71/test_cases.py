@@ -84,6 +84,16 @@ class Selection(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'exclusion'):
                 cases.select(data)
 
+    def test_closed_projects_need_only_the_public_repository_fingerprint(self):
+        data = catalog()
+        digest = cases.fingerprints(data['pool'][0])['repository']
+        data['exclusions']['history'] = [dict(repository=digest)]
+        with self.assertRaisesRegex(ValueError, 'insufficient'):
+            cases.select(data)
+        data['exclusions']['history'] = [dict(source=digest)]
+        with self.assertRaisesRegex(ValueError, 'incomplete exclusion'):
+            cases.select(data)
+
 
 class Sealing(unittest.TestCase):
     def setUp(self):
@@ -145,7 +155,7 @@ class Sealing(unittest.TestCase):
         info = self.gate.next_position.return_value['calibrations']
         info['V01'] = {k: grader[k] for k in fields}
         data = cases.release(self.root, self.vault, 'V01/B')
-        self.assertEqual(set(data), {'slot', 'case_sha256', 'input_sha256', 'prompt', 'scope'})
+        self.assertEqual(set(data), {'slot', 'case_sha256', 'input_sha256', 'deps_sha256', 'prompt', 'scope'})
         self.assertEqual(data['case_sha256'], self.tasks['V01']['case_sha256'])
         self.assertEqual(data, cases.release(self.root, self.vault, 'V01/C'))
         for k in fields:

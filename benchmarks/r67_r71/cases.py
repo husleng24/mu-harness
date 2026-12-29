@@ -13,7 +13,7 @@ import unicodedata
 ROUND = 'mu-r67-r71-v1'
 MIX = {'D': (5, 5, 5, 5), 'V': (2, 2, 2, 2), 'T': (5, 1, 1, 1)}
 CLIENTS = {'D': ['B'], 'V': ['B', 'C'], 'T': ['F', 'Pi', 'Codex']}
-ARTIFACTS = ('baseline_sha256', 'user_sha256', 'input_sha256', 'target_sha256',
+ARTIFACTS = ('baseline_sha256', 'user_sha256', 'input_sha256', 'deps_sha256', 'target_sha256',
              'preserved_sha256', 'verifier_sha256', 'reference_sha256')
 COUNTS = ('target_total', 'preserved_total')
 PRIVATE_HASHES = ('source_sha256', 'family_sha256', 'level_evidence_sha256')
@@ -113,8 +113,8 @@ def _eligible(pool, exclusions):
         return key
 
     def connect(keys):
-        head = find(('id', keys['id']))
-        for key in KEYS:
+        head = find(('repository', keys['repository']))
+        for key in keys:
             parent[find((key, keys[key]))] = head
         return head
 
@@ -124,7 +124,9 @@ def _eligible(pool, exclusions):
     for entries in exclusions.values():
         _require(type(entries) is list and entries, 'empty exclusion inventory')
         for keys in entries:
-            _require(type(keys) is dict and keys.keys() == set(KEYS)
+            # Prior closed trials publish only repository commitments. A known
+            # project is excluded in full, without opening its private cases.
+            _require(type(keys) is dict and 'repository' in keys and keys.keys() <= set(KEYS)
                      and all(_hash(x) for x in keys.values()), 'incomplete exclusion fingerprints')
             blocked.append(connect(keys))
     indexed = [(row, connect(fingerprints(row))) for row in pool]
@@ -172,7 +174,7 @@ def _unique(pairs):
     return result
 
 
-def _read(path, limit, *, private=True):
+def _read_bytes(path, limit, *, private=True):
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, 'rb') as f:
         st = os.fstat(fd)
@@ -182,7 +184,11 @@ def _read(path, limit, *, private=True):
                      'private input required')
         raw = f.read(limit + 1)
     _require(len(raw) <= limit, 'input exceeds limit')
-    return json.loads(raw.decode(), object_pairs_hook=_unique)
+    return raw
+
+
+def _read(path, limit, *, private=True):
+    return json.loads(_read_bytes(path, limit, private=private).decode(), object_pairs_hook=_unique)
 
 
 def _pin(slot, record):
@@ -251,7 +257,7 @@ def release(root, vault, position, trial=1):
     expected = dict(case_sha256=pin, **{k: row[k] for k in ('input_sha256', 'verifier_sha256', *COUNTS)})
     _require(_encode(manifest['calibrations'][slot]) == _encode(expected), 'wrong calibration')
     return dict(slot=slot, case_sha256=pin, input_sha256=row['input_sha256'],
-                prompt=row['prompt'], scope=row['scope'])
+                deps_sha256=row['deps_sha256'], prompt=row['prompt'], scope=row['scope'])
 
 
 def main():

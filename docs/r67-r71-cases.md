@@ -10,7 +10,7 @@ UTF-8 JSON，键唯一。文件由准备者账户持有，权限 0600 或 0400�
 |---|---|
 | `seed` | 选择前固定的 32 字节独立随机种子，64 位小写十六进制。复算使用同一种子 |
 | `pool` | 逐项核对过来源、独立性、难度、公开许可和可复现输入的候选记录 |
-| `exclusions` | `history`、`debug`、`control` 三份排除指纹列表。准备者只用获准的来源摘要，保持历史封存 |
+| `exclusions` | `history`、`debug`、`control` 三份排除指纹列表。准备者只用获准的来源摘要，保持历史封存。每行至少有仓库指纹，整库排除，已知其余指纹时一并核对 |
 
 每项候选同时绑定以下事实。所有 `*_sha256` 都是对应材料的 SHA-256 小写十六进制。没有动作通过摘要自动获准。
 
@@ -19,7 +19,7 @@ UTF-8 JSON，键唯一。文件由准备者账户持有，权限 0600 或 0400�
 | `id`、`repository` | 稳定的题源标识和规范仓库名。统一小写，仓库名按域名、组织、项目排列，无协议、末尾斜线或 `.git` |
 | `source_sha256`、`family_sha256` | 上游缺陷和近重复族的独立标识。准备者先合并镜像、移植、同源变种和等义问题，按相同规则生成跨库指纹 |
 | `level`、`production_files`、`level_evidence_sha256` | 主难点层级、参考解影响的生产文件数、归层依据。排除测试、生成文件和文档。L1 仅一份生产文件，L2 有独立复现依据，L3 至少两份，L4 附长链依据。T 的 L3、L4 均要求多文件 |
-| `baseline_sha256`、`user_sha256`、`input_sha256` | 原始快照、要保留的用户修改、合并后投放的输入。独立核验使用同一初态 |
+| `baseline_sha256`、`user_sha256`、`input_sha256`、`deps_sha256` | 原始快照、要保留的用户修改、合并后投放的输入和独立挂载的只读依赖。独立核验使用同一初态 |
 | `prompt`、`scope` | 允许向客户端公开的题面和范围文本。禁止附答案、私有判据或其他题目。调度者仍需执行权限约束 |
 | `target_sha256`、`preserved_sha256`、`target_total`、`preserved_total` | 两组独立测试的摘要和正整数计数 |
 | `verifier_sha256`、`reference_sha256` | 冻结的判题程序及输入清单摘要、独立参考解摘要。判题方逐个核对材料字节，不能只检查测试个数 |
@@ -34,7 +34,7 @@ UTF-8 JSON，键唯一。文件由准备者账户持有，权限 0600 或 0400�
 umask 077
 python3 -IBS benchmarks/r67_r71/cases.py "$PRIVATE/catalog.json" "$PRIVATE/sealed" > "$PRIVATE/pins.json"
 python3 -IBS benchmarks/r67_r71/cases.py "$PRIVATE/catalog.json" "$PRIVATE/sealed" --audit "$PRIVATE/pins.json"
-(cd benchmarks && python3 -BS -m unittest r67_r71.test_cases r67_r71.test_verify)
+(cd benchmarks && python3 -BS -m unittest r67_r71.test_cases r67_r71.test_cases_assets r67_r71.test_verify)
 ```
 
 输出仅为 `tasks` 和 `order`。独立审查通过后，按本轮冻结规则将两项加入清单。再将 `--audit` 指向实际清单。只有保管人能执行全量私有复算。公开摘要只能检验外形与关联，不能单独证明题源真实性、没有同义缺陷或达到了相应难度。闭环需要独立校准和判题。
@@ -44,5 +44,41 @@ python3 -IBS benchmarks/r67_r71/cases.py "$PRIVATE/catalog.json" "$PRIVATE/seale
 在 `benchmarks/` 导入 `from r67_r71 import cases`。以下调用先复算公开证据和当前阶段，再打开单个封存文件。不要把私有目录或 Python 对象直接暴露给客户端。
 
 - `cases.calibration(root, vault, slot)` 接收验收目录、封存目录和如 `D01` 的位置，返回此题的内容摘要、两组计数、位置和承诺。仅供独立判题者取回对应字节，在新客机中分别校准空操作和参考解。返回值不包含题面，也不授予模型调用权限。
-- `cases.release(root, vault, position, trial=1)` 核对如 `D01/B` 的当前位置、正式试次号、版本、校准输入和判题摘要。只向受信方返回 `slot`、`case_sha256`、`input_sha256`、`prompt`、`scope`。根据输入摘要读取并核对客户副本，客户端只看到本题允许的文本和文件。V 要求 C 已冻结，T 要求 F 及三端配置已冻结且三端控制通过。
+- `cases.release(root, vault, position, trial=1)` 核对如 `D01/B` 的当前位置、正式试次号、版本、校准输入和判题摘要。只向受信方返回 `slot`、`case_sha256`、`input_sha256`、`deps_sha256`、`prompt`、`scope`。根据输入摘要读取并核对客户副本，客户端只看到本题允许的文本和文件。V 要求 C 已冻结，T 要求 F 及三端配置已冻结且三端控制通过。
 - 两个接口均只读。检查通过不能代替当前时段、费用、撤销状态、在途动作或逐项审批的核对。调度者还须在唯一账本内持久预留和保证一次性派发。任何缺口都应停止对应操作，禁止切换到其他题或重放。
+
+## Python 项目的独立判题
+
+首批候选来自 [Nebius 的 SWE-rebench](https://huggingface.co/datasets/nebius/SWE-rebench/tree/89cdfbab4ab1bd8f5a658bb212d1b63624f4f881)，后备来自 [Nebius 的 SWE-bench-extra](https://huggingface.co/datasets/nebius/SWE-bench-extra/tree/11dcbfb30e19552df2a2f8030bd764adc95c92a5)。两个数据集标注 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。准备者另行记录具体上游项目、许可证、原始库提交、来源和测试补丁、依赖及复现条件。派发前逐项核实授权。只用公开许可的普通编码任务，排除安全类题目、有外网要求的测试、历史仓库和不符合准入条件的代码。选择前静态核对源码归档和原始补丁的上下文，生产参考变更只保留上游 Python 源码变更，配套文档保持原貌。每个工作区额外加入一份需保留的用户笔记。原始文件、判据和来源对应关系始终保存在准备者私有目录。
+
+[材料程序](../benchmarks/r67_r71/cases_assets.py)通过 `entries(files)` 校验文件的规范相对路径、字节上限、层数、数量、模式和父目录。文件为 `{相对路径: (0o644 或 0o755, bytes)}`。摘要调用生产版 `snapshot_digest`。压缩包只包含带模式和内容的 JSON，zlib 压缩前后各限 192 MiB，单棵树以生产限制为准。
+
+1. 独立准备者以 `pack(workspace, dependencies, rubric)` 封存判题包。判题方按获准的单题摘要调用 `unpack(raw, item_key)`，获取工作区、依赖、判据、材料摘要。正式登记前的技术预检只能由独立准备者调用 `precheck(private_root, item_key)` 读取 `bundles/<item_key>`。按预排次序保留每次结果和失败原因，无模型参与，不计正式成绩。不可在正式派发后以预检名义换题。正式试次的逐题校准仍由总检控制。
+2. 正式客户端和执行器不得接触判题包。另用 `pack_client(workspace, dependencies)` 生成 `client/<input_sha256>`。只有 `cases.release` 成功后才用其两项摘要调用 `unpack_client(raw, input_sha256, deps_sha256)`，取出工作区和依赖。判题包传到该接口会被拒绝。不要将目录映射给客户端。
+3. 受信端将已验证的工作区与依赖分别只读挂到 `/workspace` 和 `/deps`。临时文件只允许在独立空间内。以 `calibrate(grant, workspace, rubric, run)` 分别测空操作和参考解，独立重建交付后用 `grade(grant, workspace, rubric, candidate, run)` 测冻结版本。正式判题的 `grant` 使用核对过的 `cases.calibration` 对应材料摘要。每次 `run(files, '.', command)` 都由受信客机提供新的隔离环境，在完成清理后返回 `(exit_code, stdout_bytes, stderr_bytes)`。禁止以宿主执行代替。
+4. 判题器只在客机运行。它按节点表核验实际收集和执行的测试，拒绝未完成、跳过或测试集合变化。每个结果含 `target_passed` 和 `preserved_passed`。空操作要求所有目标失败且旧测全过，参考解要求两组全过。此检查依赖受信隔离、补丁范围审查和独立证据。测试进程内的文字或退出状态无法单独证明运行环境可信。
+
+### 技术预检和正式放行
+
+[预筛程序](../benchmarks/r67_r71/cases_screen.py)只允许独立准备者在正式登记前使用。每批在执行前分别固定队列和候选清单摘要，首批文件名为 `preflight.json`、`candidate_catalog.json`，后备批次依次加前缀 `reserve-1-`、`reserve-2-`。两者顺序相同，清单中的种子和排除项固定。先核实独立客机、传输闭合和清理记录，再调用 `cases_screen.screen(private_root, [(queue_sha256, catalog_sha256), ...])`。未核对的客机、传输中断和费用等不能被记作题目失败。
+
+准备者将每题的校准回执单独放在 `prechecked/<item_key>.json`。程序核对包摘要、输入、依赖、独立判据、两组计数和清理。只有已确认清理的依赖、构建、测试失败或不满足预登记校准条件的项目可以排除。每层按固定队列次序取首批满足条件的独立项目。缺回执会阻止该层后续项目递补。若缺少任一层，返回计数和 `None`。足量时返回计数和完整私有入选清单，准备者将其保存为私有 `catalog.json` 再执行前述封存和复算。此时仍需本轮明确授权及实际阶段登记。
+
+正式释放只通过以下两个入口取得内容。参数 `root`、`vault`、`private_root` 分别是验收目录、单题封存目录、独立材料目录。
+
+- `cases_screen.grader_input(root, vault, private_root, slot)` 先调用 `cases.calibration`，再核对 `judge/<input_sha256>` 所指的单题判题包，返回判题许可范围内的摘要和该包。仅独立判题方持有，客户执行期间不得挂载。
+- `cases_screen.client_input(root, vault, private_root, position, trial=1)` 先调用 `cases.release`，再核对当前题目的客户端包，返回允许的题面、范围、摘要和该包。实际客户端只有本题文件、公开依赖和获准文本。
+
+### 试后核验与第一次有效修改
+
+参评进程结束并回收后，[独立判题客机](../benchmarks/r67_r71/grading_guest.py)只接收本题判题包 `/control` 和脱离模型历史的 `/attempt`。后者含 `changes` 和 `delivery`。每次实改按严格递增的请求号绑定前后快照摘要，增量里的文件给出完整模式和 Base64 内容，删除项为 `null`。判题者从用户初始副本复算所有修订，拒绝错序、空写、重复或摘要不符。已交付时还要核对审批和交付时刻、补丁摘要，用正式 `check_delivery.rebuild` 在另一新副本执行 Git 重建，逐字节核对最终文件。判题过程中从不把参考修复合入参评者的交付物。
+
+只要存在实改，就先复测原始输入并要求符合空操作校准。随后按顺序在隔离快照上检查每版。**有效贡献**要求该版目标通过数比前一版严格增加，旧测全过，修改范围合规，用户笔记完整。用同一记录计算首次贡献和末版交付结果。之后撤回的修改仍保留时序，但不能计作最终交付。仅有最终差异时不得倒推中间贡献。
+
+每次检查只记录脱敏计数、请求号、修订和证据摘要。无法判分时，`syntax` 表示在客机另核实了语法错误，`tests` 表示测试集合或执行不完整，`user`、`scope` 分别表示用户修改或范围不符合要求。计数保持 `null`，相邻修订缺少证据时不推断增益。工作区未成功交付时不发布交付得分。客机失联、隔离异常或无法确认回收时停止操作，不生成判题回执。调用方须另核实关机清理、动作审批、末改复测与客户端终态。
+
+本地回归只使用虚构材料、真实 Git 和合成检查回调。
+
+```sh
+(cd benchmarks && python3 -BS -m unittest r67_r71.test_grading_guest)
+```
