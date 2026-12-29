@@ -79,7 +79,7 @@ def _ordinary(history, previous, model):
     return groups
 
 
-def _projection(message, previous, model):
+def _projection(message, previous, model, *, minimum=2, maximum=3):
     # A retained suffix must contain complete, consecutive groups. Derived
     # summaries never supply votes, action identities or observation sizes.
     view = v.parse(message['content'])
@@ -117,10 +117,10 @@ def _projection(message, previous, model):
             _require(result['kind'] == 'observation' and v.integer(result['request']) == request+action and
                      v.integer(result['model_request']) == request and v.integer(result['action']) == action)
         groups.append(batch)
-        _require(len(groups) <= 3)
+        _require(len(groups) <= maximum)
         start = split+width
         request += 1+width
-    _require(len(groups) >= 2)
+    _require(len(groups) >= minimum)
     return groups
 
 
@@ -173,3 +173,32 @@ def check(body, task, previous, model, votes, *, extended=False):
             _observe(calls[i-1]['function'], votes.get(i), row['status'], row['output'])
     except (ValueError, TypeError, AttributeError, KeyError, IndexError, RecursionError):
         raise ValueError('invalid native feedback') from None
+
+
+def published_batch(history, previous, model):
+    """Match a captured latest batch for offline comparison with Store.
+
+    The experiment's window policy may change. Only a whole matching group
+    identifies the observations. A derived summary alone supplies no proof.
+    """
+    width = len(previous['tool_calls'])
+    if len(history) == 1 and history[0]['role'] == 'user':
+        return _projection(history[0], previous, model, minimum=1, maximum=70)[-1]
+    # The adapter can also append native messages to an earlier projection.
+    # Reuse the same matching rules on the native suffix, where the first
+    # element now occupies local position one.
+    batch, = _ordinary(history[-width-1:], previous, 1)
+    return batch
+
+
+def rejection_stage(function, vote, status, output):
+    """Classify a published local rejection without an execution attempt."""
+    if vote is None and status == 'denied' and output == 'permission denied':
+        return 'unknown'
+    _observe(function, vote, status, output)
+    if vote is False:
+        return 'denied'
+    if status == 'denied':
+        return 'guard_after' if vote else 'guard_before'
+    _require(vote is None and status == 'error')
+    return 'invalid'

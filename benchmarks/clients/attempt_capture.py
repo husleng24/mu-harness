@@ -21,7 +21,8 @@ def _content(message):
     return row
 
 
-def _calls(message):
+def admitted_calls(message):
+    """Fingerprint an admitted Chat batch in proposal order, without retaining private IDs."""
     # Interpret only batches known to have been admitted. An invalid Chat
     # response may itself be the last decision's input to the adapter.
     batch = message['tool_calls']
@@ -187,7 +188,7 @@ class AttemptCapture:
 
     def _admit(self):
         prior = self._turns[-1]
-        prior['calls'] = _calls(self._previous)
+        prior['calls'] = admitted_calls(self._previous)
         for action, vote in self._votes.items():
             prior['calls'][action-1]['approved'] = vote
         return prior['request']+len(prior['calls'])+1
