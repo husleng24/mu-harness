@@ -36,3 +36,33 @@ Bash 的 argv 依次为 `/bin/bash`、`--noprofile`、`--norc`、`-o`、`pipefai
 完整确认的观察带 `checked=true`。成功仍按普通成功发布。非零退出保留 `status=error` 和 `process_exit`。可信适配器只把当前请求号写入私有回执。Store 先以 `effect` 登记，在同一事务中核对提议、主流尝试、暂存及发布的完整观察，匹配才把该失败记为 `operation=checked`，保留 `reviewed=0`。模型文本、输出里自报的字段、历史记录和人工核对都不能产生这份凭据。
 
 缺证时可能看到 `check_unconfirmed`、`check_timeout` 或取消诊断。不能据此推断命令没运行。清理确认也只证明这一检查的边界。交付仍需要审阅最终净差异、保留用户改动、末改后复测并独立重建。
+
+## 在一次性 Linux 客机中部署
+
+[启动器](../app/runtime/check_launch.py)运行于受信的、单线程的客机入口，复用[客机识别和租约回收](../app/runtime/supervisor.py)。仅支持本项目的断网专用客机，不能在开发机提权运行。启动器需要独占的任务目录、独立 Store 目录和一次新建的模型通道。两个目录的 owner 都是 1000，权限 0700，父级由启动器独占。调用前保留含用户改动的初始 `freeze(work)`。项目脚本只能在检查租约中运行。不要在运行中的副本上并发执行其他程序。
+
+[完整示例](../benchmarks/r67_r71/guest_controls.py)的 `run` 展示如何传入 CLI、具体任务、审批回调、单次和全程时限，以及[只替换 HTTP 传输的试验构建](r67-model-wire.md)。入口创建独立的 PTY 和两个通道，CLI 降权执行。每次调用只启动一次 Run。终端的受信侧在看到完整提议后核对请求号、工具名、参数和快照版本，只有显式批准才发回 yes。前台 Bash 的批准只可消费一次。检查报文另经 Unix 消息通道，按批准时的工作目录、完整脚本、时限、根目录身份和输入版本逐项核对。项目执行进程不能继承这些通道。交接时传入上一次 Run 的编号，重新获得审批，创建新通道。审批或回收异常须检查 Store 和外部效果，不得自动重放。
+
+[检查执行器](../app/runtime/check_execution.py)为每条命令分配独立的 build 租约。其中临时文件系统限 160 MiB、8192 个 inode，进程上限 64，内存 768 MiB，无交换空间，CPU 配额为 4 核。输入留出一半目录项和至少 96 MiB 可用数据容量给临时构建，每个版本限 4096 个目录项、64 MiB 文件内容、48 层目录，拒绝特殊文件、链接、.git 和大小写冲突。版本摘要包含目录、路径、内容和可执行位，身份与文件时间另用于拒绝并发漂移。检查环境只读挂载输入、工具链和可选的受信依赖目录，`/scratch` 与 `/tmp` 指向同一份临时空间。命令没有外网、主机控制接口、凭据或继承的项目输入。需要写入的检查应将产物放入临时空间。只有在[收集进程](../app/runtime/check_collect.py)报告普通退出且两个输出流均完整后，才可能结清。仍需先回收整个 cgroup、卸载并删除临时目录、再次核对输入。
+
+任务结束后用[交付模块](../app/runtime/check_delivery.py)的 `export(initial, work, target, approve)` 审查实际补丁。审批回调收到初态摘要、末态摘要和完整补丁。明确拒绝时不创建文件。批准后再次核对，目标只能是任务树外的全新文件。仅接受在同版 Git 下可逐字节重新生成的文本净差，限 262144 字节。空目录净变化、二进制差异、写入冲突和无法确认的重建都停止交付。独立验收仍需在新副本执行 `rebuild`，再对该版本运行目标和保留测试。不要将试验补丁应用到用户原仓库。
+
+### 复现控制
+
+在已授权的独立 x86_64 标准 Linux runner 中，从干净的受信源码开始。需要可由普通用户使用的 KVM、QEMU、patchelf、Python 3.12 和[锁定的公开工具链](../benchmarks/clients/runner_inputs.py)。每次从已校验的只读资源新建临时镜像，不会回退到软件模拟。以下入口仅运行合成响应和本项目源码，不读取模型账号。
+
+```sh
+set -eu
+umask 077
+python3 -IBS tests/guest/test_check_launch.py
+python3 -IBS tests/guest/test_check_execution.py
+python3 -IBS tests/guest/test_check_delivery.py
+(
+  client=$(mktemp -d)
+  trap 'rm -rf "$client"' EXIT
+  python3 -IBS benchmarks/clients/runner_inputs.py "$client"
+  python3 -IBS tests/guest/amd64/checked.py "$client"
+)
+```
+
+客机关闭后必须同时核对作业状态、回执、`populated 0`、`frozen 0` 和 `GUEST_EXIT=0`。控制使用合成模型，可用于验证软件行为，不能计入真实模型的成功率。

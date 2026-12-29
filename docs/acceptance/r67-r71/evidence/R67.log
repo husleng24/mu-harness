@@ -1,0 +1,52 @@
+https://github.com/husleng24/mu-harness/actions/runs/52559470086
+base=305f80697455d4f8561f354187e8c5ea8e280423
+overlay=fbc52ed16dfe080377cbad1336893a048cbbabb7:r67/
+IMAGE 3232f36bdebaf4a179176cb613c00c415adfe758ad7e8e261987da34bf7ac8c2
+SOURCE 06597c11f2b2bd245a54d9af5fc4ec573d46b0a742ba6922b4d85fb46f6e51f7
+LOG 0309a752c46882476564ec9ad80df4fa2de89ffae04bb5baa2397863dea17905
+R67 built cmake
+R67 built cmake
+R67 built python3
+R67 binary 67a9de9b86bce37d724a1e5211f56b3d06b8dea5543149e8b9dff1e9c2679a93
+R67 result 0 17 3
+R67 store verified
+REPAIR {"after":0,"before":1,"error_preserved":true,"export_approved":true,"file_sha256":"20b52c6605c3ba32ac543358d7a73e70f765b2a4aac9441287235f4a5e7d3ab7","input_sha256":"f15b3dffc9da63a2d807dda9a28eccc6f3e42dddfe8a983393a441afd1aa6251","patch_sha256":"f3c628956d5bbe38ee5e434467c67ac031700df59a2839987cf651a5937a6a8e","policy_sha256":"14bdb3363396ca7adcfb1ed6ec2c73d9988816fb98073e0f9118ddcc3d49e4ca","rebuilt":0,"settled_only_match":true,"user_preserved":true}
+R67 result 0 17 3
+R67 store verified
+REPAIR {"after":0,"before":1,"error_preserved":true,"export_approved":true,"file_sha256":"12d6685cc78afd23af4974cde6bd525cbb398d3a3cc942d2a3628cd0bc472d84","input_sha256":"8550d4c9214047d61cdc87390287c2f452bfd287fdb439329396cce36bb32f0a","patch_sha256":"39e931647f6db8a0af83126c3fcaf6714a259a8a28b6927f396b6d629bc242db","policy_sha256":"14bdb3363396ca7adcfb1ed6ec2c73d9988816fb98073e0f9118ddcc3d49e4ca","rebuilt":0,"settled_only_match":true,"user_preserved":true}
+R67 ok repairs deny_export
+R67 result 0 6 0
+R67 result 0 12 1
+R67 ok deny_check deny_edit
+R67 result 1 7 1
+R67 result 0 13 2
+R67 store verified
+R67 ok resume_error
+R67 result 1 13 2
+R67 result 0 7 1
+R67 store verified
+R67 ok resume_edit
+R67 ok confinement scratch descendants
+R67 stop approval ValueError
+R67 fault approval pending 1 clean 1
+R67 stop drift ValueError
+R67 fault drift pending 1 clean 1
+R67 stop duplicate ValueError
+R67 fault duplicate pending 1 clean 1
+R67 stop late TimeoutError
+R67 fault late pending 1 clean 1
+R67 stop disconnect ConnectionError
+R67 fault disconnect pending 1 clean 1
+R67 stop timeout TimeoutError
+R67 fault timeout pending 1 clean 1
+R67 stop capacity ValueError
+R67 fault capacity pending 1 clean 1
+R67 stop cleanup_error OSError
+R67 fault cleanup_error pending 1 clean 1
+R67 stop cancel ConnectionError
+R67 fault cancel pending 1 clean 1
+R67 PASS
+populated 0
+frozen 0
+GUEST_EXIT=0
+ordinary_bash: R66.log, decision_checked --chat, test_ordinary_failure (unchanged CLI/Store)

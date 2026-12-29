@@ -4,9 +4,9 @@
 
 | 项目 | 状态 | 版本和证据 | 缺口与下一步 |
 |---|---|---|---|
-| R67 | DOING | [macOS 回归](evidence/mac-baseline.log) | 部署真实检查、回收、交接和导出，在专用 Linux 客机复验 R66 与本轮控制 |
+| R67 | PASS（客机） | [fbc52ed 联调回执](evidence/R67.json) | [独立复现](../../check-supervisor.md#复现控制) |
 | R68 | PASS（离线） | aa4ac55，[回执](evidence/R68.json) | [按说明复算](../../r68-trace.md)，正式试次仍逐项检查 |
-| R69 | WAITING | 0/20 | 待 R67、R68 通过后冻结 B，校准 D |
+| R69 | WAITING | 0/20 | 候选预校准、独立封存和冻结 B，校准 D |
 | R70 | WAITING | 0/16 | 待 D 证据选择唯一变化因素，冻结 C 后开放 V |
 | R71 | WAITING | 0/24 | 待 V 判定、冻结 F 与三端条件后开放 T |
 
@@ -54,3 +54,10 @@ python3 -B benchmarks/verify_r67_r71.py docs/acceptance/r67-r71
 [账本和计量契约](../../r67-r71-verifier.md)采用独立目录。核对三项授权的费率、窗口、替代和请求总数，撤销、错误或核销不明时停发。`(cd benchmarks && python3 -BS -m unittest r67_r71.test_verify r67_r71.test_ledger r67_r71.test_cases r68.test_trace goal.test_meter -q)` 在 macOS 上 82 项合成测试通过。只打开临时测试账本，未初始化真实请求库。
 
 按[传输构建说明](../../r67-model-wire.md)复验 Release 和 ASan/UBSan，各 10/10。受信试验传输仅换 HTTP POST 边界，保留生产 CLI 入口、审批、Chat 适配器与 Host。原版二进制单独保留。真实对外请求必须由 Mac 账本核准，客机没有 API 凭据。上述控制未使用外部模型。
+
+## R67 客机实测
+
+- [首轮](https://github.com/husleng24/mu-harness/actions/runs/52558221620)首次部署中，真实编译失败已复现，CLI 在发出模型帧前终止。换成与生产选项一致的模型别名，并令只含两个私有子目录的父目录可读，不能确定两处变化各自的作用。[第二轮](https://github.com/husleng24/mu-harness/actions/runs/52558579923)第一份输入已经通过，第二份未完成。独立的 GCC 引用链反例表明合成策略误选了包含头文件的源文件。改为按包含报错的实际行选择目标，未改产品策略。
+- [修正后联调](https://github.com/husleng24/mu-harness/actions/runs/52558983440)覆盖两次完整修复、拒绝和两种中断交接。[最终控制](https://github.com/husleng24/mu-harness/actions/runs/52559470086)再次核验以上路径，另有九项故障保留 Store 未决，后代、临时区、挂载和客机均已回收。详见 [Linux 回执](evidence/R67.log)。普通 Bash 的对照沿用同版 R66 的 `test_ordinary_failure`。没有外部模型调用。
+- 对应源码为 `git archive 305f806` 加 `git archive fbc52ed:r67` 覆盖。两份源树在同一空目录展开后按[部署说明](../../check-supervisor.md#复现控制)运行。独立重算客机 377 项清单、两份带用户改动的初态、编辑文件和策略摘要，核对全部退出与回收行。实际发布到临时分支的各文件与本地实现逐字节一致。macOS 上启动器、快照、交付分别通过 2、9、14 个确定性测试。
+- 客机运行真实内核编译与测试，模型为合成策略。可证明输入变化会改变修复选择，不能据此推断真实模型成功率。正式 60 个位置仍为 0。下一步为独立准备者的候选校准和冻结。未开启真实账本，剩余 ¥100，未决外部效果 0。
