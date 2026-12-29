@@ -6,7 +6,7 @@
 #include "decision_local.h"
 #include "task.h"
 #include "shared/json.h"
-#include "tools/local_tools.h"
+#include "actions/local_tools.h"
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>

@@ -24,19 +24,19 @@ ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 \
 
 工具使用仓库内已有的 yyjson。默认最小构建不需要它。CMake 链接 `mu_tools`。模型构建自动包含工具，无须额外开启 `MU_BUILD_TOOLS`。
 
-- [`local_tools.h`](../adapters/tools/local_tools.h)：完整 C 契约与本地工具构造器。
-- [`workspace.h`](../adapters/tools/workspace.h)：应用复用的完整文本快照与有界路径补全。快照不分配堆内存，两者均不调度工具或保留句柄。
+- [`local_tools.h`](../adapters/actions/local_tools.h)：完整 C 契约与本地工具构造器。
+- [`snapshot.h`](../environment/workspace/snapshot.h) 和 [`discovery.h`](../environment/workspace/discovery.h)：完整快照、路径补全和有界扫描。扫描同步交付借用的条目，返回覆盖缺口和清理事实；动作层只解析查询、按容量接收整行并编码观察。
 - `local_tools.c`：不可变元数据和静态分派，工具名称只有一个路由来源。
-- `file_ops.c`：共享工作区目录、读取、精确编辑和文件提交。
-- `discovery.c`：按目录描述符遍历和字面文本检索，共用文件模块的稳定读取。
-- `process.c` 管理 Bash 脚本、后台参数、输出、信号、期限和进程回收。
-- [`candidate.h`](../adapters/tools/candidate.h)：可选的单任务受限候选区、输入快照和独立交付。
-- [`app/approval.h`](../app/approval.h)：参考 CLI 的逐次确认策略，不是工具或内核授权。
+- `file_ops.c` 处理读取、精确编辑和审阅条件；`discovery.c` 编解码发现请求与结果。根目录、安全遍历、稳定读取和文件发布在 `environment/workspace/`。
+- 动作层 `process.c` 解析命令并编码观察；`environment/execution/` 执行进程、处理信号、期限和回收。
+- [`stage.h`](../environment/workspace/stage.h) 与 [`candidate.h`](../app/coding/candidate.h)：可选的单任务受限候选区、输入快照和独立交付。
+- [`runtime.h`](../environment/runtime.h) 与 [`repository.h`](../app/coding/repository.h)：显式嵌入的 [Linux 仓库运行时、证据披露和补丁导出](repository-runtime.md)。与 Darwin 候选区互斥，不是 CLI 默认能力。
+- [`app/cli/approval.h`](../app/cli/approval.h)：参考 CLI 的逐次确认策略，不是工具或内核授权。
 
 以下调用假定已取得工作区读取许可，且 Host 已配置逐次授权回调。只读时将 `scope` 初始化为 `{0}`。
 
 ```c
-#include "tools/local_tools.h"
+#include "actions/local_tools.h"
 
 mu_local_selection_t local = {.workspace = workspace, .process_timeout_ms = 120000};
 mu_local_scope_t scope = {.write = 1, .exec = 1};
@@ -44,7 +44,7 @@ mu_tool_adapter_t tools = mu_local_select(&local, scope);
 mu_host_run(&host_config, &model, &tools, &storage, task, &result);
 ```
 
-装配不分配内存或执行 I/O。`local`、工作区字符串及引用的资源须保持有效至成功关闭。Host 仍须逐次校验和授权。工具集合共享同一个文件上下文。开启执行时打开日志容器，实际进程只在本次获准后创建。
+装配不分配内存或执行 I/O。`local`、工作区字符串及引用的资源须保持有效至成功关闭。Host 仍须逐次校验和授权。编码应用每轮提供独占借用的 `local.environment`，打开动作集合时核对根目录身份、原生写入权限、执行期限、日志所有者和受限区，不能借用更宽的环境。启用执行时同时提供 `scope.jobs`。独立调用者可省略环境，适配器会在打开时创建并在关闭时释放私有环境。实际进程只在本次获准后创建。
 
 ## 工作区身份
 
@@ -74,7 +74,7 @@ mu run --provider "$MU_PROVIDER" --model "$MU_MODEL" \
 
 `--command-timeout-ms` 只有开启 `--allow-exec` 时可指定，范围 1..3600000 毫秒，默认 120000。这是首版同步交互命令的本地等待预算，不是算法所需阈值、性能推荐、计费限额或安全隔离。
 
-`--allow-read` 还授权应用在任务开始时读取并发送工作区根 `AGENTS.md`，最多 16384 字节。文件缺失正常继续，其他错误在推理前失败。`app/context.c` 将任务与根规则封装为 user 输入。应用启用 `directory_rules` 时，`read_file` 还会沿目标路径返回规则变化，文件写入及进程工作目录在审批前后复核。规则不授予权限，见[设计第 9.3 节](design.md#93-根工作区规则与初始上下文)。计划第 19 节的真实 C 修复只验证了当时的根规则，新增目录策略目前只有离线证据。
+`--allow-read` 还授权应用在任务开始时读取并发送工作区根 `AGENTS.md`，最多 16384 字节。文件缺失正常继续，其他错误在推理前失败。`app/coding/context.c` 将任务与根规则封装为 user 输入。应用启用 `directory_rules` 时，`read_file` 还会沿目标路径返回规则变化，文件写入及进程工作目录在审批前后复核。规则不授予权限，见[设计第 9.3 节](design.md#93-根工作区规则与初始上下文)。计划第 19 节的真实 C 修复只验证了当时的根规则，新增目录策略目前只有离线证据。
 
 ## 受限候选区与交付
 
@@ -102,8 +102,10 @@ mu run --provider "$MU_PROVIDER" --model "$MU_MODEL" \
 - CLI 的 `--activity` 和工作台的 `/activity` 只读取已结束 Run 的 Host 记录。没有工作区对照扫描，不调用 Git，不认领原有修改或未跟踪文件。已归档的主记录从本次 Store 按编号逐条读取，暂存一条记录的正文空间上限为一个任务正文池。读取失败会标记清单不完整，保留原有停因和取消退出码。不会混入摘要请求、任务正文、工具参数、文件内容或私有模型信息。
 - 通过 `turn/model/action` 对齐提议和观察，`request` 是动作请求号，CLI 单次任务的 `turn` 固定为 0。已批准的修改从结果中取路径，控制和非 ASCII 字节用 `\xHH` 表示。仅有提议不能推断已经执行。即使状态为 error，`applied=yes durable=no` 也表明已经替换，`applied=unknown` 须先核对。未提交结果单独标记 `uncommitted`，不参加已提交汇总。
 - `forked` 表示子进程已创建。`child_exit` 与 `launch_errno` 分开，已知启动失败、取消、超时、信号终止或错误不明的结果不算命令正常返回。普通非零退出会保留。
-- 同一回合的 `cwd` 与 `command` 解码后逐字节相同时，`prior_same_command` 给出上一次返回的请求号，忽略 JSON 空白和字段顺序。只在生成报告时使用一个任务池的额度记住至多 128 组、512 KiB 的不同命令。超出或无法解析时未建立的关联显示 unknown。
+- 同一回合的 `cwd` 与 `command` 解码后逐字节相同，且 `evidence` 选择相同时，`prior_same_command` 给出上一次返回的请求号，忽略 JSON 空白和字段顺序。指定了证据则日志 ID、流、偏移、长度都必须相同，两个结果都要证明所选范围已完整准备。它不证明程序读了副本，也不表示工作区输入不变。只在生成报告时使用一个任务池的额度记住至多 128 组、512 KiB 的不同命令。超出或无法解析时未建立的关联显示 unknown。
 - `last_replacement`、`last_returned_command`、`last_rerun` 的 0 表示未见相应已提交事实。`command_after_replacement` 只比较返回命令和替换的请求顺序，`rerun_exit` 单列最后一次重复命令的结果。对照审批请求号或工作台 `/tools raw` 识别具体测试和最近结果，不能推断所有命令都是测试，进程间接写入范围未知。独立验收需要另外的检查器。显示清单不改变授权、请求次数或模型历史。
+
+文件核对报告的 `sample` 是本地报告内的比较序号，不是 Host 或数据库 Run 号。`matches_version`、`run` 和 `request` 仅在仍适用的样本与已记录的替换内容逐字节相同时出现，不能据此认定文件作者。无界面调用可读 `mu_submission_result_t.comparison` 或 `mu_changes_evidence()`；查询本身不访问磁盘。`history` 是最近一次完整比较，`current` 表示按最近检查仍适用的结论；都不是独立的隔离核验。
 
 ## 工具语义
 
@@ -219,7 +221,7 @@ mu run --provider "$MU_PROVIDER" --model "$MU_MODEL" \
 
 ### bash
 
-以下是普通执行语义；选择[受限候选区](#受限候选区与交付)时，工作目录、程序和资源范围进一步收窄。
+以下是普通执行语义；选择[受限候选区](#受限候选区与交付)时，工作目录、程序和资源范围进一步收窄。只有显式选择 [Linux 仓库运行时](repository-runtime.md#接入方式)才允许 `cwd="."` 的 `bash` 另带 `evidence`，同次授权必须覆盖准确的来源和区间。普通及单输出动作不接受该字段。
 
 ```json
 {"command":"ctest --test-dir build --output-on-failure 2>&1 | tail -n 60","cwd":"."}
@@ -285,7 +287,7 @@ mu run --provider "$MU_PROVIDER" --model "$MU_MODEL" \
 
 查找成功不是命令成功，也不证明当前输入下检查仍通过。已发布的页是独立的[历史观察](memory.md#123-本地进程的短报告)。回查观察不会触及活跃日志、取出未发布的部分或重跑命令。
 
-宿主可以用 [`mu_job_page_decode`](../adapters/tools/jobs.h) 核对已关联且成功的请求与原始页，取得可独立保存的位置副本。它检查句柄、流、请求位置、范围、覆盖和字节编码，查找时还核对查询及命中页前缀。单页不能独立证明更早没有命中。解析失败保留调用者原值。它不访问作业，也不检查审批或判断进程是否成功。旧数字页可以没有 `retained_from`，缺少 `stream` 的旧回执只能作为原文查看。
+宿主可以用 [`mu_job_page_decode`](../adapters/actions/jobs.h) 核对已关联且成功的请求与原始页，取得可独立保存的位置副本。它检查句柄、流、请求位置、范围、覆盖和字节编码，查找时还核对查询及命中页前缀。单页不能独立证明更早没有命中。解析失败保留调用者原值。它不访问作业，也不检查审批或判断进程是否成功。旧数字页可以没有 `retained_from`，缺少 `stream` 的旧回执只能作为原文查看。
 
 ## 本地容量
 

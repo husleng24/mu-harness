@@ -70,6 +70,8 @@ def resume_in_memory(root):
         term.send(term.approval(6, mark) + b'\r')
         term.wait(b'COMPLETED   Run 6', mark)
         assert (root / 'expected').read_text() == 'result'
+        term.command('write never blocked', 'Inspect /activity and /review')
+        assert not (root / 'never').exists()
         term.command('/review confirm 6 2', 'Inspect /review')
         term.command('/review', 'Unconfirmed effect')
         term.command('/review confirm 6 2', 'Reconciliation recorded')

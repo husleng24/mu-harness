@@ -13,10 +13,7 @@ typedef enum {
     MU_POSIX_TIMEOUT, /**< Deadline elapsed; output may be partial. */
     MU_POSIX_CANCELLED /**< Cancellation observed; output may be partial. */
 } mu_posix_result_t;
-/** Read monotonic milliseconds without allocation.
- * @return Clock value, or UINT64_MAX if unavailable/unrepresentable.
- */
-uint64_t mu_posix_now_ms(void);
+#include "platform/clock.h"
 /** Write text using poll and nonblocking writes, then restore descriptor flags.
  * Caller serializes use of the stream and its shared open-file description and
  * handles SIGPIPE. Restoration failure overrides timeout/cancellation. No borrow

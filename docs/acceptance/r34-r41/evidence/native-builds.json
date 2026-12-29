@@ -1,0 +1,117 @@
+{
+  "observations": {
+    "joint-kvm.json": "e26c3de765a64f768deb01906e521475c2b06dddf8065e30ffb5c9b4077646b3",
+    "edits-kvm.json": "0b7b2c0edfff22af925a69badba8106d401d25875d3ae75298248a2c8b20429e",
+    "delivery-kvm.json": "75195bec8f0552239bcbaf1400dd2ca2c48f8f73db702510ca119efef2354aec"
+  },
+  "A": {
+    "product": {
+      "commit": "0735d53e7afc9754ead90e02f3c68e640028962c",
+      "count": 229,
+      "digest": "de610068e2fe3c51b50412e8a9f475e2dd1a83255854c33d4dc4b3dbbec6fed7"
+    },
+    "inputs": {
+      "benchmarks/clients/guest.py": "3c28678ef8e784f042262cd0f1a3919f8aac8d931f6db6b5f18943216f675407",
+      "benchmarks/clients/CMakeLists.txt": "3fcc4abc0305ea83dec727504638210e8b1e0c4dd10e4ea463e5e6b936fef376",
+      "benchmarks/clients/attempt.c": "c7bbd542f35393c2f47eb7e431055541ec10ca157611a157cef8e6754efb4293",
+      "benchmarks/clients/submission.c": "1a1694bac1ed443e1dc2f74ed634b4aa1edd0c00032723e3775b363cba64fdd4",
+      "tests/guest/launch.py": "9ba51e6bd97b3b1adce57da088fce3b820e1631088ad58e62046d69473d3c852",
+      "tests/guest/amd64/boot.py": "1c28297cb533fa39cc7176fa517fc0be0d961014a7ac8153d8c9c29a9b5b55de",
+      "tests/guest/amd64/debian.lock": "3b1e0bf176caff6f018de83573121c4feb5ce44ab152169126671060aa462f3b",
+      "tests/guest/amd64/alpine.lock": "9e20f977960e7469ab2a7c314a974e911646586b766d7eab0b488c4a63d30ddd"
+    },
+    "arch": "x86_64",
+    "entry": "mu_submission_open/run",
+    "uid": 1002,
+    "gid": 1002,
+    "groups": [],
+    "env": {
+      "PATH": "/usr/bin:/bin",
+      "LC_ALL": "C.UTF-8",
+      "HOME": "/tmp/build-mu-a"
+    },
+    "argv": [
+      [
+        "/usr/bin/setpriv",
+        "--nnp",
+        "cmake",
+        "-S",
+        "/control",
+        "-B",
+        "/tmp/build-mu-a",
+        "-DMU_SOURCE=/source/mu-a",
+        "-DMU_BUILD_DEEPSEEK=ON",
+        "-DMU_BUILD_TESTS=OFF",
+        "-DMU_BUILD_EXAMPLE=OFF",
+        "-DCMAKE_BUILD_TYPE=Release"
+      ],
+      [
+        "/usr/bin/setpriv",
+        "--nnp",
+        "cmake",
+        "--build",
+        "/tmp/build-mu-a",
+        "-j4",
+        "--target",
+        "attempt"
+      ]
+    ],
+    "executable": "/tmp/build-mu-a/attempt",
+    "binary_sha256": "746b738f12738f9830d9d4cc2b355fa7583f2714e75513a1d226fd93a3ff6439"
+  },
+  "B": {
+    "product": {
+      "commit": "586636efcf6f0d92157257146d277e3a0e4feb50",
+      "count": 238,
+      "digest": "7ec90bcce1f769d759a6cd6e54c22c5229c40f2dda55c9296ca3509bbd4b3a98"
+    },
+    "inputs": {
+      "benchmarks/clients/guest.py": "3c28678ef8e784f042262cd0f1a3919f8aac8d931f6db6b5f18943216f675407",
+      "benchmarks/clients/CMakeLists.txt": "3fcc4abc0305ea83dec727504638210e8b1e0c4dd10e4ea463e5e6b936fef376",
+      "benchmarks/clients/attempt.c": "c7bbd542f35393c2f47eb7e431055541ec10ca157611a157cef8e6754efb4293",
+      "benchmarks/clients/submission.c": "1a1694bac1ed443e1dc2f74ed634b4aa1edd0c00032723e3775b363cba64fdd4",
+      "tests/guest/launch.py": "9ba51e6bd97b3b1adce57da088fce3b820e1631088ad58e62046d69473d3c852",
+      "tests/guest/amd64/boot.py": "1c28297cb533fa39cc7176fa517fc0be0d961014a7ac8153d8c9c29a9b5b55de",
+      "tests/guest/amd64/debian.lock": "3b1e0bf176caff6f018de83573121c4feb5ce44ab152169126671060aa462f3b",
+      "tests/guest/amd64/alpine.lock": "9e20f977960e7469ab2a7c314a974e911646586b766d7eab0b488c4a63d30ddd"
+    },
+    "arch": "x86_64",
+    "entry": "mu_submission_open/run",
+    "uid": 1002,
+    "gid": 1002,
+    "groups": [],
+    "env": {
+      "PATH": "/usr/bin:/bin",
+      "LC_ALL": "C.UTF-8",
+      "HOME": "/tmp/build-mu-b"
+    },
+    "argv": [
+      [
+        "/usr/bin/setpriv",
+        "--nnp",
+        "cmake",
+        "-S",
+        "/control",
+        "-B",
+        "/tmp/build-mu-b",
+        "-DMU_SOURCE=/source/mu-b",
+        "-DMU_BUILD_DEEPSEEK=ON",
+        "-DMU_BUILD_TESTS=OFF",
+        "-DMU_BUILD_EXAMPLE=OFF",
+        "-DCMAKE_BUILD_TYPE=Release"
+      ],
+      [
+        "/usr/bin/setpriv",
+        "--nnp",
+        "cmake",
+        "--build",
+        "/tmp/build-mu-b",
+        "-j4",
+        "--target",
+        "attempt"
+      ]
+    ],
+    "executable": "/tmp/build-mu-b/attempt",
+    "binary_sha256": "e6cd52c93f90ae4420a50fd77f45a53be19915ed26d6681d468e462192192e37"
+  }
+}

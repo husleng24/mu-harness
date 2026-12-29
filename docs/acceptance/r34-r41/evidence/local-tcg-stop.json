@@ -1,0 +1,50 @@
+{
+  "host": "Darwin arm64",
+  "accelerator": "tcg",
+  "date": "2026-12-27",
+  "reason": "operator stopped local grading before migration to Actions",
+  "D1": {
+    "nop": {
+      "task": "datacurve/httpx-streaming-json-iteration",
+      "agent": "nop",
+      "checksum": "b86de924c64866943ab40a32089827bdbdfd45645c8f09ef5a382157b3463a51",
+      "valid": true,
+      "rewards": {
+        "reward": 0,
+        "p2p_passed": 1404,
+        "p2p_total": 1404,
+        "f2p_passed": 0,
+        "f2p_total": 108
+      },
+      "head": "b5addb64f0161ff6bfe94c124ef76f6a1fba5254",
+      "tree": "31ba94512339180efacceacc0646b56ee15eba63",
+      "patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "log_sha256": "e1ffc633b84b7afb3657227613e912a06750cb7018e8a0ceed468d1492c1d214",
+      "accelerator": "tcg",
+      "job_sha256": "d003d9943df28969880859a886a919ab73150196636e1062fe9755b7b990764a",
+      "initrd_sha256": "7baed732e7bb6548386f5314da4bbf72885e78f48c7712426bab7e6c6b7344d8",
+      "memory_mib": 8192,
+      "cpu": 2,
+      "guest_exit": 0,
+      "elapsed_ms": 208424
+    },
+    "oracle": {
+      "job_sha256": "264ea61967d7a4bb53ef923ab54cd3213893a6aa05e04fb31cc5d80c819c19ae",
+      "signal": 15,
+      "log_sha256": "479436266888b61a18852094c97df73843d9771016ec8edd4e40e52c178ff2fb"
+    }
+  },
+  "D2": "not started",
+  "D3": "not started",
+  "qualified_pairs": 0,
+  "model_requests": 0,
+  "client_preflight": {
+    "files": 1764,
+    "files_sha256": "533059158794f96d12a1bdb93cc66f3926b909e098f4bb74e123a1b9f736270a",
+    "initrd_sha256": "ddcd2a40eceba5911fe996d489ff178b33b616bdee261504b4a86822a83d8733",
+    "guest_exit": 1,
+    "log_sha256": "06a8c789cffa142d4c128a889153874c5d927f30446b44e63bacbab625dc8c15",
+    "failed_step": "build-mu-a",
+    "timeout_seconds": 120
+  }
+}

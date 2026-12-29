@@ -1,6 +1,6 @@
 #ifndef MU_RECEIPT_H
 #define MU_RECEIPT_H
-#include "mu.h"
+#include "mu_bytes.h"
 #include <stddef.h>
 
 /** @file receipt.h
@@ -43,5 +43,7 @@ typedef struct {
     size_t live; /**< Resources awaiting a confirmed stop. Never a PID. */
     char resources[4096]; /**< Local process metadata only. No input, command or logs. */
     size_t local_run, local_request; /**< Unconfirmed effect. Run zero denotes a local operator transfer recorded as a resource. */
+    size_t confined_request; /**< Volatile one-shot evidence. Only the trusted action adapter may set
+        this after a confirmed confined failure. Never set from observation text, load or replay. */
 } mu_receipt_t;
 #endif

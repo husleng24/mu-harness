@@ -32,14 +32,16 @@ flowchart TB
     app["Your app or mu"] -->|Task and policy| host["Host"]
     host <-->|Events and requests| kernel["mukernel"]
     host <-->|Context and decisions| model["Model adapter"]
-    host <-->|Actions and results| tools["Tool adapter"]
+    host <-->|Actions and results| actions["Action adapter"]
+    actions <-->|Operations and evidence| env["Environment"]
+    app -->|Scope and verification| env
     style host fill:#123549,stroke:#58bdd5,color:#ffffff
     style kernel fill:#144337,stroke:#5fcba1,color:#ffffff
 ```
 
 The [C example](examples/minimal.c) takes three steps. The model requests a lookup, the host runs the approved tool, and the model answers using the result.
 
-To embed μ, pass your own adapters, storage and authorization policy to [`mu_host_run`](include/mu_host.h).
+To embed μ, pass your own adapters, storage and authorization policy to [`mu_host_run`](include/mu_host.h). To read a workspace, conditionally replace a file or run a program without an agent, [build the standalone environment](docs/build.md#接口与调用方式) and use [its C interface](environment/environment.h).
 
 ## Quick start
 
@@ -83,6 +85,8 @@ workspace=$(mktemp -d)
 Use `/plan GOAL` to investigate with read-only tools. Review the proposal, use `/plan accept` to select it, then `/plan start` to begin. Each write or command still needs approval. Use `/check ACTUAL REFERENCE` for an exact file comparison and `/checks` to see which results still apply.
 
 Try the [offline walkthrough](docs/task-usage.md#离线走完一次任务) to plan a change, run two child tasks and resume after a restart. The [task guide](docs/task-usage.md) covers interactive processes, directory rules, Skills, a local stdio MCP server, child tasks and Git worktrees. Child tasks run serially by default when enabled. `--parallel 2` allows two at once under the same request limit. Worktrees share Git metadata and offer no sandbox.
+
+Use [restricted repository tasks](docs/restricted.md) with `mu run --runtime restricted` or `mu tui --runtime restricted` on a provisioned Linux guest or a macOS host with the offline Linux image. Review the verified patch and approve export separately.
 
 For a small, single-file task on macOS, `mu run --isolated-output NAME` restricts the script to a private stage and one writable file. Optional `--deliver-new` requires a separate review and checks the published bytes. This [experimental mode](docs/cli.md#受限单文件任务) blocks network access and forking but has no memory cap.
 

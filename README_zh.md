@@ -32,14 +32,16 @@ flowchart TB
     app["你的应用或 mu"] -->|任务与授权策略| host["宿主 Host"]
     host <-->|事件与请求| kernel["微内核 mukernel"]
     host <-->|上下文与决策| model["模型适配器"]
-    host <-->|动作与结果| tools["工具适配器"]
+    host <-->|动作与结果| actions["动作适配器"]
+    actions <-->|操作与证据| env["环境"]
+    app -->|授权范围与验收| env
     style host fill:#123549,stroke:#58bdd5,color:#ffffff
     style kernel fill:#144337,stroke:#5fcba1,color:#ffffff
 ```
 
 [C 示例](examples/minimal.c)用三步完成任务。模型发起查询，宿主调用已获授权的工具，模型根据返回值作答。
 
-要把 μ 嵌入自己的程序，向 [`mu_host_run`](include/mu_host.h) 传入自己的适配器、存储和授权策略即可。
+要把 μ 嵌入自己的程序，向 [`mu_host_run`](include/mu_host.h) 传入自己的适配器、存储和授权策略即可。不需要 Agent 时，也可以[单独构建环境](docs/build.md#接口与调用方式)，通过 [C 接口](environment/environment.h) 读取工作区、按条件替换文件或执行程序。
 
 ## 快速上手
 
@@ -83,6 +85,8 @@ workspace=$(mktemp -d)
 用 `/plan 目标` 做只读调查。审阅方案后，`/plan accept` 选定当前版本，`/plan start` 才开始执行。写文件与命令仍逐次确认。用 `/check 实际文件 参考文件` 逐字节比较，再用 `/checks` 核对哪些结论仍适用。
 
 可用[离线示例](docs/task-usage.md#离线走完一次任务)试跑计划、执行、双子任务和重启接续。[任务操作说明](docs/task-usage.md)介绍交互进程、目录规则、Skills、本地 stdio MCP、子任务和 Git 工作树。子任务启用后默认串行，`--parallel 2` 允许两个并发，共享同一份请求额度。工作树共享 Git 元数据，不提供沙箱隔离。
+
+在预装后端的 Linux 客机或装有离线客机镜像的 macOS 上，可用 `mu run --runtime restricted` 或 `mu tui --runtime restricted` 启动[一次性仓库任务](docs/restricted.md)，检查核验结果并单独批准补丁导出。
 
 macOS 小型单文件任务可用 `mu run --isolated-output NAME` 在私有候选区执行，只允许写指定文件。可选的 `--deliver-new` 另行确认并复核交付文件。[实验模式](docs/cli.md#受限单文件任务)禁止联网和派生进程，不提供内存总量上限。
 

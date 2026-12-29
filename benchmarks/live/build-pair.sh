@@ -6,16 +6,16 @@ root=$PWD
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 # Take the same local sources for every arm, including uncommitted changes.
-tar -cf - CMakeLists.txt cmake adapters app examples include mukernel tests third_party \
+tar -cf - CMakeLists.txt cmake adapters app environment examples host include mukernel tests third_party \
   benchmarks/harbor/{build-worker.sh,worker.c} benchmarks/decision/replay.c benchmarks/live/*.patch | tar -x -C "$scratch"
 cd "$scratch"
 # The control omits the verification hint. Rebuild the baseline in the
 # disposable export, with a separate CMake cache for the variable-size arms.
 if [ "$1" != reminder ]; then
   python3 -B "$root/benchmarks/live/tool_hints.py" mu-worker \
-    < "$root/adapters/tools/local_tools.c" > adapters/tools/local_tools.c
+    < "$root/adapters/actions/local_tools.c" > adapters/actions/local_tools.c
 fi
-cp adapters/tools/local_tools.c control.c
+cp adapters/actions/local_tools.c control.c
 bash benchmarks/harbor/build-worker.sh
 mv build control-build
 mkdir -p "$root/build"
@@ -27,17 +27,17 @@ case "$1" in
     if [ "$1" = compressor ]; then variants=(mu-check); fi
     for variant in "${variants[@]}"; do
       python3 -B "$root/benchmarks/live/tool_hints.py" "$variant" \
-        < control.c > adapters/tools/local_tools.c
+        < control.c > adapters/actions/local_tools.c
       bash benchmarks/harbor/build-worker.sh
       cp build/mu-worker "$root/build/$variant"
     done
     ;;
   path)
     # Generate the same isolated field hint used by the other studies.
-    python3 -B "$root/benchmarks/live/tool_hints.py" mu-path < control.c > adapters/tools/local_tools.c
+    python3 -B "$root/benchmarks/live/tool_hints.py" mu-path < control.c > adapters/actions/local_tools.c
     bash benchmarks/harbor/build-worker.sh
     cp build/mu-worker "$root/build/mu-path"
-    cp control.c adapters/tools/local_tools.c
+    cp control.c adapters/actions/local_tools.c
     git apply --no-index benchmarks/live/feedback.patch
     bash benchmarks/harbor/build-worker.sh
     cp build/mu-worker "$root/build/mu-feedback"

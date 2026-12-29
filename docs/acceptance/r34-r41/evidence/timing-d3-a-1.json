@@ -1,0 +1,1 @@
+{"other_ms":58115,"position":"R34/D3/A","spans":{"approve":{"count":156,"total_ms":320231},"deny":{"count":53,"total_ms":122243},"execute":{"count":23,"total_ms":57321},"model":{"count":70,"total_ms":120343}},"total_ms":678253,"trace_sha256":"9125342dee635d30a538c79e649fdf4ef25618e603cf8d9ba9cbcd70c8024dd2","trial":1}

@@ -1,0 +1,38 @@
+{
+  "platform": "linux",
+  "commit": "586636efcf6f0d92157257146d277e3a0e4feb50",
+  "checks": {
+    "lifecycle": true
+  },
+  "details": {
+    "lifecycle": {
+      "passed": [
+        "cli",
+        "tui",
+        "read",
+        "no_action",
+        "repair",
+        "restart",
+        "partial_prepare",
+        "no_lease",
+        "identity",
+        "incompatible",
+        "cancel",
+        "crash",
+        "close_failure",
+        "cleanup",
+        "no_reuse",
+        "conversation",
+        "no_store"
+      ],
+      "exit": 0,
+      "log_sha256": "496692d9e7d1699af49c85ace6212a91005c158e4e93c7056d9e30f444cdbdd6"
+    }
+  },
+  "related_sha256": {
+    "b-matrix.json": "262fa440694e59a264e472d744c5de2695c23fe6fae7864ff32a505737405da1",
+    "b-entries.json": "496692d9e7d1699af49c85ace6212a91005c158e4e93c7056d9e30f444cdbdd6",
+    "b-guest-suites.json": "e9a1a325381cf77c471a8201e82c27818699df16438885e7a852957cf1656672",
+    "independent.json": "85bb6d21f1c2ac15950c6e03f0d7060d24dd211e6c477294bc62a7ae456df1b7"
+  }
+}

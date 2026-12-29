@@ -3,7 +3,7 @@
 #include "tui/demo.h"
 #include "tui/editor.h"
 #include "coding_env.h"
-#include "tools/jobs.h"
+#include "actions/jobs.h"
 #include "check.h"
 #ifdef MU_WITH_CODEX
 #include "models/codex/codex.h"

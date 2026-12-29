@@ -4,7 +4,7 @@
 #include "conversation.h"
 #include "provider.h"
 #include "agents.h"
-#include "tools/worktrees.h"
+#include "workspace/worktrees.h"
 /** @file worker.h
  * @brief One synchronous Host or user shell on a cancellable worker thread.
  */
@@ -49,6 +49,7 @@ typedef struct {
     unsigned char approval_bytes[MU_TASK_ACTION_BYTES]; /**< Owned approval payload copy. */
     mu_host_result_t result; /**< Metadata/views only; cleanup handles are never exposed. */
     mu_bytes_t shell; /**< Shell workers only, completed process report borrowed until close. */
+    const mu_execution_t *execution; /**< Same borrow for local inspection without wire decoding. */
     size_t preview_id, preview_size; /**< Active request and provisional byte count, zero when absent. */
     size_t interrupted; /**< Last incomplete preview's request ID in this Run, zero if none. */
     unsigned char preview[MU_TUI_PREVIEW_CAP]; /**< Snapshot-owned UTF-8, not terminated. */
@@ -97,8 +98,8 @@ typedef struct {
  * fresh approval. Borrows tree exclusively until worker close. */
 mu_tui_worker_t *mu_tui_worker_start_tree(mu_tui_tree_t *tree, const char *args, const char **error);
 /** Start a previously approved local MCP service and discover its tools.
- * Borrows the service until join. Same cancellation/close contract as shell. */
-mu_tui_worker_t *mu_tui_worker_start_mcp(mu_mcp_t *service, const char **error);
+ * Borrows the service and report until join. Same cancellation/close contract as shell. */
+mu_tui_worker_t *mu_tui_worker_start_mcp(const mu_local_scope_t *scope, const char **error);
 /** Copy metadata/approval and publish immutable record borrows; worker and out
  * must be live/non-NULL, out is UI-owned and not concurrently accessed. */
 void mu_tui_worker_snapshot(mu_tui_worker_t *worker, mu_tui_snapshot_t *out);

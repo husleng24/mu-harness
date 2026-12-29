@@ -170,7 +170,7 @@ HTTP、协议解析、原生历史维护和 `function_call_output` 生成全部�
 
 ## 6. 本地工具
 
-这些能力通过工具适配契约提供给 Host，与模型提供方无关，不是默认继承 Codex CLI 的工具。当前由 `adapters/tools/local_tools.c` 静态装配，`file_ops.c` 共享文件边界和提交，`process.c` 管理进程生命周期。通过 `mu_local_select` 选择权限，空权限只声明 `read_file`。Linux 用 O_PATH 检查类型后，通过 `/proc/self/fd` 重开同一普通文件，缺少 proc 时不退回路径重开。工具描述由模型适配器转换为各自协议，工具实现不生成 OpenAI 请求。参数、结果和精确边界见 [Linux 本地工具](tools.md)。
+这些能力通过工具适配契约提供给 Host，与模型提供方无关，不是默认继承 Codex CLI 的工具。当前由 `adapters/actions/local_tools.c` 静态装配，`file_ops.c` 共享文件边界和提交，`process.c` 管理进程生命周期。通过 `mu_local_select` 选择权限，空权限只声明 `read_file`。Linux 用 O_PATH 检查类型后，通过 `/proc/self/fd` 重开同一普通文件，缺少 proc 时不退回路径重开。工具描述由模型适配器转换为各自协议，工具实现不生成 OpenAI 请求。参数、结果和精确边界见 [Linux 本地工具](tools.md)。
 
 | 工具 | 最小能力 | 关键契约 |
 | --- | --- | --- |

@@ -15,7 +15,7 @@ struct mu_store {
     char *read_only;
     int (*is_reader)(mu_bytes_t);
     size_t run, generation, blocked_request, pages;
-    int multi, quota, pack_users;
+    int multi, disposable, quota, pack_users;
     int receipts;
     mu_receipt_t *receipt;
     size_t task;
@@ -50,8 +50,9 @@ static inline int changed(mu_store_t *s, sqlite3_stmt *q, int bound, size_t coun
     "WHERE r.run=a.run AND r.stream=a.stream AND r.idx=a.first_idx AND r.request=a.request " \
     "AND r.status='ok' AND r.published=1)"
 
+typedef enum { MU_DB_TASK, MU_DB_DISPOSABLE, MU_DB_HISTORY } mu_db_kind_t;
 mu_store_t *mu_db_open(const char *directory, const char *workspace, const mu_workspace_id_t *expected,
-                       int create, int multi, int *fresh);
+                       int create, mu_db_kind_t kind, int *fresh);
 int mu_db_limit(mu_store_t *s, size_t pages);
 int mu_db_record_delta(mu_store_t *s, const mu_journal_entry_t *e, size_t *inserted);
 int mu_db_payload(sqlite3_stmt *q, int n, mu_bytes_t span);

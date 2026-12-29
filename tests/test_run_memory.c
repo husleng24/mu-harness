@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "run.h"
+#include "submission.h"
 #include "provider.h"
 #include "mu_session.h"
 #ifdef MU_WITH_STORE
@@ -127,7 +128,7 @@ static int decision_prepare(struct mu_provider *f, const mu_model_input_t *input
 
 static void decision_run(char *workspace, const volatile sig_atomic_t *cancel, int persist, int use_default)
 {
-    char directory[] = "/tmp/mu-evidence-XXXXXX", path[256], content[256];
+    char directory[] = MU_TEST_TMP "/mu-evidence-XXXXXX", path[256], content[256];
     char *args[19] = {"--provider", "deepseek", "--model", "fixture-model", "--workspace", workspace, "--allow-read",
         "--steps", use_default ? "13" : "11", "--requests", use_default ? "7" : "6"};
     int argc = 11, fd;
@@ -354,7 +355,7 @@ static void recall_run(char *workspace, char *dir, const volatile sig_atomic_t *
 
 static void stored_run(char *workspace, const volatile sig_atomic_t *cancel)
 {
-    char dir[] = "/tmp/mu-cli-store-XXXXXX", path[256];
+    char dir[] = MU_TEST_TMP "/mu-cli-store-XXXXXX", path[256];
     char *first[] = {"--provider", "deepseek", "--model", "fixture-model", "--workspace", workspace, "--allow-read",
         "--requests", "4", "--steps", "5", "--memory", "summary", "--memory-trigger-groups", "1",
         "--memory-keep-groups", "0", "--store", dir, "--activity", "--track", "facts", "--save-snapshots",
@@ -390,9 +391,245 @@ static void stored_run(char *workspace, const volatile sig_atomic_t *cancel)
 }
 #endif
 
+/* The policy can only use the projection received by prepare. Rebuild the
+ * same task with different windows and inspect what each edit relied on. */
+typedef struct {
+    mu_action_t actions[2];
+    const char *rule;
+    mu_memory_mode_t mode;
+    int calls, approvals, recover, empty_window;
+} guidance_t;
+
+static int guidance_open(void *owner, void **state)
+{
+    *state = owner;
+    return 0;
+}
+
+static mu_host_authorization_t guidance_authorize(void *owner, const mu_request_t *request)
+{
+    guidance_t *g = owner;
+    if (!mu_local_is_reader(request->data.action.action.name)) ++g->approvals;
+    return MU_HOST_AUTH_ALLOW;
+}
+
+static void expect_rule(const mu_record_t *read, const char *rule)
+{
+    mu_json_t json = {0};
+    yyjson_val *updates, *row;
+    mu_bytes_t raw;
+    CHECK(read->kind == MU_RECORD_OBSERVATION && read->data.observation.status == MU_ACTION_OK);
+    raw = read->data.observation.output;
+    CHECK(mu_json_read(&json, raw.data, raw.size, MU_LOCAL_OUTPUT_CAP));
+    updates = yyjson_obj_get(yyjson_doc_get_root(json.doc), "directory_rules");
+    row = yyjson_arr_get_first(updates);
+    CHECK(yyjson_arr_size(updates) == 1 && yyjson_equals_str(yyjson_obj_get(row, "source"), "src/AGENTS.md"));
+    CHECK(yyjson_equals_str(yyjson_obj_get(row, "content"), rule));
+    mu_json_close(&json);
+}
+
+static int guidance_summary(void *owner, const mu_model_input_t *input, const mu_tool_spec_t *tools,
+                            size_t count, const mu_request_t *request, const mu_cancel_t *cancel,
+                            mu_model_output_t *out)
+{
+    mu_json_t json = {0};
+    yyjson_val *root;
+    const mu_bytes_t user = input->context->records[0].data.user;
+    size_t revision, cut;
+    int length;
+    (void)tools;
+    (void)cancel;
+    CHECK(!count && mu_json_read(&json, user.data, user.size, 131072));
+    root = yyjson_doc_get_root(json.doc);
+    revision = (size_t)yyjson_get_uint(yyjson_obj_get(root, "source_revision"));
+    cut = (size_t)yyjson_get_uint(yyjson_obj_get(root, "through_record"));
+    mu_json_close(&json);
+    length = snprintf(
+        owner, 256, "{\"source_revision\":%zu,\"through_record\":%zu,\"text\":\"Prior read\",\"evidence\":[3]}",
+        revision, cut);
+    CHECK(length > 0 && length < 256);
+    *out = (mu_model_output_t){
+        .request_id = request->id, .decision = {.kind = MU_DECISION_COMPLETE}, .text = bytes(owner)};
+    return 0;
+}
+
+static int guidance_prepare(void *owner, const mu_model_input_t *input, const mu_tool_spec_t *tools,
+                            size_t count, const mu_request_t *request, const mu_cancel_t *cancel,
+                            mu_model_output_t *out)
+{
+    guidance_t *g = owner;
+    const mu_context_t *ctx = input->context;
+    const mu_record_t *last = &ctx->records[ctx->count - 1];
+    mu_action_t read = {1, bytes("read_file"), bytes("{\"path\":\"src/file\",\"offset\":0,\"length\":10}")};
+    mu_action_t edit = {
+        1, bytes("apply_edits"),
+        bytes("{\"path\":\"src/file\",\"edits\":[{\"old_text\":\"old\",\"new_text\":\"new\"}]}")};
+    (void)cancel;
+    (void)tools;
+    (void)count;
+    *out = (mu_model_output_t){.request_id = request->id, .decision = {MU_DECISION_ACTIONS, g->actions, 1}};
+    switch (g->calls++) {
+    case 0:
+        g->actions[0] = read;
+        break;
+    case 1:
+        expect_rule(last, g->rule);
+        /* fall through */
+    case 2:
+        g->actions[0] =
+            (mu_action_t){1, bytes("read_file"), bytes("{\"path\":\"other\",\"offset\":0,\"length\":10}")};
+        break;
+    case 3:
+        if (g->mode == MU_MEMORY_KEEP) {
+            CHECK(ctx->count == 10 && !input->generation);
+            expect_rule(&ctx->records[3], g->rule);
+        } else {
+            CHECK(input->generation && ctx->count == (g->empty_window ? 1u : 4u));
+            CHECK(input->first_record == (g->empty_window ? 10u : 7u));
+            if (g->mode == MU_MEMORY_WINDOW) {
+                CHECK(!input->summary.size);
+                g->recover = 1;
+            } else if (g->mode == MU_MEMORY_ADAPTIVE || g->mode == MU_MEMORY_SUMMARY) {
+                mu_json_t json = {0};
+                yyjson_val *root;
+                CHECK(mu_json_read(&json, input->summary.data, input->summary.size, 8192));
+                root = yyjson_doc_get_root(json.doc);
+                g->recover = g->mode == MU_MEMORY_SUMMARY || strlen(g->rule) > 8192;
+                if (g->recover) {
+                    CHECK(yyjson_equals_str(yyjson_obj_get(root, "text"), "Prior read"));
+                } else {
+                    yyjson_val *records = yyjson_obj_get(root, "records");
+                    const char *output = mu_json_string(yyjson_obj_get(yyjson_arr_get(records, 2), "output"));
+                    CHECK(yyjson_equals_str(yyjson_obj_get(root, "kind"), "mu_progress"));
+                    CHECK(output && strstr(output, "src/AGENTS.md") && strstr(output, g->rule));
+                }
+                mu_json_close(&json);
+            } else {
+                mu_json_t json = {0};
+                yyjson_val *row;
+                CHECK(mu_json_read(&json, input->summary.data, input->summary.size, 65536));
+                row = yyjson_obj_get(yyjson_obj_get(yyjson_doc_get_root(json.doc), "sources"), "src/AGENTS.md");
+                CHECK(yyjson_get_uint(yyjson_obj_get(row, "observed_at")) == 3);
+                g->recover = yyjson_is_true(yyjson_obj_get(row, "omitted"));
+                CHECK(g->recover == (strlen(g->rule) > 8192));
+                if (g->recover)
+                    CHECK(!yyjson_obj_get(row, "content"));
+                else
+                    CHECK(yyjson_equals_str(yyjson_obj_get(row, "content"), g->rule));
+                mu_json_close(&json);
+            }
+        }
+        g->actions[0] = edit;
+        break;
+    case 4:
+        if (g->recover) {
+            CHECK(last->kind == MU_RECORD_OBSERVATION && last->data.observation.status == MU_ACTION_DENIED);
+            CHECK(!g->approvals);
+            if (g->empty_window) {
+                out->decision = (mu_decision_t){.kind = MU_DECISION_REFUSE};
+                out->text = bytes("Missing required guidance.");
+                break;
+            }
+            g->actions[0] = read;
+            g->actions[1] = edit;
+            g->actions[1].id = 2;
+            out->decision.count = 2;
+            break;
+        }
+        /* fall through */
+    case 6:
+        CHECK(last->kind == MU_RECORD_OBSERVATION && last->data.observation.status == MU_ACTION_OK);
+        CHECK(g->approvals == 1);
+        out->decision = (mu_decision_t){.kind = MU_DECISION_COMPLETE};
+        out->text = bytes("edited");
+        break;
+    case 5:
+        CHECK(g->recover && !g->approvals && ctx->count >= 3);
+        expect_rule(last - 1, g->rule);
+        CHECK(last->kind == MU_RECORD_OBSERVATION && last->data.observation.status == MU_ACTION_DENIED);
+        g->actions[0] = edit;
+        break;
+    default:
+        CHECK(0);
+    }
+    return 0;
+}
+
+static void guidance_run(mu_memory_mode_t mode, const char *rule, size_t keep)
+{
+    char root[] = MU_TEST_TMP "/mu-context-XXXXXX", content[4] = {0};
+    const char *names[] = {"src/file", "other", "src/AGENTS.md"};
+    const char *values[] = {"old", "other", rule};
+    int cwd = open(".", O_RDONLY);
+    FILE *f;
+    size_t i;
+#ifdef MU_WITH_STORE
+    char journal[] = MU_TEST_TMP "/mu-guidance-history-XXXXXX", db[256];
+#endif
+    guidance_t g = {.mode = mode, .rule = rule, .empty_window = mode == MU_MEMORY_WINDOW && !keep};
+    mu_run_options_t o = mu_run_options_defaults();
+    mu_submission_t *s = NULL;
+    mu_submission_policy_t policy = {.authorize = guidance_authorize, .context = &g};
+    mu_agent_model_t model = {
+        .adapter = {&g, 2, 512, guidance_open, guidance_prepare, commit, discard, commit}};
+    char response[256];
+    int auxiliary = mode == MU_MEMORY_SUMMARY || mode == MU_MEMORY_ADAPTIVE;
+    mu_agent_model_t summary = {
+        .adapter = {response, 0, sizeof(response), guidance_open, guidance_summary, commit, discard, commit}};
+    CHECK(cwd >= 0 && mkdtemp(root) && !chdir(root) && !mkdir("src", 0700));
+    for (i = 0; i < 3; ++i) {
+        f = fopen(names[i], "w");
+        CHECK(f && fputs(values[i], f) >= 0 && !fclose(f));
+    }
+    o.task.text = "Apply current project guidance";
+    o.task.workspace = root;
+    o.task.allow_read = o.task.scope.write = 1;
+    o.task.steps = 16;
+    o.task.requests = auxiliary ? 9 : 7;
+    o.memory = (mu_memory_options_t){mode, mode == MU_MEMORY_DECISION ? 0 : 2, keep};
+#ifdef MU_WITH_STORE
+    o.directory = mkdtemp(journal);
+    CHECK(o.directory);
+#endif
+    CHECK(!mu_submission_open(&o, &policy, &s));
+    CHECK(!mu_submission_run(s, &model, auxiliary ? &summary : NULL) &&
+          mu_submission_result(s)->ready == !g.empty_window);
+    CHECK(mu_submission_result(s)->session.summary_dispatches == (auxiliary && g.recover ? 2u : 0u));
+    CHECK(mu_submission_result(s)->session.main.finish == (g.empty_window ? MU_REFUSED : MU_COMPLETED));
+    CHECK(g.calls == (g.recover && !g.empty_window ? 7 : 5) && !mu_submission_close(&s));
+#ifdef MU_WITH_STORE
+    CHECK(snprintf(db, sizeof(db), "%s/memory.sqlite3", journal) > 0);
+    CHECK(!unlink(db) && !rmdir(journal));
+#endif
+    f = fopen(names[0], "r");
+    CHECK(f && fread(content, 1, sizeof(content), f) == 3 && !fclose(f));
+    CHECK(!strcmp(content, g.empty_window ? "old" : "new"));
+    for (i = 0; i < 3; ++i)
+        CHECK(!unlink(names[i]));
+    CHECK(!rmdir("src") && !fchdir(cwd) && !close(cwd) && !rmdir(root));
+}
+
+static void guidance(void)
+{
+    char large[8194];
+    memset(large, 'x', sizeof(large) - 1);
+    large[sizeof(large) - 1] = 0;
+    guidance_run(MU_MEMORY_KEEP, "check", 1);
+    guidance_run(MU_MEMORY_DECISION, "check", 1);
+    guidance_run(MU_MEMORY_CHECKPOINT, "check", 1);
+    guidance_run(MU_MEMORY_WINDOW, "check", 1);
+    guidance_run(MU_MEMORY_WINDOW, "check", 0);
+    guidance_run(MU_MEMORY_SUMMARY, "check", 1);
+    guidance_run(MU_MEMORY_ADAPTIVE, "check", 1);
+    guidance_run(MU_MEMORY_ADAPTIVE, large, 1);
+    guidance_run(MU_MEMORY_DECISION, large, 1);
+    guidance_run(MU_MEMORY_CHECKPOINT, large, 1);
+}
+
 int main(void)
 {
-    char workspace[] = "/tmp/mu-memory-cli-XXXXXX", path[256], output[24576];
+    guidance();
+    char workspace[] = MU_TEST_TMP "/mu-memory-cli-XXXXXX", path[256], output[24576];
     volatile sig_atomic_t cancel = 0;
     int saved_out = dup(STDOUT_FILENO), saved_err = dup(STDERR_FILENO), fd, i;
     FILE *capture = tmpfile(); size_t size;

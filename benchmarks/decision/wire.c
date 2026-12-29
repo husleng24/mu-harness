@@ -6,7 +6,7 @@
 #include "decision_local.h"
 #include "models/codex/codex.h"
 #include "shared/json.h"
-#include "task.h"
+#include "options.h"
 #include <fcntl.h>
 #include <string.h>
 #include <unistd.h>

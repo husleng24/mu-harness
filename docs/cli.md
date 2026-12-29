@@ -6,6 +6,10 @@
 
 以下命令从仓库根目录执行。未安装时，将 `mu` 替换为对应构建目录下的可执行文件路径。参阅[全部构建选项](build.md#构建选项)和[模型支持矩阵](providers.md#6-linux-支持矩阵)。
 
+## 受限仓库任务
+
+`mu run --runtime restricted` 需要受信部署目录、显式清单与独立模型传输。`--full-build` 选择完整构建配额。配额不足或客机不可用时任务停止。参阅[准备环境、选择文件和单独导出补丁](restricted.md)。
+
 ## 继续工作台会话
 
 同时启用 `MU_BUILD_TUI` 和 `MU_BUILD_STORE` 时，在空工作台用 `/sessions enable` 预览保存范围和期限，确认后执行 `/sessions on`。`mu -c` 或 `mu --continue` 在本地打开当前工作区最近的记录。`mu --resume` 显示列表，`mu --resume ID` 预览指定会话。只有 `/resume send 新指令` 会提交选定历史。以上参数仅用于工作台。详见[会话管理](session-management.md)。

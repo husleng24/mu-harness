@@ -1,0 +1,24 @@
+{"binary": "59f28ddfa5b6cb8477fc3668e598bc59282fcd8b4a199c0f0dd24777ef2ef1a8", "cap": 8, "effort": "low", "kind": "start", "live": false, "max_tokens": 2048, "model": "deepseek-flash", "sha": "78d5b04fab9c91a94dadcf603b1524cc9eda213a"}
+{"cases": 1764, "failed": true, "kind": "baseline", "live": false, "sha256": "3e3e594900a65be366762cf2a070261d84d2acd1787936b494d67e94a81399c7", "wrong": 630}
+{"kind": "attempt", "live": false, "number": 1, "request_bytes": 5450, "sha256": "4da6fe36e39bd8a4f663b294f228a790c134b02ec26464aedbcb3bb075db5599"}
+{"hit": 3, "kind": "usage", "live": false, "miss": 8, "ms": 0, "number": 1, "output": 7, "status": 200, "units": 0}
+{"finish": "tool_calls", "kind": "reply", "live": false, "model": 1, "number": 1, "proposals": ["read_file", "bash"]}
+{"action": 2, "allowed": true, "kind": "review", "live": false, "model": 1, "name": "bash", "request": 3}
+{"kind": "attempt", "live": false, "number": 2, "request_bytes": 6940, "sha256": "a3de8079c5bd40805e26d880d15e508a8783e5655fdb6775652a910b7fd2ac87"}
+{"hit": 3, "kind": "usage", "live": false, "miss": 8, "ms": 0, "number": 2, "output": 7, "status": 200, "units": 0}
+{"finish": "tool_calls", "kind": "reply", "live": false, "model": 4, "number": 2, "proposals": ["apply_edits"]}
+{"action": 1, "allowed": true, "kind": "review", "live": false, "model": 4, "name": "apply_edits", "request": 5}
+{"kind": "attempt", "live": false, "number": 3, "request_bytes": 8640, "sha256": "a148582cbe6a8154c30ee6102ec9ad68bd2e9db1dd459a672527e0365d0c6c7b"}
+{"hit": 3, "kind": "usage", "live": false, "miss": 8, "ms": 0, "number": 3, "output": 7, "status": 200, "units": 0}
+{"finish": "tool_calls", "kind": "reply", "live": false, "model": 6, "number": 3, "proposals": ["bash"]}
+{"action": 1, "allowed": true, "kind": "review", "live": false, "model": 6, "name": "bash", "request": 7}
+{"kind": "attempt", "live": false, "number": 4, "request_bytes": 9274, "sha256": "69c6c411b201d41b7a5ba6287acd43bf5bb2658732ea0ecac2399c3dce475144"}
+{"hit": 3, "kind": "usage", "live": false, "miss": 8, "ms": 0, "number": 4, "output": 7, "status": 200, "units": 0}
+{"finish": "stop", "kind": "reply", "live": false, "model": 8, "number": 4, "proposals": []}
+{"charged": 4, "finished": true, "granted": 8, "held": 0, "http": 4, "kind": "accounting", "live": false, "rc": 0, "running": 0}
+{"action": 1, "attempted": true, "kind": "observation", "live": false, "model": 1, "name": "read_file", "request": 2, "run": 1, "source": "3e3e594900a65be366762cf2a070261d84d2acd1787936b494d67e94a81399c7", "status": "ok"}
+{"action": 2, "actual": 3, "attempted": true, "expected": 1, "kind": "observation", "live": false, "model": 1, "name": "bash", "reporter_exit": 0, "request": 3, "run": 1, "status": "ok", "test_exit": 1}
+{"action": 1, "applied": true, "attempted": true, "durable": true, "kind": "observation", "live": false, "model": 4, "name": "apply_edits", "request": 5, "run": 1, "sha256": "302e68d22a6efef509168aa900c1481bf2baf516b3c4b5ab9cc2cfc78e78ff1f", "status": "ok"}
+{"action": 1, "actual": 1, "attempted": true, "expected": 1, "kind": "observation", "live": false, "model": 6, "name": "bash", "reporter_exit": 0, "request": 7, "run": 1, "status": "ok", "test_exit": 0}
+{"cases": 1764, "checks": {"approvals": true, "changed": true, "completed": true, "failure_seen": true, "feedback": true, "files": true, "private_reference": true, "readback": true, "retested": true, "source_read": true, "visible_test": true}, "elapsed_ms": 723, "kind": "verdict", "live": false, "requests": 4, "sha256": "302e68d22a6efef509168aa900c1481bf2baf516b3c4b5ab9cc2cfc78e78ff1f", "success": true, "wrong": 0}
+{"attempts": 4, "kind": "total", "live": false, "measured": 4, "units": 0}

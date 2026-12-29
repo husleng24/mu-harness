@@ -1,0 +1,89 @@
+diff --git a/app/coding/submission.c b/app/coding/submission.c
+index ca2d647..530c205 100644
+--- a/app/coding/submission.c
++++ b/app/coding/submission.c
+@@ -121,7 +121,7 @@ static int stopped(const mu_submission_t *s)
+ mu_run_options_t mu_run_options_defaults(void)
+ {
+     mu_run_options_t o = {.task=mu_task_options_defaults(), .mode="decision",
+-        .memory={.mode=MU_MEMORY_DECISION, .keep_groups=2}};
++        .memory={.mode=MU_MEMORY_DECISION, .keep_groups=2}, .extend_recent=1};
+     return o;
+ }
+
+@@ -130,6 +130,35 @@ const char *mu_submission_instructions(const mu_run_options_t *o)
+     return o->task.plan ? mu_task_plan_policy() : mu_task_policy(&o->memory);
+ }
+
++/* The built-in policy validates complete groups and finds the fixed suffix.
++ * Never reopen cold records. A previously derived Decision view must be
++ * recomputed even if its cut stays unchanged after a wide batch. */
++static mu_result_t recent_plan(void *context, const mu_context_t *source, size_t first, mu_memory_plan_t *plan)
++{
++    mu_submission_t *s = context;
++    mu_memory_policy_t base = mu_memory_policy(&s->selection.memory);
++    mu_result_t rc = base.plan(base.configuration, source, first, plan);
++    size_t begin, i, left = s->config.summary_bytes, extra = 0;
++    if (rc != MU_OK || plan->mode != MU_MEMORY_DECISION || plan->first_record <= first) return rc;
++    begin = plan->first_record;
++    do { --begin; } while (begin > first && source->records[begin].kind != MU_RECORD_DECISION);
++    for (i = begin; i < source->count; ++i) {
++        const mu_record_t *r = &source->records[i];
++        if (r->kind == MU_RECORD_OBSERVATION) {
++            size_t bytes = r->data.observation.output.size;
++            if (bytes > left) return MU_OK;
++            left -= bytes;
++            if (i < plan->first_record) extra += bytes;
++        }
++    }
++    /* Preserve the normal snapshot and historical reader for small groups.
++     * The running sum above is bounded by the checked payload allowance. */
++    if (extra <= s->config.decision->detail_bytes) return MU_OK;
++    plan->first_record = begin;
++    if (begin == 1) plan->mode = MU_MEMORY_KEEP;
++    return MU_OK;
++}
++
+ static const char *configure(mu_submission_t *s)
+ {
+     mu_run_options_t *o = &s->selection;
+@@ -165,6 +194,8 @@ static const char *configure(mu_submission_t *s)
+     if (o->memory.mode == MU_MEMORY_DECISION || o->memory.mode == MU_MEMORY_CHECKPOINT) {
+         if (mu_local_decision_init(&s->decision, t->text) != MU_OK) return "Cannot bind decision memory to this task.";
+         mu_task_decision_config(c, &s->decision.memory);
++        if (o->extend_recent && o->memory.mode == MU_MEMORY_DECISION && o->memory.keep_groups == 2)
++            c->policy = (mu_memory_policy_t){s, recent_plan, NULL};
+     } else if (o->memory.mode == MU_MEMORY_SUMMARY || o->memory.mode == MU_MEMORY_ADAPTIVE) {
+         /* Application byte limits, independent of the dispatch allowance. */
+         s->result.summary_instructions = mu_session_summary_instructions();
+diff --git a/app/coding/submission.h b/app/coding/submission.h
+index 40443a6..31b1f00 100644
+--- a/app/coding/submission.h
++++ b/app/coding/submission.h
+@@ -17,6 +17,8 @@
+ typedef struct {
+     mu_task_options_t task;
+     mu_memory_options_t memory; /**< One-task context policy and complete-group limits. */
++    int extend_recent; /**< Default Decision may retain a third group when its observations exceed
++                            detail_bytes and all three fit summary_bytes. Clear for fixed windows. */
+     const char *mode; /**< Optional display name; never used to select policy. */
+     const char *directory; /**< Explicit journal directory, or NULL. */
+     size_t parent; /**< Handoff source; zero for a fresh task. */
+diff --git a/app/options.c b/app/options.c
+index fc5e7a8..47aab34 100644
+--- a/app/options.c
++++ b/app/options.c
+@@ -17,9 +17,10 @@ static int select_memory(mu_run_options_t *run, int keep_set)
+     if (!strcmp(run->mode, "keep")) return !keep_set && !m->trigger_groups;
+     if (!strcmp(run->mode, "decision")) {
+         m->mode = MU_MEMORY_DECISION;
+-        /* Preserve two recent steps of a tool chain before the first rebuild.
+-         * An explicit zero remains invalid, even when --memory is omitted. */
+-        if (!keep_set) m->keep_groups = defaults.memory.keep_groups;
++        if (!keep_set) {
++            m->keep_groups = defaults.memory.keep_groups;
++            run->extend_recent = defaults.extend_recent;
++        }
+         return mu_memory_options_valid(m);
+     }
+     if (!keep_set) return 0;

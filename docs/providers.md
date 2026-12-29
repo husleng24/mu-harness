@@ -19,7 +19,7 @@
 
 ## 2. 当前装配
 
-[`app/provider.c`](../app/provider.c) 是 CLI 和 TUI 共用的配置与凭证所有者，不是新的模型函数表。它仅在任务开始前选择已编译的实现并返回现有 descriptor；[`app/run.c`](../app/run.c) 继续调用通用 Host。应用的 8 动作／64 KiB 内核执行预算与适配器的输出预留上界分别配置。
+[`app/provider.c`](../app/provider.c) 是 CLI 和 TUI 共用的配置与凭证所有者，不是新的模型函数表。它仅在任务开始前选择已编译的实现并返回现有 descriptor；[`app/cli/run.c`](../app/cli/run.c) 继续调用通用 Host。应用的 8 动作／64 KiB 内核执行预算与适配器的输出预留上界分别配置。
 
 - `--provider codex`：使用 mu 的独立 Codex 凭证缓存；过期要求显式刷新。
 - `--provider anthropic`：只复制 `MU_ANTHROPIC_API_KEY` 和可选 `MU_ANTHROPIC_WORKSPACE_ID`；不读取 Codex、Pi、Claude 或其他客户端缓存，不实现 Anthropic OAuth。
@@ -157,7 +157,7 @@ CLI 和认证共享 `posix_output` 的单调时钟及有期限非阻塞输出，
 
 新增服务实际复用 `mu_http_key_post` 的有界 API-key 头构造／清理；该 helper 不选择服务、发现凭证或刷新账号。新协议共用 `mu_json_tree` 校验有界嵌套参数／schema；既有 JSON helper 行为不变。
 
-目录按 `adapters/models/<接入实现>/`、`adapters/tools/` 和 `adapters/shared/` 组织，归属规则见[模块布局](design.md#41-module-layout)。配置头文件与实现相邻，跨模块引用从 `adapters/` 搜索根使用限定路径；不再使用旧平铺头文件路径，也不保留转发头。模型目标名与启用选项不变；认证、模型和工具不会仅因同目录或共享父目录而互相强制链接。本地工具通过 `MU_BUILD_TOOLS` 启用，链接 `mu_tools`，装配见 [tools.md](tools.md)。
+目录按 `adapters/models/<接入实现>/`、`adapters/actions/` 和 `adapters/shared/` 组织，归属规则见[模块布局](design.md#41-module-layout)。配置头文件与实现相邻，跨模块引用从 `adapters/` 搜索根使用限定路径；不再使用旧平铺头文件路径，也不保留转发头。模型目标名与启用选项不变；认证、模型和工具不会仅因同目录或共享父目录而互相强制链接。本地工具通过 `MU_BUILD_TOOLS` 启用，链接 `mu_tools`，装配见 [tools.md](tools.md)。
 
 ## 5. 验收与尚未实现
 

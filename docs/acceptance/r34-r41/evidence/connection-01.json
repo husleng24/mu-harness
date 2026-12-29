@@ -1,0 +1,32 @@
+{
+  "kind": "synthetic_connection",
+  "synthetic": true,
+  "verified": false,
+  "repository": "husleng24/mu-harness",
+  "branch": "bench/r34-controls-01",
+  "commit": "5fc5b22002f20028195bdd1eba25072d8429cc25",
+  "run": 52062518454,
+  "job": 160978599697,
+  "attempt": 1,
+  "created_utc": "2026-12-27T05:24:55Z",
+  "completed_utc": "2026-12-27T05:26:11Z",
+  "conclusion": "cancelled",
+  "ready": {
+    "id": 17957420199,
+    "zip_bytes": 686,
+    "zip_sha256": "b2723a3133bf4955333a74e278e32f229b365f9cc9d8f03e571a4a3f4eb39a76",
+    "json_bytes": 798,
+    "json_sha256": "a7140b585f5eb75667b819ab885750b7bdb88609d5b8268e52a806ef73e385a5"
+  },
+  "client_certificate_der_sha256": "6482c11009c2a46037a36bbebb9cca98f02067692f54da172f570294beae82ad",
+  "server_certificate_der_sha256": "ff272885a439485ea34eb908b65c07db0b034c9e0a71028d21e1384d347cd3f7",
+  "mac_error": "TimeoutError",
+  "error_stage": "unknown",
+  "mac_receipt": false,
+  "runner_receipt": false,
+  "runner_cleanup_step": "success",
+  "mac_test_key_removed": true,
+  "normal_channel_shutdown": null,
+  "model_requests": 0,
+  "charged_units": 0
+}

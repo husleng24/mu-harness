@@ -1,0 +1,54 @@
+{
+  "scope": {
+    "grants": [
+      "open",
+      "read",
+      "search",
+      "evidence",
+      "log",
+      "write",
+      "execute",
+      "git"
+    ],
+    "subject": "one clean public task, isolated disposable full checkout, no host or external execution",
+    "delivery": "separate literal Git staging or commit on read-only candidate tree, no export or publication",
+    "ordinary": "foreground worktree only, Git metadata read-only, cwd ., no background or stdin",
+    "approval": "one reviewed proposal per decision, deny unrecognized, no human hints or retries",
+    "disclosure": "approved task, client instructions and tools, public input, changes and observed feedback",
+    "grade": "fresh disconnected KVM, registered grader, delivered commit or confirmed non-delivery",
+    "project": {
+      "cpu": 2,
+      "memory_bytes": 536870912,
+      "pids": 64,
+      "swap": 0,
+      "network": "none",
+      "command_ms": 120000,
+      "merged_output_bytes": 131072,
+      "bundle_bytes": 8388608
+    },
+    "implementation": {
+      "goal/native_scope.py": "d203ec7d9e754d3cfc39ce0bd1b04427507955b543f96b46b3de1b1600512d5d",
+      "clients/native_shell.py": "18c4e2148ed9df5ea086efc56af74dc17f746eab3aa28f70384da6709b290bab",
+      "clients/native_project.py": "f733c6be88a87ba7748574056516242273d93ca56b7f5531e109c43a91840846",
+      "clients/joint_project.py": "061d5a48cdc84f7b16a84f2ec26eacdafec010c19c13a5388f4a865549d83df4",
+      "clients/workspace_view.py": "e8870d0aaa8d2ab0484554d99d8731e43fe565653c5fd270880a4b0040252a83"
+    }
+  },
+  "assets": {
+    "benchmarks/clients/guest.py": "3c28678ef8e784f042262cd0f1a3919f8aac8d931f6db6b5f18943216f675407",
+    "benchmarks/clients/CMakeLists.txt": "3fcc4abc0305ea83dec727504638210e8b1e0c4dd10e4ea463e5e6b936fef376",
+    "benchmarks/clients/attempt.c": "c7bbd542f35393c2f47eb7e431055541ec10ca157611a157cef8e6754efb4293",
+    "benchmarks/clients/submission.c": "1a1694bac1ed443e1dc2f74ed634b4aa1edd0c00032723e3775b363cba64fdd4",
+    "tests/guest/launch.py": "9ba51e6bd97b3b1adce57da088fce3b820e1631088ad58e62046d69473d3c852",
+    "tests/guest/amd64/boot.py": "1c28297cb533fa39cc7176fa517fc0be0d961014a7ac8153d8c9c29a9b5b55de",
+    "tests/guest/amd64/debian.lock": "3b1e0bf176caff6f018de83573121c4feb5ce44ab152169126671060aa462f3b",
+    "tests/guest/amd64/alpine.lock": "9e20f977960e7469ab2a7c314a974e911646586b766d7eab0b488c4a63d30ddd",
+    "benchmarks/clients/packages.json": "fadbd51744c19d6b47cfdf960e61db2a39b5514a1a345a6313d5b30b834e6bf9",
+    "benchmarks/clients/packages-x86_64.json": "1f39de750dfa2c9c668468db3946223fa3b9056e17856a550fa6d29ad3d8ed28",
+    "tests/guest/init": "5911e7fc2a0bdec8e8d32f2a6b91ef9209e4681e321c576f4270e287010355e6",
+    "tests/guest/worker.py": "304dfa1f65ec5597a5e4b5844af6cf4b6e5d275f248b3551e20467b0187995af",
+    "installed_sha256": "533059158794f96d12a1bdb93cc66f3926b909e098f4bb74e123a1b9f736270a"
+  },
+  "first_day": "2026-12-27",
+  "days": 21
+}

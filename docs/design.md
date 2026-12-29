@@ -2,7 +2,7 @@
 
 > **Design the environment, not the workflow. Provide primitives, not prescriptions.**
 
-This document defines the responsibilities and guarantees that span modules. See the [public headers](../include/) for exact C calling contracts, [extension boundaries](#9-extension-boundaries) for the specifications of individual capabilities, and the [implementation plan](implementation-plan.md) for milestones, acceptance evidence, and historical limitations.
+This document defines the responsibilities and guarantees that span modules. See the [public headers](../include/) for exact C calling contracts, [extension boundaries](#9-extension-boundaries) for the specifications of individual capabilities, the [Environment First plan](environment-completion.md) for current acceptance, and the [historical plan](implementation-plan.md) for earlier milestones and limitations.
 
 [Principles](#2-architectural-principles) · [Concepts](#3-core-concepts) · [Dependencies](#4-architecture-and-dependencies) · [Execution](#5-execution-model) · [Commit protocol](#62-commit-protocol) · [Failures](#72-error-categories) · [Security](#8-execution-environment-and-security) · [Review](#10-architecture-decision-criteria)
 
@@ -77,7 +77,7 @@ A **Run** is one kernel instance from initialization through termination or aban
 
 ## 4. Architecture and dependencies
 
-**`mu-harness = mukernel + adapters + host`**. Application wiring chooses concrete adapters and policies. The generic Host depends on the kernel API and adapter contracts. It takes requests from the kernel, invokes adapters, and feeds normalized events back. The kernel never calls the Host or an adapter.
+An application composes the Host, adapters, and the authorized environment. It chooses concrete adapters and policies. The generic Host depends on the kernel API and adapter contracts. It takes requests from the kernel, invokes adapters, and feeds normalized events back. The kernel never calls the Host or an adapter.
 
 <a name="11-目录结构与扩展归属"></a>
 
@@ -87,12 +87,18 @@ A **Run** is one kernel instance from initialization through termination or aban
 mu-harness/
 ├── include/       # Public C contracts
 ├── mukernel/      # Execution state machine
-├── adapters/      # Models, tools, storage, transport, platform mechanisms
-├── app/           # Generic Host, application wiring, CLI and TUI
+├── host/          # Generic Host and optional context coordinators
+├── environment/   # Local workspace, execution, evidence and OS constraints
+├── adapters/      # Model, action, service and storage protocols
+├── app/           # Coding application, process entry, CLI and TUI
 ├── examples/      # Integration examples
 ├── tests/         # Contract and integration tests
 └── docs/          # Architecture and module specifications
 ```
+
+Environment First is the default architecture, not a frontend mode. It grants no permissions and implies no sandbox. The CLI and TUI submit tasks to the coding application. It owns task resources, lends scoped access to action adapters, and decides how to verify and deliver results. The Host dispatches through adapter contracts; it neither creates the local environment nor knows its operations. An action adapter translates between requests and environment operations. Local callers can use those operations without a model, kernel requests, adapter callbacks, or tool JSON. Only an authorized caller may supply the resources for an operation. Execution facts do not grant further access.
+
+The application owns service lifetimes, project guidance, baseline selection, verification and delivery. Git and MCP use environment operations rather than model action messages to run programs. Local verification and delivery must not require an action adapter. For new work, derive application reports and wire observations from the same execution facts. Only the Host commits observations; a local receipt is not a second public history. Reading a historical wire record still requires its original decoder.
 
 A directory is not a new abstraction or link dependency. Keep provider-specific code in model adapters, independent of tools. Share a protocol only where the semantics agree. Extract mechanisms into `adapters/shared/` only after real reuse; do not put endpoint selection, credential policy, or agent scheduling there. See [provider boundaries](providers.md) and [build and embedding](build.md) for concrete modules and targets.
 
@@ -111,7 +117,7 @@ The Host owns dispatch order, normalized public records, authorization checks, a
 | Adapter | Input → output | Private responsibility |
 | --- | --- | --- |
 | Model | Selected committed context, tool descriptions, and request → complete decision or explicit failure | Native messages, reasoning associations, signatures, call ID mappings, and the staged protocol projection |
-| Action (`mu_tool_adapter_t`) | Validated, authorized action request → bounded execution result | Operation semantics, resource handles, and evidence of effects |
+| Action (`mu_tool_adapter_t`) | Validated, authorized action request → bounded execution result | Action validation, binding to scoped operations, and result encoding |
 | Platform or transport | I/O request, limits, deadline, and cancellation query → data and explicit status | Platform calls, connections, and handles |
 
 [Model and action adapters](../include/mu_adapter.h) use separate function tables and opaque state. Model calls follow `open → prepare → commit/discard → close`. The action adapter follows `open → validate → execute → close` with Host authorization and optional precondition checks before execution. The Host forms observations from execution results or local rejections. Opening an adapter grants no action permission. A model adapter can use a transport but cannot dispatch actions.
@@ -253,6 +259,10 @@ For each action, after reserving result space:
 
 **Approval is not isolation.** An in-process tool has the process's privileges. A shell can access resources outside its initial working directory. A filtered environment, process group, Git worktree, or command allowlist is not a sandbox. Use a platform boundary that enforces the required file, network, identity, and resource restrictions, or decline work that depends on unavailable guarantees. Do not grant arbitrary execution to satisfy a read-only request.
 
+For a [restricted repository](repository-runtime.md), separate the authorized input snapshot, writable candidate, task-local scratch, read-only toolchain, and any explicitly disclosed evidence ranges. Keep private verification criteria, original evidence, and publication targets outside candidate authority. Verify a fixed version and authorize the actual difference from the selected inputs, including any authorized uncommitted work. Exporting a patch does not apply it.
+
+For an explicitly [deployed task](restricted.md), the frontend owns terminal decisions, the host model transport and creation of the final output. The disposable Linux supervisor owns physical provisioning and reclamation even if the frontend disappears. A dedicated unprivileged worker owns one Submission and the process-local leases. Only a fresh, correlated reply can advance a pending interaction. Reject a missing deployment, stale channel, lost confinement or unknown cleanup. Never retry by executing the project on the frontend. A build lease has separate opt-in resource limits and the same confinement checks as a small lease.
+
 **Verification is independent.** Separate the proposal, execution result, observed changes, and acceptance of the user's goal. A zero exit code or `COMPLETED` proves neither a particular change nor a passing check on current inputs. Bind evidence to the checked object, scope, inputs, and time or order required by the task. Distinguish a historical match from an actual retest after a change. Report unknown, stale, partial, or unchecked results explicitly.
 
 **Candidate changes are not delivery authority.** When an application separates [staging and delivery](tools.md#受限候选区与交付), keep the target and independent acceptance inputs outside the candidate's write scope. Require separate authorization for the actual difference. Recheck the inputs and target, reject conflicts without overwriting user changes, and verify the delivered state. A failed final check does not undo publication.
@@ -281,13 +291,13 @@ Use existing programs for general computation. Keep dedicated operations where t
 
 The coding application, not the kernel, generic Host, or model adapter, loads root `AGENTS.md` with read-and-send consent before inference. It preserves the original task as a string and supplies sourced rules or explicit absence in the USER envelope. An empty file differs from absence. Unsafe, invalid, unreadable, oversized, or incomplete snapshots fail explicitly. A snapshot is not a lock against external writers or directory replacement.
 
-Path-specific observations can update or remove guidance. Nearer rules take precedence within project guidance. Preserve independently observed sources when replacing a file range. Recheck applicable rules before and after approval. Rules never override trusted policy or the explicit task, expand permissions, or authorize access to secrets. See [initial input and limits](../app/context.h), [CLI consent](cli.md), and [directory rules](task-usage.md).
+Path-specific observations can update or remove guidance. Nearer rules take precedence within project guidance. Preserve independently observed sources when replacing a file range. Recheck applicable rules before and after approval. For one-shot work, the proposing decision must have the [current rule text](environment-context.md) in its selected input. A read in the same batch cannot supply it retroactively. Rules never override trusted policy or the explicit task, expand permissions, or authorize access to secrets. See [initial input and limits](../app/coding/context.h), [CLI consent](cli.md), and [directory rules](task-usage.md).
 
 <a name="94-交互入口与配置"></a>
 
 ### 9.4 Application entry points
 
-The [text CLI](cli.md) and [workbench](workbench.md) share task setup and Host execution, not implicit permissions. Keep settings, credentials, user consent, and per-action approval separate. Do not silently switch providers or turn an interactive failure into unattended execution. Authentication and [updates](update-design.md) are explicit application operations outside the agent loop.
+The [text CLI](cli.md) and [workbench](workbench.md) share task setup and Host execution, not implicit permissions. Choose a [submission](../app/coding/submission.h) for one-shot work or a [conversation](../app/coding/conversation.h) for follow-ups. Neither requires a terminal. A submission binds one policy before dispatch and settles its checks and journal before offering delivery. A trusted deployment may bind a [repository manifest](repository-runtime.md) to the same submission. End task access before independently checking a frozen copy. Only a successful review transfers the repository for a separate publication decision. A conversation pins its workspace across Runs and retains only the services its scope permits. Keep settings, credentials, user consent, and per-action approval separate. Do not silently switch providers or turn an interactive failure into unattended execution. Authentication and [updates](update-design.md) are explicit application operations outside the agent loop.
 
 <a name="95-有界会话与单-run-的分离"></a>
 
@@ -315,7 +325,7 @@ The Store preserves published facts, [context policy](../include/mu_memory.h) se
 
 Unlike a multi-turn session, the [single-task coordinator](../include/mu_session.h) `mu_session_run` can select a new view at a model boundary. Keep the original USER and complete correlated groups. Within one generation the existing prefix and summary are immutable. Rebuild the next generation from committed sources, never a partial old prefix, private reasoning, or fabricated native calls. Activate the candidate only with a successfully committed nonfailure decision. Auxiliary summarization uses a separate instance; its completion never advances the primary kernel.
 
-Single-task and multi-turn journals have different identities and cannot be substituted. Saving, selecting, and sending history require separate decisions. Resume in a new instance with current instructions, permissions, and budget. Reconcile uncertain effects before continuing. Never reconstruct private state, replay old calls, or infer authorization from public history. See [Memory](memory.md), [policy usage](memory-usage.md), and [session management](session-management.md).
+Single-task and multi-turn journals have different identities and cannot be substituted. Saving, selecting, and sending history require separate decisions. On [resume](environment-recovery.md), check the selected workspace identity, receipt revision, pending plan and remaining grant before starting a new instance with current instructions and permissions. Reconcile uncertain effects before permitting further effects. Independently authorized reads can help establish the outcome. A failed command confined to a disposable candidate can inform further approved work only within the proven boundary. Preserve the failure; when journaling, settle it only with its matching durable publication. Never reconstruct private state, replay old calls, or infer authorization from public history. See [Memory](memory.md), [policy usage](memory-usage.md), and [session management](session-management.md).
 
 <a name="99-任务执行验证与恢复"></a>
 

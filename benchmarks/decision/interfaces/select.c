@@ -1,6 +1,6 @@
 /* Experiment-only selection for a single foreground task. The normal CLI
  * neither links this definition nor interprets the arm variable. */
-#include "tools/local_tools.h"
+#include "actions/local_tools.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -14,7 +14,7 @@ mu_tool_adapter_t mu_local_select(mu_local_selection_t *s, mu_local_scope_t scop
     /* Refuse other configurations rather than silently widening a comparison.
      * Compact into the same per-selection storage, before any Host borrows it.
      * Removed names are NOT hidden entries that an unsolicited call can use. */
-    if (!s->candidate || !scope.write || !scope.exec || !arm ||
+    if (!s->stage || !scope.write || !scope.exec || !arm ||
         (strcmp(arm, "bash") && strcmp(arm, "read") && strcmp(arm, "edit")) ||
         a.tool_count != 5 || a.hidden_count || a.summary_only_count) abort();
     for (i = 0; i < a.tool_count; ++i) {

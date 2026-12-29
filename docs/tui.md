@@ -27,14 +27,14 @@ Edit a message → Submit → Observe model/tool progress
 | 层／位置 | 拥有的职责 | 不拥有的职责 |
 | --- | --- | --- |
 | `mukernel/` | 单 Run 控制状态、关联、终止与预算 | Session、UI、线程、模型协议 |
-| `app/host.c` | 标准化历史提交、适配器调度、授权执行顺序、运行结果 | 提供方字段、绘制、命令语法 |
+| `host/host.c` | 标准化历史提交、适配器调度、授权执行顺序、运行结果 | 提供方字段、绘制、命令语法 |
 | `app/task.{c,h}` | CLI/TUI 共用任务装配、预算与资源生命周期 | 第二套运行循环、终端输出 |
 | `app/conversation.{c,h}` | 有界会话存储、每回合 task 装配与模型生命周期；不含输入队列 | 内核状态推算、原生协议投影 |
 | `app/tui/tui.c`、`app/tui/shell.{c,h}` | `/` 命令及用户 `!`/`!!` 的语义、上下文归属 | 底层终端、进程组实现 |
 | `app/tui/` | 编辑、消息排版、授权交互、主题、滚动与工作线程装配 | 调用模型或工具绕过 Host |
 | `adapters/terminal/`（条件成立后） | 具体库初始化、输入转换、绘制提交、终端恢复 | 会话、授权及 slash-command 策略 |
 | `adapters/models/` | 原生消息投影、私有状态、完整响应验证及 Codex 公开文本增量 | 工具执行和 UI |
-| `adapters/tools/process.c`、`adapters/tools/shell.h` | 有界子进程、输出、超时、取消与回收 | 用户命令与模型工具的上下文语义 |
+| `adapters/actions/process.c`、`adapters/actions/shell.h` | 有界子进程、输出、超时、取消与回收 | 用户命令与模型工具的上下文语义 |
 
 整体 TUI 也可以被称为应用入口适配器，但仅换目录不会建立边界。本版沿用 CLI 位于 `app/` 的约定；终端后端先可为 `app/tui/` 私有实现，只有形成不泄漏 `ncplane` 等库类型的实际接口后才放 `adapters/terminal/`。不预建万能 UI 函数表、动态组件系统或多个空后端。
 
@@ -42,7 +42,7 @@ Edit a message → Submit → Observe model/tool progress
 
 ### 2.1 Session、Run、Request
 
-工作台的 `mu_conversation_t` 通过 `mu_host_session_*` 跨回合追加历史，使用同一原生实例。`app/session.c` 和 `include/mu_session.h` 的 `mu_session_run` 只负责 `mu run` 的单任务上下文选择和辅助摘要。两者复用 Host 执行引擎，但只有后者接受显式的单任务日志与归档；工作台不读取或创建这些记录。工作台请求上限默认为 4；`mu run` 不继承该值，必须显式指定 `--requests`。
+工作台的 `mu_conversation_t` 通过 `mu_host_session_*` 跨回合追加历史，使用同一原生实例。`host/session.c` 和 `include/mu_session.h` 的 `mu_session_run` 只负责 `mu run` 的单任务上下文选择和辅助摘要。两者复用 Host 执行引擎，但只有后者接受显式的单任务日志与归档；工作台不读取或创建这些记录。工作台请求上限默认为 4；`mu run` 不继承该值，必须显式指定 `--requests`。
 
 - **Session** 跨用户提交，管理公共交互事实及应用策略；显示记录、模型上下文与持久存档是三个视角，不能用同一个“messages”数组暗含三套规则。
 - **Run** 是一次完整 Agent 执行；可以包含多次模型请求、串行工具调用及一次终止。首版内核仍一实例一任务。
@@ -104,7 +104,7 @@ T3 实现前先明确并评审：跨 Run 公共记录的身份与提交边界、
 
 ### 4.2 授权与进程
 
-`app/approval.c` 依赖 canonical TTY，不能在 TUI raw/cbreak 模式下直接复用。T2 要建立与应用 Run／请求关联的授权请求和响应；批准、拒绝、取消及授权通道故障分开，旧 Run 响应或重复批准无效。UI 回应仅解除当前授权等待，不调工具；Host 仍在执行前做取消检查。必要的授权 API 演进须同步头文件和原 CLI 测试，不能依靠观察回调侧信道猜请求。
+`app/cli/approval.c` 依赖 canonical TTY，不能在 TUI raw/cbreak 模式下直接复用。T2 要建立与应用 Run／请求关联的授权请求和响应；批准、拒绝、取消及授权通道故障分开，旧 Run 响应或重复批准无效。UI 回应仅解除当前授权等待，不调工具；Host 仍在执行前做取消检查。必要的授权 API 演进须同步头文件和原 CLI 测试，不能依靠观察回调侧信道猜请求。
 
 模型的 `bash` 在批准的起始目录调用 `/bin/bash` 并启用 `pipefail`。批准界面展示原始参数，脚本可访问工作区外。用户的 `!` 在工作区根调用 `/bin/sh`，输出由用户决定是否发送。两者都不保留上次 `cd` 或 `export`，只有模型请求进入模型工具记录。
 

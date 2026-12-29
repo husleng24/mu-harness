@@ -11,6 +11,8 @@ on:
       - 'benchmarks/decision/**'
       - CMakeLists.txt
       - 'app/**'
+      - 'host/**'
+      - 'environment/**'
       - 'adapters/**'
       - 'mukernel/**'
       - 'include/**'

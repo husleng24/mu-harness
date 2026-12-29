@@ -1,6 +1,6 @@
 #ifndef MU_TUI_SETUP_H
 #define MU_TUI_SETUP_H
-#include "task.h"
+#include "options.h"
 #include "settings.h"
 /** @file setup.h
  * @brief Interactive startup policy, separate from starting a Host run.

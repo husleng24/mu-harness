@@ -1,0 +1,71 @@
+{
+  "kind": "offline_synthetic_preflight",
+  "guest": "Linux x86_64 6.12.115-0-virt TCG",
+  "host": "Darwin arm64",
+  "model_requests": 0,
+  "inputs": {
+    "boot.py": "5b1acd509d155fa59533a8049531677ae97a60add80b0d1a2bdb4e1de47c3b30",
+    "check.py": "e899a083be84d6f0f31305bfce0a7640180e7fff1b0e032c430283742150cfa3",
+    "alpine.lock": "9e20f977960e7469ab2a7c314a974e911646586b766d7eab0b488c4a63d30ddd",
+    "work.lock": "5bd4278bcafc01de6e112cf8750223a9d1a5e06cfa6c93efc0ede1edbc4dce9a",
+    "work.sh": "367718449c58d13174a97a301906ee0c76b5f6e35d891d190c6b900b8c3f2853",
+    "work-smoke.sh": "92d4151ae5a1bd60a055b4582d73e0fb037f6d622d2539db4b89575f838b7392",
+    "init": "9c3ed549a34cd77049482c61d597d7c780ade63d6b229b55574ee0369a267ecc"
+  },
+  "host_physical_reservation": false,
+  "raw_bytes": 22548578304,
+  "empty_available_bytes": 21474836480,
+  "failed": {
+    "log_sha256": "93f50333bf87bde107afe53b68ce28a191f70d9688a29d06b7219acc81961bb4",
+    "lines": [
+      "JOB ff9eef419a1c23d952d6dd7794a930078a23c7758ef2592cfee659d48be468f5 MEMORY_MIB 8192 CPUS 2",
+      "INITRD b7bc09df32f72675b5c52c05a0f47e1bfa37c6152295f8592fb176eb4513034f",
+      "ARCH=x86_64 KERNEL=6.12.115-0-virt NET=lo",
+      "DISK=/dev/vda RO=1 SECTORS=1",
+      "tune2fs 1.47.2 (1-Jan-2025)",
+      "Setting reserved blocks count to 127101",
+      "WORKSPACE=ext4 BLOCK_SIZE=4096 AVAILABLE=5242880",
+      "076a27c79e5ace2a3d47f9dd2e83e4ff6ea8872b3c2218f66c92b89b55f36560  /dev/vda",
+      "POSIX_WRITE",
+      "WORKSPACE_UNMOUNTED=1",
+      "GUEST_EXIT=1",
+      "Guest job failed"
+    ]
+  },
+  "trace_sha256": "1b6da3c7e1bfeb78bd52f07332efc8d6f908c1bd8280d9ca34be8eea0066d68d",
+  "failure": "shell -w permission predicate on read-only mount",
+  "final": {
+    "log_sha256": "1d9e06a2df6f1bb9aa04ed72544728c6e5b06d30cd5ad255294d32247858c520",
+    "lines": [
+      "JOB 92d4151ae5a1bd60a055b4582d73e0fb037f6d622d2539db4b89575f838b7392 MEMORY_MIB 8192 CPUS 2",
+      "INITRD 5a4d2c55bd82a1e38166c7f2964decf698d480da928853055a0d78a4df6631cb",
+      "ARCH=x86_64 KERNEL=6.12.115-0-virt NET=lo",
+      "DISK=/dev/vda RO=1 SECTORS=1",
+      "tune2fs 1.47.2 (1-Jan-2025)",
+      "Setting reserved blocks count to 127101",
+      "WORKSPACE=ext4 BLOCK_SIZE=4096 AVAILABLE=5242880",
+      "076a27c79e5ace2a3d47f9dd2e83e4ff6ea8872b3c2218f66c92b89b55f36560  /dev/vda",
+      "POSIX_WRITE",
+      "READ_ONLY_REPLAY",
+      "WORK_JOB_EXIT=0",
+      "WORKSPACE_UNMOUNTED=1",
+      "GUEST_EXIT=0"
+    ]
+  },
+  "checks": {
+    "log_sha256": "11a3baf4a18836aca3d1de20ef5cd858d27f252a09c569459a351dc6a14597db",
+    "lines": [
+      "unaligned verified",
+      "wrong kernel verified",
+      "smoke verified",
+      "custom verified",
+      "failed job verified",
+      "timeout verified",
+      "workspace prerequisites verified",
+      "workspace digest verified",
+      "workspace failed job verified",
+      "workspace timeout verified",
+      "workspace verified"
+    ]
+  }
+}

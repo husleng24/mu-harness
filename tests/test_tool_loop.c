@@ -1,5 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
-#include "tools/local_tools.h"
+#include "actions/local_tools.h"
 #include "mu_session.h"
 #include "shared/json.h"
 #include "check.h"

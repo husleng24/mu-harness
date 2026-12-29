@@ -1,0 +1,1218 @@
+{
+  "schema": 1,
+  "seed": "mu-r34-r41-v1",
+  "tasks": {
+    "D1": {
+      "assignment_sha256": "f3fe0c9a4a66d19c8d8e125f29f1533d0c7c173762d0f88caf89186ec31afa6e",
+      "checksum": "b86de924c64866943ab40a32089827bdbdfd45645c8f09ef5a382157b3463a51",
+      "delivery": "commit",
+      "f2p_total": 108,
+      "id": "httpx-streaming-json-iteration",
+      "image_sha256": "6a1a4c89b26c0be7e26b760ce8b310b7cc68f930cce462efaaa3b2633a254955",
+      "input_sha256": "f0634a7cb17bef7c742b003fc1e501a267bbdf1bc26bde680c2ab12e892a09d4",
+      "p2p_total": 1404,
+      "prompt_sha256": "8b9cf46588b87c532be947e1ab102f1bf3241ad01133f5ca6c461dc7f7ecd9e6",
+      "repository": "httpx",
+      "start_sha256": "f12cedc05e1060f283419988e7eb69bf48a7a47f05b11d5e92970e4865c97109",
+      "verifier_sha256": "6a7815dbe3c2ac38984b3dcdddcf490a5fb5dad3ae0d235b358d543d14c02d48"
+    },
+    "D2": {
+      "assignment_sha256": "df3d85f553927c93066585e2bee4164b8514c31d87e78722abbfa9070e09e6f7",
+      "checksum": "0c5c1991caca12c037432a85f568fb89c03b55c701b16d4ad3651bca5fa11035",
+      "delivery": "commit",
+      "f2p_total": 91,
+      "id": "tengo-destructuring-bindings",
+      "image_sha256": "84f553981b0f496936ca1d2aaf251f0be7673c06e207e7845860b4b59a815fc1",
+      "input_sha256": "19157d1e9d9acb09d9983bb0035b1fad896754a64970ad409101e59391ec2051",
+      "p2p_total": 132,
+      "prompt_sha256": "66ced56f884faf74366007249bf85d4c4a510347aac5697621dcc6a626c274ce",
+      "repository": "tengo",
+      "start_sha256": "aa98d098bfeb6fbea5f929c53cd2458467e525efc2bbe529b3b203babbb20694",
+      "verifier_sha256": "09d672f7ad026c27023f244774c3eafce4142a53e04a3694a813527798a5a90c"
+    },
+    "D3": {
+      "assignment_sha256": "d3267dc2e78c7460028351c896c19fd9baf0cacfa697ca8f7e06330adcd729bd",
+      "checksum": "c9dee74d5be2329d28522df54e959c834b1a221c08905f55c1a402831d489de1",
+      "delivery": "commit",
+      "f2p_total": 14,
+      "id": "eicrud-keyset-pagination-cursor",
+      "image_sha256": "6da49d54a4d87382e407d946b90ea01aeed111ca6a84c46bbdf58391b0cd2a79",
+      "input_sha256": "8a261adfd2b43fb067db945dcd2a7efb97ee3f8cc92e48a9b9e33a5f4e4422fd",
+      "p2p_total": 168,
+      "prompt_sha256": "7c2af7789aa9e8a722136303a6c97d0f44ee8f7732e4f63af93e57c041fdb821",
+      "repository": "eicrud",
+      "start_sha256": "28fbd04218ea94f21e4df3c523931744c445e3bf5ceee8659963c9d880849ca6",
+      "verifier_sha256": "d3c8becf4c159fcadd18754ec95c46bd5b70f443869eb2b5f5e69a105c9b272f"
+    },
+    "T1": {
+      "assignment_sha256": "9e47412d8506464110fcc49e425db65dc0f8d6b9dca03baa532e833750de78a0",
+      "checksum": "dcb02666fa4083dc8a1ef74e9ba1ab75cdecc63767541421c82ea0bf5921eb6b",
+      "delivery": "commit",
+      "f2p_total": 5,
+      "id": "7756d8d41d8968143cf4bddefe35dc69ba4142dad23f35774c12c5f8bfb7e943",
+      "image_sha256": "59d73f800b94b5d7ddc8be3f50c426aa2d834ba92d3b213ea5b50fcd7a86bd43",
+      "input_sha256": "a6dda8b8bd97b97581e789baaa094f5dd6a14c165e20c33a12f623865dcc895b",
+      "p2p_total": 4,
+      "prompt_sha256": "d36537d6cbe3c99fedc73640fda871cd77cdc1940d74b70af1df8cb77089c7df",
+      "repository": "e274d936339a84e6d95cc164782cff9095ecd26aaa38f226cf7a392c5ded64a8",
+      "start_sha256": "d0b6f134a3300cc7d7e688b2795d55170bd9eed044bbc7767400b50352cf80f1",
+      "verifier_sha256": "0174379ac91545b199809d899e306dd5ea9f31b2ad544b880559d4b145766924"
+    },
+    "T2": {
+      "assignment_sha256": "dd461faaa5dcc53ad17da3530341302492cbb88172d39e42aabae602b978e92a",
+      "checksum": "bd102e6aace52d8a7721fb53d65907be8e336d59f5ec9d312bb75fe379988715",
+      "delivery": "commit",
+      "f2p_total": 59,
+      "id": "b8a6a02a6c458ce9e6e3cc7756c9c20af3da08d0870c945397ae1fa5d80b9fb6",
+      "image_sha256": "38c3ffb9b94b9ed51d850b4275e9deebbe1c4af8431467f6b2bb1914c27f74d0",
+      "input_sha256": "c433d2ae957f00f86e9dfd8dc1ecebba77dc50d896a76b6fddd9cda1421ee4db",
+      "p2p_total": 44,
+      "prompt_sha256": "c450d7ce94f6312c9a1171eed84e0b7ab9bdc1c4cf9d79e5995c208a50c1c9b8",
+      "repository": "29ddda22ef3203f95a8f0570c87ec587c4a0aa33646f441b4dc4135308642846",
+      "start_sha256": "dd6607955a3687c3bac2ae64561fc114eb99e247ceb982f15b528a628d0ba85e",
+      "verifier_sha256": "8a3f03ba07c48f188843b2d29cfde3a4bee05bf285a1e75bf326063cd59b0934"
+    },
+    "T3": {
+      "assignment_sha256": "968ed31381984f8f96cbd4eb90ea99c52f8ad5302fb12ecd3d08fa7d03d34b63",
+      "checksum": "7073f4ebdc96f46b20b1c290b2c8137390022dab2233974baa2bc8c16d2933bd",
+      "delivery": "commit",
+      "f2p_total": 47,
+      "id": "eb3b311bdd793ac23482a5a3b27fc23232d3f349544ef68dd9eb55cbcd04d0c1",
+      "image_sha256": "9ce7e2670ccfec00a5b4ff9eb0b3225e00bbc32fed9f5e1c5224f177e058ead8",
+      "input_sha256": "3890458047f2890e9bdc869dafd28976ecf2c1fb7eeffffc5eb88d8a0a0e1f7c",
+      "p2p_total": 12,
+      "prompt_sha256": "4d39c1963676acb1c1cdab6ac09d91fd5c321a77939b2db0cbbb666c911e47f6",
+      "repository": "fe595def07508a71a07f67eaa551b363be90a70fdc824e93383fbb1d7d5aaf8a",
+      "start_sha256": "16399918bb7a0fe0906344f6d7a366fc9cf113e6576ad79b080b819e76be6fd5",
+      "verifier_sha256": "872e2946d75714fb17d2943ce60847e4b5eb0b4661807ba1ac3f0029d228d589"
+    },
+    "V1": {
+      "assignment_sha256": "ee1173a4954fab28869fc37caf4724a50af1bf72ed72aefe520cab1c0ddb772d",
+      "checksum": "eb88f5c44e741454b1c7d5bcc982f50a2adaf2449e2bcd851748938c998d2792",
+      "delivery": "commit",
+      "f2p_total": 14,
+      "id": "5299b22641c52195ff26604e8d37385d9f67814163b3ceb29f32d5d0c73141d4",
+      "image_sha256": "0bec04ca7c2b4f688a76739941f91ebd7f3cf4ce725e1691a93a0135d023db54",
+      "input_sha256": "3e38ad29fe4191ced4f85b1fa786dfac3e4cb16e33c4cd208cab2ed9e383e23a",
+      "p2p_total": 165,
+      "prompt_sha256": "b6359654736d87c782a090174d53f818b4a98dfe3edbdf45fe327d9dcb1fa4ac",
+      "repository": "7673c4ab6c41feddd6b6107e36a96a7a4560a3e7ba7cb9899c2109e7474a1d4f",
+      "start_sha256": "d476b624908ba8c3fbed09f0e01755434e3137501777e1bc8b8bc8359ad9be8d",
+      "verifier_sha256": "c970adc6968f27b62f22a28c5cbdc0cfce48a6de6162bb554f428def7994afc9"
+    },
+    "V2": {
+      "assignment_sha256": "50ae1cb2a0aaca8199701a80c3cbd89f88a3123b9b044fd373a0e2b5effdacec",
+      "checksum": "a8c99ebf7745d9c5e8f796f7973a8f0aba43b6404632b9c2cb70c8cc9ddedfcb",
+      "delivery": "commit",
+      "f2p_total": 24,
+      "id": "411fec22cd13d778864c30b35f7c82f9b0eb10e5a4a170a29e4790c38d85e5d8",
+      "image_sha256": "c8de025cba4dab8a2c21371d82d5370bdac55504d59d15f772606726a9616903",
+      "input_sha256": "6dd934aab4f837d7a6ba98aab9627e28128009f9dae237a2e27f35ade14f2a14",
+      "p2p_total": 295,
+      "prompt_sha256": "2045f33db77e27456c3f64e3e5dc0e30b3822e1198ea4209fefe522485ae1b36",
+      "repository": "72558dfdc8315bcb36a22867fa00ddd62bcd9ad7d3b75ff8a1aa5d3f4f208252",
+      "start_sha256": "30ae60483d83495fbb63fa18244a710b4ad3609e4f4f0f958808d469a3f1d5e3",
+      "verifier_sha256": "f31d4740773f317c305fd098876f8dc9777e4156364582154f79976ffd743a4a"
+    },
+    "V3": {
+      "assignment_sha256": "036224e66bd3b79bf9418059e71eb21756401436d40730486e17d7385b2c2125",
+      "checksum": "44da2376f90391c3b6a2302ab2372f46438c918baef9017f18743a11f6dea2ad",
+      "delivery": "commit",
+      "f2p_total": 78,
+      "id": "e1569edb8a5de3ea8881bd34dfe1ed09a0c0bd8da6fafbd3aa6c5d2795f0985f",
+      "image_sha256": "c29c2c09813a17664cc9e5c48b7fe944646df95b0e0e61c2d018d98054b4acfd",
+      "input_sha256": "4f1cdb663aa748c3dae42f1d8abbd79f555b8511cefe35a6ef6d0aa01dd6063f",
+      "p2p_total": 2,
+      "prompt_sha256": "4021eec5ac2702f5bfd1059a949c57dde6fededb7a19bc68bd1f4bf050b95a07",
+      "repository": "650b2fea47e0ee63b791b9bc0603fe746961afd8288f142cbb4ab3a235c8226c",
+      "start_sha256": "7e4cb0221f4dcc58fa85a9ede42ecd46a2cf07798531cbb7e8f7df10cc97c930",
+      "verifier_sha256": "1fa3ba8d5c6a3539e2d36aaea591e8f207ab6920f37a2b33fed5a7c20282e4f5"
+    }
+  },
+  "policy": {
+    "model": "DeepSeek-V4.1-Flash-1214",
+    "effort": "high",
+    "rates": {
+      "hit": 2,
+      "miss": 100,
+      "output": 400
+    },
+    "reserve_rates": {
+      "hit": 4,
+      "miss": 200,
+      "output": 800
+    },
+    "max_requests": 70,
+    "max_ms": 10800000,
+    "trial_units": 1000000000,
+    "total_units": 3000000000,
+    "service": "DeepSeek",
+    "max_tokens": 393216,
+    "accelerator": "kvm",
+    "cpu": 2,
+    "memory_bytes": 8589934592,
+    "network": "no-network",
+    "scope_sha256": "67c483260eff401c7cd652061bdc9571e6c9daa56ba48e9b58a5dbf33a1cc13c",
+    "authorization_sha256": "3a77d6bc5049a91252347431371f3303b6ec9287abfc25b40c8ce6ae46cbb591",
+    "toolchain_sha256": "603d750933b6704cf4242a4f965b5e2f6dd417ab1b52eb7b9931fb598c8d0e28",
+    "window": [
+      {
+        "start_ms": 1798300800000,
+        "end_ms": 1798419600000
+      },
+      {
+        "start_ms": 1798430400000,
+        "end_ms": 1798437600000
+      },
+      {
+        "start_ms": 1798452000000,
+        "end_ms": 1798506000000
+      },
+      {
+        "start_ms": 1798516800000,
+        "end_ms": 1798524000000
+      },
+      {
+        "start_ms": 1798538400000,
+        "end_ms": 1798592400000
+      },
+      {
+        "start_ms": 1798603200000,
+        "end_ms": 1798610400000
+      },
+      {
+        "start_ms": 1798624800000,
+        "end_ms": 1798678800000
+      },
+      {
+        "start_ms": 1798689600000,
+        "end_ms": 1798696800000
+      },
+      {
+        "start_ms": 1798711200000,
+        "end_ms": 1798765200000
+      },
+      {
+        "start_ms": 1798776000000,
+        "end_ms": 1798783200000
+      },
+      {
+        "start_ms": 1798797600000,
+        "end_ms": 1799024400000
+      },
+      {
+        "start_ms": 1799035200000,
+        "end_ms": 1799042400000
+      },
+      {
+        "start_ms": 1799056800000,
+        "end_ms": 1799110800000
+      },
+      {
+        "start_ms": 1799121600000,
+        "end_ms": 1799128800000
+      },
+      {
+        "start_ms": 1799143200000,
+        "end_ms": 1799197200000
+      },
+      {
+        "start_ms": 1799208000000,
+        "end_ms": 1799215200000
+      },
+      {
+        "start_ms": 1799229600000,
+        "end_ms": 1799283600000
+      },
+      {
+        "start_ms": 1799294400000,
+        "end_ms": 1799301600000
+      },
+      {
+        "start_ms": 1799316000000,
+        "end_ms": 1799370000000
+      },
+      {
+        "start_ms": 1799380800000,
+        "end_ms": 1799388000000
+      },
+      {
+        "start_ms": 1799402400000,
+        "end_ms": 1799629200000
+      },
+      {
+        "start_ms": 1799640000000,
+        "end_ms": 1799647200000
+      },
+      {
+        "start_ms": 1799661600000,
+        "end_ms": 1799715600000
+      },
+      {
+        "start_ms": 1799726400000,
+        "end_ms": 1799733600000
+      },
+      {
+        "start_ms": 1799748000000,
+        "end_ms": 1799802000000
+      },
+      {
+        "start_ms": 1799812800000,
+        "end_ms": 1799820000000
+      },
+      {
+        "start_ms": 1799834400000,
+        "end_ms": 1799888400000
+      },
+      {
+        "start_ms": 1799899200000,
+        "end_ms": 1799906400000
+      },
+      {
+        "start_ms": 1799920800000,
+        "end_ms": 1799974800000
+      },
+      {
+        "start_ms": 1799985600000,
+        "end_ms": 1799992800000
+      },
+      {
+        "start_ms": 1800007200000,
+        "end_ms": 1800115200000
+      }
+    ]
+  },
+  "order": [
+    "R34/D1/A",
+    "R34/D2/A",
+    "R34/D3/A",
+    "R39/D1/B",
+    "R39/D2/B",
+    "R39/D3/B",
+    "R40/D1/C",
+    "R40/D2/C",
+    "R40/D3/C",
+    "R40/V1/B",
+    "R40/V1/C",
+    "R40/V2/C",
+    "R40/V2/B",
+    "R40/V3/B",
+    "R40/V3/C",
+    "R41/T1/F",
+    "R41/T1/Pi",
+    "R41/T1/Codex",
+    "R41/T2/Pi",
+    "R41/T2/Codex",
+    "R41/T2/F",
+    "R41/T3/Codex",
+    "R41/T3/F",
+    "R41/T3/Pi"
+  ],
+  "controls": {
+    "R34/A/linux": [
+      "release",
+      "environment_pair",
+      "long_ram",
+      "checkpoint_ram",
+      "long_sqlite",
+      "checkpoint_sqlite",
+      "chat_smoke",
+      "historical_tables",
+      "live_unit",
+      "feedback",
+      "grade_D1",
+      "grade_D2",
+      "grade_D3"
+    ],
+    "R34/A/darwin": [
+      "release",
+      "environment_pair",
+      "long_ram",
+      "checkpoint_ram",
+      "long_sqlite",
+      "checkpoint_sqlite",
+      "chat_smoke",
+      "historical_tables",
+      "live_unit"
+    ],
+    "R35/B/linux": [
+      "lifecycle"
+    ],
+    "R36/B/linux": [
+      "build"
+    ],
+    "R37/B/linux": [
+      "patch"
+    ],
+    "R38/B/darwin": [
+      "guest",
+      "build",
+      "patch"
+    ],
+    "R39/B/linux": [
+      "diagnosis"
+    ],
+    "R40/C/linux": [
+      "candidate",
+      "grade_V1",
+      "grade_V2",
+      "grade_V3"
+    ],
+    "R41/F/linux": [
+      "release",
+      "asan_tools",
+      "asan_store",
+      "asan_standalone",
+      "environment_pair",
+      "long_ram",
+      "checkpoint_ram",
+      "long_sqlite",
+      "checkpoint_sqlite",
+      "chat_smoke",
+      "historical_tables",
+      "live_unit",
+      "repository",
+      "defaults",
+      "transport",
+      "grade_T1",
+      "grade_T2",
+      "grade_T3"
+    ],
+    "R41/F/darwin": [
+      "release",
+      "asan_tools",
+      "asan_store",
+      "asan_standalone",
+      "environment_pair",
+      "long_ram",
+      "checkpoint_ram",
+      "long_sqlite",
+      "checkpoint_sqlite",
+      "chat_smoke",
+      "historical_tables",
+      "live_unit"
+    ],
+    "R41/Pi/linux": [
+      "transport"
+    ],
+    "R41/Codex/linux": [
+      "transport"
+    ]
+  },
+  "plan_sha256": "0b6691e073a6dba410d922209614985eb01aa23119efecb980d89bdef55d1295",
+  "versions": {
+    "A": {
+      "commit": "0735d53e7afc9754ead90e02f3c68e640028962c",
+      "release": {
+        "arch": "aarch64",
+        "binary_sha256": "09a298424aa8e5ec29cee685cd175441c37a8676bf12867a03bcd519788068f2"
+      },
+      "arch": "x86_64",
+      "entry": "mu_submission_open/run",
+      "binary_sha256": "746b738f12738f9830d9d4cc2b355fa7583f2714e75513a1d226fd93a3ff6439",
+      "driver_build_sha256": "5192b935be196d039cc24ae894a2bb4c9281a5d86ce3c1c0c0bb2923d228cb0a",
+      "source_sha256": "adca24dd1c994a20b1b6cd49be04506d7f4deacda1c3513025979d056a1405da",
+      "config_sha256": "ee72014740e96f3c62df44d0306baed08f10736322fcc29d8e8a25a95b06ec97"
+    },
+    "B": {
+      "commit": "586636efcf6f0d92157257146d277e3a0e4feb50",
+      "source_sha256": "1ada0741b5ae5b03411bd771698fe6b0950bd2fbfd47ac9ece02dbddbd2fec80",
+      "release": {
+        "arch": "aarch64",
+        "binary_sha256": "1f0ab780c0fdda310617e2b2c5fd38df9c0cd4da67c185bf9619a057b70e74db"
+      },
+      "arch": "x86_64",
+      "entry": "mu_submission_open/run",
+      "binary_sha256": "e6cd52c93f90ae4420a50fd77f45a53be19915ed26d6681d468e462192192e37",
+      "driver_build_sha256": "47a0a7479371d208fa68645e6f841766a4d50ecd94f371c448f03329dcf2784f",
+      "config_sha256": "ee72014740e96f3c62df44d0306baed08f10736322fcc29d8e8a25a95b06ec97"
+    },
+    "C": {
+      "commit": "378b267ac89c349aa6c2123a788b9273a4949adf",
+      "source_sha256": "9daed9270ee80822ae508a77aab098c49c631c795ae95f6ac4e0331e72cbce5f",
+      "entry": "mu_submission_open/run",
+      "arch": "x86_64",
+      "binary_sha256": "08ce9897f09d5384214481219dd7c1b7230dcaed7feb42703d5e7e7e25152a61",
+      "driver_build_sha256": "73c4e70fc16cab81b4b40da097df69761a5b34934f075f4c2a7c2d70eae04c67",
+      "driver": {
+        "product": {
+          "commit": "378b267ac89c349aa6c2123a788b9273a4949adf",
+          "count": 238,
+          "digest": "9daed9270ee80822ae508a77aab098c49c631c795ae95f6ac4e0331e72cbce5f"
+        },
+        "inputs": {
+          "benchmarks/clients/guest.py": "3c28678ef8e784f042262cd0f1a3919f8aac8d931f6db6b5f18943216f675407",
+          "benchmarks/clients/CMakeLists.txt": "3fcc4abc0305ea83dec727504638210e8b1e0c4dd10e4ea463e5e6b936fef376",
+          "benchmarks/clients/attempt.c": "c7bbd542f35393c2f47eb7e431055541ec10ca157611a157cef8e6754efb4293",
+          "benchmarks/clients/submission.c": "1a1694bac1ed443e1dc2f74ed634b4aa1edd0c00032723e3775b363cba64fdd4",
+          "tests/guest/launch.py": "9ba51e6bd97b3b1adce57da088fce3b820e1631088ad58e62046d69473d3c852",
+          "tests/guest/amd64/boot.py": "1c28297cb533fa39cc7176fa517fc0be0d961014a7ac8153d8c9c29a9b5b55de",
+          "tests/guest/amd64/debian.lock": "3b1e0bf176caff6f018de83573121c4feb5ce44ab152169126671060aa462f3b",
+          "tests/guest/amd64/alpine.lock": "9e20f977960e7469ab2a7c314a974e911646586b766d7eab0b488c4a63d30ddd"
+        },
+        "arch": "x86_64",
+        "entry": "mu_submission_open/run",
+        "uid": 1002,
+        "gid": 1002,
+        "groups": [],
+        "env": {
+          "PATH": "/usr/bin:/bin",
+          "LC_ALL": "C.UTF-8",
+          "HOME": "/tmp/build-mu-b"
+        },
+        "argv": [
+          [
+            "/usr/bin/setpriv",
+            "--nnp",
+            "cmake",
+            "-S",
+            "/control",
+            "-B",
+            "/tmp/build-mu-b",
+            "-DMU_SOURCE=/source/mu-b",
+            "-DMU_BUILD_DEEPSEEK=ON",
+            "-DMU_BUILD_TESTS=OFF",
+            "-DMU_BUILD_EXAMPLE=OFF",
+            "-DCMAKE_BUILD_TYPE=Release"
+          ],
+          [
+            "/usr/bin/setpriv",
+            "--nnp",
+            "cmake",
+            "--build",
+            "/tmp/build-mu-b",
+            "-j4",
+            "--target",
+            "attempt"
+          ]
+        ],
+        "executable": "/tmp/build-mu-b/attempt",
+        "binary_sha256": "08ce9897f09d5384214481219dd7c1b7230dcaed7feb42703d5e7e7e25152a61"
+      },
+      "config_sha256": "cadb5e2874ef0eef3fa42c83a9d9273c802fe08926f7d5153eadd6c9410be1d6"
+    },
+    "F": {
+      "commit": "586636efcf6f0d92157257146d277e3a0e4feb50",
+      "source_sha256": "1ada0741b5ae5b03411bd771698fe6b0950bd2fbfd47ac9ece02dbddbd2fec80",
+      "release": {
+        "arch": "x86_64",
+        "binary_sha256": "f4444b017f0ab21a3eb6f44d2eb2e0663252808d406c59c1bbbbf487d87ae311"
+      },
+      "arch": "x86_64",
+      "entry": "mu_submission_open/run",
+      "binary_sha256": "e6cd52c93f90ae4420a50fd77f45a53be19915ed26d6681d468e462192192e37",
+      "driver_build_sha256": "47a0a7479371d208fa68645e6f841766a4d50ecd94f371c448f03329dcf2784f",
+      "config_sha256": "ee72014740e96f3c62df44d0306baed08f10736322fcc29d8e8a25a95b06ec97"
+    },
+    "Pi": {
+      "origin": "official",
+      "entry": "pi",
+      "release": "1.12.0",
+      "commit": "145f6b3a1f9239e82e587ad60a17290227ae1b55",
+      "arch": "x86_64",
+      "source_sha256": "15d7ba5816f890167ba6a3e718fd1f7ba7fb36f3e106a17150a9299fb73dd70e",
+      "binary_sha256": "e79626f2dd6f94aa45d30f3fa63cd84319a6eefcd150b353cfaf274366926774",
+      "driver_build_sha256": "76da2ab86de47ac8d3246c85a78e6a5777a4a4b22d53766c2c825239128ffd7d",
+      "config_sha256": "6734023279773a35a01f1fd80f50ddf301b9f0444f118f479b566c652533c6dc"
+    },
+    "Codex": {
+      "origin": "official",
+      "entry": "codex",
+      "release": "0.180.0",
+      "commit": "cc8ab2ea5654c15673ca3095fee461c88429a0c3",
+      "arch": "x86_64",
+      "source_sha256": "47ee71958ec60c4ccaf8139f4933d1f8504641eac8a5226f7ed21ea6f79a7f40",
+      "binary_sha256": "046cfe6da4cb02263537141873d63f8a7b457062aabc4a47d99a08c37ccec51b",
+      "driver_build_sha256": "dac4b8a43f0dc141cf80085524ba3a2e15b3821ca365e0ab36c4c7fb8ad06039",
+      "config_sha256": "d79011fd4609bb91f9d050c6c2bd33f2cf324d4bc05f45bf6e29a84ad7b7e73f"
+    }
+  },
+  "inventory": {
+    "R34/A/linux": {
+      "release": [
+        "agents",
+        "approval",
+        "auth",
+        "auth_posix",
+        "candidate_cli",
+        "changes",
+        "chat_gemini",
+        "cli",
+        "cli_agents",
+        "cli_mcp",
+        "codex",
+        "context",
+        "conversation",
+        "decision_chat_budget",
+        "decision_coding_tools",
+        "decision_command_scope",
+        "decision_delivery",
+        "decision_evidence_trial",
+        "decision_evidence_workspace",
+        "decision_feedback",
+        "decision_flash_report",
+        "decision_foreground_history",
+        "decision_foreground_history_sqlite",
+        "decision_history_sqlite",
+        "decision_history_volatile",
+        "decision_job_history",
+        "decision_job_history_sqlite",
+        "decision_long_checkpoint",
+        "decision_long_checkpoint_sqlite",
+        "decision_long_sqlite",
+        "decision_long_volatile",
+        "decision_observations",
+        "decision_observations_sqlite",
+        "decision_process_prefix",
+        "decision_recheck_sqlite",
+        "decision_recheck_volatile",
+        "decision_repository",
+        "decision_route_trial",
+        "decision_selection",
+        "decision_sqlite",
+        "decision_sufficiency",
+        "decision_tools",
+        "decision_volatile",
+        "decision_wire",
+        "decision_work_trial",
+        "delivery",
+        "discovery",
+        "environment",
+        "environment_pair",
+        "eval_adaptive_sqlite",
+        "eval_adaptive_volatile",
+        "eval_keep_sqlite",
+        "eval_keep_volatile",
+        "eval_summary_sqlite",
+        "eval_summary_volatile",
+        "eval_window_sqlite",
+        "eval_window_volatile",
+        "history",
+        "host",
+        "host_boundary",
+        "http",
+        "installed_cli",
+        "jobs",
+        "knowledge",
+        "live_tables",
+        "mcp",
+        "mcp_actions",
+        "memory",
+        "models",
+        "mukernel",
+        "mutations",
+        "process",
+        "projection",
+        "read_file",
+        "reconcile",
+        "repository_guard",
+        "resume",
+        "run",
+        "run_memory",
+        "session",
+        "settings",
+        "store",
+        "submission",
+        "task",
+        "tool_loop",
+        "tui",
+        "tui_agents",
+        "tui_entry",
+        "tui_followup",
+        "tui_handoff",
+        "tui_history",
+        "tui_history_budget",
+        "tui_image_wire",
+        "tui_images",
+        "tui_input",
+        "tui_interaction",
+        "tui_interaction_pty",
+        "tui_jobs",
+        "tui_layout",
+        "tui_login",
+        "tui_mcp",
+        "tui_menu",
+        "tui_models",
+        "tui_plan",
+        "tui_project",
+        "tui_pty",
+        "tui_queue",
+        "tui_session",
+        "tui_setup",
+        "tui_shell",
+        "tui_shell_context",
+        "tui_skills",
+        "tui_steer",
+        "tui_stream",
+        "tui_trees",
+        "update_cli",
+        "update_http",
+        "update_install",
+        "update_manifest",
+        "verification",
+        "worktrees"
+      ]
+    },
+    "R34/A/darwin": {
+      "release": [
+        "environment",
+        "repository_guard",
+        "update_manifest",
+        "update_http",
+        "update_install",
+        "update_cli",
+        "installed_cli",
+        "mukernel",
+        "auth",
+        "codex",
+        "models",
+        "projection",
+        "chat_gemini",
+        "cli",
+        "agents",
+        "task",
+        "conversation",
+        "run",
+        "run_memory",
+        "submission",
+        "decision_tools",
+        "candidate_cli",
+        "environment_pair",
+        "worktrees",
+        "mcp_actions",
+        "mcp",
+        "verification",
+        "delivery",
+        "jobs",
+        "darwin_tools",
+        "tui",
+        "tui_input",
+        "tui_queue",
+        "tui_session",
+        "tui_project",
+        "tui_shell",
+        "tui_images",
+        "tui_interaction_pty",
+        "tui_layout",
+        "tui_menu",
+        "resume",
+        "tui_plan",
+        "tui_skills",
+        "tui_jobs",
+        "tui_mcp",
+        "tui_agents",
+        "tui_history",
+        "tui_trees",
+        "tui_models",
+        "tui_darwin_login",
+        "history",
+        "knowledge",
+        "eval_keep_volatile",
+        "eval_keep_sqlite",
+        "eval_window_volatile",
+        "eval_window_sqlite",
+        "eval_summary_volatile",
+        "eval_summary_sqlite",
+        "eval_adaptive_volatile",
+        "eval_adaptive_sqlite",
+        "session",
+        "host",
+        "memory",
+        "host_boundary"
+      ]
+    },
+    "R41/F/linux": {
+      "release": [
+        "agents",
+        "approval",
+        "auth",
+        "auth_posix",
+        "candidate_cli",
+        "changes",
+        "chat_gemini",
+        "cli",
+        "cli_agents",
+        "cli_mcp",
+        "codex",
+        "context",
+        "conversation",
+        "decision_chat_budget",
+        "decision_coding_tools",
+        "decision_command_scope",
+        "decision_delivery",
+        "decision_evidence_trial",
+        "decision_evidence_workspace",
+        "decision_feedback",
+        "decision_flash_report",
+        "decision_foreground_history",
+        "decision_foreground_history_sqlite",
+        "decision_history_sqlite",
+        "decision_history_volatile",
+        "decision_job_history",
+        "decision_job_history_sqlite",
+        "decision_long_checkpoint",
+        "decision_long_checkpoint_sqlite",
+        "decision_long_sqlite",
+        "decision_long_volatile",
+        "decision_observations",
+        "decision_observations_sqlite",
+        "decision_process_prefix",
+        "decision_recheck_sqlite",
+        "decision_recheck_volatile",
+        "decision_repository",
+        "decision_route_trial",
+        "decision_selection",
+        "decision_sqlite",
+        "decision_sufficiency",
+        "decision_tools",
+        "decision_volatile",
+        "decision_wire",
+        "decision_work_trial",
+        "delivery",
+        "discovery",
+        "environment",
+        "environment_pair",
+        "eval_adaptive_sqlite",
+        "eval_adaptive_volatile",
+        "eval_keep_sqlite",
+        "eval_keep_volatile",
+        "eval_summary_sqlite",
+        "eval_summary_volatile",
+        "eval_window_sqlite",
+        "eval_window_volatile",
+        "history",
+        "host",
+        "host_boundary",
+        "http",
+        "installed_cli",
+        "jobs",
+        "knowledge",
+        "live_tables",
+        "mcp",
+        "mcp_actions",
+        "memory",
+        "models",
+        "mukernel",
+        "mutations",
+        "process",
+        "projection",
+        "read_file",
+        "reconcile",
+        "repository_guard",
+        "restricted_draft",
+        "restricted_entry",
+        "resume",
+        "run",
+        "run_memory",
+        "session",
+        "settings",
+        "store",
+        "submission",
+        "task",
+        "tool_loop",
+        "tui",
+        "tui_agents",
+        "tui_entry",
+        "tui_followup",
+        "tui_handoff",
+        "tui_history",
+        "tui_history_budget",
+        "tui_image_wire",
+        "tui_images",
+        "tui_input",
+        "tui_interaction",
+        "tui_interaction_pty",
+        "tui_jobs",
+        "tui_layout",
+        "tui_login",
+        "tui_mcp",
+        "tui_menu",
+        "tui_models",
+        "tui_plan",
+        "tui_project",
+        "tui_pty",
+        "tui_queue",
+        "tui_session",
+        "tui_setup",
+        "tui_shell",
+        "tui_shell_context",
+        "tui_skills",
+        "tui_steer",
+        "tui_stream",
+        "tui_trees",
+        "update_cli",
+        "update_http",
+        "update_install",
+        "update_manifest",
+        "verification",
+        "worktrees"
+      ],
+      "asan_tools": [
+        "agents",
+        "approval",
+        "changes",
+        "context",
+        "conversation",
+        "decision_history_volatile",
+        "decision_recheck_volatile",
+        "decision_sufficiency",
+        "decision_tools",
+        "decision_volatile",
+        "delivery",
+        "discovery",
+        "environment",
+        "host",
+        "host_boundary",
+        "jobs",
+        "live_tables",
+        "mcp",
+        "mcp_actions",
+        "memory",
+        "mukernel",
+        "mutations",
+        "process",
+        "read_file",
+        "repository_guard",
+        "run",
+        "run_memory",
+        "session",
+        "submission",
+        "task",
+        "tool_loop",
+        "verification",
+        "worktrees"
+      ],
+      "asan_store": [
+        "agents",
+        "approval",
+        "changes",
+        "context",
+        "conversation",
+        "decision_history_sqlite",
+        "decision_history_volatile",
+        "decision_recheck_sqlite",
+        "decision_recheck_volatile",
+        "decision_sqlite",
+        "decision_sufficiency",
+        "decision_tools",
+        "decision_volatile",
+        "delivery",
+        "discovery",
+        "environment",
+        "eval_adaptive_sqlite",
+        "eval_adaptive_volatile",
+        "eval_keep_sqlite",
+        "eval_keep_volatile",
+        "eval_summary_sqlite",
+        "eval_summary_volatile",
+        "eval_window_sqlite",
+        "eval_window_volatile",
+        "history",
+        "host",
+        "host_boundary",
+        "installed_cli",
+        "jobs",
+        "knowledge",
+        "live_tables",
+        "mcp",
+        "mcp_actions",
+        "memory",
+        "mukernel",
+        "mutations",
+        "process",
+        "read_file",
+        "repository_guard",
+        "run",
+        "run_memory",
+        "session",
+        "store",
+        "submission",
+        "task",
+        "tool_loop",
+        "verification",
+        "worktrees"
+      ],
+      "asan_standalone": [
+        "environment",
+        "mukernel",
+        "repository_guard"
+      ]
+    },
+    "R41/F/darwin": {
+      "release": [
+        "agents",
+        "auth",
+        "candidate_cli",
+        "chat_gemini",
+        "cli",
+        "codex",
+        "conversation",
+        "darwin_tools",
+        "decision_tools",
+        "delivery",
+        "environment",
+        "environment_pair",
+        "eval_adaptive_sqlite",
+        "eval_adaptive_volatile",
+        "eval_keep_sqlite",
+        "eval_keep_volatile",
+        "eval_summary_sqlite",
+        "eval_summary_volatile",
+        "eval_window_sqlite",
+        "eval_window_volatile",
+        "history",
+        "host",
+        "host_boundary",
+        "installed_cli",
+        "jobs",
+        "knowledge",
+        "mcp",
+        "mcp_actions",
+        "memory",
+        "models",
+        "mukernel",
+        "projection",
+        "repository_guard",
+        "restricted_draft",
+        "restricted_entry",
+        "restricted_transport",
+        "resume",
+        "run",
+        "run_memory",
+        "session",
+        "submission",
+        "task",
+        "tui",
+        "tui_agents",
+        "tui_darwin_login",
+        "tui_history",
+        "tui_images",
+        "tui_input",
+        "tui_interaction_pty",
+        "tui_jobs",
+        "tui_layout",
+        "tui_mcp",
+        "tui_menu",
+        "tui_models",
+        "tui_plan",
+        "tui_project",
+        "tui_queue",
+        "tui_session",
+        "tui_shell",
+        "tui_skills",
+        "tui_trees",
+        "update_cli",
+        "update_http",
+        "update_install",
+        "update_manifest",
+        "verification",
+        "worktrees"
+      ],
+      "asan_tools": [
+        "agents",
+        "conversation",
+        "darwin_tools",
+        "decision_tools",
+        "delivery",
+        "environment",
+        "host",
+        "host_boundary",
+        "jobs",
+        "mcp",
+        "mcp_actions",
+        "memory",
+        "mukernel",
+        "repository_guard",
+        "run",
+        "run_memory",
+        "session",
+        "submission",
+        "task",
+        "verification",
+        "worktrees"
+      ],
+      "asan_store": [
+        "agents",
+        "conversation",
+        "darwin_tools",
+        "decision_tools",
+        "delivery",
+        "environment",
+        "eval_adaptive_sqlite",
+        "eval_adaptive_volatile",
+        "eval_keep_sqlite",
+        "eval_keep_volatile",
+        "eval_summary_sqlite",
+        "eval_summary_volatile",
+        "eval_window_sqlite",
+        "eval_window_volatile",
+        "history",
+        "host",
+        "host_boundary",
+        "installed_cli",
+        "jobs",
+        "knowledge",
+        "mcp",
+        "mcp_actions",
+        "memory",
+        "mukernel",
+        "repository_guard",
+        "run",
+        "run_memory",
+        "session",
+        "submission",
+        "task",
+        "verification",
+        "worktrees"
+      ],
+      "asan_standalone": [
+        "environment",
+        "mukernel",
+        "repository_guard"
+      ]
+    }
+  },
+  "amendments": [
+    {
+      "position": "R34/D1/A",
+      "original_sha256": "f0f8b32b3e0f303ea775357bb7ddc98ad2fca6e5d11e43307928267f8046f707",
+      "plan_sha256": "0b6691e073a6dba410d922209614985eb01aa23119efecb980d89bdef55d1295",
+      "authorization_sha256": "d122d177795438cf0d60504fbd78916d109e8103df146e2f8339b161a16047e7",
+      "authorization": "evidence/authorization-d1-a-2.json"
+    },
+    {
+      "position": "R34/D1/A",
+      "trial": 3,
+      "plan_sha256": "0b6691e073a6dba410d922209614985eb01aa23119efecb980d89bdef55d1295",
+      "original_sha256": "f0f8b32b3e0f303ea775357bb7ddc98ad2fca6e5d11e43307928267f8046f707",
+      "previous_sha256": "e72c9eb58399fe06835fd9f425a3743a9913a020f9bdc25d5709128bb4c76e60",
+      "authorization_sha256": "da7d797e54c60e19c78b15bc5d6a1f18abebb53152ed3762a7db4b2d540bc917",
+      "authorization": "evidence/authorization-d1-a-3.json"
+    },
+    {
+      "position": "R40/D1/C",
+      "trial": 2,
+      "plan_sha256": "0b6691e073a6dba410d922209614985eb01aa23119efecb980d89bdef55d1295",
+      "original_sha256": "c9689fd1a8b785fbecc513848192ba8c2340c7b20b4d46c31881bfdc0a1ce7d0",
+      "authorization_sha256": "95b7d742c4e85d01e267cf0b9440fd2d7c1f721bf426808e8ec78ac0839ccc35",
+      "authorization": "evidence/authorization-d1-c-2.json"
+    },
+    {
+      "position": "R41/T1/Codex",
+      "trial": 2,
+      "plan_sha256": "0b6691e073a6dba410d922209614985eb01aa23119efecb980d89bdef55d1295",
+      "original_sha256": "d65ad8861d6c7f2abe78d04dd48454da2e4e4829fdeedc33be4d1bed72b3ac8a",
+      "authorization_sha256": "e733dc0ba3702eb9d57d458470b5227bb440ba6f75b103ebfcf1447e0e339dc5",
+      "authorization": "evidence/authorization-t1-codex-2.json"
+    },
+    {
+      "position": "R41/T1/Codex",
+      "trial": 3,
+      "plan_sha256": "0b6691e073a6dba410d922209614985eb01aa23119efecb980d89bdef55d1295",
+      "original_sha256": "d65ad8861d6c7f2abe78d04dd48454da2e4e4829fdeedc33be4d1bed72b3ac8a",
+      "previous_sha256": "050efce9c7ac31830b9134fed286861bf0a02f33c0fe7adec8da8a2aca4c1399",
+      "protocol_sha256": "649fd3239fa5b335660fdc3e5735bc3940e62a66394ae69dfbe564f0a9e510e1",
+      "authorization": "evidence/authorization-t1-codex-3.json",
+      "authorization_sha256": "33995ca34333fe31a23bd98bb6fab016373a814600abe83e0c3fc58cc20bbd5e"
+    },
+    {
+      "position": "R41/T1/Codex",
+      "trial": 4,
+      "plan_sha256": "0b6691e073a6dba410d922209614985eb01aa23119efecb980d89bdef55d1295",
+      "original_sha256": "d65ad8861d6c7f2abe78d04dd48454da2e4e4829fdeedc33be4d1bed72b3ac8a",
+      "previous_sha256": "7215ca17462d3c7504f2d8a0035405d4c65bb296e873afcfd43f8007adece334",
+      "authorization": "evidence/authorization-t1-codex-4.json",
+      "authorization_sha256": "33f5e682259137927d5fc9f0ea6ce648cb1000afb828e17cb15c647b49d5d4e3"
+    }
+  ],
+  "holdout_commitments": {
+    "archive_sha256": "2c3178146ae5d5e4dce988691e90e79c608fcc9d2ea0c9f20ac96e137f73b94b",
+    "history_sha256": "48c1c99a10f35140b6a7abdb392a7c9c18ff119a3363b83f247f787d13e6c00d",
+    "seed": "mu-r34-r41-v1",
+    "slots": {
+      "T1": "369704fc21c7fc8dffc4791ec2ddd66fb8538fd76596ba66a24adc6c763e856e",
+      "T2": "b1a407fbe3037add9db721c988534d5cbb73c035b885c14fce11837a9dd06e19",
+      "T3": "b1c5ad15c713930787ad269447aef3d2466febf549e1fbb60502bcfb21c1515a",
+      "V1": "4b00590734284eaa497b7ab2f83c62f0871b697fadb389e797b97debd4fc9cf1",
+      "V2": "6ee69b5124afb9e9831c244521e6fae807ce13380c62afff563b85f50775289b",
+      "V3": "e583606b35c819b9ec429f79e0b5a2f98814c4320e656257cc03828b8d55e20f"
+    }
+  },
+  "approval": {
+    "artifact": "approval.json",
+    "sha256": "3a77d6bc5049a91252347431371f3303b6ec9287abfc25b40c8ce6ae46cbb591"
+  },
+  "engineering_history": [
+    {
+      "version": "B",
+      "identity": {
+        "commit": "956b9a2a83d845ae8edc532108af265c4a3a1aa5",
+        "source_sha256": "1a1d51ceee0ae89bec73536ca8c0dbf2c313099f1373633966295780eb3217fd",
+        "binary_sha256": "33e536a8d96a25007699affe3795e572c97e8ce72a8bad8234d4ea868d9bc9a9",
+        "config_sha256": "ee72014740e96f3c62df44d0306baed08f10736322fcc29d8e8a25a95b06ec97"
+      },
+      "evidence_commit": "eeae784aec51cca8f1f3df9501aaee7b13084b0c",
+      "superseded_before_first_trial": true
+    }
+  ],
+  "sealed_preparation": {
+    "artifact": "evidence/observations.json",
+    "sha256": "8d5a6cf98c4249146ffa88191d95874ff7d98cba4b8ffa70b7dd385a51351af2",
+    "tasks_sha256": "51db1c6cb6c4cc35d0644cc23485ba51a4a97ed9508c6999b255d15f421e9974",
+    "registry": {
+      "artifact": "evidence/registry.json",
+      "sha256": "c5050b0c9561b9f140d9c11814a895f3d7f02a0e8cdf81e138a73f5afcc8a9b7"
+    }
+  },
+  "diagnostic_calibration": {
+    "revision": "690aad62279a5ea57adf744e0ada7edf39f6701d",
+    "tasks": {
+      "grade_D1": {
+        "artifact": "evidence/a-d1.json",
+        "sha256": "879d08dc5bd1995ddddad0fa95baf7308f657e734791e8635474941fc395d112",
+        "jobs": {
+          "nop": {
+            "job_sha256": "d003d9943df28969880859a886a919ab73150196636e1062fe9755b7b990764a",
+            "initrd_sha256": "7baed732e7bb6548386f5314da4bbf72885e78f48c7712426bab7e6c6b7344d8"
+          },
+          "oracle": {
+            "job_sha256": "264ea61967d7a4bb53ef923ab54cd3213893a6aa05e04fb31cc5d80c819c19ae",
+            "initrd_sha256": "55eafcdbc28532477c70c5fe9a611bf4b35df91430f7275589eaed93c71f5403"
+          }
+        }
+      },
+      "grade_D2": {
+        "artifact": "evidence/a-d2.json",
+        "sha256": "38649f871552fbbd71f94f221a0d96cb910d840fe57d159f926c3bfb9604701e",
+        "jobs": {
+          "nop": {
+            "job_sha256": "5b95452a1c3db08d8ff1f77f9ca55a3cf80affed81ccbb6b373af162a5f2dc6c",
+            "initrd_sha256": "f02c76731c50cfa8366f0214d7c545079bef8760ee8cc2f662133f677d1aa3ac"
+          },
+          "oracle": {
+            "job_sha256": "ff7e6f0307b831e625d1e463bea1155dd46cffd79f5b85510c5c5ed779a6e412",
+            "initrd_sha256": "e0fc627b6b2e0f12ddc5e27213c83e86646109ea99696f64bf6ac33e6d872543"
+          }
+        }
+      },
+      "grade_D3": {
+        "artifact": "evidence/a-d3-rejected.json",
+        "sha256": "935e99eed3a9f47d92141cf1be4693300e89991e4ab0a4fedaa3b58c4fb213ab",
+        "jobs": {
+          "nop": {
+            "job_sha256": "dcffa6d984531e8fd618277266c24dd95c826f2f3a7cb375080eff390acc9817",
+            "initrd_sha256": "7d4bbc1a900d7e98f6e6e7542ac43e25d2607a9ee998123d3f15151d45779c18"
+          },
+          "oracle": {
+            "job_sha256": "c36e911b536fd5dbba5511f2a1f74699d50788e86eb2664bda9c502c0dcf6323",
+            "initrd_sha256": "06d6e0c0595bb928214569c03fb3b427f8e71514d5b5dade70007674c042a5f7"
+          }
+        }
+      }
+    }
+  },
+  "native_builds": {
+    "artifact": "evidence/native-builds.json",
+    "sha256": "9b50310da26c7c97de96ab13fee8ca0146b668e4500d98fd842a91f4308e18bc"
+  }
+}

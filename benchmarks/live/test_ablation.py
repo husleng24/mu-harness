@@ -30,7 +30,7 @@ class Ablation(unittest.TestCase):
                 self.assertFalse(Path(path).is_absolute() or '..' in Path(path).parts)
                 (root/path).parent.mkdir(exist_ok=True, parents=True)
                 shutil.copyfile(source/path, root/path)
-            tools = 'adapters/tools/local_tools.c'
+            tools = 'adapters/actions/local_tools.c'
             original = (source/tools).read_bytes()
             control = subprocess.check_output([sys.executable, '-B', here/'tool_hints.py', 'mu-worker'],
                                               input=original)

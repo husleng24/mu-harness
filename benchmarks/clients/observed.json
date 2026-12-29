@@ -1,0 +1,122 @@
+{
+  "kind": "offline_cli_controls",
+  "external_inference": false,
+  "held_out_tasks": 0,
+  "toolchain_revision": "956b9a2a83d845ae8edc532108af265c4a3a1aa5",
+  "host": "Darwin arm64, QEMU 10.0.0 HVF",
+  "guest": "Debian arm64, kernel 6.12.115-0-virt, no NIC, uid 1000",
+  "guest_sources": {
+    "launch.py": "5e65899920a8d78f096b20f5cb47137f76833d395ecd17ec63be176b95851e44",
+    "debian-arm64.lock": "f1fb363d442f5cb7efc579af654010ee7c44069fc479821ed9ca5c79cd74e9c8",
+    "init": "5911e7fc2a0bdec8e8d32f2a6b91ef9209e4681e321c576f4270e287010355e6",
+    "worker.py": "304dfa1f65ec5597a5e4b5844af6cf4b6e5d275f248b3551e20467b0187995af"
+  },
+  "client_inputs": {
+    "packages.json": "fadbd51744c19d6b47cfdf960e61db2a39b5514a1a345a6313d5b30b834e6bf9",
+    "guest.py": "2a0e61cb92cd057688959424119680688b2b1a6b106deb8010901f03ee99422d",
+    "preflight.py": "508ca7c03959fd4ab55fb8b75feeb196483773a117fd463d88f8edc038b6d336"
+  },
+  "installed_files": 1764,
+  "installed_files_sha256": "3d831cdfc6b0f6a876ee76a4c2f3ac11cd2b23bb5cb1d88a3f02018f1fb2efb3",
+  "initrd_sha256": "3b6483cc015ae39077ce33f95199cf8fdb70b24a1292e71375841841a46197af",
+  "entry_sha256": {
+    "clients/bin/node": "0f8949d1028f6d61506b2d5bc57e7e6fe893d7b1997509b7847294fc9c616584",
+    "clients/codex/bin/codex": "d18547f82cd1c96d6610efd397cf313a64da3803bc2ee037fe20002ff65d624e",
+    "clients/pi/dist/bundle/cli.js": "e79626f2dd6f94aa45d30f3fa63cd84319a6eefcd150b353cfaf274366926774"
+  },
+  "log_sha256": "b218084d01f63ede106f57d375c4ed9545a781c16a69f5883566fb0310471e0c",
+  "controls": [
+    {
+      "client": "pi",
+      "client_exit": 0,
+      "complete": true,
+      "config_sha256": "848c99811a6f39c3f6761a9f295497dfe912054a8eac938f1ef775a4ca1cb1f9",
+      "dispatched": 2,
+      "elapsed_ms": 993,
+      "endpoint": "/v1/chat/completions",
+      "feedback": true,
+      "limit": 2,
+      "model": "r41-control",
+      "passed": true,
+      "refused": 0,
+      "tools": [
+        "bash",
+        "edit",
+        "read",
+        "write"
+      ],
+      "transport": "local_fixture",
+      "version": "1.12.0"
+    },
+    {
+      "client": "pi",
+      "client_exit": 1,
+      "complete": false,
+      "config_sha256": "848c99811a6f39c3f6761a9f295497dfe912054a8eac938f1ef775a4ca1cb1f9",
+      "dispatched": 1,
+      "elapsed_ms": 583,
+      "endpoint": "/v1/chat/completions",
+      "feedback": false,
+      "limit": 1,
+      "model": "r41-control",
+      "passed": true,
+      "refused": 1,
+      "tools": [
+        "bash",
+        "edit",
+        "read",
+        "write"
+      ],
+      "transport": "local_fixture",
+      "version": "1.12.0"
+    },
+    {
+      "client": "codex",
+      "client_exit": 0,
+      "complete": true,
+      "config_sha256": "55ab4204ab6faf58df756d79f3985532a60d5bf8d4336fa2219858be9d0c4948",
+      "dispatched": 2,
+      "elapsed_ms": 10434,
+      "endpoint": "/responses",
+      "feedback": true,
+      "limit": 2,
+      "model": "r41-control",
+      "passed": true,
+      "refused": 0,
+      "tools": [
+        "exec_command",
+        "list_agent_models",
+        "view_image",
+        "write_stdin"
+      ],
+      "transport": "local_fixture",
+      "version": "codex-cli 0.180.0"
+    },
+    {
+      "client": "codex",
+      "client_exit": 1,
+      "complete": false,
+      "config_sha256": "55ab4204ab6faf58df756d79f3985532a60d5bf8d4336fa2219858be9d0c4948",
+      "dispatched": 1,
+      "elapsed_ms": 396,
+      "endpoint": "/responses",
+      "feedback": false,
+      "limit": 1,
+      "model": "r41-control",
+      "passed": true,
+      "refused": 1,
+      "tools": [
+        "exec_command",
+        "list_agent_models",
+        "view_image",
+        "write_stdin"
+      ],
+      "transport": "local_fixture",
+      "version": "codex-cli 0.180.0"
+    }
+  ],
+  "memory_peak_bytes": 106180608,
+  "pids_peak": 44,
+  "final_populated": 0,
+  "guest_exit": 0
+}

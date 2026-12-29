@@ -74,6 +74,11 @@ typedef struct {
  */
 mu_result_t mu_memory_check(const mu_context_t *source, size_t first_record, size_t *groups);
 
+/** @brief Check built-in policy limits before preparing external resources.
+ * @return Nonzero for valid options under mu_memory_policy's rules. NULL is
+ * invalid. No allocation, I/O, mutation or borrows retained. */
+int mu_memory_options_valid(const mu_memory_options_t *options);
+
 /** @brief Construct the built-in complete-group planner without work.
  * WINDOW, SUMMARY, ADAPTIVE and CHECKPOINT require trigger_groups > keep_groups.
  * ADAPTIVE, CHECKPOINT and DECISION require keep_groups >= 1. CHECKPOINT

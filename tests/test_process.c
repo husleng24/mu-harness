@@ -1,6 +1,6 @@
 #define _GNU_SOURCE
-#include "tools/local_tools.h"
-#include "tools/shell.h"
+#include "actions/local_tools.h"
+#include "actions/shell.h"
 #include "shared/json.h"
 #include "shared/posix_output.h"
 #include "check.h"
@@ -41,13 +41,17 @@ static int fail_directory_open(int flags)
     directory_errno = 0;
     return 1;
 }
+#ifdef MU_TEST_OPENAT
+#define __real_openat64 __real_openat
+#define __wrap_openat64 __wrap_openat
+#endif
 int __real_openat64(int fd, const char *path, int flags, ...);
 int __wrap_openat64(int fd, const char *path, int flags, ...)
 {
     if (fail_directory_open(flags)) return -1;
     return __real_openat64(fd, path, flags);
 }
-#ifdef __GLIBC__
+#ifdef MU_TEST_FORTIFIED_OPENAT64
 /* With runtime flags, fortified glibc can route a three-argument openat
  * through its checked entry point. Keep that check on the success path. */
 int __real___openat64_2(int fd, const char *path, int flags);

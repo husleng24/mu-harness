@@ -1,0 +1,74 @@
+{
+  "platform": "linux",
+  "commit": "0735d53e7afc9754ead90e02f3c68e640028962c",
+  "checks": {
+    "grade_D2": true
+  },
+  "details": {
+    "grade_D2": {
+      "rows": [
+        {
+          "task": "datacurve/tengo-destructuring-bindings",
+          "agent": "nop",
+          "checksum": "0c5c1991caca12c037432a85f568fb89c03b55c701b16d4ad3651bca5fa11035",
+          "valid": true,
+          "rewards": {
+            "reward": 0,
+            "p2p_passed": 132,
+            "p2p_total": 132,
+            "f2p_passed": 0,
+            "f2p_total": 91
+          },
+          "head": "3cad0da7a51b1206c6f01e3f4fbb44b976d5275c",
+          "tree": "a8c6a82ceb4186b06c83b26a3a505bc5488c8063",
+          "patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "log_sha256": "35fe50ee6d38545b5ce5d4afb03db74491d61f3479b71ba20cd048de58aa41a7",
+          "accelerator": "kvm",
+          "job_sha256": "5b95452a1c3db08d8ff1f77f9ca55a3cf80affed81ccbb6b373af162a5f2dc6c",
+          "initrd_sha256": "f02c76731c50cfa8366f0214d7c545079bef8760ee8cc2f662133f677d1aa3ac",
+          "memory_mib": 8192,
+          "cpu": 2,
+          "guest_exit": 0,
+          "elapsed_ms": 29931
+        },
+        {
+          "task": "datacurve/tengo-destructuring-bindings",
+          "agent": "oracle",
+          "checksum": "0c5c1991caca12c037432a85f568fb89c03b55c701b16d4ad3651bca5fa11035",
+          "valid": true,
+          "rewards": {
+            "reward": 1,
+            "p2p_passed": 132,
+            "p2p_total": 132,
+            "f2p_passed": 91,
+            "f2p_total": 91
+          },
+          "head": "3cad0da7a51b1206c6f01e3f4fbb44b976d5275c",
+          "tree": "a8c6a82ceb4186b06c83b26a3a505bc5488c8063",
+          "patch_sha256": "08cf4d836fe88494799ff94b277601572c0ce41851945fb16bde3283308aae9c",
+          "log_sha256": "fbc403527cc8f0bbba538f5f15d8f8b92d5784f12cf835c7b7c3b13b91f73287",
+          "accelerator": "kvm",
+          "job_sha256": "ff7e6f0307b831e625d1e463bea1155dd46cffd79f5b85510c5c5ed779a6e412",
+          "initrd_sha256": "e0fc627b6b2e0f12ddc5e27213c83e86646109ea99696f64bf6ac33e6d872543",
+          "memory_mib": 8192,
+          "cpu": 2,
+          "guest_exit": 0,
+          "elapsed_ms": 30026
+        }
+      ],
+      "disk": {
+        "config_sha256": "84f553981b0f496936ca1d2aaf251f0be7673c06e207e7845860b4b59a815fc1",
+        "disk_sha256": "19157d1e9d9acb09d9983bb0035b1fad896754a64970ad409101e59391ec2051",
+        "bytes": 834466816
+      },
+      "identity": {
+        "clean": true,
+        "head": "3cad0da7a51b1206c6f01e3f4fbb44b976d5275c",
+        "tree": "a8c6a82ceb4186b06c83b26a3a505bc5488c8063",
+        "disk_sha256": "19157d1e9d9acb09d9983bb0035b1fad896754a64970ad409101e59391ec2051"
+      },
+      "verifier_sha256": "09d672f7ad026c27023f244774c3eafce4142a53e04a3694a813527798a5a90c",
+      "method": "independent offline grader"
+    }
+  }
+}

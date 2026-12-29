@@ -12,7 +12,7 @@ import tool_hints
 
 class Reading(unittest.TestCase):
     def test_only_intended_field_descriptions_change(self):
-        production = (Path(__file__).resolve().parents[2] / 'adapters/tools/local_tools.c').read_text()
+        production = (Path(__file__).resolve().parents[2] / 'adapters/actions/local_tools.c').read_text()
         source = tool_hints.render(production, 'mu-worker')
         self.assertEqual(tool_hints.render(source, 'mu-check'), production)
         with self.assertRaisesRegex(ValueError, 'unexpected verification hint'):

@@ -1,0 +1,288 @@
+{
+  "kind": "offline_cli_and_submission_controls",
+  "external_inference": false,
+  "held_out_tasks": 0,
+  "toolchain_revision": "956b9a2a83d845ae8edc532108af265c4a3a1aa5",
+  "host": "Darwin arm64, QEMU 10.0.0 HVF",
+  "guest": "Debian arm64, kernel 6.12.115-0-virt, no NIC",
+  "guest_sources": {
+    "launch.py": "5e65899920a8d78f096b20f5cb47137f76833d395ecd17ec63be176b95851e44",
+    "debian-arm64.lock": "f1fb363d442f5cb7efc579af654010ee7c44069fc479821ed9ca5c79cd74e9c8",
+    "init": "5911e7fc2a0bdec8e8d32f2a6b91ef9209e4681e321c576f4270e287010355e6",
+    "worker.py": "304dfa1f65ec5597a5e4b5844af6cf4b6e5d275f248b3551e20467b0187995af"
+  },
+  "client_inputs": {
+    "packages.json": "fadbd51744c19d6b47cfdf960e61db2a39b5514a1a345a6313d5b30b834e6bf9",
+    "guest.py": "fb513a1aea77c7073b48ab8d54657d3b6511a40c76f7065df8f0f557438c458d",
+    "preflight.py": "e82e9d86754993359bb3f1e8f95fc0bdfa25dc7488158ee7b36f1cb164ecd1b8",
+    "CMakeLists.txt": "23b13be7b9bf13046eea11841de9e95d5098e1a20532a0125b729cb3dc5881a8",
+    "submission.c": "71d9f5600c55e70e766380b610b21ac03a0970a27db7c3e4945f0b1b0609570b"
+  },
+  "installed_files": 1764,
+  "installed_files_sha256": "3d831cdfc6b0f6a876ee76a4c2f3ac11cd2b23bb5cb1d88a3f02018f1fb2efb3",
+  "initrd_sha256": "07a065ffe3de12d4cdb50d36618be324fffc8e6b29520fef93ec6c6c090ad695",
+  "entry_sha256": {
+    "clients/bin/node": "0f8949d1028f6d61506b2d5bc57e7e6fe893d7b1997509b7847294fc9c616584",
+    "clients/codex/bin/codex": "d18547f82cd1c96d6610efd397cf313a64da3803bc2ee037fe20002ff65d624e",
+    "clients/pi/dist/bundle/cli.js": "e79626f2dd6f94aa45d30f3fa63cd84319a6eefcd150b353cfaf274366926774"
+  },
+  "mu_inputs": {
+    "mu-a": {
+      "revision": "0735d53e7afc9754ead90e02f3c68e640028962c",
+      "files": 229,
+      "manifest_sha256": "de610068e2fe3c51b50412e8a9f475e2dd1a83255854c33d4dc4b3dbbec6fed7",
+      "executable_sha256": "fbdc34c8af074e3b6c9a7a4762ea0e4d865a2c73f02fc4667b549009fee33466"
+    },
+    "mu-956": {
+      "revision": "956b9a2a83d845ae8edc532108af265c4a3a1aa5",
+      "files": 238,
+      "manifest_sha256": "a59f384ceffb1bcfdbefb44a35512d28db0fd0959613538ff334fe280068f814",
+      "executable_sha256": "f05f5dea730ec5fd1ec8c61ce69e5b83c616a34d024a1c47ea815e2fac0c7b01"
+    }
+  },
+  "log_sha256": "72db6aa597a22aa7040700a3e62e670cce0a765b3d014b335df9e3b2133bdbea",
+  "controls": [
+    {
+      "client": "mu-a",
+      "client_exit": 0,
+      "client_uid": 1000,
+      "complete": true,
+      "config_sha256": "9c44294a824d5c820e031b2b04d51258a7aff0f2b65e1d6cb4a819cd0c89d0cc",
+      "dispatched": 2,
+      "driver_uid": 1001,
+      "elapsed_ms": 198,
+      "endpoint": "stdio",
+      "feedback": true,
+      "limit": 2,
+      "model": "r41-control",
+      "native_budget": false,
+      "passed": true,
+      "refused": 0,
+      "tools": [
+        "apply_edits",
+        "bash",
+        "read_file",
+        "read_job",
+        "write_file"
+      ],
+      "transport": "local_fixture",
+      "version": "0735d53e7afc9754ead90e02f3c68e640028962c"
+    },
+    {
+      "client": "mu-a",
+      "client_exit": 3,
+      "client_uid": 1000,
+      "complete": false,
+      "config_sha256": "027469d1510da2da9d0553be1e0921cb3eed98c78a741668360c4b6fd5382809",
+      "dispatched": 1,
+      "driver_uid": 1001,
+      "elapsed_ms": 306,
+      "endpoint": "stdio",
+      "feedback": false,
+      "limit": 1,
+      "model": "r41-control",
+      "native_budget": true,
+      "passed": true,
+      "refused": 0,
+      "tools": [
+        "apply_edits",
+        "bash",
+        "read_file",
+        "read_job",
+        "write_file"
+      ],
+      "transport": "local_fixture",
+      "version": "0735d53e7afc9754ead90e02f3c68e640028962c"
+    },
+    {
+      "client": "mu-956",
+      "client_exit": 0,
+      "client_uid": 1005,
+      "complete": true,
+      "config_sha256": "6e0f6ae4a52f3c2c1e2e49bb489c845208395163f44b6ec6a68bae0864160e1b",
+      "dispatched": 2,
+      "driver_uid": 1001,
+      "elapsed_ms": 197,
+      "endpoint": "stdio",
+      "feedback": true,
+      "limit": 2,
+      "model": "r41-control",
+      "native_budget": false,
+      "passed": true,
+      "refused": 0,
+      "tools": [
+        "apply_edits",
+        "bash",
+        "read_file",
+        "read_job",
+        "write_file"
+      ],
+      "transport": "local_fixture",
+      "version": "956b9a2a83d845ae8edc532108af265c4a3a1aa5"
+    },
+    {
+      "client": "mu-956",
+      "client_exit": 3,
+      "client_uid": 1005,
+      "complete": false,
+      "config_sha256": "f8c5e3aecfe72a481217e7f9314460e6e9659dc63270171be3e3f8eca26d49a3",
+      "dispatched": 1,
+      "driver_uid": 1001,
+      "elapsed_ms": 193,
+      "endpoint": "stdio",
+      "feedback": false,
+      "limit": 1,
+      "model": "r41-control",
+      "native_budget": true,
+      "passed": true,
+      "refused": 0,
+      "tools": [
+        "apply_edits",
+        "bash",
+        "read_file",
+        "read_job",
+        "write_file"
+      ],
+      "transport": "local_fixture",
+      "version": "956b9a2a83d845ae8edc532108af265c4a3a1aa5"
+    },
+    {
+      "client": "pi",
+      "client_exit": 0,
+      "client_uid": 1003,
+      "complete": true,
+      "config_sha256": "848c99811a6f39c3f6761a9f295497dfe912054a8eac938f1ef775a4ca1cb1f9",
+      "dispatched": 2,
+      "driver_uid": 1001,
+      "elapsed_ms": 706,
+      "endpoint": "/v1/chat/completions",
+      "feedback": true,
+      "limit": 2,
+      "model": "r41-control",
+      "native_budget": false,
+      "passed": true,
+      "refused": 0,
+      "tools": [
+        "bash",
+        "edit",
+        "read",
+        "write"
+      ],
+      "transport": "local_fixture",
+      "version": "1.12.0"
+    },
+    {
+      "client": "pi",
+      "client_exit": 1,
+      "client_uid": 1003,
+      "complete": false,
+      "config_sha256": "848c99811a6f39c3f6761a9f295497dfe912054a8eac938f1ef775a4ca1cb1f9",
+      "dispatched": 1,
+      "driver_uid": 1001,
+      "elapsed_ms": 652,
+      "endpoint": "/v1/chat/completions",
+      "feedback": false,
+      "limit": 1,
+      "model": "r41-control",
+      "native_budget": false,
+      "passed": true,
+      "refused": 1,
+      "tools": [
+        "bash",
+        "edit",
+        "read",
+        "write"
+      ],
+      "transport": "local_fixture",
+      "version": "1.12.0"
+    },
+    {
+      "client": "codex",
+      "client_exit": 0,
+      "client_uid": 1004,
+      "complete": true,
+      "config_sha256": "55ab4204ab6faf58df756d79f3985532a60d5bf8d4336fa2219858be9d0c4948",
+      "dispatched": 2,
+      "driver_uid": 1001,
+      "elapsed_ms": 10488,
+      "endpoint": "/responses",
+      "feedback": true,
+      "limit": 2,
+      "model": "r41-control",
+      "native_budget": false,
+      "passed": true,
+      "refused": 0,
+      "tools": [
+        "exec_command",
+        "list_agent_models",
+        "view_image",
+        "write_stdin"
+      ],
+      "transport": "local_fixture",
+      "version": "codex-cli 0.180.0"
+    },
+    {
+      "client": "codex",
+      "client_exit": 1,
+      "client_uid": 1004,
+      "complete": false,
+      "config_sha256": "55ab4204ab6faf58df756d79f3985532a60d5bf8d4336fa2219858be9d0c4948",
+      "dispatched": 1,
+      "driver_uid": 1001,
+      "elapsed_ms": 394,
+      "endpoint": "/responses",
+      "feedback": false,
+      "limit": 1,
+      "model": "r41-control",
+      "native_budget": false,
+      "passed": true,
+      "refused": 1,
+      "tools": [
+        "exec_command",
+        "list_agent_models",
+        "view_image",
+        "write_stdin"
+      ],
+      "transport": "local_fixture",
+      "version": "codex-cli 0.180.0"
+    }
+  ],
+  "memory_peak_bytes": 307093504,
+  "pids_peak": 47,
+  "final_populated": 0,
+  "guest_exit": 0,
+  "prior_boot_failures": {
+    "uncompressed_initrd_sha256": "54ea0478f71979e8859c1eed0522e6aacadfc8a086be8de89b70430cee91f1b4",
+    "attempts": [
+      {
+        "mode": "concurrent",
+        "log_sha256": "71d4c6444fd50cd63dd38161445ec8f976fa581939ddc69f358989c9baeb8f88",
+        "qemu_exit": null,
+        "guest_exit": null,
+        "kernel_unpack_error": false
+      },
+      {
+        "mode": "concurrent",
+        "log_sha256": "71d4c6444fd50cd63dd38161445ec8f976fa581939ddc69f358989c9baeb8f88",
+        "qemu_exit": null,
+        "guest_exit": null,
+        "kernel_unpack_error": false
+      },
+      {
+        "mode": "solo",
+        "log_sha256": "e4dafd6b0535beecaa8188095f1ec105063f2e929ece64add63afb005a5b651a",
+        "qemu_exit": 0,
+        "guest_exit": null,
+        "kernel_unpack_error": false
+      },
+      {
+        "mode": "solo_kernel_diagnostic",
+        "log_sha256": "1b6540a7091c6af94f0fd63e76e52cf2af42e22f26ee33278231a9621b2dace1",
+        "qemu_exit": 0,
+        "guest_exit": null,
+        "kernel_unpack_error": true
+      }
+    ]
+  },
+  "initrd_bytes": 405340768
+}

@@ -35,7 +35,8 @@ fixture=9 answer=10
 | `MU_BUILD_EXAMPLE` | `ON` | 启用 Host 时构建 `mu-minimal` |
 | `MU_ENABLE_SANITIZERS` | `OFF` | AddressSanitizer 与 UndefinedBehaviorSanitizer |
 | `MU_BUILD_AUTH` | `OFF` | Codex 认证、`mu auth` 和认证测试；需 libcurl／OpenSSL Crypto |
-| `MU_BUILD_TOOLS` | `OFF` | 本地工具使用已有 yyjson 和 POSIX 线程，不需要 libcurl、OpenSSL 或模型。构建测试时需要 Python 3 启动本地 MCP 测试程序 |
+| `MU_BUILD_ENVIRONMENT` | `OFF` | 独立本地环境（Linux/macOS、POSIX 线程）。不需要 Host、内核链接、模型、JSON 或存储。构建动作、模型或工作台时自动启用 |
+| `MU_BUILD_TOOLS` | `OFF` | 本地动作适配器使用 `mu_environment` 与已有 yyjson，不需要 libcurl、OpenSSL 或模型。构建测试时需要 Python 3 启动本地 MCP 测试程序 |
 | `MU_BUILD_TUI` | `OFF` | 有界 VT 会话工作台。需要 Host、POSIX threads 和 libpng ≥ 1.6 的读写开发文件（含 zlib）。完整生产验收待补。剪贴板程序见[运行环境](workbench.md#运行环境) |
 | `MU_BUILD_MEMORY` | `OFF` | 独立会话／摘要离线模块及测试；要求 Host，使用已有 yyjson，不需要模型或网络库 |
 | `MU_BUILD_STORE` | `OFF` | 文本记录、管理 CLI 和交接。与 `MU_BUILD_TUI` 一起启用时提供[可选工作台会话管理](session-management.md)。要求 Host、系统 SQLite ≥3.37（含 JSON 函数）和 zlib ≥1.2.9，自动构建会话模块，不自动下载依赖 |
@@ -64,7 +65,7 @@ cmake --build build-full --parallel 4
 ctest --test-dir build-full --output-on-failure
 ```
 
-上述 `mu` 仍为源码版。全组合的 `update_cli` 会在临时 HOME 里用两个独立测试 CLI、公开测试向量和本地传输模拟发布。单跑更新用例可用 `ctest --test-dir build-full -R '^update_' --output-on-failure`。测试目标不进入安装规则。
+上述 `mu` 仍为源码版。全组合的 `update_cli` 会在临时 HOME 里用两个独立测试 CLI、公开测试向量和本地传输模拟发布。单跑更新用例可用 `ctest --test-dir build-full -R '^update_' --output-on-failure`。测试目标不进入安装规则。全组合中的 `ctest --test-dir build-full -R '^environment_pair$' --no-tests=error --output-on-failure` 用本地 Chat 测试端点运行 [Decision 和 Keep 同题预演](environment-pair.md)，需要 PATH 中的 `cc`，不使用在线模型。
 
 发行构建在独立构建目录中使用相同组合，另传 `-DMU_UPDATE_PUBLIC_KEY=<64个小写十六进制字符>`，内容为 Ed25519 的 32 字节原始公钥。Linux 目标为 x86_64 glibc，候选预检使用 glibc 2.34 起提供的文件描述符关闭操作。macOS 还需 `-DCMAKE_OSX_ARCHITECTURES='arm64;x86_64'`、双架构依赖和 `-DMU_UPDATE_APPLE_TEAM_ID=<10位团队标识>`。构建标识本身不证明发布者身份。
 
@@ -72,11 +73,31 @@ ctest --test-dir build-full --output-on-failure
 
 ## 接口与调用方式
 
+只验证环境和仓库调用边界，不构建模型或 Host：
+
+```sh
+cmake -S . -B build-env -DMU_BUILD_HOST=OFF -DMU_BUILD_ENVIRONMENT=ON
+cmake --build build-env --target test_environment test_repository_guard
+ctest --test-dir build-env -R '^(environment|repository_guard)$' --no-tests=error --output-on-failure
+```
+
+`MU_BUILD_TOOLS=ON` 同时提供可分别链接的 `mu_mcp`（服务）、`mu_git`（Git 协议）、`mu_guidance`（规则与技能）、`mu_verification`（核对与快照）、`mu_candidate`（受限输出与交付）、`mu_worktrees`（工作树管理）。服务、核验和交付不链接 `mu_tools`；参考 `test_mcp`、`test_verification` 和 `test_delivery`。路径发现改用 `workspace/discovery.h`，任务报告、工作树和本地交付分别用 `workspace/changes.h`、`workspace/worktrees.h`、`workspace/transfer.h`。
+
+保留默认 `MU_BUILD_HOST=ON` 并启用 `MU_BUILD_TOOLS=ON` 即可嵌入编码应用，无需 CLI、TUI、模型服务或网络。一次性任务链接 [`mu_submission`](../app/coding/submission.h)：`mu_run_options_defaults` → 填入获准范围、任务和预算 → `mu_submission_open` → `mu_submission_run` → 检查 `mu_submission_result` → 如需交付另行确认 → `mu_submission_close`。失败也要关闭非空所有者。跨轮会话链接 [`mu_conversation`](../app/coding/conversation.h)。参考 [submission](../tests/coding/test_submission.c) 和 [conversation](../tests/coding/test_conversation.c)；`ctest --test-dir build -R '^(submission|conversation|run|run_memory)$' --no-tests=error --output-on-failure`。持久化须另行编译 Store 和明确选择，启用 Store 不等于同意记录。
+
+普通 C 调用方链接 `mu_environment`，从 [`environment.h`](../environment/environment.h) 进入。[独立示例测试](../tests/environment/test_environment.c) 演示条件写、按 argv 运行项目程序、用保留日志核验一次执行和显式关闭。未启用执行的环境不会启动程序；普通执行继承操作系统权限，关闭原生写入并不能限制程序写入。受限模式必须借用已准入的 Darwin [`mu_stage_t`](../environment/workspace/stage.h) 或 Linux [`mu_runtime_t`](../environment/runtime.h)，不能用普通工作目录代替。`mu_environment_run` 返回 0 只表示可以检查结果；非零退出、超时、输出不完整和清理失败不是同一件事。
+
+[工作区内容](../environment/workspace/content.h)提供 `mu_environment_range` 原始字节采样和 `mu_edit_text` 纯变换。调用者选择范围，需要 UTF-8 分页时为 `mu_text_prefix` 另留一字节前瞻。变换不写盘，应用批准后才可用 `mu_environment_replace` 核对原始字节并发布。构建使用与库一致的 64 位文件偏移。
+
+[独立 MCP](../adapters/mcp/mcp.h) 在显式启动后用 `mu_mcp_methods`、`mu_mcp_accepts` 和 `mu_mcp_invoke` 发现、校验、调用。结果区分 RPC 失败与服务返回的 `isError`。动作投影 `mu_mcp_specs`、`mu_mcp_validate`、`mu_mcp_call` 改由 `actions/local_tools.h` 和 `mu_tools` 提供。字节跨度由 `mu_bytes.h` 定义，`mu.h` 仍导出原类型。
+
+`MU_BUILD_ENVIRONMENT=ON` 同时提供独立的 [`mu_repository`](../app/coding/repository.h)，仅链接 `mu_environment`。`repository_guard` 验证缺少后端时的拒绝与只读核对，**不运行特权配置或仓库命令**。受限仓库的真实编译、Fake 任务与故障注入需要另建一次性 Linux 客机，见[专用验收入口](repository-runtime.md#离线验收)。这些结构的调用方须零初始化并重新编译；普通 CLI 不自动选择仓库模式。受信部署可以通过 [Submission 管理清单与独立审阅](repository-runtime.md#由一次性提交管理仓库)。
+
 任务执行扩展在 [`mu_tool_adapter_t`](../include/mu_adapter.h) 末尾增加可选 `guard`，在 [`mu_host_config_t`](../include/mu_host.h) 末尾增加 `reserve_model` 和 `budget_context`。拒绝分派时报告 `MU_HOST_BUDGET`。所有调用方需完整零初始化并重新编译。未设置新回调时沿用原有派发，`mukernel` 的公开接口和依赖保持不变。
 
-适配器已按职责归类：各服务位于 `adapters/models/<服务>/`，四家 Chat 的共同协议位于 `adapters/models/protocols/chat_completions/`，通用本地工具位于 `adapters/tools/`，实际共享机制位于 `adapters/shared/`。具体归属和后续扩展规则见[模块布局](design.md#41-module-layout)。
+适配器已按职责归类：各服务位于 `adapters/models/<服务>/`，四家 Chat 的共同协议位于 `adapters/models/protocols/chat_completions/`，通用本地工具位于 `adapters/actions/`，实际共享机制位于 `adapters/shared/`。具体归属和后续扩展规则见[模块布局](design.md#41-module-layout)。
 
-目录迁移未改变既有目标、CLI 含义和函数签名；后续扩展新增可选提供方目标／选项及 DeepSeek 原生推理强度配置。直接引用适配层头文件的调用方，使用 `adapters/` 作为搜索根，并更新为 `#include "models/codex/codex.h"`、`#include "models/anthropic/anthropic.h"`、`#include "tools/local_tools.h"` 等限定路径；不提供旧路径转发头。该目录迁移保持当时的共同契约不变。后续 MEM-1 增加保留实例接口；当前任务内 Memory 切片进一步将 adapter 的 `prepare` 参数改为 `const mu_model_input_t *`，调用者须显式提供投影（旧 Identity 调用可初始化 `.context = &context`，其余字段为零）。内核与 `mu_host_run` 签名不变，当前不承诺稳定 ABI。
+保留既有构建目标和 CLI 语义。优先链接 CMake 目标继承头文件路径；手工编译本地动作需包含 `include/`、`environment/`、`adapters/`、`app/coding/`，并更新为 `#include "models/codex/codex.h"`、`#include "models/anthropic/anthropic.h"`、`#include "actions/local_tools.h"` 等限定路径；不提供旧路径转发头。`mu_adapter.h` 包含独立的 `mu_cancel.h`，取消类型与调用契约不变。受限动作的 `mu_local_selection_t` 改借 `.stage`，只传执行区，不传应用的交付句柄；应用从 `mu_candidate_stage()` 获得它。后续 MEM-1 增加保留实例接口；当前任务内 Memory 切片进一步将 adapter 的 `prepare` 参数改为 `const mu_model_input_t *`，调用者须显式提供投影（旧 Identity 调用可初始化 `.context = &context`，其余字段为零）。内核与 `mu_host_run` 签名不变，当前不承诺稳定 ABI。
 
 - [`include/mu.h`](../include/mu.h)：独立内核，不分配堆、不执行 I/O、不调用适配器。调用者提供字节 arena；无需额外对齐，大小通过 `mu_storage_size` 查询。
 - [`include/mu_adapter.h`](../include/mu_adapter.h)：同步模型／工具契约。模型私有状态通过不透明句柄管理，提供方协议不进入 Host。

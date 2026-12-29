@@ -20,7 +20,8 @@ typedef enum {
     VIEW_VERSIONED_OK, VIEW_VERSIONED_DENIAL, VIEW_UNKEYED_ERROR, VIEW_STALE_APPEND,
     VIEW_EXCERPT, VIEW_LARGE_FULL, VIEW_LARGE_EXCERPT, VIEW_LARGE_SUFFIX,
     VIEW_DENIED_LOOKUP, VIEW_KNOWN_ERROR, VIEW_STALE_ERROR, VIEW_ERROR_REFERENCE,
-    VIEW_ERROR_MESSAGE, VIEW_ERROR_CAPACITY, VIEW_LOOKUP_EDIT
+    VIEW_ERROR_MESSAGE, VIEW_ERROR_CAPACITY, VIEW_LOOKUP_EDIT,
+    VIEW_SOURCE_EMPTY, VIEW_SOURCE_DELETED
 } view_case_t;
 
 typedef struct {
@@ -297,6 +298,12 @@ static mu_result_t sample_fact(void *context, const mu_action_t *action,
     if (f->view == VIEW_ONLY_FULL) {
         fact->value = bytes("");
         fact->full_value = bytes("extra");
+    }
+    if ((f->view == VIEW_SOURCE_EMPTY || f->view == VIEW_SOURCE_DELETED) && is(action->arguments, "first")) {
+        f->source.name = bytes("guidance");
+        f->source.content = f->view == VIEW_SOURCE_EMPTY ? bytes("") : (mu_bytes_t){0};
+        fact->sources = &f->source;
+        fact->source_count = 1;
     }
     if (f->view >= VIEW_SOURCE_MISSING && f->view <= VIEW_SOURCE_DENIED) {
         if (f->view == VIEW_SOURCE_DENIED) *fact = (mu_fact_t){.kind = MU_FACT_EVENT};
@@ -710,6 +717,17 @@ static int checkpoint_prepare(void *state, const mu_model_input_t *input, const 
     CHECK(count == 1 && input->generation == generation);
     CHECK(input->first_record == 1 + 6 * generation && input->source_revision == 1 + 3 * completed);
     CHECK(mu_decision_query(f->lookup, request, bytes("first"), MU_EVIDENCE_LATEST, &value) == MU_INVALID_STATE);
+    if (f->view == VIEW_SOURCE_EMPTY || f->view == VIEW_SOURCE_DELETED) {
+        mu_bytes_t key = bytes("guidance"), empty = bytes(""), deleted = {0};
+        mu_bytes_t expected = f->view == VIEW_SOURCE_EMPTY ? empty : deleted;
+        CHECK(mu_decision_source_visible(f->lookup, request->id, key, empty) ==
+              (generation && f->view == VIEW_SOURCE_EMPTY));
+        CHECK(mu_decision_source_visible(f->lookup, request->id, key, deleted) ==
+              (generation && f->view == VIEW_SOURCE_DELETED));
+        CHECK(!mu_decision_source_visible(f->lookup, request->id, bytes("other"), expected));
+        CHECK(!mu_decision_source_visible(f->lookup, request->id + 1, key, expected));
+        CHECK(!mu_decision_source_visible(f->lookup, request->id, key, bytes("old")));
+    }
     if (!generation) CHECK(!input->summary.size);
     else {
         mu_json_t json = {0};
@@ -735,7 +753,8 @@ static void checkpoint(void)
 {
     run_t r;
     size_t i;
-    const view_case_t cases[] = {VIEW_COMPLETE, VIEW_NO_DISPATCH, VIEW_CANCEL_PREPARE, VIEW_VERSIONED_OK};
+    const view_case_t cases[] = {VIEW_COMPLETE, VIEW_NO_DISPATCH, VIEW_CANCEL_PREPARE, VIEW_VERSIONED_OK,
+                                 VIEW_SOURCE_EMPTY, VIEW_SOURCE_DELETED};
     for (i = 0; i < sizeof(cases)/sizeof(*cases); ++i) {
         mu_decision_memory_t memory = {.describe = cases[i] == VIEW_VERSIONED_OK ? version_fact : sample_fact,
                                        .context = &r.main};

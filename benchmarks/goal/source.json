@@ -1,0 +1,37 @@
+{
+  "archive_sha256": "2c3178146ae5d5e4dce988691e90e79c608fcc9d2ea0c9f20ac96e137f73b94b",
+  "categories": {
+    "bugfix": 4,
+    "enhancement": 3,
+    "feature_request": 106
+  },
+  "count": 113,
+  "cpu": 2,
+  "diagnostic": {
+    "eicrud-keyset-pagination-cursor": {
+      "expected_image_sha256": "6da49d54a4d87382e407d946b90ea01aeed111ca6a84c46bbdf58391b0cd2a79",
+      "image": "public.ecr.aws/d3j8x8q7/swe-bench-202605:kh79vgnwnp3wfz0b63ft8zbs81822re8-v1.1",
+      "prompt_sha256": "7c2af7789aa9e8a722136303a6c97d0f44ee8f7732e4f63af93e57c041fdb821",
+      "start_sha256": "28fbd04218ea94f21e4df3c523931744c445e3bf5ceee8659963c9d880849ca6",
+      "verifier_sha256": "d3c8becf4c159fcadd18754ec95c46bd5b70f443869eb2b5f5e69a105c9b272f"
+    },
+    "httpx-streaming-json-iteration": {
+      "expected_image_sha256": "6a1a4c89b26c0be7e26b760ce8b310b7cc68f930cce462efaaa3b2633a254955",
+      "image": "public.ecr.aws/d3j8x8q7/swe-bench-202605:kh73snc7v9x3psk69rg4eqvjgs836v5a-v1.1",
+      "prompt_sha256": "8b9cf46588b87c532be947e1ab102f1bf3241ad01133f5ca6c461dc7f7ecd9e6",
+      "start_sha256": "f12cedc05e1060f283419988e7eb69bf48a7a47f05b11d5e92970e4865c97109",
+      "verifier_sha256": "6a7815dbe3c2ac38984b3dcdddcf490a5fb5dad3ae0d235b358d543d14c02d48"
+    },
+    "tengo-destructuring-bindings": {
+      "expected_image_sha256": "84f553981b0f496936ca1d2aaf251f0be7673c06e207e7845860b4b59a815fc1",
+      "image": "public.ecr.aws/d3j8x8q7/swe-bench-202605:kh7ajwvesks1d5kkpeqx7y79sd8238zn-v1.1",
+      "prompt_sha256": "66ced56f884faf74366007249bf85d4c4a510347aac5697621dcc6a626c274ce",
+      "start_sha256": "aa98d098bfeb6fbea5f929c53cd2458467e525efc2bbe529b3b203babbb20694",
+      "verifier_sha256": "09d672f7ad026c27023f244774c3eafce4142a53e04a3694a813527798a5a90c"
+    }
+  },
+  "memory_mb": 8192,
+  "other_bugfix_repositories": 3,
+  "repositories": 92,
+  "storage_mb": 20480
+}

@@ -69,7 +69,7 @@ const char *mu_tui_shell_answer(mu_tui_shell_t *s, const mu_tui_setup_t *setup, 
     if (!setup->options.scope.exec || !mu_tui_workspace_current(setup)) return "Shell workspace changed or inaccessible";
     if (service) {
         if (!setup->options.scope.mcp) return "Service disabled";
-        s->worker = mu_tui_worker_start_mcp(setup->options.scope.mcp, &error);
+        s->worker = mu_tui_worker_start_mcp(&setup->options.scope, &error);
         if (s->worker) { s->service = 1; s->visible = 1; }
         return error;
     }
@@ -110,6 +110,7 @@ int mu_tui_shell_poll(mu_tui_shell_t *s)
     }
     /* The process owns a byte span, not a C string. Only publish the local
      * copy after the worker, descriptors and child are all reclaimed. */
+    s->latest = view.execution ? *view.execution : (mu_execution_t){.code=-1};
     if (view.shell.size && view.shell.size < sizeof(item->report)) {
         memcpy(item->report, view.shell.data, view.shell.size);
         item->report[view.shell.size] = 0;

@@ -1,6 +1,6 @@
 #define _GNU_SOURCE
-#include "tools/local_tools.h"
-#include "tools/changes.h"
+#include "actions/local_tools.h"
+#include "workspace/changes.h"
 #include "shared/json.h"
 #include "check.h"
 #include <dirent.h>
@@ -25,7 +25,16 @@ ssize_t __real_write(int fd, const void *data, size_t size);
 int __real_fsync(int fd);
 int __real_close(int fd);
 int __real_unlinkat(int fd, const char *path, int flags);
+#ifdef MU_TEST_RENAME_SYSCALL
+#include <sys/syscall.h>
+long __real_syscall(long number, ...);
+static int __real_renameat2(int a, const char *old, int b, const char *next, unsigned int flags)
+{
+    return (int)__real_syscall(SYS_renameat2, a, old, b, next, flags);
+}
+#else
 int __real_renameat2(int a, const char *old, int b, const char *next, unsigned int flags);
+#endif
 
 void *__wrap_malloc(size_t size)
 {
@@ -54,6 +63,10 @@ int __wrap_fsync(int fd)
     if (cancel_after_sync && S_ISDIR(info.st_mode)) { cancel_after_sync = 0; cancelled_flag = 1; }
     return __real_fsync(fd);
 }
+#ifdef MU_TEST_OPEN
+#define __real_open64 __real_open
+#define __wrap_open64 __wrap_open
+#endif
 int __real_open64(const char *path, int flags, ...);
 int __wrap_open64(const char *path, int flags, ...)
 {
@@ -110,6 +123,24 @@ int __wrap_renameat2(int a, const char *old, int b, const char *next, unsigned i
     }
     return __real_renameat2(a, old, b, next, flags);
 }
+#ifdef MU_TEST_RENAME_SYSCALL
+/* This fixture only launches file operations. Intercept the same exclusive
+ * creation syscall on libc implementations without a renameat2 wrapper. */
+long __wrap_syscall(long number, ...)
+{
+    va_list args;
+    char *old, *next;
+    int a, b;
+    unsigned int flags;
+    CHECK(number == SYS_renameat2);
+    va_start(args, number);
+    a = va_arg(args,int); old = va_arg(args,char *);
+    b = va_arg(args,int); next = va_arg(args,char *);
+    flags = va_arg(args,unsigned int);
+    va_end(args);
+    return __wrap_renameat2(a,old,b,next,flags);
+}
+#endif
 static mu_bytes_t bytes(const char *s) { return (mu_bytes_t){(const unsigned char *)s, strlen(s)}; }
 static void save(const char *path, const void *text, size_t size)
 {
@@ -498,6 +529,15 @@ static void batch_edits(const char *root, const char *path)
         mu_json_close(&json);
         CHECK(!stat(path, &after) && before.st_ino == after.st_ino && !temporaries(root));
         contents(path, i < 2 ? "axyzaaa" : i == 4 ? "abcde" : "abaaa");
+    }
+    {
+        char repeated[100], needle[70], output[32] = "unchanged";
+        mu_text_edit_t edit = {needle,"replacement"};
+        mu_edit_result_t r;
+        memset(repeated,'x',sizeof(repeated)); memset(needle,'x',sizeof(needle)); needle[69] = 0;
+        fail_allocation = 1;
+        r = mu_edit_text(repeated,sizeof(repeated),&edit,1,&(mu_cancel_t){0},output,sizeof(output));
+        CHECK(!fail_allocation && r.error && !strcmp(r.error,"allocation") && !r.conflict && !strcmp(output,"unchanged"));
     }
     save(path, "abcdef", 6);
     result(invoke(&tools, state, name, pairs, 1), MU_ACTION_ERROR, 0, 0, "cancelled");

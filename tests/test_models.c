@@ -4,7 +4,7 @@
 #include "models/protocols/chat_completions/chat.h"
 #include "models/gemini/gemini.h"
 #include "mu_host.h"
-#include "tools/local_tools.h"
+#include "actions/local_tools.h"
 #include "shared/json.h"
 #include "check.h"
 #include "task.h"

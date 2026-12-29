@@ -110,7 +110,7 @@ static mu_store_t *acquire(mu_history_t *h, const mu_history_limits_t *create)
     int fresh, ok;
     size_t enabled = 0, version = 0;
     if (h->writer) return NULL;
-    s = mu_db_open(scope->directory, scope->workspace, &scope->identity, create != NULL, 1, &fresh);
+    s = mu_db_open(scope->directory, scope->workspace, &scope->identity, create != NULL, MU_DB_HISTORY, &fresh);
     if (!s) return NULL;
     if (fresh != (create != NULL) || (fresh && !setup(s, create))) goto fail;
     q = prepare(s, "SELECT identity,enabled,sessions,records,mib,days,(SELECT user_version FROM pragma_user_version) "
@@ -147,6 +147,15 @@ const char *mu_history_open(const mu_history_scope_t *scope, const mu_history_li
     if (!s || mu_store_close(s)) { free(h); return unavailable; }
     *out = h;
     return NULL;
+}
+
+const mu_workspace_id_t *mu_history_workspace(const mu_history_t *h, const char *workspace,
+                                              const mu_workspace_id_t *expected)
+{
+    if (!h || !workspace || strcmp(workspace, h->scope.workspace)) return NULL;
+    if (expected && (expected->device != h->scope.identity.device ||
+                     expected->inode != h->scope.identity.inode)) return NULL;
+    return &h->scope.identity;
 }
 
 int mu_history_close(mu_history_t *h)
