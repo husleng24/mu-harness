@@ -37,4 +37,9 @@ def collect(command):
 
 
 if __name__ == '__main__':
+    if (sys.platform != 'linux' or not sys.flags.isolated or os.getuid() != 1001
+            or os.path.exists('/proc') or os.path.exists('/dev/fd')
+            or not os.path.isdir('/workspace') or not os.path.isdir('/scratch')
+            or not os.statvfs('/workspace').f_flag & os.ST_RDONLY):
+        raise SystemExit('collector requires the check namespace')
     collect(sys.argv[1])

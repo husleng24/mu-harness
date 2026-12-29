@@ -1,5 +1,5 @@
 """Trusted synthetic model in one disconnected KVM boot. No service access."""
-from contextlib import closing
+from contextlib import closing, contextmanager
 from hashlib import sha256
 import json
 import os
@@ -14,6 +14,7 @@ sys.path[:0] = ['/src/app/runtime', '/src/benchmarks']
 import supervisor
 from check_execution import freeze, isolated
 from check_launch import launch
+from check_delivery import export, rebuild
 from r67_r71 import model_wire
 
 BUILD = Path('/tmp/r67')
@@ -71,7 +72,8 @@ def policy(history):
     if last['status'] == 'error':
         require(report.get('checked') and report['error'] == 'process_exit', 'unconfirmed')
         for name in TARGETS:
-            if name+':' in report['stderr'] and 'mu_missing.h' in report['stderr']:
+            if any(line.startswith(name+':') and 'mu_missing.h' in line
+                   for line in report['stderr'].splitlines()):
                 return 'read_file', dict(path=name, offset=0, length=256)
     elif report.get('path') in TARGETS and 'mu_missing.h' in report.get('content', ''):
         name = report['path']
@@ -142,27 +144,102 @@ def run(work, store, deny=None, interrupt=None, resume=False):
     return votes
 
 
+@contextmanager
+def task(target):
+    with tempfile.TemporaryDirectory() as d:
+        base = Path(d)
+        base.chmod(0o755)
+        work, store = base/'work', base/'store'
+        inputs(work, target)
+        store.mkdir(mode=0o700)
+        os.chown(store, 1000, 1000)
+        yield work, store, freeze(work)
+
+
+def rows(store):
+    with closing(sqlite3.connect((store/'memory.sqlite3').as_uri()+'?mode=ro', uri=True)) as db:
+        return db.execute("""SELECT a.kind,a.reviewed,r.published,r.status,r.body FROM attempts a
+                 JOIN records r ON r.run=a.run AND r.stream=a.stream AND r.idx=a.first_idx AND r.request=a.request
+                 WHERE a.stream=0 AND r.kind='observation' ORDER BY a.run,a.request""").fetchall()
+
+
+def retest(snap):
+    with isolated(snap, '.', CHECK, time.monotonic()+30, None) as (code, out, err):
+        if code:
+            require(b'mu_missing.h' in err, 'compile failed elsewhere')
+        else:
+            require(out.endswith(b'PASS\n'), 'test command')
+    return code
+
+
+def repair(target, interrupt=None):
+    with task(target) as (work, store, initial):
+        before = retest(initial)
+        require(before > 0, 'reproduce')
+        votes = run(work, store, interrupt=interrupt)
+        if interrupt:
+            require(votes == (['bash'] if interrupt == 2 else ['bash', 'apply_edits']), 'interruption phase')
+            votes += run(work, store, resume=True)
+        require(votes == ['bash', 'apply_edits', 'bash'], 'repeated or missing grants')
+        actual = rows(store)
+        require([r[:4] for r in actual] == [('checked', 0, 1, 'error'), ('read', 0, 1, 'ok'),
+                                          ('effect', 0, 1, 'ok'), ('effect', 0, 1, 'ok')], 'Store')
+        failure, last = json.loads(actual[0][4]), json.loads(actual[-1][4])
+        require(failure['checked'] and failure['exit_code'] == before and failure['error'] == 'process_exit'
+                and last['exit_code'] == 0 and last['stdout'].endswith('PASS\n'), 'feedback')
+        require(all((work/name).read_bytes() == USER+(Path('/src')/name).read_bytes()
+                    for name in FILES), 'restored source')
+        print('R67 store verified', flush=True)
+        if interrupt:
+            return
+        dest = work.parent/'review.patch'
+        require(export(initial, work, dest, lambda *args: False) is None and not dest.exists(), 'reject export')
+        expected = freeze(work)
+        def approve(old, new, patch):
+            return (old == initial.digest and new == expected.digest and b'mu_missing.h' in patch
+                    and b'+++ b/'+target.encode()+b'\n' in patch)
+        frozen, delta = export(initial, work, dest, approve)
+        require(dest.read_bytes() == delta and freeze(work) == frozen, 'delivery')
+        rebuilt = rebuild(initial, dest.read_bytes(), frozen.digest)
+        require(rebuilt.entries == frozen.entries and retest(rebuilt) == 0, 'independent rebuild')
+        receipt = dict(input_sha256=initial.digest, file_sha256=sha256(target.encode()).hexdigest(),
+                       policy_sha256=sha256(Path(__file__).read_bytes()).hexdigest(),
+                       patch_sha256=sha256(delta).hexdigest(), before=before, after=last['exit_code'],
+                       rebuilt=0, error_preserved=True, settled_only_match=True, export_approved=True,
+                       user_preserved=True)
+        print('REPAIR', json.dumps(receipt, separators=(',', ':')), flush=True)
+
+
+def refusal(deny):
+    with task('mukernel/mu.c') as (work, store, initial):
+        votes = run(work, store, deny=deny)
+        require(votes == ([] if deny == 'bash' else ['bash']), 'unexpected approval')
+        require(freeze(work) == initial and not any(r[0] == 'effect' for r in rows(store)), 'denied effect')
+
+
 def main():
     supervisor.require_guest()
     require(Path('/suite').read_bytes() == b'r67\n', 'dedicated guest')
     build()
     for target in TARGETS:
-        with tempfile.TemporaryDirectory() as d:
-            base = Path(d)
-            base.chmod(0o755)
-            work, store = base/'work', base/'store'
-            inputs(work, target)
-            store.mkdir(mode=0o700)
-            os.chown(store, 1000, 1000)
-            initial = freeze(work)
-            with isolated(initial, '.', CHECK, time.monotonic()+30, None) as (code, out, err):
-                require(code > 0 and b'mu_missing.h' in err, 'reproduce')
-            print('R67 reproduced', code, flush=True)
-            require(run(work, store) == ['bash', 'apply_edits', 'bash'], 'votes')
-            require(all((work/name).read_bytes() == USER+(Path('/src')/name).read_bytes()
-                        for name in FILES), 'restored source')
+        repair(target)
+    print('R67 ok repairs deny_export', flush=True)
+    refusal('bash')
+    refusal('apply_edits')
+    print('R67 ok deny_check deny_edit', flush=True)
+    repair('mukernel/mu.c', 2)
+    print('R67 ok resume_error', flush=True)
+    repair('include/mu.h', 4)
+    print('R67 ok resume_edit', flush=True)
     print('R67 PASS', flush=True)
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except Exception as exc:
+        import traceback
+        print('R67 stopped', type(exc).__name__, flush=True)
+        for frame in traceback.extract_tb(exc.__traceback__)[-7:]:
+            print('R67 frame', Path(frame.filename).name, frame.lineno, flush=True)
+        raise SystemExit(1)
