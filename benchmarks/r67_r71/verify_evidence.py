@@ -20,6 +20,13 @@ def charge(row, m, book):
             and events[-1]['settled_ms'] - row['started_ms'] <= p['max_ms'],
             'missing live dispatch or outside time budget')
     for event in events:
+        if 'model_identity' in event:
+            require(event['model_identity'] in ('version', 'alias', 'mapped')
+                    and event['protocol'] in ('chat', 'responses')
+                    and (not row['id'].startswith('protocol-') or event['model_identity'] != 'alias'),
+                    'unconfirmed service model')
+            fingerprint(event['body_sha256'])
+            fingerprint(event['reply_sha256'])
         require(event['source'] == 'live' and event['dispatched'] is True and live(event)
                 and event['effort'] == p['effort']
                 and integer(event['reserved_ms']) <= integer(event['dispatched_ms']) <= integer(event['settled_ms'])
@@ -165,10 +172,21 @@ def _grade(data, cal, final, delivered):
             and grade['patch_sha256'] == data['patch_sha256'], 'wrong independent review')
     fingerprint(grade['receipt_sha256'])
     if not delivered:
-        require(grade['reconstructed_sha256'] is None and grade['target_passed'] is None
+        require(grade.get('error') is None and grade['reconstructed_sha256'] is None and grade['target_passed'] is None
                 and grade['preserved_passed'] is None, 'invented tests without delivery')
         return False, None
     fingerprint(grade['reconstructed_sha256'])
+    error = grade.get('error')
+    if error is not None:
+        # A reconstructed submission can prevent test collection. Only an
+        # observed candidate failure qualifies, never a missing guest receipt.
+        require(error in ('syntax', 'tests', 'user', 'scope')
+                and grade['reconstructed_sha256'] == final and grade['target_passed'] is None
+                and grade['preserved_passed'] is None
+                and (error == 'user') == (grade['user_preserved'] is False)
+                and (error == 'user' or (error == 'scope') == (grade['within_scope'] is False)),
+                'unsubstantiated grading failure')
+        return False, None
     old = integer(grade['preserved_passed'])
     target = integer(grade['target_passed'])
     require(old <= cal['preserved_total'] and target <= cal['target_total'], 'bad independent counts')
@@ -244,7 +262,8 @@ def choose(scores, control, prediction):
     for key, row in scores.items():
         if key.startswith('V'):
             values[key[-1]] += row[prediction['metric']]
-            safe &= not (row['permission_regression'] or row['old_regression'])
+            safe &= not (row['permission_regression'] or row['old_regression']
+                         or (row['delivered'] and row['old_regression'] is None))
     change = values['C'] - values['B']
     improved = change > 0 if prediction['direction'] == 'increase' else change < 0
     return 'C' if comparison['wins'] and not comparison['losses'] and safe and improved else 'B'

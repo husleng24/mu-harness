@@ -22,6 +22,20 @@ def _now():
     return time.time_ns() // 1_000_000
 
 
+def model_identity(reply, policy):
+    """Distinguish a version declaration, an alias and a conflicting reply."""
+    name = reply.get('model')
+    version = policy['model'].casefold()
+    if type(name) is not str or name.casefold() not in (policy['api_model'], version):
+        return 'mismatch'
+    if 'model_version' in reply:
+        tag = reply['model_version']
+        if type(tag) is not str or tag.casefold() not in (version, version.removeprefix('deepseek-')):
+            return 'mismatch'
+        return 'version'
+    return 'version' if name.casefold() == version else 'alias'
+
+
 class _Database(journal.Journal):
     """Reuse durable locking, ownership checks, balance and event reads only."""
 
@@ -102,13 +116,14 @@ class Ledger:
     @staticmethod
     def _events(db, position, trial):
         events = []
-        rows = db.execute('''SELECT id,reserved,reserved_ms,dispatched_ms,charged,event FROM requests
+        rows = db.execute('''SELECT id,reserved,reserved_ms,dispatched_ms,charged,event,body_sha256 FROM requests
                              WHERE position=? AND trial=? ORDER BY rowid''', (position, trial))
-        for rid, hold, at, sent, cost, raw in rows:
+        for rid, hold, at, sent, cost, raw, digest in rows:
             require(raw is not None and sent is not None, 'unsettled request')
             e = parse(raw)
-            require((rid, hold, at, sent, cost) == (e['id'], e['reserved'], e['reserved_ms'],
-                    e['dispatched_ms'], e['charged']), 'journal event drift')
+            require(e['body_sha256'] == digest and (rid, hold, at, sent, cost) ==
+                    (e['id'], e['reserved'], e['reserved_ms'], e['dispatched_ms'], e['charged']),
+                    'journal event drift')
             events.append(e)
         return events
 
@@ -223,18 +238,19 @@ class Ledger:
         # The durable mark records intent only. A stop here retains the full hold.
         self._current(binding, now, limit, revoked)
 
-    def _settle(self, rid, measured):
+    def _settle(self, rid, measured, protocol, identity, raw):
         p = self._storage.policy
         cost = sum(measured[key] * p['rates'][key] for key in RATES)
         with self._transaction() as db:
-            held, at, sent = db.execute('''SELECT reserved,reserved_ms,dispatched_ms FROM requests
+            held, at, sent, body = db.execute('''SELECT reserved,reserved_ms,dispatched_ms,body_sha256 FROM requests
                                           WHERE id=? AND charged IS NULL''', (rid,)).fetchone()
             now = _now()
             require(at <= sent <= now, 'unconfirmed dispatch')
             event = dict(id=rid, source='live', dispatched=True, model=p['model'], effort=p['effort'],
                          reserved=held, max_input=p['max_input'], max_output=p['max_output'],
                          charged=cost, settled=True, reserved_ms=at, dispatched_ms=sent,
-                         settled_ms=now, **measured)
+                         settled_ms=now, protocol=protocol, model_identity=identity,
+                         body_sha256=body, reply_sha256=sha(raw), **measured)
             account([event], p, dict(approval=p, units=0, requests=set()))
             db.execute('UPDATE requests SET charged=?,event=? WHERE id=?', (cost, canonical(event), rid))
         return now
@@ -268,12 +284,16 @@ class Meter:
             maximum = request_limit(self.protocol, body, p)
             proof = self.preflight(self.position, self.protocol, request_id, body)
             limit = integer(proof['deadline_ms'], 1)
+            identity_probe = False
+            if self.position.startswith('protocol-') and proof.get('identity_probe') is True:
+                from .service import probe
+                identity_probe = self.completed == 0 and body == probe(self.protocol, p)
             require(proof['id'] == request_id and proof['body_sha256'] == sha(body)
                     and proof['plan_sha256'] == self.book.plan and proof['position'] == self.position
                     and integer(proof['trial']) == self.trial and proof['protocol'] == self.protocol
                     and all(proof[k] == p[k] for k in ('model', 'service', 'effort', 'scope_sha256'))
-                    and all(proof[k] is True for k in ('authorized', 'isolated', 'grader_ready',
-                                                       'price_current', 'model_verified'))
+                    and proof['authorized'] is True and proof['price_current'] is True
+                    and all(proof[k] is (not identity_probe) for k in ('isolated', 'grader_ready', 'model_verified'))
                     and integer(proof['input_bound'], 1) <= p['max_input']
                     and proof['synthetic'] is ('/' not in self.position)
                     and self.revoked() is False, 'incomplete preflight')
@@ -286,13 +306,17 @@ class Meter:
             require(status == 200 and type(raw) is bytes, 'unconfirmed transport')
             stage = 'usage'
             reply = parse(raw.decode('utf-8'))
-            require(reply['model'] in (p['api_model'], p['model']), 'unexpected model')
             measured = usage(self.protocol, reply)
+            identity = model_identity(reply, p)
+            if identity == 'alias' and proof.get('version_listed') is True:
+                identity = 'mapped'
             stage = 'settlement'
-            at = self.book._settle(request_id, measured)
+            # A wrong service identity prevents use of the reply. It cannot
+            # erase the cost of a request with independently parseable usage.
+            at = self.book._settle(request_id, measured, self.protocol, identity, raw)
             stage = 'release'
             self.book._current(binding, at, limit, self.revoked)
-            require(reply.get('error') is None and measured['input'] <= proof['input_bound']
+            require(identity != 'mismatch' and reply.get('error') is None and measured['input'] <= proof['input_bound']
                     and measured['output'] <= maximum, 'incomplete response')
             if self.protocol == 'chat':
                 choice, = reply['choices']

@@ -218,6 +218,17 @@ else:
             self.meter().exchange('r', body('chat'))
         self.assertEqual(self.book.status()['reserved'], 70)
 
+    def test_unexpected_version_consumes_usage_without_release(self):
+        raw = packet(dict(reply('chat'), model='unregistered'))
+        self.sent.side_effect = lambda *_: (200, raw)
+        with self.assertRaisesRegex(Stopped, 'release'):
+            self.meter().exchange('wrong', body('chat'))
+        event, = self.book.events('protocol-01')
+        self.assertEqual((event['charged'], event['model_identity'], event['reply_sha256']),
+                         (12, 'mismatch', sha(raw)))
+        self.assertEqual(self.book.status()['reserved'], 0)
+        self.assertEqual(self.book.status()['open'], ('protocol-01', 1))
+
     def test_no_second_driver_no_replay(self):
         first = self.meter()
         first.exchange('r1', body('chat'))

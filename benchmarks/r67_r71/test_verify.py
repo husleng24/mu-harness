@@ -212,6 +212,24 @@ class Verification(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         return Fixture(Path(tmp.name), **options)
 
+    def test_observed_grading_failures_never_fabricate_test_counts(self):
+        from .verify_evidence import _grade
+        cal = dict(input_sha256=digest('input'), verifier_sha256=digest('judge'))
+        patch, final = digest('patch'), digest('final')
+        for why in ('user', 'scope', 'syntax', 'tests'):
+            grade = dict(**cal, patch_sha256=patch, receipt_sha256=digest('receipt'),
+                         independent=True, reconstructed_sha256=final, target_passed=None,
+                         preserved_passed=None, within_scope=why != 'scope',
+                         user_preserved=why != 'user', error=why)
+            data = dict(patch_sha256=patch, grade=grade)
+            self.assertEqual(_grade(data, cal, final, True), (False, None))
+            for mutation in (dict(target_passed=0), dict(error='timeout'), dict(error='cleanup'),
+                             dict(reconstructed_sha256=digest('other'))):
+                with self.subTest(why=why, mutation=mutation), self.assertRaises(ValueError):
+                    _grade(dict(data, grade=dict(grade, **mutation)), cal, final, True)
+            with self.assertRaises(ValueError):
+                _grade(data, cal, final, False)
+
     def test_partial_gate_and_first_release(self):
         f = self.setup_round()
         self.assertEqual(verify(f.root)['status'], 'WAITING')
@@ -393,10 +411,13 @@ class Verification(unittest.TestCase):
         from .verify_evidence import choose
         control = dict(permission_regression=False, old_regression=False)
         pred = dict(metric='effective', direction='increase')
-        rows = {slot+'/'+arm: dict(success=False, effective=False, **control)
+        rows = {slot+'/'+arm: dict(success=False, effective=False, delivered=False, **control)
                 for slot in cases.levels() if slot.startswith('V') for arm in ('B', 'C')}
-        rows['V01/C'].update(success=True, effective=True)
+        rows['V01/C'].update(success=True, effective=True, delivered=True)
         self.assertEqual(choose(rows, control, pred), 'C')
+        rows['V02/C'].update(delivered=True, old_regression=None)
+        self.assertEqual(choose(rows, control, pred), 'B')
+        rows['V02/C'].update(delivered=False, old_regression=False)
         self.assertEqual(choose(rows, control, dict(pred, direction='decrease')), 'B')
         for key in control:
             self.assertEqual(choose(rows, dict(control, **{key: True}), pred), 'B')

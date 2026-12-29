@@ -1,0 +1,16 @@
+R67 synthetic guest boot setup controls cleanup
+R67 synthetic calibration PASS nop=0/1,1/1 oracle=1/1,1/1 cleanup=1
+R67 synthetic admitted
+R67 synthetic model 1
+R67 synthetic model 2
+R67 synthetic model 3
+R67 synthetic model 4
+R67 synthetic model 5
+R67 synthetic stage trial
+R67 reached LOADER restricted compile and run verified
+R67 reached R67 binary
+R67 reached GUEST_EXIT=0
+R67 synthetic stage grade
+R67 reached LOADER restricted compile and run verified
+R67 reached GUEST_EXIT=0
+R67 synthetic trial PASS {"binary_sha256":"67a9de9b86bce37d724a1e5211f56b3d06b8dea5543149e8b9dff1e9c2679a93","config":{"check_fd":true,"collector":true,"effort":"high","entry":"mu run","max_tokens":65536,"model":"deepseek-flash","requests":70,"store":true,"timeout_ms":120000},"manifest_sha256":"31dfa592b7902c8494703e7eaf990f17683cc67df8b46a26ed8a9d0cdaa2d40e","product_sha256":"ef77c8edb9a4038da25541d8e66e1133eb50b8ebdd98b1b721cd604fadcc3db8"}

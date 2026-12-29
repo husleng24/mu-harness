@@ -92,25 +92,65 @@ def screen(private_root, queue_pins):
             path = root / 'prechecked' / (key + '.json')
             if os.path.lexists(path):
                 receipts[key] = _read(path, cases.SEAL_LIMIT)
-    return choose(catalog, candidates, receipts)
+    summary, selected = choose(catalog, candidates, receipts)
+    summary['receipts_sha256'] = cases._digest(receipts)
+    if selected is not None:
+        # A rejected candidate may still bridge two otherwise distinct projects.
+        groups = {r['id']: group for r, group in cases._eligible([r for _, r in candidates],
+                                                                catalog['exclusions'])}
+        chosen = selected['pool']
+        _require(len({groups[r['id']] for r in chosen if r['id'] in groups}) == len(chosen),
+                 'selection conflicts with full exclusion inventory')
+        keys = {row['id']: key for key, row in candidates}
+        for row in chosen:
+            _require(_judge_key(root, row) == keys[row['id']], 'wrong preflight locator')
+            _client(root, row)
+    return summary, selected
+
+
+def _client(private_root, release):
+    initial = release['input_sha256']
+    raw = _read_bytes(Path(private_root) / 'client' / initial, cases_assets.PAYLOAD_LIMIT)
+    cases_assets.unpack_client(raw, initial, release['deps_sha256'])
+    return raw
 
 
 def client_input(root, vault, private_root, position, trial=1):
     """Validate the next client body. No dependency on the judge directory or preflight pool."""
     release = cases.release(root, vault, position, trial)
-    initial = release['input_sha256']
-    raw = _read_bytes(Path(private_root) / 'client' / initial, cases_assets.PAYLOAD_LIMIT)
-    cases_assets.unpack_client(raw, initial, release['deps_sha256'])
-    return release, raw
+    return release, _client(private_root, release)
 
 
-def grader_input(root, vault, private_root, slot):
-    """Return a single sealed calibration body only to the independent grader."""
-    grant = cases.calibration(root, vault, slot)
-    base = Path(private_root)
+def _judge_key(base, grant):
     key = _read(base / 'judge' / grant['input_sha256'], cases.SEAL_LIMIT)
     _require(_hash(key), 'bad judge locator')
+    return key
+
+
+def _judge(private_root, grant):
+    base = Path(private_root)
+    key = _judge_key(base, grant)
     raw = _read_bytes(base / 'bundles' / key, cases_assets.PAYLOAD_LIMIT)
     _, _, _, pins = cases_assets.unpack(raw, key)
     _require(_encode({k: grant[k] for k in pins}) == _encode(pins), 'wrong grading bundle')
     return grant, raw
+
+
+def grader_input(root, vault, private_root, slot):
+    """Return a single sealed calibration body only to the independent grader."""
+    return _judge(private_root, cases.calibration(root, vault, slot))
+
+
+def trial_grader_input(root, vault, private_root, position, trial=1):
+    """Read one judge bundle after the client stops, before its result closes the position."""
+    from .verify import next_position
+    from .verify_plan import CAL_FIELDS
+    manifest = next_position(root, position, trial)
+    slot = position.split('/')[0]
+    tasks = manifest['tasks']
+    row = cases._open(vault, tasks, slot)['case']
+    grant = dict(slot=slot, case_sha256=tasks[slot]['case_sha256'],
+                 **{k: row[k] for k in cases.ARTIFACTS + cases.COUNTS})
+    _require(_encode(manifest['calibrations'][slot]) == _encode({k: grant[k] for k in CAL_FIELDS}),
+             'wrong calibration')
+    return _judge(private_root, grant)

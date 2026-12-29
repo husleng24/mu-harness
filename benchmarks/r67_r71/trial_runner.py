@@ -28,8 +28,11 @@ def require(ok):
 
 
 def sources(grader):
+    # The production Release preset still configures the default example
+    # target with its fake adapter, even when only the mu target is built.
     files = {} if grader else {name: entry for name, entry in checked.sources().items()
-                               if not name.startswith('tests/')}
+                               if not name.startswith('tests/') or name in (
+                                   'tests/fake_adapters.c', 'tests/fake_adapters.h')}
     for name in GRADER if grader else trial_console.SOURCES:
         item = ROOT/name
         require(item.is_file() and not item.is_symlink())

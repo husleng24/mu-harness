@@ -79,3 +79,21 @@ python3 -B benchmarks/verify_r67_r71.py docs/acceptance/r67-r71
 ```
 
 本地合成回归 53/53。下一步先用固定公开的合成包在无网客机执行校准和试次控制，使用 [trial_demo.py](../../../benchmarks/r67_r71/trial_demo.py) 及锁定的 Linux 工具。单独核对正式传输和平台可用性。未冻结 B 之前不得派发。
+
+## R69 客机路径和登记
+
+- 1f6dd08 后的[合成联调 1](https://github.com/husleng24/mu-harness/actions/runs/52562357699)校准通过，μ 未在 admission 前完成构建。用精简源树独立运行 CMake 复现默认 example 依赖的 `tests/fake_adapters.c` 缺失，补齐两个输入后整份源码单测可生成 Release。Pi 1.12.0 的修复、拒绝、超预算三个合成场景通过，Codex 未完成。[脱敏摘录](evidence/trial-demo1.log)。
+- [合成联调 2](https://github.com/husleng24/mu-harness/actions/runs/52562999819)已构建 μ，进入启动核对，在首个模型请求前退出。发现父目录 0711 无法满足 `env/workspace/snapshot.c` 的逐级只读打开。改为根所有、仅受信客户端组可读和穿越的 0750，两个私有子目录仍为 0700。Codex 0.180.0 未声明原生 apply_patch，拒绝派发。[脱敏摘录](evidence/trial-demo2.log)。
+- [合成联调 3](https://github.com/husleng24/mu-harness/actions/runs/52564383358)五次合成模型交换、三项动作审批和另行导出，独立新客机重建并判分通过。校准前后分别为目标 0/1、1/1，旧测均为 1/1。核对生产和传输版二进制摘要，Mac 独立复算 268 项源文件清单，摘要与[客机回执](evidence/trial-demo3.log)一致。这只确认了公开合成题，未冻结 B。
+- [第三次临时连接](https://github.com/husleng24/mu-harness/actions/runs/52564707214)再次发生六次 TLS 握手 EOF，client_sent 为零。作业已取消并确认清理。三次没有传出题包、调用服务或占用正式位置。若临时连接不可用，保留 WAITING，禁止改成明文或把判题材料放入公开分支。
+- 计费、时序和结果写入分别参见 [服务审查](../../r67-r71-service.md)、[逐项复核](../../r68-trace.md#本轮实测的独立复核)和 [离线总检](../../r67-r71-verifier.md)。判题有确证的候选错误保留空分数。遇到无法确认的旧测结果不采纳候选。独立账本仍未创建，支出、预留、未决效果均为零。
+
+从快照复现时，在新空目录分别展开 `git archive 305f806` 与 `git archive 32da55b:r67`。只在已授权 Linux KVM runner 准备好锁定工具后运行下列第一条。其余为本地回归。
+
+```sh
+python3 -IBS benchmarks/r67_r71/trial_demo.py "$client"
+(cd benchmarks && python3 -BS -m unittest r67_r71.test_trial_runner r67_r71.test_verify r67_r71.test_ledger r67_r71.test_service r67_r71.test_trial_guest r67_r71.test_trace_review r67_r71.test_trial_record r67_r71.test_cases_registration r67_r71.test_record r68.test_trace -q)
+python3 -B benchmarks/verify_r67_r71.py docs/acceptance/r67-r71
+```
+
+上述本地回归 106/106。总检实际退出 1，依次缺计划授权绑定、D 版本冻结、cal-D01 和 D01/B 等后续结果。另有 Codex 原生控制待核对。无正式计费。

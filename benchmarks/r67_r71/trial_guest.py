@@ -60,7 +60,10 @@ def _task(job, files, dependencies):
         require(freeze(dep_root).digest == job['deps_sha256'])
         with tempfile.TemporaryDirectory(dir='/tmp') as folder:
             base = Path(folder).resolve(strict=True)
-            base.chmod(0o711)
+            # mu_workspace_root opens each ancestor O_RDONLY | O_DIRECTORY.
+            # Allow only this client's group to read the parent names.
+            os.chown(base, 0, supervisor.CLIENT)
+            base.chmod(0o750)
             work, store = base/'work', base/'store'
             for folder in (work, store):
                 folder.mkdir(mode=0o700)
@@ -233,5 +236,7 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except Exception:
+    except Exception as exc:
+        import traceback
+        traceback.print_tb(exc.__traceback__, limit=-5)
         raise SystemExit('R67 trial stopped') from None

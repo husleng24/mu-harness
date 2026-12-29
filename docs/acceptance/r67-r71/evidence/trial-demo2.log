@@ -1,0 +1,32 @@
+R67 synthetic guest boot setup controls cleanup
+R67 synthetic calibration PASS nop=0/1,1/1 oracle=1/1,1/1 cleanup=1
+R67 synthetic admitted
+R67 synthetic stage trial
+R67 frame trial_guest.py 235
+R67 frame trial_guest.py 228
+R67 frame trial_guest.py 204
+R67 frame trace.py 19
+R67 reached LOADER restricted compile and run verified
+R67 reached R67 binary
+R71 START repair
+R71 STEP _trial
+R71 STEP hooks
+R71 STEP _command
+R71 STEP admit
+R71 STEP pump
+R71 STEP _upstream
+R71 STEP hooks
+R71 ERROR NoPatch 0
+R71 POINT native_control.py 189
+R71 POINT native_control.py 113
+R71 POINT native_guest.py 327
+R71 POINT native_guest.py 281
+R71 POINT codex_bridge.py 131
+R71 POINT cli_http.py 116
+R71 POINT codex_session.py 40
+R71 POINT native_guest.py 155
+R71 POINT native_console.py 86
+R71 POINT native_console.py 25
+R71 VM populated 0
+R71 VM frozen 0
+R71 VM GUEST_EXIT=1

@@ -28,16 +28,25 @@ UTF-8 JSON，键唯一。文件由准备者账户持有，权限 0600 或 0400�
 
 ## 准备与复算
 
-在项目根目录执行。`PRIVATE` 指向独立准备者持有的受保护目录，位于所有工作区、版本控制和参评进程的权限之外。工具给目录输入设置 32 MiB 上限，每个封存文件最多 256 KiB，用于限制只含元数据的离线读取。拒绝超限数据、跨账户文件、链接或重复字段，避免截断后分配。工具只在新目录内创建每题独立的只读文件，绑定候选全集、排除清单、种子、位置以及每题独立的 32 字节随机量。出错时将未完成目录隔离核对，不覆盖旧目录。
+在项目根目录执行。`PRIVATE` 指向独立准备者持有的受保护目录，位于所有工作区、版本控制和参评进程的权限之外。工具给目录输入设置 32 MiB 上限，每个封存文件最多 256 KiB，用于限制只含元数据的离线读取。拒绝超限数据、跨账户文件、链接或重复字段，避免截断后分配。工具只在新目录内创建每题独立的只读文件，绑定入选集合、排除清单、种子、位置以及每题独立的 32 字节随机量。
+
+本轮使用[独立登记程序](../benchmarks/r67_r71/cases_registration.py)。只有在[技术预检](#技术预检和正式放行)核对完成后才能登记。先从已冻结的[进度表](acceptance/r67-r71/progress.md)中按顺序取出队列及清单的两项摘要，不能在本地重新计算后直接采信。以下命令假设有首批和两批后备，`PRIVATE` 为绝对路径。没有实际登记授权时只运行最后一条离线测试命令。
 
 ```sh
-umask 077
-python3 -IBS benchmarks/r67_r71/cases.py "$PRIVATE/catalog.json" "$PRIVATE/sealed" > "$PRIVATE/pins.json"
-python3 -IBS benchmarks/r67_r71/cases.py "$PRIVATE/catalog.json" "$PRIVATE/sealed" --audit "$PRIVATE/pins.json"
-(cd benchmarks && python3 -BS -m unittest r67_r71.test_cases r67_r71.test_cases_assets r67_r71.test_verify)
+(
+  set -eu
+  umask 077
+  cd benchmarks
+  set -- "$PRIVATE" --queue "$ORDER0" "$CATALOG0" --queue "$ORDER1" "$CATALOG1" --queue "$ORDER2" "$CATALOG2"
+  python3 -EBS -m r67_r71.cases_registration prepare "$@"
+  python3 -EBS -m r67_r71.cases_registration audit "$@"
+)
+(cd benchmarks && python3 -EBS -m unittest r67_r71.test_cases r67_r71.test_cases_assets r67_r71.test_cases_screen r67_r71.test_cases_registration r67_r71.test_verify)
 ```
 
-输出仅为 `tasks` 和 `order`。独立审查通过后，按本轮冻结规则将两项加入清单。再将 `--audit` 指向实际清单。只有保管人能执行全量私有复算。公开摘要只能检验外形与关联，不能单独证明题源真实性、没有同义缺陷或达到了相应难度。闭环需要独立校准和判题。
+私有目录和下级材料目录均限当前账户访问。程序先筛选、封存、复算，再一次性发布到 `$PRIVATE/registration`。保留 `screen.json` 的队列、预检回执集合摘要和统计，`catalog.json` 的入选清单，`sealed/` 的逐题封存和 `pins.json` 的承诺。拒绝覆盖已有登记。恢复时只运行 `audit`，不要重建承诺。命令只输出数量和 `pins.json` 摘要。
+
+Python 接口 `cases_registration.prepare(private_root, queue_pins)` 和 `cases_registration.audit(private_root, queue_pins, root=None)` 均返回仅含 `tasks` 和 `order` 的字典。独立审查通过后，按本轮冻结规则将两项加入清单并另行核实授权。用 `audit` 的 `--root ../docs/acceptance/r67-r71` 同时重放已登记的公开证据，拒绝不同清单。只有保管人能执行全量私有复算。公开摘要只能检验外形与关联，不能单独证明题源真实性、没有同义缺陷或达到了相应难度。闭环需要独立校准和判题。
 
 ## 受信调度者接口
 
@@ -62,12 +71,27 @@ python3 -IBS benchmarks/r67_r71/cases.py "$PRIVATE/catalog.json" "$PRIVATE/seale
 
 [预筛程序](../benchmarks/r67_r71/cases_screen.py)只允许独立准备者在正式登记前使用。每批在执行前分别固定队列和候选清单摘要，首批文件名为 `preflight.json`、`candidate_catalog.json`，后备批次依次加前缀 `reserve-1-`、`reserve-2-`。两者顺序相同，清单中的种子和排除项固定。先核实独立客机、传输闭合和清理记录，再调用 `cases_screen.screen(private_root, [(queue_sha256, catalog_sha256), ...])`。未核对的客机、传输中断和费用等不能被记作题目失败。
 
-准备者将每题的校准回执单独放在 `prechecked/<item_key>.json`。程序核对包摘要、输入、依赖、独立判据、两组计数和清理。只有已确认清理的依赖、构建、测试失败或不满足预登记校准条件的项目可以排除。每层按固定队列次序取首批满足条件的独立项目。缺回执会阻止该层后续项目递补。若缺少任一层，返回计数和 `None`。足量时返回计数和完整私有入选清单，准备者将其保存为私有 `catalog.json` 再执行前述封存和复算。此时仍需本轮明确授权及实际阶段登记。
+准备者将每题的校准回执单独放在 `prechecked/<item_key>.json`。程序核对包摘要、输入、依赖、独立判据、两组计数和清理。只有已确认清理的依赖、构建、测试失败或不满足预登记校准条件的项目可以排除。每层按固定队列次序取首批满足条件的独立项目。缺回执会阻止该层后续项目递补。若缺少任一层，返回计数和 `None`。足量时再用全部候选和排除项检查连通组，核对对应的独立判题包指针和客户端副本后，返回统计和完整私有入选清单。前述登记程序内部执行同一项筛选。仍需本轮明确授权及实际阶段登记。
 
-正式释放只通过以下两个入口取得内容。参数 `root`、`vault`、`private_root` 分别是验收目录、单题封存目录、独立材料目录。
+正式释放只通过以下入口取得内容。参数 `root`、`vault`、`private_root` 分别是验收目录、`$PRIVATE/registration/sealed`、`$PRIVATE`。
 
 - `cases_screen.grader_input(root, vault, private_root, slot)` 先调用 `cases.calibration`，再核对 `judge/<input_sha256>` 所指的单题判题包，返回判题许可范围内的摘要和该包。仅独立判题方持有，客户执行期间不得挂载。
 - `cases_screen.client_input(root, vault, private_root, position, trial=1)` 先调用 `cases.release`，再核对当前题目的客户端包，返回允许的题面、范围、摘要和该包。实际客户端只有本题文件、公开依赖和获准文本。
+- `cases_screen.trial_grader_input(root, vault, private_root, position, trial=1)` 用于对应试次的独立判题。必须先确认客户进程已终止并回收，在该试次结果追加前读取。程序用总检核对位置和试次号，将校准与封存逐项核对，返回与校准相同的范围摘要和单题判题包。该函数无法自行证明进程或客机已回收。
+
+### 正式校准回执
+
+阶段冻结并获准打开 `cal-<slot>` 后，用新的一次性 Linux 客机单独校准。调用方要在受信端核实作业身份、该次输入和结果绑定、闭合证据与关机回收。托管作业需完成 `hosted.confirm`，本地专用客机需有相同范围的独立核对。传入字典 `proof`，字段严格如下。
+
+| 字段 | 来源 |
+|---|---|
+| `run`、`commit` | 托管作业数字串或 `local-` 加 64 位小写十六进制匿名标识，实际校准程序的 40 位提交号 |
+| `started_ms`、`ended_ms` | 正式校准的 UTC 时间戳，毫秒。不得早于当前阶段冻结及前一项证据结束 |
+| `receipt_sha256`、`closure_sha256`、`confirmed` | 此次返回的原始回执字节和经核对的闭合证据摘要，核实无未决效果后方可填 `true` |
+
+`row, log, pin = cases_registration.calibration_record(root, vault, private_root, slot, receipt, proof)` 只读。传入 `calibration.worker` 返回的原始规范 JSON 字节，不附换行。程序校验 `proof` 结构、时间、原始回执、判题包和所有计数。预检和正式校准可能产生相同计数，不能仅凭回执摘要确认本次执行。原始回执、作业标识和闭合证据保留在私有存储中。
+
+调用方将返回的 `log` 原样保存到 `evidence/cal-<slot>.log`，将 `verify_goal.canonical(row).encode()` 原样保存到同名 `.json` 文件。在独占追加前确认清单、证据前缀未变化，文件摘要与返回字段一致，再把 `verify_goal.canonical(pin)` 加换行追加到 `results.jsonl`。重放总检后才允许对应试次打开。任何部分缺失时先核对现存文件和作业，禁止自动重跑或从技术预检补填。
 
 ### 试后核验与第一次有效修改
 
