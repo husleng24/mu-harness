@@ -232,6 +232,11 @@ def _command(name, home, url, task, fd, tokens):
         check(info.st_uid == 0 and info.st_mode == 0o100444 and info.st_size <= 1024)
         env, cmd, config = codex_job.command(home, url, task, hooks_file.read_bytes())
         settings = home/'config.toml'
+        # Select the official client's model catalog before startup. Leave
+        # tool registration, command generation and hook dispatch to Codex.
+        preset = settings.read_text()
+        check(preset.startswith('model = "deepseek-flash"\n') and 'model_catalog_json' not in preset)
+        settings.write_text('model_catalog_json = "/r71/catalog.json"\n'+preset)
     check(cmd[:5] == ['/usr/bin/setpriv', '--nnp', '/job', 'launch', name])
     settings.chmod(0o444)
     effective = dict(recipe=config, max_tokens=tokens, entry=name,
