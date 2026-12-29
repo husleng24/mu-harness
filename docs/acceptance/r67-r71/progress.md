@@ -6,9 +6,24 @@
 |---|---|---|---|
 | R67 | PASS（客机） | [fbc52ed 联调回执](evidence/R67.json) | [独立复现](../../check-supervisor.md#复现控制) |
 | R68 | PASS（离线） | aa4ac55，[回执](evidence/R68.json) | [按说明复算](../../r68-trace.md)，正式试次仍逐项检查 |
-| R69 | WAITING | 0/20 | 用合成包核对传输，再预校准、独立封存和冻结 B，校准 D |
+| R69 | WAITING | 0/20，[连接回执](evidence/attachment.json) | [安全恢复](#当前恢复位置)。需先接通并校准，未冻结 B |
 | R70 | WAITING | 0/16 | 待 D 证据选择唯一变化因素，冻结 C 后开放 V |
 | R71 | WAITING | 0/24，[三端合成控制](#三端合成控制) | 待 V 判定、冻结 F 与三端条件后开放 T |
+
+## 当前恢复位置
+
+当前是本地 `main`。用户既有改动不动，`origin/main` 仍为 `305f806`。本轮获准的临时验证分支 `bench/r34-controls-01` 到 `b1bcc1f`，独立检出位于 `build-r67/public`。核对本轮 19 个临时作业均已结束。五个连接测试均取消并确认清理。无本轮待核实效果。授权 ¥100 尚未使用，未创建真实模型账本。控制 0/12 个计费请求，正式 0/60 个位置，替代 0/3 次。清单还未登记，机器摘要中的可派发额度为零。
+
+先在仓库根目录执行以下**只读**检查。确认现行用户授权、工作树与远端作业后再接续。第一条命令不访问账户或远端，第二条预计返回 1。
+
+```sh
+python3 -IBS benchmarks/r67_r71/desktop.py status
+python3 -B benchmarks/verify_r67_r71.py docs/acceptance/r67-r71
+```
+
+下一项受阻于 Mac 与临时端点的 HTTPS 握手。原路由恢复并另行核对后才执行 `python3 -IBS benchmarks/r67_r71/desktop.py demo`。这一步会在已获准的临时分支启动一次合成作业。后续按[桌面操作顺序](../../r67-r71-service.md#r69-单步操作)逐次复核。不能把历史通过、独立客机内的合成题或未附着的作业当成传输通过。未获准使用本地 QEMU，未安装或启动。若更换平台，须在首试前核准条件，重做相应实测并统一全轮条件。受限执行不得退回宿主。
+
+## 历史起点
 
 首检未发现本轮验收目录、账本、作业或在途执行。无本轮外发、授权、预留、支出或未决效果，可用外部预算 ¥0。未授权远端作业，不推送。当前主机为 Apple Silicon macOS，未配置本轮专用客机。不能以本机测试替代 Linux 结果。
 
@@ -110,5 +125,22 @@ python3 -B benchmarks/verify_r67_r71.py docs/acceptance/r67-r71
 (cd benchmarks && python3 -BS -m unittest $(find r67_r71 -name 'test_*.py' ! -name test_model_wire.py | sed -e 's|/|.|g' -e 's|\.py$||'|sort) r68.test_trace clients.test_attempt_capture goal.test_native_feedback -q)
 python3 -IBS benchmarks/r67_r71/test_model_wire.py build-r67/wire-Release/mu-study -q
 python3 -IBS benchmarks/r68/test_store.py build-r67/mac/decision_peer -q --trace build-r67/r68-now.json
+python3 -B benchmarks/verify_r67_r71.py docs/acceptance/r67-r71
+```
+
+## R69 桌面控制和交接 f463687
+
+在先前三次附着失败后，分别只改变一个客户端条件。[等待 75 秒后核对作业再连接](https://github.com/husleng24/mu-harness/actions/runs/52567566765)与[明确声明 HTTP/1.1](https://github.com/husleng24/mu-harness/actions/runs/52568525411)均发生 6 次握手 EOF。没有改代理、放宽证书校验或发送请求正文。共五次作业在 Mac 侧观察到 30 次 EOF。用 GitHub 元数据分别复查运行身份、提交、取消和清理，见[脱敏记录](evidence/attachment.json)。证据不足以归因到代理、Cloudflare 或其他网络环节。停止在相同条件下重复作业。
+
+本地重新核对三批 78 个包及顺序、元数据和内容承诺，没有打开给客户端的试题。独立技术预筛回执 0 份，L1、L2、L3、L4 分别还缺 12、8、8、8 题。B 构建描述使用 b008e35 树和已在同一清单实测的二进制；真实 D 版本尚未冻结。Pi 的早期合成控制后原生接线已有更新，不能用该次摘要放行当前版本。冻结 F 后三端都须按生产配置重做控制。
+
+合成回归用临时 SQLite 和真实登记、计量、逐项授权、封存、复算与关账代码，外部服务和托管作业均为替身。无编辑按失败记录，二次归档不重记。已复现并修正过期或撤销后发布、只读账户查询失败占位、校准未入账时插入探针、批准路径跨请求错配。中止只有在明确未读取任务包且已核对作业取消与清理时才允许单独归档预筛。未收齐的正式试次一律保留待核对。
+
+[干净源码复查](evidence/desktop.log)的 macOS Release 为 68/68，Store 3/3，模型传输 Release 10/10。链接器报告重复静态库警告。其后仅修改桌面侧 Python 与说明。用 f463687 导出树完成联合 355/355。离线总检与实际工作树逐字段一致，退出 1，首先缺授权与计划绑定、D 冻结、cal-D01、D01/B。复现时按本页起点的构建方式将源版本改为 f463687，另按[传输构建](../../r67-model-wire.md#离线构建与核对)生成 mu-study。在干净源码根执行以下命令。
+
+```sh
+(cd benchmarks && python3 -BS -m unittest $(find r67_r71 -name 'test_*.py' ! -name test_model_wire.py | sed -e 's|/|.|g' -e 's|\.py$||'|sort) r68.test_trace clients.test_attempt_capture goal.test_native_feedback goal.test_transport goal.test_meter goal.test_attempt -q)
+python3 -IBS benchmarks/r68/test_store.py "$D/mac/decision_peer" -q --trace "$D/trace.json"
+python3 -IBS benchmarks/r68/trace.py docs/acceptance/r67-r71/evidence/R68-trace.json
 python3 -B benchmarks/verify_r67_r71.py docs/acceptance/r67-r71
 ```

@@ -1,0 +1,36 @@
+macOS arm64 Release
+macOS build tree 04ce212ffc947c67026dd1a5d872561e20a21b1d
+100% tests passed, 0 tests failed out of 68
+
+Total Test time (real) =  28.43 sec
+Python replay tree 036565c0a4a602cb01e1fa88644c258d2e86463e
+----------------------------------------------------------------------
+Ran 355 tests in 46.013s
+
+OK
+Independent aggregate replay matched the working tree.
+{
+  "baseline": {
+    "binary_sha256": "67a9de9b86bce37d724a1e5211f56b3d06b8dea5543149e8b9dff1e9c2679a93",
+    "commit": "b008e353e79c49985edc411708b54878a4ff6730",
+    "config_sha256": "1757ddbe28109f177493aa7d399fb2a60478e2a5712db1cdf70a2a3b056ea18a",
+    "entry": "mu run",
+    "executor_sha256": "3d99917ad1c650348a6eded2f8878a1d5aa9a09c7580e57a0c1e9ecd0e441987",
+    "product_sha256": "ef77c8edb9a4038da25541d8e66e1133eb50b8ebdd98b1b721cd604fadcc3db8",
+    "source_sha256": "31dfa592b7902c8494703e7eaf990f17683cc67df8b46a26ed8a9d0cdaa2d40e"
+  },
+  "first_missing": [
+    "plan registration and authorization binding",
+    "D",
+    "cal-D01",
+    "D01/B"
+  ],
+  "ledger": null,
+  "screening": {
+    "pending": false,
+    "synthetic": false
+  },
+  "status": "WAITING",
+  "unfiled_calibration": null,
+  "valid": 0
+}
