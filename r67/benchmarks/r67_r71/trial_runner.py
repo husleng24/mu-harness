@@ -1,0 +1,130 @@
+"""Boot a client and a separate grader on a disposable runner. Neither guest has a NIC."""
+import argparse
+from contextlib import contextmanager
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+AMD64 = ROOT/'tests/guest/amd64'
+sys.path[:0] = [str(ROOT/'benchmarks'), str(AMD64)]
+from r67_r71 import calibration, cases, link, trial_console
+import checked
+import matrix
+
+GRADE = b'#!/bin/sh\nexec /usr/bin/python3 -IBS /src/benchmarks/r67_r71/grading_guest.py\n'
+GRADER = calibration.SOURCES + ('app/runtime/check_delivery.py', 'benchmarks/r67_r71/grading_guest.py')
+
+
+def require(ok):
+    if not ok:
+        raise ValueError('unconfirmed guest operation')
+
+
+def sources(grader):
+    files = {} if grader else {name: entry for name, entry in checked.sources().items()
+                               if not name.startswith('tests/')}
+    for name in GRADER if grader else trial_console.SOURCES:
+        item = ROOT/name
+        require(item.is_file() and not item.is_symlink())
+        files[name] = (0o100644, item.read_bytes())
+    return files
+
+
+def inventory(files):
+    return {name: [mode, len(data), matrix.launch.digest(data)] for name, (mode, data) in files.items()}
+
+
+@contextmanager
+def image(client, data, *, attempt=None):
+    """Build an anonymous image with either client inputs or private grading records."""
+    require(os.getuid() != 0 and os.access('/dev/kvm', os.R_OK | os.W_OK))
+    require(type(data) is bytes and 0 < len(data) <= link.BUNDLE)
+    grader = attempt is not None
+    args = matrix.boot.command(8192, 2, None, kvm=True)
+    kernel = next(pin for pin, name in map(str.split, (AMD64/'alpine.lock').read_text().splitlines())
+                  if name == 'vmlinuz-virt')
+    files = sources(grader)
+    manifest = inventory(files)
+    with tempfile.TemporaryDirectory() as tmp, os.fdopen(os.memfd_create('r69'), 'w+b') as stream:
+        folder = Path(tmp)
+        (folder/'kernel').write_bytes(matrix.launch.checked(client/'inputs/vmlinuz-virt', kernel))
+        os.fchmod(stream.fileno(), 0o600)
+        fd = stream.fileno()
+        args[args.index('initrd.cpio')] = f'/proc/self/fd/{fd}'
+        _, seen = matrix.base_image(stream, files, manifest, client, install=True)
+        require(not {'job', 'suite', 'privileged', 'control', 'trial', 'attempt'} & seen)
+        tail = matrix.launch.Initramfs(stream)
+        tail.seen = seen
+        tail.add('job', 0o100755, GRADE if grader else trial_console.JOB)
+        tail.add('suite', 0o100644, b'r67-grading\n' if grader else b'r67-trial\n')
+        tail.add('privileged', 0o100600)
+        if grader:
+            require(type(attempt) is bytes and 0 < len(attempt) <= link.RECEIPT)
+            tail.add('control', 0o100600, data)
+            tail.add('attempt', 0o100600, attempt)
+        else:
+            tail.add('trial', 0o100600, data)
+        tail.finish()
+        stream.flush()
+        yield args, folder, fd, matrix.launch.digest(matrix.canonical(manifest))
+
+
+def _diagnose(raw, phase):
+    # Restricted to a synthetic deployment. Do not print any guest output.
+    print('R67 synthetic stage', phase, flush=True)
+    for frame, number in re.findall(rb'File "/src/[^"]*/([a-z0-9_]+\.py)", line (\d+)', raw)[-5:]:
+        print('R67 frame', frame.decode(), number.decode(), flush=True)
+    for flag in (b'LOADER restricted compile and run verified', b'R67 binary', b'GUEST_EXIT=0'):
+        if flag in raw:
+            print('R67 reached', flag.decode(), flush=True)
+
+
+def trial(client, payload, session, *, diagnose=False):
+    with image(client, payload) as (args, folder, fd, pin), os.fdopen(os.memfd_create('boot'), 'w+b') as log:
+        os.fchmod(log.fileno(), 0o600)
+        args[args.index('stdio')] = f'file:/proc/self/fd/{log.fileno()}'
+        args[args.index('file:receipt')] = 'stdio'
+        deadline = time.monotonic()+10800
+        with subprocess.Popen(args, cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0,
+                              stderr=subprocess.DEVNULL, pass_fds=(fd, log.fileno()),
+                              env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'}) as child:
+            try:
+                raw = trial_console.serve(child.stdout, child.stdin, session, deadline)
+                code = child.wait(timeout=max(0, min(60, deadline-time.monotonic())))
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait()
+                log.seek(0)
+                output = log.read(1024*1024+1)
+                if diagnose:
+                    _diagnose(output, 'trial')
+        require(len(output) <= 1024*1024 and matrix.complete(matrix.summary(output, code)))
+        result = json.loads(raw, object_pairs_hook=cases._unique)
+        require(cases._encode(result) == raw and result['launch']['manifest_sha256'] == pin)
+        return result
+
+
+def grade(client, control, result, *, diagnose=False):
+    attempt = cases._encode({key: result[key] for key in ('changes', 'delivery')})
+    with image(client, control, attempt=attempt) as (args, folder, fd, _):
+        args[args.index('file:receipt')] = 'null'
+        output, code = calibration._boot(args, folder, fd)
+    if diagnose:
+        _diagnose(output, 'grade')
+    require(matrix.complete(matrix.summary(output, code)))
+    prefix = b'R67_GRADE '
+    lines = [line[len(prefix):] for line in output.splitlines() if line.startswith(prefix)]
+    require(len(lines) == 1 and len(lines[0]) <= 256*1024)
+    row = json.loads(lines[0], object_pairs_hook=cases._unique)
+    require(cases._encode(row) == lines[0] and row['attempt_sha256'] == sha256(attempt).hexdigest()
+            and row['bundle_sha256'] == sha256(control).hexdigest()
+            and row['final_sha256'] == result['delivery']['final_sha256'])
+    return row
