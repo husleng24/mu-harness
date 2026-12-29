@@ -98,6 +98,7 @@ def reply(step, seq):
 
 def run(work, store, deny=None, interrupt=None, resume=False):
     events = []
+    deadline = time.monotonic()+120
     def exchange(seq, body):
         if seq == interrupt and not resume:
             return 500, b'{}'
@@ -116,7 +117,7 @@ def run(work, store, deny=None, interrupt=None, resume=False):
 
     def model(fd):
         env = dict(MU_DEEPSEEK_API_KEY='mu-r67-synthetic', MU_R67_MODEL_FD=str(fd))
-        return env, lambda sock: model_wire.step(sock, exchange, events)
+        return env, lambda sock: model_wire.step(sock, exchange, events, deadline=deadline)
 
     def approve(item, digest):
         if item['tool'] == 'bash':
@@ -126,11 +127,14 @@ def run(work, store, deny=None, interrupt=None, resume=False):
         return item['tool'] != deny
 
     rc, answer, diagnostic = launch(BUILD/'mu-study', work, store, 'Repair the build and test it.',
-                                    approve, model='local', requests=8, max_tokens=8192, timeout_ms=30000,
-                                    deadline=time.monotonic()+120, handoff=1 if resume else None,
+                                    approve, model='deepseek-flash', requests=8, max_tokens=8192, timeout_ms=30000,
+                                    deadline=deadline, handoff=1 if resume else None,
                                     observe=events.append, model_channel=model)
     votes = [e['tool'] for e in events if e['kind'] == 'vote' and e['allowed']]
     print('R67 result', rc, len(events), len(votes), flush=True)
+    if rc and not interrupt:
+        for line in diagnostic.decode('ascii', 'ignore').splitlines()[-5:]:
+            print('R67 diagnostic', ''.join(c for c in line if c.isalnum() or c in ' .,:/-_=')[:180], flush=True)
     if interrupt and not resume:
         require(rc == 1 and b'--handoff 1' in diagnostic and b'status=500' in diagnostic, 'handoff')
     else:
@@ -145,7 +149,7 @@ def main():
     for target in TARGETS:
         with tempfile.TemporaryDirectory() as d:
             base = Path(d)
-            base.chmod(0o711)
+            base.chmod(0o755)
             work, store = base/'work', base/'store'
             inputs(work, target)
             store.mkdir(mode=0o700)

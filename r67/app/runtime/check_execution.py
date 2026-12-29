@@ -41,11 +41,20 @@ class Snapshot:
             target.chmod(mode)
 
 
+def snapshot_digest(entries):
+    """Hash a validated tree including intermediate directories but excluding the root."""
+    digest = hashlib.sha256()
+    for name, mode, data in sorted(entries, key=lambda entry: entry[0].split('/')):
+        digest.update(name.encode() + b'\0' + bytes([mode & 1, data is None]))
+        if data is not None:
+            digest.update(hashlib.sha256(data).digest())
+    return digest.hexdigest()
+
+
 def freeze(root):
     """Capture one quiescent task copy. Its parent and all writers belong to the launcher."""
     identity = client.identity(client.canonical(root))
     entries, stamps, names = [], [], set()
-    digest = hashlib.sha256()
     remaining = MAX_BYTES
 
     def walk(base, depth):
@@ -80,11 +89,8 @@ def freeze(root):
             else:
                 raise ValueError('unsupported snapshot type or size')
             entries.append((name, mode, data))
-            digest.update(name.encode() + b'\0' + bytes([mode & 1, data is None]))
             if data is None:
                 walk(path, depth+1)
-            else:
-                digest.update(hashlib.sha256(data).digest())
         after = base.lstat()
         if (before.st_dev, before.st_ino, before.st_ctime_ns) != (after.st_dev, after.st_ino, after.st_ctime_ns):
             raise ValueError('directory changed during capture')
@@ -92,7 +98,7 @@ def freeze(root):
     walk(root, 0)
     if identity != client.identity(root):
         raise ValueError('workspace changed')
-    return Snapshot(identity, digest.hexdigest(), tuple(stamps), tuple(entries))
+    return Snapshot(identity, snapshot_digest(entries), tuple(stamps), tuple(entries))
 
 
 def decode(raw):
