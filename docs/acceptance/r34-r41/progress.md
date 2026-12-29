@@ -15,6 +15,10 @@
 
 ## 恢复检查
 
+- 2026-12-29 **草稿 PR 交接。** 按最新要求，先提交并推送 `refactor/environment-first`，向 `main` 开草稿 PR，取代下文等终验后再提 PR 的安排。本次停在交接，不合并、不启动新试次。除原有 7 个未跟踪的 `.DS_Store` 外，交接前工作树干净。研究版 F 仍为 B（`586636e`），未采纳 C。产品 `9e81e2a` 的[双平台复验](report.md#草稿输入与交付复验)与 `c336cee` 的[试次统计](report.md#前-24-次尝试的判题与中断)分别保留。
+  - 离线复核入口为 `python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41`。退出 1，`PARTIAL`。R34–R40 已通过，R41 等待。24 次尝试覆盖 18 个预登记位置，17 次有效且均失败，7 次外部中断。缺 7 个有效结果，无法给出三端排名。含协议控制共 1267 次请求，25 条记录已关闭，实付 ¥18.35649712，额度余 ¥11.64350288，无预留。末次客机执行结果未知，客机已回收，不得重放审批、执行或模型请求。
+  - 若另行恢复，先在持有原账本的环境中运行 `python3 -IB benchmarks/goal/codex_batch.py status "$private"`，复核未决效果和预算。T1/Codex 第四次已消耗原批准，后续真实链路合成预检未通过。仅在预检通过且取得新的单次替代授权后才可登记下一次试验。其后按 T2 的 Pi、Codex、F 和 T3 的 Codex、F、Pi 顺序补测，再生成汇总并重跑总检。
+
 - 2026-12-29 `a74e8c9` 后按目标第 4 节复核[前 24 次尝试](report.md#前-24-次尝试的判题与中断)。未判题的组不再显示零回归或零上下文中断，拒绝把活动耗时或审批数填入无观察的计量事件。核对 `fde2a47` 原行号，第四次中断发生在 `reply(decision)` 等候下一帧。六组离线实测 37/425/395/27/19/3 全通过。`python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41` 仍返回 1，17/24，7 次无效，账本 25 条已关闭，¥18.35649712，无未决扣费。远端作业均终止。下一步先核对 `python3 -IB benchmarks/goal/codex_batch.py status "$private"`，待真实路径预检通过及单次替代获准后再登记。
 
 - 2026-12-29 `9e81e2a` 交付修正的[两端复验](report.md#草稿输入与交付复验)均通过，Linux [f37538b](https://github.com/husleng24/mu-harness/actions/runs/52339677319/job/161879493319) 已核对七台客机，macOS 原生四组全部通过，输入一致。末次合成预检 [772750c](evidence/runner-codex-batch-5-attach2.json) 再次在首个应用报文之前停止，作业取消并清理，私钥删除。`python3 -IB benchmarks/goal/codex_batch.py status "$private"` 核对 25 条已关账记录，无预留或待扣，1267 请求含控制 ¥18.35649712，余 ¥11.64350288。不得重放旧授权或效果。六组 34/425/395/27/19/3 全通过。`python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41` 返回 1，17/24 有效，另 7 次无效。原批准已用完，等待新的 T1/Codex 单次替代授权及真实合成预检，两者齐备后才能登记和派发。然后按 T2 Pi/Codex/F、T3 Codex/F/Pi 实测，汇总并总检。仅在完整验收后推送交付分支、提 PR 并通过检查后合并。保留 7 个原有未跟踪 .DS_Store。
