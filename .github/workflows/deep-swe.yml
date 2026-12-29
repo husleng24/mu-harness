@@ -11,7 +11,7 @@ jobs:
   public-controls:
     if: >-
       github.repository == 'husleng24/mu-harness' &&
-      github.actor == 'husleng24' && github.event.before == 'be8e5daff5511d293d517bc2c3d29ab5a9e608a7' &&
+      github.actor == 'husleng24' && github.event.before == '2c3f790d8b4702ab73e2e4ed8eb4194aae8d7e25' &&
       github.run_attempt == 1 && github.ref == 'refs/heads/bench/r34-controls-01'
     runs-on: ubuntu-24.04
     timeout-minutes: 230
@@ -87,7 +87,7 @@ jobs:
             status=0
             cp -R r67/. source/
             cd source
-            env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IBS benchmarks/r67_r71/calibration.py "$RUNNER_TEMP/mu-public/tools/client" --link "$root" "$GITHUB_RUN_ID" f0c43197f036db9916760123789f196c97547eed42f859d58983317ddcceaef2 1 || status=$?
+            env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IBS benchmarks/r67_r71/calibration.py "$RUNNER_TEMP/mu-public/tools/client" --link "$root" "$GITHUB_RUN_ID" fcdb386e148d4f2c04b273b9ee3d208112c88ae84f557bc473fcd1cd9fe1d3b8 1 || status=$?
             echo "$status" > "$root/done"
           ) </dev/null >"$root/diagnostic" 2>&1 &
           for i in {1..1300}; do
