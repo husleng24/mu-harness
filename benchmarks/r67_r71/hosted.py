@@ -91,6 +91,26 @@ def await_ready(folder, sha):
     raise TimeoutError('no confirmed endpoint')
 
 
+def confirm_aborted(run, sha):
+    """Only confirm cancellation and cleanup. This is never an authenticated grade."""
+    _require(re.fullmatch('[1-9][0-9]{0,19}', run) and re.fullmatch('[0-9a-f]{40}', sha),
+             'invalid cancelled job')
+    info = api('/'+run)
+    _validate(info, sha, run)
+    _require(info['status'] == 'completed' and info['conclusion'] == 'cancelled', 'not cancelled')
+    data = api('/'+run+'/jobs')
+    _require(data['total_count'] == len(data['jobs']) == 1, 'unexpected jobs')
+    job, = data['jobs']
+    expected = [('Publish temporary address and public test certificate', 'success'),
+                ('Confirm authenticated closure', 'cancelled'),
+                ('Clear temporary test files', 'success')]
+    labels = {k for k, _ in expected}
+    _require(str(job['run_id']) == run and job['head_sha'] == sha and job['status'] == 'completed'
+             and job['conclusion'] == 'cancelled'
+             and [(s['name'], s['conclusion']) for s in job['steps'] if s['name'] in labels] == expected,
+             'unconfirmed cancelled job cleanup')
+
+
 def confirm(run, sha, proof):
     for _ in range(60):
         info = api('/'+run)

@@ -108,6 +108,7 @@ def calibration_record(root, vault, private_root, slot, receipt, proof):
              cases_screen._outcome(data, sha(bundle), pins) == 'eligible', 'failed formal calibration')
     row = dict(id=name, slot=slot, commit=proof['commit'], source='offline',
                phase_sha256=review.m['revisions'][-1]['sha256'], started_ms=start, ended_ms=end,
+               deps_sha256=grant['deps_sha256'], bundle_sha256=sha(bundle),
                pending=[], platform='linux', environment='disposable-guest', cleaned=data['cleanup'],
                command='python3 -IBS /src/benchmarks/r67_r71/calibration_guest.py',
                passed=sorted(data['controls']), exit=0, units=0,

@@ -53,3 +53,28 @@ python3 -IBS benchmarks/r67_r71/calibration.py "$client" --link "$folder" "$run"
 ```sh
 (cd benchmarks && python3 -BS -m unittest -v r67_r71.test_calibration r67_r71.test_trial_guest)
 ```
+
+## 复现托管入口
+
+`prepare_hosted` 只接受本轮公开临时分支 `husleng24/mu-harness@bench/r34-controls-01` 的独立、干净、分离 HEAD 工作树。本地必须已有完整模板提交 `2c3f790d8b4702ab73e2e4ed8eb4194aae8d7e25`、固定产品提交 `305f80697455d4f8561f354187e8c5ea8e280423`、对应 Git 对象和已确认的远端跟踪引用。当前 μ B 的四份运行时增量已包含在模板 `r67` 树中。该入口只接受已核对的 B 构建、Pi 1.12.0、Codex 0.180.0 和离线校准。新候选源码须另行审核更新模板。
+
+用现有本地工作树离线复算。变量 `PUBLIC` 是该临时工作树的绝对路径。第一条测试使用临时 Git 仓库及替身，第二条命令只读本地 Git 对象、工作流和已登记源码。无需账户或额外构建脚本。
+
+```sh
+(cd benchmarks && python3 -BS -m unittest -v r67_r71.test_prepare_hosted r67_r71.test_hosted)
+(cd benchmarks && python3 -BS -c 'import json, sys
+from r67_r71 import prepare_hosted as p
+for mode in p.MODES:
+    print(json.dumps(p.preflight(sys.argv[1], mode), sort_keys=True))' "$PUBLIC")
+```
+
+`preflight(pub, mode, adapter_sha256=...)` 验证唯一 origin、工作树、模板后的每次提交和当前输入。此前只允许逐次变更预期前驱、入口、证书摘要和数量。泄露额外文件后再撤回、其他工作流变化、合并提交、重复证书或未确认发布都被拒绝。Git 树中按路径合并固定源码和 `r67/.` 覆盖层，逐项与本地已提交文件和实际字节核对。不会枚举工作树外的数据，未跟踪材料不会复制到公开分支。
+
+返回值中 `head` 是本次发布前的提交，`template` 是固定模板。其余摘要用于冻结和试前核对，算法采用 UTF-8 排序紧凑 JSON 和 SHA-256。
+
+- `manifest_sha256` 覆盖客机 `/manifest.json` 中的路径、模式、字节长度和内容摘要。校准取 `calibration.SOURCES`。μ 取生产构建源、示例、两个 fake adapter 构建输入及 `trial_console.SOURCES`。Pi 和 Codex 的产品目录只取运行时，另含独立原生入口。
+- `grader_sha256` 只取判题客机 `trial_runner.GRADER` 清单。
+- μ 和校准的 `executor_sha256` 是二元组 `[manifest_sha256, runner_sha256]` 的摘要。后者是 `[TEMPLATE, SOURCE, OVERLAY, files]` 的摘要，覆盖模板、固定源码、已审核覆盖层以及产品、运行时、工具链锁、原生适配器和接线文件清单。原生端沿用 `native_trial.admission` 对 `[manifest_sha256, adapter_sha256]` 的摘要。可传入实测适配器摘要，漂移即拒绝。Pi 摘要由当前公开资产表复算，Codex 另有由已验包生成的目录，采用对应的合成启动摘要。最终版本仍须真实准入回执核对。
+- 当前 μ 清单为 `31dfa592b7902c8494703e7eaf990f17683cc67df8b46a26ed8a9d0cdaa2d40e`，与 [μ 合成实测](acceptance/r67-r71/evidence/trial-demo3.log) 一致。两种原生客户端共用 `4639bc87f103d6886667ad931507b2319629948bbc3307cdecef8aa601e25d20`，与 [Codex 合成实测](acceptance/r67-r71/evidence/native-6.log) 一致。[早期 Pi 合成实测](acceptance/r67-r71/evidence/native-4.log) 的版本已漂移，不能据此放行当前版本。
+
+正式使用会产生公开提交和远端作业。调用方须先核对当次授权、冻结版本、账本、前次作业清理和未决效果，串行独占该临时工作树。将 `functools.partial(prepare_hosted.publish, pub, mode)` 作为 `hosted.connect(pub, count, publish)` 的第三个参数。校准使用 `calibrate` 和 1 至 36 的题数，`mu`、`pi`、`codex` 只接受 1。模块只提交 `.github/workflows/deep-swe.yml`，核对新提交及实际远端分支的前驱，再一次性普通推送单个明确引用，不推标签。远端状态异常或任何阶段中断都停止，保留本地状态，先人工核实实际作业和账本，再决定恢复位置。预检本身不证明模型身份或试次通过。

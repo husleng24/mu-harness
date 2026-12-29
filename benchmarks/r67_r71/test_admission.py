@@ -94,3 +94,15 @@ class Decisions(unittest.TestCase):
             vote = dict(tool='apply_patch', args=dict(input=patch.replace('pkg/a.py', name)))
             self.assertEqual(a._vote('codex', vote)[0], name == 'pkg/a.py')
             self.assertEqual(a._vote('pi', dict(tool='edit', args=dict(path=name)))[0], name == 'pkg/a.py')
+
+    def test_each_changed_file_belongs_to_that_request(self):
+        self.admit()
+        calls, observations = [], []
+        for req, path in enumerate(('a.py', 'b.py'), 2):
+            self.assertTrue(self.vote(req, 'write_file', path=path))
+            calls.append(dict(request=req, model=1, action=req-1, before_sha256='1'*64, approved=True))
+            observations.append(dict(request=req, tool='write_file', arguments=cases._encode(dict(path=path)).decode()))
+        result = dict(launch=self.launch, trace=dict(turns=[dict(calls=calls)]), observations=observations,
+                      delivery=dict(patch=None), changes=[dict(request=2, files={'b.py': []})])
+        with self.assertRaises(ValueError):
+            self.votes.confirm(cases._encode(result))

@@ -3,7 +3,7 @@ from base64 import b64encode
 import re
 
 from clients import cli_paths
-from verify_goal import fingerprint, object_digest, parse, require, sha
+from verify_goal import canonical, fingerprint, object_digest, parse, require, sha
 from . import cases, grading_guest, link, native_console, service
 
 
@@ -159,13 +159,36 @@ class Decisions:
                 and self.models and (result['delivery']['patch'] is not None) == (self.approved is not None)
                 and (not self.approved or self.approved == result['delivery']['patch_sha256'])
                 and all(set(c['files']) <= self._paths for c in result['changes']), 'unconfirmed client')
-        if self.entry != 'mu run':
-            from .native_record import check_votes
-            check_votes(result, self._actions)
-        else:
-            calls = (c for turn in result['trace']['turns'] for c in turn['calls'] if c['approved'] is not None)
-            for call, decision in zip(calls, self._actions, strict=True):
-                require(call['request'] == decision['item']['request']
-                        and call['approved'] is decision['allowed']
-                        and call['before_sha256'] == decision['revision_sha256'], 'unmatched mu vote')
+        check_votes(result, self._actions, self.entry)
         return result
+
+
+def check_votes(result, decisions, entry):
+    """Check permission per request both before grader release and during offline replay."""
+    allowed = {}
+    for decision in decisions:
+        if decision['allowed']:
+            item = decision['item']
+            eligible, paths = _vote(entry, item)
+            require(eligible, 'unexpected approved operation')
+            allowed[item['request']] = set(paths)
+    for change in result['changes']:
+        request = change['request']
+        require(request in allowed and set(change['files']) <= allowed[request],
+                'unapproved change for operation')
+    if entry != 'mu run':
+        from .native_record import check_votes as native_votes
+        native_votes(result, decisions)
+    else:
+        observed = {r['request']: r for r in result['observations']}
+        calls = (call for turn in result['trace']['turns'] for call in turn['calls']
+                 if call['approved'] is not None)
+        for call, decision in zip(calls, decisions, strict=True):
+            item = decision['item']
+            shown = observed[item['request']]
+            require(all(item[k] == call[k] for k in ('request', 'model', 'action'))
+                    and decision['allowed'] is call['approved']
+                    and decision['revision_sha256'] == call['before_sha256']
+                    and shown['tool'] == item['tool']
+                    and canonical(parse(shown['arguments'])) == canonical(item['args']), 'unmatched mu vote')
+    return allowed

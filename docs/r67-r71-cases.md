@@ -79,6 +79,36 @@ Python 接口 `cases_registration.prepare(private_root, queue_pins)` 和 `cases_
 - `cases_screen.client_input(root, vault, private_root, position, trial=1)` 先调用 `cases.release`，再核对当前题目的客户端包，返回允许的题面、范围、摘要和该包。实际客户端只有本题文件、公开依赖和获准文本。
 - `cases_screen.trial_grader_input(root, vault, private_root, position, trial=1)` 用于对应试次的独立判题。必须先确认客户进程已终止并回收，在该试次结果追加前读取。程序用总检核对位置和试次号，将校准与封存逐项核对，返回与校准相同的范围摘要和单题判题包。该函数无法自行证明进程或客机已回收。
 
+### Mac 上分批执行和恢复
+
+独立准备者在 `benchmarks/` 下使用[调度入口](../benchmarks/r67_r71/screening_runner.py)。`root` 指向本地验收目录，`public` 指向单独检出的获准公开临时分支。私有输入默认位于 `~/.mu-r67-private/curation`。先核对旧作业是否已经结束和清理，检查本轮授权、当前远端条件和在途操作。调度器不导入旧脚本的通过标记或缺少闭合证据的预检回执。
+
+```python
+from pathlib import Path
+from r67_r71 import record, screening_runner
+
+root = Path('../docs/acceptance/r67-r71')
+public = Path('../build-r67/public')
+controller = screening_runner.Runner(root, public)
+status = controller.status()
+```
+
+`status()` 只读本地证据。以下调用逐项操作，每次都先复核放行条件。受信方注入 `publish(pin, count)`，只接收当次证书摘要和数量，负责一次已获准的临时分支发布并保持检出版本与发布版本一致。调度器没有默认发布命令，不接触模型账户。
+
+1. `controller.run('demo', publish=publish)` 只发一份固定的 `synthetic.blob`，核实空操作、参考解、旧测、清理和连接闭合。只有成功的合成结果才能解锁候选。
+2. `controller.run('batch', publish=publish, limit=6)` 在 `screening_runner.QUEUES` 固定的三组摘要和既有回执均核对后，从首个仍需补足的队列中按序取未验项。上例最多取 6 项，可指定 1 至 36，默认 36，每次最多一批。每题仍用全新客机。再次调用前检查 `status()` 中的 `missing`、`events` 和 `selected`。已核实的失败也保留并排除重跑。当各层足量且无在途作业时，单独按[准备与复算](#准备与复算)登记，队列参数直接用 `screening_runner.QUEUES`。
+3. 登记和阶段冻结后，待总检开放下一项，单独调用 `controller.run('cal-D01', publish=publish)`。该调用只校准对应位置，不使用预检成绩。回收后调用 `pin, files = controller.calibration_files('D01')`，独立检查证据，再用 `record.append(root, pin, files)` 一次性追加。以后的位置按总检顺序逐一替换。
+
+调度器在发布前创建 `~/.mu-r67-private/batches/screening/pending`，保存意图、作业标识和收到的规范回执。每题清理、两端传输记录、作业身份与成功结束全部核对后才写入 `closed`。预检回执此后才能索引到 `prechecked/`。成功归档的作业按 `demo`、`batch-<run>` 和 `cal-<slot>` 区分。私有目录内容及异常上下文不得公开。
+
+若 `status()` 返回 `pending=True`，暂停新作业。`received=True` 时，可在获准查询作业状态后调用 `controller.reconcile()`，只核对原作业闭合并恢复未完成的本地索引，不发布或重发。`received=False`、证据不匹配或清理未核实时保持 WAITING，保留原始现场并独立核对，禁止删除记录后重跑。
+
+本地回归使用虚构题目和模拟托管回执，不发布作业。
+
+```sh
+(cd benchmarks && python3 -EBS -m unittest r67_r71.test_screening_runner r67_r71.test_cases_registration)
+```
+
 ### 正式校准回执
 
 阶段冻结并获准打开 `cal-<slot>` 后，用新的一次性 Linux 客机单独校准。调用方要在受信端核实作业身份、该次输入和结果绑定、闭合证据与关机回收。托管作业需完成 `hosted.confirm`，本地专用客机需有相同范围的独立核对。传入字典 `proof`，字段严格如下。
@@ -89,7 +119,7 @@ Python 接口 `cases_registration.prepare(private_root, queue_pins)` 和 `cases_
 | `started_ms`、`ended_ms` | 正式校准的 UTC 时间戳，毫秒。不得早于当前阶段冻结及前一项证据结束 |
 | `receipt_sha256`、`closure_sha256`、`confirmed` | 此次返回的原始回执字节和经核对的闭合证据摘要，核实无未决效果后方可填 `true` |
 
-`row, log, pin = cases_registration.calibration_record(root, vault, private_root, slot, receipt, proof)` 只读。传入 `calibration.worker` 返回的原始规范 JSON 字节，不附换行。程序校验 `proof` 结构、时间、原始回执、判题包和所有计数。预检和正式校准可能产生相同计数，不能仅凭回执摘要确认本次执行。原始回执、作业标识和闭合证据保留在私有存储中。
+`row, log, pin = cases_registration.calibration_record(root, vault, private_root, slot, receipt, proof)` 只读。传入 `calibration.worker` 返回的原始规范 JSON 字节，不附换行。程序校验 `proof` 结构、时间、原始回执、判题包和所有计数。`row` 另附 `deps_sha256` 与 `bundle_sha256`，供试后核对只读依赖和实际判题包。预检和正式校准可能产生相同计数，不能仅凭回执摘要确认本次执行。原始回执、作业标识和闭合证据保留在私有存储中。
 
 调用方将返回的 `log` 原样保存到 `evidence/cal-<slot>.log`，将 `verify_goal.canonical(row).encode()` 原样保存到同名 `.json` 文件。在独占追加前确认清单、证据前缀未变化，文件摘要与返回字段一致，再把 `verify_goal.canonical(pin)` 加换行追加到 `results.jsonl`。重放总检后才允许对应试次打开。任何部分缺失时先核对现存文件和作业，禁止自动重跑或从技术预检补填。
 

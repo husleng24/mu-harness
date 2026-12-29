@@ -61,3 +61,19 @@ class Admission(unittest.TestCase):
                 with hosted.connect(Path('.'), 1, unittest.mock.Mock(side_effect=RuntimeError)):
                     self.fail('no session expected')
         self.assertFalse(paths[0].exists())
+
+    def test_cancelled_without_attachment_needs_exact_job_and_cleanup(self):
+        data = dict(self.info, conclusion='cancelled')
+        steps = [dict(name=n, conclusion=c) for n, c in [
+            ('Publish temporary address and public test certificate', 'success'),
+            ('Confirm authenticated closure', 'cancelled'),
+            ('Clear temporary test files', 'success')]]
+        job = dict(run_id=100, head_sha=self.sha, conclusion='cancelled', status='completed', steps=steps)
+        with patch.object(hosted, 'api') as api:
+            api.side_effect = [data, dict(jobs=[job], total_count=1)]
+            hosted.confirm_aborted(self.run, self.sha)
+            for bad in (dict(job, run_id=101), dict(job, head_sha='d'*40), dict(job, steps=steps[:-1]),
+                        dict(job, conclusion='success'), dict(job, steps=steps+[steps[-1]])):
+                api.side_effect = [data, dict(jobs=[bad], total_count=1)]
+                with self.assertRaises(ValueError):
+                    hosted.confirm_aborted(self.run, self.sha)

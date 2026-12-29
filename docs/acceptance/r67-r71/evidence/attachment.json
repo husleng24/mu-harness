@@ -1,0 +1,77 @@
+[
+  {
+    "run": "52561139241",
+    "commit": "efcbc02c10b68768e6a21a5d648b294218e7ed68",
+    "condition": "initial",
+    "started": "2026-12-29T16:13:48Z",
+    "ended": "2026-12-29T16:15:55Z",
+    "ready": "2026-12-29T16:14:47Z",
+    "closure": "cancelled",
+    "cleanup": "success",
+    "observed_on_mac": {
+      "tls_eof": 6,
+      "connected": 0,
+      "sent": 0
+    }
+  },
+  {
+    "run": "52561624985",
+    "commit": "ebc433a38e63f92ec4a0f1f65d0f154613bc77cc",
+    "condition": "second",
+    "started": "2026-12-29T16:16:18Z",
+    "ended": "2026-12-29T16:18:41Z",
+    "ready": "2026-12-29T16:17:00Z",
+    "closure": "cancelled",
+    "cleanup": "success",
+    "observed_on_mac": {
+      "tls_eof": 6,
+      "connected": 0,
+      "sent": 0
+    }
+  },
+  {
+    "run": "52564707214",
+    "commit": "af9ce60cf54b2f3f928504fce0057afae7dae32e",
+    "condition": "third",
+    "started": "2026-12-29T16:32:46Z",
+    "ended": "2026-12-29T16:34:22Z",
+    "ready": "2026-12-29T16:33:19Z",
+    "closure": "cancelled",
+    "cleanup": "success",
+    "observed_on_mac": {
+      "tls_eof": 6,
+      "connected": 0,
+      "sent": 0
+    }
+  },
+  {
+    "run": "52567566765",
+    "commit": "2c3f790d8b4702ab73e2e4ed8eb4194aae8d7e25",
+    "condition": "delay75",
+    "started": "2026-12-29T16:48:14Z",
+    "ended": "2026-12-29T16:52:21Z",
+    "ready": "2026-12-29T16:49:16Z",
+    "closure": "cancelled",
+    "cleanup": "success",
+    "observed_on_mac": {
+      "tls_eof": 6,
+      "connected": 0,
+      "sent": 0
+    }
+  },
+  {
+    "run": "52568525411",
+    "commit": "b1bcc1f3b393f1df4792aecb6044e3a47554f313",
+    "condition": "http11",
+    "started": "2026-12-29T16:53:24Z",
+    "ended": "2026-12-29T16:55:00Z",
+    "ready": "2026-12-29T16:53:56Z",
+    "closure": "cancelled",
+    "cleanup": "success",
+    "observed_on_mac": {
+      "tls_eof": 6,
+      "connected": 0,
+      "sent": 0
+    }
+  }
+]

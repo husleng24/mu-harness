@@ -1,0 +1,210 @@
+"""No network, service or project access."""
+from contextlib import nullcontext
+from pathlib import Path
+from types import SimpleNamespace
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+from . import cases, dispatch as d, test_admission
+
+
+class Dispatch(unittest.TestCase):
+    def setUp(self):
+        tmp = self.out = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.trial = tmp/'D01-B-1'
+        b = self.b = test_admission.Decisions()
+        b.setUp()
+        cal = dict(b.release, bundle_sha256=d.sha(b'judge'))
+        self.book = Mock(root=tmp, plan='c'*64)
+        self.book.status.return_value = dict(open=('D01/B', 1), pending=None, reserved=0)
+        self.book.events.return_value = [dict(reply_sha256='3'*64)]
+        audit = SimpleNamespace(m=dict(policy=b.policy, plan_sha256=self.book.plan),
+            manifest_hash='c'*64, records=b'', versions={'B': b.votes.version}, calibrations={'D01': cal}, stamps=set(),
+            checks={'cal-D01': cal}, allow_dispatch=Mock())
+        self.session = Mock(identity=dict(reply_sha256='3'*64))
+        self.session.exchange.return_value = b'reply'
+        self.result = dict(launch=b.launch, trace=dict(turns=[dict(calls=[])]),
+                           delivery=dict(patch=None), changes=[], observations=[])
+        self.proof = dict(run='123', tls='TLSv1.3', exchanges=7, transcript_sha256='1'*64,
+                          client_sha256='2'*64, server_sha256='3'*64)
+        self.grade = dict(bundle_sha256=cal['bundle_sha256'])
+        self.caller = dict(public=tmp/'public', publish=Mock(), vault=tmp/'seals',
+                           private_root=tmp/'assets', attempts=tmp, manifest='5'*64,
+                           executor='4'*64, key='synthetic', observed={}, revoked=lambda: False)
+        ctx = self.enterContext
+        ctx(patch.dict(d.os.environ, clear=True))
+        ctx(patch.object(d.verify, '_audit', return_value=audit))
+        ctx(patch.object(d.cases_screen, 'client_input', return_value=(b.release, b'sample')))
+        self.judge = ctx(patch.object(d.cases_screen, 'trial_grader_input', return_value=(cal, b'judge')))
+        self.service = ctx(patch.object(d.service, 'DeepSeek', return_value=self.session))
+        self.confirm = ctx(patch.object(d.hosted, 'confirm'))
+        ctx(patch.object(d.hosted, 'connect', return_value=nullcontext((tmp, '123', 'a'*40))))
+        ctx(patch.object(d.link, 'desktop', self.desktop))
+
+    def desktop(self, folder, run, mode, job, **actions):
+        self.assertEqual((run, mode), ('123', 'trial'))
+        self.assertEqual(job, (self.trial/'job.json').read_bytes())
+        self.judge.assert_not_called()
+        self.assertTrue(actions['admit'](cases._encode(self.b.launch)))
+        self.service.call_args.kwargs['approve_body']('D01/B', 1, b'prompt')
+        self.assertEqual(actions['exchange'](1, b'prompt'), b'reply')
+        self.assertEqual(actions['grader'](cases._encode(self.result)), b'judge')
+        self.assertTrue((self.trial/'client.json').exists())
+        return cases._encode(self.grade), self.proof
+
+    def attempt(self):
+        return d.run(self.book, 'D01/B', 1, **self.caller)
+
+    def test_readonly_account_error_has_no_dispatch_or_claim(self):
+        self.session.account.side_effect = TimeoutError
+        with self.assertRaises(TimeoutError):
+            self.attempt()
+        self.assertFalse(self.trial.exists())
+        self.session.exchange.assert_not_called()
+        self.caller['publish'].assert_not_called()
+        self.session.account.side_effect = None
+        self.assertEqual(self.attempt(), 'D01-B-1')
+        self.session.exchange.assert_called_once()
+
+    def test_separate_closure_and_no_resend(self):
+        self.assertEqual(self.attempt(), 'D01-B-1')
+        self.confirm.assert_called_once_with('123', 'a'*40, self.proof)
+        closure = cases._read(self.trial/'closure.json', 65536)
+        self.assertEqual(closure['desktop'], self.proof)
+        self.assertEqual([r[0] for r in closure['records']], ['launch', 'model'])
+        self.assertEqual((self.trial/'job.json').stat().st_mode & 0o777, 0o600)
+        self.assertNotIn('synthetic', str(closure))
+        self.book.close_reviewed.assert_not_called()
+        with self.assertRaises(FileExistsError):
+            self.attempt()
+        self.session.account.assert_called_once()
+
+    def test_incomplete_cleanup_retains_receipts(self):
+        self.confirm.side_effect = TimeoutError
+        with self.assertRaises(TimeoutError):
+            self.attempt()
+        self.assertTrue((self.trial/'grade.json').exists())
+        self.assertFalse((self.trial/'closure.json').exists())
+        self.confirm.side_effect = None
+        d.confirm(self.book, self.out, 'D01-B-1')
+        self.assertTrue((self.trial/'closure.json').exists())
+        self.session.exchange.assert_called_once()
+
+    def test_unapproved_change_keeps_grader_sealed(self):
+        self.result['changes'] = [dict(files={'unapproved.py': []})]
+        with self.assertRaises(ValueError):
+            self.attempt()
+        self.judge.assert_not_called()
+        self.assertTrue((self.trial/'client.json').exists())
+        self.assertFalse((self.trial/'closure.json').exists())
+
+    def test_revoked_before_launch(self):
+        self.caller['revoked'] = lambda: True
+        with self.assertRaises(ValueError):
+            self.attempt()
+        self.session.account.assert_not_called()
+        self.assertFalse(self.trial.exists())
+
+    def test_substituted_grader_cannot_close(self):
+        self.grade['bundle_sha256'] = '9'*64
+        with self.assertRaises(ValueError):
+            self.attempt()
+        self.assertFalse((self.trial/'closure.json').exists())
+
+    def test_unknown_cost_blocks_recovery(self):
+        self.book.status.return_value['pending'] = 'unclear'
+        with self.assertRaises(ValueError):
+            self.attempt()
+        self.assertFalse((self.trial/'closure.json').exists())
+
+    def test_changed_grade_blocks_recovery(self):
+        self.confirm.side_effect = TimeoutError
+        with self.assertRaises(TimeoutError):
+            self.attempt()
+        (self.trial/'grade.json').write_bytes(b'{}')
+        with self.assertRaises(ValueError):
+            d.confirm(self.book, self.out, 'D01-B-1')
+        self.assertFalse((self.trial/'closure.json').exists())
+
+
+class DesktopIntegration(unittest.TestCase):
+    """Keep service, SQLite meter, decisions, offline close and public verification real."""
+    def test_no_edit_without_duplicate_requests(self):
+        from verify_goal import canonical, object_digest
+        from . import cases_assets as assets, close_trial, record, test_service, test_trace_review, test_verify
+
+        def fixture(root):
+            f = test_verify.Fixture(root)
+            f.m['policy']['max_tokens'] = 10
+            f.m['plan_sha256'] = test_verify.plan_digest(f.m)
+            authority = d.parse((f.evidence/'authorization.json').read_bytes())
+            authority.update(plan_sha256=f.m['plan_sha256'])
+            f.m['authorization_sha256'] = f.write('authorization.json', authority)
+            f.save()
+            return f
+
+        fx = test_service.Service()
+        self.addCleanup(fx.doCleanups)
+        with patch.object(test_service, 'Fixture', fixture):
+            fx.setUp()
+        f, book = fx.f, fx.book
+        conf = dict(entry='mu run', model='deepseek-flash', effort='high', requests=70,
+                    max_tokens=10, timeout_ms=120000, check_fd=True, collector=True, store=True)
+        version = f.versions['B']
+        version['config_sha256'] = object_digest(conf)
+        fx.formal()
+        initial, deps = {'sample.py': (0o644, b'old')}, {'package': (0o644, b'fixture')}
+        f.change('cal-D01', lambda row: row.update(input_sha256=assets.digest(initial),
+                 deps_sha256=assets.digest(deps), bundle_sha256=d.sha(b'judge')))
+        audit = d.verify._audit(f.root)
+        (f.root/'summary.json').write_bytes(record._json(audit.report()['summary']))
+        cal = audit.checks['cal-D01']
+        source = cal['input_sha256']
+        release = dict(cal, prompt='Fix the error.', scope='Python sources only.')
+        task = release['prompt']+'\n\n'+release['scope']
+        body = canonical(test_service.mu_request(task)).encode()
+        client, grade, labels = test_trace_review.data([])
+        launch, trace = client['launch'], client['trace']
+        trace.update(initial_sha256=source, task_sha256=cal['case_sha256'], prompt_sha256=d.sha(task.encode()))
+        launch.update(config=conf, manifest_sha256=version['source_sha256'], binary_sha256=version['binary_sha256'],
+                      product_sha256=version['product_sha256'], workspace_sha256='a'*64, channel_sha256='b'*64,
+                      prompt_sha256=trace['prompt_sha256'], **{k: cal[k] for k in ('input_sha256','deps_sha256','case_sha256')})
+        client['delivery']['final_sha256'] = grade['delivery']['final_sha256'] = grade['final_sha256'] = source
+        grade['bundle_sha256'] = cal['bundle_sha256']
+        for k in ('input_sha256', 'verifier_sha256', 'target_total', 'preserved_total', 'deps_sha256'):
+            grade['pins'][k] = cal[k]
+            if k in grade['grade']:
+                grade['grade'][k] = cal[k]
+        grade['attempt_sha256'] = cases._digest(dict(delivery=client['delivery'], changes=[]))
+        tls = dict(run='42', tls='TLSv1.3', exchanges=9, transcript_sha256='1'*64,
+                   client_sha256='2'*64, server_sha256='3'*64)
+
+        def desktop(folder, run, mode, job, **actions):
+            self.assertTrue(actions['admit'](cases._encode(launch)))
+            answer = actions['exchange'](1, body)
+            self.assertIsInstance(answer, bytes)
+            trace['turns'][0].update(input_sha256=d.sha(body), reply_sha256=d.sha(answer))
+            self.assertEqual(actions['grader'](cases._encode(client)), b'judge')
+            return cases._encode(grade), tls
+
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        ctx = self.enterContext
+        ctx(patch.dict(d.os.environ, clear=True))
+        ctx(patch.object(d.cases_screen, 'client_input', return_value=(release, assets.pack_client(initial, deps))))
+        ctx(patch.object(d.cases_screen, 'trial_grader_input', return_value=(cal, b'judge')))
+        ctx(patch.object(d.hosted, 'connect', return_value=nullcontext((tmp, '42', 'c'*40))))
+        ctx(patch.object(d.hosted, 'confirm'))
+        ctx(patch.object(d.link, 'desktop', desktop))
+        observed = {k: fx.policy[k] for k in ('model', 'api_model', 'effort', 'rates', 'reserve_rates')}
+        observed.update(checked_ms=f.now, expires_ms=f.now+100)
+        name = d.run(book, 'D01/B', 1, public=tmp, publish=Mock(), vault=f.vault,
+                     private_root=tmp, attempts=tmp, manifest=version['source_sha256'],
+                     executor=version['executor_sha256'], key=fx.key, observed=observed, revoked=fx.revoked)
+        self.assertEqual(book.status()['open'], ('D01/B', 1))
+        options = dict(relevance=labels, terminal='completed', interventions=0, book=book)
+        first = close_trial.close(f.root, tmp, name, **options)
+        self.assertEqual(first, close_trial.close(f.root, tmp, name, **options))
+        self.assertFalse(first['attempt']['success'])
+        self.assertEqual((fx.post.call_count, book.audit()['charged']), (2, 24))
+        self.assertEqual(d.verify.verify(f.root)['summary']['valid'], 1)

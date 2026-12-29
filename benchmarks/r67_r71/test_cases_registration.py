@@ -158,7 +158,9 @@ class Enrollment(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'not authorized'):
             cases_screen.trial_grader_input(*self.params, 'D01/B')
         row, log, pin = registration.calibration_record(*self.params, 'D01', self.receipt, self.proof)
-        for hidden in (self.proof['run'], 'example', 'Unseen', 'reference_sha256', 'bundle_sha256'):
+        self.assertEqual(row['deps_sha256'], self.grant['deps_sha256'])
+        self.assertEqual(row['bundle_sha256'], sha(self.bundle))
+        for hidden in (self.proof['run'], 'example', 'Unseen', 'reference_sha256'):
             self.assertNotIn(hidden, str((row, log, pin)))
         f = self.f
         self.assertFalse((f.evidence/'cal-D01.json').exists())

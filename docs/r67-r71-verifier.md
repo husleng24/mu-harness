@@ -45,3 +45,39 @@ python3 -B benchmarks/verify_r67_r71.py docs/acceptance/r67-r71
 5. `revoked()` 按实际授权实时核对，必须明确返回 False 才放行。先持久预留，再检查当前清单、撤回、截止时间和余额。受信运输回调 `send(protocol, body, deadline_ms)` 必须只做一次有界交换、在截止前停止并返回 HTTP 状态与原始字节。持久意图不证明对方收到了请求。回复缺失、扣费不明、上限不符或计量异常会保留预留。已经查明用量但内容不完整的回复计费后仍拒绝交给客户端。
 6. `book.events(position, trial=1)` 只输出全部已核销的计量元数据。写入脱敏回执和对应索引行后，立即用 `book.close_reviewed()` 复核全部历史、当前收费、固定时间和回执。关闭前不要登记下一项或追加替代。用 `book.audit()` 再核对所有关闭记录、实际余额与历史摘要。公开检查器不能代替这一步。
 7. `pending` 非空时即使没有 `dispatch_intent_ms` 也要先核对。持久意图可能先于断连或撤销。不得从没有响应推断未扣费。当前实现没有清除未决预留的自动路径，须由独立审阅者核实执行和计费原件后再决定处置。任何未决状态均不能宣布整轮验收通过。
+
+## 单试次离线归档
+
+[close_trial](../benchmarks/r67_r71/close_trial.py) 只办理一次已经停止派发、调用全部核销、客机与托管作业均已回收的正式试次。它只从当前试次的四份私有原件、公开校准和本轮唯一账本复算。不会重发模型请求、审批、客机作业或补丁，不会在宿主运行项目。先在仓库根验证离线流程。
+
+```sh
+(cd benchmarks && python3 -BS -m unittest r67_r71.test_close_trial r67_r71.test_trial_record r67_r71.test_native_record)
+```
+
+受信端将试次保存在公开验收目录之外的 `vault/<id>/`。私有目录用 0700，四个文件用 0600 或 0400，均为 `cases._encode` 原始字节，无结尾换行。保存后不要重新格式化。
+
+| 文件 | 必须保留的内容 |
+| --- | --- |
+| `job.json` | `admission.client_body` 发给受试客户端的单题包。归档在内存中还原初始文件和依赖，逐次核对已批准的版本变化及最终净差文件数 |
+| `client.json` | 经确认、送独立判题前的原始客户端回执，含实际启动、退出、轨迹、观察、差异和交付 |
+| `grade.json` | 独立判题客机回执及其实测耗时。核对同一校准的 `bundle_sha256`、输入、依赖、判题器、测试数与实际提交摘要 |
+| `closure.json` | 受信端最终确认。保留位置、试次、起止 UTC 毫秒、计划、上述三文件的原始摘要、判题包和执行器摘要、服务身份、按发生顺序的 `[kind,data]`、两端相同的 TLS 关闭回执、清理确认及未决项。确切字段见 `_CLOSURE`。仅在核对托管作业与清理后生成 |
+
+受信端单独保留的事件备份可用于调查断连，不能替代关闭回执。两端回执、工作流状态、费用或效果有一项未明，就保留 `WAITING` 和原始资料。不得把偶然中断登记为客户端失败。
+
+在受信端取出 `observations(vault, trial)` 交给独立审阅者，禁止打印或上传原文。审阅者按请求整数编号提供 `relevance`。每项包含原样复制的 `observation_sha256`、审阅依据的 `proof_sha256` 和 `facts` 列表。列表只可含 `relevant`、`failure`、`test`，明确审核后均不符合时写空列表。无须审核的观察才可传空字典。缺一项就停止。μ 使用原始观察字节摘要，Pi 和 Codex 使用客户端呈现文本的 JSON 结构摘要。
+
+下列 Python 调用在 `benchmarks/` 下运行，变量由本次已核实的记录提供。调用者明确给出停止原因和人工干预次数，不从最后一段自然语言猜测。
+
+```python
+from r67_r71 import close_trial, ledger
+
+book = ledger.Ledger(root)
+items = close_trial.observations(vault, trial)
+result = close_trial.close(root, vault, trial, book=book, relevance=relevance,
+                           terminal=terminal, interventions=interventions)
+```
+
+成功返回公开索引 `pin`、当次得分 `attempt` 和复核后的余额及历史 `ledger`。归档成功与交付成功分开判断。若发布期间中断且记录仍是索引末项，以同样输入再次调用 `close`。它逐字节检查已落盘的公开回执，仅补缺失文件。已有索引不会二次追加。过期的摘要必须精确对应前一前缀，才能从已核实的末项刷新。遇到冲突会保留现场。禁止通过删除账本、覆盖冲突文件或重做试次恢复。
+
+三端的 `<id>-trace.json` 都要逐个核对请求、回复和独立成绩摘要。原生客户端另外核对提议、实批参数、工具回调和真实执行顺序，不假设存在 μ Store。末次实改或相关失败会使先前复测失效。可确认后续修改有贡献时，`effective` 为 true，即使早先某次语法错误使首次时间 `first_effective` 未知。只有部分判断缺失且没有一次确认贡献时，`effective` 为 null，分层汇总另列 `effective_unknown`。若 V 用这个指标作预测且存在未知项，无法确认改进，完整试次保留 B。
