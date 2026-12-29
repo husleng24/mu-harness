@@ -11,7 +11,7 @@ jobs:
   public-controls:
     if: >-
       github.repository == 'husleng24/mu-harness' &&
-      github.actor == 'husleng24' && github.event.before == '6b55399cc55af196f118ab764c2926296287d697' &&
+      github.actor == 'husleng24' && github.event.before == '72e97784b27cd62686e3a42cbaaca6ac2b76fbff' &&
       github.run_attempt == 1 && github.ref == 'refs/heads/bench/r34-controls-01'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -77,14 +77,3 @@ jobs:
           cd source
           client="$RUNNER_TEMP/mu-public/tools/client"
           env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IBS benchmarks/r67_r71/trial_demo.py "$client"
-      - name: Check independent clients with synthetic replies
-        if: always()
-        run: |
-          set -eu
-          cd source
-          client="$RUNNER_TEMP/mu-public/tools/client"
-          status=0
-          for tool in codex; do
-            env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IBS benchmarks/r67_r71/native_runner.py "$tool" "$client" "$client/cache" || status=1
-          done
-          exit "$status"

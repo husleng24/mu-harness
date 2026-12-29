@@ -102,10 +102,10 @@ def _relevance(review, observations):
         return
     check(type(evidence) is list)
     for item, (request, output, labels) in zip(evidence, observations, strict=True):
-        fields(item, 'request observation_sha256 proof_sha256')
+        fields(item, 'request observation_sha256 proof_sha256 kinds')
         check(v.integer(item['request'], 1) == request and item['observation_sha256'] == output)
         v.fingerprint(item['proof_sha256'])
-        check(all(proof == item['proof_sha256'] for proof in labels.values()))
+        check(item['kinds'] == sorted(labels) and all(proof == item['proof_sha256'] for proof in labels.values()))
 
 
 def _contributions(data, revisions, result):
