@@ -8,7 +8,7 @@ jobs:
   regression:
     if: >-
       github.repository == 'husleng24/mu-harness' &&
-      github.actor == 'husleng24' && github.event.before == 'bdb9f44c71e449035526debf1a9d8b28593b24c1' &&
+      github.actor == 'husleng24' && github.event.before == '135a63ea8cbd12cf6d4974f505a38df9b94a34ac' &&
       github.run_attempt == 1 && github.ref == 'refs/heads/bench/r34-controls-01'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -30,7 +30,9 @@ jobs:
           test "$(id -un)" = runner
           test -c /dev/kvm
           export PATH=/usr/local/bin:/usr/bin:/bin
-          command -v cmake || { sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends cmake; }
+          sudo apt-get update -qq
+          sudo apt-get install -qq --no-install-recommends libcurl4-openssl-dev libssl-dev libpng-dev libsqlite3-dev zlib1g-dev
+          command -v cmake
           command -v ctest
           cmake --version
           cd source
