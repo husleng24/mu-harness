@@ -141,6 +141,32 @@ def control(client, scenario):
         return result
 
 
+def _shell_failure(raw):
+    # Only the synthetic controls inspect this classified PostToolUse error.
+    # Never forward any free-form observation, script, argument or path.
+    try:
+        text = json.loads(raw)['tool_response']
+        require(type(text) is str)
+    except (ValueError, TypeError, KeyError, RecursionError):
+        print('R71 SHELL malformed', flush=True)
+        return
+    labels = {'bubblewrap': 'bwrap', 'bwrap': 'bwrap', 'failed to create': 'create', 'createprocess': 'create',
+              'failed to spawn': 'spawn', 'no such file': 'missing', 'not found': 'absent',
+              'read-only file system': 'readonly', 'permission denied': 'access', 'operation not permitted': 'denied',
+              'sandbox': 'sandbox', 'mount': 'mount', 'session id': 'background', 'unavailable r71': 'helper',
+              'syntax error': 'syntax', 'traceback': 'python', 'modulenotfound': 'import',
+              'failed to execute': 'exec', 'no space': 'space', 'permission error': 'access',
+              'not a directory': 'directory', 'argument list too long': 'arguments',
+              '/src': 'workspace', '/tmp': 'temporary', '/proc': 'proc', '/bin/bash': 'bash',
+              '/run': 'run', '.git': 'git', '.codex': 'codex', '/usr/bin/python': 'interpreter',
+              'unshare': 'namespace', 'network': 'network', 'exec format': 'format'}
+    found = {label for signature, label in labels.items() if signature in text.lower()}
+    for label in sorted(found or {'unknown' if text else 'empty'}):
+        print('R71 SHELL', label, flush=True)
+    if point := re.search(r'unavailable R71 operation ([0-9]{1,3}) (-?[0-9]{1,4})', text):
+        print('R71 HELPER', *point.groups(), flush=True)
+
+
 def _diagnose(error):
     # Only statically selected module names and line numbers. Tracebacks
     # and exception messages may contain arbitrary client replies.
@@ -163,6 +189,8 @@ def _diagnose(error):
             path = Path(frame.tb_frame.f_code.co_filename)
             if path.is_relative_to('/r71') or path.is_relative_to('/src/app/runtime'):
                 print('R71 POINT', path.name, frame.tb_lineno, flush=True)
+                if path.name == 'codex_session.py' and frame.tb_frame.f_code.co_name == '_complete':
+                    _shell_failure(frame.tb_frame.f_locals.get('raw'))
             frame = frame.tb_next
         cursor = cursor.__context__
 

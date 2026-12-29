@@ -1,5 +1,4 @@
 """Boot a client and a separate grader on a disposable runner. Neither guest has a NIC."""
-import argparse
 from contextlib import contextmanager
 from hashlib import sha256
 import json
@@ -19,6 +18,7 @@ import checked
 import matrix
 
 GRADE = b'#!/bin/sh\nexec /usr/bin/python3 -IBS /src/benchmarks/r67_r71/grading_guest.py\n'
+NATIVE = b'#!/bin/sh\nexec /usr/bin/python3 -IBS /src/benchmarks/r67_r71/native_trial.py\n'
 GRADER = calibration.SOURCES + ('app/runtime/check_delivery.py', 'benchmarks/r67_r71/grading_guest.py')
 
 
@@ -27,13 +27,18 @@ def require(ok):
         raise ValueError('unconfirmed guest operation')
 
 
-def sources(grader):
+def sources(grader, native=None):
+    require(native is None or (not grader and native in ('pi', 'codex')))
     # The production Release preset still configures the default example
     # target with its fake adapter, even when only the mu target is built.
     files = {} if grader else {name: entry for name, entry in checked.sources().items()
                                if not name.startswith('tests/') or name in (
                                    'tests/fake_adapters.c', 'tests/fake_adapters.h')}
-    for name in GRADER if grader else trial_console.SOURCES:
+    support = GRADER if grader else trial_console.SOURCES
+    if native:
+        files = {k: v for k, v in files.items() if k.startswith('app/runtime/')}
+        support += ('benchmarks/r67_r71/native_trial.py',)
+    for name in support:
         item = ROOT/name
         require(item.is_file() and not item.is_symlink())
         files[name] = (0o100644, item.read_bytes())
@@ -45,7 +50,7 @@ def inventory(files):
 
 
 @contextmanager
-def image(client, data, *, attempt=None):
+def image(client, data, *, attempt=None, native=None):
     """Build an anonymous image with either client inputs or private grading records."""
     require(os.getuid() != 0 and os.access('/dev/kvm', os.R_OK | os.W_OK))
     require(type(data) is bytes and 0 < len(data) <= link.BUNDLE)
@@ -53,7 +58,7 @@ def image(client, data, *, attempt=None):
     args = matrix.boot.command(8192, 2, None, kvm=True)
     kernel = next(pin for pin, name in map(str.split, (AMD64/'alpine.lock').read_text().splitlines())
                   if name == 'vmlinuz-virt')
-    files = sources(grader)
+    files = sources(grader, native)
     manifest = inventory(files)
     with tempfile.TemporaryDirectory() as tmp, os.fdopen(os.memfd_create('r69'), 'w+b') as stream:
         folder = Path(tmp)
@@ -65,8 +70,16 @@ def image(client, data, *, attempt=None):
         require(not {'job', 'suite', 'privileged', 'control', 'trial', 'attempt'} & seen)
         tail = matrix.launch.Initramfs(stream)
         tail.seen = seen
-        tail.add('job', 0o100755, GRADE if grader else trial_console.JOB)
-        tail.add('suite', 0o100644, b'r67-grading\n' if grader else b'r67-trial\n')
+        if native:
+            from r67_r71 import native_image
+            native_image.install(tail, client/'cache', native)
+            job, suite = NATIVE, b'r71\n'
+        elif grader:
+            job, suite = GRADE, b'r67-grading\n'
+        else:
+            job, suite = trial_console.JOB, b'r67-trial\n'
+        tail.add('job', 0o100755, job)
+        tail.add('suite', 0o100644, suite)
         tail.add('privileged', 0o100600)
         if grader:
             require(type(attempt) is bytes and 0 < len(attempt) <= link.RECEIPT)
@@ -89,8 +102,8 @@ def _diagnose(raw, phase):
             print('R67 reached', flag.decode(), flush=True)
 
 
-def trial(client, payload, session, *, diagnose=False):
-    with image(client, payload) as (args, folder, fd, pin), os.fdopen(os.memfd_create('boot'), 'w+b') as log:
+def trial(client, payload, session, *, native=None, diagnose=False):
+    with image(client, payload, native=native) as (args, folder, fd, pin), os.fdopen(os.memfd_create('boot'), 'w+b') as log:
         os.fchmod(log.fileno(), 0o600)
         args[args.index('stdio')] = f'file:/proc/self/fd/{log.fileno()}'
         args[args.index('file:receipt')] = 'stdio'
@@ -111,7 +124,8 @@ def trial(client, payload, session, *, diagnose=False):
                     _diagnose(output, 'trial')
         require(len(output) <= 1024*1024 and matrix.complete(matrix.summary(output, code)))
         result = json.loads(raw, object_pairs_hook=cases._unique)
-        require(cases._encode(result) == raw and result['launch']['manifest_sha256'] == pin)
+        require(cases._encode(result) == raw and result['launch']['manifest_sha256'] == pin
+                and result['launch']['config']['entry'] == (native or 'mu run'))
         return result
 
 

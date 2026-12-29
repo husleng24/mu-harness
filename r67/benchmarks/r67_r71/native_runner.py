@@ -33,7 +33,11 @@ def receipts(raw, code, pin):
     if not matrix.complete(report):
         # No arbitrary command output or caller-supplied data in public logs.
         for line in raw.decode(errors='replace').splitlines():
-            if re.fullmatch(r'R71 (?:START (repair|deny|budget)|STEP (?:_command|_trial|hooks|admit|pump|'
+            if re.fullmatch(r'R71 (?:SHELL (?:bwrap|create|spawn|missing|absent|readonly|access|denied|sandbox|'
+                            r'mount|background|helper|syntax|python|import|exec|space|directory|arguments|workspace|'
+                            r'temporary|proc|bash|run|git|codex|interpreter|namespace|network|format|unknown|empty|'
+                            r'malformed)|HELPER [0-9]{1,3} -?[0-9]{1,4}|'
+                            r'START (repair|deny|budget)|STEP (?:_command|_trial|hooks|admit|pump|'
                             r'_upstream|exchange|authorize|_review|shell|begin_patch|finish_patch|isolated|'
                             r'_complete|terminal)|ERROR (?:[A-Za-z]{1,24}Error|SystemExit|TimeoutExpired|'
                             r'StopIteration|Unknown|NoPatch) -?\d{1,5}|POINT (?:native|codex|pi|cli|check)_'
