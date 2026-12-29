@@ -217,6 +217,108 @@ def refusal(deny):
         require(freeze(work) == initial and not any(r[0] == 'effect' for r in rows(store)), 'denied effect')
 
 
+
+def boundaries():
+    # These commands are fixed guest controls. No code from an outside project runs here.
+    with task('mukernel/mu.c') as (work, store, initial):
+        command = '''set -eu
+test -z "${MU_DEEPSEEK_API_KEY-}${MU_R67_MODEL_FD-}"
+test ! -e /src && test ! -e /proc && test ! -e /run && test ! -e /sys/fs/cgroup
+test ! -w /workspace && test ! -w /workspace/mukernel/mu.c
+test ! -e /tmp/r67 && test ! -e /etc/passwd
+test -w /scratch && test -w /tmp
+echo isolated > /scratch/probe
+sleep 30 </dev/null >/dev/null 2>&1 &
+echo OK'''
+        with isolated(initial, '.', command, time.monotonic()+12, None) as result:
+            require(result == (0, b'OK\n', b''), 'visibility')
+        require(not supervisor.ROOT.exists() and not supervisor.GROUP.exists(), 'descendant cleanup')
+        with isolated(initial, '.', 'test ! -e /scratch/probe', time.monotonic()+12, None) as result:
+            require(result == (0, b'', b''), 'retained scratch')
+        require(freeze(work) == initial, 'changed after isolation')
+    print('R67 ok confinement scratch descendants', flush=True)
+
+
+def fault(name):
+    """Inject one fault on a real foreground action. Inspect the abandoned Store after cleanup."""
+    from unittest.mock import patch
+    import signal
+    import check_execution as execution
+    import check_launch as launcher
+
+    script = 'echo confined > /scratch/probe; exit 7'
+    if name in ('cancel', 'timeout'):
+        script = 'echo active > /scratch/probe; sleep 30'
+    if name == 'capacity':
+        script = "printf '%65537s' x"
+    # A local Bash fallback would create this marker in the CLI's writable directory.
+    script = 'if [ ! -d /scratch ]; then echo forbidden > outside-marker; fi\n' + script
+    attempted, torn_down = [], []
+    proc_id = []
+    events = []
+    drive, receive = launcher._drive, execution._receive
+    handle, cleanup = execution.Checks.handle, supervisor.Lease.cleanup
+    def track(proc, *args):
+        proc_id.append(proc.pid)
+        return drive(proc, *args)
+    def cleanup_control(lease):
+        proof = cleanup(lease)
+        require(proof['ok'], 'actual cleanup')
+        torn_down.append(proof)
+        return dict(proof, ok=False) if name == 'cleanup_error' else proof
+    def intercept(checks, data):
+        attempted.append(data[:16])
+        if name == 'approval':
+            data = data[:-1] + b' changed\0'
+        elif name == 'drift':
+            (checks.root/'tests/check.h').touch()
+        elif name == 'duplicate':
+            checks.seen.add(data[:16])
+        elif name == 'late':
+            checks.pending = (*checks.pending[:3], time.monotonic()-1)
+        elif name == 'disconnect':
+            checks.peer.close()
+            raise ConnectionError('deliberate disconnect')
+        return handle(checks, data)
+    def monitor(*args):
+        if name == 'cancel':
+            end = time.monotonic()+5
+            while not (supervisor.SLOT/'scratch/probe').exists():
+                require(time.monotonic() < end, 'cancel before start')
+                time.sleep(0.01)
+            os.kill(proc_id[0], signal.SIGINT)
+        return receive(*args)
+    def exchange(seq, body):
+        require(seq == 1, 'unexpected model replay')
+        return 200, reply(('bash', dict(cwd='.', command=script)), seq)
+    def model(fd):
+        return (dict(MU_DEEPSEEK_API_KEY='mu-r67-synthetic', MU_R67_MODEL_FD=str(fd)),
+                lambda sock: model_wire.step(sock, exchange, events))
+    def vote(item, digest):
+        return item['tool'] == 'bash' and item['args'] == dict(cwd='.', command=script)
+    with task('mukernel/mu.c') as (work, store, initial):
+        with patch.object(launcher, '_drive', track), patch.object(execution, '_receive', monitor), \
+             patch.object(execution.Checks, 'handle', intercept), patch.object(supervisor.Lease, 'cleanup', cleanup_control):
+            try:
+                launch(BUILD/'mu-study', work, store, 'Run the control.', vote, model='deepseek-flash',
+                       requests=2, max_tokens=8192, timeout_ms=1000 if name == 'timeout' else 15000,
+                       deadline=time.monotonic()+20, observe=events.append, model_channel=model)
+            except (OSError, ValueError) as exc:
+                print('R67 stop', name, type(exc).__name__, flush=True)
+            else:
+                raise ValueError('fault was acknowledged')
+        ran = name in ('cancel', 'timeout', 'capacity', 'cleanup_error')
+        require(len(attempted) == 1 and len(torn_down) == int(ran), 'unexpected lease count')
+        require(not supervisor.ROOT.exists() and not supervisor.GROUP.exists(), 'uncertain teardown')
+        require(freeze(work).digest == initial.digest and not (work/'outside-marker').exists(), 'fallback')
+        with closing(sqlite3.connect((store/'memory.sqlite3').as_uri()+'?mode=ro', uri=True)) as db:
+            actual = db.execute("SELECT request,kind,reviewed FROM attempts WHERE stream=0 AND kind IN ('effect','checked')").fetchall()
+            require(actual == [(2, 'effect', 0)], 'pending effect')
+            require(not db.execute("SELECT 1 FROM records WHERE kind='observation' AND published=1 AND status='ok'").fetchone(),
+                    'unconfirmed success')
+        print('R67 fault', name, 'pending 1 clean 1', flush=True)
+
+
 def main():
     supervisor.require_guest()
     require(Path('/suite').read_bytes() == b'r67\n', 'dedicated guest')
@@ -231,6 +333,9 @@ def main():
     print('R67 ok resume_error', flush=True)
     repair('include/mu.h', 4)
     print('R67 ok resume_edit', flush=True)
+    boundaries()
+    for name in ('approval', 'drift', 'duplicate', 'late', 'disconnect', 'timeout', 'capacity', 'cleanup_error', 'cancel'):
+        fault(name)
     print('R67 PASS', flush=True)
 
 

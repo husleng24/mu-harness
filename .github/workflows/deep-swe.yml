@@ -11,7 +11,7 @@ jobs:
   public-controls:
     if: >-
       github.repository == 'husleng24/mu-harness' &&
-      github.actor == 'husleng24' && github.event.before == '93b0dd2f4e31f741625f7089ea0f6d43e3d74931' &&
+      github.actor == 'husleng24' && github.event.before == '27c7d2af67ff1e259e99a1513ccedc5b042305b8' &&
       github.run_attempt == 1 && github.ref == 'refs/heads/bench/r34-controls-01'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
