@@ -450,6 +450,16 @@ int main(void)
     const char *directory = "{\"code\":\"read_directory\",\"error\":\"directory\",\"cleanup_error\":\"none\"}";
     const char *missing = "{\"code\":\"read_open\",\"error\":\"unavailable\",\"cleanup_error\":\"none\"}";
     check_log_pages();
+    {
+        char args[258];
+        const char *format = "{\"cwd\":\".\",\"command\":\"%*s\"}";
+        int width = 256 - (int)strlen("{\"cwd\":\".\",\"command\":\"\"}");
+        CHECK(snprintf(args, sizeof(args), format, width, "true") == 256);
+        check_event("bash", args, MU_ACTION_DENIED, "permission denied", args, "");
+        CHECK(snprintf(args, sizeof(args), format, width + 1, "true") == 257);
+        check_event("bash", args, MU_ACTION_DENIED, "permission denied", "", "arguments_omitted=yes");
+        check_event("apply_edits", edit, MU_ACTION_DENIED, "permission denied", "", "");
+    }
     check_event("apply_edits", batch, MU_ACTION_ERROR,
         "{\"error\":\"no_match\",\"cleanup_error\":\"none\",\"applied\":false,\"edit_index\":1,"
         "\"durability_confirmed\":false,\"cleanup_pending\":false,\"change\":null}", "file",

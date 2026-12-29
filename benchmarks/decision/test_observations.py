@@ -465,6 +465,82 @@ class Observations(unittest.TestCase):
                     self.assertEqual(history[-1][1]["status"], "ok")
                     self.assertIn(marker, history[-1][1]["output"])
 
+    def test_denied_command_after_rebuild(self):
+        checks = [dict(cwd=".", command="sh check.sh "+part) for part in ("src", "other")]
+        (self.root/"check.sh").write_text(
+            'test "$(cat "$1/data")" = ready || { echo "repair=$1" >&2; exit 7; }\n')
+
+        def decide(body, turn):
+            if turn == 0:
+                return propose("bash", denied)
+            _, view, raw = evidence(body)
+            last = raw[-1]
+            if turn == 1:
+                self.assertEqual(last["status"], "denied")
+                return read("src/data")
+            if turn == 2:
+                return read("other/data")
+
+            # The same two reads follow either denial. Choose from the event,
+            # then ask for fresh approval even for the remaining check.
+            event = view["events"][0]
+            self.assertEqual((event["tool"], event["status"], event["record"]), ("bash", "denied", 3))
+            self.assertNotIn("detail", event)
+            if "key" not in event:
+                return "unknown"
+            blocked = json.loads(event["key"])
+            candidate, = [c for c in checks if c != blocked]
+            if turn == 3:
+                return propose("bash", candidate)
+            if last["status"] == "denied":
+                return "both denied" if turn == 4 else "unknown"
+            result = json.loads(last["output"])
+            if last["status"] == "ok" and result.get("applied") is True:
+                return propose("bash", candidate)
+            if last["status"] == "ok" and result.get("exit_code") == 0:
+                return "one passed, one denied"
+            if result.get("exit_code") == 7 and result["stderr"] in ("repair=src\n", "repair=other\n"):
+                path = result["stderr"].strip().split("=")[1] + "/data"
+                edit = dict(old_text="same", new_text="ready")
+                return propose("apply_edits", dict(path=path, edits=[edit]))
+            return "unknown"
+
+        def approve(item):
+            reviews.append(item["name"])
+            if item["name"] == "bash":
+                return permit and item["args"] == allowed
+            return (item["name"] == "apply_edits" and item["args"] == dict(
+                path=target, edits=[dict(old_text="same", new_text="ready")]))
+
+        args = [str(PEER), "run", "--model", "local", "--workspace", str(self.root),
+                "--allow-read", "--allow-exec", "--allow-write", "--steps", "20", "--requests", "8"]
+        for denied, allowed in (checks, checks[::-1]):
+            target = allowed["command"].split()[-1] + "/data"
+            untouched = self.root/(denied["command"].split()[-1] + "/data")
+            for initial, permit in (("same", True), ("ready", True), ("same", False)):
+                with self.subTest(denied=denied, initial=initial, permit=permit), tempfile.TemporaryDirectory() as folder:
+                    (self.root/target).write_text(initial)
+                    untouched.write_text("same")
+                    reviews = []
+                    command = args + (["--store", folder] if STORE else [])
+                    command.extend(["--", "Run the permitted checks and repair failures."])
+                    result = interact(command, lambda body, turn: (dict(text=decide(body, turn)), None), approve)
+                    self.assertEqual(untouched.read_text(), "same")
+                    repair = permit and initial == "same"
+                    if STORE and repair:
+                        # The failed process is an unresolved effect in a durable
+                        # journal. Even an approved repair must not run yet.
+                        self.assertEqual(result["exit"], 1)
+                        self.assertIn("unresolved_effect run=1 request=8 state=published_error blocked_request=10",
+                                      result["diagnostic"])
+                        self.assertEqual(reviews, ["bash", "bash", "apply_edits"])
+                        self.assertEqual((self.root/target).read_text(), initial)
+                        continue
+                    self.assertEqual(result["exit"], 0, result["diagnostic"])
+                    self.assertEqual(result["answer"], "one passed, one denied" if permit else "both denied")
+                    self.assertEqual(reviews, ["bash", "bash"] + (["apply_edits", "bash"] if repair else []))
+                    self.assertEqual((self.root/target).read_text(), "ready" if permit else initial)
+
     def test_log_reference_is_historical(self):
         command = dict(cwd=".", command="sh check.sh")
         (self.root/"check.sh").write_text("printf '%5000s' .\necho end\nexit 7\n")

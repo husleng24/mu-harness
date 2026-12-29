@@ -377,7 +377,15 @@ static mu_result_t describe(void *context, const mu_action_t *a, const mu_record
     int command = named(a, "bash");
     int n = 0;
     mu_result_t rc = MU_OK;
-    if (status == MU_ACTION_DENIED) return MU_OK;
+    if (status == MU_ACTION_DENIED) {
+        /* A denial has no process report. Use at most its short diagnostic
+         * budget to identify the command, never a partial command as a key. */
+        if (command) {
+            if (a->arguments.size <= sizeof(s->detail)) f->key = a->arguments;
+            else f->value = bytes("arguments_omitted=yes");
+        }
+        return MU_OK;
+    }
     if (named(a, "read_evidence")) {
         /* A lookup never reintroduces its historical body as a new result. */
         if (status == MU_ACTION_OK) f->kind = MU_FACT_OMIT;
