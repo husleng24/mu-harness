@@ -8,7 +8,7 @@ jobs:
   regression:
     if: >-
       github.repository == 'husleng24/mu-harness' &&
-      github.actor == 'husleng24' && github.event.before == '3a05cb5828c53d0690b0c8409e7a8cee32e55b62' &&
+      github.actor == 'husleng24' && github.event.before == 'bdb9f44c71e449035526debf1a9d8b28593b24c1' &&
       github.run_attempt == 1 && github.ref == 'refs/heads/bench/r34-controls-01'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -29,12 +29,19 @@ jobs:
           test "$(uname -m)" = x86_64
           test "$(id -un)" = runner
           test -c /dev/kvm
+          export PATH=/usr/local/bin:/usr/bin:/bin
+          command -v cmake || { sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends cmake; }
+          command -v ctest
+          cmake --version
           cd source
           git rev-parse HEAD
           python3 --version
           log=$(mktemp)
           rc=0
-          env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 /bin/bash ../r67-baseline.sh >"$log" 2>&1 || rc=$?
+          env -i PATH=/usr/local/bin:/usr/bin:/bin LC_ALL=C.UTF-8 /bin/bash ../r67-baseline.sh >"$log" 2>&1 || rc=$?
           grep -E '^(100% tests|[0-9]+% tests|Total Test time|[AB] failed check|Ran [0-9]+ tests|OK$|The following tests FAILED|[[:space:]]*[0-9]+ - [a-zA-Z0-9_]+ \(|CMake Error|.*[.]c:[0-9]+:[0-9]+: error:|AssertionError|FAILED \()' "$log" || true
+          if [ "$rc" != 0 ]; then
+            tail -25 "$log" | sed -E 's@/home/runner/[^ ]+@<work>@g; s@/tmp/[^ ]+@<tmp>@g'
+          fi
           rm -f "$log"
           exit "$rc"
