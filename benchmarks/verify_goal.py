@@ -67,7 +67,7 @@ METER_FIELDS = ('id', 'model', 'reserved', 'charged', 'input', *RATES, 'settled'
 PROTOCOL = 'R41/Codex/darwin/protocol'
 # Index limits only. Each attempt after the first also needs its own proof,
 # predecessor and explicit consent in amendment_links.
-ADDITIONAL = {'R34/D1/A': 3, 'R41/T1/Codex': 4}
+ADDITIONAL = {'R34/D1/A': 3, 'R41/T1/Codex': 5}
 TRIALS = range(1, max(ADDITIONAL.values())+1)
 A_SUITES = ('R34/A/linux', 'R34/A/darwin')
 

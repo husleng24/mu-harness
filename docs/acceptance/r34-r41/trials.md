@@ -652,3 +652,9 @@ Mac 临时密钥已删除。[托管作业](evidence/runner-t1-codex-4.json)已�
 3. [预检回执](evidence/transport-t1-codex-5.json)和[作业摘要](evidence/runner-codex-batch-5.json)的文件 SHA-256 分别以 `0ba64d9b` 和 `0bb11a6f` 开头。重算了临时分支完整树、工作流及三份本地源码摘要。执行 `python3 -B benchmarks/goal/test_batch_fault.py` 与 `python3 -B benchmarks/goal/test_protocol_check.py`，7 项和 6 项均通过。可由仓库内的脱敏文件复核分段、反馈、判题、回收与未授权拒绝。
 
 本次只验证已保存响应的恢复和合成控制路径。此前握手 EOF 的外部原因仍未确定，也不能推断长程实测中断时均能恢复。编号 5 标识拟使用此次预检的位置。实际模型请求为零，未登记第五次替代，未改变正式结果。全轮仍为 1267 个请求、¥18.35649712，未决扣费为零。`python3 -B benchmarks/verify_goal.py docs/acceptance/r34-r41` 退出 1，仍缺七个有效结果和最终汇总。
+
+### 第五次替代的条件检查
+
+在 `8ec4f60` 上离线测试，原检查器拒绝第五次索引和对应的 T1 判题树。修改后仅该位置可识别第五次，且必须单独核对新批准、原始试次、第四次已关账中断、合成预检及托管作业。第四次后有多次准备失败与交付构建，预检的 Git 父提交为 `772750c`。计费前序仍是[第四次中断](evidence/trial-r41-t1-codex-4.json)，摘要以 `5470ae18` 开头。没有修改授权范围、费用上限、判题条件或实际登记记录。
+
+运行 `python3 -B benchmarks/goal/test_protocol_check.py`、`python3 -B benchmarks/goal/test_hosted_proof.py` 和 `python3 -B benchmarks/goal/test_batch_fault.py`，分别通过 7、10、7 项。用内存夹具验证匹配的链条，并拒绝复用旧预检、错误前序、金额变化和超出范围的试次。再用原始清单只读检查 `next_position`，T1/Codex 第五次返回 `no approved replacement`，第六次返回 `invalid attempt`，T2/Pi 和 T3/Codex 均返回 `not the next first attempt`。未读取或发送后续题面。

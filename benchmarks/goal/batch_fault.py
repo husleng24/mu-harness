@@ -206,14 +206,18 @@ def format_preflight(root, item, auth, pre):
 
 
 def read_preflight(root, item, auth, pre):
-    """Only the charge following the first verified format preflight may be replaced."""
-    older = v.artifact(root, 'evidence/trial-r41-t1-codex-3.json', item['previous_sha256'])
-    stopped = v.parse(v.evidence_bytes(root, 'evidence/interrupted-t1-codex-3.json'))
+    """Bind each saved-read rehearsal to its immediately preceding paid interruption."""
+    trial = auth['trial']
+    v.require(trial == item['trial'] and trial in (4, 5), 'unsupported read preflight')
+    older = v.artifact(root, f'evidence/trial-r41-t1-codex-{trial-1}.json', item['previous_sha256'])
+    stopped = v.parse(v.evidence_bytes(root, f'evidence/interrupted-t1-codex-{trial-1}.json'))
     v.require(auth['previous_sha256'] == item['previous_sha256'] and older['trace_sha256'] == v.object_digest(stopped)
-              and auth['preflight'] == 'evidence/transport-t1-codex-4.json'
-              and pre['deployment']['before'] == stopped['ready']['head'] and pre['deployment']['diagnostic'] is True,
+              and auth['preflight'] == f'evidence/transport-t1-codex-{trial}.json'
+              and pre['deployment']['diagnostic'] is True,
               'different saved read preflight')
-    _saved_reply(pre)
+    if trial == 4:
+        v.require(pre['deployment']['before'] == stopped['ready']['head'], 'different prior deployment')
+        _saved_reply(pre)
     return _verified_job(root, auth, pre)
 
 
@@ -226,6 +230,8 @@ def _saved_reply(pre):
 
 def parallel_preflight(root, pre, job):
     """Verify the D1 rehearsal independently of any later T1 replacement approval."""
+    # Failed attachment jobs and delivery builds separate the paid interruption
+    # from this rehearsal. Check the last cancelled attachment as its parent.
     prior = v.parse(v.evidence_bytes(root, 'evidence/runner-codex-batch-5-attach2.json'))
     deploy = pre['deployment']
     v.require(prior['conclusion'] == 'cancelled' and prior['head_sha'] == deploy['before']
@@ -240,6 +246,8 @@ def parallel_preflight(root, pre, job):
 
 def _verified_job(root, auth, pre):
     job = v.artifact(root, 'evidence/runner-codex-batch-'+str(auth['trial'])+'.json', auth['job_sha256'])
+    if auth['trial'] == 5:
+        return parallel_preflight(root, pre, job)
     return _completed_batch(pre, job)
 
 

@@ -3,6 +3,7 @@ from copy import deepcopy
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from goal import protocol_check as pc
@@ -87,6 +88,46 @@ class Protocol(unittest.TestCase):
                 pc.verify(ROOT, self.plan, self.prior, self.row, changed)
         with self.assertRaises(ValueError):
             pc.verify(ROOT, self.plan, [], self.row, self.data)
+
+    def test_parallel_rehearsal_requires_a_distinct_amendment(self):
+        from goal import hosted_proof
+        # Exercise the admission check in memory. Never publish test consent or open a ledger.
+        plan = self.plan
+        plan['amendments'] = [a for a in plan['amendments'] if a.get('trial') != 5]
+        prior, = [a for a in plan['amendments'] if a.get('trial') == 4 and a['position'] == pc.POSITION]
+        digest = v.sha(v.evidence_bytes(ROOT, 'evidence/trial-r41-t1-codex-4.json'))
+        preflight = 'evidence/transport-t1-codex-5.json'
+        proof = dict(position=pc.POSITION, trial=5, previous_sha256=digest, original_sha256=prior['original_sha256'],
+                     plan_sha256=plan['plan_sha256'], approval_sha256=plan['approval']['sha256'],
+                     total_units=plan['policy']['total_units'], consent='unit test only',
+                     preflight=preflight, preflight_sha256=v.sha(v.evidence_bytes(ROOT, preflight)),
+                     job_sha256=v.sha(v.evidence_bytes(ROOT, 'evidence/runner-codex-batch-5.json')))
+        entry = dict(prior, trial=5, previous_sha256=digest, authorization='evidence/unit-test-only.json',
+                     authorization_sha256=v.sha(v.canonical(proof).encode()))
+        read = v.evidence_bytes
+
+        def check(**edits):
+            raw = v.canonical(dict(proof, **edits)).encode()
+            def fixture(root, path):
+                return raw if path == entry['authorization'] else read(root, path)
+            with patch.object(v, 'evidence_bytes', fixture):
+                return hosted_proof.amendment(ROOT, plan, dict(entry, authorization_sha256=v.sha(raw)))
+
+        with self.assertRaises(ValueError):
+            v.check_replacement(plan, pc.POSITION, 5, digest)
+        plan['amendments'].append(entry)
+        v.check_replacement(plan, pc.POSITION, 5, digest)
+        self.assertEqual(check(), '52421100902')
+        old = v.artifact(ROOT, prior['authorization'], prior['authorization_sha256'])
+        for edits in (dict(consent=''), dict(previous_sha256=prior['previous_sha256']),
+                      dict(preflight=old['preflight'], preflight_sha256=old['preflight_sha256'],
+                           job_sha256=old['job_sha256']),
+                      dict(job_sha256='0'*64), dict(trial=4), dict(total_units=proof['total_units']+1)):
+            with self.subTest(fields=list(edits)), self.assertRaises(ValueError):
+                check(**edits)
+        plan['amendments'].append(dict(entry, trial=6, authorization_sha256='1'*64, previous_sha256='2'*64))
+        with self.assertRaises(ValueError):
+            v.amendment_links(plan)
 
 
 if __name__ == '__main__':

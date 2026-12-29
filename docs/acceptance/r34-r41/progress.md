@@ -15,6 +15,8 @@
 
 ## 恢复检查
 
+- 2026-12-29 `8ec4f60` 后将[并发读取预检](trials.md#第五次替代的条件检查)接入替代试次证据检查。原始登记表和正式结果未改。无新增批准时 `next_position` 拒绝第五次、拒绝第六次并阻止越过 T1。六组离线回归 37/427/395/27/19/3 全部通过。总检仍退出 1，17/24 有效，未新增费用或预留。恢复时先核对 `python3 -IB benchmarks/goal/codex_batch.py status "$private"`。若获第五次单独批准，按第 4 节关联原始试次、第四次中断和本次预检，复核服务条件与余额后才可派发。
+
 - 2026-12-29 在 `main` 的 `642d82e` 恢复。合并后的树与 `269002e` 一致，交付版与研究版仍分开记录。本树的 4 个未跟踪 `.DS_Store` 和 5 份研究草稿均未改动。[合成作业](trials.md#合并后复验)已清理，无模型派发。25 条账本记录均已关闭，累计 ¥18.35649712，剩余 ¥11.64350288，无预留。第四次末项执行结果仍未知，关联的客机已销毁，禁止重放。总检 `PARTIAL`，有效 17/24。
   - `python3 -B benchmarks/test_verify_goal.py` 通过 37 项。`python3 -B -m unittest discover -s "$suite"` 依次检查 `benchmarks/goal`、`benchmarks/clients`、`benchmarks/diagnosis`、`tests/guest`、`tests/restricted`，分别通过 426、395、27、19、3 项。六组共 907 项通过。
   - 先运行 `python3 -IB benchmarks/goal/codex_batch.py status "$private"` 复核原账本。仅新授权可登记第五次替代，须绑定第四次中断和本次预检，核对冻结时段、模型、价格和预算后才能派发。尚未登记或启动第五次，不能跳过 T1/Codex。后续顺序为 T2 的 Pi、Codex、F，再到 T3 的 Codex、F、Pi，最后汇总并总检。

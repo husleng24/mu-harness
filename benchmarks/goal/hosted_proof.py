@@ -57,7 +57,8 @@ def check(proof, data, policy, *, selected=None):
     if version == 'Codex':
         from clients import hosted_job
         tree = hosted_job.T1_BATCH if data['task'] == 'T1' else hosted_job.BATCH
-        v.require(data['trial'] in ((2, 3, 4) if data['task'] == 'T1' else (1,))
+        trials = range(2, v.ADDITIONAL['R41/T1/Codex']+1) if data['task'] == 'T1' else (1,)
+        v.require(v.integer(data['trial'], 1) in trials
                   and proof['deployment'].get('batch_tree_sha256') == tree.hex(),
                   'different Codex supervisor or grader')
     else:
@@ -202,7 +203,7 @@ def amendment(root, plan, item):
     if item['position'] == 'R41/T1/Codex' and auth['trial'] == 3:
         from . import batch_fault
         return batch_fault.format_preflight(root, item, auth, pre)
-    if item['position'] == 'R41/T1/Codex' and auth['trial'] == 4:
+    if item['position'] == 'R41/T1/Codex' and auth['trial'] in (4, 5):
         from . import batch_fault
         return batch_fault.read_preflight(root, item, auth, pre)
     if auth['trial'] == 3:

@@ -148,11 +148,15 @@ class HostedProof(unittest.TestCase):
         from clients import hosted_job
         for item in (self.ready, self.link):
             item['mode'] = 'trial'
-        for task, tree in [('T1', hosted_job.T1_BATCH), ('T2', hosted_job.BATCH), ('T3', hosted_job.BATCH)]:
-            self.data.update(task=task, version='Codex', trial=2 if task == 'T1' else 1)
+        for task, trial, tree in [('T1', 2, hosted_job.T1_BATCH), ('T1', 5, hosted_job.T1_BATCH),
+                                  ('T2', 1, hosted_job.BATCH), ('T3', 1, hosted_job.BATCH)]:
+            self.data.update(task=task, version='Codex', trial=trial)
             self.deployment.update(slot=task, client='codex', product='B', batch_tree_sha256=tree.hex())
             self.data['proof_sha256'] = v.object_digest(self.proof)
             hosted_proof.check(self.proof, self.data, self.policy, selected='B')
+            with self.assertRaises(ValueError):
+                hosted_proof.check(self.proof, dict(self.data, trial=6 if task == 'T1' else 5),
+                                   self.policy, selected='B')
             for wrong in (None, hosted_job.FINAL['B'].hex()):
                 self.deployment['batch_tree_sha256'] = wrong
                 self.data['proof_sha256'] = v.object_digest(self.proof)
