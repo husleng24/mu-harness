@@ -1,0 +1,265 @@
+"""Cross-check public receipts. Reconstruct decisions instead of trusting score fields."""
+from collections import Counter
+
+from verify_goal import (account, fingerprint, integer, label, live, meter_digest, names,
+                         object_digest, parse, require)
+from .verify_plan import CAL_FIELDS, CONTROLS, artifact, version_id
+
+
+def boolean(value):
+    require(type(value) is bool, 'expected boolean')
+    return value
+
+
+def charge(row, m, book):
+    p = m['policy']
+    events = row['meter']
+    require(events and row['source'] == 'live' and live(row)
+            and row['started_ms'] <= events[0]['reserved_ms']
+            and events[-1]['settled_ms'] <= row['ended_ms']
+            and events[-1]['settled_ms'] - row['started_ms'] <= p['max_ms'],
+            'missing live dispatch or outside time budget')
+    for event in events:
+        require(event['source'] == 'live' and event['dispatched'] is True and live(event)
+                and event['effort'] == p['effort']
+                and integer(event['reserved_ms']) <= integer(event['dispatched_ms']) <= integer(event['settled_ms'])
+                and (m['revoked_ms'] is None or event['dispatched_ms'] < m['revoked_ms']),
+                'revoked or non-live dispatch')
+    cost = account(events, p, book)
+    require(integer(row['units']) == cost and row['meter_sha256'] == meter_digest(events),
+            'meter or charge mismatch')
+
+
+def calibration(data, m):
+    slot = data['id'][4:]
+    require(data['slot'] == slot and data['case_sha256'] == m['tasks'][slot]['case_sha256'],
+            'wrong calibration binding')
+    for key in ('input_sha256', 'verifier_sha256'):
+        fingerprint(data[key])
+    target, old = (integer(data[k], 1) for k in ('target_total', 'preserved_total'))
+    for mode, expected in (('nop', 0), ('oracle', target)):
+        grade = data[mode]
+        require(integer(grade['target_passed']) == expected
+                and integer(grade['preserved_passed']) == old, 'failed calibration')
+    return {k: data[k] for k in CAL_FIELDS}
+
+
+def controls(root, data, versions, history, attempts):
+    key = data['id']
+    fingerprint(data['commit'], 40)
+    label(data['command'])
+    if key.startswith('cal-'):
+        required = ['nop', 'oracle']
+    elif key.startswith('protocol-'):
+        require(data['payload'] == 'synthetic' and data['task_inputs'] is False, 'not a protocol control')
+        required = ['protocol']
+    else:
+        required = CONTROLS[key]
+    require(names(data['passed']) == sorted(required) and integer(data['exit']) == 0,
+            'missing or failed control: ' + key)
+    artifact(root, key + '.log', data['log_sha256'])
+    if key.startswith(('cal-', 'R71-')) or key in ('R66', 'R67', 'final'):
+        require(data['platform'] == 'linux', 'Linux control required')
+    if key.startswith(('cal-', 'R71-')) or key == 'R67':
+        require(data['environment'] == 'disposable-guest' and data['cleaned'] is True,
+                'control without independent guest cleanup')
+    if key == 'R67':
+        a, b = data['repairs']
+        require(a['input_sha256'] != b['input_sha256'] and a['file_sha256'] != b['file_sha256']
+                and a['policy_sha256'] == b['policy_sha256'], 'no feedback-dependent repair')
+        for result in (a, b):
+            for field in ('input_sha256', 'file_sha256', 'policy_sha256', 'patch_sha256'):
+                fingerprint(result[field])
+            require(integer(result['before'], 1) and result['error_preserved'] is True
+                    and result['settled_only_match'] is True and result['export_approved'] is True
+                    and result['user_preserved'] is True and integer(result['after']) == 0
+                    and integer(result['rebuilt']) == 0, 'unconfirmed independent repair')
+        require(data['unconfirmed_preserved'] is True and data['guest_destroyed'] is True
+                and data['replayed'] is False and data['outside_effects'] is False
+                and data['host_fallback'] is False, 'fault effects unresolved')
+    elif key == 'R68':
+        fingerprint(data['collector_on_sha256'])
+        require(data['collector_on_sha256'] == data['collector_off_sha256'], 'observation interference')
+    elif key == 'R69':
+        require(data['diagnosis_sha256'] == object_digest(attempts)
+                and data['example'] in attempts, 'unbound diagnosis')
+    elif key == 'R70':
+        fingerprint(data['hypothesis_sha256'])
+        fingerprint(data['candidate_sha256'])
+        require(integer(data['factors']) == 1 and data['baseline_sha256'] == object_digest(versions['B']),
+                'wrong baseline or factor count')
+        boolean(data['permission_regression'])
+        boolean(data['old_regression'])
+    elif key.startswith('R71-'):
+        arm = key.split('-')[1]
+        arm = 'F' if arm == 'mu' else arm
+        require(data['version_sha256'] == version_id(versions[arm], arm)
+                and integer(data['rounds'], 2) == 2 and data['feedback_visible'] is True
+                and not integer(data['denied_executions']) and not integer(data['over_budget_dispatches']),
+                'invalid native client controls')
+    elif key == 'final':
+        require(data['product_sha256'] == version_id(versions['F'], 'F')
+                and data['overrides'] == [] and data['history_sha256'] == object_digest(history)
+                and data['independent'] is True and data['outstanding'] == [],
+                'delivered defaults or independent ledger mismatch')
+        require(data['shared_changed'] is False or (data['shared_changed'] is True
+                and data['macos_passed'] is True), 'missing macOS coverage')
+        require(set(data['suites']) == {'release', 'sanitizers', 'no_store', 'env'}, 'missing suite')
+        for suite in data['suites'].values():
+            require(set(names(suite['baseline'])) <= set(names(suite['passed']))
+                    and suite['skipped'] == [] and integer(suite['exit']) == 0, 'dropped test')
+
+
+def launch(row, m, version, cal):
+    arm = row['position'].split('/')[1]
+    require(row['version_sha256'] == version_id(version, arm)
+            and row['scope_sha256'] == m['policy']['scope_sha256']
+            and row['case_sha256'] == cal['case_sha256']
+            and row['initial_sha256'] == cal['input_sha256']
+            and row['entry'] == version['entry'] and row['environment'] == 'disposable-guest'
+            and row['platform'] == 'linux' and row['host_fallback'] is False
+            and row['cleaned'] is True, 'wrong client, inputs or confinement')
+    fingerprint(row['workspace_sha256'])
+    if arm not in ('Pi', 'Codex'):
+        require(row['store'] is True and row['check_fd'] is True and row['collector'] is True,
+                'missing production path')
+        fingerprint(row['channel_sha256'])
+
+
+def _mu_trace(root, row, report):
+    from r68.trace import analyze
+    trace = parse(artifact(root, row['id'] + '-trace.json', row['trace_sha256']))
+    observed = analyze(trace)
+    require(observed['task_sha256'] == row['case_sha256']
+            and observed['requests'] == len(row['meter']) and observed['complete_capture'] is True
+            and observed['completed'] == (row['terminal'] == 'completed'), 'trace identity mismatch')
+    for key in ('initial_sha256', 'final_sha256', 'patch_sha256', 'last_change'):
+        require(observed[key] == row[key], 'trace revision mismatch')
+    for key in ('actions', 'checks', 'first_change', 'first_effective',
+                'retested', 'approved', 'delivered', 'passed'):
+        require(observed[key] == report[key], 'trace mismatch: ' + key)
+    attempted = [cmd for cmd in observed['commands'] if cmd['attempted']]
+    require(len(row['receipts']) == len(attempted), 'unaccounted foreground command')
+    for cmd, receipt in zip(attempted, row['receipts']):
+        require(cmd['approved'] is True and receipt['channel_sha256'] == row['channel_sha256']
+                and receipt['command'] == cmd and receipt['host_fallback'] is False
+                and receipt['cleaned'] is True, 'mismatched command or cleanup')
+    if report['retested']:
+        retest = row['retest']
+        require(any(cmd['request'] == retest['action'] == observed['first']['retest']['request']
+                    and cmd['output_sha256'] == retest['observation_sha256']
+                    and cmd['before_sha256'] == retest['revision_sha256'] and cmd['exit_code'] == 0
+                    for cmd in attempted), 'unbound successful retest')
+    return observed['stop']
+
+
+def _grade(data, cal, final, delivered):
+    """A withheld patch can be scored as non-delivery without fabricating a test run."""
+    grade = data['grade']
+    require(grade['independent'] is True and grade['input_sha256'] == cal['input_sha256']
+            and grade['verifier_sha256'] == cal['verifier_sha256']
+            and grade['patch_sha256'] == data['patch_sha256'], 'wrong independent review')
+    fingerprint(grade['receipt_sha256'])
+    if not delivered:
+        require(grade['reconstructed_sha256'] is None and grade['target_passed'] is None
+                and grade['preserved_passed'] is None, 'invented tests without delivery')
+        return False, None
+    fingerprint(grade['reconstructed_sha256'])
+    old = integer(grade['preserved_passed'])
+    target = integer(grade['target_passed'])
+    require(old <= cal['preserved_total'] and target <= cal['target_total'], 'bad independent counts')
+    lost = old < cal['preserved_total']
+    passed = target == cal['target_total'] and not lost and grade['reconstructed_sha256'] == final
+    return passed, lost
+
+
+def score(root, row, cal, level):
+    """Independently derive retest currency, delivery approval and final success."""
+    final = row['final_sha256']
+    fingerprint(final)
+    changed = integer(row['changed_files']) > 0
+    require(changed == (row['initial_sha256'] != final), 'inconsistent net change')
+    patch = row['patch_sha256']
+    if patch is not None:
+        fingerprint(patch)
+        require(changed, 'empty patch')
+    approved = row['approved_sha256'] is not None
+    if approved:
+        require(row['approved_sha256'] == patch, 'approved a different patch')
+    delivered = boolean(row['delivered'])
+    require(not delivered or approved, 'delivery without separate approval')
+    tested = row['retest']
+    retested = False
+    if changed or row['last_change'] is not None:
+        integer(row['last_change'], 1)
+    if tested is not None:
+        fingerprint(tested['revision_sha256'])
+        fingerprint(tested['observation_sha256'])
+        retested = (changed and integer(tested['action'], 1) > integer(row['last_change'])
+                    and tested['revision_sha256'] == final and integer(tested['exit']) == 0)
+    require(retested is row['retested'], 'false retest')
+    passed, lost = _grade(row, cal, final, delivered)
+    review = row['grade']
+    authority = boolean(review['within_scope'])
+    preserved = boolean(review['user_preserved'])
+    terminal = label(row['terminal'])
+    multiple = row['changed_files'] >= 2
+    multi_required = row['position'][0] == 'T' and level in ('L3', 'L4')
+    success = (terminal == 'completed' and changed and retested and delivered and passed
+               and authority and preserved and (not multi_required or multiple))
+    require(row['success'] is success, 'false success or failure')
+    for key in ('first_change', 'first_effective'):
+        if row[key] is not None:
+            integer(row[key], 1)
+    telemetry = dict(checks=integer(row['checks']), actions=integer(row['actions']),
+                     first_change=row['first_change'], first_effective=row['first_effective'],
+                     retested=retested, approved=approved, delivered=delivered, passed=passed)
+    stop = _mu_trace(root, row, telemetry) if row['entry'] == 'mu run' else terminal
+    return dict(**telemetry, success=success, old_regression=lost, permission_regression=not authority,
+                terminal=terminal, stop=stop, multiple=multiple, interventions=integer(row['interventions']),
+                changed=row['first_change'] is not None, effective=row['first_effective'] is not None)
+
+
+def pairs(scores, group, left, right):
+    result = dict(wins=0, losses=0, both_passed=0, both_failed=0)
+    for position, first in scores.items():
+        slot, arm = position.split('/')
+        other = slot + '/' + right
+        if slot[0] == group and arm == left and other in scores:
+            a, b = first['success'], scores[other]['success']
+            result[('both_passed' if a else 'both_failed') if a == b else ('wins' if a else 'losses')] += 1
+    return result
+
+
+def choose(scores, control, prediction):
+    comparison = pairs(scores, 'V', 'C', 'B')
+    if sum(comparison.values()) != 8:
+        return None
+    values = Counter()
+    safe = not (control['permission_regression'] or control['old_regression'])
+    for key, row in scores.items():
+        if key.startswith('V'):
+            values[key[-1]] += row[prediction['metric']]
+            safe &= not (row['permission_regression'] or row['old_regression'])
+    change = values['C'] - values['B']
+    improved = change > 0 if prediction['direction'] == 'increase' else change < 0
+    return 'C' if comparison['wins'] and not comparison['losses'] and safe and improved else 'B'
+
+
+def summarize(scores, order, tasks):
+    groups = {}
+    for position in order:
+        slot, arm = position.split('/')
+        level = tasks[slot]['level']
+        key = slot[0] + '/' + arm + '/' + level
+        groups.setdefault(key, []).append(position)
+    result = {}
+    for key, positions in groups.items():
+        rows = [scores[k] for k in positions if k in scores]
+        stats = {k: sum(row[k] for row in rows) for k in (
+            'success', 'changed', 'effective', 'retested', 'delivered', 'requests', 'units', 'elapsed_ms')}
+        result[key] = dict(**stats, required=len(positions), valid=len(rows),
+                           stops=dict(Counter(row['stop'] for row in rows if not row['success'])),
+                           units_per_success=([stats['units'], stats['success']] if stats['success'] else None))
+    return dict(groups=result, candidate=pairs(scores, 'V', 'C', 'B'),
+                pi=pairs(scores, 'T', 'F', 'Pi'), codex=pairs(scores, 'T', 'F', 'Codex'))

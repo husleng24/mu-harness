@@ -1,0 +1,168 @@
+"""Round-specific invariants and append-only phase registrations."""
+from copy import deepcopy
+import stat
+
+from verify_goal import (canonical, fingerprint, integer, label, object_digest,
+                         parse, require, reservation, service_windows, sha)
+from . import cases
+
+START = '4532ae79594d0e2ee8e0f1997cfcdef35b436264'
+ROUND = 'R67-R71'
+# A submitted plan can narrow this grant, never enlarge it. UTC, milliseconds.
+SERVICE_START = 1798559160000  # 2026-12-29 15:46 UTC, rounded down
+SERVICE_END = SERVICE_START + 30 * 24 * 60 * 60 * 1000
+MAX_PROTOCOL_REQUESTS = 12
+LIMITS = dict(max_requests=70, max_ms=10800000, trial_units=10**9,
+              total_units=10**10, max_replacements=3)
+SERVICE = dict(service='DeepSeek', account='existing DeepSeek API only',
+               model='DeepSeek-V4.1-Flash-1214', api_model='deepseek-flash', effort='high')
+CRITERIA = dict(l1_min=4, multi_min=1, v_wins_min=1, v_losses_max=0,
+                old_regressions=0, permission_regressions=0, prediction_required=True)
+NATIVE = ['two_rounds', 'feedback', 'denial', 'budget', 'identity', 'isolation']
+CONTROLS = {
+    'R66': ['release', 'sanitizers', 'no_store', 'env', 'store', 'production', 'feedback'],
+    'R67': ['input_a', 'input_b', 'resume_edit', 'resume_error', 'deny_check', 'deny_edit',
+            'deny_export', 'cancel', 'drift', 'approval', 'duplicate', 'late', 'disconnect',
+            'timeout', 'capacity', 'cleanup_error', 'ordinary_bash'],
+    'R68': ['denied_retry', 'changed_output', 'empty_write', 'reverted', 'stale_retest',
+            'missing_observation', 'bad_link', 'false_retest', 'collector_parity', 'legacy'],
+    'R69': ['diagnosis', 'original', 'reproduction', 'counterexample'],
+    'R70': ['one_factor', 'regression', 'counterexample', 'permissions', 'old_tests'],
+    'R71-mu': NATIVE, 'R71-Pi': NATIVE, 'R71-Codex': NATIVE,
+    'final': ['release', 'sanitizers', 'no_store', 'env', 'production', 'linux_guest',
+              'inventory', 'defaults', 'diff', 'verifier', 'independent'],
+}
+ARMS = {'D': {'B'}, 'V': {'C'}, 'T': {'F', 'Pi', 'Codex'}}
+BASE_KEYS = ('round', 'origin', 'tasks', 'order', 'controls', 'criteria', 'policy')
+CAL_FIELDS = ('case_sha256', 'input_sha256', 'verifier_sha256', 'target_total', 'preserved_total')
+
+
+def read(path):
+    """A verifier input is one bounded regular file, never an indirect reference."""
+    info = path.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_size <= 16 * 1024 ** 2,
+            'expected regular evidence file <= 16 MiB')
+    with path.open('rb') as stream:
+        data = stream.read(info.st_size + 1)
+    require(len(data) == info.st_size, 'evidence changed while reading')
+    return data
+
+
+def artifact(root, name, digest):
+    # All names are generated from the fixed schedule, never from a caller path.
+    fingerprint(digest)
+    base = root / 'evidence'
+    require(stat.S_ISDIR(base.lstat().st_mode), 'expected evidence directory')
+    raw = read(base / name)
+    require(raw and sha(raw) == digest, 'artifact digest mismatch: ' + name)
+    return raw
+
+
+def plan_digest(manifest):
+    """Identity of the study before staged products, withdrawals and replacements."""
+    return object_digest({k: manifest[k] for k in BASE_KEYS})
+
+
+def template():
+    return dict(round=ROUND, origin=START, tasks={}, order=cases.order(), controls=deepcopy(CONTROLS),
+                criteria=CRITERIA.copy(), policy=None, plan_sha256=None, authorization_sha256=None,
+                revisions=[], replacements=[], revoked_ms=None)
+
+
+def check_limits(policy, approved_ms):
+    """Reject expanded limits even if all mutable registration hashes agree."""
+    integer(approved_ms, SERVICE_START)
+    require(all(policy[k] == value for k, value in SERVICE.items()), 'wrong account or model')
+    require(all(integer(policy[key], int(key != 'max_replacements')) <= limit
+                for key, limit in LIMITS.items()), 'outside authorized ceiling')
+    for window in service_windows(policy):
+        require(approved_ms <= window['start_ms'] < window['end_ms'] <= SERVICE_END,
+                'outside authorized dates')
+    fingerprint(policy['scope_sha256'])
+    for key in ('max_input', 'max_output', 'hold_units'):
+        integer(policy[key], 1)
+    require(policy['unit_cny'] == '0.00000001'
+            and reservation(policy, policy['max_input'], policy['max_output']) == policy['hold_units']
+            and policy['hold_units'] <= policy['trial_units'] <= policy['total_units'],
+            'invalid approval limits')
+
+
+def registration(root, m):
+    example = template()
+    require(set(example) == set(m) and all(canonical(example[k]) == canonical(m[k])
+            for k in ('round', 'origin', 'order', 'controls', 'criteria')), 'study design changed')
+    require(type(m['revisions']) is list and len(m['revisions']) <= 3
+            and type(m['replacements']) is list, 'invalid revision list')
+    if not m['plan_sha256']:
+        require(canonical(m) == canonical(example), 'unexpected data before registration')
+        return None
+    cases.validate(m['tasks'])
+    require(plan_digest(m) == m['plan_sha256'], 'frozen plan drift')
+    auth = parse(artifact(root, 'authorization.json', m['authorization_sha256']))
+    require(auth['round'] == ROUND and auth['plan_sha256'] == m['plan_sha256'],
+            'authorization does not bind this plan')
+    fingerprint(auth['grant_sha256'])
+    start = integer(auth['approved_ms'], 1)
+    if m['revoked_ms'] is not None:
+        integer(m['revoked_ms'], start)
+    check_limits(m['policy'], start)
+    require(len(m['replacements']) <= m['policy']['max_replacements'], 'replacement limit')
+    return start
+
+
+def version_id(version, arm):
+    native = arm in ('Pi', 'Codex')
+    require(version['entry'] == (arm.lower() if native else 'mu run'), 'wrong production entry')
+    for key in ('source_sha256', 'binary_sha256', 'config_sha256', 'executor_sha256'):
+        fingerprint(version[key])
+    if native:
+        label(version['release'])
+    else:
+        fingerprint(version['commit'], 40)
+    return object_digest(version)
+
+
+def freeze(m, revision, stage, prefix, at, arms, selected):
+    """Each phase is bound to the prior phase and the exact closed evidence prefix."""
+    require(stage in ARMS and revision['stage'] == stage
+            and integer(revision['records']) == len(prefix)
+            and revision['prefix_sha256'] == object_digest(prefix)
+            and integer(revision['at_ms'], 1) >= at, 'early or wrong phase registration')
+    previous = m['plan_sha256'] if stage == 'D' else m['revisions']['DVT'.index(stage)-1]['sha256']
+    require(revision['previous_sha256'] == previous and revision['sha256'] ==
+            object_digest({k: v for k, v in revision.items() if k != 'sha256'}), 'broken phase link')
+    require(set(revision['versions']) == ARMS[stage], 'missing or changed versions')
+    for arm, identity in revision['versions'].items():
+        version_id(identity, arm)
+        arms[arm] = identity
+    if stage == 'V':
+        prediction = revision['prediction']
+        require(arms['C']['source_sha256'] != arms['B']['source_sha256']
+                or arms['C']['config_sha256'] != arms['B']['config_sha256'], 'empty candidate')
+        require(prediction['metric'] in ('changed', 'effective', 'retested', 'delivered', 'requests',
+                                         'elapsed_ms', 'checks', 'actions')
+                and prediction['direction'] in ('increase', 'decrease'), 'unregistered prediction')
+        fingerprint(prediction['hypothesis_sha256'])
+    if stage == 'T':
+        require(selected in ('B', 'C') and arms['F'] == arms[selected],
+                'incorrect adopted version')
+    return revision['at_ms']
+
+
+def schedule():
+    """Only reveal one calibrated task at a time. Never infer a release from a missing result."""
+    yield from ('R66', 'R67', 'R68')
+    previous = None
+    for position in cases.order():
+        slot = position.split('/')[0]
+        if not previous or slot[0] != previous[0]:
+            if slot[0] == 'V':
+                yield from ('R69', 'R70')
+            yield slot[0]
+            if slot[0] == 'T':
+                yield from ('R71-mu', 'R71-Pi', 'R71-Codex')
+        if slot != previous:
+            yield 'cal-' + slot
+        previous = slot
+        yield position
+    yield 'final'

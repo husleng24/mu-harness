@@ -1,0 +1,43 @@
+test_complete_but_undelivered_or_rejected (r68.test_trace.Replay.test_complete_but_undelivered_or_rejected) ... ok
+test_firsts_and_denominators (r68.test_trace.Replay.test_firsts_and_denominators) ... ok
+test_identical_command_new_output (r68.test_trace.Replay.test_identical_command_new_output) ... ok
+test_late_gap_cannot_preserve_old_retest (r68.test_trace.Replay.test_late_gap_cannot_preserve_old_retest) ... ok
+test_missing_observation_and_lost_feedback (r68.test_trace.Replay.test_missing_observation_and_lost_feedback) ... ok
+test_notice_before_effect_and_rejection (r68.test_trace.Replay.test_notice_before_effect_and_rejection) ... ok
+test_offline_command_and_redacted_error (r68.test_trace.Replay.test_offline_command_and_redacted_error) ... ok
+test_reject_tamper (r68.test_trace.Replay.test_reject_tamper) ... ok
+test_same_command_new_input (r68.test_trace.Replay.test_same_command_new_input) ... ok
+test_undo_and_stale_retest (r68.test_trace.Replay.test_undo_and_stale_retest) ... ok
+test_unknown_instead_of_inference (r68.test_trace.Replay.test_unknown_instead_of_inference) ... ok
+test_validation_and_guards_do_not_count_as_execution (r68.test_trace.Replay.test_validation_and_guards_do_not_count_as_execution) ... ok
+test_capacity_does_not_invent_a_model_turn_or_shown_output (clients.test_attempt_capture.Capture.test_capacity_does_not_invent_a_model_turn_or_shown_output) ... ok
+test_incomplete_and_duplicate_pairs_are_not_recoverable (clients.test_attempt_capture.Capture.test_incomplete_and_duplicate_pairs_are_not_recoverable) ... ok
+test_journal_and_feedback_bindings_are_independent (clients.test_attempt_capture.Capture.test_journal_and_feedback_bindings_are_independent) ... ok
+test_missing_observation_is_unknown_even_after_an_allow (clients.test_attempt_capture.Capture.test_missing_observation_is_unknown_even_after_an_allow) ... ok
+test_only_measured_effects_bound_to_observations (clients.test_attempt_capture.Capture.test_only_measured_effects_bound_to_observations) ... ok
+test_real_submission_gate_and_temporary_journal (clients.test_attempt_capture.Capture.test_real_submission_gate_and_temporary_journal) ... ok
+test_rebuilt_window_requires_raw_observations (clients.test_attempt_capture.Capture.test_rebuilt_window_requires_raw_observations) ... ok
+test_redacted_report_matches_diagnosis_and_ignores_transport_ids (clients.test_attempt_capture.Capture.test_redacted_report_matches_diagnosis_and_ignores_transport_ids) ... ok
+test_replacement_capture_uses_exactly_the_selected_trial_ids (clients.test_attempt_capture.Capture.test_replacement_capture_uses_exactly_the_selected_trial_ids) ... ok
+test_uncut_fourth_turn_binds_terminal_generation_to_the_measured_policy (clients.test_attempt_capture.Capture.test_uncut_fourth_turn_binds_terminal_generation_to_the_measured_policy) ... ok
+test_local_rejections_leave_gaps_without_renumbering (goal.test_native_feedback.NativeFeedback.test_local_rejections_leave_gaps_without_renumbering) ... ok
+test_only_registered_candidate_configuration_enables_extension (goal.test_native_feedback.NativeFeedback.test_only_registered_candidate_configuration_enables_extension) ... ok
+test_original_task_bytes_each_turn (goal.test_native_feedback.NativeFeedback.test_original_task_bytes_each_turn) ... ok
+test_rebuilt_three_groups_link_all_actions_to_their_decisions (goal.test_native_feedback.NativeFeedback.test_rebuilt_three_groups_link_all_actions_to_their_decisions) ... ok
+test_rebuilt_window_requires_raw_proposals_and_results (goal.test_native_feedback.NativeFeedback.test_rebuilt_window_requires_raw_proposals_and_results) ... ok
+test_third_group_is_version_and_byte_bounded (goal.test_native_feedback.NativeFeedback.test_third_group_is_version_and_byte_bounded) ... ok
+test_votes_bind_every_observation (goal.test_native_feedback.NativeFeedback.test_votes_bind_every_observation) ... ok
+
+----------------------------------------------------------------------
+Ran 29 tests in 0.112s
+
+OK
+test_missing_private_evidence_stays_unknown (__main__.Store.test_missing_private_evidence_stays_unknown) ... ok
+test_real_unmodified_host_and_redacted_projection (__main__.Store.test_real_unmodified_host_and_redacted_projection) ... {"collector_off_sha256":"71de4b8e0e59c22b08bd4abe4761179d5a6e082be700a515ec8e3f878d310698","collector_on_sha256":"71de4b8e0e59c22b08bd4abe4761179d5a6e082be700a515ec8e3f878d310698"}
+ok
+test_swapped_vote_wire_and_store (__main__.Store.test_swapped_vote_wire_and_store) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.150s
+
+OK

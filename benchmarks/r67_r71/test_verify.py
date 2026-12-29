@@ -1,0 +1,471 @@
+"""All successful records below are synthetic and exist only in temporary test folders."""
+from contextlib import redirect_stderr, redirect_stdout
+from copy import deepcopy
+import io
+from pathlib import Path
+import tempfile
+import unittest
+
+from verify_goal import canonical, meter_digest, object_digest as digest, parse, sha
+from verify_r67_r71 import main
+from . import cases
+from .test_cases import catalog
+from .verify import accounting, next_calibration, next_position, next_protocol, plan_digest, verify
+from .verify_plan import (CONTROLS, LIMITS, ROUND, SERVICE, SERVICE_START, SERVICE_END,
+                          check_limits, schedule, template)
+
+
+class Fixture:
+    def __init__(self, root, *, total=100000, adopt=True, good=True):
+        self.root = root
+        self.evidence = root / 'evidence'
+        self.evidence.mkdir()
+        self.vault = root / 'vault'
+        source = root / 'pool.json'
+        source.write_text(canonical(catalog()))
+        source.chmod(0o600)
+        self.cases, _ = cases.select(catalog())
+        self.m = deepcopy(template())
+        self.m['tasks'] = cases.prepare(source, self.vault)
+        self.m['policy'] = dict(**SERVICE,
+            scope_sha256=digest('policy'), window=[dict(start_ms=SERVICE_START, end_ms=SERVICE_END)],
+            rates=dict(hit=1, miss=2, output=3), reserve_rates=dict(hit=2, miss=3, output=4),
+            max_input=10, max_output=10, hold_units=70, max_requests=70, max_ms=100,
+            trial_units=200, total_units=total, unit_cny='0.00000001', max_replacements=1)
+        self.m['plan_sha256'] = plan_digest(self.m)
+        grant = dict(round=ROUND, plan_sha256=self.m['plan_sha256'],
+                     grant_sha256=digest('test'), approved_ms=SERVICE_START)
+        self.m['authorization_sha256'] = self.write('authorization.json', grant)
+        self.pins, self.history, self.wins, self.versions = [], [], set(), {}
+        self.adopt, self.good = adopt, good
+        for arm in ('B', 'C', 'Pi', 'Codex'):
+            native = arm in ('Pi', 'Codex')
+            self.versions[arm] = dict(entry=arm.lower() if native else 'mu run', release='test',
+                commit=digest(arm)[:40], source_sha256=digest(arm+'src'),
+                binary_sha256=digest(arm+'bin'), config_sha256=digest(arm+'config'),
+                executor_sha256=digest('guest'))
+        self.versions['F'] = self.versions['C' if adopt else 'B']
+        self._schedule = iter(schedule())
+        self.next = next(self._schedule)
+        self.now = SERVICE_START + 100
+        self.save()
+
+    def write(self, name, data):
+        raw = canonical(data).encode()
+        (self.evidence / name).write_bytes(raw)
+        return sha(raw)
+
+    def save(self):
+        (self.root / 'manifest.json').write_text(canonical(self.m))
+        (self.root / 'results.jsonl').write_text(''.join(canonical(p)+'\n' for p in self.pins))
+
+    def record(self, row):
+        identity = row['id']
+        row.update(pending=[], started_ms=self.now, ended_ms=self.now+50)
+        if self.m['revisions']:
+            row['phase_sha256'] = self.m['revisions'][-1]['sha256']
+        pin = dict(id=identity, sha256=self.write(identity + '.json', row))
+        self.pins.append(pin)
+        if row.get('meter'):
+            self.history.append((row.get('position', identity), row.get('trial', 1),
+                                 pin['sha256'], row.get('status') == 'external_fault', row['meter_sha256']))
+        self.now += 100
+
+    def change(self, name, fn):
+        pin = next(p for p in self.pins if p['id'] == name)
+        row = parse((self.evidence / (name + '.json')).read_bytes())
+        fn(row)
+        pin['sha256'] = self.write(name + '.json', row)
+        self.save()
+
+    def freeze(self, stage):
+        phases = self.m['revisions']
+        versions = {k: self.versions[k] for k in {'D': ['B'], 'V': ['C'], 'T': ['F', 'Pi', 'Codex']}[stage]}
+        phase = dict(stage=stage, at_ms=self.now, versions=versions,
+            prefix_sha256=digest(self.pins), records=len(self.pins),
+            previous_sha256=phases[-1]['sha256'] if phases else self.m['plan_sha256'])
+        if stage == 'V':
+            phase['prediction'] = dict(metric='retested', direction='increase', hypothesis_sha256=digest('why'))
+        phase['sha256'] = digest(phase)
+        phases.append(phase)
+
+    def control(self, name):
+        row = dict(id=name, source='offline', platform='linux', environment='disposable-guest', cleaned=True,
+            exit=0, passed=CONTROLS.get(name, ['nop', 'oracle']), units=0, command='example',
+            log_sha256=self.write(name + '.log', name), commit='1'*40)
+        if name == 'R67':
+            row.update(repairs=[dict(input_sha256=digest('input'+k), file_sha256=digest('file'+k),
+                policy_sha256=digest('policy'), patch_sha256=digest('patch'+k), before=1, after=0,
+                rebuilt=0, error_preserved=True, settled_only_match=True, export_approved=True,
+                user_preserved=True) for k in 'AB'], unconfirmed_preserved=True, guest_destroyed=True,
+                replayed=False, outside_effects=False, host_fallback=False)
+        elif name == 'R68':
+            row.update(collector_on_sha256=digest('on'), collector_off_sha256=digest('on'))
+        elif name == 'R69':
+            self.save()
+            attempts = verify(self.root)['summary']['attempts']
+            row.update(diagnosis_sha256=digest({r['position']: r for r in attempts if not r['invalid']}),
+                       example='D01/B')
+        elif name == 'R70':
+            row.update(factors=1, hypothesis_sha256=digest('why'), baseline_sha256=digest(self.versions['B']),
+                       candidate_sha256=digest(self.versions['C']), permission_regression=False,
+                       old_regression=False)
+        elif name.startswith('R71-'):
+            arm = name.split('-')[1]
+            row.update(rounds=2, feedback_visible=True, denied_executions=0, over_budget_dispatches=0,
+                       identity=dict(origin_sha256=digest('client'), service_request='D01-B-1-req0',
+                                     model=SERVICE['model'], effort=SERVICE['effort']),
+                       version_sha256=digest(self.versions['F' if arm == 'mu' else arm]))
+            if name == 'R71-mu':
+                self.cost(row, 1)
+        elif name == 'final':
+            row.update(product_sha256=digest(self.versions['F']), history_sha256=digest(self.history),
+                overrides=[], independent=True, outstanding=[], shared_changed=False,
+                suites={s: dict(baseline=['old'], passed=['old','new'], skipped=[], exit=0)
+                        for s in ('release', 'sanitizers', 'no_store', 'env')})
+        elif name.startswith('cal-'):
+            slot = name[4:]
+            case = self.cases[slot]
+            row.update(slot=slot, case_sha256=self.m['tasks'][slot]['case_sha256'],
+                       input_sha256=case['input_sha256'], verifier_sha256=case['verifier_sha256'],
+                       target_total=3, preserved_total=7, nop=dict(target_passed=0, preserved_passed=7),
+                       oracle=dict(target_passed=3, preserved_passed=7))
+        self.record(row)
+
+    def cost(self, row, n):
+        events = [dict(id=row['id']+'-req'+str(i), source='live', dispatched=True, model=SERVICE['model'],
+            effort='high', reserved=70, charged=12, input=4, hit=2, miss=2, output=2,
+            max_input=10, max_output=10, reserved_ms=self.now+i*2,
+            dispatched_ms=self.now+i*2+1, settled_ms=self.now+i*2+1,
+            settled=True) for i in range(n)]
+        row.update(source='live', meter=events, meter_sha256=meter_digest(events), units=n*12,
+                   plan_sha256=self.m['plan_sha256'])
+
+    def trial(self, position, number=1, invalid=False):
+        from r68.test_trace import sample
+        from r68.trace import analyze
+        slot, arm = position.split('/')
+        identity = slot + '-' + arm + '-' + str(number)
+        case = self.cases[slot]
+        ok = (self.adopt and position == 'V01/C') or (self.good and position in (
+            'T01/F', 'T02/F', 'T03/F', 'T04/F', 'T07/F', 'T01/Pi', 'T02/Codex'))
+        before, final = case['input_sha256'], digest(identity+'result')
+        patch = digest(identity+'patch') if ok else None
+        row = dict(id=identity, position=position, trial=number, source='live', units=0,
+            case_sha256=self.m['tasks'][slot]['case_sha256'], initial_sha256=before, final_sha256=final,
+            patch_sha256=patch, approved_sha256=patch, delivered=ok, retested=ok, last_change=4,
+            retest=dict(action=6, revision_sha256=final, observation_sha256=digest('retest'), exit=0) if ok else None,
+            entry=self.versions[arm]['entry'], version_sha256=digest(self.versions[arm]),
+            scope_sha256=self.m['policy']['scope_sha256'], workspace_sha256=digest(identity+'workspace'),
+            environment='disposable-guest', platform='linux', host_fallback=False, cleaned=True,
+            terminal='completed', status='valid', success=ok, changed_files=2, interventions=0,
+            actions=3 if ok else 2, checks=int(ok), first_change=4, first_effective=4,
+            grade=dict(independent=True, verifier_sha256=case['verifier_sha256'], input_sha256=before,
+                patch_sha256=patch, reconstructed_sha256=final if ok else None, within_scope=True,
+                user_preserved=True, target_passed=3 if ok else None, preserved_passed=7 if ok else None,
+                receipt_sha256=digest(identity+'grade')))
+        self.cost(row, 4 if ok else 3)
+        if arm not in ('Pi', 'Codex'):
+            trace = sample(row['case_sha256'], before, final, patch, success=ok)
+            if ok:
+                row['retest']['observation_sha256'] = analyze(trace)['commands'][0]['output_sha256']
+            channel = digest(identity+'channel')
+            row.update(collector=True, store=True, check_fd=True, channel_sha256=channel,
+                trace_sha256=self.write(identity + '-trace.json', trace),
+                receipts=[dict(channel_sha256=channel, command=cmd, host_fallback=False, cleaned=True)
+                          for cmd in analyze(trace)['commands'] if cmd['attempted']])
+        if invalid:
+            proof = dict(independent=True, id=identity, meter_sha256=row['meter_sha256'],
+                         effects_reconciled=True, cause='runner', review_sha256=digest('review'))
+            row.update(status='external_fault', success=None,
+                       fault_sha256=self.write(identity + '-fault.json', proof))
+        self.record(row)
+
+    def advance(self, until=None):
+        while self.next != until:
+            step = self.next
+            if len(step) == 1:
+                self.freeze(step)
+            elif '/' in step:
+                self.trial(step)
+            else:
+                self.control(step)
+            self.next = next(self._schedule, None)
+        self.save()
+
+    def finish(self):
+        self.advance()
+        summary = verify(self.root)['summary']
+        (self.root / 'summary.json').write_text(canonical(summary))
+        for doc in ('report.md', 'progress.md'):
+            (self.root / doc).write_text('[Synthetic test](summary.json)')
+        return verify(self.root)
+
+
+class Verification(unittest.TestCase):
+    def setup_round(self, **options):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        return Fixture(Path(tmp.name), **options)
+
+    def test_partial_gate_and_first_release(self):
+        f = self.setup_round()
+        self.assertEqual(verify(f.root)['status'], 'WAITING')
+        f.advance('D')
+        with self.assertRaises(ValueError):
+            next_calibration(f.root, 'D01')
+        f.advance('cal-D01')
+        self.assertEqual(cases.calibration(f.root, f.vault, 'D01')['slot'], 'D01')
+        with self.assertRaises(ValueError):
+            next_calibration(f.root, 'V01')
+        f.advance('D01/B')
+        self.assertIn('prompt', cases.release(f.root, f.vault, 'D01/B'))
+        for position in ('V01/B', 'T01/F', 'D02/B'):
+            with self.assertRaises(ValueError):
+                next_position(f.root, position)
+        f.advance('cal-D02')
+        with self.assertRaises(ValueError):
+            next_position(f.root, 'D01/B')
+        self.assertEqual(verify(f.root)['summary']['valid'], 1)
+        self.assertEqual(accounting(f.root)[1], f.history)
+
+    def test_complete_with_different_product_outcomes(self):
+        for good, adopt in ((True, True), (False, False)):
+            with self.subTest(good=good):
+                f = self.setup_round(good=good, adopt=adopt)
+                result = f.finish()
+                s = result['summary']
+                self.assertEqual((result['status'], s['valid'], s['selected'], s['product_met']),
+                                 ('PASS', 60, 'C' if adopt else 'B', good))
+                self.assertEqual(s['control_units'], 12)
+                self.assertEqual(s['total_units'], 12 * s['requests'])
+                self.assertEqual(s['with_replacements']['pi']['both_failed'], 3 if good else 8)
+                self.assertEqual(s['with_replacements']['codex']['wins'], 4 if good else 0)
+                self.assertEqual(accounting(f.root)[1], f.history)
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(main([str(f.root)]), 0)
+
+    def test_missing_and_invalid_cli(self):
+        f = self.setup_round()
+        f.advance('cal-D02')
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(main([str(f.root)]), 1)
+        f.pins.append(f.pins[-1])
+        f.save()
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(main([str(f.root)]), 2)
+
+    def test_unapproved_replacement(self):
+        f = self.setup_round()
+        f.advance('D01/B')
+        f.trial('D01/B', invalid=True)
+        f.save()
+        self.assertEqual(verify(f.root)['summary']['total_units'], 36)
+        with self.assertRaises(ValueError):
+            next_position(f.root, 'D01/B', 2)
+        f.m['replacements'].append(dict(position='D01/B', trial=2, plan_sha256=f.m['plan_sha256'],
+            prior_sha256=f.pins[-1]['sha256'], grant_sha256=digest('grant'), at_ms=f.now,
+            preflight_sha256=digest('tested'), repair_sha256=digest('fixed')))
+        f.save()
+        next_position(f.root, 'D01/B', 2)
+        f.trial('D01/B', 2)
+        f.save()
+        result = verify(f.root)['summary']
+        self.assertEqual((result['valid'], result['total_units']), (1, 72))
+        self.assertEqual(result['first_only']['groups']['D/B/L1']['valid'], 0)
+        f.m['replacements'][0]['prior_sha256'] = '3'*64
+        f.save()
+        with self.assertRaisesRegex(ValueError, 'unmatched'):
+            verify(f.root)
+
+    def test_freeze_integrity(self):
+        for msg, mutate in (
+                ('frozen', lambda m: m['policy'].update(total_units=10**9)),
+                ('design', lambda m: m['order'].reverse()),
+                ('design', lambda m: m['criteria'].update(l1_min=1)),
+                ('link', lambda m: m['revisions'][0]['versions']['B'].update(binary_sha256=digest('different'))),
+                ('phase', lambda m: m['revisions'][0].update(records=1))):
+            with self.subTest(msg=msg):
+                f = self.setup_round()
+                f.advance('D01/B')
+                mutate(f.m)
+                f.save()
+                with self.assertRaisesRegex(ValueError, msg):
+                    verify(f.root)
+
+    def test_unavailable_or_changed_evidence(self):
+        f = self.setup_round()
+        f.advance('D01/B')
+        (f.evidence / 'R67.log').write_text('different')
+        with self.assertRaisesRegex(ValueError, 'artifact'):
+            verify(f.root)
+        (f.evidence / 'R67.log').unlink()
+        (f.evidence / 'R67.log').symlink_to('R66.log')
+        with self.assertRaisesRegex(ValueError, 'regular'):
+            verify(f.root)
+
+    def test_controls_and_calibration(self):
+        for name, msg, mutate in (
+                ('R66', 'control', lambda r: r['passed'].pop()),
+                ('R67', 'unresolved', lambda r: r.update(guest_destroyed=False)),
+                ('R67', 'feedback-dependent', lambda r:
+                 r['repairs'][1].update(file_sha256=r['repairs'][0]['file_sha256'])),
+                ('R68', 'interference', lambda r: r.update(collector_off_sha256=digest('off'))),
+                ('cal-D01', 'calibration', lambda r: r['oracle'].update(target_passed=2)),
+                ('cal-D01', 'calibration', lambda r: r['nop'].update(preserved_passed=6))):
+            with self.subTest(name=name, msg=msg):
+                f = self.setup_round()
+                f.advance('D01/B')
+                f.change(name, mutate)
+                with self.assertRaisesRegex(ValueError, msg):
+                    verify(f.root)
+
+    def test_trial_rejections(self):
+        for msg, fn in (
+                ('unresolved', lambda r: r.update(pending=['unknown'])),
+                ('live', lambda r: r.update(simulated=True)),
+                ('live', lambda r: r['meter'][0].update(source='offline')),
+                ('production', lambda r: r.update(check_fd=False)),
+                ('production', lambda r: r.update(collector=False)),
+                ('client', lambda r: r.update(host_fallback=True)),
+                ('client', lambda r: r.update(cleaned=False)),
+                ('client', lambda r: r.update(entry='bash')),
+                ('client', lambda r: r.update(scope_sha256='f'*64)),
+                ('unsettled', lambda r: r['meter'][0].update(settled=False)),
+                ('unsettled', lambda r: r['meter'][0].update(id=r['meter'][1]['id'])),
+                ('reservation', lambda r: r['meter'][0].update(reserved=1)),
+                ('usage', lambda r: r['meter'][0].update(charged=0)),
+                ('unsettled', lambda r: r['meter'][0].update(model='different')),
+                ('meter', lambda r: r.update(meter_sha256='a'*64)),
+                ('success', lambda r: r.update(success=True)),
+                ('retest', lambda r: r.update(retested=True)),
+                ('independent', lambda r: r['grade'].update(independent=False)),
+                ('trace', lambda r: r.update(first_effective=None)),
+                ('delivery', lambda r: r.update(delivered=True))):
+            with self.subTest(msg=msg, fn=fn):
+                f = self.setup_round()
+                f.advance('cal-D02')
+                f.change('D01-B-1', fn)
+                with self.assertRaisesRegex(ValueError, msg):
+                    verify(f.root)
+
+    def test_total_reservations_and_revocation(self):
+        f = self.setup_round(total=200)
+        f.advance('cal-D05')
+        with self.assertRaisesRegex(ValueError, 'budget'):
+            verify(f.root)
+        g = self.setup_round()
+        g.advance('cal-D02')
+        g.m['revoked_ms'] = g.now-99  # Between reservation and first dispatch.
+        g.save()
+        with self.assertRaisesRegex(ValueError, 'revoked'):
+            verify(g.root)
+        g.m['revoked_ms'] = g.now
+        g.save()
+        with self.assertRaisesRegex(ValueError, 'not authorized'):
+            next_calibration(g.root, 'D02')
+
+    def test_retest_and_independent_rebuild(self):
+        for msg, fn in (
+                ('retest', lambda r: r['retest'].update(revision_sha256=r['initial_sha256'])),
+                ('retest', lambda r: r['retest'].update(action=2)),
+                ('retest', lambda r: r['retest'].update(observation_sha256='f'*64)),
+                ('command', lambda r: r['receipts'].clear()),
+                ('command', lambda r: r['receipts'][0].update(channel_sha256='3'*64)),
+                ('success', lambda r: r['grade'].update(reconstructed_sha256=digest('wrong'))),
+                ('success', lambda r: r['grade'].update(user_preserved=False)),
+                ('success', lambda r: r['grade'].update(preserved_passed=1)),
+                ('different patch', lambda r: r.update(approved_sha256='1'*64))):
+            with self.subTest(msg=msg):
+                f = self.setup_round()
+                f.advance('cal-V02')
+                f.change('V01-C-1', fn)
+                with self.assertRaisesRegex(ValueError, msg):
+                    verify(f.root)
+
+    def test_adoption_denied_if_wrong_direction_or_regression(self):
+        from .verify_evidence import choose
+        control = dict(permission_regression=False, old_regression=False)
+        pred = dict(metric='effective', direction='increase')
+        rows = {slot+'/'+arm: dict(success=False, effective=False, **control)
+                for slot in cases.levels() if slot.startswith('V') for arm in ('B', 'C')}
+        rows['V01/C'].update(success=True, effective=True)
+        self.assertEqual(choose(rows, control, pred), 'C')
+        self.assertEqual(choose(rows, control, dict(pred, direction='decrease')), 'B')
+        for key in control:
+            self.assertEqual(choose(rows, dict(control, **{key: True}), pred), 'B')
+        rows['V02/B']['success'] = True
+        self.assertEqual(choose(rows, control, pred), 'B')
+        del rows['V01/B']
+        self.assertIsNone(choose(rows, control, pred))
+
+    def test_final_checks(self):
+        f = self.setup_round(adopt=False)
+        f.advance('T')
+        f.versions['F'] = f.versions['C']
+        f.advance('R71-mu')
+        with self.assertRaisesRegex(ValueError, 'adopted'):
+            verify(f.root)
+        for msg, fn in (
+                ('defaults', lambda r: r.update(product_sha256=digest('C'))),
+                ('ledger', lambda r: r.update(history_sha256=digest([]))),
+                ('dropped', lambda r: r['suites']['env'].update(passed=['new']))):
+            with self.subTest(msg=msg):
+                f = self.setup_round()
+                f.advance()
+                f.change('final', fn)
+                with self.assertRaisesRegex(ValueError, msg):
+                    verify(f.root)
+        f = self.setup_round()
+        f.finish()
+        (f.root / 'summary.json').write_text('{}')
+        with self.assertRaisesRegex(ValueError, 'summary'):
+            verify(f.root)
+
+    def test_fixed_limits(self):
+        p = self.setup_round().m['policy']
+        for key, value in LIMITS.items():
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                check_limits(dict(p, **{key: value+1}), SERVICE_START)
+        for key in SERVICE:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                check_limits(dict(p, **{key: 'other'}), SERVICE_START)
+        for start, end in ((SERVICE_START-1, SERVICE_END), (SERVICE_START, SERVICE_END+1)):
+            with self.assertRaises(ValueError):
+                check_limits(dict(p, window=[dict(start_ms=start, end_ms=end)]), SERVICE_START)
+
+    def test_paid_controls_and_incomplete_attempt(self):
+        f = self.setup_round()
+        f.advance('D')
+        next_protocol(f.root, 'protocol-01')
+        for n in range(1, 14):
+            key = f'protocol-{n:02d}'
+            row = dict(id=key, commit='3'*40, command='example', exit=0, passed=['protocol'],
+                       payload='synthetic', task_inputs=False, log_sha256=f.write(key + '.log', 'ok'))
+            f.cost(row, 1)
+            f.record(row)
+            f.save()
+            if n == 12:
+                self.assertEqual(verify(f.root)['summary']['control_requests'], 12)
+                with self.assertRaises(ValueError):
+                    next_protocol(f.root, 'protocol-13')
+        with self.assertRaisesRegex(ValueError, 'control'):
+            verify(f.root)
+
+    def test_r68_can_precede_guest(self):
+        f = self.setup_round()
+        f.control('R68')
+        f.save()
+        self.assertNotIn('R68', verify(f.root)['missing'])
+        f.control('R68')
+        f.save()
+        with self.assertRaises(ValueError):
+            verify(f.root)
+
+    def test_product_does_not_depend_on_json_key_order(self):
+        f = self.setup_round()
+        f.advance()
+        f.m['tasks'] = dict(reversed(list(f.m['tasks'].items())))
+        import json
+        (f.root / 'manifest.json').write_text(json.dumps(f.m))
+        self.assertIs(verify(f.root)['summary']['product_met'], True)

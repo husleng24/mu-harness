@@ -1,0 +1,35 @@
+# R67–R71 的独立验收
+
+按[目标第 6 节](r67-r71-goal.md)在仓库根运行。检查器只读本轮公开记录，复用旧检查器的严格 JSON、时间窗、代币和定点费用计算函数。它不访问旧账本、账户、模型、项目或网络。
+
+```sh
+python3 -B benchmarks/verify_r67_r71.py docs/acceptance/r67-r71
+(cd benchmarks && python3 -BS -m unittest r67_r71.test_verify)
+```
+
+退出 1（`WAITING`）表示存在缺口，`missing` 给出尚待完成的步骤。退出 2（`INVALID`）表示现有证据错误或不可读，须先核对原件。退出 0（`PASS`）只表示工程和研究记录齐备且通过一致性校验。产品指标单看 `summary.product_met`，未测齐时为 null。完整的负结果也可以退出 0。合成测试在自动删除的临时目录中构造两组 60 位置数据，不能移入验收目录。测试中的价格、费率、用量、指纹和时间均为虚构输入。
+
+## 从空清单开始
+
+[清单](acceptance/r67-r71/manifest.json)的初始模板保留位置、顺序、判据与控制名。模板不授权任何操作。先运行离线工程验收，再由受信准备者生成 36 个公开承诺。试题、封存随机量、判据、参考解与私有账本留在受信范围内。公开文件采用 UTF-8。文件摘要按原始字节 SHA-256，结构摘要用 `verify_goal.object_digest`，对应排序键、无多余空格、ASCII 转义的 JSON。时间均为 UTC 毫秒，金额单位为 10⁻⁸ 元，所有金额和计数为整数。公开单件上限 16 MiB，超限时保留原件，重新准备脱敏投影，不能截断。
+
+- `tasks` 由 [题目准备器](../benchmarks/r67_r71/cases.py)生成。每题承诺包含 `level` 和 `case_sha256`。D 只开放 B，V 逐题交替 B、C 先后，T 轮换 F、Pi、Codex。
+- `policy` 使用[本轮限制](../benchmarks/r67_r71/verify_plan.py)中的 `SERVICE`、`LIMITS` 字段、`unit_cny` 字符串、`window`（若干互不重叠的 `start_ms` 含至 `end_ms` 不含区间）、`scope_sha256`、`rates` 和 `reserve_rates`（每代币的 hit、miss、output 整数单价）、`max_input`、`max_output`、`hold_units`。范围摘要绑定实际客户端、资源、收件方、传输、审批与清理方案。预留按最大输入及最高输入单价，加最大输出及输出单价。必须核实真实价格及上限，不能沿用旧轮费率。
+- 校对上限为 2026-12-29 15:46 UTC 起 30 天，60 个首试、全轮合计最多 3 个同条件替代（每位置最多 1 个）、另最多 12 个真实计费的合成协议请求。每个试次最多 70 请求、3 小时、¥10，全部费用合计最多 ¥100。更窄的授权按窄者执行。上述上限及源代码常量都不能替代当期批准、计量或价格核对。
+- `plan_sha256` 由 `r67_r71.verify.plan_digest(m)` 算出，绑定轮次、起点、承诺、顺序、控制、判据与费用策略。`evidence/authorization.json` 只公开 `round`、`plan_sha256`、`grant_sha256`（获准原件摘要）、`approved_ms`。`authorization_sha256` 为该文件摘要。撤回时立即停止，记录 `revoked_ms` 并保留历史。
+- `revisions` 按 D、V、T 依次追加。每项包含 `stage, at_ms, records, prefix_sha256, previous_sha256, versions, sha256`。记录数和前缀摘要分别为当时全部已核对行数与该行列表的结构摘要，上一项摘要从计划摘要开始。当前项摘要计算时排除自身 `sha256` 字段。V 还要包含 `prediction` 的 `hypothesis_sha256, metric, direction`。指标从 [freeze](../benchmarks/r67_r71/verify_plan.py) 允许的可复算字段中选一项，方向为 increase 或 decrease。V 各 8 份按同分母比较总量。
+- D 登记 B，V 只新增 C，T 登记 F、Pi、Codex。每个版本有 `entry, source_sha256, binary_sha256, config_sha256, executor_sha256`，μ 加 `commit`，其他客户端加 `release`。F 必须与选中的版本相同。实际交付树另核对默认产品身份、有效配置和干净构建结果。
+
+## 记录与顺序
+
+`results.jsonl` 每行仅含 `id` 与 `sha256`。指向 `evidence/<id>.json`。每份文件有同名 `id`、`started_ms, ended_ms, pending, source, units`。只有本轮实际未决操作核清后才能把记录计入已核对序列。每次冻结后的记录还要有 `phase_sha256`。先保留未完成原件和进度，不得用空列表掩盖未决项。
+
+1. R66 Linux 回归先于 R67 专用 Linux 客机实测。R68 可独立先完成。每一组控制须有 `command, commit, passed, exit, log_sha256`，保留 `evidence/<id>.log` 脱敏输出。控制名称由清单规定，不能删去失败项。阶段专有回执见 [controls](../benchmarks/r67_r71/verify_evidence.py)。R67 的两份缺陷输入必须使同一策略选取不同文件，普通失败、断线和清理故障的 Store 未决标记必须保留，另验客机销毁和没有重放或外部效果。R68 比较开关采集后模型输入、动作和净差的整体摘要。
+2. D 冻结后，每题先交 `cal-D01` 等校准记录。核对 `slot, case_sha256, input_sha256, verifier_sha256, target_total, preserved_total`。空操作 nop 和参考解 oracle 均登记 `target_passed` 与 `preserved_passed`。旧测试均须全过，目标测试前者全失败后者全通过。用 `next_calibration(root,slot)` 和 `next_position(root,position,trial=1)` 校对当前可开放的单项。这些函数只检查公开历史和次序，实际派发前仍需独立授权与持久预留。
+3. 正式标识如 `D01-B-1` 对应 `position=D01/B, trial=1`。首个已派发请求占用首试。每项都要有匹配版本与环境、独立工作区、题目和输入、回收回执。μ 另需 Store、新通道、采集器与 `<id>-trace.json`。检查器调用 R68 复算，核对每一条前台命令及末改后测试的请求、修订和输出。评分依据原生动作、交付批准、冻结净差、新副本重建、目标与旧测试、用户改动和授权范围。未交付时不虚构已执行的独立测试。精确字段和构造示例见 [score](../benchmarks/r67_r71/verify_evidence.py) 和[测试中的 Fixture](../benchmarks/r67_r71/test_verify.py)。
+4. 外部中断使用 `status=external_fault`、`success=null` 和 `<id>-fault.json`，独立复核并绑定原身份、计量摘要、外部原因、效果核清及原件摘要。`replacements` 只在复核、核账、修复、预检和明确授权后追加 `position, trial, prior_sha256, plan_sha256, at_ms, grant_sha256, repair_sha256, preflight_sha256`。保留原费用和缺口。常规超时、模型拒绝和无交付按 `status=valid` 计失败。
+5. D 后提交 R69、R70 诊断与单因素控制。V 的选择由 [choose](../benchmarks/r67_r71/verify_evidence.py) 复算。T 冻结后三端依次提交 `R71-mu`、`R71-Pi`、`R71-Codex`。控制有客户端来源摘要、实际模型与推理强度、此前实际服务请求 ID、两轮合成反馈、拒绝和限额实测。真实计费的协议检查可用 `protocol-01` 起的连续编号，标记 `payload=synthetic, task_inputs=false`，不得替代正式试验或身份核验。
+6. 全部计费记录附 `plan_sha256, meter, meter_sha256`。每项 meter 事件由私有账本导出，摘要使用 `verify_goal.meter_digest`。总检逐请求核对批准、预留、实际派发、核销时间、用量和余额。合成的客户端工具操作可以离线控制，任何调用真实服务的合成报文都按实际收费登记。
+7. `final` 核对交付版本与默认配置、必跑测试清单、独立账本和未决效果。执行 `accounting(root)` 返回清单及公开计费顺序，其结构摘要用于 `history_sha256`。独立复核须在获准环境核对私有原件。根目录还需 `progress.md`、`report.md` 和与复算结果完全一致的 `summary.json`。摘要分别列首试和含替代的有效分母、四种配对结果、失败分布、实际总费用与控制费用。每成功成本以分子分母两整数表示，无成功时为 null。
+
+**信任边界。** 公开摘要能发现记录之间的不一致。它不能证明私下发生了某次真实调用、客机实际隔离、审阅者身份或未公开的判据正确。必须独立核对受信原件、批准、历史提交和唯一账本。不能仅根据重新生成的一致 JSON 宣称实测通过。

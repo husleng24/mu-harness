@@ -1,0 +1,28 @@
+{
+  "id": "R68",
+  "started_ms": 1798559787225,
+  "ended_ms": 1798559787878,
+  "source": "offline",
+  "commit": "aa4ac55dc01f8025568c123532e4cb19533bdad9",
+  "platform": "macos",
+  "command": "docs/r68-trace.md",
+  "passed": [
+    "denied_retry",
+    "changed_output",
+    "empty_write",
+    "reverted",
+    "stale_retest",
+    "missing_observation",
+    "bad_link",
+    "false_retest",
+    "collector_parity",
+    "legacy"
+  ],
+  "pending": [],
+  "units": 0,
+  "exit": 0,
+  "log_sha256": "3a46d7af2f3a7cffe3f2972149ea4f91654bb20b00a14050eba4b8fc69798be5",
+  "sample_sha256": "8045e890bd9472e7c4c917f3c45b5bd4c3c442fa42435c5c6a2dcb511aeca3cc",
+  "collector_off_sha256": "71de4b8e0e59c22b08bd4abe4761179d5a6e082be700a515ec8e3f878d310698",
+  "collector_on_sha256": "71de4b8e0e59c22b08bd4abe4761179d5a6e082be700a515ec8e3f878d310698"
+}
