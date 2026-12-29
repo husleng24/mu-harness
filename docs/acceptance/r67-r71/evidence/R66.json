@@ -1,0 +1,22 @@
+{
+  "id": "R66",
+  "started_ms": 1798559448000,
+  "ended_ms": 1798559720000,
+  "source": "offline",
+  "commit": "305f80697455d4f8561f354187e8c5ea8e280423",
+  "platform": "linux",
+  "command": "bash benchmarks/r67_r71/linux_baseline.sh",
+  "passed": [
+    "release",
+    "sanitizers",
+    "no_store",
+    "env",
+    "store",
+    "production",
+    "feedback"
+  ],
+  "pending": [],
+  "units": 0,
+  "exit": 0,
+  "log_sha256": "6ca9276a97c305732940faec350b3ec34d3501850f01272b855316feeebb91af"
+}

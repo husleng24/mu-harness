@@ -1,0 +1,21 @@
+https://github.com/husleng24/mu-harness/actions/runs/52556795604
+workflow=c00d709eb79586f33e97336b259e411f103a9a65
+source=305f80697455d4f8561f354187e8c5ea8e280423
+linux x86_64 ubuntu-24.04
+Python 3.12.3
+100% tests passed, 0 tests failed out of 4
+Total Test time (real) =   1.84 sec
+Ran 7 tests in 0.510s
+OK
+A failed check, injected HTTP 500, fresh handoff, one edit and retest verified
+B failed check, injected HTTP 500, fresh handoff, one edit and retest verified
+Ran 80 tests in 3.351s
+OK
+100% tests passed, 0 tests failed out of 125
+Total Test time (real) =  73.67 sec
+100% tests passed, 0 tests failed out of 86
+Total Test time (real) =  77.95 sec
+100% tests passed, 0 tests failed out of 41
+Total Test time (real) =   4.55 sec
+100% tests passed, 0 tests failed out of 3
+Total Test time (real) =   0.08 sec

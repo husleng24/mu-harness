@@ -30,3 +30,9 @@ env -i HOME="$D" PATH="$PATH" ctest --test-dir "$D/mac" --output-on-failure --pa
 ```
 
 首次实际构建目录为被忽略的 `build-r67/`。80 项 Python 测试在同版本的主工作树运行。下一条安全命令为 `git status --short --branch`，再按上表逐项核对。
+
+## 工程基线 f61b6fa 之后
+
+用户明确批准[三项范围](consent.json)。按 2026-12-29 15:46 UTC 取保守起点，30 天内仅用既有 DeepSeek API。全轮 ¥100，已付与预留均为 ¥0，正式请求 0，控制计费请求 0，替代 0。公开临时分支是“不推送”的唯一例外。已确认仓库公开且使用 [GitHub 标准托管 runner](https://docs.github.com/en/billing/concepts/product-billing/github-actions) 与 [模型公开费率](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)，派发前还要核验当时条件和账户余额。
+
+Linux 基线使用公开产品 305f806。至本轮起点的三项历史改动限旧试次脚本与记录。临时分支只发布工作流调整与本轮脚本。前两次分别因 [PATH 缺 CMake](https://github.com/husleng24/mu-harness/actions/runs/52556480514) 和 [缺少 libcurl 开发包](https://github.com/husleng24/mu-harness/actions/runs/52556647791) 结束，均未发模型请求。补齐环境后[第三次](https://github.com/husleng24/mu-harness/actions/runs/52556795604)在公开源码根目录运行 `bash benchmarks/r67_r71/linux_baseline.sh` 对应脚本。见 [R66 摘要](evidence/R66.log)。非特权离线回归不替代 R67 客机实测。
