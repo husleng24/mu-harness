@@ -129,9 +129,17 @@ class Session:
             _check(result in (b'yes', b'no'))
             return result == b'yes'
 
+    def grading_input(self, receipt):
+        """After client teardown only. No further actions may follow this private receipt."""
+        previous = self._state
+        with self._once(previous, 'grading'):
+            _check(previous in ('running', 'exported') and self._models)
+            header = _send(receipt, self._ask, self._ask(b'closed-client '+_header(receipt, RECEIPT)))
+            return _receive(header, BUNDLE, self._ask)
+
     def _close(self):
         state, self._state = self._state, 'closed'
-        _check(state == 'calibrate' or (state in ('running', 'exported') and self._models))
+        _check(state == 'calibrate' or (state in ('running', 'exported', 'grading') and self._models))
 
 
 class _Relay:
@@ -243,7 +251,7 @@ def runner(folder, run, pin, worker, *, count=1):
         key.unlink(missing_ok=True)
 
 
-def _trial(next_record, first, admit, exchange, authorize, export):
+def _trial(next_record, first, admit, exchange, authorize, export, grader):
     _check(first.startswith(b'launch ') and 0 < len(first)-7 <= BLOCK)
     decision = _decision(admit(first[7:]))
     current = next_record(decision)
@@ -271,13 +279,19 @@ def _trial(next_record, first, admit, exchange, authorize, export):
             current = next_record(_decision(export(diff)))
             break
         else:
-            _check(models and kind == b'receipt')
+            _check(models and kind in (b'receipt', b'closed-client'))
             break
+    if grader is not None:
+        _check(current.startswith(b'closed-client '))
+        receipt = _receive(current[len(b'closed-client '):], RECEIPT, next_record)
+        control = grader(receipt)
+        current = _send(control, next_record, next_record(_header(control, BUNDLE)))
     return current
 
 
-def _run(channel, kind, bundles, *, admit=None, exchange=None, authorize=None, export=None):
+def _run(channel, kind, bundles, *, admit=None, exchange=None, authorize=None, export=None, grader=None):
     count = len(bundles)
+    _check(grader is None or (kind == 'trial' and callable(grader)))
     _check(1 <= count <= 36 and (kind == 'calibrate' or (kind == 'trial' and count == 1
            and all(callable(fn) for fn in (admit, exchange, authorize, export)))))
     end = time.monotonic()+SECONDS
@@ -304,7 +318,7 @@ def _run(channel, kind, bundles, *, admit=None, exchange=None, authorize=None, e
         current = _send(data, next_record, next_record(kind.encode()+b' '+header))
         del data
         if kind == 'trial':
-            current = _trial(next_record, current, admit, exchange, authorize, export)
+            current = _trial(next_record, current, admit, exchange, authorize, export, grader)
         _check(current.startswith(b'receipt '))
         receipts.append(_receive(current[8:], RECEIPT, next_record))
         current = next_record(b'received')

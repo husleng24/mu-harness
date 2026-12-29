@@ -11,7 +11,7 @@ jobs:
   public-controls:
     if: >-
       github.repository == 'husleng24/mu-harness' &&
-      github.actor == 'husleng24' && github.event.before == 'fabf6be77f0bd7729cb9224596fe919c67933172' &&
+      github.actor == 'husleng24' && github.event.before == '3f4343469ccd901df7d20c13c8ea822c79eadd15' &&
       github.run_attempt == 1 && github.ref == 'refs/heads/bench/r34-controls-01'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -70,17 +70,10 @@ jobs:
           ref: 305f80697455d4f8561f354187e8c5ea8e280423
           persist-credentials: false
           path: source
-      - name: Verify a fresh offline guest
+      - name: Confirm native Codex controls
         run: |
           set -euo pipefail
           cp -R r67/. source/
-          cd source
-          client="$RUNNER_TEMP/mu-public/tools/client"
-          env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -IBS benchmarks/r67_r71/trial_demo.py "$client" pi
-      - name: Check independent clients with synthetic replies
-        if: always()
-        run: |
-          set -eu
           cd source
           client="$RUNNER_TEMP/mu-public/tools/client"
           status=0

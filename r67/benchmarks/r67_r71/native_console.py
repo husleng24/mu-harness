@@ -118,6 +118,7 @@ class Console:
             mode = 'deny'
         self.votes.append(dict(request=self.next_id, model=item['model'], action=facts['action'],
                                key=key, name=name, mode=mode, callback_sha256=facts['callback_sha256'],
+                               call_sha256=facts['call_sha256'], arguments_sha256=facts['arguments_sha256'],
                                proposed_sha256=facts['proposed_sha256'], before_sha256=digest))
         self.next_id += 1
         self.ready = True

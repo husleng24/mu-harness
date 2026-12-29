@@ -6,13 +6,15 @@ from pathlib import Path
 import socket
 import stat
 import sys
+import tempfile
 
 # Linux mount API. A private bind changes only this client, never the
 # command runner's Bash, the original task copy or its parent mount.
 NEWNS = 0x20000
-BIND, REMOUNT = 4096, 32
+BIND, REMOUNT, MOVE = 4096, 32, 8192
 PRIVATE_REC = 0x40000 | 16384
 RDONLY, NOSUID, NODEV, NOEXEC = 1, 2, 4, 8
+PROTECTED = ('.agents', '.aws', '.codex', '.git')
 
 
 def check(condition):
@@ -36,6 +38,22 @@ def _call(name, *args):
 
 def _namespace():
     return os.open('/proc/self/ns/mnt', os.O_RDONLY | os.O_CLOEXEC)
+
+
+def _mirror(dest, snapshot, uid):
+    """Reproduce the approved bytes before adding Codex's protected mount points."""
+    import check_execution
+    dest.mkdir(mode=0o700)
+    snapshot.install(dest)
+    for name, _, _ in snapshot.entries:
+        os.chown(dest/name, uid, uid)
+    os.chown(dest, uid, uid)
+    check(check_execution.freeze(dest).entries == snapshot.entries)
+    for name in PROTECTED:
+        path = dest/name
+        if not path.exists():
+            path.mkdir(mode=0o555)
+        check(stat.S_ISDIR(path.lstat().st_mode))
 
 
 class View:
@@ -89,6 +107,40 @@ class View:
         _call('mount', None, b'/src', None, flags, None)
         check(bool(os.statvfs('/src').f_flag & os.ST_RDONLY) == read_only
               and not os.statvfs(self.work).f_flag & os.ST_RDONLY)
+
+    @contextmanager
+    def command_view(self, snapshot):
+        """Provide protected mount points solely to the official shell launcher.
+
+        The client's workspace-write policy protects these paths even when
+        absent. Its launch would need to create them on a sealed /src. The
+        approved check itself always receives the original, exact snapshot.
+        """
+        import guest
+        require_guest()
+        check(self.client == 'codex' and self.original is not None and os.path.samefile('/src', self.work)
+              and os.statvfs('/src').f_flag & os.ST_RDONLY)
+        with tempfile.TemporaryDirectory(dir='/tmp') as folder:
+            clone = Path(folder)/'tree'
+            _mirror(clone, snapshot, guest.CLIENTS['codex'])
+            # Seal the bind under the supervisor's private parent before
+            # moving it into view. The client is already running.
+            private = os.fsencode(clone)
+            _call('mount', private, private, None, BIND, None)
+            target = private
+            try:
+                _call('mount', None, private, None, BIND | REMOUNT | NOSUID | NODEV | NOEXEC | RDONLY, None)
+                check(os.statvfs(clone).f_flag & os.ST_RDONLY)
+                _call('mount', private, b'/src', None, MOVE, None)
+                target = b'/src'
+                check(os.path.samefile('/src', clone) and os.statvfs('/src').f_flag & os.ST_RDONLY
+                      and all(os.path.samefile(Path('/src')/name, clone/name) for name in PROTECTED))
+                yield
+            finally:
+                # The authenticated reader holds cwd while waiting for its
+                # open to return. Retire this view before releasing the data.
+                _call('umount2', target, 2)  # MNT_DETACH
+                check(os.path.samefile('/src', self.work) and os.statvfs('/src').f_flag & os.ST_RDONLY)
 
     @contextmanager
     def check_namespace(self):

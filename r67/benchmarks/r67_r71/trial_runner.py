@@ -95,7 +95,7 @@ def image(client, data, *, attempt=None, native=None):
 def _diagnose(raw, phase):
     # Restricted to a synthetic deployment. Do not print any guest output.
     print('R67 synthetic stage', phase, flush=True)
-    for frame, number in re.findall(rb'File "/src/[^"]*/([a-z0-9_]+\.py)", line (\d+)', raw)[-5:]:
+    for frame, number in re.findall(rb'File "/(?:src|r71)/[^"]*/([a-z0-9_]+\.py)", line (\d+)', raw)[-5:]:
         print('R67 frame', frame.decode(), number.decode(), flush=True)
     for flag in (b'LOADER restricted compile and run verified', b'R67 binary', b'GUEST_EXIT=0'):
         if flag in raw:
@@ -147,3 +147,33 @@ def grade(client, control, result, *, diagnose=False):
             and row['final_sha256'] == result['delivery']['final_sha256'])
     row['elapsed_ns'] = time.monotonic_ns()-start
     return row
+
+
+def serve(client, entry, folder, run, pin):
+    """One trusted job. The second image cannot be prepared until the first has powered off."""
+    require(entry in ('mu', 'pi', 'codex'))
+
+    def worker(kind, data, session):
+        require(kind == 'trial')
+        result = trial(client, data, session, native=None if entry == 'mu' else entry)
+        control = session.grading_input(cases._encode(result))
+        return cases._encode(grade(client, control, result))
+
+    return link.runner(folder, run, pin, worker)
+
+
+if __name__ == '__main__':
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument('client', type=Path)
+    parser.add_argument('entry', choices=('mu', 'pi', 'codex'))
+    parser.add_argument('folder', type=Path)
+    parser.add_argument('run')
+    parser.add_argument('pin')
+    parser.add_argument('count', choices=['1'])
+    params = parser.parse_args()
+    try:
+        proof = serve(params.client, params.entry, params.folder, params.run, params.pin)
+        print('R67 link', matrix.canonical(proof).decode(), flush=True)
+    except Exception:
+        raise SystemExit('R67 trial stopped') from None

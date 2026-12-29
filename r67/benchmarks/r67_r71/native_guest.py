@@ -132,6 +132,7 @@ class Project:
         self.timeout, self.deadline = timeout_ms, deadline
         self.snapshot = self.checks.freeze(self.work)
         self.patch = None
+        self.commands, self.pending = ExitStack(), set()
 
     def _left(self):
         left = self.deadline-time.monotonic()
@@ -151,13 +152,29 @@ class Project:
         return answer
 
     def post(self, body, observations):
+        check(not self.pending)
         self.revision()
         reply = self.console.post(body, observations)
         self.revision()
         return reply
 
+    def expect(self, script, reads):
+        # This callback runs only after Codex's approved PreToolUse. A
+        # concurrent command can share this same, still sealed revision.
+        check(self.view.client == 'codex' and script not in self.pending)
+        self.revision()
+        if not self.pending:
+            self.commands.enter_context(self.view.command_view(self.snapshot))
+        self.pending.add(script)
+        reads.expect(script)
+
     def run(self, command, timeout, *, delivery):
         check(delivery is False and type(timeout) is int and 0 < timeout <= 120000)
+        if self.view.client == 'codex':
+            check(command in self.pending)
+            self.pending.remove(command)
+            if not self.pending:
+                self.commands.close()
         self.revision()
         end = min(self.deadline, time.monotonic()+min(timeout, self.timeout)/1000)
         with self.view.check_namespace(), self.checks.isolated(self.snapshot, '.', command, end, None) as result:
@@ -181,6 +198,7 @@ class Project:
 
     def begin_patch(self, command):
         import codex_patch
+        check(not self.pending)
         self.revision()
         targets = cli_paths.targets(command)
         check(self.view.client == 'codex' and targets)
@@ -262,8 +280,9 @@ def _trial(name, project, task, home, url, service, deadline, admit, pin):
             import codex_bridge
             import codex_session
             listener, reads = stack.enter_context(hooks())
+            stack.enter_context(project.commands)
             fds = ()
-            session = codex_session.Codex(project, project, reads.expect)
+            session = codex_session.Codex(project, project, lambda script: project.expect(script, reads))
         env, argv, config = _command(name, home, url, task, fds[0] if fds else None, console.max_tokens)
         config.update(timeout_ms=project.timeout, adapter_sha256=pin['adapter_sha256'])
         version = dict(pin, binary_sha256=_binary(guest.ENTRY[name][-1]),

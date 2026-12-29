@@ -142,8 +142,24 @@ def main():
         session.finish(receipt)
 
 
+def _locations(error):
+    # Only the immutable guest modules. No exception text, source lines,
+    # arguments or task paths on the public console.
+    roots = (Path('/src/benchmarks/r67_r71'), Path('/src/app/runtime'), Path('/r71/clients'),
+             Path('/r71/r67_r71'), Path('/r71/goal'))
+    cursor, frames = error.__traceback__, []
+    while cursor:
+        path = Path(cursor.tb_frame.f_code.co_filename)
+        if path.parent in roots and path.suffix == '.py' and path.stem.isidentifier():
+            frames.append((path, cursor.tb_lineno))
+        cursor = cursor.tb_next
+    for path, number in frames[-5:]:
+        print(f'  File "{path}", line {number}', flush=True)
+
+
 if __name__ == '__main__':
     try:
         main()
-    except Exception:
+    except Exception as exc:
+        _locations(exc)
         raise SystemExit('R71 trial stopped') from None
