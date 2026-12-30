@@ -34,3 +34,15 @@ class Inputs(unittest.TestCase):
         self.assertIn('app/runtime/check_delivery.py', files)
         self.assertFalse({'app/main.c', 'benchmarks/r67_r71/ledger.py',
                           'benchmarks/r67_r71/trial_guest.py'} & files.keys())
+
+
+class Grading(unittest.TestCase):
+    def test_check_actual_grader_image_before_start(self):
+        from contextlib import nullcontext
+        from unittest.mock import patch
+        report = dict(changes=[], delivery={})
+        image = nullcontext(([], None, None, 'd'*64))
+        with patch.object(runner, 'image', return_value=image), patch.object(runner.calibration, '_boot') as boot:
+            with self.assertRaises(ValueError):
+                runner.grade(None, b'control', report, expected_manifest='e'*64)
+            boot.assert_not_called()

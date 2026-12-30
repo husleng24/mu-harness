@@ -150,10 +150,11 @@ def trial(client, payload, session, *, native=None, diagnose=False, local=None, 
         return result
 
 
-def grade(client, control, result, *, diagnose=False, local=None):
+def grade(client, control, result, *, diagnose=False, local=None, expected_manifest=None):
     start = time.monotonic_ns()
     attempt = cases._encode({key: result[key] for key in ('changes', 'delivery')})
-    with image(client, control, attempt=attempt, local=local) as (args, folder, fd, _):
+    with image(client, control, attempt=attempt, local=local) as (args, folder, fd, pin):
+        require(expected_manifest is None or expected_manifest == pin)
         args[args.index('file:receipt')] = 'null'
         output, code = calibration._boot(args, folder, fd, local=local)
     if diagnose:

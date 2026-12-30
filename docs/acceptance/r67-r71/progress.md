@@ -180,3 +180,7 @@ python3 -B benchmarks/verify_r67_r71.py docs/acceptance/r67-r71
 ```sh
 (cd benchmarks && python3 -BS -m unittest r67_r71.test_desktop r67_r71.test_dispatch r67_r71.test_local_build r67_r71.test_local_products r67_r71.test_trial_runner r67_r71.test_trial_guest r67_r71.test_local_guest -q)
 ```
+
+### 评分镜像核对
+
+长任务在启动后仍可能遇到判题源码变化。实际组装的评分清单须与期望摘要一致，才允许启动第二个客机。回归 `(cd benchmarks && python3 -BS -m unittest r67_r71.test_trial_runner.Grading -q)` 用不一致的评分清单验证没有启动。该项为离线拒绝控制，真实部署的接线与独立重放另行验证。
