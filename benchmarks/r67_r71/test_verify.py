@@ -83,6 +83,17 @@ class Fixture:
         row.update(pending=[], started_ms=self.now, ended_ms=self.now+50)
         if self.m['revisions']:
             row['phase_sha256'] = self.m['revisions'][-1]['sha256']
+        if identity.startswith('cal-') and 'local' in self.m['policy']:
+            from .verify_evidence import CALIBRATION_COMMAND, CALIBRATION_PROOFS, local_calibration_log
+            local = self.m['policy']['local']
+            case = self.cases[row['slot']]
+            row.update(commit=local['commit'], platform_sha256=local['platform_sha256'],
+                       command=CALIBRATION_COMMAND, deps_sha256=case['deps_sha256'],
+                       bundle_sha256=case.get('bundle_sha256', digest(identity+'bundle')),
+                       **{key: digest(identity+key) for key in CALIBRATION_PROOFS})
+            log = local_calibration_log(row)
+            (self.evidence/(identity+'.log')).write_bytes(log)
+            row.update(log_sha256=sha(log))
         pin = dict(id=identity, sha256=self.write(identity + '.json', row))
         self.pins.append(pin)
         if row.get('meter'):
@@ -423,6 +434,35 @@ class Verification(unittest.TestCase):
         (f.evidence / 'R67.log').symlink_to('R66.log')
         with self.assertRaisesRegex(ValueError, 'regular'):
             verify(f.root)
+
+    def test_local_calibration_cannot_reuse_a_closed_job(self):
+        from .test_record import local_scope
+        from .verify_evidence import CALIBRATION_PROOFS, local_calibration_log
+        from .verify_plan import LOCAL_GRANT
+        f = self.setup_round()
+        local = dict(commit='c'*40, platform_sha256='a'*64, grant_sha256=LOCAL_GRANT)
+        grant = Path(__file__).resolve().parents[2]/'docs/acceptance/r67-r71/local-consent.json'
+        (f.root/'local-consent.json').write_bytes(grant.read_bytes())
+        scope = local_scope(f.root, local, f.versions['B'], f.m['policy'])
+        f.m['policy'].update(local=local, scope_sha256=digest(scope))
+        f.write('local-scope.json', scope)
+        f.m['plan_sha256'] = plan_digest(f.m)
+        auth = parse((f.evidence/'authorization.json').read_bytes())
+        auth.update(plan_sha256=f.m['plan_sha256'])
+        f.m['authorization_sha256'] = f.write('authorization.json', auth)
+        f.advance('D02/B')
+        self.assertEqual(verify(f.root)['missing'][0], 'D02/B')
+        first, second = [parse((f.evidence/('cal-'+slot+'.json')).read_bytes()) for slot in ('D01','D02')]
+        for field in CALIBRATION_PROOFS:
+            def reuse(row):
+                row.update(second)
+                row[field] = first[field]
+                raw = local_calibration_log(row)
+                (f.evidence/'cal-D02.log').write_bytes(raw)
+                row['log_sha256'] = sha(raw)
+            f.change('cal-D02', reuse)
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'reused local calibration'):
+                verify(f.root)
 
     def test_controls_and_calibration(self):
         for name, msg, mutate in (

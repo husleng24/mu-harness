@@ -41,6 +41,12 @@ def _checked(path, digest, limit=cases.POOL_LIMIT):
     return raw
 
 
+def _check_calibration_platform(manifest, platform):
+    local = manifest['policy'].get('local')
+    expected = None if local is None else {k: local[k] for k in ('commit', 'platform_sha256')}
+    _require(platform == expected, 'unregistered calibration platform')
+
+
 def _local_rows(folder, intent, launch, result):
     """Only the controller that observed worker teardown writes received."""
     platform = intent['platform']
@@ -223,6 +229,8 @@ class Runner:
             self._consent()
             if name != 'demo':
                 _require(self._demo_platform() == platform, 'changed calibration platform')
+            if name.startswith('cal-'):
+                _check_calibration_platform(verify.next_calibration(self.root, name[4:]), platform)
             items = self._prepare(name, limit)
             self._consent()
             intent = dict(name=name, items=items, started_ms=_now())
@@ -346,15 +354,35 @@ class Runner:
         with record._locked(self.base):
             return self._finish()
 
-    def calibration_files(self, slot):
-        """Return the next formal (pin, files) for separate review and record.append."""
+    def _calibration_job(self, manifest, slot):
         _require(slot in cases.levels() and not os.path.lexists(self.pending), 'unavailable calibration')
         expected = self._demo_platform()
-        verify.next_calibration(self.root, slot)
         name, rows, events, proof, platform = _job(self.jobs/('cal-'+slot))
         _require(name == 'cal-'+slot and events == ['eligible'] and platform == expected,
                  'wrong formal control')
-        receipt = _encode(rows[0])
+        _check_calibration_platform(manifest, platform)
+        if 'local' in manifest['policy']:
+            proof['platform_sha256'] = platform['platform_sha256']
+        proof['receipt_sha256'] = sha(_encode(rows[0]))
+        return rows[0], proof
+
+    def calibration_files(self, slot):
+        """Return the next formal (pin, files) for separate review and record.append."""
+        manifest = verify.next_calibration(self.root, slot)
+        data, proof = self._calibration_job(manifest, slot)
         row, log, pin = registration.calibration_record(
-            self.root, self.vault, self.base, slot, receipt, dict(proof, receipt_sha256=sha(receipt)))
-        return pin, {name+'.json': canonical(row).encode(), name+'.log': log}
+            self.root, self.vault, self.base, slot, _encode(data), proof)
+        return pin, {row['id']+'.json': canonical(row).encode(), row['id']+'.log': log}
+
+    def verify_calibration(self, review, slot):
+        """Match the next local trial to a closed job without reopening the judge bundle.
+
+        The caller holds the desktop lock and checks the position and live authorization.
+        A missing original stops release, even if the public projection is consistent.
+        """
+        _require(review.root == self.root and 'local' in review.m['policy'] and slot in review.calibrations
+                 and review.remaining and review.remaining[0].startswith(slot+'/'), 'wrong calibration slot')
+        data, proof = self._calibration_job(review.m, slot)
+        row, _, pin = registration._project_calibration(review.m, slot, data, proof)
+        _require(pin in review.prefix and canonical(review.checks[row['id']]) == canonical(row),
+                 'different local calibration receipt')

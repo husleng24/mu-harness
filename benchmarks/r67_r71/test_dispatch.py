@@ -61,6 +61,7 @@ class Dispatch(unittest.TestCase):
         return d.run(self.book, 'D01/B', 1, **self.caller)
 
     def offline(self):
+        self.enterContext(patch.object(d.verify_plan, 'local_scope', return_value={'grader': 'd'*64}))
         self.deployment = deployment(self.out)
         self.b.policy['local'] = self.deployment.binding()
         self.caller.update(public=None, publish=None, deployment=self.deployment)
@@ -91,7 +92,8 @@ class Dispatch(unittest.TestCase):
     def test_local_two_guests_close_with_distinct_proof(self):
         self.offline()
         self.assertEqual(self.attempt(), 'D01-B-1')
-        self.grader.assert_called_once_with(self.out, b'judge', self.result, local=self.deployment.local)
+        self.grader.assert_called_once_with(self.out, b'judge', self.result, local=self.deployment.local,
+                                            expected_manifest='d'*64)
         self.connect.assert_not_called()
         self.confirm.assert_not_called()
         closure = cases._read(self.trial/'closure.json', 65536)
@@ -301,7 +303,8 @@ class DesktopIntegration(unittest.TestCase):
             f = test_verify.Fixture(root)
             f.m['policy']['max_tokens'] = 10
             if local:
-                scope = dict(local=local.binding(), grant=verify_plan.CONSENT, baseline=f.versions['B'])
+                from .test_record import local_scope
+                scope = local_scope(root, local.binding(), f.versions['B'], f.m['policy'])
                 f.m['policy'].update(local=scope['local'], scope_sha256=object_digest(scope))
                 f.write('local-scope.json', scope)
                 public = Path(__file__).resolve().parents[2]/'docs/acceptance/r67-r71/local-consent.json'
@@ -322,10 +325,13 @@ class DesktopIntegration(unittest.TestCase):
                     max_tokens=10, timeout_ms=120000, check_fd=True, collector=True, store=True)
         version = f.versions['B']
         version['config_sha256'] = object_digest(conf)
-        fx.formal()
         initial, deps = {'sample.py': (0o644, b'old')}, {'package': (0o644, b'fixture')}
-        f.change('cal-D01', lambda row: row.update(input_sha256=assets.digest(initial),
-                 deps_sha256=assets.digest(deps), bundle_sha256=d.sha(b'judge')))
+        calibration = dict(input_sha256=assets.digest(initial), deps_sha256=assets.digest(deps),
+                           bundle_sha256=d.sha(b'judge'))
+        f.cases['D01'].update(calibration)
+        fx.formal()
+        if not local:
+            f.change('cal-D01', lambda row: row.update(calibration))
         audit = d.verify._audit(f.root)
         (f.root/'summary.json').write_bytes(record._json(audit.report()['summary']))
         cal = audit.checks['cal-D01']

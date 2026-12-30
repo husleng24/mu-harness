@@ -6,7 +6,7 @@ from pathlib import Path
 import stat
 
 from verify_goal import fingerprint, integer, parse, require, sha
-from . import admission, cases, cases_screen, hosted, ledger, link, local_receipt, service, verify
+from . import admission, cases, cases_screen, hosted, ledger, link, local_receipt, service, verify, verify_plan
 
 
 def _path(attempts, position, trial):
@@ -47,6 +47,8 @@ def run(book, position, trial, *, public, publish, vault, private_root, attempts
     local = local_receipt.select(review.m['policy'], deployment)
     require((local is None and public is not None and callable(publish)) or
             (local is not None and public is None and publish is None), 'ambiguous deployment')
+    if local is not None:
+        expected_grader = verify_plan.local_scope(book.root, review.m['policy'])['grader']
     slot, arm = position.split('/')
     cal = review.checks['cal-'+slot]
     fingerprint(cal['bundle_sha256'])
@@ -128,7 +130,8 @@ def run(book, position, trial, *, public, publish, vault, private_root, attempts
         # cleanup. The client never receives the second guest's materials.
         client_end = ledger._now()
         control = grader(cases._encode(result))
-        grade = cases._encode(trial_runner.grade(deployment.client, control, result, local=deployment.local))
+        grade = cases._encode(trial_runner.grade(deployment.client, control, result, local=deployment.local,
+                                                expected_manifest=expected_grader))
         require(0 < len(grade) <= link.RECEIPT, 'invalid grader receipt')
         received = dict(ended_ms=ledger._now(), grade_sha256=sha(grade), identity=session.identity)
         received['desktop'] = local_receipt.proof(runner, client_end, grading, received, journal.hexdigest())

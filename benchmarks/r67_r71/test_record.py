@@ -10,6 +10,21 @@ from . import record, verify, verify_plan as plan
 from .test_verify import Fixture
 
 
+def local_scope(root, local, version, policy):
+    """A synthetic build with the same receipt shape as the independent Linux control."""
+    config = plan.launch_config('mu run', policy)
+    version['config_sha256'] = object_digest(config)
+    scope = dict(local=local, grant=plan.CONSENT, baseline=version,
+                 calibration='c'*64, grader='d'*64, demo='e'*64)
+    measured = dict(commit=version['commit'], calibration=scope['calibration'], grader=scope['grader'],
+                    executor_sha256=version['executor_sha256'], manifest_sha256=version['source_sha256'])
+    receipt = dict(config=config, manifest_sha256=version['source_sha256'],
+                   product_sha256=version['product_sha256'], binary_sha256=version['binary_sha256'])
+    raw = record._json(dict(local=local, executor=measured, version=receipt, synthetic=scope['demo'], cleaned=True))
+    (root/'evidence/local-build.json').write_bytes(raw)
+    return dict(scope, build_sha256=plan.sha(raw))
+
+
 class Publication(unittest.TestCase):
     def setUp(self):
         tmp = self.enterContext(tempfile.TemporaryDirectory())
@@ -116,12 +131,15 @@ class Publication(unittest.TestCase):
         path.write_bytes(approval.read_bytes())
         local = dict(commit='c'*40, platform_sha256='a'*64, grant_sha256=plan.LOCAL_GRANT)
         baseline = self.f.versions['B']
-        scope = dict(self.scope, local=local, grant=plan.CONSENT, baseline=baseline)
+        scope = local_scope(self.root, local, baseline, record.policy(self.scope))
+        with self.assertRaisesRegex(ValueError, 'scope detail'):
+            record.register(self.root, self.pins, dict(scope, review='private'))
+        self.assertFalse((self.root/'evidence/local-scope.json').exists())
         record.register(self.root, self.pins, scope)
         with self.assertRaisesRegex(ValueError, 'local baseline'):
             record.freeze(self.root, 'D', {'B': dict(baseline, executor_sha256='1'*64)}, self.f.now)
         record.freeze(self.root, 'D', {'B': baseline}, self.f.now)
-        for item in (path, self.root/'evidence/local-scope.json'):
+        for item in (path, self.root/'evidence/local-scope.json', self.root/'evidence/local-build.json'):
             data = item.read_bytes()
             item.write_bytes(b'{}')
             with self.assertRaisesRegex(ValueError, 'local'):

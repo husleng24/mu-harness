@@ -127,15 +127,38 @@ def registration(root, m):
                 'different local guest consent')
         fingerprint(local['commit'], 40)
         fingerprint(local['platform_sha256'])
-        scope = parse(read(root/'evidence/local-scope.json'))
-        require(object_digest(scope) == m['policy']['scope_sha256'] and scope['local'] == local
-                and scope['grant'] == CONSENT, 'different local deployment')
+        scope = local_scope(root, m['policy'])
         if m['revisions']:
             require(m['revisions'][0]['versions']['B'] == scope['baseline'], 'unmeasured local baseline')
     else:
         require(not (root/'evidence/local-scope.json').exists(), 'missing local deployment')
     require(len(m['replacements']) <= m['policy']['max_replacements'], 'replacement limit')
     return start
+
+
+def local_scope(root, policy):
+    """Recompute the measured local executor and product bindings from the separate control."""
+    scope = parse(read(root/'evidence/local-scope.json'))
+    require(object_digest(scope) == policy['scope_sha256'] and scope['local'] == policy['local']
+            and scope['grant'] == CONSENT, 'different local deployment')
+    for key in ('grader', 'calibration', 'demo'):
+        fingerprint(scope[key])
+    control = parse(artifact(root, 'local-build.json', scope['build_sha256']))
+    version = scope['baseline']
+    version_id(version, 'B')
+    launch = control['version']
+    measured = control['executor']
+    require(control['cleaned'] is True and control['synthetic'] == scope['demo']
+            and control['local'] == scope['local']
+            and measured['commit'] == version['commit']
+            and measured['manifest_sha256'] == version['source_sha256'] == launch['manifest_sha256']
+            and measured['executor_sha256'] == version['executor_sha256']
+            and all(measured[k] == scope[k] for k in ('grader', 'calibration'))
+            and all(launch[k] == version[k] for k in ('product_sha256', 'binary_sha256'))
+            and launch['config'] == launch_config('mu run', policy)
+            and object_digest(launch['config']) == version['config_sha256'],
+            'inconsistent local baseline control')
+    return scope
 
 
 def launch_config(entry, policy):

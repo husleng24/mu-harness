@@ -4,7 +4,7 @@ from pathlib import Path
 from verify_goal import (canonical, check_time, fingerprint, integer, object_digest, parse,
                          require, sha)
 from . import cases
-from .verify_evidence import (calibration, charge, choose, controls, launch,
+from .verify_evidence import (CALIBRATION_PROOFS, calibration, charge, choose, controls, launch,
                               score, service_identity, summarize)
 from .verify_plan import (ARMS, MAX_PROTOCOL_REQUESTS, artifact, freeze, plan_digest, read,
                           registration, schedule)
@@ -160,6 +160,10 @@ class Audit:
                 service_identity(self, row)
             if name.startswith('cal-'):
                 self.calibrations[name[4:]] = calibration(row, self.m)
+                if 'local' in self.m['policy']:
+                    for field in CALIBRATION_PROOFS:
+                        require(row[field] not in self.stamps, 'reused local calibration proof')
+                        self.stamps.add(row[field])
             if row.get('meter') or protocol:
                 require((protocol or name.startswith('R71-'))
                         and row['started_ms'] >= self.authorized

@@ -88,11 +88,32 @@ def charge(row, m, book):
             'meter or charge mismatch')
 
 
+CALIBRATION_COMMAND = 'python3 -IBS /src/benchmarks/r67_r71/calibration_guest.py'
+CALIBRATION_PROOFS = ('job_sha256', 'closure_sha256', 'receipt_sha256')
+
+
+def local_calibration_log(row):
+    """The public calibration projection never includes private pins or the raw job id."""
+    fields = ('id', 'commit', 'phase_sha256', 'started_ms', 'ended_ms', 'platform_sha256',
+              'deps_sha256', 'bundle_sha256', *CAL_FIELDS, *CALIBRATION_PROOFS)
+    data = {key: row[key] for key in fields}
+    controls = {k: row[k] for k in ('nop', 'oracle')}
+    require(all(set(item) == {'target_passed', 'preserved_passed'} for item in controls.values()),
+            'unexpected local calibration counts')
+    data.update(measurements=controls, cleaned=row['cleaned'])
+    return canonical(data).encode()+b'\n'
+
+
 def calibration(data, m):
     slot = data['id'][4:]
     local = m.get('policy', {}).get('local')
     if local:
-        require(data['commit'] == local['commit'], 'different local calibration executor')
+        require(data['commit'] == local['commit'] and data['platform_sha256'] == local['platform_sha256']
+                and data['command'] == CALIBRATION_COMMAND, 'different local calibration executor')
+        for key in ('deps_sha256', 'bundle_sha256', *CALIBRATION_PROOFS):
+            fingerprint(data[key])
+        require(data['log_sha256'] == sha(local_calibration_log(data)),
+                'inconsistent local calibration receipt')
     require(data['slot'] == slot and data['case_sha256'] == m['tasks'][slot]['case_sha256'],
             'wrong calibration binding')
     for key in ('input_sha256', 'verifier_sha256'):

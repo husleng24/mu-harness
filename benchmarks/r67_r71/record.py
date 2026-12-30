@@ -132,6 +132,9 @@ def register(root, pins, scope):
     m['authorization_sha256'] = sha(data)
     files = {'authorization.json': data}
     if 'local' in terms:
+        require(scope.keys() <= {'grant', 'queues', 'demo', 'local', 'calibration', 'grader',
+                                 'build_sha256', 'baseline', 'platform', 'approvals'},
+                'unexpected local scope detail')
         files['local-scope.json'] = _json(scope)
     return _publish(root, audit, 'manifest.json', _json(m), files)
 

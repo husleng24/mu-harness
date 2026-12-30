@@ -64,6 +64,7 @@ def _scope(runner, deployment=None):
         measured = local_platform.executor(deployment)
         return dict(grant=record.CONSENT, queues=screening_runner.QUEUES, demo=screening_runner.SYNTHETIC,
                     local=deployment.binding(), calibration=measured['calibration'], grader=measured['grader'],
+                    build_sha256=sha(verify_plan.read(runner.root/'evidence/local-build.json')),
                     baseline=baseline(runner, deployment), platform=local_platform.PLATFORM,
                     approvals='per action on public copy, separate export to independent grader')
     guest = prepare_hosted.preflight(runner.public, 'calibrate')
@@ -111,7 +112,10 @@ def status(runner, *, local=False):
     result = review.report()
     summary = result['summary']
     state = ledger.Ledger(runner.root).status() if os.path.lexists(ledger._folder()) else None
+    private = runner.base.parent
     return dict(status=result['status'], first_missing=result['missing'][:4], valid=summary['valid'],
+                local_guest_directory=os.path.lexists(private/'qemu/run'),
+                stopped=os.path.lexists(private/'STOP'),
                 screening=runner.status(), unfiled_calibration=_unfiled(runner, review),
                 ledger=state, baseline=review.versions.get('B') if local else baseline(runner))
 
@@ -131,7 +135,7 @@ def operate(runner, args, key=None):
     step = args.action
     local = getattr(args, 'local', False)
     if step == 'status':
-        return status(runner, local=local)
+        return status(runner, local=local or (runner.root/'local-consent.json').is_file())
     deployment = None
     if local and step not in ('reconcile', 'file-calibration'):
         from r67_r71 import local_platform
@@ -200,6 +204,8 @@ def _metered(runner, attempts, args, key, deployment=None):
         return os.path.lexists(runner.base.parent/'STOP')
 
     require(not revoked(), 'stopped by operator')
+    if deployment:
+        runner.verify_calibration(review, review.remaining[0].split('/')[0])
     if step == 'probe':
         verified = protocol.observe(book, args.name, review.versions['B']['commit'], key=key, observed=observed,
                                     revoked=revoked, protocol='chat')

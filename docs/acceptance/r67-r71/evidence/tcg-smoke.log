@@ -29,3 +29,16 @@ R67 reached GUEST_EXIT=0
 R67 synthetic trial PASS {"binary_sha256":"67a9de9b86bce37d724a1e5211f56b3d06b8dea5543149e8b9dff1e9c2679a93","config":{"check_fd":true,"collector":true,"effort":"high","entry":"mu run","max_tokens":65536,"model":"deepseek-flash","requests":70,"store":true,"timeout_ms":120000},"manifest_sha256":"31dfa592b7902c8494703e7eaf990f17683cc67df8b46a26ed8a9d0cdaa2d40e","product_sha256":"ef77c8edb9a4038da25541d8e66e1133eb50b8ebdd98b1b721cd604fadcc3db8"}
 removed True
 elapsed 321.62s (client with clean build and separate grading guest)
+
+2026-12-30 01:05–01:09 UTC, isolated source-only build via local_build.build
+bd7fd4727a952220af6a5176c19cdfad0a2190ed82c04981e79c583eb9a5996d measured trial manifest
+ef77c8edb9a4038da25541d8e66e1133eb50b8ebdd98b1b721cd604fadcc3db8  mu (892256 bytes, 0400)
+67a9de9b86bce37d724a1e5211f56b3d06b8dea5543149e8b9dff1e9c2679a93  mu-study (892288 bytes, 0400)
+
+Independent export of staged source tree 2431d1c15a2b7b5bf442b6c3bf4fc8356a8b79d7
+Mac Python 3.12, private HOME, credential variable removed, synthetic fixtures only
+ld: warning: ignoring duplicate libraries: 'libmu_posix_output.a'
+Ran 411 tests in 49.853s
+OK
+verify_r67_r71 WAITING exit 1 valid 0
+first missing: plan registration and authorization binding, D, cal-D01, D01/B

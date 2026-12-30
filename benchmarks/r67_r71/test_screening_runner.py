@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 from verify_goal import parse, sha
 from . import cases, cases_assets, cases_demo, cases_registration, record, screening_runner as api, verify
-from . import test_cases_registration, test_record
+from . import test_cases_registration, test_record, verify_evidence
 
 
 class Screening(unittest.TestCase):
@@ -89,16 +89,25 @@ class Screening(unittest.TestCase):
         with patch('r67_r71.calibration.worker', side_effect=self.worker):
             return self.runner.run_local(name, limit=limit, **kwargs)
 
-    def test_local_calibration_to_public_replay_without_hosted_calls(self):
+    def freeze_local(self, platform='2'*64):
         self.local('demo')
         self.assertEqual(self.runner._demo(), '2'*64)
         for count in (24, 6, 6):
             self.assertEqual(self.local()['events'], {'eligible': count})
         self.assertEqual(self.runner.status()['selected'], 36)
         pins = cases_registration.prepare(self.private, self.queues)
-        record.register(self.root, pins, self.index.scope)
         f = self.index.f
+        scope = self.index.scope
+        if platform is not None:
+            grant = Path(__file__).resolve().parents[2]/'docs/acceptance/r67-r71/local-consent.json'
+            (self.root/'local-consent.json').write_bytes(grant.read_bytes())
+            local = dict(commit='1'*40, platform_sha256=platform, grant_sha256=api.verify_plan.LOCAL_GRANT)
+            scope = test_record.local_scope(self.root, local, f.versions['B'], record.policy(scope))
+        record.register(self.root, pins, scope)
         record.freeze(self.root, 'D', {'B': f.versions['B']}, f.now)
+
+    def test_local_calibration_to_public_replay_without_hosted_calls(self):
+        self.freeze_local()
         with self.assertRaisesRegex(ValueError, 'not authorized'):
             self.local('cal-T01')
         self.local('cal-D01')
@@ -107,6 +116,15 @@ class Screening(unittest.TestCase):
         pin, files = self.runner.calibration_files('D01')
         self.assertEqual(parse(files['cal-D01.json'])['commit'], '1'*40)
         self.assertEqual(record.append(self.root, pin, files)['missing'][0], 'D01/B')
+        review = verify._audit(self.root)
+        with patch.object(cases, '_open', side_effect=AssertionError('reopened seal')), \
+             patch.object(api.cases_screen, '_judge', side_effect=AssertionError('reopened judge')):
+            self.runner.verify_calibration(review, 'D01')
+            with self.assertRaisesRegex(ValueError, 'wrong calibration slot'):
+                self.runner.verify_calibration(review, 'T01')
+            (self.runner.jobs/'cal-D01'/'observed-0').unlink()
+            with self.assertRaises(FileNotFoundError):
+                self.runner.verify_calibration(review, 'D01')
         runs = {cases._read(p, 4096)['run'] for p in self.runner.jobs.glob('*/launch')}
         self.assertEqual(len(runs), 5)
         for run in runs:
@@ -115,6 +133,50 @@ class Screening(unittest.TestCase):
         self.publish.assert_not_called()
         self.confirm.assert_not_called()
         self.transfer.assert_not_called()
+
+    def test_local_calibration_cannot_open_on_an_unregistered_platform(self):
+        self.freeze_local('3'*64)
+        with patch.object(cases, '_open', side_effect=AssertionError('opened seal')):
+            with self.assertRaisesRegex(ValueError, 'unregistered calibration'):
+                self.local('cal-D01')
+        self.assertEqual(len(self.history), 37)
+        self.assertFalse(self.runner.pending.exists())
+
+    def test_local_demo_does_not_override_a_hosted_registration(self):
+        self.freeze_local(None)
+        with self.assertRaisesRegex(ValueError, 'unregistered calibration'):
+            self.local('cal-D01')
+        self.assertEqual(len(self.history), 37)
+        self.assertFalse(self.runner.pending.exists())
+
+    def test_local_replay_checks_receipt_projection_and_original(self):
+        self.freeze_local()
+        self.local('cal-D01')
+        pin, files = self.runner.calibration_files('D01')
+        log, data = 'cal-D01.log', 'cal-D01.json'
+
+        def append(row, raw):
+            row['log_sha256'] = sha(raw)
+            body = cases._encode(row)
+            record.append(self.root, dict(pin, sha256=sha(body)), {data: body, log: raw})
+
+        bad = parse(files[log])
+        bad.update(cleaned=False)
+        with self.assertRaisesRegex(ValueError, 'inconsistent local calibration'):
+            append(parse(files[data]), cases._encode(bad)+b'\n')
+        for change in (dict(platform_sha256='3'*64), dict(commit='f'*40),
+                       dict(deps_sha256=''), dict(bundle_sha256=None), dict(receipt_sha256='1'),
+                       dict(oracle=dict(target_passed=0, preserved_passed=1))):
+            row = dict(parse(files[data]), **change)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                append(row, verify_evidence.local_calibration_log(row))
+        row = dict(parse(files[data]), closure_sha256='a'*64)
+        append(row, verify_evidence.local_calibration_log(row))
+        # A consistent public projection must still match the private original.
+        review = verify._audit(self.root)
+        with self.assertRaisesRegex(ValueError, 'different local calibration'):
+            self.runner.verify_calibration(review, 'D01')
+        self.assertEqual(len(self.history), 38)
 
     def test_platform_or_executor_cannot_change_after_local_demo(self):
         with self.assertRaises(ValueError):
