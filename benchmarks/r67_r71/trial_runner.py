@@ -26,7 +26,11 @@ def require(ok):
         raise ValueError('unconfirmed guest operation')
 
 
-def sources(grader, native=None):
+def sources(grader, native=None, *, commit=None):
+    if commit is not None:
+        from r67_r71 import product_snapshot
+        require(not grader and native is None)
+        return product_snapshot.sources(commit, trusted=sources(False))
     require(native is None or (not grader and native in ('pi', 'codex')))
     # The production Release preset still configures the default example
     # target with its fake adapter, even when only the mu target is built.
@@ -49,21 +53,33 @@ def inventory(files):
 
 
 @contextmanager
-def image(client, data, *, attempt=None, native=None, local=None, installed=None):
+def image(client, data, *, attempt=None, native=None, local=None, installed=None, product=None):
     """Build a private image with either client inputs or grading records."""
     require(type(data) is bytes and 0 < len(data) <= link.BUNDLE)
     grader = attempt is not None
     require(installed is None or (not native and not grader and local is not None
             and installed.keys() == {'mu', 'mu-study'}))
-    files = sources(grader, native)
+    require(product is None or (local is not None and not grader and product['entry'] == (native or 'mu run')))
+    require((product is not None and native is None) == (installed is not None))
+    commit = product['commit'] if installed is not None else None
+    files = sources(grader, native, commit=commit)
     manifest = inventory(files)
+    source = matrix.launch.digest(matrix.canonical(manifest))
+    if installed is not None:
+        require(commit and source == product['source_sha256']
+                and matrix.launch.digest(installed['mu']) == product['product_sha256']
+                and matrix.launch.digest(installed['mu-study']) == product['binary_sha256'])
     with calibration._system(client, files, manifest, local) as (args, folder, stream, _, seen):
         fd = stream.fileno()
         tail = matrix.launch.Initramfs(stream)
         tail.seen = seen
         if native:
             from r67_r71 import native_image
-            native_image.install(tail, client/'cache', native)
+            pin = native_image.install(tail, client/'cache', native)
+            if product is not None:
+                keys = ('entry', 'release', 'source_sha256', 'adapter_sha256')
+                require(pin == {k: product[k] for k in keys}
+                        and cases._digest([source, pin['adapter_sha256']]) == product['executor_sha256'])
             job, suite = NATIVE, b'r71\n'
         elif grader:
             job, suite = GRADE, b'r67-grading\n'
@@ -85,7 +101,7 @@ def image(client, data, *, attempt=None, native=None, local=None, installed=None
             tail.add('trial', 0o100600, data)
         tail.finish()
         stream.flush()
-        yield args, folder, fd, matrix.launch.digest(matrix.canonical(manifest))
+        yield args, folder, fd, source
 
 
 def _diagnose(raw, phase):
@@ -138,11 +154,12 @@ def _console(args, folder, fd, local, serve, *, timeout, diagnose=None):
         return raw, output
 
 
-def trial(client, payload, session, *, native=None, diagnose=False, local=None, installed=None):
+def trial(client, payload, session, *, native=None, diagnose=False, local=None, installed=None, product=None):
     def exchange(reader, writer, deadline):
         return trial_console.serve(reader, writer, session, deadline)
 
-    with image(client, payload, native=native, local=local, installed=installed) as (args, folder, fd, pin):
+    with image(client, payload, native=native, local=local, installed=installed,
+               product=product) as (args, folder, fd, pin):
         raw, _ = _console(args, folder, fd, local, exchange, timeout=10800, diagnose='trial' if diagnose else None)
         result = json.loads(raw, object_pairs_hook=cases._unique)
         require(cases._encode(result) == raw and result['launch']['manifest_sha256'] == pin

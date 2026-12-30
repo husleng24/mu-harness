@@ -152,3 +152,85 @@ class Desktop(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'different calibration platform'):
             self.task('probe', local=True)
         self.f.publish.assert_not_called()
+
+
+class RegisteredPositions(unittest.TestCase):
+    """Exercise the actual frozen schedule without opening a real task or an account."""
+
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import Mock
+        from . import local_platform, test_verify
+        self.base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.fixture = test_verify.Fixture(self.base)
+        self.runner = Mock(root=self.base, base=self.base/'assets', pending=self.base/'pending')
+        self.deployment = local_platform.Deployment(object(), self.base, '1'*40, '2'*64)
+        self.runner._demo.return_value = self.deployment.platform_sha256
+        ctx = self.enterContext
+        self.manifest = ctx(patch.object(local_platform, 'client_manifest', return_value='3'*64))
+        self.probe = ctx(patch.object(d.protocol, 'observe', return_value=True))
+        self.dispatch = ctx(patch.object(d.dispatch, 'run', return_value='synthetic'))
+        ctx(patch.object(d.ledger, 'Ledger'))
+        ctx(patch.object(d.cases, '_read', return_value={}))
+
+    def run_step(self, action, position):
+        args = SimpleNamespace(action=action, name='protocol-03', terms=self.base/'terms',
+                               plan=self.fixture.m['plan_sha256'], position=position, trial=1)
+        with patch.object(d, '_active', return_value=d.verify._audit(self.base)):
+            d._metered(self.runner, self.base/'attempts', args, 'synthetic', self.deployment)
+
+    def test_frozen_order_selects_arm_and_endpoint(self):
+        for position in ('V01/B', 'V01/C', 'V02/C', 'V02/B', 'T01/F', 'T01/Pi', 'T01/Codex'):
+            with self.subTest(position=position):
+                self.fixture.advance(position)
+                slot, arm = position.split('/')
+                self.run_step('probe', position)
+                expected = 'responses' if arm == 'Codex' else 'chat'
+                self.assertEqual(self.probe.call_args.kwargs['protocol'], expected)
+                self.run_step('trial', position)
+                version = self.fixture.versions[arm]
+                self.manifest.assert_called_with(self.deployment, version)
+                self.assertEqual(self.runner.verify_calibration.call_args.args[1], slot)
+                self.assertEqual(self.dispatch.call_args.args[1:], (position, 1))
+                args = self.dispatch.call_args.kwargs
+                self.assertIsNone(args['manifest'])
+                self.assertEqual(args['executor'], version['executor_sha256'])
+                self.assertIsNone(args['publish'])
+        self.assertEqual(self.dispatch.call_count, 7)
+        self.assertEqual(self.manifest.call_count, 7)
+
+    def test_native_probe_before_task_calibration_cannot_dispatch_trial(self):
+        self.fixture.advance('R71-Codex')
+        self.run_step('probe', None)
+        self.assertEqual(self.probe.call_args.kwargs['protocol'], 'responses')
+        self.runner.verify_calibration.assert_not_called()
+        with self.assertRaises(ValueError):
+            self.run_step('trial', 'T01/Codex')
+        self.dispatch.assert_not_called()
+
+    def test_no_client_choice_or_drift(self):
+        self.fixture.advance('V01/C')
+        with self.assertRaises(ValueError):
+            self.run_step('trial', 'V01/B')
+        self.manifest.side_effect = ValueError('changed product')
+        with self.assertRaisesRegex(ValueError, 'changed product'):
+            self.run_step('probe', 'V01/C')
+        self.dispatch.assert_not_called()
+        self.probe.assert_not_called()
+        self.runner.verify_calibration.assert_not_called()
+
+    def test_review_rechecks_original_baseline_in_later_stages(self):
+        self.fixture.advance('V01/C')
+        review = d.verify._audit(self.base)
+        baseline = review.versions['B']
+        scope = dict(local=self.deployment.binding(), baseline=baseline)
+        review.m['policy'] = d.record.policy(scope)
+        with patch.object(d.verify, '_audit', return_value=review), \
+                patch.object(d.verify_plan, 'local_scope', return_value=scope), \
+                patch.object(d, '_scope', side_effect=AssertionError('current checkout used as B')):
+            self.assertIs(d._active(self.runner, self.deployment), review)
+            self.manifest.assert_called_once_with(self.deployment, baseline)
+            self.manifest.side_effect = ValueError('drift')
+            with self.assertRaisesRegex(ValueError, 'drift'):
+                d._active(self.runner, self.deployment)

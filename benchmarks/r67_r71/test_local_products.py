@@ -12,7 +12,7 @@ class Products(unittest.TestCase):
         base = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.deployment = local_platform.Deployment(object(), base/'linux', 'a'*40, 'b'*64)
         self.pair = {'mu': test_local_build.PRODUCT, 'mu-study': test_local_build.STUDY}
-        self.version = dict(product_sha256=cache.sha(self.pair['mu']),
+        self.version = dict(commit='5'*40, product_sha256=cache.sha(self.pair['mu']),
                             binary_sha256=cache.sha(self.pair['mu-study']), source_sha256='1'*64)
         self.build = self.enterContext(patch('r67_r71.local_build.build', return_value=self.pair))
 
@@ -30,7 +30,7 @@ class Products(unittest.TestCase):
         (folder/'mu').unlink()
         with self.assertRaisesRegex(ValueError, 'inventory'):
             cache.prepare(self.deployment, self.version)
-        self.build.assert_called_once_with(self.deployment)
+        self.build.assert_called_once_with(self.deployment, commit=self.version['commit'])
 
     def test_no_rebuild_on_missing_registered_product(self):
         with self.assertRaises(FileNotFoundError):

@@ -108,13 +108,13 @@ def _receive(reader, writer, deadline, source):
     return files, digest
 
 
-def build(deployment):
+def build(deployment, *, commit=None):
     """Return the two verified ELF byte strings only after the guest and staging area are gone."""
     from . import calibration, trial_runner as runner
     from .local_platform import Deployment
 
     _require(type(deployment) is Deployment and deployment.local is not None)
-    files = runner.sources(False)
+    files = runner.sources(False, commit=commit)
     manifest = runner.inventory(files)
     source = sha256(runner.matrix.canonical(manifest)).digest()
     job = Path(__file__).read_bytes()
@@ -137,7 +137,7 @@ def build(deployment):
                 b'R67_BUILD '+digest.hex().encode()]
     _require([line for line in log.splitlines() if line.startswith(b'R67')] == expected
              and b'LOADER restricted compile and run verified' in log.splitlines())
-    _require(runner.inventory(runner.sources(False)) == manifest and Path(__file__).read_bytes() == job)
+    _require(runner.inventory(runner.sources(False, commit=commit)) == manifest and Path(__file__).read_bytes() == job)
     return pair
 
 

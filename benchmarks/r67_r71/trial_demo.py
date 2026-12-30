@@ -150,12 +150,12 @@ def main(client, native=None):
     exercise(client, control, native)
 
 
-def exercise(client, control, native=None, *, local=None, installed=None):
+def exercise(client, control, native=None, *, local=None, installed=None, product=None):
     """Use an already calibrated synthetic input for a client and a fresh grading guest."""
     body = payload(control)
     session = NativeControl(body, native) if native else Control(body)
     result = trial_runner.trial(client, body, session, native=native, diagnose=True,
-                                local=local, installed=installed)
+                                local=local, installed=installed, product=product)
     require(result['launch'] == session.launch and result['exit'] == 0
             and session.step == (4 if native else 5) and session.votes == 3
             and session.exported and session.exported == result['delivery']['patch_sha256'])

@@ -76,18 +76,36 @@ def measure(root):
     return Deployment(local, client, commit, pin)
 
 
-def executor(deployment):
+def executor(deployment, *, product_commit=None):
     """Identify the serial executor and the bytes actually entering each guest."""
     commit, code = _committed(('benchmarks/r67_r71/trial_runner.py', 'benchmarks/r67_r71/local_build.py',
                                'benchmarks/r67_r71/local_products.py', 'benchmarks/r67_r71/trial_guest.py',
+                               'benchmarks/r67_r71/product_snapshot.py', 'benchmarks/r67_r71/local_platform.py',
                                *trial_runner.GRADER))
     def digest(files):
         return object_digest(trial_runner.inventory(files))
     inputs = {path: (0o100644, (ROOT/path).read_bytes()) for path in calibration.SOURCES}
+    selected = commit if product_commit is None else product_commit
     guest = dict(commit=commit, calibration=digest(inputs), grader=digest(trial_runner.sources(True)),
-                 manifest_sha256=digest(trial_runner.sources(False)))
+                 manifest_sha256=digest(trial_runner.sources(False, commit=selected)))
     guest['executor_sha256'] = object_digest([deployment.binding(), commit, code, guest])
     return guest
+
+
+def client_manifest(deployment, version):
+    """Verify the selected sources and executor before opening a case."""
+    if version['entry'] == 'mu run':
+        measured = executor(deployment, product_commit=version['commit'])
+        require(measured['manifest_sha256'] == version['source_sha256']
+                and measured['executor_sha256'] == version['executor_sha256'], 'different frozen product')
+        return measured['manifest_sha256']
+    from . import native_image
+    native_image.verify(deployment.client/'cache', version['entry'], version)
+    files = trial_runner.sources(False, version['entry'])
+    manifest = object_digest(trial_runner.inventory(files))
+    require(object_digest([manifest, version['adapter_sha256']]) == version['executor_sha256'],
+            'different native executor')
+    return manifest
 
 
 def check_baseline(commit, expected, measured):

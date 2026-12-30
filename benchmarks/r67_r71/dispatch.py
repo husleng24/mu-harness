@@ -47,9 +47,18 @@ def run(book, position, trial, *, public, publish, vault, private_root, attempts
     local = local_receipt.select(review.m['policy'], deployment)
     require((local is None and public is not None and callable(publish)) or
             (local is not None and public is None and publish is None), 'ambiguous deployment')
-    if local is not None:
-        expected_grader = verify_plan.local_scope(book.root, review.m['policy'])['grader']
     slot, arm = position.split('/')
+    installed = product = None
+    if local is not None:
+        from . import local_platform, local_products
+        expected_grader = verify_plan.local_scope(book.root, review.m['policy'])['grader']
+        version = review.versions[arm]
+        measured = local_platform.client_manifest(deployment, version)
+        require(version['executor_sha256'] == executor and manifest in (None, measured), 'unregistered client')
+        manifest = measured
+        product = version
+        if version['entry'] == 'mu run':
+            installed = local_products.load(deployment, version)
     cal = review.checks['cal-'+slot]
     fingerprint(cal['bundle_sha256'])
     release, payload = cases_screen.client_input(book.root, vault, private_root, position, trial)
@@ -68,10 +77,6 @@ def run(book, position, trial, *, public, publish, vault, private_root, attempts
 
     decisions = admission.Decisions(review, position, trial, job, manifest=manifest,
                                     executor=executor, record=record)
-    installed = None
-    if local is not None and decisions.entry == 'mu run':
-        from . import local_products
-        installed = local_products.load(deployment, decisions.version)
     start = ledger._now()
     session = service.DeepSeek(book, position, trial=trial, key=key, observed=observed,
                                started_ms=start, approve_body=decisions.approve_body, revoked=revoked,
@@ -125,7 +130,7 @@ def run(book, position, trial, *, public, publish, vault, private_root, attempts
         native = None if decisions.entry == 'mu run' else decisions.entry
         with local_receipt.Console(admit, session.exchange, approve, export) as console:
             result = trial_runner.trial(deployment.client, job, console, native=native,
-                                        local=deployment.local, installed=installed)
+                                        local=deployment.local, installed=installed, product=product)
         # Only the return from the first guest proves its poweroff and image
         # cleanup. The client never receives the second guest's materials.
         client_end = ledger._now()

@@ -41,7 +41,7 @@ def prepare(deployment, version):
     folder = _folder(deployment, source)
     if not os.path.lexists(folder):
         require(len(list(base.iterdir())) < 2, 'unexpected build inventory')
-        products = local_build.build(deployment)
+        products = local_build.build(deployment, commit=version['commit'])
         require(products.keys() == FILES.keys() and all(sha(products[name]) == version[field]
                 for name, field in FILES.items()), 'clean build differs from measured products')
         with tempfile.TemporaryDirectory(dir=base) as tmp:

@@ -195,7 +195,7 @@ python3 -B benchmarks/verify_r67_r71.py docs/acceptance/r67-r71
 
 ### 本地构建与安装回归通过
 
-`python3 -IBS benchmarks/r67_r71/desktop.py --local build-control` 共耗时 361.58 秒，含无任务的干净构建、在另一台干净客机中只读装配、五次合成决策、修复复测、导出和第三台客机上的独立重建与判题。各客机均正常退出并清理。实测配置、产品和执行器见[构建回执](evidence/local-build.json)，SHA-256 为 `277ca6c54f4850de037ee1013045a57b70022c6b10e4a1a5821c2aa40f17425b`。B 的候选构建来源为 7bf7865。仅核对产物后才能用于新的独立任务，未在本次控制中测量稳态加速比。2301932 已提交的公共重放与私有回执检查不会改变客机输入。入口只读 `--local status` 报告部署目录是否存在，运行期间不能据此判断关机或清理成功。
+`python3 -IBS benchmarks/r67_r71/desktop.py --local build-control` 共耗时 361.58 秒，含无任务的干净构建、在另一台干净客机中只读装配、五次合成决策、修复复测、导出和第三台客机上的独立重建与判题。各客机均正常退出并清理。实测配置、产品和执行器见[构建回执](evidence/local-build-7bf7865.json)，SHA-256 为 `277ca6c54f4850de037ee1013045a57b70022c6b10e4a1a5821c2aa40f17425b`。B 的候选构建来源为 7bf7865。仅核对产物后才能用于新的独立任务，未在本次控制中测量稳态加速比。2301932 已提交的公共重放与私有回执检查不会改变客机输入。入口只读 `--local status` 报告部署目录是否存在，运行期间不能据此判断关机或清理成功。
 
 首五例后，按原队列执行 `--local batch --limit 10`。第三后备批仅在独立准备者本地预排元数据审核顺序，方法摘要 `4a8a1264fabcbf4b9f654a6dbf14d046466c79ac5bbc946d6a6dac2a1c16fee1`，顺序摘要 `5c3d418a9177056db3e35210987657d97135e8b8a5c01a486857c117a101a9ca`。尚无新增题目登记，这两项摘要不能替代队列和候选清单。
 
@@ -315,7 +315,7 @@ from pathlib import Path
 import hashlib, json
 root = d.ROOT_EVIDENCE/'evidence'
 prev = 0
-deployment = json.loads((root/'local-build.json').read_bytes())['local']
+deployment = json.loads((root/'local-build-7bf7865.json').read_bytes())['local']
 for name in ('pi', 'codex'):
     raw = (root/f'local-preflight-{name}.json').read_bytes()
     data = json.loads(raw)
@@ -426,3 +426,9 @@ shasum -a 256 "$helper"
   )
 )
 ```
+
+## 逐位置的来源与正式派发入口
+
+8efeeab 后接入[按冻结位置选择输入](../../r67-local.md#按冻结位置选择输入)。旧代码只接受 D/B，且合成回归观察到程序被替换时，`client_input` 已调用一次。现在从已核验的计划选择唯一下一位置和端点，加载只读提交中的 μ 文件或复算原生包身份，核对缓存、适配器及执行器。实际装配再比对一次。错配不许解封或启动。D 后只有已冻结的本地 V 和 T 可进入相应路径，已登记的 B 必须再核。保留逐项审批、协议验证、题目校准和判题机独立回收要求。
+
+在仓库根执行 `(cd benchmarks && python3 -BS -m unittest r67_r71.test_desktop r67_r71.test_dispatch r67_r71.test_local_products r67_r71.test_local_build r67_r71.test_trial_runner.CommittedImage r67_r71.test_trial_runner.Grading r67_r71.test_product_snapshot -q)`，48 项通过。合成计划覆盖 B、C、C、B 的交替次序，T 三端的协议、错位拒绝、配置漂移、阶段不符和独立输入。未选择真实 C 或 F。此前控制不证明新增的程序与提交绑定。核对没有登记或阶段冻结后，将原 7bf7865 控制回执原样归档，摘要未变。新执行器须重新执行 `python3 -IBS benchmarks/r67_r71/desktop.py --local build-control` 并核对成功，才可登记。已冻结的客机平台、校准程序和判题材料不变。

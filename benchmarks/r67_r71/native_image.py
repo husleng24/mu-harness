@@ -95,3 +95,39 @@ def install(image, cache, client):
                adapter_sha256=hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest())
     image.add('r71/identity.json', 0o100444, json.dumps(pin, sort_keys=True).encode())
     return pin
+
+
+def verify(cache, client, version):
+    """Check the frozen package, entry points and adapters without writing an image.
+
+    The caller binds the trial manifest to the executor. The guest measures
+    the effective launch configuration at admission.
+    """
+    from clients.guest import ENTRY
+    from . import verify_plan
+
+    if client not in RELEASE or type(version) is not dict or version.get('entry') != client:
+        raise ValueError('wrong native client')
+    verify_plan.native_version(version)
+    executable = ENTRY[client][0].removeprefix('/')
+    targets = {ENTRY[client][-1].removeprefix('/'): version['binary_sha256']}
+    if client == 'pi':
+        targets[executable] = version['node_sha256']
+
+    class Inventory:
+        # One install pass. Retain names only, even for the large Codex binary.
+        def __init__(self):
+            self.seen = set()
+
+        def add(self, name, mode, data):
+            if name in self.seen or (name == executable and mode != 0o100755):
+                raise ValueError('invalid native image entry')
+            self.seen.add(name)
+            if name in targets and hashlib.sha256(data).hexdigest() != targets[name]:
+                raise ValueError('changed native binary')
+
+    inventory = Inventory()
+    pin = install(inventory, cache, client)
+    if not targets.keys() <= inventory.seen or pin != {
+            k: version[k] for k in ('entry', 'release', 'source_sha256', 'adapter_sha256')}:
+        raise ValueError('changed native packages or adapters')

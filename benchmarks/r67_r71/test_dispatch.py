@@ -39,7 +39,7 @@ class Dispatch(unittest.TestCase):
         ctx = self.enterContext
         ctx(patch.dict(d.os.environ, clear=True))
         ctx(patch.object(d.verify, '_audit', return_value=audit))
-        ctx(patch.object(d.cases_screen, 'client_input', return_value=(b.release, b'sample')))
+        self.release = ctx(patch.object(d.cases_screen, 'client_input', return_value=(b.release, b'sample')))
         self.judge = ctx(patch.object(d.cases_screen, 'trial_grader_input', return_value=(cal, b'judge')))
         self.service = ctx(patch.object(d.service, 'DeepSeek', return_value=self.session))
         self.confirm = ctx(patch.object(d.hosted, 'confirm'))
@@ -65,11 +65,13 @@ class Dispatch(unittest.TestCase):
         self.deployment = deployment(self.out)
         self.b.policy['local'] = self.deployment.binding()
         self.caller.update(public=None, publish=None, deployment=self.deployment)
+        self.manifest = self.enterContext(patch.object(local_platform, 'client_manifest', return_value='5'*64))
         self.products = self.enterContext(patch('r67_r71.local_products.load', return_value={'mu': b'test'}))
         self.client = self.enterContext(patch.object(trial_runner, 'trial', side_effect=self.local_client))
         self.grader = self.enterContext(patch.object(trial_runner, 'grade', return_value=self.grade))
 
-    def local_client(self, client, job, console, *, local, native, installed):
+    def local_client(self, client, job, console, *, local, native, installed, product):
+        self.assertEqual(product, self.b.votes.version)
         self.assertEqual(installed, self.products.return_value)
         self.assertEqual((client, local, native), (self.out, self.deployment.local, None))
         self.assertEqual(job, (self.trial/'job.json').read_bytes())
@@ -84,14 +86,27 @@ class Dispatch(unittest.TestCase):
         self.products.side_effect = ValueError('changed product')
         with self.assertRaisesRegex(ValueError, 'changed product'):
             self.attempt()
+        self.release.assert_not_called()
         self.session.account.assert_not_called()
         self.client.assert_not_called()
         self.connect.assert_not_called()
         self.assertFalse(self.trial.exists())
 
+    def test_changed_client_manifest_keeps_case_sealed(self):
+        self.offline()
+        self.manifest.return_value = '9'*64
+        with self.assertRaisesRegex(ValueError, 'unregistered client'):
+            self.attempt()
+        self.products.assert_not_called()
+        self.release.assert_not_called()
+        self.session.account.assert_not_called()
+        self.client.assert_not_called()
+
     def test_local_two_guests_close_with_distinct_proof(self):
         self.offline()
+        self.caller['manifest'] = None
         self.assertEqual(self.attempt(), 'D01-B-1')
+        self.manifest.assert_called_once_with(self.deployment, self.b.votes.version)
         self.grader.assert_called_once_with(self.out, b'judge', self.result, local=self.deployment.local,
                                             expected_manifest='d'*64)
         self.connect.assert_not_called()
@@ -366,11 +381,13 @@ class DesktopIntegration(unittest.TestCase):
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         ctx = self.enterContext
         ctx(patch.dict(d.os.environ, clear=True))
-        ctx(patch.object(d.cases_screen, 'client_input', return_value=(release, assets.pack_client(initial, deps))))
+        self.release = ctx(patch.object(d.cases_screen, 'client_input', return_value=(release, assets.pack_client(initial, deps))))
         ctx(patch.object(d.cases_screen, 'trial_grader_input', return_value=(cal, b'judge')))
         if local:
             ctx(patch('r67_r71.local_products.load', return_value={'mu': b'test'}))
-            def trial(folder, job, callbacks, *, local, native, installed):
+            ctx(patch.object(local_platform, 'client_manifest', return_value=version['source_sha256']))
+            def trial(folder, job, callbacks, *, local, native, installed, product):
+                self.assertEqual(product, version)
                 self.assertEqual(installed, {'mu': b'test'})
                 self.assertIsNone(native)
                 self.assertTrue(callbacks.admit(cases._encode(launch)))

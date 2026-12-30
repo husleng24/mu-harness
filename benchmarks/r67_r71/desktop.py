@@ -1,4 +1,4 @@
-"""One deliberate R69 desktop operation. The default only replays existing local evidence."""
+"""One deliberate study operation. The default only replays existing local evidence."""
 from functools import partial
 import os
 from pathlib import Path
@@ -137,8 +137,16 @@ def _active(runner, deployment=None):
     require(not os.path.lexists(runner.pending), 'confirm pending job first')
     review = verify._audit(runner.root)
     require(not _unfiled(runner, review), 'file completed calibration before advancing the ledger')
-    scope = _scope(runner, deployment)
-    require(review.authorized and review.stage == 'D' and review.m['policy'] == record.policy(scope)
+    if review.stage in ('V', 'T'):
+        from r67_r71 import local_platform
+        scope = verify_plan.local_scope(runner.root, review.m['policy'])
+        require(deployment is not None and deployment.binding() == scope['local']
+                and runner._demo() == deployment.platform_sha256, 'different calibration platform')
+        local_platform.client_manifest(deployment, scope['baseline'])
+    else:
+        require(review.stage == 'D', 'missing B freeze')
+        scope = _scope(runner, deployment)
+    require(review.authorized and review.m['policy'] == record.policy(scope)
             and review.versions['B'] == scope['baseline'], 'missing or different B freeze')
     return review
 
@@ -166,9 +174,12 @@ def operate(runner, args, key=None):
             raw = screening_runner._checked(runner.base/'synthetic.blob', screening_runner.SYNTHETIC)
             executor = local_platform.executor(deployment)
             expected = _expected(runner, deployment, executor)
-            installed = local_products.prepare(deployment, dict(expected, source_sha256=expected['manifest_sha256']))
+            product = dict(expected, entry='mu run', commit=executor['commit'],
+                           source_sha256=expected['manifest_sha256'])
+            installed = local_products.prepare(deployment, product)
             runner._consent()
-            version = trial_demo.exercise(deployment.client, raw, local=deployment.local, installed=installed)
+            version = trial_demo.exercise(deployment.client, raw, local=deployment.local, installed=installed,
+                                          product=product)
             require(version == expected, 'different local build')
             require(executor == local_platform.executor(deployment)
                     and local_platform.measure(runner.root) == deployment, 'changed guest')
@@ -208,7 +219,18 @@ def _metered(runner, attempts, args, key, deployment=None):
     review = _active(runner, deployment)
     if step == 'create-ledger':
         return ledger.create(runner.root).audit()
-    require(review.remaining and review.remaining[0].endswith('/B'), 'complete calibration before model access')
+    require(review.remaining, 'no remaining position')
+    current = review.remaining[0]
+    control = current.startswith('R71-')
+    require(current in review.m['order'] or (control and step == 'probe' and review.stage == 'T'),
+            'complete calibration before model access')
+    if not control:
+        slot, arm = current.split('/')
+        require(review.stage == slot[0] and slot in review.calibrations, 'unconfirmed calibration')
+    else:
+        arm = current.split('-')[1]
+        arm = 'F' if arm == 'mu' else arm
+    version = review.versions[arm]
     require(step in ('probe', 'trial') and key and args.plan == review.m['plan_sha256'],
             'expected explicit plan and key')
     book = ledger.Ledger(runner.root)
@@ -219,21 +241,31 @@ def _metered(runner, attempts, args, key, deployment=None):
         return os.path.lexists(runner.base.parent/'STOP')
 
     require(not revoked(), 'stopped by operator')
+    if step == 'trial':
+        review.allow_dispatch(args.position, args.trial)
     if deployment:
-        runner.verify_calibration(review, review.remaining[0].split('/')[0])
+        from r67_r71 import local_platform
+        # A trial measures the selected image once in dispatch, before opening the case.
+        manifest = None
+        if step == 'probe':
+            local_platform.client_manifest(deployment, version)
+        if not control:
+            runner.verify_calibration(review, slot)
+    else:
+        require(review.stage == 'D' and arm == 'B', 'unknown hosted arm')
+        manifest = version['source_sha256']
     if step == 'probe':
-        verified = protocol.observe(book, args.name, review.versions['B']['commit'], key=key, observed=observed,
-                                    revoked=revoked, protocol='chat')
+        endpoint = 'responses' if arm == 'Codex' else 'chat'
+        commit = version.get('commit') or deployment.commit
+        verified = protocol.observe(book, args.name, commit, key=key, observed=observed,
+                                    revoked=revoked, protocol=endpoint)
         return dict(verified=verified)
-    review.allow_dispatch(args.position, args.trial)
-    require(args.position.endswith('/B'), 'expected diagnostic B')
     attempts.mkdir(mode=0o700, exist_ok=True)
-    version = review.versions['B']
     publish = None if deployment else partial(prepare_hosted.publish, runner.public, 'mu', current=runner._consent)
     name = dispatch.run(book, args.position, args.trial, public=None if deployment else runner.public,
                         publish=publish, deployment=deployment,
                         vault=runner.vault, private_root=runner.base, attempts=attempts,
-                        manifest=version['source_sha256'], executor=version['executor_sha256'],
+                        manifest=manifest, executor=version['executor_sha256'],
                         key=key, observed=observed, revoked=revoked)
     return dict(awaiting_review=name)
 
