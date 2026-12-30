@@ -126,6 +126,12 @@ def calibration(data, m):
     return {k: data[k] for k in CAL_FIELDS}
 
 
+def _baseline(root):
+    # Independent of the final report, which could omit the same case from both lists.
+    return parse(artifact(root, 'R66-inventory.json',
+                          '38eb1294da1a8eb18a4d19cfbe6c4ba5d77d86a48a3a9ce92852a9ba04685266'))
+
+
 def controls(root, data, versions, history, attempts):
     key = data['id']
     fingerprint(data['commit'], 40)
@@ -154,7 +160,9 @@ def controls(root, data, versions, history, attempts):
     if key.startswith(('cal-', 'R71-')) or key == 'R67':
         require(data['environment'] == 'disposable-guest' and data['cleaned'] is True,
                 'control without independent guest cleanup')
-    if key == 'R67':
+    if key == 'R66':
+        require(data['commit'] == _baseline(root)['source'], 'different Linux baseline source')
+    elif key == 'R67':
         a, b = data['repairs']
         require(a['input_sha256'] != b['input_sha256'] and a['file_sha256'] != b['file_sha256']
                 and a['policy_sha256'] == b['policy_sha256'], 'no feedback-dependent repair')
@@ -199,9 +207,11 @@ def controls(root, data, versions, history, attempts):
                 'delivered defaults or independent ledger mismatch')
         require(data['shared_changed'] is False or (data['shared_changed'] is True
                 and data['macos_passed'] is True), 'missing macOS coverage')
-        require(set(data['suites']) == {'release', 'sanitizers', 'no_store', 'env'}, 'missing suite')
-        for suite in data['suites'].values():
-            require(set(names(suite['baseline'])) <= set(names(suite['passed']))
+        baseline = _baseline(root)['suites']
+        require(set(data['suites']) == set(baseline), 'missing suite')
+        for name, suite in data['suites'].items():
+            require(names(suite['baseline']) == baseline[name], 'changed baseline')
+            require(set(baseline[name]) <= set(names(suite['passed']))
                     and suite['skipped'] == [] and integer(suite['exit']) == 0, 'dropped test')
 
 

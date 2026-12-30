@@ -381,3 +381,9 @@ shasum -a 256 "$helper"
   offline reserve11-staging public-http1/recover.py replay
 )
 ```
+
+## Linux 终验的逐项基准
+
+在 57b33ce 后核对 [R66 原回执](evidence/R66.json)。起始本地 4532ae7 对 305f806 的差异未改 CMake 或 CTest 注册。归档的临时分支 c00d709 上 `r67-baseline.sh` 与仓库的 `linux_baseline.sh` 字节一致。首次按现行产品目录清单导出时，该旧版本不含可选的 environment 目录，Git 在启动客机前拒绝。改为从该提交导出完整源码并排除文档与无关配置。使用[复现命令](../../r67-r71-verifier.md#独立核对-linux-基准)在一次断网客机中完成四次配置及 `ctest --show-only=json-v1`，耗时 89.90 秒，已确认清理。独立清单 SHA-256 为 `38eb1294da1a8eb18a4d19cfbe6c4ba5d77d86a48a3a9ce92852a9ba04685266`。Release 125、ASan/UBSan 86、Store 关闭 41、独立 env 3 与原日志数量一致。这些名称是重建结果，不能恢复原日志未收录的逐条状态，也不计入终验实跑。
+
+先用合成终验回执把 env 的基准及通过列表同步删到只剩 env，旧检查器未拒绝。固定独立清单后，缩减列表及替换清单均被拒绝。执行 `(cd benchmarks && python3 -BS -m unittest r67_r71.test_verify r67_r71.test_record -q)`，38 项通过。本次未改变生产代码、预筛记录、授权或计费状态。

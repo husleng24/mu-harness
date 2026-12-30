@@ -33,9 +33,12 @@ class Fixture:
             max_input=10, max_output=10, hold_units=70, max_requests=70, max_ms=100,
             trial_units=200, total_units=total, unit_cny='0.00000001', max_replacements=1)
         self.m['plan_sha256'] = plan_digest(self.m)
-        # Copy only the public consent text. This test has no account or network transport.
+        # Only public constants are shared with the real round.
         consent = (Path(__file__).resolve().parents[2]/'docs/acceptance/r67-r71/consent.json').read_bytes()
         (root / 'consent.json').write_bytes(consent)
+        inventory = Path(__file__).resolve().parents[2]/'docs/acceptance/r67-r71/evidence/R66-inventory.json'
+        (self.evidence/inventory.name).write_bytes(inventory.read_bytes())
+        self.inventory = parse(inventory.read_bytes())
         grant = dict(round=ROUND, plan_sha256=self.m['plan_sha256'],
                      grant_sha256=sha(consent), approved_ms=SERVICE_START)
         self.m['authorization_sha256'] = self.write('authorization.json', grant)
@@ -123,7 +126,9 @@ class Fixture:
         row = dict(id=name, source='offline', platform='linux', environment='disposable-guest', cleaned=True,
             exit=0, passed=CONTROLS.get(name, ['nop', 'oracle']), units=0, command='example',
             log_sha256=self.write(name + '.log', name), commit='1'*40)
-        if name == 'R67':
+        if name == 'R66':
+            row.update(commit=self.inventory['source'])
+        elif name == 'R67':
             row.update(repairs=[dict(input_sha256=digest('input'+k), file_sha256=digest('file'+k),
                 policy_sha256=digest('policy'), patch_sha256=digest('patch'+k), before=1, after=0,
                 rebuilt=0, error_preserved=True, settled_only_match=True, export_approved=True,
@@ -157,8 +162,8 @@ class Fixture:
         elif name == 'final':
             row.update(product_sha256=digest(self.versions['F']), history_sha256=digest(self.history),
                 overrides=[], independent=True, outstanding=[], shared_changed=False,
-                suites={s: dict(baseline=['old'], passed=['old','new'], skipped=[], exit=0)
-                        for s in ('release', 'sanitizers', 'no_store', 'env')})
+                suites={s: dict(baseline=tests, passed=tests+['new'], skipped=[], exit=0)
+                        for s, tests in self.inventory['suites'].items()})
         elif name.startswith('cal-'):
             slot = name[4:]
             case = self.cases[slot]
@@ -564,6 +569,16 @@ class Verification(unittest.TestCase):
         self.assertEqual(choose(rows, control, pred), 'B')
         del rows['V01/B']
         self.assertIsNone(choose(rows, control, pred))
+
+    def test_final_cannot_redefine_baseline(self):
+        f = self.setup_round()
+        f.advance()
+        f.change('final', lambda r: r['suites']['env'].update(baseline=['env'], passed=['env']))
+        with self.assertRaisesRegex(ValueError, 'changed baseline'):
+            verify(f.root)
+        (f.evidence/'R66-inventory.json').write_bytes(b'{}')
+        with self.assertRaisesRegex(ValueError, 'artifact digest'):
+            verify(f.root)
 
     def test_final_checks(self):
         f = self.setup_round(adopt=False)

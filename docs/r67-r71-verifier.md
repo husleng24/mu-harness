@@ -91,3 +91,20 @@ result = close_trial.close(root, vault, trial, book=book, relevance=relevance,
 R71 的身份控制记录 `identity`，包含 `account`、`model`、`effort`、`protocol`、`service_request`、`reply_sha256` 和 `origin_sha256`。账户只使用授权中的类别，禁止写入账号或密钥。请求与回复引用对应的版本观察，来源是该客户端冻结版本的 `source_sha256`。合成工具控制本身无费用。若另有计费协议控制，仍受同一固定请求和总次数约束。
 
 公共重放核对内容与引用的一致性。服务原始响应、客机销毁、费用和真实来源还须与私有回执和账本独立对照。测试夹具中的二进制和服务数据为虚构样本，不能作为实际验收材料。
+
+## 独立核对 Linux 基准
+
+[R66 原始汇总](acceptance/r67-r71/evidence/R66.log)只列通过数量。逐项基准由[独立清单](acceptance/r67-r71/evidence/R66-inventory.json)提供，源自同一 Linux 回归提交和同一份 `linux_baseline.sh` 的四组配置。验收器固定清单的文件摘要，检查 R66 提交，并要求终验逐组提供相同基准及覆盖全部基准名称的通过列表。允许新增测试，不允许跳过基准、重命名后遗漏或在基准和终验两边同时删项。
+
+在获准的[本地客机](r67-local.md)处于空闲状态时，可在仓库根目录重建清单。使用的是无网络 Linux 客机，配置和列出测试前降至普通用户。整个过程不读取题库或调用模型。此命令只枚举，不替代在交付版本执行四组测试和其他必测项。
+
+```sh
+(
+  set -eu
+  unset MU_DEEPSEEK_API_KEY
+  out=$(mktemp)
+  trap 'rm -f "$out"' EXIT
+  python3 -IBS benchmarks/r67_r71/baseline_inventory.py > "$out"
+  cmp "$out" docs/acceptance/r67-r71/evidence/R66-inventory.json
+)
+```
