@@ -21,7 +21,7 @@ python3 -IBS benchmarks/r67_r71/desktop.py --local status
 python3 -B benchmarks/verify_r67_r71.py docs/acceptance/r67-r71
 ```
 
-用户追加了[本地 QEMU 授权](local-consent.json)，从本机离线校准继续。历史托管作业只证明此前控制。停止连接临时端点，不更改远端。专用目录及校验和见[本地复现](../../r67-local.md)。加入本机部署后，当前源码与旧托管模板不再相同，旧托管发布预检必须拒绝。平台改变前，未发出任何付费请求。当前先核对缓存。
+用户追加了[本地 QEMU 授权](local-consent.json)，从本机离线校准继续。历史托管作业只证明此前控制。停止连接临时端点，不更改远端。专用目录及校验和见[本地复现](../../r67-local.md)。加入本机部署后，当前源码与旧托管模板不再相同，旧托管发布预检必须拒绝。平台改变前，未发出任何付费请求。本地缓存、合成控制和构建已通过。已冻结三批中的 L4 全部筛完，仍缺 6 道。下一步先核对以下缓存与[已确认的预筛证据](#复算三批预筛)，独立准备新来源并事前冻结新增队列及清单。未补足前不封存、不派发。
 
 ```sh
 python3 -IBS benchmarks/r67_r71/local_inputs.py "$HOME/.mu-r67-private/qemu/linux"
@@ -217,3 +217,25 @@ python3 -B benchmarks/verify_r67_r71.py docs/acceptance/r67-r71
 - 第三个 12 包批次耗时 633.08 秒，3 个合格，4 个旧测失败，5 个测试执行错误。共 51 份，入选 27，回执集合摘要 `e2d2d95a84a241a65d887e999c054621a04a9edcb667fceca6efbcfad44fc4c9`。
 - `--local batch --limit 9` 在同一队列内仅余 2 个所需候选，耗时 92.84 秒。导入和测试执行失败各 1。共 53 份，入选 27，回执集合摘要 `fadf392c5b71a8d2a859546cee330a5a2865fb7655991a42ba67adcfa462b0f7`。满足配额的 L1、L2 不再执行。继续相同命令按需取第一后备批。未登记试次、未使用账户、无远端改动。
 - 原两份公开索引未使用的额外 L4 静态审核位置共 18 个，均不具备入列条件。审核脚本 SHA-256 `8da3baa0ab87e3c0388c54a2d3d6160ef2e9a9cb3f22b40da0526df649709eae`，16 项合成准备测试通过。11 个元数据不满足要求，7 份公开源码归档经匿名校验后发现调用链、旧测试、测试身份或跳过问题，收据链头 `d8e617facab0afb3396ad1b0aa066248a15f38aab439979d0295749a96c35e25`。未新增候选，未在 Mac 执行任何项目代码。
+
+### 复算三批预筛
+
+在 e93ece9 上分三次执行 `python3 -IBS benchmarks/r67_r71/desktop.py --local batch --limit 9`，逐批复核状态和回收。每次只取同一队列各层仍需的数量。最后一次之后没有可继续派发的 L4 候选。剩下的 14 个候选均为已足量的其他层，保留未测。
+
+| 队列 | 耗时（秒） | 实测 | 合格 | 导入错误 | 测试执行错误 | 累计回执 | 回执集合 SHA-256 |
+|---|---:|---:|---:|---:|---:|---:|---|
+| 后备 1 | 224.74 | 6 | 0 | 0 | 6 | 59 | deeda270a159ea8a66650f02c15be1561cf7c0dc285833984ac82733906e326f |
+| 后备 1 | 116.64 | 2 | 2 | 0 | 0 | 61 | 9266570a9366402bf4c6eaafff4ca59655e3fd18a3cbab2c2efcd0332a54d52d |
+| 后备 2 | 184.28 | 3 | 1 | 1 | 1 | 64 | 5c3312489d0dbe7bd96278b32d6cda913cff0e31dfb1fc655304b14bb9945946 |
+
+L1、L2、L3、L4 分别合格 12、8、8、2 份。L4 的 16 份中 4 份旧测失败、9 份测试执行出错、1 份导入失败。没有进一步的错误分类证据。各层累计合格 30 份。未登记计划，正式试次 0/60，账户未使用，费用和预留均为零，客机目录与待确认批次均不存在。原始材料留在本机。独立准备者按原方法追加核对新的公开题源，仅限未见的普通缺陷，不将候选数当合格数。
+
+以下入口只读原始作业和冻结清单，核对[公开汇总](evidence/local-screening.json)。不需要重新运行客机。初始测试观察到旧入口没有只读复算路径。实现后 37 项通过，合成控制和 10 个批次重放与原独立脚本的结果一致。合成控制不计入候选数。
+
+```sh
+(cd benchmarks && python3 -BS -m unittest r67_r71.test_desktop r67_r71.test_screening_runner r67_r71.test_cases_screen -q)
+python3 -IBS benchmarks/r67_r71/desktop.py --local screening-report |
+  python3 -IBS -c 'import json,sys; data=json.load(sys.stdin); assert data==json.load(open("docs/acceptance/r67-r71/evidence/local-screening.json"));print(len(data["jobs"]),data["candidate_counts"])'
+```
+
+本次按“独立重放”一节的联合命令，在暂存树干净导出中 419/419 通过，仍有重复静态库的链接警告。另运行 `python3 -IBS benchmarks/r67_r71/test_model_wire.py build-r67/wire-Release/mu-study -q`，Mac 专用合成通道 10/10 通过。总检退出 1，状态 WAITING，首个缺口仍为计划登记和授权绑定。起点至当前、暂存及未暂存的空白检查均通过。

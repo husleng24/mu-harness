@@ -148,6 +148,9 @@ def operate(runner, args, key=None):
     local = getattr(args, 'local', False)
     if step == 'status':
         return status(runner, local=local or (runner.root/'local-consent.json').is_file())
+    if step == 'screening-report':
+        require(local, 'local screening only')
+        return runner.local_report()
     deployment = None
     if local and step not in ('reconcile', 'file-calibration'):
         from r67_r71 import local_platform
@@ -244,7 +247,8 @@ def main():
     parser.add_argument('--public', type=Path, default=ROOT/'build-r67/public')
     steps = parser.add_subparsers(dest='action')
     parser.set_defaults(action='status')
-    for action in ('status', 'seal', 'register', 'freeze', 'create-ledger', 'demo', 'reconcile', 'build-control'):
+    for action in ('status', 'screening-report', 'seal', 'register', 'freeze', 'create-ledger',
+                   'demo', 'reconcile', 'build-control'):
         steps.add_parser(action)
     steps.add_parser('batch').add_argument('--limit', type=int, required=True)
     for name in ('calibrate', 'file-calibration'):

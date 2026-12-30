@@ -62,6 +62,31 @@ class Desktop(unittest.TestCase):
                 self.task(action)
         self.f.publish.assert_not_called()
 
+    def test_screening_replay_excludes_demo_and_requires_closed_originals(self):
+        f = self.f
+        f.local('demo')
+        f.local(limit=2)
+        f.change = lambda row: dict({k: v for k, v in row.items() if k != 'controls'}, error='tests')
+        f.local(limit=1)
+        with patch('r67_r71.local_platform.measure', side_effect=AssertionError('guest not required')):
+            report = self.task('screening-report', local=True)
+        self.assertEqual(report['candidate_counts'], {'eligible': 2, 'tests': 1})
+        self.assertEqual(report['deployment'], dict(commit='1'*40, platform_sha256='2'*64))
+        self.assertEqual(report['jobs'][0]['name'], 'demo')
+        for job in report['jobs']:
+            self.assertEqual(set(job), {'name', 'guest_count', 'events', 'cleaned', 'closure_sha256',
+                                        'started_ms', 'ended_ms'})
+            self.assertTrue(job['cleaned'])
+        self.assertEqual(len(report['jobs']), 3)
+        f.runner.pending.mkdir()
+        with self.assertRaisesRegex(ValueError, 'unfinished'):
+            self.task('screening-report', local=True)
+        f.runner.pending.rmdir()
+        next(f.runner.jobs.glob('batch-*/observed-0')).unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.task('screening-report', local=True)
+        f.publish.assert_not_called()
+
     def test_pending_batch_only_reports_provisional_count(self):
         folder = self.f.runner.pending
         folder.mkdir(mode=0o700, parents=True)

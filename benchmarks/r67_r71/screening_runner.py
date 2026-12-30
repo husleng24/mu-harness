@@ -163,6 +163,29 @@ class Runner:
         summary, _ = cases_screen.screen(self.base, QUEUES)
         return dict(pending=False, synthetic=True, **summary)
 
+    def local_report(self):
+        """Replay closed local screening jobs without publishing candidate identifiers."""
+        with record._locked(self.base):
+            _require(not os.path.lexists(self.pending), 'unfinished screening')
+            self._history()
+            platform = self._demo_platform()
+            _require(platform and _hash(platform['platform_sha256']), 'local demo required')
+            jobs, counts = [], Counter()
+            for folder in [self.jobs/'demo', *self.jobs.glob('batch-*')]:
+                name, rows, events, proof, actual = _job(folder)
+                _require(actual == platform and proof['confirmed'], 'unconfirmed deployment')
+                if name == 'batch':
+                    counts.update(events)
+                jobs.append(dict(name=name, guest_count=len(rows), events=dict(Counter(events)),
+                                 cleaned=True, closure_sha256=proof['closure_sha256'],
+                                 started_ms=proof['started_ms'], ended_ms=proof['ended_ms']))
+            jobs.sort(key=lambda job: (job['started_ms'], job['ended_ms']))
+            _require(jobs[0]['name'] == 'demo' and all(a['ended_ms'] <= b['started_ms']
+                     for a, b in zip(jobs, jobs[1:])), 'overlapping or premature screening')
+            summary, _ = cases_screen.screen(self.base, QUEUES)
+            _require(summary['events'] == dict(counts), 'inconsistent screening inventory')
+            return dict(deployment=platform, jobs=jobs, candidate_counts=dict(counts))
+
     def _batch(self, limit):
         _require(integer(limit, 1) <= 36, 'invalid batch size')
         seen = self._history()
