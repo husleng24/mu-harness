@@ -1,0 +1,32 @@
+{
+  "local": {
+    "commit": "347a2d7575b4f721d020639f6180f2ae47dd08c2",
+    "platform_sha256": "0cf15bb108d6b952b195ddfdc6e437a084bedf11e29bf08173159f2ce31f788c",
+    "grant_sha256": "35e39fa7c76f3f603862cc04e56c40bcd7108a970ed333d67cf2df516e0b93cc"
+  },
+  "executor": {
+    "commit": "7bf786539569573d72bc9ed7e1c658b649792c5e",
+    "calibration": "d1b80f7e02d32478332920965124a9b6d381ac8e6cac1629468db961df486618",
+    "grader": "d2cb962e5281b7e94f6c3fa45c6f22af3c7c31fda0cea4f9f678f1a6bfda4c0d",
+    "manifest_sha256": "bd7fd4727a952220af6a5176c19cdfad0a2190ed82c04981e79c583eb9a5996d",
+    "executor_sha256": "d218c607687b305819fb814f496abaea736139ef80f47e386ef57e723d8f6611"
+  },
+  "version": {
+    "binary_sha256": "67a9de9b86bce37d724a1e5211f56b3d06b8dea5543149e8b9dff1e9c2679a93",
+    "product_sha256": "ef77c8edb9a4038da25541d8e66e1133eb50b8ebdd98b1b721cd604fadcc3db8",
+    "manifest_sha256": "bd7fd4727a952220af6a5176c19cdfad0a2190ed82c04981e79c583eb9a5996d",
+    "config": {
+      "check_fd": true,
+      "collector": true,
+      "effort": "high",
+      "entry": "mu run",
+      "max_tokens": 65536,
+      "model": "deepseek-flash",
+      "requests": 70,
+      "store": true,
+      "timeout_ms": 120000
+    }
+  },
+  "synthetic": "49875837e943ecaacb7e32b4a48709018454b292caa075031a675bf915d42aca",
+  "cleaned": true
+}
